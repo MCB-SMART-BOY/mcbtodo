@@ -75,11 +75,12 @@ impl Command {
             ["reminder"] | ["create", "reminder"] => Ok(Self::Create(Kind::Reminder)),
             ["create", "project"] => Ok(Self::Create(Kind::Project)),
             ["create", "task"] => Ok(Self::Create(Kind::Task)),
+            ["create", "work-item" | "workitem"] => Ok(Self::Create(Kind::WorkItem)),
             ["create", "event"] => Ok(Self::Create(Kind::Event)),
             ["create", "deadline"] => Ok(Self::Create(Kind::Deadline)),
-            ["create", ..] => {
-                Err("Usage: create project|task|event|deadline|reminder|time-block".into())
-            }
+            ["create", ..] => Err(
+                "Usage: create project|task|work-item|event|deadline|reminder|time-block".into(),
+            ),
             ["timer", operation] => match *operation {
                 "status" => Ok(Self::Timer(TimerCommand::Status)),
                 "start" => Ok(Self::Timer(TimerCommand::Start)),

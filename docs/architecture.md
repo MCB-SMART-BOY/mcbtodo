@@ -9,8 +9,8 @@ TUI 退出后后台任务继续运行。Daemon 委派脚本和 Agent 节点给�
 
 | 组件 | 职责 |
 | --- | --- |
-| `mcbtodo-domain` (`crates/domain`) | UUID、Inbox entry、任务状态、时间语义、日历投影和 WorkUnit DAG。边从前置单元指向依赖它的单元。 |
-| `mcbtodo-vault` (`crates/vault`) | Markdown 与 YAML front matter、Inbox/任务等引用校验、预览和带修订条件的写入。Vault 持有写锁并协调 Markdown 发布与完成事件恢复。 |
+| `mcbtodo-domain` (`crates/domain`) | UUID、Inbox entry、统一 WorkItem 状态、时间语义、日历投影和 WorkUnit DAG。边从前置单元指向依赖它的单元。 |
+| `mcbtodo-vault` (`crates/vault`) | Markdown 与 YAML front matter、Inbox/任务/WorkItem 等引用校验、预览和带修订条件的写入。Vault 持有写锁并协调 Markdown 发布与完成事件恢复。 |
 | `mcbtodo-workflow` (`crates/workflow`) | 类型化图编译、发布快照、确定性轨迹重放和模拟。文件发布后由摘要标识。 |
 | `mcbtodo-execution` (`crates/execution`) | Linux Agent 适配器装配、Bubblewrap 脚本沙箱和 `notify-send` 适配器。 |
 | `mcbtodo-agent-codex` (`crates/agent-codex`) | Codex app-server 协议、Linux 隔离进程及模型请求转发。 |
@@ -57,6 +57,14 @@ Daemon 的提醒扫描从其监听快照取得定义，每次客户端投影查�
 当前 Markdown。工作流的 `task.create` 由 Daemon 事件循环通过共享应用
 用例写入默认 Vault。
 
+WorkItem 2.0 在既有 domain、application、Vault、client/protocol 和 TUI
+边界内增加可独立捕获的事项，不建立占位 Project 或独立子系统。其
+`mcbtodo.work-item/v2` 文档位于 `work-items/<uuid>.md`，与现有
+Project→Task→WorkUnit 文档共用 Vault 的 UUID 去重、revision 和快照加载。
+当前捕获入口创建独立根项；可选 Project/父项字段为后续递归层级保留关联，
+但完整的递归查询及生命周期命令仍是后续阶段。v1 文档保持原字节，不会因
+加载、校验或创建 v2 项而升级或重写。
+
 ## 执行进程边界
 
 Daemon 为每个 Script 或 Agent 节点的 attempt 启动独立的本机 Worker。
@@ -96,6 +104,13 @@ CLI 和 TUI 共用[客户端 IPC 模块](../crates/client/src/daemon_client.rs)�
 帧编解码和同用户身份检查仍由协议和平台层负责。查询缓存和请求分派见
 [TUI 的查询缓存](../crates/tui/src/tui/daemon_views.rs)与
 [Daemon 的请求分派](../apps/mcbtodo-daemon/src/server.rs)。
+
+独立 WorkItem 的 CLI 创建和 TUI 创建都经共享 Application command，默认
+Linux Vault 的 TUI 通过 Daemon IPC 转发该命令，显式 Vault 使用本地入口。
+Vault 在同一快照中加载其 UUID、源文档 revision 和类型化文档；Outline 及
+`list-work-items` 从该快照投影独立根项。旧版基线 `a429008` 可以校验并在
+备份/恢复时原字节保留 v2 文件，但其 Outline 会跳过 v2 schema；只有包含
+WorkItem v2 解析与投影的 WorkItem 2.0 版本支持业务读取。兼容性不构成自动迁移。
 
 截止日期表单接收已读出的日期和 revision，表单按键只改变草稿或发出刷新和
 提交动作。TUI 交互循环处理打开、刷新和提交，连接会话通过 Daemon 查询和提交，

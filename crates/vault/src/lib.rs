@@ -5,9 +5,9 @@ mod watch;
 pub use mcbtodo_storage_sqlite::completion_journal::CompletionEventRecord;
 pub use persistence::{
     AddWorkUnitGraph, BindWorkflow, CaptureInboxEntry, CaptureTask, CompleteWorkUnit, CreateEvent,
-    CreateProject, CreateReminder, CreateTimeBlock, CreateWorkUnit, GRAPH_STAGE_PREFIX,
-    MaterializeTaskOccurrences, NewWorkUnit, PersistedDocument, Revision, SetDeadline,
-    SetWorkUnitDependencies, TriageInboxEntry, VaultStore, WriteError,
+    CreateProject, CreateReminder, CreateTimeBlock, CreateWorkItem, CreateWorkUnit,
+    GRAPH_STAGE_PREFIX, MaterializeTaskOccurrences, NewWorkUnit, PersistedDocument, Revision,
+    SetDeadline, SetWorkUnitDependencies, TriageInboxEntry, VaultStore, WriteError,
 };
 pub use watch::VaultWatcher;
 
@@ -23,7 +23,7 @@ use chrono_tz::Tz;
 use document::Metadata;
 use mcbtodo_domain::{
     CalendarEntry, CalendarEvent, GraphError, Id, InboxEntry, Project, Task, TaskGraph, TaskStatus,
-    WorkUnit, WorkUnitStatus, recurrence::Reminder, time::DateSpan,
+    WorkItem, WorkUnit, WorkUnitStatus, recurrence::Reminder, time::DateSpan,
 };
 
 #[derive(Debug)]
@@ -38,6 +38,7 @@ pub struct Vault {
     timezone: Tz,
     projects: BTreeMap<Id, Document<Project>>,
     tasks: BTreeMap<Id, Document<Task>>,
+    work_items: BTreeMap<Id, Document<WorkItem>>,
     units: BTreeMap<Id, Document<WorkUnit>>,
     events: BTreeMap<Id, Document<CalendarEvent>>,
     reminders: BTreeMap<Id, Document<Reminder>>,
@@ -54,6 +55,7 @@ enum Kind {
     Event,
     Reminder,
     Inbox,
+    WorkItem,
 }
 
 #[derive(Debug)]
@@ -63,6 +65,8 @@ pub struct OutlineRow<'a> {
     pub title: &'a str,
     pub path: &'a Path,
     pub blocked: bool,
+    pub project_id: Option<Id>,
+    pub task_id: Option<Id>,
 }
 
 impl Vault {
@@ -85,6 +89,7 @@ impl Vault {
                 documents.read_markdown(&entry.join(subdir), kind)?;
             }
         }
+        documents.read_markdown(&root.join("work-items"), Kind::WorkItem)?;
         documents.read_markdown(&root.join("calendar"), Kind::Event)?;
         documents.read_markdown(&root.join("reminders"), Kind::Reminder)?;
         documents.read_markdown(&root.join("inbox"), Kind::Inbox)?;
@@ -208,14 +213,45 @@ impl Vault {
         }
         let mut rows = Vec::new();
         for project in self.projects.values() {
-            rows.push(row(project, project.data.id, 0, false));
+            rows.push(row(
+                project,
+                project.data.id,
+                0,
+                false,
+                Some(project.data.id),
+                None,
+            ));
             for task in tasks.remove(&project.data.id).into_iter().flatten() {
-                rows.push(row(task, task.data.id, 1, false));
+                rows.push(row(
+                    task,
+                    task.data.id,
+                    1,
+                    false,
+                    Some(task.data.project_id),
+                    Some(task.data.id),
+                ));
                 for unit in units.remove(&task.data.id).into_iter().flatten() {
-                    rows.push(row(unit, unit.data.id, 2, self.graph.blocked(unit.data.id)));
+                    rows.push(row(
+                        unit,
+                        unit.data.id,
+                        2,
+                        self.graph.blocked(unit.data.id),
+                        Some(unit.data.project_id),
+                        Some(unit.data.parent_task_id),
+                    ));
                 }
             }
         }
+        rows.extend(self.work_items.values().map(|item| {
+            row(
+                item,
+                item.data.id,
+                0,
+                false,
+                item.data.project_id,
+                item.data.parent_id,
+            )
+        }));
         rows
     }
 
@@ -224,6 +260,7 @@ impl Vault {
             .get(&id)
             .map(|doc| doc.path.as_path())
             .or_else(|| self.tasks.get(&id).map(|doc| doc.path.as_path()))
+            .or_else(|| self.work_items.get(&id).map(|doc| doc.path.as_path()))
             .or_else(|| self.units.get(&id).map(|doc| doc.path.as_path()))
             .or_else(|| self.events.get(&id).map(|doc| doc.path.as_path()))
             .or_else(|| self.reminders.get(&id).map(|doc| doc.path.as_path()))
@@ -259,6 +296,10 @@ impl Vault {
 
     pub fn work_unit(&self, id: Id) -> Option<&Document<WorkUnit>> {
         self.units.get(&id)
+    }
+
+    pub fn work_item(&self, id: Id) -> Option<&Document<WorkItem>> {
+        self.work_items.get(&id)
     }
 
     pub fn work_units(&self) -> impl Iterator<Item = &Document<WorkUnit>> {
@@ -309,13 +350,22 @@ fn append_plan<'a>(
     }
 }
 
-fn row<T>(doc: &Document<T>, id: Id, depth: usize, blocked: bool) -> OutlineRow<'_> {
+fn row<T>(
+    doc: &Document<T>,
+    id: Id,
+    depth: usize,
+    blocked: bool,
+    project_id: Option<Id>,
+    task_id: Option<Id>,
+) -> OutlineRow<'_> {
     OutlineRow {
         id,
         depth,
         title: &doc.title,
         path: &doc.path,
         blocked,
+        project_id,
+        task_id,
     }
 }
 
@@ -337,6 +387,7 @@ struct Documents {
     revisions: BTreeMap<Id, Revision>,
     projects: BTreeMap<Id, Document<Project>>,
     tasks: BTreeMap<Id, Document<Task>>,
+    work_items: BTreeMap<Id, Document<WorkItem>>,
     units: BTreeMap<Id, Document<WorkUnit>>,
     events: BTreeMap<Id, Document<CalendarEvent>>,
     reminders: BTreeMap<Id, Document<Reminder>>,
@@ -366,6 +417,7 @@ impl Documents {
         let (id, kind) = match &metadata {
             Metadata::Project(data) => (data.id, Kind::Project),
             Metadata::Task(data) => (data.id, Kind::Task),
+            Metadata::WorkItem(data) => (data.id, Kind::WorkItem),
             Metadata::Unit(data) => (data.id, Kind::Unit),
             Metadata::Event(data) => (data.id, Kind::Event),
             Metadata::Reminder(data) => (data.id, Kind::Reminder),
@@ -392,6 +444,9 @@ impl Documents {
             Metadata::Task(data) => {
                 self.tasks.insert(id, Document { path, title, data });
             }
+            Metadata::WorkItem(data) => {
+                self.work_items.insert(id, Document { path, title, data });
+            }
             Metadata::Unit(data) => {
                 self.units.insert(id, Document { path, title, data });
             }
@@ -409,6 +464,27 @@ impl Documents {
     }
 
     fn build(self, timezone: Tz) -> Result<Vault> {
+        for item in self.work_items.values() {
+            if let Some(project_id) = item.data.project_id {
+                ensure!(
+                    self.projects.contains_key(&project_id),
+                    "{} references missing project {project_id}",
+                    item.path.display()
+                );
+            }
+            if let Some(parent_id) = item.data.parent_id {
+                ensure!(
+                    self.work_items.contains_key(&parent_id),
+                    "{} references missing WorkItem parent {parent_id}",
+                    item.path.display()
+                );
+                ensure!(
+                    parent_id != item.data.id,
+                    "{} cannot parent itself",
+                    item.path.display()
+                );
+            }
+        }
         for entry in self.inbox.values() {
             if let Some(project_id) = entry.data.project_id {
                 ensure!(
@@ -515,6 +591,7 @@ impl Documents {
             timezone,
             projects: self.projects,
             tasks: self.tasks,
+            work_items: self.work_items,
             units: self.units,
             events: self.events,
             reminders: self.reminders,

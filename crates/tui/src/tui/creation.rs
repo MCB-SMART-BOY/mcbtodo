@@ -5,7 +5,7 @@ use chrono_tz::Tz;
 use crossterm::event::KeyCode;
 use mcbtodo_application::{ProjectPlan, VaultCommands};
 use mcbtodo_domain::{
-    Availability, Id, Occurrence, Task,
+    Availability, Id, Occurrence, Task, WorkItem,
     recurrence::ReminderSchedule,
     time::{DateSpan, Span, ZonedMoment},
 };
@@ -20,6 +20,7 @@ use super::{Action, Overlay, State, View, Workspace, time_block};
 pub(super) enum Kind {
     Project,
     Task,
+    WorkItem,
     Event,
     Deadline,
     Reminder,
@@ -30,6 +31,7 @@ impl Kind {
         match self {
             Self::Project => "Project",
             Self::Task => "Task",
+            Self::WorkItem => "WorkItem",
             Self::Event => "All-day event",
             Self::Deadline => "Deadline",
             Self::Reminder => "Reminder",
@@ -83,6 +85,7 @@ pub(super) enum Schedule {
         project_id: Id,
         expected_revision: ProjectRevision,
     },
+    WorkItem,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -117,6 +120,7 @@ impl Form {
             Kind::Task | Kind::Reminder => {
                 unreachable!("special forms have dedicated constructors")
             }
+            Kind::WorkItem => {}
             Kind::Project | Kind::Event => {
                 fields.push(Field::new("Start", Some(start)));
                 fields.push(Field::new("Through", Some(through)));
@@ -167,6 +171,7 @@ impl Form {
                 Ok(submission) => {
                     return Some(match submission.schedule {
                         Schedule::Task { .. } => Action::CreateTask(submission),
+                        Schedule::WorkItem => Action::CreateWorkItem(submission),
                         Schedule::Reminder { .. } => Action::CreateReminder(submission),
                         _ => Action::CreateCalendar(submission),
                     });
@@ -208,6 +213,12 @@ impl Form {
                 },
             });
         }
+        if matches!(self.kind, Kind::WorkItem) {
+            return Ok(Submission {
+                title: title.to_owned(),
+                schedule: Schedule::WorkItem,
+            });
+        }
         if matches!(self.kind, Kind::Reminder) {
             let value = DateTime::parse_from_rfc3339(&self.fields[1].value)
                 .map_err(|error| (1, format!("When · expected RFC3339 timestamp · {error}")))?;
@@ -221,7 +232,9 @@ impl Form {
         }
         let start = self.fields[1].date().map_err(|error| (1, error))?;
         let schedule = match self.kind {
-            Kind::Task | Kind::Reminder => unreachable!("special submissions are created above"),
+            Kind::Task | Kind::WorkItem | Kind::Reminder => {
+                unreachable!("special submissions are created above")
+            }
             Kind::Deadline => Schedule::Deadline(start),
             Kind::Project | Kind::Event => {
                 let through = self.fields[2].date().map_err(|error| (2, error))?;
@@ -240,6 +253,37 @@ impl Form {
 }
 
 impl State {
+    pub(super) fn create_work_item(
+        &mut self,
+        root: &Path,
+        vault: &mut Workspace,
+        paths: &WorkspacePaths,
+        request: Submission,
+    ) {
+        let id = Id::new_v4();
+        let label = "WorkItem";
+        if !matches!(request.schedule, Schedule::WorkItem) {
+            unreachable!("create_work_item receives a WorkItem submission");
+        }
+        let saved = match owns_vault(paths, root) {
+            Ok(true) => daemon_client::create_work_item(paths, id, request.title)
+                .map(|synced| publication_message(label, id, synced)),
+            Ok(false) => VaultCommands::new(root, vault.timezone())
+                .create_work_item(WorkItem::new(id), request.title, String::new())
+                .map(|_| "WorkItem saved".to_owned())
+                .map_err(|error| WriteFailure::Rejected(error.to_string())),
+            Err(error) => Err(WriteFailure::Rejected(format!("{error:#}"))),
+        };
+        match saved {
+            Ok(message) => {
+                self.overlay = Overlay::None;
+                self.reload(root, vault);
+                self.message = format!("{message} · {}", self.message);
+            }
+            Err(error) => self.message = format!("WorkItem capture failed · {error}"),
+        }
+    }
+
     pub(super) fn create_calendar(
         &mut self,
         root: &Path,
@@ -255,6 +299,7 @@ impl State {
             Schedule::Deadline(day) => (Kind::Deadline, day),
             Schedule::Reminder { .. } => unreachable!("reminders use create_reminder"),
             Schedule::Task { .. } => unreachable!("task submissions use create_task"),
+            Schedule::WorkItem => unreachable!("WorkItem submissions use create_work_item"),
         };
         let label = kind.label();
         let use_daemon = match owns_vault(paths, root) {

@@ -232,6 +232,7 @@ enum Action {
     SetDeadline(deadline::Submission),
     SetGraphDependencies(graph::Submission),
     CreateTask(creation::Submission),
+    CreateWorkItem(creation::Submission),
     Proposals(proposal_review::Request),
     ApplyProposal(Id),
     Workflow(workflow::Operation),
@@ -522,6 +523,11 @@ impl State {
                         };
                         creation::Form::task(project_id, revision)
                     }
+                    creation::Kind::WorkItem => creation::Form::new(
+                        creation::Kind::WorkItem,
+                        self.day,
+                        self.selected_range(),
+                    ),
                     creation::Kind::Reminder => {
                         self.overlay = Overlay::None;
                         match self.selected_time_target(vault, true) {
@@ -804,6 +810,7 @@ impl State {
                 let kind = match key.code {
                     KeyCode::Char('p') => creation::Kind::Project,
                     KeyCode::Char('t') => creation::Kind::Task,
+                    KeyCode::Char('w') => creation::Kind::WorkItem,
                     KeyCode::Char('e') => creation::Kind::Event,
                     KeyCode::Char('d') => creation::Kind::Deadline,
                     KeyCode::Char('r') => creation::Kind::Reminder,

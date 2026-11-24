@@ -12,7 +12,7 @@ use chrono::Utc;
 use chrono_tz::Tz;
 use mcbtodo_domain::{
     CalendarEvent, EvidenceRef, Id, InboxEntry, Priority, Project, Task, TaskGraph, TaskStatus,
-    TimeBlock, WorkUnit, WorkUnitCompleted, WorkUnitStatus, WorkflowRevisionHash,
+    TimeBlock, WorkItem, WorkUnit, WorkUnitCompleted, WorkUnitStatus, WorkflowRevisionHash,
     recurrence::Reminder, time::Deadline,
 };
 use mcbtodo_storage_sqlite::completion_journal::{CompletionJournal, PendingCompletion};
@@ -649,6 +649,13 @@ pub struct CaptureInboxEntry {
 }
 
 #[derive(Debug)]
+pub struct CreateWorkItem {
+    pub item: WorkItem,
+    pub title: String,
+    pub body: String,
+}
+
+#[derive(Debug)]
 pub struct TriageInboxEntry {
     pub id: Id,
     pub project_id: Id,
@@ -975,6 +982,40 @@ impl VaultStore {
         )
         .map_err(WriteError::InvalidDocument)?;
         publish_in_directory(&lock.root, "inbox", id, source)
+    }
+
+    /// Creates an independent root WorkItem without synthesizing a Project.
+    pub fn create_work_item(
+        &self,
+        request: CreateWorkItem,
+    ) -> Result<PersistedDocument, WriteError> {
+        let (_lock, vault) = self.locked_snapshot()?;
+        if let Some(project_id) = request.item.project_id
+            && !vault.projects.contains_key(&project_id)
+        {
+            return Err(WriteError::ProjectNotFound { id: project_id });
+        }
+        if let Some(parent_id) = request.item.parent_id {
+            let parent = vault.work_item(parent_id).ok_or_else(|| {
+                WriteError::Storage(anyhow!("WorkItem parent {parent_id} was not found"))
+            })?;
+            if request.item.project_id.is_some()
+                && request.item.project_id != parent.data.project_id
+            {
+                return Err(WriteError::Storage(anyhow!(
+                    "child WorkItem project must match its parent"
+                )));
+            }
+        }
+        check_new_id(&vault, request.item.id)?;
+        let source = document::render(
+            "mcbtodo.work-item/v2",
+            &request.item,
+            &request.title,
+            &request.body,
+        )
+        .map_err(WriteError::InvalidDocument)?;
+        publish_in_directory(&self.root, "work-items", request.item.id, source)
     }
 
     /// Converts an Inbox entry into a Task while retaining the source entry.

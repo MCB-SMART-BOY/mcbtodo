@@ -1,8 +1,8 @@
 use anyhow::{Context, Result, ensure};
 use mcbtodo_domain::recurrence::Reminder;
 use mcbtodo_domain::{
-    CalendarEvent, EvidenceRef, InboxEntry, Project, Task, TimeBlock, WorkUnit, WorkUnitStatus,
-    WorkflowRevisionHash, time::Deadline,
+    CalendarEvent, EvidenceRef, InboxEntry, Project, Task, TimeBlock, WorkItem, WorkUnit,
+    WorkUnitStatus, WorkflowRevisionHash, time::Deadline,
 };
 use serde::{Deserialize, Serialize};
 use serde_saphyr::granit_parser::{Event, Parser, ScalarStyle, Span, StructureStyle};
@@ -14,6 +14,8 @@ pub(crate) enum Metadata {
     Project(Project),
     #[serde(rename = "mcbtodo.task/v1")]
     Task(Task),
+    #[serde(rename = "mcbtodo.work-item/v2")]
+    WorkItem(WorkItem),
     #[serde(rename = "mcbtodo.work-unit/v1")]
     Unit(WorkUnit),
     #[serde(rename = "mcbtodo.calendar-event/v1")]

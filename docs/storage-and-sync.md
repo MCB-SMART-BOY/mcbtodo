@@ -2,7 +2,7 @@
 
 | Data | Authority and lifecycle |
 | --- | --- |
-| Default or external Markdown Vault | User-editable projects, tasks, WorkUnits, Inbox captures and calendar documents. CLI, TUI and Daemon writes ultimately use the Vault writer, which checks the observed revision under its write lock. Calendar, Outline and Graph are derived views. |
+| Default or external Markdown Vault | User-editable projects, tasks, WorkUnits, standalone WorkItems, Inbox captures and calendar documents. CLI, TUI and Daemon writes ultimately use the Vault writer, which checks the observed revision under its write lock. Calendar, Outline and Graph are derived views. |
 | `.mcbtodo-events.sqlite3` inside a Vault | Vault-scoped completion facts and recovery intents. Vault owns the publication and recovery decisions. The SQLite adapter implements intent storage and cursor reads. |
 | `~/.mcbtodo/state/focus.sqlite3` | Daemon-owned focus checkpoints and recovery state. The timer uses a separate `FocusSessionStore`. |
 | `~/.mcbtodo/state/workflow.sqlite3` | Daemon-owned run queue, attempts, approvals, script grants, schedules, delivery cursors, traces, artifacts and notification outbox. The reminder notification Inbox is stored here, while the capture Inbox lives in Markdown. |
@@ -39,6 +39,15 @@ UUID before marking the retained Inbox entry as assigned. A retry after Task
 publication checks the exact Task bytes before updating the Inbox entry.
 Conflicting edits stop recovery. This applies to foreground, Daemon and
 approved proposal writes through the shared Vault path.
+
+Standalone `mcbtodo.work-item/v2` documents are stored at
+`work-items/<uuid>.md`. They share the Vault's snapshot UUID index and source
+revision map with v1 documents; loading a mixed Vault does not rewrite v1
+bytes. A WorkItem 2.0 reader parses and projects these records in Outline.
+The fixed baseline `a429008` accepts the path during validation and preserves
+the bytes through backup and restore, but its Outline skips v2 records. Thus
+backup compatibility is not business-read compatibility: use a WorkItem 2.0
+binary to list or display these records. No implicit schema upgrade occurs.
 
 `WorkflowHistoryStore` returns typed traversal traces and artifact metadata.
 The adapter decodes committed trace JSON in step order. The Daemon still

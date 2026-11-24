@@ -3,13 +3,13 @@ use std::{fs, path::PathBuf, sync::Barrier, thread};
 use chrono_tz::UTC;
 use mcbtodo_domain::{
     Availability, CalendarEvent, CalendarKind, EvidenceRef, Id, InboxEntry, Priority, Task,
-    TaskStatus, TimeBlock, WorkUnit, WorkUnitStatus, WorkflowRevisionHash,
+    TaskStatus, TimeBlock, WorkItem, WorkUnit, WorkUnitStatus, WorkflowRevisionHash,
     recurrence::Reminder,
     time::{DateSpan, DateTimeSpan, Deadline, Span},
 };
 use mcbtodo_vault::{
     BindWorkflow, CaptureInboxEntry, CaptureTask, CompleteWorkUnit, CreateEvent, CreateReminder,
-    CreateTimeBlock, CreateWorkUnit, MaterializeTaskOccurrences, SetDeadline,
+    CreateTimeBlock, CreateWorkItem, CreateWorkUnit, MaterializeTaskOccurrences, SetDeadline,
     SetWorkUnitDependencies, TriageInboxEntry, Vault, VaultStore, WriteError,
 };
 use tempfile::TempDir;
@@ -25,6 +25,59 @@ const INBOX: Id = Id::from_u128(8);
 
 fn day(value: &str) -> chrono::NaiveDate {
     value.parse().unwrap()
+}
+
+#[test]
+fn standalone_work_item_coexists_without_rewriting_v1_and_reopens_by_uuid() {
+    let fixture = Fixture::new();
+    let legacy_before = fs::read(&fixture.project).unwrap();
+    let task_before = fs::read(
+        fixture
+            .project
+            .parent()
+            .unwrap()
+            .join("tasks/existing-task.md"),
+    )
+    .unwrap();
+    let id = Id::from_u128(0xfeed);
+    let written = fixture
+        .store()
+        .create_work_item(CreateWorkItem {
+            item: WorkItem::new(id),
+            title: "Independent item".into(),
+            body: "Keep this note".into(),
+        })
+        .unwrap();
+    assert_eq!(
+        written.path,
+        fixture.root.path().join(format!("work-items/{id}.md"))
+    );
+    assert_eq!(fs::read(&fixture.project).unwrap(), legacy_before);
+    assert_eq!(
+        fs::read(
+            fixture
+                .project
+                .parent()
+                .unwrap()
+                .join("tasks/existing-task.md")
+        )
+        .unwrap(),
+        task_before
+    );
+    assert_eq!(
+        fixture.snapshot().revision(id).unwrap().digest(),
+        written.revision.digest()
+    );
+    let item = fs::read_to_string(&written.path).unwrap();
+    assert!(item.contains("schema: mcbtodo.work-item/v2"));
+    assert!(item.contains(&format!("id: {id}")));
+
+    let duplicate = fixture.store().create_work_item(CreateWorkItem {
+        item: WorkItem::new(TASK),
+        title: "Collision".into(),
+        body: String::new(),
+    });
+    assert!(matches!(duplicate, Err(WriteError::DuplicateId { id }) if id == TASK));
 }
 
 struct Fixture {

@@ -595,6 +595,7 @@ impl<'a> ScreenModel<'a> {
             ScreenData::Create(viewport, can_create_task) => {
                 let mut options = vec![
                     "p  Project",
+                    "w  WorkItem",
                     "e  All-day event",
                     "d  Deadline",
                     "r  Reminder",
@@ -911,6 +912,7 @@ impl<'a> CreationScreenModel<'a> {
                 Some("Type a date to replace the default (YYYY-MM-DD).")
             }
             creation::Kind::Task => None,
+            creation::Kind::WorkItem => None,
         };
         Self {
             title: format!(" New {} ", form.kind.label().to_lowercase()),

@@ -232,6 +232,21 @@ pub fn capture_task(
     )
 }
 
+pub fn create_work_item(
+    paths: &WorkspacePaths,
+    id: Id,
+    title: String,
+) -> Result<bool, WriteFailure> {
+    submit_write(
+        paths,
+        Request::CreateWorkItem { item_id: id, title },
+        |response| match response {
+            Response::WorkItemCreated { item_id, synced } if item_id == id => Some(synced),
+            _ => None,
+        },
+    )
+}
+
 pub fn vault_watch_status(paths: &WorkspacePaths) -> Result<VaultWatchStatus> {
     match exchange(paths, Request::VaultWatch)? {
         Response::VaultWatch(status) => Ok(status),

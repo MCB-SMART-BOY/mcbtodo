@@ -17,7 +17,7 @@ use chrono::{DateTime, FixedOffset, NaiveDate};
 use chrono_tz::Tz;
 use mcbtodo_domain::{
     Availability, CalendarEvent, EvidenceRef, Id, InboxEntry, Project, Task, TaskGraph, TimeBlock,
-    WorkUnit, WorkflowRevisionHash,
+    WorkItem, WorkUnit, WorkflowRevisionHash,
     recurrence::{Reminder, ReminderSchedule},
     time::{DateSpan, DateTimeSpan, Deadline, Span, ZonedMoment},
 };
@@ -27,9 +27,9 @@ pub use mcbtodo_domain::{
 };
 use mcbtodo_vault::{
     AddWorkUnitGraph, BindWorkflow, CaptureInboxEntry, CaptureTask, CompleteWorkUnit, CreateEvent,
-    CreateProject, CreateReminder, CreateTimeBlock, CreateWorkUnit, MaterializeTaskOccurrences,
-    NewWorkUnit, PersistedDocument, Revision, SetDeadline, SetWorkUnitDependencies,
-    TriageInboxEntry, Vault, VaultStore, WriteError,
+    CreateProject, CreateReminder, CreateTimeBlock, CreateWorkItem, CreateWorkUnit,
+    MaterializeTaskOccurrences, NewWorkUnit, PersistedDocument, Revision, SetDeadline,
+    SetWorkUnitDependencies, TriageInboxEntry, Vault, VaultStore, WriteError,
 };
 use serde::Serialize;
 
@@ -306,6 +306,21 @@ impl VaultCommands {
             title,
             body,
             expected_revision,
+        })
+    }
+
+    /// Creates a WorkItem using the same use case for CLI and interactive callers.
+    pub fn create_work_item(
+        &self,
+        item: WorkItem,
+        title: String,
+        body: String,
+    ) -> Result<PersistedDocument, WriteError> {
+        validate_markdown(&title, &body).map_err(WriteError::InvalidDocument)?;
+        VaultStore::new(&self.root, self.timezone).create_work_item(CreateWorkItem {
+            item,
+            title,
+            body,
         })
     }
 
@@ -877,30 +892,18 @@ pub fn project_inbox(vault: &Vault) -> Vec<InboxSummary> {
 
 /// Projects the validated Vault snapshot into the owned hierarchy used by adapters.
 pub fn project_outline(vault: &Vault) -> Vec<OutlineItem> {
-    let mut project_id = None;
-    let mut task_id = None;
     vault
         .outline()
         .into_iter()
-        .map(|row| {
-            match row.depth {
-                0 => {
-                    project_id = Some(row.id);
-                    task_id = None;
-                }
-                1 => task_id = Some(row.id),
-                _ => {}
-            }
-            OutlineItem {
-                id: row.id,
-                depth: row.depth,
-                title: row.title.to_owned(),
-                source_path: row.path.to_string_lossy().into_owned(),
-                project_id,
-                task_id,
-                blocked: row.blocked,
-                revision: revision_digest(vault, row.id),
-            }
+        .map(|row| OutlineItem {
+            id: row.id,
+            depth: row.depth,
+            title: row.title.to_owned(),
+            source_path: row.path.to_string_lossy().into_owned(),
+            project_id: row.project_id,
+            task_id: row.task_id,
+            blocked: row.blocked,
+            revision: revision_digest(vault, row.id),
         })
         .collect()
 }

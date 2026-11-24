@@ -12,7 +12,7 @@ use mcbtodo_application::{
     project_inbox, work_unit_completion_context,
 };
 use mcbtodo_domain::{
-    Availability, EvidenceRef, Id, InboxEntry, Priority, Project, Task, WorkUnit,
+    Availability, EvidenceRef, Id, InboxEntry, Priority, Project, Task, WorkItem, WorkUnit,
     WorkflowRevisionHash,
     recurrence::{CalendarRecurrence, ReminderSchedule},
     time::{DateSpan, Deadline, Span},
@@ -31,6 +31,15 @@ pub(crate) enum Command {
     },
     /// Print Inbox entries as JSON Lines.
     ListInbox,
+    /// Capture an independent WorkItem without selecting a Project.
+    CreateWorkItem {
+        #[command(flatten)]
+        document: NewDocument,
+        #[arg(long, value_enum, default_value = "normal")]
+        priority: PriorityArg,
+    },
+    /// Print independent WorkItems as JSON Lines.
+    ListWorkItems,
     /// Assign an Inbox entry to an existing Project without losing its notes.
     TriageInbox {
         #[arg(long)]
@@ -203,6 +212,8 @@ pub(crate) fn requires_snapshot(command: &Command) -> bool {
     !matches!(
         command,
         Command::CaptureInbox { .. }
+            | Command::CreateWorkItem { .. }
+            | Command::ListWorkItems
             | Command::CompletionEvents { .. }
             | Command::ImportCompletionEvents
     )
@@ -226,6 +237,32 @@ pub(crate) fn run_without_snapshot(
                 document.body,
             )?;
             println!("{} {}", written.id, written.path.display());
+        }
+        Command::CreateWorkItem { document, priority } => {
+            let id = document.id.unwrap_or_else(Id::new_v4);
+            let result = VaultCommands::new(root, timezone).create_work_item(
+                WorkItem {
+                    id,
+                    project_id: None,
+                    parent_id: None,
+                    status: Default::default(),
+                    priority: priority.into(),
+                    tags: document.tags,
+                },
+                document.title,
+                document.body,
+            )?;
+            println!("{}", result.id);
+        }
+        Command::ListWorkItems => {
+            let vault = Vault::load(root, timezone)?;
+            for row in mcbtodo_application::project_outline(&vault)
+                .into_iter()
+                .filter(|row| row.depth == 0 && row.project_id.is_none())
+            {
+                serde_json::to_writer(io::stdout().lock(), &row)?;
+                println!();
+            }
         }
         Command::CompletionEvents { after, logical } => {
             let store = VaultStore::new(root, timezone);
@@ -283,6 +320,8 @@ pub(crate) fn run(
     let written =
         match command {
             Command::CaptureInbox { .. }
+            | Command::CreateWorkItem { .. }
+            | Command::ListWorkItems
             | Command::CompletionEvents { .. }
             | Command::ImportCompletionEvents => {
                 unreachable!("snapshot-independent command used snapshot path")

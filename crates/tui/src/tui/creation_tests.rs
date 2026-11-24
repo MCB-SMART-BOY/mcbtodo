@@ -56,12 +56,49 @@ fn calendar_create_menu_advertises_each_keyboard_action() {
     let rendered = screen(&state, &vault, 44, 14);
     for option in [
         "p  Project",
+        "w  WorkItem",
         "e  All-day event",
         "d  Deadline",
         "r  Reminder",
         "b  Time block",
     ] {
         assert!(rendered.contains(option), "{rendered}");
+    }
+}
+
+#[test]
+fn work_item_command_and_menu_capture_without_a_project() {
+    let root = tempfile::tempdir().unwrap();
+    let vault_root = root.path().join("vault");
+    fs::create_dir_all(&vault_root).unwrap();
+    let mut vault = Workspace::load(&vault_root, ZONE).unwrap();
+    let paths = mcbtodo_platform::WorkspacePaths::from_home(root.path().to_owned());
+
+    for entry in [":create work-item\n", " cw"] {
+        let mut state = State::new(day("2026-11-25"));
+        assert_eq!(press(&mut state, &vault, entry), Action::Continue);
+        assert!(matches!(state.overlay, Overlay::CreateForm(_)), "{entry:?}");
+        let Action::CreateWorkItem(request) = press(&mut state, &vault, "Independent item\n")
+        else {
+            panic!("{entry:?} did not submit: {}", state.message);
+        };
+        state.create_work_item(&vault_root, &mut vault, &paths, request);
+        assert!(
+            state.message.contains("WorkItem saved"),
+            "{}",
+            state.message
+        );
+        let reopened = Vault::load(&vault_root, ZONE).unwrap();
+        let item = reopened
+            .outline()
+            .into_iter()
+            .find(|row| row.title == "Independent item")
+            .expect("saved item appears in outline");
+        assert_eq!(item.depth, 0);
+        assert_eq!(item.project_id, None);
+        assert_eq!(item.task_id, None);
+        assert!(reopened.work_item(item.id).is_some());
+        vault = Workspace::load(&vault_root, ZONE).unwrap();
     }
 }
 

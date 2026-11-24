@@ -221,6 +221,9 @@ pub fn run(
                 Action::CreateTask(request) => {
                     state.create_task(root, &mut vault, paths, request);
                 }
+                Action::CreateWorkItem(request) => {
+                    state.create_work_item(root, &mut vault, paths, request);
+                }
                 Action::CreateTimeBlock(block) => {
                     state.create_time_block(root, &mut vault, paths, block);
                 }

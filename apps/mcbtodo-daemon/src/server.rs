@@ -8,7 +8,7 @@ use anyhow::{Context, Result};
 use chrono::{Datelike, NaiveDate};
 use chrono_tz::Tz;
 use mcbtodo_application::{ProjectPlan, VaultCommands, VaultQueries};
-use mcbtodo_domain::{DependencyOperation, time::DateSpan};
+use mcbtodo_domain::{DependencyOperation, WorkItem, time::DateSpan};
 use mcbtodo_execution::notification::NotifySend;
 use mcbtodo_platform::WorkspacePaths;
 use mcbtodo_protocol::{ErrorCode, ProjectDates, Request, Response};
@@ -275,6 +275,13 @@ impl Server {
                     commands.try_capture_task(task_id, project_id, &title, &project_revision)
                 },
                 |synced| Response::TaskCaptured { task_id, synced },
+            ),
+            Request::CreateWorkItem { item_id, title } => create_in_vault(
+                self.runtime.paths(),
+                "WorkItem",
+                item_id,
+                |commands| commands.create_work_item(WorkItem::new(item_id), title, String::new()),
+                |synced| Response::WorkItemCreated { item_id, synced },
             ),
             Request::CreateAllDayEvent {
                 event_id,

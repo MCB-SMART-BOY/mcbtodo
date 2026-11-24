@@ -101,6 +101,11 @@ pub enum Request {
         project_revision: String,
         title: String,
     },
+    /// Create a standalone WorkItem in the daemon's default Vault.
+    CreateWorkItem {
+        item_id: Uuid,
+        title: String,
+    },
     /// Create a busy, non-recurring all-day event in the daemon's default Vault.
     CreateAllDayEvent {
         event_id: Uuid,
@@ -200,6 +205,10 @@ pub enum Response {
     /// The Task is visible. `synced` is false if its durability is uncertain.
     TaskCaptured {
         task_id: Uuid,
+        synced: bool,
+    },
+    WorkItemCreated {
+        item_id: Uuid,
         synced: bool,
     },
     /// The event is visible. `synced` is false if its durability is uncertain.

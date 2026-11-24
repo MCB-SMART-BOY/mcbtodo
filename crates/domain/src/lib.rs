@@ -94,6 +94,49 @@ impl Task {
     }
 }
 
+/// A standalone WorkItem. Parent and project links are optional so capture
+/// does not require creating a placeholder Project.
+#[derive(Debug, Clone, Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+pub struct WorkItem {
+    pub id: Id,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub project_id: Option<Id>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub parent_id: Option<Id>,
+    #[serde(default)]
+    pub status: WorkItemStatus,
+    #[serde(default)]
+    pub priority: Priority,
+    #[serde(default)]
+    pub tags: Vec<String>,
+}
+
+impl WorkItem {
+    pub fn new(id: Id) -> Self {
+        Self {
+            id,
+            project_id: None,
+            parent_id: None,
+            status: WorkItemStatus::default(),
+            priority: Priority::default(),
+            tags: Vec::new(),
+        }
+    }
+}
+
+#[derive(Debug, Default, Clone, Copy, Deserialize, Serialize, PartialEq, Eq)]
+#[serde(rename_all = "snake_case")]
+pub enum WorkItemStatus {
+    #[default]
+    Todo,
+    InProgress,
+    WaitingReview,
+    Completed,
+    Cancelled,
+    Archived,
+}
+
 /// Identifies one persisted occurrence generated from a recurring Task template.
 #[derive(Debug, Clone, Copy, Deserialize, Serialize, PartialEq, Eq)]
 #[serde(deny_unknown_fields)]
