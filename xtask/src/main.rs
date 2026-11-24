@@ -48,6 +48,13 @@ enum Task {
         #[arg(long)]
         baseline_bin_dir: Option<PathBuf>,
     },
+    /// Exercise Inbox triage across CLI, MCP, TUI and backup/restore.
+    #[cfg(target_os = "linux")]
+    SmokeVaultJourney {
+        /// Directory of the binaries being checked.
+        #[arg(long, default_value = "target/debug")]
+        bin_dir: PathBuf,
+    },
     /// Verify TUI reopen and timer recovery through a transient systemd user service.
     SmokeSystemd {
         /// Directory relative to the workspace root, or an absolute path.
@@ -126,6 +133,8 @@ fn main() -> Result<()> {
             &root.join(bin_dir),
             baseline_bin_dir.map(|dir| root.join(dir)).as_deref(),
         ),
+        #[cfg(target_os = "linux")]
+        Task::SmokeVaultJourney { bin_dir } => smoke::vault_journey(root, &root.join(bin_dir)),
         #[cfg(target_os = "linux")]
         Task::SmokeSystemd { bin_dir } => systemd_smoke::run(root, &root.join(bin_dir)),
         #[cfg(not(target_os = "linux"))]

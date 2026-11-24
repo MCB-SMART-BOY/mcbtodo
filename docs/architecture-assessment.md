@@ -2184,3 +2184,47 @@ approval outcomes and external executors require separate captures.
 On Linux AArch64, `MCBTODO_REQUIRE_SANDBOX=1 cargo xtask check` passed 741
 tests. Agent registry validation, example Vault validation and the sandbox
 workspace smoke passed.
+
+### Phase 0 Inbox Vault journey, 2026-11-24
+
+The Linux workspace smoke already exercises Rust OS calendar projection,
+Graph Diff review, workflow execution and recovery. The historical workflow
+fixture adds a published revision, its recovered run and a pending deadline
+proposal. The Inbox journey adds a continuous path from capture to a restored
+decision using the same default Vault across CLI, MCP stdio and TUI.
+
+```sh
+cargo build --locked -p mcbtodo -p mcbtodo-daemon -p mcbtodo-worker
+cargo xtask smoke-vault-journey --bin-dir target/debug
+```
+
+The runner copies `tests/fixtures/vault` into a temporary HOME and generates
+the extra Project, Inbox entry and opaque attachment there. It reuses the
+workspace smoke's CLI, MCP and PTY helpers. Standard `cargo xtask smoke`
+runs this journey with or without `--sandbox`. The standalone command runs
+without Bubblewrap or Nushell.
+
+CLI and MCP return the same Inbox UUID and revision. The TUI shows the
+unassigned entry and the exact reviewed UUID, Project and revision before
+approval. Approval retains the source and creates one `todo` Task with
+the derived UUID. An interactive CLI attempt to approve a competing
+proposal reports the stale revision and leaves both Vault content and
+proposal state unchanged. Replaying the accepted MCP request before and
+after approval, and again after restore, returns its original receipt.
+
+Restore into a second temporary HOME is checked by relative path and byte
+content for every Vault file, including the hidden binary attachment. The
+root `.mcbtodo-vault.lock` is excluded as runtime state. The restore also
+preserves both proposals, their applied and pending states, and the
+Inbox–Project and Task–Project relations. The restored TUI shows an empty
+unassigned Inbox and the Task in the Outline.
+
+This sample covers one Linux default-Vault Inbox journey. Direct TUI
+assignment, interruption between publishing the Task and updating the
+Inbox source, external Vaults, and a complete deadline set/clear journey
+remain outside this sample.
+
+On Linux AArch64, both standalone smoke commands and the full workspace
+smoke with each sandbox setting passed. `MCBTODO_REQUIRE_SANDBOX=1 cargo
+xtask check` passed 741 tests. The agent registry, example Vault, and focused
+CLI, MCP and TUI Inbox regressions also passed.
