@@ -84,6 +84,32 @@ uses a stopped Daemon and a private backup as the recovery point. If rollback
 across versions is required, restore the pre-upgrade backup to a fresh home
 and validate it before use.
 
+### Published workflow compatibility
+
+`mcbtodo.workflow-revision/v1` selects compiler semantics v1, covering
+graph parsing, compilation and traversal. The revision loader verifies the
+SHA-256 of the original snapshot bytes and then checks that the binary
+supports those semantics before compiling. Publication and draft proposal
+validation use the same compatibility check. Repeat publication keeps the
+original hash. Backup and restore use the revision loader during validation
+and report incompatible compiler semantics before publishing the destination.
+
+The [historical Vault fixture](../tests/fixtures/workflow-history/README.md)
+records an approval and conditional report run from `a429008`. The regression
+compares the ordered trace, waiting and terminal states, artifact, WorkUnit
+binding, completion evidence and pending proposal. Other valid v1 snapshots
+still load with the v1 compiler. Their original compiler build and prior
+execution semantics cannot be inferred from their content hash. Existing
+step history is checked during run recovery. Workflows with unrecorded
+histories, different branches or external executors lack this fixture's
+compatibility evidence.
+
+An incompatible compiler change needs a new semantics version. A binary
+that drops v1 support rejects v1 snapshots. Use a binary that supports v1
+with a compatible backup to recover that work. Republish a reviewed draft
+as a separate revision when opting into different semantics and retain
+the earlier run IDs and Evidence references as historical records.
+
 ## Backup versus multi-device exchange
 
 With the Daemon stopped, `mcbtodo backup` captures the default Vault, its

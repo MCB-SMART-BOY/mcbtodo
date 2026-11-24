@@ -154,5 +154,12 @@
     For changes to the systemd user unit or its smoke runner, run
     `cargo xtask smoke-systemd --bin-dir target/debug` from a Linux user
     session with Bubblewrap and a reachable user manager.
+    For published workflow parser, compiler or traversal changes, run
+    `cargo xtask smoke-workflow-history --bin-dir target/debug`. Keep the
+    expected output from the original binaries and use `--baseline-bin-dir`
+    when verifying recovery from their committed run state. For incompatible
+    changes, advance the compiler semantics version and explicitly support
+    or reject earlier snapshot schemas. See the
+    [historical fixture](../../tests/fixtures/workflow-history/README.md).
 13. Inspect the final diff and `git status`; do not stage, commit, publish, or
     discard changes unless explicitly requested.

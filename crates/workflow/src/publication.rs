@@ -13,7 +13,10 @@ use std::os::unix::fs::{DirBuilderExt, OpenOptionsExt};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 
-use crate::{ExecutionPlan, ScriptSources, WorkflowError, compile, parse_definition};
+use crate::{
+    ExecutionPlan, ScriptSources, WorkflowError, compile, compile::SEMANTICS_VERSION,
+    parse_definition,
+};
 
 const MAX_SOURCE_BYTES: u64 = 1024 * 1024;
 const MAX_INPUT_BYTES: u64 = 2 * 1024 * 1024;
@@ -39,6 +42,10 @@ pub enum PublicationError {
     InvalidHash(String),
     #[error("workflow revision hash mismatch: expected {expected}, found {actual}")]
     HashMismatch { expected: String, actual: String },
+    #[error(
+        "workflow snapshot requires compiler semantics v{required}, but this binary supports v{active}"
+    )]
+    IncompatibleCompiler { required: u32, active: u32 },
     #[error("encoding workflow revision: {0}")]
     Encode(#[source] serde_json::Error),
     #[error("workflow revision {}: {source}", path.display())]
@@ -202,6 +209,9 @@ impl RevisionStore {
                 path: path.clone(),
                 source,
             })?;
+        snapshot
+            .schema
+            .require_compiler_version(SEMANTICS_VERSION)?;
         let definition =
             parse_definition(&snapshot.graph).map_err(|err| workflow_error(&path, err))?;
         if !definition
@@ -301,6 +311,19 @@ enum SnapshotSchema {
     V1,
 }
 
+impl SnapshotSchema {
+    fn require_compiler_version(&self, active: u32) -> Result<(), PublicationError> {
+        let required = match self {
+            Self::V1 => 1,
+        };
+        if active == required {
+            Ok(())
+        } else {
+            Err(PublicationError::IncompatibleCompiler { required, active })
+        }
+    }
+}
+
 fn capture_draft(graph_path: &Path) -> Result<(WorkflowRevision, Vec<u8>), PublicationError> {
     let path = graph_path
         .canonicalize()
@@ -352,6 +375,9 @@ fn capture_draft(graph_path: &Path) -> Result<(WorkflowRevision, Vec<u8>), Publi
 }
 
 fn validate_snapshot(snapshot: Snapshot) -> Result<(WorkflowRevision, Vec<u8>), PublicationError> {
+    snapshot
+        .schema
+        .require_compiler_version(SEMANTICS_VERSION)?;
     let path = Path::new("<workflow snapshot>");
     let graph_bytes = snapshot.graph.len() as u64;
     if graph_bytes > MAX_SOURCE_BYTES {
@@ -485,5 +511,22 @@ impl Stage {
 impl Drop for Stage {
     fn drop(&mut self) {
         let _ = fs::remove_file(&self.0);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn v1_snapshots_require_v1_compiler_semantics() {
+        SnapshotSchema::V1.require_compiler_version(1).unwrap();
+        assert!(matches!(
+            SnapshotSchema::V1.require_compiler_version(2),
+            Err(PublicationError::IncompatibleCompiler {
+                required: 1,
+                active: 2
+            })
+        ));
     }
 }

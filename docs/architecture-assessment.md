@@ -2108,3 +2108,25 @@ queue revision checks continue to govern writes.
 On Linux AArch64, `MCBTODO_REQUIRE_SANDBOX=1 cargo xtask check` passed 740
 tests. Agent registry validation, the example Vault check, and the sandbox
 workspace smoke passed.
+
+### Historical workflow revision, 2026-11-24
+
+The unmodified `a429008` binaries published a revision for the Sv39 mapping
+WorkUnit and recorded its approval, conditional trace, report artifact,
+completion event and pending deadline proposal in a disposable Vault.
+The current Daemon resumed the approval from the original Daemon's SQLite
+state. The trace, report bytes and stable event fields matched the capture.
+The backup/restore check also compared the full event, bound Markdown,
+snapshot bytes and pending proposal, and retried the run and proposal IDs
+without creating duplicates.
+
+Changing the condition from equality to inequality while retaining compiler
+semantics v1 failed the historical step 3 check. Changing the compiler
+semantics version to v2 caused binding and restore to reject the v1 snapshot
+before changing the WorkUnit or publishing the restore destination. The
+fixture covers this approved host workflow path. Other historical graphs,
+approval outcomes and external executors require separate captures.
+
+On Linux AArch64, `MCBTODO_REQUIRE_SANDBOX=1 cargo xtask check` passed 741
+tests. Agent registry validation, example Vault validation and the sandbox
+workspace smoke passed.

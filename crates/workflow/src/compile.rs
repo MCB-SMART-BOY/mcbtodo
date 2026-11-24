@@ -10,6 +10,10 @@ use crate::{
     },
 };
 
+// Bump for incompatible changes to published graph parsing, compilation or
+// traversal. A snapshot schema selects the semantics it was published with.
+pub(crate) const SEMANTICS_VERSION: u32 = 1;
+
 /// Workflow source bytes keyed by the graph-relative path from [`WorkflowDefinition::source_paths`].
 pub type ScriptSources = BTreeMap<String, Vec<u8>>;
 
