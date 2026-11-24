@@ -164,7 +164,7 @@ impl<'a> CalendarEntry<'a> {
     }
 }
 
-/// A row in the ordered Project, Task, and WorkUnit hierarchy.
+/// A row in the Outline, including standalone WorkItems.
 #[derive(Clone, Debug, Deserialize, Serialize, PartialEq, Eq)]
 pub struct OutlineItem {
     pub id: Id,
@@ -176,6 +176,13 @@ pub struct OutlineItem {
     pub task_id: Option<Id>,
     pub blocked: bool,
     pub revision: String,
+}
+
+impl OutlineItem {
+    /// Only a Project is its own Project context.
+    pub fn is_project(&self) -> bool {
+        self.depth == 0 && self.project_id == Some(self.id)
+    }
 }
 
 /// A captured Markdown Inbox entry and its current assignment.

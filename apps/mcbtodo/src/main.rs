@@ -287,7 +287,7 @@ fn run(cli: Cli) -> Result<()> {
                 let vault = Vault::load(&root, timezone)?;
                 vault_cli::run(command, &root, &vault, &paths)?;
             } else {
-                vault_cli::run_without_snapshot(command, &root, timezone)?;
+                vault_cli::run_without_snapshot(command, &root, timezone, &paths)?;
             }
         }
         Command::Outline { daemon } => {

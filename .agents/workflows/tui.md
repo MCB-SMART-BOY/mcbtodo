@@ -272,6 +272,11 @@ help text.
 For Linux default-Vault Task capture and Project, Deadline, all-day event,
 one-time reminder, and time block creation, exercise the Daemon path with
 `cargo xtask smoke-systemd`. Keep the draft open when the service is absent.
+Send the first Outline and Task capture keys as one PTY write. With a delayed
+Outline response, check that input remains responsive. Verify that pending
+capture uses the restored Project UUID after reordering, displays the Project
+from that response, and submits its revision. Dismiss the request on further
+input and require a new selection if the original Project disappears.
 After an ambiguous response, report the submitted UUID and, for time blocks,
 the submitted interval. Require the user to check the Vault before retrying.
 Check that stale WorkUnit revisions are rejected and a successful save focuses
@@ -295,6 +300,12 @@ Verify that a truncated multi-frame response does not publish partial rows.
 Check that global search can find a document by title and source path from the
 same response and focus it in Outline even when the local snapshot lacks it.
 Check the startup hint and Esc dismissal when the service is offline.
+
+For standalone WorkItem capture, exercise CLI and TUI in both the explicit
+external Vault PTY smoke and the systemd PTY smoke. Match UUID and revision to
+the persisted Markdown on reopen, and compare the original fixture Markdown
+bytes. Stop the transient service to check that default CLI creation requires
+the Daemon. After restart, check the restored view and captured rows.
 
 ## Verification
 

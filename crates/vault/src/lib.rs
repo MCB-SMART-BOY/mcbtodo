@@ -290,6 +290,10 @@ impl Vault {
         self.units.contains_key(&id)
     }
 
+    pub fn is_project(&self, id: Id) -> bool {
+        self.projects.contains_key(&id)
+    }
+
     pub fn is_reminder_target(&self, id: Id) -> bool {
         self.tasks.contains_key(&id) || self.units.contains_key(&id)
     }

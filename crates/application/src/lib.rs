@@ -324,6 +324,21 @@ impl VaultCommands {
         })
     }
 
+    /// Creates a WorkItem without waiting for a competing Vault writer.
+    pub fn try_create_work_item(
+        &self,
+        item: WorkItem,
+        title: String,
+        body: String,
+    ) -> Result<PersistedDocument, WriteError> {
+        validate_markdown(&title, &body).map_err(WriteError::InvalidDocument)?;
+        VaultStore::new(&self.root, self.timezone).try_create_work_item(CreateWorkItem {
+            item,
+            title,
+            body,
+        })
+    }
+
     /// Captures a title-only Task from a remote snapshot without waiting for the writer lock.
     pub fn try_capture_task(
         &self,
@@ -711,7 +726,7 @@ pub enum TargetAction {
 pub fn target_summary(vault: &Vault, id: Id) -> Option<TargetSummary> {
     if let Some(row) = vault.outline().into_iter().find(|row| row.id == id) {
         let kind = match row.depth {
-            0 => TargetKind::Project,
+            0 if vault.is_project(row.id) => TargetKind::Project,
             1 => TargetKind::Task,
             2 => TargetKind::WorkUnit,
             _ => return None,
@@ -736,11 +751,7 @@ pub fn target_summary(vault: &Vault, id: Id) -> Option<TargetSummary> {
 
 /// Resolves the revision only when the target is a Project in this snapshot.
 pub fn project_revision_in_snapshot(vault: &Vault, project_id: Id) -> Option<Revision> {
-    if !vault
-        .outline()
-        .iter()
-        .any(|row| row.depth == 0 && row.id == project_id)
-    {
+    if !vault.is_project(project_id) {
         return None;
     }
     vault.revision(project_id).cloned()
@@ -820,7 +831,7 @@ pub fn project_action_targets(vault: &Vault, action: TargetAction) -> Vec<Target
         .into_iter()
         .filter_map(|row| {
             let kind = match row.depth {
-                0 => TargetKind::Project,
+                0 if vault.is_project(row.id) => TargetKind::Project,
                 1 => TargetKind::Task,
                 2 => TargetKind::WorkUnit,
                 _ => return None,
@@ -1003,7 +1014,7 @@ impl VaultQueries {
         Ok(self
             .outline()?
             .into_iter()
-            .filter(|row| row.depth == 0)
+            .filter(OutlineItem::is_project)
             .map(|row| ProjectSummary {
                 id: row.id,
                 title: row.title,
@@ -1018,7 +1029,7 @@ impl VaultQueries {
         let outline = project_outline(&vault);
         let projects = outline
             .iter()
-            .filter(|row| row.depth == 0)
+            .filter(|row| row.is_project())
             .map(|row| ProjectSummary {
                 id: row.id,
                 title: row.title.clone(),
@@ -2297,6 +2308,33 @@ mod tests {
                 .to_string()
                 .contains("no project with ID")
         );
+    }
+
+    #[test]
+    fn standalone_outline_roots_are_not_project_targets() {
+        let temp = tempfile::tempdir().unwrap();
+        let root = temp.path().join("vault");
+        copy_example_vault(&root);
+        let zone = chrono_tz::Asia::Shanghai;
+        let id = Id::new_v4();
+        VaultCommands::new(&root, zone)
+            .create_work_item(WorkItem::new(id), "Independent".into(), String::new())
+            .unwrap();
+        let vault = Vault::load(&root, zone).unwrap();
+        assert!(target_summary(&vault, id).is_none());
+        assert!(project_revision_in_snapshot(&vault, id).is_none());
+        let candidates = project_action_targets(&vault, TargetAction::CaptureTask);
+        assert!(candidates.iter().any(|row| row.id == PROJECT_ID));
+        assert!(!candidates.iter().any(|row| row.id == id));
+        let queries = VaultQueries::new(&root, zone);
+        assert!(
+            !queries
+                .list_projects()
+                .unwrap()
+                .iter()
+                .any(|row| row.id == id)
+        );
+        assert!(queries.focus_report_context(Some(id)).is_err());
     }
 
     #[test]

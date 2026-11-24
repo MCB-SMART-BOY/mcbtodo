@@ -502,7 +502,7 @@ fn default_task_capture_keeps_the_form_when_the_daemon_is_absent() {
 #[cfg(target_os = "linux")]
 #[test]
 fn task_capture_uses_the_revision_displayed_by_the_daemon_outline() -> Result<()> {
-    use std::{os::unix::net::UnixListener, thread};
+    use std::{os::unix::net::UnixListener, sync::mpsc::channel, thread};
 
     use mcbtodo_domain::OutlineItem;
     use mcbtodo_protocol::{Request, Response, wire};
@@ -529,10 +529,12 @@ fn task_capture_uses_the_revision_displayed_by_the_daemon_outline() -> Result<()
         blocked: false,
         revision: remote_revision.clone(),
     };
+    let (release, wait) = channel();
     let peer = thread::spawn(move || -> Result<Request> {
         let (mut stream, _) = listener.accept()?;
         stream.set_read_timeout(Some(Duration::from_secs(2)))?;
         assert!(matches!(wire::read(&mut stream)?, Request::Outline { .. }));
+        wait.recv_timeout(Duration::from_secs(3))?;
         wire::write_outline(&mut stream, vec![row])?;
 
         let (mut stream, _) = listener.accept()?;
@@ -549,13 +551,25 @@ fn task_capture_uses_the_revision_displayed_by_the_daemon_outline() -> Result<()
     });
     let mut state = State::new(day("2026-11-25"));
     let mut vault = Workspace::daemon(vault.timezone(), paths.clone());
-    state.switch(View::Outline, &vault);
+    let Workspace::Daemon { views, .. } = &mut vault else {
+        unreachable!()
+    };
+    views.enable_outline_loader();
+    assert_eq!(press(&mut state, &vault, " ul ct"), Action::Continue);
+    assert_eq!(state.view, View::Outline);
+    let loading = super::calendar_tests::screen(&state, &vault, 80, 16);
+    assert!(loading.contains("Loading Outline"), "{loading}");
+    assert_eq!(press(&mut state, &vault, ":help\n"), Action::Continue);
+    assert!(matches!(state.overlay, Overlay::Help(_)));
+    press(&mut state, &vault, "\x1b ct");
+    release.send(())?;
+    poll_outline_reply(&mut state, &mut vault);
     let displayed = super::calendar_tests::screen(&state, &vault, 80, 16);
     assert!(
         displayed.contains("Edited in another client"),
         "{displayed}"
     );
-    let Action::CreateTask(request) = press(&mut state, &vault, " ctWrite tests\n") else {
+    let Action::CreateTask(request) = press(&mut state, &vault, "Write tests\n") else {
         panic!("expected Task capture");
     };
     state.create_task(&root, &mut vault, &paths, request);
@@ -567,6 +581,121 @@ fn task_capture_uses_the_revision_displayed_by_the_daemon_outline() -> Result<()
     assert!(matches!(state.overlay, Overlay::CreateForm(_)));
     assert!(state.message.contains("Project changed"));
     assert_eq!(Vault::load(&root, ZONE)?.outline().len(), 1);
+    Ok(())
+}
+
+#[cfg(target_os = "linux")]
+fn poll_outline_reply(state: &mut State, vault: &mut Workspace) {
+    let deadline = std::time::Instant::now() + Duration::from_secs(3);
+    while !state.poll_outline(vault) {
+        assert!(
+            std::time::Instant::now() < deadline,
+            "Outline reply did not arrive"
+        );
+        std::thread::sleep(Duration::from_millis(5));
+    }
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+fn pending_task_capture_survives_refresh_by_project_identity_or_requires_reselection() -> Result<()>
+{
+    use std::{os::unix::net::UnixListener, sync::mpsc::channel, thread};
+
+    use mcbtodo_protocol::{Request, wire};
+
+    for (removed, cancel) in [(false, false), (true, false), (false, true)] {
+        let home = tempfile::tempdir()?;
+        let paths = WorkspacePaths::from_home(home.path().to_owned());
+        paths.initialize()?;
+        let fixture = tests::fixture();
+        let rows = fixture.outline()?;
+        let mut first = rows[0].clone();
+        let mut selected = first.clone();
+        selected.id = rows[1].id;
+        selected.project_id = Some(selected.id);
+        selected.title = "Selected project".into();
+        first.title = "Other project".into();
+        let original = vec![first.clone(), selected.clone()];
+        let mut stale = selected.clone();
+        stale.title = "Stale project title".into();
+        selected.title = "Refreshed project".into();
+        selected.revision = "b".repeat(64);
+        let expected_id = selected.id;
+        let expected_revision = selected.revision.clone();
+        let updated = if removed {
+            vec![first]
+        } else {
+            vec![selected, first]
+        };
+
+        let listener = UnixListener::bind(paths.socket_path())?;
+        let (release_stale, wait_stale) = channel();
+        let (release_updated, wait_updated) = channel();
+        let peer = thread::spawn(move || -> Result<()> {
+            for (rows, wait) in [
+                (original, None),
+                (vec![stale], Some(wait_stale)),
+                (updated, Some(wait_updated)),
+            ] {
+                let (mut stream, _) = listener.accept()?;
+                stream.set_read_timeout(Some(Duration::from_secs(2)))?;
+                assert!(matches!(wire::read(&mut stream)?, Request::Outline { .. }));
+                if let Some(wait) = wait {
+                    wait.recv_timeout(Duration::from_secs(3))?;
+                }
+                wire::write_outline(&mut stream, rows)?;
+            }
+            Ok(())
+        });
+        let mut vault = Workspace::daemon(ZONE, paths);
+        let Workspace::Daemon { views, .. } = &mut vault else {
+            unreachable!()
+        };
+        views.enable_outline_loader();
+        let mut state = State::new(day("2026-11-25"));
+        press(&mut state, &vault, " ul");
+        poll_outline_reply(&mut state, &mut vault);
+        press(&mut state, &vault, "j");
+        assert_eq!(state.selected_document(&vault), Some(expected_id));
+        state.refresh_daemon_views(&mut vault);
+        press(&mut state, &vault, ":create task\n");
+        state.refresh_daemon_views(&mut vault);
+        release_stale.send(())?;
+        poll_outline_reply(&mut state, &mut vault);
+        assert!(matches!(state.overlay, Overlay::None));
+        assert_eq!(state.document_id, Some(expected_id));
+        if cancel {
+            press(&mut state, &vault, "\x1b");
+        }
+        release_updated.send(())?;
+        poll_outline_reply(&mut state, &mut vault);
+
+        if cancel || removed {
+            assert!(matches!(state.overlay, Overlay::None));
+            assert!(state.pending_task_capture.is_none());
+            if removed {
+                assert!(state.message.contains("Select a Project"));
+            }
+        } else {
+            let displayed = super::calendar_tests::screen(&state, &vault, 80, 16);
+            assert!(
+                displayed.contains("New task · Refreshed project"),
+                "{displayed}"
+            );
+            let Action::CreateTask(request) = press(&mut state, &vault, "Write tests\n") else {
+                panic!("expected Task capture in the same Project");
+            };
+            assert_eq!(
+                request.schedule,
+                creation::Schedule::Task {
+                    project_id: expected_id,
+                    expected_revision: creation::ProjectRevision::Daemon(expected_revision),
+                }
+            );
+        }
+        peer.join().unwrap()?;
+    }
     Ok(())
 }
 

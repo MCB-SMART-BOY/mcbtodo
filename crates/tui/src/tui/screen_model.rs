@@ -796,7 +796,7 @@ impl OutlineScreenModel {
                 .map(|row| OutlineRow {
                     indent: ["", "  ", "    "][row.depth.min(2)],
                     title: display_line(&row.title),
-                    is_project: row.depth == 0,
+                    is_project: row.is_project(),
                     blocked: row.blocked,
                 })
                 .collect(),
@@ -915,7 +915,10 @@ impl<'a> CreationScreenModel<'a> {
             creation::Kind::WorkItem => None,
         };
         Self {
-            title: format!(" New {} ", form.kind.label().to_lowercase()),
+            title: match &form.task_project {
+                Some(project) => format!(" New task · {} ", display_line(&project.title)),
+                None => format!(" New {} ", form.kind.label().to_lowercase()),
+            },
             fields,
             selected: form.selected,
             guidance,

@@ -11,8 +11,8 @@ use chrono::{DateTime, FixedOffset};
 use chrono_tz::Tz;
 use mcbtodo_application::ProjectPlan;
 use mcbtodo_domain::{
-    CalendarItem, DependencyOperation, Id, InboxSummary, OutlineItem, WorkUnitDependencyPreview,
-    WorkUnitGraphNode,
+    CalendarItem, DependencyOperation, Id, InboxSummary, OutlineItem, Priority,
+    WorkUnitDependencyPreview, WorkUnitGraphNode,
     time::{DateSpan, DateTimeSpan, Deadline},
 };
 use mcbtodo_platform::WorkspacePaths;
@@ -236,10 +236,19 @@ pub fn create_work_item(
     paths: &WorkspacePaths,
     id: Id,
     title: String,
+    body: String,
+    priority: Priority,
+    tags: Vec<String>,
 ) -> Result<bool, WriteFailure> {
     submit_write(
         paths,
-        Request::CreateWorkItem { item_id: id, title },
+        Request::CreateWorkItem {
+            item_id: id,
+            title,
+            body,
+            priority,
+            tags,
+        },
         |response| match response {
             Response::WorkItemCreated { item_id, synced } if item_id == id => Some(synced),
             _ => None,

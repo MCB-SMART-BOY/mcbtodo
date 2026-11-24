@@ -223,6 +223,7 @@ pub(crate) fn run_without_snapshot(
     command: Command,
     root: &Path,
     timezone: chrono_tz::Tz,
+    paths: &WorkspacePaths,
 ) -> Result<()> {
     match command {
         Command::CaptureInbox { document } => {
@@ -240,19 +241,32 @@ pub(crate) fn run_without_snapshot(
         }
         Command::CreateWorkItem { document, priority } => {
             let id = document.id.unwrap_or_else(Id::new_v4);
-            let result = VaultCommands::new(root, timezone).create_work_item(
-                WorkItem {
+            let priority = priority.into();
+            if daemon_client::owns_vault(paths, root)? {
+                let synced = daemon_client::create_work_item(
+                    paths,
                     id,
-                    project_id: None,
-                    parent_id: None,
-                    status: Default::default(),
-                    priority: priority.into(),
-                    tags: document.tags,
-                },
-                document.title,
-                document.body,
-            )?;
-            println!("{}", result.id);
+                    document.title,
+                    document.body,
+                    priority,
+                    document.tags,
+                )
+                .with_context(|| format!("creating WorkItem {id}"))?;
+                if !synced {
+                    eprintln!("WorkItem {id} published but directory sync could not be confirmed");
+                }
+            } else {
+                VaultCommands::new(root, timezone).create_work_item(
+                    WorkItem {
+                        priority,
+                        tags: document.tags,
+                        ..WorkItem::new(id)
+                    },
+                    document.title,
+                    document.body,
+                )?;
+            }
+            println!("{id}");
         }
         Command::ListWorkItems => {
             let vault = Vault::load(root, timezone)?;
