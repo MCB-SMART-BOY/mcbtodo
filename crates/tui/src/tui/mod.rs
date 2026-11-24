@@ -38,7 +38,7 @@ use mcbtodo_application::{
     CalendarItem, InboxSummary, OutlineItem, VaultCommands, project_calendar, project_inbox,
     project_revision_in_snapshot,
 };
-use mcbtodo_client::daemon_client::TimerOperation;
+use mcbtodo_client::{daemon_client::TimerOperation, proposal::Proposal};
 use mcbtodo_domain::{CalendarKind, Id, Occurrence, WorkItemSource, WorkItemStatus, time::Span};
 #[cfg(test)]
 use mcbtodo_platform::AppConfig;
@@ -244,7 +244,7 @@ enum Action {
         status: WorkItemStatus,
     },
     Proposals(proposal_review::Request),
-    ApplyProposal(Id),
+    ApplyProposal(Rc<Proposal>),
     Workflow(workflow::Operation),
     TriageInbox {
         inbox_id: Id,
@@ -1480,13 +1480,14 @@ impl State {
         root: &Path,
         vault: &mut Workspace,
         paths: &WorkspacePaths,
-        id: Id,
+        reviewed: &Proposal,
     ) {
+        let id = reviewed.id;
         let zone = vault.timezone();
         let apply = mcbtodo_client::proposal::Queue::open(root, zone, paths)
-            .and_then(|queue| crate::proposal::apply_interactively(&queue, id));
+            .and_then(|queue| crate::proposal::apply_reviewed_interactively(&queue, reviewed));
         if let Err(error) = apply {
-            self.message = format!("Proposal apply failed · {error:#}");
+            self.message = self.proposals.failure_message("apply", &error);
             return;
         }
 
@@ -1499,7 +1500,7 @@ impl State {
         self.proposals.detail = None;
         if let Err(error) =
             self.proposals
-                .execute(root, zone, paths, proposal_review::Request::List)
+                .execute(root, zone, paths, &proposal_review::Request::List)
         {
             // The write succeeded even if the queue could not be refreshed.
             self.proposals.rows.clear();

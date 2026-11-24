@@ -135,6 +135,11 @@ and `x`. At 24×5, keep the selected proposal and command input visible
 together. Verify that Esc restores the same preview, a list command issued
 from a detail does not act on the row behind it, and a held Enter does not
 repeat a decision.
+In the PTY smoke, replace the proposal under the same UUID after the detail
+opens and, for approval, again as a separate case while confirmation is
+waiting. Verify both entry points report a conflict and require a new review
+without writing the queue or Vault. Verify that both decisions work after
+opening the current record and that approval still requires typing `apply`.
 Wrap proposal detail at grapheme boundaries by default. At 24×5, test that
 Page Down reaches the continuation of a mixed-language line, End reveals the
 last content row, and Home restores the first row. Preserve unwrapped

@@ -372,6 +372,175 @@ fn verify_first_run(smoke: &Smoke<'_>) -> Result<()> {
     Ok(())
 }
 
+fn exercise_proposal_review_conflicts(root: &Path, bin_dir: &Path) -> Result<()> {
+    let mut failures = Vec::new();
+    for (approve, change_at_prompt, keys) in [
+        (true, false, "a"),
+        (true, false, ":proposal approve\r"),
+        (true, true, "a"),
+        (true, true, ":proposal approve\r"),
+        (false, false, "x"),
+        (false, false, ":proposal reject\r"),
+    ] {
+        let timing = if change_at_prompt {
+            "during confirmation"
+        } else {
+            "after showing detail"
+        };
+        match proposal_review_conflict(root, bin_dir, approve, change_at_prompt, keys) {
+            Ok(()) => println!("Proposal review passed for {keys:?} with a change {timing}"),
+            Err(error) => failures.push(format!("{keys:?}, change {timing}: {error:#}")),
+        }
+    }
+    ensure!(failures.is_empty(), "{}", failures.join("\n"));
+    Ok(())
+}
+
+fn proposal_review_conflict(
+    root: &Path,
+    bin_dir: &Path,
+    approve: bool,
+    change_at_prompt: bool,
+    keys: &str,
+) -> Result<()> {
+    let home = tempfile::tempdir()?;
+    let smoke = Smoke {
+        bin_dir,
+        home: home.path().to_owned(),
+    };
+    let paths = smoke.paths();
+    paths.initialize()?;
+    let relative = "projects/rust-os/project.md";
+    let source = paths.vault_root().join(relative);
+    let project = source.parent().context("fixture project directory")?;
+    fs::create_dir_all(project)?;
+    fs::copy(root.join("tests/fixtures/vault").join(relative), &source)?;
+    let original = fs::read(&source)?;
+    let queued = smoke.mcp_call(
+        "propose_capture_task",
+        json!({"project_id": RUST_OS_PROJECT, "title": "Reviewed task", "body": "Fixture body."}),
+    )?;
+    let id = queued["proposal_id"].as_str().context("proposal UUID")?;
+    let directory = paths.proposals_dir();
+    let proposal_path = directory.join(format!("{id}.json"));
+    let mut changed: Value = serde_json::from_slice(&fs::read(&proposal_path)?)?;
+    let result_id = changed["result_id"].as_str().context("result UUID")?;
+    let target = project.join("tasks").join(format!("{result_id}.md"));
+    changed["operation"]["title"] = json!("Replacement task");
+    let replacement = serde_json::to_vec(&changed)?;
+    let replace_record = || -> Result<()> {
+        let _lock = fs::OpenOptions::new()
+            .write(true)
+            .open(directory.join(".lock"))?;
+        _lock.lock()?;
+        fs::write(&proposal_path, &replacement)?;
+        Ok(())
+    };
+
+    let mut command = smoke.command("mcbtodo");
+    command.args(["--timezone", "UTC", "tui", "--date", "2026-11-20"]);
+    let (mut child, mut master) = Smoke::terminal(command, TERMINAL_SIZE)?;
+    let mut terminal = TERMINAL_SIZE.parser();
+    let mut wait = |master: &mut fs::File, marker| {
+        wait_for_terminal_marker(&mut child, master, &mut terminal, marker)
+    };
+    wait(&mut master, "Month")?;
+    master.write_all(b":proposals\r")?;
+    wait(&mut master, "Enter review")?;
+    master.write_all(b"\r")?;
+    wait(&mut master, "a approve")?;
+    wait(&mut master, "Reviewed task")?;
+    if !change_at_prompt {
+        replace_record()?;
+    }
+    master.write_all(keys.as_bytes())?;
+    if approve {
+        wait(&mut master, "Type 'apply' to confirm: ")?;
+        if change_at_prompt {
+            replace_record()?;
+        }
+        master.write_all(b"apply\n")?;
+    }
+    let expected = "Enter to review again";
+    poll("proposal decision result", || {
+        let mut chunk = Vec::new();
+        read_terminal(&mut master, &mut chunk)?;
+        terminal.process(&chunk);
+        let screen = terminal.screen().contents();
+        Ok([
+            expected,
+            "Applied proposal",
+            "Rejected proposal",
+            "proposal changed during review",
+        ]
+        .iter()
+        .any(|marker| screen.contains(marker)))
+    })?;
+    let after: Value = serde_json::from_slice(&fs::read(&proposal_path)?)?;
+    ensure!(
+        fs::read(&proposal_path)? == replacement
+            && fs::read_dir(&directory)?.count() == 2
+            && fs::read(&source)? == original
+            && fs::read_dir(project)?.count() == 1,
+        "stale decision changed the queue or Vault (status {}, task created {})",
+        after["status"],
+        target.exists()
+    );
+    let feedback = terminal.screen().contents();
+    ensure!(
+        feedback.contains(expected),
+        "Missing review prompt:\n{feedback}"
+    );
+
+    master.write_all(b"\r")?;
+    wait_for_terminal_marker(&mut child, &mut master, &mut terminal, "Replacement task")?;
+    wait_for_terminal_marker(&mut child, &mut master, &mut terminal, "a approve")?;
+    master.write_all(keys.as_bytes())?;
+    if approve {
+        wait_for_terminal_marker(
+            &mut child,
+            &mut master,
+            &mut terminal,
+            "Type 'apply' to confirm: ",
+        )?;
+        master.write_all(b"apply\n")?;
+    }
+    wait_for_terminal_marker(
+        &mut child,
+        &mut master,
+        &mut terminal,
+        if approve {
+            "Applied proposal"
+        } else {
+            "Rejected proposal"
+        },
+    )?;
+    let receipt = smoke.json(&["proposal", "show", id])?;
+    if approve {
+        ensure!(
+            receipt["status"] == "applied"
+                && fs::read_to_string(&target)?.contains("Replacement task"),
+            "the current review did not apply the replacement task"
+        );
+    } else {
+        ensure!(
+            receipt["status"] == "rejected" && fs::read_dir(project)?.count() == 1,
+            "the current review did not reject the replacement without a Vault write"
+        );
+    }
+    master.write_all(b"\x1b")?;
+    wait_for_terminal_marker(&mut child, &mut master, &mut terminal, "NORMAL")?;
+    master.write_all(b"q")?;
+    poll("TUI exit after proposal review", || {
+        let Some(status) = child.0.try_wait()? else {
+            return Ok(false);
+        };
+        ensure!(status.success(), "TUI exited with {status}");
+        Ok(true)
+    })
+}
+
+
 fn exercise_planning(smoke: &Smoke<'_>, rust_os: &Path) -> Result<(String, String)> {
     let projects = smoke.mcp_call("list_projects", json!({}))?;
     ensure!(

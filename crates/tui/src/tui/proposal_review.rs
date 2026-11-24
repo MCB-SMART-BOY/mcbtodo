@@ -1,4 +1,4 @@
-use std::{collections::BTreeMap, fmt::Write, path::Path};
+use std::{collections::BTreeMap, fmt::Write, path::Path, rc::Rc};
 
 use anyhow::Result;
 use chrono_tz::Tz;
@@ -10,13 +10,13 @@ use sha2::{Digest, Sha256};
 use super::{Action, command::ProposalCommand, move_row, review::PannableReview};
 use mcbtodo_application::graph_diff::GraphDiff;
 
-use mcbtodo_client::proposal::{Operation, Proposal, Queue, Status};
+use mcbtodo_client::proposal::{Operation, Proposal, Queue, ReviewConflict, Status};
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Debug, PartialEq, Eq)]
 pub(super) enum Request {
     List,
     Show(Id),
-    Reject(Id),
+    Reject(Rc<Proposal>),
 }
 
 pub(super) fn label(proposal: &Proposal) -> String {
@@ -110,7 +110,7 @@ fn workflow_preview(draft: &mcbtodo_workflow::WorkflowDraft) -> String {
 pub(super) struct Detail {
     pub text: String,
     pub kind: DetailKind,
-    pending: Option<Id>,
+    pending: Option<Rc<Proposal>>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -157,15 +157,17 @@ impl Review {
             (
                 ProposalCommand::Approve,
                 Some(Detail {
-                    pending: Some(id), ..
+                    pending: Some(reviewed),
+                    ..
                 }),
-            ) => Action::ApplyProposal(*id),
+            ) => Action::ApplyProposal(Rc::clone(reviewed)),
             (
                 ProposalCommand::Reject,
                 Some(Detail {
-                    pending: Some(id), ..
+                    pending: Some(reviewed),
+                    ..
                 }),
-            ) => Action::Proposals(Request::Reject(*id)),
+            ) => Action::Proposals(Request::Reject(Rc::clone(reviewed))),
             _ => Action::Continue,
         }
     }
@@ -204,7 +206,7 @@ impl Review {
         root: &Path,
         zone: Tz,
         paths: &WorkspacePaths,
-        request: Request,
+        request: &Request,
     ) -> Result<()> {
         let queue = Queue::open(root, zone, paths);
         match request {
@@ -220,7 +222,7 @@ impl Review {
                     .unwrap_or(0);
             }
             Request::Show(id) => {
-                let record = queue?.review(id)?;
+                let record = queue?.review(*id)?;
                 let mut text = match (&record.operation, record.graph_diff()) {
                     (_, Some(graph)) => graph_preview(graph, &record.target_title),
                     (Operation::PublishWorkflow { draft }, None) => workflow_preview(draft),
@@ -270,20 +272,29 @@ impl Review {
                     pending: (record.status == Status::Pending
                         || (record.status == Status::Applying
                             && record.workflow_revision().is_some()))
-                    .then_some(id),
+                    .then(|| Rc::new(record)),
                 });
                 self.viewport = PannableReview::default();
             }
-            Request::Reject(id) => {
+            Request::Reject(reviewed) => {
                 let queue = queue?;
-                queue.reject(id)?;
+                queue.reject_reviewed(reviewed)?;
                 self.detail = None;
-                if let Some(row) = self.rows.iter_mut().find(|row| row.id == id) {
-                    *row = queue.review(id)?;
+                if let Some(row) = self.rows.iter_mut().find(|row| row.id == reviewed.id) {
+                    *row = queue.review(reviewed.id)?;
                 }
             }
         }
         Ok(())
+    }
+
+    pub fn failure_message(&mut self, action: &str, error: &anyhow::Error) -> String {
+        if error.is::<ReviewConflict>() {
+            self.detail = None;
+            "Proposal changed · Enter to review again".into()
+        } else {
+            format!("Proposal {action} failed · {error:#}")
+        }
     }
 }
 
@@ -324,13 +335,36 @@ mod tests {
         code: KeyCode,
     ) -> Action {
         let action = state.handle(KeyEvent::new(code, KeyModifiers::NONE), vault);
-        if let Action::Proposals(request) = action {
+        if let Action::Proposals(request) = &action {
             state
                 .proposals
                 .execute(Path::new(ROOT), ZONE, paths, request)
                 .unwrap();
         }
         action
+    }
+
+    fn capture_proposal() -> Rc<Proposal> {
+        let home = tempfile::tempdir().unwrap();
+        let paths = WorkspacePaths::from_home(home.path().to_owned());
+        let operation = Operation::CaptureTask {
+            project_id: "10000000-0000-4000-8000-000000000001".parse().unwrap(),
+            title: "Review example".into(),
+            body: String::new(),
+        };
+        let id = submit(Path::new(ROOT), ZONE, &paths, operation, None)
+            .unwrap()
+            .proposal_id;
+        read_proposal(&paths, id)
+    }
+
+    fn read_proposal(paths: &WorkspacePaths, id: Id) -> Rc<Proposal> {
+        Rc::new(
+            Queue::open(Path::new(ROOT), ZONE, paths)
+                .unwrap()
+                .review(id)
+                .unwrap(),
+        )
     }
 
     fn type_command(state: &mut State, vault: &Workspace, input: &str) {
@@ -457,7 +491,8 @@ mod tests {
             .position(|row| row.id == second)
             .unwrap();
         let approve = press(&mut state, KeyCode::Char('a'));
-        assert_eq!(approve, Action::ApplyProposal(first));
+        let reviewed = read_proposal(&paths, first);
+        assert_eq!(approve, Action::ApplyProposal(Rc::clone(&reviewed)));
         type_command(&mut state, &vault, "proposal approve");
         let held_enter =
             KeyEvent::new_with_kind(KeyCode::Enter, KeyModifiers::NONE, KeyEventKind::Repeat);
@@ -467,7 +502,7 @@ mod tests {
 
         assert_eq!(
             command(&mut state, "proposal reject"),
-            Action::Proposals(Request::Reject(first))
+            Action::Proposals(Request::Reject(reviewed))
         );
         let queue = Queue::open(Path::new(ROOT), ZONE, &paths).unwrap();
         assert_eq!(queue.review(first).unwrap().status, Status::Rejected);
@@ -508,7 +543,7 @@ mod tests {
         state.proposals.detail = Some(Detail {
             text: "中文 Rust review".into(),
             kind: DetailKind::GraphDiff,
-            pending: Some("20000000-0000-4000-8000-000000000001".parse().unwrap()),
+            pending: Some(capture_proposal()),
         });
         let pending = screen(&state);
         assert!(pending.contains("中文 Rust review"));
@@ -530,11 +565,11 @@ mod tests {
         let vault = fixture();
         let mut state = State::new("2026-11-20".parse().unwrap());
         state.overlay = Overlay::Proposals;
-        let id = "20000000-0000-4000-8000-000000000001".parse().unwrap();
+        let record = capture_proposal();
         state.proposals.detail = Some(Detail {
             text: "中文 Rust 1234567890  END\nlast · 完成\n".into(),
             kind: DetailKind::Proposal,
-            pending: Some(id),
+            pending: Some(Rc::clone(&record)),
         });
         let press =
             |state: &mut State, code| state.handle(KeyEvent::new(code, KeyModifiers::NONE), &vault);
@@ -589,7 +624,7 @@ mod tests {
         assert_eq!(screen(&state, &vault, 24, 5), first);
         assert_eq!(
             press(&mut state, KeyCode::Char('a')),
-            Action::ApplyProposal(id)
+            Action::ApplyProposal(record)
         );
     }
 
@@ -700,7 +735,7 @@ mod tests {
         );
         assert_eq!(
             press(&mut state, KeyCode::Char('a')),
-            Action::ApplyProposal(id)
+            Action::ApplyProposal(read_proposal(&paths, id))
         );
         press(&mut state, KeyCode::Esc);
         assert_eq!(press(&mut state, KeyCode::Char('a')), Action::Continue);
@@ -762,7 +797,7 @@ bindings:
         assert!(narrow.contains("id: tui-reviewed-workflow"));
         assert_eq!(
             press(&mut state, KeyCode::Char('a')),
-            Action::ApplyProposal(id)
+            Action::ApplyProposal(read_proposal(&paths, id))
         );
     }
 
@@ -795,9 +830,10 @@ bindings:
         assert!(report.contains("09:00:00 +08:00"));
         assert!(report.contains("11:00:00 +08:00"));
         assert!(report.contains("Availability · Free"));
+        let reviewed = read_proposal(&paths, id);
         assert_eq!(
             press(&mut state, KeyCode::Char('x')),
-            Action::Proposals(Request::Reject(id))
+            Action::Proposals(Request::Reject(reviewed))
         );
         assert!(screen(&state, &vault, 80, 24).contains("rejected · Schedule time block"));
         press(&mut state, KeyCode::Enter);
@@ -845,7 +881,7 @@ bindings:
         assert!(detail.contains("Rust OS"));
         assert_eq!(
             press(&mut state, KeyCode::Char('a')),
-            Action::ApplyProposal(id)
+            Action::ApplyProposal(read_proposal(&paths, id))
         );
     }
 }

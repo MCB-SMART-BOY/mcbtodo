@@ -2153,15 +2153,23 @@ validation, Agent registry validation, and the sandbox smoke passed.
 
 Proposal list shortcuts and `:proposal refresh` and `:proposal review`
 dispatch the same typed actions. Detail shortcuts and `:proposal approve` and
-`:proposal reject` use the same typed actions and the displayed detail ID.
+`:proposal reject` carry the same record used to render the detail.
 The prompt keeps the list or preview visible, and cancel returns to the same
 context. A list or decision command cannot act on the selection behind an
-open preview or on a read-only detail. The existing approval handoff and
-queue revision checks continue to govern writes.
+open preview or on a read-only detail. Approval hands off that record to the
+terminal confirmation. The queue compares it under the queue lock before
+applying or rejecting. A conflict closes the stale detail and asks for a new
+review.
 
-On Linux AArch64, `MCBTODO_REQUIRE_SANDBOX=1 cargo xtask check` passed 740
-tests. Agent registry validation, the example Vault check, and the sandbox
-workspace smoke passed.
+The Linux AArch64 PTY smoke changed a pending proposal under the same UUID
+after displaying the detail and, in separate approval cases, while `apply`
+confirmation was waiting. Six cases cover both shortcuts and both commands.
+Each case verified that the conflict left the queue and fixture Vault
+untouched and that reopening the latest record allowed the decision. The
+client regression also verified final-status conflicts and unchanged legacy
+receipt replay. `MCBTODO_REQUIRE_SANDBOX=1 cargo xtask check` passed 741 tests.
+Agent registry validation, example Vault validation, and sandbox workspace
+smoke passed.
 
 ### Historical workflow revision, 2026-11-24
 
