@@ -110,7 +110,7 @@ fn workflow_preview(draft: &mcbtodo_workflow::WorkflowDraft) -> String {
 pub(super) struct Detail {
     pub text: String,
     pub kind: DetailKind,
-    pending: Option<Rc<Proposal>>,
+    reviewed: Rc<Proposal>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -122,8 +122,21 @@ pub(super) enum DetailKind {
 
 impl Detail {
     pub fn can_approve(&self) -> bool {
-        self.pending.is_some()
+        matches!(self.reviewed.requires_approval(), Ok(true))
     }
+
+    pub fn can_reject(&self) -> bool {
+        self.reviewed.status == Status::Pending
+    }
+}
+
+#[derive(Default)]
+enum ListStatus {
+    #[default]
+    Available,
+    Unavailable {
+        selected: Option<Id>,
+    },
 }
 
 #[derive(Default)]
@@ -132,10 +145,14 @@ pub(super) struct Review {
     pub row: usize,
     pub detail: Option<Detail>,
     pub viewport: PannableReview,
-    pub list_unavailable: bool,
+    list_status: ListStatus,
 }
 
 impl Review {
+    pub fn list_unavailable(&self) -> bool {
+        matches!(self.list_status, ListStatus::Unavailable { .. })
+    }
+
     pub fn command_for_key(&self, key: KeyEvent) -> Option<ProposalCommand> {
         match (self.detail.is_some(), key.code, key.kind) {
             (false, KeyCode::Char('r'), _) => Some(ProposalCommand::Refresh),
@@ -154,20 +171,12 @@ impl Review {
                     Action::Proposals(Request::Show(row.id))
                 })
             }
-            (
-                ProposalCommand::Approve,
-                Some(Detail {
-                    pending: Some(reviewed),
-                    ..
-                }),
-            ) => Action::ApplyProposal(Rc::clone(reviewed)),
-            (
-                ProposalCommand::Reject,
-                Some(Detail {
-                    pending: Some(reviewed),
-                    ..
-                }),
-            ) => Action::Proposals(Request::Reject(Rc::clone(reviewed))),
+            (ProposalCommand::Approve, Some(detail)) if detail.can_approve() => {
+                Action::ApplyProposal(Rc::clone(&detail.reviewed))
+            }
+            (ProposalCommand::Reject, Some(detail)) if detail.can_reject() => {
+                Action::Proposals(Request::Reject(Rc::clone(&detail.reviewed)))
+            }
             _ => Action::Continue,
         }
     }
@@ -211,14 +220,26 @@ impl Review {
         let queue = Queue::open(root, zone, paths);
         match request {
             Request::List => {
-                let previous = self.rows.get(self.row).map(|row| row.id);
-                let rows = queue.and_then(|queue| queue.list());
-                self.list_unavailable = rows.is_err();
-                self.rows = rows?;
+                let selected = match self.list_status {
+                    ListStatus::Available => self.rows.get(self.row).map(|row| row.id),
+                    ListStatus::Unavailable { selected } => selected,
+                };
+                match queue.and_then(|queue| queue.list()) {
+                    Ok(rows) => {
+                        self.rows = rows;
+                        self.list_status = ListStatus::Available;
+                    }
+                    Err(error) => {
+                        self.rows.clear();
+                        self.row = 0;
+                        self.list_status = ListStatus::Unavailable { selected };
+                        return Err(error);
+                    }
+                }
                 self.row = self
                     .rows
                     .iter()
-                    .position(|row| Some(row.id) == previous)
+                    .position(|row| Some(row.id) == selected)
                     .unwrap_or(0);
             }
             Request::Show(id) => {
@@ -269,10 +290,7 @@ impl Review {
                     } else {
                         DetailKind::Proposal
                     },
-                    pending: (record.status == Status::Pending
-                        || (record.status == Status::Applying
-                            && record.workflow_revision().is_some()))
-                    .then(|| Rc::new(record)),
+                    reviewed: Rc::new(record),
                 });
                 self.viewport = PannableReview::default();
             }
@@ -344,7 +362,7 @@ mod tests {
         action
     }
 
-    fn capture_proposal() -> Rc<Proposal> {
+    fn capture_proposal(status: Status) -> Rc<Proposal> {
         let home = tempfile::tempdir().unwrap();
         let paths = WorkspacePaths::from_home(home.path().to_owned());
         let operation = Operation::CaptureTask {
@@ -355,7 +373,9 @@ mod tests {
         let id = submit(Path::new(ROOT), ZONE, &paths, operation, None)
             .unwrap()
             .proposal_id;
-        read_proposal(&paths, id)
+        let mut record = read_proposal(&paths, id);
+        Rc::get_mut(&mut record).unwrap().status = status;
+        record
     }
 
     fn read_proposal(paths: &WorkspacePaths, id: Id) -> Rc<Proposal> {
@@ -376,6 +396,181 @@ mod tests {
                 ),
                 Action::Continue
             );
+        }
+    }
+
+    #[test]
+    fn failed_proposal_refresh_disables_review_and_recovers_focus_by_uuid() {
+        use std::fs;
+
+        let home = tempfile::tempdir().unwrap();
+        let paths = WorkspacePaths::from_home(home.path().to_owned());
+        let vault = fixture();
+        let mut ids = ["First fixture", "Second fixture", "Third fixture"].map(|title| {
+            let operation = Operation::CaptureTask {
+                project_id: "10000000-0000-4000-8000-000000000001".parse().unwrap(),
+                title: title.into(),
+                body: String::new(),
+            };
+            submit(Path::new(ROOT), ZONE, &paths, operation, None)
+                .unwrap()
+                .proposal_id
+        });
+        ids.sort_unstable();
+        let mut state = State::new("2026-11-20".parse().unwrap());
+        let press =
+            |state: &mut State, code| state.handle(KeyEvent::new(code, KeyModifiers::NONE), &vault);
+        let execute = |state: &mut State, request: &Request| {
+            state
+                .proposals
+                .execute(Path::new(ROOT), ZONE, &paths, request)
+        };
+
+        type_command(&mut state, &vault, "proposals");
+        assert_eq!(
+            press(&mut state, KeyCode::Enter),
+            Action::Proposals(Request::List)
+        );
+        execute(&mut state, &Request::List).unwrap();
+        press(&mut state, KeyCode::Down);
+        press(&mut state, KeyCode::Down);
+        assert_eq!(
+            press(&mut state, KeyCode::Enter),
+            Action::Proposals(Request::Show(ids[2]))
+        );
+
+        // An unrelated malformed queue record prevents a complete list read.
+        let broken = paths.proposals_dir().join(format!("{}.json", ids[0]));
+        fs::write(&broken, b"{").unwrap();
+        assert_eq!(
+            press(&mut state, KeyCode::Char('r')),
+            Action::Proposals(Request::List)
+        );
+        assert!(execute(&mut state, &Request::List).is_err());
+        for (width, height) in [(80, 24), (28, 6)] {
+            let unavailable = screen(&state, &vault, width, height);
+            assert!(
+                unavailable.contains("Proposal list unavailable"),
+                "{unavailable}"
+            );
+            assert!(!unavailable.contains("Enter review"), "{unavailable}");
+            assert!(!unavailable.contains("Capture task"), "{unavailable}");
+        }
+        assert_eq!(press(&mut state, KeyCode::Enter), Action::Continue);
+        type_command(&mut state, &vault, "proposal review");
+        assert_eq!(press(&mut state, KeyCode::Enter), Action::Continue);
+        assert!(state.proposals.detail.is_none());
+
+        type_command(&mut state, &vault, "proposal refresh");
+        assert_eq!(
+            press(&mut state, KeyCode::Enter),
+            Action::Proposals(Request::List)
+        );
+        assert!(execute(&mut state, &Request::List).is_err());
+        fs::remove_file(broken).unwrap();
+        execute(&mut state, &Request::List).unwrap();
+        assert_eq!(state.proposals.row, 1);
+        assert!(screen(&state, &vault, 80, 24).contains("Enter review"));
+        type_command(&mut state, &vault, "proposal review");
+        assert_eq!(
+            press(&mut state, KeyCode::Enter),
+            Action::Proposals(Request::Show(ids[2]))
+        );
+        assert_eq!(
+            press(&mut state, KeyCode::Enter),
+            Action::Proposals(Request::Show(ids[2]))
+        );
+        execute(&mut state, &Request::Show(ids[2])).unwrap();
+        assert!(screen(&state, &vault, 80, 24).contains("x reject"));
+    }
+
+    #[test]
+    fn proposal_decision_eligibility_matches_status_and_operation() {
+        use std::fs;
+
+        let home = tempfile::tempdir().unwrap();
+        let paths = WorkspacePaths::from_home(home.path().to_owned());
+        let vault = fixture();
+        let capture = || Operation::CaptureTask {
+            project_id: "10000000-0000-4000-8000-000000000001".parse().unwrap(),
+            title: "Review example".into(),
+            body: String::new(),
+        };
+        for (operation, status, can_approve, can_reject) in [
+            (capture(), Status::Pending, true, true),
+            (workflow_operation(), Status::Pending, true, true),
+            (capture(), Status::Applying, false, false),
+            (capture(), Status::Applied, false, false),
+            (capture(), Status::Rejected, false, false),
+            (workflow_operation(), Status::Applied, false, false),
+            (workflow_operation(), Status::Rejected, false, false),
+            (workflow_operation(), Status::Applying, true, false),
+        ] {
+            let id = submit(Path::new(ROOT), ZONE, &paths, operation, None)
+                .unwrap()
+                .proposal_id;
+            let path = paths.proposals_dir().join(format!("{id}.json"));
+            let mut record: serde_json::Value =
+                serde_json::from_slice(&fs::read(&path).unwrap()).unwrap();
+            record["status"] = json!(status);
+            fs::write(&path, serde_json::to_vec(&record).unwrap()).unwrap();
+            let reviewed = read_proposal(&paths, id);
+            let mut state = State::new("2026-11-20".parse().unwrap());
+            state.overlay = Overlay::Proposals;
+            state
+                .proposals
+                .execute(Path::new(ROOT), ZONE, &paths, &Request::Show(id))
+                .unwrap();
+            let press = |state: &mut State, code| {
+                state.handle(KeyEvent::new(code, KeyModifiers::NONE), &vault)
+            };
+            for (key, command, expected) in [
+                (
+                    'a',
+                    "proposal approve",
+                    if can_approve {
+                        Action::ApplyProposal(Rc::clone(&reviewed))
+                    } else {
+                        Action::Continue
+                    },
+                ),
+                (
+                    'x',
+                    "proposal reject",
+                    if can_reject {
+                        Action::Proposals(Request::Reject(Rc::clone(&reviewed)))
+                    } else {
+                        Action::Continue
+                    },
+                ),
+            ] {
+                assert_eq!(
+                    press(&mut state, KeyCode::Char(key)),
+                    expected,
+                    "{status:?}: {key}"
+                );
+                type_command(&mut state, &vault, command);
+                assert_eq!(
+                    press(&mut state, KeyCode::Enter),
+                    expected,
+                    "{status:?}: {command}"
+                );
+            }
+            for (width, height) in [(80, 24), (24, 5)] {
+                let detail = screen(&state, &vault, width, height);
+                let footer = detail.lines().last().unwrap();
+                assert_eq!(
+                    footer.contains("a approve"),
+                    can_approve,
+                    "{status:?}: {detail}"
+                );
+                assert_eq!(
+                    footer.contains("x reject"),
+                    can_reject,
+                    "{status:?}: {detail}"
+                );
+                assert!(footer.contains("Esc"), "{status:?}: {detail}");
+            }
         }
     }
 
@@ -543,7 +738,7 @@ mod tests {
         state.proposals.detail = Some(Detail {
             text: "中文 Rust review".into(),
             kind: DetailKind::GraphDiff,
-            pending: Some(capture_proposal()),
+            reviewed: capture_proposal(Status::Pending),
         });
         let pending = screen(&state);
         assert!(pending.contains("中文 Rust review"));
@@ -552,7 +747,7 @@ mod tests {
             "a approve  x reject Esc"
         );
 
-        state.proposals.detail.as_mut().unwrap().pending = None;
+        state.proposals.detail.as_mut().unwrap().reviewed = capture_proposal(Status::Applied);
         let read_only = screen(&state);
         assert_eq!(
             read_only.lines().last().unwrap().trim(),
@@ -565,11 +760,11 @@ mod tests {
         let vault = fixture();
         let mut state = State::new("2026-11-20".parse().unwrap());
         state.overlay = Overlay::Proposals;
-        let record = capture_proposal();
+        let record = capture_proposal(Status::Pending);
         state.proposals.detail = Some(Detail {
             text: "中文 Rust 1234567890  END\nlast · 完成\n".into(),
             kind: DetailKind::Proposal,
-            pending: Some(Rc::clone(&record)),
+            reviewed: Rc::clone(&record),
         });
         let press =
             |state: &mut State, code| state.handle(KeyEvent::new(code, KeyModifiers::NONE), &vault);
@@ -639,7 +834,7 @@ mod tests {
                 "abcdefghij".repeat(6)
             ),
             kind: DetailKind::Proposal,
-            pending: None,
+            reviewed: capture_proposal(Status::Applied),
         });
         let press =
             |state: &mut State, code| state.handle(KeyEvent::new(code, KeyModifiers::NONE), &vault);
@@ -673,7 +868,7 @@ mod tests {
         state.proposals.detail = Some(Detail {
             text: format!("{}目标{}\nLast line", "x".repeat(44), "y".repeat(32)),
             kind: DetailKind::Proposal,
-            pending: None,
+            reviewed: capture_proposal(Status::Applied),
         });
         let draw = |state: &State, width, height| screen(state, &vault, width, height);
         draw(&state, 24, 5);
@@ -741,11 +936,7 @@ mod tests {
         assert_eq!(press(&mut state, KeyCode::Char('a')), Action::Continue);
     }
 
-    #[test]
-    fn workflow_proposal_review_shows_graph_source_digest_and_text() {
-        let home = tempfile::tempdir().unwrap();
-        let paths = WorkspacePaths::from_home(home.path().to_owned());
-        let vault = fixture();
+    fn workflow_operation() -> Operation {
         let graph = r#"schema: mcbtodo.workflow/v1
 id: tui-reviewed-workflow
 name: TUI reviewed workflow
@@ -767,16 +958,19 @@ bindings:
         let source = b"print 'review this exact source'\n";
         let mut sources = mcbtodo_workflow::ScriptSources::new();
         sources.insert("scripts/check.nu".to_owned(), source.to_vec());
-        let draft = mcbtodo_workflow::WorkflowDraft::new(graph.to_owned(), sources).unwrap();
-        let id = submit(
-            Path::new(ROOT),
-            ZONE,
-            &paths,
-            Operation::PublishWorkflow { draft },
-            None,
-        )
-        .unwrap()
-        .proposal_id;
+        Operation::PublishWorkflow {
+            draft: mcbtodo_workflow::WorkflowDraft::new(graph.to_owned(), sources).unwrap(),
+        }
+    }
+
+    #[test]
+    fn workflow_proposal_review_shows_graph_source_digest_and_text() {
+        let home = tempfile::tempdir().unwrap();
+        let paths = WorkspacePaths::from_home(home.path().to_owned());
+        let vault = fixture();
+        let id = submit(Path::new(ROOT), ZONE, &paths, workflow_operation(), None)
+            .unwrap()
+            .proposal_id;
         let mut state = State::new("2026-11-20".parse().unwrap());
         let press = |state: &mut State, code| review(state, &vault, &paths, code);
         press(&mut state, KeyCode::Char(' '));
