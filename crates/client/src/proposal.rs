@@ -343,6 +343,18 @@ pub struct Queue {
     directory: PathBuf,
 }
 
+/// The proposal no longer matches the record displayed for review.
+#[derive(Debug)]
+pub struct ReviewConflict;
+
+impl std::fmt::Display for ReviewConflict {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("proposal changed during review")
+    }
+}
+
+impl std::error::Error for ReviewConflict {}
+
 impl Queue {
     pub fn open(root: &Path, timezone: Tz, paths: &WorkspacePaths) -> Result<Self> {
         ensure!(
@@ -491,7 +503,16 @@ impl Queue {
 
     pub fn reject(&self, id: Id) -> Result<()> {
         let _lock = lock_queue(&self.directory)?;
-        let mut record = self.review(id)?;
+        self.commit_rejection(self.review(id)?)
+    }
+
+    /// Reject only the exact record displayed by the caller.
+    pub fn reject_reviewed(&self, reviewed: &Proposal) -> Result<()> {
+        let _lock = lock_queue(&self.directory)?;
+        self.commit_rejection(self.review_for_decision(reviewed)?)
+    }
+
+    fn commit_rejection(&self, mut record: Proposal) -> Result<()> {
         if record.status == Status::Rejected {
             return sync_dir(&self.directory);
         }
@@ -500,16 +521,34 @@ impl Queue {
         self.persist(&record, true)
     }
 
-    /// Commit the exact record approved by the caller.
-    /// The caller acquires approval before calling this method.
+    /// Commit the exact record approved by the caller, or replay an existing receipt.
     pub fn apply(&self, reviewed: &Proposal) -> Result<Vec<Id>> {
         let _lock = lock_queue(&self.directory)?;
-        let mut record = self.review(reviewed.id)?;
+        let record = self.review(reviewed.id)?;
         if !record.requires_approval()? {
             sync_dir(&self.directory)?;
             return Ok(record.result_ids());
         }
         ensure!(&record == reviewed, "proposal changed during review");
+        self.commit_approval(record)
+    }
+
+    /// Commit only the exact record displayed and approved by the caller.
+    pub fn apply_reviewed(&self, reviewed: &Proposal) -> Result<Vec<Id>> {
+        let _lock = lock_queue(&self.directory)?;
+        let record = self.review_for_decision(reviewed)?;
+        ensure!(record.requires_approval()?, "proposal is already applied");
+        self.commit_approval(record)
+    }
+
+    // Decision callers hold the queue lock across the read and commit.
+    fn review_for_decision(&self, reviewed: &Proposal) -> Result<Proposal> {
+        self.read(reviewed.id)?
+            .filter(|record| self.matches(record) && record == reviewed)
+            .ok_or_else(|| ReviewConflict.into())
+    }
+
+    fn commit_approval(&self, mut record: Proposal) -> Result<Vec<Id>> {
         record.operation.validate(record.timezone)?;
 
         if let Operation::PublishWorkflow { draft } = &record.operation {
@@ -1691,6 +1730,68 @@ bindings:
                 .source(proposal.result_id.unwrap())
                 .is_none()
         );
+    }
+
+    #[test]
+    fn reviewed_decisions_require_the_current_proposal_even_after_a_final_receipt() {
+        let fixture = Fixture::new();
+        let reviewed = fixture.capture();
+        let mut changed = fixture.queue.review(reviewed.id).unwrap();
+        let Operation::CaptureTask { title, .. } = &mut changed.operation else {
+            panic!("expected a task capture proposal");
+        };
+        *title = "Replacement task".into();
+        {
+            let _lock = lock_queue(&fixture.queue.directory).unwrap();
+            fixture.queue.persist(&changed, true).unwrap();
+        }
+        let path = fixture.queue.path(reviewed.id);
+        let pending = fs::read(&path).unwrap();
+        assert!(
+            fixture
+                .queue
+                .apply_reviewed(&reviewed)
+                .unwrap_err()
+                .is::<ReviewConflict>()
+        );
+        assert!(
+            fixture
+                .queue
+                .reject_reviewed(&reviewed)
+                .unwrap_err()
+                .is::<ReviewConflict>()
+        );
+        assert_eq!(fs::read(&path).unwrap(), pending);
+        let result_id = changed.result_id.unwrap();
+        assert!(fixture.vault().source(result_id).is_none());
+
+        assert_eq!(fixture.queue.apply_reviewed(&changed).unwrap(), [result_id]);
+        let applied = fs::read(&path).unwrap();
+        assert!(
+            fixture
+                .queue
+                .apply_reviewed(&changed)
+                .unwrap_err()
+                .is::<ReviewConflict>()
+        );
+        // Existing clients may replay the receipt, even with the old review.
+        assert_eq!(fixture.queue.apply(&reviewed).unwrap(), [result_id]);
+        assert_eq!(fs::read(&path).unwrap(), applied);
+
+        let pending = fixture.capture();
+        fixture.queue.reject_reviewed(&pending).unwrap();
+        let path = fixture.queue.path(pending.id);
+        let rejected = fs::read(&path).unwrap();
+        assert!(
+            fixture
+                .queue
+                .reject_reviewed(&pending)
+                .unwrap_err()
+                .is::<ReviewConflict>()
+        );
+        fixture.queue.reject(pending.id).unwrap();
+        assert_eq!(fs::read(&path).unwrap(), rejected);
+        assert!(fixture.vault().source(pending.result_id.unwrap()).is_none());
     }
 
     #[test]
