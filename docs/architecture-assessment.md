@@ -2216,3 +2216,14 @@ On Linux AArch64, both standalone smoke commands and the full workspace
 smoke with each sandbox setting passed. `MCBTODO_REQUIRE_SANDBOX=1 cargo
 xtask check` passed 741 tests. The agent registry, example Vault, and focused
 CLI, MCP and TUI Inbox regressions also passed.
+
+The follow-up proposal availability check reproduced two failures on candidate
+`533188db69c61b7e791370a349e7f2fed8aa8d50`. A failed list read left stale rows
+and the Enter hint visible. An Applying workflow review dispatched a reject
+request. The Linux AArch64 PTY smoke verified that both review entry points
+stay inactive during a failed refresh and the selected UUID returns at its new
+row after recovery. At 100×30 and 28×6, Applying workflow details offered
+approval and ignored both reject entry points. Confirmation published the
+reviewed revision. The focused tests also cover Pending, other Applying, and
+terminal states. The six review-conflict PTY cases passed again.
+`MCBTODO_REQUIRE_SANDBOX=1 cargo xtask check` passed 743 tests.

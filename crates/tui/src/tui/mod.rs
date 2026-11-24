@@ -1340,8 +1340,6 @@ impl State {
                 .execute(root, zone, paths, &proposal_review::Request::List)
         {
             // The write succeeded even if the queue could not be refreshed.
-            self.proposals.rows.clear();
-            self.proposals.row = 0;
             message.push_str(&format!(" · Proposal list refresh failed · {error:#}"));
         }
         self.message = message;

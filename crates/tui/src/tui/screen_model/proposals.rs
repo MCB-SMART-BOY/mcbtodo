@@ -30,13 +30,20 @@ impl<'a> ProposalScreenModel<'a> {
                 DetailKind::GraphDiff => " Graph Diff ",
                 DetailKind::WorkflowSnapshot => " Workflow snapshot ",
             };
-            let (full_hint, compact_hint) = if detail.can_approve() {
-                (
+            let (full_hint, compact_hint) = match (detail.can_approve(), detail.can_reject()) {
+                (true, true) => (
                     "a approve  x reject  Esc list  jk scroll  w wrap",
                     "a approve  x reject Esc",
-                )
-            } else {
-                ("Esc list  jk scroll  w wrap", "Esc list  jk  w wrap")
+                ),
+                (true, false) => (
+                    "a approve  Esc list  jk scroll  w wrap",
+                    "a approve  Esc list",
+                ),
+                (false, true) => (
+                    "x reject  Esc list  jk scroll  w wrap",
+                    "x reject  Esc list",
+                ),
+                (false, false) => ("Esc list  jk scroll  w wrap", "Esc list  jk  w wrap"),
             };
             (
                 ProposalPanel::Detail {
@@ -47,8 +54,8 @@ impl<'a> ProposalScreenModel<'a> {
                 full_hint,
                 compact_hint,
             )
-        } else if review.rows.is_empty() {
-            let message = if review.list_unavailable {
+        } else if review.list_unavailable() || review.rows.is_empty() {
+            let message = if review.list_unavailable() {
                 "Proposal list unavailable"
             } else {
                 "No proposals for this Vault and timezone"
