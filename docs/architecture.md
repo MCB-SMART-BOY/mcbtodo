@@ -27,6 +27,10 @@ TUI 退出后后台任务继续运行。Daemon 委派脚本和 Agent 节点给�
 | `mcbtodo-worker` (`apps/mcbtodo-worker`) | 按单次 attempt 运行的 Linux Worker。通过受限协议接收固定输入，复用 Agent 与脚本执行适配器，不拥有队列、Vault 或运行数据库。 |
 | `mcbtodo-xtask` (`xtask`) | 仓库检查、隔离及 systemd 冒烟测试、发行打包、开发用 AI harness 与 workflow 的选择和准备；仅供仓库开发，不发布到 crates.io。 |
 
+Workflow 发布快照 schema 约束编译器语义。`RevisionStore` 校验原始内容的
+SHA-256 后，只将快照交给支持该语义版本的编译器。Daemon 运行与备份、恢复的
+校验共享此入口。兼容范围和历史 fixture 见[存储与同步模型](storage-and-sync.md#published-workflow-compatibility)。
+
 crate 的完整命名规则见[命名规范](naming.md)。
 所有文档的用途和变更同步规则见[文档索引](README.md)。
 

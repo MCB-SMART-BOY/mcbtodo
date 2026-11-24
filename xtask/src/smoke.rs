@@ -28,6 +28,9 @@ use rustix::{
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
 
+mod workflow_history;
+pub(crate) use workflow_history::run as workflow_history;
+
 const GRAPH: &str = r##"
 schema: mcbtodo.workflow/v1
 id: smoke
@@ -74,6 +77,7 @@ const RUST_OS_PROJECT: &str = "10000000-0000-4000-8000-000000000001";
 const MEMORY_TASK: &str = "20000000-0000-4000-8000-000000000001";
 
 pub(crate) fn run(root: &Path, bin_dir: &Path, sandbox: bool) -> Result<()> {
+    workflow_history(root, bin_dir, None)?;
     let temp = tempfile::tempdir()?;
     let home = temp.path().join("home");
     fs::create_dir(&home)?;
