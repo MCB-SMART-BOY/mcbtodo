@@ -73,6 +73,11 @@ enum FocusIdentity {
     },
 }
 
+#[derive(Clone, Copy)]
+struct PendingTaskCapture {
+    project_id: Option<Id>,
+}
+
 impl FocusIdentity {
     fn document_id(self) -> Id {
         match self {
@@ -247,6 +252,7 @@ struct State {
     anchor: Option<NaiveDate>,
     view: View,
     overlay: Overlay,
+    pending_task_capture: Option<PendingTaskCapture>,
     row: usize,
     document_id: Option<Id>,
     calendar_focus: Option<FocusIdentity>,
@@ -270,6 +276,7 @@ impl State {
             anchor: None,
             view: View::Month,
             overlay: Overlay::None,
+            pending_task_capture: None,
             row: 0,
             document_id: None,
             calendar_focus: None,
@@ -515,12 +522,8 @@ impl State {
             Command::Create(kind) => {
                 let form = match kind {
                     creation::Kind::Task => {
-                        let Some((project_id, revision)) = self.selected_project_revision(vault)
-                        else {
-                            self.message = "Select a Project in Outline to capture a Task".into();
-                            return Action::Continue;
-                        };
-                        creation::Form::task(project_id, revision)
+                        self.open_task_capture(vault, None);
+                        return Action::Continue;
                     }
                     creation::Kind::Reminder => {
                         self.overlay = Overlay::None;
@@ -611,6 +614,9 @@ impl State {
             } else {
                 Continue
             };
+        }
+        if self.pending_task_capture.take().is_some() {
+            self.message.clear();
         }
         if matches!(
             self.overlay,
@@ -1193,26 +1199,54 @@ impl State {
             .clone())
     }
 
-    fn selected_project_revision(
-        &self,
-        vault: &Workspace,
-    ) -> Option<(Id, creation::ProjectRevision)> {
+    fn selected_project(&self, vault: &Workspace) -> Result<Option<creation::TaskProject>> {
         if self.view != View::Outline {
-            return None;
+            return Ok(None);
         }
-        match vault {
-            Workspace::Daemon { .. } => {
-                let rows = self.outline_rows(vault).ok()?;
-                let row = rows.get(self.row).filter(|row| row.depth == 0)?;
-                Some((
-                    row.id,
-                    creation::ProjectRevision::Daemon(row.revision.clone()),
-                ))
-            }
+        let rows = self.outline_rows(vault)?;
+        let Some(row) = rows.get(self.row).filter(|row| row.depth == 0) else {
+            return Ok(None);
+        };
+        let revision = match vault {
+            Workspace::Daemon { .. } => creation::ProjectRevision::Daemon(row.revision.clone()),
             Workspace::Local(local) => {
-                let id = self.selected_document(vault)?;
-                project_revision_in_snapshot(local, id)
-                    .map(|revision| (id, creation::ProjectRevision::Local(revision)))
+                let Some(revision) = project_revision_in_snapshot(local, row.id) else {
+                    return Ok(None);
+                };
+                creation::ProjectRevision::Local(revision)
+            }
+        };
+        Ok(Some(creation::TaskProject {
+            id: row.id,
+            title: row.title.clone(),
+            revision,
+        }))
+    }
+
+    fn open_task_capture(&mut self, vault: &Workspace, pending: Option<PendingTaskCapture>) {
+        match self.selected_project(vault) {
+            Ok(Some(project))
+                if pending
+                    .and_then(|intent| intent.project_id)
+                    .is_none_or(|id| id == project.id) =>
+            {
+                self.message.clear();
+                self.overlay = Overlay::CreateForm(creation::Form::task(project));
+            }
+            Ok(_) => {
+                self.message = "Select a Project in Outline to capture a Task".into();
+            }
+            Err(error) if error.is::<daemon_views::OutlineLoading>() => {
+                // No row numbers survive a refresh. Keep the retained focus, if any,
+                // and resolve the target only after the active snapshot restores it.
+                self.pending_task_capture = Some(pending.unwrap_or(PendingTaskCapture {
+                    project_id: self.document_id,
+                }));
+                self.overlay = Overlay::None;
+                self.message = "Waiting for Project list · Any key cancels Task capture".into();
+            }
+            Err(error) => {
+                self.message = format!("Cannot load Projects · {error:#} · r reload");
             }
         }
     }
@@ -1296,6 +1330,9 @@ impl State {
         }
         if received_rows && let Overlay::Picker { row, .. } = &mut self.overlay {
             *row = 0;
+        }
+        if let Some(pending) = self.pending_task_capture.take() {
+            self.open_task_capture(vault, Some(pending));
         }
         true
     }

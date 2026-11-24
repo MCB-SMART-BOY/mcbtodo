@@ -913,7 +913,10 @@ impl<'a> CreationScreenModel<'a> {
             creation::Kind::Task => None,
         };
         Self {
-            title: format!(" New {} ", form.kind.label().to_lowercase()),
+            title: match &form.task_project {
+                Some(project) => format!(" New task · {} ", display_line(&project.title)),
+                None => format!(" New {} ", form.kind.label().to_lowercase()),
+            },
             fields,
             selected: form.selected,
             guidance,

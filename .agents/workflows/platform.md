@@ -95,7 +95,11 @@ Run the systemd smoke only in a Linux user session with a reachable user manager
 It opens the TUI twice against the same service and verifies that the focus
 session advances between clients. It captures a Task through the service and
 reads it back from the Vault. It exercises checkpoint recovery after the
-service restarts.
+service restarts. With `home_view = "restore_last_view"` set in the isolated
+workspace, it verifies that a fresh TUI restores Outline while the service is
+stopped and saves Day on exit. An explicit start of a new transient unit
+against that workspace lets the next TUI restore Day and read the captured
+Task.
 
 For Cargo installation changes, verify all three binaries in the same Cargo
 `bin` directory. Run the installed `mcbtodo-daemon install-service` outside the

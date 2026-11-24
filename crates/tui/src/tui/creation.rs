@@ -41,7 +41,7 @@ pub(super) struct Form {
     pub kind: Kind,
     pub fields: Vec<Field>,
     pub selected: usize,
-    task_project: Option<(Id, ProjectRevision)>,
+    pub(super) task_project: Option<TaskProject>,
     reminder: Option<(Tz, Option<Id>)>,
 }
 
@@ -89,6 +89,12 @@ pub(super) enum Schedule {
 pub(super) enum ProjectRevision {
     Local(Revision),
     Daemon(String),
+}
+
+pub(super) struct TaskProject {
+    pub(super) id: Id,
+    pub(super) title: String,
+    pub(super) revision: ProjectRevision,
 }
 
 impl ProjectRevision {
@@ -145,12 +151,12 @@ impl Form {
         }
     }
 
-    pub(super) fn task(project_id: Id, expected_revision: ProjectRevision) -> Self {
+    pub(super) fn task(project: TaskProject) -> Self {
         Self {
             kind: Kind::Task,
             fields: vec![Field::new("Title", None)],
             selected: 0,
-            task_project: Some((project_id, expected_revision)),
+            task_project: Some(project),
             reminder: None,
         }
     }
@@ -196,15 +202,15 @@ impl Form {
             return Err((0, "Enter a title".into()));
         }
         if matches!(self.kind, Kind::Task) {
-            let (project_id, expected_revision) = self
+            let project = self
                 .task_project
                 .as_ref()
                 .expect("task form has a destination Project");
             return Ok(Submission {
                 title: title.to_owned(),
                 schedule: Schedule::Task {
-                    project_id: *project_id,
-                    expected_revision: expected_revision.clone(),
+                    project_id: project.id,
+                    expected_revision: project.revision.clone(),
                 },
             });
         }

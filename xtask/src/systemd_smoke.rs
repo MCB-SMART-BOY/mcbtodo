@@ -7,7 +7,7 @@ use std::{
 };
 
 use anyhow::{Context, Result, bail, ensure};
-use mcbtodo_platform::WorkspacePaths;
+use mcbtodo_platform::{HomeViewPolicy, WorkspacePaths};
 use serde_json::Value;
 
 const WORK_UNIT: &str = "30000000-0000-4000-8000-000000000002";
@@ -46,34 +46,11 @@ pub(crate) fn run(root: &Path, bin_dir: &Path) -> Result<()> {
         &WorkspacePaths::from_home(smoke.workspace.clone()).vault_root(),
     )?;
 
-    let mut service = UserService {
-        name: format!(
-            "{}.service",
-            directory
-                .file_name()
-                .context("missing staging name")?
-                .display()
-        ),
-        diagnostics: true,
-    };
-    checked_output(
-        Command::new("systemd-run")
-            .args(["--user", "--collect"])
-            .arg(format!("--unit={}", service.name))
-            .args([
-                "--property=Type=exec",
-                "--property=Restart=on-failure",
-                "--property=RestartSec=3s",
-                "--property=NoNewPrivileges=yes",
-                "--property=UMask=0077",
-            ])
-            .arg("--")
-            .arg(&smoke.bwrap)
-            .args(["--unsetenv", "DBUS_SESSION_BUS_ADDRESS"])
-            .args(smoke.sandbox_args())
-            .arg(directory.join("mcbtodo-daemon")),
-        "starting the transient user service",
-    )?;
+    let unit_prefix = directory
+        .file_name()
+        .context("missing staging name")?
+        .display();
+    let mut service = UserService::start(&smoke, format!("{unit_prefix}.service"))?;
 
     smoke.wait_for_timer("idle with no session", |status| {
         status["state"] == "idle" && status.get("session").is_some_and(Value::is_null)
@@ -104,6 +81,7 @@ pub(crate) fn run(root: &Path, bin_dir: &Path) -> Result<()> {
         smoke.client(),
         &[
             ("Month", " ul ct"),
+            ("New task · Rust OS", ""),
             ("Title", &format!("{CAPTURED_TASK}\r")),
             ("Task saved", "q"),
         ],
@@ -116,7 +94,8 @@ pub(crate) fn run(root: &Path, bin_dir: &Path) -> Result<()> {
         smoke.client(),
         &[
             ("Month", &format!(":search {CAPTURED_TASK}\r")),
-            (" Picker ", "\r"),
+            (&format!("›   {CAPTURED_TASK}"), "\r"),
+            ("Outline  ", ""),
             (&format!("›   {CAPTURED_TASK}"), "q"),
         ],
     )?;
@@ -137,10 +116,12 @@ pub(crate) fn run(root: &Path, bin_dir: &Path) -> Result<()> {
         &[
             ("Month", " ui"),
             ("Inbox is empty", &format!(":search {INBOX_NOTE}\r")),
-            (" Picker ", "\r"),
+            (&format!("›   {INBOX_NOTE}"), "\r"),
+            ("Outline  ", ""),
             (&format!("›   {INBOX_NOTE}"), "q"),
         ],
     )?;
+    println!("First Task capture and fresh-client Task/Inbox readback passed");
 
     const CAPTURED_EVENT: &str = "All-day event from systemd smoke";
     let mut client = smoke.client();
@@ -324,22 +305,58 @@ pub(crate) fn run(root: &Path, bin_dir: &Path) -> Result<()> {
         "Markdown focus report omitted the date or WorkUnit"
     );
     smoke.cli(&["timer", "stop"])?;
-    checked_output(
-        &mut service.systemctl(&["stop"]),
-        "stopping the transient service",
-    )?;
-    let mut client = smoke.client();
-    client.args(["tui", "--date", "2026-12-01"]);
+
+    let paths = WorkspacePaths::from_home(smoke.workspace.clone());
+    let snapshot = paths.read_app_config_snapshot()?;
+    let mut config = snapshot
+        .value()
+        .copied()
+        .map_err(|error| anyhow::anyhow!("{error:#}"))?;
+    config.home_view = HomeViewPolicy::RestoreLastView;
+    paths.save_config(&snapshot, config)?;
     crate::smoke::drive_default_tui(
-        client,
+        smoke.tui_on("2026-12-01"),
         &[
+            ("Month  2026-12-01", ":view outline\r"),
+            (CAPTURED_TASK, "q"),
+        ],
+    )?;
+    expect_saved_view(&paths, "outline")?;
+
+    service.stop()?;
+    crate::smoke::drive_default_tui(
+        smoke.tui_on("2026-12-01"),
+        &[
+            ("Outline  2026-12-01", ""),
             ("Start mcbtodo-daemon", ":view day\r"),
             ("Day  2026-12-01", "q"),
         ],
     )?;
-    service.diagnostics = false;
+    expect_saved_view(&paths, "day")?;
+    let unavailable = smoke
+        .cli(&["timer", "status", "--json"])
+        .expect_err("the daemon must remain unavailable after reopening and quitting the TUI");
+    ensure!(
+        format!("{unavailable:#}").contains("Start mcbtodo-daemon"),
+        "unexpected error while checking that the daemon stayed stopped: {unavailable:#}"
+    );
+    println!("Stopped-service reopen restored Outline and saved Day while offline");
+
+    // A collected transient unit cannot be started again by name. Explicitly
+    // launch a new unit against the same isolated workspace.
+    let mut restarted = UserService::start(&smoke, format!("{unit_prefix}-reopen.service"))?;
+    smoke.wait_for_timer("idle after the explicit start", |status| {
+        status["state"] == "idle"
+    })?;
+    crate::smoke::drive_default_tui(
+        smoke.tui_on("2026-12-01"),
+        &[("Day  2026-12-01", ":view outline\r"), (CAPTURED_TASK, "q")],
+    )?;
+    expect_saved_view(&paths, "outline")?;
+    restarted.stop()?;
+    println!("Explicit service start restored Day and preserved the captured Task");
     println!(
-        "systemd user service smoke passed (TUI reopen, calendar reads, Task, Project, deadline, all-day event and time block creation, reminder Inbox, timer recovery, and focus report)"
+        "systemd user service smoke passed (TUI reopen and last-view restore, calendar reads, Task, Project, deadline, all-day event and time block creation, reminder Inbox, timer recovery, and focus report)"
     );
     Ok(())
 }
@@ -377,6 +394,12 @@ impl SystemdSmoke<'_> {
         command
     }
 
+    fn tui_on(&self, day: &str) -> Command {
+        let mut command = self.client();
+        command.args(["tui", "--date", day]);
+        command
+    }
+
     fn read_timer_in_tui(&self, session_id: &str) -> Result<()> {
         crate::smoke::drive_default_tui(self.client(), &[("Month", " ti"), (session_id, "q")])
     }
@@ -409,12 +432,53 @@ impl SystemdSmoke<'_> {
     }
 }
 
+fn expect_saved_view(paths: &WorkspacePaths, view: &str) -> Result<()> {
+    let saved = paths.read_state_file(&paths.last_view_path())?;
+    ensure!(saved == view, "expected saved view {view}, found {saved:?}");
+    Ok(())
+}
+
 struct UserService {
     name: String,
     diagnostics: bool,
 }
 
 impl UserService {
+    fn start(smoke: &SystemdSmoke<'_>, name: String) -> Result<Self> {
+        let service = Self {
+            name,
+            diagnostics: true,
+        };
+        checked_output(
+            Command::new("systemd-run")
+                .args(["--user", "--collect"])
+                .arg(format!("--unit={}", service.name))
+                .args([
+                    "--property=Type=exec",
+                    "--property=Restart=on-failure",
+                    "--property=RestartSec=3s",
+                    "--property=NoNewPrivileges=yes",
+                    "--property=UMask=0077",
+                ])
+                .arg("--")
+                .arg(&smoke.bwrap)
+                .args(["--unsetenv", "DBUS_SESSION_BUS_ADDRESS"])
+                .args(smoke.sandbox_args())
+                .arg(smoke.directory.join("mcbtodo-daemon")),
+            "starting the transient user service",
+        )?;
+        Ok(service)
+    }
+
+    fn stop(&mut self) -> Result<()> {
+        checked_output(
+            &mut self.systemctl(&["stop"]),
+            "stopping the transient service",
+        )?;
+        self.diagnostics = false;
+        Ok(())
+    }
+
     fn systemctl(&self, args: &[&str]) -> Command {
         let mut command = Command::new("systemctl");
         command.arg("--user").args(args).arg(&self.name);
