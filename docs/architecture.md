@@ -106,7 +106,8 @@ CLI 和 TUI 共用[客户端 IPC 模块](../crates/client/src/daemon_client.rs)�
 [Daemon 的请求分派](../apps/mcbtodo-daemon/src/server.rs)。
 
 独立 WorkItem 的 CLI 创建和 TUI 创建都经共享 Application command，默认
-Linux Vault 的 TUI 通过 Daemon IPC 转发该命令，显式 Vault 使用本地入口。
+Linux Vault 通过 Daemon IPC 转发该命令，显式外部 Vault 使用本地入口。
+Daemon 尝试获取 Vault 写锁，锁被占用时返回 `Conflict`。
 Vault 在同一快照中加载其 UUID、源文档 revision 和类型化文档；Outline 及
 `list-work-items` 从该快照投影独立根项。旧版基线 `a429008` 可以校验并在
 备份/恢复时原字节保留 v2 文件，但其 Outline 会跳过 v2 schema；只有包含

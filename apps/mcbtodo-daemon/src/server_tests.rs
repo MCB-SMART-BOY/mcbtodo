@@ -65,6 +65,55 @@ fn document_source_follows_moves_and_preserves_unix_path_bytes() -> Result<()> {
 }
 
 #[test]
+fn work_item_creation_reports_writer_conflict_over_ipc_then_retries() -> Result<()> {
+    let dir = private_tempdir()?;
+    let paths = WorkspacePaths::from_home(dir.path().to_owned());
+    paths.initialize()?;
+    let root = paths.vault_root();
+    let socket = paths.socket_path();
+    let mut server = Server::open(paths, crate::DEFAULT_WORKER_SLOTS)?;
+    let id = Uuid::from_u128(1);
+    // Also exercise legacy title-only IPC payloads.
+    let capture: Request = serde_json::from_value(serde_json::json!({
+        "command": "create_work_item",
+        "item_id": id,
+        "title": "Independent",
+    }))?;
+    let lock = fs::File::options()
+        .create(true)
+        .truncate(false)
+        .write(true)
+        .open(root.join(".mcbtodo-vault.lock"))?;
+    lock.lock()?;
+    // Bound the regression if an accidental blocking flock stalls server.step().
+    thread::scope(|scope| {
+        let (release, wait) = std::sync::mpsc::channel();
+        scope.spawn(move || {
+            let _ = wait.recv_timeout(Duration::from_secs(3));
+            drop(lock);
+        });
+        assert_eq!(
+            status(&mut server, socket.clone(), capture.clone()),
+            Response::Error {
+                code: ErrorCode::Conflict,
+                message: "Vault is busy".into(),
+            }
+        );
+        assert!(!root.join("work-items").exists());
+        release.send(()).unwrap();
+    });
+    assert_eq!(
+        status(&mut server, socket, capture),
+        Response::WorkItemCreated {
+            item_id: id,
+            synced: true,
+        }
+    );
+    assert!(root.join(format!("work-items/{id}.md")).is_file());
+    Ok(())
+}
+
+#[test]
 fn deadline_edit_checks_observed_revision_and_writer_lock_over_ipc() -> Result<()> {
     let dir = private_tempdir()?;
     let paths = WorkspacePaths::from_home(dir.path().to_owned());

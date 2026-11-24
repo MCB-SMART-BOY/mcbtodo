@@ -13,8 +13,8 @@ pub use wire::ProtocolError;
 
 use chrono::{DateTime, FixedOffset, NaiveDate, Utc};
 use mcbtodo_domain::{
-    CalendarItem, DependencyOperation, InboxSummary, OutlineItem, WorkUnitDependencyPreview,
-    WorkUnitGraphNode, time::Deadline,
+    CalendarItem, DependencyOperation, InboxSummary, OutlineItem, Priority,
+    WorkUnitDependencyPreview, WorkUnitGraphNode, time::Deadline,
 };
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
@@ -105,6 +105,12 @@ pub enum Request {
     CreateWorkItem {
         item_id: Uuid,
         title: String,
+        #[serde(default)]
+        body: String,
+        #[serde(default)]
+        priority: Priority,
+        #[serde(default)]
+        tags: Vec<String>,
     },
     /// Create a busy, non-recurring all-day event in the daemon's default Vault.
     CreateAllDayEvent {

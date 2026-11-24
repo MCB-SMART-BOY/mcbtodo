@@ -276,11 +276,27 @@ impl Server {
                 },
                 |synced| Response::TaskCaptured { task_id, synced },
             ),
-            Request::CreateWorkItem { item_id, title } => create_in_vault(
+            Request::CreateWorkItem {
+                item_id,
+                title,
+                body,
+                priority,
+                tags,
+            } => create_in_vault(
                 self.runtime.paths(),
                 "WorkItem",
                 item_id,
-                |commands| commands.create_work_item(WorkItem::new(item_id), title, String::new()),
+                |commands| {
+                    commands.try_create_work_item(
+                        WorkItem {
+                            priority,
+                            tags,
+                            ..WorkItem::new(item_id)
+                        },
+                        title,
+                        body,
+                    )
+                },
                 |synced| Response::WorkItemCreated { item_id, synced },
             ),
             Request::CreateAllDayEvent {

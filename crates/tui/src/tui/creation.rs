@@ -43,7 +43,7 @@ pub(super) struct Form {
     pub kind: Kind,
     pub fields: Vec<Field>,
     pub selected: usize,
-    task_project: Option<(Id, ProjectRevision)>,
+    pub(super) task_project: Option<TaskProject>,
     reminder: Option<(Tz, Option<Id>)>,
 }
 
@@ -92,6 +92,12 @@ pub(super) enum Schedule {
 pub(super) enum ProjectRevision {
     Local(Revision),
     Daemon(String),
+}
+
+pub(super) struct TaskProject {
+    pub(super) id: Id,
+    pub(super) title: String,
+    pub(super) revision: ProjectRevision,
 }
 
 impl ProjectRevision {
@@ -149,12 +155,12 @@ impl Form {
         }
     }
 
-    pub(super) fn task(project_id: Id, expected_revision: ProjectRevision) -> Self {
+    pub(super) fn task(project: TaskProject) -> Self {
         Self {
             kind: Kind::Task,
             fields: vec![Field::new("Title", None)],
             selected: 0,
-            task_project: Some((project_id, expected_revision)),
+            task_project: Some(project),
             reminder: None,
         }
     }
@@ -201,15 +207,15 @@ impl Form {
             return Err((0, "Enter a title".into()));
         }
         if matches!(self.kind, Kind::Task) {
-            let (project_id, expected_revision) = self
+            let project = self
                 .task_project
                 .as_ref()
                 .expect("task form has a destination Project");
             return Ok(Submission {
                 title: title.to_owned(),
                 schedule: Schedule::Task {
-                    project_id: *project_id,
-                    expected_revision: expected_revision.clone(),
+                    project_id: project.id,
+                    expected_revision: project.revision.clone(),
                 },
             });
         }
@@ -266,12 +272,23 @@ impl State {
             unreachable!("create_work_item receives a WorkItem submission");
         }
         let saved = match owns_vault(paths, root) {
-            Ok(true) => daemon_client::create_work_item(paths, id, request.title)
-                .map(|synced| publication_message(label, id, synced)),
-            Ok(false) => VaultCommands::new(root, vault.timezone())
-                .create_work_item(WorkItem::new(id), request.title, String::new())
-                .map(|_| "WorkItem saved".to_owned())
-                .map_err(|error| WriteFailure::Rejected(error.to_string())),
+            Ok(true) => daemon_client::create_work_item(
+                paths,
+                id,
+                request.title,
+                String::new(),
+                Default::default(),
+                Vec::new(),
+            )
+            .map(|synced| publication_message(label, id, synced)),
+            Ok(false) => local_publication(
+                label,
+                VaultCommands::new(root, vault.timezone()).create_work_item(
+                    WorkItem::new(id),
+                    request.title,
+                    String::new(),
+                ),
+            ),
             Err(error) => Err(WriteFailure::Rejected(format!("{error:#}"))),
         };
         match saved {
@@ -279,6 +296,9 @@ impl State {
                 self.overlay = Overlay::None;
                 self.reload(root, vault);
                 self.message = format!("{message} · {}", self.message);
+            }
+            Err(WriteFailure::Unknown) => {
+                self.message = format!("WorkItem {id} · {}", WriteFailure::Unknown);
             }
             Err(error) => self.message = format!("WorkItem capture failed · {error}"),
         }

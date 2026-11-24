@@ -53,6 +53,47 @@ mod tests {
     const DATABASE: &str = ".mcbtodo-events.sqlite3";
     const ROLLBACK: &str = ".mcbtodo-events.sqlite3-journal";
 
+    #[cfg(unix)]
+    #[test]
+    fn work_item_is_published_under_the_root_locked_before_an_alias_is_retargeted() -> Result<()> {
+        use std::os::unix::fs::symlink;
+
+        let directory = tempfile::tempdir()?;
+        let original = directory.path().join("original");
+        let redirected = directory.path().join("redirected");
+        let alias = directory.path().join("alias");
+        fs::create_dir(&original)?;
+        fs::create_dir(&redirected)?;
+        symlink(&original, &alias)?;
+        let id = Id::new_v4();
+        let saved = VaultStore::new(&alias, chrono_tz::UTC).create_work_item_with(
+            CreateWorkItem {
+                item: WorkItem::new(id),
+                title: "Under the locked root".into(),
+                body: String::new(),
+            },
+            |root| {
+                let guard = lock(root)?;
+                assert_eq!(root, original.canonicalize()?);
+                fs::remove_file(&alias)?;
+                symlink(&redirected, &alias)?;
+                Ok(guard)
+            },
+        )?;
+
+        assert_eq!(
+            saved.path,
+            original.canonicalize()?.join(format!("work-items/{id}.md"))
+        );
+        assert!(
+            Vault::load(&original, chrono_tz::UTC)?
+                .work_item(id)
+                .is_some()
+        );
+        assert!(!redirected.join("work-items").exists());
+        Ok(())
+    }
+
     struct InterruptedCompletion {
         root: tempfile::TempDir,
         path: PathBuf,
@@ -989,7 +1030,23 @@ impl VaultStore {
         &self,
         request: CreateWorkItem,
     ) -> Result<PersistedDocument, WriteError> {
-        let (_lock, vault) = self.locked_snapshot()?;
+        self.create_work_item_with(request, lock)
+    }
+
+    /// Creates a WorkItem without waiting for the writer lock.
+    pub fn try_create_work_item(
+        &self,
+        request: CreateWorkItem,
+    ) -> Result<PersistedDocument, WriteError> {
+        self.create_work_item_with(request, try_lock)
+    }
+
+    fn create_work_item_with(
+        &self,
+        request: CreateWorkItem,
+        acquire_lock: impl FnOnce(&Path) -> Result<File>,
+    ) -> Result<PersistedDocument, WriteError> {
+        let (lock, vault) = self.locked_snapshot_with(acquire_lock)?;
         if let Some(project_id) = request.item.project_id
             && !vault.projects.contains_key(&project_id)
         {
@@ -1015,7 +1072,7 @@ impl VaultStore {
             &request.body,
         )
         .map_err(WriteError::InvalidDocument)?;
-        publish_in_directory(&self.root, "work-items", request.item.id, source)
+        publish_in_directory(&lock.root, "work-items", request.item.id, source)
     }
 
     /// Converts an Inbox entry into a Task while retaining the source entry.
@@ -1774,7 +1831,7 @@ impl VaultStore {
 
     fn locked_snapshot_with(
         &self,
-        acquire_lock: fn(&Path) -> Result<File>,
+        acquire_lock: impl FnOnce(&Path) -> Result<File>,
     ) -> Result<(LockedRoot, Vault), WriteError> {
         let lock = self.lock_root_with(acquire_lock)?;
         let vault = Vault::load(&lock.root, self.timezone).map_err(WriteError::InvalidVault)?;
@@ -1788,7 +1845,7 @@ impl VaultStore {
 
     fn lock_root_with(
         &self,
-        acquire_lock: fn(&Path) -> Result<File>,
+        acquire_lock: impl FnOnce(&Path) -> Result<File>,
     ) -> Result<LockedRoot, WriteError> {
         let root = self
             .root

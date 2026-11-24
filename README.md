@@ -146,9 +146,9 @@ view_workflow = "7"
 
 在 Graph 中用 `v` 或 `x` 选择前置 WorkUnit，然后将焦点移到目标。`a` 和 `:graph add-dependency` 打开同一份新增依赖预览，`d` 和 `:graph remove-dependency` 打开移除预览。检查预览后用 `y` 或 Enter 提交。
 
-在 Outline 中选中 Project 后，按 `Space c t` 或输入 `:create task` 可捕获 Task。创建成功后会切换到 Outline 并聚焦新 Task。默认 Vault 的表单使用大纲返回的 Project revision。若该 Project 已被修改，服务会拒绝写入并保留草稿。
+在 Outline 中选中 Project 后，按 `Space c t` 或输入 `:create task` 可捕获 Task。若默认 Vault 的 Outline 正在加载，TUI 会等待当前快照再打开表单。这期间按 `Esc` 或继续操作可取消等待。已有焦点按 UUID 恢复，原 Project 消失时需重新选择。表单显示目标 Project 名称，并用同一快照的 UUID 和 revision 保存。若该 Project 已被修改，服务会拒绝写入并保留草稿。创建成功后会切换到 Outline 并聚焦新 Task。
 
-独立 WorkItem 无须创建或选择 Project。在 TUI 中输入 `:create work-item`，或在创建菜单按 `w`，输入标题后提交。Linux 默认 Vault 经 Daemon 创建，外部 Vault 使用相同 application 命令本地创建。CLI 可用 `mcbtodo vault create-work-item --title "Review the release plan"` 创建，并以 `mcbtodo vault list-work-items` 查询 JSON Lines。记录写入 `work-items/<uuid>.md`，schema 为 `mcbtodo.work-item/v2`；重新打开 Vault 后 UUID 与 revision 由同一快照读取。需要能解析并投影 v2 schema 的 WorkItem 2.0 版本才能在 Outline 和列表中读取这些记录。固定基线 `a429008` 的旧 CLI 能校验、备份和恢复该路径中的文件并保留原始字节，但旧 Outline 不识别或展示 v2 WorkItem；旧版文件可保留不代表旧版支持业务读取。
+独立 WorkItem 无须创建或选择 Project。在 TUI 中输入 `:create work-item`，或在创建菜单按 `w`，输入标题后提交。CLI 可用 `mcbtodo vault create-work-item --title "Review the release plan"` 创建。Linux 默认 Vault 的 CLI 和 TUI 创建都需要运行中的 Daemon。Vault 正被其他写入持锁时，Daemon 返回 `Vault is busy`，可在锁释放后重试。显式选择外部 Vault 时使用相同 Application 命令本地创建。`mcbtodo vault list-work-items` 直接读取快照并输出 JSON Lines。记录写入 `work-items/<uuid>.md`，schema 为 `mcbtodo.work-item/v2`，重新打开 Vault 后 UUID 与 revision 由同一快照读取。固定基线 `a429008` 的校验和 Outline 会跳过 v2 记录，备份和恢复会保留原始字节。v2 业务读取需要支持该 schema 的 WorkItem 2.0 版本。
 
 Linux 上，TUI 将默认 Vault 的 Task 捕获以及 Project、Deadline 和全天事件创建交给 `mcbtodo-daemon` 保存。服务未启动时表单会保留，启动服务后可以提交。若请求发出后连接中断，TUI 会提示核对对应的 UUID，再决定是否重试。显式选择其他 Vault 时，这些操作由前台直接保存。macOS 和 Windows 也走前台保存路径。
 
@@ -277,7 +277,7 @@ cargo xtask agent prepare --harness codex --workflow review --offline
 项目按 [Apache-2.0](LICENSE) 许可证发布；贡献材料须有清晰来源，并可
 依照该许可证及其适用条款接收和分发。
 
-`cargo xtask smoke-systemd` 通过临时用户服务验证 TUI 重开后计时继续、Task、Project、Deadline 和全天事件写入，以及服务崩溃恢复。该测试需要可访问的 systemd 用户管理器和 Bubblewrap。`cargo xtask package` 使用 `tar` 将同架构的发行二进制和服务文件打包到 `target/dist/`。
+`cargo xtask smoke-systemd` 通过临时用户服务验证 TUI 重开后计时继续、快速打开 Outline 并捕获 Task、Project、Deadline 和全天事件写入，以及服务崩溃恢复。它还验证 `restore_last_view` 在停服和显式启服后重开 TUI 时的行为。该测试需要可访问的 systemd 用户管理器和 Bubblewrap。`cargo xtask package` 使用 `tar` 将同架构的发行二进制和服务文件打包到 `target/dist/`。
 
 ## 支持范围与发布状态
 

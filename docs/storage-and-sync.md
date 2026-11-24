@@ -44,6 +44,8 @@ Standalone `mcbtodo.work-item/v2` documents are stored at
 `work-items/<uuid>.md`. They share the Vault's snapshot UUID index and source
 revision map with v1 documents; loading a mixed Vault does not rewrite v1
 bytes. A WorkItem 2.0 reader parses and projects these records in Outline.
+Creation publishes under the canonical root used for the locked snapshot.
+The Daemon rejects the request with a conflict if that writer lock is held.
 The fixed baseline `a429008` accepts the path during validation and preserves
 the bytes through backup and restore, but its Outline skips v2 records. Thus
 backup compatibility is not business-read compatibility: use a WorkItem 2.0

@@ -1,4 +1,5 @@
 use std::{
+    collections::BTreeMap,
     fs,
     io::{ErrorKind, Read, Write, stdin, stdout},
     num::NonZeroU16,
@@ -25,6 +26,7 @@ use rustix::{
     termios::{Winsize, tcsetwinsize},
 };
 use serde_json::{Value, json};
+use sha2::{Digest, Sha256};
 
 const GRAPH: &str = r##"
 schema: mcbtodo.workflow/v1
@@ -115,6 +117,15 @@ pub(crate) fn run(root: &Path, bin_dir: &Path, sandbox: bool) -> Result<()> {
     .edit_settings_in_tui()?;
     let external_vault = temp.path().join("offline-vault");
     fs::create_dir(&external_vault)?;
+    let work_item_vault = temp.path().join("work-item-vault");
+    fs::create_dir(&work_item_vault)?;
+    copy_fixture(&root.join("tests/fixtures/vault"), &work_item_vault)?;
+    let work_item_client = || {
+        let mut command = smoke.command("mcbtodo");
+        command.arg("--vault").arg(&work_item_vault);
+        command
+    };
+    exercise_work_item_capture(&work_item_vault, "explicit Vault", work_item_client)?;
     let mut compact_tui = smoke.command("mcbtodo");
     compact_tui
         .env("PATH", empty_path)
@@ -2877,6 +2888,136 @@ const TERMINAL_SIZE: TerminalSize = TerminalSize {
 pub(crate) fn drive_default_tui(command: Command, steps: &[(&str, &str)]) -> Result<()> {
     Smoke::drive_terminal(command, TERMINAL_SIZE, steps)?;
     Ok(())
+}
+
+pub(crate) const CLI_WORK_ITEM: &str = "Independent from CLI";
+pub(crate) const TUI_WORK_ITEM: &str = "Independent from TUI";
+const CLI_WORK_ITEM_ID: &str = "cf5a3db4-efaf-44fd-9238-d00aea4cec01";
+
+pub(crate) fn exercise_work_item_capture(
+    vault: &Path,
+    label: &str,
+    client: impl Fn() -> Command,
+) -> Result<Vec<Value>> {
+    let md = markdown_bytes(vault)?;
+    ensure!(md.len() > 1, "expected mixed-vault regression inputs");
+    let output = client()
+        .args([
+            "vault",
+            "create-work-item",
+            "--id",
+            CLI_WORK_ITEM_ID,
+            "--title",
+            CLI_WORK_ITEM,
+            "--body",
+            "Capture details",
+            "--priority",
+            "high",
+            "--tag",
+            "smoke",
+        ])
+        .output()?;
+    ensure!(
+        output.status.success()
+            && String::from_utf8_lossy(&output.stdout).trim() == CLI_WORK_ITEM_ID,
+        "CLI capture failed: {output:?}"
+    );
+    drive_default_tui(
+        client(),
+        &[
+            ("Month", ":view outline\r"),
+            ("Rust OS", " cw"),
+            ("New workitem", ""),
+            ("Title", &format!("{TUI_WORK_ITEM}\r")),
+            ("WorkItem saved", "q"),
+        ],
+    )?;
+    let rows = work_item_rows(client())?;
+    ensure!(
+        rows.len() == 2,
+        "expected only two standalone rows: {rows:?}"
+    );
+    for row in &rows {
+        let id = row["id"].as_str().context("missing WorkItem UUID")?;
+        let title = row["title"].as_str().context("missing WorkItem title")?;
+        ensure!(
+            row["depth"] == 0 && row["project_id"].is_null() && row["task_id"].is_null(),
+            "expected root Outline row: {row:?}"
+        );
+        let source = fs::read_to_string(vault.join(format!("work-items/{id}.md")))?;
+        ensure!(
+            source.contains("schema: mcbtodo.work-item/v2")
+                && source.contains(&format!("id: {id}\n"))
+                && source.contains(&format!("# {title}\n"))
+                && row["revision"] == hex::encode(Sha256::digest(source.as_bytes())),
+            "reopened row does not identify the published WorkItem: {row:?}"
+        );
+        if title == CLI_WORK_ITEM {
+            ensure!(
+                id == CLI_WORK_ITEM_ID
+                    && source.contains("priority: high")
+                    && source.contains("- smoke")
+                    && source.contains("Capture details"),
+                "CLI capture lost metadata: {source}"
+            );
+        }
+        println!(
+            "{label}: reopened {title} UUID {id} revision {}",
+            row["revision"]
+        );
+    }
+    drive_default_tui(
+        client(),
+        &[
+            ("Month", ":view outline\r"),
+            (CLI_WORK_ITEM, ""),
+            (TUI_WORK_ITEM, &format!(":search {TUI_WORK_ITEM}\r")),
+            (&format!("› {TUI_WORK_ITEM}"), "\r"),
+            ("Outline  ", ":create task\r"),
+            ("Select a Project in Outline", "q"),
+        ],
+    )?;
+    ensure!(
+        work_item_rows(client())? == rows,
+        "second read changed WorkItem rows"
+    );
+    let mut current = markdown_bytes(vault)?;
+    current.retain(|path, _| !path.starts_with(vault.join("work-items")));
+    ensure!(
+        current == md,
+        "{label}: existing mixed-vault Markdown changed"
+    );
+    println!(
+        "{label}: CLI/TUI capture and fresh Outline passed, {} original Markdown files byte-exact",
+        md.len()
+    );
+    Ok(rows)
+}
+
+pub(crate) fn work_item_rows(mut command: Command) -> Result<Vec<Value>> {
+    let result = command.args(["vault", "list-work-items"]).output()?;
+    ensure!(
+        result.status.success(),
+        "reading WorkItems failed: {result:?}"
+    );
+    String::from_utf8(result.stdout)?
+        .lines()
+        .map(|line| serde_json::from_str(line).context("decoding WorkItem row"))
+        .collect()
+}
+
+fn markdown_bytes(dir: &Path) -> Result<BTreeMap<PathBuf, Vec<u8>>> {
+    let mut files = BTreeMap::new();
+    for entry in fs::read_dir(dir)? {
+        let entry = entry?;
+        let path = entry.path();
+        if entry.file_type()?.is_dir() {
+            files.extend(markdown_bytes(&path)?);
+        } else if path.extension().is_some_and(|extension| extension == "md") {
+            files.insert(path.clone(), fs::read(path)?);
+        }
+    }
+    Ok(files)
 }
 
 impl TerminalSize {

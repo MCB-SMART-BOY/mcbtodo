@@ -342,6 +342,27 @@ replay or local publication, and offline capture against an external Vault.
 The AArch64 systemd smoke drove the real TUI Task form and read the resulting
 Task from the isolated Vault.
 
+On 2026-11-24, the delayed Outline regression reproduced a lost Task capture
+when the Outline and capture shortcuts arrived together. The TUI now keeps
+that capture pending while reading the daemon snapshot asynchronously. The
+regressions exercise input during the read, rejection of an invalidated reply,
+UUID-based focus after reordering, removal of the original Project, and
+cancellation. The Task form shows the Project title and submits the UUID and
+revision from the same snapshot. The Linux AArch64 debug systemd smoke covers
+the rapid first capture in a real PTY, then saves Outline, restores it after
+stopping the isolated service, and saves Day. It explicitly starts a new
+transient unit for the same workspace and verifies that the next TUI restores
+Day and can read the captured Task.
+
+The standalone WorkItem integration extends the Linux debug PTY checks to
+both explicit and default Vaults. Fresh CLI and TUI processes reopen the
+captured rows, and the smoke compares UUIDs and revisions with the published
+Markdown and checks the original v1 fixture bytes. Selecting a WorkItem in
+Outline leaves Project-only Task capture unavailable. The systemd check also
+exercises CLI rejection while the daemon is stopped and verifies the same
+WorkItem revisions after restarting the service. Vault and IPC regressions
+cover root alias retargeting and nonblocking writer contention respectively.
+
 CI run `45095220559` passed both Linux jobs, both native foreground jobs,
 and both cross-target checks for default-Vault Task capture.
 

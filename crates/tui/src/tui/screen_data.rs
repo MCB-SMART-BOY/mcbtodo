@@ -58,7 +58,9 @@ impl<'a> ScreenData<'a> {
             Overlay::Views(viewport) => Self::Views(viewport),
             Overlay::Create(viewport) => Self::Create(
                 viewport,
-                state.view == View::Outline && state.selected_project_revision(vault).is_some(),
+                state
+                    .selected_project(vault)
+                    .is_ok_and(|project| project.is_some()),
             ),
             Overlay::CreateForm(form) => Self::CreateForm(form),
             Overlay::Deadline(form) => Self::Deadline(form),

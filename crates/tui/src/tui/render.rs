@@ -877,21 +877,23 @@ mod tests {
         let mut state = State::new("2026-11-25".parse().unwrap());
         state.view = View::Outline;
         let theme = Theme::with_palette(mcbtodo_platform::TuiTheme::HighContrast);
-        let row = |depth, title: &str, blocked| OutlineItem {
-            id: Uuid::new_v4(),
+        let project = Uuid::new_v4();
+        let row = |id, depth, title: &str, project_id, blocked| OutlineItem {
+            id,
             depth,
             title: title.into(),
             source_path: String::new(),
-            project_id: None,
+            project_id,
             task_id: None,
             blocked,
             revision: String::new(),
         };
         let model = OutlineScreenModel::project(
             &[
-                row(0, "规划 Plan", false),
-                row(1, "导入 Import", false),
-                row(2, "校验 Review", true),
+                row(project, 0, "规划 Plan", Some(project), false),
+                row(Uuid::new_v4(), 1, "导入 Import", Some(project), false),
+                row(Uuid::new_v4(), 2, "校验 Review", Some(project), true),
+                row(Uuid::new_v4(), 0, "独立 Independent", None, false),
             ],
             2,
         );
@@ -903,6 +905,8 @@ mod tests {
         assert_eq!(screen[(7, 5)].symbol(), "!");
         assert_eq!(screen[(9, 5)].symbol(), "校");
         assert_eq!(screen[(71, 5)].fg, theme.border);
+        assert_eq!(screen[(3, 6)].symbol(), "独");
+        assert!(!screen[(3, 6)].modifier.contains(Modifier::BOLD));
         let empty = render(
             Content::Outline(OutlineScreenModel::project(&[], 0)),
             &state,
