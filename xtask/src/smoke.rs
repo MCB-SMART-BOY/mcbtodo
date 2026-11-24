@@ -73,6 +73,22 @@ const MEMORY_TASK: &str = "20000000-0000-4000-8000-000000000001";
 
 pub(crate) fn run(root: &Path, bin_dir: &Path, sandbox: bool) -> Result<()> {
     exercise_proposal_review_conflicts(root, bin_dir)?;
+    exercise_proposal_refresh_recovery(root, bin_dir)?;
+    for (label, size, approve) in [
+        ("normal", TERMINAL_SIZE, "a"),
+        (
+            "compact",
+            TerminalSize {
+                rows: NonZeroU16::new(6).unwrap(),
+                columns: NonZeroU16::new(28).unwrap(),
+            },
+            ":proposal approve\r",
+        ),
+    ] {
+        exercise_applying_workflow_review(root, bin_dir, size, approve)
+            .with_context(|| format!("{label} Applying workflow proposal review"))?;
+        println!("Applying workflow review passed in the {label} terminal");
+    }
     let temp = tempfile::tempdir()?;
     let home = temp.path().join("home");
     fs::create_dir(&home)?;
@@ -521,6 +537,167 @@ fn proposal_review_conflict(
         ensure!(status.success(), "TUI exited with {status}");
         Ok(true)
     })
+}
+
+fn exercise_proposal_refresh_recovery(root: &Path, bin_dir: &Path) -> Result<()> {
+    let home = tempfile::tempdir()?;
+    let smoke = Smoke::with_fixture(root, bin_dir, home.path())?;
+    let mut proposals = ["Refresh alpha", "Refresh beta", "Refresh gamma"]
+        .into_iter()
+        .map(|title| {
+            let queued = smoke.mcp_call(
+                "propose_capture_task",
+                json!({"project_id": RUST_OS_PROJECT, "title": title, "body": "Refresh fixture."}),
+            )?;
+            let id = queued["proposal_id"].as_str().context("proposal UUID")?;
+            Ok((id.to_owned(), title))
+        })
+        .collect::<Result<Vec<_>>>()?;
+    proposals.sort_unstable();
+    let (expected_id, expected_title) = &proposals[2];
+    let broken = smoke
+        .paths()
+        .proposals_dir()
+        .join(format!("{}.json", proposals[0].0));
+
+    let mut tui = ProposalPty::open(&smoke, TERMINAL_SIZE)?;
+    tui.step("", "Month")?;
+    tui.step(":proposals\r", "Enter review")?;
+    tui.step(
+        "jj",
+        &format!("› pending · Capture task · {expected_title}"),
+    )?;
+    fs::write(&broken, b"{")?;
+    let unavailable = "Proposal list unavailable";
+    let failed = tui.step("r", unavailable)?;
+    ensure!(
+        !failed.contains("Enter review") && !failed.contains("Capture task"),
+        "stale rows or review hint after refresh:\n{failed}"
+    );
+    let command = tui.step("\r:proposal review", ":proposal review")?;
+    ensure!(
+        command.contains(unavailable),
+        "Enter left the unavailable list:\n{command}"
+    );
+    let command = tui.step("\r:proposal refresh", ":proposal refresh")?;
+    ensure!(
+        command.contains(unavailable),
+        ":proposal review left the unavailable list:\n{command}"
+    );
+    tui.step("\r", "r refresh  Esc back")?;
+    fs::remove_file(broken)?;
+    tui.step(":proposal refresh\r", "Enter review")?;
+    tui.step("", &format!("› pending · Capture task · {expected_title}"))?;
+    let detail = tui.step("\r", "x reject")?;
+    ensure!(
+        detail.contains(expected_title),
+        "recovered review showed a different proposal:\n{detail}"
+    );
+    tui.step("x", "Rejected proposal")?;
+    ensure!(
+        smoke.json(&["proposal", "show", expected_id])?["status"] == "rejected",
+        "the recovered list did not review and reject the previously selected proposal"
+    );
+    tui.quit()?;
+    println!("Proposal refresh failure and UUID focus recovery passed");
+    Ok(())
+}
+
+fn exercise_applying_workflow_review(
+    root: &Path,
+    bin_dir: &Path,
+    size: TerminalSize,
+    approve: &str,
+) -> Result<()> {
+    let home = tempfile::tempdir()?;
+    let smoke = Smoke::with_fixture(root, bin_dir, home.path())?;
+    let queued = smoke.mcp_call(
+        "propose_workflow_draft",
+        json!({
+            "graph": MCP_WORKFLOW_GRAPH,
+            "sources": { "scripts/check.nu": STANDARD.encode(MCP_WORKFLOW_SOURCE) }
+        }),
+    )?;
+    let id = queued["proposal_id"].as_str().context("proposal UUID")?;
+    let revision = queued["workflow_revision"]
+        .as_str()
+        .context("workflow revision")?;
+    let path = smoke.paths().proposals_dir().join(format!("{id}.json"));
+    let mut record: Value = serde_json::from_slice(&fs::read(&path)?)?;
+    record["status"] = json!("applying");
+    let applying = serde_json::to_vec(&record)?;
+    fs::write(&path, &applying)?;
+
+    let mut tui = ProposalPty::open(&smoke, size)?;
+    tui.step("", "Month")?;
+    tui.step(":proposals\r", "applying")?;
+    let detail = tui.step("\r", "a approve")?;
+    ensure!(
+        detail.contains("Workflow snapshot") && !detail.contains("x reject"),
+        "incorrect Applying detail actions:\n{detail}"
+    );
+    for (keys, marker) in [
+        ("x:proposal reject", ":proposal reject"),
+        ("\r", "a approve"),
+    ] {
+        let screen = tui.step(keys, marker)?;
+        ensure!(
+            screen.contains("Workflow snapshot") && !screen.contains("Proposal reject failed"),
+            "Applying rejection left the detail or reached the queue:\n{screen}"
+        );
+    }
+    ensure!(
+        fs::read(&path)? == applying && smoke.cli(&["workflow", "revisions"])?.is_empty(),
+        "an Applying rejection changed the proposal or published its revision"
+    );
+    tui.step(approve, "Type 'apply' to confirm: ")?;
+    ensure!(
+        fs::read(&path)? == applying,
+        "Applying workflow was approved before confirmation"
+    );
+    tui.step("apply\n", "Enter review")?;
+    ensure!(
+        smoke.json(&["proposal", "show", id])?["status"] == "applied"
+            && smoke.cli(&["workflow", "revisions"])?.trim() == revision,
+        "Applying workflow did not publish the exact reviewed revision"
+    );
+    tui.quit()
+}
+
+struct ProposalPty {
+    child: Daemon,
+    master: fs::File,
+    screen: vt100::Parser,
+}
+
+impl ProposalPty {
+    fn open(smoke: &Smoke<'_>, size: TerminalSize) -> Result<Self> {
+        let mut command = smoke.command("mcbtodo");
+        command.args(["--timezone", "UTC", "tui", "--date", "2026-11-20"]);
+        let (child, master) = Smoke::terminal(command, size)?;
+        Ok(Self {
+            child,
+            master,
+            screen: size.parser(),
+        })
+    }
+
+    fn step(&mut self, keys: &str, marker: &str) -> Result<String> {
+        self.master.write_all(keys.as_bytes())?;
+        wait_for_terminal_marker(&mut self.child, &mut self.master, &mut self.screen, marker)?;
+        Ok(self.screen.screen().contents())
+    }
+
+    fn quit(&mut self) -> Result<()> {
+        self.master.write_all(b":quit\r")?;
+        poll("TUI exit after proposal review", || {
+            let Some(status) = self.child.0.try_wait()? else {
+                return Ok(false);
+            };
+            ensure!(status.success(), "TUI exited with {status}");
+            Ok(true)
+        })
+    }
 }
 
 fn exercise_planning(smoke: &Smoke<'_>, rust_os: &Path) -> Result<(String, String)> {
@@ -2341,6 +2518,17 @@ struct Smoke<'a> {
 }
 
 impl Smoke<'_> {
+    fn with_fixture<'a>(root: &Path, bin_dir: &'a Path, home: &Path) -> Result<Smoke<'a>> {
+        let smoke = Smoke {
+            bin_dir,
+            home: home.to_owned(),
+        };
+        let paths = smoke.paths();
+        paths.initialize()?;
+        copy_fixture(&root.join("tests/fixtures/vault"), &paths.vault_root())?;
+        Ok(smoke)
+    }
+
     fn paths(&self) -> WorkspacePaths {
         WorkspacePaths::from_home(self.home.clone())
     }
