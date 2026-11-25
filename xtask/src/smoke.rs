@@ -3367,7 +3367,8 @@ pub(crate) fn exercise_work_item_capture(
                 "New workitem under · Project WorkItem from TUI",
                 "Project child from TUI\r",
             ),
-            ("WorkItem saved", ":view month\r"),
+            // The parent's save message can still be visible during child capture.
+            ("Project child from TUI  [todo]", ":view month\r"),
             ("Month", "q"),
         ],
     )?;
