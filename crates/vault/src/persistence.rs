@@ -12,8 +12,8 @@ use chrono::Utc;
 use chrono_tz::Tz;
 use mcbtodo_domain::{
     CalendarEvent, EvidenceRef, Id, InboxEntry, Priority, Project, Task, TaskGraph, TaskStatus,
-    TimeBlock, WorkItem, WorkUnit, WorkUnitCompleted, WorkUnitStatus, WorkflowRevisionHash,
-    recurrence::Reminder, time::Deadline,
+    TimeBlock, WorkItem, WorkItemReadiness, WorkItemStatus, WorkUnit, WorkUnitCompleted,
+    WorkUnitStatus, WorkflowRevisionHash, recurrence::Reminder, time::Deadline,
 };
 use mcbtodo_storage_sqlite::completion_journal::{CompletionJournal, PendingCompletion};
 use sha2::{Digest, Sha256};
@@ -802,6 +802,18 @@ pub enum WriteError {
     WorkUnitNotFound {
         id: Id,
     },
+    NativeWorkItemRequired {
+        id: Id,
+    },
+    WorkItemBlocked {
+        id: Id,
+        prerequisites: Vec<Id>,
+    },
+    InvalidWorkItemTransition {
+        id: Id,
+        from: WorkItemStatus,
+        to: WorkItemStatus,
+    },
     DeadlineTargetNotFound {
         id: Id,
     },
@@ -860,6 +872,17 @@ impl fmt::Display for WriteError {
             Self::TaskNotFound { id } => write!(f, "task {id} was not found"),
             Self::InboxEntryNotFound { id } => write!(f, "inbox entry {id} was not found"),
             Self::WorkUnitNotFound { id } => write!(f, "work unit {id} was not found"),
+            Self::NativeWorkItemRequired { id } => write!(f, "native WorkItem {id} was not found"),
+            Self::WorkItemBlocked { id, prerequisites } => {
+                write!(f, "WorkItem {id} is blocked by incomplete prerequisites")?;
+                for prerequisite in prerequisites {
+                    write!(f, " {prerequisite}")?;
+                }
+                Ok(())
+            }
+            Self::InvalidWorkItemTransition { id, from, to } => {
+                write!(f, "WorkItem {id} cannot transition from {from:?} to {to:?}")
+            }
             Self::DeadlineTargetNotFound { id } => {
                 write!(f, "project, task or work unit {id} was not found")
             }
@@ -1110,7 +1133,7 @@ impl VaultStore {
             if let Some((target, path, revision)) = observed {
                 check_on_disk(path, target, revision)?;
             }
-            Ok(())
+            check_work_item_prerequisite_sources(&vault, &request.item.depends_on)
         };
         let directory = lock.root.join("work-items");
         let path = directory.join(format!("{id}.md"));
@@ -1130,7 +1153,70 @@ impl VaultStore {
             );
         }
         check_new_id(&vault, id)?;
+        if !request.item.depends_on.is_empty() {
+            crate::check_work_item_dependencies(
+                vault
+                    .work_items
+                    .values()
+                    .map(|doc| &doc.data)
+                    .chain([&request.item]),
+                vault.tasks.keys().copied(),
+                vault.units.values().map(|doc| &doc.data),
+                |id| vault.source(id),
+            )
+            .map_err(WriteError::InvalidDocument)?;
+            if request.item.status == WorkItemStatus::Completed {
+                check_work_item_completion(&vault, id, &request.item.depends_on)?;
+            }
+        }
         publish_in_directory_checked(&lock.root, "work-items", id, source, verify)
+    }
+
+    /// Compare-and-set a native WorkItem's status. The daemon uses the nonblocking lock.
+    pub fn set_work_item_status(
+        &self,
+        id: Id,
+        expected_revision: &str,
+        status: WorkItemStatus,
+        nonblocking: bool,
+    ) -> Result<PersistedDocument, WriteError> {
+        let (_lock, vault) =
+            self.locked_snapshot_with(if nonblocking { try_lock } else { lock })?;
+        let doc = vault
+            .work_item(id)
+            .ok_or(WriteError::NativeWorkItemRequired { id })?;
+        let revision = vault
+            .revision(id)
+            .filter(|revision| revision.digest() == expected_revision)
+            .ok_or(WriteError::StaleRevision { id })?;
+        let previous = doc.data.status;
+        let path = doc.path.clone();
+        if previous == status {
+            check_on_disk(&path, id, revision)?;
+            return Ok(PersistedDocument {
+                id,
+                path,
+                revision: revision.clone(),
+            });
+        }
+        if !previous.can_transition_to(status) {
+            return Err(WriteError::InvalidWorkItemTransition {
+                id,
+                from: previous,
+                to: status,
+            });
+        }
+        if status == WorkItemStatus::Completed {
+            check_work_item_completion(&vault, id, &doc.data.depends_on)?;
+        }
+        let updated = document::set_work_item_status(&revision.0, &doc.data, status)
+            .map_err(WriteError::InvalidDocument)?;
+        replace_checked(path, id, revision, Revision::from_source(updated), || {
+            if status == WorkItemStatus::Completed {
+                check_work_item_prerequisite_sources(&vault, &doc.data.depends_on)?;
+            }
+            Ok(())
+        })
     }
 
     /// Converts an Inbox entry into a Task while retaining the source entry.
@@ -1921,6 +2007,34 @@ impl VaultStore {
     }
 }
 
+fn check_work_item_completion(
+    vault: &Vault,
+    id: Id,
+    dependencies: &[Id],
+) -> Result<(), WriteError> {
+    match vault.readiness_for(WorkItemStatus::Todo, dependencies) {
+        WorkItemReadiness::Blocked { prerequisite_ids } => Err(WriteError::WorkItemBlocked {
+            id,
+            prerequisites: prerequisite_ids,
+        }),
+        _ => Ok(()),
+    }
+}
+
+fn check_work_item_prerequisite_sources(
+    vault: &Vault,
+    dependencies: &[Id],
+) -> Result<(), WriteError> {
+    for &id in dependencies {
+        check_on_disk(
+            vault.source(id).expect("validated prerequisite path"),
+            id,
+            vault.revision(id).expect("validated prerequisite revision"),
+        )?;
+    }
+    Ok(())
+}
+
 fn ensure_completion_allowed(
     vault: &Vault,
     id: Id,
@@ -2325,10 +2439,21 @@ fn replace(
     revision: &Revision,
     updated: Revision,
 ) -> Result<PersistedDocument, WriteError> {
-    let parent = path.parent().expect("work unit has a directory");
+    replace_checked(path, id, revision, updated, || Ok(()))
+}
+
+fn replace_checked(
+    path: PathBuf,
+    id: Id,
+    revision: &Revision,
+    updated: Revision,
+    verify: impl FnOnce() -> Result<(), WriteError>,
+) -> Result<PersistedDocument, WriteError> {
+    let parent = path.parent().expect("document has a directory");
     let permissions = check_on_disk(&path, id, revision)?.permissions();
     let temp = stage(parent, &updated.0, Some(permissions)).map_err(WriteError::Storage)?;
     let directory = open_directory(parent).map_err(WriteError::Storage)?;
+    verify()?;
     check_on_disk(&path, id, revision)?;
     temp.persist(&path)
         .map_err(|err| storage(err.error, "replacing", &path))?;

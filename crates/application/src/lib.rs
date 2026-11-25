@@ -17,7 +17,7 @@ use chrono::{DateTime, FixedOffset, NaiveDate};
 use chrono_tz::Tz;
 use mcbtodo_domain::{
     Availability, CalendarEvent, EvidenceRef, Id, InboxEntry, Project, Task, TaskGraph, TimeBlock,
-    WorkItem, WorkItemPlacement, WorkItemSource, WorkUnit, WorkflowRevisionHash,
+    WorkItem, WorkItemPlacement, WorkItemSource, WorkItemStatus, WorkUnit, WorkflowRevisionHash,
     recurrence::{Reminder, ReminderSchedule},
     time::{DateSpan, DateTimeSpan, Deadline, Span, ZonedMoment},
 };
@@ -93,6 +93,21 @@ pub struct VaultCommands {
 }
 
 impl VaultCommands {
+    pub fn set_work_item_status(
+        &self,
+        id: Id,
+        revision: &str,
+        status: WorkItemStatus,
+        nonblocking: bool,
+    ) -> Result<PersistedDocument, WriteError> {
+        VaultStore::new(&self.root, self.timezone).set_work_item_status(
+            id,
+            revision,
+            status,
+            nonblocking,
+        )
+    }
+
     pub fn new(root: impl AsRef<Path>, timezone: Tz) -> Self {
         Self {
             root: root.as_ref().to_owned(),

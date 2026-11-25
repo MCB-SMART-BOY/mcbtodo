@@ -164,7 +164,7 @@ pub(in crate::tui) fn help(keys: &Keymap) -> Vec<String> {
     let vertical = keys.vertical_label();
     let horizontal = keys.horizontal_label();
     vec![
-        format!("{search}   Search Projects, Tasks and WorkUnits; Enter focuses in Outline"),
+        format!("{search}   Search Projects and WorkItems; Enter focuses in Outline"),
         format!(
             "{menu} u {month}/{week}/{day}/{agenda}/{outline}/{graph}/{workflow}/i   Switch views"
         ),
@@ -200,7 +200,7 @@ pub(in crate::tui) fn help(keys: &Keymap) -> Vec<String> {
         format!("{reload}   Reload vault"),
         format!("{command}   view, search, timer, workflow, proposals, date, today, reload, quit"),
         format!("{command}create <kind>   {command}graph add-dependency|remove-dependency"),
-        format!("{command}help   Show this help"),
+        format!("{command}work-item complete / reopen / cancel   Update selected native WorkItem"),
         format!("{quit}   Quit"),
     ]
 }

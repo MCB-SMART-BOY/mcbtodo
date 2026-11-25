@@ -543,6 +543,11 @@ fn draw_outline(frame: &mut Frame<'_>, area: Rect, model: &OutlineScreenModel, t
                 Span::raw(&row.indent),
                 Span::styled(if row.blocked { "! " } else { "" }, theme.warning()),
                 Span::styled(row.title.as_str(), style),
+                Span::styled(
+                    row.status
+                        .map_or_else(String::new, |status| format!("  [{status}]")),
+                    theme.muted(),
+                ),
             ]))
         })
         .collect();

@@ -13,7 +13,7 @@ use mcbtodo_application::{
 };
 use mcbtodo_domain::{
     Availability, EvidenceRef, Id, InboxEntry, Priority, Project, Task, WorkItem,
-    WorkItemPlacement, WorkItemSource, WorkUnit, WorkflowRevisionHash,
+    WorkItemPlacement, WorkItemSource, WorkItemStatus, WorkUnit, WorkflowRevisionHash,
     recurrence::{CalendarRecurrence, ReminderSchedule},
     time::{DateSpan, Deadline, Span},
 };
@@ -50,6 +50,16 @@ pub(crate) enum Command {
         /// Find exactly one WorkItem by UUID, across all schemas.
         #[arg(long)]
         id: Option<Id>,
+    },
+    /// Update a native WorkItem against the revision returned by list-work-items.
+    SetWorkItemStatus {
+        #[arg(long)]
+        id: Id,
+        #[arg(long)]
+        revision: String,
+        /// todo (also reopens), in_progress, waiting_review, completed, cancelled or archived (same-value only).
+        #[arg(long, value_parser = parse_work_item_status)]
+        status: WorkItemStatus,
     },
     /// Assign an Inbox entry to an existing Project without losing its notes.
     TriageInbox {
@@ -225,6 +235,7 @@ pub(crate) fn requires_snapshot(command: &Command) -> bool {
         Command::CaptureInbox { .. }
             | Command::CreateWorkItem { .. }
             | Command::ListWorkItems { .. }
+            | Command::SetWorkItemStatus { .. }
             | Command::CompletionEvents { .. }
             | Command::ImportCompletionEvents
     )
@@ -332,11 +343,35 @@ pub(crate) fn run_without_snapshot(
                     all_schemas
                         || row
                             .work_item
+                            .as_ref()
                             .is_some_and(|item| item.source == WorkItemSource::Native)
                 }) {
                     serde_json::to_writer(&mut output, &row)?;
                     writeln!(output)?;
                 }
+            }
+        }
+        Command::SetWorkItemStatus {
+            id,
+            revision,
+            status,
+        } => {
+            let (revision, synced) = if daemon_client::owns_vault(paths, root)? {
+                daemon_client::set_work_item_status(paths, id, revision, status)?
+            } else {
+                let result = VaultCommands::new(root, timezone)
+                    .set_work_item_status(id, &revision, status, false);
+                match result {
+                    Ok(document) => (document.revision.digest(), true),
+                    Err(mcbtodo_vault::WriteError::PublishedButNotSynced { document, .. }) => {
+                        (document.revision.digest(), false)
+                    }
+                    Err(error) => return Err(error.into()),
+                }
+            };
+            println!("{id} {revision}");
+            if !synced {
+                eprintln!("WorkItem {id} published but directory sync could not be confirmed");
             }
         }
         Command::CompletionEvents { after, logical } => {
@@ -397,6 +432,7 @@ pub(crate) fn run(
             Command::CaptureInbox { .. }
             | Command::CreateWorkItem { .. }
             | Command::ListWorkItems { .. }
+            | Command::SetWorkItemStatus { .. }
             | Command::CompletionEvents { .. }
             | Command::ImportCompletionEvents => {
                 unreachable!("snapshot-independent command used snapshot path")
@@ -578,6 +614,10 @@ pub(crate) fn run(
         };
     println!("{} {}", written.id, written.path.display());
     Ok(())
+}
+
+fn parse_work_item_status(value: &str) -> Result<WorkItemStatus, serde_json::Error> {
+    serde_json::from_value(serde_json::Value::String(value.into()))
 }
 
 fn validate_evidence(

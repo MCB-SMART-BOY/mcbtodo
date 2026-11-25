@@ -187,23 +187,26 @@ impl OutlineItem {
     }
 
     pub fn is_legacy_task(&self) -> bool {
-        self.work_item.map_or(self.depth == 1, |item| {
+        self.work_item.as_ref().map_or(self.depth == 1, |item| {
             item.source == WorkItemSource::LegacyTask
         })
     }
 
     pub fn is_legacy_work_unit(&self) -> bool {
-        self.work_item.map_or(self.depth == 2, |item| {
+        self.work_item.as_ref().map_or(self.depth == 2, |item| {
             item.source == WorkItemSource::LegacyWorkUnit
         })
     }
 }
 
-#[derive(Clone, Copy, Debug, Deserialize, Serialize, PartialEq, Eq)]
+#[derive(Clone, Debug, Deserialize, Serialize, PartialEq, Eq)]
 pub struct WorkItemOutline {
     pub source: WorkItemSource,
     pub parent_id: Option<Id>,
     pub status: WorkItemStatus,
+    /// Absent only when reading older daemon replies.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub readiness: Option<crate::WorkItemReadiness>,
 }
 
 #[derive(Clone, Copy, Debug, Deserialize, Serialize, PartialEq, Eq)]

@@ -2,7 +2,36 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use serde::{Deserialize, Serialize};
 
-use crate::Id;
+use crate::{Id, WorkItemStatus};
+
+#[derive(Clone, Debug, PartialEq, Eq, Deserialize, Serialize)]
+#[serde(tag = "kind", rename_all = "snake_case")]
+pub enum WorkItemReadiness {
+    Ready,
+    Blocked { prerequisite_ids: Vec<Id> },
+    NotApplicable,
+}
+
+impl WorkItemReadiness {
+    pub fn derive(
+        status: WorkItemStatus,
+        prerequisites: impl IntoIterator<Item = (Id, WorkItemStatus)>,
+    ) -> Self {
+        if !status.is_active() {
+            return Self::NotApplicable;
+        }
+        let mut prerequisite_ids: Vec<_> = prerequisites
+            .into_iter()
+            .filter_map(|(id, status)| (status != WorkItemStatus::Completed).then_some(id))
+            .collect();
+        prerequisite_ids.sort_unstable();
+        if prerequisite_ids.is_empty() {
+            Self::Ready
+        } else {
+            Self::Blocked { prerequisite_ids }
+        }
+    }
+}
 
 /// Placement for a new item. A child inherits its Project from the root.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Deserialize, Serialize)]

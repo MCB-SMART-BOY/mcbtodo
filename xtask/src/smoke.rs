@@ -3141,7 +3141,150 @@ pub(crate) fn exercise_work_item_capture(
         "{label}: CLI/TUI recursive capture and UUID reopen at depth 6 passed, {} original Markdown files byte-exact",
         md.len(),
     );
-    Ok(rows)
+    let dependent = standalone_child["id"]
+        .as_str()
+        .context("missing standalone child UUID")?;
+    exercise_work_item_lifecycle(vault, label, &client, dependent)?;
+    work_item_rows(client())
+}
+
+fn exercise_work_item_lifecycle(
+    vault: &Path,
+    label: &str,
+    client: &impl Fn() -> Command,
+    dependent: &str,
+) -> Result<()> {
+    let item = |id: &str| -> Result<Value> {
+        let mut rows = work_item_rows_with(client(), &["--id", id])?;
+        ensure!(
+            rows.len() == 1 && rows[0]["id"] == id,
+            "unexpected rows {rows:?}"
+        );
+        Ok(rows.remove(0))
+    };
+    let revision = |id: &str| -> Result<String> {
+        Ok(item(id)?["revision"]
+            .as_str()
+            .context("missing revision")?
+            .into())
+    };
+    let set = |id: &str, expected: &str, status: &str, rejection: Option<&str>| -> Result<()> {
+        let result = client()
+            .args([
+                "vault",
+                "set-work-item-status",
+                "--id",
+                id,
+                "--revision",
+                expected,
+                "--status",
+                status,
+            ])
+            .output()?;
+        if let Some(diagnostic) = rejection {
+            ensure!(
+                !result.status.success()
+                    && String::from_utf8_lossy(&result.stderr).contains(diagnostic),
+                "expected {diagnostic}: {result:?}"
+            );
+            println!(
+                "{label}: {status} rejected with exit {:?}: {diagnostic}",
+                result.status.code()
+            );
+        } else {
+            let observed = revision(id)?;
+            ensure!(
+                result.status.success()
+                    && String::from_utf8_lossy(&result.stdout).trim() == format!("{id} {observed}"),
+                "status update and fresh UUID lookup disagree: {result:?}"
+            );
+            ensure!(
+                item(id)?["work_item"]["status"] == status,
+                "wrong persisted status"
+            );
+        }
+        Ok(())
+    };
+    let parent = vault.join(format!("work-items/{CLI_WORK_ITEM_ID}.md"));
+    let child = vault.join(format!("work-items/{dependent}.md"));
+    let parent_todo = fs::read_to_string(&parent)?;
+    let child_todo = fs::read_to_string(&child)?.replacen(
+        "status: todo",
+        &format!("status: todo\ndepends_on: [{CLI_WORK_ITEM_ID}]"),
+        1,
+    );
+    fs::write(&child, &child_todo)?;
+    let child_revision = revision(dependent)?;
+    let todo_revision = revision(CLI_WORK_ITEM_ID)?;
+    set(dependent, &child_revision, "completed", Some("blocked"))?;
+    set(CLI_WORK_ITEM_ID, &todo_revision, "todo", None)?;
+    ensure!(
+        fs::read_to_string(&parent)? == parent_todo,
+        "same-value update changed bytes"
+    );
+    set(CLI_WORK_ITEM_ID, &todo_revision, "cancelled", None)?;
+    set(
+        CLI_WORK_ITEM_ID,
+        &todo_revision,
+        "cancelled",
+        Some("revision"),
+    )?;
+    ensure!(
+        item(dependent)?["work_item"]["readiness"]["kind"] == "blocked",
+        "cancelled prerequisite unblocked child"
+    );
+    set(CLI_WORK_ITEM_ID, &revision(CLI_WORK_ITEM_ID)?, "todo", None)?;
+
+    drive_default_tui(
+        client(),
+        &[
+            ("Month", &format!(":search {CLI_WORK_ITEM_ID}\r")),
+            (&format!("› {CLI_WORK_ITEM}"), "\r"),
+            ("Outline  ", ":work-item complete\r"),
+            ("WorkItem · completed", ":view month\r"),
+            ("Month", "q"),
+        ],
+    )?;
+    let completed = item(CLI_WORK_ITEM_ID)?;
+    ensure!(
+        completed["work_item"]["status"] == "completed"
+            && item(dependent)?["work_item"]["readiness"]["kind"] == "ready",
+        "completion was not visible from a fresh CLI read"
+    );
+    set(
+        CLI_WORK_ITEM_ID,
+        &revision(CLI_WORK_ITEM_ID)?,
+        "cancelled",
+        Some("transition"),
+    )?;
+    drive_default_tui(
+        client(),
+        &[
+            ("Month", &format!(":search {CLI_WORK_ITEM_ID}\r")),
+            (&format!("› {CLI_WORK_ITEM}"), "\r"),
+            ("Outline  ", ":work-item reopen\r"),
+            ("WorkItem · todo", ":work-item cancel\r"),
+            ("WorkItem · cancelled", ":work-item reopen\r"),
+            ("WorkItem · todo", "q"),
+        ],
+    )?;
+    let reopened = item(CLI_WORK_ITEM_ID)?;
+    ensure!(
+        reopened["work_item"]["status"] == "todo"
+            && reopened["revision"] == todo_revision
+            && item(dependent)?["work_item"]["readiness"]["prerequisite_ids"]
+                == serde_json::json!([CLI_WORK_ITEM_ID])
+            && fs::read_to_string(parent)? == parent_todo
+            && fs::read_to_string(child)? == child_todo,
+        "PTY reopen did not restore the parent and reblock the same child"
+    );
+    let events = client().args(["vault", "completion-events"]).output()?;
+    ensure!(
+        events.status.success() && events.stdout.is_empty(),
+        "native writes emitted legacy events: {events:?}"
+    );
+    println!("{label}: lifecycle CLI and PTY passed with persisted UUIDs, revisions and readiness");
+    Ok(())
 }
 
 pub(crate) fn work_item_rows(command: Command) -> Result<Vec<Value>> {

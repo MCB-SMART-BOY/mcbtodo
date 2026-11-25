@@ -24,6 +24,357 @@ const EVENT: Id = Id::from_u128(6);
 const REMINDER: Id = Id::from_u128(7);
 const INBOX: Id = Id::from_u128(8);
 
+#[test]
+fn work_item_status_vocabulary_and_legacy_projections_are_exact() {
+    use WorkItemStatus::{Archived, Cancelled, Completed, InProgress, Todo, WaitingReview};
+    let states = [
+        ("todo", Todo, TaskStatus::Todo, Some(WorkUnitStatus::Todo)),
+        (
+            "in_progress",
+            InProgress,
+            TaskStatus::InProgress,
+            Some(WorkUnitStatus::InProgress),
+        ),
+        (
+            "waiting_review",
+            WaitingReview,
+            TaskStatus::WaitingReview,
+            Some(WorkUnitStatus::WaitingReview),
+        ),
+        (
+            "completed",
+            Completed,
+            TaskStatus::Completed,
+            Some(WorkUnitStatus::Completed),
+        ),
+        (
+            "cancelled",
+            Cancelled,
+            TaskStatus::Cancelled,
+            Some(WorkUnitStatus::Cancelled),
+        ),
+        ("archived", Archived, TaskStatus::Archived, None),
+    ];
+    let fixture = Fixture::new();
+    let id = Id::from_u128(100);
+    let task = fixture
+        .project
+        .parent()
+        .unwrap()
+        .join("tasks/existing-task.md");
+    let directory = fixture.root.path().join("work-items");
+    fs::create_dir(&directory).unwrap();
+    let file = directory.join("manual.md");
+    let source =
+        |status| format!("---\nschema: mcbtodo.work-item/v2\nid: {id}\n{status}---\n# Native\n");
+    fs::write(&file, source(String::new())).unwrap();
+    assert_eq!(fixture.snapshot().work_item(id).unwrap().data.status, Todo);
+    for (value, status, legacy_task, legacy_unit) in states {
+        assert_eq!(status.as_str(), value);
+        assert_eq!(serde_saphyr::to_string(&status).unwrap().trim(), value);
+        assert_eq!(WorkItemStatus::from(legacy_task), status);
+        fs::write(&task, format!("---\nschema: mcbtodo.task/v1\nid: {TASK}\nproject_id: {PROJECT}\nstatus: {value}\n---\n# Task\n")).unwrap();
+        fs::write(&file, source(format!("status: {value}\n"))).unwrap();
+        if let Some(legacy_unit) = legacy_unit {
+            assert_eq!(WorkItemStatus::from(legacy_unit), status);
+            fixture.set_unit(UNIT, &format!("status: {value}\n"));
+            assert_eq!(
+                fixture
+                    .snapshot()
+                    .work_item_row(UNIT)
+                    .unwrap()
+                    .work_item
+                    .unwrap()
+                    .status,
+                status
+            );
+        }
+        let snapshot = fixture.snapshot();
+        assert_eq!(
+            snapshot
+                .work_item_row(id)
+                .unwrap()
+                .work_item
+                .unwrap()
+                .status,
+            status
+        );
+        assert_eq!(
+            snapshot
+                .work_item_row(TASK)
+                .unwrap()
+                .work_item
+                .unwrap()
+                .status,
+            status
+        );
+        for (_, next, _, _) in states {
+            let expected = match status {
+                Todo | InProgress | WaitingReview => next != Archived,
+                Completed | Cancelled => next == status || next == Todo,
+                Archived => next == Archived,
+            };
+            assert_eq!(
+                status.can_transition_to(next),
+                expected,
+                "{status:?} → {next:?}"
+            );
+        }
+    }
+    for invalid in [
+        "done", "blocked", "ready", "Todo", "canceled", "planned", "null",
+    ] {
+        fs::write(&file, source(format!("status: {invalid}\n"))).unwrap();
+        assert!(
+            Vault::load(fixture.root.path(), UTC).is_err(),
+            "accepted {invalid}"
+        );
+    }
+}
+
+#[test]
+fn work_item_status_is_revision_checked_and_preserves_markdown_on_correction() {
+    use WorkItemStatus::{Archived, Cancelled, Completed, InProgress, Todo};
+    let fixture = Fixture::new();
+    let id = Id::from_u128(101);
+    let store = fixture.store();
+    let written = store
+        .create_work_item(new_item(id, Some(WorkItemPlacement::Parent(TASK))))
+        .unwrap();
+    let original = format!(
+        "---\r\nschema: mcbtodo.work-item/v2\r\nid: {id}\r\nparent_id: {TASK}\r\nstatus: 'todo' # reviewed\r\npriority: high\r\ntags: [keep, 'exact: tag']\r\n---\r\n\r\n# 手动编辑的标题\r\n\r\n```yaml\r\nstatus: todo\r\n---\r\n```\r\n"
+    );
+    fs::write(&written.path, &original).unwrap();
+    let observed = fixture.snapshot().revision(id).unwrap().digest();
+    for status in [Todo, Completed] {
+        assert!(matches!(
+            store.set_work_item_status(id, &written.revision.digest(), status, false),
+            Err(WriteError::StaleRevision { .. })
+        ));
+    }
+    assert!(matches!(
+        store.set_work_item_status(id, &observed, Archived, false),
+        Err(WriteError::InvalidWorkItemTransition { .. })
+    ));
+    assert!(matches!(
+        store.set_work_item_status(TASK, &observed, Completed, false),
+        Err(WriteError::NativeWorkItemRequired { .. })
+    ));
+    assert_eq!(
+        store
+            .set_work_item_status(id, &observed, Todo, false)
+            .unwrap()
+            .revision
+            .digest(),
+        observed
+    );
+    assert_eq!(fs::read_to_string(&written.path).unwrap(), original);
+    for status in [Completed, Cancelled] {
+        let terminal = store
+            .set_work_item_status(id, &observed, status, false)
+            .unwrap();
+        assert_eq!(
+            fs::read_to_string(&written.path).unwrap(),
+            original.replacen("'todo'", &format!("'{}'", status.as_str()), 1)
+        );
+        assert!(matches!(
+            store.set_work_item_status(id, &terminal.revision.digest(), InProgress, false),
+            Err(WriteError::InvalidWorkItemTransition { .. })
+        ));
+        let reopened = store
+            .set_work_item_status(id, &terminal.revision.digest(), Todo, false)
+            .unwrap();
+        assert_eq!(reopened.id, id);
+        assert_eq!(reopened.path, written.path);
+        let snapshot = fixture.snapshot();
+        let row = snapshot.work_item_row(id).unwrap();
+        assert_eq!(snapshot.revision(id).unwrap(), &reopened.revision);
+        assert_eq!(row.work_item.unwrap().status, Todo);
+        assert_eq!(fs::read_to_string(&written.path).unwrap(), original);
+    }
+    assert!(store.work_unit_completed_events().unwrap().is_empty());
+}
+
+#[test]
+fn work_item_status_edit_handles_flow_and_block_scalars() {
+    let fixture = Fixture::new();
+    let id = Id::from_u128(101);
+    let store = fixture.store();
+    let path = store.create_work_item(new_item(id, None)).unwrap().path;
+    for source in [
+        format!(
+            "---\n{{schema: mcbtodo.work-item/v2, id: {id}, status: \"todo\", tags: [keep]}} # comment\n---\n# Native\n"
+        ),
+        format!(
+            "---\nschema: mcbtodo.work-item/v2\nid: {id}\nstatus: >- # comment\n  todo\ntags: [keep]\n---\n# Native\n"
+        ),
+        format!(
+            "---\nschema: mcbtodo.work-item/v2\nid: {id}\nstatus: &local todo # comment\ntags: [keep]\n---\n# Native\n"
+        ),
+    ] {
+        fs::write(&path, &source).unwrap();
+        let revision = fixture.snapshot().revision(id).unwrap().digest();
+        store
+            .set_work_item_status(id, &revision, WorkItemStatus::Completed, false)
+            .unwrap();
+        let (before, after) = source.rsplit_once("todo").unwrap();
+        assert_eq!(
+            fs::read_to_string(&path).unwrap(),
+            format!("{before}completed{after}")
+        );
+    }
+}
+
+#[test]
+fn work_item_readiness_tracks_mixed_prerequisites_without_state_cascades() {
+    use WorkItemStatus::{Cancelled, Completed, Todo};
+    use mcbtodo_domain::WorkItemReadiness::{Blocked, NotApplicable, Ready};
+    let fixture = Fixture::new();
+    let store = fixture.store();
+    fixture.set_unit(UNIT, "status: todo\nestimated_minutes: 90\n");
+    let native = Id::from_u128(101);
+    let successor = Id::from_u128(102);
+    let finished = Id::from_u128(103);
+    let native_doc = store.create_work_item(new_item(native, None)).unwrap();
+    // A parent can depend on its own child. Containment is a separate graph.
+    for id in [successor, finished] {
+        let mut request = new_item(id, None);
+        request.item.depends_on = vec![native, UNIT, TASK];
+        if id == successor {
+            fs::write(&native_doc.path, format!("---\nschema: mcbtodo.work-item/v2\nid: {native}\nparent_id: {successor}\n---\n# Native prerequisite\n")).unwrap();
+            // Publish the parent and its prerequisites together in a hand-authored fixture.
+            fs::write(fixture.root.path().join(format!("work-items/{id}.md")), format!("---\nschema: mcbtodo.work-item/v2\nid: {id}\ndepends_on: [{native}, {UNIT}, {TASK}]\n---\n# Successor\n")).unwrap();
+        } else {
+            request.item.status = Completed;
+            assert!(matches!(
+                store.create_work_item(CreateWorkItem {
+                    item: request.item.clone(),
+                    title: request.title.clone(),
+                    body: String::new(),
+                }),
+                Err(WriteError::WorkItemBlocked { .. })
+            ));
+            request.item.status = Todo;
+            store.create_work_item(request).unwrap();
+        }
+    }
+    let readiness = |id| fixture.snapshot().work_item_readiness(id).unwrap();
+    let set = |id, status| {
+        let revision = fixture.snapshot().revision(id).unwrap().digest();
+        store.set_work_item_status(id, &revision, status, false)
+    };
+    let successor_original = fs::read(fixture.snapshot().source(successor).unwrap()).unwrap();
+    assert_eq!(readiness(native), Ready);
+    assert_eq!(
+        readiness(successor),
+        Blocked {
+            prerequisite_ids: vec![TASK, UNIT, native]
+        }
+    );
+    assert!(matches!(
+        set(successor, Completed),
+        Err(WriteError::WorkItemBlocked { .. })
+    ));
+    set(native, Cancelled).unwrap();
+    assert_eq!(readiness(native), NotApplicable);
+    assert_eq!(
+        readiness(successor),
+        Blocked {
+            prerequisite_ids: vec![TASK, UNIT, native]
+        }
+    );
+    set(native, Todo).unwrap();
+    set(native, Completed).unwrap();
+    assert_eq!(
+        readiness(successor),
+        Blocked {
+            prerequisite_ids: vec![TASK, UNIT]
+        }
+    );
+    assert!(store.work_unit_completed_events().unwrap().is_empty());
+    let task_path = fixture.snapshot().source(TASK).unwrap().to_owned();
+    let task = fs::read_to_string(&task_path).unwrap();
+    fs::write(
+        &task_path,
+        task.replacen("project_id:", "status: completed\nproject_id:", 1),
+    )
+    .unwrap();
+    store.complete_work_unit(fixture.complete()).unwrap();
+    assert_eq!(store.work_unit_completed_events().unwrap().len(), 1);
+    assert_eq!(
+        fixture
+            .snapshot()
+            .work_unit(UNIT)
+            .unwrap()
+            .data
+            .estimated_minutes,
+        Some(90)
+    );
+    assert_eq!(readiness(successor), Ready);
+    set(finished, Completed).unwrap();
+    let finished_revision = fixture.snapshot().revision(finished).unwrap().digest();
+    set(native, Todo).unwrap();
+    assert_eq!(
+        readiness(successor),
+        Blocked {
+            prerequisite_ids: vec![native]
+        }
+    );
+    assert_eq!(readiness(finished), NotApplicable);
+    assert_eq!(
+        fixture.snapshot().revision(finished).unwrap().digest(),
+        finished_revision
+    );
+    assert_eq!(
+        fs::read(fixture.snapshot().source(successor).unwrap()).unwrap(),
+        successor_original
+    );
+    assert!(matches!(
+        set(successor, Completed),
+        Err(WriteError::WorkItemBlocked { .. })
+    ));
+    assert_eq!(store.work_unit_completed_events().unwrap().len(), 1);
+}
+
+#[test]
+fn work_item_dependency_validation_rejects_invalid_targets_self_edges_and_cycles() {
+    let fixture = Fixture::new();
+    let store = fixture.store();
+    let first = Id::from_u128(100);
+    let second = Id::from_u128(101);
+    let valid = store.create_work_item(new_item(first, None)).unwrap();
+    for (edges, diagnostic) in [
+        (vec![Id::from_u128(999)], "missing WorkItem prerequisite"),
+        (vec![PROJECT], "missing WorkItem prerequisite"),
+        (vec![second], "dependency cycle"),
+        (vec![first, first], "more than once"),
+    ] {
+        let mut request = new_item(second, None);
+        request.item.depends_on = edges;
+        let error = store.create_work_item(request).unwrap_err();
+        assert!(format!("{error:#}").contains(diagnostic), "{error:#}");
+        assert!(fixture.snapshot().work_item(second).is_none());
+    }
+    let mut request = new_item(second, None);
+    request.item.depends_on = vec![first];
+    store.create_work_item(request).unwrap();
+    let source = fs::read_to_string(&valid.path).unwrap();
+    fs::write(
+        &valid.path,
+        source.replacen(
+            "status: todo",
+            &format!("depends_on: [{second}]\nstatus: todo"),
+            1,
+        ),
+    )
+    .unwrap();
+    let error = Vault::load(fixture.root.path(), UTC).unwrap_err();
+    assert!(
+        format!("{error:#}").contains("dependency cycle"),
+        "{error:#}"
+    );
+}
+
 fn day(value: &str) -> chrono::NaiveDate {
     value.parse().unwrap()
 }

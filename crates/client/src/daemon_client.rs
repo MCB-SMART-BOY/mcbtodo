@@ -12,7 +12,7 @@ use chrono_tz::Tz;
 use mcbtodo_application::ProjectPlan;
 use mcbtodo_domain::{
     CalendarItem, DependencyOperation, Id, InboxSummary, OutlineItem, Priority, WorkItem,
-    WorkItemPlacement, WorkUnitDependencyPreview, WorkUnitGraphNode,
+    WorkItemPlacement, WorkItemStatus, WorkUnitDependencyPreview, WorkUnitGraphNode,
     time::{DateSpan, DateTimeSpan, Deadline},
 };
 use mcbtodo_platform::WorkspacePaths;
@@ -272,6 +272,30 @@ pub fn create_scoped_work_item(
             tags: item.tags,
             placement,
             expected_revision,
+        },
+    )
+}
+
+pub fn set_work_item_status(
+    paths: &WorkspacePaths,
+    id: Id,
+    revision: String,
+    status: WorkItemStatus,
+) -> Result<(String, bool), WriteFailure> {
+    submit_write(
+        paths,
+        Request::SetWorkItemStatus {
+            item_id: id,
+            revision,
+            status,
+        },
+        |response| match response {
+            Response::WorkItemStatusSet {
+                item_id,
+                revision,
+                synced,
+            } if item_id == id => Some((revision, synced)),
+            _ => None,
         },
     )
 }

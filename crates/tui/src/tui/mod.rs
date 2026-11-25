@@ -39,7 +39,7 @@ use mcbtodo_application::{
     project_revision_in_snapshot,
 };
 use mcbtodo_client::daemon_client::TimerOperation;
-use mcbtodo_domain::{CalendarKind, Id, Occurrence, time::Span};
+use mcbtodo_domain::{CalendarKind, Id, Occurrence, WorkItemSource, WorkItemStatus, time::Span};
 #[cfg(test)]
 use mcbtodo_platform::AppConfig;
 use mcbtodo_platform::{HomeViewPolicy, TuiTheme, WorkspacePaths};
@@ -238,6 +238,11 @@ enum Action {
     SetGraphDependencies(graph::Submission),
     CreateTask(creation::Submission),
     CreateWorkItem(creation::Submission),
+    SetWorkItemStatus {
+        id: Id,
+        revision: String,
+        status: WorkItemStatus,
+    },
     Proposals(proposal_review::Request),
     ApplyProposal(Id),
     Workflow(workflow::Operation),
@@ -478,6 +483,35 @@ impl State {
                 Some(id) => return Action::OpenDeadline(id),
                 None => self.message = "Select a Project, Task or WorkUnit first".into(),
             },
+            Command::SetWorkItemStatus(status) => {
+                if self.view == View::Outline {
+                    match self.outline_rows(vault) {
+                        Ok(rows) => {
+                            if let Some(row) = rows.get(self.row)
+                                && let Some(item) = &row.work_item
+                                && item.source == WorkItemSource::Native
+                            {
+                                if status == WorkItemStatus::Todo && item.status.is_active() {
+                                    self.message =
+                                        "Only completed or cancelled WorkItems can be reopened"
+                                            .into();
+                                    return Action::Continue;
+                                }
+                                return Action::SetWorkItemStatus {
+                                    id: row.id,
+                                    revision: row.revision.clone(),
+                                    status,
+                                };
+                            }
+                        }
+                        Err(error) => {
+                            self.message = format!("Cannot load Outline · {error:#}");
+                            return Action::Continue;
+                        }
+                    }
+                }
+                self.message = "Select a native WorkItem in Outline first".into();
+            }
             Command::Today => self.set_day(
                 chrono::Utc::now()
                     .with_timezone(&vault.timezone())
@@ -1314,6 +1348,49 @@ impl State {
             }
             Err(error) => {
                 self.message = format!("Reload failed · {error:#}");
+            }
+        }
+    }
+
+    fn set_work_item_status(
+        &mut self,
+        root: &Path,
+        vault: &mut Workspace,
+        paths: &WorkspacePaths,
+        id: Id,
+        revision: String,
+        status: WorkItemStatus,
+    ) {
+        let result = match vault {
+            Workspace::Daemon { .. } => {
+                mcbtodo_client::daemon_client::set_work_item_status(paths, id, revision, status)
+                    .map(|(_, synced)| synced)
+                    .map_err(anyhow::Error::from)
+            }
+            Workspace::Local(local) => match VaultCommands::new(root, local.timezone())
+                .set_work_item_status(id, &revision, status, true)
+            {
+                Ok(_) => Ok(true),
+                Err(WriteError::PublishedButNotSynced { .. }) => Ok(false),
+                Err(error) => Err(error.into()),
+            },
+        };
+        match result {
+            Ok(synced) => {
+                self.reload(root, vault);
+                let result = format!("WorkItem · {}", status.as_str());
+                if self.message == "Vault reloaded" {
+                    self.message = result;
+                } else {
+                    self.message = format!("{result} · {}", self.message);
+                }
+                if !synced {
+                    self.message.push_str(" · Directory sync uncertain");
+                }
+            }
+            Err(error) => {
+                self.reload(root, vault);
+                self.message = format!("WorkItem update failed · {error:#}");
             }
         }
     }

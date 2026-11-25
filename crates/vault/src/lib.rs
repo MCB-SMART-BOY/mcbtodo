@@ -23,8 +23,9 @@ use chrono_tz::Tz;
 use document::Metadata;
 use mcbtodo_domain::{
     CalendarEntry, CalendarEvent, GraphError, Id, InboxEntry, Project, Task, TaskGraph, TaskStatus,
-    WorkItem, WorkItemLinks, WorkItemLocation, WorkItemOutline, WorkItemSource, WorkUnit,
-    WorkUnitStatus, recurrence::Reminder, resolve_work_item_locations, time::DateSpan,
+    WorkItem, WorkItemLinks, WorkItemLocation, WorkItemOutline, WorkItemReadiness, WorkItemSource,
+    WorkItemStatus, WorkUnit, WorkUnitStatus, recurrence::Reminder, resolve_work_item_locations,
+    time::DateSpan, validate_work_item_dependencies,
 };
 
 #[derive(Debug)]
@@ -209,7 +210,7 @@ impl Vault {
         let mut children = BTreeMap::<Option<Id>, Vec<_>>::new();
         for &id in self.work_item_locations.keys() {
             let row = self.work_item_row(id).expect("validated WorkItem");
-            let parent_id = row.work_item.expect("WorkItem metadata").parent_id;
+            let parent_id = row.work_item.as_ref().expect("WorkItem metadata").parent_id;
             children
                 .entry(parent_id.or(row.project_id))
                 .or_default()
@@ -237,17 +238,20 @@ impl Vault {
     /// Returns a unified WorkItem row by UUID, with the same identity and location as Outline.
     pub fn work_item_row(&self, id: Id) -> Option<OutlineRow<'_>> {
         let location = *self.work_item_locations.get(&id)?;
+        let readiness = self.work_item_readiness(id)?;
+        let blocked = matches!(readiness, WorkItemReadiness::Blocked { .. });
         let row = if let Some(doc) = self.work_items.get(&id) {
             row(
                 doc,
                 id,
                 location,
-                false,
+                blocked,
                 None,
                 Some(WorkItemOutline {
                     source: WorkItemSource::Native,
                     parent_id: doc.data.parent_id,
                     status: doc.data.status,
+                    readiness: Some(readiness),
                 }),
             )
         } else if let Some(doc) = self.tasks.get(&id) {
@@ -261,6 +265,7 @@ impl Vault {
                     source: WorkItemSource::LegacyTask,
                     parent_id: None,
                     status: doc.data.status.into(),
+                    readiness: Some(readiness),
                 }),
             )
         } else {
@@ -275,10 +280,48 @@ impl Vault {
                     source: WorkItemSource::LegacyWorkUnit,
                     parent_id: Some(doc.data.parent_task_id),
                     status: doc.data.status.into(),
+                    readiness: Some(readiness),
                 }),
             )
         };
         Some(row)
+    }
+
+    fn work_item_status(&self, id: Id) -> Option<WorkItemStatus> {
+        self.work_items
+            .get(&id)
+            .map(|doc| doc.data.status)
+            .or_else(|| self.tasks.get(&id).map(|doc| doc.data.status.into()))
+            .or_else(|| self.units.get(&id).map(|doc| doc.data.status.into()))
+    }
+
+    /// Readiness and prerequisite status come from this validated snapshot.
+    pub fn work_item_readiness(&self, id: Id) -> Option<WorkItemReadiness> {
+        let status = self.work_item_status(id)?;
+        let prerequisites = self
+            .work_items
+            .get(&id)
+            .map(|doc| doc.data.depends_on.as_slice())
+            .or_else(|| {
+                self.units
+                    .get(&id)
+                    .map(|doc| doc.data.depends_on.as_slice())
+            })
+            .unwrap_or_default();
+        Some(self.readiness_for(status, prerequisites))
+    }
+
+    fn readiness_for(&self, status: WorkItemStatus, prerequisites: &[Id]) -> WorkItemReadiness {
+        WorkItemReadiness::derive(
+            status,
+            prerequisites.iter().map(|&prerequisite| {
+                (
+                    prerequisite,
+                    self.work_item_status(prerequisite)
+                        .expect("validated prerequisite"),
+                )
+            }),
+        )
     }
 
     pub fn task(&self, id: Id) -> Option<&Document<Task>> {
@@ -657,6 +700,18 @@ impl Documents {
                 };
                 anyhow::Error::new(error).context(self.paths[&id].display().to_string())
             })?;
+        if self
+            .work_items
+            .values()
+            .any(|doc| !doc.data.depends_on.is_empty())
+        {
+            check_work_item_dependencies(
+                self.work_items.values().map(|doc| &doc.data),
+                self.tasks.keys().copied(),
+                self.units.values().map(|doc| &doc.data),
+                |id| self.paths.get(&id).map(PathBuf::as_path),
+            )?;
+        }
         Ok(Vault {
             timezone,
             projects: self.projects,
@@ -671,6 +726,39 @@ impl Documents {
             revisions: self.revisions,
         })
     }
+}
+
+fn check_work_item_dependencies<'a>(
+    items: impl Iterator<Item = &'a WorkItem>,
+    tasks: impl Iterator<Item = Id>,
+    units: impl Iterator<Item = &'a WorkUnit>,
+    path: impl Fn(Id) -> Option<&'a Path>,
+) -> Result<()> {
+    validate_work_item_dependencies(
+        items
+            .map(|item| (item.id, item.depends_on.clone()))
+            .chain(tasks.map(|id| (id, Vec::new())))
+            .chain(units.map(|unit| (unit.id, unit.depends_on.clone()))),
+    )
+    .map_err(|error| {
+        let (id, problem) = match error {
+            GraphError::Missing { unit, prerequisite } => (
+                unit,
+                format!("references missing WorkItem prerequisite {prerequisite}"),
+            ),
+            GraphError::DuplicateEdge { unit, prerequisite } => (
+                unit,
+                format!("lists WorkItem prerequisite {prerequisite} more than once"),
+            ),
+            GraphError::Cycle(id) => (id, "dependency cycle (including self-dependencies)".into()),
+            GraphError::DuplicateUnit(id) => (id, "duplicate identity".into()),
+            GraphError::MissingOverride(_) => unreachable!("no dependency override"),
+        };
+        let source = path(id)
+            .map(|path| format!("{}: ", path.display()))
+            .unwrap_or_default();
+        anyhow::anyhow!("{source}WorkItem {id}: {problem}")
+    })
 }
 
 fn entries(dir: &Path) -> Result<Vec<PathBuf>> {

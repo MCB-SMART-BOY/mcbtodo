@@ -327,6 +327,21 @@ impl Server {
                 },
                 |synced| Response::WorkItemCreated { item_id, synced },
             ),
+            Request::SetWorkItemStatus {
+                item_id,
+                revision,
+                status,
+            } => write_in_vault(
+                self.runtime.paths(),
+                "WorkItem status",
+                item_id,
+                |commands| commands.set_work_item_status(item_id, &revision, status, true),
+                |document, synced| Response::WorkItemStatusSet {
+                    item_id,
+                    revision: document.revision.digest(),
+                    synced,
+                },
+            ),
             Request::CreateAllDayEvent {
                 event_id,
                 title,
@@ -653,11 +668,21 @@ fn create_in_vault(
     create: impl FnOnce(VaultCommands) -> Result<PersistedDocument, WriteError>,
     created: impl FnOnce(bool) -> Response,
 ) -> Response {
+    write_in_vault(paths, label, id, create, |_, synced| created(synced))
+}
+
+fn write_in_vault(
+    paths: &WorkspacePaths,
+    label: &str,
+    id: Uuid,
+    write: impl FnOnce(VaultCommands) -> Result<PersistedDocument, WriteError>,
+    written: impl FnOnce(PersistedDocument, bool) -> Response,
+) -> Response {
     let timezone = match paths.load_config() {
         Ok(config) => config.timezone,
         Err(error) => {
             eprintln!(
-                "mcbtodo-daemon: loading workspace configuration for {label} creation: {error:#}"
+                "mcbtodo-daemon: loading workspace configuration for {label} write: {error:#}"
             );
             return Response::Error {
                 code: ErrorCode::Internal,
@@ -665,8 +690,8 @@ fn create_in_vault(
             };
         }
     };
-    let error = match create(VaultCommands::new(paths.vault_root(), timezone)) {
-        Ok(_) => return created(true),
+    let error = match write(VaultCommands::new(paths.vault_root(), timezone)) {
+        Ok(document) => return written(document, true),
         Err(WriteError::PublishedButNotSynced { document, source }) => {
             if document.id != id {
                 eprintln!(
@@ -682,7 +707,7 @@ fn create_in_vault(
                 };
             }
             eprintln!("mcbtodo-daemon: syncing published {label} {id}: {source}");
-            return created(false);
+            return written(document, false);
         }
         Err(error) => error,
     };
@@ -703,10 +728,15 @@ fn create_in_vault(
         {
             (ErrorCode::Conflict, "Vault is busy".into())
         }
-        WriteError::InvalidDocument(_) => (ErrorCode::InvalidRequest, error.to_string()),
-        WriteError::ReminderTargetNotFound { .. } => (ErrorCode::NotFound, error.to_string()),
+        WriteError::InvalidDocument(_) | WriteError::InvalidWorkItemTransition { .. } => {
+            (ErrorCode::InvalidRequest, error.to_string())
+        }
+        WriteError::WorkItemBlocked { .. } => (ErrorCode::Conflict, error.to_string()),
+        WriteError::ReminderTargetNotFound { .. } | WriteError::NativeWorkItemRequired { .. } => {
+            (ErrorCode::NotFound, error.to_string())
+        }
         _ => {
-            eprintln!("mcbtodo-daemon: creating {label} {id}: {error:#}");
+            eprintln!("mcbtodo-daemon: saving {label} {id}: {error:#}");
             (
                 ErrorCode::Internal,
                 format!("could not save {label} to the Vault"),

@@ -309,6 +309,14 @@ reopen, and compare the original fixture Markdown bytes. Stop the transient
 service to check that default CLI creation requires the Daemon. After restart,
 check the restored view and captured rows.
 
+For native WorkItem lifecycle, use the selected Outline row and its displayed
+revision for `:work-item complete`, `:work-item reopen`, and
+`:work-item cancel`. Refresh the row after the write and preserve UUID focus.
+Exercise both PTY routes with a dependent item and a fresh CLI UUID lookup.
+Check that completion unblocks the dependent, reopening reblocks it, and
+cancellation leaves the prerequisite unsatisfied. Test stale and invalid
+writes against the same fixture and verify the v1 completion journal.
+
 ## Verification
 
 Run focused TUI tests and the complete workspace checks.

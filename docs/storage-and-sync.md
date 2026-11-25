@@ -55,6 +55,42 @@ the bytes through backup and restore, but its Outline skips v2 records. Thus
 backup compatibility is not business-read compatibility: use a WorkItem 2.0
 binary to list or display these records. No implicit schema upgrade occurs.
 
+WorkItem status serializes as `todo`, `in_progress`, `waiting_review`,
+`completed`, `cancelled`, or `archived`. Omission defaults to `todo`.
+An active item (`todo`, `in_progress`, or `waiting_review`) can move to
+another active state, complete, or cancel. A completed or cancelled item can
+reopen to `todo`. An archived item can be read and confirmed by a same-value
+write. Every write requires the observed content revision, including a
+same-value write. A same-value write retains the source bytes and revision.
+Reopening can restore a prior revision when it restores the exact bytes.
+
+The mixed WorkItem projection maps all six v1 Task statuses to their
+identically spelled values and maps all five v1 WorkUnit statuses the same
+way (`archived` is a Task and native value). Project rows have no WorkItem
+status. Native `depends_on` lists prerequisite UUIDs and defaults to empty.
+It can refer to a native WorkItem, a v1 Task, or a v1 WorkUnit in any scope.
+Existing v1 WorkUnit edges still point to v1 WorkUnits. Missing, duplicate,
+self, and cyclic dependency edges fail validation independently of
+containment.
+
+Outline and WorkItem reads derive readiness from the same validated snapshot
+as the projected status. Active rows are `ready` when every prerequisite
+is completed and `blocked` otherwise, with unsatisfied UUIDs in ascending
+order. Terminal rows have `not_applicable` readiness. Cancelled and archived
+items leave their dependents blocked. Reopening a prerequisite can
+reblock active successors without rewriting them or changing their status.
+The legacy WorkUnit Graph and its top-level `blocked` field retain their
+original semantics.
+
+Native completion takes the canonical writer lock, reloads the snapshot,
+and checks the target revision and prerequisites. The writer compares the
+prerequisite bytes again before replacing the target atomically. Native
+status updates preserve the body and other front matter and generate zero
+WorkUnit completion events. The v1 estimate, planning, Workflow Binding,
+Evidence, and completion-event replay contracts remain on the legacy paths.
+Editing native dependencies through commands and migrating v1 records are
+separate slices.
+
 `WorkflowHistoryStore` returns typed traversal traces and artifact metadata.
 The adapter decodes committed trace JSON in step order. The Daemon still
 returns the `trace` and `artifact` fields in the IPC step response. Artifact

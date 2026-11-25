@@ -114,6 +114,85 @@ fn work_item_creation_reports_writer_conflict_over_ipc_then_retries() -> Result<
 }
 
 #[test]
+fn work_item_lifecycle_rejects_stale_and_blocked_ipc_writes() -> Result<()> {
+    let dir = private_tempdir()?;
+    let paths = WorkspacePaths::from_home(dir.path().to_owned());
+    paths.initialize()?;
+    let root = paths.vault_root();
+    let socket = paths.socket_path();
+    let timezone = paths.load_config()?.timezone;
+    let items = root.join("work-items");
+    fs::create_dir(&items)?;
+    let prerequisite = Uuid::from_u128(1);
+    let dependent = Uuid::from_u128(2);
+    for (id, edges) in [
+        (prerequisite, String::new()),
+        (dependent, format!("depends_on: [{prerequisite}]\n")),
+    ] {
+        fs::write(
+            items.join(format!("{id}.md")),
+            format!(
+                "---\nschema: mcbtodo.work-item/v2\nid: {id}\nstatus: todo\n{edges}---\n# Item\n"
+            ),
+        )?;
+    }
+    let vault = mcbtodo_vault::Vault::load(&root, timezone)?;
+    let revision = |id| vault.revision(id).unwrap().digest();
+    let mut server = Server::open(paths, crate::DEFAULT_WORKER_SLOTS)?;
+    let mut set = |item_id, revision, status_value| {
+        status(
+            &mut server,
+            socket.clone(),
+            Request::SetWorkItemStatus {
+                item_id,
+                revision,
+                status: status_value,
+            },
+        )
+    };
+    use mcbtodo_domain::WorkItemStatus::{Completed, Todo};
+    assert!(matches!(
+        set(dependent, revision(dependent), Completed),
+        Response::Error {
+            code: ErrorCode::Conflict,
+            ..
+        }
+    ));
+    let Response::WorkItemStatusSet {
+        item_id,
+        revision: done_revision,
+        synced: true,
+    } = set(prerequisite, revision(prerequisite), Completed)
+    else {
+        anyhow::bail!("completion did not return a synced WorkItem receipt");
+    };
+    assert_eq!(item_id, prerequisite);
+    assert!(matches!(
+        set(prerequisite, revision(prerequisite), Completed),
+        Response::Error {
+            code: ErrorCode::StaleRevision,
+            ..
+        }
+    ));
+    assert_eq!(
+        set(prerequisite, done_revision, Todo),
+        Response::WorkItemStatusSet {
+            item_id,
+            revision: revision(prerequisite),
+            synced: true
+        }
+    );
+    assert!(matches!(
+        set(dependent, revision(dependent), Completed),
+        Response::Error {
+            code: ErrorCode::Conflict,
+            ..
+        }
+    ));
+    Ok(())
+}
+
+#[test]
 fn deadline_edit_checks_observed_revision_and_writer_lock_over_ipc() -> Result<()> {
     let dir = private_tempdir()?;
     let paths = WorkspacePaths::from_home(dir.path().to_owned());

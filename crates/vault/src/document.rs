@@ -1,8 +1,8 @@
 use anyhow::{Context, Result, ensure};
 use mcbtodo_domain::recurrence::Reminder;
 use mcbtodo_domain::{
-    CalendarEvent, EvidenceRef, InboxEntry, Project, Task, TimeBlock, WorkItem, WorkUnit,
-    WorkUnitStatus, WorkflowRevisionHash, time::Deadline,
+    CalendarEvent, EvidenceRef, InboxEntry, Project, Task, TimeBlock, WorkItem, WorkItemStatus,
+    WorkUnit, WorkUnitStatus, WorkflowRevisionHash, time::Deadline,
 };
 use serde::{Deserialize, Serialize};
 use serde_saphyr::granit_parser::{Event, Parser, ScalarStyle, Span, StructureStyle};
@@ -117,6 +117,27 @@ pub(crate) fn complete_unit(
             .iter()
             .eq(unit.evidence.iter().chain(evidence)),
         "edit did not preserve and append the requested evidence"
+    );
+    Ok(updated)
+}
+
+pub(crate) fn set_work_item_status(
+    source: &str,
+    item: &WorkItem,
+    status: WorkItemStatus,
+) -> Result<String> {
+    let (opening, header, closing, body) = split(source)?;
+    let value = serde_saphyr::to_string(&status).context("serializing WorkItem status")?;
+    let header = set_scalar(header, newline(opening), "status", value.trim(), false)?;
+    let updated = format!("{opening}{header}{closing}{body}");
+    let (_, Metadata::WorkItem(parsed)) = parse(&updated)? else {
+        anyhow::bail!("expected a native WorkItem after editing status");
+    };
+    let mut expected = item.clone();
+    expected.status = status;
+    ensure!(
+        parsed == expected,
+        "status edit changed other WorkItem data"
     );
     Ok(updated)
 }

@@ -21,17 +21,19 @@ pub enum GraphError {
 #[derive(Debug)]
 pub struct TaskGraph {
     incoming: BTreeMap<Id, BTreeSet<Id>>,
-    statuses: BTreeMap<Id, WorkUnitStatus>,
+    completed: BTreeSet<Id>,
     order: Vec<Id>,
 }
 
 impl TaskGraph {
     pub fn build<'a>(units: impl IntoIterator<Item = &'a WorkUnit>) -> Result<Self, GraphError> {
-        Self::build_inner(
-            units
-                .into_iter()
-                .map(|unit| (unit.id, unit.status, unit.depends_on.clone())),
-        )
+        Self::build_inner(units.into_iter().map(|unit| {
+            (
+                unit.id,
+                unit.status == WorkUnitStatus::Completed,
+                unit.depends_on.clone(),
+            )
+        }))
     }
 
     pub fn build_with_dependencies<'a>(
@@ -46,7 +48,7 @@ impl TaskGraph {
         Self::build_inner(units.into_iter().map(|unit| {
             (
                 unit.id,
-                unit.status,
+                unit.status == WorkUnitStatus::Completed,
                 if unit.id == target {
                     dependencies.to_vec()
                 } else {
@@ -57,13 +59,16 @@ impl TaskGraph {
     }
 
     fn build_inner(
-        units: impl IntoIterator<Item = (Id, WorkUnitStatus, Vec<Id>)>,
+        units: impl IntoIterator<Item = (Id, bool, Vec<Id>)>,
     ) -> Result<Self, GraphError> {
         let mut incoming = BTreeMap::new();
-        let mut statuses = BTreeMap::new();
-        for (unit, status, depends_on) in units {
-            if statuses.insert(unit, status).is_some() {
+        let mut completed = BTreeSet::new();
+        for (unit, done, depends_on) in units {
+            if incoming.contains_key(&unit) {
                 return Err(GraphError::DuplicateUnit(unit));
+            }
+            if done {
+                completed.insert(unit);
             }
             let mut prerequisites = BTreeSet::new();
             for prerequisite in depends_on {
@@ -83,7 +88,7 @@ impl TaskGraph {
             }
             counts.insert(unit, prerequisites.len());
             for &prerequisite in prerequisites {
-                if !statuses.contains_key(&prerequisite) {
+                if !incoming.contains_key(&prerequisite) {
                     return Err(GraphError::Missing { unit, prerequisite });
                 }
                 outgoing.entry(prerequisite).or_default().push(unit);
@@ -105,7 +110,7 @@ impl TaskGraph {
         }
         Ok(Self {
             incoming,
-            statuses,
+            completed,
             order,
         })
     }
@@ -124,9 +129,19 @@ impl TaskGraph {
 
     pub fn blocked(&self, unit: Id) -> bool {
         self.incoming.get(&unit).is_some_and(|prerequisites| {
-            prerequisites
-                .iter()
-                .any(|id| self.statuses[id] != WorkUnitStatus::Completed)
+            prerequisites.iter().any(|id| !self.completed.contains(id))
         })
     }
+}
+
+/// Validates the unified dependency edges without treating containment as an edge.
+pub fn validate_work_item_dependencies(
+    items: impl IntoIterator<Item = (Id, Vec<Id>)>,
+) -> Result<(), GraphError> {
+    TaskGraph::build_inner(
+        items
+            .into_iter()
+            .map(|(id, dependencies)| (id, false, dependencies)),
+    )
+    .map(|_| ())
 }

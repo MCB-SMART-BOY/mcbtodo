@@ -224,6 +224,13 @@ pub fn run(
                 Action::CreateWorkItem(request) => {
                     state.create_work_item(root, &mut vault, paths, request);
                 }
+                Action::SetWorkItemStatus {
+                    id,
+                    revision,
+                    status,
+                } => {
+                    state.set_work_item_status(root, &mut vault, paths, id, revision, status);
+                }
                 Action::CreateTimeBlock(block) => {
                     state.create_time_block(root, &mut vault, paths, block);
                 }

@@ -150,6 +150,10 @@ view_workflow = "7"
 
 在 TUI 中输入 `:create work-item`，或在创建菜单按 `w`。在 Outline 选中 Project 时创建项目根项，选中 WorkItem、v1 Task 或 v1 WorkUnit 时创建其子项。其他视图默认创建独立根项，也可随时输入 `:create work-item root`。表单显示目标，保存后 Outline 聚焦新 UUID。若目标在表单打开后被修改，提交会保留草稿。请重新打开表单以选用当前 revision。
 
+在 Outline 选中原生 WorkItem 后，可用 `:work-item complete`、`:work-item reopen` 或 `:work-item cancel`。重新打开已完成或已取消的项会把它恢复为 `todo`，保留 UUID。CLI 可用 `vault list-work-items --id <UUID>` 取得 revision，再用 `vault set-work-item-status --id <UUID> --revision <REVISION> --status completed` 提交。重新打开时传 `todo`，取消时传 `cancelled`。遇到过期 revision，先重新读取并确认当前内容。
+
+原生 WorkItem 的 `depends_on` 可以引用原生项、v1 Task 或 v1 WorkUnit。只有 `completed` 的前置满足依赖。取消的前置仍会阻塞后继，重新打开前置也会重新阻塞尚处于活动状态的后继。父子关系本身不会产生依赖。v1 WorkUnit 的完成仍使用原来的完成路径。
+
 ```sh
 mcbtodo vault create-work-item --title "Review the release plan"
 mcbtodo vault create-work-item --title "Release checklist" --project PROJECT_UUID

@@ -6,13 +6,13 @@ mod work_item;
 
 use std::{fmt, str::FromStr};
 
-pub use graph::{GraphError, TaskGraph};
+pub use graph::{GraphError, TaskGraph, validate_work_item_dependencies};
 pub use projection::{
     CalendarEntry, CalendarItem, CalendarKind, DependencyOperation, InboxSummary, Occurrence,
     OutlineItem, WorkItemOutline, WorkItemSource, WorkUnitDependencyPreview, WorkUnitGraphNode,
 };
 pub use work_item::{
-    WorkItemHierarchyError, WorkItemLinks, WorkItemLocation, WorkItemPlacement,
+    WorkItemHierarchyError, WorkItemLinks, WorkItemLocation, WorkItemPlacement, WorkItemReadiness,
     resolve_work_item_locations,
 };
 
@@ -101,7 +101,7 @@ impl Task {
 
 /// A native WorkItem. Roots may belong to a Project, and children inherit the
 /// root's Project through the parent chain.
-#[derive(Debug, Clone, Deserialize, Serialize)]
+#[derive(Debug, Clone, Deserialize, Serialize, PartialEq, Eq)]
 #[serde(deny_unknown_fields)]
 pub struct WorkItem {
     pub id: Id,
@@ -115,6 +115,8 @@ pub struct WorkItem {
     pub priority: Priority,
     #[serde(default)]
     pub tags: Vec<String>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub depends_on: Vec<Id>,
 }
 
 impl WorkItem {
@@ -126,6 +128,7 @@ impl WorkItem {
             status: WorkItemStatus::default(),
             priority: Priority::default(),
             tags: Vec::new(),
+            depends_on: Vec::new(),
         }
     }
 
@@ -156,6 +159,30 @@ pub enum WorkItemStatus {
     Completed,
     Cancelled,
     Archived,
+}
+
+impl WorkItemStatus {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Todo => "todo",
+            Self::InProgress => "in_progress",
+            Self::WaitingReview => "waiting_review",
+            Self::Completed => "completed",
+            Self::Cancelled => "cancelled",
+            Self::Archived => "archived",
+        }
+    }
+
+    pub fn is_active(self) -> bool {
+        matches!(self, Self::Todo | Self::InProgress | Self::WaitingReview)
+    }
+
+    /// Completed and cancelled items reopen to Todo. Archived items are read-only.
+    pub fn can_transition_to(self, next: Self) -> bool {
+        self == next
+            || (self.is_active() && next != Self::Archived)
+            || (matches!(self, Self::Completed | Self::Cancelled) && next == Self::Todo)
+    }
 }
 
 /// Identifies one persisted occurrence generated from a recurring Task template.

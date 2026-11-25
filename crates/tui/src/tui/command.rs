@@ -1,5 +1,5 @@
 use chrono::NaiveDate;
-use mcbtodo_domain::DependencyOperation;
+use mcbtodo_domain::{DependencyOperation, WorkItemStatus};
 
 use super::{View, creation::Kind};
 
@@ -20,6 +20,7 @@ pub(super) enum Command {
     Timer(TimerCommand),
     Create(Kind),
     CreateIndependentWorkItem,
+    SetWorkItemStatus(WorkItemStatus),
     TimeBlock,
     GraphDependencies(DependencyOperation),
     Workflow(WorkflowCommand),
@@ -78,6 +79,15 @@ impl Command {
             ["create", "task"] => Ok(Self::Create(Kind::Task)),
             ["create", "work-item" | "workitem"] => Ok(Self::Create(Kind::WorkItem)),
             ["create", "work-item" | "workitem", "root"] => Ok(Self::CreateIndependentWorkItem),
+            ["work-item" | "workitem", operation] => {
+                let status = match *operation {
+                    "complete" => WorkItemStatus::Completed,
+                    "reopen" => WorkItemStatus::Todo,
+                    "cancel" => WorkItemStatus::Cancelled,
+                    _ => return Err("Usage: work-item complete|reopen|cancel".into()),
+                };
+                Ok(Self::SetWorkItemStatus(status))
+            }
             ["create", "event"] => Ok(Self::Create(Kind::Event)),
             ["create", "deadline"] => Ok(Self::Create(Kind::Deadline)),
             ["create", ..] => Err(

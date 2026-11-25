@@ -785,6 +785,7 @@ pub(super) struct OutlineRow {
     pub(super) title: String,
     pub(super) is_project: bool,
     pub(super) blocked: bool,
+    pub(super) status: Option<&'static str>,
 }
 
 impl OutlineScreenModel {
@@ -798,6 +799,7 @@ impl OutlineScreenModel {
                     title: display_line(&row.title),
                     is_project: row.is_project(),
                     blocked: row.blocked,
+                    status: row.work_item.as_ref().map(|item| item.status.as_str()),
                 })
                 .collect(),
             focused,
