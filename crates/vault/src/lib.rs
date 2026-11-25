@@ -1,8 +1,10 @@
 mod document;
+mod migration_preview;
 mod persistence;
 mod watch;
 
 pub use mcbtodo_storage_sqlite::completion_journal::CompletionEventRecord;
+pub use migration_preview::WorkItemMigrationPreview;
 pub use persistence::{
     AddWorkUnitGraph, BindWorkflow, CaptureInboxEntry, CaptureTask, CompleteWorkUnit, CreateEvent,
     CreateProject, CreateReminder, CreateTimeBlock, CreateWorkItem, CreateWorkUnit,
@@ -133,6 +135,13 @@ fn outline_item(
 
 impl Vault {
     pub fn load(root: &Path, timezone: Tz) -> Result<Self> {
+        Self::load_with_work_item_paths(root, timezone).map(|(vault, _, _)| vault)
+    }
+
+    fn load_with_work_item_paths(
+        root: &Path,
+        timezone: Tz,
+    ) -> Result<(Self, PathBuf, Vec<PathBuf>)> {
         let root = root
             .canonicalize()
             .with_context(|| format!("opening vault {}", root.display()))?;
@@ -151,11 +160,12 @@ impl Vault {
                 documents.read_markdown(&entry.join(subdir), kind)?;
             }
         }
-        documents.read_markdown(&root.join("work-items"), Kind::WorkItem)?;
+        let work_item_paths = entries(&root.join("work-items"))?;
+        documents.read_markdown_paths(&work_item_paths, Kind::WorkItem)?;
         documents.read_markdown(&root.join("calendar"), Kind::Event)?;
         documents.read_markdown(&root.join("reminders"), Kind::Reminder)?;
         documents.read_markdown(&root.join("inbox"), Kind::Inbox)?;
-        documents.build(timezone)
+        Ok((documents.build(timezone)?, root, work_item_paths))
     }
 
     pub fn timezone(&self) -> Tz {
@@ -613,9 +623,13 @@ struct Documents {
 
 impl Documents {
     fn read_markdown(&mut self, dir: &Path, kind: Kind) -> Result<()> {
-        for path in entries(dir)? {
+        self.read_markdown_paths(&entries(dir)?, kind)
+    }
+
+    fn read_markdown_paths(&mut self, paths: &[PathBuf], kind: Kind) -> Result<()> {
+        for path in paths {
             if path.extension().is_some_and(|extension| extension == "md") {
-                self.read(&path, kind)?;
+                self.read(path, kind)?;
             }
         }
         Ok(())

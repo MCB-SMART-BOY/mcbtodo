@@ -38,6 +38,16 @@ pub struct PendingCompletion {
     pub after: String,
 }
 
+/// Completion history and prepared intents observed in a stable Vault snapshot.
+#[derive(serde::Serialize)]
+pub struct CompletionSnapshotEntry {
+    #[serde(flatten)]
+    pub record: CompletionEventRecord,
+    pub resulting_revision: String,
+    pub pending: bool,
+    pub trigger_workflows: bool,
+}
+
 impl CompletionJournal {
     /// The caller holds the Vault writer lock for the lifetime of the connection.
     pub fn open(root: &Path, create: bool) -> Result<Option<Self>> {
@@ -118,6 +128,26 @@ impl CompletionJournal {
     }
 
     pub fn validate_snapshot(root: &Path) -> Result<Option<PendingCompletion>> {
+        let mut pending = None;
+        Self::inspect_snapshot(root, |entry| {
+            if entry.pending {
+                pending = Some(PendingCompletion {
+                    event: entry.record.event,
+                    before: entry.record.observed_revision,
+                    after: entry.resulting_revision,
+                });
+            }
+            Ok(())
+        })?;
+        Ok(pending)
+    }
+
+    /// Reads the journal from a stable Vault directory without opening SQLite
+    /// on the source or acquiring a Vault writer lock.
+    pub fn inspect_snapshot(
+        root: &Path,
+        mut inspect: impl FnMut(CompletionSnapshotEntry) -> Result<()>,
+    ) -> Result<()> {
         ensure!(fs::metadata(root)?.is_dir(), "expected a Vault directory");
         let database = root.join(DATABASE);
         let rollback = check_sidecars(root)?;
@@ -126,12 +156,17 @@ impl CompletionJournal {
                 rollback.is_none(),
                 "rollback journal has no completion database"
             );
-            return Ok(None);
+            return Ok(());
         }
 
         // Opening SQLite can recover a hot journal or initialize an empty store.
         // Even a file staged with read-only permissions can be recovered here.
-        let copy = tempfile::tempdir()?;
+        let scratch = std::env::temp_dir().canonicalize()?;
+        ensure!(
+            !scratch.starts_with(root.canonicalize()?),
+            "completion journal scratch directory must be outside the Vault"
+        );
+        let copy = tempfile::tempdir_in(scratch)?;
         copy_database_file(&database, copy.path())?;
         if let Some(rollback) = rollback {
             let copied = copy_database_file(&rollback, copy.path())?;
@@ -147,35 +182,41 @@ impl CompletionJournal {
             "completion database integrity check failed: {integrity}"
         );
         let mut query = journal.0.prepare(
-            "SELECT event, before_digest, after_digest, pending, origin_device_id
+            "SELECT sequence, before_digest, event, origin_device_id,
+                    after_digest, pending, trigger_workflows
              FROM work_unit_completions ORDER BY sequence",
         )?;
         let mut rows = query.query([])?;
-        let mut pending = None;
+        let mut pending_seen = false;
         while let Some(row) = rows.next()? {
-            let event = serde_json::from_str(row.get_ref(0)?.as_str()?)
-                .context("decoding WorkUnit completion event")?;
-            let before: String = row.get(1)?;
-            let after: String = row.get(2)?;
-            read_origin(row, 4)?;
+            let record = read_event(row).context("decoding WorkUnit completion event")?;
+            let resulting_revision: String = row.get(4)?;
             ensure!(
-                is_revision_digest(&before) && is_revision_digest(&after) && before != after,
+                is_revision_digest(&record.observed_revision)
+                    && is_revision_digest(&resulting_revision)
+                    && record.observed_revision != resulting_revision,
                 "invalid completion revision digests"
             );
-            match row.get::<_, i64>(3)? {
-                0 => (),
-                1 if pending.is_none() => {
-                    pending = Some(PendingCompletion {
-                        event,
-                        before,
-                        after,
-                    })
-                }
+            let pending = match row.get::<_, i64>(5)? {
+                0 => false,
+                1 if !pending_seen => true,
                 1 => anyhow::bail!("multiple pending completions"),
                 _ => anyhow::bail!("invalid completion publication state"),
-            }
+            };
+            pending_seen |= pending;
+            let trigger_workflows = match row.get::<_, i64>(6)? {
+                0 => false,
+                1 => true,
+                _ => anyhow::bail!("invalid completion workflow delivery state"),
+            };
+            inspect(CompletionSnapshotEntry {
+                record,
+                resulting_revision,
+                pending,
+                trigger_workflows,
+            })?;
         }
-        Ok(pending)
+        Ok(())
     }
 
     pub fn prepare(

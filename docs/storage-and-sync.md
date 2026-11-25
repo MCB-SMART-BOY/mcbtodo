@@ -133,6 +133,44 @@ Native planning and status edits preserve recorded binding and Evidence and
 generate zero v1 completion facts. v1 completion continues to verify its
 binding and Evidence and use its existing journal and replay path.
 
+### WorkItem migration preview
+
+`vault work-item migration-preview --json` reads a fixed Vault directory and
+returns one `mcbtodo.work-item-migration-preview/v1` JSON object. Use a
+quiescent Vault snapshot. The command takes no writer lock. It obtains
+Markdown, SHA-256 revisions, directory entries and local reference validation
+from one Vault load. It reads the Vault completion journal from an isolated
+temporary copy outside the Vault. The command has no apply operation.
+
+`items` contains the v1 Tasks and WorkUnits in ascending UUID order. Paths
+are relative to the Vault and use `/` separators. `proposed.fields` uses
+native v2 names and types. `proposed.markdown` contains the exact body
+following the closing front matter delimiter, including its title and line
+endings. Front matter is a semantic projection. `source.revision` hashes
+the original bytes.
+
+| Source or condition | Preview result |
+| --- | --- |
+| Task and WorkUnit statuses, priority, tags and effective Project | Preserve values. Map WorkUnit `parent_task_id` to `parent_id`. |
+| Dates and planning | Preserve Task `active_period`, both kinds of deadline, positive estimates and ordered `time_blocks` with availability and timezone. Legacy scheduling blocks stay in `time_blocks`. A legacy zero estimate is blocked because v2 requires a positive value. |
+| Recurrence and occurrences | Block and show the original rule or template/date pair. The native schema has no representation. |
+| Unknown front matter | Block and identify keys by JSON Pointer, including nested keys ignored by v1 readers. Front matter that cannot be inspected also blocks the row. |
+| Occupied target | Block on an existing UUID-named destination or an ASCII case variant, for portability across filesystems. Report the occupant UUID when its v2 document was loaded. Malformed Markdown or invalid paths fail normal Vault validation. |
+| UUID references | Include Project, parent, child, prerequisite, dependent, recurrence, Reminder and deterministically derived Inbox capture links where present. Incoming native WorkItem links retain their UUID targets. Incoming legacy child and dependent links need coordinated review. Linked v1 reminders and retained Inbox captures also require review. |
+| Workflow Binding and Evidence | Preserve the hash and every run/step reference in order. Flag a binding for review because the existing completion path still targets v1 WorkUnits. Flag each Evidence reference for workspace verification, including Evidence recorded without a binding. |
+| Completion journal | Report committed facts and pending intents in sequence order with event and device identity, the observed and resulting revision, and the delivery flag. Flag affected legacy WorkUnits and parent Tasks. A pending intent blocks all rows pending reconciliation. Preserve journal bytes, sequence, original digests and flags without replaying events. |
+
+`previewable` describes the row against the observed snapshot and its known
+references. `blocked` includes fields that v2 cannot represent and links that
+still require a legacy schema. These findings describe one row at a time.
+The JSON includes `workspace_checks_required` for records stored outside
+the Vault. Review published revision bytes and authorizations, run steps and
+artifacts, trigger rules, cursors and receipts, proposal target UUIDs and
+expected revisions, and focus session and timer references before considering
+any conversion. Preview leaves those stores closed. Exit `0` returns the
+report, including blockers. Exit `1` reports a failed load or journal read
+on stderr before emitting a report.
+
 `WorkflowHistoryStore` returns typed traversal traces and artifact metadata.
 The adapter decodes committed trace JSON in step order. The Daemon still
 returns the `trace` and `artifact` fields in the IPC step response. Artifact

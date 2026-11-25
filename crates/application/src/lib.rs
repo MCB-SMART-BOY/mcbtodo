@@ -1058,6 +1058,11 @@ pub struct VaultQueries {
 }
 
 impl VaultQueries {
+    /// Projects the legacy migration candidates from a stable Vault directory.
+    pub fn preview_work_item_migration(&self) -> Result<mcbtodo_vault::WorkItemMigrationPreview> {
+        Vault::preview_work_item_migration(&self.root, self.timezone)
+    }
+
     pub fn new(root: impl AsRef<Path>, timezone: Tz) -> Self {
         Self {
             root: root.as_ref().to_owned(),

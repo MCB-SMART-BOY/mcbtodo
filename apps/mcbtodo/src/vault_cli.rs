@@ -53,6 +53,11 @@ pub(crate) enum Command {
         #[arg(long)]
         id: Option<Id>,
     },
+    /// Inspect a legacy Task and WorkUnit migration without changing the Vault.
+    WorkItem {
+        #[command(subcommand)]
+        command: WorkItemCommand,
+    },
     /// Update a native WorkItem against the revision returned by list-work-items.
     SetWorkItemStatus {
         #[arg(long)]
@@ -270,12 +275,23 @@ pub(crate) struct WorkItemRevision {
     revision: String,
 }
 
+#[derive(Subcommand)]
+pub(crate) enum WorkItemCommand {
+    /// Preview v1 Task and WorkUnit conversion from a fixed Vault snapshot.
+    MigrationPreview {
+        /// Pretty-print the JSON report.
+        #[arg(long)]
+        json: bool,
+    },
+}
+
 pub(crate) fn requires_snapshot(command: &Command) -> bool {
     !matches!(
         command,
         Command::CaptureInbox { .. }
             | Command::CreateWorkItem { .. }
             | Command::ListWorkItems { .. }
+            | Command::WorkItem { .. }
             | Command::SetWorkItemStatus { .. }
             | Command::SetWorkItemEstimate { .. }
             | Command::ClearWorkItemEstimate { .. }
@@ -294,6 +310,19 @@ pub(crate) fn run_without_snapshot(
     paths: &WorkspacePaths,
 ) -> Result<()> {
     match command {
+        Command::WorkItem {
+            command: WorkItemCommand::MigrationPreview { json },
+        } => {
+            let preview = VaultQueries::new(root, timezone).preview_work_item_migration()?;
+            let mut output = io::stdout().lock();
+            if json {
+                serde_json::to_writer_pretty(&mut output, &preview)?;
+            } else {
+                serde_json::to_writer(&mut output, &preview)?;
+            }
+            writeln!(output)?;
+            output.flush()?;
+        }
         Command::CaptureInbox { document } => {
             let written = VaultCommands::new(root, timezone).capture_inbox_entry(
                 InboxEntry {
@@ -524,6 +553,7 @@ pub(crate) fn run(
             Command::CaptureInbox { .. }
             | Command::CreateWorkItem { .. }
             | Command::ListWorkItems { .. }
+            | Command::WorkItem { .. }
             | Command::SetWorkItemStatus { .. }
             | Command::SetWorkItemEstimate { .. }
             | Command::ClearWorkItemEstimate { .. }

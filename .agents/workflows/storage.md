@@ -153,6 +153,12 @@ Validate staged Vault Markdown and completion events together. Reuse the
 validated Markdown revision for pending events. Test invalid Markdown
 without a completion store as well as pending-event digest conflicts.
 
+Run the WorkItem migration preview against a fixed Vault copy. Compare
+reported source revisions and references with the fixture and compare
+the full file tree and content hashes before and after both successful and
+failed previews. Preserve the existing completion, trigger, proposal and
+backup contracts in the same fixture.
+
 For focus and workflow backups, use `mcbtodo-storage-sqlite` for SQLite
 snapshot capture and typed validation. The CLI owns locks, permission and
 sidecar checks, staging and publication. The adapter includes committed WAL

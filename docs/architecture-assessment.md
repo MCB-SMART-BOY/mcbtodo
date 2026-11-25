@@ -12,6 +12,17 @@ This review traced the checked-out source. The CI runs and smoke results
 recorded below retain their original scope and dates. The current route and
 platform summary lives in the [architecture overview](architecture.md).
 
+### WorkItem migration preview (2026-11-25)
+
+On Linux AArch64, the fixed mixed Vault returned byte-identical previews.
+Vault tree and content hashes matched before and after both successful
+previews and error paths. Mixed CLI and MCP reads matched the accepted
+unified reader. The fixture verified published workflow revisions,
+completion facts, Evidence, trigger progress and proposal revisions
+across preview and backup/restore. The workspace check passed. See the
+[acceptance report](../evidence/workitem-migration-preview/report.md) for
+the fixed inputs, test commands and compatibility scope.
+
 ### Graph dependency commands (2026-11-23)
 
 `a` and `:graph add-dependency` produce the same review for the selected

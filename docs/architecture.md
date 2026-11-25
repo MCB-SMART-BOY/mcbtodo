@@ -66,6 +66,10 @@ Project→Task→WorkUnit 文档共用 Vault 的 UUID 去重、revision 和快�
 父链，从根项取得有效 Project，并校验引用、父项环和归属。包含关系独立于
 依赖与状态。加载、校验及创建 v2 项保留 v1 文档的原始字节。
 
+迁移预览由 CLI 调用 `VaultQueries`，Vault 负责从固定快照投影旧字段、
+路径冲突和引用，并委托 SQLite 适配器从临时副本读取完成 journal。预览
+保持 Markdown 和运行状态不变，所有工作区历史核对范围见[迁移预览契约](storage-and-sync.md#workitem-migration-preview)。
+
 ## 执行进程边界
 
 Daemon 为每个 Script 或 Agent 节点的 attempt 启动独立的本机 Worker。

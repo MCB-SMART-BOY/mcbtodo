@@ -41,6 +41,10 @@ impl Revision {
     pub fn digest(&self) -> String {
         hex::encode(Sha256::digest(self.0.as_bytes()))
     }
+
+    pub(crate) fn source_bytes(&self) -> &str {
+        &self.0
+    }
 }
 
 #[cfg(test)]

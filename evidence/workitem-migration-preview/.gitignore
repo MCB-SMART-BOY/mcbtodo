@@ -1,0 +1,4 @@
+*
+!.gitignore
+!report.md
+!verify.mjs

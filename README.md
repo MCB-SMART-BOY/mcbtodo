@@ -164,6 +164,19 @@ mcbtodo vault list-work-items --id WORK_ITEM_UUID
 
 子项通过 `parent_id` 继承根项的 Project 归属。`list-work-items` 以 JSON Lines 输出所有原生 v2 项，`--all-schemas` 加入 v1 Task 和 WorkUnit，`--id` 可跨版本查找。查询与 Outline 共用 UUID、父项、有效 Project 和 revision。详细查询还返回估时、计划、依赖 UUID、Workflow Binding 和 Evidence。MCP 的只读 `list_work_items {}` 和 `get_work_item {"id":"UUID"}` 返回相同的行。Linux 默认 Vault 的创建由 Daemon 保存，写锁被占用时可在释放后重试。显式选择外部 Vault 使用相同的本地写入入口。
 
+对一份固定的 Vault 副本运行只读预览。
+
+```sh
+mcbtodo --vault /path/to/vault-snapshot --timezone Asia/Shanghai \
+  vault work-item migration-preview --json
+```
+
+报告按 UUID 排列 v1 Task 和 WorkUnit，列出源路径、内容 revision、拟议 v2
+字段、正文和需保留的引用。`previewable` 表示当前快照中的字段和引用满足单项
+预览条件。`blocked` 列出需要人工处理的问题。有效快照即使包含 `blocked`
+项也返回 `0`。Vault 或完成 journal 无法读取、校验失败时返回 `1`，错误写到
+stderr。适用范围和工作区历史核对见[存储与同步](docs/storage-and-sync.md#workitem-migration-preview)。
+
 详细查询的 `work_item.field_capabilities` 标记各字段为 `present`（有值）、`default`（未设置或列表为空）或 `no_corresponding_field`（来源 schema 无对应字段）。`native_command_write` 表示原生命令的字段写入能力，当前支持 v2 的估时和单段计划。完整字段对照见[存储文档](docs/storage-and-sync.md)。
 
 原生 WorkItem 的估时以正整数分钟记录，v1 WorkUnit 已记录的零分钟照原值返回。`planned_time` 的起止时间使用 RFC 3339，偏移须匹配写入所用的 Vault 时区，结束时间须晚于开始时间。Calendar 将 `planned_time` 显示为忙碌时间块。`active_period` 和 `deadline` 为非忙碌计划信息，显式 `time_blocks` 保留各自的占用标记。每次写入都使用 `vault list-work-items --id` 返回的最新 revision。

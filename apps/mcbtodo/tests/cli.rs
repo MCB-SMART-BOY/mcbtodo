@@ -102,6 +102,175 @@ fn same_documents_drive_calendar_outline_and_dependencies() {
 }
 
 #[test]
+fn work_item_migration_preview_preserves_bytes_and_identifies_loss() {
+    use serde_json::{Value, json};
+    use sha2::{Digest, Sha256};
+
+    fn files(root: &Path) -> std::collections::BTreeMap<PathBuf, Option<Vec<u8>>> {
+        fn walk(
+            root: &Path,
+            dir: &Path,
+            files: &mut std::collections::BTreeMap<PathBuf, Option<Vec<u8>>>,
+        ) {
+            for entry in fs::read_dir(dir).unwrap() {
+                let path = entry.unwrap().path();
+                let relative = path.strip_prefix(root).unwrap().to_owned();
+                if path.is_dir() {
+                    files.insert(relative, None);
+                    walk(root, &path, files);
+                } else {
+                    files.insert(relative, Some(fs::read(path).unwrap()));
+                }
+            }
+        }
+        let mut result = std::collections::BTreeMap::new();
+        walk(root, root, &mut result);
+        result
+    }
+
+    const TASK: &str = "20000000-0000-4000-8000-000000000001";
+    const PREREQUISITE: &str = "30000000-0000-4000-8000-000000000001";
+    const UNIT: &str = "30000000-0000-4000-8000-000000000002";
+    const NATIVE: &str = "40000000-0000-4000-8000-000000000001";
+    let temp = tempfile::tempdir().unwrap();
+    let vault = temp.path().join("vault");
+    let home = temp.path().join("home");
+    fs::create_dir(&home).unwrap();
+    copy_tree(&fixture().with_file_name("work-item-fields"), &vault);
+    let preview = || {
+        cli_in_home(&home)
+            .args(["--timezone", "Asia/Shanghai", "--vault"])
+            .arg(&vault)
+            .args(["vault", "work-item", "migration-preview", "--json"])
+            .output()
+            .unwrap()
+    };
+
+    // A valid legacy file retains custom keys even where the reader ignores them.
+    let unit_path = vault.join("projects/mixed/units/proof.md");
+    let unit = fs::read_to_string(&unit_path).unwrap();
+    let unit = unit
+        .replace(
+            "estimated_minutes: 45",
+            "estimated_minutes: 45\nmanual/link: keep",
+        )
+        .replacen(
+            "timezone: Asia/Shanghai}",
+            "timezone: Asia/Shanghai, label: keep}",
+            1,
+        );
+    fs::write(&unit_path, &unit).unwrap();
+    let target = format!("work-items/{UNIT}.md");
+    fs::rename(vault.join("work-items/details.md"), vault.join(&target)).unwrap();
+
+    let before = files(temp.path());
+    let first = output(preview());
+    assert_eq!(output(preview()), first);
+    assert_eq!(files(temp.path()), before);
+    let report: Value = serde_json::from_str(&first).unwrap();
+    let rows = report["items"].as_array().unwrap();
+    assert_eq!(
+        rows.iter()
+            .map(|row| row["id"].as_str().unwrap())
+            .collect::<Vec<_>>(),
+        [TASK, PREREQUISITE, UNIT],
+    );
+    let fields = &rows[2]["proposed"]["fields"];
+    assert_eq!(rows[2]["source"]["schema"], "mcbtodo.work-unit/v1");
+    assert_eq!(rows[2]["source"]["path"], "projects/mixed/units/proof.md");
+    assert_eq!(
+        rows[2]["source"]["revision"],
+        format!("{:x}", Sha256::digest(unit.as_bytes()))
+    );
+    assert_eq!(rows[2]["proposed"]["path"], target);
+    assert_eq!(
+        rows[2]["proposed"]["markdown"],
+        "\n# Proof\n\nOriginal Markdown.\n"
+    );
+    assert_eq!(fields["parent_id"], TASK);
+    assert_eq!(fields["depends_on"], json!([PREREQUISITE]));
+    assert_eq!(fields["estimated_minutes"], 45);
+    assert_eq!(fields["time_blocks"][1]["availability"], "free");
+    assert_eq!(
+        fields["time_blocks"][0]["when"]["timezone"],
+        "Asia/Shanghai"
+    );
+    assert!(fields.get("planned_time").is_none());
+    assert_eq!(fields["workflow_revision"], "a".repeat(64));
+    assert_eq!(
+        fields["evidence"],
+        json!([
+            {"run_id": "70000000-0000-4000-8000-000000000001", "step_index": 3},
+            {"run_id": "70000000-0000-4000-8000-000000000002", "step_index": 1},
+        ])
+    );
+    assert_eq!(
+        rows[0]["proposed"]["fields"]["active_period"]["through"],
+        "2026-11-26"
+    );
+    assert!(rows[0]["issues"].as_array().unwrap().contains(&json!({
+        "code": "legacy_reference_requires_review", "relation": "child", "id": UNIT,
+    })));
+    assert!(rows[1]["issues"].as_array().unwrap().contains(&json!({
+        "code": "unsupported_estimate", "minutes": 0,
+    })));
+    let issues = rows[2]["issues"].as_array().unwrap();
+    for pointer in ["/manual~1link", "/time_blocks/0/when/label"] {
+        assert!(issues.contains(&json!({ "code": "unknown_field", "pointer": pointer })));
+    }
+    for reference in fields["evidence"].as_array().unwrap() {
+        assert!(issues.contains(&json!({
+            "code": "evidence_requires_workspace_review", "reference": reference,
+        })));
+    }
+    assert!(issues.contains(&json!({
+        "code": "target_path_occupied", "path": target, "occupant_id": NATIVE,
+    })));
+    assert_eq!(rows[2]["disposition"], "blocked");
+    assert!(rows[2]["references"].as_array().unwrap().contains(&json!({
+        "relation": "child", "id": NATIVE, "schema": "mcbtodo.work-item/v2", "path": target,
+    })));
+
+    fs::write(
+        &unit_path,
+        unit.lines()
+            .filter(|line| !line.starts_with("workflow_revision:"))
+            .collect::<Vec<_>>()
+            .join("\n"),
+    )
+    .unwrap();
+    let evidence_only_before = files(temp.path());
+    let evidence_only: Value = serde_json::from_str(&output(preview())).unwrap();
+    let evidence_only = &evidence_only["items"][2];
+    assert!(
+        evidence_only["proposed"]["fields"]
+            .get("workflow_revision")
+            .is_none()
+    );
+    let issues = evidence_only["issues"].as_array().unwrap();
+    assert_eq!(
+        issues
+            .iter()
+            .filter(|issue| issue["code"] == "evidence_requires_workspace_review")
+            .count(),
+        2
+    );
+    assert_eq!(files(temp.path()), evidence_only_before);
+
+    fs::remove_file(vault.join("projects/mixed/units/prerequisite.md")).unwrap();
+    let invalid = files(temp.path());
+    let result = preview();
+    assert_eq!(result.status.code(), Some(1));
+    assert!(result.stdout.is_empty());
+    assert!(
+        String::from_utf8(result.stderr)
+            .unwrap()
+            .contains(PREREQUISITE)
+    );
+    assert_eq!(files(temp.path()), invalid);
+}
+
+#[test]
 fn mixed_work_item_cli_and_mcp_share_fields_and_leave_legacy_paths_intact() {
     use std::{io::Write as _, process::Stdio};
 
