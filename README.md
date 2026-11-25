@@ -33,10 +33,12 @@ Daemon 默认使用一个 Worker 槽。在 TUI 设置的 Daemon 分组中可以�
 mcbtodo-daemon --worker-slots 2
 ```
 
-槽位已占满时，后续工作保持 `pending`，不会提前领取 Attempt 或消耗 Agent
-预算。每个 Worker 的取消和监督彼此隔离。Daemon 重启后，已经 Started 的执行仍
-按 `outcome_unknown` 恢复，尚未领取的工作继续保留。多槽能力是本地有界并发，
-不代表已经提供通用的跨资源调度器。
+槽位已占满时，后续 Script 和 Agent 工作保持 `pending`，不会提前领取 Attempt
+或消耗 Agent 预算。Daemon 内部 Scheduler 以有界轮转在 Host、Script 和 Agent
+之间选择，只有可确定推进的 Host 工作可以在满槽时继续。每个 Worker 的取消和
+监督彼此隔离。Daemon 重启后，已经 Started 的执行仍按 `outcome_unknown` 恢复，
+尚未领取的工作继续保留。多槽能力是本地有界并发，不代表已经提供通用的跨资源
+调度器。
 
 运行 TUI 只需要应用本身。Daemon 执行工作流脚本时需要 Linux Bubblewrap，解释器由脚本的 `runner` 决定。CI 安装 Bubblewrap 和 Nushell，以实际运行脚本的沙箱测试。`cargo xtask smoke-systemd` 使用 Rust 解析 JSON，也可以在没有 `jq` 的环境中运行。
 

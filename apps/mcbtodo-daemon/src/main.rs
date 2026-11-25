@@ -5,6 +5,8 @@ mod notifications;
 #[cfg(target_os = "linux")]
 mod runtime;
 #[cfg(target_os = "linux")]
+mod scheduler;
+#[cfg(target_os = "linux")]
 mod server;
 #[cfg(target_os = "linux")]
 mod service;
@@ -12,6 +14,10 @@ mod service;
 mod timer;
 #[cfg(target_os = "linux")]
 mod worker_process;
+#[cfg(target_os = "linux")]
+mod worker_supervisor;
+#[cfg(target_os = "linux")]
+mod workspace_service;
 
 use anyhow::Result;
 use clap::{Parser, Subcommand};

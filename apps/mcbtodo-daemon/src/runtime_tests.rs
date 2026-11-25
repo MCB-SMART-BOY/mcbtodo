@@ -190,7 +190,7 @@ fn agent_worker_timeout_rounds_up_to_cover_the_daemon_budget() {
     );
 }
 
-const APPROVAL_GRAPH: &str = r#"
+pub(super) const APPROVAL_GRAPH: &str = r#"
 schema: mcbtodo.workflow/v1
 id: test-approval
 name: Test approval
@@ -207,7 +207,7 @@ literals:
   - {to: {node: decline, port: summary}, value: "Declined"}
 "#;
 
-const SCRIPT_GRAPH: &str = r#"
+pub(super) const SCRIPT_GRAPH: &str = r#"
 schema: mcbtodo.workflow/v1
 id: test-script
 name: Test script
@@ -269,87 +269,10 @@ nodes:
     graph + &edges + &bindings + &literals
 }
 
-fn publish(base: &Path, graph: &str) -> Result<String> {
+pub(super) fn publish(base: &Path, graph: &str) -> Result<String> {
     let path = base.join("graph.yaml");
     fs::write(&path, graph)?;
     Ok(RevisionStore::new(base).publish(path)?.hash().into())
-}
-
-#[test]
-fn daemon_vault_watcher_accepts_valid_changes_and_retains_the_last_valid_snapshot() -> Result<()> {
-    let home = tempfile::tempdir()?;
-    let paths = WorkspacePaths::from_home(home.path().to_owned());
-    paths.initialize()?;
-    let project_dir = paths.vault_root().join("projects/demo");
-    fs::create_dir_all(&project_dir)?;
-    let project_path = project_dir.join("project.md");
-    fs::write(
-        &project_path,
-        format!("---\nschema: mcbtodo.project/v1\nid: {PROJECT}\n---\n\n# Initial\n"),
-    )?;
-    let reminder_dir = paths.vault_root().join("reminders");
-    let reminder_path = reminder_dir.join("review.md");
-    let reminder_document = |title: &str| {
-        format!(
-            "---\nschema: mcbtodo.reminder/v1\nid: 20000000-0000-4000-8000-000000000001\nschedule:\n  kind: once\n  at:\n    value: '2099-11-21T09:00:00Z'\n    timezone: UTC\n---\n\n# {title}\n"
-        )
-    };
-
-    let mut runtime = Runtime::open_with_paths(&paths.state_dir(), paths.clone())?;
-    let initial_watch = runtime.vault_watch_status();
-    assert!(initial_watch.watching);
-    runtime.refresh_vault_snapshot();
-    assert_eq!(runtime.vault_watch_status(), initial_watch);
-    assert_eq!(
-        runtime
-            .validated_vault
-            .as_ref()
-            .context("initial Vault snapshot was not loaded")?
-            .outline()[0]
-            .title,
-        "Initial"
-    );
-    assert!(runtime.reminder_snapshot().1.is_empty());
-
-    fs::write(
-        &project_path,
-        format!("---\nschema: mcbtodo.project/v1\nid: {PROJECT}\n---\n\n# Updated\n"),
-    )?;
-    wait_for_vault_watch(&mut runtime, "Updated", false)?;
-    assert_ne!(runtime.vault_watch_status().version, initial_watch.version);
-    assert_eq!(
-        runtime
-            .validated_vault
-            .as_ref()
-            .context("updated Vault snapshot was not loaded")?
-            .outline()[0]
-            .title,
-        "Updated"
-    );
-
-    fs::create_dir_all(&reminder_dir)?;
-    fs::write(&reminder_path, reminder_document("Initial reminder"))?;
-    wait_for_reminder_title(&mut runtime, "Initial reminder")?;
-    fs::write(&reminder_path, reminder_document("Updated reminder"))?;
-    wait_for_reminder_title(&mut runtime, "Updated reminder")?;
-    let valid_watch = runtime.vault_watch_status();
-    let valid_generation = runtime.reminder_snapshot().0;
-    fs::write(&project_path, "invalid Markdown")?;
-    wait_for_vault_watch(&mut runtime, "Updated", true)?;
-    assert_ne!(runtime.vault_watch_status().version, valid_watch.version);
-    assert_eq!(runtime.reminder_snapshot().0, valid_generation);
-    assert_eq!(
-        runtime
-            .validated_vault
-            .as_ref()
-            .context("last valid Vault snapshot was discarded")?
-            .outline()[0]
-            .title,
-        "Updated"
-    );
-    assert_eq!(runtime.reminder_snapshot().1[0].title, "Updated reminder");
-    assert!(runtime.last_vault_error.is_some());
-    Ok(())
 }
 
 #[test]
@@ -865,7 +788,7 @@ fn worker_that_does_not_read_prepare_releases_the_slot_before_start() -> Result<
     );
     assert_eq!(runtime.run(id)?.state, RunState::Running);
     runtime.tick()?;
-    assert_eq!(runtime.run(next_id)?.state, RunState::Pending);
+    assert_eq!(runtime.run(next_id)?.state, RunState::Waiting);
     let deadline = started_at + Duration::from_secs(8);
     while runtime.run(id)?.state == RunState::Running && Instant::now() < deadline {
         runtime.tick()?;
@@ -962,7 +885,7 @@ fn script_worker_that_ignores_cancel_loses_its_execution_slot_without_replay() -
     let next_id = Uuid::new_v4();
     request_run(&mut runtime, enqueue(next_id, next_revision))?;
     runtime.tick()?;
-    assert_eq!(runtime.run(next_id)?.state, RunState::Pending);
+    assert_eq!(runtime.run(next_id)?.state, RunState::Waiting);
 
     let deadline = Instant::now() + Duration::from_secs(8);
     while !runtime.workers.is_empty() && Instant::now() < deadline {
@@ -1037,43 +960,6 @@ fn expired_script_result_is_fenced_at_commit() -> Result<()> {
     assert_eq!(runtime.run(id)?.state, RunState::OutcomeUnknown);
     assert!(runtime.store.history(id)?.is_empty());
     Ok(())
-}
-
-fn wait_for_reminder_title(runtime: &mut Runtime, expected_title: &str) -> Result<()> {
-    let deadline = Instant::now() + Duration::from_secs(3);
-    while Instant::now() < deadline {
-        runtime.refresh_vault_snapshot();
-        if runtime
-            .reminder_snapshot()
-            .1
-            .iter()
-            .any(|reminder| reminder.title == expected_title)
-        {
-            return Ok(());
-        }
-        thread::sleep(Duration::from_millis(10));
-    }
-    bail!("timed out waiting for reminder snapshot title {expected_title:?}")
-}
-
-fn wait_for_vault_watch(
-    runtime: &mut Runtime,
-    expected_title: &str,
-    expect_error: bool,
-) -> Result<()> {
-    let deadline = Instant::now() + Duration::from_secs(3);
-    while Instant::now() < deadline {
-        runtime.refresh_vault_snapshot();
-        let has_expected_title = runtime
-            .validated_vault
-            .as_ref()
-            .is_some_and(|vault| vault.outline()[0].title == expected_title);
-        if has_expected_title && runtime.last_vault_error.is_some() == expect_error {
-            return Ok(());
-        }
-        thread::sleep(Duration::from_millis(10));
-    }
-    bail!("daemon did not process the Vault change")
 }
 
 fn request_run(runtime: &mut Runtime, request: WorkflowRequest) -> Result<RunSummary> {

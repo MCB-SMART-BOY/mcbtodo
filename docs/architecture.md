@@ -55,11 +55,19 @@ socket 和对端身份。
 相关限制与后续验收项见[架构验收评估](architecture-assessment.md)。
 
 CLI、TUI 和 Daemon 在入口解析 `WorkspacePaths` 并传给下游组件。
-Daemon 的 watcher、提醒和 WorkUnit 完成事件触发器绑定默认 Vault。
-Daemon 和本地模式的 TUI 分别使用 Vault 的去抖文件监听，校验并保留最后有效快照。连接模式的 TUI 在后台查询 Daemon 的 Vault 变更标记。
-Daemon 的提醒扫描从其监听快照取得定义，每次客户端投影查询则单独加载
-当前 Markdown。工作流的 `task.create` 由 Daemon 事件循环通过共享应用
-用例写入默认 Vault。
+Daemon 的 `WorkspaceService` 与 Workflow `Runtime` 同处一个事件循环。
+`WorkspaceService` 先注册默认 Vault 的去抖监听，再加载首份快照。监听到
+变动时，服务更新 `VaultWatch` 变更标记。校验成功时一起发布 Vault 和 Reminder
+定义并推进快照代际。校验失败时保留上次有效快照和代际，并记录错误。
+Reminder 扫描使用该代际丢弃过期的扫描结果。
+
+事件循环先处理 Worker 和触发器，再轮询 WorkspaceService，随后接纳待运行的
+Workflow、处理 Reminder 和 IPC。连接模式的 TUI 在后台查询 `VaultWatch`。
+Daemon 的客户端投影查询仍从当前 Markdown 加载校验后的数据，能读到前一条
+请求已经确认的写入。当前 Markdown 无效时，投影请求返回原有错误。TUI 本地
+模式继续使用 Vault 的去抖监听。Workflow 的 `task.create` 和 WorkUnit 完成事件
+触发器仍绑定默认 Vault。Daemon 循环继续使用共享应用用例写入 Vault，由 Vault
+写锁和修订令牌约束写入。
 
 WorkItem 2.0 在既有 domain、application、Vault、client/protocol 和 TUI
 边界内增加可独立捕获的事项，不建立占位 Project 或独立子系统。其
@@ -289,8 +297,8 @@ deadline。`UnixSocketAgentProvider` 负责 socket 路径和同用户身份校�
 Daemon 对 Script 和 Agent 使用共享的有界 Worker 槽集合。默认配置为一个槽，
 Linux 上 Daemon 启动时读取 `config.toml` 的 `worker_slots`（1 到 4）。启动参数
 `--worker-slots` 优先。读取错误会记录在服务日志中，Worker 容量采用默认值，
-Vault 校验仍使用原有配置规则。空闲时按到期时间及入队顺序
-读取下一项 `pending` 运行，由宿主提供当前时间。运行状态及摘要由
+Vault 校验仍使用原有配置规则。Scheduler 按到期时间及入队顺序分页检查
+`pending` 运行，由宿主提供当前时间。运行状态及摘要由
 `mcbtodo-workflow` 拥有，IPC 沿用原有 JSON 字段。`Prepare`、`Ready` 和 `Start`
 使用同一个五秒握手期限。后台线程写入 `Prepare` 并等待 `Ready`，Daemon
 循环轮询握手结果，继续服务 IPC 和计时检查点。Daemon 负责持久化 Started
@@ -355,11 +363,14 @@ Provider 失败不会触发隐式 fallback，宿主仍保留 revision 授权、�
 deadline、cancellation、幂等语义、`outcome_unknown` 判断和最终结果提交。
 
 当前路由是同步且按调用创建的边界，没有 Provider fallback、重试或生命周期监督。
-SQLite、Sandbox 和 Notification 仍由各自的拥有层管理。Daemon 循环直接使用共享
-Worker 槽集合的占用状态计算队列唤醒时间，并在读取下一条待执行运行前判断是否有
-空位。所有槽被占用时，后续任务保持 `pending`，尚未领取 Attempt 或预留 Agent
-预算。每个槽的取消、进程监督和结果接纳彼此隔离。当前调度能力是本地有界并发，
-不是通用 ResourceScheduler。
+SQLite、Sandbox 和 Notification 由各自的拥有层管理。每个 Worker 槽的取消、
+进程监督和结果接纳彼此隔离。Daemon 内部 Scheduler 读取
+有界的持久队列页，以注入的墙上时钟判断资格，并在 Host、Script、Agent 三类之间
+轮转。Host 是可在所有 Worker 槽占满时确定推进的类别，Script 和 Agent 只有在槽可用
+时才进入 Claim。页扫描以 `(due_ms,rowid)` 键集续读并冻结插入水位，因此满槽时跨越
+被阻塞的 Worker 工作不会领取 Attempt 或预留预算。调度器只选择候选，持久状态、审批、
+预算、Completion Event、去重和 Worker 的 Claim → Started → Start 栅栏仍由原有存储和
+监督边界负责。
 SQLite 负责持久排队，`WorkflowRunStore` 原子预留和结算 Agent 预算。
 通用插件协议的发现和生命周期扩展仍需实证。
 

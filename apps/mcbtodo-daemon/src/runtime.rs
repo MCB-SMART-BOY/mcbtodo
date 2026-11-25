@@ -1,48 +1,46 @@
 //! Owns durable workflow state on the daemon loop.
 
 use std::{
-    collections::VecDeque,
-    io::{BufReader, BufWriter},
+    collections::HashSet,
     path::{Path, PathBuf},
-    sync::{
-        atomic::{AtomicBool, Ordering},
-        mpsc::{self, Receiver, TryRecvError},
-    },
-    thread,
+    sync::atomic::{AtomicBool, Ordering},
     time::{Duration, Instant},
 };
+#[cfg(test)]
+use std::{sync::mpsc, thread};
 
 #[cfg(test)]
 use std::collections::BTreeMap;
 
 use anyhow::{Context, Result, ensure};
+#[cfg(test)]
 use chrono::Utc;
-use mcbtodo_application::{ReminderSummary, VaultCommands, VaultQueries, project_reminders};
+use mcbtodo_application::{VaultCommands, VaultQueries};
 use mcbtodo_domain::Task;
 use mcbtodo_platform::WorkspacePaths;
-use mcbtodo_ports::process::{
-    LaunchedWorker, ProcessController, ProcessLauncher, WorkerExit, WorkerInput,
-};
+use mcbtodo_ports::process::ProcessLauncher;
+#[cfg(test)]
+use mcbtodo_ports::process::{ProcessController, WorkerExit, WorkerInput};
+#[cfg(test)]
+use mcbtodo_ports::workflow::WorkflowRunStore;
 use mcbtodo_ports::workflow::{
     AgentAttemptClaim, AgentBudgetDenied, AttemptResult, ClaimAttempt, InvalidDependency,
     WorkflowArtifact as Artifact, WorkflowAttempt as WorkerAttempt, WorkflowRepository,
-    WorkflowRunStore, WorkflowStorageCapabilities,
+    WorkflowStorageCapabilities,
 };
 use mcbtodo_protocol::{
-    ErrorCode, Response, VaultWatchStatus, wire,
-    worker::{
-        AttemptIdentity, DaemonMessage, ScriptRunner as WorkerScriptRunner, WorkerArtifact,
-        WorkerJob, WorkerMessage, WorkerOutcome, WorkerProtocolError,
-    },
+    ErrorCode, Response, wire,
+    worker::{ScriptRunner as WorkerScriptRunner, WorkerArtifact, WorkerJob, WorkerOutcome},
     workflow::{Overlap, ScheduleSummary, WorkflowRequest, WorkflowResponse},
 };
-#[cfg(test)]
-use mcbtodo_vault::VaultStore;
 use mcbtodo_vault::WriteError;
-use mcbtodo_vault::{Vault, VaultWatcher};
+#[cfg(test)]
+use mcbtodo_vault::{Vault, VaultStore};
+#[cfg(test)]
+use mcbtodo_workflow::NodeStatus;
 use mcbtodo_workflow::{
-    JobKind, NodeJob, NodeOutcome, NodeStatus, Progress, RevisionStore, Scalar, ScriptRunner,
-    StepTrace, WorkflowRevision, WorkflowStatus, advance,
+    JobKind, NodeJob, NodeOutcome, Progress, RevisionStore, Scalar, ScriptRunner, StepTrace,
+    WorkflowRevision, WorkflowStatus, advance,
 };
 use serde_json::json;
 use uuid::Uuid;
@@ -53,44 +51,29 @@ mod completion_poller;
 use completion_poller::CompletionPoller;
 
 use mcbtodo_ports::notifications::NotificationStore;
+#[cfg(test)]
+use mcbtodo_protocol::worker::{DaemonMessage, WorkerMessage};
 use mcbtodo_workflow::run::{RunState, RunSummary};
 use mcbtodo_workflow::schedule::{Missed, Trigger};
 
-// Poll the worker for completion without tying up the daemon's IPC or timer.
-const WORKER_POLL: Duration = Duration::from_millis(50);
-const WORKER_RESULT_DRAIN_GRACE: Duration = Duration::from_millis(100);
-const WORKER_START_TIMEOUT: Duration = Duration::from_secs(5);
-const WORKER_CONTROL_DELIVERY_TIMEOUT: Duration = Duration::from_millis(100);
-// Give the sandbox a chance to report its own timeout and clean up.
-const SCRIPT_WORKER_REPORT_GRACE: Duration = Duration::from_secs(2);
-const WORKER_CANCEL_GRACE: Duration = Duration::from_secs(2);
-// Recheck wall-clock deadlines periodically to account for clock steps and suspend.
-const CLOCK_CHECK: Duration = Duration::from_secs(1);
-const VAULT_WATCH_POLL: Duration = Duration::from_secs(1);
-
-fn load_vault_snapshot(paths: &WorkspacePaths) -> Result<Vault> {
-    let config = paths
-        .load_config()
-        .context("loading workspace configuration")?;
-    let root = paths.vault_root();
-    Vault::load(&root, config.timezone)
-        .with_context(|| format!("loading Vault at {}", root.display()))
-}
-
+use crate::scheduler::{PreparedProgress, PreparedRun, Scheduler};
+use crate::worker_supervisor::{
+    ActiveWorker, AdmittedWorkerResult, SupervisorEvent, WORKER_POLL, WorkerDeadline,
+    WorkerSupervisor,
+};
+#[cfg(test)]
+use crate::worker_supervisor::{
+    ObservedWorkerExit, ReadyWorker, StartingWorker, WORKER_CANCEL_GRACE,
+    WORKER_CONTROL_DELIVERY_TIMEOUT, WORKER_RESULT_DRAIN_GRACE, WORKER_START_TIMEOUT, WorkerSlot,
+    attempt_identity, read_worker_messages, release_worker,
+};
 pub struct Runtime {
     store: Box<dyn WorkflowRepository + Send>,
     revisions: RevisionStore,
     paths: WorkspacePaths,
-    worker_launcher: Box<dyn ProcessLauncher>,
-    workers: VecDeque<WorkerSlot>,
-    worker_limit: usize,
+    scheduler: Scheduler,
+    workers: WorkerSupervisor,
     completions: CompletionPoller,
-    vault_watcher: Option<VaultWatcher>,
-    vault_watch_version: Uuid,
-    validated_vault: Option<Vault>,
-    reminders: Vec<ReminderSummary>,
-    vault_generation: u64,
-    last_vault_error: Option<String>,
 }
 
 fn require_workflow_storage(capabilities: WorkflowStorageCapabilities) -> Result<()> {
@@ -107,88 +90,6 @@ fn require_workflow_storage(capabilities: WorkflowStorageCapabilities) -> Result
     Ok(())
 }
 
-enum WorkerSlot {
-    Starting(StartingWorker),
-    Active(ActiveWorker),
-}
-
-impl WorkerSlot {
-    fn wait_timeout(&self, now: Instant) -> Duration {
-        let deadline = match self {
-            Self::Starting(worker) => worker.startup_deadline,
-            Self::Active(worker) => match (worker.exit, worker.cancel_sent_at) {
-                (Some(exit), _) => exit.drain_until.min(worker.deadline.at()),
-                (_, Some(sent)) => sent + WORKER_CANCEL_GRACE,
-                _ => worker.deadline.at(),
-            },
-        };
-        deadline.saturating_duration_since(now).min(WORKER_POLL)
-    }
-}
-
-struct StartingWorker {
-    job: NodeJob,
-    attempt: WorkerAttempt,
-    child: Box<dyn ProcessController>,
-    startup_deadline: Instant,
-    execution_window: Duration,
-    execution_deadline: fn(Instant) -> WorkerDeadline,
-    handshake: Receiver<Result<ReadyWorker>>,
-}
-
-struct ReadyWorker {
-    identity: AttemptIdentity,
-    stdin: Box<dyn WorkerInput>,
-    receiver: Receiver<Result<WorkerMessage>>,
-}
-
-struct ActiveWorker {
-    run_id: Uuid,
-    job: NodeJob,
-    attempt: WorkerAttempt,
-    deadline: WorkerDeadline,
-    child: Box<dyn ProcessController>,
-    stdin: Option<Box<dyn WorkerInput>>,
-    receiver: Receiver<Result<WorkerMessage>>,
-    result: Option<Box<AdmittedWorkerResult>>,
-    cancel_sent_at: Option<Instant>,
-    exit: Option<ObservedWorkerExit>,
-}
-
-struct AdmittedWorkerResult {
-    outcome: WorkerOutcome,
-    artifact: Option<WorkerArtifact>,
-}
-
-#[derive(Clone, Copy)]
-struct ObservedWorkerExit {
-    status: WorkerExit,
-    drain_until: Instant,
-}
-
-enum WorkerDeadline {
-    Agent(Instant),
-    Script(Instant),
-}
-
-impl WorkerDeadline {
-    fn at(&self) -> Instant {
-        match *self {
-            Self::Agent(at) | Self::Script(at) => at,
-        }
-    }
-
-    fn elapsed_reason(&self, now: Instant) -> Option<&'static str> {
-        match *self {
-            Self::Agent(at) if now >= at => Some("Worker exceeded its Agent execution budget"),
-            Self::Script(at) if now >= at => {
-                Some("Worker exceeded its script supervision deadline")
-            }
-            _ => None,
-        }
-    }
-}
-
 struct JobResult {
     outcome: NodeOutcome,
     artifact: Option<Artifact>,
@@ -199,10 +100,6 @@ struct JobResult {
 struct UncertainWrite(#[source] WriteError);
 
 impl Runtime {
-    pub(super) fn paths(&self) -> &WorkspacePaths {
-        &self.paths
-    }
-
     #[cfg(test)]
     pub(super) fn open_for_test(state_dir: &Path) -> Result<Self> {
         Self::open_with_paths(state_dir, WorkspacePaths::from_home(state_dir.to_owned()))
@@ -229,138 +126,68 @@ impl Runtime {
         worker_slots: u8,
     ) -> Result<Self> {
         require_workflow_storage(store.capabilities())?;
-        let vault_watcher = match VaultWatcher::new(&paths.vault_root()) {
-            Ok(watcher) => Some(watcher),
-            Err(error) => {
-                eprintln!("mcbtodo-daemon: Vault auto-validation unavailable: {error:#}");
-                None
-            }
-        };
-        let (validated_vault, reminders) = match load_vault_snapshot(&paths) {
-            Ok(vault) => {
-                let reminders = project_reminders(&vault);
-                (Some(vault), reminders)
-            }
-            Err(error) => {
-                eprintln!("mcbtodo-daemon: validating Vault: {error:#}");
-                (None, Vec::new())
-            }
-        };
         Ok(Self {
             store: Box::new(store),
             revisions: RevisionStore::new(state_dir),
-            worker_launcher: Box::new(worker_launcher),
-            workers: VecDeque::with_capacity(usize::from(worker_slots)),
-            worker_limit: usize::from(worker_slots),
+            scheduler: Scheduler::default(),
+            workers: WorkerSupervisor::new(worker_launcher, worker_slots),
             completions: CompletionPoller::new(paths.clone()),
-            vault_watcher,
-            vault_watch_version: Uuid::new_v4(),
-            validated_vault,
-            reminders,
-            vault_generation: 0,
-            last_vault_error: None,
             paths,
         })
-    }
-
-    pub fn reminder_snapshot(&self) -> (u64, &[ReminderSummary]) {
-        (self.vault_generation, &self.reminders)
-    }
-
-    pub fn vault_watch_status(&self) -> VaultWatchStatus {
-        VaultWatchStatus {
-            version: self.vault_watch_version,
-            watching: self.vault_watcher.is_some(),
-        }
     }
 
     pub fn notifications(&self) -> &dyn NotificationStore {
         self.store.as_ref()
     }
 
-    fn has_worker_capacity(&self) -> bool {
-        self.workers.len() < self.worker_limit
-    }
-
     pub fn wait_timeout(&self) -> Result<Option<Duration>> {
         let timed_wait = self
-            .store
-            .next_wake_at(self.has_worker_capacity())?
-            .map(|due| {
-                (due - Utc::now())
-                    .to_std()
-                    .unwrap_or_default()
-                    .min(CLOCK_CHECK)
-            });
+            .scheduler
+            .wait_timeout(self.store.as_ref(), self.workers.has_capacity())?;
         let now = Instant::now();
-        let worker_wait = self.workers.iter().map(|worker| worker.wait_timeout(now));
+        let worker_wait = self.workers.wait_timeout(now);
         Ok(timed_wait
             .into_iter()
             .chain(worker_wait)
             .chain(self.completions.wait_timeout(self.store.as_ref())?)
-            .chain(self.vault_watcher.as_ref().map(|_| VAULT_WATCH_POLL))
             .min())
     }
 
+    #[cfg(test)]
     pub fn tick(&mut self) -> Result<()> {
-        // Poll each occupied slot once. Live Workers go back at the end.
-        for _ in 0..self.workers.len() {
-            let worker = self.workers.pop_front().expect("occupied Worker slot");
-            let worker = match worker {
-                WorkerSlot::Starting(worker) => self.poll_worker_start(worker)?,
-                WorkerSlot::Active(worker) => self.poll_worker(worker)?,
-            };
-            if let Some(worker) = worker {
-                self.workers.push_back(worker);
-            }
+        self.poll_workers_and_triggers()?;
+        self.advance_pending()
+    }
+
+    pub fn poll_workers_and_triggers(&mut self) -> Result<()> {
+        let cancelling: HashSet<_> = self
+            .workers
+            .run_ids()
+            .filter(|run_id| {
+                matches!(
+                    self.run(*run_id),
+                    Ok(run) if run.state == RunState::Cancelling
+                )
+            })
+            .collect();
+        for event in self.workers.poll(&cancelling)? {
+            self.handle_supervisor_event(event)?;
         }
-        self.store.dispatch_due_schedule(Utc::now())?;
-        self.completions.tick(self.store.as_ref())?;
-        self.refresh_vault_snapshot();
-        // Advance one run per tick so timers and IPC get a turn between admissions.
-        if self.has_worker_capacity()
-            && let Some(run) = self.store.next_pending_at(Utc::now())?
-        {
+        self.scheduler.dispatch_clock(self.store.as_mut())?;
+        self.completions.tick(self.store.as_ref())
+    }
+
+    pub fn advance_pending(&mut self) -> Result<()> {
+        // Worker polling handles Ready and restores its slot before admission.
+        if let Some(run) = self.scheduler.admit(
+            self.store.as_ref(),
+            &self.revisions,
+            self.workers.has_capacity(),
+        )? {
             self.advance_run(run)
                 .context("advancing pending workflow run")?;
         }
         Ok(())
-    }
-
-    fn refresh_vault_snapshot(&mut self) {
-        let changed = match self.vault_watcher.as_mut() {
-            Some(watcher) => match watcher.changed() {
-                Ok(changed) => changed,
-                Err(error) => {
-                    eprintln!("mcbtodo-daemon: Vault watcher stopped: {error:#}");
-                    self.vault_watcher = None;
-                    false
-                }
-            },
-            None => false,
-        };
-        if !changed {
-            return;
-        }
-        // Projections also need to see a failed validation and the subsequent repair.
-        self.vault_watch_version = Uuid::new_v4();
-        match load_vault_snapshot(&self.paths) {
-            Ok(vault) => {
-                self.reminders = project_reminders(&vault);
-                self.validated_vault = Some(vault);
-                self.vault_generation = self.vault_generation.wrapping_add(1);
-                self.last_vault_error = None;
-            }
-            Err(error) => {
-                let message = format!("{error:#}");
-                if self.last_vault_error.as_ref() != Some(&message) {
-                    eprintln!(
-                        "mcbtodo-daemon: Vault reload rejected; retaining last valid snapshot: {message}"
-                    );
-                    self.last_vault_error = Some(message);
-                }
-            }
-        }
     }
 
     pub fn handle(&mut self, request: WorkflowRequest) -> Response {
@@ -617,12 +444,13 @@ impl Runtime {
                         let (calculator, _) = trigger
                             .clock_schedule(missed)
                             .map_err(|error| CommandError::new(ErrorCode::InvalidRequest, error))?;
-                        let next_at = calculator.next_after(Utc::now()).ok_or_else(|| {
-                            CommandError::new(
-                                ErrorCode::InvalidRequest,
-                                "Schedule has no future occurrence",
-                            )
-                        })?;
+                        let next_at =
+                            calculator.next_after(self.scheduler.now()).ok_or_else(|| {
+                                CommandError::new(
+                                    ErrorCode::InvalidRequest,
+                                    "Schedule has no future occurrence",
+                                )
+                            })?;
                         (Some(next_at), None)
                     }
                 };
@@ -691,20 +519,10 @@ impl Runtime {
         Ok(advance(revision.plan(), &self.store.history(run.id)?)?)
     }
 
-    fn advance_run(&mut self, mut run: RunSummary) -> Result<()> {
-        let revision = match self.revisions.load(&run.revision) {
-            Ok(revision) => revision,
-            Err(error) => {
-                return self.fail(&run, &format!("Could not load published revision: {error}"));
-            }
-        };
-        let progress = self.store.history(run.id).and_then(|history| {
-            advance(revision.plan(), &history)
-                .map(|progress| (progress, history))
-                .map_err(Into::into)
-        });
-        let (steps, next, history) = match progress {
-            Ok((Progress::Complete(trace), _)) => {
+    fn advance_run(&mut self, prepared: PreparedRun) -> Result<()> {
+        let PreparedRun { mut run, progress } = prepared;
+        let (steps, next, revision, has_prior_agent_step) = match progress {
+            PreparedProgress::Complete(trace) => {
                 let state = match trace.status {
                     WorkflowStatus::Succeeded => RunState::Succeeded,
                     WorkflowStatus::Failed => RunState::Failed,
@@ -716,8 +534,13 @@ impl Runtime {
                 }
                 return self.store.transition(&run, state, None, None);
             }
-            Ok((Progress::Next { job, steps }, history)) => (steps, job, history),
-            Err(error) => return self.fail(&run, &format!("Could not evaluate workflow: {error}")),
+            PreparedProgress::Next {
+                job,
+                steps,
+                revision,
+                has_prior_agent_step,
+            } => (steps, job, revision, has_prior_agent_step),
+            PreparedProgress::Fail(detail) => return self.fail(&run, &detail),
         };
         self.record_automatic(&mut run, &steps)?;
         if run.state == RunState::Failed {
@@ -756,12 +579,7 @@ impl Runtime {
                 &run,
                 &format!("Action `{action}` is unavailable for this run"),
             ),
-            JobKind::Agent { .. } => {
-                let has_prior_agent_step = history.iter().any(|step| {
-                    step.status != NodeStatus::Skipped && revision.plan().is_agent(&step.node)
-                });
-                self.start_agent(&run, next, has_prior_agent_step)
-            }
+            JobKind::Agent { .. } => self.start_agent(&run, next, has_prior_agent_step),
             JobKind::Script { .. } => self.start_script(&run, next, &revision),
         }
     }
@@ -792,6 +610,10 @@ impl Runtime {
         };
         let capability = capability.clone();
         let inputs = worker_inputs(&job)?;
+        ensure!(
+            self.workers.has_capacity(),
+            "Agent dispatch requires a Worker slot"
+        );
         let AgentAttemptClaim {
             attempt,
             execution_window: window,
@@ -924,6 +746,10 @@ impl Runtime {
         worker_job: WorkerJob,
         binary: PathBuf,
     ) -> Result<()> {
+        ensure!(
+            self.workers.has_capacity(),
+            "Script dispatch requires a Worker slot"
+        );
         let attempt = self.store.claim_attempt(worker_claim(run, &job.node)?)?;
         self.launch_claimed_worker(attempt, job, worker_job, None, Ok(binary))
     }
@@ -946,314 +772,88 @@ impl Runtime {
                 return Ok(());
             }
         };
-        let identity = attempt_identity(&attempt)?;
-        let (window, deadline_kind): (Duration, fn(Instant) -> WorkerDeadline) =
-            match (&worker_job, agent_budget) {
-                (
-                    WorkerJob::Script {
-                        timeout_seconds, ..
-                    },
-                    None,
-                ) => (
-                    Duration::from_secs(u64::from(*timeout_seconds)) + SCRIPT_WORKER_REPORT_GRACE,
-                    WorkerDeadline::Script,
-                ),
-                (WorkerJob::Agent { .. }, Some(window)) => (window, WorkerDeadline::Agent),
-                _ => {
-                    self.store
-                        .fail_attempt(&attempt, "Worker job and execution budget do not match")?;
-                    return Ok(());
-                }
-            };
-        let LaunchedWorker {
-            process: child,
-            stdin,
-            stdout,
-        } = match self
-            .worker_launcher
-            .launch_worker(&binary, self.paths.home_dir())
-        {
-            Ok(worker) => worker,
-            Err(error) => {
-                self.store.fail_attempt(
-                    &attempt,
-                    &format!("Could not start mcbtodo-worker: {error}"),
-                )?;
-                return Ok(());
-            }
-        };
-        let (sender, receiver) = mpsc::sync_channel(2);
-        if let Err(error) = thread::Builder::new()
-            .name("mcbtodo-worker-reader".into())
-            .spawn(move || read_worker_messages(stdout, sender))
-        {
-            self.store.fail_attempt(
-                &attempt,
-                &format!("Could not start worker protocol reader: {error}"),
-            )?;
-            return Ok(());
-        }
-        let startup_deadline = Instant::now() + WORKER_START_TIMEOUT;
-        let (ready_sender, handshake) = mpsc::sync_channel(1);
-        if let Err(error) = thread::Builder::new()
-            .name("mcbtodo-worker-prepare".into())
-            .spawn(move || {
-                let _ = ready_sender.send(prepare_worker(
-                    stdin,
-                    receiver,
-                    identity,
-                    worker_job,
-                    startup_deadline,
-                ));
-            })
-        {
-            self.store.fail_attempt(
-                &attempt,
-                &format!("Could not start Worker handshake: {error}"),
-            )?;
-            return Ok(());
-        }
-        self.workers.push_back(WorkerSlot::Starting(StartingWorker {
-            job,
+        match self.workers.launch(
             attempt,
-            child,
-            startup_deadline,
-            execution_window: window,
-            execution_deadline: deadline_kind,
-            handshake,
-        }));
+            job,
+            worker_job,
+            agent_budget,
+            binary,
+            self.paths.home_dir(),
+        ) {
+            crate::worker_supervisor::LaunchOutcome::Started => Ok(()),
+            crate::worker_supervisor::LaunchOutcome::Failed { attempt, detail } => {
+                self.store.fail_attempt(&attempt, &detail)?;
+                Ok(())
+            }
+        }
+    }
+
+    fn handle_supervisor_event(&mut self, event: SupervisorEvent) -> Result<()> {
+        match event {
+            SupervisorEvent::PrepareFailed { attempt, detail } => {
+                self.store.fail_attempt(&attempt, &detail)?;
+            }
+            SupervisorEvent::CancelledBeforeStart { attempt } => {
+                self.store.cancel_claimed_attempt(&attempt)?;
+            }
+            SupervisorEvent::Ready(prepared) => {
+                let attempt = &prepared.attempt;
+                if let Err(error) = self.store.mark_started(attempt) {
+                    self.store.fail_attempt(
+                        attempt,
+                        &format!("Could not persist workflow worker start: {error}"),
+                    )?;
+                    self.workers.reject_prepared(prepared);
+                } else if let Err(error) = self.workers.release(prepared) {
+                    self.store.mark_unknown(&error.attempt, &error.detail)?;
+                }
+            }
+            SupervisorEvent::OutcomeUnknown { attempt, detail } => {
+                self.store.mark_unknown(&attempt, &detail)?;
+            }
+            SupervisorEvent::Result { worker, result } => {
+                self.finish_worker(worker, result)
+                    .context("committing supervised worker result")?;
+            }
+        }
         Ok(())
     }
 
-    fn poll_worker_start(&self, mut worker: StartingWorker) -> Result<Option<WorkerSlot>> {
+    #[cfg(test)]
+    fn poll_worker_start(&mut self, worker: StartingWorker) -> Result<Option<WorkerSlot>> {
         if self.run(worker.attempt.run_id)?.state == RunState::Cancelling {
             self.store.cancel_claimed_attempt(&worker.attempt)?;
             return Ok(None);
         }
-        let now = Instant::now();
-        if now >= worker.startup_deadline {
+        let Some(prepared) = self.workers.poll_worker_start_for_test(worker)? else {
+            return Ok(None);
+        };
+        let attempt = prepared.attempt.clone();
+        if let Err(error) = self.store.mark_started(&attempt) {
             self.store.fail_attempt(
-                &worker.attempt,
-                "Worker startup deadline elapsed before Start",
+                &attempt,
+                &format!("Could not persist workflow worker start: {error}"),
             )?;
+            self.workers.reject_prepared(prepared);
             return Ok(None);
         }
-        let ready = match worker.handshake.try_recv() {
-            Ok(Ok(ready)) => Some(ready),
-            Ok(Err(error)) => {
-                self.store
-                    .fail_attempt(&worker.attempt, &error.to_string())?;
-                return Ok(None);
-            }
-            Err(TryRecvError::Disconnected) => {
-                self.store.fail_attempt(
-                    &worker.attempt,
-                    "Worker handshake thread exited without reporting readiness",
-                )?;
-                return Ok(None);
-            }
-            Err(TryRecvError::Empty) => None,
-        };
-        match worker.child.try_wait() {
-            Ok(Some(_)) => {
-                self.store
-                    .fail_attempt(&worker.attempt, "Worker exited before Start")?;
-                return Ok(None);
-            }
+        match self.workers.release_for_test(prepared) {
+            Ok(worker) => Ok(Some(WorkerSlot::Active(worker))),
             Err(error) => {
-                self.store.fail_attempt(
-                    &worker.attempt,
-                    &format!("Worker liveness could not be confirmed before Start: {error}"),
-                )?;
-                return Ok(None);
+                self.store.mark_unknown(&error.attempt, &error.detail)?;
+                Ok(None)
             }
-            Ok(None) => {}
         }
-        let Some(ReadyWorker {
-            identity,
-            mut stdin,
-            receiver,
-        }) = ready
-        else {
-            return Ok(Some(WorkerSlot::Starting(worker)));
-        };
-        let Some(released_at) = release_worker(
-            self.store.as_ref(),
-            &worker.attempt,
-            identity,
-            stdin.as_mut(),
-            worker.startup_deadline,
-            worker.execution_window,
-        )?
-        else {
-            return Ok(None);
-        };
-        Ok(Some(WorkerSlot::Active(ActiveWorker {
-            run_id: worker.attempt.run_id,
-            job: worker.job,
-            attempt: worker.attempt,
-            deadline: (worker.execution_deadline)(released_at + worker.execution_window),
-            child: worker.child,
-            stdin: Some(stdin),
-            receiver,
-            result: None,
-            cancel_sent_at: None,
-            exit: None,
-        })))
     }
 
-    fn poll_worker(&mut self, mut worker: ActiveWorker) -> Result<Option<WorkerSlot>> {
-        let run = self.run(worker.run_id)?;
-        if let Some(exit) = worker.exit {
-            return self.poll_exited_worker(worker, exit, run.state);
+    #[cfg(test)]
+    fn poll_worker(&mut self, worker: ActiveWorker) -> Result<Option<WorkerSlot>> {
+        let cancelling = self.run(worker.run_id)?.state == RunState::Cancelling;
+        let (slot, event) = self.workers.poll_worker_for_test(worker, cancelling)?;
+        if let Some(event) = event {
+            self.handle_supervisor_event(event)?;
         }
-        if run.state == RunState::Cancelling
-            || worker.deadline.elapsed_reason(Instant::now()).is_some()
-        {
-            if worker.cancel_sent_at.is_none()
-                && let Err(error) = send_worker_cancel(&mut worker)
-            {
-                let termination = worker.child.terminate();
-                let detail = if let Some(reason) = worker.deadline.elapsed_reason(Instant::now()) {
-                    format!("{reason}; cancellation could not be delivered: {error}")
-                } else {
-                    format!("Worker cancellation could not be delivered: {error}")
-                };
-                self.store.mark_unknown(&worker.attempt, &detail)?;
-                termination.context("terminating Worker after failed cancellation")?;
-                return Ok(None);
-            }
-            if worker
-                .cancel_sent_at
-                .is_some_and(|sent| sent.elapsed() >= WORKER_CANCEL_GRACE)
-                && let Err(error) = worker.child.terminate()
-            {
-                let reason = worker
-                    .deadline
-                    .elapsed_reason(Instant::now())
-                    .unwrap_or("Worker cancellation did not complete");
-                self.store.mark_unknown(
-                    &worker.attempt,
-                    &format!("{reason}: Worker could not be terminated: {error}"),
-                )?;
-                return Err(error).context("terminating Worker after cancellation grace period");
-            }
-        }
-        if let Ok(message) = worker.receiver.try_recv()
-            && !self.accept_worker_message(&mut worker, message)?
-        {
-            return Ok(None);
-        }
-        let status = match worker.child.try_wait() {
-            Ok(status) => status,
-            Err(error) => {
-                let termination = worker.child.terminate();
-                self.store.mark_unknown(
-                    &worker.attempt,
-                    &format!("Worker exit could not be confirmed: {error}"),
-                )?;
-                termination.context("terminating Worker after exit check failed")?;
-                return Err(error).context("checking Worker exit");
-            }
-        };
-        if let Some(status) = status {
-            let exit = ObservedWorkerExit {
-                status,
-                drain_until: Instant::now() + WORKER_RESULT_DRAIN_GRACE,
-            };
-            return self.poll_exited_worker(worker, exit, run.state);
-        }
-        Ok(Some(WorkerSlot::Active(worker)))
-    }
-
-    fn poll_exited_worker(
-        &mut self,
-        mut worker: ActiveWorker,
-        exit: ObservedWorkerExit,
-        state: RunState,
-    ) -> Result<Option<WorkerSlot>> {
-        let now = Instant::now();
-        let deadline_exceeded = worker.deadline.elapsed_reason(now);
-        let cancelling = state == RunState::Cancelling;
-        // The reader can publish the final frame after the process is reaped.
-        // Keep the slot occupied while draining, and let the next tick poll it.
-        if worker.result.is_none() && now < exit.drain_until {
-            match worker.receiver.try_recv() {
-                Ok(message) => {
-                    if !self.accept_worker_message(&mut worker, message)? {
-                        return Ok(None);
-                    }
-                }
-                Err(TryRecvError::Empty) if !cancelling && deadline_exceeded.is_none() => {
-                    worker.exit = Some(exit);
-                    return Ok(Some(WorkerSlot::Active(worker)));
-                }
-                Err(TryRecvError::Empty | TryRecvError::Disconnected) => {}
-            }
-        }
-        if exit.status == WorkerExit::Success
-            && !cancelling
-            && deadline_exceeded.is_none()
-            && let Some(result) = worker.result.take()
-        {
-            self.finish_worker(worker, *result)
-                .context("committing supervised worker result")?;
-            return Ok(None);
-        }
-        self.store.mark_unknown(
-            &worker.attempt,
-            if let Some(reason) = deadline_exceeded {
-                reason
-            } else if cancelling {
-                "Cancellation raced with active work; side effects may have occurred"
-            } else {
-                "Worker exited unsuccessfully or without a valid result"
-            },
-        )?;
-        Ok(None)
-    }
-
-    // True allows polling to continue. False means the attempt was fenced as unknown.
-    fn accept_worker_message(
-        &self,
-        worker: &mut ActiveWorker,
-        message: Result<WorkerMessage>,
-    ) -> Result<bool> {
-        match message {
-            Ok(WorkerMessage::Result {
-                identity,
-                outcome,
-                artifact,
-            }) if identity == attempt_identity(&worker.attempt)? => {
-                worker.result = Some(Box::new(AdmittedWorkerResult { outcome, artifact }));
-            }
-            Ok(_) => {
-                let termination = worker.child.terminate();
-                self.store.mark_unknown(
-                    &worker.attempt,
-                    "Worker returned a mismatched protocol message",
-                )?;
-                termination.context("terminating Worker after mismatched result")?;
-                return Ok(false);
-            }
-            Err(error) => {
-                let termination = worker.child.terminate();
-                if let Some(reason) = worker.deadline.elapsed_reason(Instant::now()) {
-                    self.store.mark_unknown(
-                        &worker.attempt,
-                        &format!("{reason}; protocol failed: {error}"),
-                    )?;
-                } else {
-                    self.store.mark_unknown(
-                        &worker.attempt,
-                        &format!("Worker protocol failed: {error}"),
-                    )?;
-                }
-                termination.context("terminating Worker after protocol failure")?;
-                return Ok(false);
-            }
-        }
-        Ok(true)
+        Ok(slot)
     }
 
     fn finish_worker(&mut self, worker: ActiveWorker, result: AdmittedWorkerResult) -> Result<()> {
@@ -1395,45 +995,6 @@ impl Runtime {
     }
 }
 
-/// Persist Started and return the instant immediately before Start delivery.
-/// From the first write onward, an I/O error cannot establish that the child
-/// did not execute.
-fn release_worker(
-    store: &dyn WorkflowRunStore,
-    attempt: &WorkerAttempt,
-    identity: AttemptIdentity,
-    stdin: &mut dyn WorkerInput,
-    startup_deadline: Instant,
-    execution_window: Duration,
-) -> Result<Option<Instant>> {
-    if let Err(error) = store.mark_started(attempt) {
-        store.fail_attempt(
-            attempt,
-            &format!("Could not persist workflow worker start: {error}"),
-        )?;
-        return Ok(None);
-    }
-    let start = DaemonMessage::Start { identity };
-    let released_at = Instant::now();
-    // Start delivery consumes the same execution window as the running job.
-    // The handshake and control limits still bound the write independently.
-    stdin.set_deadline(
-        startup_deadline.min(released_at + execution_window.min(WORKER_CONTROL_DELIVERY_TIMEOUT)),
-    );
-    let mut writer = BufWriter::new(stdin);
-    let delivery = mcbtodo_protocol::worker::write(&mut writer, &start);
-    // On failure, discard buffered bytes so Drop cannot retry Start delivery.
-    let _ = writer.into_parts();
-    if let Err(error) = delivery {
-        store.mark_unknown(
-            attempt,
-            &format!("Worker start was persisted but Start delivery failed: {error}"),
-        )?;
-        return Ok(None);
-    }
-    Ok(Some(released_at))
-}
-
 fn encode_trace(trace: &StepTrace) -> Result<String> {
     let encoded = serde_json::to_string(trace)?;
     ensure!(
@@ -1516,17 +1077,6 @@ fn worker_claim<'a>(run: &'a RunSummary, node: &'a str) -> Result<ClaimAttempt<'
     })
 }
 
-fn attempt_identity(attempt: &WorkerAttempt) -> Result<AttemptIdentity> {
-    Ok(AttemptIdentity {
-        run_id: attempt.run_id,
-        revision: attempt.revision.clone(),
-        node: attempt.node.clone(),
-        attempt_id: attempt.id,
-        epoch: u64::try_from(attempt.epoch).context("worker epoch is negative")?,
-        expected_step: attempt.expected_steps,
-    })
-}
-
 fn worker_binary_path() -> Result<PathBuf> {
     let current = std::env::current_exe().context("locating daemon executable")?;
     let mut parent = current
@@ -1542,72 +1092,6 @@ fn worker_binary_path() -> Result<PathBuf> {
             .context("could not locate worker binary directory")?;
     }
     anyhow::bail!("mcbtodo-worker is missing beside {}", current.display())
-}
-
-fn read_worker_messages(
-    reader: impl std::io::Read,
-    sender: mpsc::SyncSender<Result<WorkerMessage>>,
-) {
-    let mut reader = BufReader::new(reader);
-    loop {
-        match mcbtodo_protocol::worker::read::<WorkerMessage>(&mut reader) {
-            Ok(message) => {
-                let terminal = matches!(message, WorkerMessage::Result { .. });
-                if sender.send(Ok(message)).is_err() || terminal {
-                    return;
-                }
-            }
-            Err(error) => {
-                let _ = sender.send(Err(error.into()));
-                return;
-            }
-        }
-    }
-}
-
-// This thread owns only protocol I/O before Start. The daemon retains the
-// process controller and the authority to persist and release the attempt.
-fn prepare_worker(
-    mut stdin: Box<dyn WorkerInput>,
-    receiver: Receiver<Result<WorkerMessage>>,
-    identity: AttemptIdentity,
-    job: WorkerJob,
-    deadline: Instant,
-) -> Result<ReadyWorker> {
-    stdin.set_deadline(deadline);
-    let prepare = DaemonMessage::Prepare {
-        identity: identity.clone(),
-        job,
-    };
-    match mcbtodo_protocol::worker::write(&mut stdin, &prepare) {
-        Ok(()) => {}
-        Err(WorkerProtocolError::Io(error)) if error.kind() == std::io::ErrorKind::TimedOut => {
-            anyhow::bail!("Worker startup deadline elapsed while delivering Prepare");
-        }
-        Err(error) => anyhow::bail!("Could not prepare mcbtodo-worker: {error}"),
-    }
-    match receiver.recv_timeout(deadline.saturating_duration_since(Instant::now())) {
-        Ok(Ok(WorkerMessage::Ready { identity: ready })) if ready == identity => Ok(ReadyWorker {
-            identity,
-            stdin,
-            receiver,
-        }),
-        Err(mpsc::RecvTimeoutError::Timeout) => {
-            anyhow::bail!("Worker startup deadline elapsed before Start")
-        }
-        result => anyhow::bail!("Worker failed readiness handshake: {result:?}"),
-    }
-}
-
-fn send_worker_cancel(worker: &mut ActiveWorker) -> Result<()> {
-    let identity = attempt_identity(&worker.attempt)?;
-    if let Some(stdin) = worker.stdin.as_mut() {
-        stdin.set_deadline(Instant::now() + WORKER_CONTROL_DELIVERY_TIMEOUT);
-        mcbtodo_protocol::worker::write(stdin, &DaemonMessage::Cancel { identity })
-            .context("sending worker cancellation")?;
-    }
-    worker.cancel_sent_at = Some(Instant::now());
-    Ok(())
 }
 
 enum DecodedWorkerResult {
@@ -1710,3 +1194,7 @@ mod dependency_tests;
 #[cfg(test)]
 #[path = "completion_trigger_tests.rs"]
 mod completion_trigger_tests;
+
+#[cfg(test)]
+#[path = "scheduler_tests.rs"]
+mod scheduler_tests;

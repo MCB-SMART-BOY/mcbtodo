@@ -33,8 +33,9 @@ mod workflow_history;
 pub(crate) use vault_journey::run as vault_journey;
 pub(crate) use workflow_history::run as workflow_history;
 
-const GRAPH: &str = r##"
-schema: mcbtodo.workflow/v1
+mod vault_journey;
+mod workflow_history;
+pub(crate) use vault_journey::run as vault_journey;
 id: smoke
 name: Smoke workflow
 entry: review

@@ -24,6 +24,7 @@ use crate::notifications::{DesktopNotifications, reminders::ReminderPoller};
 use crate::runtime::Runtime;
 use crate::timer::Timer;
 use crate::worker_process::LinuxWorkerLauncher;
+use crate::workspace_service::WorkspaceService;
 
 mod connection;
 
@@ -34,6 +35,7 @@ pub struct Server {
     endpoint: Endpoint,
     timer: Timer,
     runtime: Runtime,
+    workspace: WorkspaceService,
     desktop: Option<DesktopNotifications>,
     reminders: ReminderPoller,
 }
@@ -87,11 +89,12 @@ impl Server {
             .with_context(|| format!("opening {}", workflow_path.display()))?;
         let runtime = Runtime::new(
             state_dir,
-            paths,
+            paths.clone(),
             workflow,
             LinuxWorkerLauncher,
             worker_slots,
         )?;
+        let workspace = WorkspaceService::open(paths);
         let reminders = ReminderPoller::start()?;
         let desktop = if let Some(sink) = NotifySend::for_session() {
             match DesktopNotifications::start(runtime.notifications(), sink) {
@@ -112,6 +115,7 @@ impl Server {
             endpoint,
             timer,
             runtime,
+            workspace,
             desktop,
             reminders,
         })
@@ -132,6 +136,7 @@ impl Server {
         let timeout = focus_wait
             .into_iter()
             .chain(runtime_wait)
+            .chain(self.workspace.wait_timeout())
             .chain(self.reminders.wait_timeout())
             .min()
             .map(|left| Timespec {
@@ -150,8 +155,15 @@ impl Server {
         self.timer
             .checkpoint(Instant::now())
             .context("checkpointing focus timer")?;
-        self.runtime.tick().context("advancing workflow queue")?;
-        let (generation, reminders) = self.runtime.reminder_snapshot();
+        self.runtime
+            .poll_workers_and_triggers()
+            .context("advancing workflow queue")?;
+        // Preserve reload order between trigger delivery and run admission.
+        self.workspace.tick();
+        self.runtime
+            .advance_pending()
+            .context("advancing workflow queue")?;
+        let (generation, reminders) = self.workspace.reminder_snapshot();
         match self
             .reminders
             .tick(self.runtime.notifications(), generation, reminders)
@@ -202,32 +214,32 @@ impl Server {
     fn reply(&mut self, request: Request) -> Response {
         match request {
             Request::Workflow(command) => self.runtime.handle(command),
-            Request::VaultWatch => Response::VaultWatch(self.runtime.vault_watch_status()),
+            Request::VaultWatch => Response::VaultWatch(self.workspace.watch_status()),
             Request::Calendar {
                 start,
                 through,
                 timezone,
-            } => query_calendar(self.runtime.paths(), start, through, &timezone),
-            Request::Outline { timezone } => query_outline(self.runtime.paths(), &timezone),
-            Request::DocumentSource { id } => query_document_source(self.runtime.paths(), id),
-            Request::DeadlineContext { id } => query_deadline(self.runtime.paths(), id),
+            } => query_calendar(self.workspace.paths(), start, through, &timezone),
+            Request::Outline { timezone } => query_outline(self.workspace.paths(), &timezone),
+            Request::DocumentSource { id } => query_document_source(self.workspace.paths(), id),
+            Request::DeadlineContext { id } => query_deadline(self.workspace.paths(), id),
             Request::WorkItemEvidence { item_id } => {
-                query_work_item_evidence(self.runtime.paths(), item_id)
+                query_work_item_evidence(self.workspace.paths(), item_id)
             }
             Request::SetDeadline {
                 id,
                 revision,
                 deadline,
             } => create_in_vault(
-                self.runtime.paths(),
+                self.workspace.paths(),
                 "Deadline",
                 id,
                 |commands| commands.try_set_deadline(id, deadline, &revision),
                 |synced| Response::DeadlineSet { synced },
             ),
-            Request::Inbox => query_inbox(self.runtime.paths()),
+            Request::Inbox => query_inbox(self.workspace.paths()),
             Request::WorkUnitGraph { timezone } => {
-                query_work_unit_graph(self.runtime.paths(), &timezone)
+                query_work_unit_graph(self.workspace.paths(), &timezone)
             }
             Request::PreviewWorkUnitDependencyChange {
                 target,
@@ -235,7 +247,7 @@ impl Server {
                 operation,
                 timezone,
             } => preview_work_unit_dependency_change(
-                self.runtime.paths(),
+                self.workspace.paths(),
                 target,
                 &sources,
                 operation,
@@ -246,7 +258,7 @@ impl Server {
                 prerequisites,
                 revision,
             } => create_in_vault(
-                self.runtime.paths(),
+                self.workspace.paths(),
                 "WorkUnit dependencies",
                 target,
                 |commands| {
@@ -259,7 +271,7 @@ impl Server {
                 project_id,
                 inbox_revision,
             } => create_in_vault(
-                self.runtime.paths(),
+                self.workspace.paths(),
                 "Inbox assignment",
                 inbox_id,
                 |commands| commands.try_triage_inbox_entry(inbox_id, project_id, &inbox_revision),
@@ -271,7 +283,7 @@ impl Server {
                 project_revision,
                 title,
             } => create_in_vault(
-                self.runtime.paths(),
+                self.workspace.paths(),
                 "Task",
                 task_id,
                 |commands| {
@@ -376,7 +388,7 @@ impl Server {
                     }
                 };
                 create_in_vault(
-                    self.runtime.paths(),
+                    self.workspace.paths(),
                     "All-day event",
                     event_id,
                     |commands| commands.try_create_all_day_event(event_id, span, title),
@@ -404,7 +416,7 @@ impl Server {
                     ProjectDates::Deadline { due } => ("Deadline", ProjectPlan::Deadline(due)),
                 };
                 create_in_vault(
-                    self.runtime.paths(),
+                    self.workspace.paths(),
                     label,
                     project_id,
                     |commands| commands.try_create_planned_project(project_id, plan, title),
@@ -417,7 +429,7 @@ impl Server {
                 title,
                 at,
             } => create_in_vault(
-                self.runtime.paths(),
+                self.workspace.paths(),
                 "Reminder",
                 reminder_id,
                 |commands| commands.try_create_one_time_reminder(reminder_id, target_id, at, title),
@@ -432,7 +444,7 @@ impl Server {
                 start,
                 end,
             } => create_in_vault(
-                self.runtime.paths(),
+                self.workspace.paths(),
                 "Time block",
                 work_unit_id,
                 |commands| {
