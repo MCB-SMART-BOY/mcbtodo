@@ -2,13 +2,18 @@ mod graph;
 mod projection;
 pub mod recurrence;
 pub mod time;
+mod work_item;
 
 use std::{fmt, str::FromStr};
 
 pub use graph::{GraphError, TaskGraph};
 pub use projection::{
     CalendarEntry, CalendarItem, CalendarKind, DependencyOperation, InboxSummary, Occurrence,
-    OutlineItem, WorkUnitDependencyPreview, WorkUnitGraphNode,
+    OutlineItem, WorkItemOutline, WorkItemSource, WorkUnitDependencyPreview, WorkUnitGraphNode,
+};
+pub use work_item::{
+    WorkItemHierarchyError, WorkItemLinks, WorkItemLocation, WorkItemPlacement,
+    resolve_work_item_locations,
 };
 
 use serde::{Deserialize, Serialize};
@@ -94,8 +99,8 @@ impl Task {
     }
 }
 
-/// A standalone WorkItem. Parent and project links are optional so capture
-/// does not require creating a placeholder Project.
+/// A native WorkItem. Roots may belong to a Project, and children inherit the
+/// root's Project through the parent chain.
 #[derive(Debug, Clone, Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
 pub struct WorkItem {
@@ -121,6 +126,22 @@ impl WorkItem {
             status: WorkItemStatus::default(),
             priority: Priority::default(),
             tags: Vec::new(),
+        }
+    }
+
+    pub fn with_placement(mut self, placement: Option<WorkItemPlacement>) -> Self {
+        (self.project_id, self.parent_id) = match placement {
+            Some(WorkItemPlacement::Project(id)) => (Some(id), None),
+            Some(WorkItemPlacement::Parent(id)) => (None, Some(id)),
+            None => (None, None),
+        };
+        self
+    }
+
+    pub fn links(&self) -> WorkItemLinks {
+        WorkItemLinks {
+            parent_id: self.parent_id,
+            project_id: self.project_id,
         }
     }
 }
@@ -272,6 +293,31 @@ pub enum WorkUnitStatus {
     WaitingReview,
     Completed,
     Cancelled,
+}
+
+impl From<TaskStatus> for WorkItemStatus {
+    fn from(status: TaskStatus) -> Self {
+        match status {
+            TaskStatus::Todo => Self::Todo,
+            TaskStatus::InProgress => Self::InProgress,
+            TaskStatus::WaitingReview => Self::WaitingReview,
+            TaskStatus::Completed => Self::Completed,
+            TaskStatus::Cancelled => Self::Cancelled,
+            TaskStatus::Archived => Self::Archived,
+        }
+    }
+}
+
+impl From<WorkUnitStatus> for WorkItemStatus {
+    fn from(status: WorkUnitStatus) -> Self {
+        match status {
+            WorkUnitStatus::Todo => Self::Todo,
+            WorkUnitStatus::InProgress => Self::InProgress,
+            WorkUnitStatus::WaitingReview => Self::WaitingReview,
+            WorkUnitStatus::Completed => Self::Completed,
+            WorkUnitStatus::Cancelled => Self::Cancelled,
+        }
+    }
 }
 
 #[derive(Debug, Default, Clone, Copy, PartialEq, Eq, Deserialize, Serialize)]

@@ -72,6 +72,7 @@ mod tests {
                 title: "Under the locked root".into(),
                 body: String::new(),
             },
+            None,
             |root| {
                 let guard = lock(root)?;
                 assert_eq!(root, original.canonicalize()?);
@@ -1025,12 +1026,12 @@ impl VaultStore {
         publish_in_directory(&lock.root, "inbox", id, source)
     }
 
-    /// Creates an independent root WorkItem without synthesizing a Project.
+    /// Creates a WorkItem against the current locked snapshot.
     pub fn create_work_item(
         &self,
         request: CreateWorkItem,
     ) -> Result<PersistedDocument, WriteError> {
-        self.create_work_item_with(request, lock)
+        self.create_work_item_with(request, None, lock)
     }
 
     /// Creates a WorkItem without waiting for the writer lock.
@@ -1038,33 +1039,66 @@ impl VaultStore {
         &self,
         request: CreateWorkItem,
     ) -> Result<PersistedDocument, WriteError> {
-        self.create_work_item_with(request, try_lock)
+        self.create_work_item_with(request, None, try_lock)
+    }
+
+    /// Checks the observed placement document revision under the writer lock.
+    pub fn create_work_item_at(
+        &self,
+        request: CreateWorkItem,
+        expected_revision: &str,
+        nonblocking: bool,
+    ) -> Result<PersistedDocument, WriteError> {
+        self.create_work_item_with(
+            request,
+            Some(expected_revision),
+            if nonblocking { try_lock } else { lock },
+        )
     }
 
     fn create_work_item_with(
         &self,
         request: CreateWorkItem,
+        expected_revision: Option<&str>,
         acquire_lock: impl FnOnce(&Path) -> Result<File>,
     ) -> Result<PersistedDocument, WriteError> {
         let (lock, vault) = self.locked_snapshot_with(acquire_lock)?;
+        let id = request.item.id;
+        let links = request.item.links();
+        links
+            .check_parent(id)
+            .map_err(|error| WriteError::InvalidDocument(error.into()))?;
         if let Some(project_id) = request.item.project_id
             && !vault.projects.contains_key(&project_id)
         {
             return Err(WriteError::ProjectNotFound { id: project_id });
         }
         if let Some(parent_id) = request.item.parent_id {
-            let parent = vault.work_item(parent_id).ok_or_else(|| {
-                WriteError::Storage(anyhow!("WorkItem parent {parent_id} was not found"))
+            let parent = vault.work_item_locations.get(&parent_id).ok_or_else(|| {
+                WriteError::InvalidDocument(anyhow!("WorkItem parent {parent_id} was not found"))
             })?;
-            if request.item.project_id.is_some()
-                && request.item.project_id != parent.data.project_id
-            {
-                return Err(WriteError::Storage(anyhow!(
-                    "child WorkItem project must match its parent"
-                )));
-            }
+            links
+                .child_location(id, *parent)
+                .map_err(|error| WriteError::InvalidDocument(error.into()))?;
         }
-        check_new_id(&vault, request.item.id)?;
+        let observed = if let Some(expected) = expected_revision {
+            let target = links.parent_id.or(links.project_id).ok_or_else(|| {
+                WriteError::InvalidDocument(anyhow!(
+                    "a placement revision requires a parent or Project"
+                ))
+            })?;
+            let revision = vault.revision(target).expect("validated placement target");
+            if revision.digest() != expected {
+                return Err(WriteError::StaleRevision { id: target });
+            }
+            Some((
+                target,
+                vault.source(target).expect("validated target path"),
+                revision,
+            ))
+        } else {
+            None
+        };
         let source = document::render(
             "mcbtodo.work-item/v2",
             &request.item,
@@ -1072,7 +1106,31 @@ impl VaultStore {
             &request.body,
         )
         .map_err(WriteError::InvalidDocument)?;
-        publish_in_directory(&lock.root, "work-items", request.item.id, source)
+        let verify = || {
+            if let Some((target, path, revision)) = observed {
+                check_on_disk(path, target, revision)?;
+            }
+            Ok(())
+        };
+        let directory = lock.root.join("work-items");
+        let path = directory.join(format!("{id}.md"));
+        if observed.is_some()
+            && let Some(existing) = vault.work_item(id)
+            && existing.path == path
+            && let Some(revision) = vault.revision(id)
+            && revision.0.as_ref() == source
+        {
+            verify()?;
+            check_on_disk(&path, id, revision)?;
+            return sync_published(
+                open_directory(&directory).map_err(WriteError::Storage)?,
+                id,
+                path,
+                revision.clone(),
+            );
+        }
+        check_new_id(&vault, id)?;
+        publish_in_directory_checked(&lock.root, "work-items", id, source, verify)
     }
 
     /// Converts an Inbox entry into a Task while retaining the source entry.
@@ -2230,16 +2288,7 @@ fn publish_child(
     verify: impl Fn() -> Result<(), WriteError>,
 ) -> Result<PersistedDocument, WriteError> {
     let parent = project.parent().expect("project has a directory");
-    let child_dir = parent.join(subdirectory);
-    verify()?;
-    ensure_subdirectory(parent, &child_dir).map_err(WriteError::Storage)?;
-    let path = child_dir.join(format!("{id}.md"));
-    let temp = stage(&child_dir, &source, None).map_err(WriteError::Storage)?;
-    let directory = open_directory(&child_dir).map_err(WriteError::Storage)?;
-    verify()?;
-    temp.persist_noclobber(&path)
-        .map_err(|err| publish_error(err.error, &path))?;
-    sync_published(directory, id, path, Revision::from_source(source))
+    publish_in_directory_checked(parent, subdirectory, id, source, verify)
 }
 
 fn publish_in_directory(
@@ -2248,11 +2297,23 @@ fn publish_in_directory(
     id: Id,
     source: String,
 ) -> Result<PersistedDocument, WriteError> {
+    publish_in_directory_checked(root, subdirectory, id, source, || Ok(()))
+}
+
+fn publish_in_directory_checked(
+    root: &Path,
+    subdirectory: &str,
+    id: Id,
+    source: String,
+    verify: impl Fn() -> Result<(), WriteError>,
+) -> Result<PersistedDocument, WriteError> {
     let child_dir = root.join(subdirectory);
+    verify()?;
     ensure_subdirectory(root, &child_dir).map_err(WriteError::Storage)?;
     let path = child_dir.join(format!("{id}.md"));
     let temp = stage(&child_dir, &source, None).map_err(WriteError::Storage)?;
     let directory = open_directory(&child_dir).map_err(WriteError::Storage)?;
+    verify()?;
     temp.persist_noclobber(&path)
         .map_err(|err| publish_error(err.error, &path))?;
     sync_published(directory, id, path, Revision::from_source(source))

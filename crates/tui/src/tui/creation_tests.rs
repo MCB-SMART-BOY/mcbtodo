@@ -103,6 +103,44 @@ fn work_item_command_and_menu_capture_without_a_project() {
 }
 
 #[test]
+fn scoped_work_item_keeps_a_stale_draft_and_explicit_root_ignores_outline_context() {
+    let root = tempfile::tempdir().unwrap();
+    let vault_root = root.path().join("external");
+    fs::create_dir(&vault_root).unwrap();
+    let (mut vault, project) = project_vault(&vault_root);
+    let paths = mcbtodo_platform::WorkspacePaths::from_home(root.path().to_owned());
+    let mut state = State::new(day("2026-11-25"));
+    state.switch(View::Outline, &vault);
+    press(&mut state, &vault, ":create work-item\n");
+    let Action::CreateWorkItem(request) = press(&mut state, &vault, "Scoped draft\n") else {
+        panic!("expected scoped WorkItem submission");
+    };
+    let source = vault.local().source(project).unwrap();
+    let before = fs::read_to_string(source).unwrap();
+    fs::write(source, format!("{before}\nExternal edit\n")).unwrap();
+    state.create_work_item(&vault_root, &mut vault, &paths, request);
+    assert!(
+        state.message.contains("stale revision"),
+        "{}",
+        state.message
+    );
+    assert!(matches!(state.overlay, Overlay::CreateForm(_)));
+    assert!(screen(&state, &vault, 70, 15).contains("Scoped draft"));
+    assert_eq!(Vault::load(&vault_root, ZONE).unwrap().outline().len(), 1);
+
+    press(&mut state, &vault, "\x1b:create work-item root\n");
+    let Action::CreateWorkItem(request) = press(&mut state, &vault, "Explicit root\n") else {
+        panic!("expected standalone WorkItem submission");
+    };
+    state.create_work_item(&vault_root, &mut vault, &paths, request);
+    let id = state.selected_document(&vault).unwrap();
+    let row = vault.local().work_item_row(id).unwrap();
+    assert_eq!(row.title, "Explicit root");
+    assert_eq!(row.project_id, None);
+    assert_eq!(row.depth, 0);
+}
+
+#[test]
 fn calendar_create_commands_use_the_selected_dates() {
     use mcbtodo_domain::time::DateSpan;
 
@@ -528,6 +566,7 @@ fn task_capture_uses_the_revision_displayed_by_the_daemon_outline() -> Result<()
         task_id: None,
         blocked: false,
         revision: remote_revision.clone(),
+        work_item: None,
     };
     let (release, wait) = channel();
     let peer = thread::spawn(move || -> Result<Request> {

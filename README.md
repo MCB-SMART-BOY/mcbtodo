@@ -138,7 +138,7 @@ view_workflow = "7"
 
 每个动作接受单个可打印字符，大小写分别绑定。视图键的作用域为 `Space u` 菜单。原默认键在未分配给其他动作时仍可作为快捷键。`Ctrl+C` 始终退出，设置导航和保存键是固定键。`x`、`a`、`d` 保留给 Graph 操作，`v` 保留给选择。手工配置中的绑定冲突、未知动作或无效值会在启动时报告。
 
-按 `/` 可按名称或源文件路径搜索 Project、Task 和 WorkUnit。用上下键选择，Enter 切换到 Outline 并聚焦该对象，Esc 取消并保留原焦点。Linux 默认 Vault 的搜索与 Outline 共用同一份服务响应。
+按 `/` 可按名称、源文件路径或完整 UUID 搜索 Project 和 WorkItem（包括 v1 Task 与 WorkUnit）。用上下键选择，Enter 切换到 Outline 并聚焦该对象，Esc 取消并保留原焦点。Linux 默认 Vault 的搜索与 Outline 共用同一份服务响应。
 
 按 `:` 打开命令模式：`:view month|week|day|agenda|outline|graph|timeline|workflow` 切换视图，`:search <文字>` 打开对象搜索，`:timer status|start|pause|stop` 操作计时器，`:proposals` 打开提案审阅；在提案列表中可用 `:proposal refresh|review`，在已显示的待处理提案详情中可用 `:proposal approve|reject`；`:today`、`:date YYYY-MM-DD`、`:reload`、`:help` 和 `:quit` 提供日期、重载、帮助与退出操作。直接输入视图名称也可切换视图。
 
@@ -148,11 +148,21 @@ view_workflow = "7"
 
 在 Outline 中选中 Project 后，按 `Space c t` 或输入 `:create task` 可捕获 Task。若默认 Vault 的 Outline 正在加载，TUI 会等待当前快照再打开表单。这期间按 `Esc` 或继续操作可取消等待。已有焦点按 UUID 恢复，原 Project 消失时需重新选择。表单显示目标 Project 名称，并用同一快照的 UUID 和 revision 保存。若该 Project 已被修改，服务会拒绝写入并保留草稿。创建成功后会切换到 Outline 并聚焦新 Task。
 
-独立 WorkItem 无须创建或选择 Project。在 TUI 中输入 `:create work-item`，或在创建菜单按 `w`，输入标题后提交。CLI 可用 `mcbtodo vault create-work-item --title "Review the release plan"` 创建。Linux 默认 Vault 的 CLI 和 TUI 创建都需要运行中的 Daemon。Vault 正被其他写入持锁时，Daemon 返回 `Vault is busy`，可在锁释放后重试。显式选择外部 Vault 时使用相同 Application 命令本地创建。`mcbtodo vault list-work-items` 直接读取快照并输出 JSON Lines。记录写入 `work-items/<uuid>.md`，schema 为 `mcbtodo.work-item/v2`，重新打开 Vault 后 UUID 与 revision 由同一快照读取。固定基线 `a429008` 的校验和 Outline 会跳过 v2 记录，备份和恢复会保留原始字节。v2 业务读取需要支持该 schema 的 WorkItem 2.0 版本。
+在 TUI 中输入 `:create work-item`，或在创建菜单按 `w`。在 Outline 选中 Project 时创建项目根项，选中 WorkItem、v1 Task 或 v1 WorkUnit 时创建其子项。其他视图默认创建独立根项，也可随时输入 `:create work-item root`。表单显示目标，保存后 Outline 聚焦新 UUID。若目标在表单打开后被修改，提交会保留草稿。请重新打开表单以选用当前 revision。
+
+```sh
+mcbtodo vault create-work-item --title "Review the release plan"
+mcbtodo vault create-work-item --title "Release checklist" --project PROJECT_UUID
+mcbtodo vault create-work-item --title "Check the archive" --parent WORK_ITEM_UUID
+mcbtodo vault list-work-items --all-schemas
+mcbtodo vault list-work-items --id WORK_ITEM_UUID
+```
+
+子项通过 `parent_id` 继承根项的 Project 归属。`list-work-items` 以 JSON Lines 输出所有原生 v2 项，`--all-schemas` 加入 v1 Task 和 WorkUnit，`--id` 可跨版本查找。UUID、父项、有效 Project 和 revision 与 Outline 共用一份投影。Linux 默认 Vault 的创建由 Daemon 保存，写锁被占用时可在释放后重试。显式选择外部 Vault 使用相同的本地写入入口。
 
 Linux 上，TUI 将默认 Vault 的 Task 捕获以及 Project、Deadline 和全天事件创建交给 `mcbtodo-daemon` 保存。服务未启动时表单会保留，启动服务后可以提交。若请求发出后连接中断，TUI 会提示核对对应的 UUID，再决定是否重试。显式选择其他 Vault 时，这些操作由前台直接保存。macOS 和 Windows 也走前台保存路径。
 
-将 `examples/vault/projects/` 作为项目和任务的编辑参考。每个项目目录包含 `project.md`、`tasks/*.md` 和 `units/*.md`，独立日历活动在 `calendar/*.md`；独立事项位于 `work-items/*.md`，未分类事项保存在 `inbox/*.md`。使用 `mcbtodo.project/v1`、`mcbtodo.task/v1`、`mcbtodo.work-unit/v1`、`mcbtodo.work-item/v2`、`mcbtodo.calendar-event/v1` 和 `mcbtodo.inbox-entry/v1` 作为 `schema`，为每个对象分配唯一 UUID，正文第一条非空行写 `# 标题`。修改文件名后，基于 UUID 的引用保持有效。`mcbtodo validate` 校验 YAML、时间范围、引用和依赖环。新旧 schema 可在同一 Vault 中共存；当前无隐式迁移，也不会重写 v1 文件。v2 的业务读取从 WorkItem 2.0 版本开始；旧版只能保留/校验文件及在备份恢复时原样往返，不能据此推断旧版 Outline 会显示 v2 项。
+将 `examples/vault/projects/` 作为项目和任务的编辑参考。每个项目目录包含 `project.md`、`tasks/*.md` 和 `units/*.md`。独立日历活动在 `calendar/*.md`，所有原生 WorkItem 在 `work-items/*.md`，未分类事项在 `inbox/*.md`。使用 `mcbtodo.project/v1`、`mcbtodo.task/v1`、`mcbtodo.work-unit/v1`、`mcbtodo.work-item/v2`、`mcbtodo.calendar-event/v1` 和 `mcbtodo.inbox-entry/v1` 作为 `schema`，为每个对象分配唯一 UUID，正文第一条非空行写 `# 标题`。在所属目录内修改文件名后，基于 UUID 的引用保持有效。`mcbtodo validate` 校验 YAML、时间范围、引用、归属、父项环和依赖环。读取和创建保留既有 v1 文件的字节。固定基线 `a429008` 的备份和恢复保留 v2 文件的原始字节。其 Outline 跳过 v2 记录，显示这些记录需要支持 v2 的版本。
 
 快速捕获无须先选择 Project。`list-inbox` 输出 JSON Lines。在 TUI 的 Inbox 中按 `t` 可选择 Project。Linux 默认 Vault 由服务读取 Inbox 和 Project 列表，并检查打开选择器时看到的 Inbox revision 后执行分流。分流从 Inbox 标题、正文和标签创建 Task，并在原条目写入 `project_id` 保留来源。Task UUID 从 Inbox UUID 稳定派生。若在发布 Task 后中断，重试会验证并复用完全相同的 Task。目标文件与预期不符或 Inbox revision 过期时，服务拒绝覆盖。
 

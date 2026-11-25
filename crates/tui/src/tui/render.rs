@@ -540,7 +540,7 @@ fn draw_outline(frame: &mut Frame<'_>, area: Rect, model: &OutlineScreenModel, t
                 Style::default()
             };
             ListItem::new(Line::from(vec![
-                Span::raw(row.indent),
+                Span::raw(&row.indent),
                 Span::styled(if row.blocked { "! " } else { "" }, theme.warning()),
                 Span::styled(row.title.as_str(), style),
             ]))
@@ -887,6 +887,7 @@ mod tests {
             task_id: None,
             blocked,
             revision: String::new(),
+            work_item: None,
         };
         let model = OutlineScreenModel::project(
             &[
@@ -1297,6 +1298,7 @@ mod tests {
                 task_id: None,
                 blocked: false,
                 revision: "observed".into(),
+                work_item: None,
             }],
         );
         form.handle(crossterm::event::KeyCode::Enter, &mut state.message);

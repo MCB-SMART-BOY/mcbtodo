@@ -19,6 +19,7 @@ pub(super) enum Command {
     View(View),
     Timer(TimerCommand),
     Create(Kind),
+    CreateIndependentWorkItem,
     TimeBlock,
     GraphDependencies(DependencyOperation),
     Workflow(WorkflowCommand),
@@ -76,6 +77,7 @@ impl Command {
             ["create", "project"] => Ok(Self::Create(Kind::Project)),
             ["create", "task"] => Ok(Self::Create(Kind::Task)),
             ["create", "work-item" | "workitem"] => Ok(Self::Create(Kind::WorkItem)),
+            ["create", "work-item" | "workitem", "root"] => Ok(Self::CreateIndependentWorkItem),
             ["create", "event"] => Ok(Self::Create(Kind::Event)),
             ["create", "deadline"] => Ok(Self::Create(Kind::Deadline)),
             ["create", ..] => Err(

@@ -2,7 +2,7 @@
 
 | Data | Authority and lifecycle |
 | --- | --- |
-| Default or external Markdown Vault | User-editable projects, tasks, WorkUnits, standalone WorkItems, Inbox captures and calendar documents. CLI, TUI and Daemon writes ultimately use the Vault writer, which checks the observed revision under its write lock. Calendar, Outline and Graph are derived views. |
+| Default or external Markdown Vault | User-editable projects, tasks, WorkUnits, WorkItems, Inbox captures and calendar documents. CLI, TUI and Daemon writes ultimately use the Vault writer, which checks the observed revision under its write lock. Calendar, Outline and Graph are derived views. |
 | `.mcbtodo-events.sqlite3` inside a Vault | Vault-scoped completion facts and recovery intents. Vault owns the publication and recovery decisions. The SQLite adapter implements intent storage and cursor reads. |
 | `~/.mcbtodo/state/focus.sqlite3` | Daemon-owned focus checkpoints and recovery state. The timer uses a separate `FocusSessionStore`. |
 | `~/.mcbtodo/state/workflow.sqlite3` | Daemon-owned run queue, attempts, approvals, script grants, schedules, delivery cursors, traces, artifacts and notification outbox. The reminder notification Inbox is stored here, while the capture Inbox lives in Markdown. |
@@ -40,11 +40,15 @@ publication checks the exact Task bytes before updating the Inbox entry.
 Conflicting edits stop recovery. This applies to foreground, Daemon and
 approved proposal writes through the shared Vault path.
 
-Standalone `mcbtodo.work-item/v2` documents are stored at
-`work-items/<uuid>.md`. They share the Vault's snapshot UUID index and source
-revision map with v1 documents; loading a mixed Vault does not rewrite v1
-bytes. A WorkItem 2.0 reader parses and projects these records in Outline.
+New `mcbtodo.work-item/v2` documents are stored at `work-items/<uuid>.md`.
+The root may declare `project_id`. A child points to a v1 Task, v1 WorkUnit,
+or native WorkItem by `parent_id` and inherits the root's Project. If a child
+also declares a Project, it must match that inherited value. The hierarchy
+shares the UUID index and source revisions with v1 documents. Outline and
+WorkItem queries read that hierarchy, and loading preserves source bytes.
 Creation publishes under the canonical root used for the locked snapshot.
+Scoped creation checks the observed target revision and can confirm the same
+UUID and exact bytes on retry. A conflicting document causes rejection.
 The Daemon rejects the request with a conflict if that writer lock is held.
 The fixed baseline `a429008` accepts the path during validation and preserves
 the bytes through backup and restore, but its Outline skips v2 records. Thus

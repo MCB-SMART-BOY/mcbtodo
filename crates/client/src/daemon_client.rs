@@ -11,8 +11,8 @@ use chrono::{DateTime, FixedOffset};
 use chrono_tz::Tz;
 use mcbtodo_application::ProjectPlan;
 use mcbtodo_domain::{
-    CalendarItem, DependencyOperation, Id, InboxSummary, OutlineItem, Priority,
-    WorkUnitDependencyPreview, WorkUnitGraphNode,
+    CalendarItem, DependencyOperation, Id, InboxSummary, OutlineItem, Priority, WorkItem,
+    WorkItemPlacement, WorkUnitDependencyPreview, WorkUnitGraphNode,
     time::{DateSpan, DateTimeSpan, Deadline},
 };
 use mcbtodo_platform::WorkspacePaths;
@@ -240,8 +240,9 @@ pub fn create_work_item(
     priority: Priority,
     tags: Vec<String>,
 ) -> Result<bool, WriteFailure> {
-    submit_write(
+    submit_work_item(
         paths,
+        id,
         Request::CreateWorkItem {
             item_id: id,
             title,
@@ -249,11 +250,41 @@ pub fn create_work_item(
             priority,
             tags,
         },
-        |response| match response {
-            Response::WorkItemCreated { item_id, synced } if item_id == id => Some(synced),
-            _ => None,
+    )
+}
+
+pub fn create_scoped_work_item(
+    paths: &WorkspacePaths,
+    item: WorkItem,
+    title: String,
+    body: String,
+    placement: WorkItemPlacement,
+    expected_revision: String,
+) -> Result<bool, WriteFailure> {
+    submit_work_item(
+        paths,
+        item.id,
+        Request::CreateScopedWorkItem {
+            item_id: item.id,
+            title,
+            body,
+            priority: item.priority,
+            tags: item.tags,
+            placement,
+            expected_revision,
         },
     )
+}
+
+fn submit_work_item(
+    paths: &WorkspacePaths,
+    id: Id,
+    request: Request,
+) -> Result<bool, WriteFailure> {
+    submit_write(paths, request, |response| match response {
+        Response::WorkItemCreated { item_id, synced } if item_id == id => Some(synced),
+        _ => None,
+    })
 }
 
 pub fn vault_watch_status(paths: &WorkspacePaths) -> Result<VaultWatchStatus> {

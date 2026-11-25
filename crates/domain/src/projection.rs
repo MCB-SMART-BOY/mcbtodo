@@ -3,7 +3,7 @@ use chrono_tz::Tz;
 use serde::{Deserialize, Serialize};
 
 use crate::{
-    Availability, Id,
+    Availability, Id, WorkItemStatus,
     time::{DateSpan, Deadline, Span},
 };
 
@@ -164,7 +164,7 @@ impl<'a> CalendarEntry<'a> {
     }
 }
 
-/// A row in the Outline, including standalone WorkItems.
+/// A row in the Outline, shared with WorkItem queries.
 #[derive(Clone, Debug, Deserialize, Serialize, PartialEq, Eq)]
 pub struct OutlineItem {
     pub id: Id,
@@ -176,6 +176,8 @@ pub struct OutlineItem {
     pub task_id: Option<Id>,
     pub blocked: bool,
     pub revision: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub work_item: Option<WorkItemOutline>,
 }
 
 impl OutlineItem {
@@ -183,6 +185,33 @@ impl OutlineItem {
     pub fn is_project(&self) -> bool {
         self.depth == 0 && self.project_id == Some(self.id)
     }
+
+    pub fn is_legacy_task(&self) -> bool {
+        self.work_item.map_or(self.depth == 1, |item| {
+            item.source == WorkItemSource::LegacyTask
+        })
+    }
+
+    pub fn is_legacy_work_unit(&self) -> bool {
+        self.work_item.map_or(self.depth == 2, |item| {
+            item.source == WorkItemSource::LegacyWorkUnit
+        })
+    }
+}
+
+#[derive(Clone, Copy, Debug, Deserialize, Serialize, PartialEq, Eq)]
+pub struct WorkItemOutline {
+    pub source: WorkItemSource,
+    pub parent_id: Option<Id>,
+    pub status: WorkItemStatus,
+}
+
+#[derive(Clone, Copy, Debug, Deserialize, Serialize, PartialEq, Eq)]
+#[serde(rename_all = "snake_case")]
+pub enum WorkItemSource {
+    LegacyTask,
+    LegacyWorkUnit,
+    Native,
 }
 
 /// A captured Markdown Inbox entry and its current assignment.

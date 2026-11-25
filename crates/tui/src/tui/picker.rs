@@ -9,17 +9,22 @@ pub(super) struct Match {
 }
 
 pub(super) fn matches(workspace: &Workspace, query: &str) -> Result<Vec<Match>> {
+    let exact_id = query.parse::<Id>().ok();
     let query_lower = query.to_lowercase();
     let mut matches: Vec<_> = workspace
         .outline()?
         .iter()
         .filter_map(|row| {
-            let score = score(query, &row.title).or_else(|| {
-                row.source_path
-                    .to_lowercase()
-                    .contains(&query_lower)
-                    .then_some(usize::MAX / 2)
-            })?;
+            let score = if let Some(id) = exact_id {
+                (row.id == id).then_some(0)
+            } else {
+                score(query, &row.title).or_else(|| {
+                    row.source_path
+                        .to_lowercase()
+                        .contains(&query_lower)
+                        .then_some(usize::MAX / 2)
+                })
+            }?;
             Some((
                 score,
                 Match {

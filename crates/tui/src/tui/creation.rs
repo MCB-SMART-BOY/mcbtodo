@@ -5,7 +5,7 @@ use chrono_tz::Tz;
 use crossterm::event::KeyCode;
 use mcbtodo_application::{ProjectPlan, VaultCommands};
 use mcbtodo_domain::{
-    Availability, Id, Occurrence, Task, WorkItem,
+    Availability, Id, Occurrence, Task, WorkItem, WorkItemPlacement,
     recurrence::ReminderSchedule,
     time::{DateSpan, Span, ZonedMoment},
 };
@@ -14,7 +14,7 @@ use mcbtodo_vault::{Revision, WriteError};
 
 use mcbtodo_client::daemon_client::{self, WriteFailure, owns_vault};
 
-use super::{Action, Overlay, State, View, Workspace, time_block};
+use super::{Action, FocusIdentity, Overlay, State, View, Workspace, time_block};
 
 #[derive(Clone, Copy)]
 pub(super) enum Kind {
@@ -44,6 +44,7 @@ pub(super) struct Form {
     pub fields: Vec<Field>,
     pub selected: usize,
     pub(super) task_project: Option<TaskProject>,
+    pub(super) work_item: Option<WorkItemCapture>,
     reminder: Option<(Tz, Option<Id>)>,
 }
 
@@ -85,7 +86,20 @@ pub(super) enum Schedule {
         project_id: Id,
         expected_revision: ProjectRevision,
     },
-    WorkItem,
+    WorkItem(WorkItemCapture),
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(super) struct WorkItemCapture {
+    pub(super) id: Id,
+    pub(super) destination: Option<WorkItemDestination>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(super) struct WorkItemDestination {
+    pub(super) placement: WorkItemPlacement,
+    pub(super) title: String,
+    pub(super) revision: String,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -123,10 +137,9 @@ impl Form {
     ) -> Self {
         let mut fields = vec![Field::new("Title", None)];
         match kind {
-            Kind::Task | Kind::Reminder => {
+            Kind::Task | Kind::Reminder | Kind::WorkItem => {
                 unreachable!("special forms have dedicated constructors")
             }
-            Kind::WorkItem => {}
             Kind::Project | Kind::Event => {
                 fields.push(Field::new("Start", Some(start)));
                 fields.push(Field::new("Through", Some(through)));
@@ -138,6 +151,21 @@ impl Form {
             fields,
             selected: 0,
             task_project: None,
+            work_item: None,
+            reminder: None,
+        }
+    }
+
+    pub(super) fn work_item(destination: Option<WorkItemDestination>) -> Self {
+        Self {
+            kind: Kind::WorkItem,
+            fields: vec![Field::new("Title", None)],
+            selected: 0,
+            task_project: None,
+            work_item: Some(WorkItemCapture {
+                id: Id::new_v4(),
+                destination,
+            }),
             reminder: None,
         }
     }
@@ -151,6 +179,7 @@ impl Form {
             ],
             selected: 0,
             task_project: None,
+            work_item: None,
             reminder: Some((timezone, target_id)),
         }
     }
@@ -161,6 +190,7 @@ impl Form {
             fields: vec![Field::new("Title", None)],
             selected: 0,
             task_project: Some(project),
+            work_item: None,
             reminder: None,
         }
     }
@@ -177,7 +207,7 @@ impl Form {
                 Ok(submission) => {
                     return Some(match submission.schedule {
                         Schedule::Task { .. } => Action::CreateTask(submission),
-                        Schedule::WorkItem => Action::CreateWorkItem(submission),
+                        Schedule::WorkItem(_) => Action::CreateWorkItem(submission),
                         Schedule::Reminder { .. } => Action::CreateReminder(submission),
                         _ => Action::CreateCalendar(submission),
                     });
@@ -222,7 +252,11 @@ impl Form {
         if matches!(self.kind, Kind::WorkItem) {
             return Ok(Submission {
                 title: title.to_owned(),
-                schedule: Schedule::WorkItem,
+                schedule: Schedule::WorkItem(
+                    self.work_item
+                        .clone()
+                        .expect("WorkItem form has capture context"),
+                ),
             });
         }
         if matches!(self.kind, Kind::Reminder) {
@@ -266,35 +300,55 @@ impl State {
         paths: &WorkspacePaths,
         request: Submission,
     ) {
-        let id = Id::new_v4();
         let label = "WorkItem";
-        if !matches!(request.schedule, Schedule::WorkItem) {
+        let Schedule::WorkItem(capture) = request.schedule else {
             unreachable!("create_work_item receives a WorkItem submission");
-        }
+        };
+        let id = capture.id;
         let saved = match owns_vault(paths, root) {
-            Ok(true) => daemon_client::create_work_item(
-                paths,
-                id,
-                request.title,
-                String::new(),
-                Default::default(),
-                Vec::new(),
-            )
-            .map(|synced| publication_message(label, id, synced)),
-            Ok(false) => local_publication(
-                label,
-                VaultCommands::new(root, vault.timezone()).create_work_item(
+            Ok(true) => match capture.destination {
+                Some(destination) => daemon_client::create_scoped_work_item(
+                    paths,
                     WorkItem::new(id),
                     request.title,
                     String::new(),
+                    destination.placement,
+                    destination.revision,
                 ),
-            ),
+                None => daemon_client::create_work_item(
+                    paths,
+                    id,
+                    request.title,
+                    String::new(),
+                    Default::default(),
+                    Vec::new(),
+                ),
+            }
+            .map(|synced| publication_message(label, id, synced)),
+            Ok(false) => {
+                let commands = VaultCommands::new(root, vault.timezone());
+                let result = match capture.destination {
+                    Some(destination) => commands.create_work_item_at(
+                        WorkItem::new(id).with_placement(Some(destination.placement)),
+                        request.title,
+                        String::new(),
+                        &destination.revision,
+                        false,
+                    ),
+                    None => {
+                        commands.create_work_item(WorkItem::new(id), request.title, String::new())
+                    }
+                };
+                local_publication(label, result)
+            }
             Err(error) => Err(WriteFailure::Rejected(format!("{error:#}"))),
         };
         match saved {
             Ok(message) => {
                 self.overlay = Overlay::None;
                 self.reload(root, vault);
+                self.switch(View::Outline, vault);
+                self.restore_focus(vault, Some(FocusIdentity::Document(id)));
                 self.message = format!("{message} · {}", self.message);
             }
             Err(WriteFailure::Unknown) => {
@@ -319,7 +373,7 @@ impl State {
             Schedule::Deadline(day) => (Kind::Deadline, day),
             Schedule::Reminder { .. } => unreachable!("reminders use create_reminder"),
             Schedule::Task { .. } => unreachable!("task submissions use create_task"),
-            Schedule::WorkItem => unreachable!("WorkItem submissions use create_work_item"),
+            Schedule::WorkItem(_) => unreachable!("WorkItem submissions use create_work_item"),
         };
         let label = kind.label();
         let use_daemon = match owns_vault(paths, root) {

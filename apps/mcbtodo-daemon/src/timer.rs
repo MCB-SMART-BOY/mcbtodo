@@ -93,6 +93,7 @@ impl Timer {
                 | Request::ListReminderNotifications { .. }
                 | Request::CaptureTask { .. }
                 | Request::CreateWorkItem { .. }
+                | Request::CreateScopedWorkItem { .. }
                 | Request::CreateAllDayEvent { .. }
                 | Request::CreatePlannedProject { .. }
                 | Request::CreateReminder { .. }

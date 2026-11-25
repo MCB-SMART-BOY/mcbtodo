@@ -526,11 +526,20 @@ impl State {
                         self.open_task_capture(vault, None);
                         return Action::Continue;
                     }
-                    creation::Kind::WorkItem => creation::Form::new(
-                        creation::Kind::WorkItem,
-                        self.day,
-                        self.selected_range(),
-                    ),
+                    creation::Kind::WorkItem => {
+                        self.overlay = Overlay::None;
+                        match self.selected_work_item_destination(vault) {
+                            Ok(destination) => {
+                                self.message.clear();
+                                creation::Form::work_item(destination)
+                            }
+                            Err(error) => {
+                                self.message =
+                                    format!("Cannot load WorkItem placement · {error:#}");
+                                return Action::Continue;
+                            }
+                        }
+                    }
                     creation::Kind::Reminder => {
                         self.overlay = Overlay::None;
                         match self.selected_time_target(vault, true) {
@@ -547,6 +556,10 @@ impl State {
                     kind => creation::Form::new(kind, self.day, self.selected_range()),
                 };
                 self.overlay = Overlay::CreateForm(form);
+            }
+            Command::CreateIndependentWorkItem => {
+                self.message.clear();
+                self.overlay = Overlay::CreateForm(creation::Form::work_item(None));
             }
             Command::View(view) => {
                 self.switch(view, vault);
@@ -1170,7 +1183,9 @@ impl State {
     }
 
     fn selected_time_target(&self, vault: &Workspace, accepts_tasks: bool) -> Result<Option<Id>> {
-        let eligible = |row: &OutlineItem| row.depth == 2 || (accepts_tasks && row.depth == 1);
+        let eligible = |row: &OutlineItem| {
+            row.is_legacy_work_unit() || (accepts_tasks && row.is_legacy_task())
+        };
         if self.view == View::Outline {
             return Ok(self
                 .outline_rows(vault)?
@@ -1204,6 +1219,33 @@ impl State {
                 graph::nodes(mcbtodo_application::project_work_unit_graph(vault).nodes).into()
             })
             .clone())
+    }
+
+    fn selected_work_item_destination(
+        &self,
+        vault: &Workspace,
+    ) -> Result<Option<creation::WorkItemDestination>> {
+        use mcbtodo_domain::WorkItemPlacement;
+
+        if self.view != View::Outline {
+            return Ok(None);
+        }
+        let rows = self.outline_rows(vault)?;
+        let Some(row) = rows.get(self.row) else {
+            return Ok(None);
+        };
+        let placement = if row.is_project() {
+            WorkItemPlacement::Project(row.id)
+        } else if row.work_item.is_some() || row.is_legacy_task() || row.is_legacy_work_unit() {
+            WorkItemPlacement::Parent(row.id)
+        } else {
+            anyhow::bail!("selected Outline item has no WorkItem placement metadata");
+        };
+        Ok(Some(creation::WorkItemDestination {
+            placement,
+            title: row.title.clone(),
+            revision: row.revision.clone(),
+        }))
     }
 
     fn selected_project(&self, vault: &Workspace) -> Result<Option<creation::TaskProject>> {

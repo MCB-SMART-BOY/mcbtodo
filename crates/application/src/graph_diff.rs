@@ -149,19 +149,11 @@ impl Draft {
     /// and the expected revisions are derived from the same state.
     pub fn preview(&self, vault: &Vault) -> Result<GraphDiff> {
         self.validate()?;
-        let mut project = None;
-        let mut parent_project = None;
-        for row in vault.outline() {
-            match row.depth {
-                0 => project = Some(row.id),
-                1 if row.id == self.task_id => {
-                    parent_project = project;
-                    break;
-                }
-                _ => (),
-            }
-        }
-        let project_id = parent_project.context("parent task does not exist")?;
+        let project_id = vault
+            .task(self.task_id)
+            .context("parent task does not exist")?
+            .data
+            .project_id;
         let mut added = BTreeMap::new();
         let mut units = Vec::new();
         for draft in &self.units {

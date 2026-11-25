@@ -61,9 +61,10 @@ WorkItem 2.0 在既有 domain、application、Vault、client/protocol 和 TUI
 边界内增加可独立捕获的事项，不建立占位 Project 或独立子系统。其
 `mcbtodo.work-item/v2` 文档位于 `work-items/<uuid>.md`，与现有
 Project→Task→WorkUnit 文档共用 Vault 的 UUID 去重、revision 和快照加载。
-当前捕获入口创建独立根项；可选 Project/父项字段为后续递归层级保留关联，
-但完整的递归查询及生命周期命令仍是后续阶段。v1 文档保持原字节，不会因
-加载、校验或创建 v2 项而升级或重写。
+捕获入口支持独立根项、Project 根项和 WorkItem 子项。v1 Task 与 WorkUnit
+可作为新子项的父项，旧 WorkUnit 的父项仍须为 v1 Task。Vault 迭代解析
+父链，从根项取得有效 Project，并校验引用、父项环和归属。包含关系独立于
+依赖与状态。加载、校验及创建 v2 项保留 v1 文档的原始字节。
 
 ## 执行进程边界
 
@@ -105,11 +106,12 @@ CLI 和 TUI 共用[客户端 IPC 模块](../crates/client/src/daemon_client.rs)�
 [TUI 的查询缓存](../crates/tui/src/tui/daemon_views.rs)与
 [Daemon 的请求分派](../apps/mcbtodo-daemon/src/server.rs)。
 
-独立 WorkItem 的 CLI 创建和 TUI 创建都经共享 Application command，默认
+WorkItem 的 CLI 创建和 TUI 创建都经共享 Application command，默认
 Linux Vault 通过 Daemon IPC 转发该命令，显式外部 Vault 使用本地入口。
 Daemon 尝试获取 Vault 写锁，锁被占用时返回 `Conflict`。
-Vault 在同一快照中加载其 UUID、源文档 revision 和类型化文档；Outline 及
-`list-work-items` 从该快照投影独立根项。旧版基线 `a429008` 可以校验并在
+Vault 在写锁下检查所选 Project 或父项的 revision。默认 Vault 的 scoped 创建
+使用独立的加法式 IPC 请求。Outline、WorkItem 列表和按 UUID 查找共用投影，
+返回来源、有效 Project、直接父项和 revision。旧版基线 `a429008` 可以校验并在
 备份/恢复时原字节保留 v2 文件，但其 Outline 会跳过 v2 schema；只有包含
 WorkItem v2 解析与投影的 WorkItem 2.0 版本支持业务读取。兼容性不构成自动迁移。
 

@@ -17,7 +17,7 @@ use chrono::{DateTime, FixedOffset, NaiveDate};
 use chrono_tz::Tz;
 use mcbtodo_domain::{
     Availability, CalendarEvent, EvidenceRef, Id, InboxEntry, Project, Task, TaskGraph, TimeBlock,
-    WorkItem, WorkUnit, WorkflowRevisionHash,
+    WorkItem, WorkItemPlacement, WorkItemSource, WorkUnit, WorkflowRevisionHash,
     recurrence::{Reminder, ReminderSchedule},
     time::{DateSpan, DateTimeSpan, Deadline, Span, ZonedMoment},
 };
@@ -337,6 +337,23 @@ impl VaultCommands {
             title,
             body,
         })
+    }
+
+    /// Creates an item at a Project or parent observed by the caller.
+    pub fn create_work_item_at(
+        &self,
+        item: WorkItem,
+        title: String,
+        body: String,
+        expected_revision: &str,
+        nonblocking: bool,
+    ) -> Result<PersistedDocument, WriteError> {
+        validate_markdown(&title, &body).map_err(WriteError::InvalidDocument)?;
+        VaultStore::new(&self.root, self.timezone).create_work_item_at(
+            CreateWorkItem { item, title, body },
+            expected_revision,
+            nonblocking,
+        )
     }
 
     /// Captures a title-only Task from a remote snapshot without waiting for the writer lock.
@@ -725,12 +742,7 @@ pub enum TargetAction {
 /// Projects a supported Vault document into the shared owned target shape.
 pub fn target_summary(vault: &Vault, id: Id) -> Option<TargetSummary> {
     if let Some(row) = vault.outline().into_iter().find(|row| row.id == id) {
-        let kind = match row.depth {
-            0 if vault.is_project(row.id) => TargetKind::Project,
-            1 => TargetKind::Task,
-            2 => TargetKind::WorkUnit,
-            _ => return None,
-        };
+        let kind = outline_target_kind(row.work_item)?;
         return Some(TargetSummary {
             id,
             kind,
@@ -747,6 +759,15 @@ pub fn target_summary(vault: &Vault, id: Id) -> Option<TargetSummary> {
             title: entry.title.clone(),
             revision: revision_digest(vault, id),
         })
+}
+
+fn outline_target_kind(item: Option<mcbtodo_domain::WorkItemOutline>) -> Option<TargetKind> {
+    match item.map(|item| item.source) {
+        None => Some(TargetKind::Project),
+        Some(WorkItemSource::LegacyTask) => Some(TargetKind::Task),
+        Some(WorkItemSource::LegacyWorkUnit) => Some(TargetKind::WorkUnit),
+        Some(WorkItemSource::Native) => None,
+    }
 }
 
 /// Resolves the revision only when the target is a Project in this snapshot.
@@ -830,12 +851,7 @@ pub fn project_action_targets(vault: &Vault, action: TargetAction) -> Vec<Target
         .outline()
         .into_iter()
         .filter_map(|row| {
-            let kind = match row.depth {
-                0 if vault.is_project(row.id) => TargetKind::Project,
-                1 => TargetKind::Task,
-                2 => TargetKind::WorkUnit,
-                _ => return None,
-            };
+            let kind = outline_target_kind(row.work_item)?;
             target_allows_action(action, kind).then(|| TargetSummary {
                 id: row.id,
                 kind,
@@ -906,17 +922,22 @@ pub fn project_outline(vault: &Vault) -> Vec<OutlineItem> {
     vault
         .outline()
         .into_iter()
-        .map(|row| OutlineItem {
-            id: row.id,
-            depth: row.depth,
-            title: row.title.to_owned(),
-            source_path: row.path.to_string_lossy().into_owned(),
-            project_id: row.project_id,
-            task_id: row.task_id,
-            blocked: row.blocked,
-            revision: revision_digest(vault, row.id),
-        })
+        .map(|row| project_outline_row(vault, row))
         .collect()
+}
+
+fn project_outline_row(vault: &Vault, row: mcbtodo_vault::OutlineRow<'_>) -> OutlineItem {
+    OutlineItem {
+        id: row.id,
+        depth: row.depth,
+        title: row.title.to_owned(),
+        source_path: row.path.to_string_lossy().into_owned(),
+        project_id: row.project_id,
+        task_id: row.task_id,
+        blocked: row.blocked,
+        revision: revision_digest(vault, row.id),
+        work_item: row.work_item,
+    }
 }
 
 fn work_unit_summary(vault: &Vault, row: OutlineItem) -> WorkUnitSummary {
@@ -1044,7 +1065,7 @@ impl VaultQueries {
         }
         let work_units = outline
             .into_iter()
-            .filter(|row| row.depth == 2)
+            .filter(OutlineItem::is_legacy_work_unit)
             .map(|row| work_unit_summary(&vault, row))
             .collect();
         Ok(FocusReportContext {
@@ -1074,7 +1095,7 @@ impl VaultQueries {
             .outline()?
             .into_iter()
             .filter(|row| {
-                row.depth == 1 && project_filter.is_none_or(|id| row.project_id == Some(id))
+                row.is_legacy_task() && project_filter.is_none_or(|id| row.project_id == Some(id))
             })
             .map(|row| TaskSummary {
                 id: row.id,
@@ -1094,7 +1115,7 @@ impl VaultQueries {
         Ok(project_outline(&vault)
             .into_iter()
             .filter(|row| {
-                row.depth == 2
+                row.is_legacy_work_unit()
                     && project_filter.is_none_or(|id| row.project_id == Some(id))
                     && task_filter.is_none_or(|id| row.task_id == Some(id))
             })
@@ -1116,6 +1137,36 @@ impl VaultQueries {
     pub fn outline(&self) -> Result<Vec<OutlineItem>> {
         let vault = self.snapshot()?;
         Ok(project_outline(&vault))
+    }
+
+    pub fn list_work_items(&self) -> Result<Vec<OutlineItem>> {
+        Ok(self
+            .outline()?
+            .into_iter()
+            .filter(|row| row.work_item.is_some())
+            .collect())
+    }
+
+    pub fn get_work_item(&self, id: Id) -> Result<Option<OutlineItem>> {
+        let vault = self.snapshot()?;
+        Ok(vault
+            .work_item_row(id)
+            .map(|row| project_outline_row(&vault, row)))
+    }
+
+    pub fn work_item_placement_revision(&self, placement: WorkItemPlacement) -> Result<String> {
+        let vault = self.snapshot()?;
+        let id = placement.target();
+        match placement {
+            WorkItemPlacement::Project(_) => {
+                ensure!(vault.is_project(id), "project {id} was not found")
+            }
+            WorkItemPlacement::Parent(_) => ensure!(
+                vault.work_item_row(id).is_some(),
+                "WorkItem parent {id} was not found"
+            ),
+        }
+        Ok(revision_digest(&vault, id))
     }
 
     pub fn list_inbox(&self) -> Result<Vec<InboxSummary>> {
@@ -1514,6 +1565,56 @@ mod tests {
                 .unwrap()
                 .len(),
             0
+        );
+    }
+
+    #[test]
+    fn work_item_queries_share_outline_identity_and_keep_legacy_lists_typed() {
+        let temp = tempfile::tempdir().unwrap();
+        let root = temp.path().join("vault");
+        copy_example_vault(&root);
+        let timezone = chrono_tz::Asia::Shanghai;
+        let queries = VaultQueries::new(&root, timezone);
+        let commands = VaultCommands::new(&root, timezone);
+        let root_id = Id::new_v4();
+        let child_id = Id::new_v4();
+        for (id, placement) in [
+            (root_id, WorkItemPlacement::Project(PROJECT_ID)),
+            (child_id, WorkItemPlacement::Parent(root_id)),
+        ] {
+            let revision = queries.work_item_placement_revision(placement).unwrap();
+            commands
+                .create_work_item_at(
+                    WorkItem::new(id).with_placement(Some(placement)),
+                    format!("WorkItem {id}"),
+                    String::new(),
+                    &revision,
+                    false,
+                )
+                .unwrap();
+        }
+        let outline = queries.outline().unwrap();
+        let items = queries.list_work_items().unwrap();
+        for id in [root_id, child_id, TASK_ID, UNIT_ID] {
+            let found = queries.get_work_item(id).unwrap().unwrap();
+            assert_eq!(found.project_id, Some(PROJECT_ID));
+            assert_eq!(outline.iter().find(|row| row.id == id), Some(&found));
+            assert_eq!(items.iter().find(|row| row.id == id), Some(&found));
+        }
+        assert!(queries.get_work_item(PROJECT_ID).unwrap().is_none());
+        assert!(
+            queries
+                .list_tasks(None)
+                .unwrap()
+                .iter()
+                .all(|row| row.id != root_id)
+        );
+        assert!(
+            queries
+                .list_work_units(None, None)
+                .unwrap()
+                .iter()
+                .all(|row| row.id != child_id)
         );
     }
 

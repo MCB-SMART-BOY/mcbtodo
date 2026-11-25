@@ -114,6 +114,8 @@ same date range, selection and navigation keys.
 `OutlineScreenModel` projects hierarchy, focus and blocked state. Project
 headings use the title style. The `!` marker precedes blocked WorkUnit titles
 and the border carries a short legend. Both remain visible in monochrome.
+WorkItem descendants use depth-based indentation and a depth label for deeper
+rows. The global picker accepts exact UUIDs and focuses the matching Outline row.
 
 `InboxScreenModel` puts the entry title first and styles the local capture
 time and tags as secondary metadata. The project picker shows Escape first
@@ -257,6 +259,11 @@ previous menu.
   all-day event forms default to the inclusive date selection. The deadline
   form defaults to the focused day. Task capture uses the selected Project
   and its observed revision.
+- WorkItem capture uses the selected Outline Project or WorkItem and its
+  observed revision. A form displays its destination and preserves the draft
+  on a revision conflict. Other views default to an independent root, and
+  `:create work-item root` opens that form from Outline. Successful creation
+  refreshes Outline and focuses the saved UUID.
 - The deadline and time-block forms project their labels and actions. Both
   time-block menus and `:time-block` open the WorkUnit picker on the current
   date. On Linux in the default Vault, it uses the Daemon Outline projection.

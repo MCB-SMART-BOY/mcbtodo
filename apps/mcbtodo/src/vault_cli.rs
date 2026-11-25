@@ -8,12 +8,12 @@ use chrono::Utc;
 use chrono::{DateTime, FixedOffset, NaiveDate};
 use clap::{Args, Subcommand, ValueEnum};
 use mcbtodo_application::{
-    CompletionExportEntry, VaultCommands, WorkflowUseCases, document_revision_in_snapshot,
-    project_inbox, work_unit_completion_context,
+    CompletionExportEntry, VaultCommands, VaultQueries, WorkflowUseCases,
+    document_revision_in_snapshot, project_inbox, work_unit_completion_context,
 };
 use mcbtodo_domain::{
-    Availability, EvidenceRef, Id, InboxEntry, Priority, Project, Task, WorkItem, WorkUnit,
-    WorkflowRevisionHash,
+    Availability, EvidenceRef, Id, InboxEntry, Priority, Project, Task, WorkItem,
+    WorkItemPlacement, WorkItemSource, WorkUnit, WorkflowRevisionHash,
     recurrence::{CalendarRecurrence, ReminderSchedule},
     time::{DateSpan, Deadline, Span},
 };
@@ -31,15 +31,26 @@ pub(crate) enum Command {
     },
     /// Print Inbox entries as JSON Lines.
     ListInbox,
-    /// Capture an independent WorkItem without selecting a Project.
+    /// Capture a WorkItem independently, under a Project, or under an existing item.
     CreateWorkItem {
         #[command(flatten)]
         document: NewDocument,
         #[arg(long, value_enum, default_value = "normal")]
         priority: PriorityArg,
+        #[arg(long, conflicts_with = "parent")]
+        project: Option<Id>,
+        #[arg(long)]
+        parent: Option<Id>,
     },
-    /// Print independent WorkItems as JSON Lines.
-    ListWorkItems,
+    /// Print native WorkItems as JSON Lines.
+    ListWorkItems {
+        /// Include v1 Task and WorkUnit documents in the same projection.
+        #[arg(long)]
+        all_schemas: bool,
+        /// Find exactly one WorkItem by UUID, across all schemas.
+        #[arg(long)]
+        id: Option<Id>,
+    },
     /// Assign an Inbox entry to an existing Project without losing its notes.
     TriageInbox {
         #[arg(long)]
@@ -213,7 +224,7 @@ pub(crate) fn requires_snapshot(command: &Command) -> bool {
         command,
         Command::CaptureInbox { .. }
             | Command::CreateWorkItem { .. }
-            | Command::ListWorkItems
+            | Command::ListWorkItems { .. }
             | Command::CompletionEvents { .. }
             | Command::ImportCompletionEvents
     )
@@ -239,43 +250,93 @@ pub(crate) fn run_without_snapshot(
             )?;
             println!("{} {}", written.id, written.path.display());
         }
-        Command::CreateWorkItem { document, priority } => {
+        Command::CreateWorkItem {
+            document,
+            priority,
+            project,
+            parent,
+        } => {
             let id = document.id.unwrap_or_else(Id::new_v4);
-            let priority = priority.into();
-            if daemon_client::owns_vault(paths, root)? {
-                let synced = daemon_client::create_work_item(
-                    paths,
-                    id,
-                    document.title,
-                    document.body,
-                    priority,
-                    document.tags,
-                )
-                .with_context(|| format!("creating WorkItem {id}"))?;
-                if !synced {
-                    eprintln!("WorkItem {id} published but directory sync could not be confirmed");
+            let placement = project
+                .map(WorkItemPlacement::Project)
+                .or_else(|| parent.map(WorkItemPlacement::Parent));
+            let item = WorkItem {
+                priority: priority.into(),
+                tags: document.tags,
+                ..WorkItem::new(id)
+            }
+            .with_placement(placement);
+            if parent == Some(id) {
+                anyhow::bail!("WorkItem {id} cannot parent itself");
+            }
+            let commands = VaultCommands::new(root, timezone);
+            match (daemon_client::owns_vault(paths, root)?, placement) {
+                (true, placement) => {
+                    let synced = match placement {
+                        None => daemon_client::create_work_item(
+                            paths,
+                            id,
+                            document.title,
+                            document.body,
+                            item.priority,
+                            item.tags,
+                        ),
+                        Some(placement) => {
+                            let revision = VaultQueries::new(root, timezone)
+                                .work_item_placement_revision(placement)?;
+                            daemon_client::create_scoped_work_item(
+                                paths,
+                                item,
+                                document.title,
+                                document.body,
+                                placement,
+                                revision,
+                            )
+                        }
+                    }
+                    .with_context(|| format!("creating WorkItem {id}"))?;
+                    if !synced {
+                        eprintln!(
+                            "WorkItem {id} published but directory sync could not be confirmed"
+                        );
+                    }
                 }
-            } else {
-                VaultCommands::new(root, timezone).create_work_item(
-                    WorkItem {
-                        priority,
-                        tags: document.tags,
-                        ..WorkItem::new(id)
-                    },
-                    document.title,
-                    document.body,
-                )?;
+                (false, Some(placement)) => {
+                    let revision = VaultQueries::new(root, timezone)
+                        .work_item_placement_revision(placement)?;
+                    commands.create_work_item_at(
+                        item,
+                        document.title,
+                        document.body,
+                        &revision,
+                        false,
+                    )?;
+                }
+                (false, None) => {
+                    commands.create_work_item(item, document.title, document.body)?;
+                }
             }
             println!("{id}");
         }
-        Command::ListWorkItems => {
-            let vault = Vault::load(root, timezone)?;
-            for row in mcbtodo_application::project_outline(&vault)
-                .into_iter()
-                .filter(|row| row.depth == 0 && row.project_id.is_none())
-            {
-                serde_json::to_writer(io::stdout().lock(), &row)?;
-                println!();
+        Command::ListWorkItems { all_schemas, id } => {
+            let queries = VaultQueries::new(root, timezone);
+            let mut output = io::stdout().lock();
+            if let Some(id) = id {
+                let row = queries
+                    .get_work_item(id)?
+                    .with_context(|| format!("WorkItem {id} was not found"))?;
+                serde_json::to_writer(&mut output, &row)?;
+                writeln!(output)?;
+            } else {
+                for row in queries.list_work_items()?.into_iter().filter(|row| {
+                    all_schemas
+                        || row
+                            .work_item
+                            .is_some_and(|item| item.source == WorkItemSource::Native)
+                }) {
+                    serde_json::to_writer(&mut output, &row)?;
+                    writeln!(output)?;
+                }
             }
         }
         Command::CompletionEvents { after, logical } => {
@@ -335,7 +396,7 @@ pub(crate) fn run(
         match command {
             Command::CaptureInbox { .. }
             | Command::CreateWorkItem { .. }
-            | Command::ListWorkItems
+            | Command::ListWorkItems { .. }
             | Command::CompletionEvents { .. }
             | Command::ImportCompletionEvents => {
                 unreachable!("snapshot-independent command used snapshot path")

@@ -235,6 +235,7 @@ fn inbox_uses_the_entry_and_project_seen_over_ipc() -> Result<()> {
                 task_id: None,
                 blocked: false,
                 revision: "project revision".into(),
+                work_item: None,
             }],
         )?;
         let (mut stream, _) = listener.accept()?;

@@ -38,6 +38,7 @@ fn outline(id: Id, title: &str) -> Response {
             task_id: None,
             source_path: "projects/test/project.md".into(),
             revision: "outline revision".into(),
+            work_item: None,
             blocked: false,
         }],
         more: false,

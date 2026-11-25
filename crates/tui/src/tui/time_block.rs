@@ -44,18 +44,18 @@ impl Form {
         let (mut project, mut task) = ("", "");
         let mut choices = Vec::new();
         for row in outline {
-            match row.depth {
-                0 => project = &row.title,
-                1 => task = &row.title,
-                // Every WorkUnit is eligible for a time block.
-                2 => choices.push(Choice {
+            if row.is_project() {
+                project = &row.title;
+            } else if row.is_legacy_task() {
+                task = &row.title;
+            } else if row.is_legacy_work_unit() {
+                choices.push(Choice {
                     id: row.id,
                     revision: row.revision.clone(),
                     title: row.title.clone(),
                     task: task.to_owned(),
                     project: project.to_owned(),
-                }),
-                _ => {}
+                });
             }
         }
         Self {

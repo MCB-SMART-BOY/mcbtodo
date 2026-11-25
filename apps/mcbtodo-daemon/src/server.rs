@@ -299,6 +299,34 @@ impl Server {
                 },
                 |synced| Response::WorkItemCreated { item_id, synced },
             ),
+            Request::CreateScopedWorkItem {
+                item_id,
+                title,
+                body,
+                priority,
+                tags,
+                placement,
+                expected_revision,
+            } => create_in_vault(
+                self.runtime.paths(),
+                "WorkItem",
+                item_id,
+                |commands| {
+                    commands.create_work_item_at(
+                        WorkItem {
+                            priority,
+                            tags,
+                            ..WorkItem::new(item_id)
+                        }
+                        .with_placement(Some(placement)),
+                        title,
+                        body,
+                        &expected_revision,
+                        true,
+                    )
+                },
+                |synced| Response::WorkItemCreated { item_id, synced },
+            ),
             Request::CreateAllDayEvent {
                 event_id,
                 title,

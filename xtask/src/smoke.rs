@@ -2890,8 +2890,9 @@ pub(crate) fn drive_default_tui(command: Command, steps: &[(&str, &str)]) -> Res
     Ok(())
 }
 
-pub(crate) const CLI_WORK_ITEM: &str = "Independent from CLI";
-pub(crate) const TUI_WORK_ITEM: &str = "Independent from TUI";
+const CLI_WORK_ITEM: &str = "Independent from CLI";
+const TUI_WORK_ITEM: &str = "Independent from TUI";
+pub(crate) const DEEP_WORK_ITEM: &str = "Project leaf at depth 6";
 const CLI_WORK_ITEM_ID: &str = "cf5a3db4-efaf-44fd-9238-d00aea4cec01";
 
 pub(crate) fn exercise_work_item_capture(
@@ -2925,19 +2926,19 @@ pub(crate) fn exercise_work_item_capture(
     drive_default_tui(
         client(),
         &[
-            ("Month", ":view outline\r"),
-            ("Rust OS", " cw"),
+            ("Month", " cw"),
             ("New workitem", ""),
             ("Title", &format!("{TUI_WORK_ITEM}\r")),
-            ("WorkItem saved", "q"),
+            ("WorkItem saved", ":view month\r"),
+            ("Month", "q"),
         ],
     )?;
-    let rows = work_item_rows(client())?;
+    let independent = work_item_rows(client())?;
     ensure!(
-        rows.len() == 2,
-        "expected only two standalone rows: {rows:?}"
+        independent.len() == 2,
+        "expected only two standalone rows: {independent:?}"
     );
-    for row in &rows {
+    for row in &independent {
         let id = row["id"].as_str().context("missing WorkItem UUID")?;
         let title = row["title"].as_str().context("missing WorkItem title")?;
         ensure!(
@@ -2970,11 +2971,160 @@ pub(crate) fn exercise_work_item_capture(
         client(),
         &[
             ("Month", ":view outline\r"),
-            (CLI_WORK_ITEM, ""),
-            (TUI_WORK_ITEM, &format!(":search {TUI_WORK_ITEM}\r")),
-            (&format!("› {TUI_WORK_ITEM}"), "\r"),
+            ("Rust OS", &format!(":search {CLI_WORK_ITEM_ID}\r")),
+            (&format!("› {CLI_WORK_ITEM}"), "\r"),
             ("Outline  ", ":create task\r"),
-            ("Select a Project in Outline", "q"),
+            ("Select a Project in Outline", " cw"),
+            (
+                "New workitem under · Independent from CLI",
+                "Standalone child\r",
+            ),
+            ("WorkItem saved", ":create work-item\r"),
+            ("New workitem under · Standalone child", "\x1b"),
+            ("Outline  ", ":view month\r"),
+            ("Month", "q"),
+        ],
+    )
+    .context("creating and focusing an independent child")?;
+    // Create a Project root and its first child through the contextual TUI form.
+    drive_default_tui(
+        client(),
+        &[
+            ("Month", ":view outline\r"),
+            ("Rust OS", &format!(":search {RUST_OS_PROJECT}\r")),
+            ("› Rust OS", "\r"),
+            ("Outline  ", ":create work-item\r"),
+            (
+                "New workitem in Project · Rust OS",
+                "Project WorkItem from TUI\r",
+            ),
+            ("WorkItem saved", " cw"),
+            (
+                "New workitem under · Project WorkItem from TUI",
+                "Project child from TUI\r",
+            ),
+            ("WorkItem saved", ":view month\r"),
+            ("Month", "q"),
+        ],
+    )?;
+    let create_at = |title: &str, flag: &str, target: &str| -> Result<String> {
+        let output = client()
+            .args(["vault", "create-work-item", "--title", title, flag, target])
+            .output()?;
+        ensure!(
+            output.status.success(),
+            "scoped CLI create failed: {output:?}"
+        );
+        Ok(String::from_utf8(output.stdout)?.trim().to_owned())
+    };
+    let mut project_leaf = create_at("Project WorkItem from CLI", "--project", RUST_OS_PROJECT)?;
+    for depth in 2..=6 {
+        let title = if depth == 6 {
+            DEEP_WORK_ITEM.to_owned()
+        } else {
+            format!("Project item at depth {depth}")
+        };
+        project_leaf = create_at(&title, "--parent", &project_leaf)?;
+    }
+    let task_child = create_at("Child of legacy Task", "--parent", MEMORY_TASK)?;
+    let unit_child = create_at("Child of legacy WorkUnit", "--parent", MAPPING_UNIT)?;
+    const INVALID_ITEM: &str = "cf5a3db4-efaf-44fd-9238-d00aea4cec02";
+    const MISSING_PARENT: &str = "cf5a3db4-efaf-44fd-9238-d00aea4cec03";
+    for (parent, diagnostic) in [
+        (INVALID_ITEM, "cannot parent itself"),
+        (MISSING_PARENT, "was not found"),
+        (RUST_OS_PROJECT, "was not found"),
+    ] {
+        let output = client()
+            .args([
+                "vault",
+                "create-work-item",
+                "--id",
+                INVALID_ITEM,
+                "--title",
+                "Invalid child",
+                "--parent",
+                parent,
+            ])
+            .output()?;
+        ensure!(
+            !output.status.success()
+                && String::from_utf8_lossy(&output.stderr).contains(diagnostic),
+            "invalid parent {parent} was not rejected: {output:?}"
+        );
+    }
+    let rows = work_item_rows(client())?;
+    ensure!(
+        rows.len() == 13,
+        "unexpected number of native rows: {}",
+        rows.len()
+    );
+    for row in &rows {
+        let id = row["id"].as_str().context("missing WorkItem UUID")?;
+        let source = fs::read(vault.join(format!("work-items/{id}.md")))?;
+        ensure!(
+            row["revision"] == hex::encode(Sha256::digest(&source)),
+            "reopened revision differs from published WorkItem {id}"
+        );
+    }
+    let expected = [
+        (&project_leaf[..], 6, Some(RUST_OS_PROJECT), None),
+        (&task_child[..], 2, Some(RUST_OS_PROJECT), Some(MEMORY_TASK)),
+        (
+            &unit_child[..],
+            3,
+            Some(RUST_OS_PROJECT),
+            Some(MAPPING_UNIT),
+        ),
+    ];
+    for (id, depth, project, parent) in expected {
+        let row = rows
+            .iter()
+            .find(|row| row["id"] == id)
+            .context("missing native child")?;
+        ensure!(
+            row["depth"] == depth
+                && row["project_id"].as_str() == project
+                && parent.is_none_or(|parent| row["work_item"]["parent_id"] == parent)
+                && work_item_rows_with(client(), &["--id", id])? == [row.clone()],
+            "UUID lookup disagrees with inherited project and hierarchy: {row:?}"
+        );
+    }
+    let standalone_child = rows
+        .iter()
+        .find(|row| row["title"] == "Standalone child")
+        .context("missing standalone child")?;
+    ensure!(
+        standalone_child["depth"] == 1
+            && standalone_child["project_id"].is_null()
+            && standalone_child["work_item"]["parent_id"] == CLI_WORK_ITEM_ID,
+        "standalone child scope was not inherited: {standalone_child:?}"
+    );
+    let mixed = work_item_rows_with(client(), &["--all-schemas"])?;
+    for (id, kind) in [
+        (MEMORY_TASK, "legacy_task"),
+        (MAPPING_UNIT, "legacy_work_unit"),
+    ] {
+        let row = mixed
+            .iter()
+            .find(|row| row["id"] == id)
+            .context("missing legacy row")?;
+        ensure!(
+            row["work_item"]["source"] == kind
+                && work_item_rows_with(client(), &["--id", id])? == [row.clone()],
+            "legacy row identity differs across queries: {row:?}"
+        );
+    }
+    drive_default_tui(
+        client(),
+        &[
+            ("Month", ":view outline\r"),
+            ("Rust OS", &format!(":search {project_leaf}\r")),
+            (&format!("[6] {DEEP_WORK_ITEM}"), "\r"),
+            ("Outline  ", ":create work-item\r"),
+            (&format!("New workitem under · {DEEP_WORK_ITEM}"), "\x1b"),
+            ("Outline  ", ":view month\r"),
+            ("Month", "q"),
         ],
     )?;
     ensure!(
@@ -2988,14 +3138,21 @@ pub(crate) fn exercise_work_item_capture(
         "{label}: existing mixed-vault Markdown changed"
     );
     println!(
-        "{label}: CLI/TUI capture and fresh Outline passed, {} original Markdown files byte-exact",
-        md.len()
+        "{label}: CLI/TUI recursive capture and UUID reopen at depth 6 passed, {} original Markdown files byte-exact",
+        md.len(),
     );
     Ok(rows)
 }
 
-pub(crate) fn work_item_rows(mut command: Command) -> Result<Vec<Value>> {
-    let result = command.args(["vault", "list-work-items"]).output()?;
+pub(crate) fn work_item_rows(command: Command) -> Result<Vec<Value>> {
+    work_item_rows_with(command, &[])
+}
+
+fn work_item_rows_with(mut command: Command, options: &[&str]) -> Result<Vec<Value>> {
+    let result = command
+        .args(["vault", "list-work-items"])
+        .args(options)
+        .output()?;
     ensure!(
         result.status.success(),
         "reading WorkItems failed: {result:?}"

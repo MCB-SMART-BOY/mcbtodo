@@ -301,11 +301,13 @@ Check that global search can find a document by title and source path from the
 same response and focus it in Outline even when the local snapshot lacks it.
 Check the startup hint and Esc dismissal when the service is offline.
 
-For standalone WorkItem capture, exercise CLI and TUI in both the explicit
-external Vault PTY smoke and the systemd PTY smoke. Match UUID and revision to
-the persisted Markdown on reopen, and compare the original fixture Markdown
-bytes. Stop the transient service to check that default CLI creation requires
-the Daemon. After restart, check the restored view and captured rows.
+For WorkItem capture, exercise CLI and TUI in both the explicit external Vault
+PTY smoke and the systemd PTY smoke. Cover independent and Project trees,
+legacy Task and WorkUnit parents, a leaf at depth six, and focus after saving
+or searching for a UUID. Match UUID and revision to the persisted Markdown on
+reopen, and compare the original fixture Markdown bytes. Stop the transient
+service to check that default CLI creation requires the Daemon. After restart,
+check the restored view and captured rows.
 
 ## Verification
 

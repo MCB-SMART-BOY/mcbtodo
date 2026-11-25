@@ -23,7 +23,8 @@ use chrono_tz::Tz;
 use document::Metadata;
 use mcbtodo_domain::{
     CalendarEntry, CalendarEvent, GraphError, Id, InboxEntry, Project, Task, TaskGraph, TaskStatus,
-    WorkItem, WorkUnit, WorkUnitStatus, recurrence::Reminder, time::DateSpan,
+    WorkItem, WorkItemLinks, WorkItemLocation, WorkItemOutline, WorkItemSource, WorkUnit,
+    WorkUnitStatus, recurrence::Reminder, resolve_work_item_locations, time::DateSpan,
 };
 
 #[derive(Debug)]
@@ -39,6 +40,7 @@ pub struct Vault {
     projects: BTreeMap<Id, Document<Project>>,
     tasks: BTreeMap<Id, Document<Task>>,
     work_items: BTreeMap<Id, Document<WorkItem>>,
+    work_item_locations: BTreeMap<Id, WorkItemLocation>,
     units: BTreeMap<Id, Document<WorkUnit>>,
     events: BTreeMap<Id, Document<CalendarEvent>>,
     reminders: BTreeMap<Id, Document<Reminder>>,
@@ -67,6 +69,7 @@ pub struct OutlineRow<'a> {
     pub blocked: bool,
     pub project_id: Option<Id>,
     pub task_id: Option<Id>,
+    pub work_item: Option<WorkItemOutline>,
 }
 
 impl Vault {
@@ -203,56 +206,83 @@ impl Vault {
     }
 
     pub fn outline(&self) -> Vec<OutlineRow<'_>> {
-        let mut tasks = BTreeMap::<Id, Vec<_>>::new();
-        let mut units = BTreeMap::<Id, Vec<_>>::new();
-        for doc in self.tasks.values() {
-            tasks.entry(doc.data.project_id).or_default().push(doc);
-        }
-        for doc in self.units.values() {
-            units.entry(doc.data.parent_task_id).or_default().push(doc);
+        let mut children = BTreeMap::<Option<Id>, Vec<_>>::new();
+        for &id in self.work_item_locations.keys() {
+            let row = self.work_item_row(id).expect("validated WorkItem");
+            let parent_id = row.work_item.expect("WorkItem metadata").parent_id;
+            children
+                .entry(parent_id.or(row.project_id))
+                .or_default()
+                .push(row);
         }
         let mut rows = Vec::new();
         for project in self.projects.values() {
             rows.push(row(
                 project,
                 project.data.id,
-                0,
+                WorkItemLocation {
+                    depth: 0,
+                    project_id: Some(project.data.id),
+                },
                 false,
-                Some(project.data.id),
+                None,
                 None,
             ));
-            for task in tasks.remove(&project.data.id).into_iter().flatten() {
-                rows.push(row(
-                    task,
-                    task.data.id,
-                    1,
-                    false,
-                    Some(task.data.project_id),
-                    Some(task.data.id),
-                ));
-                for unit in units.remove(&task.data.id).into_iter().flatten() {
-                    rows.push(row(
-                        unit,
-                        unit.data.id,
-                        2,
-                        self.graph.blocked(unit.data.id),
-                        Some(unit.data.project_id),
-                        Some(unit.data.parent_task_id),
-                    ));
-                }
-            }
+            append_work_item_tree(&mut rows, &mut children, Some(project.data.id));
         }
-        rows.extend(self.work_items.values().map(|item| {
-            row(
-                item,
-                item.data.id,
-                0,
-                false,
-                item.data.project_id,
-                item.data.parent_id,
-            )
-        }));
+        append_work_item_tree(&mut rows, &mut children, None);
         rows
+    }
+
+    /// Returns a unified WorkItem row by UUID, with the same identity and location as Outline.
+    pub fn work_item_row(&self, id: Id) -> Option<OutlineRow<'_>> {
+        let location = *self.work_item_locations.get(&id)?;
+        let row = if let Some(doc) = self.work_items.get(&id) {
+            row(
+                doc,
+                id,
+                location,
+                false,
+                None,
+                Some(WorkItemOutline {
+                    source: WorkItemSource::Native,
+                    parent_id: doc.data.parent_id,
+                    status: doc.data.status,
+                }),
+            )
+        } else if let Some(doc) = self.tasks.get(&id) {
+            row(
+                doc,
+                id,
+                location,
+                false,
+                Some(id),
+                Some(WorkItemOutline {
+                    source: WorkItemSource::LegacyTask,
+                    parent_id: None,
+                    status: doc.data.status.into(),
+                }),
+            )
+        } else {
+            let doc = self.units.get(&id)?;
+            row(
+                doc,
+                id,
+                location,
+                self.graph.blocked(id),
+                Some(doc.data.parent_task_id),
+                Some(WorkItemOutline {
+                    source: WorkItemSource::LegacyWorkUnit,
+                    parent_id: Some(doc.data.parent_task_id),
+                    status: doc.data.status.into(),
+                }),
+            )
+        };
+        Some(row)
+    }
+
+    pub fn task(&self, id: Id) -> Option<&Document<Task>> {
+        self.tasks.get(&id)
     }
 
     pub fn source(&self, id: Id) -> Option<&Path> {
@@ -357,19 +387,33 @@ fn append_plan<'a>(
 fn row<T>(
     doc: &Document<T>,
     id: Id,
-    depth: usize,
+    location: WorkItemLocation,
     blocked: bool,
-    project_id: Option<Id>,
     task_id: Option<Id>,
+    work_item: Option<WorkItemOutline>,
 ) -> OutlineRow<'_> {
     OutlineRow {
         id,
-        depth,
+        depth: location.depth,
         title: &doc.title,
         path: &doc.path,
         blocked,
-        project_id,
+        project_id: location.project_id,
         task_id,
+        work_item,
+    }
+}
+
+fn append_work_item_tree<'a>(
+    rows: &mut Vec<OutlineRow<'a>>,
+    children: &mut BTreeMap<Option<Id>, Vec<OutlineRow<'a>>>,
+    parent: Option<Id>,
+) {
+    let mut stack = children.remove(&parent).unwrap_or_default();
+    stack.reverse();
+    while let Some(row) = stack.pop() {
+        stack.extend(children.remove(&Some(row.id)).into_iter().flatten().rev());
+        rows.push(row);
     }
 }
 
@@ -467,24 +511,45 @@ impl Documents {
         Ok(())
     }
 
+    fn work_item_locations(&self) -> Result<BTreeMap<Id, WorkItemLocation>> {
+        let mut links = BTreeMap::new();
+        links.extend(self.tasks.values().map(|doc| {
+            (
+                doc.data.id,
+                WorkItemLinks {
+                    parent_id: None,
+                    project_id: Some(doc.data.project_id),
+                },
+            )
+        }));
+        links.extend(self.units.values().map(|doc| {
+            (
+                doc.data.id,
+                WorkItemLinks {
+                    parent_id: Some(doc.data.parent_task_id),
+                    project_id: Some(doc.data.project_id),
+                },
+            )
+        }));
+        links.extend(
+            self.work_items
+                .values()
+                .map(|doc| (doc.data.id, doc.data.links())),
+        );
+        // Include every decoded containment edge in cycle detection. The v1-specific
+        // validation below additionally requires each WorkUnit's parent to be a v1 Task.
+        resolve_work_item_locations(&links).map_err(|error| {
+            let path = self.paths[&error.id].display().to_string();
+            anyhow::Error::new(error).context(path)
+        })
+    }
+
     fn build(self, timezone: Tz) -> Result<Vault> {
         for item in self.work_items.values() {
             if let Some(project_id) = item.data.project_id {
                 ensure!(
                     self.projects.contains_key(&project_id),
                     "{} references missing project {project_id}",
-                    item.path.display()
-                );
-            }
-            if let Some(parent_id) = item.data.parent_id {
-                ensure!(
-                    self.work_items.contains_key(&parent_id),
-                    "{} references missing WorkItem parent {parent_id}",
-                    item.path.display()
-                );
-                ensure!(
-                    parent_id != item.data.id,
-                    "{} cannot parent itself",
                     item.path.display()
                 );
             }
@@ -555,6 +620,7 @@ impl Documents {
                 ),
             }
         }
+        let work_item_locations = self.work_item_locations()?;
         for unit in self.units.values() {
             let parent = self.tasks.get(&unit.data.parent_task_id).with_context(|| {
                 format!(
@@ -596,6 +662,7 @@ impl Documents {
             projects: self.projects,
             tasks: self.tasks,
             work_items: self.work_items,
+            work_item_locations,
             units: self.units,
             events: self.events,
             reminders: self.reminders,

@@ -145,6 +145,7 @@ mod tests {
                 task_id: None,
                 blocked: false,
                 revision: "revision".into(),
+                work_item: None,
             }],
             more: true,
         };

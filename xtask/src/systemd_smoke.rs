@@ -403,8 +403,7 @@ pub(crate) fn run(root: &Path, bin_dir: &Path) -> Result<()> {
         &[
             ("Day  2026-12-01", ":view outline\r"),
             (CAPTURED_TASK, ""),
-            (crate::smoke::TUI_WORK_ITEM, ""),
-            (crate::smoke::CLI_WORK_ITEM, "q"),
+            (crate::smoke::DEEP_WORK_ITEM, "q"),
         ],
     )?;
     ensure!(

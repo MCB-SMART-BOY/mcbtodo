@@ -13,7 +13,7 @@ pub use wire::ProtocolError;
 
 use chrono::{DateTime, FixedOffset, NaiveDate, Utc};
 use mcbtodo_domain::{
-    CalendarItem, DependencyOperation, InboxSummary, OutlineItem, Priority,
+    CalendarItem, DependencyOperation, InboxSummary, OutlineItem, Priority, WorkItemPlacement,
     WorkUnitDependencyPreview, WorkUnitGraphNode, time::Deadline,
 };
 use serde::{Deserialize, Serialize};
@@ -111,6 +111,16 @@ pub enum Request {
         priority: Priority,
         #[serde(default)]
         tags: Vec<String>,
+    },
+    /// Create a project root or child against the revision of its placement target.
+    CreateScopedWorkItem {
+        item_id: Uuid,
+        title: String,
+        body: String,
+        priority: Priority,
+        tags: Vec<String>,
+        placement: WorkItemPlacement,
+        expected_revision: String,
     },
     /// Create a busy, non-recurring all-day event in the daemon's default Vault.
     CreateAllDayEvent {

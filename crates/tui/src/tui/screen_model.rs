@@ -781,7 +781,7 @@ pub(super) struct OutlineScreenModel {
 }
 
 pub(super) struct OutlineRow {
-    pub(super) indent: &'static str,
+    pub(super) indent: String,
     pub(super) title: String,
     pub(super) is_project: bool,
     pub(super) blocked: bool,
@@ -794,7 +794,7 @@ impl OutlineScreenModel {
             rows: rows
                 .iter()
                 .map(|row| OutlineRow {
-                    indent: ["", "  ", "    "][row.depth.min(2)],
+                    indent: outline_indent(row.depth),
                     title: display_line(&row.title),
                     is_project: row.is_project(),
                     blocked: row.blocked,
@@ -803,6 +803,14 @@ impl OutlineScreenModel {
             focused,
             has_blocked_work,
         }
+    }
+}
+
+fn outline_indent(depth: usize) -> String {
+    if depth <= 5 {
+        "  ".repeat(depth)
+    } else {
+        format!("        [{depth}] ")
     }
 }
 
@@ -819,7 +827,7 @@ impl PickerScreenModel {
             query: format!("/{}▏", display_line(query)),
             labels: matches
                 .into_iter()
-                .map(|row| format!("{}{}", "  ".repeat(row.depth), display_line(&row.title)))
+                .map(|row| format!("{}{}", outline_indent(row.depth), display_line(&row.title)))
                 .collect(),
             selected,
             empty: "No matching documents",
@@ -917,7 +925,23 @@ impl<'a> CreationScreenModel<'a> {
         Self {
             title: match &form.task_project {
                 Some(project) => format!(" New task · {} ", display_line(&project.title)),
-                None => format!(" New {} ", form.kind.label().to_lowercase()),
+                None => match form
+                    .work_item
+                    .as_ref()
+                    .and_then(|capture| capture.destination.as_ref())
+                {
+                    Some(destination) => {
+                        let placement = match destination.placement {
+                            mcbtodo_domain::WorkItemPlacement::Project(_) => "in Project",
+                            mcbtodo_domain::WorkItemPlacement::Parent(_) => "under",
+                        };
+                        format!(
+                            " New workitem {placement} · {} ",
+                            display_line(&destination.title)
+                        )
+                    }
+                    None => format!(" New {} ", form.kind.label().to_lowercase()),
+                },
             },
             fields,
             selected: form.selected,

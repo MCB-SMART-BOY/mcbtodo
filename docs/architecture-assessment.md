@@ -363,6 +363,39 @@ exercises CLI rejection while the daemon is stopped and verifies the same
 WorkItem revisions after restarting the service. Vault and IPC regressions
 cover root alias retargeting and nonblocking writer contention respectively.
 
+### Recursive WorkItem capture, 2026-11-25
+
+The candidate extends the standalone capture commit
+`a5cb0f1ef5e4bc359125c2fb353c66e79988f1f4`. Vault regressions reject
+self-parenting, missing parents, a Project as a parent, a mixed v1/v2 cycle,
+an invalid legacy WorkUnit parent and a conflicting Project declaration.
+The longest domain test resolves a 20,000-item parent chain. Scoped writes
+reject stale target revisions and conflicting UUID retries, while exact
+retries confirm the original document. Application tests compare Outline
+and UUID lookups for native and legacy items. The TUI test checks that a
+stale scoped draft is retained.
+
+The following commands ran on Linux AArch64.
+
+| Command | Result |
+| --- | --- |
+| `cargo build --locked --workspace --bins` | Passed. |
+| `cargo test --locked -p mcbtodo-domain -p mcbtodo-vault -p mcbtodo-application -p mcbtodo-tui -p mcbtodo-daemon -- work_item` | 11 tests passed. |
+| `cargo xtask check` | Formatting and Clippy passed. All 753 tests passed. |
+| `cargo xtask agent validate` | Agent registry valid. |
+| `cargo run --locked -- --vault examples/vault --timezone Asia/Shanghai validate` | Example Vault valid. |
+| `cargo xtask smoke --bin-dir target/debug` | Passed on a serial rerun. An overlapping run passed recursive capture but failed the Workflow worker readiness handshake. |
+| `cargo xtask smoke-systemd --bin-dir target/debug` | Passed with disposable transient user units, including service restart. |
+
+Both PTY runs used copies of the regression Vault. They exercised independent
+and Project trees, children of v1 Task and WorkUnit, and UUID search and focus
+for a leaf at Outline depth six. The CLI checked rejection for an invalid
+parent and checked the persisted revisions against all 13 v2 files. All 10
+original Markdown files matched their pre-capture bytes in each run.
+WorkItem completion and reopening are later slices. This run did not exercise
+MCP WorkItem endpoints, cross-platform PTYs, or injected scoped writer failures
+such as a lost response or a directory sync failure.
+
 CI run `45095220559` passed both Linux jobs, both native foreground jobs,
 and both cross-target checks for default-Vault Task capture.
 
