@@ -6,6 +6,17 @@ evidence is a snapshot and must be refreshed when acceptance checks change;
 documentation ownership and synchronization rules are in
 [`docs/README.md`](README.md).
 
+## Native WorkItem performance fixture (2026-11-25)
+
+The §18 fixture produced 10,240 native WorkItems, four legacy controls and five
+Projects in two isolated Vaults with equal normalized tree digests. The rebuilt
+Linux AArch64 #34 release CLI exported the full native and mixed WorkItem UUID
+sets, and its MCP project tool exported all five Project UUIDs. A real PTY
+verified calendar, search and focused Outline output. The pinned fixture and
+replay instructions are in the [benchmark guide](../benchmarks/native-workitems/README.md).
+Performance thresholds and post-write timings are evaluated against the joint
+Phase 2/3/8 candidates.
+
 ## Workspace source audit (2026-11-23)
 
 This review traced the checked-out source. The CI runs and smoke results

@@ -1,0 +1,94 @@
+{
+  "dependency_edges": 8320,
+  "explicit_time_blocks": 735,
+  "format": 1,
+  "inventory_sha256": "66dab56f4f58bd24d7779e172b22634cfbb6bcb65ace8b369d0bd24af475cbbf",
+  "legacy_ids": {
+    "task_0": "ffe2a178-1875-5717-96f3-d7aec8f254f4",
+    "task_1": "673806f3-d40b-54c3-8a30-8339cba45074",
+    "unit_0": "42e3d60e-1ce7-533e-90f0-2b426d0b50db",
+    "unit_1": "e560bb01-cc7a-56f9-b97b-0e937151b158"
+  },
+  "native_depths": {
+    "0": 2560,
+    "1": 2560,
+    "2": 2560,
+    "3": 2560
+  },
+  "native_fields": {
+    "active_period": 367,
+    "deadline": 367,
+    "depends_on": 7680,
+    "estimated_minutes": 6827,
+    "evidence": 1,
+    "planned_time": 734,
+    "time_blocks": 734
+  },
+  "normalized_tree_sha256": "8e7d8daa9e7fc7a8c9518815ffa25e7cbcf94472e5475275e75c22e63105046d",
+  "project_ids": {
+    "Grove": "42edb25f-f57a-573c-8ef2-029b8037c1f3",
+    "Harbor": "2e12391d-28ea-5702-b331-378659871535",
+    "Legacy": "9f7082b3-cf1c-5707-8e2e-f6001a36b51e",
+    "Mesa": "c4e70f56-5576-540e-8eb5-4556c9ec1f32",
+    "Orchard": "145fe5fa-ca21-5d76-874a-5e131ba2bfc6"
+  },
+  "root_groups": 2560,
+  "schemas": {
+    "legacy_task": 2,
+    "legacy_work_unit": 2,
+    "native": 10240,
+    "project": 5
+  },
+  "scope_uuid_sha256": {
+    "Grove": "1e99eb9c82ffd37576dc704509c9f12f9422b20c6c7d74e8e8db309698090fcb",
+    "Harbor": "ad0bd866abd65da6be420ac9890356db46bef01a09f47540fede02439e8eadd7",
+    "Mesa": "185a4a5a1f936e90b4c777fc1ac7683f222b09c9bc9ee0ac5670a543b6f21dea",
+    "Orchard": "42022beb8c30e84587314b9768633173294663adced3b1e56fb5d5099d9b2a7b",
+    "Standalone": "d50b05c1ff6ef68599b6b1659df3a853c11d8bcd5ebd592e005bdc495850c808"
+  },
+  "scopes": {
+    "Grove": 512,
+    "Harbor": 4096,
+    "Mesa": 1536,
+    "Orchard": 2048,
+    "Standalone": 2048
+  },
+  "seed": "mcbtodo-section18-native-workitems-v1",
+  "selectors": {
+    "anchor_id": "cfb6dd90-5699-5907-999f-1b22e7a5970c",
+    "anchor_title": "Fixture Focus Anchor 0006",
+    "calendar_days": [
+      "2027-01-31",
+      "2027-02-01"
+    ],
+    "child_id": "214c3ff1-37a0-5aba-8a34-11acfbd39969",
+    "deep_id": "9f83ddd4-93c8-5ee3-aaad-fec4c00784bc",
+    "text": "nwb-needle-07",
+    "text_count": 40,
+    "text_first": "nwb-needle-07 Root 0007",
+    "text_sha256": "7936c2940c2a397358beb578bee724e377bee92f3d6fa65430161184710954a4"
+  },
+  "statuses": {
+    "archived": 1706,
+    "cancelled": 1707,
+    "completed": 1708,
+    "in_progress": 1706,
+    "todo": 1706,
+    "waiting_review": 1707
+  },
+  "timezone": "Asia/Shanghai",
+  "uuid_sets": {
+    "all_documents": {
+      "count": 10249,
+      "sha256": "73cbf8a5a24cbe9c3887fed622e007cc62811fbc67bfa4911978c704c93de2d9"
+    },
+    "native": {
+      "count": 10240,
+      "sha256": "402ffa8dd8fa871214f2a12b79bb9d72d4aff8636f2ce2ee4d479ef0fc33cf06"
+    },
+    "work_items": {
+      "count": 10244,
+      "sha256": "ff9003731be3bb613b558aa37b329b17aca56bedd989e9bdb7aa5b7a326b687f"
+    }
+  }
+}
