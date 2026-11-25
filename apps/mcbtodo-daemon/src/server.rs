@@ -298,7 +298,7 @@ impl Server {
                 priority,
                 tags,
             } => create_in_vault(
-                self.runtime.paths(),
+                self.workspace.paths(),
                 "WorkItem",
                 item_id,
                 |commands| {
@@ -323,7 +323,7 @@ impl Server {
                 placement,
                 expected_revision,
             } => create_in_vault(
-                self.runtime.paths(),
+                self.workspace.paths(),
                 "WorkItem",
                 item_id,
                 |commands| {
@@ -347,7 +347,7 @@ impl Server {
                 revision,
                 status,
             } => write_in_vault(
-                self.runtime.paths(),
+                self.workspace.paths(),
                 "WorkItem status",
                 item_id,
                 |commands| commands.set_work_item_status(item_id, &revision, status, true),
@@ -362,7 +362,7 @@ impl Server {
                 revision,
                 edit,
             } => write_in_vault(
-                self.runtime.paths(),
+                self.workspace.paths(),
                 "WorkItem planning",
                 item_id,
                 |commands| commands.edit_work_item_planning(item_id, &revision, edit, true),
