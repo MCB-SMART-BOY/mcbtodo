@@ -161,5 +161,9 @@
     changes, advance the compiler semantics version and explicitly support
     or reject earlier snapshot schemas. See the
     [historical fixture](../../tests/fixtures/workflow-history/README.md).
+    For Action Registry changes, run `cargo xtask smoke-action-registry
+    --bin-dir target/debug`. Preserve the implicit v1 contracts and byte
+    format. Version semantic changes and test schema, version, and
+    implementation binding rejection with a valid outer revision digest.
 13. Inspect the final diff and `git status`; do not stage, commit, publish, or
     discard changes unless explicitly requested.

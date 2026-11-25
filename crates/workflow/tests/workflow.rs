@@ -24,19 +24,26 @@ fn sources() -> BTreeMap<String, Vec<u8>> {
 
 #[test]
 fn agent_paths_to_vault_writes_require_a_subsequent_approved_edge() {
-    for edge in [
-        "  - {from: triage, to: followup}\n",
-        "  - {from: rejected, to: followup}\n",
-    ] {
-        let graph = GRAPH.replace("bindings:\n", &format!("{edge}bindings:\n"));
-        let definition = parse_definition(&graph).unwrap();
-        let error = compile(&definition, &sources()).unwrap_err();
-        assert!(
-            error
-                .to_string()
-                .contains("requires approval after an agent"),
-            "{error}"
-        );
+    let explicit = GRAPH.replace(
+        "action: task.create",
+        "action: task.create\n    action_version: 1",
+    );
+    assert_ne!(GRAPH, explicit);
+    for source in [GRAPH, &explicit] {
+        for edge in [
+            "  - {from: triage, to: followup}\n",
+            "  - {from: rejected, to: followup}\n",
+        ] {
+            let graph = source.replace("bindings:\n", &format!("{edge}bindings:\n"));
+            let definition = parse_definition(&graph).unwrap();
+            let error = compile(&definition, &sources()).unwrap_err();
+            assert!(
+                error
+                    .to_string()
+                    .contains("requires approval after an agent"),
+                "{error}"
+            );
+        }
     }
 }
 

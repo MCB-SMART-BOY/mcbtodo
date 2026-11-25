@@ -2130,3 +2130,20 @@ approval outcomes and external executors require separate captures.
 On Linux AArch64, `MCBTODO_REQUIRE_SANDBOX=1 cargo xtask check` passed 741
 tests. Agent registry validation, example Vault validation and the sandbox
 workspace smoke passed.
+
+### Versioned workflow Actions, 2026-11-25
+
+`report.create@1` and `task.create@1` use the same host dispatch path.
+Explicit publication covers the Action manifest with the revision digest.
+The loader rejects a changed contract even when the snapshot has a matching
+outer digest. Unversioned graphs retain the original envelope and implicit
+v1 bindings.
+
+The Linux CLI smoke publishes both Actions, deletes the draft, and verifies
+their stored artifacts and the created Task. After restarting the Daemon,
+resubmitting the same run preserves its completed state and the single Task.
+The historical fixture resumes an older Daemon's committed prefix. A
+separate fault test aborts the SQLite result commit after the Task write.
+Recovery retains the Task and records `outcome_unknown` without attempting
+the write again. Effect intents, receipts and automated reconciliation
+remain future work.

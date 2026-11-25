@@ -4,10 +4,7 @@ use std::{
     collections::VecDeque,
     io::{BufReader, BufWriter},
     path::{Path, PathBuf},
-    sync::{
-        atomic::{AtomicBool, Ordering},
-        mpsc::{self, Receiver, TryRecvError},
-    },
+    sync::mpsc::{self, Receiver, TryRecvError},
     thread,
     time::{Duration, Instant},
 };
@@ -17,8 +14,7 @@ use std::collections::BTreeMap;
 
 use anyhow::{Context, Result, ensure};
 use chrono::Utc;
-use mcbtodo_application::{ReminderSummary, VaultCommands, VaultQueries, project_reminders};
-use mcbtodo_domain::Task;
+use mcbtodo_application::{ReminderSummary, project_reminders};
 use mcbtodo_platform::WorkspacePaths;
 use mcbtodo_ports::process::{
     LaunchedWorker, ProcessController, ProcessLauncher, WorkerExit, WorkerInput,
@@ -38,18 +34,24 @@ use mcbtodo_protocol::{
 };
 #[cfg(test)]
 use mcbtodo_vault::VaultStore;
-use mcbtodo_vault::WriteError;
 use mcbtodo_vault::{Vault, VaultWatcher};
+#[cfg(test)]
+use mcbtodo_workflow::Scalar;
 use mcbtodo_workflow::{
-    JobKind, NodeJob, NodeOutcome, NodeStatus, Progress, RevisionStore, Scalar, ScriptRunner,
-    StepTrace, WorkflowRevision, WorkflowStatus, advance,
+    JobKind, NodeJob, NodeOutcome, NodeStatus, Progress, RevisionStore, ScriptRunner, StepTrace,
+    WorkflowRevision, WorkflowStatus,
+    action::{ActionDescriptor, ActionExecutionClass},
+    advance,
 };
+#[cfg(test)]
 use serde_json::json;
 use uuid::Uuid;
 
+mod actions;
 #[path = "completion_poller.rs"]
 mod completion_poller;
 
+use actions::{ActionCompletion, handler_for};
 use completion_poller::CompletionPoller;
 
 use mcbtodo_ports::notifications::NotificationStore;
@@ -193,10 +195,6 @@ struct JobResult {
     outcome: NodeOutcome,
     artifact: Option<Artifact>,
 }
-
-#[derive(Debug, thiserror::Error)]
-#[error("Vault write was published before durability could be confirmed: {0}")]
-struct UncertainWrite(#[source] WriteError);
 
 impl Runtime {
     pub(super) fn paths(&self) -> &WorkspacePaths {
@@ -728,34 +726,7 @@ impl Runtime {
                 self.store
                     .transition(&run, RunState::Waiting, Some(&next.node), Some(prompt))
             }
-            JobKind::Action {
-                action: "report.create",
-            } => {
-                let content = &next.inputs["summary"];
-                let Scalar::String(summary) = content else {
-                    return self.fail(&run, "Invalid report summary");
-                };
-                self.finish_job(
-                    &run,
-                    &next,
-                    JobResult {
-                        outcome: NodeOutcome::Succeeded {
-                            outputs: Default::default(),
-                        },
-                        artifact: Some(Artifact {
-                            media_type: "text/markdown",
-                            bytes: summary.as_bytes().to_vec(),
-                        }),
-                    },
-                )
-            }
-            JobKind::Action {
-                action: "task.create",
-            } => self.run_task_create(&run, next),
-            JobKind::Action { action } => self.fail(
-                &run,
-                &format!("Action `{action}` is unavailable for this run"),
-            ),
+            JobKind::Action { descriptor } => self.run_action(&run, &next, descriptor),
             JobKind::Agent { .. } => {
                 let has_prior_agent_step = history.iter().any(|step| {
                     step.status != NodeStatus::Skipped && revision.plan().is_agent(&step.node)
@@ -819,26 +790,45 @@ impl Runtime {
         )
     }
 
-    fn run_task_create(&mut self, run: &RunSummary, job: NodeJob) -> Result<()> {
-        self.store
-            .transition(run, RunState::Running, Some(&job.node), None)?;
-        let result = execute_task_create(&self.paths, &job, &AtomicBool::new(false));
-        let active = self.run(run.id)?;
+    fn run_action(
+        &mut self,
+        run: &RunSummary,
+        job: &NodeJob,
+        descriptor: &ActionDescriptor,
+    ) -> Result<()> {
+        let Some(handler) = handler_for(descriptor) else {
+            return self.fail(
+                run,
+                &format!(
+                    "Action `{}@{}` is unavailable for this run",
+                    descriptor.id, descriptor.version
+                ),
+            );
+        };
+        let writes_workspace = descriptor.execution == ActionExecutionClass::HostWrite;
+        if writes_workspace {
+            self.store
+                .transition(run, RunState::Running, Some(&job.node), None)?;
+        }
+        let result = (handler.execute)(&self.paths, job);
+        let active;
+        let run = if writes_workspace {
+            active = self.run(run.id)?;
+            &active
+        } else {
+            run
+        };
         match result {
-            Ok(Some(result)) => self.finish_job(&active, &job, result),
-            Ok(None) => self.store.transition(
-                &active,
+            Ok(ActionCompletion::Finished(result)) => {
+                self.finish_action(run, job, descriptor, result)
+            }
+            Ok(ActionCompletion::OutcomeUnknown(reason)) => self.store.transition(
+                run,
                 RunState::OutcomeUnknown,
-                active.current_node.as_deref(),
-                Some("Daemon stopped before the Action outcome was committed"),
+                run.current_node.as_deref(),
+                Some(reason),
             ),
-            Err(error) if error.is::<UncertainWrite>() => self.store.transition(
-                &active,
-                RunState::OutcomeUnknown,
-                active.current_node.as_deref(),
-                Some("Vault publication may have completed but durability is uncertain"),
-            ),
-            Err(error) => self.fail(&active, &format!("Action `{}` failed: {error}", job.node)),
+            Err(error) => self.fail(run, &format!("Action `{}` failed: {error}", job.node)),
         }
     }
 
@@ -1350,12 +1340,27 @@ impl Runtime {
         }
     }
 
-    fn finish_job(&mut self, run: &RunSummary, job: &NodeJob, result: JobResult) -> Result<()> {
+    fn finish_action(
+        &mut self,
+        run: &RunSummary,
+        job: &NodeJob,
+        descriptor: &ActionDescriptor,
+        result: JobResult,
+    ) -> Result<()> {
+        let expected_media_type = matches!(result.outcome, NodeOutcome::Succeeded { .. })
+            .then_some(descriptor.artifact_media_type);
+        let media_type = result.artifact.as_ref().map(|artifact| artifact.media_type);
         let step = match job.complete(result.outcome) {
-            Ok(step) => step,
-            Err(error) => job.complete(NodeOutcome::Failed {
-                message: error.to_string(),
-            })?,
+            Ok(step) if expected_media_type == media_type => step,
+            _ if descriptor.execution == ActionExecutionClass::HostWrite => {
+                return self.store.transition(
+                    run,
+                    RunState::OutcomeUnknown,
+                    run.current_node.as_deref(),
+                    Some("Action returned an invalid result after entering the Vault write path"),
+                );
+            }
+            _ => return self.fail(run, "Action returned an invalid result"),
         };
         self.finish_step(run, &step, result.artifact.as_ref())?;
         Ok(())
@@ -1441,52 +1446,6 @@ fn encode_trace(trace: &StepTrace) -> Result<String> {
         "step trace exceeds the size limit"
     );
     Ok(encoded)
-}
-
-fn execute_task_create(
-    paths: &WorkspacePaths,
-    job: &NodeJob,
-    cancel: &AtomicBool,
-) -> Result<Option<JobResult>> {
-    let (Some(Scalar::String(project_id)), Some(Scalar::String(title))) =
-        (job.inputs.get("project_id"), job.inputs.get("title"))
-    else {
-        anyhow::bail!("Task action requires a project UUID and a title");
-    };
-    let project_id = project_id.parse().context("Invalid project UUID")?;
-    let timezone = paths.load_config()?.timezone;
-    let root = paths.vault_root();
-    let expected_revision = VaultQueries::new(&root, timezone)
-        .project_revision(project_id)?
-        .context("Task action project is missing")?;
-    if cancel.load(Ordering::Acquire) {
-        return Ok(None);
-    }
-    let id = Uuid::new_v4();
-    let result = VaultCommands::new(&root, timezone).capture_task(
-        Task::new(id, project_id),
-        title.clone(),
-        String::new(),
-        expected_revision,
-    );
-    match result {
-        Ok(_) => Ok(Some(JobResult {
-            outcome: NodeOutcome::Succeeded {
-                outputs: Default::default(),
-            },
-            artifact: Some(Artifact {
-                media_type: "application/json",
-                bytes: serde_json::to_vec(&json!({"task_id": id, "project_id": project_id}))?,
-            }),
-        })),
-        Err(error @ WriteError::PublishedButNotSynced { .. }) => Err(UncertainWrite(error).into()),
-        Err(error) => Ok(Some(JobResult {
-            outcome: NodeOutcome::Failed {
-                message: error.to_string().chars().take(1024).collect(),
-            },
-            artifact: None,
-        })),
-    }
 }
 
 fn agent_worker_timeout_seconds(window: Duration) -> Result<u32> {

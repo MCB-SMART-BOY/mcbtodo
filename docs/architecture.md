@@ -58,8 +58,11 @@ CLI、TUI 和 Daemon 在入口解析 `WorkspacePaths` 并传给下游组件。
 Daemon 的 watcher、提醒和 WorkUnit 完成事件触发器绑定默认 Vault。
 Daemon 和本地模式的 TUI 分别使用 Vault 的去抖文件监听，校验并保留最后有效快照。连接模式的 TUI 在后台查询 Daemon 的 Vault 变更标记。
 Daemon 的提醒扫描从其监听快照取得定义，每次客户端投影查询则单独加载
-当前 Markdown。工作流的 `task.create` 由 Daemon 事件循环通过共享应用
-用例写入默认 Vault。
+当前 Markdown。工作流编译器从 Action Registry 解析内置 Action 契约。
+遍历将契约交给同一宿主执行入口，Daemon 按完整契约选择 Handler。
+`report.create` 输出运行产物，`task.create` 通过共享应用用例写入默认 Vault。
+Agent 下游的 Vault 写入仍需直接审批。宿主在执行 Vault 写入前持久化
+`Running`，沿用结果提交与重启恢复边界处理 `OutcomeUnknown`。
 
 ## 执行进程边界
 

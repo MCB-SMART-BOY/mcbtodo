@@ -48,6 +48,12 @@ enum Task {
         #[arg(long)]
         baseline_bin_dir: Option<PathBuf>,
     },
+    /// Exercise both built-in Action handlers through the Linux CLI and Daemon.
+    #[cfg(target_os = "linux")]
+    SmokeActionRegistry {
+        #[arg(long, default_value = "target/debug")]
+        bin_dir: PathBuf,
+    },
     /// Verify TUI reopen and timer recovery through a transient systemd user service.
     SmokeSystemd {
         /// Directory relative to the workspace root, or an absolute path.
@@ -126,6 +132,8 @@ fn main() -> Result<()> {
             &root.join(bin_dir),
             baseline_bin_dir.map(|dir| root.join(dir)).as_deref(),
         ),
+        #[cfg(target_os = "linux")]
+        Task::SmokeActionRegistry { bin_dir } => smoke::action_registry(root, &root.join(bin_dir)),
         #[cfg(target_os = "linux")]
         Task::SmokeSystemd { bin_dir } => systemd_smoke::run(root, &root.join(bin_dir)),
         #[cfg(not(target_os = "linux"))]
