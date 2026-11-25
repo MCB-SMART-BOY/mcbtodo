@@ -392,12 +392,59 @@ and Project trees, children of v1 Task and WorkUnit, and UUID search and focus
 for a leaf at Outline depth six. The CLI checked rejection for an invalid
 parent and checked the persisted revisions against all 13 v2 files. All 10
 original Markdown files matched their pre-capture bytes in each run.
-WorkItem completion and reopening are later slices. This run did not exercise
-MCP WorkItem endpoints, cross-platform PTYs, or injected scoped writer failures
-such as a lost response or a directory sync failure.
+This run covered capture and lookup. MCP WorkItem endpoints, cross-platform
+PTYs, and injected scoped writer failures such as a lost response or a
+directory sync failure were outside its coverage.
 
 CI run `45095220559` passed both Linux jobs, both native foreground jobs,
 and both cross-target checks for default-Vault Task capture.
+
+### Native WorkItem lifecycle, 2026-11-25
+
+The tested candidate `733570aa4d7c7e2087481aa4b65113b5e5aa36a0` builds on
+the recursive acceptance commit `c088c7392168e43facb3583998bbe2e6fc8ce65f`.
+The schema in that parent already accepted `todo`, `in_progress`,
+`waiting_review`, `completed`, `cancelled`, and `archived`. The tested
+implementation preserves all six serialized values and the default `todo`.
+The item 5 design matrix establishes the revision and publication contract.
+This slice adds reopening to `todo` from `completed` and `cancelled`.
+The [storage contract](storage-and-sync.md) records the full transition
+rules, legacy status projections, and readiness behavior.
+
+The following commands ran on Linux AArch64. Logs are in
+`/tmp/mcbtodo-lifecycle-acceptance/` on the test machine.
+
+| Command | Exit | Log | Coverage |
+| --- | --- | --- | --- |
+| `cargo build --locked --workspace --bins` | 0 | `build.log` | Workspace binaries for both smoke runs. |
+| `cargo xtask check` | 0 | `workspace-check.log` | Formatting, Clippy, and 759 tests. |
+| `cargo run --locked -- --vault examples/vault --timezone Asia/Shanghai validate` | 0 | `validate.log` | Example Vault validation. |
+| `cargo xtask smoke --bin-dir target/debug` | 0 | `smoke.log` | Real CLI and PTY on a disposable explicit Vault, plus the existing v1 Workflow Binding and Evidence completion smoke. |
+| `cargo xtask smoke-systemd --bin-dir target/debug` | 0 | `systemd.log` | Real CLI and PTY on an isolated default Vault under a transient service, followed by a service restart and UUID/revision readback. |
+
+Both smoke routes confirmed that same-value updates preserve bytes and
+that blocked, stale, and invalid-transition CLI writes exit 1. Fresh CLI
+processes read back status and readiness after TUI completion, reopening,
+and cancellation. Reopening restored the original parent bytes and UUID,
+and reblocked the same child without changing its bytes. The mixed fixture
+retained its ten original Markdown files and recorded zero completion
+events after native status changes. The first systemd attempt on
+`9ca9fa0375b35b9ec07fb86eac34165bbf91d38f` exited 1 because the test matched
+the lowercase `revision` in the explicit Vault diagnostic while the Daemon
+returned `Revision changed`. The log is `systemd-first.log`. The tested
+candidate matches diagnostics case-insensitively.
+
+Vault regressions cover the full transition table, mixed prerequisites,
+missing or non-WorkItem targets, duplicates and cycles, containment
+independence, preservation of CRLF and YAML scalar styles, and terminal
+successors. Workspace tests exercise v1 estimated minutes, calendar
+planning, Workflow Binding, Evidence, completion journal recovery, and
+trigger replay. A status scalar anchor referenced by another YAML field
+causes the edit to be rejected to protect that field. This run covered
+Linux PTYs and did not inject publication or directory-sync failures for
+native status writes. Native estimate, planning, Evidence and Workflow
+Binding fields, dependency editing commands, migration preview and apply,
+and MCP WorkItem endpoints remain separate work.
 
 The Cargo-installed Daemon now ships the user-unit template and can install
 it from outside the checkout with `mcbtodo-daemon install-service`. The
