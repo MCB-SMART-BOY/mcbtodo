@@ -817,11 +817,14 @@ dependencies = [
  "chrono",
  "chrono-tz",
  "mcbtodo-domain",
+ "mcbtodo-ports",
  "mcbtodo-vault",
  "mcbtodo-workflow",
  "serde",
+ "serde_json",
  "tempfile",
  "thiserror",
+ "uuid",
 ]
 
 [[package]]

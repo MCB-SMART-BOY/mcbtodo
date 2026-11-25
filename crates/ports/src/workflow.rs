@@ -181,6 +181,7 @@ pub struct ArtifactMetadata {
     pub size_bytes: u32,
 }
 
+#[derive(Debug)]
 pub struct ArtifactChunk {
     pub bytes: Vec<u8>,
     pub next_offset: Option<u32>,

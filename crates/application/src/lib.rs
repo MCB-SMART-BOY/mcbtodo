@@ -3,6 +3,7 @@
 mod completion_export;
 pub mod graph_diff;
 mod workflow;
+pub mod workflow_runtime;
 
 pub use completion_export::CompletionExportEntry;
 pub use workflow::WorkflowUseCases;

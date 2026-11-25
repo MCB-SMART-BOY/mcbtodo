@@ -988,7 +988,9 @@ fn record_agent_proposal(runtime: &mut Runtime, revision: &str, title: &str) -> 
     let step = job.complete(NodeOutcome::Succeeded {
         outputs: BTreeMap::from([("title".into(), Scalar::String(title.into()))]),
     })?;
-    runtime.record(&run, &step)?;
+    runtime
+        .store
+        .append_host_step(&run, &encode_trace(&step)?, None)?;
     Ok(id)
 }
 
@@ -1062,7 +1064,11 @@ fn task_review_is_persisted_and_missing_review_prevents_a_write() -> Result<()> 
     let unreviewed = record_agent_proposal(&mut runtime, &revision, "Unreviewed task")?;
     let mut incomplete_step = step;
     incomplete_step.approval_review = None;
-    runtime.record(&runtime.run(unreviewed)?, &incomplete_step)?;
+    runtime.store.append_host_step(
+        &runtime.run(unreviewed)?,
+        &encode_trace(&incomplete_step)?,
+        None,
+    )?;
     request_run(&mut runtime, WorkflowRequest::Cancel { run_id: id })?;
     drop(runtime);
 
@@ -1163,25 +1169,22 @@ fn approval_survives_restart_and_rejection_produces_a_report() -> Result<()> {
     let run = runtime.run(id)?;
     assert_eq!(run.state, RunState::Succeeded);
     assert_eq!(run.step_count, 3);
-    let WorkflowResponse::Step { step: report } = runtime
-        .command(WorkflowRequest::Step {
-            run_id: id,
-            index: 1,
-        })
-        .map_err(|error| error.source)?
+    let WorkflowResponse::Step { step: report } = runtime.command(WorkflowRequest::Step {
+        run_id: id,
+        index: 1,
+    })?
     else {
         bail!("missing report");
     };
     assert_eq!(report["trace"]["node"], "decline");
     assert_eq!(report["artifact"]["media_type"], "text/markdown");
     assert_eq!(report["artifact"]["size_bytes"], 8);
-    let WorkflowResponse::Artifact { bytes, next_offset } = runtime
-        .command(WorkflowRequest::Artifact {
+    let WorkflowResponse::Artifact { bytes, next_offset } =
+        runtime.command(WorkflowRequest::Artifact {
             run_id: id,
             index: 1,
             offset: 0,
-        })
-        .map_err(|error| error.source)?
+        })?
     else {
         bail!("missing artifact");
     };
@@ -1228,6 +1231,170 @@ fn enqueue_deduplicates_and_a_future_run_can_be_cancelled() -> Result<()> {
         RunState::Cancelled
     );
     assert_eq!(runtime.wait_timeout()?, None);
+    Ok(())
+}
+
+#[test]
+fn workflow_command_contract_is_shared_by_application_and_legacy_ipc() -> Result<()> {
+    for legacy_ipc in [false, true] {
+        let base = tempfile::tempdir()?;
+        let revision = publish(base.path(), APPROVAL_GRAPH)?;
+        let mut runtime = Runtime::open_for_test(base.path())?;
+        let now = chrono::DateTime::from_timestamp(1_800_000_000, 0).unwrap();
+        runtime.scheduler = Scheduler::with_clock(move || now);
+        let invoke = |runtime: &mut Runtime, request: WorkflowRequest| -> Result<Response> {
+            if legacy_ipc {
+                let mut request_bytes = Vec::new();
+                wire::write(&mut request_bytes, &request)?;
+                let response = runtime.handle(wire::read(&mut request_bytes.as_slice())?);
+                let mut response_bytes = Vec::new();
+                wire::write(&mut response_bytes, &response)?;
+                Ok(wire::read(&mut response_bytes.as_slice())?)
+            } else {
+                let result = runtime
+                    .commands(&|| now)
+                    .execute(workflow_ipc::command(request));
+                Ok(match result {
+                    Ok(result) => Response::Workflow(workflow_ipc::response(result)?),
+                    Err(error) => workflow_ipc::error_response(error),
+                })
+            }
+        };
+        let run = |response| match response {
+            Response::Workflow(WorkflowResponse::Run(run)) => run,
+            unexpected => panic!("expected a run: {unexpected:?}"),
+        };
+        let expect_error = |response, expected, text: &str| {
+            assert!(matches!(response, Response::Error { code, message }
+                if code == expected && message.contains(text)));
+        };
+        let id = Uuid::new_v4();
+        let inspect = WorkflowRequest::Inspect { run_id: id };
+        expect_error(
+            invoke(&mut runtime, inspect.clone())?,
+            ErrorCode::NotFound,
+            "Unknown run",
+        );
+        let request = enqueue(id, revision.clone());
+        let pending = run(invoke(&mut runtime, request.clone())?);
+        assert_eq!(pending, run(invoke(&mut runtime, request)?));
+        runtime.tick()?;
+        let waiting = run(invoke(&mut runtime, inspect.clone())?);
+        assert_eq!(waiting.state, RunState::Waiting);
+        let current = waiting
+            .approval_review()
+            .context("missing approval review")?;
+        for review in [None, Some("stale".into())] {
+            expect_error(
+                invoke(
+                    &mut runtime,
+                    WorkflowRequest::Decide {
+                        run_id: id,
+                        node: "review".into(),
+                        approved: true,
+                        review,
+                    },
+                )?,
+                ErrorCode::Conflict,
+                "Approval requires the current review",
+            );
+            assert_eq!(run(invoke(&mut runtime, inspect.clone())?), waiting);
+        }
+        let approved = run(invoke(
+            &mut runtime,
+            WorkflowRequest::Decide {
+                run_id: id,
+                node: "review".into(),
+                approved: true,
+                review: Some(current),
+            },
+        )?);
+        assert_eq!(approved.step_count, 1);
+        assert!(matches!(
+            invoke(&mut runtime, WorkflowRequest::Step { run_id: id, index: 0 })?,
+            Response::Workflow(WorkflowResponse::Step { step })
+                if step["trace"]["node"] == "review"
+        ));
+        let cancel = WorkflowRequest::Cancel { run_id: id };
+        let cancelled = run(invoke(&mut runtime, cancel.clone())?);
+        assert_eq!(cancelled.state, RunState::Cancelled);
+        assert_eq!(cancelled, run(invoke(&mut runtime, cancel)?));
+        expect_error(
+            invoke(
+                &mut runtime,
+                WorkflowRequest::ResolveUnknown {
+                    run_id: id,
+                    outcome: mcbtodo_workflow::run::ObservedOutcome::NotStarted,
+                    note: "Checked".into(),
+                },
+            )?,
+            ErrorCode::Conflict,
+            "Only an outcome_unknown run can be resolved",
+        );
+        let interrupted = Uuid::new_v4();
+        let pending = run(invoke(
+            &mut runtime,
+            enqueue(interrupted, revision.clone()),
+        )?);
+        let attempt = runtime
+            .store
+            .claim_attempt(worker_claim(&pending, "review")?)?;
+        runtime.store.mark_started(&attempt)?;
+        assert_eq!(
+            run(invoke(
+                &mut runtime,
+                WorkflowRequest::Cancel {
+                    run_id: interrupted
+                }
+            )?)
+            .state,
+            RunState::Cancelling
+        );
+        runtime.store.mark_unknown(&attempt, "Worker stopped")?;
+        let resolve = WorkflowRequest::ResolveUnknown {
+            run_id: interrupted,
+            outcome: mcbtodo_workflow::run::ObservedOutcome::NotStarted,
+            note: "Checked execution log".into(),
+        };
+        assert!(matches!(
+            invoke(&mut runtime, resolve.clone())?,
+            Response::Workflow(WorkflowResponse::Resolution(resolution))
+                if resolution.note == "Checked execution log"
+        ));
+        expect_error(
+            invoke(&mut runtime, resolve)?,
+            ErrorCode::Conflict,
+            "already has an operator resolution",
+        );
+        let resolved = run(invoke(
+            &mut runtime,
+            WorkflowRequest::Inspect {
+                run_id: interrupted,
+            },
+        )?);
+        assert_eq!(resolved.state, RunState::OutcomeUnknown);
+        assert_eq!(resolved.step_count, 0);
+        let scheduled = WorkflowRequest::AddSchedule {
+            id: Uuid::new_v4(),
+            revision,
+            trigger: Trigger::Interval {
+                anchor: now,
+                seconds: 60,
+            },
+            missed: Missed::RunOnce,
+            overlap: Overlap::Skip,
+        };
+        let Response::Workflow(WorkflowResponse::Schedule(schedule)) =
+            invoke(&mut runtime, scheduled.clone())?
+        else {
+            bail!("missing registered schedule");
+        };
+        assert_eq!(schedule.next_at, Some(now + TimeDelta::minutes(1)));
+        assert!(matches!(
+            invoke(&mut runtime, scheduled)?,
+            Response::Workflow(WorkflowResponse::Schedule(existing)) if existing == schedule
+        ));
+    }
     Ok(())
 }
 
@@ -2181,11 +2348,11 @@ fn recurring_delivery_survives_restart_and_records_lateness_and_overlap() -> Res
         overlap: Overlap::Skip,
     };
     let mut runtime = Runtime::open_for_test(base.path())?;
-    let first = runtime.command(add.clone()).map_err(|error| error.source)?;
+    let first = runtime.command(add.clone())?;
     assert!(
         matches!(&first, WorkflowResponse::Schedule(summary) if summary.next_at == Some(anchor))
     );
-    assert_eq!(runtime.command(add).map_err(|error| error.source)?, first);
+    assert_eq!(runtime.command(add)?, first);
     drop(runtime);
 
     let mut runtime = Runtime::open_for_test(base.path())?;
@@ -2226,19 +2393,17 @@ fn nightly_tokyo_cron_recovers_only_the_latest_missed_run() -> Result<()> {
     let revision = publish(base.path(), APPROVAL_GRAPH)?;
     let schedule_id = Uuid::new_v4();
     let mut runtime = Runtime::open_for_test(base.path())?;
-    let response = runtime
-        .command(WorkflowRequest::AddSchedule {
-            id: schedule_id,
-            revision: revision.clone(),
-            trigger: Trigger::Cron {
-                expression: "0 23 * * *".into(),
-                timezone: "Asia/Tokyo".into(),
-                fold: Fold::Earlier,
-            },
-            missed: Missed::RunOnce,
-            overlap: Overlap::Skip,
-        })
-        .map_err(|error| error.source)?;
+    let response = runtime.command(WorkflowRequest::AddSchedule {
+        id: schedule_id,
+        revision: revision.clone(),
+        trigger: Trigger::Cron {
+            expression: "0 23 * * *".into(),
+            timezone: "Asia/Tokyo".into(),
+            fold: Fold::Earlier,
+        },
+        missed: Missed::RunOnce,
+        overlap: Overlap::Skip,
+    })?;
     let WorkflowResponse::Schedule(schedule) = response else {
         anyhow::bail!("expected a registered Cron schedule")
     };

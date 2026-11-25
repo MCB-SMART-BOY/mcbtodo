@@ -15,7 +15,12 @@ use std::collections::BTreeMap;
 use anyhow::{Context, Result, ensure};
 #[cfg(test)]
 use chrono::Utc;
-use mcbtodo_application::{VaultCommands, VaultQueries};
+use mcbtodo_application::{
+    VaultCommands, VaultQueries,
+    workflow_runtime::{
+        WorkflowCommandError, WorkflowCommandResult, WorkflowRunCommands, encode_trace,
+    },
+};
 use mcbtodo_domain::Task;
 use mcbtodo_platform::WorkspacePaths;
 use mcbtodo_ports::process::ProcessLauncher;
@@ -24,24 +29,24 @@ use mcbtodo_ports::process::{ProcessController, WorkerExit, WorkerInput};
 #[cfg(test)]
 use mcbtodo_ports::workflow::WorkflowRunStore;
 use mcbtodo_ports::workflow::{
-    AgentAttemptClaim, AgentBudgetDenied, AttemptResult, ClaimAttempt, InvalidDependency,
+    AgentAttemptClaim, AgentBudgetDenied, AttemptResult, ClaimAttempt,
     WorkflowArtifact as Artifact, WorkflowAttempt as WorkerAttempt, WorkflowRepository,
     WorkflowStorageCapabilities,
 };
 use mcbtodo_protocol::{
-    ErrorCode, Response, wire,
+    Response,
     worker::{ScriptRunner as WorkerScriptRunner, WorkerArtifact, WorkerJob, WorkerOutcome},
-    workflow::{Overlap, ScheduleSummary, WorkflowRequest, WorkflowResponse},
+    workflow::{WorkflowRequest, WorkflowResponse},
 };
 use mcbtodo_vault::WriteError;
 #[cfg(test)]
 use mcbtodo_vault::{Vault, VaultStore};
-#[cfg(test)]
-use mcbtodo_workflow::NodeStatus;
 use mcbtodo_workflow::{
-    JobKind, NodeJob, NodeOutcome, Progress, RevisionStore, Scalar, ScriptRunner, StepTrace,
-    WorkflowRevision, WorkflowStatus, advance,
+    JobKind, NodeJob, NodeOutcome, RevisionStore, Scalar, ScriptRunner, StepTrace,
+    WorkflowRevision, WorkflowStatus,
 };
+#[cfg(test)]
+use mcbtodo_workflow::{NodeStatus, Progress, advance};
 use serde_json::json;
 use uuid::Uuid;
 
@@ -53,8 +58,17 @@ use completion_poller::CompletionPoller;
 use mcbtodo_ports::notifications::NotificationStore;
 #[cfg(test)]
 use mcbtodo_protocol::worker::{DaemonMessage, WorkerMessage};
+#[cfg(test)]
+use mcbtodo_protocol::{
+    ErrorCode, wire,
+    workflow::{Overlap, ScheduleSummary},
+};
 use mcbtodo_workflow::run::{RunState, RunSummary};
+#[cfg(test)]
 use mcbtodo_workflow::schedule::{Missed, Trigger};
+
+#[path = "workflow_ipc.rs"]
+mod workflow_ipc;
 
 use crate::scheduler::{PreparedProgress, PreparedRun, Scheduler};
 use crate::worker_supervisor::{
@@ -193,314 +207,36 @@ impl Runtime {
     pub fn handle(&mut self, request: WorkflowRequest) -> Response {
         match self.command(request) {
             Ok(response) => Response::Workflow(response),
-            Err(error) => {
-                if error.code == ErrorCode::Internal {
-                    eprintln!("mcbtodo-daemon: workflow request: {:#}", error.source);
-                }
-                Response::Error {
-                    code: error.code,
-                    message: if error.code == ErrorCode::Internal {
-                        "Could not process workflow request".into()
-                    } else {
-                        error.source.to_string()
-                    },
-                }
-            }
+            Err(error) => workflow_ipc::error_response(error),
         }
     }
 
-    fn command(&mut self, request: WorkflowRequest) -> Result<WorkflowResponse, CommandError> {
-        use WorkflowRequest::*;
-        match request {
-            Enqueue {
-                run_id,
-                revision,
-                due_at,
-            } => {
-                let run = match self.store.get(run_id)? {
-                    Some(existing) => existing,
-                    None => {
-                        self.published(&revision)?;
-                        self.store.enqueue_if_absent(run_id, &revision, due_at)?
-                    }
-                };
-                if run.revision != revision || run.due_at != due_at || run.schedule_id.is_some() {
-                    return Err(CommandError::new(
-                        ErrorCode::Conflict,
-                        "Run ID already belongs to different parameters",
-                    ));
-                }
-                Ok(WorkflowResponse::Run(run))
-            }
-            Inspect { run_id } => Ok(WorkflowResponse::Run(self.lookup(run_id)?)),
-            List { before } => {
-                if let Some(id) = before {
-                    self.lookup(id)?;
-                }
-                let (runs, next_before) = self.store.list(before)?;
-                Ok(WorkflowResponse::Runs { runs, next_before })
-            }
-            Step { run_id, index } => {
-                self.lookup(run_id)?;
-                let step = self.store.recorded_step(run_id, index)?.ok_or_else(|| {
-                    CommandError::new(
-                        ErrorCode::NotFound,
-                        format!("No recorded step at index {index}"),
-                    )
-                })?;
-                Ok(WorkflowResponse::Step {
-                    step: serde_json::to_value(step).context("Encoding recorded workflow step")?,
-                })
-            }
-            Artifact {
-                run_id,
-                index,
-                offset,
-            } => {
-                self.lookup(run_id)?;
-                let chunk = self
-                    .store
-                    .artifact_chunk(run_id, index, offset)?
-                    .ok_or_else(|| {
-                        CommandError::new(
-                            ErrorCode::NotFound,
-                            "No artifact at the requested position",
-                        )
-                    })?;
-                Ok(WorkflowResponse::Artifact {
-                    bytes: chunk.bytes,
-                    next_offset: chunk.next_offset,
-                })
-            }
-            Decide {
-                run_id,
-                node,
-                approved,
-                review,
-            } => {
-                let run = self.lookup(run_id)?;
-                if run.state != RunState::Waiting || run.current_node.as_deref() != Some(&node) {
-                    return Err(CommandError::new(
-                        ErrorCode::Conflict,
-                        "Run is not waiting for this approval",
-                    ));
-                }
-                let revision = self.published(&run.revision)?;
-                let Progress::Next { job, steps } = self.progress(&run, &revision)? else {
-                    return Err(anyhow::anyhow!("Approval is absent from the pending plan").into());
-                };
-                let JobKind::Approval { prompt } = &job.kind else {
-                    return Err(anyhow::anyhow!("Pending node is not an approval").into());
-                };
-                if !steps.is_empty() || job.node != node {
-                    return Err(anyhow::anyhow!(
-                        "Pending plan does not match the recorded approval"
-                    )
-                    .into());
-                }
-                if approved && run.detail.as_deref() != Some(prompt) {
-                    self.store
-                        .transition(&run, RunState::Waiting, Some(&node), Some(prompt))?;
-                    return Err(CommandError::new(
-                        ErrorCode::Conflict,
-                        "Approval review changed. Inspect the run before approving again.",
-                    ));
-                }
-                if approved && (review.is_none() || review != run.approval_review()) {
-                    return Err(CommandError::new(
-                        ErrorCode::Conflict,
-                        "Approval requires the current review. Inspect the run before approving.",
-                    ));
-                }
-                let outcome = if approved {
-                    NodeOutcome::Approved
-                } else {
-                    NodeOutcome::Rejected
-                };
-                let step = job
-                    .complete(outcome)
-                    .context("Recording approval decision")?;
-                self.record(&run, &step)?;
-                Ok(WorkflowResponse::Run(self.run(run_id)?))
-            }
-            Cancel { run_id } => {
-                let run = self.lookup(run_id)?;
-                match run.state {
-                    RunState::Pending | RunState::Waiting => self.store.transition(
-                        &run,
-                        RunState::Cancelled,
-                        run.current_node.as_deref(),
-                        Some("Cancelled by user"),
-                    )?,
-                    // The supervisor delivers Cancel and handles delivery failure.
-                    RunState::Running => self.store.transition(
-                        &run,
-                        RunState::Cancelling,
-                        run.current_node.as_deref(),
-                        None,
-                    )?,
-                    RunState::Cancelling | RunState::Cancelled => (),
-                    _ => {
-                        return Err(CommandError::new(
-                            ErrorCode::Conflict,
-                            "Run already finished",
-                        ));
-                    }
-                }
-                Ok(WorkflowResponse::Run(self.run(run_id)?))
-            }
-            ResolveUnknown {
-                run_id,
-                outcome,
-                note,
-            } => {
-                let run = self.lookup(run_id)?;
-                if run.state != RunState::OutcomeUnknown {
-                    return Err(CommandError::new(
-                        ErrorCode::Conflict,
-                        "Only an outcome_unknown run can be resolved",
-                    ));
-                }
-                if run.resolution.is_some() {
-                    return Err(CommandError::new(
-                        ErrorCode::Conflict,
-                        "This run already has an operator resolution",
-                    ));
-                }
-                if note.trim().is_empty()
-                    || note.len() > 4096
-                    || note
-                        .chars()
-                        .any(|ch| ch.is_control() && ch != '\n' && ch != '\t')
-                {
-                    return Err(CommandError::new(
-                        ErrorCode::InvalidRequest,
-                        "Resolution note must contain 1-4096 bytes and no control characters",
-                    ));
-                }
-                let resolution = self.store.resolve_unknown(run_id, outcome, &note)?;
-                Ok(WorkflowResponse::Resolution(resolution))
-            }
-            AuthorizeScript {
-                revision,
-                node,
-                granted,
-            } => {
-                let published = self.published(&revision)?;
-                if !published.plan().is_script(&node) {
-                    return Err(CommandError::new(
-                        ErrorCode::InvalidRequest,
-                        "Published node is not a script",
-                    ));
-                }
-                self.store.set_authorization(&revision, &node, granted)?;
-                Ok(WorkflowResponse::ScriptAuthorization {
-                    revision,
-                    node,
-                    granted,
-                })
-            }
-            AddSchedule {
-                id,
-                revision,
-                trigger,
-                missed,
-                overlap,
-            } => {
-                if let Some(existing) = self.store.schedule(id)? {
-                    if existing.revision != revision
-                        || existing.trigger != trigger
-                        || existing.missed != missed
-                        || existing.overlap != overlap
-                    {
-                        return Err(CommandError::new(
-                            ErrorCode::Conflict,
-                            "Schedule ID already belongs to different parameters",
-                        ));
-                    }
-                    return Ok(WorkflowResponse::Schedule(existing));
-                }
-                self.published(&revision)?;
-                let (next_at, completion_cursor) = match &trigger {
-                    Trigger::Dependency { upstream_revision } => {
-                        self.published(upstream_revision)?;
-                        validate_event_policy(missed, overlap)?;
-                        (None, None)
-                    }
-                    Trigger::WorkUnitCompleted { .. } => {
-                        validate_event_policy(missed, overlap)?;
-                        let cursor = self.completions.watermark().map_err(|error| {
-                            let message = match error {
-                                mcbtodo_ports::CompletionReadError::Busy => {
-                                    "Default Vault is busy. Retry schedule registration.".into()
-                                }
-                                error => error.to_string(),
-                            };
-                            CommandError::new(ErrorCode::Conflict, message)
-                        })?;
-                        (None, Some(cursor))
-                    }
-                    Trigger::Interval { .. } | Trigger::Cron { .. } => {
-                        let (calculator, _) = trigger
-                            .clock_schedule(missed)
-                            .map_err(|error| CommandError::new(ErrorCode::InvalidRequest, error))?;
-                        let next_at =
-                            calculator.next_after(self.scheduler.now()).ok_or_else(|| {
-                                CommandError::new(
-                                    ErrorCode::InvalidRequest,
-                                    "Schedule has no future occurrence",
-                                )
-                            })?;
-                        (Some(next_at), None)
-                    }
-                };
-                let summary = ScheduleSummary {
-                    id,
-                    revision,
-                    trigger,
-                    missed,
-                    overlap,
-                    next_at,
-                    enabled: true,
-                    missed_occurrences: 0,
-                    overlap_skipped: 0,
-                    cascade_skipped: 0,
-                };
-                self.store
-                    .insert_schedule(&summary, completion_cursor)
-                    .map_err(|error| {
-                        if error.is::<InvalidDependency>() {
-                            CommandError {
-                                code: ErrorCode::InvalidRequest,
-                                source: error,
-                            }
-                        } else {
-                            error.into()
-                        }
-                    })?;
-                if completion_cursor.is_some() {
-                    self.completions.wake();
-                }
-                Ok(WorkflowResponse::Schedule(summary))
-            }
-            InspectSchedule { id } | DisableSchedule { id } => {
-                let schedule = if matches!(request, DisableSchedule { .. }) {
-                    self.store.disable_schedule(id)?
-                } else {
-                    self.store.schedule(id)?
-                };
-                let schedule = schedule.ok_or_else(|| {
-                    CommandError::new(ErrorCode::NotFound, format!("Unknown schedule {id}"))
-                })?;
-                Ok(WorkflowResponse::Schedule(schedule))
-            }
+    fn commands<'a>(
+        &'a self,
+        wall_now: &'a dyn Fn() -> chrono::DateTime<chrono::Utc>,
+    ) -> WorkflowRunCommands<'a> {
+        WorkflowRunCommands {
+            store: self.store.as_ref(),
+            revisions: &self.revisions,
+            completion_events: self.completions.events(),
+            wall_now,
         }
     }
 
-    fn lookup(&self, id: Uuid) -> Result<RunSummary, CommandError> {
-        self.store
-            .get(id)?
-            .ok_or_else(|| CommandError::new(ErrorCode::NotFound, format!("Unknown run {id}")))
+    fn command(
+        &mut self,
+        request: WorkflowRequest,
+    ) -> Result<WorkflowResponse, WorkflowCommandError> {
+        let result = self
+            .commands(&|| self.scheduler.now())
+            .execute(workflow_ipc::command(request))?;
+        if matches!(
+            result,
+            WorkflowCommandResult::CompletionScheduleRegistered(_)
+        ) {
+            self.completions.wake();
+        }
+        Ok(workflow_ipc::response(result)?)
     }
 
     fn run(&self, id: Uuid) -> Result<RunSummary> {
@@ -509,12 +245,7 @@ impl Runtime {
             .context("Known workflow run missing from database")
     }
 
-    fn published(&self, hash: &str) -> Result<WorkflowRevision, CommandError> {
-        self.revisions
-            .load(hash)
-            .map_err(|error| CommandError::new(ErrorCode::InvalidRequest, error))
-    }
-
+    #[cfg(test)]
     fn progress(&self, run: &RunSummary, revision: &WorkflowRevision) -> Result<Progress> {
         Ok(advance(revision.plan(), &self.store.history(run.id)?)?)
     }
@@ -982,26 +713,12 @@ impl Runtime {
         Ok(true)
     }
 
-    fn record(&self, run: &RunSummary, trace: &StepTrace) -> Result<()> {
-        let encoded = encode_trace(trace)?;
-        self.store.append_host_step(run, &encoded, None)
-    }
-
     fn fail(&self, run: &RunSummary, message: &str) -> Result<()> {
         // Bound the inspect frame even when an invalid definition has a very long diagnostic.
         let detail: String = message.chars().take(512).collect();
         self.store
             .transition(run, RunState::Failed, None, Some(&detail))
     }
-}
-
-fn encode_trace(trace: &StepTrace) -> Result<String> {
-    let encoded = serde_json::to_string(trace)?;
-    ensure!(
-        encoded.len() <= wire::MAX_FRAME_BYTES as usize - 512,
-        "step trace exceeds the size limit"
-    );
-    Ok(encoded)
 }
 
 fn execute_task_create(
@@ -1141,42 +858,6 @@ fn decode_worker_result(
         outcome,
         artifact,
     }))
-}
-
-fn validate_event_policy(missed: Missed, overlap: Overlap) -> Result<(), CommandError> {
-    if missed != Missed::Skip || overlap != Overlap::Queue {
-        return Err(CommandError::new(
-            ErrorCode::InvalidRequest,
-            "Event triggers require missed=skip and overlap=queue",
-        ));
-    }
-    Ok(())
-}
-
-struct CommandError {
-    code: ErrorCode,
-    source: anyhow::Error,
-}
-
-impl CommandError {
-    fn new(
-        code: ErrorCode,
-        message: impl std::fmt::Display + std::fmt::Debug + Send + Sync + 'static,
-    ) -> Self {
-        Self {
-            code,
-            source: anyhow::Error::msg(message),
-        }
-    }
-}
-
-impl From<anyhow::Error> for CommandError {
-    fn from(source: anyhow::Error) -> Self {
-        Self {
-            code: ErrorCode::Internal,
-            source,
-        }
-    }
 }
 
 #[cfg(test)]
