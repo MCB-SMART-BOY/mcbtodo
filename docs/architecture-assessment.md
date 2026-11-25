@@ -2162,3 +2162,65 @@ queue revision checks continue to govern writes.
 On Linux AArch64, `MCBTODO_REQUIRE_SANDBOX=1 cargo xtask check` passed 740
 tests. Agent registry validation, the example Vault check, and the sandbox
 workspace smoke passed.
+
+### WorkItem planning and Evidence, 2026-11-25
+
+Item 29 was tested at `613fd5899b13124b5cbd05815e898be0de810d16`. Its parent
+is the lifecycle candidate `733570aa4d7c7e2087481aa4b65113b5e5aa36a0`. Local
+`main` was at `a429008` when the work started.
+
+The test host ran Omarchy on Linux AArch64 (`7.3.0-79-omarchy`), with one
+20-CPU ARM socket (Cortex-X925 and Cortex-A725), 120 GiB of RAM, systemd
+262.2, and Rust 1.100.0 (`0ef1bc386`). The Linux smoke commands used built
+debug binaries and disposable Vault and home directories. The systemd smoke
+used a transient user service and an isolated workspace. Logs, command lines,
+and recorded exit codes are under `/tmp/mcbtodo-item29/` on the test host.
+
+| Command | Exit | Log | Result |
+| --- | --- | --- | --- |
+| `cargo build --locked --workspace --bins` | 0 | `build.log` | Binaries used by both smoke routes. |
+| `cargo xtask check` | 0 | `check.log` | Formatting, Clippy and 762 tests. |
+| `cargo xtask agent validate` | 0 | `agent.log` | Agent registry valid. |
+| `cargo run --locked -- --vault examples/vault --timezone Asia/Shanghai validate` | 0 | `example.log` | Example Vault valid in Asia/Shanghai. |
+| `cargo test --locked -p mcbtodo-vault -p mcbtodo-daemon -p mcbtodo -p mcbtodo-tui` | 0 | `targeted.log` | 476 passed, including Vault byte preservation, daemon lock and stale revision rejection, and CLI rejection with the default daemon absent. |
+| `cargo xtask smoke --bin-dir target/debug` | 0 | `smoke.log` | Explicit Vault CLI and PTY, calendar projection, and existing v1 Workflow Binding and completion smoke. |
+| `cargo xtask smoke-systemd --bin-dir target/debug` | 0 | `systemd.log` | Default daemon CLI and PTY, followed by service restart and identical WorkItem rows including planning fields and revisions. |
+
+Both routes tested fresh CLI reads, same-value writes, and TUI set and clear
+commands. The zero-minute CLI input exited 2. Stale revision, reversed
+endpoints, and a mismatched offset each exited 1 without changing the target
+bytes. Successful planning commands, Evidence queries, and PTY exits returned
+0. The CLI logs contain the UUIDs, supplied revisions, and arguments. An
+estimate alone left the calendar free at that item, and setting and clearing
+the plan added and removed one busy TimeBlock.
+
+Native and v1 WorkUnit Evidence queries returned the stored binding, ordered
+run/step references and source revision. The v1 Task query returned empty
+Evidence. Byte comparisons covered the legacy files, including the WorkUnit
+fixture with a recorded binding and two references. Planning writes retained
+the native binding and references. The checked completion journal contained
+zero events after native lifecycle and planning writes and the Evidence
+queries. The Vault regression also exercised CRLF, a hand-written block
+mapping, and an anchor shared with an Evidence field.
+
+The first explicit smoke on the tested source passed the Item 29 CLI and
+PTY scenario, then exited 1 in the existing Worker readiness handshake
+(`smoke-first-final.log`). The same binaries passed the complete smoke on
+a serial retry after the other verification commands had finished.
+
+The change spans domain and projections, Vault persistence, Application,
+protocol and client, daemon and CLI commands, TUI dispatch and rendering, and
+the associated regressions and user guides. Use
+`git diff --name-only 733570aa4d7c7e2087481aa4b65113b5e5aa36a0 613fd5899b13124b5cbd05815e898be0de810d16`
+for the complete file list. Existing v1 data and native v2 files without
+the new fields continue to load. The lifecycle-only binary uses a strict
+native field list and cannot read v2 files with newly written planning fields.
+
+Coverage is limited to Linux AArch64, with UTC for the new PTY planning
+scenario. Native Evidence reads use the recorded Markdown references. Live
+trace verification, native Evidence authoring, migration, MCP WorkItem
+entry points, mixed-version IPC, and injected publication failures are
+outside this acceptance. The joint candidate needs a fresh workspace check,
+the example Vault validation, and both serial CLI/PTY smokes on its own
+source SHA. Repeat the v1 Binding/Evidence/completion regressions and the
+daemon restart readback when combining this slice with other WorkItem work.
