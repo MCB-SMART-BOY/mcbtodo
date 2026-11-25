@@ -9,8 +9,9 @@ use std::{fmt, num::NonZeroU32, str::FromStr};
 pub use graph::{GraphError, TaskGraph, validate_work_item_dependencies};
 pub use projection::{
     CalendarEntry, CalendarItem, CalendarKind, DependencyOperation, InboxSummary, Occurrence,
-    OutlineItem, WorkItemEvidence, WorkItemOutline, WorkItemSource, WorkUnitDependencyPreview,
-    WorkUnitGraphNode,
+    OutlineItem, WorkItemEvidence, WorkItemFieldAvailability, WorkItemFieldCapabilities,
+    WorkItemFieldCapability, WorkItemFieldWriteSupport, WorkItemOutline, WorkItemSource,
+    WorkUnitDependencyPreview, WorkUnitGraphNode,
 };
 pub use work_item::{
     WorkItemHierarchyError, WorkItemLinks, WorkItemLocation, WorkItemPlacement,
@@ -123,6 +124,12 @@ pub struct WorkItem {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub planned_time: Option<DateTimeSpan>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub active_period: Option<Span>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub deadline: Option<Deadline>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub time_blocks: Vec<TimeBlock>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub workflow_revision: Option<WorkflowRevisionHash>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub evidence: Vec<EvidenceRef>,
@@ -140,6 +147,9 @@ impl WorkItem {
             depends_on: Vec::new(),
             estimated_minutes: None,
             planned_time: None,
+            active_period: None,
+            deadline: None,
+            time_blocks: Vec::new(),
             workflow_revision: None,
             evidence: Vec::new(),
         }
@@ -380,7 +390,7 @@ pub struct CalendarEvent {
     pub tags: Vec<String>,
 }
 
-#[derive(Debug, Deserialize, Serialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize, Serialize)]
 pub struct TimeBlock {
     pub when: DateTimeSpan,
     #[serde(default)]

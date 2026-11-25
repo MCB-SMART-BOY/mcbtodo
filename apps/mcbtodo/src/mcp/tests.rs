@@ -113,7 +113,7 @@ fn modern_stdio_reads_fixture_projections_without_a_handshake() {
     assert_eq!(result(4)["resultType"], "complete");
     assert_eq!(result(4)["_meta"][SERVER_INFO]["name"], "mcbtodo");
     let tools = result(5)["tools"].as_array().unwrap();
-    assert_eq!(tools.len(), if cfg!(unix) { 15 } else { 6 });
+    assert_eq!(tools.len(), if cfg!(unix) { 17 } else { 8 });
     for tool in tools {
         let posts_proposal = tool["name"].as_str().unwrap().starts_with("propose_");
         assert!(!posts_proposal || cfg!(unix));
@@ -179,7 +179,7 @@ fn list_inbox_returns_revision_and_metadata_without_mutating_markdown() {
     assert_eq!(std::fs::read_to_string(path).unwrap(), source);
 
     let tools = responses[1]["result"]["tools"].as_array().unwrap();
-    assert_eq!(tools.len(), if cfg!(unix) { 15 } else { 6 });
+    assert_eq!(tools.len(), if cfg!(unix) { 17 } else { 8 });
     let inbox_tool = tools
         .iter()
         .find(|tool| tool["name"] == "list_inbox")
