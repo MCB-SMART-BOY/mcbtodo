@@ -27,6 +27,10 @@ TUI 退出后后台任务继续运行。Daemon 委派脚本和 Agent 节点给�
 | `mcbtodo-worker` (`apps/mcbtodo-worker`) | 按单次 attempt 运行的 Linux Worker。通过受限协议接收固定输入，复用 Agent 与脚本执行适配器，不拥有队列、Vault 或运行数据库。 |
 | `mcbtodo-xtask` (`xtask`) | 仓库检查、隔离及 systemd 冒烟测试、发行打包、开发用 AI harness 与 workflow 的选择和准备；仅供仓库开发，不发布到 crates.io。 |
 
+Workflow 发布快照 schema 约束编译器语义。`RevisionStore` 校验原始内容的
+SHA-256 后，只将快照交给支持该语义版本的编译器。Daemon 运行与备份、恢复的
+校验共享此入口。兼容范围和历史 fixture 见[存储与同步模型](storage-and-sync.md#published-workflow-compatibility)。
+
 crate 的完整命名规则见[命名规范](naming.md)。
 所有文档的用途和变更同步规则见[文档索引](README.md)。
 
@@ -160,7 +164,11 @@ Daemon 每次启动生成新的标记，检测到文件变化后更新标记，�
 客户端以约一秒间隔在后台查询标记，断线和重连也触发刷新。每个投影仍独立查询，
 文档写入继续使用所见 revision。显式外部 Vault 由本地监听触发快照重验。
 提案的终端审阅与确认由 `mcbtodo-tui` 提供，CLI 共用这一入口。客户端的队列
-接收已确认的记录，持锁复核记录并提交。
+接收从 TUI 详情携带的审阅记录，无论批准或拒绝都在持有队列锁时比较完整记录，
+再执行决策。CLI 的批准回执重放和按 UUID 拒绝继续使用原有队列接口。
+TUI 单独判断批准和拒绝的可用性。`pending` 详情支持两个动作，`applying` 详情仅在
+提案发布工作流快照时允许重试批准。列表读取失败后清除旧行，只保留所选 UUID 供下一次
+成功刷新恢复焦点。
 
 `mcbtodo-tui` 和 `mcbtodo-client` 通过 `mcbtodo-platform` 读取工作区配置。
 平台层提供 `codex.toml` 的编解码和校验，供设置界面和 Worker 使用。CLI 的

@@ -140,7 +140,11 @@ view_workflow = "7"
 
 按 `/` 可按名称、源文件路径或完整 UUID 搜索 Project 和 WorkItem（包括 v1 Task 与 WorkUnit）。用上下键选择，Enter 切换到 Outline 并聚焦该对象，Esc 取消并保留原焦点。Linux 默认 Vault 的搜索与 Outline 共用同一份服务响应。
 
-按 `:` 打开命令模式：`:view month|week|day|agenda|outline|graph|timeline|workflow` 切换视图，`:search <文字>` 打开对象搜索，`:timer status|start|pause|stop` 操作计时器，`:proposals` 打开提案审阅；在提案列表中可用 `:proposal refresh|review`，在已显示的待处理提案详情中可用 `:proposal approve|reject`；`:today`、`:date YYYY-MM-DD`、`:reload`、`:help` 和 `:quit` 提供日期、重载、帮助与退出操作。直接输入视图名称也可切换视图。
+按 `:` 打开命令模式：`:view month|week|day|agenda|outline|graph|timeline|workflow` 切换视图，`:search <文字>` 打开对象搜索，`:timer status|start|pause|stop` 操作计时器，`:proposals` 打开提案审阅；在提案列表中可用 `:proposal refresh|review`。`:today`、`:date YYYY-MM-DD`、`:reload`、`:help` 和 `:quit` 提供日期、重载、帮助与退出操作。直接输入视图名称也可切换视图。
+
+提案列表刷新失败时显示不可用。按 `r` 或输入 `:proposal refresh` 重试，成功后按 UUID 恢复上次选中的提案。
+
+对当前显示的 `pending` 提案，可用 `a` 或 `:proposal approve` 批准，也可用 `x` 或 `:proposal reject` 拒绝。`applying` 的工作流发布提案只支持重新批准，其他 `applying` 提案以及已结束的提案为只读。批准须输入 `apply` 确认。若同一 UUID 的提案在打开详情后发生变化，即使已到确认步骤，也需回到列表按 Enter 重新审阅。
 
 `:create project|task|work-item|event|deadline|reminder|time-block` 和 `Space c` 创建菜单打开同一组表单。`:reminder` 和 `:time-block` 也是可用的简写。按表单提示填写后再按 Enter 提交。
 
@@ -293,6 +297,8 @@ Linux 上可运行 `mcbtodo doctor --json` 查看 `agent_policy` 检查和配置
 MCP 可读取 Project、Task、WorkUnit、Inbox 和日期范围内的日历投影；Inbox 查询返回捕获时间、标签、Project 分配及当前 revision。MCP 还可提议捕获 Task、把 Inbox 条目转换为指定 Project 下的 Task、完成 WorkUnit、创建时间块、设置或清除 Project/Task/WorkUnit 的日期截止日、为 Task/WorkUnit 创建一次性或周期提醒、批量调整 WorkUnit 依赖图，以及提交工作流快照供人工审核。工作流工具接收 YAML `graph` 和以标准 Base64 编码的 `sources` 映射；重用相同 `request_id` 与相同输入会返回原提案。TUI 审核页展示图、文本源码及源码 SHA-256/字节数；二进制源码以摘要和长度标识。批准只发布不可变 revision，不授权也不执行脚本，授权和运行仍使用独立命令。提案进入 `applying` 后可对内容寻址的工作流发布安全重试。Inbox 分流提案使用 `list_inbox` 提供的条目 revision，并在人工审批时保留来源条目及其捕获内容；生成 Task 使用稳定 ID，过期修订会被拒绝。截止日和提醒提案必须附带 `list_projects`、`list_tasks` 或 `list_work_units` 返回的当前 revision；提交和批准时都会检查，过期提案不会覆盖修改。提醒由人工审批后才写入 Vault。Graph Diff 批准时重新校验审核过的修订、UUID 和候选 DAG，在 Linux 上一次发布整批 WorkUnit。若发布后无法确认结果，提案会停留在 `applying`，需要人工核对。项目内 `units/` 使用平铺的常规文件布局，项目目录中的 `.mcbtodo-graph-*` 暂存目录由 Vault 保留。
 
 停止守护进程后运行 `mcbtodo backup <新备份目录>`。`mcbtodo restore <备份目录> <新家目录>` 验证后发布恢复结果。备份包含默认 Vault、用户配置、SQLite 权威状态、已发布版本和绑定默认 Vault 的提案。默认 Vault 按 canonical 路径识别：若 `~/.mcbtodo/vault` 是指向其他目录的符号链接，指向的目录仍视为默认 Vault，其提案也会纳入备份；恢复时内容写入真实目录，不保留原主机上的符号链接。Vault 内容树内部的符号链接仍会被拒绝，显式选择的外部 Vault 不纳入默认备份。显式选择外部 Vault 的 CLI/TUI 操作不会切换后台 Daemon 的 workspace；提醒扫描和 WorkUnit 完成事件触发器仍服务于默认 Vault。因此 CLI、TUI 和 MCP 都拒绝为外部 Vault 创建提醒，避免显示保存成功但实际不会触发；默认 Vault 的 canonical 符号链接别名仍可使用。Agent 适配器启动时会重建它的 socket。参见 [架构文档](docs/architecture.md)。
+
+加载已发布的工作流需要与快照 schema 兼容的编译器语义版本。恢复遇到不兼容快照时会报错。参见[工作流发布兼容范围](docs/storage-and-sync.md#published-workflow-compatibility)。
 
 ## 开发
 

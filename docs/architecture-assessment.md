@@ -2164,14 +2164,44 @@ validation, Agent registry validation, and the sandbox smoke passed.
 
 Proposal list shortcuts and `:proposal refresh` and `:proposal review`
 dispatch the same typed actions. Detail shortcuts and `:proposal approve` and
-`:proposal reject` use the same typed actions and the displayed detail ID.
+`:proposal reject` carry the same record used to render the detail.
 The prompt keeps the list or preview visible, and cancel returns to the same
 context. A list or decision command cannot act on the selection behind an
-open preview or on a read-only detail. The existing approval handoff and
-queue revision checks continue to govern writes.
+open preview or on a read-only detail. Approval hands off that record to the
+terminal confirmation. The queue compares it under the queue lock before
+applying or rejecting. A conflict closes the stale detail and asks for a new
+review.
 
-On Linux AArch64, `MCBTODO_REQUIRE_SANDBOX=1 cargo xtask check` passed 740
-tests. Agent registry validation, the example Vault check, and the sandbox
+The Linux AArch64 PTY smoke changed a pending proposal under the same UUID
+after displaying the detail and, in separate approval cases, while `apply`
+confirmation was waiting. Six cases cover both shortcuts and both commands.
+Each case verified that the conflict left the queue and fixture Vault
+untouched and that reopening the latest record allowed the decision. The
+client regression also verified final-status conflicts and unchanged legacy
+receipt replay. `MCBTODO_REQUIRE_SANDBOX=1 cargo xtask check` passed 741 tests.
+Agent registry validation, example Vault validation, and sandbox workspace
+smoke passed.
+
+### Historical workflow revision, 2026-11-24
+
+The unmodified `a429008` binaries published a revision for the Sv39 mapping
+WorkUnit and recorded its approval, conditional trace, report artifact,
+completion event and pending deadline proposal in a disposable Vault.
+The current Daemon resumed the approval from the original Daemon's SQLite
+state. The trace, report bytes and stable event fields matched the capture.
+The backup/restore check also compared the full event, bound Markdown,
+snapshot bytes and pending proposal, and retried the run and proposal IDs
+without creating duplicates.
+
+Changing the condition from equality to inequality while retaining compiler
+semantics v1 failed the historical step 3 check. Changing the compiler
+semantics version to v2 caused binding and restore to reject the v1 snapshot
+before changing the WorkUnit or publishing the restore destination. The
+fixture covers this approved host workflow path. Other historical graphs,
+approval outcomes and external executors require separate captures.
+
+On Linux AArch64, `MCBTODO_REQUIRE_SANDBOX=1 cargo xtask check` passed 741
+tests. Agent registry validation, example Vault validation and the sandbox
 workspace smoke passed.
 
 ### WorkItem field reads, 2026-11-25
@@ -2222,3 +2252,59 @@ address explicit migration and write contracts, query pagination for large
 Vaults, and native workflow integration with its own completion semantics.
 Cross-platform runtime verification and production-scale performance
 measurement remain open.
+
+
+### Phase 0 Inbox Vault journey, 2026-11-24
+
+The Linux workspace smoke already exercises Rust OS calendar projection,
+Graph Diff review, workflow execution and recovery. The historical workflow
+fixture adds a published revision, its recovered run and a pending deadline
+proposal. The Inbox journey adds a continuous path from capture to a restored
+decision using the same default Vault across CLI, MCP stdio and TUI.
+
+```sh
+cargo build --locked -p mcbtodo -p mcbtodo-daemon -p mcbtodo-worker
+cargo xtask smoke-vault-journey --bin-dir target/debug
+```
+
+The runner copies `tests/fixtures/vault` into a temporary HOME and generates
+the extra Project, Inbox entry and opaque attachment there. It reuses the
+workspace smoke's CLI, MCP and PTY helpers. Standard `cargo xtask smoke`
+runs this journey with or without `--sandbox`. The standalone command runs
+without Bubblewrap or Nushell.
+
+CLI and MCP return the same Inbox UUID and revision. The TUI shows the
+unassigned entry and the exact reviewed UUID, Project and revision before
+approval. Approval retains the source and creates one `todo` Task with
+the derived UUID. An interactive CLI attempt to approve a competing
+proposal reports the stale revision and leaves both Vault content and
+proposal state unchanged. Replaying the accepted MCP request before and
+after approval, and again after restore, returns its original receipt.
+
+Restore into a second temporary HOME is checked by relative path and byte
+content for every Vault file, including the hidden binary attachment. The
+root `.mcbtodo-vault.lock` is excluded as runtime state. The restore also
+preserves both proposals, their applied and pending states, and the
+Inbox–Project and Task–Project relations. The restored TUI shows an empty
+unassigned Inbox and the Task in the Outline.
+
+This sample covers one Linux default-Vault Inbox journey. Direct TUI
+assignment, interruption between publishing the Task and updating the
+Inbox source, external Vaults, and a complete deadline set/clear journey
+remain outside this sample.
+
+On Linux AArch64, both standalone smoke commands and the full workspace
+smoke with each sandbox setting passed. `MCBTODO_REQUIRE_SANDBOX=1 cargo
+xtask check` passed 741 tests. The agent registry, example Vault, and focused
+CLI, MCP and TUI Inbox regressions also passed.
+
+The follow-up proposal availability check reproduced two failures on candidate
+`533188db69c61b7e791370a349e7f2fed8aa8d50`. A failed list read left stale rows
+and the Enter hint visible. An Applying workflow review dispatched a reject
+request. The Linux AArch64 PTY smoke verified that both review entry points
+stay inactive during a failed refresh and the selected UUID returns at its new
+row after recovery. At 100×30 and 28×6, Applying workflow details offered
+approval and ignored both reject entry points. Confirmation published the
+reviewed revision. The focused tests also cover Pending, other Applying, and
+terminal states. The six review-conflict PTY cases passed again.
+`MCBTODO_REQUIRE_SANDBOX=1 cargo xtask check` passed 743 tests.

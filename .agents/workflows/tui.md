@@ -129,10 +129,11 @@ Use F6 to edit the selected provider endpoint. Cover cancellation, invalid paths
 and comment-only conflicts. Exercise the route with the saved policy reader
 and check the other provider and exact revision grants.
 
-Use the same rule for the proposal queue. Project empty, list, pending detail
-and read-only detail states before rendering. Keep the primary actions and
-return visible in the compact pending footer. Test that empty and read-only
-states only advertise the actions that apply to their content.
+Use the same rule for the proposal queue. Project unavailable, empty, list and
+detail states before rendering. Keep eligible decisions and return visible in
+compact and normal detail footers. Pending details offer both decisions.
+An Applying workflow publication offers approval with confirmation. Other
+Applying and terminal details are read-only.
 Exercise `:proposal refresh` and `:proposal review` through the command
 prompt and compare them with `r` and Enter. Exercise `:proposal approve` and
 `:proposal reject` from a displayed pending detail and compare them with `a`
@@ -140,6 +141,17 @@ and `x`. At 24×5, keep the selected proposal and command input visible
 together. Verify that Esc restores the same preview, a list command issued
 from a detail does not act on the row behind it, and a held Enter does not
 repeat a decision.
+In the PTY smoke, corrupt an unrelated record after opening a populated list.
+Check that the unavailable list hides old rows and disables both Enter and
+`:proposal review`. Remove the corrupt record, retry, and review the same
+UUID at its new row. In compact and normal PTYs, check that neither reject
+entry point acts on an Applying workflow snapshot. Confirm approval and
+verify the published revision against the reviewed snapshot.
+In the PTY smoke, replace the proposal under the same UUID after the detail
+opens and, for approval, again as a separate case while confirmation is
+waiting. Verify both entry points report a conflict and require a new review
+without writing the queue or Vault. Verify that both decisions work after
+opening the current record and that approval still requires typing `apply`.
 Wrap proposal detail at grapheme boundaries by default. At 24×5, test that
 Page Down reaches the continuation of a mixed-language line, End reveals the
 last content row, and Home restores the first row. Preserve unwrapped

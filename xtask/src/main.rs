@@ -38,6 +38,23 @@ enum Task {
         #[arg(long)]
         sandbox: bool,
     },
+    /// Replay the historical workflow and Vault fixture in temporary homes.
+    #[cfg(target_os = "linux")]
+    SmokeWorkflowHistory {
+        /// Directory of the binaries being checked.
+        #[arg(long, default_value = "target/debug")]
+        bin_dir: PathBuf,
+        /// Optionally create the waiting run with the baseline binaries first.
+        #[arg(long)]
+        baseline_bin_dir: Option<PathBuf>,
+    },
+    /// Exercise Inbox triage across CLI, MCP, TUI and backup/restore.
+    #[cfg(target_os = "linux")]
+    SmokeVaultJourney {
+        /// Directory of the binaries being checked.
+        #[arg(long, default_value = "target/debug")]
+        bin_dir: PathBuf,
+    },
     /// Verify TUI reopen and timer recovery through a transient systemd user service.
     SmokeSystemd {
         /// Directory relative to the workspace root, or an absolute path.
@@ -107,6 +124,17 @@ fn main() -> Result<()> {
         Task::Smoke { bin_dir, sandbox } => smoke::run(root, &root.join(bin_dir), sandbox),
         #[cfg(not(target_os = "linux"))]
         Task::Smoke { .. } => anyhow::bail!("workspace smoke requires Linux"),
+        #[cfg(target_os = "linux")]
+        Task::SmokeWorkflowHistory {
+            bin_dir,
+            baseline_bin_dir,
+        } => smoke::workflow_history(
+            root,
+            &root.join(bin_dir),
+            baseline_bin_dir.map(|dir| root.join(dir)).as_deref(),
+        ),
+        #[cfg(target_os = "linux")]
+        Task::SmokeVaultJourney { bin_dir } => smoke::vault_journey(root, &root.join(bin_dir)),
         #[cfg(target_os = "linux")]
         Task::SmokeSystemd { bin_dir } => systemd_smoke::run(root, &root.join(bin_dir)),
         #[cfg(not(target_os = "linux"))]

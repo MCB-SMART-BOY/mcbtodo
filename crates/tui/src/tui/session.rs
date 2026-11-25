@@ -5,6 +5,7 @@ use std::{
     io::{self, IsTerminal},
     path::{Path, PathBuf},
     process::Command,
+    rc::Rc,
     time::Duration,
 };
 
@@ -17,7 +18,7 @@ use crossterm::{
     execute,
     terminal::{EnterAlternateScreen, LeaveAlternateScreen, disable_raw_mode, enable_raw_mode},
 };
-use mcbtodo_domain::Id;
+use mcbtodo_client::proposal::Proposal;
 use mcbtodo_platform::{AppConfig, AppConfigSnapshot, HomeViewPolicy, TuiTheme, WorkspacePaths};
 use ratatui::{DefaultTerminal, Terminal, backend::CrosstermBackend};
 
@@ -29,7 +30,7 @@ use super::{
 enum TerminalHandoff {
     Quit,
     Edit(PathBuf),
-    ApplyProposal(Id),
+    ApplyProposal(Rc<Proposal>),
 }
 
 pub fn repair_config(
@@ -250,16 +251,16 @@ pub fn run(
                     state.message =
                         match state
                             .proposals
-                            .execute(root, vault.timezone(), paths, request)
+                            .execute(root, vault.timezone(), paths, &request)
                         {
-                            Ok(()) if let proposal_review::Request::Reject(id) = request => {
-                                format!("Rejected proposal {id}")
+                            Ok(()) if let proposal_review::Request::Reject(reviewed) = request => {
+                                format!("Rejected proposal {}", reviewed.id)
                             }
                             Ok(()) => String::new(),
-                            Err(error) => format!("Proposal review failed · {error:#}"),
+                            Err(error) => state.proposals.failure_message("review", &error),
                         };
                 }
-                Action::ApplyProposal(id) => break TerminalHandoff::ApplyProposal(id),
+                Action::ApplyProposal(reviewed) => break TerminalHandoff::ApplyProposal(reviewed),
                 Action::Workflow(command) => {
                     state.message = state.workflow.execute(paths, command);
                 }
@@ -292,8 +293,8 @@ pub fn run(
                 }
                 return Ok(());
             }
-            TerminalHandoff::ApplyProposal(id) => {
-                state.apply_proposal(root, &mut vault, paths, id);
+            TerminalHandoff::ApplyProposal(reviewed) => {
+                state.apply_proposal(root, &mut vault, paths, &reviewed);
             }
             TerminalHandoff::Edit(path) => {
                 let edit_result = edit(&path);
