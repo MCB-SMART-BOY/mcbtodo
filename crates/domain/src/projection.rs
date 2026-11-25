@@ -1,11 +1,9 @@
-use std::num::NonZeroU32;
-
 use chrono::NaiveDate;
 use chrono_tz::Tz;
 use serde::{Deserialize, Serialize};
 
 use crate::{
-    Availability, EvidenceRef, Id, WorkItemStatus, WorkflowRevisionHash,
+    Availability, EvidenceRef, Id, TimeBlock, WorkItemStatus, WorkflowRevisionHash,
     time::{DateSpan, DateTimeSpan, Deadline, Span},
 };
 
@@ -210,9 +208,63 @@ pub struct WorkItemOutline {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub readiness: Option<crate::WorkItemReadiness>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub estimated_minutes: Option<NonZeroU32>,
+    pub estimated_minutes: Option<u32>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub planned_time: Option<DateTimeSpan>,
+    /// A date or date-time window, without a reservation.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub active_period: Option<Span>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub deadline: Option<Deadline>,
+    /// Explicit blocks, independent of `planned_time`.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub time_blocks: Vec<TimeBlock>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub depends_on: Vec<Id>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub workflow_revision: Option<WorkflowRevisionHash>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub evidence: Vec<EvidenceRef>,
+    /// Per-field read compatibility. This is deliberately separate from the
+    /// projected values so an omitted value can mean either a supported
+    /// default or that the source schema has no such field.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub field_capabilities: Option<WorkItemFieldCapabilities>,
+}
+
+#[derive(Clone, Debug, Deserialize, Serialize, PartialEq, Eq)]
+pub struct WorkItemFieldCapabilities {
+    pub estimated_minutes: WorkItemFieldCapability,
+    pub planned_time: WorkItemFieldCapability,
+    pub active_period: WorkItemFieldCapability,
+    pub deadline: WorkItemFieldCapability,
+    pub time_blocks: WorkItemFieldCapability,
+    pub depends_on: WorkItemFieldCapability,
+    pub workflow_revision: WorkItemFieldCapability,
+    pub evidence: WorkItemFieldCapability,
+}
+
+#[derive(Clone, Copy, Debug, Deserialize, Serialize, PartialEq, Eq)]
+#[serde(rename_all = "snake_case")]
+pub enum WorkItemFieldAvailability {
+    Present,
+    Default,
+    NoCorrespondingField,
+}
+
+#[derive(Clone, Copy, Debug, Deserialize, Serialize, PartialEq, Eq)]
+#[serde(rename_all = "snake_case")]
+pub enum WorkItemFieldWriteSupport {
+    Supported,
+    Unsupported,
+}
+
+#[derive(Clone, Copy, Debug, Deserialize, Serialize, PartialEq, Eq)]
+pub struct WorkItemFieldCapability {
+    pub availability: WorkItemFieldAvailability,
+    /// Support via native WorkItem field-edit commands, subject to revision
+    /// and lifecycle checks. Legacy commands and Markdown edits are separate.
+    pub native_command_write: WorkItemFieldWriteSupport,
 }
 
 #[derive(Clone, Copy, Debug, Deserialize, Serialize, PartialEq, Eq)]

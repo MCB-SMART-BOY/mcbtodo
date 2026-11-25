@@ -102,6 +102,241 @@ fn same_documents_drive_calendar_outline_and_dependencies() {
 }
 
 #[test]
+fn mixed_work_item_cli_and_mcp_share_fields_and_leave_legacy_paths_intact() {
+    use std::{io::Write as _, process::Stdio};
+
+    use serde_json::{Value, json};
+    use sha2::{Digest, Sha256};
+
+    const PROJECT: &str = "10000000-0000-4000-8000-000000000001";
+    const TASK: &str = "20000000-0000-4000-8000-000000000001";
+    const PREREQUISITE: &str = "30000000-0000-4000-8000-000000000001";
+    const UNIT: &str = "30000000-0000-4000-8000-000000000002";
+    const NATIVE: &str = "40000000-0000-4000-8000-000000000001";
+    const DEFAULTS: &str = "40000000-0000-4000-8000-000000000002";
+    let fixture = fixture().with_file_name("work-item-fields");
+    let temp = tempfile::tempdir().unwrap();
+    let vault = temp.path().join("vault");
+    let home = temp.path().join("home");
+    fs::create_dir(&home).unwrap();
+    copy_tree(&fixture, &vault);
+
+    let command = || {
+        let mut command = cli_in_home(&home);
+        command
+            .args(["--timezone", "Asia/Shanghai", "--vault"])
+            .arg(&vault);
+        command
+    };
+    let run = |args: &[&str]| command().args(args).output().unwrap();
+    let list = |extra: &[&str]| {
+        output(
+            command()
+                .args(["vault", "list-work-items"])
+                .args(extra)
+                .output()
+                .unwrap(),
+        )
+        .lines()
+        .map(|line| serde_json::from_str::<Value>(line).unwrap())
+        .collect::<Vec<_>>()
+    };
+    let all = list(&["--all-schemas"]);
+    assert_eq!(all.len(), 5);
+    let row = |id: &str| all.iter().find(|row| row["id"] == id).unwrap();
+    let item = |id| &row(id)["work_item"];
+    let assert_original_bytes = |path: &Path| {
+        let original = fixture.join(path.strip_prefix(&vault).unwrap());
+        assert_eq!(fs::read(path).unwrap(), fs::read(original).unwrap());
+    };
+    for id in [TASK, PREREQUISITE, UNIT, NATIVE, DEFAULTS] {
+        assert_eq!(list(&["--id", id]), [row(id).clone()]);
+        let file = fs::read(row(id)["source_path"].as_str().unwrap()).unwrap();
+        assert_eq!(row(id)["revision"], format!("{:x}", Sha256::digest(file)));
+    }
+    assert_eq!(list(&[]), [row(NATIVE).clone(), row(DEFAULTS).clone()]);
+    assert_eq!(item(TASK)["source"], "legacy_task");
+    assert_eq!(item(TASK)["active_period"]["kind"], "date_span");
+    assert_eq!(item(TASK)["deadline"]["value"], "2026-11-25");
+    assert_eq!(
+        item(TASK)["field_capabilities"]["evidence"]["availability"],
+        "no_corresponding_field"
+    );
+    assert_eq!(item(PREREQUISITE)["estimated_minutes"], 0);
+    assert_eq!(item(UNIT)["source"], "legacy_work_unit");
+    assert_eq!(item(UNIT)["estimated_minutes"], 45);
+    assert_eq!(item(UNIT)["deadline"]["value"], "2026-11-25");
+    assert_eq!(item(UNIT)["depends_on"], json!([PREREQUISITE]));
+    assert_eq!(item(UNIT)["time_blocks"][0]["availability"], "busy");
+    assert_eq!(item(UNIT)["time_blocks"][1]["availability"], "free");
+    assert_eq!(item(UNIT)["evidence"][0]["step_index"], 3);
+    assert_eq!(item(UNIT)["evidence"][1]["step_index"], 1);
+    assert_eq!(item(UNIT)["workflow_revision"], "a".repeat(64));
+    assert_eq!(row(NATIVE)["project_id"], PROJECT);
+    assert_eq!(item(NATIVE)["parent_id"], UNIT);
+    assert_eq!(item(NATIVE)["source"], "native");
+    assert_eq!(item(NATIVE)["estimated_minutes"], 90);
+    assert_eq!(item(NATIVE)["planned_time"]["timezone"], "Asia/Shanghai");
+    assert_eq!(item(NATIVE)["active_period"]["kind"], "date_time_span");
+    assert_eq!(item(NATIVE)["deadline"]["value"], "2026-11-25");
+    assert_eq!(item(NATIVE)["time_blocks"][0]["availability"], "free");
+    assert_eq!(item(NATIVE)["depends_on"], json!([PREREQUISITE, TASK]));
+    assert_eq!(item(NATIVE)["workflow_revision"], "b".repeat(64));
+    assert_eq!(item(NATIVE)["evidence"][0]["step_index"], 9);
+    assert_eq!(
+        item(DEFAULTS)["field_capabilities"]["estimated_minutes"],
+        json!({"availability": "default", "native_command_write": "supported"})
+    );
+    assert_eq!(
+        item(NATIVE)["field_capabilities"]["time_blocks"],
+        json!({"availability": "present", "native_command_write": "unsupported"})
+    );
+
+    let mut mcp = command()
+        .args(["mcp", "serve"])
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .spawn()
+        .unwrap();
+    let mut input = mcp.stdin.take().unwrap();
+    let calls = [
+        ("list_work_items", json!({})),
+        ("get_work_item", json!({"id": TASK})),
+        ("get_work_item", json!({"id": UNIT})),
+        ("get_work_item", json!({"id": NATIVE})),
+        ("get_work_item", json!({"id": PROJECT})),
+        ("get_work_item", json!({"id": "invalid"})),
+        ("list_tasks", json!({"project_id": PROJECT})),
+        ("list_work_units", json!({"task_id": TASK})),
+        ("calendar_day", json!({"date": "2026-11-25"})),
+    ];
+    for (id, (name, arguments)) in calls.into_iter().enumerate() {
+        writeln!(
+            input,
+            "{}",
+            json!({
+                "jsonrpc": "2.0", "id": id, "method": "tools/call",
+                "params": {"name": name, "arguments": arguments, "_meta": {
+                    "io.modelcontextprotocol/protocolVersion": "2026-07-28",
+                    "io.modelcontextprotocol/clientCapabilities": {}
+                }}
+            })
+        )
+        .unwrap();
+    }
+    drop(input);
+    let result = output(mcp.wait_with_output().unwrap());
+    let results: Vec<Value> = result
+        .lines()
+        .map(|line| serde_json::from_str::<Value>(line).unwrap()["result"].clone())
+        .collect();
+    let data = |index: usize| &results[index]["structuredContent"];
+    assert_eq!(data(0)["work_items"], json!(all));
+    for (index, id) in [(1, TASK), (2, UNIT), (3, NATIVE)] {
+        assert_eq!(data(index)["work_item"], *row(id));
+    }
+    assert_eq!(results[4]["isError"], true);
+    assert_eq!(results[5]["isError"], true);
+    assert_eq!(data(6)["tasks"][0]["revision"], row(TASK)["revision"]);
+    assert_eq!(data(7)["work_units"][0]["estimated_minutes"], 0);
+    assert_eq!(data(7)["work_units"][1]["revision"], row(UNIT)["revision"]);
+    assert!(data(7)["work_units"][1].get("work_item").is_none());
+    let calendar: Value = serde_json::from_str(&output(run(&[
+        "calendar",
+        "--date",
+        "2026-11-25",
+        "--json",
+    ])))
+    .unwrap();
+    assert_eq!(data(8)["entries"], calendar);
+    let calendar_fields = |id: &str| {
+        let mut fields = calendar
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter(|entry| entry["id"] == id)
+            .map(|entry| {
+                (
+                    entry["kind"].as_str().unwrap(),
+                    entry["busy"].as_bool().unwrap(),
+                )
+            })
+            .collect::<Vec<_>>();
+        fields.sort_unstable();
+        fields
+    };
+    assert_eq!(
+        calendar_fields(TASK),
+        [("active_period", false), ("deadline", false)]
+    );
+    assert_eq!(
+        calendar_fields(UNIT),
+        [
+            ("deadline", false),
+            ("time_block", false),
+            ("time_block", true)
+        ]
+    );
+    assert_eq!(
+        calendar_fields(NATIVE),
+        [
+            ("active_period", false),
+            ("deadline", false),
+            ("time_block", false),
+            ("time_block", true)
+        ]
+    );
+    for id in [TASK, UNIT, NATIVE] {
+        let evidence: Value =
+            serde_json::from_str(&output(run(&["vault", "work-item-evidence", "--id", id])))
+                .unwrap();
+        assert_eq!(evidence["revision"], row(id)["revision"]);
+        assert_eq!(evidence["workflow_revision"], item(id)["workflow_revision"]);
+        assert_eq!(
+            evidence["evidence"],
+            item(id).get("evidence").cloned().unwrap_or(json!([]))
+        );
+    }
+    assert!(fs::read_dir(&home).unwrap().next().is_none());
+    let events = vault.join(".mcbtodo-events.sqlite3");
+    assert!(!events.exists());
+    let source_path = |id| Path::new(row(id)["source_path"].as_str().unwrap());
+    for id in [TASK, UNIT, PREREQUISITE, NATIVE, DEFAULTS] {
+        assert_original_bytes(source_path(id));
+    }
+    let project_path = vault.join("projects/mixed/project.md");
+    assert_original_bytes(&project_path);
+    assert!(
+        !run(&["vault", "complete", "--unit", NATIVE])
+            .status
+            .success()
+    );
+    output(run(&[
+        "vault",
+        "set-work-item-status",
+        "--id",
+        NATIVE,
+        "--revision",
+        row(NATIVE)["revision"].as_str().unwrap(),
+        "--status",
+        "completed",
+    ]));
+    let completed = &list(&["--id", NATIVE])[0];
+    let mut expected = item(NATIVE).clone();
+    expected["status"] = json!("completed");
+    expected["readiness"] = json!({"kind": "not_applicable"});
+    assert_eq!(completed["work_item"], expected);
+    assert_eq!(completed["id"], NATIVE);
+    assert_ne!(completed["revision"], row(NATIVE)["revision"]);
+    assert!(!events.exists());
+
+    for id in [TASK, UNIT, PREREQUISITE, DEFAULTS] {
+        assert_original_bytes(source_path(id));
+    }
+    assert_original_bytes(&project_path);
+}
+
+#[test]
 fn calendar_rejects_dates_outside_the_shared_domain_format() {
     for date in ["0000-01-01", "2023-02-29", "2024-2-09"] {
         let result = cli().args(["calendar", "--date", date]).output().unwrap();

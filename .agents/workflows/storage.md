@@ -20,6 +20,14 @@ Keep the following boundary explicit.
 Vault snapshots must bind to an explicit revision. Stale writes must fail using
 the existing lock, conflict, and atomic publication semantics.
 
+For WorkItem field changes, check CLI and read-only MCP against the same mixed
+v1/v2 fixture. Preserve UUIDs, source revisions, reference order and original
+Markdown bytes. Distinguish unset values, fields absent from the source schema
+and fields without native command support. Check calendar availability
+separately from planning dates. Project Workflow Binding and Evidence from
+Markdown and keep runtime authorization, trace validation and completion fact
+publication in their existing owners.
+
 ## Business Repositories
 
 Prefer business repositories such as `FocusStore`, `TimerStore`,

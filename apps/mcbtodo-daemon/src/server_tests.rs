@@ -193,6 +193,48 @@ fn work_item_lifecycle_rejects_stale_and_blocked_ipc_writes() -> Result<()> {
 }
 
 #[test]
+fn outline_ipc_remains_compact_with_a_large_work_item_evidence_list() -> Result<()> {
+    use std::fmt::Write as _;
+
+    let dir = private_tempdir()?;
+    let paths = WorkspacePaths::from_home(dir.path().to_owned());
+    paths.initialize()?;
+    let root = paths.vault_root();
+    let id = Uuid::from_u128(1);
+    let directory = root.join("work-items");
+    fs::create_dir_all(&directory)?;
+    let mut source = format!("---\nschema: mcbtodo.work-item/v2\nid: {id}\nevidence:\n");
+    for step_index in 0..1200 {
+        writeln!(source, "  - {{run_id: {id}, step_index: {step_index}}}")?;
+    }
+    source.push_str("---\n# Item\n");
+    fs::write(directory.join(format!("{id}.md")), source)?;
+    let queries = VaultQueries::new(root, chrono_tz::UTC);
+    let detailed = queries.get_work_item(id)?.expect("WorkItem");
+    assert!(serde_json::to_vec(&detailed)?.len() > wire::MAX_FRAME_BYTES as usize);
+
+    let socket = paths.socket_path();
+    let mut server = Server::open(paths, crate::DEFAULT_WORKER_SLOTS)?;
+    let Response::Outline { items, more } = status(
+        &mut server,
+        socket,
+        Request::Outline {
+            timezone: "UTC".into(),
+        },
+    ) else {
+        anyhow::bail!("missing Outline reply");
+    };
+    assert!(!more);
+    assert_eq!(items.len(), 1);
+    assert_eq!(items[0].id, id);
+    assert_eq!(items[0].revision, detailed.revision);
+    let compact = items[0].work_item.as_ref().unwrap();
+    assert!(compact.field_capabilities.is_none());
+    assert!(compact.evidence.is_empty());
+    Ok(())
+}
+
+#[test]
 fn work_item_planning_ipc_checks_writer_lock_and_keeps_evidence_read_only() -> Result<()> {
     use mcbtodo_domain::WorkItemPlanningEdit::SetEstimate;
 

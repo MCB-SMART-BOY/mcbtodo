@@ -25,6 +25,31 @@ const REMINDER: Id = Id::from_u128(7);
 const INBOX: Id = Id::from_u128(8);
 
 #[test]
+fn native_work_item_field_validation_reuses_the_typed_storage_rules() {
+    let fixture = Fixture::new();
+    let id = Id::from_u128(100);
+    let directory = fixture.root.path().join("work-items");
+    fs::create_dir(&directory).unwrap();
+    let path = directory.join(format!("{id}.md"));
+    for fields in [
+        "estimated_minutes: 0",
+        "active_period: {kind: date_span, start: 2026-11-26, through: 2026-11-25}",
+        "deadline: {kind: date, value: 2026-11-31}",
+        "time_blocks: [{when: {start: '2026-11-25T09:00:00+08:00', end: '2026-11-25T08:00:00+08:00', timezone: Asia/Shanghai}}]",
+        "time_blocks: [{when: {start: '2026-11-25T08:00:00Z', end: '2026-11-25T09:00:00Z', timezone: Asia/Shanghai}}]",
+        "workflow_revision: unvalidated-revision",
+        "evidence: [{run_id: invalid, step_index: 3}]",
+        "evidence: [{run_id: 70000000-0000-4000-8000-000000000001, step_index: -1}]",
+    ] {
+        let source =
+            format!("---\nschema: mcbtodo.work-item/v2\nid: {id}\n{fields}\n---\n# Native\n");
+        fs::write(&path, &source).unwrap();
+        assert!(Vault::load(fixture.root.path(), UTC).is_err(), "{fields}");
+        assert_eq!(fs::read_to_string(&path).unwrap(), source);
+    }
+}
+
+#[test]
 fn work_item_status_vocabulary_and_legacy_projections_are_exact() {
     use WorkItemStatus::{Archived, Cancelled, Completed, InProgress, Todo, WaitingReview};
     let states = [
@@ -248,7 +273,15 @@ fn work_item_planning_edits_hand_written_values_and_preserves_other_bytes() {
         let prefix = format!(
             "---\nschema: mcbtodo.work-item/v2\nid: {id}\nworkflow_revision: {hash}\nestimated_minutes: 15 # initial\n"
         );
-        let suffix = "# Keep this comment\ntags: [keep]\nevidence: [{run_id: 00000000-0000-0000-0000-000000000099, step_index: 2}]\n---\n# 手动标题\n\nKeep the body.\n";
+        let suffix = concat!(
+            "# Keep this comment\n",
+            "tags: [keep]\n",
+            "active_period: {kind: date_span, start: 2026-11-24, through: 2026-11-26}\n",
+            "deadline: {kind: date, value: 2026-11-25}\n",
+            "time_blocks: [{when: {start: '2026-11-25T15:00:00Z', end: '2026-11-25T16:00:00Z', timezone: UTC}, availability: free}]\n",
+            "evidence: [{run_id: 00000000-0000-0000-0000-000000000099, step_index: 2}]\n",
+            "---\n# 手动标题\n\nKeep the body.\n",
+        );
         let source = lines(&format!(
             "{prefix}planned_time: # time\n  start: '{start}'\n  end: '{end}'\n  timezone: UTC\n{suffix}"
         ));

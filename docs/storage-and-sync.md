@@ -88,27 +88,50 @@ prerequisite bytes again before replacing the target atomically. Native
 status updates preserve the body and other front matter and generate zero
 WorkUnit completion events.
 
-Native WorkItem planning uses optional `estimated_minutes` and `planned_time`
-fields. The estimate is a positive 32-bit unsigned integer in minutes. A plan
-is one `DateTimeSpan` with `start`, `end`, and `timezone`; its endpoints must be
-ordered and their RFC 3339 offsets must match the zone. Set operations use the
-effective local Vault timezone or, for a daemon-owned Vault, the daemon
-configuration. Estimates are independent of calendar reservations. A plan
-projects to one busy TimeBlock. Set and clear operations check the observed
-revision inside the writer lock and check the bytes again at publication.
-Same-value edits keep the revision and the bytes. Archived WorkItems accept
-only same-value planning writes.
+The detailed WorkItem query uses the same source UUID, hierarchy, status and
+source-byte revision as Outline. CLI `vault list-work-items --all-schemas` and
+`--id` and MCP `list_work_items` and `get_work_item` share this projection.
+The CLI list without filters still defaults to native rows. The Outline IPC
+keeps its compact row shape.
 
-The Evidence query returns recorded `workflow_revision` and ordered `evidence`
-for the selected UUID and Markdown revision. Native WorkItems and v1 WorkUnits
-use the same binding hash and run/step reference types. A v1 Task returns an
-empty list and no binding. The query reads Markdown without inspecting runtime
-traces or touching the completion journal. Explicit v1 completion still uses
-the existing Workflow Binding verification, append and replay paths. Native
-planning writes preserve any recorded binding and Evidence and produce no
-completion event.
-Editing native dependencies through commands and migrating v1 records are
-separate slices.
+| Field | v1 Task | v1 WorkUnit | v2 WorkItem |
+| --- | --- | --- | --- |
+| `estimated_minutes` | — | Optional `u32`, including zero | Optional positive `u32` |
+| `planned_time` | — | — | Optional `DateTimeSpan` |
+| `active_period` | Optional date or date-time span | — | Optional date or date-time span |
+| `deadline` | Optional date or date-time deadline | Optional date or date-time deadline | Optional date or date-time deadline |
+| `time_blocks` | — | Ordered blocks with availability | Ordered blocks with availability |
+| `depends_on` | — | Ordered v1 WorkUnit UUIDs | Ordered WorkItem UUIDs across schemas |
+| `workflow_revision` | — | Optional workflow revision hash | Optional workflow revision hash |
+| `evidence` | — | Ordered run/step references | Ordered run/step references |
+
+In `field_capabilities`, `no_corresponding_field` corresponds to the dashes
+in the table. `default` marks an unset optional field or empty list, including
+an explicitly empty value. The query omits their values and emits `present`
+for populated fields. `native_command_write` is `supported` only for v2
+`estimated_minutes` and `planned_time`, subject to the observed revision and
+lifecycle checks. The other fields are `unsupported` by native field-edit
+commands. Existing v1 commands and manual Markdown edits have their own rules.
+Both MCP tools are read-only.
+
+Estimates are independent of calendar reservations. `active_period` and
+`deadline` project as non-busy entries. `planned_time` projects to one busy
+time block, and each explicit `time_blocks` entry retains its `availability`
+(default `busy`). A `DateTimeSpan` has ordered `start` and `end` endpoints
+whose RFC 3339 offsets must match its `timezone`. The native set-plan command
+uses the effective Vault timezone. Set and clear operations check the
+observed revision under the writer lock and recheck bytes before publication.
+Same-value edits keep bytes and revision. Archived WorkItems accept only
+same-value planning writes.
+
+The Evidence query selects recorded values from the same projection. Its
+existing response supplies `evidence: []` and omits `workflow_revision` for
+v1 Tasks. A validated hash and UUID/step reference describe the Markdown
+record. Publication, authorization and successful-step trace checks belong to
+the workflow runtime and v1 completion path. Reads access only the Vault.
+Native planning and status edits preserve recorded binding and Evidence and
+generate zero v1 completion facts. v1 completion continues to verify its
+binding and Evidence and use its existing journal and replay path.
 
 `WorkflowHistoryStore` returns typed traversal traces and artifact metadata.
 The adapter decodes committed trace JSON in step order. The Daemon still

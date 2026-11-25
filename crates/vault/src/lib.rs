@@ -23,9 +23,10 @@ use chrono_tz::Tz;
 use document::Metadata;
 use mcbtodo_domain::{
     CalendarEntry, CalendarEvent, GraphError, Id, InboxEntry, Project, Task, TaskGraph, TaskStatus,
-    WorkItem, WorkItemLinks, WorkItemLocation, WorkItemOutline, WorkItemReadiness, WorkItemSource,
-    WorkItemStatus, WorkUnit, WorkUnitStatus, recurrence::Reminder, resolve_work_item_locations,
-    time::DateSpan, validate_work_item_dependencies,
+    WorkItem, WorkItemFieldAvailability, WorkItemFieldCapabilities, WorkItemFieldCapability,
+    WorkItemFieldWriteSupport, WorkItemLinks, WorkItemLocation, WorkItemOutline, WorkItemReadiness,
+    WorkItemSource, WorkItemStatus, WorkUnit, WorkUnitStatus, recurrence::Reminder,
+    resolve_work_item_locations, time::DateSpan, validate_work_item_dependencies,
 };
 
 #[derive(Debug)]
@@ -71,6 +72,63 @@ pub struct OutlineRow<'a> {
     pub project_id: Option<Id>,
     pub task_id: Option<Id>,
     pub work_item: Option<WorkItemOutline>,
+}
+
+fn field_capabilities(item: &WorkItemOutline) -> WorkItemFieldCapabilities {
+    use WorkItemFieldAvailability::{Default, NoCorrespondingField, Present};
+    use WorkItemFieldWriteSupport::{Supported, Unsupported};
+
+    let native = item.source == WorkItemSource::Native;
+    let legacy_unit = item.source == WorkItemSource::LegacyWorkUnit;
+    let field = |exists, present, writable| WorkItemFieldCapability {
+        availability: match (exists, present) {
+            (false, _) => NoCorrespondingField,
+            (true, false) => Default,
+            (true, true) => Present,
+        },
+        native_command_write: if writable { Supported } else { Unsupported },
+    };
+    WorkItemFieldCapabilities {
+        estimated_minutes: field(
+            native || legacy_unit,
+            item.estimated_minutes.is_some(),
+            native,
+        ),
+        planned_time: field(native, item.planned_time.is_some(), native),
+        active_period: field(!legacy_unit, item.active_period.is_some(), false),
+        deadline: field(true, item.deadline.is_some(), false),
+        time_blocks: field(native || legacy_unit, !item.time_blocks.is_empty(), false),
+        depends_on: field(native || legacy_unit, !item.depends_on.is_empty(), false),
+        workflow_revision: field(
+            native || legacy_unit,
+            item.workflow_revision.is_some(),
+            false,
+        ),
+        evidence: field(native || legacy_unit, !item.evidence.is_empty(), false),
+    }
+}
+
+fn outline_item(
+    source: WorkItemSource,
+    parent_id: Option<Id>,
+    status: WorkItemStatus,
+    readiness: WorkItemReadiness,
+) -> WorkItemOutline {
+    WorkItemOutline {
+        source,
+        parent_id,
+        status,
+        readiness: Some(readiness),
+        estimated_minutes: None,
+        planned_time: None,
+        active_period: None,
+        deadline: None,
+        time_blocks: Vec::new(),
+        depends_on: Vec::new(),
+        workflow_revision: None,
+        evidence: Vec::new(),
+        field_capabilities: None,
+    }
 }
 
 impl Vault {
@@ -163,6 +221,13 @@ impl Vault {
             }));
         }
         for (&id, doc) in &self.work_items {
+            append_plan(
+                &mut entries,
+                id,
+                &doc.title,
+                doc.data.active_period,
+                doc.data.deadline,
+            );
             if let Some(when) = doc.data.planned_time {
                 entries.push(CalendarEntry::time_block(
                     id,
@@ -171,6 +236,9 @@ impl Vault {
                     mcbtodo_domain::Availability::Busy,
                 ));
             }
+            entries.extend(doc.data.time_blocks.iter().map(|block| {
+                CalendarEntry::time_block(id, &doc.title, block.when, block.availability)
+            }));
         }
         for (id, doc) in &self.events {
             if doc.data.recurrence.is_some() {
@@ -219,7 +287,7 @@ impl Vault {
     pub fn outline(&self) -> Vec<OutlineRow<'_>> {
         let mut children = BTreeMap::<Option<Id>, Vec<_>>::new();
         for &id in self.work_item_locations.keys() {
-            let row = self.work_item_row(id).expect("validated WorkItem");
+            let row = self.outline_work_item_row(id).expect("validated WorkItem");
             let parent_id = row.work_item.as_ref().expect("WorkItem metadata").parent_id;
             children
                 .entry(parent_id.or(row.project_id))
@@ -245,8 +313,7 @@ impl Vault {
         rows
     }
 
-    /// Returns a unified WorkItem row by UUID, with the same identity and location as Outline.
-    pub fn work_item_row(&self, id: Id) -> Option<OutlineRow<'_>> {
+    fn outline_work_item_row(&self, id: Id) -> Option<OutlineRow<'_>> {
         let location = *self.work_item_locations.get(&id)?;
         let readiness = self.work_item_readiness(id)?;
         let blocked = matches!(readiness, WorkItemReadiness::Blocked { .. });
@@ -258,12 +325,14 @@ impl Vault {
                 blocked,
                 None,
                 Some(WorkItemOutline {
-                    source: WorkItemSource::Native,
-                    parent_id: doc.data.parent_id,
-                    status: doc.data.status,
-                    readiness: Some(readiness),
-                    estimated_minutes: doc.data.estimated_minutes,
+                    estimated_minutes: doc.data.estimated_minutes.map(u32::from),
                     planned_time: doc.data.planned_time,
+                    ..outline_item(
+                        WorkItemSource::Native,
+                        doc.data.parent_id,
+                        doc.data.status,
+                        readiness,
+                    )
                 }),
             )
         } else if let Some(doc) = self.tasks.get(&id) {
@@ -273,14 +342,12 @@ impl Vault {
                 location,
                 false,
                 Some(id),
-                Some(WorkItemOutline {
-                    source: WorkItemSource::LegacyTask,
-                    parent_id: None,
-                    status: doc.data.status.into(),
-                    readiness: Some(readiness),
-                    estimated_minutes: None,
-                    planned_time: None,
-                }),
+                Some(outline_item(
+                    WorkItemSource::LegacyTask,
+                    None,
+                    doc.data.status.into(),
+                    readiness,
+                )),
             )
         } else {
             let doc = self.units.get(&id)?;
@@ -290,17 +357,60 @@ impl Vault {
                 location,
                 self.graph.blocked(id),
                 Some(doc.data.parent_task_id),
-                Some(WorkItemOutline {
-                    source: WorkItemSource::LegacyWorkUnit,
-                    parent_id: Some(doc.data.parent_task_id),
-                    status: doc.data.status.into(),
-                    readiness: Some(readiness),
-                    estimated_minutes: None,
-                    planned_time: None,
-                }),
+                Some(outline_item(
+                    WorkItemSource::LegacyWorkUnit,
+                    Some(doc.data.parent_task_id),
+                    doc.data.status.into(),
+                    readiness,
+                )),
             )
         };
         Some(row)
+    }
+
+    /// Returns WorkItem query rows in Outline order. Outline itself keeps the
+    /// compact IPC shape so unbounded Evidence or block lists cannot grow its rows.
+    pub fn work_item_rows(&self) -> impl Iterator<Item = OutlineRow<'_>> {
+        self.outline().into_iter().filter_map(|mut row| {
+            self.add_work_item_fields(row.id, row.work_item.as_mut()?);
+            Some(row)
+        })
+    }
+
+    /// Returns the same WorkItem query projection for a single UUID.
+    pub fn work_item_row(&self, id: Id) -> Option<OutlineRow<'_>> {
+        let mut row = self.outline_work_item_row(id)?;
+        self.add_work_item_fields(id, row.work_item.as_mut()?);
+        Some(row)
+    }
+
+    fn add_work_item_fields(&self, id: Id, item: &mut WorkItemOutline) {
+        match item.source {
+            WorkItemSource::Native => {
+                let native = &self.work_items[&id].data;
+                item.active_period = native.active_period;
+                item.deadline = native.deadline;
+                item.time_blocks.clone_from(&native.time_blocks);
+                item.depends_on.clone_from(&native.depends_on);
+                item.workflow_revision.clone_from(&native.workflow_revision);
+                item.evidence.clone_from(&native.evidence);
+            }
+            WorkItemSource::LegacyTask => {
+                let task = &self.tasks[&id].data;
+                item.active_period = task.active_period;
+                item.deadline = task.deadline;
+            }
+            WorkItemSource::LegacyWorkUnit => {
+                let unit = &self.units[&id].data;
+                item.estimated_minutes = unit.estimated_minutes;
+                item.deadline = unit.deadline;
+                item.time_blocks.clone_from(&unit.time_blocks);
+                item.depends_on.clone_from(&unit.depends_on);
+                item.workflow_revision.clone_from(&unit.workflow_revision);
+                item.evidence.clone_from(&unit.evidence);
+            }
+        }
+        item.field_capabilities = Some(field_capabilities(item));
     }
 
     fn work_item_status(&self, id: Id) -> Option<WorkItemStatus> {
