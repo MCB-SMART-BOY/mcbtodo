@@ -325,14 +325,16 @@ fn oversized_worker_trace_fails_run_and_invalidates_started_attempt() -> Result<
         exit: None,
     };
 
-    runtime.finish_worker_job(
-        &worker,
-        JobResult {
+    runtime.execution().finish_worker(
+        &worker.attempt,
+        &worker.job,
+        Ok(WorkerResult::Finished(JobResult {
             outcome: NodeOutcome::Failed {
                 message: "x".repeat(mcbtodo_protocol::worker::MAX_WORKER_FRAME_BYTES as usize),
             },
             artifact: None,
-        },
+        })),
+        None,
         Duration::ZERO,
     )?;
 
@@ -2210,14 +2212,16 @@ fn result_commit_failure_becomes_unknown_without_replay_after_restart() -> Resul
          BEGIN SELECT RAISE(ABORT, 'injected result commit failure'); END;",
     )?;
 
-    runtime.finish_worker_job(
-        &worker,
-        JobResult {
+    runtime.execution().finish_worker(
+        &worker.attempt,
+        &worker.job,
+        Ok(WorkerResult::Finished(JobResult {
             outcome: NodeOutcome::Succeeded {
                 outputs: Default::default(),
             },
             artifact: None,
-        },
+        })),
+        None,
         Duration::ZERO,
     )?;
     assert_eq!(runtime.run(id)?.state, RunState::OutcomeUnknown);
