@@ -1,0 +1,13 @@
+command: cargo xtask smoke --bin-dir /home/example/orca/workspaces/mcbtodo/workflow-application-service/target/workflow-application-checks.3qLTUi/bin --sandbox
+    Finished `dev` profile [unoptimized + debuginfo] target(s) in 0.03s
+     Running `target/debug/xtask smoke --bin-dir /home/example/orca/workspaces/mcbtodo/workflow-application-service/target/workflow-application-checks.3qLTUi/bin --sandbox`
+Historical workflow 8d5ddf699a28efec6810f26b71b2aa6cb0b665d0b8be6dbcf3a60b5f750465a9 preserved its run, WorkUnit Evidence, completion and proposal
+Vault journey preserved Inbox 60000000-0000-4000-8000-000000000021, Task 066286fa-8aac-5a97-8d11-9567a6c2fb99 and both proposal decisions
+mcbtodo-daemon: Vault reload rejected; retaining last valid snapshot: loading Vault at /tmp/.tmpgxf9ab/home/.mcbtodo/vault: parsing /tmp/.tmpgxf9ab/home/.mcbtodo/vault/projects/watch-smoke/project.md: expected opening --- on line 1
+mcbtodo-daemon: loading outline: parsing /tmp/.tmpgxf9ab/home/.mcbtodo/vault/projects/watch-smoke/project.md: expected opening --- on line 1
+mcbtodo-daemon: sending response: IPC I/O error: Broken pipe (os error 32)
+mcbtodo-daemon: sending response: IPC I/O error: Broken pipe (os error 32)
+mcbtodo-daemon: run_id=6c2116d2-fab2-4e7f-8780-91db7c1766ee attempt_id=b034fbff-fc58-438d-9dcb-475c0683b67f provider_id=mcbtodo-stdio-plugin outcome=outcome_unknown
+mcbtodo-daemon: run_id=1e2ab4f8-2699-496d-ac63-baaaefe64bfc attempt_id=615b3448-a04b-4f0c-9906-7f5e296474f4 provider_id=mcbtodo-stdio-plugin outcome=outcome_unknown
+Workspace smoke test passed
+exit=0

@@ -38,6 +38,16 @@
 
 存储按 `FocusStore`、`TimerStore`、`WorkflowRunStore`、`CompletionEventStore`、`ProposalStore`、`AgentBudgetStore`、`NotificationStore` 等业务职责切分，依据事务范围合并相关操作。核心不接受任意 SQL、连接、statement、row 或适配器事务。RunStore 负责原子领取、Start fencing、结果提交与未知结果标记。SQLite adapter 保留既有 schema 及状态。定义可检查的 schema version、失败恢复和迁移测试，避免重建用户数据。Memory、Postgres 和远端实现基于真实需求。
 
+Workflow 运行用例通过 Application 命令和现有业务仓储验证。用同一场景直调
+Application 和旧 IPC，再用 `smoke-workflow-history` 接续旧二进制写入的历史
+Revision、等待状态与审批令牌。用 sandbox smoke 验证 Worker、调度和 IPC，
+用 `smoke-vault-journey` 验证 CLI、MCP、TUI 与备份恢复。记录实际运行平台和
+候选提交。[验收记录](../../evidence/workflow-application/REPORT.md)
+
+后续 Proposal 切片从 Client 的提案入队、审查和应用接入，提取能在独占锁内
+读写提案记录的文件端口。复用过期审查、`Applying`、回执恢复和 Inbox 旅程。
+MCP 提交待人工处理的提案，CLI 和 TUI 提供审查决定，Vault 保有 Markdown 写锁。
+
 每个后端说明 transactions、atomic batch、durable cursor、snapshot、concurrent read、watch 中的可保证能力。所需能力缺失时明确诊断。存储测试覆盖原子 commit、rollback、游标续读、重启恢复、幂等插入、并发读写、快照导出和验证。沙箱测试覆盖 workspace 隔离、只读挂载、输出上限、超时、进程树清理、网络策略和不支持能力时的拒绝。
 
 ### Provider 路由和 ResourceScheduler

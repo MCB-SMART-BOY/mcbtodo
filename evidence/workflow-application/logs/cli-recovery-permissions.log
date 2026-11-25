@@ -1,0 +1,3 @@
+command: bash evidence/workflow-application/cli-recovery.sh target/workflow-application-checks.Rj8hOW/bin
+mcbtodo: /tmp/mcbtodo-cli-recovery.LdMlC0/home/.mcbtodo must deny group and other access
+exit=1

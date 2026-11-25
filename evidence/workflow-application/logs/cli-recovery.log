@@ -1,0 +1,34 @@
+command: bash /home/example/orca/workspaces/mcbtodo/workflow-application-service/evidence/workflow-application/cli-recovery.sh /home/example/orca/workspaces/mcbtodo/workflow-application-service/target/workflow-application-checks.3qLTUi/bin
+Config: /tmp/mcbtodo-cli-recovery.7heuy7/home/.config/mcbtodo/config.toml
+Vault: /tmp/mcbtodo-cli-recovery.7heuy7/home/.mcbtodo/vault
+true
+{
+  "id": "013d2b30-de67-4767-bd90-116a15cb5bf8",
+  "revision": "4c73614e9597b83f38661f826c7e7c13f4a6da2e454db08764578ff13268b8e8",
+  "due_at": null,
+  "schedule_id": null,
+  "state": "running",
+  "current_node": "test",
+  "step_count": 0,
+  "detail": null
+}
+/home/example/orca/workspaces/mcbtodo/workflow-application-service/evidence/workflow-application/cli-recovery.sh: line 85: 367925 Killed                     env HOME="$fixture_home" "$bin_dir/mcbtodo-daemon" >> "$temp/daemon.log" 2>&1
+Interrupted test daemon exit=137
+{
+  "id": "013d2b30-de67-4767-bd90-116a15cb5bf8",
+  "revision": "4c73614e9597b83f38661f826c7e7c13f4a6da2e454db08764578ff13268b8e8",
+  "due_at": null,
+  "schedule_id": null,
+  "state": "outcome_unknown",
+  "current_node": "test",
+  "step_count": 0,
+  "detail": "Interrupted while a worker could have executed this node"
+}
+true
+mcbtodo: Conflict: This run already has an operator resolution
+Duplicate resolve exit=1
+mcbtodo: Conflict: This run already has an operator resolution
+true
+true
+true
+exit=0

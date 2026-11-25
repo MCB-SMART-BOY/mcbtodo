@@ -19,11 +19,11 @@ TUI 退出后后台任务继续运行。Daemon 委派脚本和 Agent 节点给�
 | `mcbtodo-platform` (`crates/platform`) | 用户路径和配置、Linux Unix socket 客户端及 peer 身份验证。 |
 | `mcbtodo-protocol` (`crates/protocol`) | 本机 Unix socket 的计时、日历查询和工作流等请求与响应，以及 Daemon 与单次 Worker 之间有界、带 attempt 身份的消息契约。 |
 | `mcbtodo-storage-sqlite` (`crates/storage-sqlite`) | Daemon 使用工作流运行、调度、通知和专注会话的持久化接口。Vault 使用完成意图、提交、游标读取和快照验证接口。SQLite 连接由适配器持有。 |
-| `mcbtodo-application` (`crates/application`) | 共享 Vault 业务命令、查询投影，以及工作流校验、模拟和 revision 发布用例。依赖 domain、Vault 和 workflow。 |
-| `mcbtodo-client` (`crates/client`) | CLI 与 TUI 共用的 Daemon 调用、提案队列、Agent 配置摘要及少量共用格式化。 |
+| `mcbtodo-application` (`crates/application`) | 共享 Vault 命令和查询、工作流 Revision 发布与运行决策。通过业务端口委派运行持久化。 |
+| `mcbtodo-client` (`crates/client`) | 共用 Daemon 调用、提案队列及审查和应用协调、Agent 配置摘要及少量共用格式化。 |
 | `mcbtodo-tui` (`crates/tui`) | 终端会话、按键与命令输入、展示模型、Ratatui 渲染和交互表单。 |
 | `mcbtodo` (`apps/mcbtodo`) | 命令行参数解析、默认 TUI 装配、CLI、MCP 和备份恢复入口。 |
-| `mcbtodo-daemon` (`apps/mcbtodo-daemon`) | 单用户守护进程。管理计时、持久化调度、审批和工作流执行；为每个可执行节点启动并监督一个 Worker 子进程，独占运行队列及结果提交。 |
+| `mcbtodo-daemon` (`apps/mcbtodo-daemon`) | 单用户守护进程。装配计时、工作流队列、存储、时钟与旧 IPC，按容量调度并监督 Worker 子进程。 |
 | `mcbtodo-worker` (`apps/mcbtodo-worker`) | 按单次 attempt 运行的 Linux Worker。通过受限协议接收固定输入，复用 Agent 与脚本执行适配器，不拥有队列、Vault 或运行数据库。 |
 | `mcbtodo-xtask` (`xtask`) | 仓库检查、隔离及 systemd 冒烟测试、发行打包、开发用 AI harness 与 workflow 的选择和准备；仅供仓库开发，不发布到 crates.io。 |
 
@@ -34,7 +34,7 @@ SHA-256 后，只将快照交给支持该语义版本的编译器。Daemon 运�
 crate 的完整命名规则见[命名规范](naming.md)。
 所有文档的用途和变更同步规则见[文档索引](README.md)。
 
-定时规则定义和编译由 `mcbtodo-workflow` 持有。Daemon 注册时与 SQLite
+定时规则定义和编译由 `mcbtodo-workflow` 持有。Application 注册时与 SQLite
 恢复调度时共用 `Trigger::clock_schedule`，协议使用同一套可序列化类型。
 SQLite 将生成运行和推进调度游标放在同一事务内。
 
@@ -72,11 +72,11 @@ Daemon 的客户端投影查询仍从当前 Markdown 加载校验后的数据，
 ## 执行进程边界
 
 Daemon 为每个 Script 或 Agent 节点的 attempt 启动独立的本机 Worker。
-Daemon 负责排队、授权、预算、状态推进和结果提交。它通过有界协议提供绑定
-不可变 workflow revision 的源码字节。RunStore 持久化 Started 后，Daemon
-才发送 Start。结果须匹配 attempt 的 run、revision、node、步骤与 epoch，
-由 Daemon 持久化。Worker 通过共享执行适配器执行节点，队列、Vault 写入与
-运行数据库由宿主或 Vault 自身管理。
+Application 负责运行命令、授权校验、固定 Revision 与轨迹求值、Host 步骤推进、
+Attempt 领取及结果判定。Daemon 调度器保有容量和队列轮转，Worker 监督器通过有界
+协议发送固定 Revision 的源码字节并验证回帧身份。RunStore 持久化 Started 后，
+Daemon 才发送 Start。SQLite 事务核对 attempt 的 run、revision、node、步骤与
+epoch，在同一事务提交步骤、工件、预算结算与运行推进。
 
 Daemon 监督子进程、取消并回收 Linux 进程组。Worker 启动时安装父进程死亡
 信号并核验 Daemon PID。未决 attempt 会在启动恢复时失效，已释放的工作若
@@ -99,6 +99,18 @@ CLI 的 Vault 写命令从已加载快照取得乐观并发控制 token 时使�
 | Linux TUI，默认 Vault | 启动时建立服务投影缓存。Month、Week、Day、Agenda、Timeline、大纲、全局搜索、Inbox 列表及分流、Graph 浏览及依赖预览和确认走 IPC。Task 捕获、Project、Deadline 快速创建、全天事件、单次提醒、WorkUnit 时间块和现有截止日期编辑也走 IPC。默认 Vault 的文件监听由 Daemon 持有。 |
 | Linux TUI，外部 Vault，以及非 Linux TUI | 使用本地 Vault 投影和可用的前台编辑功能。外部 Vault 没有独立后台服务。 |
 | MCP | stdio 服务通过共享用例读取选定 Vault。在支持私有队列的平台，业务写入提案需人工批准。批准工作流快照只发布内容寻址 revision，执行授权与入队各有独立入口。 |
+
+`workflow_ipc` 将既有请求、响应和错误类别映射到 Application 的 `WorkflowCommand`、
+`WorkflowCommandResult` 和 `WorkflowCommandError`。CLI 提供 `workflow run`、
+`inspect`、`resolve`、`runs`、`trace`、`artifact`、`approve`、`reject`、`cancel`、
+`authorize-script`、`revoke-script` 和 `schedule`。TUI 的 Workflow 视图提供列表、
+详情、逐步轨迹和审批确认，通过共享客户端走同一 IPC。MCP 的工作流写入入口
+`propose_workflow_draft` 提交精确快照供人工审查。
+
+Client 的 `proposal::Queue` 持有提案文件锁，核对审查快照并协调 `Applying`、
+结果回执与备份。`Queue::apply` 通过 Application 的 Workflow 发布用例写入精确
+Revision。后续 Proposal 切片从 `proposal::submit` 所委派的入队路径、`Queue::review`、
+`reject` 与 `apply` 接入，把队列决策与文件持久化分开。
 
 CLI 和 TUI 共用[客户端 IPC 模块](../crates/client/src/daemon_client.rs)中的
 请求处理。日历、大纲、文档路径、截止日期、Inbox 和依赖图提供类型化调用，
@@ -285,8 +297,8 @@ Daemon 启动时打开工作流和专注数据库，并向 Runtime 和 Timer 注
 `RunStore` 组合调度、完成事件消费、依赖交付、预算、工件和通知持久化，
 保持原有事务范围。`FocusStore` 保存专注会话及中断恢复检查点。计时模式和
 实时工时计算由 Timer 管理。
-Daemon 通过 `WorkflowRunCatalog` 查询、分页和幂等入队。SQLite 在写事务中
-创建或读取同一 UUID 的运行。Daemon 校验发布版本，并检查返回的运行与请求
+Application 通过 `WorkflowRunCatalog` 查询、分页和幂等入队。SQLite 在写事务中
+创建或读取同一 UUID 的运行。Application 校验发布版本，并检查返回的运行与请求
 在 revision、计划时间和触发来源上是否一致。
 `WorkflowHistoryStore` 返回有类型的轨迹、工件元数据和有界数据块。
 `NotificationStore` 提供分页、提醒领取和终态通知水位。通知 DTO 由端口定义，

@@ -16,6 +16,9 @@ implementation and its tests, then update the affected documents together.
   not implementation claims.
 - [Architecture acceptance assessment](architecture-assessment.md): source
   audit, dated CI and smoke evidence, and outstanding acceptance gaps.
+- [Workflow Application acceptance record](../evidence/workflow-application/REPORT.md):
+  fixed revisions, executable checks, entry-point coverage, and the Proposal
+  follow-up.
 - [Naming and publication](naming.md): Cargo package names, binaries, and
   crates.io readiness.
 - [License and third-party material](licensing.md): the project's

@@ -1,0 +1,5 @@
+command: cargo xtask smoke-vault-journey --bin-dir /home/example/orca/workspaces/mcbtodo/workflow-application-service/target/workflow-application-checks.3qLTUi/bin
+    Finished `dev` profile [unoptimized + debuginfo] target(s) in 0.03s
+     Running `target/debug/xtask smoke-vault-journey --bin-dir /home/example/orca/workspaces/mcbtodo/workflow-application-service/target/workflow-application-checks.3qLTUi/bin`
+Vault journey preserved Inbox 60000000-0000-4000-8000-000000000021, Task 066286fa-8aac-5a97-8d11-9567a6c2fb99 and both proposal decisions
+exit=0
