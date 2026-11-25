@@ -16,6 +16,8 @@ mod timer;
 mod worker_process;
 #[cfg(target_os = "linux")]
 mod worker_supervisor;
+#[cfg(target_os = "linux")]
+mod workspace_service;
 
 use anyhow::Result;
 use clap::{Parser, Subcommand};

@@ -224,6 +224,24 @@ dedupe, IPC decisions, and Worker result fencing. Focused tests cover due-time
 boundaries, pages of blocked work, capacity release, class rotation, and
 restart-safe occurrence delivery.
 
+## Runtime Phase 1 WorkspaceService extraction (2026-11-25)
+
+The daemon loop now owns a `WorkspaceService` alongside Workflow Runtime.
+WorkspaceService registers the Vault watcher before the initial load and
+publishes the loaded Vault, its Reminder definitions, and their generation
+together after successful validation. Invalid edits advance the IPC watch
+version while the published snapshot and generation remain stable.
+
+On Linux AArch64, a synthetic Vault regression verified that a valid edit
+publishes a new snapshot, an invalid edit preserves the last valid snapshot
+and Reminder definitions, and a later repair clears the error and advances
+the generation. A temporary daemon process with its own HOME verified the
+existing `VaultWatch`, Outline, and DocumentSource IPC responses before and
+after repair and a project directory move. The same process verified that
+a new due Reminder waits for successful validation, then enters the durable
+Inbox and reaches a test `notify-send` helper. Follow-up edits in the moved
+directory also invalidated the watch version.
+
 ## Release preparation refresh (2026-11-23)
 
 The current workspace passed the first-release package preparation checks on

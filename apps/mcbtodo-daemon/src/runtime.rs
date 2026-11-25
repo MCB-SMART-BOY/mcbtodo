@@ -15,7 +15,7 @@ use std::collections::BTreeMap;
 use anyhow::{Context, Result, ensure};
 #[cfg(test)]
 use chrono::Utc;
-use mcbtodo_application::{ReminderSummary, VaultCommands, VaultQueries, project_reminders};
+use mcbtodo_application::{VaultCommands, VaultQueries};
 use mcbtodo_domain::Task;
 use mcbtodo_platform::WorkspacePaths;
 use mcbtodo_ports::process::ProcessLauncher;
@@ -29,14 +29,13 @@ use mcbtodo_ports::workflow::{
     WorkflowStorageCapabilities,
 };
 use mcbtodo_protocol::{
-    ErrorCode, Response, VaultWatchStatus, wire,
+    ErrorCode, Response, wire,
     worker::{ScriptRunner as WorkerScriptRunner, WorkerArtifact, WorkerJob, WorkerOutcome},
     workflow::{Overlap, ScheduleSummary, WorkflowRequest, WorkflowResponse},
 };
-#[cfg(test)]
-use mcbtodo_vault::VaultStore;
 use mcbtodo_vault::WriteError;
-use mcbtodo_vault::{Vault, VaultWatcher};
+#[cfg(test)]
+use mcbtodo_vault::{Vault, VaultStore};
 #[cfg(test)]
 use mcbtodo_workflow::NodeStatus;
 use mcbtodo_workflow::{
@@ -68,17 +67,6 @@ use crate::worker_supervisor::{
     WORKER_CONTROL_DELIVERY_TIMEOUT, WORKER_RESULT_DRAIN_GRACE, WORKER_START_TIMEOUT, WorkerSlot,
     attempt_identity, read_worker_messages, release_worker,
 };
-const VAULT_WATCH_POLL: Duration = Duration::from_secs(1);
-
-fn load_vault_snapshot(paths: &WorkspacePaths) -> Result<Vault> {
-    let config = paths
-        .load_config()
-        .context("loading workspace configuration")?;
-    let root = paths.vault_root();
-    Vault::load(&root, config.timezone)
-        .with_context(|| format!("loading Vault at {}", root.display()))
-}
-
 pub struct Runtime {
     store: Box<dyn WorkflowRepository + Send>,
     revisions: RevisionStore,
@@ -86,12 +74,6 @@ pub struct Runtime {
     scheduler: Scheduler,
     workers: WorkerSupervisor,
     completions: CompletionPoller,
-    vault_watcher: Option<VaultWatcher>,
-    vault_watch_version: Uuid,
-    validated_vault: Option<Vault>,
-    reminders: Vec<ReminderSummary>,
-    vault_generation: u64,
-    last_vault_error: Option<String>,
 }
 
 fn require_workflow_storage(capabilities: WorkflowStorageCapabilities) -> Result<()> {
@@ -118,10 +100,6 @@ struct JobResult {
 struct UncertainWrite(#[source] WriteError);
 
 impl Runtime {
-    pub(super) fn paths(&self) -> &WorkspacePaths {
-        &self.paths
-    }
-
     #[cfg(test)]
     pub(super) fn open_for_test(state_dir: &Path) -> Result<Self> {
         Self::open_with_paths(state_dir, WorkspacePaths::from_home(state_dir.to_owned()))
@@ -148,48 +126,14 @@ impl Runtime {
         worker_slots: u8,
     ) -> Result<Self> {
         require_workflow_storage(store.capabilities())?;
-        let vault_watcher = match VaultWatcher::new(&paths.vault_root()) {
-            Ok(watcher) => Some(watcher),
-            Err(error) => {
-                eprintln!("mcbtodo-daemon: Vault auto-validation unavailable: {error:#}");
-                None
-            }
-        };
-        let (validated_vault, reminders) = match load_vault_snapshot(&paths) {
-            Ok(vault) => {
-                let reminders = project_reminders(&vault);
-                (Some(vault), reminders)
-            }
-            Err(error) => {
-                eprintln!("mcbtodo-daemon: validating Vault: {error:#}");
-                (None, Vec::new())
-            }
-        };
         Ok(Self {
             store: Box::new(store),
             revisions: RevisionStore::new(state_dir),
             scheduler: Scheduler::default(),
             workers: WorkerSupervisor::new(worker_launcher, worker_slots),
             completions: CompletionPoller::new(paths.clone()),
-            vault_watcher,
-            vault_watch_version: Uuid::new_v4(),
-            validated_vault,
-            reminders,
-            vault_generation: 0,
-            last_vault_error: None,
             paths,
         })
-    }
-
-    pub fn reminder_snapshot(&self) -> (u64, &[ReminderSummary]) {
-        (self.vault_generation, &self.reminders)
-    }
-
-    pub fn vault_watch_status(&self) -> VaultWatchStatus {
-        VaultWatchStatus {
-            version: self.vault_watch_version,
-            watching: self.vault_watcher.is_some(),
-        }
     }
 
     pub fn notifications(&self) -> &dyn NotificationStore {
@@ -206,11 +150,16 @@ impl Runtime {
             .into_iter()
             .chain(worker_wait)
             .chain(self.completions.wait_timeout(self.store.as_ref())?)
-            .chain(self.vault_watcher.as_ref().map(|_| VAULT_WATCH_POLL))
             .min())
     }
 
+    #[cfg(test)]
     pub fn tick(&mut self) -> Result<()> {
+        self.poll_workers_and_triggers()?;
+        self.advance_pending()
+    }
+
+    pub fn poll_workers_and_triggers(&mut self) -> Result<()> {
         let cancelling: HashSet<_> = self
             .workers
             .run_ids()
@@ -225,9 +174,11 @@ impl Runtime {
             self.handle_supervisor_event(event)?;
         }
         self.scheduler.dispatch_clock(self.store.as_mut())?;
-        self.completions.tick(self.store.as_ref())?;
-        self.refresh_vault_snapshot();
-        // Handling Ready above restores its slot before testing capacity.
+        self.completions.tick(self.store.as_ref())
+    }
+
+    pub fn advance_pending(&mut self) -> Result<()> {
+        // Worker polling handles Ready and restores its slot before admission.
         if let Some(run) = self.scheduler.admit(
             self.store.as_ref(),
             &self.revisions,
@@ -237,42 +188,6 @@ impl Runtime {
                 .context("advancing pending workflow run")?;
         }
         Ok(())
-    }
-
-    fn refresh_vault_snapshot(&mut self) {
-        let changed = match self.vault_watcher.as_mut() {
-            Some(watcher) => match watcher.changed() {
-                Ok(changed) => changed,
-                Err(error) => {
-                    eprintln!("mcbtodo-daemon: Vault watcher stopped: {error:#}");
-                    self.vault_watcher = None;
-                    false
-                }
-            },
-            None => false,
-        };
-        if !changed {
-            return;
-        }
-        // Projections also need to see a failed validation and the subsequent repair.
-        self.vault_watch_version = Uuid::new_v4();
-        match load_vault_snapshot(&self.paths) {
-            Ok(vault) => {
-                self.reminders = project_reminders(&vault);
-                self.validated_vault = Some(vault);
-                self.vault_generation = self.vault_generation.wrapping_add(1);
-                self.last_vault_error = None;
-            }
-            Err(error) => {
-                let message = format!("{error:#}");
-                if self.last_vault_error.as_ref() != Some(&message) {
-                    eprintln!(
-                        "mcbtodo-daemon: Vault reload rejected; retaining last valid snapshot: {message}"
-                    );
-                    self.last_vault_error = Some(message);
-                }
-            }
-        }
     }
 
     pub fn handle(&mut self, request: WorkflowRequest) -> Response {

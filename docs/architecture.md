@@ -55,11 +55,19 @@ socket 和对端身份。
 相关限制与后续验收项见[架构验收评估](architecture-assessment.md)。
 
 CLI、TUI 和 Daemon 在入口解析 `WorkspacePaths` 并传给下游组件。
-Daemon 的 watcher、提醒和 WorkUnit 完成事件触发器绑定默认 Vault。
-Daemon 和本地模式的 TUI 分别使用 Vault 的去抖文件监听，校验并保留最后有效快照。连接模式的 TUI 在后台查询 Daemon 的 Vault 变更标记。
-Daemon 的提醒扫描从其监听快照取得定义，每次客户端投影查询则单独加载
-当前 Markdown。工作流的 `task.create` 由 Daemon 事件循环通过共享应用
-用例写入默认 Vault。
+Daemon 的 `WorkspaceService` 与 Workflow `Runtime` 同处一个事件循环。
+`WorkspaceService` 先注册默认 Vault 的去抖监听，再加载首份快照。监听到
+变动时，服务更新 `VaultWatch` 变更标记。校验成功时一起发布 Vault 和 Reminder
+定义并推进快照代际。校验失败时保留上次有效快照和代际，并记录错误。
+Reminder 扫描使用该代际丢弃过期的扫描结果。
+
+事件循环先处理 Worker 和触发器，再轮询 WorkspaceService，随后接纳待运行的
+Workflow、处理 Reminder 和 IPC。连接模式的 TUI 在后台查询 `VaultWatch`。
+Daemon 的客户端投影查询仍从当前 Markdown 加载校验后的数据，能读到前一条
+请求已经确认的写入。当前 Markdown 无效时，投影请求返回原有错误。TUI 本地
+模式继续使用 Vault 的去抖监听。Workflow 的 `task.create` 和 WorkUnit 完成事件
+触发器仍绑定默认 Vault。Daemon 循环继续使用共享应用用例写入 Vault，由 Vault
+写锁和修订令牌约束写入。
 
 ## 执行进程边界
 

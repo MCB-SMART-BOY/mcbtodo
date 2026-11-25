@@ -63,6 +63,11 @@ Completion Event、去重、IPC 和恢复语义继续由原有持久边界负责
 有界并发。通用调度端口应在出现实际的优先级、跨资源配额或其他资源选择需求时
 提取。
 
+- WorkspaceService 的边界验收覆盖默认 Vault 的有效更新、无效编辑与自动修复，
+  以及移动目录后重新接收文件事件。分别检查 `VaultWatch` 的失效标记和 Reminder
+  的快照代际。用临时 HOME 启动真实 Daemon，沿用 Unix IPC 验证当前投影、源路径
+  和 Reminder Inbox，使用临时通知助手验证桌面投递。保留事件循环的处理顺序
+  以及现有 IPC 写锁、修订检查和读到已确认写入的回归。
 - 元数据记录 `provider_id`、`provider_version`、`protocol_version`、capabilities、supported platforms、required permissions、resource limits、health。区分静态平台支持、运行时可用性与宿主授权。
 - 调度请求记录 request ID、idempotency key、priority、deadline、cancellation token、所需能力、workspace root、网络/文件系统策略和预算。预算包括 wall-clock、最大输出、并发额度、CPU 或执行额度、网络、读写范围、副作用和适用的 token/费用。区分宿主强制、Provider 保证、仅检测和不支持的约束。
 - 检查能力、平台、策略与预算后选择 Provider、建立 Attempt、管理取消和 deadline、归一化结果和处理失败。宿主保留结果授权及不确定结果判断。
