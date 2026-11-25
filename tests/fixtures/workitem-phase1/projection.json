@@ -1,0 +1,200 @@
+{
+  "02051d37-d7d9-4331-88f5-ce38a1a36f05": {
+    "depth": 1,
+    "parent_id": null,
+    "project_id": "10000000-0000-4000-8000-000000000001",
+    "readiness": {
+      "kind": "ready"
+    },
+    "source": "legacy_task",
+    "status": "todo",
+    "title": "Weekly review"
+  },
+  "20000000-0000-4000-8000-000000000001": {
+    "depth": 1,
+    "parent_id": null,
+    "project_id": "10000000-0000-4000-8000-000000000001",
+    "readiness": {
+      "kind": "ready"
+    },
+    "source": "legacy_task",
+    "status": "in_progress",
+    "title": "内存管理"
+  },
+  "20000000-0000-4000-8000-000000000002": {
+    "depth": 1,
+    "parent_id": null,
+    "project_id": "10000000-0000-4000-8000-000000000001",
+    "readiness": {
+      "kind": "ready"
+    },
+    "source": "legacy_task",
+    "status": "in_progress",
+    "title": "移植检查 / Portability check"
+  },
+  "30000000-0000-4000-8000-000000000001": {
+    "depth": 2,
+    "parent_id": "20000000-0000-4000-8000-000000000001",
+    "project_id": "10000000-0000-4000-8000-000000000001",
+    "readiness": {
+      "kind": "not_applicable"
+    },
+    "source": "legacy_work_unit",
+    "status": "completed",
+    "title": "阅读 Sv39 规范"
+  },
+  "30000000-0000-4000-8000-000000000002": {
+    "depth": 2,
+    "parent_id": "20000000-0000-4000-8000-000000000001",
+    "project_id": "10000000-0000-4000-8000-000000000001",
+    "readiness": {
+      "kind": "not_applicable"
+    },
+    "source": "legacy_work_unit",
+    "status": "completed",
+    "title": "实现 Sv39 页表映射"
+  },
+  "30000000-0000-4000-8000-000000000003": {
+    "depth": 2,
+    "parent_id": "20000000-0000-4000-8000-000000000001",
+    "project_id": "10000000-0000-4000-8000-000000000001",
+    "readiness": {
+      "kind": "ready"
+    },
+    "source": "legacy_work_unit",
+    "status": "todo",
+    "title": "实现地址转换"
+  },
+  "30000000-0000-4000-8000-000000000004": {
+    "depth": 2,
+    "parent_id": "20000000-0000-4000-8000-000000000002",
+    "project_id": "10000000-0000-4000-8000-000000000001",
+    "readiness": {
+      "kind": "ready"
+    },
+    "source": "legacy_work_unit",
+    "status": "todo",
+    "title": "Check stored fields"
+  },
+  "50000000-0000-4000-8000-000000000001": {
+    "depth": 1,
+    "parent_id": null,
+    "project_id": "10000000-0000-4000-8000-000000000001",
+    "readiness": {
+      "kind": "ready"
+    },
+    "source": "native",
+    "status": "todo",
+    "title": "Native migration root"
+  },
+  "50000000-0000-4000-8000-000000000002": {
+    "depth": 2,
+    "parent_id": "50000000-0000-4000-8000-000000000001",
+    "project_id": "10000000-0000-4000-8000-000000000001",
+    "readiness": {
+      "kind": "ready"
+    },
+    "source": "native",
+    "status": "in_progress",
+    "title": "Native child one"
+  },
+  "50000000-0000-4000-8000-000000000003": {
+    "depth": 3,
+    "parent_id": "50000000-0000-4000-8000-000000000002",
+    "project_id": "10000000-0000-4000-8000-000000000001",
+    "readiness": {
+      "kind": "ready"
+    },
+    "source": "native",
+    "status": "todo",
+    "title": "Native child two"
+  },
+  "50000000-0000-4000-8000-000000000004": {
+    "depth": 4,
+    "parent_id": "50000000-0000-4000-8000-000000000003",
+    "project_id": "10000000-0000-4000-8000-000000000001",
+    "readiness": {
+      "kind": "ready"
+    },
+    "source": "native",
+    "status": "waiting_review",
+    "title": "Native child three"
+  },
+  "50000000-0000-4000-8000-000000000005": {
+    "depth": 5,
+    "parent_id": "50000000-0000-4000-8000-000000000004",
+    "project_id": "10000000-0000-4000-8000-000000000001",
+    "readiness": {
+      "kind": "not_applicable"
+    },
+    "source": "native",
+    "status": "completed",
+    "title": "Native child four"
+  },
+  "50000000-0000-4000-8000-000000000006": {
+    "depth": 6,
+    "parent_id": "50000000-0000-4000-8000-000000000005",
+    "project_id": "10000000-0000-4000-8000-000000000001",
+    "readiness": {
+      "kind": "not_applicable"
+    },
+    "source": "native",
+    "status": "cancelled",
+    "title": "Native child five"
+  },
+  "50000000-0000-4000-8000-000000000007": {
+    "depth": 0,
+    "parent_id": null,
+    "project_id": null,
+    "readiness": {
+      "kind": "ready"
+    },
+    "source": "native",
+    "status": "todo",
+    "title": "Standalone native root"
+  },
+  "50000000-0000-4000-8000-000000000008": {
+    "depth": 1,
+    "parent_id": "50000000-0000-4000-8000-000000000007",
+    "project_id": null,
+    "readiness": {
+      "kind": "ready"
+    },
+    "source": "native",
+    "status": "todo",
+    "title": "Standalone native child"
+  },
+  "50000000-0000-4000-8000-000000000009": {
+    "depth": 2,
+    "parent_id": "20000000-0000-4000-8000-000000000001",
+    "project_id": "10000000-0000-4000-8000-000000000001",
+    "readiness": {
+      "kind": "ready"
+    },
+    "source": "native",
+    "status": "todo",
+    "title": "Native child of legacy Task"
+  },
+  "c737d9df-a15d-5428-848c-af8d3f810dde": {
+    "depth": 1,
+    "parent_id": null,
+    "project_id": "10000000-0000-4000-8000-000000000001",
+    "readiness": {
+      "kind": "ready"
+    },
+    "source": "legacy_task",
+    "status": "todo",
+    "title": "Weekly review (2026-11-28)"
+  },
+  "f9ecb4cd-b6d7-5f33-b4fa-c7a9d22d066a": {
+    "depth": 1,
+    "parent_id": null,
+    "project_id": "10000000-0000-4000-8000-000000000001",
+    "readiness": {
+      "kind": "ready"
+    },
+    "source": "legacy_task",
+    "status": "todo",
+    "title": "Weekly review (2026-11-21)"
+  }
+}

@@ -1,0 +1,694 @@
+$ bun tests/fixtures/workitem-phase1/check.mjs baseline target/debug
+Transcript paths shortened to $REPO and $RUN.
+Source commit 733570aa4d7c7e2087481aa4b65113b5e5aa36a0
+$ mcbtodo "init" [exit 0]
+stdout:
+Config: $RUN/home/.config/mcbtodo/config.toml
+Vault: $RUN/home/.mcbtodo/vault
+$ mcbtodo "--timezone" "Asia/Shanghai" "validate" [exit 0]
+stdout:
+Vault is valid (Asia/Shanghai)
+$ mcbtodo "--timezone" "Asia/Shanghai" "vault" "list-work-items" "--all-schemas" [exit 0]
+stdout:
+{"id":"02051d37-d7d9-4331-88f5-ce38a1a36f05","depth":1,"title":"Weekly review","source_path":"$RUN/home/.mcbtodo/vault/projects/rust-os/tasks/02051d37-d7d9-4331-88f5-ce38a1a36f05.md","project_id":"10000000-0000-4000-8000-000000000001","task_id":"02051d37-d7d9-4331-88f5-ce38a1a36f05","blocked":false,"revision":"8ded0c1363441506500bd90afe96973e4d865549f74f10f439a18fe7dd17605b","work_item":{"source":"legacy_task","parent_id":null,"status":"todo","readiness":{"kind":"ready"}}}
+{"id":"20000000-0000-4000-8000-000000000001","depth":1,"title":"内存管理","source_path":"$RUN/home/.mcbtodo/vault/projects/rust-os/tasks/memory.md","project_id":"10000000-0000-4000-8000-000000000001","task_id":"20000000-0000-4000-8000-000000000001","blocked":false,"revision":"b535111ebd8ff766da20b0525a23d420d2fd7c23e7b47fb29be7d47f57bfed81","work_item":{"source":"legacy_task","parent_id":null,"status":"in_progress","readiness":{"kind":"ready"}}}
+{"id":"30000000-0000-4000-8000-000000000001","depth":2,"title":"阅读 Sv39 规范","source_path":"$RUN/home/.mcbtodo/vault/projects/rust-os/units/read-spec.md","project_id":"10000000-0000-4000-8000-000000000001","task_id":"20000000-0000-4000-8000-000000000001","blocked":false,"revision":"4a9a44bebcede2cb01f474e2ea8f4f5af19e5867accfeb00deda77d547512bda","work_item":{"source":"legacy_work_unit","parent_id":"20000000-0000-4000-8000-000000000001","status":"completed","readiness":{"kind":"not_applicable"}}}
+{"id":"30000000-0000-4000-8000-000000000002","depth":2,"title":"实现 Sv39 页表映射","source_path":"$RUN/home/.mcbtodo/vault/projects/rust-os/units/mapping.md","project_id":"10000000-0000-4000-8000-000000000001","task_id":"20000000-0000-4000-8000-000000000001","blocked":false,"revision":"881db9d219316d758f12b08a46e06d7343f26a4b7dfbc9374af4e75ddd833c48","work_item":{"source":"legacy_work_unit","parent_id":"20000000-0000-4000-8000-000000000001","status":"in_progress","readiness":{"kind":"ready"}}}
+{"id":"30000000-0000-4000-8000-000000000003","depth":2,"title":"实现地址转换","source_path":"$RUN/home/.mcbtodo/vault/projects/rust-os/units/translation.md","project_id":"10000000-0000-4000-8000-000000000001","task_id":"20000000-0000-4000-8000-000000000001","blocked":true,"revision":"7a68670326d7847abc47502ace8576259d8896679abfc82d86b2b2db746bbd83","work_item":{"source":"legacy_work_unit","parent_id":"20000000-0000-4000-8000-000000000001","status":"todo","readiness":{"kind":"blocked","prerequisite_ids":["30000000-0000-4000-8000-000000000002"]}}}
+{"id":"50000000-0000-4000-8000-000000000009","depth":2,"title":"Native child of legacy Task","source_path":"$RUN/home/.mcbtodo/vault/work-items/50000000-0000-4000-8000-000000000009.md","project_id":"10000000-0000-4000-8000-000000000001","task_id":null,"blocked":false,"revision":"47b9adefd14122a99dc7c5cdb3f3c030d33c755b58196893b38cd583dc47fd6c","work_item":{"source":"native","parent_id":"20000000-0000-4000-8000-000000000001","status":"todo","readiness":{"kind":"ready"}}}
+{"id":"20000000-0000-4000-8000-000000000002","depth":1,"title":"移植检查 / Portability check","source_path":"$RUN/home/.mcbtodo/vault/projects/rust-os/tasks/migration-sample.md","project_id":"10000000-0000-4000-8000-000000000001","task_id":"20000000-0000-4000-8000-000000000002","blocked":false,"revision":"26aa87ad3dbc2ce86be0acc0b4055b59df2167326ec1065bdc28bab685a804b6","work_item":{"source":"legacy_task","parent_id":null,"status":"in_progress","readiness":{"kind":"ready"}}}
+{"id":"30000000-0000-4000-8000-000000000004","depth":2,"title":"Check stored fields","source_path":"$RUN/home/.mcbtodo/vault/projects/rust-os/units/migration-sample.md","project_id":"10000000-0000-4000-8000-000000000001","task_id":"20000000-0000-4000-8000-000000000002","blocked":false,"revision":"f0f4650690a1692974140bfc31781f8d4a7a1045863fcee2efaa4904f9204340","work_item":{"source":"legacy_work_unit","parent_id":"20000000-0000-4000-8000-000000000002","status":"todo","readiness":{"kind":"ready"}}}
+{"id":"50000000-0000-4000-8000-000000000001","depth":1,"title":"Native migration root","source_path":"$RUN/home/.mcbtodo/vault/work-items/50000000-0000-4000-8000-000000000001.md","project_id":"10000000-0000-4000-8000-000000000001","task_id":null,"blocked":false,"revision":"1ef59fbe24d89b6a50ceaaa781a0ac23597593eb96e5666373a4ac7fcb64e646","work_item":{"source":"native","parent_id":null,"status":"todo","readiness":{"kind":"ready"}}}
+{"id":"50000000-0000-4000-8000-000000000002","depth":2,"title":"Native child one","source_path":"$RUN/home/.mcbtodo/vault/work-items/50000000-0000-4000-8000-000000000002.md","project_id":"10000000-0000-4000-8000-000000000001","task_id":null,"blocked":true,"revision":"8d6425104e08bf77284890e1d4903aba76d007d19989b3718a7cebd521b752a8","work_item":{"source":"native","parent_id":"50000000-0000-4000-8000-000000000001","status":"in_progress","readiness":{"kind":"blocked","prerequisite_ids":["30000000-0000-4000-8000-000000000002"]}}}
+{"id":"50000000-0000-4000-8000-000000000003","depth":3,"title":"Native child two","source_path":"$RUN/home/.mcbtodo/vault/work-items/50000000-0000-4000-8000-000000000003.md","project_id":"10000000-0000-4000-8000-000000000001","task_id":null,"blocked":false,"revision":"5cdfd67977912fd30808b92397a977839ffc38bf15d74905df4093c415b50382","work_item":{"source":"native","parent_id":"50000000-0000-4000-8000-000000000002","status":"todo","readiness":{"kind":"ready"}}}
+{"id":"50000000-0000-4000-8000-000000000004","depth":4,"title":"Native child three","source_path":"$RUN/home/.mcbtodo/vault/work-items/50000000-0000-4000-8000-000000000004.md","project_id":"10000000-0000-4000-8000-000000000001","task_id":null,"blocked":false,"revision":"0e44b9b5a062622a2e4f4aadd1649e211fc97f44574978bbaa923801b65e51d6","work_item":{"source":"native","parent_id":"50000000-0000-4000-8000-000000000003","status":"waiting_review","readiness":{"kind":"ready"}}}
+{"id":"50000000-0000-4000-8000-000000000005","depth":5,"title":"Native child four","source_path":"$RUN/home/.mcbtodo/vault/work-items/50000000-0000-4000-8000-000000000005.md","project_id":"10000000-0000-4000-8000-000000000001","task_id":null,"blocked":false,"revision":"9bb5f6966c77eddede432ef9363153c505760370c75fee2fc8a10f4228c7a7f1","work_item":{"source":"native","parent_id":"50000000-0000-4000-8000-000000000004","status":"completed","readiness":{"kind":"not_applicable"}}}
+{"id":"50000000-0000-4000-8000-000000000006","depth":6,"title":"Native child five","source_path":"$RUN/home/.mcbtodo/vault/work-items/50000000-0000-4000-8000-000000000006.md","project_id":"10000000-0000-4000-8000-000000000001","task_id":null,"blocked":false,"revision":"aae5ec957c60554e3e159c1b55e6b3b1025b9d1b685b337c8f144bb176191ebc","work_item":{"source":"native","parent_id":"50000000-0000-4000-8000-000000000005","status":"cancelled","readiness":{"kind":"not_applicable"}}}
+{"id":"c737d9df-a15d-5428-848c-af8d3f810dde","depth":1,"title":"Weekly review (2026-11-28)","source_path":"$RUN/home/.mcbtodo/vault/projects/rust-os/tasks/c737d9df-a15d-5428-848c-af8d3f810dde.md","project_id":"10000000-0000-4000-8000-000000000001","task_id":"c737d9df-a15d-5428-848c-af8d3f810dde","blocked":false,"revision":"541408a36227973c1b8f1a9511c26ea45b38dd424ca823b06bcbcc3169c23425","work_item":{"source":"legacy_task","parent_id":null,"status":"todo","readiness":{"kind":"ready"}}}
+{"id":"f9ecb4cd-b6d7-5f33-b4fa-c7a9d22d066a","depth":1,"title":"Weekly review (2026-11-21)","source_path":"$RUN/home/.mcbtodo/vault/projects/rust-os/tasks/f9ecb4cd-b6d7-5f33-b4fa-c7a9d22d066a.md","project_id":"10000000-0000-4000-8000-000000000001","task_id":"f9ecb4cd-b6d7-5f33-b4fa-c7a9d22d066a","blocked":false,"revision":"df95ea176319c165fefaa5a7576ef4e070fb677424680e5ff10e49e4fd64fd36","work_item":{"source":"legacy_task","parent_id":null,"status":"todo","readiness":{"kind":"ready"}}}
+{"id":"50000000-0000-4000-8000-000000000007","depth":0,"title":"Standalone native root","source_path":"$RUN/home/.mcbtodo/vault/work-items/50000000-0000-4000-8000-000000000007.md","project_id":null,"task_id":null,"blocked":false,"revision":"5e635f356ce6d6457a2a7ba7dbde7b007922490f48432af5e13f805a09bdd979","work_item":{"source":"native","parent_id":null,"status":"todo","readiness":{"kind":"ready"}}}
+{"id":"50000000-0000-4000-8000-000000000008","depth":1,"title":"Standalone native child","source_path":"$RUN/home/.mcbtodo/vault/work-items/50000000-0000-4000-8000-000000000008.md","project_id":null,"task_id":null,"blocked":false,"revision":"162842842d87fa4713a3f6090ec6f1b4f9c2c190184dea41d579b708d952d287","work_item":{"source":"native","parent_id":"50000000-0000-4000-8000-000000000007","status":"todo","readiness":{"kind":"ready"}}}
+$ mcbtodo "workflow" "publish" "$REPO/tests/fixtures/workitem-phase1/history/graph.yaml" [exit 0]
+stdout:
+8d5ddf699a28efec6810f26b71b2aa6cb0b665d0b8be6dbcf3a60b5f750465a9
+$ mcbtodo "vault" "bind-workflow" "--unit" "30000000-0000-4000-8000-000000000002" "--revision" "8d5ddf699a28efec6810f26b71b2aa6cb0b665d0b8be6dbcf3a60b5f750465a9" [exit 0]
+stdout:
+30000000-0000-4000-8000-000000000002 $RUN/home/.mcbtodo/vault/projects/rust-os/units/mapping.md
+$ mcbtodo-daemon [isolated process]
+$ mcbtodo "timer" "status" [exit 0]
+stdout:
+Timer idle
+$ mcbtodo "workflow" "run" "8d5ddf699a28efec6810f26b71b2aa6cb0b665d0b8be6dbcf3a60b5f750465a9" "--run-id" "40000000-0000-4000-8000-000000000031" [exit 0]
+stdout:
+{
+  "id": "40000000-0000-4000-8000-000000000031",
+  "revision": "8d5ddf699a28efec6810f26b71b2aa6cb0b665d0b8be6dbcf3a60b5f750465a9",
+  "due_at": null,
+  "schedule_id": null,
+  "state": "pending",
+  "current_node": null,
+  "step_count": 0,
+  "detail": null
+}
+$ mcbtodo workflow inspect 40000000-0000-4000-8000-000000000031 [exit 0]
+stdout:
+{"approval_review":"ce062e9bf4e36d7f41ac9c94ef16b364f7f078c4953d96f552bad48bb2fd8595","current_node":"review","detail":"Approve workflow node `review`?","due_at":null,"id":"40000000-0000-4000-8000-000000000031","revision":"8d5ddf699a28efec6810f26b71b2aa6cb0b665d0b8be6dbcf3a60b5f750465a9","schedule_id":null,"state":"waiting","step_count":1}
+$ mcbtodo "workflow" "approve" "40000000-0000-4000-8000-000000000031" "review" "--review" "ce062e9bf4e36d7f41ac9c94ef16b364f7f078c4953d96f552bad48bb2fd8595" [exit 0]
+stdout:
+{
+  "id": "40000000-0000-4000-8000-000000000031",
+  "revision": "8d5ddf699a28efec6810f26b71b2aa6cb0b665d0b8be6dbcf3a60b5f750465a9",
+  "due_at": null,
+  "schedule_id": null,
+  "state": "pending",
+  "current_node": null,
+  "step_count": 2,
+  "detail": null
+}
+$ mcbtodo workflow inspect 40000000-0000-4000-8000-000000000031 [exit 0]
+stdout:
+{"id":"40000000-0000-4000-8000-000000000031","revision":"8d5ddf699a28efec6810f26b71b2aa6cb0b665d0b8be6dbcf3a60b5f750465a9","due_at":null,"schedule_id":null,"state":"succeeded","current_node":null,"step_count":6,"detail":null}
+$ mcbtodo "vault" "complete" "--unit" "30000000-0000-4000-8000-000000000002" "--evidence" "40000000-0000-4000-8000-000000000031:5" [exit 0]
+stdout:
+30000000-0000-4000-8000-000000000002 $RUN/home/.mcbtodo/vault/projects/rust-os/units/mapping.md
+$ mcbtodo "mcp" "serve" [exit 0]
+stdin:
+{"jsonrpc":"2.0","id":"proposal","method":"tools/call","params":{"_meta":{"io.modelcontextprotocol/protocolVersion":"2026-07-28","io.modelcontextprotocol/clientCapabilities":{}},"name":"propose_set_deadline","arguments":{"target_id":"30000000-0000-4000-8000-000000000002","date":"2026-12-10","request_id":"40000000-0000-4000-8000-000000000032","expected_revision":"8a09ed222212d2667c00cd450e292fb355bb214f1bf5fec3cc021fdeaedf26d1"}}}
+stdout:
+{"id":"proposal","jsonrpc":"2.0","result":{"_meta":{"io.modelcontextprotocol/serverInfo":{"name":"mcbtodo","version":"0.1.0"}},"content":[{"text":"{\"proposal_id\":\"40000000-0000-4000-8000-000000000032\",\"status\":\"queued\"}","type":"text"}],"resultType":"complete","structuredContent":{"proposal_id":"40000000-0000-4000-8000-000000000032","status":"queued"}}}
+mcbtodo-daemon stopped [exit 143, signal SIGTERM]
+$ mcbtodo "--timezone" "Asia/Shanghai" "outline" [exit 0]
+stdout:
+Rust OS
+  Weekly review
+  内存管理
+    阅读 Sv39 规范
+    实现 Sv39 页表映射
+    实现地址转换
+    Native child of legacy Task
+  移植检查 / Portability check
+    Check stored fields
+  Native migration root
+    Native child one
+      Native child two
+        Native child three
+          Native child four
+            Native child five
+  Weekly review (2026-11-28)
+  Weekly review (2026-11-21)
+Standalone native root
+  Standalone native child
+$ mcbtodo "--timezone" "Asia/Shanghai" "graph" [exit 0]
+stdout:
+flowchart LR
+  u30000000000040008000000000000001["阅读 Sv39 规范"]
+  u30000000000040008000000000000002["实现 Sv39 页表映射"]
+  u30000000000040008000000000000003["实现地址转换"]
+  u30000000000040008000000000000004["Check stored fields"]
+  u30000000000040008000000000000001 --> u30000000000040008000000000000002
+  u30000000000040008000000000000002 --> u30000000000040008000000000000003
+  u30000000000040008000000000000001 --> u30000000000040008000000000000004
+$ mcbtodo "--timezone" "Asia/Shanghai" "validate" [exit 0]
+stdout:
+Vault is valid (Asia/Shanghai)
+$ mcbtodo "--timezone" "Asia/Shanghai" "vault" "list-work-items" "--all-schemas" [exit 0]
+stdout:
+{"id":"02051d37-d7d9-4331-88f5-ce38a1a36f05","depth":1,"title":"Weekly review","source_path":"$RUN/home/.mcbtodo/vault/projects/rust-os/tasks/02051d37-d7d9-4331-88f5-ce38a1a36f05.md","project_id":"10000000-0000-4000-8000-000000000001","task_id":"02051d37-d7d9-4331-88f5-ce38a1a36f05","blocked":false,"revision":"8ded0c1363441506500bd90afe96973e4d865549f74f10f439a18fe7dd17605b","work_item":{"source":"legacy_task","parent_id":null,"status":"todo","readiness":{"kind":"ready"}}}
+{"id":"20000000-0000-4000-8000-000000000001","depth":1,"title":"内存管理","source_path":"$RUN/home/.mcbtodo/vault/projects/rust-os/tasks/memory.md","project_id":"10000000-0000-4000-8000-000000000001","task_id":"20000000-0000-4000-8000-000000000001","blocked":false,"revision":"b535111ebd8ff766da20b0525a23d420d2fd7c23e7b47fb29be7d47f57bfed81","work_item":{"source":"legacy_task","parent_id":null,"status":"in_progress","readiness":{"kind":"ready"}}}
+{"id":"30000000-0000-4000-8000-000000000001","depth":2,"title":"阅读 Sv39 规范","source_path":"$RUN/home/.mcbtodo/vault/projects/rust-os/units/read-spec.md","project_id":"10000000-0000-4000-8000-000000000001","task_id":"20000000-0000-4000-8000-000000000001","blocked":false,"revision":"4a9a44bebcede2cb01f474e2ea8f4f5af19e5867accfeb00deda77d547512bda","work_item":{"source":"legacy_work_unit","parent_id":"20000000-0000-4000-8000-000000000001","status":"completed","readiness":{"kind":"not_applicable"}}}
+{"id":"30000000-0000-4000-8000-000000000002","depth":2,"title":"实现 Sv39 页表映射","source_path":"$RUN/home/.mcbtodo/vault/projects/rust-os/units/mapping.md","project_id":"10000000-0000-4000-8000-000000000001","task_id":"20000000-0000-4000-8000-000000000001","blocked":false,"revision":"8a09ed222212d2667c00cd450e292fb355bb214f1bf5fec3cc021fdeaedf26d1","work_item":{"source":"legacy_work_unit","parent_id":"20000000-0000-4000-8000-000000000001","status":"completed","readiness":{"kind":"not_applicable"}}}
+{"id":"30000000-0000-4000-8000-000000000003","depth":2,"title":"实现地址转换","source_path":"$RUN/home/.mcbtodo/vault/projects/rust-os/units/translation.md","project_id":"10000000-0000-4000-8000-000000000001","task_id":"20000000-0000-4000-8000-000000000001","blocked":false,"revision":"7a68670326d7847abc47502ace8576259d8896679abfc82d86b2b2db746bbd83","work_item":{"source":"legacy_work_unit","parent_id":"20000000-0000-4000-8000-000000000001","status":"todo","readiness":{"kind":"ready"}}}
+{"id":"50000000-0000-4000-8000-000000000009","depth":2,"title":"Native child of legacy Task","source_path":"$RUN/home/.mcbtodo/vault/work-items/50000000-0000-4000-8000-000000000009.md","project_id":"10000000-0000-4000-8000-000000000001","task_id":null,"blocked":false,"revision":"47b9adefd14122a99dc7c5cdb3f3c030d33c755b58196893b38cd583dc47fd6c","work_item":{"source":"native","parent_id":"20000000-0000-4000-8000-000000000001","status":"todo","readiness":{"kind":"ready"}}}
+{"id":"20000000-0000-4000-8000-000000000002","depth":1,"title":"移植检查 / Portability check","source_path":"$RUN/home/.mcbtodo/vault/projects/rust-os/tasks/migration-sample.md","project_id":"10000000-0000-4000-8000-000000000001","task_id":"20000000-0000-4000-8000-000000000002","blocked":false,"revision":"26aa87ad3dbc2ce86be0acc0b4055b59df2167326ec1065bdc28bab685a804b6","work_item":{"source":"legacy_task","parent_id":null,"status":"in_progress","readiness":{"kind":"ready"}}}
+{"id":"30000000-0000-4000-8000-000000000004","depth":2,"title":"Check stored fields","source_path":"$RUN/home/.mcbtodo/vault/projects/rust-os/units/migration-sample.md","project_id":"10000000-0000-4000-8000-000000000001","task_id":"20000000-0000-4000-8000-000000000002","blocked":false,"revision":"f0f4650690a1692974140bfc31781f8d4a7a1045863fcee2efaa4904f9204340","work_item":{"source":"legacy_work_unit","parent_id":"20000000-0000-4000-8000-000000000002","status":"todo","readiness":{"kind":"ready"}}}
+{"id":"50000000-0000-4000-8000-000000000001","depth":1,"title":"Native migration root","source_path":"$RUN/home/.mcbtodo/vault/work-items/50000000-0000-4000-8000-000000000001.md","project_id":"10000000-0000-4000-8000-000000000001","task_id":null,"blocked":false,"revision":"1ef59fbe24d89b6a50ceaaa781a0ac23597593eb96e5666373a4ac7fcb64e646","work_item":{"source":"native","parent_id":null,"status":"todo","readiness":{"kind":"ready"}}}
+{"id":"50000000-0000-4000-8000-000000000002","depth":2,"title":"Native child one","source_path":"$RUN/home/.mcbtodo/vault/work-items/50000000-0000-4000-8000-000000000002.md","project_id":"10000000-0000-4000-8000-000000000001","task_id":null,"blocked":false,"revision":"8d6425104e08bf77284890e1d4903aba76d007d19989b3718a7cebd521b752a8","work_item":{"source":"native","parent_id":"50000000-0000-4000-8000-000000000001","status":"in_progress","readiness":{"kind":"ready"}}}
+{"id":"50000000-0000-4000-8000-000000000003","depth":3,"title":"Native child two","source_path":"$RUN/home/.mcbtodo/vault/work-items/50000000-0000-4000-8000-000000000003.md","project_id":"10000000-0000-4000-8000-000000000001","task_id":null,"blocked":false,"revision":"5cdfd67977912fd30808b92397a977839ffc38bf15d74905df4093c415b50382","work_item":{"source":"native","parent_id":"50000000-0000-4000-8000-000000000002","status":"todo","readiness":{"kind":"ready"}}}
+{"id":"50000000-0000-4000-8000-000000000004","depth":4,"title":"Native child three","source_path":"$RUN/home/.mcbtodo/vault/work-items/50000000-0000-4000-8000-000000000004.md","project_id":"10000000-0000-4000-8000-000000000001","task_id":null,"blocked":false,"revision":"0e44b9b5a062622a2e4f4aadd1649e211fc97f44574978bbaa923801b65e51d6","work_item":{"source":"native","parent_id":"50000000-0000-4000-8000-000000000003","status":"waiting_review","readiness":{"kind":"ready"}}}
+{"id":"50000000-0000-4000-8000-000000000005","depth":5,"title":"Native child four","source_path":"$RUN/home/.mcbtodo/vault/work-items/50000000-0000-4000-8000-000000000005.md","project_id":"10000000-0000-4000-8000-000000000001","task_id":null,"blocked":false,"revision":"9bb5f6966c77eddede432ef9363153c505760370c75fee2fc8a10f4228c7a7f1","work_item":{"source":"native","parent_id":"50000000-0000-4000-8000-000000000004","status":"completed","readiness":{"kind":"not_applicable"}}}
+{"id":"50000000-0000-4000-8000-000000000006","depth":6,"title":"Native child five","source_path":"$RUN/home/.mcbtodo/vault/work-items/50000000-0000-4000-8000-000000000006.md","project_id":"10000000-0000-4000-8000-000000000001","task_id":null,"blocked":false,"revision":"aae5ec957c60554e3e159c1b55e6b3b1025b9d1b685b337c8f144bb176191ebc","work_item":{"source":"native","parent_id":"50000000-0000-4000-8000-000000000005","status":"cancelled","readiness":{"kind":"not_applicable"}}}
+{"id":"c737d9df-a15d-5428-848c-af8d3f810dde","depth":1,"title":"Weekly review (2026-11-28)","source_path":"$RUN/home/.mcbtodo/vault/projects/rust-os/tasks/c737d9df-a15d-5428-848c-af8d3f810dde.md","project_id":"10000000-0000-4000-8000-000000000001","task_id":"c737d9df-a15d-5428-848c-af8d3f810dde","blocked":false,"revision":"541408a36227973c1b8f1a9511c26ea45b38dd424ca823b06bcbcc3169c23425","work_item":{"source":"legacy_task","parent_id":null,"status":"todo","readiness":{"kind":"ready"}}}
+{"id":"f9ecb4cd-b6d7-5f33-b4fa-c7a9d22d066a","depth":1,"title":"Weekly review (2026-11-21)","source_path":"$RUN/home/.mcbtodo/vault/projects/rust-os/tasks/f9ecb4cd-b6d7-5f33-b4fa-c7a9d22d066a.md","project_id":"10000000-0000-4000-8000-000000000001","task_id":"f9ecb4cd-b6d7-5f33-b4fa-c7a9d22d066a","blocked":false,"revision":"df95ea176319c165fefaa5a7576ef4e070fb677424680e5ff10e49e4fd64fd36","work_item":{"source":"legacy_task","parent_id":null,"status":"todo","readiness":{"kind":"ready"}}}
+{"id":"50000000-0000-4000-8000-000000000007","depth":0,"title":"Standalone native root","source_path":"$RUN/home/.mcbtodo/vault/work-items/50000000-0000-4000-8000-000000000007.md","project_id":null,"task_id":null,"blocked":false,"revision":"5e635f356ce6d6457a2a7ba7dbde7b007922490f48432af5e13f805a09bdd979","work_item":{"source":"native","parent_id":null,"status":"todo","readiness":{"kind":"ready"}}}
+{"id":"50000000-0000-4000-8000-000000000008","depth":1,"title":"Standalone native child","source_path":"$RUN/home/.mcbtodo/vault/work-items/50000000-0000-4000-8000-000000000008.md","project_id":null,"task_id":null,"blocked":false,"revision":"162842842d87fa4713a3f6090ec6f1b4f9c2c190184dea41d579b708d952d287","work_item":{"source":"native","parent_id":"50000000-0000-4000-8000-000000000007","status":"todo","readiness":{"kind":"ready"}}}
+$ mcbtodo "--timezone" "Asia/Shanghai" "calendar" "--date" "2026-11-20" "--json" [exit 0]
+stdout:
+[
+  {
+    "id": "10000000-0000-4000-8000-000000000001",
+    "title": "Rust OS",
+    "kind": "active_period",
+    "busy": false,
+    "occurrence": {
+      "kind": "date_span",
+      "start": "2026-11-20",
+      "through": "2027-03-01"
+    }
+  },
+  {
+    "id": "20000000-0000-4000-8000-000000000002",
+    "title": "移植检查 / Portability check",
+    "kind": "active_period",
+    "busy": false,
+    "occurrence": {
+      "kind": "date_span",
+      "start": "2026-11-20",
+      "through": "2026-11-24"
+    }
+  },
+  {
+    "id": "30000000-0000-4000-8000-000000000002",
+    "title": "实现 Sv39 页表映射",
+    "kind": "time_block",
+    "busy": true,
+    "occurrence": {
+      "kind": "date_time_span",
+      "start": "2026-11-20T09:00:00+08:00",
+      "end": "2026-11-20T11:00:00+08:00",
+      "timezone": "Asia/Shanghai"
+    }
+  },
+  {
+    "id": "30000000-0000-4000-8000-000000000004",
+    "title": "Check stored fields",
+    "kind": "time_block",
+    "busy": true,
+    "occurrence": {
+      "kind": "date_time_span",
+      "start": "2026-11-20T13:00:00+08:00",
+      "end": "2026-11-20T13:45:00+08:00",
+      "timezone": "Asia/Shanghai"
+    }
+  }
+]
+$ mcbtodo "--timezone" "Asia/Shanghai" "calendar" "--date" "2026-11-21" "--json" [exit 0]
+stdout:
+[
+  {
+    "id": "10000000-0000-4000-8000-000000000001",
+    "title": "Rust OS",
+    "kind": "active_period",
+    "busy": false,
+    "occurrence": {
+      "kind": "date_span",
+      "start": "2026-11-20",
+      "through": "2027-03-01"
+    }
+  },
+  {
+    "id": "20000000-0000-4000-8000-000000000002",
+    "title": "移植检查 / Portability check",
+    "kind": "active_period",
+    "busy": false,
+    "occurrence": {
+      "kind": "date_span",
+      "start": "2026-11-20",
+      "through": "2026-11-24"
+    }
+  },
+  {
+    "id": "f9ecb4cd-b6d7-5f33-b4fa-c7a9d22d066a",
+    "title": "Weekly review (2026-11-21)",
+    "kind": "task_occurrence",
+    "busy": false,
+    "occurrence": {
+      "kind": "date_span",
+      "start": "2026-11-21",
+      "through": "2026-11-21"
+    }
+  }
+]
+$ mcbtodo "--timezone" "Asia/Shanghai" "calendar" "--date" "2026-11-28" "--json" [exit 0]
+stdout:
+[
+  {
+    "id": "10000000-0000-4000-8000-000000000001",
+    "title": "Rust OS",
+    "kind": "active_period",
+    "busy": false,
+    "occurrence": {
+      "kind": "date_span",
+      "start": "2026-11-20",
+      "through": "2027-03-01"
+    }
+  },
+  {
+    "id": "c737d9df-a15d-5428-848c-af8d3f810dde",
+    "title": "Weekly review (2026-11-28)",
+    "kind": "task_occurrence",
+    "busy": false,
+    "occurrence": {
+      "kind": "date_span",
+      "start": "2026-11-28",
+      "through": "2026-11-28"
+    }
+  }
+]
+$ mcbtodo-daemon [isolated process]
+$ mcbtodo "timer" "status" [exit 0]
+stdout:
+Timer idle
+$ mcbtodo "workflow" "revisions" [exit 0]
+stdout:
+8d5ddf699a28efec6810f26b71b2aa6cb0b665d0b8be6dbcf3a60b5f750465a9
+$ mcbtodo "workflow" "inspect" "40000000-0000-4000-8000-000000000031" [exit 0]
+stdout:
+{
+  "id": "40000000-0000-4000-8000-000000000031",
+  "revision": "8d5ddf699a28efec6810f26b71b2aa6cb0b665d0b8be6dbcf3a60b5f750465a9",
+  "due_at": null,
+  "schedule_id": null,
+  "state": "succeeded",
+  "current_node": null,
+  "step_count": 6,
+  "detail": null
+}
+$ mcbtodo "workflow" "trace" "40000000-0000-4000-8000-000000000031" "0" [exit 0]
+stdout:
+{
+  "artifact": {
+    "media_type": "text/markdown",
+    "sha256": "5fb68745ba53e460f08f59b95311b68172b805eff76779846b7f6ac7ec9bd4ab",
+    "size_bytes": 34
+  },
+  "trace": {
+    "inputs": {
+      "summary": "# Review the Sv39 mapping evidence"
+    },
+    "node": "prepare",
+    "outcome": "success",
+    "outputs": {},
+    "reason": "succeeded",
+    "status": "succeeded"
+  }
+}
+$ mcbtodo "workflow" "trace" "40000000-0000-4000-8000-000000000031" "1" [exit 0]
+stdout:
+{
+  "artifact": null,
+  "trace": {
+    "inputs": {},
+    "node": "review",
+    "outcome": "approved",
+    "outputs": {},
+    "reason": "approved",
+    "status": "succeeded"
+  }
+}
+$ mcbtodo "workflow" "trace" "40000000-0000-4000-8000-000000000031" "2" [exit 0]
+stdout:
+{
+  "artifact": null,
+  "trace": {
+    "inputs": {},
+    "node": "declined",
+    "outcome": null,
+    "outputs": {},
+    "reason": "no active incoming edge",
+    "status": "skipped"
+  }
+}
+$ mcbtodo "workflow" "trace" "40000000-0000-4000-8000-000000000031" "3" [exit 0]
+stdout:
+{
+  "artifact": null,
+  "trace": {
+    "inputs": {
+      "value": true
+    },
+    "node": "judge",
+    "outcome": "true",
+    "outputs": {},
+    "reason": "evaluated scalar equality",
+    "status": "succeeded"
+  }
+}
+$ mcbtodo "workflow" "trace" "40000000-0000-4000-8000-000000000031" "4" [exit 0]
+stdout:
+{
+  "artifact": null,
+  "trace": {
+    "inputs": {},
+    "node": "incomplete",
+    "outcome": null,
+    "outputs": {},
+    "reason": "no active incoming edge",
+    "status": "skipped"
+  }
+}
+$ mcbtodo "workflow" "trace" "40000000-0000-4000-8000-000000000031" "5" [exit 0]
+stdout:
+{
+  "artifact": {
+    "media_type": "text/markdown",
+    "sha256": "e4e459d7d3eb3f7687981fa714272a6fa519f264a3444a3b6072ebd20566e22e",
+    "size_bytes": 28
+  },
+  "trace": {
+    "inputs": {
+      "summary": "# Sv39 page mapping verified"
+    },
+    "node": "report",
+    "outcome": "success",
+    "outputs": {},
+    "reason": "succeeded",
+    "status": "succeeded"
+  }
+}
+$ mcbtodo "workflow" "artifact" "40000000-0000-4000-8000-000000000031" "5" [exit 0]
+stdout:
+# Sv39 page mapping verified
+$ mcbtodo "vault" "completion-events" "--after" "0" [exit 0]
+stdout:
+{"sequence":1,"observed_revision":"66523cf3f5a5118e2fcc08790688d719024e85bfed75c5c4642620822a972b2e","origin_device_id":"a464f8aa-97a1-40b4-9214-c4b00e446446","event":{"event_id":"263403f8-c92f-49b4-a2a8-61c3e85f1e81","work_unit_id":"30000000-0000-4000-8000-000000000002","project_id":"10000000-0000-4000-8000-000000000001","parent_task_id":"20000000-0000-4000-8000-000000000001","occurred_at":"2026-11-25T08:26:00.896575326Z","previous_status":"in_progress","evidence":[{"run_id":"40000000-0000-4000-8000-000000000031","step_index":5}]}}
+$ mcbtodo "proposal" "show" "40000000-0000-4000-8000-000000000032" [exit 0]
+stdout:
+{
+  "version": 1,
+  "id": "40000000-0000-4000-8000-000000000032",
+  "vault": {
+    "kind": "default"
+  },
+  "timezone": "UTC",
+  "target_title": "实现 Sv39 页表映射",
+  "expected_revision": "8a09ed222212d2667c00cd450e292fb355bb214f1bf5fec3cc021fdeaedf26d1",
+  "result_id": "30000000-0000-4000-8000-000000000002",
+  "operation": {
+    "kind": "set_deadline",
+    "target_id": "30000000-0000-4000-8000-000000000002",
+    "expected_revision": "8a09ed222212d2667c00cd450e292fb355bb214f1bf5fec3cc021fdeaedf26d1",
+    "date": "2026-12-10"
+  },
+  "status": "pending"
+}
+mcbtodo-daemon stopped [exit 143, signal SIGTERM]
+$ mcbtodo "--timezone" "Asia/Shanghai" "mcp" "serve" [exit 0]
+stdin:
+{"jsonrpc":"2.0","id":"tools","method":"tools/list","params":{"_meta":{"io.modelcontextprotocol/protocolVersion":"2026-07-28","io.modelcontextprotocol/clientCapabilities":{}}}}
+{"jsonrpc":"2.0","id":"projects","method":"tools/call","params":{"_meta":{"io.modelcontextprotocol/protocolVersion":"2026-07-28","io.modelcontextprotocol/clientCapabilities":{}},"name":"list_projects","arguments":{}}}
+{"jsonrpc":"2.0","id":"tasks","method":"tools/call","params":{"_meta":{"io.modelcontextprotocol/protocolVersion":"2026-07-28","io.modelcontextprotocol/clientCapabilities":{}},"name":"list_tasks","arguments":{"project_id":"10000000-0000-4000-8000-000000000001"}}}
+{"jsonrpc":"2.0","id":"units","method":"tools/call","params":{"_meta":{"io.modelcontextprotocol/protocolVersion":"2026-07-28","io.modelcontextprotocol/clientCapabilities":{}},"name":"list_work_units","arguments":{"project_id":"10000000-0000-4000-8000-000000000001","task_id":"20000000-0000-4000-8000-000000000001"}}}
+{"jsonrpc":"2.0","id":"inbox","method":"tools/call","params":{"_meta":{"io.modelcontextprotocol/protocolVersion":"2026-07-28","io.modelcontextprotocol/clientCapabilities":{}},"name":"list_inbox","arguments":{}}}
+{"jsonrpc":"2.0","id":"day","method":"tools/call","params":{"_meta":{"io.modelcontextprotocol/protocolVersion":"2026-07-28","io.modelcontextprotocol/clientCapabilities":{}},"name":"calendar_day","arguments":{"date":"2026-11-20"}}}
+{"jsonrpc":"2.0","id":"v2-task-filter","method":"tools/call","params":{"_meta":{"io.modelcontextprotocol/protocolVersion":"2026-07-28","io.modelcontextprotocol/clientCapabilities":{}},"name":"list_work_units","arguments":{"task_id":"50000000-0000-4000-8000-000000000001"}}}
+stdout:
+{"id":"tools","jsonrpc":"2.0","result":{"_meta":{"io.modelcontextprotocol/serverInfo":{"name":"mcbtodo","version":"0.1.0"}},"resultType":"complete","tools":[{"annotations":{"openWorldHint":false,"readOnlyHint":true},"description":"List project IDs and titles in the configured Vault.","inputSchema":{"additionalProperties":false,"properties":{},"type":"object"},"name":"list_projects"},{"annotations":{"openWorldHint":false,"readOnlyHint":true},"description":"List task IDs, titles, and parent project IDs.","inputSchema":{"additionalProperties":false,"properties":{"project_id":{"description":"Project ID.","format":"uuid","type":"string"}},"type":"object"},"name":"list_tasks"},{"annotations":{"openWorldHint":false,"readOnlyHint":true},"description":"List work unit IDs, titles, parents, current revision digests and dependency-blocked status.","inputSchema":{"additionalProperties":false,"properties":{"project_id":{"description":"Project ID.","format":"uuid","type":"string"},"task_id":{"description":"Parent task ID.","format":"uuid","type":"string"}},"type":"object"},"name":"list_work_units"},{"annotations":{"openWorldHint":false,"readOnlyHint":true},"description":"List captured Inbox entries with their IDs, titles, capture times, tags, optional project assignments, and revision digests.","inputSchema":{"additionalProperties":false,"properties":{},"type":"object"},"name":"list_inbox"},{"annotations":{"destructiveHint":false,"idempotentHint":false,"openWorldHint":false,"readOnlyHint":false},"description":"Queue an Inbox-to-Project assignment for human review. Use the Inbox and Project IDs and current Inbox revision from list_inbox and list_projects.","inputSchema":{"additionalProperties":false,"properties":{"expected_revision":{"description":"Revision digest from the corresponding list_projects, list_tasks, or list_work_units row.","pattern":"^[0-9a-f]{64}$","type":"string"},"inbox_id":{"description":"Inbox entry ID.","format":"uuid","type":"string"},"project_id":{"description":"Project ID.","format":"uuid","type":"string"},"request_id":{"description":"Optional unique request UUID. Reuse it with identical input to retry submission.","format":"uuid","type":"string"}},"required":["inbox_id","project_id","expected_revision"],"type":"object"},"name":"propose_triage_inbox"},{"annotations":{"openWorldHint":false,"readOnlyHint":true},"description":"Read calendar entries for one date in the configured Vault timezone.","inputSchema":{"additionalProperties":false,"properties":{"date":{"description":"Date in YYYY-MM-DD form.","format":"date","type":"string"}},"required":["date"],"type":"object"},"name":"calendar_day"},{"annotations":{"destructiveHint":false,"idempotentHint":false,"openWorldHint":false,"readOnlyHint":false},"description":"Queue a task capture proposal for human review in the CLI.","inputSchema":{"additionalProperties":false,"properties":{"body":{"description":"Optional task Markdown body, limited to 16 KiB in UTF-8.","maxLength":16384,"type":"string"},"project_id":{"description":"Project ID.","format":"uuid","type":"string"},"request_id":{"description":"Optional unique request UUID. Reuse it with identical input to retry submission.","format":"uuid","type":"string"},"title":{"maxLength":200,"minLength":1,"type":"string"}},"required":["project_id","title"],"type":"object"},"name":"propose_capture_task"},{"annotations":{"destructiveHint":false,"idempotentHint":false,"openWorldHint":false,"readOnlyHint":false},"description":"Queue a work unit completion proposal for human review in the CLI.","inputSchema":{"additionalProperties":false,"properties":{"request_id":{"description":"Optional unique request UUID. Reuse it with identical input to retry submission.","format":"uuid","type":"string"},"work_unit_id":{"description":"Work unit ID.","format":"uuid","type":"string"}},"required":["work_unit_id"],"type":"object"},"name":"propose_complete_work_unit"},{"annotations":{"destructiveHint":false,"idempotentHint":false,"openWorldHint":false,"readOnlyHint":false},"description":"Propose a work unit time block for human review. Use the revision from list_work_units and timestamps with offsets matching the Vault timezone.","inputSchema":{"additionalProperties":false,"properties":{"availability":{"default":"busy","enum":["busy","free"],"type":"string"},"end":{"description":"Exclusive RFC 3339 end.","format":"date-time","type":"string"},"expected_revision":{"description":"Revision digest from the corresponding list_projects, list_tasks, or list_work_units row.","pattern":"^[0-9a-f]{64}$","type":"string"},"request_id":{"description":"Optional unique request UUID. Reuse it with identical input to retry submission.","format":"uuid","type":"string"},"start":{"description":"Inclusive RFC 3339 start.","format":"date-time","type":"string"},"work_unit_id":{"description":"Work unit ID.","format":"uuid","type":"string"}},"required":["work_unit_id","expected_revision","start","end"],"type":"object"},"name":"propose_create_time_block"},{"annotations":{"destructiveHint":false,"idempotentHint":false,"openWorldHint":false,"readOnlyHint":false},"description":"Queue a date deadline proposal for a project, task, or work unit. Use the target's revision digest from the corresponding list tool.","inputSchema":{"additionalProperties":false,"properties":{"date":{"description":"Date in YYYY-MM-DD form.","format":"date","type":"string"},"expected_revision":{"description":"Revision digest from the corresponding list_projects, list_tasks, or list_work_units row.","pattern":"^[0-9a-f]{64}$","type":"string"},"request_id":{"description":"Optional unique request UUID. Reuse it with identical input to retry submission.","format":"uuid","type":"string"},"target_id":{"description":"Project, task, or work unit ID.","format":"uuid","type":"string"}},"required":["target_id","expected_revision","date"],"type":"object"},"name":"propose_set_deadline"},{"annotations":{"destructiveHint":false,"idempotentHint":false,"openWorldHint":false,"readOnlyHint":false},"description":"Queue a proposal to clear a project, task, or work unit deadline. Use the target's revision digest from the corresponding list tool.","inputSchema":{"additionalProperties":false,"properties":{"expected_revision":{"description":"Revision digest from the corresponding list_projects, list_tasks, or list_work_units row.","pattern":"^[0-9a-f]{64}$","type":"string"},"request_id":{"description":"Optional unique request UUID. Reuse it with identical input to retry submission.","format":"uuid","type":"string"},"target_id":{"description":"Project, task, or work unit ID.","format":"uuid","type":"string"}},"required":["target_id","expected_revision"],"type":"object"},"name":"propose_clear_deadline"},{"annotations":{"destructiveHint":false,"idempotentHint":false,"openWorldHint":false,"readOnlyHint":false},"description":"Queue a reminder for a Task or WorkUnit for human review. The schedule must be a valid once or recurring ReminderSchedule.","inputSchema":{"additionalProperties":false,"properties":{"body":{"description":"Optional task Markdown body, limited to 16 KiB in UTF-8.","maxLength":16384,"type":"string"},"expected_revision":{"description":"Revision digest from the corresponding list_projects, list_tasks, or list_work_units row.","pattern":"^[0-9a-f]{64}$","type":"string"},"request_id":{"description":"Optional unique request UUID. Reuse it with identical input to retry submission.","format":"uuid","type":"string"},"schedule":{"description":"ReminderSchedule object: {kind: once, at: {value: RFC3339, timezone: IANA zone}} or {kind: recurring, rule: {start, through?, time, timezone, frequency, interval?, dst: {gap, fold}}}.","oneOf":[{"additionalProperties":false,"properties":{"at":{"type":"object"},"kind":{"const":"once"}},"required":["kind","at"],"type":"object"},{"additionalProperties":false,"properties":{"kind":{"const":"recurring"},"rule":{"type":"object"}},"required":["kind","rule"],"type":"object"}],"type":"object"},"target_id":{"description":"Project, task, or work unit ID.","format":"uuid","type":"string"},"title":{"maxLength":200,"minLength":1,"type":"string"}},"required":["target_id","expected_revision","schedule","title"],"type":"object"},"name":"propose_create_reminder"},{"annotations":{"openWorldHint":false,"readOnlyHint":true},"description":"Validate a batch of new work units under one task and preview its nodes, edges, and ready units.","inputSchema":{"additionalProperties":false,"properties":{"task_id":{"description":"Parent task ID.","format":"uuid","type":"string"},"units":{"items":{"additionalProperties":false,"properties":{"body":{"maxLength":16384,"type":"string"},"depends_on":{"description":"Prerequisite WorkUnit IDs from the Vault or this draft.","items":{"format":"uuid","type":"string"},"maxItems":32,"type":"array","uniqueItems":true},"estimated_minutes":{"maximum":4294967295,"minimum":0,"type":"integer"},"id":{"format":"uuid","type":"string"},"title":{"maxLength":200,"minLength":1,"type":"string"}},"required":["id","title"],"type":"object"},"maxItems":32,"minItems":1,"type":"array"}},"required":["task_id","units"],"type":"object"},"name":"preview_work_unit_graph_diff"},{"annotations":{"destructiveHint":false,"idempotentHint":false,"openWorldHint":false,"readOnlyHint":false},"description":"Queue a validated batch of new work units for human review in the CLI and return its graph diff.","inputSchema":{"additionalProperties":false,"properties":{"request_id":{"description":"Optional unique request UUID. Reuse it with identical input to retry submission.","format":"uuid","type":"string"},"task_id":{"description":"Parent task ID.","format":"uuid","type":"string"},"units":{"items":{"additionalProperties":false,"properties":{"body":{"maxLength":16384,"type":"string"},"depends_on":{"description":"Prerequisite WorkUnit IDs from the Vault or this draft.","items":{"format":"uuid","type":"string"},"maxItems":32,"type":"array","uniqueItems":true},"estimated_minutes":{"maximum":4294967295,"minimum":0,"type":"integer"},"id":{"format":"uuid","type":"string"},"title":{"maxLength":200,"minLength":1,"type":"string"}},"required":["id","title"],"type":"object"},"maxItems":32,"minItems":1,"type":"array"}},"required":["task_id","units"],"type":"object"},"name":"propose_work_unit_graph_diff"},{"annotations":{"destructiveHint":false,"idempotentHint":false,"openWorldHint":false,"readOnlyHint":false},"description":"Capture an exact workflow graph and its source bytes for human review. Approval publishes an immutable revision but does not authorize or execute scripts. Supply sources as graph-relative paths mapped to standard Base64.","inputSchema":{"additionalProperties":false,"properties":{"graph":{"description":"Exact UTF-8 workflow YAML bytes.","maxLength":1048576,"minLength":1,"type":"string"},"request_id":{"description":"Optional unique request UUID. Reuse it with identical input to retry submission.","format":"uuid","type":"string"},"sources":{"additionalProperties":{"contentEncoding":"base64","type":"string"},"description":"Map each graph-relative script/input path to its exact bytes encoded as standard Base64.","maxProperties":64,"type":"object"}},"required":["graph","sources"],"type":"object"},"name":"propose_workflow_draft"}]}}
+{"id":"projects","jsonrpc":"2.0","result":{"_meta":{"io.modelcontextprotocol/serverInfo":{"name":"mcbtodo","version":"0.1.0"}},"content":[{"text":"{\"projects\":[{\"id\":\"10000000-0000-4000-8000-000000000001\",\"revision\":\"4c6f353f99123be90b9272ab7efe9627bda0859538f55eb2a3ede42b1036dab0\",\"title\":\"Rust OS\"}]}","type":"text"}],"resultType":"complete","structuredContent":{"projects":[{"id":"10000000-0000-4000-8000-000000000001","revision":"4c6f353f99123be90b9272ab7efe9627bda0859538f55eb2a3ede42b1036dab0","title":"Rust OS"}]}}}
+{"id":"tasks","jsonrpc":"2.0","result":{"_meta":{"io.modelcontextprotocol/serverInfo":{"name":"mcbtodo","version":"0.1.0"}},"content":[{"text":"{\"tasks\":[{\"id\":\"02051d37-d7d9-4331-88f5-ce38a1a36f05\",\"project_id\":\"10000000-0000-4000-8000-000000000001\",\"revision\":\"8ded0c1363441506500bd90afe96973e4d865549f74f10f439a18fe7dd17605b\",\"title\":\"Weekly review\"},{\"id\":\"20000000-0000-4000-8000-000000000001\",\"project_id\":\"10000000-0000-4000-8000-000000000001\",\"revision\":\"b535111ebd8ff766da20b0525a23d420d2fd7c23e7b47fb29be7d47f57bfed81\",\"title\":\"内存管理\"},{\"id\":\"20000000-0000-4000-8000-000000000002\",\"project_id\":\"10000000-0000-4000-8000-000000000001\",\"revision\":\"26aa87ad3dbc2ce86be0acc0b4055b59df2167326ec1065bdc28bab685a804b6\",\"title\":\"移植检查 / Portability check\"},{\"id\":\"c737d9df-a15d-5428-848c-af8d3f810dde\",\"project_id\":\"10000000-0000-4000-8000-000000000001\",\"revision\":\"541408a36227973c1b8f1a9511c26ea45b38dd424ca823b06bcbcc3169c23425\",\"title\":\"Weekly review (2026-11-28)\"},{\"id\":\"f9ecb4cd-b6d7-5f33-b4fa-c7a9d22d066a\",\"project_id\":\"10000000-0000-4000-8000-000000000001\",\"revision\":\"df95ea176319c165fefaa5a7576ef4e070fb677424680e5ff10e49e4fd64fd36\",\"title\":\"Weekly review (2026-11-21)\"}]}","type":"text"}],"resultType":"complete","structuredContent":{"tasks":[{"id":"02051d37-d7d9-4331-88f5-ce38a1a36f05","project_id":"10000000-0000-4000-8000-000000000001","revision":"8ded0c1363441506500bd90afe96973e4d865549f74f10f439a18fe7dd17605b","title":"Weekly review"},{"id":"20000000-0000-4000-8000-000000000001","project_id":"10000000-0000-4000-8000-000000000001","revision":"b535111ebd8ff766da20b0525a23d420d2fd7c23e7b47fb29be7d47f57bfed81","title":"内存管理"},{"id":"20000000-0000-4000-8000-000000000002","project_id":"10000000-0000-4000-8000-000000000001","revision":"26aa87ad3dbc2ce86be0acc0b4055b59df2167326ec1065bdc28bab685a804b6","title":"移植检查 / Portability check"},{"id":"c737d9df-a15d-5428-848c-af8d3f810dde","project_id":"10000000-0000-4000-8000-000000000001","revision":"541408a36227973c1b8f1a9511c26ea45b38dd424ca823b06bcbcc3169c23425","title":"Weekly review (2026-11-28)"},{"id":"f9ecb4cd-b6d7-5f33-b4fa-c7a9d22d066a","project_id":"10000000-0000-4000-8000-000000000001","revision":"df95ea176319c165fefaa5a7576ef4e070fb677424680e5ff10e49e4fd64fd36","title":"Weekly review (2026-11-21)"}]}}}
+{"id":"units","jsonrpc":"2.0","result":{"_meta":{"io.modelcontextprotocol/serverInfo":{"name":"mcbtodo","version":"0.1.0"}},"content":[{"text":"{\"work_units\":[{\"blocked\":false,\"estimated_minutes\":null,\"id\":\"30000000-0000-4000-8000-000000000001\",\"project_id\":\"10000000-0000-4000-8000-000000000001\",\"revision\":\"4a9a44bebcede2cb01f474e2ea8f4f5af19e5867accfeb00deda77d547512bda\",\"task_id\":\"20000000-0000-4000-8000-000000000001\",\"title\":\"阅读 Sv39 规范\"},{\"blocked\":false,\"estimated_minutes\":120,\"id\":\"30000000-0000-4000-8000-000000000002\",\"project_id\":\"10000000-0000-4000-8000-000000000001\",\"revision\":\"8a09ed222212d2667c00cd450e292fb355bb214f1bf5fec3cc021fdeaedf26d1\",\"task_id\":\"20000000-0000-4000-8000-000000000001\",\"title\":\"实现 Sv39 页表映射\"},{\"blocked\":false,\"estimated_minutes\":null,\"id\":\"30000000-0000-4000-8000-000000000003\",\"project_id\":\"10000000-0000-4000-8000-000000000001\",\"revision\":\"7a68670326d7847abc47502ace8576259d8896679abfc82d86b2b2db746bbd83\",\"task_id\":\"20000000-0000-4000-8000-000000000001\",\"title\":\"实现地址转换\"}]}","type":"text"}],"resultType":"complete","structuredContent":{"work_units":[{"blocked":false,"estimated_minutes":null,"id":"30000000-0000-4000-8000-000000000001","project_id":"10000000-0000-4000-8000-000000000001","revision":"4a9a44bebcede2cb01f474e2ea8f4f5af19e5867accfeb00deda77d547512bda","task_id":"20000000-0000-4000-8000-000000000001","title":"阅读 Sv39 规范"},{"blocked":false,"estimated_minutes":120,"id":"30000000-0000-4000-8000-000000000002","project_id":"10000000-0000-4000-8000-000000000001","revision":"8a09ed222212d2667c00cd450e292fb355bb214f1bf5fec3cc021fdeaedf26d1","task_id":"20000000-0000-4000-8000-000000000001","title":"实现 Sv39 页表映射"},{"blocked":false,"estimated_minutes":null,"id":"30000000-0000-4000-8000-000000000003","project_id":"10000000-0000-4000-8000-000000000001","revision":"7a68670326d7847abc47502ace8576259d8896679abfc82d86b2b2db746bbd83","task_id":"20000000-0000-4000-8000-000000000001","title":"实现地址转换"}]}}}
+{"id":"inbox","jsonrpc":"2.0","result":{"_meta":{"io.modelcontextprotocol/serverInfo":{"name":"mcbtodo","version":"0.1.0"}},"content":[{"text":"{\"inbox\":[]}","type":"text"}],"resultType":"complete","structuredContent":{"inbox":[]}}}
+{"id":"day","jsonrpc":"2.0","result":{"_meta":{"io.modelcontextprotocol/serverInfo":{"name":"mcbtodo","version":"0.1.0"}},"content":[{"text":"{\"date\":\"2026-11-20\",\"entries\":[{\"busy\":false,\"id\":\"10000000-0000-4000-8000-000000000001\",\"kind\":\"active_period\",\"occurrence\":{\"kind\":\"date_span\",\"start\":\"2026-11-20\",\"through\":\"2027-03-01\"},\"title\":\"Rust OS\"},{\"busy\":false,\"id\":\"20000000-0000-4000-8000-000000000002\",\"kind\":\"active_period\",\"occurrence\":{\"kind\":\"date_span\",\"start\":\"2026-11-20\",\"through\":\"2026-11-24\"},\"title\":\"移植检查 / Portability check\"},{\"busy\":true,\"id\":\"30000000-0000-4000-8000-000000000002\",\"kind\":\"time_block\",\"occurrence\":{\"end\":\"2026-11-20T11:00:00+08:00\",\"kind\":\"date_time_span\",\"start\":\"2026-11-20T09:00:00+08:00\",\"timezone\":\"Asia/Shanghai\"},\"title\":\"实现 Sv39 页表映射\"},{\"busy\":true,\"id\":\"30000000-0000-4000-8000-000000000004\",\"kind\":\"time_block\",\"occurrence\":{\"end\":\"2026-11-20T13:45:00+08:00\",\"kind\":\"date_time_span\",\"start\":\"2026-11-20T13:00:00+08:00\",\"timezone\":\"Asia/Shanghai\"},\"title\":\"Check stored fields\"}],\"timezone\":\"Asia/Shanghai\"}","type":"text"}],"resultType":"complete","structuredContent":{"date":"2026-11-20","entries":[{"busy":false,"id":"10000000-0000-4000-8000-000000000001","kind":"active_period","occurrence":{"kind":"date_span","start":"2026-11-20","through":"2027-03-01"},"title":"Rust OS"},{"busy":false,"id":"20000000-0000-4000-8000-000000000002","kind":"active_period","occurrence":{"kind":"date_span","start":"2026-11-20","through":"2026-11-24"},"title":"移植检查 / Portability check"},{"busy":true,"id":"30000000-0000-4000-8000-000000000002","kind":"time_block","occurrence":{"end":"2026-11-20T11:00:00+08:00","kind":"date_time_span","start":"2026-11-20T09:00:00+08:00","timezone":"Asia/Shanghai"},"title":"实现 Sv39 页表映射"},{"busy":true,"id":"30000000-0000-4000-8000-000000000004","kind":"time_block","occurrence":{"end":"2026-11-20T13:45:00+08:00","kind":"date_time_span","start":"2026-11-20T13:00:00+08:00","timezone":"Asia/Shanghai"},"title":"Check stored fields"}],"timezone":"Asia/Shanghai"}}}
+{"id":"v2-task-filter","jsonrpc":"2.0","result":{"_meta":{"io.modelcontextprotocol/serverInfo":{"name":"mcbtodo","version":"0.1.0"}},"content":[{"text":"{\"work_units\":[]}","type":"text"}],"resultType":"complete","structuredContent":{"work_units":[]}}}
+MCP Vault tree digests b0daa67787efc192da0e406477a2b92874419019478a0e447f7e37bec4d2ed09 b0daa67787efc192da0e406477a2b92874419019478a0e447f7e37bec4d2ed09
+$ mcbtodo "backup" "$RUN/backup" [exit 0]
+stdout:
+Backed up workspace to $RUN/backup
+$ mcbtodo "restore" "$RUN/backup" "$RUN/restored" [exit 0]
+stdout:
+Restored workspace to $RUN/restored
+Backup source and restored tree digest 32e3b7012c61b124f5720792e665db6e30f5509839c241b06f2ab137a45e1dae
+$ mcbtodo "--timezone" "Asia/Shanghai" "validate" [exit 0]
+stdout:
+Vault is valid (Asia/Shanghai)
+$ mcbtodo "--timezone" "Asia/Shanghai" "vault" "list-work-items" "--all-schemas" [exit 0]
+stdout:
+{"id":"02051d37-d7d9-4331-88f5-ce38a1a36f05","depth":1,"title":"Weekly review","source_path":"$RUN/restored/.mcbtodo/vault/projects/rust-os/tasks/02051d37-d7d9-4331-88f5-ce38a1a36f05.md","project_id":"10000000-0000-4000-8000-000000000001","task_id":"02051d37-d7d9-4331-88f5-ce38a1a36f05","blocked":false,"revision":"8ded0c1363441506500bd90afe96973e4d865549f74f10f439a18fe7dd17605b","work_item":{"source":"legacy_task","parent_id":null,"status":"todo","readiness":{"kind":"ready"}}}
+{"id":"20000000-0000-4000-8000-000000000001","depth":1,"title":"内存管理","source_path":"$RUN/restored/.mcbtodo/vault/projects/rust-os/tasks/memory.md","project_id":"10000000-0000-4000-8000-000000000001","task_id":"20000000-0000-4000-8000-000000000001","blocked":false,"revision":"b535111ebd8ff766da20b0525a23d420d2fd7c23e7b47fb29be7d47f57bfed81","work_item":{"source":"legacy_task","parent_id":null,"status":"in_progress","readiness":{"kind":"ready"}}}
+{"id":"30000000-0000-4000-8000-000000000001","depth":2,"title":"阅读 Sv39 规范","source_path":"$RUN/restored/.mcbtodo/vault/projects/rust-os/units/read-spec.md","project_id":"10000000-0000-4000-8000-000000000001","task_id":"20000000-0000-4000-8000-000000000001","blocked":false,"revision":"4a9a44bebcede2cb01f474e2ea8f4f5af19e5867accfeb00deda77d547512bda","work_item":{"source":"legacy_work_unit","parent_id":"20000000-0000-4000-8000-000000000001","status":"completed","readiness":{"kind":"not_applicable"}}}
+{"id":"30000000-0000-4000-8000-000000000002","depth":2,"title":"实现 Sv39 页表映射","source_path":"$RUN/restored/.mcbtodo/vault/projects/rust-os/units/mapping.md","project_id":"10000000-0000-4000-8000-000000000001","task_id":"20000000-0000-4000-8000-000000000001","blocked":false,"revision":"8a09ed222212d2667c00cd450e292fb355bb214f1bf5fec3cc021fdeaedf26d1","work_item":{"source":"legacy_work_unit","parent_id":"20000000-0000-4000-8000-000000000001","status":"completed","readiness":{"kind":"not_applicable"}}}
+{"id":"30000000-0000-4000-8000-000000000003","depth":2,"title":"实现地址转换","source_path":"$RUN/restored/.mcbtodo/vault/projects/rust-os/units/translation.md","project_id":"10000000-0000-4000-8000-000000000001","task_id":"20000000-0000-4000-8000-000000000001","blocked":false,"revision":"7a68670326d7847abc47502ace8576259d8896679abfc82d86b2b2db746bbd83","work_item":{"source":"legacy_work_unit","parent_id":"20000000-0000-4000-8000-000000000001","status":"todo","readiness":{"kind":"ready"}}}
+{"id":"50000000-0000-4000-8000-000000000009","depth":2,"title":"Native child of legacy Task","source_path":"$RUN/restored/.mcbtodo/vault/work-items/50000000-0000-4000-8000-000000000009.md","project_id":"10000000-0000-4000-8000-000000000001","task_id":null,"blocked":false,"revision":"47b9adefd14122a99dc7c5cdb3f3c030d33c755b58196893b38cd583dc47fd6c","work_item":{"source":"native","parent_id":"20000000-0000-4000-8000-000000000001","status":"todo","readiness":{"kind":"ready"}}}
+{"id":"20000000-0000-4000-8000-000000000002","depth":1,"title":"移植检查 / Portability check","source_path":"$RUN/restored/.mcbtodo/vault/projects/rust-os/tasks/migration-sample.md","project_id":"10000000-0000-4000-8000-000000000001","task_id":"20000000-0000-4000-8000-000000000002","blocked":false,"revision":"26aa87ad3dbc2ce86be0acc0b4055b59df2167326ec1065bdc28bab685a804b6","work_item":{"source":"legacy_task","parent_id":null,"status":"in_progress","readiness":{"kind":"ready"}}}
+{"id":"30000000-0000-4000-8000-000000000004","depth":2,"title":"Check stored fields","source_path":"$RUN/restored/.mcbtodo/vault/projects/rust-os/units/migration-sample.md","project_id":"10000000-0000-4000-8000-000000000001","task_id":"20000000-0000-4000-8000-000000000002","blocked":false,"revision":"f0f4650690a1692974140bfc31781f8d4a7a1045863fcee2efaa4904f9204340","work_item":{"source":"legacy_work_unit","parent_id":"20000000-0000-4000-8000-000000000002","status":"todo","readiness":{"kind":"ready"}}}
+{"id":"50000000-0000-4000-8000-000000000001","depth":1,"title":"Native migration root","source_path":"$RUN/restored/.mcbtodo/vault/work-items/50000000-0000-4000-8000-000000000001.md","project_id":"10000000-0000-4000-8000-000000000001","task_id":null,"blocked":false,"revision":"1ef59fbe24d89b6a50ceaaa781a0ac23597593eb96e5666373a4ac7fcb64e646","work_item":{"source":"native","parent_id":null,"status":"todo","readiness":{"kind":"ready"}}}
+{"id":"50000000-0000-4000-8000-000000000002","depth":2,"title":"Native child one","source_path":"$RUN/restored/.mcbtodo/vault/work-items/50000000-0000-4000-8000-000000000002.md","project_id":"10000000-0000-4000-8000-000000000001","task_id":null,"blocked":false,"revision":"8d6425104e08bf77284890e1d4903aba76d007d19989b3718a7cebd521b752a8","work_item":{"source":"native","parent_id":"50000000-0000-4000-8000-000000000001","status":"in_progress","readiness":{"kind":"ready"}}}
+{"id":"50000000-0000-4000-8000-000000000003","depth":3,"title":"Native child two","source_path":"$RUN/restored/.mcbtodo/vault/work-items/50000000-0000-4000-8000-000000000003.md","project_id":"10000000-0000-4000-8000-000000000001","task_id":null,"blocked":false,"revision":"5cdfd67977912fd30808b92397a977839ffc38bf15d74905df4093c415b50382","work_item":{"source":"native","parent_id":"50000000-0000-4000-8000-000000000002","status":"todo","readiness":{"kind":"ready"}}}
+{"id":"50000000-0000-4000-8000-000000000004","depth":4,"title":"Native child three","source_path":"$RUN/restored/.mcbtodo/vault/work-items/50000000-0000-4000-8000-000000000004.md","project_id":"10000000-0000-4000-8000-000000000001","task_id":null,"blocked":false,"revision":"0e44b9b5a062622a2e4f4aadd1649e211fc97f44574978bbaa923801b65e51d6","work_item":{"source":"native","parent_id":"50000000-0000-4000-8000-000000000003","status":"waiting_review","readiness":{"kind":"ready"}}}
+{"id":"50000000-0000-4000-8000-000000000005","depth":5,"title":"Native child four","source_path":"$RUN/restored/.mcbtodo/vault/work-items/50000000-0000-4000-8000-000000000005.md","project_id":"10000000-0000-4000-8000-000000000001","task_id":null,"blocked":false,"revision":"9bb5f6966c77eddede432ef9363153c505760370c75fee2fc8a10f4228c7a7f1","work_item":{"source":"native","parent_id":"50000000-0000-4000-8000-000000000004","status":"completed","readiness":{"kind":"not_applicable"}}}
+{"id":"50000000-0000-4000-8000-000000000006","depth":6,"title":"Native child five","source_path":"$RUN/restored/.mcbtodo/vault/work-items/50000000-0000-4000-8000-000000000006.md","project_id":"10000000-0000-4000-8000-000000000001","task_id":null,"blocked":false,"revision":"aae5ec957c60554e3e159c1b55e6b3b1025b9d1b685b337c8f144bb176191ebc","work_item":{"source":"native","parent_id":"50000000-0000-4000-8000-000000000005","status":"cancelled","readiness":{"kind":"not_applicable"}}}
+{"id":"c737d9df-a15d-5428-848c-af8d3f810dde","depth":1,"title":"Weekly review (2026-11-28)","source_path":"$RUN/restored/.mcbtodo/vault/projects/rust-os/tasks/c737d9df-a15d-5428-848c-af8d3f810dde.md","project_id":"10000000-0000-4000-8000-000000000001","task_id":"c737d9df-a15d-5428-848c-af8d3f810dde","blocked":false,"revision":"541408a36227973c1b8f1a9511c26ea45b38dd424ca823b06bcbcc3169c23425","work_item":{"source":"legacy_task","parent_id":null,"status":"todo","readiness":{"kind":"ready"}}}
+{"id":"f9ecb4cd-b6d7-5f33-b4fa-c7a9d22d066a","depth":1,"title":"Weekly review (2026-11-21)","source_path":"$RUN/restored/.mcbtodo/vault/projects/rust-os/tasks/f9ecb4cd-b6d7-5f33-b4fa-c7a9d22d066a.md","project_id":"10000000-0000-4000-8000-000000000001","task_id":"f9ecb4cd-b6d7-5f33-b4fa-c7a9d22d066a","blocked":false,"revision":"df95ea176319c165fefaa5a7576ef4e070fb677424680e5ff10e49e4fd64fd36","work_item":{"source":"legacy_task","parent_id":null,"status":"todo","readiness":{"kind":"ready"}}}
+{"id":"50000000-0000-4000-8000-000000000007","depth":0,"title":"Standalone native root","source_path":"$RUN/restored/.mcbtodo/vault/work-items/50000000-0000-4000-8000-000000000007.md","project_id":null,"task_id":null,"blocked":false,"revision":"5e635f356ce6d6457a2a7ba7dbde7b007922490f48432af5e13f805a09bdd979","work_item":{"source":"native","parent_id":null,"status":"todo","readiness":{"kind":"ready"}}}
+{"id":"50000000-0000-4000-8000-000000000008","depth":1,"title":"Standalone native child","source_path":"$RUN/restored/.mcbtodo/vault/work-items/50000000-0000-4000-8000-000000000008.md","project_id":null,"task_id":null,"blocked":false,"revision":"162842842d87fa4713a3f6090ec6f1b4f9c2c190184dea41d579b708d952d287","work_item":{"source":"native","parent_id":"50000000-0000-4000-8000-000000000007","status":"todo","readiness":{"kind":"ready"}}}
+$ mcbtodo "--timezone" "Asia/Shanghai" "calendar" "--date" "2026-11-20" "--json" [exit 0]
+stdout:
+[
+  {
+    "id": "10000000-0000-4000-8000-000000000001",
+    "title": "Rust OS",
+    "kind": "active_period",
+    "busy": false,
+    "occurrence": {
+      "kind": "date_span",
+      "start": "2026-11-20",
+      "through": "2027-03-01"
+    }
+  },
+  {
+    "id": "20000000-0000-4000-8000-000000000002",
+    "title": "移植检查 / Portability check",
+    "kind": "active_period",
+    "busy": false,
+    "occurrence": {
+      "kind": "date_span",
+      "start": "2026-11-20",
+      "through": "2026-11-24"
+    }
+  },
+  {
+    "id": "30000000-0000-4000-8000-000000000002",
+    "title": "实现 Sv39 页表映射",
+    "kind": "time_block",
+    "busy": true,
+    "occurrence": {
+      "kind": "date_time_span",
+      "start": "2026-11-20T09:00:00+08:00",
+      "end": "2026-11-20T11:00:00+08:00",
+      "timezone": "Asia/Shanghai"
+    }
+  },
+  {
+    "id": "30000000-0000-4000-8000-000000000004",
+    "title": "Check stored fields",
+    "kind": "time_block",
+    "busy": true,
+    "occurrence": {
+      "kind": "date_time_span",
+      "start": "2026-11-20T13:00:00+08:00",
+      "end": "2026-11-20T13:45:00+08:00",
+      "timezone": "Asia/Shanghai"
+    }
+  }
+]
+$ mcbtodo "--timezone" "Asia/Shanghai" "calendar" "--date" "2026-11-21" "--json" [exit 0]
+stdout:
+[
+  {
+    "id": "10000000-0000-4000-8000-000000000001",
+    "title": "Rust OS",
+    "kind": "active_period",
+    "busy": false,
+    "occurrence": {
+      "kind": "date_span",
+      "start": "2026-11-20",
+      "through": "2027-03-01"
+    }
+  },
+  {
+    "id": "20000000-0000-4000-8000-000000000002",
+    "title": "移植检查 / Portability check",
+    "kind": "active_period",
+    "busy": false,
+    "occurrence": {
+      "kind": "date_span",
+      "start": "2026-11-20",
+      "through": "2026-11-24"
+    }
+  },
+  {
+    "id": "f9ecb4cd-b6d7-5f33-b4fa-c7a9d22d066a",
+    "title": "Weekly review (2026-11-21)",
+    "kind": "task_occurrence",
+    "busy": false,
+    "occurrence": {
+      "kind": "date_span",
+      "start": "2026-11-21",
+      "through": "2026-11-21"
+    }
+  }
+]
+$ mcbtodo "--timezone" "Asia/Shanghai" "calendar" "--date" "2026-11-28" "--json" [exit 0]
+stdout:
+[
+  {
+    "id": "10000000-0000-4000-8000-000000000001",
+    "title": "Rust OS",
+    "kind": "active_period",
+    "busy": false,
+    "occurrence": {
+      "kind": "date_span",
+      "start": "2026-11-20",
+      "through": "2027-03-01"
+    }
+  },
+  {
+    "id": "c737d9df-a15d-5428-848c-af8d3f810dde",
+    "title": "Weekly review (2026-11-28)",
+    "kind": "task_occurrence",
+    "busy": false,
+    "occurrence": {
+      "kind": "date_span",
+      "start": "2026-11-28",
+      "through": "2026-11-28"
+    }
+  }
+]
+$ mcbtodo-daemon [isolated process]
+$ mcbtodo "timer" "status" [exit 0]
+stdout:
+Timer idle
+$ mcbtodo "workflow" "revisions" [exit 0]
+stdout:
+8d5ddf699a28efec6810f26b71b2aa6cb0b665d0b8be6dbcf3a60b5f750465a9
+$ mcbtodo "workflow" "inspect" "40000000-0000-4000-8000-000000000031" [exit 0]
+stdout:
+{
+  "id": "40000000-0000-4000-8000-000000000031",
+  "revision": "8d5ddf699a28efec6810f26b71b2aa6cb0b665d0b8be6dbcf3a60b5f750465a9",
+  "due_at": null,
+  "schedule_id": null,
+  "state": "succeeded",
+  "current_node": null,
+  "step_count": 6,
+  "detail": null
+}
+$ mcbtodo "workflow" "trace" "40000000-0000-4000-8000-000000000031" "0" [exit 0]
+stdout:
+{
+  "artifact": {
+    "media_type": "text/markdown",
+    "sha256": "5fb68745ba53e460f08f59b95311b68172b805eff76779846b7f6ac7ec9bd4ab",
+    "size_bytes": 34
+  },
+  "trace": {
+    "inputs": {
+      "summary": "# Review the Sv39 mapping evidence"
+    },
+    "node": "prepare",
+    "outcome": "success",
+    "outputs": {},
+    "reason": "succeeded",
+    "status": "succeeded"
+  }
+}
+$ mcbtodo "workflow" "trace" "40000000-0000-4000-8000-000000000031" "1" [exit 0]
+stdout:
+{
+  "artifact": null,
+  "trace": {
+    "inputs": {},
+    "node": "review",
+    "outcome": "approved",
+    "outputs": {},
+    "reason": "approved",
+    "status": "succeeded"
+  }
+}
+$ mcbtodo "workflow" "trace" "40000000-0000-4000-8000-000000000031" "2" [exit 0]
+stdout:
+{
+  "artifact": null,
+  "trace": {
+    "inputs": {},
+    "node": "declined",
+    "outcome": null,
+    "outputs": {},
+    "reason": "no active incoming edge",
+    "status": "skipped"
+  }
+}
+$ mcbtodo "workflow" "trace" "40000000-0000-4000-8000-000000000031" "3" [exit 0]
+stdout:
+{
+  "artifact": null,
+  "trace": {
+    "inputs": {
+      "value": true
+    },
+    "node": "judge",
+    "outcome": "true",
+    "outputs": {},
+    "reason": "evaluated scalar equality",
+    "status": "succeeded"
+  }
+}
+$ mcbtodo "workflow" "trace" "40000000-0000-4000-8000-000000000031" "4" [exit 0]
+stdout:
+{
+  "artifact": null,
+  "trace": {
+    "inputs": {},
+    "node": "incomplete",
+    "outcome": null,
+    "outputs": {},
+    "reason": "no active incoming edge",
+    "status": "skipped"
+  }
+}
+$ mcbtodo "workflow" "trace" "40000000-0000-4000-8000-000000000031" "5" [exit 0]
+stdout:
+{
+  "artifact": {
+    "media_type": "text/markdown",
+    "sha256": "e4e459d7d3eb3f7687981fa714272a6fa519f264a3444a3b6072ebd20566e22e",
+    "size_bytes": 28
+  },
+  "trace": {
+    "inputs": {
+      "summary": "# Sv39 page mapping verified"
+    },
+    "node": "report",
+    "outcome": "success",
+    "outputs": {},
+    "reason": "succeeded",
+    "status": "succeeded"
+  }
+}
+$ mcbtodo "workflow" "artifact" "40000000-0000-4000-8000-000000000031" "5" [exit 0]
+stdout:
+# Sv39 page mapping verified
+$ mcbtodo "vault" "completion-events" "--after" "0" [exit 0]
+stdout:
+{"sequence":1,"observed_revision":"66523cf3f5a5118e2fcc08790688d719024e85bfed75c5c4642620822a972b2e","origin_device_id":"a464f8aa-97a1-40b4-9214-c4b00e446446","event":{"event_id":"263403f8-c92f-49b4-a2a8-61c3e85f1e81","work_unit_id":"30000000-0000-4000-8000-000000000002","project_id":"10000000-0000-4000-8000-000000000001","parent_task_id":"20000000-0000-4000-8000-000000000001","occurred_at":"2026-11-25T08:26:00.896575326Z","previous_status":"in_progress","evidence":[{"run_id":"40000000-0000-4000-8000-000000000031","step_index":5}]}}
+$ mcbtodo "proposal" "show" "40000000-0000-4000-8000-000000000032" [exit 0]
+stdout:
+{
+  "version": 1,
+  "id": "40000000-0000-4000-8000-000000000032",
+  "vault": {
+    "kind": "default"
+  },
+  "timezone": "UTC",
+  "target_title": "实现 Sv39 页表映射",
+  "expected_revision": "8a09ed222212d2667c00cd450e292fb355bb214f1bf5fec3cc021fdeaedf26d1",
+  "result_id": "30000000-0000-4000-8000-000000000002",
+  "operation": {
+    "kind": "set_deadline",
+    "target_id": "30000000-0000-4000-8000-000000000002",
+    "expected_revision": "8a09ed222212d2667c00cd450e292fb355bb214f1bf5fec3cc021fdeaedf26d1",
+    "date": "2026-12-10"
+  },
+  "status": "pending"
+}
+mcbtodo-daemon stopped [exit 143, signal SIGTERM]
+$ mcbtodo "--timezone" "Asia/Shanghai" "--vault" "$RUN/target-path-collision" "validate" [exit 0]
+stdout:
+Vault is valid (Asia/Shanghai)
+$ mcbtodo "--timezone" "Asia/Shanghai" "--vault" "$RUN/unmappable-recurrence" "validate" [exit 0]
+stdout:
+Vault is valid (Asia/Shanghai)
+$ mcbtodo "--timezone" "Asia/Shanghai" "--vault" "$RUN/missing-dependency" "validate" [exit 1]
+stderr:
+mcbtodo: $RUN/missing-dependency/work-items/50000000-0000-4000-8000-000000000010.md: WorkItem 50000000-0000-4000-8000-000000000010: references missing WorkItem prerequisite 50000000-0000-0000-0000-000000000001
+PASS: mixed Vault, MCP stdio, conflicts and backup/restore
+exit=0
