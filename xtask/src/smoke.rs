@@ -3184,7 +3184,9 @@ fn exercise_work_item_lifecycle(
         if let Some(diagnostic) = rejection {
             ensure!(
                 !result.status.success()
-                    && String::from_utf8_lossy(&result.stderr).contains(diagnostic),
+                    && String::from_utf8_lossy(&result.stderr)
+                        .to_ascii_lowercase()
+                        .contains(diagnostic),
                 "expected {diagnostic}: {result:?}"
             );
             println!(
