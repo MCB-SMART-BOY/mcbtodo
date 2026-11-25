@@ -142,7 +142,13 @@ pub(crate) fn set_work_item_status(
     Ok(updated)
 }
 
-pub(crate) fn set_work_item_planning(
+pub(crate) fn set_work_item_dependencies(source: &str, expected: &WorkItem) -> Result<String> {
+    let value = serde_saphyr::to_string(&serde_saphyr::FlowSeq(&expected.depends_on))
+        .context("serializing WorkItem dependencies")?;
+    set_work_item_field(source, expected, "depends_on", value.trim_end())
+}
+
+pub(crate) fn set_work_item_field(
     source: &str,
     expected: &WorkItem,
     key: &str,
@@ -155,7 +161,9 @@ pub(crate) fn set_work_item_planning(
     if let Some(field) = mapping.field {
         let (event, span) = field.start;
         let anchor = match event {
-            Event::Scalar(_, _, anchor, _) | Event::MappingStart(_, anchor, _) => anchor,
+            Event::Scalar(_, _, anchor, _)
+            | Event::MappingStart(_, anchor, _)
+            | Event::SequenceStart(_, anchor, _) => anchor,
             Event::Alias(_) => 0,
             _ => anyhow::bail!("unsupported YAML value for {key}"),
         };
@@ -164,24 +172,26 @@ pub(crate) fn set_work_item_planning(
                 && field.nested_anchors.is_disjoint(&mapping.used_anchors),
             "cannot change a {key} anchor referenced by another YAML field"
         );
-        let block = matches!(event, Event::MappingStart(StructureStyle::Block, ..));
+        let block = matches!(
+            event,
+            Event::MappingStart(StructureStyle::Block, ..)
+                | Event::SequenceStart(StructureStyle::Block, ..)
+        );
         let start = span
             .start
             .byte_offset()
-            .context("missing planning value offset")?;
+            .context("missing field value offset")?;
         let end = (if block {
-            field
-                .last_scalar
-                .context("expected block planning values")?
+            field.last_scalar.context("expected block field values")?
         } else {
             field.end
         })
         .end
         .byte_offset()
-        .context("missing planning value end")?;
+        .context("missing field value end")?;
         ensure!(
             header.get(start..end).is_some(),
-            "invalid planning value range"
+            "invalid field value range"
         );
         if block {
             // The block starts on an indented line. Keep the key line and any
@@ -189,16 +199,17 @@ pub(crate) fn set_work_item_planning(
             let line_start = header[..start]
                 .rfind('\n')
                 .context("expected block value line")?;
-            let key_start = header[..line_start]
-                .rfind('\n')
-                .map_or(0, |offset| offset + 1);
-            let key_line = &header[key_start..line_start];
-            let key_end = key_line
-                .trim_start()
-                .strip_prefix(key)
-                .and_then(|suffix| suffix.trim_start().strip_prefix(':'))
-                .context("expected a simple key before the block value")?;
-            let colon_end = line_start - key_end.len();
+            let key_end = field
+                .key
+                .end
+                .byte_offset()
+                .context("missing block field key offset")?;
+            let suffix = header
+                .get(key_end..line_start)
+                .context("expected key before the block value")?;
+            let colon = suffix.trim_start_matches(' ');
+            ensure!(colon.starts_with(':'), "expected a colon after {key}");
+            let colon_end = key_end + suffix.len() - colon.len() + 1;
             let value_line_end = end
                 + header[end..]
                     .find('\n')
@@ -221,11 +232,11 @@ pub(crate) fn set_work_item_planning(
     }
     let updated = format!("{opening}{updated}{closing}{body}");
     let (_, Metadata::WorkItem(parsed)) = parse(&updated)? else {
-        anyhow::bail!("expected a native WorkItem after editing planning");
+        anyhow::bail!("expected a native WorkItem after editing {key}");
     };
     ensure!(
         parsed == *expected,
-        "planning edit changed other WorkItem data"
+        "{key} edit changed other WorkItem data"
     );
     Ok(updated)
 }
@@ -411,6 +422,7 @@ pub(crate) fn append_time_block(
 }
 
 struct Field<'a> {
+    key: Span,
     start: (Event<'a>, Span),
     end: Span,
     node_depth: Option<usize>,
@@ -430,7 +442,7 @@ fn mapping_field<'a>(header: &'a str, key: &str) -> Result<MappingField<'a>> {
     let mut depth = 0;
     let mut root = None;
     let mut expecting_key = true;
-    let mut matches_key = false;
+    let mut matching_key = None;
     let mut field = None::<Field<'_>>;
     let mut in_sequence = false;
     let mut used_anchors = std::collections::BTreeSet::new();
@@ -449,14 +461,16 @@ fn mapping_field<'a>(header: &'a str, key: &str) -> Result<MappingField<'a>> {
         }
         if depth == 1 && event.is_node() {
             if expecting_key {
-                matches_key = match &event {
+                matching_key = match &event {
                     Event::Scalar(value, ..) => value == key,
                     Event::Alias(anchor) => scalar_anchors.get(anchor) == Some(&true),
                     _ => false,
-                };
-            } else if matches_key {
+                }
+                .then_some(span);
+            } else if let Some(key_span) = matching_key {
                 in_sequence = matches!(event, Event::SequenceStart(..));
                 field = Some(Field {
+                    key: key_span,
                     start: (event.clone(), span),
                     end: span,
                     node_depth: match event {
@@ -737,5 +751,41 @@ mod tests {
             panic!("expected Project");
         };
         assert_eq!(project.deadline, None);
+    }
+
+    #[test]
+    fn native_dependency_edit_handles_block_sequences_and_protects_shared_anchors() {
+        let id = "00000000-0000-4000-8000-000000000011";
+        let prerequisite = "00000000-0000-4000-8000-000000000012";
+        let source = format!(
+            "---\r\nschema: mcbtodo.work-item/v2\r\nid: {id}\r\n\
+             'depends_on': # Keep key comment\r\n# Keep this too\r\n  - {prerequisite}\r\n\
+             tags: [keep, exact]\r\n---\r\n# Native\r\n\r\nBody stays.\r\n"
+        );
+        let (_, Metadata::WorkItem(mut expected)) = parse(&source).unwrap() else {
+            panic!("expected WorkItem");
+        };
+        expected.depends_on.clear();
+        let updated = set_work_item_dependencies(&source, &expected).unwrap();
+        assert_eq!(
+            updated,
+            source
+                .replace("'depends_on':", "'depends_on': []")
+                .replace(&format!("  - {prerequisite}\r\n"), "")
+        );
+        let anchored = source
+            .replace(
+                &format!(
+                    "'depends_on': # Keep key comment\r\n# Keep this too\r\n  - {prerequisite}"
+                ),
+                &format!("depends_on: &shared [{prerequisite}]"),
+            )
+            .replace("tags: [keep, exact]", "tags: *shared");
+        assert!(
+            set_work_item_dependencies(&anchored, &expected)
+                .unwrap_err()
+                .to_string()
+                .contains("anchor")
+        );
     }
 }

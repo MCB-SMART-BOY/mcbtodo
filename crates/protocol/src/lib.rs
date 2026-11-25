@@ -13,9 +13,9 @@ pub use wire::ProtocolError;
 
 use chrono::{DateTime, FixedOffset, NaiveDate, Utc};
 use mcbtodo_domain::{
-    CalendarItem, DependencyOperation, InboxSummary, OutlineItem, Priority, WorkItemEvidence,
-    WorkItemPlacement, WorkItemPlanningEdit, WorkItemStatus, WorkUnitDependencyPreview,
-    WorkUnitGraphNode, time::Deadline,
+    CalendarItem, DependencyOperation, InboxSummary, OutlineItem, Priority, WorkItemDependencyEdit,
+    WorkItemEvidence, WorkItemPlacement, WorkItemPlanningEdit, WorkItemStatus,
+    WorkUnitDependencyPreview, WorkUnitGraphNode, time::Deadline,
 };
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
@@ -133,6 +133,11 @@ pub enum Request {
         revision: String,
         edit: WorkItemPlanningEdit,
     },
+    EditWorkItemDependency {
+        item_id: Uuid,
+        revision: String,
+        edit: WorkItemDependencyEdit,
+    },
     WorkItemEvidence {
         item_id: Uuid,
     },
@@ -247,6 +252,11 @@ pub enum Response {
         synced: bool,
     },
     WorkItemPlanningEdited {
+        item_id: Uuid,
+        revision: String,
+        synced: bool,
+    },
+    WorkItemDependencyEdited {
         item_id: Uuid,
         revision: String,
         synced: bool,

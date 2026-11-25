@@ -12,8 +12,8 @@ use chrono_tz::Tz;
 use mcbtodo_application::ProjectPlan;
 use mcbtodo_domain::{
     CalendarItem, DependencyOperation, Id, InboxSummary, OutlineItem, Priority, WorkItem,
-    WorkItemEvidence, WorkItemPlacement, WorkItemPlanningEdit, WorkItemStatus,
-    WorkUnitDependencyPreview, WorkUnitGraphNode,
+    WorkItemDependencyEdit, WorkItemEvidence, WorkItemPlacement, WorkItemPlanningEdit,
+    WorkItemStatus, WorkUnitDependencyPreview, WorkUnitGraphNode,
     time::{DateSpan, DateTimeSpan, Deadline},
 };
 use mcbtodo_platform::WorkspacePaths;
@@ -316,6 +316,30 @@ pub fn edit_work_item_planning(
         },
         |response| match response {
             Response::WorkItemPlanningEdited {
+                item_id,
+                revision,
+                synced,
+            } if item_id == id => Some((revision, synced)),
+            _ => None,
+        },
+    )
+}
+
+pub fn edit_work_item_dependency(
+    paths: &WorkspacePaths,
+    id: Id,
+    revision: String,
+    edit: WorkItemDependencyEdit,
+) -> Result<(String, bool), WriteFailure> {
+    submit_write(
+        paths,
+        Request::EditWorkItemDependency {
+            item_id: id,
+            revision,
+            edit,
+        },
+        |response| match response {
+            Response::WorkItemDependencyEdited {
                 item_id,
                 revision,
                 synced,

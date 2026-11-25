@@ -1,4 +1,5 @@
 use std::{
+    collections::BTreeSet,
     error::Error,
     fmt,
     fs::{self, File, OpenOptions, TryLockError},
@@ -11,9 +12,10 @@ use anyhow::{Context, Result, anyhow, ensure};
 use chrono::Utc;
 use chrono_tz::Tz;
 use mcbtodo_domain::{
-    CalendarEvent, EvidenceRef, Id, InboxEntry, Priority, Project, Task, TaskGraph, TaskStatus,
-    TimeBlock, WorkItem, WorkItemPlanningEdit, WorkItemReadiness, WorkItemStatus, WorkUnit,
-    WorkUnitCompleted, WorkUnitStatus, WorkflowRevisionHash,
+    CalendarEvent, DependencyOperation, EvidenceRef, Id, InboxEntry, Priority, Project, Task,
+    TaskGraph, TaskStatus, TimeBlock, WorkItem, WorkItemDependencyEdit, WorkItemPlanningEdit,
+    WorkItemReadiness, WorkItemStatus, WorkUnit, WorkUnitCompleted, WorkUnitStatus,
+    WorkflowRevisionHash,
     recurrence::Reminder,
     time::{DateTimeSpan, Deadline},
 };
@@ -421,6 +423,48 @@ mod tests {
         assert_eq!(
             interrupted.store().work_unit_completion_page(0).unwrap(),
             [(1, interrupted.event)]
+        );
+    }
+
+    #[test]
+    fn native_dependency_edits_leave_pending_legacy_completion_for_its_existing_reader() {
+        let interrupted = InterruptedCompletion::prepare();
+        interrupted.publish_markdown();
+        let id = Id::from_u128(4);
+        let root = interrupted.root.path();
+        fs::create_dir(root.join("work-items")).unwrap();
+        let path = root.join("work-items/native.md");
+        fs::write(
+            &path,
+            format!("---\nschema: mcbtodo.work-item/v2\nid: {id}\n---\n\n# Native\n"),
+        )
+        .unwrap();
+        let revision = Vault::load(root, chrono_tz::UTC)
+            .unwrap()
+            .revision(id)
+            .unwrap()
+            .digest();
+        let edit = WorkItemDependencyEdit {
+            operation: DependencyOperation::Add,
+            prerequisite_id: UNIT,
+        };
+        let journal_before = fs::read(root.join(DATABASE)).unwrap();
+        let store = interrupted.store();
+        assert!(matches!(
+            store.edit_work_item_dependency(id, "stale", edit, false),
+            Err(WriteError::StaleRevision { .. })
+        ));
+        store
+            .edit_work_item_dependency(id, &revision, edit, false)
+            .unwrap();
+        assert_eq!(fs::read(root.join(DATABASE)).unwrap(), journal_before);
+        assert_eq!(
+            fs::read_to_string(&interrupted.path).unwrap(),
+            interrupted.after.0.as_ref()
+        );
+        assert_eq!(
+            store.work_unit_completed_events().unwrap(),
+            [interrupted.event]
         );
     }
 
@@ -1279,9 +1323,102 @@ impl VaultStore {
                 "archived WorkItem {id} is read-only"
             )));
         }
-        let updated = document::set_work_item_planning(&revision.0, &updated_item, key, &value)
+        let updated = document::set_work_item_field(&revision.0, &updated_item, key, &value)
             .map_err(WriteError::InvalidDocument)?;
         replace(path, id, revision, Revision::from_source(updated))
+    }
+
+    /// Edits one native prerequisite using the complete, lock-held WorkItem snapshot.
+    pub fn edit_work_item_dependency(
+        &self,
+        id: Id,
+        expected_revision: &str,
+        edit: WorkItemDependencyEdit,
+        nonblocking: bool,
+    ) -> Result<PersistedDocument, WriteError> {
+        // This command only edits native Markdown. Leave legacy completion
+        // journal recovery to its existing entry points.
+        let (root, _lock) = self.lock_canonical_root(if nonblocking { try_lock } else { lock })?;
+        let vault = Vault::load(&root, self.timezone).map_err(WriteError::InvalidVault)?;
+        let doc = vault
+            .work_item(id)
+            .ok_or(WriteError::NativeWorkItemRequired { id })?;
+        let revision = vault
+            .revision(id)
+            .filter(|revision| revision.digest() == expected_revision)
+            .ok_or(WriteError::StaleRevision { id })?;
+        let WorkItemDependencyEdit {
+            operation,
+            prerequisite_id,
+        } = edit;
+        if prerequisite_id == id {
+            return Err(WriteError::InvalidDocument(anyhow!(
+                "WorkItem {id} cannot depend on itself"
+            )));
+        }
+        if vault.work_item_status(prerequisite_id).is_none() {
+            return Err(WriteError::InvalidDocument(anyhow!(
+                "WorkItem {id} references missing WorkItem prerequisite {prerequisite_id}"
+            )));
+        }
+
+        let mut updated_item = doc.data.clone();
+        match operation {
+            DependencyOperation::Add => updated_item.depends_on.push(prerequisite_id),
+            DependencyOperation::Remove => {
+                updated_item.depends_on.retain(|&id| id != prerequisite_id);
+            }
+        }
+        let path = doc.path.clone();
+        if updated_item == doc.data {
+            check_work_item_prerequisite_sources(&vault, &[prerequisite_id])?;
+            check_on_disk(&path, id, revision)?;
+            return Ok(PersistedDocument {
+                id,
+                path,
+                revision: revision.clone(),
+            });
+        }
+        if doc.data.status == WorkItemStatus::Archived {
+            return Err(WriteError::InvalidDocument(anyhow!(
+                "archived WorkItem {id} is read-only"
+            )));
+        }
+        crate::check_work_item_dependencies(
+            vault
+                .work_items
+                .values()
+                .filter(|other| other.data.id != id)
+                .map(|other| &other.data)
+                .chain([&updated_item]),
+            vault.tasks.keys().copied(),
+            vault.units.values().map(|doc| &doc.data),
+            |id| vault.source(id),
+        )
+        .map_err(WriteError::InvalidDocument)?;
+        if doc.data.status == WorkItemStatus::Completed {
+            check_work_item_completion(&vault, id, &updated_item.depends_on)?;
+        }
+        let updated = document::set_work_item_dependencies(&revision.0, &updated_item)
+            .map_err(WriteError::InvalidDocument)?;
+        replace_checked(path, id, revision, Revision::from_source(updated), || {
+            // Recheck sources that could change reachability or completion if
+            // an external editor saved since the lock-held snapshot.
+            let mut pending = updated_item.depends_on.clone();
+            pending.push(prerequisite_id);
+            let mut seen = BTreeSet::new();
+            while let Some(id) = pending.pop() {
+                if seen.insert(id) {
+                    check_work_item_prerequisite_sources(&vault, &[id])?;
+                    if let Some(item) = vault.work_item(id) {
+                        pending.extend(&item.data.depends_on);
+                    } else if let Some(unit) = vault.work_unit(id) {
+                        pending.extend(&unit.data.depends_on);
+                    }
+                }
+            }
+            Ok(())
+        })
     }
 
     /// Converts an Inbox entry into a Task while retaining the source entry.
@@ -2056,11 +2193,7 @@ impl VaultStore {
         &self,
         acquire_lock: impl FnOnce(&Path) -> Result<File>,
     ) -> Result<LockedRoot, WriteError> {
-        let root = self
-            .root
-            .canonicalize()
-            .map_err(|err| storage(err, "opening", &self.root))?;
-        let lock = acquire_lock(&root).map_err(WriteError::Storage)?;
+        let (root, lock) = self.lock_canonical_root(acquire_lock)?;
         let completions = CompletionJournal::open(&root, false)
             .context("opening WorkUnit completion journal")
             .map_err(WriteError::Storage)?;
@@ -2069,6 +2202,18 @@ impl VaultStore {
             completions,
             _lock: lock,
         })
+    }
+
+    fn lock_canonical_root(
+        &self,
+        acquire_lock: impl FnOnce(&Path) -> Result<File>,
+    ) -> Result<(PathBuf, File), WriteError> {
+        let root = self
+            .root
+            .canonicalize()
+            .map_err(|err| storage(err, "opening", &self.root))?;
+        let lock = acquire_lock(&root).map_err(WriteError::Storage)?;
+        Ok((root, lock))
     }
 }
 

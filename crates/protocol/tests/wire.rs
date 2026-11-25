@@ -3,6 +3,35 @@ use std::io::Cursor;
 use mcbtodo_protocol::{ProtocolError, Request, wire};
 
 #[test]
+fn native_work_item_dependency_edit_is_additive_and_requires_a_uuid() {
+    use serde_json::json;
+
+    let item = "00000000-0000-4000-8000-000000000011";
+    let prerequisite = "00000000-0000-4000-8000-000000000012";
+    let native = json!({
+        "command": "edit_work_item_dependency",
+        "item_id": item,
+        "revision": "observed",
+        "edit": {"operation": "add", "prerequisite_id": prerequisite},
+    });
+    let legacy = json!({
+        "command": "set_work_unit_dependencies",
+        "target": item,
+        "revision": "observed",
+        "prerequisites": [prerequisite],
+    });
+    for value in [native.clone(), legacy] {
+        let decoded: Request = serde_json::from_value(value.clone()).unwrap();
+        assert_eq!(serde_json::to_value(decoded).unwrap(), value);
+    }
+    for invalid in [json!(null), json!("invalid")] {
+        let mut request = native.clone();
+        request["edit"]["prerequisite_id"] = invalid;
+        assert!(serde_json::from_value::<Request>(request).is_err());
+    }
+}
+
+#[test]
 fn calendar_occurrences_round_trip_without_changing_the_json_shape() {
     use mcbtodo_protocol::Response;
     use serde_json::json;

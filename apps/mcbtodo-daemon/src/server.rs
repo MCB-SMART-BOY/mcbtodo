@@ -360,6 +360,21 @@ impl Server {
                     synced,
                 },
             ),
+            Request::EditWorkItemDependency {
+                item_id,
+                revision,
+                edit,
+            } => write_in_vault(
+                self.runtime.paths(),
+                "WorkItem dependency",
+                item_id,
+                |commands| commands.edit_work_item_dependency(item_id, &revision, edit, true),
+                |document, synced| Response::WorkItemDependencyEdited {
+                    item_id,
+                    revision: document.revision.digest(),
+                    synced,
+                },
+            ),
             Request::CreateAllDayEvent {
                 event_id,
                 title,

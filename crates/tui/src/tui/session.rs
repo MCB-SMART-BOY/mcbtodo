@@ -234,6 +234,9 @@ pub fn run(
                 Action::EditWorkItemPlanning { id, revision, edit } => {
                     state.edit_work_item_planning(root, &mut vault, paths, id, revision, edit);
                 }
+                Action::EditWorkItemDependency { id, revision, edit } => {
+                    state.edit_work_item_dependency(root, &mut vault, paths, id, revision, edit);
+                }
                 Action::WorkItemEvidence(id) => state.open_work_item_evidence(&vault, paths, id),
                 Action::CreateTimeBlock(block) => {
                     state.create_time_block(root, &mut vault, paths, block);

@@ -130,6 +130,12 @@ Linux 默认 Vault 的计划更新和 Evidence 查询使用类型化 IPC。Evide
 投影中选取绑定和步骤引用，沿用原有的响应结构。所有读取只访问 Vault 数据。
 v1 WorkUnit 完成与重放继续使用原有日志、Workflow Binding 和成功步骤校验。
 
+原生依赖编辑从 CLI 或选中的 Outline 行传入目标 UUID、已读 revision 和带类型的
+编辑操作，经 `VaultCommands::edit_work_item_dependency` 进入 Vault 写入器。
+锁内快照复用涵盖三种 schema 的依赖验证，写入器在原子替换前复核相关源文件。
+默认 Vault 使用独立的 IPC 请求。TUI 保存后走 WorkItem 投影失效与重读流程，
+继续按 UUID 定位。旧 Graph 继续使用独立的 WorkUnit DAG 与原有请求。
+
 截止日期表单接收已读出的日期和 revision，表单按键只改变草稿或发出刷新和
 提交动作。TUI 交互循环处理打开、刷新和提交，连接会话通过 Daemon 查询和提交，
 本地会话通过 Application 执行对应操作。修订冲突后按 `r` 从当前数据来源
