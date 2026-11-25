@@ -413,7 +413,7 @@ fn calendar_uses_the_requested_zone_and_rejects_unusable_projections() -> Result
         status(
             &mut server,
             socket.clone(),
-            Request::Calendar {
+            Request::CalendarStream {
                 start: start.parse().unwrap(),
                 through: through.parse().unwrap(),
                 timezone: timezone.into(),
@@ -462,6 +462,108 @@ fn calendar_uses_the_requested_zone_and_rejects_unusable_projections() -> Result
             ..
         }
     ));
+    Ok(())
+}
+
+#[test]
+fn calendar_returns_all_rows_in_projection_order() -> Result<()> {
+    let dir = private_tempdir()?;
+    let paths = WorkspacePaths::from_home(dir.path().to_owned());
+    paths.initialize()?;
+    let root = paths.vault_root();
+    let calendar = root.join("calendar");
+    fs::create_dir(&calendar)?;
+    // Repeated UUIDs across occurrences and UTF-8/JSON escaping exercise
+    // chunk boundaries without needing a large on-disk Vault.
+    let title = "日\"".repeat(150);
+    for index in 1..=9 {
+        let id = Uuid::from_u128(index);
+        fs::write(
+            calendar.join(format!("{index}.md")),
+            format!(
+                "---\nschema: mcbtodo.calendar-event/v1\nid: {id}\n\
+                 when: {{kind: date_span, start: 2022-05-31, through: 2022-06-02}}\n\
+                 recurrence: {{start: 2022-05-31, frequency: daily, interval: 1, dst: {{gap: skip, fold: earlier}}}}\n\
+                 availability: busy\n---\n\n# {index} {title}\n"
+            ),
+        )?;
+    }
+    let start = "2022-06-01".parse()?;
+    let through = "2022-06-30".parse()?;
+    let expected =
+        VaultQueries::new(&root, chrono_tz::UTC).calendar(DateSpan::new(start, through)?)?;
+    assert!(matches!(
+        wire::write(
+            &mut Vec::new(),
+            &Response::Calendar {
+                items: expected.clone()
+            }
+        ),
+        Err(mcbtodo_protocol::ProtocolError::FrameSize(_)),
+    ));
+    let legacy = Request::Calendar {
+        start,
+        through,
+        timezone: "UTC".into(),
+    };
+    let command = Request::CalendarStream {
+        start,
+        through,
+        timezone: "UTC".into(),
+    };
+    let socket = paths.socket_path();
+    let mut server = Server::open(paths, crate::DEFAULT_WORKER_SLOTS)?;
+    assert!(matches!(
+        status(&mut server, socket.clone(), legacy),
+        Response::Error { code: ErrorCode::InvalidRequest, message }
+            if message.contains("IPC size limit")
+    ));
+    assert_eq!(
+        status(&mut server, socket.clone(), command.clone()),
+        Response::Calendar {
+            items: expected.clone(),
+        },
+    );
+
+    let items = thread::scope(|scope| -> Result<_> {
+        let peer = scope.spawn(|| -> Result<_> {
+            let mut stream = UnixStream::connect(&socket)?;
+            stream.set_read_timeout(Some(Duration::from_secs(3)))?;
+            wire::write(&mut stream, &command)?;
+            let mut frames = 0;
+            let mut result = Vec::new();
+            loop {
+                let Response::CalendarChunk { items, more } = wire::read(&mut stream)? else {
+                    anyhow::bail!("expected a Calendar chunk");
+                };
+                frames += 1;
+                assert!(!items.is_empty());
+                result.extend(items);
+                if frames == 1 {
+                    assert!(more);
+                    let path = calendar.join("9.md");
+                    let edited = fs::read_to_string(&path)?.replace("# 9 ", "# Edited ");
+                    fs::write(path, edited)?;
+                }
+                if !more {
+                    break;
+                }
+            }
+            Ok(result)
+        });
+        while !peer.is_finished() {
+            server.step()?;
+        }
+        peer.join().unwrap()
+    })?;
+    assert_eq!(items, expected);
+    let updated =
+        VaultQueries::new(&root, chrono_tz::UTC).calendar(DateSpan::new(start, through)?)?;
+    assert_ne!(updated, expected);
+    assert_eq!(
+        status(&mut server, socket, command),
+        Response::Calendar { items: updated },
+    );
     Ok(())
 }
 

@@ -207,6 +207,11 @@ impl Server {
                 start,
                 through,
                 timezone,
+            }
+            | Request::CalendarStream {
+                start,
+                through,
+                timezone,
             } => query_calendar(self.runtime.paths(), start, through, &timezone),
             Request::Outline { timezone } => query_outline(self.runtime.paths(), &timezone),
             Request::DocumentSource { id } => query_document_source(self.runtime.paths(), id),

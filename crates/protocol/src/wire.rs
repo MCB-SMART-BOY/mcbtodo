@@ -6,7 +6,7 @@ use serde::{Deserialize, Serialize, de::DeserializeOwned};
 use serde_json::value::RawValue;
 use thiserror::Error;
 
-use mcbtodo_domain::{InboxSummary, OutlineItem, WorkUnitGraphNode};
+use mcbtodo_domain::{CalendarItem, InboxSummary, OutlineItem, WorkUnitGraphNode};
 
 use crate::{ErrorCode, Response};
 
@@ -67,6 +67,16 @@ pub fn write_outline(
     items: Vec<OutlineItem>,
 ) -> Result<(), ProtocolError> {
     write_rows(writer, items, |items, more| Response::Outline {
+        items,
+        more,
+    })
+}
+
+pub fn write_calendar(
+    writer: &mut impl Write,
+    items: Vec<CalendarItem>,
+) -> Result<(), ProtocolError> {
+    write_rows(writer, items, |items, more| Response::CalendarChunk {
         items,
         more,
     })

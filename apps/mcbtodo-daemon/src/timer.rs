@@ -80,6 +80,7 @@ impl Timer {
                 | Request::VaultWatch
                 | Request::FocusReport { .. }
                 | Request::Calendar { .. }
+                | Request::CalendarStream { .. }
                 | Request::Outline { .. }
                 | Request::DocumentSource { .. }
                 | Request::DeadlineContext { .. }
