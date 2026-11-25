@@ -225,17 +225,46 @@ pub trait WorkflowRunCatalog {
     ) -> Result<RunSummary>;
 }
 
-/// Synchronous queue operations for the serialized workflow loop. The host
-/// supplies wall time and owns the worker slot and execution authorization.
-pub trait WorkflowQueueStore {
-    /// Returns the earliest clock rule or, when a run can advance, the
-    /// earliest pending-run eligibility time in the same read snapshot.
-    fn next_wake_at(&self, can_advance_run: bool) -> Result<Option<DateTime<Utc>>>;
+/// Continuation of an ordered pending-run sweep. The adapter supplies these
+/// keys, and the caller passes them back unmodified.
+#[derive(Clone, Copy)]
+pub struct PendingRunCursor {
+    pub eligibility_ms: i64,
+    pub insertion_order: i64,
+    pub sweep_watermark: i64,
+}
 
-    /// Returns a coherent snapshot of the first due pending run, ordered by
-    /// eligibility time and then insertion order. This grants no execution
-    /// rights. State transitions and attempt claims must still fence the run.
-    fn next_pending_at(&self, now: DateTime<Utc>) -> Result<Option<RunSummary>>;
+pub struct PendingRun {
+    pub run: RunSummary,
+    pub cursor: PendingRunCursor,
+}
+
+/// Synchronous queue operations for the serialized workflow loop. The host
+/// supplies wall time and owns worker slots and execution authorization.
+pub trait WorkflowQueueStore {
+    /// Returns the earliest clock rule or, when requested, the
+    /// earliest pending-run eligibility time in the same read snapshot.
+    fn next_wake_at(&self, include_pending: bool) -> Result<Option<DateTime<Utc>>>;
+
+    /// Returns up to `limit` due pending runs ordered by eligibility and
+    /// insertion. Resume strictly after `after` and exclude insertions made
+    /// since the sweep began. The current time and pending state are checked
+    /// on every page. Reading a page grants no execution rights.
+    fn pending_page_at(
+        &self,
+        now: DateTime<Utc>,
+        after: Option<PendingRunCursor>,
+        limit: u32,
+    ) -> Result<Vec<PendingRun>>;
+
+    /// Reads only the first due pending run in the same eligibility order.
+    fn next_pending_at(&self, now: DateTime<Utc>) -> Result<Option<RunSummary>> {
+        Ok(self
+            .pending_page_at(now, None, 1)?
+            .into_iter()
+            .next()
+            .map(|entry| entry.run))
+    }
 
     /// Advances at most one due clock rule. Occurrence runs, cursor and
     /// counters commit together. Retrying with the same time after a failure

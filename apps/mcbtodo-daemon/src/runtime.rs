@@ -13,6 +13,7 @@ use std::{sync::mpsc, thread};
 use std::collections::BTreeMap;
 
 use anyhow::{Context, Result, ensure};
+#[cfg(test)]
 use chrono::Utc;
 use mcbtodo_application::{ReminderSummary, VaultCommands, VaultQueries, project_reminders};
 use mcbtodo_domain::Task;
@@ -36,9 +37,11 @@ use mcbtodo_protocol::{
 use mcbtodo_vault::VaultStore;
 use mcbtodo_vault::WriteError;
 use mcbtodo_vault::{Vault, VaultWatcher};
+#[cfg(test)]
+use mcbtodo_workflow::NodeStatus;
 use mcbtodo_workflow::{
-    JobKind, NodeJob, NodeOutcome, NodeStatus, Progress, RevisionStore, Scalar, ScriptRunner,
-    StepTrace, WorkflowRevision, WorkflowStatus, advance,
+    JobKind, NodeJob, NodeOutcome, Progress, RevisionStore, Scalar, ScriptRunner, StepTrace,
+    WorkflowRevision, WorkflowStatus, advance,
 };
 use serde_json::json;
 use uuid::Uuid;
@@ -54,6 +57,7 @@ use mcbtodo_protocol::worker::{DaemonMessage, WorkerMessage};
 use mcbtodo_workflow::run::{RunState, RunSummary};
 use mcbtodo_workflow::schedule::{Missed, Trigger};
 
+use crate::scheduler::{PreparedProgress, PreparedRun, Scheduler};
 use crate::worker_supervisor::{
     ActiveWorker, AdmittedWorkerResult, SupervisorEvent, WORKER_POLL, WorkerDeadline,
     WorkerSupervisor,
@@ -64,8 +68,6 @@ use crate::worker_supervisor::{
     WORKER_CONTROL_DELIVERY_TIMEOUT, WORKER_RESULT_DRAIN_GRACE, WORKER_START_TIMEOUT, WorkerSlot,
     attempt_identity, read_worker_messages, release_worker,
 };
-// Recheck wall-clock deadlines periodically to account for clock steps and suspend.
-const CLOCK_CHECK: Duration = Duration::from_secs(1);
 const VAULT_WATCH_POLL: Duration = Duration::from_secs(1);
 
 fn load_vault_snapshot(paths: &WorkspacePaths) -> Result<Vault> {
@@ -81,6 +83,7 @@ pub struct Runtime {
     store: Box<dyn WorkflowRepository + Send>,
     revisions: RevisionStore,
     paths: WorkspacePaths,
+    scheduler: Scheduler,
     workers: WorkerSupervisor,
     completions: CompletionPoller,
     vault_watcher: Option<VaultWatcher>,
@@ -165,6 +168,7 @@ impl Runtime {
         Ok(Self {
             store: Box::new(store),
             revisions: RevisionStore::new(state_dir),
+            scheduler: Scheduler::default(),
             workers: WorkerSupervisor::new(worker_launcher, worker_slots),
             completions: CompletionPoller::new(paths.clone()),
             vault_watcher,
@@ -192,20 +196,10 @@ impl Runtime {
         self.store.as_ref()
     }
 
-    fn has_worker_capacity(&self) -> bool {
-        self.workers.has_capacity()
-    }
-
     pub fn wait_timeout(&self) -> Result<Option<Duration>> {
         let timed_wait = self
-            .store
-            .next_wake_at(self.has_worker_capacity())?
-            .map(|due| {
-                (due - Utc::now())
-                    .to_std()
-                    .unwrap_or_default()
-                    .min(CLOCK_CHECK)
-            });
+            .scheduler
+            .wait_timeout(self.store.as_ref(), self.workers.has_capacity())?;
         let now = Instant::now();
         let worker_wait = self.workers.wait_timeout(now);
         Ok(timed_wait
@@ -230,13 +224,15 @@ impl Runtime {
         for event in self.workers.poll(&cancelling)? {
             self.handle_supervisor_event(event)?;
         }
-        self.store.dispatch_due_schedule(Utc::now())?;
+        self.scheduler.dispatch_clock(self.store.as_mut())?;
         self.completions.tick(self.store.as_ref())?;
         self.refresh_vault_snapshot();
-        // Advance one run per tick so timers and IPC get a turn between admissions.
-        if self.has_worker_capacity()
-            && let Some(run) = self.store.next_pending_at(Utc::now())?
-        {
+        // Handling Ready above restores its slot before testing capacity.
+        if let Some(run) = self.scheduler.admit(
+            self.store.as_ref(),
+            &self.revisions,
+            self.workers.has_capacity(),
+        )? {
             self.advance_run(run)
                 .context("advancing pending workflow run")?;
         }
@@ -533,12 +529,13 @@ impl Runtime {
                         let (calculator, _) = trigger
                             .clock_schedule(missed)
                             .map_err(|error| CommandError::new(ErrorCode::InvalidRequest, error))?;
-                        let next_at = calculator.next_after(Utc::now()).ok_or_else(|| {
-                            CommandError::new(
-                                ErrorCode::InvalidRequest,
-                                "Schedule has no future occurrence",
-                            )
-                        })?;
+                        let next_at =
+                            calculator.next_after(self.scheduler.now()).ok_or_else(|| {
+                                CommandError::new(
+                                    ErrorCode::InvalidRequest,
+                                    "Schedule has no future occurrence",
+                                )
+                            })?;
                         (Some(next_at), None)
                     }
                 };
@@ -607,20 +604,10 @@ impl Runtime {
         Ok(advance(revision.plan(), &self.store.history(run.id)?)?)
     }
 
-    fn advance_run(&mut self, mut run: RunSummary) -> Result<()> {
-        let revision = match self.revisions.load(&run.revision) {
-            Ok(revision) => revision,
-            Err(error) => {
-                return self.fail(&run, &format!("Could not load published revision: {error}"));
-            }
-        };
-        let progress = self.store.history(run.id).and_then(|history| {
-            advance(revision.plan(), &history)
-                .map(|progress| (progress, history))
-                .map_err(Into::into)
-        });
-        let (steps, next, history) = match progress {
-            Ok((Progress::Complete(trace), _)) => {
+    fn advance_run(&mut self, prepared: PreparedRun) -> Result<()> {
+        let PreparedRun { mut run, progress } = prepared;
+        let (steps, next, revision, has_prior_agent_step) = match progress {
+            PreparedProgress::Complete(trace) => {
                 let state = match trace.status {
                     WorkflowStatus::Succeeded => RunState::Succeeded,
                     WorkflowStatus::Failed => RunState::Failed,
@@ -632,8 +619,13 @@ impl Runtime {
                 }
                 return self.store.transition(&run, state, None, None);
             }
-            Ok((Progress::Next { job, steps }, history)) => (steps, job, history),
-            Err(error) => return self.fail(&run, &format!("Could not evaluate workflow: {error}")),
+            PreparedProgress::Next {
+                job,
+                steps,
+                revision,
+                has_prior_agent_step,
+            } => (steps, job, revision, has_prior_agent_step),
+            PreparedProgress::Fail(detail) => return self.fail(&run, &detail),
         };
         self.record_automatic(&mut run, &steps)?;
         if run.state == RunState::Failed {
@@ -672,12 +664,7 @@ impl Runtime {
                 &run,
                 &format!("Action `{action}` is unavailable for this run"),
             ),
-            JobKind::Agent { .. } => {
-                let has_prior_agent_step = history.iter().any(|step| {
-                    step.status != NodeStatus::Skipped && revision.plan().is_agent(&step.node)
-                });
-                self.start_agent(&run, next, has_prior_agent_step)
-            }
+            JobKind::Agent { .. } => self.start_agent(&run, next, has_prior_agent_step),
             JobKind::Script { .. } => self.start_script(&run, next, &revision),
         }
     }
@@ -708,6 +695,10 @@ impl Runtime {
         };
         let capability = capability.clone();
         let inputs = worker_inputs(&job)?;
+        ensure!(
+            self.workers.has_capacity(),
+            "Agent dispatch requires a Worker slot"
+        );
         let AgentAttemptClaim {
             attempt,
             execution_window: window,
@@ -840,6 +831,10 @@ impl Runtime {
         worker_job: WorkerJob,
         binary: PathBuf,
     ) -> Result<()> {
+        ensure!(
+            self.workers.has_capacity(),
+            "Script dispatch requires a Worker slot"
+        );
         let attempt = self.store.claim_attempt(worker_claim(run, &job.node)?)?;
         self.launch_claimed_worker(attempt, job, worker_job, None, Ok(binary))
     }
@@ -1284,3 +1279,7 @@ mod dependency_tests;
 #[cfg(test)]
 #[path = "completion_trigger_tests.rs"]
 mod completion_trigger_tests;
+
+#[cfg(test)]
+#[path = "scheduler_tests.rs"]
+mod scheduler_tests;

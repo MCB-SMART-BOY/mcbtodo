@@ -190,7 +190,7 @@ fn agent_worker_timeout_rounds_up_to_cover_the_daemon_budget() {
     );
 }
 
-const APPROVAL_GRAPH: &str = r#"
+pub(super) const APPROVAL_GRAPH: &str = r#"
 schema: mcbtodo.workflow/v1
 id: test-approval
 name: Test approval
@@ -207,7 +207,7 @@ literals:
   - {to: {node: decline, port: summary}, value: "Declined"}
 "#;
 
-const SCRIPT_GRAPH: &str = r#"
+pub(super) const SCRIPT_GRAPH: &str = r#"
 schema: mcbtodo.workflow/v1
 id: test-script
 name: Test script
@@ -269,7 +269,7 @@ nodes:
     graph + &edges + &bindings + &literals
 }
 
-fn publish(base: &Path, graph: &str) -> Result<String> {
+pub(super) fn publish(base: &Path, graph: &str) -> Result<String> {
     let path = base.join("graph.yaml");
     fs::write(&path, graph)?;
     Ok(RevisionStore::new(base).publish(path)?.hash().into())
@@ -865,7 +865,7 @@ fn worker_that_does_not_read_prepare_releases_the_slot_before_start() -> Result<
     );
     assert_eq!(runtime.run(id)?.state, RunState::Running);
     runtime.tick()?;
-    assert_eq!(runtime.run(next_id)?.state, RunState::Pending);
+    assert_eq!(runtime.run(next_id)?.state, RunState::Waiting);
     let deadline = started_at + Duration::from_secs(8);
     while runtime.run(id)?.state == RunState::Running && Instant::now() < deadline {
         runtime.tick()?;
@@ -962,7 +962,7 @@ fn script_worker_that_ignores_cancel_loses_its_execution_slot_without_replay() -
     let next_id = Uuid::new_v4();
     request_run(&mut runtime, enqueue(next_id, next_revision))?;
     runtime.tick()?;
-    assert_eq!(runtime.run(next_id)?.state, RunState::Pending);
+    assert_eq!(runtime.run(next_id)?.state, RunState::Waiting);
 
     let deadline = Instant::now() + Duration::from_secs(8);
     while !runtime.workers.is_empty() && Instant::now() < deadline {

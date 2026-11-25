@@ -208,6 +208,22 @@ This verifies local bounded concurrency. A general `ResourceScheduler` with
 cross-provider priority, resource quotas, fallback or health-based selection
 is still planned.
 
+## Runtime Phase 1 Scheduler extraction (2026-11-25)
+
+The daemon now keeps queue selection in an internal Scheduler. It performs
+bounded keyset scans over the existing SQLite due-time index, freezes each
+sweep at its insertion watermark, and rotates Host, Script, and Agent
+eligibility. A full Worker set leaves Script and Agent runs pending without an
+Attempt or Agent budget reservation. Host transitions that are deterministic
+from durable history can continue while the Worker set is full.
+
+The Scheduler owns eligibility, admission order, injected wall-clock reads and
+bounded fairness. Runtime still owns durable step publication, approvals,
+authorization, Agent budget transactions, completion and dependency delivery,
+dedupe, IPC decisions, and Worker result fencing. Focused tests cover due-time
+boundaries, pages of blocked work, capacity release, class rotation, and
+restart-safe occurrence delivery.
+
 ## Release preparation refresh (2026-11-23)
 
 The current workspace passed the first-release package preparation checks on

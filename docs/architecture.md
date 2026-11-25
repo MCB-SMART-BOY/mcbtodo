@@ -252,8 +252,8 @@ deadline。`UnixSocketAgentProvider` 负责 socket 路径和同用户身份校�
 Daemon 对 Script 和 Agent 使用共享的有界 Worker 槽集合。默认配置为一个槽，
 Linux 上 Daemon 启动时读取 `config.toml` 的 `worker_slots`（1 到 4）。启动参数
 `--worker-slots` 优先。读取错误会记录在服务日志中，Worker 容量采用默认值，
-Vault 校验仍使用原有配置规则。空闲时按到期时间及入队顺序
-读取下一项 `pending` 运行，由宿主提供当前时间。运行状态及摘要由
+Vault 校验仍使用原有配置规则。Scheduler 按到期时间及入队顺序分页检查
+`pending` 运行，由宿主提供当前时间。运行状态及摘要由
 `mcbtodo-workflow` 拥有，IPC 沿用原有 JSON 字段。`Prepare`、`Ready` 和 `Start`
 使用同一个五秒握手期限。后台线程写入 `Prepare` 并等待 `Ready`，Daemon
 循环轮询握手结果，继续服务 IPC 和计时检查点。Daemon 负责持久化 Started
@@ -318,11 +318,14 @@ Provider 失败不会触发隐式 fallback，宿主仍保留 revision 授权、�
 deadline、cancellation、幂等语义、`outcome_unknown` 判断和最终结果提交。
 
 当前路由是同步且按调用创建的边界，没有 Provider fallback、重试或生命周期监督。
-SQLite、Sandbox 和 Notification 仍由各自的拥有层管理。Daemon 循环直接使用共享
-Worker 槽集合的占用状态计算队列唤醒时间，并在读取下一条待执行运行前判断是否有
-空位。所有槽被占用时，后续任务保持 `pending`，尚未领取 Attempt 或预留 Agent
-预算。每个槽的取消、进程监督和结果接纳彼此隔离。当前调度能力是本地有界并发，
-不是通用 ResourceScheduler。
+SQLite、Sandbox 和 Notification 由各自的拥有层管理。每个 Worker 槽的取消、
+进程监督和结果接纳彼此隔离。Daemon 内部 Scheduler 读取
+有界的持久队列页，以注入的墙上时钟判断资格，并在 Host、Script、Agent 三类之间
+轮转。Host 是可在所有 Worker 槽占满时确定推进的类别，Script 和 Agent 只有在槽可用
+时才进入 Claim。页扫描以 `(due_ms,rowid)` 键集续读并冻结插入水位，因此满槽时跨越
+被阻塞的 Worker 工作不会领取 Attempt 或预留预算。调度器只选择候选，持久状态、审批、
+预算、Completion Event、去重和 Worker 的 Claim → Started → Start 栅栏仍由原有存储和
+监督边界负责。
 SQLite 负责持久排队，`WorkflowRunStore` 原子预留和结算 Agent 预算。
 通用插件协议的发现和生命周期扩展仍需实证。
 
