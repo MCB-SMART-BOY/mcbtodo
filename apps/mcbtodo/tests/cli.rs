@@ -111,6 +111,45 @@ fn calendar_rejects_dates_outside_the_shared_domain_format() {
 
 #[cfg(target_os = "linux")]
 #[test]
+fn work_item_planning_and_evidence_do_not_fall_back_when_daemon_is_absent() {
+    let home = tempfile::tempdir().unwrap();
+    let paths = mcbtodo_platform::WorkspacePaths::from_home(home.path().to_owned());
+    paths.initialize().unwrap();
+    let vault = paths.vault_root();
+    let id = "00000000-0000-4000-8000-000000000001";
+    let path = vault.join(format!("work-items/{id}.md"));
+    fs::create_dir_all(path.parent().unwrap()).unwrap();
+    let source = format!("---\nschema: mcbtodo.work-item/v2\nid: {id}\n---\n# Item\n");
+    fs::write(&path, &source).unwrap();
+    let list = output(
+        cli_in_home(home.path())
+            .args(["vault", "list-work-items", "--id", id])
+            .output()
+            .unwrap(),
+    );
+    let row: serde_json::Value = serde_json::from_str(&list).unwrap();
+    let edit = [
+        "vault",
+        "set-work-item-estimate",
+        "--id",
+        id,
+        "--revision",
+        row["revision"].as_str().unwrap(),
+        "--minutes",
+        "45",
+    ];
+    let evidence = ["vault", "work-item-evidence", "--id", id];
+    for args in [edit.as_slice(), evidence.as_slice()] {
+        let result = cli_in_home(home.path()).args(args).output().unwrap();
+        assert!(!result.status.success());
+        assert!(result.stdout.is_empty());
+        assert!(String::from_utf8_lossy(&result.stderr).contains("Start mcbtodo-daemon"));
+        assert_eq!(fs::read_to_string(&path).unwrap(), source);
+    }
+}
+
+#[cfg(target_os = "linux")]
+#[test]
 fn calendar_explicit_daemon_route_does_not_silently_read_the_local_vault() {
     let home = tempfile::tempdir().unwrap();
     output(cli_in_home(home.path()).arg("init").output().unwrap());

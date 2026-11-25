@@ -164,6 +164,16 @@ mcbtodo vault list-work-items --id WORK_ITEM_UUID
 
 子项通过 `parent_id` 继承根项的 Project 归属。`list-work-items` 以 JSON Lines 输出所有原生 v2 项，`--all-schemas` 加入 v1 Task 和 WorkUnit，`--id` 可跨版本查找。UUID、父项、有效 Project 和 revision 与 Outline 共用一份投影。Linux 默认 Vault 的创建由 Daemon 保存，写锁被占用时可在释放后重试。显式选择外部 Vault 使用相同的本地写入入口。
 
+原生 WorkItem 的估时以正整数分钟记录。计划时间使用 RFC 3339 起止时间，偏移须匹配写入所用的 Vault 时区，结束时间须晚于开始时间。Calendar 将计划显示为忙碌时间块。每次写入都使用 `vault list-work-items --id` 返回的最新 revision。
+
+```text
+mcbtodo vault set-work-item-estimate --id WORK_ITEM_UUID --revision REVISION --minutes 45
+mcbtodo vault set-work-item-plan --id WORK_ITEM_UUID --revision NEW_REVISION --start 2026-11-25T09:00:00Z --end 2026-11-25T10:00:00Z
+mcbtodo vault work-item-evidence --id WORK_ITEM_UUID
+```
+
+清除字段可用 `clear-work-item-estimate` 和 `clear-work-item-plan`，同样需要 `--id` 和 `--revision`。在 TUI Outline 选中项后，可用 `:work-item estimate 45`、`:work-item plan START END`，或在 `estimate` 和 `plan` 后输入 `clear`。`:work-item evidence` 打开可滚动的 Evidence 面板，显示对应 Markdown 中记录的 Workflow Binding 和运行步骤引用。查询也支持 v1 WorkUnit。
+
 Linux 上，TUI 将默认 Vault 的 Task 捕获以及 Project、Deadline 和全天事件创建交给 `mcbtodo-daemon` 保存。服务未启动时表单会保留，启动服务后可以提交。若请求发出后连接中断，TUI 会提示核对对应的 UUID，再决定是否重试。显式选择其他 Vault 时，这些操作由前台直接保存。macOS 和 Windows 也走前台保存路径。
 
 将 `examples/vault/projects/` 作为项目和任务的编辑参考。每个项目目录包含 `project.md`、`tasks/*.md` 和 `units/*.md`。独立日历活动在 `calendar/*.md`，所有原生 WorkItem 在 `work-items/*.md`，未分类事项在 `inbox/*.md`。使用 `mcbtodo.project/v1`、`mcbtodo.task/v1`、`mcbtodo.work-unit/v1`、`mcbtodo.work-item/v2`、`mcbtodo.calendar-event/v1` 和 `mcbtodo.inbox-entry/v1` 作为 `schema`，为每个对象分配唯一 UUID，正文第一条非空行写 `# 标题`。在所属目录内修改文件名后，基于 UUID 的引用保持有效。`mcbtodo validate` 校验 YAML、时间范围、引用、归属、父项环和依赖环。读取和创建保留既有 v1 文件的字节。固定基线 `a429008` 的备份和恢复保留 v2 文件的原始字节。其 Outline 跳过 v2 记录，显示这些记录需要支持 v2 的版本。

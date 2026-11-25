@@ -1,8 +1,27 @@
-use std::collections::{BTreeMap, BTreeSet};
+use std::{
+    collections::{BTreeMap, BTreeSet},
+    num::NonZeroU32,
+};
 
+use chrono::{DateTime, FixedOffset};
 use serde::{Deserialize, Serialize};
 
 use crate::{Id, WorkItemStatus};
+
+/// One explicit planning change. Set operations require a value on the wire.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "operation", rename_all = "snake_case", deny_unknown_fields)]
+pub enum WorkItemPlanningEdit {
+    SetEstimate {
+        minutes: NonZeroU32,
+    },
+    ClearEstimate,
+    SetPlan {
+        start: DateTime<FixedOffset>,
+        end: DateTime<FixedOffset>,
+    },
+    ClearPlan,
+}
 
 #[derive(Clone, Debug, PartialEq, Eq, Deserialize, Serialize)]
 #[serde(tag = "kind", rename_all = "snake_case")]

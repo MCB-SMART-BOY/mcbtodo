@@ -12,7 +12,8 @@ use chrono_tz::Tz;
 use mcbtodo_application::ProjectPlan;
 use mcbtodo_domain::{
     CalendarItem, DependencyOperation, Id, InboxSummary, OutlineItem, Priority, WorkItem,
-    WorkItemPlacement, WorkItemStatus, WorkUnitDependencyPreview, WorkUnitGraphNode,
+    WorkItemEvidence, WorkItemPlacement, WorkItemPlanningEdit, WorkItemStatus,
+    WorkUnitDependencyPreview, WorkUnitGraphNode,
     time::{DateSpan, DateTimeSpan, Deadline},
 };
 use mcbtodo_platform::WorkspacePaths;
@@ -298,6 +299,37 @@ pub fn set_work_item_status(
             _ => None,
         },
     )
+}
+
+pub fn edit_work_item_planning(
+    paths: &WorkspacePaths,
+    id: Id,
+    revision: String,
+    edit: WorkItemPlanningEdit,
+) -> Result<(String, bool), WriteFailure> {
+    submit_write(
+        paths,
+        Request::EditWorkItemPlanning {
+            item_id: id,
+            revision,
+            edit,
+        },
+        |response| match response {
+            Response::WorkItemPlanningEdited {
+                item_id,
+                revision,
+                synced,
+            } if item_id == id => Some((revision, synced)),
+            _ => None,
+        },
+    )
+}
+
+pub fn work_item_evidence(paths: &WorkspacePaths, id: Id) -> Result<WorkItemEvidence> {
+    match exchange(paths, Request::WorkItemEvidence { item_id: id })? {
+        Response::WorkItemEvidence(item) if item.id == id => Ok(item),
+        _ => bail!("unexpected response to WorkItem Evidence request"),
+    }
 }
 
 fn submit_work_item(

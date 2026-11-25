@@ -2981,7 +2981,7 @@ pub(crate) fn exercise_work_item_capture(
             ),
             ("WorkItem saved", ":create work-item\r"),
             ("New workitem under · Standalone child", "\x1b"),
-            ("Outline  ", ":view month\r"),
+            ("jk move  g Graph", ":view month\r"),
             ("Month", "q"),
         ],
     )
@@ -3123,7 +3123,7 @@ pub(crate) fn exercise_work_item_capture(
             (&format!("[6] {DEEP_WORK_ITEM}"), "\r"),
             ("Outline  ", ":create work-item\r"),
             (&format!("New workitem under · {DEEP_WORK_ITEM}"), "\x1b"),
-            ("Outline  ", ":view month\r"),
+            ("jk move  g Graph", ":view month\r"),
             ("Month", "q"),
         ],
     )?;
@@ -3145,7 +3145,239 @@ pub(crate) fn exercise_work_item_capture(
         .as_str()
         .context("missing standalone child UUID")?;
     exercise_work_item_lifecycle(vault, label, &client, dependent)?;
+    exercise_work_item_planning(vault, label, &client)?;
     work_item_rows(client())
+}
+
+fn exercise_work_item_planning(
+    vault: &Path,
+    label: &str,
+    client: &impl Fn() -> Command,
+) -> Result<()> {
+    const START: &str = "2026-11-20T15:00:00Z";
+    const END: &str = "2026-11-20T16:00:00Z";
+    const RUN: &str = "6195d444-f926-48b7-a484-527fe2abf3ac";
+    let id = CLI_WORK_ITEM_ID;
+    let native = vault.join(format!("work-items/{id}.md"));
+    let legacy = vault.join("projects/rust-os/units/mapping.md");
+    let legacy_original = fs::read_to_string(&legacy)?;
+    let binding = "a".repeat(64);
+    let recorded = format!(
+        "workflow_revision: '{binding}'\nevidence: [{{run_id: {RUN}, step_index: 2}}, {{run_id: {RUN}, step_index: 0}}]\n"
+    );
+    for path in [&native, &legacy] {
+        let document = fs::read_to_string(path)?;
+        fs::write(
+            path,
+            document.replacen("\n---\n", &format!("\n{recorded}---\n"), 1),
+        )?;
+    }
+    let original = markdown_bytes(vault)?;
+    let item = || -> Result<Value> {
+        work_item_rows_with(client(), &["--id", id])?
+            .pop()
+            .context("missing item")
+    };
+    let edit = |operation: &str,
+                revision: &str,
+                options: &[&str],
+                diagnostic: Option<&str>|
+     -> Result<()> {
+        let args = ["vault", operation, "--id", id, "--revision", revision];
+        let result = client().args(args).args(options).output()?;
+        if let Some(text) = diagnostic {
+            ensure!(
+                !result.status.success()
+                    && String::from_utf8_lossy(&result.stderr)
+                        .to_ascii_lowercase()
+                        .contains(text),
+                "{label}: wrong rejection for {operation}: {result:?}"
+            );
+        } else {
+            let current = item()?;
+            let current_revision = current["revision"].as_str().context("missing revision")?;
+            ensure!(
+                result.status.success()
+                    && String::from_utf8_lossy(&result.stdout).trim()
+                        == format!("{id} {current_revision}"),
+                "{label}: receipt does not match fresh lookup: {result:?}"
+            );
+        }
+        println!(
+            "{label}: {args:?} {options:?} exit {:?}",
+            result.status.code()
+        );
+        Ok(())
+    };
+    let original_revision = item()?["revision"]
+        .as_str()
+        .context("missing revision")?
+        .to_owned();
+    edit(
+        "set-work-item-estimate",
+        &original_revision,
+        &["--minutes", "0"],
+        Some("non-zero"),
+    )?;
+    edit(
+        "set-work-item-estimate",
+        &original_revision,
+        &["--minutes", "45"],
+        None,
+    )?;
+    let current = item()?;
+    let estimate_revision = current["revision"].as_str().context("missing revision")?;
+    let estimate_bytes = fs::read(&native)?;
+    let calendar_has_plan = || -> Result<bool> {
+        let output = client()
+            .args(["calendar", "--date", "2026-11-20", "--json"])
+            .output()?;
+        ensure!(output.status.success(), "calendar query failed: {output:?}");
+        let rows: Vec<Value> = serde_json::from_slice(&output.stdout)?;
+        Ok(rows
+            .iter()
+            .any(|row| row["id"] == id && row["kind"] == "time_block" && row["busy"] == true))
+    };
+    ensure!(
+        !calendar_has_plan()?,
+        "estimate alone reserved calendar time"
+    );
+    edit(
+        "clear-work-item-estimate",
+        &original_revision,
+        &[],
+        Some("revision"),
+    )?;
+    edit(
+        "set-work-item-estimate",
+        estimate_revision,
+        &["--minutes", "45"],
+        None,
+    )?;
+    edit(
+        "set-work-item-plan",
+        estimate_revision,
+        &["--start", END, "--end", START],
+        Some("start before"),
+    )?;
+    edit(
+        "set-work-item-plan",
+        estimate_revision,
+        &["--start", "2026-11-20T15:00:00+08:00", "--end", END],
+        Some("offset"),
+    )?;
+    ensure!(
+        fs::read(&native)? == estimate_bytes,
+        "rejected or same-value edit changed bytes"
+    );
+    edit(
+        "set-work-item-plan",
+        estimate_revision,
+        &["--start", START, "--end", END],
+        None,
+    )?;
+    let current = item()?;
+    ensure!(
+        current["work_item"]["estimated_minutes"] == 45
+            && current["work_item"]["planned_time"]["start"]
+                .as_str()
+                .and_then(|start| chrono::DateTime::parse_from_rfc3339(start).ok())
+                == Some(chrono::DateTime::parse_from_rfc3339(START)?)
+            && calendar_has_plan()?,
+        "fresh process did not read both planning values: {current:?}"
+    );
+    let evidence = |target: &str| -> Result<Value> {
+        let args = ["vault", "work-item-evidence", "--id", target];
+        let output = client().args(args).output()?;
+        ensure!(output.status.success(), "Evidence query failed: {output:?}");
+        println!("{label}: {args:?} exit {:?}", output.status.code());
+        Ok(serde_json::from_slice(&output.stdout)?)
+    };
+    let before_queries = markdown_bytes(vault)?;
+    for (target, schema) in [(id, "native"), (MAPPING_UNIT, "legacy_work_unit")] {
+        let found = evidence(target)?;
+        let rows = work_item_rows_with(client(), &["--id", target])?;
+        ensure!(
+            found["id"] == target
+                && found["source"] == schema
+                && found["revision"] == rows[0]["revision"]
+                && found["workflow_revision"] == binding
+                && found["evidence"]
+                    == serde_json::json!([
+                        {"run_id": RUN, "step_index": 2}, {"run_id": RUN, "step_index": 0}
+                    ]),
+            "query lost binding, order, or revision: {found:?}"
+        );
+    }
+    let task = evidence(MEMORY_TASK)?;
+    ensure!(
+        task["source"] == "legacy_task"
+            && task["workflow_revision"].is_null()
+            && task["evidence"] == serde_json::json!([]),
+        "wrong legacy Task Evidence"
+    );
+    ensure!(
+        markdown_bytes(vault)? == before_queries,
+        "Evidence query changed Markdown"
+    );
+    drive_default_tui(
+        client(),
+        &[
+            ("Month", &format!(":search {id}\r")),
+            (&format!("› {CLI_WORK_ITEM}"), "\r"),
+            ("45 min", ":work-item evidence\r"),
+            ("step 2", ""),
+            ("Workflow Binding", "\x1b"),
+            ("45 min", ":work-item estimate clear\r"),
+            (
+                "WorkItem · estimate cleared",
+                &format!(":work-item plan {START} {END}\r"),
+            ),
+            ("WorkItem · plan saved", ":work-item plan clear\r"),
+            ("WorkItem · plan cleared", ":work-item estimate 25\r"),
+            ("25 min", ":view month\r"),
+            ("Month", "q"),
+        ],
+    )?;
+    let current = item()?;
+    ensure!(
+        current["work_item"]["estimated_minutes"] == 25
+            && current["work_item"]["planned_time"].is_null()
+            && !calendar_has_plan()?,
+        "fresh process did not read TUI edits: {current:?}"
+    );
+    let after_queries = markdown_bytes(vault)?;
+    ensure!(
+        after_queries
+            .iter()
+            .all(|(path, bytes)| path == &native || original.get(path) == Some(bytes))
+            && before_queries.len() == after_queries.len()
+            && evidence(id)?["workflow_revision"] == binding
+            && fs::read_to_string(&native)?.contains(&recorded),
+        "planning edits or Evidence queries changed unrelated Markdown"
+    );
+    ensure!(
+        evidence(MAPPING_UNIT)?["evidence"]
+            .as_array()
+            .is_some_and(|refs| refs.len() == 2),
+        "legacy recorded Evidence changed"
+    );
+    let events = client().args(["vault", "completion-events"]).output()?;
+    ensure!(
+        events.status.success() && events.stdout.is_empty(),
+        "planning or Evidence emitted completion events: {events:?}"
+    );
+    fs::write(legacy, legacy_original)?;
+    edit(
+        "set-work-item-plan",
+        current["revision"].as_str().context("missing revision")?,
+        &["--start", START, "--end", END],
+        None,
+    )?;
+    println!(
+        "{label}: WorkItem planning and Evidence CLI/PTY passed (PTY exit 0), v1 bytes preserved"
+    );
+    Ok(())
 }
 
 fn exercise_work_item_lifecycle(

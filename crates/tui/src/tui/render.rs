@@ -165,6 +165,10 @@ pub(super) fn draw(frame: &mut Frame<'_>, model: &ScreenModel<'_>, theme: Theme)
                 "Esc back  ↑↓ scroll  PgUp/Dn page  Home/End"
             }
         }
+        Content::WorkItemEvidence { viewport, text } => {
+            viewport.draw(frame, body, " WorkItem Evidence ", text, theme);
+            "Esc back  ↑↓ scroll"
+        }
         Content::Picker(picker) => {
             draw_picker(frame, body, picker, Some(" Picker "), theme);
             PickerScreenModel::document_hint(footer.width)
@@ -548,6 +552,7 @@ fn draw_outline(frame: &mut Frame<'_>, area: Rect, model: &OutlineScreenModel, t
                         .map_or_else(String::new, |status| format!("  [{status}]")),
                     theme.muted(),
                 ),
+                Span::styled(&row.planning, theme.muted()),
             ]))
         })
         .collect();

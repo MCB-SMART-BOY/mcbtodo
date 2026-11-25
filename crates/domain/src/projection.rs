@@ -1,10 +1,12 @@
+use std::num::NonZeroU32;
+
 use chrono::NaiveDate;
 use chrono_tz::Tz;
 use serde::{Deserialize, Serialize};
 
 use crate::{
-    Availability, Id, WorkItemStatus,
-    time::{DateSpan, Deadline, Span},
+    Availability, EvidenceRef, Id, WorkItemStatus, WorkflowRevisionHash,
+    time::{DateSpan, DateTimeSpan, Deadline, Span},
 };
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
@@ -207,6 +209,10 @@ pub struct WorkItemOutline {
     /// Absent only when reading older daemon replies.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub readiness: Option<crate::WorkItemReadiness>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub estimated_minutes: Option<NonZeroU32>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub planned_time: Option<DateTimeSpan>,
 }
 
 #[derive(Clone, Copy, Debug, Deserialize, Serialize, PartialEq, Eq)]
@@ -215,6 +221,17 @@ pub enum WorkItemSource {
     LegacyTask,
     LegacyWorkUnit,
     Native,
+}
+
+/// Recorded references and binding from one Markdown revision. Reading these
+/// links does not verify runtime traces or record a completion.
+#[derive(Clone, Debug, Deserialize, Serialize, PartialEq, Eq)]
+pub struct WorkItemEvidence {
+    pub id: Id,
+    pub source: WorkItemSource,
+    pub revision: String,
+    pub workflow_revision: Option<WorkflowRevisionHash>,
+    pub evidence: Vec<EvidenceRef>,
 }
 
 /// A captured Markdown Inbox entry and its current assignment.

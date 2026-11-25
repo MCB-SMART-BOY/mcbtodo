@@ -211,6 +211,9 @@ impl Server {
             Request::Outline { timezone } => query_outline(self.runtime.paths(), &timezone),
             Request::DocumentSource { id } => query_document_source(self.runtime.paths(), id),
             Request::DeadlineContext { id } => query_deadline(self.runtime.paths(), id),
+            Request::WorkItemEvidence { item_id } => {
+                query_work_item_evidence(self.runtime.paths(), item_id)
+            }
             Request::SetDeadline {
                 id,
                 revision,
@@ -337,6 +340,21 @@ impl Server {
                 item_id,
                 |commands| commands.set_work_item_status(item_id, &revision, status, true),
                 |document, synced| Response::WorkItemStatusSet {
+                    item_id,
+                    revision: document.revision.digest(),
+                    synced,
+                },
+            ),
+            Request::EditWorkItemPlanning {
+                item_id,
+                revision,
+                edit,
+            } => write_in_vault(
+                self.runtime.paths(),
+                "WorkItem planning",
+                item_id,
+                |commands| commands.edit_work_item_planning(item_id, &revision, edit, true),
+                |document, synced| Response::WorkItemPlanningEdited {
                     item_id,
                     revision: document.revision.digest(),
                     synced,
@@ -598,6 +616,25 @@ fn query_inbox(paths: &WorkspacePaths) -> Response {
             Response::Error {
                 code: ErrorCode::Internal,
                 message: "could not load the default Vault Inbox; check the daemon log".into(),
+            }
+        }
+    }
+}
+
+fn query_work_item_evidence(paths: &WorkspacePaths, id: Uuid) -> Response {
+    match paths.load_config().and_then(|config| {
+        VaultQueries::new(paths.vault_root(), config.timezone).work_item_evidence(id)
+    }) {
+        Ok(Some(item)) => Response::WorkItemEvidence(item),
+        Ok(None) => Response::Error {
+            code: ErrorCode::NotFound,
+            message: format!("WorkItem {id} was not found"),
+        },
+        Err(error) => {
+            eprintln!("mcbtodo-daemon: querying WorkItem Evidence: {error:#}");
+            Response::Error {
+                code: ErrorCode::Internal,
+                message: "could not query default Vault Evidence; check the daemon log".into(),
             }
         }
     }

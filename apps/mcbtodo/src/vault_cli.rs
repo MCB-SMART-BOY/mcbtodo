@@ -1,5 +1,6 @@
 use std::{
     io::{self, BufRead, Write},
+    num::NonZeroU32,
     path::Path,
 };
 
@@ -13,7 +14,8 @@ use mcbtodo_application::{
 };
 use mcbtodo_domain::{
     Availability, EvidenceRef, Id, InboxEntry, Priority, Project, Task, WorkItem,
-    WorkItemPlacement, WorkItemSource, WorkItemStatus, WorkUnit, WorkflowRevisionHash,
+    WorkItemPlacement, WorkItemPlanningEdit, WorkItemSource, WorkItemStatus, WorkUnit,
+    WorkflowRevisionHash,
     recurrence::{CalendarRecurrence, ReminderSchedule},
     time::{DateSpan, Deadline, Span},
 };
@@ -60,6 +62,37 @@ pub(crate) enum Command {
         /// todo (also reopens), in_progress, waiting_review, completed, cancelled or archived (same-value only).
         #[arg(long, value_parser = parse_work_item_status)]
         status: WorkItemStatus,
+    },
+    /// Set a native WorkItem estimate in positive whole minutes.
+    SetWorkItemEstimate {
+        #[command(flatten)]
+        target: WorkItemRevision,
+        #[arg(long)]
+        minutes: NonZeroU32,
+    },
+    /// Clear a native WorkItem estimate.
+    ClearWorkItemEstimate {
+        #[command(flatten)]
+        target: WorkItemRevision,
+    },
+    /// Set a native WorkItem's planned time using RFC 3339 endpoints.
+    SetWorkItemPlan {
+        #[command(flatten)]
+        target: WorkItemRevision,
+        #[arg(long, value_parser = parse_timestamp)]
+        start: DateTime<FixedOffset>,
+        #[arg(long, value_parser = parse_timestamp)]
+        end: DateTime<FixedOffset>,
+    },
+    /// Clear a native WorkItem's planned time.
+    ClearWorkItemPlan {
+        #[command(flatten)]
+        target: WorkItemRevision,
+    },
+    /// Print the recorded Evidence references and Workflow Binding as JSON.
+    WorkItemEvidence {
+        #[arg(long)]
+        id: Id,
     },
     /// Assign an Inbox entry to an existing Project without losing its notes.
     TriageInbox {
@@ -229,6 +262,14 @@ pub(crate) enum AvailabilityArg {
     Free,
 }
 
+#[derive(Args)]
+pub(crate) struct WorkItemRevision {
+    #[arg(long)]
+    id: Id,
+    #[arg(long)]
+    revision: String,
+}
+
 pub(crate) fn requires_snapshot(command: &Command) -> bool {
     !matches!(
         command,
@@ -236,6 +277,11 @@ pub(crate) fn requires_snapshot(command: &Command) -> bool {
             | Command::CreateWorkItem { .. }
             | Command::ListWorkItems { .. }
             | Command::SetWorkItemStatus { .. }
+            | Command::SetWorkItemEstimate { .. }
+            | Command::ClearWorkItemEstimate { .. }
+            | Command::SetWorkItemPlan { .. }
+            | Command::ClearWorkItemPlan { .. }
+            | Command::WorkItemEvidence { .. }
             | Command::CompletionEvents { .. }
             | Command::ImportCompletionEvents
     )
@@ -374,6 +420,52 @@ pub(crate) fn run_without_snapshot(
                 eprintln!("WorkItem {id} published but directory sync could not be confirmed");
             }
         }
+        Command::SetWorkItemEstimate { target, minutes } => {
+            edit_planning(
+                root,
+                timezone,
+                paths,
+                target,
+                WorkItemPlanningEdit::SetEstimate { minutes },
+            )?;
+        }
+        Command::ClearWorkItemEstimate { target } => {
+            edit_planning(
+                root,
+                timezone,
+                paths,
+                target,
+                WorkItemPlanningEdit::ClearEstimate,
+            )?;
+        }
+        Command::SetWorkItemPlan { target, start, end } => {
+            edit_planning(
+                root,
+                timezone,
+                paths,
+                target,
+                WorkItemPlanningEdit::SetPlan { start, end },
+            )?;
+        }
+        Command::ClearWorkItemPlan { target } => {
+            edit_planning(
+                root,
+                timezone,
+                paths,
+                target,
+                WorkItemPlanningEdit::ClearPlan,
+            )?;
+        }
+        Command::WorkItemEvidence { id } => {
+            let evidence = if daemon_client::owns_vault(paths, root)? {
+                daemon_client::work_item_evidence(paths, id)?
+            } else {
+                VaultQueries::new(root, timezone)
+                    .work_item_evidence(id)?
+                    .with_context(|| format!("WorkItem {id} was not found"))?
+            };
+            println!("{}", serde_json::to_string(&evidence)?);
+        }
         Command::CompletionEvents { after, logical } => {
             let store = VaultStore::new(root, timezone);
             let mut output = io::stdout().lock();
@@ -433,6 +525,11 @@ pub(crate) fn run(
             | Command::CreateWorkItem { .. }
             | Command::ListWorkItems { .. }
             | Command::SetWorkItemStatus { .. }
+            | Command::SetWorkItemEstimate { .. }
+            | Command::ClearWorkItemEstimate { .. }
+            | Command::SetWorkItemPlan { .. }
+            | Command::ClearWorkItemPlan { .. }
+            | Command::WorkItemEvidence { .. }
             | Command::CompletionEvents { .. }
             | Command::ImportCompletionEvents => {
                 unreachable!("snapshot-independent command used snapshot path")
@@ -613,6 +710,32 @@ pub(crate) fn run(
             }
         };
     println!("{} {}", written.id, written.path.display());
+    Ok(())
+}
+
+fn edit_planning(
+    root: &Path,
+    timezone: chrono_tz::Tz,
+    paths: &WorkspacePaths,
+    WorkItemRevision { id, revision }: WorkItemRevision,
+    edit: WorkItemPlanningEdit,
+) -> Result<()> {
+    let (revision, synced) = if daemon_client::owns_vault(paths, root)? {
+        daemon_client::edit_work_item_planning(paths, id, revision, edit)?
+    } else {
+        match VaultCommands::new(root, timezone).edit_work_item_planning(id, &revision, edit, false)
+        {
+            Ok(document) => (document.revision.digest(), true),
+            Err(mcbtodo_vault::WriteError::PublishedButNotSynced { document, .. }) => {
+                (document.revision.digest(), false)
+            }
+            Err(error) => return Err(error.into()),
+        }
+    };
+    println!("{id} {revision}");
+    if !synced {
+        eprintln!("WorkItem {id} published but directory sync could not be confirmed");
+    }
     Ok(())
 }
 

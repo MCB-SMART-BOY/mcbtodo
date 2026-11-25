@@ -4,16 +4,17 @@ pub mod recurrence;
 pub mod time;
 mod work_item;
 
-use std::{fmt, str::FromStr};
+use std::{fmt, num::NonZeroU32, str::FromStr};
 
 pub use graph::{GraphError, TaskGraph, validate_work_item_dependencies};
 pub use projection::{
     CalendarEntry, CalendarItem, CalendarKind, DependencyOperation, InboxSummary, Occurrence,
-    OutlineItem, WorkItemOutline, WorkItemSource, WorkUnitDependencyPreview, WorkUnitGraphNode,
+    OutlineItem, WorkItemEvidence, WorkItemOutline, WorkItemSource, WorkUnitDependencyPreview,
+    WorkUnitGraphNode,
 };
 pub use work_item::{
-    WorkItemHierarchyError, WorkItemLinks, WorkItemLocation, WorkItemPlacement, WorkItemReadiness,
-    resolve_work_item_locations,
+    WorkItemHierarchyError, WorkItemLinks, WorkItemLocation, WorkItemPlacement,
+    WorkItemPlanningEdit, WorkItemReadiness, resolve_work_item_locations,
 };
 
 use serde::{Deserialize, Serialize};
@@ -117,6 +118,14 @@ pub struct WorkItem {
     pub tags: Vec<String>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub depends_on: Vec<Id>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub estimated_minutes: Option<NonZeroU32>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub planned_time: Option<DateTimeSpan>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub workflow_revision: Option<WorkflowRevisionHash>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub evidence: Vec<EvidenceRef>,
 }
 
 impl WorkItem {
@@ -129,6 +138,10 @@ impl WorkItem {
             priority: Priority::default(),
             tags: Vec::new(),
             depends_on: Vec::new(),
+            estimated_minutes: None,
+            planned_time: None,
+            workflow_revision: None,
+            evidence: Vec::new(),
         }
     }
 

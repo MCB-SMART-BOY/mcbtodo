@@ -142,6 +142,94 @@ pub(crate) fn set_work_item_status(
     Ok(updated)
 }
 
+pub(crate) fn set_work_item_planning(
+    source: &str,
+    expected: &WorkItem,
+    key: &str,
+    value: &str,
+) -> Result<String> {
+    let (opening, header, closing, body) = split(source)?;
+    let newline = newline(opening);
+    let mapping = mapping_field(header, key)?;
+    let mut updated = header.to_owned();
+    if let Some(field) = mapping.field {
+        let (event, span) = field.start;
+        let anchor = match event {
+            Event::Scalar(_, _, anchor, _) | Event::MappingStart(_, anchor, _) => anchor,
+            Event::Alias(_) => 0,
+            _ => anyhow::bail!("unsupported YAML value for {key}"),
+        };
+        ensure!(
+            !mapping.used_anchors.contains(&anchor)
+                && field.nested_anchors.is_disjoint(&mapping.used_anchors),
+            "cannot change a {key} anchor referenced by another YAML field"
+        );
+        let block = matches!(event, Event::MappingStart(StructureStyle::Block, ..));
+        let start = span
+            .start
+            .byte_offset()
+            .context("missing planning value offset")?;
+        let end = (if block {
+            field
+                .last_scalar
+                .context("expected block planning values")?
+        } else {
+            field.end
+        })
+        .end
+        .byte_offset()
+        .context("missing planning value end")?;
+        ensure!(
+            header.get(start..end).is_some(),
+            "invalid planning value range"
+        );
+        if block {
+            // The block starts on an indented line. Keep the key line and any
+            // comment intact by putting the new value immediately after its colon.
+            let line_start = header[..start]
+                .rfind('\n')
+                .context("expected block value line")?;
+            let key_start = header[..line_start]
+                .rfind('\n')
+                .map_or(0, |offset| offset + 1);
+            let key_line = &header[key_start..line_start];
+            let key_end = key_line
+                .trim_start()
+                .strip_prefix(key)
+                .and_then(|suffix| suffix.trim_start().strip_prefix(':'))
+                .context("expected a simple key before the block value")?;
+            let colon_end = line_start - key_end.len();
+            let value_line_end = end
+                + header[end..]
+                    .find('\n')
+                    .context("unterminated block value")?;
+            updated.replace_range(line_start + 1..value_line_end + 1, "");
+            updated.insert_str(colon_end, &format!(" {value}"));
+        } else if start == end {
+            let offset = start + usize::from(header.as_bytes().get(start) == Some(&b':'));
+            updated.insert_str(offset, &format!(" {value}"));
+        } else {
+            updated.replace_range(start..end, value);
+        }
+    } else {
+        insert_field(
+            &mut updated,
+            mapping.root,
+            &format!("{key}: {value}"),
+            newline,
+        )?;
+    }
+    let updated = format!("{opening}{updated}{closing}{body}");
+    let (_, Metadata::WorkItem(parsed)) = parse(&updated)? else {
+        anyhow::bail!("expected a native WorkItem after editing planning");
+    };
+    ensure!(
+        parsed == *expected,
+        "planning edit changed other WorkItem data"
+    );
+    Ok(updated)
+}
+
 pub(crate) fn bind_workflow(source: &str, revision: &WorkflowRevisionHash) -> Result<String> {
     let (opening, header, closing, body) = split(source)?;
     let header = set_scalar(
@@ -328,6 +416,8 @@ struct Field<'a> {
     node_depth: Option<usize>,
     sequence_end: Option<Span>,
     last_item: Option<Span>,
+    last_scalar: Option<Span>,
+    nested_anchors: std::collections::BTreeSet<usize>,
 }
 
 struct MappingField<'a> {
@@ -375,6 +465,8 @@ fn mapping_field<'a>(header: &'a str, key: &str) -> Result<MappingField<'a>> {
                     },
                     sequence_end: None,
                     last_item: None,
+                    last_scalar: None,
+                    nested_anchors: Default::default(),
                 });
             }
             expecting_key = !expecting_key;
@@ -388,6 +480,25 @@ fn mapping_field<'a>(header: &'a str, key: &str) -> Result<MappingField<'a>> {
                 (Event::MappingEnd | Event::SequenceEnd, 3)
                 | (Event::Scalar(..) | Event::Alias(_), 2) => field.last_item = Some(span),
                 _ => (),
+            }
+        }
+        if let Some(field) = field.as_mut()
+            && field
+                .node_depth
+                .is_some_and(|node_depth| depth >= node_depth)
+        {
+            if matches!(event, Event::Scalar(..) | Event::Alias(_)) {
+                field.last_scalar = Some(span);
+            }
+            match event {
+                Event::Scalar(_, _, anchor, _)
+                | Event::MappingStart(_, anchor, _)
+                | Event::SequenceStart(_, anchor, _)
+                    if anchor != 0 =>
+                {
+                    field.nested_anchors.insert(anchor);
+                }
+                _ => {}
             }
         }
         if let Some(field) = field.as_mut()

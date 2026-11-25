@@ -162,6 +162,16 @@ impl Vault {
                 CalendarEntry::time_block(*id, &doc.title, block.when, block.availability)
             }));
         }
+        for (&id, doc) in &self.work_items {
+            if let Some(when) = doc.data.planned_time {
+                entries.push(CalendarEntry::time_block(
+                    id,
+                    &doc.title,
+                    when,
+                    mcbtodo_domain::Availability::Busy,
+                ));
+            }
+        }
         for (id, doc) in &self.events {
             if doc.data.recurrence.is_some() {
                 continue;
@@ -252,6 +262,8 @@ impl Vault {
                     parent_id: doc.data.parent_id,
                     status: doc.data.status,
                     readiness: Some(readiness),
+                    estimated_minutes: doc.data.estimated_minutes,
+                    planned_time: doc.data.planned_time,
                 }),
             )
         } else if let Some(doc) = self.tasks.get(&id) {
@@ -266,6 +278,8 @@ impl Vault {
                     parent_id: None,
                     status: doc.data.status.into(),
                     readiness: Some(readiness),
+                    estimated_minutes: None,
+                    planned_time: None,
                 }),
             )
         } else {
@@ -281,6 +295,8 @@ impl Vault {
                     parent_id: Some(doc.data.parent_task_id),
                     status: doc.data.status.into(),
                     readiness: Some(readiness),
+                    estimated_minutes: None,
+                    planned_time: None,
                 }),
             )
         };

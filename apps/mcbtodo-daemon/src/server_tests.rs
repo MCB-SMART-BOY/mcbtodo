@@ -193,6 +193,98 @@ fn work_item_lifecycle_rejects_stale_and_blocked_ipc_writes() -> Result<()> {
 }
 
 #[test]
+fn work_item_planning_ipc_checks_writer_lock_and_keeps_evidence_read_only() -> Result<()> {
+    use mcbtodo_domain::WorkItemPlanningEdit::SetEstimate;
+
+    let dir = private_tempdir()?;
+    let paths = WorkspacePaths::from_home(dir.path().to_owned());
+    paths.initialize()?;
+    let root = paths.vault_root();
+    let id = Uuid::from_u128(1);
+    let run = Uuid::from_u128(2);
+    let binding = "ab".repeat(32);
+    let path = root.join(format!("work-items/{id}.md"));
+    fs::create_dir_all(path.parent().unwrap())?;
+    let source = format!(
+        "---\nschema: mcbtodo.work-item/v2\nid: {id}\nworkflow_revision: {binding}\nevidence: [{{run_id: {run}, step_index: 3}}]\n---\n# Item\n"
+    );
+    fs::write(&path, &source)?;
+    let socket = paths.socket_path();
+    let mut server = Server::open(paths, crate::DEFAULT_WORKER_SLOTS)?;
+    let mut send = |request| status(&mut server, socket.clone(), request);
+    let query = Request::WorkItemEvidence { item_id: id };
+    let Response::WorkItemEvidence(initial) = send(query.clone()) else {
+        anyhow::bail!("missing Evidence reply");
+    };
+    assert_eq!(
+        initial.workflow_revision.as_ref().unwrap().as_str(),
+        binding
+    );
+    assert_eq!(initial.evidence[0].run_id, run);
+    assert_eq!(initial.evidence[0].step_index, 3);
+    let edit = Request::EditWorkItemPlanning {
+        item_id: id,
+        revision: initial.revision.clone(),
+        edit: SetEstimate {
+            minutes: 45.try_into().unwrap(),
+        },
+    };
+    let lock = fs::File::options()
+        .create(true)
+        .truncate(false)
+        .write(true)
+        .open(root.join(".mcbtodo-vault.lock"))?;
+    lock.lock()?;
+    thread::scope(|scope| {
+        let (release, wait) = std::sync::mpsc::channel();
+        scope.spawn(move || {
+            let _ = wait.recv_timeout(Duration::from_secs(3));
+            drop(lock);
+        });
+        assert!(matches!(
+            send(edit.clone()),
+            Response::Error {
+                code: ErrorCode::Conflict,
+                ..
+            }
+        ));
+        assert_eq!(
+            send(query.clone()),
+            Response::WorkItemEvidence(initial.clone())
+        );
+        assert_eq!(fs::read_to_string(&path).unwrap(), source);
+        release.send(()).unwrap();
+    });
+    let Response::WorkItemPlanningEdited {
+        revision,
+        synced: true,
+        ..
+    } = send(edit.clone())
+    else {
+        anyhow::bail!("missing synced planning receipt");
+    };
+    assert_ne!(initial.revision, revision);
+    assert!(matches!(
+        send(edit),
+        Response::Error {
+            code: ErrorCode::StaleRevision,
+            ..
+        }
+    ));
+    let persisted = fs::read_to_string(&path)?;
+    assert_eq!(
+        send(query),
+        Response::WorkItemEvidence(mcbtodo_domain::WorkItemEvidence {
+            revision,
+            ..initial
+        }),
+    );
+    assert_eq!(fs::read_to_string(&path)?, persisted);
+    assert!(persisted.contains("estimated_minutes: 45"));
+    Ok(())
+}
+
+#[test]
 fn deadline_edit_checks_observed_revision_and_writer_lock_over_ipc() -> Result<()> {
     let dir = private_tempdir()?;
     let paths = WorkspacePaths::from_home(dir.path().to_owned());

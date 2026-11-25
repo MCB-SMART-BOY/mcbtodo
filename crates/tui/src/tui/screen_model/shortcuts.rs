@@ -201,6 +201,9 @@ pub(in crate::tui) fn help(keys: &Keymap) -> Vec<String> {
         format!("{command}   view, search, timer, workflow, proposals, date, today, reload, quit"),
         format!("{command}create <kind>   {command}graph add-dependency|remove-dependency"),
         format!("{command}work-item complete / reopen / cancel   Update selected native WorkItem"),
+        format!("{command}work-item estimate MINUTES / clear   Edit selected native estimate"),
+        format!("{command}work-item plan START END / clear   Edit selected native plan (RFC 3339)"),
+        format!("{command}work-item evidence   Read selected WorkItem's recorded Evidence"),
         format!("{quit}   Quit"),
     ]
 }

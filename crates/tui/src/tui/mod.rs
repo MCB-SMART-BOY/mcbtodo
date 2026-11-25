@@ -36,10 +36,12 @@ use chrono::{Datelike, Days, NaiveDate};
 use crossterm::event::{KeyCode, KeyEvent, KeyEventKind, KeyModifiers};
 use mcbtodo_application::{
     CalendarItem, InboxSummary, OutlineItem, VaultCommands, project_calendar, project_inbox,
-    project_revision_in_snapshot,
+    project_revision_in_snapshot, work_item_evidence_in_snapshot,
 };
 use mcbtodo_client::daemon_client::TimerOperation;
-use mcbtodo_domain::{CalendarKind, Id, Occurrence, WorkItemSource, WorkItemStatus, time::Span};
+use mcbtodo_domain::{
+    CalendarKind, Id, Occurrence, WorkItemPlanningEdit, WorkItemSource, WorkItemStatus, time::Span,
+};
 #[cfg(test)]
 use mcbtodo_platform::AppConfig;
 use mcbtodo_platform::{HomeViewPolicy, TuiTheme, WorkspacePaths};
@@ -208,6 +210,10 @@ enum Overlay {
         row: usize,
     },
     Help(review::ReviewViewport),
+    WorkItemEvidence {
+        viewport: review::ReviewViewport,
+        text: String,
+    },
     Command {
         input: String,
         from_proposals: bool,
@@ -243,6 +249,12 @@ enum Action {
         revision: String,
         status: WorkItemStatus,
     },
+    EditWorkItemPlanning {
+        id: Id,
+        revision: String,
+        edit: WorkItemPlanningEdit,
+    },
+    WorkItemEvidence(Id),
     Proposals(proposal_review::Request),
     ApplyProposal(Id),
     Workflow(workflow::Operation),
@@ -484,33 +496,34 @@ impl State {
                 None => self.message = "Select a Project, Task or WorkUnit first".into(),
             },
             Command::SetWorkItemStatus(status) => {
-                if self.view == View::Outline {
-                    match self.outline_rows(vault) {
-                        Ok(rows) => {
-                            if let Some(row) = rows.get(self.row)
-                                && let Some(item) = &row.work_item
-                                && item.source == WorkItemSource::Native
-                            {
-                                if status == WorkItemStatus::Todo && item.status.is_active() {
-                                    self.message =
-                                        "Only completed or cancelled WorkItems can be reopened"
-                                            .into();
-                                    return Action::Continue;
-                                }
-                                return Action::SetWorkItemStatus {
-                                    id: row.id,
-                                    revision: row.revision.clone(),
-                                    status,
-                                };
-                            }
-                        }
-                        Err(error) => {
-                            self.message = format!("Cannot load Outline · {error:#}");
-                            return Action::Continue;
-                        }
+                if let Some(row) = self.selected_work_item(vault, true) {
+                    if status == WorkItemStatus::Todo
+                        && row.work_item.is_some_and(|item| item.status.is_active())
+                    {
+                        self.message =
+                            "Only completed or cancelled WorkItems can be reopened".into();
+                        return Action::Continue;
                     }
+                    return Action::SetWorkItemStatus {
+                        id: row.id,
+                        revision: row.revision,
+                        status,
+                    };
                 }
-                self.message = "Select a native WorkItem in Outline first".into();
+            }
+            Command::EditWorkItemPlanning(edit) => {
+                if let Some(row) = self.selected_work_item(vault, true) {
+                    return Action::EditWorkItemPlanning {
+                        id: row.id,
+                        revision: row.revision,
+                        edit,
+                    };
+                }
+            }
+            Command::WorkItemEvidence => {
+                if let Some(row) = self.selected_work_item(vault, false) {
+                    return Action::WorkItemEvidence(row.id);
+                }
             }
             Command::Today => self.set_day(
                 chrono::Utc::now()
@@ -805,7 +818,7 @@ impl State {
                 }
                 return Continue;
             }
-            Overlay::Help(viewport) => {
+            Overlay::Help(viewport) | Overlay::WorkItemEvidence { viewport, .. } => {
                 if matches!(key.code, KeyCode::Esc | KeyCode::Char('?')) {
                     self.overlay = Overlay::None;
                 } else {
@@ -1375,10 +1388,114 @@ impl State {
                 Err(error) => Err(error.into()),
             },
         };
+        self.finish_work_item_write(root, vault, result, status.as_str());
+    }
+
+    fn selected_work_item(&mut self, vault: &Workspace, native: bool) -> Option<OutlineItem> {
+        if self.view == View::Outline {
+            match self.outline_rows(vault) {
+                Ok(rows) => {
+                    if let Some(row) = rows.get(self.row)
+                        && row
+                            .work_item
+                            .as_ref()
+                            .is_some_and(|item| !native || item.source == WorkItemSource::Native)
+                    {
+                        return Some(row.clone());
+                    }
+                }
+                Err(error) => {
+                    self.message = format!("Cannot load Outline · {error:#}");
+                    return None;
+                }
+            }
+        }
+        self.message = if native {
+            "Select a native WorkItem in Outline first"
+        } else {
+            "Select a WorkItem in Outline first"
+        }
+        .into();
+        None
+    }
+
+    fn edit_work_item_planning(
+        &mut self,
+        root: &Path,
+        vault: &mut Workspace,
+        paths: &WorkspacePaths,
+        id: Id,
+        revision: String,
+        edit: WorkItemPlanningEdit,
+    ) {
+        let result = match vault {
+            Workspace::Daemon { .. } => {
+                mcbtodo_client::daemon_client::edit_work_item_planning(paths, id, revision, edit)
+                    .map(|(_, synced)| synced)
+                    .map_err(anyhow::Error::from)
+            }
+            Workspace::Local(local) => match VaultCommands::new(root, local.timezone())
+                .edit_work_item_planning(id, &revision, edit, true)
+            {
+                Ok(_) => Ok(true),
+                Err(WriteError::PublishedButNotSynced { .. }) => Ok(false),
+                Err(error) => Err(error.into()),
+            },
+        };
+        let label = match edit {
+            WorkItemPlanningEdit::SetEstimate { .. } => "estimate saved",
+            WorkItemPlanningEdit::ClearEstimate => "estimate cleared",
+            WorkItemPlanningEdit::SetPlan { .. } => "plan saved",
+            WorkItemPlanningEdit::ClearPlan => "plan cleared",
+        };
+        self.finish_work_item_write(root, vault, result, label);
+    }
+
+    fn open_work_item_evidence(&mut self, vault: &Workspace, paths: &WorkspacePaths, id: Id) {
+        let result = match vault {
+            Workspace::Daemon { .. } => {
+                mcbtodo_client::daemon_client::work_item_evidence(paths, id)
+            }
+            Workspace::Local(local) => work_item_evidence_in_snapshot(local, id)
+                .ok_or_else(|| anyhow::anyhow!("WorkItem {id} was not found")),
+        };
+        match result {
+            Ok(item) => {
+                let binding = item
+                    .workflow_revision
+                    .as_ref()
+                    .map_or("None", |revision| revision.as_str());
+                let mut lines = vec![
+                    format!("WorkItem {}", item.id),
+                    format!("Workflow Binding: {binding}"),
+                ];
+                if item.evidence.is_empty() {
+                    lines.push("No recorded Evidence".into());
+                }
+                lines.extend(item.evidence.into_iter().map(|reference| {
+                    format!("Run {} · step {}", reference.run_id, reference.step_index)
+                }));
+                self.message.clear();
+                self.overlay = Overlay::WorkItemEvidence {
+                    viewport: Default::default(),
+                    text: lines.join("\n"),
+                };
+            }
+            Err(error) => self.message = format!("Evidence query failed · {error:#}"),
+        }
+    }
+
+    fn finish_work_item_write(
+        &mut self,
+        root: &Path,
+        vault: &mut Workspace,
+        result: anyhow::Result<bool>,
+        label: &str,
+    ) {
         match result {
             Ok(synced) => {
                 self.reload(root, vault);
-                let result = format!("WorkItem · {}", status.as_str());
+                let result = format!("WorkItem · {label}");
                 if self.message == "Vault reloaded" {
                     self.message = result;
                 } else {
@@ -3038,8 +3155,11 @@ mod tests {
         let help = screen(&state);
         assert!(help.contains("P   Search Projects"));
         assert!(help.contains("M u m/w/d/8/l/g/f/i"));
-        assert!(help.contains("Q   Quit"));
         assert!(help.contains("R   Reload vault"));
+        state.handle(KeyEvent::new(KeyCode::End, KeyModifiers::NONE), &vault);
+        let end = screen(&state);
+        assert!(end.contains("work-item evidence"));
+        assert!(end.contains("Q   Quit"));
 
         state.overlay = Overlay::None;
         state.view = View::Workflow;

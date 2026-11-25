@@ -1,5 +1,5 @@
-use chrono::NaiveDate;
-use mcbtodo_domain::{DependencyOperation, WorkItemStatus};
+use chrono::{DateTime, NaiveDate};
+use mcbtodo_domain::{DependencyOperation, WorkItemPlanningEdit, WorkItemStatus};
 
 use super::{View, creation::Kind};
 
@@ -21,6 +21,8 @@ pub(super) enum Command {
     Create(Kind),
     CreateIndependentWorkItem,
     SetWorkItemStatus(WorkItemStatus),
+    EditWorkItemPlanning(WorkItemPlanningEdit),
+    WorkItemEvidence,
     TimeBlock,
     GraphDependencies(DependencyOperation),
     Workflow(WorkflowCommand),
@@ -79,12 +81,37 @@ impl Command {
             ["create", "task"] => Ok(Self::Create(Kind::Task)),
             ["create", "work-item" | "workitem"] => Ok(Self::Create(Kind::WorkItem)),
             ["create", "work-item" | "workitem", "root"] => Ok(Self::CreateIndependentWorkItem),
+            ["work-item" | "workitem", "estimate", "clear"] => Ok(Self::EditWorkItemPlanning(
+                WorkItemPlanningEdit::ClearEstimate,
+            )),
+            ["work-item" | "workitem", "estimate", minutes] => {
+                let minutes = minutes
+                    .parse()
+                    .map_err(|_| "Enter positive whole minutes")?;
+                Ok(Self::EditWorkItemPlanning(
+                    WorkItemPlanningEdit::SetEstimate { minutes },
+                ))
+            }
+            ["work-item" | "workitem", "plan", "clear"] => {
+                Ok(Self::EditWorkItemPlanning(WorkItemPlanningEdit::ClearPlan))
+            }
+            ["work-item" | "workitem", "plan", start, end] => {
+                let parse = |value| {
+                    DateTime::parse_from_rfc3339(value)
+                        .map_err(|_| "Use RFC 3339 plan endpoints with explicit offsets")
+                };
+                Ok(Self::EditWorkItemPlanning(WorkItemPlanningEdit::SetPlan {
+                    start: parse(start)?,
+                    end: parse(end)?,
+                }))
+            }
+            ["work-item" | "workitem", "evidence"] => Ok(Self::WorkItemEvidence),
             ["work-item" | "workitem", operation] => {
                 let status = match *operation {
                     "complete" => WorkItemStatus::Completed,
                     "reopen" => WorkItemStatus::Todo,
                     "cancel" => WorkItemStatus::Cancelled,
-                    _ => return Err("Usage: work-item complete|reopen|cancel".into()),
+                    _ => return Err("Usage: work-item complete|reopen|cancel|estimate MINUTES|plan START END|evidence".into()),
                 };
                 Ok(Self::SetWorkItemStatus(status))
             }

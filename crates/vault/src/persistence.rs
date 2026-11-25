@@ -12,8 +12,10 @@ use chrono::Utc;
 use chrono_tz::Tz;
 use mcbtodo_domain::{
     CalendarEvent, EvidenceRef, Id, InboxEntry, Priority, Project, Task, TaskGraph, TaskStatus,
-    TimeBlock, WorkItem, WorkItemReadiness, WorkItemStatus, WorkUnit, WorkUnitCompleted,
-    WorkUnitStatus, WorkflowRevisionHash, recurrence::Reminder, time::Deadline,
+    TimeBlock, WorkItem, WorkItemPlanningEdit, WorkItemReadiness, WorkItemStatus, WorkUnit,
+    WorkUnitCompleted, WorkUnitStatus, WorkflowRevisionHash,
+    recurrence::Reminder,
+    time::{DateTimeSpan, Deadline},
 };
 use mcbtodo_storage_sqlite::completion_journal::{CompletionJournal, PendingCompletion};
 use sha2::{Digest, Sha256};
@@ -1217,6 +1219,65 @@ impl VaultStore {
             }
             Ok(())
         })
+    }
+
+    /// Changes one planning field without losing the other field or recorded Evidence.
+    pub fn edit_work_item_planning(
+        &self,
+        id: Id,
+        expected_revision: &str,
+        edit: WorkItemPlanningEdit,
+        nonblocking: bool,
+    ) -> Result<PersistedDocument, WriteError> {
+        let (_lock, vault) =
+            self.locked_snapshot_with(if nonblocking { try_lock } else { lock })?;
+        let doc = vault
+            .work_item(id)
+            .ok_or(WriteError::NativeWorkItemRequired { id })?;
+        let revision = vault
+            .revision(id)
+            .filter(|revision| revision.digest() == expected_revision)
+            .ok_or(WriteError::StaleRevision { id })?;
+        let mut updated_item = doc.data.clone();
+        let (key, value) = match edit {
+            WorkItemPlanningEdit::SetEstimate { minutes } => {
+                updated_item.estimated_minutes = Some(minutes);
+                ("estimated_minutes", minutes.to_string())
+            }
+            WorkItemPlanningEdit::ClearEstimate => {
+                updated_item.estimated_minutes = None;
+                ("estimated_minutes", "null".into())
+            }
+            WorkItemPlanningEdit::SetPlan { start, end } => {
+                let span = DateTimeSpan::new(start, end, self.timezone)
+                    .map_err(|error| WriteError::InvalidDocument(error.into()))?;
+                updated_item.planned_time = Some(span);
+                let value = serde_saphyr::to_string(&serde_saphyr::FlowMap(span))
+                    .map_err(|error| WriteError::InvalidDocument(error.into()))?;
+                ("planned_time", value.trim_end().to_owned())
+            }
+            WorkItemPlanningEdit::ClearPlan => {
+                updated_item.planned_time = None;
+                ("planned_time", "null".into())
+            }
+        };
+        let path = doc.path.clone();
+        if updated_item == doc.data {
+            check_on_disk(&path, id, revision)?;
+            return Ok(PersistedDocument {
+                id,
+                path,
+                revision: revision.clone(),
+            });
+        }
+        if doc.data.status == WorkItemStatus::Archived {
+            return Err(WriteError::InvalidDocument(anyhow!(
+                "archived WorkItem {id} is read-only"
+            )));
+        }
+        let updated = document::set_work_item_planning(&revision.0, &updated_item, key, &value)
+            .map_err(WriteError::InvalidDocument)?;
+        replace(path, id, revision, Revision::from_source(updated))
     }
 
     /// Converts an Inbox entry into a Task while retaining the source entry.

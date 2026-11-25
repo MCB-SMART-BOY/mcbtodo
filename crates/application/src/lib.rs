@@ -17,7 +17,8 @@ use chrono::{DateTime, FixedOffset, NaiveDate};
 use chrono_tz::Tz;
 use mcbtodo_domain::{
     Availability, CalendarEvent, EvidenceRef, Id, InboxEntry, Project, Task, TaskGraph, TimeBlock,
-    WorkItem, WorkItemPlacement, WorkItemSource, WorkItemStatus, WorkUnit, WorkflowRevisionHash,
+    WorkItem, WorkItemEvidence, WorkItemPlacement, WorkItemPlanningEdit, WorkItemSource,
+    WorkItemStatus, WorkUnit, WorkflowRevisionHash,
     recurrence::{Reminder, ReminderSchedule},
     time::{DateSpan, DateTimeSpan, Deadline, Span, ZonedMoment},
 };
@@ -92,7 +93,48 @@ pub struct VaultCommands {
     completion_origin: Option<Id>,
 }
 
+pub fn work_item_evidence_in_snapshot(vault: &Vault, id: Id) -> Option<WorkItemEvidence> {
+    let (source, workflow_revision, evidence) = if let Some(item) = vault.work_item(id) {
+        (
+            WorkItemSource::Native,
+            item.data.workflow_revision.clone(),
+            item.data.evidence.clone(),
+        )
+    } else if let Some(unit) = vault.work_unit(id) {
+        (
+            WorkItemSource::LegacyWorkUnit,
+            unit.data.workflow_revision.clone(),
+            unit.data.evidence.clone(),
+        )
+    } else {
+        vault.task(id)?;
+        (WorkItemSource::LegacyTask, None, Vec::new())
+    };
+    Some(WorkItemEvidence {
+        id,
+        source,
+        revision: revision_digest(vault, id),
+        workflow_revision,
+        evidence,
+    })
+}
+
 impl VaultCommands {
+    pub fn edit_work_item_planning(
+        &self,
+        id: Id,
+        revision: &str,
+        edit: WorkItemPlanningEdit,
+        nonblocking: bool,
+    ) -> Result<PersistedDocument, WriteError> {
+        VaultStore::new(&self.root, self.timezone).edit_work_item_planning(
+            id,
+            revision,
+            edit,
+            nonblocking,
+        )
+    }
+
     pub fn set_work_item_status(
         &self,
         id: Id,
@@ -1167,6 +1209,10 @@ impl VaultQueries {
         Ok(vault
             .work_item_row(id)
             .map(|row| project_outline_row(&vault, row)))
+    }
+
+    pub fn work_item_evidence(&self, id: Id) -> Result<Option<WorkItemEvidence>> {
+        Ok(work_item_evidence_in_snapshot(&self.snapshot()?, id))
     }
 
     pub fn work_item_placement_revision(&self, placement: WorkItemPlacement) -> Result<String> {

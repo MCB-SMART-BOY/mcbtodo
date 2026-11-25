@@ -228,6 +228,10 @@ pub(super) enum Content<'a> {
         viewport: &'a ReviewViewport,
         text: String,
     },
+    WorkItemEvidence {
+        viewport: &'a ReviewViewport,
+        text: &'a str,
+    },
 }
 
 pub(super) struct SettingsScreenModel<'a> {
@@ -645,6 +649,9 @@ impl<'a> ScreenModel<'a> {
                 viewport,
                 text: shortcuts::help(&state.keymap).join("\n"),
             },
+            ScreenData::WorkItemEvidence(viewport, text) => {
+                Content::WorkItemEvidence { viewport, text }
+            }
         };
         Self {
             content,
@@ -786,6 +793,7 @@ pub(super) struct OutlineRow {
     pub(super) is_project: bool,
     pub(super) blocked: bool,
     pub(super) status: Option<&'static str>,
+    pub(super) planning: String,
 }
 
 impl OutlineScreenModel {
@@ -800,6 +808,20 @@ impl OutlineScreenModel {
                     is_project: row.is_project(),
                     blocked: row.blocked,
                     status: row.work_item.as_ref().map(|item| item.status.as_str()),
+                    planning: row.work_item.as_ref().map_or_else(String::new, |item| {
+                        let mut text = String::new();
+                        if let Some(minutes) = item.estimated_minutes {
+                            text.push_str(&format!("  {minutes} min"));
+                        }
+                        if let Some(when) = item.planned_time {
+                            text.push_str(&format!(
+                                "  {} → {}",
+                                when.start().format("%m-%d %H:%M"),
+                                when.end().format("%m-%d %H:%M"),
+                            ));
+                        }
+                        text
+                    }),
                 })
                 .collect(),
             focused,

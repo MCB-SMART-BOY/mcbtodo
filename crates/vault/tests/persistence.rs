@@ -3,8 +3,8 @@ use std::{fs, path::PathBuf, sync::Barrier, thread};
 use chrono_tz::UTC;
 use mcbtodo_domain::{
     Availability, CalendarEvent, CalendarKind, EvidenceRef, Id, InboxEntry, Priority, Task,
-    TaskStatus, TimeBlock, WorkItem, WorkItemPlacement, WorkItemStatus, WorkUnit, WorkUnitStatus,
-    WorkflowRevisionHash,
+    TaskStatus, TimeBlock, WorkItem, WorkItemPlacement, WorkItemPlanningEdit, WorkItemStatus,
+    WorkUnit, WorkUnitStatus, WorkflowRevisionHash,
     recurrence::Reminder,
     time::{DateSpan, DateTimeSpan, Deadline, Span},
 };
@@ -223,6 +223,93 @@ fn work_item_status_edit_handles_flow_and_block_scalars() {
             format!("{before}completed{after}")
         );
     }
+}
+
+#[test]
+fn work_item_planning_edits_hand_written_values_and_preserves_other_bytes() {
+    use WorkItemPlanningEdit::{ClearPlan, SetEstimate, SetPlan};
+
+    let fixture = Fixture::new();
+    let id = Id::from_u128(101);
+    let store = fixture.store();
+    let path = store.create_work_item(new_item(id, None)).unwrap().path;
+    let revision = || fixture.snapshot().revision(id).unwrap().digest();
+    let start = "2026-11-25T09:00:00Z";
+    let end = "2026-11-25T10:00:00Z";
+    let hash = "a".repeat(64);
+    for crlf in [false, true] {
+        let lines = |value: &str| {
+            if crlf {
+                value.replace('\n', "\r\n")
+            } else {
+                value.to_owned()
+            }
+        };
+        let prefix = format!(
+            "---\nschema: mcbtodo.work-item/v2\nid: {id}\nworkflow_revision: {hash}\nestimated_minutes: 15 # initial\n"
+        );
+        let suffix = "# Keep this comment\ntags: [keep]\nevidence: [{run_id: 00000000-0000-0000-0000-000000000099, step_index: 2}]\n---\n# 手动标题\n\nKeep the body.\n";
+        let source = lines(&format!(
+            "{prefix}planned_time: # time\n  start: '{start}'\n  end: '{end}'\n  timezone: UTC\n{suffix}"
+        ));
+        fs::write(&path, &source).unwrap();
+        let before = revision();
+        let plan = SetPlan {
+            start: start.parse().unwrap(),
+            end: end.parse().unwrap(),
+        };
+        assert_eq!(
+            store
+                .edit_work_item_planning(id, &before, plan, false)
+                .unwrap()
+                .revision
+                .digest(),
+            before
+        );
+        assert_eq!(fs::read_to_string(&path).unwrap(), source);
+        store
+            .edit_work_item_planning(id, &before, ClearPlan, false)
+            .unwrap();
+        let expected = lines(&format!("{prefix}planned_time: null # time\n{suffix}"));
+        assert_eq!(fs::read_to_string(&path).unwrap(), expected);
+        assert!(matches!(
+            store.edit_work_item_planning(id, &before, ClearPlan, false),
+            Err(WriteError::StaleRevision { .. })
+        ));
+        let estimate = SetEstimate {
+            minutes: 25.try_into().unwrap(),
+        };
+        store
+            .edit_work_item_planning(id, &revision(), estimate, false)
+            .unwrap();
+        assert_eq!(
+            fs::read_to_string(&path).unwrap(),
+            expected.replace("15 # initial", "25 # initial")
+        );
+        store
+            .edit_work_item_planning(id, &revision(), plan, false)
+            .unwrap();
+        let snapshot = fixture.snapshot();
+        let item = &snapshot.work_item(id).unwrap().data;
+        assert_eq!(item.estimated_minutes.unwrap().get(), 25);
+        assert_eq!(
+            item.planned_time.unwrap().start(),
+            start
+                .parse::<chrono::DateTime<chrono::FixedOffset>>()
+                .unwrap()
+        );
+        assert_eq!(item.workflow_revision.as_ref().unwrap().as_str(), hash);
+        assert_eq!(item.evidence[0].step_index, 2);
+    }
+    let source = format!(
+        "---\nschema: mcbtodo.work-item/v2\nid: {id}\nestimated_minutes: &shared 30\nevidence: [{{run_id: 00000000-0000-0000-0000-000000000099, step_index: *shared}}]\n---\n# Native\n"
+    );
+    fs::write(&path, &source).unwrap();
+    assert!(matches!(
+        store.edit_work_item_planning(id, &revision(), WorkItemPlanningEdit::ClearEstimate, false),
+        Err(WriteError::InvalidDocument(_))
+    ));
+    assert_eq!(fs::read_to_string(&path).unwrap(), source);
 }
 
 #[test]

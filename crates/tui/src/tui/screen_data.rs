@@ -25,6 +25,7 @@ pub(super) enum ScreenData<'a> {
     InboxProject(&'a [(Id, String)], usize),
     Proposals,
     Help(&'a ReviewViewport),
+    WorkItemEvidence(&'a ReviewViewport, &'a str),
 }
 
 pub(super) enum ViewRows {
@@ -76,6 +77,7 @@ impl<'a> ScreenData<'a> {
                 ..
             } => Self::Proposals,
             Overlay::Help(viewport) => Self::Help(viewport),
+            Overlay::WorkItemEvidence { viewport, text } => Self::WorkItemEvidence(viewport, text),
         }
     }
 }

@@ -21,6 +21,11 @@ Keep the terminal input and the Daemon request independent.
 For `:create` and the Create menu, exercise form submission to verify that
 both inputs carry the same selected dates or Project identity and revision.
 
+For WorkItem planning and Evidence, exercise the selected Outline row through
+the command prompt in both explicit Vault and default-daemon PTYs. Check the
+estimate display, set and clear one plan, open and dismiss the Evidence panel,
+then confirm the same UUID and the updated fields from a fresh CLI process.
+
 Keep domain identity and occurrence identity distinct. A repeated calendar row
 must retain the selected object and occurrence date/time. Shared screen data may
 serve future GUI or web clients, while terminal coordinates and Ratatui styles

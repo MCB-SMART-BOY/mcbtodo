@@ -86,8 +86,27 @@ Native completion takes the canonical writer lock, reloads the snapshot,
 and checks the target revision and prerequisites. The writer compares the
 prerequisite bytes again before replacing the target atomically. Native
 status updates preserve the body and other front matter and generate zero
-WorkUnit completion events. The v1 estimate, planning, Workflow Binding,
-Evidence, and completion-event replay contracts remain on the legacy paths.
+WorkUnit completion events.
+
+Native WorkItem planning uses optional `estimated_minutes` and `planned_time`
+fields. The estimate is a positive 32-bit unsigned integer in minutes. A plan
+is one `DateTimeSpan` with `start`, `end`, and `timezone`; its endpoints must be
+ordered and their RFC 3339 offsets must match the zone. Set operations use the
+effective local Vault timezone or, for a daemon-owned Vault, the daemon
+configuration. Estimates are independent of calendar reservations. A plan
+projects to one busy TimeBlock. Set and clear operations check the observed
+revision inside the writer lock and check the bytes again at publication.
+Same-value edits keep the revision and the bytes. Archived WorkItems accept
+only same-value planning writes.
+
+The Evidence query returns recorded `workflow_revision` and ordered `evidence`
+for the selected UUID and Markdown revision. Native WorkItems and v1 WorkUnits
+use the same binding hash and run/step reference types. A v1 Task returns an
+empty list and no binding. The query reads Markdown without inspecting runtime
+traces or touching the completion journal. Explicit v1 completion still uses
+the existing Workflow Binding verification, append and replay paths. Native
+planning writes preserve any recorded binding and Evidence and produce no
+completion event.
 Editing native dependencies through commands and migrating v1 records are
 separate slices.
 

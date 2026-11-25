@@ -264,6 +264,11 @@ previous menu.
   on a revision conflict. Other views default to an independent root, and
   `:create work-item root` opens that form from Outline. Successful creation
   refreshes Outline and focuses the saved UUID.
+- Outline shows native estimates and planned intervals. `:work-item estimate`
+  and `:work-item plan` submit explicit set or clear operations with the
+  selected row's revision. `:work-item evidence` opens a scrollable view of
+  the recorded Workflow Binding and run/step references for the selected row.
+  Escape returns to the same Outline selection.
 - The deadline and time-block forms project their labels and actions. Both
   time-block menus and `:time-block` open the WorkUnit picker on the current
   date. On Linux in the default Vault, it uses the Daemon Outline projection.
