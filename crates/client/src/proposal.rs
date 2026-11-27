@@ -1,7 +1,6 @@
-//! Private proposals from MCP with review-bound commits.
+//! Client compatibility surface and private file adapter for proposals.
 
 use std::{
-    collections::BTreeMap,
     fs::{self, File, OpenOptions},
     io,
     path::{Path, PathBuf},
@@ -13,302 +12,17 @@ use std::{
     os::unix::fs::{DirBuilderExt, OpenOptionsExt, PermissionsExt},
 };
 
-use anyhow::{Context, Result, bail, ensure};
-use chrono::{DateTime, FixedOffset, NaiveDate};
+use anyhow::{Context, Result, ensure};
 use chrono_tz::Tz;
-use mcbtodo_application::{
-    TargetAction, TargetSummary, VaultCommands, VaultQueries, WorkUnitGraphReview,
-    WorkflowUseCases, graph_diff, validate_markdown,
+use mcbtodo_application::proposal::{
+    Binding, ProposalCore, ProposalStore, ProposalWrite, ProposalWriter,
 };
-use mcbtodo_domain::{
-    Availability, Id, Task,
-    recurrence::ReminderSchedule,
-    time::{DateTimeSpan, Deadline},
-};
+pub use mcbtodo_application::proposal::{Operation, Proposal, ReviewConflict, Status, Submission};
+use mcbtodo_domain::Id;
 use mcbtodo_platform::WorkspacePaths;
-#[cfg(all(test, unix))]
-use mcbtodo_vault::Vault;
-#[cfg(all(test, unix))]
-use mcbtodo_vault::VaultStore;
-use mcbtodo_vault::{Revision, WriteError};
-#[cfg(all(test, unix))]
-use mcbtodo_workflow::RevisionStore;
-use mcbtodo_workflow::WorkflowDraft;
-use serde::{Deserialize, Serialize};
 use tempfile::NamedTempFile;
 
 pub const QUEUE_SUPPORTED: bool = cfg!(unix);
-const VERSION: u8 = 1;
-
-#[derive(Debug, Deserialize, Eq, PartialEq, Serialize)]
-#[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
-pub enum Operation {
-    CaptureTask {
-        project_id: Id,
-        title: String,
-        #[serde(default)]
-        body: String,
-    },
-    TriageInbox {
-        inbox_id: Id,
-        project_id: Id,
-        expected_revision: String,
-    },
-    CompleteWorkUnit {
-        work_unit_id: Id,
-    },
-    CreateTimeBlock {
-        work_unit_id: Id,
-        expected_revision: String,
-        start: DateTime<FixedOffset>,
-        end: DateTime<FixedOffset>,
-        #[serde(default)]
-        availability: Availability,
-    },
-    SetDeadline {
-        target_id: Id,
-        expected_revision: String,
-        date: NaiveDate,
-    },
-    ClearDeadline {
-        target_id: Id,
-        expected_revision: String,
-    },
-    CreateReminder {
-        target_id: Id,
-        expected_revision: String,
-        schedule: ReminderSchedule,
-        title: String,
-        #[serde(default)]
-        body: String,
-    },
-    WorkUnitGraphDiff(graph_diff::Draft),
-    PublishWorkflow {
-        draft: WorkflowDraft,
-    },
-}
-
-impl Operation {
-    fn target(&self) -> Id {
-        match self {
-            Self::CaptureTask { project_id, .. } => *project_id,
-            Self::TriageInbox { inbox_id, .. } => *inbox_id,
-            Self::CompleteWorkUnit { work_unit_id }
-            | Self::CreateTimeBlock { work_unit_id, .. } => *work_unit_id,
-            Self::SetDeadline { target_id, .. }
-            | Self::ClearDeadline { target_id, .. }
-            | Self::CreateReminder { target_id, .. } => *target_id,
-            Self::WorkUnitGraphDiff(draft) => draft.task_id,
-            Self::PublishWorkflow { .. } => Id::nil(),
-        }
-    }
-
-    fn expected_revision(&self) -> Option<&str> {
-        match self {
-            Self::TriageInbox {
-                expected_revision, ..
-            }
-            | Self::CreateTimeBlock {
-                expected_revision, ..
-            }
-            | Self::SetDeadline {
-                expected_revision, ..
-            }
-            | Self::ClearDeadline {
-                expected_revision, ..
-            }
-            | Self::CreateReminder {
-                expected_revision, ..
-            } => Some(expected_revision),
-            Self::CaptureTask { .. }
-            | Self::CompleteWorkUnit { .. }
-            | Self::WorkUnitGraphDiff(_)
-            | Self::PublishWorkflow { .. } => None,
-        }
-    }
-
-    fn target_action(&self) -> Option<TargetAction> {
-        match self {
-            Self::CaptureTask { .. } => Some(TargetAction::CaptureTask),
-            Self::TriageInbox { project_id, .. } => Some(TargetAction::TriageInbox {
-                project_id: *project_id,
-            }),
-            Self::CompleteWorkUnit { .. } => Some(TargetAction::CompleteWorkUnit),
-            Self::CreateTimeBlock { .. } => Some(TargetAction::CreateTimeBlock),
-            Self::SetDeadline { .. } | Self::ClearDeadline { .. } => {
-                Some(TargetAction::SetDeadline)
-            }
-            Self::CreateReminder { .. } => Some(TargetAction::CreateReminder),
-            Self::WorkUnitGraphDiff(_) => Some(TargetAction::EditWorkUnitGraph),
-            Self::PublishWorkflow { .. } => None,
-        }
-    }
-
-    fn validate(&self, timezone: Tz) -> Result<()> {
-        match self {
-            Self::CaptureTask { title, body, .. } => validate_markdown(title, body),
-            Self::TriageInbox {
-                expected_revision, ..
-            } => {
-                ensure!(valid_digest(expected_revision), "invalid revision digest");
-                Ok(())
-            }
-            Self::CompleteWorkUnit { .. } => Ok(()),
-            Self::CreateTimeBlock {
-                expected_revision,
-                start,
-                end,
-                ..
-            } => {
-                ensure!(valid_digest(expected_revision), "invalid revision digest");
-                DateTimeSpan::new(*start, *end, timezone)?;
-                Ok(())
-            }
-            Self::SetDeadline {
-                expected_revision, ..
-            }
-            | Self::ClearDeadline {
-                expected_revision, ..
-            }
-            | Self::CreateReminder {
-                expected_revision, ..
-            } => {
-                ensure!(valid_digest(expected_revision), "invalid revision digest");
-                Ok(())
-            }
-            Self::WorkUnitGraphDiff(draft) => draft.validate(),
-            Self::PublishWorkflow { draft } => draft.validate().map_err(Into::into),
-        }?;
-        if let Self::CreateReminder { title, body, .. } = self {
-            validate_markdown(title, body)?;
-        }
-        Ok(())
-    }
-}
-
-#[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq, Serialize)]
-#[serde(rename_all = "snake_case")]
-pub enum Status {
-    Pending,
-    Applying,
-    Applied,
-    Rejected,
-}
-
-#[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
-#[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
-enum Binding {
-    Default,
-    External { path: PathBuf },
-}
-
-#[derive(Debug, Deserialize, Eq, PartialEq, Serialize)]
-#[serde(deny_unknown_fields)]
-pub struct Proposal {
-    version: u8,
-    pub id: Id,
-    vault: Binding,
-    timezone: Tz,
-    pub target_title: String,
-    expected_revision: String,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    workflow_revision: Option<String>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    result_id: Option<Id>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    graph: Option<GraphReview>,
-    pub operation: Operation,
-    pub status: Status,
-}
-
-impl Proposal {
-    pub fn graph_diff(&self) -> Option<&graph_diff::GraphDiff> {
-        self.graph.as_ref().map(|graph| &graph.diff)
-    }
-
-    fn result_ids(&self) -> Vec<Id> {
-        if let Some(graph) = &self.graph {
-            graph.diff.added_nodes.iter().map(|node| node.id).collect()
-        } else {
-            self.result_id.into_iter().collect()
-        }
-    }
-
-    pub fn workflow_revision(&self) -> Option<&str> {
-        self.workflow_revision.as_deref()
-    }
-
-    /// Whether applying this record needs a fresh approval from the caller.
-    pub fn requires_approval(&self) -> Result<bool> {
-        match (&self.operation, self.status) {
-            (_, Status::Applied) => Ok(false),
-            (Operation::PublishWorkflow { .. }, Status::Applying) => Ok(true),
-            (_, status) => {
-                ensure_pending(status)?;
-                Ok(true)
-            }
-        }
-    }
-}
-
-#[derive(Debug, Deserialize, Eq, PartialEq, Serialize)]
-#[serde(deny_unknown_fields)]
-struct GraphReview {
-    diff: graph_diff::GraphDiff,
-    expected_revisions: BTreeMap<Id, String>,
-}
-
-impl GraphReview {
-    fn from_application(review: WorkUnitGraphReview) -> (TargetSummary, Self) {
-        (
-            review.target,
-            Self {
-                diff: review.diff,
-                expected_revisions: review.expected_revisions,
-            },
-        )
-    }
-
-    fn related_ids(diff: &graph_diff::GraphDiff) -> impl Iterator<Item = Id> {
-        std::iter::once(diff.project_id).chain(diff.existing_dependencies())
-    }
-
-    fn validate(&self, draft: &graph_diff::Draft) -> Result<()> {
-        self.diff.validate_against(draft)?;
-        ensure!(
-            self.expected_revisions.len() == Self::related_ids(&self.diff).count()
-                && Self::related_ids(&self.diff)
-                    .all(|id| self.expected_revisions.contains_key(&id))
-                && self
-                    .expected_revisions
-                    .values()
-                    .all(|revision| valid_digest(revision)),
-            "graph diff has inconsistent revision expectations"
-        );
-        Ok(())
-    }
-}
-
-#[derive(Serialize)]
-pub struct Submission {
-    pub proposal_id: Id,
-    status: &'static str,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    graph_diff: Option<graph_diff::GraphDiff>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    workflow_revision: Option<String>,
-}
-
-impl From<Proposal> for Submission {
-    fn from(record: Proposal) -> Self {
-        Self {
-            proposal_id: record.id,
-            status: "queued",
-            graph_diff: record.graph.map(|graph| graph.diff),
-            workflow_revision: record.workflow_revision,
-        }
-    }
-}
 
 /// Queue a typed operation. A repeated request ID with the same operation keeps
 /// the original revision and document UUID even after the Vault has changed.
@@ -330,9 +44,9 @@ pub fn submit(
     operation: Operation,
     request_id: Option<Id>,
 ) -> Result<Submission> {
-    operation.validate(timezone)?;
+    let operation = operation.prepare(timezone)?;
     let queue = Queue::open(root, timezone, paths)?;
-    queue.enqueue(operation, request_id)
+    queue.core().submit(operation, request_id)
 }
 
 pub struct Queue {
@@ -342,18 +56,6 @@ pub struct Queue {
     timezone: Tz,
     directory: PathBuf,
 }
-
-/// The proposal no longer matches the record displayed for review.
-#[derive(Debug)]
-pub struct ReviewConflict;
-
-impl std::fmt::Display for ReviewConflict {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.write_str("proposal changed during review")
-    }
-}
-
-impl std::error::Error for ReviewConflict {}
 
 impl Queue {
     pub fn open(root: &Path, timezone: Tz, paths: &WorkspacePaths) -> Result<Self> {
@@ -393,258 +95,90 @@ impl Queue {
         })
     }
 
-    fn enqueue(&self, operation: Operation, request_id: Option<Id>) -> Result<Submission> {
-        ensure!(
-            !matches!(&operation, Operation::CreateReminder { .. })
-                || self.binding == Binding::Default,
-            "background reminders are only supported for the default Vault"
-        );
-        let _lock = lock_queue(&self.directory)?;
-        let id = request_id.unwrap_or_else(Id::new_v4);
-        if let Some(existing) = self.read(id)? {
-            ensure!(
-                request_id.is_some() && self.matches(&existing) && existing.operation == operation,
-                "request ID already belongs to a different proposal"
-            );
-            sync_dir(&self.directory)?;
-            return Ok(existing.into());
-        }
-        if let Operation::PublishWorkflow { draft } = &operation {
-            let workflow_revision = draft.hash()?;
-            let record = Proposal {
-                version: VERSION,
-                id,
-                vault: self.binding.clone(),
-                timezone: self.timezone,
-                target_title: format!("Workflow · {}", &workflow_revision[..12]),
-                expected_revision: workflow_revision.clone(),
-                workflow_revision: Some(workflow_revision),
-                result_id: None,
-                graph: None,
-                operation,
-                status: Status::Pending,
-            };
-            self.persist(&record, false)?;
-            return Ok(record.into());
-        }
-        let target = operation.target();
-        let (target_info, graph) = if let Operation::WorkUnitGraphDiff(draft) = &operation {
-            let review =
-                VaultQueries::new(&self.root, self.timezone).review_work_unit_graph_diff(draft)?;
-            let (target_info, graph) = GraphReview::from_application(review);
-            (target_info, Some(graph))
-        } else {
-            let action = operation
-                .target_action()
-                .expect("handled operations have a Vault target action");
-            (
-                VaultQueries::new(&self.root, self.timezone).validate_target(
-                    action,
-                    target,
-                    operation.expected_revision(),
-                )?,
-                None,
-            )
-        };
-        let target_title = target_info.title;
-        let revision = target_info.revision;
-        let record = Proposal {
-            version: VERSION,
-            id,
-            vault: self.binding.clone(),
-            timezone: self.timezone,
-            target_title,
-            expected_revision: revision,
-            workflow_revision: None,
-            result_id: match operation {
-                Operation::CaptureTask { .. } => Some(Id::new_v4()),
-                Operation::TriageInbox { inbox_id, .. } => Some(inbox_id),
-                Operation::CompleteWorkUnit { work_unit_id }
-                | Operation::CreateTimeBlock { work_unit_id, .. } => Some(work_unit_id),
-                Operation::SetDeadline { target_id, .. }
-                | Operation::ClearDeadline { target_id, .. } => Some(target_id),
-                Operation::CreateReminder { .. } => Some(Id::new_v4()),
-                Operation::WorkUnitGraphDiff(_) | Operation::PublishWorkflow { .. } => None,
-            },
-            graph,
-            operation,
-            status: Status::Pending,
-        };
-        self.persist(&record, false)?;
-        Ok(record.into())
-    }
-
     pub fn list(&self) -> Result<Vec<Proposal>> {
-        let mut proposals = Vec::new();
-        for entry in fs::read_dir(&self.directory)? {
-            let path = entry?.path();
-            if let Some(id) = record_id(&path)
-                && let Some(proposal) = self.read(id)?
-                && self.matches(&proposal)
-            {
-                proposals.push(proposal);
-            }
-        }
-        proposals.sort_unstable_by_key(|proposal| proposal.id);
-        Ok(proposals)
+        self.core().list()
     }
 
     pub fn review(&self, id: Id) -> Result<Proposal> {
-        self.read(id)?
-            .filter(|proposal| self.matches(proposal))
-            .with_context(|| {
-                format!("proposal {id} was not found for the configured Vault and timezone")
-            })
-    }
-
-    fn matches(&self, proposal: &Proposal) -> bool {
-        self.binding == proposal.vault && self.timezone == proposal.timezone
+        self.core().review(id)
     }
 
     pub fn reject(&self, id: Id) -> Result<()> {
-        let _lock = lock_queue(&self.directory)?;
-        self.commit_rejection(self.review(id)?)
+        self.core().reject(id)
     }
 
     /// Reject only the exact record displayed by the caller.
     pub fn reject_reviewed(&self, reviewed: &Proposal) -> Result<()> {
-        let _lock = lock_queue(&self.directory)?;
-        self.commit_rejection(self.review_for_decision(reviewed)?)
+        self.core().reject_reviewed(reviewed)
     }
 
-    fn commit_rejection(&self, mut record: Proposal) -> Result<()> {
-        if record.status == Status::Rejected {
-            return sync_dir(&self.directory);
-        }
-        ensure_pending(record.status)?;
-        record.status = Status::Rejected;
-        self.persist(&record, true)
-    }
-
-    /// Commit the exact record approved by the caller, or replay an existing receipt.
+    /// Commit the approved record or replay an existing receipt.
     pub fn apply(&self, reviewed: &Proposal) -> Result<Vec<Id>> {
-        let _lock = lock_queue(&self.directory)?;
-        let record = self.review(reviewed.id)?;
-        if !record.requires_approval()? {
-            sync_dir(&self.directory)?;
-            return Ok(record.result_ids());
-        }
-        ensure!(&record == reviewed, "proposal changed during review");
-        self.commit_approval(record)
+        self.core().apply(reviewed)
     }
 
     /// Commit only the exact record displayed and approved by the caller.
     pub fn apply_reviewed(&self, reviewed: &Proposal) -> Result<Vec<Id>> {
-        let _lock = lock_queue(&self.directory)?;
-        let record = self.review_for_decision(reviewed)?;
-        ensure!(record.requires_approval()?, "proposal is already applied");
-        self.commit_approval(record)
+        self.core().apply_reviewed(reviewed)
     }
 
-    // Decision callers hold the queue lock across the read and commit.
-    fn review_for_decision(&self, reviewed: &Proposal) -> Result<Proposal> {
-        self.read(reviewed.id)?
-            .filter(|record| self.matches(record) && record == reviewed)
-            .ok_or_else(|| ReviewConflict.into())
+    fn core(&self) -> ProposalCore<'_, FileStore<'_>> {
+        ProposalCore::new(
+            &self.root,
+            &self.paths,
+            &self.binding,
+            self.timezone,
+            self.store(),
+        )
     }
 
-    fn commit_approval(&self, mut record: Proposal) -> Result<Vec<Id>> {
-        record.operation.validate(record.timezone)?;
-
-        if let Operation::PublishWorkflow { draft } = &record.operation {
-            record.status = Status::Applying;
-            self.persist(&record, true)?;
-            let state_dir = self
-                .directory
-                .parent()
-                .context("locating workflow revision store")?;
-            let revision = WorkflowUseCases::new(state_dir)
-                .publish_snapshot(draft)
-                .context("publishing the reviewed workflow snapshot")?;
-            ensure!(
-                Some(revision.hash()) == record.workflow_revision.as_deref(),
-                "published workflow hash differs from the reviewed snapshot"
-            );
-            record.status = Status::Applied;
-            self.persist(&record, true)
-                .context("workflow published but saving its proposal receipt failed")?;
-            return Ok(Vec::new());
-        }
-
-        let target = record.operation.target();
-        let related_expected = record
-            .graph
-            .as_ref()
-            .map(|graph| &graph.expected_revisions)
-            .cloned()
-            .unwrap_or_default();
-        let revisions = VaultQueries::new(&self.root, self.timezone).validate_revision_set(
-            record
-                .operation
-                .target_action()
-                .expect("Vault proposals have a target action"),
-            target,
-            &record.expected_revision,
-            &related_expected,
-        )?;
-        let completion_context = match &record.operation {
-            Operation::CompleteWorkUnit { work_unit_id } => Some(
-                VaultQueries::new(&self.root, self.timezone)
-                    .work_unit_completion_context(*work_unit_id)?
-                    .context("completion target is no longer a WorkUnit")?,
-            ),
-            _ => None,
-        };
-        if matches!(&record.operation, Operation::CreateReminder { .. }) {
-            ensure!(
-                self.paths.is_default_vault(&self.root)?,
-                "background reminders are only supported for the default Vault"
-            );
-        }
-
-        let mut commands = VaultCommands::new(&self.root, self.timezone);
-        if completion_context.is_some() {
-            commands =
-                commands.with_completion_origin(self.paths.load_or_create_device_identity()?);
-        }
-
-        // An interruption can leave a committed Vault write with no queue receipt.
-        // Persist intent before calling Vault and never replay an uncertain write.
-        record.status = Status::Applying;
-        self.persist(&record, true)?;
-        match apply_operation(
-            &commands,
-            &record,
-            revisions.target,
-            revisions.related,
-            completion_context,
-        ) {
-            Ok(()) => {
-                record.status = Status::Applied;
-                self.persist(&record, true)
-                    .context("Vault apply succeeded but saving its receipt failed")?;
-                Ok(record.result_ids())
-            }
-            Err(
-                error @ (WriteError::PublishedButNotSynced { .. }
-                | WriteError::GraphPublicationUncertain { .. }),
-            ) => Err(error).context(
-                "proposal outcome is uncertain. Inspect the Vault before submitting a replacement",
-            ),
-            Err(error) => {
-                // Vault guarantees that these errors precede publication.
-                record.status = Status::Pending;
-                self.persist(&record, true).with_context(|| {
-                    format!("{error:#}. Could not return the proposal to pending")
-                })?;
-                Err(error.into())
-            }
+    fn store(&self) -> FileStore<'_> {
+        FileStore {
+            directory: &self.directory,
         }
     }
 
+    #[cfg(all(test, unix))]
+    fn path(&self, id: Id) -> PathBuf {
+        self.store().path(id)
+    }
+
+    #[cfg(all(test, unix))]
+    fn enqueue(&self, operation: Operation, request_id: Option<Id>) -> Result<Submission> {
+        self.core()
+            .submit(operation.prepare(self.timezone)?, request_id)
+    }
+
+    #[cfg(all(test, unix))]
+    fn edit_record(&self, id: Id, edit: impl FnOnce(&mut serde_json::Value)) -> Proposal {
+        let store = self.store();
+        let mut writer = store.lock().unwrap();
+        let mut value: serde_json::Value =
+            serde_json::from_slice(&fs::read(self.path(id)).unwrap()).unwrap();
+        edit(&mut value);
+        let record: Proposal = serde_json::from_value(value).unwrap();
+        record.validate_record(id).unwrap();
+        writer.persist(&record, ProposalWrite::Replace).unwrap();
+        record
+    }
+}
+
+#[derive(Clone, Copy)]
+struct FileStore<'a> {
+    directory: &'a Path,
+}
+
+impl FileStore<'_> {
     fn path(&self, id: Id) -> PathBuf {
         self.directory.join(format!("{id}.json"))
     }
+}
+
+impl ProposalStore for FileStore<'_> {
+    type Writer<'a>
+        = FileWriter<'a>
+    where
+        Self: 'a;
 
     fn read(&self, id: Id) -> Result<Option<Proposal>> {
         let path = self.path(id);
@@ -658,17 +192,47 @@ impl Queue {
         Ok(Some(read_record(&path, id)?.0))
     }
 
-    fn persist(&self, record: &Proposal, replace: bool) -> Result<()> {
-        let mut staged = NamedTempFile::new_in(&self.directory)?;
+    fn list(&self) -> Result<Vec<Proposal>> {
+        let mut records = Vec::new();
+        for entry in fs::read_dir(self.directory)? {
+            if let Some(id) = record_id(&entry?.path())
+                && let Some(record) = self.read(id)?
+            {
+                records.push(record);
+            }
+        }
+        Ok(records)
+    }
+
+    fn lock(&self) -> Result<Self::Writer<'_>> {
+        Ok(FileWriter {
+            store: *self,
+            _lock: lock_queue(self.directory)?,
+        })
+    }
+}
+
+struct FileWriter<'a> {
+    store: FileStore<'a>,
+    _lock: File,
+}
+
+impl ProposalWriter for FileWriter<'_> {
+    fn persist(&mut self, record: &Proposal, write: ProposalWrite) -> Result<()> {
+        let mut staged = NamedTempFile::new_in(self.store.directory)?;
         serde_json::to_writer(&mut staged, record)?;
         staged.as_file().sync_all()?;
-        let path = self.path(record.id);
-        if replace {
+        let path = self.store.path(record.id);
+        if matches!(write, ProposalWrite::Replace) {
             staged.persist(path)?;
         } else {
             staged.persist_noclobber(path)?;
         }
-        sync_dir(&self.directory)
+        self.sync()
+    }
+
+    fn sync(&mut self) -> Result<()> {
+        sync_dir(self.store.directory)
     }
 }
 
@@ -703,7 +267,7 @@ impl ProposalSnapshot {
                 continue;
             };
             let (record, bytes) = read_record(&path, id)?;
-            if record.vault == Binding::Default {
+            if record.is_default_bound() {
                 prepare_queue_directory(&target)?;
                 let mut staged = NamedTempFile::new_in(&target)?;
                 staged.write_all(&bytes)?;
@@ -736,7 +300,7 @@ pub fn validate_snapshot(paths: &WorkspacePaths) -> Result<()> {
             .with_context(|| format!("invalid proposal snapshot filename {}", path.display()))?;
         let (record, _) = read_record(&path, id)?;
         ensure!(
-            record.vault == Binding::Default,
+            record.is_default_bound(),
             "proposal {id} is not bound to the default Vault"
         );
     }
@@ -776,91 +340,8 @@ fn read_record(path: &Path, id: Id) -> Result<(Proposal, Vec<u8>)> {
     let bytes = fs::read(path)?;
     let record: Proposal =
         serde_json::from_slice(&bytes).with_context(|| format!("reading proposal {id}"))?;
-    ensure!(
-        record.version == VERSION && record.id == id,
-        "invalid proposal identity or version for {id}"
-    );
-    ensure!(
-        valid_digest(&record.expected_revision),
-        "invalid revision digest for proposal {id}"
-    );
-    match (&record.operation, &record.workflow_revision) {
-        (Operation::PublishWorkflow { draft }, Some(hash)) => {
-            draft.validate()?;
-            ensure!(
-                valid_digest(hash) && hash == &draft.hash()?,
-                "invalid workflow snapshot hash for proposal {id}"
-            );
-            ensure!(
-                record.expected_revision == *hash
-                    && record.result_id.is_none()
-                    && record.graph.is_none(),
-                "invalid workflow proposal metadata for {id}"
-            );
-        }
-        (Operation::PublishWorkflow { .. }, None) | (_, Some(_)) => {
-            bail!("invalid workflow revision metadata for proposal {id}")
-        }
-        _ => {}
-    }
-    if let Binding::External { path } = &record.vault {
-        ensure!(path.is_absolute(), "invalid Vault path for proposal {id}");
-    }
-    record.operation.validate(record.timezone)?;
-    match (&record.operation, record.result_id, &record.graph) {
-        (Operation::CaptureTask { .. }, Some(_), None) => {}
-        (
-            Operation::TriageInbox {
-                inbox_id,
-                expected_revision,
-                ..
-            },
-            Some(result_id),
-            None,
-        ) if *inbox_id == result_id && *expected_revision == record.expected_revision => {}
-        (Operation::CompleteWorkUnit { work_unit_id }, Some(result_id), None)
-            if *work_unit_id == result_id => {}
-        (
-            Operation::CreateTimeBlock {
-                work_unit_id,
-                expected_revision,
-                ..
-            },
-            Some(result_id),
-            None,
-        ) if *work_unit_id == result_id && *expected_revision == record.expected_revision => {}
-        (
-            Operation::SetDeadline {
-                target_id,
-                expected_revision,
-                ..
-            }
-            | Operation::ClearDeadline {
-                target_id,
-                expected_revision,
-            },
-            Some(result_id),
-            None,
-        ) if *target_id == result_id && *expected_revision == record.expected_revision => {}
-        (
-            Operation::CreateReminder {
-                expected_revision, ..
-            },
-            Some(_),
-            None,
-        ) if *expected_revision == record.expected_revision => {}
-        (Operation::WorkUnitGraphDiff(draft), None, Some(graph)) => graph.validate(draft)?,
-        (Operation::PublishWorkflow { .. }, None, None) => {}
-        _ => bail!("invalid result for proposal {id}"),
-    }
+    record.validate_record(id)?;
     Ok((record, bytes))
-}
-
-fn valid_digest(digest: &str) -> bool {
-    digest.len() == 64
-        && digest
-            .bytes()
-            .all(|ch| ch.is_ascii_digit() || (b'a'..=b'f').contains(&ch))
 }
 
 fn lock_queue(directory: &Path) -> Result<File> {
@@ -884,120 +365,6 @@ fn lock_queue(directory: &Path) -> Result<File> {
     };
     file.lock().context("locking the proposal queue")?;
     Ok(file)
-}
-
-fn apply_operation(
-    commands: &VaultCommands,
-    record: &Proposal,
-    revision: Revision,
-    related_revisions: BTreeMap<Id, Revision>,
-    completion_context: Option<mcbtodo_application::WorkUnitCompletionContext>,
-) -> Result<(), WriteError> {
-    match &record.operation {
-        Operation::CaptureTask {
-            project_id,
-            title,
-            body,
-        } => {
-            commands.capture_task(
-                Task {
-                    id: record.result_id.expect("validated task proposal"),
-                    project_id: *project_id,
-                    status: Default::default(),
-                    priority: Default::default(),
-                    active_period: None,
-                    deadline: None,
-                    recurrence: None,
-                    occurrence: None,
-                    tags: Vec::new(),
-                },
-                title.clone(),
-                body.clone(),
-                revision,
-            )?;
-        }
-        Operation::TriageInbox {
-            inbox_id,
-            project_id,
-            ..
-        } => {
-            commands.triage_inbox_entry(*inbox_id, *project_id, revision)?;
-        }
-        Operation::CompleteWorkUnit { work_unit_id } => {
-            let context = completion_context.ok_or_else(|| {
-                WriteError::InvalidDocument(anyhow::anyhow!("missing WorkUnit completion context"))
-            })?;
-            if context.id() != *work_unit_id || context.revision() != &revision {
-                return Err(WriteError::InvalidDocument(anyhow::anyhow!(
-                    "completion context no longer matches the reviewed WorkUnit"
-                )));
-            }
-            commands
-                .complete_work_unit(context, &[], |_, _| Ok(()))
-                .map_err(|error| match error {
-                    mcbtodo_application::CompleteWorkUnitError::Write(error) => error,
-                    mcbtodo_application::CompleteWorkUnitError::InvalidEvidence(error) => {
-                        WriteError::InvalidDocument(error)
-                    }
-                })?;
-        }
-        Operation::CreateTimeBlock {
-            work_unit_id,
-            start,
-            end,
-            availability,
-            ..
-        } => {
-            commands.create_time_block(*work_unit_id, *start, *end, *availability, revision)?;
-        }
-        Operation::SetDeadline {
-            target_id, date, ..
-        } => {
-            commands.set_deadline(*target_id, Some(Deadline::Date { value: *date }), revision)?;
-        }
-        Operation::ClearDeadline { target_id, .. } => {
-            commands.set_deadline(*target_id, None, revision)?;
-        }
-        Operation::CreateReminder {
-            target_id,
-            schedule,
-            title,
-            body,
-            ..
-        } => {
-            commands.create_reminder(
-                record.result_id.expect("validated reminder proposal"),
-                Some(*target_id),
-                *schedule,
-                title.clone(),
-                body.clone(),
-            )?;
-        }
-        Operation::WorkUnitGraphDiff(draft) => {
-            let diff = record
-                .graph
-                .as_ref()
-                .expect("validated graph review")
-                .diff
-                .clone();
-            commands.apply_work_unit_graph_diff(draft, diff, revision, related_revisions)?;
-        }
-        Operation::PublishWorkflow { .. } => unreachable!("published before Vault apply"),
-    }
-    Ok(())
-}
-
-fn ensure_pending(status: Status) -> Result<()> {
-    match status {
-        Status::Pending => Ok(()),
-        Status::Applying => {
-            bail!(
-                "a prior apply has an uncertain outcome. Inspect the Vault before submitting a replacement"
-            )
-        }
-        Status::Applied => bail!("the proposal has already been applied"),
-        Status::Rejected => bail!("the proposal has been rejected"),
-    }
 }
 
 fn ensure_private_dir(path: &Path) -> Result<()> {
@@ -1046,7 +413,61 @@ fn sync_dir(_path: &Path) -> Result<()> {
 #[cfg(all(test, unix))]
 mod tests {
     use super::*;
-    use mcbtodo_vault::SetDeadline;
+    use mcbtodo_application::graph_diff;
+    use mcbtodo_domain::{Availability, time::Deadline};
+    use mcbtodo_vault::{SetDeadline, Vault, VaultStore, WriteError};
+    use mcbtodo_workflow::{RevisionStore, WorkflowDraft};
+
+    fn result_id(proposal: &Proposal) -> Id {
+        serde_json::from_value(serde_json::to_value(proposal).unwrap()["result_id"].clone())
+            .unwrap()
+    }
+
+    struct FailBeforePersist<'a> {
+        file: FileStore<'a>,
+        status: Status,
+    }
+
+    struct FaultingWriter<'a> {
+        file: FileWriter<'a>,
+        status: Status,
+    }
+
+    impl ProposalStore for FailBeforePersist<'_> {
+        type Writer<'a>
+            = FaultingWriter<'a>
+        where
+            Self: 'a;
+
+        fn read(&self, id: Id) -> Result<Option<Proposal>> {
+            self.file.read(id)
+        }
+
+        fn list(&self) -> Result<Vec<Proposal>> {
+            self.file.list()
+        }
+
+        fn lock(&self) -> Result<Self::Writer<'_>> {
+            Ok(FaultingWriter {
+                file: self.file.lock()?,
+                status: self.status,
+            })
+        }
+    }
+
+    impl ProposalWriter for FaultingWriter<'_> {
+        fn persist(&mut self, proposal: &Proposal, write: ProposalWrite) -> Result<()> {
+            ensure!(
+                proposal.status != self.status,
+                "injected queue publication failure"
+            );
+            self.file.persist(proposal, write)
+        }
+
+        fn sync(&mut self) -> Result<()> {
+            self.file.sync()
+        }
+    }
 
     const PROJECT: Id = Id::from_u128(0x10000000000040008000000000000001);
     const TASK: Id = Id::from_u128(0x20000000000040008000000000000001);
@@ -1110,6 +531,19 @@ mod tests {
         fn vault(&self) -> Vault {
             Vault::load(&self.queue.root, TIMEZONE).unwrap()
         }
+
+        fn faulting_core(&self, status: Status) -> ProposalCore<'_, FailBeforePersist<'_>> {
+            ProposalCore::new(
+                &self.queue.root,
+                &self.paths,
+                &self.queue.binding,
+                TIMEZONE,
+                FailBeforePersist {
+                    file: self.queue.store(),
+                    status,
+                },
+            )
+        }
     }
 
     fn graph_operation() -> Operation {
@@ -1159,7 +593,7 @@ bindings:
         let fixture = Fixture::new();
         let (operation, graph, source) = workflow_operation();
         let proposal = fixture.propose(operation);
-        let revision = proposal.workflow_revision.as_deref().unwrap();
+        let revision = proposal.workflow_revision().unwrap();
         let store = RevisionStore::new(fixture.paths.state_dir());
         assert!(store.list().unwrap().is_empty());
         assert_eq!(proposal.status, Status::Pending);
@@ -1193,23 +627,32 @@ bindings:
         let fixture = Fixture::new();
         let proposal = fixture.propose(workflow_operation().0);
         let proposal_id = proposal.id;
-        let revision = proposal.workflow_revision.clone().unwrap();
-        let mut applying = proposal;
-        applying.status = Status::Applying;
-        fixture.queue.persist(&applying, true).unwrap();
+        let revision = proposal.workflow_revision().unwrap();
+        let error = fixture
+            .faulting_core(Status::Applied)
+            .apply_reviewed(&proposal)
+            .unwrap_err();
+        assert!(format!("{error:#}").contains("saving its proposal receipt failed"));
+        let store = RevisionStore::new(fixture.paths.state_dir());
+        assert_eq!(store.list().unwrap(), [revision]);
 
-        assert!(fixture.queue.apply(&applying).unwrap().is_empty());
-        assert!(fixture.queue.apply(&applying).unwrap().is_empty());
+        let reopened = Queue::open(&fixture.queue.root, TIMEZONE, &fixture.paths).unwrap();
+        let applying = reopened.review(proposal_id).unwrap();
+        assert_eq!(applying.status, Status::Applying);
+        assert!(
+            reopened
+                .apply_reviewed(&proposal)
+                .unwrap_err()
+                .is::<ReviewConflict>()
+        );
+        assert!(reopened.reject_reviewed(&applying).is_err());
+        assert!(reopened.apply_reviewed(&applying).unwrap().is_empty());
+        assert!(reopened.apply(&applying).unwrap().is_empty());
         assert_eq!(
-            fixture.queue.review(proposal_id).unwrap().status,
+            reopened.review(proposal_id).unwrap().status,
             Status::Applied
         );
-        assert_eq!(
-            RevisionStore::new(fixture.paths.state_dir())
-                .list()
-                .unwrap(),
-            [revision]
-        );
+        assert_eq!(store.list().unwrap(), [revision]);
     }
 
     #[test]
@@ -1384,7 +827,7 @@ bindings:
         };
         let approved = fixture.propose(make_operation());
         let stale = fixture.propose(make_operation());
-        let id = approved.result_id.unwrap();
+        let id = result_id(&approved);
         let before = fixture.vault().reminders().count();
         assert_eq!(fixture.queue.apply(&approved).unwrap(), [id]);
         assert_eq!(fixture.queue.apply(&approved).unwrap(), [id]);
@@ -1576,7 +1019,13 @@ bindings:
         let original = fixture.vault();
         let project_path = original.source(PROJECT).unwrap();
         let source = fs::read_to_string(project_path).unwrap();
-        assert_eq!(proposal.expected_revision.len(), 64);
+        assert_eq!(
+            serde_json::to_value(&proposal).unwrap()["expected_revision"]
+                .as_str()
+                .unwrap()
+                .len(),
+            64
+        );
         assert!(
             !fs::read_to_string(fixture.queue.path(proposal.id))
                 .unwrap()
@@ -1587,7 +1036,7 @@ bindings:
         assert!(
             matches!(error.downcast_ref(), Some(WriteError::StaleRevision { id }) if *id == PROJECT)
         );
-        let task = proposal.result_id.unwrap();
+        let task = result_id(&proposal);
         assert!(fixture.vault().source(task).is_none());
         assert_eq!(
             fixture.queue.review(proposal.id).unwrap().status,
@@ -1680,30 +1129,49 @@ bindings:
     }
 
     #[test]
+    fn failed_applying_intent_leaves_vault_and_queue_untouched() {
+        let fixture = Fixture::new();
+        let proposal = fixture.capture();
+        let path = fixture.queue.path(proposal.id);
+        let pending = fs::read(&path).unwrap();
+        let error = fixture
+            .faulting_core(Status::Applying)
+            .apply_reviewed(&proposal)
+            .unwrap_err();
+        assert!(format!("{error:#}").contains("injected queue publication failure"));
+        assert_eq!(fs::read(path).unwrap(), pending);
+        assert!(fixture.vault().source(result_id(&proposal)).is_none());
+    }
+
+    #[test]
     fn interruption_after_a_vault_write_fences_retries() {
         let fixture = Fixture::new();
-        let mut proposal = fixture.capture();
-        proposal.status = Status::Applying;
-        fixture.queue.persist(&proposal, true).unwrap();
-        // Simulate process loss after publication but before the queue receipt.
-        let revision = fixture.vault().revision(PROJECT).unwrap().clone();
-        let commands = VaultCommands::new(&fixture.queue.root, TIMEZONE);
-        apply_operation(&commands, &proposal, revision, BTreeMap::new(), None).unwrap();
+        let proposal = fixture.capture();
+        let task_id = result_id(&proposal);
+        let error = fixture
+            .faulting_core(Status::Applied)
+            .apply_reviewed(&proposal)
+            .unwrap_err();
+        assert!(format!("{error:#}").contains("saving its receipt failed"));
+        let reopened = Queue::open(&fixture.queue.root, TIMEZONE, &fixture.paths).unwrap();
+        let applying = reopened.review(proposal.id).unwrap();
+        assert_eq!(applying.status, Status::Applying);
+        let path = reopened.path(proposal.id);
+        let record = fs::read(&path).unwrap();
+        let vault = fixture.vault();
+        let task = vault.source(task_id).unwrap();
+        let markdown = fs::read(task).unwrap();
         assert!(
-            fixture
-                .queue
-                .apply(&proposal)
+            reopened
+                .apply(&applying)
                 .unwrap_err()
                 .to_string()
                 .contains("uncertain outcome")
         );
-        assert!(
-            fixture
-                .vault()
-                .source(proposal.result_id.unwrap())
-                .is_some()
-        );
-        assert!(fixture.queue.reject(proposal.id).is_err());
+        assert!(reopened.apply_reviewed(&applying).is_err());
+        assert!(reopened.reject(proposal.id).is_err());
+        assert_eq!(fs::read(path).unwrap(), record);
+        assert_eq!(fs::read(task).unwrap(), markdown);
     }
 
     #[test]
@@ -1724,27 +1192,16 @@ bindings:
                 .to_string()
                 .contains("rejected")
         );
-        assert!(
-            fixture
-                .vault()
-                .source(proposal.result_id.unwrap())
-                .is_none()
-        );
+        assert!(fixture.vault().source(result_id(&proposal)).is_none());
     }
 
     #[test]
     fn reviewed_decisions_require_the_current_proposal_even_after_a_final_receipt() {
         let fixture = Fixture::new();
         let reviewed = fixture.capture();
-        let mut changed = fixture.queue.review(reviewed.id).unwrap();
-        let Operation::CaptureTask { title, .. } = &mut changed.operation else {
-            panic!("expected a task capture proposal");
-        };
-        *title = "Replacement task".into();
-        {
-            let _lock = lock_queue(&fixture.queue.directory).unwrap();
-            fixture.queue.persist(&changed, true).unwrap();
-        }
+        let changed = fixture.queue.edit_record(reviewed.id, |record| {
+            record["operation"]["title"] = serde_json::json!("Replacement task");
+        });
         let path = fixture.queue.path(reviewed.id);
         let pending = fs::read(&path).unwrap();
         assert!(
@@ -1762,10 +1219,10 @@ bindings:
                 .is::<ReviewConflict>()
         );
         assert_eq!(fs::read(&path).unwrap(), pending);
-        let result_id = changed.result_id.unwrap();
-        assert!(fixture.vault().source(result_id).is_none());
+        let task_id = result_id(&changed);
+        assert!(fixture.vault().source(task_id).is_none());
 
-        assert_eq!(fixture.queue.apply_reviewed(&changed).unwrap(), [result_id]);
+        assert_eq!(fixture.queue.apply_reviewed(&changed).unwrap(), [task_id]);
         let applied = fs::read(&path).unwrap();
         assert!(
             fixture
@@ -1775,7 +1232,7 @@ bindings:
                 .is::<ReviewConflict>()
         );
         // Existing clients may replay the receipt, even with the old review.
-        assert_eq!(fixture.queue.apply(&reviewed).unwrap(), [result_id]);
+        assert_eq!(fixture.queue.apply(&reviewed).unwrap(), [task_id]);
         assert_eq!(fs::read(&path).unwrap(), applied);
 
         let pending = fixture.capture();
@@ -1791,7 +1248,43 @@ bindings:
         );
         fixture.queue.reject(pending.id).unwrap();
         assert_eq!(fs::read(&path).unwrap(), rejected);
-        assert!(fixture.vault().source(pending.result_id.unwrap()).is_none());
+        assert!(fixture.vault().source(result_id(&pending)).is_none());
+    }
+
+    #[test]
+    fn competing_reviewed_decisions_share_one_writer() {
+        use std::{sync::Barrier, thread};
+
+        let fixture = Fixture::new();
+        let proposal = fixture.capture();
+        let queue = &fixture.queue;
+        let second = Queue::open(&queue.root, TIMEZONE, &fixture.paths).unwrap();
+        let start = Barrier::new(2);
+        let (approved, rejected) = thread::scope(|scope| {
+            let approve = scope.spawn(|| {
+                start.wait();
+                queue.apply_reviewed(&proposal)
+            });
+            start.wait();
+            let rejected = second.reject_reviewed(&proposal);
+            (approve.join().unwrap(), rejected)
+        });
+        let final_record = queue.review(proposal.id).unwrap();
+        let published = fixture.vault().source(result_id(&proposal)).is_some();
+        match (approved, rejected) {
+            (Ok(ids), Err(error)) => {
+                assert_eq!(ids, [result_id(&proposal)]);
+                assert!(error.is::<ReviewConflict>());
+                assert_eq!(final_record.status, Status::Applied);
+                assert!(published);
+            }
+            (Err(error), Ok(())) => {
+                assert!(error.is::<ReviewConflict>());
+                assert_eq!(final_record.status, Status::Rejected);
+                assert!(!published);
+            }
+            other => panic!("expected exactly one committed decision, got {other:?}"),
+        }
     }
 
     #[test]

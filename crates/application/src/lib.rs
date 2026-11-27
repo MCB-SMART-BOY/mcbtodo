@@ -2,6 +2,7 @@
 
 mod completion_export;
 pub mod graph_diff;
+pub mod proposal;
 mod workflow;
 pub mod workflow_execution;
 pub mod workflow_runtime;

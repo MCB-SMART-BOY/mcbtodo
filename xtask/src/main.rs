@@ -54,6 +54,9 @@ enum Task {
         /// Directory of the binaries being checked.
         #[arg(long, default_value = "target/debug")]
         bin_dir: PathBuf,
+        /// Optional directory of older binaries used to create the pending queue.
+        #[arg(long)]
+        baseline_bin_dir: Option<PathBuf>,
     },
     /// Verify TUI reopen and timer recovery through a transient systemd user service.
     SmokeSystemd {
@@ -134,7 +137,14 @@ fn main() -> Result<()> {
             baseline_bin_dir.map(|dir| root.join(dir)).as_deref(),
         ),
         #[cfg(target_os = "linux")]
-        Task::SmokeVaultJourney { bin_dir } => smoke::vault_journey(root, &root.join(bin_dir)),
+        Task::SmokeVaultJourney {
+            bin_dir,
+            baseline_bin_dir,
+        } => smoke::vault_journey(
+            root,
+            &root.join(bin_dir),
+            baseline_bin_dir.map(|dir| root.join(dir)).as_deref(),
+        ),
         #[cfg(target_os = "linux")]
         Task::SmokeSystemd { bin_dir } => systemd_smoke::run(root, &root.join(bin_dir)),
         #[cfg(not(target_os = "linux"))]

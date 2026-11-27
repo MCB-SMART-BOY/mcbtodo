@@ -19,8 +19,8 @@ TUI 退出后后台任务继续运行。Daemon 委派脚本和 Agent 节点给�
 | `mcbtodo-platform` (`crates/platform`) | 用户路径和配置、Linux Unix socket 客户端及 peer 身份验证。 |
 | `mcbtodo-protocol` (`crates/protocol`) | 本机 Unix socket 的计时、日历查询和工作流等请求与响应，以及 Daemon 与单次 Worker 之间有界、带 attempt 身份的消息契约。 |
 | `mcbtodo-storage-sqlite` (`crates/storage-sqlite`) | Daemon 使用工作流运行、调度、通知和专注会话的持久化接口。Vault 使用完成意图、提交、游标读取和快照验证接口。SQLite 连接由适配器持有。 |
-| `mcbtodo-application` (`crates/application`) | 共享 Vault 业务命令、查询投影，以及工作流校验、模拟和 revision 发布用例。依赖 domain、Vault 和 workflow。 |
-| `mcbtodo-client` (`crates/client`) | CLI 与 TUI 共用的 Daemon 调用、提案队列、Agent 配置摘要及少量共用格式化。 |
+| `mcbtodo-application` (`crates/application`) | 共享 Vault 命令和查询、工作流 revision 发布与运行决策，以及提案的提交、审阅和 Apply 用例。 |
+| `mcbtodo-client` (`crates/client`) | 共用的 Daemon 调用、提案文件队列适配器、Agent 配置摘要及少量共用格式化。 |
 | `mcbtodo-tui` (`crates/tui`) | 终端会话、按键与命令输入、展示模型、Ratatui 渲染和交互表单。 |
 | `mcbtodo` (`apps/mcbtodo`) | 命令行参数解析、默认 TUI 装配、CLI、MCP 和备份恢复入口。 |
 | `mcbtodo-daemon` (`apps/mcbtodo-daemon`) | 单用户守护进程。管理计时、持久化调度、审批和工作流执行；为每个可执行节点启动并监督一个 Worker 子进程，独占运行队列及结果提交。 |
@@ -138,9 +138,11 @@ TUI 与未来的 GUI 共用面向业务的客户端调用，分别维护导航�
 Daemon 每次启动生成新的标记，检测到文件变化后更新标记，包括 Markdown 校验失败时。
 客户端以约一秒间隔在后台查询标记，断线和重连也触发刷新。每个投影仍独立查询，
 文档写入继续使用所见 revision。显式外部 Vault 由本地监听触发快照重验。
-提案的终端审阅与确认由 `mcbtodo-tui` 提供，CLI 共用这一入口。客户端的队列
-接收从 TUI 详情携带的审阅记录，无论批准或拒绝都在持有队列锁时比较完整记录，
-再执行决策。CLI 的批准回执重放和按 UUID 拒绝继续使用原有队列接口。
+提案的终端审阅与确认由 `mcbtodo-tui` 提供，CLI 共用这一入口。Application 的
+`ProposalCore` 在 `ProposalStore` 的独占写入会话中复核完整审阅记录，再提交决定或
+返回现有回执。Client 保留 `proposal::Queue` 门面，提供私有 JSON 文件、队列锁、
+原子发布和备份接口。CLI 的回执重放和按 UUID 拒绝继续使用原接口。
+Vault 在自己的 writer lock 下执行 Markdown 写入及 revision 重验。
 TUI 单独判断批准和拒绝的可用性。`pending` 详情支持两个动作，`applying` 详情仅在
 提案发布工作流快照时允许重试批准。列表读取失败后清除旧行，只保留所选 UUID 供下一次
 成功刷新恢复焦点。
@@ -229,11 +231,12 @@ CLI 入口 [main.rs](../apps/mcbtodo/src/main.rs)负责参数解析、工作区�
 | 场景 | 共享边界 | 入口差异 |
 | --- | --- | --- |
 | Vault 查询 | CLI、MCP 和 Daemon 使用 `VaultQueries` 的拥有型投影。本地 TUI 使用快照投影函数。 | 各入口选择过滤参数、交互方式和输出格式。`doctor` 与 `validate` 共用 `VaultQueries::validate`。 |
+| 提案 | `ProposalCore` 统一入队、审阅、决定、`Applying` 恢复规则与幂等回执。 | MCP 只能查询 Vault 和排队提案。CLI 与 TUI 提供人工决定。 |
 | Graph Diff | application 负责候选 DAG、预览及发布前验证；Vault 在锁内再次验证并发布。 | MCP 可预览并提交提案；TUI 展示和审批；CLI 暴露相应命令。 |
 | iCalendar 导入 | application 对传输无关的事件草稿执行文本约束，Vault 原子发布整批事件。 | RFC 5545 解析和文件读写仅属于 CLI 导入/导出适配器。 |
 | 专注报告 | application 从同一 Vault snapshot 提供并校验 Project/WorkUnit 元数据。 | CLI 读取 daemon 计时记录、聚合日期范围并渲染报告。 |
 
-不把“每个适配器都暴露同一功能”作为架构目标。某入口缺少某项能力只有在产品明确承诺该入口支持该场景时才是缺口；新增入口时，应对它实际暴露的共享业务场景补充一致性测试。守护进程的事件分页、SQLite 状态、提案队列、协议解码、终端呈现和文件格式解析分别留在其拥有层，不为形式上的统一而移入 application。
+各入口对实际暴露的共享场景补充一致性测试。守护进程的事件分页、SQLite 状态、提案文件队列、协议解码、终端呈现和文件格式解析分别留在其拥有层。
 
 默认 Daemon 只监控默认 Vault，因此 CLI、TUI 与 MCP 在创建提醒前都要求所选 Vault 的 canonical 路径与默认 Vault 完全一致。外部 Vault 的其他前台编辑仍可使用；默认 Vault 的符号链接别名不构成外部 Vault。
 

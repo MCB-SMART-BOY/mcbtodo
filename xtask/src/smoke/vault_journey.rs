@@ -14,6 +14,7 @@ const INBOX: &str = "60000000-0000-4000-8000-000000000021";
 const APPLY: &str = "60000000-0000-4000-8000-000000000022";
 const STALE: &str = "60000000-0000-4000-8000-000000000023";
 const OTHER_PROJECT: &str = "60000000-0000-4000-8000-000000000024";
+const INTERRUPTED: &str = "60000000-0000-4000-8000-000000000025";
 // This is the Task UUID derived from INBOX by the Inbox conversion contract.
 const TASK: &str = "066286fa-8aac-5a97-8d11-9567a6c2fb99";
 const TITLE: &str = "Verify the page-table journal";
@@ -21,7 +22,7 @@ const BODY: &str = "Keep the original review notes.";
 const TAG: &str = "follow-up";
 const TRIAGE: &str = "propose_triage_inbox";
 
-pub(crate) fn run(root: &Path, bin_dir: &Path) -> Result<()> {
+pub(crate) fn run(root: &Path, bin_dir: &Path, baseline_bin_dir: Option<&Path>) -> Result<()> {
     let temp = tempfile::tempdir()?;
     let smoke = Smoke {
         bin_dir,
@@ -88,19 +89,37 @@ pub(crate) fn run(root: &Path, bin_dir: &Path) -> Result<()> {
         })
     };
     let apply = arguments(APPLY, RUST_OS_PROJECT);
+    let competing = arguments(STALE, OTHER_PROJECT);
     let receipt = json!({"proposal_id": APPLY, "status": "queued"});
+    let intake = Smoke {
+        bin_dir: baseline_bin_dir.unwrap_or(bin_dir),
+        home: smoke.home.clone(),
+    };
+    ensure!(
+        intake.mcp_call(TRIAGE, apply.clone())? == receipt
+            && intake.mcp_call(TRIAGE, competing.clone())?["proposal_id"] == STALE,
+        "intake did not queue both requests"
+    );
+    let proposals = intake.json(&["proposal", "list"])?;
+    let queue = smoke.paths().proposals_dir();
+    let records = [APPLY, STALE].map(|id| queue.join(format!("{id}.json")));
+    let [first, second] = &records;
+    let pending_bytes = [fs::read(first)?, fs::read(second)?];
     for _ in 0..2 {
         ensure!(
             smoke.mcp_call(TRIAGE, apply.clone())? == receipt,
             "MCP changed the request receipt"
         );
     }
-    let competing = arguments(STALE, OTHER_PROJECT);
     ensure!(
         smoke.mcp_call(TRIAGE, competing)?["proposal_id"] == STALE,
-        "missing competing proposal"
+        "missing competing proposal receipt"
     );
-    let proposals = smoke.json(&["proposal", "list"])?;
+    ensure!(
+        smoke.json(&["proposal", "list"])? == proposals
+            && [fs::read(first)?, fs::read(second)?] == pending_bytes,
+        "candidate reads or replays changed the original pending records"
+    );
     let pending = proposals.as_array().context("proposal list missing")?;
     ensure!(
         pending.len() == 2,
@@ -205,15 +224,40 @@ pub(crate) fn run(root: &Path, bin_dir: &Path) -> Result<()> {
         smoke.json(&["proposal", "list"])? == decided,
         "stale decision changed the queue"
     );
-    ensure!(
-        smoke.mcp_call(TRIAGE, apply.clone())? == receipt,
-        "applied request lost its receipt"
-    );
-    assert_files(&after, &vault_files(&vault)?, "applied request replay")?;
+    for _ in 0..2 {
+        smoke.cli(&["proposal", "reject", STALE])?;
+    }
+    decided[1]["status"] = json!("rejected");
+    for (arguments, id) in [(apply.clone(), APPLY), (competing.clone(), STALE)] {
+        ensure!(
+            smoke.mcp_call(TRIAGE, arguments)? == json!({"proposal_id": id, "status": "queued"}),
+            "decided request {id} lost its receipt"
+        );
+    }
+    smoke.cli(&["proposal", "apply", APPLY])?;
+    assert_files(&after, &vault_files(&vault)?, "decided request replay")?;
     ensure!(
         smoke.json(&["proposal", "list"])? == decided,
         "replay altered proposal decisions"
     );
+
+    let interrupted = json!({
+        "request_id": INTERRUPTED, "project_id": RUST_OS_PROJECT, "title": "Interrupted capture",
+    });
+    smoke.mcp_call("propose_capture_task", interrupted.clone())?;
+    let name = format!("{INTERRUPTED}.json");
+    let path = smoke.paths().proposals_dir().join(&name);
+    let mut record = smoke.json(&["proposal", "show", INTERRUPTED])?;
+    ensure!(record["status"] == "pending", "missing capture proposal");
+    // Model a restart with a durable intent and no final receipt.
+    record["status"] = json!("applying");
+    let applying_bytes = serde_json::to_vec(&record)?;
+    fs::write(&path, &applying_bytes)?;
+    decided
+        .as_array_mut()
+        .context("proposal list missing")?
+        .push(record);
+    assert_uncertain_capture(&smoke, &after, &name, &applying_bytes, &interrupted)?;
 
     let bundle = temp.path().join("backup");
     let restored = Smoke {
@@ -237,6 +281,13 @@ pub(crate) fn run(root: &Path, bin_dir: &Path) -> Result<()> {
         "restored request lost its receipt"
     );
     ensure!(
+        restored.mcp_call(TRIAGE, competing)? == json!({"proposal_id": STALE, "status": "queued"}),
+        "restored rejected request lost its receipt"
+    );
+    restored.cli(&["proposal", "apply", APPLY])?;
+    restored.cli(&["proposal", "reject", STALE])?;
+    assert_uncertain_capture(&restored, &after, &name, &applying_bytes, &interrupted)?;
+    ensure!(
         restored.json(&["proposal", "list"])? == decided,
         "restored replay changed the queue"
     );
@@ -254,8 +305,39 @@ pub(crate) fn run(root: &Path, bin_dir: &Path) -> Result<()> {
         &vault_files(&restored_vault)?,
         "restored Vault replay and reopen",
     )?;
-    println!("Vault journey preserved Inbox {INBOX}, Task {TASK} and both proposal decisions");
+    println!(
+        "Vault journey preserved Inbox {INBOX}, Task {TASK} and applied/rejected/Applying proposals"
+    );
     Ok(())
+}
+
+fn assert_uncertain_capture(
+    smoke: &Smoke<'_>,
+    expected_vault: &VaultFiles,
+    record_name: &str,
+    expected_record: &[u8],
+    request: &Value,
+) -> Result<()> {
+    let output = smoke
+        .command("mcbtodo")
+        .args(["proposal", "apply", INTERRUPTED])
+        .output()?;
+    let failure = String::from_utf8(output.stderr)?;
+    ensure!(
+        !output.status.success() && failure.contains("a prior apply has an uncertain outcome"),
+        "Apply replay did not report uncertainty: {failure}"
+    );
+    ensure!(
+        smoke.mcp_call("propose_capture_task", request.clone())?
+            == json!({"proposal_id": INTERRUPTED, "status": "queued"})
+            && fs::read(smoke.paths().proposals_dir().join(record_name))? == expected_record,
+        "a replay changed the Applying proposal"
+    );
+    assert_files(
+        expected_vault,
+        &vault_files(&smoke.paths().vault_root())?,
+        "Applying proposal replay",
+    )
 }
 
 fn read_inbox(smoke: &Smoke<'_>) -> Result<Value> {

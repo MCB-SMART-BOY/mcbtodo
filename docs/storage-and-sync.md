@@ -40,6 +40,31 @@ publication checks the exact Task bytes before updating the Inbox entry.
 Conflicting edits stop recovery. This applies to foreground, Daemon and
 approved proposal writes through the shared Vault path.
 
+### Private proposal queue
+
+The Client adapter stores version 1 JSON records as `<uuid>.json` in the
+private proposal directory. It stages and syncs each file before atomic
+publication and syncs the directory before acknowledging a write. All queue
+mutations use one exclusive queue lock. Apply and backup acquire it before
+the Vault writer lock. Restore validates the queue and copies default-bound
+records with their original bytes.
+
+Application checks the binding, timezone, and reviewed record under the
+queue lock. Apply checks the captured target and related revisions before
+recording intent. Vault then checks the revision tokens under its own writer
+lock. Reusing a request ID for the same operation returns its original
+submission receipt across status changes. CLI can replay an applied receipt
+or repeat a rejection by UUID. TUI decisions carry the record displayed to
+the user. MCP submissions queue proposals for human review.
+
+`Applying` is persisted before publication. A write with an uncertain
+outcome retains `Applying` and blocks retries and rejection. A workflow
+snapshot proposal in `Applying` can resume through a fresh approval because
+republication uses the exact reviewed hash. Backup and restore preserve
+both forms of `Applying`.
+
+### Workflow runtime stores
+
 `WorkflowHistoryStore` returns typed traversal traces and artifact metadata.
 The adapter decodes committed trace JSON in step order. The Daemon still
 returns the `trace` and `artifact` fields in the IPC step response. Artifact

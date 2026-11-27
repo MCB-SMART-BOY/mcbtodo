@@ -817,6 +817,7 @@ dependencies = [
  "chrono",
  "chrono-tz",
  "mcbtodo-domain",
+ "mcbtodo-platform",
  "mcbtodo-ports",
  "mcbtodo-vault",
  "mcbtodo-workflow",

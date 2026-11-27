@@ -1947,27 +1947,21 @@ perform use-case work independently for some reads and interactions:
   readiness impact, and the observed target revision come from the application
   preview; publication still uses the revision-checked application command and
   Vault writer lock.
-- `crates/client/src/proposal.rs` keeps proposal snapshots, validation,
-  queue/idempotency, and apply-state coordination in the adapter. Its apply
-  path uses shared commands for Task capture, WorkUnit completion, Inbox
-  conversion, deadlines, time-blocks, reminders, and Graph Diff publication. The
-  application query validates target-kind constraints and the expected target
-  plus related revision set from one snapshot before the adapter records
-  apply intent; the application command then revalidates the reviewed
-  draft/diff and revisions under Vault's writer lock before publication. Inbox
-  conversion is recoverable across its two Markdown writes but is not a
-  cross-file atomic transaction.
-  Enqueue resolves target title,
-  kind, and observed revision through application `TargetAction` validation;
-  Inbox conversion also validates its Project in the same snapshot. Graph Diff
-  review gets the target, diff, and related revision expectations together
-  from `VaultQueries::review_work_unit_graph_diff`, so they come from one Vault
-  snapshot. The adapter maps its transport operation to the application action,
-  while retaining queue locking, idempotency, proposal snapshots, and apply-state
-  coordination.
-- Workflow proposal approval publishes its exact reviewed snapshot through the
-  application workflow use case; proposal status, queue locking, and receipt
-  persistence remain adapter-owned.
+- `crates/application/src/proposal.rs` owns proposal snapshots, validation,
+  submission, review, idempotency, and apply-state decisions. The typed
+  `ProposalStore` and `ProposalWriter` contracts give it a single-writer
+  scope across decision validation, intent, and receipt. Client retains the
+  compatibility facade and the private JSON queue, including locking, atomic
+  writes, and backup. Enqueue resolves the target kind, title, and revision
+  through `VaultQueries`. Inbox triage validates its Project in the same
+  snapshot. Graph Diff review gets its target and all related revisions from
+  one snapshot. Apply calls shared commands for Task capture, WorkUnit
+  completion, Inbox triage, deadlines, time-blocks, reminders, and Graph Diff
+  publication. Vault revalidates the revision tokens under its writer lock.
+  Inbox recovery spans two separately published Markdown documents.
+- Workflow proposal approval calls the workflow publication use case with the
+  reviewed snapshot. A fresh review can complete an `Applying` workflow
+  proposal because publication is idempotent by snapshot hash.
 - `apps/mcbtodo-daemon/src/runtime.rs` routes workflow Task creation through shared
   application query and command APIs. The query returns an opaque Project
   revision token; Vault still checks it under the writer lock. Completion-poller
@@ -1978,7 +1972,7 @@ Adapter parity means that adapters which expose the same business scenario
 preserve its domain rules, revision behavior, and observable result; it does
 not require identical command sets or interaction flows. TUI projections over
 an already-loaded validated snapshot, CLI-only iCalendar parsing, proposal
-queue/idempotency state, and daemon event polling are intentional ownership
+queue file I/O, and daemon event polling are intentional ownership
 differences. The representative scenario matrix below names shared scenarios
 and links them to owner-layer and adapter-level evidence. Its remaining
 limitation is scope: it is not an exhaustive command inventory, and future

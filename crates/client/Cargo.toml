@@ -20,8 +20,10 @@ mcbtodo-application.workspace = true
 mcbtodo-domain.workspace = true
 mcbtodo-platform.workspace = true
 mcbtodo-protocol.workspace = true
-mcbtodo-vault.workspace = true
 mcbtodo-workflow.workspace = true
 serde.workspace = true
 serde_json.workspace = true
 tempfile.workspace = true
+
+[dev-dependencies]
+mcbtodo-vault.workspace = true

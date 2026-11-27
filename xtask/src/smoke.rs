@@ -95,7 +95,7 @@ pub(crate) fn run(root: &Path, bin_dir: &Path, sandbox: bool) -> Result<()> {
         println!("Applying workflow review passed in the {label} terminal");
     }
     workflow_history(root, bin_dir, None)?;
-    vault_journey(root, bin_dir)?;
+    vault_journey(root, bin_dir, None)?;
     let temp = tempfile::tempdir()?;
     let home = temp.path().join("home");
     fs::create_dir(&home)?;
@@ -546,7 +546,6 @@ fn proposal_review_conflict(
     })
 }
 
-
 fn exercise_proposal_refresh_recovery(root: &Path, bin_dir: &Path) -> Result<()> {
     let home = tempfile::tempdir()?;
     let smoke = Smoke::with_fixture(root, bin_dir, home.path())?;
@@ -707,7 +706,6 @@ impl ProposalPty {
         })
     }
 }
-
 
 fn exercise_planning(smoke: &Smoke<'_>, rust_os: &Path) -> Result<(String, String)> {
     let projects = smoke.mcp_call("list_projects", json!({}))?;
