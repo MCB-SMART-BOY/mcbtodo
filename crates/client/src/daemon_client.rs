@@ -13,7 +13,7 @@ use mcbtodo_application::ProjectPlan;
 use mcbtodo_application::work_query::{MAX_RESULT_BYTES, QueryResult};
 use mcbtodo_domain::{
     CalendarItem, DependencyOperation, Id, InboxSummary, OutlineItem, Priority, WorkItem,
-    WorkItemEvidence, WorkItemPlacement, WorkItemPlanningEdit, WorkItemStatus,
+    WorkItemEvidence, WorkItemPatch, WorkItemPlacement, WorkItemPlanningEdit, WorkItemStatus,
     WorkUnitDependencyPreview, WorkUnitGraphNode,
     time::{DateSpan, DateTimeSpan, Deadline},
 };
@@ -349,6 +349,30 @@ pub fn edit_work_item_planning(
         },
         |response| match response {
             Response::WorkItemPlanningEdited {
+                item_id,
+                revision,
+                synced,
+            } if item_id == id => Some((revision, synced)),
+            _ => None,
+        },
+    )
+}
+
+pub fn patch_work_item(
+    paths: &WorkspacePaths,
+    id: Id,
+    revision: String,
+    patch: WorkItemPatch,
+) -> Result<(String, bool), WriteFailure> {
+    submit_write(
+        paths,
+        Request::PatchWorkItem {
+            item_id: id,
+            revision,
+            patch,
+        },
+        |response| match response {
+            Response::WorkItemPatched {
                 item_id,
                 revision,
                 synced,

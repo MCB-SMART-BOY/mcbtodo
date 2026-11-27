@@ -75,7 +75,7 @@ enum Command {
         daemon: bool,
     },
     /// Filter, sort and group native and legacy WorkItems from one Vault snapshot.
-    #[command(group(clap::ArgGroup::new("query_input").required(true).args(["preset", "query_json", "view"])))]
+    #[command(group(clap::ArgGroup::new("query_input").required(true).args(["preset", "query_json", "view", "search"])))]
     Query {
         /// Built-in query (today, overdue, next, waiting, completed).
         #[arg(long)]
@@ -86,6 +86,9 @@ enum Command {
         /// Open a saved or built-in view by ID.
         #[arg(long, value_name = "ID")]
         view: Option<String>,
+        /// Literal substring search across WorkItem titles and tags.
+        #[arg(long, value_name = "TEXT")]
+        search: Option<String>,
         /// Freeze the clock at an RFC 3339 instant with explicit offset.
         #[arg(long)]
         as_of: Option<DateTime<FixedOffset>>,
@@ -325,10 +328,15 @@ fn run(cli: Cli) -> Result<()> {
             preset,
             query_json,
             view,
+            search,
             as_of,
             daemon,
             json,
         } => {
+            let search_json = search
+                .as_deref()
+                .map(|text| work_query::ValidatedQuery::search(text)?.to_json())
+                .transpose()?;
             let catalog;
             let (preset, query_json, saved) = match view.as_deref() {
                 Some(id) if work_query::Preset::NAMES.contains(&id) => (Some(id), None, None),
@@ -338,7 +346,11 @@ fn run(cli: Cli) -> Result<()> {
                     let definition = catalog.get(id)?;
                     (None, Some(definition.query_json()), Some(definition))
                 }
-                None => (preset.as_deref(), query_json.as_deref(), None),
+                None => (
+                    preset.as_deref(),
+                    query_json.as_deref().or(search_json.as_deref()),
+                    None,
+                ),
             };
             let parsed;
             let query = if let Some(definition) = saved {

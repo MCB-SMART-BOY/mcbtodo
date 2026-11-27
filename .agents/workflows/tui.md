@@ -352,6 +352,15 @@ allows a retry. Exercise invalid config and permissions, a missing ID and a
 referenced Project UUID that no longer exists. Compare Vault file and
 directory inventories before and after these operations.
 
+The same smoke compares ordered UUIDs for `query --search` and `:work-search`
+through both Vault routes and opens a search with `/`. Enter the selected
+query row's property form. Verify single-save changes to every native field
+and a reopened editor in a monochrome 28×6 PTY. Change that item through the
+CLI while keeping the form open and confirm the stale save retains the
+draft. Reopen the refreshed row and check the winning value. Exercise a v1
+Task edit and an unsupported mixed patch. Stop the Daemon during editing
+and confirm the error and retained draft.
+
 ## Verification
 
 Run focused TUI tests and the complete workspace checks.

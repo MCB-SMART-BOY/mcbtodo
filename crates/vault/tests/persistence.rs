@@ -346,6 +346,109 @@ fn work_item_planning_edits_hand_written_values_and_preserves_other_bytes() {
 }
 
 #[test]
+fn property_patch_is_atomic_and_preserves_legacy_work_unit_data() {
+    use mcbtodo_domain::WorkItemPatch;
+
+    let fixture = Fixture::new();
+    let store = fixture.store();
+    fixture.set_unit(PREREQUISITE, "status: todo\n");
+    let original = fixture.set_unit(
+        UNIT,
+        &format!(
+            "depends_on: [{PREREQUISITE}] # graph\nestimated_minutes: 0 # legacy\npriority: normal\n\
+             tags: # list\n  - old\n# Keep between fields\ncustom: {{keep: [1, 2]}}\n"
+        ),
+    );
+    let before = fixture.snapshot().revision(UNIT).unwrap().digest();
+    for invalid in [
+        r#"{"title":"Do not publish","plan":{"operation":"clear"}}"#,
+        r#"{"title":"invalid\nheading","tags":[]}"#,
+    ] {
+        assert!(
+            store
+                .patch_work_item(UNIT, &before, serde_json::from_str(invalid).unwrap(), false)
+                .is_err(),
+            "accepted {invalid}"
+        );
+        assert_eq!(fs::read_to_string(&fixture.unit).unwrap(), original);
+    }
+    let patch: WorkItemPatch = serde_json::from_str(
+        r#"{"title":"Edited","priority":"high","tags":["replaced"],"estimate":{"operation":"set","value":30}}"#,
+    )
+    .unwrap();
+    let saved = store.patch_work_item(UNIT, &before, patch, false).unwrap();
+    assert_eq!(saved.id, UNIT);
+    assert_eq!(saved.path, fixture.unit);
+    let expected = original
+        .replace("estimated_minutes: 0", "estimated_minutes: 30")
+        .replace("priority: normal", "priority: high")
+        .replace("tags: # list\n  - old", "tags: [replaced] # list")
+        .replace("# Unit\n", "# Edited\n");
+    assert_eq!(fs::read_to_string(&saved.path).unwrap(), expected);
+    let snapshot = fixture.snapshot();
+    assert_eq!(snapshot.revision(UNIT).unwrap(), &saved.revision);
+    assert_eq!(snapshot.work_unit(UNIT).unwrap().data.parent_task_id, TASK);
+    assert!(matches!(
+        store.patch_work_item(UNIT, &before, WorkItemPatch::default(), false),
+        Err(WriteError::StaleRevision { id: UNIT })
+    ));
+    for invalid in [
+        r#"{"parent_id":null}"#,
+        r#"{"title":null}"#,
+        r#"{"priority":"normal","priority":"high"}"#,
+        r#"{"estimate":{"operation":"set","value":0}}"#,
+        r#"{"deadline":{"operation":"clear","value":3}}"#,
+        r#"{"deadline":{"operation":"set","value":{"kind":"date","value":"2026-11-28","custom":true}}}"#,
+    ] {
+        assert!(
+            serde_json::from_str::<WorkItemPatch>(invalid).is_err(),
+            "{invalid}"
+        );
+    }
+}
+
+#[test]
+fn property_patch_rejects_invalid_native_plan_and_archived_changes() {
+    let fixture = Fixture::new();
+    let store = fixture.store();
+    let id = Id::from_u128(101);
+    let document = store.create_work_item(new_item(id, None)).unwrap();
+    let original = fs::read_to_string(&document.path).unwrap();
+    let patch = serde_json::from_str(
+        r#"{"title":"Do not publish","estimate":{"operation":"set","value":45},"plan":{"operation":"set","value":{"start":"2026-11-25T10:00:00Z","end":"2026-11-25T09:00:00Z"}}}"#,
+    )
+    .unwrap();
+    assert!(matches!(
+        store.patch_work_item(id, &document.revision.digest(), patch, false),
+        Err(WriteError::InvalidDocument(_))
+    ));
+    assert_eq!(fs::read_to_string(&document.path).unwrap(), original);
+
+    let extended = format!(
+        "---\nschema: mcbtodo.work-item/v2\nid: {id}\ndeadline: {{kind: date, value: 2026-11-25, custom: keep}}\n---\n# Native\n"
+    );
+    fs::write(&document.path, &extended).unwrap();
+    let revision = fixture.snapshot().revision(id).unwrap().digest();
+    let patch = serde_json::from_str(r#"{"deadline":{"operation":"clear"}}"#).unwrap();
+    let error = store
+        .patch_work_item(id, &revision, patch, false)
+        .unwrap_err();
+    assert!(error.to_string().contains("unsupported key custom"));
+    assert_eq!(fs::read_to_string(&document.path).unwrap(), extended);
+
+    let archived =
+        format!("---\nschema: mcbtodo.work-item/v2\nid: {id}\nstatus: archived\n---\n# Archived\n");
+    fs::write(&document.path, &archived).unwrap();
+    let revision = fixture.snapshot().revision(id).unwrap().digest();
+    let patch = serde_json::from_str(r#"{"title":"Still archived"}"#).unwrap();
+    let error = store
+        .patch_work_item(id, &revision, patch, false)
+        .unwrap_err();
+    assert!(error.to_string().contains("read-only"));
+    assert_eq!(fs::read_to_string(&document.path).unwrap(), archived);
+}
+
+#[test]
 fn work_item_readiness_tracks_mixed_prerequisites_without_state_cascades() {
     use WorkItemStatus::{Cancelled, Completed, Todo};
     use mcbtodo_domain::WorkItemReadiness::{Blocked, NotApplicable, Ready};

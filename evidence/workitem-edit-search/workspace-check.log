@@ -1,0 +1,21 @@
+$ cargo xtask check
+    Finished `dev` profile [unoptimized + debuginfo] target(s) in 0.02s
+    Finished `dev` profile [unoptimized + debuginfo] target(s) in 0.44s
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 1.31s
+788 passed, 0 failed, 0 ignored
+Exit status: 0
+
+$ cargo test --locked -p mcbtodo-vault --test persistence property_patch
+test property_patch_rejects_invalid_native_plan_and_archived_changes ... ok
+test property_patch_is_atomic_and_preserves_legacy_work_unit_data ... ok
+test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 59 filtered out; finished in 0.01s
+
+$ cargo test --locked -p mcbtodo-application --test work_query
+test text_search_is_literal_bounded_and_stably_ordered ... ok
+test result: ok. 5 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.02s
+
+$ cargo xtask agent validate
+agent registry valid
+
+$ cargo run --locked -- --vault examples/vault --timezone Asia/Shanghai validate
+Vault is valid (Asia/Shanghai)

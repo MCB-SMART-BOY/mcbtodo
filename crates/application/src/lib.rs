@@ -18,8 +18,8 @@ use chrono::{DateTime, FixedOffset, NaiveDate};
 use chrono_tz::Tz;
 use mcbtodo_domain::{
     Availability, CalendarEvent, EvidenceRef, Id, InboxEntry, Project, Task, TaskGraph, TimeBlock,
-    WorkItem, WorkItemEvidence, WorkItemPlacement, WorkItemPlanningEdit, WorkItemSource,
-    WorkItemStatus, WorkUnit, WorkflowRevisionHash,
+    WorkItem, WorkItemEvidence, WorkItemPatch, WorkItemPlacement, WorkItemPlanningEdit,
+    WorkItemSource, WorkItemStatus, WorkUnit, WorkflowRevisionHash,
     recurrence::{Reminder, ReminderSchedule},
     time::{DateSpan, DateTimeSpan, Deadline, Span, ZonedMoment},
 };
@@ -106,6 +106,16 @@ pub fn work_item_evidence_in_snapshot(vault: &Vault, id: Id) -> Option<WorkItemE
 }
 
 impl VaultCommands {
+    pub fn patch_work_item(
+        &self,
+        id: Id,
+        revision: &str,
+        patch: WorkItemPatch,
+        nonblocking: bool,
+    ) -> Result<PersistedDocument, WriteError> {
+        VaultStore::new(&self.root, self.timezone).patch_work_item(id, revision, patch, nonblocking)
+    }
+
     pub fn edit_work_item_planning(
         &self,
         id: Id,

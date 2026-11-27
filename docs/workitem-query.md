@@ -1,6 +1,6 @@
 # WorkItem 查询契约
 
-`query` 对原生 v2 WorkItem、v1 Task 和 v1 WorkUnit 使用同一套筛选、排序和分组。周期发生项在 Vault 中已有独立文档时按独立 UUID 参与。每行返回 UUID、来源、标题、有效 Project、直接父项、状态、readiness、revision、优先级、标签、估时、截止和计划开始时间。Project、Inbox、日历事件和时间块继续由原有视图读取。
+`query` 对原生 v2 WorkItem、v1 Task 和 v1 WorkUnit 使用同一套筛选、排序和分组。周期发生项在 Vault 中已有独立文档时按独立 UUID 参与。每行返回 UUID、来源、标题、有效 Project、直接父项、状态、readiness、revision、优先级、标签、估时、截止和计划起止时间。Project、Inbox、日历事件和时间块继续由原有视图读取。
 
 ## 自定义查询
 
@@ -22,13 +22,14 @@
 | `readiness` | `value` 为 `ready`、`blocked` 或 `not_applicable`。仅已完成的前置满足依赖。 |
 | `project`, `parent` | `test` 为 `{"op":"is","value":"UUID"}` 或 `{"op":"unset"}`。`project` 使用继承后的归属。`parent` 使用直接父项。不存在的 UUID 返回零匹配。 |
 | `tag` | `value` 为精确且区分大小写的标签。 |
+| `text` | `value` 为标题或单个标签中的字面子串，匹配规则见下文。 |
 | `priority` | `cmp` 为 `eq` 或 `ge`，`value` 为 `low`、`normal`、`high` 或 `urgent`。 |
 | `estimate_minutes`, `estimate_unset` | 分钟比较用 `cmp`（`le`、`lt`、`ge`、`eq`）与无符号整型 `value`。`estimate_unset` 无参数。 |
 | `due`, `scheduled` | `test` 支持 `on`、`before`、`through`（带 `value`），`between_inclusive`（带 `from`、`through`），以及 `set`、`unset`。`due` 另支持 `before_now`，`scheduled` 另支持 `after_now`。 |
 
 日期参数接受 `YYYY-MM-DD` 或 `today`。范围包含两端，最多 366 日。`today` 按请求的 IANA 时区将一次采集的当前时刻或显式 RFC 3339 时刻换算成日期。纯日期保持原值，定时字段按原瞬间换算。日期截止在 `date < today` 时逾期，定时截止在 `instant < as_of` 时逾期。计划使用原生 `planned_time.start`，在 `start > as_of` 时仍属未来。旧活动期和预留时间块继续用于原有日历语义。
 
-缺截止、计划或估时时，对它作日期或数值比较返回假。`unset` 匹配缺失值，`not` 对整个谓词取反。例如 `not(due(on(today)))` 包含无截止的项。除有效 Project 外，筛选使用行自身的字段。缺失的输出字段为 `null`，空集合为 `[]`。
+缺截止、计划或估时时，对它作日期或数值比较返回假。`unset` 匹配缺失值，`not` 对整个谓词取反。例如 `not(due(on(today)))` 包含无截止的项。除有效 Project 外，筛选使用行自身的字段。没有定时计划时省略新增的 `planned_end` 字段。其他缺失的输出值为 `null`，空集合为 `[]`。
 
 ## 排序、分组和上限
 
@@ -37,6 +38,33 @@
 全局排序之后取 `limit`，然后才按 `project`、`status` 或 `priority` 做单层分组。Project 按 UUID 排序，未归属最后。状态按待做、进行中、等待审核、完成、取消、归档排列。优先级组从低到高。同组保留原相对顺序。省略 `group_by` 时，非空结果为一个 `key: null` 的平面组，零匹配时 `groups` 为空。
 
 请求上限为 8 KiB UTF-8 JSON、8 层、64 个筛选节点、每个组合 1–16 项、标签 128 字节、最多 3 个不同排序键。`limit` 默认为 50，范围 1–200。版本、未知字段、重复键、显式 `null`、类型错配和超限输入会报错。`has_more` 表示结果还有匹配项，可缩小筛选范围。紧凑 JSON 页最多 32 KiB，超过时整次返回 `result_too_large`。可以降低 `limit` 或通过现有按 UUID 的详细读取查看单个项。
+
+## 文字搜索
+
+CLI `query --search TEXT` 和 TUI `:work-search TEXT` 生成同一个 V1 `text` 谓词，按标题升序和 UUID 平局规则返回前 50 个匹配项。在查询结果中按 `/` 可打开预填搜索命令。MCP 可用 `query_json` 执行同一 AST，TUI 也可保存当前搜索为 Saved View。
+
+输入在去掉首尾空白前最多为 128 个 UTF-8 字节。去空白后须有文字，输入禁止控制字符。双方对每个 Unicode 字符分别取小写，再在标题或任一单独标签中找一个完整子串。内部空白和标点按字面匹配，组合字符按原编码比较。匹配须完整落在标题或一个标签内，字段范围覆盖各种 WorkItem 状态。原有 `:search` 文档选择器继续支持打开源文件。
+
+## 编辑单个 WorkItem
+
+从查询结果选择一行，按 `Enter` 打开属性表单。表单用同一结果行的 UUID、revision 和属性值初始化。`Tab` / `Shift+Tab` 切换字段，`Delete` 清空当前输入，`Enter` 保存改动，`Esc` 放弃草稿。标签使用 JSON 字符串数组，`[]` 清除全部标签。截止日期接受 `YYYY-MM-DD` 或带显式偏移的 RFC 3339，空白输入清除截止日期。估时使用正整数分钟，空白清除。定时计划使用带偏移的 RFC 3339 起止时间，清空两端可清除计划。定时写入须使用与 Vault 时区相符的偏移。
+
+| 来源 | 可编辑字段 |
+| --- | --- |
+| v1 Task | 标题、优先级、标签、截止 |
+| v1 WorkUnit | 标题、优先级、标签、截止、估时 |
+| v2 WorkItem | 标题、优先级、标签、截止、估时、定时计划 |
+
+已归档的项只读。提交使用打开表单时看到的 revision，并检查完整候选。冲突时保留草稿并刷新后台查询。可先逐字段核对草稿，再按 `Esc` 返回，使用刷新后的行重新打开并合入修改。显式外部 Vault 经本地 Application 写入。Linux 默认 Vault 的编辑经 Daemon 写入，服务离线时反馈错误并保留草稿。
+
+CLI 使用 `query --search … --json` 或 `query --query-json … --json` 取得待编辑行的 UUID 和 revision，然后提交补丁。
+
+```sh
+mcbtodo vault patch-work-item --id UUID --revision REVISION \
+  --patch-json '{"title":"新标题","priority":"high","deadline":{"operation":"set","value":{"kind":"date","value":"2026-12-01"}}}'
+```
+
+`estimate`、`deadline`、`plan` 使用 `{"operation":"set","value":…}` 或 `{"operation":"clear"}`。`estimate` 的值为正整数，`deadline` 沿用查询行的日期或带时区时刻结构，`plan` 的值为 `{"start":"RFC3339","end":"RFC3339"}`。省略字段表示沿用当前值。身份、归属和关系字段超出补丁范围。CLI 拒绝未知字段、不支持的字段和过期 revision，整笔补丁由一次写入发布。若被编辑的日期或计划映射含有额外 YAML 字段，应用会拒绝替换以保留原数据。
 
 ## Saved Views
 
@@ -70,6 +98,6 @@ query_json = '{"version":1,"filter":{"op":"due","test":{"op":"through","value":"
 
 ## 后续分期
 
-1. 直接编辑使用类型化补丁和预期 revision，保持未编辑字段和 Markdown。批量操作另用经审阅的 UUID/revision 集合，预检冲突后逐项报告提交结果、失败和未尝试项。
+1. 多选和批量操作使用经审阅的 UUID/revision 集合，预检冲突后逐项报告提交结果、失败和未尝试项。
 2. 移动校验目标、循环和后代的有效项目归属。恢复分别处理重新打开、撤销取消与软删除恢复，保留 UUID 并检查目标和关系冲突。
-3. 共享搜索先实现有界标题和标签筛选，再加正文索引、稳定排名和访问边界。现有文档 picker 仍供快速打开源文件。
+3. 后续搜索可加入正文索引、排名和访问边界。

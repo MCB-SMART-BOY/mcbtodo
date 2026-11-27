@@ -22,6 +22,44 @@ pub const MAX_QUERY_BYTES: usize = 8 * 1024;
 pub const MAX_RESULT_BYTES: usize = 32 * 1024;
 const DEFAULT_LIMIT: u16 = 50;
 const MAX_LIMIT: u16 = 200;
+const MAX_SEARCH_BYTES: usize = 128;
+
+#[derive(Clone, Debug, Deserialize, Serialize)]
+#[serde(try_from = "String", into = "String")]
+struct SearchText {
+    text: String,
+    folded: String,
+}
+
+impl TryFrom<String> for SearchText {
+    type Error = anyhow::Error;
+
+    fn try_from(value: String) -> Result<Self> {
+        let text = value.trim();
+        ensure!(
+            !text.is_empty() && value.len() <= MAX_SEARCH_BYTES,
+            "search requires 1..=128 UTF-8 bytes of text"
+        );
+        ensure!(
+            !value.chars().any(char::is_control),
+            "search text cannot contain control characters"
+        );
+        Ok(Self {
+            text: text.to_owned(),
+            folded: fold_search(text),
+        })
+    }
+}
+
+impl From<SearchText> for String {
+    fn from(value: SearchText) -> Self {
+        value.text
+    }
+}
+
+fn fold_search(text: &str) -> String {
+    text.chars().flat_map(char::to_lowercase).collect()
+}
 
 #[derive(Clone, Copy, Debug)]
 pub enum Preset {
@@ -149,6 +187,9 @@ enum Expr {
     },
     Tag {
         value: String,
+    },
+    Text {
+        value: SearchText,
     },
     Priority {
         cmp: PriorityComparison,
@@ -342,6 +383,21 @@ enum GroupBy {
 }
 
 impl ValidatedQuery {
+    pub fn search(text: &str) -> Result<Self> {
+        Ok(Self(QuerySpec {
+            version: 1,
+            filter: Expr::Text {
+                value: text.to_owned().try_into()?,
+            },
+            sort: vec![SortRule {
+                by: SortField::Title,
+                direction: Direction::Asc,
+            }],
+            group_by: None,
+            limit: DEFAULT_LIMIT,
+        }))
+    }
+
     /// Export the versioned specification without resolving dates against a clock.
     pub fn to_json(&self) -> Result<String> {
         Ok(serde_json::to_string(&self.0)?)
@@ -539,6 +595,9 @@ impl Expr {
             Self::Project { test } => matches_id(*test, row.project_id),
             Self::Parent { test } => matches_id(*test, row.parent_id),
             Self::Tag { value } => row.tags.contains(value),
+            Self::Text { value } => std::iter::once(row.title)
+                .chain(row.tags.iter().map(String::as_str))
+                .any(|field| fold_search(field).contains(&value.folded)),
             Self::Priority { cmp, value } => match cmp {
                 PriorityComparison::Eq => row.priority == *value,
                 PriorityComparison::Ge => priority_rank(row.priority) >= priority_rank(*value),
@@ -712,6 +771,8 @@ pub struct QueryRow<Text = String, Tags = Vec<String>> {
     pub tags: Tags,
     pub estimated_minutes: Option<u32>,
     pub planned_start: Option<DateTime<FixedOffset>>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub planned_end: Option<DateTime<FixedOffset>>,
     pub deadline: Option<Deadline>,
 }
 
@@ -837,6 +898,7 @@ fn execute(
                 tags: row.tags,
                 estimated_minutes: row.estimated_minutes,
                 planned_start: row.planned_start,
+                planned_end: row.planned_end,
                 deadline: row.deadline,
             });
     }

@@ -292,6 +292,12 @@ previous menu.
   open query remains available and reopening the ID picks up the new
   definition. Saved Views persist separately from navigation state.
   [Commands and configuration](workitem-query.md#saved-views)
+- `/` from a WorkItem query opens the command prompt for `:work-search`.
+  Enter opens the selected row's property editor with its observed UUID,
+  revision, and values. The editor shows one field at a time, including
+  at 28×6. Tab changes the active field and Enter saves the patch. On
+  conflict the editor retains the draft and the query refreshes behind it.
+  [Search and editing contract](workitem-query.md#文字搜索)
 
 `theme.rs` defines background, surface, active surface, border, focus border,
 primary, secondary and muted text, accent, success, warning, error, selection,
