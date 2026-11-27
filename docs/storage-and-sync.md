@@ -241,13 +241,31 @@ with a compatible backup to recover that work. Republish a reviewed draft
 as a separate revision when opting into different semantics and retain
 the earlier run IDs and Evidence references as historical records.
 
+## Saved Views configuration
+
+`~/.config/mcbtodo/saved-views.toml` is per-home client configuration.
+It stores named V1 WorkItem queries by stable ID and applies to the Vault
+selected for each request. Reading or executing a definition uses the
+read-only query path. Creating, updating and removing definitions writes the
+user configuration directory only.
+
+On Unix, reading checks the ownership and permissions of the configuration
+directories and file, rejects symlinks and additional hard links, and applies
+a 1 MiB file limit. For a changed definition the publisher takes the config
+writer lock, compares the original bytes, stages and syncs a complete file,
+then atomically publishes it. Readers can see either complete file during
+publication. An external editor that ignores the lock can still write
+between comparison and replacement. See the
+[Saved Views contract](workitem-query.md#saved-views).
+
 ## Backup versus multi-device exchange
 
 With the Daemon stopped, `mcbtodo backup` captures the default Vault, its
 completion journal, any focus and workflow databases, published revisions,
-default-bound proposals, `config.toml` and `agents.toml` if present. `codex.toml`
-and `keymap.toml` are outside that inventory. Restore validates a private
-staged copy before publishing it into a fresh home. The CLI owns workspace
+default-bound proposals, `config.toml` and `agents.toml` if present.
+`codex.toml`, `keymap.toml` and `saved-views.toml` are outside that inventory.
+Restore validates a private staged copy before publishing it into a fresh home.
+The CLI owns workspace
 locks, file permissions, inventory checks and publication. See the
 [backup and restore implementation](../apps/mcbtodo/src/backup.rs).
 

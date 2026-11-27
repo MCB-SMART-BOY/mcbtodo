@@ -193,7 +193,7 @@ pub fn run(
             if (local_watcher.is_some()
                 || connected
                 || state.workflow.has_pending_operation()
-                || matches!(state.overlay, Overlay::WorkQuery(_)))
+                || matches!(state.overlay.under_command(), Overlay::WorkQuery(_)))
                 && !event::poll(Duration::from_millis(50))?
             {
                 continue;
@@ -249,6 +249,7 @@ pub fn run(
                     state.edit_work_item_planning(root, &mut vault, paths, id, revision, edit);
                 }
                 Action::WorkItemEvidence(id) => state.open_work_item_evidence(&vault, paths, id),
+                Action::SavedView(command) => state.apply_saved_view(paths, command),
                 Action::CreateTimeBlock(block) => {
                     state.create_time_block(root, &mut vault, paths, block);
                 }

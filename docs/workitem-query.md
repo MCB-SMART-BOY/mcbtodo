@@ -38,9 +38,38 @@
 
 请求上限为 8 KiB UTF-8 JSON、8 层、64 个筛选节点、每个组合 1–16 项、标签 128 字节、最多 3 个不同排序键。`limit` 默认为 50，范围 1–200。版本、未知字段、重复键、显式 `null`、类型错配和超限输入会报错。`has_more` 表示结果还有匹配项，可缩小筛选范围。紧凑 JSON 页最多 32 KiB，超过时整次返回 `result_too_large`。可以降低 `limit` 或通过现有按 UUID 的详细读取查看单个项。
 
+## Saved Views
+
+CLI 和 TUI 从 `~/.config/mcbtodo/saved-views.toml` 读取同一套定义。缺少文件时，自定义目录为空。ID 为 1–48 个小写 ASCII 字母、数字或连字符，以字母开头并以字母或数字结尾。显示名称为 1–96 个 UTF-8 字节，无首尾空白和控制字符。最多可保存 64 个自定义定义。
+
+```toml
+version = 1
+
+[views.due-review]
+name = "到期工作"
+layout = "list"
+query_json = '{"version":1,"filter":{"op":"due","test":{"op":"through","value":"today"}},"sort":[{"by":"due","direction":"asc"}],"group_by":"project"}'
+```
+
+`list` 是首期唯一的布局，也是缺省值。无 `group_by` 时显示平面列表，有 `group_by` 时显示单层分组。布局沿用同一查询页的上限和顺序。配置拒绝未知字段、重复 ID、未支持的版本或布局，以及无效的 V1 查询。
+
+| 操作 | CLI | TUI |
+| --- | --- | --- |
+| 列出 | `mcbtodo saved-view list` | `:saved-view`，用 `↑` / `↓` 定位并按 `Enter` 打开 |
+| 打开 | `mcbtodo query --view ID --json` | `:saved-view open ID` |
+| 创建 | `mcbtodo saved-view create ID --name NAME --query-json 'JSON'`，也可用 `--preset ID` 提供 AST | `:saved-view create ID NAME \| JSON` |
+| 保存当前查询 | 用相同的 JSON 或预设创建 | `:saved-view save ID NAME` |
+| 修改 | `mcbtodo saved-view update ID --name NAME` 或 `--query-json 'JSON'`，两者可合用 | 打开定义后用 `:saved-view update NAME`、`:saved-view update \| JSON` 或 `:saved-view update NAME \| JSON` |
+| 移除 | `mcbtodo saved-view remove ID` | 打开定义后用 `:saved-view remove` |
+
+`today`、`overdue`、`next`、`waiting` 和 `completed` 保留为内建 ID，定义只读。自定义文件出错时，CLI 可直接按内建 ID 查询，TUI 选择器也会报告错误并保留内建项。查找不存在的 ID 会报错。修改保留 ID，显示名称可重复。
+
+配置保存查询定义。每次打开时重新执行，查询时钟和 Vault 由当前请求决定。`--as-of RFC3339` 或 `:saved-view open ID RFC3339` 可冻结该次查询。TUI 在创建、保存或修改成功后使用实时钟打开。`r` 重新查数据，按 ID 重开则也重新读取定义。失效的 Project UUID 可保留在定义中，按上文的筛选规则查询，例如仅匹配该 Project 的条件返回零行。
+
+修改和移除会比较读取时的配置字节。并发编辑冲突后，重新打开定义并确认编辑。无效的配置须先修复文件。应用保存会重新生成 TOML，手工注释与排版可能变化。配置位置、权限和备份范围见[存储与同步](storage-and-sync.md#saved-views-configuration)。
+
 ## 后续分期
 
-1. Saved Views 从可选的 TOML 配置读取同一个版本化 AST，供 CLI 和 TUI 共用。
-2. 直接编辑使用类型化补丁和预期 revision，保持未编辑字段和 Markdown。批量操作另用经审阅的 UUID/revision 集合，预检冲突后逐项报告提交结果、失败和未尝试项。
-3. 移动校验目标、循环和后代的有效项目归属。恢复分别处理重新打开、撤销取消与软删除恢复，保留 UUID 并检查目标和关系冲突。
-4. 共享搜索先实现有界标题和标签筛选，再加正文索引、稳定排名和访问边界。现有文档 picker 仍供快速打开源文件。
+1. 直接编辑使用类型化补丁和预期 revision，保持未编辑字段和 Markdown。批量操作另用经审阅的 UUID/revision 集合，预检冲突后逐项报告提交结果、失败和未尝试项。
+2. 移动校验目标、循环和后代的有效项目归属。恢复分别处理重新打开、撤销取消与软删除恢复，保留 UUID 并检查目标和关系冲突。
+3. 共享搜索先实现有界标题和标签筛选，再加正文索引、稳定排名和访问边界。现有文档 picker 仍供快速打开源文件。

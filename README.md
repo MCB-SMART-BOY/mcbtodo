@@ -217,6 +217,18 @@ mcbtodo --vault /path/to/vault --timezone Asia/Shanghai tui
 
 自定义筛选用 CLI 的 `--query-json`、TUI 的 `:work-query json …` 或 MCP 的 `query_work_items` 工具。JSON 可粘贴到 TUI 命令行。完整语法、缺省值和限制见查询契约。 [`WorkItem 查询契约`](docs/workitem-query.md)
 
+### 保存常用 WorkItem 查询
+
+```sh
+mcbtodo saved-view create review-next --name '下一个就绪项' --preset next
+mcbtodo saved-view list
+mcbtodo --vault examples/vault --timezone Asia/Shanghai query --view review-next --json
+mcbtodo saved-view update review-next --name '就绪工作'
+mcbtodo saved-view remove review-next
+```
+
+TUI 中输入 `:saved-view` 打开选择器，用 `↑` / `↓` 和 `Enter` 选择，或用 `:saved-view open review-next` 直接打开。打开一个查询后，输入 `:saved-view save review-next 就绪工作` 即可保存给定 ID、显示名称和当前筛选。保存定义在同一个用户家目录下持久化，重启后仍可从选择器打开。首期支持平面列表或一层分组，相对日期在查询时按当前时区计算。 [`Saved Views 配置与命令`](docs/workitem-query.md#saved-views)
+
 Linux 上，TUI 将默认 Vault 的 Task 捕获以及 Project、Deadline 和全天事件创建交给 `mcbtodo-daemon` 保存。服务未启动时表单会保留，启动服务后可以提交。若请求发出后连接中断，TUI 会提示核对对应的 UUID，再决定是否重试。显式选择其他 Vault 时，这些操作由前台直接保存。macOS 和 Windows 也走前台保存路径。
 
 将 `examples/vault/projects/` 作为项目和任务的编辑参考。每个项目目录包含 `project.md`、`tasks/*.md` 和 `units/*.md`。独立日历活动在 `calendar/*.md`，所有原生 WorkItem 在 `work-items/*.md`，未分类事项在 `inbox/*.md`。使用 `mcbtodo.project/v1`、`mcbtodo.task/v1`、`mcbtodo.work-unit/v1`、`mcbtodo.work-item/v2`、`mcbtodo.calendar-event/v1` 和 `mcbtodo.inbox-entry/v1` 作为 `schema`，为每个对象分配唯一 UUID，正文第一条非空行写 `# 标题`。在所属目录内修改文件名后，基于 UUID 的引用保持有效。`mcbtodo validate` 校验 YAML、时间范围、引用、归属、父项环和依赖环。读取和创建保留既有 v1 文件的字节。固定基线 `a429008` 的备份和恢复保留 v2 文件的原始字节。其 Outline 跳过 v2 记录，显示这些记录需要支持 v2 的版本。

@@ -206,6 +206,12 @@ pub(in crate::tui) fn help(keys: &Keymap) -> Vec<String> {
         format!("{command}work-item evidence   Read selected WorkItem's recorded Evidence"),
         format!("{command}work-query [at RFC3339] today|overdue|next|waiting|completed|json SPEC"),
         "Work query: ↑↓/jk move, r refresh, Esc close".into(),
+        format!("{command}saved-view   List built-in and saved WorkItem queries"),
+        format!("{command}saved-view open ID [RFC3339]   Reopen with a live or fixed clock"),
+        format!("{command}saved-view create ID NAME | JSON   Create a named query"),
+        format!("{command}saved-view save ID NAME   Save a copy of the current query"),
+        format!("{command}saved-view update NAME [| JSON]   Edit the open saved query"),
+        format!("{command}saved-view remove   Remove the open saved query"),
         format!("{quit}   Quit"),
     ]
 }

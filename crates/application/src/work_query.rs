@@ -32,6 +32,10 @@ pub enum Preset {
     Completed,
 }
 
+impl Preset {
+    pub const NAMES: [&str; 5] = ["today", "overdue", "next", "waiting", "completed"];
+}
+
 impl FromStr for Preset {
     type Err = &'static str;
 
@@ -85,7 +89,7 @@ impl QueryContext {
 #[derive(Clone, Debug)]
 pub struct ValidatedQuery(QuerySpec);
 
-#[derive(Clone, Debug, Deserialize)]
+#[derive(Clone, Debug, Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
 struct QuerySpec {
     version: u8,
@@ -93,7 +97,11 @@ struct QuerySpec {
     filter: Expr,
     #[serde(default)]
     sort: Vec<SortRule>,
-    #[serde(default, deserialize_with = "present")]
+    #[serde(
+        default,
+        deserialize_with = "present",
+        skip_serializing_if = "Option::is_none"
+    )]
     group_by: Option<GroupBy>,
     #[serde(default = "default_limit")]
     limit: u16,
@@ -111,7 +119,7 @@ fn default_limit() -> u16 {
     DEFAULT_LIMIT
 }
 
-#[derive(Clone, Debug, Deserialize)]
+#[derive(Clone, Debug, Deserialize, Serialize)]
 #[serde(tag = "op", rename_all = "snake_case", deny_unknown_fields)]
 enum Expr {
     All {},
@@ -159,7 +167,7 @@ enum Expr {
     },
 }
 
-#[derive(Clone, Copy, Debug, Deserialize)]
+#[derive(Clone, Copy, Debug, Deserialize, Serialize)]
 #[serde(rename_all = "snake_case")]
 enum State {
     Open,
@@ -168,7 +176,7 @@ enum State {
     Archived,
 }
 
-#[derive(Clone, Copy, Debug, Deserialize)]
+#[derive(Clone, Copy, Debug, Deserialize, Serialize)]
 #[serde(rename_all = "snake_case")]
 enum Readiness {
     Ready,
@@ -176,14 +184,14 @@ enum Readiness {
     NotApplicable,
 }
 
-#[derive(Clone, Copy, Debug, Deserialize)]
+#[derive(Clone, Copy, Debug, Deserialize, Serialize)]
 #[serde(tag = "op", rename_all = "snake_case", deny_unknown_fields)]
 enum IdTest {
     Is { value: Id },
     Unset {},
 }
 
-#[derive(Clone, Copy, Debug, Deserialize)]
+#[derive(Clone, Copy, Debug, Deserialize, Serialize)]
 #[serde(rename_all = "snake_case")]
 enum Comparison {
     Le,
@@ -192,7 +200,7 @@ enum Comparison {
     Eq,
 }
 
-#[derive(Clone, Copy, Debug, Deserialize)]
+#[derive(Clone, Copy, Debug, Deserialize, Serialize)]
 #[serde(rename_all = "snake_case")]
 enum PriorityComparison {
     Ge,
@@ -203,7 +211,7 @@ enum PriorityComparison {
 // remain distinct. Deserialization rejects operators from the other field.
 macro_rules! date_test {
     ($name:ident, $relative:ident) => {
-        #[derive(Clone, Copy, Debug, Deserialize)]
+        #[derive(Clone, Copy, Debug, Deserialize, Serialize)]
         #[serde(tag = "op", rename_all = "snake_case", deny_unknown_fields)]
         enum $name {
             On { value: DateRef },
@@ -216,6 +224,18 @@ macro_rules! date_test {
         }
 
         impl $name {
+            fn validate_fixed_range(self) -> Result<()> {
+                if let Self::BetweenInclusive {
+                    from: DateRef::Date(from),
+                    through: DateRef::Date(through),
+                } = self
+                    && !(0..366).contains(&(through - from).num_days())
+                {
+                    return Err(InvalidDateRange.into());
+                }
+                Ok(())
+            }
+
             fn range(self, today: NaiveDate) -> Option<(NaiveDate, NaiveDate)> {
                 match self {
                     Self::BetweenInclusive { from, through } => {
@@ -280,14 +300,23 @@ impl<'de> Deserialize<'de> for DateRef {
     }
 }
 
-#[derive(Clone, Copy, Debug, Deserialize)]
+impl Serialize for DateRef {
+    fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        match self {
+            Self::Today => serializer.serialize_str("today"),
+            Self::Date(date) => serializer.collect_str(date),
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
 struct SortRule {
     by: SortField,
     direction: Direction,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Deserialize)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Deserialize, Serialize)]
 #[serde(rename_all = "snake_case")]
 enum SortField {
     Due,
@@ -297,14 +326,14 @@ enum SortField {
     Title,
 }
 
-#[derive(Clone, Copy, Debug, Deserialize)]
+#[derive(Clone, Copy, Debug, Deserialize, Serialize)]
 #[serde(rename_all = "snake_case")]
 enum Direction {
     Asc,
     Desc,
 }
 
-#[derive(Clone, Copy, Debug, Deserialize)]
+#[derive(Clone, Copy, Debug, Deserialize, Serialize)]
 #[serde(rename_all = "snake_case")]
 enum GroupBy {
     Project,
@@ -313,6 +342,11 @@ enum GroupBy {
 }
 
 impl ValidatedQuery {
+    /// Export the versioned specification without resolving dates against a clock.
+    pub fn to_json(&self) -> Result<String> {
+        Ok(serde_json::to_string(&self.0)?)
+    }
+
     pub fn from_json(json: &str) -> Result<Self> {
         ensure!(
             json.len() <= MAX_QUERY_BYTES,
@@ -451,6 +485,8 @@ impl Expr {
                 (1..=128).contains(&value.len()),
                 "tag must be 1..=128 UTF-8 bytes"
             ),
+            Self::Due { test } => test.validate_fixed_range()?,
+            Self::Scheduled { test } => test.validate_fixed_range()?,
             _ => {}
         }
         Ok(())

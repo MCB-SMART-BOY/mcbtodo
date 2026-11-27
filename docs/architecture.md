@@ -150,6 +150,13 @@ v1 WorkUnit 完成与重放继续使用原有日志、Workflow Binding 和成功
 同一快照与时钟产生相同的有序页。现有 Outline、日历、搜索及详细列表仍使用各自
 的投影。 [查询契约](workitem-query.md)
 
+Saved Views 的目录由 `mcbtodo-client` 读取和校验。CLI 与 TUI 用同一个稳定 ID
+解析到 Application 的 V1 查询，之后通过原本的本地快照或 Daemon 请求执行。
+`mcbtodo-platform` 管理配置路径、所有权、原始字节快照和原子发布。TUI 将快照
+绑定到打开的自定义视图，使更新和移除能够检查并发改动。Daemon 仍只接收查询
+和时钟。首期布局使用查询页已有的列表和单层分组。
+[目录与命令](workitem-query.md#saved-views)
+
 截止日期表单接收已读出的日期和 revision，表单按键只改变草稿或发出刷新和
 提交动作。TUI 交互循环处理打开、刷新和提交，连接会话通过 Daemon 查询和提交，
 本地会话通过 Application 执行对应操作。修订冲突后按 `r` 从当前数据来源

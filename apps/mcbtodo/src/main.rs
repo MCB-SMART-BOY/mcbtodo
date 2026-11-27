@@ -5,6 +5,7 @@ mod focus_report;
 mod ical_import;
 mod mcp;
 mod proposal_cli;
+mod saved_views_cli;
 mod vault_cli;
 mod workflow;
 mod workflow_runtime_cli;
@@ -74,7 +75,7 @@ enum Command {
         daemon: bool,
     },
     /// Filter, sort and group native and legacy WorkItems from one Vault snapshot.
-    #[command(group(clap::ArgGroup::new("query_input").required(true).args(["preset", "query_json"])))]
+    #[command(group(clap::ArgGroup::new("query_input").required(true).args(["preset", "query_json", "view"])))]
     Query {
         /// Built-in query (today, overdue, next, waiting, completed).
         #[arg(long)]
@@ -82,6 +83,9 @@ enum Command {
         /// Version 1 query AST as a UTF-8 JSON argument.
         #[arg(long)]
         query_json: Option<String>,
+        /// Open a saved or built-in view by ID.
+        #[arg(long, value_name = "ID")]
+        view: Option<String>,
         /// Freeze the clock at an RFC 3339 instant with explicit offset.
         #[arg(long)]
         as_of: Option<DateTime<FixedOffset>>,
@@ -90,6 +94,11 @@ enum Command {
         daemon: bool,
         #[arg(long)]
         json: bool,
+    },
+    /// List and manage persistent WorkItem queries.
+    SavedView {
+        #[command(subcommand)]
+        command: saved_views_cli::Command,
     },
     /// Show the selected day's calendar projection.
     Calendar {
@@ -311,14 +320,33 @@ fn run(cli: Cli) -> Result<()> {
                 vault_cli::run_without_snapshot(command, &root, timezone, &paths)?;
             }
         }
+        Command::SavedView { command } => saved_views_cli::run(&paths, command)?,
         Command::Query {
             preset,
             query_json,
+            view,
             as_of,
             daemon,
             json,
         } => {
-            let query = work_query::parse(preset.as_deref(), query_json.as_deref())?;
+            let catalog;
+            let (preset, query_json, saved) = match view.as_deref() {
+                Some(id) if work_query::Preset::NAMES.contains(&id) => (Some(id), None, None),
+                Some(id) => {
+                    mcbtodo_client::saved_views::check_id(id)?;
+                    catalog = mcbtodo_client::saved_views::Catalog::read(&paths)?;
+                    let definition = catalog.get(id)?;
+                    (None, Some(definition.query_json()), Some(definition))
+                }
+                None => (preset.as_deref(), query_json.as_deref(), None),
+            };
+            let parsed;
+            let query = if let Some(definition) = saved {
+                definition.query().as_ref()
+            } else {
+                parsed = work_query::parse(preset, query_json)?;
+                &parsed
+            };
             let as_of = as_of.map_or_else(Utc::now, |value| value.to_utc());
             ensure!(
                 !daemon || location.root_override.is_none(),
@@ -327,16 +355,10 @@ fn run(cli: Cli) -> Result<()> {
             let (root, timezone) = location.resolve(&paths)?;
             let context = QueryContext::new(timezone, as_of)?;
             let result = if daemon {
-                daemon_client::query_work_items(
-                    &paths,
-                    timezone,
-                    as_of,
-                    preset.as_deref(),
-                    query_json.as_deref(),
-                )?
+                daemon_client::query_work_items(&paths, timezone, as_of, preset, query_json)?
             } else {
                 VaultQueries::new(root, timezone)
-                    .query_work_items(&query, context)?
+                    .query_work_items(query, context)?
                     .into_result()?
             };
             print_work_query(result, json)?;

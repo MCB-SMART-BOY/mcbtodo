@@ -13,18 +13,26 @@ use anyhow::Result;
 use chrono::{DateTime, Utc};
 use crossterm::event::KeyCode;
 use mcbtodo_application::work_query::{self, GroupKey, QueryContext, QueryResult, ValidatedQuery};
+use mcbtodo_client::saved_views::{Catalog, Layout};
 use mcbtodo_domain::{Id, WorkItemReadiness};
 use mcbtodo_platform::WorkspacePaths;
 
 use super::Workspace;
 
-pub(super) const COMMAND_LIMIT: usize = work_query::MAX_QUERY_BYTES + 128;
+pub(super) const COMMAND_LIMIT: usize = work_query::MAX_QUERY_BYTES + 256;
 const REFRESH_INTERVAL: Duration = Duration::from_secs(60);
 
 pub(super) struct Request {
     source: Source,
     as_of: Option<DateTime<Utc>>,
     query: Arc<ValidatedQuery>,
+    saved: Option<Saved>,
+}
+
+pub(super) struct Saved {
+    pub(super) id: String,
+    pub(super) catalog: Catalog,
+    label: String,
 }
 
 #[derive(Clone)]
@@ -34,6 +42,16 @@ enum Source {
 }
 
 impl Request {
+    pub(super) fn preset(id: String, as_of: Option<DateTime<Utc>>) -> Result<Self> {
+        let query = work_query::parse(Some(&id), None)?;
+        Ok(Self {
+            source: Source::Preset(id),
+            as_of,
+            query: Arc::new(query),
+            saved: None,
+        })
+    }
+
     pub(super) fn parse(input: &str) -> Result<Self, String> {
         let usage = "Usage: work-query [at RFC3339] today|overdue|next|waiting|completed|json SPEC";
         let (first, remaining) = split(input);
@@ -59,6 +77,26 @@ impl Request {
             source,
             as_of,
             query: Arc::new(query),
+            saved: None,
+        })
+    }
+
+    pub(super) fn from_saved(
+        catalog: Catalog,
+        id: String,
+        as_of: Option<DateTime<Utc>>,
+    ) -> Result<Self> {
+        let definition = catalog.get(&id)?;
+        let Layout::List = definition.layout();
+        Ok(Self {
+            source: Source::Json(Arc::from(definition.query_json())),
+            as_of,
+            query: Arc::clone(definition.query()),
+            saved: Some(Saved {
+                label: format!("{} [{id}]", definition.name()),
+                id,
+                catalog,
+            }),
         })
     }
 }
@@ -96,9 +134,23 @@ impl Panel {
     }
 
     pub(super) fn label(&self) -> &str {
+        if let Some(saved) = &self.request.saved {
+            return &saved.label;
+        }
         match &self.request.source {
             Source::Preset(name) => name,
             Source::Json(_) => "custom",
+        }
+    }
+
+    pub(super) fn saved(&self) -> Option<&Saved> {
+        self.request.saved.as_ref()
+    }
+
+    pub(super) fn query_json(&self) -> Result<Arc<str>> {
+        match &self.request.source {
+            Source::Json(json) => Ok(Arc::clone(json)),
+            Source::Preset(_) => Ok(Arc::from(self.request.query.to_json()?)),
         }
     }
 
@@ -203,17 +255,7 @@ impl Panel {
             .iter()
             .position(|id| Some(*id) == self.selected)
             .unwrap_or_default();
-        let last = ids.len().saturating_sub(1);
-        let index = match key {
-            KeyCode::Up | KeyCode::Char('k') => row.saturating_sub(1),
-            KeyCode::Down | KeyCode::Char('j') => row.saturating_add(1).min(last),
-            KeyCode::PageUp => row.saturating_sub(10),
-            KeyCode::PageDown => row.saturating_add(10).min(last),
-            KeyCode::Home => 0,
-            KeyCode::End => last,
-            _ => return,
-        };
-        self.selected = ids.get(index).copied();
+        self.selected = ids.get(navigate_row(key, row, ids.len())).copied();
     }
 
     pub(super) fn display(&self) -> Display {
@@ -257,6 +299,19 @@ impl Panel {
             rows.push((true, "More matches · Narrow the query".into()));
         }
         Display::Rows { rows, selected }
+    }
+}
+
+pub(super) fn navigate_row(key: KeyCode, row: usize, count: usize) -> usize {
+    let last = count.saturating_sub(1);
+    match key {
+        KeyCode::Up | KeyCode::Char('k') => row.saturating_sub(1),
+        KeyCode::Down | KeyCode::Char('j') => row.saturating_add(1).min(last),
+        KeyCode::PageUp => row.saturating_sub(10),
+        KeyCode::PageDown => row.saturating_add(10).min(last),
+        KeyCode::Home => 0,
+        KeyCode::End => last,
+        _ => row,
     }
 }
 

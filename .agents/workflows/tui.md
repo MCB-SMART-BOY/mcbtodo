@@ -343,6 +343,15 @@ must never submit its retained prefix. For refreshes, discard responses from
 older generations, keep the selected UUID when it remains present, and apply
 the minute refresh only to queries that use the live clock.
 
+The same smoke covers `:saved-view`. Save from the query panel, close and
+relaunch the TUI under the same home, then reopen by ID and through the
+28×6 monochrome picker. Compare the frozen CLI and PTY results for sorting,
+groups and missing estimates on both query routes. Verify that a CLI
+concurrent update triggers a conflict in the open TUI and that reopening
+allows a retry. Exercise invalid config and permissions, a missing ID and a
+referenced Project UUID that no longer exists. Compare Vault file and
+directory inventories before and after these operations.
+
 ## Verification
 
 Run focused TUI tests and the complete workspace checks.

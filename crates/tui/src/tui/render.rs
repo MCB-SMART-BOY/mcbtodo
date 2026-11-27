@@ -166,8 +166,12 @@ pub(super) fn draw(frame: &mut Frame<'_>, model: &ScreenModel<'_>, theme: Theme)
                 "Esc back  ↑↓ scroll  PgUp/Dn page  Home/End"
             }
         }
-        Content::WorkQuery(display) => {
-            let block = theme.panel(" WorkItem query ");
+        Content::WorkQuery { display, chooser } => {
+            let block = theme.panel(if *chooser {
+                " Saved Views "
+            } else {
+                " WorkItem query "
+            });
             match display {
                 QueryDisplay::Message(message) => frame.render_widget(
                     Paragraph::new(message.replace(char::is_control, " "))
@@ -193,7 +197,12 @@ pub(super) fn draw(frame: &mut Frame<'_>, model: &ScreenModel<'_>, theme: Theme)
                     theme,
                 ),
             }
-            "Esc back  ↑↓ select  r reload"
+            match (*chooser, footer.width < 48) {
+                (true, true) => "Esc  ↑↓  Enter  :",
+                (true, false) => "Esc back  ↑↓ select  Enter open  r reload  : command",
+                (false, true) => "Esc  ↑↓  r reload  :",
+                (false, false) => "Esc back  ↑↓ select  r reload  :saved-view",
+            }
         }
         Content::WorkItemEvidence { viewport, text } => {
             viewport.draw(frame, body, " WorkItem Evidence ", text, theme);
