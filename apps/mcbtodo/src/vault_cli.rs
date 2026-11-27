@@ -13,9 +13,9 @@ use mcbtodo_application::{
     document_revision_in_snapshot, project_inbox, work_unit_completion_context,
 };
 use mcbtodo_domain::{
-    Availability, EvidenceRef, Id, InboxEntry, Priority, Project, Task, WorkItem,
-    WorkItemPlacement, WorkItemPlanningEdit, WorkItemSource, WorkItemStatus, WorkUnit,
-    WorkflowRevisionHash,
+    Availability, DependencyOperation, EvidenceRef, Id, InboxEntry, Priority, Project, Task,
+    WorkItem, WorkItemDependencyEdit, WorkItemPlacement, WorkItemPlanningEdit, WorkItemSource,
+    WorkItemStatus, WorkUnit, WorkflowRevisionHash,
     recurrence::{CalendarRecurrence, ReminderSchedule},
     time::{DateSpan, Deadline, Span},
 };
@@ -94,6 +94,10 @@ pub(crate) enum Command {
         #[command(flatten)]
         target: WorkItemRevision,
     },
+    /// Add an existing WorkItem, Task or WorkUnit as a native WorkItem's prerequisite.
+    AddWorkItemDependency(WorkItemDependencyTarget),
+    /// Remove an existing prerequisite from a native WorkItem.
+    RemoveWorkItemDependency(WorkItemDependencyTarget),
     /// Print the recorded Evidence references and Workflow Binding as JSON.
     WorkItemEvidence {
         #[arg(long)]
@@ -275,6 +279,14 @@ pub(crate) struct WorkItemRevision {
     revision: String,
 }
 
+#[derive(Args)]
+pub(crate) struct WorkItemDependencyTarget {
+    #[command(flatten)]
+    target: WorkItemRevision,
+    #[arg(long)]
+    prerequisite: Id,
+}
+
 #[derive(Subcommand)]
 pub(crate) enum WorkItemCommand {
     /// Preview v1 Task and WorkUnit conversion from a fixed Vault snapshot.
@@ -316,6 +328,8 @@ pub(crate) fn requires_snapshot(command: &Command) -> bool {
             | Command::ClearWorkItemEstimate { .. }
             | Command::SetWorkItemPlan { .. }
             | Command::ClearWorkItemPlan { .. }
+            | Command::AddWorkItemDependency(_)
+            | Command::RemoveWorkItemDependency(_)
             | Command::WorkItemEvidence { .. }
             | Command::CompletionEvents { .. }
             | Command::ImportCompletionEvents
@@ -507,6 +521,12 @@ pub(crate) fn run_without_snapshot(
                 WorkItemPlanningEdit::ClearPlan,
             )?;
         }
+        Command::AddWorkItemDependency(args) => {
+            edit_dependency(root, timezone, paths, args, DependencyOperation::Add)?;
+        }
+        Command::RemoveWorkItemDependency(args) => {
+            edit_dependency(root, timezone, paths, args, DependencyOperation::Remove)?;
+        }
         Command::WorkItemEvidence { id } => {
             let evidence = if daemon_client::owns_vault(paths, root)? {
                 daemon_client::work_item_evidence(paths, id)?
@@ -581,6 +601,8 @@ pub(crate) fn run(
             | Command::ClearWorkItemEstimate { .. }
             | Command::SetWorkItemPlan { .. }
             | Command::ClearWorkItemPlan { .. }
+            | Command::AddWorkItemDependency(_)
+            | Command::RemoveWorkItemDependency(_)
             | Command::WorkItemEvidence { .. }
             | Command::CompletionEvents { .. }
             | Command::ImportCompletionEvents => {
@@ -776,6 +798,38 @@ fn edit_planning(
         daemon_client::edit_work_item_planning(paths, id, revision, edit)?
     } else {
         match VaultCommands::new(root, timezone).edit_work_item_planning(id, &revision, edit, false)
+        {
+            Ok(document) => (document.revision.digest(), true),
+            Err(mcbtodo_vault::WriteError::PublishedButNotSynced { document, .. }) => {
+                (document.revision.digest(), false)
+            }
+            Err(error) => return Err(error.into()),
+        }
+    };
+    println!("{id} {revision}");
+    if !synced {
+        eprintln!("WorkItem {id} published but directory sync could not be confirmed");
+    }
+    Ok(())
+}
+
+fn edit_dependency(
+    root: &Path,
+    timezone: chrono_tz::Tz,
+    paths: &WorkspacePaths,
+    args: WorkItemDependencyTarget,
+    operation: DependencyOperation,
+) -> Result<()> {
+    let WorkItemRevision { id, revision } = args.target;
+    let edit = WorkItemDependencyEdit {
+        operation,
+        prerequisite_id: args.prerequisite,
+    };
+    let (revision, synced) = if daemon_client::owns_vault(paths, root)? {
+        daemon_client::edit_work_item_dependency(paths, id, revision, edit)?
+    } else {
+        match VaultCommands::new(root, timezone)
+            .edit_work_item_dependency(id, &revision, edit, false)
         {
             Ok(document) => (document.revision.digest(), true),
             Err(mcbtodo_vault::WriteError::PublishedButNotSynced { document, .. }) => {

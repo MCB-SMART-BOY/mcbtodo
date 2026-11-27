@@ -343,6 +343,15 @@ must never submit its retained prefix. For refreshes, discard responses from
 older generations, keep the selected UUID when it remains present, and apply
 the minute refresh only to queries that use the live clock.
 
+For native WorkItem dependency editing, create native items in different
+Projects through CLI and TUI. Exercise `:work-item add-dependency` and
+`:work-item remove-dependency` from Outline on explicit Vault and temporary
+default Daemon PTYs. Confirm both blocked and ready rows appear after writes,
+that the UUID remains focused, and that a reopened session reads the same
+revision as CLI. Check reverse cycles, stale target revisions and invalid
+prerequisite UUIDs against the original Markdown files. Cover mixed schema
+prerequisites and compare the legacy bytes and completion events.
+
 ## Verification
 
 Run focused TUI tests and the complete workspace checks.

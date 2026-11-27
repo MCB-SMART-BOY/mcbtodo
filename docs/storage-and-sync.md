@@ -88,6 +88,17 @@ prerequisite bytes again before replacing the target atomically. Native
 status updates preserve the body and other front matter and generate zero
 WorkUnit completion events.
 
+Native dependency commands add or remove one existing WorkItem UUID at a
+time. The target must be native v2. Any of the three WorkItem source
+schemas can supply the prerequisite, including in a different Project.
+The writer checks the observed target revision and the unified dependency
+graph under the Vault lock. Before atomic replacement it rechecks the
+target and the affected prerequisite sources. A repeated add is rejected.
+Removing an existing item from which the target has no dependency keeps
+the bytes and revision. Archived targets accept only that no-op.
+An edit to a completed target must leave every remaining prerequisite
+satisfied. Dependency commands preserve lifecycle and completion history.
+
 The detailed WorkItem query uses the same source UUID, hierarchy, status and
 source-byte revision as Outline. CLI `vault list-work-items --all-schemas` and
 `--id` and MCP `list_work_items` and `get_work_item` share this projection.
@@ -109,7 +120,7 @@ In `field_capabilities`, `no_corresponding_field` corresponds to the dashes
 in the table. `default` marks an unset optional field or empty list, including
 an explicitly empty value. The query omits their values and emits `present`
 for populated fields. `native_command_write` is `supported` only for v2
-`estimated_minutes` and `planned_time`, subject to the observed revision and
+`estimated_minutes`, `planned_time` and `depends_on`, subject to the observed revision and
 lifecycle checks. The other fields are `unsupported` by native field-edit
 commands. Existing v1 commands and manual Markdown edits have their own rules.
 Both MCP tools are read-only.

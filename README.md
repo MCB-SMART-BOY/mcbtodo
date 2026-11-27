@@ -160,6 +160,16 @@ view_workflow = "7"
 
 原生 WorkItem 的 `depends_on` 可以引用原生项、v1 Task 或 v1 WorkUnit。只有 `completed` 的前置满足依赖。取消的前置仍会阻塞后继，重新打开前置也会重新阻塞尚处于活动状态的后继。父子关系本身不会产生依赖。v1 WorkUnit 的完成仍使用原来的完成路径。
 
+在 Outline 选中原生 WorkItem，输入 `:work-item add-dependency PREREQUISITE_UUID` 建立依赖，或输入 `:work-item remove-dependency PREREQUISITE_UUID` 移除依赖。前置可以属于其他 Project。Outline 保存后会重新计算阻塞状态并保留所选项。CLI 使用下列命令，每次编辑使用最新查询返回的 revision。
+
+```sh
+mcbtodo vault list-work-items --id WORK_ITEM_UUID
+mcbtodo vault add-work-item-dependency --id WORK_ITEM_UUID --revision REVISION --prerequisite PREREQUISITE_UUID
+mcbtodo vault remove-work-item-dependency --id WORK_ITEM_UUID --revision NEW_REVISION --prerequisite PREREQUISITE_UUID
+```
+
+重复添加会被拒绝。移除已存在但未被该项引用的前置会保留原文件和 revision。已完成项的编辑要求变更后的前置全部已完成。
+
 ```sh
 mcbtodo vault create-work-item --title "Review the release plan"
 mcbtodo vault create-work-item --title "Release checklist" --project PROJECT_UUID
@@ -198,7 +208,7 @@ mcbtodo --timezone Asia/Shanghai vault work-item migration-recover --transaction
 UUID 续跑中断的批次。迁移目标未被编辑且恢复后引用仍有效时，可用 `--rollback`
 恢复 v1。批次约束、历史校验和备份恢复边界见[存储与同步](docs/storage-and-sync.md#explicit-workitem-migration)。
 
-详细查询的 `work_item.field_capabilities` 标记各字段为 `present`（有值）、`default`（未设置或列表为空）或 `no_corresponding_field`（来源 schema 无对应字段）。`native_command_write` 表示原生命令的字段写入能力，当前支持 v2 的估时和单段计划。完整字段对照见[存储文档](docs/storage-and-sync.md)。
+详细查询的 `work_item.field_capabilities` 标记各字段为 `present`（有值）、`default`（未设置或列表为空）或 `no_corresponding_field`（来源 schema 无对应字段）。`native_command_write` 表示原生命令的字段写入能力，当前支持 v2 的估时、单段计划和依赖。完整字段对照见[存储文档](docs/storage-and-sync.md)。
 
 原生 WorkItem 的估时以正整数分钟记录，v1 WorkUnit 已记录的零分钟照原值返回。`planned_time` 的起止时间使用 RFC 3339，偏移须匹配写入所用的 Vault 时区，结束时间须晚于开始时间。Calendar 将 `planned_time` 显示为忙碌时间块。`active_period` 和 `deadline` 为非忙碌计划信息，显式 `time_blocks` 保留各自的占用标记。每次写入都使用 `vault list-work-items --id` 返回的最新 revision。
 

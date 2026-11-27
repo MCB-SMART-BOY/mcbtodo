@@ -336,6 +336,10 @@ fn mixed_work_item_cli_and_mcp_share_fields_and_leave_legacy_paths_intact() {
     assert_eq!(item(UNIT)["estimated_minutes"], 45);
     assert_eq!(item(UNIT)["deadline"]["value"], "2026-11-25");
     assert_eq!(item(UNIT)["depends_on"], json!([PREREQUISITE]));
+    assert_eq!(
+        item(UNIT)["field_capabilities"]["depends_on"]["native_command_write"],
+        "unsupported"
+    );
     assert_eq!(item(UNIT)["time_blocks"][0]["availability"], "busy");
     assert_eq!(item(UNIT)["time_blocks"][1]["availability"], "free");
     assert_eq!(item(UNIT)["evidence"][0]["step_index"], 3);
@@ -350,6 +354,10 @@ fn mixed_work_item_cli_and_mcp_share_fields_and_leave_legacy_paths_intact() {
     assert_eq!(item(NATIVE)["deadline"]["value"], "2026-11-25");
     assert_eq!(item(NATIVE)["time_blocks"][0]["availability"], "free");
     assert_eq!(item(NATIVE)["depends_on"], json!([PREREQUISITE, TASK]));
+    assert_eq!(
+        item(NATIVE)["field_capabilities"]["depends_on"]["native_command_write"],
+        "supported"
+    );
     assert_eq!(item(NATIVE)["workflow_revision"], "b".repeat(64));
     assert_eq!(item(NATIVE)["evidence"][0]["step_index"], 9);
     assert_eq!(

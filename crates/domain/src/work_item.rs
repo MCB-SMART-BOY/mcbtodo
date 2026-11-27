@@ -6,7 +6,15 @@ use std::{
 use chrono::{DateTime, FixedOffset};
 use serde::{Deserialize, Serialize};
 
-use crate::{Id, WorkItemStatus};
+use crate::{DependencyOperation, Id, WorkItemStatus};
+
+/// A single edit to the prerequisites of an existing native WorkItem.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct WorkItemDependencyEdit {
+    pub operation: DependencyOperation,
+    pub prerequisite_id: Id,
+}
 
 /// One explicit planning change. Set operations require a value on the wire.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]

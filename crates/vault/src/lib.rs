@@ -122,7 +122,7 @@ fn field_capabilities(item: &WorkItemOutline) -> WorkItemFieldCapabilities {
         active_period: field(!legacy_unit, item.active_period.is_some(), false),
         deadline: field(true, item.deadline.is_some(), false),
         time_blocks: field(native || legacy_unit, !item.time_blocks.is_empty(), false),
-        depends_on: field(native || legacy_unit, !item.depends_on.is_empty(), false),
+        depends_on: field(native || legacy_unit, !item.depends_on.is_empty(), native),
         workflow_revision: field(
             native || legacy_unit,
             item.workflow_revision.is_some(),

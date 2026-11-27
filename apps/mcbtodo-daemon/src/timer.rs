@@ -97,6 +97,7 @@ impl Timer {
                 | Request::CreateScopedWorkItem { .. }
                 | Request::SetWorkItemStatus { .. }
                 | Request::EditWorkItemPlanning { .. }
+                | Request::EditWorkItemDependency { .. }
                 | Request::WorkItemEvidence { .. }
                 | Request::CreateAllDayEvent { .. }
                 | Request::CreatePlannedProject { .. }
