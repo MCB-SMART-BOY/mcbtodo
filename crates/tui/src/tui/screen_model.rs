@@ -181,9 +181,12 @@ impl ScreenChrome {
             )
         };
         let footer = match &state.overlay {
-            Overlay::None => {
-                ScreenFooter::Main(shortcuts::MainHints::project(&state.keymap, state.view))
-            }
+            Overlay::None => ScreenFooter::Main(shortcuts::MainHints::project(
+                &state.keymap,
+                state.view,
+                state.calendar_back_view(),
+                state.view.uses_dates() && state.anchor.is_some(),
+            )),
             Overlay::Time => ScreenFooter::Time {
                 can_add_block: state.view.uses_dates(),
             },
