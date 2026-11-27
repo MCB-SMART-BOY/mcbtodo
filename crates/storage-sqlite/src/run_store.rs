@@ -611,7 +611,7 @@ fn append_step(
     Ok(())
 }
 
-fn decode_trace(trace: &str, run_id: Uuid, index: usize) -> Result<StepTrace> {
+pub(crate) fn decode_trace(trace: &str, run_id: Uuid, index: usize) -> Result<StepTrace> {
     serde_json::from_str(trace)
         .with_context(|| format!("Invalid trace for run {run_id}, step {index}"))
 }
