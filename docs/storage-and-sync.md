@@ -127,8 +127,10 @@ including ID, version, implementation identity, typed ports, capabilities,
 effect, idempotency class, execution class, and artifact media type.
 Before admitting execution, the loader checks that the manifest matches the
 graph and registered contracts. The built-in implementation identity is a
-versioned identifier maintained with the handler. A v2 publication requires
-a reader that supports that envelope. Workflow YAML uses
+versioned identifier maintained with the handler. The new `project.exists` and
+`text.concat` actions require explicit versions. Their typed outputs are
+persisted in step history and their artifact media type is `null`. A v2
+publication requires a reader that supports that envelope. Workflow YAML uses
 `mcbtodo.workflow/v1`, and the SQLite and IPC schemas retain their versions.
 
 Application commits `Running` before a Vault-writing Action starts. The Vault

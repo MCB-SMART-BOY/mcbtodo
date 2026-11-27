@@ -165,5 +165,7 @@
     --bin-dir target/debug`. Preserve the implicit v1 contracts and byte
     format. Version semantic changes and test schema, version, and
     implementation binding rejection with a valid outer revision digest.
+    For new built-in Actions, register the descriptor and Application handler
+    and exercise the persisted outputs through CLI and Daemon.
 13. Inspect the final diff and `git status`; do not stage, commit, publish, or
     discard changes unless explicitly requested.

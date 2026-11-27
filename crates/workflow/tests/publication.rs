@@ -9,7 +9,10 @@ use std::{
 };
 
 use mcbtodo_workflow::action::REPORT_CREATE_V1;
-use mcbtodo_workflow::{PublicationError, RevisionStore, ScriptSources, WorkflowDraft, load_draft};
+use mcbtodo_workflow::{
+    NodeOutcome, Progress, PublicationError, RevisionStore, Scalar, ScriptSources, StepTrace,
+    TraversalError, WorkflowDraft, WorkflowStatus, advance, load_draft,
+};
 use serde::Serialize;
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
@@ -34,6 +37,56 @@ bindings:
 "#;
 const SCRIPT: &[u8] = b"# original\n\xff\0\r\n";
 const SOURCE: &str = "scripts/check.nu";
+const EXTENSION_GRAPH: &str =
+    include_str!("../../../tests/fixtures/workflow-action-registry/graph.yaml");
+const EXTENSION_HISTORY: &str =
+    include_str!("../../../tests/fixtures/workflow-action-registry/observed.json");
+
+#[test]
+fn registered_action_revision_replays_the_captured_history() {
+    let fixture = Fixture::new();
+    fs::write(&fixture.graph, EXTENSION_GRAPH).unwrap();
+    let first = fixture.store.publish(&fixture.graph).unwrap();
+    let loaded = fixture.store.load(first.hash()).unwrap();
+    let captured: serde_json::Value = serde_json::from_str(EXTENSION_HISTORY).unwrap();
+    assert_eq!(captured["run"]["revision"], loaded.hash());
+    let history: Vec<StepTrace> = captured["steps"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|step| serde_json::from_value(step["trace"].clone()).unwrap())
+        .collect();
+    let Progress::Complete(trace) = advance(first.plan(), &history).unwrap() else {
+        panic!("captured history must be complete");
+    };
+    assert_eq!(trace.status, WorkflowStatus::Succeeded);
+    assert_eq!(trace.steps, history);
+    for count in 0..=history.len() {
+        let prefix = &history[..count];
+        assert_eq!(
+            advance(first.plan(), prefix).unwrap(),
+            advance(loaded.plan(), prefix).unwrap()
+        );
+    }
+
+    let Progress::Next { job, .. } = advance(loaded.plan(), &[]).unwrap() else {
+        panic!("expected project lookup");
+    };
+    assert!(
+        job.complete(NodeOutcome::Succeeded {
+            outputs: [("exists".into(), Scalar::String("true".into()))].into(),
+        })
+        .is_err()
+    );
+    let mut incompatible = history;
+    incompatible[0]
+        .outputs
+        .insert("exists".into(), Scalar::String("true".into()));
+    assert!(matches!(
+        advance(loaded.plan(), &incompatible),
+        Err(TraversalError::InvalidHistory(_))
+    ));
+}
 
 #[test]
 fn unversioned_actions_keep_the_v1_envelope_bytes() {
@@ -152,6 +205,10 @@ fn content_valid_hash_does_not_admit_a_mismatched_action_manifest() {
         ("inputs", json!({"summary": "integer"})),
         ("outputs", json!({"bogus": "boolean"})),
         ("capabilities", json!([])),
+        ("effect", json!("workspace_write")),
+        ("idempotency", json!("no_automatic_replay")),
+        ("execution", json!("host_write")),
+        ("artifact_media_type", json!(null)),
     ] {
         let mut changed = snapshot.clone();
         changed["actions"]["report"][field] = value;

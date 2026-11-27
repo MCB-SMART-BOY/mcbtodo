@@ -1055,8 +1055,24 @@ fn record_agent_proposal(runtime: &mut Runtime, revision: &str, title: &str) -> 
 
 #[test]
 fn task_review_is_persisted_and_missing_review_prevents_a_write() -> Result<()> {
+    for explicit_version in [false, true] {
+        exercise_task_review(explicit_version)?;
+    }
+    Ok(())
+}
+
+fn exercise_task_review(explicit_version: bool) -> Result<()> {
     let base = tempfile::tempdir()?;
-    let revision = publish(base.path(), &agent_review_graph(1))?;
+    let mut graph = agent_review_graph(1);
+    if explicit_version {
+        let versioned = graph.replace(
+            "action: task.create",
+            "action: task.create, action_version: 1",
+        );
+        assert_ne!(graph, versioned);
+        graph = versioned;
+    }
+    let revision = publish(base.path(), &graph)?;
     let mut runtime = Runtime::open_for_test(base.path())?;
     let id = record_agent_proposal(&mut runtime, &revision, "  Fix \"demo\"  ")?;
     runtime.tick()?;

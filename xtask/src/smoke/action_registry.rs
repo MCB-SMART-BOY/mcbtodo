@@ -7,7 +7,11 @@ use sha2::{Digest, Sha256};
 use super::{RUST_OS_PROJECT, Smoke, copy_fixture, path_arg};
 
 const RUN: &str = "83abff29-9525-4ad6-8d4d-83b0df4c0a89";
+const ORIGINAL_REVISION: &str = "5d5dcde33fa5533350f38e66d84c8903bdaf91bd06f72cfc265ba7586af50ef7";
 const REJECTED_RUN: &str = "6ed3d663-628e-4c56-a748-48610cd119ef";
+const EXTENSION_RUN: &str = "40000000-0000-4000-8000-000000000036";
+const MISSING_PROJECT_RUN: &str = "40000000-0000-4000-8000-000000000037";
+const MISSING_PROJECT: &str = "10000000-0000-4000-8000-ffffffffffff";
 const REPORT: &str = "# 检查 ✓\r\n第二行\n";
 const TITLE: &str = "Action Registry smoke Task";
 
@@ -52,6 +56,10 @@ literals:
 
     fs::write(&path, graph)?;
     let revision = smoke.cli(&publish)?.trim().to_owned();
+    ensure!(
+        revision == ORIGINAL_REVISION,
+        "original Action bindings changed"
+    );
     ensure!(smoke.cli(&publish)?.trim() == revision);
     fs::remove_file(path)?;
     let revisions = paths.state_dir().join("workflows/revisions");
@@ -122,16 +130,87 @@ literals:
     smoke.cli(&["validate"])?;
     drop(daemon);
 
-    let _restarted = smoke.start_daemon()?;
+    let restarted = smoke.start_daemon()?;
     ensure!(smoke.json(&enqueue)? == completed);
     ensure!(smoke.await_run(RUN, "succeeded")? == completed);
     ensure!(smoke.cli(&["workflow", "artifact", RUN, "1"])? == artifact);
     ensure!(
         fs::read_to_string(task_path)? == markdown
-            && fs::read_dir(tasks)?.count() == initial_count + 1
+            && fs::read_dir(&tasks)?.count() == initial_count + 1
     );
     println!("Action Registry CLI smoke passed for revision {revision}");
+    drop(restarted);
+    exercise_extensions(root, temp.path(), &smoke)?;
+    ensure!(fs::read_dir(tasks)?.count() == initial_count + 1);
     Ok(())
+}
+
+fn exercise_extensions(root: &Path, temp: &Path, smoke: &Smoke<'_>) -> Result<()> {
+    let fixture = root.join("tests/fixtures/workflow-action-registry");
+    let graph = fs::read_to_string(fixture.join("graph.yaml"))?;
+    let draft = temp.join("extensions.yaml");
+    let publish = ["workflow", "publish", path_arg(&draft)?];
+    fs::write(&draft, &graph)?;
+    let revision = smoke.cli(&publish)?.trim().to_owned();
+    ensure!(smoke.cli(&publish)?.trim() == revision);
+    fs::write(&draft, graph.replace(RUST_OS_PROJECT, MISSING_PROJECT))?;
+    let missing_revision = smoke.cli(&publish)?.trim().to_owned();
+    ensure!(revision != missing_revision);
+    fs::remove_file(draft)?;
+
+    let daemon = smoke.start_daemon()?;
+    let enqueue = ["workflow", "run", &revision, "--run-id", EXTENSION_RUN];
+    smoke.cli(&enqueue)?;
+    let completed = smoke.await_run(EXTENSION_RUN, "succeeded")?;
+    let steps = read_history(smoke, EXTENSION_RUN, &completed)?;
+    let artifact = smoke.cli(&["workflow", "artifact", EXTENSION_RUN, "4"])?;
+    ensure!(artifact == "# Project check\nFound Rust OS ✓\n");
+    ensure!(
+        steps[0]["trace"]["outputs"] == json!({"exists": true})
+            && steps[3]["trace"]["outputs"] == json!({"text": artifact})
+    );
+    let observed = json!({"run": completed, "steps": steps, "artifact": artifact});
+    let expected: Value = serde_json::from_slice(&fs::read(fixture.join("observed.json"))?)?;
+    ensure!(
+        expected == observed,
+        "unexpected Action extension trace: {observed}"
+    );
+    println!("Action extension trace {observed}");
+
+    smoke.cli(&[
+        "workflow",
+        "run",
+        &missing_revision,
+        "--run-id",
+        MISSING_PROJECT_RUN,
+    ])?;
+    let missing_run = smoke.await_run(MISSING_PROJECT_RUN, "succeeded")?;
+    let missing_steps = read_history(smoke, MISSING_PROJECT_RUN, &missing_run)?;
+    ensure!(
+        missing_steps[0]["trace"]["outputs"] == json!({"exists": false})
+            && missing_steps[2]["trace"]["node"] == "missing"
+            && missing_steps[2]["trace"]["status"] == "succeeded"
+            && missing_steps[3]["trace"]["status"] == "skipped"
+            && smoke.cli(&["workflow", "artifact", MISSING_PROJECT_RUN, "2"])?
+                == "# Project not found\n"
+    );
+
+    drop(daemon);
+    let _restarted = smoke.start_daemon()?;
+    ensure!(smoke.json(&enqueue)? == completed);
+    ensure!(read_history(smoke, EXTENSION_RUN, &completed)? == steps);
+    ensure!(smoke.cli(&["workflow", "artifact", EXTENSION_RUN, "4"])? == artifact);
+    println!("Action extensions passed for revision {revision}, including replay after restart");
+    Ok(())
+}
+
+fn read_history(smoke: &Smoke<'_>, run: &str, completed: &Value) -> Result<Vec<Value>> {
+    let count = completed["step_count"]
+        .as_u64()
+        .context("missing step count")?;
+    (0..count)
+        .map(|index| smoke.json(&["workflow", "trace", run, &index.to_string()]))
+        .collect()
 }
 
 fn reject(smoke: &Smoke<'_>, args: &[&str], diagnostic: &str) -> Result<()> {

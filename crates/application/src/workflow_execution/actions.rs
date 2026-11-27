@@ -8,7 +8,9 @@ use mcbtodo_domain::Task;
 use mcbtodo_vault::WriteError;
 use mcbtodo_workflow::{
     NodeJob, NodeOutcome, Scalar,
-    action::{ActionDescriptor, REPORT_CREATE_V1, TASK_CREATE_V1},
+    action::{
+        ActionDescriptor, PROJECT_EXISTS_V1, REPORT_CREATE_V1, TASK_CREATE_V1, TEXT_CONCAT_V1,
+    },
 };
 use serde_json::json;
 use uuid::Uuid;
@@ -39,6 +41,14 @@ const HANDLERS: &[ActionHandler] = &[
     ActionHandler {
         descriptor: TASK_CREATE_V1,
         execute: task_create_v1,
+    },
+    ActionHandler {
+        descriptor: TEXT_CONCAT_V1,
+        execute: text_concat_v1,
+    },
+    ActionHandler {
+        descriptor: PROJECT_EXISTS_V1,
+        execute: project_exists_v1,
     },
 ];
 
@@ -108,6 +118,37 @@ fn task_create_v1(vault: &ResolveVault<'_>, job: &NodeJob) -> Result<ActionCompl
             artifact: None,
         }),
     })
+}
+
+fn text_concat_v1(_: &ResolveVault<'_>, job: &NodeJob) -> Result<ActionCompletion> {
+    let (Some(Scalar::String(left)), Some(Scalar::String(right))) =
+        (job.inputs.get("left"), job.inputs.get("right"))
+    else {
+        anyhow::bail!("Text action requires two strings");
+    };
+    Ok(ActionCompletion::Finished(JobResult {
+        outcome: NodeOutcome::Succeeded {
+            outputs: [("text".to_owned(), Scalar::String(format!("{left}{right}")))].into(),
+        },
+        artifact: None,
+    }))
+}
+
+fn project_exists_v1(vault: &ResolveVault<'_>, job: &NodeJob) -> Result<ActionCompletion> {
+    let Some(Scalar::String(project_id)) = job.inputs.get("project_id") else {
+        anyhow::bail!("Project action requires a project UUID");
+    };
+    let project_id = project_id.parse().context("Invalid project UUID")?;
+    let (root, timezone) = vault()?;
+    let exists = VaultQueries::new(&root, timezone)
+        .project_revision(project_id)?
+        .is_some();
+    Ok(ActionCompletion::Finished(JobResult {
+        outcome: NodeOutcome::Succeeded {
+            outputs: [("exists".to_owned(), Scalar::Boolean(exists))].into(),
+        },
+        artifact: None,
+    }))
 }
 
 #[cfg(test)]

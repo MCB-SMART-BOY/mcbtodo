@@ -15,7 +15,9 @@ pub enum ActionCapability {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum ActionEffect {
+    Pure,
     RunArtifact,
+    WorkspaceRead,
     WorkspaceWrite,
 }
 
@@ -74,6 +76,16 @@ impl ActionDescriptor {
         }
         use ActionCapability::{ProjectRead, RunArtifactWrite, TaskWrite};
         let compatible = match (self.effect, self.idempotency, self.execution) {
+            (
+                ActionEffect::Pure,
+                ActionIdempotency::RunStepCommit,
+                ActionExecutionClass::HostResult,
+            ) => self.capabilities.is_empty() && self.artifact_media_type.is_none(),
+            (
+                ActionEffect::WorkspaceRead,
+                ActionIdempotency::RunStepCommit,
+                ActionExecutionClass::HostResult,
+            ) => self.capabilities == [ProjectRead] && self.artifact_media_type.is_none(),
             (
                 ActionEffect::RunArtifact,
                 ActionIdempotency::RunStepCommit,
@@ -175,10 +187,41 @@ pub const TASK_CREATE_V1: ActionDescriptor = ActionDescriptor {
     artifact_media_type: Some("application/json"),
 };
 
+pub const TEXT_CONCAT_V1: ActionDescriptor = ActionDescriptor {
+    id: "text.concat",
+    version: 1,
+    implementation: "mcbtodo.builtin.text.concat.v1",
+    inputs: &[("left", PortType::String), ("right", PortType::String)],
+    outputs: &[("text", PortType::String)],
+    capabilities: &[],
+    effect: ActionEffect::Pure,
+    idempotency: ActionIdempotency::RunStepCommit,
+    execution: ActionExecutionClass::HostResult,
+    artifact_media_type: None,
+};
+
+pub const PROJECT_EXISTS_V1: ActionDescriptor = ActionDescriptor {
+    id: "project.exists",
+    version: 1,
+    implementation: "mcbtodo.builtin.project.exists.v1",
+    inputs: &[("project_id", PortType::String)],
+    outputs: &[("exists", PortType::Boolean)],
+    capabilities: &[ActionCapability::ProjectRead],
+    effect: ActionEffect::WorkspaceRead,
+    idempotency: ActionIdempotency::RunStepCommit,
+    execution: ActionExecutionClass::HostResult,
+    artifact_media_type: None,
+};
+
 // Frozen implicit bindings of mcbtodo.workflow-revision/v1. Adding versions to
 // the registry must never change this list or the contracts it references.
 const LEGACY_V1: &[ActionDescriptor] = &[REPORT_CREATE_V1, TASK_CREATE_V1];
-const REGISTERED: &[ActionDescriptor] = &[REPORT_CREATE_V1, TASK_CREATE_V1];
+const REGISTERED: &[ActionDescriptor] = &[
+    REPORT_CREATE_V1,
+    TASK_CREATE_V1,
+    TEXT_CONCAT_V1,
+    PROJECT_EXISTS_V1,
+];
 
 pub struct ActionRegistry;
 

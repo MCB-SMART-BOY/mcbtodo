@@ -2221,3 +2221,43 @@ approval and ignored both reject entry points. Confirmation published the
 reviewed revision. The focused tests also cover Pending, other Applying, and
 terminal states. The six review-conflict PTY cases passed again.
 `MCBTODO_REQUIRE_SANDBOX=1 cargo xtask check` passed 743 tests.
+
+### Versioned Action Registry in Application, 2026-11-27
+
+The Action Registry candidate builds on the ProposalService compatibility
+baseline `97e0c14f66fe08206b5bbfea93d439b488809b56`. The compiler validates
+typed ports and supported combinations of capabilities, effect, idempotency,
+and execution class. Explicit Action versions use a v2 revision envelope with a
+hashed manifest. The v1 publication identity and the existing Workflow DSL,
+history records, and IPC remain compatible.
+
+`WorkflowExecution` dispatches the validated descriptor to an Application
+handler. `project.exists@1` and `text.concat@1` were added after the registry
+migration, with no changes to the traversal or compiler in the extension
+commit. Real CLI and Daemon execution produced revision
+`88a816290a13381cada0292d6f3f25cdc4e4322a1f288fcb43df151ebe635953`.
+The lookup emitted `exists: true` and the text action emitted the report
+body. The smoke compared all five steps after restart and exercised a
+second revision with a missing project. The publication regression replays
+every prefix of the captured history. [Action execution fixture](../tests/fixtures/workflow-action-registry/README.md)
+
+The historical smoke resumed the same waiting run from both the
+ProposalService baseline and the original `a429008` binaries. It matched
+the historical revision, ordered trace, artifact, WorkUnit Evidence,
+completion event, and pending proposal. The current Daemon rejected an
+Action manifest with a mismatched contract and a valid outer digest.
+[Published v1 history fixture](../tests/fixtures/workflow-history/README.md)
+
+Focused regressions covered typed input and output rejection, exact
+revision-scoped script authorization, human approval for Agent-descended
+Vault writes, and stale Worker attempt rejection. A SQLite trigger
+interrupting the result commit after an actual Task write left zero
+committed steps. Reopening the store recovered `OutcomeUnknown`, and
+repeating the request preserved the same single Task.
+
+Linux AArch64 verification passed `cargo xtask check` with
+`MCBTODO_REQUIRE_SANDBOX=1` (760 tests), agent registry validation, example
+Vault validation, and the full smoke with and without `--sandbox`.
+The sandbox run used Bubblewrap 0.13.1 and Nushell 0.117.0. All write
+scenarios used disposable homes and Vaults. Effect receipts and automated
+reconciliation remain outside this slice.

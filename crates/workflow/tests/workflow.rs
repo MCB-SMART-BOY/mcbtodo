@@ -11,6 +11,8 @@ const SOURCE: &[u8] = include_bytes!("../../../examples/workflow/scripts/check.n
 const PASSED: &str = include_str!("../../../examples/workflow/fixtures/passed.json");
 const FAILED: &str = include_str!("../../../examples/workflow/fixtures/failed.json");
 const SCRIPT_ERROR: &str = include_str!("../../../examples/workflow/fixtures/script-error.json");
+const EXTENSION_GRAPH: &str =
+    include_str!("../../../tests/fixtures/workflow-action-registry/graph.yaml");
 
 fn sources() -> BTreeMap<String, Vec<u8>> {
     BTreeMap::from([
@@ -20,6 +22,41 @@ fn sources() -> BTreeMap<String, Vec<u8>> {
             b"simulated executable input".to_vec(),
         ),
     ])
+}
+
+#[test]
+fn new_actions_require_explicit_versions_and_type_checked_bindings() {
+    let cases = [
+        (
+            EXTENSION_GRAPH.replace(
+                "action: project.exists, action_version: 1",
+                "action: project.exists",
+            ),
+            "unknown Action `project.exists`",
+        ),
+        (
+            EXTENSION_GRAPH.replace("node: lookup, port: exists", "node: lookup, port: missing"),
+            "unknown output port `lookup.missing`",
+        ),
+        (
+            EXTENSION_GRAPH
+                .replace("node: report, port: summary", "node: found, port: value")
+                .replace(
+                    "  - {from: {node: lookup, port: exists}, to: {node: found, port: value}}\n",
+                    "",
+                ),
+            "type mismatch",
+        ),
+        (
+            EXTENSION_GRAPH.replace("value: \"# Project check\\n\"", "value: true"),
+            "type mismatch",
+        ),
+    ];
+    for (source, expected) in cases {
+        let definition = parse_definition(&source).unwrap();
+        let error = compile(&definition, &BTreeMap::new()).unwrap_err();
+        assert!(error.to_string().contains(expected), "{error}");
+    }
 }
 
 #[test]

@@ -69,8 +69,10 @@ Daemon 的客户端投影查询仍从当前 Markdown 加载校验后的数据，
 触发器使用默认 Vault。Workflow 编译器从内置 Registry 解析 Action 契约，遍历把
 绑定的契约交给 Application 的 `WorkflowExecution`。Application 按完整契约选择
 处理器。`report.create` 生成运行产物，`task.create` 通过共享用例写入 Vault，
-由 Vault 写锁和修订令牌约束写入。Agent 下游的 Vault 写入必须经直接审批边。
-Daemon 继续负责 Scheduler、Worker Supervisor 和 IPC。
+由 Vault 写锁和修订令牌约束写入。`project.exists` 使用共享查询返回布尔值，
+`text.concat` 在内存中拼接字符串。两者的输出随步骤一起提交，并可供下游绑定。
+Agent 下游的 Vault 写入必须经直接审批边。Daemon 继续负责 Scheduler、
+Worker Supervisor 和 IPC。
 
 ## 执行进程边界
 

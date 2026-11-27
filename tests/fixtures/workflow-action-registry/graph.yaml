@@ -1,0 +1,23 @@
+schema: mcbtodo.workflow/v1
+id: action-extension
+name: Report on an existing project
+entry: lookup
+nodes:
+  lookup: {kind: action, action: project.exists, action_version: 1}
+  found: {kind: condition, equals: true}
+  render: {kind: action, action: text.concat, action_version: 1}
+  report: {kind: action, action: report.create}
+  missing: {kind: action, action: report.create}
+edges:
+  - {from: lookup, to: found}
+  - {from: found, to: render, when: "true"}
+  - {from: render, to: report}
+  - {from: found, to: missing, when: "false"}
+bindings:
+  - {from: {node: lookup, port: exists}, to: {node: found, port: value}}
+  - {from: {node: render, port: text}, to: {node: report, port: summary}}
+literals:
+  - {to: {node: lookup, port: project_id}, value: "10000000-0000-4000-8000-000000000001"}
+  - {to: {node: render, port: left}, value: "# Project check\n"}
+  - {to: {node: render, port: right}, value: "Found Rust OS ✓\n"}
+  - {to: {node: missing, port: summary}, value: "# Project not found\n"}

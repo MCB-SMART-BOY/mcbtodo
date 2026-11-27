@@ -461,7 +461,7 @@ impl WorkflowExecution<'_> {
                 "Action artifact does not match its contract"
             );
             let step = job.complete(result.outcome)?;
-            Ok(encode_trace(&step)?)
+            encode_trace(&step)
         })();
         match encoded {
             Ok(encoded) => self
