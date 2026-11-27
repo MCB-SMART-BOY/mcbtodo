@@ -37,7 +37,12 @@ and focused occurrence preview. In the compact layout the panel title shows
 the selected hour. The occurrence title gets a line below the day counts
 when space permits. When only one list row fits, it appears next to the
 selected date. The renderer chooses the layout and the visible range of hour
-rows. Enter opens the same occurrence in Day view.
+rows. Enter opens the same occurrence in Day view. Drilling into Day or Agenda
+with Enter records the origin view, selected date, and focus so Esc returns
+step by step (`Agenda` → `Day` → `Week`, or `Agenda` → `Month`) after clearing
+any active date-range selection first. Drilled-down Day and Agenda footers
+surface `Esc <View>` (or `Esc clear` while a date range is selected), and
+manual view switches clear the return stack.
 
 Calendar views use the same bounded occurrence query. A multi-day recurring
 event that starts before the visible range keeps its original span and document

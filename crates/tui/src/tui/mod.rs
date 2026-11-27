@@ -265,10 +265,21 @@ enum Action {
     },
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+struct CalendarBackEntry {
+    view: View,
+    day: NaiveDate,
+    week_hour: usize,
+    focus: Option<FocusIdentity>,
+    document_id: Option<Id>,
+    row: usize,
+}
+
 struct State {
     day: NaiveDate,
     anchor: Option<NaiveDate>,
     view: View,
+    calendar_back: Vec<CalendarBackEntry>,
     overlay: Overlay,
     pending_task_capture: Option<PendingTaskCapture>,
     row: usize,
@@ -293,6 +304,7 @@ impl State {
             day,
             anchor: None,
             view: View::Month,
+            calendar_back: Vec::new(),
             overlay: Overlay::None,
             pending_task_capture: None,
             row: 0,
@@ -310,6 +322,10 @@ impl State {
             message: String::new(),
             vault_warning: None,
         }
+    }
+
+    fn calendar_back_view(&self) -> Option<View> {
+        self.calendar_back.last().map(|entry| entry.view)
     }
 
     fn selected_range(&self) -> (NaiveDate, NaiveDate) {
@@ -330,6 +346,9 @@ impl State {
     }
 
     fn set_day(&mut self, day: NaiveDate) {
+        if self.day != day && matches!(self.view, View::Month | View::Week) {
+            self.calendar_focus = None;
+        }
         if calendar::monday_of(self.day) != calendar::monday_of(day) {
             self.week_hour = 0;
         }
@@ -340,6 +359,44 @@ impl State {
     }
 
     fn switch(&mut self, view: View, vault: &Workspace) {
+        self.calendar_back.clear();
+        self.switch_preserving_back(view, vault);
+    }
+
+    fn drill_down(&mut self, target: View, vault: &Workspace) {
+        if self.view == target {
+            return;
+        }
+        let origin = CalendarBackEntry {
+            view: self.view,
+            day: self.day,
+            week_hour: self.week_hour,
+            focus: self.selected_focus(vault),
+            document_id: self.document_id,
+            row: self.row,
+        };
+        self.switch_preserving_back(target, vault);
+        self.calendar_back.push(origin);
+    }
+
+    fn pop_calendar_back(&mut self, vault: &Workspace) -> bool {
+        let Some(origin) = self.calendar_back.pop() else {
+            return false;
+        };
+        self.view = origin.view;
+        self.day = origin.day;
+        self.week_hour = origin.week_hour;
+        self.row = origin.row;
+        self.calendar_focus = origin.focus;
+        self.document_id = origin
+            .focus
+            .map(FocusIdentity::document_id)
+            .or(origin.document_id);
+        self.sync_row(vault, origin.focus);
+        true
+    }
+
+    fn switch_preserving_back(&mut self, view: View, vault: &Workspace) {
         if self.view != view {
             let selected = if self.view == View::Week && view == View::Day {
                 self.week(vault).ok().and_then(|week| {
@@ -365,7 +422,7 @@ impl State {
             });
             self.document_id = preferred.map(FocusIdentity::document_id);
             if view == View::Day
-                && let Some(focus @ FocusIdentity::Calendar { occurrence, .. }) = preferred
+                && let Some(focus @ FocusIdentity::Calendar { occurrence, .. }) = selected
                 && !occurrence.on_day(self.day, vault.timezone())
                 && let Some(day) = focus_date(focus, vault.timezone())
             {
@@ -1040,8 +1097,11 @@ impl State {
             KeyCode::Char('?') => return self.execute(Command::Help, vault),
             KeyCode::Esc if self.view == View::Graph => self.graph_selection = None,
             KeyCode::Esc if self.view.uses_dates() => {
-                self.anchor = None;
-                if self.view == View::Agenda {
+                if self.anchor.take().is_some() {
+                    if self.view == View::Agenda {
+                        self.row = 0;
+                    }
+                } else if !self.pop_calendar_back(vault) && self.view == View::Agenda {
                     self.row = 0;
                 }
             }
@@ -1075,9 +1135,9 @@ impl State {
                 return self.execute(Command::GraphDependencies(operation), vault);
             }
             KeyCode::Enter if matches!(self.view, View::Month | View::Day) => {
-                self.switch(View::Agenda, vault);
+                self.drill_down(View::Agenda, vault);
             }
-            KeyCode::Enter if self.view == View::Week => self.switch(View::Day, vault),
+            KeyCode::Enter if self.view == View::Week => self.drill_down(View::Day, vault),
             KeyCode::PageUp if self.view == View::Week => self.change_day(-7),
             KeyCode::PageDown if self.view == View::Week => self.change_day(7),
             KeyCode::Char('h') | KeyCode::Left if self.view == View::Timeline => {
