@@ -48,6 +48,12 @@ enum Task {
         #[arg(long)]
         baseline_bin_dir: Option<PathBuf>,
     },
+    /// Run versioned Actions through CLI, Daemon, and a disposable Vault.
+    #[cfg(target_os = "linux")]
+    SmokeActionRegistry {
+        #[arg(long, default_value = "target/debug")]
+        bin_dir: PathBuf,
+    },
     /// Exercise Inbox triage across CLI, MCP, TUI and backup/restore.
     #[cfg(target_os = "linux")]
     SmokeVaultJourney {
@@ -136,6 +142,8 @@ fn main() -> Result<()> {
             &root.join(bin_dir),
             baseline_bin_dir.map(|dir| root.join(dir)).as_deref(),
         ),
+        #[cfg(target_os = "linux")]
+        Task::SmokeActionRegistry { bin_dir } => smoke::action_registry(root, &root.join(bin_dir)),
         #[cfg(target_os = "linux")]
         Task::SmokeVaultJourney {
             bin_dir,

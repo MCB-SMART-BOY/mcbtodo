@@ -387,6 +387,63 @@ fn task_creation_uses_the_runtime_workspace_paths() -> Result<()> {
 }
 
 #[test]
+fn action_commit_failure_recovers_as_unknown_without_repeating_the_vault_write() -> Result<()> {
+    let home = tempfile::tempdir()?;
+    let paths = WorkspacePaths::from_home(home.path().to_owned());
+    paths.initialize()?;
+    let project_dir = paths.vault_root().join("projects/demo");
+    fs::create_dir_all(&project_dir)?;
+    fs::write(
+        project_dir.join("project.md"),
+        format!("---\nschema: mcbtodo.project/v1\nid: {PROJECT}\n---\n\n# Demo\n"),
+    )?;
+
+    let state = paths.state_dir();
+    let graph = TASK_CREATE_GRAPH.replace(
+        "action: task.create",
+        "action: task.create, action_version: 1",
+    );
+    assert_ne!(graph, TASK_CREATE_GRAPH);
+    let revision = publish(&state, &graph)?;
+    let mut runtime = Runtime::open_with_paths(&state, paths.clone())?;
+    let id = Uuid::new_v4();
+    request_run(&mut runtime, enqueue(id, revision.clone()))?;
+    let db = rusqlite::Connection::open(state.join("workflow.sqlite3"))?;
+    db.execute_batch(
+        "CREATE TRIGGER reject_action_step BEFORE INSERT ON workflow_steps
+         BEGIN SELECT RAISE(ABORT, 'injected Action result commit failure'); END;",
+    )?;
+
+    let error = runtime.tick().unwrap_err();
+    assert!(format!("{error:#}").contains("injected Action result commit failure"));
+    assert_eq!(runtime.run(id)?.state, RunState::Running);
+    assert!(runtime.store.history(id)?.is_empty());
+    assert!(runtime.workers.is_empty());
+    let task_dir = project_dir.join("tasks");
+    let tasks = || {
+        fs::read_dir(&task_dir)?
+            .map(|entry| entry.map(|entry| entry.path()))
+            .collect::<std::io::Result<Vec<_>>>()
+    };
+    let original = tasks()?;
+    assert_eq!(original.len(), 1);
+    let markdown = fs::read(&original[0])?;
+    db.execute_batch("DROP TRIGGER reject_action_step")?;
+    drop(db);
+    drop(runtime);
+
+    let mut recovered = Runtime::open_with_paths(&state, paths)?;
+    assert_eq!(recovered.run(id)?.state, RunState::OutcomeUnknown);
+    request_run(&mut recovered, enqueue(id, revision))?;
+    recovered.tick()?;
+    assert_eq!(recovered.run(id)?.state, RunState::OutcomeUnknown);
+    assert!(recovered.store.history(id)?.is_empty());
+    assert_eq!(tasks()?, original);
+    assert_eq!(fs::read(&original[0])?, markdown);
+    Ok(())
+}
+
+#[test]
 fn daemon_supervises_worker_process_and_persists_its_result() -> Result<()> {
     let base = tempfile::tempdir()?;
     let revision = publish(base.path(), &agent_review_graph(1))?;

@@ -26,8 +26,10 @@ use rustix::{
 };
 use serde_json::{Value, json};
 
+mod action_registry;
 mod vault_journey;
 mod workflow_history;
+pub(crate) use action_registry::run as action_registry;
 pub(crate) use vault_journey::run as vault_journey;
 pub(crate) use workflow_history::run as workflow_history;
 
@@ -95,6 +97,7 @@ pub(crate) fn run(root: &Path, bin_dir: &Path, sandbox: bool) -> Result<()> {
         println!("Applying workflow review passed in the {label} terminal");
     }
     workflow_history(root, bin_dir, None)?;
+    action_registry(root, bin_dir)?;
     vault_journey(root, bin_dir, None)?;
     let temp = tempfile::tempdir()?;
     let home = temp.path().join("home");

@@ -65,9 +65,12 @@ Reminder 扫描使用该代际丢弃过期的扫描结果。
 Workflow、处理 Reminder 和 IPC。连接模式的 TUI 在后台查询 `VaultWatch`。
 Daemon 的客户端投影查询仍从当前 Markdown 加载校验后的数据，能读到前一条
 请求已经确认的写入。当前 Markdown 无效时，投影请求返回原有错误。TUI 本地
-模式继续使用 Vault 的去抖监听。Workflow 的 `task.create` 和 WorkUnit 完成事件
-触发器仍绑定默认 Vault。Daemon 循环继续使用共享应用用例写入 Vault，由 Vault
-写锁和修订令牌约束写入。
+模式继续使用 Vault 的去抖监听。Workflow 的 Action 处理器和 WorkUnit 完成事件
+触发器使用默认 Vault。Workflow 编译器从内置 Registry 解析 Action 契约，遍历把
+绑定的契约交给 Application 的 `WorkflowExecution`。Application 按完整契约选择
+处理器。`report.create` 生成运行产物，`task.create` 通过共享用例写入 Vault，
+由 Vault 写锁和修订令牌约束写入。Agent 下游的 Vault 写入必须经直接审批边。
+Daemon 继续负责 Scheduler、Worker Supervisor 和 IPC。
 
 ## 执行进程边界
 

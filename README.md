@@ -227,6 +227,8 @@ cargo run --locked -- workflow simulate target/examples/workflow/graph.yaml --fi
 
 编译器检查图结构、输入输出类型和权限声明。发布摘要固定图文件、脚本和声明的可执行文件字节。`cargo xtask workflow-example` 构建本机静态 ELF，供示例中的 Nushell 脚本检查 Rust 页表模型。启动 `mcbtodo-daemon` 后可运行发布版本。实际运行失败分支前，在生成的图中将 `followup` 的 `project_id` 改为默认 Vault 中用于接收后续任务的项目 UUID。完整的隔离验证见[工作流示例](examples/workflow/README.md)。
 
+`report.create` 和 `task.create` 节点可指定 `action_version: 1`。此时发布摘要也固定所有 Action 节点的版本、输入输出类型和实现标识。省略版本时沿用原有发布格式与内置 v1 契约。编译和加载时会拒绝未知版本或不匹配的契约。详见[发布兼容范围](docs/storage-and-sync.md#published-workflow-compatibility)。
+
 ```sh
 revision="$(./target/debug/mcbtodo workflow publish target/examples/workflow/graph.yaml)"
 ./target/debug/mcbtodo workflow authorize-script "$revision" test

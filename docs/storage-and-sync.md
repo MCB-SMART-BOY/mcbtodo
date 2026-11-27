@@ -119,6 +119,23 @@ validation use the same compatibility check. Repeat publication keeps the
 original hash. Backup and restore use the revision loader during validation
 and report incompatible compiler semantics before publishing the destination.
 
+The v1 envelope implicitly binds `report.create` and `task.create` to
+their original built-in version 1 contracts. A graph specifying
+`action_version` publishes as `mcbtodo.workflow-revision/v2` under compiler
+semantics v1. The content hash covers every Action node's manifest,
+including ID, version, implementation identity, typed ports, capabilities,
+effect, idempotency class, execution class, and artifact media type.
+Before admitting execution, the loader checks that the manifest matches the
+graph and registered contracts. The built-in implementation identity is a
+versioned identifier maintained with the handler. A v2 publication requires
+a reader that supports that envelope. Workflow YAML uses
+`mcbtodo.workflow/v1`, and the SQLite and IPC schemas retain their versions.
+
+Application commits `Running` before a Vault-writing Action starts. The Vault
+write and SQLite trace and artifact commit have separate durability boundaries.
+Restart recovers an interrupted `Running` Action as `outcome_unknown` and
+leaves it out of the execution queue.
+
 The [historical Vault fixture](../tests/fixtures/workflow-history/README.md)
 records an approval and conditional report run from `a429008`. The regression
 compares the ordered trace, waiting and terminal states, artifact, WorkUnit
