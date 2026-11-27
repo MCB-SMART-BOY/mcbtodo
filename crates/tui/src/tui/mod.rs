@@ -18,6 +18,7 @@ mod theme;
 mod time_block;
 mod timeline;
 mod watch;
+mod work_query;
 mod workflow;
 mod workspace;
 
@@ -187,6 +188,7 @@ enum Overlay {
     #[default]
     None,
     Space(review::ReviewViewport),
+    WorkQuery(work_query::Panel),
     Settings(settings::Form),
     Views(review::ReviewViewport),
     Time,
@@ -217,6 +219,7 @@ enum Overlay {
     Command {
         input: String,
         from_proposals: bool,
+        overflowed: bool,
     },
 }
 
@@ -278,6 +281,7 @@ struct State {
     graph_selection: Option<BTreeSet<Id>>,
     graph_nodes: RefCell<Option<Rc<[graph::Node]>>>,
     proposals: proposal_review::Review,
+    work_queries: work_query::Loader,
     workflow: workflow::State,
     keymap: keymap::Keymap,
     home_view: HomeViewPolicy,
@@ -302,6 +306,7 @@ impl State {
             graph_selection: None,
             graph_nodes: RefCell::new(None),
             proposals: proposal_review::Review::default(),
+            work_queries: work_query::Loader::default(),
             workflow: workflow::State::default(),
             keymap: keymap::Keymap::default(),
             home_view: HomeViewPolicy::default(),
@@ -531,6 +536,12 @@ impl State {
                     .date_naive(),
             ),
             Command::Date(day) => self.set_day(day),
+            Command::WorkQuery(request) => {
+                let mut panel = work_query::Panel::new(request);
+                panel.invalidate(&mut self.work_queries);
+                self.overlay = Overlay::WorkQuery(panel);
+                self.message.clear();
+            }
             Command::Help => self.overlay = Overlay::Help(Default::default()),
             Command::Settings => return Action::OpenSettings,
             Command::Search(query) => self.overlay = Overlay::Picker { query, row: 0 },
@@ -722,9 +733,18 @@ impl State {
                 }
                 return Continue;
             }
+            Overlay::WorkQuery(panel) => {
+                match key.code {
+                    KeyCode::Esc => self.overlay = Overlay::None,
+                    KeyCode::Char('r') => return Action::Reload,
+                    key => panel.navigate(key),
+                }
+                return Continue;
+            }
             Overlay::Command {
                 input,
                 from_proposals,
+                overflowed,
             } => {
                 let previous = if *from_proposals {
                     Overlay::Proposals
@@ -734,7 +754,11 @@ impl State {
                 match key.code {
                     KeyCode::Esc => self.overlay = previous,
                     KeyCode::Enter if key.kind == KeyEventKind::Press => {
-                        let parsed = Command::parse(input);
+                        let parsed = if *overflowed {
+                            Err("Command exceeds the input size limit".into())
+                        } else {
+                            Command::parse(input)
+                        };
                         self.overlay = match &parsed {
                             Ok(Command::Proposal(_)) | Err(_) => previous,
                             _ => Overlay::None,
@@ -747,7 +771,15 @@ impl State {
                     KeyCode::Backspace => {
                         input.pop();
                     }
-                    KeyCode::Char(character) => input.push(character),
+                    KeyCode::Char(character)
+                        if input.len() + character.len_utf8() <= work_query::COMMAND_LIMIT =>
+                    {
+                        input.push(character)
+                    }
+                    KeyCode::Char(_) => {
+                        *overflowed = true;
+                        self.message = "Command exceeds the input size limit".into()
+                    }
                     _ => {}
                 }
                 return Continue;
@@ -939,6 +971,7 @@ impl State {
                     self.overlay = Overlay::Command {
                         input: String::new(),
                         from_proposals: true,
+                        overflowed: false,
                     };
                     return Continue;
                 }
@@ -1034,6 +1067,7 @@ impl State {
                 self.overlay = Overlay::Command {
                     input: String::new(),
                     from_proposals: false,
+                    overflowed: false,
                 };
             }
             KeyCode::Char('/') => return self.execute(Command::Search(String::new()), vault),
@@ -1543,7 +1577,8 @@ impl State {
         let preferred = self
             .selected_focus(vault)
             .or_else(|| self.document_id.map(FocusIdentity::Document));
-        *vault = Workspace::Local(Box::new(next));
+        *vault = Workspace::Local(std::sync::Arc::new(next));
+        self.invalidate_work_query();
         *self.graph_nodes.get_mut() = None;
         self.restore_focus(vault, preferred);
     }
@@ -1553,7 +1588,36 @@ impl State {
             .selected_focus(vault)
             .or_else(|| self.document_id.map(FocusIdentity::Document));
         vault.invalidate_daemon_views();
+        self.invalidate_work_query();
         self.restore_focus(vault, preferred);
+    }
+
+    fn invalidate_work_query(&mut self) {
+        if let Overlay::WorkQuery(panel) = &mut self.overlay {
+            panel.invalidate(&mut self.work_queries);
+        }
+    }
+
+    fn poll_work_query(&mut self, vault: &Workspace, paths: &WorkspacePaths) -> bool {
+        if let Overlay::WorkQuery(panel) = &mut self.overlay {
+            panel.poll(&mut self.work_queries, vault, paths)
+        } else {
+            false
+        }
+    }
+
+    fn paste_command(&mut self, text: &str) {
+        if let Overlay::Command {
+            input, overflowed, ..
+        } = &mut self.overlay
+        {
+            if text.len() <= work_query::COMMAND_LIMIT - input.len() {
+                input.push_str(text);
+            } else {
+                *overflowed = true;
+                self.message = "Paste exceeds the command input size limit".into();
+            }
+        }
     }
 
     fn poll_outline(&mut self, vault: &mut Workspace) -> bool {

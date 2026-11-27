@@ -10,6 +10,7 @@ use anyhow::{Context, Result, bail};
 use chrono::{DateTime, FixedOffset};
 use chrono_tz::Tz;
 use mcbtodo_application::ProjectPlan;
+use mcbtodo_application::work_query::{MAX_RESULT_BYTES, QueryResult};
 use mcbtodo_domain::{
     CalendarItem, DependencyOperation, Id, InboxSummary, OutlineItem, Priority, WorkItem,
     WorkItemEvidence, WorkItemPlacement, WorkItemPlanningEdit, WorkItemStatus,
@@ -43,6 +44,38 @@ pub fn timer(paths: &WorkspacePaths, operation: TimerOperation) -> Result<TimerS
     match exchange(paths, request)? {
         Response::Status(status) => Ok(status),
         _ => bail!("unexpected response to timer request"),
+    }
+}
+
+pub fn query_work_items(
+    paths: &WorkspacePaths,
+    timezone: Tz,
+    as_of: chrono::DateTime<chrono::Utc>,
+    preset: Option<&str>,
+    query_json: Option<&str>,
+) -> Result<QueryResult> {
+    match exchange(
+        paths,
+        Request::QueryWorkItems {
+            timezone: timezone.name().into(),
+            as_of,
+            preset: preset.map(str::to_owned),
+            query_json: query_json.map(str::to_owned),
+        },
+    )
+    .context("WorkItem query requires a running daemon with query support")?
+    {
+        Response::WorkItemQuery { page } => {
+            if serde_json::to_vec(&page)?.len() > MAX_RESULT_BYTES {
+                bail!("daemon WorkItem query response exceeds the size limit");
+            }
+            let result: QueryResult = serde_json::from_value(page)?;
+            if result.timezone != timezone || result.as_of != as_of {
+                bail!("daemon WorkItem query response does not match the requested clock");
+            }
+            Ok(result)
+        }
+        _ => bail!("unexpected daemon WorkItem query response"),
     }
 }
 

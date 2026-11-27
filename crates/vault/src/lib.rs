@@ -24,11 +24,12 @@ use anyhow::{Context, Result, bail, ensure};
 use chrono_tz::Tz;
 use document::Metadata;
 use mcbtodo_domain::{
-    CalendarEntry, CalendarEvent, GraphError, Id, InboxEntry, Project, Task, TaskGraph, TaskStatus,
-    WorkItem, WorkItemFieldAvailability, WorkItemFieldCapabilities, WorkItemFieldCapability,
-    WorkItemFieldWriteSupport, WorkItemLinks, WorkItemLocation, WorkItemOutline, WorkItemReadiness,
-    WorkItemSource, WorkItemStatus, WorkUnit, WorkUnitStatus, recurrence::Reminder,
-    resolve_work_item_locations, time::DateSpan, validate_work_item_dependencies,
+    CalendarEntry, CalendarEvent, GraphError, Id, InboxEntry, Priority, Project, Task, TaskGraph,
+    TaskStatus, WorkItem, WorkItemFieldAvailability, WorkItemFieldCapabilities,
+    WorkItemFieldCapability, WorkItemFieldWriteSupport, WorkItemLinks, WorkItemLocation,
+    WorkItemOutline, WorkItemReadiness, WorkItemSource, WorkItemStatus, WorkUnit, WorkUnitStatus,
+    recurrence::Reminder, resolve_work_item_locations, time::DateSpan,
+    validate_work_item_dependencies,
 };
 
 #[derive(Debug)]
@@ -74,6 +75,23 @@ pub struct OutlineRow<'a> {
     pub project_id: Option<Id>,
     pub task_id: Option<Id>,
     pub work_item: Option<WorkItemOutline>,
+}
+
+/// The fields needed by the bounded WorkItem query, borrowed from one snapshot.
+pub struct WorkItemQueryRow<'a> {
+    pub id: Id,
+    pub title: &'a str,
+    pub revision: &'a Revision,
+    pub project_id: Option<Id>,
+    pub parent_id: Option<Id>,
+    pub source: WorkItemSource,
+    pub status: WorkItemStatus,
+    pub readiness: WorkItemReadiness,
+    pub priority: Priority,
+    pub tags: &'a [String],
+    pub estimated_minutes: Option<u32>,
+    pub planned_start: Option<chrono::DateTime<chrono::FixedOffset>>,
+    pub deadline: Option<mcbtodo_domain::time::Deadline>,
 }
 
 fn field_capabilities(item: &WorkItemOutline) -> WorkItemFieldCapabilities {
@@ -392,6 +410,70 @@ impl Vault {
         let mut row = self.outline_work_item_row(id)?;
         self.add_work_item_fields(id, row.work_item.as_mut()?);
         Some(row)
+    }
+
+    /// Iterates the unified UUID index without constructing an Outline or
+    /// cloning body, graph, Evidence or reservation data for each candidate.
+    pub fn work_item_query_rows(&self) -> impl Iterator<Item = WorkItemQueryRow<'_>> {
+        self.work_item_locations.iter().map(|(&id, location)| {
+            let (title, parent_id, source, status, priority, tags, estimate, start, deadline) =
+                if let Some(doc) = self.work_items.get(&id) {
+                    let item = &doc.data;
+                    (
+                        doc.title.as_str(),
+                        item.parent_id,
+                        WorkItemSource::Native,
+                        item.status,
+                        item.priority,
+                        item.tags.as_slice(),
+                        item.estimated_minutes.map(u32::from),
+                        item.planned_time.map(|span| span.start()),
+                        item.deadline,
+                    )
+                } else if let Some(doc) = self.tasks.get(&id) {
+                    let task = &doc.data;
+                    (
+                        doc.title.as_str(),
+                        None,
+                        WorkItemSource::LegacyTask,
+                        task.status.into(),
+                        task.priority,
+                        task.tags.as_slice(),
+                        None,
+                        None,
+                        task.deadline,
+                    )
+                } else {
+                    let doc = &self.units[&id];
+                    let unit = &doc.data;
+                    (
+                        doc.title.as_str(),
+                        Some(unit.parent_task_id),
+                        WorkItemSource::LegacyWorkUnit,
+                        unit.status.into(),
+                        unit.priority,
+                        unit.tags.as_slice(),
+                        unit.estimated_minutes,
+                        None,
+                        unit.deadline,
+                    )
+                };
+            WorkItemQueryRow {
+                id,
+                title,
+                revision: &self.revisions[&id],
+                project_id: location.project_id,
+                parent_id,
+                source,
+                status,
+                readiness: self.work_item_readiness(id).expect("validated WorkItem"),
+                priority,
+                tags,
+                estimated_minutes: estimate,
+                planned_start: start,
+                deadline,
+            }
+        })
     }
 
     fn add_work_item_fields(&self, id: Id, item: &mut WorkItemOutline) {

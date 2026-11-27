@@ -14,7 +14,10 @@ use chrono::NaiveDate;
 use chrono_tz::Tz;
 use crossterm::{
     cursor::Show,
-    event::{self, Event, KeyCode, KeyEventKind, KeyModifiers},
+    event::{
+        self, DisableBracketedPaste, EnableBracketedPaste, Event, KeyCode, KeyEventKind,
+        KeyModifiers,
+    },
     execute,
     terminal::{EnterAlternateScreen, LeaveAlternateScreen, disable_raw_mode, enable_raw_mode},
 };
@@ -23,8 +26,8 @@ use mcbtodo_platform::{AppConfig, AppConfigSnapshot, HomeViewPolicy, TuiTheme, W
 use ratatui::{DefaultTerminal, Terminal, backend::CrosstermBackend};
 
 use super::{
-    Action, State, View, Workspace, initial_view, keymap, proposal_review, render, screen_data,
-    screen_model, settings, theme, watch, workflow,
+    Action, Overlay, State, View, Workspace, initial_view, keymap, proposal_review, render,
+    screen_data, screen_model, settings, theme, watch, workflow,
 };
 
 enum TerminalHandoff {
@@ -153,7 +156,7 @@ pub fn run(
             .push_str("Saved view unavailable · Showing Month");
     }
     loop {
-        let (screen, mut terminal) = Screen::enter()?;
+        let (mut screen, mut terminal) = Screen::enter()?;
         let mut redraw = true;
         let handoff = loop {
             if let Some(active) = local_watcher.as_mut() {
@@ -176,6 +179,8 @@ pub fn run(
                 redraw |= state.refresh_external(root, &mut vault);
             }
             redraw |= state.poll_outline(&mut vault);
+            redraw |= state.poll_work_query(&vault, paths);
+            screen.set_command_paste(matches!(state.overlay, Overlay::Command { .. }))?;
             redraw |= state
                 .workflow
                 .poll(paths, state.view == View::Workflow, &mut state.message);
@@ -185,14 +190,22 @@ pub fn run(
                 redraw = false;
             }
             // Check workspace changes and query replies even when no keys are pressed.
-            if (local_watcher.is_some() || connected || state.workflow.has_pending_operation())
+            if (local_watcher.is_some()
+                || connected
+                || state.workflow.has_pending_operation()
+                || matches!(state.overlay, Overlay::WorkQuery(_)))
                 && !event::poll(Duration::from_millis(50))?
             {
                 continue;
             }
             redraw = true;
-            let Event::Key(key) = event::read()? else {
-                continue;
+            let key = match event::read()? {
+                Event::Key(key) => key,
+                Event::Paste(text) => {
+                    state.paste_command(&text);
+                    continue;
+                }
+                _ => continue,
             };
             if key.kind == KeyEventKind::Release {
                 continue;
@@ -307,20 +320,37 @@ pub fn run(
     }
 }
 
-struct Screen;
+struct Screen {
+    command_paste: bool,
+}
 
 impl Screen {
     fn enter() -> io::Result<(Self, DefaultTerminal)> {
         enable_raw_mode()?;
-        let screen = Self;
+        let screen = Self {
+            command_paste: false,
+        };
         execute!(io::stdout(), EnterAlternateScreen)?;
         let terminal = Terminal::new(CrosstermBackend::new(io::stdout()))?;
         Ok((screen, terminal))
+    }
+
+    fn set_command_paste(&mut self, enabled: bool) -> io::Result<()> {
+        if self.command_paste != enabled {
+            self.command_paste = enabled;
+            if enabled {
+                execute!(io::stdout(), EnableBracketedPaste)?;
+            } else {
+                execute!(io::stdout(), DisableBracketedPaste)?;
+            }
+        }
+        Ok(())
     }
 }
 
 impl Drop for Screen {
     fn drop(&mut self) {
+        let _ = self.set_command_paste(false);
         let _ = disable_raw_mode();
         let _ = execute!(io::stdout(), LeaveAlternateScreen, Show);
     }

@@ -1,4 +1,4 @@
-use std::{path::Path, rc::Rc};
+use std::{path::Path, rc::Rc, sync::Arc};
 
 use anyhow::Result;
 use chrono_tz::Tz;
@@ -9,7 +9,7 @@ use mcbtodo_vault::Vault;
 use super::daemon_views::DaemonViews;
 
 pub(super) enum Workspace {
-    Local(Box<Vault>),
+    Local(Arc<Vault>),
     Daemon {
         timezone: Tz,
         views: Box<DaemonViews>,
@@ -26,7 +26,7 @@ impl Workspace {
     }
 
     pub(super) fn load(root: &Path, timezone: Tz) -> Result<Self> {
-        Vault::load(root, timezone).map(|vault| Self::Local(Box::new(vault)))
+        Vault::load(root, timezone).map(|vault| Self::Local(Arc::new(vault)))
     }
 
     pub(super) fn daemon(timezone: Tz, paths: WorkspacePaths) -> Self {

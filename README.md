@@ -195,6 +195,28 @@ mcbtodo vault work-item-evidence --id WORK_ITEM_UUID
 
 清除字段可用 `clear-work-item-estimate` 和 `clear-work-item-plan`，同样需要 `--id` 和 `--revision`。在 TUI Outline 选中项后，可用 `:work-item estimate 45`、`:work-item plan START END`，或在 `estimate` 和 `plan` 后输入 `clear`。`:work-item evidence` 打开可滚动的 Evidence 面板，显示对应 Markdown 中记录的 Workflow Binding 和运行步骤引用。查询也支持 v1 WorkUnit。
 
+### 查询 WorkItem
+
+`mcbtodo query` 和 TUI 的 `:work-query` 读取同一套 WorkItem 字段，包含原生 v2、v1 Task 和 v1 WorkUnit。下列命令使用相同的上海时区与查询时刻。
+
+```sh
+mcbtodo --vault /path/to/vault --timezone Asia/Shanghai \
+  query --preset next --as-of 2026-11-24T15:30:00Z --json
+mcbtodo --vault /path/to/vault --timezone Asia/Shanghai tui
+```
+
+在 TUI 输入 `:work-query at 2026-11-24T15:30:00Z next`。通常可省略 `at` 或 `--as-of` 来使用当前时钟。用 `↑` / `↓` 或 `j` / `k` 选择，`r` 刷新，`Esc` 返回原视图。Linux 默认 Vault 的 TUI 通过 Daemon 读取，CLI 可显式指定 `--daemon`。该选项与 `--vault` 互斥。
+
+| 内建查询 | 选取范围 | 排序 |
+| --- | --- | --- |
+| `today` | 尚未结束且今天截止或计划今天开始 | 截止升序，优先级降序 |
+| `overdue` | 尚未结束且已过截止日期或时刻 | 截止升序，优先级降序 |
+| `next` | 就绪、未等待审核且计划已开始或未设置计划 | 优先级降序，截止升序 |
+| `waiting` | 尚未结束且等待审核或依赖受阻 | 截止升序，优先级降序 |
+| `completed` | 已完成 | 标题升序 |
+
+自定义筛选用 CLI 的 `--query-json`、TUI 的 `:work-query json …` 或 MCP 的 `query_work_items` 工具。JSON 可粘贴到 TUI 命令行。完整语法、缺省值和限制见查询契约。 [`WorkItem 查询契约`](docs/workitem-query.md)
+
 Linux 上，TUI 将默认 Vault 的 Task 捕获以及 Project、Deadline 和全天事件创建交给 `mcbtodo-daemon` 保存。服务未启动时表单会保留，启动服务后可以提交。若请求发出后连接中断，TUI 会提示核对对应的 UUID，再决定是否重试。显式选择其他 Vault 时，这些操作由前台直接保存。macOS 和 Windows 也走前台保存路径。
 
 将 `examples/vault/projects/` 作为项目和任务的编辑参考。每个项目目录包含 `project.md`、`tasks/*.md` 和 `units/*.md`。独立日历活动在 `calendar/*.md`，所有原生 WorkItem 在 `work-items/*.md`，未分类事项在 `inbox/*.md`。使用 `mcbtodo.project/v1`、`mcbtodo.task/v1`、`mcbtodo.work-unit/v1`、`mcbtodo.work-item/v2`、`mcbtodo.calendar-event/v1` 和 `mcbtodo.inbox-entry/v1` 作为 `schema`，为每个对象分配唯一 UUID，正文第一条非空行写 `# 标题`。在所属目录内修改文件名后，基于 UUID 的引用保持有效。`mcbtodo validate` 校验 YAML、时间范围、引用、归属、父项环和依赖环。读取和创建保留既有 v1 文件的字节。固定基线 `a429008` 的备份和恢复保留 v2 文件的原始字节。其 Outline 跳过 v2 记录，显示这些记录需要支持 v2 的版本。

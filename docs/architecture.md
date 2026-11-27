@@ -142,6 +142,14 @@ Linux 默认 Vault 的计划更新和 Evidence 查询使用类型化 IPC。Evide
 投影中选取绑定和步骤引用，沿用原有的响应结构。所有读取只访问 Vault 数据。
 v1 WorkUnit 完成与重放继续使用原有日志、Workflow Binding 和成功步骤校验。
 
+共享 WorkItem 查询直接迭代已验证 Vault 的 UUID 索引。筛选、有限 top-k、
+分组和 revision 读取发生在同一个快照上。CLI 本地和 MCP 每次请求加载一次，
+外部 Vault 的 TUI 后台线程持有已安装的 `Arc<Vault>`，默认 Linux Vault 的 TUI
+与显式 daemon CLI 则走同用户认证的有界连接线程。查询不会占用计时与工作流调度
+循环。TUI 每个会话最多有一次在途读取，以代数识别失效响应并按 UUID 恢复选择。
+同一快照与时钟产生相同的有序页。现有 Outline、日历、搜索及详细列表仍使用各自
+的投影。 [查询契约](workitem-query.md)
+
 截止日期表单接收已读出的日期和 revision，表单按键只改变草稿或发出刷新和
 提交动作。TUI 交互循环处理打开、刷新和提交，连接会话通过 Daemon 查询和提交，
 本地会话通过 Application 执行对应操作。修订冲突后按 `r` 从当前数据来源

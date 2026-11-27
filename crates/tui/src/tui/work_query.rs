@@ -1,0 +1,360 @@
+//! Read-only query panel. The session owns at most one background read.
+
+use std::{
+    sync::{
+        Arc,
+        mpsc::{self, Receiver, TryRecvError},
+    },
+    thread,
+    time::{Duration, Instant},
+};
+
+use anyhow::Result;
+use chrono::{DateTime, Utc};
+use crossterm::event::KeyCode;
+use mcbtodo_application::work_query::{self, GroupKey, QueryContext, QueryResult, ValidatedQuery};
+use mcbtodo_domain::{Id, WorkItemReadiness};
+use mcbtodo_platform::WorkspacePaths;
+
+use super::Workspace;
+
+pub(super) const COMMAND_LIMIT: usize = work_query::MAX_QUERY_BYTES + 128;
+const REFRESH_INTERVAL: Duration = Duration::from_secs(60);
+
+pub(super) struct Request {
+    source: Source,
+    as_of: Option<DateTime<Utc>>,
+    query: Arc<ValidatedQuery>,
+}
+
+#[derive(Clone)]
+enum Source {
+    Preset(String),
+    Json(Arc<str>),
+}
+
+impl Request {
+    pub(super) fn parse(input: &str) -> Result<Self, String> {
+        let usage = "Usage: work-query [at RFC3339] today|overdue|next|waiting|completed|json SPEC";
+        let (first, remaining) = split(input);
+        let (as_of, input) = if first == "at" {
+            let (clock, query) = split(remaining);
+            let instant = DateTime::parse_from_rfc3339(clock)
+                .map_err(|_| "Use an RFC 3339 as-of instant with an explicit offset")?;
+            (Some(instant.to_utc()), query)
+        } else {
+            (None, input)
+        };
+        let (head, tail) = split(input);
+        let (source, query) = if head == "json" {
+            let query = work_query::parse(None, Some(tail)).map_err(|error| error.to_string())?;
+            (Source::Json(Arc::from(tail)), query)
+        } else if !head.is_empty() && tail.trim().is_empty() {
+            let query = work_query::parse(Some(head), None).map_err(|error| error.to_string())?;
+            (Source::Preset(head.to_owned()), query)
+        } else {
+            return Err(usage.into());
+        };
+        Ok(Self {
+            source,
+            as_of,
+            query: Arc::new(query),
+        })
+    }
+}
+
+pub(super) fn split(input: &str) -> (&str, &str) {
+    let input = input.trim_start();
+    input.split_once(char::is_whitespace).unwrap_or((input, ""))
+}
+
+type Reply = Result<QueryResult, String>;
+
+#[derive(Default)]
+pub(super) struct Loader {
+    pending: Option<(u64, Receiver<Reply>)>,
+    generation: u64,
+}
+
+pub(super) struct Panel {
+    request: Request,
+    pub(super) page: Option<Reply>,
+    selected: Option<Id>,
+    requested_at: Option<Instant>,
+    timezone: Option<chrono_tz::Tz>,
+}
+
+impl Panel {
+    pub(super) fn new(request: Request) -> Self {
+        Self {
+            request,
+            page: None,
+            selected: None,
+            requested_at: None,
+            timezone: None,
+        }
+    }
+
+    pub(super) fn label(&self) -> &str {
+        match &self.request.source {
+            Source::Preset(name) => name,
+            Source::Json(_) => "custom",
+        }
+    }
+
+    pub(super) fn invalidate(&mut self, loader: &mut Loader) {
+        loader.generation = loader.generation.wrapping_add(1);
+        self.requested_at = None;
+        self.page = None;
+    }
+
+    pub(super) fn poll(
+        &mut self,
+        loader: &mut Loader,
+        vault: &Workspace,
+        paths: &WorkspacePaths,
+    ) -> bool {
+        let timezone = vault.timezone();
+        let now = Instant::now();
+        if self.timezone != Some(timezone)
+            || self.request.as_of.is_none()
+                && self
+                    .requested_at
+                    .is_some_and(|started| now.duration_since(started) >= REFRESH_INTERVAL)
+        {
+            self.invalidate(loader);
+            self.timezone = Some(timezone);
+        }
+        if let Some((generation, receiver)) = &loader.pending {
+            let result = match receiver.try_recv() {
+                Ok(reply) => reply,
+                Err(TryRecvError::Empty) => return false,
+                Err(TryRecvError::Disconnected) => Err("WorkItem query worker stopped".into()),
+            };
+            let current = *generation == loader.generation;
+            loader.pending = None;
+            if current {
+                self.install(result);
+                return true;
+            }
+        }
+        if self.requested_at.is_some() {
+            return false;
+        }
+        self.requested_at = Some(now);
+        let as_of = self.request.as_of.unwrap_or_else(Utc::now);
+        let local = match vault {
+            Workspace::Local(snapshot) => Some(Arc::clone(snapshot)),
+            Workspace::Daemon { .. } => None,
+        };
+        let paths = paths.clone();
+        let query = Arc::clone(&self.request.query);
+        let source = self.request.source.clone();
+        let (sender, receiver) = mpsc::channel();
+        let run = move || {
+            let reply = (|| -> Result<QueryResult> {
+                if let Some(snapshot) = local {
+                    let context = QueryContext::new(timezone, as_of)?;
+                    work_query::query_work_items(&snapshot, &query, context)?.into_result()
+                } else {
+                    let (preset, json) = match &source {
+                        Source::Preset(preset) => (Some(preset.as_str()), None),
+                        Source::Json(json) => (None, Some(json.as_ref())),
+                    };
+                    mcbtodo_client::daemon_client::query_work_items(
+                        &paths, timezone, as_of, preset, json,
+                    )
+                }
+            })();
+            let _ = sender.send(reply.map_err(|error| format!("{error:#}")));
+        };
+        match thread::Builder::new()
+            .name("work-item-query".into())
+            .spawn(run)
+        {
+            Ok(_) => loader.pending = Some((loader.generation, receiver)),
+            Err(error) => self.install(Err(format!("Cannot start WorkItem query: {error}"))),
+        }
+        true
+    }
+
+    fn install(&mut self, result: Reply) {
+        if let Ok(page) = &result {
+            let mut ids = page
+                .groups
+                .iter()
+                .flat_map(|group| group.rows.iter().map(|row| row.id));
+            let first = ids.next();
+            if self.selected != first && !ids.any(|id| Some(id) == self.selected) {
+                self.selected = first;
+            }
+        }
+        self.page = Some(result);
+    }
+
+    pub(super) fn navigate(&mut self, key: KeyCode) {
+        let Some(Ok(page)) = &self.page else { return };
+        let ids: Vec<_> = page
+            .groups
+            .iter()
+            .flat_map(|group| group.rows.iter().map(|row| row.id))
+            .collect();
+        let row = ids
+            .iter()
+            .position(|id| Some(*id) == self.selected)
+            .unwrap_or_default();
+        let last = ids.len().saturating_sub(1);
+        let index = match key {
+            KeyCode::Up | KeyCode::Char('k') => row.saturating_sub(1),
+            KeyCode::Down | KeyCode::Char('j') => row.saturating_add(1).min(last),
+            KeyCode::PageUp => row.saturating_sub(10),
+            KeyCode::PageDown => row.saturating_add(10).min(last),
+            KeyCode::Home => 0,
+            KeyCode::End => last,
+            _ => return,
+        };
+        self.selected = ids.get(index).copied();
+    }
+
+    pub(super) fn display(&self) -> Display {
+        let result = match &self.page {
+            None => return Display::Message("Loading WorkItems…".into()),
+            Some(Err(error)) => return Display::Message(format!("Query failed · {error}")),
+            Some(Ok(result)) if result.groups.is_empty() => {
+                return Display::Message("No matching WorkItems".into());
+            }
+            Some(Ok(result)) => result,
+        };
+        let mut rows = Vec::new();
+        let mut selected = 0;
+        for group in &result.groups {
+            if let Some(key) = group.key {
+                let title = match key {
+                    GroupKey::Project { value: Some(id) } => format!("Project {id}"),
+                    GroupKey::Project { value: None } => "Unassigned".into(),
+                    GroupKey::Status { value } => format!("Status {value:?}"),
+                    GroupKey::Priority { value } => format!("Priority {value:?}"),
+                };
+                rows.push((true, title));
+            }
+            for row in &group.rows {
+                if Some(row.id) == self.selected {
+                    selected = rows.len();
+                }
+                let reason = match &row.readiness {
+                    WorkItemReadiness::Blocked { prerequisite_ids } => {
+                        format!(" · blocked ({})", prerequisite_ids.len())
+                    }
+                    _ => String::new(),
+                };
+                rows.push((
+                    false,
+                    format!("{} · {:?}{reason} · {}", row.title, row.status, row.id),
+                ));
+            }
+        }
+        if result.has_more {
+            rows.push((true, "More matches · Narrow the query".into()));
+        }
+        Display::Rows { rows, selected }
+    }
+}
+
+pub(super) enum Display {
+    Message(String),
+    Rows {
+        rows: Vec<(bool, String)>,
+        selected: usize,
+    },
+}
+
+#[cfg(test)]
+mod tests {
+    use std::path::Path;
+
+    use super::*;
+
+    const CLOCK: &str = "2026-11-24T15:30:00Z";
+    const ZONE: chrono_tz::Tz = chrono_tz::Asia::Shanghai;
+
+    fn workspace() -> Workspace {
+        Workspace::load(
+            Path::new(concat!(
+                env!("CARGO_MANIFEST_DIR"),
+                "/../../tests/fixtures/workitem-query/vault"
+            )),
+            ZONE,
+        )
+        .unwrap()
+    }
+
+    #[test]
+    fn invalidation_discards_old_reply_and_refresh_keeps_uuid_focus() {
+        let vault = workspace();
+        let paths = WorkspacePaths::from_home(tempfile::tempdir().unwrap().path().to_owned());
+        let mut loader = Loader::default();
+        let mut panel = Panel::new(Request::parse(&format!("at {CLOCK} today")).unwrap());
+        panel.timezone = Some(ZONE);
+        let Workspace::Local(snapshot) = &vault else {
+            unreachable!();
+        };
+        let result = work_query::query_work_items(
+            snapshot,
+            &panel.request.query,
+            QueryContext::new(ZONE, CLOCK.parse().unwrap()).unwrap(),
+        )
+        .unwrap()
+        .into_result()
+        .unwrap();
+        panel.install(Ok(result));
+        panel.navigate(KeyCode::Down);
+        let selected = panel.selected;
+        assert_eq!(
+            selected.unwrap().to_string(),
+            "46000000-0000-4000-8000-000000000001"
+        );
+
+        let (sender, receiver) = mpsc::channel();
+        loader.pending = Some((loader.generation, receiver));
+        panel.invalidate(&mut loader);
+        assert!(!panel.poll(&mut loader, &vault, &paths));
+        sender.send(Err("stale response".into())).unwrap();
+        assert!(panel.poll(&mut loader, &vault, &paths));
+        assert!(panel.page.is_none());
+        let (generation, receiver) = loader.pending.take().unwrap();
+        assert_eq!(generation, loader.generation);
+        let mut result = receiver
+            .recv_timeout(Duration::from_secs(2))
+            .unwrap()
+            .unwrap();
+        result.groups[0].rows.reverse();
+        panel.install(Ok(result));
+        assert_eq!(panel.selected, selected);
+    }
+
+    #[test]
+    fn elapsed_interval_refreshes_live_queries_but_keeps_frozen_queries() {
+        let vault = workspace();
+        let paths = WorkspacePaths::from_home(tempfile::tempdir().unwrap().path().to_owned());
+        for (input, live) in [
+            (String::from("today"), true),
+            (format!("at {CLOCK} today"), false),
+        ] {
+            let mut panel = Panel::new(Request::parse(&input).unwrap());
+            let mut loader = Loader::default();
+            panel.timezone = Some(ZONE);
+            panel.requested_at = Some(Instant::now() - REFRESH_INTERVAL);
+            assert_eq!(panel.poll(&mut loader, &vault, &paths), live);
+            if let Some((_, receiver)) = loader.pending {
+                let result = receiver
+                    .recv_timeout(Duration::from_secs(2))
+                    .unwrap()
+                    .unwrap();
+                assert_eq!(result.timezone, ZONE);
+                assert_ne!(result.as_of, CLOCK.parse::<DateTime<Utc>>().unwrap());
+            } else {
+                assert!(!live);
+            }
+        }
+    }
+}

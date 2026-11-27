@@ -23,6 +23,7 @@ pub(super) enum Command {
     SetWorkItemStatus(WorkItemStatus),
     EditWorkItemPlanning(WorkItemPlanningEdit),
     WorkItemEvidence,
+    WorkQuery(super::work_query::Request),
     TimeBlock,
     GraphDependencies(DependencyOperation),
     Workflow(WorkflowCommand),
@@ -30,6 +31,10 @@ pub(super) enum Command {
 
 impl Command {
     pub(super) fn parse(input: &str) -> Result<Self, String> {
+        let (head, tail) = super::work_query::split(input);
+        if head == "work-query" {
+            return super::work_query::Request::parse(tail).map(Self::WorkQuery);
+        }
         let parts = input.split_whitespace().collect::<Vec<_>>();
         match parts.as_slice() {
             ["q" | "quit"] => Ok(Self::Quit),

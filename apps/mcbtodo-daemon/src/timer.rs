@@ -81,6 +81,7 @@ impl Timer {
                 | Request::FocusReport { .. }
                 | Request::Calendar { .. }
                 | Request::Outline { .. }
+                | Request::QueryWorkItems { .. }
                 | Request::DocumentSource { .. }
                 | Request::DeadlineContext { .. }
                 | Request::SetDeadline { .. }

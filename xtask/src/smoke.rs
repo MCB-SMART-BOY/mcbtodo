@@ -29,8 +29,10 @@ use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
 
 mod vault_journey;
+mod work_query;
 mod workflow_history;
 pub(crate) use vault_journey::run as vault_journey;
+pub(crate) use work_query::run as work_query;
 pub(crate) use workflow_history::run as workflow_history;
 
 const GRAPH: &str = r##"

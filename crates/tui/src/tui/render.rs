@@ -17,6 +17,7 @@ use super::{
         TimelineScreenModel, WorkflowPanel,
     },
     theme::Theme,
+    work_query::Display as QueryDisplay,
 };
 
 pub(super) fn draw(frame: &mut Frame<'_>, model: &ScreenModel<'_>, theme: Theme) {
@@ -164,6 +165,35 @@ pub(super) fn draw(frame: &mut Frame<'_>, model: &ScreenModel<'_>, theme: Theme)
             } else {
                 "Esc back  ↑↓ scroll  PgUp/Dn page  Home/End"
             }
+        }
+        Content::WorkQuery(display) => {
+            let block = theme.panel(" WorkItem query ");
+            match display {
+                QueryDisplay::Message(message) => frame.render_widget(
+                    Paragraph::new(message.replace(char::is_control, " "))
+                        .block(content_panel(block, body))
+                        .wrap(Wrap { trim: true }),
+                    body,
+                ),
+                QueryDisplay::Rows { rows, selected } => render_list(
+                    frame,
+                    body,
+                    rows.iter()
+                        .map(|(heading, label)| {
+                            let line = Line::raw(label.replace(char::is_control, " "));
+                            ListItem::new(if *heading {
+                                line.style(theme.accent())
+                            } else {
+                                line
+                            })
+                        })
+                        .collect(),
+                    *selected,
+                    block,
+                    theme,
+                ),
+            }
+            "Esc back  ↑↓ select  r reload"
         }
         Content::WorkItemEvidence { viewport, text } => {
             viewport.draw(frame, body, " WorkItem Evidence ", text, theme);

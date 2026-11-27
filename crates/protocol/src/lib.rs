@@ -49,6 +49,15 @@ pub enum Request {
     Outline {
         timezone: String,
     },
+    /// One bounded WorkItem query page from the default Vault.
+    QueryWorkItems {
+        timezone: String,
+        as_of: DateTime<Utc>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        preset: Option<String>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        query_json: Option<String>,
+    },
     /// Locate the source Markdown for a document on the local host.
     DocumentSource {
         id: Uuid,
@@ -200,6 +209,10 @@ pub enum Response {
     Outline {
         items: Vec<OutlineItem>,
         more: bool,
+    },
+    WorkItemQuery {
+        /// The application owns this versioned query surface.
+        page: serde_json::Value,
     },
     DocumentSource {
         /// Exact Unix path bytes, including non-UTF-8 filenames.

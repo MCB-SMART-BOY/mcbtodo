@@ -14,7 +14,7 @@ use super::{
     deadline, picker,
     review::ReviewViewport,
     screen_data::{ScreenData, ViewRows},
-    settings, timeline,
+    settings, timeline, work_query,
 };
 use mcbtodo_client::calendar_format;
 
@@ -96,6 +96,7 @@ impl ScreenChrome {
                 "INSERT".into()
             }
             Overlay::Proposals => "REVIEW".into(),
+            Overlay::WorkQuery(_) => "QUERY".into(),
             _ if state.view == View::Graph => state.graph_selection.as_ref().map_or_else(
                 || "NORMAL".into(),
                 |selection| format!("SELECT · {} nodes", selection.len()),
@@ -150,6 +151,12 @@ impl ScreenChrome {
                 },
             };
             (title, String::new(), subtitle.into())
+        } else if let Overlay::WorkQuery(panel) = &state.overlay {
+            (
+                "WorkItems",
+                format!(" · {}", panel.label()),
+                timezone.to_string(),
+            )
         } else if state.view == View::Workflow {
             (state.view.label(), " runs".into(), "Local daemon".into())
         } else if state.view.uses_dates() && start != end {
@@ -210,6 +217,7 @@ pub(super) enum Content<'a> {
         message: String,
     },
     OutlineLoading,
+    WorkQuery(work_query::Display),
     Workflow(WorkflowScreenModel<'a>),
     Menu {
         title: &'static str,
@@ -649,6 +657,7 @@ impl<'a> ScreenModel<'a> {
                 viewport,
                 text: shortcuts::help(&state.keymap).join("\n"),
             },
+            ScreenData::WorkQuery(panel) => Content::WorkQuery(panel.display()),
             ScreenData::WorkItemEvidence(viewport, text) => {
                 Content::WorkItemEvidence { viewport, text }
             }

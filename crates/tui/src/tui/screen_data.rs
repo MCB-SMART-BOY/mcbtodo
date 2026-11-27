@@ -8,7 +8,7 @@ use mcbtodo_domain::Id;
 
 use super::{
     Overlay, State, View, Workspace, creation, deadline, graph, picker, review::ReviewViewport,
-    settings, time_block, workflow,
+    settings, time_block, work_query, workflow,
 };
 
 pub(super) enum ScreenData<'a> {
@@ -26,6 +26,7 @@ pub(super) enum ScreenData<'a> {
     Proposals,
     Help(&'a ReviewViewport),
     WorkItemEvidence(&'a ReviewViewport, &'a str),
+    WorkQuery(&'a work_query::Panel),
 }
 
 pub(super) enum ViewRows {
@@ -76,6 +77,7 @@ impl<'a> ScreenData<'a> {
                 from_proposals: true,
                 ..
             } => Self::Proposals,
+            Overlay::WorkQuery(panel) => Self::WorkQuery(panel),
             Overlay::Help(viewport) => Self::Help(viewport),
             Overlay::WorkItemEvidence { viewport, text } => Self::WorkItemEvidence(viewport, text),
         }

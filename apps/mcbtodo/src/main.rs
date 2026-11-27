@@ -16,11 +16,14 @@ use std::{
 };
 
 use anyhow::{Context, Result, bail, ensure};
-use chrono::{NaiveDate, Utc};
+use chrono::{DateTime, FixedOffset, NaiveDate, Utc};
 use chrono_tz::Tz;
 use clap::{Parser, Subcommand};
 use icalendar::{Calendar as IcalCalendar, Component, Event as IcalEvent, EventLike, Todo};
-use mcbtodo_application::{CalendarItem, VaultCommands, VaultQueries};
+use mcbtodo_application::{
+    CalendarItem, VaultCommands, VaultQueries,
+    work_query::{self, QueryContext, QueryResult},
+};
 use mcbtodo_client::{
     agent_discovery, calendar_format, daemon_client, parse_day, proposal, timer_label,
 };
@@ -69,6 +72,24 @@ enum Command {
         /// Query the Linux daemon's default Vault.
         #[arg(long)]
         daemon: bool,
+    },
+    /// Filter, sort and group native and legacy WorkItems from one Vault snapshot.
+    #[command(group(clap::ArgGroup::new("query_input").required(true).args(["preset", "query_json"])))]
+    Query {
+        /// Built-in query (today, overdue, next, waiting, completed).
+        #[arg(long)]
+        preset: Option<String>,
+        /// Version 1 query AST as a UTF-8 JSON argument.
+        #[arg(long)]
+        query_json: Option<String>,
+        /// Freeze the clock at an RFC 3339 instant with explicit offset.
+        #[arg(long)]
+        as_of: Option<DateTime<FixedOffset>>,
+        /// Query the Linux daemon's default Vault.
+        #[arg(long)]
+        daemon: bool,
+        #[arg(long)]
+        json: bool,
     },
     /// Show the selected day's calendar projection.
     Calendar {
@@ -290,6 +311,36 @@ fn run(cli: Cli) -> Result<()> {
                 vault_cli::run_without_snapshot(command, &root, timezone, &paths)?;
             }
         }
+        Command::Query {
+            preset,
+            query_json,
+            as_of,
+            daemon,
+            json,
+        } => {
+            let query = work_query::parse(preset.as_deref(), query_json.as_deref())?;
+            let as_of = as_of.map_or_else(Utc::now, |value| value.to_utc());
+            ensure!(
+                !daemon || location.root_override.is_none(),
+                "--daemon queries the default Vault and cannot be combined with --vault"
+            );
+            let (root, timezone) = location.resolve(&paths)?;
+            let context = QueryContext::new(timezone, as_of)?;
+            let result = if daemon {
+                daemon_client::query_work_items(
+                    &paths,
+                    timezone,
+                    as_of,
+                    preset.as_deref(),
+                    query_json.as_deref(),
+                )?
+            } else {
+                VaultQueries::new(root, timezone)
+                    .query_work_items(&query, context)?
+                    .into_result()?
+            };
+            print_work_query(result, json)?;
+        }
         Command::Outline { daemon } => {
             ensure!(
                 !daemon || location.root_override.is_none(),
@@ -442,6 +493,27 @@ pub(crate) fn require_default_focus_vault(paths: &WorkspacePaths, root: &Path) -
             "focus sessions can only reference WorkUnits in the default Vault ({})",
             default.display(),
         );
+    }
+    Ok(())
+}
+
+fn print_work_query(result: QueryResult, json: bool) -> Result<()> {
+    if json {
+        serde_json::to_writer(io::stdout().lock(), &result)?;
+        println!();
+        return Ok(());
+    }
+    for group in result.groups {
+        if let Some(key) = group.key {
+            println!("[{}]", serde_json::to_string(&key)?);
+        }
+        for row in group.rows {
+            let title = row.title.replace(char::is_control, " ");
+            println!("{}  {}  {}", row.id, row.status.as_str(), title);
+        }
+    }
+    if result.has_more {
+        println!("More matching WorkItems · narrow the filter");
     }
     Ok(())
 }

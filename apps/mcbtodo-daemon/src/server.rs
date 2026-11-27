@@ -196,10 +196,14 @@ impl Server {
             }
         } else {
             match self.endpoint.listener.accept() {
-                Ok((stream, _)) => match Connection::start(stream) {
-                    Ok(connection) => self.connection = Some(connection),
-                    Err(error) => eprintln!("mcbtodo-daemon: starting local connection: {error}"),
-                },
+                Ok((stream, _)) => {
+                    match Connection::start(stream, self.workspace.paths().clone()) {
+                        Ok(connection) => self.connection = Some(connection),
+                        Err(error) => {
+                            eprintln!("mcbtodo-daemon: starting local connection: {error}")
+                        }
+                    }
+                }
                 Err(error)
                     if matches!(
                         error.kind(),
@@ -221,6 +225,7 @@ impl Server {
                 timezone,
             } => query_calendar(self.workspace.paths(), start, through, &timezone),
             Request::Outline { timezone } => query_outline(self.workspace.paths(), &timezone),
+            Request::QueryWorkItems { .. } => unreachable!("handled by the connection lane"),
             Request::DocumentSource { id } => query_document_source(self.workspace.paths(), id),
             Request::DeadlineContext { id } => query_deadline(self.workspace.paths(), id),
             Request::WorkItemEvidence { item_id } => {
@@ -550,6 +555,55 @@ fn query_calendar(
             Response::Error {
                 code: ErrorCode::Internal,
                 message: "could not load the default Vault calendar; check the daemon log".into(),
+            }
+        }
+    }
+}
+
+fn query_work_items(
+    paths: &WorkspacePaths,
+    timezone: &str,
+    as_of: chrono::DateTime<chrono::Utc>,
+    preset: Option<&str>,
+    query_json: Option<&str>,
+) -> Response {
+    use mcbtodo_application::work_query::{self, QueryContext};
+    let validate = || -> Result<_> {
+        let timezone = timezone
+            .parse::<Tz>()
+            .map_err(|_| anyhow::anyhow!("expected an IANA timezone"))?;
+        let query = work_query::parse(preset, query_json)?;
+        let context = QueryContext::new(timezone, as_of)?;
+        Ok((timezone, query, context))
+    };
+    let (timezone, query, context) = match validate() {
+        Ok(request) => request,
+        Err(error) => {
+            return Response::Error {
+                code: ErrorCode::InvalidRequest,
+                message: error.to_string(),
+            };
+        }
+    };
+    let result = VaultQueries::new(paths.vault_root(), timezone)
+        .query_work_items(&query, context)
+        .and_then(|page| Ok(serde_json::from_slice(page.json())?));
+    match result {
+        Ok(page) => Response::WorkItemQuery { page },
+        Err(error)
+            if error.is::<work_query::InvalidDateRange>()
+                || error.is::<work_query::ResultTooLarge>() =>
+        {
+            Response::Error {
+                code: ErrorCode::InvalidRequest,
+                message: error.to_string(),
+            }
+        }
+        Err(error) => {
+            eprintln!("mcbtodo-daemon: WorkItem query: {error:#}");
+            Response::Error {
+                code: ErrorCode::Internal,
+                message: "could not query the default Vault; check the daemon log".into(),
             }
         }
     }

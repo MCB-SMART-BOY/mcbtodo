@@ -2342,3 +2342,27 @@ approval and ignored both reject entry points. Confirmation published the
 reviewed revision. The focused tests also cover Pending, other Applying, and
 terminal states. The six review-conflict PTY cases passed again.
 `MCBTODO_REQUIRE_SANDBOX=1 cargo xtask check` passed 743 tests.
+
+## Shared WorkItem query slice (2026-11-27)
+
+The candidate starts at Phase 1 commit `00b980511a9ba963260c4a2f4f76318101e49f90`.
+The Phase 1 index exposes six canonical states across native and legacy WorkItems,
+effective Project, direct parent, readiness, and revision. Native planning supplies
+`planned_time.start`. The query applies five built-in views and the V1 filter, sort,
+and group rules to the same index. [Query contract](workitem-query.md)
+
+On Linux AArch64, `smoke-work-query` checked ten frozen cases across local CLI,
+daemon CLI and MCP at full JSON equality. Twenty PTYs returned the same ordered
+UUIDs and group placement. Additional PTYs covered the 28×6 layout, an empty
+result, and a disconnected daemon. The daemon passed a 32,360-byte page and
+returned an explicit error with empty stdout above the page limit. The smoke
+compared the temporary Vault trees and file digests and verified the empty
+proposal queue. The systemd smoke and example Vault validation also passed.
+[Fixture](../tests/fixtures/workitem-query/README.md) · [Executable smoke](../xtask/src/smoke/work_query.rs)
+
+The item 11 synthetic Vault yielded 32,500 WorkItems for timing. A release CLI
+process with the OS file cache warm measured P95 591.938 ms over 20 samples.
+Executing the same query in process against one installed snapshot measured
+P95 7.129 ms over 100 samples, including compact serialization. Item 11's
+launch-to-visible-Outline, input-response and cached-redraw measurements cover
+different portions of the system. [Timing recipe](../benchmarks/workitem-query/README.md)

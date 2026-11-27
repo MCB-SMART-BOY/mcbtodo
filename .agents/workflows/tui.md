@@ -334,6 +334,15 @@ Check that completion unblocks the dependent, reopening reblocks it, and
 cancellation leaves the prerequisite unsatisfied. Test stale and invalid
 writes against the same fixture and verify the v1 completion journal.
 
+For `:work-query`, run `cargo xtask smoke-work-query` after building the
+CLI and Daemon. Compare ordered UUIDs and group placement in local and
+connected PTYs against the same frozen CLI and MCP requests. Check the
+28×6 layout, empty results, and explicit errors when the service is absent.
+Keep bracketed paste scoped to the command prompt. A rejected oversized input
+must never submit its retained prefix. For refreshes, discard responses from
+older generations, keep the selected UUID when it remains present, and apply
+the minute refresh only to queries that use the live clock.
+
 ## Verification
 
 Run focused TUI tests and the complete workspace checks.
