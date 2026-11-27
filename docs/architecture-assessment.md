@@ -517,8 +517,13 @@ The Linux default Vault has a typed calendar query over the existing local
 socket. The Daemon loads a fresh validated snapshot in the requested display
 timezone and reuses the application projection. The CLI exposes the route
 with `calendar --daemon`. The protocol carries an inclusive date window and
-returns whole occurrences. An oversized result produces an IPC error.
-Protocol and socket regressions cover the four occurrence shapes, immediate
+returns whole occurrences. As verified on November 25, 2026, the v1
+`calendar_stream` request opts in to ordered chunks from the same snapshot
+with the existing 64 KiB per-frame limit. The client delivers rows after the
+final frame and discards them on a transport or response error. Legacy
+`calendar` requests still receive a single frame or the original size error.
+New clients fall back once when the old Daemon rejects the new request as
+unknown. Protocol and socket regressions cover the four occurrence shapes, immediate
 read after publication, recurring events across local dates, invalid windows,
 an invalid Vault and oversized results. The systemd smoke reads the events,
 Project dates and time blocks saved in the TUI through this route.
@@ -531,6 +536,10 @@ verifies that selection follows the occurrence when a manual refresh reorders
 the rows. A failed query leaves navigation available and the calendar shows
 the service error. The systemd smoke opens a new TUI on the continuation day
 of a saved all-day event and reads it in Day view.
+
+The large-Vault acceptance compares Day, Week, and Month rows with the exact
+application projection and drives release binaries in a Linux PTY.
+[Item 25 report and reproduction commands](../benchmarks/calendar-month/REPORT.md).
 
 ### Shared Outline query over local IPC
 

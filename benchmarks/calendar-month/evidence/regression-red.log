@@ -1,0 +1,19 @@
+   Compiling mcbtodo-daemon v0.1.0 (/home/example/orca/workspaces/mcbtodo/calendar-month-large-vault/apps/mcbtodo-daemon)
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 1.75s
+     Running unittests src/main.rs (target/debug/build/mcbtodo-daemon/5dc10802a8d871aa/out/mcbtodo_daemon-5dc10802a8d871aa)
+
+running 1 test
+
+thread 'server::tests::calendar_returns_all_rows_in_projection_order' (97296) panicked at apps/mcbtodo-daemon/src/server_tests.rs:508:9:
+expected complete calendar, got Error { code: InvalidRequest, message: "calendar result exceeds the IPC size limit; try a smaller date range" }
+note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+test server::tests::calendar_returns_all_rows_in_projection_order ... FAILED
+
+failures:
+
+failures:
+    server::tests::calendar_returns_all_rows_in_projection_order
+
+test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 113 filtered out; finished in 0.09s
+
+error: test failed, to rerun pass `-p mcbtodo-daemon --bin mcbtodo-daemon`

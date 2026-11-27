@@ -49,7 +49,7 @@ fn daemon_calendar_uses_the_same_rows_for_render_selection_and_refresh() -> Resu
     use std::{os::unix::net::UnixListener, thread};
 
     use mcbtodo_domain::time::DateSpan;
-    use mcbtodo_protocol::{Request, Response, wire};
+    use mcbtodo_protocol::{Request, wire};
 
     let home = tempfile::tempdir()?;
     let paths = WorkspacePaths::from_home(home.path().to_path_buf());
@@ -77,10 +77,10 @@ fn daemon_calendar_uses_the_same_rows_for_render_selection_and_refresh() -> Resu
             stream.set_read_timeout(Some(Duration::from_secs(1)))?;
             assert!(matches!(
                 wire::read(&mut stream)?,
-                Request::Calendar { start: from, through: to, timezone }
+                Request::CalendarStream { start: from, through: to, timezone }
                     if from == start && to == through && timezone == "UTC"
             ));
-            wire::write(&mut stream, &Response::Calendar { items })?;
+            wire::write_calendar(&mut stream, items)?;
         }
         Ok(())
     });
