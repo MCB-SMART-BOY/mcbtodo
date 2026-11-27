@@ -52,7 +52,7 @@ record agent cargo xtask agent validate
 record example env HOME="$run_dir/example-home" "$bin_dir/mcbtodo" \
     --vault examples/vault --timezone Asia/Shanghai validate
 record fault cargo test --locked -p mcbtodo-client --lib proposal::tests
-record backup cargo test --locked -p mcbtodo --bin mcbtodo backup_tests::
+record backup cargo test --locked -p mcbtodo --bin mcbtodo backup::tests::
 record inbox cargo xtask smoke-vault-journey --bin-dir "$bin_dir" --baseline-bin-dir "$baseline_bin_dir"
 record sandbox cargo xtask smoke --bin-dir "$bin_dir" --sandbox
 record refs bash -ec 'git rev-parse HEAD main origin/main; git diff --check; test -z "$(git status --porcelain)"'

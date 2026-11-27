@@ -112,7 +112,7 @@ pub(crate) fn run(root: &Path, bin_dir: &Path, baseline_bin_dir: Option<&Path>) 
         );
     }
     ensure!(
-        smoke.mcp_call(TRIAGE, competing)?["proposal_id"] == STALE,
+        smoke.mcp_call(TRIAGE, competing.clone())?["proposal_id"] == STALE,
         "missing competing proposal receipt"
     );
     ensure!(
