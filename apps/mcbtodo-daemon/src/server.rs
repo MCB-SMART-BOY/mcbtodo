@@ -382,7 +382,7 @@ impl Server {
                 revision,
                 edit,
             } => write_in_vault(
-                self.runtime.paths(),
+                self.workspace.paths(),
                 "WorkItem dependency",
                 item_id,
                 |commands| commands.edit_work_item_dependency(item_id, &revision, edit, true),
