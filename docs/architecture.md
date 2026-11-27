@@ -82,6 +82,12 @@ Project→Task→WorkUnit 文档共用 Vault 的 UUID 去重、revision 和快�
 路径冲突和引用，并委托 SQLite 适配器从临时副本读取完成 journal。预览
 保持 Markdown 和运行状态不变，所有工作区历史核对范围见[迁移预览契约](storage-and-sync.md#workitem-migration-preview)。
 
+显式迁移由 CLI 持有 Daemon 与提案队列锁后调用 `VaultCommands`。Vault 写入层
+在持锁状态重建预览，并通过同一加载器验证拟议快照。持久化收据与两种文档字节
+后，写入层逐项移除 v1 路径并发布 v2。统一加载器检查收据状态，拒绝跨越迁移
+边界的读取。恢复可重试已记录的方向，或在核验路径和引用后回滚。工作区历史
+核验与恢复契约见[显式迁移](storage-and-sync.md#explicit-workitem-migration)。
+
 ## 执行进程边界
 
 Daemon 为每个 Script 或 Agent 节点的 attempt 启动独立的本机 Worker。
@@ -144,6 +150,35 @@ Outline IPC 保留原来的精简行，供 TUI 展示。Calendar 将单段计划
 Linux 默认 Vault 的计划更新和 Evidence 查询使用类型化 IPC。Evidence 查询从详细
 投影中选取绑定和步骤引用，沿用原有的响应结构。所有读取只访问 Vault 数据。
 v1 WorkUnit 完成与重放继续使用原有日志、Workflow Binding 和成功步骤校验。
+
+共享 WorkItem 查询直接迭代已验证 Vault 的 UUID 索引。筛选、有限 top-k、
+分组和 revision 读取发生在同一个快照上。CLI 本地和 MCP 每次请求加载一次，
+外部 Vault 的 TUI 后台线程持有已安装的 `Arc<Vault>`，默认 Linux Vault 的 TUI
+与显式 daemon CLI 则走同用户认证的有界连接线程。查询不会占用计时与工作流调度
+循环。TUI 每个会话最多有一次在途读取，以代数识别失效响应并按 UUID 恢复选择。
+同一快照与时钟产生相同的有序页。现有 Outline、日历、搜索及详细列表仍使用各自
+的投影。 [查询契约](workitem-query.md)
+
+原生依赖编辑从 CLI 或选中的 Outline 行传入目标 UUID、已读 revision 和带类型的
+编辑操作，经 `VaultCommands::edit_work_item_dependency` 进入 Vault 写入器。
+锁内快照复用涵盖三种 schema 的依赖验证，写入器在原子替换前复核相关源文件。
+默认 Vault 使用独立的 IPC 请求。TUI 保存后走 WorkItem 投影失效与重读流程，
+继续按 UUID 定位。旧 Graph 继续使用独立的 WorkUnit DAG 与原有请求。
+
+Saved Views 的目录由 `mcbtodo-client` 读取和校验。CLI 与 TUI 用同一个稳定 ID
+解析到 Application 的 V1 查询，之后通过原本的本地快照或 Daemon 请求执行。
+`mcbtodo-platform` 管理配置路径、所有权、原始字节快照和原子发布。TUI 将快照
+绑定到打开的自定义视图，使更新和移除能够检查并发改动。Daemon 仍只接收查询
+和时钟。首期布局使用查询页已有的列表和单层分组。
+[目录与命令](workitem-query.md#saved-views)
+
+WorkItem 文字搜索在 Application 中生成 V1 `text` 谓词，CLI 和 TUI
+复用同一校验、匹配和排序。属性表单绑定所选查询行的值、UUID 和 revision。
+本地入口和 Daemon 路由通过 `VaultCommands::patch_work_item` 提交类型化补丁。
+Vault 持有写锁，检查 revision 和字段所属 schema，精确修改标题或 YAML 值，
+重新解析并比较完整的类型化记录后才发布。原生计划命令沿用同一个 Vault
+写入实现。冲突后 TUI 保留原草稿和所见 revision，并刷新底下的查询。
+[编辑契约](workitem-query.md#编辑单个-workitem)
 
 截止日期表单接收已读出的日期和 revision，表单按键只改变草稿或发出刷新和
 提交动作。TUI 交互循环处理打开、刷新和提交，连接会话通过 Daemon 查询和提交，

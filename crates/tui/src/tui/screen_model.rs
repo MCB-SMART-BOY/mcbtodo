@@ -14,7 +14,7 @@ use super::{
     deadline, picker,
     review::ReviewViewport,
     screen_data::{ScreenData, ViewRows},
-    settings, timeline,
+    settings, timeline, work_item_edit, work_query,
 };
 use mcbtodo_client::calendar_format;
 
@@ -96,6 +96,9 @@ impl ScreenChrome {
                 "INSERT".into()
             }
             Overlay::Proposals => "REVIEW".into(),
+            Overlay::WorkQuery(panel) if panel.edit.is_some() => "EDIT".into(),
+            Overlay::WorkQuery(_) => "QUERY".into(),
+            Overlay::SavedViews(_) => "VIEWS".into(),
             _ if state.view == View::Graph => state.graph_selection.as_ref().map_or_else(
                 || "NORMAL".into(),
                 |selection| format!("SELECT · {} nodes", selection.len()),
@@ -150,6 +153,14 @@ impl ScreenChrome {
                 },
             };
             (title, String::new(), subtitle.into())
+        } else if let Overlay::WorkQuery(panel) = state.overlay.under_command() {
+            (
+                "WorkItems",
+                format!(" · {}", panel.label()),
+                timezone.to_string(),
+            )
+        } else if matches!(state.overlay.under_command(), Overlay::SavedViews(_)) {
+            ("Saved Views", String::new(), timezone.to_string())
         } else if state.view == View::Workflow {
             (state.view.label(), " runs".into(), "Local daemon".into())
         } else if state.view.uses_dates() && start != end {
@@ -213,6 +224,11 @@ pub(super) enum Content<'a> {
         message: String,
     },
     OutlineLoading,
+    WorkQuery {
+        display: work_query::Display,
+        chooser: bool,
+    },
+    WorkItemEdit(work_item_edit::Model<'a>),
     Workflow(WorkflowScreenModel<'a>),
     Menu {
         title: &'static str,
@@ -651,6 +667,17 @@ impl<'a> ScreenModel<'a> {
             ScreenData::Help(viewport) => Content::Help {
                 viewport,
                 text: shortcuts::help(&state.keymap).join("\n"),
+            },
+            ScreenData::WorkQuery(panel) => match &panel.edit {
+                Some(form) => Content::WorkItemEdit(form.model()),
+                None => Content::WorkQuery {
+                    display: panel.display(),
+                    chooser: false,
+                },
+            },
+            ScreenData::SavedViews(picker) => Content::WorkQuery {
+                display: picker.display(),
+                chooser: true,
             },
             ScreenData::WorkItemEvidence(viewport, text) => {
                 Content::WorkItemEvidence { viewport, text }

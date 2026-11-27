@@ -8,7 +8,7 @@ use mcbtodo_domain::Id;
 
 use super::{
     Overlay, State, View, Workspace, creation, deadline, graph, picker, review::ReviewViewport,
-    settings, time_block, workflow,
+    saved_views, settings, time_block, work_query, workflow,
 };
 
 pub(super) enum ScreenData<'a> {
@@ -26,6 +26,8 @@ pub(super) enum ScreenData<'a> {
     Proposals,
     Help(&'a ReviewViewport),
     WorkItemEvidence(&'a ReviewViewport, &'a str),
+    WorkQuery(&'a work_query::Panel),
+    SavedViews(&'a saved_views::Picker),
 }
 
 pub(super) enum ViewRows {
@@ -47,13 +49,8 @@ impl<'a> ScreenData<'a> {
         {
             return Self::Main(Ok(ViewRows::Workflow));
         }
-        match &state.overlay {
-            Overlay::None
-            | Overlay::Time
-            | Overlay::Command {
-                from_proposals: false,
-                ..
-            } => Self::Main(ViewRows::load(state, vault)),
+        match state.overlay.under_command() {
+            Overlay::None | Overlay::Time => Self::Main(ViewRows::load(state, vault)),
             Overlay::Space(viewport) => Self::Space(viewport),
             Overlay::Settings(form) => Self::Settings(form),
             Overlay::Views(viewport) => Self::Views(viewport),
@@ -71,11 +68,10 @@ impl<'a> ScreenData<'a> {
                 Self::Picker(query, *row, picker::matches(vault, query))
             }
             Overlay::InboxProject { row, projects, .. } => Self::InboxProject(projects, *row),
-            Overlay::Proposals
-            | Overlay::Command {
-                from_proposals: true,
-                ..
-            } => Self::Proposals,
+            Overlay::Proposals => Self::Proposals,
+            Overlay::WorkQuery(panel) => Self::WorkQuery(panel),
+            Overlay::SavedViews(picker) => Self::SavedViews(picker),
+            Overlay::Command { .. } => unreachable!("command prompts never nest"),
             Overlay::Help(viewport) => Self::Help(viewport),
             Overlay::WorkItemEvidence { viewport, text } => Self::WorkItemEvidence(viewport, text),
         }

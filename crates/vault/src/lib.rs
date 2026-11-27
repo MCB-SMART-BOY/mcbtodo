@@ -1,9 +1,13 @@
 mod document;
+mod migration;
 mod migration_preview;
 mod persistence;
 mod watch;
 
 pub use mcbtodo_storage_sqlite::completion_journal::CompletionEventRecord;
+pub use migration::{
+    MIGRATION_STAGE_PREFIX, MigrationResult, MigrationState, ReviewedWorkItemMigration,
+};
 pub use migration_preview::WorkItemMigrationPreview;
 pub use persistence::{
     AddWorkUnitGraph, BindWorkflow, CaptureInboxEntry, CaptureTask, CompleteWorkUnit, CreateEvent,
@@ -24,11 +28,12 @@ use anyhow::{Context, Result, bail, ensure};
 use chrono_tz::Tz;
 use document::Metadata;
 use mcbtodo_domain::{
-    CalendarEntry, CalendarEvent, GraphError, Id, InboxEntry, Project, Task, TaskGraph, TaskStatus,
-    WorkItem, WorkItemFieldAvailability, WorkItemFieldCapabilities, WorkItemFieldCapability,
-    WorkItemFieldWriteSupport, WorkItemLinks, WorkItemLocation, WorkItemOutline, WorkItemReadiness,
-    WorkItemSource, WorkItemStatus, WorkUnit, WorkUnitStatus, recurrence::Reminder,
-    resolve_work_item_locations, time::DateSpan, validate_work_item_dependencies,
+    CalendarEntry, CalendarEvent, GraphError, Id, InboxEntry, Priority, Project, Task, TaskGraph,
+    TaskStatus, WorkItem, WorkItemFieldAvailability, WorkItemFieldCapabilities,
+    WorkItemFieldCapability, WorkItemFieldWriteSupport, WorkItemLinks, WorkItemLocation,
+    WorkItemOutline, WorkItemReadiness, WorkItemSource, WorkItemStatus, WorkUnit, WorkUnitStatus,
+    recurrence::Reminder, resolve_work_item_locations, time::DateSpan,
+    validate_work_item_dependencies,
 };
 
 #[derive(Debug)]
@@ -76,6 +81,24 @@ pub struct OutlineRow<'a> {
     pub work_item: Option<WorkItemOutline>,
 }
 
+/// The fields needed by the bounded WorkItem query, borrowed from one snapshot.
+pub struct WorkItemQueryRow<'a> {
+    pub id: Id,
+    pub title: &'a str,
+    pub revision: &'a Revision,
+    pub project_id: Option<Id>,
+    pub parent_id: Option<Id>,
+    pub source: WorkItemSource,
+    pub status: WorkItemStatus,
+    pub readiness: WorkItemReadiness,
+    pub priority: Priority,
+    pub tags: &'a [String],
+    pub estimated_minutes: Option<u32>,
+    pub planned_start: Option<chrono::DateTime<chrono::FixedOffset>>,
+    pub planned_end: Option<chrono::DateTime<chrono::FixedOffset>>,
+    pub deadline: Option<mcbtodo_domain::time::Deadline>,
+}
+
 fn field_capabilities(item: &WorkItemOutline) -> WorkItemFieldCapabilities {
     use WorkItemFieldAvailability::{Default, NoCorrespondingField, Present};
     use WorkItemFieldWriteSupport::{Supported, Unsupported};
@@ -100,7 +123,7 @@ fn field_capabilities(item: &WorkItemOutline) -> WorkItemFieldCapabilities {
         active_period: field(!legacy_unit, item.active_period.is_some(), false),
         deadline: field(true, item.deadline.is_some(), false),
         time_blocks: field(native || legacy_unit, !item.time_blocks.is_empty(), false),
-        depends_on: field(native || legacy_unit, !item.depends_on.is_empty(), false),
+        depends_on: field(native || legacy_unit, !item.depends_on.is_empty(), native),
         workflow_revision: field(
             native || legacy_unit,
             item.workflow_revision.is_some(),
@@ -150,6 +173,20 @@ impl Vault {
             "expected a vault directory at {}",
             root.display()
         );
+        let before = migration::read_generation(&root)?;
+        let result = Self::load_documents(&root, &BTreeMap::new())
+            .and_then(|(documents, paths)| Ok((documents.build(timezone)?, root.clone(), paths)));
+        ensure!(
+            before == migration::read_generation(&root)?,
+            "WorkItem migration changed the Vault while reading; retry"
+        );
+        result
+    }
+
+    fn load_documents(
+        root: &Path,
+        overlay: &BTreeMap<PathBuf, (Kind, Option<String>)>,
+    ) -> Result<(Documents, Vec<PathBuf>)> {
         let mut documents = Documents::default();
         for entry in entries(&root.join("projects"))? {
             if !is_kind(&entry, fs::FileType::is_dir)? {
@@ -157,15 +194,24 @@ impl Vault {
             }
             documents.read(&entry.join("project.md"), Kind::Project)?;
             for (subdir, kind) in [("tasks", Kind::Task), ("units", Kind::Unit)] {
-                documents.read_markdown(&entry.join(subdir), kind)?;
+                documents.read_markdown_paths(&entries(&entry.join(subdir))?, kind, overlay)?;
             }
         }
         let work_item_paths = entries(&root.join("work-items"))?;
-        documents.read_markdown_paths(&work_item_paths, Kind::WorkItem)?;
-        documents.read_markdown(&root.join("calendar"), Kind::Event)?;
-        documents.read_markdown(&root.join("reminders"), Kind::Reminder)?;
-        documents.read_markdown(&root.join("inbox"), Kind::Inbox)?;
-        Ok((documents.build(timezone)?, root, work_item_paths))
+        documents.read_markdown_paths(&work_item_paths, Kind::WorkItem, overlay)?;
+        for (subdir, kind) in [
+            ("calendar", Kind::Event),
+            ("reminders", Kind::Reminder),
+            ("inbox", Kind::Inbox),
+        ] {
+            documents.read_markdown_paths(&entries(&root.join(subdir))?, kind, overlay)?;
+        }
+        for (path, (kind, source)) in overlay {
+            if let Some(source) = source {
+                documents.read_source(path, *kind, source.clone())?;
+            }
+        }
+        Ok((documents, work_item_paths))
     }
 
     pub fn timezone(&self) -> Tz {
@@ -392,6 +438,71 @@ impl Vault {
         let mut row = self.outline_work_item_row(id)?;
         self.add_work_item_fields(id, row.work_item.as_mut()?);
         Some(row)
+    }
+
+    /// Iterates the unified UUID index without constructing an Outline or
+    /// cloning body, graph, Evidence or reservation data for each candidate.
+    pub fn work_item_query_rows(&self) -> impl Iterator<Item = WorkItemQueryRow<'_>> {
+        self.work_item_locations.iter().map(|(&id, location)| {
+            let (title, parent_id, source, status, priority, tags, estimate, plan, deadline) =
+                if let Some(doc) = self.work_items.get(&id) {
+                    let item = &doc.data;
+                    (
+                        doc.title.as_str(),
+                        item.parent_id,
+                        WorkItemSource::Native,
+                        item.status,
+                        item.priority,
+                        item.tags.as_slice(),
+                        item.estimated_minutes.map(u32::from),
+                        item.planned_time,
+                        item.deadline,
+                    )
+                } else if let Some(doc) = self.tasks.get(&id) {
+                    let task = &doc.data;
+                    (
+                        doc.title.as_str(),
+                        None,
+                        WorkItemSource::LegacyTask,
+                        task.status.into(),
+                        task.priority,
+                        task.tags.as_slice(),
+                        None,
+                        None,
+                        task.deadline,
+                    )
+                } else {
+                    let doc = &self.units[&id];
+                    let unit = &doc.data;
+                    (
+                        doc.title.as_str(),
+                        Some(unit.parent_task_id),
+                        WorkItemSource::LegacyWorkUnit,
+                        unit.status.into(),
+                        unit.priority,
+                        unit.tags.as_slice(),
+                        unit.estimated_minutes,
+                        None,
+                        unit.deadline,
+                    )
+                };
+            WorkItemQueryRow {
+                id,
+                title,
+                revision: &self.revisions[&id],
+                project_id: location.project_id,
+                parent_id,
+                source,
+                status,
+                readiness: self.work_item_readiness(id).expect("validated WorkItem"),
+                priority,
+                tags,
+                estimated_minutes: estimate,
+                planned_start: plan.map(|span| span.start()),
+                planned_end: plan.map(|span| span.end()),
+                deadline,
+            }
+        })
     }
 
     fn add_work_item_fields(&self, id: Id, item: &mut WorkItemOutline) {
@@ -622,13 +733,16 @@ struct Documents {
 }
 
 impl Documents {
-    fn read_markdown(&mut self, dir: &Path, kind: Kind) -> Result<()> {
-        self.read_markdown_paths(&entries(dir)?, kind)
-    }
-
-    fn read_markdown_paths(&mut self, paths: &[PathBuf], kind: Kind) -> Result<()> {
+    fn read_markdown_paths(
+        &mut self,
+        paths: &[PathBuf],
+        kind: Kind,
+        overlay: &BTreeMap<PathBuf, (Kind, Option<String>)>,
+    ) -> Result<()> {
         for path in paths {
-            if path.extension().is_some_and(|extension| extension == "md") {
+            if path.extension().is_some_and(|extension| extension == "md")
+                && !overlay.contains_key(path)
+            {
                 self.read(path, kind)?;
             }
         }
@@ -643,6 +757,10 @@ impl Documents {
         );
         let source =
             fs::read_to_string(path).with_context(|| format!("reading {}", path.display()))?;
+        self.read_source(path, expected, source)
+    }
+
+    fn read_source(&mut self, path: &Path, expected: Kind, source: String) -> Result<()> {
         let (title, metadata) =
             document::parse(&source).with_context(|| format!("parsing {}", path.display()))?;
         let (id, kind) = match &metadata {

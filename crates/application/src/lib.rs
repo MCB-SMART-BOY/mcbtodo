@@ -2,6 +2,7 @@
 
 mod completion_export;
 pub mod graph_diff;
+pub mod work_query;
 mod workflow;
 
 pub use completion_export::CompletionExportEntry;
@@ -17,8 +18,8 @@ use chrono::{DateTime, FixedOffset, NaiveDate};
 use chrono_tz::Tz;
 use mcbtodo_domain::{
     Availability, CalendarEvent, EvidenceRef, Id, InboxEntry, Project, Task, TaskGraph, TimeBlock,
-    WorkItem, WorkItemEvidence, WorkItemPlacement, WorkItemPlanningEdit, WorkItemSource,
-    WorkItemStatus, WorkUnit, WorkflowRevisionHash,
+    WorkItem, WorkItemDependencyEdit, WorkItemEvidence, WorkItemPatch, WorkItemPlacement,
+    WorkItemPlanningEdit, WorkItemSource, WorkItemStatus, WorkUnit, WorkflowRevisionHash,
     recurrence::{Reminder, ReminderSchedule},
     time::{DateSpan, DateTimeSpan, Deadline, Span, ZonedMoment},
 };
@@ -105,6 +106,57 @@ pub fn work_item_evidence_in_snapshot(vault: &Vault, id: Id) -> Option<WorkItemE
 }
 
 impl VaultCommands {
+    pub fn apply_work_item_migration(
+        &self,
+        reviewed: mcbtodo_vault::ReviewedWorkItemMigration,
+        selected: &std::collections::BTreeSet<Id>,
+        verify_workspace: impl FnOnce(&Path, &[WorkItem]) -> Result<()>,
+    ) -> Result<mcbtodo_vault::MigrationResult> {
+        VaultStore::new(&self.root, self.timezone).apply_work_item_migration(
+            reviewed,
+            selected,
+            verify_workspace,
+        )
+    }
+
+    pub fn recover_work_item_migration(
+        &self,
+        transaction: Id,
+        rollback: bool,
+        verify_workspace: impl FnOnce(&Path, &[WorkItem]) -> Result<()>,
+    ) -> Result<mcbtodo_vault::MigrationResult> {
+        VaultStore::new(&self.root, self.timezone).recover_work_item_migration(
+            transaction,
+            rollback,
+            verify_workspace,
+        )
+    }
+
+    pub fn edit_work_item_dependency(
+        &self,
+        id: Id,
+        revision: &str,
+        edit: WorkItemDependencyEdit,
+        nonblocking: bool,
+    ) -> Result<PersistedDocument, WriteError> {
+        VaultStore::new(&self.root, self.timezone).edit_work_item_dependency(
+            id,
+            revision,
+            edit,
+            nonblocking,
+        )
+    }
+
+    pub fn patch_work_item(
+        &self,
+        id: Id,
+        revision: &str,
+        patch: WorkItemPatch,
+        nonblocking: bool,
+    ) -> Result<PersistedDocument, WriteError> {
+        VaultStore::new(&self.root, self.timezone).patch_work_item(id, revision, patch, nonblocking)
+    }
+
     pub fn edit_work_item_planning(
         &self,
         id: Id,

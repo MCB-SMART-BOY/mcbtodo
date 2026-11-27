@@ -175,8 +175,8 @@ The startup policy reads `last-view` only when restoring. Startup falls back
 to Month for a missing or unrecognized value. A read error opens Month with
 a notice and leaves Settings available. Normal exit attempts to record the
 view if restore is enabled and reports any write error after restoring the
-terminal. Saved view identifiers and `:view` command arguments use the same
-names.
+terminal. The identifiers in `last-view` and the arguments to `:view` share
+the main navigation names.
 
 If a readable `config.toml` is invalid at startup, the TUI opens Settings
 before loading the Vault. Both entry points share the form's input and save
@@ -288,6 +288,21 @@ previous menu.
   session, the Daemon Outline identifies the selected Task or WorkUnit for
   reminders and the selected WorkUnit for timers. A query error is displayed
   before either command proceeds.
+- `:saved-view` opens a WorkItem query picker with the five built-ins and any
+  custom IDs. The list keeps the selected entry visible on short terminals.
+  Enter opens the selected definition in the WorkItem query panel, which
+  displays flat rows or single-level groups. The command prompt creates
+  definitions, saves the active query, and updates or removes an open custom
+  definition. Errors appear in the status line. On a config conflict, the
+  open query remains available and reopening the ID picks up the new
+  definition. Saved Views persist separately from navigation state.
+  [Commands and configuration](workitem-query.md#saved-views)
+- `/` from a WorkItem query opens the command prompt for `:work-search`.
+  Enter opens the selected row's property editor with its observed UUID,
+  revision, and values. The editor shows one field at a time, including
+  at 28×6. Tab changes the active field and Enter saves the patch. On
+  conflict the editor retains the draft and the query refreshes behind it.
+  [Search and editing contract](workitem-query.md#文字搜索)
 
 `theme.rs` defines background, surface, active surface, border, focus border,
 primary, secondary and muted text, accent, success, warning, error, selection,

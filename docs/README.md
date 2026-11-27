@@ -14,6 +14,8 @@ implementation and its tests, then update the affected documents together.
   Daemon and Worker responsibilities, and platform capability gates.
 - [Design](design.md): product goals and acceptance requirements. Goals are
   not implementation claims.
+- [WorkItem query contract](workitem-query.md): V1 syntax, clock, row order,
+  bounds, and follow-on slices.
 - [Architecture acceptance assessment](architecture-assessment.md): source
   audit, dated CI and smoke evidence, and outstanding acceptance gaps.
 - [Naming and publication](naming.md): Cargo package names, binaries, and

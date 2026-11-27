@@ -12,6 +12,28 @@ This review traced the checked-out source. The CI runs and smoke results
 recorded below retain their original scope and dates. The current route and
 platform summary lives in the [architecture overview](architecture.md).
 
+### Explicit WorkItem migration (2026-11-27)
+
+On Linux AArch64, an isolated Phase 1 Vault migrated selected v1 Tasks and
+WorkUnits under a reviewed plan. CLI and MCP agreed on the WorkItem
+projections after reopen and restore. The checks covered byte-exact v1
+archives, retained Workflow history and proposal records, completion trigger
+delivery, and rollback. A fixture process exited between v1 removal and v2
+publication. Separate injected apply and rollback I/O failures exercised the
+reported transaction and recovery path. The fixed inputs, raw log locations
+and coverage boundaries are in the [acceptance report](../evidence/workitem-migration-apply/report.md).
+
+### Native WorkItem dependency editing (2026-11-25)
+
+An isolated Linux AArch64 run added and removed dependencies across Projects
+through CLI and Outline in both explicit Vault and temporary default Daemon
+sessions. A connected PTY rejected an outdated Outline revision after an
+intervening CLI write. Vault byte hashes, inodes and modification times
+matched before and after the rejection. The mixed-schema and legacy workflow
+regressions passed, along with workspace smoke, example Vault validation and
+the 771-test workspace check. Commands, outcomes and local PTY evidence are
+indexed in the [acceptance report](../evidence/native-workitem-dependencies/report.md).
+
 ### WorkItem migration preview (2026-11-25)
 
 On Linux AArch64, the fixed mixed Vault returned byte-identical previews.
@@ -2351,3 +2373,58 @@ approval and ignored both reject entry points. Confirmation published the
 reviewed revision. The focused tests also cover Pending, other Applying, and
 terminal states. The six review-conflict PTY cases passed again.
 `MCBTODO_REQUIRE_SANDBOX=1 cargo xtask check` passed 743 tests.
+
+## Shared WorkItem query slice (2026-11-27)
+
+The candidate starts at Phase 1 commit `00b980511a9ba963260c4a2f4f76318101e49f90`.
+The Phase 1 index exposes six canonical states across native and legacy WorkItems,
+effective Project, direct parent, readiness, and revision. Native planning supplies
+`planned_time.start`. The query applies five built-in views and the V1 filter, sort,
+and group rules to the same index. [Query contract](workitem-query.md)
+
+On Linux AArch64, `smoke-work-query` checked ten frozen cases across local CLI,
+daemon CLI and MCP at full JSON equality. Twenty PTYs returned the same ordered
+UUIDs and group placement. Additional PTYs covered the 28×6 layout, an empty
+result, and a disconnected daemon. The daemon passed a 32,360-byte page and
+returned an explicit error with empty stdout above the page limit. The smoke
+compared the temporary Vault trees and file digests and verified the empty
+proposal queue. The systemd smoke and example Vault validation also passed.
+[Fixture](../tests/fixtures/workitem-query/README.md) · [Executable smoke](../xtask/src/smoke/work_query.rs)
+
+The item 11 synthetic Vault yielded 32,500 WorkItems for timing. A release CLI
+process with the OS file cache warm measured P95 591.938 ms over 20 samples.
+Executing the same query in process against one installed snapshot measured
+P95 7.129 ms over 100 samples, including compact serialization. Item 11's
+launch-to-visible-Outline, input-response and cached-redraw measurements cover
+different portions of the system. [Timing recipe](../benchmarks/workitem-query/README.md)
+
+## Persistent Saved Views (2026-11-27)
+
+CLI and TUI share a checked per-home catalog of versioned WorkItem queries.
+Custom IDs retain their identity across renames, edits, and restarts. Both
+adapters run a saved definition against the selected Vault with the current
+request clock or an explicitly frozen instant. The layout uses flat lists and
+the existing single-level groups. [Saved Views contract](workitem-query.md#saved-views)
+
+On Linux AArch64, `cargo xtask check` passed 785 tests. The WorkItem query
+smoke used actual local and Daemon-connected PTYs with both copies of the
+mixed fixture. It checked stable UUID order and group placement, missing
+estimates, a stale Project filter, the Shanghai midnight boundary, the
+monochrome 28×6 picker, and configuration errors. In the conflict scenario,
+a CLI rename won over an open TUI snapshot. Reopening accepted a new TUI
+update, and both copies of the Vault retained their original file and
+directory digests. [Report and logs](../evidence/workitem-saved-views/report.md)
+
+## WorkItem editing and text search (2026-11-27)
+
+The CLI and TUI build the same text predicate over titles and individual
+tags. The property form reads its initial values and revision from the
+selected query row. CLI and TUI submit through the same Application command
+and Vault writer. The writer checks the revision, validates the complete
+candidate, and rejects unsupported fields. [WorkItem query and editing contract](workitem-query.md#文字搜索)
+
+On Linux AArch64, `cargo xtask check` passed 788 tests. Local and
+Daemon-connected PTYs returned the same ordered UUIDs as the CLI and
+exercised native and v1 edits, refreshed values after reopening, retained
+drafts after a conflict at 28×6, and reported a disconnected Daemon.
+[Report and logs](../evidence/workitem-edit-search/report.md)

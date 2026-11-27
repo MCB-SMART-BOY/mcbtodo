@@ -338,6 +338,42 @@ Check that completion unblocks the dependent, reopening reblocks it, and
 cancellation leaves the prerequisite unsatisfied. Test stale and invalid
 writes against the same fixture and verify the v1 completion journal.
 
+For `:work-query`, run `cargo xtask smoke-work-query` after building the
+CLI and Daemon. Compare ordered UUIDs and group placement in local and
+connected PTYs against the same frozen CLI and MCP requests. Check the
+28×6 layout, empty results, and explicit errors when the service is absent.
+Keep bracketed paste scoped to the command prompt. A rejected oversized input
+must never submit its retained prefix. For refreshes, discard responses from
+older generations, keep the selected UUID when it remains present, and apply
+the minute refresh only to queries that use the live clock.
+
+For native WorkItem dependency editing, create native items in different
+Projects through CLI and TUI. Exercise `:work-item add-dependency` and
+`:work-item remove-dependency` from Outline on explicit Vault and temporary
+default Daemon PTYs. Confirm both blocked and ready rows appear after writes,
+that the UUID remains focused, and that a reopened session reads the same
+revision as CLI. Check reverse cycles, stale target revisions and invalid
+prerequisite UUIDs against the original Markdown files. Cover mixed schema
+prerequisites and compare the legacy bytes and completion events.
+
+The same smoke covers `:saved-view`. Save from the query panel, close and
+relaunch the TUI under the same home, then reopen by ID and through the
+28×6 monochrome picker. Compare the frozen CLI and PTY results for sorting,
+groups and missing estimates on both query routes. Verify that a CLI
+concurrent update triggers a conflict in the open TUI and that reopening
+allows a retry. Exercise invalid config and permissions, a missing ID and a
+referenced Project UUID that no longer exists. Compare Vault file and
+directory inventories before and after these operations.
+
+The same smoke compares ordered UUIDs for `query --search` and `:work-search`
+through both Vault routes and opens a search with `/`. Enter the selected
+query row's property form. Verify single-save changes to every native field
+and a reopened editor in a monochrome 28×6 PTY. Change that item through the
+CLI while keeping the form open and confirm the stale save retains the
+draft. Reopen the refreshed row and check the winning value. Exercise a v1
+Task edit and an unsupported mixed patch. Stop the Daemon during editing
+and confirm the error and retained draft.
+
 ## Verification
 
 Run focused TUI tests and the complete workspace checks.

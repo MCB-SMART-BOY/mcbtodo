@@ -82,6 +82,7 @@ impl Timer {
                 | Request::Calendar { .. }
                 | Request::CalendarStream { .. }
                 | Request::Outline { .. }
+                | Request::QueryWorkItems { .. }
                 | Request::DocumentSource { .. }
                 | Request::DeadlineContext { .. }
                 | Request::SetDeadline { .. }
@@ -97,6 +98,8 @@ impl Timer {
                 | Request::CreateScopedWorkItem { .. }
                 | Request::SetWorkItemStatus { .. }
                 | Request::EditWorkItemPlanning { .. }
+                | Request::EditWorkItemDependency { .. }
+                | Request::PatchWorkItem { .. }
                 | Request::WorkItemEvidence { .. }
                 | Request::CreateAllDayEvent { .. }
                 | Request::CreatePlannedProject { .. }

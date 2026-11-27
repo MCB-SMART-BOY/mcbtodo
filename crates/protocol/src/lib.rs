@@ -13,9 +13,9 @@ pub use wire::ProtocolError;
 
 use chrono::{DateTime, FixedOffset, NaiveDate, Utc};
 use mcbtodo_domain::{
-    CalendarItem, DependencyOperation, InboxSummary, OutlineItem, Priority, WorkItemEvidence,
-    WorkItemPlacement, WorkItemPlanningEdit, WorkItemStatus, WorkUnitDependencyPreview,
-    WorkUnitGraphNode, time::Deadline,
+    CalendarItem, DependencyOperation, InboxSummary, OutlineItem, Priority, WorkItemDependencyEdit,
+    WorkItemEvidence, WorkItemPatch, WorkItemPlacement, WorkItemPlanningEdit, WorkItemStatus,
+    WorkUnitDependencyPreview, WorkUnitGraphNode, time::Deadline,
 };
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
@@ -54,6 +54,15 @@ pub enum Request {
     /// Project the default Vault hierarchy from one validated snapshot.
     Outline {
         timezone: String,
+    },
+    /// One bounded WorkItem query page from the default Vault.
+    QueryWorkItems {
+        timezone: String,
+        as_of: DateTime<Utc>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        preset: Option<String>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        query_json: Option<String>,
     },
     /// Locate the source Markdown for a document on the local host.
     DocumentSource {
@@ -139,6 +148,16 @@ pub enum Request {
         revision: String,
         edit: WorkItemPlanningEdit,
     },
+    EditWorkItemDependency {
+        item_id: Uuid,
+        revision: String,
+        edit: WorkItemDependencyEdit,
+    },
+    PatchWorkItem {
+        item_id: Uuid,
+        revision: String,
+        patch: WorkItemPatch,
+    },
     WorkItemEvidence {
         item_id: Uuid,
     },
@@ -213,6 +232,10 @@ pub enum Response {
         items: Vec<OutlineItem>,
         more: bool,
     },
+    WorkItemQuery {
+        /// The application owns this versioned query surface.
+        page: serde_json::Value,
+    },
     DocumentSource {
         /// Exact Unix path bytes, including non-UTF-8 filenames.
         unix_path: Vec<u8>,
@@ -259,6 +282,16 @@ pub enum Response {
         synced: bool,
     },
     WorkItemPlanningEdited {
+        item_id: Uuid,
+        revision: String,
+        synced: bool,
+    },
+    WorkItemDependencyEdited {
+        item_id: Uuid,
+        revision: String,
+        synced: bool,
+    },
+    WorkItemPatched {
         item_id: Uuid,
         revision: String,
         synced: bool,

@@ -266,9 +266,23 @@ pub(in crate::tui) fn help(keys: &Keymap) -> Vec<String> {
         format!("{command}   view, search, timer, workflow, proposals, date, today, reload, quit"),
         format!("{command}create <kind>   {command}graph add-dependency|remove-dependency"),
         format!("{command}work-item complete / reopen / cancel   Update selected native WorkItem"),
+        format!(
+            "{command}work-item add-dependency UUID   Add prerequisite to selected native WorkItem"
+        ),
+        format!(
+            "{command}work-item remove-dependency UUID   Remove prerequisite from selected native WorkItem"
+        ),
         format!("{command}work-item estimate MINUTES / clear   Edit selected native estimate"),
         format!("{command}work-item plan START END / clear   Edit selected native plan (RFC 3339)"),
         format!("{command}work-item evidence   Read selected WorkItem's recorded Evidence"),
+        format!("{command}work-query [at RFC3339] today|overdue|next|waiting|completed|json SPEC"),
+        "Work query: ↑↓/jk move, r refresh, Esc close".into(),
+        format!("{command}saved-view   List built-in and saved WorkItem queries"),
+        format!("{command}saved-view open ID [RFC3339]   Reopen with a live or fixed clock"),
+        format!("{command}saved-view create ID NAME | JSON   Create a named query"),
+        format!("{command}saved-view save ID NAME   Save a copy of the current query"),
+        format!("{command}saved-view update NAME [| JSON]   Edit the open saved query"),
+        format!("{command}saved-view remove   Remove the open saved query"),
         format!("{quit}   Quit"),
     ]
 }

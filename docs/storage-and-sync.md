@@ -88,6 +88,17 @@ prerequisite bytes again before replacing the target atomically. Native
 status updates preserve the body and other front matter and generate zero
 WorkUnit completion events.
 
+Native dependency commands add or remove one existing WorkItem UUID at a
+time. The target must be native v2. Any of the three WorkItem source
+schemas can supply the prerequisite, including in a different Project.
+The writer checks the observed target revision and the unified dependency
+graph under the Vault lock. Before atomic replacement it rechecks the
+target and the affected prerequisite sources. A repeated add is rejected.
+Removing an existing item from which the target has no dependency keeps
+the bytes and revision. Archived targets accept only that no-op.
+An edit to a completed target must leave every remaining prerequisite
+satisfied. Dependency commands preserve lifecycle and completion history.
+
 The detailed WorkItem query uses the same source UUID, hierarchy, status and
 source-byte revision as Outline. CLI `vault list-work-items --all-schemas` and
 `--id` and MCP `list_work_items` and `get_work_item` share this projection.
@@ -109,7 +120,7 @@ In `field_capabilities`, `no_corresponding_field` corresponds to the dashes
 in the table. `default` marks an unset optional field or empty list, including
 an explicitly empty value. The query omits their values and emits `present`
 for populated fields. `native_command_write` is `supported` only for v2
-`estimated_minutes` and `planned_time`, subject to the observed revision and
+`estimated_minutes`, `planned_time` and `depends_on`, subject to the observed revision and
 lifecycle checks. The other fields are `unsupported` by native field-edit
 commands. Existing v1 commands and manual Markdown edits have their own rules.
 Both MCP tools are read-only.
@@ -140,7 +151,8 @@ returns one `mcbtodo.work-item-migration-preview/v1` JSON object. Use a
 quiescent Vault snapshot. The command takes no writer lock. It obtains
 Markdown, SHA-256 revisions, directory entries and local reference validation
 from one Vault load. It reads the Vault completion journal from an isolated
-temporary copy outside the Vault. The command has no apply operation.
+temporary copy outside the Vault. The report includes the timezone used for
+validation.
 
 `items` contains the v1 Tasks and WorkUnits in ascending UUID order. Paths
 are relative to the Vault and use `/` separators. `proposed.fields` uses
@@ -170,6 +182,69 @@ expected revisions, and focus session and timer references before considering
 any conversion. Preview leaves those stores closed. Exit `0` returns the
 report, including blockers. Exit `1` reports a failed load or journal read
 on stderr before emitting a report.
+
+### Explicit WorkItem migration
+
+Use `vault work-item migration-apply --plan <reviewed.json> --id <uuid>` with
+the same Vault and timezone as the preview. Pass each selected UUID as a
+separate `--id`. Review the complete JSON produced by the same build and
+store it outside the Vault. The command takes the workspace's Daemon state
+lock, proposal queue lock and Vault writer lock in that order. Stop the
+Daemon and pause other editors and sync writers while migrating or recovering.
+The migration CLI uses Unix workspace locking and requires filesystem
+support for atomic no-replace rename and directory sync.
+
+Under the locks, apply recomputes the preview and compares the complete
+report, including the selected sources' SHA-256 revisions. Destination
+occupancy, path case conflicts, unknown fields, recurrence and unmappable
+references are errors. Select any v1 children and dependents that would
+otherwise lose a required v1 reference in the same batch. Existing native
+children and dependencies keep their UUIDs. The ordinary unified loader
+validates the entire proposed Vault, including UUID uniqueness, effective
+Project, containment and dependency invariants, before publication.
+
+For the default Vault, apply checks pending and applying proposals across
+timezones, including their related graph revisions. Affected proposals
+must be resolved explicitly. Focus history and timer checkpoints that
+still resolve the selected UUID through a v1 WorkUnit block migration.
+An active completion rule for a non-completed WorkUnit also blocks migration.
+A completed WorkUnit can retain its Workflow Binding and Evidence when the
+published revision, successful step and any artifact digest can be verified.
+A pending completion intent blocks the batch. The completion journal keeps
+its original event and device IDs, sequence, revision hashes and delivery
+flags. An event whose resulting revision matches the current selected
+source must agree with that WorkUnit's Project, parent and Evidence. Existing
+workflow runs, steps, artifact bytes, trigger cursors and receipts are
+preserved without replaying events. For an external Vault, proposal checks
+use the canonical path in the current workspace. A binding or Evidence
+requiring another workspace's history blocks migration.
+
+Apply first syncs a receipt and the exact v1 and prepared v2 Markdown
+bytes under `.mcbtodo-work-item-migrations/<transaction UUID>/`. It then
+removes each active source before publishing the corresponding v2 document
+with a no-replace rename. Archived documents are outside the active loader.
+While the receipt is `applying` or `rolling_back`, Vault snapshots, writes
+and backup fail with the transaction UUID. Readers crossing a migration
+boundary retry against a fresh snapshot. Once committed, an identical
+reviewed plan and UUID set returns the existing receipt with
+`already_settled: true` and preserves any later v2 edits. A completed
+rollback allows applying again after the plan passes the fresh checks.
+
+Run `vault work-item migration-recover --transaction <uuid>` using the
+reviewed Vault and timezone to finish the recorded direction. Request
+`--rollback` to restore the exact v1 bytes from a committed or interrupted
+apply. Recovery checks all live paths against the receipt up front, verifies
+archive digests and validates the projected Vault before changing active
+documents. Rolling back a committed transaction requires the original v2
+bytes and a valid restored reference graph. A conflict is reported without
+overwriting the conflicting file. A failure after publication begins
+reports the transaction UUID. Recovery retries a partially completed
+direction and returns the settled receipt on further invocations. A crash
+before receipt publication can leave an inert
+`.mcbtodo-work-item-stage-*` directory. Backup captures and validates settled
+receipts and excludes those staging directories. Use migration-aware
+binaries throughout a recovery and restore a pre-migration backup for
+older binaries.
 
 `WorkflowHistoryStore` returns typed traversal traces and artifact metadata.
 The adapter decodes committed trace JSON in step order. The Daemon still
@@ -241,13 +316,31 @@ with a compatible backup to recover that work. Republish a reviewed draft
 as a separate revision when opting into different semantics and retain
 the earlier run IDs and Evidence references as historical records.
 
+## Saved Views configuration
+
+`~/.config/mcbtodo/saved-views.toml` is per-home client configuration.
+It stores named V1 WorkItem queries by stable ID and applies to the Vault
+selected for each request. Reading or executing a definition uses the
+read-only query path. Creating, updating and removing definitions writes the
+user configuration directory only.
+
+On Unix, reading checks the ownership and permissions of the configuration
+directories and file, rejects symlinks and additional hard links, and applies
+a 1 MiB file limit. For a changed definition the publisher takes the config
+writer lock, compares the original bytes, stages and syncs a complete file,
+then atomically publishes it. Readers can see either complete file during
+publication. An external editor that ignores the lock can still write
+between comparison and replacement. See the
+[Saved Views contract](workitem-query.md#saved-views).
+
 ## Backup versus multi-device exchange
 
 With the Daemon stopped, `mcbtodo backup` captures the default Vault, its
 completion journal, any focus and workflow databases, published revisions,
-default-bound proposals, `config.toml` and `agents.toml` if present. `codex.toml`
-and `keymap.toml` are outside that inventory. Restore validates a private
-staged copy before publishing it into a fresh home. The CLI owns workspace
+default-bound proposals, `config.toml` and `agents.toml` if present.
+`codex.toml`, `keymap.toml` and `saved-views.toml` are outside that inventory.
+Restore validates a private staged copy before publishing it into a fresh home.
+The CLI owns workspace
 locks, file permissions, inventory checks and publication. See the
 [backup and restore implementation](../apps/mcbtodo/src/backup.rs).
 

@@ -10,6 +10,7 @@ use std::{
     time::{Duration, Instant},
 };
 
+use mcbtodo_platform::WorkspacePaths;
 use mcbtodo_platform::local_transport::UnixSocketConnection;
 use mcbtodo_ports::transport::{LocalConnection, LocalPeer};
 use mcbtodo_protocol::{ErrorCode, ProtocolError, Request, Response, wire};
@@ -31,7 +32,7 @@ pub(super) enum ConnectionEvent {
 }
 
 impl Connection {
-    pub fn start(socket: UnixStream) -> io::Result<Self> {
+    pub fn start(socket: UnixStream, paths: WorkspacePaths) -> io::Result<Self> {
         let read_deadline = Instant::now() + TRANSFER_TIMEOUT;
         let (wake, notifier) = UnixStream::pair()?;
         let (send_request, request) = mpsc::sync_channel(1);
@@ -48,6 +49,7 @@ impl Connection {
                     receive_reply,
                     read_deadline,
                     &cancel,
+                    &paths,
                 );
             })?;
         Ok(Self {
@@ -101,6 +103,7 @@ fn exchange(
     receive_reply: Receiver<Response>,
     read_deadline: Instant,
     cancelled: &AtomicBool,
+    paths: &WorkspacePaths,
 ) {
     let mut stream = match UnixSocketConnection::from_accepted(socket, read_deadline, cancelled) {
         Ok(stream) if stream.peer() == LocalPeer::SameUser => stream,
@@ -112,6 +115,20 @@ fn exchange(
     };
     let mut stream_calendar = false;
     let response = match wire::read::<Request>(&mut stream) {
+        // This read may load and scan a Vault. Keep it on the existing
+        // bounded connection lane, outside the timer/workflow scheduler.
+        Ok(Request::QueryWorkItems {
+            timezone,
+            as_of,
+            preset,
+            query_json,
+        }) => super::query_work_items(
+            paths,
+            &timezone,
+            as_of,
+            preset.as_deref(),
+            query_json.as_deref(),
+        ),
         Ok(request) => {
             stream_calendar = matches!(request, Request::CalendarStream { .. });
             if send_request.try_send(request).is_err() || notifier.write_all(&[1]).is_err() {

@@ -10,6 +10,7 @@ mod picker;
 mod proposal_review;
 mod render;
 mod review;
+mod saved_views;
 mod screen_data;
 mod screen_model;
 mod session;
@@ -18,6 +19,8 @@ mod theme;
 mod time_block;
 mod timeline;
 mod watch;
+mod work_item_edit;
+mod work_query;
 mod workflow;
 mod workspace;
 
@@ -40,7 +43,8 @@ use mcbtodo_application::{
 };
 use mcbtodo_client::{daemon_client::TimerOperation, proposal::Proposal};
 use mcbtodo_domain::{
-    CalendarKind, Id, Occurrence, WorkItemPlanningEdit, WorkItemSource, WorkItemStatus, time::Span,
+    CalendarKind, DependencyOperation, Id, Occurrence, WorkItemDependencyEdit,
+    WorkItemPlanningEdit, WorkItemSource, WorkItemStatus, time::Span,
 };
 #[cfg(test)]
 use mcbtodo_platform::AppConfig;
@@ -187,6 +191,8 @@ enum Overlay {
     #[default]
     None,
     Space(review::ReviewViewport),
+    WorkQuery(work_query::Panel),
+    SavedViews(saved_views::Picker),
     Settings(settings::Form),
     Views(review::ReviewViewport),
     Time,
@@ -216,8 +222,25 @@ enum Overlay {
     },
     Command {
         input: String,
-        from_proposals: bool,
+        previous: Box<Overlay>,
+        overflowed: bool,
     },
+}
+
+impl Overlay {
+    fn under_command(&self) -> &Self {
+        match self {
+            Self::Command { previous, .. } => previous,
+            _ => self,
+        }
+    }
+
+    fn under_command_mut(&mut self) -> &mut Self {
+        match self {
+            Self::Command { previous, .. } => previous,
+            _ => self,
+        }
+    }
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -254,7 +277,14 @@ enum Action {
         revision: String,
         edit: WorkItemPlanningEdit,
     },
+    EditWorkItemDependency {
+        id: Id,
+        revision: String,
+        edit: WorkItemDependencyEdit,
+    },
+    PatchWorkItem(work_item_edit::Submission),
     WorkItemEvidence(Id),
+    SavedView(saved_views::Command),
     Proposals(proposal_review::Request),
     ApplyProposal(Rc<Proposal>),
     Workflow(workflow::Operation),
@@ -289,6 +319,7 @@ struct State {
     graph_selection: Option<BTreeSet<Id>>,
     graph_nodes: RefCell<Option<Rc<[graph::Node]>>>,
     proposals: proposal_review::Review,
+    work_queries: work_query::Loader,
     workflow: workflow::State,
     keymap: keymap::Keymap,
     home_view: HomeViewPolicy,
@@ -314,6 +345,7 @@ impl State {
             graph_selection: None,
             graph_nodes: RefCell::new(None),
             proposals: proposal_review::Review::default(),
+            work_queries: work_query::Loader::default(),
             workflow: workflow::State::default(),
             keymap: keymap::Keymap::default(),
             home_view: HomeViewPolicy::default(),
@@ -577,6 +609,15 @@ impl State {
                     };
                 }
             }
+            Command::EditWorkItemDependency(edit) => {
+                if let Some(row) = self.selected_work_item(vault, true) {
+                    return Action::EditWorkItemDependency {
+                        id: row.id,
+                        revision: row.revision,
+                        edit,
+                    };
+                }
+            }
             Command::WorkItemEvidence => {
                 if let Some(row) = self.selected_work_item(vault, false) {
                     return Action::WorkItemEvidence(row.id);
@@ -588,6 +629,10 @@ impl State {
                     .date_naive(),
             ),
             Command::Date(day) => self.set_day(day),
+            Command::WorkQuery(request) => {
+                self.open_work_query(request);
+            }
+            Command::SavedView(command) => return Action::SavedView(command),
             Command::Help => self.overlay = Overlay::Help(Default::default()),
             Command::Settings => return Action::OpenSettings,
             Command::Search(query) => self.overlay = Overlay::Picker { query, row: 0 },
@@ -779,21 +824,72 @@ impl State {
                 }
                 return Continue;
             }
+            Overlay::WorkQuery(panel) => {
+                if let Some(form) = &mut panel.edit {
+                    match key.code {
+                        KeyCode::Esc => {
+                            panel.edit = None;
+                            self.message.clear();
+                        }
+                        KeyCode::Enter if key.kind != KeyEventKind::Press => {}
+                        key => return form.handle(key, vault.timezone()),
+                    }
+                    return Continue;
+                }
+                match key.code {
+                    KeyCode::Esc => self.overlay = Overlay::None,
+                    KeyCode::Char(':') => self.open_command(),
+                    KeyCode::Char('/') => {
+                        self.open_command();
+                        self.paste_command("work-search ");
+                    }
+                    KeyCode::Char('r') => return Action::Reload,
+                    KeyCode::Enter if key.kind == KeyEventKind::Press => {
+                        match panel
+                            .selected_row()
+                            .ok_or("Select a confirmed query row")
+                            .and_then(work_item_edit::Form::new)
+                        {
+                            Ok(form) => {
+                                panel.edit = Some(form);
+                                self.message.clear();
+                            }
+                            Err(message) => self.message = message.into(),
+                        }
+                    }
+                    key => panel.navigate(key),
+                }
+                return Continue;
+            }
+            Overlay::SavedViews(picker) => {
+                match key.code {
+                    KeyCode::Esc => self.overlay = Overlay::None,
+                    KeyCode::Char(':') => self.open_command(),
+                    KeyCode::Char('r') => return SavedView(saved_views::Command::List),
+                    KeyCode::Enter if key.kind == KeyEventKind::Press => {
+                        return SavedView(picker.open_selected());
+                    }
+                    key => picker.navigate(key),
+                }
+                return Continue;
+            }
             Overlay::Command {
                 input,
-                from_proposals,
+                previous,
+                overflowed,
             } => {
-                let previous = if *from_proposals {
-                    Overlay::Proposals
-                } else {
-                    Overlay::None
-                };
                 match key.code {
-                    KeyCode::Esc => self.overlay = previous,
+                    KeyCode::Esc => self.overlay = std::mem::take(previous.as_mut()),
                     KeyCode::Enter if key.kind == KeyEventKind::Press => {
-                        let parsed = Command::parse(input);
+                        let parsed = if *overflowed {
+                            Err("Command exceeds the input size limit".into())
+                        } else {
+                            Command::parse(input)
+                        };
                         self.overlay = match &parsed {
-                            Ok(Command::Proposal(_)) | Err(_) => previous,
+                            Ok(Command::Proposal(_) | Command::SavedView(_)) | Err(_) => {
+                                std::mem::take(previous.as_mut())
+                            }
                             _ => Overlay::None,
                         };
                         match parsed {
@@ -804,7 +900,15 @@ impl State {
                     KeyCode::Backspace => {
                         input.pop();
                     }
-                    KeyCode::Char(character) => input.push(character),
+                    KeyCode::Char(character)
+                        if input.len() + character.len_utf8() <= work_query::COMMAND_LIMIT =>
+                    {
+                        input.push(character)
+                    }
+                    KeyCode::Char(_) => {
+                        *overflowed = true;
+                        self.message = "Command exceeds the input size limit".into()
+                    }
                     _ => {}
                 }
                 return Continue;
@@ -993,10 +1097,7 @@ impl State {
             }
             Overlay::Proposals => {
                 if key.code == KeyCode::Char(':') {
-                    self.overlay = Overlay::Command {
-                        input: String::new(),
-                        from_proposals: true,
-                    };
+                    self.open_command();
                     return Continue;
                 }
                 if let Some(command) = self.proposals.command_for_key(key) {
@@ -1088,10 +1189,7 @@ impl State {
             }
             KeyCode::Char(' ') => self.overlay = Overlay::Space(Default::default()),
             KeyCode::Char(':') => {
-                self.overlay = Overlay::Command {
-                    input: String::new(),
-                    from_proposals: false,
-                };
+                self.open_command();
             }
             KeyCode::Char('/') => return self.execute(Command::Search(String::new()), vault),
             KeyCode::Char('?') => return self.execute(Command::Help, vault),
@@ -1511,6 +1609,36 @@ impl State {
         self.finish_work_item_write(root, vault, result, label);
     }
 
+    fn edit_work_item_dependency(
+        &mut self,
+        root: &Path,
+        vault: &mut Workspace,
+        paths: &WorkspacePaths,
+        id: Id,
+        revision: String,
+        edit: WorkItemDependencyEdit,
+    ) {
+        let result = match vault {
+            Workspace::Daemon { .. } => {
+                mcbtodo_client::daemon_client::edit_work_item_dependency(paths, id, revision, edit)
+                    .map(|(_, synced)| synced)
+                    .map_err(anyhow::Error::from)
+            }
+            Workspace::Local(local) => match VaultCommands::new(root, local.timezone())
+                .edit_work_item_dependency(id, &revision, edit, true)
+            {
+                Ok(_) => Ok(true),
+                Err(WriteError::PublishedButNotSynced { .. }) => Ok(false),
+                Err(error) => Err(error.into()),
+            },
+        };
+        let label = match edit.operation {
+            DependencyOperation::Add => "prerequisite added",
+            DependencyOperation::Remove => "prerequisite absent",
+        };
+        self.finish_work_item_write(root, vault, result, label);
+    }
+
     fn open_work_item_evidence(&mut self, vault: &Workspace, paths: &WorkspacePaths, id: Id) {
         let result = match vault {
             Workspace::Daemon { .. } => {
@@ -1603,7 +1731,8 @@ impl State {
         let preferred = self
             .selected_focus(vault)
             .or_else(|| self.document_id.map(FocusIdentity::Document));
-        *vault = Workspace::Local(Box::new(next));
+        *vault = Workspace::Local(std::sync::Arc::new(next));
+        self.invalidate_work_query();
         *self.graph_nodes.get_mut() = None;
         self.restore_focus(vault, preferred);
     }
@@ -1613,7 +1742,57 @@ impl State {
             .selected_focus(vault)
             .or_else(|| self.document_id.map(FocusIdentity::Document));
         vault.invalidate_daemon_views();
+        self.invalidate_work_query();
         self.restore_focus(vault, preferred);
+    }
+
+    fn invalidate_work_query(&mut self) {
+        if let Overlay::WorkQuery(panel) = self.overlay.under_command_mut() {
+            panel.invalidate(&mut self.work_queries);
+        }
+    }
+
+    fn poll_work_query(&mut self, vault: &Workspace, paths: &WorkspacePaths) -> bool {
+        if let Overlay::WorkQuery(panel) = self.overlay.under_command_mut() {
+            panel.poll(&mut self.work_queries, vault, paths)
+        } else {
+            false
+        }
+    }
+
+    fn open_command(&mut self) {
+        self.overlay = Overlay::Command {
+            input: String::new(),
+            previous: Box::new(std::mem::take(&mut self.overlay)),
+            overflowed: false,
+        };
+    }
+
+    fn open_work_query(&mut self, request: work_query::Request) {
+        let mut panel = work_query::Panel::new(request);
+        panel.invalidate(&mut self.work_queries);
+        self.overlay = Overlay::WorkQuery(panel);
+        self.message.clear();
+    }
+
+    fn paste_command(&mut self, text: &str) {
+        if let Overlay::WorkQuery(panel) = &mut self.overlay
+            && let Some(form) = &mut panel.edit
+        {
+            form.paste(text);
+            return;
+        }
+        if let Overlay::Command {
+            input, overflowed, ..
+        } = &mut self.overlay
+        {
+            if text.len() <= work_query::COMMAND_LIMIT - input.len() {
+                input.push_str(text);
+            } else {
+                *overflowed = true;
+                self.message = "Paste exceeds the command input size limit".into();
+            }
+        }
     }
 
     fn poll_outline(&mut self, vault: &mut Workspace) -> bool {

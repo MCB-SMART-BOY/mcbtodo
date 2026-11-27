@@ -19,35 +19,36 @@ const ITEM_SCHEMA: &str = "mcbtodo.work-item/v2";
 #[derive(Serialize)]
 pub struct WorkItemMigrationPreview {
     schema: &'static str,
-    items: Vec<MigrationItem>,
-    completion_journal: Vec<CompletionSnapshotEntry>,
+    timezone: Tz,
+    pub(super) items: Vec<MigrationItem>,
+    pub(super) completion_journal: Vec<CompletionSnapshotEntry>,
     workspace_checks_required: [&'static str; 5],
 }
 
 #[derive(Serialize)]
-struct MigrationItem {
-    id: Id,
-    source: Source,
-    proposed: Proposal,
+pub(super) struct MigrationItem {
+    pub id: Id,
+    pub source: Source,
+    pub proposed: Proposal,
     disposition: Disposition,
     references: Vec<Reference>,
-    issues: Vec<Issue>,
+    pub issues: Vec<Issue>,
 }
 
 #[derive(Serialize)]
-struct Source {
-    schema: &'static str,
-    path: String,
-    revision: String,
+pub(super) struct Source {
+    pub schema: &'static str,
+    pub path: String,
+    pub revision: String,
 }
 
 #[derive(Serialize)]
-struct Proposal {
-    schema: &'static str,
-    path: String,
+pub(super) struct Proposal {
+    pub schema: &'static str,
+    pub path: String,
     title: String,
-    markdown: String,
-    fields: WorkItem,
+    pub markdown: String,
+    pub fields: WorkItem,
 }
 
 #[derive(Serialize)]
@@ -59,7 +60,7 @@ enum Disposition {
 
 #[derive(Clone, Copy, Serialize)]
 #[serde(rename_all = "snake_case")]
-enum Relation {
+pub(super) enum Relation {
     Project,
     Parent,
     Child,
@@ -81,7 +82,7 @@ struct Reference {
 
 #[derive(Serialize)]
 #[serde(tag = "code", rename_all = "snake_case")]
-enum Issue {
+pub(super) enum Issue {
     TargetPathOccupied {
         path: String,
         occupant_id: Option<Id>,
@@ -128,7 +129,7 @@ impl Vault {
         vault.migration_preview(&root, &target_paths)
     }
 
-    fn migration_preview(
+    pub(super) fn migration_preview(
         &self,
         root: &Path,
         target_paths: &[PathBuf],
@@ -279,6 +280,7 @@ impl Vault {
             .collect();
         Ok(WorkItemMigrationPreview {
             schema: "mcbtodo.work-item-migration-preview/v1",
+            timezone: self.timezone(),
             items,
             completion_journal,
             workspace_checks_required: [

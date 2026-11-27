@@ -162,6 +162,16 @@ view_workflow = "7"
 
 原生 WorkItem 的 `depends_on` 可以引用原生项、v1 Task 或 v1 WorkUnit。只有 `completed` 的前置满足依赖。取消的前置仍会阻塞后继，重新打开前置也会重新阻塞尚处于活动状态的后继。父子关系本身不会产生依赖。v1 WorkUnit 的完成仍使用原来的完成路径。
 
+在 Outline 选中原生 WorkItem，输入 `:work-item add-dependency PREREQUISITE_UUID` 建立依赖，或输入 `:work-item remove-dependency PREREQUISITE_UUID` 移除依赖。前置可以属于其他 Project。Outline 保存后会重新计算阻塞状态并保留所选项。CLI 使用下列命令，每次编辑使用最新查询返回的 revision。
+
+```sh
+mcbtodo vault list-work-items --id WORK_ITEM_UUID
+mcbtodo vault add-work-item-dependency --id WORK_ITEM_UUID --revision REVISION --prerequisite PREREQUISITE_UUID
+mcbtodo vault remove-work-item-dependency --id WORK_ITEM_UUID --revision NEW_REVISION --prerequisite PREREQUISITE_UUID
+```
+
+重复添加会被拒绝。移除已存在但未被该项引用的前置会保留原文件和 revision。已完成项的编辑要求变更后的前置全部已完成。
+
 ```sh
 mcbtodo vault create-work-item --title "Review the release plan"
 mcbtodo vault create-work-item --title "Release checklist" --project PROJECT_UUID
@@ -185,7 +195,22 @@ mcbtodo --vault /path/to/vault-snapshot --timezone Asia/Shanghai \
 项也返回 `0`。Vault 或完成 journal 无法读取、校验失败时返回 `1`，错误写到
 stderr。适用范围和工作区历史核对见[存储与同步](docs/storage-and-sync.md#workitem-migration-preview)。
 
-详细查询的 `work_item.field_capabilities` 标记各字段为 `present`（有值）、`default`（未设置或列表为空）或 `no_corresponding_field`（来源 schema 无对应字段）。`native_command_write` 表示原生命令的字段写入能力，当前支持 v2 的估时和单段计划。完整字段对照见[存储文档](docs/storage-and-sync.md)。
+显式迁移使用同一 Vault 与时区。先停止 Daemon 和其他写入者，再将预览保存到 Vault
+外并逐项审阅。为同一批次的每个 UUID 添加一个 `--id`。
+
+```sh
+mcbtodo --timezone Asia/Shanghai vault work-item migration-preview --json > reviewed.json
+mcbtodo --timezone Asia/Shanghai vault work-item migration-apply --plan reviewed.json --id WORK_ITEM_UUID
+mcbtodo --timezone Asia/Shanghai vault work-item migration-recover --transaction TRANSACTION_UUID
+mcbtodo --timezone Asia/Shanghai vault work-item migration-recover --transaction TRANSACTION_UUID --rollback
+```
+
+`migration-apply` 会在持锁状态下重验预览。命令成功时返回 transaction UUID，
+并把 v1 原始字节保存在 Vault 的 `.mcbtodo-work-item-migrations/` 中。用 transaction
+UUID 续跑中断的批次。迁移目标未被编辑且恢复后引用仍有效时，可用 `--rollback`
+恢复 v1。批次约束、历史校验和备份恢复边界见[存储与同步](docs/storage-and-sync.md#explicit-workitem-migration)。
+
+详细查询的 `work_item.field_capabilities` 标记各字段为 `present`（有值）、`default`（未设置或列表为空）或 `no_corresponding_field`（来源 schema 无对应字段）。`native_command_write` 表示原生命令的字段写入能力，当前支持 v2 的估时、单段计划和依赖。完整字段对照见[存储文档](docs/storage-and-sync.md)。
 
 原生 WorkItem 的估时以正整数分钟记录，v1 WorkUnit 已记录的零分钟照原值返回。`planned_time` 的起止时间使用 RFC 3339，偏移须匹配写入所用的 Vault 时区，结束时间须晚于开始时间。Calendar 将 `planned_time` 显示为忙碌时间块。`active_period` 和 `deadline` 为非忙碌计划信息，显式 `time_blocks` 保留各自的占用标记。每次写入都使用 `vault list-work-items --id` 返回的最新 revision。
 
@@ -196,6 +221,46 @@ mcbtodo vault work-item-evidence --id WORK_ITEM_UUID
 ```
 
 清除字段可用 `clear-work-item-estimate` 和 `clear-work-item-plan`，同样需要 `--id` 和 `--revision`。在 TUI Outline 选中项后，可用 `:work-item estimate 45`、`:work-item plan START END`，或在 `estimate` 和 `plan` 后输入 `clear`。`:work-item evidence` 打开可滚动的 Evidence 面板，显示对应 Markdown 中记录的 Workflow Binding 和运行步骤引用。查询也支持 v1 WorkUnit。
+
+### 查询 WorkItem
+
+`mcbtodo query` 和 TUI 的 `:work-query` 读取同一套 WorkItem 字段，包含原生 v2、v1 Task 和 v1 WorkUnit。下列命令使用相同的上海时区与查询时刻。
+
+```sh
+mcbtodo --vault /path/to/vault --timezone Asia/Shanghai \
+  query --preset next --as-of 2026-11-24T15:30:00Z --json
+mcbtodo --vault /path/to/vault --timezone Asia/Shanghai tui
+```
+
+在 TUI 输入 `:work-query at 2026-11-24T15:30:00Z next`。通常可省略 `at` 或 `--as-of` 来使用当前时钟。用 `↑` / `↓` 或 `j` / `k` 选择，`r` 刷新，`Esc` 返回原视图。Linux 默认 Vault 的 TUI 通过 Daemon 读取，CLI 可显式指定 `--daemon`。该选项与 `--vault` 互斥。
+
+| 内建查询 | 选取范围 | 排序 |
+| --- | --- | --- |
+| `today` | 尚未结束且今天截止或计划今天开始 | 截止升序，优先级降序 |
+| `overdue` | 尚未结束且已过截止日期或时刻 | 截止升序，优先级降序 |
+| `next` | 就绪、未等待审核且计划已开始或未设置计划 | 优先级降序，截止升序 |
+| `waiting` | 尚未结束且等待审核或依赖受阻 | 截止升序，优先级降序 |
+| `completed` | 已完成 | 标题升序 |
+
+自定义筛选用 CLI 的 `--query-json`、TUI 的 `:work-query json …` 或 MCP 的 `query_work_items` 工具。JSON 可粘贴到 TUI 命令行。完整语法、缺省值和限制见查询契约。 [`WorkItem 查询契约`](docs/workitem-query.md)
+
+### 搜索和编辑 WorkItem
+
+用 `mcbtodo query --search '关键词' --json` 或 TUI 的 `:work-search 关键词` 搜索。在任意 WorkItem 查询结果中也可以按 `/` 开始搜索。首期在标题和各个标签中逐字段匹配字面子串，按 Unicode 小写映射忽略大小写，忽略查询开头和末尾的空白。内部空白按原样匹配。原有的 `:search` 仍用于打开文档。
+
+在查询结果中选中一项并按 `Enter` 编辑。用 `Tab` / `Shift+Tab` 切换字段，`Delete` 清空当前值，`Enter` 保存，`Esc` 放弃草稿。支持的字段随原文档 schema 而定。若发生并发冲突，表单会保留草稿并刷新查询。退出前可逐字段核对草稿，然后从刷新后的结果重新打开编辑。CLI 也可使用该行的 UUID 和 revision 提交同一类型的补丁。 [字段与命令](docs/workitem-query.md#编辑单个-workitem)
+
+### 保存常用 WorkItem 查询
+
+```sh
+mcbtodo saved-view create review-next --name '下一个就绪项' --preset next
+mcbtodo saved-view list
+mcbtodo --vault examples/vault --timezone Asia/Shanghai query --view review-next --json
+mcbtodo saved-view update review-next --name '就绪工作'
+mcbtodo saved-view remove review-next
+```
+
+TUI 中输入 `:saved-view` 打开选择器，用 `↑` / `↓` 和 `Enter` 选择，或用 `:saved-view open review-next` 直接打开。打开一个查询后，输入 `:saved-view save review-next 就绪工作` 即可保存给定 ID、显示名称和当前筛选。保存定义在同一个用户家目录下持久化，重启后仍可从选择器打开。首期支持平面列表或一层分组，相对日期在查询时按当前时区计算。 [`Saved Views 配置与命令`](docs/workitem-query.md#saved-views)
 
 Linux 上，TUI 将默认 Vault 的 Task 捕获以及 Project、Deadline 和全天事件创建交给 `mcbtodo-daemon` 保存。服务未启动时表单会保留，启动服务后可以提交。若请求发出后连接中断，TUI 会提示核对对应的 UUID，再决定是否重试。显式选择其他 Vault 时，这些操作由前台直接保存。macOS 和 Windows 也走前台保存路径。
 

@@ -1,8 +1,9 @@
 use std::path::Path;
 
 use base64::{Engine as _, engine::general_purpose::STANDARD};
-use chrono::NaiveDate;
+use chrono::{DateTime, NaiveDate, Utc};
 use chrono_tz::Tz;
+use mcbtodo_application::work_query::{self, QueryContext, ResultTooLarge};
 use mcbtodo_application::{MAX_BODY_BYTES, MAX_TITLE_CHARS, VaultQueries, graph_diff};
 use mcbtodo_domain::{Id, time::parse_date};
 use mcbtodo_platform::WorkspacePaths;
@@ -18,6 +19,7 @@ pub(super) enum Tool {
     WorkUnits,
     WorkItems,
     WorkItem,
+    WorkItemQuery,
     Inbox,
     ProposeTriageInbox,
     Calendar,
@@ -32,12 +34,13 @@ pub(super) enum Tool {
     ProposeWorkflowDraft,
 }
 
-const TOOLS: [Tool; 17] = [
+const TOOLS: [Tool; 18] = [
     Tool::Projects,
     Tool::Tasks,
     Tool::WorkUnits,
     Tool::WorkItems,
     Tool::WorkItem,
+    Tool::WorkItemQuery,
     Tool::Inbox,
     Tool::ProposeTriageInbox,
     Tool::Calendar,
@@ -96,6 +99,7 @@ impl Tool {
             Self::WorkUnits => "list_work_units",
             Self::WorkItems => "list_work_items",
             Self::WorkItem => "get_work_item",
+            Self::WorkItemQuery => "query_work_items",
             Self::Inbox => "list_inbox",
             Self::ProposeTriageInbox => "propose_triage_inbox",
             Self::Calendar => "calendar_day",
@@ -115,6 +119,7 @@ impl Tool {
         match self {
             Self::Projects | Self::Inbox | Self::WorkItems => &[],
             Self::WorkItem => &["id"],
+            Self::WorkItemQuery => &["preset", "query_json", "as_of"],
             Self::ProposeTriageInbox => {
                 &["inbox_id", "project_id", "expected_revision", "request_id"]
             }
@@ -173,6 +178,9 @@ impl Tool {
                 "List native v2 WorkItems, v1 Tasks and v1 WorkUnits with their source revision, planning, dependencies and recorded Evidence."
             }
             Self::WorkItem => "Read the same WorkItem projection as list_work_items for one UUID.",
+            Self::WorkItemQuery => {
+                "Run a bounded WorkItem query against one snapshot of the configured Vault."
+            }
             Self::Inbox => {
                 "List captured Inbox entries with their IDs, titles, capture times, tags, optional project assignments, and revision digests."
             }
@@ -210,6 +218,9 @@ impl Tool {
         };
         let properties: Map<_, _> = self.argument_names().iter().map(|&key| {
             let schema = match key {
+                "preset" => json!({"type": "string", "enum": ["today", "overdue", "next", "waiting", "completed"]}),
+                "query_json" => json!({"type": "string", "maxLength": work_query::MAX_QUERY_BYTES, "description": "Version 1 WorkItem query AST (at most 8192 UTF-8 bytes)."}),
+                "as_of" => json!({"type": "string", "format": "date-time", "description": "Optional RFC 3339 instant with an explicit offset."}),
                 "date" => json!({"type": "string", "format": "date", "description": "Date in YYYY-MM-DD form."}),
                 "project_id" => json!({"type": "string", "format": "uuid", "description": "Project ID."}),
                 "inbox_id" => json!({"type": "string", "format": "uuid", "description": "Inbox entry ID."}),
@@ -262,6 +273,9 @@ impl Tool {
         };
         if !required.is_empty() {
             schema["required"] = json!(required);
+        }
+        if matches!(self, Self::WorkItemQuery) {
+            schema["oneOf"] = json!([{"required": ["preset"]}, {"required": ["query_json"]}]);
         }
         let annotations = if self.proposal_kind().is_some() {
             json!({"readOnlyHint": false, "destructiveHint": false, "idempotentHint": false, "openWorldHint": false})
@@ -412,6 +426,7 @@ impl Tool {
                 .list_work_items()
                 .map(|items| json!({"work_items": items}))
                 .map_err(|_| "Could not query the configured Vault.".into()),
+            Self::WorkItemQuery => query_work_items(&queries, arguments, timezone),
             Self::WorkItem => {
                 let id = optional_id(arguments, "id")
                     .flatten()
@@ -425,6 +440,39 @@ impl Tool {
             _ => unreachable!("query tool was handled above"),
         }
     }
+}
+
+fn query_work_items(
+    queries: &VaultQueries,
+    arguments: &Map<String, Value>,
+    timezone: Tz,
+) -> Result<Value, String> {
+    let string = |key| {
+        arguments
+            .get(key)
+            .map(|value| {
+                value
+                    .as_str()
+                    .ok_or_else(|| format!("{key} must be a string"))
+            })
+            .transpose()
+    };
+    let query = work_query::parse(string("preset")?, string("query_json")?)
+        .map_err(|error| error.to_string())?;
+    let as_of = string("as_of")?
+        .map(DateTime::parse_from_rfc3339)
+        .transpose()
+        .map_err(|_| "as_of must be an RFC 3339 instant")?
+        .map_or_else(Utc::now, |value| value.to_utc());
+    let context = QueryContext::new(timezone, as_of).map_err(|error| error.to_string())?;
+    let page = queries.query_work_items(&query, context).map_err(|error| {
+        if error.is::<ResultTooLarge>() || error.is::<work_query::InvalidDateRange>() {
+            return error.to_string();
+        }
+        eprintln!("mcbtodo MCP WorkItem query: {error:#}");
+        "Could not query the configured Vault. Check the server's diagnostics.".to_owned()
+    })?;
+    serde_json::from_slice(page.json()).map_err(|error| error.to_string())
 }
 
 fn optional_id(arguments: &Map<String, Value>, name: &str) -> Option<Option<Id>> {

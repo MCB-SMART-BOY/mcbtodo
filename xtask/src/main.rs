@@ -55,6 +55,12 @@ enum Task {
         #[arg(long, default_value = "target/debug")]
         bin_dir: PathBuf,
     },
+    /// Compare frozen WorkItem queries across CLI, MCP and local/daemon PTYs.
+    #[cfg(target_os = "linux")]
+    SmokeWorkQuery {
+        #[arg(long, default_value = "target/debug")]
+        bin_dir: PathBuf,
+    },
     /// Verify TUI reopen and timer recovery through a transient systemd user service.
     SmokeSystemd {
         /// Directory relative to the workspace root, or an absolute path.
@@ -135,6 +141,8 @@ fn main() -> Result<()> {
         ),
         #[cfg(target_os = "linux")]
         Task::SmokeVaultJourney { bin_dir } => smoke::vault_journey(root, &root.join(bin_dir)),
+        #[cfg(target_os = "linux")]
+        Task::SmokeWorkQuery { bin_dir } => smoke::work_query(root, &root.join(bin_dir)),
         #[cfg(target_os = "linux")]
         Task::SmokeSystemd { bin_dir } => systemd_smoke::run(root, &root.join(bin_dir)),
         #[cfg(not(target_os = "linux"))]

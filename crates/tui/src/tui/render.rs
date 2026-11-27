@@ -17,6 +17,7 @@ use super::{
         TimelineScreenModel, WorkflowPanel,
     },
     theme::Theme,
+    work_query::Display as QueryDisplay,
 };
 
 pub(super) fn draw(frame: &mut Frame<'_>, model: &ScreenModel<'_>, theme: Theme) {
@@ -163,6 +164,81 @@ pub(super) fn draw(frame: &mut Frame<'_>, model: &ScreenModel<'_>, theme: Theme)
                 "Esc back  ↑↓ scroll"
             } else {
                 "Esc back  ↑↓ scroll  PgUp/Dn page  Home/End"
+            }
+        }
+        Content::WorkQuery { display, chooser } => {
+            let block = theme.panel(if *chooser {
+                " Saved Views "
+            } else {
+                " WorkItem query "
+            });
+            match display {
+                QueryDisplay::Message(message) => frame.render_widget(
+                    Paragraph::new(message.replace(char::is_control, " "))
+                        .block(content_panel(block, body))
+                        .wrap(Wrap { trim: true }),
+                    body,
+                ),
+                QueryDisplay::Rows { rows, selected } => render_list(
+                    frame,
+                    body,
+                    rows.iter()
+                        .map(|(heading, label)| {
+                            let line = Line::raw(label.replace(char::is_control, " "));
+                            ListItem::new(if *heading {
+                                line.style(theme.accent())
+                            } else {
+                                line
+                            })
+                        })
+                        .collect(),
+                    *selected,
+                    block,
+                    theme,
+                ),
+            }
+            match (*chooser, footer.width < 48) {
+                (true, true) => "Esc  ↑↓  Enter  :",
+                (true, false) => "Esc back  ↑↓ select  Enter open  r reload  : command",
+                (false, true) => "Enter edit  / find  Esc",
+                (false, false) => "Enter edit  / search  ↑↓ select  r reload  Esc back",
+            }
+        }
+        Content::WorkItemEdit(form) => {
+            let [label, value, details] = Layout::vertical([
+                Constraint::Length(u16::from(body.height >= 2)),
+                Constraint::Length(u16::from(body.height > 0)),
+                Constraint::Min(0),
+            ])
+            .areas(body);
+            let field = format!(" {} ({}/{})", form.label, form.position.0, form.position.1);
+            frame.render_widget(Paragraph::new(field).style(theme.accent()), label);
+            let line = Line::raw(form.value.replace(char::is_control, " "));
+            let offset = line
+                .width()
+                .saturating_sub(value.width.saturating_sub(1) as usize);
+            frame.render_widget(
+                Paragraph::new(line)
+                    .style(theme.focus())
+                    .scroll((0, offset as u16)),
+                value,
+            );
+            let detail = if form.feedback.is_empty() {
+                vec![
+                    Line::raw(form.help),
+                    Line::raw(form.title.replace(char::is_control, " ")),
+                ]
+            } else {
+                vec![
+                    Line::raw(form.feedback.replace(char::is_control, " ")),
+                    Line::raw(form.help),
+                ]
+            };
+            frame.render_widget(Paragraph::new(detail).wrap(Wrap { trim: true }), details);
+            if footer.width < 42 {
+                "Enter save Tab Esc discard"
+            } else {
+                "Enter save  Tab field  Del clear  Esc discard"
             }
         }
         Content::WorkItemEvidence { viewport, text } => {
