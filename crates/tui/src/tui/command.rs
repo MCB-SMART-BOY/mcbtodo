@@ -39,6 +39,9 @@ impl Command {
         if head == "work-query" {
             return super::work_query::Request::parse(tail).map(Self::WorkQuery);
         }
+        if head == "work-search" {
+            return super::work_query::Request::search(tail).map(Self::WorkQuery);
+        }
         if head == "saved-view" {
             return super::saved_views::Command::parse(tail).map(Self::SavedView);
         }

@@ -19,6 +19,7 @@ mod theme;
 mod time_block;
 mod timeline;
 mod watch;
+mod work_item_edit;
 mod work_query;
 mod workflow;
 mod workspace;
@@ -281,6 +282,7 @@ enum Action {
         revision: String,
         edit: WorkItemDependencyEdit,
     },
+    PatchWorkItem(work_item_edit::Submission),
     WorkItemEvidence(Id),
     SavedView(saved_views::Command),
     Proposals(proposal_review::Request),
@@ -766,10 +768,38 @@ impl State {
                 return Continue;
             }
             Overlay::WorkQuery(panel) => {
+                if let Some(form) = &mut panel.edit {
+                    match key.code {
+                        KeyCode::Esc => {
+                            panel.edit = None;
+                            self.message.clear();
+                        }
+                        KeyCode::Enter if key.kind != KeyEventKind::Press => {}
+                        key => return form.handle(key, vault.timezone()),
+                    }
+                    return Continue;
+                }
                 match key.code {
                     KeyCode::Esc => self.overlay = Overlay::None,
                     KeyCode::Char(':') => self.open_command(),
+                    KeyCode::Char('/') => {
+                        self.open_command();
+                        self.paste_command("work-search ");
+                    }
                     KeyCode::Char('r') => return Action::Reload,
+                    KeyCode::Enter if key.kind == KeyEventKind::Press => {
+                        match panel
+                            .selected_row()
+                            .ok_or("Select a confirmed query row")
+                            .and_then(work_item_edit::Form::new)
+                        {
+                            Ok(form) => {
+                                panel.edit = Some(form);
+                                self.message.clear();
+                            }
+                            Err(message) => self.message = message.into(),
+                        }
+                    }
                     key => panel.navigate(key),
                 }
                 return Continue;
@@ -1686,6 +1716,12 @@ impl State {
     }
 
     fn paste_command(&mut self, text: &str) {
+        if let Overlay::WorkQuery(panel) = &mut self.overlay
+            && let Some(form) = &mut panel.edit
+        {
+            form.paste(text);
+            return;
+        }
         if let Overlay::Command {
             input, overflowed, ..
         } = &mut self.overlay

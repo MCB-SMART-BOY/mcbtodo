@@ -392,6 +392,21 @@ impl Server {
                     synced,
                 },
             ),
+            Request::PatchWorkItem {
+                item_id,
+                revision,
+                patch,
+            } => write_in_vault(
+                self.workspace.paths(),
+                "WorkItem properties",
+                item_id,
+                |commands| commands.patch_work_item(item_id, &revision, patch, true),
+                |document, synced| Response::WorkItemPatched {
+                    item_id,
+                    revision: document.revision.digest(),
+                    synced,
+                },
+            ),
             Request::CreateAllDayEvent {
                 event_id,
                 title,
@@ -846,7 +861,9 @@ fn write_in_vault(
         {
             (ErrorCode::Conflict, "Vault is busy".into())
         }
-        WriteError::InvalidDocument(_) | WriteError::InvalidWorkItemTransition { .. } => {
+        WriteError::InvalidDocument(_)
+        | WriteError::InvalidWorkItemTransition { .. }
+        | WriteError::UnsupportedWorkItemField { .. } => {
             (ErrorCode::InvalidRequest, error.to_string())
         }
         WriteError::WorkItemBlocked { .. } => (ErrorCode::Conflict, error.to_string()),

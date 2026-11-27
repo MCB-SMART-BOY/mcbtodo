@@ -14,8 +14,8 @@ use mcbtodo_application::{
 };
 use mcbtodo_domain::{
     Availability, DependencyOperation, EvidenceRef, Id, InboxEntry, Priority, Project, Task,
-    WorkItem, WorkItemDependencyEdit, WorkItemPlacement, WorkItemPlanningEdit, WorkItemSource,
-    WorkItemStatus, WorkUnit, WorkflowRevisionHash,
+    WorkItem, WorkItemDependencyEdit, WorkItemPatch, WorkItemPlacement, WorkItemPlanningEdit,
+    WorkItemSource, WorkItemStatus, WorkUnit, WorkflowRevisionHash,
     recurrence::{CalendarRecurrence, ReminderSchedule},
     time::{DateSpan, Deadline, Span},
 };
@@ -67,6 +67,13 @@ pub(crate) enum Command {
         /// todo (also reopens), in_progress, waiting_review, completed, cancelled or archived (same-value only).
         #[arg(long, value_parser = parse_work_item_status)]
         status: WorkItemStatus,
+    },
+    /// Change properties of one WorkItem against its confirmed revision.
+    PatchWorkItem {
+        #[command(flatten)]
+        target: WorkItemRevision,
+        #[arg(long, value_name = "JSON")]
+        patch_json: String,
     },
     /// Set a native WorkItem estimate in positive whole minutes.
     SetWorkItemEstimate {
@@ -324,6 +331,7 @@ pub(crate) fn requires_snapshot(command: &Command) -> bool {
             | Command::ListWorkItems { .. }
             | Command::WorkItem { .. }
             | Command::SetWorkItemStatus { .. }
+            | Command::PatchWorkItem { .. }
             | Command::SetWorkItemEstimate { .. }
             | Command::ClearWorkItemEstimate { .. }
             | Command::SetWorkItemPlan { .. }
@@ -485,6 +493,30 @@ pub(crate) fn run_without_snapshot(
                 eprintln!("WorkItem {id} published but directory sync could not be confirmed");
             }
         }
+        Command::PatchWorkItem {
+            target: WorkItemRevision { id, revision },
+            patch_json,
+        } => {
+            let patch: WorkItemPatch =
+                serde_json::from_str(&patch_json).context("invalid WorkItem property patch")?;
+            let (revision, synced) = if daemon_client::owns_vault(paths, root)? {
+                daemon_client::patch_work_item(paths, id, revision, patch)?
+            } else {
+                match VaultCommands::new(root, timezone)
+                    .patch_work_item(id, &revision, patch, false)
+                {
+                    Ok(document) => (document.revision.digest(), true),
+                    Err(mcbtodo_vault::WriteError::PublishedButNotSynced { document, .. }) => {
+                        (document.revision.digest(), false)
+                    }
+                    Err(error) => return Err(error.into()),
+                }
+            };
+            println!("{id} {revision}");
+            if !synced {
+                eprintln!("WorkItem {id} published but directory sync could not be confirmed");
+            }
+        }
         Command::SetWorkItemEstimate { target, minutes } => {
             edit_planning(
                 root,
@@ -597,6 +629,7 @@ pub(crate) fn run(
             | Command::ListWorkItems { .. }
             | Command::WorkItem { .. }
             | Command::SetWorkItemStatus { .. }
+            | Command::PatchWorkItem { .. }
             | Command::SetWorkItemEstimate { .. }
             | Command::ClearWorkItemEstimate { .. }
             | Command::SetWorkItemPlan { .. }

@@ -3,10 +3,13 @@ use std::{
     num::NonZeroU32,
 };
 
-use chrono::{DateTime, FixedOffset};
+use chrono::{DateTime, FixedOffset, NaiveDate};
 use serde::{Deserialize, Serialize};
 
-use crate::{DependencyOperation, Id, WorkItemStatus};
+use crate::{
+    DependencyOperation, Id, Priority, WorkItemStatus,
+    time::{Deadline, ZonedMoment},
+};
 
 /// A single edit to the prerequisites of an existing native WorkItem.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -14,6 +17,111 @@ use crate::{DependencyOperation, Id, WorkItemStatus};
 pub struct WorkItemDependencyEdit {
     pub operation: DependencyOperation,
     pub prerequisite_id: Id,
+}
+
+/// A patch to the properties of one displayed WorkItem. Identity, placement,
+/// status and relationships are outside the property editor's contract.
+#[derive(Debug, Default, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct WorkItemPatch {
+    #[serde(
+        default,
+        deserialize_with = "present",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub title: Option<String>,
+    #[serde(
+        default,
+        deserialize_with = "present",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub priority: Option<Priority>,
+    #[serde(
+        default,
+        deserialize_with = "present",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub tags: Option<Vec<String>>,
+    #[serde(
+        default,
+        deserialize_with = "present",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub estimate: Option<WorkItemFieldEdit<NonZeroU32>>,
+    #[serde(
+        default,
+        deserialize_with = "present",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub plan: Option<WorkItemFieldEdit<WorkItemPlan>>,
+    #[serde(
+        default,
+        deserialize_with = "present_deadline",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub deadline: Option<WorkItemFieldEdit<Deadline>>,
+}
+
+fn present_deadline<'de, D: serde::Deserializer<'de>>(
+    de: D,
+) -> Result<Option<WorkItemFieldEdit<Deadline>>, D::Error> {
+    #[derive(Deserialize)]
+    #[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
+    enum Input {
+        Date {
+            value: NaiveDate,
+        },
+        DateTime {
+            value: DateTime<FixedOffset>,
+            timezone: chrono_tz::Tz,
+        },
+    }
+    use WorkItemFieldEdit::{Clear, Set};
+    match WorkItemFieldEdit::<Input>::deserialize(de)? {
+        Clear {} => Ok(Some(Clear {})),
+        Set {
+            value: Input::Date { value },
+        } => Ok(Some(Set {
+            value: Deadline::Date { value },
+        })),
+        Set {
+            value: Input::DateTime { value, timezone },
+        } => {
+            let moment = ZonedMoment::new(value, timezone).map_err(serde::de::Error::custom)?;
+            Ok(Some(Set {
+                value: Deadline::DateTime(moment),
+            }))
+        }
+    }
+}
+
+fn present<'de, T: Deserialize<'de>, D: serde::Deserializer<'de>>(
+    de: D,
+) -> Result<Option<T>, D::Error> {
+    T::deserialize(de).map(Some)
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "operation", rename_all = "snake_case", deny_unknown_fields)]
+pub enum WorkItemFieldEdit<T> {
+    Set { value: T },
+    Clear {},
+}
+
+impl<T> WorkItemFieldEdit<T> {
+    pub fn into_value(self) -> Option<T> {
+        match self {
+            Self::Set { value } => Some(value),
+            Self::Clear {} => None,
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct WorkItemPlan {
+    pub start: DateTime<FixedOffset>,
+    pub end: DateTime<FixedOffset>,
 }
 
 /// One explicit planning change. Set operations require a value on the wire.
@@ -29,6 +137,26 @@ pub enum WorkItemPlanningEdit {
         end: DateTime<FixedOffset>,
     },
     ClearPlan,
+}
+
+impl From<WorkItemPlanningEdit> for WorkItemPatch {
+    fn from(value: WorkItemPlanningEdit) -> Self {
+        use WorkItemFieldEdit::{Clear, Set};
+        let mut patch = Self::default();
+        match value {
+            WorkItemPlanningEdit::SetEstimate { minutes } => {
+                patch.estimate = Some(Set { value: minutes })
+            }
+            WorkItemPlanningEdit::ClearEstimate => patch.estimate = Some(Clear {}),
+            WorkItemPlanningEdit::SetPlan { start, end } => {
+                patch.plan = Some(Set {
+                    value: WorkItemPlan { start, end },
+                })
+            }
+            WorkItemPlanningEdit::ClearPlan => patch.plan = Some(Clear {}),
+        }
+        patch
+    }
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Deserialize, Serialize)]

@@ -169,6 +169,14 @@ Saved Views 的目录由 `mcbtodo-client` 读取和校验。CLI 与 TUI 用同�
 和时钟。首期布局使用查询页已有的列表和单层分组。
 [目录与命令](workitem-query.md#saved-views)
 
+WorkItem 文字搜索在 Application 中生成 V1 `text` 谓词，CLI 和 TUI
+复用同一校验、匹配和排序。属性表单绑定所选查询行的值、UUID 和 revision。
+本地入口和 Daemon 路由通过 `VaultCommands::patch_work_item` 提交类型化补丁。
+Vault 持有写锁，检查 revision 和字段所属 schema，精确修改标题或 YAML 值，
+重新解析并比较完整的类型化记录后才发布。原生计划命令沿用同一个 Vault
+写入实现。冲突后 TUI 保留原草稿和所见 revision，并刷新底下的查询。
+[编辑契约](workitem-query.md#编辑单个-workitem)
+
 截止日期表单接收已读出的日期和 revision，表单按键只改变草稿或发出刷新和
 提交动作。TUI 交互循环处理打开、刷新和提交，连接会话通过 Daemon 查询和提交，
 本地会话通过 Application 执行对应操作。修订冲突后按 `r` 从当前数据来源

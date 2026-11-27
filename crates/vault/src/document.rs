@@ -1,8 +1,9 @@
 use anyhow::{Context, Result, ensure};
 use mcbtodo_domain::recurrence::Reminder;
 use mcbtodo_domain::{
-    CalendarEvent, EvidenceRef, InboxEntry, Project, Task, TimeBlock, WorkItem, WorkItemStatus,
-    WorkUnit, WorkUnitStatus, WorkflowRevisionHash, time::Deadline,
+    CalendarEvent, EvidenceRef, InboxEntry, Project, Task, TimeBlock, WorkItem, WorkItemPatch,
+    WorkItemStatus, WorkUnit, WorkUnitStatus, WorkflowRevisionHash,
+    time::{DateTimeSpan, Deadline},
 };
 use serde::{Deserialize, Serialize};
 use serde_saphyr::granit_parser::{Event, Parser, ScalarStyle, Span, StructureStyle};
@@ -153,15 +154,184 @@ pub(crate) fn set_work_item_status(
 pub(crate) fn set_work_item_dependencies(source: &str, expected: &WorkItem) -> Result<String> {
     let value = serde_saphyr::to_string(&serde_saphyr::FlowSeq(&expected.depends_on))
         .context("serializing WorkItem dependencies")?;
-    set_work_item_field(source, expected, "depends_on", value.trim_end())
+    let updated = set_work_item_field(source, "depends_on", value.trim_end())?;
+    let (_, Metadata::WorkItem(parsed)) = parse(&updated)? else {
+        anyhow::bail!("expected a native WorkItem after editing depends_on");
+    };
+    ensure!(
+        parsed == *expected,
+        "dependency edit changed other WorkItem data"
+    );
+    Ok(updated)
 }
 
-pub(crate) fn set_work_item_field(
+pub(crate) fn set_work_item_title(source: &str, title: &str) -> Result<String> {
+    ensure!(
+        !title.is_empty() && title.trim() == title && !title.chars().any(char::is_control),
+        "title must be non-empty and have no outer whitespace or control characters"
+    );
+    let (opening, header, closing, body) = split(source)?;
+    let mut offset = opening.len() + header.len() + closing.len();
+    for line in body.split_inclusive('\n') {
+        if line.trim().is_empty() {
+            offset += line.len();
+            continue;
+        }
+        let previous = line.trim_end_matches(['\r', '\n']);
+        ensure!(previous.starts_with("# "), "expected WorkItem heading");
+        let mut updated = source.to_owned();
+        updated.replace_range(offset + 2..offset + previous.len(), title);
+        return Ok(updated);
+    }
+    anyhow::bail!("missing WorkItem heading")
+}
+
+pub(crate) fn patch_work_item(
     source: &str,
-    expected: &WorkItem,
-    key: &str,
-    value: &str,
+    patch: WorkItemPatch,
+    timezone: chrono_tz::Tz,
 ) -> Result<String> {
+    let (original_title, mut expected) = parse(source)?;
+    let WorkItemPatch {
+        title,
+        priority,
+        tags,
+        estimate,
+        plan,
+        deadline,
+    } = patch;
+    let title = title.unwrap_or_else(|| original_title.clone());
+    let mut updated = if title == original_title {
+        source.to_owned()
+    } else {
+        set_work_item_title(source, &title)?
+    };
+    let (current_priority, current_tags, current_deadline) = match &mut expected {
+        Metadata::WorkItem(item) => {
+            if let Some(edit) = estimate {
+                let value = edit.into_value();
+                if item.estimated_minutes != value {
+                    updated = patch_field(&updated, "estimated_minutes", &value)?;
+                    item.estimated_minutes = value;
+                }
+            }
+            if let Some(edit) = plan {
+                let value = edit
+                    .into_value()
+                    .map(|plan| DateTimeSpan::new(plan.start, plan.end, timezone))
+                    .transpose()?;
+                if item.planned_time != value {
+                    check_editable_mapping(source, "planned_time", &["start", "end", "timezone"])?;
+                    updated = patch_mapping(&updated, "planned_time", value)?;
+                    item.planned_time = value;
+                }
+            }
+            (&mut item.priority, &mut item.tags, &mut item.deadline)
+        }
+        Metadata::Task(item) => {
+            ensure!(
+                estimate.is_none() && plan.is_none(),
+                "unsupported Task planning field"
+            );
+            (&mut item.priority, &mut item.tags, &mut item.deadline)
+        }
+        Metadata::Unit(item) => {
+            ensure!(plan.is_none(), "unsupported WorkUnit planned time");
+            if let Some(edit) = estimate {
+                let value = edit.into_value().map(u32::from);
+                if item.estimated_minutes != value {
+                    updated = patch_field(&updated, "estimated_minutes", &value)?;
+                    item.estimated_minutes = value;
+                }
+            }
+            (&mut item.priority, &mut item.tags, &mut item.deadline)
+        }
+        _ => anyhow::bail!("expected a WorkItem document"),
+    };
+    if let Some(value) = priority
+        && value != *current_priority
+    {
+        updated = patch_field(&updated, "priority", &value)?;
+        *current_priority = value;
+    }
+    if let Some(value) = tags
+        && value != *current_tags
+    {
+        updated = patch_field(&updated, "tags", &serde_saphyr::FlowSeq(&value))?;
+        *current_tags = value;
+    }
+    if let Some(edit) = deadline {
+        let value = edit.into_value();
+        if value != *current_deadline {
+            let keys: &[_] = match current_deadline {
+                Some(Deadline::DateTime(_)) => &["kind", "value", "timezone"],
+                _ => &["kind", "value"],
+            };
+            check_editable_mapping(source, "deadline", keys)?;
+            updated = patch_mapping(&updated, "deadline", value)?;
+            *current_deadline = value;
+        }
+    }
+
+    // Loading the original Vault under the writer lock validates all links.
+    // Comparing the complete candidate proves those fields (and the schema
+    // and identity) stay intact while the typed date constructors check edits.
+    let (parsed_title, parsed) = parse(&updated)?;
+    let same_metadata = match (parsed, expected) {
+        (Metadata::WorkItem(a), Metadata::WorkItem(b)) => a == b,
+        (Metadata::Task(a), Metadata::Task(b)) => a == b,
+        (Metadata::Unit(a), Metadata::Unit(b)) => a == b,
+        _ => false,
+    };
+    ensure!(
+        parsed_title == title && same_metadata,
+        "property edit changed other WorkItem data"
+    );
+    Ok(updated)
+}
+
+fn check_editable_mapping(source: &str, key: &str, supported: &[&str]) -> Result<()> {
+    // Legacy documents may contain additional handwritten metadata. Editing a
+    // mapping must not discard keys that the typed record does not represent.
+    type Mapping = std::collections::BTreeMap<String, serde::de::IgnoredAny>;
+    #[derive(Deserialize)]
+    struct PlanField {
+        planned_time: Option<Mapping>,
+    }
+    #[derive(Deserialize)]
+    struct DeadlineField {
+        deadline: Option<Mapping>,
+    }
+    let (_, header, _, _) = split(source)?;
+    let field = if key == "deadline" {
+        serde_saphyr::from_str::<DeadlineField>(header)?.deadline
+    } else {
+        serde_saphyr::from_str::<PlanField>(header)?.planned_time
+    };
+    if let Some(field) = field
+        && let Some(unknown) = field
+            .keys()
+            .find(|name| !supported.contains(&name.as_str()))
+    {
+        anyhow::bail!("cannot edit {key} with unsupported key {unknown}");
+    }
+    Ok(())
+}
+
+fn patch_mapping<T: Serialize>(source: &str, key: &str, value: Option<T>) -> Result<String> {
+    if let Some(value) = value {
+        patch_field(source, key, &serde_saphyr::FlowMap(value))
+    } else {
+        set_work_item_field(source, key, "null")
+    }
+}
+
+fn patch_field(source: &str, key: &str, value: &impl Serialize) -> Result<String> {
+    let value = serde_saphyr::to_string(value).with_context(|| format!("serializing {key}"))?;
+    set_work_item_field(source, key, value.trim_end())
+}
+
+pub(crate) fn set_work_item_field(source: &str, key: &str, value: &str) -> Result<String> {
     let (opening, header, closing, body) = split(source)?;
     let newline = newline(opening);
     let mapping = mapping_field(header, key)?;
@@ -185,21 +355,30 @@ pub(crate) fn set_work_item_field(
             Event::MappingStart(StructureStyle::Block, ..)
                 | Event::SequenceStart(StructureStyle::Block, ..)
         );
+        ensure!(
+            !matches!(
+                event,
+                Event::Scalar(_, ScalarStyle::Literal | ScalarStyle::Folded, ..)
+            ),
+            "unsupported block scalar for {key}"
+        );
         let start = span
             .start
             .byte_offset()
-            .context("missing field value offset")?;
+            .with_context(|| format!("missing {key} value offset"))?;
         let end = (if block {
-            field.last_scalar.context("expected block field values")?
+            field
+                .last_scalar
+                .with_context(|| format!("expected block values for {key}"))?
         } else {
             field.end
         })
         .end
         .byte_offset()
-        .context("missing field value end")?;
+        .with_context(|| format!("missing {key} value end"))?;
         ensure!(
             header.get(start..end).is_some(),
-            "invalid field value range"
+            "invalid {key} value range"
         );
         if block {
             // The block starts on an indented line. Keep the key line and any
@@ -238,15 +417,7 @@ pub(crate) fn set_work_item_field(
             newline,
         )?;
     }
-    let updated = format!("{opening}{updated}{closing}{body}");
-    let (_, Metadata::WorkItem(parsed)) = parse(&updated)? else {
-        anyhow::bail!("expected a native WorkItem after editing {key}");
-    };
-    ensure!(
-        parsed == *expected,
-        "{key} edit changed other WorkItem data"
-    );
-    Ok(updated)
+    Ok(format!("{opening}{updated}{closing}{body}"))
 }
 
 pub(crate) fn bind_workflow(source: &str, revision: &WorkflowRevisionHash) -> Result<String> {

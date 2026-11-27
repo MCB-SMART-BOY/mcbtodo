@@ -1,4 +1,4 @@
-//! Read-only query panel. The session owns at most one background read.
+//! Query panel and selection. The session owns at most one background read.
 
 use std::{
     sync::{
@@ -12,7 +12,9 @@ use std::{
 use anyhow::Result;
 use chrono::{DateTime, Utc};
 use crossterm::event::KeyCode;
-use mcbtodo_application::work_query::{self, GroupKey, QueryContext, QueryResult, ValidatedQuery};
+use mcbtodo_application::work_query::{
+    self, GroupKey, QueryContext, QueryResult, QueryRow, ValidatedQuery,
+};
 use mcbtodo_client::saved_views::{Catalog, Layout};
 use mcbtodo_domain::{Id, WorkItemReadiness};
 use mcbtodo_platform::WorkspacePaths;
@@ -39,9 +41,21 @@ pub(super) struct Saved {
 enum Source {
     Preset(String),
     Json(Arc<str>),
+    Search(Arc<str>),
 }
 
 impl Request {
+    pub(super) fn search(text: &str) -> Result<Self, String> {
+        let query = ValidatedQuery::search(text).map_err(|error| error.to_string())?;
+        let json = query.to_json().map_err(|error| error.to_string())?;
+        Ok(Self {
+            source: Source::Search(Arc::from(json)),
+            as_of: None,
+            query: Arc::new(query),
+            saved: None,
+        })
+    }
+
     pub(super) fn preset(id: String, as_of: Option<DateTime<Utc>>) -> Result<Self> {
         let query = work_query::parse(Some(&id), None)?;
         Ok(Self {
@@ -120,6 +134,7 @@ pub(super) struct Panel {
     selected: Option<Id>,
     requested_at: Option<Instant>,
     timezone: Option<chrono_tz::Tz>,
+    pub(super) edit: Option<super::work_item_edit::Form>,
 }
 
 impl Panel {
@@ -130,6 +145,7 @@ impl Panel {
             selected: None,
             requested_at: None,
             timezone: None,
+            edit: None,
         }
     }
 
@@ -140,6 +156,7 @@ impl Panel {
         match &self.request.source {
             Source::Preset(name) => name,
             Source::Json(_) => "custom",
+            Source::Search(_) => "search",
         }
     }
 
@@ -149,7 +166,7 @@ impl Panel {
 
     pub(super) fn query_json(&self) -> Result<Arc<str>> {
         match &self.request.source {
-            Source::Json(json) => Ok(Arc::clone(json)),
+            Source::Json(json) | Source::Search(json) => Ok(Arc::clone(json)),
             Source::Preset(_) => Ok(Arc::from(self.request.query.to_json()?)),
         }
     }
@@ -211,7 +228,7 @@ impl Panel {
                 } else {
                     let (preset, json) = match &source {
                         Source::Preset(preset) => (Some(preset.as_str()), None),
-                        Source::Json(json) => (None, Some(json.as_ref())),
+                        Source::Json(json) | Source::Search(json) => (None, Some(json.as_ref())),
                     };
                     mcbtodo_client::daemon_client::query_work_items(
                         &paths, timezone, as_of, preset, json,
@@ -256,6 +273,16 @@ impl Panel {
             .position(|id| Some(*id) == self.selected)
             .unwrap_or_default();
         self.selected = ids.get(navigate_row(key, row, ids.len())).copied();
+    }
+
+    pub(super) fn selected_row(&self) -> Option<&QueryRow> {
+        let result = self.page.as_ref()?.as_ref().ok()?;
+        let id = self.selected?;
+        result
+            .groups
+            .iter()
+            .flat_map(|group| &group.rows)
+            .find(|row| row.id == id)
     }
 
     pub(super) fn display(&self) -> Display {

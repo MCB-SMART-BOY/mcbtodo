@@ -95,6 +95,7 @@ pub struct WorkItemQueryRow<'a> {
     pub tags: &'a [String],
     pub estimated_minutes: Option<u32>,
     pub planned_start: Option<chrono::DateTime<chrono::FixedOffset>>,
+    pub planned_end: Option<chrono::DateTime<chrono::FixedOffset>>,
     pub deadline: Option<mcbtodo_domain::time::Deadline>,
 }
 
@@ -443,7 +444,7 @@ impl Vault {
     /// cloning body, graph, Evidence or reservation data for each candidate.
     pub fn work_item_query_rows(&self) -> impl Iterator<Item = WorkItemQueryRow<'_>> {
         self.work_item_locations.iter().map(|(&id, location)| {
-            let (title, parent_id, source, status, priority, tags, estimate, start, deadline) =
+            let (title, parent_id, source, status, priority, tags, estimate, plan, deadline) =
                 if let Some(doc) = self.work_items.get(&id) {
                     let item = &doc.data;
                     (
@@ -454,7 +455,7 @@ impl Vault {
                         item.priority,
                         item.tags.as_slice(),
                         item.estimated_minutes.map(u32::from),
-                        item.planned_time.map(|span| span.start()),
+                        item.planned_time,
                         item.deadline,
                     )
                 } else if let Some(doc) = self.tasks.get(&id) {
@@ -497,7 +498,8 @@ impl Vault {
                 priority,
                 tags,
                 estimated_minutes: estimate,
-                planned_start: start,
+                planned_start: plan.map(|span| span.start()),
+                planned_end: plan.map(|span| span.end()),
                 deadline,
             }
         })

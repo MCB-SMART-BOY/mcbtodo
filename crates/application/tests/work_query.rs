@@ -214,6 +214,54 @@ fn invalid_and_oversized_queries_are_rejected() {
 }
 
 #[test]
+fn text_search_is_literal_bounded_and_stably_ordered() {
+    let temp = tempfile::tempdir().unwrap();
+    let items = temp.path().join("work-items");
+    fs::create_dir(&items).unwrap();
+    for (n, title, tags) in [
+        (3, "CAFÉ [a.b]", "[alpha, beta]"),
+        (2, "CAFÉ [a.b]", "[]"),
+        (1, "CAFE\u{301} [axb]", "[ALPHA  BETA]"),
+    ] {
+        fs::write(
+            items.join(format!("{}.md", id(n))),
+            format!(
+                "---\nschema: mcbtodo.work-item/v2\nid: {}\ntags: {tags}\n---\n# {title}\n\nBodyonly\n",
+                id(n)
+            ),
+        )
+        .unwrap();
+    }
+    let tz = chrono_tz::UTC;
+    let vault = VaultQueries::new(temp.path(), tz);
+    for (text, expected) in [
+        ("  café  ", json!([[id(2), id(3)]])),
+        ("cafe\u{301}", json!([[id(1)]])),
+        ("[a.b]", json!([[id(2), id(3)]])),
+        ("alpha  beta", json!([[id(1)]])),
+        ("alpha beta", json!([])),
+        ("Bodyonly", json!([])),
+    ] {
+        let query = ValidatedQuery::search(text).unwrap();
+        let from_ast = ValidatedQuery::from_json(&query.to_json().unwrap()).unwrap();
+        for query in [query, from_ast] {
+            let page = vault.query_work_items(&query, clock(tz, AT)).unwrap();
+            assert_eq!(
+                grouped_ids(&serde_json::from_slice(page.json()).unwrap()),
+                expected,
+                "{text}"
+            );
+        }
+    }
+    assert!(ValidatedQuery::search(&"é".repeat(64)).is_ok());
+    for invalid in ["", "  ", "alpha\nbeta", &"é".repeat(65)] {
+        assert!(ValidatedQuery::search(invalid).is_err());
+        let ast = json!({"version":1,"filter":{"op":"text","value":invalid}});
+        assert!(ValidatedQuery::from_json(&ast.to_string()).is_err());
+    }
+}
+
+#[test]
 fn dst_fold_compares_instants_and_result_budget_is_atomic() {
     let temp = tempfile::tempdir().unwrap();
     fs::create_dir(temp.path().join("work-items")).unwrap();

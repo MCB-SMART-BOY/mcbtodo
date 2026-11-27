@@ -180,7 +180,10 @@ pub fn run(
             }
             redraw |= state.poll_outline(&mut vault);
             redraw |= state.poll_work_query(&vault, paths);
-            screen.set_command_paste(matches!(state.overlay, Overlay::Command { .. }))?;
+            screen.set_command_paste(
+                matches!(state.overlay, Overlay::Command { .. })
+                    || matches!(&state.overlay, Overlay::WorkQuery(panel) if panel.edit.is_some()),
+            )?;
             redraw |= state
                 .workflow
                 .poll(paths, state.view == View::Workflow, &mut state.message);
@@ -250,6 +253,9 @@ pub fn run(
                 }
                 Action::EditWorkItemDependency { id, revision, edit } => {
                     state.edit_work_item_dependency(root, &mut vault, paths, id, revision, edit);
+                }
+                Action::PatchWorkItem(submission) => {
+                    state.patch_work_item(root, &mut vault, paths, submission);
                 }
                 Action::WorkItemEvidence(id) => state.open_work_item_evidence(&vault, paths, id),
                 Action::SavedView(command) => state.apply_saved_view(paths, command),

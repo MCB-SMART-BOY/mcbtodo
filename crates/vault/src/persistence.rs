@@ -13,11 +13,9 @@ use chrono::Utc;
 use chrono_tz::Tz;
 use mcbtodo_domain::{
     CalendarEvent, DependencyOperation, EvidenceRef, Id, InboxEntry, Priority, Project, Task,
-    TaskGraph, TaskStatus, TimeBlock, WorkItem, WorkItemDependencyEdit, WorkItemPlanningEdit,
-    WorkItemReadiness, WorkItemStatus, WorkUnit, WorkUnitCompleted, WorkUnitStatus,
-    WorkflowRevisionHash,
-    recurrence::Reminder,
-    time::{DateTimeSpan, Deadline},
+    TaskGraph, TaskStatus, TimeBlock, WorkItem, WorkItemDependencyEdit, WorkItemPatch,
+    WorkItemPlanningEdit, WorkItemReadiness, WorkItemStatus, WorkUnit, WorkUnitCompleted,
+    WorkUnitStatus, WorkflowRevisionHash, recurrence::Reminder, time::Deadline,
 };
 use mcbtodo_storage_sqlite::completion_journal::{CompletionJournal, PendingCompletion};
 use sha2::{Digest, Sha256};
@@ -855,6 +853,10 @@ pub enum WriteError {
     NativeWorkItemRequired {
         id: Id,
     },
+    UnsupportedWorkItemField {
+        id: Id,
+        field: &'static str,
+    },
     WorkItemBlocked {
         id: Id,
         prerequisites: Vec<Id>,
@@ -923,6 +925,9 @@ impl fmt::Display for WriteError {
             Self::InboxEntryNotFound { id } => write!(f, "inbox entry {id} was not found"),
             Self::WorkUnitNotFound { id } => write!(f, "work unit {id} was not found"),
             Self::NativeWorkItemRequired { id } => write!(f, "native WorkItem {id} was not found"),
+            Self::UnsupportedWorkItemField { id, field } => {
+                write!(f, "WorkItem {id} does not support editing {field}")
+            }
             Self::WorkItemBlocked { id, prerequisites } => {
                 write!(f, "WorkItem {id} is blocked by incomplete prerequisites")?;
                 for prerequisite in prerequisites {
@@ -1277,40 +1282,57 @@ impl VaultStore {
         edit: WorkItemPlanningEdit,
         nonblocking: bool,
     ) -> Result<PersistedDocument, WriteError> {
+        self.patch_work_item_with(id, expected_revision, edit.into(), nonblocking, true)
+    }
+
+    pub fn patch_work_item(
+        &self,
+        id: Id,
+        expected_revision: &str,
+        patch: WorkItemPatch,
+        nonblocking: bool,
+    ) -> Result<PersistedDocument, WriteError> {
+        self.patch_work_item_with(id, expected_revision, patch, nonblocking, false)
+    }
+
+    fn patch_work_item_with(
+        &self,
+        id: Id,
+        expected_revision: &str,
+        patch: WorkItemPatch,
+        nonblocking: bool,
+        require_native: bool,
+    ) -> Result<PersistedDocument, WriteError> {
         let (_lock, vault) =
             self.locked_snapshot_with(if nonblocking { try_lock } else { lock })?;
-        let doc = vault
-            .work_item(id)
-            .ok_or(WriteError::NativeWorkItemRequired { id })?;
+        let native = vault.work_item(id).is_some();
+        if require_native && !native {
+            return Err(WriteError::NativeWorkItemRequired { id });
+        }
+        let path = vault
+            .source(id)
+            .filter(|_| vault.work_item_locations.contains_key(&id))
+            .ok_or(WriteError::StaleRevision { id })?
+            .to_owned();
         let revision = vault
             .revision(id)
             .filter(|revision| revision.digest() == expected_revision)
             .ok_or(WriteError::StaleRevision { id })?;
-        let mut updated_item = doc.data.clone();
-        let (key, value) = match edit {
-            WorkItemPlanningEdit::SetEstimate { minutes } => {
-                updated_item.estimated_minutes = Some(minutes);
-                ("estimated_minutes", minutes.to_string())
-            }
-            WorkItemPlanningEdit::ClearEstimate => {
-                updated_item.estimated_minutes = None;
-                ("estimated_minutes", "null".into())
-            }
-            WorkItemPlanningEdit::SetPlan { start, end } => {
-                let span = DateTimeSpan::new(start, end, self.timezone)
-                    .map_err(|error| WriteError::InvalidDocument(error.into()))?;
-                updated_item.planned_time = Some(span);
-                let value = serde_saphyr::to_string(&serde_saphyr::FlowMap(span))
-                    .map_err(|error| WriteError::InvalidDocument(error.into()))?;
-                ("planned_time", value.trim_end().to_owned())
-            }
-            WorkItemPlanningEdit::ClearPlan => {
-                updated_item.planned_time = None;
-                ("planned_time", "null".into())
-            }
-        };
-        let path = doc.path.clone();
-        if updated_item == doc.data {
+        if !native && patch.plan.is_some() {
+            return Err(WriteError::UnsupportedWorkItemField {
+                id,
+                field: "planned time",
+            });
+        }
+        if !native && !vault.units.contains_key(&id) && patch.estimate.is_some() {
+            return Err(WriteError::UnsupportedWorkItemField {
+                id,
+                field: "estimate",
+            });
+        }
+        let updated = document::patch_work_item(&revision.0, patch, self.timezone)
+            .map_err(WriteError::InvalidDocument)?;
+        if updated == revision.0.as_ref() {
             check_on_disk(&path, id, revision)?;
             return Ok(PersistedDocument {
                 id,
@@ -1318,13 +1340,11 @@ impl VaultStore {
                 revision: revision.clone(),
             });
         }
-        if doc.data.status == WorkItemStatus::Archived {
+        if vault.work_item_status(id) == Some(WorkItemStatus::Archived) {
             return Err(WriteError::InvalidDocument(anyhow!(
                 "archived WorkItem {id} is read-only"
             )));
         }
-        let updated = document::set_work_item_field(&revision.0, &updated_item, key, &value)
-            .map_err(WriteError::InvalidDocument)?;
         replace(path, id, revision, Revision::from_source(updated))
     }
 

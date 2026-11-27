@@ -242,6 +242,12 @@ mcbtodo --vault /path/to/vault --timezone Asia/Shanghai tui
 
 自定义筛选用 CLI 的 `--query-json`、TUI 的 `:work-query json …` 或 MCP 的 `query_work_items` 工具。JSON 可粘贴到 TUI 命令行。完整语法、缺省值和限制见查询契约。 [`WorkItem 查询契约`](docs/workitem-query.md)
 
+### 搜索和编辑 WorkItem
+
+用 `mcbtodo query --search '关键词' --json` 或 TUI 的 `:work-search 关键词` 搜索。在任意 WorkItem 查询结果中也可以按 `/` 开始搜索。首期在标题和各个标签中逐字段匹配字面子串，按 Unicode 小写映射忽略大小写，忽略查询开头和末尾的空白。内部空白按原样匹配。原有的 `:search` 仍用于打开文档。
+
+在查询结果中选中一项并按 `Enter` 编辑。用 `Tab` / `Shift+Tab` 切换字段，`Delete` 清空当前值，`Enter` 保存，`Esc` 放弃草稿。支持的字段随原文档 schema 而定。若发生并发冲突，表单会保留草稿并刷新查询。退出前可逐字段核对草稿，然后从刷新后的结果重新打开编辑。CLI 也可使用该行的 UUID 和 revision 提交同一类型的补丁。 [字段与命令](docs/workitem-query.md#编辑单个-workitem)
+
 ### 保存常用 WorkItem 查询
 
 ```sh

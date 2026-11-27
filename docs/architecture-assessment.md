@@ -2405,3 +2405,17 @@ monochrome 28×6 picker, and configuration errors. In the conflict scenario,
 a CLI rename won over an open TUI snapshot. Reopening accepted a new TUI
 update, and both copies of the Vault retained their original file and
 directory digests. [Report and logs](../evidence/workitem-saved-views/report.md)
+
+## WorkItem editing and text search (2026-11-27)
+
+The CLI and TUI build the same text predicate over titles and individual
+tags. The property form reads its initial values and revision from the
+selected query row. CLI and TUI submit through the same Application command
+and Vault writer. The writer checks the revision, validates the complete
+candidate, and rejects unsupported fields. [WorkItem query and editing contract](workitem-query.md#文字搜索)
+
+On Linux AArch64, `cargo xtask check` passed 788 tests. Local and
+Daemon-connected PTYs returned the same ordered UUIDs as the CLI and
+exercised native and v1 edits, refreshed values after reopening, retained
+drafts after a conflict at 28×6, and reported a disconnected Daemon.
+[Report and logs](../evidence/workitem-edit-search/report.md)

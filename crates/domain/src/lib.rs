@@ -14,8 +14,9 @@ pub use projection::{
     WorkUnitDependencyPreview, WorkUnitGraphNode,
 };
 pub use work_item::{
-    WorkItemDependencyEdit, WorkItemHierarchyError, WorkItemLinks, WorkItemLocation,
-    WorkItemPlacement, WorkItemPlanningEdit, WorkItemReadiness, resolve_work_item_locations,
+    WorkItemDependencyEdit, WorkItemFieldEdit, WorkItemHierarchyError, WorkItemLinks,
+    WorkItemLocation, WorkItemPatch, WorkItemPlacement, WorkItemPlan, WorkItemPlanningEdit,
+    WorkItemReadiness, resolve_work_item_locations,
 };
 
 use serde::{Deserialize, Serialize};
@@ -67,7 +68,7 @@ pub enum ProjectStatus {
     Archived,
 }
 
-#[derive(Debug, Clone, Deserialize, Serialize)]
+#[derive(Debug, Clone, Deserialize, Serialize, PartialEq, Eq)]
 pub struct Task {
     pub id: Id,
     pub project_id: Id,
@@ -223,7 +224,7 @@ impl TaskOccurrence {
     }
 }
 
-#[derive(Debug, Default, Clone, Copy, Deserialize, Serialize)]
+#[derive(Debug, Default, Clone, Copy, Deserialize, Serialize, PartialEq, Eq)]
 #[serde(rename_all = "snake_case")]
 pub enum TaskStatus {
     #[default]
@@ -245,7 +246,7 @@ pub enum Priority {
     Urgent,
 }
 
-#[derive(Debug, Deserialize, Serialize)]
+#[derive(Debug, Clone, Deserialize, Serialize, PartialEq, Eq)]
 pub struct WorkUnit {
     pub id: Id,
     pub project_id: Id,

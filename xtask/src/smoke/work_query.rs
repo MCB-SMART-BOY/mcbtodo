@@ -3,6 +3,7 @@
 use super::*;
 
 mod saved_views;
+mod work_item_edit;
 
 pub(crate) fn run(root: &Path, bin_dir: &Path) -> Result<()> {
     let fixture = root.join("tests/fixtures/workitem-query");
@@ -204,6 +205,7 @@ pub(crate) fn run(root: &Path, bin_dir: &Path) -> Result<()> {
         "a query created a proposal"
     );
     println!("Fixture files and directories retained their original digests");
+    work_item_edit::exercise(bin_dir, &fixture.join("vault"))?;
     Ok(())
 }
 
