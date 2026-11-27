@@ -53,7 +53,7 @@ pub(crate) enum Command {
         #[arg(long)]
         id: Option<Id>,
     },
-    /// Inspect a legacy Task and WorkUnit migration without changing the Vault.
+    /// Preview, apply, or recover an explicit legacy WorkItem migration.
     WorkItem {
         #[command(subcommand)]
         command: WorkItemCommand,
@@ -278,10 +278,29 @@ pub(crate) struct WorkItemRevision {
 #[derive(Subcommand)]
 pub(crate) enum WorkItemCommand {
     /// Preview v1 Task and WorkUnit conversion from a fixed Vault snapshot.
-    MigrationPreview {
+    #[command(name = "migration-preview")]
+    Preview {
         /// Pretty-print the JSON report.
         #[arg(long)]
         json: bool,
+    },
+    /// Apply selected UUIDs from the reviewed migration-preview JSON.
+    #[command(name = "migration-apply")]
+    Apply {
+        /// Path to the complete reviewed preview JSON.
+        #[arg(long)]
+        plan: std::path::PathBuf,
+        /// UUID of a v1 Task or WorkUnit. Repeat to migrate a batch together.
+        #[arg(long, required = true)]
+        id: Vec<Id>,
+    },
+    /// Resume an interrupted transaction, or restore its v1 sources.
+    #[command(name = "migration-recover")]
+    Recover {
+        #[arg(long)]
+        transaction: Id,
+        #[arg(long)]
+        rollback: bool,
     },
 }
 
@@ -311,7 +330,7 @@ pub(crate) fn run_without_snapshot(
 ) -> Result<()> {
     match command {
         Command::WorkItem {
-            command: WorkItemCommand::MigrationPreview { json },
+            command: WorkItemCommand::Preview { json },
         } => {
             let preview = VaultQueries::new(root, timezone).preview_work_item_migration()?;
             let mut output = io::stdout().lock();
@@ -322,6 +341,9 @@ pub(crate) fn run_without_snapshot(
             }
             writeln!(output)?;
             output.flush()?;
+        }
+        Command::WorkItem { command } => {
+            crate::migration_cli::run(command, root, timezone, paths)?;
         }
         Command::CaptureInbox { document } => {
             let written = VaultCommands::new(root, timezone).capture_inbox_entry(

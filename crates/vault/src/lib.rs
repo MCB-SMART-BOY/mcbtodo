@@ -1,9 +1,13 @@
 mod document;
+mod migration;
 mod migration_preview;
 mod persistence;
 mod watch;
 
 pub use mcbtodo_storage_sqlite::completion_journal::CompletionEventRecord;
+pub use migration::{
+    MIGRATION_STAGE_PREFIX, MigrationResult, MigrationState, ReviewedWorkItemMigration,
+};
 pub use migration_preview::WorkItemMigrationPreview;
 pub use persistence::{
     AddWorkUnitGraph, BindWorkflow, CaptureInboxEntry, CaptureTask, CompleteWorkUnit, CreateEvent,
@@ -150,6 +154,20 @@ impl Vault {
             "expected a vault directory at {}",
             root.display()
         );
+        let before = migration::read_generation(&root)?;
+        let result = Self::load_documents(&root, &BTreeMap::new())
+            .and_then(|(documents, paths)| Ok((documents.build(timezone)?, root.clone(), paths)));
+        ensure!(
+            before == migration::read_generation(&root)?,
+            "WorkItem migration changed the Vault while reading; retry"
+        );
+        result
+    }
+
+    fn load_documents(
+        root: &Path,
+        overlay: &BTreeMap<PathBuf, (Kind, Option<String>)>,
+    ) -> Result<(Documents, Vec<PathBuf>)> {
         let mut documents = Documents::default();
         for entry in entries(&root.join("projects"))? {
             if !is_kind(&entry, fs::FileType::is_dir)? {
@@ -157,15 +175,24 @@ impl Vault {
             }
             documents.read(&entry.join("project.md"), Kind::Project)?;
             for (subdir, kind) in [("tasks", Kind::Task), ("units", Kind::Unit)] {
-                documents.read_markdown(&entry.join(subdir), kind)?;
+                documents.read_markdown_paths(&entries(&entry.join(subdir))?, kind, overlay)?;
             }
         }
         let work_item_paths = entries(&root.join("work-items"))?;
-        documents.read_markdown_paths(&work_item_paths, Kind::WorkItem)?;
-        documents.read_markdown(&root.join("calendar"), Kind::Event)?;
-        documents.read_markdown(&root.join("reminders"), Kind::Reminder)?;
-        documents.read_markdown(&root.join("inbox"), Kind::Inbox)?;
-        Ok((documents.build(timezone)?, root, work_item_paths))
+        documents.read_markdown_paths(&work_item_paths, Kind::WorkItem, overlay)?;
+        for (subdir, kind) in [
+            ("calendar", Kind::Event),
+            ("reminders", Kind::Reminder),
+            ("inbox", Kind::Inbox),
+        ] {
+            documents.read_markdown_paths(&entries(&root.join(subdir))?, kind, overlay)?;
+        }
+        for (path, (kind, source)) in overlay {
+            if let Some(source) = source {
+                documents.read_source(path, *kind, source.clone())?;
+            }
+        }
+        Ok((documents, work_item_paths))
     }
 
     pub fn timezone(&self) -> Tz {
@@ -622,13 +649,16 @@ struct Documents {
 }
 
 impl Documents {
-    fn read_markdown(&mut self, dir: &Path, kind: Kind) -> Result<()> {
-        self.read_markdown_paths(&entries(dir)?, kind)
-    }
-
-    fn read_markdown_paths(&mut self, paths: &[PathBuf], kind: Kind) -> Result<()> {
+    fn read_markdown_paths(
+        &mut self,
+        paths: &[PathBuf],
+        kind: Kind,
+        overlay: &BTreeMap<PathBuf, (Kind, Option<String>)>,
+    ) -> Result<()> {
         for path in paths {
-            if path.extension().is_some_and(|extension| extension == "md") {
+            if path.extension().is_some_and(|extension| extension == "md")
+                && !overlay.contains_key(path)
+            {
                 self.read(path, kind)?;
             }
         }
@@ -643,6 +673,10 @@ impl Documents {
         );
         let source =
             fs::read_to_string(path).with_context(|| format!("reading {}", path.display()))?;
+        self.read_source(path, expected, source)
+    }
+
+    fn read_source(&mut self, path: &Path, expected: Kind, source: String) -> Result<()> {
         let (title, metadata) =
             document::parse(&source).with_context(|| format!("parsing {}", path.display()))?;
         let (id, kind) = match &metadata {

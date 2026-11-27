@@ -105,6 +105,32 @@ pub fn work_item_evidence_in_snapshot(vault: &Vault, id: Id) -> Option<WorkItemE
 }
 
 impl VaultCommands {
+    pub fn apply_work_item_migration(
+        &self,
+        reviewed: mcbtodo_vault::ReviewedWorkItemMigration,
+        selected: &std::collections::BTreeSet<Id>,
+        verify_workspace: impl FnOnce(&Path, &[WorkItem]) -> Result<()>,
+    ) -> Result<mcbtodo_vault::MigrationResult> {
+        VaultStore::new(&self.root, self.timezone).apply_work_item_migration(
+            reviewed,
+            selected,
+            verify_workspace,
+        )
+    }
+
+    pub fn recover_work_item_migration(
+        &self,
+        transaction: Id,
+        rollback: bool,
+        verify_workspace: impl FnOnce(&Path, &[WorkItem]) -> Result<()>,
+    ) -> Result<mcbtodo_vault::MigrationResult> {
+        VaultStore::new(&self.root, self.timezone).recover_work_item_migration(
+            transaction,
+            rollback,
+            verify_workspace,
+        )
+    }
+
     pub fn edit_work_item_planning(
         &self,
         id: Id,

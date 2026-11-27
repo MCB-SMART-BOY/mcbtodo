@@ -12,6 +12,17 @@ This review traced the checked-out source. The CI runs and smoke results
 recorded below retain their original scope and dates. The current route and
 platform summary lives in the [architecture overview](architecture.md).
 
+### Explicit WorkItem migration (2026-11-27)
+
+On Linux AArch64, an isolated Phase 1 Vault migrated selected v1 Tasks and
+WorkUnits under a reviewed plan. CLI and MCP agreed on the WorkItem
+projections after reopen and restore. The checks covered byte-exact v1
+archives, retained Workflow history and proposal records, completion trigger
+delivery, and rollback. A fixture process exited between v1 removal and v2
+publication. Separate injected apply and rollback I/O failures exercised the
+reported transaction and recovery path. The fixed inputs, raw log locations
+and coverage boundaries are in the [acceptance report](../evidence/workitem-migration-apply/report.md).
+
 ### WorkItem migration preview (2026-11-25)
 
 On Linux AArch64, the fixed mixed Vault returned byte-identical previews.

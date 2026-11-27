@@ -230,7 +230,7 @@ fn copy_agent_policy(policy: File, destination: &Path) -> Result<()> {
     Ok(())
 }
 
-fn lock_daemon_state(state: &Path) -> Result<File> {
+pub(crate) fn lock_daemon_state(state: &Path) -> Result<File> {
     open_directory(parent(state)?)?;
     let directory = open_directory(state)?;
     let meta = directory.metadata()?;
@@ -244,7 +244,7 @@ fn lock_daemon_state(state: &Path) -> Result<File> {
     match lock.try_lock() {
         Ok(()) => Ok(lock),
         Err(TryLockError::WouldBlock) => {
-            bail!("mcbtodo-daemon holds the daemon state lock; stop it before backing up")
+            bail!("mcbtodo-daemon holds the daemon state lock; stop it before continuing")
         }
         Err(TryLockError::Error(error)) => Err(error).context("taking the daemon state lock"),
     }
@@ -279,7 +279,7 @@ fn open_lock(directory: &File, name: &str) -> rustix::io::Result<File> {
     .map(File::from)
 }
 
-fn snapshot_database(source: &Path, destination: &Path) -> Result<()> {
+pub(crate) fn snapshot_database(source: &Path, destination: &Path) -> Result<()> {
     let metadata = metadata_if_present(source)?;
     for suffix in ["-wal", "-shm", "-journal"] {
         let mut sidecar = source.as_os_str().to_os_string();
@@ -448,6 +448,9 @@ fn copy_tree(source: &File, destination: &Path, tree: Tree<'_>) -> Result<()> {
         }
         let metadata = rustix::fs::statat(source, name, AtFlags::SYMLINK_NOFOLLOW)?;
         match FileType::from_raw_mode(metadata.st_mode) {
+            FileType::Directory
+                if matches!(tree, Tree::VaultRoot)
+                    && bytes.starts_with(mcbtodo_vault::MIGRATION_STAGE_PREFIX.as_bytes()) => {}
             FileType::Directory
                 if matches!(tree, Tree::Project)
                     && bytes.starts_with(mcbtodo_vault::GRAPH_STAGE_PREFIX.as_bytes()) => {}

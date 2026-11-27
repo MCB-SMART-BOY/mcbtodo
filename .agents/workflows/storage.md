@@ -159,6 +159,14 @@ the full file tree and content hashes before and after both successful and
 failed previews. Preserve the existing completion, trigger, proposal and
 backup contracts in the same fixture.
 
+For explicit WorkItem migration, use the same unified loader for preview,
+locked revalidation, projected graph checks and reopen. Verify exact archive
+bytes, one active representation per UUID, apply replay and rollback conflicts.
+Interrupt a synthetic batch between source removal and target publication.
+Confirm normal reads, writes and backup report the unsettled receipt, and
+resume or roll back under the same lock order. Reopen a restored backup and
+compare WorkItem projections, completion facts, workflow history and proposals.
+
 For focus and workflow backups, use `mcbtodo-storage-sqlite` for SQLite
 snapshot capture and typed validation. The CLI owns locks, permission and
 sidecar checks, staging and publication. The adapter includes committed WAL

@@ -3,6 +3,7 @@
 use std::{fs::File, io::Read, path::Path};
 
 use anyhow::{Context, Result, ensure};
+use mcbtodo_domain::{EvidenceRef, Id, WorkItem, WorkItemStatus};
 use rusqlite::{
     Connection, OpenFlags, OptionalExtension,
     backup::{Backup, StepResult},
@@ -95,4 +96,94 @@ fn open(path: &Path, access: OpenFlags) -> Result<Connection> {
         .with_context(|| format!("opening SQLite database {}", path.display()))?;
     db.pragma_update(None, "trusted_schema", false)?;
     Ok(db)
+}
+
+/// Focus commands and historical focus reports both resolve v1 WorkUnits.
+pub fn check_work_item_migration_focus(path: &Path, items: &[WorkItem]) -> Result<()> {
+    SnapshotKind::Focus.validate(path)?;
+    let db = open(path, OpenFlags::SQLITE_OPEN_READ_ONLY)?;
+    let mut query = db.prepare(
+        "SELECT DISTINCT work_unit_id FROM focus_sessions WHERE work_unit_id IS NOT NULL",
+    )?;
+    for id in query.query_map([], |row| row.get::<_, String>(0))? {
+        let id = id?;
+        let id: Id = id.parse()?;
+        ensure!(
+            !items.iter().any(|item| item.id == id),
+            "WorkItem migration conflicts with a v1 focus session for {id}"
+        );
+    }
+    Ok(())
+}
+
+/// Validate binding and step references using a standalone, checked snapshot.
+/// The caller verifies publication for the returned revisions.
+pub fn check_work_item_migration_workflow(path: &Path, items: &[WorkItem]) -> Result<Vec<String>> {
+    SnapshotKind::Workflow.validate(path)?;
+    let db = open(path, OpenFlags::SQLITE_OPEN_READ_ONLY)?;
+    let mut revisions = Vec::new();
+    let has_rules: bool = db.query_row(
+        "SELECT EXISTS(SELECT 1 FROM sqlite_schema WHERE type='table' AND name='workflow_completion_rules')",
+        [], |row| row.get(0),
+    )?;
+    for item in items {
+        if has_rules && item.status != WorkItemStatus::Completed {
+            let rule: Option<String> = db.query_row(
+                "SELECT schedule_id FROM workflow_completion_rules WHERE work_unit_id=?1 LIMIT 1",
+                [item.id.to_string()],
+                |row| row.get(0),
+            ).optional()?;
+            ensure!(
+                rule.is_none(),
+                "WorkItem migration would disable completion rule {} for {}",
+                rule.unwrap_or_default(),
+                item.id
+            );
+        }
+        for &EvidenceRef { run_id, step_index } in &item.evidence {
+            use sha2::{Digest, Sha256};
+            let (revision, trace, artifact): (String, String, Option<(String, Vec<u8>)>) = db
+                .query_row(
+                    "SELECT r.revision, s.trace, s.artifact_hash, a.data
+                 FROM workflow_runs r JOIN workflow_steps s ON s.run_id=r.id
+                 LEFT JOIN workflow_artifacts a ON a.sha256=s.artifact_hash
+                 WHERE r.id=?1 AND s.position=?2",
+                    rusqlite::params![run_id.to_string(), step_index],
+                    |row| {
+                        Ok((
+                            row.get(0)?,
+                            row.get(1)?,
+                            row.get::<_, Option<String>>(2)?
+                                .map(|hash| Ok::<_, rusqlite::Error>((hash, row.get(3)?)))
+                                .transpose()?,
+                        ))
+                    },
+                )
+                .with_context(|| {
+                    format!(
+                        "missing Evidence for WorkItem {} at {run_id}:{step_index}",
+                        item.id
+                    )
+                })?;
+            let trace = run_store::decode_trace(&trace, run_id, step_index as usize)?;
+            ensure!(
+                trace.status == mcbtodo_workflow::NodeStatus::Succeeded
+                    && item
+                        .workflow_revision
+                        .as_ref()
+                        .is_none_or(|binding| binding.as_str() == revision),
+                "unverifiable Evidence for WorkItem {} at {run_id}:{step_index}",
+                item.id
+            );
+            if let Some((hash, data)) = artifact {
+                ensure!(
+                    hex::encode(Sha256::digest(data)) == hash,
+                    "Evidence artifact digest mismatch for WorkItem {} at {run_id}:{step_index}",
+                    item.id
+                );
+            }
+            revisions.push(revision);
+        }
+    }
+    Ok(revisions)
 }
