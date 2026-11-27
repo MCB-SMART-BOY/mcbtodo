@@ -16,6 +16,9 @@ implementation and its tests, then update the affected documents together.
   not implementation claims.
 - [Architecture acceptance assessment](architecture-assessment.md): source
   audit, dated CI and smoke evidence, and outstanding acceptance gaps.
+- [Proposal Application acceptance](../evidence/proposal-application/REPORT.md):
+  fixed candidate, raw logs, and reproduction for queue compatibility, PTY
+  decisions, and cross-home recovery.
 - [Naming and publication](naming.md): Cargo package names, binaries, and
   crates.io readiness.
 - [License and third-party material](licensing.md): the project's

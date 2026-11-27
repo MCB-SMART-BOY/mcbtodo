@@ -2123,6 +2123,17 @@ shared client distinguishes a conflict response from an ambiguous internal
 error. The Linux AArch64 workspace check passed 738 tests. Example Vault
 validation, Agent registry validation, and the sandbox smoke passed.
 
+### Proposal Application, 2026-11-27
+
+On Linux AArch64, candidate `97e0c14f66fe08206b5bbfea93d439b488809b56`
+passed 751 workspace tests and the sandbox smoke with real PTYs. The Inbox
+journey opened version 1 proposal records written by the Workflow Application
+baseline and kept their bytes during reads and intake replay. It exercised TUI
+approval, CLI revision rejection and receipt replay, and backup and restore into
+a second home. Separate tests injected intent and receipt failures and verified
+ordinary `Applying` fencing and same-hash workflow recovery. See the
+[acceptance report and raw logs](../evidence/proposal-application/REPORT.md).
+
 ### Proposal commands, 2026-11-24
 
 Proposal list shortcuts and `:proposal refresh` and `:proposal review`

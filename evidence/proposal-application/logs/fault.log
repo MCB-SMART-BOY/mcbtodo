@@ -1,0 +1,31 @@
+command: cargo test --locked -p mcbtodo-client --lib proposal::tests
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 0.02s
+     Running unittests src/lib.rs (target/debug/build/mcbtodo-client/8f846c31cb45177d/out/mcbtodo_client-8f846c31cb45177d)
+
+running 22 tests
+test proposal::tests::completion_checks_the_work_unit_revision ... ok
+test proposal::tests::symlinked_default_vault_is_bound_to_the_default_path ... ok
+test proposal::tests::queue_review_is_scoped_and_records_are_private ... ok
+test proposal::tests::failed_applying_intent_leaves_vault_and_queue_untouched ... ok
+test proposal::tests::snapshot_validator_rejects_external_bindings_and_nonrecord_files ... ok
+test proposal::tests::rejecting_is_idempotent_and_prevents_apply ... ok
+test proposal::tests::interruption_after_a_vault_write_fences_retries ... ok
+test proposal::tests::approved_inbox_triage_preserves_capture_and_rejects_stale_revision ... ok
+test proposal::tests::snapshot_validation_checks_graph_edges_and_revision_expectations ... ok
+test proposal::tests::task_capture_checks_the_project_revision_and_replay_returns_the_receipt ... ok
+test proposal::tests::reviewed_decisions_require_the_current_proposal_even_after_a_final_receipt ... ok
+test proposal::tests::deadline_proposals_apply_once_and_reject_stale_revisions ... ok
+test proposal::tests::competing_reviewed_decisions_share_one_writer ... ok
+test proposal::tests::applying_workflow_proposal_can_retry_after_publication_before_receipt ... ok
+test proposal::tests::snapshot_copies_only_portable_records_and_keeps_their_bytes ... ok
+test proposal::tests::graph_diff_rejects_changes_to_reviewed_documents_without_partial_writes ... ok
+test proposal::tests::graph_diff_applies_all_nodes_and_replays_its_receipt ... ok
+test proposal::tests::blocked_completion_can_retry_when_its_prerequisite_is_done ... ok
+test proposal::tests::approved_time_block_updates_the_projection_once_and_rejects_concurrent_edits ... ok
+test proposal::tests::graph_diff_uuid_collision_leaves_no_partial_writes_and_can_retry ... ok
+test proposal::tests::workflow_proposal_requires_review_and_publishes_the_exact_snapshot ... ok
+test proposal::tests::reminder_proposals_are_target_checked_atomic_and_revision_bound ... ok
+
+test result: ok. 22 passed; 0 failed; 0 ignored; 0 measured; 3 filtered out; finished in 0.05s
+
+exit=0

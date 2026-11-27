@@ -1,0 +1,5 @@
+command: bash -ec git\ rev-parse\ HEAD\ main\ origin/main\;\ git\ diff\ --check\;\ test\ -z\ \"\$\(git\ status\ --porcelain\)\"
+97e0c14f66fe08206b5bbfea93d439b488809b56
+a429008d03c11e425aaf3b9b6039a5a93baa5244
+a429008d03c11e425aaf3b9b6039a5a93baa5244
+exit=0

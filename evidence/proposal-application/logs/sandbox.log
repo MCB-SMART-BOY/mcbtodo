@@ -1,0 +1,22 @@
+command: cargo xtask smoke --bin-dir /home/example/orca/workspaces/mcbtodo/proposal-application-service/target/proposal-application-checks.9lVnWN/bin --sandbox
+    Finished `dev` profile [unoptimized + debuginfo] target(s) in 0.04s
+     Running `target/debug/xtask smoke --bin-dir /home/example/orca/workspaces/mcbtodo/proposal-application-service/target/proposal-application-checks.9lVnWN/bin --sandbox`
+Proposal review passed for "a" with a change after showing detail
+Proposal review passed for ":proposal approve\r" with a change after showing detail
+Proposal review passed for "a" with a change during confirmation
+Proposal review passed for ":proposal approve\r" with a change during confirmation
+Proposal review passed for "x" with a change after showing detail
+Proposal review passed for ":proposal reject\r" with a change after showing detail
+Proposal refresh failure and UUID focus recovery passed
+Applying workflow review passed in the normal terminal
+Applying workflow review passed in the compact terminal
+Historical workflow 8d5ddf699a28efec6810f26b71b2aa6cb0b665d0b8be6dbcf3a60b5f750465a9 preserved its run, WorkUnit Evidence, completion and proposal
+Vault journey preserved Inbox 60000000-0000-4000-8000-000000000021, Task 066286fa-8aac-5a97-8d11-9567a6c2fb99 and applied/rejected/Applying proposals
+mcbtodo-daemon: Vault reload rejected; retaining last valid snapshot: loading Vault at /tmp/.tmpLxR6Pm/home/.mcbtodo/vault: parsing /tmp/.tmpLxR6Pm/home/.mcbtodo/vault/projects/watch-smoke/project.md: expected opening --- on line 1
+mcbtodo-daemon: loading outline: parsing /tmp/.tmpLxR6Pm/home/.mcbtodo/vault/projects/watch-smoke/project.md: expected opening --- on line 1
+mcbtodo-daemon: sending response: IPC I/O error: Broken pipe (os error 32)
+mcbtodo-daemon: sending response: IPC I/O error: Broken pipe (os error 32)
+mcbtodo-daemon: run_id=be1b3bc9-16d4-44dc-8542-ce1083a5f357 attempt_id=f5bf4a2d-37b2-4e96-adf1-629ad6157c4b provider_id=mcbtodo-stdio-plugin outcome=outcome_unknown
+mcbtodo-daemon: run_id=624518d4-e866-4745-a284-52c33d2e4aef attempt_id=cf3d4bc2-5372-4a02-b2bd-ec48180961c5 provider_id=mcbtodo-stdio-plugin outcome=outcome_unknown
+Workspace smoke test passed
+exit=0

@@ -1,0 +1,5 @@
+command: cargo xtask agent validate
+    Finished `dev` profile [unoptimized + debuginfo] target(s) in 0.06s
+     Running `target/debug/xtask agent validate`
+agent registry valid
+exit=0
