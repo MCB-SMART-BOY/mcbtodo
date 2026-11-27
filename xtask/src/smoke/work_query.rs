@@ -2,6 +2,8 @@
 
 use super::*;
 
+mod saved_views;
+
 pub(crate) fn run(root: &Path, bin_dir: &Path) -> Result<()> {
     let fixture = root.join("tests/fixtures/workitem-query");
     let cases: Vec<Value> = serde_json::from_slice(&fs::read(fixture.join("cases.json"))?)?;
@@ -172,6 +174,7 @@ pub(crate) fn run(root: &Path, bin_dir: &Path) -> Result<()> {
     finish_pty(&mut process, &mut master)?;
     println!("PTY empty daemon=0");
 
+    saved_views::exercise(&smoke, &local, custom.trim_end())?;
     check_page_budget(&smoke, &default_vault)?;
     daemon.stop()?;
     let offline = smoke
@@ -262,12 +265,22 @@ fn open_query(
     let (mut child, mut master) = Smoke::terminal(command, size)?;
     let mut terminal = size.parser();
     wait_for_terminal_marker(&mut child, &mut master, &mut terminal, "Month")?;
+    enter_command(&mut child, &mut master, &mut terminal, input)?;
+    Ok((child, master, terminal))
+}
+
+fn enter_command(
+    child: &mut Daemon,
+    master: &mut fs::File,
+    terminal: &mut vt100::Parser,
+    input: &str,
+) -> Result<()> {
     master.write_all(b":")?;
     let mut output = Vec::new();
     let paste_on = b"\x1b[?2004h";
     poll("command prompt to enable bracketed paste", || {
         let start = output.len();
-        read_terminal(&mut master, &mut output)?;
+        read_terminal(master, &mut output)?;
         terminal.process(&output[start..]);
         ensure!(child.0.try_wait()?.is_none(), "TUI exited early");
         Ok(output
@@ -275,7 +288,7 @@ fn open_query(
             .any(|bytes| bytes == paste_on))
     })?;
     master.write_all(format!("\x1b[200~{input}\x1b[201~\r").as_bytes())?;
-    Ok((child, master, terminal))
+    Ok(())
 }
 
 fn finish_pty(process: &mut Daemon, master: &mut fs::File) -> Result<()> {

@@ -97,6 +97,7 @@ impl ScreenChrome {
             }
             Overlay::Proposals => "REVIEW".into(),
             Overlay::WorkQuery(_) => "QUERY".into(),
+            Overlay::SavedViews(_) => "VIEWS".into(),
             _ if state.view == View::Graph => state.graph_selection.as_ref().map_or_else(
                 || "NORMAL".into(),
                 |selection| format!("SELECT · {} nodes", selection.len()),
@@ -151,12 +152,14 @@ impl ScreenChrome {
                 },
             };
             (title, String::new(), subtitle.into())
-        } else if let Overlay::WorkQuery(panel) = &state.overlay {
+        } else if let Overlay::WorkQuery(panel) = state.overlay.under_command() {
             (
                 "WorkItems",
                 format!(" · {}", panel.label()),
                 timezone.to_string(),
             )
+        } else if matches!(state.overlay.under_command(), Overlay::SavedViews(_)) {
+            ("Saved Views", String::new(), timezone.to_string())
         } else if state.view == View::Workflow {
             (state.view.label(), " runs".into(), "Local daemon".into())
         } else if state.view.uses_dates() && start != end {
@@ -217,7 +220,10 @@ pub(super) enum Content<'a> {
         message: String,
     },
     OutlineLoading,
-    WorkQuery(work_query::Display),
+    WorkQuery {
+        display: work_query::Display,
+        chooser: bool,
+    },
     Workflow(WorkflowScreenModel<'a>),
     Menu {
         title: &'static str,
@@ -657,7 +663,14 @@ impl<'a> ScreenModel<'a> {
                 viewport,
                 text: shortcuts::help(&state.keymap).join("\n"),
             },
-            ScreenData::WorkQuery(panel) => Content::WorkQuery(panel.display()),
+            ScreenData::WorkQuery(panel) => Content::WorkQuery {
+                display: panel.display(),
+                chooser: false,
+            },
+            ScreenData::SavedViews(picker) => Content::WorkQuery {
+                display: picker.display(),
+                chooser: true,
+            },
             ScreenData::WorkItemEvidence(viewport, text) => {
                 Content::WorkItemEvidence { viewport, text }
             }

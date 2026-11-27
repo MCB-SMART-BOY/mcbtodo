@@ -10,6 +10,7 @@ mod picker;
 mod proposal_review;
 mod render;
 mod review;
+mod saved_views;
 mod screen_data;
 mod screen_model;
 mod session;
@@ -190,6 +191,7 @@ enum Overlay {
     None,
     Space(review::ReviewViewport),
     WorkQuery(work_query::Panel),
+    SavedViews(saved_views::Picker),
     Settings(settings::Form),
     Views(review::ReviewViewport),
     Time,
@@ -219,9 +221,25 @@ enum Overlay {
     },
     Command {
         input: String,
-        from_proposals: bool,
+        previous: Box<Overlay>,
         overflowed: bool,
     },
+}
+
+impl Overlay {
+    fn under_command(&self) -> &Self {
+        match self {
+            Self::Command { previous, .. } => previous,
+            _ => self,
+        }
+    }
+
+    fn under_command_mut(&mut self) -> &mut Self {
+        match self {
+            Self::Command { previous, .. } => previous,
+            _ => self,
+        }
+    }
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -264,6 +282,7 @@ enum Action {
         edit: WorkItemDependencyEdit,
     },
     WorkItemEvidence(Id),
+    SavedView(saved_views::Command),
     Proposals(proposal_review::Request),
     ApplyProposal(Rc<Proposal>),
     Workflow(workflow::Operation),
@@ -552,11 +571,9 @@ impl State {
             ),
             Command::Date(day) => self.set_day(day),
             Command::WorkQuery(request) => {
-                let mut panel = work_query::Panel::new(request);
-                panel.invalidate(&mut self.work_queries);
-                self.overlay = Overlay::WorkQuery(panel);
-                self.message.clear();
+                self.open_work_query(request);
             }
+            Command::SavedView(command) => return Action::SavedView(command),
             Command::Help => self.overlay = Overlay::Help(Default::default()),
             Command::Settings => return Action::OpenSettings,
             Command::Search(query) => self.overlay = Overlay::Picker { query, row: 0 },
@@ -751,23 +768,31 @@ impl State {
             Overlay::WorkQuery(panel) => {
                 match key.code {
                     KeyCode::Esc => self.overlay = Overlay::None,
+                    KeyCode::Char(':') => self.open_command(),
                     KeyCode::Char('r') => return Action::Reload,
                     key => panel.navigate(key),
                 }
                 return Continue;
             }
+            Overlay::SavedViews(picker) => {
+                match key.code {
+                    KeyCode::Esc => self.overlay = Overlay::None,
+                    KeyCode::Char(':') => self.open_command(),
+                    KeyCode::Char('r') => return SavedView(saved_views::Command::List),
+                    KeyCode::Enter if key.kind == KeyEventKind::Press => {
+                        return SavedView(picker.open_selected());
+                    }
+                    key => picker.navigate(key),
+                }
+                return Continue;
+            }
             Overlay::Command {
                 input,
-                from_proposals,
+                previous,
                 overflowed,
             } => {
-                let previous = if *from_proposals {
-                    Overlay::Proposals
-                } else {
-                    Overlay::None
-                };
                 match key.code {
-                    KeyCode::Esc => self.overlay = previous,
+                    KeyCode::Esc => self.overlay = std::mem::take(previous.as_mut()),
                     KeyCode::Enter if key.kind == KeyEventKind::Press => {
                         let parsed = if *overflowed {
                             Err("Command exceeds the input size limit".into())
@@ -775,7 +800,9 @@ impl State {
                             Command::parse(input)
                         };
                         self.overlay = match &parsed {
-                            Ok(Command::Proposal(_)) | Err(_) => previous,
+                            Ok(Command::Proposal(_) | Command::SavedView(_)) | Err(_) => {
+                                std::mem::take(previous.as_mut())
+                            }
                             _ => Overlay::None,
                         };
                         match parsed {
@@ -983,11 +1010,7 @@ impl State {
             }
             Overlay::Proposals => {
                 if key.code == KeyCode::Char(':') {
-                    self.overlay = Overlay::Command {
-                        input: String::new(),
-                        from_proposals: true,
-                        overflowed: false,
-                    };
+                    self.open_command();
                     return Continue;
                 }
                 if let Some(command) = self.proposals.command_for_key(key) {
@@ -1079,11 +1102,7 @@ impl State {
             }
             KeyCode::Char(' ') => self.overlay = Overlay::Space(Default::default()),
             KeyCode::Char(':') => {
-                self.overlay = Overlay::Command {
-                    input: String::new(),
-                    from_proposals: false,
-                    overflowed: false,
-                };
+                self.open_command();
             }
             KeyCode::Char('/') => return self.execute(Command::Search(String::new()), vault),
             KeyCode::Char('?') => return self.execute(Command::Help, vault),
@@ -1638,17 +1657,32 @@ impl State {
     }
 
     fn invalidate_work_query(&mut self) {
-        if let Overlay::WorkQuery(panel) = &mut self.overlay {
+        if let Overlay::WorkQuery(panel) = self.overlay.under_command_mut() {
             panel.invalidate(&mut self.work_queries);
         }
     }
 
     fn poll_work_query(&mut self, vault: &Workspace, paths: &WorkspacePaths) -> bool {
-        if let Overlay::WorkQuery(panel) = &mut self.overlay {
+        if let Overlay::WorkQuery(panel) = self.overlay.under_command_mut() {
             panel.poll(&mut self.work_queries, vault, paths)
         } else {
             false
         }
+    }
+
+    fn open_command(&mut self) {
+        self.overlay = Overlay::Command {
+            input: String::new(),
+            previous: Box::new(std::mem::take(&mut self.overlay)),
+            overflowed: false,
+        };
+    }
+
+    fn open_work_query(&mut self, request: work_query::Request) {
+        let mut panel = work_query::Panel::new(request);
+        panel.invalidate(&mut self.work_queries);
+        self.overlay = Overlay::WorkQuery(panel);
+        self.message.clear();
     }
 
     fn paste_command(&mut self, text: &str) {

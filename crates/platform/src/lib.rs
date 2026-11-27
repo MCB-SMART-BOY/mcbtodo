@@ -239,6 +239,10 @@ impl WorkspacePaths {
         self.config_dir().join("keymap.toml")
     }
 
+    pub fn saved_views_path(&self) -> PathBuf {
+        self.config_dir().join("saved-views.toml")
+    }
+
     pub fn agent_policy_path(&self) -> PathBuf {
         self.config_dir().join("agents.toml")
     }
@@ -481,8 +485,10 @@ impl WorkspacePaths {
         );
         validate_config_mode(&metadata, path, 0o022)?;
         if kind == ConfigFileKind::Preferences {
+            // An atomic replacement can unlink the old file between openat
+            // and this check. The open descriptor still reads the old snapshot.
             ensure!(
-                metadata.nlink() == 1,
+                metadata.nlink() <= 1,
                 "{} must not have additional hard links",
                 path.display()
             );

@@ -2388,3 +2388,20 @@ Executing the same query in process against one installed snapshot measured
 P95 7.129 ms over 100 samples, including compact serialization. Item 11's
 launch-to-visible-Outline, input-response and cached-redraw measurements cover
 different portions of the system. [Timing recipe](../benchmarks/workitem-query/README.md)
+
+## Persistent Saved Views (2026-11-27)
+
+CLI and TUI share a checked per-home catalog of versioned WorkItem queries.
+Custom IDs retain their identity across renames, edits, and restarts. Both
+adapters run a saved definition against the selected Vault with the current
+request clock or an explicitly frozen instant. The layout uses flat lists and
+the existing single-level groups. [Saved Views contract](workitem-query.md#saved-views)
+
+On Linux AArch64, `cargo xtask check` passed 785 tests. The WorkItem query
+smoke used actual local and Daemon-connected PTYs with both copies of the
+mixed fixture. It checked stable UUID order and group placement, missing
+estimates, a stale Project filter, the Shanghai midnight boundary, the
+monochrome 28×6 picker, and configuration errors. In the conflict scenario,
+a CLI rename won over an open TUI snapshot. Reopening accepted a new TUI
+update, and both copies of the Vault retained their original file and
+directory digests. [Report and logs](../evidence/workitem-saved-views/report.md)

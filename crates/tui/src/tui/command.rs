@@ -27,6 +27,7 @@ pub(super) enum Command {
     EditWorkItemDependency(WorkItemDependencyEdit),
     WorkItemEvidence,
     WorkQuery(super::work_query::Request),
+    SavedView(super::saved_views::Command),
     TimeBlock,
     GraphDependencies(DependencyOperation),
     Workflow(WorkflowCommand),
@@ -37,6 +38,9 @@ impl Command {
         let (head, tail) = super::work_query::split(input);
         if head == "work-query" {
             return super::work_query::Request::parse(tail).map(Self::WorkQuery);
+        }
+        if head == "saved-view" {
+            return super::saved_views::Command::parse(tail).map(Self::SavedView);
         }
         let parts = input.split_whitespace().collect::<Vec<_>>();
         match parts.as_slice() {
