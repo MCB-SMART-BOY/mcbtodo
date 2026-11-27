@@ -10,7 +10,7 @@ use mcbtodo_workflow::{
     run::{ObservedOutcome, RunResolution, RunState, RunSummary},
     schedule::ScheduleSummary,
 };
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
 use crate::notifications::NotificationStore;
@@ -32,6 +32,7 @@ pub trait WorkflowRepository:
     WorkflowRunStore
     + WorkflowRunCatalog
     + WorkflowProgressStore
+    + WorkflowEffectStore
     + WorkflowHistoryStore
     + WorkflowQueueStore
     + WorkflowScheduleStore
@@ -51,6 +52,88 @@ pub struct WorkflowAttempt {
     pub node: String,
     pub epoch: i64,
     pub expected_steps: u32,
+}
+
+/// Stable for a logical node instance, independent of restart and attempt epoch.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(transparent)]
+pub struct EffectId(pub Uuid);
+
+impl EffectId {
+    pub fn task_create(run_id: Uuid, node: &str, position: u32) -> Self {
+        let name = format!("mcbtodo.workflow.effect/task.create.v2/{position}/{node}");
+        Self(Uuid::new_v5(&run_id, name.as_bytes()))
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct EffectIntent {
+    pub id: EffectId,
+    pub run_id: Uuid,
+    pub revision: String,
+    pub node: String,
+    /// Zero-based position of the logical node instance in the run.
+    pub position: u32,
+    pub project_id: Uuid,
+    pub title: String,
+    pub project_path: String,
+    pub project_sha256: String,
+    pub document_sha256: String,
+}
+
+pub struct PendingEffect {
+    pub intent: EffectIntent,
+    /// The Vault stage was durable when this fence was committed.
+    pub armed: bool,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum EffectObservation {
+    Published,
+    Reconciled,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct EffectReceipt {
+    pub effect_id: EffectId,
+    pub task_id: Uuid,
+    pub project_id: Uuid,
+    pub document_sha256: String,
+    pub attempt_id: Uuid,
+    pub observation: EffectObservation,
+    pub recorded_at: DateTime<Utc>,
+}
+
+pub trait WorkflowEffectStore {
+    fn pending_effect(&self, run_id: Uuid) -> Result<Option<PendingEffect>>;
+
+    /// Inserts a new intent or verifies the original intent, and releases a
+    /// new fenced host attempt in the same transaction.
+    fn claim_effect(&self, run: &RunSummary, intent: &EffectIntent) -> Result<WorkflowAttempt>;
+
+    /// Validate the active attempt and durably arm publication after staging.
+    /// On recovery the already-armed phase is preserved.
+    fn arm_effect(&self, attempt: &WorkflowAttempt, pending: &PendingEffect) -> Result<()>;
+
+    /// Commit a successful trace, the receipt artifact and the attempt together.
+    fn commit_effect(
+        &self,
+        attempt: &WorkflowAttempt,
+        id: EffectId,
+        observation: EffectObservation,
+        trace: &str,
+    ) -> Result<()>;
+
+    /// Preserve the intent and stop the run without authorizing follow-up work.
+    fn mark_effect_unknown(
+        &self,
+        attempt: &WorkflowAttempt,
+        id: EffectId,
+        reason: &str,
+    ) -> Result<()>;
 }
 
 pub struct ClaimAttempt<'a> {

@@ -54,6 +54,12 @@ enum Task {
         #[arg(long, default_value = "target/debug")]
         bin_dir: PathBuf,
     },
+    /// Kill and restart a crash-enabled debug Daemon at each Task effect boundary.
+    #[cfg(target_os = "linux")]
+    SmokeEffectReceipts {
+        #[arg(long, default_value = "target/debug")]
+        bin_dir: PathBuf,
+    },
     /// Exercise Inbox triage across CLI, MCP, TUI and backup/restore.
     #[cfg(target_os = "linux")]
     SmokeVaultJourney {
@@ -144,6 +150,8 @@ fn main() -> Result<()> {
         ),
         #[cfg(target_os = "linux")]
         Task::SmokeActionRegistry { bin_dir } => smoke::action_registry(root, &root.join(bin_dir)),
+        #[cfg(target_os = "linux")]
+        Task::SmokeEffectReceipts { bin_dir } => smoke::effect_receipts(root, &root.join(bin_dir)),
         #[cfg(target_os = "linux")]
         Task::SmokeVaultJourney {
             bin_dir,

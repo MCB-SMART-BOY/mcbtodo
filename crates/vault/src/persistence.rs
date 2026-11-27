@@ -23,6 +23,8 @@ use crate::{CompletionEventRecord, Vault, document, is_kind};
 
 mod graph_batch;
 pub use graph_batch::{AddWorkUnitGraph, GRAPH_STAGE_PREFIX, NewWorkUnit};
+mod task_effect;
+pub use task_effect::{TaskEffectEvent, TaskEffectObservation, TaskEffectTarget};
 
 /// An opaque, byte-exact comparison token for one Markdown document.
 /// Clone it from a validated `Vault` snapshot or a successful write result.

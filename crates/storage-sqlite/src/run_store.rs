@@ -26,12 +26,15 @@ mod agent_budget_store;
 mod completion_store;
 #[path = "dependency_store.rs"]
 mod dependency_store;
+#[path = "effect_store.rs"]
+mod effect_store;
 #[path = "inbox.rs"]
 mod inbox;
 #[path = "schedule_store.rs"]
 mod schedule_store;
 pub struct RunStore(Connection);
 
+pub(crate) use effect_store::validate_effects;
 pub(crate) use schedule_store::validate_schedules;
 
 impl WorkflowRepository for RunStore {
@@ -137,6 +140,10 @@ impl RunStore {
         tx.execute_batch(dependency_store::SCHEMA)?;
         tx.execute_batch(completion_store::SCHEMA)?;
         inbox::install(&tx)?;
+        if version < SCHEMA_VERSION {
+            tx.execute_batch(effect_store::SCHEMA)?;
+        }
+        effect_store::recover(&tx)?;
         tx.execute(
             "UPDATE workflow_runs
                  SET state='outcome_unknown',
@@ -149,7 +156,7 @@ impl RunStore {
              WHERE state IN ('claimed','started');",
             [],
         )?;
-        if version == 0 {
+        if version < SCHEMA_VERSION {
             tx.pragma_update(None, "user_version", SCHEMA_VERSION)?;
         }
         tx.commit()?;
@@ -223,6 +230,13 @@ impl WorkflowProgressStore for RunStore {
         detail: Option<&str>,
     ) -> Result<()> {
         let tx = self.write_transaction()?;
+        if self.has_pending_effect(run.id)? {
+            ensure!(
+                state == RunState::Cancelled && run.state == RunState::Pending,
+                "a Task effect requires a fenced transition"
+            );
+            return effect_store::cancel(tx, run);
+        }
         if !(run.state == RunState::Running
             && state == RunState::Cancelling
             && node == run.current_node.as_deref())
@@ -247,6 +261,10 @@ impl WorkflowProgressStore for RunStore {
         artifact: Option<&WorkflowArtifact>,
     ) -> Result<()> {
         let tx = self.write_transaction()?;
+        ensure!(
+            !self.has_pending_effect(run.id)?,
+            "a Task effect requires a receipt"
+        );
         ensure!(
             !self.has_active_attempt(run.id)?,
             "active Worker attempts require a fenced result"
@@ -445,6 +463,10 @@ impl RunStore {
 impl WorkflowRunStore for RunStore {
     fn claim_attempt(&self, claim: ClaimAttempt<'_>) -> Result<WorkflowAttempt> {
         let tx = self.write_transaction()?;
+        ensure!(
+            !self.has_pending_effect(claim.run_id)?,
+            "a Task effect requires a host claim"
+        );
         let run = self
             .get(claim.run_id)?
             .context("workflow run was not found")?;
@@ -463,6 +485,10 @@ impl WorkflowRunStore for RunStore {
 
     fn mark_started(&self, attempt: &WorkflowAttempt) -> Result<()> {
         let tx = self.write_transaction()?;
+        ensure!(
+            !self.has_pending_effect(attempt.run_id)?,
+            "a Task effect is released by its intent"
+        );
         let run = self.attempt_run(attempt)?;
         ensure!(
             run.state == RunState::Running,
@@ -485,6 +511,10 @@ impl WorkflowRunStore for RunStore {
 
     fn commit_result(&self, result: AttemptResult<'_>) -> Result<()> {
         let tx = self.write_transaction()?;
+        ensure!(
+            !self.has_pending_effect(result.attempt.run_id)?,
+            "a Task effect requires a receipt"
+        );
         let run = self.attempt_run(result.attempt)?;
         ensure!(
             run.state == RunState::Running,
@@ -540,6 +570,10 @@ impl RunStore {
 
     fn end_attempt(&self, attempt: &WorkflowAttempt, state: RunState, detail: &str) -> Result<()> {
         let tx = self.write_transaction()?;
+        ensure!(
+            !self.has_pending_effect(attempt.run_id)?,
+            "a Task effect requires a fenced transition"
+        );
         let run = self.attempt_run(attempt)?;
         let unknown = state == RunState::OutcomeUnknown;
         let cancelled = state == RunState::Cancelled;

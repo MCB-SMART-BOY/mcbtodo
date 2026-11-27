@@ -68,8 +68,10 @@ Daemon 的客户端投影查询仍从当前 Markdown 加载校验后的数据，
 模式继续使用 Vault 的去抖监听。Workflow 的 Action 处理器和 WorkUnit 完成事件
 触发器使用默认 Vault。Workflow 编译器从内置 Registry 解析 Action 契约，遍历把
 绑定的契约交给 Application 的 `WorkflowExecution`。Application 按完整契约选择
-处理器。`report.create` 生成运行产物，`task.create` 通过共享用例写入 Vault，
-由 Vault 写锁和修订令牌约束写入。`project.exists` 使用共享查询返回布尔值，
+处理器。`report.create` 生成运行产物，`task.create@1` 通过共享用例写入 Vault，
+由 Vault 写锁和修订令牌约束写入。`task.create@2` 先提交 EffectIntent，再由
+Vault 发布稳定 UUID 的 Task，最后将 EffectReceipt 与步骤一起提交。
+`project.exists` 使用共享查询返回布尔值，
 `text.concat` 在内存中拼接字符串。两者的输出随步骤一起提交，并可供下游绑定。
 Agent 下游的 Vault 写入必须经直接审批边。Daemon 继续负责 Scheduler、
 Worker Supervisor 和 IPC。
@@ -413,7 +415,7 @@ Keyboard 和 Agents 会独立读取各自的文件。启动修复直接使用偏
 
 由 Vault 重建 Inbox 列表、日历、大纲和任务图。CLI `vault capture-inbox` 无需 Project 即可捕获，`vault triage-inbox` 以 revision 条件将条目转换为 Task，保留来源条目及其原始内容。备份范围、恢复与设备间交换见[存储与同步](storage-and-sync.md#backup-versus-multi-device-exchange)。
 
-守护进程重启时，未完成的计时会话保留最后一次检查点并进入 `needs_review`。正在执行的工作节点进入 `outcome_unknown`，等待用户核对可能已经发生的副作用；`mcbtodo workflow resolve <run-id> --outcome completed|failed|not-started --note <说明>` 会向独立审计表写入一次性人工观察，运行生命周期仍保持 `outcome_unknown`。核对不是机器验证，不补造步骤轨迹、不重放任务，也不触发 Dependency 调度；确认未启动时，操作者可另行创建新运行。运行摘要含核对结果、说明与记录时间。运行中的取消请求会尝试中止执行；若取消与活动工作竞争，无论执行端没有返回还是迟到返回结果，Daemon 都不提交该结果、不继续后续节点，而将运行置为 `outcome_unknown`，因为取消请求和进程停止都不能证明外部副作用已撤销。结果写入事务失败时，attempt、产物、轨迹及运行推进一并回滚；运行时随即将仍为 Running 的运行转为 `outcome_unknown`，重启后也不会重放。待定计划与等待人工决策的节点可继续。Dependency 调度只在运行真实进入成功终态的事务内写入下游队列，并按规则和上游运行去重。
+守护进程重启时，未完成的计时会话保留最后一次检查点并进入 `needs_review`。仍有未决 intent 的 `task.create@2` 由新 attempt 核对 Vault。只有核对通过才能提交 receipt 并继续。已经开始却无法核对的副作用进入 `outcome_unknown`。`mcbtodo workflow resolve <run-id> --outcome completed|failed|not-started --note <说明>` 会向独立审计表写入一次性人工观察，运行生命周期仍保持 `outcome_unknown`。核对不是机器验证，不补造步骤轨迹、不重放任务，也不触发 Dependency 调度；确认未启动时，操作者可另行创建新运行。运行摘要含核对结果、说明与记录时间。运行中的取消请求会尝试中止执行；若取消与活动工作竞争，无论执行端没有返回还是迟到返回结果，Daemon 都不提交该结果、不继续后续节点，而将运行置为 `outcome_unknown`，因为取消请求和进程停止都不能证明外部副作用已撤销。结果写入事务失败时，attempt、产物、轨迹及运行推进一并回滚；运行时随即将仍为 Running 的运行转为 `outcome_unknown`，重启后也不会重放。待定计划与等待人工决策的节点可继续。Dependency 调度只在运行真实进入成功终态的事务内写入下游队列，并按规则和上游运行去重。
 
 完成事件调度在注册时记录默认 Vault 的事件水位。游标交付、事件导入导出
 及各库的事务边界见[存储与同步](storage-and-sync.md)。

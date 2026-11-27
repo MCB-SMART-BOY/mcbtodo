@@ -705,6 +705,8 @@ Worker 仅通过受限本机 IPC 接收信封并返回一个有界的类型化�
 
 内部 Worker 协议 v2 的 `agent_outcome_unknown` 结果携带 Attempt 身份和所选宿主适配器的 `provider_id`。Daemon 接纳报告后持久化不确定原因，并记录 `run_id`、`attempt_id`、`provider_id`。这条结果帧不传输 Provider 错误原文和工件。若由 Daemon 先判定超时、取消或崩溃，以对应的进程监督诊断为准。Daemon 和 Worker 使用同一构建的版本，用户配置和 SQLite 数据无须迁移。
 
+宿主 Action `task.create@2` 可用持久 EffectIntent 恢复单个逻辑实例。Daemon 重启事务先使旧 attempt 失效，再由新 attempt 核对 UUID、原始意图和 Vault 发布凭据。核对成功时同一事务记录 EffectReceipt、步骤和产物并推进运行。证据缺失或冲突时停止于 `outcome_unknown`。该核对范围是本机默认 Vault 的 Task 创建。详见[存储事务边界](storage-and-sync.md#published-workflow-compatibility)。
+
 Daemon 重启时不接管或重放旧 Worker 的任务：事务中所有活动尝试失效并成为 `outcome_unknown`。每次进程启动使用新的 epoch/attempt ID；即使旧进程返回迟到结果，也无法通过 fencing。Worker 单独崩溃由 Daemon 观察退出状态并执行同一恢复规则。生产取消路径已有真实 workload 的进程树终止与回收测试；Worker SIGKILL 和 Daemon 强制终止后的状态恢复也有覆盖。Daemon 死亡 smoke 同时核验其当时可见的 Worker 后代退出；这不代表已经发生的外部副作用被撤销或得到核对。错身份 Result 已由 fixture 子进程写入 stdout pipe，并通过生产协议 reader 和 `outcome_unknown`/no-replay 路径测试；发行归档 smoke 另覆盖 packaged Worker 执行非零退出脚本并持久化失败结果，但打包 Worker 的协议故障及故障组合仍须验收，并明确各外部集成的幂等、补偿或人工确认边界。OS 进程监督、私有 IPC、进程树回收和上述状态转换都必须有故障注入测试；租约超时或父进程失联本身不能证明外部副作用已停止。
 
 ### 11.4 副作用与幂等性

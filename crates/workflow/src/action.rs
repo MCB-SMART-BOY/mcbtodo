@@ -26,6 +26,7 @@ pub enum ActionEffect {
 pub enum ActionIdempotency {
     RunStepCommit,
     NoAutomaticReplay,
+    EffectReceipt,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -93,7 +94,7 @@ impl ActionDescriptor {
             ) => self.capabilities == [RunArtifactWrite] && self.artifact_media_type.is_some(),
             (
                 ActionEffect::WorkspaceWrite,
-                ActionIdempotency::NoAutomaticReplay,
+                ActionIdempotency::NoAutomaticReplay | ActionIdempotency::EffectReceipt,
                 ActionExecutionClass::HostWrite,
             ) => {
                 // The v1 approval review understands the project and title
@@ -187,6 +188,13 @@ pub const TASK_CREATE_V1: ActionDescriptor = ActionDescriptor {
     artifact_media_type: Some("application/json"),
 };
 
+pub const TASK_CREATE_V2: ActionDescriptor = ActionDescriptor {
+    version: 2,
+    implementation: "mcbtodo.builtin.task.create.v2",
+    idempotency: ActionIdempotency::EffectReceipt,
+    ..TASK_CREATE_V1
+};
+
 pub const TEXT_CONCAT_V1: ActionDescriptor = ActionDescriptor {
     id: "text.concat",
     version: 1,
@@ -219,6 +227,7 @@ const LEGACY_V1: &[ActionDescriptor] = &[REPORT_CREATE_V1, TASK_CREATE_V1];
 const REGISTERED: &[ActionDescriptor] = &[
     REPORT_CREATE_V1,
     TASK_CREATE_V1,
+    TASK_CREATE_V2,
     TEXT_CONCAT_V1,
     PROJECT_EXISTS_V1,
 ];

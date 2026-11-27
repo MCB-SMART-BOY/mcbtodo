@@ -81,9 +81,12 @@ impl SnapshotKind {
                 focus::validate_sessions(&db)?;
             }
             Self::Workflow => {
-                schema_version::check_workflow(&db)?;
+                let version = schema_version::check_workflow(&db)?;
                 run_store::validate_history(&db)?;
                 run_store::validate_schedules(&db)?;
+                if version >= 2 {
+                    run_store::validate_effects(&db)?;
+                }
             }
         }
         Ok(())

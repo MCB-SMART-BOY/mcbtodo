@@ -27,9 +27,11 @@ use rustix::{
 use serde_json::{Value, json};
 
 mod action_registry;
+mod effect_receipts;
 mod vault_journey;
 mod workflow_history;
 pub(crate) use action_registry::run as action_registry;
+pub(crate) use effect_receipts::run as effect_receipts;
 pub(crate) use vault_journey::run as vault_journey;
 pub(crate) use workflow_history::run as workflow_history;
 
@@ -3122,11 +3124,11 @@ impl Smoke<'_> {
     }
 
     fn start_daemon(&self) -> Result<Daemon> {
-        let mut daemon = Daemon(
-            self.command("mcbtodo-daemon")
-                .spawn()
-                .context("starting mcbtodo-daemon")?,
-        );
+        self.start_daemon_command(&mut self.command("mcbtodo-daemon"))
+    }
+
+    fn start_daemon_command(&self, command: &mut Command) -> Result<Daemon> {
+        let mut daemon = Daemon(command.spawn().context("starting mcbtodo-daemon")?);
         poll("daemon socket", || {
             if let Some(status) = daemon.0.try_wait()? {
                 bail!("mcbtodo-daemon quit with {status}");

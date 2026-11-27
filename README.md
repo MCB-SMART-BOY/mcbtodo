@@ -229,6 +229,8 @@ cargo run --locked -- workflow simulate target/examples/workflow/graph.yaml --fi
 
 `report.create` 和 `task.create` 节点可指定 `action_version: 1`。此时发布摘要也固定所有 Action 节点的版本、输入输出类型和实现标识。只使用这两种 Action 的旧图可省略版本并沿用原有发布格式。新动作 `project.exists` 查询默认 Vault 中的项目 UUID 并输出布尔值 `exists`，`text.concat` 拼接两个字符串并输出 `text`。两者都要求显式指定 `action_version: 1`。编译和加载时会拒绝未知版本或不匹配的契约。详见[发布兼容范围](docs/storage-and-sync.md#published-workflow-compatibility)和[实际执行示例](tests/fixtures/workflow-action-registry/README.md)。
 
+在 `task.create` 节点显式设置 `action_version: 2` 并重新发布，可启用本地 Task 创建的崩溃恢复。恢复会验证原始意图和 Vault 对象，确认后继续运行。使用 `mcbtodo workflow artifact <run-id> <step-index>` 查看 JSON receipt，其中 `observation` 为 `published` 或 `reconciled`，步骤下标从 0 开始。若对象已被编辑、移动或删除，且恢复无法确认结果，使用 `mcbtodo workflow inspect <run-id>` 查看 `outcome_unknown` 和对应的 EffectId。参见[恢复示例](tests/fixtures/workflow-effect-receipts/README.md)。
+
 ```sh
 revision="$(./target/debug/mcbtodo workflow publish target/examples/workflow/graph.yaml)"
 ./target/debug/mcbtodo workflow authorize-script "$revision" test
@@ -239,7 +241,7 @@ revision="$(./target/debug/mcbtodo workflow publish target/examples/workflow/gra
 ./target/debug/mcbtodo notifications
 ```
 
-脚本执行需要宿主机具备可用的 Bubblewrap 和所选的 Bash 或 Nushell。授权绑定发布摘要和节点。沙箱隔离宿主 HOME 和网络。节点可以使用空能力集，或声明一项 `process.exec`，用图目录的相对路径指定一个本机 ELF。守护进程将发布时固定的 ELF 以只读方式交给脚本，并通过 `PROD_EXECUTABLE` 提供沙箱内路径。运行详情由 `workflow inspect`、`trace`、`artifact` 和 TUI 工作流视图提供。守护进程重启后，尚未确认结果的活动工作节点进入 `outcome_unknown`，不会自动重放。操作者核对外部效果后，可运行 `mcbtodo workflow resolve <run-id> --outcome completed|failed|not-started --note "核对依据"` 记录一次性审计结论。该操作不把运行改写为普通成功/失败、不生成步骤证据、不触发依赖工作流；若确认未启动且要重试，请单独提交新的运行。失败分析可接入本机 Agent。 [Agent 适配器](docs/agent-adapter.md)
+脚本执行需要宿主机具备可用的 Bubblewrap 和所选的 Bash 或 Nushell。授权绑定发布摘要和节点。沙箱隔离宿主 HOME 和网络。节点可以使用空能力集，或声明一项 `process.exec`，用图目录的相对路径指定一个本机 ELF。守护进程将发布时固定的 ELF 以只读方式交给脚本，并通过 `PROD_EXECUTABLE` 提供沙箱内路径。运行详情由 `workflow inspect`、`trace`、`artifact` 和 TUI 工作流视图提供。守护进程重启后，已经开始且无法核对结果的副作用进入 `outcome_unknown`。操作者核对外部效果后，可运行 `mcbtodo workflow resolve <run-id> --outcome completed|failed|not-started --note "核对依据"` 记录一次性审计结论。该操作不把运行改写为普通成功/失败、不生成步骤证据、不触发依赖工作流；若确认未启动且要重试，请单独提交新的运行。失败分析可接入本机 Agent。 [Agent 适配器](docs/agent-adapter.md)
 
 `mcbtodo notifications` 以 JSON 返回持久化的工作流终态通知，最新记录优先；`mcbtodo notifications --reminders` 查询提醒 Inbox，记录含 `created_at`（入 Inbox 时间），不代表系统桌面通知已经送达。用上一页的 `next_before` 作为 `--before UUID` 继续查询。桌面通知不可用时仍可查询这些记录。桌面 helper 失败会按有界指数退避重试最多五次，重启会恢复进行中的投递；进程可能在 helper 已显示通知、但成功状态尚未落盘时崩溃，因此这种极少数窗口按至少一次语义处理，可能重复。停机超过 24 小时的旧 occurrence 不会自动补发。
 

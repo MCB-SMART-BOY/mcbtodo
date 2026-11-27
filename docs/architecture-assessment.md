@@ -2261,3 +2261,49 @@ Vault validation, and the full smoke with and without `--sandbox`.
 The sandbox run used Bubblewrap 0.13.1 and Nushell 0.117.0. All write
 scenarios used disposable homes and Vaults. Effect receipts and automated
 reconciliation remain outside this slice.
+
+### Recoverable Task creation, November 27, 2026
+
+This candidate builds on the fixed Action Registry commit
+`13efd99cb68ee502adc962ae4fe1e35ed3f34abd`. Explicit `task.create@2`
+persists a run-, revision-, and node-bound EffectIntent and uses the
+zero-based step position to distinguish logical instances. The stable
+EffectId is also the Task UUID. Recovery requires matching Vault evidence
+before it can commit an EffectReceipt and advance the run. The implicit and
+explicit version 1 contracts retain their prior recovery behavior.
+
+On Linux AArch64, `cargo xtask smoke-effect-receipts --bin-dir target/debug`
+used the real CLI and a debug Daemon built with
+`mcbtodo-daemon/effect-crash-test`. The Daemon aborted before and after the
+intent commit, Task visibility and receipt commit. All six cases yielded
+one Task and one receipt when resumed from the original workspace and
+from a stopped-workspace backup restored into a fresh home. The two
+windows between visibility and receipt commit reconciled the Task. A
+committed receipt retained its original bytes across restart and restore.
+Editing, deleting or moving the Task, editing the project before publication,
+and occupying the destination while the stage still existed each yielded
+`outcome_unknown` and preserved the manual change. The focused SQLite tests
+also covered stale and duplicate attempts, rollback on receipt insert
+failure, cancellation of pending recovery, and malformed receipt rejection.
+[Crash fixture and commands](../tests/fixtures/workflow-effect-receipts/README.md)
+
+The default CLI, Daemon and Worker builds passed `cargo xtask agent validate`,
+`MCBTODO_REQUIRE_SANDBOX=1 cargo xtask check` (762 tests), example Vault
+validation, `cargo xtask smoke-action-registry --bin-dir target/debug`, and
+`cargo xtask smoke --bin-dir target/debug` with and without `--sandbox`.
+The sandbox smoke ran the actual Worker with Bubblewrap 0.13.1 and Nushell
+0.117.0. The Task effect runs in the Daemon.
+
+`cargo xtask smoke-workflow-history --bin-dir target/debug --baseline-bin-dir
+<baseline-bin-dir>` passed using binaries at both the fixed Action Registry
+commit and `a429008d03c11e425aaf3b9b6039a5a93baa5244`. Historical revision
+`8d5ddf699a28efec6810f26b71b2aa6cb0b665d0b8be6dbcf3a60b5f750465a9`
+preserved its run, ordered trace, artifact, WorkUnit Evidence, completion
+and proposal. All write tests used disposable Vaults and homes.
+
+The evidence covers Daemon process crashes on a local filesystem. The
+Vault lock coordinates application writers, and the no-replace rename
+protects an occupied destination. External editors can change the filesystem
+between checks. A receipt records the publication observed by the Daemon
+at that time. Power-loss testing and reconciliation of scripts, Agent
+operations or other external effects remain outside this acceptance.

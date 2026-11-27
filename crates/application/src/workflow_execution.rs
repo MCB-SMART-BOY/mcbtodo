@@ -20,8 +20,9 @@ use uuid::Uuid;
 use crate::workflow_runtime::encode_trace;
 
 mod actions;
+mod task_effect;
 
-use actions::{ActionCompletion, ResolveVault, handler_for};
+use actions::{ActionCompletion, ActionImplementation, ResolveVault, handler_for};
 
 pub struct PreparedRun {
     run: RunSummary,
@@ -154,6 +155,14 @@ impl WorkflowExecution<'_> {
         vault: impl Fn() -> Result<(PathBuf, Tz)>,
     ) -> Result<Option<WorkerDispatch>> {
         let PreparedRun { mut run, progress } = prepared;
+        if let Some(pending) = self.store.pending_effect(run.id)? {
+            let job = match &progress {
+                PreparedProgress::Next { job, steps, .. } if steps.is_empty() => Some(job),
+                _ => None,
+            };
+            self.recover_task_effect(&run, job, pending, &vault)?;
+            return Ok(None);
+        }
         let (steps, next, revision, has_prior_agent_step) = match progress {
             PreparedProgress::Complete(trace) => {
                 let state = match trace.status {
@@ -233,6 +242,9 @@ impl WorkflowExecution<'_> {
                     descriptor.id, descriptor.version
                 ),
             );
+        };
+        let ActionImplementation::Direct(handler) = handler else {
+            return self.start_task_effect(run, job, vault);
         };
         let workspace_write = descriptor.execution == ActionExecutionClass::HostWrite;
         if workspace_write {

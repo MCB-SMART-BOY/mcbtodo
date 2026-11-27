@@ -130,13 +130,28 @@ graph and registered contracts. The built-in implementation identity is a
 versioned identifier maintained with the handler. The new `project.exists` and
 `text.concat` actions require explicit versions. Their typed outputs are
 persisted in step history and their artifact media type is `null`. A v2
-publication requires a reader that supports that envelope. Workflow YAML uses
-`mcbtodo.workflow/v1`, and the SQLite and IPC schemas retain their versions.
+publication requires a reader that supports its envelope and every referenced
+Action contract. Workflow YAML and IPC retain their schemas.
 
-Application commits `Running` before a Vault-writing Action starts. The Vault
-write and SQLite trace and artifact commit have separate durability boundaries.
-Restart recovers an interrupted `Running` Action as `outcome_unknown` and
-leaves it out of the execution queue.
+The Vault write and SQLite step commit have separate durability boundaries.
+An interrupted `task.create@1` enters `outcome_unknown`. Explicit
+`task.create@2` persists `EffectIntent` and its attempt before creating the
+Task. The EffectId is UUIDv5 with the Run UUID as namespace and the name
+`mcbtodo.workflow.effect/task.create.v2/{position}/{node}`. The zero-based
+history position identifies the logical instance and is stable across
+attempts. The same UUID identifies the Task. The intent binds revision, node,
+resolved inputs, Vault-relative project path and the original project and
+Task document hashes.
+
+The Vault syncs a stage file before the attempt sets the intent to `armed`.
+A same-directory atomic no-replace rename consumes the stage and publishes the
+Task. Recovery accepts an intact stage and absent destination only when the
+original project still matches. It recognizes an already-published Task
+through its UUID, original path, exact document bytes and consumed stage.
+Missing or conflicting evidence moves the run to `outcome_unknown`. The
+receipt, trace, artifact and advancement commit in one SQLite transaction.
+On restart a new attempt can reconcile only the still-pending logical effect.
+Any previous attempt is fenced out of state updates.
 
 The [historical Vault fixture](../tests/fixtures/workflow-history/README.md)
 records an approval and conditional report run from `a429008`. The regression
@@ -179,11 +194,17 @@ structural integrity and declared foreign keys, checks for the expected store
 table, and checks compatibility with the version accepted at Daemon startup.
 Capture and restore reject a workflow snapshot if a step references a missing
 artifact, even when SQLite reports that the file is structurally intact.
+Workflow schema version 2 adds the effect ledger. Validation checks intent
+identity and run binding, and checks committed receipts against their attempt,
+step and artifact. A stopped-workspace backup copies the Vault stage or
+published Task alongside the workflow snapshot. Pending effects are checked
+against those Vault files when the restored Daemon resumes. Historical
+receipts remain as recorded even if the user later edits the published Task.
 Focus snapshots require version 1
 and validate every session with the checkpoint decoder used at startup. This
 catches malformed historical values that could break reports. A running
 checkpoint stays intact in the snapshot and is marked for review when the
-restored Daemon starts. Workflow version 0 remains eligible for migration
+restored Daemon starts. Workflow versions 0 and 1 remain eligible for migration
 on first Daemon open. Validation preserves the snapshot bytes. A WAL-mode
 snapshot is rejected before SQLite can create sidecars in the staging directory.
 Vault staging validates Markdown once and uses that snapshot to check the

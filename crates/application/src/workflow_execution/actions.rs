@@ -9,7 +9,8 @@ use mcbtodo_vault::WriteError;
 use mcbtodo_workflow::{
     NodeJob, NodeOutcome, Scalar,
     action::{
-        ActionDescriptor, PROJECT_EXISTS_V1, REPORT_CREATE_V1, TASK_CREATE_V1, TEXT_CONCAT_V1,
+        ActionDescriptor, PROJECT_EXISTS_V1, REPORT_CREATE_V1, TASK_CREATE_V1, TASK_CREATE_V2,
+        TEXT_CONCAT_V1,
     },
 };
 use serde_json::json;
@@ -23,7 +24,13 @@ type ExecuteAction = fn(&ResolveVault<'_>, &NodeJob) -> Result<ActionCompletion>
 
 struct ActionHandler {
     descriptor: ActionDescriptor,
-    execute: ExecuteAction,
+    implementation: ActionImplementation,
+}
+
+#[derive(Clone, Copy)]
+pub(super) enum ActionImplementation {
+    Direct(ExecuteAction),
+    TaskEffect,
 }
 
 /// An error from a handler means it did not publish an effect. Uncertain
@@ -36,27 +43,31 @@ pub(super) enum ActionCompletion {
 const HANDLERS: &[ActionHandler] = &[
     ActionHandler {
         descriptor: REPORT_CREATE_V1,
-        execute: report_create_v1,
+        implementation: ActionImplementation::Direct(report_create_v1),
     },
     ActionHandler {
         descriptor: TASK_CREATE_V1,
-        execute: task_create_v1,
+        implementation: ActionImplementation::Direct(task_create_v1),
+    },
+    ActionHandler {
+        descriptor: TASK_CREATE_V2,
+        implementation: ActionImplementation::TaskEffect,
     },
     ActionHandler {
         descriptor: TEXT_CONCAT_V1,
-        execute: text_concat_v1,
+        implementation: ActionImplementation::Direct(text_concat_v1),
     },
     ActionHandler {
         descriptor: PROJECT_EXISTS_V1,
-        execute: project_exists_v1,
+        implementation: ActionImplementation::Direct(project_exists_v1),
     },
 ];
 
-pub(super) fn handler_for(descriptor: &ActionDescriptor) -> Option<ExecuteAction> {
+pub(super) fn handler_for(descriptor: &ActionDescriptor) -> Option<ActionImplementation> {
     HANDLERS
         .iter()
         .find(|handler| handler.descriptor == *descriptor)
-        .map(|handler| handler.execute)
+        .map(|handler| handler.implementation)
 }
 
 fn report_create_v1(_: &ResolveVault<'_>, job: &NodeJob) -> Result<ActionCompletion> {
