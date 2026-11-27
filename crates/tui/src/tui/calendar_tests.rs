@@ -1211,7 +1211,7 @@ fn short_graph_shows_edge_actions_and_keeps_the_target_visible() {
 #[test]
 fn graph_shortcut_uses_the_highlighted_work_unit_and_keeps_the_date_range() {
     let vault = fixture();
-    let mapping = "30000000-0000-4000-8000-000000000002".parse().unwrap();
+    let mapping: Id = "30000000-0000-4000-8000-000000000002".parse().unwrap();
     let previously_focused = "30000000-0000-4000-8000-000000000001".parse().unwrap();
     for view_key in ['d', 'a', 'l'] {
         let mut state = State::new("2026-11-24".parse().unwrap());
@@ -1786,4 +1786,406 @@ fn graph_opens_the_selected_daemon_work_unit_absent_from_local_snapshot() -> Res
     );
     peer.join().unwrap()?;
     Ok(())
+}
+
+#[test]
+fn month_enter_to_agenda_returns_to_month_with_date_and_visible_hint() {
+    let vault = fixture();
+    let start_day = "2026-11-24".parse().unwrap();
+    let selected_day = "2026-11-25".parse().unwrap();
+    let mut state = State::new(start_day);
+
+    press(&mut state, &vault, "l");
+    assert_eq!(state.view, View::Month);
+    assert_eq!(state.day, selected_day);
+    let month_before = screen(&state, &vault, 84, 16);
+    assert!(!month_before.contains("Esc Month"), "{month_before}");
+
+    assert_eq!(
+        state.handle(KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE), &vault),
+        Action::Continue
+    );
+    assert_eq!(state.view, View::Agenda);
+    assert_eq!(state.day, selected_day);
+
+    let wide = screen(&state, &vault, 84, 16);
+    assert!(
+        wide.lines().last().unwrap().contains("Esc Month"),
+        "expected visible Esc Month hint in wide Agenda footer:\n{wide}"
+    );
+    let compact = screen(&state, &vault, 34, 8);
+    assert!(
+        compact.lines().last().unwrap().contains("Esc Month"),
+        "expected visible Esc Month hint in compact Agenda footer:\n{compact}"
+    );
+    let narrow = screen(&state, &vault, 24, 6);
+    let narrow_footer = narrow.lines().last().unwrap();
+    assert!(
+        narrow_footer.contains("Esc Month") && narrow_footer.contains("g Graph"),
+        "expected Esc Month and Graph shortcut in narrow Agenda footer:\n{narrow}"
+    );
+
+    // Move inside Agenda (including peeking at the next day), then Esc must return to Month on selected_day.
+    press(&mut state, &vault, "jl");
+    assert_eq!(state.view, View::Agenda);
+    assert_eq!(state.day.to_string(), "2026-11-26");
+
+    assert_eq!(
+        state.handle(KeyEvent::new(KeyCode::Esc, KeyModifiers::NONE), &vault),
+        Action::Continue
+    );
+    assert_eq!(state.view, View::Month);
+    assert_eq!(state.day, selected_day);
+    let month_after = screen(&state, &vault, 84, 16);
+    assert!(month_after.contains("Month  2026-11-25"), "{month_after}");
+    assert!(!month_after.contains("Esc Month"), "{month_after}");
+
+    // Another Esc at the root Month view must never exit.
+    assert_eq!(
+        state.handle(KeyEvent::new(KeyCode::Esc, KeyModifiers::NONE), &vault),
+        Action::Continue
+    );
+    assert_eq!(state.view, View::Month);
+    assert_eq!(state.day, selected_day);
+}
+
+#[test]
+fn week_enter_day_enter_agenda_returns_layer_by_layer_preserving_date_and_focus() {
+    let (dir, _) = writable_project();
+    let calendar_dir = dir.path().join("calendar");
+    std::fs::create_dir_all(&calendar_dir).unwrap();
+    std::fs::write(
+        calendar_dir.join("morning.md"),
+        r#"---
+schema: mcbtodo.calendar-event/v1
+id: 40000000-0000-4000-8000-000000000021
+when:
+  kind: date_time_span
+  start: "2026-11-25T09:00:00+08:00"
+  end: "2026-11-25T10:00:00+08:00"
+  timezone: Asia/Shanghai
+availability: busy
+---
+# Morning standup
+"#,
+    )
+    .unwrap();
+    std::fs::write(
+        calendar_dir.join("review.md"),
+        r#"---
+schema: mcbtodo.calendar-event/v1
+id: 40000000-0000-4000-8000-000000000022
+when:
+  kind: date_time_span
+  start: "2026-11-25T14:00:00+08:00"
+  end: "2026-11-25T15:30:00+08:00"
+  timezone: Asia/Shanghai
+availability: free
+---
+# Afternoon review
+"#,
+    )
+    .unwrap();
+    let vault = Workspace::load(dir.path(), "Asia/Shanghai".parse().unwrap()).unwrap();
+    let target_day = "2026-11-25".parse().unwrap();
+    let mut state = State::new(target_day);
+
+    press(&mut state, &vault, " uwj");
+    assert_eq!(state.view, View::Week);
+    assert_eq!(state.day, target_day);
+    let week_hour = state.week_hour;
+    assert_eq!(week_hour, 1);
+
+    // Week -> Enter -> Day
+    assert_eq!(
+        state.handle(KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE), &vault),
+        Action::Continue
+    );
+    assert_eq!(state.view, View::Day);
+    assert_eq!(state.day, target_day);
+    assert!(
+        state
+            .source(&vault)
+            .unwrap()
+            .unwrap()
+            .ends_with("review.md")
+    );
+    let day_wide = screen(&state, &vault, 84, 16);
+    assert!(
+        day_wide.lines().last().unwrap().contains("Esc Week"),
+        "expected Esc Week hint in drilled-down Day footer:\n{day_wide}"
+    );
+    let day_narrow = screen(&state, &vault, 24, 6);
+    assert!(
+        day_narrow.lines().last().unwrap().contains("Esc Week"),
+        "expected Esc Week hint in narrow Day footer:\n{day_narrow}"
+    );
+
+    // Move focus inside Day, then Day -> Enter -> Agenda
+    press(&mut state, &vault, "j");
+    let day_row = state.row;
+    let day_focus = state.selected_focus(&vault).unwrap();
+    assert!(
+        state
+            .source(&vault)
+            .unwrap()
+            .unwrap()
+            .ends_with("mapping.md")
+    );
+
+    assert_eq!(
+        state.handle(KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE), &vault),
+        Action::Continue
+    );
+    assert_eq!(state.view, View::Agenda);
+    assert_eq!(state.day, target_day);
+    let agenda_wide = screen(&state, &vault, 84, 16);
+    assert!(
+        agenda_wide.lines().last().unwrap().contains("Esc Day"),
+        "expected Esc Day hint in drilled-down Agenda footer:\n{agenda_wide}"
+    );
+    let agenda_narrow = screen(&state, &vault, 24, 6);
+    assert!(
+        agenda_narrow.lines().last().unwrap().contains("Esc Day"),
+        "expected Esc Day hint in narrow Agenda footer:\n{agenda_narrow}"
+    );
+
+    // Move selection in Agenda before stepping back.
+    press(&mut state, &vault, "k");
+
+    // First Esc: Agenda -> Day, preserving Day date and row focus.
+    assert_eq!(
+        state.handle(KeyEvent::new(KeyCode::Esc, KeyModifiers::NONE), &vault),
+        Action::Continue
+    );
+    assert_eq!(state.view, View::Day);
+    assert_eq!(state.day, target_day);
+    assert_eq!(state.row, day_row);
+    assert_eq!(state.selected_focus(&vault), Some(day_focus));
+    assert!(
+        screen(&state, &vault, 84, 16)
+            .lines()
+            .last()
+            .unwrap()
+            .contains("Esc Week")
+    );
+
+    // Second Esc: Day -> Week, preserving Week date and hour focus.
+    assert_eq!(
+        state.handle(KeyEvent::new(KeyCode::Esc, KeyModifiers::NONE), &vault),
+        Action::Continue
+    );
+    assert_eq!(state.view, View::Week);
+    assert_eq!(state.day, target_day);
+    assert_eq!(state.week_hour, week_hour);
+    assert!(
+        !screen(&state, &vault, 84, 16)
+            .lines()
+            .last()
+            .unwrap()
+            .contains("Esc ")
+    );
+
+    // Third Esc at Week must be a harmless no-op and never quit.
+    assert_eq!(
+        state.handle(KeyEvent::new(KeyCode::Esc, KeyModifiers::NONE), &vault),
+        Action::Continue
+    );
+    assert_eq!(state.view, View::Week);
+    assert_eq!(state.day, target_day);
+    assert_eq!(state.week_hour, week_hour);
+}
+
+#[test]
+fn week_enter_after_prior_agenda_visit_does_not_drift_to_stale_day() {
+    let vault = fixture();
+    let mut state = State::new("2026-11-25".parse().unwrap());
+
+    // Visit Agenda on 2026-11-25, return to Month, then switch to Week and move to 2026-11-26.
+    press(&mut state, &vault, "\n\x1b uwl");
+    assert_eq!(state.view, View::Week);
+    assert_eq!(state.day.to_string(), "2026-11-26");
+
+    press(&mut state, &vault, "\n");
+    assert_eq!(state.view, View::Day);
+    assert_eq!(state.day.to_string(), "2026-11-26");
+
+    press(&mut state, &vault, "\x1b");
+    assert_eq!(state.view, View::Week);
+    assert_eq!(state.day.to_string(), "2026-11-26");
+}
+
+#[test]
+fn direct_agenda_esc_resets_row_without_switching_views_or_exiting_and_hides_back_hint() {
+    let vault = fixture();
+    let day = "2026-11-25".parse().unwrap();
+
+    for entry_keys in [" ua", ":view agenda\n"] {
+        let mut state = State::new(day);
+        press(&mut state, &vault, entry_keys);
+        assert_eq!(state.view, View::Agenda, "{entry_keys:?}");
+        let wide = screen(&state, &vault, 84, 16);
+        let footer = wide.lines().last().unwrap();
+        assert!(!footer.contains("Esc "), "{entry_keys:?}\n{wide}");
+
+        press(&mut state, &vault, "j");
+        assert!(state.row > 0, "{entry_keys:?}");
+        assert_eq!(
+            state.handle(KeyEvent::new(KeyCode::Esc, KeyModifiers::NONE), &vault),
+            Action::Continue
+        );
+        assert_eq!(state.view, View::Agenda, "{entry_keys:?}");
+        assert_eq!(state.row, 0, "{entry_keys:?}");
+
+        assert_eq!(
+            state.handle(KeyEvent::new(KeyCode::Esc, KeyModifiers::NONE), &vault),
+            Action::Continue
+        );
+        assert_eq!(state.view, View::Agenda, "{entry_keys:?}");
+        assert_eq!(state.day, day, "{entry_keys:?}");
+    }
+}
+
+#[test]
+fn date_range_selection_esc_clears_anchor_before_returning_to_origin_view() {
+    let vault = fixture();
+    let range_start = "2026-11-24".parse().unwrap();
+    let range_end = "2026-11-25".parse().unwrap();
+    let mut state = State::new(range_start);
+
+    press(&mut state, &vault, "vl\n");
+    assert_eq!(state.view, View::Agenda);
+    assert_eq!(state.selected_range(), (range_start, range_end));
+    assert_eq!(state.anchor, Some(range_start));
+    let selecting = screen(&state, &vault, 84, 16);
+    assert!(
+        selecting.lines().last().unwrap().contains("Esc clear"),
+        "expected Esc clear while range selection is active:\n{selecting}"
+    );
+
+    press(&mut state, &vault, "j");
+    assert!(state.row > 0);
+
+    // First Esc clears the date-range anchor and stays in Agenda.
+    assert_eq!(
+        state.handle(KeyEvent::new(KeyCode::Esc, KeyModifiers::NONE), &vault),
+        Action::Continue
+    );
+    assert_eq!(state.view, View::Agenda);
+    assert_eq!(state.anchor, None);
+    assert_eq!(state.row, 0);
+    assert_eq!(state.selected_range(), (range_end, range_end));
+    let cleared = screen(&state, &vault, 84, 16);
+    assert!(
+        cleared.lines().last().unwrap().contains("Esc Month"),
+        "expected Esc Month after clearing range selection:\n{cleared}"
+    );
+
+    // Second Esc returns to Month on the selected day.
+    assert_eq!(
+        state.handle(KeyEvent::new(KeyCode::Esc, KeyModifiers::NONE), &vault),
+        Action::Continue
+    );
+    assert_eq!(state.view, View::Month);
+    assert_eq!(state.day, range_end);
+    assert_eq!(state.anchor, None);
+}
+
+#[test]
+fn overlays_manual_view_switches_and_custom_keymaps_preserve_esc_precedence_and_clear_stale_back_stack()
+ {
+    let vault = fixture();
+    let start_day = "2026-11-24".parse().unwrap();
+    let selected_day = "2026-11-25".parse().unwrap();
+    let mut state = State::new(start_day);
+    state.keymap = keymap::Keymap::from_test_config(
+        "[keys]\nspace = 'M'\nhelp = '!'\ncommand = ';'\nmove_left = 'H'\nmove_down = 'J'\n\
+         move_up = 'K'\nmove_right = 'L'\nselect = 'S'\nedit = 'E'\nview_week = '2'\n\
+         view_day = '3'\nview_agenda = '4'\n",
+    );
+
+    // Move with custom key and drill down Month -> Agenda.
+    press(&mut state, &vault, "L\n");
+    assert_eq!(state.view, View::Agenda);
+    assert_eq!(state.day, selected_day);
+    let agenda = screen(&state, &vault, 92, 16);
+    let footer = agenda.lines().last().unwrap();
+    assert!(
+        footer.contains("Esc Month")
+            && footer.contains("HL date")
+            && footer.contains("JK entry")
+            && footer.contains("E edit")
+            && footer.contains("M menu"),
+        "expected drilled-down Agenda footer to combine Esc Month with custom keymap:\n{agenda}"
+    );
+
+    // Overlays opened from a drilled-down view consume Esc first without popping the back stack.
+    press(&mut state, &vault, "M");
+    assert!(matches!(state.overlay, Overlay::Space(_)));
+    press(&mut state, &vault, "\x1b");
+    assert!(matches!(state.overlay, Overlay::None));
+    assert_eq!(state.view, View::Agenda);
+
+    press(&mut state, &vault, ";");
+    assert!(matches!(state.overlay, Overlay::Command { .. }));
+    press(&mut state, &vault, "\x1b");
+    assert!(matches!(state.overlay, Overlay::None));
+    assert_eq!(state.view, View::Agenda);
+
+    press(&mut state, &vault, "!");
+    assert!(matches!(state.overlay, Overlay::Help(_)));
+    let help = screen(&state, &vault, 96, 36);
+    assert!(help.contains("Esc clears selection"), "{help}");
+    assert!(help.contains("Esc returns to previous view"), "{help}");
+    press(&mut state, &vault, "\x1b");
+    assert!(matches!(state.overlay, Overlay::None));
+    assert_eq!(state.view, View::Agenda);
+
+    // Custom select key sets anchor; Esc clears anchor first, then second Esc returns to Month.
+    press(&mut state, &vault, "S");
+    assert_eq!(state.anchor, Some(selected_day));
+    press(&mut state, &vault, "\x1b");
+    assert_eq!(state.anchor, None);
+    assert_eq!(state.view, View::Agenda);
+    press(&mut state, &vault, "\x1b");
+    assert_eq!(state.view, View::Month);
+    assert_eq!(state.day, selected_day);
+
+    // Manual view switch via custom menu clears the drill-down return stack.
+    press(&mut state, &vault, "\nMu2");
+    assert_eq!(state.view, View::Week);
+    press(&mut state, &vault, "\x1b");
+    assert_eq!(state.view, View::Week);
+
+    // Manual :view command from a drilled-down Day clears the return stack and removes the back hint.
+    press(&mut state, &vault, "\n");
+    assert_eq!(state.view, View::Day);
+    press(&mut state, &vault, ";view agenda\n");
+    assert_eq!(state.view, View::Agenda);
+    assert!(
+        !screen(&state, &vault, 92, 16)
+            .lines()
+            .last()
+            .unwrap()
+            .contains("Esc ")
+    );
+    press(&mut state, &vault, "\x1b");
+    assert_eq!(state.view, View::Agenda);
+
+    // Jumping to Graph from a drilled-down Day clears the return stack.
+    press(&mut state, &vault, "Mu2\n");
+    assert_eq!(state.view, View::Day);
+    let mapping: Id = "30000000-0000-4000-8000-000000000002".parse().unwrap();
+    let row = state
+        .row_ids(&vault)
+        .iter()
+        .position(|&id| id == mapping)
+        .unwrap();
+    state.row = row;
+    press(&mut state, &vault, "g");
+    assert_eq!(state.view, View::Graph);
+    press(&mut state, &vault, "Mu3");
+    assert_eq!(state.view, View::Day);
+    press(&mut state, &vault, "\x1b");
+    assert_eq!(state.view, View::Day);
 }

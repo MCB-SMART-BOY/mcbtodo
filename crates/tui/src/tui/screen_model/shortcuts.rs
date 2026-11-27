@@ -8,20 +8,51 @@ use super::super::{
 pub(in crate::tui) struct MainHints {
     help: String,
     menu: String,
+    back_menu: Option<String>,
+    back_only: Option<String>,
+    compact_narrow: Option<String>,
     compact: String,
+    medium: Option<String>,
     wide: String,
     full_week: Option<String>,
 }
 
 impl MainHints {
-    pub(in crate::tui) fn project(keys: &Keymap, view: View) -> Self {
+    pub(in crate::tui) fn project(
+        keys: &Keymap,
+        view: View,
+        back: Option<View>,
+        has_anchor: bool,
+    ) -> Self {
         let help = keys.label(Help);
+        let menu_key = keys.label(Space);
+        let menu = format!("{menu_key} menu  {help} help");
+        let esc_action = back.filter(|_| view.uses_dates()).map(|parent| {
+            if has_anchor {
+                "Esc clear".to_owned()
+            } else {
+                format!("Esc {}", parent.label())
+            }
+        });
+        let (back_menu, back_only, compact_narrow, medium) = match esc_action.as_deref() {
+            Some(esc) => (
+                Some(format!("{esc}  {menu}")),
+                Some(esc.to_owned()),
+                compact_narrow_hint(keys, view, esc),
+                medium_hint(keys, view, esc),
+            ),
+            None => (None, None, None, None),
+        };
         Self {
-            menu: format!("{} menu  {help} help", keys.label(Space)),
+            menu,
             help,
-            compact: main(keys, view, true, false),
-            wide: main(keys, view, false, false),
-            full_week: (view == View::Week).then(|| main(keys, view, false, true)),
+            back_menu,
+            back_only,
+            compact_narrow,
+            compact: main(keys, view, esc_action.as_deref(), true, false),
+            medium,
+            wide: main(keys, view, esc_action.as_deref(), false, false),
+            full_week: (view == View::Week).then(|| main(keys, view, None, false, true)),
         }
     }
 
@@ -32,7 +63,13 @@ impl MainHints {
                 .as_deref()
                 .filter(|_| show_view_actions && width >= 72 && height >= 8),
             (show_view_actions && width >= 52).then_some(self.wide.as_str()),
+            self.medium
+                .as_deref()
+                .filter(|_| show_view_actions && width >= 52),
             show_view_actions.then_some(self.compact.as_str()),
+            self.compact_narrow.as_deref().filter(|_| show_view_actions),
+            self.back_menu.as_deref(),
+            self.back_only.as_deref(),
             Some(self.menu.as_str()),
             Some(self.help.as_str()),
         ]
@@ -44,7 +81,30 @@ impl MainHints {
     }
 }
 
-fn main(keys: &Keymap, view: View, compact: bool, full_week: bool) -> String {
+fn compact_narrow_hint(keys: &Keymap, view: View, esc: &str) -> Option<String> {
+    let help = keys.label(Help);
+    match view {
+        View::Day | View::Agenda => Some(format!("{esc}  g Graph  {help}")),
+        _ => None,
+    }
+}
+
+fn medium_hint(keys: &Keymap, view: View, esc: &str) -> Option<String> {
+    let menu = keys.label(Space);
+    let vertical = keys.vertical_label();
+    let edit = keys.label(Edit);
+    match view {
+        View::Day => Some(format!(
+            "{esc}  {vertical} entry  g Graph  Enter agenda  {menu} menu"
+        )),
+        View::Agenda => Some(format!(
+            "{esc}  {vertical} entry  g Graph  {edit} edit  {menu} menu"
+        )),
+        _ => None,
+    }
+}
+
+fn main(keys: &Keymap, view: View, esc: Option<&str>, compact: bool, full_week: bool) -> String {
     let menu = keys.label(Space);
     let help = keys.label(Help);
     let horizontal = keys.horizontal_label();
@@ -53,11 +113,12 @@ fn main(keys: &Keymap, view: View, compact: bool, full_week: bool) -> String {
     let right = keys.label(MoveRight);
     let all = format!("{left}{vertical}{right}");
     let select = keys.label(Select);
+    let prefix = esc.map(|label| format!("{label}  ")).unwrap_or_default();
     if compact {
         return match view {
             View::Month => format!("{all} move  {select} select  {help}"),
             View::Week => format!("{horizontal} day  Enter day  {help}"),
-            View::Day | View::Agenda => format!("{vertical} entry  g Graph  {help}"),
+            View::Day | View::Agenda => format!("{prefix}{vertical} entry  g Graph  {help}"),
             View::Outline => format!("{vertical} move  g Graph  {help}"),
             View::Graph => format!("{vertical} nodes  {horizontal} edges  {help}"),
             View::Timeline => format!("{horizontal} date  {vertical} plan  {help}"),
@@ -79,10 +140,14 @@ fn main(keys: &Keymap, view: View, compact: bool, full_week: bool) -> String {
             format!("{horizontal} day  {vertical} hours  PgUp/Dn week  Enter day  {menu} menu")
         }
         View::Day => {
-            format!("{horizontal} date  {vertical} entry  g Graph  Enter agenda  {menu} menu")
+            format!(
+                "{prefix}{horizontal} date  {vertical} entry  g Graph  Enter agenda  {menu} menu"
+            )
         }
         View::Agenda => {
-            format!("{horizontal} date  {vertical} entry  g Graph  {edit} edit  {menu} menu")
+            format!(
+                "{prefix}{horizontal} date  {vertical} entry  g Graph  {edit} edit  {menu} menu"
+            )
         }
         View::Outline => {
             format!("{vertical} move  g Graph  {edit} edit  {search} search  {menu} menu")
@@ -178,9 +243,9 @@ pub(in crate::tui) fn help(keys: &Keymap) -> Vec<String> {
         format!("{menu} Enter   Settings"),
         "Proposal detail: ↑↓/jk scroll, PgUp/PgDn page, Home/End jump, w wrap, ←→/hl pan".into(),
         format!("Inbox: {vertical} select, t assign entry to a Project"),
-        format!("{select}   Select an inclusive date range"),
+        format!("{select}   Select an inclusive date range (Esc clears selection)"),
         "Week: Enter opens Day, PgUp/PgDn moves by week".into(),
-        "Month / Day: Enter opens selection in Agenda".into(),
+        "Month / Day: Enter opens selection in Agenda; Esc returns to previous view".into(),
         "Day / Agenda / Outline: g opens Graph on the focused WorkUnit".into(),
         format!(
             "Graph: {vertical} nodes, {horizontal} edges, {select}/x select sources, a add edges, d remove edges"
