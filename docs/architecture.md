@@ -63,11 +63,15 @@ Reminder 扫描使用该代际丢弃过期的扫描结果。
 
 事件循环先处理 Worker 和触发器，再轮询 WorkspaceService，随后接纳待运行的
 Workflow、处理 Reminder 和 IPC。连接模式的 TUI 在后台查询 `VaultWatch`。
-Daemon 的客户端投影查询仍从当前 Markdown 加载校验后的数据，能读到前一条
-请求已经确认的写入。当前 Markdown 无效时，投影请求返回原有错误。TUI 本地
-模式继续使用 Vault 的去抖监听。Workflow 的 `task.create` 和 WorkUnit 完成事件
-触发器仍绑定默认 Vault。Daemon 循环继续使用共享应用用例写入 Vault，由 Vault
-写锁和修订令牌约束写入。
+`VaultWatcher` 同时监听 `projects`、`work-items`、`calendar`、`reminders`、`inbox`
+与 `.mcbtodo-work-item-migrations`。Daemon 的 `QueryWorkItems` 连接通道共享
+`WorkspaceService` 持有的 `QueryCache`：每次查询先以无去抖 `drain_immediate`
+检查内核 `inotify` 事件，Daemon 写入也会同步失效该缓存，因此未变更时直接复用
+已校验的内存 `Vault` 快照，而任何外部或 Daemon 写入都在下一次查询立即重载；
+当前 Markdown 无效时清空查询缓存并返回原有错误。其余客户端投影查询仍按请求
+从当前 Markdown 加载校验后的数据。TUI 本地模式继续使用 Vault 的去抖监听。
+Workflow 的 `task.create` 和 WorkUnit 完成事件触发器仍绑定默认 Vault。Daemon 循环
+继续使用共享应用用例写入 Vault，由 Vault 写锁和修订令牌约束写入。
 
 WorkItem 2.0 在既有 domain、application、Vault、client/protocol 和 TUI
 边界内增加可独立捕获的事项，不建立占位 Project 或独立子系统。其

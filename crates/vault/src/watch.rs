@@ -13,6 +13,10 @@ impl VaultWatcher {
     pub fn changed(&mut self) -> anyhow::Result<bool> {
         Ok(false)
     }
+
+    pub fn drain_immediate(&mut self) -> anyhow::Result<bool> {
+        Ok(false)
+    }
 }
 
 #[cfg(target_os = "linux")]
@@ -78,6 +82,21 @@ mod linux {
             self.pending = None;
             Ok(true)
         }
+
+        /// Drain notifications immediately without waiting for the debounce quiet period.
+        /// Rebuilds watches before returning when directory topology changed so a
+        /// subsequent snapshot load observes writes during the handover.
+        pub fn drain_immediate(&mut self) -> Result<bool> {
+            let (dirty, rebuild) = self.watches.drain()?;
+            self.rebuild |= rebuild;
+            let changed = dirty || self.pending.is_some() || self.rebuild;
+            if self.rebuild {
+                self.watches = Watches::new(&self.root)?;
+                self.rebuild = false;
+            }
+            self.pending = None;
+            Ok(changed)
+        }
     }
 
     enum Directory {
@@ -86,6 +105,7 @@ mod linux {
         Projects,
         Project,
         Markdown,
+        Migration,
     }
 
     impl Directory {
@@ -94,16 +114,23 @@ mod linux {
             let topology = match self {
                 Self::Parent(vault) => name == vault,
                 Self::Root => {
-                    named("projects") || named("calendar") || named("reminders") || named("inbox")
+                    named("projects")
+                        || named("work-items")
+                        || named("calendar")
+                        || named("reminders")
+                        || named("inbox")
+                        || named(".mcbtodo-work-item-migrations")
                 }
                 // Vault also validates the type of direct entries here.
                 Self::Projects => true,
                 Self::Project => named("tasks") || named("units"),
                 Self::Markdown => false,
+                Self::Migration => true,
             };
             let markdown = match self {
                 Self::Project => named("project.md"),
                 Self::Markdown => name.extension() == Some(OsStr::new("md")),
+                Self::Migration => true,
                 _ => false,
             };
             let rebuild = topology
@@ -134,15 +161,38 @@ mod linux {
                 watches.add(parent, Directory::Parent(name.into()))?;
             }
             if watches.add(root, Directory::Root)? {
-                for name in ["calendar", "reminders", "inbox"] {
+                for name in ["work-items", "calendar", "reminders", "inbox"] {
                     watches.add(&root.join(name), Directory::Markdown)?;
                 }
                 let projects = root.join("projects");
                 if watches.add(&projects, Directory::Projects)? {
                     watches.add_projects(&projects)?;
                 }
+                let migrations = root.join(".mcbtodo-work-item-migrations");
+                if watches.add(&migrations, Directory::Migration)? {
+                    watches.add_migration_dirs(&migrations)?;
+                }
             }
             Ok(watches)
+        }
+
+        fn add_migration_dirs(&mut self, migrations: &Path) -> Result<()> {
+            let entries = match fs::read_dir(migrations) {
+                Ok(entries) => entries,
+                Err(error)
+                    if matches!(error.kind(), ErrorKind::NotFound | ErrorKind::NotADirectory) =>
+                {
+                    return Ok(());
+                }
+                Err(error) => {
+                    return Err(error).with_context(|| format!("listing {}", migrations.display()));
+                }
+            };
+            for entry in entries {
+                let tx = entry?.path();
+                self.add(&tx, Directory::Migration)?;
+            }
+            Ok(())
         }
 
         fn add_projects(&mut self, projects: &Path) -> Result<()> {
@@ -170,6 +220,7 @@ mod linux {
         fn add(&mut self, path: &Path, dir: Directory) -> Result<bool> {
             let flags = WatchFlags::ONLYDIR
                 | WatchFlags::DONT_FOLLOW
+                | WatchFlags::MODIFY
                 | WatchFlags::CLOSE_WRITE
                 | WatchFlags::ATTRIB
                 | WatchFlags::CREATE
