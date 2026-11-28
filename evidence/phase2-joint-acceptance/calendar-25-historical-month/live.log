@@ -1,0 +1,65 @@
+Item 15 fixture manifest 7321577d687245ac2ad47c18eea26c09b4050a252964e4629f9ac56189a98687 verified, {'calendar-event': 840, 'project': 125, 'task': 10000, 'work-unit': 22500}
+baseline mcbtodo SHA-256 0ffc38dd3cad92f88ddaad9460479ab51c4cf23d0bd5d81c9102c5ca741fcd05
+baseline mcbtodo-daemon SHA-256 fa4f583cca810771dbc35b1a0b7cc874e9397c93e786d505ed122a8c17c008e0
+candidate mcbtodo SHA-256 68fe96c967df16a00632bcba7f832289967d1e32461339775db03e4cc6b3dedc
+candidate mcbtodo-daemon SHA-256 da5eca9935dbfe9ad005d90a9f4152a90e5e08c678c1123a045214998ab29dcb
+2022-06-01..2022-06-30 projected legacy JSON payload: 99735 bytes
+2020-01-01..2020-01-31 projected legacy JSON payload: 66250 bytes
+Config: /tmp/mcbtodo-item25-qovo44pj/.config/mcbtodo/config.toml
+Vault: /tmp/mcbtodo-item25-qovo44pj/.mcbtodo/vault
+baseline daemon PID 190309
+baseline legacy day 2022-06-15..2022-06-15 sizes=[23703] counts=[112] rows=112 ordered_sha256=51f13b377e9add011e2849eb8c22d346bf5cd853c910d3b31e56aa0b5526e150
+baseline legacy week 2022-06-13..2022-06-19 sizes=[38564] counts=[190] rows=190 ordered_sha256=ff53adfe6b234fcb689e940fe49e599e00051800d065d026415a76caf7949ded
+baseline legacy month 2022-06-01..2022-06-30 sizes=[154] calendar result exceeds the IPC size limit; try a smaller date range
+baseline 2022-06-15 PTY startup-month: Month, Calendar error, calendar result exceeds
+baseline 2022-06-15 PTY day: Day, 2022-06-15, Phase 0, busy
+baseline 2022-06-15 PTY week: Week, Local
+baseline 2022-06-15 PTY month: Month, Calendar error, calendar result exceeds
+baseline legacy day 2020-01-15..2020-01-15 sizes=[7374] counts=[38] rows=38 ordered_sha256=e81eae2083548d3571c4b6d9d83cb0f42a6133c772387e1dedae2645fbafa21f
+baseline legacy week 2020-01-13..2020-01-19 sizes=[19976] counts=[101] rows=101 ordered_sha256=d6eb3d31b50b80901f7c0c78413eb56c54c55f3e48f6db3eebf4fdae3b1f5cce
+baseline legacy month 2020-01-01..2020-01-31 sizes=[154] calendar result exceeds the IPC size limit; try a smaller date range
+baseline 2020-01-15 PTY startup-month: Month, Calendar error, calendar result exceeds
+baseline 2020-01-15 PTY day: Day, 2020-01-15, Phase 0, busy
+baseline 2020-01-15 PTY week: Week, Local
+baseline 2020-01-15 PTY month: Month, Calendar error, calendar result exceeds
+baseline stream 2022-06-15..2022-06-15 sizes=[600] IPC JSON error: unknown variant `calendar_stream`, expected one of `status`, `vault_watch`, `start`, `pause`, `stop`, `focus_report`, `calendar`, `outline`, `document_source`, `deadline_context`, `set_deadline`, `inbox`, `work_unit_graph`, `preview_work_unit_dependency_change`, `set_work_unit_dependencies`, `triage_inbox`, `list_notifications`, `list_reminder_notifications`, `capture_task`, `create_all_day_event`, `create_planned_project`, `create_reminder`, `create_time_block`, `workflow` at line 1 column 28
+baseline daemon + baseline CLI: complete Day projection after decoding
+baseline daemon + candidate CLI: complete Day projection after decoding
+baseline-mixed 2022-06-15 PTY startup-month: Month, Calendar error, calendar result exceeds
+baseline-mixed 2022-06-15 PTY day: Day, 2022-06-15, Phase 0, busy
+baseline-mixed 2022-06-15 PTY week: Week, Local
+baseline-mixed 2022-06-15 PTY month: Month, Calendar error, calendar result exceeds
+baseline daemon exit=-15
+baseline Daemon Vault file digests verified
+Config: /tmp/mcbtodo-item25-8p5ozrpn/.config/mcbtodo/config.toml
+Vault: /tmp/mcbtodo-item25-8p5ozrpn/.mcbtodo/vault
+candidate daemon PID 190673
+candidate legacy day 2022-06-15..2022-06-15 sizes=[23703] counts=[112] rows=112 ordered_sha256=51f13b377e9add011e2849eb8c22d346bf5cd853c910d3b31e56aa0b5526e150
+candidate stream day 2022-06-15..2022-06-15 sizes=[23722] counts=[112] rows=112 ordered_sha256=51f13b377e9add011e2849eb8c22d346bf5cd853c910d3b31e56aa0b5526e150
+candidate legacy week 2022-06-13..2022-06-19 sizes=[38564] counts=[190] rows=190 ordered_sha256=ff53adfe6b234fcb689e940fe49e599e00051800d065d026415a76caf7949ded
+candidate stream week 2022-06-13..2022-06-19 sizes=[38583] counts=[190] rows=190 ordered_sha256=ff53adfe6b234fcb689e940fe49e599e00051800d065d026415a76caf7949ded
+candidate legacy month 2022-06-01..2022-06-30 sizes=[154] calendar result exceeds the IPC size limit; try a smaller date range
+candidate stream month 2022-06-01..2022-06-30 sizes=[65347, 34486] counts=[346, 162] rows=508 ordered_sha256=60d72ae7bbd9722cdf4429fb17b40bced7d0c0f3c5f00e1abe253c8f580547eb
+candidate 2022-06-15 PTY startup-month: Month, 2022-06, busy
+candidate 2022-06-15 PTY day: Day, 2022-06-15, Phase 0, busy
+candidate 2022-06-15 PTY week: Week, Local
+candidate 2022-06-15 PTY month: Month, 2022-06, busy
+candidate legacy day 2020-01-15..2020-01-15 sizes=[7374] counts=[38] rows=38 ordered_sha256=e81eae2083548d3571c4b6d9d83cb0f42a6133c772387e1dedae2645fbafa21f
+candidate stream day 2020-01-15..2020-01-15 sizes=[7393] counts=[38] rows=38 ordered_sha256=e81eae2083548d3571c4b6d9d83cb0f42a6133c772387e1dedae2645fbafa21f
+candidate legacy week 2020-01-13..2020-01-19 sizes=[19976] counts=[101] rows=101 ordered_sha256=d6eb3d31b50b80901f7c0c78413eb56c54c55f3e48f6db3eebf4fdae3b1f5cce
+candidate stream week 2020-01-13..2020-01-19 sizes=[19995] counts=[101] rows=101 ordered_sha256=d6eb3d31b50b80901f7c0c78413eb56c54c55f3e48f6db3eebf4fdae3b1f5cce
+candidate legacy month 2020-01-01..2020-01-31 sizes=[154] calendar result exceeds the IPC size limit; try a smaller date range
+candidate stream month 2020-01-01..2020-01-31 sizes=[65454, 894] counts=[332, 4] rows=336 ordered_sha256=a12a1088cb622ed4b878c082297da76c817a812d2171439799e535d7a3469f14
+candidate 2020-01-15 PTY startup-month: Month, 2020-01, busy
+candidate 2020-01-15 PTY day: Day, 2020-01-15, Phase 0, busy
+candidate 2020-01-15 PTY week: Week, Local
+candidate 2020-01-15 PTY month: Month, 2020-01, busy
+candidate daemon + baseline CLI: complete Day projection after decoding
+candidate daemon + candidate CLI: complete Day projection after decoding
+candidate-mixed 2022-06-15 PTY startup-month: Month, Calendar error, calendar result exceeds
+candidate-mixed 2022-06-15 PTY day: Day, 2022-06-15, Phase 0, busy
+candidate-mixed 2022-06-15 PTY week: Week, Local
+candidate-mixed 2022-06-15 PTY month: Month, Calendar error, calendar result exceeds
+candidate daemon exit=-15
+candidate Daemon Vault file digests verified
+All fixture file digests verified again after both Daemons stopped.

@@ -16,43 +16,45 @@ streaming `b529aff`, `#49` TUI calendar Esc-back `f20bdea`, and `#43`
 cross-project native WorkItem dependencies `bca1a78`), the §18 10,244-WorkItem
 deterministic benchmark fixture (`#40` `7174e31`), and the Daemon
 query-snapshot cache with canonical Vault identity `(canonical_path, dev, ino)`
-validation (`0fc22ca` + `d502ba8`). Runtime convergence (`f04c9c5`:
-Application/Action Registry/Effect Receipts) remains scoped to its dedicated
-follow-on task.
+validation and watched-target startup seed binding (`0fc22ca` + `d502ba8` +
+`841f9da`). Runtime convergence (`f04c9c5`: Application/Action Registry/Effect
+Receipts) remains scoped to its dedicated follow-on task.
 
-- **Integrated regressions, slice verifiers & Phase 1 migration (`d502ba8`)**:
-  All 16 isolated suites exited `0` with temporary `HOME`/Vault copies and
-  untouched fixtures: `MCBTODO_REQUIRE_SANDBOX=1 cargo xtask check` (**818
-  tests**), `cargo xtask agent validate`, `examples/vault` validation,
+- **Integrated regressions, slice verifiers & Phase 1 migration (`841f9da` / `bca1a78`)**:
+  All 17 isolated suites exited `0` with temporary `HOME`/Vault copies and
+  untouched fixtures: `MCBTODO_REQUIRE_SANDBOX=1 cargo xtask check` (**819
+  tests**, including startup A→B→A seed rejection and symlink/directory rebind
+  tests), `cargo xtask agent validate`, `examples/vault` validation,
   `smoke --sandbox`, `smoke-workflow-history`, `smoke-vault-journey`,
   `smoke-work-query` (including `#54` dual-route cross-filter A/B marks,
   hidden-mark guards, external edit rejection with zero writes, and fresh
   re-mark publish), `#43` `evidence/native-workitem-dependencies/verify.mjs`
   (`explicit-vault` + `default-daemon`), `#47` `workitem-migration-apply` and
   `workitem-migration-preview` verifiers, `mcbtodo-vault` migration
-  fault-injection tests, 10,244-WorkItem `native-migration-replay.sh` (apply +
-  zero-estimate reject + byte-exact rollback), `#25`/`#49` standalone and
-  Daemon-connected Calendar PTY cross-month Esc-back & `28×6` resize checks on
-  the 10,244-WorkItem Vault, the 16-check mixed v1/v2 fixture + 17-action
-  personal todo path verifier, and the default-Vault symlink-rebind repro
-  (failing with exit `1` before `d502ba8` and passing with exit `0` after,
-  plus unit coverage for real-directory-to-symlink swaps, broken Markdown, and
-  dangling symlinks).
+  fault-injection tests, 10,244-WorkItem `native-migration-replay.sh`,
+  `#25`/`#49` standalone and Daemon-connected Calendar PTY cross-month Esc-back
+  & `28×6` resize checks on the 10,244-WorkItem Vault, Chief's `#25` historical
+  month replay on release SHA `bca1a78` (`2022-06` 2 frames / 508 rows,
+  `2020-01` 2 frames / 336 rows, real PTY, legacy Day/Week clients, and Vault
+  digests), the 16-check mixed v1/v2 fixture + 17-action personal todo path
+  verifier, and the default-Vault symlink-rebind repro (`exit=1` before
+  `d502ba8`, `exit=0` on `841f9da`).
 - **§18 10,244-WorkItem performance & >50 ms P95 fix**: On the deterministic
   10,244-WorkItem dataset (`normalized_tree_sha256 = 8e7d8daa…`, `as_of =
   2027-02-05T02:00:00Z`, `Asia/Shanghai`), index/snapshot build (`Vault::load`,
-  n=20) measured P50 **147.357 ms** / P95 **149.385 ms**, and warm in-process
+  n=20) measured P50 **146.436 ms** / P95 **147.529 ms**, and warm in-process
   queries across 8 hot queries (`today`, `overdue`, `next`, `waiting`,
   `completed`, `project_harbor_open`, `text_search_needle`, `grouped_open_hot`,
-  n=100 each) measured **1.544–3.598 ms P95**. On baseline `7174e31`, Daemon
+  n=100 each) measured **1.532–3.653 ms P95**. On baseline `7174e31`, Daemon
   IPC (`daemon_client::query_work_items`, n=30) measured **157.927–178.694 ms
   P95** (and CLI `--daemon`, n=20, **183.302–188.312 ms P95**) because the
   Daemon reloaded `Vault::load` from disk on every IPC query and `VaultWatcher`
-  did not watch `work-items/`. Adding `QueryCache` with immediate `inotify`
-  and canonical Vault identity validation (`0fc22ca` + `d502ba8`) reduced
-  Daemon IPC P95 to **7.282–15.143 ms** (n=50) and CLI `--daemon` P95 to
-  **11.427–22.959 ms** (n=20) while preserving bit-identical `page_sha256`
-  digests and immediate read-after-write/rebind/error consistency.
+  did not watch `work-items/`. Adding `QueryCache` with immediate `inotify`,
+  canonical Vault identity validation, and watched-target startup seed binding
+  (`0fc22ca` + `d502ba8` + `841f9da`) reduced Daemon IPC P95 to
+  **7.912–12.104 ms** (n=50) and CLI `--daemon` P95 to **13.948–21.265 ms**
+  (n=20) while preserving bit-identical `page_sha256` digests and immediate
+  read-after-write/rebind/error consistency.
 - **Deferred to Phase 3/4**: Runtime convergence (`f04c9c5`), unified command
   palette / action registry, body full-text/FTS5 search, archive
   unsealing/tombstones, inbox-linked v1 Task migration, native WorkItem
