@@ -26,6 +26,7 @@ pub(super) enum Command {
     EditWorkItemPlanning(WorkItemPlanningEdit),
     EditWorkItemDependency(WorkItemDependencyEdit),
     WorkItemEvidence,
+    WorkItemHistory,
     WorkQuery(super::work_query::Request),
     WorkBatch(super::work_item_batch::BatchCommand),
     SavedView(super::saved_views::Command),
@@ -125,6 +126,7 @@ impl Command {
                 }))
             }
             ["work-item" | "workitem", "evidence"] => Ok(Self::WorkItemEvidence),
+            ["work-item" | "workitem", "history"] => Ok(Self::WorkItemHistory),
             [
                 "work-item" | "workitem",
                 operation @ ("add-dependency" | "remove-dependency"),
@@ -147,7 +149,7 @@ impl Command {
                     "complete" => WorkItemStatus::Completed,
                     "reopen" => WorkItemStatus::Todo,
                     "cancel" => WorkItemStatus::Cancelled,
-                    _ => return Err("Usage: work-item complete|reopen|cancel|estimate MINUTES|plan START END|evidence".into()),
+                    _ => return Err("Usage: work-item complete|reopen|cancel|estimate MINUTES|plan START END|evidence|history".into()),
                 };
                 Ok(Self::SetWorkItemStatus(status))
             }

@@ -9,7 +9,7 @@ use std::{
 };
 
 use anyhow::{Context, Result, anyhow, ensure};
-use chrono::Utc;
+use chrono::{DateTime, Utc};
 use chrono_tz::Tz;
 use mcbtodo_domain::{
     CalendarEvent, DependencyOperation, EvidenceRef, Id, InboxEntry, Priority, Project, Task,
@@ -1240,7 +1240,7 @@ impl VaultStore {
         nonblocking: bool,
     ) -> Result<PersistedDocument, WriteError> {
         let (_lock, vault) =
-            self.locked_snapshot_with(if nonblocking { try_lock } else { lock })?;
+            self.locked_native_status_snapshot(if nonblocking { try_lock } else { lock })?;
         let doc = vault
             .work_item(id)
             .ok_or(WriteError::NativeWorkItemRequired { id })?;
@@ -1249,9 +1249,10 @@ impl VaultStore {
             .filter(|revision| revision.digest() == expected_revision)
             .ok_or(WriteError::StaleRevision { id })?;
         let path = doc.path.clone();
-        let updated = prepare_work_item_status(&doc.data, revision, status, |dependencies| {
-            check_work_item_completion(&vault, id, dependencies)
-        })?;
+        let updated =
+            prepare_work_item_status(&doc.data, revision, status, Utc::now(), |dependencies| {
+                check_work_item_completion(&vault, id, dependencies)
+            })?;
         if updated == *revision {
             check_on_disk(&path, id, revision)?;
             return Ok(PersistedDocument {
@@ -2172,6 +2173,23 @@ impl VaultStore {
         self.locked_snapshot_with(lock)
     }
 
+    fn locked_native_status_snapshot(
+        &self,
+        acquire_lock: impl FnOnce(&Path) -> Result<File>,
+    ) -> Result<(LockedRoot, Vault), WriteError> {
+        // Leave WorkUnit journal recovery to its existing entry points.
+        let (root, guard) = self.lock_canonical_root(acquire_lock)?;
+        let vault = Vault::load(&root, self.timezone).map_err(WriteError::InvalidVault)?;
+        Ok((
+            LockedRoot {
+                root,
+                completions: None,
+                _lock: guard,
+            },
+            vault,
+        ))
+    }
+
     fn locked_snapshot_with(
         &self,
         acquire_lock: impl FnOnce(&Path) -> Result<File>,
@@ -2247,6 +2265,7 @@ fn prepare_work_item_status(
     item: &WorkItem,
     revision: &Revision,
     status: WorkItemStatus,
+    recorded_at: DateTime<Utc>,
     check_completion: impl FnOnce(&[Id]) -> Result<(), WriteError>,
 ) -> Result<Revision, WriteError> {
     if item.status == status {
@@ -2262,7 +2281,7 @@ fn prepare_work_item_status(
     if status == WorkItemStatus::Completed {
         check_completion(&item.depends_on)?;
     }
-    document::set_work_item_status(&revision.0, item, status)
+    document::set_work_item_status(&revision.0, item, status, recorded_at)
         .map(Revision::from_source)
         .map_err(WriteError::InvalidDocument)
 }

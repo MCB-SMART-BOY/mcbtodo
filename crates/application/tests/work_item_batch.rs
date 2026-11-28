@@ -384,7 +384,11 @@ fn batch_patch_and_status_reuse_phase_one_lifecycle_and_preserve_v1() {
         .unwrap();
     assert!(receipt.succeeded());
     assert_eq!(
-        fs::read_to_string(&done_path).unwrap(),
+        fs::read_to_string(&done_path)
+            .unwrap()
+            .split_inclusive('\n')
+            .filter(|line| !line.starts_with("# mcbtodo completion-history/v1 "))
+            .collect::<String>(),
         done_orig.replace("status: completed", "status: todo")
     );
     assert_eq!(
@@ -392,6 +396,17 @@ fn batch_patch_and_status_reuse_phase_one_lifecycle_and_preserve_v1() {
         cancelled_orig.replace("status: cancelled", "status: todo")
     );
     let loaded = Vault::load(root, chrono_tz::UTC).unwrap();
+    use mcbtodo_domain::WorkItemCompletionKind::Reopened;
+    let history = loaded.work_item_history(id(DONE)).unwrap().unwrap();
+    assert_eq!(history.len(), 1);
+    assert_eq!(history[0].kind, Reopened);
+    assert!(
+        loaded
+            .work_item_history(id(CANCELLED_16))
+            .unwrap()
+            .unwrap()
+            .is_empty()
+    );
     assert_eq!(loaded.work_item(id(DONE)).unwrap().data.evidence.len(), 1);
     assert_eq!(
         loaded.work_item(id(DONE)).unwrap().data.depends_on,

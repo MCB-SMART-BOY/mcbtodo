@@ -6,7 +6,9 @@ use serde::{Deserialize, Serialize, de::DeserializeOwned};
 use serde_json::value::RawValue;
 use thiserror::Error;
 
-use mcbtodo_domain::{CalendarItem, InboxSummary, OutlineItem, WorkUnitGraphNode};
+use mcbtodo_domain::{
+    CalendarItem, Id, InboxSummary, OutlineItem, WorkItemCompletion, WorkUnitGraphNode,
+};
 
 use crate::{ErrorCode, Response};
 
@@ -96,6 +98,18 @@ pub fn write_work_unit_graph(
     })
 }
 
+pub fn write_work_item_history(
+    writer: &mut impl Write,
+    item_id: Id,
+    items: Vec<WorkItemCompletion>,
+) -> Result<(), ProtocolError> {
+    write_rows(writer, items, |items, more| Response::WorkItemHistory {
+        item_id,
+        items,
+        more,
+    })
+}
+
 /// Write one complete result as ordered frames. The reader only publishes
 /// the rows after receiving the final frame.
 fn write_rows<T: Serialize>(
@@ -103,13 +117,19 @@ fn write_rows<T: Serialize>(
     items: Vec<T>,
     make_response: impl Fn(Vec<T>, bool) -> Response,
 ) -> Result<(), ProtocolError> {
-    // Leave room for the fixed envelope fields and array separators.
-    const ROW_BUDGET: usize = MAX_FRAME_BYTES as usize - 128;
+    // The empty envelope gives the exact fixed overhead. Each row reserves an
+    // extra byte for its possible array separator.
+    let overhead = serde_json::to_vec(&Envelope {
+        protocol_version: PROTOCOL_VERSION,
+        body: make_response(Vec::new(), false),
+    })?
+    .len();
+    let row_budget = MAX_FRAME_BYTES as usize - overhead;
     let mut bytes = 0;
     let mut frame = Vec::new();
     for item in items {
         let size = serde_json::to_vec(&item)?.len() + 1;
-        if size > ROW_BUDGET {
+        if size > row_budget {
             return write(
                 writer,
                 &Response::Error {
@@ -118,7 +138,7 @@ fn write_rows<T: Serialize>(
                 },
             );
         }
-        if bytes + size > ROW_BUDGET {
+        if bytes + size > row_budget {
             write(writer, &make_response(std::mem::take(&mut frame), true))?;
             bytes = 0;
         }

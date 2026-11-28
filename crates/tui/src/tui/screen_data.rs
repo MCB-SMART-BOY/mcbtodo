@@ -25,7 +25,7 @@ pub(super) enum ScreenData<'a> {
     InboxProject(&'a [(Id, String)], usize),
     Proposals,
     Help(&'a ReviewViewport),
-    WorkItemEvidence(&'a ReviewViewport, &'a str),
+    WorkItemReview(&'static str, &'a ReviewViewport, &'a str),
     WorkQuery(&'a work_query::Panel),
     SavedViews(&'a saved_views::Picker),
 }
@@ -73,7 +73,11 @@ impl<'a> ScreenData<'a> {
             Overlay::SavedViews(picker) => Self::SavedViews(picker),
             Overlay::Command { .. } => unreachable!("command prompts never nest"),
             Overlay::Help(viewport) => Self::Help(viewport),
-            Overlay::WorkItemEvidence { viewport, text } => Self::WorkItemEvidence(viewport, text),
+            Overlay::WorkItemReview {
+                title,
+                viewport,
+                text,
+            } => Self::WorkItemReview(title, viewport, text),
         }
     }
 }

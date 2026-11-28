@@ -1,12 +1,16 @@
 use anyhow::{Context, Result, ensure};
+use chrono::{DateTime, Utc};
 use mcbtodo_domain::recurrence::Reminder;
 use mcbtodo_domain::{
-    CalendarEvent, EvidenceRef, InboxEntry, Project, Task, TimeBlock, WorkItem, WorkItemPatch,
-    WorkItemStatus, WorkUnit, WorkUnitStatus, WorkflowRevisionHash,
+    CalendarEvent, EvidenceRef, InboxEntry, Project, Task, TimeBlock, WorkItem, WorkItemCompletion,
+    WorkItemCompletionKind, WorkItemPatch, WorkItemStatus, WorkUnit, WorkUnitStatus,
+    WorkflowRevisionHash,
     time::{DateTimeSpan, Deadline},
 };
 use serde::{Deserialize, Serialize};
 use serde_saphyr::granit_parser::{Event, Parser, ScalarStyle, Span, StructureStyle};
+
+const HISTORY_COMMENT: &str = "# mcbtodo completion-history/v1";
 
 #[derive(Deserialize)]
 #[serde(tag = "schema")]
@@ -61,8 +65,36 @@ pub(crate) fn parse(source: &str) -> Result<(String, Metadata)> {
         .context(
             "the Markdown body must begin with a non-empty # title without control characters",
         )?;
-    let header = serde_saphyr::from_str(header).context("invalid YAML front matter")?;
-    Ok((title.to_owned(), header))
+    let metadata = serde_saphyr::from_str(header).context("invalid YAML front matter")?;
+    if matches!(metadata, Metadata::WorkItem(_)) {
+        history_entries(header).try_for_each(|entry| entry.map(drop))?;
+    }
+    Ok((title.to_owned(), metadata))
+}
+
+// Only the leading, unindented comment block is reserved. Elsewhere a line
+// can be part of a YAML scalar or user-authored Markdown.
+fn leading_comments(header: &str) -> impl Iterator<Item = &str> {
+    header
+        .split_inclusive('\n')
+        .take_while(|line| line.starts_with('#') || line.trim().is_empty())
+}
+
+fn history_entries(header: &str) -> impl Iterator<Item = Result<WorkItemCompletion>> {
+    leading_comments(header)
+        .filter_map(|line| {
+            line.trim_end_matches(['\r', '\n'])
+                .strip_prefix(HISTORY_COMMENT)
+        })
+        .filter(|tail| tail.is_empty() || tail.starts_with(' '))
+        .map(|payload| {
+            serde_json::from_str(payload).context("invalid WorkItem completion-history/v1 comment")
+        })
+}
+
+pub(super) fn work_item_history(source: &str) -> Result<Vec<WorkItemCompletion>> {
+    let (_, header, _, _) = split(source)?;
+    history_entries(header).collect()
 }
 
 pub(crate) fn render(
@@ -134,16 +166,25 @@ pub(crate) fn set_work_item_status(
     source: &str,
     item: &WorkItem,
     status: WorkItemStatus,
+    recorded_at: DateTime<Utc>,
 ) -> Result<String> {
     let (opening, header, closing, body) = split(source)?;
     let value = serde_saphyr::to_string(&status).context("serializing WorkItem status")?;
-    let header = set_scalar(header, newline(opening), "status", value.trim(), false)?;
+    let newline = newline(opening);
+    let mut header = set_scalar(header, newline, "status", value.trim(), false)?;
+    let mut expected = item.clone();
+    expected.status = status;
+    let kind = WorkItemCompletionKind::for_transition(item.status, status);
+    if let Some(kind) = kind {
+        let entry = WorkItemCompletion { kind, recorded_at };
+        let offset = leading_comments(&header).map(str::len).sum();
+        let record = serde_json::to_string(&entry).context("serializing WorkItem history")?;
+        header.insert_str(offset, &format!("{HISTORY_COMMENT} {record}{newline}"));
+    }
     let updated = format!("{opening}{header}{closing}{body}");
     let (_, Metadata::WorkItem(parsed)) = parse(&updated)? else {
         anyhow::bail!("expected a native WorkItem after editing status");
     };
-    let mut expected = item.clone();
-    expected.status = status;
     ensure!(
         parsed == expected,
         "status edit changed other WorkItem data"
@@ -808,7 +849,7 @@ fn set_scalar(header: &str, newline: &str, key: &str, value: &str, quote: bool) 
 
 fn flow_item(item: &impl Serialize) -> Result<String> {
     let item = serde_saphyr::to_string(&serde_saphyr::FlowMap(item))
-        .context("serializing a work-unit sequence item")?;
+        .context("serializing a front matter sequence item")?;
     Ok(item.trim_end().to_owned())
 }
 
@@ -816,12 +857,8 @@ fn append_items(header: &str, newline: &str, key: &str, items: &[String]) -> Res
     let mapping = mapping_field(header, key)?;
     let mut updated = header.to_owned();
     let Some(field) = mapping.field else {
-        insert_field(
-            &mut updated,
-            mapping.root,
-            &format!("{key}: [{}]", items.join(", ")),
-            newline,
-        )?;
+        let field = format!("{key}: [{}]", items.join(", "));
+        insert_field(&mut updated, mapping.root, &field, newline)?;
         return Ok(updated);
     };
 

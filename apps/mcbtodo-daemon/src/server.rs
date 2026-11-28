@@ -234,6 +234,9 @@ impl Server {
             Request::WorkItemEvidence { item_id } => {
                 query_work_item_evidence(self.workspace.paths(), item_id)
             }
+            Request::WorkItemHistory { item_id } => {
+                query_work_item_history(self.workspace.paths(), item_id)
+            }
             Request::SetDeadline {
                 id,
                 revision,
@@ -782,6 +785,30 @@ fn query_work_item_evidence(paths: &WorkspacePaths, id: Uuid) -> Response {
             Response::Error {
                 code: ErrorCode::Internal,
                 message: "could not query default Vault Evidence; check the daemon log".into(),
+            }
+        }
+    }
+}
+
+fn query_work_item_history(paths: &WorkspacePaths, item_id: Uuid) -> Response {
+    match paths.load_config().and_then(|config| {
+        VaultQueries::new(paths.vault_root(), config.timezone).work_item_history(item_id)
+    }) {
+        Ok(Some(items)) => Response::WorkItemHistory {
+            item_id,
+            items,
+            more: false,
+        },
+        Ok(None) => Response::Error {
+            code: ErrorCode::NotFound,
+            message: format!("Native WorkItem {item_id} was not found"),
+        },
+        Err(error) => {
+            eprintln!("mcbtodo-daemon: querying WorkItem history: {error:#}");
+            Response::Error {
+                code: ErrorCode::Internal,
+                message: "could not query default Vault WorkItem history; check the daemon log"
+                    .into(),
             }
         }
     }

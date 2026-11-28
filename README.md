@@ -160,6 +160,8 @@ view_workflow = "7"
 
 在 Outline 选中原生 WorkItem 后，可用 `:work-item complete`、`:work-item reopen` 或 `:work-item cancel`。重新打开已完成或已取消的项会把它恢复为 `todo`，保留 UUID。CLI 可用 `vault list-work-items --id <UUID>` 取得 revision，再用 `vault set-work-item-status --id <UUID> --revision <REVISION> --status completed` 提交。重新打开时传 `todo`，取消时传 `cancelled`。遇到过期 revision，先重新读取并确认当前内容。
 
+在同一行执行 `:work-item history`，按写入顺序查看记录的完成和重开，以及带时区偏移的时间。方向键滚动，Esc 返回 Outline。记录随 Markdown 保存，重启后仍可查看。旧文档或旧版本执行的变化可能没有记录。
+
 原生 WorkItem 的 `depends_on` 可以引用原生项、v1 Task 或 v1 WorkUnit。只有 `completed` 的前置满足依赖。取消的前置仍会阻塞后继，重新打开前置也会重新阻塞尚处于活动状态的后继。父子关系本身不会产生依赖。v1 WorkUnit 的完成仍使用原来的完成路径。
 
 在 Outline 选中原生 WorkItem，输入 `:work-item add-dependency PREREQUISITE_UUID` 建立依赖，或输入 `:work-item remove-dependency PREREQUISITE_UUID` 移除依赖。前置可以属于其他 Project。Outline 保存后会重新计算阻塞状态并保留所选项。CLI 使用下列命令，每次编辑使用最新查询返回的 revision。

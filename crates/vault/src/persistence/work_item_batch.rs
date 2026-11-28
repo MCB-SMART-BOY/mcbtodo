@@ -1,8 +1,8 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use mcbtodo_domain::{
-    WorkItemBatchChange, WorkItemDestination, WorkItemLinks, WorkItemLocation,
-    resolve_work_item_locations,
+    WorkItemBatchChange, WorkItemCompletionKind, WorkItemDestination, WorkItemLinks,
+    WorkItemLocation, resolve_work_item_locations,
 };
 use serde::{Deserialize, Serialize};
 
@@ -111,7 +111,9 @@ impl VaultStore {
             .canonicalize()
             .map_err(|error| storage(error, "opening", &self.root))?;
         let vault = Vault::load(&root, self.timezone).map_err(WriteError::InvalidVault)?;
-        Ok(prepare(&root, &vault, targets, change, page).review)
+        // Validate the same Markdown edit as commit with a scratch timestamp.
+        // No time or resulting revision for a recorded transition leaves preview.
+        Ok(prepare(&root, &vault, targets, change, page, DateTime::UNIX_EPOCH).review)
     }
 
     /// Revalidate the whole review under the existing lock, then publish a
@@ -124,9 +126,13 @@ impl VaultStore {
         approval: (&str, &str),
         nonblocking: bool,
     ) -> Result<BatchCommit, WriteError> {
-        let (lock, vault) =
-            self.locked_snapshot_with(if nonblocking { try_lock } else { super::lock })?;
-        let prepared = prepare(&lock.root, &vault, targets, change, page);
+        let acquire_lock = if nonblocking { try_lock } else { super::lock };
+        let (lock, vault) = if matches!(change, WorkItemBatchChange::Status { .. }) {
+            self.locked_native_status_snapshot(acquire_lock)?
+        } else {
+            self.locked_snapshot_with(acquire_lock)?
+        };
+        let prepared = prepare(&lock.root, &vault, targets, change, page, Utc::now());
         if prepared.review.approval.as_deref() != Some(approval.0)
             || prepared.review.digest() != approval.1
         {
@@ -230,6 +236,7 @@ fn prepare(
     targets: &[BatchTarget],
     change: &WorkItemBatchChange,
     page: &str,
+    recorded_at: DateTime<Utc>,
 ) -> Prepared {
     let mut guards = BTreeSet::new();
     let mut seen = BTreeSet::new();
@@ -305,15 +312,20 @@ fn prepare(
                     let doc = vault
                         .work_item(id)
                         .ok_or(WriteError::NativeWorkItemRequired { id })?;
-                    let candidate =
-                        prepare_work_item_status(&doc.data, revision, *status, |dependencies| {
+                    let candidate = prepare_work_item_status(
+                        &doc.data,
+                        revision,
+                        *status,
+                        recorded_at,
+                        |dependencies| {
                             guards.extend(dependencies);
                             check_work_item_completion_with(id, dependencies, |id| {
                                 statuses.get(&id).copied().unwrap_or_else(|| {
                                     vault.work_item_status(id).expect("validated prerequisite")
                                 })
                             })
-                        })?;
+                        },
+                    )?;
                     statuses.insert(id, *status);
                     after.status = *status;
                     candidate
@@ -339,8 +351,17 @@ fn prepare(
                     candidate
                 }
             };
+            // The history and status publish in one replacement. Its final
+            // digest depends on the time sampled by the lock-held commit.
+            if WorkItemCompletionKind::for_transition(
+                row.before.as_ref().expect("before").status,
+                after.status,
+            )
+            .is_none()
+            {
+                row.next_revision = Some(candidate.digest());
+            }
             row.after = Some(after);
-            row.next_revision = Some(candidate.digest());
             Ok(candidate)
         })();
         match candidate {
@@ -513,6 +534,120 @@ mod tests {
     }
 
     #[test]
+    fn status_batch_records_only_committed_transitions_with_matching_receipts() {
+        use WorkItemStatus::{Completed, Todo};
+        use mcbtodo_domain::WorkItemCompletionKind::{Completed as RecordedCompletion, Reopened};
+
+        let ids = [Id::from_u128(41), Id::from_u128(42)];
+        let (dir, store) = make_vault(&ids);
+        let root = dir.path();
+        let snapshot = || Vault::load(root, chrono_tz::UTC).unwrap();
+        let child = snapshot().source(ids[1]).unwrap().to_owned();
+        let original = fs::read_to_string(&child).unwrap();
+        fs::write(
+            &child,
+            original.replacen(
+                "priority:",
+                &format!("depends_on: [{}]\npriority:", ids[0]),
+                1,
+            ),
+        )
+        .unwrap();
+        let bytes = || ids.map(|id| fs::read(snapshot().source(id).unwrap()).unwrap());
+        let page = "c".repeat(64);
+        let initial_bytes = bytes();
+        let complete = WorkItemBatchChange::Status { status: Completed };
+        let reversed = targets_for(root, &[ids[1], ids[0]]);
+        let blocked = store
+            .review_work_item_batch(&reversed, &complete, &page)
+            .unwrap();
+        assert!(blocked.approval.is_none());
+        assert_eq!(bytes(), initial_bytes);
+
+        let commit =
+            |targets: &[BatchTarget], change: &WorkItemBatchChange, review: &BatchReview| {
+                store
+                    .commit_work_item_batch(
+                        targets,
+                        change,
+                        &page,
+                        (review.approval.as_deref().unwrap(), &review.digest()),
+                        false,
+                    )
+                    .unwrap()
+            };
+        let started = Utc::now();
+        let mut original_targets = None;
+        let mut original_review = None;
+        for (status, kinds) in [
+            (Completed, &[RecordedCompletion][..]),
+            (Todo, &[RecordedCompletion, Reopened]),
+            (
+                Completed,
+                &[RecordedCompletion, Reopened, RecordedCompletion],
+            ),
+        ] {
+            let change = WorkItemBatchChange::Status { status };
+            let targets = targets_for(root, &ids);
+            let before = bytes();
+            let review = store
+                .review_work_item_batch(&targets, &change, &page)
+                .unwrap();
+            assert!(review.rows.iter().all(|row| row.next_revision.is_none()));
+            assert_eq!(bytes(), before);
+            let BatchCommit::Finished { outcomes } = commit(&targets, &change, &review) else {
+                panic!("valid batch rejected");
+            };
+            let after = snapshot();
+            for (id, outcome) in outcomes {
+                assert!(matches!(
+                    outcome, BatchDisposition::Published { revision }
+                        if revision == after.revision(id).unwrap().digest()
+                ));
+                let item = &after.work_item(id).unwrap().data;
+                assert_eq!(item.status, status);
+                let history = after.work_item_history(id).unwrap().unwrap();
+                assert!(
+                    history
+                        .iter()
+                        .map(|entry| entry.kind)
+                        .eq(kinds.iter().copied())
+                );
+                assert!(
+                    history
+                        .iter()
+                        .all(|entry| { (started..=Utc::now()).contains(&entry.recorded_at) })
+                );
+            }
+            if original_targets.is_none() {
+                original_targets = Some(targets);
+                original_review = Some(review);
+            }
+        }
+        let before = bytes();
+        assert!(matches!(
+            commit(
+                &original_targets.unwrap(),
+                &complete,
+                &original_review.unwrap()
+            ),
+            BatchCommit::Rejected { .. }
+        ));
+        let targets = targets_for(root, &ids);
+        let review = store
+            .review_work_item_batch(&targets, &complete, &page)
+            .unwrap();
+        assert!(matches!(
+            commit(&targets, &complete, &review),
+            BatchCommit::Finished { outcomes } if outcomes.iter().all(|(_, outcome)| {
+                matches!(outcome, BatchDisposition::Unchanged { .. })
+            })
+        ));
+        assert_eq!(bytes(), before);
+        assert!(store.work_unit_completed_events().unwrap().is_empty());
+    }
+
+    #[test]
     fn mid_batch_failure_stops_prefix_matches_disk_and_allows_fresh_retry() {
         let ids = [Id::from_u128(11), Id::from_u128(12), Id::from_u128(13)];
         let (dir, store) = make_vault(&ids);
@@ -531,6 +666,7 @@ mod tests {
             &targets,
             &change,
             &page,
+            DateTime::UNIX_EPOCH,
         );
         assert!(prepared.review.approval.is_some());
 

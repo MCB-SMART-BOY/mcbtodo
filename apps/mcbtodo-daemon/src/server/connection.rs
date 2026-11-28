@@ -155,6 +155,9 @@ fn exchange(
         Response::Outline { items, .. } => wire::write_outline(&mut stream, items),
         Response::Inbox { items, .. } => wire::write_inbox(&mut stream, items),
         Response::WorkUnitGraph { items, .. } => wire::write_work_unit_graph(&mut stream, items),
+        Response::WorkItemHistory { item_id, items, .. } => {
+            wire::write_work_item_history(&mut stream, item_id, items)
+        }
         Response::Calendar { items } if stream_calendar => wire::write_calendar(&mut stream, items),
         // The encoder checks size before writing any bytes.
         response @ (Response::Calendar { .. } | Response::WorkUnitDependencyPreview(_)) => match wire::write(&mut stream, &response) {

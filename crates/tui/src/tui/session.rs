@@ -264,6 +264,9 @@ pub fn run(
                     state.commit_work_item_batch(root, &mut vault, paths, confirmation);
                 }
                 Action::WorkItemEvidence(id) => state.open_work_item_evidence(&vault, paths, id),
+                Action::WorkItemHistory(id) => {
+                    state.open_work_item_history(root, &vault, paths, id)
+                }
                 Action::SavedView(command) => state.apply_saved_view(paths, command),
                 Action::CreateTimeBlock(block) => {
                     state.create_time_block(root, &mut vault, paths, block);
