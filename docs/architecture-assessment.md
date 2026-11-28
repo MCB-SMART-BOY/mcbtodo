@@ -6,6 +6,45 @@ evidence is a snapshot and must be refreshed when acceptance checks change;
 documentation ownership and synchronization rules are in
 [`docs/README.md`](README.md).
 
+## Phase 2 joint acceptance (2026-11-28)
+
+On Linux AArch64 (20-core Cortex-X925/A725, 120 GiB RAM, Rust 1.100.0), branch
+`MCB-SMART-BOY/phase2-joint-acceptance` integrated the Phase 1 explicit
+WorkItem migration apply candidate (`fef3d7e`), the §18 10,244-WorkItem
+deterministic benchmark fixture (`7174e31`), all accepted Phase 2 query,
+Saved Views, direct edit/search, and cross-filter batch/move/recovery slices,
+and the Daemon query-snapshot cache optimization (`0fc22ca`).
+
+- **Integrated regressions & Phase 1 migration (`0fc22ca`)**: All 11 isolated
+  suites exited `0` with temporary `HOME`/Vault copies and untouched fixtures:
+  `MCBTODO_REQUIRE_SANDBOX=1 cargo xtask check` (804 tests), `cargo xtask agent
+  validate`, `examples/vault` validation, `smoke --sandbox`, `smoke-workflow-history`,
+  `smoke-vault-journey`, `smoke-work-query`, `evidence/workitem-migration-apply/verify.mjs`,
+  `evidence/workitem-migration-preview/verify.mjs`, `mcbtodo-vault` migration
+  fault-injection tests, and the 16-check mixed v1/v2 fixture + 17-action
+  personal todo path verifier.
+- **§18 10,244-WorkItem performance & >50 ms P95 fix**: On the deterministic
+  10,244-WorkItem dataset (`normalized_tree_sha256 = 8e7d8daa…`, `as_of =
+  2027-02-05T02:00:00Z`, `Asia/Shanghai`), index/snapshot build (`Vault::load`,
+  n=20) measured P50 **150.977 ms** / P95 **154.731 ms**, and warm in-process
+  queries across 8 hot queries (`today`, `overdue`, `next`, `waiting`,
+  `completed`, `project_harbor_open`, `text_search_needle`, `grouped_open_hot`,
+  n=100 each) measured **1.574–3.560 ms P95**. On baseline `7174e31`, Daemon
+  IPC (`daemon_client::query_work_items`, n=30) measured **157.927–178.694 ms
+  P95** (and CLI `--daemon`, n=20, **183.302–188.312 ms P95**) because the
+  Daemon reloaded `Vault::load` from disk on every IPC query and `VaultWatcher`
+  did not watch `work-items/`. Adding `QueryCache` with immediate `inotify`
+  invalidation (`0fc22ca`) reduced Daemon IPC P95 to **6.584–9.551 ms** (n=50)
+  and CLI `--daemon` P95 to **13.110–21.750 ms** (n=20) while preserving
+  bit-identical `page_sha256` digests and immediate read-after-write/error
+  consistency (`query_work_items_reuses_cached_snapshot_and_observes_immediate_writes_and_errors`).
+- **Deferred to Phase 3/4**: Unified command palette / action registry, body
+  full-text/FTS5 search, archive unsealing/tombstones, inbox-linked v1 Task
+  migration, native WorkItem calendar time-blocking / recurring rules / focus
+  timer & workflow triggers, incremental single-file index updates, and
+  non-Linux daemon parity.
+  [Phase 2 joint acceptance report and raw logs](../evidence/phase2-joint-acceptance/report.md)
+
 ## Native WorkItem performance fixture (2026-11-25)
 
 The §18 fixture produced 10,240 native WorkItems, four legacy controls and five
