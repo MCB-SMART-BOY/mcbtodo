@@ -970,8 +970,8 @@ impl Error for WriteError {
 /// the pending entry is retained and callers get a recovery conflict.
 #[derive(Debug)]
 pub struct VaultStore {
-    root: PathBuf,
-    timezone: Tz,
+    pub(super) root: PathBuf,
+    pub(super) timezone: Tz,
     completion_origin: Option<Id>,
 }
 
@@ -1663,6 +1663,7 @@ impl VaultStore {
     /// before or after digest of a document in the validated Markdown snapshot.
     pub fn validate_staged_snapshot(&self) -> Result<()> {
         let vault = Vault::load(&self.root, self.timezone).context("validating staged Markdown")?;
+        crate::migration::validate_archives(&self.root)?;
         if let Some(pending) = CompletionJournal::validate_snapshot(&self.root)
             .context("validating WorkUnit completion journal")?
         {
@@ -2058,6 +2059,7 @@ impl VaultStore {
             .canonicalize()
             .map_err(|err| storage(err, "opening", &self.root))?;
         let lock = acquire_lock(&root).map_err(WriteError::Storage)?;
+        crate::migration::read_generation(&root).map_err(WriteError::Storage)?;
         let completions = CompletionJournal::open(&root, false)
             .context("opening WorkUnit completion journal")
             .map_err(WriteError::Storage)?;
@@ -2446,7 +2448,7 @@ fn lock(root: &Path) -> Result<File> {
     Ok(file)
 }
 
-fn try_lock(root: &Path) -> Result<File> {
+pub(super) fn try_lock(root: &Path) -> Result<File> {
     let path = root.join(".mcbtodo-vault.lock");
     let file = open_lock_file(&path)?;
     file.try_lock()
@@ -2630,13 +2632,13 @@ fn publish_project(
 }
 
 #[cfg(any(target_os = "linux", target_os = "android", target_vendor = "apple"))]
-fn rename_directory_noclobber(from: &Path, to: &Path) -> io::Result<()> {
+pub(super) fn rename_directory_noclobber(from: &Path, to: &Path) -> io::Result<()> {
     use rustix::fs::{CWD, RenameFlags, renameat_with};
     renameat_with(CWD, from, CWD, to, RenameFlags::NOREPLACE).map_err(Into::into)
 }
 
 #[cfg(not(any(target_os = "linux", target_os = "android", target_vendor = "apple")))]
-fn rename_directory_noclobber(_from: &Path, _to: &Path) -> io::Result<()> {
+pub(super) fn rename_directory_noclobber(_from: &Path, _to: &Path) -> io::Result<()> {
     Err(io::Error::new(
         io::ErrorKind::Unsupported,
         "atomic no-replace directory rename is unsupported on this platform",
@@ -2653,7 +2655,7 @@ fn publish_error(error: io::Error, path: &Path) -> WriteError {
     }
 }
 
-fn open_directory(dir: &Path) -> Result<Option<File>> {
+pub(super) fn open_directory(dir: &Path) -> Result<Option<File>> {
     check_directory(dir)?;
     #[cfg(unix)]
     return File::open(dir)
@@ -2680,7 +2682,7 @@ fn stage(dir: &Path, source: &str, permissions: Option<fs::Permissions>) -> Resu
     Ok(temp)
 }
 
-fn sync_directory(directory: Option<File>) -> io::Result<()> {
+pub(super) fn sync_directory(directory: Option<File>) -> io::Result<()> {
     match directory {
         Some(directory) => directory.sync_all(),
         None => Ok(()),

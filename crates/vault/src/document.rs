@@ -75,6 +75,14 @@ pub(crate) fn render(
         !title.trim().is_empty() && !title.chars().any(char::is_control),
         "a title must be non-empty and contain no control characters"
     );
+    render_with_body(schema, data, &format!("\n# {title}\n\n{body}"))
+}
+
+pub(super) fn render_with_body(
+    schema: &'static str,
+    data: &impl Serialize,
+    markdown: &str,
+) -> Result<String> {
     #[derive(Serialize)]
     struct Header<'a, T> {
         schema: &'static str,
@@ -83,7 +91,7 @@ pub(crate) fn render(
     }
     let header =
         serde_saphyr::to_string(&Header { schema, data }).context("serializing front matter")?;
-    let source = format!("---\n{header}---\n\n# {title}\n\n{body}");
+    let source = format!("---\n{header}---\n{markdown}");
     parse(&source)?;
     Ok(source)
 }

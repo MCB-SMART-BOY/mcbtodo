@@ -12,3 +12,5 @@
 **/.mcbtodo-events.sqlite3
 **/.mcbtodo-events.sqlite3-journal
 **/.mcbtodo-graph-*/
+**/.mcbtodo-work-item-migrations/
+**/.mcbtodo-work-item-stage-*/

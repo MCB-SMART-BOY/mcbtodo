@@ -82,6 +82,12 @@ Project→Task→WorkUnit 文档共用 Vault 的 UUID 去重、revision 和快�
 路径冲突和引用，并委托 SQLite 适配器从临时副本读取完成 journal。预览
 保持 Markdown 和运行状态不变，所有工作区历史核对范围见[迁移预览契约](storage-and-sync.md#workitem-migration-preview)。
 
+显式迁移由 CLI 持有 Daemon 与提案队列锁后调用 `VaultCommands`。Vault 写入层
+在持锁状态重建预览，并通过同一加载器验证拟议快照。持久化收据与两种文档字节
+后，写入层逐项移除 v1 路径并发布 v2。统一加载器检查收据状态，拒绝跨越迁移
+边界的读取。恢复可重试已记录的方向，或在核验路径和引用后回滚。工作区历史
+核验与恢复契约见[显式迁移](storage-and-sync.md#explicit-workitem-migration)。
+
 ## 执行进程边界
 
 Daemon 为每个 Script 或 Agent 节点的 attempt 启动独立的本机 Worker。

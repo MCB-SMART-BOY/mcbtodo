@@ -4,6 +4,7 @@ mod doctor;
 mod focus_report;
 mod ical_import;
 mod mcp;
+mod migration_cli;
 mod proposal_cli;
 mod saved_views_cli;
 mod vault_cli;
