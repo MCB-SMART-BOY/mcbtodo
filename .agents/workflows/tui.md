@@ -215,6 +215,10 @@ span and source across a month boundary. When projection exceeds the
 per-rule bound, show the reason in a 24×5 buffer and leave navigation
 available. Compare snapshot source paths and revisions for watch refresh
 so an edit to a recurring template is detected regardless of the active view.
+On the default Linux Vault route, accept a Month result only after all
+Calendar chunks arrive. Use the [large-Vault acceptance](../../benchmarks/calendar-month/REPORT.md)
+to verify complete ordered rows, mixed-client behavior, and Day, Week, and
+Month navigation against a real Daemon.
 For a timed recurring event during a DST fold, show both offsets when
 the local end time precedes the local start time. Check that Day and Agenda
 retain the same occurrence through reload and resolve it to the template.

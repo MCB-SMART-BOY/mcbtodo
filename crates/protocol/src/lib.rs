@@ -45,6 +45,12 @@ pub enum Request {
         /// IANA timezone used to determine which local dates an occurrence overlaps.
         timezone: String,
     },
+    /// The same query as Calendar, opting in to multiple response frames.
+    CalendarStream {
+        start: NaiveDate,
+        through: NaiveDate,
+        timezone: String,
+    },
     /// Project the default Vault hierarchy from one validated snapshot.
     Outline {
         timezone: String,
@@ -214,6 +220,12 @@ pub enum Response {
     FocusReport(focus::DailyFocusReport),
     Calendar {
         items: Vec<CalendarItem>,
+    },
+    /// Ordered rows from one snapshot on the CalendarStream connection.
+    /// The typed client assembles these into a Calendar response.
+    CalendarChunk {
+        items: Vec<CalendarItem>,
+        more: bool,
     },
     /// One or more ordered frames on a single Outline connection.
     /// The typed client assembles all frames before returning the response.

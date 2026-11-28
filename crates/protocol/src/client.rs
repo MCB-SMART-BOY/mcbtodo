@@ -53,8 +53,22 @@ fn request_with(
     socket_path: &Path,
     command: Request,
 ) -> Result<Response, ProtocolError> {
+    exchange(
+        transport,
+        socket_path,
+        command,
+        Instant::now() + Duration::from_secs(3),
+    )
+}
+
+#[cfg(target_os = "linux")]
+fn exchange(
+    transport: &dyn LocalTransport,
+    socket_path: &Path,
+    command: Request,
+    deadline: Instant,
+) -> Result<Response, ProtocolError> {
     let cancelled = AtomicBool::new(false);
-    let deadline = Instant::now() + Duration::from_secs(3);
     let mut stream = transport.connect(socket_path, deadline, &cancelled)?;
     if stream.peer() != LocalPeer::SameUser {
         return Err(Error::new(
@@ -66,6 +80,31 @@ fn request_with(
     crate::wire::write(&mut stream, &command)?;
     let response = crate::wire::read(&mut stream)?;
     match command {
+        // Version 1 daemons predating CalendarStream reject it during
+        // decoding. Retry the legacy read only on that initial response.
+        Request::CalendarStream {
+            start,
+            through,
+            timezone,
+        } if matches!(
+            &response,
+            Response::Error { code: crate::ErrorCode::InvalidRequest, message }
+                if message.starts_with("IPC JSON error: unknown variant `calendar_stream`,")
+        ) =>
+        {
+            drop(stream);
+            exchange(
+                transport,
+                socket_path,
+                Request::Calendar {
+                    start,
+                    through,
+                    timezone,
+                },
+                deadline,
+            )
+        }
+        Request::CalendarStream { .. } => read_calendar(response, &mut stream),
         Request::Outline { .. } => read_outline(response, &mut stream),
         Request::Inbox => read_rows(
             response,
@@ -87,6 +126,19 @@ fn request_with(
         ),
         _ => Ok(response),
     }
+}
+
+#[cfg(target_os = "linux")]
+fn read_calendar(response: Response, stream: &mut impl Read) -> Result<Response, ProtocolError> {
+    read_rows(
+        response,
+        stream,
+        |response| match response {
+            Response::CalendarChunk { items, more } => Some((std::mem::take(items), *more)),
+            _ => None,
+        },
+        |items| Response::Calendar { items },
+    )
 }
 
 #[cfg(target_os = "linux")]
@@ -131,6 +183,42 @@ mod tests {
     use mcbtodo_ports::{Cancellation, transport::LocalConnection};
 
     use super::*;
+
+    #[test]
+    fn calendar_discards_partial_rows_on_disconnect_or_error() {
+        let item = serde_json::from_value(serde_json::json!({
+            "id": uuid::Uuid::nil(),
+            "title": "Deadline",
+            "kind": "deadline",
+            "busy": false,
+            "occurrence": {"kind": "date", "value": "2022-06-01"},
+        }))
+        .unwrap();
+        let first = Response::CalendarChunk {
+            items: vec![item],
+            more: true,
+        };
+        assert!(matches!(
+            read_calendar(first.clone(), &mut io::empty()),
+            Err(ProtocolError::Io(error)) if error.kind() == ErrorKind::UnexpectedEof
+        ));
+        let remote_error = Response::Error {
+            code: crate::ErrorCode::InvalidRequest,
+            message: "a result row exceeds the IPC size limit".into(),
+        };
+        let mut encoded = Vec::new();
+        crate::wire::write(&mut encoded, &remote_error).unwrap();
+        assert_eq!(
+            read_calendar(first.clone(), &mut encoded.as_slice()).unwrap(),
+            remote_error
+        );
+        encoded.clear();
+        crate::wire::write(&mut encoded, &Response::Calendar { items: vec![] }).unwrap();
+        assert!(matches!(
+            read_calendar(first, &mut encoded.as_slice()),
+            Err(ProtocolError::Io(error)) if error.kind() == ErrorKind::InvalidData
+        ));
+    }
 
     #[test]
     fn outline_requires_a_final_frame_before_publishing_rows() {

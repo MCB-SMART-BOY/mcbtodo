@@ -476,7 +476,7 @@ pub fn calendar(
 ) -> Result<Vec<CalendarItem>> {
     match exchange(
         paths,
-        Request::Calendar {
+        Request::CalendarStream {
             start: window.start(),
             through: window.through(),
             timezone: timezone.name().into(),

@@ -128,7 +128,10 @@ CLI 和 TUI 共用[客户端 IPC 模块](../crates/client/src/daemon_client.rs)�
 由客户端模块处理 IPC 请求及回执。TUI 的查询缓存存放业务投影，Graph 的行号和
 渲染数据由 TUI 转换。TUI 通过该模块判断当前 Vault 是否由 Daemon 管理。
 写入处理保留修订冲突、拒绝和提交结果未知的区别。
-帧编解码和同用户身份检查仍由协议和平台层负责。查询缓存和请求分派见
+帧编解码和同用户身份检查仍由协议和平台层负责。日历客户端通过 v1 的
+`calendar_stream` 命令请求分帧。Daemon 从一次已验证的 Vault 快照投影，
+沿原顺序发送整行，每帧 JSON 至多 64 KiB。客户端收到终止帧后才交付完整结果。
+旧 `calendar` 命令保留原单帧或超限错误路径。查询缓存和请求分派见
 [TUI 的查询缓存](../crates/tui/src/tui/daemon_views.rs)与
 [Daemon 的请求分派](../apps/mcbtodo-daemon/src/server.rs)。
 
