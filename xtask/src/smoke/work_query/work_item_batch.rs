@@ -251,7 +251,19 @@ pub(super) fn exercise(bin_dir: &Path, fixture: &Path) -> Result<()> {
         let row = &recovery["groups"][0]["rows"][0];
         ensure!(row["id"] == DONE && row["status"] == "todo");
         let restored = fs::read_to_string(native(root, DONE))?;
-        ensure!(restored == original.replace("status: completed", "status: todo"));
+        let (history, remaining) = restored
+            .strip_prefix("---\n# mcbtodo completion-history/v1 ")
+            .and_then(|rest| rest.split_once('\n'))
+            .context("batch restore must record the native WorkItem's reopening")?;
+        let entry: Value = serde_json::from_str(history)?;
+        ensure!(entry["kind"] == "reopened");
+        chrono::DateTime::parse_from_rfc3339(
+            entry["recorded_at"].as_str().context("reopening time")?,
+        )?;
+        ensure!(
+            format!("---\n{remaining}") == original.replace("status: completed", "status: todo"),
+            "batch restore must preserve the other document bytes"
+        );
 
         // Reopen a fresh PTY to verify the persisted recovered status is visible.
         let (mut process, mut master, mut screen) =

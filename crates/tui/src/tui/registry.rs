@@ -223,6 +223,7 @@ const fn argument_schema(id: CommandId) -> ArgumentSchema {
         | CommandId::WorkReopen
         | CommandId::WorkCancel
         | CommandId::WorkEvidence
+        | CommandId::WorkHistory
         | CommandId::WorkAdvance
         | CommandId::WorkRetreat => ArgumentSchema::SelectedWorkItem,
         _ => ArgumentSchema::None,
@@ -321,6 +322,8 @@ commands! {
         COMMON_CONTEXT, ContextSet::MAIN, NORMAL_OR_COMMAND, ["work-item cancel", "workitem cancel"]);
     WorkEvidence => ("work.evidence", "WorkItem Evidence", "evidence", "Read the selected WorkItem Evidence",
         COMMON_CONTEXT, ContextSet::MAIN, NORMAL_OR_COMMAND, ["work-item evidence", "workitem evidence"]);
+    WorkHistory => ("work.history", "WorkItem History", "history", "Read the selected native WorkItem completion history",
+        COMMON_CONTEXT, ContextSet::MAIN, NORMAL_OR_COMMAND, ["work-item history", "workitem history"]);
     ViewMonth => ("view.month", "Month", "month", "Open the Month view",
         COMMON_SPACE, VIEW_CONTEXTS, NORMAL_SELECT_OR_COMMAND, ["view month", "month"]);
     ViewWeek => ("view.week", "Week", "week", "Open the Week view",
@@ -609,7 +612,7 @@ fn classify_overlay(state: &State, overlay: &Overlay) -> (ContextKind, InputOwne
         | Overlay::CommandMenu { .. }
         | Overlay::InboxProject { .. }
         | Overlay::Help(_)
-        | Overlay::WorkItemEvidence { .. } => {
+        | Overlay::WorkItemReview { .. } => {
             (ContextKind::OtherOverlay, InputOwner::Overlay, Mode::Normal)
         }
         Overlay::Command { previous, .. } => {
@@ -805,6 +808,7 @@ pub(super) fn evaluate(id: CommandId, ctx: &CommandContext) -> Evaluation {
         | CommandId::WorkReopen
         | CommandId::WorkCancel
         | CommandId::WorkEvidence
+        | CommandId::WorkHistory
         | CommandId::WorkAdvance
         | CommandId::WorkRetreat => {
             let native = id != CommandId::WorkEvidence;
@@ -903,6 +907,7 @@ impl CommandAnchor {
             | CommandId::WorkReopen
             | CommandId::WorkCancel
             | CommandId::WorkEvidence
+            | CommandId::WorkHistory
             | CommandId::WorkAdvance
             | CommandId::WorkRetreat
             | CommandId::WorkProperties => self.work == live.work,
@@ -1127,6 +1132,7 @@ pub(super) fn dispatch(id: CommandId, args: ResolvedArgs) -> Dispatch {
             })
         }
         (Id::WorkEvidence, ResolvedArgs::WorkItem(work)) => Some(Action::WorkItemEvidence(work.id)),
+        (Id::WorkHistory, ResolvedArgs::WorkItem(work)) => Some(Action::WorkItemHistory(work.id)),
         (Id::WorkAdvance | Id::WorkRetreat, ResolvedArgs::WorkItem(work)) => {
             Some(Action::SetWorkItemStatus {
                 id: work.id,

@@ -160,6 +160,7 @@ fn work_item_status_vocabulary_and_legacy_projections_are_exact() {
 #[test]
 fn work_item_status_is_revision_checked_and_preserves_markdown_on_correction() {
     use WorkItemStatus::{Archived, Cancelled, Completed, InProgress, Todo};
+    use mcbtodo_domain::WorkItemCompletionKind::{Completed as RecordedCompletion, Reopened};
     let fixture = Fixture::new();
     let id = Id::from_u128(101);
     let store = fixture.store();
@@ -194,28 +195,79 @@ fn work_item_status_is_revision_checked_and_preserves_markdown_on_correction() {
         observed
     );
     assert_eq!(fs::read_to_string(&written.path).unwrap(), original);
-    for status in [Completed, Cancelled] {
-        let terminal = store
-            .set_work_item_status(id, &observed, status, false)
+    let cancelled = store
+        .set_work_item_status(id, &observed, Cancelled, false)
+        .unwrap();
+    assert_eq!(
+        store
+            .set_work_item_status(id, &cancelled.revision.digest(), Todo, false)
+            .unwrap()
+            .revision
+            .digest(),
+        observed
+    );
+    let started = chrono::Utc::now();
+    let mut current = observed.clone();
+    let mut revisions = std::collections::BTreeSet::from([current.clone()]);
+    for (status, kinds) in [
+        (Completed, &[RecordedCompletion][..]),
+        (Todo, &[RecordedCompletion, Reopened]),
+        (
+            Completed,
+            &[RecordedCompletion, Reopened, RecordedCompletion],
+        ),
+    ] {
+        let updated = store
+            .set_work_item_status(id, &current, status, false)
             .unwrap();
+        assert_eq!(updated.path, written.path);
+        assert_eq!(updated.id, id);
+        assert!(matches!(
+            store.set_work_item_status(id, &current, status, false),
+            Err(WriteError::StaleRevision { .. })
+        ));
+        current = updated.revision.digest();
+        assert!(revisions.insert(current.clone()));
+        if status == Completed {
+            assert!(matches!(
+                store.set_work_item_status(id, &current, InProgress, false),
+                Err(WriteError::InvalidWorkItemTransition { .. })
+            ));
+        }
+        let bytes = fs::read_to_string(&written.path).unwrap();
         assert_eq!(
-            fs::read_to_string(&written.path).unwrap(),
+            store
+                .set_work_item_status(id, &current, status, false)
+                .unwrap()
+                .revision
+                .digest(),
+            current
+        );
+        assert_eq!(fs::read_to_string(&written.path).unwrap(), bytes);
+        let snapshot = fixture.snapshot();
+        let item = &snapshot.work_item(id).unwrap().data;
+        assert_eq!(snapshot.revision(id).unwrap(), &updated.revision);
+        assert_eq!(item.status, status);
+        let history = snapshot.work_item_history(id).unwrap().unwrap();
+        assert!(
+            history
+                .iter()
+                .map(|entry| entry.kind)
+                .eq(kinds.iter().copied())
+        );
+        assert!(
+            history
+                .iter()
+                .all(|entry| (started..=chrono::Utc::now()).contains(&entry.recorded_at))
+        );
+        let unchanged: String = bytes
+            .split_inclusive('\n')
+            .filter(|line| !line.starts_with("# mcbtodo completion-history/v1 "))
+            .collect();
+        assert_eq!(
+            unchanged,
             original.replacen("'todo'", &format!("'{}'", status.as_str()), 1)
         );
-        assert!(matches!(
-            store.set_work_item_status(id, &terminal.revision.digest(), InProgress, false),
-            Err(WriteError::InvalidWorkItemTransition { .. })
-        ));
-        let reopened = store
-            .set_work_item_status(id, &terminal.revision.digest(), Todo, false)
-            .unwrap();
-        assert_eq!(reopened.id, id);
-        assert_eq!(reopened.path, written.path);
-        let snapshot = fixture.snapshot();
-        let row = snapshot.work_item_row(id).unwrap();
-        assert_eq!(snapshot.revision(id).unwrap(), &reopened.revision);
-        assert_eq!(row.work_item.unwrap().status, Todo);
-        assert_eq!(fs::read_to_string(&written.path).unwrap(), original);
     }
     assert!(store.work_unit_completed_events().unwrap().is_empty());
 }
@@ -240,14 +292,76 @@ fn work_item_status_edit_handles_flow_and_block_scalars() {
         fs::write(&path, &source).unwrap();
         let revision = fixture.snapshot().revision(id).unwrap().digest();
         store
-            .set_work_item_status(id, &revision, WorkItemStatus::Completed, false)
+            .set_work_item_status(id, &revision, WorkItemStatus::InProgress, false)
             .unwrap();
         let (before, after) = source.rsplit_once("todo").unwrap();
         assert_eq!(
             fs::read_to_string(&path).unwrap(),
-            format!("{before}completed{after}")
+            format!("{before}in_progress{after}")
         );
+        let revision = fixture.snapshot().revision(id).unwrap().digest();
+        let completed = store
+            .set_work_item_status(id, &revision, WorkItemStatus::Completed, false)
+            .unwrap();
+        store
+            .set_work_item_status(
+                id,
+                &completed.revision.digest(),
+                WorkItemStatus::Todo,
+                false,
+            )
+            .unwrap();
+        let snapshot = fixture.snapshot();
+        let item = &snapshot.work_item(id).unwrap().data;
+        assert_eq!(item.status, WorkItemStatus::Todo);
+        assert_eq!(snapshot.work_item_history(id).unwrap().unwrap().len(), 2);
+        assert!(fs::read_to_string(&path).unwrap().ends_with("# Native\n"));
     }
+}
+
+#[test]
+fn work_item_history_does_not_infer_prior_completion_and_validates_reserved_comments() {
+    let fixture = Fixture::new();
+    let id = Id::from_u128(101);
+    let store = fixture.store();
+    let path = store.create_work_item(new_item(id, None)).unwrap().path;
+    let source = format!(
+        "---\n# Keep this comment\nschema: mcbtodo.work-item/v2\nid: {id}\nstatus: completed\n---\n# Old item\n\n# mcbtodo completion-history/v1 ignored in the body\n"
+    );
+    fs::write(&path, &source).unwrap();
+    let snapshot = fixture.snapshot();
+    assert!(snapshot.work_item_history(TASK).unwrap().is_none());
+    assert!(snapshot.work_item_history(id).unwrap().unwrap().is_empty());
+    let reopened = store
+        .set_work_item_status(
+            id,
+            &snapshot.revision(id).unwrap().digest(),
+            WorkItemStatus::Todo,
+            false,
+        )
+        .unwrap();
+    let history = fixture.snapshot().work_item_history(id).unwrap().unwrap();
+    assert_eq!(history.len(), 1);
+    assert_eq!(
+        history[0].kind,
+        mcbtodo_domain::WorkItemCompletionKind::Reopened
+    );
+    assert_ne!(
+        reopened.revision.digest(),
+        snapshot.revision(id).unwrap().digest()
+    );
+    assert!(
+        fs::read_to_string(&path)
+            .unwrap()
+            .ends_with("# Old item\n\n# mcbtodo completion-history/v1 ignored in the body\n")
+    );
+    fs::write(
+        &path,
+        source.replacen("---\n", "---\n# mcbtodo completion-history/v1 damaged\n", 1),
+    )
+    .unwrap();
+    let error = Vault::load(fixture.root.path(), chrono_tz::UTC).unwrap_err();
+    assert!(format!("{error:#}").contains("invalid WorkItem completion-history/v1 comment"));
 }
 
 #[test]

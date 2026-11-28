@@ -103,6 +103,7 @@ impl Timer {
                 | Request::PreviewWorkItemBatch { .. }
                 | Request::CommitWorkItemBatch { .. }
                 | Request::WorkItemEvidence { .. }
+                | Request::WorkItemHistory { .. }
                 | Request::CreateAllDayEvent { .. }
                 | Request::CreatePlannedProject { .. }
                 | Request::CreateReminder { .. }

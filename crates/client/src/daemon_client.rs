@@ -14,7 +14,7 @@ use mcbtodo_application::work_item_batch::{BatchCommit, Confirmation, Preview, S
 use mcbtodo_application::work_query::{MAX_RESULT_BYTES, QueryResult};
 use mcbtodo_domain::{
     CalendarItem, DependencyOperation, Id, InboxSummary, OutlineItem, Priority, WorkItem,
-    WorkItemDependencyEdit, WorkItemEvidence, WorkItemPatch, WorkItemPlacement,
+    WorkItemCompletion, WorkItemDependencyEdit, WorkItemEvidence, WorkItemPatch, WorkItemPlacement,
     WorkItemPlanningEdit, WorkItemStatus, WorkUnitDependencyPreview, WorkUnitGraphNode,
     time::{DateSpan, DateTimeSpan, Deadline},
 };
@@ -472,6 +472,17 @@ pub fn work_item_evidence(paths: &WorkspacePaths, id: Id) -> Result<WorkItemEvid
     match exchange(paths, Request::WorkItemEvidence { item_id: id })? {
         Response::WorkItemEvidence(item) if item.id == id => Ok(item),
         _ => bail!("unexpected response to WorkItem Evidence request"),
+    }
+}
+
+pub fn work_item_history(paths: &WorkspacePaths, id: Id) -> Result<Vec<WorkItemCompletion>> {
+    match exchange(paths, Request::WorkItemHistory { item_id: id })? {
+        Response::WorkItemHistory {
+            item_id,
+            items,
+            more: false,
+        } if item_id == id => Ok(items),
+        _ => bail!("unexpected response to WorkItem History request"),
     }
 }
 

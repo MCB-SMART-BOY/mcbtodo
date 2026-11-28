@@ -2559,3 +2559,23 @@ command swaps, remapping, full-keyboard workflows, Help consistency,
 cancellation, proposal confirmation, Unicode text entry, `28×6` narrow layout,
 high-contrast colors, and `NO_COLOR`.
 [Candidate, PTY script, and acceptance logs](../evidence/phase3-modal-keymap/report.md)
+
+## Native WorkItem completion history (2026-11-28)
+
+Direct and batch status writes use the same transition rules and atomic
+Markdown replacement. The status and recorded transition share the content
+revision. The batch approval binds the observed revisions, and the commit
+receipt supplies the revision that includes the recorded time.
+
+The `:work-item history` command reads the selected native item's recorded
+entries from a Vault snapshot. The default Daemon serves them through an
+additive IPC request. The existing Evidence panel and WorkUnit completion
+journal retain their own contracts.
+
+Versioned leading front matter comments preserve the v2 YAML schema and
+travel with the Markdown in backup and restore. Older writers and external
+edits can leave gaps in the recorded sequence. A legacy conversion carries
+its existing completion journal through the migration and starts with an
+empty native history. Phase 6 can attach event publication to the checked
+transition and commit receipt. The Normal Mode completion binding and the
+integrated Case 1 replay belong to the Modal Keymap handoff.

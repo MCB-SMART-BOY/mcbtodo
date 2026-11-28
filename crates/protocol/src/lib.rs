@@ -13,9 +13,10 @@ pub use wire::ProtocolError;
 
 use chrono::{DateTime, FixedOffset, NaiveDate, Utc};
 use mcbtodo_domain::{
-    CalendarItem, DependencyOperation, InboxSummary, OutlineItem, Priority, WorkItemDependencyEdit,
-    WorkItemEvidence, WorkItemPatch, WorkItemPlacement, WorkItemPlanningEdit, WorkItemStatus,
-    WorkUnitDependencyPreview, WorkUnitGraphNode, time::Deadline,
+    CalendarItem, DependencyOperation, InboxSummary, OutlineItem, Priority, WorkItemCompletion,
+    WorkItemDependencyEdit, WorkItemEvidence, WorkItemPatch, WorkItemPlacement,
+    WorkItemPlanningEdit, WorkItemStatus, WorkUnitDependencyPreview, WorkUnitGraphNode,
+    time::Deadline,
 };
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
@@ -167,6 +168,9 @@ pub enum Request {
     WorkItemEvidence {
         item_id: Uuid,
     },
+    WorkItemHistory {
+        item_id: Uuid,
+    },
     /// Create a busy, non-recurring all-day event in the daemon's default Vault.
     CreateAllDayEvent {
         event_id: Uuid,
@@ -309,6 +313,11 @@ pub enum Response {
         receipt: serde_json::Value,
     },
     WorkItemEvidence(WorkItemEvidence),
+    WorkItemHistory {
+        item_id: Uuid,
+        items: Vec<WorkItemCompletion>,
+        more: bool,
+    },
     /// The event is visible. `synced` is false if its durability is uncertain.
     AllDayEventCreated {
         event_id: Uuid,

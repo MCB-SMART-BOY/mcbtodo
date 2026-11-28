@@ -106,6 +106,9 @@ fn exchange(
         }
         Request::CalendarStream { .. } => read_calendar(response, &mut stream),
         Request::Outline { .. } => read_outline(response, &mut stream),
+        Request::WorkItemHistory { item_id } => {
+            read_work_item_history(response, &mut stream, item_id)
+        }
         Request::Inbox => read_rows(
             response,
             &mut stream,
@@ -126,6 +129,31 @@ fn exchange(
         ),
         _ => Ok(response),
     }
+}
+
+#[cfg(target_os = "linux")]
+fn read_work_item_history(
+    response: Response,
+    stream: &mut impl Read,
+    item_id: uuid::Uuid,
+) -> Result<Response, ProtocolError> {
+    read_rows(
+        response,
+        stream,
+        |response| match response {
+            Response::WorkItemHistory {
+                item_id: received,
+                items,
+                more,
+            } if *received == item_id => Some((std::mem::take(items), *more)),
+            _ => None,
+        },
+        |items| Response::WorkItemHistory {
+            item_id,
+            items,
+            more: false,
+        },
+    )
 }
 
 #[cfg(target_os = "linux")]
@@ -240,6 +268,37 @@ mod tests {
         assert!(matches!(
             read_outline(first, &mut interrupted),
             Err(ProtocolError::Io(error)) if error.kind() == ErrorKind::UnexpectedEof
+        ));
+    }
+
+    #[test]
+    fn work_item_history_rejects_a_truncated_or_mismatched_stream() {
+        let item_id = uuid::Uuid::nil();
+        let first = Response::WorkItemHistory {
+            item_id,
+            items: vec![mcbtodo_domain::WorkItemCompletion {
+                kind: mcbtodo_domain::WorkItemCompletionKind::Completed,
+                recorded_at: chrono::DateTime::UNIX_EPOCH,
+            }],
+            more: true,
+        };
+        assert!(matches!(
+            read_work_item_history(first.clone(), &mut io::empty(), item_id),
+            Err(ProtocolError::Io(error)) if error.kind() == ErrorKind::UnexpectedEof
+        ));
+        let mut encoded = Vec::new();
+        crate::wire::write(
+            &mut encoded,
+            &Response::WorkItemHistory {
+                item_id: uuid::Uuid::from_u128(1),
+                items: Vec::new(),
+                more: false,
+            },
+        )
+        .unwrap();
+        assert!(matches!(
+            read_work_item_history(first, &mut encoded.as_slice(), item_id),
+            Err(ProtocolError::Io(error)) if error.kind() == ErrorKind::InvalidData
         ));
     }
 

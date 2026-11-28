@@ -19,8 +19,9 @@ use chrono::{DateTime, FixedOffset, NaiveDate};
 use chrono_tz::Tz;
 use mcbtodo_domain::{
     Availability, CalendarEvent, EvidenceRef, Id, InboxEntry, Project, Task, TaskGraph, TimeBlock,
-    WorkItem, WorkItemDependencyEdit, WorkItemEvidence, WorkItemPatch, WorkItemPlacement,
-    WorkItemPlanningEdit, WorkItemSource, WorkItemStatus, WorkUnit, WorkflowRevisionHash,
+    WorkItem, WorkItemCompletion, WorkItemDependencyEdit, WorkItemEvidence, WorkItemPatch,
+    WorkItemPlacement, WorkItemPlanningEdit, WorkItemSource, WorkItemStatus, WorkUnit,
+    WorkflowRevisionHash,
     recurrence::{Reminder, ReminderSchedule},
     time::{DateSpan, DateTimeSpan, Deadline, Span, ZonedMoment},
 };
@@ -1256,6 +1257,10 @@ impl VaultQueries {
 
     pub fn work_item_evidence(&self, id: Id) -> Result<Option<WorkItemEvidence>> {
         Ok(work_item_evidence_in_snapshot(&self.snapshot()?, id))
+    }
+
+    pub fn work_item_history(&self, id: Id) -> Result<Option<Vec<WorkItemCompletion>>> {
+        self.snapshot()?.work_item_history(id)
     }
 
     pub fn work_item_placement_revision(&self, placement: WorkItemPlacement) -> Result<String> {

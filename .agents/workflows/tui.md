@@ -31,6 +31,11 @@ the command prompt in both explicit Vault and default-daemon PTYs. Check the
 estimate display, set and clear one plan, open and dismiss the Evidence panel,
 then confirm the same UUID and the updated fields from a fresh CLI process.
 
+Exercise `:work-item history` after capture, plan, complete, reopen, and
+complete again. Confirm both completions and the intervening reopen in order
+and with the Vault timezone offset. Repeat after restarting the terminal and
+the default Daemon, including a narrow `NO_COLOR` terminal.
+
 Keep domain identity and occurrence identity distinct. A repeated calendar row
 must retain the selected object and occurrence date/time. Shared screen data may
 serve future GUI or web clients, while terminal coordinates and Ratatui styles

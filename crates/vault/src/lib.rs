@@ -30,7 +30,7 @@ use chrono_tz::Tz;
 use document::Metadata;
 use mcbtodo_domain::{
     CalendarEntry, CalendarEvent, GraphError, Id, InboxEntry, Priority, Project, Task, TaskGraph,
-    TaskStatus, WorkItem, WorkItemFieldAvailability, WorkItemFieldCapabilities,
+    TaskStatus, WorkItem, WorkItemCompletion, WorkItemFieldAvailability, WorkItemFieldCapabilities,
     WorkItemFieldCapability, WorkItemFieldWriteSupport, WorkItemLinks, WorkItemLocation,
     WorkItemOutline, WorkItemReadiness, WorkItemSource, WorkItemStatus, WorkUnit, WorkUnitStatus,
     recurrence::Reminder, resolve_work_item_locations, time::DateSpan,
@@ -596,6 +596,16 @@ impl Vault {
     /// The exact document revision observed when this snapshot was loaded.
     pub fn revision(&self, id: Id) -> Option<&Revision> {
         self.revisions.get(&id)
+    }
+
+    /// Returns locally recorded history from the native document's exact snapshot.
+    pub fn work_item_history(&self, id: Id) -> Result<Option<Vec<WorkItemCompletion>>> {
+        self.work_item(id)
+            .map(|_| {
+                let revision = self.revision(id).expect("native WorkItem has a revision");
+                document::work_item_history(revision.source_bytes())
+            })
+            .transpose()
     }
 
     /// Compare exact source revisions and paths, including documents omitted from projections.

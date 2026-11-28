@@ -316,7 +316,8 @@ pub(super) enum Content<'a> {
         viewport: &'a ReviewViewport,
         text: String,
     },
-    WorkItemEvidence {
+    WorkItemReview {
+        title: &'static str,
         viewport: &'a ReviewViewport,
         text: &'a str,
     },
@@ -783,9 +784,11 @@ impl<'a> ScreenModel<'a> {
             },
             ScreenData::WorkItemEdit(form) => Content::WorkItemEdit(form.model()),
             ScreenData::UndoConfirm(dialog) => Content::UndoConfirm(dialog),
-            ScreenData::WorkItemEvidence(viewport, text) => {
-                Content::WorkItemEvidence { viewport, text }
-            }
+            ScreenData::WorkItemReview(title, viewport, text) => Content::WorkItemReview {
+                title,
+                viewport,
+                text,
+            },
         };
         Self {
             content,

@@ -3976,7 +3976,9 @@ fn exercise_work_item_lifecycle(
             ("Month", &format!(":search {CLI_WORK_ITEM_ID}\r")),
             (&format!("› {CLI_WORK_ITEM}"), "\r"),
             ("Outline  ", ":work-item complete\r"),
-            ("WorkItem · completed", ":view month\r"),
+            ("WorkItem · completed", ":work-item history\r"),
+            ("1. Completed", "\x1b"),
+            ("Outline  ", ":view month\r"),
             ("Month", "q"),
         ],
     )?;
@@ -4000,16 +4002,21 @@ fn exercise_work_item_lifecycle(
             ("Outline  ", ":work-item reopen\r"),
             ("WorkItem · todo", ":work-item cancel\r"),
             ("WorkItem · cancelled", ":work-item reopen\r"),
-            ("WorkItem · todo", "q"),
+            ("WorkItem · todo", ":work-item history\r"),
+            ("2. Reopened", "\x1b"),
+            ("Outline  ", "q"),
         ],
     )?;
     let reopened = item(CLI_WORK_ITEM_ID)?;
     ensure!(
         reopened["work_item"]["status"] == "todo"
-            && reopened["revision"] == todo_revision
+            && reopened["revision"] != todo_revision
             && item(dependent)?["work_item"]["readiness"]["prerequisite_ids"]
                 == serde_json::json!([CLI_WORK_ITEM_ID])
-            && fs::read_to_string(parent)? == parent_todo
+            && fs::read_to_string(parent)?
+                .lines()
+                .filter(|line| !line.starts_with("# mcbtodo completion-history/v1 "))
+                .eq(parent_todo.lines())
             && fs::read_to_string(child)? == child_todo,
         "PTY reopen did not restore the parent and reblock the same child"
     );

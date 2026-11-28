@@ -62,7 +62,9 @@ another active state, complete, or cancel. A completed or cancelled item can
 reopen to `todo`. An archived item can be read and confirmed by a same-value
 write. Every write requires the observed content revision, including a
 same-value write. A same-value write retains the source bytes and revision.
-Reopening can restore a prior revision when it restores the exact bytes.
+A completion or a reopen from `completed` appends a history entry and
+changes the revision. A transition without an entry, such as cancelling
+and reopening, can restore a prior revision if it restores the exact bytes.
 
 The mixed WorkItem projection maps all six v1 Task statuses to their
 identically spelled values and maps all five v1 WorkUnit statuses the same
@@ -84,9 +86,29 @@ original semantics.
 
 Native completion takes the canonical writer lock, reloads the snapshot,
 and checks the target revision and prerequisites. The writer compares the
-prerequisite bytes again before replacing the target atomically. Native
-status updates preserve the body and other front matter and generate zero
-WorkUnit completion events.
+prerequisite bytes again before replacing the target atomically. Direct
+and batch status writes append a record when an active item completes or a
+completed item reopens. The record and the status become visible in the
+same replacement. A same-value write or a rejected change keeps the exact
+document and history. Native status updates preserve the body and other
+front matter and generate zero WorkUnit completion events.
+
+The leading comment block in `mcbtodo.work-item/v2` front matter can contain
+lines beginning with `# mcbtodo completion-history/v1 ` followed by a JSON
+object with `kind` (`completed` or `reopened`) and `recorded_at` (UTC timestamp).
+Line order establishes publication order for this WorkItem even if the local
+clock changes. The timestamp comes from the writer's clock during the locked
+operation. `:work-item history` displays the observed time in the Vault's
+timezone. Known malformed records in this block fail validation.
+
+The comment representation keeps the strict v2 YAML fields readable by
+Phase 2. Tested Phase 2 status and planning edits preserve the comment bytes.
+Phase 2 writes and external edits can change status without recording a
+transition. Reading or migrating a document never guesses a missing
+transition or its time. The history reflects the snapshot restored from
+backup because the comments and SHA-256 revision travel with the Markdown.
+Restoring an earlier snapshot also restores its earlier history. Tools that
+re-serialize YAML or remove comments can discard records.
 
 Native dependency commands add or remove one existing WorkItem UUID at a
 time. The target must be native v2. Any of the three WorkItem source
@@ -163,8 +185,11 @@ directory sync, reporting per-UUID `published`, `unchanged`,
 leaves the Vault valid for reload and fresh-query retry. Status and recovery
 reuse the Phase 1 lifecycle rules (`completed` and `cancelled` reopen to `todo`
 while preserving UUID, links, `workflow_revision`, recorded `evidence`, and
-Markdown body; `archived` remains read-only), and moves modify only the moved
+Markdown body, with `archived` read-only), and moves modify only the moved
 native document while preserving v1 documents and descendant files.
+For recorded status changes the preview leaves `next_revision` unset.
+Confirmation samples the time under the writer lock and the per-UUID receipt
+returns the resulting revision.
 
 ### WorkItem migration preview
 

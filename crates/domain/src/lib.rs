@@ -209,6 +209,33 @@ impl WorkItemStatus {
     }
 }
 
+/// One locally recorded transition across the Completed boundary. Position in
+/// the document's sequence establishes order, even if the wall clock changes.
+#[derive(Debug, Clone, Copy, Deserialize, Serialize, PartialEq, Eq)]
+#[serde(deny_unknown_fields)]
+pub struct WorkItemCompletion {
+    pub kind: WorkItemCompletionKind,
+    pub recorded_at: chrono::DateTime<chrono::Utc>,
+}
+
+#[derive(Debug, Clone, Copy, Deserialize, Serialize, PartialEq, Eq)]
+#[serde(rename_all = "snake_case")]
+pub enum WorkItemCompletionKind {
+    Completed,
+    Reopened,
+}
+
+impl WorkItemCompletionKind {
+    pub fn for_transition(from: WorkItemStatus, to: WorkItemStatus) -> Option<Self> {
+        use WorkItemStatus::{Completed, Todo};
+        match (from, to) {
+            (from, Completed) if from.is_active() => Some(Self::Completed),
+            (Completed, Todo) => Some(Self::Reopened),
+            _ => None,
+        }
+    }
+}
+
 /// Identifies one persisted occurrence generated from a recurring Task template.
 #[derive(Debug, Clone, Copy, Deserialize, Serialize, PartialEq, Eq)]
 #[serde(deny_unknown_fields)]

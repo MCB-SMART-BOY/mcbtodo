@@ -324,8 +324,12 @@ pub(super) fn draw(frame: &mut Frame<'_>, model: &ScreenModel<'_>, theme: Theme)
                 "Enter save  Tab field  Del clear  Esc discard"
             }
         }
-        Content::WorkItemEvidence { viewport, text } => {
-            viewport.draw(frame, body, " WorkItem Evidence ", text, theme);
+        Content::WorkItemReview {
+            title,
+            viewport,
+            text,
+        } => {
+            viewport.draw(frame, body, title, text, theme);
             "Esc back  ↑↓ scroll"
         }
         Content::Picker(picker) => {

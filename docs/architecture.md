@@ -156,6 +156,13 @@ Linux 默认 Vault 的计划更新和 Evidence 查询使用类型化 IPC。Evide
 投影中选取绑定和步骤引用，沿用原有的响应结构。所有读取只访问 Vault 数据。
 v1 WorkUnit 完成与重放继续使用原有日志、Workflow Binding 和成功步骤校验。
 
+原生 WorkItem 的直接状态写入与批量状态写入共用 Vault 的
+`prepare_work_item_status`。完成与从 `completed` 重开时，状态和有序记录一起
+写入同一份 Markdown，并由既有原子替换和 revision 校验发布。`VaultQueries`
+从已验证快照的原文 revision 读出记录。外部 Vault 直接调用该查询，Linux
+默认 Vault 通过新增的 `WorkItemHistory` 分帧响应读取。TUI 展示本地记录时间及
+时区偏移。后续通用事件可从经过校验的状态转移与发布回执接续。
+
 共享 WorkItem 查询直接迭代已验证 Vault 的 UUID 索引。筛选、有限 top-k、
 分组和 revision 读取发生在同一个快照上。CLI 本地和 MCP 每次请求加载一次，
 外部 Vault 的 TUI 后台线程持有已安装的 `Arc<Vault>`，默认 Linux Vault 的 TUI

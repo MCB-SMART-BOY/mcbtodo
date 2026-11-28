@@ -128,7 +128,7 @@ impl Command {
                 ..,
             ] => Err("Usage: work-item add-dependency|remove-dependency PREREQUISITE_UUID".into()),
             ["work-item" | "workitem", _] => Err(
-                "Usage: work-item complete|reopen|cancel|estimate MINUTES|plan START END|evidence"
+                "Usage: work-item complete|reopen|cancel|estimate MINUTES|plan START END|evidence|history"
                     .into(),
             ),
             ["create", ..] => Err(

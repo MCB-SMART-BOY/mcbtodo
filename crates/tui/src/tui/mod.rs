@@ -47,8 +47,8 @@ use mcbtodo_application::{
 };
 use mcbtodo_client::{daemon_client::TimerOperation, proposal::Proposal};
 use mcbtodo_domain::{
-    CalendarKind, DependencyOperation, Id, Occurrence, WorkItemDependencyEdit,
-    WorkItemPlanningEdit, WorkItemSource, WorkItemStatus, time::Span,
+    CalendarKind, DependencyOperation, Id, Occurrence, WorkItemCompletionKind,
+    WorkItemDependencyEdit, WorkItemPlanningEdit, WorkItemSource, WorkItemStatus, time::Span,
 };
 #[cfg(test)]
 use mcbtodo_platform::AppConfig;
@@ -242,7 +242,8 @@ enum Overlay {
         row: usize,
     },
     Help(review::ReviewViewport),
-    WorkItemEvidence {
+    WorkItemReview {
+        title: &'static str,
         viewport: review::ReviewViewport,
         text: String,
     },
@@ -315,6 +316,7 @@ enum Action {
     PreviewWorkItemBatch(mcbtodo_application::work_item_batch::Selection),
     CommitWorkItemBatch(mcbtodo_application::work_item_batch::Confirmation),
     WorkItemEvidence(Id),
+    WorkItemHistory(Id),
     SavedView(saved_views::Command),
     Proposals(proposal_review::Request),
     ApplyProposal(Rc<Proposal>),
@@ -1440,7 +1442,7 @@ impl State {
                 }
                 return Continue;
             }
-            Overlay::WorkItemEvidence { viewport, .. } => {
+            Overlay::WorkItemReview { viewport, .. } => {
                 if matches!(key.code, KeyCode::Esc | KeyCode::Char('?')) {
                     self.overlay = Overlay::None;
                 } else {
@@ -2144,14 +2146,51 @@ impl State {
                 lines.extend(item.evidence.into_iter().map(|reference| {
                     format!("Run {} · step {}", reference.run_id, reference.step_index)
                 }));
-                self.message.clear();
-                self.overlay = Overlay::WorkItemEvidence {
-                    viewport: Default::default(),
-                    text: lines.join("\n"),
-                };
+                self.show_work_item_review(" WorkItem Evidence ", lines.join("\n"));
             }
             Err(error) => self.message = format!("Evidence query failed · {error:#}"),
         }
+    }
+
+    fn open_work_item_history(&mut self, vault: &Workspace, paths: &WorkspacePaths, id: Id) {
+        let result = match vault {
+            Workspace::Daemon { .. } => mcbtodo_client::daemon_client::work_item_history(paths, id),
+            Workspace::Local(local) => local.work_item_history(id).and_then(|items| {
+                items.with_context(|| format!("Native WorkItem {id} was not found"))
+            }),
+        };
+        match result {
+            Ok(items) => {
+                let text = if items.is_empty() {
+                    "No recorded completion history".into()
+                } else {
+                    use std::fmt::Write as _;
+                    let mut text = String::new();
+                    for (index, item) in items.iter().enumerate() {
+                        let label = match item.kind {
+                            WorkItemCompletionKind::Completed => "Completed",
+                            WorkItemCompletionKind::Reopened => "Reopened",
+                        };
+                        let time = item.recorded_at.with_timezone(&vault.timezone());
+                        let _ =
+                            writeln!(text, "{}. {label}\n{}", index + 1, time.format("%F %T %:z"));
+                    }
+                    text.truncate(text.trim_end().len());
+                    text
+                };
+                self.show_work_item_review(" Completion History ", text);
+            }
+            Err(error) => self.message = format!("WorkItem history query failed · {error:#}"),
+        }
+    }
+
+    fn show_work_item_review(&mut self, title: &'static str, text: String) {
+        self.message.clear();
+        self.overlay = Overlay::WorkItemReview {
+            title,
+            viewport: Default::default(),
+            text,
+        };
     }
 
     fn finish_work_item_write(

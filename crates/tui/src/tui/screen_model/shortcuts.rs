@@ -521,6 +521,7 @@ pub(in crate::tui) fn help(keys: &Keymap, ctx: &registry::CommandContext) -> Vec
         format!("{command}work-item estimate MINUTES / clear   Edit selected native estimate"),
         format!("{command}work-item plan START END / clear   Edit selected native plan (RFC 3339)"),
         format!("{command}work-item evidence   Read selected WorkItem's recorded Evidence"),
+        format!("{command}work-item history   Read selected native WorkItem's completion history"),
         format!("{command}work-query [at RFC3339] today|overdue|next|waiting|completed|json SPEC"),
         "Work query: ↑↓/jk move, r refresh, Esc close".into(),
         format!(

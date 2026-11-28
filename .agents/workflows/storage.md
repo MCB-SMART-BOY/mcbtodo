@@ -28,6 +28,13 @@ separately from planning dates. Project Workflow Binding and Evidence from
 Markdown and keep runtime authorization, trace validation and completion fact
 publication in their existing owners.
 
+For native completion history, compare exact revisions across completion
+and reopen cycles, same-value edits and rejected writes. Verify direct and
+batch writes publish the status and its record together, Phase 2 reads the
+Markdown with history, and backup and restore preserve the source bytes.
+Check that documents without records still load and that their history stays
+empty until a writer records a transition.
+
 ## Business Repositories
 
 Prefer business repositories such as `FocusStore`, `TimerStore`,

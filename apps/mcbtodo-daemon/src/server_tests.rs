@@ -174,20 +174,34 @@ fn work_item_lifecycle_rejects_stale_and_blocked_ipc_writes() -> Result<()> {
             ..
         }
     ));
-    assert_eq!(
-        set(prerequisite, done_revision, Todo),
-        Response::WorkItemStatusSet {
-            item_id,
-            revision: revision(prerequisite),
-            synced: true
-        }
-    );
+    let Response::WorkItemStatusSet {
+        revision: reopened,
+        synced: true,
+        ..
+    } = set(prerequisite, done_revision.clone(), Todo)
+    else {
+        anyhow::bail!("reopen did not return a synced WorkItem receipt");
+    };
+    assert_ne!(reopened, revision(prerequisite));
     assert!(matches!(
         set(dependent, revision(dependent), Completed),
         Response::Error {
             code: ErrorCode::Conflict,
             ..
         }
+    ));
+    use mcbtodo_domain::WorkItemCompletionKind;
+    assert!(matches!(
+        status(&mut server, socket.clone(), Request::WorkItemHistory { item_id }),
+        Response::WorkItemHistory { item_id: id, items, more: false }
+            if id == prerequisite && items.iter().map(|entry| entry.kind).eq([
+                WorkItemCompletionKind::Completed, WorkItemCompletionKind::Reopened
+            ])
+    ));
+    assert!(matches!(
+        status(&mut server, socket, Request::WorkItemHistory { item_id: dependent }),
+        Response::WorkItemHistory { item_id, items, more: false }
+            if item_id == dependent && items.is_empty()
     ));
     Ok(())
 }

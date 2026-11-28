@@ -27,7 +27,7 @@ pub(super) enum ScreenData<'a> {
     Proposals(registry::CommandContext),
     CommandMenu(&'a registry::CommandMenu, bool),
     Help(&'a ReviewViewport, registry::CommandContext),
-    WorkItemEvidence(&'a ReviewViewport, &'a str),
+    WorkItemReview(&'static str, &'a ReviewViewport, &'a str),
     WorkQuery(&'a work_query::Panel),
     SavedViews(&'a saved_views::Picker),
     WorkspaceViews(&'a task_workspace::SavedViewChooser),
@@ -119,7 +119,11 @@ impl<'a> ScreenData<'a> {
                     state.help_origin.as_deref().unwrap_or(&Overlay::None),
                 ),
             ),
-            Overlay::WorkItemEvidence { viewport, text } => Self::WorkItemEvidence(viewport, text),
+            Overlay::WorkItemReview {
+                title,
+                viewport,
+                text,
+            } => Self::WorkItemReview(title, viewport, text),
         }
     }
 }
