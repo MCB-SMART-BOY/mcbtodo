@@ -180,6 +180,8 @@ pub fn run(
                 redraw |= state.refresh_external(root, &mut vault);
             }
             redraw |= state.poll_outline(&mut vault);
+            redraw |= state.sync_calendar_demand(&mut vault);
+            redraw |= state.poll_calendar(&mut vault);
             redraw |= state.poll_work_query(&vault, paths);
             redraw |= state.poll_task_workspace(&vault, paths);
             screen.set_command_paste(
@@ -195,13 +197,18 @@ pub fn run(
                 terminal.draw(|frame| render::draw(frame, &model, theme))?;
                 redraw = false;
             }
+            let poll_interval = if vault.has_pending_calendar() {
+                Duration::from_millis(4)
+            } else {
+                Duration::from_millis(50)
+            };
             // Check workspace changes and query replies even when no keys are pressed.
             if (local_watcher.is_some()
                 || connected
                 || state.workflow.has_pending_operation()
                 || state.view.uses_task_workspace()
                 || matches!(state.overlay.under_command(), Overlay::WorkQuery(_)))
-                && !event::poll(Duration::from_millis(50))?
+                && !event::poll(poll_interval)?
             {
                 continue;
             }

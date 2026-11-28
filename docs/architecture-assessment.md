@@ -620,14 +620,24 @@ read after publication, recurring events across local dates, invalid windows,
 an invalid Vault and oversized results. The systemd smoke reads the events,
 Project dates and time blocks saved in the TUI through this route.
 
-The Linux default-Vault TUI uses this query for Month, Week, Day, Agenda
-and Timeline. Rendering and input reuse the latest request result for that
-date window and timezone. Reload and Vault changes invalidate the result.
-The socket regression uses two occurrences with the same document UUID and
-verifies that selection follows the occurrence when a manual refresh reorders
-the rows. A failed query leaves navigation available and the calendar shows
-the service error. The systemd smoke opens a new TUI on the continuation day
-of a saved all-day event and reads it in Day view.
+The November 28, 2026 Calendar slice moves this query into a background
+effect for Month, Week, Day, Agenda and Timeline. Rendering and input reuse a
+published result for the current window, timezone and Vault generation. Reload
+and Vault changes invalidate it. The socket regression uses two occurrences
+with the same document UUID and verifies that selection follows the occurrence
+when a refresh reorders the rows. The Linux PTY replay holds a three-frame
+Month response while Agenda loads the selected date, then checks the Agenda
+after the old response is released. A failed query leaves navigation available
+and shows the service error. The prior systemd smoke opens a new TUI on the
+continuation day of a saved all-day event and reads it in Day view.
+
+On the November 28, 2026 release-binary replay with 10,240 synthetic WorkItems,
+the connected PTY recorded a first-frame P95 of 7.6 ms for crossing into
+February, 8.3 ms for opening Agenda and 8.2 ms for returning with Escape.
+The corresponding complete-data P95 values were 189.1, 182.7 and 185.5 ms.
+The same Vault exercised the three-frame Month response. With that response
+held by a relay, `q` exited in 3.2 ms. The measurement scope is this Calendar
+slice at the fixed Phase 3 base.
 
 The large-Vault acceptance compares Day, Week, and Month rows with the exact
 application projection and drives release binaries in a Linux PTY.

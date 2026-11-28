@@ -111,7 +111,7 @@ cargo run --locked -- --vault examples/vault --timezone Asia/Shanghai outline
 
 `mcbtodo calendar --daemon --date 2026-11-25 --json` 和 `mcbtodo outline --daemon` 通过与 TUI 共用的客户端查询默认 Vault。两者均支持 `--timezone`。省略 `--daemon` 时直接读取 Vault，可用 `--vault` 指定目录。
 
-Linux 默认 Vault 的 TUI 可分帧接收大型日历查询，完整收到后才显示结果。新版客户端连接不支持分帧的旧版 Daemon 时会使用旧版单帧查询。若月份仍显示 IPC 大小错误，请同时更新客户端和 Daemon。
+Linux 默认 Vault 的 TUI 在后台读取日历。加载中会显示当前日期和视图，仍可切换日期、返回或退出。新窗口只有收到完整结果后才显示条目。新版客户端连接不支持分帧的旧版 Daemon 时会使用旧版单帧查询。若月份仍显示 IPC 大小错误，请同时更新客户端和 Daemon。
 
 宽屏的 Month 首页并排显示月历与选中日期的议程。顶部显示选中日期、`t` 回到今天，以及 `Space u d`、`Space u w`、`Space u m` 日／周／月入口。切换视图保留选中日期。`>` 标识选中日，方括号标识今天，`*`、`!`、`.` 标识占用、期限和其他安排，单色下仍可辨认。
 

@@ -17,10 +17,12 @@ use mcbtodo_domain::{
 };
 use mcbtodo_platform::WorkspacePaths;
 
+use super::calendar_async::{CalendarLoader, CalendarLoading, CalendarMessage, CalendarUpdate};
+
 /// Rendering and input use the same responses until the query or Vault changes.
 pub(super) struct DaemonViews {
     paths: WorkspacePaths,
-    calendar: QueryCache<(DateSpan, Tz), CalendarItem>,
+    calendar_loader: CalendarLoader,
     outline: QueryCache<Tz, OutlineItem>,
     outline_loader: Option<RefCell<OutlineLoader>>,
     inbox: QueryCache<(), InboxSummary>,
@@ -83,8 +85,8 @@ impl<K: PartialEq, T> QueryCache<K, T> {
 impl DaemonViews {
     pub(super) fn new(paths: WorkspacePaths) -> Self {
         Self {
+            calendar_loader: CalendarLoader::new(paths.clone()),
             paths,
-            calendar: QueryCache(RefCell::new(None)),
             outline: QueryCache(RefCell::new(None)),
             outline_loader: None,
             inbox: QueryCache(RefCell::new(None)),
@@ -93,9 +95,28 @@ impl DaemonViews {
     }
 
     pub(super) fn calendar(&self, dates: DateSpan, timezone: Tz) -> Result<Rc<[CalendarItem]>> {
-        self.calendar.rows((dates, timezone), || {
-            daemon_client::calendar(&self.paths, dates, timezone)
-        })
+        self.calendar_loader
+            .cached(dates, timezone)
+            .unwrap_or_else(|| Err(CalendarLoading.into()))
+    }
+
+    pub(super) fn sync_calendar_window(
+        &mut self,
+        target: Option<(DateSpan, Tz)>,
+    ) -> CalendarUpdate {
+        let message = match target {
+            Some((dates, timezone)) => CalendarMessage::NeedWindow { dates, timezone },
+            None => CalendarMessage::ClearDesired,
+        };
+        self.calendar_loader.dispatch(message)
+    }
+
+    pub(super) fn poll_calendar(&mut self) -> CalendarUpdate {
+        self.calendar_loader.poll()
+    }
+
+    pub(super) fn has_pending_calendar(&self) -> bool {
+        self.calendar_loader.has_pending()
     }
 
     pub(super) fn outline(&self, timezone: Tz) -> Result<Rc<[OutlineItem]>> {
@@ -227,7 +248,8 @@ impl DaemonViews {
     }
 
     pub(super) fn invalidate(&mut self) {
-        self.calendar.0.get_mut().take();
+        self.calendar_loader
+            .dispatch(CalendarMessage::InvalidateVault);
         self.outline.0.get_mut().take();
         if let Some(loader) = &mut self.outline_loader
             && let Some(pending) = &mut loader.get_mut().pending

@@ -135,7 +135,7 @@ impl ViewRows {
             View::Week => Self::Week(state.calendar_entries(vault, View::Week)?),
             View::Day => Self::Day(state.day_entries(vault)?),
             View::Agenda => {
-                if state.drilled_from_month() && state.anchor.is_none() {
+                if state.agenda_uses_month(vault) {
                     let month_rows = state.calendar_entries(vault, View::Month)?;
                     let rows = state.day_agenda_from_month(&month_rows, vault.timezone());
                     Self::Agenda {

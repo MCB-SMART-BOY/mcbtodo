@@ -630,6 +630,15 @@ fn render_view(frame: &mut Frame<'_>, area: Rect, model: &Content<'_>, theme: Th
         Content::Week(week) => schedule::week(frame, area, week, theme),
         Content::Day(day) => schedule::day(frame, area, day, theme),
         Content::Agenda(agenda) => schedule::agenda(frame, area, agenda, theme),
+        Content::CalendarLoading { title, message } => {
+            frame.render_widget(
+                Paragraph::new(*message)
+                    .style(theme.muted())
+                    .block(content_panel(theme.panel(*title), area))
+                    .wrap(Wrap { trim: true }),
+                area,
+            );
+        }
         Content::OutlineLoading => {
             frame.render_widget(
                 Paragraph::new("Loading Outline…")
