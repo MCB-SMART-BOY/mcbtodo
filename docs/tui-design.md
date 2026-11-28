@@ -72,13 +72,19 @@ back. Compact pending reviews keep approve, reject, and
 return visible. Read-only reviews show navigation, and an empty list shows
 refresh and return.
 
-Open proposals with `:proposals` or `Space a`. Inside the list,
+Open proposals with `:proposals`, `:proposal`, or `Space a`. Inside the list,
 `:proposal refresh` and `:proposal review` use the same actions as `r` and
 Enter. The command prompt keeps the current list or detail visible. Esc
 returns to the same selection or preview. To refresh or open a different
 proposal from a detail, return to the list first. Use `a` or `x` in an eligible
 detail to act on the proposal. `:proposal approve` and `:proposal reject`
-use those same detail actions. Approval shows the record from the detail again
+use those same detail actions. These five proposal review actions share stable
+`CommandId` descriptors (`proposal.open`, `proposal.refresh`, `proposal.review`,
+`proposal.approve`, `proposal.reject`) in the TUI command registry, so shortcut
+resolution, Space menu entries, command-line aliases, contextual footer hints
+(selected by Unicode display column width), Help entries, and future palette or
+context-menu anchor validation all compute eligibility from the same in-memory
+state. Approval shows the record from the detail again
 and asks you to type `apply`. The queue checks that same record under its
 writer lock for both decisions. If it changed after you opened the detail,
 including while you were typing the confirmation, the TUI returns to the list

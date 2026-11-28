@@ -1,7 +1,7 @@
 use chrono::{DateTime, NaiveDate};
 use mcbtodo_domain::{DependencyOperation, WorkItemPlanningEdit, WorkItemStatus};
 
-use super::{View, creation::Kind};
+use super::{View, creation::Kind, registry::CommandId};
 
 /// An intentional terminal action, independent of the key or text that invokes it.
 pub(super) enum Command {
@@ -47,6 +47,9 @@ impl Command {
             return super::saved_views::Command::parse(tail).map(Self::SavedView);
         }
         let parts = input.split_whitespace().collect::<Vec<_>>();
+        if let Some(result) = super::registry::parse_command_line(parts.as_slice()) {
+            return result.map(Self::from_registry_id);
+        }
         match parts.as_slice() {
             ["q" | "quit"] => Ok(Self::Quit),
             ["reload"] => Ok(Self::Reload),
@@ -57,12 +60,6 @@ impl Command {
             ["help" | "?"] => Ok(Self::Help),
             ["settings"] => Ok(Self::Settings),
             ["search", query @ ..] if !query.is_empty() => Ok(Self::Search(query.join(" "))),
-            ["proposals" | "proposal"] => Ok(Self::Proposals),
-            ["proposal", "refresh"] => Ok(Self::Proposal(ProposalCommand::Refresh)),
-            ["proposal", "review"] => Ok(Self::Proposal(ProposalCommand::Review)),
-            ["proposal", "approve"] => Ok(Self::Proposal(ProposalCommand::Approve)),
-            ["proposal", "reject"] => Ok(Self::Proposal(ProposalCommand::Reject)),
-            ["proposal", ..] => Err("Usage: proposal refresh|review|approve|reject".into()),
             ["graph", "add-dependency"] => Ok(Self::GraphDependencies(DependencyOperation::Add)),
             ["graph", "remove-dependency"] => {
                 Ok(Self::GraphDependencies(DependencyOperation::Remove))
@@ -148,6 +145,27 @@ impl Command {
                 format!("Usage: view {names}")
             }),
             _ => Err("Type :help for available commands".into()),
+        }
+    }
+
+    pub(super) fn from_registry_id(id: CommandId) -> Self {
+        match id {
+            CommandId::ProposalOpen => Self::Proposals,
+            CommandId::ProposalRefresh => Self::Proposal(ProposalCommand::Refresh),
+            CommandId::ProposalReview => Self::Proposal(ProposalCommand::Review),
+            CommandId::ProposalApprove => Self::Proposal(ProposalCommand::Approve),
+            CommandId::ProposalReject => Self::Proposal(ProposalCommand::Reject),
+        }
+    }
+
+    pub(super) fn registry_id(&self) -> Option<CommandId> {
+        match self {
+            Self::Proposals => Some(CommandId::ProposalOpen),
+            Self::Proposal(ProposalCommand::Refresh) => Some(CommandId::ProposalRefresh),
+            Self::Proposal(ProposalCommand::Review) => Some(CommandId::ProposalReview),
+            Self::Proposal(ProposalCommand::Approve) => Some(CommandId::ProposalApprove),
+            Self::Proposal(ProposalCommand::Reject) => Some(CommandId::ProposalReject),
+            _ => None,
         }
     }
 }

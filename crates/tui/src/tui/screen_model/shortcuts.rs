@@ -3,6 +3,7 @@ use ratatui::text::Line;
 use super::super::{
     View,
     keymap::{Action::*, Keymap},
+    registry::{self, CommandId},
 };
 
 pub(in crate::tui) struct MainHints {
@@ -165,10 +166,11 @@ fn main(keys: &Keymap, view: View, esc: Option<&str>, compact: bool, full_week: 
 
 pub(in crate::tui) fn space(keys: &Keymap, can_create: bool) -> String {
     let create = if can_create { "c create\n" } else { "" };
+    let proposals = registry::space_menu_entry(keys);
     let reload = keys.label(Reload);
     let help = keys.label(Help);
     format!(
-        "{create}Enter settings\nd deadline\nu switch view\nt time operations\na AI proposals\n{reload} reload\n{help} help"
+        "{create}Enter settings\nd deadline\nu switch view\nt time operations\n{proposals}\n{reload} reload\n{help} help"
     )
 }
 
@@ -239,8 +241,9 @@ pub(in crate::tui) fn help(keys: &Keymap) -> Vec<String> {
         format!("{menu} d   Edit deadline on the selected Project, Task or WorkUnit"),
         format!("{menu} t   Time operations"),
         format!("{menu} t b   Add a time block on the calendar date"),
-        format!("{menu} a   Review AI proposals"),
+        registry::proposal_open_help_line(keys),
         format!("{menu} Enter   Settings"),
+        registry::proposal_actions_help_line(keys),
         "Proposal detail: ↑↓/jk scroll, PgUp/PgDn page, Home/End jump, w wrap, ←→/hl pan".into(),
         format!("Inbox: {vertical} select, t assign entry to a Project"),
         format!("{select}   Select an inclusive date range (Esc clears selection)"),
@@ -263,7 +266,10 @@ pub(in crate::tui) fn help(keys: &Keymap) -> Vec<String> {
         ),
         format!("{edit} / {command}edit   Open source in $VISUAL / $EDITOR / hx"),
         format!("{reload}   Reload vault"),
-        format!("{command}   view, search, timer, workflow, proposals, date, today, reload, quit"),
+        format!(
+            "{command}   view, search, timer, workflow, {}, date, today, reload, quit",
+            CommandId::ProposalOpen.primary_alias()
+        ),
         format!("{command}create <kind>   {command}graph add-dependency|remove-dependency"),
         format!("{command}work-item complete / reopen / cancel   Update selected native WorkItem"),
         format!("{command}work-item estimate MINUTES / clear   Edit selected native estimate"),

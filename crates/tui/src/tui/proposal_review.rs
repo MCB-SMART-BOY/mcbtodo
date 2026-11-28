@@ -7,7 +7,7 @@ use mcbtodo_domain::Id;
 use mcbtodo_platform::WorkspacePaths;
 use sha2::{Digest, Sha256};
 
-use super::{Action, command::ProposalCommand, move_row, review::PannableReview};
+use super::{Action, move_row, review::PannableReview};
 use mcbtodo_application::graph_diff::GraphDiff;
 
 use mcbtodo_client::proposal::{Operation, Proposal, Queue, ReviewConflict, Status};
@@ -121,12 +121,8 @@ pub(super) enum DetailKind {
 }
 
 impl Detail {
-    pub fn can_approve(&self) -> bool {
-        matches!(self.reviewed.requires_approval(), Ok(true))
-    }
-
-    pub fn can_reject(&self) -> bool {
-        self.reviewed.status == Status::Pending
+    pub(super) fn reviewed(&self) -> &Rc<Proposal> {
+        &self.reviewed
     }
 }
 
@@ -151,34 +147,6 @@ pub(super) struct Review {
 impl Review {
     pub fn list_unavailable(&self) -> bool {
         matches!(self.list_status, ListStatus::Unavailable { .. })
-    }
-
-    pub fn command_for_key(&self, key: KeyEvent) -> Option<ProposalCommand> {
-        match (self.detail.is_some(), key.code, key.kind) {
-            (false, KeyCode::Char('r'), _) => Some(ProposalCommand::Refresh),
-            (false, KeyCode::Enter, _) => Some(ProposalCommand::Review),
-            (true, KeyCode::Char('a'), KeyEventKind::Press) => Some(ProposalCommand::Approve),
-            (true, KeyCode::Char('x'), KeyEventKind::Press) => Some(ProposalCommand::Reject),
-            _ => None,
-        }
-    }
-
-    pub fn action(&self, command: ProposalCommand) -> Action {
-        match (command, &self.detail) {
-            (ProposalCommand::Refresh, None) => Action::Proposals(Request::List),
-            (ProposalCommand::Review, None) => {
-                self.rows.get(self.row).map_or(Action::Continue, |row| {
-                    Action::Proposals(Request::Show(row.id))
-                })
-            }
-            (ProposalCommand::Approve, Some(detail)) if detail.can_approve() => {
-                Action::ApplyProposal(Rc::clone(&detail.reviewed))
-            }
-            (ProposalCommand::Reject, Some(detail)) if detail.can_reject() => {
-                Action::Proposals(Request::Reject(Rc::clone(&detail.reviewed)))
-            }
-            _ => Action::Continue,
-        }
     }
 
     pub fn handle(&mut self, key: KeyEvent, message: &mut String) -> Option<Action> {
