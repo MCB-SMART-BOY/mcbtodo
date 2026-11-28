@@ -19,16 +19,17 @@ Branch `MCB-SMART-BOY/phase2-joint-acceptance` integrates the accepted Phase 2 s
 | Large daemon calendar IPC streaming (`#25`) | `b529aff` | Integrated from `fddc284ca4bd27ed26ec2e7ce8503b59d70b64aa` using `WorkspaceService` paths |
 | TUI calendar Esc-back navigation (`#49`) | `f20bdea` | Cherry-picked from `bfe3384f4d91db3f8a382d34e45b79062a51db78` |
 | Cross-project native WorkItem dependencies (`#43`) | `bca1a78269afa16e85b1544672f002fd181ba61e` | Integrated from `39f42e7ca33e66f2bffaa978c2884312f3509168` + `0c67545`, preserving `vault_cli.rs` commands, `domain` public types, `document.rs` / `persistence.rs` migration-generation lock guards, and `QueryCache` write invalidation |
+| QueryCache canonical Vault identity guard | `d502ba82d7310f8909178345b742820a38125055` | Validates resolved `(canonical_path, dev, ino)` on hot hits and before/after `Vault::load`, rebinding `VaultWatcher` on symlink swaps or directory replacements, failing closed on missing/broken targets, and removing spurious debounced invalidation in `WorkspaceService::tick` |
 
-> **Baseline vs. Post-Fix Comparison**: Baseline §18 measurements (`bench-baseline/`) were collected on commit `7174e31` before the `QueryCache` fix; post-fix §18 measurements (`bench-after/`) and all 15 verification logs below were executed on the final integrated code commit `bca1a78269afa16e85b1544672f002fd181ba61e`.
+> **Baseline vs. Post-Fix Comparison**: Baseline §18 measurements (`bench-baseline/`) were collected on commit `7174e31` before the `QueryCache` fix; before-fix symlink-rebind failure evidence (`vault-rebind-before.log`, exit `1`) was captured on `bca1a78`; final post-fix §18 measurements (`bench-after/`), after-fix symlink-rebind verification (`vault-rebind-after.log`, exit `0`), `xtask check` (818 tests), `smoke-work-query`, and `#43` `verify.mjs` were executed on code commit `d502ba82d7310f8909178345b742820a38125055`.
 
-## 2. Re-Executed Regression, Slice & Migration Verification (Commit `bca1a78`)
+## 2. Re-Executed Regression, Slice & Migration Verification (Commits `bca1a78` / `d502ba8`)
 
-All 15 isolated checks exited `0` using temporary `HOME`, temporary Vault copies, and private Unix sockets (`examples/vault` and `tests/fixtures` remained byte-untouched; `git status --porcelain=v1 --ignored -- examples/vault tests/fixtures` was empty):
+All 16 isolated checks exited `0` (plus the preserved before-fix repro failure `vault-rebind-before.log` on `bca1a78`) using temporary `HOME`, temporary Vault copies, and private Unix sockets (`examples/vault` and `tests/fixtures` remained byte-untouched; `git status --porcelain=v1 --ignored -- examples/vault tests/fixtures` was empty):
 
 | # | Check Command | Exit | Result Summary | Log |
 | --- | --- | --- | --- | --- |
-| 1 | `MCBTODO_REQUIRE_SANDBOX=1 cargo xtask check` | 0 | `rustfmt`, `clippy --all-targets -D warnings`, agent registry, and **817 unit/integration tests** passed (covering `#54`, `#47`, `#43`, `#25`, `#49`, legacy WorkUnit Graph, and `query_work_items_reuses_cached_snapshot_and_observes_immediate_writes_and_errors`). | [xtask-check.log](xtask-check.log) |
+| 1 | `MCBTODO_REQUIRE_SANDBOX=1 cargo xtask check` (`d502ba8`) | 0 | `rustfmt`, `clippy --all-targets -D warnings`, agent registry, and **818 unit/integration tests** passed (covering `#54`, `#47`, `#43`, `#25`, `#49`, legacy WorkUnit Graph, `query_work_items_reuses_cached_snapshot_and_observes_immediate_writes_and_errors`, and `query_work_items_detects_vault_symlink_rebind_directory_replacement_and_invalid_targets`). | [xtask-check.log](xtask-check.log) |
 | 2 | `cargo xtask agent validate` | 0 | Agent harness registry and workflow links validated. | [agent-validate.log](agent-validate.log) |
 | 3 | `cargo run --locked -- --vault examples/vault --timezone Asia/Shanghai validate` | 0 | Example Vault validated cleanly. | [example-validate.log](example-validate.log) |
 | 4 | `env TMPDIR=/tmp setsid -w cargo xtask smoke --bin-dir target/debug --sandbox` | 0 | Full Rust OS sandbox smoke passed (Bubblewrap + Nushell, worker crash/cancellation, stdio plugin probe, TUI proposal/workflow/watch/WorkItem PTYs). Note: `TMPDIR=/tmp` avoids Linux `SUN_LEN` (108-byte) overflow when the harness injects a long `TMPDIR`. | [smoke-sandbox.log](smoke-sandbox.log) |
@@ -43,6 +44,7 @@ All 15 isolated checks exited `0` using temporary `HOME`, temporary Vault copies
 | 13 | `setsid -w uv run --no-project /var/tmp/mcbtodo-phase2-joint-prep.kPzsb2ip/calendar_pty.py <standalone-spec>` | 0 | `#49`/`#25` standalone release TUI PTY on 10,244-WorkItem Vault (`NO_COLOR=1`): `2027-01-31` → `l` → `Month 2027-02-01` → `Enter` → `Agenda 2027-02-01` (`Esc Month`, `Fixture Focus Anchor`) → resize `28×6` → `Esc` → `Month 2027-02-01` → resize `110×52` → `Enter` reopen → `q` (exit 0); Vault SHA-256 identical before/after. | [calendar-standalone.log](calendar-standalone.log) · [calendar-standalone-pty.txt](calendar-standalone-pty.txt) |
 | 14 | `setsid -w uv run --no-project /var/tmp/mcbtodo-phase2-joint-prep.kPzsb2ip/calendar_pty.py <daemon-spec>` | 0 | `#49`/`#25` Daemon-connected release TUI PTY on 10,244-WorkItem default Vault (exercising `#25` streamed Daemon calendar IPC + `#49` cross-month Esc-back & `28×6` resize): all steps passed (exit 0); Vault SHA-256 identical before/after. | [calendar-daemon-run.log](calendar-daemon-run.log) · [calendar-daemon-pty.txt](calendar-daemon-pty.txt) · [calendar-daemon.log](calendar-daemon.log) |
 | 15 | `bun evidence/phase2-joint-acceptance/verify_mixed_and_personal_todo.mjs target/debug tests/fixtures/workitem-query evidence/phase2-joint-acceptance/mixed-and-personal-todo.json` | 0 | **16** mixed v1/v2 fixture & Saved Views checks + **17-action** personal todo end-to-end path passed. | [mixed-and-personal-todo.log](mixed-and-personal-todo.log) · [mixed-and-personal-todo.json](mixed-and-personal-todo.json) |
+| 16 | `bash /var/tmp/mcbtodo-query-vault-link.nWcFq8ze/repro.sh target/release` (before vs. after `d502ba8`) | **1 → 0** | **Before fix (`bca1a78`, exit 1)**: after atomic symlink swap `vault-a → vault-b`, `retarget-daemon` still returned stale `Past date` while `retarget-local` returned `Alternate vault title`. **After fix (`d502ba8`, exit 0)**: `retarget-daemon == retarget-local == Alternate vault title`, and subsequent edit inside `vault-b` returned `after-edit-daemon == after-edit-local == Edited alternate title`. Unit test `query_work_items_detects_vault_symlink_rebind_directory_replacement_and_invalid_targets` additionally verified real-directory-to-symlink swap, broken Markdown target, dangling symlink target, and cache recovery. | [vault-rebind-before.log](vault-rebind-before.log) · [vault-rebind-after.log](vault-rebind-after.log) |
 
 ## 3. Mixed v1/v2 Fixture & Concurrency / Failure Consistency
 
@@ -105,32 +107,32 @@ Executed in an isolated temporary `HOME` and running Daemon by [verify_mixed_and
 | Run | Commit | Samples | Min (ms) | P50 (ms) | P95 (ms) | Max (ms) |
 | --- | --- | --- | --- | --- | --- | --- |
 | Baseline (pre-fix) | `7174e31` | 20 | 145.459 | 146.282 | 149.352 | 149.628 |
-| Final integrated (post-fix) | `bca1a78` | 20 | 150.041 | 150.848 | 151.880 | 152.144 |
+| Final integrated (post-fix) | `d502ba8` | 20 | 146.068 | 147.357 | 149.385 | 150.636 |
 
 ### Boundaries 2 & 3: Warm Snapshot Query vs. User-Facing Daemon IPC & CLI `--daemon` (Before vs. After Fix)
 
 **Root Cause Diagnosed on Baseline (`7174e31`)**:
 All 8 hot queries were **1.5–3.5 ms P95** on an already-built `Vault` snapshot, but **157.9–178.7 ms P95** over Daemon IPC (`daemon_client::query_work_items`) and **183.3–188.3 ms P95** via `mcbtodo query --daemon` — exceeding the **50 ms P95** target by >3×. Profiling the execution path showed `apps/mcbtodo-daemon/src/server/connection.rs` → `server::query_work_items` invoked `VaultQueries::new(...).query_work_items(...)`, executing a full disk `Vault::load` (~146–149 ms across 10,249 files) on every single IPC query. In addition, `crates/vault/src/watch.rs::VaultWatcher` did not watch `work-items/` or `.mcbtodo-work-item-migrations/`.
 
-**Fix Applied (`0fc22ca`, retained on `bca1a78` including `#43` dependency-write invalidation)**:
+**Fix Applied (`0fc22ca` + `d502ba8`)**:
 1. Extended `VaultWatcher` to watch `work-items/` and `.mcbtodo-work-item-migrations/` (with `MODIFY` in addition to `CLOSE_WRITE`/`CREATE`/`DELETE`/`MOVED_*`) and added non-debounced `drain_immediate()`.
-2. Added `QueryCache` owned by `WorkspaceService` and shared with the Daemon connection lane (`Arc<QueryCache>`), seeded from the startup validated snapshot, invalidated synchronously on every Daemon Vault write (including `#43` `EditWorkItemDependency` and `#54` `CommitWorkItemBatch`) and on any immediate `inotify` event, and cleared whenever external Markdown fails validation (returning the exact load error rather than stale data).
-3. Preserved 100% of query semantics: every single post-fix query on `bca1a78` produced the exact same `page_sha256`, row count, and `has_more` flag as baseline `7174e31`.
+2. Added `QueryCache` owned by `WorkspaceService` and shared with the Daemon connection lane (`Arc<QueryCache>`), seeded from the startup validated snapshot, checking resolved `(canonical_path, dev, ino)` identity before every hit and after every load so symlink rebinds or directory replacements immediately rebind `VaultWatcher` and reload, invalidated synchronously on every Daemon Vault write (including `#43` `EditWorkItemDependency` and `#54` `CommitWorkItemBatch`) and on any immediate `inotify` event, and cleared whenever the target is missing or external Markdown fails validation.
+3. Preserved 100% of query semantics: every single post-fix query on `d502ba8` produced the exact same `page_sha256`, row count, and `has_more` flag as baseline `7174e31`.
 
-| Hot Query | Rows / `has_more` / Bytes | Verified `page_sha256` (Prefix, Baseline == Post-Fix) | Warm Snapshot P50 / P95 (`bca1a78`, ms, n=100) | Daemon IPC P50 / **P95** BEFORE (`7174e31`, ms, n=30) | Daemon IPC P50 / **P95** AFTER (`bca1a78`, ms, n=50) | CLI `--daemon` P50 / **P95** BEFORE (`7174e31`, ms, n=20) | CLI `--daemon` P50 / **P95** AFTER (`bca1a78`, ms, n=20) |
+| Hot Query | Rows / `has_more` / Bytes | Verified `page_sha256` (Prefix, Baseline == Post-Fix) | Warm Snapshot P50 / P95 (`d502ba8`, ms, n=100) | Daemon IPC P50 / **P95** BEFORE (`7174e31`, ms, n=30) | Daemon IPC P50 / **P95** AFTER (`d502ba8`, ms, n=50) | CLI `--daemon` P50 / **P95** BEFORE (`7174e31`, ms, n=20) | CLI `--daemon` P50 / **P95** AFTER (`d502ba8`, ms, n=20) |
 | --- | --- | --- | --- | --- | --- | --- | --- |
-| `preset_today` | 10 / `false` / 5,365 B | `189155fda5a4…` | 1.540 / 1.573 | 156.432 / **157.927** | 4.281 / **8.165** | 168.164 / **183.302** | 13.349 / **16.487** |
-| `preset_overdue` | 7 / `false` / 3,514 B | `21b0c3189b48…` | 1.510 / 2.929 | 156.973 / **173.295** | 4.121 / **9.677** | 170.013 / **186.004** | 12.813 / **16.440** |
-| `preset_next` | 50 / `true` / 20,090 B | `a7e7a290475a…` | 1.603 / 3.104 | 161.763 / **177.437** | 6.230 / **10.213** | 172.988 / **185.961** | 12.243 / **16.303** |
-| `preset_waiting` | 50 / `true` / 25,016 B | `497500f332f6…` | 1.702 / 3.462 | 162.327 / **177.422** | 5.901 / **9.115** | 169.374 / **184.576** | 15.858 / **19.355** |
-| `preset_completed` | 50 / `true` / 22,357 B | `b3908211c038…` | 1.607 / 1.775 | 157.996 / **174.860** | 4.293 / **7.981** | 169.637 / **185.938** | 15.141 / **17.409** |
-| `project_harbor_open` | 50 / `true` / 25,138 B | `e59681a39355…` | 1.659 / 1.686 | 161.653 / **176.256** | 6.694 / **11.190** | 169.137 / **184.431** | 15.589 / **20.435** |
-| `text_search_needle` | 40 / `false` / 16,814 B | `ea97bc08e931…` | 3.497 / 3.556 | 160.711 / **178.694** | 6.258 / **11.021** | 181.978 / **188.312** | 21.379 / **26.427** |
-| `grouped_open_hot` | 50 / `true` / 24,605 B | `60e052de0cfb…` | 1.671 / 3.167 | 159.968 / **175.247** | 5.747 / **9.156** | 169.063 / **187.409** | 13.905 / **18.663** |
+| `preset_today` | 10 / `false` / 5,365 B | `189155fda5a4…` | 1.537 / 1.564 | 156.432 / **157.927** | 5.154 / **7.612** | 168.164 / **183.302** | 8.746 / **11.427** |
+| `preset_overdue` | 7 / `false` / 3,514 B | `21b0c3189b48…` | 1.517 / 1.544 | 156.973 / **173.295** | 4.061 / **8.716** | 170.013 / **186.004** | 10.676 / **16.306** |
+| `preset_next` | 50 / `true` / 20,090 B | `a7e7a290475a…` | 1.597 / 3.079 | 161.763 / **177.437** | 5.000 / **8.445** | 172.988 / **185.961** | 13.129 / **15.076** |
+| `preset_waiting` | 50 / `true` / 25,016 B | `497500f332f6…` | 1.686 / 1.726 | 162.327 / **177.422** | 4.644 / **7.318** | 169.374 / **184.576** | 15.341 / **18.777** |
+| `preset_completed` | 50 / `true` / 22,357 B | `b3908211c038…` | 1.605 / 1.634 | 157.996 / **174.860** | 4.415 / **8.131** | 169.637 / **185.938** | 10.870 / **14.451** |
+| `project_harbor_open` | 50 / `true` / 25,138 B | `e59681a39355…` | 1.678 / 1.715 | 161.653 / **176.256** | 4.716 / **7.282** | 169.137 / **184.431** | 13.308 / **18.066** |
+| `text_search_needle` | 40 / `false` / 16,814 B | `ea97bc08e931…` | 3.547 / 3.598 | 160.711 / **178.694** | 9.014 / **15.143** | 181.978 / **188.312** | 16.449 / **22.959** |
+| `grouped_open_hot` | 50 / `true` / 24,605 B | `60e052de0cfb…` | 1.668 / 3.256 | 159.968 / **175.247** | 6.513 / **10.017** | 169.063 / **187.409** | 13.856 / **18.755** |
 
 **Raw samples preserved**:
 - Baseline (`7174e31`): [bench-baseline/summary.json](bench-baseline/summary.json), [bench-baseline/raw-rust-samples.jsonl](bench-baseline/raw-rust-samples.jsonl), [bench-baseline/raw-cli-daemon-samples.jsonl](bench-baseline/raw-cli-daemon-samples.jsonl)
-- Post-fix (`bca1a78`): [bench-after/summary.json](bench-after/summary.json), [bench-after/raw-rust-samples.jsonl](bench-after/raw-rust-samples.jsonl), [bench-after/raw-cli-daemon-samples.jsonl](bench-after/raw-cli-daemon-samples.jsonl)
+- Post-fix (`d502ba8`): [bench-after/summary.json](bench-after/summary.json), [bench-after/raw-rust-samples.jsonl](bench-after/raw-rust-samples.jsonl), [bench-after/raw-cli-daemon-samples.jsonl](bench-after/raw-cli-daemon-samples.jsonl)
 - Checksums: [logs.sha256](logs.sha256)
 
 ## 6. Deferred Scenarios for Phase 3 / Phase 4 & Runtime Convergence

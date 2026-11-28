@@ -1,0 +1,13 @@
+Evidence directory /var/tmp/mcbtodo-query-vault-link.nWcFq8ze/run.hu5OdVyG
+68fe96c967df16a00632bcba7f832289967d1e32461339775db03e4cc6b3dedc  /var/tmp/mcbtodo-query-vault-link.nWcFq8ze/run.hu5OdVyG/mcbtodo
+bdd2870329a28b3f1ac0a25af60020f28e1d7effd16beba5a2891c3298b9499a  /var/tmp/mcbtodo-query-vault-link.nWcFq8ze/run.hu5OdVyG/mcbtodo-daemon
+Config: /var/tmp/mcbtodo-query-vault-link.nWcFq8ze/run.hu5OdVyG/isolated/.config/mcbtodo/config.toml
+Vault: /var/tmp/mcbtodo-query-vault-link.nWcFq8ze/run.hu5OdVyG/isolated/.mcbtodo/vault
+After retarget
+before Past date
+retarget-daemon Alternate vault title
+retarget-local Alternate vault title
+After edit in new target
+after-edit-daemon Edited alternate title
+after-edit-local Edited alternate title
+exit=0
