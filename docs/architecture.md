@@ -65,10 +65,11 @@ Reminder 扫描使用该代际丢弃过期的扫描结果。
 Workflow、处理 Reminder 和 IPC。连接模式的 TUI 在后台查询 `VaultWatch`。
 `VaultWatcher` 同时监听 `projects`、`work-items`、`calendar`、`reminders`、`inbox`
 与 `.mcbtodo-work-item-migrations`。Daemon 的 `QueryWorkItems` 连接通道共享
-`WorkspaceService` 持有的 `QueryCache`：每次查询先以无去抖 `drain_immediate`
-检查内核 `inotify` 事件，Daemon 写入也会同步失效该缓存，因此未变更时直接复用
-已校验的内存 `Vault` 快照，而任何外部或 Daemon 写入都在下一次查询立即重载；
-当前 Markdown 无效时清空查询缓存并返回原有错误。其余客户端投影查询仍按请求
+`WorkspaceService` 持有的 `QueryCache`：每次查询先解析默认 Vault 的规范目录身份
+`（canonical_path, dev, ino）` 并以无去抖 `drain_immediate` 检查内核 `inotify` 事件，
+Daemon 写入也会同步失效该缓存，因此路径与内容未变更时直接复用已校验的内存 `Vault`
+快照，而任何符号链接重绑、目录替换、外部或 Daemon 写入都在下一次查询重建监听并
+立即重载；目标缺失或当前 Markdown 无效时清空查询缓存并返回原有错误。其余客户端投影查询仍按请求
 从当前 Markdown 加载校验后的数据。TUI 本地模式继续使用 Vault 的去抖监听。
 Workflow 的 `task.create` 和 WorkUnit 完成事件触发器仍绑定默认 Vault。Daemon 循环
 继续使用共享应用用例写入 Vault，由 Vault 写锁和修订令牌约束写入。

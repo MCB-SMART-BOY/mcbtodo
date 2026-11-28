@@ -1,11 +1,13 @@
 //! Owns the default Vault's watcher, validated snapshot, and query snapshot cache on the daemon loop.
 
 use std::{
+    fs,
+    path::{Path, PathBuf},
     sync::{Arc, Mutex},
     time::Duration,
 };
 
-use anyhow::{Context, Result};
+use anyhow::{Context, Result, ensure};
 use chrono_tz::Tz;
 use mcbtodo_application::{ReminderSummary, VaultCommands, project_reminders};
 use mcbtodo_platform::WorkspacePaths;
@@ -14,6 +16,38 @@ use mcbtodo_vault::{Vault, VaultWatcher};
 use uuid::Uuid;
 
 const VAULT_WATCH_POLL: Duration = Duration::from_secs(1);
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+struct VaultIdentity {
+    canonical: PathBuf,
+    dev: u64,
+    ino: u64,
+}
+
+fn resolve_vault_identity(root: &Path) -> Result<VaultIdentity> {
+    let canonical = root
+        .canonicalize()
+        .with_context(|| format!("opening vault {}", root.display()))?;
+    let meta = fs::metadata(&canonical)
+        .with_context(|| format!("inspecting vault {}", canonical.display()))?;
+    ensure!(
+        meta.is_dir(),
+        "expected a vault directory at {}",
+        canonical.display()
+    );
+    #[cfg(unix)]
+    let (dev, ino) = {
+        use std::os::unix::fs::MetadataExt;
+        (meta.dev(), meta.ino())
+    };
+    #[cfg(not(unix))]
+    let (dev, ino) = (0, 0);
+    Ok(VaultIdentity {
+        canonical,
+        dev,
+        ino,
+    })
+}
 
 pub struct WorkspaceService {
     paths: WorkspacePaths,
@@ -50,9 +84,11 @@ impl PublishedSnapshot {
 
 /// Shared read-only WorkItem query snapshot cache for the daemon connection lane.
 ///
-/// Uses an immediate (non-debounced) inotify watcher plus explicit write invalidation
-/// so hot WorkItem queries reuse the validated in-memory `Vault` while external edits,
-/// Daemon writes, and invalid Vault states are observed on the very next query.
+/// Tracks the resolved canonical directory identity `(canonical_path, dev, ino)`
+/// together with an immediate (non-debounced) inotify watcher and explicit write
+/// invalidation so hot WorkItem queries reuse the validated in-memory `Vault`,
+/// while symlink rebinds, directory replacements, external edits, Daemon writes,
+/// and invalid Vault targets are observed on the very next query.
 pub struct QueryCache {
     paths: WorkspacePaths,
     state: Mutex<QueryCacheState>,
@@ -60,6 +96,7 @@ pub struct QueryCache {
 
 struct QueryCacheState {
     watcher: Option<VaultWatcher>,
+    watched_identity: Option<VaultIdentity>,
     snapshot: Option<Arc<Vault>>,
     dirty: bool,
     generation: u64,
@@ -71,11 +108,16 @@ impl QueryCache {
     fn open(
         paths: WorkspacePaths,
         mut watcher: Option<VaultWatcher>,
+        mut watched_identity: Option<VaultIdentity>,
         initial: Option<Arc<Vault>>,
     ) -> Arc<Self> {
         let mut snapshot = None;
         let mut dirty = true;
-        if let (Some(vault), Some(watch)) = (initial, watcher.as_mut()) {
+        let current = resolve_vault_identity(&paths.vault_root()).ok();
+        if current.is_some()
+            && current == watched_identity
+            && let (Some(vault), Some(watch)) = (initial, watcher.as_mut())
+        {
             match watch.drain_immediate() {
                 Ok(false) => {
                     snapshot = Some(vault);
@@ -85,13 +127,18 @@ impl QueryCache {
                 Err(error) => {
                     eprintln!("mcbtodo-daemon: query snapshot watcher unavailable: {error:#}");
                     watcher = None;
+                    watched_identity = None;
                 }
             }
+        } else if current != watched_identity {
+            watcher = None;
+            watched_identity = None;
         }
         Arc::new(Self {
             paths,
             state: Mutex::new(QueryCacheState {
                 watcher,
+                watched_identity,
                 snapshot,
                 dirty,
                 generation: 0,
@@ -113,17 +160,35 @@ impl QueryCache {
     /// `QueryWorkItems` evaluates all calendar/date rules using the caller's
     /// `QueryContext` timezone rather than `Vault::timezone`, so one validated
     /// snapshot serves queries across any requested timezone as long as the
-    /// underlying Vault files have not changed.
+    /// resolved Vault identity and underlying files have not changed.
     pub fn snapshot(&self, timezone: Tz) -> Result<Arc<Vault>> {
+        let root = self.paths.vault_root();
+        let current = match resolve_vault_identity(&root) {
+            Ok(identity) => identity,
+            Err(error) => {
+                let mut state = self.state.lock().unwrap_or_else(|e| e.into_inner());
+                state.watcher = None;
+                state.watched_identity = None;
+                state.snapshot = None;
+                state.dirty = true;
+                return Err(error);
+            }
+        };
+
         let load_gen = {
             let mut state = self.state.lock().unwrap_or_else(|e| e.into_inner());
-            let mut watch_dirty = false;
-            if let Some(watcher) = state.watcher.as_mut() {
+            let identity_changed = state.watched_identity.as_ref() != Some(&current);
+            let mut watch_dirty = identity_changed;
+            if identity_changed {
+                state.watcher = None;
+                state.watched_identity = None;
+            } else if let Some(watcher) = state.watcher.as_mut() {
                 match watcher.drain_immediate() {
                     Ok(changed) => watch_dirty = changed,
                     Err(error) => {
                         eprintln!("mcbtodo-daemon: query snapshot watcher stopped: {error:#}");
                         state.watcher = None;
+                        state.watched_identity = None;
                         watch_dirty = true;
                     }
                 }
@@ -135,9 +200,15 @@ impl QueryCache {
             {
                 return Ok(Arc::clone(vault));
             }
-            // Prepare watcher before loading so edits during the load are captured.
+            // Prepare watcher on the current resolved target before loading so
+            // edits during the load are captured.
             if state.watcher.is_none() {
-                state.watcher = VaultWatcher::new(&self.paths.vault_root()).ok();
+                if let Ok(watcher) = VaultWatcher::new(&current.canonical) {
+                    state.watcher = Some(watcher);
+                    state.watched_identity = Some(current.clone());
+                } else {
+                    state.watched_identity = None;
+                }
             } else if let Some(watcher) = state.watcher.as_mut() {
                 let _ = watcher.drain_immediate();
             }
@@ -146,10 +217,9 @@ impl QueryCache {
             state.generation
         };
 
-        let root = self.paths.vault_root();
         let vault = Arc::new(
-            Vault::load(&root, timezone)
-                .with_context(|| format!("loading Vault at {}", root.display()))?,
+            Vault::load(&current.canonical, timezone)
+                .with_context(|| format!("loading Vault at {}", current.canonical.display()))?,
         );
 
         {
@@ -158,7 +228,12 @@ impl QueryCache {
             {
                 state.loads = state.loads.saturating_add(1);
             }
-            if state.generation == load_gen
+            let same_target = resolve_vault_identity(&root)
+                .ok()
+                .is_some_and(|after| after == current);
+            if same_target
+                && state.generation == load_gen
+                && state.watched_identity.as_ref() == Some(&current)
                 && let Some(watcher) = state.watcher.as_mut()
             {
                 match watcher.drain_immediate() {
@@ -174,6 +249,7 @@ impl QueryCache {
                     Err(error) => {
                         eprintln!("mcbtodo-daemon: query snapshot watcher stopped: {error:#}");
                         state.watcher = None;
+                        state.watched_identity = None;
                         state.snapshot = None;
                         state.dirty = true;
                     }
@@ -199,7 +275,11 @@ impl WorkspaceService {
                 None
             }
         };
-        let query_watcher = VaultWatcher::new(&paths.vault_root()).ok();
+        let initial_identity = resolve_vault_identity(&paths.vault_root()).ok();
+        let query_watcher = initial_identity
+            .as_ref()
+            .and_then(|identity| VaultWatcher::new(&identity.canonical).ok());
+        let watched_identity = query_watcher.as_ref().and(initial_identity);
         let snapshot = match PublishedSnapshot::load(&paths, 0) {
             Ok(snapshot) => Some(snapshot),
             Err(error) => {
@@ -208,7 +288,7 @@ impl WorkspaceService {
             }
         };
         let initial = snapshot.as_ref().map(|snap| Arc::clone(&snap._vault));
-        let query_cache = QueryCache::open(paths.clone(), query_watcher, initial);
+        let query_cache = QueryCache::open(paths.clone(), query_watcher, watched_identity, initial);
         Self {
             paths,
             watcher,
@@ -272,7 +352,6 @@ impl WorkspaceService {
         }
         // IPC subscribers must see failed validation and the subsequent repair.
         self.watch_version = Uuid::new_v4();
-        self.query_cache.invalidate();
         let generation = self.reminder_snapshot().0.wrapping_add(1);
         match PublishedSnapshot::load(&self.paths, generation) {
             Ok(snapshot) => {
