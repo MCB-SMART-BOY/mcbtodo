@@ -166,11 +166,16 @@ impl QueryCache {
     /// snapshot serves queries across any requested timezone as long as the
     /// resolved Vault identity and underlying files have not changed.
     pub fn snapshot(&self, timezone: Tz) -> Result<Arc<Vault>> {
+        self.snapshot_with_hook(timezone, || {})
+    }
+
+    fn snapshot_with_hook(&self, timezone: Tz, after_load: impl FnOnce()) -> Result<Arc<Vault>> {
         let root = self.paths.vault_root();
         let current = match resolve_vault_identity(&root) {
             Ok(identity) => identity,
             Err(error) => {
                 let mut state = self.state.lock().unwrap_or_else(|e| e.into_inner());
+                state.generation = state.generation.wrapping_add(1);
                 state.watcher = None;
                 state.watched_identity = None;
                 state.snapshot = None;
@@ -184,13 +189,19 @@ impl QueryCache {
             let identity_changed = state.watched_identity.as_ref() != Some(&current);
             let mut watch_dirty = identity_changed;
             if identity_changed {
+                state.generation = state.generation.wrapping_add(1);
                 state.watcher = None;
                 state.watched_identity = None;
             } else if let Some(watcher) = state.watcher.as_mut() {
                 match watcher.drain_immediate() {
-                    Ok(changed) => watch_dirty = changed,
+                    Ok(true) => {
+                        state.generation = state.generation.wrapping_add(1);
+                        watch_dirty = true;
+                    }
+                    Ok(false) => {}
                     Err(error) => {
                         eprintln!("mcbtodo-daemon: query snapshot watcher stopped: {error:#}");
+                        state.generation = state.generation.wrapping_add(1);
                         state.watcher = None;
                         state.watched_identity = None;
                         watch_dirty = true;
@@ -207,6 +218,7 @@ impl QueryCache {
             // Prepare watcher on the current resolved target before loading so
             // edits during the load are captured.
             if state.watcher.is_none() {
+                state.generation = state.generation.wrapping_add(1);
                 if let Ok(watcher) = VaultWatcher::new(&current.canonical) {
                     state.watcher = Some(watcher);
                     state.watched_identity = Some(current.clone());
@@ -214,7 +226,18 @@ impl QueryCache {
                     state.watched_identity = None;
                 }
             } else if let Some(watcher) = state.watcher.as_mut() {
-                let _ = watcher.drain_immediate();
+                match watcher.drain_immediate() {
+                    Ok(true) => {
+                        state.generation = state.generation.wrapping_add(1);
+                    }
+                    Ok(false) => {}
+                    Err(error) => {
+                        eprintln!("mcbtodo-daemon: query snapshot watcher stopped: {error:#}");
+                        state.generation = state.generation.wrapping_add(1);
+                        state.watcher = None;
+                        state.watched_identity = None;
+                    }
+                }
             }
             state.snapshot = None;
             state.dirty = true;
@@ -225,6 +248,7 @@ impl QueryCache {
             Vault::load(&current.canonical, timezone)
                 .with_context(|| format!("loading Vault at {}", current.canonical.display()))?,
         );
+        after_load();
 
         {
             let mut state = self.state.lock().unwrap_or_else(|e| e.into_inner());
@@ -246,12 +270,15 @@ impl QueryCache {
                         state.dirty = false;
                     }
                     Ok(true) => {
-                        // A write happened concurrently during Vault::load; do not cache.
+                        // A write happened concurrently during Vault::load; advance
+                        // generation so no concurrent stale loader can publish.
+                        state.generation = state.generation.wrapping_add(1);
                         state.snapshot = None;
                         state.dirty = true;
                     }
                     Err(error) => {
                         eprintln!("mcbtodo-daemon: query snapshot watcher stopped: {error:#}");
+                        state.generation = state.generation.wrapping_add(1);
                         state.watcher = None;
                         state.watched_identity = None;
                         state.snapshot = None;
