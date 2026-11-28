@@ -24,7 +24,7 @@ use crate::notifications::{DesktopNotifications, reminders::ReminderPoller};
 use crate::runtime::Runtime;
 use crate::timer::Timer;
 use crate::worker_process::LinuxWorkerLauncher;
-use crate::workspace_service::WorkspaceService;
+use crate::workspace_service::{QueryCache, WorkspaceService};
 
 mod connection;
 
@@ -196,14 +196,12 @@ impl Server {
             }
         } else {
             match self.endpoint.listener.accept() {
-                Ok((stream, _)) => {
-                    match Connection::start(stream, self.workspace.paths().clone()) {
-                        Ok(connection) => self.connection = Some(connection),
-                        Err(error) => {
-                            eprintln!("mcbtodo-daemon: starting local connection: {error}")
-                        }
+                Ok((stream, _)) => match Connection::start(stream, self.workspace.query_cache()) {
+                    Ok(connection) => self.connection = Some(connection),
+                    Err(error) => {
+                        eprintln!("mcbtodo-daemon: starting local connection: {error}")
                     }
-                }
+                },
                 Err(error)
                     if matches!(
                         error.kind(),
@@ -241,7 +239,7 @@ impl Server {
                 revision,
                 deadline,
             } => create_in_vault(
-                self.workspace.paths(),
+                &self.workspace,
                 "Deadline",
                 id,
                 |commands| commands.try_set_deadline(id, deadline, &revision),
@@ -268,7 +266,7 @@ impl Server {
                 prerequisites,
                 revision,
             } => create_in_vault(
-                self.workspace.paths(),
+                &self.workspace,
                 "WorkUnit dependencies",
                 target,
                 |commands| {
@@ -281,7 +279,7 @@ impl Server {
                 project_id,
                 inbox_revision,
             } => create_in_vault(
-                self.workspace.paths(),
+                &self.workspace,
                 "Inbox assignment",
                 inbox_id,
                 |commands| commands.try_triage_inbox_entry(inbox_id, project_id, &inbox_revision),
@@ -293,7 +291,7 @@ impl Server {
                 project_revision,
                 title,
             } => create_in_vault(
-                self.workspace.paths(),
+                &self.workspace,
                 "Task",
                 task_id,
                 |commands| {
@@ -308,7 +306,7 @@ impl Server {
                 priority,
                 tags,
             } => create_in_vault(
-                self.workspace.paths(),
+                &self.workspace,
                 "WorkItem",
                 item_id,
                 |commands| {
@@ -333,7 +331,7 @@ impl Server {
                 placement,
                 expected_revision,
             } => create_in_vault(
-                self.workspace.paths(),
+                &self.workspace,
                 "WorkItem",
                 item_id,
                 |commands| {
@@ -357,7 +355,7 @@ impl Server {
                 revision,
                 status,
             } => write_in_vault(
-                self.workspace.paths(),
+                &self.workspace,
                 "WorkItem status",
                 item_id,
                 |commands| commands.set_work_item_status(item_id, &revision, status, true),
@@ -372,26 +370,11 @@ impl Server {
                 revision,
                 edit,
             } => write_in_vault(
-                self.workspace.paths(),
+                &self.workspace,
                 "WorkItem planning",
                 item_id,
                 |commands| commands.edit_work_item_planning(item_id, &revision, edit, true),
                 |document, synced| Response::WorkItemPlanningEdited {
-                    item_id,
-                    revision: document.revision.digest(),
-                    synced,
-                },
-            ),
-            Request::EditWorkItemDependency {
-                item_id,
-                revision,
-                edit,
-            } => write_in_vault(
-                self.workspace.paths(),
-                "WorkItem dependency",
-                item_id,
-                |commands| commands.edit_work_item_dependency(item_id, &revision, edit, true),
-                |document, synced| Response::WorkItemDependencyEdited {
                     item_id,
                     revision: document.revision.digest(),
                     synced,
@@ -402,7 +385,7 @@ impl Server {
                 revision,
                 patch,
             } => write_in_vault(
-                self.workspace.paths(),
+                &self.workspace,
                 "WorkItem properties",
                 item_id,
                 |commands| commands.patch_work_item(item_id, &revision, patch, true),
@@ -412,6 +395,48 @@ impl Server {
                     synced,
                 },
             ),
+            Request::EditWorkItemDependency {
+                item_id,
+                revision,
+                edit,
+            } => write_in_vault(
+                &self.workspace,
+                "WorkItem dependency",
+                item_id,
+                |commands| commands.edit_work_item_dependency(item_id, &revision, edit, true),
+                |document, synced| Response::WorkItemDependencyEdited {
+                    item_id,
+                    revision: document.revision.digest(),
+                    synced,
+                },
+            ),
+            Request::PreviewWorkItemBatch { selection } => {
+                let preview = (|| -> Result<Response> {
+                    let selection = serde_json::from_value(selection)?;
+                    let preview = self
+                        .workspace
+                        .commands()?
+                        .review_work_item_batch(selection)?;
+                    Ok(Response::WorkItemBatchPreview {
+                        preview: serde_json::to_value(preview)?,
+                    })
+                })();
+                preview.unwrap_or_else(batch_error)
+            }
+            Request::CommitWorkItemBatch { confirmation } => {
+                let receipt = (|| -> Result<Response> {
+                    let confirmation = serde_json::from_value(confirmation)?;
+                    let receipt = self
+                        .workspace
+                        .commands()?
+                        .commit_work_item_batch(confirmation, true)?;
+                    self.workspace.invalidate_query_cache();
+                    Ok(Response::WorkItemBatchCommitted {
+                        receipt: serde_json::to_value(receipt)?,
+                    })
+                })();
+                receipt.unwrap_or_else(batch_error)
+            }
             Request::CreateAllDayEvent {
                 event_id,
                 title,
@@ -428,7 +453,7 @@ impl Server {
                     }
                 };
                 create_in_vault(
-                    self.workspace.paths(),
+                    &self.workspace,
                     "All-day event",
                     event_id,
                     |commands| commands.try_create_all_day_event(event_id, span, title),
@@ -456,7 +481,7 @@ impl Server {
                     ProjectDates::Deadline { due } => ("Deadline", ProjectPlan::Deadline(due)),
                 };
                 create_in_vault(
-                    self.workspace.paths(),
+                    &self.workspace,
                     label,
                     project_id,
                     |commands| commands.try_create_planned_project(project_id, plan, title),
@@ -469,7 +494,7 @@ impl Server {
                 title,
                 at,
             } => create_in_vault(
-                self.workspace.paths(),
+                &self.workspace,
                 "Reminder",
                 reminder_id,
                 |commands| commands.try_create_one_time_reminder(reminder_id, target_id, at, title),
@@ -484,7 +509,7 @@ impl Server {
                 start,
                 end,
             } => create_in_vault(
-                self.workspace.paths(),
+                &self.workspace,
                 "Time block",
                 work_unit_id,
                 |commands| {
@@ -561,6 +586,26 @@ impl Server {
     }
 }
 
+fn batch_error(error: anyhow::Error) -> Response {
+    let busy = error.chain().any(|cause| {
+        cause
+            .downcast_ref::<io::Error>()
+            .is_some_and(|error| error.kind() == io::ErrorKind::WouldBlock)
+    });
+    Response::Error {
+        code: if busy {
+            ErrorCode::Conflict
+        } else {
+            ErrorCode::InvalidRequest
+        },
+        message: if busy {
+            "Vault is busy · no selected documents written".into()
+        } else {
+            format!("{error:#}").chars().take(1024).collect()
+        },
+    }
+}
+
 fn query_calendar(
     paths: &WorkspacePaths,
     start: NaiveDate,
@@ -596,7 +641,7 @@ fn query_calendar(
 }
 
 fn query_work_items(
-    paths: &WorkspacePaths,
+    query_cache: &QueryCache,
     timezone: &str,
     as_of: chrono::DateTime<chrono::Utc>,
     preset: Option<&str>,
@@ -620,8 +665,9 @@ fn query_work_items(
             };
         }
     };
-    let result = VaultQueries::new(paths.vault_root(), timezone)
-        .query_work_items(&query, context)
+    let result = query_cache
+        .snapshot(timezone)
+        .and_then(|vault| work_query::query_work_items(&vault, &query, context))
         .and_then(|page| Ok(serde_json::from_slice(page.json())?));
     match result {
         Ok(page) => Response::WorkItemQuery { page },
@@ -800,22 +846,23 @@ fn preview_work_unit_dependency_change(
 }
 
 fn create_in_vault(
-    paths: &WorkspacePaths,
+    workspace: &WorkspaceService,
     label: &str,
     id: Uuid,
     create: impl FnOnce(VaultCommands) -> Result<PersistedDocument, WriteError>,
     created: impl FnOnce(bool) -> Response,
 ) -> Response {
-    write_in_vault(paths, label, id, create, |_, synced| created(synced))
+    write_in_vault(workspace, label, id, create, |_, synced| created(synced))
 }
 
 fn write_in_vault(
-    paths: &WorkspacePaths,
+    workspace: &WorkspaceService,
     label: &str,
     id: Uuid,
     write: impl FnOnce(VaultCommands) -> Result<PersistedDocument, WriteError>,
     written: impl FnOnce(PersistedDocument, bool) -> Response,
 ) -> Response {
+    let paths = workspace.paths();
     let timezone = match paths.load_config() {
         Ok(config) => config.timezone,
         Err(error) => {
@@ -829,8 +876,12 @@ fn write_in_vault(
         }
     };
     let error = match write(VaultCommands::new(paths.vault_root(), timezone)) {
-        Ok(document) => return written(document, true),
+        Ok(document) => {
+            workspace.invalidate_query_cache();
+            return written(document, true);
+        }
         Err(WriteError::PublishedButNotSynced { document, source }) => {
+            workspace.invalidate_query_cache();
             if document.id != id {
                 eprintln!(
                     "mcbtodo-daemon: syncing related document {}: {source}",

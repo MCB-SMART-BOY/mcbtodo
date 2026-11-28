@@ -303,6 +303,21 @@ previous menu.
   at 28×6. Tab changes the active field and Enter saves the patch. On
   conflict the editor retains the draft and the query refreshes behind it.
   [Search and editing contract](workitem-query.md#文字搜索)
+- In a WorkItem query workspace, `Space` toggles `[x]` marks on up to 16 rows
+  across filter switches, capturing each row's observed revision and page digest
+  without silently replacing it on filter switches or reloads. When marked rows
+  are hidden by the active filter, the panel title and feedback show the total
+  and hidden mark counts (`N marked (M hidden)`) alongside explicit `c` and
+  `:work-batch clear` clearing controls. `:work-batch` opens a scrollable review
+  modal showing each target UUID, title, field/status/parent/Project change,
+  affected descendant count, and displayed/current/proposed revisions.
+  Confirmable previews display `Enter confirm  Esc cancel`; Escape cancels
+  without writing and preserves the marks, while Enter submits the bound
+  approval, clears marks on success, reloads the query, and displays the
+  per-UUID receipt or conflict review. In-memory 28×6 monochrome tests verify
+  single-page and cross-filter marking, hidden-mark counts and clearing,
+  preview footer layout, cancellation with zero writes, and confirmation.
+  [Batch and move contract](workitem-query.md#批量操作结构移动与恢复)
 
 `theme.rs` defines background, surface, active surface, border, focus border,
 primary, secondary and muted text, accent, success, warning, error, selection,

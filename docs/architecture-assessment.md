@@ -6,6 +6,73 @@ evidence is a snapshot and must be refreshed when acceptance checks change;
 documentation ownership and synchronization rules are in
 [`docs/README.md`](README.md).
 
+## Phase 2 joint acceptance (2026-11-28)
+
+On Linux AArch64 (20-core Cortex-X925/A725, 120 GiB RAM, Rust 1.100.0), branch
+`MCB-SMART-BOY/phase2-joint-acceptance` integrated the accepted Phase 2
+successors (`#54` `3f0fd95`), all slices from product preflight `ca20ceb`
+(`#47` explicit migration apply `fef3d7e`, `#25` large daemon calendar IPC
+streaming `b529aff`, `#49` TUI calendar Esc-back `f20bdea`, and `#43`
+cross-project native WorkItem dependencies `bca1a78`), the §18 10,244-WorkItem
+deterministic benchmark fixture (`#40` `7174e31`), and the Daemon
+query-snapshot cache with canonical Vault identity `(canonical_path, dev, ino)`
+validation and watched-target startup seed binding (`0fc22ca` + `d502ba8` +
+`841f9da`). Runtime convergence (`f04c9c5`: Application/Action Registry/Effect
+Receipts) remains scoped to its dedicated follow-on task.
+
+- **Integrated regressions, slice verifiers & Phase 1 migration (`841f9da` / `bca1a78`)**:
+  All 17 isolated suites exited `0` with temporary `HOME`/Vault copies and
+  untouched fixtures: `MCBTODO_REQUIRE_SANDBOX=1 cargo xtask check` (**819
+  tests**, including startup A→B→A seed rejection and symlink/directory rebind
+  tests), `cargo xtask agent validate`, `examples/vault` validation,
+  `smoke --sandbox`, `smoke-workflow-history`, `smoke-vault-journey`,
+  `smoke-work-query` (including `#54` dual-route cross-filter A/B marks,
+  hidden-mark guards, external edit rejection with zero writes, and fresh
+  re-mark publish), `#43` `evidence/native-workitem-dependencies/verify.mjs`
+  (`explicit-vault` + `default-daemon`), `#47` `workitem-migration-apply` and
+  `workitem-migration-preview` verifiers, `mcbtodo-vault` migration
+  fault-injection tests, 10,244-WorkItem `native-migration-replay.sh`,
+  `#25`/`#49` standalone and Daemon-connected Calendar PTY cross-month Esc-back
+  & `28×6` resize checks on the 10,244-WorkItem Vault, Chief's `#25` historical
+  month replay on release SHA `bca1a78` (`2022-06` 2 frames / 508 rows,
+  `2020-01` 2 frames / 336 rows, real PTY, legacy Day/Week clients, and Vault
+  digests), the 16-check mixed v1/v2 fixture + 17-action personal todo path
+  verifier, and the default-Vault symlink-rebind repro (`exit=1` before
+  `d502ba8`, `exit=0` on `841f9da`).
+- **§18 10,244-WorkItem performance & >50 ms P95 fix**: On the deterministic
+  10,244-WorkItem dataset (`normalized_tree_sha256 = 8e7d8daa…`, `as_of =
+  2027-02-05T02:00:00Z`, `Asia/Shanghai`), index/snapshot build (`Vault::load`,
+  n=20) measured P50 **146.436 ms** / P95 **147.529 ms**, and warm in-process
+  queries across 8 hot queries (`today`, `overdue`, `next`, `waiting`,
+  `completed`, `project_harbor_open`, `text_search_needle`, `grouped_open_hot`,
+  n=100 each) measured **1.532–3.653 ms P95**. On baseline `7174e31`, Daemon
+  IPC (`daemon_client::query_work_items`, n=30) measured **157.927–178.694 ms
+  P95** (and CLI `--daemon`, n=20, **183.302–188.312 ms P95**) because the
+  Daemon reloaded `Vault::load` from disk on every IPC query and `VaultWatcher`
+  did not watch `work-items/`. Adding `QueryCache` with immediate `inotify`,
+  canonical Vault identity validation, and watched-target startup seed binding
+  (`0fc22ca` + `d502ba8` + `841f9da`) reduced Daemon IPC P95 to
+  **7.912–12.104 ms** (n=50) and CLI `--daemon` P95 to **13.948–21.265 ms**
+  (n=20) while preserving bit-identical `page_sha256` digests and immediate
+  read-after-write/rebind/error consistency.
+- **Deferred to Phase 3/4**: Runtime convergence (`f04c9c5`), unified command
+  palette / action registry, body full-text/FTS5 search, archive
+  unsealing/tombstones, inbox-linked v1 Task migration, native WorkItem
+  calendar time-blocking / recurring rules / focus timer & workflow triggers,
+  incremental single-file index updates, and non-Linux daemon parity.
+  [Phase 2 joint acceptance report and raw logs](../evidence/phase2-joint-acceptance/report.md)
+
+## Native WorkItem performance fixture (2026-11-25)
+
+The §18 fixture produced 10,240 native WorkItems, four legacy controls and five
+Projects in two isolated Vaults with equal normalized tree digests. The rebuilt
+Linux AArch64 #34 release CLI exported the full native and mixed WorkItem UUID
+sets, and its MCP project tool exported all five Project UUIDs. A real PTY
+verified calendar, search and focused Outline output. The pinned fixture and
+replay instructions are in the [benchmark guide](../benchmarks/native-workitems/README.md).
+Performance thresholds and post-write timings are evaluated against the joint
+Phase 2/3/8 candidates.
+
 ## Workspace source audit (2026-11-23)
 
 This review traced the checked-out source. The CI runs and smoke results
@@ -2508,3 +2575,29 @@ protects an occupied destination. External editors can change the filesystem
 between checks. A receipt records the publication observed by the Daemon
 at that time. Power-loss testing and reconciliation of scripts, Agent
 operations or other external effects remain outside this acceptance.
+
+## WorkItem batch operations, structural moves, and recovery (2026-11-28)
+
+CLI and TUI share `mcbtodo_application::work_item_batch` to bind 1–16 selected
+UUIDs to their observed query page digest(s), revisions, parent links, and
+effective Projects—supporting both single-page and cross-filter selections
+without silently replacing an observed revision. In the TUI query workspace,
+marks persist across filter switches with visible hidden-mark counts and
+explicit `c` / `:work-batch clear` controls. Preview validates every target on
+a read-only snapshot without acquiring the writer lock; confirmation
+revalidates targets and guards under the existing Vault writer lock (via
+additive Daemon IPC on the Linux default Vault, returning `Conflict` when
+busy), rejects conflicts with zero writes, and otherwise publishes a valid
+atomic-replacement prefix with per-UUID dispositions. Status transitions and
+recovery reuse Phase 1 lifecycle and dependency rules, preserving UUID, links,
+`workflow_revision`, recorded `evidence`, and Markdown body. [Batch and move contract](workitem-query.md#批量操作结构移动与恢复)
+
+On Linux AArch64, `cargo xtask check` passed 800 tests, including focused
+Application (single-page and cross-filter), Vault prefix-failure/lock, and TUI
+28×6 monochrome tests. Both external and Daemon-connected PTYs and CLI
+subprocesses exercised single-page and cross-filter selection, visible hidden
+counts and clearing, preview, cancellation, concurrent stale rejection (both
+visible and hidden targets) with zero writes and fresh retry across mixed v1/v2
+records, cycle/wrong-Project/archived rejections, subtree moves with descendant
+inheritance, and recovery verified after reopening a fresh PTY.
+[Report and logs](../evidence/workitem-batch-move-recovery/report.md)

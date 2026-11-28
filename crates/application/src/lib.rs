@@ -3,6 +3,7 @@
 mod completion_export;
 pub mod graph_diff;
 pub mod proposal;
+pub mod work_item_batch;
 pub mod work_query;
 mod workflow;
 pub mod workflow_execution;
@@ -109,6 +110,31 @@ pub fn work_item_evidence_in_snapshot(vault: &Vault, id: Id) -> Option<WorkItemE
 }
 
 impl VaultCommands {
+    pub fn patch_work_item(
+        &self,
+        id: Id,
+        revision: &str,
+        patch: WorkItemPatch,
+        nonblocking: bool,
+    ) -> Result<PersistedDocument, WriteError> {
+        VaultStore::new(&self.root, self.timezone).patch_work_item(id, revision, patch, nonblocking)
+    }
+
+    pub fn edit_work_item_dependency(
+        &self,
+        id: Id,
+        revision: &str,
+        edit: WorkItemDependencyEdit,
+        nonblocking: bool,
+    ) -> Result<PersistedDocument, WriteError> {
+        VaultStore::new(&self.root, self.timezone).edit_work_item_dependency(
+            id,
+            revision,
+            edit,
+            nonblocking,
+        )
+    }
+
     pub fn apply_work_item_migration(
         &self,
         reviewed: mcbtodo_vault::ReviewedWorkItemMigration,
@@ -133,31 +159,6 @@ impl VaultCommands {
             rollback,
             verify_workspace,
         )
-    }
-
-    pub fn edit_work_item_dependency(
-        &self,
-        id: Id,
-        revision: &str,
-        edit: WorkItemDependencyEdit,
-        nonblocking: bool,
-    ) -> Result<PersistedDocument, WriteError> {
-        VaultStore::new(&self.root, self.timezone).edit_work_item_dependency(
-            id,
-            revision,
-            edit,
-            nonblocking,
-        )
-    }
-
-    pub fn patch_work_item(
-        &self,
-        id: Id,
-        revision: &str,
-        patch: WorkItemPatch,
-        nonblocking: bool,
-    ) -> Result<PersistedDocument, WriteError> {
-        VaultStore::new(&self.root, self.timezone).patch_work_item(id, revision, patch, nonblocking)
     }
 
     pub fn edit_work_item_planning(

@@ -160,8 +160,30 @@ pub(crate) fn set_work_item_dependencies(source: &str, expected: &WorkItem) -> R
     };
     ensure!(
         parsed == *expected,
-        "dependency edit changed other WorkItem data"
+        "depends_on edit changed other WorkItem data"
     );
+    Ok(updated)
+}
+
+pub(crate) fn move_work_item(
+    source: &str,
+    item: &WorkItem,
+    links: mcbtodo_domain::WorkItemLinks,
+) -> Result<String> {
+    let mut updated = source.to_owned();
+    if item.parent_id != links.parent_id {
+        updated = patch_field(&updated, "parent_id", &links.parent_id)?;
+    }
+    if item.project_id != links.project_id {
+        updated = patch_field(&updated, "project_id", &links.project_id)?;
+    }
+    let (_, Metadata::WorkItem(parsed)) = parse(&updated)? else {
+        anyhow::bail!("expected a native WorkItem after moving");
+    };
+    let mut expected = item.clone();
+    expected.parent_id = links.parent_id;
+    expected.project_id = links.project_id;
+    ensure!(parsed == expected, "move changed other WorkItem data");
     Ok(updated)
 }
 

@@ -11,14 +11,6 @@ use crate::{
     time::{Deadline, ZonedMoment},
 };
 
-/// A single edit to the prerequisites of an existing native WorkItem.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
-pub struct WorkItemDependencyEdit {
-    pub operation: DependencyOperation,
-    pub prerequisite_id: Id,
-}
-
 /// A patch to the properties of one displayed WorkItem. Identity, placement,
 /// status and relationships are outside the property editor's contract.
 #[derive(Debug, Default, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -60,6 +52,23 @@ pub struct WorkItemPatch {
         skip_serializing_if = "Option::is_none"
     )]
     pub deadline: Option<WorkItemFieldEdit<Deadline>>,
+}
+
+/// A change applied to the explicit selected rows of one WorkItem query page.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "operation", rename_all = "snake_case", deny_unknown_fields)]
+pub enum WorkItemBatchChange {
+    Patch { patch: WorkItemPatch },
+    Status { status: WorkItemStatus },
+    Move { destination: WorkItemDestination },
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
+pub enum WorkItemDestination {
+    Independent,
+    Project { id: Id },
+    Parent { id: Id },
 }
 
 fn present_deadline<'de, D: serde::Deserializer<'de>>(
@@ -122,6 +131,14 @@ impl<T> WorkItemFieldEdit<T> {
 pub struct WorkItemPlan {
     pub start: DateTime<FixedOffset>,
     pub end: DateTime<FixedOffset>,
+}
+
+/// A single edit to the prerequisites of an existing native WorkItem.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct WorkItemDependencyEdit {
+    pub operation: DependencyOperation,
+    pub prerequisite_id: Id,
 }
 
 /// One explicit planning change. Set operations require a value on the wire.

@@ -10,7 +10,8 @@ pub use migration::{
 };
 pub use migration_preview::WorkItemMigrationPreview;
 pub use persistence::{
-    AddWorkUnitGraph, BindWorkflow, CaptureInboxEntry, CaptureTask, CompleteWorkUnit, CreateEvent,
+    AddWorkUnitGraph, BatchCommit, BatchDisposition, BatchReview, BatchRow, BatchTarget,
+    BatchValues, BindWorkflow, CaptureInboxEntry, CaptureTask, CompleteWorkUnit, CreateEvent,
     CreateProject, CreateReminder, CreateTimeBlock, CreateWorkItem, CreateWorkUnit,
     GRAPH_STAGE_PREFIX, MaterializeTaskOccurrences, NewWorkUnit, PersistedDocument, Revision,
     SetDeadline, SetWorkUnitDependencies, TaskEffectEvent, TaskEffectObservation, TaskEffectTarget,

@@ -277,6 +277,9 @@ pub(in crate::tui) fn help(keys: &Keymap) -> Vec<String> {
         format!("{command}work-item evidence   Read selected WorkItem's recorded Evidence"),
         format!("{command}work-query [at RFC3339] today|overdue|next|waiting|completed|json SPEC"),
         "Work query: ↑↓/jk move, r refresh, Esc close".into(),
+        format!(
+            "Space marks rows across filters; c clears marks. {command}work-batch patch JSON|status STATUS|restore|move DESTINATION|clear"
+        ),
         format!("{command}saved-view   List built-in and saved WorkItem queries"),
         format!("{command}saved-view open ID [RFC3339]   Reopen with a live or fixed clock"),
         format!("{command}saved-view create ID NAME | JSON   Create a named query"),

@@ -66,6 +66,31 @@ mcbtodo vault patch-work-item --id UUID --revision REVISION \
 
 `estimate`、`deadline`、`plan` 使用 `{"operation":"set","value":…}` 或 `{"operation":"clear"}`。`estimate` 的值为正整数，`deadline` 沿用查询行的日期或带时区时刻结构，`plan` 的值为 `{"start":"RFC3339","end":"RFC3339"}`。省略字段表示沿用当前值。身份、归属和关系字段超出补丁范围。CLI 拒绝未知字段、不支持的字段和过期 revision，整笔补丁由一次写入发布。若被编辑的日期或计划映射含有额外 YAML 字段，应用会拒绝替换以保留原数据。
 
+## 批量操作、结构移动与恢复
+
+在查询工作区内可跨筛选累计选取 1–16 个已展示目标执行属性批量补丁、状态变更、恢复或结构移动。每个标记固定记录它被标记时所在查询页的摘要及目标行的 UUID、原观察 revision、直接父项与有效 Project；切换筛选或刷新页面不会静默换用新 revision，也不会在确认时重跑查询。
+
+- TUI 在查询结果中用 `Space` 标记或取消标记行（显示 `[x]`，最多 16 项）。在同一查询工作区内切换到不含已标记项的新筛选时，已标记项及其原观察 revision 继续保留，面板标题与状态栏显示总标记数与隐藏标记数（如 `2 marked (1 hidden)`），并提供 `c` 快捷键与 `:work-batch clear` 显式清除入口。输入 `:work-batch patch JSON`、`:work-batch status STATUS`、`:work-batch restore` 或 `:work-batch move independent|project UUID|parent UUID` 打开审阅弹窗。弹窗展示每个目标（含隐藏项）的 UUID、标题、字段/状态/父项/Project 变动、受影响后代数量以及原显示/当前/拟议 revision。审阅通过时按 `Enter` 确认提交（成功后清除标记），按 `Esc` 取消且不写入任何文档；审阅拒绝或回执态仅支持滚动和 `Esc` 返回。
+- CLI 从一次或多次 `query --json` 保存的结果页生成预览并确认（`--query-page` 可重复，上限 16 页；若同一 UUID 在不同页中 revision 或归属不一致则直接拒绝，不静默替换）：
+
+```sh
+mcbtodo query --search 'Past date' --json > page-a.json
+mcbtodo query --search 'Across midnight' --json > page-b.json
+mcbtodo vault work-item batch-preview --query-page page-a.json --query-page page-b.json \
+  --select UUID1 --select UUID2 \
+  --change-json '{"operation":"patch","patch":{"priority":"high"}}' > preview.json
+mcbtodo vault work-item batch-confirm --preview preview.json
+```
+
+`--change-json` 上限 4 KiB，支持 `patch`（复用单行属性补丁 schema 规则）、`status`（仅原生 v2 WorkItem，复用 Phase 1 生命周期与依赖完成校验）和 `move`（仅原生 v2 WorkItem，目标为 `{"kind":"independent"}`、`{"kind":"project","id":"UUID"}` 或 `{"kind":"parent","id":"UUID"}`）。
+
+每个目标均明确验证：
+- 陈旧 revision、有效 Project/父项漂移、重复 UUID、身份冲突（目标被删除或被非 WorkItem 文档占用）、跨 Vault 重放或篡改预览均在写锁预检阶段整批拒绝，不写入任何选定文档。
+- 结构移动校验目标存在性、禁止自父项与父项循环、禁止错误 Project UUID 或将 Project 用作父项、校验已显式声明 `project_id` 的后代不与新有效 Project 冲突，并在预览报告受影响后代数量；仅修改被移动项自身文档，继承 Project 的后代文件保持原字节。移动还受完整层级与 Project 集合的修订守卫保护。
+- 恢复（`:work-batch restore` 或 `status: "todo"`）复用 Phase 1 状态机：可将 `completed` 重新打开或撤销 `cancelled` 回到 `todo`，原样保留 UUID、依赖/层级引用、`workflow_revision`、已记录 `evidence` 与 Markdown 正文；`archived` 保持只读并拒绝修改；依赖未满足时拒绝完成。
+
+提交语义：预览不获取写锁且不写磁盘。确认时在既有写锁（Daemon 路径为非阻塞锁，占锁返回 `Conflict`）下重新验证全部目标与守卫，任何预检失败返回 `rejected` 且零写入；预检通过后按序执行逐文档原子替换前缀，遇首个失败或目录同步未确认即停止，按 UUID 逐项报告 `published`、`unchanged`、`published_unconfirmed`、`failed` 或 `skipped`，已发布的有效前缀保持 Vault 一致，用户刷新查询后可安全重试剩余项。
+
 ## Saved Views
 
 CLI 和 TUI 从 `~/.config/mcbtodo/saved-views.toml` 读取同一套定义。缺少文件时，自定义目录为空。ID 为 1–48 个小写 ASCII 字母、数字或连字符，以字母开头并以字母或数字结尾。显示名称为 1–96 个 UTF-8 字节，无首尾空白和控制字符。最多可保存 64 个自定义定义。
@@ -98,6 +123,5 @@ query_json = '{"version":1,"filter":{"op":"due","test":{"op":"through","value":"
 
 ## 后续分期
 
-1. 多选和批量操作使用经审阅的 UUID/revision 集合，预检冲突后逐项报告提交结果、失败和未尝试项。
-2. 移动校验目标、循环和后代的有效项目归属。恢复分别处理重新打开、撤销取消与软删除恢复，保留 UUID 并检查目标和关系冲突。
-3. 后续搜索可加入正文索引、排名和访问边界。
+1. 后续搜索可加入正文索引、排名和访问边界。
+2. 软删除恢复如需引入独立墓碑或归档解封机制，须先扩展域状态模型并保持与既有状态机一致。

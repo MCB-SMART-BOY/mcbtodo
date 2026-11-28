@@ -63,15 +63,21 @@ Reminder 扫描使用该代际丢弃过期的扫描结果。
 
 事件循环先处理 Worker 和触发器，再轮询 WorkspaceService，随后接纳待运行的
 Workflow、处理 Reminder 和 IPC。连接模式的 TUI 在后台查询 `VaultWatch`。
-Daemon 的客户端投影查询仍从当前 Markdown 加载校验后的数据，能读到前一条
-请求已经确认的写入。当前 Markdown 无效时，投影请求返回原有错误。TUI 本地
-模式继续使用 Vault 的去抖监听。Workflow 的 Action 处理器和 WorkUnit 完成事件
-触发器使用默认 Vault。Workflow 编译器从内置 Registry 解析 Action 契约，遍历把
-绑定的契约交给 Application 的 `WorkflowExecution`。Application 按完整契约选择
-处理器。`report.create` 生成运行产物，`task.create@1` 通过共享用例写入 Vault，
-由 Vault 写锁和修订令牌约束写入。`task.create@2` 先提交 EffectIntent，再由
-Vault 发布稳定 UUID 的 Task，最后将 EffectReceipt 与步骤一起提交。
-`project.exists` 使用共享查询返回布尔值，
+`VaultWatcher` 同时监听 `projects`、`work-items`、`calendar`、`reminders`、`inbox`
+与 `.mcbtodo-work-item-migrations`。Daemon 的 `QueryWorkItems` 连接通道共享
+`WorkspaceService` 持有的 `QueryCache`：每次查询先解析默认 Vault 的规范目录身份
+`（canonical_path, dev, ino）` 并以无去抖 `drain_immediate` 检查内核 `inotify` 事件，
+Daemon 写入也会同步失效该缓存，因此路径与内容未变更时直接复用已校验的内存 `Vault`
+快照，而任何符号链接重绑、目录替换、外部或 Daemon 写入都在下一次查询重建监听并
+立即重载；目标缺失或当前 Markdown 无效时清空查询缓存并返回原有错误。其余客户端投影查询仍按请求
+从当前 Markdown 加载校验后的数据。TUI 本地模式继续使用 Vault 的去抖监听。
+
+Workflow 的 Action 处理器和 WorkUnit 完成事件触发器使用默认 Vault。Workflow 编译器
+从内置 Registry 解析 Action 契约，遍历把绑定的契约交给 Application 的
+`WorkflowExecution`。Application 按完整契约选择处理器。`report.create` 生成运行产物，
+`task.create@1` 通过共享用例写入 Vault，由 Vault 写锁和修订令牌约束写入。
+`task.create@2` 先提交 EffectIntent，再由 Vault 发布稳定 UUID 的 Task，最后将
+EffectReceipt 与步骤一起提交。`project.exists` 使用共享查询返回布尔值，
 `text.concat` 在内存中拼接字符串。两者的输出随步骤一起提交，并可供下游绑定。
 Agent 下游的 Vault 写入必须经直接审批边。Daemon 继续负责 Scheduler、
 Worker Supervisor 和 IPC。
@@ -186,6 +192,27 @@ Vault 持有写锁，检查 revision 和字段所属 schema，精确修改标题
 重新解析并比较完整的类型化记录后才发布。原生计划命令沿用同一个 Vault
 写入实现。冲突后 TUI 保留原草稿和所见 revision，并刷新底下的查询。
 [编辑契约](workitem-query.md#编辑单个-workitem)
+
+WorkItem 批量操作、结构移动与恢复由共享 Application 模块
+`mcbtodo_application::work_item_batch` 组织。`MarkedTarget::from_page` 与
+`Selection::from_pages` / `Selection::from_marked` 将 1–16 个显式 UUID
+绑定到各自被标记时的查询页摘要与原观察 revision/归属（支持同一工作区内跨筛选
+累计选择，跨页冲突直接拒绝，不静默换用新 revision）；
+`VaultCommands::review_work_item_batch` 在只读快照上逐项验证并计算包含
+Vault 根路径、查询页摘要、预览行与守卫修订的审批哈希；
+`VaultCommands::commit_work_item_batch` 在既有写锁下整批复验后按序发布
+原子替换前缀，遇首个失败即止并按 UUID 返回处置回执。CLI 和 TUI 共用该契约，
+Linux 默认 Vault 通过加法式 Daemon IPC（`PreviewWorkItemBatch`、
+`CommitWorkItemBatch`，写锁被占用时返回 `Conflict`）转发，显式外部 Vault
+走本地 Application 入口。状态变更与恢复直接复用 Phase 1 生命周期契约与
+依赖完成校验，移动复用领域层级解析器。
+[批量与移动契约](workitem-query.md#批量操作结构移动与恢复)
+
+原生依赖编辑从 CLI 或选中的 Outline 行传入目标 UUID、已读 revision 和带类型的
+编辑操作，经 `VaultCommands::edit_work_item_dependency` 进入 Vault 写入器。
+锁内快照复用涵盖三种 schema 的依赖验证，写入器在原子替换前复核相关源文件。
+默认 Vault 使用独立的 IPC 请求。TUI 保存后走 WorkItem 投影失效与重读流程，
+继续按 UUID 定位。旧 Graph 继续使用独立的 WorkUnit DAG 与原有请求。
 
 截止日期表单接收已读出的日期和 revision，表单按键只改变草稿或发出刷新和
 提交动作。TUI 交互循环处理打开、刷新和提交，连接会话通过 Daemon 查询和提交，

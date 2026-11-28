@@ -31,3 +31,29 @@ page from the example. Report median, nearest-rank P95 and maximum for each
 sample set. Item 11 timed PTY launch to visible Outline, input to visible
 response, and cached redraw. Those results provide workload context for three
 other timing boundaries.
+
+## §18 10,244-WorkItem benchmark (snapshot build, warm query, Daemon IPC, CLI)
+
+To measure the deterministic §18 native WorkItem dataset (`benchmarks/native-workitems/generate.py`,
+10,240 native WorkItems + 4 legacy controls + 5 Projects = 10,249 files) across
+all three boundaries—snapshot/index build (`Vault::load`), warm queries on the
+same built snapshot, and user-facing Daemon IPC / CLI `--daemon` queries—build
+the release binaries and run `section18_driver.mjs`:
+
+```sh
+cargo build --locked --release -p mcbtodo -p mcbtodo-daemon -p mcbtodo-worker
+cargo build --locked --release -p mcbtodo-client --example bench_work_query_section18
+scratch=$(mktemp -d)
+uv run --no-project benchmarks/native-workitems/generate.py "$scratch/data"
+bun benchmarks/workitem-query/section18_driver.mjs \
+  target/release target/release/examples/bench_work_query_section18 \
+  "$scratch/data" "$scratch/out" Asia/Shanghai 2027-02-05T02:00:00Z 20 100 50 20
+```
+
+The driver starts an isolated release `mcbtodo-daemon` in a temporary `HOME`,
+measures 20 snapshot builds (3 warmups), 100 warm snapshot queries (5 warmups),
+50 Daemon IPC roundtrips via `daemon_client::query_work_items` (5 warmups), and
+20 `mcbtodo query --daemon --json` processes (3 warmups) across eight hot queries
+(`today`, `overdue`, `next`, `waiting`, `completed`, `project_harbor_open`,
+`text_search_needle`, and `grouped_open_hot`), verifying exact JSON equality
+against the warm reference page and the manifest UUID digest on every sample.

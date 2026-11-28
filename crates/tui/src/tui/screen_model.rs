@@ -227,8 +227,11 @@ pub(super) enum Content<'a> {
     WorkQuery {
         display: work_query::Display,
         chooser: bool,
+        marked: usize,
+        hidden_marks: usize,
     },
     WorkItemEdit(work_item_edit::Model<'a>),
+    WorkItemBatch(&'a super::work_item_batch::Review),
     Workflow(WorkflowScreenModel<'a>),
     Menu {
         title: &'static str,
@@ -668,16 +671,23 @@ impl<'a> ScreenModel<'a> {
                 viewport,
                 text: shortcuts::help(&state.keymap).join("\n"),
             },
+            ScreenData::WorkQuery(panel) if panel.batch.is_some() => {
+                Content::WorkItemBatch(panel.batch.as_deref().expect("batch review"))
+            }
             ScreenData::WorkQuery(panel) => match &panel.edit {
                 Some(form) => Content::WorkItemEdit(form.model()),
                 None => Content::WorkQuery {
                     display: panel.display(),
                     chooser: false,
+                    marked: panel.marked_count(),
+                    hidden_marks: panel.hidden_marks_count(),
                 },
             },
             ScreenData::SavedViews(picker) => Content::WorkQuery {
                 display: picker.display(),
                 chooser: true,
+                marked: 0,
+                hidden_marks: 0,
             },
             ScreenData::WorkItemEvidence(viewport, text) => {
                 Content::WorkItemEvidence { viewport, text }

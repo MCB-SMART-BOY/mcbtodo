@@ -166,12 +166,26 @@ pub(super) fn draw(frame: &mut Frame<'_>, model: &ScreenModel<'_>, theme: Theme)
                 "Esc back  ↑↓ scroll  PgUp/Dn page  Home/End"
             }
         }
-        Content::WorkQuery { display, chooser } => {
-            let block = theme.panel(if *chooser {
-                " Saved Views "
+        Content::WorkQuery {
+            display,
+            chooser,
+            marked,
+            hidden_marks,
+        } => {
+            let title = if *chooser {
+                " Saved Views ".into()
+            } else if *hidden_marks > 0 {
+                if body.width < 44 {
+                    format!(" {marked} marked ({hidden_marks} hidden) ")
+                } else {
+                    format!(" WorkItem query · {marked} marked ({hidden_marks} hidden) ")
+                }
+            } else if *marked > 0 {
+                format!(" WorkItem query · {marked} marked ")
             } else {
-                " WorkItem query "
-            });
+                " WorkItem query ".into()
+            };
+            let block = theme.panel(title);
             match display {
                 QueryDisplay::Message(message) => frame.render_widget(
                     Paragraph::new(message.replace(char::is_control, " "))
@@ -197,11 +211,25 @@ pub(super) fn draw(frame: &mut Frame<'_>, model: &ScreenModel<'_>, theme: Theme)
                     theme,
                 ),
             }
-            match (*chooser, footer.width < 48) {
-                (true, true) => "Esc  ↑↓  Enter  :",
-                (true, false) => "Esc back  ↑↓ select  Enter open  r reload  : command",
-                (false, true) => "Enter edit  / find  Esc",
-                (false, false) => "Enter edit  / search  ↑↓ select  r reload  Esc back",
+            match (*chooser, *marked > 0, footer.width < 48) {
+                (true, _, true) => "Esc  ↑↓  Enter  :",
+                (true, _, false) => "Esc back  ↑↓ select  Enter open  r reload  : command",
+                (false, true, true) => "Space  c clear  Enter  Esc",
+                (false, true, false) => {
+                    "Space mark  c clear  :work-batch  Enter edit  / search  Esc"
+                }
+                (false, false, true) => "Space mark  Enter edit  Esc",
+                (false, false, false) => "Space mark  :work-batch  Enter edit  / search  Esc",
+            }
+        }
+        Content::WorkItemBatch(review) => {
+            review
+                .viewport
+                .draw(frame, body, " WorkItem batch ", &review.text, theme);
+            if review.can_confirm() {
+                "Enter confirm  Esc cancel"
+            } else {
+                "Esc back  ↑↓ scroll"
             }
         }
         Content::WorkItemEdit(form) => {

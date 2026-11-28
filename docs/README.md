@@ -18,6 +18,8 @@ implementation and its tests, then update the affected documents together.
   bounds, and follow-on slices.
 - [Architecture acceptance assessment](architecture-assessment.md): source
   audit, dated CI and smoke evidence, and outstanding acceptance gaps.
+- [Native WorkItem performance fixture](../benchmarks/native-workitems/README.md):
+  deterministic §18 dataset, release read verification, and PTY input selectors.
 - [Naming and publication](naming.md): Cargo package names, binaries, and
   crates.io readiness.
 - [License and third-party material](licensing.md): the project's

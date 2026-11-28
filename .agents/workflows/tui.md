@@ -374,6 +374,32 @@ draft. Reopen the refreshed row and check the winning value. Exercise a v1
 Task edit and an unsupported mixed patch. Stop the Daemon during editing
 and confirm the error and retained draft.
 
+The same smoke exercises multi-select batch operations (including cross-filter
+selection), structural moves, and recovery through both external and Daemon
+routes on copies of the mixed fixture. Mark rows with `Space`, preview
+`:work-batch patch`, verify UUIDs and changes with zero writes, cancel with
+`Esc`, trigger a concurrent CLI edit to confirm stale rejection in both PTY and
+CLI, then retry cleanly after a fresh query while preserving v1 schemas. Also
+mark item A under filter A, switch to disjoint filter B, verify visible
+hidden-mark counts (`1 marked (1 hidden)` / `2 marked (1 hidden)`) and `c clear`,
+preview both UUIDs with their original observed revisions and diffs, confirm an
+external edit to hidden item A rejects confirmation with zero writes without
+silently updating its revision, clear marks with `c`, then re-mark across A/B
+and publish both. Reject cycle, wrong-Project, and archived moves/patches with
+zero writes; confirm a subtree move updates descendant inherited Project without
+touching descendant files; and verify `:work-batch restore` and CLI undo-cancel
+preserve UUID, references, Evidence, and Markdown body byte-exact and remain
+visible after reopening a fresh PTY.
+
+For native WorkItem dependency editing, create native items in different
+Projects through CLI and TUI. Exercise `:work-item add-dependency` and
+`:work-item remove-dependency` from Outline on explicit Vault and temporary
+default Daemon PTYs. Confirm both blocked and ready rows appear after writes,
+that the UUID remains focused, and that a reopened session reads the same
+revision as CLI. Check reverse cycles, stale target revisions and invalid
+prerequisite UUIDs against the original Markdown files. Cover mixed schema
+prerequisites and compare the legacy bytes and completion events.
+
 ## Verification
 
 Run focused TUI tests and the complete workspace checks.

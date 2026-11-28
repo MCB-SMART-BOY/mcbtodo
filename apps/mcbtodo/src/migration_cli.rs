@@ -53,7 +53,9 @@ pub(crate) fn run(
             transaction,
             rollback,
         } => commands.recover_work_item_migration(transaction, rollback, verify)?,
-        WorkItemCommand::Preview { .. } => unreachable!("handled by read-only CLI path"),
+        WorkItemCommand::Preview { .. }
+        | WorkItemCommand::BatchPreview { .. }
+        | WorkItemCommand::BatchConfirm { .. } => unreachable!("handled by vault_cli"),
     };
     println!("{}", serde_json::to_string(&report)?);
     Ok(())

@@ -10,10 +10,11 @@ use std::{
     time::{Duration, Instant},
 };
 
-use mcbtodo_platform::WorkspacePaths;
 use mcbtodo_platform::local_transport::UnixSocketConnection;
 use mcbtodo_ports::transport::{LocalConnection, LocalPeer};
 use mcbtodo_protocol::{ErrorCode, ProtocolError, Request, Response, wire};
+
+use crate::workspace_service::QueryCache;
 
 const TRANSFER_TIMEOUT: Duration = Duration::from_secs(1);
 
@@ -32,7 +33,7 @@ pub(super) enum ConnectionEvent {
 }
 
 impl Connection {
-    pub fn start(socket: UnixStream, paths: WorkspacePaths) -> io::Result<Self> {
+    pub fn start(socket: UnixStream, query_cache: Arc<QueryCache>) -> io::Result<Self> {
         let read_deadline = Instant::now() + TRANSFER_TIMEOUT;
         let (wake, notifier) = UnixStream::pair()?;
         let (send_request, request) = mpsc::sync_channel(1);
@@ -49,7 +50,7 @@ impl Connection {
                     receive_reply,
                     read_deadline,
                     &cancel,
-                    &paths,
+                    &query_cache,
                 );
             })?;
         Ok(Self {
@@ -103,7 +104,7 @@ fn exchange(
     receive_reply: Receiver<Response>,
     read_deadline: Instant,
     cancelled: &AtomicBool,
-    paths: &WorkspacePaths,
+    query_cache: &QueryCache,
 ) {
     let mut stream = match UnixSocketConnection::from_accepted(socket, read_deadline, cancelled) {
         Ok(stream) if stream.peer() == LocalPeer::SameUser => stream,
@@ -115,15 +116,15 @@ fn exchange(
     };
     let mut stream_calendar = false;
     let response = match wire::read::<Request>(&mut stream) {
-        // This read may load and scan a Vault. Keep it on the existing
-        // bounded connection lane, outside the timer/workflow scheduler.
+        // Keep query evaluation and cold snapshot loads on the bounded
+        // connection lane, outside the timer/workflow scheduler.
         Ok(Request::QueryWorkItems {
             timezone,
             as_of,
             preset,
             query_json,
         }) => super::query_work_items(
-            paths,
+            query_cache,
             &timezone,
             as_of,
             preset.as_deref(),

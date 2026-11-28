@@ -148,15 +148,21 @@ pub enum Request {
         revision: String,
         edit: WorkItemPlanningEdit,
     },
+    PatchWorkItem {
+        item_id: Uuid,
+        revision: String,
+        patch: WorkItemPatch,
+    },
     EditWorkItemDependency {
         item_id: Uuid,
         revision: String,
         edit: WorkItemDependencyEdit,
     },
-    PatchWorkItem {
-        item_id: Uuid,
-        revision: String,
-        patch: WorkItemPatch,
+    PreviewWorkItemBatch {
+        selection: serde_json::Value,
+    },
+    CommitWorkItemBatch {
+        confirmation: serde_json::Value,
     },
     WorkItemEvidence {
         item_id: Uuid,
@@ -286,15 +292,21 @@ pub enum Response {
         revision: String,
         synced: bool,
     },
+    WorkItemPatched {
+        item_id: Uuid,
+        revision: String,
+        synced: bool,
+    },
     WorkItemDependencyEdited {
         item_id: Uuid,
         revision: String,
         synced: bool,
     },
-    WorkItemPatched {
-        item_id: Uuid,
-        revision: String,
-        synced: bool,
+    WorkItemBatchPreview {
+        preview: serde_json::Value,
+    },
+    WorkItemBatchCommitted {
+        receipt: serde_json::Value,
     },
     WorkItemEvidence(WorkItemEvidence),
     /// The event is visible. `synced` is false if its durability is uncertain.

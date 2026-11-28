@@ -27,6 +27,7 @@ pub(super) enum Command {
     EditWorkItemDependency(WorkItemDependencyEdit),
     WorkItemEvidence,
     WorkQuery(super::work_query::Request),
+    WorkBatch(super::work_item_batch::BatchCommand),
     SavedView(super::saved_views::Command),
     TimeBlock,
     GraphDependencies(DependencyOperation),
@@ -41,6 +42,9 @@ impl Command {
         }
         if head == "work-search" {
             return super::work_query::Request::search(tail).map(Self::WorkQuery);
+        }
+        if head == "work-batch" {
+            return super::work_item_batch::parse(tail).map(Self::WorkBatch);
         }
         if head == "saved-view" {
             return super::saved_views::Command::parse(tail).map(Self::SavedView);

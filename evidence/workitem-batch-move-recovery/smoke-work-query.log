@@ -1,0 +1,100 @@
+$ setsid -w cargo xtask smoke-work-query
+Fixture files and directories retained their original digests
+
+Batch external marked preview, before any document write
+Batch preview · 2 selected
+Change {"operation":"patch","patch":{"priority":"urgent"}}
+46000000-0000-4000-8000-000000000001 · Shared title
+priority "normal" → "urgent"
+Displayed revision 128bc67f947842a2ab8f6a7480d082d3b0fb9fa73766a20425ba9460c2aa3758
+Proposed revision 0581e137854add1226fa4662d15d09c402468f42d42a37f0ca86c1e6d2163ae4
+46000000-0000-4000-8000-000000000009 · Shared title
+priority "normal" → "urgent"
+Displayed revision 512817bb39b616c17aa26a91c7e4581da95954e3befb19ec4e30be6b33b8cc1f
+Proposed revision aaf06fe66da3348c310fb684927b09debf7a1b6fdc46d889c7de67a0fd5164a1
+
+Batch external PTY cancelled
+  [x] Shared title · Todo · 46000000-0000-4000-8000-000000000001
+› [x] Shared title · Todo · 46000000-0000-4000-8000-000000000009
+Batch cancelled · no selected documents written
+
+Batch external PTY concurrent stale
+Batch conflict · no selected documents written · refresh and preview again
+46000000-0000-4000-8000-000000000009 · Shared title
+stale revision for document 46000000-0000-4000-8000-000000000009
+Displayed revision 512817bb39b616c17aa26a91c7e4581da95954e3befb19ec4e30be6b33b8cc1f
+Current revision d970009fc9781b21d0bd337bfa03df70213355b9a1ebcc1c9f1dba350540327a
+
+Batch external CLI stale=1 then fresh mixed retry=0 {"outcomes":[["46000000-0000-4000-8000-000000000001",{"revision":"0581e137854add1226fa4662d15d09c402468f42d42a37f0ca86c1e6d2163ae4","state":"published"}],["46000000-0000-4000-8000-000000000009",{"revision":"3794fcb5804230a4fff0f2a92fab56ca9084a25234c4fcd9a6f81c366c85ad3e","state":"published"}]],"result":"finished"}
+
+Batch external PTY subtree move preview
+Batch preview · 1 selected
+Change {"operation":"move","destination":{"kind":"independent"}}
+46000000-0000-4000-8000-000000000010 · Cancelled ancestor 16
+Parent 46000000-0000-4000-8000-00000000000f → —
+Project 46000000-0000-4000-8000-000000000064 → —
+1 descendants change Project or depth
+
+Batch external PTY move receipt
+Batch finished
+46000000-0000-4000-8000-000000000010
+Published · 506e3664ce240f73be20486667a93b348a2c910f69a6533a4724c204d1fd9b64
+
+Batch external fresh PTY recovery preview
+Batch preview · 1 selected
+Change {"operation":"status","status":"todo"}
+46000000-0000-4000-8000-000000000004 · Done item
+Status completed → todo
+Displayed revision 4634eaa8a4458141cd125b02d3cf5d1141b031bcc190ce38ea83d05c288a4d6b
+Proposed revision bed4bf6dcc11fcb5084ac21e3b1ebf1181ed8768221b527951f912f3c797190f
+
+Batch external reopened PTY after recovery
+› Done item · Todo · blocked (1) · 46000000-0000-4000-8000-000000000004
+Batch external recovery persisted status="todo" UUID=46000000-0000-4000-8000-000000000004, cancelled=46000000-0000-4000-8000-000000000010 reopened, archived rejected, Evidence/dependency/body byte-exact
+
+Batch external cross-filter PTY preview
+Batch preview · 2 selected
+Change {"operation":"patch","patch":{"priority":"high"}}
+46000000-0000-4000-8000-00000000000a · Past date
+priority "normal" → "high"
+Displayed revision 4dc5329ebeb762af7aff7d72e7fae8bfddd7b53d92ab46f2b3fccbd6d1e60a6a
+Proposed revision e3e978811422cbff0cf11039d1d34fa839d137b1df93e9974150fde6f68c4228
+46000000-0000-4000-8000-00000000000c · Across midnight
+priority "normal" → "high"
+Displayed revision 6a1708724326436f508ba16b32b4b42aabf7529960dec20236200e57cc080b2c
+Proposed revision ebe85513aa9658fb952e6820ab998f98edc6140ed4a3a61c33f497ce66c9e032
+
+Batch external cross-filter PTY hidden stale=0 writes
+Batch conflict · no selected documents written · refresh and preview again
+46000000-0000-4000-8000-00000000000a · Past date
+stale revision for document 46000000-0000-4000-8000-00000000000a
+Displayed revision 4dc5329ebeb762af7aff7d72e7fae8bfddd7b53d92ab46f2b3fccbd6d1e60a6a
+Current revision df55d13f416ecbca75ec3a8b4e04be3e47f59044f6249c95e60ce5f4fe0d8ac2
+46000000-0000-4000-8000-00000000000c · Across midnight
+priority "normal" → "high"
+
+Batch external cross-filter PTY published A+B
+Batch finished
+46000000-0000-4000-8000-00000000000a
+Published · 343ba52657d900c58aa99e1e12e291b0a84ab1f881d8575dc64f31b11e35bc48
+46000000-0000-4000-8000-00000000000c
+Published · ebe85513aa9658fb952e6820ab998f98edc6140ed4a3a61c33f497ce66c9e032
+Batch external cross-filter verified: A=46000000-0000-4000-8000-00000000000a (hidden-winner retained) + B=46000000-0000-4000-8000-00000000000c priority=high
+
+Batch daemon marked preview, before any document write
+Batch daemon PTY cancelled
+Batch cancelled · no selected documents written
+Batch daemon PTY concurrent stale
+Batch conflict · no selected documents written · refresh and preview again
+Batch daemon CLI stale=1 then fresh mixed retry=0 {"outcomes":[["46000000-0000-4000-8000-000000000001",{"revision":"0581e137854add1226fa4662d15d09c402468f42d42a37f0ca86c1e6d2163ae4","state":"published"}],["46000000-0000-4000-8000-000000000009",{"revision":"3794fcb5804230a4fff0f2a92fab56ca9084a25234c4fcd9a6f81c366c85ad3e","state":"published"}]],"result":"finished"}
+Batch daemon PTY subtree move preview
+Batch daemon PTY move receipt
+Batch daemon fresh PTY recovery preview
+Batch daemon reopened PTY after recovery
+› Done item · Todo · blocked (1) · 46000000-0000-4000-8000-000000000004
+Batch daemon recovery persisted status="todo" UUID=46000000-0000-4000-8000-000000000004, cancelled=46000000-0000-4000-8000-000000000010 reopened, archived rejected, Evidence/dependency/body byte-exact
+Batch daemon cross-filter PTY preview
+Batch daemon cross-filter PTY hidden stale=0 writes
+Batch daemon cross-filter PTY published A+B
+Batch daemon cross-filter verified: A=46000000-0000-4000-8000-00000000000a (hidden-winner retained) + B=46000000-0000-4000-8000-00000000000c priority=high
+Exit status: 0

@@ -98,8 +98,10 @@ impl Timer {
                 | Request::CreateScopedWorkItem { .. }
                 | Request::SetWorkItemStatus { .. }
                 | Request::EditWorkItemPlanning { .. }
-                | Request::EditWorkItemDependency { .. }
                 | Request::PatchWorkItem { .. }
+                | Request::EditWorkItemDependency { .. }
+                | Request::PreviewWorkItemBatch { .. }
+                | Request::CommitWorkItemBatch { .. }
                 | Request::WorkItemEvidence { .. }
                 | Request::CreateAllDayEvent { .. }
                 | Request::CreatePlannedProject { .. }

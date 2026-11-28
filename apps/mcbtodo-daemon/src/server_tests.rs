@@ -1860,3 +1860,269 @@ fn notification_inbox_keeps_terminal_runs_and_recovery_across_restarts() -> anyh
     assert_eq!(list(&mut restarted)?, inbox);
     Ok(())
 }
+
+#[test]
+fn query_work_items_reuses_cached_snapshot_and_observes_immediate_writes_and_errors() -> Result<()>
+{
+    let dir = private_tempdir()?;
+    let paths = WorkspacePaths::from_home(dir.path().to_owned());
+    paths.initialize()?;
+    let root = paths.vault_root();
+    let work_items = root.join("work-items");
+    fs::create_dir_all(&work_items)?;
+    let id1 = Uuid::from_u128(0x101);
+    let id2 = Uuid::from_u128(0x102);
+    let file1 = work_items.join(format!("{id1}.md"));
+    fs::write(
+        &file1,
+        format!("---\nschema: mcbtodo.work-item/v2\nid: {id1}\n---\n\n# Initial item\n"),
+    )?;
+    let socket = paths.socket_path();
+    let mut server = Server::open(paths, crate::DEFAULT_WORKER_SLOTS)?;
+    let cache = server.workspace.query_cache();
+    let as_of: chrono::DateTime<chrono::Utc> = "2026-11-24T15:30:00Z".parse()?;
+
+    let query_all = |server: &mut Server, tz: &str| {
+        status(
+            server,
+            socket.clone(),
+            Request::QueryWorkItems {
+                timezone: tz.into(),
+                as_of,
+                preset: None,
+                query_json: Some(r#"{"version":1}"#.into()),
+            },
+        )
+    };
+
+    // Startup seeded the cache; repeated queries across different timezones hit the cache.
+    assert_eq!(cache.load_count(), 0);
+    let Response::WorkItemQuery { page } = query_all(&mut server, "Asia/Shanghai") else {
+        panic!("expected query response");
+    };
+    assert_eq!(page["groups"][0]["rows"].as_array().unwrap().len(), 1);
+    assert_eq!(page["groups"][0]["rows"][0]["title"], "Initial item");
+    assert_eq!(cache.load_count(), 0);
+
+    let Response::WorkItemQuery { page: utc_page } = query_all(&mut server, "UTC") else {
+        panic!("expected UTC query response");
+    };
+    assert_eq!(utc_page["timezone"], "UTC");
+    assert_eq!(utc_page["groups"][0]["rows"][0]["id"], id1.to_string());
+    assert_eq!(cache.load_count(), 0);
+
+    // Immediate external write to work-items/ is visible on the very next query without sleeping.
+    let file2 = work_items.join(format!("{id2}.md"));
+    fs::write(
+        &file2,
+        format!("---\nschema: mcbtodo.work-item/v2\nid: {id2}\n---\n\n# External item\n"),
+    )?;
+    let Response::WorkItemQuery { page } = query_all(&mut server, "Asia/Shanghai") else {
+        panic!("expected query response after external write");
+    };
+    assert_eq!(page["groups"][0]["rows"].as_array().unwrap().len(), 2);
+    assert_eq!(cache.load_count(), 1);
+    // Subsequent clean query hits the newly cached snapshot.
+    let Response::WorkItemQuery { .. } = query_all(&mut server, "Asia/Shanghai") else {
+        panic!("expected cached query response");
+    };
+    assert_eq!(cache.load_count(), 1);
+
+    // External invalid Markdown fails explicitly instead of serving stale cached data.
+    fs::write(&file2, "not valid front matter")?;
+    assert!(matches!(
+        query_all(&mut server, "Asia/Shanghai"),
+        Response::Error {
+            code: ErrorCode::Internal,
+            ..
+        }
+    ));
+    // Repairing restores query service and re-populates the cache.
+    fs::write(
+        &file2,
+        format!("---\nschema: mcbtodo.work-item/v2\nid: {id2}\n---\n\n# Repaired item\n"),
+    )?;
+    let Response::WorkItemQuery { page } = query_all(&mut server, "Asia/Shanghai") else {
+        panic!("expected query response after repair");
+    };
+    assert_eq!(page["groups"][0]["rows"][1]["title"], "Repaired item");
+    let after_repair_loads = cache.load_count();
+    let Response::WorkItemQuery { .. } = query_all(&mut server, "Asia/Shanghai") else {
+        panic!("expected cached query response after repair");
+    };
+    assert_eq!(cache.load_count(), after_repair_loads);
+
+    // Daemon IPC write invalidates the cache immediately.
+    let id3 = Uuid::from_u128(0x103);
+    assert_eq!(
+        status(
+            &mut server,
+            socket.clone(),
+            Request::CreateWorkItem {
+                item_id: id3,
+                title: "Daemon item".into(),
+                body: String::new(),
+                priority: mcbtodo_domain::Priority::Normal,
+                tags: Vec::new(),
+            },
+        ),
+        Response::WorkItemCreated {
+            item_id: id3,
+            synced: true,
+        }
+    );
+    let Response::WorkItemQuery { page } = query_all(&mut server, "Asia/Shanghai") else {
+        panic!("expected query response after daemon write");
+    };
+    assert_eq!(page["groups"][0]["rows"].as_array().unwrap().len(), 3);
+    assert_eq!(cache.load_count(), after_repair_loads + 1);
+    Ok(())
+}
+
+#[test]
+fn query_work_items_detects_vault_symlink_rebind_directory_replacement_and_invalid_targets()
+-> Result<()> {
+    use std::os::unix::fs::symlink;
+
+    let dir = private_tempdir()?;
+    let paths = WorkspacePaths::from_home(dir.path().to_owned());
+    paths.initialize()?;
+    let id = Uuid::from_u128(0x201);
+    let write_item = |vault_dir: &Path, title: &str| -> Result<()> {
+        let items = vault_dir.join("work-items");
+        fs::create_dir_all(&items)?;
+        fs::write(
+            items.join(format!("{id}.md")),
+            format!("---\nschema: mcbtodo.work-item/v2\nid: {id}\n---\n\n# {title}\n"),
+        )?;
+        Ok(())
+    };
+
+    let vault_a = dir.path().join("vault-a");
+    let vault_b = dir.path().join("vault-b");
+    let vault_invalid = dir.path().join("vault-invalid");
+    write_item(&vault_a, "Vault A initial")?;
+    write_item(&vault_b, "Vault B alternate")?;
+    fs::create_dir_all(vault_invalid.join("work-items"))?;
+    fs::write(
+        vault_invalid.join(format!("work-items/{id}.md")),
+        "invalid front matter",
+    )?;
+
+    let default_vault = paths.vault_root();
+    let original_real = dir.path().join("initialized-real");
+    let as_of: chrono::DateTime<chrono::Utc> = "2026-11-28T12:00:00Z".parse()?;
+
+    let query_title = |server: &mut Server, socket: &PathBuf| -> Response {
+        status(
+            server,
+            socket.clone(),
+            Request::QueryWorkItems {
+                timezone: "UTC".into(),
+                as_of,
+                preset: None,
+                query_json: Some(r#"{"version":1}"#.into()),
+            },
+        )
+    };
+    let atomically_relink = |target: &Path, link_path: &Path| -> Result<()> {
+        let tmp = link_path.with_extension("new");
+        let _ = fs::remove_file(&tmp);
+        symlink(target, &tmp)?;
+        fs::rename(&tmp, link_path)?;
+        Ok(())
+    };
+
+    // Case 1: Daemon starts with default vault as a symlink to A, then atomically rebinds to B.
+    fs::rename(&default_vault, &original_real)?;
+    symlink(&vault_a, &default_vault)?;
+    let socket = paths.socket_path();
+    let mut server = Server::open(paths.clone(), crate::DEFAULT_WORKER_SLOTS)?;
+    let cache = server.workspace.query_cache();
+    let Response::WorkItemQuery { page } = query_title(&mut server, &socket) else {
+        panic!("expected Vault A query response");
+    };
+    assert_eq!(page["groups"][0]["rows"][0]["title"], "Vault A initial");
+    assert_eq!(cache.load_count(), 0);
+
+    atomically_relink(&vault_b, &default_vault)?;
+    let Response::WorkItemQuery { page } = query_title(&mut server, &socket) else {
+        panic!("expected Vault B query response after symlink rebind");
+    };
+    assert_eq!(page["groups"][0]["rows"][0]["title"], "Vault B alternate");
+    assert_eq!(cache.load_count(), 1);
+    // Repeated query on B hits the newly installed cache for B.
+    let Response::WorkItemQuery { .. } = query_title(&mut server, &socket) else {
+        panic!("expected cached Vault B response");
+    };
+    assert_eq!(cache.load_count(), 1);
+    // Subsequent edit inside new target B is observed immediately.
+    write_item(&vault_b, "Vault B edited")?;
+    let Response::WorkItemQuery { page } = query_title(&mut server, &socket) else {
+        panic!("expected edited Vault B response");
+    };
+    assert_eq!(page["groups"][0]["rows"][0]["title"], "Vault B edited");
+    assert_eq!(cache.load_count(), 2);
+
+    // Rebinding to broken Markdown target fails explicitly instead of serving stale cache.
+    atomically_relink(&vault_invalid, &default_vault)?;
+    assert!(matches!(
+        query_title(&mut server, &socket),
+        Response::Error {
+            code: ErrorCode::Internal,
+            ..
+        }
+    ));
+    // Rebinding to a dangling symlink target also fails explicitly.
+    atomically_relink(&dir.path().join("does-not-exist"), &default_vault)?;
+    assert!(matches!(
+        query_title(&mut server, &socket),
+        Response::Error {
+            code: ErrorCode::Internal,
+            ..
+        }
+    ));
+    // Rebinding back to valid B recovers and re-populates the cache.
+    atomically_relink(&vault_b, &default_vault)?;
+    let Response::WorkItemQuery { page } = query_title(&mut server, &socket) else {
+        panic!("expected recovered Vault B response");
+    };
+    assert_eq!(page["groups"][0]["rows"][0]["title"], "Vault B edited");
+    let loads_after_recover = cache.load_count();
+    let Response::WorkItemQuery { .. } = query_title(&mut server, &socket) else {
+        panic!("expected cached response after recovery");
+    };
+    assert_eq!(cache.load_count(), loads_after_recover);
+    drop(server);
+
+    // Case 2: Daemon starts with a real directory, which is then replaced with a symlink to B.
+    fs::remove_file(&default_vault)?;
+    fs::rename(&original_real, &default_vault)?;
+    write_item(&default_vault, "Real dir initial")?;
+    let mut server = Server::open(paths, crate::DEFAULT_WORKER_SLOTS)?;
+    let cache = server.workspace.query_cache();
+    let Response::WorkItemQuery { page } = query_title(&mut server, &socket) else {
+        panic!("expected real-dir query response");
+    };
+    assert_eq!(page["groups"][0]["rows"][0]["title"], "Real dir initial");
+    assert_eq!(cache.load_count(), 0);
+
+    let moved_aside = dir.path().join("moved-real-dir");
+    fs::rename(&default_vault, &moved_aside)?;
+    symlink(&vault_b, &default_vault)?;
+    let Response::WorkItemQuery { page } = query_title(&mut server, &socket) else {
+        panic!("expected Vault B response after real-dir-to-symlink swap");
+    };
+    assert_eq!(page["groups"][0]["rows"][0]["title"], "Vault B edited");
+    assert_eq!(cache.load_count(), 1);
+    write_item(&vault_b, "Vault B edited after real-dir swap")?;
+    let Response::WorkItemQuery { page } = query_title(&mut server, &socket) else {
+        panic!("expected updated Vault B response");
+    };
+    assert_eq!(
+        page["groups"][0]["rows"][0]["title"],
+        "Vault B edited after real-dir swap"
+    );
+    assert_eq!(cache.load_count(), 2);
+    Ok(())
+}

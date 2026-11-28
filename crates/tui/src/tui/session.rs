@@ -251,11 +251,17 @@ pub fn run(
                 Action::EditWorkItemPlanning { id, revision, edit } => {
                     state.edit_work_item_planning(root, &mut vault, paths, id, revision, edit);
                 }
+                Action::PatchWorkItem(submission) => {
+                    state.patch_work_item(root, &mut vault, paths, submission);
+                }
                 Action::EditWorkItemDependency { id, revision, edit } => {
                     state.edit_work_item_dependency(root, &mut vault, paths, id, revision, edit);
                 }
-                Action::PatchWorkItem(submission) => {
-                    state.patch_work_item(root, &mut vault, paths, submission);
+                Action::PreviewWorkItemBatch(selection) => {
+                    state.preview_work_item_batch(root, &vault, paths, selection);
+                }
+                Action::CommitWorkItemBatch(confirmation) => {
+                    state.commit_work_item_batch(root, &mut vault, paths, confirmation);
                 }
                 Action::WorkItemEvidence(id) => state.open_work_item_evidence(&vault, paths, id),
                 Action::SavedView(command) => state.apply_saved_view(paths, command),
