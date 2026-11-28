@@ -4,6 +4,7 @@ use std::{
     collections::BTreeSet,
     io,
     path::{Path, PathBuf},
+    sync::atomic::AtomicBool,
 };
 
 use anyhow::{Context, Result, bail};
@@ -20,6 +21,7 @@ use mcbtodo_domain::{
 use mcbtodo_platform::WorkspacePaths;
 use mcbtodo_protocol::{
     ErrorCode, ProjectDates, ProtocolError, Request, Response, TimerStatus, request,
+    request_cancellable,
     workflow::{WorkflowRequest, WorkflowResponse},
 };
 use mcbtodo_workflow::run::RunSummary;
@@ -436,13 +438,24 @@ pub fn calendar(
     window: DateSpan,
     timezone: Tz,
 ) -> Result<Vec<CalendarItem>> {
-    match exchange(
+    let cancelled = AtomicBool::new(false);
+    calendar_cancellable(paths, window, timezone, &cancelled)
+}
+
+pub fn calendar_cancellable(
+    paths: &WorkspacePaths,
+    window: DateSpan,
+    timezone: Tz,
+    cancelled: &AtomicBool,
+) -> Result<Vec<CalendarItem>> {
+    match exchange_cancellable(
         paths,
         Request::CalendarStream {
             start: window.start(),
             through: window.through(),
             timezone: timezone.name().into(),
         },
+        cancelled,
     )? {
         Response::Calendar { items } => Ok(items),
         _ => bail!("unexpected response to calendar request"),
@@ -598,8 +611,17 @@ pub fn document_source(paths: &WorkspacePaths, id: Id) -> Result<PathBuf> {
 }
 
 pub fn exchange(paths: &WorkspacePaths, operation: Request) -> Result<Response> {
+    let cancelled = AtomicBool::new(false);
+    exchange_cancellable(paths, operation, &cancelled)
+}
+
+fn exchange_cancellable(
+    paths: &WorkspacePaths,
+    operation: Request,
+    cancelled: &AtomicBool,
+) -> Result<Response> {
     let socket = paths.socket_path();
-    let exchange = request(&socket, operation);
+    let exchange = request_cancellable(&socket, operation, cancelled);
     if let Err(ProtocolError::Io(error)) = &exchange
         && matches!(
             error.kind(),

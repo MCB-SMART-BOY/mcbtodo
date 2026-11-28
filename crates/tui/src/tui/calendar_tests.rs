@@ -44,6 +44,19 @@ pub(super) fn projected_screen(
 }
 
 #[cfg(target_os = "linux")]
+fn wait_for_calendar(state: &mut State, vault: &mut Workspace) {
+    let deadline = std::time::Instant::now() + Duration::from_secs(3);
+    state.sync_calendar_demand(vault);
+    while std::time::Instant::now() < deadline {
+        if state.poll_calendar(vault) {
+            return;
+        }
+        std::thread::sleep(Duration::from_millis(4));
+    }
+    panic!("calendar reply did not arrive");
+}
+
+#[cfg(target_os = "linux")]
 #[test]
 fn daemon_calendar_uses_the_same_rows_for_render_selection_and_refresh() -> Result<()> {
     use std::{os::unix::net::UnixListener, thread};
@@ -88,17 +101,20 @@ fn daemon_calendar_uses_the_same_rows_for_render_selection_and_refresh() -> Resu
     let mut vault = Workspace::daemon(vault.timezone(), paths);
     state.anchor = Some(start);
     state.switch(View::Agenda, &vault);
+    wait_for_calendar(&mut state, &mut vault);
     assert!(screen(&state, &vault, 80, 16).contains("Earlier occurrence"));
     press(&mut state, &vault, "j");
     assert_eq!(state.selected_focus(&vault), Some(second_focus));
     assert!(screen(&state, &vault, 40, 6).contains("Second occurrence"));
 
     state.reload(&root, &mut vault);
+    wait_for_calendar(&mut state, &mut vault);
     assert_eq!(state.row, 0);
     assert_eq!(state.selected_focus(&vault), Some(second_focus));
     peer.join().expect("test calendar peer panicked")?;
 
     state.reload(&root, &mut vault);
+    wait_for_calendar(&mut state, &mut vault);
     assert!(screen(&state, &vault, 80, 16).contains("Start mcbtodo-daemon"));
     assert_eq!(state.selected_focus(&vault), None);
     press(&mut state, &vault, "hl");
@@ -2188,4 +2204,279 @@ fn overlays_manual_view_switches_and_custom_keymaps_preserve_esc_precedence_and_
     assert_eq!(state.view, View::Day);
     press(&mut state, &vault, "\x1b");
     assert_eq!(state.view, View::Day);
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+fn async_calendar_keeps_input_non_blocking_discards_late_month_and_preserves_esc_and_writes()
+-> Result<()> {
+    use std::{
+        os::unix::net::UnixListener,
+        sync::{
+            Arc,
+            atomic::{AtomicBool, Ordering},
+            mpsc,
+        },
+        thread,
+        time::Instant,
+    };
+
+    use mcbtodo_domain::time::DateSpan;
+    use mcbtodo_protocol::{Request, wire};
+
+    let home = tempfile::tempdir()?;
+    let paths = WorkspacePaths::from_home(home.path().to_path_buf());
+    paths.initialize()?;
+    let jan_start: NaiveDate = "2027-01-01".parse()?;
+    let jan_end: NaiveDate = "2027-01-31".parse()?;
+    let feb_start: NaiveDate = "2027-02-01".parse()?;
+    let feb_end: NaiveDate = "2027-02-28".parse()?;
+
+    let make_event = |id: u128, date: NaiveDate, title: &str| -> Result<CalendarItem> {
+        Ok(CalendarItem {
+            id: Id::from_u128(id),
+            title: title.into(),
+            kind: CalendarKind::Event,
+            busy: true,
+            occurrence: Occurrence::Span(Span::DateSpan(DateSpan::new(date, date)?)),
+        })
+    };
+    let jan_item = make_event(1, jan_end, "January anchor")?;
+    let feb_item = make_event(2, feb_start, "Stale February month item")?;
+    let agenda_item = make_event(6, feb_start, "Fixture Focus Anchor 0006")?;
+    let agenda_focus = calendar_focus(&agenda_item);
+    let feb_item_after_esc = make_event(7, feb_start, "Fresh February month item")?;
+
+    let listener = UnixListener::bind(paths.socket_path())?;
+    let (feb_held_tx, feb_held_rx) = mpsc::channel();
+    let (release_feb_tx, release_feb_rx) = mpsc::channel();
+    let release_feb_rx = Arc::new(std::sync::Mutex::new(release_feb_rx));
+    let done = Arc::new(AtomicBool::new(false));
+    let done_server = Arc::clone(&done);
+    let peer = thread::spawn(move || -> Result<()> {
+        let mut feb_count = 0usize;
+        let mut workers = Vec::new();
+        listener.set_nonblocking(true)?;
+        let deadline = Instant::now() + Duration::from_secs(6);
+        while !done_server.load(Ordering::Acquire) && Instant::now() < deadline {
+            let mut stream = match listener.accept() {
+                Ok((stream, _)) => stream,
+                Err(err) if err.kind() == io::ErrorKind::WouldBlock => {
+                    thread::sleep(Duration::from_millis(5));
+                    continue;
+                }
+                Err(err) => return Err(err.into()),
+            };
+            stream.set_nonblocking(false)?;
+            stream.set_read_timeout(Some(Duration::from_secs(2)))?;
+            let req: Request = wire::read(&mut stream)?;
+            match req {
+                Request::CalendarStream {
+                    start,
+                    through,
+                    timezone,
+                } if start == jan_start && through == jan_end && timezone == "Asia/Shanghai" => {
+                    wire::write_calendar(&mut stream, vec![jan_item.clone()])?;
+                }
+                Request::CalendarStream {
+                    start,
+                    through,
+                    timezone,
+                } if start == feb_start && through == feb_end && timezone == "Asia/Shanghai" => {
+                    feb_count += 1;
+                    if feb_count == 1 {
+                        let tx = feb_held_tx.clone();
+                        let rx = Arc::clone(&release_feb_rx);
+                        let item = feb_item.clone();
+                        workers.push(thread::spawn(move || {
+                            let _ = tx.send(());
+                            let _ = rx.lock().unwrap().recv_timeout(Duration::from_secs(4));
+                            let _ = wire::write_calendar(&mut stream, vec![item]);
+                        }));
+                    } else {
+                        let _ = wire::write_calendar(&mut stream, vec![feb_item_after_esc.clone()]);
+                    }
+                }
+                Request::CalendarStream {
+                    start,
+                    through,
+                    timezone,
+                } if start == feb_start && through == feb_start && timezone == "Asia/Shanghai" => {
+                    wire::write_calendar(&mut stream, vec![agenda_item.clone()])?;
+                }
+                other => anyhow::bail!("unexpected request: {other:?}"),
+            }
+        }
+        for handle in workers {
+            let _ = handle.join();
+        }
+        Ok(())
+    });
+
+    let mut vault = Workspace::daemon(chrono_tz::Asia::Shanghai, paths);
+    let mut state = State::new(jan_end);
+
+    // 1. Startup triggers async January read without blocking first frame.
+    state.sync_calendar_demand(&mut vault);
+    let loading_jan = screen(&state, &vault, 84, 16);
+    assert!(loading_jan.contains("Month  2027-01-31"), "{loading_jan}");
+    assert!(loading_jan.contains("Loading Month"), "{loading_jan}");
+    assert!(!loading_jan.contains("2027-01 "), "{loading_jan}");
+    wait_for_calendar(&mut state, &mut vault);
+    let loaded_jan = screen(&state, &vault, 84, 16);
+    assert!(loaded_jan.contains("2027-01"), "{loaded_jan}");
+    assert!(loaded_jan.contains("31*"), "{loaded_jan}");
+
+    // 2. Cross month to Feb: never label January's data as February while loading!
+    press(&mut state, &vault, "l");
+    assert_eq!(state.day, feb_start);
+    state.sync_calendar_demand(&mut vault);
+    let loading_feb = screen(&state, &vault, 84, 16);
+    assert!(loading_feb.contains("Month  2027-02-01"), "{loading_feb}");
+    assert!(loading_feb.contains("Loading Month"), "{loading_feb}");
+    assert!(!loading_feb.contains("31*"), "{loading_feb}");
+    feb_held_rx.recv_timeout(Duration::from_secs(2))?;
+
+    // 3. While February Month reply is STILL HELD, press Enter to open Agenda.
+    press(&mut state, &vault, "\n");
+    assert_eq!(state.view, View::Agenda);
+    assert_eq!(state.day, feb_start);
+    state.sync_calendar_demand(&mut vault);
+
+    // Narrow 28x6 loading frame shows navigation state + Esc Month hint without stale rows.
+    let narrow_loading = screen(&state, &vault, 28, 6);
+    assert!(
+        narrow_loading.contains("Agenda  2027-02-01"),
+        "{narrow_loading}"
+    );
+    assert!(
+        narrow_loading.contains("Loading Agenda"),
+        "{narrow_loading}"
+    );
+    assert!(narrow_loading.contains("Esc Month"), "{narrow_loading}");
+
+    // Safe action/write checks while Agenda is still loading: never act on stale rows!
+    assert_eq!(
+        state.execute(Command::EditDeadline, &vault),
+        Action::Continue
+    );
+    assert!(state.message.contains("loading"), "{}", state.message);
+    assert!(state.source(&vault).is_err());
+
+    // Agenda response arrives while February Month is STILL HELD!
+    wait_for_calendar(&mut state, &mut vault);
+    let loaded_agenda = screen(&state, &vault, 84, 16);
+    assert!(
+        loaded_agenda.contains("Agenda  2027-02-01"),
+        "{loaded_agenda}"
+    );
+    assert!(
+        loaded_agenda.contains("Fixture Focus Anchor 0006"),
+        "{loaded_agenda}"
+    );
+    assert_eq!(state.selected_focus(&vault), Some(agenda_focus));
+
+    // Release the old February reply and give it time to settle; Agenda must stay intact.
+    let _ = release_feb_tx.send(());
+    thread::sleep(Duration::from_millis(60));
+    state.poll_calendar(&mut vault);
+    let after_release = screen(&state, &vault, 84, 16);
+    assert!(
+        after_release.contains("Fixture Focus Anchor 0006"),
+        "{after_release}"
+    );
+    assert!(!after_release.contains("Stale February"), "{after_release}");
+
+    // 4. Esc returns to Month on 2027-02-01 cleanly and loads fresh February grid.
+    press(&mut state, &vault, "\x1b");
+    assert_eq!(state.view, View::Month);
+    assert_eq!(state.day, feb_start);
+    state.sync_calendar_demand(&mut vault);
+    wait_for_calendar(&mut state, &mut vault);
+    let loaded_feb = screen(&state, &vault, 84, 16);
+    assert!(loaded_feb.contains("Month  2027-02-01"), "{loaded_feb}");
+    assert!(loaded_feb.contains("2027-02"), "{loaded_feb}");
+    assert!(loaded_feb.contains("1*"), "{loaded_feb}");
+
+    done.store(true, Ordering::Release);
+    peer.join().expect("async test peer panicked")?;
+    Ok(())
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+fn async_calendar_recovers_from_connection_error_and_reconciles_focus_after_invalidation()
+-> Result<()> {
+    use std::{os::unix::net::UnixListener, thread};
+
+    use mcbtodo_domain::time::DateSpan;
+    use mcbtodo_protocol::{Request, wire};
+
+    let home = tempfile::tempdir()?;
+    let paths = WorkspacePaths::from_home(home.path().to_path_buf());
+    paths.initialize()?;
+    let root = paths.vault_root();
+    let day: NaiveDate = "2027-02-01".parse()?;
+    let first = CalendarItem {
+        id: Id::from_u128(101),
+        title: "First item".into(),
+        kind: CalendarKind::Event,
+        busy: true,
+        occurrence: Occurrence::Span(Span::DateSpan(DateSpan::new(day, day)?)),
+    };
+    let second = CalendarItem {
+        id: Id::from_u128(102),
+        title: "Second item".into(),
+        kind: CalendarKind::Event,
+        busy: true,
+        occurrence: Occurrence::Span(Span::DateSpan(DateSpan::new(day, day)?)),
+    };
+    let second_focus = calendar_focus(&second);
+
+    let mut vault = Workspace::daemon(chrono_tz::UTC, paths.clone());
+    let mut state = State::new(day);
+    state.view = View::Agenda;
+
+    // 1. Daemon socket absent -> connection error rendered cleanly.
+    state.sync_calendar_demand(&mut vault);
+    wait_for_calendar(&mut state, &mut vault);
+    let err_screen = screen(&state, &vault, 84, 16);
+    assert!(err_screen.contains("Calendar error"), "{err_screen}");
+    assert!(err_screen.contains("mcbtodo-daemon"), "{err_screen}");
+
+    // 2. Start daemon socket, press reload (`r`), verify recovery and focus reconciliation across reorder.
+    let listener = UnixListener::bind(paths.socket_path())?;
+    let peer = thread::spawn(move || -> Result<()> {
+        for rows in [vec![first.clone(), second.clone()], vec![second, first]] {
+            let (mut stream, _) = listener.accept()?;
+            stream.set_read_timeout(Some(Duration::from_secs(2)))?;
+            assert!(matches!(
+                wire::read::<Request>(&mut stream)?,
+                Request::CalendarStream { .. }
+            ));
+            wire::write_calendar(&mut stream, rows)?;
+        }
+        Ok(())
+    });
+
+    state.reload(&root, &mut vault);
+    state.sync_calendar_demand(&mut vault);
+    wait_for_calendar(&mut state, &mut vault);
+    let recovered = screen(&state, &vault, 84, 16);
+    assert!(recovered.contains("First item"), "{recovered}");
+    assert!(recovered.contains("Second item"), "{recovered}");
+
+    press(&mut state, &vault, "j");
+    assert_eq!(state.row, 1);
+    assert_eq!(state.selected_focus(&vault), Some(second_focus));
+
+    // External Vault invalidation reorders rows; async reload reconciles focus back to `second`.
+    state.refresh_daemon_views(&mut vault);
+    state.sync_calendar_demand(&mut vault);
+    wait_for_calendar(&mut state, &mut vault);
+    assert_eq!(state.row, 0);
+    assert_eq!(state.selected_focus(&vault), Some(second_focus));
+
+    peer.join().expect("recovery test peer panicked")?;
+    Ok(())
 }

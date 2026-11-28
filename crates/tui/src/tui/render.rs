@@ -542,6 +542,16 @@ fn render_view(frame: &mut Frame<'_>, area: Rect, model: &Content<'_>, theme: Th
         Content::Month(month_model) => return month(frame, area, month_model, theme),
         Content::Week(week) => return schedule::week(frame, area, week, theme),
         Content::Day(day) => return schedule::day(frame, area, day, theme),
+        Content::CalendarLoading { title, message } => {
+            frame.render_widget(
+                Paragraph::new(*message)
+                    .style(theme.muted())
+                    .block(content_panel(theme.panel(*title), area))
+                    .wrap(Wrap { trim: true }),
+                area,
+            );
+            return;
+        }
         Content::OutlineLoading => {
             frame.render_widget(
                 Paragraph::new("Loading Outline…")

@@ -9,6 +9,7 @@ use ratatui::text::Line;
 use super::{
     Overlay, State, View,
     calendar::{self, Lane, Week},
+    calendar_async::CalendarLoading,
     creation,
     daemon_views::OutlineLoading,
     deadline, picker,
@@ -222,6 +223,10 @@ pub(super) enum Content<'a> {
     ViewError {
         title: &'static str,
         message: String,
+    },
+    CalendarLoading {
+        title: &'static str,
+        message: &'static str,
     },
     OutlineLoading,
     WorkQuery {
@@ -592,6 +597,26 @@ impl<'a> ScreenModel<'a> {
     pub(super) fn project(state: &'a State, timezone: Tz, data: ScreenData<'a>) -> Self {
         let content = match data {
             ScreenData::Main(Ok(rows)) => Self::project_view(state, timezone, rows),
+            ScreenData::Main(Err(error)) if error.is::<CalendarLoading>() => {
+                Content::CalendarLoading {
+                    title: match state.view {
+                        View::Month => " Month ",
+                        View::Week => " Week ",
+                        View::Day => " Day ",
+                        View::Agenda => " Agenda ",
+                        View::Timeline => " Timeline ",
+                        _ => " Calendar ",
+                    },
+                    message: match state.view {
+                        View::Month => "Loading Month…",
+                        View::Week => "Loading Week…",
+                        View::Day => "Loading Day…",
+                        View::Agenda => "Loading Agenda…",
+                        View::Timeline => "Loading Timeline…",
+                        _ => "Loading Calendar…",
+                    },
+                }
+            }
             ScreenData::Main(Err(error)) if error.is::<OutlineLoading>() => Content::OutlineLoading,
             ScreenData::Main(Err(error)) => Self::view_error(
                 if state.view == View::Outline {

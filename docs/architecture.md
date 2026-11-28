@@ -134,9 +134,15 @@ CLI 和 TUI 共用[客户端 IPC 模块](../crates/client/src/daemon_client.rs)�
 帧编解码和同用户身份检查仍由协议和平台层负责。日历客户端通过 v1 的
 `calendar_stream` 命令请求分帧。Daemon 从一次已验证的 Vault 快照投影，
 沿原顺序发送整行，每帧 JSON 至多 64 KiB。客户端收到终止帧后才交付完整结果。
-旧 `calendar` 命令保留原单帧或超限错误路径。查询缓存和请求分派见
-[TUI 的查询缓存](../crates/tui/src/tui/daemon_views.rs)与
-[Daemon 的请求分派](../apps/mcbtodo-daemon/src/server.rs)。
+旧 `calendar` 命令保留原单帧或超限错误路径。查询由
+[Daemon 的请求分派](../apps/mcbtodo-daemon/src/server.rs)处理。
+
+默认 Vault 的 TUI 浏览日历时，事件循环根据视图和选中日期窗发送读取消息。
+更新函数管理投影状态，后台 Effect 执行 IPC，完成后回送结果消息。客户端最多
+保留两条在途读取和一个最新待处理窗口。新需求会取消已过时的读取，结果只有在
+请求编号、窗口、时区和 Vault 失效代次均匹配时才发布。输入与绘制只读已发布的
+投影。退出时发出取消信号并恢复终端。显式写入继续通过原有应用命令验证。
+实现见[日历异步投影](../crates/tui/src/tui/calendar_async.rs)。
 
 WorkItem 的 CLI 创建和 TUI 创建都经共享 Application command，默认
 Linux Vault 通过 Daemon IPC 转发该命令，显式外部 Vault 使用本地入口。

@@ -575,16 +575,15 @@ impl State {
         self.overlay = Overlay::None;
         self.reload(root, vault);
         self.message = if self.message == "Vault reloaded" {
+            let created_focus = super::FocusIdentity::Calendar {
+                id: unit,
+                kind: mcbtodo_domain::CalendarKind::TimeBlock,
+                occurrence: Occurrence::Span(Span::DateTimeSpan(when)),
+            };
             self.switch(View::Day, vault);
-            if let Ok(entries) = self.day_entries(vault)
-                && let Some(row) = entries.iter().position(|entry| {
-                    entry.id == unit
-                    && matches!(entry.occurrence, Occurrence::Span(Span::DateTimeSpan(span)) if span == when)
-                })
-            {
-                self.row = row;
-                self.document_id = Some(unit);
-            }
+            self.calendar_focus = Some(created_focus);
+            self.document_id = Some(unit);
+            self.sync_row(vault, Some(created_focus));
             saved
         } else {
             format!("{saved} · {}", self.message)

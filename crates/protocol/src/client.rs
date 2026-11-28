@@ -1,18 +1,20 @@
-use std::path::Path;
+use std::{path::Path, sync::atomic::AtomicBool};
 
 use crate::{ProtocolError, Request, Response};
 
 #[cfg(target_os = "linux")]
 use std::{
     io::{Error, ErrorKind, Read},
-    sync::atomic::AtomicBool,
     time::{Duration, Instant},
 };
 
 #[cfg(target_os = "linux")]
 use mcbtodo_platform::local_transport::UnixSocketTransport;
 #[cfg(target_os = "linux")]
-use mcbtodo_ports::transport::{LocalPeer, LocalTransport};
+use mcbtodo_ports::{
+    Cancellation,
+    transport::{LocalPeer, LocalTransport},
+};
 
 /// Sends one request to `socket_path` and receives its complete typed response.
 /// Remote errors arrive as [`Response::Error`]. Connection and framing errors
@@ -32,13 +34,28 @@ use mcbtodo_ports::transport::{LocalPeer, LocalTransport};
 /// # }
 /// ```
 pub fn request(socket_path: impl AsRef<Path>, command: Request) -> Result<Response, ProtocolError> {
+    let cancelled = AtomicBool::new(false);
+    request_cancellable(socket_path, command, &cancelled)
+}
+
+/// Sends one request to `socket_path`, aborting I/O when `cancelled` becomes true.
+pub fn request_cancellable(
+    socket_path: impl AsRef<Path>,
+    command: Request,
+    cancelled: &AtomicBool,
+) -> Result<Response, ProtocolError> {
     #[cfg(target_os = "linux")]
     {
-        request_with(&UnixSocketTransport, socket_path.as_ref(), command)
+        request_with(
+            &UnixSocketTransport,
+            socket_path.as_ref(),
+            command,
+            cancelled,
+        )
     }
     #[cfg(not(target_os = "linux"))]
     {
-        let _ = (socket_path, command);
+        let _ = (socket_path, command, cancelled);
         Err(std::io::Error::new(
             std::io::ErrorKind::Unsupported,
             "mcbtodo Daemon transport requires Linux",
@@ -52,12 +69,14 @@ fn request_with(
     transport: &dyn LocalTransport,
     socket_path: &Path,
     command: Request,
+    cancelled: &dyn Cancellation,
 ) -> Result<Response, ProtocolError> {
     exchange(
         transport,
         socket_path,
         command,
         Instant::now() + Duration::from_secs(3),
+        cancelled,
     )
 }
 
@@ -67,9 +86,9 @@ fn exchange(
     socket_path: &Path,
     command: Request,
     deadline: Instant,
+    cancelled: &dyn Cancellation,
 ) -> Result<Response, ProtocolError> {
-    let cancelled = AtomicBool::new(false);
-    let mut stream = transport.connect(socket_path, deadline, &cancelled)?;
+    let mut stream = transport.connect(socket_path, deadline, cancelled)?;
     if stream.peer() != LocalPeer::SameUser {
         return Err(Error::new(
             ErrorKind::PermissionDenied,
@@ -102,6 +121,7 @@ fn exchange(
                     timezone,
                 },
                 deadline,
+                cancelled,
             )
         }
         Request::CalendarStream { .. } => read_calendar(response, &mut stream),
@@ -280,9 +300,47 @@ mod tests {
 
     #[test]
     fn typed_client_rejects_different_user_before_request_io() {
-        let error = request_with(&OtherUser, Path::new("unused"), Request::Status).unwrap_err();
+        let cancelled = AtomicBool::new(false);
+        let error =
+            request_with(&OtherUser, Path::new("unused"), Request::Status, &cancelled).unwrap_err();
         assert!(
             matches!(error, ProtocolError::Io(cause) if cause.kind() == ErrorKind::PermissionDenied)
         );
+    }
+
+    #[test]
+    fn cancellable_request_aborts_pending_reply() {
+        use std::{
+            os::unix::net::UnixListener,
+            sync::{Arc, atomic::Ordering, mpsc},
+            thread,
+        };
+
+        let dir = tempfile::tempdir().unwrap();
+        let socket = dir.path().join("daemon.sock");
+        let listener = UnixListener::bind(&socket).unwrap();
+        let (accepted_tx, accepted_rx) = mpsc::channel();
+        let (release_tx, release_rx) = mpsc::channel();
+        let server = thread::spawn(move || {
+            let (mut stream, _) = listener.accept().unwrap();
+            let _: Request = crate::wire::read(&mut stream).unwrap();
+            let _ = accepted_tx.send(());
+            let _ = release_rx.recv_timeout(Duration::from_secs(2));
+        });
+
+        let cancelled = Arc::new(AtomicBool::new(false));
+        let flag = Arc::clone(&cancelled);
+        let socket_copy = socket.clone();
+        let client =
+            thread::spawn(move || request_cancellable(&socket_copy, Request::Status, &flag));
+
+        accepted_rx.recv_timeout(Duration::from_secs(2)).unwrap();
+        let started = Instant::now();
+        cancelled.store(true, Ordering::Release);
+        let error = client.join().unwrap().unwrap_err();
+        assert!(started.elapsed() < Duration::from_millis(500));
+        assert!(matches!(error, ProtocolError::Io(_)), "{error:?}");
+        let _ = release_tx.send(());
+        server.join().unwrap();
     }
 }

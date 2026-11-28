@@ -63,6 +63,10 @@ impl Workspace {
         }
     }
 
+    pub(super) fn has_pending_calendar(&self) -> bool {
+        matches!(self, Self::Daemon { views, .. } if views.has_pending_calendar())
+    }
+
     #[cfg(test)]
     pub(super) fn local(&self) -> &Vault {
         match self {

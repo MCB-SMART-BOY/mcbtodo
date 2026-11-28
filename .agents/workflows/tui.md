@@ -219,6 +219,15 @@ On the default Linux Vault route, accept a Month result only after all
 Calendar chunks arrive. Use the [large-Vault acceptance](../../benchmarks/calendar-month/REPORT.md)
 to verify complete ordered rows, mixed-client behavior, and Day, Week, and
 Month navigation against a real Daemon.
+In an isolated Linux PTY, hold a Month response and open Agenda at the
+selected date. Verify the exact dated occurrence before and after releasing
+the held response. Replay with a held response and confirm `q` exits cleanly
+within 250 ms while the relay still holds it. Measure first navigation feedback
+and complete data arrival separately. In both connected and standalone modes,
+check that Esc restores the date and focused occurrence across a resize to
+28×6. Exercise timezone and Vault invalidation, rapid navigation, and retry
+after a connection error.
+
 For a timed recurring event during a DST fold, show both offsets when
 the local end time precedes the local start time. Check that Day and Agenda
 retain the same occurrence through reload and resolve it to the template.

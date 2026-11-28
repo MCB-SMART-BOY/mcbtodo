@@ -1,4 +1,5 @@
 mod calendar;
+mod calendar_async;
 mod command;
 mod creation;
 mod daemon_views;
@@ -147,6 +148,13 @@ impl View {
 
     fn uses_dates(self) -> bool {
         matches!(self, Self::Month | Self::Week | Self::Day | Self::Agenda)
+    }
+
+    fn uses_calendar(self) -> bool {
+        matches!(
+            self,
+            Self::Month | Self::Week | Self::Day | Self::Agenda | Self::Timeline
+        )
     }
 
     fn saved_name(self) -> &'static str {
@@ -315,6 +323,7 @@ struct State {
     row: usize,
     document_id: Option<Id>,
     calendar_focus: Option<FocusIdentity>,
+    pending_calendar_focus: Option<FocusIdentity>,
     week_hour: usize,
     graph_selection: Option<BTreeSet<Id>>,
     graph_nodes: RefCell<Option<Rc<[graph::Node]>>>,
@@ -341,6 +350,7 @@ impl State {
             row: 0,
             document_id: None,
             calendar_focus: None,
+            pending_calendar_focus: None,
             week_hour: 0,
             graph_selection: None,
             graph_nodes: RefCell::new(None),
@@ -384,6 +394,9 @@ impl State {
         if calendar::monday_of(self.day) != calendar::monday_of(day) {
             self.week_hour = 0;
         }
+        if self.day != day {
+            self.pending_calendar_focus = None;
+        }
         self.day = day;
         if matches!(self.view, View::Day | View::Agenda) {
             self.row = 0;
@@ -403,7 +416,7 @@ impl State {
             view: self.view,
             day: self.day,
             week_hour: self.week_hour,
-            focus: self.selected_focus(vault),
+            focus: self.selected_focus(vault).or(self.pending_calendar_focus),
             document_id: self.document_id,
             row: self.row,
         };
@@ -420,6 +433,7 @@ impl State {
         self.week_hour = origin.week_hour;
         self.row = origin.row;
         self.calendar_focus = origin.focus;
+        self.pending_calendar_focus = origin.focus;
         self.document_id = origin
             .focus
             .map(FocusIdentity::document_id)
@@ -437,7 +451,8 @@ impl State {
                 })
             } else {
                 self.selected_focus(vault)
-            };
+            }
+            .or(self.pending_calendar_focus.take());
             match selected {
                 Some(focus @ FocusIdentity::Calendar { .. }) => {
                     self.calendar_focus = Some(focus);
@@ -470,7 +485,19 @@ impl State {
     }
 
     fn sync_row(&mut self, vault: &Workspace, preferred: Option<FocusIdentity>) {
-        let focuses = self.row_focuses(vault);
+        let focuses = match self.try_row_focuses(vault) {
+            Ok(focuses) => {
+                self.pending_calendar_focus = None;
+                focuses
+            }
+            Err(_) if self.view.uses_calendar() => {
+                if preferred.is_some() {
+                    self.pending_calendar_focus = preferred;
+                }
+                return;
+            }
+            Err(_) => Vec::new(),
+        };
         if let Some(focus) = preferred {
             if focuses.get(self.row) == Some(&focus) {
                 return;
@@ -488,6 +515,14 @@ impl State {
             }
         }
         self.row = self.row.min(focuses.len().saturating_sub(1));
+    }
+
+    fn calendar_loading(&self, vault: &Workspace) -> bool {
+        self.view.uses_calendar()
+            && matches!(
+                self.try_row_focuses(vault),
+                Err(error) if error.is::<calendar_async::CalendarLoading>()
+            )
     }
 
     fn row_ids(&self, vault: &Workspace) -> Vec<Id> {
@@ -580,10 +615,16 @@ impl State {
             Command::Quit => return Action::Quit,
             Command::Reload => return Action::Reload,
             Command::Edit => return Action::Edit,
-            Command::EditDeadline => match self.selected_document(vault) {
-                Some(id) => return Action::OpenDeadline(id),
-                None => self.message = "Select a Project, Task or WorkUnit first".into(),
-            },
+            Command::EditDeadline => {
+                if self.calendar_loading(vault) {
+                    self.message = "Calendar is loading · try again once loaded".into();
+                } else {
+                    match self.selected_document(vault) {
+                        Some(id) => return Action::OpenDeadline(id),
+                        None => self.message = "Select a Project, Task or WorkUnit first".into(),
+                    }
+                }
+            }
             Command::SetWorkItemStatus(status) => {
                 if let Some(row) = self.selected_work_item(vault, true) {
                     if status == WorkItemStatus::Todo
@@ -1173,6 +1214,10 @@ impl State {
                 self.message.clear();
             }
             KeyCode::Char('g') if matches!(self.view, View::Day | View::Agenda | View::Outline) => {
+                if self.calendar_loading(vault) {
+                    self.message = "Calendar is loading · try again once loaded".into();
+                    return Continue;
+                }
                 let Some(id) = self.selected_document(vault) else {
                     self.message = "Select a WorkUnit to open Graph".into();
                     return Continue;
@@ -1197,15 +1242,18 @@ impl State {
             KeyCode::Esc if self.view.uses_dates() => {
                 if self.anchor.take().is_some() {
                     if self.view == View::Agenda {
+                        self.pending_calendar_focus = None;
                         self.row = 0;
                     }
                 } else if !self.pop_calendar_back(vault) && self.view == View::Agenda {
+                    self.pending_calendar_focus = None;
                     self.row = 0;
                 }
             }
             KeyCode::Char('v') if self.view.uses_dates() => {
                 self.anchor = self.anchor.is_none().then_some(self.day);
                 if self.view == View::Agenda {
+                    self.pending_calendar_focus = None;
                     self.row = 0;
                 }
             }
@@ -1280,10 +1328,11 @@ impl State {
                 }
             }
             View::Day | View::Agenda | View::Outline | View::Timeline | View::Inbox => {
-                let ids = self.row_ids(vault);
-                self.row = move_row(self.row, down, ids.len());
-                if let Some(&id) = ids.get(self.row) {
-                    self.document_id = Some(id);
+                if let Ok(focuses) = self.try_row_focuses(vault) {
+                    self.row = move_row(self.row, down, focuses.len());
+                    if let Some(focus) = focuses.get(self.row) {
+                        self.document_id = Some(focus.document_id());
+                    }
                 }
             }
             View::Workflow => {}
@@ -1740,6 +1789,7 @@ impl State {
     fn refresh_daemon_views(&mut self, vault: &mut Workspace) {
         let preferred = self
             .selected_focus(vault)
+            .or(self.pending_calendar_focus)
             .or_else(|| self.document_id.map(FocusIdentity::Document));
         vault.invalidate_daemon_views();
         self.invalidate_work_query();
@@ -1793,6 +1843,39 @@ impl State {
                 self.message = "Paste exceeds the command input size limit".into();
             }
         }
+    }
+
+    fn sync_calendar_demand(&mut self, vault: &mut Workspace) -> bool {
+        let Workspace::Daemon { timezone, views } = vault else {
+            return false;
+        };
+        let target = self.view.uses_calendar().then(|| {
+            (
+                calendar::window(self.view, self.day, self.selected_range()),
+                *timezone,
+            )
+        });
+        views.sync_calendar_window(target) != calendar_async::CalendarUpdate::None
+    }
+
+    fn poll_calendar(&mut self, vault: &mut Workspace) -> bool {
+        let Workspace::Daemon { views, .. } = vault else {
+            return false;
+        };
+        match views.poll_calendar() {
+            calendar_async::CalendarUpdate::None => return false,
+            calendar_async::CalendarUpdate::Redraw => return true,
+            calendar_async::CalendarUpdate::RowsChanged => {}
+        }
+        if matches!(self.view, View::Day | View::Agenda | View::Timeline) {
+            let preferred = self.pending_calendar_focus.take();
+            self.sync_row(vault, preferred);
+            if let Some(focus) = self.selected_focus(vault) {
+                self.calendar_focus = Some(focus);
+                self.document_id = Some(focus.document_id());
+            }
+        }
+        true
     }
 
     fn poll_outline(&mut self, vault: &mut Workspace) -> bool {

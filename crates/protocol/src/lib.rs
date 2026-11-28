@@ -7,7 +7,7 @@ pub mod wire;
 pub mod worker;
 pub mod workflow;
 
-pub use client::request;
+pub use client::{request, request_cancellable};
 pub use mcbtodo_ports::focus::TimerState;
 pub use wire::ProtocolError;
 
