@@ -1,8 +1,13 @@
+   Compiling mcbtodo-platform v0.1.0 (/home/example/orca/workspaces/mcbtodo/phase2-joint-acceptance/crates/platform)
+   Compiling mcbtodo-agent-codex v0.1.0 (/home/example/orca/workspaces/mcbtodo/phase2-joint-acceptance/crates/agent-codex)
+   Compiling mcbtodo-storage-sqlite v0.1.0 (/home/example/orca/workspaces/mcbtodo/phase2-joint-acceptance/crates/storage-sqlite)
+   Compiling mcbtodo-protocol v0.1.0 (/home/example/orca/workspaces/mcbtodo/phase2-joint-acceptance/crates/protocol)
+   Compiling mcbtodo-execution v0.1.0 (/home/example/orca/workspaces/mcbtodo/phase2-joint-acceptance/crates/execution)
    Compiling mcbtodo-vault v0.1.0 (/home/example/orca/workspaces/mcbtodo/phase2-joint-acceptance/crates/vault)
    Compiling mcbtodo-application v0.1.0 (/home/example/orca/workspaces/mcbtodo/phase2-joint-acceptance/crates/application)
    Compiling mcbtodo-client v0.1.0 (/home/example/orca/workspaces/mcbtodo/phase2-joint-acceptance/crates/client)
    Compiling mcbtodo-tui v0.1.0 (/home/example/orca/workspaces/mcbtodo/phase2-joint-acceptance/crates/tui)
    Compiling mcbtodo v0.1.0 (/home/example/orca/workspaces/mcbtodo/phase2-joint-acceptance/apps/mcbtodo)
-    Finished `dev` profile [unoptimized + debuginfo] target(s) in 4.05s
+    Finished `dev` profile [unoptimized + debuginfo] target(s) in 7.35s
      Running `target/debug/mcbtodo --vault examples/vault --timezone Asia/Shanghai validate`
 Vault is valid (Asia/Shanghai)

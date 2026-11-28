@@ -9,40 +9,52 @@ documentation ownership and synchronization rules are in
 ## Phase 2 joint acceptance (2026-11-28)
 
 On Linux AArch64 (20-core Cortex-X925/A725, 120 GiB RAM, Rust 1.100.0), branch
-`MCB-SMART-BOY/phase2-joint-acceptance` integrated the Phase 1 explicit
-WorkItem migration apply candidate (`fef3d7e`), the §18 10,244-WorkItem
-deterministic benchmark fixture (`7174e31`), all accepted Phase 2 query,
-Saved Views, direct edit/search, and cross-filter batch/move/recovery slices,
-and the Daemon query-snapshot cache optimization (`0fc22ca`).
+`MCB-SMART-BOY/phase2-joint-acceptance` integrated the accepted Phase 2
+successors (`#54` `3f0fd95`), all slices from product preflight `ca20ceb`
+(`#47` explicit migration apply `fef3d7e`, `#25` large daemon calendar IPC
+streaming `b529aff`, `#49` TUI calendar Esc-back `f20bdea`, and `#43`
+cross-project native WorkItem dependencies `bca1a78`), the §18 10,244-WorkItem
+deterministic benchmark fixture (`#40` `7174e31`), and the Daemon
+query-snapshot cache optimization (`0fc22ca`, retained on `bca1a78`).
+Runtime convergence (`f04c9c5`: Application/Action Registry/Effect Receipts)
+remains scoped to its dedicated follow-on task.
 
-- **Integrated regressions & Phase 1 migration (`0fc22ca`)**: All 11 isolated
-  suites exited `0` with temporary `HOME`/Vault copies and untouched fixtures:
-  `MCBTODO_REQUIRE_SANDBOX=1 cargo xtask check` (804 tests), `cargo xtask agent
-  validate`, `examples/vault` validation, `smoke --sandbox`, `smoke-workflow-history`,
-  `smoke-vault-journey`, `smoke-work-query`, `evidence/workitem-migration-apply/verify.mjs`,
-  `evidence/workitem-migration-preview/verify.mjs`, `mcbtodo-vault` migration
-  fault-injection tests, and the 16-check mixed v1/v2 fixture + 17-action
+- **Integrated regressions, slice verifiers & Phase 1 migration (`bca1a78`)**:
+  All 15 isolated suites exited `0` with temporary `HOME`/Vault copies and
+  untouched fixtures: `MCBTODO_REQUIRE_SANDBOX=1 cargo xtask check` (**817
+  tests**), `cargo xtask agent validate`, `examples/vault` validation,
+  `smoke --sandbox`, `smoke-workflow-history`, `smoke-vault-journey`,
+  `smoke-work-query` (including `#54` dual-route cross-filter A/B marks,
+  hidden-mark guards, external edit rejection with zero writes, and fresh
+  re-mark publish), `#43` `evidence/native-workitem-dependencies/verify.mjs`
+  (`explicit-vault` + `default-daemon`), `#47` `workitem-migration-apply` and
+  `workitem-migration-preview` verifiers, `mcbtodo-vault` migration
+  fault-injection tests, 10,244-WorkItem `native-migration-replay.sh` (apply +
+  zero-estimate reject + byte-exact rollback), `#25`/`#49` standalone and
+  Daemon-connected Calendar PTY cross-month Esc-back & `28×6` resize checks on
+  the 10,244-WorkItem Vault, and the 16-check mixed v1/v2 fixture + 17-action
   personal todo path verifier.
 - **§18 10,244-WorkItem performance & >50 ms P95 fix**: On the deterministic
   10,244-WorkItem dataset (`normalized_tree_sha256 = 8e7d8daa…`, `as_of =
   2027-02-05T02:00:00Z`, `Asia/Shanghai`), index/snapshot build (`Vault::load`,
-  n=20) measured P50 **150.977 ms** / P95 **154.731 ms**, and warm in-process
+  n=20) measured P50 **150.848 ms** / P95 **151.880 ms**, and warm in-process
   queries across 8 hot queries (`today`, `overdue`, `next`, `waiting`,
   `completed`, `project_harbor_open`, `text_search_needle`, `grouped_open_hot`,
-  n=100 each) measured **1.574–3.560 ms P95**. On baseline `7174e31`, Daemon
+  n=100 each) measured **1.573–3.556 ms P95**. On baseline `7174e31`, Daemon
   IPC (`daemon_client::query_work_items`, n=30) measured **157.927–178.694 ms
   P95** (and CLI `--daemon`, n=20, **183.302–188.312 ms P95**) because the
   Daemon reloaded `Vault::load` from disk on every IPC query and `VaultWatcher`
   did not watch `work-items/`. Adding `QueryCache` with immediate `inotify`
-  invalidation (`0fc22ca`) reduced Daemon IPC P95 to **6.584–9.551 ms** (n=50)
-  and CLI `--daemon` P95 to **13.110–21.750 ms** (n=20) while preserving
-  bit-identical `page_sha256` digests and immediate read-after-write/error
-  consistency (`query_work_items_reuses_cached_snapshot_and_observes_immediate_writes_and_errors`).
-- **Deferred to Phase 3/4**: Unified command palette / action registry, body
-  full-text/FTS5 search, archive unsealing/tombstones, inbox-linked v1 Task
-  migration, native WorkItem calendar time-blocking / recurring rules / focus
-  timer & workflow triggers, incremental single-file index updates, and
-  non-Linux daemon parity.
+  invalidation (`0fc22ca`, retained on `bca1a78`) reduced Daemon IPC P95 to
+  **7.981–11.190 ms** (n=50) and CLI `--daemon` P95 to **16.303–26.427 ms**
+  (n=20) while preserving bit-identical `page_sha256` digests and immediate
+  read-after-write/error consistency
+  (`query_work_items_reuses_cached_snapshot_and_observes_immediate_writes_and_errors`).
+- **Deferred to Phase 3/4**: Runtime convergence (`f04c9c5`), unified command
+  palette / action registry, body full-text/FTS5 search, archive
+  unsealing/tombstones, inbox-linked v1 Task migration, native WorkItem
+  calendar time-blocking / recurring rules / focus timer & workflow triggers,
+  incremental single-file index updates, and non-Linux daemon parity.
   [Phase 2 joint acceptance report and raw logs](../evidence/phase2-joint-acceptance/report.md)
 
 ## Native WorkItem performance fixture (2026-11-25)

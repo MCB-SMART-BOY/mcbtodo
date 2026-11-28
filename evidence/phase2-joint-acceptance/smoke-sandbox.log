@@ -11,8 +11,8 @@ Applying workflow review passed in the normal terminal
 Applying workflow review passed in the compact terminal
 Historical workflow 8d5ddf699a28efec6810f26b71b2aa6cb0b665d0b8be6dbcf3a60b5f750465a9 preserved its run, WorkUnit Evidence, completion and proposal
 Vault journey preserved Inbox 60000000-0000-4000-8000-000000000021, Task 066286fa-8aac-5a97-8d11-9567a6c2fb99 and both proposal decisions
+explicit Vault: reopened Independent from TUI UUID 1a338607-0184-4fc1-9548-5390c641368c revision "29a2b76cc81c0627676eb983a35abaccbc8081430b24b0ea9f2dd16ad28a1dd9"
 explicit Vault: reopened Independent from CLI UUID cf5a3db4-efaf-44fd-9238-d00aea4cec01 revision "aa621c3768127ec3616af640ee8429bec6380f874cc9ad82d4a568bfd2c02037"
-explicit Vault: reopened Independent from TUI UUID d08b3d83-c0b7-4850-aa4b-d0946627894b revision "89211614b0e9f8dedfbfa77420ab5611d92d0ea0d8888417c2166b0a141a3801"
 explicit Vault: CLI/TUI recursive capture and UUID reopen at depth 6 passed, 10 original Markdown files byte-exact
 explicit Vault: completed rejected with exit Some(1): blocked
 explicit Vault: cancelled rejected with exit Some(1): revision
@@ -32,10 +32,10 @@ explicit Vault: ["vault", "work-item-evidence", "--id", "cf5a3db4-efaf-44fd-9238
 explicit Vault: ["vault", "work-item-evidence", "--id", "30000000-0000-4000-8000-000000000002"] exit Some(0)
 explicit Vault: ["vault", "set-work-item-plan", "--id", "cf5a3db4-efaf-44fd-9238-d00aea4cec01", "--revision", "921d13dcd478d2a0e677e0dca3a4eeae674db18af12137c464145c488188461d"] ["--start", "2026-11-20T15:00:00Z", "--end", "2026-11-20T16:00:00Z"] exit Some(0)
 explicit Vault: WorkItem planning and Evidence CLI/PTY passed (PTY exit 0), v1 bytes preserved
-mcbtodo-daemon: Vault reload rejected; retaining last valid snapshot: loading Vault at /tmp/.tmpKVz4b2/home/.mcbtodo/vault: parsing /tmp/.tmpKVz4b2/home/.mcbtodo/vault/projects/watch-smoke/project.md: expected opening --- on line 1
-mcbtodo-daemon: loading outline: parsing /tmp/.tmpKVz4b2/home/.mcbtodo/vault/projects/watch-smoke/project.md: expected opening --- on line 1
+mcbtodo-daemon: Vault reload rejected; retaining last valid snapshot: loading Vault at /tmp/.tmpT6uJDC/home/.mcbtodo/vault: parsing /tmp/.tmpT6uJDC/home/.mcbtodo/vault/projects/watch-smoke/project.md: expected opening --- on line 1
+mcbtodo-daemon: loading outline: parsing /tmp/.tmpT6uJDC/home/.mcbtodo/vault/projects/watch-smoke/project.md: expected opening --- on line 1
 mcbtodo-daemon: sending response: IPC I/O error: Broken pipe (os error 32)
 mcbtodo-daemon: sending response: IPC I/O error: Broken pipe (os error 32)
-mcbtodo-daemon: run_id=af5c481b-4138-4369-91ed-fbaf63c7d31a attempt_id=3b4c329f-cfac-480b-a496-de9ea639083f provider_id=mcbtodo-stdio-plugin outcome=outcome_unknown
-mcbtodo-daemon: run_id=3124b8f5-6e28-4e28-b92f-5a90e2387045 attempt_id=b7d1ea42-5d0d-4832-ac1b-0d6ac88a3c92 provider_id=mcbtodo-stdio-plugin outcome=outcome_unknown
+mcbtodo-daemon: run_id=ba64c2e1-466a-4950-a463-9bbc076269c0 attempt_id=71a92c83-2153-44b0-99b3-9eae7bc6e932 provider_id=mcbtodo-stdio-plugin outcome=outcome_unknown
+mcbtodo-daemon: run_id=6048c1e2-ea35-4e81-8007-3cbf84d7f809 attempt_id=a66c3dbc-8113-4d7c-8d69-9d0b3f14fd1d provider_id=mcbtodo-stdio-plugin outcome=outcome_unknown
 Workspace smoke test passed

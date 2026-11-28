@@ -690,6 +690,7 @@ Conflict draft
 Conflict · draft retained   
 Vault reloaded              
  Enter save Tab Esc discard 
+mcbtodo-daemon: sending response: IPC I/O error: Broken pipe (os error 32)
 Patch daemon PTY=0 native fields and v1 Task title, unsupported CLI=1 with no partial write
 Patch daemon PTY=0 unsupported deadline metadata retained with draft
 Disconnected daemon PTY=0 with retained draft, CLI=1, original bytes intact
