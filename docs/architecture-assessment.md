@@ -16,15 +16,17 @@ streaming `b529aff`, `#49` TUI calendar Esc-back `f20bdea`, and `#43`
 cross-project native WorkItem dependencies `bca1a78`), the §18 10,244-WorkItem
 deterministic benchmark fixture (`#40` `7174e31`), and the Daemon
 query-snapshot cache with canonical Vault identity `(canonical_path, dev, ino)`
-validation and watched-target startup seed binding (`0fc22ca` + `d502ba8` +
-`841f9da`). Runtime convergence (`f04c9c5`: Application/Action Registry/Effect
-Receipts) remains scoped to its dedicated follow-on task.
+validation, watched-target startup seed binding, and monotonic generation guards
+on watcher drains (`0fc22ca` + `d502ba8` + `841f9da` + `2f7863d`). Runtime
+convergence (`f04c9c5`: Application/Action Registry/Effect Receipts) remains
+scoped to its dedicated follow-on task.
 
-- **Integrated regressions, slice verifiers & Phase 1 migration (`841f9da` / `bca1a78`)**:
+- **Integrated regressions, slice verifiers & Phase 1 migration (`2f7863d` / `bca1a78`)**:
   All 17 isolated suites exited `0` with temporary `HOME`/Vault copies and
-  untouched fixtures: `MCBTODO_REQUIRE_SANDBOX=1 cargo xtask check` (**819
-  tests**, including startup A→B→A seed rejection and symlink/directory rebind
-  tests), `cargo xtask agent validate`, `examples/vault` validation,
+  untouched fixtures: `MCBTODO_REQUIRE_SANDBOX=1 cargo xtask check` (**820
+  tests**, including startup A→B→A seed rejection, symlink/directory rebind,
+  and deterministic concurrent cold-load watcher-drain tests), `cargo xtask
+  agent validate`, `examples/vault` validation,
   `smoke --sandbox`, `smoke-workflow-history`, `smoke-vault-journey`,
   `smoke-work-query` (including `#54` dual-route cross-filter A/B marks,
   hidden-mark guards, external edit rejection with zero writes, and fresh
@@ -38,23 +40,24 @@ Receipts) remains scoped to its dedicated follow-on task.
   `2020-01` 2 frames / 336 rows, real PTY, legacy Day/Week clients, and Vault
   digests), the 16-check mixed v1/v2 fixture + 17-action personal todo path
   verifier, and the default-Vault symlink-rebind repro (`exit=1` before
-  `d502ba8`, `exit=0` on `841f9da`).
+  `d502ba8`, `exit=0` on `2f7863d`).
 - **§18 10,244-WorkItem performance & >50 ms P95 fix**: On the deterministic
   10,244-WorkItem dataset (`normalized_tree_sha256 = 8e7d8daa…`, `as_of =
   2027-02-05T02:00:00Z`, `Asia/Shanghai`), index/snapshot build (`Vault::load`,
-  n=20) measured P50 **146.436 ms** / P95 **147.529 ms**, and warm in-process
+  n=20) measured P50 **150.527 ms** / P95 **152.736 ms**, and warm in-process
   queries across 8 hot queries (`today`, `overdue`, `next`, `waiting`,
   `completed`, `project_harbor_open`, `text_search_needle`, `grouped_open_hot`,
-  n=100 each) measured **1.532–3.653 ms P95**. On baseline `7174e31`, Daemon
+  n=100 each) measured **1.529–3.464 ms P95**. On baseline `7174e31`, Daemon
   IPC (`daemon_client::query_work_items`, n=30) measured **157.927–178.694 ms
   P95** (and CLI `--daemon`, n=20, **183.302–188.312 ms P95**) because the
   Daemon reloaded `Vault::load` from disk on every IPC query and `VaultWatcher`
   did not watch `work-items/`. Adding `QueryCache` with immediate `inotify`,
-  canonical Vault identity validation, and watched-target startup seed binding
-  (`0fc22ca` + `d502ba8` + `841f9da`) reduced Daemon IPC P95 to
-  **7.912–12.104 ms** (n=50) and CLI `--daemon` P95 to **13.948–21.265 ms**
+  canonical Vault identity validation, watched-target startup seed binding, and
+  monotonic generation advancement on watch/identity events (`0fc22ca` +
+  `d502ba8` + `841f9da` + `2f7863d`) reduced Daemon IPC P95 to
+  **8.787–12.293 ms** (n=50) and CLI `--daemon` P95 to **13.145–20.474 ms**
   (n=20) while preserving bit-identical `page_sha256` digests and immediate
-  read-after-write/rebind/error consistency.
+  read-after-write/rebind/concurrency/error consistency.
 - **Deferred to Phase 3/4**: Runtime convergence (`f04c9c5`), unified command
   palette / action registry, body full-text/FTS5 search, archive
   unsealing/tombstones, inbox-linked v1 Task migration, native WorkItem
