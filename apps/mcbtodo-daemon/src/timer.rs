@@ -99,6 +99,7 @@ impl Timer {
                 | Request::SetWorkItemStatus { .. }
                 | Request::EditWorkItemPlanning { .. }
                 | Request::PatchWorkItem { .. }
+                | Request::EditWorkItemDependency { .. }
                 | Request::PreviewWorkItemBatch { .. }
                 | Request::CommitWorkItemBatch { .. }
                 | Request::WorkItemEvidence { .. }

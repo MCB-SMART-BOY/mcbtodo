@@ -73,6 +73,17 @@ publication. Separate injected apply and rollback I/O failures exercised the
 reported transaction and recovery path. The fixed inputs, raw log locations
 and coverage boundaries are in the [acceptance report](../evidence/workitem-migration-apply/report.md).
 
+### Native WorkItem dependency editing (2026-11-25)
+
+An isolated Linux AArch64 run added and removed dependencies across Projects
+through CLI and Outline in both explicit Vault and temporary default Daemon
+sessions. A connected PTY rejected an outdated Outline revision after an
+intervening CLI write. Vault byte hashes, inodes and modification times
+matched before and after the rejection. The mixed-schema and legacy workflow
+regressions passed, along with workspace smoke, example Vault validation and
+the 771-test workspace check. Commands, outcomes and local PTY evidence are
+indexed in the [acceptance report](../evidence/native-workitem-dependencies/report.md).
+
 ### WorkItem migration preview (2026-11-25)
 
 On Linux AArch64, the fixed mixed Vault returned byte-identical previews.

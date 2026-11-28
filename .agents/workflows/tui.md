@@ -382,6 +382,15 @@ touching descendant files; and verify `:work-batch restore` and CLI undo-cancel
 preserve UUID, references, Evidence, and Markdown body byte-exact and remain
 visible after reopening a fresh PTY.
 
+For native WorkItem dependency editing, create native items in different
+Projects through CLI and TUI. Exercise `:work-item add-dependency` and
+`:work-item remove-dependency` from Outline on explicit Vault and temporary
+default Daemon PTYs. Confirm both blocked and ready rows appear after writes,
+that the UUID remains focused, and that a reopened session reads the same
+revision as CLI. Check reverse cycles, stale target revisions and invalid
+prerequisite UUIDs against the original Markdown files. Cover mixed schema
+prerequisites and compare the legacy bytes and completion events.
+
 ## Verification
 
 Run focused TUI tests and the complete workspace checks.

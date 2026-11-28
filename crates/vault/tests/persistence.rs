@@ -2,9 +2,9 @@ use std::{fs, path::PathBuf, sync::Barrier, thread};
 
 use chrono_tz::UTC;
 use mcbtodo_domain::{
-    Availability, CalendarEvent, CalendarKind, EvidenceRef, Id, InboxEntry, Priority, Task,
-    TaskStatus, TimeBlock, WorkItem, WorkItemPlacement, WorkItemPlanningEdit, WorkItemStatus,
-    WorkUnit, WorkUnitStatus, WorkflowRevisionHash,
+    Availability, CalendarEvent, CalendarKind, DependencyOperation, EvidenceRef, Id, InboxEntry,
+    Priority, Task, TaskStatus, TimeBlock, WorkItem, WorkItemDependencyEdit, WorkItemPlacement,
+    WorkItemPlanningEdit, WorkItemStatus, WorkUnit, WorkUnitStatus, WorkflowRevisionHash,
     recurrence::Reminder,
     time::{DateSpan, DateTimeSpan, Deadline, Span},
 };
@@ -596,6 +596,160 @@ fn work_item_dependency_validation_rejects_invalid_targets_self_edges_and_cycles
         format!("{error:#}").contains("dependency cycle"),
         "{error:#}"
     );
+}
+
+#[test]
+fn native_dependency_edits_preserve_hierarchy_and_legacy_sources_and_facts() {
+    use DependencyOperation::{Add, Remove};
+    use mcbtodo_domain::WorkItemReadiness::{Blocked, Ready};
+
+    let fixture = Fixture::new();
+    fixture.set_unit(UNIT, "status: todo\n");
+    let store = fixture.store();
+    let target = Id::from_u128(100);
+    let child = Id::from_u128(101);
+    let missing = Id::from_u128(999);
+    let parent = store.create_work_item(new_item(target, None)).unwrap();
+    let child_request = new_item(child, Some(WorkItemPlacement::Parent(target)));
+    store
+        .create_work_item_at(child_request, &parent.revision.digest(), false)
+        .unwrap();
+
+    let revision = |id| fixture.snapshot().revision(id).unwrap().digest();
+    let edit = |id, expected: &str, operation, prerequisite_id| {
+        store.edit_work_item_dependency(
+            id,
+            expected,
+            WorkItemDependencyEdit {
+                operation,
+                prerequisite_id,
+            },
+            false,
+        )
+    };
+    let legacy = [TASK, UNIT].map(|id| {
+        let path = fixture.snapshot().source(id).unwrap().to_owned();
+        (path.clone(), fs::read(path).unwrap())
+    });
+
+    let initial = revision(target);
+    for prerequisite in [child, TASK, UNIT] {
+        edit(target, &revision(target), Add, prerequisite).unwrap();
+    }
+    let snapshot = fixture.snapshot();
+    assert_eq!(
+        snapshot.work_item(target).unwrap().data.depends_on,
+        [child, TASK, UNIT]
+    );
+    assert_eq!(
+        snapshot.work_item(child).unwrap().data.parent_id,
+        Some(target)
+    );
+    assert_eq!(snapshot.work_item_readiness(child), Some(Ready));
+    assert_eq!(
+        snapshot.work_item_readiness(target),
+        Some(Blocked {
+            prerequisite_ids: vec![TASK, UNIT, child]
+        })
+    );
+
+    let target_bytes = fs::read(&parent.path).unwrap();
+    let child_path = snapshot.source(child).unwrap();
+    let child_bytes = fs::read(child_path).unwrap();
+    for (id, expected, operation, prerequisite, diagnostic) in [
+        (target, initial, Remove, child, "revision"),
+        (target, revision(target), Add, UNIT, "more than once"),
+        (target, revision(target), Add, target, "itself"),
+        (
+            target,
+            revision(target),
+            Add,
+            PROJECT,
+            "missing WorkItem prerequisite",
+        ),
+        (
+            target,
+            revision(target),
+            Remove,
+            missing,
+            "missing WorkItem prerequisite",
+        ),
+        (child, revision(child), Add, target, "cycle"),
+        (UNIT, revision(UNIT), Add, target, "native WorkItem"),
+    ] {
+        let error = edit(id, &expected, operation, prerequisite).unwrap_err();
+        assert!(error.to_string().contains(diagnostic), "{error}");
+        assert_eq!(fs::read(&parent.path).unwrap(), target_bytes);
+        assert_eq!(fs::read(child_path).unwrap(), child_bytes);
+    }
+    for prerequisite in [child, TASK, UNIT] {
+        edit(target, &revision(target), Remove, prerequisite).unwrap();
+    }
+    let current = revision(target);
+    let bytes = fs::read(&parent.path).unwrap();
+    assert_eq!(
+        edit(target, &current, Remove, UNIT)
+            .unwrap()
+            .revision
+            .digest(),
+        current
+    );
+    assert_eq!(fs::read(&parent.path).unwrap(), bytes);
+    assert_eq!(fixture.snapshot().work_item_readiness(target), Some(Ready));
+
+    for (path, bytes) in legacy {
+        assert_eq!(fs::read(path).unwrap(), bytes);
+    }
+    assert!(store.work_unit_completed_events().unwrap().is_empty());
+}
+
+#[test]
+fn completed_work_item_can_only_change_to_satisfied_prerequisites() {
+    let fixture = Fixture::new();
+    let store = fixture.store();
+    let target = Id::from_u128(100);
+    let done = Id::from_u128(101);
+    let mut request = new_item(done, None);
+    request.item.status = WorkItemStatus::Completed;
+    store.create_work_item(request).unwrap();
+    let mut request = new_item(target, None);
+    request.item.status = WorkItemStatus::Completed;
+    let doc = store.create_work_item(request).unwrap();
+    let add = |revision: &str, prerequisite_id| {
+        store.edit_work_item_dependency(
+            target,
+            revision,
+            WorkItemDependencyEdit {
+                operation: DependencyOperation::Add,
+                prerequisite_id,
+            },
+            false,
+        )
+    };
+    let before = fs::read(&doc.path).unwrap();
+    assert!(matches!(
+        add(&doc.revision.digest(), TASK),
+        Err(WriteError::WorkItemBlocked { id, prerequisites })
+            if id == target && prerequisites == [TASK]
+    ));
+    assert_eq!(fs::read(&doc.path).unwrap(), before);
+    let added = add(&doc.revision.digest(), done).unwrap();
+    store
+        .edit_work_item_dependency(
+            target,
+            &added.revision.digest(),
+            WorkItemDependencyEdit {
+                operation: DependencyOperation::Remove,
+                prerequisite_id: done,
+            },
+            false,
+        )
+        .unwrap();
+    assert_eq!(
+        fixture.snapshot().work_item(target).unwrap().data.status,
+        WorkItemStatus::Completed
+    );
+    assert!(store.work_unit_completed_events().unwrap().is_empty());
 }
 
 fn day(value: &str) -> chrono::NaiveDate {

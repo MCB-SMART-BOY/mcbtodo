@@ -1,5 +1,7 @@
 use chrono::{DateTime, NaiveDate};
-use mcbtodo_domain::{DependencyOperation, WorkItemPlanningEdit, WorkItemStatus};
+use mcbtodo_domain::{
+    DependencyOperation, WorkItemDependencyEdit, WorkItemPlanningEdit, WorkItemStatus,
+};
 
 use super::{View, creation::Kind};
 
@@ -22,6 +24,7 @@ pub(super) enum Command {
     CreateIndependentWorkItem,
     SetWorkItemStatus(WorkItemStatus),
     EditWorkItemPlanning(WorkItemPlanningEdit),
+    EditWorkItemDependency(WorkItemDependencyEdit),
     WorkItemEvidence,
     WorkQuery(super::work_query::Request),
     WorkBatch(super::work_item_batch::BatchCommand),
@@ -122,6 +125,23 @@ impl Command {
                 }))
             }
             ["work-item" | "workitem", "evidence"] => Ok(Self::WorkItemEvidence),
+            [
+                "work-item" | "workitem",
+                operation @ ("add-dependency" | "remove-dependency"),
+                id,
+            ] => Ok(Self::EditWorkItemDependency(WorkItemDependencyEdit {
+                operation: if *operation == "add-dependency" {
+                    DependencyOperation::Add
+                } else {
+                    DependencyOperation::Remove
+                },
+                prerequisite_id: id.parse().map_err(|_| "Enter a prerequisite UUID")?,
+            })),
+            [
+                "work-item" | "workitem",
+                "add-dependency" | "remove-dependency",
+                ..,
+            ] => Err("Usage: work-item add-dependency|remove-dependency PREREQUISITE_UUID".into()),
             ["work-item" | "workitem", operation] => {
                 let status = match *operation {
                     "complete" => WorkItemStatus::Completed,

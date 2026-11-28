@@ -19,8 +19,8 @@ use chrono::{DateTime, FixedOffset, NaiveDate};
 use chrono_tz::Tz;
 use mcbtodo_domain::{
     Availability, CalendarEvent, EvidenceRef, Id, InboxEntry, Project, Task, TaskGraph, TimeBlock,
-    WorkItem, WorkItemEvidence, WorkItemPatch, WorkItemPlacement, WorkItemPlanningEdit,
-    WorkItemSource, WorkItemStatus, WorkUnit, WorkflowRevisionHash,
+    WorkItem, WorkItemDependencyEdit, WorkItemEvidence, WorkItemPatch, WorkItemPlacement,
+    WorkItemPlanningEdit, WorkItemSource, WorkItemStatus, WorkUnit, WorkflowRevisionHash,
     recurrence::{Reminder, ReminderSchedule},
     time::{DateSpan, DateTimeSpan, Deadline, Span, ZonedMoment},
 };
@@ -115,6 +115,21 @@ impl VaultCommands {
         nonblocking: bool,
     ) -> Result<PersistedDocument, WriteError> {
         VaultStore::new(&self.root, self.timezone).patch_work_item(id, revision, patch, nonblocking)
+    }
+
+    pub fn edit_work_item_dependency(
+        &self,
+        id: Id,
+        revision: &str,
+        edit: WorkItemDependencyEdit,
+        nonblocking: bool,
+    ) -> Result<PersistedDocument, WriteError> {
+        VaultStore::new(&self.root, self.timezone).edit_work_item_dependency(
+            id,
+            revision,
+            edit,
+            nonblocking,
+        )
     }
 
     pub fn apply_work_item_migration(

@@ -44,7 +44,8 @@ use mcbtodo_application::{
 };
 use mcbtodo_client::{daemon_client::TimerOperation, proposal::Proposal};
 use mcbtodo_domain::{
-    CalendarKind, Id, Occurrence, WorkItemPlanningEdit, WorkItemSource, WorkItemStatus, time::Span,
+    CalendarKind, DependencyOperation, Id, Occurrence, WorkItemDependencyEdit,
+    WorkItemPlanningEdit, WorkItemSource, WorkItemStatus, time::Span,
 };
 #[cfg(test)]
 use mcbtodo_platform::AppConfig;
@@ -278,6 +279,11 @@ enum Action {
         edit: WorkItemPlanningEdit,
     },
     PatchWorkItem(work_item_edit::Submission),
+    EditWorkItemDependency {
+        id: Id,
+        revision: String,
+        edit: WorkItemDependencyEdit,
+    },
     PreviewWorkItemBatch(mcbtodo_application::work_item_batch::Selection),
     CommitWorkItemBatch(mcbtodo_application::work_item_batch::Confirmation),
     WorkItemEvidence(Id),
@@ -600,6 +606,15 @@ impl State {
             Command::EditWorkItemPlanning(edit) => {
                 if let Some(row) = self.selected_work_item(vault, true) {
                     return Action::EditWorkItemPlanning {
+                        id: row.id,
+                        revision: row.revision,
+                        edit,
+                    };
+                }
+            }
+            Command::EditWorkItemDependency(edit) => {
+                if let Some(row) = self.selected_work_item(vault, true) {
+                    return Action::EditWorkItemDependency {
                         id: row.id,
                         revision: row.revision,
                         edit,
@@ -1636,6 +1651,36 @@ impl State {
             WorkItemPlanningEdit::ClearEstimate => "estimate cleared",
             WorkItemPlanningEdit::SetPlan { .. } => "plan saved",
             WorkItemPlanningEdit::ClearPlan => "plan cleared",
+        };
+        self.finish_work_item_write(root, vault, result, label);
+    }
+
+    fn edit_work_item_dependency(
+        &mut self,
+        root: &Path,
+        vault: &mut Workspace,
+        paths: &WorkspacePaths,
+        id: Id,
+        revision: String,
+        edit: WorkItemDependencyEdit,
+    ) {
+        let result = match vault {
+            Workspace::Daemon { .. } => {
+                mcbtodo_client::daemon_client::edit_work_item_dependency(paths, id, revision, edit)
+                    .map(|(_, synced)| synced)
+                    .map_err(anyhow::Error::from)
+            }
+            Workspace::Local(local) => match VaultCommands::new(root, local.timezone())
+                .edit_work_item_dependency(id, &revision, edit, true)
+            {
+                Ok(_) => Ok(true),
+                Err(WriteError::PublishedButNotSynced { .. }) => Ok(false),
+                Err(error) => Err(error.into()),
+            },
+        };
+        let label = match edit.operation {
+            DependencyOperation::Add => "prerequisite added",
+            DependencyOperation::Remove => "prerequisite absent",
         };
         self.finish_work_item_write(root, vault, result, label);
     }

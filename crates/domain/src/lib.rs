@@ -14,9 +14,9 @@ pub use projection::{
     WorkUnitDependencyPreview, WorkUnitGraphNode,
 };
 pub use work_item::{
-    WorkItemBatchChange, WorkItemDestination, WorkItemFieldEdit, WorkItemHierarchyError,
-    WorkItemLinks, WorkItemLocation, WorkItemPatch, WorkItemPlacement, WorkItemPlan,
-    WorkItemPlanningEdit, WorkItemReadiness, resolve_work_item_locations,
+    WorkItemBatchChange, WorkItemDependencyEdit, WorkItemDestination, WorkItemFieldEdit,
+    WorkItemHierarchyError, WorkItemLinks, WorkItemLocation, WorkItemPatch, WorkItemPlacement,
+    WorkItemPlan, WorkItemPlanningEdit, WorkItemReadiness, resolve_work_item_locations,
 };
 
 use serde::{Deserialize, Serialize};

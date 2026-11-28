@@ -254,6 +254,9 @@ pub fn run(
                 Action::PatchWorkItem(submission) => {
                     state.patch_work_item(root, &mut vault, paths, submission);
                 }
+                Action::EditWorkItemDependency { id, revision, edit } => {
+                    state.edit_work_item_dependency(root, &mut vault, paths, id, revision, edit);
+                }
                 Action::PreviewWorkItemBatch(selection) => {
                     state.preview_work_item_batch(root, &vault, paths, selection);
                 }

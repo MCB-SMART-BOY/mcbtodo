@@ -13,8 +13,8 @@ pub use wire::ProtocolError;
 
 use chrono::{DateTime, FixedOffset, NaiveDate, Utc};
 use mcbtodo_domain::{
-    CalendarItem, DependencyOperation, InboxSummary, OutlineItem, Priority, WorkItemEvidence,
-    WorkItemPatch, WorkItemPlacement, WorkItemPlanningEdit, WorkItemStatus,
+    CalendarItem, DependencyOperation, InboxSummary, OutlineItem, Priority, WorkItemDependencyEdit,
+    WorkItemEvidence, WorkItemPatch, WorkItemPlacement, WorkItemPlanningEdit, WorkItemStatus,
     WorkUnitDependencyPreview, WorkUnitGraphNode, time::Deadline,
 };
 use serde::{Deserialize, Serialize};
@@ -153,6 +153,11 @@ pub enum Request {
         revision: String,
         patch: WorkItemPatch,
     },
+    EditWorkItemDependency {
+        item_id: Uuid,
+        revision: String,
+        edit: WorkItemDependencyEdit,
+    },
     PreviewWorkItemBatch {
         selection: serde_json::Value,
     },
@@ -288,6 +293,11 @@ pub enum Response {
         synced: bool,
     },
     WorkItemPatched {
+        item_id: Uuid,
+        revision: String,
+        synced: bool,
+    },
+    WorkItemDependencyEdited {
         item_id: Uuid,
         revision: String,
         synced: bool,

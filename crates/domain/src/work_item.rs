@@ -7,7 +7,7 @@ use chrono::{DateTime, FixedOffset, NaiveDate};
 use serde::{Deserialize, Serialize};
 
 use crate::{
-    Id, Priority, WorkItemStatus,
+    DependencyOperation, Id, Priority, WorkItemStatus,
     time::{Deadline, ZonedMoment},
 };
 
@@ -131,6 +131,14 @@ impl<T> WorkItemFieldEdit<T> {
 pub struct WorkItemPlan {
     pub start: DateTime<FixedOffset>,
     pub end: DateTime<FixedOffset>,
+}
+
+/// A single edit to the prerequisites of an existing native WorkItem.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct WorkItemDependencyEdit {
+    pub operation: DependencyOperation,
+    pub prerequisite_id: Id,
 }
 
 /// One explicit planning change. Set operations require a value on the wire.

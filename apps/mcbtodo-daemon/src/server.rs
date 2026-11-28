@@ -395,6 +395,21 @@ impl Server {
                     synced,
                 },
             ),
+            Request::EditWorkItemDependency {
+                item_id,
+                revision,
+                edit,
+            } => write_in_vault(
+                &self.workspace,
+                "WorkItem dependency",
+                item_id,
+                |commands| commands.edit_work_item_dependency(item_id, &revision, edit, true),
+                |document, synced| Response::WorkItemDependencyEdited {
+                    item_id,
+                    revision: document.revision.digest(),
+                    synced,
+                },
+            ),
             Request::PreviewWorkItemBatch { selection } => {
                 let preview = (|| -> Result<Response> {
                     let selection = serde_json::from_value(selection)?;
