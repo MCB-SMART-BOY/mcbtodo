@@ -7,13 +7,13 @@ use mcbtodo_application::{CalendarItem, InboxSummary, OutlineItem};
 use mcbtodo_domain::Id;
 
 use super::{
-    Overlay, State, View, Workspace, creation, deadline, graph, picker, review::ReviewViewport,
-    saved_views, settings, time_block, work_query, workflow,
+    Overlay, State, View, Workspace, creation, deadline, graph, picker, registry,
+    review::ReviewViewport, saved_views, settings, time_block, work_query, workflow,
 };
 
 pub(super) enum ScreenData<'a> {
     Main(Result<ViewRows>),
-    Space(&'a ReviewViewport),
+    Space(&'a ReviewViewport, registry::CommandContext),
     Settings(&'a settings::Form),
     Views(&'a ReviewViewport),
     Create(&'a ReviewViewport, bool),
@@ -23,7 +23,8 @@ pub(super) enum ScreenData<'a> {
     GraphEdit(&'a graph::Edit, &'a ReviewViewport),
     Picker(&'a str, usize, Result<Vec<picker::Match>>),
     InboxProject(&'a [(Id, String)], usize),
-    Proposals,
+    Proposals(registry::CommandContext),
+    ProposalActions(&'a registry::ProposalActions),
     Help(&'a ReviewViewport),
     WorkItemEvidence(&'a ReviewViewport, &'a str),
     WorkQuery(&'a work_query::Panel),
@@ -51,7 +52,7 @@ impl<'a> ScreenData<'a> {
         }
         match state.overlay.under_command() {
             Overlay::None | Overlay::Time => Self::Main(ViewRows::load(state, vault)),
-            Overlay::Space(viewport) => Self::Space(viewport),
+            Overlay::Space(viewport) => Self::Space(viewport, state.command_context(vault)),
             Overlay::Settings(form) => Self::Settings(form),
             Overlay::Views(viewport) => Self::Views(viewport),
             Overlay::Create(viewport) => Self::Create(
@@ -68,7 +69,8 @@ impl<'a> ScreenData<'a> {
                 Self::Picker(query, *row, picker::matches(vault, query))
             }
             Overlay::InboxProject { row, projects, .. } => Self::InboxProject(projects, *row),
-            Overlay::Proposals => Self::Proposals,
+            Overlay::Proposals => Self::Proposals(state.command_context(vault)),
+            Overlay::ProposalActions(menu) => Self::ProposalActions(menu),
             Overlay::WorkQuery(panel) => Self::WorkQuery(panel),
             Overlay::SavedViews(picker) => Self::SavedViews(picker),
             Overlay::Command { .. } => unreachable!("command prompts never nest"),

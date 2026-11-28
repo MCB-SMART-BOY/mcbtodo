@@ -8,6 +8,7 @@ mod graph;
 mod keymap;
 mod picker;
 mod proposal_review;
+mod registry;
 mod render;
 mod review;
 mod saved_views;
@@ -210,6 +211,7 @@ enum Overlay {
         row: usize,
     },
     Proposals,
+    ProposalActions(registry::ProposalActions),
     InboxProject {
         inbox_id: Id,
         revision: InboxRevision,
@@ -578,6 +580,66 @@ impl State {
         ))
     }
 
+    fn command_context(&self, vault: &Workspace) -> registry::CommandContext {
+        registry::CommandContext::from_state(self, vault)
+    }
+
+    fn dispatch_command_id(
+        &mut self,
+        id: registry::CommandId,
+        entry_point: registry::EntryPoint,
+        vault: &Workspace,
+    ) -> Action {
+        let context = self.command_context(vault);
+        let evaluation = registry::evaluate_for_entry(id, entry_point, &context);
+        if entry_point == registry::EntryPoint::CommandLine
+            && let Overlay::Command { previous, .. } = &mut self.overlay
+        {
+            self.overlay = std::mem::take(previous.as_mut());
+        }
+        self.apply_registry_evaluation(id, entry_point, evaluation)
+    }
+
+    fn activate_anchored_command(
+        &mut self,
+        id: registry::CommandId,
+        entry_point: registry::EntryPoint,
+        anchor: &registry::CommandAnchor,
+        vault: &Workspace,
+    ) -> (Action, registry::Evaluation) {
+        let context = self.command_context(vault);
+        let evaluation = registry::evaluate_with_anchor(id, entry_point, anchor, &context);
+        let action = self.apply_registry_evaluation(id, entry_point, evaluation.clone());
+        (action, evaluation)
+    }
+
+    fn apply_registry_evaluation(
+        &mut self,
+        id: registry::CommandId,
+        entry_point: registry::EntryPoint,
+        evaluation: registry::Evaluation,
+    ) -> Action {
+        match evaluation {
+            registry::Evaluation::Enabled(args) => {
+                if id == registry::CommandId::ProposalOpen {
+                    self.overlay = Overlay::Proposals;
+                    self.proposals.detail = None;
+                    self.message.clear();
+                }
+                registry::action_for_resolved(id, args)
+            }
+            registry::Evaluation::Disabled(_) => {
+                if entry_point == registry::EntryPoint::CommandLine
+                    && id != registry::CommandId::ProposalOpen
+                    && !matches!(self.overlay, Overlay::Proposals)
+                {
+                    self.message = "Open the proposal list with :proposals first".into();
+                }
+                Action::Continue
+            }
+        }
+    }
+
     fn execute(&mut self, command: Command, vault: &Workspace) -> Action {
         match command {
             Command::Quit => return Action::Quit,
@@ -653,17 +715,8 @@ impl State {
             Command::Help => self.overlay = Overlay::Help(Default::default()),
             Command::Settings => return Action::OpenSettings,
             Command::Search(query) => self.overlay = Overlay::Picker { query, row: 0 },
-            Command::Proposals => {
-                self.overlay = Overlay::Proposals;
-                self.proposals.detail = None;
-                self.message.clear();
-                return Action::Proposals(proposal_review::Request::List);
-            }
-            Command::Proposal(command) => {
-                if matches!(self.overlay, Overlay::Proposals) {
-                    return self.proposals.action(command);
-                }
-                self.message = "Open the proposal list with :proposals first".into();
+            Command::Registered(id) => {
+                return self.dispatch_command_id(id, registry::EntryPoint::CommandLine, vault);
             }
             Command::TimeBlock => {
                 self.overlay = Overlay::None;
@@ -928,10 +981,12 @@ impl State {
                         } else {
                             Command::parse(input)
                         };
+                        if let Ok(command @ Command::Registered(_)) = parsed {
+                            return self.execute(command, vault);
+                        }
                         self.overlay = match &parsed {
                             Ok(
-                                Command::Proposal(_)
-                                | Command::SavedView(_)
+                                Command::SavedView(_)
                                 | Command::WorkQuery(_)
                                 | Command::WorkBatch(_),
                             )
@@ -1034,6 +1089,9 @@ impl State {
                 return Continue;
             }
             Overlay::Space(viewport) => {
+                if let Some(id) = registry::resolve_space_key(key.code) {
+                    return self.dispatch_command_id(id, registry::EntryPoint::SpaceMenu, vault);
+                }
                 match key.code {
                     KeyCode::Enter => return self.execute(Command::Settings, vault),
                     KeyCode::Char('u') => self.overlay = Overlay::Views(Default::default()),
@@ -1043,7 +1101,6 @@ impl State {
                         self.message.clear();
                     }
                     KeyCode::Char('d') => return self.execute(Command::EditDeadline, vault),
-                    KeyCode::Char('a') => return self.execute(Command::Proposals, vault),
                     KeyCode::Char('?') => return self.execute(Command::Help, vault),
                     KeyCode::Char('r') => {
                         self.overlay = Overlay::None;
@@ -1142,18 +1199,53 @@ impl State {
                 return Continue;
             }
             Overlay::Proposals => {
+                if key.code == KeyCode::F(4) && key.kind == KeyEventKind::Press {
+                    let context = self.command_context(vault);
+                    if let Some(menu) = registry::ProposalActions::open(&context, &self.keymap) {
+                        self.overlay = Overlay::ProposalActions(menu);
+                    }
+                    return Continue;
+                }
                 if key.code == KeyCode::Char(':') {
                     self.open_command();
                     return Continue;
                 }
-                if let Some(command) = self.proposals.command_for_key(key) {
-                    return self.execute(Command::Proposal(command), vault);
+                if let Some(id) =
+                    registry::resolve_proposal_key(self.proposals.detail.is_some(), key)
+                {
+                    return self.dispatch_command_id(id, registry::EntryPoint::Shortcut, vault);
                 }
                 if let Some(action) = self.proposals.handle(key, &mut self.message) {
                     return action;
                 }
                 self.message.clear();
                 self.overlay = Overlay::None;
+                return Continue;
+            }
+            Overlay::ProposalActions(menu) => {
+                match key.code {
+                    KeyCode::Esc => self.overlay = Overlay::Proposals,
+                    KeyCode::Enter if key.kind == KeyEventKind::Press => {
+                        let id = menu.entries[menu.selected].id;
+                        let anchor = menu.anchor.clone();
+                        self.overlay = Overlay::Proposals;
+                        let (action, evaluation) = self.activate_anchored_command(
+                            id,
+                            registry::EntryPoint::ContextMenu,
+                            &anchor,
+                            vault,
+                        );
+                        if evaluation
+                            == registry::Evaluation::Disabled(
+                                registry::DisabledReason::AnchorChanged,
+                            )
+                        {
+                            self.message = "Proposal selection changed · reopen actions".into();
+                        }
+                        return action;
+                    }
+                    code => menu.navigate(code),
+                }
                 return Continue;
             }
             Overlay::None => {}

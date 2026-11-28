@@ -244,6 +244,10 @@ pub(super) enum Content<'a> {
     TimeBlock(TimeBlockScreenModel<'a>),
     GraphEdit(GraphEditScreenModel<'a>),
     Proposals(ProposalScreenModel<'a>),
+    ProposalActions {
+        labels: Vec<&'static str>,
+        selected: usize,
+    },
     Picker(PickerScreenModel),
     InboxProject(ProjectPickerScreenModel),
     Help {
@@ -604,12 +608,13 @@ impl<'a> ScreenModel<'a> {
                 },
                 error,
             ),
-            ScreenData::Space(viewport) => Content::Menu {
+            ScreenData::Space(viewport, context) => Content::Menu {
                 title: " Actions ",
                 viewport,
                 text: shortcuts::space(
                     &state.keymap,
                     state.view.uses_dates() || state.view == View::Outline,
+                    &context,
                 ),
             },
             ScreenData::Settings(form) => Content::Settings(SettingsScreenModel::project(form)),
@@ -664,9 +669,15 @@ impl<'a> ScreenModel<'a> {
                     focused: row,
                 })
             }
-            ScreenData::Proposals => {
-                Content::Proposals(ProposalScreenModel::project(&state.proposals))
-            }
+            ScreenData::Proposals(context) => Content::Proposals(ProposalScreenModel::project(
+                &state.proposals,
+                &context,
+                &state.keymap,
+            )),
+            ScreenData::ProposalActions(menu) => Content::ProposalActions {
+                labels: menu.entries.iter().map(|entry| entry.title).collect(),
+                selected: menu.selected,
+            },
             ScreenData::Help(viewport) => Content::Help {
                 viewport,
                 text: shortcuts::help(&state.keymap).join("\n"),

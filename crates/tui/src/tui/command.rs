@@ -3,7 +3,7 @@ use mcbtodo_domain::{
     DependencyOperation, WorkItemDependencyEdit, WorkItemPlanningEdit, WorkItemStatus,
 };
 
-use super::{View, creation::Kind};
+use super::{View, creation::Kind, registry::CommandId};
 
 /// An intentional terminal action, independent of the key or text that invokes it.
 pub(super) enum Command {
@@ -16,8 +16,7 @@ pub(super) enum Command {
     Help,
     Settings,
     Search(String),
-    Proposals,
-    Proposal(ProposalCommand),
+    Registered(CommandId),
     View(View),
     Timer(TimerCommand),
     Create(Kind),
@@ -50,6 +49,9 @@ impl Command {
             return super::saved_views::Command::parse(tail).map(Self::SavedView);
         }
         let parts = input.split_whitespace().collect::<Vec<_>>();
+        if let Some(result) = super::registry::parse_command_line(parts.as_slice()) {
+            return result.map(Self::Registered);
+        }
         match parts.as_slice() {
             ["q" | "quit"] => Ok(Self::Quit),
             ["reload"] => Ok(Self::Reload),
@@ -60,12 +62,6 @@ impl Command {
             ["help" | "?"] => Ok(Self::Help),
             ["settings"] => Ok(Self::Settings),
             ["search", query @ ..] if !query.is_empty() => Ok(Self::Search(query.join(" "))),
-            ["proposals" | "proposal"] => Ok(Self::Proposals),
-            ["proposal", "refresh"] => Ok(Self::Proposal(ProposalCommand::Refresh)),
-            ["proposal", "review"] => Ok(Self::Proposal(ProposalCommand::Review)),
-            ["proposal", "approve"] => Ok(Self::Proposal(ProposalCommand::Approve)),
-            ["proposal", "reject"] => Ok(Self::Proposal(ProposalCommand::Reject)),
-            ["proposal", ..] => Err("Usage: proposal refresh|review|approve|reject".into()),
             ["graph", "add-dependency"] => Ok(Self::GraphDependencies(DependencyOperation::Add)),
             ["graph", "remove-dependency"] => {
                 Ok(Self::GraphDependencies(DependencyOperation::Remove))
@@ -170,6 +166,14 @@ impl Command {
             _ => Err("Type :help for available commands".into()),
         }
     }
+
+    #[cfg(test)]
+    pub(super) fn registry_id(&self) -> Option<CommandId> {
+        match self {
+            Self::Registered(id) => Some(*id),
+            _ => None,
+        }
+    }
 }
 
 pub(super) enum TimerCommand {
@@ -177,13 +181,6 @@ pub(super) enum TimerCommand {
     Start,
     Pause,
     Stop,
-}
-
-pub(super) enum ProposalCommand {
-    Refresh,
-    Review,
-    Approve,
-    Reject,
 }
 
 pub(super) enum WorkflowCommand {

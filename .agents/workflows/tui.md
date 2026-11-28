@@ -137,7 +137,13 @@ Applying and terminal details are read-only.
 Exercise `:proposal refresh` and `:proposal review` through the command
 prompt and compare them with `r` and Enter. Exercise `:proposal approve` and
 `:proposal reject` from a displayed pending detail and compare them with `a`
-and `x`. At 24×5, keep the selected proposal and command input visible
+and `x`. Route these five proposal commands (`proposal.open`,
+`proposal.refresh`, `proposal.review`, `proposal.approve`, `proposal.reject`)
+through the TUI command registry. Use the shared eligibility rules for
+shortcuts, Space, command-line aliases, footer hints, the `F4` context menu,
+and future palette entries. The context menu owns input until Esc or a fresh
+Enter. Revalidate the selection UUID or displayed snapshot on activation.
+At 24×5, keep the selected proposal and command input visible
 together. Verify that Esc restores the same preview, a list command issued
 from a detail does not act on the row behind it, and a held Enter does not
 repeat a decision.

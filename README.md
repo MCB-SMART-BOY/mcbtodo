@@ -144,9 +144,9 @@ view_workflow = "7"
 
 按 `/` 可按名称、源文件路径或完整 UUID 搜索 Project 和 WorkItem（包括 v1 Task 与 WorkUnit）。用上下键选择，Enter 切换到 Outline 并聚焦该对象，Esc 取消并保留原焦点。Linux 默认 Vault 的搜索与 Outline 共用同一份服务响应。
 
-按 `:` 打开命令模式：`:view month|week|day|agenda|outline|graph|timeline|workflow` 切换视图，`:search <文字>` 打开对象搜索，`:timer status|start|pause|stop` 操作计时器，`:proposals` 打开提案审阅；在提案列表中可用 `:proposal refresh|review`。`:today`、`:date YYYY-MM-DD`、`:reload`、`:help` 和 `:quit` 提供日期、重载、帮助与退出操作。直接输入视图名称也可切换视图。
+按 `:` 打开命令模式：`:view month|week|day|agenda|outline|graph|timeline|workflow` 切换视图，`:search <文字>` 打开对象搜索，`:timer status|start|pause|stop` 操作计时器，`:proposals`（或 `:proposal`、`Space a`）打开提案审阅；在提案列表中可用 `:proposal refresh|review`。`:today`、`:date YYYY-MM-DD`、`:reload`、`:help` 和 `:quit` 提供日期、重载、帮助与退出操作。直接输入视图名称也可切换视图。
 
-提案列表刷新失败时显示不可用。按 `r` 或输入 `:proposal refresh` 重试，成功后按 UUID 恢复上次选中的提案。
+提案审阅的五个命令共用 TUI Command Registry，保留原有键位覆盖与命令别名。提案列表或详情中按 `F4` 打开可用操作菜单。用 `j`/`k` 或方向键选择，按 Enter 执行，按 Esc 回到原处。列表刷新失败时显示不可用，可通过菜单、`r` 或 `:proposal refresh` 重试，成功后按 UUID 恢复上次选中的提案。
 
 对当前显示的 `pending` 提案，可用 `a` 或 `:proposal approve` 批准，也可用 `x` 或 `:proposal reject` 拒绝。`applying` 的工作流发布提案只支持重新批准，其他 `applying` 提案以及已结束的提案为只读。批准须输入 `apply` 确认。若同一 UUID 的提案在打开详情后发生变化，即使已到确认步骤，也需回到列表按 Enter 重新审阅。
 

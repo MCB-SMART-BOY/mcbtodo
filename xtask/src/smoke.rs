@@ -81,6 +81,8 @@ const RUST_OS_PROJECT: &str = "10000000-0000-4000-8000-000000000001";
 const MEMORY_TASK: &str = "20000000-0000-4000-8000-000000000001";
 
 pub(crate) fn run(root: &Path, bin_dir: &Path, sandbox: bool) -> Result<()> {
+    exercise_proposal_registry_menu(root, bin_dir, false).context("standalone Proposal actions")?;
+    exercise_proposal_registry_menu(root, bin_dir, true).context("connected Proposal actions")?;
     exercise_proposal_review_conflicts(root, bin_dir)?;
     exercise_proposal_refresh_recovery(root, bin_dir)?;
     for (label, size, approve) in [
@@ -559,6 +561,132 @@ fn proposal_review_conflict(
     })
 }
 
+fn exercise_proposal_registry_menu(root: &Path, bin_dir: &Path, connected: bool) -> Result<()> {
+    const F4: &str = "\x1bOS";
+    const TITLE: &str = "提案 Café";
+    let home = tempfile::tempdir()?;
+    let smoke = Smoke::with_fixture(root, bin_dir, home.path())?;
+    let paths = smoke.paths();
+    let vault = if connected {
+        paths.vault_root()
+    } else {
+        let external = home.path().join("explicit-vault");
+        fs::create_dir(&external)?;
+        copy_fixture(&root.join("tests/fixtures/vault"), &external)?;
+        fs::write(paths.config_path(), "tui_theme = \"high-contrast\"\n")?;
+        fs::write(
+            paths.keymap_path(),
+            "[keys]\nspace = '空'\ncommand = '；'\n",
+        )?;
+        external
+    };
+    let client = || {
+        let mut command = smoke.command("mcbtodo");
+        if !connected {
+            command.arg("--vault").arg(&vault);
+        }
+        command
+    };
+    let queued = Smoke::mcp_call_with(
+        client(),
+        "propose_capture_task",
+        json!({"project_id": RUST_OS_PROJECT, "title": TITLE, "body": "Registry smoke fixture."}),
+    )?;
+    let id = queued["proposal_id"].as_str().context("proposal UUID")?;
+    let mut command = client();
+    command.env_remove("NO_COLOR");
+    let (_daemon, size, label) = if connected {
+        command.env("NO_COLOR", "1");
+        (
+            Some(smoke.start_daemon()?),
+            TerminalSize {
+                rows: NonZeroU16::new(8).unwrap(),
+                columns: NonZeroU16::new(28).unwrap(),
+            },
+            "connected 28×8 NO_COLOR",
+        )
+    } else {
+        (
+            None,
+            TERMINAL_SIZE,
+            "explicit Vault 100×30 high contrast with Unicode keymap",
+        )
+    };
+
+    let original = work_query::fingerprint(&vault)?;
+    let mut tui = ProposalPty::open_command(command, size)?;
+    tui.step("", "Month")?;
+    if connected {
+        tui.step(" ", "Actions")?;
+    } else {
+        tui.step(
+            "；proposal approve\r",
+            "Open the proposal list with :proposals first",
+        )?;
+        tui.step("空", "a AI proposals")?;
+    }
+    tui.step("a", "Enter review")?;
+    let list_menu = tui.step(F4, "Refresh proposals")?;
+    ensure!(list_menu.contains("Enter run  Esc back"), "{list_menu}");
+    if !connected {
+        ensure!(
+            tui.screen.screen().cell(2, 0).is_some_and(|cell| {
+                cell.contents() == "┌" && cell.fgcolor() == vt100::Color::Idx(15)
+            }),
+            "Proposal actions lost the high-contrast border:\n{list_menu}"
+        );
+    }
+    tui.step("\r", "Enter review")?;
+    tui.step(F4, "Review proposal")?;
+    tui.step("j\r", "AI proposal")?;
+    let detail_menu = tui.step(F4, "Approve proposal")?;
+    ensure!(
+        detail_menu.contains("Reject proposal"),
+        "pending Proposal actions lost rejection:\n{detail_menu}"
+    );
+    tui.step("\x1b", "AI proposal")?;
+    ensure!(
+        work_query::fingerprint(&vault)? == original,
+        "opening, refreshing, reviewing or closing the menu changed the Vault"
+    );
+
+    if connected {
+        tui.step(F4, "Approve proposal")?;
+        tui.step("\r", "Type 'apply' to confirm: ")?;
+        ensure!(
+            work_query::fingerprint(&vault)? == original
+                && smoke.json(&["proposal", "show", id])?["status"] == "pending",
+            "F4 approval wrote before the typed confirmation"
+        );
+        tui.step("apply\n", "Applied proposal")?;
+        ensure!(
+            smoke.json(&["proposal", "show", id])?["status"] == "applied"
+                && smoke.cli(&["outline", "--daemon"])?.contains(TITLE),
+            "approval was not reflected in the queue and Daemon Outline"
+        );
+    } else {
+        let unicode = tui.step("", TITLE)?;
+        println!("Proposal registry PTY ({label}) Unicode preview:\n{unicode}");
+        tui.step(F4, "Reject proposal")?;
+        tui.step("j\r", "Rejected proposal")?;
+        let output = client().args(["proposal", "show", id]).output()?;
+        ensure!(output.status.success(), "could not read rejection receipt");
+        let receipt: Value = serde_json::from_slice(&output.stdout)?;
+        ensure!(
+            receipt["status"] == "rejected" && work_query::fingerprint(&vault)? == original,
+            "F4 rejection did not record the decision with zero Vault writes"
+        );
+        ensure!(
+            !paths.socket_path().exists(),
+            "standalone smoke opened a socket"
+        );
+    }
+    tui.quit()?;
+    println!("Proposal registry PTY ({label}) list menu:\n{list_menu}");
+    println!("Proposal registry PTY ({label}) detail menu:\n{detail_menu}");
+    Ok(())
+}
+
 fn exercise_proposal_refresh_recovery(root: &Path, bin_dir: &Path) -> Result<()> {
     let home = tempfile::tempdir()?;
     let smoke = Smoke::with_fixture(root, bin_dir, home.path())?;
@@ -692,7 +820,10 @@ struct ProposalPty {
 
 impl ProposalPty {
     fn open(smoke: &Smoke<'_>, size: TerminalSize) -> Result<Self> {
-        let mut command = smoke.command("mcbtodo");
+        Self::open_command(smoke.command("mcbtodo"), size)
+    }
+
+    fn open_command(mut command: Command, size: TerminalSize) -> Result<Self> {
         command.args(["--timezone", "UTC", "tui", "--date", "2026-11-20"]);
         let (child, master) = Smoke::terminal(command, size)?;
         Ok(Self {
@@ -2583,8 +2714,11 @@ impl Smoke<'_> {
     }
 
     fn mcp_call(&self, name: &str, arguments: Value) -> Result<Value> {
-        let mut child = self
-            .command("mcbtodo")
+        Self::mcp_call_with(self.command("mcbtodo"), name, arguments)
+    }
+
+    fn mcp_call_with(mut command: Command, name: &str, arguments: Value) -> Result<Value> {
+        let mut child = command
             .args(["mcp", "serve"])
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())

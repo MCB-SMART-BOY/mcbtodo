@@ -306,7 +306,7 @@ fn finish_pty(process: &mut Daemon, master: &mut fs::File) -> Result<()> {
     })
 }
 
-fn fingerprint(root: &Path) -> Result<BTreeMap<PathBuf, Option<[u8; 32]>>> {
+pub(super) fn fingerprint(root: &Path) -> Result<BTreeMap<PathBuf, Option<[u8; 32]>>> {
     fn walk(root: &Path, dir: &Path, tree: &mut BTreeMap<PathBuf, Option<[u8; 32]>>) -> Result<()> {
         for entry in fs::read_dir(dir)? {
             let entry = entry?;

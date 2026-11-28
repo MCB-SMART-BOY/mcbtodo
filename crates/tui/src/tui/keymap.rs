@@ -200,6 +200,18 @@ impl Keymap {
             })
     }
 
+    pub(super) fn resolves_in_space(&self, canonical: char) -> Option<char> {
+        if let Some(&(action, _, _)) = MAIN_BINDINGS
+            .iter()
+            .find(|&&(_, default, _)| default == canonical)
+        {
+            return Some(self.keys[&action]);
+        }
+        self.canonical_char(canonical, false)
+            .is_none()
+            .then_some(canonical)
+    }
+
     pub(super) fn normalize(&self, key: KeyEvent, views_menu: bool) -> KeyEvent {
         let KeyCode::Char(character) = key.code else {
             return key;

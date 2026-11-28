@@ -96,6 +96,17 @@ pub(super) fn draw(frame: &mut Frame<'_>, model: &ScreenModel<'_>, theme: Theme)
             viewport.draw(frame, body, title, text, theme);
             "Esc back  ↑↓ scroll"
         }
+        Content::ProposalActions { labels, selected } => {
+            render_list(
+                frame,
+                body,
+                labels.iter().copied().map(ListItem::new).collect(),
+                *selected,
+                theme.panel(" Proposal actions "),
+                theme,
+            );
+            "Enter run  Esc back"
+        }
         Content::Settings(settings) => {
             draw_settings(frame, body, settings, theme);
             settings.hint(footer.width)
