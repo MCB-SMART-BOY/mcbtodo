@@ -224,6 +224,8 @@ pub(super) enum Content<'a> {
     WorkQuery {
         display: work_query::Display,
         chooser: bool,
+        marked: usize,
+        hidden_marks: usize,
     },
     WorkItemEdit(work_item_edit::Model<'a>),
     WorkItemBatch(&'a super::work_item_batch::Review),
@@ -674,11 +676,15 @@ impl<'a> ScreenModel<'a> {
                 None => Content::WorkQuery {
                     display: panel.display(),
                     chooser: false,
+                    marked: panel.marked_count(),
+                    hidden_marks: panel.hidden_marks_count(),
                 },
             },
             ScreenData::SavedViews(picker) => Content::WorkQuery {
                 display: picker.display(),
                 chooser: true,
+                marked: 0,
+                hidden_marks: 0,
             },
             ScreenData::WorkItemEvidence(viewport, text) => {
                 Content::WorkItemEvidence { viewport, text }

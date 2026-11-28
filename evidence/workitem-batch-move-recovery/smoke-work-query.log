@@ -52,6 +52,35 @@ Batch external reopened PTY after recovery
 › Done item · Todo · blocked (1) · 46000000-0000-4000-8000-000000000004
 Batch external recovery persisted status="todo" UUID=46000000-0000-4000-8000-000000000004, cancelled=46000000-0000-4000-8000-000000000010 reopened, archived rejected, Evidence/dependency/body byte-exact
 
+Batch external cross-filter PTY preview
+Batch preview · 2 selected
+Change {"operation":"patch","patch":{"priority":"high"}}
+46000000-0000-4000-8000-00000000000a · Past date
+priority "normal" → "high"
+Displayed revision 4dc5329ebeb762af7aff7d72e7fae8bfddd7b53d92ab46f2b3fccbd6d1e60a6a
+Proposed revision e3e978811422cbff0cf11039d1d34fa839d137b1df93e9974150fde6f68c4228
+46000000-0000-4000-8000-00000000000c · Across midnight
+priority "normal" → "high"
+Displayed revision 6a1708724326436f508ba16b32b4b42aabf7529960dec20236200e57cc080b2c
+Proposed revision ebe85513aa9658fb952e6820ab998f98edc6140ed4a3a61c33f497ce66c9e032
+
+Batch external cross-filter PTY hidden stale=0 writes
+Batch conflict · no selected documents written · refresh and preview again
+46000000-0000-4000-8000-00000000000a · Past date
+stale revision for document 46000000-0000-4000-8000-00000000000a
+Displayed revision 4dc5329ebeb762af7aff7d72e7fae8bfddd7b53d92ab46f2b3fccbd6d1e60a6a
+Current revision df55d13f416ecbca75ec3a8b4e04be3e47f59044f6249c95e60ce5f4fe0d8ac2
+46000000-0000-4000-8000-00000000000c · Across midnight
+priority "normal" → "high"
+
+Batch external cross-filter PTY published A+B
+Batch finished
+46000000-0000-4000-8000-00000000000a
+Published · 343ba52657d900c58aa99e1e12e291b0a84ab1f881d8575dc64f31b11e35bc48
+46000000-0000-4000-8000-00000000000c
+Published · ebe85513aa9658fb952e6820ab998f98edc6140ed4a3a61c33f497ce66c9e032
+Batch external cross-filter verified: A=46000000-0000-4000-8000-00000000000a (hidden-winner retained) + B=46000000-0000-4000-8000-00000000000c priority=high
+
 Batch daemon marked preview, before any document write
 Batch daemon PTY cancelled
 Batch cancelled · no selected documents written
@@ -64,4 +93,8 @@ Batch daemon fresh PTY recovery preview
 Batch daemon reopened PTY after recovery
 › Done item · Todo · blocked (1) · 46000000-0000-4000-8000-000000000004
 Batch daemon recovery persisted status="todo" UUID=46000000-0000-4000-8000-000000000004, cancelled=46000000-0000-4000-8000-000000000010 reopened, archived rejected, Evidence/dependency/body byte-exact
+Batch daemon cross-filter PTY preview
+Batch daemon cross-filter PTY hidden stale=0 writes
+Batch daemon cross-filter PTY published A+B
+Batch daemon cross-filter verified: A=46000000-0000-4000-8000-00000000000a (hidden-winner retained) + B=46000000-0000-4000-8000-00000000000c priority=high
 Exit status: 0

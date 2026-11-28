@@ -134,8 +134,9 @@ generate zero v1 completion facts. v1 completion continues to verify its
 binding and Evidence and use its existing journal and replay path.
 
 WorkItem batch patches, status changes, recovery, and structural moves bind 1–16
-selected UUIDs to one displayed query page digest, observed revisions, parent
-links, and effective Projects. Preview runs on a read-only Vault snapshot
+selected UUIDs to their observed query page digest(s), revisions, parent links,
+and effective Projects, supporting both single-page and cross-filter selections
+without ever silently replacing an observed revision. Preview runs on a read-only Vault snapshot
 without acquiring the writer lock or writing files. It validates every target
 and computes an approval digest over the canonical Vault root, page digest,
 review rows, and guard revisions (targets, completion prerequisites, and—for

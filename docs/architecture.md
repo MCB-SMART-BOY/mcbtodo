@@ -166,10 +166,12 @@ Vault 持有写锁，检查 revision 和字段所属 schema，精确修改标题
 [编辑契约](workitem-query.md#编辑单个-workitem)
 
 WorkItem 批量操作、结构移动与恢复由共享 Application 模块
-`mcbtodo_application::work_item_batch` 组织。`Selection::from_page` 将 1–16
-个显式 UUID 绑定到单次查询页摘要与显示 revision/归属，按显示顺序排列；
+`mcbtodo_application::work_item_batch` 组织。`MarkedTarget::from_page` 与
+`Selection::from_pages` / `Selection::from_marked` 将 1–16 个显式 UUID
+绑定到各自被标记时的查询页摘要与原观察 revision/归属（支持同一工作区内跨筛选
+累计选择，跨页冲突直接拒绝，不静默换用新 revision）；
 `VaultCommands::review_work_item_batch` 在只读快照上逐项验证并计算包含
-Vault 根路径、查询页、预览行与守卫修订的审批哈希；
+Vault 根路径、查询页摘要、预览行与守卫修订的审批哈希；
 `VaultCommands::commit_work_item_batch` 在既有写锁下整批复验后按序发布
 原子替换前缀，遇首个失败即止并按 UUID 返回处置回执。CLI 和 TUI 共用该契约，
 Linux 默认 Vault 通过加法式 Daemon IPC（`PreviewWorkItemBatch`、

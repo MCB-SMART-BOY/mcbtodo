@@ -563,7 +563,11 @@ impl State {
             Command::WorkQuery(request) => {
                 self.open_work_query(request);
             }
-            Command::WorkBatch(change) => {
+            Command::WorkBatch(work_item_batch::BatchCommand::Clear) => match &mut self.overlay {
+                Overlay::WorkQuery(panel) => self.message = panel.clear_marks(),
+                _ => self.message = "Open a WorkItem query first".into(),
+            },
+            Command::WorkBatch(work_item_batch::BatchCommand::Preview(change)) => {
                 let selection = match &self.overlay {
                     Overlay::WorkQuery(panel) => panel.batch_selection(change),
                     _ => Err(anyhow::anyhow!("Mark rows in a WorkItem query first")),
@@ -801,6 +805,9 @@ impl State {
                     KeyCode::Char(' ') if key.kind == KeyEventKind::Press => {
                         self.message = panel.toggle_mark();
                     }
+                    KeyCode::Char('c') if key.kind == KeyEventKind::Press => {
+                        self.message = panel.clear_marks();
+                    }
                     KeyCode::Char(':') => self.open_command(),
                     KeyCode::Char('/') => {
                         self.open_command();
@@ -853,6 +860,7 @@ impl State {
                             Ok(
                                 Command::Proposal(_)
                                 | Command::SavedView(_)
+                                | Command::WorkQuery(_)
                                 | Command::WorkBatch(_),
                             )
                             | Err(_) => std::mem::take(previous.as_mut()),
@@ -1703,6 +1711,9 @@ impl State {
 
     fn open_work_query(&mut self, request: work_query::Request) {
         let mut panel = work_query::Panel::new(request);
+        if let Overlay::WorkQuery(previous) = &mut self.overlay {
+            panel.preserve_marks_from(previous);
+        }
         panel.invalidate(&mut self.work_queries);
         self.overlay = Overlay::WorkQuery(panel);
         self.message.clear();

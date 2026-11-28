@@ -1,7 +1,6 @@
 //! Query panel and selection. The session owns at most one background read.
 
 use std::{
-    collections::BTreeSet,
     sync::{
         Arc,
         mpsc::{self, Receiver, TryRecvError},
@@ -137,7 +136,7 @@ pub(super) struct Panel {
     timezone: Option<chrono_tz::Tz>,
     pub(super) edit: Option<super::work_item_edit::Form>,
     pub(super) batch: Option<Box<super::work_item_batch::Review>>,
-    marks: BTreeSet<Id>,
+    marks: Vec<mcbtodo_application::work_item_batch::MarkedTarget>,
 }
 
 impl Panel {
@@ -150,7 +149,7 @@ impl Panel {
             timezone: None,
             edit: None,
             batch: None,
-            marks: BTreeSet::new(),
+            marks: Vec::new(),
         }
     }
 
@@ -180,34 +179,82 @@ impl Panel {
         loader.generation = loader.generation.wrapping_add(1);
         self.requested_at = None;
         self.page = None;
+    }
+
+    pub(super) fn preserve_marks_from(&mut self, previous: &mut Self) {
+        self.marks = std::mem::take(&mut previous.marks);
+    }
+
+    pub(super) fn clear_marks(&mut self) -> String {
+        if self.marks.is_empty() {
+            return "No marked WorkItems".into();
+        }
+        let count = self.marks.len();
         self.marks.clear();
+        format!("Cleared {count} marked WorkItems")
+    }
+
+    pub(super) fn clear_marks_quiet(&mut self) {
+        self.marks.clear();
+    }
+
+    pub(super) fn marked_count(&self) -> usize {
+        self.marks.len()
+    }
+
+    pub(super) fn hidden_marks_count(&self) -> usize {
+        let Some(Ok(page)) = &self.page else {
+            return self.marks.len();
+        };
+        self.marks
+            .iter()
+            .filter(|mark| {
+                !page
+                    .groups
+                    .iter()
+                    .flat_map(|group| &group.rows)
+                    .any(|row| row.id == mark.id())
+            })
+            .count()
     }
 
     pub(super) fn toggle_mark(&mut self) -> String {
         let Some(id) = self.selected_row().map(|row| row.id) else {
             return "Select a confirmed query row".into();
         };
-        if !self.marks.remove(&id) {
+        if let Some(index) = self.marks.iter().position(|mark| mark.id() == id) {
+            self.marks.remove(index);
+        } else {
             if self.marks.len() == mcbtodo_application::work_item_batch::MAX_TARGETS {
                 return "At most 16 WorkItems can be marked".into();
             }
-            self.marks.insert(id);
+            let Some(Ok(page)) = &self.page else {
+                return "Select a confirmed query row".into();
+            };
+            match mcbtodo_application::work_item_batch::MarkedTarget::from_page(page, id) {
+                Ok(mark) => self.marks.push(mark),
+                Err(error) => return error.to_string(),
+            }
         }
-        format!("{} marked · :work-batch", self.marks.len())
+        let total = self.marks.len();
+        let hidden = self.hidden_marks_count();
+        if total == 0 {
+            "0 marked".into()
+        } else if hidden > 0 {
+            format!("{total} marked ({hidden} hidden) · :work-batch · c clear")
+        } else {
+            format!("{total} marked · :work-batch · c clear")
+        }
     }
 
     pub(super) fn batch_selection(
         &self,
         change: mcbtodo_domain::WorkItemBatchChange,
     ) -> Result<mcbtodo_application::work_item_batch::Selection> {
-        let Some(Ok(page)) = &self.page else {
-            anyhow::bail!("Wait for the query results and mark WorkItems");
-        };
-        mcbtodo_application::work_item_batch::Selection::from_page(
-            page,
-            &self.marks.iter().copied().collect::<Vec<_>>(),
-            change,
-        )
+        if self.marks.is_empty() {
+            anyhow::bail!("Mark 1–16 WorkItems in a query first");
+        }
+        mcbtodo_application::work_item_batch::Selection::from_marked(&self.marks, change)
     }
 
     pub(super) fn poll(
@@ -281,7 +328,6 @@ impl Panel {
     }
 
     fn install(&mut self, result: Reply) {
-        self.marks.clear();
         if let Ok(page) = &result {
             let mut ids = page
                 .groups
@@ -354,7 +400,7 @@ impl Panel {
                     false,
                     format!(
                         "{}{} · {:?}{reason} · {}",
-                        if self.marks.contains(&row.id) {
+                        if self.marks.iter().any(|mark| mark.id() == row.id) {
                             "[x] "
                         } else {
                             ""

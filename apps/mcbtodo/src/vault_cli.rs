@@ -13,7 +13,7 @@ use mcbtodo_application::{
     document_revision_in_snapshot, project_inbox, work_unit_completion_context,
 };
 use mcbtodo_application::{
-    work_item_batch::{MAX_CHANGE_BYTES, Preview, Selection},
+    work_item_batch::{MAX_CHANGE_BYTES, MAX_TARGETS, Preview, Selection},
     work_query::QueryResult,
 };
 use mcbtodo_domain::{
@@ -294,10 +294,10 @@ pub(crate) enum WorkItemCommand {
         #[arg(long)]
         json: bool,
     },
-    /// Preview one change on explicit UUIDs from a single query --json result.
+    /// Preview one change on explicit UUIDs from one or more query --json results.
     BatchPreview {
-        #[arg(long)]
-        query_page: PathBuf,
+        #[arg(long, required = true)]
+        query_page: Vec<PathBuf>,
         #[arg(long, required = true)]
         select: Vec<Id>,
         #[arg(long)]
@@ -361,9 +361,17 @@ pub(crate) fn run_without_snapshot(
                 change_json.len() <= MAX_CHANGE_BYTES,
                 "WorkItem batch change exceeds 4 KiB"
             );
-            let page: QueryResult = read_batch_file(&query_page)?;
+            ensure!(
+                (1..=MAX_TARGETS).contains(&query_page.len()),
+                "Provide 1–{MAX_TARGETS} query pages"
+            );
+            let pages: Vec<QueryResult> = query_page
+                .iter()
+                .map(|path| read_batch_file(path))
+                .collect::<Result<_>>()?;
+            let page_refs: Vec<&QueryResult> = pages.iter().collect();
             let selection =
-                Selection::from_page(&page, &select, serde_json::from_str(&change_json)?)?;
+                Selection::from_pages(&page_refs, &select, serde_json::from_str(&change_json)?)?;
             let preview = if daemon_client::owns_vault(paths, root)? {
                 daemon_client::preview_work_item_batch(paths, selection)?
             } else {

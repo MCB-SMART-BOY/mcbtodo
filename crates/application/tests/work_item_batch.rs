@@ -7,7 +7,9 @@ use std::{
 use chrono::{DateTime, Utc};
 use mcbtodo_application::{
     VaultCommands, VaultQueries,
-    work_item_batch::{BatchCommit, BatchDisposition, MAX_TARGETS, Preview, Selection},
+    work_item_batch::{
+        BatchCommit, BatchDisposition, MAX_TARGETS, MarkedTarget, Preview, Selection,
+    },
     work_query::{QueryContext, QueryResult, ValidatedQuery},
 };
 use mcbtodo_domain::{
@@ -741,5 +743,126 @@ fn conflict_identity_guard_cross_vault_and_retry_match_disk_state() {
     assert_eq!(
         fs::read(root_b.join("projects/inquiry/tasks/a.md")).unwrap(),
         task_before
+    );
+}
+
+#[test]
+fn cross_filter_selection_keeps_observed_revisions_rejects_conflicts_and_publishes() {
+    const PAST_DATE: &str = "46000000-0000-4000-8000-00000000000a";
+    const ACROSS_MIDNIGHT: &str = "46000000-0000-4000-8000-00000000000c";
+
+    let vault = fixture_copy();
+    let root = vault.path();
+    let page_a = query_search(root, "Past date");
+    let page_b = query_search(root, "Across midnight");
+    assert_eq!(page_a.groups[0].rows.len(), 1);
+    assert_eq!(page_b.groups[0].rows.len(), 1);
+
+    let id_a = id(PAST_DATE);
+    let id_b = id(ACROSS_MIDNIGHT);
+    let rev_a = page_a.groups[0].rows[0].revision.clone();
+    let rev_b = page_b.groups[0].rows[0].revision.clone();
+
+    // Cross-filter selection from two disjoint pages lists both UUIDs, original revisions, and diffs.
+    let mark_a = MarkedTarget::from_page(&page_a, id_a).unwrap();
+    let mark_b = MarkedTarget::from_page(&page_b, id_b).unwrap();
+    let from_marked =
+        Selection::from_marked(&[mark_a, mark_b], patch_priority(Priority::High)).unwrap();
+    let from_pages = Selection::from_pages(
+        &[&page_a, &page_b],
+        &[id_a, id_b],
+        patch_priority(Priority::High),
+    )
+    .unwrap();
+    assert_eq!(from_marked, from_pages);
+
+    let before = markdown_snapshot(root);
+    let preview = commands(root).review_work_item_batch(from_pages).unwrap();
+    assert!(preview.review.approval.is_some());
+    assert_eq!(preview.review.rows.len(), 2);
+    assert_eq!(preview.review.rows[0].id, id_a);
+    assert_eq!(preview.review.rows[0].displayed_revision, rev_a);
+    assert_eq!(preview.review.rows[1].id, id_b);
+    assert_eq!(preview.review.rows[1].displayed_revision, rev_b);
+    assert_eq!(markdown_snapshot(root), before);
+
+    // Conflicting revisions for the same UUID across two pages are rejected rather than swapped.
+    let mut conflicting_a = clone_page(&page_a);
+    conflicting_a.groups[0].rows[0].revision = "0".repeat(64);
+    let conflict_err = Selection::from_pages(
+        &[&page_a, &conflicting_a],
+        &[id_a],
+        patch_priority(Priority::High),
+    )
+    .unwrap_err()
+    .to_string();
+    assert!(
+        conflict_err.contains("conflicting revisions"),
+        "{conflict_err}"
+    );
+
+    // Exceeding MAX_TARGETS query pages is rejected.
+    let too_many: Vec<&QueryResult> = std::iter::repeat_n(&page_a, MAX_TARGETS + 1).collect();
+    assert!(Selection::from_pages(&too_many, &[id_a], patch_priority(Priority::High)).is_err());
+
+    // External edit to hidden target A after preview rejects the entire confirmation with zero writes.
+    commands(root)
+        .patch_work_item(
+            id_a,
+            &rev_a,
+            WorkItemPatch {
+                tags: Some(vec!["external-hidden".into()]),
+                ..Default::default()
+            },
+            false,
+        )
+        .unwrap();
+    let after_external = markdown_snapshot(root);
+    let rejected = commands(root)
+        .commit_work_item_batch(preview.confirm().unwrap(), false)
+        .unwrap();
+    match rejected {
+        BatchCommit::Rejected { reason, review } => {
+            assert!(reason.contains("no selected documents written"), "{reason}");
+            assert_eq!(review.rows[0].id, id_a);
+            assert_eq!(review.rows[0].displayed_revision, rev_a);
+            assert_ne!(
+                review.rows[0].current_revision.as_deref(),
+                Some(rev_a.as_str())
+            );
+            assert!(review.rows[0].error.is_some());
+        }
+        other => panic!("expected rejected commit when hidden target changed, got {other:?}"),
+    }
+    assert_eq!(markdown_snapshot(root), after_external);
+
+    // Re-querying both filters and confirming publishes both disjoint targets.
+    let fresh_a = query_search(root, "Past date");
+    let fresh_b = query_search(root, "Across midnight");
+    let fresh_selection = Selection::from_pages(
+        &[&fresh_a, &fresh_b],
+        &[id_a, id_b],
+        patch_priority(Priority::High),
+    )
+    .unwrap();
+    let fresh_preview = commands(root)
+        .review_work_item_batch(fresh_selection)
+        .unwrap();
+    let receipt = commands(root)
+        .commit_work_item_batch(fresh_preview.confirm().unwrap(), false)
+        .unwrap();
+    assert!(receipt.succeeded());
+    let loaded = Vault::load(root, chrono_tz::UTC).unwrap();
+    assert_eq!(
+        loaded.work_item(id_a).unwrap().data.priority,
+        Priority::High
+    );
+    assert_eq!(
+        loaded.work_item(id_a).unwrap().data.tags,
+        vec!["external-hidden"]
+    );
+    assert_eq!(
+        loaded.work_item(id_b).unwrap().data.priority,
+        Priority::High
     );
 }

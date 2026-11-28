@@ -2401,20 +2401,25 @@ drafts after a conflict at 28×6, and reported a disconnected Daemon.
 ## WorkItem batch operations, structural moves, and recovery (2026-11-28)
 
 CLI and TUI share `mcbtodo_application::work_item_batch` to bind 1–16 selected
-UUIDs to one displayed query page digest, observed revisions, parent links, and
-effective Projects. Preview validates every target on a read-only snapshot
-without acquiring the writer lock; confirmation revalidates targets and guards
-under the existing Vault writer lock (via additive Daemon IPC on the Linux
-default Vault, returning `Conflict` when busy), rejects conflicts with zero
-writes, and otherwise publishes a valid atomic-replacement prefix with per-UUID
-dispositions. Status transitions and recovery reuse Phase 1 lifecycle and
-dependency rules, preserving UUID, links, `workflow_revision`, recorded
-`evidence`, and Markdown body. [Batch and move contract](workitem-query.md#批量操作结构移动与恢复)
+UUIDs to their observed query page digest(s), revisions, parent links, and
+effective Projects—supporting both single-page and cross-filter selections
+without silently replacing an observed revision. In the TUI query workspace,
+marks persist across filter switches with visible hidden-mark counts and
+explicit `c` / `:work-batch clear` controls. Preview validates every target on
+a read-only snapshot without acquiring the writer lock; confirmation
+revalidates targets and guards under the existing Vault writer lock (via
+additive Daemon IPC on the Linux default Vault, returning `Conflict` when
+busy), rejects conflicts with zero writes, and otherwise publishes a valid
+atomic-replacement prefix with per-UUID dispositions. Status transitions and
+recovery reuse Phase 1 lifecycle and dependency rules, preserving UUID, links,
+`workflow_revision`, recorded `evidence`, and Markdown body. [Batch and move contract](workitem-query.md#批量操作结构移动与恢复)
 
-On Linux AArch64, `cargo xtask check` passed 798 tests, including focused
-Application, Vault prefix-failure/lock, and TUI 28×6 monochrome tests. Both
-external and Daemon-connected PTYs and CLI subprocesses exercised selection,
-preview, cancellation, concurrent stale rejection and fresh retry across mixed
-v1/v2 records, cycle/wrong-Project/archived rejections, subtree moves with
-descendant inheritance, and recovery verified after reopening a fresh PTY.
+On Linux AArch64, `cargo xtask check` passed 800 tests, including focused
+Application (single-page and cross-filter), Vault prefix-failure/lock, and TUI
+28×6 monochrome tests. Both external and Daemon-connected PTYs and CLI
+subprocesses exercised single-page and cross-filter selection, visible hidden
+counts and clearing, preview, cancellation, concurrent stale rejection (both
+visible and hidden targets) with zero writes and fresh retry across mixed v1/v2
+records, cycle/wrong-Project/archived rejections, subtree moves with descendant
+inheritance, and recovery verified after reopening a fresh PTY.
 [Report and logs](../evidence/workitem-batch-move-recovery/report.md)

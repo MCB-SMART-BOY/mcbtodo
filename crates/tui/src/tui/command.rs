@@ -24,7 +24,7 @@ pub(super) enum Command {
     EditWorkItemPlanning(WorkItemPlanningEdit),
     WorkItemEvidence,
     WorkQuery(super::work_query::Request),
-    WorkBatch(mcbtodo_domain::WorkItemBatchChange),
+    WorkBatch(super::work_item_batch::BatchCommand),
     SavedView(super::saved_views::Command),
     TimeBlock,
     GraphDependencies(DependencyOperation),

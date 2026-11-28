@@ -1,16 +1,17 @@
 $ cargo xtask check
-    Finished `dev` profile [unoptimized + debuginfo] target(s) in 0.08s
-    Finished `dev` profile [unoptimized + debuginfo] target(s) in 0.63s
-    Finished `test` profile [unoptimized + debuginfo] target(s) in 5.36s
-798 passed, 0 failed, 0 ignored
+    Finished `dev` profile [unoptimized + debuginfo] target(s) in 0.02s
+    Finished `dev` profile [unoptimized + debuginfo] target(s) in 1.68s
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 4.80s
+800 passed, 0 failed, 0 ignored
 Exit status: 0
 
 $ cargo test --locked -p mcbtodo-application --test work_item_batch
 test selection_binds_single_query_page_display_order_and_rejects_bad_inputs ... ok
+test cross_filter_selection_keeps_observed_revisions_rejects_conflicts_and_publishes ... ok
 test conflict_identity_guard_cross_vault_and_retry_match_disk_state ... ok
 test batch_move_protects_hierarchy_ownership_cycles_and_descendants ... ok
 test batch_patch_and_status_reuse_phase_one_lifecycle_and_preserve_v1 ... ok
-test result: ok. 4 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.06s
+test result: ok. 5 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.07s
 
 $ cargo test --locked -p mcbtodo-vault --lib persistence::work_item_batch
 test persistence::work_item_batch::tests::nonblocking_commit_reports_busy_lock_without_writing ... ok
@@ -22,7 +23,8 @@ $ cargo test --locked -p mcbtodo-tui --lib tui::work_item_batch
 test tui::work_item_batch::tests::receipt_and_preview_text_reflect_conflict_success_and_stopped_dispositions ... ok
 test tui::work_item_batch::tests::parse_handles_patch_status_restore_move_and_rejects_invalid_syntax ... ok
 test tui::work_item_batch::tests::tui_mark_preview_cancel_and_compact_monochrome_render_match_disk ... ok
-test result: ok. 3 passed; 0 failed; 0 ignored; 0 measured; 191 filtered out; finished in 0.02s
+test tui::work_item_batch::tests::cross_filter_marks_keep_original_revision_show_hidden_count_and_clear ... ok
+test result: ok. 4 passed; 0 failed; 0 ignored; 0 measured; 191 filtered out; finished in 0.02s
 
 $ cargo xtask agent validate
 agent registry valid

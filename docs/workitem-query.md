@@ -68,16 +68,17 @@ mcbtodo vault patch-work-item --id UUID --revision REVISION \
 
 ## 批量操作、结构移动与恢复
 
-在查询结果中可从**同一次显示的查询页**选取 1–16 个目标执行属性批量补丁、状态变更、恢复或结构移动。选集固定记录查询页摘要及各目标行的 UUID、显示 revision、直接父项与有效 Project，按显示顺序排序，不可跨越多个查询页或在确认时重跑查询。
+在查询工作区内可跨筛选累计选取 1–16 个已展示目标执行属性批量补丁、状态变更、恢复或结构移动。每个标记固定记录它被标记时所在查询页的摘要及目标行的 UUID、原观察 revision、直接父项与有效 Project；切换筛选或刷新页面不会静默换用新 revision，也不会在确认时重跑查询。
 
-- TUI 在查询结果中用 `Space` 标记或取消标记行（显示 `[x]`，最多 16 项），输入 `:work-batch patch JSON`、`:work-batch status STATUS`、`:work-batch restore` 或 `:work-batch move independent|project UUID|parent UUID` 打开审阅弹窗。弹窗展示每个目标的 UUID、标题、字段/状态/父项/Project 变动、受影响后代数量以及显示/当前/拟议 revision。审阅通过时按 `Enter` 确认提交，按 `Esc` 取消且不写入任何文档；审阅拒绝或回执态仅支持滚动和 `Esc` 返回。刷新查询会清空标记。
-- CLI 从一次 `query --json` 保存的结果页生成预览并确认：
+- TUI 在查询结果中用 `Space` 标记或取消标记行（显示 `[x]`，最多 16 项）。在同一查询工作区内切换到不含已标记项的新筛选时，已标记项及其原观察 revision 继续保留，面板标题与状态栏显示总标记数与隐藏标记数（如 `2 marked (1 hidden)`），并提供 `c` 快捷键与 `:work-batch clear` 显式清除入口。输入 `:work-batch patch JSON`、`:work-batch status STATUS`、`:work-batch restore` 或 `:work-batch move independent|project UUID|parent UUID` 打开审阅弹窗。弹窗展示每个目标（含隐藏项）的 UUID、标题、字段/状态/父项/Project 变动、受影响后代数量以及原显示/当前/拟议 revision。审阅通过时按 `Enter` 确认提交（成功后清除标记），按 `Esc` 取消且不写入任何文档；审阅拒绝或回执态仅支持滚动和 `Esc` 返回。
+- CLI 从一次或多次 `query --json` 保存的结果页生成预览并确认（`--query-page` 可重复，上限 16 页；若同一 UUID 在不同页中 revision 或归属不一致则直接拒绝，不静默替换）：
 
 ```sh
-mcbtodo query --search 'Shared title' --json > page.json
-mcbtodo vault work-item batch-preview --query-page page.json \
+mcbtodo query --search 'Past date' --json > page-a.json
+mcbtodo query --search 'Across midnight' --json > page-b.json
+mcbtodo vault work-item batch-preview --query-page page-a.json --query-page page-b.json \
   --select UUID1 --select UUID2 \
-  --change-json '{"operation":"patch","patch":{"priority":"urgent"}}' > preview.json
+  --change-json '{"operation":"patch","patch":{"priority":"high"}}' > preview.json
 mcbtodo vault work-item batch-confirm --preview preview.json
 ```
 

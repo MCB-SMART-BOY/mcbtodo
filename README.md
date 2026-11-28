@@ -225,7 +225,7 @@ mcbtodo --vault /path/to/vault --timezone Asia/Shanghai tui
 
 ### 批量操作、移动与恢复
 
-在 WorkItem 查询结果中按 `Space` 标记 1–16 个目标（同一查询页快照与显示 revision），再用 `:work-batch patch JSON`、`:work-batch status STATUS`、`:work-batch restore` 或 `:work-batch move independent|project UUID|parent UUID` 预览。弹窗列出各目标 UUID、变动、受影响后代及 revision；按 `Enter` 确认，按 `Esc` 取消且不写入磁盘。CLI 使用 `mcbtodo vault work-item batch-preview` 和 `batch-confirm` 执行同一共享预览与提交流程。Linux 默认 Vault 经 Daemon IPC 和既有写锁路径提交，显式外部 Vault 走本地 Application 路径。 [批量与移动契约](docs/workitem-query.md#批量操作结构移动与恢复)
+在 WorkItem 查询工作区中按 `Space` 标记 1–16 个目标（可跨筛选累计标记，每项保留标记时观察到的查询页摘要与 revision；切到不含该项的筛选时可见隐藏项计数，可用 `c` 或 `:work-batch clear` 清除且不会静默换用新 revision），再用 `:work-batch patch JSON`、`:work-batch status STATUS`、`:work-batch restore` 或 `:work-batch move independent|project UUID|parent UUID` 预览。弹窗列出各目标 UUID、变动、受影响后代及 revision；按 `Enter` 确认，按 `Esc` 取消且不写入磁盘。CLI 使用 `mcbtodo vault work-item batch-preview`（支持一个或多个 `--query-page`）和 `batch-confirm` 执行同一共享预览与提交流程。Linux 默认 Vault 经 Daemon IPC 和既有写锁路径提交，显式外部 Vault 走本地 Application 路径。 [批量与移动契约](docs/workitem-query.md#批量操作结构移动与恢复)
 
 ### 保存常用 WorkItem 查询
 

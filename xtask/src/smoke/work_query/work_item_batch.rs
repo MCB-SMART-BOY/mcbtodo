@@ -5,9 +5,12 @@ use super::{
 
 const DONE: &str = "46000000-0000-4000-8000-000000000004";
 const ARCHIVED: &str = "46000000-0000-4000-8000-000000000006";
+const PAST_DATE: &str = "46000000-0000-4000-8000-00000000000a";
+const ACROSS_MIDNIGHT: &str = "46000000-0000-4000-8000-00000000000c";
 const PARENT: &str = "46000000-0000-4000-8000-000000000010";
 const PROJECT: &str = "46000000-0000-4000-8000-000000000064";
 const PATCH: &str = r#"{"operation":"patch","patch":{"priority":"urgent"}}"#;
+const PATCH_HIGH: &str = r#"{"operation":"patch","patch":{"priority":"high"}}"#;
 const RESTORE: &str = r#"{"operation":"status","status":"todo"}"#;
 const EVIDENCE: &str = "evidence: [{run_id: 70000000-0000-4000-8000-000000000001, step_index: 9}]";
 
@@ -277,6 +280,184 @@ pub(super) fn exercise(bin_dir: &Path, fixture: &Path) -> Result<()> {
             "Batch {label} recovery persisted status={} UUID={DONE}, cancelled={PARENT} reopened, archived rejected, Evidence/dependency/body byte-exact",
             row["status"]
         );
+
+        // Cross-filter multi-select: mark item A in Filter A ("Past date"), switch to disjoint
+        // Filter B ("Across midnight"), verify visible hidden-mark count & clear entry, preview
+        // both UUIDs + observed revisions + diffs, prove external edit to hidden item A causes
+        // zero writes on confirm, clear marks, then re-mark across A/B and publish both!
+        let page_a = search(&smoke, route, "Past date")?;
+        let page_b = search(&smoke, route, "Across midnight")?;
+        let rev_a = page_a["groups"][0]["rows"][0]["revision"]
+            .as_str()
+            .context("Past date revision")?;
+        let rev_b = page_b["groups"][0]["rows"][0]["revision"]
+            .as_str()
+            .context("Across midnight revision")?;
+        let before_cross = documents(root)?;
+
+        // Also prove CLI cross-filter batch-preview accepts multiple --query-page snapshots.
+        let cli_cross = cli.review_pages(
+            &[&page_a, &page_b],
+            &[PAST_DATE, ACROSS_MIDNIGHT],
+            PATCH_HIGH,
+            0,
+        )?;
+        ensure!(
+            cli_cross["review"]["rows"][0]["id"] == PAST_DATE
+                && cli_cross["review"]["rows"][0]["displayed_revision"] == rev_a
+                && cli_cross["review"]["rows"][1]["id"] == ACROSS_MIDNIGHT
+                && cli_cross["review"]["rows"][1]["displayed_revision"] == rev_b
+        );
+        ensure!(documents(root)? == before_cross);
+
+        let (mut process, mut master, mut screen) =
+            open_query(tui(&smoke, route), TERMINAL_SIZE, "work-search Past date")?;
+        wait_for_terminal_marker(&mut process, &mut master, &mut screen, PAST_DATE)?;
+        master.write_all(b" ")?;
+        wait_for_terminal_marker(&mut process, &mut master, &mut screen, "1 marked")?;
+        enter_command(
+            &mut process,
+            &mut master,
+            &mut screen,
+            "work-search Across midnight",
+        )?;
+        wait_for_terminal_marker(&mut process, &mut master, &mut screen, ACROSS_MIDNIGHT)?;
+        let filter_b_screen = screen.screen().contents();
+        ensure!(
+            filter_b_screen.contains("1 marked (1 hidden)")
+                && filter_b_screen.contains("c clear")
+                && !filter_b_screen.contains(PAST_DATE),
+            "expected hidden mark count and clear hint on Filter B:\n{filter_b_screen}"
+        );
+        master.write_all(b" ")?;
+        wait_for_terminal_marker(
+            &mut process,
+            &mut master,
+            &mut screen,
+            "2 marked (1 hidden)",
+        )?;
+        enter_command(
+            &mut process,
+            &mut master,
+            &mut screen,
+            r#"work-batch patch {"priority":"high"}"#,
+        )?;
+        wait_for_terminal_marker(
+            &mut process,
+            &mut master,
+            &mut screen,
+            "Batch preview · 2 selected",
+        )?;
+        let preview_screen = screen.screen().contents();
+        ensure!(
+            preview_screen.contains(PAST_DATE)
+                && preview_screen.contains(ACROSS_MIDNIGHT)
+                && preview_screen.contains(rev_a)
+                && preview_screen.contains(rev_b)
+                && preview_screen.contains("priority"),
+            "cross-filter preview missing UUID/revision/diff:\n{preview_screen}"
+        );
+        ensure!(documents(root)? == before_cross);
+        println!("Batch {label} cross-filter PTY preview\n{preview_screen}");
+
+        // External edit to hidden item A while PTY holds the preview -> confirm writes ZERO files.
+        smoke.cli(&patch_args(
+            route,
+            PAST_DATE,
+            rev_a,
+            r#"{"tags":["hidden-winner"]}"#,
+        )?)?;
+        let after_hidden_edit = documents(root)?;
+        master.write_all(b"\r")?;
+        wait_for_terminal_marker(&mut process, &mut master, &mut screen, "Batch conflict")?;
+        let conflict_screen = screen.screen().contents();
+        ensure!(
+            conflict_screen.contains(PAST_DATE)
+                && conflict_screen.contains(rev_a)
+                && conflict_screen.contains("Current revision"),
+            "cross-filter hidden conflict missing details:\n{conflict_screen}"
+        );
+        ensure!(documents(root)? == after_hidden_edit);
+        println!("Batch {label} cross-filter PTY hidden stale=0 writes\n{conflict_screen}");
+
+        // Dismiss receipt, clear marks via 'c', and verify fresh cross-filter A/B publish succeeds.
+        master.write_all(b"\x1b")?;
+        wait_for_terminal_marker(
+            &mut process,
+            &mut master,
+            &mut screen,
+            "2 marked (1 hidden)",
+        )?;
+        master.write_all(b"c")?;
+        wait_for_terminal_marker(
+            &mut process,
+            &mut master,
+            &mut screen,
+            "Cleared 2 marked WorkItems",
+        )?;
+        enter_command(
+            &mut process,
+            &mut master,
+            &mut screen,
+            "work-search Past date",
+        )?;
+        wait_for_terminal_marker(&mut process, &mut master, &mut screen, PAST_DATE)?;
+        master.write_all(b" ")?;
+        wait_for_terminal_marker(&mut process, &mut master, &mut screen, "1 marked")?;
+        enter_command(
+            &mut process,
+            &mut master,
+            &mut screen,
+            "work-search Across midnight",
+        )?;
+        wait_for_terminal_marker(&mut process, &mut master, &mut screen, ACROSS_MIDNIGHT)?;
+        wait_for_terminal_marker(
+            &mut process,
+            &mut master,
+            &mut screen,
+            "1 marked (1 hidden)",
+        )?;
+        master.write_all(b" ")?;
+        wait_for_terminal_marker(
+            &mut process,
+            &mut master,
+            &mut screen,
+            "2 marked (1 hidden)",
+        )?;
+        enter_command(
+            &mut process,
+            &mut master,
+            &mut screen,
+            r#"work-batch patch {"priority":"high"}"#,
+        )?;
+        wait_for_terminal_marker(
+            &mut process,
+            &mut master,
+            &mut screen,
+            "Batch preview · 2 selected",
+        )?;
+        master.write_all(b"\r")?;
+        wait_for_terminal_marker(&mut process, &mut master, &mut screen, "Batch finished")?;
+        let cross_receipt = screen.screen().contents();
+        ensure!(
+            cross_receipt.contains(PAST_DATE)
+                && cross_receipt.contains(ACROSS_MIDNIGHT)
+                && cross_receipt.contains("Published"),
+            "cross-filter publish receipt incomplete:\n{cross_receipt}"
+        );
+        println!("Batch {label} cross-filter PTY published A+B\n{cross_receipt}");
+        finish_pty(&mut process, &mut master)?;
+
+        let final_a = search(&smoke, route, "Past date")?;
+        let final_b = search(&smoke, route, "Across midnight")?;
+        ensure!(
+            final_a["groups"][0]["rows"][0]["priority"] == "high"
+                && final_a["groups"][0]["rows"][0]["tags"] == json!(["hidden-winner"])
+                && final_b["groups"][0]["rows"][0]["priority"] == "high"
+        );
+        println!(
+            "Batch {label} cross-filter verified: A={PAST_DATE} (hidden-winner retained) + B={ACROSS_MIDNIGHT} priority=high"
+        );
     }
     daemon.stop()?;
     Ok(())
@@ -306,7 +487,26 @@ struct BatchCli<'a> {
 
 impl BatchCli<'_> {
     fn review(&self, page: &Value, ids: &[&str], change: &str, code: i32) -> Result<Value> {
-        fs::write(&self.page, serde_json::to_vec(page)?)?;
+        self.review_pages(&[page], ids, change, code)
+    }
+
+    fn review_pages(
+        &self,
+        pages: &[&Value],
+        ids: &[&str],
+        change: &str,
+        code: i32,
+    ) -> Result<Value> {
+        let mut page_files = Vec::with_capacity(pages.len());
+        for (index, page) in pages.iter().enumerate() {
+            let path = if index == 0 {
+                self.page.clone()
+            } else {
+                self.page.with_file_name(format!("page-{index}.json"))
+            };
+            fs::write(&path, serde_json::to_vec(page)?)?;
+            page_files.push(path);
+        }
         let mut argv = args(self.route)?;
         argv.extend([
             "--timezone",
@@ -314,11 +514,12 @@ impl BatchCli<'_> {
             "vault",
             "work-item",
             "batch-preview",
-            "--query-page",
-            path_arg(&self.page)?,
             "--change-json",
             change,
         ]);
+        for path in &page_files {
+            argv.extend(["--query-page", path_arg(path)?]);
+        }
         for id in ids {
             argv.extend(["--select", id]);
         }
