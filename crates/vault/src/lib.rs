@@ -13,7 +13,8 @@ pub use persistence::{
     AddWorkUnitGraph, BindWorkflow, CaptureInboxEntry, CaptureTask, CompleteWorkUnit, CreateEvent,
     CreateProject, CreateReminder, CreateTimeBlock, CreateWorkItem, CreateWorkUnit,
     GRAPH_STAGE_PREFIX, MaterializeTaskOccurrences, NewWorkUnit, PersistedDocument, Revision,
-    SetDeadline, SetWorkUnitDependencies, TriageInboxEntry, VaultStore, WriteError,
+    SetDeadline, SetWorkUnitDependencies, TaskEffectEvent, TaskEffectObservation, TaskEffectTarget,
+    TriageInboxEntry, VaultStore, WriteError,
 };
 pub use watch::VaultWatcher;
 

@@ -161,5 +161,18 @@
     changes, advance the compiler semantics version and explicitly support
     or reject earlier snapshot schemas. See the
     [historical fixture](../../tests/fixtures/workflow-history/README.md).
+    For Action Registry changes, run `cargo xtask smoke-action-registry
+    --bin-dir target/debug`. Preserve the implicit v1 contracts and byte
+    format. Version semantic changes and test schema, version, and
+    implementation binding rejection with a valid outer revision digest.
+    For new built-in Actions, register the descriptor and Application handler
+    and exercise the persisted outputs through CLI and Daemon.
+    For changes to recoverable Task creation, build the debug Daemon with
+    `mcbtodo-daemon/effect-crash-test` and run `cargo xtask
+    smoke-effect-receipts --bin-dir target/debug`. Check all six crash
+    boundaries, stopped-workspace restore, conflict preservation and stale
+    attempt rejection. Rebuild without the feature for ordinary workspace and
+    sandbox smoke. See the
+    [effect receipt fixture](../../tests/fixtures/workflow-effect-receipts/README.md).
 13. Inspect the final diff and `git status`; do not stage, commit, publish, or
     discard changes unless explicitly requested.

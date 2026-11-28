@@ -760,6 +760,9 @@ fn finish(
 mod tests {
     use super::*;
 
+    // The fork in the subprocess test can retain another test's Vault lock
+    // until exec, even after the parent closes its descriptor.
+    static MIGRATION_TEST_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
     const TASK: Id = Id::from_u128(2);
     const UNIT: Id = Id::from_u128(3);
     const TASK_PATH: &str = "projects/project/tasks/task.md";
@@ -796,6 +799,7 @@ mod tests {
 
     #[test]
     fn migration_reports_io_failure_and_rolls_back_the_partial_batch() -> Result<()> {
+        let _serial = MIGRATION_TEST_LOCK.lock().unwrap();
         let sandbox = tempfile::tempdir()?;
         let root = sandbox.path();
         fixture(root)?;
@@ -844,7 +848,7 @@ mod tests {
                 |_| Err(io::Error::other("injected rollback write failure").into()),
             )
             .unwrap_err();
-        assert!(format!("{error:#}").contains(&id.to_string()));
+        assert!(format!("{error:#}").contains(&id.to_string()), "{error:#}");
         assert!(format!("{error:#}").contains("injected rollback write failure"));
         eprintln!("Injected rollback failure: {error:#}");
         assert_eq!(generation(root)?[&id], MigrationState::RollingBack);
@@ -893,6 +897,7 @@ mod tests {
 
     #[test]
     fn migration_recovers_cross_process_interruption_and_detects_conflicting_edits() -> Result<()> {
+        let _serial = MIGRATION_TEST_LOCK.lock().unwrap();
         let sandbox = tempfile::tempdir()?;
         let root = sandbox.path();
         fixture(root)?;

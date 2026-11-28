@@ -2043,27 +2043,21 @@ perform use-case work independently for some reads and interactions:
   readiness impact, and the observed target revision come from the application
   preview; publication still uses the revision-checked application command and
   Vault writer lock.
-- `crates/client/src/proposal.rs` keeps proposal snapshots, validation,
-  queue/idempotency, and apply-state coordination in the adapter. Its apply
-  path uses shared commands for Task capture, WorkUnit completion, Inbox
-  conversion, deadlines, time-blocks, reminders, and Graph Diff publication. The
-  application query validates target-kind constraints and the expected target
-  plus related revision set from one snapshot before the adapter records
-  apply intent; the application command then revalidates the reviewed
-  draft/diff and revisions under Vault's writer lock before publication. Inbox
-  conversion is recoverable across its two Markdown writes but is not a
-  cross-file atomic transaction.
-  Enqueue resolves target title,
-  kind, and observed revision through application `TargetAction` validation;
-  Inbox conversion also validates its Project in the same snapshot. Graph Diff
-  review gets the target, diff, and related revision expectations together
-  from `VaultQueries::review_work_unit_graph_diff`, so they come from one Vault
-  snapshot. The adapter maps its transport operation to the application action,
-  while retaining queue locking, idempotency, proposal snapshots, and apply-state
-  coordination.
-- Workflow proposal approval publishes its exact reviewed snapshot through the
-  application workflow use case; proposal status, queue locking, and receipt
-  persistence remain adapter-owned.
+- `crates/application/src/proposal.rs` owns proposal snapshots, validation,
+  submission, review, idempotency, and apply-state decisions. The typed
+  `ProposalStore` and `ProposalWriter` contracts give it a single-writer
+  scope across decision validation, intent, and receipt. Client retains the
+  compatibility facade and the private JSON queue, including locking, atomic
+  writes, and backup. Enqueue resolves the target kind, title, and revision
+  through `VaultQueries`. Inbox triage validates its Project in the same
+  snapshot. Graph Diff review gets its target and all related revisions from
+  one snapshot. Apply calls shared commands for Task capture, WorkUnit
+  completion, Inbox triage, deadlines, time-blocks, reminders, and Graph Diff
+  publication. Vault revalidates the revision tokens under its writer lock.
+  Inbox recovery spans two separately published Markdown documents.
+- Workflow proposal approval calls the workflow publication use case with the
+  reviewed snapshot. A fresh review can complete an `Applying` workflow
+  proposal because publication is idempotent by snapshot hash.
 - `apps/mcbtodo-daemon/src/runtime.rs` routes workflow Task creation through shared
   application query and command APIs. The query returns an opaque Project
   revision token; Vault still checks it under the writer lock. Completion-poller
@@ -2074,7 +2068,7 @@ Adapter parity means that adapters which expose the same business scenario
 preserve its domain rules, revision behavior, and observable result; it does
 not require identical command sets or interaction flows. TUI projections over
 an already-loaded validated snapshot, CLI-only iCalendar parsing, proposal
-queue/idempotency state, and daemon event polling are intentional ownership
+queue file I/O, and daemon event polling are intentional ownership
 differences. The representative scenario matrix below names shared scenarios
 and links them to owner-layer and adapter-level evidence. Its remaining
 limitation is scope: it is not an exhaustive command inventory, and future
@@ -2428,3 +2422,89 @@ Daemon-connected PTYs returned the same ordered UUIDs as the CLI and
 exercised native and v1 edits, refreshed values after reopening, retained
 drafts after a conflict at 28×6, and reported a disconnected Daemon.
 [Report and logs](../evidence/workitem-edit-search/report.md)
+
+### Versioned Action Registry in Application, 2026-11-27
+
+The Action Registry candidate builds on the ProposalService compatibility
+baseline `97e0c14f66fe08206b5bbfea93d439b488809b56`. The compiler validates
+typed ports and supported combinations of capabilities, effect, idempotency,
+and execution class. Explicit Action versions use a v2 revision envelope with a
+hashed manifest. The v1 publication identity and the existing Workflow DSL,
+history records, and IPC remain compatible.
+
+`WorkflowExecution` dispatches the validated descriptor to an Application
+handler. `project.exists@1` and `text.concat@1` were added after the registry
+migration, with no changes to the traversal or compiler in the extension
+commit. Real CLI and Daemon execution produced revision
+`88a816290a13381cada0292d6f3f25cdc4e4322a1f288fcb43df151ebe635953`.
+The lookup emitted `exists: true` and the text action emitted the report
+body. The smoke compared all five steps after restart and exercised a
+second revision with a missing project. The publication regression replays
+every prefix of the captured history. [Action execution fixture](../tests/fixtures/workflow-action-registry/README.md)
+
+The historical smoke resumed the same waiting run from both the
+ProposalService baseline and the original `a429008` binaries. It matched
+the historical revision, ordered trace, artifact, WorkUnit Evidence,
+completion event, and pending proposal. The current Daemon rejected an
+Action manifest with a mismatched contract and a valid outer digest.
+[Published v1 history fixture](../tests/fixtures/workflow-history/README.md)
+
+Focused regressions covered typed input and output rejection, exact
+revision-scoped script authorization, human approval for Agent-descended
+Vault writes, and stale Worker attempt rejection. A SQLite trigger
+interrupting the result commit after an actual Task write left zero
+committed steps. Reopening the store recovered `OutcomeUnknown`, and
+repeating the request preserved the same single Task.
+
+Linux AArch64 verification passed `cargo xtask check` with
+`MCBTODO_REQUIRE_SANDBOX=1` (760 tests), agent registry validation, example
+Vault validation, and the full smoke with and without `--sandbox`.
+The sandbox run used Bubblewrap 0.13.1 and Nushell 0.117.0. All write
+scenarios used disposable homes and Vaults. Effect receipts and automated
+reconciliation remain outside this slice.
+
+### Recoverable Task creation, November 27, 2026
+
+This candidate builds on the fixed Action Registry commit
+`13efd99cb68ee502adc962ae4fe1e35ed3f34abd`. Explicit `task.create@2`
+persists a run-, revision-, and node-bound EffectIntent and uses the
+zero-based step position to distinguish logical instances. The stable
+EffectId is also the Task UUID. Recovery requires matching Vault evidence
+before it can commit an EffectReceipt and advance the run. The implicit and
+explicit version 1 contracts retain their prior recovery behavior.
+
+On Linux AArch64, `cargo xtask smoke-effect-receipts --bin-dir target/debug`
+used the real CLI and a debug Daemon built with
+`mcbtodo-daemon/effect-crash-test`. The Daemon aborted before and after the
+intent commit, Task visibility and receipt commit. All six cases yielded
+one Task and one receipt when resumed from the original workspace and
+from a stopped-workspace backup restored into a fresh home. The two
+windows between visibility and receipt commit reconciled the Task. A
+committed receipt retained its original bytes across restart and restore.
+Editing, deleting or moving the Task, editing the project before publication,
+and occupying the destination while the stage still existed each yielded
+`outcome_unknown` and preserved the manual change. The focused SQLite tests
+also covered stale and duplicate attempts, rollback on receipt insert
+failure, cancellation of pending recovery, and malformed receipt rejection.
+[Crash fixture and commands](../tests/fixtures/workflow-effect-receipts/README.md)
+
+The default CLI, Daemon and Worker builds passed `cargo xtask agent validate`,
+`MCBTODO_REQUIRE_SANDBOX=1 cargo xtask check` (762 tests), example Vault
+validation, `cargo xtask smoke-action-registry --bin-dir target/debug`, and
+`cargo xtask smoke --bin-dir target/debug` with and without `--sandbox`.
+The sandbox smoke ran the actual Worker with Bubblewrap 0.13.1 and Nushell
+0.117.0. The Task effect runs in the Daemon.
+
+`cargo xtask smoke-workflow-history --bin-dir target/debug --baseline-bin-dir
+<baseline-bin-dir>` passed using binaries at both the fixed Action Registry
+commit and `a429008d03c11e425aaf3b9b6039a5a93baa5244`. Historical revision
+`8d5ddf699a28efec6810f26b71b2aa6cb0b665d0b8be6dbcf3a60b5f750465a9`
+preserved its run, ordered trace, artifact, WorkUnit Evidence, completion
+and proposal. All write tests used disposable Vaults and homes.
+
+The evidence covers Daemon process crashes on a local filesystem. The
+Vault lock coordinates application writers, and the no-replace rename
+protects an occupied destination. External editors can change the filesystem
+between checks. A receipt records the publication observed by the Daemon
+at that time. Power-loss testing and reconciliation of scripts, Agent
+operations or other external effects remain outside this acceptance.

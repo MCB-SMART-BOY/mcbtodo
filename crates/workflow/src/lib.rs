@@ -2,16 +2,18 @@
 //!
 //! Script digests identify the supplied bytes, and capability declarations describe intended access.
 
+pub mod action;
 mod compile;
 mod definition;
 pub mod publication;
 pub mod run;
 pub mod schedule;
+mod serde_util;
 mod simulate;
 mod traverse;
 
 pub use compile::{ExecutionPlan, ScriptSources, compile};
-pub use definition::{EdgeOutcome, Scalar, WorkflowDefinition, parse_definition};
+pub use definition::{EdgeOutcome, PortType, Scalar, WorkflowDefinition, parse_definition};
 pub use publication::{
     PublicationError, RevisionStore, WorkflowDraft, WorkflowRevision, load_draft,
 };

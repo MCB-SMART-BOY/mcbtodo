@@ -12,16 +12,22 @@ documentation = "https://docs.rs/mcbtodo-application"
 [lints]
 workspace = true
 
+[features]
+effect-crash-test = []
+
 [dependencies]
 anyhow.workspace = true
 chrono.workspace = true
 chrono-tz.workspace = true
 mcbtodo-domain.workspace = true
+mcbtodo-platform.workspace = true
+mcbtodo-ports.workspace = true
 mcbtodo-vault.workspace = true
 mcbtodo-workflow.workspace = true
 serde.workspace = true
 serde_json.workspace = true
 thiserror.workspace = true
+uuid.workspace = true
 
 [dev-dependencies]
 tempfile.workspace = true

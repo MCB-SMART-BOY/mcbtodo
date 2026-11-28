@@ -263,10 +263,10 @@ fn script_and_agent_keep_their_turn_across_host_backlog_and_saturated_turns() ->
             .scheduler
             .admit(runtime.store.as_ref(), &runtime.revisions, capacity)?
             .context("expected due work")?;
-        let id = prepared.run.id;
+        let id = prepared.id();
         runtime
             .store
-            .transition(&prepared.run, RunState::Cancelled, None, None)?;
+            .transition(&runtime.run(id)?, RunState::Cancelled, None, None)?;
         Ok(id)
     };
 

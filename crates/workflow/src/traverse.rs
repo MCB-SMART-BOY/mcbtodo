@@ -4,10 +4,9 @@ use uuid::Uuid;
 
 use crate::{
     ExecutionPlan, NodeStatus, SimulationTrace, StepTrace, WorkflowStatus,
+    action::ActionDescriptor,
     compile::{Input, PlannedNode},
-    definition::{
-        Action, Capability, CapabilityKind, EdgeOutcome, Node, Ports, Runner, Scalar, Values,
-    },
+    definition::{Capability, CapabilityKind, EdgeOutcome, Node, Ports, Runner, Scalar, Values},
 };
 
 // Bound both the title and its escaped representation before exposing it in run summaries.
@@ -35,7 +34,7 @@ pub struct NodeJob {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum JobKind {
     Action {
-        action: &'static str,
+        descriptor: &'static ActionDescriptor,
     },
     Script {
         source: String,
@@ -125,13 +124,10 @@ impl NodeJob {
         Ok(step)
     }
 
-    fn new(id: &str, node: &Node, inputs: Values) -> Self {
-        let kind = match node {
-            Node::Action { action } => JobKind::Action {
-                action: match action {
-                    Action::ReportCreate => "report.create",
-                    Action::TaskCreate => "task.create",
-                },
+    fn new(id: &str, node: &PlannedNode, inputs: Values) -> Self {
+        let kind = match &node.node {
+            Node::Action { .. } => JobKind::Action {
+                descriptor: node.action.expect("compiler resolves every Action"),
             },
             Node::Script {
                 source,
@@ -164,8 +160,8 @@ impl NodeJob {
             node: id.into(),
             kind,
             inputs,
-            outcomes: node.outcomes(),
-            outputs: node.outputs().cloned(),
+            outcomes: node.node.outcomes(),
+            outputs: node.outputs.clone(),
             approval_review: None,
         }
     }
@@ -435,7 +431,7 @@ impl<'plan, 'step> Traversal<'plan, 'step> {
                 blocked: false,
             });
         }
-        let mut job = NodeJob::new(id, &node.node, inputs);
+        let mut job = NodeJob::new(id, node, inputs);
         if let JobKind::Approval { prompt } = &mut job.kind
             && !node.approval_targets.is_empty()
         {

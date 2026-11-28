@@ -28,9 +28,13 @@ use rustix::{
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
 
+mod action_registry;
+mod effect_receipts;
 mod vault_journey;
 mod work_query;
 mod workflow_history;
+pub(crate) use action_registry::run as action_registry;
+pub(crate) use effect_receipts::run as effect_receipts;
 pub(crate) use vault_journey::run as vault_journey;
 pub(crate) use work_query::run as work_query;
 pub(crate) use workflow_history::run as workflow_history;
@@ -99,7 +103,8 @@ pub(crate) fn run(root: &Path, bin_dir: &Path, sandbox: bool) -> Result<()> {
         println!("Applying workflow review passed in the {label} terminal");
     }
     workflow_history(root, bin_dir, None)?;
-    vault_journey(root, bin_dir)?;
+    action_registry(root, bin_dir)?;
+    vault_journey(root, bin_dir, None)?;
     let temp = tempfile::tempdir()?;
     let home = temp.path().join("home");
     fs::create_dir(&home)?;
@@ -3132,11 +3137,11 @@ impl Smoke<'_> {
     }
 
     fn start_daemon(&self) -> Result<Daemon> {
-        let mut daemon = Daemon(
-            self.command("mcbtodo-daemon")
-                .spawn()
-                .context("starting mcbtodo-daemon")?,
-        );
+        self.start_daemon_command(&mut self.command("mcbtodo-daemon"))
+    }
+
+    fn start_daemon_command(&self, command: &mut Command) -> Result<Daemon> {
+        let mut daemon = Daemon(command.spawn().context("starting mcbtodo-daemon")?);
         poll("daemon socket", || {
             if let Some(status) = daemon.0.try_wait()? {
                 bail!("mcbtodo-daemon quit with {status}");

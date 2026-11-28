@@ -9,6 +9,9 @@ license.workspace = true
 description = "Background daemon for mcbtodo scheduling, reminders, and workflow execution."
 documentation = "https://docs.rs/mcbtodo-daemon"
 
+[features]
+effect-crash-test = ["mcbtodo-application/effect-crash-test"]
+
 [dependencies]
 anyhow.workspace = true
 chrono.workspace = true

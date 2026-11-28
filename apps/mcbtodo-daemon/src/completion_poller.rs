@@ -40,8 +40,8 @@ impl CompletionPoller {
         }
     }
 
-    pub fn watermark(&self) -> Result<i64, CompletionReadError> {
-        self.events.watermark()
+    pub fn events(&self) -> &dyn CompletionEventStore {
+        self.events.as_ref()
     }
 
     pub fn wake(&mut self) {

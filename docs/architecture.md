@@ -19,8 +19,8 @@ TUI 退出后后台任务继续运行。Daemon 委派脚本和 Agent 节点给�
 | `mcbtodo-platform` (`crates/platform`) | 用户路径和配置、Linux Unix socket 客户端及 peer 身份验证。 |
 | `mcbtodo-protocol` (`crates/protocol`) | 本机 Unix socket 的计时、日历查询和工作流等请求与响应，以及 Daemon 与单次 Worker 之间有界、带 attempt 身份的消息契约。 |
 | `mcbtodo-storage-sqlite` (`crates/storage-sqlite`) | Daemon 使用工作流运行、调度、通知和专注会话的持久化接口。Vault 使用完成意图、提交、游标读取和快照验证接口。SQLite 连接由适配器持有。 |
-| `mcbtodo-application` (`crates/application`) | 共享 Vault 业务命令、查询投影，以及工作流校验、模拟和 revision 发布用例。依赖 domain、Vault 和 workflow。 |
-| `mcbtodo-client` (`crates/client`) | CLI 与 TUI 共用的 Daemon 调用、提案队列、Agent 配置摘要及少量共用格式化。 |
+| `mcbtodo-application` (`crates/application`) | 共享 Vault 命令和查询、工作流 revision 发布与运行决策，以及提案的提交、审阅和 Apply 用例。 |
+| `mcbtodo-client` (`crates/client`) | 共用的 Daemon 调用、提案文件队列适配器、Agent 配置摘要及少量共用格式化。 |
 | `mcbtodo-tui` (`crates/tui`) | 终端会话、按键与命令输入、展示模型、Ratatui 渲染和交互表单。 |
 | `mcbtodo` (`apps/mcbtodo`) | 命令行参数解析、默认 TUI 装配、CLI、MCP 和备份恢复入口。 |
 | `mcbtodo-daemon` (`apps/mcbtodo-daemon`) | 单用户守护进程。管理计时、持久化调度、审批和工作流执行；为每个可执行节点启动并监督一个 Worker 子进程，独占运行队列及结果提交。 |
@@ -65,9 +65,16 @@ Reminder 扫描使用该代际丢弃过期的扫描结果。
 Workflow、处理 Reminder 和 IPC。连接模式的 TUI 在后台查询 `VaultWatch`。
 Daemon 的客户端投影查询仍从当前 Markdown 加载校验后的数据，能读到前一条
 请求已经确认的写入。当前 Markdown 无效时，投影请求返回原有错误。TUI 本地
-模式继续使用 Vault 的去抖监听。Workflow 的 `task.create` 和 WorkUnit 完成事件
-触发器仍绑定默认 Vault。Daemon 循环继续使用共享应用用例写入 Vault，由 Vault
-写锁和修订令牌约束写入。
+模式继续使用 Vault 的去抖监听。Workflow 的 Action 处理器和 WorkUnit 完成事件
+触发器使用默认 Vault。Workflow 编译器从内置 Registry 解析 Action 契约，遍历把
+绑定的契约交给 Application 的 `WorkflowExecution`。Application 按完整契约选择
+处理器。`report.create` 生成运行产物，`task.create@1` 通过共享用例写入 Vault，
+由 Vault 写锁和修订令牌约束写入。`task.create@2` 先提交 EffectIntent，再由
+Vault 发布稳定 UUID 的 Task，最后将 EffectReceipt 与步骤一起提交。
+`project.exists` 使用共享查询返回布尔值，
+`text.concat` 在内存中拼接字符串。两者的输出随步骤一起提交，并可供下游绑定。
+Agent 下游的 Vault 写入必须经直接审批边。Daemon 继续负责 Scheduler、
+Worker Supervisor 和 IPC。
 
 WorkItem 2.0 在既有 domain、application、Vault、client/protocol 和 TUI
 边界内增加可独立捕获的事项，不建立占位 Project 或独立子系统。其
@@ -209,9 +216,11 @@ TUI 与未来的 GUI 共用面向业务的客户端调用，分别维护导航�
 Daemon 每次启动生成新的标记，检测到文件变化后更新标记，包括 Markdown 校验失败时。
 客户端以约一秒间隔在后台查询标记，断线和重连也触发刷新。每个投影仍独立查询，
 文档写入继续使用所见 revision。显式外部 Vault 由本地监听触发快照重验。
-提案的终端审阅与确认由 `mcbtodo-tui` 提供，CLI 共用这一入口。客户端的队列
-接收从 TUI 详情携带的审阅记录，无论批准或拒绝都在持有队列锁时比较完整记录，
-再执行决策。CLI 的批准回执重放和按 UUID 拒绝继续使用原有队列接口。
+提案的终端审阅与确认由 `mcbtodo-tui` 提供，CLI 共用这一入口。Application 的
+`ProposalCore` 在 `ProposalStore` 的独占写入会话中复核完整审阅记录，再提交决定或
+返回现有回执。Client 保留 `proposal::Queue` 门面，提供私有 JSON 文件、队列锁、
+原子发布和备份接口。CLI 的回执重放和按 UUID 拒绝继续使用原接口。
+Vault 在自己的 writer lock 下执行 Markdown 写入及 revision 重验。
 TUI 单独判断批准和拒绝的可用性。`pending` 详情支持两个动作，`applying` 详情仅在
 提案发布工作流快照时允许重试批准。列表读取失败后清除旧行，只保留所选 UUID 供下一次
 成功刷新恢复焦点。
@@ -300,11 +309,12 @@ CLI 入口 [main.rs](../apps/mcbtodo/src/main.rs)负责参数解析、工作区�
 | 场景 | 共享边界 | 入口差异 |
 | --- | --- | --- |
 | Vault 查询 | CLI、MCP 和 Daemon 使用 `VaultQueries` 的拥有型投影。本地 TUI 使用快照投影函数。 | 各入口选择过滤参数、交互方式和输出格式。`doctor` 与 `validate` 共用 `VaultQueries::validate`。 |
+| 提案 | `ProposalCore` 统一入队、审阅、决定、`Applying` 恢复规则与幂等回执。 | MCP 只能查询 Vault 和排队提案。CLI 与 TUI 提供人工决定。 |
 | Graph Diff | application 负责候选 DAG、预览及发布前验证；Vault 在锁内再次验证并发布。 | MCP 可预览并提交提案；TUI 展示和审批；CLI 暴露相应命令。 |
 | iCalendar 导入 | application 对传输无关的事件草稿执行文本约束，Vault 原子发布整批事件。 | RFC 5545 解析和文件读写仅属于 CLI 导入/导出适配器。 |
 | 专注报告 | application 从同一 Vault snapshot 提供并校验 Project/WorkUnit 元数据。 | CLI 读取 daemon 计时记录、聚合日期范围并渲染报告。 |
 
-不把“每个适配器都暴露同一功能”作为架构目标。某入口缺少某项能力只有在产品明确承诺该入口支持该场景时才是缺口；新增入口时，应对它实际暴露的共享业务场景补充一致性测试。守护进程的事件分页、SQLite 状态、提案队列、协议解码、终端呈现和文件格式解析分别留在其拥有层，不为形式上的统一而移入 application。
+各入口对实际暴露的共享场景补充一致性测试。守护进程的事件分页、SQLite 状态、提案文件队列、协议解码、终端呈现和文件格式解析分别留在其拥有层。
 
 默认 Daemon 只监控默认 Vault，因此 CLI、TUI 与 MCP 在创建提醒前都要求所选 Vault 的 canonical 路径与默认 Vault 完全一致。外部 Vault 的其他前台编辑仍可使用；默认 Vault 的符号链接别名不构成外部 Vault。
 
@@ -476,7 +486,7 @@ Keyboard 和 Agents 会独立读取各自的文件。启动修复直接使用偏
 
 由 Vault 重建 Inbox 列表、日历、大纲和任务图。CLI `vault capture-inbox` 无需 Project 即可捕获，`vault triage-inbox` 以 revision 条件将条目转换为 Task，保留来源条目及其原始内容。备份范围、恢复与设备间交换见[存储与同步](storage-and-sync.md#backup-versus-multi-device-exchange)。
 
-守护进程重启时，未完成的计时会话保留最后一次检查点并进入 `needs_review`。正在执行的工作节点进入 `outcome_unknown`，等待用户核对可能已经发生的副作用；`mcbtodo workflow resolve <run-id> --outcome completed|failed|not-started --note <说明>` 会向独立审计表写入一次性人工观察，运行生命周期仍保持 `outcome_unknown`。核对不是机器验证，不补造步骤轨迹、不重放任务，也不触发 Dependency 调度；确认未启动时，操作者可另行创建新运行。运行摘要含核对结果、说明与记录时间。运行中的取消请求会尝试中止执行；若取消与活动工作竞争，无论执行端没有返回还是迟到返回结果，Daemon 都不提交该结果、不继续后续节点，而将运行置为 `outcome_unknown`，因为取消请求和进程停止都不能证明外部副作用已撤销。结果写入事务失败时，attempt、产物、轨迹及运行推进一并回滚；运行时随即将仍为 Running 的运行转为 `outcome_unknown`，重启后也不会重放。待定计划与等待人工决策的节点可继续。Dependency 调度只在运行真实进入成功终态的事务内写入下游队列，并按规则和上游运行去重。
+守护进程重启时，未完成的计时会话保留最后一次检查点并进入 `needs_review`。仍有未决 intent 的 `task.create@2` 由新 attempt 核对 Vault。只有核对通过才能提交 receipt 并继续。已经开始却无法核对的副作用进入 `outcome_unknown`。`mcbtodo workflow resolve <run-id> --outcome completed|failed|not-started --note <说明>` 会向独立审计表写入一次性人工观察，运行生命周期仍保持 `outcome_unknown`。核对不是机器验证，不补造步骤轨迹、不重放任务，也不触发 Dependency 调度；确认未启动时，操作者可另行创建新运行。运行摘要含核对结果、说明与记录时间。运行中的取消请求会尝试中止执行；若取消与活动工作竞争，无论执行端没有返回还是迟到返回结果，Daemon 都不提交该结果、不继续后续节点，而将运行置为 `outcome_unknown`，因为取消请求和进程停止都不能证明外部副作用已撤销。结果写入事务失败时，attempt、产物、轨迹及运行推进一并回滚；运行时随即将仍为 Running 的运行转为 `outcome_unknown`，重启后也不会重放。待定计划与等待人工决策的节点可继续。Dependency 调度只在运行真实进入成功终态的事务内写入下游队列，并按规则和上游运行去重。
 
 完成事件调度在注册时记录默认 Vault 的事件水位。游标交付、事件导入导出
 及各库的事务边界见[存储与同步](storage-and-sync.md)。

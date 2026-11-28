@@ -8,7 +8,14 @@ use std::{
     thread,
 };
 
-use mcbtodo_workflow::{PublicationError, RevisionStore, ScriptSources, WorkflowDraft, load_draft};
+use mcbtodo_workflow::action::REPORT_CREATE_V1;
+use mcbtodo_workflow::{
+    NodeOutcome, Progress, PublicationError, RevisionStore, Scalar, ScriptSources, StepTrace,
+    TraversalError, WorkflowDraft, WorkflowStatus, advance, load_draft,
+};
+use serde::Serialize;
+use serde_json::{Value, json};
+use sha2::{Digest, Sha256};
 
 const GRAPH: &str = r#"schema: mcbtodo.workflow/v1
 id: publication-test
@@ -30,6 +37,222 @@ bindings:
 "#;
 const SCRIPT: &[u8] = b"# original\n\xff\0\r\n";
 const SOURCE: &str = "scripts/check.nu";
+const EXTENSION_GRAPH: &str =
+    include_str!("../../../tests/fixtures/workflow-action-registry/graph.yaml");
+const EXTENSION_HISTORY: &str =
+    include_str!("../../../tests/fixtures/workflow-action-registry/observed.json");
+
+#[test]
+fn registered_action_revision_replays_the_captured_history() {
+    let fixture = Fixture::new();
+    fs::write(&fixture.graph, EXTENSION_GRAPH).unwrap();
+    let first = fixture.store.publish(&fixture.graph).unwrap();
+    let loaded = fixture.store.load(first.hash()).unwrap();
+    let captured: serde_json::Value = serde_json::from_str(EXTENSION_HISTORY).unwrap();
+    assert_eq!(captured["run"]["revision"], loaded.hash());
+    let history: Vec<StepTrace> = captured["steps"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|step| serde_json::from_value(step["trace"].clone()).unwrap())
+        .collect();
+    let Progress::Complete(trace) = advance(first.plan(), &history).unwrap() else {
+        panic!("captured history must be complete");
+    };
+    assert_eq!(trace.status, WorkflowStatus::Succeeded);
+    assert_eq!(trace.steps, history);
+    for count in 0..=history.len() {
+        let prefix = &history[..count];
+        assert_eq!(
+            advance(first.plan(), prefix).unwrap(),
+            advance(loaded.plan(), prefix).unwrap()
+        );
+    }
+
+    let Progress::Next { job, .. } = advance(loaded.plan(), &[]).unwrap() else {
+        panic!("expected project lookup");
+    };
+    assert!(
+        job.complete(NodeOutcome::Succeeded {
+            outputs: [("exists".into(), Scalar::String("true".into()))].into(),
+        })
+        .is_err()
+    );
+    let mut incompatible = history;
+    incompatible[0]
+        .outputs
+        .insert("exists".into(), Scalar::String("true".into()));
+    assert!(matches!(
+        advance(loaded.plan(), &incompatible),
+        Err(TraversalError::InvalidHistory(_))
+    ));
+}
+
+#[test]
+fn unversioned_actions_keep_the_v1_envelope_bytes() {
+    #[derive(Serialize)]
+    struct LegacySnapshot<'a> {
+        schema: &'a str,
+        graph: &'a str,
+        scripts: ScriptSources,
+    }
+
+    let fixture = Fixture::new();
+    let published = fixture.store.publish(&fixture.graph).unwrap();
+    let legacy_bytes = serde_json::to_vec(&LegacySnapshot {
+        schema: "mcbtodo.workflow-revision/v1",
+        graph: GRAPH,
+        scripts: ScriptSources::from([(SOURCE.to_owned(), SCRIPT.to_vec())]),
+    })
+    .unwrap();
+    assert_eq!(published.hash(), hex::encode(Sha256::digest(&legacy_bytes)));
+    assert_eq!(
+        fs::read(fixture.revision_path(published.hash())).unwrap(),
+        legacy_bytes,
+    );
+    let loaded = fixture.store.load(published.hash()).unwrap();
+    assert_eq!(loaded.plan().action("report"), Some(&REPORT_CREATE_V1));
+}
+
+#[test]
+fn explicit_action_round_trips_through_draft_and_revision_store() {
+    let fixture = Fixture::new();
+    let graph = versioned_graph();
+    fs::write(&fixture.graph, &graph).unwrap();
+    let draft = WorkflowDraft::new(
+        graph.clone(),
+        ScriptSources::from([(SOURCE.to_owned(), SCRIPT.to_vec())]),
+    )
+    .unwrap();
+    let draft: WorkflowDraft =
+        serde_json::from_slice(&serde_json::to_vec(&draft).unwrap()).unwrap();
+    let revision = fixture.store.publish_draft(&draft).unwrap();
+    assert_eq!(
+        fixture.store.publish(&fixture.graph).unwrap().hash(),
+        revision.hash()
+    );
+    assert_eq!(draft.hash().unwrap(), revision.hash());
+
+    let bytes = fs::read(fixture.revision_path(revision.hash())).unwrap();
+    let snapshot: Value = serde_json::from_slice(&bytes).unwrap();
+    assert_eq!(snapshot["schema"], "mcbtodo.workflow-revision/v2");
+    assert_eq!(
+        snapshot["actions"],
+        json!({"report": {
+            "id": "report.create",
+            "version": 1,
+            "implementation": "mcbtodo.builtin.report.create.v1",
+            "inputs": {"summary": "string"},
+            "outputs": {},
+            "capabilities": ["run_artifact_write"],
+            "effect": "run_artifact",
+            "idempotency": "run_step_commit",
+            "execution": "host_result",
+            "artifact_media_type": "text/markdown",
+        }}),
+    );
+    let loaded = fixture.store.load(revision.hash()).unwrap();
+    assert_eq!(loaded.graph_bytes(), graph.as_bytes());
+    assert_eq!(loaded.script_sources()[SOURCE], SCRIPT);
+    assert_eq!(loaded.plan().action("report"), Some(&REPORT_CREATE_V1));
+    assert_eq!(
+        loaded.plan().revision_hash(),
+        revision.plan().revision_hash()
+    );
+}
+
+#[test]
+fn unknown_actions_versions_and_invalid_port_types_fail_publication() {
+    let fixture = Fixture::new();
+    let graph = versioned_graph();
+    for (invalid, expected) in [
+        (
+            GRAPH.replace("report.create", "missing.action"),
+            "unknown Action",
+        ),
+        (
+            graph.replace("action_version: 1", "action_version: 999"),
+            "report.create@999",
+        ),
+        (
+            graph.replace("action_version: 1", "action_version: null"),
+            "workflow YAML",
+        ),
+        (
+            graph.replace("summary: string", "summary: integer"),
+            "type mismatch",
+        ),
+    ] {
+        fs::write(&fixture.graph, invalid).unwrap();
+        let error = fixture.store.publish(&fixture.graph).unwrap_err();
+        assert!(error.to_string().contains(expected), "{error}");
+        assert!(fixture.store.list().unwrap().is_empty());
+    }
+}
+
+#[test]
+fn content_valid_hash_does_not_admit_a_mismatched_action_manifest() {
+    let fixture = Fixture::new();
+    fs::write(&fixture.graph, versioned_graph()).unwrap();
+    let revision = fixture.store.publish(&fixture.graph).unwrap();
+    let bytes = fs::read(fixture.revision_path(revision.hash())).unwrap();
+    let snapshot: Value = serde_json::from_slice(&bytes).unwrap();
+    let mut variants = Vec::new();
+    for (field, value) in [
+        ("id", json!("task.create")),
+        ("version", json!(99)),
+        ("implementation", json!("different")),
+        ("inputs", json!({"summary": "integer"})),
+        ("outputs", json!({"bogus": "boolean"})),
+        ("capabilities", json!([])),
+        ("effect", json!("workspace_write")),
+        ("idempotency", json!("no_automatic_replay")),
+        ("execution", json!("host_write")),
+        ("artifact_media_type", json!(null)),
+    ] {
+        let mut changed = snapshot.clone();
+        changed["actions"]["report"][field] = value;
+        variants.push(changed);
+    }
+    let mut missing = snapshot.clone();
+    missing["actions"] = json!({});
+    variants.push(missing);
+    let mut missing_manifest = snapshot.clone();
+    missing_manifest.as_object_mut().unwrap().remove("actions");
+    variants.push(missing_manifest);
+    let mut extra = snapshot.clone();
+    extra["actions"]["extra"] = snapshot["actions"]["report"].clone();
+    variants.push(extra);
+    let mut downgraded = snapshot.clone();
+    downgraded["schema"] = json!("mcbtodo.workflow-revision/v1");
+    downgraded.as_object_mut().unwrap().remove("actions");
+    variants.push(downgraded);
+    let mut implicit_with_manifest = snapshot;
+    implicit_with_manifest["graph"] = json!(GRAPH);
+    variants.push(implicit_with_manifest);
+
+    for snapshot in variants {
+        let draft = serde_json::from_value(json!({"snapshot": &snapshot})).unwrap();
+        assert!(matches!(
+            fixture.store.publish_draft(&draft),
+            Err(PublicationError::ActionManifestMismatch)
+        ));
+        let bytes = serde_json::to_vec(&snapshot).unwrap();
+        let hash = hex::encode(Sha256::digest(&bytes));
+        fs::write(fixture.revision_path(&hash), bytes).unwrap();
+        assert!(matches!(
+            fixture.store.load(&hash),
+            Err(PublicationError::ActionManifestMismatch)
+        ));
+    }
+}
+
+fn versioned_graph() -> String {
+    GRAPH.replace(
+        "action: report.create",
+        "action: report.create, action_version: 1",
+    )
+}
 
 #[test]
 fn published_revision_loads_the_exact_bytes_after_the_draft_is_deleted() {
@@ -305,6 +528,10 @@ impl Fixture {
 
     fn revisions_dir(&self) -> PathBuf {
         self.state.join(Path::new("workflows/revisions"))
+    }
+
+    fn revision_path(&self, hash: &str) -> PathBuf {
+        self.revisions_dir().join(format!("{hash}.json"))
     }
 }
 
