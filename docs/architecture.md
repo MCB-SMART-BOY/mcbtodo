@@ -165,6 +165,19 @@ Vault 持有写锁，检查 revision 和字段所属 schema，精确修改标题
 写入实现。冲突后 TUI 保留原草稿和所见 revision，并刷新底下的查询。
 [编辑契约](workitem-query.md#编辑单个-workitem)
 
+WorkItem 批量操作、结构移动与恢复由共享 Application 模块
+`mcbtodo_application::work_item_batch` 组织。`Selection::from_page` 将 1–16
+个显式 UUID 绑定到单次查询页摘要与显示 revision/归属，按显示顺序排列；
+`VaultCommands::review_work_item_batch` 在只读快照上逐项验证并计算包含
+Vault 根路径、查询页、预览行与守卫修订的审批哈希；
+`VaultCommands::commit_work_item_batch` 在既有写锁下整批复验后按序发布
+原子替换前缀，遇首个失败即止并按 UUID 返回处置回执。CLI 和 TUI 共用该契约，
+Linux 默认 Vault 通过加法式 Daemon IPC（`PreviewWorkItemBatch`、
+`CommitWorkItemBatch`，写锁被占用时返回 `Conflict`）转发，显式外部 Vault
+走本地 Application 入口。状态变更与恢复直接复用 Phase 1 生命周期契约与
+依赖完成校验，移动复用领域层级解析器。
+[批量与移动契约](workitem-query.md#批量操作结构移动与恢复)
+
 截止日期表单接收已读出的日期和 revision，表单按键只改变草稿或发出刷新和
 提交动作。TUI 交互循环处理打开、刷新和提交，连接会话通过 Daemon 查询和提交，
 本地会话通过 Application 执行对应操作。修订冲突后按 `r` 从当前数据来源

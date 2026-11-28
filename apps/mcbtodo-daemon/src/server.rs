@@ -392,6 +392,32 @@ impl Server {
                     synced,
                 },
             ),
+            Request::PreviewWorkItemBatch { selection } => {
+                let preview = (|| -> Result<Response> {
+                    let selection = serde_json::from_value(selection)?;
+                    let preview = self
+                        .workspace
+                        .commands()?
+                        .review_work_item_batch(selection)?;
+                    Ok(Response::WorkItemBatchPreview {
+                        preview: serde_json::to_value(preview)?,
+                    })
+                })();
+                preview.unwrap_or_else(batch_error)
+            }
+            Request::CommitWorkItemBatch { confirmation } => {
+                let receipt = (|| -> Result<Response> {
+                    let confirmation = serde_json::from_value(confirmation)?;
+                    let receipt = self
+                        .workspace
+                        .commands()?
+                        .commit_work_item_batch(confirmation, true)?;
+                    Ok(Response::WorkItemBatchCommitted {
+                        receipt: serde_json::to_value(receipt)?,
+                    })
+                })();
+                receipt.unwrap_or_else(batch_error)
+            }
             Request::CreateAllDayEvent {
                 event_id,
                 title,
@@ -538,6 +564,26 @@ impl Server {
                 }
             },
         }
+    }
+}
+
+fn batch_error(error: anyhow::Error) -> Response {
+    let busy = error.chain().any(|cause| {
+        cause
+            .downcast_ref::<io::Error>()
+            .is_some_and(|error| error.kind() == io::ErrorKind::WouldBlock)
+    });
+    Response::Error {
+        code: if busy {
+            ErrorCode::Conflict
+        } else {
+            ErrorCode::InvalidRequest
+        },
+        message: if busy {
+            "Vault is busy · no selected documents written".into()
+        } else {
+            format!("{error:#}").chars().take(1024).collect()
+        },
     }
 }
 

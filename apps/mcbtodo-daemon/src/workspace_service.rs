@@ -3,7 +3,7 @@
 use std::time::Duration;
 
 use anyhow::{Context, Result};
-use mcbtodo_application::{ReminderSummary, project_reminders};
+use mcbtodo_application::{ReminderSummary, VaultCommands, project_reminders};
 use mcbtodo_platform::WorkspacePaths;
 use mcbtodo_protocol::VaultWatchStatus;
 use mcbtodo_vault::{Vault, VaultWatcher};
@@ -71,6 +71,14 @@ impl WorkspaceService {
 
     pub fn paths(&self) -> &WorkspacePaths {
         &self.paths
+    }
+
+    pub fn commands(&self) -> Result<VaultCommands> {
+        let config = self
+            .paths
+            .load_config()
+            .context("loading workspace configuration")?;
+        Ok(VaultCommands::new(self.paths.vault_root(), config.timezone))
     }
 
     pub fn wait_timeout(&self) -> Option<Duration> {

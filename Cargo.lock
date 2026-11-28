@@ -821,6 +821,7 @@ dependencies = [
  "mcbtodo-workflow",
  "serde",
  "serde_json",
+ "sha2",
  "tempfile",
  "thiserror",
 ]

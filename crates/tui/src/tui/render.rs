@@ -200,8 +200,18 @@ pub(super) fn draw(frame: &mut Frame<'_>, model: &ScreenModel<'_>, theme: Theme)
             match (*chooser, footer.width < 48) {
                 (true, true) => "Esc  ↑↓  Enter  :",
                 (true, false) => "Esc back  ↑↓ select  Enter open  r reload  : command",
-                (false, true) => "Enter edit  / find  Esc",
-                (false, false) => "Enter edit  / search  ↑↓ select  r reload  Esc back",
+                (false, true) => "Space mark  Enter edit  Esc",
+                (false, false) => "Space mark  :work-batch  Enter edit  / search  Esc",
+            }
+        }
+        Content::WorkItemBatch(review) => {
+            review
+                .viewport
+                .draw(frame, body, " WorkItem batch ", &review.text, theme);
+            if review.can_confirm() {
+                "Enter confirm  Esc cancel"
+            } else {
+                "Esc back  ↑↓ scroll"
             }
         }
         Content::WorkItemEdit(form) => {

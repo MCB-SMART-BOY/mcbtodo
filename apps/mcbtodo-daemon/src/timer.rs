@@ -98,6 +98,8 @@ impl Timer {
                 | Request::SetWorkItemStatus { .. }
                 | Request::EditWorkItemPlanning { .. }
                 | Request::PatchWorkItem { .. }
+                | Request::PreviewWorkItemBatch { .. }
+                | Request::CommitWorkItemBatch { .. }
                 | Request::WorkItemEvidence { .. }
                 | Request::CreateAllDayEvent { .. }
                 | Request::CreatePlannedProject { .. }

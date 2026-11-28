@@ -223,6 +223,10 @@ mcbtodo --vault /path/to/vault --timezone Asia/Shanghai tui
 
 在查询结果中选中一项并按 `Enter` 编辑。用 `Tab` / `Shift+Tab` 切换字段，`Delete` 清空当前值，`Enter` 保存，`Esc` 放弃草稿。支持的字段随原文档 schema 而定。若发生并发冲突，表单会保留草稿并刷新查询。退出前可逐字段核对草稿，然后从刷新后的结果重新打开编辑。CLI 也可使用该行的 UUID 和 revision 提交同一类型的补丁。 [字段与命令](docs/workitem-query.md#编辑单个-workitem)
 
+### 批量操作、移动与恢复
+
+在 WorkItem 查询结果中按 `Space` 标记 1–16 个目标（同一查询页快照与显示 revision），再用 `:work-batch patch JSON`、`:work-batch status STATUS`、`:work-batch restore` 或 `:work-batch move independent|project UUID|parent UUID` 预览。弹窗列出各目标 UUID、变动、受影响后代及 revision；按 `Enter` 确认，按 `Esc` 取消且不写入磁盘。CLI 使用 `mcbtodo vault work-item batch-preview` 和 `batch-confirm` 执行同一共享预览与提交流程。Linux 默认 Vault 经 Daemon IPC 和既有写锁路径提交，显式外部 Vault 走本地 Application 路径。 [批量与移动契约](docs/workitem-query.md#批量操作结构移动与恢复)
+
 ### 保存常用 WorkItem 查询
 
 ```sh

@@ -19,6 +19,7 @@ mod theme;
 mod time_block;
 mod timeline;
 mod watch;
+mod work_item_batch;
 mod work_item_edit;
 mod work_query;
 mod workflow;
@@ -277,6 +278,8 @@ enum Action {
         edit: WorkItemPlanningEdit,
     },
     PatchWorkItem(work_item_edit::Submission),
+    PreviewWorkItemBatch(mcbtodo_application::work_item_batch::Selection),
+    CommitWorkItemBatch(mcbtodo_application::work_item_batch::Confirmation),
     WorkItemEvidence(Id),
     SavedView(saved_views::Command),
     Proposals(proposal_review::Request),
@@ -560,6 +563,16 @@ impl State {
             Command::WorkQuery(request) => {
                 self.open_work_query(request);
             }
+            Command::WorkBatch(change) => {
+                let selection = match &self.overlay {
+                    Overlay::WorkQuery(panel) => panel.batch_selection(change),
+                    _ => Err(anyhow::anyhow!("Mark rows in a WorkItem query first")),
+                };
+                match selection {
+                    Ok(selection) => return Action::PreviewWorkItemBatch(selection),
+                    Err(error) => self.message = error.to_string(),
+                }
+            }
             Command::SavedView(command) => return Action::SavedView(command),
             Command::Help => self.overlay = Overlay::Help(Default::default()),
             Command::Settings => return Action::OpenSettings,
@@ -753,6 +766,25 @@ impl State {
                 return Continue;
             }
             Overlay::WorkQuery(panel) => {
+                if let Some(review) = &mut panel.batch {
+                    match key.code {
+                        KeyCode::Esc => {
+                            let cancelled = review.can_confirm();
+                            panel.batch = None;
+                            if cancelled {
+                                self.message =
+                                    "Batch cancelled · no selected documents written".into();
+                            }
+                        }
+                        KeyCode::Enter if key.kind == KeyEventKind::Press => {
+                            if let Some(approval) = review.take_confirmation() {
+                                return Action::CommitWorkItemBatch(approval);
+                            }
+                        }
+                        code => review.viewport.scroll(code),
+                    }
+                    return Continue;
+                }
                 if let Some(form) = &mut panel.edit {
                     match key.code {
                         KeyCode::Esc => {
@@ -766,6 +798,9 @@ impl State {
                 }
                 match key.code {
                     KeyCode::Esc => self.overlay = Overlay::None,
+                    KeyCode::Char(' ') if key.kind == KeyEventKind::Press => {
+                        self.message = panel.toggle_mark();
+                    }
                     KeyCode::Char(':') => self.open_command(),
                     KeyCode::Char('/') => {
                         self.open_command();
@@ -815,9 +850,12 @@ impl State {
                             Command::parse(input)
                         };
                         self.overlay = match &parsed {
-                            Ok(Command::Proposal(_) | Command::SavedView(_)) | Err(_) => {
-                                std::mem::take(previous.as_mut())
-                            }
+                            Ok(
+                                Command::Proposal(_)
+                                | Command::SavedView(_)
+                                | Command::WorkBatch(_),
+                            )
+                            | Err(_) => std::mem::take(previous.as_mut()),
                             _ => Overlay::None,
                         };
                         match parsed {

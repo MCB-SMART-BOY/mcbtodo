@@ -6,7 +6,8 @@ mod watch;
 pub use mcbtodo_storage_sqlite::completion_journal::CompletionEventRecord;
 pub use migration_preview::WorkItemMigrationPreview;
 pub use persistence::{
-    AddWorkUnitGraph, BindWorkflow, CaptureInboxEntry, CaptureTask, CompleteWorkUnit, CreateEvent,
+    AddWorkUnitGraph, BatchCommit, BatchDisposition, BatchReview, BatchRow, BatchTarget,
+    BatchValues, BindWorkflow, CaptureInboxEntry, CaptureTask, CompleteWorkUnit, CreateEvent,
     CreateProject, CreateReminder, CreateTimeBlock, CreateWorkItem, CreateWorkUnit,
     GRAPH_STAGE_PREFIX, MaterializeTaskOccurrences, NewWorkUnit, PersistedDocument, Revision,
     SetDeadline, SetWorkUnitDependencies, TriageInboxEntry, VaultStore, WriteError,

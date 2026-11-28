@@ -143,6 +143,28 @@ pub(crate) fn set_work_item_status(
     Ok(updated)
 }
 
+pub(crate) fn move_work_item(
+    source: &str,
+    item: &WorkItem,
+    links: mcbtodo_domain::WorkItemLinks,
+) -> Result<String> {
+    let mut updated = source.to_owned();
+    if item.parent_id != links.parent_id {
+        updated = patch_field(&updated, "parent_id", &links.parent_id)?;
+    }
+    if item.project_id != links.project_id {
+        updated = patch_field(&updated, "project_id", &links.project_id)?;
+    }
+    let (_, Metadata::WorkItem(parsed)) = parse(&updated)? else {
+        anyhow::bail!("expected a native WorkItem after moving");
+    };
+    let mut expected = item.clone();
+    expected.parent_id = links.parent_id;
+    expected.project_id = links.project_id;
+    ensure!(parsed == expected, "move changed other WorkItem data");
+    Ok(updated)
+}
+
 pub(crate) fn set_work_item_title(source: &str, title: &str) -> Result<String> {
     ensure!(
         !title.is_empty() && title.trim() == title && !title.chars().any(char::is_control),

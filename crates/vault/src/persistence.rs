@@ -23,7 +23,11 @@ use tempfile::NamedTempFile;
 use crate::{CompletionEventRecord, Vault, document, is_kind};
 
 mod graph_batch;
+mod work_item_batch;
 pub use graph_batch::{AddWorkUnitGraph, GRAPH_STAGE_PREFIX, NewWorkUnit};
+pub use work_item_batch::{
+    BatchCommit, BatchDisposition, BatchReview, BatchRow, BatchTarget, BatchValues,
+};
 
 /// An opaque, byte-exact comparison token for one Markdown document.
 /// Clone it from a validated `Vault` snapshot or a successful write result.
@@ -1201,9 +1205,11 @@ impl VaultStore {
             .revision(id)
             .filter(|revision| revision.digest() == expected_revision)
             .ok_or(WriteError::StaleRevision { id })?;
-        let previous = doc.data.status;
         let path = doc.path.clone();
-        if previous == status {
+        let updated = prepare_work_item_status(&doc.data, revision, status, |dependencies| {
+            check_work_item_completion(&vault, id, dependencies)
+        })?;
+        if updated == *revision {
             check_on_disk(&path, id, revision)?;
             return Ok(PersistedDocument {
                 id,
@@ -1211,19 +1217,7 @@ impl VaultStore {
                 revision: revision.clone(),
             });
         }
-        if !previous.can_transition_to(status) {
-            return Err(WriteError::InvalidWorkItemTransition {
-                id,
-                from: previous,
-                to: status,
-            });
-        }
-        if status == WorkItemStatus::Completed {
-            check_work_item_completion(&vault, id, &doc.data.depends_on)?;
-        }
-        let updated = document::set_work_item_status(&revision.0, &doc.data, status)
-            .map_err(WriteError::InvalidDocument)?;
-        replace_checked(path, id, revision, Revision::from_source(updated), || {
+        replace_checked(path, id, revision, updated, || {
             if status == WorkItemStatus::Completed {
                 check_work_item_prerequisite_sources(&vault, &doc.data.depends_on)?;
             }
@@ -1275,21 +1269,8 @@ impl VaultStore {
             .revision(id)
             .filter(|revision| revision.digest() == expected_revision)
             .ok_or(WriteError::StaleRevision { id })?;
-        if !native && patch.plan.is_some() {
-            return Err(WriteError::UnsupportedWorkItemField {
-                id,
-                field: "planned time",
-            });
-        }
-        if !native && !vault.units.contains_key(&id) && patch.estimate.is_some() {
-            return Err(WriteError::UnsupportedWorkItemField {
-                id,
-                field: "estimate",
-            });
-        }
-        let updated = document::patch_work_item(&revision.0, patch, self.timezone)
-            .map_err(WriteError::InvalidDocument)?;
-        if updated == revision.0.as_ref() {
+        let updated = prepare_work_item_patch(&vault, id, revision, patch)?;
+        if updated == *revision {
             check_on_disk(&path, id, revision)?;
             return Ok(PersistedDocument {
                 id,
@@ -1297,12 +1278,7 @@ impl VaultStore {
                 revision: revision.clone(),
             });
         }
-        if vault.work_item_status(id) == Some(WorkItemStatus::Archived) {
-            return Err(WriteError::InvalidDocument(anyhow!(
-                "archived WorkItem {id} is read-only"
-            )));
-        }
-        replace(path, id, revision, Revision::from_source(updated))
+        replace(path, id, revision, updated)
     }
 
     /// Converts an Inbox entry into a Task while retaining the source entry.
@@ -2098,13 +2074,83 @@ fn check_work_item_completion(
     id: Id,
     dependencies: &[Id],
 ) -> Result<(), WriteError> {
-    match vault.readiness_for(WorkItemStatus::Todo, dependencies) {
+    check_work_item_completion_with(id, dependencies, |id| {
+        vault.work_item_status(id).expect("validated prerequisite")
+    })
+}
+
+fn check_work_item_completion_with(
+    id: Id,
+    dependencies: &[Id],
+    status: impl Fn(Id) -> WorkItemStatus,
+) -> Result<(), WriteError> {
+    let readiness = WorkItemReadiness::derive(
+        WorkItemStatus::Todo,
+        dependencies.iter().map(|&id| (id, status(id))),
+    );
+    match readiness {
         WorkItemReadiness::Blocked { prerequisite_ids } => Err(WriteError::WorkItemBlocked {
             id,
             prerequisites: prerequisite_ids,
         }),
         _ => Ok(()),
     }
+}
+
+fn prepare_work_item_status(
+    item: &WorkItem,
+    revision: &Revision,
+    status: WorkItemStatus,
+    check_completion: impl FnOnce(&[Id]) -> Result<(), WriteError>,
+) -> Result<Revision, WriteError> {
+    if item.status == status {
+        return Ok(revision.clone());
+    }
+    if !item.status.can_transition_to(status) {
+        return Err(WriteError::InvalidWorkItemTransition {
+            id: item.id,
+            from: item.status,
+            to: status,
+        });
+    }
+    if status == WorkItemStatus::Completed {
+        check_completion(&item.depends_on)?;
+    }
+    document::set_work_item_status(&revision.0, item, status)
+        .map(Revision::from_source)
+        .map_err(WriteError::InvalidDocument)
+}
+
+fn prepare_work_item_patch(
+    vault: &Vault,
+    id: Id,
+    revision: &Revision,
+    patch: WorkItemPatch,
+) -> Result<Revision, WriteError> {
+    if !vault.work_items.contains_key(&id) {
+        if patch.plan.is_some() {
+            return Err(WriteError::UnsupportedWorkItemField {
+                id,
+                field: "planned time",
+            });
+        }
+        if patch.estimate.is_some() && !vault.units.contains_key(&id) {
+            return Err(WriteError::UnsupportedWorkItemField {
+                id,
+                field: "estimate",
+            });
+        }
+    }
+    let updated = document::patch_work_item(&revision.0, patch, vault.timezone())
+        .map_err(WriteError::InvalidDocument)?;
+    if updated != revision.0.as_ref()
+        && vault.work_item_status(id) == Some(WorkItemStatus::Archived)
+    {
+        return Err(WriteError::InvalidDocument(anyhow!(
+            "archived WorkItem {id} is read-only"
+        )));
+    }
+    Ok(Revision::from_source(updated))
 }
 
 fn check_work_item_prerequisite_sources(

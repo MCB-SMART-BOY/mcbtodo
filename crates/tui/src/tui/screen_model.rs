@@ -226,6 +226,7 @@ pub(super) enum Content<'a> {
         chooser: bool,
     },
     WorkItemEdit(work_item_edit::Model<'a>),
+    WorkItemBatch(&'a super::work_item_batch::Review),
     Workflow(WorkflowScreenModel<'a>),
     Menu {
         title: &'static str,
@@ -665,6 +666,9 @@ impl<'a> ScreenModel<'a> {
                 viewport,
                 text: shortcuts::help(&state.keymap).join("\n"),
             },
+            ScreenData::WorkQuery(panel) if panel.batch.is_some() => {
+                Content::WorkItemBatch(panel.batch.as_deref().expect("batch review"))
+            }
             ScreenData::WorkQuery(panel) => match &panel.edit {
                 Some(form) => Content::WorkItemEdit(form.model()),
                 None => Content::WorkQuery {

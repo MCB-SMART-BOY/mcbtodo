@@ -1,7 +1,7 @@
 use std::{
-    io::{self, BufRead, Write},
+    io::{self, BufRead, Read, Write},
     num::NonZeroU32,
-    path::Path,
+    path::{Path, PathBuf},
 };
 
 use anyhow::{Context, Result, ensure};
@@ -11,6 +11,10 @@ use clap::{Args, Subcommand, ValueEnum};
 use mcbtodo_application::{
     CompletionExportEntry, VaultCommands, VaultQueries, WorkflowUseCases,
     document_revision_in_snapshot, project_inbox, work_unit_completion_context,
+};
+use mcbtodo_application::{
+    work_item_batch::{MAX_CHANGE_BYTES, Preview, Selection},
+    work_query::QueryResult,
 };
 use mcbtodo_domain::{
     Availability, EvidenceRef, Id, InboxEntry, Priority, Project, Task, WorkItem, WorkItemPatch,
@@ -290,6 +294,20 @@ pub(crate) enum WorkItemCommand {
         #[arg(long)]
         json: bool,
     },
+    /// Preview one change on explicit UUIDs from a single query --json result.
+    BatchPreview {
+        #[arg(long)]
+        query_page: PathBuf,
+        #[arg(long, required = true)]
+        select: Vec<Id>,
+        #[arg(long)]
+        change_json: String,
+    },
+    /// Confirm a reviewed batch by passing the saved preview JSON.
+    BatchConfirm {
+        #[arg(long)]
+        preview: PathBuf,
+    },
 }
 
 pub(crate) fn requires_snapshot(command: &Command) -> bool {
@@ -330,6 +348,48 @@ pub(crate) fn run_without_snapshot(
             }
             writeln!(output)?;
             output.flush()?;
+        }
+        Command::WorkItem {
+            command:
+                WorkItemCommand::BatchPreview {
+                    query_page,
+                    select,
+                    change_json,
+                },
+        } => {
+            ensure!(
+                change_json.len() <= MAX_CHANGE_BYTES,
+                "WorkItem batch change exceeds 4 KiB"
+            );
+            let page: QueryResult = read_batch_file(&query_page)?;
+            let selection =
+                Selection::from_page(&page, &select, serde_json::from_str(&change_json)?)?;
+            let preview = if daemon_client::owns_vault(paths, root)? {
+                daemon_client::preview_work_item_batch(paths, selection)?
+            } else {
+                VaultCommands::new(root, timezone).review_work_item_batch(selection)?
+            };
+            println!("{}", serde_json::to_string_pretty(&preview)?);
+            ensure!(
+                preview.review.approval.is_some(),
+                "Batch preview rejected · see UUIDs and errors in the report"
+            );
+        }
+        Command::WorkItem {
+            command: WorkItemCommand::BatchConfirm { preview },
+        } => {
+            let preview: Preview = read_batch_file(&preview)?;
+            let confirmation = preview.confirm()?;
+            let receipt = if daemon_client::owns_vault(paths, root)? {
+                daemon_client::commit_work_item_batch(paths, confirmation)?
+            } else {
+                VaultCommands::new(root, timezone).commit_work_item_batch(confirmation, false)?
+            };
+            println!("{}", serde_json::to_string_pretty(&receipt)?);
+            ensure!(
+                receipt.succeeded(),
+                "Batch did not finish · inspect the receipt and take a fresh query before retrying"
+            );
         }
         Command::CaptureInbox { document } => {
             let written = VaultCommands::new(root, timezone).capture_inbox_entry(
@@ -804,6 +864,20 @@ fn edit_planning(
 
 fn parse_work_item_status(value: &str) -> Result<WorkItemStatus, serde_json::Error> {
     serde_json::from_value(serde_json::Value::String(value.into()))
+}
+
+fn read_batch_file<T: serde::de::DeserializeOwned>(path: &Path) -> Result<T> {
+    // Allow pretty-printed pages and previews while retaining a hard input cap.
+    const LIMIT: u64 = 128 * 1024;
+    let mut bytes = Vec::new();
+    std::fs::File::open(path)?
+        .take(LIMIT + 1)
+        .read_to_end(&mut bytes)?;
+    ensure!(
+        bytes.len() as u64 <= LIMIT,
+        "WorkItem batch input exceeds 128 KiB"
+    );
+    serde_json::from_slice(&bytes).with_context(|| format!("reading {}", path.display()))
 }
 
 fn validate_evidence(

@@ -2,6 +2,7 @@
 
 mod completion_export;
 pub mod graph_diff;
+pub mod work_item_batch;
 pub mod work_query;
 mod workflow;
 

@@ -133,6 +133,27 @@ Native planning and status edits preserve recorded binding and Evidence and
 generate zero v1 completion facts. v1 completion continues to verify its
 binding and Evidence and use its existing journal and replay path.
 
+WorkItem batch patches, status changes, recovery, and structural moves bind 1–16
+selected UUIDs to one displayed query page digest, observed revisions, parent
+links, and effective Projects. Preview runs on a read-only Vault snapshot
+without acquiring the writer lock or writing files. It validates every target
+and computes an approval digest over the canonical Vault root, page digest,
+review rows, and guard revisions (targets, completion prerequisites, and—for
+moves—the full WorkItem hierarchy and Project set). Confirmation acquires the
+existing Vault writer lock (nonblocking on the Daemon path, returning `Conflict`
+with zero writes when busy), revalidates every target and guard, and returns
+`BatchCommit::Rejected` with zero writes on any revision drift, identity
+conflict, tampered approval, or guard change. Once preflight passes, Vault
+publishes independent atomic document replacements in display order—rechecking
+all guards before each rename—and stops on the first error or unconfirmed
+directory sync, reporting per-UUID `published`, `unchanged`,
+`published_unconfirmed`, `failed`, or `skipped` outcomes. Every published prefix
+leaves the Vault valid for reload and fresh-query retry. Status and recovery
+reuse the Phase 1 lifecycle rules (`completed` and `cancelled` reopen to `todo`
+while preserving UUID, links, `workflow_revision`, recorded `evidence`, and
+Markdown body; `archived` remains read-only), and moves modify only the moved
+native document while preserving v1 documents and descendant files.
+
 ### WorkItem migration preview
 
 `vault work-item migration-preview --json` reads a fixed Vault directory and

@@ -361,6 +361,17 @@ draft. Reopen the refreshed row and check the winning value. Exercise a v1
 Task edit and an unsupported mixed patch. Stop the Daemon during editing
 and confirm the error and retained draft.
 
+The same smoke exercises multi-select batch operations, structural moves, and
+recovery through both external and Daemon routes on copies of the mixed
+fixture. Mark rows with `Space`, preview `:work-batch patch`, verify UUIDs and
+changes with zero writes, cancel with `Esc`, trigger a concurrent CLI edit to
+confirm stale rejection in both PTY and CLI, then retry cleanly after a fresh
+query while preserving v1 schemas. Reject cycle, wrong-Project, and archived
+moves/patches with zero writes; confirm a subtree move updates descendant
+inherited Project without touching descendant files; and verify `:work-batch
+restore` and CLI undo-cancel preserve UUID, references, Evidence, and Markdown
+body byte-exact and remain visible after reopening a fresh PTY.
+
 ## Verification
 
 Run focused TUI tests and the complete workspace checks.

@@ -1,0 +1,53 @@
+# WorkItem batch operations, structural moves, and recovery verification
+
+Verification host date November 28, 2026. Linux AArch64 with Rust 1.100.0.
+Base commit `49437745fd59c3d5e91279e84f9830d839a7c038`.
+
+## Behavior
+
+`mcbtodo_application::work_item_batch` binds 1–16 selected target UUIDs to a
+single displayed WorkItem query page digest, observed revisions, direct parent
+links, and effective Projects in display order. Preview loads a read-only Vault
+snapshot without acquiring the writer lock, validates every target, and computes
+an approval digest bound to the canonical Vault root, page digest, review rows,
+and guard revisions (targets, completion prerequisites, and—for moves—the full
+hierarchy and Project set).
+
+Confirmation runs through `VaultCommands::commit_work_item_batch` locally for
+explicit external Vaults and over additive Daemon IPC (`PreviewWorkItemBatch` /
+`CommitWorkItemBatch`) using the existing writer lock (nonblocking on the Daemon
+path, reporting `Conflict` when busy). Any preflight mismatch returns
+`BatchCommit::Rejected` with zero files written. Once preflight succeeds, Vault
+publishes independent atomic replacements as a valid prefix, stops on the first
+failure or unconfirmed directory sync, and reports per-UUID `published`,
+`unchanged`, `published_unconfirmed`, `failed`, or `skipped` dispositions for
+safe refresh and retry. Status changes and recovery reuse Phase 1 lifecycle and
+dependency completion rules without duplicating them: `completed` and
+`cancelled` native WorkItems reopen to `todo` while preserving UUID, links,
+`workflow_revision`, recorded `evidence`, and Markdown body; `archived` remains
+read-only.
+
+## Verification
+
+| Command | Result |
+| --- | --- |
+| `cargo xtask check` | Exit 0. Formatting, Clippy with warnings denied, and 798 tests passed. |
+| `cargo test --locked -p mcbtodo-application --test work_item_batch` | Exit 0. Four integration tests covering single-page selection binding, mixed v1/v2 batch patches, Phase 1 lifecycle/dependency order, recovery preserving UUID/references/Evidence/body, move hierarchy/cycle/ownership/descendant checks, identity conflict, cross-vault replay, tampered approvals, and unchanged no-ops. |
+| `cargo test --locked -p mcbtodo-vault --lib persistence::work_item_batch` | Exit 0. Three unit tests covering mid-batch failure prefix stop + disk parity + fresh retry, `PublishedButNotSynced` stop + `Skipped` tail, and busy nonblocking writer lock (`WouldBlock`) with zero writes. |
+| `cargo test --locked -p mcbtodo-tui --lib tui::work_item_batch` | Exit 0. Three unit tests covering `:work-batch` command parsing, conflict/success/stopped receipt rendering, and 28×6 monochrome `TestBackend` mark, preview, cancel, and confirm parity with disk. |
+| `cargo build --locked -p mcbtodo -p mcbtodo-daemon -p mcbtodo-xtask` | Exit 0. |
+| `setsid -w cargo xtask smoke-work-query` | Exit 0 with real PTYs and CLI subprocesses on isolated temporary HOME and Vault copies (external + Daemon routes). |
+| `cargo xtask agent validate` | Exit 0. |
+| `cargo run --locked -- --vault examples/vault --timezone Asia/Shanghai validate` | Exit 0. |
+| `git diff --check` | Exit 0. |
+| `git status --porcelain=v1 --ignored -- examples/vault tests/fixtures/workitem-query` | Empty output. |
+
+[PTY and CLI output](smoke-work-query.log) · [Workspace and focused test output](workspace-check.log)
+
+On both external and Daemon routes against copies of the mixed fixture, the
+smoke verified:
+- CLI rejection of an unsupported mixed patch (exit 1, `approval: null`, zero writes) and valid mixed preview in display order with zero writes.
+- TUI `Space` marking (`[x]`, `2 marked`), `:work-batch patch` preview displaying both UUIDs, field diffs, and displayed/proposed revisions with zero writes, and `Esc` cancellation (`Batch cancelled · no selected documents written`) preserving marks and disk bytes.
+- Concurrent CLI edit winning over an open TUI preview and saved CLI preview: both PTY (`Batch conflict · no selected documents written`) and CLI (`result: "rejected"`, exit 1) displayed displayed vs. current revisions and wrote zero files; fresh query + retry published both v1 Task and v2 WorkItem while preserving `mcbtodo.task/v1` and the winning concurrent tags.
+- Structural move rejection on parent cycles and wrong Project UUIDs with zero writes; TUI subtree move to `independent` displaying `1 descendants change Project or depth`, updating child inherited Project to `null` without modifying child file bytes; and CLI move under the Project.
+- Recovery via TUI `:work-batch restore` (`completed -> todo`) and CLI (`cancelled -> todo`), preserving UUID, `depends_on`, `evidence`, and Markdown body byte-exact, rejecting mutating changes to an `archived` item with zero writes, and displaying the persisted recovered status (`Todo · blocked (1)`) on reopening a fresh PTY.

@@ -1,9 +1,9 @@
 use super::*;
 
-const TASK: &str = "46000000-0000-4000-8000-000000000001";
-const SHARED: &str = "46000000-0000-4000-8000-000000000009";
-const CHILD: &str = "46000000-0000-4000-8000-00000000000b";
-const PLAN: &str = "46000000-0000-4000-8000-000000000007";
+pub(super) const TASK: &str = "46000000-0000-4000-8000-000000000001";
+pub(super) const SHARED: &str = "46000000-0000-4000-8000-000000000009";
+pub(super) const CHILD: &str = "46000000-0000-4000-8000-00000000000b";
+pub(super) const PLAN: &str = "46000000-0000-4000-8000-000000000007";
 const START: &str = "2026-11-25T09:00:00Z";
 const END: &str = "2026-11-25T10:00:00Z";
 const BODY: &str = "\nHand-written evidence notes.\n\nBodyLookupOnly\n";
@@ -276,7 +276,7 @@ fn plan_file(root: &Path) -> PathBuf {
     root.join(format!("work-items/{PLAN}.md"))
 }
 
-fn tui(smoke: &Smoke<'_>, route: Option<&Path>) -> Command {
+pub(super) fn tui(smoke: &Smoke<'_>, route: Option<&Path>) -> Command {
     let mut command = smoke.command("mcbtodo");
     if let Some(root) = route {
         command.arg("--vault").arg(root);
@@ -285,14 +285,14 @@ fn tui(smoke: &Smoke<'_>, route: Option<&Path>) -> Command {
     command
 }
 
-fn args(route: Option<&Path>) -> Result<Vec<&str>> {
+pub(super) fn args(route: Option<&Path>) -> Result<Vec<&str>> {
     route.map_or_else(
         || Ok(Vec::new()),
         |root| Ok(vec!["--vault", path_arg(root)?]),
     )
 }
 
-fn search(smoke: &Smoke<'_>, route: Option<&Path>, text: &str) -> Result<Value> {
+pub(super) fn search(smoke: &Smoke<'_>, route: Option<&Path>, text: &str) -> Result<Value> {
     let mut args = args(route)?;
     args.extend(["--timezone", "UTC", "query", "--search", text, "--json"]);
     if route.is_none() {
@@ -301,7 +301,7 @@ fn search(smoke: &Smoke<'_>, route: Option<&Path>, text: &str) -> Result<Value> 
     smoke.json(&args)
 }
 
-fn patch_args<'a>(
+pub(super) fn patch_args<'a>(
     route: Option<&'a Path>,
     id: &'a str,
     revision: &'a str,

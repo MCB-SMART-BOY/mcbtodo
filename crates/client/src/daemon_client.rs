@@ -10,6 +10,7 @@ use anyhow::{Context, Result, bail};
 use chrono::{DateTime, FixedOffset};
 use chrono_tz::Tz;
 use mcbtodo_application::ProjectPlan;
+use mcbtodo_application::work_item_batch::{BatchCommit, Confirmation, Preview, Selection};
 use mcbtodo_application::work_query::{MAX_RESULT_BYTES, QueryResult};
 use mcbtodo_domain::{
     CalendarItem, DependencyOperation, Id, InboxSummary, OutlineItem, Priority, WorkItem,
@@ -380,6 +381,67 @@ pub fn patch_work_item(
             _ => None,
         },
     )
+}
+
+pub fn preview_work_item_batch(paths: &WorkspacePaths, selection: Selection) -> Result<Preview> {
+    let expected: Vec<_> = selection.ids().collect();
+    match exchange(
+        paths,
+        Request::PreviewWorkItemBatch {
+            selection: serde_json::to_value(&selection)?,
+        },
+    )? {
+        Response::WorkItemBatchPreview { preview } => {
+            let preview: Preview = serde_json::from_value(preview)?;
+            anyhow::ensure!(
+                preview.selection == selection
+                    && preview.review.rows.iter().map(|row| row.id).eq(expected),
+                "Batch preview did not match the selection"
+            );
+            Ok(preview)
+        }
+        _ => bail!("unexpected daemon WorkItem batch preview"),
+    }
+}
+
+pub fn commit_work_item_batch(
+    paths: &WorkspacePaths,
+    approval: Confirmation,
+) -> Result<BatchCommit> {
+    let expected: Vec<_> = approval.selection.ids().collect();
+    let confirmation = serde_json::to_value(approval)?;
+    submit_write(
+        paths,
+        Request::CommitWorkItemBatch { confirmation },
+        |response| {
+            let Response::WorkItemBatchCommitted { receipt } = response else {
+                return None;
+            };
+            let receipt: BatchCommit = serde_json::from_value(receipt).ok()?;
+            let matched = match &receipt {
+                BatchCommit::Rejected { review, .. } => review
+                    .rows
+                    .iter()
+                    .map(|row| row.id)
+                    .eq(expected.iter().copied()),
+                BatchCommit::Finished { outcomes } => outcomes
+                    .iter()
+                    .map(|(id, _)| *id)
+                    .eq(expected.iter().copied()),
+            };
+            matched.then_some(receipt)
+        },
+    )
+    .with_context(|| {
+        format!(
+            "Confirming WorkItems {}",
+            expected
+                .iter()
+                .map(Id::to_string)
+                .collect::<Vec<_>>()
+                .join(", ")
+        )
+    })
 }
 
 pub fn work_item_evidence(paths: &WorkspacePaths, id: Id) -> Result<WorkItemEvidence> {

@@ -3,6 +3,7 @@
 use super::*;
 
 mod saved_views;
+mod work_item_batch;
 mod work_item_edit;
 
 pub(crate) fn run(root: &Path, bin_dir: &Path) -> Result<()> {
@@ -206,6 +207,7 @@ pub(crate) fn run(root: &Path, bin_dir: &Path) -> Result<()> {
     );
     println!("Fixture files and directories retained their original digests");
     work_item_edit::exercise(bin_dir, &fixture.join("vault"))?;
+    work_item_batch::exercise(bin_dir, &fixture.join("vault"))?;
     Ok(())
 }
 

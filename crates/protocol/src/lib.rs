@@ -147,6 +147,12 @@ pub enum Request {
         revision: String,
         patch: WorkItemPatch,
     },
+    PreviewWorkItemBatch {
+        selection: serde_json::Value,
+    },
+    CommitWorkItemBatch {
+        confirmation: serde_json::Value,
+    },
     WorkItemEvidence {
         item_id: Uuid,
     },
@@ -273,6 +279,12 @@ pub enum Response {
         item_id: Uuid,
         revision: String,
         synced: bool,
+    },
+    WorkItemBatchPreview {
+        preview: serde_json::Value,
+    },
+    WorkItemBatchCommitted {
+        receipt: serde_json::Value,
     },
     WorkItemEvidence(WorkItemEvidence),
     /// The event is visible. `synced` is false if its durability is uncertain.

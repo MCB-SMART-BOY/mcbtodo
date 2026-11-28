@@ -54,6 +54,23 @@ pub struct WorkItemPatch {
     pub deadline: Option<WorkItemFieldEdit<Deadline>>,
 }
 
+/// A change applied to the explicit selected rows of one WorkItem query page.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "operation", rename_all = "snake_case", deny_unknown_fields)]
+pub enum WorkItemBatchChange {
+    Patch { patch: WorkItemPatch },
+    Status { status: WorkItemStatus },
+    Move { destination: WorkItemDestination },
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
+pub enum WorkItemDestination {
+    Independent,
+    Project { id: Id },
+    Parent { id: Id },
+}
+
 fn present_deadline<'de, D: serde::Deserializer<'de>>(
     de: D,
 ) -> Result<Option<WorkItemFieldEdit<Deadline>>, D::Error> {
