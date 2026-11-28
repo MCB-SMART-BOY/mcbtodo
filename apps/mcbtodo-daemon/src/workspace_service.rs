@@ -67,11 +67,14 @@ struct PublishedSnapshot {
 
 impl PublishedSnapshot {
     fn load(paths: &WorkspacePaths, generation: u64) -> Result<Self> {
+        Self::load_at(paths, &paths.vault_root(), generation)
+    }
+
+    fn load_at(paths: &WorkspacePaths, root: &Path, generation: u64) -> Result<Self> {
         let config = paths
             .load_config()
             .context("loading workspace configuration")?;
-        let root = paths.vault_root();
-        let vault = Vault::load(&root, config.timezone)
+        let vault = Vault::load(root, config.timezone)
             .with_context(|| format!("loading Vault at {}", root.display()))?;
         let reminders = project_reminders(&vault);
         Ok(Self {
@@ -109,14 +112,15 @@ impl QueryCache {
         paths: WorkspacePaths,
         mut watcher: Option<VaultWatcher>,
         mut watched_identity: Option<VaultIdentity>,
-        initial: Option<Arc<Vault>>,
+        initial: Option<(VaultIdentity, Arc<Vault>)>,
     ) -> Arc<Self> {
         let mut snapshot = None;
         let mut dirty = true;
         let current = resolve_vault_identity(&paths.vault_root()).ok();
         if current.is_some()
             && current == watched_identity
-            && let (Some(vault), Some(watch)) = (initial, watcher.as_mut())
+            && let (Some((loaded_identity, vault)), Some(watch)) = (initial, watcher.as_mut())
+            && watched_identity.as_ref() == Some(&loaded_identity)
         {
             match watch.drain_immediate() {
                 Ok(false) => {
@@ -279,15 +283,23 @@ impl WorkspaceService {
         let query_watcher = initial_identity
             .as_ref()
             .and_then(|identity| VaultWatcher::new(&identity.canonical).ok());
-        let watched_identity = query_watcher.as_ref().and(initial_identity);
-        let snapshot = match PublishedSnapshot::load(&paths, 0) {
+        let watched_identity = query_watcher
+            .as_ref()
+            .and_then(|_| initial_identity.clone());
+        // Load directly from the watched canonical target so a logical-path A→B→A
+        // swap during startup cannot seed B's Vault under A's watched identity.
+        let snapshot = match initial_identity.as_ref() {
+            Some(identity) => PublishedSnapshot::load_at(&paths, &identity.canonical, 0),
+            None => PublishedSnapshot::load(&paths, 0),
+        };
+        let snapshot = match snapshot {
             Ok(snapshot) => Some(snapshot),
             Err(error) => {
                 eprintln!("mcbtodo-daemon: validating Vault: {error:#}");
                 None
             }
         };
-        let initial = snapshot.as_ref().map(|snap| Arc::clone(&snap._vault));
+        let initial = initial_identity.zip(snapshot.as_ref().map(|snap| Arc::clone(&snap._vault)));
         let query_cache = QueryCache::open(paths.clone(), query_watcher, watched_identity, initial);
         Self {
             paths,

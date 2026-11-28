@@ -82,3 +82,75 @@ fn await_invalidation(workspace: &mut WorkspaceService) -> Result<()> {
         thread::sleep(Duration::from_millis(10));
     }
 }
+
+#[test]
+fn query_cache_open_rejects_aba_seed_from_different_target_and_binds_startup_seed() -> Result<()> {
+    use std::os::unix::fs::symlink;
+
+    let home = tempfile::tempdir()?;
+    let paths = WorkspacePaths::from_home(home.path().to_owned());
+    paths.initialize()?;
+    let id = Uuid::from_u128(0x301);
+    let write_item = |vault_dir: &Path, title: &str| -> Result<()> {
+        let items = vault_dir.join("work-items");
+        fs::create_dir_all(&items)?;
+        fs::write(
+            items.join(format!("{id}.md")),
+            format!("---\nschema: mcbtodo.work-item/v2\nid: {id}\n---\n\n# {title}\n"),
+        )?;
+        Ok(())
+    };
+
+    let vault_a = home.path().join("vault-a");
+    let vault_b = home.path().join("vault-b");
+    write_item(&vault_a, "Target A")?;
+    write_item(&vault_b, "Target B")?;
+
+    let default_vault = paths.vault_root();
+    fs::rename(&default_vault, home.path().join("unused-vault"))?;
+    symlink(&vault_a, &default_vault)?;
+
+    // Simulate A→B→A startup race: watcher and final logical path both resolve
+    // to A, while the candidate seed was loaded from B.
+    let id_a = resolve_vault_identity(&vault_a)?;
+    let id_b = resolve_vault_identity(&vault_b)?;
+    let watcher_a = VaultWatcher::new(&id_a.canonical)?;
+    let vault_b_loaded = Arc::new(Vault::load(&id_b.canonical, chrono_tz::UTC)?);
+    let cache = QueryCache::open(
+        paths.clone(),
+        Some(watcher_a),
+        Some(id_a.clone()),
+        Some((id_b, vault_b_loaded)),
+    );
+    let loaded = cache.snapshot(chrono_tz::UTC)?;
+    assert_eq!(loaded.work_item(id).unwrap().title, "Target A");
+    assert_eq!(cache.load_count(), 1);
+    // Subsequent clean read hits the cache installed for A.
+    let cached = cache.snapshot(chrono_tz::UTC)?;
+    assert_eq!(cached.work_item(id).unwrap().title, "Target A");
+    assert_eq!(cache.load_count(), 1);
+
+    // Also verify WorkspaceService::open seeds directly from the watched target
+    // and rejects seeding if that target changes before QueryCache::open.
+    let service = WorkspaceService::open(paths.clone());
+    let seeded = service.query_cache().snapshot(chrono_tz::UTC)?;
+    assert_eq!(seeded.work_item(id).unwrap().title, "Target A");
+    assert_eq!(service.query_cache().load_count(), 0);
+
+    let watcher_a2 = VaultWatcher::new(&id_a.canonical)?;
+    let stale_a = Arc::new(Vault::load(&id_a.canonical, chrono_tz::UTC)?);
+    write_item(&vault_a, "Target A mutated during open")?;
+    let mutated_cache = QueryCache::open(
+        paths,
+        Some(watcher_a2),
+        Some(id_a.clone()),
+        Some((id_a, stale_a)),
+    );
+    let fresh = mutated_cache.snapshot(chrono_tz::UTC)?;
+    assert_eq!(
+        fresh.work_item(id).unwrap().title,
+        "Target A mutated during open"
+    );
+    assert_eq!(mutated_cache.load_count(), 1);
+    Ok(())
+}
