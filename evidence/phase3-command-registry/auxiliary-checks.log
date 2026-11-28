@@ -1,0 +1,22 @@
+cargo xtask agent validate
+    Finished `dev` profile [unoptimized + debuginfo] target(s) in 0.04s
+     Running `target/debug/xtask agent validate`
+agent registry valid
+cargo run --locked -- --vault examples/vault --timezone Asia/Shanghai validate
+   Compiling mcbtodo-platform v0.1.0 (/home/example/orca/workspaces/mcbtodo/tui-command-registry-phase3/crates/platform)
+   Compiling mcbtodo-agent-codex v0.1.0 (/home/example/orca/workspaces/mcbtodo/tui-command-registry-phase3/crates/agent-codex)
+   Compiling ratatui-crossterm v0.1.2
+   Compiling ratatui v0.30.2
+   Compiling mcbtodo-storage-sqlite v0.1.0 (/home/example/orca/workspaces/mcbtodo/tui-command-registry-phase3/crates/storage-sqlite)
+   Compiling mcbtodo-protocol v0.1.0 (/home/example/orca/workspaces/mcbtodo/tui-command-registry-phase3/crates/protocol)
+   Compiling mcbtodo-execution v0.1.0 (/home/example/orca/workspaces/mcbtodo/tui-command-registry-phase3/crates/execution)
+   Compiling mcbtodo-vault v0.1.0 (/home/example/orca/workspaces/mcbtodo/tui-command-registry-phase3/crates/vault)
+   Compiling mcbtodo-application v0.1.0 (/home/example/orca/workspaces/mcbtodo/tui-command-registry-phase3/crates/application)
+   Compiling mcbtodo-client v0.1.0 (/home/example/orca/workspaces/mcbtodo/tui-command-registry-phase3/crates/client)
+   Compiling mcbtodo-tui v0.1.0 (/home/example/orca/workspaces/mcbtodo/tui-command-registry-phase3/crates/tui)
+   Compiling mcbtodo v0.1.0 (/home/example/orca/workspaces/mcbtodo/tui-command-registry-phase3/apps/mcbtodo)
+    Finished `dev` profile [unoptimized + debuginfo] target(s) in 8.06s
+     Running `target/debug/mcbtodo --vault examples/vault --timezone Asia/Shanghai validate`
+Vault is valid (Asia/Shanghai)
+cargo build --locked --workspace --bins
+    Finished `dev` profile [unoptimized + debuginfo] target(s) in 0.05s

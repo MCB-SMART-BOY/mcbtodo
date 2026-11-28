@@ -2524,3 +2524,15 @@ visible and hidden targets) with zero writes and fresh retry across mixed v1/v2
 records, cycle/wrong-Project/archived rejections, subtree moves with descendant
 inheritance, and recovery verified after reopening a fresh PTY.
 [Report and logs](../evidence/workitem-batch-move-recovery/report.md)
+
+## Phase 3 Proposal command registry (2026-11-28)
+
+The first registry slice migrates five Proposal commands from the Phase 2
+joint acceptance baseline. Stable IDs, context checks and argument binding
+are shared by shortcuts, Space, the F4 context menu and the command prompt.
+Palette entry projection and anchor revalidation have tests. The queue and
+session continue to own confirmation, review conflicts and publication.
+The Linux AArch64 rerun covers standalone and Daemon-connected PTYs, compact
+and high-contrast layouts, Unicode, unchanged Vault bytes on rejection and
+exact workflow revision publication from Applying.
+[Candidate and acceptance logs](../evidence/phase3-command-registry/report.md)

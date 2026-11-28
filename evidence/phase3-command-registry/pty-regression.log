@@ -1,0 +1,3 @@
+PASS: scenario_local_entry_equivalence_and_rejections (100x30 + 28x6 NO_COLOR + Unicode keymap)
+PASS: scenario_isolated_daemon_pty (100x30 + 28x6 NO_COLOR, connected daemon)
+ALL REAL PTY REGRESSION SCENARIOS PASSED

@@ -18,6 +18,8 @@ implementation and its tests, then update the affected documents together.
   bounds, and follow-on slices.
 - [Architecture acceptance assessment](architecture-assessment.md): source
   audit, dated CI and smoke evidence, and outstanding acceptance gaps.
+- [Phase 3 Proposal command registry acceptance](../evidence/phase3-command-registry/report.md)
+  records the Phase 2 source audit, PTY checks, and compatibility results.
 - [Native WorkItem performance fixture](../benchmarks/native-workitems/README.md):
   deterministic §18 dataset, release read verification, and PTY input selectors.
 - [Naming and publication](naming.md): Cargo package names, binaries, and
