@@ -23,6 +23,8 @@ implementation and its tests, then update the affected documents together.
 - [Phase 3 Modal Keymap and Command Hints acceptance](../evidence/phase3-modal-keymap/report.md)
   records the expanded Command Registry, modal keymap, dynamic help, Command
   Palette, legacy compatibility, and repeatable PTY verification.
+- [Phase 3 pane workspace acceptance](../evidence/phase3-pane-workspace/report.md)
+  records the keyboard paths and repeatable Tasks and Projects PTY checks.
 - [Native WorkItem performance fixture](../benchmarks/native-workitems/README.md):
   deterministic §18 dataset, release read verification, and PTY input selectors.
 - [Naming and publication](naming.md): Cargo package names, binaries, and

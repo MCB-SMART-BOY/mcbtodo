@@ -222,7 +222,9 @@ const fn argument_schema(id: CommandId) -> ArgumentSchema {
         CommandId::WorkComplete
         | CommandId::WorkReopen
         | CommandId::WorkCancel
-        | CommandId::WorkEvidence => ArgumentSchema::SelectedWorkItem,
+        | CommandId::WorkEvidence
+        | CommandId::WorkAdvance
+        | CommandId::WorkRetreat => ArgumentSchema::SelectedWorkItem,
         _ => ArgumentSchema::None,
     }
 }
@@ -339,6 +341,36 @@ commands! {
         COMMON_SPACE, VIEW_CONTEXTS, NORMAL_SELECT_OR_COMMAND, ["view inbox", "inbox"]);
     ViewWorkflow => ("view.workflow", "Workflow", "workflow", "Open the Workflow view",
         COMMON_SPACE, VIEW_CONTEXTS, NORMAL_SELECT_OR_COMMAND, ["view workflow", "workflow"]);
+    ViewTasks => ("view.tasks", "Tasks", "tasks", "Open the Tasks workspace",
+        COMMON_SPACE, VIEW_CONTEXTS, NORMAL_SELECT_OR_COMMAND, ["view tasks", "tasks"]);
+    ViewProjects => ("view.projects", "Projects", "projects", "Open the Projects workspace",
+        COMMON_SPACE, VIEW_CONTEXTS, NORMAL_SELECT_OR_COMMAND, ["view projects", "projects"]);
+    PaneList => ("pane.list", "Focus List", "list", "Focus the workspace List",
+        COMMON, ContextSet::MAIN, NORMAL_OR_COMMAND, ["pane list"]);
+    PaneTree => ("pane.tree", "Focus Tree", "tree", "Focus the workspace Tree",
+        COMMON, ContextSet::MAIN, NORMAL_OR_COMMAND, ["pane tree"]);
+    PaneBoard => ("pane.board", "Focus Board", "board", "Focus the workspace Board",
+        COMMON, ContextSet::MAIN, NORMAL_OR_COMMAND, ["pane board"]);
+    PaneInspector => ("pane.inspector", "Inspector", "inspect", "Open or close the selected object's Inspector",
+        COMMON, ContextSet::MAIN, NORMAL_OR_COMMAND, ["pane inspector", "inspect"]);
+    PaneNext => ("pane.next", "Next pane", "next", "Focus the next pane",
+        KEY_PALETTE, ContextSet::MAIN, NORMAL_OR_COMMAND, []);
+    PanePrevious => ("pane.previous", "Previous pane", "previous", "Focus the previous pane",
+        KEY_PALETTE, ContextSet::MAIN, NORMAL_OR_COMMAND, []);
+    WorkspaceViews => ("workspace.views", "Workspace Saved Views", "views", "Choose the shared WorkItem query",
+        COMMON, ContextSet::MAIN, NORMAL_OR_COMMAND, ["workspace views"]);
+    WorkspaceScope => ("workspace.scope", "Scope to Project", "scope", "Toggle the selected Project query",
+        COMMON, ContextSet::MAIN, NORMAL_OR_COMMAND, ["workspace scope"]);
+    QuickCapture => ("work.capture", "Quick Capture", "capture", "Capture a WorkItem in the workspace",
+        COMMON, ContextSet::MAIN, NORMAL_OR_COMMAND, ["capture"]);
+    WorkProperties => ("work.properties", "Edit WorkItem properties", "properties", "Edit the selected WorkItem in the TUI",
+        COMMON_CONTEXT, ContextSet::MAIN, NORMAL_OR_COMMAND, ["work-item edit", "workitem edit"]);
+    WorkUndo => ("work.undo", "Undo WorkItem change", "undo", "Review the last reversible session WorkItem change",
+        COMMON, ContextSet::MAIN, NORMAL_OR_COMMAND, ["undo"]);
+    WorkAdvance => ("work.advance", "Move card forward", "advance", "Apply the next permitted Board status",
+        COMMON_CONTEXT, ContextSet::MAIN, NORMAL_OR_COMMAND, ["work-item advance"]);
+    WorkRetreat => ("work.retreat", "Move card back", "retreat", "Apply the previous permitted Board status",
+        COMMON_CONTEXT, ContextSet::MAIN, NORMAL_OR_COMMAND, ["work-item retreat"]);
     CreateProject => ("create.project", "Project", "project", "Open the Project form",
         COMMON_SPACE, CREATE_CONTEXTS, NORMAL_SELECT_OR_COMMAND, ["create project"]);
     CreateTask => ("create.task", "Task in selected Project", "task", "Open the Task in selected Project form",
@@ -471,30 +503,35 @@ impl CommandContext {
             input_owner,
             mode,
             proposal: ProposalFocus::from_review(&state.proposals),
-            work: (state.view == View::Outline)
-                .then(|| {
-                    state
-                        .displayed_work
-                        .borrow()
-                        .clone()
-                        .filter(|work| work.row == state.row)
-                        .or_else(|| {
-                            workspace
-                                .cached_outline()
-                                .and_then(|rows| rows.get(state.row).cloned())
-                                .and_then(|row| {
-                                    let item = row.work_item?;
-                                    Some(WorkFocus {
-                                        row: state.row,
-                                        id: row.id,
-                                        revision: row.revision,
-                                        status: item.status,
-                                        source: item.source,
+            work: if state.view.uses_task_workspace() {
+                state.pane_workspace().focused_work_focus()
+            } else {
+                (state.view == View::Outline)
+                    .then(|| {
+                        state
+                            .displayed_work
+                            .borrow()
+                            .clone()
+                            .filter(|work| work.row == state.row)
+                            .or_else(|| {
+                                workspace
+                                    .cached_outline()
+                                    .and_then(|rows| rows.get(state.row).cloned())
+                                    .and_then(|row| {
+                                        let item = row.work_item?;
+                                        Some(WorkFocus {
+                                            row: state.row,
+                                            id: row.id,
+                                            title: row.title,
+                                            revision: row.revision,
+                                            status: item.status,
+                                            source: item.source,
+                                        })
                                     })
-                                })
-                        })
-                })
-                .flatten(),
+                            })
+                    })
+                    .flatten()
+            },
         }
     }
 }
@@ -549,16 +586,18 @@ fn classify_overlay(state: &State, overlay: &Overlay) -> (ContextKind, InputOwne
         }
         Overlay::WorkQuery(_) => (ContextKind::WorkQuery, InputOwner::Overlay, Mode::Normal),
         Overlay::SavedViews(_) => (ContextKind::SavedViews, InputOwner::Overlay, Mode::Normal),
-        Overlay::GraphEdit { .. } => (
+        Overlay::GraphEdit { .. } | Overlay::UndoConfirm { .. } => (
             ContextKind::Confirmation,
             InputOwner::Confirmation,
             Mode::Normal,
         ),
         Overlay::Settings(_)
         | Overlay::CreateForm(_)
+        | Overlay::WorkItemEdit(_)
         | Overlay::Deadline(_)
         | Overlay::TimeBlock(_) => (ContextKind::Form, InputOwner::Form, Mode::Insert),
         Overlay::Picker { .. }
+        | Overlay::WorkspaceViews(_)
         | Overlay::CommandMenu { .. }
         | Overlay::InboxProject { .. }
         | Overlay::Help(_)
@@ -577,6 +616,7 @@ fn classify_overlay(state: &State, overlay: &Overlay) -> (ContextKind, InputOwne
 pub(super) struct WorkFocus {
     pub(super) row: usize,
     pub(super) id: Id,
+    pub(super) title: String,
     pub(super) revision: String,
     pub(super) status: WorkItemStatus,
     pub(super) source: WorkItemSource,
@@ -702,7 +742,11 @@ pub(super) fn evaluate(id: CommandId, ctx: &CommandContext) -> Evaluation {
             Some(_) => Evaluation::Disabled(DisabledReason::ProposalNotRejectable),
             None => Evaluation::Disabled(DisabledReason::ProposalDetailRequired),
         },
-        CommandId::MenuCreate if !(ctx.view.uses_dates() || ctx.view == View::Outline) => {
+        CommandId::MenuCreate
+            if !(ctx.view.uses_dates()
+                || ctx.view == View::Outline
+                || ctx.view.uses_task_workspace()) =>
+        {
             Evaluation::Disabled(DisabledReason::WrongContext)
         }
         CommandId::Select if !(ctx.view.uses_dates() || ctx.view == View::Graph) => {
@@ -716,10 +760,31 @@ pub(super) fn evaluate(id: CommandId, ctx: &CommandContext) -> Evaluation {
         {
             Evaluation::Disabled(DisabledReason::WrongContext)
         }
+        CommandId::PaneList
+        | CommandId::PaneTree
+        | CommandId::PaneBoard
+        | CommandId::PaneInspector
+        | CommandId::PaneNext
+        | CommandId::PanePrevious
+        | CommandId::WorkspaceViews
+        | CommandId::WorkspaceScope
+        | CommandId::QuickCapture
+        | CommandId::WorkProperties
+        | CommandId::WorkAdvance
+        | CommandId::WorkRetreat
+            if !ctx.view.uses_task_workspace() || ctx.context != ContextKind::Main =>
+        {
+            Evaluation::Disabled(DisabledReason::WrongContext)
+        }
+        CommandId::WorkProperties if ctx.work.is_none() => {
+            Evaluation::Disabled(DisabledReason::WorkRequired)
+        }
         CommandId::WorkComplete
         | CommandId::WorkReopen
         | CommandId::WorkCancel
-        | CommandId::WorkEvidence => {
+        | CommandId::WorkEvidence
+        | CommandId::WorkAdvance
+        | CommandId::WorkRetreat => {
             let native = id != CommandId::WorkEvidence;
             let Some(work) = &ctx.work else {
                 return Evaluation::Disabled(if native {
@@ -735,8 +800,18 @@ pub(super) fn evaluate(id: CommandId, ctx: &CommandContext) -> Evaluation {
                 CommandId::WorkComplete | CommandId::WorkCancel if !work.status.is_active() => {
                     Evaluation::Disabled(DisabledReason::WorkAlreadyFinished)
                 }
-                CommandId::WorkReopen if work.status.is_active() => {
+                CommandId::WorkReopen
+                    if !matches!(
+                        work.status,
+                        WorkItemStatus::Completed | WorkItemStatus::Cancelled
+                    ) =>
+                {
                     Evaluation::Disabled(DisabledReason::WorkStillActive)
+                }
+                CommandId::WorkAdvance | CommandId::WorkRetreat
+                    if board_status(id, work.status).is_none() =>
+                {
+                    Evaluation::Disabled(DisabledReason::WrongContext)
                 }
                 _ => Evaluation::Enabled(ResolvedArgs::WorkItem(work.clone())),
             }
@@ -805,7 +880,10 @@ impl CommandAnchor {
             CommandId::WorkComplete
             | CommandId::WorkReopen
             | CommandId::WorkCancel
-            | CommandId::WorkEvidence => self.work == live.work,
+            | CommandId::WorkEvidence
+            | CommandId::WorkAdvance
+            | CommandId::WorkRetreat
+            | CommandId::WorkProperties => self.work == live.work,
             _ => true,
         }
     }
@@ -924,8 +1002,8 @@ impl CommandMenu {
 impl DisabledReason {
     pub(super) fn message(self) -> &'static str {
         match self {
-            Self::NativeWorkRequired => "Select a native WorkItem in Outline first",
-            Self::WorkRequired => "Select a WorkItem in Outline first",
+            Self::NativeWorkRequired => "Select a native WorkItem first",
+            Self::WorkRequired => "Select a WorkItem first",
             Self::WorkAlreadyFinished => "WorkItem is already completed or cancelled",
             Self::WorkStillActive => "Only completed or cancelled WorkItems can be reopened",
             Self::AnchorChanged => "Selection changed · reopen commands",
@@ -1027,6 +1105,13 @@ pub(super) fn dispatch(id: CommandId, args: ResolvedArgs) -> Dispatch {
             })
         }
         (Id::WorkEvidence, ResolvedArgs::WorkItem(work)) => Some(Action::WorkItemEvidence(work.id)),
+        (Id::WorkAdvance | Id::WorkRetreat, ResolvedArgs::WorkItem(work)) => {
+            Some(Action::SetWorkItemStatus {
+                id: work.id,
+                revision: work.revision,
+                status: board_status(id, work.status).expect("validated Board destination"),
+            })
+        }
         _ => None,
     };
     if let Some(action) = effect {
@@ -1054,6 +1139,19 @@ pub(super) fn dispatch(id: CommandId, args: ResolvedArgs) -> Dispatch {
         Id::ViewGraph => Command::View(View::Graph),
         Id::ViewInbox => Command::View(View::Inbox),
         Id::ViewWorkflow => Command::View(View::Workflow),
+        Id::ViewTasks => Command::View(View::Tasks),
+        Id::ViewProjects => Command::View(View::Projects),
+        Id::PaneList
+        | Id::PaneTree
+        | Id::PaneBoard
+        | Id::PaneInspector
+        | Id::PaneNext
+        | Id::PanePrevious
+        | Id::WorkspaceViews
+        | Id::WorkspaceScope
+        | Id::QuickCapture
+        | Id::WorkProperties
+        | Id::WorkUndo => Command::Workspace(id),
         Id::CreateProject => Command::Create(Kind::Project),
         Id::CreateTask => Command::Create(Kind::Task),
         Id::CreateWorkItem => Command::Create(Kind::WorkItem),
@@ -1068,6 +1166,15 @@ pub(super) fn dispatch(id: CommandId, args: ResolvedArgs) -> Dispatch {
         Id::TimerStop => Command::Timer(TimerCommand::Stop),
         _ => unreachable!("registry evaluation always binds the declared arguments"),
     })
+}
+
+fn board_status(id: CommandId, from: WorkItemStatus) -> Option<WorkItemStatus> {
+    let to = if id == CommandId::WorkAdvance {
+        super::task_workspace::next_status(from)
+    } else {
+        super::task_workspace::prev_status(from)
+    }?;
+    from.can_transition_to(to).then_some(to)
 }
 
 /// Complete hint groups for the proposal overlay, projected from the same

@@ -347,8 +347,12 @@ impl State {
             Ok(message) => {
                 self.overlay = Overlay::None;
                 self.reload(root, vault);
-                self.switch(View::Outline, vault);
-                self.restore_focus(vault, Some(FocusIdentity::Document(id)));
+                if self.view.uses_task_workspace() {
+                    self.pane_workspace_mut().select_capture(id);
+                } else {
+                    self.switch(View::Outline, vault);
+                    self.restore_focus(vault, Some(FocusIdentity::Document(id)));
+                }
                 self.message = format!("{message} · {}", self.message);
             }
             Err(WriteFailure::Unknown) => {

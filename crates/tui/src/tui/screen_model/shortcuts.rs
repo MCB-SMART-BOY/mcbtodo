@@ -187,7 +187,7 @@ fn main(
             View::Graph => format!("{vertical} nodes  {horizontal} edges  {help}"),
             View::Timeline => format!("{horizontal} date  {vertical} plan  {help}"),
             View::Inbox => format!("{vertical} select  t assign  {help}"),
-            View::Workflow => String::new(),
+            View::Workflow | View::Tasks | View::Projects => String::new(),
         };
     }
 
@@ -225,7 +225,7 @@ fn main(
             )
         }
         View::Timeline => format!("{horizontal} date  {vertical} plan  {edit} edit  {menu} menu"),
-        View::Workflow => String::new(),
+        View::Workflow | View::Tasks | View::Projects => String::new(),
         View::Inbox => format!("{vertical} select  t assign to Project  {edit} edit  {menu} menu"),
     }
 }
@@ -298,6 +298,8 @@ pub(in crate::tui) fn views(keys: &Keymap, context: &registry::CommandContext) -
             Id::ViewOutline,
             Id::ViewGraph,
             Id::ViewInbox,
+            Id::ViewTasks,
+            Id::ViewProjects,
             Id::ViewWorkflow,
         ],
         |entry, key| {
@@ -500,7 +502,7 @@ pub(in crate::tui) fn help(keys: &Keymap, ctx: &registry::CommandContext) -> Vec
         format!("{command}saved-view remove   Remove the open saved query"),
         format!("{quit}   Quit"),
     ];
-    if ctx.view == View::Outline {
+    if ctx.view == View::Outline || ctx.view.uses_task_workspace() {
         lines.splice(0..0, extra());
     } else if keys.palette {
         lines.insert(13, "F5   Command Palette".into());

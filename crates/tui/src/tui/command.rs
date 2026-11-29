@@ -20,6 +20,7 @@ pub(super) enum Command {
     ToggleSelect,
     Navigate(CommandId),
     View(View),
+    Workspace(CommandId),
     Timer(TimerCommand),
     Create(Kind),
     CreateIndependentWorkItem,

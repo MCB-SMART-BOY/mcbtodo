@@ -18,6 +18,11 @@ When the command prompt and a shortcut or menu expose the same operation,
 dispatch a shared typed command and test both entry points. Resolve the
 active selection into explicit IDs before invoking a business operation.
 Keep the terminal input and the Daemon request independent.
+For Tasks and Projects, verify distinct List, Tree and Board selections and
+Inspector return by UUID. Repeat at 28×6, including resizing while a scrolled
+row is selected. Use a delayed WorkItem query to exercise palette and pane
+navigation. For property edits and confirmed Undo, compare record bytes after
+an external revision change and check the visible failure feedback.
 For `:create` and the Create menu, exercise form submission to verify that
 both inputs carry the same selected dates or Project identity and revision.
 

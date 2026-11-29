@@ -26,7 +26,7 @@ const REFRESH_INTERVAL: Duration = Duration::from_secs(60);
 
 pub(super) struct Request {
     source: Source,
-    as_of: Option<DateTime<Utc>>,
+    pub(super) as_of: Option<DateTime<Utc>>,
     query: Arc<ValidatedQuery>,
     saved: Option<Saved>,
 }
@@ -45,6 +45,89 @@ enum Source {
 }
 
 impl Request {
+    pub(super) fn all_default() -> Self {
+        let json = r#"{"version":1,"filter":{"op":"all"},"sort":[{"by":"due","direction":"asc"},{"by":"priority","direction":"desc"}],"limit":50}"#;
+        let query = work_query::parse(None, Some(json)).expect("static default query is valid");
+        Self {
+            source: Source::Json(Arc::from(json)),
+            as_of: None,
+            query: Arc::new(query),
+            saved: None,
+        }
+    }
+
+    pub(super) fn for_project(project_id: Id) -> Self {
+        let json = format!(
+            r#"{{"version":1,"filter":{{"op":"project","test":{{"op":"is","value":"{project_id}"}}}},"sort":[{{"by":"due","direction":"asc"}},{{"by":"priority","direction":"desc"}}],"limit":50}}"#
+        );
+        let query = work_query::parse(None, Some(&json)).expect("project query is valid");
+        Self {
+            source: Source::Json(Arc::from(json)),
+            as_of: None,
+            query: Arc::new(query),
+            saved: None,
+        }
+    }
+
+    pub(super) fn label(&self) -> &str {
+        if let Some(saved) = &self.saved {
+            return &saved.label;
+        }
+        match &self.source {
+            Source::Preset(name) => name,
+            Source::Json(_) => "all",
+            Source::Search(_) => "search",
+        }
+    }
+
+    pub(super) fn saved_id(&self) -> Option<&str> {
+        self.saved.as_ref().map(|saved| saved.id.as_str())
+    }
+
+    pub(super) fn spawn(
+        &self,
+        loader: &mut Loader,
+        vault: &Workspace,
+        paths: &WorkspacePaths,
+    ) -> Result<(), String> {
+        let timezone = vault.timezone();
+        let as_of = self.as_of.unwrap_or_else(Utc::now);
+        let local = match vault {
+            Workspace::Local(snapshot) => Some(Arc::clone(snapshot)),
+            Workspace::Daemon { .. } => None,
+        };
+        let paths = paths.clone();
+        let query = Arc::clone(&self.query);
+        let source = self.source.clone();
+        let (sender, receiver) = mpsc::channel();
+        let run = move || {
+            let reply = (|| -> Result<QueryResult> {
+                if let Some(snapshot) = local {
+                    let context = QueryContext::new(timezone, as_of)?;
+                    work_query::query_work_items(&snapshot, &query, context)?.into_result()
+                } else {
+                    let (preset, json) = match &source {
+                        Source::Preset(preset) => (Some(preset.as_str()), None),
+                        Source::Json(json) | Source::Search(json) => (None, Some(json.as_ref())),
+                    };
+                    mcbtodo_client::daemon_client::query_work_items(
+                        &paths, timezone, as_of, preset, json,
+                    )
+                }
+            })();
+            let _ = sender.send(reply.map_err(|error| format!("{error:#}")));
+        };
+        match thread::Builder::new()
+            .name("work-item-query".into())
+            .spawn(run)
+        {
+            Ok(_) => {
+                loader.pending = Some((loader.generation, receiver));
+                Ok(())
+            }
+            Err(error) => Err(format!("Cannot start WorkItem query: {error}")),
+        }
+    }
     pub(super) fn search(text: &str) -> Result<Self, String> {
         let query = ValidatedQuery::search(text).map_err(|error| error.to_string())?;
         let json = query.to_json().map_err(|error| error.to_string())?;
@@ -120,13 +203,37 @@ pub(super) fn split(input: &str) -> (&str, &str) {
     input.split_once(char::is_whitespace).unwrap_or((input, ""))
 }
 
-type Reply = Result<QueryResult, String>;
+pub(super) type Reply = Result<QueryResult, String>;
 
 #[derive(Default)]
 pub(super) struct Loader {
     pending: Option<(u64, Receiver<Reply>)>,
     generation: u64,
 }
+
+impl Loader {
+    pub(super) fn bump(&mut self) {
+        self.generation = self.generation.wrapping_add(1);
+    }
+
+    pub(super) fn try_recv(&mut self) -> Option<Option<Reply>> {
+        let (generation, receiver) = self.pending.as_ref()?;
+        let result = match receiver.try_recv() {
+            Ok(reply) => reply,
+            Err(TryRecvError::Empty) => return None,
+            Err(TryRecvError::Disconnected) => Err("WorkItem query worker stopped".into()),
+        };
+        let current = *generation == self.generation;
+        self.pending = None;
+        Some(current.then_some(result))
+    }
+
+    pub(super) fn is_pending(&self) -> bool {
+        self.pending.is_some()
+    }
+}
+
+pub(super) const AUTO_REFRESH_INTERVAL: Duration = REFRESH_INTERVAL;
 
 pub(super) struct Panel {
     request: Request,
@@ -291,38 +398,8 @@ impl Panel {
             return false;
         }
         self.requested_at = Some(now);
-        let as_of = self.request.as_of.unwrap_or_else(Utc::now);
-        let local = match vault {
-            Workspace::Local(snapshot) => Some(Arc::clone(snapshot)),
-            Workspace::Daemon { .. } => None,
-        };
-        let paths = paths.clone();
-        let query = Arc::clone(&self.request.query);
-        let source = self.request.source.clone();
-        let (sender, receiver) = mpsc::channel();
-        let run = move || {
-            let reply = (|| -> Result<QueryResult> {
-                if let Some(snapshot) = local {
-                    let context = QueryContext::new(timezone, as_of)?;
-                    work_query::query_work_items(&snapshot, &query, context)?.into_result()
-                } else {
-                    let (preset, json) = match &source {
-                        Source::Preset(preset) => (Some(preset.as_str()), None),
-                        Source::Json(json) | Source::Search(json) => (None, Some(json.as_ref())),
-                    };
-                    mcbtodo_client::daemon_client::query_work_items(
-                        &paths, timezone, as_of, preset, json,
-                    )
-                }
-            })();
-            let _ = sender.send(reply.map_err(|error| format!("{error:#}")));
-        };
-        match thread::Builder::new()
-            .name("work-item-query".into())
-            .spawn(run)
-        {
-            Ok(_) => loader.pending = Some((loader.generation, receiver)),
-            Err(error) => self.install(Err(format!("Cannot start WorkItem query: {error}"))),
+        if let Err(error) = self.request.spawn(loader, vault, paths) {
+            self.install(Err(error));
         }
         true
     }

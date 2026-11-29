@@ -2,16 +2,18 @@ use std::{num::NonZeroU32, path::Path};
 
 use chrono::DateTime;
 use crossterm::event::KeyCode;
-use mcbtodo_application::{VaultCommands, work_query::QueryRow};
-use mcbtodo_client::daemon_client::{self, WriteFailure};
+use mcbtodo_application::work_query::QueryRow;
+use mcbtodo_client::daemon_client::WriteFailure;
 use mcbtodo_domain::{
     Id, WorkItemFieldEdit, WorkItemPatch, WorkItemPlan, WorkItemSource, WorkItemStatus,
     time::{Deadline, ZonedMoment},
 };
 use mcbtodo_platform::WorkspacePaths;
-use mcbtodo_vault::WriteError;
 
-use super::{Action, Overlay, State, Workspace};
+use super::{
+    Action, Overlay, State, Workspace,
+    undo::{Mutation, UndoEntry},
+};
 
 const MAX_VALUE_BYTES: usize = mcbtodo_application::work_query::MAX_RESULT_BYTES;
 
@@ -53,6 +55,7 @@ pub(super) struct Form {
     entries: Vec<Entry>,
     selected: usize,
     feedback: String,
+    original: WorkItemPatch,
 }
 
 #[derive(Debug, PartialEq, Eq)]
@@ -60,6 +63,7 @@ pub(super) struct Submission {
     id: Id,
     revision: String,
     patch: WorkItemPatch,
+    inverse: WorkItemPatch,
 }
 
 pub(super) struct Model<'a> {
@@ -128,6 +132,18 @@ impl Form {
             entries,
             selected: 0,
             feedback,
+            original: WorkItemPatch {
+                title: Some(row.title.clone()),
+                priority: Some(row.priority),
+                tags: Some(row.tags.clone()),
+                deadline: original_field(row.deadline),
+                estimate: original_field(row.estimated_minutes.and_then(NonZeroU32::new)),
+                plan: original_field(
+                    row.planned_start
+                        .zip(row.planned_end)
+                        .map(|(start, end)| WorkItemPlan { start, end }),
+                ),
+            },
         })
     }
 
@@ -235,10 +251,19 @@ impl Form {
         if patch == WorkItemPatch::default() {
             return Err("No properties changed".into());
         }
+        let inverse = WorkItemPatch {
+            title: patch.title.as_ref().and(self.original.title.clone()),
+            priority: patch.priority.and(self.original.priority),
+            tags: patch.tags.as_ref().and(self.original.tags.clone()),
+            deadline: patch.deadline.as_ref().and(self.original.deadline),
+            estimate: patch.estimate.as_ref().and(self.original.estimate),
+            plan: patch.plan.as_ref().and(self.original.plan),
+        };
         Ok(Submission {
             id: self.id,
             revision: self.revision.clone(),
             patch,
+            inverse,
         })
     }
 
@@ -277,7 +302,21 @@ impl Form {
     }
 }
 
+fn original_field<T>(value: Option<T>) -> Option<WorkItemFieldEdit<T>> {
+    Some(value.map_or(WorkItemFieldEdit::Clear {}, |value| {
+        WorkItemFieldEdit::Set { value }
+    }))
+}
+
 impl State {
+    fn active_work_item_form(&mut self) -> Option<&mut Form> {
+        match &mut self.overlay {
+            Overlay::WorkItemEdit(form) => Some(form),
+            Overlay::WorkQuery(panel) => panel.edit.as_mut(),
+            _ => None,
+        }
+    }
+
     pub(super) fn patch_work_item(
         &mut self,
         root: &Path,
@@ -287,39 +326,40 @@ impl State {
             id,
             revision,
             patch,
+            inverse,
         }: Submission,
     ) {
-        let result = match vault {
-            Workspace::Daemon { .. } => {
-                daemon_client::patch_work_item(paths, id, revision, patch).map(|(_, synced)| synced)
-            }
-            Workspace::Local(local) => {
-                match VaultCommands::new(root, local.timezone())
-                    .patch_work_item(id, &revision, patch, true)
-                {
-                    Ok(_) => Ok(true),
-                    Err(WriteError::PublishedButNotSynced { .. }) => Ok(false),
-                    Err(WriteError::StaleRevision { .. }) => Err(WriteFailure::StaleRevision),
-                    Err(error) => Err(WriteFailure::Rejected(error.to_string())),
-                }
-            }
-        };
-        let Overlay::WorkQuery(panel) = &mut self.overlay else {
+        let Some(form) = self
+            .active_work_item_form()
+            .filter(|form| form.id == id && form.revision == revision)
+        else {
             return;
         };
-        match result {
-            Ok(synced) => {
-                panel.edit = None;
+        let title = form.title.clone();
+        match Mutation::Patch(patch).write(root, vault, paths, id, &revision) {
+            Ok((new_revision, synced)) => {
+                if new_revision != revision {
+                    self.undo_stack.push(UndoEntry {
+                        id,
+                        title,
+                        revision: new_revision,
+                        before_revision: revision,
+                        summary: "property edit".into(),
+                        inverse: Mutation::Patch(inverse),
+                    });
+                }
+                if let Overlay::WorkQuery(panel) = &mut self.overlay {
+                    panel.edit = None;
+                } else {
+                    self.overlay = Overlay::None;
+                }
                 self.finish_work_item_write(root, vault, Ok(synced), "properties saved");
             }
             Err(error) => {
                 if matches!(error, WriteFailure::StaleRevision) {
                     self.reload(root, vault);
                 }
-                let Overlay::WorkQuery(panel) = &mut self.overlay else {
-                    return;
-                };
-                if let Some(form) = &mut panel.edit {
+                if let Some(form) = self.active_work_item_form() {
                     form.feedback = match error {
                         WriteFailure::StaleRevision => "Conflict · draft retained".into(),
                         error => format!("{error} · draft retained"),

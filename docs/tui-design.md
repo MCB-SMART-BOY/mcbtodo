@@ -9,6 +9,27 @@ The renderer receives neither the Vault nor the input `State` or `Keymap`.
 It still owns widget layout and some display formatting. The model is private
 to the TUI.
 
+## Task and Project panes
+
+Tasks and Projects each keep a query, focused pane, stable UUID selections,
+and scroll offsets. The asynchronous WorkItem Query supplies all three
+primary panes. List preserves grouping, Tree arranges matched rows by Project
+and parent, and Board presents rows by persisted status. Project metadata
+comes from Outline. Both workspace requests use the existing Saved Views
+and Query AST. While a replacement query is pending, pane navigation and
+the palette remain available. The loader discards superseded replies.
+
+At wide sizes, Tree sits next to List and Board, with Inspector available as
+a third column. Medium sizes show two panes. At 28×6 only the focused pane
+appears, and Board shows one status column at a time. Inspector closes back
+to its source. A resize adjusts the visible scroll range while preserving
+the pane's stored scroll offset and selected UUID.
+
+All property and status writes carry the selected UUID and revision. Undo
+binds a stored inverse operation to the revision returned by the forward
+write, requires confirmation, and uses the same persistence APIs. Proposal
+and Workflow approvals retain their own confirmations.
+
 The `:` prompt parses text into a typed terminal command. View, timer,
 settings, and proposal menus invoke the same commands as the prompt.
 The edit key and `:edit` share the editor action. A connected session resolves

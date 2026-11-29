@@ -38,6 +38,8 @@ const SCOPES: &[KeyScope] = &[
     KeyScope::View(View::Timeline),
     KeyScope::View(View::Workflow),
     KeyScope::View(View::Inbox),
+    KeyScope::View(View::Tasks),
+    KeyScope::View(View::Projects),
     KeyScope::Space,
     KeyScope::Views,
     KeyScope::Create,
@@ -201,10 +203,31 @@ fn defaults(keys: &Keymap, scope: KeyScope, keep_aliases: bool) -> Map {
     match scope {
         KeyScope::Main | KeyScope::View(_) => {
             let mut map = configured(MAIN_BINDINGS);
-            if scope == KeyScope::View(View::Outline)
-                && !map.iter().any(|(keys, _)| keys == &[Char('c')])
-            {
-                map.push((vec![Char('c')], Id::WorkComplete));
+            let extra: &[(KeyCode, Id)] = match scope {
+                KeyScope::View(View::Outline) => &[(Char('c'), Id::WorkComplete)],
+                KeyScope::View(View::Tasks | View::Projects) => &[
+                    (Char('1'), Id::PaneList),
+                    (Char('2'), Id::PaneTree),
+                    (Char('3'), Id::PaneBoard),
+                    (Char('i'), Id::PaneInspector),
+                    (KeyCode::Tab, Id::PaneNext),
+                    (KeyCode::BackTab, Id::PanePrevious),
+                    (Char('s'), Id::WorkspaceViews),
+                    (Char('f'), Id::WorkspaceScope),
+                    (Char('n'), Id::QuickCapture),
+                    (Char('p'), Id::WorkProperties),
+                    (Char('c'), Id::WorkComplete),
+                    (Char('o'), Id::WorkReopen),
+                    (Char('u'), Id::WorkUndo),
+                    (Char(']'), Id::WorkAdvance),
+                    (Char('['), Id::WorkRetreat),
+                ],
+                _ => &[],
+            };
+            for &(key, id) in extra {
+                if !map.iter().any(|(keys, _)| keys == &[key]) {
+                    map.push((vec![key], id));
+                }
             }
             map
         }
@@ -234,8 +257,14 @@ fn defaults(keys: &Keymap, scope: KeyScope, keep_aliases: bool) -> Map {
         }
         KeyScope::Views => {
             let mut map = configured(VIEW_BINDINGS);
-            if !map.iter().any(|(sequence, _)| sequence == &[Char('i')]) {
-                map.push((vec![Char('i')], Id::ViewInbox));
+            for (key, id) in [
+                ('i', Id::ViewInbox),
+                ('s', Id::ViewTasks),
+                ('p', Id::ViewProjects),
+            ] {
+                if !map.iter().any(|(sequence, _)| sequence == &[Char(key)]) {
+                    map.push((vec![Char(key)], id));
+                }
             }
             map
         }

@@ -14,7 +14,7 @@ use super::{
     deadline, picker,
     review::ReviewViewport,
     screen_data::{ScreenData, ViewRows},
-    settings, timeline, work_item_edit, work_query,
+    settings, task_workspace, timeline, undo, work_item_edit, work_query,
 };
 use mcbtodo_client::calendar_format;
 
@@ -77,8 +77,10 @@ impl ScreenChrome {
             }
             Overlay::Proposals => "REVIEW".into(),
             Overlay::WorkQuery(panel) if panel.edit.is_some() => "EDIT".into(),
+            Overlay::WorkItemEdit(_) => "EDIT".into(),
+            Overlay::UndoConfirm { .. } => "CONFIRM".into(),
             Overlay::WorkQuery(_) => "QUERY".into(),
-            Overlay::SavedViews(_) => "VIEWS".into(),
+            Overlay::SavedViews(_) | Overlay::WorkspaceViews(_) => "VIEWS".into(),
             _ if state.view == View::Graph => state.graph_selection.as_ref().map_or_else(
                 || "NORMAL".into(),
                 |selection| format!("SELECT · {} nodes", selection.len()),
@@ -143,6 +145,12 @@ impl ScreenChrome {
             ("Saved Views", String::new(), timezone.to_string())
         } else if state.view == View::Workflow {
             (state.view.label(), " runs".into(), "Local daemon".into())
+        } else if state.view.uses_task_workspace() {
+            (
+                state.view.label(),
+                format!(" · {}", state.pane_workspace().active_pane.label()),
+                state.pane_workspace().query_label(),
+            )
         } else if state.view.uses_dates() && start != end {
             (
                 state.view.label(),
@@ -252,6 +260,8 @@ fn display_line(text: &str) -> String {
 }
 
 pub(super) enum Content<'a> {
+    TaskWorkspace(Box<task_workspace::WorkspaceProjection<'a>>),
+    UndoConfirm(&'a undo::ConfirmDialog),
     Month(MonthScreenModel),
     Week(Box<WeekScreenModel>),
     Day(DayScreenModel),
@@ -756,6 +766,14 @@ impl<'a> ScreenModel<'a> {
                 marked: 0,
                 hidden_marks: 0,
             },
+            ScreenData::WorkspaceViews(picker) => Content::WorkQuery {
+                display: picker.display(),
+                chooser: true,
+                marked: 0,
+                hidden_marks: 0,
+            },
+            ScreenData::WorkItemEdit(form) => Content::WorkItemEdit(form.model()),
+            ScreenData::UndoConfirm(dialog) => Content::UndoConfirm(dialog),
             ScreenData::WorkItemEvidence(viewport, text) => {
                 Content::WorkItemEvidence { viewport, text }
             }
@@ -835,6 +853,14 @@ impl<'a> ScreenModel<'a> {
                 timezone,
                 &state.keymap,
             )),
+            ViewRows::TaskWorkspace => {
+                Content::TaskWorkspace(Box::new(state.pane_workspace().project(
+                    state.workspace_outline.as_deref(),
+                    &state.keymap,
+                    state.view,
+                    !state.undo_stack.is_empty(),
+                )))
+            }
         }
     }
 }

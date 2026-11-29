@@ -1,4 +1,5 @@
 mod schedule;
+mod task_workspace;
 mod workflow;
 
 use ratatui::{
@@ -88,6 +89,19 @@ pub(super) fn draw(frame: &mut Frame<'_>, model: &ScreenModel<'_>, theme: Theme)
         frame.render_widget(Paragraph::new(chrome.feedback.as_str()), feedback);
     }
     let hint = match &model.content {
+        Content::TaskWorkspace(workspace) => {
+            task_workspace::draw(frame, body, workspace, theme);
+            std::iter::once(&workspace.hint)
+                .chain(&workspace.compact_hints)
+                .find(|hint| Line::raw(hint.as_str()).width() < usize::from(footer.width))
+                .map_or("", String::as_str)
+        }
+        Content::UndoConfirm(dialog) => {
+            dialog
+                .viewport
+                .draw(frame, body, " Undo WorkItem ", &dialog.text, theme);
+            "Enter undo · Esc cancel"
+        }
         Content::Menu {
             title,
             viewport,

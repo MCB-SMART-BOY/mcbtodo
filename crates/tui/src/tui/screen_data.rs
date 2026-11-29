@@ -8,7 +8,8 @@ use mcbtodo_domain::Id;
 
 use super::{
     Overlay, State, View, Workspace, creation, deadline, graph, picker, registry,
-    review::ReviewViewport, saved_views, settings, time_block, work_query, workflow,
+    review::ReviewViewport, saved_views, settings, task_workspace, time_block, undo,
+    work_item_edit, work_query, workflow,
 };
 
 pub(super) enum ScreenData<'a> {
@@ -29,6 +30,9 @@ pub(super) enum ScreenData<'a> {
     WorkItemEvidence(&'a ReviewViewport, &'a str),
     WorkQuery(&'a work_query::Panel),
     SavedViews(&'a saved_views::Picker),
+    WorkspaceViews(&'a task_workspace::SavedViewChooser),
+    WorkItemEdit(&'a work_item_edit::Form),
+    UndoConfirm(&'a undo::ConfirmDialog),
 }
 
 pub(super) enum ViewRows {
@@ -41,6 +45,7 @@ pub(super) enum ViewRows {
     Graph(Rc<[graph::Node]>),
     Timeline(Vec<CalendarItem>),
     Workflow,
+    TaskWorkspace,
 }
 
 impl<'a> ScreenData<'a> {
@@ -62,6 +67,7 @@ impl<'a> ScreenData<'a> {
                                     Some(registry::WorkFocus {
                                         row: state.row,
                                         id: row.id,
+                                        title: row.title.clone(),
                                         revision: row.revision.clone(),
                                         status: item.status,
                                         source: item.source,
@@ -98,6 +104,9 @@ impl<'a> ScreenData<'a> {
             }
             Overlay::WorkQuery(panel) => Self::WorkQuery(panel),
             Overlay::SavedViews(picker) => Self::SavedViews(picker),
+            Overlay::WorkspaceViews(picker) => Self::WorkspaceViews(picker),
+            Overlay::WorkItemEdit(form) => Self::WorkItemEdit(form),
+            Overlay::UndoConfirm { dialog, .. } => Self::UndoConfirm(dialog),
             Overlay::Command { .. } => unreachable!("command prompts never nest"),
             Overlay::Help(viewport) => Self::Help(
                 viewport,
@@ -124,6 +133,7 @@ impl ViewRows {
             View::Graph => Self::Graph(state.graph_nodes(vault)?),
             View::Timeline => Self::Timeline(state.calendar_entries(vault, View::Timeline)?),
             View::Workflow => Self::Workflow,
+            View::Tasks | View::Projects => Self::TaskWorkspace,
         })
     }
 }

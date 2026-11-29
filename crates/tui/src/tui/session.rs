@@ -180,8 +180,10 @@ pub fn run(
             }
             redraw |= state.poll_outline(&mut vault);
             redraw |= state.poll_work_query(&vault, paths);
+            redraw |= state.poll_task_workspace(&vault, paths);
             screen.set_command_paste(
                 matches!(state.overlay, Overlay::Command { .. })
+                    || matches!(state.overlay, Overlay::WorkItemEdit(_))
                     || matches!(&state.overlay, Overlay::WorkQuery(panel) if panel.edit.is_some()),
             )?;
             redraw |= state
@@ -196,6 +198,7 @@ pub fn run(
             if (local_watcher.is_some()
                 || connected
                 || state.workflow.has_pending_operation()
+                || state.view.uses_task_workspace()
                 || matches!(state.overlay.under_command(), Overlay::WorkQuery(_)))
                 && !event::poll(Duration::from_millis(50))?
             {
@@ -253,6 +256,17 @@ pub fn run(
                 }
                 Action::PatchWorkItem(submission) => {
                     state.patch_work_item(root, &mut vault, paths, submission);
+                }
+                Action::Undo(entry) => state.execute_undo(root, &mut vault, paths, entry),
+                Action::OpenWorkspaceViews => state.open_workspace_views(paths),
+                Action::WorkspaceSavedView(id) => {
+                    state.message = match state
+                        .pane_workspace_mut()
+                        .open_saved_view(paths, id.as_deref())
+                    {
+                        Ok(message) => message,
+                        Err(error) => format!("Saved View unavailable · {error:#}"),
+                    };
                 }
                 Action::EditWorkItemDependency { id, revision, edit } => {
                     state.edit_work_item_dependency(root, &mut vault, paths, id, revision, edit);

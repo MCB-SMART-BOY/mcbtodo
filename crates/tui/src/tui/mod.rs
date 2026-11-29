@@ -16,9 +16,11 @@ mod screen_data;
 mod screen_model;
 mod session;
 mod settings;
+mod task_workspace;
 mod theme;
 mod time_block;
 mod timeline;
+mod undo;
 mod watch;
 mod work_item_batch;
 mod work_item_edit;
@@ -69,6 +71,8 @@ enum View {
     Timeline,
     Workflow,
     Inbox,
+    Tasks,
+    Projects,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -121,7 +125,7 @@ fn focus_date(focus: FocusIdentity, timezone: chrono_tz::Tz) -> Option<NaiveDate
 }
 
 impl View {
-    const ALL: [Self; 9] = [
+    const ALL: [Self; 11] = [
         Self::Month,
         Self::Week,
         Self::Day,
@@ -131,6 +135,8 @@ impl View {
         Self::Timeline,
         Self::Workflow,
         Self::Inbox,
+        Self::Tasks,
+        Self::Projects,
     ];
 
     fn label(self) -> &'static str {
@@ -144,11 +150,17 @@ impl View {
             Self::Timeline => "Timeline",
             Self::Workflow => "Workflow",
             Self::Inbox => "Inbox",
+            Self::Tasks => "Tasks",
+            Self::Projects => "Projects",
         }
     }
 
     fn uses_dates(self) -> bool {
         matches!(self, Self::Month | Self::Week | Self::Day | Self::Agenda)
+    }
+
+    fn uses_task_workspace(self) -> bool {
+        matches!(self, Self::Tasks | Self::Projects)
     }
 
     fn saved_name(self) -> &'static str {
@@ -162,6 +174,8 @@ impl View {
             Self::Timeline => "timeline",
             Self::Workflow => "workflow",
             Self::Inbox => "inbox",
+            Self::Tasks => "tasks",
+            Self::Projects => "projects",
         }
     }
 
@@ -195,6 +209,12 @@ enum Overlay {
     Space(review::ReviewViewport),
     WorkQuery(work_query::Panel),
     SavedViews(saved_views::Picker),
+    WorkspaceViews(task_workspace::SavedViewChooser),
+    WorkItemEdit(work_item_edit::Form),
+    UndoConfirm {
+        dialog: Box<undo::ConfirmDialog>,
+        previous: Box<Overlay>,
+    },
     Settings(settings::Form),
     Views(review::ReviewViewport),
     Time,
@@ -284,6 +304,9 @@ enum Action {
         edit: WorkItemPlanningEdit,
     },
     PatchWorkItem(work_item_edit::Submission),
+    Undo(undo::UndoEntry),
+    WorkspaceSavedView(Option<String>),
+    OpenWorkspaceViews,
     EditWorkItemDependency {
         id: Id,
         revision: String,
@@ -328,6 +351,10 @@ struct State {
     graph_nodes: RefCell<Option<Rc<[graph::Node]>>>,
     proposals: proposal_review::Review,
     work_queries: work_query::Loader,
+    task_workspace: task_workspace::WorkspaceState,
+    project_workspace: task_workspace::WorkspaceState,
+    workspace_outline: Option<Rc<[OutlineItem]>>,
+    undo_stack: undo::UndoStack,
     workflow: workflow::State,
     keymap: keymap::Keymap,
     pending_keys: Option<(registry::Mode, keymap::KeyScope, keymap::Sequence)>,
@@ -357,6 +384,10 @@ impl State {
             graph_nodes: RefCell::new(None),
             proposals: proposal_review::Review::default(),
             work_queries: work_query::Loader::default(),
+            task_workspace: task_workspace::WorkspaceState::default(),
+            project_workspace: task_workspace::WorkspaceState::projects(),
+            workspace_outline: None,
+            undo_stack: undo::UndoStack::default(),
             workflow: workflow::State::default(),
             keymap: keymap::Keymap::default(),
             pending_keys: None,
@@ -367,6 +398,22 @@ impl State {
             has_timezone_override: false,
             message: String::new(),
             vault_warning: None,
+        }
+    }
+
+    fn pane_workspace(&self) -> &task_workspace::WorkspaceState {
+        if self.view == View::Projects {
+            &self.project_workspace
+        } else {
+            &self.task_workspace
+        }
+    }
+
+    fn pane_workspace_mut(&mut self) -> &mut task_workspace::WorkspaceState {
+        if self.view == View::Projects {
+            &mut self.project_workspace
+        } else {
+            &mut self.task_workspace
         }
     }
 
@@ -513,6 +560,12 @@ impl State {
     }
 
     fn selected_focus(&self, vault: &Workspace) -> Option<FocusIdentity> {
+        if self.view.uses_task_workspace() {
+            return self
+                .pane_workspace()
+                .selected_document_id()
+                .map(FocusIdentity::Document);
+        }
         self.row_focuses(vault).get(self.row).copied()
     }
 
@@ -523,7 +576,9 @@ impl State {
 
     fn try_row_focuses(&self, vault: &Workspace) -> Result<Vec<FocusIdentity>> {
         let calendar = match self.view {
-            View::Month | View::Week | View::Workflow => return Ok(Vec::new()),
+            View::Month | View::Week | View::Workflow | View::Tasks | View::Projects => {
+                return Ok(Vec::new());
+            }
             View::Day => self.day_entries(vault),
             View::Agenda => self.agenda(vault),
             View::Timeline => self.calendar_entries(vault, View::Timeline),
@@ -692,7 +747,7 @@ impl State {
                 None => self.message = "Select a Project, Task or WorkUnit first".into(),
             },
             Command::EditWorkItemPlanning(edit) => {
-                if let Some(row) = self.selected_work_item(vault, true) {
+                if let Some(row) = self.selected_native_work_item(vault) {
                     return Action::EditWorkItemPlanning {
                         id: row.id,
                         revision: row.revision,
@@ -701,7 +756,7 @@ impl State {
                 }
             }
             Command::EditWorkItemDependency(edit) => {
-                if let Some(row) = self.selected_work_item(vault, true) {
+                if let Some(row) = self.selected_native_work_item(vault) {
                     return Action::EditWorkItemDependency {
                         id: row.id,
                         revision: row.revision,
@@ -830,6 +885,7 @@ impl State {
                 self.message.clear();
                 self.overlay = Overlay::CreateForm(creation::Form::work_item(None));
             }
+            Command::Workspace(id) => return self.execute_workspace(id),
             Command::View(view) => {
                 self.switch(view, vault);
                 self.message.clear();
@@ -1019,6 +1075,38 @@ impl State {
         }
         let selection_mode = self.selection_mode();
         match &mut self.overlay {
+            Overlay::WorkspaceViews(chooser) => {
+                match key.code {
+                    KeyCode::Esc => self.overlay = Overlay::None,
+                    KeyCode::Enter if key.kind == KeyEventKind::Press => {
+                        let selected = chooser.selected_id().map(str::to_owned);
+                        self.overlay = Overlay::None;
+                        return WorkspaceSavedView(selected);
+                    }
+                    code => chooser.navigate(code),
+                }
+                return Continue;
+            }
+            Overlay::WorkItemEdit(form) => {
+                if key.code == KeyCode::Esc {
+                    self.overlay = Overlay::None;
+                } else if key.kind == KeyEventKind::Press || key.code != KeyCode::Enter {
+                    return form.handle(key.code, vault.timezone());
+                }
+                return Continue;
+            }
+            Overlay::UndoConfirm { dialog, previous } => {
+                match key.code {
+                    KeyCode::Esc => self.overlay = std::mem::take(previous.as_mut()),
+                    KeyCode::Enter if key.kind == KeyEventKind::Press => {
+                        let entry = dialog.entry.clone();
+                        self.overlay = std::mem::take(previous.as_mut());
+                        return Undo(entry);
+                    }
+                    code => dialog.viewport.scroll(code),
+                }
+                return Continue;
+            }
             Overlay::Settings(form) => {
                 self.message.clear();
                 match form.handle(key.code) {
@@ -1281,6 +1369,11 @@ impl State {
                 }
                 return Continue;
             }
+            Overlay::CreateForm(_)
+                if key.code == KeyCode::Enter && key.kind != KeyEventKind::Press =>
+            {
+                return Continue;
+            }
             Overlay::CreateForm(form) => {
                 if let Some(action) = form.handle(key.code, &mut self.message) {
                     return action;
@@ -1352,6 +1445,9 @@ impl State {
             && let Some(action) = self.handle_workflow(key, vault)
         {
             return action;
+        }
+        if self.view.uses_task_workspace() {
+            return self.handle_panes(key, vault);
         }
         match key.code {
             KeyCode::Char('t') if self.view == View::Inbox => {
@@ -1458,6 +1554,17 @@ impl State {
 
     fn navigate(&mut self, id: registry::CommandId, vault: &Workspace) {
         use registry::CommandId::{Down, Left, Right, Up};
+        if self.view.uses_task_workspace() {
+            let code = match id {
+                Left => KeyCode::Left,
+                Right => KeyCode::Right,
+                Up => KeyCode::Up,
+                Down => KeyCode::Down,
+                _ => return,
+            };
+            self.navigate_panes(code);
+            return;
+        }
         match id {
             Left | Right if self.view.uses_dates() || self.view == View::Timeline => {
                 self.change_day(if id == Left { -1 } else { 1 });
@@ -1495,7 +1602,7 @@ impl State {
                     self.document_id = Some(id);
                 }
             }
-            View::Workflow => {}
+            View::Workflow | View::Tasks | View::Projects => {}
         }
     }
 
@@ -1575,10 +1682,16 @@ impl State {
     }
 
     fn source(&self, vault: &Workspace) -> Result<Option<PathBuf>> {
-        let Some(focus) = self.try_row_focuses(vault)?.get(self.row).copied() else {
+        let selected = if self.view.uses_task_workspace() {
+            self.pane_workspace().selected_document_id()
+        } else {
+            self.try_row_focuses(vault)?
+                .get(self.row)
+                .map(|focus| focus.document_id())
+        };
+        let Some(id) = selected else {
             return Ok(None);
         };
-        let id = focus.document_id();
         match vault {
             Workspace::Daemon { views, .. } => views.document_source(id).map(Some),
             Workspace::Local(vault) => Ok(vault.source(id).map(Path::to_owned)),
@@ -1586,6 +1699,9 @@ impl State {
     }
 
     fn selected_document(&self, vault: &Workspace) -> Option<Id> {
+        if self.view.uses_task_workspace() {
+            return self.pane_workspace().selected_document_id();
+        }
         if self.view == View::Graph {
             return self
                 .graph_nodes(vault)
@@ -1607,10 +1723,16 @@ impl State {
                 .filter(|row| eligible(row))
                 .map(|row| row.id));
         }
-        let Some(&focus) = self.try_row_focuses(vault)?.get(self.row) else {
+        let selected = if self.view.uses_task_workspace() {
+            self.pane_workspace().selected_document_id()
+        } else {
+            self.try_row_focuses(vault)?
+                .get(self.row)
+                .map(|focus| focus.document_id())
+        };
+        let Some(id) = selected else {
             return Ok(None);
         };
-        let id = focus.document_id();
         let eligible = match vault {
             Workspace::Daemon { .. } => vault
                 .outline_for_action()?
@@ -1641,6 +1763,11 @@ impl State {
     ) -> Result<Option<creation::WorkItemDestination>> {
         use mcbtodo_domain::WorkItemPlacement;
 
+        if self.view.uses_task_workspace() {
+            return self
+                .pane_workspace()
+                .quick_capture_destination(self.workspace_outline.as_deref());
+        }
         if self.view != View::Outline {
             return Ok(None);
         }
@@ -1741,49 +1868,74 @@ impl State {
         revision: String,
         status: WorkItemStatus,
     ) {
-        let result = match vault {
-            Workspace::Daemon { .. } => {
-                mcbtodo_client::daemon_client::set_work_item_status(paths, id, revision, status)
-                    .map(|(_, synced)| synced)
-                    .map_err(anyhow::Error::from)
+        let before = self
+            .view
+            .uses_task_workspace()
+            .then(|| self.pane_workspace().focused_work_focus())
+            .flatten()
+            .filter(|work| work.id == id && work.revision == revision);
+        let result = undo::Mutation::Status(status).write(root, vault, paths, id, &revision);
+        if let (Some(work), Ok((new_revision, _))) = (&before, &result) {
+            if self.pane_workspace().effective_primary_pane() == task_workspace::Pane::Board {
+                self.pane_workspace_mut().focus_board_card(id, status);
             }
-            Workspace::Local(local) => match VaultCommands::new(root, local.timezone())
-                .set_work_item_status(id, &revision, status, true)
+            if work.source == WorkItemSource::Native
+                && work.status.is_active()
+                && status != work.status
+                && status.can_transition_to(work.status)
+                && new_revision != &revision
             {
-                Ok(_) => Ok(true),
-                Err(WriteError::PublishedButNotSynced { .. }) => Ok(false),
-                Err(error) => Err(error.into()),
-            },
-        };
-        self.finish_work_item_write(root, vault, result, status.as_str());
+                self.undo_stack.push(undo::UndoEntry {
+                    id,
+                    title: work.title.clone(),
+                    revision: new_revision.clone(),
+                    before_revision: revision.clone(),
+                    summary: format!("{} → {}", work.status.as_str(), status.as_str()),
+                    inverse: undo::Mutation::Status(work.status),
+                });
+            }
+        }
+        self.finish_work_item_write(
+            root,
+            vault,
+            result
+                .map(|(_, synced)| synced)
+                .map_err(anyhow::Error::from),
+            status.as_str(),
+        );
     }
 
-    fn selected_work_item(&mut self, vault: &Workspace, native: bool) -> Option<OutlineItem> {
-        if self.view == View::Outline {
+    fn selected_native_work_item(&mut self, vault: &Workspace) -> Option<registry::WorkFocus> {
+        let focused = if self.view.uses_task_workspace() {
+            self.pane_workspace().focused_work_focus()
+        } else if self.view == View::Outline {
             match self.outline_rows(vault) {
-                Ok(rows) => {
-                    if let Some(row) = rows.get(self.row)
-                        && row
-                            .work_item
-                            .as_ref()
-                            .is_some_and(|item| !native || item.source == WorkItemSource::Native)
-                    {
-                        return Some(row.clone());
-                    }
-                }
+                Ok(rows) => rows.get(self.row).and_then(|row| {
+                    let item = row.work_item.as_ref()?;
+                    Some(registry::WorkFocus {
+                        id: row.id,
+                        row: self.row,
+                        title: row.title.clone(),
+                        revision: row.revision.clone(),
+                        status: item.status,
+                        source: item.source,
+                    })
+                }),
                 Err(error) => {
                     self.message = format!("Cannot load Outline · {error:#}");
                     return None;
                 }
             }
-        }
-        self.message = if native {
-            "Select a native WorkItem in Outline first"
         } else {
-            "Select a WorkItem in Outline first"
-        }
-        .into();
-        None
+            None
+        };
+        focused
+            .filter(|work| work.source == WorkItemSource::Native)
+            .or_else(|| {
+                self.message =
+                    "Select a native WorkItem in Tasks, Projects or Outline first".into();
+                None
+            })
     }
 
     fn edit_work_item_planning(
@@ -1960,6 +2112,9 @@ impl State {
     }
 
     fn invalidate_work_query(&mut self) {
+        self.task_workspace.invalidate();
+        self.project_workspace.invalidate();
+        self.workspace_outline = None;
         if let Overlay::WorkQuery(panel) = self.overlay.under_command_mut() {
             panel.invalidate(&mut self.work_queries);
         }
@@ -1992,6 +2147,10 @@ impl State {
     }
 
     fn paste_command(&mut self, text: &str) {
+        if let Overlay::WorkItemEdit(form) = &mut self.overlay {
+            form.paste(text);
+            return;
+        }
         if let Overlay::WorkQuery(panel) = &mut self.overlay
             && let Some(form) = &mut panel.edit
         {
@@ -3428,6 +3587,8 @@ mod tests {
             "l Outline",
             "g Graph",
             "i Inbox",
+            "s Tasks",
+            "p Projects",
             "f Workflow",
         ] {
             press(&mut state, KeyCode::Down);
