@@ -41,6 +41,8 @@ implementation and its tests, then update the affected documents together.
   review expectations for Cargo and GitHub Actions updates.
 - [Runnable examples](../examples/README.md): release checks in a Vault and
   the page-table check workflow.
+- [Case 4 offline research workflow fixture](../tests/fixtures/workflow-case4/README.md)
+  covers the synthetic square-series experiment and joint-candidate replay.
 - [Documentation workflow](../.agents/workflows/documentation.md):
   documentation ownership, evidence, and synchronization rules.
 - [Architecture workflow](../.agents/workflows/architecture.md): scenario-led

@@ -2604,3 +2604,10 @@ visible and hidden targets) with zero writes and fresh retry across mixed v1/v2
 records, cycle/wrong-Project/archived rejections, subtree moves with descendant
 inheritance, and recovery verified after reopening a fresh PTY.
 [Report and logs](../evidence/workitem-batch-move-recovery/report.md)
+
+## Case 4 offline research workflow (2026-11-29)
+
+The synthetic square-series fixture exercises the published Workflow through
+the CLI, Daemon, sandbox Worker and offline Unix Agent. The acceptance
+capture records the tested revision, raw traces, process exits and replay
+results. [Fixture and joint-candidate replay](../tests/fixtures/workflow-case4/README.md).
