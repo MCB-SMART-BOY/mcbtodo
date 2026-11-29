@@ -190,6 +190,8 @@ walk() {
   # Fresh single-key completion on the refreshed revision succeeds, and repeated presses write nothing.
   text "$complete"
   frame 21-completed 'WorkItem · completed'
+  # The write acknowledgement can arrive before the asynchronous Outline row.
+  frame 21-completed-row "$title  [completed]"
   sha256sum "$item_md" > "$out/after-complete.sha256"
   query 22-after "$mode"
   text "$complete$complete"

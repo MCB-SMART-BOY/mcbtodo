@@ -331,6 +331,7 @@ walk() {
     frame 49-small '>         ○ 测量 46'
     "${pty[@]}" resize-window -t pane -x 110 -y 52
     frame 49-restored '▶[2] Tree'
+    rg -qF '>         ○ 测量 46' "$out/49-restored.screen"
     diff -u <(rg -o '测量 [0-9]+' "$out/49-scrolled.screen") \
         <(rg -o '测量 [0-9]+' "$out/49-restored.screen")
     keys Space u s
