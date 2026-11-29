@@ -1,0 +1,29 @@
+schema: mcbtodo.workflow/v1
+id: synthetic-measurement
+name: Synthetic measurement
+entry: measure
+nodes:
+  measure:
+    kind: script
+    runner: bash
+    source: measure.sh
+    timeout_seconds: 5
+    capabilities: []
+    inputs: {samples: integer}
+    outputs: {total: integer}
+  check: {kind: condition, equals: 36}
+  report: {kind: action, action: report.create}
+  below: {kind: action, action: report.create}
+  diagnostic: {kind: action, action: report.create}
+edges:
+  - {from: measure, to: check}
+  - {from: measure, to: diagnostic, when: failure}
+  - {from: check, to: report, when: "true"}
+  - {from: check, to: below, when: "false"}
+bindings:
+  - {from: {node: measure, port: total}, to: {node: check, port: value}}
+literals:
+  - {to: {node: measure, port: samples}, value: 12}
+  - {to: {node: report, port: summary}, value: "# Synthetic measurement verified"}
+  - {to: {node: below, port: summary}, value: "# Unexpected measurement"}
+  - {to: {node: diagnostic, port: summary}, value: "# Measurement rejected"}
