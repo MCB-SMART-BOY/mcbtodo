@@ -1,0 +1,14 @@
+   Compiling mcbtodo-workflow v0.1.0 (/home/example/orca/workspaces/mcbtodo/phase5-workflow-typed-query/crates/workflow)
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 1.33s
+     Running tests/v2_types_and_expr.rs (target/debug/build/mcbtodo-workflow/aca3a263dbf91442/out/v2_types_and_expr-aca3a263dbf91442)
+
+running 7 tests
+test closed_record_version_field_and_reference_validation_reject_invalid_values ... ok
+test expression_compiler_and_evaluator_reject_unknown_fields_coercions_leaks_and_budgets ... ok
+test canonical_decoder_rejects_duplicate_keys_invalid_utf8_overflow_and_bounds ... ok
+test canonical_codec_round_trips_all_v2_types_deterministically ... ok
+test restricted_expressions_classify_rows_with_explicit_inputs_and_enforce_safety ... ok
+test expression_supports_entity_artifact_option_list_aggregates_and_ast_budgets ... ok
+test v2_action_registry_pins_work_query_v1_contract_and_rejects_unauthorized_calls ... ok
+
+test result: ok. 7 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s

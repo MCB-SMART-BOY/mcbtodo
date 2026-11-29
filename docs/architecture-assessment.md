@@ -2604,3 +2604,29 @@ visible and hidden targets) with zero writes and fresh retry across mixed v1/v2
 records, cycle/wrong-Project/archived rejections, subtree moves with descendant
 inheritance, and recovery verified after reopening a fresh PTY.
 [Report and logs](../evidence/workitem-batch-move-recovery/report.md)
+
+## Workflow v2 typed system and `work.query@1` read adapter (2026-11-29)
+
+On Linux AArch64 (`28d2b6ea9dcc652e2f8874c6dc9a2479b86f13da`, based on
+`8518291289b79f4d3c6bf3c532b9f57cc331598a`), `mcbtodo-workflow::v2` adds
+explicit v2 types (`Bool`, `I64`, `String`, `Uuid`, `Date`, `Instant`,
+bounded `Duration`, `Option<T>`, `List<T>`, closed versioned
+`Record<schema@version>`, `EntityRef<kind>`, and `ArtifactRef`), a
+deterministic canonical codec rejecting invalid UTF-8, duplicate keys, unknown
+fields, overflow, and depth/length/byte budgets, a strictly typed restricted
+expression compiler/evaluator with explicit clock input, sensitive-field leak
+checks, and step/memory budgets, and the `work.query@1` typed Action contract.
+`mcbtodo-application::workflow_v2` provides the executable read-only
+`work.query@1` adapter over Phase 2 `work_query::query_work_items`, enforcing
+`WorkspaceRead` capability, fixed `as_of`/timezone, bounded pages (≤50 rows,
+≤32 KiB), optional effective-Project narrowing, and `SnapshotReplay`
+fingerprint checks without modifying Vault bytes.
+
+`cargo xtask check` passed 844 workspace tests (0 failed, 0 ignored), example
+Vault validation passed, and `smoke-workflow-history`, `smoke-action-registry`,
+and `smoke-effect-receipts` (with `TMPDIR=/tmp`) all passed with exit 0,
+confirming legacy v1 workflow, Action, approval, and Effect Intent/Receipt
+gates remain intact. v2 DSL/IR publication, `workflow-versioned.sqlite3`, and
+`ForEach`/`Join`/`Wait` runtime execution remain for the formal v2 publication
+and execution task.
+[Report, real outputs, and logs](../evidence/phase5-workflow-typed-query/report.md)

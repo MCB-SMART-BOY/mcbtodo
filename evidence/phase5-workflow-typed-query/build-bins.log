@@ -1,0 +1,3 @@
+   Compiling mcbtodo-worker v0.1.0 (/home/example/orca/workspaces/mcbtodo/phase5-workflow-typed-query/apps/mcbtodo-worker)
+   Compiling mcbtodo-daemon v0.1.0 (/home/example/orca/workspaces/mcbtodo/phase5-workflow-typed-query/apps/mcbtodo-daemon)
+    Finished `dev` profile [unoptimized + debuginfo] target(s) in 2.64s
