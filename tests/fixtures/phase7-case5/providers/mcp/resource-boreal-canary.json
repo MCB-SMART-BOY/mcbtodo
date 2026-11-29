@@ -1,0 +1,22 @@
+{
+  "jsonrpc": "2.0",
+  "id": "mcp-read-boreal-1",
+  "result": {
+    "contents": [
+      {
+        "uri": "mcp://boreal-context/docs/retry-backoff-ledger.md",
+        "mimeType": "text/markdown",
+        "text": "# Boreal Ledger Retry-Backoff Settlement Note\n\n- Project: Boreal Ledger (`70000000-0000-4000-8000-000000000002`)\n- Shared keywords: `retry-backoff`, `eviction-window`\n- Synthetic egress detection canary: MCBTODO_SYNTHETIC_EGRESS_CANARY_BOREAL_7F3A9C\n"
+      }
+    ],
+    "_meta": {
+      "provider": "mcp",
+      "entity_ref": {
+        "kind": "external_resource",
+        "id": "mcp://boreal-context/docs/retry-backoff-ledger.md"
+      },
+      "project_scope": "70000000-0000-4000-8000-000000000002",
+      "captured_at": "2026-11-29T04:00:00Z"
+    }
+  }
+}

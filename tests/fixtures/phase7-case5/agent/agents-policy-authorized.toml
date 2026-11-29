@@ -1,0 +1,10 @@
+timeout_seconds = 30
+max_output_bytes = 4096
+
+[providers]
+unix_socket = "state/case5-offline-agent.sock"
+
+[[allow]]
+capability = "case5_plan_from_context"
+revision = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+provider = "unix_socket"

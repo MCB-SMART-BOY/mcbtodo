@@ -1,0 +1,104 @@
+{
+  "schema": "mcbtodo.phase7.agent-job/v1-fixture",
+  "job_id": "74000000-0000-4000-8000-000000000001",
+  "capability": "case5_plan_from_context",
+  "authorized_revision": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+  "project_scope": "70000000-0000-4000-8000-000000000001",
+  "target_work_item_id": "71000000-0000-4000-8000-000000000001",
+  "frozen_clock": "2026-11-29T04:00:00Z",
+  "objective": "Produce a bounded implementation plan, Evidence summary, and approval-gated ChangeSet for Issue #142 in Project Atlas Cache.",
+  "allowed_tools": [
+    "context.read",
+    "proposal.draft_changeset"
+  ],
+  "context_budget": {
+    "max_items": 8,
+    "max_bytes": 8192
+  },
+  "execution_budget": {
+    "max_attempts": 4,
+    "cumulative_seconds": 60,
+    "timeout_seconds": 30,
+    "max_output_bytes": 4096
+  },
+  "approval_policy": {
+    "require_explicit_approval": true,
+    "writes_before_approval": "forbidden"
+  },
+  "context_snapshot": {
+    "snapshot_id": "74000000-0000-4000-8000-000000000010",
+    "project_id": "70000000-0000-4000-8000-000000000001",
+    "query_keywords": [
+      "retry-backoff",
+      "eviction-window"
+    ],
+    "items": [
+      {
+        "entity_ref": {
+          "kind": "project",
+          "id": "70000000-0000-4000-8000-000000000001"
+        },
+        "provider": "markdown_vault",
+        "source_path": "vault/projects/atlas-cache/project.md",
+        "raw_sha256": "88f6baa75fd68eed4926824ffb8e5efa8b95738083ccd9750e61b13dea246cd2",
+        "summary": "Atlas Cache code project tracking retry-backoff and eviction-window."
+      },
+      {
+        "entity_ref": {
+          "kind": "work_item",
+          "id": "71000000-0000-4000-8000-000000000001"
+        },
+        "provider": "markdown_vault",
+        "source_path": "vault/work-items/71000000-0000-4000-8000-000000000001.md",
+        "raw_sha256": "4d809881a0e2d8cedb3fb0a435b61b9906b07f9ad745acb5533660345eba81ac",
+        "status": "todo",
+        "readiness": "ready",
+        "summary": "Fix retry-backoff jitter cap for Issue #142 (depends_on completed baseline 71000000-0000-4000-8000-000000000002)."
+      },
+      {
+        "entity_ref": {
+          "kind": "github_issue",
+          "id": "github:mcbtodo-fixture/atlas-cache#142"
+        },
+        "provider": "github",
+        "source_path": "providers/github/issue-142.json",
+        "raw_sha256": "9b8a47f7b1596103afeeac7835ab54b01ac73aca5f5fe33410ce7d0532b16848",
+        "summary": "Issue #142: clamp post-jitter retry-backoff delay to min(max_ms, eviction_window_ms) at commit db50d2f6960b7b49e347876e714a51da5d2aaae2."
+      },
+      {
+        "entity_ref": {
+          "kind": "git_commit",
+          "id": "git:mcbtodo-fixture/atlas-cache@db50d2f6960b7b49e347876e714a51da5d2aaae2"
+        },
+        "provider": "git",
+        "repository": "repos/atlas-cache",
+        "commit_sha": "db50d2f6960b7b49e347876e714a51da5d2aaae2",
+        "tree_sha": "df1628b3373cd7b906e7a7ce247f93c85782b080",
+        "files": [
+          {
+            "path": "src/retry_backoff.rs",
+            "git_blob_sha": "9374edbc6f886c2d181b1820efdc8ec021ead937",
+            "raw_sha256": "79c47c7c921e39d866aebee6c6b467b89bf6f495a071d672287babcad0a42c7b",
+            "excerpt": "pub fn compute_backoff_ms(&self, attempt: u32, jitter_ms: u64) -> u64 { let shift = attempt.min(16); let clamped = self.base_ms.saturating_mul(1u64 << shift).min(self.max_ms); clamped.saturating_add(jitter_ms) }"
+          },
+          {
+            "path": "tests/retry_backoff_test.rs",
+            "git_blob_sha": "464390d5f198f7752694d53399f6ca3e6cb4b171",
+            "raw_sha256": "5fa78e0d8254e651a69d5a2bb857fa1eaddee003ee266e85f985fc136c3430c4",
+            "excerpt": "fn retry_backoff_respects_eviction_window_cap() { let cap = 250u64; assert!(cap <= 500); }"
+          }
+        ]
+      },
+      {
+        "entity_ref": {
+          "kind": "external_resource",
+          "id": "mcp://atlas-context/docs/retry-backoff-spec.md"
+        },
+        "provider": "mcp",
+        "source_path": "providers/mcp/resource-atlas-spec.json",
+        "raw_sha256": "cbe6a0fcfa11ccb1990d8f413824e7c2bf4eaa2592c8a3d56f34f5138deeeb1d",
+        "summary": "Spec invariant: compute_backoff_ms must clamp post-jitter sum against min(max_ms, eviction_window_ms)."
+      }
+    ]
+  }
+}

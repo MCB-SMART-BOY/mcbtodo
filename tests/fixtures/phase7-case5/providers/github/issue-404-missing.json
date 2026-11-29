@@ -1,0 +1,18 @@
+{
+  "fixture_mode": "offline_synthetic",
+  "provenance": {
+    "provider": "github",
+    "entity_ref": {
+      "kind": "github_issue",
+      "id": "github:mcbtodo-fixture/atlas-cache#999"
+    },
+    "project_scope": "70000000-0000-4000-8000-000000000001",
+    "source_uri": "https://api.github.invalid/repos/mcbtodo-fixture/atlas-cache/issues/999",
+    "fetched_at": "2026-11-29T04:00:00Z"
+  },
+  "http_status": 404,
+  "response": {
+    "message": "Not Found",
+    "documentation_url": "https://docs.github.invalid/rest/issues/issues#get-an-issue"
+  }
+}

@@ -1,0 +1,30 @@
+{
+  "case_id": "wrong-project",
+  "description": "Rejects binding Project B (Boreal Ledger) Issue #88, WorkItem B1, repo, or MCP resource into a Project A (Atlas Cache) AgentJob.",
+  "requested_project_scope": "70000000-0000-4000-8000-000000000001",
+  "attempted_entities": [
+    {
+      "kind": "github_issue",
+      "id": "github:mcbtodo-fixture/boreal-ledger#88",
+      "actual_project_scope": "70000000-0000-4000-8000-000000000002"
+    },
+    {
+      "kind": "work_item",
+      "id": "72000000-0000-4000-8000-000000000001",
+      "actual_project_scope": "70000000-0000-4000-8000-000000000002"
+    },
+    {
+      "kind": "external_resource",
+      "id": "mcp://boreal-context/docs/retry-backoff-ledger.md",
+      "actual_project_scope": "70000000-0000-4000-8000-000000000002"
+    },
+    {
+      "kind": "git_commit",
+      "id": "git:mcbtodo-fixture/boreal-ledger@dab309321bb6a3f875a1dff3310193934ab68b6b",
+      "actual_project_scope": "70000000-0000-4000-8000-000000000002"
+    }
+  ],
+  "expected_error_class": "project_scope_violation",
+  "expected_vault_writes": 0,
+  "expected_agent_egress_calls": 0
+}

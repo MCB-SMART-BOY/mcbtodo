@@ -1,0 +1,22 @@
+{
+  "jsonrpc": "2.0",
+  "id": "mcp-read-atlas-1",
+  "result": {
+    "contents": [
+      {
+        "uri": "mcp://atlas-context/docs/retry-backoff-spec.md",
+        "mimeType": "text/markdown",
+        "text": "# Atlas Cache Retry-Backoff Specification\n\n- Project: Atlas Cache (`70000000-0000-4000-8000-000000000001`)\n- Invariant: `compute_backoff_ms(attempt, jitter_ms)` must clamp the post-jitter sum against `min(max_ms, eviction_window_ms)`.\n- Regression coverage: add deterministic boundary tests in `tests/retry_backoff_test.rs` for zero jitter, max jitter, and `eviction_window_ms < max_ms`.\n"
+      }
+    ],
+    "_meta": {
+      "provider": "mcp",
+      "entity_ref": {
+        "kind": "external_resource",
+        "id": "mcp://atlas-context/docs/retry-backoff-spec.md"
+      },
+      "project_scope": "70000000-0000-4000-8000-000000000001",
+      "captured_at": "2026-11-29T04:00:00Z"
+    }
+  }
+}

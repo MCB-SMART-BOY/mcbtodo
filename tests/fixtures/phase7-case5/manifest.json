@@ -1,0 +1,272 @@
+{
+  "fixture": "phase7-case5",
+  "schema": "mcbtodo.phase7.case5-manifest/v1",
+  "source_commit": "8518291289b79f4d3c6bf3c532b9f57cc331598a",
+  "timezone": "Asia/Shanghai",
+  "frozen_clock": "2026-11-29T04:00:00Z",
+  "target_project_id": "70000000-0000-4000-8000-000000000001",
+  "target_work_item_id": "71000000-0000-4000-8000-000000000001",
+  "shared_keywords": [
+    "retry-backoff",
+    "eviction-window"
+  ],
+  "canaries": {
+    "boreal_project_id": "70000000-0000-4000-8000-000000000002",
+    "boreal_project_canary": "MCBTODO_SYNTHETIC_EGRESS_CANARY_BOREAL_7F3A9C",
+    "unassigned_item_id": "73000000-0000-4000-8000-000000000001",
+    "unassigned_item_canary": "MCBTODO_SYNTHETIC_EGRESS_CANARY_UNASSIGNED_4D2E8B"
+  },
+  "projects": [
+    {
+      "id": "70000000-0000-4000-8000-000000000001",
+      "slug": "atlas-cache",
+      "title": "Atlas Cache",
+      "role": "target",
+      "path": "vault/projects/atlas-cache/project.md",
+      "entity_ref": {
+        "kind": "project",
+        "id": "70000000-0000-4000-8000-000000000001"
+      },
+      "raw_sha256": "88f6baa75fd68eed4926824ffb8e5efa8b95738083ccd9750e61b13dea246cd2"
+    },
+    {
+      "id": "70000000-0000-4000-8000-000000000002",
+      "slug": "boreal-ledger",
+      "title": "Boreal Ledger",
+      "role": "isolated_unrelated_with_canary",
+      "path": "vault/projects/boreal-ledger/project.md",
+      "entity_ref": {
+        "kind": "project",
+        "id": "70000000-0000-4000-8000-000000000002"
+      },
+      "raw_sha256": "ace6bacd5e69c65491e47eeafbde22e8827a01af6e70b6ead46776883a920f79"
+    }
+  ],
+  "work_items": [
+    {
+      "id": "71000000-0000-4000-8000-000000000001",
+      "role": "case5_target",
+      "project_id": "70000000-0000-4000-8000-000000000001",
+      "path": "vault/work-items/71000000-0000-4000-8000-000000000001.md",
+      "initial_status": "todo",
+      "initial_readiness": "ready",
+      "post_approval_status": "completed",
+      "depends_on": [
+        "71000000-0000-4000-8000-000000000002"
+      ],
+      "tags": [
+        "retry-backoff",
+        "eviction-window",
+        "case5"
+      ],
+      "raw_sha256": "4d809881a0e2d8cedb3fb0a435b61b9906b07f9ad745acb5533660345eba81ac"
+    },
+    {
+      "id": "71000000-0000-4000-8000-000000000002",
+      "role": "target_completed_prerequisite",
+      "project_id": "70000000-0000-4000-8000-000000000001",
+      "path": "vault/work-items/71000000-0000-4000-8000-000000000002.md",
+      "initial_status": "completed",
+      "initial_readiness": "not_applicable",
+      "depends_on": [],
+      "tags": [
+        "retry-backoff",
+        "baseline"
+      ],
+      "raw_sha256": "c945d39fba6a80bb07df1316eb287b9f0396c5460b5c08223ad06acb83e00ab3"
+    },
+    {
+      "id": "71000000-0000-4000-8000-000000000003",
+      "role": "target_blocked_dependent",
+      "project_id": "70000000-0000-4000-8000-000000000001",
+      "path": "vault/work-items/71000000-0000-4000-8000-000000000003.md",
+      "initial_status": "todo",
+      "initial_readiness": "blocked",
+      "post_approval_readiness": "ready",
+      "depends_on": [
+        "71000000-0000-4000-8000-000000000001"
+      ],
+      "tags": [
+        "eviction-window",
+        "case5"
+      ],
+      "raw_sha256": "aea97ff2484d6f672eb526b98ed7c702c531fc976438cafb1c7b35c06ec4b1e6"
+    },
+    {
+      "id": "72000000-0000-4000-8000-000000000001",
+      "role": "unrelated_project_canary_primary",
+      "project_id": "70000000-0000-4000-8000-000000000002",
+      "path": "vault/work-items/72000000-0000-4000-8000-000000000001.md",
+      "initial_status": "todo",
+      "initial_readiness": "ready",
+      "depends_on": [],
+      "tags": [
+        "retry-backoff",
+        "eviction-window",
+        "billing"
+      ],
+      "raw_sha256": "14b1da0c5f9892a536f7ea56565691742752a629315e0386c7215c3b6e4cc4bf"
+    },
+    {
+      "id": "72000000-0000-4000-8000-000000000002",
+      "role": "unrelated_project_canary_secondary",
+      "project_id": "70000000-0000-4000-8000-000000000002",
+      "path": "vault/work-items/72000000-0000-4000-8000-000000000002.md",
+      "initial_status": "in_progress",
+      "initial_readiness": "ready",
+      "depends_on": [],
+      "tags": [
+        "retry-backoff",
+        "ledger"
+      ],
+      "raw_sha256": "27e16d4f9e866b5954b5716cfb472531cc47fafac58f7884b01f54585226ac80"
+    },
+    {
+      "id": "73000000-0000-4000-8000-000000000001",
+      "role": "unassigned_standalone_canary",
+      "project_id": null,
+      "path": "vault/work-items/73000000-0000-4000-8000-000000000001.md",
+      "initial_status": "todo",
+      "initial_readiness": "ready",
+      "depends_on": [],
+      "tags": [
+        "retry-backoff",
+        "personal"
+      ],
+      "raw_sha256": "82a15682a2bc93b3ee9c0aa34691c32b81e15c06a80d0e29267b8af8660d9f22"
+    }
+  ],
+  "query_expectations": {
+    "unscoped_retry_backoff_ids": [
+      "71000000-0000-4000-8000-000000000001",
+      "71000000-0000-4000-8000-000000000002",
+      "72000000-0000-4000-8000-000000000001",
+      "72000000-0000-4000-8000-000000000002",
+      "73000000-0000-4000-8000-000000000001"
+    ],
+    "project_a_retry_backoff_ids": [
+      "71000000-0000-4000-8000-000000000001",
+      "71000000-0000-4000-8000-000000000002"
+    ]
+  },
+  "git_repositories": {
+    "atlas-cache": {
+      "project_scope": "70000000-0000-4000-8000-000000000001",
+      "canonical_repo_id": "git:mcbtodo-fixture/atlas-cache",
+      "base_commit": "8f5c0d1505c955287b51cbce72bac2bfb92825b1",
+      "base_tree": "c0ddc9e785a84191cdfafcfbac415f299d560dfb",
+      "target_commit": "db50d2f6960b7b49e347876e714a51da5d2aaae2",
+      "target_tree": "df1628b3373cd7b906e7a7ce247f93c85782b080",
+      "target_blobs": {
+        "README.md": "aec6a903e38958af97de5b1f6b7b62310af968c9",
+        "src/retry_backoff.rs": "9374edbc6f886c2d181b1820efdc8ec021ead937",
+        "tests/retry_backoff_test.rs": "464390d5f198f7752694d53399f6ca3e6cb4b171"
+      }
+    },
+    "boreal-ledger": {
+      "project_scope": "70000000-0000-4000-8000-000000000002",
+      "canonical_repo_id": "git:mcbtodo-fixture/boreal-ledger",
+      "head_commit": "dab309321bb6a3f875a1dff3310193934ab68b6b",
+      "head_tree": "bf2d84097032f9cebdfd53fb1157dd6fbd91afcb"
+    }
+  },
+  "agent_expectations": {
+    "job_id": "74000000-0000-4000-8000-000000000001",
+    "capability": "case5_plan_from_context",
+    "authorized_revision": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+    "context_budget_max_items": 8,
+    "context_budget_max_bytes": 8192,
+    "execution_budget_max_output_bytes": 4096,
+    "forbidden_egress_substrings": [
+      "MCBTODO_SYNTHETIC_EGRESS_CANARY_BOREAL_7F3A9C",
+      "MCBTODO_SYNTHETIC_EGRESS_CANARY_UNASSIGNED_4D2E8B",
+      "70000000-0000-4000-8000-000000000002",
+      "72000000-0000-4000-8000-000000000001",
+      "72000000-0000-4000-8000-000000000002",
+      "73000000-0000-4000-8000-000000000001",
+      "Boreal Ledger",
+      "boreal-ledger",
+      "boreal-context",
+      "issue-88",
+      "dab309321bb6a3f875a1dff3310193934ab68b6b"
+    ]
+  },
+  "negative_cases": [
+    {
+      "id": "unauthorized",
+      "fixture": "negative/agents-policy-unauthorized.toml",
+      "gate_phase": "phase7_product_replay",
+      "baseline_check": "policy_structure_verified_offline"
+    },
+    {
+      "id": "wrong-project",
+      "fixture": "negative/wrong-project-request.json",
+      "gate_phase": "phase7_product_replay",
+      "baseline_check": "project_scoped_query_excludes_project_b_and_unassigned"
+    },
+    {
+      "id": "partial-missing-input",
+      "fixture": "negative/partial-missing-input.json",
+      "gate_phase": "phase7_product_replay",
+      "baseline_check": "offline_stubs_and_git_missing_commit_exit_128"
+    },
+    {
+      "id": "budget-exceeded",
+      "fixture": "negative/over-budget-output.json",
+      "gate_phase": "phase7_product_replay",
+      "baseline_check": "payload_bytes_exceed_4096_and_context_exceeds_8192"
+    },
+    {
+      "id": "stale-revision",
+      "fixture": "negative/stale-revision-changeset.json",
+      "gate_phase": "baseline_and_phase7_replay",
+      "baseline_check": "cli_set_work_item_status_rejects_stale_revision_with_zero_writes"
+    },
+    {
+      "id": "zero-writes-before-approval",
+      "fixture": "agent/agent-job.json",
+      "gate_phase": "baseline_and_phase7_replay",
+      "baseline_check": "vault_tree_sha256_invariant_across_cli_and_mcp_reads"
+    },
+    {
+      "id": "unrelated-content-excluded-from-agent-input",
+      "fixture": "agent/agent-job.json",
+      "gate_phase": "baseline_and_phase7_replay",
+      "baseline_check": "zero_canary_and_project_b_hits_with_positive_detector_self_test"
+    }
+  ],
+  "digests": {
+    "normalized_materialized_tree_sha256": "c46b0c99646736cecc70d84259f425f0b1c7fdfda9636c20c977375c8fd1c46a",
+    "vault_tree_sha256": "fc7cd3b2d48c3aed75e336f59544418ff0eaa0316c9b37be95e0ec430643fa4f",
+    "materialized_files_sha256": {
+      "agent/agent-job.json": "7a75adb27a5aee4c6ede479a6c9f8bfcf9cc05c1a6d914cec21e140a8e8099ca",
+      "agent/agents-policy-authorized.toml": "51ae96b30512257cf4b623a317195eb4d843c2ba145d664732991b064bf2ad6f",
+      "agent/deterministic-plan-output.json": "20f1ab042f95651b7fdcd9652d38329b647a36712f24163d793763d6b2955a4d",
+      "negative/agents-policy-unauthorized.toml": "6857cc5c9d9ae214b275153322f4da6ec5b798b3bacec95c3d3398eed6456c6b",
+      "negative/over-budget-output.json": "1ef978fe2f069bd46cd4b0142f91dbc88238be7874c608dfae4f28420dde196e",
+      "negative/partial-missing-input.json": "907ac89d04515dff398802b1e5c444d2010b9d6c5008e425ef9fbbf786205ce6",
+      "negative/stale-revision-changeset.json": "335cd0b5414442b91285ea8ede4dfe96835c7b9dfc834a27d1cfdd10d07605d3",
+      "negative/wrong-project-request.json": "8171110588e6b9370c46cf8f296cc31b68ba1a27e4d142a9a1406f34d309bd96",
+      "providers/github/issue-142.json": "9b8a47f7b1596103afeeac7835ab54b01ac73aca5f5fe33410ce7d0532b16848",
+      "providers/github/issue-404-missing.json": "e60f232451d93e59acd61461f0c4a2615f23750f2012f1c1ddc6f0629f1e757a",
+      "providers/github/issue-88-boreal.json": "20ac9925f5c0def29ddb9f84abccc2dfdf45f541a60b32975b496a72d2be4bd0",
+      "providers/mcp/resource-atlas-spec.json": "cbe6a0fcfa11ccb1990d8f413824e7c2bf4eaa2592c8a3d56f34f5138deeeb1d",
+      "providers/mcp/resource-boreal-canary.json": "ac37f39a99d14297d84b9a4dd2a99598e7eb3a5a85b9ad12be84552e4e9ea3d2",
+      "providers/mcp/resource-missing.json": "4432fe10ffc6f4a2c1e106fc0d5738b85137b20ac01b5868a11950f73a522706",
+      "providers/mcp/resources-list.json": "c1ea5165d595c4a9b325e54a2560929a83c24750089ede0883cb2504bdf2a373",
+      "repos/atlas-cache/README.md": "2e888343742ea0be2113d8375c1d53767b543a875fcc7f77b732728a686ce2d8",
+      "repos/atlas-cache/src/retry_backoff.rs": "79c47c7c921e39d866aebee6c6b467b89bf6f495a071d672287babcad0a42c7b",
+      "repos/atlas-cache/tests/retry_backoff_test.rs": "5fa78e0d8254e651a69d5a2bb857fa1eaddee003ee266e85f985fc136c3430c4",
+      "repos/boreal-ledger/README.md": "38b0bf5776c83d16c3f158f431d631eb58b1538cd1aae92e56cf70d1f37f2f8f",
+      "repos/boreal-ledger/src/retry_backoff.rs": "34fa8ce765a5c2842bb5c0cd34817629a93c411e7bc4b877ff7f84d566710308",
+      "vault/projects/atlas-cache/project.md": "88f6baa75fd68eed4926824ffb8e5efa8b95738083ccd9750e61b13dea246cd2",
+      "vault/projects/boreal-ledger/project.md": "ace6bacd5e69c65491e47eeafbde22e8827a01af6e70b6ead46776883a920f79",
+      "vault/work-items/71000000-0000-4000-8000-000000000001.md": "4d809881a0e2d8cedb3fb0a435b61b9906b07f9ad745acb5533660345eba81ac",
+      "vault/work-items/71000000-0000-4000-8000-000000000002.md": "c945d39fba6a80bb07df1316eb287b9f0396c5460b5c08223ad06acb83e00ab3",
+      "vault/work-items/71000000-0000-4000-8000-000000000003.md": "aea97ff2484d6f672eb526b98ed7c702c531fc976438cafb1c7b35c06ec4b1e6",
+      "vault/work-items/72000000-0000-4000-8000-000000000001.md": "14b1da0c5f9892a536f7ea56565691742752a629315e0386c7215c3b6e4cc4bf",
+      "vault/work-items/72000000-0000-4000-8000-000000000002.md": "27e16d4f9e866b5954b5716cfb472531cc47fafac58f7884b01f54585226ac80",
+      "vault/work-items/73000000-0000-4000-8000-000000000001.md": "82a15682a2bc93b3ee9c0aa34691c32b81e15c06a80d0e29267b8af8660d9f22"
+    }
+  }
+}

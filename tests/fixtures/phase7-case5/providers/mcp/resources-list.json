@@ -1,0 +1,36 @@
+{
+  "jsonrpc": "2.0",
+  "id": "mcp-list-1",
+  "result": {
+    "resources": [
+      {
+        "uri": "mcp://atlas-context/docs/retry-backoff-spec.md",
+        "name": "Atlas Cache retry-backoff specification",
+        "mimeType": "text/markdown",
+        "annotations": {
+          "project_id": "70000000-0000-4000-8000-000000000001",
+          "provider": "mcp",
+          "entity_kind": "external_resource",
+          "canonical_id": "mcp://atlas-context/docs/retry-backoff-spec.md",
+          "keywords": ["retry-backoff", "eviction-window"]
+        }
+      },
+      {
+        "uri": "mcp://boreal-context/docs/retry-backoff-ledger.md",
+        "name": "Boreal Ledger retry-backoff settlement note",
+        "mimeType": "text/markdown",
+        "annotations": {
+          "project_id": "70000000-0000-4000-8000-000000000002",
+          "provider": "mcp",
+          "entity_kind": "external_resource",
+          "canonical_id": "mcp://boreal-context/docs/retry-backoff-ledger.md",
+          "keywords": ["retry-backoff", "eviction-window"]
+        }
+      }
+    ],
+    "_meta": {
+      "fixture_mode": "offline_synthetic",
+      "captured_at": "2026-11-29T04:00:00Z"
+    }
+  }
+}
