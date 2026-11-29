@@ -2435,4 +2435,130 @@ S = "timer.start"
         assert_eq!(action, Action::Continue);
         assert_eq!(eval, Evaluation::Disabled(DisabledReason::AnchorChanged));
     }
+
+    #[test]
+    fn stale_screen_single_key_completion_rejects_without_writing_and_recovers_after_reload() {
+        for (keymap_toml, complete_key) in [
+            ("", 'c'),
+            ("[keys.normal.outline]\nC = \"work.complete\"\n", 'C'),
+        ] {
+            let dir = tempfile::tempdir().unwrap();
+            let home = tempfile::tempdir().unwrap();
+            let paths = WorkspacePaths::from_home(home.path().to_owned());
+            let created = mcbtodo_application::VaultCommands::new(dir.path(), ZONE)
+                .create_work_item(
+                    mcbtodo_domain::WorkItem::new(Id::new_v4()),
+                    "Stale single key check".into(),
+                    String::new(),
+                )
+                .unwrap();
+            let item_path = dir
+                .path()
+                .join("work-items")
+                .join(format!("{}.md", created.id));
+            let mut vault = Workspace::load(dir.path(), ZONE).unwrap();
+            let mut state = State::new("2026-11-28".parse().unwrap());
+            if !keymap_toml.is_empty() {
+                state.keymap = Keymap::from_test_config(keymap_toml);
+            }
+            state.switch(View::Outline, &vault);
+            state.row = 0;
+            let _ = session::present(&state, &vault);
+
+            // External writer advances the WorkItem revision before the user's single-key press.
+            let updated = mcbtodo_application::VaultCommands::new(dir.path(), ZONE)
+                .edit_work_item_planning(
+                    created.id,
+                    &created.revision.digest(),
+                    mcbtodo_domain::WorkItemPlanningEdit::SetEstimate {
+                        minutes: std::num::NonZeroU32::new(30).unwrap(),
+                    },
+                    true,
+                )
+                .unwrap();
+            let external_bytes = fs::read(&item_path).unwrap();
+
+            // Held Repeat key never triggers completion.
+            let repeat = KeyEvent::new_with_kind(
+                KeyCode::Char(complete_key),
+                KeyModifiers::NONE,
+                KeyEventKind::Repeat,
+            );
+            assert_eq!(state.handle(repeat, &vault), Action::Continue);
+            assert_eq!(fs::read(&item_path).unwrap(), external_bytes);
+
+            // Single-key press on the stale screen carries the observed stale revision and is rejected with zero writes.
+            let stale_action = state.handle(key(KeyCode::Char(complete_key)), &vault);
+            let Action::SetWorkItemStatus {
+                id,
+                revision,
+                status: WorkItemStatus::Completed,
+            } = stale_action
+            else {
+                panic!("expected stale SetWorkItemStatus, got {stale_action:?}");
+            };
+            assert_eq!(id, created.id);
+            assert_eq!(revision, created.revision.digest());
+            state.set_work_item_status(
+                dir.path(),
+                &mut vault,
+                &paths,
+                id,
+                revision,
+                WorkItemStatus::Completed,
+            );
+            assert!(
+                state.message.contains("WorkItem update failed")
+                    && state.message.to_lowercase().contains("revision"),
+                "{}",
+                state.message
+            );
+            assert_eq!(fs::read(&item_path).unwrap(), external_bytes);
+            assert_eq!(
+                vault
+                    .local()
+                    .work_item_row(created.id)
+                    .unwrap()
+                    .work_item
+                    .unwrap()
+                    .status,
+                WorkItemStatus::Todo
+            );
+
+            // After the reload installs the new revision, a fresh single-key press completes it.
+            let _ = session::present(&state, &vault);
+            let fresh_action = state.handle(key(KeyCode::Char(complete_key)), &vault);
+            let Action::SetWorkItemStatus {
+                id,
+                revision,
+                status: WorkItemStatus::Completed,
+            } = fresh_action
+            else {
+                panic!("expected fresh SetWorkItemStatus, got {fresh_action:?}");
+            };
+            assert_eq!(revision, updated.revision.digest());
+            state.set_work_item_status(
+                dir.path(),
+                &mut vault,
+                &paths,
+                id,
+                revision,
+                WorkItemStatus::Completed,
+            );
+            assert_eq!(state.message, "WorkItem · completed");
+            let completed_bytes = fs::read(&item_path).unwrap();
+            assert_ne!(completed_bytes, external_bytes);
+
+            // Repeated single-key presses after completion are rejected in-memory with zero writes.
+            let _ = session::present(&state, &vault);
+            for _ in 0..2 {
+                assert_eq!(
+                    state.handle(key(KeyCode::Char(complete_key)), &vault),
+                    Action::Continue
+                );
+                assert_eq!(state.message, "WorkItem is already completed or cancelled");
+                assert_eq!(fs::read(&item_path).unwrap(), completed_bytes);
+            }
+        }
+    }
 }

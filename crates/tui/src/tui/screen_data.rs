@@ -54,19 +54,23 @@ impl<'a> ScreenData<'a> {
             Overlay::None | Overlay::Time => {
                 let rows = ViewRows::load(state, vault);
                 if matches!(state.overlay.under_command(), Overlay::None) {
-                    *state.displayed_work.borrow_mut() = match &rows {
-                        Ok(ViewRows::Outline(rows)) => rows.get(state.row).and_then(|row| {
-                            let item = row.work_item.as_ref()?;
-                            Some(registry::WorkFocus {
-                                row: state.row,
-                                id: row.id,
-                                revision: row.revision.clone(),
-                                status: item.status,
-                                source: item.source,
-                            })
-                        }),
-                        _ => None,
-                    };
+                    match &rows {
+                        Ok(ViewRows::Outline(rows)) => {
+                            *state.displayed_work.borrow_mut() =
+                                rows.get(state.row).and_then(|row| {
+                                    let item = row.work_item.as_ref()?;
+                                    Some(registry::WorkFocus {
+                                        row: state.row,
+                                        id: row.id,
+                                        revision: row.revision.clone(),
+                                        status: item.status,
+                                        source: item.source,
+                                    })
+                                });
+                        }
+                        Err(error) if error.is::<super::daemon_views::OutlineLoading>() => {}
+                        _ => *state.displayed_work.borrow_mut() = None,
+                    }
                 }
                 Self::Main(rows)
             }

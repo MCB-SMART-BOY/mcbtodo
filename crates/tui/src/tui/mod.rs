@@ -1953,7 +1953,9 @@ impl State {
             .or_else(|| self.document_id.map(FocusIdentity::Document));
         vault.invalidate_daemon_views();
         self.invalidate_work_query();
-        *self.displayed_work.get_mut() = None;
+        if matches!(self.overlay, Overlay::CommandMenu { .. }) {
+            *self.displayed_work.get_mut() = None;
+        }
         self.restore_focus(vault, preferred);
     }
 

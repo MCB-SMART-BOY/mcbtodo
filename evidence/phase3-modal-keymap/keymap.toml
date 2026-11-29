@@ -1,8 +1,6 @@
 palette = true
 
 [keys.normal]
-q = "workspace.reload"
-r = "app.quit"
 "z w" = "view.week"
 "z d" = "view.day"
 "z m" = "view.month"
