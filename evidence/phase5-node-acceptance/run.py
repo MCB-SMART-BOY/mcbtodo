@@ -357,8 +357,15 @@ def accept(runner, workspace, args):
         packages = ["-p", "mcbtodo", "-p", "mcbtodo-daemon", "-p", "mcbtodo-worker"]
         runner.cargo("build", "build", "--locked", *packages)
         runner.cargo("agent-validate", "xtask", "agent", "validate")
-        _, check = runner.command("workspace-check", "cargo", "xtask", "check", expected=None)
+        check_output, check = runner.command(
+            "workspace-check", "cargo", "xtask", "check", expected=None,
+        )
         if check:
+            relay = b"model_relay::tests::streams_in_both_directions_and_propagates_half_close"
+            failed = re.findall(rb"^test (.+) \.\.\. FAILED$", check_output, re.MULTILINE)
+            assert failed == [relay] and b"PermissionDenied" in check_output, (
+                "workspace check failed outside the offline loopback exception", check,
+            )
             runner.cargo("workspace-offline-tests", "test", "--locked", "--workspace",
                          "--", "--skip", "streams_in_both_directions_and_propagates_half_close")
         example = workspace / "example-vault"
