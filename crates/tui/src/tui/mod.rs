@@ -1962,6 +1962,8 @@ impl State {
     fn reload(&mut self, root: &Path, vault: &mut Workspace) {
         if matches!(vault, Workspace::Daemon { .. }) {
             self.refresh_daemon_views(vault);
+            self.task_workspace.invalidate();
+            self.project_workspace.invalidate();
             self.message = "Vault reloaded".into();
             return;
         }
@@ -2228,7 +2230,11 @@ impl State {
             .or_else(|| self.selected_focus(vault))
             .or_else(|| self.document_id.map(FocusIdentity::Document));
         vault.invalidate_daemon_views();
-        self.invalidate_work_query();
+        // Keep rows for the same query during watcher refresh. The observed
+        // revision still binds edits if the next reply has not arrived yet.
+        self.task_workspace.refresh();
+        self.project_workspace.refresh();
+        self.invalidate_query_overlay();
         if matches!(self.overlay, Overlay::CommandMenu { .. }) {
             *self.displayed_work.get_mut() = None;
         }
@@ -2238,6 +2244,10 @@ impl State {
     fn invalidate_work_query(&mut self) {
         self.task_workspace.invalidate();
         self.project_workspace.invalidate();
+        self.invalidate_query_overlay();
+    }
+
+    fn invalidate_query_overlay(&mut self) {
         self.workspace_outline = None;
         if let Overlay::WorkQuery(panel) = self.overlay.under_command_mut() {
             panel.invalidate(&mut self.work_queries);

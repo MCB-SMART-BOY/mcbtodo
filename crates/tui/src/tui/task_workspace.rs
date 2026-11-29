@@ -335,9 +335,13 @@ impl WorkspaceState {
     }
 
     pub(super) fn invalidate(&mut self) {
+        self.refresh();
+        self.page = None;
+    }
+
+    pub(super) fn refresh(&mut self) {
         self.loader.bump();
         self.requested_at = None;
-        self.page = None;
     }
 
     pub(super) fn set_request(&mut self, request: Request) {
@@ -410,14 +414,15 @@ impl WorkspaceState {
     ) -> bool {
         let timezone = vault.timezone();
         let now = Instant::now();
-        if self.timezone != Some(timezone)
-            || self.request.as_of.is_none()
-                && self
-                    .requested_at
-                    .is_some_and(|started| now.duration_since(started) >= AUTO_REFRESH_INTERVAL)
-        {
+        if self.timezone != Some(timezone) {
             self.invalidate();
             self.timezone = Some(timezone);
+        } else if self.request.as_of.is_none()
+            && self
+                .requested_at
+                .is_some_and(|started| now.duration_since(started) >= AUTO_REFRESH_INTERVAL)
+        {
+            self.refresh();
         }
         if let Some(maybe_reply) = self.loader.try_recv() {
             if let Some(reply) = maybe_reply {

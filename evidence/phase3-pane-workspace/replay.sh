@@ -45,7 +45,7 @@ query() { "${entry[@]}" query "${route[@]}" --search "$2" --json > "$out/$1.json
 row() { jq -er '[.groups[].rows[]] | if length == 1 then .[0] else error("expected one row") end' "$out/$1.json"; }
 start() {
     local mode=$1 theme=$2 color=$3
-    out=$record/$mode-$color
+    out=$record/$mode-$theme-$color
     mkdir -m 700 -p "$out/user/.config/mcbtodo" "$out/vault" "$out/runtime"
     isolated=(env -u NO_COLOR HOME="$out/user" XDG_CONFIG_HOME="$out/user/.config" XDG_STATE_HOME="$out/user/.local/state" XDG_RUNTIME_DIR="$out/runtime" TERM=xterm-256color LC_ALL=C.UTF-8)
     if [[ $color == mono ]]; then isolated+=(NO_COLOR=1); fi
@@ -216,7 +216,9 @@ walk() {
     query 26-parent "$parent"
     parent_id=$(row 26-parent | jq -r .id)
     project_id=$(row 26-parent | jq -er .project_id)
-    keys p Tab Delete
+    keys p
+    frame 26-property-open 'Title (1/7)'
+    keys Tab Delete
     text urgent
     keys Enter
     frame 26-priority 'properties saved'
@@ -225,7 +227,9 @@ walk() {
     query 27-child "$child"
     child_id=$(row 27-child | jq -r .id)
     row 27-child | jq -e --arg parent "$parent_id" --arg project "$project_id" '.parent_id == $parent and .project_id == $project'
-    keys p Tab Delete
+    keys p
+    frame 27-property-open 'Title (1/7)'
+    keys Tab Delete
     text high
     keys Enter
     frame 27-priority 'properties saved'
@@ -305,7 +309,10 @@ walk() {
     frame 49-filtered 'List · 实验 [experiment] (1)'
     rg -qF "$parent" "$out/49-filtered.screen"
     for excluded in "$personal" "$child" "$leaf"; do
-        ! rg -qF "$excluded" "$out/49-filtered.screen"
+        if rg -qF "$excluded" "$out/49-filtered.screen"; then
+            printf 'Unexpected row in Saved View: %s\n' "$excluded" >&2
+            return 1
+        fi
     done
     pending_query
 
@@ -335,14 +342,19 @@ walk() {
     stop
 }
 
-for spec in 'local default color' 'daemon high-contrast color' 'local high-contrast mono'; do
+color_sgr='\x1b\[([0-9]+;)*(3[0-8]|4[0-8]|9[0-7]|10[0-7])(;[0-9]+)*m'
+for spec in 'local default color' 'local high-contrast color' 'local high-contrast mono' \
+            'daemon default color' 'daemon high-contrast color' 'daemon high-contrast mono'; do
     read -r mode theme color <<< "$spec"
     printf 'Running %s %s %s\n' "$mode" "$theme" "$color"
     start "$mode" "$theme" "$color"
     walk
     if [[ $color == mono ]]; then
-        ! rg -q '\x1b\[([0-9]+;)*(3[0-9]|4[0-9]|9[0-9]|10[0-9])m' "$out/41-narrow.ansi"
+        if rg -q "$color_sgr" "$out/41-narrow.ansi"; then
+            printf 'Unexpected color in monochrome Inspector\n' >&2
+            exit 1
+        fi
     else
-        rg -q '\x1b\[[0-9;]*m' "$out/41-narrow.ansi"
+        rg -q "$color_sgr" "$out/41-narrow.ansi"
     fi
 done
