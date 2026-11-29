@@ -312,9 +312,11 @@ struct CalendarBackEntry {
 
 struct State {
     day: NaiveDate,
+    today: NaiveDate,
     anchor: Option<NaiveDate>,
     view: View,
     calendar_back: Vec<CalendarBackEntry>,
+    calendar_detail: Option<calendar::DetailState>,
     overlay: Overlay,
     pending_task_capture: Option<PendingTaskCapture>,
     row: usize,
@@ -338,9 +340,11 @@ impl State {
     fn new(day: NaiveDate) -> Self {
         Self {
             day,
+            today: day,
             anchor: None,
             view: View::Month,
             calendar_back: Vec::new(),
+            calendar_detail: None,
             overlay: Overlay::None,
             pending_task_capture: None,
             row: 0,
@@ -365,6 +369,24 @@ impl State {
         self.calendar_back.last().map(|entry| entry.view)
     }
 
+    fn drilled_from_month(&self) -> bool {
+        self.view == View::Agenda && self.calendar_back_view() == Some(View::Month)
+    }
+
+    fn day_agenda_from_month(
+        &self,
+        month_rows: &[CalendarItem],
+        timezone: chrono_tz::Tz,
+    ) -> Vec<CalendarItem> {
+        let mut entries: Vec<_> = month_rows
+            .iter()
+            .filter(|entry| entry.on_day(self.day, timezone))
+            .cloned()
+            .collect();
+        calendar::sort_agenda(&mut entries, timezone);
+        entries
+    }
+
     fn selected_range(&self) -> (NaiveDate, NaiveDate) {
         let anchor = self.anchor.unwrap_or(self.day);
         (anchor.min(self.day), anchor.max(self.day))
@@ -383,8 +405,11 @@ impl State {
     }
 
     fn set_day(&mut self, day: NaiveDate) {
-        if self.day != day && matches!(self.view, View::Month | View::Week) {
-            self.calendar_focus = None;
+        if self.day != day {
+            self.calendar_detail = None;
+            if matches!(self.view, View::Month | View::Week) {
+                self.calendar_focus = None;
+            }
         }
         if calendar::monday_of(self.day) != calendar::monday_of(day) {
             self.week_hour = 0;
@@ -397,6 +422,7 @@ impl State {
 
     fn switch(&mut self, view: View, vault: &Workspace) {
         self.calendar_back.clear();
+        self.calendar_detail = None;
         self.switch_preserving_back(view, vault);
     }
 
@@ -412,14 +438,15 @@ impl State {
             document_id: self.document_id,
             row: self.row,
         };
-        self.switch_preserving_back(target, vault);
         self.calendar_back.push(origin);
+        self.switch_preserving_back(target, vault);
     }
 
     fn pop_calendar_back(&mut self, vault: &Workspace) -> bool {
         let Some(origin) = self.calendar_back.pop() else {
             return false;
         };
+        self.calendar_detail = None;
         self.view = origin.view;
         self.day = origin.day;
         self.week_hour = origin.week_hour;
@@ -433,8 +460,42 @@ impl State {
         true
     }
 
+    fn open_calendar_detail(&mut self, vault: &Workspace) {
+        if self.view != View::Agenda {
+            return;
+        }
+        let Ok(entries) = self.agenda(vault) else {
+            self.message = "Calendar entries unavailable".into();
+            return;
+        };
+        let Some(entry) = entries.get(self.row) else {
+            self.message = "No calendar entry on this date".into();
+            return;
+        };
+        let focus = calendar_focus(entry);
+        self.calendar_focus = Some(focus);
+        self.document_id = Some(entry.id);
+        self.calendar_detail = Some(calendar::DetailState::new(
+            focus, self.day, self.view, self.row,
+        ));
+        self.message.clear();
+    }
+
+    fn close_calendar_detail(&mut self, vault: &Workspace) -> bool {
+        let Some(detail) = self.calendar_detail.take() else {
+            return false;
+        };
+        self.day = detail.day;
+        self.row = detail.origin_row;
+        self.calendar_focus = Some(detail.focus);
+        self.document_id = Some(detail.focus.document_id());
+        self.sync_row(vault, Some(detail.focus));
+        true
+    }
+
     fn switch_preserving_back(&mut self, view: View, vault: &Workspace) {
         if self.view != view {
+            self.calendar_detail = None;
             let selected = if self.view == View::Week && view == View::Day {
                 self.week(vault).ok().and_then(|week| {
                     week.focused_timed(self.day, self.week_hour, vault.timezone())
@@ -569,7 +630,13 @@ impl State {
     }
 
     fn agenda(&self, vault: &Workspace) -> anyhow::Result<Vec<CalendarItem>> {
-        self.calendar_entries(vault, View::Agenda)
+        if self.drilled_from_month() && self.anchor.is_none() {
+            let month_rows = self.calendar_entries(vault, View::Month)?;
+            return Ok(self.day_agenda_from_month(&month_rows, vault.timezone()));
+        }
+        let mut entries = self.calendar_entries(vault, View::Agenda)?;
+        calendar::sort_agenda(&mut entries, vault.timezone());
+        Ok(entries)
     }
 
     fn week(&self, vault: &Workspace) -> Result<calendar::Week> {
@@ -688,11 +755,14 @@ impl State {
                     return Action::WorkItemEvidence(row.id);
                 }
             }
-            Command::Today => self.set_day(
-                chrono::Utc::now()
+            Command::Today => {
+                let today = chrono::Utc::now()
                     .with_timezone(&vault.timezone())
-                    .date_naive(),
-            ),
+                    .date_naive();
+                self.today = today;
+                self.calendar_detail = None;
+                self.set_day(today);
+            }
             Command::Date(day) => self.set_day(day),
             Command::WorkQuery(request) => {
                 self.open_work_query(request);
@@ -1250,6 +1320,41 @@ impl State {
             }
             Overlay::None => {}
         }
+        if self.calendar_detail.is_some() {
+            match key.code {
+                KeyCode::Esc => {
+                    self.close_calendar_detail(vault);
+                }
+                KeyCode::Char('q') => return self.execute(Command::Quit, vault),
+                KeyCode::Char('r') => return self.execute(Command::Reload, vault),
+                KeyCode::Char('e') => return self.execute(Command::Edit, vault),
+                KeyCode::Char(' ') => self.overlay = Overlay::Space(Default::default()),
+                KeyCode::Char(':') => self.open_command(),
+                KeyCode::Char('/') => return self.execute(Command::Search(String::new()), vault),
+                KeyCode::Char('?') => return self.execute(Command::Help, vault),
+                KeyCode::Char('g') => {
+                    let Some(id) = self.selected_document(vault) else {
+                        self.message = "Select a WorkUnit to open Graph".into();
+                        return Continue;
+                    };
+                    match self.graph_nodes(vault) {
+                        Ok(nodes) if nodes.iter().any(|node| node.id == id) => {
+                            self.document_id = Some(id);
+                            self.switch(View::Graph, vault);
+                            self.message.clear();
+                        }
+                        Ok(_) => self.message = "Select a WorkUnit to open Graph".into(),
+                        Err(error) => self.message = format!("Graph unavailable · {error:#}"),
+                    }
+                }
+                code => {
+                    if let Some(detail) = &self.calendar_detail {
+                        detail.viewport.scroll(code);
+                    }
+                }
+            }
+            return Continue;
+        }
         if self.view == View::Workflow {
             if let Some(command) = self.workflow.command_for_key(key.code) {
                 return self.execute(Command::Workflow(command), vault);
@@ -1373,7 +1478,15 @@ impl State {
             KeyCode::Enter if matches!(self.view, View::Month | View::Day) => {
                 self.drill_down(View::Agenda, vault);
             }
+            KeyCode::Enter if self.view == View::Agenda => self.open_calendar_detail(vault),
             KeyCode::Enter if self.view == View::Week => self.drill_down(View::Day, vault),
+            KeyCode::Tab if self.view == View::Month => self.drill_down(View::Agenda, vault),
+            KeyCode::Tab | KeyCode::BackTab if self.drilled_from_month() => {
+                self.pop_calendar_back(vault);
+            }
+            KeyCode::Char('t') if self.view.uses_dates() => {
+                return self.execute(Command::Today, vault);
+            }
             KeyCode::PageUp if self.view == View::Week => self.change_day(-7),
             KeyCode::PageDown if self.view == View::Week => self.change_day(7),
             KeyCode::Char('h') | KeyCode::Left if self.view == View::Timeline => {
@@ -1504,10 +1617,14 @@ impl State {
     }
 
     fn source(&self, vault: &Workspace) -> Result<Option<PathBuf>> {
-        let Some(focus) = self.try_row_focuses(vault)?.get(self.row).copied() else {
-            return Ok(None);
+        let id = if let Some(detail) = &self.calendar_detail {
+            detail.focus.document_id()
+        } else {
+            let Some(focus) = self.try_row_focuses(vault)?.get(self.row).copied() else {
+                return Ok(None);
+            };
+            focus.document_id()
         };
-        let id = focus.document_id();
         match vault {
             Workspace::Daemon { views, .. } => views.document_source(id).map(Some),
             Workspace::Local(vault) => Ok(vault.source(id).map(Path::to_owned)),
@@ -1515,6 +1632,9 @@ impl State {
     }
 
     fn selected_document(&self, vault: &Workspace) -> Option<Id> {
+        if let Some(detail) = &self.calendar_detail {
+            return Some(detail.focus.document_id());
+        }
         if self.view == View::Graph {
             return self
                 .graph_nodes(vault)
@@ -1867,7 +1987,10 @@ impl State {
 
     fn install_vault(&mut self, vault: &mut Workspace, next: Vault) {
         let preferred = self
-            .selected_focus(vault)
+            .calendar_detail
+            .as_ref()
+            .map(|detail| detail.focus)
+            .or_else(|| self.selected_focus(vault))
             .or_else(|| self.document_id.map(FocusIdentity::Document));
         *vault = Workspace::Local(std::sync::Arc::new(next));
         self.invalidate_work_query();
@@ -1877,7 +2000,10 @@ impl State {
 
     fn refresh_daemon_views(&mut self, vault: &mut Workspace) {
         let preferred = self
-            .selected_focus(vault)
+            .calendar_detail
+            .as_ref()
+            .map(|detail| detail.focus)
+            .or_else(|| self.selected_focus(vault))
             .or_else(|| self.document_id.map(FocusIdentity::Document));
         vault.invalidate_daemon_views();
         self.invalidate_work_query();

@@ -24,10 +24,27 @@ impl MainHints {
         view: View,
         back: Option<View>,
         has_anchor: bool,
+        detail_origin: Option<View>,
     ) -> Self {
         let help = keys.label(Help);
         let menu_key = keys.label(Space);
         let menu = format!("{menu_key} menu  {help} help");
+        if let Some(origin) = detail_origin {
+            let esc = format!("Esc {}", origin.label());
+            let vertical = keys.vertical_label();
+            let edit = keys.label(Edit);
+            return Self {
+                menu: menu.clone(),
+                help: help.clone(),
+                back_menu: Some(format!("{esc}  {menu}")),
+                back_only: Some(esc.clone()),
+                compact_narrow: Some(format!("{esc}  {help}")),
+                compact: format!("{esc}  {vertical} scroll  {help}"),
+                medium: Some(format!("{esc}  {vertical} scroll  {menu_key} menu")),
+                wide: format!("{esc}  {vertical} scroll  {edit} edit  {menu_key} menu"),
+                full_week: None,
+            };
+        }
         let esc_action = back.filter(|_| view.uses_dates()).map(|parent| {
             if has_anchor {
                 "Esc clear".to_owned()
@@ -147,7 +164,7 @@ fn main(keys: &Keymap, view: View, esc: Option<&str>, compact: bool, full_week: 
         }
         View::Agenda => {
             format!(
-                "{prefix}{horizontal} date  {vertical} entry  g Graph  {edit} edit  {menu} menu"
+                "{prefix}{horizontal} date  {vertical} entry  Enter detail  g Graph  {edit} edit  {menu} menu"
             )
         }
         View::Outline => {
@@ -258,6 +275,7 @@ pub(in crate::tui) fn help(keys: &Keymap) -> Vec<String> {
         format!("{select}   Select an inclusive date range (Esc clears selection)"),
         "Week: Enter opens Day, PgUp/PgDn moves by week".into(),
         "Month / Day: Enter opens selection in Agenda; Esc returns to previous view".into(),
+        "Agenda: Enter opens item detail; t jumps to today in calendar views".into(),
         "Day / Agenda / Outline: g opens Graph on the focused WorkUnit".into(),
         format!(
             "Graph: {vertical} nodes, {horizontal} edges, {select}/x select sources, a add edges, d remove edges"

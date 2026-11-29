@@ -103,6 +103,7 @@ impl ScreenChrome {
                 || "NORMAL".into(),
                 |selection| format!("SELECT · {} nodes", selection.len()),
             ),
+            _ if state.calendar_detail.is_some() => "DETAIL".into(),
             _ if state.view.uses_dates() && state.anchor.is_some() => "SELECT".into(),
             _ => "NORMAL".into(),
         };
@@ -163,6 +164,10 @@ impl ScreenChrome {
             ("Saved Views", String::new(), timezone.to_string())
         } else if state.view == View::Workflow {
             (state.view.label(), " runs".into(), "Local daemon".into())
+        } else if matches!(state.overlay, Overlay::None)
+            && let Some(detail) = &state.calendar_detail
+        {
+            ("Detail", format!("  {}", detail.day), timezone.to_string())
         } else if state.view.uses_dates() && start != end {
             (
                 state.view.label(),
@@ -186,6 +191,10 @@ impl ScreenChrome {
                 state.view,
                 state.calendar_back_view(),
                 state.view.uses_dates() && state.anchor.is_some(),
+                state
+                    .calendar_detail
+                    .as_ref()
+                    .map(|detail| detail.origin_view),
             )),
             Overlay::Time => ScreenFooter::Time {
                 can_add_block: state.view.uses_dates(),
@@ -211,10 +220,10 @@ fn display_line(text: &str) -> String {
 }
 
 pub(super) enum Content<'a> {
-    Month(MonthScreenModel),
+    Month(Box<MonthScreenModel>),
     Week(Box<WeekScreenModel>),
     Day(DayScreenModel),
-    Agenda(AgendaScreenModel),
+    Agenda(Box<AgendaScreenModel<'a>>),
     Outline(OutlineScreenModel),
     Inbox(InboxScreenModel),
     Graph(GraphScreenModel<'a>),
@@ -741,24 +750,71 @@ impl<'a> ScreenModel<'a> {
     }
 
     fn project_view(state: &'a State, timezone: Tz, rows: ViewRows) -> Content<'a> {
-        match rows {
-            ViewRows::Month(rows) => Content::Month(MonthScreenModel::from_entries(
+        let date_bar = || {
+            calendar::DateBarModel::project(
                 state.day,
+                state.today,
+                state.selected_range(),
+                state.view,
+                &state.keymap,
+            )
+        };
+        match rows {
+            ViewRows::Month(rows) => Content::Month(Box::new(MonthScreenModel::from_entries(
+                state.day,
+                state.today,
                 state.selected_range(),
                 timezone,
                 &rows,
-            )),
+                Some(date_bar()),
+            ))),
             ViewRows::Week(rows) => Content::Week(Box::new(WeekScreenModel::from_week(
                 Week::from_entries(state.day, timezone, rows),
                 state.day,
                 state.selected_range(),
                 state.week_hour,
+                Some(date_bar()),
             ))),
             ViewRows::Day(rows) => Content::Day(DayScreenModel::from_entries(
-                state.day, timezone, rows, state.row,
+                state.day,
+                timezone,
+                rows,
+                state.row,
+                Some(date_bar()),
             )),
-            ViewRows::Agenda(rows) => {
-                Content::Agenda(AgendaScreenModel::from_entries(timezone, rows, state.row))
+            ViewRows::Agenda {
+                rows,
+                month_context,
+            } => {
+                let month_pane = month_context.map(|month_rows| {
+                    Box::new(MonthScreenModel::from_entries(
+                        state.day,
+                        state.today,
+                        state.selected_range(),
+                        timezone,
+                        &month_rows,
+                        None,
+                    ))
+                });
+                let day_agenda = calendar::DayAgendaModel::from_entries(
+                    state.day,
+                    state.selected_range(),
+                    timezone,
+                    &rows,
+                    (!rows.is_empty()).then_some(state.row.min(rows.len().saturating_sub(1))),
+                );
+                let detail = state.calendar_detail.as_ref().map(|detail| {
+                    calendar::DetailModel::project(detail, state.today, timezone, &rows)
+                });
+                Content::Agenda(Box::new(AgendaScreenModel::from_entries(
+                    timezone,
+                    rows,
+                    state.row,
+                    Some(date_bar()),
+                    month_pane,
+                    Some(day_agenda),
+                    detail,
+                )))
             }
             ViewRows::Outline(rows) => {
                 Content::Outline(OutlineScreenModel::project(&rows, state.row))
@@ -1095,11 +1151,50 @@ impl TimelineScreenModel {
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(super) struct MonthCell {
+    pub(super) day_number: u32,
+    pub(super) marker: char,
     pub(super) compact_label: String,
     pub(super) grid_label: String,
     pub(super) detail: String,
+    pub(super) today: bool,
     pub(super) selected: bool,
     pub(super) in_selection: bool,
+}
+
+impl MonthCell {
+    pub(super) fn wide_grid_label(&self) -> String {
+        if self.selected && self.today {
+            if self.marker == ' ' {
+                format!(">[{:>2}]", self.day_number)
+            } else {
+                format!(">[{:>2}{}]", self.day_number, self.marker)
+            }
+        } else if self.today {
+            if self.marker == ' ' {
+                format!("[{:>2}]", self.day_number)
+            } else {
+                format!("[{:>2}{}]", self.day_number, self.marker)
+            }
+        } else if self.selected {
+            format!(">{:>2}{}", self.day_number, self.marker)
+        } else if self.in_selection {
+            format!("+{:>2}{}", self.day_number, self.marker)
+        } else {
+            format!(" {:>2}{}", self.day_number, self.marker)
+        }
+    }
+
+    pub(super) fn wide_detail(&self) -> Cow<'_, str> {
+        if !self.today {
+            return Cow::Borrowed(self.detail.as_str());
+        }
+        let trimmed = self.detail.trim();
+        if trimmed.is_empty() {
+            Cow::Borrowed("Today")
+        } else {
+            Cow::Owned(format!("T {trimmed}"))
+        }
+    }
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -1108,14 +1203,19 @@ pub(super) struct MonthScreenModel {
     pub(super) weeks: usize,
     pub(super) cells: Vec<Option<MonthCell>>,
     pub(super) focused_row: usize,
+    pub(super) date_bar: Option<calendar::DateBarModel>,
+    pub(super) scope: calendar::MonthScopeModel,
+    pub(super) day_agenda: calendar::DayAgendaModel,
 }
 
 impl MonthScreenModel {
     fn from_entries<'a>(
         selected_day: NaiveDate,
+        today: NaiveDate,
         selection: (NaiveDate, NaiveDate),
         timezone: chrono_tz::Tz,
         entries: impl IntoIterator<Item = &'a CalendarItem>,
+        date_bar: Option<calendar::DateBarModel>,
     ) -> Self {
         let first = selected_day.with_day(1).expect("valid day of month");
         let monday_offset = first.weekday().num_days_from_monday() as usize;
@@ -1126,6 +1226,7 @@ impl MonthScreenModel {
         let weeks = (days.len() + monday_offset).div_ceil(7);
         let (start, end) = selection;
         let entries: Vec<_> = entries.into_iter().collect();
+        let mut scheduled_days = 0usize;
         let cells = (0..weeks * 7)
             .map(|index| {
                 let &day = index
@@ -1153,6 +1254,9 @@ impl MonthScreenModel {
                 } else {
                     ' '
                 };
+                if marker != ' ' {
+                    scheduled_days += 1;
+                }
                 let counts = if busy > 0 {
                     format!("{busy} busy")
                 } else {
@@ -1160,21 +1264,89 @@ impl MonthScreenModel {
                 };
                 let due_mark = if due { "!" } else { "" };
                 let activity_mark = if active_or_free { "." } else { "" };
+                let is_today = day == today;
+                let compact_label = if is_today {
+                    format!("{}{marker} [T]", day.format("%a %d"))
+                } else {
+                    format!("{}{marker}", day.format("%a %d"))
+                };
                 Some(MonthCell {
-                    compact_label: format!("{}{marker}", day.format("%a %d")),
+                    day_number: day.day(),
+                    marker,
+                    compact_label,
                     grid_label: format!("{:>2}{marker}", day.day()),
                     detail: format!("{counts} {due_mark}{activity_mark}"),
+                    today: is_today,
                     selected: day == selected_day,
                     in_selection: (start..=end).contains(&day),
                 })
             })
             .collect();
 
+        let mut busy_count = 0usize;
+        let mut due_count = 0usize;
+        let mut untimed_count = 0usize;
+        let mut ongoing_count = 0usize;
+        for entry in &entries {
+            if entry.busy {
+                busy_count += 1;
+            }
+            match entry.kind {
+                CalendarKind::Deadline => due_count += 1,
+                CalendarKind::TaskOccurrence => untimed_count += 1,
+                CalendarKind::ActivePeriod => ongoing_count += 1,
+                CalendarKind::Event | CalendarKind::TimeBlock => {}
+            }
+        }
+        let scope = calendar::MonthScopeModel {
+            month_label: first.format("%Y-%m").to_string(),
+            today_label: today.to_string(),
+            selected_label: selected_day.to_string(),
+            busy_count,
+            due_count,
+            untimed_count,
+            ongoing_count,
+            scheduled_days,
+        };
+
+        let mut day_entries: Vec<CalendarItem> = entries
+            .into_iter()
+            .filter(|entry| {
+                if start != end {
+                    let mut day = start;
+                    while day <= end {
+                        if entry.on_day(day, timezone) {
+                            return true;
+                        }
+                        let Some(next) = day.checked_add_days(Days::new(1)) else {
+                            break;
+                        };
+                        day = next;
+                    }
+                    false
+                } else {
+                    entry.on_day(selected_day, timezone)
+                }
+            })
+            .cloned()
+            .collect();
+        calendar::sort_agenda(&mut day_entries, timezone);
+        let day_agenda = calendar::DayAgendaModel::from_entries(
+            selected_day,
+            selection,
+            timezone,
+            &day_entries,
+            None,
+        );
+
         Self {
             title: format!(" {} ", first.format("%Y-%m")),
             weeks,
             cells,
             focused_row: selected_day.day0() as usize,
+            date_bar,
+            scope,
+            day_agenda,
         }
     }
 }
@@ -1189,6 +1361,7 @@ pub(super) enum DayRow {
 pub(super) struct DayScreenModel {
     pub(super) rows: Vec<DayRow>,
     pub(super) focused: usize,
+    pub(super) date_bar: Option<calendar::DateBarModel>,
 }
 
 impl DayScreenModel {
@@ -1197,6 +1370,7 @@ impl DayScreenModel {
         timezone: Tz,
         entries: Vec<CalendarItem>,
         focus: usize,
+        date_bar: Option<calendar::DateBarModel>,
     ) -> Self {
         let mut rows = Vec::new();
         let mut previous_lane = None;
@@ -1217,24 +1391,55 @@ impl DayScreenModel {
             }
             rows.push(DayRow::Entry(calendar::day_label(&entry, date, timezone)));
         }
-        Self { rows, focused }
+        Self {
+            rows,
+            focused,
+            date_bar,
+        }
     }
 }
 
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub(super) struct AgendaScreenModel {
+pub(super) struct AgendaScreenModel<'a> {
     pub(super) labels: Vec<String>,
     pub(super) focused: usize,
+    pub(super) date_bar: Option<calendar::DateBarModel>,
+    pub(super) month_pane: Option<Box<MonthScreenModel>>,
+    pub(super) day_agenda: Option<calendar::DayAgendaModel>,
+    pub(super) detail: Option<calendar::DetailModel<'a>>,
 }
 
-impl AgendaScreenModel {
-    fn from_entries(timezone: Tz, entries: Vec<CalendarItem>, focused: usize) -> Self {
+impl<'a> AgendaScreenModel<'a> {
+    fn from_entries(
+        timezone: Tz,
+        entries: Vec<CalendarItem>,
+        focused: usize,
+        date_bar: Option<calendar::DateBarModel>,
+        month_pane: Option<Box<MonthScreenModel>>,
+        day_agenda: Option<calendar::DayAgendaModel>,
+        detail: Option<calendar::DetailModel<'a>>,
+    ) -> Self {
         Self {
             labels: entries
                 .iter()
                 .map(|entry| calendar_format::item_label(entry, timezone))
                 .collect(),
             focused,
+            date_bar,
+            month_pane,
+            day_agenda,
+            detail,
+        }
+    }
+
+    #[cfg(test)]
+    pub(super) fn simple(labels: Vec<String>, focused: usize) -> Self {
+        Self {
+            labels,
+            focused,
+            date_bar: None,
+            month_pane: None,
+            day_agenda: None,
+            detail: None,
         }
     }
 }
@@ -1251,6 +1456,7 @@ pub(super) struct WeekScreenModel {
     pub(super) selected_day: usize,
     pub(super) selected_hour: usize,
     pub(super) preview: Option<String>,
+    pub(super) date_bar: Option<calendar::DateBarModel>,
 }
 
 pub(super) struct WeekDayHeading {
@@ -1270,6 +1476,7 @@ impl WeekScreenModel {
         date: NaiveDate,
         (start, end): (NaiveDate, NaiveDate),
         hour_index: usize,
+        date_bar: Option<calendar::DateBarModel>,
     ) -> Self {
         let zone = week.timezone();
         let columns: [_; 7] = std::array::from_fn(|index| week.column(index));
@@ -1367,6 +1574,7 @@ impl WeekScreenModel {
             selected_day,
             selected_hour,
             preview: focused_entry.map(|entry| calendar::day_label(entry, date, zone)),
+            date_bar,
         }
     }
 }
@@ -1472,9 +1680,11 @@ mod tests {
         ];
         let model = MonthScreenModel::from_entries(
             selected_day,
+            "2026-11-29".parse().unwrap(),
             ("2026-11-19".parse().unwrap(), "2026-11-21".parse().unwrap()),
             "Asia/Shanghai".parse().unwrap(),
             entries.iter(),
+            None,
         );
 
         assert_eq!(model.title, " 2026-11 ");
@@ -1516,6 +1726,7 @@ mod tests {
             selected_day,
             ("2026-11-24".parse().unwrap(), selected_day),
             0,
+            None,
         );
 
         assert_eq!(model.title, " 2026-11-23 → 2026-11-29 ");
@@ -1592,7 +1803,7 @@ mod tests {
                 }),
             },
         ];
-        let model = DayScreenModel::from_entries(date, timezone, entries.clone(), 0);
+        let model = DayScreenModel::from_entries(date, timezone, entries.clone(), 0, None);
 
         assert_eq!(
             model.rows,
@@ -1604,7 +1815,7 @@ mod tests {
             ]
         );
         assert_eq!(model.focused, 1);
-        let model = DayScreenModel::from_entries(date, timezone, entries, 1);
+        let model = DayScreenModel::from_entries(date, timezone, entries, 1, None);
         assert_eq!(model.focused, 3);
     }
 
@@ -1620,7 +1831,7 @@ mod tests {
             occurrence: Occurrence::Span(Span::DateSpan(DateSpan::new(date, date).unwrap())),
         }];
 
-        let model = AgendaScreenModel::from_entries(timezone, entries, 0);
+        let model = AgendaScreenModel::from_entries(timezone, entries, 0, None, None, None, None);
 
         assert_eq!(
             model.labels,

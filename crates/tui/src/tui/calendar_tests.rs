@@ -2189,3 +2189,643 @@ fn overlays_manual_view_switches_and_custom_keymaps_preserve_esc_precedence_and_
     press(&mut state, &vault, "\x1b");
     assert_eq!(state.view, View::Day);
 }
+
+fn calendar_pane_fixture() -> (tempfile::TempDir, Workspace) {
+    let dir = tempfile::tempdir().unwrap();
+    let project_dir = dir.path().join("projects/phase3");
+    let tasks_dir = project_dir.join("tasks");
+    let calendar_dir = dir.path().join("calendar");
+    std::fs::create_dir_all(&tasks_dir).unwrap();
+    std::fs::create_dir_all(&calendar_dir).unwrap();
+    std::fs::write(
+        project_dir.join("project.md"),
+        r#"---
+schema: mcbtodo.project/v1
+id: 10000000-0000-4000-8000-000000000058
+status: active
+active_period:
+  kind: date_span
+  start: 2026-11-20
+  through: 2026-12-15
+deadline:
+  kind: date
+  value: 2026-11-29
+---
+# 日历工作区 Phase 3
+"#,
+    )
+    .unwrap();
+    let template_id: Id = "20000000-0000-4000-8000-000000000099".parse().unwrap();
+    let occurrence_date: NaiveDate = "2026-11-29".parse().unwrap();
+    let occurrence_id = mcbtodo_domain::TaskOccurrence {
+        template_id,
+        date: occurrence_date,
+    }
+    .id();
+    std::fs::write(
+        tasks_dir.join("daily-template.md"),
+        format!(
+            r#"---
+schema: mcbtodo.task/v1
+id: {template_id}
+project_id: 10000000-0000-4000-8000-000000000058
+status: todo
+recurrence:
+  start: "2026-11-29"
+  through: "2026-11-29"
+  frequency: daily
+  interval: 1
+  dst:
+    gap: skip
+    fold: earlier
+---
+# 每日核对模板
+"#
+        ),
+    )
+    .unwrap();
+    std::fs::write(
+        tasks_dir.join("daily-check.md"),
+        format!(
+            r#"---
+schema: mcbtodo.task/v1
+id: {occurrence_id}
+project_id: 10000000-0000-4000-8000-000000000058
+status: todo
+occurrence:
+  template_id: {template_id}
+  date: "2026-11-29"
+---
+# 核对未定时任务 Checklist
+"#
+        ),
+    )
+    .unwrap();
+    std::fs::write(
+        calendar_dir.join("standup.md"),
+        r#"---
+schema: mcbtodo.calendar-event/v1
+id: 40000000-0000-4000-8000-000000000058
+when:
+  kind: date_time_span
+  start: "2026-11-29T09:30:00+08:00"
+  end: "2026-11-29T10:30:00+08:00"
+  timezone: Asia/Shanghai
+availability: busy
+---
+# 今日站会 Standup
+"#,
+    )
+    .unwrap();
+    std::fs::write(
+        calendar_dir.join("cross-month.md"),
+        r#"---
+schema: mcbtodo.calendar-event/v1
+id: 40000000-0000-4000-8000-000000000059
+when:
+  kind: date_span
+  start: 2026-11-29
+  through: 2026-12-01
+availability: busy
+---
+# 跨月里程碑 Review
+"#,
+    )
+    .unwrap();
+    std::fs::write(
+        calendar_dir.join("dec-sync.md"),
+        r#"---
+schema: mcbtodo.calendar-event/v1
+id: 40000000-0000-4000-8000-000000000060
+when:
+  kind: date_time_span
+  start: "2026-12-01T14:00:00+08:00"
+  end: "2026-12-01T15:30:00+08:00"
+  timezone: Asia/Shanghai
+availability: busy
+---
+# 架构评审 Sync
+"#,
+    )
+    .unwrap();
+    std::fs::write(
+        calendar_dir.join("nov-busy.md"),
+        r#"---
+schema: mcbtodo.calendar-event/v1
+id: 40000000-0000-4000-8000-000000000061
+when:
+  kind: date_span
+  start: 2026-11-25
+  through: 2026-11-25
+availability: busy
+---
+# 校园活动 Campus
+"#,
+    )
+    .unwrap();
+    let vault = Workspace::load(dir.path(), chrono_tz::Asia::Shanghai).unwrap();
+    (dir, vault)
+}
+
+fn render_buffer(
+    state: &State,
+    vault: &Workspace,
+    width: u16,
+    height: u16,
+    palette: TuiTheme,
+) -> ratatui::buffer::Buffer {
+    let model = session::present(state, vault);
+    let mut terminal = Terminal::new(TestBackend::new(width, height)).unwrap();
+    terminal
+        .draw(|frame| render::draw(frame, &model, theme::Theme::with_palette(palette)))
+        .unwrap()
+        .buffer
+        .clone()
+}
+
+fn buffer_text(buffer: &ratatui::buffer::Buffer) -> String {
+    (0..buffer.area.height)
+        .map(|y| {
+            let mut line = String::new();
+            let mut x = 0;
+            while x < buffer.area.width {
+                let symbol = buffer[(x, y)].symbol();
+                line.push_str(symbol);
+                x += ratatui::text::Span::raw(symbol).width().max(1) as u16;
+            }
+            line
+        })
+        .collect::<Vec<_>>()
+        .join("\n")
+}
+
+#[test]
+fn month_home_wide_renders_date_bar_calendar_and_grouped_day_agenda_at_100x30_and_110x52() {
+    let (_dir, vault) = calendar_pane_fixture();
+    let today: NaiveDate = "2026-11-29".parse().unwrap();
+    let mut state = State::new(today);
+    state.today = today;
+
+    let wide_100 = screen(&state, &vault, 100, 30);
+    assert!(wide_100.contains("2026-11-29 Sun"), "{wide_100}");
+    assert!(wide_100.contains("[t Today]"), "{wide_100}");
+    assert!(
+        wide_100.contains("Day(d)")
+            && wide_100.contains("Week(w)")
+            && wide_100.contains("[Month(m)]"),
+        "{wide_100}"
+    );
+    assert!(wide_100.contains("▶2026-11"), "{wide_100}");
+    assert!(wide_100.contains(">[29*]"), "{wide_100}");
+    assert!(wide_100.contains("Agenda · 2026-11-29 Sun"), "{wide_100}");
+    // Timed, All-day, untimed tasks & deadlines, and ongoing active periods are clearly separated.
+    assert!(wide_100.contains("Timed"), "{wide_100}");
+    assert!(
+        wide_100.contains("09:30–10:30  今日站会 Standup"),
+        "{wide_100}"
+    );
+    assert!(wide_100.contains("All-day"), "{wide_100}");
+    assert!(wide_100.contains("跨月里程碑 Review"), "{wide_100}");
+    assert!(wide_100.contains("Tasks & Due"), "{wide_100}");
+    assert!(wide_100.contains("[task] 核对未定时任务"), "{wide_100}");
+    assert!(wide_100.contains("[due] 日历工作区 Phase 3"), "{wide_100}");
+    assert!(wide_100.contains("Ongoing"), "{wide_100}");
+    assert!(
+        wide_100.contains("[active] 日历工作区 Phase 3"),
+        "{wide_100}"
+    );
+
+    // 110x52 adds the optional Scope rail alongside Month and Day Agenda.
+    let wide_110 = screen(&state, &vault, 110, 52);
+    assert!(wide_110.contains("Scope"), "{wide_110}");
+    assert!(wide_110.contains("Summary"), "{wide_110}");
+    assert!(wide_110.contains("Agenda · 2026-11-29 Sun"), "{wide_110}");
+
+    // Move to 2026-11-25 and switch Day / Week / Month within 3 keys preserving selected date.
+    press(&mut state, &vault, "hhhh");
+    let target: NaiveDate = "2026-11-25".parse().unwrap();
+    assert_eq!(state.day, target);
+    let moved = screen(&state, &vault, 100, 30);
+    assert!(moved.contains("校园活动 Campus"), "{moved}");
+    assert!(moved.contains(">25*"), "{moved}");
+    assert!(moved.contains("[29*]"), "{moved}");
+
+    press(&mut state, &vault, " ud");
+    assert_eq!(state.view, View::Day);
+    assert_eq!(state.day, target);
+    let day_screen = screen(&state, &vault, 100, 30);
+    assert!(day_screen.contains("[Day(d)]"), "{day_screen}");
+    assert!(day_screen.contains("2026-11-25 Wed"), "{day_screen}");
+
+    press(&mut state, &vault, " uw");
+    assert_eq!(state.view, View::Week);
+    assert_eq!(state.day, target);
+    let week_screen = screen(&state, &vault, 100, 30);
+    assert!(week_screen.contains("[Week(w)]"), "{week_screen}");
+    assert!(week_screen.contains("2026-11-25 Wed"), "{week_screen}");
+
+    press(&mut state, &vault, " um");
+    assert_eq!(state.view, View::Month);
+    assert_eq!(state.day, target);
+    let back_month = screen(&state, &vault, 100, 30);
+    assert!(back_month.contains("[Month(m)]"), "{back_month}");
+    assert!(back_month.contains("2026-11-25 Wed"), "{back_month}");
+
+    // `t` jumps to today via the shared Command::Today path.
+    press(&mut state, &vault, "t");
+    assert_eq!(
+        state.day,
+        chrono::Utc::now()
+            .with_timezone(&vault.timezone())
+            .date_naive()
+    );
+}
+
+#[test]
+fn week_day_agenda_detail_and_range_selection_preserve_esc_precedence() {
+    let (_dir, vault) = calendar_pane_fixture();
+    let dec1: NaiveDate = "2026-12-01".parse().unwrap();
+    let mut state = State::new(dec1);
+    state.today = "2026-11-29".parse().unwrap();
+
+    // Week -> Enter -> Day -> Enter -> Agenda -> j -> Enter -> Detail -> Esc x3 -> Week.
+    press(&mut state, &vault, " uw\n\nj\n");
+    assert_eq!(state.view, View::Agenda);
+    assert!(state.calendar_detail.is_some());
+    assert_eq!(
+        state.selected_document(&vault).unwrap().to_string(),
+        "40000000-0000-4000-8000-000000000059"
+    );
+    assert!(
+        state
+            .source(&vault)
+            .unwrap()
+            .unwrap()
+            .ends_with("cross-month.md")
+    );
+    let detail = screen(&state, &vault, 100, 30);
+    assert!(detail.contains("跨月里程碑 Review"), "{detail}");
+    assert!(
+        detail.lines().last().unwrap().contains("Esc Agenda"),
+        "{detail}"
+    );
+
+    press(&mut state, &vault, "\x1b");
+    assert!(state.calendar_detail.is_none());
+    assert_eq!(state.view, View::Agenda);
+    assert_eq!(state.row, 1);
+
+    press(&mut state, &vault, "\x1b");
+    assert_eq!(state.view, View::Day);
+    assert_eq!(state.day, dec1);
+
+    press(&mut state, &vault, "\x1b");
+    assert_eq!(state.view, View::Week);
+    assert_eq!(state.day, dec1);
+
+    // Date-range selection inside Month -> Agenda -> Detail: Esc closes Detail -> clears anchor -> returns to Month.
+    let mut range_state = State::new("2026-11-30".parse().unwrap());
+    range_state.today = "2026-11-29".parse().unwrap();
+    press(&mut range_state, &vault, "vl\n\n");
+    assert_eq!(range_state.view, View::Agenda);
+    assert!(range_state.calendar_detail.is_some());
+    assert_eq!(range_state.anchor, Some("2026-11-30".parse().unwrap()));
+
+    // First Esc closes Detail, keeping range anchor intact.
+    press(&mut range_state, &vault, "\x1b");
+    assert!(range_state.calendar_detail.is_none());
+    assert_eq!(range_state.anchor, Some("2026-11-30".parse().unwrap()));
+    assert_eq!(range_state.view, View::Agenda);
+
+    // Second Esc clears range anchor, staying in Agenda.
+    press(&mut range_state, &vault, "\x1b");
+    assert_eq!(range_state.anchor, None);
+    assert_eq!(range_state.view, View::Agenda);
+
+    // Third Esc returns to Month on 2026-12-01.
+    press(&mut range_state, &vault, "\x1b");
+    assert_eq!(range_state.view, View::Month);
+    assert_eq!(range_state.day, dec1);
+}
+
+#[test]
+fn month_distinguishes_today_selected_and_scheduled_in_monochrome_high_contrast_and_default() {
+    use ratatui::style::{Color, Modifier};
+
+    let (_dir, vault) = calendar_pane_fixture();
+    let today: NaiveDate = "2026-11-29".parse().unwrap();
+
+    // Case 1: Today + Selected + Scheduled all coincide on 2026-11-29.
+    let mut state = State::new(today);
+    state.today = today;
+    for palette in [
+        TuiTheme::Default,
+        TuiTheme::HighContrast,
+        TuiTheme::Monochrome,
+    ] {
+        let buffer = render_buffer(&state, &vault, 100, 30, palette);
+        let text = buffer_text(&buffer);
+        assert!(text.contains(">[29*]"), "{palette:?}\n{text}");
+        assert!(text.contains(" 25*"), "{palette:?}\n{text}");
+        assert!(text.contains(" 10 "), "{palette:?}\n{text}");
+        assert!(
+            text.contains("2026-11-29 Sun · Today"),
+            "{palette:?}\n{text}"
+        );
+        if palette == TuiTheme::Monochrome {
+            assert!(
+                buffer
+                    .content
+                    .iter()
+                    .all(|cell| cell.fg == Color::Reset && cell.bg == Color::Reset),
+                "NO_COLOR monochrome must not emit foreground or background colors"
+            );
+            // Locate the coinciding cell `>[29*]` and verify REVERSED + BOLD + UNDERLINED.
+            let found = (0..buffer.area.height).any(|y| {
+                (0..buffer.area.width.saturating_sub(5)).any(|x| {
+                    let slice: String = (0..6).map(|dx| buffer[(x + dx, y)].symbol()).collect();
+                    slice == ">[29*]"
+                        && buffer[(x, y)].modifier.contains(Modifier::REVERSED)
+                        && buffer[(x, y)].modifier.contains(Modifier::BOLD)
+                        && buffer[(x, y)].modifier.contains(Modifier::UNDERLINED)
+                })
+            });
+            assert!(
+                found,
+                "coinciding today+selected+scheduled cell must carry REVERSED|BOLD|UNDERLINED in monochrome:\n{text}"
+            );
+        }
+    }
+
+    // Case 2: Move selection to 2026-11-25 so Selected+Scheduled (>25*) is separate from Today+Scheduled ([29*]).
+    press(&mut state, &vault, "hhhh");
+    let mono = render_buffer(&state, &vault, 100, 30, TuiTheme::Monochrome);
+    let mono_text = buffer_text(&mono);
+    assert!(mono_text.contains(">25*"), "{mono_text}");
+    assert!(mono_text.contains("[29*]"), "{mono_text}");
+    assert!(mono_text.contains(" 26."), "{mono_text}");
+    assert!(mono_text.contains(" 10 "), "{mono_text}");
+
+    // Case 3: Compact 28x6 monochrome also keeps Today ([T]), Selected (›), and Scheduled (*) distinct.
+    state.set_day(today);
+    let narrow = render_buffer(&state, &vault, 28, 6, TuiTheme::Monochrome);
+    let narrow_text = buffer_text(&narrow);
+    assert!(narrow_text.contains("Sun 29* [T]"), "{narrow_text}");
+    assert!(
+        narrow
+            .content
+            .iter()
+            .all(|cell| cell.fg == Color::Reset && cell.bg == Color::Reset)
+    );
+}
+
+#[test]
+fn cross_month_agenda_detail_menu_resize_reopen_and_layered_esc_return() {
+    let (_dir, vault) = calendar_pane_fixture();
+    let mut state = State::new("2026-11-30".parse().unwrap());
+    state.today = "2026-11-29".parse().unwrap();
+
+    // Cross month boundary from 2026-11-30 -> 2026-12-01.
+    press(&mut state, &vault, "l");
+    let dec1: NaiveDate = "2026-12-01".parse().unwrap();
+    assert_eq!(state.view, View::Month);
+    assert_eq!(state.day, dec1);
+    let month_110 = screen(&state, &vault, 110, 52);
+    assert!(month_110.contains("2026-12-01 Tue"), "{month_110}");
+    assert!(month_110.contains("架构评审 Sync"), "{month_110}");
+    assert!(month_110.contains("跨月里程碑 Review"), "{month_110}");
+
+    // Enter Agenda, move to the 2nd item (cross-month event), open Detail.
+    press(&mut state, &vault, "\nj");
+    assert_eq!(state.view, View::Agenda);
+    assert_eq!(state.day, dec1);
+    assert_eq!(state.row, 1);
+    let expected_focus = state.selected_focus(&vault).unwrap();
+    let expected_id = expected_focus.document_id();
+    assert_eq!(
+        expected_id.to_string(),
+        "40000000-0000-4000-8000-000000000059"
+    );
+
+    press(&mut state, &vault, "\n");
+    assert!(state.calendar_detail.is_some());
+    let detail_110 = screen(&state, &vault, 110, 52);
+    assert!(detail_110.contains("▶Detail · 2026-12-01"), "{detail_110}");
+    assert!(detail_110.contains("跨月里程碑 Review"), "{detail_110}");
+    assert!(
+        detail_110.contains("2026-11-29 → 2026-12-01"),
+        "{detail_110}"
+    );
+    assert!(
+        detail_110.contains("40000000-0000-4000-8000-000000000059"),
+        "{detail_110}"
+    );
+    assert!(
+        detail_110.lines().last().unwrap().contains("Esc Agenda"),
+        "{detail_110}"
+    );
+
+    // Open and close Space menu, Command prompt, and Help: Detail must remain open on the exact item.
+    for open_key in [" ", ":", "?"] {
+        press(&mut state, &vault, open_key);
+        assert!(!matches!(state.overlay, Overlay::None));
+        press(&mut state, &vault, "\x1b");
+        assert!(matches!(state.overlay, Overlay::None));
+        assert!(state.calendar_detail.is_some());
+        assert_eq!(state.day, dec1);
+        assert_eq!(state.selected_document(&vault), Some(expected_id));
+    }
+
+    // Dynamic resize: 110x52 -> 28x6 -> 110x52 preserves date, identity, focus, scroll, and back stack.
+    let detail_28 = screen(&state, &vault, 28, 6);
+    assert!(detail_28.contains("Detail  2026-12-01"), "{detail_28}");
+    assert!(detail_28.contains("跨月里程碑"), "{detail_28}");
+    assert!(
+        detail_28.lines().last().unwrap().contains("Esc Agenda"),
+        "{detail_28}"
+    );
+    // Scroll down in narrow Detail to verify UUID is reachable and borders stay aligned.
+    state.handle(KeyEvent::new(KeyCode::End, KeyModifiers::NONE), &vault);
+    let scrolled_28 = buffer_text(&render_buffer(&state, &vault, 28, 6, TuiTheme::Monochrome));
+    assert!(scrolled_28.contains("Esc -> Agenda"), "{scrolled_28}");
+    assert!(
+        scrolled_28
+            .lines()
+            .all(|line| ratatui::text::Span::raw(line).width() == 28),
+        "{scrolled_28}"
+    );
+    state.handle(KeyEvent::new(KeyCode::Home, KeyModifiers::NONE), &vault);
+
+    let detail_restored_110 = screen(&state, &vault, 110, 52);
+    assert!(
+        detail_restored_110.contains("跨月里程碑 Review"),
+        "{detail_restored_110}"
+    );
+    assert!(
+        detail_restored_110.contains("40000000-0000-4000-8000-000000000059"),
+        "{detail_restored_110}"
+    );
+
+    // Esc closes Detail -> Agenda keeps 2nd item focused.
+    press(&mut state, &vault, "\x1b");
+    assert!(state.calendar_detail.is_none());
+    assert_eq!(state.view, View::Agenda);
+    assert_eq!(state.day, dec1);
+    assert_eq!(state.row, 1);
+    assert_eq!(state.selected_focus(&vault), Some(expected_focus));
+
+    // Reopening Detail preserves date, identity, focus, and back target.
+    press(&mut state, &vault, "\n");
+    assert!(state.calendar_detail.is_some());
+    assert_eq!(state.day, dec1);
+    assert_eq!(state.selected_document(&vault), Some(expected_id));
+    assert_eq!(state.calendar_back_view(), Some(View::Month));
+
+    // Layered Esc return: Detail -> Agenda -> Month -> root no-op -> q exits.
+    press(&mut state, &vault, "\x1b");
+    assert!(state.calendar_detail.is_none());
+    assert_eq!(state.view, View::Agenda);
+    assert_eq!(state.row, 1);
+    assert_eq!(state.selected_focus(&vault), Some(expected_focus));
+
+    press(&mut state, &vault, "\x1b");
+    assert_eq!(state.view, View::Month);
+    assert_eq!(state.day, dec1);
+    assert_eq!(state.calendar_back_view(), None);
+
+    // Extra Esc at root Month is a no-op; q quits cleanly.
+    assert_eq!(
+        state.handle(KeyEvent::new(KeyCode::Esc, KeyModifiers::NONE), &vault),
+        Action::Continue
+    );
+    assert_eq!(state.view, View::Month);
+    assert_eq!(
+        state.handle(
+            KeyEvent::new(KeyCode::Char('q'), KeyModifiers::NONE),
+            &vault
+        ),
+        Action::Quit
+    );
+}
+
+#[test]
+fn narrow_28x6_pure_keyboard_drilldown_and_custom_keymap_return_hints() {
+    let (_dir, vault) = calendar_pane_fixture();
+    let mut state = State::new("2026-11-30".parse().unwrap());
+    state.today = "2026-11-29".parse().unwrap();
+    state.keymap = keymap::Keymap::from_test_config(
+        "[keys]\nmove_left = 'H'\nmove_down = 'J'\nmove_up = 'K'\nmove_right = 'L'\nhelp = '!'\n",
+    );
+
+    press(&mut state, &vault, "L");
+    assert_eq!(state.day.to_string(), "2026-12-01");
+    let month_28 = buffer_text(&render_buffer(&state, &vault, 28, 6, TuiTheme::Monochrome));
+    assert!(month_28.contains("Tue 01*"), "{month_28}");
+    assert!(!month_28.contains("Esc "), "{month_28}");
+
+    press(&mut state, &vault, "\nJ");
+    assert_eq!(state.view, View::Agenda);
+    assert_eq!(state.row, 1);
+    let agenda_28 = buffer_text(&render_buffer(&state, &vault, 28, 6, TuiTheme::Monochrome));
+    let agenda_footer = agenda_28.lines().last().unwrap();
+    assert!(
+        agenda_footer.contains("Esc Month") && agenda_footer.contains('!'),
+        "{agenda_28}"
+    );
+
+    press(&mut state, &vault, "\n");
+    assert!(state.calendar_detail.is_some());
+    let detail_28 = buffer_text(&render_buffer(&state, &vault, 28, 6, TuiTheme::Monochrome));
+    let detail_footer = detail_28.lines().last().unwrap();
+    assert!(
+        detail_footer.contains("Esc Agenda")
+            && detail_footer.contains("JK scroll")
+            && detail_footer.contains('!'),
+        "{detail_28}"
+    );
+
+    press(&mut state, &vault, "\x1b\x1b\x1b");
+    assert_eq!(state.view, View::Month);
+    assert_eq!(state.day.to_string(), "2026-12-01");
+    assert_eq!(
+        state.handle(
+            KeyEvent::new(KeyCode::Char('q'), KeyModifiers::NONE),
+            &vault
+        ),
+        Action::Quit
+    );
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+fn daemon_month_to_agenda_and_detail_reuses_month_projection_without_extra_ipc() -> Result<()> {
+    use std::{os::unix::net::UnixListener, thread};
+
+    use mcbtodo_domain::time::{DateSpan, DateTimeSpan};
+    use mcbtodo_protocol::{Request, wire};
+
+    let home = tempfile::tempdir()?;
+    let paths = WorkspacePaths::from_home(home.path().to_path_buf());
+    paths.initialize()?;
+    let timezone = chrono_tz::Asia::Shanghai;
+    let first_id: Id = "40000000-0000-4000-8000-000000000071".parse()?;
+    let second_id: Id = "40000000-0000-4000-8000-000000000072".parse()?;
+    let items = vec![
+        CalendarItem {
+            id: first_id,
+            title: "架构评审 Sync".into(),
+            kind: CalendarKind::Event,
+            busy: true,
+            occurrence: Occurrence::Span(Span::DateTimeSpan(DateTimeSpan::new(
+                "2026-12-01T14:00:00+08:00".parse()?,
+                "2026-12-01T15:00:00+08:00".parse()?,
+                timezone,
+            )?)),
+        },
+        CalendarItem {
+            id: second_id,
+            title: "跨月里程碑 Review".into(),
+            kind: CalendarKind::Event,
+            busy: true,
+            occurrence: Occurrence::Span(Span::DateSpan(DateSpan::new(
+                "2026-11-29".parse()?,
+                "2026-12-01".parse()?,
+            )?)),
+        },
+    ];
+    let listener = UnixListener::bind(paths.socket_path())?;
+    let peer = thread::spawn(move || -> Result<()> {
+        // Expect exactly ONE Month CalendarStream request for the entire Month -> Agenda -> Detail -> Esc -> Esc flow.
+        let (mut stream, _) = listener.accept()?;
+        stream.set_read_timeout(Some(Duration::from_secs(2)))?;
+        assert!(matches!(
+            wire::read(&mut stream)?,
+            Request::CalendarStream { start, through, .. }
+                if start == "2026-12-01".parse::<NaiveDate>()?
+                    && through == "2026-12-31".parse::<NaiveDate>()?
+        ));
+        wire::write_calendar(&mut stream, items)?;
+        Ok(())
+    });
+
+    let vault = Workspace::daemon(timezone, paths);
+    let mut state = State::new("2026-12-01".parse()?);
+    state.today = "2026-11-29".parse()?;
+
+    let month_100 = screen(&state, &vault, 100, 30);
+    assert!(month_100.contains("架构评审 Sync"), "{month_100}");
+    assert!(month_100.contains("跨月里程碑 Review"), "{month_100}");
+
+    press(&mut state, &vault, "\nj\n");
+    assert!(state.calendar_detail.is_some());
+    let detail_110 = screen(&state, &vault, 110, 52);
+    assert!(detail_110.contains(&second_id.to_string()), "{detail_110}");
+    let detail_28 = screen(&state, &vault, 28, 6);
+    assert!(detail_28.contains("跨月里程碑"), "{detail_28}");
+
+    press(&mut state, &vault, "\x1b\x1b");
+    assert_eq!(state.view, View::Month);
+    assert_eq!(state.day.to_string(), "2026-12-01");
+    peer.join().expect("daemon peer panicked")?;
+    Ok(())
+}
