@@ -1,0 +1,12 @@
+check	exit
+baseline-replay	0
+candidate-build	0
+candidate-replay	0
+workspace-check	0
+example-validate	0
+smoke-workflow-history	0
+smoke-action-registry	0
+smoke-effect-receipts	1
+smoke-sandbox	0
+crash-build	0
+smoke-effect-receipts-retry	0

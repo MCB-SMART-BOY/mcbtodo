@@ -1,0 +1,13 @@
+    Finished `dev` profile [unoptimized] target(s) in 0.02s
+     Running `target/debug/xtask smoke-effect-receipts --bin-dir target/case4-crash/debug`
+before-intent: exactly one Task and one receipt after restart and restore (published)
+after-intent: exactly one Task and one receipt after restart and restore (published)
+before-vault-visible: exactly one Task and one receipt after restart and restore (published)
+after-vault-visible: exactly one Task and one receipt after restart and restore (reconciled)
+before-receipt: exactly one Task and one receipt after restart and restore (reconciled)
+after-receipt: exactly one Task and one receipt after restart and restore (published)
+edited-task: outcome_unknown, preserved manual changes and did not replay
+deleted-task: outcome_unknown, preserved manual changes and did not replay
+moved-task: outcome_unknown, preserved manual changes and did not replay
+edited-project: outcome_unknown, preserved manual changes and did not replay
+occupied-destination: outcome_unknown, preserved manual changes and did not replay

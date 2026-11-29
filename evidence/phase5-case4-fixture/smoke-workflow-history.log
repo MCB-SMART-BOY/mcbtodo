@@ -1,0 +1,3 @@
+    Finished `dev` profile [unoptimized] target(s) in 0.02s
+     Running `target/debug/xtask smoke-workflow-history --bin-dir target/debug`
+Historical workflow 8d5ddf699a28efec6810f26b71b2aa6cb0b665d0b8be6dbcf3a60b5f750465a9 preserved its run, WorkUnit Evidence, completion and proposal
