@@ -119,7 +119,8 @@ impl KeyScope {
         matches!(code, Esc | F(4 | 5))
             || match self {
                 Self::View(view) => match code {
-                    Left | Right | Up | Down | Enter | PageUp | PageDown => true,
+                    Left | Right | Up | Down | PageUp | PageDown => true,
+                    Enter => !view.uses_dates(),
                     Char('g') => matches!(view, View::Day | View::Agenda | View::Outline),
                     Char('x') => view == View::Graph,
                     Char('a' | 'd') => matches!(view, View::Graph | View::Workflow),
@@ -180,7 +181,7 @@ fn main_id(action: Action) -> CommandId {
 
 fn defaults(keys: &Keymap, scope: KeyScope, keep_aliases: bool) -> Map {
     use CommandId as Id;
-    use KeyCode::{Char, Enter};
+    use KeyCode::{BackTab, Char, Enter, Tab};
     let configured = |bindings: &[super::Binding]| {
         let mut map: Map = bindings
             .iter()
@@ -201,6 +202,20 @@ fn defaults(keys: &Keymap, scope: KeyScope, keep_aliases: bool) -> Map {
     match scope {
         KeyScope::Main | KeyScope::View(_) => {
             let mut map = configured(MAIN_BINDINGS);
+            if let KeyScope::View(view) = scope {
+                if view.uses_dates() {
+                    map.push((vec![Enter], Id::CalendarOpen));
+                    if !map.iter().any(|(keys, _)| keys == &[Char('t')]) {
+                        map.push((vec![Char('t')], Id::Today));
+                    }
+                }
+                if matches!(view, View::Month | View::Agenda) {
+                    map.extend(collect(&[
+                        (Tab, Id::CalendarPane),
+                        (BackTab, Id::CalendarPane),
+                    ]));
+                }
+            }
             if scope == KeyScope::View(View::Outline)
                 && !map.iter().any(|(keys, _)| keys == &[Char('c')])
             {

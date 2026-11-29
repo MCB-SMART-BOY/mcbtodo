@@ -12,8 +12,8 @@ use ratatui::{
 use super::{
     screen_model::{
         Content, CreationScreenModel, DeadlineScreenModel, GraphEditScreenModel, GraphScreenModel,
-        MonthScreenModel, OutlineScreenModel, PickerScreenModel, ProposalPanel, ScreenFooter,
-        ScreenModel, SettingsRow, SettingsScreenModel, TimeBlockPanel, TimeBlockScreenModel,
+        OutlineScreenModel, PickerScreenModel, ProposalPanel, ScreenFooter, ScreenModel,
+        SettingsRow, SettingsScreenModel, TimeBlockPanel, TimeBlockScreenModel,
         TimelineScreenModel, WorkflowPanel,
     },
     theme::Theme,
@@ -607,10 +607,11 @@ fn draw_picker(
 }
 
 fn render_view(frame: &mut Frame<'_>, area: Rect, model: &Content<'_>, theme: Theme) {
-    let agenda = match model {
-        Content::Month(month_model) => return month(frame, area, month_model, theme),
-        Content::Week(week) => return schedule::week(frame, area, week, theme),
-        Content::Day(day) => return schedule::day(frame, area, day, theme),
+    match model {
+        Content::Month(month_model) => schedule::month(frame, area, month_model, theme),
+        Content::Week(week) => schedule::week(frame, area, week, theme),
+        Content::Day(day) => schedule::day(frame, area, day, theme),
+        Content::Agenda(agenda) => schedule::agenda(frame, area, agenda, theme),
         Content::OutlineLoading => {
             frame.render_widget(
                 Paragraph::new("Loading Outline…")
@@ -618,7 +619,6 @@ fn render_view(frame: &mut Frame<'_>, area: Rect, model: &Content<'_>, theme: Th
                     .block(content_panel(theme.panel(" Outline "), area)),
                 area,
             );
-            return;
         }
         Content::ViewError { title, message } => {
             frame.render_widget(
@@ -628,10 +628,8 @@ fn render_view(frame: &mut Frame<'_>, area: Rect, model: &Content<'_>, theme: Th
                     .wrap(Wrap { trim: true }),
                 area,
             );
-            return;
         }
-        Content::Agenda(agenda) => agenda,
-        Content::Outline(outline) => return draw_outline(frame, area, outline, theme),
+        Content::Outline(outline) => draw_outline(frame, area, outline, theme),
         Content::Inbox(inbox) => {
             let items = inbox
                 .rows
@@ -643,28 +641,15 @@ fn render_view(frame: &mut Frame<'_>, area: Rect, model: &Content<'_>, theme: Th
                     ]))
                 })
                 .collect();
-            return list(frame, area, items, inbox.focused, "Inbox is empty", theme);
+            list(frame, area, items, inbox.focused, "Inbox is empty", theme);
         }
-        Content::Graph(graph) => return draw_graph(frame, area, graph, theme),
-        Content::Timeline(timeline) => return draw_timeline(frame, area, timeline, theme),
+        Content::Graph(graph) => draw_graph(frame, area, graph, theme),
+        Content::Timeline(timeline) => draw_timeline(frame, area, timeline, theme),
         Content::Workflow(workflow_model) => {
-            return workflow::draw(frame, area, workflow_model, theme);
+            workflow::draw(frame, area, workflow_model, theme);
         }
         _ => unreachable!("main view requires its projection"),
-    };
-    let items = agenda
-        .labels
-        .iter()
-        .map(|label| ListItem::new(label.as_str()))
-        .collect();
-    list(
-        frame,
-        area,
-        items,
-        agenda.focused,
-        "No entries for the selection",
-        theme,
-    );
+    }
 }
 
 fn draw_outline(frame: &mut Frame<'_>, area: Rect, model: &OutlineScreenModel, theme: Theme) {
@@ -829,67 +814,6 @@ fn draw_graph(frame: &mut Frame<'_>, area: Rect, model: &GraphScreenModel<'_>, t
     }
 }
 
-fn month(frame: &mut Frame<'_>, area: Rect, model: &MonthScreenModel, theme: Theme) {
-    if area.width < 23 || usize::from(area.height) < model.weeks + 4 {
-        let items = model
-            .cells
-            .iter()
-            .flatten()
-            .map(|cell| {
-                let row = ListItem::new(cell.compact_label.as_str());
-                if cell.in_selection && !cell.selected {
-                    row.style(theme.selected_cell())
-                } else {
-                    row
-                }
-            })
-            .collect();
-        render_list(
-            frame,
-            area,
-            items,
-            model.focused_row,
-            theme.panel(model.title.as_str()),
-            theme,
-        );
-        return;
-    }
-    let compact = area.width < 58;
-    let tall = !compact && usize::from(area.height) > 2 + 2 * model.weeks;
-    let rows = model.cells.as_chunks::<7>().0.iter().map(|week| {
-        let cells = week.iter().map(|cell| {
-            let Some(cell) = cell else {
-                return Cell::default();
-            };
-            let style = if cell.selected {
-                theme.selected()
-            } else if cell.in_selection {
-                theme.selected_cell()
-            } else {
-                Style::default()
-            };
-            let mut lines = vec![Line::from(cell.grid_label.as_str())];
-            if tall {
-                lines.push(Line::from(cell.detail.as_str()));
-            }
-            Cell::from(lines).style(style)
-        });
-        Row::new(cells).height(if tall { 2 } else { 1 })
-    });
-    let [grid, legend] = Layout::vertical([Constraint::Min(0), Constraint::Length(1)]).areas(area);
-    let headings = if compact {
-        ["Mo", "Tu", "We", "Th", "Fr", "Sa", "Su"]
-    } else {
-        ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"]
-    };
-    let table = Table::new(rows, [Constraint::Ratio(1, 7); 7])
-        .column_spacing(0)
-        .header(Row::new(headings).style(theme.title()))
-        .block(theme.panel(model.title.as_str()));
-    frame.render_widget(table, grid);
-    frame.render_widget(Paragraph::new("* Busy   ! Due   . Active / free"), legend);
-}
-
 fn list(
     frame: &mut Frame<'_>,
     area: Rect,
@@ -981,7 +905,7 @@ mod tests {
 
     #[test]
     fn month_footer_chooses_a_complete_hint_for_wide_key_labels() {
-        use crate::tui::keymap::Keymap;
+        use crate::tui::{keymap::Keymap, screen_model::MonthScreenModel};
 
         let day = "2026-11-25".parse().unwrap();
         let mut state = State::new(day);
@@ -994,9 +918,27 @@ mod tests {
                 weeks: 5,
                 cells: vec![None; 35],
                 focused_row: 0,
+                date_bar: None,
+                scope: super::super::calendar::MonthScopeModel {
+                    month_label: "2026-11".into(),
+                    today_label: day.to_string(),
+                    selected_label: day.to_string(),
+                    busy_count: 0,
+                    due_count: 0,
+                    untimed_count: 0,
+                    ongoing_count: 0,
+                    scheduled_days: 0,
+                },
+                day_agenda: super::super::calendar::DayAgendaModel::from_entries(
+                    day,
+                    (day, day),
+                    chrono_tz::UTC,
+                    &[],
+                    None,
+                ),
             };
             let buffer = render(
-                Content::Month(month),
+                Content::Month(Box::new(month)),
                 &state,
                 (width, 6),
                 Theme::with_palette(mcbtodo_platform::TuiTheme::Monochrome),
@@ -1136,10 +1078,10 @@ mod tests {
         let mut state = State::new("2026-11-25".parse().unwrap());
         state.view = View::Agenda;
         let buffer = render(
-            Content::Agenda(AgendaScreenModel {
-                labels: vec!["中A文B标题很长，需要在边框前截断".into()],
-                focused: 0,
-            }),
+            Content::Agenda(Box::new(AgendaScreenModel::simple(
+                vec!["中A文B标题很长，需要在边框前截断".into()],
+                0,
+            ))),
             &state,
             (20, 7),
             Theme::with_palette(mcbtodo_platform::TuiTheme::Monochrome),
@@ -1237,10 +1179,10 @@ mod tests {
         state.view = View::Agenda;
         state.anchor = Some("2026-11-24".parse().unwrap());
         let buffer = render(
-            Content::Agenda(AgendaScreenModel {
-                labels: vec!["中文 Task".into()],
-                focused: 0,
-            }),
+            Content::Agenda(Box::new(AgendaScreenModel::simple(
+                vec!["中文 Task".into()],
+                0,
+            ))),
             &state,
             (27, 5),
             Theme::with_palette(mcbtodo_platform::TuiTheme::Monochrome),
@@ -1265,10 +1207,10 @@ mod tests {
         state.message = "Nothing to open".into();
         state.vault_warning = Some("Reload failed · invalid Markdown".into());
         let buffer = render(
-            Content::Agenda(AgendaScreenModel {
-                labels: vec!["Another entry".into(), "中文 Task".into()],
-                focused: 1,
-            }),
+            Content::Agenda(Box::new(AgendaScreenModel::simple(
+                vec!["Another entry".into(), "中文 Task".into()],
+                1,
+            ))),
             &state,
             (24, 5),
             Theme::with_palette(mcbtodo_platform::TuiTheme::Monochrome),
@@ -1295,10 +1237,10 @@ mod tests {
         state.message = "Nothing to open".into();
         state.vault_warning = Some("Reload failed · invalid Markdown".into());
         let content = || {
-            Content::Agenda(AgendaScreenModel {
-                labels: vec!["Another entry".into(), "中文 Task".into()],
-                focused: 1,
-            })
+            Content::Agenda(Box::new(AgendaScreenModel::simple(
+                vec!["Another entry".into(), "中文 Task".into()],
+                1,
+            )))
         };
         let theme = Theme::with_palette(mcbtodo_platform::TuiTheme::Monochrome);
         let buffer = render(content(), &state, (24, 4), theme);
@@ -1354,10 +1296,10 @@ mod tests {
         state.view = View::Agenda;
         state.overlay = Overlay::Time;
         let content = || {
-            Content::Agenda(AgendaScreenModel {
-                labels: vec!["中文 Task".into()],
-                focused: 0,
-            })
+            Content::Agenda(Box::new(AgendaScreenModel::simple(
+                vec!["中文 Task".into()],
+                0,
+            )))
         };
         let theme = Theme::with_palette(mcbtodo_platform::TuiTheme::Monochrome);
         let buffer = render(content(), &state, (24, 5), theme);

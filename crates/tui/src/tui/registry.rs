@@ -311,8 +311,6 @@ commands! {
         LOCAL_KEY, ContextSet::MAIN, NORMAL_SELECT_OR_COMMAND, []);
     Down => ("navigation.down", "Move down", "down", "Move down in the current view",
         LOCAL_KEY, ContextSet::MAIN, NORMAL_SELECT_OR_COMMAND, []);
-    Today => ("date.today", "Today", "today", "Focus today's date",
-        COMMON, ContextSet::MAIN, NORMAL_SELECT_OR_COMMAND, ["today"]);
     WorkComplete => ("work.complete", "Complete WorkItem", "complete", "Complete the selected active native WorkItem",
         COMMON_CONTEXT, ContextSet::MAIN, NORMAL_OR_COMMAND, ["work-item complete", "workitem complete"]);
     WorkReopen => ("work.reopen", "Reopen WorkItem", "reopen", "Reopen the selected completed or cancelled native WorkItem",
@@ -363,6 +361,12 @@ commands! {
         COMMON_SPACE, TIME_CONTEXTS, NORMAL_SELECT_OR_COMMAND, ["timer pause"]);
     TimerStop => ("timer.stop", "Stop timer", "stop", "Stop focus time",
         COMMON_SPACE, TIME_CONTEXTS, NORMAL_SELECT_OR_COMMAND, ["timer stop"]);
+    Today => ("date.today", "Today", "today", "Focus today's date",
+        COMMON, ContextSet::MAIN, NORMAL_SELECT_OR_COMMAND, ["today"]);
+    CalendarOpen => ("calendar.open", "Open calendar selection", "open", "Open the selected date or agenda entry",
+        COMMON, ContextSet::MAIN, NORMAL_SELECT_OR_COMMAND, ["calendar open"]);
+    CalendarPane => ("calendar.pane", "Focus other calendar pane", "pane", "Move between Month and its agenda",
+        COMMON, ContextSet::MAIN, NORMAL_SELECT_OR_COMMAND, ["calendar pane"]);
 }
 
 pub(super) const fn descriptors() -> &'static [CommandDescriptor] {
@@ -443,6 +447,8 @@ pub(super) struct CommandContext {
     pub(super) context: ContextKind,
     pub(super) input_owner: InputOwner,
     pub(super) mode: Mode,
+    pub(super) calendar_detail: bool,
+    pub(super) month_agenda: bool,
     pub(super) proposal: ProposalFocus,
     pub(super) work: Option<WorkFocus>,
 }
@@ -470,6 +476,8 @@ impl CommandContext {
             context,
             input_owner,
             mode,
+            calendar_detail: state.calendar_detail.is_some(),
+            month_agenda: state.drilled_from_month(),
             proposal: ProposalFocus::from_review(&state.proposals),
             work: (state.view == View::Outline)
                 .then(|| {
@@ -679,6 +687,20 @@ pub(super) fn evaluate(id: CommandId, ctx: &CommandContext) -> Evaluation {
         });
     }
     match id {
+        CommandId::CalendarOpen
+            if ctx.context != ContextKind::Main
+                || !ctx.view.uses_dates()
+                || ctx.calendar_detail =>
+        {
+            Evaluation::Disabled(DisabledReason::WrongContext)
+        }
+        CommandId::CalendarPane
+            if ctx.context != ContextKind::Main
+                || ctx.calendar_detail
+                || !(ctx.view == View::Month || ctx.month_agenda) =>
+        {
+            Evaluation::Disabled(DisabledReason::WrongContext)
+        }
         CommandId::ProposalReview => {
             if ctx.proposal.list_unavailable {
                 return Evaluation::Disabled(DisabledReason::ProposalListUnavailable);
@@ -1045,6 +1067,8 @@ pub(super) fn dispatch(id: CommandId, args: ResolvedArgs) -> Dispatch {
         Id::Select => Command::ToggleSelect,
         Id::Left | Id::Right | Id::Up | Id::Down => Command::Navigate(id),
         Id::Today => Command::Today,
+        Id::CalendarOpen => Command::CalendarOpen,
+        Id::CalendarPane => Command::CalendarPane,
         Id::ViewMonth => Command::View(View::Month),
         Id::ViewWeek => Command::View(View::Week),
         Id::ViewDay => Command::View(View::Day),

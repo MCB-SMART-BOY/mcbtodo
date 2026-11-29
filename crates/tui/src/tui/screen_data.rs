@@ -35,7 +35,10 @@ pub(super) enum ViewRows {
     Month(Vec<CalendarItem>),
     Week(Vec<CalendarItem>),
     Day(Vec<CalendarItem>),
-    Agenda(Vec<CalendarItem>),
+    Agenda {
+        rows: Vec<CalendarItem>,
+        month_context: Option<Vec<CalendarItem>>,
+    },
     Outline(Rc<[OutlineItem]>),
     Inbox(Rc<[InboxSummary]>),
     Graph(Rc<[graph::Node]>),
@@ -118,7 +121,21 @@ impl ViewRows {
             View::Month => Self::Month(state.calendar_entries(vault, View::Month)?),
             View::Week => Self::Week(state.calendar_entries(vault, View::Week)?),
             View::Day => Self::Day(state.day_entries(vault)?),
-            View::Agenda => Self::Agenda(state.agenda(vault)?),
+            View::Agenda => {
+                if state.drilled_from_month() && state.anchor.is_none() {
+                    let month_rows = state.calendar_entries(vault, View::Month)?;
+                    let rows = state.day_agenda_from_month(&month_rows, vault.timezone());
+                    Self::Agenda {
+                        rows,
+                        month_context: Some(month_rows),
+                    }
+                } else {
+                    Self::Agenda {
+                        rows: state.agenda(vault)?,
+                        month_context: None,
+                    }
+                }
+            }
             View::Outline => Self::Outline(state.outline_rows(vault)?),
             View::Inbox => Self::Inbox(state.inbox_rows(vault)?),
             View::Graph => Self::Graph(state.graph_nodes(vault)?),

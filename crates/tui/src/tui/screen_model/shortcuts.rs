@@ -26,6 +26,7 @@ impl MainHints {
         has_anchor: bool,
         mode: Mode,
         can_complete: bool,
+        detail_origin: Option<View>,
     ) -> Self {
         let esc_action = back.filter(|_| view.uses_dates()).map(|parent| {
             if has_anchor {
@@ -43,6 +44,30 @@ impl MainHints {
             .filter(|label| !label.is_empty())
             .collect::<Vec<_>>()
             .join("  ");
+        if let Some(origin) = detail_origin {
+            let esc = format!("Esc {}", origin.label());
+            let vertical = if keys.is_modal() {
+                "↑/↓".to_owned()
+            } else {
+                keys.vertical_label()
+            };
+            return Self {
+                back_menu: Some(format!("{esc}  {menu}")),
+                back_only: Some(esc.clone()),
+                compact_narrow: None,
+                compact: format!(
+                    "{esc}  {vertical} scroll  {}",
+                    lookup(CommandId::Help).unwrap_or_default()
+                )
+                .trim_end()
+                .to_owned(),
+                medium: None,
+                wide: format!("{esc}  {vertical} scroll  PgUp/PgDn page  {menu}"),
+                menu,
+                help,
+                full_week: None,
+            };
+        }
         if keys.is_modal() {
             let graph = matches!(view, View::Day | View::Agenda | View::Outline)
                 .then_some("g Graph".to_owned());
@@ -52,6 +77,12 @@ impl MainHints {
                     .then(|| hint(CommandId::WorkComplete, "complete"))
                     .flatten(),
                 graph,
+                match view {
+                    View::Month | View::Day => hint(CommandId::CalendarOpen, "agenda"),
+                    View::Week => hint(CommandId::CalendarOpen, "day"),
+                    View::Agenda => hint(CommandId::CalendarOpen, "detail"),
+                    _ => None,
+                },
                 Some(menu.clone()),
             ]
             .into_iter()
@@ -210,7 +241,7 @@ fn main(
         }
         View::Agenda => {
             format!(
-                "{prefix}{horizontal} date  {vertical} entry  g Graph  {edit} edit  {menu} menu"
+                "{prefix}{horizontal} date  {vertical} entry  Enter detail  g Graph  {edit} edit  {menu} menu"
             )
         }
         View::Outline => match complete {
@@ -476,6 +507,7 @@ pub(in crate::tui) fn help(keys: &Keymap, ctx: &registry::CommandContext) -> Vec
         ),
         format!("{edit} / {command}edit   Open source in $VISUAL / $EDITOR / hx"),
         format!("{reload}   Reload vault"),
+        "Agenda: Enter opens details. Tab switches Month and its agenda. t jumps to today.".into(),
         format!("{command}create <kind>   {command}graph add-dependency|remove-dependency"),
         format!("{command}work-item complete / reopen / cancel   Update selected native WorkItem"),
         format!(

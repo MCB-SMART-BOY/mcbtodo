@@ -218,6 +218,16 @@ grid and the compact list, the detailed cell line and the focused list row.
 Test simultaneous busy and deadline entries without a Vault. At compact
 sizes, check that the same selected date remains visible inside the panel.
 
+Replay Month home at 100×30 and 110×52 against a temporary explicit Vault
+and an isolated Linux Daemon. Check the active keymap in the date bar,
+day/week/month switches at the same date, and the selected day's grouped
+agenda. Check Unicode and date markers in default, high-contrast, and
+`NO_COLOR` output. Use `calendar.open` and `calendar.pane` through the
+registry. Select the second occurrence, open Detail, resize to 28×6 and
+back, then verify the stable occurrence, focused row, and return targets.
+Cover overlay dismissal, selection cancellation, the #49 return stack, and
+the complete keyboard sequence at 28×6.
+
 Week projects the selected hour and occurrence title. Verify daily counts
 and the focused preview at 42×18. At 24×5 in monochrome, keep the preview
 beside the selected date, check Chinese alignment and the right border, and

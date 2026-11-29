@@ -174,8 +174,17 @@ impl ReviewViewport {
         text: &str,
         theme: Theme,
     ) {
+        self.draw_with_panel(frame, area, theme.panel(title), text);
+    }
+
+    pub(super) fn draw_with_panel(
+        &self,
+        frame: &mut Frame<'_>,
+        area: Rect,
+        panel: ratatui::widgets::Block<'_>,
+        text: &str,
+    ) {
         let content = if area.width >= 5 && area.height >= 3 {
-            let panel = theme.panel(title);
             let content = panel.inner(area);
             frame.render_widget(panel, area);
             content
