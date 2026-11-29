@@ -1,0 +1,4 @@
+$ bun evidence/daily-planning-case3/verify.mjs /tmp/c3-final
+PASS two independent manifests match 01f6c390ed3e2043cb6f5c080a2a4190aba3bd4026ecdac365110e2a1ee963a7
+Pinned product b1a4e1d9303047fa87a02f7e8bdff6c23add1dfd. Full logs and manifests in /tmp/c3-final
+exit=0

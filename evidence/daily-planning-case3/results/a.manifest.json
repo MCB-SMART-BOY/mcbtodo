@@ -1,0 +1,475 @@
+{
+  "baselineProductSha": "b1a4e1d9303047fa87a02f7e8bdff6c23add1dfd",
+  "occurrenceKey": [
+    "71000000-0000-4000-8000-000000000302",
+    "71000000-0000-4000-8000-000000000301",
+    "2026-03-08"
+  ],
+  "inputs": {
+    "spring": [
+      {
+        "path": "calendar/busy.md",
+        "bytes": 262,
+        "sha256": "b5961a75eb075ac11cb280801fd5051b8529ebf45a14e118a152565f82552f76"
+      },
+      {
+        "path": "work-items/analysis.md",
+        "bytes": 153,
+        "sha256": "d6165e3ef0159df20101c3ace824dcb807bd2b4a69bf19bfe7fbc6430e843cf5"
+      },
+      {
+        "path": "work-items/finished.md",
+        "bytes": 152,
+        "sha256": "13e36eabeacc0fd73145a0beb713a36951adc3b46a6f13c0d0949a9226a36b61"
+      }
+    ],
+    "fall": [
+      {
+        "path": "calendar/busy.md",
+        "bytes": 262,
+        "sha256": "b5961a75eb075ac11cb280801fd5051b8529ebf45a14e118a152565f82552f76"
+      },
+      {
+        "path": "work-items/analysis.md",
+        "bytes": 153,
+        "sha256": "d6165e3ef0159df20101c3ace824dcb807bd2b4a69bf19bfe7fbc6430e843cf5"
+      },
+      {
+        "path": "work-items/finished.md",
+        "bytes": 152,
+        "sha256": "13e36eabeacc0fd73145a0beb713a36951adc3b46a6f13c0d0949a9226a36b61"
+      }
+    ],
+    "catch": [
+      {
+        "path": "calendar/busy.md",
+        "bytes": 262,
+        "sha256": "b5961a75eb075ac11cb280801fd5051b8529ebf45a14e118a152565f82552f76"
+      },
+      {
+        "path": "work-items/analysis.md",
+        "bytes": 153,
+        "sha256": "d6165e3ef0159df20101c3ace824dcb807bd2b4a69bf19bfe7fbc6430e843cf5"
+      },
+      {
+        "path": "work-items/finished.md",
+        "bytes": 152,
+        "sha256": "13e36eabeacc0fd73145a0beb713a36951adc3b46a6f13c0d0949a9226a36b61"
+      }
+    ],
+    "stale": [
+      {
+        "path": "calendar/busy.md",
+        "bytes": 262,
+        "sha256": "b5961a75eb075ac11cb280801fd5051b8529ebf45a14e118a152565f82552f76"
+      },
+      {
+        "path": "work-items/analysis.md",
+        "bytes": 175,
+        "sha256": "76a674a512f4a478c4bb54310ff8f2610d5eb8eb9d70cdafc1a9112d1f39226e"
+      },
+      {
+        "path": "work-items/finished.md",
+        "bytes": 152,
+        "sha256": "13e36eabeacc0fd73145a0beb713a36951adc3b46a6f13c0d0949a9226a36b61"
+      }
+    ],
+    "occupied": [
+      {
+        "path": "calendar/busy.md",
+        "bytes": 262,
+        "sha256": "b5961a75eb075ac11cb280801fd5051b8529ebf45a14e118a152565f82552f76"
+      },
+      {
+        "path": "calendar/conflict.md",
+        "bytes": 254,
+        "sha256": "ac02fc483ce22176394d8432c61b73fe6bf042c7fb07ce089616c81711c326a5"
+      },
+      {
+        "path": "work-items/analysis.md",
+        "bytes": 153,
+        "sha256": "d6165e3ef0159df20101c3ace824dcb807bd2b4a69bf19bfe7fbc6430e843cf5"
+      },
+      {
+        "path": "work-items/finished.md",
+        "bytes": 152,
+        "sha256": "13e36eabeacc0fd73145a0beb713a36951adc3b46a6f13c0d0949a9226a36b61"
+      }
+    ],
+    "ipc": [
+      {
+        "path": "calendar/busy.md",
+        "bytes": 262,
+        "sha256": "b5961a75eb075ac11cb280801fd5051b8529ebf45a14e118a152565f82552f76"
+      },
+      {
+        "path": "work-items/analysis.md",
+        "bytes": 153,
+        "sha256": "d6165e3ef0159df20101c3ace824dcb807bd2b4a69bf19bfe7fbc6430e843cf5"
+      },
+      {
+        "path": "work-items/finished.md",
+        "bytes": 152,
+        "sha256": "13e36eabeacc0fd73145a0beb713a36951adc3b46a6f13c0d0949a9226a36b61"
+      }
+    ]
+  },
+  "steps": [
+    {
+      "step": 1,
+      "result": "runtime-clock",
+      "catch": {
+        "dueAt": [
+          "2026-03-06T13:00:00Z",
+          "2026-03-08T12:00:00Z"
+        ],
+        "missed": 2,
+        "nextAt": "2026-03-09T12:00:00Z",
+        "noneBeforeBoundary": true,
+        "sameIdsAfterRestart": true
+      },
+      "fall": {
+        "dueAt": [
+          "2026-10-31T12:00:00Z",
+          "2026-11-01T13:00:00Z"
+        ],
+        "missed": 0,
+        "nextAt": "2026-11-02T13:00:00Z",
+        "noneBeforeBoundary": true,
+        "sameIdsAfterRestart": true
+      },
+      "spring": {
+        "dueAt": [
+          "2026-03-07T13:00:00Z",
+          "2026-03-08T12:00:00Z"
+        ],
+        "missed": 0,
+        "nextAt": "2026-03-09T12:00:00Z",
+        "noneBeforeBoundary": true,
+        "sameIdsAfterRestart": true
+      }
+    },
+    {
+      "step": 2,
+      "result": "product-query",
+      "task": {
+        "id": "71000000-0000-4000-8000-000000000303",
+        "title": "Review synthetic notes",
+        "revision": "d6165e3ef0159df20101c3ace824dcb807bd2b4a69bf19bfe7fbc6430e843cf5",
+        "source": "native",
+        "project_id": null,
+        "parent_id": null,
+        "status": "todo",
+        "readiness": {
+          "kind": "ready"
+        },
+        "priority": "normal",
+        "tags": [
+          "case3"
+        ],
+        "estimated_minutes": 60,
+        "planned_start": null,
+        "deadline": null
+      },
+      "asOf": "2026-03-08T12:00:00Z"
+    },
+    {
+      "step": 3,
+      "result": "domain-via-fixture-projection",
+      "calendar": {
+        "id": "71000000-0000-4000-8000-000000000304",
+        "title": "Synthetic standing meeting",
+        "kind": "event",
+        "busy": true,
+        "occurrence": {
+          "kind": "date_time_span",
+          "start": "2026-03-08T09:00:00-04:00",
+          "end": "2026-03-08T10:00:00-04:00",
+          "timezone": "America/New_York"
+        }
+      },
+      "availability": {
+        "available_slots": [
+          {
+            "end": "2026-03-08T11:00:00-04:00",
+            "start": "2026-03-08T10:00:00-04:00",
+            "timezone": "America/New_York"
+          }
+        ],
+        "busy_intervals": [
+          {
+            "sources": [
+              {
+                "event_id": "71000000-0000-4000-8000-000000000304",
+                "kind": "calendar_event"
+              }
+            ],
+            "span": {
+              "end": "2026-03-08T10:00:00-04:00",
+              "start": "2026-03-08T09:00:00-04:00",
+              "timezone": "America/New_York"
+            }
+          }
+        ],
+        "query_window": {
+          "end": "2026-03-08T11:00:00-04:00",
+          "start": "2026-03-08T09:00:00-04:00",
+          "timezone": "America/New_York"
+        },
+        "working_windows": [
+          {
+            "end": "2026-03-08T11:00:00-04:00",
+            "start": "2026-03-08T09:00:00-04:00",
+            "timezone": "America/New_York"
+          }
+        ]
+      }
+    },
+    {
+      "step": 4,
+      "result": "candidate-only",
+      "candidate": {
+        "availability": "busy",
+        "id": "71000000-0000-4000-8000-000000000306",
+        "source": "scheduler",
+        "span": {
+          "end": "2026-03-08T11:00:00-04:00",
+          "start": "2026-03-08T10:00:00-04:00",
+          "timezone": "America/New_York"
+        },
+        "target": "71000000-0000-4000-8000-000000000303"
+      },
+      "expectedRevision": "d6165e3ef0159df20101c3ace824dcb807bd2b4a69bf19bfe7fbc6430e843cf5"
+    },
+    {
+      "step": 5,
+      "result": "legacy-approval-control",
+      "nativeSubmissionRejected": true,
+      "identicalRequestReused": true,
+      "attempts": {
+        "reject": {
+          "proposalState": "rejected",
+          "vault": [
+            {
+              "path": "calendar/busy.md",
+              "bytes": 262,
+              "sha256": "b5961a75eb075ac11cb280801fd5051b8529ebf45a14e118a152565f82552f76"
+            },
+            {
+              "path": "projects/control/project.md",
+              "bytes": 103,
+              "sha256": "4b7993140612c1caa3490ac701f9030dccced892eda23af3f57a9c5d7db00f52"
+            },
+            {
+              "path": "projects/control/tasks/control.md",
+              "bytes": 137,
+              "sha256": "ead98f14e7a1ebd8c5a2938e29faa9eb740a00b414cbc4c4397ff9d47fdf26b5"
+            },
+            {
+              "path": "projects/control/units/control.md",
+              "bytes": 272,
+              "sha256": "f4a9e8b593f50bd5a986fa1039000ca13ea9c00ace9e1b935666a909d95d2e96"
+            },
+            {
+              "path": "work-items/analysis.md",
+              "bytes": 153,
+              "sha256": "d6165e3ef0159df20101c3ace824dcb807bd2b4a69bf19bfe7fbc6430e843cf5"
+            },
+            {
+              "path": "work-items/finished.md",
+              "bytes": 152,
+              "sha256": "13e36eabeacc0fd73145a0beb713a36951adc3b46a6f13c0d0949a9226a36b61"
+            }
+          ]
+        },
+        "stale": {
+          "proposalState": "pending",
+          "vault": [
+            {
+              "path": "calendar/busy.md",
+              "bytes": 262,
+              "sha256": "b5961a75eb075ac11cb280801fd5051b8529ebf45a14e118a152565f82552f76"
+            },
+            {
+              "path": "projects/control/project.md",
+              "bytes": 103,
+              "sha256": "4b7993140612c1caa3490ac701f9030dccced892eda23af3f57a9c5d7db00f52"
+            },
+            {
+              "path": "projects/control/tasks/control.md",
+              "bytes": 137,
+              "sha256": "ead98f14e7a1ebd8c5a2938e29faa9eb740a00b414cbc4c4397ff9d47fdf26b5"
+            },
+            {
+              "path": "projects/control/units/control.md",
+              "bytes": 294,
+              "sha256": "7d439137ec57604454167e4373a0e76ffadf8eba53225a439743010262f537fe"
+            },
+            {
+              "path": "work-items/analysis.md",
+              "bytes": 153,
+              "sha256": "d6165e3ef0159df20101c3ace824dcb807bd2b4a69bf19bfe7fbc6430e843cf5"
+            },
+            {
+              "path": "work-items/finished.md",
+              "bytes": 152,
+              "sha256": "13e36eabeacc0fd73145a0beb713a36951adc3b46a6f13c0d0949a9226a36b61"
+            }
+          ]
+        },
+        "approve": {
+          "proposalState": "applied",
+          "resultId": "71000000-0000-4000-8000-000000000309",
+          "blocks": [
+            {
+              "id": "71000000-0000-4000-8000-000000000309",
+              "title": "Legacy unit",
+              "kind": "time_block",
+              "busy": true,
+              "occurrence": {
+                "kind": "date_time_span",
+                "start": "2026-03-08T10:00:00-04:00",
+                "end": "2026-03-08T11:00:00-04:00",
+                "timezone": "America/New_York"
+              }
+            }
+          ],
+          "vault": [
+            {
+              "path": "calendar/busy.md",
+              "bytes": 262,
+              "sha256": "b5961a75eb075ac11cb280801fd5051b8529ebf45a14e118a152565f82552f76"
+            },
+            {
+              "path": "projects/control/project.md",
+              "bytes": 103,
+              "sha256": "4b7993140612c1caa3490ac701f9030dccced892eda23af3f57a9c5d7db00f52"
+            },
+            {
+              "path": "projects/control/tasks/control.md",
+              "bytes": 137,
+              "sha256": "ead98f14e7a1ebd8c5a2938e29faa9eb740a00b414cbc4c4397ff9d47fdf26b5"
+            },
+            {
+              "path": "projects/control/units/control.md",
+              "bytes": 414,
+              "sha256": "42706397e0aea28cfbcaec7ede704d9159029fb3689274d38ffdd4744af6589b"
+            },
+            {
+              "path": "work-items/analysis.md",
+              "bytes": 153,
+              "sha256": "d6165e3ef0159df20101c3ace824dcb807bd2b4a69bf19bfe7fbc6430e843cf5"
+            },
+            {
+              "path": "work-items/finished.md",
+              "bytes": 152,
+              "sha256": "13e36eabeacc0fd73145a0beb713a36951adc3b46a6f13c0d0949a9226a36b61"
+            }
+          ]
+        },
+        "overlap": {
+          "proposalState": "applied",
+          "resultId": "71000000-0000-4000-8000-000000000309",
+          "blocks": [
+            {
+              "id": "71000000-0000-4000-8000-000000000309",
+              "title": "Legacy unit",
+              "kind": "time_block",
+              "busy": true,
+              "occurrence": {
+                "kind": "date_time_span",
+                "start": "2026-03-08T10:00:00-04:00",
+                "end": "2026-03-08T11:00:00-04:00",
+                "timezone": "America/New_York"
+              }
+            }
+          ],
+          "vault": [
+            {
+              "path": "calendar/busy.md",
+              "bytes": 262,
+              "sha256": "b5961a75eb075ac11cb280801fd5051b8529ebf45a14e118a152565f82552f76"
+            },
+            {
+              "path": "calendar/conflict.md",
+              "bytes": 254,
+              "sha256": "ac02fc483ce22176394d8432c61b73fe6bf042c7fb07ce089616c81711c326a5"
+            },
+            {
+              "path": "projects/control/project.md",
+              "bytes": 103,
+              "sha256": "4b7993140612c1caa3490ac701f9030dccced892eda23af3f57a9c5d7db00f52"
+            },
+            {
+              "path": "projects/control/tasks/control.md",
+              "bytes": 137,
+              "sha256": "ead98f14e7a1ebd8c5a2938e29faa9eb740a00b414cbc4c4397ff9d47fdf26b5"
+            },
+            {
+              "path": "projects/control/units/control.md",
+              "bytes": 414,
+              "sha256": "42706397e0aea28cfbcaec7ede704d9159029fb3689274d38ffdd4744af6589b"
+            },
+            {
+              "path": "work-items/analysis.md",
+              "bytes": 153,
+              "sha256": "d6165e3ef0159df20101c3ace824dcb807bd2b4a69bf19bfe7fbc6430e843cf5"
+            },
+            {
+              "path": "work-items/finished.md",
+              "bytes": 152,
+              "sha256": "13e36eabeacc0fd73145a0beb713a36951adc3b46a6f13c0d0949a9226a36b61"
+            }
+          ]
+        }
+      }
+    },
+    {
+      "step": 6,
+      "result": "domain-verification-only",
+      "clear": {
+        "conflicts": {
+          "batch_conflicts": [],
+          "occupancy_conflicts": [],
+          "outside_work_schedule": []
+        },
+        "stale_revisions": []
+      },
+      "occupied": {
+        "conflicts": {
+          "batch_conflicts": [],
+          "occupancy_conflicts": [
+            {
+              "candidate_id": "71000000-0000-4000-8000-000000000306",
+              "existing": {
+                "event_id": "71000000-0000-4000-8000-000000000305",
+                "kind": "calendar_event"
+              },
+              "overlap": {
+                "end": "2026-03-08T10:30:00-04:00",
+                "start": "2026-03-08T10:15:00-04:00",
+                "timezone": "America/New_York"
+              }
+            }
+          ],
+          "outside_work_schedule": []
+        },
+        "stale_revisions": []
+      },
+      "stale": {
+        "conflicts": {
+          "batch_conflicts": [],
+          "occupancy_conflicts": [],
+          "outside_work_schedule": []
+        },
+        "stale_revisions": [
+          {
+            "current_revision": "76a674a512f4a478c4bb54310ff8f2610d5eb8eb9d70cdafc1a9112d1f39226e",
+            "document_id": "71000000-0000-4000-8000-000000000303",
+            "expected_revision": "d6165e3ef0159df20101c3ace824dcb807bd2b4a69bf19bfe7fbc6430e843cf5"
+          }
+        ]
+      }
+    }
+  ]
+}
