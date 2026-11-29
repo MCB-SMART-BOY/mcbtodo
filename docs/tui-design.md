@@ -49,9 +49,27 @@ Proposal confirmation also belongs to the terminal layer. The TUI and CLI
 display the exact record before passing it to the queue for a locked recheck.
 
 The Month model supplies the month title, grid labels, detail lines, compact
-date labels and focused list row. A busy day keeps its `*` marker in both
-layouts. The tall grid can also display `!` for a deadline on the same day.
-The renderer selects the layout based on terminal size.
+date labels, focused list row, top date bar, month scope summary, and grouped
+selected-day agenda. A busy day keeps its `*` marker in both layouts, while the
+wide calendar layout distinguishes today (`[dd]`), the selected day (`>`), and
+scheduled days (`*`, `!`, `.`) — including when all three coincide (`>[dd*]`) —
+using text symbols and modifiers so they remain legible under `NO_COLOR`. The
+tall grid also displays `!` for a deadline and `T`/`Today` on the current day.
+On wide terminals (100×30 and 110×52), Month displays a top date bar (selected
+date, `t`/`:today`, and Day/Week/Month switcher preserving the selected date),
+the Month grid, and the selected-day Agenda separated into Timed, All-day,
+Tasks & Due, and Ongoing sections (with an optional Scope rail at ≥108 columns).
+At narrow sizes such as 28×6, Month reuses the single-pane compact date list and
+drills down into Agenda and on-demand Item Detail. The shared Command Registry
+registers `calendar.open` (`Enter`, `:calendar open`) and `calendar.pane`
+(`Tab` or `Shift+Tab`, `:calendar pane`). The latter switches between Month
+and its Agenda. Detail shows title, date, occurrence span, kind, and stable
+UUID. The Month return target retains the focused occurrence on the same
+date so reentering Agenda restores it. Overlays
+(`Space`, `:`, `?`) consume `Esc` before Detail, Detail closes before date-range
+selection or view back-navigation, and terminal resizes between wide and narrow
+sizes preserve the date, item identity, selection, scroll position, and return
+stack. The renderer selects the layout based on terminal size.
 
 The Week model supplies the grid labels, compact day counts, selected cell,
 and focused occurrence preview. In the compact layout the panel title shows

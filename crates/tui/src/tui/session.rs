@@ -110,6 +110,7 @@ pub fn run(
     };
     require_terminal()?;
     let mut state = State::new(day);
+    state.today = chrono::Utc::now().with_timezone(&timezone).date_naive();
     state.has_timezone_override = has_timezone_override;
     state.no_color = no_color_requested();
     let mut theme = theme::Theme::for_session(config.tui_theme, state.no_color);

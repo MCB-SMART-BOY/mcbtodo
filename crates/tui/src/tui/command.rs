@@ -18,6 +18,8 @@ pub(super) enum Command {
     OpenMenu(CommandId),
     OpenPrompt,
     ToggleSelect,
+    CalendarOpen,
+    CalendarPane,
     Navigate(CommandId),
     View(View),
     Workspace(CommandId),
