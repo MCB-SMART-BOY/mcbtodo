@@ -2630,3 +2630,17 @@ gates remain intact. v2 DSL/IR publication, `workflow-versioned.sqlite3`, and
 `ForEach`/`Join`/`Wait` runtime execution remain for the formal v2 publication
 and execution task.
 [Report, real outputs, and logs](../evidence/phase5-workflow-typed-query/report.md)
+
+## Phase 5 Workflow node acceptance baseline (2026-11-29)
+
+At `bf93e4e0e41cbbe54a5d1aa60d657d3af39edf58`, the #64 offline acceptance run
+verified seven distinct v1 product node types across eight versioned
+contracts. It exercised real CLI and Daemon runs, Bash and Nushell in the
+sandbox, the historical approval restart, and Effect Receipt recovery and
+conflict handling. The `work.query@1` Application adapter produced the #61
+typed results against a synthetic Vault. The CLI and Daemon rejected the v2
+graph schema, leaving product publication, execution and independent v2
+control behavior open for the joint candidate. The runner exited 0, with
+workspace tests and the loopback relay test run in separate offline
+environments. [Node matrix, runner and logs](../evidence/phase5-node-acceptance/report.md)
+· [Joint-candidate checklist](../evidence/phase5-node-acceptance/joint-candidate.md)

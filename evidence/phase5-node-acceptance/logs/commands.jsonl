@@ -1,0 +1,101 @@
+{"label": "head", "argv": ["git", "rev-parse", "HEAD"], "exit": 0}
+{"label": "linux", "argv": ["uname", "-smr"], "exit": 0}
+{"label": "rustc", "argv": ["rustc", "-V"], "exit": 0}
+{"label": "cargo", "argv": ["cargo", "-V"], "exit": 0}
+{"label": "bubblewrap", "argv": ["bwrap", "--version"], "exit": 0}
+{"label": "nushell", "argv": ["nu", "--version"], "exit": 0}
+{"label": "baseline-ancestry", "argv": ["git", "merge-base", "--is-ancestor", "bf93e4e0e41cbbe54a5d1aa60d657d3af39edf58", "HEAD"], "exit": 0}
+{"label": "before", "argv": ["git", "status", "--porcelain=v1", "--untracked-files=all"], "exit": 0}
+{"label": "before-vaults", "argv": ["git", "status", "--porcelain=v1", "--ignored", "--", "examples/vault", "tests/fixtures"], "exit": 0}
+{"label": "baseline-product-tree", "argv": ["git", "diff", "--exit-code", "bf93e4e0e41cbbe54a5d1aa60d657d3af39edf58", "HEAD", "--", "Cargo.toml", "Cargo.lock", ".cargo", "apps", "crates", "xtask"], "exit": 0}
+{"label": "build", "argv": ["cargo", "build", "--locked", "-p", "mcbtodo", "-p", "mcbtodo-daemon", "-p", "mcbtodo-worker"], "exit": 0}
+{"label": "agent-validate", "argv": ["cargo", "xtask", "agent", "validate"], "exit": 0}
+{"label": "workspace-check", "argv": ["cargo", "xtask", "check"], "exit": 1}
+{"label": "workspace-offline-tests", "argv": ["cargo", "test", "--locked", "--workspace", "--", "--skip", "streams_in_both_directions_and_propagates_half_close"], "exit": 0}
+{"label": "example-validate", "argv": ["cargo", "run", "--locked", "--", "--vault", "/tmp/p5n-cov6ns08/example-vault", "--timezone", "Asia/Shanghai", "validate"], "exit": 0}
+{"label": "init", "argv": ["/home/example/orca/workspaces/mcbtodo/phase5-node-acceptance/target/debug/mcbtodo", "init"], "exit": 0}
+{"label": "validate-vault", "argv": ["/home/example/orca/workspaces/mcbtodo/phase5-node-acceptance/target/debug/mcbtodo", "validate"], "exit": 0}
+{"label": "measure-validate", "argv": ["/home/example/orca/workspaces/mcbtodo/phase5-node-acceptance/target/debug/mcbtodo", "workflow", "validate", "/tmp/p5n-cov6ns08/measure/measure.yaml"], "exit": 0}
+{"label": "measure-publish", "argv": ["/home/example/orca/workspaces/mcbtodo/phase5-node-acceptance/target/debug/mcbtodo", "workflow", "publish", "/tmp/p5n-cov6ns08/measure/measure.yaml"], "exit": 0}
+{"label": "measure-bad-publish", "argv": ["/home/example/orca/workspaces/mcbtodo/phase5-node-acceptance/target/debug/mcbtodo", "workflow", "publish", "/tmp/p5n-cov6ns08/measure/measure.yaml"], "exit": 0}
+{"label": "measurement-daemon/ready", "argv": ["/home/example/orca/workspaces/mcbtodo/phase5-node-acceptance/target/debug/mcbtodo", "timer", "status", "--json"], "exit": 0}
+{"label": "measure-denied", "argv": ["/home/example/orca/workspaces/mcbtodo/phase5-node-acceptance/target/debug/mcbtodo", "workflow", "run", "df008efd5aac17d6fcb526f84a20644e01e8f1c55ff1795aeb692779b2c457da", "--run-id", "64000000-0000-4000-8000-000000000001"], "exit": 0}
+{"label": "measure-denied-inspect", "argv": ["/home/example/orca/workspaces/mcbtodo/phase5-node-acceptance/target/debug/mcbtodo", "workflow", "inspect", "64000000-0000-4000-8000-000000000001"], "exit": 0}
+{"label": "measure-good-authorize", "argv": ["/home/example/orca/workspaces/mcbtodo/phase5-node-acceptance/target/debug/mcbtodo", "workflow", "authorize-script", "df008efd5aac17d6fcb526f84a20644e01e8f1c55ff1795aeb692779b2c457da", "measure"], "exit": 0}
+{"label": "measure-good", "argv": ["/home/example/orca/workspaces/mcbtodo/phase5-node-acceptance/target/debug/mcbtodo", "workflow", "run", "df008efd5aac17d6fcb526f84a20644e01e8f1c55ff1795aeb692779b2c457da", "--run-id", "64000000-0000-4000-8000-000000000002"], "exit": 0}
+{"label": "measure-good-inspect", "argv": ["/home/example/orca/workspaces/mcbtodo/phase5-node-acceptance/target/debug/mcbtodo", "workflow", "inspect", "64000000-0000-4000-8000-000000000002"], "exit": 0}
+{"label": "measure-good-inspect", "argv": ["/home/example/orca/workspaces/mcbtodo/phase5-node-acceptance/target/debug/mcbtodo", "workflow", "inspect", "64000000-0000-4000-8000-000000000002"], "exit": 0}
+{"label": "measure-good-trace-0", "argv": ["/home/example/orca/workspaces/mcbtodo/phase5-node-acceptance/target/debug/mcbtodo", "workflow", "trace", "64000000-0000-4000-8000-000000000002", "0"], "exit": 0}
+{"label": "measure-logs", "argv": ["/home/example/orca/workspaces/mcbtodo/phase5-node-acceptance/target/debug/mcbtodo", "workflow", "artifact", "64000000-0000-4000-8000-000000000002", "0"], "exit": 0}
+{"label": "measure-good-trace-1", "argv": ["/home/example/orca/workspaces/mcbtodo/phase5-node-acceptance/target/debug/mcbtodo", "workflow", "trace", "64000000-0000-4000-8000-000000000002", "1"], "exit": 0}
+{"label": "measure-good-trace-2", "argv": ["/home/example/orca/workspaces/mcbtodo/phase5-node-acceptance/target/debug/mcbtodo", "workflow", "trace", "64000000-0000-4000-8000-000000000002", "2"], "exit": 0}
+{"label": "measure-good-trace-3", "argv": ["/home/example/orca/workspaces/mcbtodo/phase5-node-acceptance/target/debug/mcbtodo", "workflow", "trace", "64000000-0000-4000-8000-000000000002", "3"], "exit": 0}
+{"label": "measure-good-trace-4", "argv": ["/home/example/orca/workspaces/mcbtodo/phase5-node-acceptance/target/debug/mcbtodo", "workflow", "trace", "64000000-0000-4000-8000-000000000002", "4"], "exit": 0}
+{"label": "measure-good-report", "argv": ["/home/example/orca/workspaces/mcbtodo/phase5-node-acceptance/target/debug/mcbtodo", "workflow", "artifact", "64000000-0000-4000-8000-000000000002", "4"], "exit": 0}
+{"label": "measure-bad-authorize", "argv": ["/home/example/orca/workspaces/mcbtodo/phase5-node-acceptance/target/debug/mcbtodo", "workflow", "authorize-script", "fddf59c8a6a806a72b54a89457003e9ea76d35fa5cd653e99b0501eaa52554f7", "measure"], "exit": 0}
+{"label": "measure-bad", "argv": ["/home/example/orca/workspaces/mcbtodo/phase5-node-acceptance/target/debug/mcbtodo", "workflow", "run", "fddf59c8a6a806a72b54a89457003e9ea76d35fa5cd653e99b0501eaa52554f7", "--run-id", "64000000-0000-4000-8000-000000000003"], "exit": 0}
+{"label": "measure-bad-inspect", "argv": ["/home/example/orca/workspaces/mcbtodo/phase5-node-acceptance/target/debug/mcbtodo", "workflow", "inspect", "64000000-0000-4000-8000-000000000003"], "exit": 0}
+{"label": "measure-bad-inspect", "argv": ["/home/example/orca/workspaces/mcbtodo/phase5-node-acceptance/target/debug/mcbtodo", "workflow", "inspect", "64000000-0000-4000-8000-000000000003"], "exit": 0}
+{"label": "measure-bad-trace-0", "argv": ["/home/example/orca/workspaces/mcbtodo/phase5-node-acceptance/target/debug/mcbtodo", "workflow", "trace", "64000000-0000-4000-8000-000000000003", "0"], "exit": 0}
+{"label": "measure-bad-trace-1", "argv": ["/home/example/orca/workspaces/mcbtodo/phase5-node-acceptance/target/debug/mcbtodo", "workflow", "trace", "64000000-0000-4000-8000-000000000003", "1"], "exit": 0}
+{"label": "measure-bad-trace-2", "argv": ["/home/example/orca/workspaces/mcbtodo/phase5-node-acceptance/target/debug/mcbtodo", "workflow", "trace", "64000000-0000-4000-8000-000000000003", "2"], "exit": 0}
+{"label": "measure-bad-trace-3", "argv": ["/home/example/orca/workspaces/mcbtodo/phase5-node-acceptance/target/debug/mcbtodo", "workflow", "trace", "64000000-0000-4000-8000-000000000003", "3"], "exit": 0}
+{"label": "measure-bad-trace-4", "argv": ["/home/example/orca/workspaces/mcbtodo/phase5-node-acceptance/target/debug/mcbtodo", "workflow", "trace", "64000000-0000-4000-8000-000000000003", "4"], "exit": 0}
+{"label": "measure-bad-report", "argv": ["/home/example/orca/workspaces/mcbtodo/phase5-node-acceptance/target/debug/mcbtodo", "workflow", "artifact", "64000000-0000-4000-8000-000000000003", "3"], "exit": 0}
+{"label": "measurement-daemon", "argv": ["/home/example/orca/workspaces/mcbtodo/phase5-node-acceptance/target/debug/mcbtodo-daemon"], "exit": -15}
+{"label": "revision-list-before-probes", "argv": ["/home/example/orca/workspaces/mcbtodo/phase5-node-acceptance/target/debug/mcbtodo", "workflow", "revisions"], "exit": 0}
+{"label": "v2-validate", "argv": ["/home/example/orca/workspaces/mcbtodo/phase5-node-acceptance/target/debug/mcbtodo", "workflow", "validate", "/home/example/orca/workspaces/mcbtodo/phase5-node-acceptance/tests/fixtures/workflow-node-acceptance/v2-entry-probe.yaml"], "exit": 1}
+{"label": "v2-publish", "argv": ["/home/example/orca/workspaces/mcbtodo/phase5-node-acceptance/target/debug/mcbtodo", "workflow", "publish", "/home/example/orca/workspaces/mcbtodo/phase5-node-acceptance/tests/fixtures/workflow-node-acceptance/v2-entry-probe.yaml"], "exit": 1}
+{"label": "workflow-help", "argv": ["/home/example/orca/workspaces/mcbtodo/phase5-node-acceptance/target/debug/mcbtodo", "workflow", "--help"], "exit": 0}
+{"label": "action/work.query", "argv": ["/home/example/orca/workspaces/mcbtodo/phase5-node-acceptance/target/debug/mcbtodo", "workflow", "validate", "/tmp/p5n-cov6ns08/probe.yaml"], "exit": 1}
+{"label": "action/work.create", "argv": ["/home/example/orca/workspaces/mcbtodo/phase5-node-acceptance/target/debug/mcbtodo", "workflow", "validate", "/tmp/p5n-cov6ns08/probe.yaml"], "exit": 1}
+{"label": "action/work.update", "argv": ["/home/example/orca/workspaces/mcbtodo/phase5-node-acceptance/target/debug/mcbtodo", "workflow", "validate", "/tmp/p5n-cov6ns08/probe.yaml"], "exit": 1}
+{"label": "action/work.complete", "argv": ["/home/example/orca/workspaces/mcbtodo/phase5-node-acceptance/target/debug/mcbtodo", "workflow", "validate", "/tmp/p5n-cov6ns08/probe.yaml"], "exit": 1}
+{"label": "action/work.assign", "argv": ["/home/example/orca/workspaces/mcbtodo/phase5-node-acceptance/target/debug/mcbtodo", "workflow", "validate", "/tmp/p5n-cov6ns08/probe.yaml"], "exit": 1}
+{"label": "action/calendar.query", "argv": ["/home/example/orca/workspaces/mcbtodo/phase5-node-acceptance/target/debug/mcbtodo", "workflow", "validate", "/tmp/p5n-cov6ns08/probe.yaml"], "exit": 1}
+{"label": "action/calendar.find_slot", "argv": ["/home/example/orca/workspaces/mcbtodo/phase5-node-acceptance/target/debug/mcbtodo", "workflow", "validate", "/tmp/p5n-cov6ns08/probe.yaml"], "exit": 1}
+{"label": "action/calendar.create_event", "argv": ["/home/example/orca/workspaces/mcbtodo/phase5-node-acceptance/target/debug/mcbtodo", "workflow", "validate", "/tmp/p5n-cov6ns08/probe.yaml"], "exit": 1}
+{"label": "action/focus.start", "argv": ["/home/example/orca/workspaces/mcbtodo/phase5-node-acceptance/target/debug/mcbtodo", "workflow", "validate", "/tmp/p5n-cov6ns08/probe.yaml"], "exit": 1}
+{"label": "action/focus.report", "argv": ["/home/example/orca/workspaces/mcbtodo/phase5-node-acceptance/target/debug/mcbtodo", "workflow", "validate", "/tmp/p5n-cov6ns08/probe.yaml"], "exit": 1}
+{"label": "action/artifact.create", "argv": ["/home/example/orca/workspaces/mcbtodo/phase5-node-acceptance/target/debug/mcbtodo", "workflow", "validate", "/tmp/p5n-cov6ns08/probe.yaml"], "exit": 1}
+{"label": "action/artifact.read", "argv": ["/home/example/orca/workspaces/mcbtodo/phase5-node-acceptance/target/debug/mcbtodo", "workflow", "validate", "/tmp/p5n-cov6ns08/probe.yaml"], "exit": 1}
+{"label": "action/notification.send", "argv": ["/home/example/orca/workspaces/mcbtodo/phase5-node-acceptance/target/debug/mcbtodo", "workflow", "validate", "/tmp/p5n-cov6ns08/probe.yaml"], "exit": 1}
+{"label": "action/http.request", "argv": ["/home/example/orca/workspaces/mcbtodo/phase5-node-acceptance/target/debug/mcbtodo", "workflow", "validate", "/tmp/p5n-cov6ns08/probe.yaml"], "exit": 1}
+{"label": "action/file.read", "argv": ["/home/example/orca/workspaces/mcbtodo/phase5-node-acceptance/target/debug/mcbtodo", "workflow", "validate", "/tmp/p5n-cov6ns08/probe.yaml"], "exit": 1}
+{"label": "action/git.status", "argv": ["/home/example/orca/workspaces/mcbtodo/phase5-node-acceptance/target/debug/mcbtodo", "workflow", "validate", "/tmp/p5n-cov6ns08/probe.yaml"], "exit": 1}
+{"label": "action/github.issue.list", "argv": ["/home/example/orca/workspaces/mcbtodo/phase5-node-acceptance/target/debug/mcbtodo", "workflow", "validate", "/tmp/p5n-cov6ns08/probe.yaml"], "exit": 1}
+{"label": "action/agent.analyze", "argv": ["/home/example/orca/workspaces/mcbtodo/phase5-node-acceptance/target/debug/mcbtodo", "workflow", "validate", "/tmp/p5n-cov6ns08/probe.yaml"], "exit": 1}
+{"label": "action/agent.plan", "argv": ["/home/example/orca/workspaces/mcbtodo/phase5-node-acceptance/target/debug/mcbtodo", "workflow", "validate", "/tmp/p5n-cov6ns08/probe.yaml"], "exit": 1}
+{"label": "action/agent.propose", "argv": ["/home/example/orca/workspaces/mcbtodo/phase5-node-acceptance/target/debug/mcbtodo", "workflow", "validate", "/tmp/p5n-cov6ns08/probe.yaml"], "exit": 1}
+{"label": "control/if", "argv": ["/home/example/orca/workspaces/mcbtodo/phase5-node-acceptance/target/debug/mcbtodo", "workflow", "validate", "/tmp/p5n-cov6ns08/probe.yaml"], "exit": 1}
+{"label": "control/switch", "argv": ["/home/example/orca/workspaces/mcbtodo/phase5-node-acceptance/target/debug/mcbtodo", "workflow", "validate", "/tmp/p5n-cov6ns08/probe.yaml"], "exit": 1}
+{"label": "control/map", "argv": ["/home/example/orca/workspaces/mcbtodo/phase5-node-acceptance/target/debug/mcbtodo", "workflow", "validate", "/tmp/p5n-cov6ns08/probe.yaml"], "exit": 1}
+{"label": "control/for_each", "argv": ["/home/example/orca/workspaces/mcbtodo/phase5-node-acceptance/target/debug/mcbtodo", "workflow", "validate", "/tmp/p5n-cov6ns08/probe.yaml"], "exit": 1}
+{"label": "control/join", "argv": ["/home/example/orca/workspaces/mcbtodo/phase5-node-acceptance/target/debug/mcbtodo", "workflow", "validate", "/tmp/p5n-cov6ns08/probe.yaml"], "exit": 1}
+{"label": "control/merge", "argv": ["/home/example/orca/workspaces/mcbtodo/phase5-node-acceptance/target/debug/mcbtodo", "workflow", "validate", "/tmp/p5n-cov6ns08/probe.yaml"], "exit": 1}
+{"label": "control/wait", "argv": ["/home/example/orca/workspaces/mcbtodo/phase5-node-acceptance/target/debug/mcbtodo", "workflow", "validate", "/tmp/p5n-cov6ns08/probe.yaml"], "exit": 1}
+{"label": "control/call_workflow", "argv": ["/home/example/orca/workspaces/mcbtodo/phase5-node-acceptance/target/debug/mcbtodo", "workflow", "validate", "/tmp/p5n-cov6ns08/probe.yaml"], "exit": 1}
+{"label": "control/retry", "argv": ["/home/example/orca/workspaces/mcbtodo/phase5-node-acceptance/target/debug/mcbtodo", "workflow", "validate", "/tmp/p5n-cov6ns08/probe.yaml"], "exit": 1}
+{"label": "control/catch", "argv": ["/home/example/orca/workspaces/mcbtodo/phase5-node-acceptance/target/debug/mcbtodo", "workflow", "validate", "/tmp/p5n-cov6ns08/probe.yaml"], "exit": 1}
+{"label": "control/emit_event", "argv": ["/home/example/orca/workspaces/mcbtodo/phase5-node-acceptance/target/debug/mcbtodo", "workflow", "validate", "/tmp/p5n-cov6ns08/probe.yaml"], "exit": 1}
+{"label": "control/return", "argv": ["/home/example/orca/workspaces/mcbtodo/phase5-node-acceptance/target/debug/mcbtodo", "workflow", "validate", "/tmp/p5n-cov6ns08/probe.yaml"], "exit": 1}
+{"label": "revision-list-after-probes", "argv": ["/home/example/orca/workspaces/mcbtodo/phase5-node-acceptance/target/debug/mcbtodo", "workflow", "revisions"], "exit": 0}
+{"label": "wiring-daemon/ready", "argv": ["/home/example/orca/workspaces/mcbtodo/phase5-node-acceptance/target/debug/mcbtodo", "timer", "status", "--json"], "exit": 0}
+{"label": "v2-runtime-load", "argv": ["/home/example/orca/workspaces/mcbtodo/phase5-node-acceptance/target/debug/mcbtodo", "workflow", "run", "e17dc709b4656e2d11e36ba0603fdc73df13a13c17cf6d79fced6153a90c0edf", "--run-id", "64000000-0000-4000-8000-000000000004"], "exit": 1}
+{"label": "v2-runtime-inspect", "argv": ["/home/example/orca/workspaces/mcbtodo/phase5-node-acceptance/target/debug/mcbtodo", "workflow", "inspect", "64000000-0000-4000-8000-000000000004"], "exit": 1}
+{"label": "python-publish", "argv": ["/home/example/orca/workspaces/mcbtodo/phase5-node-acceptance/target/debug/mcbtodo", "workflow", "publish", "/tmp/p5n-cov6ns08/probe.yaml"], "exit": 0}
+{"label": "python-authorize", "argv": ["/home/example/orca/workspaces/mcbtodo/phase5-node-acceptance/target/debug/mcbtodo", "workflow", "authorize-script", "35e06a3c972e0b23ed507a69f1b6991e762e06c1f1c44a76d04bfd18b3ce7d40", "report"], "exit": 0}
+{"label": "python-run", "argv": ["/home/example/orca/workspaces/mcbtodo/phase5-node-acceptance/target/debug/mcbtodo", "workflow", "run", "35e06a3c972e0b23ed507a69f1b6991e762e06c1f1c44a76d04bfd18b3ce7d40", "--run-id", "64000000-0000-4000-8000-000000000005"], "exit": 0}
+{"label": "python-inspect", "argv": ["/home/example/orca/workspaces/mcbtodo/phase5-node-acceptance/target/debug/mcbtodo", "workflow", "inspect", "64000000-0000-4000-8000-000000000005"], "exit": 0}
+{"label": "wiring-daemon", "argv": ["/home/example/orca/workspaces/mcbtodo/phase5-node-acceptance/target/debug/mcbtodo-daemon"], "exit": -15}
+{"label": "v1-history", "argv": ["cargo", "xtask", "smoke-workflow-history", "--bin-dir", "/home/example/orca/workspaces/mcbtodo/phase5-node-acceptance/target/debug"], "exit": 0}
+{"label": "action-registry", "argv": ["cargo", "xtask", "smoke-action-registry", "--bin-dir", "/home/example/orca/workspaces/mcbtodo/phase5-node-acceptance/target/debug"], "exit": 0}
+{"label": "v2-types", "argv": ["cargo", "test", "--locked", "-p", "mcbtodo-workflow", "--test", "v2_types_and_expr", "--", "--nocapture"], "exit": 0}
+{"label": "v2-api-query", "argv": ["cargo", "test", "--locked", "-p", "mcbtodo-application", "--test", "workflow_v2_work_query", "--", "--nocapture"], "exit": 0}
+{"label": "effect-crash-build", "argv": ["cargo", "build", "--locked", "-p", "mcbtodo-daemon", "--features", "effect-crash-test"], "exit": 0}
+{"label": "effect-receipts", "argv": ["cargo", "xtask", "smoke-effect-receipts", "--bin-dir", "/home/example/orca/workspaces/mcbtodo/phase5-node-acceptance/target/debug"], "exit": 0}
+{"label": "rebuild-default", "argv": ["cargo", "build", "--locked", "-p", "mcbtodo", "-p", "mcbtodo-daemon", "-p", "mcbtodo-worker"], "exit": 0}
+{"label": "sandbox", "argv": ["cargo", "xtask", "smoke", "--bin-dir", "/home/example/orca/workspaces/mcbtodo/phase5-node-acceptance/target/debug", "--sandbox"], "exit": 0}
+{"label": "diff-check", "argv": ["git", "diff", "--check"], "exit": 0}
+{"label": "after", "argv": ["git", "status", "--porcelain=v1", "--untracked-files=all"], "exit": 0}
+{"label": "after-vaults", "argv": ["git", "status", "--porcelain=v1", "--ignored", "--", "examples/vault", "tests/fixtures"], "exit": 0}
