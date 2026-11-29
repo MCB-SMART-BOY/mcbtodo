@@ -2536,3 +2536,22 @@ The Linux AArch64 rerun covers standalone and Daemon-connected PTYs, compact
 and high-contrast layouts, Unicode, unchanged Vault bytes on rejection and
 exact workflow revision publication from Applying.
 [Candidate and acceptance logs](../evidence/phase3-command-registry/report.md)
+
+## Phase 3 Modal Keymap and Command Hints (2026-11-29)
+
+Built on the Proposal command registry baseline (`b443fb7`), this slice expands
+shared registry dispatch across common TUI commands (app/navigation, views,
+menus, creation, timer, and Outline native WorkItem lifecycle/Evidence), adds
+layered `Normal`/`Select` modal keymaps with 1–8 stroke sequences, swaps,
+context overrides, and conflict diagnostics, preserves `Insert`/`Command`/form/
+picker/confirmation local input ownership, projects dynamic Help and footers
+from the active bindings, and ships the toggleable `F5` Command Palette
+(`palette = true|false`) alongside `F4` Context actions. Legacy flat `[keys]`
+configs remain readable and editable, with explicit conversion documented in
+`README.md`. Verified on Linux AArch64 against commit `fdc5bed` with
+`MCBTODO_REQUIRE_SANDBOX=1 cargo xtask check` (836 passed, 0 failed),
+`cargo xtask smoke --sandbox`, and the 7-scenario repeatable PTY replay covering
+command swaps, remapping, full-keyboard workflows, Help consistency,
+cancellation, proposal confirmation, Unicode text entry, `28×6` narrow layout,
+high-contrast colors, and `NO_COLOR`.
+[Candidate, PTY script, and acceptance logs](../evidence/phase3-modal-keymap/report.md)

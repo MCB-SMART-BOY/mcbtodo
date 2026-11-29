@@ -1,0 +1,153 @@
+=== smoke ===
+    Finished `dev` profile [unoptimized + debuginfo] target(s) in 0.03s
+     Running `target/debug/xtask smoke --bin-dir target/debug --sandbox`
+Proposal registry PTY (explicit Vault 100×30 high contrast with Unicode keymap) Unicode preview:
+Month  2026-11-20                                                                             REVIEW
+UTC                                                                                                 
+┌ AI proposal ─────────────────────────────────────────────────────────────────────────────────────┐
+│{                                                                                                 │
+│  "version": 1,                                                                                   │
+│  "id": "ea40558d-134f-498f-9ee4-154a034bb614",                                                   │
+│  "vault": {                                                                                      │
+│    "kind": "external",                                                                           │
+│    "path": "/tmp/.tmpjcad9W/explicit-vault"                                                      │
+│  },                                                                                              │
+│  "timezone": "UTC",                                                                              │
+│  "target_title": "Rust OS",                                                                      │
+│  "expected_revision": "4c6f353f99123be90b9272ab7efe9627bda0859538f55eb2a3ede42b1036dab0",        │
+│  "result_id": "0b8025c0-879b-4a0c-85f4-5b9f1dd1689f",                                            │
+│  "operation": {                                                                                  │
+│    "kind": "capture_task",                                                                       │
+│    "project_id": "10000000-0000-4000-8000-000000000001",                                         │
+│    "title": "提案 Café",                                                                         │
+│    "body": "Registry smoke fixture."                                                             │
+│  },                                                                                              │
+│  "status": "pending"                                                                             │
+│}                                                                                                 │
+│                                                                                                  │
+│                                                                                                  │
+│                                                                                                  │
+│                                                                                                  │
+│                                                                                                  │
+└──────────────────────────────────────────────────────────────────────────────────────────────────┘
+                                            
+ a approve  x reject  Esc list  jk scroll  w wrap  F4 actions       
+Proposal registry PTY (explicit Vault 100×30 high contrast with Unicode keymap) list menu:
+Month  2026-11-20                                                                             NORMAL
+UTC                                                                                                 
+┌ Proposal actions ────────────────────────────────────────────────────────────────────────────────┐
+│› Refresh proposals · r                                                                           │
+│  Review proposal · Enter                                                                         │
+│                                                                                                  │
+│                                                                                                  │
+│                                                                                                  │
+│                                                                                                  │
+│                                                                                                  │
+│                                                                                                  │
+│                                                                                                  │
+│                                                                                                  │
+│                                                                                                  │
+│                                                                                                  │
+│                                                                                                  │
+│                                                                                                  │
+│                                                                                                  │
+│                                                                                                  │
+│                                                                                                  │
+│                                                                                                  │
+│                                                                                                  │
+│                                                                                                  │
+│                                                                                                  │
+│                                                                                                  │
+│                                                                                                  │
+│                                                                                                  │
+└──────────────────────────────────────────────────────────────────────────────────────────────────┘
+                                            
+ Enter run  Esc back                                                
+Proposal registry PTY (explicit Vault 100×30 high contrast with Unicode keymap) detail menu:
+Month  2026-11-20                                                                             NORMAL
+UTC                                                                                                 
+┌ Proposal actions ────────────────────────────────────────────────────────────────────────────────┐
+│› Approve proposal · a                                                                            │
+│  Reject proposal · x                                                                             │
+│                                                                                                  │
+│                                                                                                  │
+│                                                                                                  │
+│                                                                                                  │
+│                                                                                                  │
+│                                                                                                  │
+│                                                                                                  │
+│                                                                                                  │
+│                                                                                                  │
+│                                                                                                  │
+│                                                                                                  │
+│                                                                                                  │
+│                                                                                                  │
+│                                                                                                  │
+│                                                                                                  │
+│                                                                                                  │
+│                                                                                                  │
+│                                                                                                  │
+│                                                                                                  │
+│                                                                                                  │
+│                                                                                                  │
+│                                                                                                  │
+└──────────────────────────────────────────────────────────────────────────────────────────────────┘
+                                            
+ Enter run  Esc back                                                
+Proposal registry PTY (connected 28×8 NO_COLOR) list menu:
+Month  2026-11-20           
+UTC                         
+┌ Proposal actions ────────┐
+│› Refresh proposals · r   │
+│  Review proposal · Enter │
+└──────────────────────────┘
+
+ Enter run  Esc back     
+Proposal registry PTY (connected 28×8 NO_COLOR) detail menu:
+Month  2026-11-20           
+UTC                         
+┌ Proposal actions ────────┐
+│› Approve proposal · a    │
+│  Reject proposal · x     │
+└──────────────────────────┘
+
+ Enter run  Esc back     
+Proposal review passed for "a" with a change after showing detail
+Proposal review passed for ":proposal approve\r" with a change after showing detail
+Proposal review passed for "a" with a change during confirmation
+Proposal review passed for ":proposal approve\r" with a change during confirmation
+Proposal review passed for "x" with a change after showing detail
+Proposal review passed for ":proposal reject\r" with a change after showing detail
+Proposal refresh failure and UUID focus recovery passed
+Applying workflow review passed in the normal terminal
+Applying workflow review passed in the compact terminal
+Historical workflow 8d5ddf699a28efec6810f26b71b2aa6cb0b665d0b8be6dbcf3a60b5f750465a9 preserved its run, WorkUnit Evidence, completion and proposal
+Vault journey preserved Inbox 60000000-0000-4000-8000-000000000021, Task 066286fa-8aac-5a97-8d11-9567a6c2fb99 and both proposal decisions
+explicit Vault: reopened Independent from CLI UUID cf5a3db4-efaf-44fd-9238-d00aea4cec01 revision "aa621c3768127ec3616af640ee8429bec6380f874cc9ad82d4a568bfd2c02037"
+explicit Vault: reopened Independent from TUI UUID ee65bde3-9218-4580-8c7e-66c9c3b9c042 revision "bfbee369482603d41ef544b9afc129fa0d98f66d0a7b6c843df4b603ade1895b"
+explicit Vault: CLI/TUI recursive capture and UUID reopen at depth 6 passed, 10 original Markdown files byte-exact
+explicit Vault: completed rejected with exit Some(1): blocked
+explicit Vault: cancelled rejected with exit Some(1): revision
+explicit Vault: cancelled rejected with exit Some(1): transition
+explicit Vault: lifecycle CLI and PTY passed with persisted UUIDs, revisions and readiness
+explicit Vault: ["vault", "set-work-item-estimate", "--id", "cf5a3db4-efaf-44fd-9238-d00aea4cec01", "--revision", "bf395d56b9b4d14bae5cfabcf398766cc86bff7e1890232feac9a47da258225c"] ["--minutes", "0"] exit Some(2)
+explicit Vault: ["vault", "set-work-item-estimate", "--id", "cf5a3db4-efaf-44fd-9238-d00aea4cec01", "--revision", "bf395d56b9b4d14bae5cfabcf398766cc86bff7e1890232feac9a47da258225c"] ["--minutes", "45"] exit Some(0)
+explicit Vault: ["vault", "clear-work-item-estimate", "--id", "cf5a3db4-efaf-44fd-9238-d00aea4cec01", "--revision", "bf395d56b9b4d14bae5cfabcf398766cc86bff7e1890232feac9a47da258225c"] [] exit Some(1)
+explicit Vault: ["vault", "set-work-item-estimate", "--id", "cf5a3db4-efaf-44fd-9238-d00aea4cec01", "--revision", "8cdce52c17cf598afeb706aa84741fc5d067c3204d77f4624bddb080e9aa0b7f"] ["--minutes", "45"] exit Some(0)
+explicit Vault: ["vault", "set-work-item-plan", "--id", "cf5a3db4-efaf-44fd-9238-d00aea4cec01", "--revision", "8cdce52c17cf598afeb706aa84741fc5d067c3204d77f4624bddb080e9aa0b7f"] ["--start", "2026-11-20T16:00:00Z", "--end", "2026-11-20T15:00:00Z"] exit Some(1)
+explicit Vault: ["vault", "set-work-item-plan", "--id", "cf5a3db4-efaf-44fd-9238-d00aea4cec01", "--revision", "8cdce52c17cf598afeb706aa84741fc5d067c3204d77f4624bddb080e9aa0b7f"] ["--start", "2026-11-20T15:00:00+08:00", "--end", "2026-11-20T16:00:00Z"] exit Some(1)
+explicit Vault: ["vault", "set-work-item-plan", "--id", "cf5a3db4-efaf-44fd-9238-d00aea4cec01", "--revision", "8cdce52c17cf598afeb706aa84741fc5d067c3204d77f4624bddb080e9aa0b7f"] ["--start", "2026-11-20T15:00:00Z", "--end", "2026-11-20T16:00:00Z"] exit Some(0)
+explicit Vault: ["vault", "work-item-evidence", "--id", "cf5a3db4-efaf-44fd-9238-d00aea4cec01"] exit Some(0)
+explicit Vault: ["vault", "work-item-evidence", "--id", "30000000-0000-4000-8000-000000000002"] exit Some(0)
+explicit Vault: ["vault", "work-item-evidence", "--id", "20000000-0000-4000-8000-000000000001"] exit Some(0)
+explicit Vault: ["vault", "work-item-evidence", "--id", "cf5a3db4-efaf-44fd-9238-d00aea4cec01"] exit Some(0)
+explicit Vault: ["vault", "work-item-evidence", "--id", "30000000-0000-4000-8000-000000000002"] exit Some(0)
+explicit Vault: ["vault", "set-work-item-plan", "--id", "cf5a3db4-efaf-44fd-9238-d00aea4cec01", "--revision", "921d13dcd478d2a0e677e0dca3a4eeae674db18af12137c464145c488188461d"] ["--start", "2026-11-20T15:00:00Z", "--end", "2026-11-20T16:00:00Z"] exit Some(0)
+explicit Vault: WorkItem planning and Evidence CLI/PTY passed (PTY exit 0), v1 bytes preserved
+mcbtodo-daemon: Vault reload rejected; retaining last valid snapshot: loading Vault at /tmp/.tmpCQRH8u/home/.mcbtodo/vault: parsing /tmp/.tmpCQRH8u/home/.mcbtodo/vault/projects/watch-smoke/project.md: expected opening --- on line 1
+mcbtodo-daemon: loading outline: parsing /tmp/.tmpCQRH8u/home/.mcbtodo/vault/projects/watch-smoke/project.md: expected opening --- on line 1
+mcbtodo-daemon: sending response: IPC I/O error: Broken pipe (os error 32)
+mcbtodo-daemon: sending response: IPC I/O error: Broken pipe (os error 32)
+mcbtodo-daemon: run_id=afbb8876-0258-453b-b2a7-0c69e5e4058f attempt_id=bb30b6d3-ccf4-4234-babb-b9442c42c65f provider_id=mcbtodo-stdio-plugin outcome=outcome_unknown
+mcbtodo-daemon: run_id=cc79f54b-388e-4438-9784-9847e22fb0f0 attempt_id=c04a8387-1e0a-4700-acd2-578124eea365 provider_id=mcbtodo-stdio-plugin outcome=outcome_unknown
+Workspace smoke test passed

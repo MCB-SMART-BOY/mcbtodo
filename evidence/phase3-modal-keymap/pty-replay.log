@@ -1,0 +1,83 @@
+=== pty ===
+01-month	Month
+10-form	New workitem
+11-cancel-draft	取消 cCjk zq帮
+12-cancel-return	Month
+13-form	New workitem
+14-title	检查 cCjk café zq帮
+15-saved	WorkItem saved
+17-plan	WorkItem · plan saved
+│› 检查 cCjk café zq帮  [todo]  11-29 09:00 → 11-29 09:30                                               │
+true
+19-actions	Complete WorkItem · c
+20-back	Outline
+21-completed	WorkItem · completed
+23-repeat	already completed or cancelled
+true
+25-palette	Reopen WorkItem
+26-reopened	WorkItem · todo
+27-prompt	WorkItem · completed
+01-month	Month
+01-swapped-reload	Vault reloaded
+02-prefix	z →
+03-cancel	Month
+04-miss	Unbound sequence z x
+05-week	Week
+06-day	Day
+07-month	Month
+08-select-help	Select · Month · Main
+08-select-help-p2	z w   Open the Agenda view
+08-select-override	Agenda
+09-month	Month
+09-normal	NORMAL
+09-views	w Week
+09-space	Actions
+09-normal-month	NORMAL
+09-help	Normal · Month · Main
+09-help-p2	z w   Open the Week view
+10-form	New workitem
+11-cancel-draft	取消 cCjk zq帮
+12-cancel-return	Month
+13-form	New workitem
+14-title	检查 cCjk café zq帮
+15-saved	WorkItem saved
+17-plan	WorkItem · plan saved
+│› 检查 cCjk café zq帮  [todo]  11-29 09:00 → 11-29 09:30                                               │
+true
+19-actions	Complete WorkItem · C
+20-back	Outline
+21-completed	WorkItem · completed
+23-repeat	already completed or cancelled
+true
+25-palette	Reopen WorkItem
+26-reopened	WorkItem · todo
+27-prompt	WorkItem · completed
+01-month	Month
+02-palette	AI proposals
+03-list	提案 Café
+04-list-actions	Review proposal
+05-detail	提案 Café
+06-detail-actions	Approve proposal
+07-confirm-prompt	Type 'apply' to confirm:
+08-cancelled	proposal was not confirmed
+09-confirm-again	Type 'apply' to confirm:
+10-applied	Applied proposal
+11-back	Month
+01-month	Month
+02-space	AI proposals
+03-help	空 a   Review AI proposals
+01-month	Month
+02-palette	Week · z w
+03-week	Week
+04-views	Week
+05-space	Actions
+06-week	Week
+01-fallback	Default keys active
+02-diagnostic	Keymap prefix conflict
+03-settings	Settings
+04-space	Actions
+05-month	Month
+01-month	Month
+02-space	AI proposals
+03-help	Space a   Review AI proposals
+Evidence: /tmp/mcbtodo-modal-pty.zljwrhDZ

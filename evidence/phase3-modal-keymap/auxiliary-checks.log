@@ -1,0 +1,13 @@
+=== format ===
+=== agent ===
+    Finished `dev` profile [unoptimized + debuginfo] target(s) in 0.02s
+     Running `target/debug/xtask agent validate`
+agent registry valid
+=== example ===
+   Compiling mcbtodo-tui v0.1.0 (/home/example/orca/workspaces/mcbtodo/tui-modal-keymap-phase3/crates/tui)
+   Compiling mcbtodo v0.1.0 (/home/example/orca/workspaces/mcbtodo/tui-modal-keymap-phase3/apps/mcbtodo)
+    Finished `dev` profile [unoptimized + debuginfo] target(s) in 3.21s
+     Running `target/debug/mcbtodo --vault examples/vault --timezone Asia/Shanghai validate`
+Vault is valid (Asia/Shanghai)
+=== build ===
+    Finished `dev` profile [unoptimized + debuginfo] target(s) in 0.08s
