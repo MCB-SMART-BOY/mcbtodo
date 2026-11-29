@@ -2543,14 +2543,18 @@ Built on the Proposal command registry baseline (`b443fb7`), this slice expands
 shared registry dispatch across common TUI commands (app/navigation, views,
 menus, creation, timer, and Outline native WorkItem lifecycle/Evidence), adds
 layered `Normal`/`Select` modal keymaps with 1–8 stroke sequences, swaps,
-context overrides, and conflict diagnostics, preserves `Insert`/`Command`/form/
+context overrides, and conflict diagnostics, delivers §18 Normal Mode single-key
+native WorkItem completion (`c` default, `C` custom via `[keys.normal.outline]`)
+with observed-revision stale-screen rejection and repeat-press idempotency on
+both local Vaults and isolated Daemons, preserves `Insert`/`Command`/form/
 picker/confirmation local input ownership, projects dynamic Help and footers
 from the active bindings, and ships the toggleable `F5` Command Palette
 (`palette = true|false`) alongside `F4` Context actions. Legacy flat `[keys]`
 configs remain readable and editable, with explicit conversion documented in
-`README.md`. Verified on Linux AArch64 against commit `fdc5bed` with
-`MCBTODO_REQUIRE_SANDBOX=1 cargo xtask check` (836 passed, 0 failed),
-`cargo xtask smoke --sandbox`, and the 7-scenario repeatable PTY replay covering
+`README.md`. Verified on Linux AArch64 against commit `4dd4a68` with
+`MCBTODO_REQUIRE_SANDBOX=1 cargo xtask check` (837 passed, 0 failed),
+`cargo xtask smoke --sandbox`, and the 10-scenario repeatable PTY replay
+covering local Vault and isolated Daemon stale-screen single-key rejection,
 command swaps, remapping, full-keyboard workflows, Help consistency,
 cancellation, proposal confirmation, Unicode text entry, `28×6` narrow layout,
 high-contrast colors, and `NO_COLOR`.

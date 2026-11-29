@@ -7,10 +7,13 @@
 14-title	检查 cCjk café zq帮
 15-saved	WorkItem saved
 17-plan	WorkItem · plan saved
-│› 检查 cCjk café zq帮  [todo]  11-29 09:00 → 11-29 09:30                                               │
+17-plan-row	检查 cCjk café zq帮
 true
 19-actions	Complete WorkItem · c
 20-back	Outline
+20-stale-reject	WorkItem update failed
+true
+20-refreshed	30 min
 21-completed	WorkItem · completed
 23-repeat	already completed or cancelled
 true
@@ -18,7 +21,6 @@ true
 26-reopened	WorkItem · todo
 27-prompt	WorkItem · completed
 01-month	Month
-01-swapped-reload	Vault reloaded
 02-prefix	z →
 03-cancel	Month
 04-miss	Unbound sequence z x
@@ -42,16 +44,64 @@ true
 14-title	检查 cCjk café zq帮
 15-saved	WorkItem saved
 17-plan	WorkItem · plan saved
-│› 检查 cCjk café zq帮  [todo]  11-29 09:00 → 11-29 09:30                                               │
+17-plan-row	检查 cCjk café zq帮
 true
 19-actions	Complete WorkItem · C
 20-back	Outline
+20-stale-reject	WorkItem update failed
+true
+20-refreshed	30 min
 21-completed	WorkItem · completed
 23-repeat	already completed or cancelled
 true
 25-palette	Reopen WorkItem
 26-reopened	WorkItem · todo
 27-prompt	WorkItem · completed
+01-month	Month
+10-form	New workitem
+11-cancel-draft	取消 cCjk zq帮
+12-cancel-return	Month
+13-form	New workitem
+14-title	检查 cCjk café zq帮
+15-saved	WorkItem saved
+17-plan	WorkItem · plan saved
+17-plan-row	检查 cCjk café zq帮
+true
+19-actions	Complete WorkItem · c
+20-back	Outline
+20-stale-reject	WorkItem update failed
+true
+20-refreshed	30 min
+21-completed	WorkItem · completed
+23-repeat	already completed or cancelled
+true
+25-palette	Reopen WorkItem
+26-reopened	WorkItem · todo
+27-prompt	WorkItem · completed
+01-month	Month
+10-form	New workitem
+11-cancel-draft	取消 cCjk zq帮
+12-cancel-return	Month
+13-form	New workitem
+14-title	检查 cCjk café zq帮
+15-saved	WorkItem saved
+17-plan	WorkItem · plan saved
+17-plan-row	检查 cCjk café zq帮
+true
+19-actions	Complete WorkItem · C
+20-back	Outline
+20-stale-reject	WorkItem update failed
+true
+20-refreshed	30 min
+21-completed	WorkItem · completed
+23-repeat	already completed or cancelled
+true
+25-palette	Reopen WorkItem
+26-reopened	WorkItem · todo
+27-prompt	WorkItem · completed
+01-month	Month
+02-swapped-reload	Vault reloaded
+03-swap-help	q   Reload vault
 01-month	Month
 02-palette	AI proposals
 03-list	提案 Café
@@ -80,4 +130,4 @@ true
 01-month	Month
 02-space	AI proposals
 03-help	Space a   Review AI proposals
-Evidence: /tmp/mcbtodo-modal-pty.zljwrhDZ
+Evidence: /tmp/mcbtodo-modal-pty.im2NPWXS

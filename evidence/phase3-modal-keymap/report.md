@@ -2,16 +2,17 @@
 
 Verified on November 29, 2026 on Linux AArch64 with rustc and Cargo 1.100.0.
 The fixed local implementation candidate commit
-`fdc5bed73a4dad9fb55fb8d8130b0dcaab690223` and its tree
-`7d2d8fa135810ce12add9b45817d9ab05169efc2` are on local branch
+`4dd4a684829b890f6de85a75f0bafcd9f35a8241` and its tree
+`e023a14119c730b4ad02bbbc429659a01841c40d` are on local branch
 `MCB-SMART-BOY/tui-modal-keymap-phase3`.
 
 ## A. Completed Work
 
 Built directly on top of the Phase 3 Proposal Command Registry acceptance
 baseline (`b443fb7` / `90d14f6`), this slice delivers the §12.5–12.6 modal
-keymap compiler, expanded shared command dispatch, dynamic context-aware help
-and footers, and the toggleable Command Palette:
+keymap compiler, expanded shared command dispatch, §18 Normal Mode single-key
+native WorkItem completion, dynamic context-aware help and footers, and the
+toggleable Command Palette:
 
 - **Shared command dispatch**: Migrated common TUI commands alongside the five
   Proposal commands into `crates/tui/src/tui/registry.rs`, covering global app
@@ -33,6 +34,18 @@ and footers, and the toggleable Command Palette:
   clean `Esc` cancellation, `Unbound sequence ...` miss reporting, and exact
   diagnostics for prefix conflicts, duplicates, reserved keys, unknown IDs,
   and protected `[keys.insert]` / `[keys.command]` tables.
+- **§18 Normal Mode single-key completion**: On an active native WorkItem row
+  in Outline, pressing the default key `c` (or custom key `C` via
+  `[keys.normal.outline]`) dispatches `work.complete` through the existing
+  status writer (`VaultCommands::set_work_item_status` on local Vaults and
+  `daemon_client::set_work_item_status` on isolated Daemons) with the observed
+  UUID and revision. Stale screens after an external write fail with a revision
+  conflict and zero extra writes; repeated key presses (`cc` / `CC` or held
+  `Repeat`) are rejected with zero extra writes. During Daemon background
+  `OutlineLoading` refreshes, `ScreenData::load` retains the last displayed
+  `WorkFocus` on the main Outline screen so Daemon revision checks enforce
+  exact stale-screen rejection without spurious focus loss, while open `F4`/`F5`
+  `CommandMenu` anchors still invalidate immediately on refresh.
 - **Local input ownership**: Forms (`CreateForm`, `Deadline`, `TimeBlock`,
   `Settings`, WorkItem edit), pickers (`Picker`, `InboxProject`), confirmation
   dialogs (`GraphEdit`, WorkItem batch, `Workflow` confirmation, proposal
@@ -52,6 +65,43 @@ and footers, and the toggleable Command Palette:
   `docs/architecture.md`, and `.agents/workflows/tui.md` document legacy
   reading, continued use, and explicit conversion to modal tables.
 
+## §18 Single-Key Completion & Joint Replay Parameters
+
+For joint candidate replay (combining this modal keymap candidate with the
+separate completion-history commit `413f2f35804ede33fa3965566e23116a57858fbd`
+in `task_72d5997d47fa`):
+
+- **Default Normal Mode completion key**: `c` (no `keymap.toml` required)
+- **Custom Normal Mode completion key**: `C`
+- **Custom keymap TOML** ([keymap.toml](keymap.toml); keeps `q` as `app.quit`,
+  `Space c w` as WorkItem capture, and `:work-item ...` intact so joint
+  Case 1 replay scripts can reuse it directly):
+
+```toml
+palette = true
+
+[keys.normal]
+"z w" = "view.week"
+"z d" = "view.day"
+"z m" = "view.month"
+"帮" = "help.open"
+
+[keys.normal.space]
+o = "menu.views"
+
+[keys.normal.outline]
+C = "work.complete"
+
+[keys.select.month]
+"z w" = "view.agenda"
+```
+
+- **Joint Case 1 replay invocation** (with `case1-modal-replay/replay.sh`):
+  - Default key: `"$replay" <candidate-bin-dir> <phase2-bin-dir> <preflight-bin-dir> c`
+  - Custom key: `"$replay" <candidate-bin-dir> <phase2-bin-dir> <preflight-bin-dir> C evidence/phase3-modal-keymap/keymap.toml`
+- **Independent Modal Keymap stale-screen + local/Daemon PTY replay**:
+  - `env TMPDIR=/tmp evidence/phase3-modal-keymap/replay.sh target/debug/mcbtodo target/debug/mcbtodo-daemon`
+
 ## B. Changed Files
 
 - Implementation & tests:
@@ -62,7 +112,8 @@ and footers, and the toggleable Command Palette:
     opt-out, modal `workflow_confirmation_key` fallback, and unit tests.
   - `crates/tui/src/tui/registry.rs`: expanded `CommandId` descriptors,
     `CommandMenu` (shared by `F4` Context actions and `F5` Command Palette),
-    WorkItem anchor revalidation, and modal/palette/settings/WorkItem tests.
+    WorkItem anchor revalidation, and modal/palette/settings/WorkItem/stale
+    single-key tests.
   - `crates/tui/src/tui/command.rs`: delegates migrated aliases to the shared
     registry while preserving parameterized command parsers and usage errors.
   - `crates/tui/src/tui/mod.rs`, `crates/tui/src/tui/screen_data.rs`,
@@ -72,7 +123,8 @@ and footers, and the toggleable Command Palette:
     `crates/tui/src/tui/workspace.rs`, `crates/tui/src/tui/daemon_views.rs`:
     unified modal key resolution, `CommandMenu` rendering (including narrow
     right-aligned Palette query), dynamic Help & Time/Main footers, conflict
-    diagnostic surfacing in `Settings -> F2`, and zero-I/O cached Outline focus.
+    diagnostic surfacing in `Settings -> F2`, zero-I/O cached Outline focus,
+    and Daemon `OutlineLoading` focus retention.
 - Documentation & repeatable PTY fixture:
   - `README.md`, `docs/tui-design.md`, `docs/architecture.md`,
     `.agents/workflows/tui.md`
@@ -86,6 +138,11 @@ and footers, and the toggleable Command Palette:
 - Forms, pickers, confirmations, and `:` prompt never leak text characters
   (including remapped/swapped keys `c`, `C`, `z`, `q`, `r`, `帮`, `F4`, `F5`)
   into modal command dispatch.
+- Normal Mode single-key completion (`c` / `C`) always passes the observed
+  UUID and revision to the existing local Vault or Daemon status writer.
+  External writes prior to completion reject the stale revision with byte-exact
+  Markdown files preserved on disk; repeated presses (`cc` / `CC` and held
+  `Repeat`) produce zero extra writes.
 - Proposal queue locking, exact reviewed `Rc<Proposal>` identity checks,
   `apply` typed confirmation, and WorkItem UUID + revision checks remain at
   the session/Application boundary; changing selection or reloading the Vault
@@ -97,19 +154,19 @@ and footers, and the toggleable Command Palette:
 ## D. Validation
 
 All checks ran against candidate commit
-`fdc5bed73a4dad9fb55fb8d8130b0dcaab690223` (`MCB-SMART-BOY/tui-modal-keymap-phase3`).
-PTY runs use disposable temporary homes, Vault copies, and isolated tmux
-sockets under `TMPDIR=/tmp`.
+`4dd4a684829b890f6de85a75f0bafcd9f35a8241` (`MCB-SMART-BOY/tui-modal-keymap-phase3`).
+PTY runs use disposable temporary homes, independent Vaults, isolated Daemons,
+and private tmux sockets under `TMPDIR=/tmp`.
 
 | Command | Result |
 | --- | --- |
 | `cargo fmt --all -- --check` and `git diff --check` | Pass. [Auxiliary log](auxiliary-checks.log) |
 | `cargo xtask agent validate` | Pass (`agent registry valid`). [Auxiliary log](auxiliary-checks.log) |
-| `MCBTODO_REQUIRE_SANDBOX=1 cargo xtask check` | Pass: 836 passed, 0 failed, 0 ignored, plus warning-denied Clippy. [Workspace log](workspace-check.log) |
+| `MCBTODO_REQUIRE_SANDBOX=1 cargo xtask check` | Pass: 837 passed, 0 failed, 0 ignored, plus warning-denied Clippy. [Workspace log](workspace-check.log) |
 | `cargo run --locked -- --vault examples/vault --timezone Asia/Shanghai validate` | Pass (`Vault is valid (Asia/Shanghai)`). [Auxiliary log](auxiliary-checks.log) |
 | `cargo build --locked --workspace --bins` | Pass. [Auxiliary log](auxiliary-checks.log) |
 | `env TMPDIR=/tmp setsid -w cargo xtask smoke --bin-dir target/debug --sandbox </dev/null` | Pass: standalone & Daemon-connected PTYs, Proposal registry `F4`, WorkItem lifecycle, and Bubblewrap/Nushell sandbox. [Smoke log](smoke-sandbox.log) |
-| `env TMPDIR=/tmp evidence/phase3-modal-keymap/replay.sh target/debug/mcbtodo` | Pass across all 7 real PTY scenarios: default `NO_COLOR`, custom high-contrast modal (`q`<->`r` swap, `z w`/`z d`/`z m` sequences, `Esc` cancel, `z x` miss, `Select/month` override, Unicode `帮` dynamic Help, Insert isolation, `F4`/`C`/`F5`/`:work-item complete`), real proposal confirmation & cancellation (`提案 Café`), legacy `[keys]` compatibility, `28×6` narrow `NO_COLOR` Palette/Views, prefix conflict diagnostic with byte-exact file preservation, and `palette = false` opt-out. [PTY log](pty-replay.log) |
+| `env TMPDIR=/tmp evidence/phase3-modal-keymap/replay.sh target/debug/mcbtodo target/debug/mcbtodo-daemon` | Pass across all 10 real PTY scenarios: default (`c`, `NO_COLOR`) and custom (`C`, high-contrast) on **both independent local Vault and isolated Daemon** (including external CLI rewrite + stale-screen single-key rejection with byte-exact SHA-256 preservation, refreshed completion, and repeat-press idempotency), command swap (`q`<->`r`), multi-key sequences (`z w`/`z d`/`z m`, `Esc` cancel, `z x` miss), `Select/month` override & Unicode `帮` dynamic Help, Insert isolation, real proposal confirmation & cancellation (`提案 Café`), legacy `[keys]` compatibility, `28×6` narrow `NO_COLOR` Palette/Views, prefix conflict diagnostic with byte-exact file preservation, and `palette = false` opt-out. [PTY log](pty-replay.log) |
 
 Exit status summary: [status.tsv](status.tsv).
 
@@ -117,14 +174,19 @@ Exit status summary: [status.tsv](status.tsv).
 
 - **Verified** (Linux AArch64): Modal keymap (`Normal`/`Select` layered tables,
   1–8 stroke sequences, swaps, context overrides, conflict diagnostics),
-  `Insert`/`Command`/form/picker/confirmation input isolation, expanded shared
-  Command Registry dispatch, dynamic Help & footers, `F4` Context actions,
-  toggleable `F5` Command Palette (`palette = true|false`), legacy `[keys]`
-  compatibility, Unicode, `28×6`/`24×5` narrow layouts, high-contrast and
-  `NO_COLOR` output, and real PTY proposal confirmation/cancellation.
-- **Planned**: Native macOS and Windows terminal PTY verification, interactive
-  in-TUI editor for multi-key modal tables, and remaining parameterized command
-  families (`:work-query`, `:saved-view`, `:work-batch`, `:workflow`, `:graph`
+  §18 Normal Mode single-key completion (`c` default and `C` custom) with
+  stale-screen rejection and repeat-press idempotency across independent local
+  Vaults and isolated Daemons, `Insert`/`Command`/form/picker/confirmation
+  input isolation, expanded shared Command Registry dispatch, dynamic Help &
+  footers, `F4` Context actions, toggleable `F5` Command Palette
+  (`palette = true|false`), legacy `[keys]` compatibility, Unicode,
+  `28×6`/`24×5` narrow layouts, high-contrast and `NO_COLOR` output, and real
+  PTY proposal confirmation/cancellation.
+- **Planned**: Joint Case 1 replay with completion history
+  (`413f2f35804ede33fa3965566e23116a57858fbd`) once merged in `task_72d5997d47fa`,
+  native macOS and Windows terminal PTY verification, interactive in-TUI editor
+  for multi-key modal tables, and remaining parameterized command families
+  (`:work-query`, `:saved-view`, `:work-batch`, `:workflow`, `:graph`
   arguments).
 
 ## F. Remaining Risks
@@ -140,7 +202,8 @@ Exit status summary: [status.tsv](status.tsv).
 
 ## G. Next Milestone
 
-Extend Phase 3 search, filter, and lifecycle workflows on top of this modal
-keymap and Command Palette baseline (or add interactive modal-binding editing
-and macOS/Windows CI terminal checks), validating with `cargo xtask check`,
-`cargo xtask smoke --sandbox`, and the repeatable PTY suite.
+Merge this verified Modal Keymap candidate (`4dd4a68`) with the completion
+history candidate (`413f2f35804ede33fa3965566e23116a57858fbd`) and multi-pane
+work in `task_72d5997d47fa`, then run Chief's joint `case1-modal-replay/replay.sh`
+for default `c` and custom `C` + `evidence/phase3-modal-keymap/keymap.toml`
+alongside `evidence/phase3-modal-keymap/replay.sh` and `cargo xtask smoke --sandbox`.
