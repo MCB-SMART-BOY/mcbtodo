@@ -222,7 +222,7 @@ walk() {
     text urgent
     keys Enter
     frame 26-priority 'properties saved'
-    frame 26-parent-title "$parent"
+    frame 26-parent-title "[U] $parent"
     capture 27-child "$child"
     query 27-child "$child"
     child_id=$(row 27-child | jq -r .id)
@@ -233,6 +233,7 @@ walk() {
     text high
     keys Enter
     frame 27-priority 'properties saved'
+    frame 27-child-title "[H] $child"
     capture 28-leaf "$leaf"
     query 28-leaf "$leaf"
     leaf_id=$(row 28-leaf | jq -r .id)
