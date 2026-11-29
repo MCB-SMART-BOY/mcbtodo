@@ -65,17 +65,20 @@ toggleable Command Palette:
   `docs/architecture.md`, and `.agents/workflows/tui.md` document legacy
   reading, continued use, and explicit conversion to modal tables.
 
-## §18 Single-Key Completion & Joint Replay Parameters
+## §18 Single-Key Completion & Dual-Route Real PTY Matrix
 
 For joint candidate replay (combining this modal keymap candidate with the
 separate completion-history commit `413f2f35804ede33fa3965566e23116a57858fbd`
-in `task_72d5997d47fa`):
+in `task_72d5997d47fa` / `#59`):
 
-- **Default Normal Mode completion key**: `c` (no `keymap.toml` required)
-- **Custom Normal Mode completion key**: `C`
-- **Custom keymap TOML** ([keymap.toml](keymap.toml); keeps `q` as `app.quit`,
-  `Space c w` as WorkItem capture, and `:work-item ...` intact so joint
-  Case 1 replay scripts can reuse it directly):
+- **Default Normal Mode completion key**: `c` — built-in default in
+  `crates/tui/src/tui/keymap/modal.rs` (`defaults()`, `KeyScope::View(View::Outline)`
+  binds `Char('c') -> CommandId::WorkComplete` when unclaimed; no `keymap.toml`
+  required).
+- **Custom Normal Mode completion key**: `C` — configured via
+  `[keys.normal.outline]` in [keymap.toml](keymap.toml) (keeps `q` as
+  `app.quit`, `Space c w` as WorkItem capture, and `:work-item ...` intact so
+  joint Case 1 replay scripts can reuse it directly):
 
 ```toml
 palette = true
@@ -96,11 +99,30 @@ C = "work.complete"
 "z w" = "view.agenda"
 ```
 
-- **Joint Case 1 replay invocation** (with `case1-modal-replay/replay.sh`):
+- **Tested binaries** (built from commit `4dd4a684829b890f6de85a75f0bafcd9f35a8241`):
+  - `target/debug/mcbtodo`: `f901e5dfab9e5686260482bf3ed52c227513957f1fca5538c0684457004fdbe4`
+  - `target/debug/mcbtodo-daemon`: `2e7ca8b54776f35620087db83eb8e0eeec17ab5fcd8d344725d03d9a2c53025f`
+- **Command & exit code**:
+  `env TMPDIR=/tmp evidence/phase3-modal-keymap/replay.sh target/debug/mcbtodo target/debug/mcbtodo-daemon`
+  -> exit `0` ([pty-replay.log](pty-replay.log), [dual-route-matrix.tsv](dual-route-matrix.tsv), raw captures `/tmp/mcbtodo-modal-pty.im2NPWXS/`).
+- **Deterministic in-memory counterpart**:
+  `tui::registry::tests::stale_screen_single_key_completion_rejects_without_writing_and_recovers_after_reload`
+  in `crates/tui/src/tui/registry.rs` (passed in [workspace-check.log](workspace-check.log)).
+
+### 2×2 Dual-Route Real PTY Matrix (Normal Mode, Outline)
+
+| Case | Route & Theme | Key & Config Source | WorkItem UUID | Observed Rev (`18-before`) | External Edit / Post-Stale Rev (`20-after-stale`, `todo`, `30 min`, SHA-256 unchanged) | Completed / Post-Repeat Rev (`22-after` == `24-repeat`, `completed`, SHA-256 unchanged) | Exits |
+| --- | --- | --- | --- | --- | --- | --- | --- |
+| `default` | Independent local Vault (`NO_COLOR=1`) | `c` (built-in default, no `keymap.toml`) | `aaf44215-6e39-4f42-b1f3-07ead56282bd` | `63fd8e05…7d4623e` | `732cb585…dbd45026` (`WorkItem update failed`, 0 writes) | `2b562415…83449429` (`already completed or cancelled`, 0 writes) | all `0` |
+| `custom` | Independent local Vault (`high-contrast`) | `C` ([keymap.toml](keymap.toml)) | `f6277047-657f-49f6-82c6-10d87d6a0358` | `b9d57a33…af4b3405` | `2fbc0d4f…19888c3f` (`WorkItem update failed`, 0 writes) | `6387760e…19be8381` (`already completed or cancelled`, 0 writes) | all `0` |
+| `default-daemon` | Isolated Daemon (`NO_COLOR=1`) | `c` (built-in default, no `keymap.toml`) | `7cd85a7b-9613-49cb-aa24-91ec57ea0734` | `f07ad74b…206f58f8` | `4ff47b0f…0cda71ea` (`WorkItem update failed`, 0 writes) | `272ae893…83840e8a` (`already completed or cancelled`, 0 writes) | all `0` |
+| `custom-daemon` | Isolated Daemon (`high-contrast`) | `C` ([keymap.toml](keymap.toml)) | `0f8e5f3f-0513-42a1-b1bb-e94e587eb071` | `0a024fdb…94d204a9` | `6f99c272…d9bc8894` (`WorkItem update failed`, 0 writes) | `e63f1cd2…00469385` (`already completed or cancelled`, 0 writes) | all `0` |
+
+Full 64-hex revision and SHA-256 digests are recorded in [dual-route-matrix.tsv](dual-route-matrix.tsv).
+
+- **Joint Case 1 replay invocation** (with `case1-modal-replay/replay.sh` in `#59`):
   - Default key: `"$replay" <candidate-bin-dir> <phase2-bin-dir> <preflight-bin-dir> c`
   - Custom key: `"$replay" <candidate-bin-dir> <phase2-bin-dir> <preflight-bin-dir> C evidence/phase3-modal-keymap/keymap.toml`
-- **Independent Modal Keymap stale-screen + local/Daemon PTY replay**:
-  - `env TMPDIR=/tmp evidence/phase3-modal-keymap/replay.sh target/debug/mcbtodo target/debug/mcbtodo-daemon`
 
 ## B. Changed Files
 
