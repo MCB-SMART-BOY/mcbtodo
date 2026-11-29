@@ -1,0 +1,1 @@
+setsid -w bun /home/example/orca/workspaces/mcbtodo/phase4-time-management-preflight/evidence/phase4-time-management-preflight/verify-v1.mjs /home/example/orca/workspaces/mcbtodo/phase2-joint-acceptance/target/debug/mcbtodo base /home/example/orca/workspaces/mcbtodo/phase2-joint-acceptance/target/debug/mcbtodo-daemon

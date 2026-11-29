@@ -1,0 +1,50 @@
+{
+  "fixture": "section18-research-project-case2-v1",
+  "schedule": {
+    "timezone": "America/New_York",
+    "date": "2026-11-10",
+    "active_from": "2026-10-01",
+    "active_through": "2026-12-31",
+    "busy": {"uid": "case2-lab-meeting", "title": "Lab meeting", "start_utc": "20261110T150000Z", "end_utc": "20261110T160000Z"},
+    "baseline_plan": {"start": "2026-11-10T09:00:00-05:00", "end": "2026-11-10T10:00:00-05:00"},
+    "rejected_plan": {"start": "2026-11-10T11:00:00-05:00", "end": "2026-11-10T12:00:00-05:00"},
+    "legacy_free": {"start": "2026-11-10T13:30:00-05:00", "end": "2026-11-10T14:00:00-05:00"},
+    "work_windows": [["09:00", "12:00"], ["13:00", "17:00"]],
+    "prior_focus_minutes": 60,
+    "minimum_block_minutes": 60,
+    "analysis_blocks": [["09:00", "10:00"], ["11:00", "12:00"]],
+    "draft_block": ["13:00", "14:00"]
+  },
+  "projects": {
+    "study": {"slug": "signal-study", "title": "Synthetic signal study"},
+    "reference": {"slug": "reference-lab", "title": "Reference calibration"}
+  },
+  "native": {
+    "program": {"title": "Study program", "project": "study", "parent": null, "depth": 1},
+    "method": {"title": "Quantify response", "project": "study", "parent": "program", "depth": 2},
+    "analysis": {"title": "Analyze signal ratios", "project": "study", "parent": "method", "depth": 3, "estimate": 180, "candidate_due": "2026-11-10T14:00:00-05:00"},
+    "replicate": {"title": "Replicate signal ratios", "project": "study", "parent": "method", "depth": 3, "estimate": 60},
+    "draft": {"title": "Draft methods note", "project": "study", "parent": "method", "depth": 3, "estimate": 60, "candidate_due": "2026-11-10T14:00:00-05:00"},
+    "calibrate": {"title": "Calibrate reference scale", "project": "reference", "parent": null, "depth": 1}
+  },
+  "legacy": {"task": "Legacy research notes", "unit": "Legacy analysis compatibility"},
+  "experiment": {
+    "id": "signal-ratio-v1",
+    "measurement": "unitless synthetic signal",
+    "expected_ratio": 2,
+    "samples": [
+      {"sample": "A", "reference": 10, "signal": 20},
+      {"sample": "B", "reference": 15, "signal": 30},
+      {"sample": "C", "reference": 20, "signal": 40}
+    ],
+    "artifact": {"node": "report", "media_type": "text/markdown", "title": "Synthetic signal-ratio experiment", "passed_samples": 3}
+  },
+  "stable_fields": {
+    "project": ["id", "title", "depth"],
+    "work_item": ["id", "title", "project_id", "parent_id", "depth", "source", "status", "blocked", "readiness", "depends_on", "estimated_minutes", "planned_time"],
+    "calendar": ["id", "title", "kind", "busy", "occurrence"],
+    "focus": ["id", "work_unit_id", "state", "session_count", "needs_review_count"],
+    "workflow": ["id", "revision", "state", "step_count", "node_id", "step_index", "artifact_bytes", "artifact_sha256"],
+    "evidence": ["id", "source", "workflow_revision", "run_id", "step_index"]
+  }
+}

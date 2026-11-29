@@ -1,0 +1,392 @@
+{
+  "inputs_sha256": "d0b0b6a504d87098c2d3a4d939610f133687ddcbfdd393d35baa9575fe25b903",
+  "inputs": [
+    [
+      "busy.ics",
+      "e3ce9f5eca61358ccfafacaab8b8758e9846e54e3e0886eb1cf53c4fd593f905"
+    ],
+    [
+      "experiment-report.md",
+      "4689a58ca713bc89ad18a0986512603966036d8d13b18feb534f4699a401969a"
+    ],
+    [
+      "graph.yaml",
+      "87c7080c3adf869b6198b4dcec055765bf40ca0f134c59263b158efd0c335d5b"
+    ],
+    [
+      "input.json",
+      "544a5f06718fec44406c147f4cfa07f0d24777889ff04ee5c96032058017c280"
+    ],
+    [
+      "measurements.csv",
+      "d467ba547d039439acc3baee71c39f226c87350f3e7b020d632adfbfa901c2fc"
+    ]
+  ],
+  "stable_sha256": "3bdeb83518b052662b43020afe1c45fcd6f48173d3e78d1cba37d6a7b573e891",
+  "stable_fields": {
+    "project": [
+      "id",
+      "title",
+      "depth"
+    ],
+    "work_item": [
+      "id",
+      "title",
+      "project_id",
+      "parent_id",
+      "depth",
+      "source",
+      "status",
+      "blocked",
+      "readiness",
+      "depends_on",
+      "estimated_minutes",
+      "planned_time"
+    ],
+    "calendar": [
+      "id",
+      "title",
+      "kind",
+      "busy",
+      "occurrence"
+    ],
+    "focus": [
+      "id",
+      "work_unit_id",
+      "state",
+      "session_count",
+      "needs_review_count"
+    ],
+    "workflow": [
+      "id",
+      "revision",
+      "state",
+      "step_count",
+      "node_id",
+      "step_index",
+      "artifact_bytes",
+      "artifact_sha256"
+    ],
+    "evidence": [
+      "id",
+      "source",
+      "workflow_revision",
+      "run_id",
+      "step_index"
+    ]
+  },
+  "vault_sha256": "cfd36e3282c113379fb154d7e40634495b6d3429ddc021826690035ecf83555c",
+  "vault_inventory": [
+    [
+      ".mcbtodo-events.sqlite3",
+      "8434b64b5323c2404687b5fe9328608766d11052beaf879d320741fd0e81d871"
+    ],
+    [
+      ".mcbtodo-vault.lock",
+      "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+    ],
+    [
+      "calendar/69c69c58-18c3-567d-9a6a-9c41f46f9ba7.md",
+      "c9f8ffc185b5f215a54fc155863b969f464b331432ae9fbe82b54966c40d037b"
+    ],
+    [
+      "projects/reference-lab/project.md",
+      "318aee2327658bc914a4828ce3d0a11a560989e79d74c29b264a79df9e0c1a11"
+    ],
+    [
+      "projects/signal-study/project.md",
+      "39be4e3335f35af15e650436eacaa950e4c047453b03176a3685eb4daf0de2c7"
+    ],
+    [
+      "projects/signal-study/tasks/697f7704-d3f2-434c-9542-740f5c0a8ec2.md",
+      "8c621e6defafa87cb2924bbbe648b8dc6fcbf119613ddc4e1072aa9b9970b4a7"
+    ],
+    [
+      "projects/signal-study/units/2fc643a0-501c-4aba-8dd2-afcb44128023.md",
+      "7a88f88d97e159cfbe898fe82dcade6a83e03dc919f286f664ab046fcb43bc1f"
+    ],
+    [
+      "work-items/11c89546-13cd-4b49-ac81-cf813bebf023.md",
+      "d940272b0fd9167aace17bf31b5a1a790240d2758079e24c222cb0a3d4d791ab"
+    ],
+    [
+      "work-items/12c58c22-f022-4e7b-8d0c-db3b47dc1ea2.md",
+      "23d5e2449b7ddc690f3508ea4ca9d7b42c0bf26363cf39004e565552391df320"
+    ],
+    [
+      "work-items/1fadb6d8-8f86-44ec-a326-bc812d5cd4ca.md",
+      "3e75984bddc2998fe4bebc53f0bc9fb721fb0ad5cae843daa12be21909dc307d"
+    ],
+    [
+      "work-items/589b6b89-43dd-4f21-9aef-9608dcd10e5b.md",
+      "dc2561a5540863ec360927237e1a8554d26e3851c1e2b34ecdf191f6d3c315be"
+    ],
+    [
+      "work-items/7432159d-db67-4c89-af51-dd5eda03f49a.md",
+      "18b97854b2502dd158f1edcda0508f20df12b0a196f00dc7e30b73ae94e0b294"
+    ],
+    [
+      "work-items/93a63bc3-1f42-41a7-9bfa-173f6849618c.md",
+      "25ec9b20bdc9688e598b5593c0684c92b590b99aaca34f1a430a928d4e657228"
+    ]
+  ],
+  "ids": {
+    "study": "3a7866aa-dead-4e89-a37f-0214c8025479",
+    "reference": "66c1a462-d2a1-4a70-a8f9-0d913ed5b8c0",
+    "program": "589b6b89-43dd-4f21-9aef-9608dcd10e5b",
+    "method": "12c58c22-f022-4e7b-8d0c-db3b47dc1ea2",
+    "analysis": "93a63bc3-1f42-41a7-9bfa-173f6849618c",
+    "replicate": "7432159d-db67-4c89-af51-dd5eda03f49a",
+    "draft": "1fadb6d8-8f86-44ec-a326-bc812d5cd4ca",
+    "calibrate": "11c89546-13cd-4b49-ac81-cf813bebf023",
+    "meeting": "69c69c58-18c3-567d-9a6a-9c41f46f9ba7",
+    "legacyTask": "697f7704-d3f2-434c-9542-740f5c0a8ec2",
+    "legacyUnit": "2fc643a0-501c-4aba-8dd2-afcb44128023",
+    "focusSession": "08cf59e7-416f-4b08-824c-b7553e2bfd0c",
+    "run": "1a10172c-07b2-498e-92a0-dafec07f54a7"
+  },
+  "vault_checks": {
+    "cycle": {
+      "exit": 1,
+      "before": "f925e5ebb087e6261667827b47ea1b397f3eff7264ab50c4932efc43ca945c54",
+      "after": "f925e5ebb087e6261667827b47ea1b397f3eff7264ab50c4932efc43ca945c54"
+    },
+    "stale-dependency": {
+      "exit": 1,
+      "before": "f925e5ebb087e6261667827b47ea1b397f3eff7264ab50c4932efc43ca945c54",
+      "after": "f925e5ebb087e6261667827b47ea1b397f3eff7264ab50c4932efc43ca945c54"
+    },
+    "stale-plan": {
+      "exit": 1,
+      "before": "d3d5bd6b5de53ca2cc29c1f712bf46beade669b16b9c816b2198d9cf1c8066f7",
+      "after": "d3d5bd6b5de53ca2cc29c1f712bf46beade669b16b9c816b2198d9cf1c8066f7"
+    },
+    "native-legacy-block": {
+      "exit": 1,
+      "before": "d3d5bd6b5de53ca2cc29c1f712bf46beade669b16b9c816b2198d9cf1c8066f7",
+      "after": "d3d5bd6b5de53ca2cc29c1f712bf46beade669b16b9c816b2198d9cf1c8066f7"
+    },
+    "native-focus": {
+      "exit": 1,
+      "before": "d3d5bd6b5de53ca2cc29c1f712bf46beade669b16b9c816b2198d9cf1c8066f7",
+      "after": "d3d5bd6b5de53ca2cc29c1f712bf46beade669b16b9c816b2198d9cf1c8066f7"
+    },
+    "native-evidence": {
+      "exit": 1,
+      "before": "603e353fc400844a3a8f9674eac343c4c7abd02641bccb7ad2102716e43388c2",
+      "after": "603e353fc400844a3a8f9674eac343c4c7abd02641bccb7ad2102716e43388c2"
+    },
+    "legacy-invalid-step": {
+      "exit": 1,
+      "before": "8e9f9f935b762180069c84047f5422845fb10969ddc5b3f179d90f3134146a34",
+      "after": "8e9f9f935b762180069c84047f5422845fb10969ddc5b3f179d90f3134146a34"
+    },
+    "legacy-repeat-evidence": {
+      "exit": 0,
+      "before": "cfd36e3282c113379fb154d7e40634495b6d3429ddc021826690035ecf83555c",
+      "after": "cfd36e3282c113379fb154d7e40634495b6d3429ddc021826690035ecf83555c"
+    }
+  },
+  "stable": {
+    "project": {
+      "study": {
+        "id": "study",
+        "title": "Synthetic signal study",
+        "depth": 0
+      },
+      "reference": {
+        "id": "reference",
+        "title": "Reference calibration",
+        "depth": 0
+      }
+    },
+    "work_item": {
+      "program": {
+        "id": "program",
+        "title": "Study program",
+        "project_id": "study",
+        "parent_id": null,
+        "depth": 1,
+        "source": "native",
+        "status": "todo",
+        "blocked": false,
+        "readiness": {
+          "kind": "ready",
+          "prerequisite_ids": []
+        },
+        "depends_on": [],
+        "estimated_minutes": null,
+        "planned_time": null
+      },
+      "method": {
+        "id": "method",
+        "title": "Quantify response",
+        "project_id": "study",
+        "parent_id": "program",
+        "depth": 2,
+        "source": "native",
+        "status": "todo",
+        "blocked": false,
+        "readiness": {
+          "kind": "ready",
+          "prerequisite_ids": []
+        },
+        "depends_on": [],
+        "estimated_minutes": null,
+        "planned_time": null
+      },
+      "analysis": {
+        "id": "analysis",
+        "title": "Analyze signal ratios",
+        "project_id": "study",
+        "parent_id": "method",
+        "depth": 3,
+        "source": "native",
+        "status": "todo",
+        "blocked": false,
+        "readiness": {
+          "kind": "ready",
+          "prerequisite_ids": []
+        },
+        "depends_on": [
+          "calibrate"
+        ],
+        "estimated_minutes": 180,
+        "planned_time": {
+          "start": "2026-11-10T09:00:00-05:00",
+          "end": "2026-11-10T10:00:00-05:00",
+          "timezone": "America/New_York"
+        }
+      },
+      "replicate": {
+        "id": "replicate",
+        "title": "Replicate signal ratios",
+        "project_id": "study",
+        "parent_id": "method",
+        "depth": 3,
+        "source": "native",
+        "status": "todo",
+        "blocked": true,
+        "readiness": {
+          "kind": "blocked",
+          "prerequisite_ids": [
+            "analysis"
+          ]
+        },
+        "depends_on": [
+          "analysis"
+        ],
+        "estimated_minutes": 60,
+        "planned_time": null
+      },
+      "draft": {
+        "id": "draft",
+        "title": "Draft methods note",
+        "project_id": "study",
+        "parent_id": "method",
+        "depth": 3,
+        "source": "native",
+        "status": "todo",
+        "blocked": false,
+        "readiness": {
+          "kind": "ready",
+          "prerequisite_ids": []
+        },
+        "depends_on": [],
+        "estimated_minutes": 60,
+        "planned_time": null
+      },
+      "calibrate": {
+        "id": "calibrate",
+        "title": "Calibrate reference scale",
+        "project_id": "reference",
+        "parent_id": null,
+        "depth": 1,
+        "source": "native",
+        "status": "completed",
+        "blocked": false,
+        "readiness": {
+          "kind": "not_applicable",
+          "prerequisite_ids": []
+        },
+        "depends_on": [],
+        "estimated_minutes": null,
+        "planned_time": null
+      }
+    },
+    "calendar": [
+      {
+        "id": "legacyUnit",
+        "title": "Legacy analysis compatibility",
+        "kind": "time_block",
+        "busy": false,
+        "occurrence": {
+          "kind": "date_time_span",
+          "start": "2026-11-10T13:30:00-05:00",
+          "end": "2026-11-10T14:00:00-05:00",
+          "timezone": "America/New_York"
+        }
+      },
+      {
+        "id": "analysis",
+        "title": "Analyze signal ratios",
+        "kind": "time_block",
+        "busy": true,
+        "occurrence": {
+          "kind": "date_time_span",
+          "start": "2026-11-10T09:00:00-05:00",
+          "end": "2026-11-10T10:00:00-05:00",
+          "timezone": "America/New_York"
+        }
+      },
+      {
+        "id": "meeting",
+        "title": "Lab meeting",
+        "kind": "event",
+        "busy": true,
+        "occurrence": {
+          "kind": "date_time_span",
+          "start": "2026-11-10T15:00:00Z",
+          "end": "2026-11-10T16:00:00Z",
+          "timezone": "UTC"
+        }
+      }
+    ],
+    "focus": {
+      "id": "focusSession",
+      "work_unit_id": "legacyUnit",
+      "state": "idle",
+      "session_count": 1,
+      "needs_review_count": 0
+    },
+    "workflow": {
+      "id": "run",
+      "revision": "bc729a0ea8ca27f458eca0f5dcc65583e4609e64582c0c2cfe10a18835f50b17",
+      "state": "succeeded",
+      "step_count": 1,
+      "node_id": "report",
+      "step_index": 0,
+      "artifact_bytes": 310,
+      "artifact_sha256": "4689a58ca713bc89ad18a0986512603966036d8d13b18feb534f4699a401969a"
+    },
+    "evidence": {
+      "native": {
+        "id": "analysis",
+        "source": "native",
+        "workflow_revision": null,
+        "references": []
+      },
+      "legacy": {
+        "id": "legacyUnit",
+        "source": "legacy_work_unit",
+        "workflow_revision": "bc729a0ea8ca27f458eca0f5dcc65583e4609e64582c0c2cfe10a18835f50b17",
+        "references": [
+          {
+            "run_id": "run",
+            "step_index": 0
+          }
+        ]
+      }
+    }
+  }
+}
