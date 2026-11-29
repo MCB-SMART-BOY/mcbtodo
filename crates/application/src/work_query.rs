@@ -403,6 +403,38 @@ impl ValidatedQuery {
         Ok(serde_json::to_string(&self.0)?)
     }
 
+    /// Narrows a validated V1 query for flat, bounded Workflow `work.query@1` execution.
+    pub fn into_workflow_query(
+        mut self,
+        project_id: Option<Id>,
+        limit_override: Option<u16>,
+        max_limit: u16,
+    ) -> Result<Self> {
+        ensure!(
+            self.0.group_by.is_none(),
+            "work.query@1 returns a flat ordered list and does not accept group_by"
+        );
+        let effective_limit = limit_override.unwrap_or(self.0.limit);
+        ensure!(
+            (1..=max_limit).contains(&effective_limit),
+            "work.query@1 limit must be 1..={max_limit}"
+        );
+        self.0.limit = effective_limit;
+        if let Some(project_id) = project_id {
+            let project_expr = Expr::Project {
+                test: IdTest::Is { value: project_id },
+            };
+            self.0.filter = match self.0.filter {
+                Expr::All {} => project_expr,
+                existing => Expr::And {
+                    args: vec![existing, project_expr],
+                },
+            };
+            self.0.filter.validate(1, &mut 0)?;
+        }
+        Ok(self)
+    }
+
     pub fn from_json(json: &str) -> Result<Self> {
         ensure!(
             json.len() <= MAX_QUERY_BYTES,

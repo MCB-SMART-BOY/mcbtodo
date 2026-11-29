@@ -174,6 +174,10 @@ impl ZonedMoment {
     pub fn fixed_offset(self) -> DateTime<FixedOffset> {
         self.value
     }
+
+    pub fn timezone(self) -> Tz {
+        self.timezone
+    }
 }
 
 #[derive(Deserialize)]

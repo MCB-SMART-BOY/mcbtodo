@@ -11,6 +11,7 @@ pub mod schedule;
 mod serde_util;
 mod simulate;
 mod traverse;
+pub mod v2;
 
 pub use compile::{ExecutionPlan, ScriptSources, compile};
 pub use definition::{EdgeOutcome, PortType, Scalar, WorkflowDefinition, parse_definition};

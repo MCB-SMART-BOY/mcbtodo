@@ -82,6 +82,15 @@ EffectReceipt 与步骤一起提交。`project.exists` 使用共享查询返回�
 Agent 下游的 Vault 写入必须经直接审批边。Daemon 继续负责 Scheduler、
 Worker Supervisor 和 IPC。
 
+在保留上述 v1 解析、编译、发布、审批与 Effect 门禁不变的前提下，`mcbtodo-workflow::v2`
+提供显式 v2 类型系统（标量、`Option<T>`、`List<T>`、封闭版本化 `Record<schema@version>`、
+`EntityRef<kind>` 与 `ArtifactRef`）、确定性规范编码、受限纯表达式引擎与版本化 v2
+Action 契约。`mcbtodo-application::workflow_v2` 通过 `V2ReadContext` 与
+`execute_v2_read_action` 提供只读 `work.query@1` 适配：强制校验 `WorkspaceRead`
+能力、固定 `as_of` / 时区、有界页（≤50 行、≤32 KiB）与可选 `SnapshotReplay`
+指纹，并直接委托 Phase 2 共享 `work_query::query_work_items` 在已验证的只读 `Vault`
+快照上投影最小授权字段，供正式 v2 发布与运行时吸收。
+
 WorkItem 2.0 在既有 domain、application、Vault、client/protocol 和 TUI
 边界内增加可独立捕获的事项，不建立占位 Project 或独立子系统。其
 `mcbtodo.work-item/v2` 文档位于 `work-items/<uuid>.md`，与现有

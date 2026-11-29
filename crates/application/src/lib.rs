@@ -8,6 +8,7 @@ pub mod work_query;
 mod workflow;
 pub mod workflow_execution;
 pub mod workflow_runtime;
+pub mod workflow_v2;
 
 pub use completion_export::CompletionExportEntry;
 pub use workflow::WorkflowUseCases;
