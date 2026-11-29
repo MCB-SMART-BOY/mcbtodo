@@ -1,4 +1,6 @@
-use chrono::{DateTime, Datelike, FixedOffset, LocalResult, NaiveDate, Offset, TimeZone, Utc};
+use chrono::{
+    DateTime, Datelike, FixedOffset, LocalResult, NaiveDate, Offset, TimeDelta, TimeZone, Utc,
+};
 use chrono_tz::{GapInfo, Tz};
 use serde::{Deserialize, Serialize};
 use thiserror::Error;
@@ -133,6 +135,21 @@ impl DateTimeSpan {
         })
     }
 
+    pub fn from_utc(
+        start: DateTime<Utc>,
+        end: DateTime<Utc>,
+        timezone: Tz,
+    ) -> Result<Self, TimeError> {
+        if start >= end {
+            return Err(TimeError::TimeOrder);
+        }
+        Self::new(
+            start.with_timezone(&timezone).fixed_offset(),
+            end.with_timezone(&timezone).fixed_offset(),
+            timezone,
+        )
+    }
+
     pub fn start(self) -> DateTime<FixedOffset> {
         self.start
     }
@@ -141,8 +158,34 @@ impl DateTimeSpan {
         self.end
     }
 
-    pub(crate) fn timezone(self) -> Tz {
+    pub fn start_utc(self) -> DateTime<Utc> {
+        self.start.to_utc()
+    }
+
+    pub fn end_utc(self) -> DateTime<Utc> {
+        self.end.to_utc()
+    }
+
+    pub fn duration(self) -> TimeDelta {
+        self.end.to_utc() - self.start.to_utc()
+    }
+
+    pub fn timezone(self) -> Tz {
         self.timezone
+    }
+
+    /// Half-open `[start, end)` overlap comparison in UTC instants.
+    pub fn overlaps(self, other: Self) -> bool {
+        self.start_utc() < other.end_utc() && self.end_utc() > other.start_utc()
+    }
+
+    /// Half-open intersection formatted in `display_zone`, if non-empty.
+    pub fn intersection(self, other: Self, display_zone: Tz) -> Option<Self> {
+        let start = self.start_utc().max(other.start_utc());
+        let end = self.end_utc().min(other.end_utc());
+        (start < end)
+            .then(|| Self::from_utc(start, end, display_zone).ok())
+            .flatten()
     }
 
     pub fn overlaps_day(self, day: NaiveDate, zone: Tz) -> bool {
@@ -174,6 +217,10 @@ impl ZonedMoment {
     pub fn fixed_offset(self) -> DateTime<FixedOffset> {
         self.value
     }
+
+    pub fn timezone(self) -> Tz {
+        self.timezone
+    }
 }
 
 #[derive(Deserialize)]
@@ -203,7 +250,7 @@ pub(crate) fn date_window(days: DateSpan, zone: Tz) -> Option<(DateTime<Utc>, Da
     (start < end).then_some((start, end))
 }
 
-fn day_start(day: NaiveDate, timezone: Tz) -> Option<DateTime<Utc>> {
+pub(crate) fn day_start(day: NaiveDate, timezone: Tz) -> Option<DateTime<Utc>> {
     let midnight = day.and_hms_opt(0, 0, 0)?;
     let instant = match timezone.from_local_datetime(&midnight) {
         LocalResult::Single(instant) => instant,
