@@ -1,0 +1,95 @@
+[
+  {
+    "offset": 0,
+    "cols": 28,
+    "rows": 6,
+    "argv": [
+      "/home/example/orca/workspaces/mcbtodo/phase3-calendar-panes/target/debug/mcbtodo",
+      "--timezone",
+      "Asia/Shanghai",
+      "tui",
+      "--date",
+      "2026-11-30"
+    ]
+  },
+  {
+    "offset": 407,
+    "frame_contains": [
+      "Mon 30"
+    ]
+  },
+  {
+    "offset": 407,
+    "keys": "l"
+  },
+  {
+    "offset": 525,
+    "frame_contains": [
+      "Tue 01*"
+    ]
+  },
+  {
+    "offset": 525,
+    "keys": "\r"
+  },
+  {
+    "offset": 822,
+    "frame_contains": [
+      "Agenda  2026-12-01",
+      "Esc Month"
+    ]
+  },
+  {
+    "offset": 822,
+    "keys": "j\r"
+  },
+  {
+    "offset": 1218,
+    "frame_contains": [
+      "Detail  2026-12-01",
+      "跨月里程碑",
+      "Esc Agenda"
+    ]
+  },
+  {
+    "offset": 1218,
+    "keys": "\u001b"
+  },
+  {
+    "offset": 1530,
+    "frame_contains": [
+      "Agenda  2026-12-01",
+      "Esc Month"
+    ]
+  },
+  {
+    "offset": 1530,
+    "keys": "\u001b"
+  },
+  {
+    "offset": 1722,
+    "frame_contains": [
+      "Month  2026-12-01",
+      "Tue 01*"
+    ]
+  },
+  {
+    "offset": 1722,
+    "keys": "\u001b"
+  },
+  {
+    "offset": 1741,
+    "frame_contains": [
+      "Month  2026-12-01",
+      "Tue 01*"
+    ]
+  },
+  {
+    "offset": 1741,
+    "keys": "q"
+  },
+  {
+    "offset": 1761,
+    "exit_code": 0
+  }
+]

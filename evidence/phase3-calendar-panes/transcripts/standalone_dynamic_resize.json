@@ -1,0 +1,100 @@
+[
+  {
+    "offset": 0,
+    "cols": 110,
+    "rows": 52,
+    "argv": [
+      "/home/example/orca/workspaces/mcbtodo/phase3-calendar-panes/target/debug/mcbtodo",
+      "--vault",
+      "/tmp/mcbtodo-cal-standalone-f3sit59e/vault",
+      "--timezone",
+      "Asia/Shanghai",
+      "tui",
+      "--date",
+      "2026-12-01"
+    ]
+  },
+  {
+    "offset": 4948,
+    "frame_contains": [
+      "Scope",
+      "▶2026-12",
+      "架构评审 Sync",
+      "跨月里程碑 Review"
+    ]
+  },
+  {
+    "offset": 4948,
+    "keys": "\rj\r"
+  },
+  {
+    "offset": 9578,
+    "frame_contains": [
+      "Scope",
+      "▶Detail · 2026-12-01",
+      "跨月里程碑 Review",
+      "40000000-0000-4000-8000-000000000059",
+      "Esc Agenda"
+    ]
+  },
+  {
+    "offset": 9578,
+    "cols": 28,
+    "rows": 6
+  },
+  {
+    "offset": 10001,
+    "frame_contains": [
+      "Detail  2026-12-01",
+      "跨月里程碑",
+      "Esc Agenda"
+    ]
+  },
+  {
+    "offset": 10001,
+    "cols": 110,
+    "rows": 52
+  },
+  {
+    "offset": 15306,
+    "frame_contains": [
+      "Scope",
+      "▶Detail · 2026-12-01",
+      "跨月里程碑 Review",
+      "40000000-0000-4000-8000-000000000059",
+      "Esc Agenda"
+    ]
+  },
+  {
+    "offset": 15306,
+    "keys": "\u001b"
+  },
+  {
+    "offset": 16563,
+    "frame_contains": [
+      "▶Agenda · 2026-12-01 Tue",
+      "› * 跨月里程碑 Review",
+      "Esc Month"
+    ]
+  },
+  {
+    "offset": 16563,
+    "keys": "\u001b"
+  },
+  {
+    "offset": 19422,
+    "frame_contains": [
+      "▶2026-12",
+      "2026-12-01 Tue",
+      "› * 跨月里程碑 Review"
+    ]
+  },
+  {
+    "offset": 19422,
+    "keys": "q"
+  },
+  {
+    "offset": 19442,
+    "exit_code": 0
+  }
+]

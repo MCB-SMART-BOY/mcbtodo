@@ -1,0 +1,310 @@
+[
+  {
+    "offset": 0,
+    "cols": 100,
+    "rows": 30,
+    "argv": [
+      "/home/example/orca/workspaces/mcbtodo/phase3-calendar-panes/target/debug/mcbtodo",
+      "--vault",
+      "/tmp/mcbtodo-cal-standalone-f3sit59e/vault",
+      "--timezone",
+      "Asia/Shanghai",
+      "tui",
+      "--date",
+      "2026-11-30"
+    ]
+  },
+  {
+    "offset": 3901,
+    "frame_contains": [
+      "2026-11-30 Mon"
+    ]
+  },
+  {
+    "offset": 3901,
+    "keys": "l"
+  },
+  {
+    "offset": 5187,
+    "frame_contains": [
+      "2026-12-01 Tue",
+      "架构评审 Sync",
+      "跨月里程碑 Review"
+    ]
+  },
+  {
+    "offset": 5187,
+    "keys": "\r"
+  },
+  {
+    "offset": 8141,
+    "frame_contains": [
+      "▶Agenda · 2026-12-01 Tue",
+      "Esc Month"
+    ]
+  },
+  {
+    "offset": 8141,
+    "keys": "j"
+  },
+  {
+    "offset": 8360,
+    "keys": "\r"
+  },
+  {
+    "offset": 9675,
+    "frame_contains": [
+      "▶Detail · 2026-12-01",
+      "跨月里程碑 Review",
+      "2026-11-29 → 2026-12-01",
+      "40000000-0000-4000-8000-000000000059",
+      "Esc Agenda"
+    ]
+  },
+  {
+    "offset": 9675,
+    "keys": " "
+  },
+  {
+    "offset": 12564,
+    "frame_contains": [
+      "Actions"
+    ]
+  },
+  {
+    "offset": 12564,
+    "keys": "\u001b"
+  },
+  {
+    "offset": 16502,
+    "frame_contains": [
+      "▶Detail · 2026-12-01",
+      "40000000-0000-4000-8000-000000000059"
+    ]
+  },
+  {
+    "offset": 16502,
+    "keys": "\u001b"
+  },
+  {
+    "offset": 17685,
+    "frame_contains": [
+      "▶Agenda · 2026-12-01 Tue",
+      "› * 跨月里程碑 Review",
+      "Esc Month"
+    ]
+  },
+  {
+    "offset": 17685,
+    "keys": "\r"
+  },
+  {
+    "offset": 19000,
+    "frame_contains": [
+      "▶Detail · 2026-12-01",
+      "40000000-0000-4000-8000-000000000059"
+    ]
+  },
+  {
+    "offset": 19000,
+    "keys": "\u001b"
+  },
+  {
+    "offset": 20183,
+    "frame_contains": [
+      "▶Agenda · 2026-12-01 Tue",
+      "Esc Month"
+    ]
+  },
+  {
+    "offset": 20183,
+    "keys": "\u001b"
+  },
+  {
+    "offset": 22832,
+    "frame_contains": [
+      "▶2026-12",
+      "2026-12-01 Tue",
+      "› * 跨月里程碑 Review"
+    ]
+  },
+  {
+    "offset": 22832,
+    "keys": "\t"
+  },
+  {
+    "offset": 25496,
+    "frame_contains": [
+      "▶Agenda · 2026-12-01 Tue",
+      "› * 跨月里程碑 Review",
+      "Esc Month"
+    ]
+  },
+  {
+    "offset": 25496,
+    "keys": "\u001b"
+  },
+  {
+    "offset": 28145,
+    "keys": " uw"
+  },
+  {
+    "offset": 33167,
+    "frame_contains": [
+      "[Week(w)]",
+      "2026-12-01 Tue"
+    ]
+  },
+  {
+    "offset": 33167,
+    "keys": "\r"
+  },
+  {
+    "offset": 34766,
+    "frame_contains": [
+      "[Day(d)]",
+      "Esc Week"
+    ]
+  },
+  {
+    "offset": 34766,
+    "keys": "\r"
+  },
+  {
+    "offset": 36732,
+    "frame_contains": [
+      "Esc Day"
+    ]
+  },
+  {
+    "offset": 36732,
+    "keys": "\u001b"
+  },
+  {
+    "offset": 38812,
+    "frame_contains": [
+      "[Day(d)]",
+      "Esc Week"
+    ]
+  },
+  {
+    "offset": 38812,
+    "keys": "\u001b"
+  },
+  {
+    "offset": 40672,
+    "frame_contains": [
+      "[Week(w)]",
+      "2026-12-01 Tue"
+    ]
+  },
+  {
+    "offset": 40672,
+    "keys": " um"
+  },
+  {
+    "offset": 46262,
+    "frame_contains": [
+      "[Month(m)]",
+      "2026-12-01 Tue"
+    ]
+  },
+  {
+    "offset": 46262,
+    "keys": "vh\r"
+  },
+  {
+    "offset": 50737,
+    "frame_contains": [
+      "Esc clear"
+    ]
+  },
+  {
+    "offset": 50737,
+    "keys": " "
+  },
+  {
+    "offset": 53025,
+    "frame_contains": [
+      "Actions"
+    ]
+  },
+  {
+    "offset": 53025,
+    "keys": "\u001b"
+  },
+  {
+    "offset": 55439,
+    "frame_contains": [
+      "Esc clear"
+    ]
+  },
+  {
+    "offset": 55439,
+    "keys": "\u001b"
+  },
+  {
+    "offset": 58705,
+    "frame_contains": [
+      "Esc Month"
+    ]
+  },
+  {
+    "offset": 58705,
+    "keys": "\u001b"
+  },
+  {
+    "offset": 61360,
+    "frame_contains": [
+      "▶2026-11"
+    ]
+  },
+  {
+    "offset": 61360,
+    "keys": " ua"
+  },
+  {
+    "offset": 66595,
+    "frame_contains": [
+      "[Agenda]"
+    ]
+  },
+  {
+    "offset": 66595,
+    "keys": "j\u001b"
+  },
+  {
+    "offset": 67284,
+    "frame_contains": [
+      "[Agenda]"
+    ]
+  },
+  {
+    "offset": 67284,
+    "keys": " um"
+  },
+  {
+    "offset": 73250,
+    "frame_contains": [
+      "[Month(m)]"
+    ]
+  },
+  {
+    "offset": 73250,
+    "keys": "\u001b"
+  },
+  {
+    "offset": 73275,
+    "frame_contains": [
+      "[Month(m)]"
+    ]
+  },
+  {
+    "offset": 73275,
+    "keys": "q"
+  },
+  {
+    "offset": 73295,
+    "exit_code": 0
+  }
+]

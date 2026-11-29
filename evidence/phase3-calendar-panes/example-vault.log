@@ -1,0 +1,3 @@
+    Finished `dev` profile [unoptimized + debuginfo] target(s) in 0.03s
+     Running `target/debug/mcbtodo --vault examples/vault --timezone Asia/Shanghai validate`
+Vault is valid (Asia/Shanghai)
