@@ -58,7 +58,7 @@ use ratatui::Terminal;
 use self::command::{Command, TimerCommand};
 use self::workspace::Workspace;
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
 enum View {
     Month,
     Week,
@@ -211,7 +211,10 @@ enum Overlay {
         row: usize,
     },
     Proposals,
-    ProposalActions(registry::ProposalActions),
+    CommandMenu {
+        menu: Box<registry::CommandMenu>,
+        previous: Box<Overlay>,
+    },
     InboxProject {
         inbox_id: Id,
         revision: InboxRevision,
@@ -327,6 +330,9 @@ struct State {
     work_queries: work_query::Loader,
     workflow: workflow::State,
     keymap: keymap::Keymap,
+    pending_keys: Option<(registry::Mode, keymap::KeyScope, keymap::Sequence)>,
+    help_origin: Option<Box<Overlay>>,
+    displayed_work: RefCell<Option<registry::WorkFocus>>,
     home_view: HomeViewPolicy,
     no_color: bool,
     has_timezone_override: bool,
@@ -353,6 +359,9 @@ impl State {
             work_queries: work_query::Loader::default(),
             workflow: workflow::State::default(),
             keymap: keymap::Keymap::default(),
+            pending_keys: None,
+            help_origin: None,
+            displayed_work: RefCell::new(None),
             home_view: HomeViewPolicy::default(),
             no_color: false,
             has_timezone_override: false,
@@ -435,6 +444,7 @@ impl State {
 
     fn switch_preserving_back(&mut self, view: View, vault: &Workspace) {
         if self.view != view {
+            self.displayed_work.get_mut().take();
             let selected = if self.view == View::Week && view == View::Day {
                 self.week(vault).ok().and_then(|week| {
                     week.focused_timed(self.day, self.week_hour, vault.timezone())
@@ -580,6 +590,16 @@ impl State {
         ))
     }
 
+    fn selection_mode(&self) -> registry::Mode {
+        if (self.view.uses_dates() && self.anchor.is_some())
+            || (self.view == View::Graph && self.graph_selection.is_some())
+        {
+            registry::Mode::Select
+        } else {
+            registry::Mode::Normal
+        }
+    }
+
     fn command_context(&self, vault: &Workspace) -> registry::CommandContext {
         registry::CommandContext::from_state(self, vault)
     }
@@ -597,7 +617,7 @@ impl State {
         {
             self.overlay = std::mem::take(previous.as_mut());
         }
-        self.apply_registry_evaluation(id, entry_point, evaluation)
+        self.apply_registry_evaluation(id, entry_point, evaluation, vault)
     }
 
     fn activate_anchored_command(
@@ -609,7 +629,7 @@ impl State {
     ) -> (Action, registry::Evaluation) {
         let context = self.command_context(vault);
         let evaluation = registry::evaluate_with_anchor(id, entry_point, anchor, &context);
-        let action = self.apply_registry_evaluation(id, entry_point, evaluation.clone());
+        let action = self.apply_registry_evaluation(id, entry_point, evaluation.clone(), vault);
         (action, evaluation)
     }
 
@@ -618,22 +638,44 @@ impl State {
         id: registry::CommandId,
         entry_point: registry::EntryPoint,
         evaluation: registry::Evaluation,
+        vault: &Workspace,
     ) -> Action {
+        use registry::{CommandId, Dispatch, EntryPoint, Evaluation};
         match evaluation {
-            registry::Evaluation::Enabled(args) => {
-                if id == registry::CommandId::ProposalOpen {
+            Evaluation::Enabled(args) => {
+                if entry_point == EntryPoint::SpaceMenu
+                    && !matches!(
+                        id,
+                        CommandId::Help
+                            | CommandId::Deadline
+                            | CommandId::MenuCreate
+                            | CommandId::MenuViews
+                            | CommandId::MenuTime
+                    )
+                {
+                    self.overlay = Overlay::None;
+                }
+                if id == CommandId::ProposalOpen {
                     self.overlay = Overlay::Proposals;
                     self.proposals.detail = None;
                     self.message.clear();
                 }
-                registry::action_for_resolved(id, args)
+                match registry::dispatch(id, args) {
+                    Dispatch::Effect(action) => action,
+                    Dispatch::Intent(command) => self.execute(command, vault),
+                }
             }
-            registry::Evaluation::Disabled(_) => {
-                if entry_point == registry::EntryPoint::CommandLine
-                    && id != registry::CommandId::ProposalOpen
-                    && !matches!(self.overlay, Overlay::Proposals)
+            Evaluation::Disabled(reason) => {
+                if entry_point != EntryPoint::Shortcut
+                    || matches!(
+                        id,
+                        CommandId::WorkComplete
+                            | CommandId::WorkReopen
+                            | CommandId::WorkCancel
+                            | CommandId::WorkEvidence
+                    )
                 {
-                    self.message = "Open the proposal list with :proposals first".into();
+                    self.message = reason.message().into();
                 }
                 Action::Continue
             }
@@ -649,22 +691,6 @@ impl State {
                 Some(id) => return Action::OpenDeadline(id),
                 None => self.message = "Select a Project, Task or WorkUnit first".into(),
             },
-            Command::SetWorkItemStatus(status) => {
-                if let Some(row) = self.selected_work_item(vault, true) {
-                    if status == WorkItemStatus::Todo
-                        && row.work_item.is_some_and(|item| item.status.is_active())
-                    {
-                        self.message =
-                            "Only completed or cancelled WorkItems can be reopened".into();
-                        return Action::Continue;
-                    }
-                    return Action::SetWorkItemStatus {
-                        id: row.id,
-                        revision: row.revision,
-                        status,
-                    };
-                }
-            }
             Command::EditWorkItemPlanning(edit) => {
                 if let Some(row) = self.selected_work_item(vault, true) {
                     return Action::EditWorkItemPlanning {
@@ -681,11 +707,6 @@ impl State {
                         revision: row.revision,
                         edit,
                     };
-                }
-            }
-            Command::WorkItemEvidence => {
-                if let Some(row) = self.selected_work_item(vault, false) {
-                    return Action::WorkItemEvidence(row.id);
                 }
             }
             Command::Today => self.set_day(
@@ -712,7 +733,36 @@ impl State {
                 }
             }
             Command::SavedView(command) => return Action::SavedView(command),
-            Command::Help => self.overlay = Overlay::Help(Default::default()),
+            Command::Help => {
+                self.help_origin = Some(Box::new(std::mem::take(&mut self.overlay)));
+                self.overlay = Overlay::Help(Default::default());
+            }
+            Command::OpenPrompt => self.open_command(),
+            Command::OpenMenu(menu) => {
+                self.overlay = match menu {
+                    registry::CommandId::MainMenu => Overlay::Space(Default::default()),
+                    registry::CommandId::MenuViews => Overlay::Views(Default::default()),
+                    registry::CommandId::MenuCreate => Overlay::Create(Default::default()),
+                    registry::CommandId::MenuTime => Overlay::Time,
+                    _ => unreachable!("registry menu"),
+                };
+                self.message.clear();
+            }
+            Command::ToggleSelect => {
+                if self.view.uses_dates() {
+                    self.anchor = self.anchor.is_none().then_some(self.day);
+                    if self.view == View::Agenda {
+                        self.row = 0;
+                    }
+                } else if self.view == View::Graph {
+                    self.graph_selection = if self.graph_selection.is_some() {
+                        None
+                    } else {
+                        self.selected_document(vault).map(|id| BTreeSet::from([id]))
+                    };
+                }
+            }
+            Command::Navigate(id) => self.navigate(id, vault),
             Command::Settings => return Action::OpenSettings,
             Command::Search(query) => self.overlay = Overlay::Picker { query, row: 0 },
             Command::Registered(id) => {
@@ -844,8 +894,116 @@ impl State {
         Action::Continue
     }
 
-    fn handle(&mut self, mut key: KeyEvent, vault: &Workspace) -> Action {
+    fn resolve_key(&mut self, key: KeyEvent, vault: &Workspace) -> Option<Action> {
+        use keymap::{KeyScope, Resolution};
+        use registry::{CommandId, EntryPoint};
+
+        let context = self.command_context(vault);
+        let Some(scope) =
+            KeyScope::from_context(&context).filter(|_| context.mode != registry::Mode::Command)
+        else {
+            self.pending_keys = None;
+            return None;
+        };
+        if let Some((mode, previous, _)) = &self.pending_keys {
+            if key.code == KeyCode::Esc {
+                self.pending_keys = None;
+                self.message.clear();
+                return Some(Action::Continue);
+            }
+            if (*mode, *previous) != (context.mode, scope) {
+                self.pending_keys = None;
+                self.message.clear();
+            } else if key.kind != KeyEventKind::Press {
+                return Some(Action::Continue);
+            }
+        }
+        if key.kind == KeyEventKind::Press {
+            let entry = match key.code {
+                KeyCode::F(4) => Some(EntryPoint::ContextMenu),
+                KeyCode::F(5) if self.keymap.palette => Some(EntryPoint::Palette),
+                _ => None,
+            };
+            if self.pending_keys.is_none()
+                && let Some(entry) = entry
+                && let Some(menu) = registry::CommandMenu::open(entry, &context, &self.keymap)
+            {
+                self.overlay = Overlay::CommandMenu {
+                    menu: Box::new(menu),
+                    previous: Box::new(std::mem::take(&mut self.overlay)),
+                };
+                return Some(Action::Continue);
+            }
+        }
+        let pending = self.pending_keys.take();
+        let had_prefix = pending.is_some();
+        let mut input = pending.map(|(_, _, input)| input).unwrap_or_default();
+        input.push(key.code);
+        match self.keymap.resolve(context.mode, scope, &input) {
+            Resolution::Match(id) => {
+                if had_prefix {
+                    self.message.clear();
+                }
+                if id.fresh_press() && key.kind != KeyEventKind::Press {
+                    return Some(Action::Continue);
+                }
+                // Workflow's run/trace component owns refresh and navigation semantics.
+                if scope == KeyScope::View(View::Workflow) {
+                    let code = match id {
+                        CommandId::Reload => Some(KeyCode::Char('r')),
+                        CommandId::Left => Some(KeyCode::Char('h')),
+                        CommandId::Right => Some(KeyCode::Char('l')),
+                        CommandId::Up => Some(KeyCode::Char('k')),
+                        CommandId::Down => Some(KeyCode::Char('j')),
+                        _ => None,
+                    };
+                    if let Some(code) = code
+                        && let Some(action) = self.handle_workflow(KeyEvent { code, ..key }, vault)
+                    {
+                        return Some(action);
+                    }
+                }
+                Some(self.dispatch_command_id(id, scope.entry_point(), vault))
+            }
+            Resolution::Pending(next) => {
+                if key.kind == KeyEventKind::Press {
+                    self.message = format!(
+                        "{} → {} · Esc",
+                        keymap::sequence_label(&input),
+                        next.join(" · ")
+                    );
+                    self.pending_keys = Some((context.mode, scope, input));
+                }
+                Some(Action::Continue)
+            }
+            Resolution::Miss if had_prefix => {
+                self.message = format!("Unbound sequence {}", keymap::sequence_label(&input));
+                Some(Action::Continue)
+            }
+            Resolution::Miss => None,
+        }
+    }
+
+    fn handle_workflow(&mut self, key: KeyEvent, vault: &Workspace) -> Option<Action> {
+        if matches!(self.workflow.panel, workflow::Panel::Confirm(_)) {
+            let key = if self.keymap.is_modal() {
+                key
+            } else {
+                self.keymap.normalize(key, false)
+            };
+            return self.workflow.handle(key, &self.keymap);
+        }
+        if let Some(command) = self.workflow.command_for_key(key.code) {
+            return Some(self.execute(Command::Workflow(command), vault));
+        }
+        self.workflow.handle(key, &self.keymap)
+    }
+
+    fn handle(&mut self, key: KeyEvent, vault: &Workspace) -> Action {
         use Action::*;
+        if key.kind == KeyEventKind::Release {
+            return Continue;
+        }
         if key.modifiers.contains(KeyModifiers::CONTROL) {
             return if key.code == KeyCode::Char('c') {
                 Quit
@@ -856,14 +1014,10 @@ impl State {
         if self.pending_task_capture.take().is_some() {
             self.message.clear();
         }
-        if matches!(
-            self.overlay,
-            Overlay::None | Overlay::Space(_) | Overlay::Views(_) | Overlay::Help(_)
-        ) {
-            key = self
-                .keymap
-                .normalize(key, matches!(self.overlay, Overlay::Views(_)));
+        if let Some(action) = self.resolve_key(key, vault) {
+            return action;
         }
+        let selection_mode = self.selection_mode();
         match &mut self.overlay {
             Overlay::Settings(form) => {
                 self.message.clear();
@@ -933,7 +1087,6 @@ impl State {
                     KeyCode::Char('c') if key.kind == KeyEventKind::Press => {
                         self.message = panel.clear_marks();
                     }
-                    KeyCode::Char(':') => self.open_command(),
                     KeyCode::Char('/') => {
                         self.open_command();
                         self.paste_command("work-search ");
@@ -959,7 +1112,6 @@ impl State {
             Overlay::SavedViews(picker) => {
                 match key.code {
                     KeyCode::Esc => self.overlay = Overlay::None,
-                    KeyCode::Char(':') => self.open_command(),
                     KeyCode::Char('r') => return SavedView(saved_views::Command::List),
                     KeyCode::Enter if key.kind == KeyEventKind::Press => {
                         return SavedView(picker.open_selected());
@@ -1032,10 +1184,10 @@ impl State {
                             self.message = "No matching documents".into();
                         }
                     }
-                    KeyCode::Up | KeyCode::Char('k') => {
+                    KeyCode::Up => {
                         *row = row.saturating_sub(1);
                     }
-                    KeyCode::Down | KeyCode::Char('j') => {
+                    KeyCode::Down => {
                         if let Ok(matches) = picker::matches(vault, query) {
                             *row = move_row(*row, true, matches.len());
                         }
@@ -1080,7 +1232,32 @@ impl State {
                 }
                 return Continue;
             }
-            Overlay::Help(viewport) | Overlay::WorkItemEvidence { viewport, .. } => {
+            Overlay::Help(viewport) => {
+                let close = key.code == KeyCode::Esc
+                    || if self.keymap.is_modal() {
+                        matches!(
+                            self.keymap.resolve(
+                                selection_mode,
+                                keymap::KeyScope::View(self.view),
+                                &[key.code],
+                            ),
+                            keymap::Resolution::Match(registry::CommandId::Help)
+                        )
+                    } else {
+                        self.keymap.normalize(key, false).code == KeyCode::Char('?')
+                    };
+                if close {
+                    self.overlay = self
+                        .help_origin
+                        .take()
+                        .map(|overlay| *overlay)
+                        .unwrap_or_default();
+                } else {
+                    viewport.scroll(key.code);
+                }
+                return Continue;
+            }
+            Overlay::WorkItemEvidence { viewport, .. } => {
                 if matches!(key.code, KeyCode::Esc | KeyCode::Char('?')) {
                     self.overlay = Overlay::None;
                 } else {
@@ -1089,72 +1266,20 @@ impl State {
                 return Continue;
             }
             Overlay::Space(viewport) => {
-                if let Some(id) = registry::resolve_space_key(key.code) {
-                    return self.dispatch_command_id(id, registry::EntryPoint::SpaceMenu, vault);
-                }
-                match key.code {
-                    KeyCode::Enter => return self.execute(Command::Settings, vault),
-                    KeyCode::Char('u') => self.overlay = Overlay::Views(Default::default()),
-                    KeyCode::Char('t') => self.overlay = Overlay::Time,
-                    KeyCode::Char('c') if self.view.uses_dates() || self.view == View::Outline => {
-                        self.overlay = Overlay::Create(Default::default());
-                        self.message.clear();
-                    }
-                    KeyCode::Char('d') => return self.execute(Command::EditDeadline, vault),
-                    KeyCode::Char('?') => return self.execute(Command::Help, vault),
-                    KeyCode::Char('r') => {
-                        self.overlay = Overlay::None;
-                        return self.execute(Command::Reload, vault);
-                    }
-                    KeyCode::Esc => self.overlay = Overlay::None,
-                    code => viewport.scroll(code),
+                if key.code == KeyCode::Esc {
+                    self.overlay = Overlay::None;
+                } else {
+                    viewport.scroll(key.code);
                 }
                 return Continue;
             }
-            Overlay::Views(viewport) => {
-                match key.code {
-                    KeyCode::Esc => self.overlay = Overlay::Space(Default::default()),
-                    code => {
-                        let view = match code {
-                            KeyCode::Char('m') => View::Month,
-                            KeyCode::Char('w') => View::Week,
-                            KeyCode::Char('d') => View::Day,
-                            KeyCode::Char('a') => View::Agenda,
-                            KeyCode::Char('l') => View::Outline,
-                            KeyCode::Char('g') => View::Graph,
-                            KeyCode::Char('t') => View::Timeline,
-                            KeyCode::Char('i') => View::Inbox,
-                            KeyCode::Char('f') => View::Workflow,
-                            _ => {
-                                viewport.scroll(code);
-                                return Continue;
-                            }
-                        };
-                        self.overlay = Overlay::None;
-                        return self.execute(Command::View(view), vault);
-                    }
+            Overlay::Views(viewport) | Overlay::Create(viewport) => {
+                if key.code == KeyCode::Esc {
+                    self.overlay = Overlay::Space(Default::default());
+                } else {
+                    viewport.scroll(key.code);
                 }
                 return Continue;
-            }
-            Overlay::Create(viewport) => {
-                let kind = match key.code {
-                    KeyCode::Char('p') => creation::Kind::Project,
-                    KeyCode::Char('t') => creation::Kind::Task,
-                    KeyCode::Char('w') => creation::Kind::WorkItem,
-                    KeyCode::Char('e') => creation::Kind::Event,
-                    KeyCode::Char('d') => creation::Kind::Deadline,
-                    KeyCode::Char('r') => creation::Kind::Reminder,
-                    KeyCode::Char('b') => return self.execute(Command::TimeBlock, vault),
-                    KeyCode::Esc => {
-                        self.overlay = Overlay::Space(Default::default());
-                        return Continue;
-                    }
-                    _ => {
-                        viewport.scroll(key.code);
-                        return Continue;
-                    }
-                };
-                return self.execute(Command::Create(kind), vault);
             }
             Overlay::CreateForm(form) => {
                 if let Some(action) = form.handle(key.code, &mut self.message) {
@@ -1173,22 +1298,10 @@ impl State {
                 return Continue;
             }
             Overlay::Time => {
-                let operation = match key.code {
-                    KeyCode::Char('b') if self.view.uses_dates() => {
-                        return self.execute(Command::TimeBlock, vault);
-                    }
-                    KeyCode::Char('i') => TimerCommand::Status,
-                    KeyCode::Char('s') => TimerCommand::Start,
-                    KeyCode::Char('p') => TimerCommand::Pause,
-                    KeyCode::Char('x') => TimerCommand::Stop,
-                    KeyCode::Esc => {
-                        self.overlay = Overlay::Space(Default::default());
-                        return Continue;
-                    }
-                    _ => return Continue,
-                };
-                self.overlay = Overlay::None;
-                return self.execute(Command::Timer(operation), vault);
+                if key.code == KeyCode::Esc {
+                    self.overlay = Overlay::Space(Default::default());
+                }
+                return Continue;
             }
             Overlay::TimeBlock(form) => {
                 if let Some(action) = form.handle(key.code, &mut self.message) {
@@ -1199,22 +1312,6 @@ impl State {
                 return Continue;
             }
             Overlay::Proposals => {
-                if key.code == KeyCode::F(4) && key.kind == KeyEventKind::Press {
-                    let context = self.command_context(vault);
-                    if let Some(menu) = registry::ProposalActions::open(&context, &self.keymap) {
-                        self.overlay = Overlay::ProposalActions(menu);
-                    }
-                    return Continue;
-                }
-                if key.code == KeyCode::Char(':') {
-                    self.open_command();
-                    return Continue;
-                }
-                if let Some(id) =
-                    registry::resolve_proposal_key(self.proposals.detail.is_some(), key)
-                {
-                    return self.dispatch_command_id(id, registry::EntryPoint::Shortcut, vault);
-                }
                 if let Some(action) = self.proposals.handle(key, &mut self.message) {
                     return action;
                 }
@@ -1222,23 +1319,24 @@ impl State {
                 self.overlay = Overlay::None;
                 return Continue;
             }
-            Overlay::ProposalActions(menu) => {
+            Overlay::CommandMenu { menu, previous } => {
                 match key.code {
-                    KeyCode::Esc => self.overlay = Overlay::Proposals,
+                    KeyCode::Esc => self.overlay = std::mem::take(previous.as_mut()),
                     KeyCode::Enter if key.kind == KeyEventKind::Press => {
-                        let id = menu.entries[menu.selected].id;
+                        let Some(id) = menu.matches().nth(menu.selected).map(|entry| entry.id)
+                        else {
+                            return Continue;
+                        };
                         let anchor = menu.anchor.clone();
-                        self.overlay = Overlay::Proposals;
-                        let (action, evaluation) = self.activate_anchored_command(
-                            id,
-                            registry::EntryPoint::ContextMenu,
-                            &anchor,
-                            vault,
-                        );
+                        let entry_point = menu.entry_point;
+                        self.overlay = std::mem::take(previous.as_mut());
+                        let (action, evaluation) =
+                            self.activate_anchored_command(id, entry_point, &anchor, vault);
                         if evaluation
                             == registry::Evaluation::Disabled(
                                 registry::DisabledReason::AnchorChanged,
                             )
+                            && matches!(self.overlay, Overlay::Proposals)
                         {
                             self.message = "Proposal selection changed · reopen actions".into();
                         }
@@ -1250,20 +1348,12 @@ impl State {
             }
             Overlay::None => {}
         }
-        if self.view == View::Workflow {
-            if let Some(command) = self.workflow.command_for_key(key.code) {
-                return self.execute(Command::Workflow(command), vault);
-            }
-            if let Some(action) = self.workflow.handle(key, &self.keymap) {
-                return action;
-            }
+        if self.view == View::Workflow
+            && let Some(action) = self.handle_workflow(key, vault)
+        {
+            return action;
         }
         match key.code {
-            KeyCode::Char('q') => return self.execute(Command::Quit, vault),
-            KeyCode::Char('r') => return self.execute(Command::Reload, vault),
-            KeyCode::Char('e') if self.view != View::Workflow => {
-                return self.execute(Command::Edit, vault);
-            }
             KeyCode::Char('t') if self.view == View::Inbox => {
                 let entries = match self.inbox_rows(vault) {
                     Ok(entries) => entries,
@@ -1325,12 +1415,6 @@ impl State {
                     Err(error) => self.message = format!("Graph unavailable · {error:#}"),
                 }
             }
-            KeyCode::Char(' ') => self.overlay = Overlay::Space(Default::default()),
-            KeyCode::Char(':') => {
-                self.open_command();
-            }
-            KeyCode::Char('/') => return self.execute(Command::Search(String::new()), vault),
-            KeyCode::Char('?') => return self.execute(Command::Help, vault),
             KeyCode::Esc if self.view == View::Graph => self.graph_selection = None,
             KeyCode::Esc if self.view.uses_dates() => {
                 if self.anchor.take().is_some() {
@@ -1340,19 +1424,6 @@ impl State {
                 } else if !self.pop_calendar_back(vault) && self.view == View::Agenda {
                     self.row = 0;
                 }
-            }
-            KeyCode::Char('v') if self.view.uses_dates() => {
-                self.anchor = self.anchor.is_none().then_some(self.day);
-                if self.view == View::Agenda {
-                    self.row = 0;
-                }
-            }
-            KeyCode::Char('v') if self.view == View::Graph => {
-                self.graph_selection = if self.graph_selection.is_some() {
-                    None
-                } else {
-                    self.selected_document(vault).map(|id| BTreeSet::from([id]))
-                };
             }
             KeyCode::Char('x') if self.view == View::Graph => {
                 if let Some(id) = self.selected_document(vault) {
@@ -1376,25 +1447,25 @@ impl State {
             KeyCode::Enter if self.view == View::Week => self.drill_down(View::Day, vault),
             KeyCode::PageUp if self.view == View::Week => self.change_day(-7),
             KeyCode::PageDown if self.view == View::Week => self.change_day(7),
-            KeyCode::Char('h') | KeyCode::Left if self.view == View::Timeline => {
-                self.change_day(-1);
-            }
-            KeyCode::Char('l') | KeyCode::Right if self.view == View::Timeline => {
-                self.change_day(1);
-            }
-            KeyCode::Char('h') | KeyCode::Left if self.view.uses_dates() => self.change_day(-1),
-            KeyCode::Char('l') | KeyCode::Right if self.view.uses_dates() => self.change_day(1),
-            KeyCode::Char('h') | KeyCode::Left if self.view == View::Graph => {
-                self.follow_edge(false, vault);
-            }
-            KeyCode::Char('l') | KeyCode::Right if self.view == View::Graph => {
-                self.follow_edge(true, vault);
-            }
-            KeyCode::Char('j') | KeyCode::Down => self.vertical(true, vault),
-            KeyCode::Char('k') | KeyCode::Up => self.vertical(false, vault),
+            KeyCode::Left => self.navigate(registry::CommandId::Left, vault),
+            KeyCode::Right => self.navigate(registry::CommandId::Right, vault),
+            KeyCode::Up => self.navigate(registry::CommandId::Up, vault),
+            KeyCode::Down => self.navigate(registry::CommandId::Down, vault),
             _ => {}
         }
         Continue
+    }
+
+    fn navigate(&mut self, id: registry::CommandId, vault: &Workspace) {
+        use registry::CommandId::{Down, Left, Right, Up};
+        match id {
+            Left | Right if self.view.uses_dates() || self.view == View::Timeline => {
+                self.change_day(if id == Left { -1 } else { 1 });
+            }
+            Left | Right if self.view == View::Graph => self.follow_edge(id == Right, vault),
+            Up | Down => self.vertical(id == Down, vault),
+            _ => {}
+        }
     }
 
     fn vertical(&mut self, down: bool, vault: &Workspace) {
@@ -1872,6 +1943,7 @@ impl State {
         *vault = Workspace::Local(std::sync::Arc::new(next));
         self.invalidate_work_query();
         *self.graph_nodes.get_mut() = None;
+        *self.displayed_work.get_mut() = None;
         self.restore_focus(vault, preferred);
     }
 
@@ -1881,6 +1953,7 @@ impl State {
             .or_else(|| self.document_id.map(FocusIdentity::Document));
         vault.invalidate_daemon_views();
         self.invalidate_work_query();
+        *self.displayed_work.get_mut() = None;
         self.restore_focus(vault, preferred);
     }
 
@@ -2096,9 +2169,13 @@ impl State {
         };
         match command {
             settings::Command::OpenKeyboard => {
-                form.subpage = Some(settings::Subpage::Keyboard(settings::ShortcutForm::load(
-                    paths,
-                )));
+                let loaded = settings::ShortcutForm::load(paths);
+                if let Ok(shortcuts) = &loaded
+                    && let Some(error) = shortcuts.invalid_error()
+                {
+                    self.message = format!("{error:#}");
+                }
+                form.subpage = Some(settings::Subpage::Keyboard(loaded));
                 return None;
             }
             settings::Command::OpenAgents => {
@@ -2112,7 +2189,15 @@ impl State {
                 return None;
             }
             settings::Command::Reload => {
-                self.message = settings::reload_feedback(form.reload(paths));
+                let result = form.reload(paths);
+                self.message = settings::reload_feedback(result);
+                if let Some(settings::Subpage::Keyboard(Ok(shortcuts))) = &form.subpage {
+                    if let Some(error) = shortcuts.invalid_error() {
+                        self.message = format!("{error:#}");
+                    } else if shortcuts.draft.is_modal() {
+                        self.keymap = shortcuts.draft.clone();
+                    }
+                }
                 return None;
             }
             settings::Command::Save => {}

@@ -137,12 +137,20 @@ Applying and terminal details are read-only.
 Exercise `:proposal refresh` and `:proposal review` through the command
 prompt and compare them with `r` and Enter. Exercise `:proposal approve` and
 `:proposal reject` from a displayed pending detail and compare them with `a`
-and `x`. Route these five proposal commands (`proposal.open`,
-`proposal.refresh`, `proposal.review`, `proposal.approve`, `proposal.reject`)
-through the TUI command registry. Use the shared eligibility rules for
-shortcuts, Space, command-line aliases, footer hints, the `F4` context menu,
-and future palette entries. The context menu owns input until Esc or a fresh
-Enter. Revalidate the selection UUID or displayed snapshot on activation.
+and `x`. Route proposal commands (`proposal.open`, `proposal.refresh`,
+`proposal.review`, `proposal.approve`, `proposal.reject`), common navigation/app
+actions, views, menus, creation entries, timer controls, and Outline native
+WorkItem lifecycle/Evidence commands (`work.complete`, `work.reopen`,
+`work.cancel`, `work.evidence`) through the TUI command registry. Use the shared
+eligibility rules and modal keymap bindings for shortcuts, multi-key sequences,
+Space menus, command-line aliases, footer hints, dynamic Help, the `F4` context
+menu, and the toggleable `F5` Command Palette (`palette = true|false`). Keep
+forms, pickers, confirmations, and the command prompt owning their local input
+state, and reject `[keys.insert]`/`[keys.command]` plus prefix, duplicate, and
+reserved-key conflicts with exact diagnostics while keeping legacy `[keys]`
+files readable and editable. Context menus and the Command Palette own input
+until Esc or a fresh Enter, and revalidate the captured anchor (context, view,
+source, proposal UUID/snapshot, or WorkItem UUID/revision) on activation.
 At 24×5, keep the selected proposal and command input visible
 together. Verify that Esc restores the same preview, a list command issued
 from a detail does not act on the row behind it, and a held Enter does not

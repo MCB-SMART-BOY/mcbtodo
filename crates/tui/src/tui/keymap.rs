@@ -5,6 +5,11 @@ use crossterm::event::{KeyCode, KeyEvent};
 use mcbtodo_platform::{ConfigSnapshot, WorkspacePaths};
 use serde::{Deserialize, Serialize};
 
+mod modal;
+pub(super) use modal::{KeyScope, Resolution, Sequence, entry_label, sequence_label};
+
+use super::registry::CommandId;
+
 #[derive(Clone, Copy, Debug, Deserialize, Eq, Ord, PartialEq, PartialOrd, Serialize)]
 #[serde(rename_all = "snake_case")]
 pub(super) enum Action {
@@ -34,12 +39,20 @@ pub(super) enum Action {
 #[serde(deny_unknown_fields)]
 struct File {
     #[serde(default)]
-    keys: BTreeMap<Action, char>,
+    keys: BTreeMap<String, toml::Value>,
+    #[serde(default = "palette_default")]
+    palette: bool,
+}
+
+const fn palette_default() -> bool {
+    true
 }
 
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub(super) struct Keymap {
     keys: BTreeMap<Action, char>,
+    modal: Option<modal::Bindings>,
+    pub(super) palette: bool,
 }
 
 type Binding = (Action, char, &'static str);
@@ -88,6 +101,8 @@ impl Default for Keymap {
             keys: all_bindings()
                 .map(|&(action, default, _)| (action, default))
                 .collect(),
+            modal: None,
+            palette: true,
         }
     }
 }
@@ -117,7 +132,16 @@ impl Keymap {
     }
 
     pub(super) fn workflow_confirmation_key(&self) -> KeyCode {
-        if self.canonical_char('y', false).is_some() {
+        let modal_claims_y = self.is_modal()
+            && !matches!(
+                self.resolve(
+                    super::registry::Mode::Normal,
+                    KeyScope::View(super::View::Workflow),
+                    &[KeyCode::Char('y')],
+                ),
+                Resolution::Miss
+            );
+        if self.canonical_char('y', false).is_some() || modal_claims_y {
             KeyCode::Enter
         } else {
             KeyCode::Char('y')
@@ -140,9 +164,26 @@ impl Keymap {
     fn parse(contents: &str, path: &Path) -> Result<Self> {
         let file: File =
             toml::from_str(contents).with_context(|| format!("parsing {}", path.display()))?;
-        let mut keymap = Self::default();
-        keymap.keys.extend(file.keys);
+        let mut keymap = Self {
+            palette: file.palette,
+            ..Self::default()
+        };
+        let mut modal = BTreeMap::new();
+        for (name, value) in file.keys {
+            if value.is_table() {
+                modal.insert(name, value);
+            } else {
+                let action = Action::deserialize(toml::Value::String(name.clone()))
+                    .with_context(|| format!("unknown legacy shortcut {name:?}"))?;
+                let character = char::deserialize(value)
+                    .with_context(|| format!("keys.{name} needs one printable character"))?;
+                keymap.keys.insert(action, character);
+            }
+        }
         keymap.validate()?;
+        if !modal.is_empty() {
+            keymap.modal = Some(modal::Bindings::parse(&keymap, modal)?);
+        }
         Ok(keymap)
     }
 
@@ -183,13 +224,70 @@ impl Keymap {
 
     pub(super) fn to_config(&self) -> Result<String> {
         self.validate()?;
+        if self.modal.is_some() {
+            bail!("Edit modal tables directly in keymap.toml");
+        }
         let keys = all_bindings()
             .filter_map(|&(action, default, _)| {
                 let character = self.keys[&action];
-                (character != default).then_some((action, character))
+                (character != default).then(|| {
+                    let name = toml::Value::try_from(action).expect("legacy key name");
+                    (
+                        name.as_str().expect("legacy key name").to_owned(),
+                        toml::Value::String(character.to_string()),
+                    )
+                })
             })
             .collect();
-        toml::to_string(&File { keys }).context("serializing keymap")
+        #[derive(Serialize)]
+        struct LegacyFile {
+            keys: BTreeMap<String, toml::Value>,
+            #[serde(skip_serializing_if = "is_enabled")]
+            palette: bool,
+        }
+        fn is_enabled(enabled: &bool) -> bool {
+            *enabled
+        }
+        toml::to_string(&LegacyFile {
+            keys,
+            palette: self.palette,
+        })
+        .context("serializing keymap")
+    }
+
+    pub(super) fn is_modal(&self) -> bool {
+        self.modal.is_some()
+    }
+
+    pub(super) fn proposal_label(&self, id: CommandId) -> Option<String> {
+        use super::registry::Mode::Normal;
+        let scope = if matches!(id, CommandId::ProposalRefresh | CommandId::ProposalReview) {
+            KeyScope::ProposalList
+        } else {
+            KeyScope::ProposalDetail
+        };
+        self.command_label(Normal, scope, id)
+    }
+
+    pub(super) fn proposal_space_label(&self) -> Option<String> {
+        self.command_label(
+            super::registry::Mode::Normal,
+            KeyScope::Space,
+            CommandId::ProposalOpen,
+        )
+    }
+
+    pub(super) fn proposal_command_label(&self, detail: bool) -> String {
+        self.command_label(
+            super::registry::Mode::Normal,
+            if detail {
+                KeyScope::ProposalDetail
+            } else {
+                KeyScope::ProposalList
+            },
+            CommandId::Prompt,
+        )
+        .unwrap_or_default()
     }
 
     fn canonical_char(&self, character: char, views_menu: bool) -> Option<char> {
@@ -334,5 +432,199 @@ mod tests {
                     .contains("Graph")
             );
         }
+    }
+
+    #[test]
+    fn modal_keymap_supports_sequences_swaps_unicode_and_context_overrides() -> Result<()> {
+        use super::super::{View, registry::Mode};
+
+        let keymap = Keymap::from_test_config(
+            r#"
+palette = true
+
+[keys.normal]
+q = "workspace.reload"
+r = "app.quit"
+"z w" = "view.week"
+"z d" = "view.day"
+"帮" = "help.open"
+
+[keys.normal.space]
+o = "menu.views"
+
+[keys.normal.outline]
+C = "work.complete"
+
+[keys.select.month]
+"z w" = "view.agenda"
+"#,
+        );
+        assert!(keymap.is_modal());
+        assert!(keymap.palette);
+
+        // Swapped commands in Normal/month.
+        assert!(matches!(
+            keymap.resolve(
+                Mode::Normal,
+                KeyScope::View(View::Month),
+                &[KeyCode::Char('q')]
+            ),
+            Resolution::Match(CommandId::Reload)
+        ));
+        assert!(matches!(
+            keymap.resolve(
+                Mode::Normal,
+                KeyScope::View(View::Month),
+                &[KeyCode::Char('r')]
+            ),
+            Resolution::Match(CommandId::Quit)
+        ));
+
+        // Multi-key prefix pending + exact match + Select/month context override.
+        match keymap.resolve(
+            Mode::Normal,
+            KeyScope::View(View::Month),
+            &[KeyCode::Char('z')],
+        ) {
+            Resolution::Pending(next) => {
+                assert!(next.iter().any(|item| item == "w week"), "{next:?}");
+                assert!(next.iter().any(|item| item == "d day"), "{next:?}");
+            }
+            _ => panic!("expected pending prefix for 'z'"),
+        }
+        assert!(matches!(
+            keymap.resolve(
+                Mode::Normal,
+                KeyScope::View(View::Month),
+                &[KeyCode::Char('z'), KeyCode::Char('w')],
+            ),
+            Resolution::Match(CommandId::ViewWeek)
+        ));
+        assert!(matches!(
+            keymap.resolve(
+                Mode::Select,
+                KeyScope::View(View::Month),
+                &[KeyCode::Char('z'), KeyCode::Char('w')],
+            ),
+            Resolution::Match(CommandId::ViewAgenda)
+        ));
+        // Select in Week still inherits Normal's `z w` -> Week.
+        assert!(matches!(
+            keymap.resolve(
+                Mode::Select,
+                KeyScope::View(View::Week),
+                &[KeyCode::Char('z'), KeyCode::Char('w')],
+            ),
+            Resolution::Match(CommandId::ViewWeek)
+        ));
+
+        // Unicode key, Space override, and Outline override.
+        assert!(matches!(
+            keymap.resolve(
+                Mode::Normal,
+                KeyScope::View(View::Month),
+                &[KeyCode::Char('帮')]
+            ),
+            Resolution::Match(CommandId::Help)
+        ));
+        assert!(matches!(
+            keymap.resolve(Mode::Normal, KeyScope::Space, &[KeyCode::Char('o')]),
+            Resolution::Match(CommandId::MenuViews)
+        ));
+        assert!(matches!(
+            keymap.resolve(
+                Mode::Normal,
+                KeyScope::View(View::Outline),
+                &[KeyCode::Char('C')]
+            ),
+            Resolution::Match(CommandId::WorkComplete)
+        ));
+        // Modal keymap refuses destructive legacy serialization.
+        assert!(keymap.to_config().is_err());
+        Ok(())
+    }
+
+    #[test]
+    fn modal_keymap_reports_prefix_reserved_duplicate_and_mode_diagnostics() {
+        let (_dir, paths) = workspace();
+        let cases = [
+            (
+                "[keys.normal]\nz = \"view.week\"\n\"z d\" = \"view.day\"\n",
+                "Keymap prefix conflict",
+            ),
+            (
+                "[keys.normal]\n\"q w\" = \"view.week\"\n",
+                "Keymap prefix conflict",
+            ),
+            (
+                "[keys.normal]\n\"g w\" = \"view.week\"\n",
+                "is reserved in Normal/day",
+            ),
+            ("[keys.normal]\nEsc = \"app.quit\"\n", "is reserved"),
+            ("[keys.normal]\nF5 = \"help.open\"\n", "is reserved"),
+            (
+                "[keys.normal]\nz = \"view.week\"\nx = \"view.week\"\n",
+                "Duplicate key or command",
+            ),
+            (
+                "[keys.insert]\na = \"app.quit\"\n",
+                "owned by the text input component",
+            ),
+            (
+                "[keys.command]\na = \"app.quit\"\n",
+                "owned by the text input component",
+            ),
+            ("[keys.unknown]\na = \"app.quit\"\n", "Unknown keymap mode"),
+            (
+                "[keys.normal.bogus]\na = \"app.quit\"\n",
+                "Unknown keymap context",
+            ),
+            (
+                "[keys.normal]\nz = \"no.such.command\"\n",
+                "Unknown command",
+            ),
+            (
+                "[keys.normal.month]\nz = \"proposal.approve\"\n",
+                "is unavailable in Normal/month",
+            ),
+            (
+                "[keys.normal]\n\"\" = \"view.week\"\n",
+                "one to eight whitespace-separated strokes",
+            ),
+            (
+                "[keys.normal]\n\"a b c d e f g h i\" = \"view.week\"\n",
+                "one to eight whitespace-separated strokes",
+            ),
+        ];
+        for (contents, expected) in cases {
+            fs::write(paths.keymap_path(), contents).unwrap();
+            let err = format!("{:#}", Keymap::load_config(&paths).unwrap_err());
+            assert!(
+                err.contains(expected),
+                "expected {expected:?} in error {err:?} for:\n{contents}"
+            );
+        }
+    }
+
+    #[test]
+    fn legacy_palette_opt_out_and_modal_workflow_confirmation_key_stay_safe() -> Result<()> {
+        let (_dir, paths) = workspace();
+        fs::write(paths.keymap_path(), "palette = false\n[keys]\nquit = 'Q'\n")?;
+        let snapshot = Keymap::read_snapshot(&paths)?;
+        let loaded = snapshot.value().unwrap().clone();
+        assert!(!loaded.is_modal());
+        assert!(!loaded.palette);
+        let serialized = loaded.to_config()?;
+        assert!(serialized.contains("palette = false"), "{serialized}");
+        assert!(serialized.contains("quit = \"Q\""), "{serialized}");
+
+        let modal_with_y = Keymap::from_test_config("[keys.normal]\ny = \"view.week\"\n");
+        assert_eq!(modal_with_y.workflow_confirmation_key(), KeyCode::Enter);
+        let modal_without_y = Keymap::from_test_config("[keys.normal]\n\"z w\" = \"view.week\"\n");
+        assert_eq!(
+            modal_without_y.workflow_confirmation_key(),
+            KeyCode::Char('y')
+        );
+        Ok(())
     }
 }

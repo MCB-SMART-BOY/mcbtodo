@@ -1,4 +1,4 @@
-//! Stable TUI command registry for the Phase 3 proposal-review compatibility slice.
+//! Shared TUI command descriptors, availability, and typed dispatch.
 //!
 //! All matching, eligibility checks, argument binding, anchor validation, and
 //! shortcut hint projections are pure in-memory operations over the current
@@ -7,68 +7,68 @@
 
 use std::rc::Rc;
 
-use crossterm::event::{KeyCode, KeyEvent, KeyEventKind};
+use crossterm::event::KeyCode;
 use mcbtodo_client::proposal::{Proposal, Status};
-use mcbtodo_domain::Id;
+use mcbtodo_domain::{Id, WorkItemSource, WorkItemStatus};
 use ratatui::text::Line;
 
 use super::{
     Action, Overlay, State, View, Workspace,
+    command::{Command, TimerCommand},
+    creation::Kind,
     keymap::{self, Keymap},
     proposal_review::{self, Request},
     workflow,
 };
 
-/// Exhaustive identifier for commands managed by the TUI command registry.
-#[allow(clippy::enum_variant_names)]
-#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
-pub(super) enum CommandId {
-    ProposalOpen,
-    ProposalRefresh,
-    ProposalReview,
-    ProposalApprove,
-    ProposalReject,
+/// Descriptor order is the stable discovery order for command surfaces.
+macro_rules! commands {
+    ($($id:ident => ($stable:literal, $title:literal, $label:literal, $description:literal,
+                     $entries:expr, $contexts:expr, $modes:expr, [$($alias:literal),*]);)*) => {
+        #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
+        pub(super) enum CommandId { $($id,)* }
+
+        const DESCRIPTORS: &[CommandDescriptor] = &[$(CommandDescriptor {
+            id: CommandId::$id,
+            stable_id: $stable,
+            title: $title,
+            short_label: $label,
+            description: $description,
+            entry_points: $entries,
+            contexts: $contexts,
+            modes: $modes,
+            arguments: argument_schema(CommandId::$id),
+            aliases: &[$($alias),*],
+        },)*];
+    };
 }
 
 impl CommandId {
-    #[allow(dead_code)]
-    pub(super) const ALL: [Self; 5] = [
-        Self::ProposalOpen,
-        Self::ProposalRefresh,
-        Self::ProposalReview,
-        Self::ProposalApprove,
-        Self::ProposalReject,
-    ];
-
-    #[allow(dead_code)]
-    pub(super) const fn as_str(self) -> &'static str {
-        self.descriptor().stable_id
-    }
-
-    #[allow(dead_code)]
     pub(super) fn from_stable_id(id: &str) -> Option<Self> {
-        Self::ALL
-            .into_iter()
-            .find(|candidate| candidate.as_str() == id)
+        descriptors()
+            .iter()
+            .find(|candidate| candidate.stable_id == id)
+            .map(|d| d.id)
     }
 
     pub(super) const fn descriptor(self) -> &'static CommandDescriptor {
-        match self {
-            Self::ProposalOpen => &DESCRIPTORS[0],
-            Self::ProposalRefresh => &DESCRIPTORS[1],
-            Self::ProposalReview => &DESCRIPTORS[2],
-            Self::ProposalApprove => &DESCRIPTORS[3],
-            Self::ProposalReject => &DESCRIPTORS[4],
-        }
+        &DESCRIPTORS[self as usize]
     }
 
-    pub(super) const fn primary_alias(self) -> &'static str {
-        self.descriptor().aliases[0]
+    pub(super) fn primary_alias(self) -> Option<&'static str> {
+        self.descriptor().aliases.first().copied()
+    }
+
+    pub(super) const fn fresh_press(self) -> bool {
+        !matches!(
+            self,
+            Self::Left | Self::Right | Self::Up | Self::Down | Self::ProposalRefresh
+        )
     }
 }
 
 /// Modal input projection defined by roadmap §12.6.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub(super) enum Mode {
     Normal,
     Select,
@@ -101,10 +101,13 @@ impl ModeSet {
     }
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub(super) enum ContextKind {
     Main,
     SpaceMenu,
+    ViewsMenu,
+    CreateMenu,
+    TimeMenu,
     ProposalList,
     ProposalDetail,
     WorkQuery,
@@ -125,6 +128,9 @@ impl ContextSet {
     pub(super) const PROPOSAL_DETAIL: Self = Self(1 << 3);
     pub(super) const WORK_QUERY: Self = Self(1 << 4);
     pub(super) const SAVED_VIEWS: Self = Self(1 << 5);
+    const VIEWS_MENU: Self = Self(1 << 6);
+    const CREATE_MENU: Self = Self(1 << 7);
+    const TIME_MENU: Self = Self(1 << 8);
 
     pub(super) const fn union(self, other: Self) -> Self {
         Self(self.0 | other.0)
@@ -134,6 +140,9 @@ impl ContextSet {
         let bit = match context {
             ContextKind::Main => Self::MAIN.0,
             ContextKind::SpaceMenu => Self::SPACE_MENU.0,
+            ContextKind::ViewsMenu => Self::VIEWS_MENU.0,
+            ContextKind::CreateMenu => Self::CREATE_MENU.0,
+            ContextKind::TimeMenu => Self::TIME_MENU.0,
             ContextKind::ProposalList => Self::PROPOSAL_LIST.0,
             ContextKind::ProposalDetail => Self::PROPOSAL_DETAIL.0,
             ContextKind::WorkQuery => Self::WORK_QUERY.0,
@@ -184,11 +193,6 @@ impl EntryPointSet {
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(super) enum ArgumentSchema {
-    None,
-}
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) struct CommandDescriptor {
     pub(super) id: CommandId,
     pub(super) stable_id: &'static str,
@@ -200,6 +204,27 @@ pub(super) struct CommandDescriptor {
     pub(super) modes: ModeSet,
     pub(super) arguments: ArgumentSchema,
     pub(super) aliases: &'static [&'static str],
+}
+
+/// Arguments the registry obtains from the displayed state before dispatch.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum ArgumentSchema {
+    None,
+    SelectedProposal,
+    ReviewedProposal,
+    SelectedWorkItem,
+}
+
+const fn argument_schema(id: CommandId) -> ArgumentSchema {
+    match id {
+        CommandId::ProposalReview => ArgumentSchema::SelectedProposal,
+        CommandId::ProposalApprove | CommandId::ProposalReject => ArgumentSchema::ReviewedProposal,
+        CommandId::WorkComplete
+        | CommandId::WorkReopen
+        | CommandId::WorkCancel
+        | CommandId::WorkEvidence => ArgumentSchema::SelectedWorkItem,
+        _ => ArgumentSchema::None,
+    }
 }
 
 const PROPOSAL_OPEN_CONTEXTS: ContextSet = ContextSet::MAIN
@@ -214,7 +239,8 @@ const PROPOSAL_ACTION_ENTRIES: EntryPointSet = EntryPointSet::SHORTCUT
     .union(EntryPointSet::PALETTE)
     .union(EntryPointSet::CONTEXT_MENU);
 
-const PROPOSAL_OPEN_ENTRIES: EntryPointSet = EntryPointSet::SPACE_MENU
+const PROPOSAL_OPEN_ENTRIES: EntryPointSet = EntryPointSet::SHORTCUT
+    .union(EntryPointSet::SPACE_MENU)
     .union(EntryPointSet::COMMAND_LINE)
     .union(EntryPointSet::PALETTE);
 
@@ -223,79 +249,124 @@ const NORMAL_SELECT_OR_COMMAND: ModeSet = ModeSet::NORMAL
     .union(ModeSet::SELECT)
     .union(ModeSet::COMMAND);
 
-const PROPOSAL_SPACE_KEY: char = 'a';
-const PROPOSAL_ACTION_KEYS: [(CommandId, KeyCode, bool); 4] = [
-    (CommandId::ProposalRefresh, KeyCode::Char('r'), false),
-    (CommandId::ProposalReview, KeyCode::Enter, false),
-    (CommandId::ProposalApprove, KeyCode::Char('a'), true),
-    (CommandId::ProposalReject, KeyCode::Char('x'), true),
-];
+const MAIN_SPACE: ContextSet = ContextSet::MAIN.union(ContextSet::SPACE_MENU);
+const HELP_CONTEXTS: ContextSet = MAIN_SPACE
+    .union(ContextSet::PROPOSAL_LIST)
+    .union(ContextSet::PROPOSAL_DETAIL);
+const PROMPT_CONTEXTS: ContextSet = HELP_CONTEXTS
+    .union(ContextSet::WORK_QUERY)
+    .union(ContextSet::SAVED_VIEWS);
+const VIEW_CONTEXTS: ContextSet = ContextSet::MAIN.union(ContextSet::VIEWS_MENU);
+const TIME_CONTEXTS: ContextSet = ContextSet::MAIN.union(ContextSet::TIME_MENU);
+const CREATE_CONTEXTS: ContextSet = TIME_CONTEXTS.union(ContextSet::CREATE_MENU);
+const LOCAL_KEY: EntryPointSet = EntryPointSet::SHORTCUT;
+const SPACE_ONLY: EntryPointSet = EntryPointSet::SPACE_MENU;
+const KEY_PALETTE: EntryPointSet = LOCAL_KEY.union(EntryPointSet::PALETTE);
+const COMMON: EntryPointSet = KEY_PALETTE.union(EntryPointSet::COMMAND_LINE);
+const COMMON_SPACE: EntryPointSet = COMMON.union(SPACE_ONLY);
+const COMMON_CONTEXT: EntryPointSet = COMMON.union(EntryPointSet::CONTEXT_MENU);
 
-const DESCRIPTORS: [CommandDescriptor; 5] = [
-    CommandDescriptor {
-        id: CommandId::ProposalOpen,
-        stable_id: "proposal.open",
-        title: "AI proposals",
-        short_label: "proposals",
-        description: "Review AI proposals",
-        entry_points: PROPOSAL_OPEN_ENTRIES,
-        contexts: PROPOSAL_OPEN_CONTEXTS,
-        modes: NORMAL_SELECT_OR_COMMAND,
-        arguments: ArgumentSchema::None,
-        aliases: &["proposals", "proposal"],
-    },
-    CommandDescriptor {
-        id: CommandId::ProposalRefresh,
-        stable_id: "proposal.refresh",
-        title: "Refresh proposals",
-        short_label: "refresh",
-        description: "Reload the AI proposal list",
-        entry_points: PROPOSAL_ACTION_ENTRIES,
-        contexts: ContextSet::PROPOSAL_LIST,
-        modes: NORMAL_OR_COMMAND,
-        arguments: ArgumentSchema::None,
-        aliases: &["proposal refresh"],
-    },
-    CommandDescriptor {
-        id: CommandId::ProposalReview,
-        stable_id: "proposal.review",
-        title: "Review proposal",
-        short_label: "review",
-        description: "Inspect the selected AI proposal",
-        entry_points: PROPOSAL_ACTION_ENTRIES,
-        contexts: ContextSet::PROPOSAL_LIST,
-        modes: NORMAL_OR_COMMAND,
-        arguments: ArgumentSchema::None,
-        aliases: &["proposal review"],
-    },
-    CommandDescriptor {
-        id: CommandId::ProposalApprove,
-        stable_id: "proposal.approve",
-        title: "Approve proposal",
-        short_label: "approve",
-        description: "Confirm and apply the displayed AI proposal",
-        entry_points: PROPOSAL_ACTION_ENTRIES,
-        contexts: ContextSet::PROPOSAL_DETAIL,
-        modes: NORMAL_OR_COMMAND,
-        arguments: ArgumentSchema::None,
-        aliases: &["proposal approve"],
-    },
-    CommandDescriptor {
-        id: CommandId::ProposalReject,
-        stable_id: "proposal.reject",
-        title: "Reject proposal",
-        short_label: "reject",
-        description: "Reject the displayed pending AI proposal",
-        entry_points: PROPOSAL_ACTION_ENTRIES,
-        contexts: ContextSet::PROPOSAL_DETAIL,
-        modes: NORMAL_OR_COMMAND,
-        arguments: ArgumentSchema::None,
-        aliases: &["proposal reject"],
-    },
-];
+commands! {
+    ProposalOpen => ("proposal.open", "AI proposals", "proposals", "Review AI proposals",
+        PROPOSAL_OPEN_ENTRIES, PROPOSAL_OPEN_CONTEXTS, NORMAL_SELECT_OR_COMMAND, ["proposals", "proposal"]);
+    ProposalRefresh => ("proposal.refresh", "Refresh proposals", "refresh", "Reload the AI proposal list",
+        PROPOSAL_ACTION_ENTRIES, ContextSet::PROPOSAL_LIST, NORMAL_OR_COMMAND, ["proposal refresh"]);
+    ProposalReview => ("proposal.review", "Review proposal", "review", "Inspect the selected AI proposal",
+        PROPOSAL_ACTION_ENTRIES, ContextSet::PROPOSAL_LIST, NORMAL_OR_COMMAND, ["proposal review"]);
+    ProposalApprove => ("proposal.approve", "Approve proposal", "approve", "Confirm and apply the displayed AI proposal",
+        PROPOSAL_ACTION_ENTRIES, ContextSet::PROPOSAL_DETAIL, NORMAL_OR_COMMAND, ["proposal approve"]);
+    ProposalReject => ("proposal.reject", "Reject proposal", "reject", "Reject the displayed pending AI proposal",
+        PROPOSAL_ACTION_ENTRIES, ContextSet::PROPOSAL_DETAIL, NORMAL_OR_COMMAND, ["proposal reject"]);
+    Quit => ("app.quit", "Quit", "quit", "Exit the terminal session",
+        COMMON, ContextSet::MAIN, NORMAL_SELECT_OR_COMMAND, ["q", "quit"]);
+    Reload => ("workspace.reload", "Reload workspace", "reload", "Reload vault",
+        COMMON_SPACE, MAIN_SPACE, NORMAL_SELECT_OR_COMMAND, ["reload"]);
+    Edit => ("document.edit", "Edit source", "edit", "Open source in the external editor",
+        COMMON, ContextSet::MAIN, NORMAL_SELECT_OR_COMMAND, ["edit"]);
+    Help => ("help.open", "Help", "help", "Show keyboard help",
+        COMMON_SPACE, HELP_CONTEXTS, NORMAL_SELECT_OR_COMMAND, ["help", "?"]);
+    Settings => ("settings.open", "Settings", "settings", "Open application settings",
+        COMMON_SPACE, MAIN_SPACE, NORMAL_SELECT_OR_COMMAND, ["settings"]);
+    Deadline => ("deadline.edit", "Edit deadline", "deadline", "Edit the selected document deadline",
+        COMMON_SPACE, MAIN_SPACE, NORMAL_SELECT_OR_COMMAND, ["deadline"]);
+    MainMenu => ("menu.space", "Actions menu", "menu", "Open the Space menu",
+        LOCAL_KEY, ContextSet::MAIN, NORMAL_SELECT_OR_COMMAND, []);
+    MenuViews => ("menu.views", "switch view", "views", "Browse available views",
+        SPACE_ONLY, ContextSet::SPACE_MENU, NORMAL_SELECT_OR_COMMAND, []);
+    MenuCreate => ("menu.create", "create", "create", "Browse creation forms",
+        SPACE_ONLY, ContextSet::SPACE_MENU, NORMAL_SELECT_OR_COMMAND, []);
+    MenuTime => ("menu.time", "time operations", "time", "Browse time operations",
+        SPACE_ONLY, ContextSet::SPACE_MENU, NORMAL_SELECT_OR_COMMAND, []);
+    Prompt => ("command.open", "Command line", "command", "Enter a command",
+        LOCAL_KEY, PROMPT_CONTEXTS, NORMAL_SELECT_OR_COMMAND, []);
+    Picker => ("picker.search", "Search documents", "search", "Search Projects and WorkItems",
+        KEY_PALETTE, ContextSet::MAIN, NORMAL_SELECT_OR_COMMAND, []);
+    Select => ("mode.select", "Toggle selection", "select", "Toggle date range or Graph node selection",
+        KEY_PALETTE, ContextSet::MAIN, NORMAL_SELECT_OR_COMMAND, []);
+    Left => ("navigation.left", "Move left", "left", "Move left in the current view",
+        LOCAL_KEY, ContextSet::MAIN, NORMAL_SELECT_OR_COMMAND, []);
+    Right => ("navigation.right", "Move right", "right", "Move right in the current view",
+        LOCAL_KEY, ContextSet::MAIN, NORMAL_SELECT_OR_COMMAND, []);
+    Up => ("navigation.up", "Move up", "up", "Move up in the current view",
+        LOCAL_KEY, ContextSet::MAIN, NORMAL_SELECT_OR_COMMAND, []);
+    Down => ("navigation.down", "Move down", "down", "Move down in the current view",
+        LOCAL_KEY, ContextSet::MAIN, NORMAL_SELECT_OR_COMMAND, []);
+    Today => ("date.today", "Today", "today", "Focus today's date",
+        COMMON, ContextSet::MAIN, NORMAL_SELECT_OR_COMMAND, ["today"]);
+    WorkComplete => ("work.complete", "Complete WorkItem", "complete", "Complete the selected active native WorkItem",
+        COMMON_CONTEXT, ContextSet::MAIN, NORMAL_OR_COMMAND, ["work-item complete", "workitem complete"]);
+    WorkReopen => ("work.reopen", "Reopen WorkItem", "reopen", "Reopen the selected completed or cancelled native WorkItem",
+        COMMON_CONTEXT, ContextSet::MAIN, NORMAL_OR_COMMAND, ["work-item reopen", "workitem reopen"]);
+    WorkCancel => ("work.cancel", "Cancel WorkItem", "cancel", "Cancel the selected active native WorkItem",
+        COMMON_CONTEXT, ContextSet::MAIN, NORMAL_OR_COMMAND, ["work-item cancel", "workitem cancel"]);
+    WorkEvidence => ("work.evidence", "WorkItem Evidence", "evidence", "Read the selected WorkItem Evidence",
+        COMMON_CONTEXT, ContextSet::MAIN, NORMAL_OR_COMMAND, ["work-item evidence", "workitem evidence"]);
+    ViewMonth => ("view.month", "Month", "month", "Open the Month view",
+        COMMON_SPACE, VIEW_CONTEXTS, NORMAL_SELECT_OR_COMMAND, ["view month", "month"]);
+    ViewWeek => ("view.week", "Week", "week", "Open the Week view",
+        COMMON_SPACE, VIEW_CONTEXTS, NORMAL_SELECT_OR_COMMAND, ["view week", "week"]);
+    ViewDay => ("view.day", "Day", "day", "Open the Day view",
+        COMMON_SPACE, VIEW_CONTEXTS, NORMAL_SELECT_OR_COMMAND, ["view day", "day"]);
+    ViewAgenda => ("view.agenda", "Agenda", "agenda", "Open the Agenda view",
+        COMMON_SPACE, VIEW_CONTEXTS, NORMAL_SELECT_OR_COMMAND, ["view agenda", "agenda"]);
+    ViewTimeline => ("view.timeline", "Timeline", "timeline", "Open the Timeline view",
+        COMMON_SPACE, VIEW_CONTEXTS, NORMAL_SELECT_OR_COMMAND, ["view timeline", "timeline"]);
+    ViewOutline => ("view.outline", "Outline", "outline", "Open the Outline view",
+        COMMON_SPACE, VIEW_CONTEXTS, NORMAL_SELECT_OR_COMMAND, ["view outline", "outline"]);
+    ViewGraph => ("view.graph", "Graph", "graph", "Open the Graph view",
+        COMMON_SPACE, VIEW_CONTEXTS, NORMAL_SELECT_OR_COMMAND, ["view graph", "graph"]);
+    ViewInbox => ("view.inbox", "Inbox", "inbox", "Open the Inbox view",
+        COMMON_SPACE, VIEW_CONTEXTS, NORMAL_SELECT_OR_COMMAND, ["view inbox", "inbox"]);
+    ViewWorkflow => ("view.workflow", "Workflow", "workflow", "Open the Workflow view",
+        COMMON_SPACE, VIEW_CONTEXTS, NORMAL_SELECT_OR_COMMAND, ["view workflow", "workflow"]);
+    CreateProject => ("create.project", "Project", "project", "Open the Project form",
+        COMMON_SPACE, CREATE_CONTEXTS, NORMAL_SELECT_OR_COMMAND, ["create project"]);
+    CreateTask => ("create.task", "Task in selected Project", "task", "Open the Task in selected Project form",
+        COMMON_SPACE, CREATE_CONTEXTS, NORMAL_SELECT_OR_COMMAND, ["create task"]);
+    CreateWorkItem => ("create.work-item", "WorkItem", "work-item", "Open the WorkItem form",
+        COMMON_SPACE, CREATE_CONTEXTS, NORMAL_SELECT_OR_COMMAND, ["create work-item", "create workitem"]);
+    CreateEvent => ("create.event", "All-day event", "event", "Open the All-day event form",
+        COMMON_SPACE, CREATE_CONTEXTS, NORMAL_SELECT_OR_COMMAND, ["create event"]);
+    CreateDeadline => ("create.deadline", "Deadline", "deadline", "Open the Deadline form",
+        COMMON_SPACE, CREATE_CONTEXTS, NORMAL_SELECT_OR_COMMAND, ["create deadline"]);
+    CreateReminder => ("create.reminder", "Reminder", "reminder", "Open the Reminder form",
+        COMMON_SPACE, CREATE_CONTEXTS, NORMAL_SELECT_OR_COMMAND, ["reminder", "create reminder"]);
+    CreateTimeBlock => ("create.time-block", "Time block", "time-block", "Open the Time block form",
+        COMMON_SPACE, CREATE_CONTEXTS, NORMAL_SELECT_OR_COMMAND, ["time-block", "create time-block"]);
+    CreateRootWorkItem => ("create.work-item.root", "Root WorkItem", "capture", "Capture a WorkItem without a parent",
+        COMMON, ContextSet::MAIN, NORMAL_SELECT_OR_COMMAND, ["create work-item root", "create workitem root"]);
+    TimerStatus => ("timer.status", "Timer status", "status", "Show the current timer",
+        COMMON_SPACE, TIME_CONTEXTS, NORMAL_SELECT_OR_COMMAND, ["timer status"]);
+    TimerStart => ("timer.start", "Start timer", "start", "Start focus time",
+        COMMON_SPACE, TIME_CONTEXTS, NORMAL_SELECT_OR_COMMAND, ["timer start"]);
+    TimerPause => ("timer.pause", "Pause timer", "pause", "Pause focus time",
+        COMMON_SPACE, TIME_CONTEXTS, NORMAL_SELECT_OR_COMMAND, ["timer pause"]);
+    TimerStop => ("timer.stop", "Stop timer", "stop", "Stop focus time",
+        COMMON_SPACE, TIME_CONTEXTS, NORMAL_SELECT_OR_COMMAND, ["timer stop"]);
+}
 
 pub(super) const fn descriptors() -> &'static [CommandDescriptor] {
-    &DESCRIPTORS
+    DESCRIPTORS
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -373,11 +444,16 @@ pub(super) struct CommandContext {
     pub(super) input_owner: InputOwner,
     pub(super) mode: Mode,
     pub(super) proposal: ProposalFocus,
+    pub(super) work: Option<WorkFocus>,
 }
 
 impl CommandContext {
     pub(super) fn from_state(state: &State, workspace: &Workspace) -> Self {
-        let (context, input_owner, mode) = match &state.overlay {
+        Self::from_overlay(state, workspace, &state.overlay)
+    }
+
+    pub(super) fn from_overlay(state: &State, workspace: &Workspace, overlay: &Overlay) -> Self {
+        let (context, input_owner, mode) = match overlay {
             Overlay::Command { previous, .. } => {
                 let (underlying, owner, _) = classify_overlay(state, previous);
                 let owner = match owner {
@@ -395,11 +471,36 @@ impl CommandContext {
             input_owner,
             mode,
             proposal: ProposalFocus::from_review(&state.proposals),
+            work: (state.view == View::Outline)
+                .then(|| {
+                    state
+                        .displayed_work
+                        .borrow()
+                        .clone()
+                        .filter(|work| work.row == state.row)
+                        .or_else(|| {
+                            workspace
+                                .cached_outline()
+                                .and_then(|rows| rows.get(state.row).cloned())
+                                .and_then(|row| {
+                                    let item = row.work_item?;
+                                    Some(WorkFocus {
+                                        row: state.row,
+                                        id: row.id,
+                                        revision: row.revision,
+                                        status: item.status,
+                                        source: item.source,
+                                    })
+                                })
+                        })
+                })
+                .flatten(),
         }
     }
 }
 
 fn classify_overlay(state: &State, overlay: &Overlay) -> (ContextKind, InputOwner, Mode) {
+    let selection_mode = state.selection_mode();
     match overlay {
         Overlay::None => {
             if state.view == View::Workflow
@@ -411,17 +512,25 @@ fn classify_overlay(state: &State, overlay: &Overlay) -> (ContextKind, InputOwne
                     Mode::Normal,
                 )
             } else {
-                let mode = if (state.view.uses_dates() && state.anchor.is_some())
-                    || (state.view == View::Graph && state.graph_selection.is_some())
-                {
-                    Mode::Select
-                } else {
-                    Mode::Normal
-                };
-                (ContextKind::Main, InputOwner::View, mode)
+                (ContextKind::Main, InputOwner::View, selection_mode)
             }
         }
-        Overlay::Space(_) => (ContextKind::SpaceMenu, InputOwner::SpaceMenu, Mode::Normal),
+        Overlay::Space(_) => (
+            ContextKind::SpaceMenu,
+            InputOwner::SpaceMenu,
+            selection_mode,
+        ),
+        Overlay::Views(_) => (
+            ContextKind::ViewsMenu,
+            InputOwner::SpaceMenu,
+            selection_mode,
+        ),
+        Overlay::Create(_) => (
+            ContextKind::CreateMenu,
+            InputOwner::SpaceMenu,
+            selection_mode,
+        ),
+        Overlay::Time => (ContextKind::TimeMenu, InputOwner::SpaceMenu, selection_mode),
         Overlay::Proposals => {
             let context = if state.proposals.detail.is_some() {
                 ContextKind::ProposalDetail
@@ -449,11 +558,8 @@ fn classify_overlay(state: &State, overlay: &Overlay) -> (ContextKind, InputOwne
         | Overlay::CreateForm(_)
         | Overlay::Deadline(_)
         | Overlay::TimeBlock(_) => (ContextKind::Form, InputOwner::Form, Mode::Insert),
-        Overlay::Views(_)
-        | Overlay::Time
-        | Overlay::Create(_)
-        | Overlay::Picker { .. }
-        | Overlay::ProposalActions(_)
+        Overlay::Picker { .. }
+        | Overlay::CommandMenu { .. }
         | Overlay::InboxProject { .. }
         | Overlay::Help(_)
         | Overlay::WorkItemEvidence { .. } => {
@@ -466,12 +572,34 @@ fn classify_overlay(state: &State, overlay: &Overlay) -> (ContextKind, InputOwne
     }
 }
 
+/// Identity and revision from the currently rendered Outline row.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(super) struct WorkFocus {
+    pub(super) row: usize,
+    pub(super) id: Id,
+    pub(super) revision: String,
+    pub(super) status: WorkItemStatus,
+    pub(super) source: WorkItemSource,
+}
+
 /// Bound arguments produced from controlled in-memory state during evaluation.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(super) enum ResolvedArgs {
     None,
     SelectedProposal(Id),
     ReviewedProposal(Rc<Proposal>),
+    WorkItem(WorkFocus),
+}
+
+impl ResolvedArgs {
+    fn schema(&self) -> ArgumentSchema {
+        match self {
+            Self::None => ArgumentSchema::None,
+            Self::SelectedProposal(_) => ArgumentSchema::SelectedProposal,
+            Self::ReviewedProposal(_) => ArgumentSchema::ReviewedProposal,
+            Self::WorkItem(_) => ArgumentSchema::SelectedWorkItem,
+        }
+    }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -487,6 +615,10 @@ pub(super) enum DisabledReason {
     ProposalNotApprovable,
     ProposalNotRejectable,
     AnchorChanged,
+    NativeWorkRequired,
+    WorkRequired,
+    WorkAlreadyFinished,
+    WorkStillActive,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -520,21 +652,33 @@ pub(super) fn evaluate(id: CommandId, ctx: &CommandContext) -> Evaluation {
     if !descriptor.modes.contains(ctx.mode) {
         return Evaluation::Disabled(DisabledReason::WrongMode);
     }
-    if !descriptor.contexts.contains(ctx.context) {
+    // The old prompt exposed these intents from any surface with a prompt.
+    // Proposal actions retain their list/detail gate even in Command mode.
+    let inherited_prompt_command = ctx.mode == Mode::Command
+        && descriptor.entry_points.contains(EntryPoint::CommandLine)
+        && !matches!(
+            id,
+            CommandId::ProposalRefresh
+                | CommandId::ProposalReview
+                | CommandId::ProposalApprove
+                | CommandId::ProposalReject
+        );
+    if !descriptor.contexts.contains(ctx.context) && !inherited_prompt_command {
         return Evaluation::Disabled(match id {
-            CommandId::ProposalOpen => DisabledReason::WrongContext,
             CommandId::ProposalRefresh | CommandId::ProposalReview => {
                 DisabledReason::ProposalListRequired
             }
             CommandId::ProposalApprove | CommandId::ProposalReject => {
-                DisabledReason::ProposalDetailRequired
+                if ctx.context == ContextKind::ProposalList {
+                    DisabledReason::ProposalDetailRequired
+                } else {
+                    DisabledReason::ProposalListRequired
+                }
             }
+            _ => DisabledReason::WrongContext,
         });
     }
     match id {
-        CommandId::ProposalOpen | CommandId::ProposalRefresh => {
-            Evaluation::Enabled(ResolvedArgs::None)
-        }
         CommandId::ProposalReview => {
             if ctx.proposal.list_unavailable {
                 return Evaluation::Disabled(DisabledReason::ProposalListUnavailable);
@@ -558,6 +702,46 @@ pub(super) fn evaluate(id: CommandId, ctx: &CommandContext) -> Evaluation {
             Some(_) => Evaluation::Disabled(DisabledReason::ProposalNotRejectable),
             None => Evaluation::Disabled(DisabledReason::ProposalDetailRequired),
         },
+        CommandId::MenuCreate if !(ctx.view.uses_dates() || ctx.view == View::Outline) => {
+            Evaluation::Disabled(DisabledReason::WrongContext)
+        }
+        CommandId::Select if !(ctx.view.uses_dates() || ctx.view == View::Graph) => {
+            Evaluation::Disabled(DisabledReason::WrongContext)
+        }
+        CommandId::Edit if ctx.view == View::Workflow && ctx.mode != Mode::Command => {
+            Evaluation::Disabled(DisabledReason::WrongContext)
+        }
+        CommandId::CreateTimeBlock
+            if ctx.context == ContextKind::TimeMenu && !ctx.view.uses_dates() =>
+        {
+            Evaluation::Disabled(DisabledReason::WrongContext)
+        }
+        CommandId::WorkComplete
+        | CommandId::WorkReopen
+        | CommandId::WorkCancel
+        | CommandId::WorkEvidence => {
+            let native = id != CommandId::WorkEvidence;
+            let Some(work) = &ctx.work else {
+                return Evaluation::Disabled(if native {
+                    DisabledReason::NativeWorkRequired
+                } else {
+                    DisabledReason::WorkRequired
+                });
+            };
+            if native && work.source != WorkItemSource::Native {
+                return Evaluation::Disabled(DisabledReason::NativeWorkRequired);
+            }
+            match id {
+                CommandId::WorkComplete | CommandId::WorkCancel if !work.status.is_active() => {
+                    Evaluation::Disabled(DisabledReason::WorkAlreadyFinished)
+                }
+                CommandId::WorkReopen if work.status.is_active() => {
+                    Evaluation::Disabled(DisabledReason::WorkStillActive)
+                }
+                _ => Evaluation::Enabled(ResolvedArgs::WorkItem(work.clone())),
+            }
+        }
+        _ => Evaluation::Enabled(ResolvedArgs::None),
     }
 }
 
@@ -581,6 +765,7 @@ pub(super) struct CommandAnchor {
     source: WorkspaceSource,
     selected_proposal: Option<Id>,
     reviewed_proposal: Option<Rc<Proposal>>,
+    work: Option<WorkFocus>,
 }
 
 impl CommandAnchor {
@@ -591,6 +776,7 @@ impl CommandAnchor {
             source: ctx.workspace.source,
             selected_proposal: ctx.proposal.selected_id,
             reviewed_proposal: ctx.proposal.reviewed.clone(),
+            work: ctx.work.clone(),
         }
     }
 
@@ -606,7 +792,6 @@ impl CommandAnchor {
             return false;
         }
         match id {
-            CommandId::ProposalOpen | CommandId::ProposalRefresh => true,
             CommandId::ProposalReview => {
                 self.selected_proposal.is_some()
                     && self.selected_proposal == live.proposal.selected_id
@@ -617,6 +802,11 @@ impl CommandAnchor {
                     _ => false,
                 }
             }
+            CommandId::WorkComplete
+            | CommandId::WorkReopen
+            | CommandId::WorkCancel
+            | CommandId::WorkEvidence => self.work == live.work,
+            _ => true,
         }
     }
 }
@@ -663,36 +853,90 @@ pub(super) fn available_entries(
             title: descriptor.title,
             short_label: descriptor.short_label,
             description: descriptor.description,
-            binding: binding_label(descriptor.id, entry_point, keys),
+            binding: keymap::entry_label(keys, ctx, entry_point, descriptor.id),
             aliases: descriptor.aliases,
         })
         .collect()
 }
 
-pub(super) struct ProposalActions {
+pub(super) struct CommandMenu {
     pub(super) anchor: CommandAnchor,
-    pub(super) entries: Vec<MenuEntry>,
+    entries: Vec<MenuEntry>,
     pub(super) selected: usize,
+    pub(super) entry_point: EntryPoint,
+    pub(super) query: String,
 }
 
-impl ProposalActions {
-    pub(super) fn open(ctx: &CommandContext, keys: &Keymap) -> Option<Self> {
-        let entries = available_entries(EntryPoint::ContextMenu, ctx, keys);
-        (!entries.is_empty()).then(|| Self {
+impl CommandMenu {
+    pub(super) fn open(
+        entry_point: EntryPoint,
+        ctx: &CommandContext,
+        keys: &Keymap,
+    ) -> Option<Self> {
+        let entries = available_entries(entry_point, ctx, keys);
+        (!entries.is_empty() || entry_point == EntryPoint::Palette).then(|| Self {
             anchor: CommandAnchor::capture(ctx),
             entries,
             selected: 0,
+            entry_point,
+            query: String::new(),
+        })
+    }
+
+    pub(super) fn matches(&self) -> impl Iterator<Item = &MenuEntry> {
+        let query = self.query.to_lowercase();
+        self.entries.iter().filter(move |entry| {
+            [entry.stable_id, entry.title, entry.description]
+                .into_iter()
+                .chain(entry.aliases.iter().copied())
+                .any(|text| text.to_lowercase().contains(&query))
         })
     }
 
     pub(super) fn navigate(&mut self, code: KeyCode) {
+        let last = self.matches().count().saturating_sub(1);
         self.selected = match code {
-            KeyCode::Up | KeyCode::Char('k') => self.selected.saturating_sub(1),
-            KeyCode::Down | KeyCode::Char('j') => (self.selected + 1).min(self.entries.len() - 1),
+            KeyCode::Up => self.selected.saturating_sub(1),
+            KeyCode::Down => (self.selected + 1).min(last),
             KeyCode::Home => 0,
-            KeyCode::End => self.entries.len() - 1,
+            KeyCode::End => last,
+            KeyCode::Char('k') if self.entry_point == EntryPoint::ContextMenu => {
+                self.selected.saturating_sub(1)
+            }
+            KeyCode::Char('j') if self.entry_point == EntryPoint::ContextMenu => {
+                (self.selected + 1).min(last)
+            }
+            KeyCode::Backspace if self.entry_point == EntryPoint::Palette => {
+                self.query.pop();
+                0
+            }
+            KeyCode::Char(ch)
+                if self.entry_point == EntryPoint::Palette && self.query.len() < 256 =>
+            {
+                self.query.push(ch);
+                0
+            }
             _ => self.selected,
         };
+    }
+}
+
+impl DisabledReason {
+    pub(super) fn message(self) -> &'static str {
+        match self {
+            Self::NativeWorkRequired => "Select a native WorkItem in Outline first",
+            Self::WorkRequired => "Select a WorkItem in Outline first",
+            Self::WorkAlreadyFinished => "WorkItem is already completed or cancelled",
+            Self::WorkStillActive => "Only completed or cancelled WorkItems can be reopened",
+            Self::AnchorChanged => "Selection changed · reopen commands",
+            Self::ProposalListRequired => "Open the proposal list with :proposals first",
+            Self::ProposalListUnavailable => "Proposal list unavailable · refresh first",
+            Self::NoProposalSelected => "Select a proposal first",
+            Self::ProposalDetailRequired => "Review a proposal first",
+            Self::ProposalNotApprovable => "The displayed proposal cannot be approved",
+            Self::ProposalNotRejectable => "The displayed proposal cannot be rejected",
+            _ => "Command unavailable in this context",
+        }
     }
 }
 
@@ -713,78 +957,23 @@ pub(super) fn parse_command_line(parts: &[&str]) -> Option<Result<CommandId, Str
     None
 }
 
-/// Resolve a normalized Space-menu key to a registered command.
-pub(super) fn resolve_space_key(code: KeyCode) -> Option<CommandId> {
-    (code == KeyCode::Char(PROPOSAL_SPACE_KEY)).then_some(CommandId::ProposalOpen)
-}
-
-/// Resolve a fixed proposal-overlay key to a registered command.
-///
-/// Decision shortcuts (`a`, `x`) strictly require `KeyEventKind::Press`.
-pub(super) fn resolve_proposal_key(has_detail: bool, key: KeyEvent) -> Option<CommandId> {
-    PROPOSAL_ACTION_KEYS
-        .into_iter()
-        .find_map(|(id, code, detail)| {
-            (detail == has_detail
-                && code == key.code
-                && (!detail || key.kind == KeyEventKind::Press))
-                .then_some(id)
-        })
-}
-
-/// Resolve the winning key label for a command under the active keymap.
-pub(super) fn binding_label(
-    id: CommandId,
-    entry_point: EntryPoint,
-    keys: &Keymap,
-) -> Option<String> {
-    if !id.descriptor().entry_points.contains(entry_point) {
-        return None;
-    }
-    match (id, entry_point) {
-        (CommandId::ProposalOpen, EntryPoint::SpaceMenu) => keys
-            .resolves_in_space(PROPOSAL_SPACE_KEY)
-            .map(|ch| ch.to_string()),
-        (CommandId::ProposalOpen, EntryPoint::Palette) => keys
-            .resolves_in_space(PROPOSAL_SPACE_KEY)
-            .map(|ch| format!("{} {ch}", keys.label(keymap::Action::Space))),
-        (CommandId::ProposalOpen, EntryPoint::CommandLine) => Some(format!(
-            "{}{}",
-            keys.label(keymap::Action::Command),
-            id.primary_alias()
-        )),
-        (_, EntryPoint::CommandLine) => Some(format!(":{}", id.primary_alias())),
-        _ => PROPOSAL_ACTION_KEYS
-            .into_iter()
-            .find_map(|(candidate, code, _)| match (candidate == id, code) {
-                (true, KeyCode::Char(ch)) => Some(ch.to_string()),
-                (true, KeyCode::Enter) => Some("Enter".into()),
-                _ => None,
-            }),
-    }
-}
-
 pub(super) fn action_hint(id: CommandId, entry_point: EntryPoint, keys: &Keymap) -> Option<String> {
-    let key = binding_label(id, entry_point, keys)?;
-    Some(format!("{key} {}", id.descriptor().short_label))
-}
-
-pub(super) fn space_menu_entry(keys: &Keymap, context: &CommandContext) -> String {
-    available_entries(EntryPoint::SpaceMenu, context, keys)
-        .into_iter()
-        .filter_map(|entry| Some(format!("{} {}\n", entry.binding?, entry.title)))
-        .collect()
+    let key = keys.proposal_label(id)?;
+    id.descriptor()
+        .entry_points
+        .contains(entry_point)
+        .then(|| format!("{key} {}", id.descriptor().short_label))
 }
 
 pub(super) fn proposal_open_help_line(keys: &Keymap) -> String {
     let descriptor = CommandId::ProposalOpen.descriptor();
     let menu = keys.label(keymap::Action::Space);
-    match binding_label(CommandId::ProposalOpen, EntryPoint::SpaceMenu, keys) {
+    match keys.proposal_space_label() {
         Some(key) => format!("{menu} {key}   {}", descriptor.description),
         None => format!(
             "{}{}   {}",
             keys.label(keymap::Action::Command),
-            CommandId::ProposalOpen.primary_alias(),
+            descriptor.aliases[0],
             descriptor.description
         ),
     }
@@ -804,23 +993,81 @@ pub(super) fn proposal_actions_help_line(keys: &Keymap) -> String {
     format!("Proposals: {items}")
 }
 
-/// Map a resolved registry command into the existing TUI `Action`.
-pub(super) fn action_for_resolved(id: CommandId, args: ResolvedArgs) -> Action {
-    match (id, args) {
-        (CommandId::ProposalOpen | CommandId::ProposalRefresh, ResolvedArgs::None) => {
-            Action::Proposals(Request::List)
+pub(super) enum Dispatch {
+    Effect(Action),
+    Intent(Command),
+}
+
+/// Bind menu, prompt and keyboard invocation to one terminal intent.
+pub(super) fn dispatch(id: CommandId, args: ResolvedArgs) -> Dispatch {
+    use CommandId as Id;
+    debug_assert_eq!(id.descriptor().arguments, args.schema());
+    let effect = match (id, args) {
+        (Id::ProposalOpen | Id::ProposalRefresh, ResolvedArgs::None) => {
+            Some(Action::Proposals(Request::List))
         }
-        (CommandId::ProposalReview, ResolvedArgs::SelectedProposal(proposal_id)) => {
-            Action::Proposals(Request::Show(proposal_id))
+        (Id::ProposalReview, ResolvedArgs::SelectedProposal(proposal_id)) => {
+            Some(Action::Proposals(Request::Show(proposal_id)))
         }
-        (CommandId::ProposalApprove, ResolvedArgs::ReviewedProposal(reviewed)) => {
-            Action::ApplyProposal(reviewed)
+        (Id::ProposalApprove, ResolvedArgs::ReviewedProposal(reviewed)) => {
+            Some(Action::ApplyProposal(reviewed))
         }
-        (CommandId::ProposalReject, ResolvedArgs::ReviewedProposal(reviewed)) => {
-            Action::Proposals(Request::Reject(reviewed))
+        (Id::ProposalReject, ResolvedArgs::ReviewedProposal(reviewed)) => {
+            Some(Action::Proposals(Request::Reject(reviewed)))
         }
-        _ => unreachable!("registry evaluation always matches resolved argument variant"),
+        (Id::WorkComplete | Id::WorkReopen | Id::WorkCancel, ResolvedArgs::WorkItem(work)) => {
+            Some(Action::SetWorkItemStatus {
+                id: work.id,
+                revision: work.revision,
+                status: match id {
+                    Id::WorkComplete => WorkItemStatus::Completed,
+                    Id::WorkCancel => WorkItemStatus::Cancelled,
+                    _ => WorkItemStatus::Todo,
+                },
+            })
+        }
+        (Id::WorkEvidence, ResolvedArgs::WorkItem(work)) => Some(Action::WorkItemEvidence(work.id)),
+        _ => None,
+    };
+    if let Some(action) = effect {
+        return Dispatch::Effect(action);
     }
+    Dispatch::Intent(match id {
+        Id::Quit => Command::Quit,
+        Id::Reload => Command::Reload,
+        Id::Edit => Command::Edit,
+        Id::Help => Command::Help,
+        Id::Settings => Command::Settings,
+        Id::Deadline => Command::EditDeadline,
+        Id::MainMenu | Id::MenuViews | Id::MenuCreate | Id::MenuTime => Command::OpenMenu(id),
+        Id::Prompt => Command::OpenPrompt,
+        Id::Picker => Command::Search(String::new()),
+        Id::Select => Command::ToggleSelect,
+        Id::Left | Id::Right | Id::Up | Id::Down => Command::Navigate(id),
+        Id::Today => Command::Today,
+        Id::ViewMonth => Command::View(View::Month),
+        Id::ViewWeek => Command::View(View::Week),
+        Id::ViewDay => Command::View(View::Day),
+        Id::ViewAgenda => Command::View(View::Agenda),
+        Id::ViewTimeline => Command::View(View::Timeline),
+        Id::ViewOutline => Command::View(View::Outline),
+        Id::ViewGraph => Command::View(View::Graph),
+        Id::ViewInbox => Command::View(View::Inbox),
+        Id::ViewWorkflow => Command::View(View::Workflow),
+        Id::CreateProject => Command::Create(Kind::Project),
+        Id::CreateTask => Command::Create(Kind::Task),
+        Id::CreateWorkItem => Command::Create(Kind::WorkItem),
+        Id::CreateEvent => Command::Create(Kind::Event),
+        Id::CreateDeadline => Command::Create(Kind::Deadline),
+        Id::CreateReminder => Command::Create(Kind::Reminder),
+        Id::CreateRootWorkItem => Command::CreateIndependentWorkItem,
+        Id::CreateTimeBlock => Command::TimeBlock,
+        Id::TimerStatus => Command::Timer(TimerCommand::Status),
+        Id::TimerStart => Command::Timer(TimerCommand::Start),
+        Id::TimerPause => Command::Timer(TimerCommand::Pause),
+        Id::TimerStop => Command::Timer(TimerCommand::Stop),
+        _ => unreachable!("registry evaluation always binds the declared arguments"),
+    })
 }
 
 /// Complete hint groups for the proposal overlay, projected from the same
@@ -877,14 +1124,17 @@ impl ProposalHints {
                 .then(|| action_hint(CommandId::ProposalRefresh, EntryPoint::Shortcut, keys))
                 .flatten();
             let refresh_key = can_refresh
-                .then(|| binding_label(CommandId::ProposalRefresh, EntryPoint::Shortcut, keys))
+                .then(|| keys.proposal_label(CommandId::ProposalRefresh))
                 .flatten();
             let review_hint = can_review
                 .then(|| action_hint(CommandId::ProposalReview, EntryPoint::Shortcut, keys))
                 .flatten();
             match (review_hint, refresh, refresh_key) {
                 (Some(review_hint), Some(refresh), Some(refresh_key)) => vec![
-                    format!("jk select  {review_hint}  {refresh}  : command  Esc back"),
+                    format!(
+                        "jk select  {review_hint}  {refresh}  {} command  Esc back",
+                        keys.proposal_command_label(false)
+                    ),
                     format!("jk  {review_hint}  {refresh_key}  Esc"),
                     format!("{review_hint}  {refresh_key}  Esc"),
                     "Esc back".into(),
@@ -1078,21 +1328,20 @@ bindings:
             ),
         ];
 
-        assert_eq!(descriptors().len(), CommandId::ALL.len());
+        assert!(descriptors().len() > expected.len());
         let mut stable_ids = HashSet::new();
         let mut aliases = HashSet::new();
         for (idx, (id, stable_id, title, short_label, expected_aliases)) in
             expected.into_iter().enumerate()
         {
             let descriptor = id.descriptor();
-            assert_eq!(CommandId::ALL[idx], id);
+            assert_eq!(descriptors()[idx].id, id);
             assert_eq!(descriptor.id, id);
-            assert_eq!(id.as_str(), stable_id);
+            assert_eq!(id.descriptor().stable_id, stable_id);
             assert_eq!(descriptor.stable_id, stable_id);
             assert_eq!(CommandId::from_stable_id(stable_id), Some(id));
             assert_eq!(descriptor.title, title);
             assert_eq!(descriptor.short_label, short_label);
-            assert_eq!(descriptor.arguments, ArgumentSchema::None);
             assert_eq!(descriptor.aliases, expected_aliases);
             assert!(stable_ids.insert(descriptor.stable_id));
             for alias in descriptor.aliases {
@@ -1326,6 +1575,7 @@ bindings:
                 CommandId::ProposalOpen,
                 CommandId::ProposalRefresh,
                 CommandId::ProposalReview,
+                CommandId::Help,
             ]
         );
         let list_anchor = CommandAnchor::capture(&list_ctx);
@@ -1411,7 +1661,7 @@ bindings:
         let repeat =
             KeyEvent::new_with_kind(KeyCode::Enter, KeyModifiers::NONE, KeyEventKind::Repeat);
         assert_eq!(state.handle(repeat, &vault), Action::Continue);
-        assert!(matches!(state.overlay, Overlay::ProposalActions(_)));
+        assert!(matches!(state.overlay, Overlay::CommandMenu { .. }));
         assert_eq!(
             state.handle(key(KeyCode::Enter), &vault),
             Action::ApplyProposal(displayed)
@@ -1469,7 +1719,7 @@ bindings:
         let form_ctx = state.command_context(&vault);
         assert_eq!(form_ctx.input_owner, InputOwner::Form);
         assert_eq!(form_ctx.mode, Mode::Insert);
-        for cmd in CommandId::ALL {
+        for cmd in descriptors().iter().map(|descriptor| descriptor.id) {
             assert_eq!(
                 evaluate(cmd, &form_ctx),
                 Evaluation::Disabled(DisabledReason::InputOwnedByFormOrConfirmation)
@@ -1700,9 +1950,11 @@ bindings:
             &state.command_context(&vault),
             &state.keymap,
         );
-        assert_eq!(entries.len(), 1);
-        assert_eq!(entries[0].id, CommandId::ProposalOpen);
-        assert_eq!(entries[0].binding.as_deref(), Some("空 a"));
+        let entry = entries
+            .iter()
+            .find(|entry| entry.id == CommandId::ProposalOpen)
+            .unwrap();
+        assert_eq!(entry.binding.as_deref(), Some("空 a"));
     }
 
     #[test]
@@ -1829,11 +2081,358 @@ bindings:
         let confirm_ctx = state.command_context(&vault);
         assert_eq!(confirm_ctx.context, ContextKind::Confirmation);
         assert_eq!(confirm_ctx.input_owner, InputOwner::Confirmation);
-        for cmd in CommandId::ALL {
+        for cmd in descriptors().iter().map(|descriptor| descriptor.id) {
             assert_eq!(
                 evaluate(cmd, &confirm_ctx),
                 Evaluation::Disabled(DisabledReason::InputOwnedByFormOrConfirmation)
             );
         }
+    }
+
+    #[test]
+    fn all_registered_descriptors_have_unique_ids_and_aliases() {
+        let mut stable_ids = HashSet::new();
+        let mut aliases = HashSet::new();
+        for descriptor in descriptors() {
+            assert_eq!(descriptor.id.descriptor(), descriptor);
+            assert_eq!(
+                CommandId::from_stable_id(descriptor.stable_id),
+                Some(descriptor.id)
+            );
+            assert!(
+                stable_ids.insert(descriptor.stable_id),
+                "duplicate stable_id {}",
+                descriptor.stable_id
+            );
+            for alias in descriptor.aliases {
+                assert!(aliases.insert(*alias), "duplicate alias {alias}");
+                assert_eq!(
+                    Command::parse(alias).unwrap().registry_id(),
+                    Some(descriptor.id),
+                    "alias {alias} did not parse back to {:?}",
+                    descriptor.id
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn modal_sequences_swaps_select_overrides_dynamic_help_and_form_isolation_work() {
+        let vault = fixture();
+        let mut state = State::new("2026-11-20".parse().unwrap());
+        state.keymap = Keymap::from_test_config(
+            r#"
+palette = true
+
+[keys.normal]
+q = "workspace.reload"
+r = "app.quit"
+"z w" = "view.week"
+"z d" = "view.day"
+"z m" = "view.month"
+"帮" = "help.open"
+
+[keys.normal.space]
+o = "menu.views"
+
+[keys.normal.time]
+B = "create.time-block"
+S = "timer.start"
+
+[keys.select.month]
+"z w" = "view.agenda"
+"#,
+        );
+
+        // 1. Key swaps execute swapped actions.
+        assert_eq!(
+            state.handle(key(KeyCode::Char('q')), &vault),
+            Action::Reload
+        );
+        assert_eq!(state.handle(key(KeyCode::Char('r')), &vault), Action::Quit);
+
+        // 2. Prefix sequence pending hint, Esc cancellation, and unbound sequence notice.
+        assert_eq!(
+            state.handle(key(KeyCode::Char('z')), &vault),
+            Action::Continue
+        );
+        assert!(state.message.starts_with("z →"), "{}", state.message);
+        assert_eq!(state.handle(key(KeyCode::Esc), &vault), Action::Continue);
+        assert!(state.message.is_empty());
+        assert_eq!(state.view, View::Month);
+
+        assert_eq!(
+            state.handle(key(KeyCode::Char('z')), &vault),
+            Action::Continue
+        );
+        assert_eq!(
+            state.handle(key(KeyCode::Char('x')), &vault),
+            Action::Continue
+        );
+        assert_eq!(state.message, "Unbound sequence z x");
+        assert_eq!(state.view, View::Month);
+
+        // 3. Normal `z w` -> Week; Select/Month `z w` -> Agenda.
+        state.handle(key(KeyCode::Char('z')), &vault);
+        state.handle(key(KeyCode::Char('w')), &vault);
+        assert_eq!(state.view, View::Week);
+        state.handle(key(KeyCode::Char('z')), &vault);
+        state.handle(key(KeyCode::Char('m')), &vault);
+        assert_eq!(state.view, View::Month);
+
+        // Dynamic Help in Normal/Month reflects `z w` -> Week and `Space o` without false disabled text.
+        state.handle(key(KeyCode::Char('帮')), &vault);
+        let normal_help = screen(&state, &vault, 100, 30);
+        assert!(
+            normal_help.contains("Normal · Month · Main"),
+            "{normal_help}"
+        );
+        assert!(
+            normal_help.contains("F5   Command Palette"),
+            "{normal_help}"
+        );
+        assert!(
+            normal_help.contains("z w   Open the Week view"),
+            "{normal_help}"
+        );
+        assert!(
+            normal_help.contains("Space o   Browse available views\n")
+                || (normal_help.contains("Space o   Browse available views")
+                    && !normal_help
+                        .contains("Space o   Browse available views · Command unavailable")),
+            "{normal_help}"
+        );
+        // Pressing Unicode help key again closes Help and restores Month.
+        state.handle(key(KeyCode::Char('帮')), &vault);
+        assert!(matches!(state.overlay, Overlay::None));
+
+        // Enter Select mode in Month -> Help and `z w` reflect Select override (Agenda).
+        state.handle(key(KeyCode::Char('v')), &vault);
+        assert_eq!(state.command_context(&vault).mode, Mode::Select);
+        state.handle(key(KeyCode::Char('帮')), &vault);
+        let select_help = screen(&state, &vault, 100, 30);
+        assert!(
+            select_help.contains("Select · Month · Main"),
+            "{select_help}"
+        );
+        assert!(
+            select_help.contains("z w   Open the Agenda view"),
+            "{select_help}"
+        );
+        state.handle(key(KeyCode::Esc), &vault);
+        state.handle(key(KeyCode::Char('z')), &vault);
+        state.handle(key(KeyCode::Char('w')), &vault);
+        assert_eq!(state.view, View::Agenda);
+
+        // 4. Time menu footer dynamically projects remapped keys in wide and 24x5 monochrome.
+        state.overlay = Overlay::Time;
+        let time_wide = render_themed(&state, &vault, 80, 10, TuiTheme::HighContrast);
+        assert!(
+            time_wide.contains("Esc  B add time block  i status  S start  p pause  x stop"),
+            "{time_wide}"
+        );
+        let time_compact = render_themed(&state, &vault, 24, 5, TuiTheme::Monochrome);
+        assert_eq!(
+            time_compact.lines().last().unwrap().trim(),
+            "Esc  B block  i/S/p/x"
+        );
+        state.overlay = Overlay::None;
+
+        // 5. Creation form owns Insert input: remapped `z`, `q`, `帮`, `F5` never trigger commands.
+        state.handle(key(KeyCode::Char(' ')), &vault);
+        state.handle(key(KeyCode::Char('c')), &vault);
+        state.handle(key(KeyCode::Char('w')), &vault);
+        assert!(matches!(state.overlay, Overlay::CreateForm(_)));
+        for ch in ['z', 'q', '帮'] {
+            assert_eq!(
+                state.handle(key(KeyCode::Char(ch)), &vault),
+                Action::Continue
+            );
+        }
+        assert_eq!(state.handle(key(KeyCode::F(5)), &vault), Action::Continue);
+        assert!(matches!(state.overlay, Overlay::CreateForm(_)));
+        let form_screen = render_themed(&state, &vault, 80, 12, TuiTheme::HighContrast);
+        assert!(form_screen.contains("zq帮"), "{form_screen}");
+        state.handle(key(KeyCode::Esc), &vault);
+        assert!(matches!(state.overlay, Overlay::None));
+    }
+
+    #[test]
+    fn palette_opt_out_narrow_rendering_and_settings_diagnostics_work() {
+        let home = tempfile::tempdir().unwrap();
+        let paths = WorkspacePaths::from_home(home.path().to_owned());
+        paths.initialize().unwrap();
+        let vault = fixture();
+
+        // 1. Narrow 28x6 NO_COLOR/monochrome Palette filters, right-aligns long queries, and runs on fresh Enter.
+        let mut state = State::new("2026-11-20".parse().unwrap());
+        state.keymap = Keymap::from_test_config("[keys.normal]\n\"z w\" = \"view.week\"\n");
+        assert_eq!(state.handle(key(KeyCode::F(5)), &vault), Action::Continue);
+        assert!(matches!(state.overlay, Overlay::CommandMenu { .. }));
+        for ch in "view.week".chars() {
+            state.handle(key(KeyCode::Char(ch)), &vault);
+        }
+        let narrow = render_themed(&state, &vault, 28, 6, TuiTheme::Monochrome);
+        assert!(narrow.contains("> view.week"), "{narrow}");
+        assert!(narrow.contains("Week · z w"), "{narrow}");
+        // Held Repeat Enter does not execute.
+        let repeat =
+            KeyEvent::new_with_kind(KeyCode::Enter, KeyModifiers::NONE, KeyEventKind::Repeat);
+        assert_eq!(state.handle(repeat, &vault), Action::Continue);
+        assert!(matches!(state.overlay, Overlay::CommandMenu { .. }));
+        // Fresh Enter executes Week view.
+        assert_eq!(state.handle(key(KeyCode::Enter), &vault), Action::Continue);
+        assert_eq!(state.view, View::Week);
+
+        // Long Unicode query stays within 28x6 without panicking and shows empty state.
+        state.handle(key(KeyCode::F(5)), &vault);
+        for ch in "超长过滤词不存在的命令测试查询".chars() {
+            state.handle(key(KeyCode::Char(ch)), &vault);
+        }
+        let empty_narrow = render_themed(&state, &vault, 28, 6, TuiTheme::Monochrome);
+        assert!(
+            empty_narrow.contains("No matching commands"),
+            "{empty_narrow}"
+        );
+        state.handle(key(KeyCode::Esc), &vault);
+        assert!(matches!(state.overlay, Overlay::None));
+
+        // 2. Explicit palette = false disables F5 and hides Palette from Help.
+        state.keymap = Keymap::from_test_config("palette = false\n");
+        assert_eq!(state.handle(key(KeyCode::F(5)), &vault), Action::Continue);
+        assert!(matches!(state.overlay, Overlay::None));
+        state.handle(key(KeyCode::Char('?')), &vault);
+        let help = screen(&state, &vault, 100, 30);
+        assert!(!help.contains("F5   Command Palette"), "{help}");
+        state.handle(key(KeyCode::Esc), &vault);
+
+        // 3. Conflict keymap surfaces exact diagnostic on Settings -> F2 and preserves file on Esc.
+        let conflict = "[keys.normal]\nz = \"view.week\"\n\"z d\" = \"view.day\"\n";
+        fs::write(paths.keymap_path(), conflict).unwrap();
+        state.open_settings(&paths);
+        state.apply_settings(
+            crate::tui::settings::Command::OpenKeyboard,
+            &paths,
+            vault.timezone(),
+        );
+        assert!(
+            state.message.contains("Keymap prefix conflict"),
+            "{}",
+            state.message
+        );
+        let diag_screen = render_themed(&state, &vault, 100, 16, TuiTheme::HighContrast);
+        assert!(
+            diag_screen.contains("Keymap prefix conflict"),
+            "{diag_screen}"
+        );
+        assert_eq!(fs::read_to_string(paths.keymap_path()).unwrap(), conflict);
+
+        // 4. Valid modal keymap reloads live on F5 in Keyboard settings and refuses legacy overwrite.
+        let valid_modal = "[keys.normal]\n\"z w\" = \"view.week\"\n";
+        fs::write(paths.keymap_path(), valid_modal).unwrap();
+        state.apply_settings(
+            crate::tui::settings::Command::Reload,
+            &paths,
+            vault.timezone(),
+        );
+        assert!(state.keymap.is_modal());
+        assert_eq!(
+            state
+                .keymap
+                .command_label(
+                    Mode::Normal,
+                    keymap::KeyScope::View(View::Month),
+                    CommandId::ViewWeek
+                )
+                .as_deref(),
+            Some("z w")
+        );
+        state.apply_settings(
+            crate::tui::settings::Command::Save,
+            &paths,
+            vault.timezone(),
+        );
+        assert!(
+            state.message.contains("edited in keymap.toml"),
+            "{}",
+            state.message
+        );
+        assert_eq!(
+            fs::read_to_string(paths.keymap_path()).unwrap(),
+            valid_modal
+        );
+    }
+
+    #[test]
+    fn work_item_registry_commands_share_dispatch_and_reject_stale_anchors() {
+        let dir = tempfile::tempdir().unwrap();
+        mcbtodo_application::VaultCommands::new(dir.path(), ZONE)
+            .create_work_item(
+                mcbtodo_domain::WorkItem::new(Id::new_v4()),
+                "Native focus check".into(),
+                String::new(),
+            )
+            .unwrap();
+        let mut vault = Workspace::load(dir.path(), ZONE).unwrap();
+        let mut state = State::new("2026-11-20".parse().unwrap());
+        state.switch(View::Outline, &vault);
+        state.row = 0;
+        let _ = session::present(&state, &vault);
+
+        // Shortcut `c`, F4 Context Menu, F5 Palette, and `:work-item complete` emit the exact same Action.
+        let expected = state.handle(key(KeyCode::Char('c')), &vault);
+        let Action::SetWorkItemStatus {
+            id,
+            ref revision,
+            status: WorkItemStatus::Completed,
+        } = expected
+        else {
+            panic!("expected Completed action, got {expected:?}");
+        };
+        let target_id = id;
+        let target_rev = revision.clone();
+
+        type_prompt(&mut state, &vault, "work-item complete");
+        assert_eq!(state.handle(key(KeyCode::Enter), &vault), expected);
+
+        let anchor = CommandAnchor::capture(&state.command_context(&vault));
+        for entry in [EntryPoint::ContextMenu, EntryPoint::Palette] {
+            let (action, eval) =
+                state.activate_anchored_command(CommandId::WorkComplete, entry, &anchor, &vault);
+            assert!(eval.is_enabled());
+            assert_eq!(action, expected);
+        }
+
+        // Cancel is available in ContextMenu/Palette/CommandLine on active item; Reopen is disabled.
+        let ctx = state.command_context(&vault);
+        assert!(evaluate(CommandId::WorkCancel, &ctx).is_enabled());
+        assert_eq!(
+            evaluate(CommandId::WorkReopen, &ctx),
+            Evaluation::Disabled(DisabledReason::WorkStillActive)
+        );
+        type_prompt(&mut state, &vault, "work-item cancel");
+        assert_eq!(
+            state.handle(key(KeyCode::Enter), &vault),
+            Action::SetWorkItemStatus {
+                id: target_id,
+                revision: target_rev.clone(),
+                status: WorkItemStatus::Cancelled,
+            }
+        );
+
+        // External write + reload while F4/F5 is open invalidates the captured anchor.
+        mcbtodo_application::VaultCommands::new(dir.path(), ZONE)
+            .set_work_item_status(target_id, &target_rev, WorkItemStatus::Completed, true)
+            .unwrap();
+        let refreshed = Vault::load(dir.path(), ZONE).unwrap();
+        state.install_vault(&mut vault, refreshed);
+        let (action, eval) = state.activate_anchored_command(
+            CommandId::WorkComplete,
+            EntryPoint::ContextMenu,
+            &anchor,
+            &vault,
+        );
+        assert_eq!(action, Action::Continue);
+        assert_eq!(eval, Evaluation::Disabled(DisabledReason::AnchorChanged));
     }
 }

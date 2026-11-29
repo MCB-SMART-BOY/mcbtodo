@@ -1,7 +1,5 @@
 use chrono::{DateTime, NaiveDate};
-use mcbtodo_domain::{
-    DependencyOperation, WorkItemDependencyEdit, WorkItemPlanningEdit, WorkItemStatus,
-};
+use mcbtodo_domain::{DependencyOperation, WorkItemDependencyEdit, WorkItemPlanningEdit};
 
 use super::{View, creation::Kind, registry::CommandId};
 
@@ -17,14 +15,16 @@ pub(super) enum Command {
     Settings,
     Search(String),
     Registered(CommandId),
+    OpenMenu(CommandId),
+    OpenPrompt,
+    ToggleSelect,
+    Navigate(CommandId),
     View(View),
     Timer(TimerCommand),
     Create(Kind),
     CreateIndependentWorkItem,
-    SetWorkItemStatus(WorkItemStatus),
     EditWorkItemPlanning(WorkItemPlanningEdit),
     EditWorkItemDependency(WorkItemDependencyEdit),
-    WorkItemEvidence,
     WorkQuery(super::work_query::Request),
     WorkBatch(super::work_item_batch::BatchCommand),
     SavedView(super::saved_views::Command),
@@ -53,14 +53,7 @@ impl Command {
             return result.map(Self::Registered);
         }
         match parts.as_slice() {
-            ["q" | "quit"] => Ok(Self::Quit),
-            ["reload"] => Ok(Self::Reload),
-            ["edit"] => Ok(Self::Edit),
-            ["deadline"] => Ok(Self::EditDeadline),
-            ["today"] => Ok(Self::Today),
             ["date", value] => mcbtodo_client::parse_day(value).map(Self::Date),
-            ["help" | "?"] => Ok(Self::Help),
-            ["settings"] => Ok(Self::Settings),
             ["search", query @ ..] if !query.is_empty() => Ok(Self::Search(query.join(" "))),
             ["graph", "add-dependency"] => Ok(Self::GraphDependencies(DependencyOperation::Add)),
             ["graph", "remove-dependency"] => {
@@ -90,12 +83,6 @@ impl Command {
             ["workflow", ..] if parts.len() > 1 => {
                 Err("Usage: workflow refresh|older|trace|approve|reject|step".into())
             }
-            ["time-block"] | ["create", "time-block"] => Ok(Self::TimeBlock),
-            ["reminder"] | ["create", "reminder"] => Ok(Self::Create(Kind::Reminder)),
-            ["create", "project"] => Ok(Self::Create(Kind::Project)),
-            ["create", "task"] => Ok(Self::Create(Kind::Task)),
-            ["create", "work-item" | "workitem"] => Ok(Self::Create(Kind::WorkItem)),
-            ["create", "work-item" | "workitem", "root"] => Ok(Self::CreateIndependentWorkItem),
             ["work-item" | "workitem", "estimate", "clear"] => Ok(Self::EditWorkItemPlanning(
                 WorkItemPlanningEdit::ClearEstimate,
             )),
@@ -120,7 +107,6 @@ impl Command {
                     end: parse(end)?,
                 }))
             }
-            ["work-item" | "workitem", "evidence"] => Ok(Self::WorkItemEvidence),
             [
                 "work-item" | "workitem",
                 operation @ ("add-dependency" | "remove-dependency"),
@@ -138,17 +124,10 @@ impl Command {
                 "add-dependency" | "remove-dependency",
                 ..,
             ] => Err("Usage: work-item add-dependency|remove-dependency PREREQUISITE_UUID".into()),
-            ["work-item" | "workitem", operation] => {
-                let status = match *operation {
-                    "complete" => WorkItemStatus::Completed,
-                    "reopen" => WorkItemStatus::Todo,
-                    "cancel" => WorkItemStatus::Cancelled,
-                    _ => return Err("Usage: work-item complete|reopen|cancel|estimate MINUTES|plan START END|evidence".into()),
-                };
-                Ok(Self::SetWorkItemStatus(status))
-            }
-            ["create", "event"] => Ok(Self::Create(Kind::Event)),
-            ["create", "deadline"] => Ok(Self::Create(Kind::Deadline)),
+            ["work-item" | "workitem", _] => Err(
+                "Usage: work-item complete|reopen|cancel|estimate MINUTES|plan START END|evidence"
+                    .into(),
+            ),
             ["create", ..] => Err(
                 "Usage: create project|task|work-item|event|deadline|reminder|time-block".into(),
             ),

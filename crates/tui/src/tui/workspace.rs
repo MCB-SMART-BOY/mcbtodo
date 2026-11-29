@@ -50,6 +50,13 @@ impl Workspace {
         }
     }
 
+    pub(super) fn cached_outline(&self) -> Option<Rc<[OutlineItem]>> {
+        match self {
+            Self::Local(vault) => Some(project_outline(vault).into()),
+            Self::Daemon { timezone, views } => views.cached_outline(*timezone),
+        }
+    }
+
     pub(super) fn outline_for_action(&self) -> Result<Rc<[OutlineItem]>> {
         match self {
             Self::Local(_) => self.outline(),

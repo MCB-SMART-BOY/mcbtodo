@@ -504,11 +504,21 @@ impl ShortcutForm {
         self.original.value().is_err()
     }
 
+    pub(super) fn invalid_error(&self) -> Option<&anyhow::Error> {
+        self.original.value().err()
+    }
+
     pub(super) fn save(&self, paths: &WorkspacePaths) -> anyhow::Result<bool> {
+        if self.draft.is_modal() {
+            anyhow::bail!("Modal bindings are edited in keymap.toml");
+        }
         self.original.save(paths, &self.draft, Keymap::to_config)
     }
 
     fn handle(&mut self, key: KeyCode) {
+        if self.draft.is_modal() {
+            return;
+        }
         match key {
             KeyCode::Home => self.row = 0,
             KeyCode::End => self.row = Keymap::SHORTCUT_COUNT - 1,

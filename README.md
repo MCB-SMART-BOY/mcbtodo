@@ -53,7 +53,7 @@ mcbtodo-daemon --worker-slots 2
 | `~/.config/mcbtodo/config.toml` | 用户偏好。`timezone` 默认 `UTC`，`home_view` 可设为 `month`（默认）或 `restore_last_view`，`tui_theme` 可设为 `default`、`high-contrast` 或 `monochrome`。Linux 上的 `worker_slots` 是 1 到 4 之间的整数，默认 1。 |
 | `~/.config/mcbtodo/agents.toml` | 可选的工作流 Agent 策略。每条授权绑定能力和发布摘要。 |
 | `~/.config/mcbtodo/codex.toml` | 可选 Codex Provider 配置。包含受保护的可执行路径、能力、指令和输出 schema。 |
-| `~/.config/mcbtodo/keymap.toml` | 可选 TUI 键位覆盖，可在设置页中编辑。未创建时使用内置默认键位。 |
+| `~/.config/mcbtodo/keymap.toml` | 可选 TUI 键位配置（支持旧版 `[keys]` 单键覆盖、新版 `[keys.normal]`/`[keys.select]` 模态与上下文键序列及 `palette` 开关）。未创建时使用内置默认键位。 |
 | `~/.mcbtodo/vault/` | 默认 Vault，存放可直接编辑的 Markdown。 |
 | `~/.mcbtodo/state/` | 计时和工作流 SQLite 状态、提案队列、工作流 revision 快照、进程锁与 Unix socket。工作流产物保存在工作流 SQLite 状态中。 |
 | `~/.mcbtodo/cache/agents/` | 由 `xtask` 生成的 AI 上下文与固定摘要的下载缓存。 |
@@ -70,9 +70,9 @@ mcbtodo-daemon --worker-slots 2
 
 保存修改时会重新生成 TOML，原有注释和排版可能丢失。使用显式 `--vault` 时也可编辑这份用户配置。
 
-设置中按 `F2` 打开键位页。用方向键或 `Tab` 选择动作，直接按下要绑定的字符键，`Delete` 恢复该动作的默认键位。`Enter` 保存并即时应用，`Esc` 放弃键位草稿并返回设置。键位页单独保存到 `keymap.toml`，未修改时保留文件原文或缺省状态。遇到同一作用域内的重复绑定会留在当前页并显示冲突。遇到文件修改冲突时，`F5` 只重读键位页，偏好草稿会保留。
+设置中按 `F2` 打开键位页。旧版 `[keys]` 单键配置可直接在页内编辑：用方向键或 `Tab` 选择动作，直接按下要绑定的字符键，`Delete` 恢复该动作的默认键位，`Enter` 保存并即时应用，`Esc` 放弃键位草稿并返回设置。当 `keymap.toml` 使用新版模态表（`[keys.normal]`、`[keys.select]` 或上下文子表）时，键位页会显示只读提示并禁止覆盖写回，避免丢失多键序列和上下文覆盖；手工编辑 `keymap.toml` 后可在键位页按 `F5` 原地重读并即时生效。
 
-如果手工修改的 `keymap.toml` 无效，TUI 会提示并使用默认键位启动。进入键位页后，可以从默认键位开始编辑，按 `Enter` 替换无效文件，或按 `Esc` 保留原文件。文件无法读取时，键位页会显示错误。恢复文件访问后可在原页按 `F5` 重试，按 `Esc` 回到原先的偏好草稿。
+如果手工修改的 `keymap.toml` 无效或存在冲突（例如前缀冲突、重复绑定、占用保留键、配置受保护的 `keys.insert`/`keys.command` 或未知命令 ID），TUI 会拒绝整份文件、提示并使用默认键位启动。进入设置 `F2` 键位页会显示具体诊断信息，并从默认键位开始草稿；按 `Esc` 保留原文件不变，按 `Enter` 可显式替换为默认配置。文件无法读取时，键位页会显示错误，恢复访问后可按 `F5` 重试。
 
 设置中按 `F3` 打开 Agents，查看已配置的 Provider、默认路由和授权条数。在 Linux 上，如果已配置多个 Provider，用 `↑` / `↓` 选择，按 `Enter` 保存为默认路由。页面会提示此操作将重定向的授权条数。没有指定 Provider 的授权会跟随默认路由，带有 Provider 的授权继续使用指定路由。
 
@@ -122,9 +122,14 @@ Linux 默认 Vault 的 TUI 可分帧接收大型日历查询，完整收到后�
 单独按 `Space` 可浏览操作菜单。方向键滚动，`Home` 和 `End` 跳到首尾，
 `Esc` 返回原视图。`Space u`、`Space t` 等快捷键仍可直接执行。
 
-也可以直接在 `~/.config/mcbtodo/keymap.toml` 中按动作覆盖。
+也可以直接在 `~/.config/mcbtodo/keymap.toml` 中自定义键位。当前同时支持两种格式：
+
+1. **旧版单键格式（继续支持）**：原有 `[keys]` 扁平键名继续直接读取，无需转换，并可继续在设置 `F2` 键位页内编辑和保存：
 
 ```toml
+# 可选：关闭 F5 Command Palette（默认 true）
+palette = true
+
 [keys]
 quit = "Q"
 move_left = "H"
@@ -140,7 +145,45 @@ view_graph = "6"
 view_workflow = "7"
 ```
 
-每个动作接受单个可打印字符，大小写分别绑定。视图键的作用域为 `Space u` 菜单。原默认键在未分配给其他动作时仍可作为快捷键。`Ctrl+C` 始终退出，设置导航和保存键是固定键。`x`、`a`、`d` 保留给 Graph 操作，`v` 保留给选择。手工配置中的绑定冲突、未知动作或无效值会在启动时报告。
+旧版每个动作接受单个可打印字符，大小写分别绑定；视图键的作用域为 `Space u` 菜单，未分配给其他动作的原默认键仍保留为别名。
+
+2. **新版模态键位与命令序列（推荐用于多键序列、命令互换和上下文覆盖）**：使用 `[keys.normal]`、`[keys.select]` 及其上下文子表（`month`、`week`、`day`、`agenda`、`outline`、`graph`、`timeline`、`workflow`、`inbox`、`space`、`views`、`create`、`time`、`proposal-list`、`proposal-detail`、`work-query`、`saved-views`），值为共享 Command Registry 的稳定 `CommandId`。每个绑定支持 1 至 8 个以空格分隔的按键（空格写 `Space`，亦支持 `Enter`、`Tab`、方向键、`Home`、`End`、`PageUp`、`PageDown`、`F1`–`F12` 及单个 Unicode 可打印字符）。
+
+```toml
+palette = true
+
+[keys.normal]
+"z w" = "view.week"
+"z d" = "view.day"
+"z m" = "view.month"
+"帮" = "help.open"
+
+[keys.normal.space]
+o = "menu.views"
+
+[keys.normal.outline]
+C = "work.complete"
+
+[keys.select.month]
+"z w" = "view.agenda"
+```
+
+解析与覆盖规则如下：
+
+- **Normal / Select**：`Select`（日历日期区间选择或 Graph 节点多选）先继承同一作用域的 `Normal` 有效映射，再叠加 `[keys.select]` 与 `[keys.select.<上下文>]`。同层支持互换任意两个命令的键位（例如互换 `q` 与 `r`）。按下多键序列前缀时底栏实时提示可用后续键，按 `Esc` 取消当前序列，输入未绑定后续键则提示 `Unbound sequence ...` 且不误触发其他命令。
+- **Insert / Command**：表单（创建表单、Deadline、TimeBlock、Settings、WorkItem 编辑）、搜索挑选器（`/`、Inbox Project 挑选器）、确认对话（Graph/Workflow/Batch 确认、提案确认）以及 `:` 命令行各自保留局部输入状态；配置 `[keys.insert]` 或 `[keys.command]` 会被拒绝并提示由文本输入组件独占。
+- **保留键与冲突诊断**：`Ctrl+C` 始终退出，`Esc`、`F4`、`F5`、方向键及各视图固定操作键（如 Day/Agenda/Outline 的 `g`、Graph 的 `x`/`a`/`d`、Inbox 的 `t`、Workflow 的 `n`/`w`/`H`/`L`、提案面板导航键）受保护。前缀冲突、同层重复键或重复命令、未知模式/上下文/命令及越界序列都会在加载时给出明确诊断并回退到默认键位。
+- **命令 Palette 与上下文菜单**：按 `F5` 打开可搜索的 Command Palette（可在 `keymap.toml` 顶层设 `palette = false` 关闭），按 `F4` 打开当前上下文动作菜单（提案列表/详情及 Outline 选中 WorkItem）。两者与 Space 菜单、快捷键、`:` 命令行及动态帮助（`?`）共用同一份命令描述符、可用性判断和实时键位投影，并在执行前复验焦点与显示快照。
+
+3. **旧设置显式转换参考**：若希望把旧版 `[keys]` 显式改写为新版模态表，可先备份 `~/.config/mcbtodo/keymap.toml`，再按下表替换为 `[keys.normal]` 与 `[keys.normal.views]`（若两类写法同时存在，旧版 `[keys]` 先作为基线，再叠加模态表且不再保留已移走的旧默认别名）：
+
+| 旧版 `[keys]` 键名 | 新版目标表 | 稳定 `CommandId` |
+| --- | --- | --- |
+| `quit` / `reload` / `edit` / `help` | `[keys.normal]` | `app.quit` / `workspace.reload` / `document.edit` / `help.open` |
+| `move_left` / `move_down` / `move_up` / `move_right` | `[keys.normal]` | `navigation.left` / `navigation.down` / `navigation.up` / `navigation.right` |
+| `select` / `space` / `command` / `picker` | `[keys.normal]` | `mode.select` / `menu.space` / `command.open` / `picker.search` |
+| `view_month` / `view_week` / `view_day` / `view_agenda` | `[keys.normal.views]`（或 `[keys.normal]`） | `view.month` / `view.week` / `view.day` / `view.agenda` |
+| `view_outline` / `view_graph` / `view_timeline` / `view_workflow` | `[keys.normal.views]`（或 `[keys.normal]`） | `view.outline` / `view.graph` / `view.timeline` / `view.workflow` |
 
 按 `/` 可按名称、源文件路径或完整 UUID 搜索 Project 和 WorkItem（包括 v1 Task 与 WorkUnit）。用上下键选择，Enter 切换到 Outline 并聚焦该对象，Esc 取消并保留原焦点。Linux 默认 Vault 的搜索与 Outline 共用同一份服务响应。
 
@@ -158,7 +201,7 @@ view_workflow = "7"
 
 在 TUI 中输入 `:create work-item`，或在创建菜单按 `w`。在 Outline 选中 Project 时创建项目根项，选中 WorkItem、v1 Task 或 v1 WorkUnit 时创建其子项。其他视图默认创建独立根项，也可随时输入 `:create work-item root`。表单显示目标，保存后 Outline 聚焦新 UUID。若目标在表单打开后被修改，提交会保留草稿。请重新打开表单以选用当前 revision。
 
-在 Outline 选中原生 WorkItem 后，可用 `:work-item complete`、`:work-item reopen` 或 `:work-item cancel`。重新打开已完成或已取消的项会把它恢复为 `todo`，保留 UUID。CLI 可用 `vault list-work-items --id <UUID>` 取得 revision，再用 `vault set-work-item-status --id <UUID> --revision <REVISION> --status completed` 提交。重新打开时传 `todo`，取消时传 `cancelled`。遇到过期 revision，先重新读取并确认当前内容。
+在 Outline 选中原生 WorkItem 后，默认按 `c` 可直接完成当前活动项，也可通过 `F4` 上下文菜单、`F5` Command Palette 或命令行 `:work-item complete`、`:work-item reopen`、`:work-item cancel`、`:work-item evidence` 执行同一组注册命令。重新打开已完成或已取消的项会把它恢复为 `todo`，保留 UUID。CLI 可用 `vault list-work-items --id <UUID>` 取得 revision，再用 `vault set-work-item-status --id <UUID> --revision <REVISION> --status completed` 提交。重新打开时传 `todo`，取消时传 `cancelled`。遇到过期 revision，先重新读取并确认当前内容。
 
 原生 WorkItem 的 `depends_on` 可以引用原生项、v1 Task 或 v1 WorkUnit。只有 `completed` 的前置满足依赖。取消的前置仍会阻塞后继，重新打开前置也会重新阻塞尚处于活动状态的后继。父子关系本身不会产生依赖。v1 WorkUnit 的完成仍使用原来的完成路径。
 

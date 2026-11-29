@@ -128,6 +128,10 @@ impl DaemonViews {
         Err(OutlineLoading.into())
     }
 
+    pub(super) fn cached_outline(&self, timezone: Tz) -> Option<Rc<[OutlineItem]>> {
+        self.outline.cached(&timezone).and_then(Result::ok)
+    }
+
     pub(super) fn enable_outline_loader(&mut self) {
         self.outline_loader = Some(RefCell::default());
     }

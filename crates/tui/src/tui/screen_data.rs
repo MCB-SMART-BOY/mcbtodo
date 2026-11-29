@@ -15,8 +15,8 @@ pub(super) enum ScreenData<'a> {
     Main(Result<ViewRows>),
     Space(&'a ReviewViewport, registry::CommandContext),
     Settings(&'a settings::Form),
-    Views(&'a ReviewViewport),
-    Create(&'a ReviewViewport, bool),
+    Views(&'a ReviewViewport, registry::CommandContext),
+    Create(&'a ReviewViewport, registry::CommandContext, bool),
     CreateForm(&'a creation::Form),
     Deadline(&'a deadline::Form),
     TimeBlock(&'a time_block::Form),
@@ -24,8 +24,8 @@ pub(super) enum ScreenData<'a> {
     Picker(&'a str, usize, Result<Vec<picker::Match>>),
     InboxProject(&'a [(Id, String)], usize),
     Proposals(registry::CommandContext),
-    ProposalActions(&'a registry::ProposalActions),
-    Help(&'a ReviewViewport),
+    CommandMenu(&'a registry::CommandMenu, bool),
+    Help(&'a ReviewViewport, registry::CommandContext),
     WorkItemEvidence(&'a ReviewViewport, &'a str),
     WorkQuery(&'a work_query::Panel),
     SavedViews(&'a saved_views::Picker),
@@ -51,12 +51,31 @@ impl<'a> ScreenData<'a> {
             return Self::Main(Ok(ViewRows::Workflow));
         }
         match state.overlay.under_command() {
-            Overlay::None | Overlay::Time => Self::Main(ViewRows::load(state, vault)),
+            Overlay::None | Overlay::Time => {
+                let rows = ViewRows::load(state, vault);
+                if matches!(state.overlay.under_command(), Overlay::None) {
+                    *state.displayed_work.borrow_mut() = match &rows {
+                        Ok(ViewRows::Outline(rows)) => rows.get(state.row).and_then(|row| {
+                            let item = row.work_item.as_ref()?;
+                            Some(registry::WorkFocus {
+                                row: state.row,
+                                id: row.id,
+                                revision: row.revision.clone(),
+                                status: item.status,
+                                source: item.source,
+                            })
+                        }),
+                        _ => None,
+                    };
+                }
+                Self::Main(rows)
+            }
             Overlay::Space(viewport) => Self::Space(viewport, state.command_context(vault)),
             Overlay::Settings(form) => Self::Settings(form),
-            Overlay::Views(viewport) => Self::Views(viewport),
+            Overlay::Views(viewport) => Self::Views(viewport, state.command_context(vault)),
             Overlay::Create(viewport) => Self::Create(
                 viewport,
+                state.command_context(vault),
                 state
                     .selected_project(vault)
                     .is_ok_and(|project| project.is_some()),
@@ -70,11 +89,20 @@ impl<'a> ScreenData<'a> {
             }
             Overlay::InboxProject { row, projects, .. } => Self::InboxProject(projects, *row),
             Overlay::Proposals => Self::Proposals(state.command_context(vault)),
-            Overlay::ProposalActions(menu) => Self::ProposalActions(menu),
+            Overlay::CommandMenu { menu, previous } => {
+                Self::CommandMenu(menu, matches!(**previous, Overlay::Proposals))
+            }
             Overlay::WorkQuery(panel) => Self::WorkQuery(panel),
             Overlay::SavedViews(picker) => Self::SavedViews(picker),
             Overlay::Command { .. } => unreachable!("command prompts never nest"),
-            Overlay::Help(viewport) => Self::Help(viewport),
+            Overlay::Help(viewport) => Self::Help(
+                viewport,
+                registry::CommandContext::from_overlay(
+                    state,
+                    vault,
+                    state.help_origin.as_deref().unwrap_or(&Overlay::None),
+                ),
+            ),
             Overlay::WorkItemEvidence { viewport, text } => Self::WorkItemEvidence(viewport, text),
         }
     }

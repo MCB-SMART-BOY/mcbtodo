@@ -48,29 +48,9 @@ pub(super) struct ScreenChrome {
 
 pub(super) enum ScreenFooter {
     Main(shortcuts::MainHints),
-    Time { can_add_block: bool },
+    Time(Vec<String>),
     Command(String),
     Panel,
-}
-
-impl ScreenFooter {
-    pub(super) fn timer_hint(width: u16, can_add_block: bool) -> &'static str {
-        let (wide, compact) = if can_add_block {
-            (
-                "Esc  b add time block  i status  s start  p pause  x stop",
-                "Esc  b block  i/s/p/x",
-            )
-        } else {
-            (
-                "Esc  i status  s start  p pause  x stop",
-                "Esc  i/s/p/x timer",
-            )
-        };
-        [wide, compact, "Esc  i/s/p/x", "Esc back", "Esc"]
-            .into_iter()
-            .find(|hint| hint.len() < usize::from(width))
-            .unwrap_or_default()
-    }
 }
 
 impl ScreenChrome {
@@ -180,16 +160,77 @@ impl ScreenChrome {
                 timezone.to_string(),
             )
         };
+        use super::{keymap::KeyScope, registry::CommandId};
+        let mode_for_keys = state.selection_mode();
         let footer = match &state.overlay {
             Overlay::None => ScreenFooter::Main(shortcuts::MainHints::project(
                 &state.keymap,
                 state.view,
                 state.calendar_back_view(),
                 state.view.uses_dates() && state.anchor.is_some(),
+                mode_for_keys,
+                state.view == View::Outline
+                    && state.displayed_work.borrow().as_ref().is_some_and(|work| {
+                        work.row == state.row
+                            && work.status.is_active()
+                            && work.source == mcbtodo_domain::WorkItemSource::Native
+                    }),
             )),
-            Overlay::Time => ScreenFooter::Time {
-                can_add_block: state.view.uses_dates(),
-            },
+            Overlay::Time => {
+                let block_key = state
+                    .view
+                    .uses_dates()
+                    .then(|| {
+                        state.keymap.command_label(
+                            mode_for_keys,
+                            KeyScope::Time,
+                            CommandId::CreateTimeBlock,
+                        )
+                    })
+                    .flatten();
+                let timer_actions: Vec<_> = [
+                    CommandId::TimerStatus,
+                    CommandId::TimerStart,
+                    CommandId::TimerPause,
+                    CommandId::TimerStop,
+                ]
+                .into_iter()
+                .filter_map(|id| {
+                    state
+                        .keymap
+                        .command_label(mode_for_keys, KeyScope::Time, id)
+                        .map(|key| (key, id.descriptor().short_label))
+                })
+                .collect();
+                let mut wide = "Esc".to_owned();
+                if let Some(key) = &block_key {
+                    wide.push_str(&format!("  {key} add time block"));
+                }
+                for (key, label) in &timer_actions {
+                    wide.push_str(&format!("  {key} {label}"));
+                }
+                let timer_keys = timer_actions
+                    .iter()
+                    .map(|(key, _)| key.as_str())
+                    .collect::<Vec<_>>()
+                    .join("/");
+                let mut hints = vec![wide];
+                if let Some(key) = &block_key {
+                    if timer_keys.is_empty() {
+                        hints.push(format!("Esc  {key} block"));
+                    } else {
+                        hints.push(format!("Esc  {key} block  {timer_keys}"));
+                    }
+                } else if !timer_keys.is_empty() {
+                    hints.push(format!("Esc  {timer_keys} timer"));
+                }
+                if !timer_keys.is_empty() {
+                    hints.push(format!("Esc  {timer_keys}"));
+                }
+                hints.push("Esc back".into());
+                hints.push("Esc".into());
+                ScreenFooter::Time(hints)
+            }
             Overlay::Command { input, .. } => ScreenFooter::Command(format!(":{input}")),
             _ => ScreenFooter::Panel,
         };
@@ -244,9 +285,11 @@ pub(super) enum Content<'a> {
     TimeBlock(TimeBlockScreenModel<'a>),
     GraphEdit(GraphEditScreenModel<'a>),
     Proposals(ProposalScreenModel<'a>),
-    ProposalActions {
-        labels: Vec<&'static str>,
+    CommandMenu {
+        title: &'static str,
+        labels: Vec<String>,
         selected: usize,
+        query: Option<&'a str>,
     },
     Picker(PickerScreenModel),
     InboxProject(ProjectPickerScreenModel),
@@ -348,6 +391,19 @@ impl<'a> SettingsScreenModel<'a> {
     }
 
     fn keyboard(shortcuts: &settings::ShortcutForm) -> Self {
+        if shortcuts.draft.is_modal() {
+            return Self {
+                panel: " Bindings ",
+                selected: 0,
+                rows: vec![SettingsEntry {
+                    section: None,
+                    label: "Modal bindings",
+                    value: Cow::Borrowed("Edit keymap.toml directly"),
+                    cursor: false,
+                }],
+                hints: ["F5 reload  Esc back", "F5 Esc", "Esc"],
+            };
+        }
         Self {
             panel: " Bindings ",
             selected: shortcuts.row,
@@ -587,7 +643,11 @@ impl<'a> ScreenModel<'a> {
                 Content::ViewError { .. } => hints.visible(width, height, true),
                 _ => hints.visible(width, height, false),
             },
-            ScreenFooter::Time { can_add_block } => ScreenFooter::timer_hint(width, *can_add_block),
+            ScreenFooter::Time(hints) => hints
+                .iter()
+                .map(String::as_str)
+                .find(|hint| Line::raw(*hint).width() < usize::from(width))
+                .unwrap_or_default(),
             ScreenFooter::Command(input) => input,
             ScreenFooter::Panel if matches!(self.content, Content::ViewError { .. }) => {
                 "Esc cancel"
@@ -611,36 +671,19 @@ impl<'a> ScreenModel<'a> {
             ScreenData::Space(viewport, context) => Content::Menu {
                 title: " Actions ",
                 viewport,
-                text: shortcuts::space(
-                    &state.keymap,
-                    state.view.uses_dates() || state.view == View::Outline,
-                    &context,
-                ),
+                text: shortcuts::space(&state.keymap, &context),
             },
             ScreenData::Settings(form) => Content::Settings(SettingsScreenModel::project(form)),
-            ScreenData::Views(viewport) => Content::Menu {
+            ScreenData::Views(viewport, context) => Content::Menu {
                 title: " Switch view ",
                 viewport,
-                text: shortcuts::views(&state.keymap, state.view),
+                text: shortcuts::views(&state.keymap, &context),
             },
-            ScreenData::Create(viewport, can_create_task) => {
-                let mut options = vec![
-                    "p  Project",
-                    "w  WorkItem",
-                    "e  All-day event",
-                    "d  Deadline",
-                    "r  Reminder",
-                    "b  Time block",
-                ];
-                if can_create_task {
-                    options.insert(1, "t  Task in selected Project");
-                }
-                Content::Menu {
-                    title: " Create ",
-                    viewport,
-                    text: options.join("\n"),
-                }
-            }
+            ScreenData::Create(viewport, context, can_create_task) => Content::Menu {
+                title: " Create ",
+                viewport,
+                text: shortcuts::create(&state.keymap, &context, can_create_task),
+            },
             ScreenData::CreateForm(form) => {
                 Content::CreateForm(CreationScreenModel::from_form(form))
             }
@@ -674,13 +717,26 @@ impl<'a> ScreenModel<'a> {
                 &context,
                 &state.keymap,
             )),
-            ScreenData::ProposalActions(menu) => Content::ProposalActions {
-                labels: menu.entries.iter().map(|entry| entry.title).collect(),
+            ScreenData::CommandMenu(menu, proposals) => Content::CommandMenu {
+                title: match menu.entry_point {
+                    super::registry::EntryPoint::Palette => " Command Palette ",
+                    _ if proposals => " Proposal actions ",
+                    _ => " Context actions ",
+                },
+                labels: menu
+                    .matches()
+                    .map(|entry| match &entry.binding {
+                        Some(key) => format!("{} · {key}", entry.title),
+                        None => entry.title.to_owned(),
+                    })
+                    .collect(),
                 selected: menu.selected,
+                query: (menu.entry_point == super::registry::EntryPoint::Palette)
+                    .then_some(menu.query.as_str()),
             },
-            ScreenData::Help(viewport) => Content::Help {
+            ScreenData::Help(viewport, context) => Content::Help {
                 viewport,
-                text: shortcuts::help(&state.keymap).join("\n"),
+                text: shortcuts::help(&state.keymap, &context).join("\n"),
             },
             ScreenData::WorkQuery(panel) if panel.batch.is_some() => {
                 Content::WorkItemBatch(panel.batch.as_deref().expect("batch review"))

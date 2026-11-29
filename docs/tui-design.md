@@ -78,19 +78,26 @@ Enter. The command prompt keeps the current list or detail visible. Esc
 returns to the same selection or preview. To refresh or open a different
 proposal from a detail, return to the list first. Use `a` or `x` in an eligible
 detail to act on the proposal. `:proposal approve` and `:proposal reject`
-use those same detail actions. These five proposal review actions share stable
-`CommandId` descriptors (`proposal.open`, `proposal.refresh`, `proposal.review`,
-`proposal.approve`, `proposal.reject`) in the TUI command registry. Shortcuts,
-Space, `F4` Proposal actions, and command-line aliases evaluate the same
-in-memory context and pass resolved arguments to the existing TUI actions.
-Footer hints use the same eligibility and fit by Unicode display width.
+use those same detail actions. Proposal review actions, global navigation/app
+commands, view switches, Space/Views/Create/Time menus, creation forms, timer
+controls, and Outline native WorkItem actions (`work.complete`, `work.reopen`,
+`work.cancel`, `work.evidence`) share stable `CommandId` descriptors in the TUI
+command registry. Shortcuts, Space menus, `F4` Context actions, the toggleable
+`F5` Command Palette (`palette = true|false` in `keymap.toml`), and command-line
+aliases evaluate the same in-memory context and pass resolved arguments to the
+existing TUI actions. Footer hints and dynamic Help use the same eligibility
+and effective key bindings, fitting by Unicode display width.
 
-In the proposal panel, `F4` lists the actions available for the current list
-or detail. Use arrows or `j`/`k` to choose, a fresh Enter to run, and Esc to
-return to the panel. A list review binds the selected UUID. A decision binds
-the displayed snapshot. If the selection or snapshot changes while the menu
-is open, reopen the menu to use the new context. A future palette can reuse
-the same descriptors, filtered entries, and anchor validation.
+In the proposal panel or on an eligible Outline WorkItem, `F4` lists the
+context actions available for the current selection or detail. `F5` opens the
+Command Palette (unless disabled by `palette = false`), allowing keyboard
+filtering across stable IDs, titles, descriptions, and aliases with right-aligned
+query display on narrow screens (such as 28×6). Use arrows (or `j`/`k` in
+context menus) to choose, a fresh Enter to run, and Esc to return. A proposal
+list review binds the selected UUID; a proposal decision binds the displayed
+snapshot; a WorkItem command binds the focused UUID and revision. If the
+selection, snapshot, or Vault changes while the menu or palette is open,
+activation is rejected with zero writes and asks you to reopen the menu.
 
 Approval shows the record from the detail again
 and asks you to type `apply`. The queue checks that same record under its
@@ -143,17 +150,24 @@ rows. The global picker accepts exact UUIDs and focuses the matching Outline row
 time and tags as secondary metadata. The project picker shows Escape first
 in its footer and skips the assignment hint when no project is available.
 
-Shortcut text is projected through the same `Keymap` used to normalize input.
-The main footer, action menu, view selector, help overlay, and Workflow footer
-reflect user-configured movement, menu, search, reload, help, quit, and view
-keys. The main footer chooses a complete group using displayed column width,
-including wide characters in configured keys. `Space` opens the scrollable
-action menu. Home and End jump to its first and last entries, and Esc
+Shortcut text is projected through the same `Keymap` and modal binding tables
+used to resolve input. The main footer, Space action menu, view selector,
+creation menu, timer footer, dynamic help overlay, `F4` context menu, `F5`
+Command Palette, and Workflow footer reflect user-configured keys in the active
+mode (`Normal` or `Select`) and context. Multi-key sequences (1–8
+whitespace-separated strokes) display live prefix continuations in the feedback
+row, cancel cleanly on `Esc`, and report `Unbound sequence ...` on a miss
+without leaking to fallback handlers. `Insert` (forms) and `Command` (`:`
+prompt), as well as pickers and confirmation dialogs, retain local input
+ownership; `[keys.insert]` and `[keys.command]` tables are rejected with an
+explicit diagnostic. The main footer chooses a complete group using displayed
+column width, including wide characters in configured keys. `Space` opens the
+scrollable action menu. Home and End jump to its first and last entries, and Esc
 returns to the current view. Direct keys work at each scroll position.
-The selector opens from the main menu with `u`. It shows each view on
-its own scrollable row, marks the current view, and keeps `Esc back` in the
-footer. Press a displayed shortcut to switch directly. Escape returns to
-the main menu.
+The selector opens from the main menu with `u` (or its remapped `menu.views`
+key). It shows each view on its own scrollable row, marks the current view, and
+keeps `Esc back` in the footer. Press a displayed shortcut to switch directly.
+Escape returns to the main menu.
 
 The action menu opens Settings with Enter. The command prompt also accepts
 `:settings`. General contains timezone and home view. Appearance contains
@@ -222,11 +236,18 @@ bindings.
 F5 reloads the focused Keyboard page independently of the preferences draft.
 
 The TUI starts with default shortcuts and shows a notice if it cannot load
-the optional keymap. A readable but invalid keymap opens the Keyboard page
-with a default draft and an explicit `Enter replace` action. Escape leaves
-the original bytes intact. When the keymap cannot be read, Keyboard opens in
-info mode with the cause and a retry hint. F5 retries the read in place.
-Escape returns to the preferences draft.
+the optional keymap (including prefix conflicts, same-layer duplicates,
+reserved keys, protected `keys.insert`/`keys.command` tables, or unknown
+command IDs). A readable but invalid keymap opens the Keyboard page with the
+exact conflict diagnostic, a default draft, and an explicit `Enter replace`
+action; Escape leaves the original bytes intact. When `keymap.toml` contains
+modal tables (`[keys.normal]`/`[keys.select]` or context subtables), Keyboard
+displays a read-only notice directing edits to `keymap.toml`, refuses legacy
+overwrite on `Enter`, and applies updated modal bindings live on `F5` reload.
+Legacy flat `[keys]` files remain readable and editable in Keyboard, preserving
+an explicit `palette = false` setting on save. When the keymap cannot be read,
+Keyboard opens in info mode with the cause and a retry hint. F5 retries the
+read in place. Escape returns to the preferences draft.
 
 Preferences, shortcuts, Agent routing, and Codex parameters use the same
 platform config writer. The writer compares the original file text, including

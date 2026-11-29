@@ -2,8 +2,8 @@ use ratatui::text::Line;
 
 use super::super::{
     View,
-    keymap::{Action::*, Keymap},
-    registry::{self, CommandId},
+    keymap::{Action::*, KeyScope, Keymap},
+    registry::{self, CommandId, Mode},
 };
 
 pub(in crate::tui) struct MainHints {
@@ -24,10 +24,9 @@ impl MainHints {
         view: View,
         back: Option<View>,
         has_anchor: bool,
+        mode: Mode,
+        can_complete: bool,
     ) -> Self {
-        let help = keys.label(Help);
-        let menu_key = keys.label(Space);
-        let menu = format!("{menu_key} menu  {help} help");
         let esc_action = back.filter(|_| view.uses_dates()).map(|parent| {
             if has_anchor {
                 "Esc clear".to_owned()
@@ -35,6 +34,53 @@ impl MainHints {
                 format!("Esc {}", parent.label())
             }
         });
+        let lookup = |id| keys.command_label(mode, KeyScope::View(view), id);
+        let hint = |id, label| lookup(id).map(|key| format!("{key} {label}"));
+        let help = hint(CommandId::Help, "help").unwrap_or_default();
+        let menu = [hint(CommandId::MainMenu, "menu"), Some(help.clone())]
+            .into_iter()
+            .flatten()
+            .filter(|label| !label.is_empty())
+            .collect::<Vec<_>>()
+            .join("  ");
+        if keys.is_modal() {
+            let graph = matches!(view, View::Day | View::Agenda | View::Outline)
+                .then_some("g Graph".to_owned());
+            let compact = [
+                esc_action.clone(),
+                can_complete
+                    .then(|| hint(CommandId::WorkComplete, "complete"))
+                    .flatten(),
+                graph,
+                Some(menu.clone()),
+            ]
+            .into_iter()
+            .flatten()
+            .filter(|label| !label.is_empty())
+            .collect::<Vec<_>>()
+            .join("  ");
+            let wide = [
+                Some(compact.clone()),
+                hint(CommandId::Prompt, "command"),
+                keys.palette.then_some("F5 Palette".into()),
+            ]
+            .into_iter()
+            .flatten()
+            .filter(|label| !label.is_empty())
+            .collect::<Vec<_>>()
+            .join("  ");
+            return Self {
+                help,
+                menu,
+                back_menu: None,
+                back_only: esc_action,
+                compact_narrow: None,
+                compact,
+                medium: None,
+                wide,
+                full_week: None,
+            };
+        }
         let (back_menu, back_only, compact_narrow, medium) = match esc_action.as_deref() {
             Some(esc) => (
                 Some(format!("{esc}  {menu}")),
@@ -44,16 +90,26 @@ impl MainHints {
             ),
             None => (None, None, None, None),
         };
+        let complete_hint = can_complete
+            .then(|| hint(CommandId::WorkComplete, "complete"))
+            .flatten();
         Self {
             menu,
             help,
             back_menu,
             back_only,
             compact_narrow,
-            compact: main(keys, view, esc_action.as_deref(), true, false),
+            compact: main(keys, view, esc_action.as_deref(), true, false, None),
             medium,
-            wide: main(keys, view, esc_action.as_deref(), false, false),
-            full_week: (view == View::Week).then(|| main(keys, view, None, false, true)),
+            wide: main(
+                keys,
+                view,
+                esc_action.as_deref(),
+                false,
+                false,
+                complete_hint.as_deref(),
+            ),
+            full_week: (view == View::Week).then(|| main(keys, view, None, false, true, None)),
         }
     }
 
@@ -105,7 +161,14 @@ fn medium_hint(keys: &Keymap, view: View, esc: &str) -> Option<String> {
     }
 }
 
-fn main(keys: &Keymap, view: View, esc: Option<&str>, compact: bool, full_week: bool) -> String {
+fn main(
+    keys: &Keymap,
+    view: View,
+    esc: Option<&str>,
+    compact: bool,
+    full_week: bool,
+    complete: Option<&str>,
+) -> String {
     let menu = keys.label(Space);
     let help = keys.label(Help);
     let horizontal = keys.horizontal_label();
@@ -150,9 +213,12 @@ fn main(keys: &Keymap, view: View, esc: Option<&str>, compact: bool, full_week: 
                 "{prefix}{horizontal} date  {vertical} entry  g Graph  {edit} edit  {menu} menu"
             )
         }
-        View::Outline => {
-            format!("{vertical} move  g Graph  {edit} edit  {search} search  {menu} menu")
-        }
+        View::Outline => match complete {
+            Some(complete) => {
+                format!("{vertical} move  g Graph  {complete}  {edit} edit  {menu} menu")
+            }
+            None => format!("{vertical} move  g Graph  {edit} edit  {search} search  {menu} menu"),
+        },
         View::Graph => {
             format!(
                 "{vertical} nodes  {horizontal} edges  {select}/x select  {edit} edit  {menu} menu"
@@ -164,40 +230,173 @@ fn main(keys: &Keymap, view: View, esc: Option<&str>, compact: bool, full_week: 
     }
 }
 
-pub(in crate::tui) fn space(
+fn menu(
     keys: &Keymap,
-    can_create: bool,
-    context: &registry::CommandContext,
+    ctx: &registry::CommandContext,
+    order: &[CommandId],
+    format: impl Fn(&registry::MenuEntry, &str) -> String,
 ) -> String {
-    let create = if can_create { "c create\n" } else { "" };
-    let proposals = registry::space_menu_entry(keys, context);
-    let reload = keys.label(Reload);
-    let help = keys.label(Help);
-    format!(
-        "{create}Enter settings\nd deadline\nu switch view\nt time operations\n{proposals}{reload} reload\n{help} help"
+    let entries = registry::available_entries(registry::EntryPoint::SpaceMenu, ctx, keys);
+    let mut lines = Vec::new();
+    for id in order {
+        if let Some(entry) = entries.iter().find(|entry| entry.id == *id)
+            && let Some(key) = &entry.binding
+        {
+            lines.push(format(entry, key));
+        }
+    }
+    for entry in entries.iter().filter(|entry| !order.contains(&entry.id)) {
+        if let Some(key) = &entry.binding {
+            lines.push(format(entry, key));
+        }
+    }
+    lines.retain(|line| !line.is_empty());
+    lines.join("\n")
+}
+
+pub(in crate::tui) fn space(keys: &Keymap, context: &registry::CommandContext) -> String {
+    use CommandId as Id;
+    menu(
+        keys,
+        context,
+        &[
+            Id::MenuCreate,
+            Id::Settings,
+            Id::Deadline,
+            Id::MenuViews,
+            Id::MenuTime,
+            Id::ProposalOpen,
+            Id::Reload,
+            Id::Help,
+        ],
+        |entry, key| {
+            let label = if entry.id == Id::ProposalOpen {
+                entry.title
+            } else {
+                entry.short_label
+            };
+            let label = match entry.id {
+                Id::MenuViews | Id::MenuTime => entry.title,
+                _ => label,
+            };
+            format!("{key} {label}")
+        },
     )
 }
 
-pub(in crate::tui) fn views(keys: &Keymap, current: View) -> String {
-    [
-        (View::Month, keys.label(ViewMonth)),
-        (View::Week, keys.label(ViewWeek)),
-        (View::Day, keys.label(ViewDay)),
-        (View::Agenda, keys.label(ViewAgenda)),
-        (View::Timeline, keys.label(ViewTimeline)),
-        (View::Outline, keys.label(ViewOutline)),
-        (View::Graph, keys.label(ViewGraph)),
-        (View::Inbox, "i".into()),
-        (View::Workflow, keys.label(ViewWorkflow)),
-    ]
-    .map(|(view, key)| {
-        let suffix = if view == current { " · current" } else { "" };
-        format!("{key} {}{suffix}", view.label())
-    })
-    .join("\n")
+pub(in crate::tui) fn views(keys: &Keymap, context: &registry::CommandContext) -> String {
+    use CommandId as Id;
+    menu(
+        keys,
+        context,
+        &[
+            Id::ViewMonth,
+            Id::ViewWeek,
+            Id::ViewDay,
+            Id::ViewAgenda,
+            Id::ViewTimeline,
+            Id::ViewOutline,
+            Id::ViewGraph,
+            Id::ViewInbox,
+            Id::ViewWorkflow,
+        ],
+        |entry, key| {
+            let suffix = if entry.title == context.view.label() {
+                " · current"
+            } else {
+                ""
+            };
+            format!("{key} {}{suffix}", entry.title)
+        },
+    )
 }
 
-pub(in crate::tui) fn help(keys: &Keymap) -> Vec<String> {
+pub(in crate::tui) fn create(
+    keys: &Keymap,
+    context: &registry::CommandContext,
+    can_create_task: bool,
+) -> String {
+    use CommandId as Id;
+    menu(
+        keys,
+        context,
+        &[
+            Id::CreateProject,
+            Id::CreateTask,
+            Id::CreateWorkItem,
+            Id::CreateEvent,
+            Id::CreateDeadline,
+            Id::CreateReminder,
+            Id::CreateTimeBlock,
+        ],
+        |entry, key| {
+            if entry.id == Id::CreateTask && !can_create_task {
+                String::new()
+            } else {
+                format!("{key}  {}", entry.title)
+            }
+        },
+    )
+}
+
+pub(in crate::tui) fn help(keys: &Keymap, ctx: &registry::CommandContext) -> Vec<String> {
+    use registry::EntryPoint;
+    let extra = || {
+        let mode = format!("{:?}", ctx.mode);
+        let mut lines = vec![format!("{mode} · {} · {:?}", ctx.view.label(), ctx.context)];
+        if keys.palette {
+            lines.push("F5   Command Palette".into());
+        }
+        for descriptor in registry::descriptors() {
+            let shortcut =
+                crate::tui::keymap::entry_label(keys, ctx, EntryPoint::Shortcut, descriptor.id);
+            let binding = if shortcut.is_some() {
+                shortcut
+            } else {
+                crate::tui::keymap::entry_label(keys, ctx, EntryPoint::Palette, descriptor.id)
+            };
+            let eval_ctx;
+            let eval_target = if ctx.context == registry::ContextKind::Main
+                && matches!(
+                    descriptor.id,
+                    CommandId::MenuViews | CommandId::MenuCreate | CommandId::MenuTime
+                ) {
+                eval_ctx = registry::CommandContext {
+                    context: registry::ContextKind::SpaceMenu,
+                    ..ctx.clone()
+                };
+                &eval_ctx
+            } else {
+                ctx
+            };
+            let result = registry::evaluate(descriptor.id, eval_target);
+            // Report local bindings even when the currently selected record disables them.
+            if let Some(binding) = binding {
+                let suffix = match result {
+                    registry::Evaluation::Disabled(reason) => format!(" · {}", reason.message()),
+                    _ => String::new(),
+                };
+                lines.push(format!("{binding}   {}{suffix}", descriptor.description));
+            }
+        }
+        lines
+    };
+    if keys.is_modal() {
+        let mut lines = extra();
+        lines.extend([
+            "Esc   Cancel a sequence, clear selection or return".into(),
+            "F4   Actions on the current WorkItem or proposal".into(),
+            "↑↓   Navigate panels and pickers".into(),
+            "Command: work-item plan START END (RFC 3339)".into(),
+        ]);
+        lines.extend(registry::descriptors().iter().filter_map(|descriptor| {
+            let alias = descriptor.aliases.first()?;
+            registry::evaluate(descriptor.id, ctx)
+                .is_enabled()
+                .then(|| format!(":{alias}   {}", descriptor.description))
+        }));
+        return lines;
+    }
     let [
         search,
         menu,
@@ -234,7 +433,7 @@ pub(in crate::tui) fn help(keys: &Keymap) -> Vec<String> {
     .map(|action| keys.label(action));
     let vertical = keys.vertical_label();
     let horizontal = keys.horizontal_label();
-    vec![
+    let mut lines = vec![
         format!("{search}   Search Projects and WorkItems; Enter focuses in Outline"),
         format!(
             "{menu} u {month}/{week}/{day}/{agenda}/{outline}/{graph}/{workflow}/i   Switch views"
@@ -249,7 +448,9 @@ pub(in crate::tui) fn help(keys: &Keymap) -> Vec<String> {
         format!("{menu} Enter   Settings"),
         format!(
             "{command}   view, search, timer, workflow, {}, date, today, reload, quit",
-            CommandId::ProposalOpen.primary_alias()
+            CommandId::ProposalOpen
+                .primary_alias()
+                .expect("proposal command alias")
         ),
         registry::proposal_actions_help_line(keys),
         "F4   Actions on the current proposal list or detail".into(),
@@ -298,5 +499,11 @@ pub(in crate::tui) fn help(keys: &Keymap) -> Vec<String> {
         format!("{command}saved-view update NAME [| JSON]   Edit the open saved query"),
         format!("{command}saved-view remove   Remove the open saved query"),
         format!("{quit}   Quit"),
-    ]
+    ];
+    if ctx.view == View::Outline {
+        lines.splice(0..0, extra());
+    } else if keys.palette {
+        lines.insert(13, "F5   Command Palette".into());
+    }
+    lines
 }

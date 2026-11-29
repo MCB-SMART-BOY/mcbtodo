@@ -255,11 +255,11 @@ Workflow 的分页、轨迹步骤和审批预览共用一个后台读取槽。�
 
 ### 命令与事件
 
-提案审阅是 [TUI Command Registry](../crates/tui/src/tui/registry.rs) 的首个命令族。
-稳定 `CommandId` 与描述符统一快捷键、Space、`F4` 上下文菜单和 `:` 命令的派发。
-纯内存求值检查输入所有者、模式、视图和提案状态，将选中的 UUID 或当前详情快照绑定到
-原有 `Action`。上下文菜单和后续 Palette 共用候选项筛选与焦点复验。队列访问、交互确认、
-revision 检查与 IPC 仍由原有会话和客户端路径处理。
+[TUI Command Registry](../crates/tui/src/tui/registry.rs) 统一管理提案审阅、全局应用动作、视图切换、菜单入口、创建表单、计时器以及原生 WorkItem 生命周期/Evidence 命令。
+稳定 `CommandId` 与描述符统一快捷键、Space、`F4` 上下文菜单、`F5` Command Palette 和 `:` 命令的派发。
+纯内存求值检查输入所有者、模式（`Normal`、`Select`、`Insert`、`Command`）、视图、上下文和目标状态，将选中的提案 UUID、当前详情快照或显示的 WorkItem（UUID + revision）绑定到 `Action` 或类型化 `Command`。
+`F4` 上下文菜单与可开关的 `F5` Command Palette 共用候选项筛选、动态键位投影与焦点锚点复验；若菜单打开期间焦点或底层快照变化，激活会拒绝执行并提示重新打开。
+[模态键位编译器](../crates/tui/src/tui/keymap/modal.rs) 在保留旧版 `[keys]` 兼容的同时，支持 `[keys.normal]`、`[keys.select]` 及其上下文子表、多键序列解析、前缀/保留键/重复绑定冲突诊断，以及动态帮助与页脚提示投影。表单、挑选器、确认对话框和命令行保留各自局部输入状态。提案队列锁、交互确认、revision 检查与 IPC 仍由原有会话、应用层和客户端路径处理。
 
 TUI 的快捷键、菜单和 `:` 命令逐步映射到同一组类型化动作。比如 `:view workflow`
 和视图菜单调用相同的视图切换。`:create` 的各个子命令与创建菜单共享表单入口，
@@ -480,7 +480,7 @@ Linux Daemon 每次接纳一条本机 IPC 连接。该连接的线程负责同 U
 | `~/.config/mcbtodo/config.toml` | 日历显示时区、首页策略和 TUI 主题。省略字段时使用 `AppConfig` 的默认值。`--timezone` 可覆盖指定客户端的投影时区。 |
 | `~/.config/mcbtodo/agents.toml` | 本机 Agent 适配器的能力、发布摘要、调用时限和可选的结果字节额度。 |
 | `~/.config/mcbtodo/codex.toml` | 可选 Codex 后端的可执行路径、单一能力、指令与输出 schema。备份恢复后单独配置。 |
-| `~/.config/mcbtodo/keymap.toml` | TUI 全局导航和视图切换键位覆盖。 |
+| `~/.config/mcbtodo/keymap.toml` | TUI 键位覆盖（支持旧版 `[keys]` 单键映射、模态/上下文多键序列及 `palette` 开关）。 |
 | `~/.mcbtodo/vault/` | 默认 Markdown Vault 与该 Vault 的完成事件日志。 |
 | `~/.mcbtodo/state/` | 专注与工作流 SQLite 库、已发布 revision、私有提案和本机运行文件。Daemon socket 与进程锁也在此目录。 |
 | `~/.mcbtodo/state/last-view` | 仅在 `home_view = "restore_last_view"` 时使用的最近一次正常 TUI 视图。缺失或值未知时从 Month 启动。 |

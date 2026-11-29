@@ -96,16 +96,46 @@ pub(super) fn draw(frame: &mut Frame<'_>, model: &ScreenModel<'_>, theme: Theme)
             viewport.draw(frame, body, title, text, theme);
             "Esc back  ↑↓ scroll"
         }
-        Content::ProposalActions { labels, selected } => {
+        Content::CommandMenu {
+            title,
+            labels,
+            selected,
+            query,
+        } => {
+            let mut entries = body;
+            if let Some(query) = query
+                && body.height > 0
+            {
+                // Keep one results row available even at 28×6.
+                let mut prompt = Line::raw(format!("> {query}"));
+                if prompt.width() > usize::from(body.width) {
+                    prompt = prompt.right_aligned();
+                }
+                let prompt_row = Rect { height: 1, ..body };
+                frame.render_widget(prompt.style(theme.focus()), prompt_row);
+                entries.y = entries.y.saturating_add(1);
+                entries.height = entries.height.saturating_sub(1);
+            }
             render_list(
                 frame,
-                body,
-                labels.iter().copied().map(ListItem::new).collect(),
+                entries,
+                if labels.is_empty() {
+                    vec![ListItem::new("No matching commands")]
+                } else {
+                    labels
+                        .iter()
+                        .map(|label| ListItem::new(label.as_str()))
+                        .collect()
+                },
                 *selected,
-                theme.panel(" Proposal actions "),
+                theme.panel(*title),
                 theme,
             );
-            "Enter run  Esc back"
+            if query.is_some() {
+                "Enter run  Esc back  ↑↓"
+            } else {
+                "Enter run  Esc back"
+            }
         }
         Content::Settings(settings) => {
             draw_settings(frame, body, settings, theme);
