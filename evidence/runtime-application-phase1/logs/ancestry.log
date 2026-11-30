@@ -1,0 +1,43 @@
+command: bash -e -o pipefail -c $'\n            date --iso-8601=seconds\n            uname -sm\n            rustc -Vv\n            rustup target list --installed\n            bwrap --version\n            nu --version\n            git log -6 --format="%H %P %s"\n            git merge-base --is-ancestor 5c516482dde1f196ae536baa1ebad365e84badde 9c04995fb905c780e35571b5bec3f61ce3330d07\n            git merge-base --is-ancestor 9c04995fb905c780e35571b5bec3f61ce3330d07 857c7993e28795c1f5d449c624d68e070dcc7355\n            git rev-parse main origin/main\n            git diff --name-status 1007944..HEAD\n            git diff --exit-code 1007944..HEAD -- crates/application crates/workflow crates/protocol apps/mcbtodo apps/mcbtodo-worker crates/client crates/tui Cargo.lock\n            git diff --exit-code a429008..HEAD -- crates/protocol\n            git status --porcelain --untracked-files=all --ignored -- examples/vault tests/fixtures/vault tests/fixtures/workflow-history\n            git diff --check a429008..HEAD\n        '
+2026-11-25T20:49:23+08:00
+Linux aarch64
+rustc 1.100.0 (0ef1bc386 2026-11-09)
+binary: rustc
+commit-hash: 0ef1bc386059596dada8fb65b50425aab2ea637a
+commit-date: 2026-11-09
+host: aarch64-unknown-linux-gnu
+release: 1.100.0
+LLVM version: 23.1.5
+aarch64-apple-darwin
+aarch64-unknown-linux-gnu
+riscv64gc-unknown-none-elf
+x86_64-pc-windows-msvc
+x86_64-unknown-linux-gnu
+bubblewrap 0.13.1
+0.117.0
+857c7993e28795c1f5d449c624d68e070dcc7355 9c04995fb905c780e35571b5bec3f61ce3330d07 refactor(daemon): extract workspace snapshot service
+9c04995fb905c780e35571b5bec3f61ce3330d07 5c516482dde1f196ae536baa1ebad365e84badde refactor(daemon): extract bounded workflow scheduler
+5c516482dde1f196ae536baa1ebad365e84badde 100794459551e92c3f421f953a22c93406214baf refactor(daemon): extract worker supervisor
+100794459551e92c3f421f953a22c93406214baf cf7c89cf11ed30da95a7db3260cf841f3da0489b Exercise the Inbox Vault journey across CLI, MCP and TUI
+cf7c89cf11ed30da95a7db3260cf841f3da0489b a429008d03c11e425aaf3b9b6039a5a93baa5244 Preserve published workflow semantics with a historical Vault regression
+a429008d03c11e425aaf3b9b6039a5a93baa5244 b895c97738dd6daa413d5ca0437342ce7a03b46c feat: unify proposal decision commands
+a429008d03c11e425aaf3b9b6039a5a93baa5244
+a429008d03c11e425aaf3b9b6039a5a93baa5244
+M	.agents/workflows/architecture-evolution.md
+M	.agents/workflows/ports.md
+M	README.md
+M	apps/mcbtodo-daemon/src/main.rs
+M	apps/mcbtodo-daemon/src/runtime.rs
+M	apps/mcbtodo-daemon/src/runtime_tests.rs
+A	apps/mcbtodo-daemon/src/scheduler.rs
+A	apps/mcbtodo-daemon/src/scheduler_tests.rs
+M	apps/mcbtodo-daemon/src/server.rs
+A	apps/mcbtodo-daemon/src/worker_supervisor.rs
+A	apps/mcbtodo-daemon/src/workspace_service.rs
+A	apps/mcbtodo-daemon/src/workspace_service_tests.rs
+A	apps/mcbtodo-daemon/tests/workspace_service.rs
+M	crates/ports/src/workflow.rs
+M	crates/storage-sqlite/src/schedule_store.rs
+M	docs/architecture-assessment.md
+M	docs/architecture.md
+exit=0

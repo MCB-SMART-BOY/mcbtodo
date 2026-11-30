@@ -1,0 +1,9 @@
+command: bash -e -o pipefail -c $'\n            mkdir -p target/phase1-release/extracted\n            sha256sum target/phase1-release/mcbtodo-linux-aarch64.tar.gz\n            tar -xzf target/phase1-release/mcbtodo-linux-aarch64.tar.gz -C target/phase1-release/extracted\n            cmp apps/mcbtodo-daemon/assets/mcbtodo-daemon.service target/phase1-release/extracted/usr/lib/systemd/user/mcbtodo-daemon.service\n            cmp LICENSE target/phase1-release/extracted/usr/share/licenses/mcbtodo/LICENSE\n            file target/phase1-release/extracted/usr/bin/mcbtodo*\n            sha256sum target/phase1-release/extracted/usr/bin/mcbtodo*\n        '
+a4fdfbd8073a384fd36953c87150194e679058b451a0585608117b1af4c9b048  target/phase1-release/mcbtodo-linux-aarch64.tar.gz
+target/phase1-release/extracted/usr/bin/mcbtodo:        ELF 64-bit LSB pie executable, ARM aarch64, version 1 (SYSV), dynamically linked, interpreter /lib/ld-linux-aarch64.so.1, BuildID[sha1]=8941bf2aa082103e96bdfcadc7f480598f0089a6, for GNU/Linux 3.7.0, not stripped
+target/phase1-release/extracted/usr/bin/mcbtodo-daemon: ELF 64-bit LSB pie executable, ARM aarch64, version 1 (SYSV), dynamically linked, interpreter /lib/ld-linux-aarch64.so.1, BuildID[sha1]=6ab07142df604442d746cf0edc6cc24018e102a0, for GNU/Linux 3.7.0, not stripped
+target/phase1-release/extracted/usr/bin/mcbtodo-worker: ELF 64-bit LSB pie executable, ARM aarch64, version 1 (SYSV), dynamically linked, interpreter /lib/ld-linux-aarch64.so.1, BuildID[sha1]=c3ff453f5e8f0ee96b379b14088fec2905365dd6, for GNU/Linux 3.7.0, not stripped
+24432d1c4221f9fbab19fb4a7767c6c6dd506e7e54feedf2aea72ad17d42701f  target/phase1-release/extracted/usr/bin/mcbtodo
+1fb7d8accb6a3a597dcb54ab7833ba08f01b0d9d684fa4d944ec87ee58f0992b  target/phase1-release/extracted/usr/bin/mcbtodo-daemon
+92aafbb610f3defa2a9e2a06c9920de35edd68df73b7d7386bff559b5fa96f10  target/phase1-release/extracted/usr/bin/mcbtodo-worker
+exit=0
