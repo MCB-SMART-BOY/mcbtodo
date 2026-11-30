@@ -1,0 +1,75 @@
+Orca #42 · Phase 4 preflight · condensed successful test output
+Bun 1.4.5 · cargo 1.100.0 (3acc79c0c 2026-11-05) · rustc 1.100.0 (0ef1bc386 2026-11-09)
+
+## base 4564b3fcce355eda628cc8157779ef7463ba498f
+
+$ bun verify-v1.mjs "$cli" base "$daemon"
+PASS v1 offsets, DST skip/next_valid and folds, midnight, recurrence bound and exception rejection, activity/deadline/occupancy
+PASS native planning revision, deliberate overlap accepted, clear/set and legacy byte preservation
+PASS MCP queue, two concurrent CLI approvals of overlapping blocks both committed, receipt replay and legacy bytes
+PASS isolated daemon Calendar parity and Focus accepts legacy WorkUnit only
+PASS base
+
+$ cargo test --locked -p mcbtodo-workflow --test phase4_preflight_clock
+test new_york_daily_eight_and_missed_run_once ... ok
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+## Repository tests (targets with no matches omitted)
+$ cargo test --locked -p mcbtodo-domain time::tests
+test result: ok. 6 passed; 0 failed; 0 ignored; 0 measured; 9 filtered out; finished in 0.00s
+$ cargo test --locked -p mcbtodo-domain recurrence::tests
+test result: ok. 8 passed; 0 failed; 0 ignored; 0 measured; 7 filtered out; finished in 0.01s
+$ cargo test --locked -p mcbtodo-vault time_block
+test result: ok. 4 passed; 0 failed; 0 ignored; 0 measured; 55 filtered out; finished in 0.01s
+$ cargo test --locked -p mcbtodo-vault work_item_planning_edits_hand_written_values_and_preserves_other_bytes
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 58 filtered out; finished in 0.03s
+$ cargo test --locked -p mcbtodo-client approved_time_block_updates_the_projection_once_and_rejects_concurrent_edits
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 21 filtered out; finished in 0.03s
+$ cargo test --locked -p mcbtodo-client interruption_after_a_vault_write_fences_retries
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 21 filtered out; finished in 0.01s
+$ cargo test --locked -p mcbtodo-application recurring_task_materialization_is_idempotent_and_revision_checked
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 42 filtered out; finished in 0.03s
+$ cargo test --locked -p mcbtodo-tui calendar_tests
+test result: ok. 42 passed; 0 failed; 0 ignored; 0 measured; 145 filtered out; finished in 0.04s
+$ cargo test --locked -p mcbtodo-daemon time_block_creation_checks_offsets_revision_and_writer_lock_over_ipc
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 116 filtered out; finished in 1.15s
+$ cargo test --locked -p mcbtodo-daemon interrupted_running_session_freezes_at_the_last_durable_checkpoint
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 116 filtered out; finished in 0.00s
+$ cargo test --locked -p mcbtodo-daemon daily_report_groups_durable_history_by_work_unit_on_the_local_start_date
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 116 filtered out; finished in 0.01s
+$ cargo test --locked -p mcbtodo-daemon recurring_delivery_survives_restart_and_records_lateness_and_overlap
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 116 filtered out; finished in 0.02s
+$ cargo test --locked -p mcbtodo-storage-sqlite clock_delivery_rolls_back_a_partial_batch_and_retries_after_restart
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 14 filtered out; finished in 0.01s
+$ cargo test --locked -p mcbtodo-workflow --test schedule
+test result: ok. 17 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.18s
+
+## runtime 857c7993e28795c1f5d449c624d68e070dcc7355
+
+$ bun verify-v1.mjs "$cli" runtime "$daemon"
+PASS v1 offsets, DST skip/next_valid and folds, midnight, recurrence bound and exception rejection, activity/deadline/occupancy
+PASS MCP queue, two concurrent CLI approvals of overlapping blocks both committed, receipt replay and legacy bytes
+PASS isolated daemon Calendar parity and Focus accepts legacy WorkUnit only
+PASS runtime
+
+$ cargo test --locked -p mcbtodo-workflow --test phase4_preflight_clock
+test new_york_daily_eight_and_missed_run_once ... ok
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+## Repository tests (targets with no matches omitted)
+$ cargo test --locked -p mcbtodo-daemon injected_clock_drives_due_boundary_and_recovery_keeps_clock_occurrence_unique
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 115 filtered out; finished in 0.02s
+$ cargo test --locked -p mcbtodo-daemon vault_watcher_only_replaces_the_published_snapshot_after_valid_changes
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 115 filtered out; finished in 0.63s
+$ cargo test --locked -p mcbtodo-daemon recurring_delivery_survives_restart_and_records_lateness_and_overlap
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 115 filtered out; finished in 0.01s
+$ cargo test --locked -p mcbtodo-storage-sqlite clock_delivery_rolls_back_a_partial_batch_and_retries_after_restart
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 14 filtered out; finished in 0.01s
+
+## Additional base repository tests
+$ cargo test --locked -p mcbtodo --test cli work_item_migration_preview_preserves_bytes_and_identifies_loss
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 23 filtered out; finished in 0.05s
+$ cargo test --locked -p mcbtodo-vault --test persistence deadline_updates_and_clears_project_task_and_work_unit_with_revision_checks
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 58 filtered out; finished in 0.01s
+$ cargo test --locked -p mcbtodo-vault --test persistence create_events_atomic
+test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 57 filtered out; finished in 0.01s
