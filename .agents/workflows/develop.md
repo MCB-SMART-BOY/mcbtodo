@@ -137,7 +137,10 @@
     If a test fails with an intermittent process/lock collision, rerun that
     exact test in isolation and rerun its full test target with normal
     parallelism. A passing retry shows only that the failure did not
-    reproduce; investigate and report it if it recurs.
+    reproduce. For Vault writer lock failures on Linux, also check for
+    descriptors inherited by a parallel test's subprocess before it execs.
+    The writer guard explicitly unlocks when dropped. A focused test keeps a
+    duplicate descriptor open to verify that release without relying on timing.
     When changing the harness/workflow registry or context assembly, run
     `cargo test --locked -p mcbtodo-xtask --test agents` and verify the complete
     registered matrix remains covered.
