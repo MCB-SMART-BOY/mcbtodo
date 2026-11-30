@@ -314,6 +314,10 @@ impl Default for WorkspaceState {
 }
 
 impl WorkspaceState {
+    pub(super) fn has_pending_query(&self) -> bool {
+        self.loader.is_pending()
+    }
+
     pub(super) fn projects() -> Self {
         Self {
             active_pane: Pane::Tree,

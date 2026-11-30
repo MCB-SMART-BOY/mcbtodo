@@ -1064,8 +1064,17 @@ pub struct FocusReportContext {
 
 /// Projects the supplied validated snapshot into owned calendar entries.
 pub fn project_calendar(vault: &Vault, window: DateSpan) -> Result<Vec<CalendarItem>> {
+    project_calendar_in_timezone(vault, window, vault.timezone())
+}
+
+/// Projects a shared snapshot in the caller's display timezone.
+pub fn project_calendar_in_timezone(
+    vault: &Vault,
+    window: DateSpan,
+    timezone: Tz,
+) -> Result<Vec<CalendarItem>> {
     Ok(vault
-        .calendar_between(window)?
+        .calendar_between_in_timezone(window, timezone)?
         .into_iter()
         .map(CalendarItem::from)
         .collect())
@@ -2953,6 +2962,18 @@ mod tests {
         }));
         let los_angeles = Vault::load(&root, chrono_tz::America::Los_Angeles).unwrap();
         let los_angeles_day = project_calendar(&los_angeles, shanghai_window).unwrap();
+        assert_eq!(
+            serde_json::to_value(&los_angeles_day).unwrap(),
+            serde_json::to_value(
+                project_calendar_in_timezone(
+                    &shanghai,
+                    shanghai_window,
+                    chrono_tz::America::Los_Angeles,
+                )
+                .unwrap(),
+            )
+            .unwrap()
+        );
         assert!(
             los_angeles_day
                 .iter()

@@ -7,7 +7,9 @@ use std::time::Instant;
 use anyhow::{Context, Result};
 use chrono::{Datelike, NaiveDate};
 use chrono_tz::Tz;
-use mcbtodo_application::{ProjectPlan, VaultCommands, VaultQueries};
+use mcbtodo_application::{
+    ProjectPlan, VaultCommands, VaultQueries, project_calendar_in_timezone, project_outline,
+};
 use mcbtodo_domain::{DependencyOperation, WorkItem, time::DateSpan};
 use mcbtodo_execution::notification::NotifySend;
 use mcbtodo_platform::WorkspacePaths;
@@ -217,18 +219,10 @@ impl Server {
         match request {
             Request::Workflow(command) => self.runtime.handle(command),
             Request::VaultWatch => Response::VaultWatch(self.workspace.watch_status()),
-            Request::Calendar {
-                start,
-                through,
-                timezone,
-            }
-            | Request::CalendarStream {
-                start,
-                through,
-                timezone,
-            } => query_calendar(self.workspace.paths(), start, through, &timezone),
-            Request::Outline { timezone } => query_outline(self.workspace.paths(), &timezone),
-            Request::QueryWorkItems { .. } => unreachable!("handled by the connection lane"),
+            Request::Calendar { .. }
+            | Request::CalendarStream { .. }
+            | Request::Outline { .. }
+            | Request::QueryWorkItems { .. } => unreachable!("handled by the connection lane"),
             Request::DocumentSource { id } => query_document_source(self.workspace.paths(), id),
             Request::DeadlineContext { id } => query_deadline(self.workspace.paths(), id),
             Request::WorkItemEvidence { item_id } => {
@@ -610,7 +604,7 @@ fn batch_error(error: anyhow::Error) -> Response {
 }
 
 fn query_calendar(
-    paths: &WorkspacePaths,
+    query_cache: &QueryCache,
     start: NaiveDate,
     through: NaiveDate,
     timezone: &str,
@@ -630,8 +624,10 @@ fn query_calendar(
             message: "expected at most 366 inclusive dates with years from 0001 to 9999".into(),
         };
     }
-    // A fresh validated snapshot includes writes acknowledged by earlier requests.
-    match VaultQueries::new(paths.vault_root(), timezone).calendar(window) {
+    let result = query_cache
+        .snapshot(timezone)
+        .and_then(|vault| project_calendar_in_timezone(&vault, window, timezone));
+    match result {
         Ok(items) => Response::Calendar { items },
         Err(error) => {
             eprintln!("mcbtodo-daemon: loading calendar: {error:#}");
@@ -693,15 +689,18 @@ fn query_work_items(
     }
 }
 
-fn query_outline(paths: &WorkspacePaths, timezone: &str) -> Response {
+fn query_outline(query_cache: &QueryCache, timezone: &str) -> Response {
     let Ok(timezone) = timezone.parse::<Tz>() else {
         return Response::Error {
             code: ErrorCode::InvalidRequest,
             message: "expected an IANA timezone".into(),
         };
     };
-    match VaultQueries::new(paths.vault_root(), timezone).outline() {
-        Ok(items) => Response::Outline { items, more: false },
+    match query_cache.snapshot(timezone) {
+        Ok(vault) => Response::Outline {
+            items: project_outline(&vault),
+            more: false,
+        },
         Err(error) => {
             eprintln!("mcbtodo-daemon: loading outline: {error:#}");
             Response::Error {

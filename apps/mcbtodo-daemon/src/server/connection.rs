@@ -130,8 +130,25 @@ fn exchange(
             preset.as_deref(),
             query_json.as_deref(),
         ),
-        Ok(request) => {
+        Ok(request @ (Request::Calendar { .. } | Request::CalendarStream { .. })) => {
             stream_calendar = matches!(request, Request::CalendarStream { .. });
+            let (Request::Calendar {
+                start,
+                through,
+                timezone,
+            }
+            | Request::CalendarStream {
+                start,
+                through,
+                timezone,
+            }) = request
+            else {
+                unreachable!()
+            };
+            super::query_calendar(query_cache, start, through, &timezone)
+        }
+        Ok(Request::Outline { timezone }) => super::query_outline(query_cache, &timezone),
+        Ok(request) => {
             if send_request.try_send(request).is_err() || notifier.write_all(&[1]).is_err() {
                 return;
             }

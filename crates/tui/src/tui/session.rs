@@ -197,7 +197,11 @@ pub fn run(
                 terminal.draw(|frame| render::draw(frame, &model, theme))?;
                 redraw = false;
             }
-            let poll_interval = if vault.has_pending_calendar() {
+            let pending_query = vault.has_pending_read()
+                || (state.view.uses_task_workspace() && state.pane_workspace().has_pending_query())
+                || (matches!(state.overlay.under_command(), Overlay::WorkQuery(_))
+                    && state.work_queries.is_pending());
+            let poll_interval = if pending_query {
                 Duration::from_millis(4)
             } else {
                 Duration::from_millis(50)

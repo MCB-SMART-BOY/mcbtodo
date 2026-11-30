@@ -313,6 +313,15 @@ impl Vault {
 
     /// Project calendar entries intersecting an inclusive date window of at most 366 days.
     pub fn calendar_between(&self, window: DateSpan) -> Result<Vec<CalendarEntry<'_>>> {
+        self.calendar_between_in_timezone(window, self.timezone)
+    }
+
+    /// Project a date window in a caller's display timezone.
+    pub fn calendar_between_in_timezone(
+        &self,
+        window: DateSpan,
+        timezone: Tz,
+    ) -> Result<Vec<CalendarEntry<'_>>> {
         ensure!(
             (window.through() - window.start()).num_days() <= 366,
             "calendar query window must span no more than 366 days"
@@ -320,14 +329,14 @@ impl Vault {
         let mut entries: Vec<_> = self
             .calendar()
             .into_iter()
-            .filter(|entry| entry.in_range(window, self.timezone))
+            .filter(|entry| entry.in_range(window, timezone))
             .collect();
         for (id, doc) in &self.events {
             let Some(rule) = doc.data.recurrence else {
                 continue;
             };
             for occurrence in rule
-                .overlapping_events(doc.data.when, window, self.timezone)
+                .overlapping_events(doc.data.when, window, timezone)
                 .with_context(|| format!("projecting recurring event {}", doc.path.display()))?
             {
                 entries.push(CalendarEntry::event(

@@ -115,8 +115,12 @@ impl DaemonViews {
         self.calendar_loader.poll()
     }
 
-    pub(super) fn has_pending_calendar(&self) -> bool {
+    pub(super) fn has_pending_read(&self) -> bool {
         self.calendar_loader.has_pending()
+            || self
+                .outline_loader
+                .as_ref()
+                .is_some_and(|loader| loader.borrow().pending.is_some())
     }
 
     pub(super) fn outline(&self, timezone: Tz) -> Result<Rc<[OutlineItem]>> {

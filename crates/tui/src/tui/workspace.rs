@@ -70,8 +70,8 @@ impl Workspace {
         }
     }
 
-    pub(super) fn has_pending_calendar(&self) -> bool {
-        matches!(self, Self::Daemon { views, .. } if views.has_pending_calendar())
+    pub(super) fn has_pending_read(&self) -> bool {
+        matches!(self, Self::Daemon { views, .. } if views.has_pending_read())
     }
 
     #[cfg(test)]
