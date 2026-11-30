@@ -63,6 +63,7 @@ fn daemon_calendar_uses_the_same_rows_for_render_selection_and_refresh() -> Resu
             id: "40000000-0000-4000-8000-000000000001".parse()?,
             title: title.into(),
             kind: CalendarKind::Event,
+            occurrence_key: None,
             busy: true,
             occurrence: Occurrence::Span(Span::DateSpan(DateSpan::new(date, date)?)),
         })

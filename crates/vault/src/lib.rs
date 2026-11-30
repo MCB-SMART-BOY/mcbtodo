@@ -2,6 +2,7 @@ mod document;
 mod migration;
 mod migration_preview;
 mod persistence;
+mod scheduling;
 mod watch;
 
 pub use mcbtodo_storage_sqlite::completion_journal::CompletionEventRecord;
@@ -14,9 +15,11 @@ pub use persistence::{
     BatchValues, BindWorkflow, CaptureInboxEntry, CaptureTask, CompleteWorkUnit, CreateEvent,
     CreateProject, CreateReminder, CreateTimeBlock, CreateWorkItem, CreateWorkUnit,
     GRAPH_STAGE_PREFIX, MaterializeTaskOccurrences, NewWorkUnit, PersistedDocument, Revision,
-    SetDeadline, SetWorkUnitDependencies, TaskEffectEvent, TaskEffectObservation, TaskEffectTarget,
+    SCHEDULE_STAGE_PREFIX, ScheduleBlockChange, ScheduleDraft, ScheduleReview, SetDeadline,
+    SetWorkUnitDependencies, TaskEffectEvent, TaskEffectObservation, TaskEffectTarget,
     TriageInboxEntry, VaultStore, WriteError,
 };
+pub use scheduling::WorkScheduleRecord;
 pub use watch::VaultWatcher;
 
 use std::{
@@ -34,7 +37,9 @@ use mcbtodo_domain::{
     TaskStatus, WorkItem, WorkItemFieldAvailability, WorkItemFieldCapabilities,
     WorkItemFieldCapability, WorkItemFieldWriteSupport, WorkItemLinks, WorkItemLocation,
     WorkItemOutline, WorkItemReadiness, WorkItemSource, WorkItemStatus, WorkUnit, WorkUnitStatus,
-    recurrence::Reminder, resolve_work_item_locations, time::DateSpan,
+    recurrence::Reminder,
+    resolve_work_item_locations,
+    time::{DateSpan, DateTimeSpan, date_window},
     validate_work_item_dependencies,
 };
 
@@ -56,6 +61,8 @@ pub struct Vault {
     events: BTreeMap<Id, Document<CalendarEvent>>,
     reminders: BTreeMap<Id, Document<Reminder>>,
     inbox: BTreeMap<Id, Document<InboxEntry>>,
+    work_schedule: Option<Document<WorkScheduleRecord>>,
+    time_blocks: BTreeMap<Id, Document<mcbtodo_domain::scheduling::StandaloneTimeBlock>>,
     graph: TaskGraph,
     revisions: BTreeMap<Id, Revision>,
 }
@@ -69,6 +76,8 @@ enum Kind {
     Reminder,
     Inbox,
     WorkItem,
+    WorkSchedule,
+    TimeBlock,
 }
 
 #[derive(Debug)]
@@ -176,11 +185,18 @@ impl Vault {
             root.display()
         );
         let before = migration::read_generation(&root)?;
+        #[cfg(unix)]
+        let before_blocks = scheduling::block_directory_identity(&root)?;
         let result = Self::load_documents(&root, &BTreeMap::new())
             .and_then(|(documents, paths)| Ok((documents.build(timezone)?, root.clone(), paths)));
         ensure!(
             before == migration::read_generation(&root)?,
             "WorkItem migration changed the Vault while reading; retry"
+        );
+        #[cfg(unix)]
+        ensure!(
+            before_blocks == scheduling::block_directory_identity(&root)?,
+            "TimeBlock publication changed the Vault while reading; retry"
         );
         result
     }
@@ -205,8 +221,20 @@ impl Vault {
             ("calendar", Kind::Event),
             ("reminders", Kind::Reminder),
             ("inbox", Kind::Inbox),
+            ("time-blocks", Kind::TimeBlock),
         ] {
             documents.read_markdown_paths(&entries(&root.join(subdir))?, kind, overlay)?;
+        }
+        let schedule_path = root.join("work-schedule.md");
+        if !overlay.contains_key(&schedule_path) {
+            match fs::symlink_metadata(&schedule_path) {
+                Ok(_) => documents.read(&schedule_path, Kind::WorkSchedule)?,
+                Err(error) if error.kind() == io::ErrorKind::NotFound => {}
+                Err(error) => {
+                    return Err(error)
+                        .with_context(|| format!("inspecting {}", schedule_path.display()));
+                }
+            }
         }
         for (path, (kind, source)) in overlay {
             if let Some(source) = source {
@@ -309,6 +337,17 @@ impl Vault {
                 doc.data.availability,
             ));
         }
+        entries.extend(self.time_blocks.values().filter_map(|doc| {
+            let block = &doc.data;
+            (block.is_active() && block.recurrence().is_none()).then(|| {
+                CalendarEntry::time_block(
+                    block.id(),
+                    &doc.title,
+                    block.span(),
+                    block.availability(),
+                )
+            })
+        }));
         entries
     }
 
@@ -337,6 +376,41 @@ impl Vault {
                     occurrence,
                     doc.data.availability,
                 ));
+            }
+        }
+        if let Some((start, end)) = date_window(window, self.timezone) {
+            for doc in self
+                .time_blocks
+                .values()
+                .filter(|doc| doc.data.is_active() && doc.data.recurrence().is_some())
+            {
+                // Calendar accepts up to 367 civil dates, while scheduling
+                // expansion limits each window to 366 elapsed days.
+                let mut cursor = start;
+                let mut seen = std::collections::BTreeSet::new();
+                while cursor < end {
+                    let next = cursor
+                        .checked_add_signed(chrono::TimeDelta::days(
+                            mcbtodo_domain::scheduling::MAX_QUERY_DAYS,
+                        ))
+                        .unwrap_or(end)
+                        .min(end);
+                    let span = DateTimeSpan::from_utc(cursor, next, self.timezone)?;
+                    for block in doc.data.expand_in_window(span)? {
+                        if !seen.insert(block.identity) {
+                            continue;
+                        }
+                        let mut entry = CalendarEntry::time_block(
+                            block.block_id,
+                            &doc.title,
+                            block.span,
+                            block.availability,
+                        );
+                        entry.occurrence_key = block.identity.occurrence_key();
+                        entries.push(entry);
+                    }
+                    cursor = next;
+                }
             }
         }
         Ok(entries)
@@ -587,6 +661,13 @@ impl Vault {
             .or_else(|| self.events.get(&id).map(|doc| doc.path.as_path()))
             .or_else(|| self.reminders.get(&id).map(|doc| doc.path.as_path()))
             .or_else(|| self.inbox.get(&id).map(|doc| doc.path.as_path()))
+            .or_else(|| self.time_blocks.get(&id).map(|doc| doc.path.as_path()))
+            .or_else(|| {
+                self.work_schedule
+                    .as_ref()
+                    .filter(|doc| doc.data.id == id)
+                    .map(|doc| doc.path.as_path())
+            })
     }
 
     /// Inbox entries in stable UUID order.
@@ -732,6 +813,8 @@ struct Documents {
     events: BTreeMap<Id, Document<CalendarEvent>>,
     reminders: BTreeMap<Id, Document<Reminder>>,
     inbox: BTreeMap<Id, Document<InboxEntry>>,
+    work_schedule: Option<Document<WorkScheduleRecord>>,
+    time_blocks: BTreeMap<Id, Document<mcbtodo_domain::scheduling::StandaloneTimeBlock>>,
 }
 
 impl Documents {
@@ -773,6 +856,8 @@ impl Documents {
             Metadata::Event(data) => (data.id, Kind::Event),
             Metadata::Reminder(data) => (data.id, Kind::Reminder),
             Metadata::Inbox(data) => (data.id, Kind::Inbox),
+            Metadata::WorkSchedule(data) => (data.id, Kind::WorkSchedule),
+            Metadata::TimeBlock(data) => (data.id(), Kind::TimeBlock),
         };
         ensure!(
             kind == expected,
@@ -809,6 +894,16 @@ impl Documents {
             }
             Metadata::Inbox(data) => {
                 self.inbox.insert(id, Document { path, title, data });
+            }
+            Metadata::WorkSchedule(data) => {
+                ensure!(
+                    self.work_schedule.is_none(),
+                    "multiple WorkSchedule documents"
+                );
+                self.work_schedule = Some(Document { path, title, data });
+            }
+            Metadata::TimeBlock(data) => {
+                self.time_blocks.insert(id, Document { path, title, data });
             }
         }
         Ok(())
@@ -924,6 +1019,15 @@ impl Documents {
             }
         }
         let work_item_locations = self.work_item_locations()?;
+        for block in self.time_blocks.values() {
+            if let Some(id) = block.data.target() {
+                ensure!(
+                    work_item_locations.contains_key(&id),
+                    "{} references missing WorkItem {id}",
+                    block.path.display()
+                );
+            }
+        }
         for unit in self.units.values() {
             let parent = self.tasks.get(&unit.data.parent_task_id).with_context(|| {
                 format!(
@@ -982,6 +1086,8 @@ impl Documents {
             events: self.events,
             reminders: self.reminders,
             inbox: self.inbox,
+            work_schedule: self.work_schedule,
+            time_blocks: self.time_blocks,
             graph,
             revisions: self.revisions,
         })

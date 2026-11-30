@@ -7,6 +7,7 @@ mod mcp;
 mod migration_cli;
 mod proposal_cli;
 mod saved_views_cli;
+mod scheduling_cli;
 mod vault_cli;
 mod workflow;
 mod workflow_runtime_cli;
@@ -54,6 +55,11 @@ enum Command {
     Init,
     /// Verify front matter, references, time ranges and the work-unit DAG.
     Validate,
+    /// Set work hours, inspect availability, and schedule independent TimeBlocks.
+    Schedule {
+        #[command(subcommand)]
+        command: scheduling_cli::Command,
+    },
     /// Diagnose workspace paths, the Vault, and the daemon socket without changing state.
     #[command(
         after_help = "The Linux daemon check looks for a listening socket without connecting. \
@@ -407,6 +413,10 @@ fn run(cli: Cli) -> Result<()> {
             let (root, timezone) = location.resolve(&paths)?;
             VaultQueries::new(root, timezone).validate()?;
             println!("Vault is valid ({timezone})");
+        }
+        Command::Schedule { command } => {
+            let (root, timezone) = location.resolve(&paths)?;
+            scheduling_cli::run(command, &root, timezone)?;
         }
         Command::Calendar {
             daemon,

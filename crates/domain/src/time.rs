@@ -244,7 +244,7 @@ fn check_offset(value: DateTime<FixedOffset>, timezone: Tz) -> Result<(), TimeEr
     Ok(())
 }
 
-pub(crate) fn date_window(days: DateSpan, zone: Tz) -> Option<(DateTime<Utc>, DateTime<Utc>)> {
+pub fn date_window(days: DateSpan, zone: Tz) -> Option<(DateTime<Utc>, DateTime<Utc>)> {
     let start = day_start(days.start(), zone)?;
     let end = day_start(days.through().succ_opt()?, zone)?;
     (start < end).then_some((start, end))

@@ -25,6 +25,10 @@ pub(crate) enum Metadata {
     Reminder(Reminder),
     #[serde(rename = "mcbtodo.inbox-entry/v1")]
     Inbox(InboxEntry),
+    #[serde(rename = "mcbtodo.work-schedule/v1")]
+    WorkSchedule(crate::scheduling::WorkScheduleRecord),
+    #[serde(rename = "mcbtodo.time-block/v1")]
+    TimeBlock(mcbtodo_domain::scheduling::StandaloneTimeBlock),
 }
 
 pub(super) fn split(source: &str) -> Result<(&str, &str, &str, &str)> {

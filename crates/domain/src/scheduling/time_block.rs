@@ -12,7 +12,7 @@ use crate::{
         CalendarRecurrence, FoldPolicy, RecurrenceError, check_occurrence_limit, resolve_local,
         template_local_start,
     },
-    time::{DateTimeSpan, Span, parse_date},
+    time::{DateTimeSpan, Span, day_start, parse_date},
 };
 
 use super::{MAX_QUERY_DAYS, SchedulingError};
@@ -509,6 +509,44 @@ impl StandaloneTimeBlock {
                 is_replacement: occ.is_replacement,
             })
             .collect())
+    }
+
+    /// Expands the complete set of reservations for a bounded write review.
+    /// Also visits replacements moved entirely outside the original series.
+    pub fn expand_for_review(&self) -> Result<Vec<ExpandedTimeBlock>, SchedulingError> {
+        if !self.is_active() {
+            return Ok(Vec::new());
+        }
+        let Some(rule) = self.recurrence else {
+            return self.expand_in_window(self.span);
+        };
+        let through = rule
+            .through()
+            .ok_or(SchedulingError::UnboundedReviewedSeries)?;
+        let zone = self.span.timezone();
+        let start = day_start(rule.start(), zone).ok_or(RecurrenceError::OccurrenceEnd)?;
+        let end = through
+            .succ_opt()
+            .and_then(|day| day_start(day, zone))
+            .and_then(|end| end.checked_add_signed(self.span.duration()))
+            .ok_or(RecurrenceError::OccurrenceEnd)?;
+        let window = DateTimeSpan::from_utc(start, end, zone)?;
+        let replacements = self
+            .exceptions
+            .iter()
+            .filter_map(|exception| match exception.action {
+                RecurrenceExceptionAction::Replace { span, .. } if !span.overlaps(window) => {
+                    Some(span)
+                }
+                _ => None,
+            });
+        let mut occurrences = BTreeMap::new();
+        for span in std::iter::once(window).chain(replacements) {
+            for occurrence in self.expand_in_window(span)? {
+                occurrences.insert(occurrence.identity, occurrence);
+            }
+        }
+        Ok(occurrences.into_values().collect())
     }
 
     fn ensure_active(&self) -> Result<(), SchedulingError> {
