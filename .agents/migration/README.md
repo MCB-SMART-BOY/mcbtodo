@@ -9,6 +9,7 @@ git clone --branch migration/device-20261130/checkout https://github.com/MCB-SMA
 - [Orca 时间线](timeline.md) 包含 62 个事项、状态事件、两次项目 Run 的 95 条任务、依赖、派工与交付主题。[机器可读索引](orca-index.json) 记录采样状态。
 - [Git refs](refs.md) 和 [机器可读清单](refs.json) 对应原 SHA、公开 SHA、工作树、阶段和净化路径。运行 `bash .agents/migration/verify-refs.sh` 核对 GitHub refs。
 - [证据、复跑与续接](evidence/README.md) 对应关键决策、阶段候选、可验证结论和待验范围。
+- [GitHub 恢复抽检](verification.md) 记录实跑命令、退出状态和复核时点。
 
 `main` 的 Phase 0 源基线是 `a429008d03c11e425aaf3b9b6039a5a93baa5244`。迁移入口以该基线为父链，包含主工作树的 GPUI 桌面代码 `2263a0e1167c48678025e57be58195a49dd41b7a` 和交接文档。TUI 联验、独立排程 CLI、逻辑同步及其他阶段候选有各自的 ref。正式 Phase 0–8 总验收 #33 需要构建一个联合 SHA 并在该 SHA 上复跑门禁。
 

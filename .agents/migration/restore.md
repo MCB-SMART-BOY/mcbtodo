@@ -45,7 +45,7 @@ mkdir -m 700 mcbtodo-private
 tar --zstd -xf mcbtodo-private-20261130.tar.zst -C mcbtodo-private
 (cd mcbtodo-private && sha256sum -c SHA256SUMS)
 repo_bundle="$PWD/mcbtodo-private/mcbtodo-originals.bundle"
-git init mcbtodo-originals
+git init --initial-branch=migration-restore mcbtodo-originals
 git -C mcbtodo-originals bundle verify "$repo_bundle"
 git -C mcbtodo-originals fetch "$repo_bundle" \
   'refs/heads/*:refs/heads/*' 'refs/tags/*:refs/tags/*' \
