@@ -3978,7 +3978,7 @@ fn exercise_work_item_lifecycle(
             ("Outline  ", ":work-item complete\r"),
             ("WorkItem · completed", ":work-item history\r"),
             ("1. Completed", "\x1b"),
-            ("Outline  ", ":view month\r"),
+            ("Space menu", ":view month\r"),
             ("Month", "q"),
         ],
     )?;
@@ -4004,7 +4004,7 @@ fn exercise_work_item_lifecycle(
             ("WorkItem · cancelled", ":work-item reopen\r"),
             ("WorkItem · todo", ":work-item history\r"),
             ("2. Reopened", "\x1b"),
-            ("Outline  ", "q"),
+            ("Space menu", "q"),
         ],
     )?;
     let reopened = item(CLI_WORK_ITEM_ID)?;

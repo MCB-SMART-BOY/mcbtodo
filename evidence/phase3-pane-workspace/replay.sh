@@ -47,7 +47,14 @@ start() {
     local mode=$1 theme=$2 color=$3
     out=$record/$mode-$theme-$color
     mkdir -m 700 -p "$out/user/.config/mcbtodo" "$out/vault" "$out/runtime"
+    cat > "$out/editor-probe" <<'EOF'
+#!/bin/sh
+touch "$(dirname "$0")/editor-invoked"
+exit 1
+EOF
+    chmod 700 "$out/editor-probe"
     isolated=(env -u NO_COLOR HOME="$out/user" XDG_CONFIG_HOME="$out/user/.config" XDG_STATE_HOME="$out/user/.local/state" XDG_RUNTIME_DIR="$out/runtime" TERM=xterm-256color LC_ALL=C.UTF-8)
+    isolated+=(VISUAL="$out/editor-probe" EDITOR="$out/editor-probe")
     if [[ $color == mono ]]; then isolated+=(NO_COLOR=1); fi
     entry=("${isolated[@]}" "$bin")
     route=()
@@ -149,6 +156,12 @@ walk() {
     frame 08-deadline-selection "> ○ [N] $personal"
     query 09-planned "$personal"
     jq -se 'map(.groups[0].rows[0]) | .[0] as $a | .[1] as $b | $a.revision != $b.revision and ($a|del(.revision,.deadline)) == ($b|del(.revision,.deadline)) and $b.deadline.value == "2026-11-30"' "$out/06-before.json" "$out/09-planned.json"
+    prompt 'work-item plan 2026-11-30T09:00:00+08:00 2026-11-30T09:30:00+08:00'
+    frame 09-time-planned 'WorkItem · plan saved'
+    frame 09-time-selection "> ○ [N] $personal"
+    query 09-scheduled "$personal"
+    row 09-scheduled | jq -e --arg id "$id" \
+        '.id == $id and .project_id == null and .planned_start == "2026-11-30T09:00:00+08:00" and .planned_end == "2026-11-30T09:30:00+08:00" and .deadline.value == "2026-11-30"'
 
     keys c
     frame 10-completed 'WorkItem · completed'
@@ -157,6 +170,12 @@ walk() {
     keys c c
     frame 11-repeat 'already completed or cancelled'
     cmp "$file" "$out/10-completed.md"
+    prompt 'work-item history'
+    frame 11-history '1. Completed'
+    rg -qF '+08:00' "$out/11-history.screen"
+    ! rg -qF '2. ' "$out/11-history.screen"
+    keys Escape
+    frame 11-history-back "> ● [N] $personal"
     keys u
     frame 12-undo 'Undo WorkItem'
     keys Escape
@@ -166,7 +185,14 @@ walk() {
     frame 14-undone 'Undone · todo → completed'
     frame 14-active "> ○ [N] $personal"
     query 14-restored "$personal"
-    jq -se 'map(.groups[0].rows[0] | del(.revision)) | .[0] == .[1]' "$out/09-planned.json" "$out/14-restored.json"
+    jq -se 'map(.groups[0].rows[0] | del(.revision)) | .[0] == .[1]' "$out/09-scheduled.json" "$out/14-restored.json"
+    keys F4
+    frame 14-history-actions 'WorkItem History'
+    keys Down Down Down Enter
+    frame 14-history '2. Reopened'
+    rg -qF '1. Completed' "$out/14-history.screen"
+    keys Escape
+    frame 14-history-back "> ○ [N] $personal"
 
     keys c
     frame 15-complete-again 'WorkItem · completed'
@@ -342,6 +368,7 @@ walk() {
     frame 51-return-home Month
     "${entry[@]}" validate > "$out/validate.log"
     printf 'validate\t0\n' >> "$out/exits.tsv"
+    [[ ! -e $out/editor-invoked ]]
     stop
 }
 

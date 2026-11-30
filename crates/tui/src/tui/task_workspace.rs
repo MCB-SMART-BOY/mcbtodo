@@ -518,9 +518,9 @@ impl WorkspaceState {
             }
 
             let tree = build_tree_rows(page, outline, &self.tree_collapsed);
-            let awaiting_project =
-                outline.is_none() && matches!(self.tree_selected, Some(TreeTarget::Project(_)));
-            if !awaiting_project
+            // Keep an existing Tree focus while Outline is loading. With no
+            // focus yet, let the complete Tree choose its first row.
+            if outline.is_some()
                 && !self
                     .tree_selected
                     .is_some_and(|target| tree.iter().any(|row| row.target == target))
