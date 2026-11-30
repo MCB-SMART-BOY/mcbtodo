@@ -94,28 +94,13 @@ pub struct VaultCommands {
 }
 
 pub fn work_item_evidence_in_snapshot(vault: &Vault, id: Id) -> Option<WorkItemEvidence> {
-    let (source, workflow_revision, evidence) = if let Some(item) = vault.work_item(id) {
-        (
-            WorkItemSource::Native,
-            item.data.workflow_revision.clone(),
-            item.data.evidence.clone(),
-        )
-    } else if let Some(unit) = vault.work_unit(id) {
-        (
-            WorkItemSource::LegacyWorkUnit,
-            unit.data.workflow_revision.clone(),
-            unit.data.evidence.clone(),
-        )
-    } else {
-        vault.task(id)?;
-        (WorkItemSource::LegacyTask, None, Vec::new())
-    };
+    let item = vault.work_item_row(id)?.work_item?;
     Some(WorkItemEvidence {
         id,
-        source,
+        source: item.source,
         revision: revision_digest(vault, id),
-        workflow_revision,
-        evidence,
+        workflow_revision: item.workflow_revision,
+        evidence: item.evidence,
     })
 }
 
@@ -1197,10 +1182,10 @@ impl VaultQueries {
     }
 
     pub fn list_work_items(&self) -> Result<Vec<OutlineItem>> {
-        Ok(self
-            .outline()?
-            .into_iter()
-            .filter(|row| row.work_item.is_some())
+        let vault = self.snapshot()?;
+        Ok(vault
+            .work_item_rows()
+            .map(|row| project_outline_row(&vault, row))
             .collect())
     }
 
@@ -1223,7 +1208,7 @@ impl VaultQueries {
                 ensure!(vault.is_project(id), "project {id} was not found")
             }
             WorkItemPlacement::Parent(_) => ensure!(
-                vault.work_item_row(id).is_some(),
+                vault.work_item_readiness(id).is_some(),
                 "WorkItem parent {id} was not found"
             ),
         }
@@ -1659,7 +1644,17 @@ mod tests {
         for id in [root_id, child_id, TASK_ID, UNIT_ID] {
             let found = queries.get_work_item(id).unwrap().unwrap();
             assert_eq!(found.project_id, Some(PROJECT_ID));
-            assert_eq!(outline.iter().find(|row| row.id == id), Some(&found));
+            let compact = outline.iter().find(|row| row.id == id).unwrap();
+            assert_eq!(compact.revision, found.revision);
+            assert_eq!(compact.depth, found.depth);
+            assert_eq!(compact.source_path, found.source_path);
+            let compact = compact.work_item.as_ref().unwrap();
+            let detailed = found.work_item.as_ref().unwrap();
+            assert_eq!(compact.source, detailed.source);
+            assert_eq!(compact.parent_id, detailed.parent_id);
+            assert_eq!(compact.readiness, detailed.readiness);
+            assert!(compact.field_capabilities.is_none());
+            assert!(detailed.field_capabilities.is_some());
             assert_eq!(items.iter().find(|row| row.id == id), Some(&found));
         }
         assert!(queries.get_work_item(PROJECT_ID).unwrap().is_none());

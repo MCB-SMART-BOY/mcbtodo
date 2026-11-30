@@ -2162,3 +2162,52 @@ queue revision checks continue to govern writes.
 On Linux AArch64, `MCBTODO_REQUIRE_SANDBOX=1 cargo xtask check` passed 740
 tests. Agent registry validation, the example Vault check, and the sandbox
 workspace smoke passed.
+
+### WorkItem field reads, 2026-11-25
+
+The Phase 1 candidate builds on `613fd5899b13124b5cbd05815e898be0de810d16`.
+CLI and read-only MCP share a detailed UUID projection for v1 Task, v1
+WorkUnit and v2 WorkItem. The mixed fixture covers six Markdown documents,
+five WorkItem rows and five matching source-byte SHA-256 revisions. It
+preserves zero-minute v1 estimates, date and date-time planning data,
+ordered dependencies, block availability, binding hashes and ordered Evidence.
+The [storage field matrix](storage-and-sync.md) records default values,
+source-schema availability and native command write support.
+
+On Linux AArch64, `cargo fmt --all -- --check`, `git diff --check`,
+`cargo xtask agent validate`, `cargo xtask check` and
+`cargo run --locked -- --vault examples/vault --timezone Asia/Shanghai validate`
+all exited 0. The workspace check passed 765 tests, including an Outline IPC
+regression for a document with over 64 KiB of detailed Evidence.
+
+With temporary copies of `tests/fixtures/work-item-fields` and a temporary
+home, these commands used the compiled CLI. Each command used
+`target/debug/mcbtodo --vault "$vault" --timezone Asia/Shanghai`.
+
+| Arguments | Exit | Result |
+| --- | --- | --- |
+| `vault list-work-items --all-schemas` | 0 | Five mixed rows. |
+| `vault list-work-items --id 40000000-0000-4000-8000-000000000001` | 0 | Exact row from the list. |
+| `vault list-work-items` | 0 | Two native rows. |
+| `vault work-item-evidence --id 30000000-0000-4000-8000-000000000002` | 0 | Recorded v1 binding and Evidence. |
+| `calendar --date 2026-11-25 --json` | 0 | Non-busy planning dates and busy/free blocks. |
+| `mcp serve < "$requests"` | 0 | `tools/list` and calls to `list_work_items`, `get_work_item`, `list_work_units` and `calendar_day`. |
+| `vault complete --unit 40000000-0000-4000-8000-000000000001` | 1 | Legacy completion rejects a native UUID. |
+| `vault set-work-item-status --id 40000000-0000-4000-8000-000000000001 --revision "$revision" --status completed` | 0 | Native fields and UUID retained, with a new revision and zero v1 completion facts. |
+| `vault complete --unit 30000000-0000-4000-8000-000000000001` | 0 | Completes the unbound v1 unit on a separate fixture copy where its starting status is `todo`. |
+| `vault completion-events` | 0 | Exactly one v1 event on that separate copy. |
+
+Comparisons using `jq -e` confirmed equality of CLI and MCP list, get and
+calendar results. Discovery marked the new tools read-only. An invalid UUID
+returned a tool error. Reads preserved all fixture bytes and left the
+temporary home empty. Native completion preserved every v1 document byte.
+The workspace tests still exercise v1 successful-step Evidence validation,
+journal replay, workflow event delivery and timer recovery.
+
+The detailed CLI and MCP reads are **Verified** on Linux AArch64. Native
+command writes for the added planning fields, binding and Evidence, plus
+MCP WorkItem writes, are **Unsupported** in this slice. Later slices can
+address explicit migration and write contracts, query pagination for large
+Vaults, and native workflow integration with its own completion semantics.
+Cross-platform runtime verification and production-scale performance
+measurement remain open.

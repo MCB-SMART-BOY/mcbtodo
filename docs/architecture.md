@@ -115,13 +115,16 @@ Vault 在写锁下检查所选 Project 或父项的 revision。默认 Vault 的 
 备份/恢复时原字节保留 v2 文件，但其 Outline 会跳过 v2 schema；只有包含
 WorkItem v2 解析与投影的 WorkItem 2.0 版本支持业务读取。兼容性不构成自动迁移。
 
-原生 WorkItem 的估时和计划通过共享 Application 命令更新。Vault 写入器在锁内
-验证 revision、正整数分钟和时间区间，按字段修改原 Markdown。Outline 投影返回
-估时和计划，Calendar 将计划映射为独立的忙碌时间块。Evidence 查询从同一份
-有效 Markdown 快照返回 UUID、revision、Workflow Binding 和已记录的步骤引用。
-Linux 默认 Vault 的计划更新和 Evidence 查询使用类型化 IPC；TUI 使用 Daemon
-投影或本地快照显示结果。Evidence 查询只访问 Vault 数据，v1 完成与重放继续
-使用已有的日志和 Workflow Binding 校验。
+原生 WorkItem 的估时和单段计划通过共享 Application 命令更新。Vault 写入器在锁内
+验证 revision、正整数分钟和时间区间，按字段修改原 Markdown。Vault 在 Outline 的
+身份和位置投影上填充估时、活动期、截止期、显式时间块、依赖及已记录的 Workflow
+Binding 和 Evidence。CLI 和只读 MCP 的 WorkItem 列表和 UUID 查询复用该详细投影。
+Outline IPC 保留原来的精简行，供 TUI 展示。Calendar 将单段计划显示为忙碌时间块，
+活动期和截止期为非忙碌信息，显式时间块按自身占用标记显示。
+
+Linux 默认 Vault 的计划更新和 Evidence 查询使用类型化 IPC。Evidence 查询从详细
+投影中选取绑定和步骤引用，沿用原有的响应结构。所有读取只访问 Vault 数据。
+v1 WorkUnit 完成与重放继续使用原有日志、Workflow Binding 和成功步骤校验。
 
 截止日期表单接收已读出的日期和 revision，表单按键只改变草稿或发出刷新和
 提交动作。TUI 交互循环处理打开、刷新和提交，连接会话通过 Daemon 查询和提交，
