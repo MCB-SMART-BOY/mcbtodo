@@ -410,23 +410,28 @@ exercise() {
 }
 
 verify_candidate() {
-    local repo=$1 scratch=$2 status=0
+    local repo=$1 status=0
     run bash -n "$repo/distro/release/replay-linux-install.sh"
     cargo_in "$current_source" xtask agent validate || status=1
     cargo_in "$current_source" xtask check || status=1
     cargo_in "$current_source" run --offline --locked -- --vault examples/vault \
         --timezone Asia/Shanghai validate || status=1
-    smoke_candidate "$scratch" || status=1
+    smoke_candidate || status=1
     printf 'repository_checks_exit=%d\n' "$status"
     return "$status"
 }
 
-smoke_candidate() {
-    local scratch=$1
+smoke_candidate() (
+    # The stdio plugin probe is built beside the extracted binaries. The
+    # production Worker requires its canonical path to have protected
+    # ancestors, so extracting below world-writable /tmp is not sufficient.
+    local unpack
+    unpack=$(mktemp -d "$(dirname -- "$artifacts")/smoke.XXXXXXXX") || return
+    trap 'find "$unpack" -depth -delete' EXIT
     install_archive "$current_source" "$artifacts/candidate/mcbtodo-linux-$arch.tar.gz" \
-        "$scratch/verify-archive" || return
-    cargo_in "$current_source" xtask smoke --bin-dir "$scratch/verify-archive/usr/bin" --sandbox
-}
+        "$unpack/archive" || return
+    cargo_in "$current_source" xtask smoke --bin-dir "$unpack/archive/usr/bin" --sandbox
+)
 
 prepare() {
     local rust_cache=$1
@@ -472,10 +477,10 @@ isolated() {
         exercise "$scratch"
     fi
     if [[ $mode == verify ]]; then
-        verify_candidate "$source_repo" "$scratch"
+        verify_candidate "$source_repo"
     fi
     if [[ $mode == smoke ]]; then
-        smoke_candidate "$scratch"
+        smoke_candidate
     fi
 }
 
