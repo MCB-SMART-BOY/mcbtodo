@@ -1,0 +1,17 @@
+    Finished `test` profile [unoptimized] target(s) in 0.03s
+     Running unittests src/main.rs (target/debug/build/mcbtodo-daemon/d65a36bb772f6e0e/out/mcbtodo_daemon-d65a36bb772f6e0e)
+
+running 10 tests
+test runtime::completion_trigger_tests::busy_journal_reader_backs_off_without_advancing_the_cursor ... ok
+test runtime::completion_trigger_tests::busy_registration_can_retry_without_a_partial_rule ... ok
+test runtime::completion_trigger_tests::cutoff_and_matching_survive_retry_and_offline_completion ... ok
+test runtime::completion_trigger_tests::delivery_rolls_back_receipt_run_and_cursor_and_deduplicates_replayed_event ... ok
+test runtime::completion_trigger_tests::disable_during_page_read_keeps_queued_runs_and_blocks_new_deliveries ... ok
+test runtime::completion_trigger_tests::imported_completion_does_not_queue_a_run_or_hide_later_local_completions ... ok
+test runtime::completion_trigger_tests::injected_completion_store_uses_the_registered_cutoff ... ok
+test runtime::completion_trigger_tests::journal_read_failure_preserves_cursor_and_retries ... ok
+test runtime::completion_trigger_tests::markdown_and_evidence_only_changes_do_not_queue_runs ... ok
+test runtime::completion_trigger_tests::unrelated_full_page_does_not_hide_a_later_matching_event ... ok
+
+test result: ok. 10 passed; 0 failed; 0 ignored; 0 measured; 106 filtered out; finished in 2.39s
+

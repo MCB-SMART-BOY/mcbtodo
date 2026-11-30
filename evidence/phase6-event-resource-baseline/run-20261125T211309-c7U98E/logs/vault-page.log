@@ -1,0 +1,11 @@
+   Compiling mcbtodo-storage-sqlite v0.1.0 (/home/example/orca/workspaces/mcbtodo/phase6-event-resource-baseline/crates/storage-sqlite)
+   Compiling mcbtodo-vault v0.1.0 (/home/example/orca/workspaces/mcbtodo/phase6-event-resource-baseline/crates/vault)
+    Finished `test` profile [unoptimized] target(s) in 2.33s
+     Running unittests src/lib.rs (target/debug/build/mcbtodo-vault/507fece8b07733b4/out/mcbtodo_vault-507fece8b07733b4)
+
+running 2 tests
+test persistence::tests::completion_page_reconciles_a_pending_publication ... ok
+test persistence::tests::completion_pages_are_bounded_and_resume_after_an_exclusive_cursor ... ok
+
+test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 27 filtered out; finished in 0.03s
+

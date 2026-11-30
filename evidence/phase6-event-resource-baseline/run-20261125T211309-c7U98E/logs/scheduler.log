@@ -1,0 +1,10 @@
+    Finished `test` profile [unoptimized] target(s) in 0.04s
+     Running unittests src/main.rs (target/debug/build/mcbtodo-daemon/d65a36bb772f6e0e/out/mcbtodo_daemon-d65a36bb772f6e0e)
+
+running 3 tests
+test runtime::scheduler_tests::full_slot_admits_only_host_across_pages_and_poll_release_admits_one_worker ... ok
+test runtime::scheduler_tests::injected_clock_drives_due_boundary_and_recovery_keeps_clock_occurrence_unique ... ok
+test runtime::scheduler_tests::script_and_agent_keep_their_turn_across_host_backlog_and_saturated_turns ... ok
+
+test result: ok. 3 passed; 0 failed; 0 ignored; 0 measured; 113 filtered out; finished in 0.27s
+

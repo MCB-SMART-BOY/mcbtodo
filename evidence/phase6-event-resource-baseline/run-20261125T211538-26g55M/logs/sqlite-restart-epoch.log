@@ -1,0 +1,8 @@
+    Finished `test` profile [unoptimized] target(s) in 0.04s
+     Running unittests src/lib.rs (target/debug/build/mcbtodo-storage-sqlite/085498612cb68f15/out/mcbtodo_storage_sqlite-085498612cb68f15)
+
+running 1 test
+test run_store::resolution_tests::worker_attempt_epochs_increase_and_restart_invalidates_uncertain_work ... ok
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 14 filtered out; finished in 0.01s
+

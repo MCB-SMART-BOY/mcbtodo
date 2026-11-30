@@ -1,0 +1,9 @@
+   Compiling mcbtodo-workflow v0.1.0 (/home/example/orca/workspaces/mcbtodo/phase6-event-resource-baseline/crates/workflow)
+   Compiling mcbtodo-ports v0.1.0 (/home/example/orca/workspaces/mcbtodo/phase6-event-resource-baseline/crates/ports)
+   Compiling mcbtodo-platform v0.1.0 (/home/example/orca/workspaces/mcbtodo/phase6-event-resource-baseline/crates/platform)
+   Compiling mcbtodo-agent-codex v0.1.0 (/home/example/orca/workspaces/mcbtodo/phase6-event-resource-baseline/crates/agent-codex)
+   Compiling mcbtodo-plugin v0.1.0 (/home/example/orca/workspaces/mcbtodo/phase6-event-resource-baseline/crates/plugin)
+   Compiling mcbtodo-execution v0.1.0 (/home/example/orca/workspaces/mcbtodo/phase6-event-resource-baseline/crates/execution)
+   Compiling mcbtodo-protocol v0.1.0 (/home/example/orca/workspaces/mcbtodo/phase6-event-resource-baseline/crates/protocol)
+   Compiling mcbtodo-worker v0.1.0 (/home/example/orca/workspaces/mcbtodo/phase6-event-resource-baseline/apps/mcbtodo-worker)
+    Finished `dev` profile [unoptimized] target(s) in 4.72s
