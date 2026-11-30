@@ -1,0 +1,8 @@
+    Finished `release` profile [optimized] target(s) in 0.03s
+     Running unittests src/lib.rs (/tmp/mcbtodo-tui.n3O78ZD3/target/release/build/mcbtodo-tui/2f2d1048afbabeb3/out/mcbtodo_tui-2f2d1048afbabeb3)
+
+running 1 test
+test tui::latency_bench::release_cached_redraw ... ok
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 184 filtered out; finished in 2.41s
+

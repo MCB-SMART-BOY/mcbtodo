@@ -26,6 +26,9 @@ use rustix::{
 };
 use serde_json::{Value, json};
 
+#[cfg(test)]
+mod latency;
+
 const GRAPH: &str = r##"
 schema: mcbtodo.workflow/v1
 id: smoke

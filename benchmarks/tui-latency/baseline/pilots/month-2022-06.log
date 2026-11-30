@@ -1,0 +1,27 @@
+   Compiling anstyle v1.0.14
+   Compiling annotate-snippets v0.12.18
+   Compiling serde-saphyr v1.3.0
+   Compiling mcbtodo-workflow v0.1.0 (/home/example/orca/workspaces/mcbtodo/tui-latency-baseline/crates/workflow)
+   Compiling mcbtodo-ports v0.1.0 (/home/example/orca/workspaces/mcbtodo/tui-latency-baseline/crates/ports)
+   Compiling mcbtodo-platform v0.1.0 (/home/example/orca/workspaces/mcbtodo/tui-latency-baseline/crates/platform)
+   Compiling mcbtodo-storage-sqlite v0.1.0 (/home/example/orca/workspaces/mcbtodo/tui-latency-baseline/crates/storage-sqlite)
+   Compiling mcbtodo-protocol v0.1.0 (/home/example/orca/workspaces/mcbtodo/tui-latency-baseline/crates/protocol)
+   Compiling mcbtodo-vault v0.1.0 (/home/example/orca/workspaces/mcbtodo/tui-latency-baseline/crates/vault)
+   Compiling mcbtodo-application v0.1.0 (/home/example/orca/workspaces/mcbtodo/tui-latency-baseline/crates/application)
+   Compiling mcbtodo-client v0.1.0 (/home/example/orca/workspaces/mcbtodo/tui-latency-baseline/crates/client)
+   Compiling mcbtodo-tui v0.1.0 (/home/example/orca/workspaces/mcbtodo/tui-latency-baseline/crates/tui)
+    Finished `release` profile [optimized] target(s) in 10.69s
+     Running unittests src/lib.rs (/tmp/mcbtodo-tui.n3O78ZD3/target/release/build/mcbtodo-tui/2f2d1048afbabeb3/out/mcbtodo_tui-2f2d1048afbabeb3)
+
+running 1 test
+Error: InvalidRequest: calendar result exceeds the IPC size limit; try a smaller date range
+test tui::latency_bench::release_cached_redraw ... FAILED
+
+failures:
+
+failures:
+    tui::latency_bench::release_cached_redraw
+
+test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 184 filtered out; finished in 0.64s
+
+error: test failed, to rerun pass `-p mcbtodo-tui --lib`

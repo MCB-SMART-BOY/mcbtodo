@@ -1,0 +1,72 @@
++ date -Is
++ git rev-parse HEAD
++ git status --short
++ git diff --stat
++ sha256sum benchmarks/tui-latency/run.sh benchmarks/tui-latency/generate.py benchmarks/tui-latency/summary.jq crates/tui/src/tui/latency_bench.rs xtask/src/smoke/latency.rs Cargo.lock
++ rustc +1.100.0 -vV
++ cargo +1.100.0 -V
++ uv --version
++ uname -srm
++ lscpu
++ rg 'MemTotal|MemAvailable' /proc/meminfo
++ rg Cpus_allowed_list /proc/self/status
++ findmnt -T /var/tmp/mcbtodo-tui.LvSzsbm3 -no FSTYPE,OPTIONS
++ cat /proc/loadavg /proc/pressure/cpu /proc/pressure/io /proc/pressure/memory
++ cargo +1.100.0 build --locked --release -p mcbtodo -p mcbtodo-daemon -j 4
++ [[ render != pty ]]
++ cargo +1.100.0 test --locked --release -p mcbtodo-tui --lib --no-run -j 4
++ [[ render != render ]]
++ sha256sum /tmp/mcbtodo-tui.n3O78ZD3/target/release/mcbtodo /tmp/mcbtodo-tui.n3O78ZD3/target/release/mcbtodo-daemon
++ uv run --no-project /home/example/orca/workspaces/mcbtodo/tui-latency-baseline/benchmarks/tui-latency/generate.py /var/tmp/mcbtodo-tui.LvSzsbm3/daemon/.mcbtodo/vault /var/tmp/mcbtodo-tui.LvSzsbm3/fixture
++ cp -- /var/tmp/mcbtodo-tui.LvSzsbm3/fixture/fixture.json /home/example/orca/workspaces/mcbtodo/tui-latency-baseline/benchmarks/tui-latency/baseline/render-only/fixture.json
++ sha256sum /var/tmp/mcbtodo-tui.LvSzsbm3/fixture/vault.sha256 /var/tmp/mcbtodo-tui.LvSzsbm3/fixture/expected-outline.txt
++ cli=(env -i "HOME=$MCBTODO_BENCH_DAEMON_HOME" LANG=C.UTF-8 TZ=Asia/Shanghai "$bin/mcbtodo")
++ relay_cli=(env -i "HOME=$MCBTODO_BENCH_RELAY_HOME" LANG=C.UTF-8 TZ=Asia/Shanghai "$bin/mcbtodo")
++ env -i HOME=/var/tmp/mcbtodo-tui.LvSzsbm3/daemon LANG=C.UTF-8 TZ=Asia/Shanghai /tmp/mcbtodo-tui.n3O78ZD3/target/release/mcbtodo init
++ env -i HOME=/var/tmp/mcbtodo-tui.LvSzsbm3/relay LANG=C.UTF-8 TZ=Asia/Shanghai /tmp/mcbtodo-tui.n3O78ZD3/target/release/mcbtodo init
++ for bench_home in "$MCBTODO_BENCH_DAEMON_HOME" "$MCBTODO_BENCH_RELAY_HOME"
++ printf 'timezone = "Asia/Shanghai"\nhome_view = "restore_last_view"\n'
++ printf outline
++ for bench_home in "$MCBTODO_BENCH_DAEMON_HOME" "$MCBTODO_BENCH_RELAY_HOME"
++ printf 'timezone = "Asia/Shanghai"\nhome_view = "restore_last_view"\n'
++ printf outline
++ env -i HOME=/var/tmp/mcbtodo-tui.LvSzsbm3/daemon LANG=C.UTF-8 TZ=Asia/Shanghai /tmp/mcbtodo-tui.n3O78ZD3/target/release/mcbtodo --timezone Asia/Shanghai validate
++ daemon_pid=47725
++ (( attempt=0 ))
++ (( attempt<100 ))
++ kill -0 47725
++ env -i HOME=/var/tmp/mcbtodo-tui.LvSzsbm3/daemon LANG=C.UTF-8 TZ=Asia/Shanghai /tmp/mcbtodo-tui.n3O78ZD3/target/release/mcbtodo timer status
++ env -i HOME=/var/tmp/mcbtodo-tui.LvSzsbm3/daemon LANG=C.UTF-8 TZ=Asia/Shanghai /tmp/mcbtodo-tui.n3O78ZD3/target/release/mcbtodo-daemon
++ sleep .05
++ (( attempt++ ))
++ (( attempt<100 ))
++ kill -0 47725
++ env -i HOME=/var/tmp/mcbtodo-tui.LvSzsbm3/daemon LANG=C.UTF-8 TZ=Asia/Shanghai /tmp/mcbtodo-tui.n3O78ZD3/target/release/mcbtodo timer status
++ break
++ [[ 1 -lt 100 ]]
++ env -i HOME=/var/tmp/mcbtodo-tui.LvSzsbm3/daemon LANG=C.UTF-8 TZ=Asia/Shanghai /tmp/mcbtodo-tui.n3O78ZD3/target/release/mcbtodo --timezone Asia/Shanghai outline --daemon
++ cmp /var/tmp/mcbtodo-tui.LvSzsbm3/actual-outline.txt /var/tmp/mcbtodo-tui.LvSzsbm3/fixture/expected-outline.txt
++ wc -l /var/tmp/mcbtodo-tui.LvSzsbm3/actual-outline.txt
++ rg -c '^  Phase 0 Task [0-9]{5}$' /var/tmp/mcbtodo-tui.LvSzsbm3/actual-outline.txt
++ sha256sum /var/tmp/mcbtodo-tui.LvSzsbm3/actual-outline.txt
++ date -Is
++ cat /proc/loadavg /proc/pressure/cpu /proc/pressure/io /proc/pressure/memory
++ rg '^Vm(HWM|RSS):' /proc/47725/status
++ logs=()
++ [[ render != render ]]
++ [[ render != pty ]]
++ cargo +1.100.0 test --locked --release -p mcbtodo-tui --lib tui::latency_bench::release_cached_redraw -- --exact --ignored --nocapture
++ logs+=("$out/render.jsonl")
++ date -Is
++ cat /proc/loadavg /proc/pressure/cpu /proc/pressure/io /proc/pressure/memory
++ rg '^Vm(HWM|RSS):' /proc/47725/status
++ cd /var/tmp/mcbtodo-tui.LvSzsbm3/daemon/.mcbtodo/vault
++ sha256sum --quiet --check /var/tmp/mcbtodo-tui.LvSzsbm3/fixture/vault.sha256
++ printf 'All 33,465 fixture Markdown digests still match.\n'
++ jq -s -f /home/example/orca/workspaces/mcbtodo/tui-latency-baseline/benchmarks/tui-latency/summary.jq /home/example/orca/workspaces/mcbtodo/tui-latency-baseline/benchmarks/tui-latency/baseline/render-only/render.jsonl
++ cleanup
++ [[ -n 47725 ]]
++ kill 47725
++ wait 47725
++ true
++ rm -rf -- /var/tmp/mcbtodo-tui.LvSzsbm3

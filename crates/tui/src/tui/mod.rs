@@ -6,6 +6,8 @@ mod deadline;
 mod deadline_io;
 mod graph;
 mod keymap;
+#[cfg(all(test, target_os = "linux"))]
+mod latency_bench;
 mod picker;
 mod proposal_review;
 mod render;
