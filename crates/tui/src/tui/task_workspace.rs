@@ -1180,10 +1180,15 @@ impl State {
             return false;
         }
         let missing = self.workspace_outline.is_none();
+        // List and Board can paint their bounded page before the full Outline
+        // occupies the Daemon connection lane. Tree needs Outline immediately.
+        let workspace = self.pane_workspace();
+        let needs_outline =
+            workspace.page.is_some() || workspace.effective_primary_pane() == Pane::Tree;
         let outline = self
             .workspace_outline
             .take()
-            .or_else(|| vault.outline().ok());
+            .or_else(|| needs_outline.then(|| vault.outline().ok()).flatten());
         let arrived = missing && outline.is_some();
         let workspace = self.pane_workspace_mut();
         let changed = workspace.poll(vault, paths, outline.as_deref());
