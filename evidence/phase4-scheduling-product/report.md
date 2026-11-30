@@ -45,3 +45,10 @@ SHA-256 对照业务文件，跳过 `.mcbtodo-vault.lock`。
    以及持久化前和提案持久化后但消费标记尚未落盘的 crash。分别用独立副本验证拒绝与确认、
    审阅后插入 Busy、stale、重复 tick、进程重启和已应用回执重放。
    Runtime 负责持久化及消费，审批后的 Markdown 发布复用上述锁内路径。
+
+## 固定代码与日志
+
+2026-11-30 在 Linux AArch64 对 `d68e6074850bd7bd3c2878700c3e29c3809651ba`
+完成验证。`cargo xtask check` 的格式、Clippy 和全工作区门禁退出 0，共 848 项测试通过。
+示例 Vault 校验、真实 CLI 回放和 Linux sandbox smoke 均退出 0。
+每份日志以代码 SHA 和命令开头，以退出码结束。参见 [checks.tsv](checks.tsv) 和 [logs/](logs/)。

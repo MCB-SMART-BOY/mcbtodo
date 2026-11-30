@@ -6,6 +6,16 @@ evidence is a snapshot and must be refreshed when acceptance checks change;
 documentation ownership and synchronization rules are in
 [`docs/README.md`](README.md).
 
+## Phase 4 scheduling product slice (2026-11-30)
+
+The local CLI persists and queries working hours and standalone time blocks.
+The archived New York replay verifies independent UUIDs after process reopen,
+recurrence exceptions, offset and midnight behavior, legacy Calendar and
+Focus compatibility, and all-or-nothing rejection after Busy or revision
+changes. The product and Runtime joint candidate still owns scheduling
+proposal durability, TUI/IPC/MCP parity, and the complete Case 2 and Case 3
+journeys. See the [fixed-SHA evidence and handoff](../evidence/phase4-scheduling-product/report.md).
+
 ## Phase 2 joint acceptance (2026-11-28)
 
 On Linux AArch64 (20-core Cortex-X925/A725, 120 GiB RAM, Rust 1.100.0), branch

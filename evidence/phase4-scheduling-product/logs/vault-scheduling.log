@@ -1,0 +1,14 @@
+code_sha=d68e6074850bd7bd3c2878700c3e29c3809651ba
+$ cargo test --locked -p mcbtodo-vault --lib scheduling
+   Compiling mcbtodo-vault v0.1.0 (/home/example/orca/workspaces/mcbtodo/phase4-scheduling-product/crates/vault)
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 1.61s
+     Running unittests src/lib.rs (target/debug/build/mcbtodo-vault/2ef6b626f73481cc/out/mcbtodo_vault-2ef6b626f73481cc)
+
+running 2 tests
+test persistence::scheduling::tests::schedule_review_rejects_changes_to_the_batch_or_vault ... ok
+test persistence::scheduling::tests::schedule_approval_uses_writer_lock_and_rejects_the_entire_losing_batch ... ok
+
+test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 39 filtered out; finished in 0.01s
+
+
+exit=0

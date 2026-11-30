@@ -1,0 +1,12 @@
+check	exit	command
+diff-check	0	git diff HEAD^ HEAD --check
+agent-validate	0	cargo xtask agent validate
+vault-scheduling	0	cargo test --locked -p mcbtodo-vault --lib scheduling
+vault-publication	0	cargo test --locked -p mcbtodo-vault --lib publication
+domain-scheduling	0	cargo test --locked -p mcbtodo-domain --test scheduling
+xtask-check	0	cargo xtask check
+example-validate	0	cargo run --locked -- --vault examples/vault --timezone Asia/Shanghai validate
+build	0	cargo build --locked --workspace
+replay	0	bun evidence/phase4-scheduling-product/replay.mjs target/debug/mcbtodo target/debug/mcbtodo-daemon
+sandbox	0	cargo xtask smoke --bin-dir target/debug --sandbox
+status	0	git status --porcelain

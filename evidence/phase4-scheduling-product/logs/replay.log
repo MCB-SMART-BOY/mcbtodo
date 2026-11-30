@@ -1,0 +1,129 @@
+code_sha=d68e6074850bd7bd3c2878700c3e29c3809651ba
+$ bun evidence/phase4-scheduling-product/replay.mjs target/debug/mcbtodo target/debug/mcbtodo-daemon
+SCENARIO 42-independent-identity
+{"cli":["--timezone","America/New_York","--vault","$SCRATCH/42-independent-identity","vault","list-work-items","--id","71000000-0000-4000-8000-000000000005"],"exit":0}
+{"cli":["--timezone","America/New_York","--vault","$SCRATCH/42-independent-identity","schedule","show"],"exit":0}
+{"cli":["--timezone","America/New_York","--vault","$SCRATCH/42-independent-identity","schedule","set","--id","71000000-0000-4000-8000-000000000100","--file","$SCRATCH/request-1.json"],"exit":0}
+{"cli":["--timezone","America/New_York","--vault","$SCRATCH/42-independent-identity","schedule","show"],"exit":0}
+{"cli":["--timezone","America/New_York","--vault","$SCRATCH/42-independent-identity","schedule","set","--id","71000000-0000-4000-8000-000000000100","--file","$SCRATCH/request-2.json","--revision","bad-revision"],"exit":1,"stderr":"mcbtodo: stale revision for document 71000000-0000-4000-8000-000000000100\n"}
+{"cli":["--timezone","America/New_York","--vault","$SCRATCH/42-independent-identity","vault","list-work-items","--id","71000000-0000-4000-8000-000000000005"],"exit":0}
+{"cli":["--timezone","America/New_York","--vault","$SCRATCH/42-independent-identity","schedule","preview","--file","$SCRATCH/request-3.json"],"exit":0}
+{"cli":["--timezone","America/New_York","--vault","$SCRATCH/42-independent-identity","schedule","confirm","--file","$SCRATCH/request-4.json"],"exit":2,"stderr":"error: the following required arguments were not provided:\n  --yes\n\nUsage: mcbtodo schedule confirm --file <FILE> --yes\n\nFor more information, try '--help'.\n"}
+{"cli":["--timezone","America/New_York","--vault","$SCRATCH/42-independent-identity","schedule","confirm","--file","$SCRATCH/request-4.json","--yes"],"exit":0}
+{"cli":["--timezone","America/New_York","--vault","$SCRATCH/42-independent-identity","calendar","--date","2026-11-10","--json"],"exit":0}
+{"cli":["--timezone","America/New_York","--vault","$SCRATCH/42-independent-identity","schedule","blocks","--target","71000000-0000-4000-8000-000000000005","--from","2026-11-10","--through","2026-11-10"],"exit":0}
+{"cli":["--timezone","America/New_York","--vault","$SCRATCH/42-independent-identity","vault","list-work-items","--id","71000000-0000-4000-8000-000000000005"],"exit":0}
+{"cli":["--timezone","America/New_York","--vault","$SCRATCH/42-independent-identity","schedule","preview","--file","$SCRATCH/request-5.json"],"exit":0}
+{"cli":["--timezone","America/New_York","--vault","$SCRATCH/42-independent-identity","vault","list-work-items","--id","71000000-0000-4000-8000-000000000005"],"exit":0}
+{"cli":["--timezone","America/New_York","--vault","$SCRATCH/42-independent-identity","schedule","preview","--file","$SCRATCH/request-7.json"],"exit":0}
+{"cli":["--timezone","America/New_York","--vault","$SCRATCH/42-independent-identity","schedule","confirm","--file","$SCRATCH/request-8.json","--yes"],"exit":0}
+{"cli":["--timezone","America/New_York","--vault","$SCRATCH/42-independent-identity","schedule","blocks","--target","71000000-0000-4000-8000-000000000005"],"exit":0}
+{"cli":["--timezone","America/New_York","--vault","$SCRATCH/42-independent-identity","schedule","confirm","--file","$SCRATCH/request-6.json","--yes"],"exit":1,"stderr":"mcbtodo: schedule rejected (stale revision): {\"stale_revisions\":[{\"document_id\":\"71000000-0000-4000-8000-000000000102\",\"expected_revision\":\"0a905d0ada82a30cdf9bb42c7c772c9e8e6ada5856921e6002fa4a417bb6fd9e\",\"current_revision\":\"5107374c297184bdc2d8ffcc47dc8284ed3a73eea54e8400f2a77bb075ad5991\"}],\"conflicts\":{\"occupancy_conflicts\":[],\"batch_conflicts\":[],\"outside_work_schedule\":[]}}\n"}
+{"cli":["--timezone","America/New_York","--vault","$SCRATCH/42-independent-identity","vault","list-work-items","--id","71000000-0000-4000-8000-000000000005"],"exit":0}
+{"cli":["--timezone","America/New_York","--vault","$SCRATCH/42-independent-identity","schedule","preview","--file","$SCRATCH/request-9.json"],"exit":0}
+{"cli":["--timezone","America/New_York","--vault","$SCRATCH/42-independent-identity","schedule","confirm","--file","$SCRATCH/request-10.json","--yes"],"exit":0}
+{"cli":["--timezone","America/New_York","--vault","$SCRATCH/42-independent-identity","calendar","--date","2026-11-10","--json"],"exit":0}
+{"cli":["--timezone","America/New_York","--vault","$SCRATCH/42-independent-identity","schedule","blocks","--target","71000000-0000-4000-8000-000000000005","--from","2026-11-10","--through","2026-11-10"],"exit":0}
+{"cli":["--timezone","America/New_York","--vault","$SCRATCH/42-independent-identity","vault","list-work-items","--id","71000000-0000-4000-8000-000000000005"],"exit":0}
+PASS fixed WorkItem UUID and revision, two stable blocks across processes, move, stale, cancel and explicit approval
+SCENARIO 42-availability-and-legacy-focus
+{"cli":["--timezone","America/New_York","init"],"exit":0}
+{"cli":["--timezone","America/New_York","--vault","$SCRATCH/.mcbtodo/vault","schedule","set","--id","71000000-0000-4000-8000-000000000100","--file","$SCRATCH/request-11.json"],"exit":0}
+{"cli":["--timezone","America/New_York","--vault","$SCRATCH/.mcbtodo/vault","vault","list-work-items","--id","71000000-0000-4000-8000-000000000005"],"exit":0}
+{"cli":["--timezone","America/New_York","--vault","$SCRATCH/.mcbtodo/vault","schedule","preview","--file","$SCRATCH/request-12.json"],"exit":0}
+{"cli":["--timezone","America/New_York","--vault","$SCRATCH/.mcbtodo/vault","schedule","confirm","--file","$SCRATCH/request-13.json","--yes"],"exit":0}
+{"cli":["--timezone","America/New_York","--vault","$SCRATCH/.mcbtodo/vault","schedule","availability","--start","2026-11-10T09:00:00-05:00","--end","2026-11-10T17:00:00-05:00"],"exit":0}
+{"cli":["--timezone","America/New_York","--vault","$SCRATCH/.mcbtodo/vault","schedule","availability","--start","2026-11-10T10:30:00-05:00","--end","2026-11-10T13:45:00-05:00"],"exit":0}
+{"cli":["--timezone","America/New_York","--vault","$SCRATCH/.mcbtodo/vault","calendar","--date","2026-11-10","--json"],"exit":0}
+PASS #42 availability totals, clipping, provenance, legacy Calendar and non-busy markers
+{"cli":["--timezone","America/New_York","timer","--json","start","--unit","71000000-0000-4000-8000-000000000003"],"exit":0}
+{"cli":["--timezone","America/New_York","timer","--json","start","--unit","71000000-0000-4000-8000-000000000003"],"exit":0}
+{"cli":["--timezone","America/New_York","timer","--json","stop"],"exit":0}
+{"cli":["--timezone","America/New_York","timer","--json","status"],"exit":0}
+{"cli":["--timezone","America/New_York","timer","--json","report","--date","2026-11-09"],"exit":0}
+{"cli":["--timezone","America/New_York","timer","--json","report","--date","2026-11-10"],"exit":0}
+{"cli":["--timezone","America/New_York","calendar","--date","2026-11-10","--json","--daemon"],"exit":0}
+{"cli":["--timezone","America/New_York","--vault","$SCRATCH/.mcbtodo/vault","schedule","availability","--start","2026-11-10T09:00:00-05:00","--end","2026-11-10T17:00:00-05:00"],"exit":0}
+PASS isolated daemon legacy Focus session UUID and target, fixed start-day attribution, Calendar parity and no Busy from elapsed time
+SCENARIO 42-series-exceptions
+{"cli":["--timezone","America/New_York","--vault","$SCRATCH/42-series-exceptions","schedule","set","--id","71000000-0000-4000-8000-000000000100","--file","$SCRATCH/request-14.json"],"exit":0}
+{"cli":["--timezone","America/New_York","--vault","$SCRATCH/42-series-exceptions","schedule","preview","--file","$SCRATCH/request-15.json"],"exit":0}
+{"cli":["--timezone","America/New_York","--vault","$SCRATCH/42-series-exceptions","schedule","confirm","--file","$SCRATCH/request-16.json","--yes"],"exit":0}
+{"cli":["--timezone","America/New_York","--vault","$SCRATCH/42-series-exceptions","schedule","availability","--from","2026-11-03","--through","2026-11-03"],"exit":0}
+{"cli":["--timezone","America/New_York","--vault","$SCRATCH/42-series-exceptions","calendar","--date","2026-11-03","--json"],"exit":0}
+{"cli":["--timezone","America/New_York","--vault","$SCRATCH/42-series-exceptions","schedule","availability","--from","2026-11-10","--through","2026-11-10"],"exit":0}
+{"cli":["--timezone","America/New_York","--vault","$SCRATCH/42-series-exceptions","calendar","--date","2026-11-10","--json"],"exit":0}
+{"cli":["--timezone","America/New_York","--vault","$SCRATCH/42-series-exceptions","schedule","availability","--from","2026-11-17","--through","2026-11-17"],"exit":0}
+{"cli":["--timezone","America/New_York","--vault","$SCRATCH/42-series-exceptions","calendar","--date","2026-11-17","--json"],"exit":0}
+{"cli":["--timezone","America/New_York","--vault","$SCRATCH/42-series-exceptions","schedule","availability","--from","2026-11-24","--through","2026-11-24"],"exit":0}
+{"cli":["--timezone","America/New_York","--vault","$SCRATCH/42-series-exceptions","calendar","--date","2026-11-24","--json"],"exit":0}
+{"cli":["--timezone","America/New_York","--vault","$SCRATCH/42-series-exceptions","schedule","blocks","--from","2026-11-17","--through","2026-11-17"],"exit":0}
+{"cli":["--timezone","America/New_York","--vault","$SCRATCH/42-series-exceptions","calendar","--date","2026-11-17","--json"],"exit":0}
+{"cli":["--timezone","America/New_York","--vault","$SCRATCH/42-series-exceptions","schedule","preview","--file","$SCRATCH/request-17.json"],"exit":0}
+{"cli":["--timezone","America/New_York","--vault","$SCRATCH/42-series-exceptions","schedule","confirm","--file","$SCRATCH/request-18.json","--yes"],"exit":0}
+PASS bounded weekly series, skip, replacement, original occurrence key and repeat of identical exceptions
+SCENARIO 42-dst-and-midnight
+{"cli":["--timezone","America/New_York","--vault","$SCRATCH/42-dst-and-midnight","schedule","set","--id","71000000-0000-4000-8000-000000000100","--file","$SCRATCH/request-19.json"],"exit":0}
+{"cli":["--timezone","America/New_York","--vault","$SCRATCH/42-dst-and-midnight","schedule","preview","--file","$SCRATCH/request-20.json"],"exit":1,"stderr":"mcbtodo: decoding $SCRATCH/request-20.json: offset in 2026-03-08 02:30:00 -05:00 does not match America/New_York at that instant at line 1 column 196\n"}
+{"cli":["--timezone","America/New_York","--vault","$SCRATCH/42-dst-and-midnight","schedule","preview","--file","$SCRATCH/request-21.json"],"exit":0}
+{"cli":["--timezone","America/New_York","--vault","$SCRATCH/42-dst-and-midnight","schedule","confirm","--file","$SCRATCH/request-22.json","--yes"],"exit":0}
+{"cli":["--timezone","America/New_York","--vault","$SCRATCH/42-dst-and-midnight","schedule","availability","--from","2026-03-08","--through","2026-03-08"],"exit":0}
+{"cli":["--timezone","America/New_York","--vault","$SCRATCH/42-dst-and-midnight","schedule","blocks"],"exit":0}
+{"cli":["--timezone","America/New_York","--vault","$SCRATCH/42-dst-and-midnight","schedule","preview","--file","$SCRATCH/request-23.json"],"exit":0}
+{"cli":["--timezone","America/New_York","--vault","$SCRATCH/42-dst-and-midnight","schedule","confirm","--file","$SCRATCH/request-24.json","--yes"],"exit":0}
+{"cli":["--timezone","America/New_York","--vault","$SCRATCH/42-dst-and-midnight","schedule","availability","--from","2026-03-08","--through","2026-03-08"],"exit":0}
+{"cli":["--timezone","America/New_York","--vault","$SCRATCH/42-dst-and-midnight","schedule","preview","--file","$SCRATCH/request-25.json"],"exit":0}
+{"cli":["--timezone","America/New_York","--vault","$SCRATCH/42-dst-and-midnight","schedule","confirm","--file","$SCRATCH/request-26.json","--yes"],"exit":0}
+{"cli":["--timezone","America/New_York","--vault","$SCRATCH/42-dst-and-midnight","calendar","--date","2026-11-01","--json"],"exit":0}
+{"cli":["--timezone","America/New_York","--vault","$SCRATCH/42-dst-and-midnight","schedule","preview","--file","$SCRATCH/request-27.json"],"exit":0}
+{"cli":["--timezone","America/New_York","--vault","$SCRATCH/42-dst-and-midnight","schedule","confirm","--file","$SCRATCH/request-28.json","--yes"],"exit":0}
+{"cli":["--timezone","America/New_York","--vault","$SCRATCH/42-dst-and-midnight","calendar","--date","2026-11-09","--json"],"exit":0}
+{"cli":["--timezone","America/New_York","--vault","$SCRATCH/42-dst-and-midnight","calendar","--date","2026-11-09","--json"],"exit":0}
+{"cli":["--timezone","America/New_York","--vault","$SCRATCH/42-dst-and-midnight","calendar","--date","2026-11-10","--json"],"exit":0}
+{"cli":["--timezone","America/New_York","--vault","$SCRATCH/42-dst-and-midnight","calendar","--date","2026-11-10","--json"],"exit":0}
+{"cli":["--timezone","America/New_York","--vault","$SCRATCH/42-dst-and-midnight","schedule","availability","--from","2026-11-10","--through","2026-11-10"],"exit":0}
+PASS New York gap rejection/skip/next_valid, disambiguated folds, midnight carry and half-open end
+SCENARIO 65-case2-approval
+{"cli":["--timezone","America/New_York","--vault","$SCRATCH/65-case2-approval","schedule","set","--id","71000000-0000-4000-8000-000000000100","--file","$SCRATCH/request-29.json"],"exit":0}
+{"cli":["--timezone","America/New_York","--vault","$SCRATCH/65-case2-approval","vault","list-work-items","--id","71000000-0000-4000-8000-000000000201"],"exit":0}
+{"cli":["--timezone","America/New_York","--vault","$SCRATCH/65-case2-approval","schedule","preview","--file","$SCRATCH/request-30.json"],"exit":0}
+{"cli":["--timezone","America/New_York","--vault","$SCRATCH/65-case2-approval","vault","list-work-items","--id","71000000-0000-4000-8000-000000000203"],"exit":0}
+{"cli":["--timezone","America/New_York","--vault","$SCRATCH/65-case2-approval","schedule","preview","--file","$SCRATCH/request-32.json"],"exit":0}
+{"cli":["--timezone","America/New_York","--vault","$SCRATCH/65-case2-approval","schedule","confirm","--file","$SCRATCH/request-31.json","--yes"],"exit":0}
+{"cli":["--timezone","America/New_York","--vault","$SCRATCH/65-case2-approval","schedule","confirm","--file","$SCRATCH/request-33.json","--yes"],"exit":1,"stderr":"mcbtodo: schedule rejected (conflict): {\"stale_revisions\":[],\"conflicts\":{\"occupancy_conflicts\":[{\"candidate_id\":\"71000000-0000-4000-8000-000000000212\",\"existing\":{\"kind\":\"standalone_time_block\",\"identity\":{\"kind\":\"single\",\"block_id\":\"71000000-0000-4000-8000-000000000211\"},\"target\":\"71000000-0000-4000-8000-000000000201\",\"source\":\"manual\"},\"overlap\":{\"start\":\"2026-11-10T09:30:00-05:00\",\"end\":\"2026-11-10T10:00:00-05:00\",\"timezone\":\"America/New_York\"}}],\"batch_conflicts\":[],\"outside_work_schedule\":[]}}\n"}
+{"cli":["--timezone","America/New_York","--vault","$SCRATCH/65-case2-approval","schedule","blocks","--target","71000000-0000-4000-8000-000000000203"],"exit":0}
+{"cli":["--timezone","America/New_York","--vault","$SCRATCH/65-case2-approval","vault","list-work-items","--id","71000000-0000-4000-8000-000000000203"],"exit":0}
+{"cli":["--timezone","America/New_York","--vault","$SCRATCH/65-case2-approval","schedule","preview","--file","$SCRATCH/request-34.json"],"exit":1,"stderr":"mcbtodo: schedule rejected (conflict): {\"stale_revisions\":[],\"conflicts\":{\"occupancy_conflicts\":[],\"batch_conflicts\":[{\"first_candidate_id\":\"71000000-0000-4000-8000-000000000214\",\"second_candidate_id\":\"71000000-0000-4000-8000-000000000215\",\"overlap\":{\"start\":\"2026-11-10T10:30:00-05:00\",\"end\":\"2026-11-10T11:00:00-05:00\",\"timezone\":\"America/New_York\"}}],\"outside_work_schedule\":[]}}\n"}
+{"cli":["--timezone","America/New_York","--vault","$SCRATCH/65-case2-approval","vault","list-work-items","--id","71000000-0000-4000-8000-000000000203"],"exit":0}
+{"cli":["--timezone","America/New_York","--vault","$SCRATCH/65-case2-approval","schedule","preview","--file","$SCRATCH/request-35.json"],"exit":0}
+{"cli":["--timezone","America/New_York","--vault","$SCRATCH/65-case2-approval","schedule","confirm","--file","$SCRATCH/request-36.json","--yes"],"exit":0}
+{"cli":["--timezone","America/New_York","--vault","$SCRATCH/65-case2-approval","schedule","blocks","--target","71000000-0000-4000-8000-000000000203"],"exit":0}
+PASS two clients preview before the winning confirmation, losing batch has zero writes, sibling conflict and adjacency
+SCENARIO 65-external-busy-and-stale
+{"cli":["--timezone","America/New_York","--vault","$SCRATCH/65-external-busy-and-stale","schedule","set","--id","71000000-0000-4000-8000-000000000100","--file","$SCRATCH/request-37.json"],"exit":0}
+{"cli":["--timezone","America/New_York","--vault","$SCRATCH/65-external-busy-and-stale","vault","list-work-items","--id","71000000-0000-4000-8000-000000000203"],"exit":0}
+{"cli":["--timezone","America/New_York","--vault","$SCRATCH/65-external-busy-and-stale","schedule","preview","--file","$SCRATCH/request-38.json"],"exit":0}
+{"cli":["--timezone","America/New_York","--vault","$SCRATCH/65-external-busy-and-stale","calendar","import-ical","$SCRATCH/external.ics"],"exit":0}
+{"cli":["--timezone","America/New_York","--vault","$SCRATCH/65-external-busy-and-stale","vault","list-work-items","--id","71000000-0000-4000-8000-000000000203"],"exit":0}
+{"cli":["--timezone","America/New_York","--vault","$SCRATCH/65-external-busy-and-stale","schedule","confirm","--file","$SCRATCH/request-39.json","--yes"],"exit":1,"stderr":"mcbtodo: schedule rejected (conflict): {\"stale_revisions\":[],\"conflicts\":{\"occupancy_conflicts\":[{\"candidate_id\":\"71000000-0000-4000-8000-000000000212\",\"existing\":{\"kind\":\"calendar_event\",\"event_id\":\"619bedfa-6437-5e2a-865e-2442bbb74872\"},\"overlap\":{\"start\":\"2026-11-10T09:45:00-05:00\",\"end\":\"2026-11-10T10:00:00-05:00\",\"timezone\":\"America/New_York\"}}],\"batch_conflicts\":[],\"outside_work_schedule\":[]}}\n"}
+{"cli":["--timezone","America/New_York","--vault","$SCRATCH/65-external-busy-and-stale","vault","list-work-items","--id","71000000-0000-4000-8000-000000000203"],"exit":0}
+{"cli":["--timezone","America/New_York","--vault","$SCRATCH/65-external-busy-and-stale","schedule","preview","--file","$SCRATCH/request-40.json"],"exit":0}
+{"cli":["--timezone","America/New_York","--vault","$SCRATCH/65-external-busy-and-stale","schedule","confirm","--file","$SCRATCH/request-41.json","--yes"],"exit":1,"stderr":"mcbtodo: schedule rejected (stale revision): {\"stale_revisions\":[{\"document_id\":\"71000000-0000-4000-8000-000000000203\",\"expected_revision\":\"557150addbe1bae7c007b36bd35f8e533c62bed804741f55a2c71f5644ed6915\",\"current_revision\":\"d9d866076c510dcca20cfb472a1141a809738cb7768544c2961f41a0a56a6531\"}],\"conflicts\":{\"occupancy_conflicts\":[],\"batch_conflicts\":[],\"outside_work_schedule\":[]}}\n"}
+{"cli":["--timezone","America/New_York","--vault","$SCRATCH/65-external-busy-and-stale","vault","list-work-items","--id","71000000-0000-4000-8000-000000000203"],"exit":0}
+{"cli":["--timezone","America/New_York","--vault","$SCRATCH/65-external-busy-and-stale","schedule","preview","--file","$SCRATCH/request-42.json"],"exit":0}
+{"cli":["--timezone","America/New_York","--vault","$SCRATCH/65-external-busy-and-stale","schedule","set","--id","71000000-0000-4000-8000-000000000100","--file","$SCRATCH/request-44.json","--revision","79de93f71b42bc9903a610fc23d897b0ee261539cea9268afb592f44c61229b7"],"exit":0}
+{"cli":["--timezone","America/New_York","--vault","$SCRATCH/65-external-busy-and-stale","schedule","confirm","--file","$SCRATCH/request-43.json","--yes"],"exit":1,"stderr":"mcbtodo: stale revision for document 71000000-0000-4000-8000-000000000100\n"}
+{"cli":["--timezone","America/New_York","--vault","$SCRATCH/65-external-busy-and-stale","vault","list-work-items","--id","71000000-0000-4000-8000-000000000203"],"exit":0}
+{"cli":["--timezone","America/New_York","--vault","$SCRATCH/65-external-busy-and-stale","schedule","preview","--file","$SCRATCH/request-45.json"],"exit":1,"stderr":"mcbtodo: invalid Markdown update: ambiguous TimeBlock UUID 71000000-0000-4000-8000-000000000214: ambiguous TimeBlock UUID 71000000-0000-4000-8000-000000000214\n"}
+PASS CLI Busy Event interleaving with unchanged WorkItem revision, stale WorkItem and WorkSchedule revisions, duplicate UUID rejection and zero partial writes
+SCENARIO 66-case3-explicit-slot
+{"cli":["--timezone","America/New_York","--vault","$SCRATCH/66-case3-explicit-slot","schedule","set","--id","71000000-0000-4000-8000-000000000100","--file","$SCRATCH/request-46.json"],"exit":0}
+{"cli":["--timezone","America/New_York","--vault","$SCRATCH/66-case3-explicit-slot","schedule","availability","--start","2026-03-08T09:00:00-04:00","--end","2026-03-08T11:00:00-04:00"],"exit":0}
+{"cli":["--timezone","America/New_York","--vault","$SCRATCH/66-case3-explicit-slot","vault","list-work-items","--id","71000000-0000-4000-8000-000000000303"],"exit":0}
+{"cli":["--timezone","America/New_York","--vault","$SCRATCH/66-case3-explicit-slot","schedule","preview","--file","$SCRATCH/request-47.json"],"exit":0}
+{"cli":["--timezone","America/New_York","--vault","$SCRATCH/66-case3-explicit-slot","schedule","confirm","--file","$SCRATCH/request-48.json","--yes"],"exit":0}
+{"cli":["--timezone","America/New_York","--vault","$SCRATCH/66-case3-explicit-slot","schedule","blocks","--target","71000000-0000-4000-8000-000000000303"],"exit":0}
+{"cli":["--timezone","America/New_York","--vault","$SCRATCH/66-case3-explicit-slot","schedule","availability","--from","2026-03-08","--through","2026-03-08"],"exit":0}
+PASS Case 3 DST-date single slot via shared availability, preview leaves Vault identical, confirmation publishes one stable UUID
+
+exit=0
