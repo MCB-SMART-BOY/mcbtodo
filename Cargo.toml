@@ -1,6 +1,6 @@
 [workspace]
 resolver = "3"
-members = ["apps/mcbtodo", "apps/mcbtodo-daemon", "apps/mcbtodo-worker", "crates/agent-codex", "crates/application", "crates/client", "crates/domain", "crates/execution", "crates/platform", "crates/plugin", "crates/ports", "crates/protocol", "crates/storage-sqlite", "crates/tui", "crates/vault", "crates/workflow", "xtask"]
+members = ["apps/mcbtodo", "apps/mcbtodo-daemon", "apps/mcbtodo-worker", "crates/agent-codex", "crates/application", "crates/client", "crates/domain", "crates/execution", "crates/gui", "crates/platform", "crates/plugin", "crates/ports", "crates/protocol", "crates/storage-sqlite", "crates/tui", "crates/vault", "crates/workflow", "xtask"]
 default-members = ["apps/mcbtodo"]
 
 [workspace.package]
@@ -18,6 +18,7 @@ chrono = { version = "0.4", features = ["serde"] }
 chrono-tz = { version = "0.10.4", features = ["serde"] }
 clap = { version = "4.6", features = ["derive"] }
 crossterm = "0.29"
+gpui-kit = "0.11"
 hex = "0.4"
 icalendar = { version = "0.17.17", default-features = false }
 mcbtodo-agent-codex = { path = "crates/agent-codex", version = "0.1.0" }

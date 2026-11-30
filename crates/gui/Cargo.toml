@@ -1,0 +1,29 @@
+[package]
+name = "mcbtodo-gui"
+description = "GPUI desktop front end for the mcbtodo daemon workspace"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+# Unpublished until Zed ships the standalone GPUI crates.io release; the
+# gpui-kit pin tracks pre-1.0 in-tree code (docs/dependency-maintenance.md).
+publish = false
+
+[lints]
+workspace = true
+
+[[bin]]
+name = "mcbtodo-gui"
+path = "src/main.rs"
+
+[dependencies]
+anyhow = { workspace = true }
+chrono = { workspace = true }
+clap = { workspace = true }
+chrono-tz = { workspace = true }
+gpui-kit = { workspace = true }
+mcbtodo-client = { workspace = true }
+mcbtodo-domain = { workspace = true }
+mcbtodo-platform = { workspace = true }
+mcbtodo-protocol = { workspace = true }

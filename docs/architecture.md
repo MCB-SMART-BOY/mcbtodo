@@ -22,6 +22,7 @@ TUI 退出后后台任务继续运行。Daemon 委派脚本和 Agent 节点给�
 | `mcbtodo-application` (`crates/application`) | 共享 Vault 业务命令、查询投影，以及工作流校验、模拟和 revision 发布用例。依赖 domain、Vault 和 workflow。 |
 | `mcbtodo-client` (`crates/client`) | CLI 与 TUI 共用的 Daemon 调用、提案队列、Agent 配置摘要及少量共用格式化。 |
 | `mcbtodo-tui` (`crates/tui`) | 终端会话、按键与命令输入、展示模型、Ratatui 渲染和交互表单。 |
+| `mcbtodo-gui` (`crates/gui`) | GPUI 桌面前端。查询与计时走 TUI 共用的 client/protocol 路径，经 Daemon 服务默认 Vault：月历、当日议程和专注计时器。在 Zed 发布独立 GPUI crates.io 版本前不发布（见[依赖维护](dependency-maintenance.md)）。 |
 | `mcbtodo` (`apps/mcbtodo`) | 命令行参数解析、默认 TUI 装配、CLI、MCP 和备份恢复入口。 |
 | `mcbtodo-daemon` (`apps/mcbtodo-daemon`) | 单用户守护进程。管理计时、持久化调度、审批和工作流执行；为每个可执行节点启动并监督一个 Worker 子进程，独占运行队列及结果提交。 |
 | `mcbtodo-worker` (`apps/mcbtodo-worker`) | 按单次 attempt 运行的 Linux Worker。通过受限协议接收固定输入，复用 Agent 与脚本执行适配器，不拥有队列、Vault 或运行数据库。 |
@@ -108,7 +109,7 @@ CLI 和 TUI 共用[客户端 IPC 模块](../crates/client/src/daemon_client.rs)�
 供渲染与选择共用。手动重载、写入后重载或收到 Daemon 变更标记会清除缓存。
 服务不可用时这些视图报告错误。日历查询最多覆盖 366 个含首尾日期，结果
 超出单个 64 KiB 帧时返回错误。大纲、Inbox 和 Graph 可在同一连接传送
-有序多帧，客户端收齐后才交付结果。查询索引、服务端变更订阅、GUI 和
+有序多帧，客户端收齐后才交付结果。查询索引、服务端变更订阅和
 桌面启动器入口仍待实现。帧契约见 [IPC 编解码](../crates/protocol/src/wire.rs)
 与[客户端](../crates/protocol/src/client.rs)。
 
@@ -116,8 +117,9 @@ CLI 和 TUI 共用[客户端 IPC 模块](../crates/client/src/daemon_client.rs)�
 
 `mcbtodo` 继续作为 Cargo 默认入口，在终端中启动 `mcbtodo-tui`。Linux 默认工作区的
 业务读写逐步集中到 Daemon，Vault 继续持有 Markdown 的解析和一致性规则。
-TUI 与未来的 GUI 共用面向业务的客户端调用，分别维护导航、选中项、草稿与
-渲染。显式外部 Vault 和现有非 Linux 会话保留本地入口，复用 Application
+TUI 与 GUI（`crates/gui`）共用面向业务的客户端调用，分别维护导航、选中项、
+草稿与渲染。GUI 仅经 Daemon 服务默认 Vault，不提供外部 Vault 或前台本地模式；
+显式外部 Vault 和现有非 Linux TUI 会话保留本地入口，复用 Application
 用例。连接模式遇到服务错误时展示连接状态。
 
 连接会话用文档 UUID 向 Daemon 查询当前 Markdown 路径。打开编辑器和恢复终端
@@ -154,7 +156,7 @@ TUI 的快捷键、菜单和 `:` 命令逐步映射到同一组类型化动作�
 截止日期编辑表单。Graph 的 `a`、`d` 与 `:graph` 的依赖子命令共用预览入口。
 导航、焦点和草稿由各前端维护。比如 TUI 的 `:deadline`
 发出打开表单的命令，确认表单后才向应用用例或 Daemon 提交 UUID、日期和审阅时的
-revision。未来 GUI 可直接调用同一个业务接口。终端尺寸变化、文字输入、
+revision。GUI 已经通过 `mcbtodo-client` 直接调用同一个业务接口。终端尺寸变化、文字输入、
 文件监听和异步响应由各自的事件处理路径消费。WorkUnit 完成事件记录已发生的
 业务事实，可供 Daemon 触发工作流。
 见[TUI 命令](../crates/tui/src/tui/command.rs)。
@@ -197,8 +199,8 @@ Unix socket、Codex app-server 和 `stdio_plugin` 共用 `AgentProvider` 端口�
    状态由本机管理。提案队列、Agent 策略和备份各自保有独立权限和一致性边界。
 
 CLI 入口 [main.rs](../apps/mcbtodo/src/main.rs)负责参数解析、工作区初始化及
-命令分派。按业务用例收敛命令实现和客户端接口。未来 GUI 和第二个真实调用方
-出现时，再从应用内提取实际共用的客户端接口。
+命令分派。按业务用例收敛命令实现和客户端接口。GUI 作为第二个真实调用方
+复用现有 `mcbtodo-client` 接口，共用契约继续由该 crate 持有。
 
 本地写入和 IPC 写入共用 `VaultCommands` 与 Vault 的写锁及 revision 校验。
 例如 Task 捕获使用大纲行里的 Project revision，Graph 确认与时间块写入

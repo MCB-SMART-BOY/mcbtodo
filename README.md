@@ -44,6 +44,17 @@ mcbtodo-daemon --worker-slots 2
 单色主题。更完整的操作提示可在 TUI 中按 `?` 查看。
 终端太窄或太矮时，月历会用日期列表保持选中日期可见。详见 [TUI 设计系统](docs/tui-design.md)。
 
+### 桌面 GUI
+
+`mcbtodo-gui` 提供 GPUI 桌面窗口：月历、当日议程和专注计时器。查询与计时经
+`mcbtodo-daemon` 读取默认 Vault，与 TUI 共用同一客户端路径；服务离线时窗口显示提示，启动 Daemon 后按 `r` 重试。GUI 不打开 `--vault` 外部目录，外部 Vault 仍使用 TUI 或 CLI。从源码启动：
+
+```sh
+cargo run --locked -p mcbtodo-gui
+```
+
+键位：`q` 退出、`←/→` 移动日、`[` / `]` 切换月、`t` 回到今天、`r` 重载。
+
 ### 数据位置与设置
 
 | 位置 | 用途 |

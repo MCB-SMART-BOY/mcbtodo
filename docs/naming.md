@@ -21,6 +21,7 @@ and executable names describe their user-facing role:
 | `mcbtodo-ports` | `crates/ports` | Library |
 | `mcbtodo-protocol` | `crates/protocol` | Library |
 | `mcbtodo-storage-sqlite` | `crates/storage-sqlite` | Library |
+| `mcbtodo-gui` | `crates/gui` | `mcbtodo-gui` |
 | `mcbtodo-tui` | `crates/tui` | Library |
 | `mcbtodo-vault` | `crates/vault` | Library |
 | `mcbtodo-workflow` | `crates/workflow` | Library |
@@ -46,7 +47,9 @@ they are not package names.
 ## crates.io package rules
 
 Workspace library and application crates are configured for publication,
-except `mcbtodo-xtask`, which is repository-only. Each publishable member
+except `mcbtodo-xtask`, which is repository-only, and `mcbtodo-gui`, which
+stays unpublished until Zed ships standalone GPUI releases on crates.io.
+Each publishable member
 inherits `Apache-2.0` and the canonical repository URL from the workspace and
 declares a package-specific description; the complete license text is in the
 root `LICENSE`. Review the contents of each crate before publication.
