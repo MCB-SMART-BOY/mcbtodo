@@ -1,0 +1,208 @@
++ cargo test --locked -p mcbtodo --test logical_sync -- --nocapture
+   Compiling mcbtodo-vault v0.1.0 (<worktree>/crates/vault)
+   Compiling mcbtodo-application v0.1.0 (<worktree>/crates/application)
+   Compiling mcbtodo-client v0.1.0 (<worktree>/crates/client)
+   Compiling mcbtodo-tui v0.1.0 (<worktree>/crates/tui)
+   Compiling mcbtodo v0.1.0 (<worktree>/apps/mcbtodo)
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 7.89s
+     Running tests/logical_sync.rs (target/debug/build/mcbtodo/ad9302d8d17b719d/out/logical_sync-ad9302d8d17b719d)
+
+running 1 test
+HOME="/tmp/.tmp5rBHp8/a" USERPROFILE="/tmp/.tmp5rBHp8/a" "<worktree>/target/debug/mcbtodo" "--vault" "/tmp/.tmp5rBHp8/a/vault" "--timezone" "Asia/Shanghai" "sync" "export"
+exit=Some(2) stdout_bytes=0 stdout_sha256=e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855 stderr=error: the following required arguments were not provided:
+  --id <UUID>
+
+Usage: mcbtodo sync export --id <UUID>
+
+For more information, try '--help'.
+
+HOME="/tmp/.tmp5rBHp8/a" USERPROFILE="/tmp/.tmp5rBHp8/a" "<worktree>/target/debug/mcbtodo" "--vault" "/tmp/.tmp5rBHp8/a/vault" "--timezone" "Asia/Shanghai" "sync" "export" "--id" "30000000-0000-4000-8000-000000000002"
+exit=Some(1) stdout_bytes=0 stdout_sha256=e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855 stderr=mcbtodo: WorkItem 30000000-0000-4000-8000-000000000002 requires explicitly selecting native reference 30000000-0000-4000-8000-000000000001
+
+HOME="/tmp/.tmp5rBHp8/b" USERPROFILE="/tmp/.tmp5rBHp8/b" "<worktree>/target/debug/mcbtodo" "--vault" "/tmp/.tmp5rBHp8/b/vault" "--timezone" "Asia/Shanghai" "sync" "export" "--id" "20000000-0000-4000-8000-000000000001"
+exit=Some(1) stdout_bytes=0 stdout_sha256=e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855 stderr=mcbtodo: unsupported logical sync object 20000000-0000-4000-8000-000000000001; only native WorkItems can be selected
+
+HOME="/tmp/.tmp5rBHp8/a" USERPROFILE="/tmp/.tmp5rBHp8/a" "<worktree>/target/debug/mcbtodo" "--vault" "/tmp/.tmp5rBHp8/a/vault" "--timezone" "Asia/Shanghai" "sync" "export" "--id" "30000000-0000-4000-8000-000000000001" "--id" "30000000-0000-4000-8000-000000000002" "--id" "30000000-0000-4000-8000-000000000003"
+exit=Some(0) stdout_bytes=1363 stdout_sha256=bd8f34c122f8269e36a7891a5c1e7413406a3a862cef551fb0e7ae41f4ffbf8b stderr=
+HOME="/tmp/.tmp5rBHp8/a" USERPROFILE="/tmp/.tmp5rBHp8/a" "<worktree>/target/debug/mcbtodo" "--vault" "/tmp/.tmp5rBHp8/a/vault" "--timezone" "Asia/Shanghai" "sync" "export" "--id" "30000000-0000-4000-8000-000000000003" "--id" "30000000-0000-4000-8000-000000000002" "--id" "30000000-0000-4000-8000-000000000001"
+exit=Some(0) stdout_bytes=1363 stdout_sha256=bd8f34c122f8269e36a7891a5c1e7413406a3a862cef551fb0e7ae41f4ffbf8b stderr=
+before_missing_project {"vault": None, "vault/notes": None, "vault/notes/local.md": Some("36f741441052de25a35dfe3f7ecfd9727b021da80ae11822f5dd3f1aa73932c0"), "vault/projects": None, "vault/projects/local-one": None, "vault/projects/local-one/project.md": Some("098b3c28c6afd67febcf7b19166be65dde80de2bf206f885487fc320a80d5d4d"), "vault/projects/local-one/tasks": None, "vault/projects/local-one/tasks/local.md": Some("405917124a966ddf40324ada188e5791dc8b73b0036c46363cbafa194742a6b6"), "vault/work-items": None, "vault/work-items/local-note.txt": Some("316a1eecc819772c4124bb17103c19b02e5b593aa861bda6c04173b295179972")}
+HOME="/tmp/.tmp5rBHp8/b" USERPROFILE="/tmp/.tmp5rBHp8/b" "<worktree>/target/debug/mcbtodo" "--vault" "/tmp/.tmp5rBHp8/b/vault" "--timezone" "Asia/Shanghai" "sync" "preview" "/tmp/.tmp5rBHp8/initial.json"
+exit=Some(1) stdout_bytes=1306 stdout_sha256=7723d3b22df7fed3c3afbcf4c572c2666b8851103c176617ff16a28b63f12eb0 stderr=mcbtodo: logical sync preview is blocked; see its JSON report
+
+after_missing_project {"vault": None, "vault/notes": None, "vault/notes/local.md": Some("36f741441052de25a35dfe3f7ecfd9727b021da80ae11822f5dd3f1aa73932c0"), "vault/projects": None, "vault/projects/local-one": None, "vault/projects/local-one/project.md": Some("098b3c28c6afd67febcf7b19166be65dde80de2bf206f885487fc320a80d5d4d"), "vault/projects/local-one/tasks": None, "vault/projects/local-one/tasks/local.md": Some("405917124a966ddf40324ada188e5791dc8b73b0036c46363cbafa194742a6b6"), "vault/work-items": None, "vault/work-items/local-note.txt": Some("316a1eecc819772c4124bb17103c19b02e5b593aa861bda6c04173b295179972")}
+before_preview {"vault": None, "vault/notes": None, "vault/notes/local.md": Some("36f741441052de25a35dfe3f7ecfd9727b021da80ae11822f5dd3f1aa73932c0"), "vault/projects": None, "vault/projects/local-one": None, "vault/projects/local-one/project.md": Some("098b3c28c6afd67febcf7b19166be65dde80de2bf206f885487fc320a80d5d4d"), "vault/projects/local-one/tasks": None, "vault/projects/local-one/tasks/local.md": Some("405917124a966ddf40324ada188e5791dc8b73b0036c46363cbafa194742a6b6"), "vault/projects/local-two": None, "vault/projects/local-two/project.md": Some("4860f294254b90ab81742e4eaf4a458a035c5cc1b2aa6f2701771eb394edce89"), "vault/work-items": None, "vault/work-items/local-note.txt": Some("316a1eecc819772c4124bb17103c19b02e5b593aa861bda6c04173b295179972")}
+HOME="/tmp/.tmp5rBHp8/b" USERPROFILE="/tmp/.tmp5rBHp8/b" "<worktree>/target/debug/mcbtodo" "--vault" "/tmp/.tmp5rBHp8/b/vault" "--timezone" "Asia/Shanghai" "sync" "preview" "/tmp/.tmp5rBHp8/initial.json"
+exit=Some(0) stdout_bytes=1313 stdout_sha256=1c7a04cfefc53649c02b8af939b71b4415a7d783b8baae60ea07db732a30927d stderr=
+after_preview {"vault": None, "vault/notes": None, "vault/notes/local.md": Some("36f741441052de25a35dfe3f7ecfd9727b021da80ae11822f5dd3f1aa73932c0"), "vault/projects": None, "vault/projects/local-one": None, "vault/projects/local-one/project.md": Some("098b3c28c6afd67febcf7b19166be65dde80de2bf206f885487fc320a80d5d4d"), "vault/projects/local-one/tasks": None, "vault/projects/local-one/tasks/local.md": Some("405917124a966ddf40324ada188e5791dc8b73b0036c46363cbafa194742a6b6"), "vault/projects/local-two": None, "vault/projects/local-two/project.md": Some("4860f294254b90ab81742e4eaf4a458a035c5cc1b2aa6f2701771eb394edce89"), "vault/work-items": None, "vault/work-items/local-note.txt": Some("316a1eecc819772c4124bb17103c19b02e5b593aa861bda6c04173b295179972")}
+HOME="/tmp/.tmp5rBHp8/b" USERPROFILE="/tmp/.tmp5rBHp8/b" "<worktree>/target/debug/mcbtodo" "--vault" "/tmp/.tmp5rBHp8/b/vault" "--timezone" "Asia/Shanghai" "sync" "apply" "/tmp/.tmp5rBHp8/initial.json"
+exit=Some(2) stdout_bytes=0 stdout_sha256=e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855 stderr=error: the following required arguments were not provided:
+  --confirm <DIGEST>
+
+Usage: mcbtodo sync apply --confirm <DIGEST> <PACKAGE>
+
+For more information, try '--help'.
+
+HOME="/tmp/.tmp5rBHp8/b" USERPROFILE="/tmp/.tmp5rBHp8/b" "<worktree>/target/debug/mcbtodo" "--vault" "/tmp/.tmp5rBHp8/b/vault" "--timezone" "Asia/Shanghai" "sync" "apply" "/tmp/.tmp5rBHp8/initial.json" "--confirm" "ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff"
+exit=Some(1) stdout_bytes=0 stdout_sha256=e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855 stderr=mcbtodo: logical sync confirmation is stale, mismatched or blocked; review a new preview
+{"schema":"mcbtodo.logical-sync-preview/v1","package_digest":"4ece02f9de9b26ab161dad7c0451e6213a497ab31804cf4b6b3a907e8046111d","projects":[{"id":"10000000-0000-4000-8000-000000000001","revision":"098b3c28c6afd67febcf7b19166be65dde80de2bf206f885487fc320a80d5d4d"},{"id":"10000000-0000-4000-8000-000000000002","revision":"4860f294254b90ab81742e4eaf4a458a035c5cc1b2aa6f2701771eb394edce89"}],"work_items":[{"id":"30000000-0000-4000-8000-000000000001","base_revision":null,"revision":"6631f1bea86e2d8cc816a50e8a0b069cf02d1026812276570ceb3776f8f1bb00","observed_revision":null,"disposition":"create"},{"id":"30000000-0000-4000-8000-000000000002","base_revision":null,"revision":"034256046f207eb3a1ddf302309f55ebaa8ccfa13273bb41cc2fdeec63a8015a","observed_revision":null,"disposition":"create"},{"id":"30000000-0000-4000-8000-000000000003","base_revision":null,"revision":"8c07cdc4d1911a9476edb32a588cca67bf35dbe153655a1ff3c53636915f1711","observed_revision":null,"disposition":"create"}],"problems":[],"confirmation":"9df0346230f8007760eb0c53a5b5b0aeb44be126b49f4b8cad6c44f7f2b81b5a"}
+
+after_missing_or_wrong_confirmation {"vault": None, "vault/notes": None, "vault/notes/local.md": Some("36f741441052de25a35dfe3f7ecfd9727b021da80ae11822f5dd3f1aa73932c0"), "vault/projects": None, "vault/projects/local-one": None, "vault/projects/local-one/project.md": Some("098b3c28c6afd67febcf7b19166be65dde80de2bf206f885487fc320a80d5d4d"), "vault/projects/local-one/tasks": None, "vault/projects/local-one/tasks/local.md": Some("405917124a966ddf40324ada188e5791dc8b73b0036c46363cbafa194742a6b6"), "vault/projects/local-two": None, "vault/projects/local-two/project.md": Some("4860f294254b90ab81742e4eaf4a458a035c5cc1b2aa6f2701771eb394edce89"), "vault/work-items": None, "vault/work-items/local-note.txt": Some("316a1eecc819772c4124bb17103c19b02e5b593aa861bda6c04173b295179972")}
+HOME="/tmp/.tmp5rBHp8/b" USERPROFILE="/tmp/.tmp5rBHp8/b" "<worktree>/target/debug/mcbtodo" "--vault" "/tmp/.tmp5rBHp8/b/vault" "--timezone" "Asia/Shanghai" "sync" "apply" "/tmp/.tmp5rBHp8/malformed.json" "--confirm" "9df0346230f8007760eb0c53a5b5b0aeb44be126b49f4b8cad6c44f7f2b81b5a"
+exit=Some(1) stdout_bytes=0 stdout_sha256=e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855 stderr=mcbtodo: unsupported logical sync schema mcbtodo.logical-sync/v9000
+
+HOME="/tmp/.tmp5rBHp8/b" USERPROFILE="/tmp/.tmp5rBHp8/b" "<worktree>/target/debug/mcbtodo" "--vault" "/tmp/.tmp5rBHp8/b/vault" "--timezone" "Asia/Shanghai" "sync" "apply" "/tmp/.tmp5rBHp8/malformed.json" "--confirm" "9df0346230f8007760eb0c53a5b5b0aeb44be126b49f4b8cad6c44f7f2b81b5a"
+exit=Some(1) stdout_bytes=0 stdout_sha256=e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855 stderr=mcbtodo: reading logical sync package version: EOF while parsing an object at line 1 column 1
+
+HOME="/tmp/.tmp5rBHp8/b" USERPROFILE="/tmp/.tmp5rBHp8/b" "<worktree>/target/debug/mcbtodo" "--vault" "/tmp/.tmp5rBHp8/b/vault" "--timezone" "Asia/Shanghai" "sync" "apply" "/tmp/.tmp5rBHp8/malformed.json" "--confirm" "9df0346230f8007760eb0c53a5b5b0aeb44be126b49f4b8cad6c44f7f2b81b5a"
+exit=Some(1) stdout_bytes=0 stdout_sha256=e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855 stderr=mcbtodo: invalid revision for logical sync WorkItem 30000000-0000-4000-8000-000000000001
+
+HOME="/tmp/.tmp5rBHp8/b" USERPROFILE="/tmp/.tmp5rBHp8/b" "<worktree>/target/debug/mcbtodo" "--vault" "/tmp/.tmp5rBHp8/b/vault" "--timezone" "Asia/Shanghai" "sync" "apply" "/tmp/.tmp5rBHp8/malformed.json" "--confirm" "9df0346230f8007760eb0c53a5b5b0aeb44be126b49f4b8cad6c44f7f2b81b5a"
+exit=Some(1) stdout_bytes=0 stdout_sha256=e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855 stderr=mcbtodo: decoding logical sync package: unknown field `path`, expected one of `id`, `base_revision`, `revision`, `markdown` at line 1 column 407
+
+HOME="/tmp/.tmp5rBHp8/b" USERPROFILE="/tmp/.tmp5rBHp8/b" "<worktree>/target/debug/mcbtodo" "--vault" "/tmp/.tmp5rBHp8/b/vault" "--timezone" "Asia/Shanghai" "sync" "apply" "/tmp/.tmp5rBHp8/malformed.json" "--confirm" "9df0346230f8007760eb0c53a5b5b0aeb44be126b49f4b8cad6c44f7f2b81b5a"
+exit=Some(1) stdout_bytes=0 stdout_sha256=e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855 stderr=mcbtodo: WorkItem 30000000-0000-4000-8000-000000000002 has missing native reference 30000000-0000-4000-8000-000000000001
+
+HOME="/tmp/.tmp5rBHp8/b" USERPROFILE="/tmp/.tmp5rBHp8/b" "<worktree>/target/debug/mcbtodo" "--vault" "/tmp/.tmp5rBHp8/b/vault" "--timezone" "Asia/Shanghai" "sync" "preview" "/tmp/.tmp5rBHp8/malformed.json"
+exit=Some(1) stdout_bytes=1455 stdout_sha256=85c7de2f6e33f8eef60914d65b5ee9fdfcdf0e62b1c083e4f076f91a487d617d stderr=mcbtodo: logical sync preview is blocked; see its JSON report
+
+HOME="/tmp/.tmp5rBHp8/b" USERPROFILE="/tmp/.tmp5rBHp8/b" "<worktree>/target/debug/mcbtodo" "--vault" "/tmp/.tmp5rBHp8/b/vault" "--timezone" "Asia/Shanghai" "sync" "apply" "/tmp/.tmp5rBHp8/malformed.json" "--confirm" "9df0346230f8007760eb0c53a5b5b0aeb44be126b49f4b8cad6c44f7f2b81b5a"
+exit=Some(1) stdout_bytes=0 stdout_sha256=e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855 stderr=mcbtodo: logical sync confirmation is stale, mismatched or blocked; review a new preview
+{"schema":"mcbtodo.logical-sync-preview/v1","package_digest":"8e69396c668ff2176322bdbc7f607c1acfa4caa19c4043cf013b73a260fccb22","projects":[{"id":"10000000-0000-4000-8000-000000000001","revision":"098b3c28c6afd67febcf7b19166be65dde80de2bf206f885487fc320a80d5d4d"},{"id":"10000000-0000-4000-8000-000000000002","revision":"4860f294254b90ab81742e4eaf4a458a035c5cc1b2aa6f2701771eb394edce89"}],"work_items":[{"id":"30000000-0000-4000-8000-000000000001","base_revision":null,"revision":"6631f1bea86e2d8cc816a50e8a0b069cf02d1026812276570ceb3776f8f1bb00","observed_revision":null,"disposition":"create"},{"id":"30000000-0000-4000-8000-000000000002","base_revision":null,"revision":"5e3b0a12fa4d916df8d40b8452f61c8e0c4466aae9848b417cd21600b6dc19ae","observed_revision":null,"disposition":"create"},{"id":"30000000-0000-4000-8000-000000000003","base_revision":null,"revision":"8c07cdc4d1911a9476edb32a588cca67bf35dbe153655a1ff3c53636915f1711","observed_revision":null,"disposition":"create"}],"problems":["invalid projected Vault: /tmp/.tmp5rBHp8/b/vault/work-items/30000000-0000-4000-8000-000000000002.md: WorkItem 30000000-0000-4000-8000-000000000002: dependency cycle (including self-dependencies)"],"confirmation":null}
+
+after_all_rejections {"vault": None, "vault/notes": None, "vault/notes/local.md": Some("36f741441052de25a35dfe3f7ecfd9727b021da80ae11822f5dd3f1aa73932c0"), "vault/projects": None, "vault/projects/local-one": None, "vault/projects/local-one/project.md": Some("098b3c28c6afd67febcf7b19166be65dde80de2bf206f885487fc320a80d5d4d"), "vault/projects/local-one/tasks": None, "vault/projects/local-one/tasks/local.md": Some("405917124a966ddf40324ada188e5791dc8b73b0036c46363cbafa194742a6b6"), "vault/projects/local-two": None, "vault/projects/local-two/project.md": Some("4860f294254b90ab81742e4eaf4a458a035c5cc1b2aa6f2701771eb394edce89"), "vault/work-items": None, "vault/work-items/local-note.txt": Some("316a1eecc819772c4124bb17103c19b02e5b593aa861bda6c04173b295179972")}
+HOME="/tmp/.tmp5rBHp8/b" USERPROFILE="/tmp/.tmp5rBHp8/b" "<worktree>/target/debug/mcbtodo" "--vault" "/tmp/.tmp5rBHp8/b/vault" "--timezone" "Asia/Shanghai" "sync" "apply" "/tmp/.tmp5rBHp8/initial.json" "--confirm" "9df0346230f8007760eb0c53a5b5b0aeb44be126b49f4b8cad6c44f7f2b81b5a"
+exit=Some(0) stdout_bytes=174 stdout_sha256=a0361ac55a1d11019e6a05f6feac2b9491457efb3fefaef9bce2b387cc8a130b stderr=
+after_initial_apply {"vault": None, "vault/.mcbtodo-vault.lock": Some("e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"), "vault/notes": None, "vault/notes/local.md": Some("36f741441052de25a35dfe3f7ecfd9727b021da80ae11822f5dd3f1aa73932c0"), "vault/projects": None, "vault/projects/local-one": None, "vault/projects/local-one/project.md": Some("098b3c28c6afd67febcf7b19166be65dde80de2bf206f885487fc320a80d5d4d"), "vault/projects/local-one/tasks": None, "vault/projects/local-one/tasks/local.md": Some("405917124a966ddf40324ada188e5791dc8b73b0036c46363cbafa194742a6b6"), "vault/projects/local-two": None, "vault/projects/local-two/project.md": Some("4860f294254b90ab81742e4eaf4a458a035c5cc1b2aa6f2701771eb394edce89"), "vault/work-items": None, "vault/work-items/30000000-0000-4000-8000-000000000001.md": Some("6631f1bea86e2d8cc816a50e8a0b069cf02d1026812276570ceb3776f8f1bb00"), "vault/work-items/30000000-0000-4000-8000-000000000002.md": Some("034256046f207eb3a1ddf302309f55ebaa8ccfa13273bb41cc2fdeec63a8015a"), "vault/work-items/30000000-0000-4000-8000-000000000003.md": Some("8c07cdc4d1911a9476edb32a588cca67bf35dbe153655a1ff3c53636915f1711"), "vault/work-items/local-note.txt": Some("316a1eecc819772c4124bb17103c19b02e5b593aa861bda6c04173b295179972")}
+HOME="/tmp/.tmp5rBHp8/b" USERPROFILE="/tmp/.tmp5rBHp8/b" "<worktree>/target/debug/mcbtodo" "--vault" "/tmp/.tmp5rBHp8/b/vault" "--timezone" "Asia/Shanghai" "sync" "apply" "/tmp/.tmp5rBHp8/initial.json" "--confirm" "9df0346230f8007760eb0c53a5b5b0aeb44be126b49f4b8cad6c44f7f2b81b5a"
+exit=Some(0) stdout_bytes=174 stdout_sha256=76b1f00a52e9ed43e99977d8ca715a84e2c9405e357c275c17a4f6a24bab7abd stderr=
+after_duplicate {"vault": None, "vault/.mcbtodo-vault.lock": Some("e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"), "vault/notes": None, "vault/notes/local.md": Some("36f741441052de25a35dfe3f7ecfd9727b021da80ae11822f5dd3f1aa73932c0"), "vault/projects": None, "vault/projects/local-one": None, "vault/projects/local-one/project.md": Some("098b3c28c6afd67febcf7b19166be65dde80de2bf206f885487fc320a80d5d4d"), "vault/projects/local-one/tasks": None, "vault/projects/local-one/tasks/local.md": Some("405917124a966ddf40324ada188e5791dc8b73b0036c46363cbafa194742a6b6"), "vault/projects/local-two": None, "vault/projects/local-two/project.md": Some("4860f294254b90ab81742e4eaf4a458a035c5cc1b2aa6f2701771eb394edce89"), "vault/work-items": None, "vault/work-items/30000000-0000-4000-8000-000000000001.md": Some("6631f1bea86e2d8cc816a50e8a0b069cf02d1026812276570ceb3776f8f1bb00"), "vault/work-items/30000000-0000-4000-8000-000000000002.md": Some("034256046f207eb3a1ddf302309f55ebaa8ccfa13273bb41cc2fdeec63a8015a"), "vault/work-items/30000000-0000-4000-8000-000000000003.md": Some("8c07cdc4d1911a9476edb32a588cca67bf35dbe153655a1ff3c53636915f1711"), "vault/work-items/local-note.txt": Some("316a1eecc819772c4124bb17103c19b02e5b593aa861bda6c04173b295179972")}
+HOME="/tmp/.tmp5rBHp8/b" USERPROFILE="/tmp/.tmp5rBHp8/b" "<worktree>/target/debug/mcbtodo" "--vault" "/tmp/.tmp5rBHp8/b/vault" "--timezone" "Asia/Shanghai" "validate"
+exit=Some(0) stdout_bytes=31 stdout_sha256=480355e7c61732b4193453d716d12ba3bde821531283f832b2734207afb1e936 stderr=
+HOME="/tmp/.tmp5rBHp8/b" USERPROFILE="/tmp/.tmp5rBHp8/b" "<worktree>/target/debug/mcbtodo" "--vault" "/tmp/.tmp5rBHp8/b/vault" "--timezone" "Asia/Shanghai" "vault" "list-work-items" "--id" "30000000-0000-4000-8000-000000000002"
+exit=Some(0) stdout_bytes=1223 stdout_sha256=c8b9a97875f702e95a255ad03e6da5aac6d9f8260d02ce13afcb91a58deb895f stderr=
+restarted child {"blocked":true,"depth":2,"id":"30000000-0000-4000-8000-000000000002","project_id":"10000000-0000-4000-8000-000000000001","revision":"034256046f207eb3a1ddf302309f55ebaa8ccfa13273bb41cc2fdeec63a8015a","source_path":"/tmp/.tmp5rBHp8/b/vault/work-items/30000000-0000-4000-8000-000000000002.md","task_id":null,"title":"source-child","work_item":{"depends_on":["30000000-0000-4000-8000-000000000003"],"field_capabilities":{"active_period":{"availability":"default","native_command_write":"unsupported"},"deadline":{"availability":"default","native_command_write":"unsupported"},"depends_on":{"availability":"present","native_command_write":"supported"},"estimated_minutes":{"availability":"default","native_command_write":"supported"},"evidence":{"availability":"default","native_command_write":"unsupported"},"planned_time":{"availability":"default","native_command_write":"supported"},"time_blocks":{"availability":"default","native_command_write":"unsupported"},"workflow_revision":{"availability":"default","native_command_write":"unsupported"}},"parent_id":"30000000-0000-4000-8000-000000000001","readiness":{"kind":"blocked","prerequisite_ids":["30000000-0000-4000-8000-000000000003"]},"source":"native","status":"todo"}}
+HOME="/tmp/.tmp5rBHp8/b" USERPROFILE="/tmp/.tmp5rBHp8/b" "<worktree>/target/debug/mcbtodo" "--vault" "/tmp/.tmp5rBHp8/b/vault" "--timezone" "Asia/Shanghai" "vault" "list-work-items" "--id" "30000000-0000-4000-8000-000000000003"
+exit=Some(0) stdout_bytes=1081 stdout_sha256=abc8ebc671037608ea3f7d39c58c30c31ba986f440468951205dfab1a38409fa stderr=
+HOME="/tmp/.tmp5rBHp8/b" USERPROFILE="/tmp/.tmp5rBHp8/b" "<worktree>/target/debug/mcbtodo" "--vault" "/tmp/.tmp5rBHp8/b/vault" "--timezone" "Asia/Shanghai" "sync" "export" "--id" "30000000-0000-4000-8000-000000000001" "--id" "30000000-0000-4000-8000-000000000002" "--id" "30000000-0000-4000-8000-000000000003"
+exit=Some(0) stdout_bytes=1363 stdout_sha256=bd8f34c122f8269e36a7891a5c1e7413406a3a862cef551fb0e7ae41f4ffbf8b stderr=
+HOME="/tmp/.tmp5rBHp8/b" USERPROFILE="/tmp/.tmp5rBHp8/b" "<worktree>/target/debug/mcbtodo" "--vault" "/tmp/.tmp5rBHp8/b/vault" "--timezone" "Asia/Shanghai" "vault" "list-work-items" "--id" "30000000-0000-4000-8000-000000000003"
+exit=Some(0) stdout_bytes=1081 stdout_sha256=abc8ebc671037608ea3f7d39c58c30c31ba986f440468951205dfab1a38409fa stderr=
+HOME="/tmp/.tmp5rBHp8/b" USERPROFILE="/tmp/.tmp5rBHp8/b" "<worktree>/target/debug/mcbtodo" "--vault" "/tmp/.tmp5rBHp8/b/vault" "--timezone" "Asia/Shanghai" "vault" "set-work-item-status" "--id" "30000000-0000-4000-8000-000000000003" "--revision" "8c07cdc4d1911a9476edb32a588cca67bf35dbe153655a1ff3c53636915f1711" "--status" "completed"
+exit=Some(0) stdout_bytes=102 stdout_sha256=969b306b53d9c11891b04d28312d357dca4142ba6438b456ab4c4c4c4ef33339 stderr=
+HOME="/tmp/.tmp5rBHp8/b" USERPROFILE="/tmp/.tmp5rBHp8/b" "<worktree>/target/debug/mcbtodo" "--vault" "/tmp/.tmp5rBHp8/b/vault" "--timezone" "Asia/Shanghai" "sync" "export" "--id" "30000000-0000-4000-8000-000000000001" "--id" "30000000-0000-4000-8000-000000000002" "--id" "30000000-0000-4000-8000-000000000003" "--base" "/tmp/.tmp5rBHp8/initial.json"
+exit=Some(0) stdout_bytes=1568 stdout_sha256=6939809cee716066022fd25d83636ae09536074475dd1f46a850cabf98ad3c0e stderr=
+HOME="/tmp/.tmp5rBHp8/a" USERPROFILE="/tmp/.tmp5rBHp8/a" "<worktree>/target/debug/mcbtodo" "--vault" "/tmp/.tmp5rBHp8/a/vault" "--timezone" "Asia/Shanghai" "sync" "preview" "/tmp/.tmp5rBHp8/return.json"
+exit=Some(0) stdout_bytes=1691 stdout_sha256=271f17cf2ddd095c019037bbf14d1d585a908734975cc04a4807482c029e4245 stderr=
+HOME="/tmp/.tmp5rBHp8/a" USERPROFILE="/tmp/.tmp5rBHp8/a" "<worktree>/target/debug/mcbtodo" "--vault" "/tmp/.tmp5rBHp8/a/vault" "--timezone" "Asia/Shanghai" "sync" "apply" "/tmp/.tmp5rBHp8/return.json" "--confirm" "df28f211efde990a518abe85545b535bed0b3d0550cb856568499186fc31a391"
+exit=Some(0) stdout_bytes=174 stdout_sha256=d8463ca9a2e8d05f90f55a21d4827f4fd3e73fef7b58a927b2b11310b0c79e31 stderr=
+HOME="/tmp/.tmp5rBHp8/a" USERPROFILE="/tmp/.tmp5rBHp8/a" "<worktree>/target/debug/mcbtodo" "--vault" "/tmp/.tmp5rBHp8/a/vault" "--timezone" "Asia/Shanghai" "vault" "list-work-items" "--id" "30000000-0000-4000-8000-000000000003"
+exit=Some(0) stdout_bytes=1078 stdout_sha256=2d3cfc47db94e7344ca4c30cf8d46d4155951e844d114e1820eaa1ff0bf11195 stderr=
+HOME="/tmp/.tmp5rBHp8/a" USERPROFILE="/tmp/.tmp5rBHp8/a" "<worktree>/target/debug/mcbtodo" "--vault" "/tmp/.tmp5rBHp8/a/vault" "--timezone" "Asia/Shanghai" "sync" "export" "--id" "30000000-0000-4000-8000-000000000001" "--id" "30000000-0000-4000-8000-000000000002" "--id" "30000000-0000-4000-8000-000000000003"
+exit=Some(0) stdout_bytes=1382 stdout_sha256=d24212d156b8aa4f220b839ee60b70bdfac5f25f115b2a15dced734cc02d0831 stderr=
+HOME="/tmp/.tmp5rBHp8/b" USERPROFILE="/tmp/.tmp5rBHp8/b" "<worktree>/target/debug/mcbtodo" "--vault" "/tmp/.tmp5rBHp8/b/vault" "--timezone" "Asia/Shanghai" "sync" "export" "--id" "30000000-0000-4000-8000-000000000001" "--id" "30000000-0000-4000-8000-000000000002" "--id" "30000000-0000-4000-8000-000000000003"
+exit=Some(0) stdout_bytes=1382 stdout_sha256=d24212d156b8aa4f220b839ee60b70bdfac5f25f115b2a15dced734cc02d0831 stderr=
+HOME="/tmp/.tmp5rBHp8/a" USERPROFILE="/tmp/.tmp5rBHp8/a" "<worktree>/target/debug/mcbtodo" "--vault" "/tmp/.tmp5rBHp8/a/vault" "--timezone" "Asia/Shanghai" "vault" "list-work-items" "--id" "30000000-0000-4000-8000-000000000001"
+exit=Some(0) stdout_bytes=1052 stdout_sha256=81c6c30834f977311e9a1b9ee514db7f0843892f6525d4a1decbf56365d39a70 stderr=
+HOME="/tmp/.tmp5rBHp8/a" USERPROFILE="/tmp/.tmp5rBHp8/a" "<worktree>/target/debug/mcbtodo" "--vault" "/tmp/.tmp5rBHp8/a/vault" "--timezone" "Asia/Shanghai" "vault" "set-work-item-status" "--id" "30000000-0000-4000-8000-000000000001" "--revision" "6631f1bea86e2d8cc816a50e8a0b069cf02d1026812276570ceb3776f8f1bb00" "--status" "in_progress"
+exit=Some(0) stdout_bytes=102 stdout_sha256=a8a9986984160cfbdc0057039d82a902e6f1a168543b4cb717991cca502e361a stderr=
+HOME="/tmp/.tmp5rBHp8/a" USERPROFILE="/tmp/.tmp5rBHp8/a" "<worktree>/target/debug/mcbtodo" "--vault" "/tmp/.tmp5rBHp8/a/vault" "--timezone" "Asia/Shanghai" "sync" "export" "--id" "30000000-0000-4000-8000-000000000001" "--id" "30000000-0000-4000-8000-000000000002" "--id" "30000000-0000-4000-8000-000000000003" "--base" "/tmp/.tmp5rBHp8/initial.json"
+exit=Some(0) stdout_bytes=1589 stdout_sha256=fb1045290d804a3589355fc3648ab9a2f6a4f2459f4c3d5a35b6058a22ac09fe stderr=
+HOME="/tmp/.tmp5rBHp8/b" USERPROFILE="/tmp/.tmp5rBHp8/b" "<worktree>/target/debug/mcbtodo" "--vault" "/tmp/.tmp5rBHp8/b/vault" "--timezone" "Asia/Shanghai" "sync" "preview" "/tmp/.tmp5rBHp8/a-update.json"
+exit=Some(0) stdout_bytes=1691 stdout_sha256=32169be670c03b8f203cfa623860661112b6398a675066ec74e54c8e6a5a8568 stderr=
+HOME="/tmp/.tmp5rBHp8/b" USERPROFILE="/tmp/.tmp5rBHp8/b" "<worktree>/target/debug/mcbtodo" "--vault" "/tmp/.tmp5rBHp8/b/vault" "--timezone" "Asia/Shanghai" "vault" "list-work-items" "--id" "30000000-0000-4000-8000-000000000001"
+exit=Some(0) stdout_bytes=1075 stdout_sha256=febefe4f1b929e62177c9a0ef70076fc45ce066dc2fa1764460333069cc0df71 stderr=
+HOME="/tmp/.tmp5rBHp8/b" USERPROFILE="/tmp/.tmp5rBHp8/b" "<worktree>/target/debug/mcbtodo" "--vault" "/tmp/.tmp5rBHp8/b/vault" "--timezone" "Asia/Shanghai" "vault" "set-work-item-status" "--id" "30000000-0000-4000-8000-000000000001" "--revision" "6631f1bea86e2d8cc816a50e8a0b069cf02d1026812276570ceb3776f8f1bb00" "--status" "waiting_review"
+exit=Some(0) stdout_bytes=102 stdout_sha256=8074fb83aad417b691134a254fe95972ba1e872ec7acb66df0ef25ff15c546cf stderr=
+diverged_b {"vault": None, "vault/.mcbtodo-vault.lock": Some("e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"), "vault/notes": None, "vault/notes/local.md": Some("36f741441052de25a35dfe3f7ecfd9727b021da80ae11822f5dd3f1aa73932c0"), "vault/projects": None, "vault/projects/local-one": None, "vault/projects/local-one/project.md": Some("098b3c28c6afd67febcf7b19166be65dde80de2bf206f885487fc320a80d5d4d"), "vault/projects/local-one/tasks": None, "vault/projects/local-one/tasks/local.md": Some("405917124a966ddf40324ada188e5791dc8b73b0036c46363cbafa194742a6b6"), "vault/projects/local-two": None, "vault/projects/local-two/project.md": Some("4860f294254b90ab81742e4eaf4a458a035c5cc1b2aa6f2701771eb394edce89"), "vault/work-items": None, "vault/work-items/30000000-0000-4000-8000-000000000001.md": Some("5a62635b99a0dbf4a329fd1098d5c6eb26490f0694551ea96819cdb30301bfc3"), "vault/work-items/30000000-0000-4000-8000-000000000002.md": Some("034256046f207eb3a1ddf302309f55ebaa8ccfa13273bb41cc2fdeec63a8015a"), "vault/work-items/30000000-0000-4000-8000-000000000003.md": Some("61a8e042b565ff6f340d3a471fc9531655b48accbf3711db302788b43e2f8889"), "vault/work-items/local-note.txt": Some("316a1eecc819772c4124bb17103c19b02e5b593aa861bda6c04173b295179972")}
+HOME="/tmp/.tmp5rBHp8/b" USERPROFILE="/tmp/.tmp5rBHp8/b" "<worktree>/target/debug/mcbtodo" "--vault" "/tmp/.tmp5rBHp8/b/vault" "--timezone" "Asia/Shanghai" "sync" "preview" "/tmp/.tmp5rBHp8/a-update.json"
+exit=Some(1) stdout_bytes=1637 stdout_sha256=d2ab4e33e14cdab0039e70a3d01d7481a50a2ebdbb646e8b1b3e8193dafa952b stderr=mcbtodo: logical sync preview is blocked; see its JSON report
+
+HOME="/tmp/.tmp5rBHp8/b" USERPROFILE="/tmp/.tmp5rBHp8/b" "<worktree>/target/debug/mcbtodo" "--vault" "/tmp/.tmp5rBHp8/b/vault" "--timezone" "Asia/Shanghai" "sync" "apply" "/tmp/.tmp5rBHp8/a-update.json" "--confirm" "9c5caf0d3b9c4b13c90ad78def7c7a492795bc42c6ec76d3b9daf1c2f0c5aa6a"
+exit=Some(1) stdout_bytes=0 stdout_sha256=e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855 stderr=mcbtodo: logical sync confirmation is stale, mismatched or blocked; review a new preview
+{"schema":"mcbtodo.logical-sync-preview/v1","package_digest":"4c839495e736fac6dec2db1afb43b067f08733c5da0833491ed5f500042087ae","projects":[{"id":"10000000-0000-4000-8000-000000000001","revision":"098b3c28c6afd67febcf7b19166be65dde80de2bf206f885487fc320a80d5d4d"},{"id":"10000000-0000-4000-8000-000000000002","revision":"4860f294254b90ab81742e4eaf4a458a035c5cc1b2aa6f2701771eb394edce89"}],"work_items":[{"id":"30000000-0000-4000-8000-000000000001","base_revision":"6631f1bea86e2d8cc816a50e8a0b069cf02d1026812276570ceb3776f8f1bb00","revision":"f739e63d9d6fe22cd48bf8d56a59c246091b4772981a5316725508ee20c565e8","observed_revision":"5a62635b99a0dbf4a329fd1098d5c6eb26490f0694551ea96819cdb30301bfc3","disposition":"stale_revision"},{"id":"30000000-0000-4000-8000-000000000002","base_revision":"034256046f207eb3a1ddf302309f55ebaa8ccfa13273bb41cc2fdeec63a8015a","revision":"034256046f207eb3a1ddf302309f55ebaa8ccfa13273bb41cc2fdeec63a8015a","observed_revision":"034256046f207eb3a1ddf302309f55ebaa8ccfa13273bb41cc2fdeec63a8015a","disposition":"unchanged"},{"id":"30000000-0000-4000-8000-000000000003","base_revision":"8c07cdc4d1911a9476edb32a588cca67bf35dbe153655a1ff3c53636915f1711","revision":"61a8e042b565ff6f340d3a471fc9531655b48accbf3711db302788b43e2f8889","observed_revision":"61a8e042b565ff6f340d3a471fc9531655b48accbf3711db302788b43e2f8889","disposition":"unchanged"}],"problems":[],"confirmation":null}
+
+after_stale_a_package {"vault": None, "vault/.mcbtodo-vault.lock": Some("e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"), "vault/notes": None, "vault/notes/local.md": Some("36f741441052de25a35dfe3f7ecfd9727b021da80ae11822f5dd3f1aa73932c0"), "vault/projects": None, "vault/projects/local-one": None, "vault/projects/local-one/project.md": Some("098b3c28c6afd67febcf7b19166be65dde80de2bf206f885487fc320a80d5d4d"), "vault/projects/local-one/tasks": None, "vault/projects/local-one/tasks/local.md": Some("405917124a966ddf40324ada188e5791dc8b73b0036c46363cbafa194742a6b6"), "vault/projects/local-two": None, "vault/projects/local-two/project.md": Some("4860f294254b90ab81742e4eaf4a458a035c5cc1b2aa6f2701771eb394edce89"), "vault/work-items": None, "vault/work-items/30000000-0000-4000-8000-000000000001.md": Some("5a62635b99a0dbf4a329fd1098d5c6eb26490f0694551ea96819cdb30301bfc3"), "vault/work-items/30000000-0000-4000-8000-000000000002.md": Some("034256046f207eb3a1ddf302309f55ebaa8ccfa13273bb41cc2fdeec63a8015a"), "vault/work-items/30000000-0000-4000-8000-000000000003.md": Some("61a8e042b565ff6f340d3a471fc9531655b48accbf3711db302788b43e2f8889"), "vault/work-items/local-note.txt": Some("316a1eecc819772c4124bb17103c19b02e5b593aa861bda6c04173b295179972")}
+HOME="/tmp/.tmp5rBHp8/b" USERPROFILE="/tmp/.tmp5rBHp8/b" "<worktree>/target/debug/mcbtodo" "--vault" "/tmp/.tmp5rBHp8/b/vault" "--timezone" "Asia/Shanghai" "sync" "export" "--id" "30000000-0000-4000-8000-000000000001" "--id" "30000000-0000-4000-8000-000000000002" "--id" "30000000-0000-4000-8000-000000000003" "--base" "/tmp/.tmp5rBHp8/initial.json"
+exit=Some(0) stdout_bytes=1592 stdout_sha256=e957c1e053968e199caf5c9413549ee4ddfae57b88e1aa1437ff92b039c7c3ff stderr=
+diverged_a {"vault": None, "vault/.mcbtodo-vault.lock": Some("e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"), "vault/credentials": Some("10a931cc165f46c7fca78b63b73383e6c8184050047cf32f1d64eecd4509dcbd"), "vault/index.sqlite": Some("72aaacfc9adf28035f680582e4c160cbd9e3eb7825607695ee84d4c4f724affb"), "vault/projects": None, "vault/projects/source-one": None, "vault/projects/source-one/project.md": Some("fa76a85928bc120da17a1e5bc04c50cda2796573735eba181c81daed5735d6b7"), "vault/projects/source-two": None, "vault/projects/source-two/project.md": Some("466bfc018fb42bc5a78d87aa967250ab48b9e9d4d27341a2e8cf98f7ded68ef2"), "vault/work-items": None, "vault/work-items/excluded.md": Some("143eb5c9bde615ddb170ec427677d53fdc7acd5a452ab069a0ea176b41538f55"), "vault/work-items/source-child.md": Some("034256046f207eb3a1ddf302309f55ebaa8ccfa13273bb41cc2fdeec63a8015a"), "vault/work-items/source-parent.md": Some("f739e63d9d6fe22cd48bf8d56a59c246091b4772981a5316725508ee20c565e8"), "vault/work-items/source-prerequisite.md": Some("61a8e042b565ff6f340d3a471fc9531655b48accbf3711db302788b43e2f8889")}
+HOME="/tmp/.tmp5rBHp8/a" USERPROFILE="/tmp/.tmp5rBHp8/a" "<worktree>/target/debug/mcbtodo" "--vault" "/tmp/.tmp5rBHp8/a/vault" "--timezone" "Asia/Shanghai" "sync" "preview" "/tmp/.tmp5rBHp8/b-update.json"
+exit=Some(1) stdout_bytes=1637 stdout_sha256=528eafce2cd6dc6d346d3445938048819630e6a396ba19fbb537d71fb17dfc35 stderr=mcbtodo: logical sync preview is blocked; see its JSON report
+
+after_stale_b_package {"vault": None, "vault/.mcbtodo-vault.lock": Some("e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"), "vault/credentials": Some("10a931cc165f46c7fca78b63b73383e6c8184050047cf32f1d64eecd4509dcbd"), "vault/index.sqlite": Some("72aaacfc9adf28035f680582e4c160cbd9e3eb7825607695ee84d4c4f724affb"), "vault/projects": None, "vault/projects/source-one": None, "vault/projects/source-one/project.md": Some("fa76a85928bc120da17a1e5bc04c50cda2796573735eba181c81daed5735d6b7"), "vault/projects/source-two": None, "vault/projects/source-two/project.md": Some("466bfc018fb42bc5a78d87aa967250ab48b9e9d4d27341a2e8cf98f7ded68ef2"), "vault/work-items": None, "vault/work-items/excluded.md": Some("143eb5c9bde615ddb170ec427677d53fdc7acd5a452ab069a0ea176b41538f55"), "vault/work-items/source-child.md": Some("034256046f207eb3a1ddf302309f55ebaa8ccfa13273bb41cc2fdeec63a8015a"), "vault/work-items/source-parent.md": Some("f739e63d9d6fe22cd48bf8d56a59c246091b4772981a5316725508ee20c565e8"), "vault/work-items/source-prerequisite.md": Some("61a8e042b565ff6f340d3a471fc9531655b48accbf3711db302788b43e2f8889")}
+test two_vaults_exchange_and_reject_divergence_through_cli ... ok
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.37s
+
++ first=0
++ cargo test --locked -p mcbtodo-vault logical_sync -- --nocapture
+   Compiling mcbtodo-vault v0.1.0 (<worktree>/crates/vault)
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 4.27s
+     Running unittests src/lib.rs (target/debug/build/mcbtodo-vault/2ef6b626f73481cc/out/mcbtodo_vault-2ef6b626f73481cc)
+
+running 3 tests
+test logical_sync::tests::crash_child ... ok
+crash package bytes=796 sha256=2fcd634509fea5ab8117ff82d0decc97a126097333f1dd9428178940ff7a7ca5
+restart /tmp/.tmppngl08 revisions=[None, None]
+logical sync confirmation is stale, mismatched or blocked; review a new preview
+{"schema":"mcbtodo.logical-sync-preview/v1","package_digest":"e8b7f91ec24f8e6446f3010d13f12424ac02e8ccdf96c5fe6b689ce39d5edabb","projects":[],"work_items":[{"id":"00000000-0000-0000-0000-000000000001","base_revision":null,"revision":"02f10a3b78c1db082294127b82dca544bc2e415be49cf98f9bdc252e9987d297","observed_revision":"bd85ff18cd4a0e4efb048ff36c9d9f3f8c0da6ed478921114a8ec76878eb7e19","disposition":"stale_revision"},{"id":"00000000-0000-0000-0000-000000000002","base_revision":null,"revision":"c62065629d34cf12674ce0f3d6e550058f54ef183eb06bf618ba2db066dde251","observed_revision":null,"disposition":"create"}],"problems":[],"confirmation":null}
+test logical_sync::tests::under_lock_recheck_rejects_an_intervening_writer ... ok
+MCBTODO_SYNC_FAULT_CONTROL="/tmp/.tmpjQFC9m" MCBTODO_SYNC_FAULT_TARGET="/tmp/.tmp27m374" "<worktree>/target/debug/build/mcbtodo-vault/2ef6b626f73481cc/out/mcbtodo_vault-2ef6b626f73481cc" "--exact" "logical_sync::tests::crash_child" "--nocapture"
+phase=staged exit=Some(97) stderr=
+restart /tmp/.tmp27m374 revisions=[None, None]
+retry {"schema":"mcbtodo.logical-sync-applied/v1","package_digest":"e8b7f91ec24f8e6446f3010d13f12424ac02e8ccdf96c5fe6b689ce39d5edabb","published":2,"unchanged":0}
+restart /tmp/.tmp27m374 revisions=[Some("02f10a3b78c1db082294127b82dca544bc2e415be49cf98f9bdc252e9987d297"), Some("c62065629d34cf12674ce0f3d6e550058f54ef183eb06bf618ba2db066dde251")]
+MCBTODO_SYNC_FAULT_CONTROL="/tmp/.tmpjQFC9m" MCBTODO_SYNC_FAULT_TARGET="/tmp/.tmp1keSvw" "<worktree>/target/debug/build/mcbtodo-vault/2ef6b626f73481cc/out/mcbtodo_vault-2ef6b626f73481cc" "--exact" "logical_sync::tests::crash_child" "--nocapture"
+phase=exchanged exit=Some(97) stderr=
+restart /tmp/.tmp1keSvw revisions=[Some("02f10a3b78c1db082294127b82dca544bc2e415be49cf98f9bdc252e9987d297"), Some("c62065629d34cf12674ce0f3d6e550058f54ef183eb06bf618ba2db066dde251")]
+retry {"schema":"mcbtodo.logical-sync-applied/v1","package_digest":"e8b7f91ec24f8e6446f3010d13f12424ac02e8ccdf96c5fe6b689ce39d5edabb","published":0,"unchanged":2}
+restart /tmp/.tmp1keSvw revisions=[Some("02f10a3b78c1db082294127b82dca544bc2e415be49cf98f9bdc252e9987d297"), Some("c62065629d34cf12674ce0f3d6e550058f54ef183eb06bf618ba2db066dde251")]
+test logical_sync::tests::interrupted_publication_is_all_or_none_on_restart ... ok
+
+test result: ok. 3 passed; 0 failed; 0 ignored; 0 measured; 38 filtered out; finished in 0.04s
+
+     Running tests/persistence.rs (target/debug/build/mcbtodo-vault/91f0b7fa8d0707d7/out/persistence-91f0b7fa8d0707d7)
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 63 filtered out; finished in 0.00s
+
+     Running tests/reminders.rs (target/debug/build/mcbtodo-vault/75b9164c3480f919/out/reminders-75b9164c3480f919)
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 2 filtered out; finished in 0.00s
+
++ second=0
++ cargo test --locked -p mcbtodo backup_omits_inactive_logical_sync
+   Compiling mcbtodo v0.1.0 (<worktree>/apps/mcbtodo)
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 4.04s
+     Running unittests src/main.rs (target/debug/build/mcbtodo/f5016c7cd1403eb0/out/mcbtodo-f5016c7cd1403eb0)
+
+running 1 test
+test backup::tests::backup_omits_inactive_logical_sync_staging_and_restores_active_items ... ok
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 49 filtered out; finished in 0.01s
+
+     Running tests/cli.rs (target/debug/build/mcbtodo/b15e3e7eabc99d10/out/cli-b15e3e7eabc99d10)
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 24 filtered out; finished in 0.00s
+
+     Running tests/doctor.rs (target/debug/build/mcbtodo/38beabe6b360f35d/out/doctor-38beabe6b360f35d)
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 11 filtered out; finished in 0.00s
+
+     Running tests/logical_sync.rs (target/debug/build/mcbtodo/ad9302d8d17b719d/out/logical_sync-ad9302d8d17b719d)
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 1 filtered out; finished in 0.00s
+
++ third=0
++ printf 'cli=%s fault=%s backup=%s\n' 0 0 0
+cli=0 fault=0 backup=0
++ ((  first == 0 && second == 0 && third == 0  ))

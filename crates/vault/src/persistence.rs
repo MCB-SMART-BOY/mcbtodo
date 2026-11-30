@@ -2201,7 +2201,7 @@ impl VaultStore {
         })
     }
 
-    fn lock_canonical_root(
+    pub(super) fn lock_canonical_root(
         &self,
         acquire_lock: impl FnOnce(&Path) -> Result<File>,
     ) -> Result<(PathBuf, File), WriteError> {
@@ -2509,7 +2509,7 @@ impl CalendarDirectorySnapshot {
 }
 
 #[cfg(any(target_os = "linux", target_os = "android", target_vendor = "apple"))]
-fn exchange_directories(from: &Path, to: &Path) -> io::Result<()> {
+pub(super) fn exchange_directories(from: &Path, to: &Path) -> io::Result<()> {
     use rustix::fs::{CWD, RenameFlags, renameat_with};
     renameat_with(CWD, from, CWD, to, RenameFlags::EXCHANGE).map_err(Into::into)
 }
@@ -2518,7 +2518,7 @@ fn exchange_directories(from: &Path, to: &Path) -> io::Result<()> {
     unix,
     not(any(target_os = "linux", target_os = "android", target_vendor = "apple"))
 ))]
-fn exchange_directories(_from: &Path, _to: &Path) -> io::Result<()> {
+pub(super) fn exchange_directories(_from: &Path, _to: &Path) -> io::Result<()> {
     Err(io::Error::new(
         io::ErrorKind::Unsupported,
         "atomic calendar directory exchange unavailable",
@@ -2809,7 +2809,11 @@ pub(super) fn open_directory(dir: &Path) -> Result<Option<File>> {
     Ok(None)
 }
 
-fn stage(dir: &Path, source: &str, permissions: Option<fs::Permissions>) -> Result<NamedTempFile> {
+pub(super) fn stage(
+    dir: &Path,
+    source: &str,
+    permissions: Option<fs::Permissions>,
+) -> Result<NamedTempFile> {
     check_directory(dir)?;
     let mut temp = NamedTempFile::new_in(dir)
         .with_context(|| format!("staging an update in {}", dir.display()))?;

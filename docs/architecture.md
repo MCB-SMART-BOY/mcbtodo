@@ -93,6 +93,12 @@ Project→Task→WorkUnit 文档共用 Vault 的 UUID 去重、revision 和快�
 边界的读取。恢复可重试已记录的方向，或在核验路径和引用后回滚。工作区历史
 核验与恢复契约见[显式迁移](storage-and-sync.md#explicit-workitem-migration)。
 
+CLI 的离线 `sync` 读取和输出有界 JSON 包。Vault 拥有包里的 Markdown 解析、
+UUID 和字节 revision 核对、投影验证、写锁以及 WorkItem 目录的批量发布。
+应用从已验证的 UUID 解析本地路径。包内 Project UUID 在目标端查找，
+并在确认时绑定其本地 revision。详见
+[离线 WorkItem 逻辑交换](storage-and-sync.md#offline-logical-workitem-exchange)。
+
 ## 执行进程边界
 
 Daemon 为每个 Script 或 Agent 节点的 attempt 启动独立的本机 Worker。

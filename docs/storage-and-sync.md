@@ -456,7 +456,7 @@ interrupted publication against the pre- and post-completion digests. The
 Daemon triggers workflows only for local completion actions. Imported facts
 still appear in exports and backups.
 
-The available exchange is manual and limited to WorkUnit completion facts.
+This import exchanges WorkUnit completion facts manually.
 Device authentication, transport and merging divergent edits remain planned.
 Timestamps record observation time. The sequence belongs to one journal,
 and an origin UUID is provenance supplied by the input. Use database files
@@ -464,3 +464,70 @@ for private backup and restore, and use the logical envelope for event
 exchange. Import eligibility and local trigger filtering are implemented in
 the [Vault writer](../crates/vault/src/persistence.rs) and
 [completion journal](../crates/storage-sqlite/src/completion_journal.rs).
+
+## Offline logical WorkItem exchange
+
+`mcbtodo sync export --id UUID ...` writes an `mcbtodo.logical-sync/v1`
+JSON package to stdout. The command requires explicit selection of 1–128 native
+`mcbtodo.work-item/v2` records. Also select every native parent and dependency
+reachable from those records. Project references are the distinct Project
+UUIDs declared in the selected Markdown. A recipient must supply matching
+Projects locally, and its Project titles, contents and filenames may differ.
+The package has an 8 MiB limit, including JSON encoding.
+
+Both arrays are sorted by UUID and contain unique entries. Each WorkItem row
+contains `id`, `base_revision`, `revision`, and `markdown`. The lowercase
+SHA-256 `revision` covers the exact UTF-8 Markdown bytes, including comments
+and the body. With `--base PACKAGE`, the prior package's `revision` becomes
+the expected destination `base_revision` for each matching UUID. Unmatched
+rows use `null`, which authorizes creation only. The sender and recipient
+must choose a known common base. No timestamp, device metadata, filesystem
+path, or machine-local cursor participates in export.
+
+The allowlist covers WorkItem Markdown and Project UUIDs. Standalone Projects,
+legacy Tasks/WorkUnits, references to legacy WorkItems, WorkItems with Workflow
+Bindings or Evidence, deletions and all other object families are outside v1.
+Credentials, installation configuration, runtime SQLite and sidecars, and
+rebuildable indexes are outside the package inventory. Review the included
+Markdown for any sensitive text before transferring it. Transport is a
+user-managed local file. Package digests check content and confirmation
+scope. Trusted provenance is the sender/recipient's responsibility.
+
+`sync preview PACKAGE` reads the selected Vault and prints a JSON report of
+Project revisions and WorkItem dispositions. An absent UUID with a null
+base is a `create`, an exact base match is an `update`, and an exact desired
+revision is `unchanged`. A stale revision, UUID of another type, unsupported
+local record or occupied destination blocks the batch. The projected entire
+Vault goes through its normal domain validation, including inherited Project
+scope and graph invariants. Missing references, unsupported versions, malformed
+records, and invalid projected state block publication. A blocked preview
+returns exit 1. When a package can be decoded, the report includes the blockers
+and a null `confirmation`. Decode errors appear on stderr.
+
+`sync apply PACKAGE --confirm DIGEST` checks the reviewed package, destination
+Vault path, timezone, and referenced Project revisions. It reviews the
+destination again under the existing canonical Vault writer lock. The
+confirmation allows a WorkItem to be either at its approved base or its
+desired revision, so repeating a successful import is a no-op. An independent
+edit with a different revision requires a fresh review and an agreed base.
+New paths are derived from UUIDs. Updates use the existing local WorkItem's
+path. Apply has no Markdown lifecycle side effects, including workflow
+execution or completion-event delivery.
+
+Publication stages one flat WorkItem directory, stages and syncs the changed
+files, retains unchanged files, checks the Vault again, then atomically
+exchanges the directory or uses no-replace rename for the first import.
+The Vault loader checks the directory generation around a read. It asks readers
+to retry when publication overlaps their snapshot. Backup and restore use the
+active directory, with `.mcbtodo-logical-sync-*` directories at the Vault root
+reserved for inactive staging and displaced files.
+
+After interruption before publication the active directory has the old
+bytes. After exchange but before root-directory sync, a live process can
+observe the new bytes and the command can fail with publication unconfirmed.
+Reload the Vault and retry the same package and confirmation. An already
+published retry syncs the root and reports zero writes. Keep a private backup
+for recovery from storage failure and pause non-cooperating filesystem writers
+while applying. The Linux tests check process interruption and restart. See
+the recorded platform and failure-window coverage in the
+[Phase 8 acceptance](../evidence/phase8-logical-sync/report.md).

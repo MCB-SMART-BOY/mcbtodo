@@ -1044,6 +1044,11 @@ xtask/                     # mcbtodo-xtask package; cargo xtask check/smoke/pack
 
 第一阶段严格规定**一个 Vault 只有一个活动写入 Daemon**。多机共享 Vault 时采用明确的停止-备份-同步-验证-启动流程；没有冲突解决协议前，不开放两机同时写入。
 
+Phase 8 的离线逻辑交换以 UUID 标识对象，以字节 revision 核对共同基线，并在
+整批验证后要求显式确认。候选对象族需定义权限、引用闭包和中断恢复语义。
+传输、设备授权与分歧合并分别验收。首个对象族及其现场范围见
+[存储与同步模型](storage-and-sync.md#offline-logical-workitem-exchange)。
+
 ---
 
 ## 21. 测试体系与可验收的不变量

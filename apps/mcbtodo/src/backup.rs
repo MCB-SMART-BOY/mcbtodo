@@ -450,7 +450,10 @@ fn copy_tree(source: &File, destination: &Path, tree: Tree<'_>) -> Result<()> {
         match FileType::from_raw_mode(metadata.st_mode) {
             FileType::Directory
                 if matches!(tree, Tree::VaultRoot)
-                    && bytes.starts_with(mcbtodo_vault::MIGRATION_STAGE_PREFIX.as_bytes()) => {}
+                    && (bytes.starts_with(mcbtodo_vault::MIGRATION_STAGE_PREFIX.as_bytes())
+                        || bytes
+                            .starts_with(mcbtodo_vault::logical_sync::STAGE_PREFIX.as_bytes())) => {
+            }
             FileType::Directory
                 if matches!(tree, Tree::Project)
                     && bytes.starts_with(mcbtodo_vault::GRAPH_STAGE_PREFIX.as_bytes()) => {}

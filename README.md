@@ -388,6 +388,23 @@ mcbtodo --vault /path/to/source vault completion-events --after 0 --logical > co
 mcbtodo --vault /path/to/destination vault import-completion-events < completions.jsonl
 ```
 
+### 离线交换原生 WorkItem
+
+`mcbtodo sync export` 按 UUID 选择要交换的原生 WorkItem。显式列出所选项所需的原生
+父项和前置依赖。接收方需已拥有同 UUID 的关联 Project。导出包含所选 WorkItem
+的完整 Markdown，请核对内容后手动传递包。
+
+```bash
+mcbtodo --vault "$SOURCE" sync export --id "$PARENT" --id "$CHILD" --id "$PREREQUISITE" > work-items.json
+mcbtodo --vault "$DESTINATION" sync preview work-items.json
+# 核对包内 Markdown 和预览中的 UUID、revision 与操作，再复制 confirmation。
+mcbtodo --vault "$DESTINATION" sync apply work-items.json --confirm "$CONFIRMATION"
+```
+
+后续导出用 `--base work-items.json` 引用上一次共同确认的版本。目标端已经独立修改的
+记录会阻止整个批次。发布依赖文件系统的原子目录操作，首轮实际验收在 Linux 上完成。
+[协议范围、错误与中断恢复](docs/storage-and-sync.md#offline-logical-workitem-exchange)
+
 用 `mcbtodo vault set-deadline --id UUID --date YYYY-MM-DD` 设置 Project、Task 或 WorkUnit 的日期截止日；用 `mcbtodo vault clear-deadline --id UUID` 清除。写入会基于当前读取到的文档 revision 检查冲突。
 
 TUI 选中 Project、Task 或 WorkUnit 后，按 `Space d` 或输入 `:deadline` 打开同一个截止日期表单。按 `Delete` 清除，按 `Enter` 保存。在 Linux 默认 Vault 中，表单经后台服务读取和保存。若文档已更新，按 `r` 刷新 revision，核对表单后再保存。通过 `--vault` 选择外部 Vault 时，表单直接编辑该 Vault。

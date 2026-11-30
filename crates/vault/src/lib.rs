@@ -1,4 +1,5 @@
 mod document;
+pub mod logical_sync;
 mod migration;
 mod migration_preview;
 mod persistence;
@@ -175,8 +176,14 @@ impl Vault {
             root.display()
         );
         let before = migration::read_generation(&root)?;
+        let work_items = root.join("work-items");
+        let generation = logical_sync::DirectoryGeneration::open(&work_items)?;
         let result = Self::load_documents(&root, &BTreeMap::new())
             .and_then(|(documents, paths)| Ok((documents.build(timezone)?, root.clone(), paths)));
+        ensure!(
+            generation.is_current(&work_items)?,
+            "WorkItem directory changed while reading the Vault; retry"
+        );
         ensure!(
             before == migration::read_generation(&root)?,
             "WorkItem migration changed the Vault while reading; retry"

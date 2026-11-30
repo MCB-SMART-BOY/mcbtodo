@@ -3,6 +3,7 @@ mod backup;
 mod doctor;
 mod focus_report;
 mod ical_import;
+mod logical_sync_cli;
 mod mcp;
 mod migration_cli;
 mod proposal_cli;
@@ -156,6 +157,11 @@ enum Command {
     },
     /// Back up the configured workspace while mcbtodo-daemon is stopped.
     Backup { destination: PathBuf },
+    /// Exchange explicitly selected native WorkItems via offline packages.
+    Sync {
+        #[command(subcommand)]
+        command: logical_sync_cli::Command,
+    },
     /// Restore a backup into a new home directory.
     Restore {
         source: PathBuf,
@@ -314,6 +320,10 @@ fn run(cli: Cli) -> Result<()> {
             );
             backup::backup(&paths, &destination)?;
             println!("Backed up workspace to {}", destination.display());
+        }
+        Command::Sync { command } => {
+            let (root, timezone) = location.resolve(&paths)?;
+            logical_sync_cli::run(command, &root, timezone)?;
         }
         Command::Vault { command } => {
             let (root, timezone) = location.resolve(&paths)?;
