@@ -693,6 +693,52 @@ pub struct ProposalSnapshot {
 
 #[cfg(unix)]
 impl ProposalSnapshot {
+    /// Keep the existing review/revision binding, including related graph
+    /// documents. Check all timezones for this Vault because migration changes
+    /// its Markdown regardless of the queue's selected timezone.
+    pub fn check_work_item_migration(
+        &self,
+        root: &Path,
+        default: bool,
+        selected: &std::collections::BTreeSet<Id>,
+    ) -> Result<()> {
+        let binding = if default {
+            Binding::Default
+        } else {
+            Binding::External {
+                path: root.to_owned(),
+            }
+        };
+        for entry in fs::read_dir(&self.directory)? {
+            let path = entry?.path();
+            let Some(id) = record_id(&path) else { continue };
+            let (record, _) = read_record(&path, id)?;
+            if record.vault == binding
+                && matches!(record.status, Status::Pending | Status::Applying)
+            {
+                let target = record.operation.target();
+                let affected = selected.contains(&target)
+                    || record.graph.as_ref().is_some_and(|graph| {
+                        graph
+                            .expected_revisions
+                            .keys()
+                            .any(|id| selected.contains(id))
+                            || graph
+                                .diff
+                                .added_nodes
+                                .iter()
+                                .any(|node| selected.contains(&node.id))
+                    });
+                ensure!(
+                    !affected,
+                    "WorkItem migration conflicts with {:?} proposal {id} targeting {target}; resolve the review before migrating",
+                    record.status
+                );
+            }
+        }
+        Ok(())
+    }
+
     /// Copy the exact bytes of portable proposals into a private staging home.
     /// The caller supplies the Vault writer lock for the same source workspace.
     pub fn copy_to(&self, destination: &WorkspacePaths) -> Result<()> {

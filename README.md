@@ -183,6 +183,21 @@ mcbtodo --vault /path/to/vault-snapshot --timezone Asia/Shanghai \
 项也返回 `0`。Vault 或完成 journal 无法读取、校验失败时返回 `1`，错误写到
 stderr。适用范围和工作区历史核对见[存储与同步](docs/storage-and-sync.md#workitem-migration-preview)。
 
+显式迁移使用同一 Vault 与时区。先停止 Daemon 和其他写入者，再将预览保存到 Vault
+外并逐项审阅。为同一批次的每个 UUID 添加一个 `--id`。
+
+```sh
+mcbtodo --timezone Asia/Shanghai vault work-item migration-preview --json > reviewed.json
+mcbtodo --timezone Asia/Shanghai vault work-item migration-apply --plan reviewed.json --id WORK_ITEM_UUID
+mcbtodo --timezone Asia/Shanghai vault work-item migration-recover --transaction TRANSACTION_UUID
+mcbtodo --timezone Asia/Shanghai vault work-item migration-recover --transaction TRANSACTION_UUID --rollback
+```
+
+`migration-apply` 会在持锁状态下重验预览。命令成功时返回 transaction UUID，
+并把 v1 原始字节保存在 Vault 的 `.mcbtodo-work-item-migrations/` 中。用 transaction
+UUID 续跑中断的批次。迁移目标未被编辑且恢复后引用仍有效时，可用 `--rollback`
+恢复 v1。批次约束、历史校验和备份恢复边界见[存储与同步](docs/storage-and-sync.md#explicit-workitem-migration)。
+
 详细查询的 `work_item.field_capabilities` 标记各字段为 `present`（有值）、`default`（未设置或列表为空）或 `no_corresponding_field`（来源 schema 无对应字段）。`native_command_write` 表示原生命令的字段写入能力，当前支持 v2 的估时和单段计划。完整字段对照见[存储文档](docs/storage-and-sync.md)。
 
 原生 WorkItem 的估时以正整数分钟记录，v1 WorkUnit 已记录的零分钟照原值返回。`planned_time` 的起止时间使用 RFC 3339，偏移须匹配写入所用的 Vault 时区，结束时间须晚于开始时间。Calendar 将 `planned_time` 显示为忙碌时间块。`active_period` 和 `deadline` 为非忙碌计划信息，显式 `time_blocks` 保留各自的占用标记。每次写入都使用 `vault list-work-items --id` 返回的最新 revision。
