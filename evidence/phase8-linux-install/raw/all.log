@@ -1,0 +1,1839 @@
+baseline=8518291289b79f4d3c6bf3c532b9f57cc331598a
+phase0=a429008d03c11e425aaf3b9b6039a5a93baa5244
+candidate=8518291289b79f4d3c6bf3c532b9f57cc331598a
+scratch=/tmp/mcbtodo-i.mmDel2Ae
++ sha256sum /home/example/orca/workspaces/mcbtodo/phase8-linux-install/distro/release/replay-linux-install.sh
+fafc71a7a6b30f052362cfbb1acb3e53114a973dd00355a06d28399dc3f07a94  /home/example/orca/workspaces/mcbtodo/phase8-linux-install/distro/release/replay-linux-install.sh
+exit=0
++ date -u +%FT%TZ
+2026-11-30T05:24:24Z
+exit=0
++ uname -srm
+Linux 7.3.6-16-omarchy aarch64
+exit=0
++ cargo --version
+cargo 1.100.0 (3acc79c0c 2026-11-05)
+exit=0
++ rustc --version
+rustc 1.100.0 (0ef1bc386 2026-11-09)
+exit=0
++ bwrap --version
+bubblewrap 0.13.1
+exit=0
++ nu --version
+0.117.0
+exit=0
++ /usr/lib/systemd/systemd --version
+systemd 262 (262.2-1-arch)
++PAM +AUDIT -SELINUX +APPARMOR -IMA +IPE +SMACK +SECCOMP +GNUTLS +OPENSSL +ACL +BLKID +CURL +ELFUTILS +FIDO2 +IDN2 +KMOD +LIBCRYPTSETUP +LIBCRYPTSETUP_PLUGINS +LIBFDISK +PCRE2 +PWQUALITY +P11KIT +QRENCODE +TPM2 +BZIP2 +LZ4 +XZ +ZLIB +ZSTD +BPF_FRAMEWORK -BTF +XKBCOMMON +UTMP +LIBARCHIVE
+exit=0
++ mkdir -p /home/example/orca/workspaces/mcbtodo/phase8-linux-install/target/linux-install-replay/8518291289b79f4d3c6bf3c532b9f57cc331598a/cargo-home/registry
+exit=0
++ cp -a --reflink=auto /home/example/.cargo/registry/cache /home/example/.cargo/registry/index /home/example/orca/workspaces/mcbtodo/phase8-linux-install/target/linux-install-replay/8518291289b79f4d3c6bf3c532b9f57cc331598a/cargo-home/registry/
+exit=0
++ git archive --format=tar a429008d03c11e425aaf3b9b6039a5a93baa5244 | tar -xf - -C /home/example/orca/workspaces/mcbtodo/phase8-linux-install/target/linux-install-replay/8518291289b79f4d3c6bf3c532b9f57cc331598a/source-phase0
+git archive and tar exit=0
++ git archive --format=tar 8518291289b79f4d3c6bf3c532b9f57cc331598a | tar -xf - -C /home/example/orca/workspaces/mcbtodo/phase8-linux-install/target/linux-install-replay/8518291289b79f4d3c6bf3c532b9f57cc331598a/source-candidate
+git archive and tar exit=0
++ env CARGO_TARGET_DIR=/home/example/orca/workspaces/mcbtodo/phase8-linux-install/target/linux-install-replay/8518291289b79f4d3c6bf3c532b9f57cc331598a/source-phase0/target cargo build --offline --locked --release --workspace --bin mcbtodo --bin mcbtodo-daemon --bin mcbtodo-worker
+   Compiling proc-macro2 v1.0.107
+   Compiling unicode-ident v1.0.27
+   Compiling quote v1.0.47
+   Compiling libc v0.2.191
+   Compiling cfg-if v1.0.5
+   Compiling rustversion v1.0.23
+   Compiling serde_core v1.0.229
+   Compiling autocfg v1.5.1
+   Compiling smallvec v1.16.6
+   Compiling scopeguard v1.2.0
+   Compiling thiserror v2.0.21
+   Compiling version_check v0.9.5
+   Compiling unicode-width v0.2.3
+   Compiling getrandom v0.4.3
+   Compiling serde v1.0.229
+   Compiling itoa v1.0.19
+   Compiling bitflags v2.13.2
+   Compiling anstyle v1.0.14
+   Compiling memchr v2.8.3
+   Compiling typenum v1.20.1
+   Compiling siphasher v1.0.4
+   Compiling zmij v1.0.23
+   Compiling iana-time-zone v0.1.65
+   Compiling multiversion_no_op v1.0.0
+   Compiling rustix v1.1.6
+   Compiling sha1_smol v1.0.1
+   Compiling chrono-tz v0.10.4
+   Compiling generic-array v0.14.7
+   Compiling phf_shared v0.12.1
+   Compiling simdutf8 v0.1.5
+   Compiling num-traits v0.2.19
+   Compiling arraydeque v0.5.1
+   Compiling foldhash v0.2.0
+   Compiling serde_json v1.0.154
+   Compiling phf v0.12.1
+   Compiling linux-raw-sys v0.12.1
+   Compiling annotate-snippets v0.12.18
+   Compiling base64 v0.23.1
+   Compiling granit-parser v1.3.0
+   Compiling anyhow v1.0.104
+   Compiling nohash-hasher v0.2.0
+   Compiling hex v0.4.3
+   Compiling winnow v1.0.5
+   Compiling once_cell v1.21.4
+   Compiling shlex v2.0.1
+   Compiling fastrand v2.5.0
+   Compiling toml_writer v1.2.0+spec-1.1.0
+   Compiling find-msvc-tools v0.1.15
+   Compiling pkg-config v0.3.34
+   Compiling cc v1.11.2
+   Compiling heck v0.5.0
+   Compiling encoding_rs v0.8.44
+   Compiling vcpkg v0.2.15
+   Compiling block-buffer v0.10.4
+   Compiling crypto-common v0.1.7
+   Compiling hashbrown v0.16.1
+   Compiling syn v3.0.10
+   Compiling syn v2.0.119
+   Compiling toml_parser v1.1.5+spec-1.1.0
+   Compiling allocator-api2 v0.2.21
+   Compiling digest v0.10.7
+   Compiling equivalent v1.0.3
+   Compiling strsim v0.11.1
+   Compiling ident_case v1.0.1
+   Compiling unicode-segmentation v1.13.3
+   Compiling fallible-iterator v0.3.0
+   Compiling fallible-streaming-iterator v0.1.9
+   Compiling parking_lot_core v0.9.12
+   Compiling hashbrown v0.17.1
+   Compiling signal-hook v0.3.18
+   Compiling either v1.19.0
+   Compiling castaway v0.2.4
+   Compiling hashlink v0.11.1
+   Compiling convert_case v0.10.0
+   Compiling ryu v1.0.23
+   Compiling static_assertions v1.1.0
+   Compiling itertools v0.14.0
+   Compiling log v0.4.35
+   Compiling lock_api v0.4.14
+   Compiling litrs v1.0.1
+   Compiling utf8parse v0.2.2
+   Compiling cpufeatures v0.2.17
+   Compiling errno v0.3.15
+   Compiling sha2 v0.10.9
+   Compiling serde_spanned v1.1.3
+   Compiling uuid v1.29.3
+   Compiling toml_datetime v1.1.3+spec-1.1.0
+   Compiling signal-hook-registry v1.4.8
+   Compiling mio v1.2.5
+   Compiling compact_str v0.9.1
+   Compiling encoding_rs_io v0.1.8
+   Compiling serde-saphyr v1.3.0
+   Compiling toml v1.2.1+spec-1.1.0
+   Compiling indoc v2.0.8
+   Compiling signal-hook-mio v0.2.5
+   Compiling lru v0.18.5
+   Compiling parking_lot v0.12.5
+   Compiling document-features v0.2.12
+   Compiling anstyle-parse v1.0.0
+   Compiling colorchoice v1.0.5
+   Compiling anstyle-query v1.1.5
+   Compiling libsqlite3-sys v0.36.0
+   Compiling is_terminal_polyfill v1.70.2
+   Compiling nom v8.0.0
+   Compiling line-clipping v0.3.8
+   Compiling clap_lex v1.1.2
+   Compiling anstream v1.0.0
+   Compiling unicode-truncate v2.0.1
+   Compiling clap_builder v4.6.7
+   Compiling strum_macros v0.28.0
+   Compiling derive_more-impl v2.1.1
+   Compiling darling_core v0.24.1
+   Compiling derive_more v2.1.1
+   Compiling thiserror-impl v2.0.21
+   Compiling serde_derive v1.0.229
+   Compiling clap_derive v4.6.9
+   Compiling strum v0.28.0
+   Compiling tempfile v3.27.0
+   Compiling crossterm v0.29.0
+   Compiling kasuari v0.4.13
+   Compiling iso8601 v0.6.6
+   Compiling nom-language v0.1.0
+   Compiling clap v4.6.9
+   Compiling ratatui-core v0.1.2
+   Compiling darling_macro v0.24.1
+   Compiling darling v0.24.1
+   Compiling instability v0.3.14
+   Compiling chrono v0.4.45
+   Compiling ratatui-widgets v0.3.2
+   Compiling ratatui-crossterm v0.1.2
+   Compiling icalendar v0.17.17
+   Compiling ratatui v0.30.2
+   Compiling mcbtodo-workflow v0.1.0 (/home/example/orca/workspaces/mcbtodo/phase8-linux-install/target/linux-install-replay/8518291289b79f4d3c6bf3c532b9f57cc331598a/source-phase0/crates/workflow)
+   Compiling mcbtodo-domain v0.1.0 (/home/example/orca/workspaces/mcbtodo/phase8-linux-install/target/linux-install-replay/8518291289b79f4d3c6bf3c532b9f57cc331598a/source-phase0/crates/domain)
+   Compiling mcbtodo-ports v0.1.0 (/home/example/orca/workspaces/mcbtodo/phase8-linux-install/target/linux-install-replay/8518291289b79f4d3c6bf3c532b9f57cc331598a/source-phase0/crates/ports)
+   Compiling mcbtodo-platform v0.1.0 (/home/example/orca/workspaces/mcbtodo/phase8-linux-install/target/linux-install-replay/8518291289b79f4d3c6bf3c532b9f57cc331598a/source-phase0/crates/platform)
+   Compiling mcbtodo-agent-codex v0.1.0 (/home/example/orca/workspaces/mcbtodo/phase8-linux-install/target/linux-install-replay/8518291289b79f4d3c6bf3c532b9f57cc331598a/source-phase0/crates/agent-codex)
+   Compiling mcbtodo-plugin v0.1.0 (/home/example/orca/workspaces/mcbtodo/phase8-linux-install/target/linux-install-replay/8518291289b79f4d3c6bf3c532b9f57cc331598a/source-phase0/crates/plugin)
+   Compiling mcbtodo-protocol v0.1.0 (/home/example/orca/workspaces/mcbtodo/phase8-linux-install/target/linux-install-replay/8518291289b79f4d3c6bf3c532b9f57cc331598a/source-phase0/crates/protocol)
+   Compiling mcbtodo-execution v0.1.0 (/home/example/orca/workspaces/mcbtodo/phase8-linux-install/target/linux-install-replay/8518291289b79f4d3c6bf3c532b9f57cc331598a/source-phase0/crates/execution)
+   Compiling mcbtodo-worker v0.1.0 (/home/example/orca/workspaces/mcbtodo/phase8-linux-install/target/linux-install-replay/8518291289b79f4d3c6bf3c532b9f57cc331598a/source-phase0/apps/mcbtodo-worker)
+   Compiling rusqlite v0.38.0
+   Compiling mcbtodo-storage-sqlite v0.1.0 (/home/example/orca/workspaces/mcbtodo/phase8-linux-install/target/linux-install-replay/8518291289b79f4d3c6bf3c532b9f57cc331598a/source-phase0/crates/storage-sqlite)
+   Compiling mcbtodo-vault v0.1.0 (/home/example/orca/workspaces/mcbtodo/phase8-linux-install/target/linux-install-replay/8518291289b79f4d3c6bf3c532b9f57cc331598a/source-phase0/crates/vault)
+   Compiling mcbtodo-application v0.1.0 (/home/example/orca/workspaces/mcbtodo/phase8-linux-install/target/linux-install-replay/8518291289b79f4d3c6bf3c532b9f57cc331598a/source-phase0/crates/application)
+   Compiling mcbtodo-client v0.1.0 (/home/example/orca/workspaces/mcbtodo/phase8-linux-install/target/linux-install-replay/8518291289b79f4d3c6bf3c532b9f57cc331598a/source-phase0/crates/client)
+   Compiling mcbtodo-tui v0.1.0 (/home/example/orca/workspaces/mcbtodo/phase8-linux-install/target/linux-install-replay/8518291289b79f4d3c6bf3c532b9f57cc331598a/source-phase0/crates/tui)
+   Compiling mcbtodo-daemon v0.1.0 (/home/example/orca/workspaces/mcbtodo/phase8-linux-install/target/linux-install-replay/8518291289b79f4d3c6bf3c532b9f57cc331598a/source-phase0/apps/mcbtodo-daemon)
+   Compiling mcbtodo v0.1.0 (/home/example/orca/workspaces/mcbtodo/phase8-linux-install/target/linux-install-replay/8518291289b79f4d3c6bf3c532b9f57cc331598a/source-phase0/apps/mcbtodo)
+    Finished `release` profile [optimized] target(s) in 42.32s
+exit=0
++ env CARGO_TARGET_DIR=/home/example/orca/workspaces/mcbtodo/phase8-linux-install/target/linux-install-replay/8518291289b79f4d3c6bf3c532b9f57cc331598a/source-phase0/target cargo xtask package --bin-dir /home/example/orca/workspaces/mcbtodo/phase8-linux-install/target/linux-install-replay/8518291289b79f4d3c6bf3c532b9f57cc331598a/source-phase0/target/release --out-dir /home/example/orca/workspaces/mcbtodo/phase8-linux-install/target/linux-install-replay/8518291289b79f4d3c6bf3c532b9f57cc331598a/artifacts/phase0
+   Compiling proc-macro2 v1.0.107
+   Compiling quote v1.0.47
+   Compiling unicode-ident v1.0.27
+   Compiling serde_core v1.0.229
+   Compiling libc v0.2.191
+   Compiling cfg-if v1.0.5
+   Compiling rustversion v1.0.23
+   Compiling version_check v0.9.5
+   Compiling autocfg v1.5.1
+   Compiling anstyle v1.0.14
+   Compiling typenum v1.20.1
+   Compiling serde v1.0.229
+   Compiling getrandom v0.4.3
+   Compiling zmij v1.0.23
+   Compiling siphasher v1.0.4
+   Compiling iana-time-zone v0.1.65
+   Compiling multiversion_no_op v1.0.0
+   Compiling scopeguard v1.2.0
+   Compiling chrono-tz v0.10.4
+   Compiling unicode-width v0.2.3
+   Compiling thiserror v2.0.21
+   Compiling memchr v2.8.3
+   Compiling simdutf8 v0.1.5
+   Compiling arraydeque v0.5.1
+   Compiling phf_shared v0.12.1
+   Compiling serde_json v1.0.154
+   Compiling smallvec v1.16.6
+   Compiling itoa v1.0.19
+   Compiling sha1_smol v1.0.1
+   Compiling annotate-snippets v0.12.18
+   Compiling rustix v1.1.6
+   Compiling phf v0.12.1
+   Compiling anyhow v1.0.104
+   Compiling generic-array v0.14.7
+   Compiling base64 v0.23.1
+   Compiling nohash-hasher v0.2.0
+   Compiling bitflags v2.13.2
+   Compiling granit-parser v1.3.0
+   Compiling num-traits v0.2.19
+   Compiling hex v0.4.3
+   Compiling linux-raw-sys v0.12.1
+   Compiling utf8parse v0.2.2
+   Compiling winnow v1.0.5
+   Compiling once_cell v1.21.4
+   Compiling anstyle-parse v1.0.0
+   Compiling fastrand v2.5.0
+   Compiling toml_writer v1.2.0+spec-1.1.0
+   Compiling anstyle-query v1.1.5
+   Compiling colorchoice v1.0.5
+   Compiling is_terminal_polyfill v1.70.2
+   Compiling strsim v0.11.1
+   Compiling toml_parser v1.1.5+spec-1.1.0
+   Compiling anstream v1.0.0
+   Compiling arrayvec v0.7.8
+   Compiling clap_lex v1.1.2
+   Compiling heck v0.5.0
+   Compiling encoding_rs v0.8.44
+   Compiling vte v0.15.0
+   Compiling syn v3.0.10
+   Compiling clap_builder v4.6.7
+   Compiling vt100 v0.18.1
+   Compiling block-buffer v0.10.4
+   Compiling crypto-common v0.1.7
+   Compiling digest v0.10.7
+   Compiling cpufeatures v0.2.17
+   Compiling sha2 v0.10.9
+   Compiling uuid v1.29.3
+   Compiling toml_datetime v1.1.3+spec-1.1.0
+   Compiling serde_spanned v1.1.3
+   Compiling encoding_rs_io v0.1.8
+   Compiling toml v1.2.1+spec-1.1.0
+   Compiling serde-saphyr v1.3.0
+   Compiling serde_derive v1.0.229
+   Compiling thiserror-impl v2.0.21
+   Compiling clap_derive v4.6.9
+   Compiling tempfile v3.27.0
+   Compiling clap v4.6.9
+   Compiling chrono v0.4.45
+   Compiling mcbtodo-workflow v0.1.0 (/home/example/orca/workspaces/mcbtodo/phase8-linux-install/target/linux-install-replay/8518291289b79f4d3c6bf3c532b9f57cc331598a/source-phase0/crates/workflow)
+   Compiling mcbtodo-domain v0.1.0 (/home/example/orca/workspaces/mcbtodo/phase8-linux-install/target/linux-install-replay/8518291289b79f4d3c6bf3c532b9f57cc331598a/source-phase0/crates/domain)
+   Compiling mcbtodo-ports v0.1.0 (/home/example/orca/workspaces/mcbtodo/phase8-linux-install/target/linux-install-replay/8518291289b79f4d3c6bf3c532b9f57cc331598a/source-phase0/crates/ports)
+   Compiling mcbtodo-platform v0.1.0 (/home/example/orca/workspaces/mcbtodo/phase8-linux-install/target/linux-install-replay/8518291289b79f4d3c6bf3c532b9f57cc331598a/source-phase0/crates/platform)
+   Compiling mcbtodo-agent-codex v0.1.0 (/home/example/orca/workspaces/mcbtodo/phase8-linux-install/target/linux-install-replay/8518291289b79f4d3c6bf3c532b9f57cc331598a/source-phase0/crates/agent-codex)
+   Compiling mcbtodo-protocol v0.1.0 (/home/example/orca/workspaces/mcbtodo/phase8-linux-install/target/linux-install-replay/8518291289b79f4d3c6bf3c532b9f57cc331598a/source-phase0/crates/protocol)
+   Compiling mcbtodo-xtask v0.1.0 (/home/example/orca/workspaces/mcbtodo/phase8-linux-install/target/linux-install-replay/8518291289b79f4d3c6bf3c532b9f57cc331598a/source-phase0/xtask)
+    Finished `dev` profile [unoptimized + debuginfo] target(s) in 8.76s
+     Running `target/debug/xtask package --bin-dir /home/example/orca/workspaces/mcbtodo/phase8-linux-install/target/linux-install-replay/8518291289b79f4d3c6bf3c532b9f57cc331598a/source-phase0/target/release --out-dir /home/example/orca/workspaces/mcbtodo/phase8-linux-install/target/linux-install-replay/8518291289b79f4d3c6bf3c532b9f57cc331598a/artifacts/phase0`
+/home/example/orca/workspaces/mcbtodo/phase8-linux-install/target/linux-install-replay/8518291289b79f4d3c6bf3c532b9f57cc331598a/artifacts/phase0/mcbtodo-linux-aarch64.tar.gz
+exit=0
++ bash -o pipefail -c sha256sum\ \"\$1\"\ \|\ tee\ \"\$1.sha256\" checksum mcbtodo-linux-aarch64.tar.gz
+8312bd6e703df40f97bfe91b9a8d706dd6bbcca10adbf494419dfbed00921ef6  mcbtodo-linux-aarch64.tar.gz
+exit=0
++ sha256sum mcbtodo mcbtodo-daemon mcbtodo-worker
+6033bb009e8a996ef5124097d8bf4d3adeb3e5746948b08af68119f6b717e2a5  mcbtodo
+8f3895d4cbc422b6af107d012f4e6489217426ecd584cbcdbfddf139ee3e47ae  mcbtodo-daemon
+7f5c7d8efd37af31609c4dcf077d82422cedb2b3c3d68d69450be6fb00558746  mcbtodo-worker
+exit=0
+phase0_build_and_package_exit=0
++ env CARGO_TARGET_DIR=/home/example/orca/workspaces/mcbtodo/phase8-linux-install/target/linux-install-replay/8518291289b79f4d3c6bf3c532b9f57cc331598a/source-candidate/target cargo build --offline --locked --release --workspace --bin mcbtodo --bin mcbtodo-daemon --bin mcbtodo-worker
+   Compiling proc-macro2 v1.0.107
+   Compiling unicode-ident v1.0.27
+   Compiling quote v1.0.47
+   Compiling libc v0.2.191
+   Compiling cfg-if v1.0.5
+   Compiling serde_core v1.0.229
+   Compiling rustversion v1.0.23
+   Compiling autocfg v1.5.1
+   Compiling smallvec v1.16.6
+   Compiling scopeguard v1.2.0
+   Compiling thiserror v2.0.21
+   Compiling unicode-width v0.2.3
+   Compiling version_check v0.9.5
+   Compiling getrandom v0.4.3
+   Compiling itoa v1.0.19
+   Compiling serde v1.0.229
+   Compiling bitflags v2.13.2
+   Compiling typenum v1.20.1
+   Compiling anstyle v1.0.14
+   Compiling memchr v2.8.3
+   Compiling zmij v1.0.23
+   Compiling iana-time-zone v0.1.65
+   Compiling siphasher v1.0.4
+   Compiling simdutf8 v0.1.5
+   Compiling chrono-tz v0.10.4
+   Compiling multiversion_no_op v1.0.0
+   Compiling rustix v1.1.6
+   Compiling phf_shared v0.12.1
+   Compiling generic-array v0.14.7
+   Compiling sha1_smol v1.0.1
+   Compiling arraydeque v0.5.1
+   Compiling serde_json v1.0.154
+   Compiling linux-raw-sys v0.12.1
+   Compiling foldhash v0.2.0
+   Compiling num-traits v0.2.19
+   Compiling annotate-snippets v0.12.18
+   Compiling nohash-hasher v0.2.0
+   Compiling phf v0.12.1
+   Compiling base64 v0.23.1
+   Compiling granit-parser v1.3.0
+   Compiling anyhow v1.0.104
+   Compiling hex v0.4.3
+   Compiling winnow v1.0.5
+   Compiling shlex v2.0.1
+   Compiling once_cell v1.21.4
+   Compiling fastrand v2.5.0
+   Compiling find-msvc-tools v0.1.15
+   Compiling toml_writer v1.2.0+spec-1.1.0
+   Compiling heck v0.5.0
+   Compiling vcpkg v0.2.15
+   Compiling encoding_rs v0.8.44
+   Compiling cc v1.11.2
+   Compiling toml_parser v1.1.5+spec-1.1.0
+   Compiling pkg-config v0.3.34
+   Compiling hashbrown v0.16.1
+   Compiling equivalent v1.0.3
+   Compiling strsim v0.11.1
+   Compiling ident_case v1.0.1
+   Compiling syn v3.0.10
+   Compiling block-buffer v0.10.4
+   Compiling crypto-common v0.1.7
+   Compiling cpufeatures v0.2.17
+   Compiling syn v2.0.119
+   Compiling allocator-api2 v0.2.21
+   Compiling digest v0.10.7
+   Compiling errno v0.3.15
+   Compiling unicode-segmentation v1.13.3
+   Compiling signal-hook v0.3.18
+   Compiling parking_lot_core v0.9.12
+   Compiling fallible-iterator v0.3.0
+   Compiling either v1.19.0
+   Compiling fallible-streaming-iterator v0.1.9
+   Compiling sha2 v0.10.9
+   Compiling signal-hook-registry v1.4.8
+   Compiling hashbrown v0.17.1
+   Compiling hashlink v0.11.1
+   Compiling castaway v0.2.4
+   Compiling ryu v1.0.23
+   Compiling itertools v0.14.0
+   Compiling static_assertions v1.1.0
+   Compiling convert_case v0.10.0
+   Compiling log v0.4.35
+   Compiling compact_str v0.9.1
+   Compiling mio v1.2.5
+   Compiling lock_api v0.4.14
+   Compiling litrs v1.0.1
+   Compiling indoc v2.0.8
+   Compiling utf8parse v0.2.2
+   Compiling parking_lot v0.12.5
+   Compiling anstyle-parse v1.0.0
+   Compiling anstyle-query v1.1.5
+   Compiling signal-hook-mio v0.2.5
+   Compiling encoding_rs_io v0.1.8
+   Compiling colorchoice v1.0.5
+   Compiling is_terminal_polyfill v1.70.2
+   Compiling anstream v1.0.0
+   Compiling nom v8.0.0
+   Compiling lru v0.18.5
+   Compiling line-clipping v0.3.8
+   Compiling clap_lex v1.1.2
+   Compiling libsqlite3-sys v0.36.0
+   Compiling uuid v1.29.3
+   Compiling serde-saphyr v1.3.0
+   Compiling serde_spanned v1.1.3
+   Compiling toml_datetime v1.1.3+spec-1.1.0
+   Compiling document-features v0.2.12
+   Compiling clap_builder v4.6.7
+   Compiling toml v1.2.1+spec-1.1.0
+   Compiling strum_macros v0.28.0
+   Compiling derive_more-impl v2.1.1
+   Compiling darling_core v0.24.1
+   Compiling unicode-truncate v2.0.1
+   Compiling derive_more v2.1.1
+   Compiling thiserror-impl v2.0.21
+   Compiling serde_derive v1.0.229
+   Compiling clap_derive v4.6.9
+   Compiling tempfile v3.27.0
+   Compiling crossterm v0.29.0
+   Compiling strum v0.28.0
+   Compiling darling_macro v0.24.1
+   Compiling iso8601 v0.6.6
+   Compiling nom-language v0.1.0
+   Compiling clap v4.6.9
+   Compiling kasuari v0.4.13
+   Compiling darling v0.24.1
+   Compiling instability v0.3.14
+   Compiling ratatui-core v0.1.2
+   Compiling ratatui-crossterm v0.1.2
+   Compiling ratatui-widgets v0.3.2
+   Compiling chrono v0.4.45
+   Compiling ratatui v0.30.2
+   Compiling icalendar v0.17.17
+   Compiling mcbtodo-workflow v0.1.0 (/home/example/orca/workspaces/mcbtodo/phase8-linux-install/target/linux-install-replay/8518291289b79f4d3c6bf3c532b9f57cc331598a/source-candidate/crates/workflow)
+   Compiling mcbtodo-domain v0.1.0 (/home/example/orca/workspaces/mcbtodo/phase8-linux-install/target/linux-install-replay/8518291289b79f4d3c6bf3c532b9f57cc331598a/source-candidate/crates/domain)
+   Compiling mcbtodo-ports v0.1.0 (/home/example/orca/workspaces/mcbtodo/phase8-linux-install/target/linux-install-replay/8518291289b79f4d3c6bf3c532b9f57cc331598a/source-candidate/crates/ports)
+   Compiling mcbtodo-platform v0.1.0 (/home/example/orca/workspaces/mcbtodo/phase8-linux-install/target/linux-install-replay/8518291289b79f4d3c6bf3c532b9f57cc331598a/source-candidate/crates/platform)
+   Compiling mcbtodo-plugin v0.1.0 (/home/example/orca/workspaces/mcbtodo/phase8-linux-install/target/linux-install-replay/8518291289b79f4d3c6bf3c532b9f57cc331598a/source-candidate/crates/plugin)
+   Compiling mcbtodo-agent-codex v0.1.0 (/home/example/orca/workspaces/mcbtodo/phase8-linux-install/target/linux-install-replay/8518291289b79f4d3c6bf3c532b9f57cc331598a/source-candidate/crates/agent-codex)
+   Compiling mcbtodo-protocol v0.1.0 (/home/example/orca/workspaces/mcbtodo/phase8-linux-install/target/linux-install-replay/8518291289b79f4d3c6bf3c532b9f57cc331598a/source-candidate/crates/protocol)
+   Compiling mcbtodo-execution v0.1.0 (/home/example/orca/workspaces/mcbtodo/phase8-linux-install/target/linux-install-replay/8518291289b79f4d3c6bf3c532b9f57cc331598a/source-candidate/crates/execution)
+   Compiling mcbtodo-worker v0.1.0 (/home/example/orca/workspaces/mcbtodo/phase8-linux-install/target/linux-install-replay/8518291289b79f4d3c6bf3c532b9f57cc331598a/source-candidate/apps/mcbtodo-worker)
+   Compiling rusqlite v0.38.0
+   Compiling mcbtodo-storage-sqlite v0.1.0 (/home/example/orca/workspaces/mcbtodo/phase8-linux-install/target/linux-install-replay/8518291289b79f4d3c6bf3c532b9f57cc331598a/source-candidate/crates/storage-sqlite)
+   Compiling mcbtodo-vault v0.1.0 (/home/example/orca/workspaces/mcbtodo/phase8-linux-install/target/linux-install-replay/8518291289b79f4d3c6bf3c532b9f57cc331598a/source-candidate/crates/vault)
+   Compiling mcbtodo-application v0.1.0 (/home/example/orca/workspaces/mcbtodo/phase8-linux-install/target/linux-install-replay/8518291289b79f4d3c6bf3c532b9f57cc331598a/source-candidate/crates/application)
+   Compiling mcbtodo-client v0.1.0 (/home/example/orca/workspaces/mcbtodo/phase8-linux-install/target/linux-install-replay/8518291289b79f4d3c6bf3c532b9f57cc331598a/source-candidate/crates/client)
+   Compiling mcbtodo-tui v0.1.0 (/home/example/orca/workspaces/mcbtodo/phase8-linux-install/target/linux-install-replay/8518291289b79f4d3c6bf3c532b9f57cc331598a/source-candidate/crates/tui)
+   Compiling mcbtodo-daemon v0.1.0 (/home/example/orca/workspaces/mcbtodo/phase8-linux-install/target/linux-install-replay/8518291289b79f4d3c6bf3c532b9f57cc331598a/source-candidate/apps/mcbtodo-daemon)
+   Compiling mcbtodo v0.1.0 (/home/example/orca/workspaces/mcbtodo/phase8-linux-install/target/linux-install-replay/8518291289b79f4d3c6bf3c532b9f57cc331598a/source-candidate/apps/mcbtodo)
+    Finished `release` profile [optimized] target(s) in 46.13s
+exit=0
++ env CARGO_TARGET_DIR=/home/example/orca/workspaces/mcbtodo/phase8-linux-install/target/linux-install-replay/8518291289b79f4d3c6bf3c532b9f57cc331598a/source-candidate/target cargo xtask package --bin-dir /home/example/orca/workspaces/mcbtodo/phase8-linux-install/target/linux-install-replay/8518291289b79f4d3c6bf3c532b9f57cc331598a/source-candidate/target/release --out-dir /home/example/orca/workspaces/mcbtodo/phase8-linux-install/target/linux-install-replay/8518291289b79f4d3c6bf3c532b9f57cc331598a/artifacts/candidate
+   Compiling proc-macro2 v1.0.107
+   Compiling unicode-ident v1.0.27
+   Compiling quote v1.0.47
+   Compiling serde_core v1.0.229
+   Compiling cfg-if v1.0.5
+   Compiling libc v0.2.191
+   Compiling rustversion v1.0.23
+   Compiling autocfg v1.5.1
+   Compiling version_check v0.9.5
+   Compiling getrandom v0.4.3
+   Compiling serde v1.0.229
+   Compiling anstyle v1.0.14
+   Compiling typenum v1.20.1
+   Compiling zmij v1.0.23
+   Compiling siphasher v1.0.4
+   Compiling memchr v2.8.3
+   Compiling simdutf8 v0.1.5
+   Compiling multiversion_no_op v1.0.0
+   Compiling scopeguard v1.2.0
+   Compiling chrono-tz v0.10.4
+   Compiling unicode-width v0.2.3
+   Compiling iana-time-zone v0.1.65
+   Compiling thiserror v2.0.21
+   Compiling phf_shared v0.12.1
+   Compiling serde_json v1.0.154
+   Compiling arraydeque v0.5.1
+   Compiling smallvec v1.16.6
+   Compiling itoa v1.0.19
+   Compiling sha1_smol v1.0.1
+   Compiling phf v0.12.1
+   Compiling annotate-snippets v0.12.18
+   Compiling anyhow v1.0.104
+   Compiling nohash-hasher v0.2.0
+   Compiling generic-array v0.14.7
+   Compiling base64 v0.23.1
+   Compiling rustix v1.1.6
+   Compiling hex v0.4.3
+   Compiling linux-raw-sys v0.12.1
+   Compiling granit-parser v1.3.0
+   Compiling bitflags v2.13.2
+   Compiling winnow v1.0.5
+   Compiling num-traits v0.2.19
+   Compiling utf8parse v0.2.2
+   Compiling toml_writer v1.2.0+spec-1.1.0
+   Compiling anstyle-parse v1.0.0
+   Compiling colorchoice v1.0.5
+   Compiling once_cell v1.21.4
+   Compiling is_terminal_polyfill v1.70.2
+   Compiling anstyle-query v1.1.5
+   Compiling fastrand v2.5.0
+   Compiling strsim v0.11.1
+   Compiling clap_lex v1.1.2
+   Compiling heck v0.5.0
+   Compiling toml_parser v1.1.5+spec-1.1.0
+   Compiling anstream v1.0.0
+   Compiling arrayvec v0.7.8
+   Compiling block-buffer v0.10.4
+   Compiling crypto-common v0.1.7
+   Compiling clap_builder v4.6.7
+   Compiling vte v0.15.0
+   Compiling digest v0.10.7
+   Compiling encoding_rs v0.8.44
+   Compiling vt100 v0.18.1
+   Compiling syn v3.0.10
+   Compiling cpufeatures v0.2.17
+   Compiling sha2 v0.10.9
+   Compiling uuid v1.29.3
+   Compiling toml_datetime v1.1.3+spec-1.1.0
+   Compiling serde_spanned v1.1.3
+   Compiling toml v1.2.1+spec-1.1.0
+   Compiling encoding_rs_io v0.1.8
+   Compiling serde-saphyr v1.3.0
+   Compiling serde_derive v1.0.229
+   Compiling thiserror-impl v2.0.21
+   Compiling clap_derive v4.6.9
+   Compiling tempfile v3.27.0
+   Compiling clap v4.6.9
+   Compiling chrono v0.4.45
+   Compiling mcbtodo-domain v0.1.0 (/home/example/orca/workspaces/mcbtodo/phase8-linux-install/target/linux-install-replay/8518291289b79f4d3c6bf3c532b9f57cc331598a/source-candidate/crates/domain)
+   Compiling mcbtodo-workflow v0.1.0 (/home/example/orca/workspaces/mcbtodo/phase8-linux-install/target/linux-install-replay/8518291289b79f4d3c6bf3c532b9f57cc331598a/source-candidate/crates/workflow)
+   Compiling mcbtodo-ports v0.1.0 (/home/example/orca/workspaces/mcbtodo/phase8-linux-install/target/linux-install-replay/8518291289b79f4d3c6bf3c532b9f57cc331598a/source-candidate/crates/ports)
+   Compiling mcbtodo-platform v0.1.0 (/home/example/orca/workspaces/mcbtodo/phase8-linux-install/target/linux-install-replay/8518291289b79f4d3c6bf3c532b9f57cc331598a/source-candidate/crates/platform)
+   Compiling mcbtodo-agent-codex v0.1.0 (/home/example/orca/workspaces/mcbtodo/phase8-linux-install/target/linux-install-replay/8518291289b79f4d3c6bf3c532b9f57cc331598a/source-candidate/crates/agent-codex)
+   Compiling mcbtodo-protocol v0.1.0 (/home/example/orca/workspaces/mcbtodo/phase8-linux-install/target/linux-install-replay/8518291289b79f4d3c6bf3c532b9f57cc331598a/source-candidate/crates/protocol)
+   Compiling mcbtodo-xtask v0.1.0 (/home/example/orca/workspaces/mcbtodo/phase8-linux-install/target/linux-install-replay/8518291289b79f4d3c6bf3c532b9f57cc331598a/source-candidate/xtask)
+    Finished `dev` profile [unoptimized + debuginfo] target(s) in 9.87s
+     Running `target/debug/xtask package --bin-dir /home/example/orca/workspaces/mcbtodo/phase8-linux-install/target/linux-install-replay/8518291289b79f4d3c6bf3c532b9f57cc331598a/source-candidate/target/release --out-dir /home/example/orca/workspaces/mcbtodo/phase8-linux-install/target/linux-install-replay/8518291289b79f4d3c6bf3c532b9f57cc331598a/artifacts/candidate`
+/home/example/orca/workspaces/mcbtodo/phase8-linux-install/target/linux-install-replay/8518291289b79f4d3c6bf3c532b9f57cc331598a/artifacts/candidate/mcbtodo-linux-aarch64.tar.gz
+exit=0
++ bash -o pipefail -c sha256sum\ \"\$1\"\ \|\ tee\ \"\$1.sha256\" checksum mcbtodo-linux-aarch64.tar.gz
+551bed582fc792ad77aa418bd4eee48c00a661aef0756c880a1555c8a32e3a57  mcbtodo-linux-aarch64.tar.gz
+exit=0
++ sha256sum mcbtodo mcbtodo-daemon mcbtodo-worker
+30933253dd78edc2da7605fcd512bc38be4700b605db9f6254b976dfd37d4ac6  mcbtodo
+82c9715badddde119fd67175f92fcb705acbf6ab8ef807c8d96ed953884b779b  mcbtodo-daemon
+654f41ea75db6215a2f58a60dbf4b9ca2608774073fb9637aea408c7a13ff95f  mcbtodo-worker
+exit=0
++ mkdir -p /home/example/orca/workspaces/mcbtodo/phase8-linux-install/target/linux-install-replay/8518291289b79f4d3c6bf3c532b9f57cc331598a/artifacts/lifecycle
+exit=0
+
+=== Native archive extraction into scratch prefix ===
++ sha256sum /home/example/orca/workspaces/mcbtodo/phase8-linux-install/target/linux-install-replay/8518291289b79f4d3c6bf3c532b9f57cc331598a/artifacts/candidate/mcbtodo-linux-aarch64.tar.gz
+551bed582fc792ad77aa418bd4eee48c00a661aef0756c880a1555c8a32e3a57  /home/example/orca/workspaces/mcbtodo/phase8-linux-install/target/linux-install-replay/8518291289b79f4d3c6bf3c532b9f57cc331598a/artifacts/candidate/mcbtodo-linux-aarch64.tar.gz
+exit=0
++ sha256sum -c mcbtodo-linux-aarch64.tar.gz.sha256
+mcbtodo-linux-aarch64.tar.gz: OK
+exit=0
++ tar -tvzf /home/example/orca/workspaces/mcbtodo/phase8-linux-install/target/linux-install-replay/8518291289b79f4d3c6bf3c532b9f57cc331598a/artifacts/candidate/mcbtodo-linux-aarch64.tar.gz
+drwxr-xr-x example/example 0 2026-11-30 05:26 usr/
+drwxr-xr-x example/example 0 2026-11-30 05:26 usr/share/
+drwxr-xr-x example/example 0 2026-11-30 05:26 usr/share/licenses/
+drwxr-xr-x example/example 0 2026-11-30 05:26 usr/share/licenses/mcbtodo/
+-rw-r--r-- example/example 10280 2026-11-30 05:26 usr/share/licenses/mcbtodo/LICENSE
+drwxr-xr-x example/example     0 2026-11-30 05:26 usr/lib/
+drwxr-xr-x example/example     0 2026-11-30 05:26 usr/lib/systemd/
+drwxr-xr-x example/example     0 2026-11-30 05:26 usr/lib/systemd/user/
+-rw-r--r-- example/example   198 2026-11-30 05:26 usr/lib/systemd/user/mcbtodo-daemon.service
+drwxr-xr-x example/example     0 2026-11-30 05:26 usr/bin/
+-rwxr-xr-x example/example 2478040 2026-11-30 05:26 usr/bin/mcbtodo-worker
+-rwxr-xr-x example/example 14004864 2026-11-30 05:26 usr/bin/mcbtodo-daemon
+-rwxr-xr-x example/example 20555824 2026-11-30 05:26 usr/bin/mcbtodo
+exit=0
++ test -z ''
+exit=0
++ diff -u /dev/fd/63 /dev/fd/62
+exit=0
++ mkdir /tmp/mcbtodo-i.mmDel2Ae/archive
+exit=0
++ tar -xzf /home/example/orca/workspaces/mcbtodo/phase8-linux-install/target/linux-install-replay/8518291289b79f4d3c6bf3c532b9f57cc331598a/artifacts/candidate/mcbtodo-linux-aarch64.tar.gz -C /tmp/mcbtodo-i.mmDel2Ae/archive
+exit=0
++ diff -u /dev/fd/63 /dev/fd/62
+exit=0
++ test 755 = 755
+exit=0
++ test -f /tmp/mcbtodo-i.mmDel2Ae/archive/usr/bin/mcbtodo
+exit=0
++ test \! -L /tmp/mcbtodo-i.mmDel2Ae/archive/usr/bin/mcbtodo
+exit=0
++ file /tmp/mcbtodo-i.mmDel2Ae/archive/usr/bin/mcbtodo
+/tmp/mcbtodo-i.mmDel2Ae/archive/usr/bin/mcbtodo: ELF 64-bit LSB pie executable, ARM aarch64, version 1 (SYSV), dynamically linked, interpreter /lib/ld-linux-aarch64.so.1, BuildID[sha1]=879ab2cbaad6ba598e6ed2e4e003844ad8842998, for GNU/Linux 3.7.0, not stripped
+exit=0
++ sha256sum /tmp/mcbtodo-i.mmDel2Ae/archive/usr/bin/mcbtodo
+30933253dd78edc2da7605fcd512bc38be4700b605db9f6254b976dfd37d4ac6  /tmp/mcbtodo-i.mmDel2Ae/archive/usr/bin/mcbtodo
+exit=0
++ test 755 = 755
+exit=0
++ test -f /tmp/mcbtodo-i.mmDel2Ae/archive/usr/bin/mcbtodo-daemon
+exit=0
++ test \! -L /tmp/mcbtodo-i.mmDel2Ae/archive/usr/bin/mcbtodo-daemon
+exit=0
++ file /tmp/mcbtodo-i.mmDel2Ae/archive/usr/bin/mcbtodo-daemon
+/tmp/mcbtodo-i.mmDel2Ae/archive/usr/bin/mcbtodo-daemon: ELF 64-bit LSB pie executable, ARM aarch64, version 1 (SYSV), dynamically linked, interpreter /lib/ld-linux-aarch64.so.1, BuildID[sha1]=bc736ca0db29c7df96e0182b87e71ae2a6704cb9, for GNU/Linux 3.7.0, not stripped
+exit=0
++ sha256sum /tmp/mcbtodo-i.mmDel2Ae/archive/usr/bin/mcbtodo-daemon
+82c9715badddde119fd67175f92fcb705acbf6ab8ef807c8d96ed953884b779b  /tmp/mcbtodo-i.mmDel2Ae/archive/usr/bin/mcbtodo-daemon
+exit=0
++ test 755 = 755
+exit=0
++ test -f /tmp/mcbtodo-i.mmDel2Ae/archive/usr/bin/mcbtodo-worker
+exit=0
++ test \! -L /tmp/mcbtodo-i.mmDel2Ae/archive/usr/bin/mcbtodo-worker
+exit=0
++ file /tmp/mcbtodo-i.mmDel2Ae/archive/usr/bin/mcbtodo-worker
+/tmp/mcbtodo-i.mmDel2Ae/archive/usr/bin/mcbtodo-worker: ELF 64-bit LSB pie executable, ARM aarch64, version 1 (SYSV), dynamically linked, interpreter /lib/ld-linux-aarch64.so.1, BuildID[sha1]=90c20570e1ea9871a4ce731dacab81433d764f99, for GNU/Linux 3.7.0, not stripped
+exit=0
++ sha256sum /tmp/mcbtodo-i.mmDel2Ae/archive/usr/bin/mcbtodo-worker
+654f41ea75db6215a2f58a60dbf4b9ca2608774073fb9637aea408c7a13ff95f  /tmp/mcbtodo-i.mmDel2Ae/archive/usr/bin/mcbtodo-worker
+exit=0
++ sha256sum -c /home/example/orca/workspaces/mcbtodo/phase8-linux-install/target/linux-install-replay/8518291289b79f4d3c6bf3c532b9f57cc331598a/artifacts/candidate/binaries.sha256
+mcbtodo: OK
+mcbtodo-daemon: OK
+mcbtodo-worker: OK
+exit=0
++ cmp /home/example/orca/workspaces/mcbtodo/phase8-linux-install/target/linux-install-replay/8518291289b79f4d3c6bf3c532b9f57cc331598a/source-candidate/LICENSE /tmp/mcbtodo-i.mmDel2Ae/archive/usr/share/licenses/mcbtodo/LICENSE
+exit=0
++ cmp /home/example/orca/workspaces/mcbtodo/phase8-linux-install/target/linux-install-replay/8518291289b79f4d3c6bf3c532b9f57cc331598a/source-candidate/apps/mcbtodo-daemon/assets/mcbtodo-daemon.service /tmp/mcbtodo-i.mmDel2Ae/archive/usr/lib/systemd/user/mcbtodo-daemon.service
+exit=0
++ test 644 = 644
+exit=0
++ test 644 = 644
+exit=0
++ grep -Fx unowned\ archive\ sentinel /tmp/mcbtodo-i.mmDel2Ae/archive/keep.txt
+unowned archive sentinel
+exit=0
++ sha256sum /home/example/orca/workspaces/mcbtodo/phase8-linux-install/target/linux-install-replay/8518291289b79f4d3c6bf3c532b9f57cc331598a/artifacts/phase0/mcbtodo-linux-aarch64.tar.gz
+8312bd6e703df40f97bfe91b9a8d706dd6bbcca10adbf494419dfbed00921ef6  /home/example/orca/workspaces/mcbtodo/phase8-linux-install/target/linux-install-replay/8518291289b79f4d3c6bf3c532b9f57cc331598a/artifacts/phase0/mcbtodo-linux-aarch64.tar.gz
+exit=0
++ sha256sum -c mcbtodo-linux-aarch64.tar.gz.sha256
+mcbtodo-linux-aarch64.tar.gz: OK
+exit=0
++ tar -tvzf /home/example/orca/workspaces/mcbtodo/phase8-linux-install/target/linux-install-replay/8518291289b79f4d3c6bf3c532b9f57cc331598a/artifacts/phase0/mcbtodo-linux-aarch64.tar.gz
+drwxr-xr-x example/example 0 2026-11-30 05:25 usr/
+drwxr-xr-x example/example 0 2026-11-30 05:25 usr/share/
+drwxr-xr-x example/example 0 2026-11-30 05:25 usr/share/licenses/
+drwxr-xr-x example/example 0 2026-11-30 05:25 usr/share/licenses/mcbtodo/
+-rw-r--r-- example/example 10280 2026-11-30 05:25 usr/share/licenses/mcbtodo/LICENSE
+drwxr-xr-x example/example     0 2026-11-30 05:25 usr/lib/
+drwxr-xr-x example/example     0 2026-11-30 05:25 usr/lib/systemd/
+drwxr-xr-x example/example     0 2026-11-30 05:25 usr/lib/systemd/user/
+-rw-r--r-- example/example   198 2026-11-30 05:25 usr/lib/systemd/user/mcbtodo-daemon.service
+drwxr-xr-x example/example     0 2026-11-30 05:25 usr/bin/
+-rwxr-xr-x example/example 2477984 2026-11-30 05:25 usr/bin/mcbtodo-worker
+-rwxr-xr-x example/example 12063904 2026-11-30 05:25 usr/bin/mcbtodo-daemon
+-rwxr-xr-x example/example 16167560 2026-11-30 05:25 usr/bin/mcbtodo
+exit=0
++ test -z ''
+exit=0
++ diff -u /dev/fd/63 /dev/fd/62
+exit=0
++ mkdir /tmp/mcbtodo-i.mmDel2Ae/archive-old
+exit=0
++ tar -xzf /home/example/orca/workspaces/mcbtodo/phase8-linux-install/target/linux-install-replay/8518291289b79f4d3c6bf3c532b9f57cc331598a/artifacts/phase0/mcbtodo-linux-aarch64.tar.gz -C /tmp/mcbtodo-i.mmDel2Ae/archive-old
+exit=0
++ diff -u /dev/fd/63 /dev/fd/62
+exit=0
++ test 755 = 755
+exit=0
++ test -f /tmp/mcbtodo-i.mmDel2Ae/archive-old/usr/bin/mcbtodo
+exit=0
++ test \! -L /tmp/mcbtodo-i.mmDel2Ae/archive-old/usr/bin/mcbtodo
+exit=0
++ file /tmp/mcbtodo-i.mmDel2Ae/archive-old/usr/bin/mcbtodo
+/tmp/mcbtodo-i.mmDel2Ae/archive-old/usr/bin/mcbtodo: ELF 64-bit LSB pie executable, ARM aarch64, version 1 (SYSV), dynamically linked, interpreter /lib/ld-linux-aarch64.so.1, BuildID[sha1]=3b16d8593fb2eed170f0297db40b226a86695ed5, for GNU/Linux 3.7.0, not stripped
+exit=0
++ sha256sum /tmp/mcbtodo-i.mmDel2Ae/archive-old/usr/bin/mcbtodo
+6033bb009e8a996ef5124097d8bf4d3adeb3e5746948b08af68119f6b717e2a5  /tmp/mcbtodo-i.mmDel2Ae/archive-old/usr/bin/mcbtodo
+exit=0
++ test 755 = 755
+exit=0
++ test -f /tmp/mcbtodo-i.mmDel2Ae/archive-old/usr/bin/mcbtodo-daemon
+exit=0
++ test \! -L /tmp/mcbtodo-i.mmDel2Ae/archive-old/usr/bin/mcbtodo-daemon
+exit=0
++ file /tmp/mcbtodo-i.mmDel2Ae/archive-old/usr/bin/mcbtodo-daemon
+/tmp/mcbtodo-i.mmDel2Ae/archive-old/usr/bin/mcbtodo-daemon: ELF 64-bit LSB pie executable, ARM aarch64, version 1 (SYSV), dynamically linked, interpreter /lib/ld-linux-aarch64.so.1, BuildID[sha1]=5df45979b0417bbf5318e1f75c5c55d72c7f35e6, for GNU/Linux 3.7.0, not stripped
+exit=0
++ sha256sum /tmp/mcbtodo-i.mmDel2Ae/archive-old/usr/bin/mcbtodo-daemon
+8f3895d4cbc422b6af107d012f4e6489217426ecd584cbcdbfddf139ee3e47ae  /tmp/mcbtodo-i.mmDel2Ae/archive-old/usr/bin/mcbtodo-daemon
+exit=0
++ test 755 = 755
+exit=0
++ test -f /tmp/mcbtodo-i.mmDel2Ae/archive-old/usr/bin/mcbtodo-worker
+exit=0
++ test \! -L /tmp/mcbtodo-i.mmDel2Ae/archive-old/usr/bin/mcbtodo-worker
+exit=0
++ file /tmp/mcbtodo-i.mmDel2Ae/archive-old/usr/bin/mcbtodo-worker
+/tmp/mcbtodo-i.mmDel2Ae/archive-old/usr/bin/mcbtodo-worker: ELF 64-bit LSB pie executable, ARM aarch64, version 1 (SYSV), dynamically linked, interpreter /lib/ld-linux-aarch64.so.1, BuildID[sha1]=a2be00a5f6d0db4fd1862f809b2541248f1d63d3, for GNU/Linux 3.7.0, not stripped
+exit=0
++ sha256sum /tmp/mcbtodo-i.mmDel2Ae/archive-old/usr/bin/mcbtodo-worker
+7f5c7d8efd37af31609c4dcf077d82422cedb2b3c3d68d69450be6fb00558746  /tmp/mcbtodo-i.mmDel2Ae/archive-old/usr/bin/mcbtodo-worker
+exit=0
++ sha256sum -c /home/example/orca/workspaces/mcbtodo/phase8-linux-install/target/linux-install-replay/8518291289b79f4d3c6bf3c532b9f57cc331598a/artifacts/phase0/binaries.sha256
+mcbtodo: OK
+mcbtodo-daemon: OK
+mcbtodo-worker: OK
+exit=0
++ cmp /home/example/orca/workspaces/mcbtodo/phase8-linux-install/target/linux-install-replay/8518291289b79f4d3c6bf3c532b9f57cc331598a/source-phase0/LICENSE /tmp/mcbtodo-i.mmDel2Ae/archive-old/usr/share/licenses/mcbtodo/LICENSE
+exit=0
++ cmp /home/example/orca/workspaces/mcbtodo/phase8-linux-install/target/linux-install-replay/8518291289b79f4d3c6bf3c532b9f57cc331598a/source-phase0/apps/mcbtodo-daemon/assets/mcbtodo-daemon.service /tmp/mcbtodo-i.mmDel2Ae/archive-old/usr/lib/systemd/user/mcbtodo-daemon.service
+exit=0
++ test 644 = 644
+exit=0
++ test 644 = 644
+exit=0
++ grep -Fx unowned\ archive\ sentinel /tmp/mcbtodo-i.mmDel2Ae/archive-old/keep.txt
+unowned archive sentinel
+exit=0
++ command -v mcbtodo
+/tmp/mcbtodo-i.mmDel2Ae/archive/usr/bin/mcbtodo
+exit=0
++ test /tmp/mcbtodo-i.mmDel2Ae/archive/usr/bin/mcbtodo = /tmp/mcbtodo-i.mmDel2Ae/archive/usr/bin/mcbtodo
+exit=0
++ command -v mcbtodo-daemon
+/tmp/mcbtodo-i.mmDel2Ae/archive/usr/bin/mcbtodo-daemon
+exit=0
++ test /tmp/mcbtodo-i.mmDel2Ae/archive/usr/bin/mcbtodo-daemon = /tmp/mcbtodo-i.mmDel2Ae/archive/usr/bin/mcbtodo-daemon
+exit=0
++ command -v mcbtodo-worker
+/tmp/mcbtodo-i.mmDel2Ae/archive/usr/bin/mcbtodo-worker
+exit=0
++ test /tmp/mcbtodo-i.mmDel2Ae/archive/usr/bin/mcbtodo-worker = /tmp/mcbtodo-i.mmDel2Ae/archive/usr/bin/mcbtodo-worker
+exit=0
++ mcbtodo --help
+Markdown-first calendar and task workspace
+
+Usage: mcbtodo [OPTIONS] [COMMAND]
+
+Commands:
+  init           Initialize the application directories and config file without overwriting them
+  validate       Verify front matter, references, time ranges and the work-unit DAG
+  doctor         Diagnose workspace paths, the Vault, and the daemon socket without changing state
+  vault          Make atomic changes to the Markdown vault
+  outline        List projects, tasks and work units
+  query          Filter, sort and group native and legacy WorkItems from one Vault snapshot
+  saved-view     List and manage persistent WorkItem queries
+  calendar       Show the selected day's calendar projection
+  graph          Export the work-unit DAG as Mermaid
+  tui            Open the keyboard-driven workspace
+  timer          Control the persistent focus timer through the local daemon
+  workflow       Validate, publish, schedule and inspect workflows
+  notifications  List persisted notifications as JSON, newest first
+  mcp            Expose the configured Vault over Model Context Protocol
+  proposal       Review proposed Vault changes
+  backup         Back up the configured workspace while mcbtodo-daemon is stopped
+  restore        Restore a backup into a new home directory
+  help           Print this message or the help of the given subcommand(s)
+
+Options:
+      --vault <PATH>     Use a Markdown vault other than ~/.mcbtodo/vault
+      --timezone <ZONE>  Override the configured IANA display timezone for this invocation
+  -h, --help             Print help
+  -V, --version          Print version
+exit=0
++ mcbtodo-daemon --help
+Run the local mcbtodo workspace daemon
+
+Usage: mcbtodo-daemon [OPTIONS]
+       mcbtodo-daemon <COMMAND>
+
+Commands:
+  install-service  Install a systemd user unit for this executable without starting it (Linux)
+  help             Print this message or the help of the given subcommand(s)
+
+Options:
+      --worker-slots <WORKER_SLOTS>  Override the Worker limit in config.toml (default: 1)
+  -h, --help                         Print help
+exit=0
++ timeout 5s mcbtodo-worker
+Error: reading worker preparation
+
+Caused by:
+    0: worker IPC I/O error: failed to fill whole buffer
+    1: failed to fill whole buffer
+exit=1
++ mkdir /tmp/mcbtodo-i.mmDel2Ae/archive-home
+exit=0
++ mcbtodo init
+Config: /tmp/mcbtodo-i.mmDel2Ae/archive-home/.config/mcbtodo/config.toml
+Vault: /tmp/mcbtodo-i.mmDel2Ae/archive-home/.mcbtodo/vault
+exit=0
++ cp -a /home/example/orca/workspaces/mcbtodo/phase8-linux-install/target/linux-install-replay/8518291289b79f4d3c6bf3c532b9f57cc331598a/source-candidate/tests/fixtures/vault/. /tmp/mcbtodo-i.mmDel2Ae/archive-home/.mcbtodo/vault/
+exit=0
++ mcbtodo validate
+Vault is valid (UTC)
+exit=0
++ mcbtodo-daemon
++ stat -c %F\ %a\ %n /tmp/mcbtodo-i.mmDel2Ae/archive-home/.mcbtodo/state/mcbtodo-daemon.sock
+socket 600 /tmp/mcbtodo-i.mmDel2Ae/archive-home/.mcbtodo/state/mcbtodo-daemon.sock
+exit=0
++ timeout 5s mcbtodo timer status --json
+{
+  "state": "idle",
+  "session": null
+}
+exit=0
++ timeout 5s mcbtodo outline --daemon
+Rust OS
+  Weekly review
+  内存管理
+    阅读 Sv39 规范
+    实现 Sv39 页表映射
+    实现地址转换 [blocked]
+  Weekly review (2026-11-28)
+  Weekly review (2026-11-21)
+exit=0
++ kill -TERM 54112
+exit=0
+wait daemon_pid=54112 exit=143
+
+=== Incomplete package and destination collision ===
++ mkdir /tmp/mcbtodo-i.mmDel2Ae/incomplete
+exit=0
++ ln -s /home/example/orca/workspaces/mcbtodo/phase8-linux-install/target/linux-install-replay/8518291289b79f4d3c6bf3c532b9f57cc331598a/source-candidate/target/release/mcbtodo /tmp/mcbtodo-i.mmDel2Ae/incomplete/mcbtodo
+exit=0
++ ln -s /home/example/orca/workspaces/mcbtodo/phase8-linux-install/target/linux-install-replay/8518291289b79f4d3c6bf3c532b9f57cc331598a/source-candidate/target/release/mcbtodo-daemon /tmp/mcbtodo-i.mmDel2Ae/incomplete/mcbtodo-daemon
+exit=0
++ cargo_in /home/example/orca/workspaces/mcbtodo/phase8-linux-install/target/linux-install-replay/8518291289b79f4d3c6bf3c532b9f57cc331598a/source-candidate xtask package --bin-dir /tmp/mcbtodo-i.mmDel2Ae/incomplete --out-dir /tmp/mcbtodo-i.mmDel2Ae/incomplete-output
++ env CARGO_TARGET_DIR=/home/example/orca/workspaces/mcbtodo/phase8-linux-install/target/linux-install-replay/8518291289b79f4d3c6bf3c532b9f57cc331598a/source-candidate/target cargo xtask package --bin-dir /tmp/mcbtodo-i.mmDel2Ae/incomplete --out-dir /tmp/mcbtodo-i.mmDel2Ae/incomplete-output
+    Finished `dev` profile [unoptimized + debuginfo] target(s) in 0.03s
+     Running `target/debug/xtask package --bin-dir /tmp/mcbtodo-i.mmDel2Ae/incomplete --out-dir /tmp/mcbtodo-i.mmDel2Ae/incomplete-output`
+Error: staging /tmp/mcbtodo-i.mmDel2Ae/incomplete/mcbtodo-worker
+
+Caused by:
+    No such file or directory (os error 2)
+exit=1
+exit=1
++ test \! -e /tmp/mcbtodo-i.mmDel2Ae/incomplete-output/mcbtodo-linux-aarch64.tar.gz
+exit=0
++ mkdir -p /tmp/mcbtodo-i.mmDel2Ae/archive-collision/usr/bin
+exit=0
++ tar -xzf /home/example/orca/workspaces/mcbtodo/phase8-linux-install/target/linux-install-replay/8518291289b79f4d3c6bf3c532b9f57cc331598a/artifacts/candidate/mcbtodo-linux-aarch64.tar.gz -C /tmp/mcbtodo-i.mmDel2Ae/archive-collision
+exit=0
++ cmp /tmp/mcbtodo-i.mmDel2Ae/archive-collision/usr/bin/mcbtodo /tmp/mcbtodo-i.mmDel2Ae/archive/usr/bin/mcbtodo
+exit=0
+GAP: documented plain tar overwrote a preexisting destination file in isolation
+
+=== Fresh Cargo install at the candidate SHA ===
++ mkdir /tmp/mcbtodo-i.mmDel2Ae/fresh-home
+exit=0
++ env CARGO_TARGET_DIR=/home/example/orca/workspaces/mcbtodo/phase8-linux-install/target/linux-install-replay/8518291289b79f4d3c6bf3c532b9f57cc331598a/source-candidate/target cargo install --offline --locked --root /tmp/mcbtodo-i.mmDel2Ae/fresh --path apps/mcbtodo
+  Installing mcbtodo v0.1.0 (/home/example/orca/workspaces/mcbtodo/phase8-linux-install/target/linux-install-replay/8518291289b79f4d3c6bf3c532b9f57cc331598a/source-candidate/apps/mcbtodo)
+   Compiling rustix v1.1.6
+   Compiling tempfile v3.27.0
+   Compiling crossterm v0.29.0
+   Compiling mcbtodo-agent-codex v0.1.0 (/home/example/orca/workspaces/mcbtodo/phase8-linux-install/target/linux-install-replay/8518291289b79f4d3c6bf3c532b9f57cc331598a/source-candidate/crates/agent-codex)
+   Compiling mcbtodo-platform v0.1.0 (/home/example/orca/workspaces/mcbtodo/phase8-linux-install/target/linux-install-replay/8518291289b79f4d3c6bf3c532b9f57cc331598a/source-candidate/crates/platform)
+   Compiling ratatui-crossterm v0.1.2
+   Compiling ratatui v0.30.2
+   Compiling mcbtodo-storage-sqlite v0.1.0 (/home/example/orca/workspaces/mcbtodo/phase8-linux-install/target/linux-install-replay/8518291289b79f4d3c6bf3c532b9f57cc331598a/source-candidate/crates/storage-sqlite)
+   Compiling mcbtodo-protocol v0.1.0 (/home/example/orca/workspaces/mcbtodo/phase8-linux-install/target/linux-install-replay/8518291289b79f4d3c6bf3c532b9f57cc331598a/source-candidate/crates/protocol)
+   Compiling mcbtodo-execution v0.1.0 (/home/example/orca/workspaces/mcbtodo/phase8-linux-install/target/linux-install-replay/8518291289b79f4d3c6bf3c532b9f57cc331598a/source-candidate/crates/execution)
+   Compiling mcbtodo-vault v0.1.0 (/home/example/orca/workspaces/mcbtodo/phase8-linux-install/target/linux-install-replay/8518291289b79f4d3c6bf3c532b9f57cc331598a/source-candidate/crates/vault)
+   Compiling mcbtodo-application v0.1.0 (/home/example/orca/workspaces/mcbtodo/phase8-linux-install/target/linux-install-replay/8518291289b79f4d3c6bf3c532b9f57cc331598a/source-candidate/crates/application)
+   Compiling mcbtodo-client v0.1.0 (/home/example/orca/workspaces/mcbtodo/phase8-linux-install/target/linux-install-replay/8518291289b79f4d3c6bf3c532b9f57cc331598a/source-candidate/crates/client)
+   Compiling mcbtodo-tui v0.1.0 (/home/example/orca/workspaces/mcbtodo/phase8-linux-install/target/linux-install-replay/8518291289b79f4d3c6bf3c532b9f57cc331598a/source-candidate/crates/tui)
+   Compiling mcbtodo v0.1.0 (/home/example/orca/workspaces/mcbtodo/phase8-linux-install/target/linux-install-replay/8518291289b79f4d3c6bf3c532b9f57cc331598a/source-candidate/apps/mcbtodo)
+    Finished `release` profile [optimized] target(s) in 11.15s
+  Installing /tmp/mcbtodo-i.mmDel2Ae/fresh/bin/mcbtodo
+   Installed package `mcbtodo v0.1.0 (/home/example/orca/workspaces/mcbtodo/phase8-linux-install/target/linux-install-replay/8518291289b79f4d3c6bf3c532b9f57cc331598a/source-candidate/apps/mcbtodo)` (executable `mcbtodo`)
+exit=0
++ env CARGO_TARGET_DIR=/home/example/orca/workspaces/mcbtodo/phase8-linux-install/target/linux-install-replay/8518291289b79f4d3c6bf3c532b9f57cc331598a/source-candidate/target cargo install --offline --locked --root /tmp/mcbtodo-i.mmDel2Ae/fresh --path apps/mcbtodo-daemon
+  Installing mcbtodo-daemon v0.1.0 (/home/example/orca/workspaces/mcbtodo/phase8-linux-install/target/linux-install-replay/8518291289b79f4d3c6bf3c532b9f57cc331598a/source-candidate/apps/mcbtodo-daemon)
+   Compiling syn v3.0.10
+   Compiling libc v0.2.191
+   Compiling rustix v1.1.6
+   Compiling getrandom v0.4.3
+   Compiling cpufeatures v0.2.17
+   Compiling sha2 v0.10.9
+   Compiling uuid v1.29.3
+   Compiling serde_derive v1.0.229
+   Compiling thiserror-impl v2.0.21
+   Compiling clap_derive v4.6.9
+   Compiling thiserror v2.0.21
+   Compiling tempfile v3.27.0
+   Compiling clap v4.6.9
+   Compiling serde v1.0.229
+   Compiling chrono v0.4.45
+   Compiling chrono-tz v0.10.4
+   Compiling mcbtodo-workflow v0.1.0 (/home/example/orca/workspaces/mcbtodo/phase8-linux-install/target/linux-install-replay/8518291289b79f4d3c6bf3c532b9f57cc331598a/source-candidate/crates/workflow)
+   Compiling mcbtodo-domain v0.1.0 (/home/example/orca/workspaces/mcbtodo/phase8-linux-install/target/linux-install-replay/8518291289b79f4d3c6bf3c532b9f57cc331598a/source-candidate/crates/domain)
+   Compiling mcbtodo-ports v0.1.0 (/home/example/orca/workspaces/mcbtodo/phase8-linux-install/target/linux-install-replay/8518291289b79f4d3c6bf3c532b9f57cc331598a/source-candidate/crates/ports)
+   Compiling mcbtodo-platform v0.1.0 (/home/example/orca/workspaces/mcbtodo/phase8-linux-install/target/linux-install-replay/8518291289b79f4d3c6bf3c532b9f57cc331598a/source-candidate/crates/platform)
+   Compiling mcbtodo-agent-codex v0.1.0 (/home/example/orca/workspaces/mcbtodo/phase8-linux-install/target/linux-install-replay/8518291289b79f4d3c6bf3c532b9f57cc331598a/source-candidate/crates/agent-codex)
+   Compiling mcbtodo-plugin v0.1.0 (/home/example/orca/workspaces/mcbtodo/phase8-linux-install/target/linux-install-replay/8518291289b79f4d3c6bf3c532b9f57cc331598a/source-candidate/crates/plugin)
+   Compiling mcbtodo-storage-sqlite v0.1.0 (/home/example/orca/workspaces/mcbtodo/phase8-linux-install/target/linux-install-replay/8518291289b79f4d3c6bf3c532b9f57cc331598a/source-candidate/crates/storage-sqlite)
+   Compiling mcbtodo-execution v0.1.0 (/home/example/orca/workspaces/mcbtodo/phase8-linux-install/target/linux-install-replay/8518291289b79f4d3c6bf3c532b9f57cc331598a/source-candidate/crates/execution)
+   Compiling mcbtodo-protocol v0.1.0 (/home/example/orca/workspaces/mcbtodo/phase8-linux-install/target/linux-install-replay/8518291289b79f4d3c6bf3c532b9f57cc331598a/source-candidate/crates/protocol)
+   Compiling mcbtodo-vault v0.1.0 (/home/example/orca/workspaces/mcbtodo/phase8-linux-install/target/linux-install-replay/8518291289b79f4d3c6bf3c532b9f57cc331598a/source-candidate/crates/vault)
+   Compiling mcbtodo-application v0.1.0 (/home/example/orca/workspaces/mcbtodo/phase8-linux-install/target/linux-install-replay/8518291289b79f4d3c6bf3c532b9f57cc331598a/source-candidate/crates/application)
+   Compiling mcbtodo-daemon v0.1.0 (/home/example/orca/workspaces/mcbtodo/phase8-linux-install/target/linux-install-replay/8518291289b79f4d3c6bf3c532b9f57cc331598a/source-candidate/apps/mcbtodo-daemon)
+    Finished `release` profile [optimized] target(s) in 14.31s
+  Installing /tmp/mcbtodo-i.mmDel2Ae/fresh/bin/mcbtodo-daemon
+   Installed package `mcbtodo-daemon v0.1.0 (/home/example/orca/workspaces/mcbtodo/phase8-linux-install/target/linux-install-replay/8518291289b79f4d3c6bf3c532b9f57cc331598a/source-candidate/apps/mcbtodo-daemon)` (executable `mcbtodo-daemon`)
+exit=0
++ env CARGO_TARGET_DIR=/home/example/orca/workspaces/mcbtodo/phase8-linux-install/target/linux-install-replay/8518291289b79f4d3c6bf3c532b9f57cc331598a/source-candidate/target cargo install --offline --locked --root /tmp/mcbtodo-i.mmDel2Ae/fresh --path apps/mcbtodo-worker
+  Installing mcbtodo-worker v0.1.0 (/home/example/orca/workspaces/mcbtodo/phase8-linux-install/target/linux-install-replay/8518291289b79f4d3c6bf3c532b9f57cc331598a/source-candidate/apps/mcbtodo-worker)
+   Compiling syn v3.0.10
+   Compiling anstyle v1.0.14
+   Compiling annotate-snippets v0.12.18
+   Compiling serde-saphyr v1.3.0
+   Compiling serde_derive v1.0.229
+   Compiling thiserror-impl v2.0.21
+   Compiling thiserror v2.0.21
+   Compiling serde v1.0.229
+   Compiling chrono v0.4.45
+   Compiling chrono-tz v0.10.4
+   Compiling mcbtodo-domain v0.1.0 (/home/example/orca/workspaces/mcbtodo/phase8-linux-install/target/linux-install-replay/8518291289b79f4d3c6bf3c532b9f57cc331598a/source-candidate/crates/domain)
+   Compiling mcbtodo-workflow v0.1.0 (/home/example/orca/workspaces/mcbtodo/phase8-linux-install/target/linux-install-replay/8518291289b79f4d3c6bf3c532b9f57cc331598a/source-candidate/crates/workflow)
+   Compiling mcbtodo-ports v0.1.0 (/home/example/orca/workspaces/mcbtodo/phase8-linux-install/target/linux-install-replay/8518291289b79f4d3c6bf3c532b9f57cc331598a/source-candidate/crates/ports)
+   Compiling mcbtodo-platform v0.1.0 (/home/example/orca/workspaces/mcbtodo/phase8-linux-install/target/linux-install-replay/8518291289b79f4d3c6bf3c532b9f57cc331598a/source-candidate/crates/platform)
+   Compiling mcbtodo-plugin v0.1.0 (/home/example/orca/workspaces/mcbtodo/phase8-linux-install/target/linux-install-replay/8518291289b79f4d3c6bf3c532b9f57cc331598a/source-candidate/crates/plugin)
+   Compiling mcbtodo-agent-codex v0.1.0 (/home/example/orca/workspaces/mcbtodo/phase8-linux-install/target/linux-install-replay/8518291289b79f4d3c6bf3c532b9f57cc331598a/source-candidate/crates/agent-codex)
+   Compiling mcbtodo-protocol v0.1.0 (/home/example/orca/workspaces/mcbtodo/phase8-linux-install/target/linux-install-replay/8518291289b79f4d3c6bf3c532b9f57cc331598a/source-candidate/crates/protocol)
+   Compiling mcbtodo-execution v0.1.0 (/home/example/orca/workspaces/mcbtodo/phase8-linux-install/target/linux-install-replay/8518291289b79f4d3c6bf3c532b9f57cc331598a/source-candidate/crates/execution)
+   Compiling mcbtodo-worker v0.1.0 (/home/example/orca/workspaces/mcbtodo/phase8-linux-install/target/linux-install-replay/8518291289b79f4d3c6bf3c532b9f57cc331598a/source-candidate/apps/mcbtodo-worker)
+    Finished `release` profile [optimized] target(s) in 9.99s
+  Installing /tmp/mcbtodo-i.mmDel2Ae/fresh/bin/mcbtodo-worker
+   Installed package `mcbtodo-worker v0.1.0 (/home/example/orca/workspaces/mcbtodo/phase8-linux-install/target/linux-install-replay/8518291289b79f4d3c6bf3c532b9f57cc331598a/source-candidate/apps/mcbtodo-worker)` (executable `mcbtodo-worker`)
+exit=0
++ command -v mcbtodo
+/tmp/mcbtodo-i.mmDel2Ae/fresh/bin/mcbtodo
+exit=0
++ test /tmp/mcbtodo-i.mmDel2Ae/fresh/bin/mcbtodo = /tmp/mcbtodo-i.mmDel2Ae/fresh/bin/mcbtodo
+exit=0
++ test -x /tmp/mcbtodo-i.mmDel2Ae/fresh/bin/mcbtodo
+exit=0
++ sha256sum /tmp/mcbtodo-i.mmDel2Ae/fresh/bin/mcbtodo
+ef54b86403586b16867bd8a284b4562d23b270ccb0b669c2507cd155386c66d9  /tmp/mcbtodo-i.mmDel2Ae/fresh/bin/mcbtodo
+exit=0
++ command -v mcbtodo-daemon
+/tmp/mcbtodo-i.mmDel2Ae/fresh/bin/mcbtodo-daemon
+exit=0
++ test /tmp/mcbtodo-i.mmDel2Ae/fresh/bin/mcbtodo-daemon = /tmp/mcbtodo-i.mmDel2Ae/fresh/bin/mcbtodo-daemon
+exit=0
++ test -x /tmp/mcbtodo-i.mmDel2Ae/fresh/bin/mcbtodo-daemon
+exit=0
++ sha256sum /tmp/mcbtodo-i.mmDel2Ae/fresh/bin/mcbtodo-daemon
+9ef142ca42a48cad41fd73821754ea9cdd1ed5afdb6f555a697aed7964936f48  /tmp/mcbtodo-i.mmDel2Ae/fresh/bin/mcbtodo-daemon
+exit=0
++ command -v mcbtodo-worker
+/tmp/mcbtodo-i.mmDel2Ae/fresh/bin/mcbtodo-worker
+exit=0
++ test /tmp/mcbtodo-i.mmDel2Ae/fresh/bin/mcbtodo-worker = /tmp/mcbtodo-i.mmDel2Ae/fresh/bin/mcbtodo-worker
+exit=0
++ test -x /tmp/mcbtodo-i.mmDel2Ae/fresh/bin/mcbtodo-worker
+exit=0
++ sha256sum /tmp/mcbtodo-i.mmDel2Ae/fresh/bin/mcbtodo-worker
+9efe1f4b7c10a060a108de27d280064f32da4ae3e38f8c05c6265bf82876791b  /tmp/mcbtodo-i.mmDel2Ae/fresh/bin/mcbtodo-worker
+exit=0
++ cargo install --list --root /tmp/mcbtodo-i.mmDel2Ae/fresh
+mcbtodo v0.1.0 (/home/example/orca/workspaces/mcbtodo/phase8-linux-install/target/linux-install-replay/8518291289b79f4d3c6bf3c532b9f57cc331598a/source-candidate/apps/mcbtodo):
+    mcbtodo
+mcbtodo-daemon v0.1.0 (/home/example/orca/workspaces/mcbtodo/phase8-linux-install/target/linux-install-replay/8518291289b79f4d3c6bf3c532b9f57cc331598a/source-candidate/apps/mcbtodo-daemon):
+    mcbtodo-daemon
+mcbtodo-worker v0.1.0 (/home/example/orca/workspaces/mcbtodo/phase8-linux-install/target/linux-install-replay/8518291289b79f4d3c6bf3c532b9f57cc331598a/source-candidate/apps/mcbtodo-worker):
+    mcbtodo-worker
+exit=0
++ diff -u /dev/fd/63 /dev/fd/62
+exit=0
++ diff -u /dev/fd/63 /dev/fd/62
+exit=0
++ find /tmp/mcbtodo-i.mmDel2Ae/fresh -mindepth 1 -printf %y\ %P\\n
+d bin
+f bin/mcbtodo-worker
+f bin/mcbtodo-daemon
+f bin/mcbtodo
+f .crates2.json
+f .crates.toml
+exit=0
++ env HOME=/tmp/mcbtodo-i.mmDel2Ae/fresh-home mcbtodo init
+Config: /tmp/mcbtodo-i.mmDel2Ae/fresh-home/.config/mcbtodo/config.toml
+Vault: /tmp/mcbtodo-i.mmDel2Ae/fresh-home/.mcbtodo/vault
+exit=0
++ cp -a /home/example/orca/workspaces/mcbtodo/phase8-linux-install/target/linux-install-replay/8518291289b79f4d3c6bf3c532b9f57cc331598a/source-candidate/tests/fixtures/vault/. /tmp/mcbtodo-i.mmDel2Ae/fresh-home/.mcbtodo/vault/
+exit=0
++ env HOME=/tmp/mcbtodo-i.mmDel2Ae/fresh-home mcbtodo --timezone UTC validate
+Vault is valid (UTC)
+exit=0
+
+=== Cargo-managed lifecycle in one prefix ===
++ mkdir -p /tmp/mcbtodo-i.mmDel2Ae/cargo-prefix/bin /tmp/mcbtodo-i.mmDel2Ae/xdg-config/systemd/user
+exit=0
++ cargo_in /home/example/orca/workspaces/mcbtodo/phase8-linux-install/target/linux-install-replay/8518291289b79f4d3c6bf3c532b9f57cc331598a/source-phase0 install --offline --locked --root /tmp/mcbtodo-i.mmDel2Ae/cargo-prefix --path apps/mcbtodo
++ env CARGO_TARGET_DIR=/home/example/orca/workspaces/mcbtodo/phase8-linux-install/target/linux-install-replay/8518291289b79f4d3c6bf3c532b9f57cc331598a/source-phase0/target cargo install --offline --locked --root /tmp/mcbtodo-i.mmDel2Ae/cargo-prefix --path apps/mcbtodo
+error: binary `mcbtodo` already exists in destination
+Add --force to overwrite
+exit=101
+exit=101
++ grep -Fx preexisting\ user\ binary /tmp/mcbtodo-i.mmDel2Ae/cargo-prefix/bin/mcbtodo
+preexisting user binary
+exit=0
++ unlink /tmp/mcbtodo-i.mmDel2Ae/cargo-prefix/bin/mcbtodo
+exit=0
++ env CARGO_TARGET_DIR=/home/example/orca/workspaces/mcbtodo/phase8-linux-install/target/linux-install-replay/8518291289b79f4d3c6bf3c532b9f57cc331598a/source-phase0/target cargo install --offline --locked --root /tmp/mcbtodo-i.mmDel2Ae/cargo-prefix --path apps/mcbtodo
+  Installing mcbtodo v0.1.0 (/home/example/orca/workspaces/mcbtodo/phase8-linux-install/target/linux-install-replay/8518291289b79f4d3c6bf3c532b9f57cc331598a/source-phase0/apps/mcbtodo)
+   Compiling rustix v1.1.6
+   Compiling tempfile v3.27.0
+   Compiling crossterm v0.29.0
+   Compiling mcbtodo-agent-codex v0.1.0 (/home/example/orca/workspaces/mcbtodo/phase8-linux-install/target/linux-install-replay/8518291289b79f4d3c6bf3c532b9f57cc331598a/source-phase0/crates/agent-codex)
+   Compiling mcbtodo-platform v0.1.0 (/home/example/orca/workspaces/mcbtodo/phase8-linux-install/target/linux-install-replay/8518291289b79f4d3c6bf3c532b9f57cc331598a/source-phase0/crates/platform)
+   Compiling ratatui-crossterm v0.1.2
+   Compiling ratatui v0.30.2
+   Compiling mcbtodo-storage-sqlite v0.1.0 (/home/example/orca/workspaces/mcbtodo/phase8-linux-install/target/linux-install-replay/8518291289b79f4d3c6bf3c532b9f57cc331598a/source-phase0/crates/storage-sqlite)
+   Compiling mcbtodo-protocol v0.1.0 (/home/example/orca/workspaces/mcbtodo/phase8-linux-install/target/linux-install-replay/8518291289b79f4d3c6bf3c532b9f57cc331598a/source-phase0/crates/protocol)
+   Compiling mcbtodo-execution v0.1.0 (/home/example/orca/workspaces/mcbtodo/phase8-linux-install/target/linux-install-replay/8518291289b79f4d3c6bf3c532b9f57cc331598a/source-phase0/crates/execution)
+   Compiling mcbtodo-vault v0.1.0 (/home/example/orca/workspaces/mcbtodo/phase8-linux-install/target/linux-install-replay/8518291289b79f4d3c6bf3c532b9f57cc331598a/source-phase0/crates/vault)
+   Compiling mcbtodo-application v0.1.0 (/home/example/orca/workspaces/mcbtodo/phase8-linux-install/target/linux-install-replay/8518291289b79f4d3c6bf3c532b9f57cc331598a/source-phase0/crates/application)
+   Compiling mcbtodo-client v0.1.0 (/home/example/orca/workspaces/mcbtodo/phase8-linux-install/target/linux-install-replay/8518291289b79f4d3c6bf3c532b9f57cc331598a/source-phase0/crates/client)
+   Compiling mcbtodo-tui v0.1.0 (/home/example/orca/workspaces/mcbtodo/phase8-linux-install/target/linux-install-replay/8518291289b79f4d3c6bf3c532b9f57cc331598a/source-phase0/crates/tui)
+   Compiling mcbtodo v0.1.0 (/home/example/orca/workspaces/mcbtodo/phase8-linux-install/target/linux-install-replay/8518291289b79f4d3c6bf3c532b9f57cc331598a/source-phase0/apps/mcbtodo)
+    Finished `release` profile [optimized] target(s) in 8.25s
+  Installing /tmp/mcbtodo-i.mmDel2Ae/cargo-prefix/bin/mcbtodo
+   Installed package `mcbtodo v0.1.0 (/home/example/orca/workspaces/mcbtodo/phase8-linux-install/target/linux-install-replay/8518291289b79f4d3c6bf3c532b9f57cc331598a/source-phase0/apps/mcbtodo)` (executable `mcbtodo`)
+exit=0
++ env CARGO_TARGET_DIR=/home/example/orca/workspaces/mcbtodo/phase8-linux-install/target/linux-install-replay/8518291289b79f4d3c6bf3c532b9f57cc331598a/source-phase0/target cargo install --offline --locked --root /tmp/mcbtodo-i.mmDel2Ae/cargo-prefix --path apps/mcbtodo-daemon
+  Installing mcbtodo-daemon v0.1.0 (/home/example/orca/workspaces/mcbtodo/phase8-linux-install/target/linux-install-replay/8518291289b79f4d3c6bf3c532b9f57cc331598a/source-phase0/apps/mcbtodo-daemon)
+   Compiling syn v3.0.10
+   Compiling libc v0.2.191
+   Compiling rustix v1.1.6
+   Compiling getrandom v0.4.3
+   Compiling cpufeatures v0.2.17
+   Compiling sha2 v0.10.9
+   Compiling uuid v1.29.3
+   Compiling serde_derive v1.0.229
+   Compiling thiserror-impl v2.0.21
+   Compiling clap_derive v4.6.9
+   Compiling thiserror v2.0.21
+   Compiling tempfile v3.27.0
+   Compiling clap v4.6.9
+   Compiling serde v1.0.229
+   Compiling chrono v0.4.45
+   Compiling chrono-tz v0.10.4
+   Compiling mcbtodo-workflow v0.1.0 (/home/example/orca/workspaces/mcbtodo/phase8-linux-install/target/linux-install-replay/8518291289b79f4d3c6bf3c532b9f57cc331598a/source-phase0/crates/workflow)
+   Compiling mcbtodo-domain v0.1.0 (/home/example/orca/workspaces/mcbtodo/phase8-linux-install/target/linux-install-replay/8518291289b79f4d3c6bf3c532b9f57cc331598a/source-phase0/crates/domain)
+   Compiling mcbtodo-ports v0.1.0 (/home/example/orca/workspaces/mcbtodo/phase8-linux-install/target/linux-install-replay/8518291289b79f4d3c6bf3c532b9f57cc331598a/source-phase0/crates/ports)
+   Compiling mcbtodo-platform v0.1.0 (/home/example/orca/workspaces/mcbtodo/phase8-linux-install/target/linux-install-replay/8518291289b79f4d3c6bf3c532b9f57cc331598a/source-phase0/crates/platform)
+   Compiling mcbtodo-plugin v0.1.0 (/home/example/orca/workspaces/mcbtodo/phase8-linux-install/target/linux-install-replay/8518291289b79f4d3c6bf3c532b9f57cc331598a/source-phase0/crates/plugin)
+   Compiling mcbtodo-agent-codex v0.1.0 (/home/example/orca/workspaces/mcbtodo/phase8-linux-install/target/linux-install-replay/8518291289b79f4d3c6bf3c532b9f57cc331598a/source-phase0/crates/agent-codex)
+   Compiling mcbtodo-storage-sqlite v0.1.0 (/home/example/orca/workspaces/mcbtodo/phase8-linux-install/target/linux-install-replay/8518291289b79f4d3c6bf3c532b9f57cc331598a/source-phase0/crates/storage-sqlite)
+   Compiling mcbtodo-protocol v0.1.0 (/home/example/orca/workspaces/mcbtodo/phase8-linux-install/target/linux-install-replay/8518291289b79f4d3c6bf3c532b9f57cc331598a/source-phase0/crates/protocol)
+   Compiling mcbtodo-execution v0.1.0 (/home/example/orca/workspaces/mcbtodo/phase8-linux-install/target/linux-install-replay/8518291289b79f4d3c6bf3c532b9f57cc331598a/source-phase0/crates/execution)
+   Compiling mcbtodo-vault v0.1.0 (/home/example/orca/workspaces/mcbtodo/phase8-linux-install/target/linux-install-replay/8518291289b79f4d3c6bf3c532b9f57cc331598a/source-phase0/crates/vault)
+   Compiling mcbtodo-application v0.1.0 (/home/example/orca/workspaces/mcbtodo/phase8-linux-install/target/linux-install-replay/8518291289b79f4d3c6bf3c532b9f57cc331598a/source-phase0/crates/application)
+   Compiling mcbtodo-daemon v0.1.0 (/home/example/orca/workspaces/mcbtodo/phase8-linux-install/target/linux-install-replay/8518291289b79f4d3c6bf3c532b9f57cc331598a/source-phase0/apps/mcbtodo-daemon)
+    Finished `release` profile [optimized] target(s) in 11.64s
+  Installing /tmp/mcbtodo-i.mmDel2Ae/cargo-prefix/bin/mcbtodo-daemon
+   Installed package `mcbtodo-daemon v0.1.0 (/home/example/orca/workspaces/mcbtodo/phase8-linux-install/target/linux-install-replay/8518291289b79f4d3c6bf3c532b9f57cc331598a/source-phase0/apps/mcbtodo-daemon)` (executable `mcbtodo-daemon`)
+exit=0
++ env CARGO_TARGET_DIR=/home/example/orca/workspaces/mcbtodo/phase8-linux-install/target/linux-install-replay/8518291289b79f4d3c6bf3c532b9f57cc331598a/source-phase0/target cargo install --offline --locked --root /tmp/mcbtodo-i.mmDel2Ae/cargo-prefix --path apps/mcbtodo-worker
+  Installing mcbtodo-worker v0.1.0 (/home/example/orca/workspaces/mcbtodo/phase8-linux-install/target/linux-install-replay/8518291289b79f4d3c6bf3c532b9f57cc331598a/source-phase0/apps/mcbtodo-worker)
+   Compiling syn v3.0.10
+   Compiling anstyle v1.0.14
+   Compiling annotate-snippets v0.12.18
+   Compiling serde-saphyr v1.3.0
+   Compiling serde_derive v1.0.229
+   Compiling thiserror-impl v2.0.21
+   Compiling thiserror v2.0.21
+   Compiling serde v1.0.229
+   Compiling chrono v0.4.45
+   Compiling chrono-tz v0.10.4
+   Compiling mcbtodo-workflow v0.1.0 (/home/example/orca/workspaces/mcbtodo/phase8-linux-install/target/linux-install-replay/8518291289b79f4d3c6bf3c532b9f57cc331598a/source-phase0/crates/workflow)
+   Compiling mcbtodo-domain v0.1.0 (/home/example/orca/workspaces/mcbtodo/phase8-linux-install/target/linux-install-replay/8518291289b79f4d3c6bf3c532b9f57cc331598a/source-phase0/crates/domain)
+   Compiling mcbtodo-ports v0.1.0 (/home/example/orca/workspaces/mcbtodo/phase8-linux-install/target/linux-install-replay/8518291289b79f4d3c6bf3c532b9f57cc331598a/source-phase0/crates/ports)
+   Compiling mcbtodo-platform v0.1.0 (/home/example/orca/workspaces/mcbtodo/phase8-linux-install/target/linux-install-replay/8518291289b79f4d3c6bf3c532b9f57cc331598a/source-phase0/crates/platform)
+   Compiling mcbtodo-agent-codex v0.1.0 (/home/example/orca/workspaces/mcbtodo/phase8-linux-install/target/linux-install-replay/8518291289b79f4d3c6bf3c532b9f57cc331598a/source-phase0/crates/agent-codex)
+   Compiling mcbtodo-plugin v0.1.0 (/home/example/orca/workspaces/mcbtodo/phase8-linux-install/target/linux-install-replay/8518291289b79f4d3c6bf3c532b9f57cc331598a/source-phase0/crates/plugin)
+   Compiling mcbtodo-execution v0.1.0 (/home/example/orca/workspaces/mcbtodo/phase8-linux-install/target/linux-install-replay/8518291289b79f4d3c6bf3c532b9f57cc331598a/source-phase0/crates/execution)
+   Compiling mcbtodo-protocol v0.1.0 (/home/example/orca/workspaces/mcbtodo/phase8-linux-install/target/linux-install-replay/8518291289b79f4d3c6bf3c532b9f57cc331598a/source-phase0/crates/protocol)
+   Compiling mcbtodo-worker v0.1.0 (/home/example/orca/workspaces/mcbtodo/phase8-linux-install/target/linux-install-replay/8518291289b79f4d3c6bf3c532b9f57cc331598a/source-phase0/apps/mcbtodo-worker)
+    Finished `release` profile [optimized] target(s) in 8.95s
+  Installing /tmp/mcbtodo-i.mmDel2Ae/cargo-prefix/bin/mcbtodo-worker
+   Installed package `mcbtodo-worker v0.1.0 (/home/example/orca/workspaces/mcbtodo/phase8-linux-install/target/linux-install-replay/8518291289b79f4d3c6bf3c532b9f57cc331598a/source-phase0/apps/mcbtodo-worker)` (executable `mcbtodo-worker`)
+exit=0
++ command -v mcbtodo
+/tmp/mcbtodo-i.mmDel2Ae/cargo-prefix/bin/mcbtodo
+exit=0
++ test /tmp/mcbtodo-i.mmDel2Ae/cargo-prefix/bin/mcbtodo = /tmp/mcbtodo-i.mmDel2Ae/cargo-prefix/bin/mcbtodo
+exit=0
++ test -x /tmp/mcbtodo-i.mmDel2Ae/cargo-prefix/bin/mcbtodo
+exit=0
++ sha256sum /tmp/mcbtodo-i.mmDel2Ae/cargo-prefix/bin/mcbtodo
+f38afb80a63d44220fd0f2fe52f5993cd285ab1923755625109e0f8b772fde0f  /tmp/mcbtodo-i.mmDel2Ae/cargo-prefix/bin/mcbtodo
+exit=0
++ command -v mcbtodo-daemon
+/tmp/mcbtodo-i.mmDel2Ae/cargo-prefix/bin/mcbtodo-daemon
+exit=0
++ test /tmp/mcbtodo-i.mmDel2Ae/cargo-prefix/bin/mcbtodo-daemon = /tmp/mcbtodo-i.mmDel2Ae/cargo-prefix/bin/mcbtodo-daemon
+exit=0
++ test -x /tmp/mcbtodo-i.mmDel2Ae/cargo-prefix/bin/mcbtodo-daemon
+exit=0
++ sha256sum /tmp/mcbtodo-i.mmDel2Ae/cargo-prefix/bin/mcbtodo-daemon
+7326b2141ed948cef182ce72d544f4b32bf04ae4f74194f0df8cd5ba57b20a7b  /tmp/mcbtodo-i.mmDel2Ae/cargo-prefix/bin/mcbtodo-daemon
+exit=0
++ command -v mcbtodo-worker
+/tmp/mcbtodo-i.mmDel2Ae/cargo-prefix/bin/mcbtodo-worker
+exit=0
++ test /tmp/mcbtodo-i.mmDel2Ae/cargo-prefix/bin/mcbtodo-worker = /tmp/mcbtodo-i.mmDel2Ae/cargo-prefix/bin/mcbtodo-worker
+exit=0
++ test -x /tmp/mcbtodo-i.mmDel2Ae/cargo-prefix/bin/mcbtodo-worker
+exit=0
++ sha256sum /tmp/mcbtodo-i.mmDel2Ae/cargo-prefix/bin/mcbtodo-worker
+c71238c0425a64bc5dc35317e0a5f5990ed8c0a4fff58d933ec2ca125dee06ac  /tmp/mcbtodo-i.mmDel2Ae/cargo-prefix/bin/mcbtodo-worker
+exit=0
++ cargo install --list --root /tmp/mcbtodo-i.mmDel2Ae/cargo-prefix
+mcbtodo v0.1.0 (/home/example/orca/workspaces/mcbtodo/phase8-linux-install/target/linux-install-replay/8518291289b79f4d3c6bf3c532b9f57cc331598a/source-phase0/apps/mcbtodo):
+    mcbtodo
+mcbtodo-daemon v0.1.0 (/home/example/orca/workspaces/mcbtodo/phase8-linux-install/target/linux-install-replay/8518291289b79f4d3c6bf3c532b9f57cc331598a/source-phase0/apps/mcbtodo-daemon):
+    mcbtodo-daemon
+mcbtodo-worker v0.1.0 (/home/example/orca/workspaces/mcbtodo/phase8-linux-install/target/linux-install-replay/8518291289b79f4d3c6bf3c532b9f57cc331598a/source-phase0/apps/mcbtodo-worker):
+    mcbtodo-worker
+exit=0
++ diff -u /dev/fd/63 /dev/fd/62
+exit=0
++ diff -u /dev/fd/63 /dev/fd/62
+exit=0
++ find /tmp/mcbtodo-i.mmDel2Ae/cargo-prefix -mindepth 1 -printf %y\ %P\\n
+f .crates2.json
+f .crates.toml
+f keep.txt
+d bin
+f bin/mcbtodo-worker
+f bin/mcbtodo-daemon
+f bin/mcbtodo
+exit=0
++ sha256sum /tmp/mcbtodo-i.mmDel2Ae/cargo-prefix/bin/mcbtodo /tmp/mcbtodo-i.mmDel2Ae/cargo-prefix/bin/mcbtodo-daemon /tmp/mcbtodo-i.mmDel2Ae/cargo-prefix/bin/mcbtodo-worker
+f38afb80a63d44220fd0f2fe52f5993cd285ab1923755625109e0f8b772fde0f  /tmp/mcbtodo-i.mmDel2Ae/cargo-prefix/bin/mcbtodo
+7326b2141ed948cef182ce72d544f4b32bf04ae4f74194f0df8cd5ba57b20a7b  /tmp/mcbtodo-i.mmDel2Ae/cargo-prefix/bin/mcbtodo-daemon
+c71238c0425a64bc5dc35317e0a5f5990ed8c0a4fff58d933ec2ca125dee06ac  /tmp/mcbtodo-i.mmDel2Ae/cargo-prefix/bin/mcbtodo-worker
+exit=0
++ mcbtodo-daemon install-service
+Installed /tmp/mcbtodo-i.mmDel2Ae/xdg-config/systemd/user/mcbtodo-daemon.service
+exit=0
++ test 644 = 644
+exit=0
++ diff -u /dev/fd/63 /tmp/mcbtodo-i.mmDel2Ae/xdg-config/systemd/user/mcbtodo-daemon.service
+exit=0
++ mcbtodo init
+Config: /tmp/mcbtodo-i.mmDel2Ae/home/.config/mcbtodo/config.toml
+Vault: /tmp/mcbtodo-i.mmDel2Ae/home/.mcbtodo/vault
+exit=0
++ cp -a /home/example/orca/workspaces/mcbtodo/phase8-linux-install/target/linux-install-replay/8518291289b79f4d3c6bf3c532b9f57cc331598a/source-phase0/tests/fixtures/vault/. /tmp/mcbtodo-i.mmDel2Ae/home/.mcbtodo/vault/
+exit=0
++ mcbtodo --timezone UTC validate
+Vault is valid (UTC)
+exit=0
++ mcbtodo workflow publish /home/example/orca/workspaces/mcbtodo/phase8-linux-install/target/linux-install-replay/8518291289b79f4d3c6bf3c532b9f57cc331598a/source-candidate/tests/fixtures/workflow-history/graph.yaml
+8d5ddf699a28efec6810f26b71b2aa6cb0b665d0b8be6dbcf3a60b5f750465a9
+exit=0
++ mcbtodo-daemon
++ stat -c %F\ %a\ %n /tmp/mcbtodo-i.mmDel2Ae/home/.mcbtodo/state/mcbtodo-daemon.sock
+socket 600 /tmp/mcbtodo-i.mmDel2Ae/home/.mcbtodo/state/mcbtodo-daemon.sock
+exit=0
++ timeout 5s mcbtodo timer status --json
+{
+  "state": "idle",
+  "session": null
+}
+exit=0
++ mcbtodo timer start --unit 30000000-0000-4000-8000-000000000002 --json
+{
+  "state": "running",
+  "session": {
+    "id": "74695bb3-a429-4fcb-a130-b1acc0297951",
+    "work_unit_id": "30000000-0000-4000-8000-000000000002",
+    "started_at": "2026-11-30T05:27:19.621055321Z",
+    "stopped_at": null,
+    "elapsed_seconds": 0
+  }
+}
+exit=0
++ mcbtodo timer stop --json
+{
+  "state": "idle",
+  "session": {
+    "id": "74695bb3-a429-4fcb-a130-b1acc0297951",
+    "work_unit_id": "30000000-0000-4000-8000-000000000002",
+    "started_at": "2026-11-30T05:27:19.621055321Z",
+    "stopped_at": "2026-11-30T05:27:21.629414320Z",
+    "elapsed_seconds": 2
+  }
+}
+exit=0
++ mcbtodo workflow run 8d5ddf699a28efec6810f26b71b2aa6cb0b665d0b8be6dbcf3a60b5f750465a9 --run-id 77000000-0000-4000-8000-000000000067
+{
+  "id": "77000000-0000-4000-8000-000000000067",
+  "revision": "8d5ddf699a28efec6810f26b71b2aa6cb0b665d0b8be6dbcf3a60b5f750465a9",
+  "due_at": null,
+  "schedule_id": null,
+  "state": "pending",
+  "current_node": null,
+  "step_count": 0,
+  "detail": null
+}
+exit=0
++ timeout 5s mcbtodo workflow inspect 77000000-0000-4000-8000-000000000067
+{
+  "approval_review": "c03866e21486fe5857fd4ff3f98c35c58787996c5b8d4e4efc9eef00da820682",
+  "current_node": "review",
+  "detail": "Approve workflow node `review`?",
+  "due_at": null,
+  "id": "77000000-0000-4000-8000-000000000067",
+  "revision": "8d5ddf699a28efec6810f26b71b2aa6cb0b665d0b8be6dbcf3a60b5f750465a9",
+  "schedule_id": null,
+  "state": "waiting",
+  "step_count": 1
+}
+exit=0
++ test 1 = 1
+exit=0
++ timeout 5s mcbtodo validate
+Vault is valid (UTC)
+exit=0
++ timeout 5s mcbtodo outline --daemon
+Rust OS
+  Weekly review
+  内存管理
+    阅读 Sv39 规范
+    实现 Sv39 页表映射
+    实现地址转换 [blocked]
+  Weekly review (2026-11-28)
+  Weekly review (2026-11-21)
+exit=0
++ timeout 5s mcbtodo --timezone UTC timer report --from 2026-11-30 --to 2026-11-30 --json
+{
+  "date": "2026-11-30",
+  "end_date": "2026-11-30",
+  "timezone": "UTC",
+  "project_id": null,
+  "total_elapsed_seconds": 2,
+  "session_count": 1,
+  "needs_review_count": 0,
+  "by_work_unit": [
+    {
+      "work_unit_id": "30000000-0000-4000-8000-000000000002",
+      "project_id": "10000000-0000-4000-8000-000000000001",
+      "elapsed_seconds": 2,
+      "session_count": 1,
+      "needs_review_count": 0,
+      "estimated_seconds": 7200,
+      "variance_seconds": -7198
+    }
+  ]
+}
+exit=0
++ timeout 5s mcbtodo workflow inspect 77000000-0000-4000-8000-000000000067
+{
+  "approval_review": "c03866e21486fe5857fd4ff3f98c35c58787996c5b8d4e4efc9eef00da820682",
+  "current_node": "review",
+  "detail": "Approve workflow node `review`?",
+  "due_at": null,
+  "id": "77000000-0000-4000-8000-000000000067",
+  "revision": "8d5ddf699a28efec6810f26b71b2aa6cb0b665d0b8be6dbcf3a60b5f750465a9",
+  "schedule_id": null,
+  "state": "waiting",
+  "step_count": 1
+}
+exit=0
++ timeout 5s mcbtodo workflow trace 77000000-0000-4000-8000-000000000067 0
+{
+  "artifact": {
+    "media_type": "text/markdown",
+    "sha256": "5fb68745ba53e460f08f59b95311b68172b805eff76779846b7f6ac7ec9bd4ab",
+    "size_bytes": 34
+  },
+  "trace": {
+    "inputs": {
+      "summary": "# Review the Sv39 mapping evidence"
+    },
+    "node": "prepare",
+    "outcome": "success",
+    "outputs": {},
+    "reason": "succeeded",
+    "status": "succeeded"
+  }
+}
+exit=0
++ timeout 5s mcbtodo workflow artifact 77000000-0000-4000-8000-000000000067 0
+# Review the Sv39 mapping evidenceexit=0
++ jq -e --arg unit 30000000-0000-4000-8000-000000000002 .session_count\ ==\ 1\ and\ any\(.by_work_unit\[\]\;\ .work_unit_id\ ==\ \$unit\ and\ .session_count\ ==\ 1\) /tmp/mcbtodo-i.mmDel2Ae/before.focus
+true
+exit=0
++ jq -e --arg id 77000000-0000-4000-8000-000000000067 .id\ ==\ \$id\ and\ .state\ ==\ \"waiting\" /tmp/mcbtodo-i.mmDel2Ae/before.run
+true
+exit=0
++ jq -e .trace.node\ ==\ \"prepare\"\ and\ .trace.outcome\ ==\ \"success\" /tmp/mcbtodo-i.mmDel2Ae/before.trace
+true
+exit=0
++ grep -Fx \#\ Review\ the\ Sv39\ mapping\ evidence /tmp/mcbtodo-i.mmDel2Ae/before.artifact
+# Review the Sv39 mapping evidence
+exit=0
++ kill -TERM 57685
+exit=0
+wait daemon_pid=57685 exit=143
++ data_manifest /tmp/mcbtodo-i.mmDel2Ae /tmp/mcbtodo-i.mmDel2Ae/before.data
+exit=0
++ cat /tmp/mcbtodo-i.mmDel2Ae/before.data
+9d1d498a71c891f6f73d704d9c9cfcb79ea69015176cd6ff893599a589244b07  home/.config/mcbtodo/config.toml
+1ec67371e178a34fde4530c6d0246776323fe79baaa74cbe1602aa6b8018f4ed  home/.mcbtodo/vault/calendar/review.md
+254371b348f576136d274c8b19f1cc0aa8fdf1564c6ed4aaadbad0bb94231ddb  home/.mcbtodo/vault/calendar/university.md
+4c6f353f99123be90b9272ab7efe9627bda0859538f55eb2a3ede42b1036dab0  home/.mcbtodo/vault/projects/rust-os/project.md
+9118452385b0660e5ad5eb1b9e7e393e8576a789aef6cf5beea83cbf3c0c8db8  home/.mcbtodo/vault/projects/rust-os/tasks/02051d37-d7d9-4331-88f5-ce38a1a36f05.md
+19f1f16aa6acb959151a0e6bd52f8d5b4bacb65202f7165913edde36870b8cf1  home/.mcbtodo/vault/projects/rust-os/tasks/c737d9df-a15d-5428-848c-af8d3f810dde.md
+d3232c81262b510a8871e70e4d26987aaa2d2b0062f67b5ab15aa45550356255  home/.mcbtodo/vault/projects/rust-os/tasks/f9ecb4cd-b6d7-5f33-b4fa-c7a9d22d066a.md
+b535111ebd8ff766da20b0525a23d420d2fd7c23e7b47fb29be7d47f57bfed81  home/.mcbtodo/vault/projects/rust-os/tasks/memory.md
+881db9d219316d758f12b08a46e06d7343f26a4b7dfbc9374af4e75ddd833c48  home/.mcbtodo/vault/projects/rust-os/units/mapping.md
+4a9a44bebcede2cb01f474e2ea8f4f5af19e5867accfeb00deda77d547512bda  home/.mcbtodo/vault/projects/rust-os/units/read-spec.md
+7a68670326d7847abc47502ace8576259d8896679abfc82d86b2b2db746bbd83  home/.mcbtodo/vault/projects/rust-os/units/translation.md
+104b3362f3ce4f776c661dc538e29f930874910198808219833bf5bdc6bdf99a  xdg-config/systemd/user/mcbtodo-daemon.service
+ca12083e9dc5b2c5c968889b61f6484c97db3dde9e73c3f604f30174503361dd  xdg-config/systemd/user/other.service
+b6b9d69aecfd9667227e8c3375018cec0b26f201aded1f2573cd53e4df4f4cf0  cargo-prefix/keep.txt
+fe5bedf0f3e742d7035441da8e131cff1027e025af637ad8928df4f35d015f1e  home/keep.txt
+exit=0
++ sha256sum /tmp/mcbtodo-i.mmDel2Ae/before.data
+cdd3fb5ddd8c42951fb0eb3078752e75c79693f1aac7f8f9bf05cb4adbdc8666  /tmp/mcbtodo-i.mmDel2Ae/before.data
+exit=0
++ vault_manifest /tmp/mcbtodo-i.mmDel2Ae/home/.mcbtodo/vault /tmp/mcbtodo-i.mmDel2Ae/before.vault
+exit=0
++ sha256sum /tmp/mcbtodo-i.mmDel2Ae/before.vault
+500a3c8fc2db3c47335d448bf43d9fad9ad51a45a051b2f814ab9adadcff1143  /tmp/mcbtodo-i.mmDel2Ae/before.vault
+exit=0
+
+=== Repeat Cargo install and refuse to overwrite the edited user unit ===
++ env CARGO_TARGET_DIR=/home/example/orca/workspaces/mcbtodo/phase8-linux-install/target/linux-install-replay/8518291289b79f4d3c6bf3c532b9f57cc331598a/source-phase0/target cargo install --offline --locked --root /tmp/mcbtodo-i.mmDel2Ae/cargo-prefix --path apps/mcbtodo
+  Installing mcbtodo v0.1.0 (/home/example/orca/workspaces/mcbtodo/phase8-linux-install/target/linux-install-replay/8518291289b79f4d3c6bf3c532b9f57cc331598a/source-phase0/apps/mcbtodo)
+    Finished `release` profile [optimized] target(s) in 0.06s
+   Replacing /tmp/mcbtodo-i.mmDel2Ae/cargo-prefix/bin/mcbtodo
+    Replaced package `mcbtodo v0.1.0 (/home/example/orca/workspaces/mcbtodo/phase8-linux-install/target/linux-install-replay/8518291289b79f4d3c6bf3c532b9f57cc331598a/source-phase0/apps/mcbtodo)` with `mcbtodo v0.1.0 (/home/example/orca/workspaces/mcbtodo/phase8-linux-install/target/linux-install-replay/8518291289b79f4d3c6bf3c532b9f57cc331598a/source-phase0/apps/mcbtodo)` (executable `mcbtodo`)
+exit=0
++ env CARGO_TARGET_DIR=/home/example/orca/workspaces/mcbtodo/phase8-linux-install/target/linux-install-replay/8518291289b79f4d3c6bf3c532b9f57cc331598a/source-phase0/target cargo install --offline --locked --root /tmp/mcbtodo-i.mmDel2Ae/cargo-prefix --path apps/mcbtodo-daemon
+  Installing mcbtodo-daemon v0.1.0 (/home/example/orca/workspaces/mcbtodo/phase8-linux-install/target/linux-install-replay/8518291289b79f4d3c6bf3c532b9f57cc331598a/source-phase0/apps/mcbtodo-daemon)
+    Finished `release` profile [optimized] target(s) in 0.06s
+   Replacing /tmp/mcbtodo-i.mmDel2Ae/cargo-prefix/bin/mcbtodo-daemon
+    Replaced package `mcbtodo-daemon v0.1.0 (/home/example/orca/workspaces/mcbtodo/phase8-linux-install/target/linux-install-replay/8518291289b79f4d3c6bf3c532b9f57cc331598a/source-phase0/apps/mcbtodo-daemon)` with `mcbtodo-daemon v0.1.0 (/home/example/orca/workspaces/mcbtodo/phase8-linux-install/target/linux-install-replay/8518291289b79f4d3c6bf3c532b9f57cc331598a/source-phase0/apps/mcbtodo-daemon)` (executable `mcbtodo-daemon`)
+exit=0
++ env CARGO_TARGET_DIR=/home/example/orca/workspaces/mcbtodo/phase8-linux-install/target/linux-install-replay/8518291289b79f4d3c6bf3c532b9f57cc331598a/source-phase0/target cargo install --offline --locked --root /tmp/mcbtodo-i.mmDel2Ae/cargo-prefix --path apps/mcbtodo-worker
+  Installing mcbtodo-worker v0.1.0 (/home/example/orca/workspaces/mcbtodo/phase8-linux-install/target/linux-install-replay/8518291289b79f4d3c6bf3c532b9f57cc331598a/source-phase0/apps/mcbtodo-worker)
+    Finished `release` profile [optimized] target(s) in 0.06s
+   Replacing /tmp/mcbtodo-i.mmDel2Ae/cargo-prefix/bin/mcbtodo-worker
+    Replaced package `mcbtodo-worker v0.1.0 (/home/example/orca/workspaces/mcbtodo/phase8-linux-install/target/linux-install-replay/8518291289b79f4d3c6bf3c532b9f57cc331598a/source-phase0/apps/mcbtodo-worker)` with `mcbtodo-worker v0.1.0 (/home/example/orca/workspaces/mcbtodo/phase8-linux-install/target/linux-install-replay/8518291289b79f4d3c6bf3c532b9f57cc331598a/source-phase0/apps/mcbtodo-worker)` (executable `mcbtodo-worker`)
+exit=0
++ sha256sum -c /tmp/mcbtodo-i.mmDel2Ae/before.bins
+/tmp/mcbtodo-i.mmDel2Ae/cargo-prefix/bin/mcbtodo: OK
+/tmp/mcbtodo-i.mmDel2Ae/cargo-prefix/bin/mcbtodo-daemon: OK
+/tmp/mcbtodo-i.mmDel2Ae/cargo-prefix/bin/mcbtodo-worker: OK
+exit=0
++ mcbtodo-daemon install-service
+Error: /tmp/mcbtodo-i.mmDel2Ae/xdg-config/systemd/user/mcbtodo-daemon.service already exists. Use systemctl --user edit --full mcbtodo-daemon.service to update it.
+exit=1
++ mcbtodo init
+Config: /tmp/mcbtodo-i.mmDel2Ae/home/.config/mcbtodo/config.toml
+Vault: /tmp/mcbtodo-i.mmDel2Ae/home/.mcbtodo/vault
+exit=0
++ data_manifest /tmp/mcbtodo-i.mmDel2Ae /tmp/mcbtodo-i.mmDel2Ae/repeat.data
+exit=0
++ cmp /tmp/mcbtodo-i.mmDel2Ae/before.data /tmp/mcbtodo-i.mmDel2Ae/repeat.data
+exit=0
+
+=== Candidate replacement with the documented same-version --force ===
++ env CARGO_TARGET_DIR=/home/example/orca/workspaces/mcbtodo/phase8-linux-install/target/linux-install-replay/8518291289b79f4d3c6bf3c532b9f57cc331598a/source-candidate/target cargo install --offline --locked --root /tmp/mcbtodo-i.mmDel2Ae/cargo-prefix --path apps/mcbtodo --force
+  Installing mcbtodo v0.1.0 (/home/example/orca/workspaces/mcbtodo/phase8-linux-install/target/linux-install-replay/8518291289b79f4d3c6bf3c532b9f57cc331598a/source-candidate/apps/mcbtodo)
+    Finished `release` profile [optimized] target(s) in 0.05s
+   Replacing /tmp/mcbtodo-i.mmDel2Ae/cargo-prefix/bin/mcbtodo
+    Replaced package `mcbtodo v0.1.0 (/home/example/orca/workspaces/mcbtodo/phase8-linux-install/target/linux-install-replay/8518291289b79f4d3c6bf3c532b9f57cc331598a/source-phase0/apps/mcbtodo)` with `mcbtodo v0.1.0 (/home/example/orca/workspaces/mcbtodo/phase8-linux-install/target/linux-install-replay/8518291289b79f4d3c6bf3c532b9f57cc331598a/source-candidate/apps/mcbtodo)` (executable `mcbtodo`)
+exit=0
++ env CARGO_TARGET_DIR=/home/example/orca/workspaces/mcbtodo/phase8-linux-install/target/linux-install-replay/8518291289b79f4d3c6bf3c532b9f57cc331598a/source-candidate/target cargo install --offline --locked --root /tmp/mcbtodo-i.mmDel2Ae/cargo-prefix --path apps/mcbtodo-daemon --force
+  Installing mcbtodo-daemon v0.1.0 (/home/example/orca/workspaces/mcbtodo/phase8-linux-install/target/linux-install-replay/8518291289b79f4d3c6bf3c532b9f57cc331598a/source-candidate/apps/mcbtodo-daemon)
+    Finished `release` profile [optimized] target(s) in 0.07s
+   Replacing /tmp/mcbtodo-i.mmDel2Ae/cargo-prefix/bin/mcbtodo-daemon
+    Replaced package `mcbtodo-daemon v0.1.0 (/home/example/orca/workspaces/mcbtodo/phase8-linux-install/target/linux-install-replay/8518291289b79f4d3c6bf3c532b9f57cc331598a/source-phase0/apps/mcbtodo-daemon)` with `mcbtodo-daemon v0.1.0 (/home/example/orca/workspaces/mcbtodo/phase8-linux-install/target/linux-install-replay/8518291289b79f4d3c6bf3c532b9f57cc331598a/source-candidate/apps/mcbtodo-daemon)` (executable `mcbtodo-daemon`)
+exit=0
++ env CARGO_TARGET_DIR=/home/example/orca/workspaces/mcbtodo/phase8-linux-install/target/linux-install-replay/8518291289b79f4d3c6bf3c532b9f57cc331598a/source-candidate/target cargo install --offline --locked --root /tmp/mcbtodo-i.mmDel2Ae/cargo-prefix --path apps/mcbtodo-worker --force
+  Installing mcbtodo-worker v0.1.0 (/home/example/orca/workspaces/mcbtodo/phase8-linux-install/target/linux-install-replay/8518291289b79f4d3c6bf3c532b9f57cc331598a/source-candidate/apps/mcbtodo-worker)
+    Finished `release` profile [optimized] target(s) in 0.05s
+   Replacing /tmp/mcbtodo-i.mmDel2Ae/cargo-prefix/bin/mcbtodo-worker
+    Replaced package `mcbtodo-worker v0.1.0 (/home/example/orca/workspaces/mcbtodo/phase8-linux-install/target/linux-install-replay/8518291289b79f4d3c6bf3c532b9f57cc331598a/source-phase0/apps/mcbtodo-worker)` with `mcbtodo-worker v0.1.0 (/home/example/orca/workspaces/mcbtodo/phase8-linux-install/target/linux-install-replay/8518291289b79f4d3c6bf3c532b9f57cc331598a/source-candidate/apps/mcbtodo-worker)` (executable `mcbtodo-worker`)
+exit=0
++ command -v mcbtodo
+/tmp/mcbtodo-i.mmDel2Ae/cargo-prefix/bin/mcbtodo
+exit=0
++ test /tmp/mcbtodo-i.mmDel2Ae/cargo-prefix/bin/mcbtodo = /tmp/mcbtodo-i.mmDel2Ae/cargo-prefix/bin/mcbtodo
+exit=0
++ test -x /tmp/mcbtodo-i.mmDel2Ae/cargo-prefix/bin/mcbtodo
+exit=0
++ sha256sum /tmp/mcbtodo-i.mmDel2Ae/cargo-prefix/bin/mcbtodo
+ef54b86403586b16867bd8a284b4562d23b270ccb0b669c2507cd155386c66d9  /tmp/mcbtodo-i.mmDel2Ae/cargo-prefix/bin/mcbtodo
+exit=0
++ command -v mcbtodo-daemon
+/tmp/mcbtodo-i.mmDel2Ae/cargo-prefix/bin/mcbtodo-daemon
+exit=0
++ test /tmp/mcbtodo-i.mmDel2Ae/cargo-prefix/bin/mcbtodo-daemon = /tmp/mcbtodo-i.mmDel2Ae/cargo-prefix/bin/mcbtodo-daemon
+exit=0
++ test -x /tmp/mcbtodo-i.mmDel2Ae/cargo-prefix/bin/mcbtodo-daemon
+exit=0
++ sha256sum /tmp/mcbtodo-i.mmDel2Ae/cargo-prefix/bin/mcbtodo-daemon
+9ef142ca42a48cad41fd73821754ea9cdd1ed5afdb6f555a697aed7964936f48  /tmp/mcbtodo-i.mmDel2Ae/cargo-prefix/bin/mcbtodo-daemon
+exit=0
++ command -v mcbtodo-worker
+/tmp/mcbtodo-i.mmDel2Ae/cargo-prefix/bin/mcbtodo-worker
+exit=0
++ test /tmp/mcbtodo-i.mmDel2Ae/cargo-prefix/bin/mcbtodo-worker = /tmp/mcbtodo-i.mmDel2Ae/cargo-prefix/bin/mcbtodo-worker
+exit=0
++ test -x /tmp/mcbtodo-i.mmDel2Ae/cargo-prefix/bin/mcbtodo-worker
+exit=0
++ sha256sum /tmp/mcbtodo-i.mmDel2Ae/cargo-prefix/bin/mcbtodo-worker
+9efe1f4b7c10a060a108de27d280064f32da4ae3e38f8c05c6265bf82876791b  /tmp/mcbtodo-i.mmDel2Ae/cargo-prefix/bin/mcbtodo-worker
+exit=0
++ cargo install --list --root /tmp/mcbtodo-i.mmDel2Ae/cargo-prefix
+mcbtodo v0.1.0 (/home/example/orca/workspaces/mcbtodo/phase8-linux-install/target/linux-install-replay/8518291289b79f4d3c6bf3c532b9f57cc331598a/source-candidate/apps/mcbtodo):
+    mcbtodo
+mcbtodo-daemon v0.1.0 (/home/example/orca/workspaces/mcbtodo/phase8-linux-install/target/linux-install-replay/8518291289b79f4d3c6bf3c532b9f57cc331598a/source-candidate/apps/mcbtodo-daemon):
+    mcbtodo-daemon
+mcbtodo-worker v0.1.0 (/home/example/orca/workspaces/mcbtodo/phase8-linux-install/target/linux-install-replay/8518291289b79f4d3c6bf3c532b9f57cc331598a/source-candidate/apps/mcbtodo-worker):
+    mcbtodo-worker
+exit=0
++ diff -u /dev/fd/63 /dev/fd/62
+exit=0
++ diff -u /dev/fd/63 /dev/fd/62
+exit=0
++ find /tmp/mcbtodo-i.mmDel2Ae/cargo-prefix -mindepth 1 -printf %y\ %P\\n
+f .crates2.json
+f .crates.toml
+f keep.txt
+d bin
+f bin/mcbtodo-worker
+f bin/mcbtodo-daemon
+f bin/mcbtodo
+exit=0
++ sha256sum /tmp/mcbtodo-i.mmDel2Ae/cargo-prefix/bin/mcbtodo /tmp/mcbtodo-i.mmDel2Ae/cargo-prefix/bin/mcbtodo-daemon /tmp/mcbtodo-i.mmDel2Ae/cargo-prefix/bin/mcbtodo-worker
+ef54b86403586b16867bd8a284b4562d23b270ccb0b669c2507cd155386c66d9  /tmp/mcbtodo-i.mmDel2Ae/cargo-prefix/bin/mcbtodo
+9ef142ca42a48cad41fd73821754ea9cdd1ed5afdb6f555a697aed7964936f48  /tmp/mcbtodo-i.mmDel2Ae/cargo-prefix/bin/mcbtodo-daemon
+9efe1f4b7c10a060a108de27d280064f32da4ae3e38f8c05c6265bf82876791b  /tmp/mcbtodo-i.mmDel2Ae/cargo-prefix/bin/mcbtodo-worker
+exit=0
++ cmp /dev/fd/63 /dev/fd/62
+/dev/fd/63 /dev/fd/62 differ: char 1, line 1
+exit=1
++ cmp /dev/fd/63 /dev/fd/62
+/dev/fd/63 /dev/fd/62 differ: char 1, line 1
+exit=1
++ cmp /dev/fd/63 /dev/fd/62
+/dev/fd/63 /dev/fd/62 differ: char 1, line 1
+exit=1
++ mcbtodo-daemon install-service
+Error: /tmp/mcbtodo-i.mmDel2Ae/xdg-config/systemd/user/mcbtodo-daemon.service already exists. Use systemctl --user edit --full mcbtodo-daemon.service to update it.
+exit=1
++ mcbtodo-daemon
++ stat -c %F\ %a\ %n /tmp/mcbtodo-i.mmDel2Ae/home/.mcbtodo/state/mcbtodo-daemon.sock
+socket 600 /tmp/mcbtodo-i.mmDel2Ae/home/.mcbtodo/state/mcbtodo-daemon.sock
+exit=0
++ timeout 5s mcbtodo timer status --json
+{
+  "state": "idle",
+  "session": {
+    "id": "74695bb3-a429-4fcb-a130-b1acc0297951",
+    "work_unit_id": "30000000-0000-4000-8000-000000000002",
+    "started_at": "2026-11-30T05:27:19.621055321Z",
+    "stopped_at": "2026-11-30T05:27:21.629414320Z",
+    "elapsed_seconds": 2
+  }
+}
+exit=0
++ timeout 5s mcbtodo validate
+Vault is valid (UTC)
+exit=0
++ timeout 5s mcbtodo outline --daemon
+Rust OS
+  Weekly review
+  内存管理
+    阅读 Sv39 规范
+    实现 Sv39 页表映射
+    实现地址转换 [blocked]
+  Weekly review (2026-11-28)
+  Weekly review (2026-11-21)
+exit=0
++ timeout 5s mcbtodo --timezone UTC timer report --from 2026-11-30 --to 2026-11-30 --json
+{
+  "date": "2026-11-30",
+  "end_date": "2026-11-30",
+  "timezone": "UTC",
+  "project_id": null,
+  "total_elapsed_seconds": 2,
+  "session_count": 1,
+  "needs_review_count": 0,
+  "by_work_unit": [
+    {
+      "work_unit_id": "30000000-0000-4000-8000-000000000002",
+      "project_id": "10000000-0000-4000-8000-000000000001",
+      "elapsed_seconds": 2,
+      "session_count": 1,
+      "needs_review_count": 0,
+      "estimated_seconds": 7200,
+      "variance_seconds": -7198
+    }
+  ]
+}
+exit=0
++ timeout 5s mcbtodo workflow inspect 77000000-0000-4000-8000-000000000067
+{
+  "approval_review": "c03866e21486fe5857fd4ff3f98c35c58787996c5b8d4e4efc9eef00da820682",
+  "current_node": "review",
+  "detail": "Approve workflow node `review`?",
+  "due_at": null,
+  "id": "77000000-0000-4000-8000-000000000067",
+  "revision": "8d5ddf699a28efec6810f26b71b2aa6cb0b665d0b8be6dbcf3a60b5f750465a9",
+  "schedule_id": null,
+  "state": "waiting",
+  "step_count": 1
+}
+exit=0
++ timeout 5s mcbtodo workflow trace 77000000-0000-4000-8000-000000000067 0
+{
+  "artifact": {
+    "media_type": "text/markdown",
+    "sha256": "5fb68745ba53e460f08f59b95311b68172b805eff76779846b7f6ac7ec9bd4ab",
+    "size_bytes": 34
+  },
+  "trace": {
+    "inputs": {
+      "summary": "# Review the Sv39 mapping evidence"
+    },
+    "node": "prepare",
+    "outcome": "success",
+    "outputs": {},
+    "reason": "succeeded",
+    "status": "succeeded"
+  }
+}
+exit=0
++ timeout 5s mcbtodo workflow artifact 77000000-0000-4000-8000-000000000067 0
+# Review the Sv39 mapping evidenceexit=0
++ jq -e --arg unit 30000000-0000-4000-8000-000000000002 .session_count\ ==\ 1\ and\ any\(.by_work_unit\[\]\;\ .work_unit_id\ ==\ \$unit\ and\ .session_count\ ==\ 1\) /tmp/mcbtodo-i.mmDel2Ae/upgrade.focus
+true
+exit=0
++ jq -e --arg id 77000000-0000-4000-8000-000000000067 .id\ ==\ \$id\ and\ .state\ ==\ \"waiting\" /tmp/mcbtodo-i.mmDel2Ae/upgrade.run
+true
+exit=0
++ jq -e .trace.node\ ==\ \"prepare\"\ and\ .trace.outcome\ ==\ \"success\" /tmp/mcbtodo-i.mmDel2Ae/upgrade.trace
+true
+exit=0
++ grep -Fx \#\ Review\ the\ Sv39\ mapping\ evidence /tmp/mcbtodo-i.mmDel2Ae/upgrade.artifact
+# Review the Sv39 mapping evidence
+exit=0
++ cmp /tmp/mcbtodo-i.mmDel2Ae/before.focus /tmp/mcbtodo-i.mmDel2Ae/upgrade.focus
+exit=0
++ cmp /tmp/mcbtodo-i.mmDel2Ae/before.run /tmp/mcbtodo-i.mmDel2Ae/upgrade.run
+exit=0
++ cmp /tmp/mcbtodo-i.mmDel2Ae/before.trace /tmp/mcbtodo-i.mmDel2Ae/upgrade.trace
+exit=0
++ cmp /tmp/mcbtodo-i.mmDel2Ae/before.artifact /tmp/mcbtodo-i.mmDel2Ae/upgrade.artifact
+exit=0
++ kill -TERM 57869
+exit=0
+wait daemon_pid=57869 exit=143
++ data_manifest /tmp/mcbtodo-i.mmDel2Ae /tmp/mcbtodo-i.mmDel2Ae/upgrade.data
+exit=0
++ cmp /tmp/mcbtodo-i.mmDel2Ae/before.data /tmp/mcbtodo-i.mmDel2Ae/upgrade.data
+exit=0
+
+=== Cargo uninstall and reinstall ===
++ mcbtodo-daemon uninstall-service
+error: unrecognized subcommand 'uninstall-service'
+
+  tip: a similar subcommand exists: 'install-service'
+
+Usage: mcbtodo-daemon [OPTIONS]
+       mcbtodo-daemon <COMMAND>
+
+For more information, try '--help'.
+exit=2
++ cargo uninstall --offline --root /tmp/mcbtodo-i.mmDel2Ae/cargo-prefix mcbtodo mcbtodo-daemon mcbtodo-worker
+    Removing /tmp/mcbtodo-i.mmDel2Ae/cargo-prefix/bin/mcbtodo
+    Removing /tmp/mcbtodo-i.mmDel2Ae/cargo-prefix/bin/mcbtodo-daemon
+    Removing /tmp/mcbtodo-i.mmDel2Ae/cargo-prefix/bin/mcbtodo-worker
+     Summary Successfully uninstalled mcbtodo, mcbtodo-daemon, mcbtodo-worker!
+exit=0
++ test \! -e /tmp/mcbtodo-i.mmDel2Ae/cargo-prefix/bin/mcbtodo
+exit=0
++ test '' \!= /tmp/mcbtodo-i.mmDel2Ae/cargo-prefix/bin/mcbtodo
+exit=0
++ test \! -e /tmp/mcbtodo-i.mmDel2Ae/cargo-prefix/bin/mcbtodo-daemon
+exit=0
++ test '' \!= /tmp/mcbtodo-i.mmDel2Ae/cargo-prefix/bin/mcbtodo-daemon
+exit=0
++ test \! -e /tmp/mcbtodo-i.mmDel2Ae/cargo-prefix/bin/mcbtodo-worker
+exit=0
++ test '' \!= /tmp/mcbtodo-i.mmDel2Ae/cargo-prefix/bin/mcbtodo-worker
+exit=0
++ cargo install --list --root /tmp/mcbtodo-i.mmDel2Ae/cargo-prefix
+exit=0
++ test \! -s /tmp/mcbtodo-i.mmDel2Ae/uninstalled.packages
+exit=0
++ test -f /tmp/mcbtodo-i.mmDel2Ae/xdg-config/systemd/user/mcbtodo-daemon.service
+exit=0
++ test \! -x /tmp/mcbtodo-i.mmDel2Ae/cargo-prefix/bin/mcbtodo-daemon
+exit=0
++ data_manifest /tmp/mcbtodo-i.mmDel2Ae /tmp/mcbtodo-i.mmDel2Ae/uninstalled.data
+exit=0
++ cmp /tmp/mcbtodo-i.mmDel2Ae/before.data /tmp/mcbtodo-i.mmDel2Ae/uninstalled.data
+exit=0
++ env CARGO_TARGET_DIR=/home/example/orca/workspaces/mcbtodo/phase8-linux-install/target/linux-install-replay/8518291289b79f4d3c6bf3c532b9f57cc331598a/source-candidate/target cargo install --offline --locked --root /tmp/mcbtodo-i.mmDel2Ae/cargo-prefix --path apps/mcbtodo
+  Installing mcbtodo v0.1.0 (/home/example/orca/workspaces/mcbtodo/phase8-linux-install/target/linux-install-replay/8518291289b79f4d3c6bf3c532b9f57cc331598a/source-candidate/apps/mcbtodo)
+    Finished `release` profile [optimized] target(s) in 0.05s
+  Installing /tmp/mcbtodo-i.mmDel2Ae/cargo-prefix/bin/mcbtodo
+   Installed package `mcbtodo v0.1.0 (/home/example/orca/workspaces/mcbtodo/phase8-linux-install/target/linux-install-replay/8518291289b79f4d3c6bf3c532b9f57cc331598a/source-candidate/apps/mcbtodo)` (executable `mcbtodo`)
+exit=0
++ env CARGO_TARGET_DIR=/home/example/orca/workspaces/mcbtodo/phase8-linux-install/target/linux-install-replay/8518291289b79f4d3c6bf3c532b9f57cc331598a/source-candidate/target cargo install --offline --locked --root /tmp/mcbtodo-i.mmDel2Ae/cargo-prefix --path apps/mcbtodo-daemon
+  Installing mcbtodo-daemon v0.1.0 (/home/example/orca/workspaces/mcbtodo/phase8-linux-install/target/linux-install-replay/8518291289b79f4d3c6bf3c532b9f57cc331598a/source-candidate/apps/mcbtodo-daemon)
+    Finished `release` profile [optimized] target(s) in 0.06s
+  Installing /tmp/mcbtodo-i.mmDel2Ae/cargo-prefix/bin/mcbtodo-daemon
+   Installed package `mcbtodo-daemon v0.1.0 (/home/example/orca/workspaces/mcbtodo/phase8-linux-install/target/linux-install-replay/8518291289b79f4d3c6bf3c532b9f57cc331598a/source-candidate/apps/mcbtodo-daemon)` (executable `mcbtodo-daemon`)
+exit=0
++ env CARGO_TARGET_DIR=/home/example/orca/workspaces/mcbtodo/phase8-linux-install/target/linux-install-replay/8518291289b79f4d3c6bf3c532b9f57cc331598a/source-candidate/target cargo install --offline --locked --root /tmp/mcbtodo-i.mmDel2Ae/cargo-prefix --path apps/mcbtodo-worker
+  Installing mcbtodo-worker v0.1.0 (/home/example/orca/workspaces/mcbtodo/phase8-linux-install/target/linux-install-replay/8518291289b79f4d3c6bf3c532b9f57cc331598a/source-candidate/apps/mcbtodo-worker)
+    Finished `release` profile [optimized] target(s) in 0.04s
+  Installing /tmp/mcbtodo-i.mmDel2Ae/cargo-prefix/bin/mcbtodo-worker
+   Installed package `mcbtodo-worker v0.1.0 (/home/example/orca/workspaces/mcbtodo/phase8-linux-install/target/linux-install-replay/8518291289b79f4d3c6bf3c532b9f57cc331598a/source-candidate/apps/mcbtodo-worker)` (executable `mcbtodo-worker`)
+exit=0
++ command -v mcbtodo
+/tmp/mcbtodo-i.mmDel2Ae/cargo-prefix/bin/mcbtodo
+exit=0
++ test /tmp/mcbtodo-i.mmDel2Ae/cargo-prefix/bin/mcbtodo = /tmp/mcbtodo-i.mmDel2Ae/cargo-prefix/bin/mcbtodo
+exit=0
++ test -x /tmp/mcbtodo-i.mmDel2Ae/cargo-prefix/bin/mcbtodo
+exit=0
++ sha256sum /tmp/mcbtodo-i.mmDel2Ae/cargo-prefix/bin/mcbtodo
+ef54b86403586b16867bd8a284b4562d23b270ccb0b669c2507cd155386c66d9  /tmp/mcbtodo-i.mmDel2Ae/cargo-prefix/bin/mcbtodo
+exit=0
++ command -v mcbtodo-daemon
+/tmp/mcbtodo-i.mmDel2Ae/cargo-prefix/bin/mcbtodo-daemon
+exit=0
++ test /tmp/mcbtodo-i.mmDel2Ae/cargo-prefix/bin/mcbtodo-daemon = /tmp/mcbtodo-i.mmDel2Ae/cargo-prefix/bin/mcbtodo-daemon
+exit=0
++ test -x /tmp/mcbtodo-i.mmDel2Ae/cargo-prefix/bin/mcbtodo-daemon
+exit=0
++ sha256sum /tmp/mcbtodo-i.mmDel2Ae/cargo-prefix/bin/mcbtodo-daemon
+9ef142ca42a48cad41fd73821754ea9cdd1ed5afdb6f555a697aed7964936f48  /tmp/mcbtodo-i.mmDel2Ae/cargo-prefix/bin/mcbtodo-daemon
+exit=0
++ command -v mcbtodo-worker
+/tmp/mcbtodo-i.mmDel2Ae/cargo-prefix/bin/mcbtodo-worker
+exit=0
++ test /tmp/mcbtodo-i.mmDel2Ae/cargo-prefix/bin/mcbtodo-worker = /tmp/mcbtodo-i.mmDel2Ae/cargo-prefix/bin/mcbtodo-worker
+exit=0
++ test -x /tmp/mcbtodo-i.mmDel2Ae/cargo-prefix/bin/mcbtodo-worker
+exit=0
++ sha256sum /tmp/mcbtodo-i.mmDel2Ae/cargo-prefix/bin/mcbtodo-worker
+9efe1f4b7c10a060a108de27d280064f32da4ae3e38f8c05c6265bf82876791b  /tmp/mcbtodo-i.mmDel2Ae/cargo-prefix/bin/mcbtodo-worker
+exit=0
++ cargo install --list --root /tmp/mcbtodo-i.mmDel2Ae/cargo-prefix
+mcbtodo v0.1.0 (/home/example/orca/workspaces/mcbtodo/phase8-linux-install/target/linux-install-replay/8518291289b79f4d3c6bf3c532b9f57cc331598a/source-candidate/apps/mcbtodo):
+    mcbtodo
+mcbtodo-daemon v0.1.0 (/home/example/orca/workspaces/mcbtodo/phase8-linux-install/target/linux-install-replay/8518291289b79f4d3c6bf3c532b9f57cc331598a/source-candidate/apps/mcbtodo-daemon):
+    mcbtodo-daemon
+mcbtodo-worker v0.1.0 (/home/example/orca/workspaces/mcbtodo/phase8-linux-install/target/linux-install-replay/8518291289b79f4d3c6bf3c532b9f57cc331598a/source-candidate/apps/mcbtodo-worker):
+    mcbtodo-worker
+exit=0
++ diff -u /dev/fd/63 /dev/fd/62
+exit=0
++ diff -u /dev/fd/63 /dev/fd/62
+exit=0
++ find /tmp/mcbtodo-i.mmDel2Ae/cargo-prefix -mindepth 1 -printf %y\ %P\\n
+f .crates2.json
+f .crates.toml
+f keep.txt
+d bin
+f bin/mcbtodo-worker
+f bin/mcbtodo-daemon
+f bin/mcbtodo
+exit=0
++ sha256sum -c /tmp/mcbtodo-i.mmDel2Ae/after.bins
+/tmp/mcbtodo-i.mmDel2Ae/cargo-prefix/bin/mcbtodo: OK
+/tmp/mcbtodo-i.mmDel2Ae/cargo-prefix/bin/mcbtodo-daemon: OK
+/tmp/mcbtodo-i.mmDel2Ae/cargo-prefix/bin/mcbtodo-worker: OK
+exit=0
++ mcbtodo-daemon
++ stat -c %F\ %a\ %n /tmp/mcbtodo-i.mmDel2Ae/home/.mcbtodo/state/mcbtodo-daemon.sock
+socket 600 /tmp/mcbtodo-i.mmDel2Ae/home/.mcbtodo/state/mcbtodo-daemon.sock
+exit=0
++ timeout 5s mcbtodo timer status --json
+{
+  "state": "idle",
+  "session": {
+    "id": "74695bb3-a429-4fcb-a130-b1acc0297951",
+    "work_unit_id": "30000000-0000-4000-8000-000000000002",
+    "started_at": "2026-11-30T05:27:19.621055321Z",
+    "stopped_at": "2026-11-30T05:27:21.629414320Z",
+    "elapsed_seconds": 2
+  }
+}
+exit=0
++ timeout 5s mcbtodo validate
+Vault is valid (UTC)
+exit=0
++ timeout 5s mcbtodo outline --daemon
+Rust OS
+  Weekly review
+  内存管理
+    阅读 Sv39 规范
+    实现 Sv39 页表映射
+    实现地址转换 [blocked]
+  Weekly review (2026-11-28)
+  Weekly review (2026-11-21)
+exit=0
++ timeout 5s mcbtodo --timezone UTC timer report --from 2026-11-30 --to 2026-11-30 --json
+{
+  "date": "2026-11-30",
+  "end_date": "2026-11-30",
+  "timezone": "UTC",
+  "project_id": null,
+  "total_elapsed_seconds": 2,
+  "session_count": 1,
+  "needs_review_count": 0,
+  "by_work_unit": [
+    {
+      "work_unit_id": "30000000-0000-4000-8000-000000000002",
+      "project_id": "10000000-0000-4000-8000-000000000001",
+      "elapsed_seconds": 2,
+      "session_count": 1,
+      "needs_review_count": 0,
+      "estimated_seconds": 7200,
+      "variance_seconds": -7198
+    }
+  ]
+}
+exit=0
++ timeout 5s mcbtodo workflow inspect 77000000-0000-4000-8000-000000000067
+{
+  "approval_review": "c03866e21486fe5857fd4ff3f98c35c58787996c5b8d4e4efc9eef00da820682",
+  "current_node": "review",
+  "detail": "Approve workflow node `review`?",
+  "due_at": null,
+  "id": "77000000-0000-4000-8000-000000000067",
+  "revision": "8d5ddf699a28efec6810f26b71b2aa6cb0b665d0b8be6dbcf3a60b5f750465a9",
+  "schedule_id": null,
+  "state": "waiting",
+  "step_count": 1
+}
+exit=0
++ timeout 5s mcbtodo workflow trace 77000000-0000-4000-8000-000000000067 0
+{
+  "artifact": {
+    "media_type": "text/markdown",
+    "sha256": "5fb68745ba53e460f08f59b95311b68172b805eff76779846b7f6ac7ec9bd4ab",
+    "size_bytes": 34
+  },
+  "trace": {
+    "inputs": {
+      "summary": "# Review the Sv39 mapping evidence"
+    },
+    "node": "prepare",
+    "outcome": "success",
+    "outputs": {},
+    "reason": "succeeded",
+    "status": "succeeded"
+  }
+}
+exit=0
++ timeout 5s mcbtodo workflow artifact 77000000-0000-4000-8000-000000000067 0
+# Review the Sv39 mapping evidenceexit=0
++ jq -e --arg unit 30000000-0000-4000-8000-000000000002 .session_count\ ==\ 1\ and\ any\(.by_work_unit\[\]\;\ .work_unit_id\ ==\ \$unit\ and\ .session_count\ ==\ 1\) /tmp/mcbtodo-i.mmDel2Ae/reinstall.focus
+true
+exit=0
++ jq -e --arg id 77000000-0000-4000-8000-000000000067 .id\ ==\ \$id\ and\ .state\ ==\ \"waiting\" /tmp/mcbtodo-i.mmDel2Ae/reinstall.run
+true
+exit=0
++ jq -e .trace.node\ ==\ \"prepare\"\ and\ .trace.outcome\ ==\ \"success\" /tmp/mcbtodo-i.mmDel2Ae/reinstall.trace
+true
+exit=0
++ grep -Fx \#\ Review\ the\ Sv39\ mapping\ evidence /tmp/mcbtodo-i.mmDel2Ae/reinstall.artifact
+# Review the Sv39 mapping evidence
+exit=0
++ cmp /tmp/mcbtodo-i.mmDel2Ae/before.focus /tmp/mcbtodo-i.mmDel2Ae/reinstall.focus
+exit=0
++ cmp /tmp/mcbtodo-i.mmDel2Ae/before.run /tmp/mcbtodo-i.mmDel2Ae/reinstall.run
+exit=0
++ cmp /tmp/mcbtodo-i.mmDel2Ae/before.trace /tmp/mcbtodo-i.mmDel2Ae/reinstall.trace
+exit=0
++ cmp /tmp/mcbtodo-i.mmDel2Ae/before.artifact /tmp/mcbtodo-i.mmDel2Ae/reinstall.artifact
+exit=0
++ kill -TERM 57977
+exit=0
+wait daemon_pid=57977 exit=143
++ data_manifest /tmp/mcbtodo-i.mmDel2Ae /tmp/mcbtodo-i.mmDel2Ae/reinstall.data
+exit=0
++ cmp /tmp/mcbtodo-i.mmDel2Ae/before.data /tmp/mcbtodo-i.mmDel2Ae/reinstall.data
+exit=0
++ sha256sum /tmp/mcbtodo-i.mmDel2Ae/reinstall.data
+cdd3fb5ddd8c42951fb0eb3078752e75c79693f1aac7f8f9bf05cb4adbdc8666  /tmp/mcbtodo-i.mmDel2Ae/reinstall.data
+exit=0
++ vault_manifest /tmp/mcbtodo-i.mmDel2Ae/home/.mcbtodo/vault /tmp/mcbtodo-i.mmDel2Ae/reinstall.vault
+exit=0
++ cmp /tmp/mcbtodo-i.mmDel2Ae/before.vault /tmp/mcbtodo-i.mmDel2Ae/reinstall.vault
+exit=0
++ sha256sum /tmp/mcbtodo-i.mmDel2Ae/reinstall.vault
+500a3c8fc2db3c47335d448bf43d9fad9ad51a45a051b2f814ab9adadcff1143  /tmp/mcbtodo-i.mmDel2Ae/reinstall.vault
+exit=0
++ cp /tmp/mcbtodo-i.mmDel2Ae/before.focus /tmp/mcbtodo-i.mmDel2Ae/before.run /tmp/mcbtodo-i.mmDel2Ae/before.trace /tmp/mcbtodo-i.mmDel2Ae/before.artifact /tmp/mcbtodo-i.mmDel2Ae/upgrade.focus /tmp/mcbtodo-i.mmDel2Ae/upgrade.run /tmp/mcbtodo-i.mmDel2Ae/upgrade.trace /tmp/mcbtodo-i.mmDel2Ae/upgrade.artifact /tmp/mcbtodo-i.mmDel2Ae/reinstall.focus /tmp/mcbtodo-i.mmDel2Ae/reinstall.run /tmp/mcbtodo-i.mmDel2Ae/reinstall.trace /tmp/mcbtodo-i.mmDel2Ae/reinstall.artifact /tmp/mcbtodo-i.mmDel2Ae/before.data /tmp/mcbtodo-i.mmDel2Ae/repeat.data /tmp/mcbtodo-i.mmDel2Ae/upgrade.data /tmp/mcbtodo-i.mmDel2Ae/uninstalled.data /tmp/mcbtodo-i.mmDel2Ae/reinstall.data /tmp/mcbtodo-i.mmDel2Ae/before.vault /tmp/mcbtodo-i.mmDel2Ae/reinstall.vault /tmp/mcbtodo-i.mmDel2Ae/before.bins /tmp/mcbtodo-i.mmDel2Ae/after.bins /home/example/orca/workspaces/mcbtodo/phase8-linux-install/target/linux-install-replay/8518291289b79f4d3c6bf3c532b9f57cc331598a/artifacts/lifecycle/
+exit=0
+
+=== Isolated systemd user manager prerequisite ===
++ readlink /proc/self/ns/pid /proc/self/ns/mnt /proc/self/ns/user /proc/self/ns/net
+pid:[4026531836]
+mnt:[4026531832]
+user:[4026531837]
+net:[4026531833]
+exit=0
++ timeout --kill-after=2s 10s bwrap --unshare-all --die-with-parent --new-session --ro-bind /usr /usr --symlink usr/bin /bin --symlink usr/lib /lib --proc /proc --dev /dev --tmpfs /run --tmpfs /sys --bind /tmp/mcbtodo-i.mmDel2Ae /replay --clearenv --setenv PATH /usr/bin:/bin --setenv HOME /replay/home --setenv XDG_RUNTIME_DIR /replay/xdg-run --setenv XDG_CONFIG_HOME /replay/xdg-config --setenv DBUS_SESSION_BUS_ADDRESS unix:path=/replay/xdg-run/bus -- /bin/bash -ec $'set -x\n            for ns in pid mnt user net; do\n                guest_ns=$(readlink "/proc/self/ns/$ns")\n                test "$guest_ns" != "$1"\n                shift\n            done\n            stat -fc %T /run /sys\n            test ! -S /run/systemd/private\n            test ! -S /run/dbus/system_bus_socket\n            test ! -e "$XDG_RUNTIME_DIR/bus"\n            exec /usr/lib/systemd/systemd --user' isolated pid:\[4026531836\] mnt:\[4026531832\] user:\[4026531837\] net:\[4026531833\]
++ for ns in pid mnt user net
+++ readlink /proc/self/ns/pid
++ guest_ns='pid:[4026533413]'
++ test 'pid:[4026533413]' '!=' 'pid:[4026531836]'
++ shift
++ for ns in pid mnt user net
+++ readlink /proc/self/ns/mnt
++ guest_ns='mnt:[4026533410]'
++ test 'mnt:[4026533410]' '!=' 'mnt:[4026531832]'
++ shift
++ for ns in pid mnt user net
+++ readlink /proc/self/ns/user
++ guest_ns='user:[4026533968]'
++ test 'user:[4026533968]' '!=' 'user:[4026531837]'
++ shift
++ for ns in pid mnt user net
+++ readlink /proc/self/ns/net
++ guest_ns='net:[4026533415]'
++ test 'net:[4026533415]' '!=' 'net:[4026531833]'
++ shift
++ stat -fc %T /run /sys
+tmpfs
+tmpfs
++ test '!' -S /run/systemd/private
++ test '!' -S /run/dbus/system_bus_socket
++ test '!' -e /replay/xdg-run/bus
++ exec /usr/lib/systemd/systemd --user
+Trying to run as user instance, but the system has not been booted with systemd.
+exit=1
+systemd_manager_probe_exit=1
+PENDING: service enable/start/stop/restart in a separately booted disposable Linux guest
+offline_replay_exit=0
+all_exit=0
