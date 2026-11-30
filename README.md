@@ -115,6 +115,53 @@ Linux 默认 Vault 的 TUI 可分帧接收大型日历查询，完整收到后�
 
 `calendar export-ical` 输出选定日期窗内的标准 iCalendar：日期区间用排他式 `DTEND`，精确时段统一输出 UTC，截止日输出为 `VTODO/DUE`。活动期、任务发生项、活动、时间块与期限会保留 `X-MCBTODO-KIND` 和 `X-MCBTODO-ID` 来源属性。省略 `--output` 时写入 stdout。`calendar import-ical <PATH>` 只接受可表达为独立日历活动的 `VEVENT`，支持全天日期、UTC 和 IANA 时区；本项目导出的两个 `X-MCBTODO-*` 来源属性可识别但不影响 UID 身份映射，其它未知扩展属性、嵌入式 `VTIMEZONE`、重复属性、重复规则、浮动时刻、DST 歧义/缺口、VTODO 及其他无法映射的属性会拒绝。导入 UID 映射为稳定 UUID，整批先验证，再以一次目录交换发布；任何校验失败都不会导入部分事件。重复导入相同 UID 会因稳定 UUID 已存在而整体失败，不会创建重复事件。
 
+### 工作时段与独立时间块
+
+`mcbtodo schedule` 直接操作所选 Vault。在 `hours.json` 中声明工作时段，例如
+`{"timezone":"America/New_York","weekly":{"tuesday":[{"start":"09:00","end":"12:00"},{"start":"13:00","end":"17:00"}]}}`。
+可用 `overrides` 按日期替换整天时段，空列表表示当天休息。
+
+```sh
+mcbtodo --vault ./my-vault schedule set --id <SCHEDULE_UUID> --file hours.json
+mcbtodo --vault ./my-vault schedule show
+mcbtodo --vault ./my-vault --timezone America/New_York schedule availability --from 2026-11-10 --through 2026-11-10
+mcbtodo --vault ./my-vault schedule blocks --target <WORK_ITEM_UUID>
+```
+
+更新工作时段时传入 `schedule show` 返回的 UUID 和 `--revision`。可用
+`--start` 和 `--end` 两个带偏移的 RFC 3339 时刻查询日内半开区间。
+可用时间输出工作窗口、合并后的 Busy 区间及来源、剩余空闲窗口与非占用的业务日期。
+配置缺省时工作时段为空。旧日历活动、内嵌 Busy 块和原生 `planned_time` 继续参与占用计算。
+
+先用 `vault list-work-items --id <WORK_ITEM_UUID>` 读目标 revision。`draft.json`
+可以包含多个 `changes`，每个新块有自己的 UUID，同一目标只提供一个 revision。
+
+```json
+{
+  "targets": {"71000000-0000-4000-8000-000000000005": "<WORK_ITEM_REVISION>"},
+  "changes": [{
+    "title": "Write analysis",
+    "block": {
+      "id": "71000000-0000-4000-8000-000000000101",
+      "target": "71000000-0000-4000-8000-000000000005",
+      "span": {"start": "2026-11-10T09:00:00-05:00", "end": "2026-11-10T10:00:00-05:00", "timezone": "America/New_York"}
+    }
+  }]
+}
+```
+
+```sh
+mcbtodo --vault ./my-vault schedule preview --file draft.json > review.json
+# Review the UUIDs, spans and revisions in review.json before confirming.
+mcbtodo --vault ./my-vault schedule confirm --file review.json --yes
+```
+
+确认时在 Vault 写锁内重新检查所有块和占用。发生冲突或 revision 变化时，重新读取并预览整批。
+编辑时从 `schedule blocks` 读取 `block` 和 revision，在 `changes` 条目中传入
+`expected_revision` 并省略 `title`。取消时只将 `block.status` 改为 `cancelled`。
+日期范围可用 `blocks --from … --through …` 展开有效发生。周期块可配置有限
+`recurrence` 与按原本地日期和 fold 标识的 `exceptions`，写入端需要校验全系列。
+
 `hjkl` 或方向键移动，`v` 开启日期范围选择，`Enter` 查看议程。`Space u` 打开视图选择，可从月历切换到周历、日历、议程、大纲、任务图、Timeline 或工作流。Timeline 展示焦点日期所在周起始的 14 天计划；`h/l` 移动日期，`j/k` 选择项目，横条区分计划区间、精确时段、任务实例和期限。在 Graph 中用 `v/x` 选择依赖源节点，移动焦点到目标节点后按 `a` 新增边或按 `d` 移除边；预览会显示边方向和受影响的阻塞状态，按 `y` 确认、`Esc` 取消。依赖边方向为前置节点指向依赖它的目标节点。`e` 编辑当前选中项的源文档，按 `$VISUAL`、`$EDITOR`、`hx` 的顺序选择编辑器可执行文件。`r` 重载 Vault，并刷新服务端日历。若编辑后校验失败，前台 Vault 视图保留上一次有效数据，服务端日历显示查询错误。
 
 在月历选中日期后按 `Space t b`，为 WorkUnit 安排精确时段。在 Linux 默认 Vault 中，后台服务按工作区设置的时区保存时间块。创建期间若 WorkUnit 有新修订，需重载并重新选择。按 `Space c r` 可创建默认 Vault 的单次提醒，输入带偏移的 RFC 3339 时间戳，例如 `2026-11-21T09:00:00+08:00`。偏移必须与 Vault 时区相符。在 Outline 选中 Task 或 WorkUnit 后创建，提醒会自动关联该对象。周期提醒可通过 `mcbtodo vault create-reminder` 或 MCP 提案创建。

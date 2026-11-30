@@ -15,6 +15,26 @@ the [SQLite adapter](../crates/storage-sqlite/src/lib.rs) and the
 
 ## Transactions and compatibility
 
+The Phase 4 product path stores one `mcbtodo.work-schedule/v1` document at
+`work-schedule.md` and independent `mcbtodo.time-block/v1` documents under
+`time-blocks/`. Both use the Vault-wide UUID index and source-byte revision
+digests. A block optionally holds a WorkItem UUID. Multiple blocks can
+reference one WorkItem while preserving its bytes and revision. A cancelled
+block retains its identity and source document. Recurrence exceptions are
+stored on the series and keyed by the original local date and required fold.
+
+Schedule review binds the exact batch, target revisions, WorkSchedule
+revision, canonical Vault path and selected timezone. Confirmation reloads
+Markdown under the cooperative Vault writer lock. The same domain engine
+rechecks working hours, current Busy occupancy and sibling overlaps before
+the batch is staged and rechecks the staged publication against a fresh
+read. On filesystems with the required atomic directory operations the
+entire batch becomes visible together. On other filesystems publication
+fails closed. A failure before publication leaves the live directory intact.
+A post-publication sync failure requires reconciliation against the expected
+UUIDs and bytes. A directory exchange requires an intact local filesystem
+and cooperating writers for the serialized-write guarantee.
+
 The workflow adapter reserves Agent budget, transitions the run to Running,
 and inserts the claimed Attempt in one write transaction. A failed claim
 rolls back the budget charge before the Daemon can launch a Worker. Result

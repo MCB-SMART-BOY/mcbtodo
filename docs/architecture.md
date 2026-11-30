@@ -125,6 +125,13 @@ CLI 的 Vault 写命令从已加载快照取得乐观并发控制 token 时使�
 
 ## 适配器边界
 
+Phase 4 的显式排程由 `mcbtodo schedule` 调用 Application 的共享查询和命令。
+Vault 从 Markdown 投影 `ScheduleSnapshot`。Domain 负责工作时段、周期展开、
+DST 及半开区间的规则。`VaultCommands::review_schedule` 产生只读审阅内容，
+`commit_approved_schedule` 在取得现有 Vault 写锁后复核并整批发布。
+Application 的 `availability_in_snapshot` 和 `time_blocks_in_snapshot` 可由持有
+验证后 Vault 快照的适配器复用。Calendar 现有查询包含独立块及其周期发生键。
+
 | 入口 | Vault 访问路径 |
 | --- | --- |
 | CLI | `validate`、`outline`、`graph`、`vault` 和 `calendar` 默认读取本地 Vault。`outline --daemon` 和 `calendar --daemon` 使用 TUI 共用的客户端查询默认 Vault，断连时返回错误，且拒绝与 `--vault` 组合。`calendar --daemon` 限于单日查询。计时、通知和工作流运行命令使用 IPC，工作流校验、模拟和发布通过本地应用用例。 |

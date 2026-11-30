@@ -33,6 +33,8 @@ implementation and its tests, then update the affected documents together.
   transaction and recovery rules, private backup, and manual completion-event
   exchange.
 - [Focus reports](focus-reports.md): timer report semantics and output formats.
+- [Phase 4 scheduling product evidence](../evidence/phase4-scheduling-product/report.md)
+  records the CLI replay and the Product/Runtime integration steps.
 - [Systemd deployment](../deploy/systemd/README.md): Linux user-service
   installation and diagnostics.
 - [Distribution](../distro/README.md): tagged source archives, crates.io

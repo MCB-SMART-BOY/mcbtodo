@@ -158,6 +158,8 @@ pub enum SchedulingError {
     DuplicateCalendarEventId(Id),
     #[error("duplicate candidate block {0} in conflict check batch")]
     DuplicateCandidateId(Id),
+    #[error("a reviewed recurring TimeBlock must have a finite through date")]
+    UnboundedReviewedSeries,
     #[error("conflicting revision expectations for document {document_id}")]
     ConflictingRevisionExpectation { document_id: Id },
 }

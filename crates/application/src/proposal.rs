@@ -734,7 +734,8 @@ impl<'a, S: ProposalStore> ProposalCore<'a, S> {
             }
             Err(
                 error @ (WriteError::PublishedButNotSynced { .. }
-                | WriteError::GraphPublicationUncertain { .. }),
+                | WriteError::GraphPublicationUncertain { .. }
+                | WriteError::SchedulePublicationUncertain { .. }),
             ) => Err(error).context(
                 "proposal outcome is uncertain. Inspect the Vault before submitting a replacement",
             ),

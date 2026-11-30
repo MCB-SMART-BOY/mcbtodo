@@ -52,6 +52,8 @@ pub struct CalendarEntry<'a> {
     pub kind: CalendarKind,
     pub busy: bool,
     pub occurrence: Occurrence,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub occurrence_key: Option<crate::scheduling::OccurrenceKey>,
 }
 
 /// An owned calendar occurrence that can cross the client boundary.
@@ -62,6 +64,8 @@ pub struct CalendarItem {
     pub kind: CalendarKind,
     pub busy: bool,
     pub occurrence: Occurrence,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub occurrence_key: Option<crate::scheduling::OccurrenceKey>,
 }
 
 impl CalendarItem {
@@ -78,6 +82,7 @@ impl From<CalendarEntry<'_>> for CalendarItem {
             kind: entry.kind,
             busy: entry.busy,
             occurrence: entry.occurrence,
+            occurrence_key: entry.occurrence_key,
         }
     }
 }
@@ -130,6 +135,7 @@ impl<'a> CalendarEntry<'a> {
             kind: CalendarKind::Deadline,
             busy: false,
             occurrence: Occurrence::Deadline(deadline),
+            occurrence_key: None,
         }
     }
 
@@ -146,6 +152,7 @@ impl<'a> CalendarEntry<'a> {
             kind,
             busy: availability == Availability::Busy,
             occurrence: Occurrence::Span(span),
+            occurrence_key: None,
         }
     }
 
