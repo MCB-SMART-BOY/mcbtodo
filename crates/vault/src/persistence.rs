@@ -2195,7 +2195,7 @@ impl VaultStore {
 
     fn locked_native_status_snapshot(
         &self,
-        acquire_lock: impl FnOnce(&Path) -> Result<File>,
+        acquire_lock: impl FnOnce(&Path) -> Result<WriterLock>,
     ) -> Result<(LockedRoot, Vault), WriteError> {
         // Leave WorkUnit journal recovery to its existing entry points.
         let (root, guard) = self.lock_canonical_root(acquire_lock)?;
