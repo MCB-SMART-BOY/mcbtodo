@@ -25,6 +25,9 @@ implementation and its tests, then update the affected documents together.
   Palette, legacy compatibility, and repeatable PTY verification.
 - [Phase 3 pane workspace acceptance](../evidence/phase3-pane-workspace/report.md)
   records the keyboard paths and repeatable Tasks and Projects PTY checks.
+- [Phase 3 joint TUI acceptance](../evidence/phase3-joint-acceptance/report.md)
+  records the release candidate, end-to-end PTY journey, large-Vault timings,
+  and Linux workspace, sandbox, and systemd results.
 - [Native WorkItem performance fixture](../benchmarks/native-workitems/README.md):
   deterministic §18 dataset, release read verification, and PTY input selectors.
 - [Naming and publication](naming.md): Cargo package names, binaries, and

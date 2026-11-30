@@ -438,6 +438,14 @@ prerequisites and compare the legacy bytes and completion events.
 
 Run focused TUI tests and the complete workspace checks.
 
+For joint acceptance, use the fixed release candidate and the deterministic
+large Vault. Compare key-to-visible feedback, settled data, and projection plus
+draw separately. Record the PTY dimensions, backend, sample sizes, and raw
+timings. Replay through a relay that holds actual replies to verify that input
+stays responsive during reads. See the
+[Phase 3 joint acceptance](../../evidence/phase3-joint-acceptance/report.md)
+for the commands and the 50 ms input and 16.7 ms render measurements.
+
 ```sh
 cargo test --locked -p mcbtodo-tui --lib tui::
 cargo fmt --all -- --check

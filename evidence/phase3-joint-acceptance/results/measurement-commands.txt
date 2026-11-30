@@ -1,0 +1,22 @@
+Candidate and source-identical build inputs
+  git rev-parse HEAD HEAD^{tree}
+  cargo build --release --locked -p mcbtodo -p mcbtodo-daemon -p mcbtodo-worker
+  cp -p target/release/mcbtodo{,-daemon,-worker} "$joint_root/accepted-bin/"
+
+Baseline measurements used the release build from 6b25fcc1451d946e05a0e37a4c7c194178b89446 and an earlier perf.py without the WorkItem relay and repeated Tasks entry sessions.
+  uv run --no-project evidence/phase3-joint-acceptance/perf.py "$joint_root/before-bin" "$fixture" "$joint_root/before-pty2"
+
+Candidate release PTY
+  uv run --no-project evidence/phase3-joint-acceptance/perf.py "$joint_root/accepted-bin" "$fixture" "$joint_root/accepted-pty" --repeat-task-entry
+
+Instrumented release PTY
+  git archive 0dcac9eff4488a47141e91a16e48033d782588a1 | tar -x -C "$joint_root/accepted-profile-src"
+  (cd "$joint_root/accepted-profile-src" && patch -p1 < "$absolute_render_patch")
+  (cd "$joint_root/accepted-profile-src" && cargo build --release --locked -p mcbtodo -p mcbtodo-daemon)
+  cp -p "$joint_root/accepted-profile-src/target/release/"mcbtodo{,-daemon} "$joint_root/accepted-profile-bin/"
+  uv run --no-project evidence/phase3-joint-acceptance/perf.py "$joint_root/accepted-profile-bin" "$fixture" "$joint_root/accepted-render"
+  uv run --no-project evidence/phase3-joint-acceptance/render-summary.py "$joint_root"/accepted-render/{connected,local,calendar_stream,query_work_items}.stderr
+
+Recorded paths
+  joint_root=/var/tmp/phase3-joint.ooz0o3Ly
+  fixture=/var/tmp/mcbtodo-phase3-inputs.gsKx2VeU/fixture/vault

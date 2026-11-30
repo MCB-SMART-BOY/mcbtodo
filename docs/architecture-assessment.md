@@ -2589,3 +2589,21 @@ its existing completion journal through the migration and starts with an
 empty native history. Phase 6 can attach event publication to the checked
 transition and commit receipt. The Normal Mode completion binding and the
 integrated Case 1 replay belong to the Modal Keymap handoff.
+
+## Phase 3 joint TUI Workspace (2026-11-30)
+
+Candidate `0dcac9eff4488a47141e91a16e48033d782588a1` passed Linux
+AArch64 real-PTY replays for Calendar, Modal Keymap and the Tasks and Projects
+panes. The ordinary task journey used one UUID from projectless capture
+through deadline, scheduled time, single-key completion, Undo and history.
+The replays exercised remapped Space hints, independent pane selections,
+Unicode, high contrast, 28×6 layouts, and navigation with replies held.
+
+On the deterministic 10,244-WorkItem Vault, the sampled input-to-visible P95
+values stayed below 50 ms. The slowest sampled P95 was 21.132 ms for bounded
+Tasks rows on first entry via Daemon. Complete Outline IPC took 54.410 ms P95.
+The longest sampled ordinary render was 6.209 ms against 16.7 ms. The candidate
+also passed default-parallel Vault and workspace tests, the example Vault,
+sandbox, and Linux systemd user-service smoke. See the
+[Phase 3 joint report](../evidence/phase3-joint-acceptance/report.md) for the
+fixed source, timing bounds, commands, and platform coverage.
