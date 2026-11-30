@@ -1,6 +1,7 @@
 # 项目 AI 工作流
 
 `.agents/registry.toml` 声明可用的 harness、workflow 与各自的 Markdown 来源。`AGENTS.md` 是从仓库根目录进入项目约定的入口。
+查看[设备迁移与验收交接](migration/README.md)，获取新机恢复步骤、候选分支和 Orca 项目历史。
 
 ```sh
 cargo xtask agent prepare

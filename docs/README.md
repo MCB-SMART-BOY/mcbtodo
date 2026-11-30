@@ -5,6 +5,8 @@ design goal, or acceptance result. Resolve discrepancies against the
 implementation and its tests, then update the affected documents together.
 
 ## Start Here
+- [Device migration and acceptance handoff](../.agents/migration/README.md):
+  snapshot refs, Orca project history, evidence, and recovery commands.
 
 - [User guide and command reference](../README.md): supported commands,
   configuration locations, operating-system scope, and release status.
