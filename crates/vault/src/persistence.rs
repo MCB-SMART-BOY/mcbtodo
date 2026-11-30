@@ -377,6 +377,26 @@ mod tests {
         ));
     }
 
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn writer_lock_is_released_while_an_inherited_descriptor_is_open() -> Result<()> {
+        let root = tempfile::tempdir()?;
+        for acquire in [lock, try_lock] {
+            let held = acquire(root.path())?;
+            // Like a child before exec, this descriptor shares the writer's open file description.
+            let inherited = held.0.try_clone()?;
+            let blocked = try_lock(root.path()).expect_err("the writer still holds the lock");
+            assert_eq!(
+                blocked.downcast_ref::<io::Error>().map(io::Error::kind),
+                Some(io::ErrorKind::WouldBlock)
+            );
+            drop(held);
+            let _next = try_lock(root.path()).context("reacquiring after the writer returned")?;
+            drop(inherited);
+        }
+        Ok(())
+    }
+
     #[test]
     fn completion_watermark_and_page_are_empty_without_an_event_store() {
         let root = tempfile::tempdir().unwrap();
@@ -1062,7 +1082,7 @@ impl VaultStore {
         task: Task,
         title: &str,
         body: &str,
-        acquire_lock: fn(&Path) -> Result<File>,
+        acquire_lock: fn(&Path) -> Result<WriterLock>,
         matches_revision: impl FnOnce(&Revision) -> bool,
     ) -> Result<PersistedDocument, WriteError> {
         let (_lock, vault) = self.locked_snapshot_with(acquire_lock)?;
@@ -1142,7 +1162,7 @@ impl VaultStore {
         &self,
         request: CreateWorkItem,
         expected_revision: Option<&str>,
-        acquire_lock: impl FnOnce(&Path) -> Result<File>,
+        acquire_lock: impl FnOnce(&Path) -> Result<WriterLock>,
     ) -> Result<PersistedDocument, WriteError> {
         let (lock, vault) = self.locked_snapshot_with(acquire_lock)?;
         let id = request.item.id;
@@ -1445,7 +1465,7 @@ impl VaultStore {
         &self,
         id: Id,
         project_id: Id,
-        acquire_lock: fn(&Path) -> Result<File>,
+        acquire_lock: fn(&Path) -> Result<WriterLock>,
         matches_revision: impl FnOnce(&Revision) -> bool,
     ) -> Result<PersistedDocument, WriteError> {
         let (_lock, vault) = self.locked_snapshot_with(acquire_lock)?;
@@ -1766,7 +1786,7 @@ impl VaultStore {
     fn read_completion_page(
         &self,
         after: i64,
-        acquire_lock: fn(&Path) -> Result<File>,
+        acquire_lock: fn(&Path) -> Result<WriterLock>,
         workflow_only: bool,
     ) -> Result<Vec<CompletionEventRecord>, WriteError> {
         let lock = self.lock_completion_reader(acquire_lock)?;
@@ -1780,7 +1800,7 @@ impl VaultStore {
 
     fn lock_completion_reader(
         &self,
-        acquire_lock: fn(&Path) -> Result<File>,
+        acquire_lock: fn(&Path) -> Result<WriterLock>,
     ) -> Result<LockedRoot, WriteError> {
         let lock = self.lock_root_with(acquire_lock)?;
         if let Some(journal) = lock.completions.as_ref()
@@ -1854,7 +1874,7 @@ impl VaultStore {
         &self,
         id: Id,
         block: TimeBlock,
-        acquire_lock: fn(&Path) -> Result<File>,
+        acquire_lock: fn(&Path) -> Result<WriterLock>,
         matches_revision: impl FnOnce(&Revision) -> bool,
     ) -> Result<PersistedDocument, WriteError> {
         let (_lock, vault) = self.locked_snapshot_with(acquire_lock)?;
@@ -1899,7 +1919,7 @@ impl VaultStore {
         &self,
         id: Id,
         deadline: Option<Deadline>,
-        acquire_lock: fn(&Path) -> Result<File>,
+        acquire_lock: fn(&Path) -> Result<WriterLock>,
         matches_revision: impl FnOnce(&Revision) -> bool,
     ) -> Result<PersistedDocument, WriteError> {
         let (_lock, vault) = self.locked_snapshot_with(acquire_lock)?;
@@ -1955,7 +1975,7 @@ impl VaultStore {
         &self,
         id: Id,
         depends_on: Vec<Id>,
-        acquire_lock: fn(&Path) -> Result<File>,
+        acquire_lock: fn(&Path) -> Result<WriterLock>,
         matches_revision: impl FnOnce(&Revision) -> bool,
     ) -> Result<PersistedDocument, WriteError> {
         let (_lock, vault) = self.locked_snapshot_with(acquire_lock)?;
@@ -2007,7 +2027,7 @@ impl VaultStore {
     fn create_project_with(
         &self,
         request: CreateProject,
-        acquire_lock: fn(&Path) -> Result<File>,
+        acquire_lock: fn(&Path) -> Result<WriterLock>,
     ) -> Result<PersistedDocument, WriteError> {
         let (lock, vault) = self.locked_snapshot_with(acquire_lock)?;
         let id = request.project.id;
@@ -2047,7 +2067,7 @@ impl VaultStore {
     fn create_event_with(
         &self,
         request: CreateEvent,
-        acquire_lock: fn(&Path) -> Result<File>,
+        acquire_lock: fn(&Path) -> Result<WriterLock>,
     ) -> Result<PersistedDocument, WriteError> {
         let (lock, vault) = self.locked_snapshot_with(acquire_lock)?;
         let id = request.event.id;
@@ -2111,7 +2131,7 @@ impl VaultStore {
     fn create_reminder_with(
         &self,
         request: CreateReminder,
-        acquire_lock: fn(&Path) -> Result<File>,
+        acquire_lock: fn(&Path) -> Result<WriterLock>,
     ) -> Result<PersistedDocument, WriteError> {
         let (lock, vault) = self.locked_snapshot_with(acquire_lock)?;
         let id = request.reminder.id;
@@ -2174,7 +2194,7 @@ impl VaultStore {
 
     fn locked_snapshot_with(
         &self,
-        acquire_lock: impl FnOnce(&Path) -> Result<File>,
+        acquire_lock: impl FnOnce(&Path) -> Result<WriterLock>,
     ) -> Result<(LockedRoot, Vault), WriteError> {
         let lock = self.lock_root_with(acquire_lock)?;
         let vault = Vault::load(&lock.root, self.timezone).map_err(WriteError::InvalidVault)?;
@@ -2188,7 +2208,7 @@ impl VaultStore {
 
     fn lock_root_with(
         &self,
-        acquire_lock: impl FnOnce(&Path) -> Result<File>,
+        acquire_lock: impl FnOnce(&Path) -> Result<WriterLock>,
     ) -> Result<LockedRoot, WriteError> {
         let (root, lock) = self.lock_canonical_root(acquire_lock)?;
         let completions = CompletionJournal::open(&root, false)
@@ -2203,8 +2223,8 @@ impl VaultStore {
 
     fn lock_canonical_root(
         &self,
-        acquire_lock: impl FnOnce(&Path) -> Result<File>,
-    ) -> Result<(PathBuf, File), WriteError> {
+        acquire_lock: impl FnOnce(&Path) -> Result<WriterLock>,
+    ) -> Result<(PathBuf, WriterLock), WriteError> {
         let root = self
             .root
             .canonicalize()
@@ -2539,7 +2559,7 @@ fn publish_reminder(root: &Path, id: Id, source: String) -> Result<PersistedDocu
 struct LockedRoot {
     root: PathBuf,
     completions: Option<CompletionJournal>,
-    _lock: File,
+    _lock: WriterLock,
 }
 
 fn reconcile_completion(
@@ -2584,15 +2604,26 @@ fn match_pending_completion(
     })
 }
 
-fn lock(root: &Path) -> Result<File> {
+#[derive(Debug)]
+pub(super) struct WriterLock(File);
+
+impl Drop for WriterLock {
+    fn drop(&mut self) {
+        // On Linux, a child between fork and exec can still share this open
+        // file description. Closing our descriptor alone can leave it locked.
+        let _ = self.0.unlock();
+    }
+}
+
+fn lock(root: &Path) -> Result<WriterLock> {
     let path = root.join(".mcbtodo-vault.lock");
     let file = open_lock_file(&path)?;
     file.lock()
         .with_context(|| format!("locking {}", path.display()))?;
-    Ok(file)
+    Ok(WriterLock(file))
 }
 
-pub(super) fn try_lock(root: &Path) -> Result<File> {
+pub(super) fn try_lock(root: &Path) -> Result<WriterLock> {
     let path = root.join(".mcbtodo-vault.lock");
     let file = open_lock_file(&path)?;
     file.try_lock()
@@ -2601,7 +2632,7 @@ pub(super) fn try_lock(root: &Path) -> Result<File> {
             TryLockError::Error(error) => error,
         })
         .with_context(|| format!("locking {}", path.display()))?;
-    Ok(file)
+    Ok(WriterLock(file))
 }
 
 fn open_lock_file(path: &Path) -> Result<File> {

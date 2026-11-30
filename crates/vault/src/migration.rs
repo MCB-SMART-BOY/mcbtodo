@@ -3,7 +3,7 @@
 
 use std::{
     collections::{BTreeMap, BTreeSet},
-    fs::{self, File},
+    fs,
     io::{self, Write},
     path::{Component, Path, PathBuf},
 };
@@ -19,7 +19,9 @@ use tempfile::NamedTempFile;
 use crate::{
     Kind, Vault, VaultStore, document, entries,
     migration_preview::{Issue, Relation},
-    persistence::{open_directory, rename_directory_noclobber, sync_directory, try_lock},
+    persistence::{
+        WriterLock, open_directory, rename_directory_noclobber, sync_directory, try_lock,
+    },
 };
 
 const LEDGER: &str = ".mcbtodo-work-item-migrations";
@@ -568,7 +570,7 @@ impl VaultStore {
         Ok(result(transaction, direction.finished(), &receipt, false))
     }
 
-    fn lock_migration(&self) -> Result<(PathBuf, File)> {
+    fn lock_migration(&self) -> Result<(PathBuf, WriterLock)> {
         let root = self.root.canonicalize()?;
         let lock =
             try_lock(&root).context("taking the Vault writer lock for WorkItem migration")?;
@@ -851,7 +853,10 @@ mod tests {
         let failure = store
             .work_unit_completion_watermark()
             .expect_err("completion access cannot reopen an interrupted rollback");
-        assert!(format!("{failure:#}").contains(&id.to_string()));
+        assert!(
+            format!("{failure:#}").contains(&id.to_string()),
+            "expected interrupted migration {id}, got {failure:#}"
+        );
         let rolled_back = store.recover_work_item_migration(id, false, |_, _| Ok(()))?;
         assert_eq!(rolled_back.state, MigrationState::RolledBack);
         assert!(

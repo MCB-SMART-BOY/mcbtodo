@@ -30,6 +30,9 @@ waits for the lock. These transaction guarantees apply to
 reconciles it against the expected old and new Markdown digests. Its SQLite
 implementation belongs to `mcbtodo-storage-sqlite`. Vault keeps the write
 lock, Markdown publication, revision comparison and recovery decision. The
+completion journal and migration share the Vault writer lock, which explicitly
+unlocks when its guard is dropped so an inherited descriptor on Linux cannot
+extend the lock's lifetime across a concurrent subprocess launch. The
 journal provides durable intent preparation, commit or abort, snapshot
 validation and bounded reads. Markdown and the journal recover through the
 intent protocol across their separate writes.
