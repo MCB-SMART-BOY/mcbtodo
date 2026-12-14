@@ -1,14 +1,15 @@
 //! Minimal read-only reader for mcbtodo projection v1 snapshot directories.
 //!
 //! The prototype validates manifest contract/version, record structure,
-//! canonical UUIDs, global ID uniqueness, reference endpoints/kinds and the
-//! snapshot digest. Domain-level attribute validation remains the exporter's
-//! responsibility.
+//! canonical UUIDs, global ID uniqueness, reference endpoints/kinds, temporal
+//! date/clock/offset ranges in manifest and record attributes, and the
+//! snapshot digest. Other domain-level attribute validation remains the
+//! exporter's responsibility.
 
 use std::{collections::BTreeMap, fs, path::Path};
 
 use serde::{Deserialize, Serialize};
-use serde_json::Value;
+use serde_json::{Map, Value};
 use sha2::{Digest, Sha256};
 
 use crate::{
@@ -157,6 +158,15 @@ pub fn validate_snapshot_bytes(manifest_bytes: &[u8], records_bytes: &[u8]) -> R
             "snapshot_id must be sha256:<64 lowercase hex>",
         ));
     }
+    if !is_utc_timestamp(&manifest.observed_at) {
+        return Err(AdapterError::contract(
+            codes::INVALID_MANIFEST,
+            format!(
+                "manifest.observed_at must be an RFC 3339 UTC timestamp: {:?}",
+                manifest.observed_at
+            ),
+        ));
+    }
 
     let records_text = std::str::from_utf8(records_bytes)
         .map_err(|error| AdapterError::contract(codes::INVALID_RECORD, error.to_string()))?;
@@ -198,6 +208,12 @@ pub fn validate_snapshot_bytes(manifest_bytes: &[u8], records_bytes: &[u8]) -> R
                 format!("record {} attributes must be an object", raw.id),
             ));
         }
+        validate_record_temporal_fields(kind, &raw.attributes).map_err(|message| {
+            AdapterError::contract(
+                codes::INVALID_RECORD,
+                format!("record {} ({}): {message}", raw.id, kind.as_str()),
+            )
+        })?;
         let mut refs = Vec::with_capacity(raw.refs.len());
         for raw_ref in raw.refs {
             let rel = RefRel::from_contract(&raw_ref.rel).ok_or_else(|| {
@@ -292,6 +308,333 @@ pub fn validate_snapshot_bytes(manifest_bytes: &[u8], records_bytes: &[u8]) -> R
     }
 
     Ok(Snapshot { manifest, records })
+}
+
+fn validate_record_temporal_fields(
+    kind: EntityKind,
+    attributes: &Value,
+) -> std::result::Result<(), String> {
+    let map = attributes
+        .as_object()
+        .ok_or_else(|| "attributes must be an object".to_owned())?;
+    let ctx = kind.as_str();
+    match kind {
+        EntityKind::Project | EntityKind::Task => {
+            validate_optional_span_attr(map, "active_period", ctx)?;
+            validate_optional_deadline_attr(map, "deadline", ctx)?;
+        }
+        EntityKind::WorkUnit => {
+            validate_optional_deadline_attr(map, "deadline", ctx)?;
+            validate_time_blocks(map, ctx)?;
+        }
+        EntityKind::CalendarEvent => {
+            let when = map
+                .get("when")
+                .ok_or_else(|| format!("{ctx}.when missing"))?;
+            validate_span(when, &format!("{ctx}.when"))?;
+        }
+        EntityKind::Reminder => validate_schedule(map, ctx)?,
+        EntityKind::InboxEntry => {
+            let captured_at = attr_str(map, "captured_at", ctx)?;
+            if !is_timestamp(captured_at) {
+                return Err(format!(
+                    "{ctx}.captured_at must be an RFC 3339 timestamp: {captured_at:?}"
+                ));
+            }
+        }
+    }
+    Ok(())
+}
+
+fn attr_str<'a>(
+    map: &'a Map<String, Value>,
+    key: &str,
+    ctx: &str,
+) -> std::result::Result<&'a str, String> {
+    map.get(key)
+        .and_then(Value::as_str)
+        .ok_or_else(|| format!("{ctx}.{key} must be a string"))
+}
+
+fn require_object<'a>(
+    value: &'a Value,
+    ctx: &str,
+) -> std::result::Result<&'a Map<String, Value>, String> {
+    value
+        .as_object()
+        .ok_or_else(|| format!("{ctx} must be an object"))
+}
+
+fn validate_optional_span_attr(
+    attrs: &Map<String, Value>,
+    key: &str,
+    ctx: &str,
+) -> std::result::Result<(), String> {
+    let value = attrs
+        .get(key)
+        .ok_or_else(|| format!("{ctx}.{key} missing"))?;
+    if !value.is_null() {
+        validate_span(value, &format!("{ctx}.{key}"))?;
+    }
+    Ok(())
+}
+
+fn validate_span(value: &Value, ctx: &str) -> std::result::Result<(), String> {
+    let map = require_object(value, ctx)?;
+    let kind = attr_str(map, "kind", ctx)?;
+    match kind {
+        "date_span" => {
+            let start = attr_str(map, "start", ctx)?;
+            let through = attr_str(map, "through", ctx)?;
+            if !is_date(start) || !is_date(through) {
+                return Err(format!(
+                    "{ctx}: date_span start/through must be valid YYYY-MM-DD dates"
+                ));
+            }
+        }
+        "date_time_span" => {
+            let start = attr_str(map, "start", ctx)?;
+            let end = attr_str(map, "end", ctx)?;
+            let timezone = attr_str(map, "timezone", ctx)?;
+            if !is_timestamp(start) || !is_timestamp(end) {
+                return Err(format!(
+                    "{ctx}: date_time_span start/end must be RFC 3339 timestamps"
+                ));
+            }
+            if timezone.is_empty() {
+                return Err(format!("{ctx}.timezone must be non-empty"));
+            }
+        }
+        other => return Err(format!("{ctx}: invalid span kind {other:?}")),
+    }
+    Ok(())
+}
+
+fn validate_optional_deadline_attr(
+    attrs: &Map<String, Value>,
+    key: &str,
+    ctx: &str,
+) -> std::result::Result<(), String> {
+    let value = attrs
+        .get(key)
+        .ok_or_else(|| format!("{ctx}.{key} missing"))?;
+    if !value.is_null() {
+        validate_deadline(value, &format!("{ctx}.{key}"))?;
+    }
+    Ok(())
+}
+
+fn validate_deadline(value: &Value, ctx: &str) -> std::result::Result<(), String> {
+    let map = require_object(value, ctx)?;
+    let kind = attr_str(map, "kind", ctx)?;
+    match kind {
+        "date" => {
+            let value = attr_str(map, "value", ctx)?;
+            if !is_date(value) {
+                return Err(format!("{ctx}.value must be a valid YYYY-MM-DD date"));
+            }
+        }
+        "date_time" => {
+            let value = attr_str(map, "value", ctx)?;
+            let timezone = attr_str(map, "timezone", ctx)?;
+            if !is_timestamp(value) {
+                return Err(format!("{ctx}.value must be an RFC 3339 timestamp"));
+            }
+            if timezone.is_empty() {
+                return Err(format!("{ctx}.timezone must be non-empty"));
+            }
+        }
+        other => return Err(format!("{ctx}: invalid deadline kind {other:?}")),
+    }
+    Ok(())
+}
+
+fn validate_time_blocks(attrs: &Map<String, Value>, ctx: &str) -> std::result::Result<(), String> {
+    let time_blocks = attrs
+        .get("time_blocks")
+        .ok_or_else(|| format!("{ctx}.time_blocks missing"))?;
+    let blocks = time_blocks
+        .as_array()
+        .ok_or_else(|| format!("{ctx}.time_blocks must be an array"))?;
+    for (index, block) in blocks.iter().enumerate() {
+        let block_ctx = format!("{ctx}.time_blocks[{index}]");
+        let map = require_object(block, &block_ctx)?;
+        let when_ctx = format!("{block_ctx}.when");
+        let when = map
+            .get("when")
+            .ok_or_else(|| format!("{when_ctx} missing"))?;
+        let when_map = require_object(when, &when_ctx)?;
+        let start = attr_str(when_map, "start", &when_ctx)?;
+        let end = attr_str(when_map, "end", &when_ctx)?;
+        let timezone = attr_str(when_map, "timezone", &when_ctx)?;
+        if !is_timestamp(start) || !is_timestamp(end) {
+            return Err(format!("{when_ctx} start/end must be RFC 3339 timestamps"));
+        }
+        if timezone.is_empty() {
+            return Err(format!("{when_ctx}.timezone must be non-empty"));
+        }
+    }
+    Ok(())
+}
+
+fn validate_schedule(attrs: &Map<String, Value>, ctx: &str) -> std::result::Result<(), String> {
+    let schedule_ctx = format!("{ctx}.schedule");
+    let schedule = attrs
+        .get("schedule")
+        .ok_or_else(|| format!("{schedule_ctx} missing"))?;
+    let map = require_object(schedule, &schedule_ctx)?;
+    let kind = attr_str(map, "kind", &schedule_ctx)?;
+    match kind {
+        "once" => {
+            let at_ctx = format!("{schedule_ctx}.at");
+            let at = map.get("at").ok_or_else(|| format!("{at_ctx} missing"))?;
+            let at_map = require_object(at, &at_ctx)?;
+            let value = attr_str(at_map, "value", &at_ctx)?;
+            let timezone = attr_str(at_map, "timezone", &at_ctx)?;
+            if !is_timestamp(value) {
+                return Err(format!("{at_ctx}.value must be an RFC 3339 timestamp"));
+            }
+            if timezone.is_empty() {
+                return Err(format!("{at_ctx}.timezone must be non-empty"));
+            }
+        }
+        "recurring" => {
+            let rule_ctx = format!("{schedule_ctx}.rule");
+            let rule = map
+                .get("rule")
+                .ok_or_else(|| format!("{rule_ctx} missing"))?;
+            let rule_map = require_object(rule, &rule_ctx)?;
+            let start = attr_str(rule_map, "start", &rule_ctx)?;
+            if !is_date(start) {
+                return Err(format!("{rule_ctx}.start must be a valid YYYY-MM-DD date"));
+            }
+            match rule_map.get("through") {
+                Some(Value::Null) => {}
+                Some(Value::String(through)) if is_date(through) => {}
+                _ => {
+                    return Err(format!(
+                        "{rule_ctx}.through must be null or a valid YYYY-MM-DD date"
+                    ));
+                }
+            }
+            let time = attr_str(rule_map, "time", &rule_ctx)?;
+            if !is_clock_time(time) {
+                return Err(format!("{rule_ctx}.time must be HH:MM:SS"));
+            }
+            let timezone = attr_str(rule_map, "timezone", &rule_ctx)?;
+            if timezone.is_empty() {
+                return Err(format!("{rule_ctx}.timezone must be non-empty"));
+            }
+        }
+        other => return Err(format!("{schedule_ctx}: invalid schedule kind {other:?}")),
+    }
+    Ok(())
+}
+
+fn parse_digits(bytes: &[u8], start: usize, len: usize) -> Option<u32> {
+    let slice = bytes.get(start..start + len)?;
+    if !slice.iter().all(u8::is_ascii_digit) {
+        return None;
+    }
+    Some(
+        slice
+            .iter()
+            .fold(0u32, |value, byte| value * 10 + u32::from(byte - b'0')),
+    )
+}
+
+fn is_leap_year(year: u32) -> bool {
+    (year.is_multiple_of(4) && !year.is_multiple_of(100)) || year.is_multiple_of(400)
+}
+
+fn days_in_month(year: u32, month: u32) -> u32 {
+    match month {
+        1 | 3 | 5 | 7 | 8 | 10 | 12 => 31,
+        4 | 6 | 9 | 11 => 30,
+        2 if is_leap_year(year) => 29,
+        2 => 28,
+        _ => 0,
+    }
+}
+
+fn is_date(value: &str) -> bool {
+    let bytes = value.as_bytes();
+    if bytes.len() != 10 || bytes[4] != b'-' || bytes[7] != b'-' {
+        return false;
+    }
+    let Some(year) = parse_digits(bytes, 0, 4) else {
+        return false;
+    };
+    let Some(month) = parse_digits(bytes, 5, 2) else {
+        return false;
+    };
+    let Some(day) = parse_digits(bytes, 8, 2) else {
+        return false;
+    };
+    (1..=12).contains(&month) && day >= 1 && day <= days_in_month(year, month)
+}
+
+fn is_clock_time(value: &str) -> bool {
+    let bytes = value.as_bytes();
+    if bytes.len() != 8 || bytes[2] != b':' || bytes[5] != b':' {
+        return false;
+    }
+    let Some(hour) = parse_digits(bytes, 0, 2) else {
+        return false;
+    };
+    let Some(minute) = parse_digits(bytes, 3, 2) else {
+        return false;
+    };
+    let Some(second) = parse_digits(bytes, 6, 2) else {
+        return false;
+    };
+    // Contract v1 declares no leap-second semantics; accept 00..=59 only.
+    hour <= 23 && minute <= 59 && second <= 59
+}
+
+fn is_timestamp(value: &str) -> bool {
+    if !value.is_ascii() {
+        return false;
+    }
+    let bytes = value.as_bytes();
+    if bytes.len() < 20 {
+        return false;
+    }
+    if !is_date(&value[..10]) || bytes[10] != b'T' || !is_clock_time(&value[11..19]) {
+        return false;
+    }
+    let mut position = 19;
+    if position < bytes.len() && bytes[position] == b'.' {
+        position += 1;
+        let start = position;
+        while position < bytes.len() && bytes[position].is_ascii_digit() {
+            position += 1;
+        }
+        if position == start {
+            return false;
+        }
+    }
+    let rest = &value[position..];
+    if rest == "Z" {
+        return true;
+    }
+    let offset = rest.as_bytes();
+    if offset.len() != 6 || !matches!(offset[0], b'+' | b'-') || offset[3] != b':' {
+        return false;
+    }
+    let Some(offset_hour) = parse_digits(offset, 1, 2) else {
+        return false;
+    };
+    let Some(offset_minute) = parse_digits(offset, 4, 2) else {
+        return false;
+    };
+    // RFC 3339 numeric offsets are two-digit hours and minutes; reject values
+    // outside 00..=23 and 00..=59 such as +24:00, +99:99, -25:00 and +12:60.
+    offset_hour <= 23 && offset_minute <= 59
+}
+
+fn is_utc_timestamp(value: &str) -> bool {
+    is_timestamp(value) && value.ends_with('Z')
 }
 
 fn ref_shape_allowed(source: EntityKind, rel: RefRel, target: EntityKind) -> bool {
