@@ -350,6 +350,583 @@ fn snapshots_with_invalid_source_metadata_are_rejected() {
 }
 
 #[test]
+fn snapshots_with_invalid_or_missing_attributes_are_rejected() {
+    let (base_manifest, base_records) = base_manifest_and_records();
+    let project_id = "10000000-0000-4000-8000-000000000001";
+    let task_id = "02051d37-d7d9-4331-88f5-ce38a1a36f05";
+    let unit_id = "30000000-0000-4000-8000-000000000002";
+    let calendar_id = "40000000-0000-4000-8000-000000000001";
+    let reminder_id = "50000000-0000-4000-8000-000000000001";
+    let inbox_id = "60000000-0000-4000-8000-000000000001";
+
+    let mut cases: Vec<(&str, RecordMutation)> = vec![
+        (
+            "project missing status",
+            Box::new(move |records| {
+                find_record_mut(records, project_id)["attributes"]
+                    .as_object_mut()
+                    .unwrap()
+                    .remove("status");
+            }),
+        ),
+        (
+            "project status wrong type",
+            Box::new(move |records| {
+                find_record_mut(records, project_id)["attributes"]["status"] = json!(true);
+            }),
+        ),
+        (
+            "project status invalid enum",
+            Box::new(move |records| {
+                find_record_mut(records, project_id)["attributes"]["status"] = json!("paused");
+            }),
+        ),
+        (
+            "project missing tags",
+            Box::new(move |records| {
+                find_record_mut(records, project_id)["attributes"]
+                    .as_object_mut()
+                    .unwrap()
+                    .remove("tags");
+            }),
+        ),
+        (
+            "project tags wrong type",
+            Box::new(move |records| {
+                find_record_mut(records, project_id)["attributes"]["tags"] = json!("tag");
+            }),
+        ),
+        (
+            "project tags item wrong type",
+            Box::new(move |records| {
+                find_record_mut(records, project_id)["attributes"]["tags"] = json!(["ok", 2]);
+            }),
+        ),
+        (
+            "project active_period wrong kind",
+            Box::new(move |records| {
+                find_record_mut(records, project_id)["attributes"]["active_period"] = json!({
+                    "kind": "week_span",
+                    "start": "2026-11-01",
+                    "through": "2026-12-31"
+                });
+            }),
+        ),
+        (
+            "project active_period unknown nested field",
+            Box::new(move |records| {
+                find_record_mut(records, project_id)["attributes"]["active_period"] = json!({
+                    "kind": "date_span",
+                    "start": "2026-11-01",
+                    "through": "2026-12-31",
+                    "extra": true
+                });
+            }),
+        ),
+        (
+            "project deadline unknown nested field",
+            Box::new(move |records| {
+                find_record_mut(records, project_id)["attributes"]["deadline"] = json!({
+                    "kind": "date",
+                    "value": "2026-12-31",
+                    "extra": true
+                });
+            }),
+        ),
+        (
+            "task missing priority",
+            Box::new(move |records| {
+                find_record_mut(records, task_id)["attributes"]
+                    .as_object_mut()
+                    .unwrap()
+                    .remove("priority");
+            }),
+        ),
+        (
+            "task status invalid enum",
+            Box::new(move |records| {
+                find_record_mut(records, task_id)["attributes"]["status"] = json!("active");
+            }),
+        ),
+        (
+            "task priority invalid enum",
+            Box::new(move |records| {
+                find_record_mut(records, task_id)["attributes"]["priority"] = json!("critical");
+            }),
+        ),
+        (
+            "task deadline wrong type",
+            Box::new(move |records| {
+                find_record_mut(records, task_id)["attributes"]["deadline"] = json!("2026-11-21");
+            }),
+        ),
+        (
+            "task deadline invalid nested kind",
+            Box::new(move |records| {
+                find_record_mut(records, task_id)["attributes"]["deadline"] = json!({
+                    "kind": "month",
+                    "value": "2026-11"
+                });
+            }),
+        ),
+        (
+            "task active_period wrong type",
+            Box::new(move |records| {
+                find_record_mut(records, task_id)["attributes"]["active_period"] = json!(123);
+            }),
+        ),
+        (
+            "work-unit missing status",
+            Box::new(move |records| {
+                find_record_mut(records, unit_id)["attributes"]
+                    .as_object_mut()
+                    .unwrap()
+                    .remove("status");
+            }),
+        ),
+        (
+            "work-unit missing priority",
+            Box::new(move |records| {
+                find_record_mut(records, unit_id)["attributes"]
+                    .as_object_mut()
+                    .unwrap()
+                    .remove("priority");
+            }),
+        ),
+        (
+            "work-unit missing tags",
+            Box::new(move |records| {
+                find_record_mut(records, unit_id)["attributes"]
+                    .as_object_mut()
+                    .unwrap()
+                    .remove("tags");
+            }),
+        ),
+        (
+            "work-unit status invalid enum",
+            Box::new(move |records| {
+                find_record_mut(records, unit_id)["attributes"]["status"] = json!("archived");
+            }),
+        ),
+        (
+            "work-unit priority wrong type",
+            Box::new(move |records| {
+                find_record_mut(records, unit_id)["attributes"]["priority"] = json!(1);
+            }),
+        ),
+        (
+            "work-unit estimated_minutes negative",
+            Box::new(move |records| {
+                find_record_mut(records, unit_id)["attributes"]["estimated_minutes"] = json!(-1);
+            }),
+        ),
+        (
+            "work-unit estimated_minutes float",
+            Box::new(move |records| {
+                find_record_mut(records, unit_id)["attributes"]["estimated_minutes"] = json!(1.5);
+            }),
+        ),
+        (
+            "work-unit estimated_minutes wrong type",
+            Box::new(move |records| {
+                find_record_mut(records, unit_id)["attributes"]["estimated_minutes"] = json!("30");
+            }),
+        ),
+        (
+            "work-unit time_blocks wrong type",
+            Box::new(move |records| {
+                find_record_mut(records, unit_id)["attributes"]["time_blocks"] = json!({});
+            }),
+        ),
+        (
+            "work-unit time_blocks missing when",
+            Box::new(move |records| {
+                find_record_mut(records, unit_id)["attributes"]["time_blocks"] =
+                    json!([{"availability": "busy"}]);
+            }),
+        ),
+        (
+            "work-unit time_blocks availability invalid enum",
+            Box::new(move |records| {
+                find_record_mut(records, unit_id)["attributes"]["time_blocks"][0]["availability"] =
+                    json!("maybe");
+            }),
+        ),
+        (
+            "work-unit time_blocks when unknown field",
+            Box::new(move |records| {
+                find_record_mut(records, unit_id)["attributes"]["time_blocks"][0]["when"]["extra"] =
+                    json!(true);
+            }),
+        ),
+        (
+            "work-unit workflow_revision wrong type",
+            Box::new(move |records| {
+                find_record_mut(records, unit_id)["attributes"]["workflow_revision"] = json!(42);
+            }),
+        ),
+        (
+            "work-unit deadline missing kind",
+            Box::new(move |records| {
+                find_record_mut(records, unit_id)["attributes"]["deadline"] =
+                    json!({"value": "2026-11-25"});
+            }),
+        ),
+        (
+            "calendar-event missing when",
+            Box::new(move |records| {
+                find_record_mut(records, calendar_id)["attributes"]
+                    .as_object_mut()
+                    .unwrap()
+                    .remove("when");
+            }),
+        ),
+        (
+            "calendar-event when null",
+            Box::new(move |records| {
+                find_record_mut(records, calendar_id)["attributes"]["when"] = json!(null);
+            }),
+        ),
+        (
+            "calendar-event availability invalid enum",
+            Box::new(move |records| {
+                find_record_mut(records, calendar_id)["attributes"]["availability"] =
+                    json!("tentative");
+            }),
+        ),
+        (
+            "calendar-event tags wrong type",
+            Box::new(move |records| {
+                find_record_mut(records, calendar_id)["attributes"]["tags"] = json!({});
+            }),
+        ),
+        (
+            "calendar-event when unknown nested field",
+            Box::new(move |records| {
+                find_record_mut(records, calendar_id)["attributes"]["when"]["extra"] = json!(1);
+            }),
+        ),
+        (
+            "reminder missing schedule",
+            Box::new(move |records| {
+                find_record_mut(records, reminder_id)["attributes"]
+                    .as_object_mut()
+                    .unwrap()
+                    .remove("schedule");
+            }),
+        ),
+        (
+            "reminder schedule invalid kind",
+            Box::new(move |records| {
+                find_record_mut(records, reminder_id)["attributes"]["schedule"] =
+                    json!({"kind": "cron"});
+            }),
+        ),
+        (
+            "reminder once missing at",
+            Box::new(move |records| {
+                find_record_mut(records, reminder_id)["attributes"]["schedule"] =
+                    json!({"kind": "once"});
+            }),
+        ),
+        (
+            "reminder once at wrong type",
+            Box::new(move |records| {
+                find_record_mut(records, reminder_id)["attributes"]["schedule"] = json!({
+                    "kind": "once",
+                    "at": "2026-11-21T09:00:00Z"
+                });
+            }),
+        ),
+        (
+            "reminder once timezone empty",
+            Box::new(move |records| {
+                find_record_mut(records, reminder_id)["attributes"]["schedule"] = json!({
+                    "kind": "once",
+                    "at": {"value": "2026-11-21T09:00:00Z", "timezone": ""}
+                });
+            }),
+        ),
+        (
+            "reminder once at unknown field",
+            Box::new(move |records| {
+                find_record_mut(records, reminder_id)["attributes"]["schedule"] = json!({
+                    "kind": "once",
+                    "at": {
+                        "value": "2026-11-21T09:00:00Z",
+                        "timezone": "UTC",
+                        "extra": true
+                    }
+                });
+            }),
+        ),
+        (
+            "reminder recurring missing rule",
+            Box::new(move |records| {
+                find_record_mut(records, reminder_id)["attributes"]["schedule"] =
+                    json!({"kind": "recurring"});
+            }),
+        ),
+        (
+            "reminder recurring interval zero",
+            Box::new(move |records| {
+                find_record_mut(records, reminder_id)["attributes"]["schedule"] = json!({
+                    "kind": "recurring",
+                    "rule": {
+                        "start": "2026-01-01",
+                        "through": null,
+                        "time": "09:00:00",
+                        "timezone": "UTC",
+                        "frequency": "daily",
+                        "interval": 0,
+                        "dst": {"gap": "skip", "fold": "earlier"}
+                    }
+                });
+            }),
+        ),
+        (
+            "reminder recurring frequency invalid",
+            Box::new(move |records| {
+                find_record_mut(records, reminder_id)["attributes"]["schedule"] = json!({
+                    "kind": "recurring",
+                    "rule": {
+                        "start": "2026-01-01",
+                        "through": null,
+                        "time": "09:00:00",
+                        "timezone": "UTC",
+                        "frequency": "monthly",
+                        "interval": 1,
+                        "dst": {"gap": "skip", "fold": "earlier"}
+                    }
+                });
+            }),
+        ),
+        (
+            "reminder recurring dst invalid",
+            Box::new(move |records| {
+                find_record_mut(records, reminder_id)["attributes"]["schedule"] = json!({
+                    "kind": "recurring",
+                    "rule": {
+                        "start": "2026-01-01",
+                        "through": null,
+                        "time": "09:00:00",
+                        "timezone": "UTC",
+                        "frequency": "daily",
+                        "interval": 1,
+                        "dst": {"gap": "later", "fold": "earlier"}
+                    }
+                });
+            }),
+        ),
+        (
+            "reminder recurring unknown rule field",
+            Box::new(move |records| {
+                find_record_mut(records, reminder_id)["attributes"]["schedule"] = json!({
+                    "kind": "recurring",
+                    "rule": {
+                        "start": "2026-01-01",
+                        "through": null,
+                        "time": "09:00:00",
+                        "timezone": "UTC",
+                        "frequency": "daily",
+                        "interval": 1,
+                        "dst": {"gap": "skip", "fold": "earlier"},
+                        "extra": true
+                    }
+                });
+            }),
+        ),
+        (
+            "inbox missing captured_at",
+            Box::new(move |records| {
+                find_record_mut(records, inbox_id)["attributes"]
+                    .as_object_mut()
+                    .unwrap()
+                    .remove("captured_at");
+            }),
+        ),
+        (
+            "inbox missing tags",
+            Box::new(move |records| {
+                find_record_mut(records, inbox_id)["attributes"]
+                    .as_object_mut()
+                    .unwrap()
+                    .remove("tags");
+            }),
+        ),
+        (
+            "inbox captured_at wrong type",
+            Box::new(move |records| {
+                find_record_mut(records, inbox_id)["attributes"]["captured_at"] = json!(123);
+            }),
+        ),
+        (
+            "inbox captured_at invalid format",
+            Box::new(move |records| {
+                find_record_mut(records, inbox_id)["attributes"]["captured_at"] =
+                    json!("2026-11-20");
+            }),
+        ),
+        (
+            "inbox tags item wrong type",
+            Box::new(move |records| {
+                find_record_mut(records, inbox_id)["attributes"]["tags"] = json!([true]);
+            }),
+        ),
+    ];
+
+    for (name, mutate) in cases.drain(..) {
+        let mut values = records_values(&base_records);
+        mutate(&mut values);
+        let records = render_records(&values);
+        assert_ne!(records, base_records, "mutation for {name} did not match");
+        let error = validate_with_manifest(&base_manifest, &records).unwrap_err();
+        assert_eq!(error.code(), codes::INVALID_RECORD, "{name}: {error}");
+    }
+
+    // Unknown optional attributes are allowed, but they do not mask required
+    // field validation.
+    let mut values = records_values(&base_records);
+    for id in [
+        project_id,
+        task_id,
+        unit_id,
+        calendar_id,
+        reminder_id,
+        inbox_id,
+    ] {
+        find_record_mut(&mut values, id)["attributes"]["future_optional"] =
+            json!({"preserved": true});
+    }
+    let records = render_records(&values);
+    validate_with_manifest(&base_manifest, &records).unwrap();
+    find_record_mut(&mut values, unit_id)["attributes"]
+        .as_object_mut()
+        .unwrap()
+        .remove("status");
+    let records = render_records(&values);
+    let error = validate_with_manifest(&base_manifest, &records).unwrap_err();
+    assert_eq!(error.code(), codes::INVALID_RECORD, "{error}");
+
+    // from_snapshot_dir must reject a digest-valid record with incomplete
+    // attributes without requiring validate_candidate.
+    let mut values = records_values(&base_records);
+    find_record_mut(&mut values, unit_id)["attributes"]
+        .as_object_mut()
+        .unwrap()
+        .remove("status");
+    let records = render_records(&values);
+    let mut manifest = base_manifest.clone();
+    manifest.snapshot_id = manifest.compute_snapshot_id(records.as_bytes()).unwrap();
+    let temp = tempfile::tempdir().unwrap();
+    let snapshot_dir = temp.path().join("invalid-attributes");
+    fs::create_dir(&snapshot_dir).unwrap();
+    fs::write(
+        snapshot_dir.join("manifest.json"),
+        manifest.canonical_bytes().unwrap(),
+    )
+    .unwrap();
+    fs::write(snapshot_dir.join("records.ndjson"), records.as_bytes()).unwrap();
+    let error = read_snapshot_dir(&snapshot_dir).unwrap_err();
+    assert_eq!(error.code(), codes::INVALID_RECORD, "{error}");
+    let error = match ProjectionIndex::from_snapshot_dir(&snapshot_dir) {
+        Ok(_) => panic!("incomplete attributes must be rejected by from_snapshot_dir"),
+        Err(error) => error,
+    };
+    assert_eq!(error.code(), codes::INVALID_RECORD, "{error}");
+}
+
+#[test]
+fn non_canonical_manifest_bytes_are_rejected() {
+    let dir = vectors().join("valid/complete-snapshot");
+    let manifest_bytes = fs::read(dir.join("manifest.json")).unwrap();
+    let records_bytes = fs::read(dir.join("records.ndjson")).unwrap();
+    validate_snapshot_bytes(&manifest_bytes, &records_bytes).unwrap();
+    let text = std::str::from_utf8(&manifest_bytes).unwrap();
+
+    let mut missing_lf = manifest_bytes.clone();
+    missing_lf.pop();
+    let mut extra_lf = manifest_bytes.clone();
+    extra_lf.push(b'\n');
+    let mut trailing_space = manifest_bytes.clone();
+    trailing_space.push(b' ');
+    let mut leading_space = vec![b' '];
+    leading_space.extend_from_slice(&manifest_bytes);
+
+    let reordered = text.replacen(
+        r#"{"contract":"mcbtodo.projection","contract_version":1,"#,
+        r#"{"contract_version":1,"contract":"mcbtodo.projection","#,
+        1,
+    );
+    let spaced = text.replacen(
+        r#""contract":"mcbtodo.projection""#,
+        r#""contract": "mcbtodo.projection""#,
+        1,
+    );
+    let reordered_exporter = text.replacen(
+        r#""exporter":{"name":"mcbtodo","version":"0.1.0"}"#,
+        r#""exporter":{"version":"0.1.0","name":"mcbtodo"}"#,
+        1,
+    );
+    let escaped = text.replacen(
+        r#""contract":"mcbtodo.projection""#,
+        r#""contract":"\u006dcbtodo.projection""#,
+        1,
+    );
+    let cases: Vec<(&str, Vec<u8>)> = vec![
+        ("missing trailing LF", missing_lf),
+        ("extra LF", extra_lf),
+        ("trailing whitespace", trailing_space),
+        ("leading whitespace", leading_space),
+        ("noncanonical inner whitespace", spaced.into_bytes()),
+        ("reordered top-level fields", reordered.into_bytes()),
+        ("reordered exporter fields", reordered_exporter.into_bytes()),
+        ("noncanonical unicode escape", escaped.into_bytes()),
+    ];
+    for (name, bytes) in cases {
+        assert_ne!(bytes, manifest_bytes, "mutation for {name} did not match");
+        let error = validate_snapshot_bytes(&bytes, &records_bytes).unwrap_err();
+        assert_eq!(error.code(), codes::INVALID_MANIFEST, "{name}: {error}");
+    }
+}
+
+#[test]
+fn records_must_be_sorted_by_kind_and_id() {
+    let (base_manifest, base_records) = base_manifest_and_records();
+    let mut values = records_values(&base_records);
+    values.swap(0, 1);
+    let records = render_records(&values);
+    assert_ne!(records, base_records);
+    let error = validate_with_manifest(&base_manifest, &records).unwrap_err();
+    assert_eq!(error.code(), codes::INVALID_RECORD, "{error}");
+
+    let mut manifest = base_manifest.clone();
+    manifest.snapshot_id = manifest.compute_snapshot_id(records.as_bytes()).unwrap();
+    let temp = tempfile::tempdir().unwrap();
+    let snapshot_dir = temp.path().join("unsorted");
+    fs::create_dir(&snapshot_dir).unwrap();
+    fs::write(
+        snapshot_dir.join("manifest.json"),
+        manifest.canonical_bytes().unwrap(),
+    )
+    .unwrap();
+    fs::write(snapshot_dir.join("records.ndjson"), records.as_bytes()).unwrap();
+    let error = read_snapshot_dir(&snapshot_dir).unwrap_err();
+    assert_eq!(error.code(), codes::INVALID_RECORD, "{error}");
+    let error = match ProjectionIndex::from_snapshot_dir(&snapshot_dir) {
+        Ok(_) => panic!("unsorted records must be rejected by from_snapshot_dir"),
+        Err(error) => error,
+    };
+    assert_eq!(error.code(), codes::INVALID_RECORD, "{error}");
+
+    // The contract's duplicate_uuid vector is also unsorted; duplicate
+    // detection must keep reporting duplicate_external_id.
+    let duplicate_dir = vectors().join("invalid/duplicate_uuid");
+    let error = read_snapshot_dir(&duplicate_dir).unwrap_err();
+    assert_eq!(error.code(), codes::DUPLICATE_EXTERNAL_ID, "{error}");
+}
+
+#[test]
 fn temporal_ranges_are_validated_across_manifest_and_records() {
     let (base_manifest, base_records) = base_manifest_and_records();
 

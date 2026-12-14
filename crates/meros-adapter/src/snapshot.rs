@@ -59,6 +59,13 @@ struct DigestView<'a> {
 }
 
 impl Manifest {
+    pub fn canonical_bytes(&self) -> Result<Vec<u8>> {
+        let mut bytes = serde_json::to_vec(self)
+            .map_err(|error| AdapterError::contract(codes::INVALID_MANIFEST, error.to_string()))?;
+        bytes.push(b'\n');
+        Ok(bytes)
+    }
+
     pub fn compute_snapshot_id(&self, records_bytes: &[u8]) -> Result<String> {
         let view = DigestView {
             contract: &self.contract,
@@ -167,12 +174,25 @@ pub fn validate_snapshot_bytes(manifest_bytes: &[u8], records_bytes: &[u8]) -> R
             ),
         ));
     }
+    if manifest.exporter.name.is_empty() || manifest.exporter.version.is_empty() {
+        return Err(AdapterError::contract(
+            codes::INVALID_MANIFEST,
+            "manifest.exporter name and version must be non-empty",
+        ));
+    }
     validate_sources(&manifest.sources).map_err(|message| {
         AdapterError::contract(
             codes::INVALID_MANIFEST,
             format!("manifest.sources {message}"),
         )
     })?;
+    let canonical_manifest = manifest.canonical_bytes()?;
+    if manifest_bytes != canonical_manifest.as_slice() {
+        return Err(AdapterError::contract(
+            codes::INVALID_MANIFEST,
+            "manifest.json must use canonical compact serialization with fixed field order and exactly one trailing LF",
+        ));
+    }
 
     let records_text = std::str::from_utf8(records_bytes)
         .map_err(|error| AdapterError::contract(codes::INVALID_RECORD, error.to_string()))?;
@@ -214,7 +234,7 @@ pub fn validate_snapshot_bytes(manifest_bytes: &[u8], records_bytes: &[u8]) -> R
                 format!("record {} attributes must be an object", raw.id),
             ));
         }
-        validate_record_temporal_fields(kind, &raw.attributes).map_err(|message| {
+        validate_record_attributes(kind, &raw.attributes).map_err(|message| {
             AdapterError::contract(
                 codes::INVALID_RECORD,
                 format!("record {} ({}): {message}", raw.id, kind.as_str()),
@@ -293,6 +313,26 @@ pub fn validate_snapshot_bytes(manifest_bytes: &[u8], records_bytes: &[u8]) -> R
             ));
         }
     }
+    let mut previous_key: Option<(&str, &str)> = None;
+    for (index, record) in records.iter().enumerate() {
+        let key = (record.kind.as_str(), record.id.as_str());
+        if let Some(previous) = previous_key
+            && key <= previous
+        {
+            return Err(AdapterError::contract(
+                codes::INVALID_RECORD,
+                format!(
+                    "records.ndjson line {} is not strictly sorted by (kind, id): {} {} follows {} {}",
+                    index + 1,
+                    key.0,
+                    key.1,
+                    previous.0,
+                    previous.1
+                ),
+            ));
+        }
+        previous_key = Some(key);
+    }
     for record in &records {
         for reference in &record.refs {
             let actual_kind = kinds_by_id.get(&reference.target_id).ok_or_else(|| {
@@ -335,7 +375,7 @@ pub fn validate_snapshot_bytes(manifest_bytes: &[u8], records_bytes: &[u8]) -> R
     Ok(Snapshot { manifest, records })
 }
 
-fn validate_record_temporal_fields(
+fn validate_record_attributes(
     kind: EntityKind,
     attributes: &Value,
 ) -> std::result::Result<(), String> {
@@ -344,28 +384,110 @@ fn validate_record_temporal_fields(
         .ok_or_else(|| "attributes must be an object".to_owned())?;
     let ctx = kind.as_str();
     match kind {
-        EntityKind::Project | EntityKind::Task => {
+        EntityKind::Project => {
+            require_attrs(map, &["status", "active_period", "deadline", "tags"], ctx)?;
+            validate_enum_attr(
+                map,
+                "status",
+                &["planned", "active", "completed", "cancelled", "archived"],
+                ctx,
+            )?;
             validate_optional_span_attr(map, "active_period", ctx)?;
             validate_optional_deadline_attr(map, "deadline", ctx)?;
+            validate_tags(map, "tags", ctx)?;
+        }
+        EntityKind::Task => {
+            require_attrs(
+                map,
+                &["status", "priority", "active_period", "deadline", "tags"],
+                ctx,
+            )?;
+            validate_enum_attr(
+                map,
+                "status",
+                &[
+                    "todo",
+                    "in_progress",
+                    "waiting_review",
+                    "completed",
+                    "cancelled",
+                    "archived",
+                ],
+                ctx,
+            )?;
+            validate_enum_attr(map, "priority", &["low", "normal", "high", "urgent"], ctx)?;
+            validate_optional_span_attr(map, "active_period", ctx)?;
+            validate_optional_deadline_attr(map, "deadline", ctx)?;
+            validate_tags(map, "tags", ctx)?;
         }
         EntityKind::WorkUnit => {
+            require_attrs(
+                map,
+                &[
+                    "status",
+                    "priority",
+                    "estimated_minutes",
+                    "deadline",
+                    "time_blocks",
+                    "workflow_revision",
+                    "tags",
+                ],
+                ctx,
+            )?;
+            validate_enum_attr(
+                map,
+                "status",
+                &[
+                    "todo",
+                    "in_progress",
+                    "waiting_review",
+                    "completed",
+                    "cancelled",
+                ],
+                ctx,
+            )?;
+            validate_enum_attr(map, "priority", &["low", "normal", "high", "urgent"], ctx)?;
+            validate_estimated_minutes(map, ctx)?;
             validate_optional_deadline_attr(map, "deadline", ctx)?;
             validate_time_blocks(map, ctx)?;
+            validate_workflow_revision(map, ctx)?;
+            validate_tags(map, "tags", ctx)?;
         }
         EntityKind::CalendarEvent => {
+            require_attrs(map, &["when", "availability", "tags"], ctx)?;
             let when = map
                 .get("when")
                 .ok_or_else(|| format!("{ctx}.when missing"))?;
             validate_span(when, &format!("{ctx}.when"))?;
+            validate_enum_attr(map, "availability", &["busy", "free"], ctx)?;
+            validate_tags(map, "tags", ctx)?;
         }
-        EntityKind::Reminder => validate_schedule(map, ctx)?,
+        EntityKind::Reminder => {
+            require_attrs(map, &["schedule"], ctx)?;
+            validate_schedule(map, ctx)?;
+        }
         EntityKind::InboxEntry => {
+            require_attrs(map, &["captured_at", "tags"], ctx)?;
             let captured_at = attr_str(map, "captured_at", ctx)?;
             if !is_timestamp(captured_at) {
                 return Err(format!(
                     "{ctx}.captured_at must be an RFC 3339 timestamp: {captured_at:?}"
                 ));
             }
+            validate_tags(map, "tags", ctx)?;
+        }
+    }
+    Ok(())
+}
+
+fn require_attrs(
+    attrs: &Map<String, Value>,
+    required: &[&str],
+    ctx: &str,
+) -> std::result::Result<(), String> {
+    for key in required {
+        if !attrs.contains_key(*key) {
+            return Err(format!("{ctx}.{key} missing"));
         }
     }
     Ok(())
@@ -390,6 +512,87 @@ fn require_object<'a>(
         .ok_or_else(|| format!("{ctx} must be an object"))
 }
 
+fn expect_exact_keys(
+    map: &Map<String, Value>,
+    expected: &[&str],
+    ctx: &str,
+) -> std::result::Result<(), String> {
+    for key in expected {
+        if !map.contains_key(*key) {
+            return Err(format!("{ctx} is missing required field {key:?}"));
+        }
+    }
+    for key in map.keys() {
+        if !expected.contains(&key.as_str()) {
+            return Err(format!("{ctx} contains unknown field {key:?}"));
+        }
+    }
+    Ok(())
+}
+
+fn validate_enum_attr(
+    attrs: &Map<String, Value>,
+    key: &str,
+    allowed: &[&str],
+    ctx: &str,
+) -> std::result::Result<(), String> {
+    let value = attr_str(attrs, key, ctx)?;
+    if allowed.contains(&value) {
+        Ok(())
+    } else {
+        Err(format!("{ctx}.{key} has unsupported value {value:?}"))
+    }
+}
+
+fn validate_tags(
+    attrs: &Map<String, Value>,
+    key: &str,
+    ctx: &str,
+) -> std::result::Result<(), String> {
+    let value = attrs
+        .get(key)
+        .ok_or_else(|| format!("{ctx}.{key} missing"))?;
+    let tags = value
+        .as_array()
+        .ok_or_else(|| format!("{ctx}.{key} must be an array"))?;
+    for (index, tag) in tags.iter().enumerate() {
+        if !tag.is_string() {
+            return Err(format!("{ctx}.{key}[{index}] must be a string"));
+        }
+    }
+    Ok(())
+}
+
+fn validate_estimated_minutes(
+    attrs: &Map<String, Value>,
+    ctx: &str,
+) -> std::result::Result<(), String> {
+    let value = attrs
+        .get("estimated_minutes")
+        .ok_or_else(|| format!("{ctx}.estimated_minutes missing"))?;
+    if value.is_null() || value.as_u64().is_some() {
+        Ok(())
+    } else {
+        Err(format!(
+            "{ctx}.estimated_minutes must be null or a non-negative integer"
+        ))
+    }
+}
+
+fn validate_workflow_revision(
+    attrs: &Map<String, Value>,
+    ctx: &str,
+) -> std::result::Result<(), String> {
+    let value = attrs
+        .get("workflow_revision")
+        .ok_or_else(|| format!("{ctx}.workflow_revision missing"))?;
+    if value.is_null() || value.is_string() {
+        Ok(())
+    } else {
+        Err(format!("{ctx}.workflow_revision must be null or a string"))
+    }
+}
+
 fn validate_optional_span_attr(
     attrs: &Map<String, Value>,
     key: &str,
@@ -409,6 +612,7 @@ fn validate_span(value: &Value, ctx: &str) -> std::result::Result<(), String> {
     let kind = attr_str(map, "kind", ctx)?;
     match kind {
         "date_span" => {
+            expect_exact_keys(map, &["kind", "start", "through"], ctx)?;
             let start = attr_str(map, "start", ctx)?;
             let through = attr_str(map, "through", ctx)?;
             if !is_date(start) || !is_date(through) {
@@ -418,6 +622,7 @@ fn validate_span(value: &Value, ctx: &str) -> std::result::Result<(), String> {
             }
         }
         "date_time_span" => {
+            expect_exact_keys(map, &["kind", "start", "end", "timezone"], ctx)?;
             let start = attr_str(map, "start", ctx)?;
             let end = attr_str(map, "end", ctx)?;
             let timezone = attr_str(map, "timezone", ctx)?;
@@ -454,12 +659,14 @@ fn validate_deadline(value: &Value, ctx: &str) -> std::result::Result<(), String
     let kind = attr_str(map, "kind", ctx)?;
     match kind {
         "date" => {
+            expect_exact_keys(map, &["kind", "value"], ctx)?;
             let value = attr_str(map, "value", ctx)?;
             if !is_date(value) {
                 return Err(format!("{ctx}.value must be a valid YYYY-MM-DD date"));
             }
         }
         "date_time" => {
+            expect_exact_keys(map, &["kind", "value", "timezone"], ctx)?;
             let value = attr_str(map, "value", ctx)?;
             let timezone = attr_str(map, "timezone", ctx)?;
             if !is_timestamp(value) {
@@ -484,11 +691,13 @@ fn validate_time_blocks(attrs: &Map<String, Value>, ctx: &str) -> std::result::R
     for (index, block) in blocks.iter().enumerate() {
         let block_ctx = format!("{ctx}.time_blocks[{index}]");
         let map = require_object(block, &block_ctx)?;
+        expect_exact_keys(map, &["when", "availability"], &block_ctx)?;
         let when_ctx = format!("{block_ctx}.when");
         let when = map
             .get("when")
             .ok_or_else(|| format!("{when_ctx} missing"))?;
         let when_map = require_object(when, &when_ctx)?;
+        expect_exact_keys(when_map, &["start", "end", "timezone"], &when_ctx)?;
         let start = attr_str(when_map, "start", &when_ctx)?;
         let end = attr_str(when_map, "end", &when_ctx)?;
         let timezone = attr_str(when_map, "timezone", &when_ctx)?;
@@ -498,6 +707,7 @@ fn validate_time_blocks(attrs: &Map<String, Value>, ctx: &str) -> std::result::R
         if timezone.is_empty() {
             return Err(format!("{when_ctx}.timezone must be non-empty"));
         }
+        validate_enum_attr(map, "availability", &["busy", "free"], &block_ctx)?;
     }
     Ok(())
 }
@@ -511,9 +721,11 @@ fn validate_schedule(attrs: &Map<String, Value>, ctx: &str) -> std::result::Resu
     let kind = attr_str(map, "kind", &schedule_ctx)?;
     match kind {
         "once" => {
+            expect_exact_keys(map, &["kind", "at"], &schedule_ctx)?;
             let at_ctx = format!("{schedule_ctx}.at");
             let at = map.get("at").ok_or_else(|| format!("{at_ctx} missing"))?;
             let at_map = require_object(at, &at_ctx)?;
+            expect_exact_keys(at_map, &["value", "timezone"], &at_ctx)?;
             let value = attr_str(at_map, "value", &at_ctx)?;
             let timezone = attr_str(at_map, "timezone", &at_ctx)?;
             if !is_timestamp(value) {
@@ -524,11 +736,25 @@ fn validate_schedule(attrs: &Map<String, Value>, ctx: &str) -> std::result::Resu
             }
         }
         "recurring" => {
+            expect_exact_keys(map, &["kind", "rule"], &schedule_ctx)?;
             let rule_ctx = format!("{schedule_ctx}.rule");
             let rule = map
                 .get("rule")
                 .ok_or_else(|| format!("{rule_ctx} missing"))?;
             let rule_map = require_object(rule, &rule_ctx)?;
+            expect_exact_keys(
+                rule_map,
+                &[
+                    "start",
+                    "through",
+                    "time",
+                    "timezone",
+                    "frequency",
+                    "interval",
+                    "dst",
+                ],
+                &rule_ctx,
+            )?;
             let start = attr_str(rule_map, "start", &rule_ctx)?;
             if !is_date(start) {
                 return Err(format!("{rule_ctx}.start must be a valid YYYY-MM-DD date"));
@@ -550,6 +776,20 @@ fn validate_schedule(attrs: &Map<String, Value>, ctx: &str) -> std::result::Resu
             if timezone.is_empty() {
                 return Err(format!("{rule_ctx}.timezone must be non-empty"));
             }
+            validate_enum_attr(rule_map, "frequency", &["daily", "weekly"], &rule_ctx)?;
+            rule_map
+                .get("interval")
+                .and_then(Value::as_u64)
+                .filter(|value| *value >= 1)
+                .ok_or_else(|| format!("{rule_ctx}.interval must be an integer >= 1"))?;
+            let dst_ctx = format!("{rule_ctx}.dst");
+            let dst = rule_map
+                .get("dst")
+                .ok_or_else(|| format!("{dst_ctx} missing"))?;
+            let dst_map = require_object(dst, &dst_ctx)?;
+            expect_exact_keys(dst_map, &["gap", "fold"], &dst_ctx)?;
+            validate_enum_attr(dst_map, "gap", &["skip", "next_valid"], &dst_ctx)?;
+            validate_enum_attr(dst_map, "fold", &["earlier", "later"], &dst_ctx)?;
         }
         other => return Err(format!("{schedule_ctx}: invalid schedule kind {other:?}")),
     }

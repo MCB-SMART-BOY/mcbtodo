@@ -151,6 +151,21 @@ fn export_is_deterministic_and_maps_entities_relations_and_attributes() {
 
     let records = read_records(&first.join("records.ndjson"));
     assert_eq!(records.len(), 8);
+    let mut previous_key: Option<(String, String)> = None;
+    for record in &records {
+        assert!(record["kind"].is_string() && record["id"].is_string());
+        let key = (
+            record["kind"].as_str().unwrap().to_owned(),
+            record["id"].as_str().unwrap().to_owned(),
+        );
+        if let Some(previous) = &previous_key {
+            assert!(
+                previous < &key,
+                "exporter records are not strictly sorted by (kind, id): {previous:?} then {key:?}"
+            );
+        }
+        previous_key = Some(key);
+    }
     let record = |id: &str| {
         records
             .iter()
