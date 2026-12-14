@@ -190,3 +190,43 @@ fn cli_export_reports_contract_codes_for_invalid_documents() {
     assert!(stderr.contains("dangling_ref"), "{stderr}");
     assert!(!snapshot.exists());
 }
+
+#[test]
+fn cli_export_rejects_output_overlapping_the_vault() {
+    let home = tempfile::tempdir().unwrap();
+    let vault = tempfile::tempdir().unwrap();
+    copy_tree(&fixture_vault(), vault.path());
+    let project_before = fs::read(vault.path().join("projects/demo/project.md")).unwrap();
+    let metadata_before = fs::read(vault.path().join(".mcbtodo-vault.json")).unwrap();
+
+    for output in [
+        vault.path().to_path_buf(),
+        vault.path().join("projects"),
+        vault.path().join("new/nested/snapshot"),
+    ] {
+        let result = cli(
+            home.path(),
+            vault.path(),
+            &[
+                "projection",
+                "export",
+                "--output",
+                output.to_str().unwrap(),
+                "--observed-at",
+                "2026-11-20T00:00:00Z",
+            ],
+        );
+        assert!(!result.status.success());
+        let stderr = String::from_utf8_lossy(&result.stderr);
+        assert!(stderr.contains("invalid_snapshot_target"), "{stderr}");
+        assert_eq!(
+            fs::read(vault.path().join("projects/demo/project.md")).unwrap(),
+            project_before
+        );
+        assert_eq!(
+            fs::read(vault.path().join(".mcbtodo-vault.json")).unwrap(),
+            metadata_before
+        );
+    }
+    assert!(!vault.path().join("new").exists());
+}

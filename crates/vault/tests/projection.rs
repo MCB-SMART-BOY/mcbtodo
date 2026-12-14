@@ -372,3 +372,95 @@ fn invalid_vault_metadata_is_rejected_without_overwrite() {
     assert_eq!(fs::read(&metadata).unwrap(), invalid);
     assert!(!snapshot.exists());
 }
+
+#[test]
+fn export_rejects_output_paths_that_overlap_the_vault() {
+    let outer = tempfile::tempdir().unwrap();
+    let vault = outer.path().join("vault");
+    copy_tree(&fixture_vault(), &vault);
+    let before = tree(&vault);
+
+    let overlapping = [
+        ("vault root", vault.clone()),
+        ("existing Vault subdirectory", vault.join("projects")),
+        (
+            "missing Vault subdirectory",
+            vault.join("new/nested/snapshot"),
+        ),
+        ("Vault parent directory", outer.path().to_path_buf()),
+        (
+            "dotdot path resolving inside Vault",
+            vault.join("projects/../calendar"),
+        ),
+        (
+            "dotdot path resolving to Vault root",
+            vault.join("projects/.."),
+        ),
+    ];
+    for (label, output) in overlapping {
+        let error = export_projection(&vault, UTC, &output, Some(observed_at())).unwrap_err();
+        assert_eq!(
+            error.code(),
+            codes::INVALID_SNAPSHOT_TARGET,
+            "{label}: {error}"
+        );
+        assert_eq!(tree(&vault), before, "{label} changed Vault bytes");
+    }
+    assert!(!vault.join("new").exists());
+    assert!(temp_siblings(outer.path()).is_empty());
+
+    // A normal external target still publishes and replaces atomically.
+    let external = tempfile::tempdir().unwrap();
+    let snapshot = external.path().join("snapshot");
+    export_projection(&vault, UTC, &snapshot, Some(observed_at())).unwrap();
+    let first_manifest = fs::read(snapshot.join("manifest.json")).unwrap();
+    let later: DateTime<Utc> = "2026-11-20T01:00:00Z".parse().unwrap();
+    export_projection(&vault, UTC, &snapshot, Some(later)).unwrap();
+    assert_ne!(
+        fs::read(snapshot.join("manifest.json")).unwrap(),
+        first_manifest
+    );
+    assert_eq!(tree(&vault), before);
+    assert!(temp_siblings(external.path()).is_empty());
+}
+
+#[cfg(unix)]
+#[test]
+fn export_rejects_symlinked_output_paths_overlapping_the_vault() {
+    use std::os::unix::fs::symlink;
+
+    let outer = tempfile::tempdir().unwrap();
+    let vault = outer.path().join("vault");
+    copy_tree(&fixture_vault(), &vault);
+    let before = tree(&vault);
+    let links = outer.path().join("links");
+    fs::create_dir(&links).unwrap();
+    symlink(&vault, links.join("vault-root")).unwrap();
+    symlink(vault.join("projects"), links.join("projects")).unwrap();
+    let symlinked_parent = outer.path().join("vault-parent-link");
+    symlink(&vault, &symlinked_parent).unwrap();
+
+    let overlapping = [
+        ("symlink to Vault root", links.join("vault-root")),
+        ("symlink inside Vault", links.join("projects")),
+        (
+            "missing target through symlink to Vault root",
+            symlinked_parent.join("new-snapshot"),
+        ),
+        (
+            "path through symlink to Vault root",
+            links.join("vault-root/calendar"),
+        ),
+    ];
+    for (label, output) in overlapping {
+        let error = export_projection(&vault, UTC, &output, Some(observed_at())).unwrap_err();
+        assert_eq!(
+            error.code(),
+            codes::INVALID_SNAPSHOT_TARGET,
+            "{label}: {error}"
+        );
+        assert_eq!(tree(&vault), before, "{label} changed Vault bytes");
+    }
+    assert!(!vault.join("new-snapshot").exists());
+    assert!(links.join("vault-root").is_symlink());
+}

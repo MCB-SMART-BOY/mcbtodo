@@ -340,6 +340,7 @@ pub fn export_projection(
     observed_at: Option<DateTime<Utc>>,
 ) -> Result<ExportReceipt, ProjectionError> {
     let root = canonical_vault_root(root)?;
+    validate_output_target(&root, output)?;
     let vault_id = read_vault_id_from(&root)?;
     let observed_at = observed_at.unwrap_or_else(Utc::now);
     let observed_at = observed_at.to_rfc3339_opts(SecondsFormat::AutoSi, true);
@@ -394,6 +395,76 @@ pub fn export_projection(
         record_count,
         output: output.to_owned(),
     })
+}
+
+/// Canonicalize an output path even when its final components do not exist yet.
+///
+/// Existing components are resolved through symlinks; components below the
+/// first missing segment are appended lexically, matching how `create_dir_all`
+/// and the publish step will resolve the target.
+fn canonicalize_output_path(output: &Path) -> io::Result<PathBuf> {
+    let absolute = if output.is_absolute() {
+        output.to_path_buf()
+    } else {
+        std::env::current_dir()?.join(output)
+    };
+    let mut resolved = PathBuf::new();
+    let mut missing = false;
+    for component in absolute.components() {
+        match component {
+            Component::Prefix(prefix) => resolved.push(prefix.as_os_str()),
+            Component::RootDir => resolved.push(component.as_os_str()),
+            Component::CurDir => {}
+            Component::ParentDir => {
+                resolved.pop();
+                if missing && fs::symlink_metadata(&resolved).is_ok() {
+                    resolved = fs::canonicalize(&resolved)?;
+                    missing = false;
+                }
+            }
+            Component::Normal(part) => {
+                if missing {
+                    resolved.push(part);
+                } else {
+                    let candidate = resolved.join(part);
+                    match fs::symlink_metadata(&candidate) {
+                        Ok(_) => resolved = fs::canonicalize(&candidate)?,
+                        Err(error) if error.kind() == io::ErrorKind::NotFound => {
+                            missing = true;
+                            resolved.push(part);
+                        }
+                        Err(error) => return Err(error),
+                    }
+                }
+            }
+        }
+    }
+    Ok(resolved)
+}
+
+fn validate_output_target(root: &Path, output: &Path) -> Result<(), ProjectionError> {
+    let canonical_output = canonicalize_output_path(output).map_err(|error| {
+        ProjectionError::io(
+            codes::INVALID_SNAPSHOT_TARGET,
+            "resolving snapshot output target",
+            output,
+            error,
+        )
+    })?;
+    if canonical_output == root
+        || canonical_output.starts_with(root)
+        || root.starts_with(&canonical_output)
+    {
+        return Err(ProjectionError::new(
+            codes::INVALID_SNAPSHOT_TARGET,
+            format!(
+                "snapshot output target {} overlaps Vault directory {}",
+                output.display(),
+                root.display()
+            ),
+        ));
+    }
+    Ok(())
 }
 
 fn canonical_vault_root(root: &Path) -> Result<PathBuf, ProjectionError> {
@@ -945,7 +1016,7 @@ fn publish_snapshot(output: &Path, manifest: &[u8], records: &[u8]) -> Result<()
     })?;
 
     if fs::symlink_metadata(output).is_ok() {
-        exchange_directories(staged.path(), output).map_err(|error| {
+        replace_existing_snapshot(staged.path(), output).map_err(|error| {
             ProjectionError::io(
                 codes::SNAPSHOT_PUBLISH_FAILED,
                 "publishing snapshot at",
@@ -1017,17 +1088,90 @@ fn sync_directory(_path: &Path) -> io::Result<()> {
 }
 
 #[cfg(any(target_os = "linux", target_os = "android", target_vendor = "apple"))]
-fn exchange_directories(from: &Path, to: &Path) -> io::Result<()> {
+fn replace_existing_snapshot(from: &Path, to: &Path) -> io::Result<()> {
     use rustix::fs::{CWD, RenameFlags, renameat_with};
     renameat_with(CWD, from, CWD, to, RenameFlags::EXCHANGE).map_err(Into::into)
 }
 
 #[cfg(not(any(target_os = "linux", target_os = "android", target_vendor = "apple")))]
-fn exchange_directories(_from: &Path, _to: &Path) -> io::Result<()> {
+fn replace_existing_snapshot(from: &Path, to: &Path) -> io::Result<()> {
+    replace_directory_with_backup(from, to)
+}
+
+/// Portable replacement for targets without atomic directory exchange.
+///
+/// Moves the existing directory to a sibling backup, renames the staged
+/// snapshot into place, and removes the backup after success. If either rename
+/// fails, the previous directory is restored; if restoring itself fails, the
+/// previous directory remains at the backup path and the error reports it.
+#[cfg(any(
+    test,
+    not(any(target_os = "linux", target_os = "android", target_vendor = "apple"))
+))]
+fn replace_directory_with_backup(from: &Path, to: &Path) -> io::Result<()> {
+    let backup = unique_backup_path(to)?;
+    replace_directory_with_backup_at(from, to, &backup, |source, destination| {
+        fs::rename(source, destination)
+    })
+}
+
+#[cfg(any(
+    test,
+    not(any(target_os = "linux", target_os = "android", target_vendor = "apple"))
+))]
+fn unique_backup_path(output: &Path) -> io::Result<PathBuf> {
+    use std::sync::atomic::{AtomicU64, Ordering};
+
+    static NEXT_BACKUP: AtomicU64 = AtomicU64::new(0);
+    let parent = output
+        .parent()
+        .filter(|path| !path.as_os_str().is_empty())
+        .unwrap_or_else(|| Path::new("."));
+    for _ in 0..100 {
+        let id = NEXT_BACKUP.fetch_add(1, Ordering::Relaxed);
+        let candidate = parent.join(format!(
+            ".mcbtodo-projection-backup-{}-{id}",
+            std::process::id()
+        ));
+        match fs::symlink_metadata(&candidate) {
+            Ok(_) => continue,
+            Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(candidate),
+            Err(error) => return Err(error),
+        }
+    }
     Err(io::Error::new(
-        io::ErrorKind::Unsupported,
-        "atomic snapshot directory exchange is unavailable on this platform",
+        io::ErrorKind::AlreadyExists,
+        "could not allocate a snapshot backup path",
     ))
+}
+
+#[cfg(any(
+    test,
+    not(any(target_os = "linux", target_os = "android", target_vendor = "apple"))
+))]
+fn replace_directory_with_backup_at(
+    from: &Path,
+    to: &Path,
+    backup: &Path,
+    mut rename: impl FnMut(&Path, &Path) -> io::Result<()>,
+) -> io::Result<()> {
+    rename(to, backup)?;
+    if let Err(replace_error) = rename(from, to) {
+        return match rename(backup, to) {
+            Ok(()) => Err(replace_error),
+            Err(restore_error) => Err(io::Error::new(
+                replace_error.kind(),
+                format!(
+                    "failed to publish new snapshot at {}: {replace_error}; failed to restore previous snapshot from {}: {restore_error}; previous snapshot remains at {}",
+                    to.display(),
+                    backup.display(),
+                    backup.display()
+                ),
+            )),
+        };
+    }
+    let _ = fs::remove_dir_all(backup);
+    Ok(())
 }
 
 #[cfg(any(target_os = "linux", target_os = "android", target_vendor = "apple"))]
@@ -1070,6 +1214,94 @@ mod tests {
         )
         .unwrap();
         root
+    }
+
+    #[test]
+    fn portable_snapshot_replacement_swaps_and_cleans_backup() {
+        let parent = tempfile::tempdir().unwrap();
+        let staged = parent.path().join("staged");
+        let snapshot = parent.path().join("snapshot");
+        fs::create_dir(&staged).unwrap();
+        fs::write(staged.join("new.txt"), b"new").unwrap();
+        fs::create_dir(&snapshot).unwrap();
+        fs::write(snapshot.join("old.txt"), b"old").unwrap();
+
+        replace_directory_with_backup(&staged, &snapshot).unwrap();
+        assert_eq!(fs::read(snapshot.join("new.txt")).unwrap(), b"new");
+        assert!(!snapshot.join("old.txt").exists());
+        assert!(!staged.exists());
+        let backups: Vec<_> = fs::read_dir(parent.path())
+            .unwrap()
+            .filter_map(|entry| {
+                let path = entry.unwrap().path();
+                path.file_name()
+                    .and_then(|name| name.to_str())
+                    .is_some_and(|name| name.starts_with(".mcbtodo-projection-backup-"))
+                    .then_some(path)
+            })
+            .collect();
+        assert!(backups.is_empty(), "left backup directories: {backups:?}");
+    }
+
+    #[test]
+    fn portable_snapshot_replacement_restores_previous_on_rename_failure() {
+        let parent = tempfile::tempdir().unwrap();
+        let staged = parent.path().join("staged");
+        let snapshot = parent.path().join("snapshot");
+        fs::create_dir(&staged).unwrap();
+        fs::write(staged.join("new.txt"), b"new").unwrap();
+        fs::create_dir(&snapshot).unwrap();
+        fs::write(snapshot.join("old.txt"), b"old").unwrap();
+        let backup = parent.path().join("backup");
+
+        // Failure moving the staged directory into place restores the old one.
+        let mut calls = 0;
+        let error =
+            replace_directory_with_backup_at(&staged, &snapshot, &backup, |source, destination| {
+                calls += 1;
+                if calls == 2 {
+                    Err(io::Error::other("simulated publish failure"))
+                } else {
+                    fs::rename(source, destination)
+                }
+            })
+            .unwrap_err();
+        assert!(error.to_string().contains("simulated publish failure"));
+        assert_eq!(calls, 3);
+        assert_eq!(fs::read(snapshot.join("old.txt")).unwrap(), b"old");
+        assert!(!snapshot.join("new.txt").exists());
+        assert_eq!(fs::read(staged.join("new.txt")).unwrap(), b"new");
+        assert!(!backup.exists());
+
+        // Failure moving the old directory to backup leaves the old snapshot.
+        let mut calls = 0;
+        let error = replace_directory_with_backup_at(&staged, &snapshot, &backup, |_, _| {
+            calls += 1;
+            Err(io::Error::other("simulated backup failure"))
+        })
+        .unwrap_err();
+        assert!(error.to_string().contains("simulated backup failure"));
+        assert_eq!(calls, 1);
+        assert_eq!(fs::read(snapshot.join("old.txt")).unwrap(), b"old");
+        assert!(!backup.exists());
+
+        // If both publish and restore fail, the previous snapshot stays at backup.
+        let mut calls = 0;
+        let error =
+            replace_directory_with_backup_at(&staged, &snapshot, &backup, |source, destination| {
+                calls += 1;
+                if calls == 1 {
+                    fs::rename(source, destination)
+                } else {
+                    Err(io::Error::other("simulated rename failure"))
+                }
+            })
+            .unwrap_err();
+        assert!(error.to_string().contains("previous snapshot remains at"));
+        assert_eq!(calls, 3);
+        assert!(backup.join("old.txt").is_file());
+        assert!(!snapshot.exists());
+        assert_eq!(fs::read(staged.join("new.txt")).unwrap(), b"new");
     }
 
     #[test]
