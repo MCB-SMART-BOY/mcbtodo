@@ -53,6 +53,7 @@ mcbtodo-daemon --worker-slots 2
 | `~/.config/mcbtodo/codex.toml` | 可选 Codex Provider 配置。包含受保护的可执行路径、能力、指令和输出 schema。 |
 | `~/.config/mcbtodo/keymap.toml` | 可选 TUI 键位覆盖，可在设置页中编辑。未创建时使用内置默认键位。 |
 | `~/.mcbtodo/vault/` | 默认 Vault，存放可直接编辑的 Markdown。 |
+| `~/.mcbtodo/vault/.mcbtodo-vault.json` | 显式初始化并持久化的 Vault 身份，供只读投影快照导出使用；不根据目录路径生成。 |
 | `~/.mcbtodo/state/` | 计时和工作流 SQLite 状态、提案队列、工作流 revision 快照、进程锁与 Unix socket。工作流产物保存在工作流 SQLite 状态中。 |
 | `~/.mcbtodo/cache/agents/` | 由 `xtask` 生成的 AI 上下文与固定摘要的下载缓存。 |
 
@@ -244,6 +245,20 @@ Linux 上可运行 `mcbtodo doctor --json` 查看 `agent_policy` 检查和配置
 `mcbtodo workflow schedule dependency <下游发布摘要> <上游发布摘要> [--id UUID]` 为上游之后的每次成功排队一个下游运行。同一规则和上游运行 UUID 只处理一次。`workflow inspect` 的 `source_run_id` 指向触发该运行的上游，`workflow schedule disable` 停止后续触发，已排队的运行继续保留。每个上游版本最多有 16 条启用的依赖规则。级联最多延伸 8 层，每个根运行最多产生 128 个下游运行，同一链路内不会再次访问已经运行过的版本。`workflow schedule inspect` 的 `cascade_skipped` 统计被这些级联保护跳过的次数。
 
 `mcbtodo workflow schedule work-unit-completed <发布摘要> <WorkUnit UUID> [--id UUID]` 订阅默认 Vault 中指定 WorkUnit 的后续完成事件。规则以注册时读取的最后一个已提交事件为起点，使用相同 `--id` 重试会保留原起点。守护进程重启后继续读取，即使事件在离线期间写入。在保留的运行数据库中，每条规则对每个事件 UUID 最多排队一次，`workflow inspect` 的 `source_event_id` 指向原始事件 UUID。已有历史事件、手动编辑 Markdown 状态和对已完成节点补证据均不会触发此规则。禁用规则后，已排队的运行继续保留。
+
+## 只读投影快照
+
+`mcbtodo projection` 以只读方式导出 Vault 六类文档的完整静态图投影，供独立消费者读取。契约规范、JSON Schema、完整样例和一致性向量见 [只读投影快照契约 v1](docs/contracts/mcbtodo-projection-v1.md)。导出器不依赖 Meros，不写 Vault 业务文档或 SQLite，也不包含 Meros ID、Markdown 正文、证据、recurrence 展开、执行态、通知或完成事件日志。
+
+Vault 身份必须先在所选 Vault 中显式初始化，写入独立元数据文件 `.mcbtodo-vault.json`；导出本身不会自动创建它。
+
+```sh
+mcbtodo --vault tests/fixtures/projection-vault --timezone UTC projection init-vault-id
+mcbtodo --vault tests/fixtures/projection-vault --timezone UTC projection export \
+  --output /tmp/mcbtodo-snapshot --observed-at 2026-11-20T00:00:00Z
+```
+
+`projection export --output <DIR>` 读取时尽量获取现存 `.mcbtodo-vault.lock` 共享锁，读取前后复核文档集合与摘要；若编辑过程中发生变化，会在有限次重试后以 `unstable_vault` 失败。快照先写入输出目录同父目录的临时目录，校验完整后原子发布；失败不会留下半成品或破坏已有旧快照。`--observed-at` 使用 RFC 3339 并规范化为 UTC；省略时取当前 UTC 时间，因此相同内容重复导出应传入相同观察时间以获得相同 `snapshot_id`。错误诊断包含契约诊断码（如 `missing_vault_id`、`duplicate_external_id`、`dangling_ref`、`snapshot_digest_mismatch`）。
 
 ## MCP 提案与备份
 

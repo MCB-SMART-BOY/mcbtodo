@@ -28,6 +28,9 @@ implementation and its tests, then update the affected documents together.
 - [Storage and sync model](storage-and-sync.md): data authority,
   transaction and recovery rules, private backup, and manual completion-event
   exchange.
+- [Read-only projection snapshot contract v1](contracts/mcbtodo-projection-v1.md):
+  versioned read-only Vault snapshot format, entity/relation mapping, schemas,
+  examples, and consistency vectors used by independent consumers.
 - [Focus reports](focus-reports.md): timer report semantics and output formats.
 - [Systemd deployment](../deploy/systemd/README.md): Linux user-service
   installation and diagnostics.

@@ -12,6 +12,31 @@ This review traced the checked-out source. The CI runs and smoke results
 recorded below retain their original scope and dates. The current route and
 platform summary lives in the [architecture overview](architecture.md).
 
+### Read-only projection snapshot contract and exporter (2026-12-15)
+
+The v1 read-only projection contract, JSON Schema, complete example, and
+consistency vectors are in
+[docs/contracts](contracts/mcbtodo-projection-v1.md). `mcbtodo-vault::projection`
+exports the six Vault document kinds through the existing `Vault::load`
+validation, acquires a shared lock only on an already existing
+`.mcbtodo-vault.lock`, verifies document paths and exact source revisions with
+bounded retries, and atomically publishes `manifest.json` and `records.ndjson`.
+It never writes business Markdown or displays SQLite execution state, and Vault
+identity requires explicit `projection init-vault-id`. Tests cover fixture
+export matching the committed example byte-for-byte, deterministic repeated
+export, change detection, duplicate/dangling/invalid-metadata rejection without
+publishing, atomic replacement preservation, explicit identity initialization,
+lock cooperation, retry/failure on unstable reads, JSON Schema validation of
+example/vectors, and expected invalid-vector diagnostics. CLI integration tests
+cover the explicit command and diagnostic codes.
+
+On Linux AArch64 with Rust 1.100.1, `cargo xtask check` passed all formatting,
+clippy and workspace tests; `cargo test --locked --workspace` reported 757
+passed and 0 failed; `cargo xtask agent validate` reported the registry valid;
+and `cargo run --locked -- --vault examples/vault --timezone Asia/Shanghai validate`
+reported the example Vault valid. The phase 2 independent Meros consumer
+prototype is not part of this change and remains unverified.
+
 ### Graph dependency commands (2026-11-23)
 
 `a` and `:graph add-dependency` produce the same review for the selected

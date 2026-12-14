@@ -1,0 +1,432 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "urn:mcbtodo:projection:record:v1",
+  "title": "mcbtodo read-only projection NDJSON record v1",
+  "oneOf": [
+    { "$ref": "#/$defs/projectRecord" },
+    { "$ref": "#/$defs/taskRecord" },
+    { "$ref": "#/$defs/workUnitRecord" },
+    { "$ref": "#/$defs/calendarEventRecord" },
+    { "$ref": "#/$defs/reminderRecord" },
+    { "$ref": "#/$defs/inboxEntryRecord" }
+  ],
+  "$defs": {
+    "uuid": {
+      "type": "string",
+      "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$"
+    },
+    "date": {
+      "type": "string",
+      "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}$"
+    },
+    "timestamp": {
+      "type": "string",
+      "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}(\\.[0-9]+)?(Z|[+-][0-9]{2}:[0-9]{2})$"
+    },
+    "tags": {
+      "type": "array",
+      "items": {
+        "type": "string"
+      }
+    },
+    "dateSpan": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["kind", "start", "through"],
+      "properties": {
+        "kind": { "const": "date_span" },
+        "start": { "$ref": "#/$defs/date" },
+        "through": { "$ref": "#/$defs/date" }
+      }
+    },
+    "dateTimeSpan": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["kind", "start", "end", "timezone"],
+      "properties": {
+        "kind": { "const": "date_time_span" },
+        "start": { "$ref": "#/$defs/timestamp" },
+        "end": { "$ref": "#/$defs/timestamp" },
+        "timezone": { "type": "string", "minLength": 1 }
+      }
+    },
+    "span": {
+      "oneOf": [
+        { "$ref": "#/$defs/dateSpan" },
+        { "$ref": "#/$defs/dateTimeSpan" }
+      ]
+    },
+    "dateDeadline": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["kind", "value"],
+      "properties": {
+        "kind": { "const": "date" },
+        "value": { "$ref": "#/$defs/date" }
+      }
+    },
+    "dateTimeDeadline": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["kind", "value", "timezone"],
+      "properties": {
+        "kind": { "const": "date_time" },
+        "value": { "$ref": "#/$defs/timestamp" },
+        "timezone": { "type": "string", "minLength": 1 }
+      }
+    },
+    "deadline": {
+      "oneOf": [
+        { "$ref": "#/$defs/dateDeadline" },
+        { "$ref": "#/$defs/dateTimeDeadline" }
+      ]
+    },
+    "nullableDeadline": {
+      "oneOf": [
+        { "type": "null" },
+        { "$ref": "#/$defs/deadline" }
+      ]
+    },
+    "nullableSpan": {
+      "oneOf": [
+        { "type": "null" },
+        { "$ref": "#/$defs/span" }
+      ]
+    },
+    "timeBlock": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["when", "availability"],
+      "properties": {
+        "when": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["start", "end", "timezone"],
+          "properties": {
+            "start": { "$ref": "#/$defs/timestamp" },
+            "end": { "$ref": "#/$defs/timestamp" },
+            "timezone": { "type": "string", "minLength": 1 }
+          }
+        },
+        "availability": {
+          "type": "string",
+          "enum": ["busy", "free"]
+        }
+      }
+    },
+    "zonedMoment": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["value", "timezone"],
+      "properties": {
+        "value": { "$ref": "#/$defs/timestamp" },
+        "timezone": { "type": "string", "minLength": 1 }
+      }
+    },
+    "dstPolicy": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["gap", "fold"],
+      "properties": {
+        "gap": { "type": "string", "enum": ["skip", "next_valid"] },
+        "fold": { "type": "string", "enum": ["earlier", "later"] }
+      }
+    },
+    "recurrenceRule": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["start", "through", "time", "timezone", "frequency", "interval", "dst"],
+      "properties": {
+        "start": { "$ref": "#/$defs/date" },
+        "through": {
+          "oneOf": [
+            { "type": "null" },
+            { "$ref": "#/$defs/date" }
+          ]
+        },
+        "time": {
+          "type": "string",
+          "pattern": "^[0-9]{2}:[0-9]{2}:[0-9]{2}$"
+        },
+        "timezone": { "type": "string", "minLength": 1 },
+        "frequency": { "type": "string", "enum": ["daily", "weekly"] },
+        "interval": { "type": "integer", "minimum": 1 },
+        "dst": { "$ref": "#/$defs/dstPolicy" }
+      }
+    },
+    "reminderSchedule": {
+      "oneOf": [
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["kind", "at"],
+          "properties": {
+            "kind": { "const": "once" },
+            "at": { "$ref": "#/$defs/zonedMoment" }
+          }
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["kind", "rule"],
+          "properties": {
+            "kind": { "const": "recurring" },
+            "rule": { "$ref": "#/$defs/recurrenceRule" }
+          }
+        }
+      ]
+    },
+    "projectRef": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["rel", "target_kind", "target_id"],
+      "properties": {
+        "rel": { "const": "project" },
+        "target_kind": { "const": "mcbtodo.project/v1" },
+        "target_id": { "$ref": "#/$defs/uuid" }
+      }
+    },
+    "parentTaskRef": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["rel", "target_kind", "target_id"],
+      "properties": {
+        "rel": { "const": "parent_task" },
+        "target_kind": { "const": "mcbtodo.task/v1" },
+        "target_id": { "$ref": "#/$defs/uuid" }
+      }
+    },
+    "dependsOnRef": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["rel", "target_kind", "target_id"],
+      "properties": {
+        "rel": { "const": "depends_on" },
+        "target_kind": { "const": "mcbtodo.work-unit/v1" },
+        "target_id": { "$ref": "#/$defs/uuid" }
+      }
+    },
+    "templateRef": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["rel", "target_kind", "target_id"],
+      "properties": {
+        "rel": { "const": "template" },
+        "target_kind": { "const": "mcbtodo.task/v1" },
+        "target_id": { "$ref": "#/$defs/uuid" }
+      }
+    },
+    "targetRef": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["rel", "target_kind", "target_id"],
+      "properties": {
+        "rel": { "const": "target" },
+        "target_kind": {
+          "type": "string",
+          "enum": ["mcbtodo.task/v1", "mcbtodo.work-unit/v1"]
+        },
+        "target_id": { "$ref": "#/$defs/uuid" }
+      }
+    },
+    "projectRecord": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["kind", "id", "attributes", "refs"],
+      "properties": {
+        "kind": { "const": "mcbtodo.project/v1" },
+        "id": { "$ref": "#/$defs/uuid" },
+        "attributes": {
+          "type": "object",
+          "additionalProperties": true,
+          "required": ["status", "active_period", "deadline", "tags"],
+          "properties": {
+            "status": {
+              "type": "string",
+              "enum": ["planned", "active", "completed", "cancelled", "archived"]
+            },
+            "active_period": { "$ref": "#/$defs/nullableSpan" },
+            "deadline": { "$ref": "#/$defs/nullableDeadline" },
+            "tags": { "$ref": "#/$defs/tags" }
+          }
+        },
+        "refs": {
+          "type": "array",
+          "maxItems": 0,
+          "items": { "type": "object" }
+        }
+      }
+    },
+    "taskRecord": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["kind", "id", "attributes", "refs"],
+      "properties": {
+        "kind": { "const": "mcbtodo.task/v1" },
+        "id": { "$ref": "#/$defs/uuid" },
+        "attributes": {
+          "type": "object",
+          "additionalProperties": true,
+          "required": ["status", "priority", "active_period", "deadline", "tags"],
+          "properties": {
+            "status": {
+              "type": "string",
+              "enum": ["todo", "in_progress", "waiting_review", "completed", "cancelled", "archived"]
+            },
+            "priority": {
+              "type": "string",
+              "enum": ["low", "normal", "high", "urgent"]
+            },
+            "active_period": { "$ref": "#/$defs/nullableSpan" },
+            "deadline": { "$ref": "#/$defs/nullableDeadline" },
+            "tags": { "$ref": "#/$defs/tags" }
+          }
+        },
+        "refs": {
+          "type": "array",
+          "minItems": 1,
+          "maxItems": 2,
+          "items": {
+            "oneOf": [
+              { "$ref": "#/$defs/projectRef" },
+              { "$ref": "#/$defs/templateRef" }
+            ]
+          }
+        }
+      }
+    },
+    "workUnitRecord": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["kind", "id", "attributes", "refs"],
+      "properties": {
+        "kind": { "const": "mcbtodo.work-unit/v1" },
+        "id": { "$ref": "#/$defs/uuid" },
+        "attributes": {
+          "type": "object",
+          "additionalProperties": true,
+          "required": [
+            "status",
+            "priority",
+            "estimated_minutes",
+            "deadline",
+            "time_blocks",
+            "workflow_revision",
+            "tags"
+          ],
+          "properties": {
+            "status": {
+              "type": "string",
+              "enum": ["todo", "in_progress", "waiting_review", "completed", "cancelled"]
+            },
+            "priority": {
+              "type": "string",
+              "enum": ["low", "normal", "high", "urgent"]
+            },
+            "estimated_minutes": {
+              "oneOf": [
+                { "type": "null" },
+                { "type": "integer", "minimum": 0 }
+              ]
+            },
+            "deadline": { "$ref": "#/$defs/nullableDeadline" },
+            "time_blocks": {
+              "type": "array",
+              "items": { "$ref": "#/$defs/timeBlock" }
+            },
+            "workflow_revision": {
+              "oneOf": [
+                { "type": "null" },
+                { "type": "string" }
+              ]
+            },
+            "tags": { "$ref": "#/$defs/tags" }
+          }
+        },
+        "refs": {
+          "type": "array",
+          "minItems": 2,
+          "items": {
+            "oneOf": [
+              { "$ref": "#/$defs/projectRef" },
+              { "$ref": "#/$defs/parentTaskRef" },
+              { "$ref": "#/$defs/dependsOnRef" }
+            ]
+          }
+        }
+      }
+    },
+    "calendarEventRecord": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["kind", "id", "attributes", "refs"],
+      "properties": {
+        "kind": { "const": "mcbtodo.calendar-event/v1" },
+        "id": { "$ref": "#/$defs/uuid" },
+        "attributes": {
+          "type": "object",
+          "additionalProperties": true,
+          "required": ["when", "availability", "tags"],
+          "properties": {
+            "when": { "$ref": "#/$defs/span" },
+            "availability": {
+              "type": "string",
+              "enum": ["busy", "free"]
+            },
+            "tags": { "$ref": "#/$defs/tags" }
+          }
+        },
+        "refs": {
+          "type": "array",
+          "maxItems": 0,
+          "items": { "type": "object" }
+        }
+      }
+    },
+    "reminderRecord": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["kind", "id", "attributes", "refs"],
+      "properties": {
+        "kind": { "const": "mcbtodo.reminder/v1" },
+        "id": { "$ref": "#/$defs/uuid" },
+        "attributes": {
+          "type": "object",
+          "additionalProperties": true,
+          "required": ["schedule"],
+          "properties": {
+            "schedule": { "$ref": "#/$defs/reminderSchedule" }
+          }
+        },
+        "refs": {
+          "type": "array",
+          "maxItems": 1,
+          "items": { "$ref": "#/$defs/targetRef" }
+        }
+      }
+    },
+    "inboxEntryRecord": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["kind", "id", "attributes", "refs"],
+      "properties": {
+        "kind": { "const": "mcbtodo.inbox-entry/v1" },
+        "id": { "$ref": "#/$defs/uuid" },
+        "attributes": {
+          "type": "object",
+          "additionalProperties": true,
+          "required": ["captured_at", "tags"],
+          "properties": {
+            "captured_at": { "$ref": "#/$defs/timestamp" },
+            "tags": { "$ref": "#/$defs/tags" }
+          }
+        },
+        "refs": {
+          "type": "array",
+          "maxItems": 1,
+          "items": { "$ref": "#/$defs/projectRef" }
+        }
+      }
+    }
+  }
+}

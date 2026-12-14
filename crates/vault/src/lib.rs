@@ -1,5 +1,6 @@
 mod document;
 mod persistence;
+pub mod projection;
 mod watch;
 
 pub use mcbtodo_storage_sqlite::completion_journal::CompletionEventRecord;

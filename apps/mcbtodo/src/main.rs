@@ -4,6 +4,7 @@ mod doctor;
 mod focus_report;
 mod ical_import;
 mod mcp;
+mod projection_cli;
 mod proposal_cli;
 mod vault_cli;
 mod workflow;
@@ -119,6 +120,11 @@ enum Command {
     Proposal {
         #[command(subcommand)]
         command: proposal_cli::Command,
+    },
+    /// Initialize Vault identity and export read-only projection snapshots.
+    Projection {
+        #[command(subcommand)]
+        command: projection_cli::Command,
     },
     /// Back up the configured workspace while mcbtodo-daemon is stopped.
     Backup { destination: PathBuf },
@@ -272,6 +278,10 @@ fn run(cli: Cli) -> Result<()> {
         Command::Proposal { command } => {
             let (root, timezone) = location.resolve(&paths)?;
             proposal_cli::run(command, &root, timezone, &paths)?;
+        }
+        Command::Projection { command } => {
+            let (root, timezone) = location.resolve(&paths)?;
+            projection_cli::run(command, &root, timezone)?;
         }
         Command::Backup { destination } => {
             ensure!(
