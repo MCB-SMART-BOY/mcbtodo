@@ -6,7 +6,7 @@
 //! snapshot digest. Other domain-level attribute validation remains the
 //! exporter's responsibility.
 
-use std::{collections::BTreeMap, fs, path::Path};
+use std::{cmp::Ordering, collections::BTreeMap, fs, path::Path};
 
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
@@ -620,6 +620,11 @@ fn validate_span(value: &Value, ctx: &str) -> std::result::Result<(), String> {
                     "{ctx}: date_span start/through must be valid YYYY-MM-DD dates"
                 ));
             }
+            if start > through {
+                return Err(format!(
+                    "{ctx}: date_span start {start} must not be after through {through}"
+                ));
+            }
         }
         "date_time_span" => {
             expect_exact_keys(map, &["kind", "start", "end", "timezone"], ctx)?;
@@ -630,6 +635,19 @@ fn validate_span(value: &Value, ctx: &str) -> std::result::Result<(), String> {
                 return Err(format!(
                     "{ctx}: date_time_span start/end must be RFC 3339 timestamps"
                 ));
+            }
+            match compare_timestamps(start, end) {
+                Some(Ordering::Greater) => {
+                    return Err(format!(
+                        "{ctx}: date_time_span start {start} must not be after end {end}"
+                    ));
+                }
+                Some(_) => {}
+                None => {
+                    return Err(format!(
+                        "{ctx}: date_time_span start/end must be comparable RFC 3339 timestamps"
+                    ));
+                }
             }
             if timezone.is_empty() {
                 return Err(format!("{ctx}.timezone must be non-empty"));
@@ -704,6 +722,19 @@ fn validate_time_blocks(attrs: &Map<String, Value>, ctx: &str) -> std::result::R
         if !is_timestamp(start) || !is_timestamp(end) {
             return Err(format!("{when_ctx} start/end must be RFC 3339 timestamps"));
         }
+        match compare_timestamps(start, end) {
+            Some(Ordering::Greater) => {
+                return Err(format!(
+                    "{when_ctx}: start {start} must not be after end {end}"
+                ));
+            }
+            Some(_) => {}
+            None => {
+                return Err(format!(
+                    "{when_ctx}: start/end must be comparable RFC 3339 timestamps"
+                ));
+            }
+        }
         if timezone.is_empty() {
             return Err(format!("{when_ctx}.timezone must be non-empty"));
         }
@@ -761,7 +792,13 @@ fn validate_schedule(attrs: &Map<String, Value>, ctx: &str) -> std::result::Resu
             }
             match rule_map.get("through") {
                 Some(Value::Null) => {}
-                Some(Value::String(through)) if is_date(through) => {}
+                Some(Value::String(through)) if is_date(through) => {
+                    if start > through {
+                        return Err(format!(
+                            "{rule_ctx}: start {start} must not be after through {through}"
+                        ));
+                    }
+                }
                 _ => {
                     return Err(format!(
                         "{rule_ctx}.through must be null or a valid YYYY-MM-DD date"
@@ -794,6 +831,83 @@ fn validate_schedule(attrs: &Map<String, Value>, ctx: &str) -> std::result::Resu
         other => return Err(format!("{schedule_ctx}: invalid schedule kind {other:?}")),
     }
     Ok(())
+}
+
+fn compare_timestamps(left: &str, right: &str) -> Option<Ordering> {
+    let (left_seconds, left_fraction) = timestamp_instant(left)?;
+    let (right_seconds, right_fraction) = timestamp_instant(right)?;
+    Some(
+        left_seconds
+            .cmp(&right_seconds)
+            .then_with(|| compare_fractional_seconds(left_fraction, right_fraction)),
+    )
+}
+
+fn compare_fractional_seconds(left: &str, right: &str) -> Ordering {
+    for index in 0..left.len().max(right.len()) {
+        let left_digit = left.as_bytes().get(index).copied().unwrap_or(b'0');
+        let right_digit = right.as_bytes().get(index).copied().unwrap_or(b'0');
+        if left_digit != right_digit {
+            return left_digit.cmp(&right_digit);
+        }
+    }
+    Ordering::Equal
+}
+
+fn timestamp_instant(value: &str) -> Option<(i64, &str)> {
+    let bytes = value.as_bytes();
+    if bytes.len() < 20 {
+        return None;
+    }
+    let year = i64::from(parse_digits(bytes, 0, 4)?);
+    let month = i64::from(parse_digits(bytes, 5, 2)?);
+    let day = i64::from(parse_digits(bytes, 8, 2)?);
+    let hour = i64::from(parse_digits(bytes, 11, 2)?);
+    let minute = i64::from(parse_digits(bytes, 14, 2)?);
+    let second = i64::from(parse_digits(bytes, 17, 2)?);
+
+    let mut position = 19;
+    let fraction = if position < bytes.len() && bytes[position] == b'.' {
+        position += 1;
+        let start = position;
+        while position < bytes.len() && bytes[position].is_ascii_digit() {
+            position += 1;
+        }
+        &value[start..position]
+    } else {
+        ""
+    };
+    let rest = &value[position..];
+    let offset_seconds = if rest == "Z" {
+        0
+    } else {
+        let offset = rest.as_bytes();
+        if offset.len() != 6 || !matches!(offset[0], b'+' | b'-') || offset[3] != b':' {
+            return None;
+        }
+        let offset_hour = i64::from(parse_digits(offset, 1, 2)?);
+        let offset_minute = i64::from(parse_digits(offset, 4, 2)?);
+        let magnitude = offset_hour * 3600 + offset_minute * 60;
+        if offset[0] == b'+' {
+            magnitude
+        } else {
+            -magnitude
+        }
+    };
+
+    let local_seconds =
+        days_from_civil(year, month, day) * 86_400 + hour * 3600 + minute * 60 + second;
+    Some((local_seconds - offset_seconds, fraction))
+}
+
+fn days_from_civil(year: i64, month: i64, day: i64) -> i64 {
+    let year = if month <= 2 { year - 1 } else { year };
+    let era = if year >= 0 { year } else { year - 399 } / 400;
+    let year_of_era = year - era * 400;
+    let month_prime = (month + 9) % 12;
+    let day_of_year = (153 * month_prime + 2) / 5 + day - 1;
+    let day_of_era = year_of_era * 365 + year_of_era / 4 - year_of_era / 100 + day_of_year;
+    era * 146_097 + day_of_era - 719_468
 }
 
 fn parse_digits(bytes: &[u8], start: usize, len: usize) -> Option<u32> {

@@ -926,6 +926,275 @@ fn records_must_be_sorted_by_kind_and_id() {
     assert_eq!(error.code(), codes::DUPLICATE_EXTERNAL_ID, "{error}");
 }
 
+fn recurring_schedule(start: &str, through: Option<&str>) -> Value {
+    json!({
+        "kind": "recurring",
+        "rule": {
+            "start": start,
+            "through": through,
+            "time": "09:00:00",
+            "timezone": "UTC",
+            "frequency": "daily",
+            "interval": 1,
+            "dst": {"gap": "skip", "fold": "earlier"}
+        }
+    })
+}
+
+#[test]
+fn chronologically_inverted_spans_are_rejected() {
+    let (base_manifest, base_records) = base_manifest_and_records();
+    let project_id = "10000000-0000-4000-8000-000000000001";
+    let task_id = "02051d37-d7d9-4331-88f5-ce38a1a36f05";
+    let unit_id = "30000000-0000-4000-8000-000000000002";
+    let calendar_id = "40000000-0000-4000-8000-000000000001";
+    let reminder_id = "50000000-0000-4000-8000-000000000001";
+
+    let mut invalid_cases: Vec<(&str, RecordMutation)> = vec![
+        (
+            "calendar date_span inverted",
+            Box::new(move |records| {
+                find_record_mut(records, calendar_id)["attributes"]["when"] = json!({
+                    "kind": "date_span",
+                    "start": "2026-11-28",
+                    "through": "2026-11-27"
+                });
+            }),
+        ),
+        (
+            "project active_period date_span inverted",
+            Box::new(move |records| {
+                find_record_mut(records, project_id)["attributes"]["active_period"] = json!({
+                    "kind": "date_span",
+                    "start": "2027-01-01",
+                    "through": "2026-12-31"
+                });
+            }),
+        ),
+        (
+            "task date_time_span inverted same offset",
+            Box::new(move |records| {
+                find_record_mut(records, task_id)["attributes"]["active_period"] = json!({
+                    "kind": "date_time_span",
+                    "start": "2026-11-21T11:00:00Z",
+                    "end": "2026-11-21T10:00:00Z",
+                    "timezone": "UTC"
+                });
+            }),
+        ),
+        (
+            "task date_time_span inverted cross offset",
+            Box::new(move |records| {
+                find_record_mut(records, task_id)["attributes"]["active_period"] = json!({
+                    "kind": "date_time_span",
+                    "start": "2026-11-21T09:00:00+08:00",
+                    "end": "2026-11-21T00:30:00Z",
+                    "timezone": "Asia/Shanghai"
+                });
+            }),
+        ),
+        (
+            "task date_time_span fractional inverted",
+            Box::new(move |records| {
+                find_record_mut(records, task_id)["attributes"]["active_period"] = json!({
+                    "kind": "date_time_span",
+                    "start": "2026-11-21T09:00:00.5Z",
+                    "end": "2026-11-21T09:00:00Z",
+                    "timezone": "UTC"
+                });
+            }),
+        ),
+        (
+            "task date_time_span negative offset inverted",
+            Box::new(move |records| {
+                find_record_mut(records, task_id)["attributes"]["active_period"] = json!({
+                    "kind": "date_time_span",
+                    "start": "2026-11-21T23:00:00-05:00",
+                    "end": "2026-11-22T03:00:00Z",
+                    "timezone": "America/New_York"
+                });
+            }),
+        ),
+        (
+            "work-unit time_block inverted",
+            Box::new(move |records| {
+                find_record_mut(records, unit_id)["attributes"]["time_blocks"][0]["when"] = json!({
+                    "start": "2026-11-20T12:00:00+08:00",
+                    "end": "2026-11-20T11:00:00+08:00",
+                    "timezone": "Asia/Shanghai"
+                });
+            }),
+        ),
+        (
+            "work-unit time_block inverted cross offset",
+            Box::new(move |records| {
+                find_record_mut(records, unit_id)["attributes"]["time_blocks"][0]["when"] = json!({
+                    "start": "2026-11-20T09:00:00+08:00",
+                    "end": "2026-11-20T00:30:00Z",
+                    "timezone": "Asia/Shanghai"
+                });
+            }),
+        ),
+        (
+            "reminder recurring start after through",
+            Box::new(move |records| {
+                find_record_mut(records, reminder_id)["attributes"]["schedule"] =
+                    recurring_schedule("2026-02-01", Some("2026-01-01"));
+            }),
+        ),
+    ];
+    for (name, mutate) in invalid_cases.drain(..) {
+        let mut values = records_values(&base_records);
+        mutate(&mut values);
+        let records = render_records(&values);
+        let error = validate_with_manifest(&base_manifest, &records).unwrap_err();
+        assert_eq!(error.code(), codes::INVALID_RECORD, "{name}: {error}");
+    }
+
+    let mut valid_cases: Vec<(&str, RecordMutation)> = vec![
+        (
+            "calendar date_span zero length",
+            Box::new(move |records| {
+                find_record_mut(records, calendar_id)["attributes"]["when"] = json!({
+                    "kind": "date_span",
+                    "start": "2026-11-25",
+                    "through": "2026-11-25"
+                });
+            }),
+        ),
+        (
+            "project active_period date_span zero length",
+            Box::new(move |records| {
+                find_record_mut(records, project_id)["attributes"]["active_period"] = json!({
+                    "kind": "date_span",
+                    "start": "2026-11-01",
+                    "through": "2026-11-01"
+                });
+            }),
+        ),
+        (
+            "task date_time_span zero length",
+            Box::new(move |records| {
+                find_record_mut(records, task_id)["attributes"]["active_period"] = json!({
+                    "kind": "date_time_span",
+                    "start": "2026-11-21T09:00:00Z",
+                    "end": "2026-11-21T09:00:00Z",
+                    "timezone": "UTC"
+                });
+            }),
+        ),
+        (
+            "task date_time_span zero length cross offset",
+            Box::new(move |records| {
+                find_record_mut(records, task_id)["attributes"]["active_period"] = json!({
+                    "kind": "date_time_span",
+                    "start": "2026-11-21T09:00:00+08:00",
+                    "end": "2026-11-21T01:00:00Z",
+                    "timezone": "Asia/Shanghai"
+                });
+            }),
+        ),
+        (
+            "task date_time_span start before end despite lexical order",
+            Box::new(move |records| {
+                find_record_mut(records, task_id)["attributes"]["active_period"] = json!({
+                    "kind": "date_time_span",
+                    "start": "2026-11-21T09:00:00+08:00",
+                    "end": "2026-11-21T08:00:00Z",
+                    "timezone": "Asia/Shanghai"
+                });
+            }),
+        ),
+        (
+            "task date_time_span negative offset start before end",
+            Box::new(move |records| {
+                find_record_mut(records, task_id)["attributes"]["active_period"] = json!({
+                    "kind": "date_time_span",
+                    "start": "2026-11-21T23:00:00-05:00",
+                    "end": "2026-11-22T05:00:00Z",
+                    "timezone": "America/New_York"
+                });
+            }),
+        ),
+        (
+            "work-unit time_block zero length",
+            Box::new(move |records| {
+                find_record_mut(records, unit_id)["attributes"]["time_blocks"][0]["when"] = json!({
+                    "start": "2026-11-20T09:00:00+08:00",
+                    "end": "2026-11-20T09:00:00+08:00",
+                    "timezone": "Asia/Shanghai"
+                });
+            }),
+        ),
+        (
+            "work-unit time_block cross offset start before end",
+            Box::new(move |records| {
+                find_record_mut(records, unit_id)["attributes"]["time_blocks"][0]["when"] = json!({
+                    "start": "2026-11-20T09:00:00+08:00",
+                    "end": "2026-11-20T08:00:00Z",
+                    "timezone": "Asia/Shanghai"
+                });
+            }),
+        ),
+        (
+            "reminder recurring start equals through",
+            Box::new(move |records| {
+                find_record_mut(records, reminder_id)["attributes"]["schedule"] =
+                    recurring_schedule("2026-01-01", Some("2026-01-01"));
+            }),
+        ),
+        (
+            "reminder recurring start before through",
+            Box::new(move |records| {
+                find_record_mut(records, reminder_id)["attributes"]["schedule"] =
+                    recurring_schedule("2026-01-01", Some("2026-01-02"));
+            }),
+        ),
+        (
+            "reminder recurring open through",
+            Box::new(move |records| {
+                find_record_mut(records, reminder_id)["attributes"]["schedule"] =
+                    recurring_schedule("2026-01-01", None);
+            }),
+        ),
+    ];
+    for (name, mutate) in valid_cases.drain(..) {
+        let mut values = records_values(&base_records);
+        mutate(&mut values);
+        let records = render_records(&values);
+        validate_with_manifest(&base_manifest, &records)
+            .unwrap_or_else(|error| panic!("{name} should be accepted: {error}"));
+    }
+
+    // from_snapshot_dir must reject a digest-valid inverted span.
+    let mut values = records_values(&base_records);
+    find_record_mut(&mut values, task_id)["attributes"]["active_period"] = json!({
+        "kind": "date_time_span",
+        "start": "2026-11-21T11:00:00Z",
+        "end": "2026-11-21T10:00:00Z",
+        "timezone": "UTC"
+    });
+    let records = render_records(&values);
+    let mut manifest = base_manifest.clone();
+    manifest.snapshot_id = manifest.compute_snapshot_id(records.as_bytes()).unwrap();
+    let temp = tempfile::tempdir().unwrap();
+    let snapshot_dir = temp.path().join("inverted-span");
+    fs::create_dir(&snapshot_dir).unwrap();
+    fs::write(
+        snapshot_dir.join("manifest.json"),
+        manifest.canonical_bytes().unwrap(),
+    )
+    .unwrap();
+    fs::write(snapshot_dir.join("records.ndjson"), records.as_bytes()).unwrap();
+    let error = read_snapshot_dir(&snapshot_dir).unwrap_err();
+    assert_eq!(error.code(), codes::INVALID_RECORD, "{error}");
+    let error = match ProjectionIndex::from_snapshot_dir(&snapshot_dir) {
+        Ok(_) => panic!("inverted span must be rejected by from_snapshot_dir"),
+        Err(error) => error,
+    };
+    assert_eq!(error.code(), codes::INVALID_RECORD, "{error}");
+}
+
 #[test]
 fn temporal_ranges_are_validated_across_manifest_and_records() {
     let (base_manifest, base_records) = base_manifest_and_records();
@@ -1110,6 +1379,7 @@ fn temporal_ranges_are_validated_across_manifest_and_records() {
             "\"through\":\"2024-02-29\"",
             1,
         )
+        .replacen("\"start\":\"2026-11-01\"", "\"start\":\"2024-02-29\"", 1)
         .replacen(
             "\"through\":\"2026-12-31\"",
             "\"through\":\"2024-02-29\"",
