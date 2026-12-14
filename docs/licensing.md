@@ -34,3 +34,14 @@ The development-only `xtask` uses `vt100` (MIT) from the `vt100-rust`
 repository for its PTY smoke tests. Cargo records `vte` (Apache-2.0 OR MIT)
 and `arrayvec` (MIT OR Apache-2.0) as transitive dependencies. The distributed
 application binaries do not use this parser.
+
+The experimental `mcbtodo-meros-adapter` crate depends on `meros-core` 0.3.0
+and 15 transitive `meros-*` crates from crates.io; all declare
+`MIT OR Apache-2.0`. mcbtodo takes the Apache-2.0 option, keeps the root
+Apache-2.0 license text, and records package/version/license attribution in
+release reviews. The published Meros 0.3.0 crate archives inspected on
+2026-12-15 contain no `LICENSE`, `NOTICE` or copyright header; no upstream
+NOTICE text is required to be copied, but the missing upstream license file is
+tracked in the [Meros integration assessment](meros-integration.md). The
+application binaries do not link this adapter unless an application crate
+explicitly depends on it.

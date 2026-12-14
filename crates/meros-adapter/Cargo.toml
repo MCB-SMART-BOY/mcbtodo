@@ -1,0 +1,25 @@
+[package]
+name = "mcbtodo-meros-adapter"
+repository.workspace = true
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+license.workspace = true
+description = "Experimental read-only Meros adapter for mcbtodo projection snapshots and task graph parity checks."
+documentation = "https://docs.rs/mcbtodo-meros-adapter"
+
+[lints]
+workspace = true
+
+[dependencies]
+meros-core.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+sha2.workspace = true
+
+[dev-dependencies]
+chrono-tz.workspace = true
+mcbtodo-domain.workspace = true
+mcbtodo-vault.workspace = true
+tempfile.workspace = true

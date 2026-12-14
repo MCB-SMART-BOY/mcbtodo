@@ -37,6 +37,29 @@ and `cargo run --locked -- --vault examples/vault --timezone Asia/Shanghai valid
 reported the example Vault valid. The phase 2 independent Meros consumer
 prototype is not part of this change and remains unverified.
 
+### Meros Stage 3 adapter evaluation (2026-12-15)
+
+The experimental `mcbtodo-meros-adapter` workspace member adds a direct
+crates.io `meros-core = "0.3.0"` dependency (registry and checksum entries in
+`Cargo.lock`, with 15 transitive `meros-*` crates). It builds a disposable
+read-only Meros `Store` from contract v1 snapshots, mirrors the domain
+`TaskGraph` graph query, and prototypes candidate ownership/acyclicity checks
+in one transaction. Vault remains authoritative and no application or write
+path depends on the adapter. Full dependency, license, API-gap, duplication
+and go/no-go evidence is in [the Meros integration assessment](meros-integration.md).
+
+On Linux AArch64 with Rust 1.100.0 and 1.100.1, the 16 adapter tests passed
+(9 constraint tests, 5 graph parity tests, 2 snapshot vector tests);
+`cargo xtask check` passed formatting, clippy and workspace tests; workspace
+tests reported 773 passed and 0 failed; the example Vault validated;
+`cargo package --workspace --exclude mcbtodo-xtask --locked --no-verify`
+packaged the adapter and all workspace crates; `cargo xtask
+verify-crate-packages` verified Apache-2.0 metadata and `LICENSE` archive
+entries for 17 publishable crates; and `cargo publish --dry-run --locked
+--no-verify -p mcbtodo-meros-adapter` completed the upload dry run. Native
+macOS/Windows checks, CI runners, release binary packaging and sandbox/systemd
+smoke were not run for this change.
+
 ### Graph dependency commands (2026-11-23)
 
 `a` and `:graph add-dependency` produce the same review for the selected

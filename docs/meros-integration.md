@@ -1,0 +1,275 @@
+# Meros Stage 3 Integration Assessment
+
+Assessment date: 2026-12-15. Scope: direct dependency feasibility and minimal
+prototype validation for `meros-core = "0.3.0"`. Labels used below:
+
+- **Verified**: executed in this worktree on Linux AArch64 (unless noted).
+- **Not verified**: not executed or not covered by this run.
+- **Inferred**: reasoned from source/API inspection rather than a run.
+
+The prototype is an experimental, read-only adapter crate
+(`crates/meros-adapter`, package `mcbtodo-meros-adapter`). It is not wired into
+any application, Daemon, Worker, CLI, or Vault write path. Vault Markdown
+remains the sole authority; there is no write-back path from Meros.
+
+## 1. Direct dependency feasibility
+
+**Verified**
+
+- `mcbtodo-meros-adapter` declares the workspace dependency
+  `meros-core = "0.3.0"` directly from crates.io; there is no path dependency
+  on the Meros repository and no unpublished Meros crate is used.
+- Normal dependencies of the adapter are `meros-core`, `serde`, `serde_json`
+  and `sha2`. `mcbtodo-domain`, `mcbtodo-vault`, `chrono-tz` and `tempfile` are
+  dev-dependencies used only by parity/constraint tests, so the adapter's
+  runtime API does not depend on mcbtodo crates.
+- `Cargo.lock` records `meros-core` 0.3.0 and all 15 transitive `meros-*`
+  crates with `source = "registry+https://github.com/rust-lang/crates.io-index"`
+  and a `checksum`. `cargo tree --locked -p mcbtodo-meros-adapter -e normal`
+  resolves only registry crates (plus the workspace adapter root).
+- The adapter builds, lints and passes its tests on Rust 1.100.0 and 1.100.1.
+  All 16 `meros-*` packages declare `license = "MIT OR Apache-2.0"` and
+  `rust-version = "1.88"`; the workspace MSRV remains 1.100 with no resolver
+  conflict.
+- Published `meros-*` `.crate` archives inspected on 2026-12-15 contain Cargo
+  metadata, README/CHANGELOG and source/tests but no `LICENSE` or `NOTICE`
+  file and no copyright header.
+
+**License and notice conclusion**
+
+- mcbtodo is distributed under Apache-2.0. A `MIT OR Apache-2.0` dependency can
+  be used by taking the Apache-2.0 option; no MIT notice is required in that
+  case. Under Apache-2.0, retain the Apache-2.0 license text (the root
+  `LICENSE` already supplies it), preserve any upstream copyright or NOTICE
+  text, and record third-party attribution in the release review.
+- The inspected meros crates ship no NOTICE text or copyright header, so there
+  is no upstream notice file to copy; however, the upstream crates also omit
+  the license text from their archives. Before publishing or distributing
+  binaries that actually link Meros, record a third-party dependency notice
+  (package, version, license identifier, repository) and ask the upstream
+  project to include license files. The current release binaries do not link
+  the adapter because no app crate depends on it.
+- No Meros source is copied into mcbtodo.
+
+**Workspace, CI and publication impact**
+
+- The new workspace member is publishable and follows the repository naming,
+  Apache-2.0 metadata and per-crate `LICENSE` rules. `cargo xtask
+  verify-crate-packages` covers it; `cargo package --list` includes `LICENSE`.
+- `cargo package --workspace --exclude mcbtodo-xtask --locked` and
+  `cargo publish --dry-run --workspace --locked --no-verify` now include the
+  adapter. `distro/crates/publish.sh` lists it after `mcbtodo-vault`; its
+  normal dependencies are external crates.io crates and its publishable
+  dev-dependencies already exist in the workspace order.
+- `meros-core = "0.3.0"` is a Cargo caret requirement (`>=0.3.0, <0.4.0`).
+  For a 0.x dependency, Cargo treats 0.3.x as compatible while SemVer 0.x does
+  not promise API stability for any release. Consumers of a published adapter
+  would not use mcbtodo's `Cargo.lock`. Before a public adapter release,
+  choose either an exact pin (`=0.3.0`) or an explicit review policy for every
+  0.3.x update; keep the workspace lock pinned in CI. The repository's
+  Dependabot review applies.
+- The application dependency graph is unchanged: `cargo tree` for `mcbtodo`,
+  the Daemon, Worker, Vault, domain and application crates does not include
+  Meros. Cross-platform compilation of the new adapter was not run.
+
+## 2. Prototype A: read-only snapshot projection and graph queries
+
+**Verified**
+
+Code: `crates/meros-adapter/src/{snapshot,projection,graph}.rs`.
+
+- The prototype reads and validates contract v1 snapshot directories
+  (manifest contract/version, record shape, canonical UUIDs, global unique
+  IDs, reference endpoints/kinds and snapshot digest) and stages all six
+  entity kinds and five relation schemas into a fresh Meros in-memory `Store`
+  inside one transaction. The external identity map keeps business UUIDs out
+  of Meros payloads.
+- On the fixture snapshot (`tests/fixtures/projection-vault` exported by
+  `mcbtodo-vault::projection`), the generation holds 8 entities and 10
+  relations. `work_unit_graph()` reads typed WorkUnits and `depends_on`
+  relations through public Meros reads (`objects_of_type`, typed `get`,
+  `involving_role`, `bindings_of`) and reproduces `TaskGraph` order, edges
+  and blocked state.
+- Parity tests (`tests/graph_parity.rs`) compare the adapter against
+  `mcbtodo_domain::TaskGraph` for:
+  - the real exported fixture snapshot and Vault-load graph;
+  - empty, single-node, diamond, disconnected and shuffled input graphs;
+  - completed/in-progress/cancelled prerequisite blocking semantics and
+    unknown-ID `blocked` behavior;
+  - duplicate unit and duplicate edge errors, including precedence over
+    missing dependencies;
+  - missing-dependency selection order (sorted unit, sorted prerequisite);
+  - cycle selection of the first unresolved unit in sorted ID order;
+  - dependency overrides (`build_with_dependencies`): valid replacement,
+    removal, missing override target checked before duplicate units, duplicate
+    override edge, missing override dependency and self-cycle;
+  - transitive dependency/dependent reachability.
+- `tests/snapshot_vectors.rs` verifies both valid vectors and all five invalid
+  contract vectors report the documented diagnostic codes.
+- Snapshot reads and graph queries do not modify the snapshot or Vault files.
+
+**Semantics boundary**
+
+Valid snapshots already exclude duplicate external UUIDs, dangling references
+and cycles through the exporter's Vault validation. For candidate graphs that
+bypass snapshot validation, the adapter must perform duplicate unit/edge,
+missing dependency and override validation before/around Meros staging because
+Meros relation instances have independent identities and schemas do not
+enforce unique business keys or acyclicity. The deterministic topological
+algorithm and cycle selection are still computed from the Meros relation
+store.
+
+## 3. Prototype B: candidate-state cross-object constraints
+
+**Verified**
+
+Code: `crates/meros-adapter/src/constraints.rs`, tests in
+`tests/constraints.rs`.
+
+- The candidate snapshot is staged in one Meros transaction. The adapter then
+  reads Meros relations to check:
+  - each WorkUnit has exactly one `project` and one `parent_task` relation;
+  - the WorkUnit's project equals its parent Task's project;
+  - the `depends_on` graph is acyclic and has no duplicate edge.
+- On success the transaction commits and returns the staged store plus
+  entity/relation counts. On failure it rolls back without partial state.
+- Tests prove Meros per-instance schemas alone **accept**:
+  - cross-project ownership mismatch;
+  - a missing required project relation;
+  - a dependency cycle;
+  - duplicate parallel `depends_on` relation instances.
+  The adapter's candidate checks reject all four with structured errors.
+- Meros per-instance schema validation **rejects** a wrong target type
+  (`MerosError::TypeMismatch`) at relation insertion time.
+- A parallel test copies the fixture Vault and proves `Vault::load`
+  (`Vault::build`) and `VaultStore::create_work_unit` reject the same
+  cross-project mismatch as `anyhow`/`WriteError::InvalidDocument` text, not
+  as Meros or adapter diagnostic codes.
+
+**Gaps against existing Vault validation**
+
+- `Vault::build` validates documents, existence/cross-object references,
+  occurrence rules, reminder targets and the WorkUnit DAG together; write
+  paths re-check subsets in `create_work_unit`, dependency updates,
+  graph-batch staging and application graph previews, returning `anyhow`
+  contexts, `WriteError` variants or `GraphError`. Meros has no equivalent
+  domain/file/revision error mapping; an adapter translation layer would be
+  required and file paths/line context would still need Vault.
+- Meros schema multiplicity applies per relation instance, not per source
+  entity: an entity may have zero relations.
+- Meros schemas cannot express equality between two relation targets, union
+  role targets, uniqueness of parallel relation instances or acyclicity.
+  `declare_algebra(Transitive)` is an annotation/derivation mechanism, not a
+  cycle validator.
+- Vault has no single global transaction (per-document atomic publication plus
+  lock/journal recovery). Replacing it with a Meros transaction would be a
+  large persistence refactor with no current requirement.
+- Indicative timings from `cargo run --locked -p mcbtodo-meros-adapter
+  --example probe` (Debug profile, in-memory Store, Linux AArch64):
+  - fixture: Vault load 1.641 ms, export 9.729 ms, adapter import 0.075 ms,
+    Meros graph query 0.008 ms, candidate constraints 0.090 ms;
+  - synthetic 1000-unit chain: domain `TaskGraph::build` 4.414 ms, adapter
+    projection import 20.761 ms, Meros graph query 8.065 ms, candidate
+    constraints including ownership checks 92.303 ms.
+  Release-optimized and persistent-backend timings were not measured.
+
+## 4. Adapter ownership and staged duplication plan
+
+**Recommendation (inferred from verified scope and source inspection)**
+
+- Current home: in-repository `crates/meros-adapter` as
+  `mcbtodo-meros-adapter`. It follows the `mcbtodo-` naming and publishable
+  metadata rules, keeps production dependencies independent of mcbtodo crates,
+  and keeps parity tests beside the adapter. An external repository adds a
+  release/version cycle; a Meros-ecosystem crate would invert ownership and
+  depend on Meros release coordination before the API is stable. Move it out
+  only if independent consumers require a separate release cadence.
+- It can be published as a crate, but publication should be gated on the
+  SemVer pin decision, third-party notice review and API stabilization. Until
+  then it remains an experimental workspace member not depended on by the apps.
+
+**Existing logic inventory and staged plan**
+
+| Existing logic | Current role | Stage 3b decision | Verification |
+| --- | --- | --- | --- |
+| `crates/domain/src/graph.rs` `TaskGraph`/`GraphError`, exported from `crates/domain/src/lib.rs` | Authoritative DAG construction, deterministic order, cycle error, blocked state | Keep. Do not replace or remove; adapter mirrors semantics only. | Parity matrix in `tests/graph_parity.rs`; public API diff must stay empty. |
+| `crates/vault/src/lib.rs` `Vault::build` validation | Whole-document, reference, occurrence, reminder and DAG validation on load | Keep. Meros cannot express all cross-object rules or Vault file/revision diagnostics. | Invalid fixture tests and existing Vault tests; adapter constraint tests show gaps. |
+| `crates/vault/src/persistence.rs` write checks, `persistence/graph_batch.rs`, `crates/application/src/graph_diff.rs` candidate DAG checks | Revision-bound write validation and preview | Keep. Do not route writes through Meros; any future shared check stays behind Vault/application. | Existing write tests; optional parity tests only. |
+| `crates/vault/src/projection.rs` exporter | Produces contract v1 snapshot from validated Vault | Keep. Adapter only consumes snapshots; no new Meros dependency in Vault. | Export tests, adapter consumes fixture export. |
+| `crates/meros-adapter/src/snapshot.rs` prototype parser | Consumer-side contract validation subset | Keep experimental; if promoted, align validation coverage with schema/vectors rather than duplicating exporter logic at runtime. | Contract vectors and digest tests. |
+| `crates/ports` and `crates/execution` depending on `mcbtodo-workflow` (including `Scalar` re-export) | Existing cross-layer dependency noted in prior assessment | Out of scope for Meros stage 3; keep unchanged and track separately. | Manifest inspection only. |
+
+Proposed phases:
+
+1. **Phase 3b-1 (observe only)**: keep adapter unprefixed from production
+   paths; CI checks crate tests, MSRV, package listing and license metadata;
+   maintain parity and constraint tests; make the exact-pin/caret decision.
+   Acceptance: `cargo tree` registry evidence, adapter tests, `cargo package`,
+   `cargo xtask verify-crate-packages`, no public API change in existing
+   crates.
+2. **Phase 3b-2 (optional read-only projection)**: only after a concrete
+   consumer (e.g. a read-only graph query cache) is approved, add generation
+   switch/tombstone lifecycle from the phase 2 prototype in the adapter crate,
+   behind an explicit opt-in, never as a Vault write validator. Acceptance:
+   fixture parity, generation/atomic switch tests, thread-ownership design
+   because `Store` is not `Sync`.
+3. **Phase 3b-3 (constraint reuse)**: only if meros-core gains declarative
+   cross-object constraints, per-source cardinality, acyclicity or union role
+   targets and a `Sync` store; otherwise keep the adapter-side checks and do
+   not make Meros authoritative. Deprecation/deletion of `TaskGraph` or Vault
+   validation is **not recommended** without a parity matrix, public API
+   change list and benchmark evidence.
+
+## 5. API gaps observed
+
+- **Non-`Sync` Store**: `meros-store-memory 0.3.0` `Store` holds
+  `RefCell<ResolutionCache>` and `RefCell<BTreeSet<ObjectId>>`, so a shared
+  store cannot be shared across threads without an external lock or owning
+  thread. No core change was made.
+- **No union `RoleTarget`**: `RoleTarget` supports `Any`, one data type key,
+  scope/relation types; `project` and `target` relations therefore use `Any`
+  for the union side, leaving source/target-kind validation to the adapter.
+- **Per-instance multiplicity only**: schemas cannot require every entity to
+  have a relation, cannot compare targets across relations, and cannot
+  enforce foreign-key ownership equality.
+- **No uniqueness/acyclicity schema constraint**: duplicate relation instances
+  and dependency cycles are accepted by Meros; adapter logic must detect them.
+- **Error mapping**: `MerosError` carries `ObjectId`-centric variants without
+  Vault file path, revision or domain `GraphError`/`WriteError` codes; adapter
+  codes are not equivalent to existing Vault diagnostics.
+- **Unpublished Meros ecosystem crates**: `meros-conformance` and the Meros
+  facade are not published; the adapter depends only on published
+  `meros-core = "0.3.0"` and its published transitive crates.
+- **Upstream packaging**: published Meros `.crate` archives omit license text
+  and NOTICE files despite the dual-license Cargo metadata.
+
+## 6. Decision and remaining verification
+
+**Conditional recommendation**
+
+- Direct dependency on crates.io `meros-core = "0.3.0"` is technically
+  feasible for an isolated adapter crate (build, MSRV, lockfile registry
+  integrity, package gates and dual-license compatibility all verified).
+- **No-go for replacing** `TaskGraph`/`Vault::build`/write-path validation with
+  Meros in phase 3b. Meros lacks the cross-object constraints, acyclicity
+  enforcement, `Sync` sharing and domain diagnostics required by the current
+  authority path; the adapter would still implement the graph and validation
+  logic itself.
+- **Conditional go for an experimental read-only adapter crate** in the
+  workspace, not wired into production, provided a concrete consumer exists,
+  the 0.3.x version policy is decided, third-party notice/license review is
+  recorded and `Store` ownership across threads is designed explicitly.
+
+**Not verified**
+
+- Native macOS/Windows builds and cross-target checks for the new crate.
+- CI remote runners, sandbox smoke and systemd smoke; only local checks were
+  run.
+- Exact Rust 1.100.0 was used for the adapter test run, but not full sandbox
+  smoke or release binary packaging with Rust 1.100.0.
+- Release-optimized timings/persistent Meros backend performance; probe
+  numbers are Debug in-memory indications only.
+- A real crates.io upload/publish dry-run at the repository level was not
+  performed as part of publication; only local package verification was run.
+- Phase 2 prototype branch was inspected read-only for API precedent, not
+  re-executed in this worktree.

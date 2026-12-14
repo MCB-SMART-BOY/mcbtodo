@@ -97,8 +97,10 @@ Distribution channel checks for `v0.1.0` are dated 2026-11-23.
   and [build record](aur/README.md#v010-status).
 - The recorded crates.io publication covers the 13 publishable packages
   in the `v0.1.0` tag, including `mcbtodo` and `mcbtodo-daemon`.
-  The current workspace includes `mcbtodo-client`, `mcbtodo-tui`, and
-  `mcbtodo-plugin`. Include them in the next versioned release.
+  The current workspace includes `mcbtodo-client`, `mcbtodo-tui`,
+  `mcbtodo-plugin`, and the experimental `mcbtodo-meros-adapter`. Include
+  them in the next versioned release after the adapter's SemVer and
+  third-party notice review.
 - The recorded Nix evaluation passed and the build failed Cargo's
   `rust-version` check. NUR and nixpkgs remained pending before submission.
   See [Nix status](nix/README.md#v010-status).

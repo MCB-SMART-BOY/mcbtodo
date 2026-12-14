@@ -46,6 +46,7 @@ packages=(
   mcbtodo-plugin
   mcbtodo-storage-sqlite
   mcbtodo-vault
+  mcbtodo-meros-adapter
   mcbtodo-application
   mcbtodo-execution
   mcbtodo-client
