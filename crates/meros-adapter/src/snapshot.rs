@@ -167,6 +167,12 @@ pub fn validate_snapshot_bytes(manifest_bytes: &[u8], records_bytes: &[u8]) -> R
             ),
         ));
     }
+    validate_sources(&manifest.sources).map_err(|message| {
+        AdapterError::contract(
+            codes::INVALID_MANIFEST,
+            format!("manifest.sources {message}"),
+        )
+    })?;
 
     let records_text = std::str::from_utf8(records_bytes)
         .map_err(|error| AdapterError::contract(codes::INVALID_RECORD, error.to_string()))?;
@@ -215,6 +221,7 @@ pub fn validate_snapshot_bytes(manifest_bytes: &[u8], records_bytes: &[u8]) -> R
             )
         })?;
         let mut refs = Vec::with_capacity(raw.refs.len());
+        let mut seen_refs = std::collections::BTreeSet::new();
         for raw_ref in raw.refs {
             let rel = RefRel::from_contract(&raw_ref.rel).ok_or_else(|| {
                 AdapterError::contract(
@@ -245,12 +252,30 @@ pub fn validate_snapshot_bytes(manifest_bytes: &[u8], records_bytes: &[u8]) -> R
                     ),
                 ));
             }
+            if !seen_refs.insert((rel, raw_ref.target_id.clone())) {
+                return Err(AdapterError::contract(
+                    codes::INVALID_REFERENCE,
+                    format!(
+                        "record {} ({}): duplicate {} reference to {}",
+                        raw.id,
+                        kind.as_str(),
+                        rel.as_str(),
+                        raw_ref.target_id
+                    ),
+                ));
+            }
             refs.push(SnapshotRef {
                 rel,
                 target_kind,
                 target_id: raw_ref.target_id,
             });
         }
+        validate_ref_shape(kind, &refs).map_err(|message| {
+            AdapterError::contract(
+                codes::INVALID_REFERENCE,
+                format!("record {} ({}): {message}", raw.id, kind.as_str()),
+            )
+        })?;
         records.push(SnapshotRecord {
             kind,
             id: raw.id,
@@ -637,6 +662,118 @@ fn is_utc_timestamp(value: &str) -> bool {
     is_timestamp(value) && value.ends_with('Z')
 }
 
+fn validate_sources(sources: &[Source]) -> std::result::Result<(), String> {
+    let mut seen_entries = std::collections::BTreeSet::new();
+    let mut previous_path: Option<&str> = None;
+    for (index, source) in sources.iter().enumerate() {
+        let ctx = format!("[{index}]");
+        if !is_valid_source_path(&source.path) {
+            return Err(format!(
+                "{ctx}.path must be a non-empty normalized relative POSIX path: {:?}",
+                source.path
+            ));
+        }
+        if !is_sha256_hex(&source.sha256) {
+            return Err(format!(
+                "{ctx}.sha256 must be 64 lowercase hex digits: {:?}",
+                source.sha256
+            ));
+        }
+        if !seen_entries.insert((source.path.as_str(), source.sha256.as_str())) {
+            return Err(format!("{ctx} duplicates an earlier source entry"));
+        }
+        if let Some(previous) = previous_path
+            && source.path.as_bytes() <= previous.as_bytes()
+        {
+            return Err(format!(
+                "{ctx}.path is not strictly ascending in byte order: {:?}",
+                source.path
+            ));
+        }
+        previous_path = Some(source.path.as_str());
+    }
+    Ok(())
+}
+
+fn is_valid_source_path(path: &str) -> bool {
+    if path.is_empty() || path.starts_with('/') || path.contains('\0') || path.contains('\\') {
+        return false;
+    }
+    path.split('/')
+        .all(|part| !part.is_empty() && part != "." && part != "..")
+}
+
+fn validate_ref_shape(kind: EntityKind, refs: &[SnapshotRef]) -> std::result::Result<(), String> {
+    let wrong = |index: usize, expected: &str| format!("refs[{index}] must be {expected}");
+    match kind {
+        EntityKind::Project | EntityKind::CalendarEvent => {
+            if !refs.is_empty() {
+                return Err(format!("{} records must have no refs", kind.as_str()));
+            }
+        }
+        EntityKind::Task => {
+            if refs.is_empty() || refs.len() > 2 {
+                return Err("task refs must contain project and optional template".to_owned());
+            }
+            if refs[0].rel != RefRel::Project || refs[0].target_kind != EntityKind::Project {
+                return Err(wrong(0, "project -> mcbtodo.project/v1"));
+            }
+            if let Some(second) = refs.get(1)
+                && (second.rel != RefRel::Template || second.target_kind != EntityKind::Task)
+            {
+                return Err(wrong(1, "template -> mcbtodo.task/v1"));
+            }
+        }
+        EntityKind::WorkUnit => {
+            if refs.len() < 2 {
+                return Err("work-unit refs need project and parent_task".to_owned());
+            }
+            if refs[0].rel != RefRel::Project || refs[0].target_kind != EntityKind::Project {
+                return Err(wrong(0, "project -> mcbtodo.project/v1"));
+            }
+            if refs[1].rel != RefRel::ParentTask || refs[1].target_kind != EntityKind::Task {
+                return Err(wrong(1, "parent_task -> mcbtodo.task/v1"));
+            }
+            for (index, reference) in refs.iter().enumerate().skip(2) {
+                if reference.rel != RefRel::DependsOn
+                    || reference.target_kind != EntityKind::WorkUnit
+                {
+                    return Err(wrong(index, "depends_on -> mcbtodo.work-unit/v1"));
+                }
+            }
+        }
+        EntityKind::Reminder => {
+            if refs.len() > 1 {
+                return Err("reminder refs allow at most one target".to_owned());
+            }
+            if let Some(reference) = refs.first()
+                && (reference.rel != RefRel::Target
+                    || !matches!(
+                        reference.target_kind,
+                        EntityKind::Task | EntityKind::WorkUnit
+                    ))
+            {
+                return Err(wrong(
+                    0,
+                    "target -> mcbtodo.task/v1 or mcbtodo.work-unit/v1",
+                ));
+            }
+        }
+        EntityKind::InboxEntry => {
+            if refs.len() > 1 {
+                return Err("inbox-entry refs allow at most one project".to_owned());
+            }
+            if let Some(reference) = refs.first()
+                && (reference.rel != RefRel::Project
+                    || reference.target_kind != EntityKind::Project)
+            {
+                return Err(wrong(0, "project -> mcbtodo.project/v1"));
+            }
+        }
+    }
+    Ok(())
+}
+
 fn ref_shape_allowed(source: EntityKind, rel: RefRel, target: EntityKind) -> bool {
     match rel {
         RefRel::Project => {
@@ -677,10 +814,13 @@ pub fn is_canonical_uuid(value: &str) -> bool {
     true
 }
 
-pub fn is_prefixed_sha256(value: &str) -> bool {
-    value.len() == 7 + 64
-        && value.starts_with("sha256:")
-        && value[7..]
+fn is_sha256_hex(value: &str) -> bool {
+    value.len() == 64
+        && value
             .bytes()
             .all(|byte| matches!(byte, b'0'..=b'9' | b'a'..=b'f'))
+}
+
+pub fn is_prefixed_sha256(value: &str) -> bool {
+    value.strip_prefix("sha256:").is_some_and(is_sha256_hex)
 }
