@@ -99,8 +99,9 @@ Distribution channel checks for `v0.1.0` are dated 2026-11-23.
   in the `v0.1.0` tag, including `mcbtodo` and `mcbtodo-daemon`.
   The current workspace includes `mcbtodo-client`, `mcbtodo-tui`,
   `mcbtodo-plugin`, and the experimental `mcbtodo-meros-adapter`. Include
-  them in the next versioned release after the adapter's SemVer and
-  third-party notice review.
+  them in the next versioned release after the adapter's API review;
+  `docs/third-party-notices.md` records its Meros dependency attribution and
+  the workspace pins `meros-core = "=0.3.0"`.
 - The recorded Nix evaluation passed and the build failed Cargo's
   `rust-version` check. NUR and nixpkgs remained pending before submission.
   See [Nix status](nix/README.md#v010-status).

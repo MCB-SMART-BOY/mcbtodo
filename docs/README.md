@@ -20,6 +20,8 @@ implementation and its tests, then update the affected documents together.
   crates.io readiness.
 - [License and third-party material](licensing.md): the project's
   Apache-2.0 license and review requirements for externally sourced material.
+- [Third-party notices](third-party-notices.md): Meros dependency attribution,
+  license option, and upstream notice status for the experimental adapter.
 - [Apache License 2.0](../LICENSE): project license text.
 - [Agent adapter protocol](agent-adapter.md): local adapter authorization,
   Unix socket and stdio plugin contracts, and Codex configuration.

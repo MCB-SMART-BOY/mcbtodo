@@ -60,6 +60,29 @@ entries for 17 publishable crates; and `cargo publish --dry-run --locked
 macOS/Windows checks, CI runners, release binary packaging and sandbox/systemd
 smoke were not run for this change.
 
+### Meros Stage 3b-1 adapter closure (2026-12-15)
+
+Phase 3b-1 keeps the adapter experimental and observation-only. The workspace
+now exact-pins `meros-core = "=0.3.0"` with an upgrade-review comment in
+`Cargo.toml`; `Cargo.lock` remains at `meros-core` 0.3.0 with all 16
+`meros-*` packages from the crates.io registry with checksums. Meros
+attribution is recorded in `docs/third-party-notices.md`, linked from
+`docs/README.md` and `docs/licensing.md`, without changing the root `LICENSE`.
+Linux CI explicitly runs the adapter tests and `xtask/tests/dependency_boundary.rs`
+in the Rust 1.100.0 workspace job; the guard test checks the adapter normal
+dependency allowlist/registry source, rejects any production dependency on the
+adapter, checks all `meros-*` lock entries, and includes negative fixture
+assertions.
+
+On Linux AArch64 with Rust 1.100.0, formatting, clippy for all workspace
+targets, workspace check all targets, `cargo xtask check`, adapter tests (16
+passed), xtask tests (20 passed, including 3 boundary guard tests), workspace
+tests (776 passed, 0 failed), `cargo xtask verify-crate-packages` (17 crates),
+`cargo package --list` and the adapter publish dry run all passed. Production
+package trees contain no Meros dependency; macOS/Windows checks, remote CI
+runners, release binary smoke and sandbox/systemd smoke were not run for this
+follow-up.
+
 ### Graph dependency commands (2026-11-23)
 
 `a` and `:graph add-dependency` produce the same review for the selected

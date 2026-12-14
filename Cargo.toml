@@ -20,7 +20,8 @@ clap = { version = "4.6", features = ["derive"] }
 crossterm = "0.29"
 hex = "0.4"
 icalendar = { version = "0.17.17", default-features = false }
-meros-core = "0.3.0"
+# Exact pin: review any meros-core 0.3.x upgrade explicitly and update Cargo.lock; CI uses --locked.
+meros-core = "=0.3.0"
 mcbtodo-agent-codex = { path = "crates/agent-codex", version = "0.1.0" }
 mcbtodo-client = { path = "crates/client", version = "0.1.0" }
 mcbtodo-domain = { path = "crates/domain", version = "0.1.0" }

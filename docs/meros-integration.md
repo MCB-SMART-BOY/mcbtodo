@@ -1,7 +1,8 @@
 # Meros Stage 3 Integration Assessment
 
 Assessment date: 2026-12-15. Scope: direct dependency feasibility and minimal
-prototype validation for `meros-core = "0.3.0"`. Labels used below:
+prototype validation for `meros-core`, pinned exactly as `=0.3.0` in the
+3b-1 closure. Labels used below:
 
 - **Verified**: executed in this worktree on Linux AArch64 (unless noted).
 - **Not verified**: not executed or not covered by this run.
@@ -17,8 +18,10 @@ remains the sole authority; there is no write-back path from Meros.
 **Verified**
 
 - `mcbtodo-meros-adapter` declares the workspace dependency
-  `meros-core = "0.3.0"` directly from crates.io; there is no path dependency
-  on the Meros repository and no unpublished Meros crate is used.
+  `meros-core = "=0.3.0"` directly from crates.io; there is no path dependency
+  on the Meros repository and no unpublished Meros crate is used. The exact
+  pin is recorded in the workspace `Cargo.toml` with the upgrade-review
+  comment.
 - Normal dependencies of the adapter are `meros-core`, `serde`, `serde_json`
   and `sha2`. `mcbtodo-domain`, `mcbtodo-vault`, `chrono-tz` and `tempfile` are
   dev-dependencies used only by parity/constraint tests, so the adapter's
@@ -61,13 +64,12 @@ remains the sole authority; there is no write-back path from Meros.
   adapter. `distro/crates/publish.sh` lists it after `mcbtodo-vault`; its
   normal dependencies are external crates.io crates and its publishable
   dev-dependencies already exist in the workspace order.
-- `meros-core = "0.3.0"` is a Cargo caret requirement (`>=0.3.0, <0.4.0`).
-  For a 0.x dependency, Cargo treats 0.3.x as compatible while SemVer 0.x does
-  not promise API stability for any release. Consumers of a published adapter
-  would not use mcbtodo's `Cargo.lock`. Before a public adapter release,
-  choose either an exact pin (`=0.3.0`) or an explicit review policy for every
-  0.3.x update; keep the workspace lock pinned in CI. The repository's
-  Dependabot review applies.
+- The 3b-1 version decision is an **exact pin**: `meros-core = "=0.3.0"` in
+  the workspace dependency table. Any 0.3.x upgrade requires explicit review,
+  updating `Cargo.lock`, and revisiting the third-party notice record; CI
+  uses `--locked` so unrecorded lockfile or manifest drift fails. The
+  repository's Dependabot review applies. The third-party attribution record
+  is in [third-party notices](third-party-notices.md).
 - The application dependency graph is unchanged: `cargo tree` for `mcbtodo`,
   the Daemon, Worker, Vault, domain and application crates does not include
   Meros. Cross-platform compilation of the new adapter was not run.
@@ -184,8 +186,9 @@ Code: `crates/meros-adapter/src/constraints.rs`, tests in
   release/version cycle; a Meros-ecosystem crate would invert ownership and
   depend on Meros release coordination before the API is stable. Move it out
   only if independent consumers require a separate release cadence.
-- It can be published as a crate, but publication should be gated on the
-  SemVer pin decision, third-party notice review and API stabilization. Until
+- It can be published as a crate, but publication should be gated on API
+  stabilization and the remaining notice/upstream license review. The 3b-1
+  exact version pin and third-party notice record are already in place. Until
   then it remains an experimental workspace member not depended on by the apps.
 
 **Existing logic inventory and staged plan**
@@ -201,12 +204,40 @@ Code: `crates/meros-adapter/src/constraints.rs`, tests in
 
 Proposed phases:
 
-1. **Phase 3b-1 (observe only)**: keep adapter unprefixed from production
-   paths; CI checks crate tests, MSRV, package listing and license metadata;
-   maintain parity and constraint tests; make the exact-pin/caret decision.
-   Acceptance: `cargo tree` registry evidence, adapter tests, `cargo package`,
-   `cargo xtask verify-crate-packages`, no public API change in existing
-   crates.
+1. **Phase 3b-1 (observe only) — completed**:
+   - [x] Adapter is not depended on by any application/production crate or
+         production path; only repository tests and workspace policy cover it.
+   - [x] `meros-core` exact-pinned to `=0.3.0` in workspace `Cargo.toml` with
+         comment; `Cargo.lock` stays on 0.3.0; CI uses `--locked`.
+   - [x] Third-party notice record `docs/third-party-notices.md` added and
+         linked from `docs/README.md` and `docs/licensing.md`; root `LICENSE`
+         unchanged.
+   - [x] CI Linux 1.100 job explicitly runs adapter tests and the dependency
+         boundary guard; workspace `cargo xtask check`, package validation,
+         `verify-crate-packages` and publish dry-run include the crate.
+   - [x] `distro/crates/publish.sh` includes `mcbtodo-meros-adapter` after
+         `mcbtodo-vault`.
+   - [x] Guard test `xtask/tests/dependency_boundary.rs` checks normal
+         dependency allowlist/registry source, no production dependency on the
+         adapter, and all `meros-*` lock entries from crates.io with checksums,
+         plus negative fixture assertions.
+   Acceptance: `cargo tree` registry evidence, adapter tests, workspace check,
+   `cargo package --list`, `cargo publish --dry-run`, no public API change in
+   existing crates.
+   Verified on 2026-12-15 with Rust 1.100.0 Linux AArch64:
+   `cargo fmt --all -- --check`; `cargo clippy --locked --workspace
+   --all-targets -- -D warnings`; `cargo test --locked -p mcbtodo-meros-adapter`
+   (16 passed); `cargo test --locked -p mcbtodo-xtask` (20 passed, including 3
+   dependency-boundary guard tests); `cargo test --locked --workspace` (776
+   passed, 0 failed); `cargo check --locked --workspace --all-targets`;
+   `cargo xtask check`; `cargo xtask verify-crate-packages` (17 publishable
+   crates); `cargo package --list --locked -p mcbtodo-meros-adapter`; and
+   `cargo publish --dry-run --locked --no-verify --allow-dirty -p
+   mcbtodo-meros-adapter`. Production package trees (`mcbtodo`,
+   `mcbtodo-daemon`, `mcbtodo-worker`, `mcbtodo-vault`, `mcbtodo-domain`,
+   `mcbtodo-application`, `mcbtodo-execution`, `mcbtodo-ports`) contain zero
+   Meros dependencies, and `Cargo.lock` is unchanged by the exact-pin edit
+   (`meros-core` 0.3.0 with the existing crates.io checksum).
 2. **Phase 3b-2 (optional read-only projection)**: only after a concrete
    consumer (e.g. a read-only graph query cache) is approved, add generation
    switch/tombstone lifecycle from the phase 2 prototype in the adapter crate,
@@ -239,7 +270,7 @@ Proposed phases:
   codes are not equivalent to existing Vault diagnostics.
 - **Unpublished Meros ecosystem crates**: `meros-conformance` and the Meros
   facade are not published; the adapter depends only on published
-  `meros-core = "0.3.0"` and its published transitive crates.
+  `meros-core = "=0.3.0"` and its published transitive crates.
 - **Upstream packaging**: published Meros `.crate` archives omit license text
   and NOTICE files despite the dual-license Cargo metadata.
 
@@ -247,7 +278,7 @@ Proposed phases:
 
 **Conditional recommendation**
 
-- Direct dependency on crates.io `meros-core = "0.3.0"` is technically
+- Direct dependency on crates.io `meros-core = "=0.3.0"` is technically
   feasible for an isolated adapter crate (build, MSRV, lockfile registry
   integrity, package gates and dual-license compatibility all verified).
 - **No-go for replacing** `TaskGraph`/`Vault::build`/write-path validation with
