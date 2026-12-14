@@ -16,7 +16,7 @@ use crate::{
         self, CalendarEventPayload, EntityKind, InboxEntryPayload, ProjectPayload, RefRel,
         ReminderPayload, TaskPayload, WorkUnitPayload,
     },
-    snapshot::{Manifest, Snapshot, SnapshotRecord, read_snapshot_dir},
+    snapshot::{Manifest, Snapshot, SnapshotRecord, read_snapshot_dir, validate_snapshot},
 };
 
 /// Business UUID -> Meros ObjectId external identity map.
@@ -37,10 +37,18 @@ pub struct ProjectionIndex {
 impl ProjectionIndex {
     pub fn from_snapshot_dir(dir: &std::path::Path) -> Result<Self> {
         let snapshot = read_snapshot_dir(dir)?;
-        Self::from_snapshot(&snapshot)
+        Self::stage_snapshot(&snapshot)
     }
 
+    /// Validate a caller-supplied structured snapshot, then stage it in one
+    /// Meros transaction. Invalid snapshots return a contract diagnostic
+    /// instead of panicking or partially updating state.
     pub fn from_snapshot(snapshot: &Snapshot) -> Result<Self> {
+        validate_snapshot(snapshot)?;
+        Self::stage_snapshot(snapshot)
+    }
+
+    fn stage_snapshot(snapshot: &Snapshot) -> Result<Self> {
         let mut store = Store::new();
         model::register_adapter(&mut store)?;
         let mut directory = Directory::new();
@@ -93,7 +101,12 @@ impl ProjectionIndex {
         })?;
         let mut refs = Vec::new();
         for schema_key in model::SCHEMA_KEYS {
-            let rel = model::rel_from_schema(schema_key).expect("known schema key");
+            let rel = model::rel_from_schema(schema_key).ok_or_else(|| {
+                AdapterError::contract(
+                    crate::error::codes::INVALID_REFERENCE,
+                    format!("unknown relation schema {schema_key}"),
+                )
+            })?;
             let relations: Vec<ObjectId> = self
                 .store
                 .involving_role(schema_key, "source", source)?
@@ -171,16 +184,25 @@ pub(crate) fn insert_relations(
     tx: &mut Transaction<'_>,
     records: &[SnapshotRecord],
     directory: &Directory,
-) -> std::result::Result<usize, MerosError> {
+) -> Result<usize> {
     let mut count = 0;
     for record in records {
-        let source = *directory
-            .get(&record.id)
-            .expect("source inserted in the same staging transaction");
+        let source = *directory.get(&record.id).ok_or_else(|| {
+            AdapterError::contract(
+                crate::error::codes::INVALID_RECORD,
+                format!("record {} is missing from the staging directory", record.id),
+            )
+        })?;
         for reference in &record.refs {
-            let target = *directory
-                .get(&reference.target_id)
-                .expect("validated snapshot reference target exists");
+            let target = *directory.get(&reference.target_id).ok_or_else(|| {
+                AdapterError::contract(
+                    crate::error::codes::DANGLING_REF,
+                    format!(
+                        "record {} references missing target {}",
+                        record.id, reference.target_id
+                    ),
+                )
+            })?;
             tx.insert_relation(
                 reference.rel.schema_key(),
                 &[("source", source), ("target", target)],
@@ -190,6 +212,19 @@ pub(crate) fn insert_relations(
         }
     }
     Ok(count)
+}
+
+pub(crate) fn validate_staging_identities(snapshot: &Snapshot) -> Result<()> {
+    let mut seen = std::collections::BTreeSet::new();
+    for record in &snapshot.records {
+        if !seen.insert(record.id.as_str()) {
+            return Err(AdapterError::contract(
+                crate::error::codes::DUPLICATE_EXTERNAL_ID,
+                format!("duplicate external UUID {}", record.id),
+            ));
+        }
+    }
+    Ok(())
 }
 
 pub(crate) fn work_unit_status(attributes: &Value) -> String {

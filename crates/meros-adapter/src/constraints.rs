@@ -18,12 +18,15 @@ use crate::{
     error::AdapterError,
     graph::{GraphData, GraphError},
     model::{self, EntityKind, SCHEMA_REF_PARENT_TASK, SCHEMA_REF_PROJECT},
-    projection::{Directory, ReverseDirectory, insert_record, insert_relations},
+    projection::{
+        Directory, ReverseDirectory, insert_record, insert_relations, validate_staging_identities,
+    },
     snapshot::Snapshot,
 };
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum ConstraintError {
+    Adapter(AdapterError),
     Meros(MerosError),
     RelationCardinality {
         entity: String,
@@ -50,6 +53,7 @@ pub enum ConstraintError {
 impl fmt::Display for ConstraintError {
     fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
+            Self::Adapter(error) => write!(formatter, "{error}"),
             Self::Meros(error) => write!(formatter, "meros error: {error}"),
             Self::RelationCardinality {
                 entity,
@@ -84,6 +88,15 @@ impl fmt::Display for ConstraintError {
 
 impl std::error::Error for ConstraintError {}
 
+impl From<AdapterError> for ConstraintError {
+    fn from(error: AdapterError) -> Self {
+        match error {
+            AdapterError::Meros(error) => Self::Meros(error),
+            other => Self::Adapter(other),
+        }
+    }
+}
+
 /// Result of successfully staging and validating a candidate snapshot.
 pub struct ValidatedCandidate {
     pub store: Store,
@@ -102,6 +115,7 @@ pub struct ConstraintReport {
 /// This intentionally omits cross-object ownership and acyclicity checks so
 /// tests can prove what meros-core enforces by itself.
 pub fn stage_with_meros_schema_only(snapshot: &Snapshot) -> Result<Store, AdapterError> {
+    validate_staging_identities(snapshot)?;
     let mut store = Store::new();
     model::register_adapter(&mut store)?;
     let mut directory = Directory::new();
@@ -121,6 +135,7 @@ pub fn stage_with_meros_schema_only(snapshot: &Snapshot) -> Result<Store, Adapte
 /// ownership and DAG constraints through public reads, commit on success and
 /// roll back on any failure.
 pub fn validate_candidate(snapshot: &Snapshot) -> Result<ValidatedCandidate, ConstraintError> {
+    validate_staging_identities(snapshot).map_err(ConstraintError::from)?;
     let mut store = Store::new();
     model::register_adapter(&mut store).map_err(ConstraintError::Meros)?;
     let mut directory = Directory::new();
@@ -145,7 +160,7 @@ pub fn validate_candidate(snapshot: &Snapshot) -> Result<ValidatedCandidate, Con
         Ok(count) => count,
         Err(error) => {
             tx.rollback();
-            return Err(ConstraintError::Meros(error));
+            return Err(ConstraintError::from(error));
         }
     };
 
@@ -176,7 +191,11 @@ fn validate_ownership(
     work_unit_ids: &[String],
 ) -> Result<(), ConstraintError> {
     for work_unit in work_unit_ids {
-        let object_id = directory[work_unit];
+        let object_id = *directory.get(work_unit).ok_or_else(|| {
+            ConstraintError::GraphStore(format!(
+                "work unit {work_unit} missing from staging directory"
+            ))
+        })?;
         let project = single_target(
             store,
             SCHEMA_REF_PROJECT,

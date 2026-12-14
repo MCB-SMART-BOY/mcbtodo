@@ -6,9 +6,13 @@ use std::{
 use serde_json::{Value, json};
 
 use mcbtodo_meros_adapter::snapshot::{
-    Manifest, Snapshot, read_snapshot_dir, validate_snapshot_bytes,
+    Manifest, Snapshot, SnapshotRef, canonical_record_json, read_snapshot_dir,
+    validate_snapshot_bytes,
 };
-use mcbtodo_meros_adapter::{AdapterError, ProjectionIndex, codes};
+use mcbtodo_meros_adapter::{
+    AdapterError, ConstraintError, EntityKind, ProjectionIndex, RefRel, codes,
+    stage_with_meros_schema_only, validate_candidate,
+};
 
 fn vectors() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR")).join("../../docs/contracts/vectors")
@@ -31,6 +35,15 @@ fn validate_with_manifest(manifest: &Manifest, records: &str) -> Result<Snapshot
     validate_snapshot_bytes(&manifest_bytes, records_bytes)
 }
 
+fn validate_records_with_recomputed_digest(
+    manifest: &Manifest,
+    records: &str,
+) -> Result<Snapshot, AdapterError> {
+    let mut manifest = manifest.clone();
+    manifest.snapshot_id = manifest.compute_snapshot_id(records.as_bytes()).unwrap();
+    validate_snapshot_bytes(&manifest.canonical_bytes().unwrap(), records.as_bytes())
+}
+
 fn records_values(records: &str) -> Vec<Value> {
     records
         .lines()
@@ -41,7 +54,27 @@ fn records_values(records: &str) -> Vec<Value> {
 fn render_records(records: &[Value]) -> String {
     let mut output = String::new();
     for record in records {
-        output.push_str(&serde_json::to_string(record).unwrap());
+        let kind = EntityKind::from_contract(record["kind"].as_str().expect("record kind"))
+            .expect("known record kind");
+        let id = record["id"].as_str().expect("record id");
+        let mut refs = Vec::new();
+        for reference in record["refs"].as_array().expect("record refs") {
+            refs.push(SnapshotRef {
+                rel: RefRel::from_contract(reference["rel"].as_str().expect("ref rel"))
+                    .expect("known rel"),
+                target_kind: EntityKind::from_contract(
+                    reference["target_kind"].as_str().expect("ref target_kind"),
+                )
+                .expect("known target_kind"),
+                target_id: reference["target_id"]
+                    .as_str()
+                    .expect("ref target_id")
+                    .to_owned(),
+            });
+        }
+        let line = canonical_record_json(kind, id, &record["attributes"], &refs)
+            .expect("canonical record JSON");
+        output.push_str(&line);
         output.push('\n');
     }
     output
@@ -49,6 +82,7 @@ fn render_records(records: &[Value]) -> String {
 
 type RecordMutation = Box<dyn Fn(&mut Vec<Value>)>;
 type ManifestMutation = Box<dyn Fn(&mut Manifest)>;
+type SnapshotCase = (&'static str, Box<dyn Fn(&mut Snapshot)>, &'static str);
 
 fn find_record_mut<'a>(records: &'a mut [Value], id: &str) -> &'a mut Value {
     records
@@ -891,6 +925,57 @@ fn non_canonical_manifest_bytes_are_rejected() {
 }
 
 #[test]
+fn non_canonical_record_bytes_are_rejected() {
+    let dir = vectors().join("valid/complete-snapshot");
+    let manifest: Manifest =
+        serde_json::from_slice(&fs::read(dir.join("manifest.json")).unwrap()).unwrap();
+    let records_text = fs::read_to_string(dir.join("records.ndjson")).unwrap();
+    validate_records_with_recomputed_digest(&manifest, &records_text).unwrap();
+
+    let reordered_top_level = records_text.replacen(
+        r#"{"kind":"mcbtodo.calendar-event/v1","id":"40000000-0000-4000-8000-000000000001""#,
+        r#"{"id":"40000000-0000-4000-8000-000000000001","kind":"mcbtodo.calendar-event/v1""#,
+        1,
+    );
+    let reordered_ref = records_text.replacen(
+        r#"{"rel":"project","target_kind":"mcbtodo.project/v1","target_id":"10000000-0000-4000-8000-000000000001"}"#,
+        r#"{"target_kind":"mcbtodo.project/v1","rel":"project","target_id":"10000000-0000-4000-8000-000000000001"}"#,
+        1,
+    );
+    let spaced = records_text.replacen(
+        r#""kind":"mcbtodo.calendar-event/v1""#,
+        r#""kind": "mcbtodo.calendar-event/v1""#,
+        1,
+    );
+    let trailing_space = records_text.replacen("}\n", "} \n", 1);
+    let crlf = records_text.replacen('\n', "\r\n", 1);
+    let reordered_attributes = records_text.replacen(
+        r#""attributes":{"when":{"kind":"date_span","start":"2026-11-25","through":"2026-11-27"},"availability":"free","tags":["planning"]}"#,
+        r#""attributes":{"availability":"free","when":{"kind":"date_span","start":"2026-11-25","through":"2026-11-27"},"tags":["planning"]}"#,
+        1,
+    );
+    let reordered_nested_attributes = records_text.replacen(
+        r#""when":{"kind":"date_span","start":"2026-11-25","through":"2026-11-27"}"#,
+        r#""when":{"start":"2026-11-25","kind":"date_span","through":"2026-11-27"}"#,
+        1,
+    );
+
+    for (name, mutated) in [
+        ("top-level key order", reordered_top_level),
+        ("refs key order", reordered_ref),
+        ("inline whitespace", spaced),
+        ("trailing line whitespace", trailing_space),
+        ("CRLF line ending", crlf),
+        ("attributes key order", reordered_attributes),
+        ("nested attributes key order", reordered_nested_attributes),
+    ] {
+        assert_ne!(mutated, records_text, "mutation for {name} did not match");
+        let error = validate_records_with_recomputed_digest(&manifest, &mutated).unwrap_err();
+        assert_eq!(error.code(), codes::INVALID_RECORD, "{name}: {error}");
+    }
+}
+
+#[test]
 fn records_must_be_sorted_by_kind_and_id() {
     let (base_manifest, base_records) = base_manifest_and_records();
     let mut values = records_values(&base_records);
@@ -939,6 +1024,164 @@ fn recurring_schedule(start: &str, through: Option<&str>) -> Value {
             "dst": {"gap": "skip", "fold": "earlier"}
         }
     })
+}
+
+#[test]
+fn caller_supplied_invalid_snapshots_are_rejected_by_from_snapshot() {
+    let valid_dir = vectors().join("valid/complete-snapshot");
+    let manifest_before = fs::read(valid_dir.join("manifest.json")).unwrap();
+    let records_before = fs::read(valid_dir.join("records.ndjson")).unwrap();
+    let valid_snapshot = read_snapshot_dir(&valid_dir).unwrap();
+    let valid_index = ProjectionIndex::from_snapshot(&valid_snapshot).unwrap();
+    let directory_before = valid_index.directory().clone();
+    let graph_before = valid_index.work_unit_graph().unwrap();
+
+    let project_id = "10000000-0000-4000-8000-000000000001";
+    let task_id = "02051d37-d7d9-4331-88f5-ce38a1a36f05";
+    let unit_id = "30000000-0000-4000-8000-000000000002";
+
+    let mut cases: Vec<SnapshotCase> = vec![
+        (
+            "duplicate external ID",
+            Box::new(|snapshot| {
+                let duplicate = snapshot.records[0].clone();
+                snapshot.records.push(duplicate);
+            }),
+            codes::DUPLICATE_EXTERNAL_ID,
+        ),
+        (
+            "dangling reference target",
+            Box::new(move |snapshot| {
+                let task = snapshot
+                    .records
+                    .iter_mut()
+                    .find(|record| record.id == task_id)
+                    .unwrap();
+                task.refs[0].target_id = "99999999-9999-4999-8999-999999999999".to_owned();
+            }),
+            codes::DANGLING_REF,
+        ),
+        (
+            "missing required reference",
+            Box::new(move |snapshot| {
+                let task = snapshot
+                    .records
+                    .iter_mut()
+                    .find(|record| record.id == task_id)
+                    .unwrap();
+                task.refs.clear();
+            }),
+            codes::INVALID_REFERENCE,
+        ),
+        (
+            "wrong reference shape",
+            Box::new(move |snapshot| {
+                let task = snapshot
+                    .records
+                    .iter_mut()
+                    .find(|record| record.id == task_id)
+                    .unwrap();
+                task.refs[0].target_kind = EntityKind::Task;
+            }),
+            codes::INVALID_REFERENCE,
+        ),
+        (
+            "invalid attributes",
+            Box::new(move |snapshot| {
+                let project = snapshot
+                    .records
+                    .iter_mut()
+                    .find(|record| record.id == project_id)
+                    .unwrap();
+                project.attributes["status"] = json!(123);
+            }),
+            codes::INVALID_RECORD,
+        ),
+        (
+            "invalid attributes missing field",
+            Box::new(move |snapshot| {
+                let project = snapshot
+                    .records
+                    .iter_mut()
+                    .find(|record| record.id == project_id)
+                    .unwrap();
+                project.attributes.as_object_mut().unwrap().remove("status");
+            }),
+            codes::INVALID_RECORD,
+        ),
+        (
+            "invalid time span",
+            Box::new(move |snapshot| {
+                let unit = snapshot
+                    .records
+                    .iter_mut()
+                    .find(|record| record.id == unit_id)
+                    .unwrap();
+                unit.attributes["time_blocks"][0]["when"]["start"] =
+                    json!("2026-11-20T12:00:00+08:00");
+            }),
+            codes::INVALID_RECORD,
+        ),
+        (
+            "invalid manifest sources",
+            Box::new(|snapshot| {
+                snapshot.manifest.sources[0].path = "/absolute.md".to_owned();
+            }),
+            codes::INVALID_MANIFEST,
+        ),
+    ];
+
+    for (name, mutate, expected) in cases.drain(..) {
+        let mut snapshot = valid_snapshot.clone();
+        mutate(&mut snapshot);
+        let error = match ProjectionIndex::from_snapshot(&snapshot) {
+            Ok(_) => panic!("{name} must be rejected by from_snapshot"),
+            Err(error) => error,
+        };
+        assert_eq!(error.code(), expected, "{name}: {error}");
+        assert_eq!(valid_index.directory(), &directory_before);
+        assert_eq!(valid_index.work_unit_graph().unwrap(), graph_before);
+        assert_eq!(
+            fs::read(valid_dir.join("manifest.json")).unwrap(),
+            manifest_before
+        );
+        assert_eq!(
+            fs::read(valid_dir.join("records.ndjson")).unwrap(),
+            records_before
+        );
+    }
+
+    // The other structured snapshot entry points also reject duplicate IDs
+    // and dangling references without panicking or mutating the directory.
+    let mut duplicate = valid_snapshot.clone();
+    let copy = duplicate.records[0].clone();
+    duplicate.records.push(copy);
+    let error = match stage_with_meros_schema_only(&duplicate) {
+        Ok(_) => panic!("duplicate ID must be rejected"),
+        Err(error) => error,
+    };
+    assert_eq!(error.code(), codes::DUPLICATE_EXTERNAL_ID);
+    assert!(matches!(
+        validate_candidate(&duplicate),
+        Err(ConstraintError::Adapter(error)) if error.code() == codes::DUPLICATE_EXTERNAL_ID
+    ));
+
+    let mut dangling = valid_snapshot.clone();
+    let task = dangling
+        .records
+        .iter_mut()
+        .find(|record| record.id == task_id)
+        .unwrap();
+    task.refs[0].target_id = "99999999-9999-4999-8999-999999999999".to_owned();
+    let error = match stage_with_meros_schema_only(&dangling) {
+        Ok(_) => panic!("dangling reference must be rejected"),
+        Err(error) => error,
+    };
+    assert_eq!(error.code(), codes::DANGLING_REF);
+    assert!(matches!(
+        validate_candidate(&dangling),
+        Err(ConstraintError::Adapter(error)) if error.code() == codes::DANGLING_REF
+    ));
 }
 
 #[test]
