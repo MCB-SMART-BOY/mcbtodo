@@ -44,6 +44,21 @@ fn validate_records_with_recomputed_digest(
     validate_snapshot_bytes(&manifest.canonical_bytes().unwrap(), records.as_bytes())
 }
 
+fn canonical_records_bytes(snapshot: &Snapshot) -> Vec<u8> {
+    let mut records: Vec<_> = snapshot.records.iter().collect();
+    records.sort_by(|left, right| {
+        (left.kind.as_str(), left.id.as_str()).cmp(&(right.kind.as_str(), right.id.as_str()))
+    });
+    let mut bytes = Vec::new();
+    for record in records {
+        let line = canonical_record_json(record.kind, &record.id, &record.attributes, &record.refs)
+            .unwrap();
+        bytes.extend_from_slice(line.as_bytes());
+        bytes.push(b'\n');
+    }
+    bytes
+}
+
 fn records_values(records: &str) -> Vec<Value> {
     records
         .lines()
@@ -1024,6 +1039,153 @@ fn recurring_schedule(start: &str, through: Option<&str>) -> Value {
             "dst": {"gap": "skip", "fold": "earlier"}
         }
     })
+}
+
+#[test]
+fn structured_snapshot_digest_mismatch_is_rejected() {
+    let valid_dir = vectors().join("valid/complete-snapshot");
+    let manifest_before = fs::read(valid_dir.join("manifest.json")).unwrap();
+    let records_before = fs::read(valid_dir.join("records.ndjson")).unwrap();
+    let valid_snapshot = read_snapshot_dir(&valid_dir).unwrap();
+    let canonical_bytes = canonical_records_bytes(&valid_snapshot);
+    assert_eq!(canonical_bytes, records_before);
+    assert_eq!(
+        valid_snapshot.manifest.snapshot_id,
+        valid_snapshot
+            .manifest
+            .compute_snapshot_id(&canonical_bytes)
+            .unwrap()
+    );
+    let valid_index = ProjectionIndex::from_snapshot(&valid_snapshot).unwrap();
+    let directory_before = valid_index.directory().clone();
+    let graph_before = valid_index.work_unit_graph().unwrap();
+
+    let task_id = "02051d37-d7d9-4331-88f5-ce38a1a36f05";
+    let unit_id = "30000000-0000-4000-8000-000000000002";
+    let occurrence_id = "f9ecb4cd-b6d7-5f33-b4fa-c7a9d22d066a";
+    let reminder_id = "50000000-0000-4000-8000-000000000001";
+
+    let mut cases: Vec<SnapshotCase> = vec![
+        (
+            "changed attribute value",
+            Box::new(move |snapshot| {
+                let task = snapshot
+                    .records
+                    .iter_mut()
+                    .find(|record| record.id == task_id)
+                    .unwrap();
+                task.attributes["priority"] = json!("urgent");
+            }),
+            codes::SNAPSHOT_DIGEST_MISMATCH,
+        ),
+        (
+            "added valid reference",
+            Box::new(move |snapshot| {
+                let unit = snapshot
+                    .records
+                    .iter_mut()
+                    .find(|record| record.id == unit_id)
+                    .unwrap();
+                unit.refs.push(SnapshotRef {
+                    rel: RefRel::DependsOn,
+                    target_kind: EntityKind::WorkUnit,
+                    target_id: unit_id.to_owned(),
+                });
+            }),
+            codes::SNAPSHOT_DIGEST_MISMATCH,
+        ),
+        (
+            "removed optional reference",
+            Box::new(move |snapshot| {
+                let occurrence = snapshot
+                    .records
+                    .iter_mut()
+                    .find(|record| record.id == occurrence_id)
+                    .unwrap();
+                occurrence.refs.pop();
+            }),
+            codes::SNAPSHOT_DIGEST_MISMATCH,
+        ),
+        (
+            "changed reference target",
+            Box::new(move |snapshot| {
+                let reminder = snapshot
+                    .records
+                    .iter_mut()
+                    .find(|record| record.id == reminder_id)
+                    .unwrap();
+                reminder.refs[0].target_kind = EntityKind::Task;
+                reminder.refs[0].target_id = task_id.to_owned();
+            }),
+            codes::SNAPSHOT_DIGEST_MISMATCH,
+        ),
+        (
+            "changed observed_at",
+            Box::new(|snapshot| {
+                snapshot.manifest.observed_at = "2026-11-20T00:00:01Z".to_owned();
+            }),
+            codes::SNAPSHOT_DIGEST_MISMATCH,
+        ),
+        (
+            "tampered snapshot_id",
+            Box::new(|snapshot| {
+                snapshot.manifest.snapshot_id = format!("sha256:{}", "0".repeat(64));
+            }),
+            codes::SNAPSHOT_DIGEST_MISMATCH,
+        ),
+    ];
+
+    for (name, mutate, expected) in cases.drain(..) {
+        let mut snapshot = valid_snapshot.clone();
+        mutate(&mut snapshot);
+        let error = match ProjectionIndex::from_snapshot(&snapshot) {
+            Ok(_) => panic!("{name} must be rejected by from_snapshot"),
+            Err(error) => error,
+        };
+        assert_eq!(error.code(), expected, "{name}: {error}");
+        assert_eq!(valid_index.directory(), &directory_before);
+        assert_eq!(valid_index.work_unit_graph().unwrap(), graph_before);
+        assert_eq!(
+            fs::read(valid_dir.join("manifest.json")).unwrap(),
+            manifest_before
+        );
+        assert_eq!(
+            fs::read(valid_dir.join("records.ndjson")).unwrap(),
+            records_before
+        );
+    }
+
+    // Recomputed digest over the delegated canonical records bytes is accepted.
+    let mut updated = valid_snapshot.clone();
+    let task = updated
+        .records
+        .iter_mut()
+        .find(|record| record.id == task_id)
+        .unwrap();
+    task.attributes["priority"] = json!("urgent");
+    updated.manifest.snapshot_id = updated
+        .manifest
+        .compute_snapshot_id(&canonical_records_bytes(&updated))
+        .unwrap();
+    assert_ne!(
+        updated.manifest.snapshot_id,
+        valid_snapshot.manifest.snapshot_id
+    );
+    ProjectionIndex::from_snapshot(&updated).unwrap();
+
+    // The digest view excludes snapshot_id itself: replacing an arbitrary but
+    // syntactically valid snapshot_id with the expected hash is accepted.
+    let mut boundary = valid_snapshot.clone();
+    boundary.manifest.snapshot_id = format!("sha256:{}", "f".repeat(64));
+    boundary.manifest.snapshot_id = boundary
+        .manifest
+        .compute_snapshot_id(&canonical_records_bytes(&boundary))
+        .unwrap();
+    assert_eq!(
+        boundary.manifest.snapshot_id,
+        valid_snapshot.manifest.snapshot_id
+    );
+    ProjectionIndex::from_snapshot(&boundary).unwrap();
 }
 
 #[test]

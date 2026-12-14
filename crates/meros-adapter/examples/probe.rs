@@ -8,7 +8,9 @@ use std::{
 use chrono_tz::UTC;
 use mcbtodo_domain::{Id, Priority, TaskGraph, WorkUnit, WorkUnitStatus};
 use mcbtodo_meros_adapter::model::{EntityKind, RefRel};
-use mcbtodo_meros_adapter::snapshot::{Exporter, Manifest, Snapshot, SnapshotRecord, SnapshotRef};
+use mcbtodo_meros_adapter::snapshot::{
+    Exporter, Manifest, Snapshot, SnapshotRecord, SnapshotRef, canonical_record_json,
+};
 use mcbtodo_meros_adapter::{ProjectionIndex, validate_candidate};
 use mcbtodo_vault::Vault;
 use mcbtodo_vault::projection::export_projection;
@@ -105,7 +107,7 @@ fn synthetic_snapshot(unit_count: usize) -> Snapshot {
             refs,
         });
     }
-    Snapshot {
+    let mut snapshot = Snapshot {
         manifest: Manifest {
             contract: "mcbtodo.projection".to_owned(),
             contract_version: 1,
@@ -119,7 +121,19 @@ fn synthetic_snapshot(unit_count: usize) -> Snapshot {
             sources: Vec::new(),
         },
         records,
+    };
+    let mut records_bytes = Vec::new();
+    for record in &snapshot.records {
+        let line = canonical_record_json(record.kind, &record.id, &record.attributes, &record.refs)
+            .unwrap();
+        records_bytes.extend_from_slice(line.as_bytes());
+        records_bytes.push(b'\n');
     }
+    snapshot.manifest.snapshot_id = snapshot
+        .manifest
+        .compute_snapshot_id(&records_bytes)
+        .unwrap();
+    snapshot
 }
 
 fn main() {

@@ -188,9 +188,11 @@ fn validate_manifest_fields(manifest: &Manifest) -> Result<()> {
 
 /// Validate a caller-supplied structured snapshot before staging.
 ///
-/// Byte-level canonical serialization is checked by `validate_snapshot_bytes`
-/// and `read_snapshot_dir`; this validates manifest fields, IDs, attributes,
-/// reference shapes and reference targets on a structured `Snapshot`.
+/// This validates manifest fields, IDs, attributes, reference shapes and
+/// targets, and recomputes the `snapshot_id` over the canonical digest view
+/// and canonical sorted record bytes. Byte-level canonical manifest/record
+/// serialization is checked by `validate_snapshot_bytes` and
+/// `read_snapshot_dir`.
 pub fn validate_snapshot(snapshot: &Snapshot) -> Result<()> {
     validate_manifest_fields(&snapshot.manifest)?;
     let mut kinds_by_id: BTreeMap<&str, EntityKind> = BTreeMap::new();
@@ -292,6 +294,28 @@ pub fn validate_snapshot(snapshot: &Snapshot) -> Result<()> {
                 ));
             }
         }
+    }
+
+    let mut ordered_records: Vec<&SnapshotRecord> = snapshot.records.iter().collect();
+    ordered_records.sort_by(|left, right| {
+        (left.kind.as_str(), left.id.as_str()).cmp(&(right.kind.as_str(), right.id.as_str()))
+    });
+    let mut records_bytes = Vec::new();
+    for record in ordered_records {
+        let line =
+            canonical_record_json(record.kind, &record.id, &record.attributes, &record.refs)?;
+        records_bytes.extend_from_slice(line.as_bytes());
+        records_bytes.push(b'\n');
+    }
+    let expected = snapshot.manifest.compute_snapshot_id(&records_bytes)?;
+    if snapshot.manifest.snapshot_id != expected {
+        return Err(AdapterError::contract(
+            codes::SNAPSHOT_DIGEST_MISMATCH,
+            format!(
+                "manifest snapshot_id {} does not match computed {}",
+                snapshot.manifest.snapshot_id, expected
+            ),
+        ));
     }
     Ok(())
 }
