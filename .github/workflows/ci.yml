@@ -45,6 +45,11 @@ jobs:
           MCBTODO_REQUIRE_SANDBOX: '1'
         run: cargo xtask check
 
+      - name: Verify experimental Meros adapter and dependency boundary
+        run: |
+          cargo test --locked -p mcbtodo-meros-adapter
+          cargo test --locked -p mcbtodo-xtask --test dependency_boundary
+
       - name: Validate the example Vault
         run: cargo run --locked -- --vault examples/vault --timezone Asia/Shanghai validate
 

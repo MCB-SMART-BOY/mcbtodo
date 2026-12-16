@@ -4,6 +4,7 @@
 | --- | --- |
 | Default or external Markdown Vault | User-editable projects, tasks, WorkUnits, Inbox captures and calendar documents. CLI, TUI and Daemon writes ultimately use the Vault writer, which checks the observed revision under its write lock. Calendar, Outline and Graph are derived views. |
 | `.mcbtodo-events.sqlite3` inside a Vault | Vault-scoped completion facts and recovery intents. Vault owns the publication and recovery decisions. The SQLite adapter implements intent storage and cursor reads. |
+| `.mcbtodo-vault.json` inside a Vault | Explicitly initialized Vault identity (`mcbtodo.vault/v1`) used by read-only projection snapshots. Created only by `mcbtodo projection init-vault-id`; export reads it without creating or overwriting it. |
 | `~/.mcbtodo/state/focus.sqlite3` | Daemon-owned focus checkpoints and recovery state. The timer uses a separate `FocusSessionStore`. |
 | `~/.mcbtodo/state/workflow.sqlite3` | Daemon-owned run queue, attempts, approvals, script grants, schedules, delivery cursors, traces, artifacts and notification outbox. The reminder notification Inbox is stored here, while the capture Inbox lives in Markdown. |
 | `~/.mcbtodo/state/workflows/revisions/` and `state/proposals/` under `~/.mcbtodo/` | The revision store holds immutable published workflow snapshots. The private proposal queue holds review state and captured draft bytes. Publication, authorization and execution are separate operations. |
@@ -183,6 +184,21 @@ and retry the file. The existing completion intent protocol resolves
 interrupted publication against the pre- and post-completion digests. The
 Daemon triggers workflows only for local completion actions. Imported facts
 still appear in exports and backups.
+
+## Read-only projection snapshots
+
+`mcbtodo projection export` writes the versioned snapshot contract described in
+[the projection contract](contracts/mcbtodo-projection-v1.md). It reads the six
+Vault document kinds through the existing `Vault` validation, acquires a shared
+lock on an already existing `.mcbtodo-vault.lock` when present, and verifies a
+stable source set by reloading and comparing document paths and exact source
+byte digests with bounded retries. It never creates the lock file, writes
+business Markdown, opens the completion journal, or emits SQLite execution
+state. The snapshot is staged as `manifest.json` plus `records.ndjson` in the
+output parent directory and published by no-replace rename or atomic directory
+exchange, so a failed export leaves an existing snapshot intact. Vault
+identity lives in `.mcbtodo-vault.json` and is initialized explicitly; the
+exporter never creates it or derives it from the Vault path.
 
 The available exchange is manual and limited to WorkUnit completion facts.
 Device authentication, transport and merging divergent edits remain planned.

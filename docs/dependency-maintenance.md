@@ -3,6 +3,11 @@
 Dependabot checks the Cargo workspace and GitHub Actions dependencies weekly.
 It opens update pull requests but does not merge them automatically.
 
+The experimental `meros-core` dependency is pinned exactly to `=0.3.0`.
+Any 0.3.x upgrade requires explicit review, an updated `Cargo.lock`, and the
+third-party notice review in [third-party notices](third-party-notices.md);
+CI uses `--locked` to reject unrecorded lockfile drift.
+
 For each update:
 
 1. Review the upstream change and any security advisory relevant to the

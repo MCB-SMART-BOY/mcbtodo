@@ -1,6 +1,6 @@
 [workspace]
 resolver = "3"
-members = ["apps/mcbtodo", "apps/mcbtodo-daemon", "apps/mcbtodo-worker", "crates/agent-codex", "crates/application", "crates/client", "crates/domain", "crates/execution", "crates/platform", "crates/plugin", "crates/ports", "crates/protocol", "crates/storage-sqlite", "crates/tui", "crates/vault", "crates/workflow", "xtask"]
+members = ["apps/mcbtodo", "apps/mcbtodo-daemon", "apps/mcbtodo-worker", "crates/agent-codex", "crates/application", "crates/client", "crates/domain", "crates/execution", "crates/meros-adapter", "crates/platform", "crates/plugin", "crates/ports", "crates/protocol", "crates/storage-sqlite", "crates/tui", "crates/vault", "crates/workflow", "xtask"]
 default-members = ["apps/mcbtodo"]
 
 [workspace.package]
@@ -20,6 +20,8 @@ clap = { version = "4.6", features = ["derive"] }
 crossterm = "0.29"
 hex = "0.4"
 icalendar = { version = "0.17.17", default-features = false }
+# Exact pin: review any meros-core 0.3.x upgrade explicitly and update Cargo.lock; CI uses --locked.
+meros-core = "=0.3.0"
 mcbtodo-agent-codex = { path = "crates/agent-codex", version = "0.1.0" }
 mcbtodo-client = { path = "crates/client", version = "0.1.0" }
 mcbtodo-domain = { path = "crates/domain", version = "0.1.0" }

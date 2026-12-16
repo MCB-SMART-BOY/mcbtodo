@@ -20,6 +20,8 @@ implementation and its tests, then update the affected documents together.
   crates.io readiness.
 - [License and third-party material](licensing.md): the project's
   Apache-2.0 license and review requirements for externally sourced material.
+- [Third-party notices](third-party-notices.md): Meros dependency attribution,
+  license option, and upstream notice status for the experimental adapter.
 - [Apache License 2.0](../LICENSE): project license text.
 - [Agent adapter protocol](agent-adapter.md): local adapter authorization,
   Unix socket and stdio plugin contracts, and Codex configuration.
@@ -28,6 +30,12 @@ implementation and its tests, then update the affected documents together.
 - [Storage and sync model](storage-and-sync.md): data authority,
   transaction and recovery rules, private backup, and manual completion-event
   exchange.
+- [Read-only projection snapshot contract v1](contracts/mcbtodo-projection-v1.md):
+  versioned read-only Vault snapshot format, entity/relation mapping, schemas,
+  examples, and consistency vectors used by independent consumers.
+- [Meros Stage 3 integration assessment](meros-integration.md): dated
+  experimental adapter, dependency/license review, graph and constraint
+  parity results, API gaps, and staged recommendation.
 - [Focus reports](focus-reports.md): timer report semantics and output formats.
 - [Systemd deployment](../deploy/systemd/README.md): Linux user-service
   installation and diagnostics.

@@ -1,7 +1,6 @@
 use crossterm::event::KeyEventKind;
 use mcbtodo_client::daemon_client::WorkflowRunPage;
 use mcbtodo_workflow::run::{RunState, RunSummary};
-use serde_json::json;
 use uuid::Uuid;
 
 use super::{
@@ -159,6 +158,7 @@ fn workflow_detail_reads_only_open_the_panel_that_requested_them() -> anyhow::Re
         Request, Response, wire,
         workflow::{WorkflowRequest, WorkflowResponse},
     };
+    use serde_json::json;
 
     let home = tempfile::tempdir()?;
     let paths = WorkspacePaths::from_home(home.path().to_owned());

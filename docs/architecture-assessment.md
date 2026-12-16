@@ -12,6 +12,77 @@ This review traced the checked-out source. The CI runs and smoke results
 recorded below retain their original scope and dates. The current route and
 platform summary lives in the [architecture overview](architecture.md).
 
+### Read-only projection snapshot contract and exporter (2026-12-15)
+
+The v1 read-only projection contract, JSON Schema, complete example, and
+consistency vectors are in
+[docs/contracts](contracts/mcbtodo-projection-v1.md). `mcbtodo-vault::projection`
+exports the six Vault document kinds through the existing `Vault::load`
+validation, acquires a shared lock only on an already existing
+`.mcbtodo-vault.lock`, verifies document paths and exact source revisions with
+bounded retries, and atomically publishes `manifest.json` and `records.ndjson`.
+It never writes business Markdown or displays SQLite execution state, and Vault
+identity requires explicit `projection init-vault-id`. Tests cover fixture
+export matching the committed example byte-for-byte, deterministic repeated
+export, change detection, duplicate/dangling/invalid-metadata rejection without
+publishing, atomic replacement preservation, explicit identity initialization,
+lock cooperation, retry/failure on unstable reads, JSON Schema validation of
+example/vectors, and expected invalid-vector diagnostics. CLI integration tests
+cover the explicit command and diagnostic codes.
+
+On Linux AArch64 with Rust 1.100.1, `cargo xtask check` passed all formatting,
+clippy and workspace tests; `cargo test --locked --workspace` reported 757
+passed and 0 failed; `cargo xtask agent validate` reported the registry valid;
+and `cargo run --locked -- --vault examples/vault --timezone Asia/Shanghai validate`
+reported the example Vault valid. The phase 2 independent Meros consumer
+prototype is not part of this change and remains unverified.
+
+### Meros Stage 3 adapter evaluation (2026-12-15)
+
+The experimental `mcbtodo-meros-adapter` workspace member adds a direct
+crates.io `meros-core = "0.3.0"` dependency (registry and checksum entries in
+`Cargo.lock`, with 15 transitive `meros-*` crates). It builds a disposable
+read-only Meros `Store` from contract v1 snapshots, mirrors the domain
+`TaskGraph` graph query, and prototypes candidate ownership/acyclicity checks
+in one transaction. Vault remains authoritative and no application or write
+path depends on the adapter. Full dependency, license, API-gap, duplication
+and go/no-go evidence is in [the Meros integration assessment](meros-integration.md).
+
+On Linux AArch64 with Rust 1.100.0 and 1.100.1, the 16 adapter tests passed
+(9 constraint tests, 5 graph parity tests, 2 snapshot vector tests);
+`cargo xtask check` passed formatting, clippy and workspace tests; workspace
+tests reported 773 passed and 0 failed; the example Vault validated;
+`cargo package --workspace --exclude mcbtodo-xtask --locked --no-verify`
+packaged the adapter and all workspace crates; `cargo xtask
+verify-crate-packages` verified Apache-2.0 metadata and `LICENSE` archive
+entries for 17 publishable crates; and `cargo publish --dry-run --locked
+--no-verify -p mcbtodo-meros-adapter` completed the upload dry run. Native
+macOS/Windows checks, CI runners, release binary packaging and sandbox/systemd
+smoke were not run for this change.
+
+### Meros Stage 3b-1 adapter closure (2026-12-15)
+
+Phase 3b-1 keeps the adapter experimental and observation-only. The workspace
+now exact-pins `meros-core = "=0.3.0"` with an upgrade-review comment in
+`Cargo.toml`; `Cargo.lock` remains at `meros-core` 0.3.0 with all 16
+`meros-*` packages from the crates.io registry with checksums. Meros
+attribution is recorded in `docs/third-party-notices.md`, linked from
+`docs/README.md` and `docs/licensing.md`, without changing the root `LICENSE`.
+Linux CI explicitly runs the adapter tests and `xtask/tests/dependency_boundary.rs`
+in the Rust 1.100.0 workspace job; the guard test checks the adapter normal
+dependency allowlist/registry source, rejects any production dependency on the
+adapter, checks all `meros-*` lock entries, and includes negative fixture
+assertions.
+
+On Linux AArch64 with Rust 1.100.0, formatting, clippy for all workspace
+targets, workspace check all targets, `cargo xtask check`, adapter tests (16
+passed), xtask tests (20 passed, including 3 boundary guard tests), workspace
+tests (776 passed, 0 failed), `cargo xtask verify-crate-packages` (17 crates),
+`cargo package --list` and the adapter publish dry run all passed. Production
+package trees contain no Meros dependency; macOS/Windows checks, remote CI
+runners, release binary smoke and sandbox/systemd smoke were not run for this
+follow-up.
+
 ### Graph dependency commands (2026-11-23)
 
 `a` and `:graph add-dependency` produce the same review for the selected

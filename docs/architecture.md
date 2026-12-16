@@ -10,8 +10,9 @@ TUI 退出后后台任务继续运行。Daemon 委派脚本和 Agent 节点给�
 | 组件 | 职责 |
 | --- | --- |
 | `mcbtodo-domain` (`crates/domain`) | UUID、Inbox entry、任务状态、时间语义、日历投影和 WorkUnit DAG。边从前置单元指向依赖它的单元。 |
-| `mcbtodo-vault` (`crates/vault`) | Markdown 与 YAML front matter、Inbox/任务等引用校验、预览和带修订条件的写入。Vault 持有写锁并协调 Markdown 发布与完成事件恢复。 |
+| `mcbtodo-vault` (`crates/vault`) | Markdown 与 YAML front matter、Inbox/任务等引用校验、预览和带修订条件的写入。Vault 持有写锁并协调 Markdown 发布与完成事件恢复。`projection` 子模块从已验证快照导出只读投影 v1，显式初始化 Vault 身份，并在有现存写锁时协作读取；不写业务文档或 SQLite。 |
 | `mcbtodo-workflow` (`crates/workflow`) | 类型化图编译、发布快照、确定性轨迹重放和模拟。文件发布后由摘要标识。 |
+| `mcbtodo-meros-adapter` (`crates/meros-adapter`) | 实验性只读 Meros 适配器：从契约 v1 快照构建一次性内存 Store，验证图查询与候选约束并做 `TaskGraph` parity 测试；不接入应用、Daemon、Worker 或 Vault 写入路径，Vault 仍是唯一权威。 |
 | `mcbtodo-execution` (`crates/execution`) | Linux Agent 适配器装配、Bubblewrap 脚本沙箱和 `notify-send` 适配器。 |
 | `mcbtodo-agent-codex` (`crates/agent-codex`) | Codex app-server 协议、Linux 隔离进程及模型请求转发。 |
 | `mcbtodo-plugin` (`crates/plugin`) | 一次性 Agent 插件的有界 stdio 消息契约。由 `mcbtodo-execution` 启动和监督进程。 |
@@ -83,7 +84,7 @@ CLI 的 Vault 写命令从已加载快照取得乐观并发控制 token 时使�
 
 | 入口 | Vault 访问路径 |
 | --- | --- |
-| CLI | `validate`、`outline`、`graph`、`vault` 和 `calendar` 默认读取本地 Vault。`outline --daemon` 和 `calendar --daemon` 使用 TUI 共用的客户端查询默认 Vault，断连时返回错误，且拒绝与 `--vault` 组合。`calendar --daemon` 限于单日查询。计时、通知和工作流运行命令使用 IPC，工作流校验、模拟和发布通过本地应用用例。 |
+| CLI | `validate`、`outline`、`graph`、`vault` 和 `calendar` 默认读取本地 Vault。`projection init-vault-id` 显式写入 Vault 元数据，`projection export` 只读导出契约快照，二者都不打开完成事件数据库。`outline --daemon` 和 `calendar --daemon` 使用 TUI 共用的客户端查询默认 Vault，断连时返回错误，且拒绝与 `--vault` 组合。`calendar --daemon` 限于单日查询。计时、通知和工作流运行命令使用 IPC，工作流校验、模拟和发布通过本地应用用例。 |
 | Linux TUI，默认 Vault | 启动时建立服务投影缓存。Month、Week、Day、Agenda、Timeline、大纲、全局搜索、Inbox 列表及分流、Graph 浏览及依赖预览和确认走 IPC。Task 捕获、Project、Deadline 快速创建、全天事件、单次提醒、WorkUnit 时间块和现有截止日期编辑也走 IPC。默认 Vault 的文件监听由 Daemon 持有。 |
 | Linux TUI，外部 Vault，以及非 Linux TUI | 使用本地 Vault 投影和可用的前台编辑功能。外部 Vault 没有独立后台服务。 |
 | MCP | stdio 服务通过共享用例读取选定 Vault。在支持私有队列的平台，业务写入提案需人工批准。批准工作流快照只发布内容寻址 revision，执行授权与入队各有独立入口。 |
