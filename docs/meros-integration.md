@@ -373,16 +373,27 @@ Proposed phases:
 
 ### L2 absorption in the existing adapter crate
 
-- `snapshot.rs` remains the single contract validator (merged with the L2
+- The final adapter source files are `snapshot.rs`, `model.rs`, `projection.rs`,
+  `identity.rs`, `graph.rs`, `state.rs`, `constraints.rs`, `error.rs` (plus the
+  crate entry `lib.rs` and the reusable `atomic.rs` helper module).
+  `snapshot.rs` remains the single contract validator (merged with the L2
   contract validation role); `model.rs` keeps one payload/schema registration
   and type-key list, generic over `Store`/`BoundStore`; `identity.rs` carries
   external keys, directory entries, tombstones and external references;
   `projection.rs` keeps `ProjectionIndex` and adds `ProjectionConsumer` with
   full build, idempotent replay, transactional incremental update, rollback on
-  failure, generation metadata and graph query; `atomic.rs` retains reusable
-  temp/sync/rename/backup file helpers. No new crate or third-party dependency
-  was added. `state.rs` JSON/CSR persistence/recovery from the prototype is
-  intentionally not migrated (M3); M2 does not persist the store.
+  failure, generation metadata and graph query; `state.rs` is exported by
+  `lib.rs` and currently holds only in-memory read-only generation/state
+  metadata (`GenerationSummary`, `ImportOutcome`) for the consumer. JSON/CSR
+  state persistence and recovery, durable projection caches and cross-process
+  state directories are explicitly M3 and are not implemented in `state.rs`
+  or elsewhere in M2; M2 does not persist the store. `atomic.rs` retains
+  reusable temp/sync/rename/backup file helpers for future persistence. No new
+  crate or third-party dependency was added.
+- Meros `tools/projection-prototype` remains the independent conformance
+  validation consumer for the projection contract; `mcbtodo`'s
+  `crates/meros-adapter` is the actual product integration implementation
+  embedded in the workspace.
 
 ### Non-goals and limitations
 

@@ -16,6 +16,7 @@ pub mod identity;
 pub mod model;
 pub mod projection;
 pub mod snapshot;
+pub mod state;
 
 pub use constraints::{
     ConstraintError, ConstraintReport, ValidatedCandidate, stage_with_meros_schema_only,
@@ -25,8 +26,6 @@ pub use error::{AdapterError, Result, codes};
 pub use graph::{CandidateUnit, GraphData, GraphError, MerosTaskGraph};
 pub use identity::{DirectoryEntry, ExternalKey, ExternalRef, Tombstone};
 pub use model::{EntityKind, RefRel};
-pub use projection::{
-    GenerationSummary, ImportOptions, ImportOutcome, ProjectionConsumer, ProjectionIndex,
-    PublishedGeneration,
-};
+pub use projection::{ImportOptions, ProjectionConsumer, ProjectionIndex, PublishedGeneration};
 pub use snapshot::{Manifest, Snapshot, SnapshotRecord, SnapshotRef};
+pub use state::{GenerationSummary, ImportOutcome};

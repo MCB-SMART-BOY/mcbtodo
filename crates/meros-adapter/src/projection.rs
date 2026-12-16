@@ -20,6 +20,8 @@ use crate::{
     snapshot::{Manifest, Snapshot, SnapshotRecord, read_snapshot_dir, validate_snapshot},
 };
 
+pub use crate::state::{GenerationSummary, ImportOutcome};
+
 /// Business UUID -> Meros ObjectId external identity map.
 pub type Directory = BTreeMap<String, ObjectId>;
 
@@ -304,37 +306,6 @@ pub struct ImportOptions {
     /// Test hook: abort staging after exactly this many entity mutations.
     /// The staging transaction rolls back and no published state changes.
     pub inject_failure_after_inserts: Option<usize>,
-}
-
-/// Counts and identifiers of one published generation.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct GenerationSummary {
-    pub generation: u64,
-    pub vault_id: String,
-    pub snapshot_id: String,
-    pub content_digest: String,
-    pub entity_count: usize,
-    pub relation_count: usize,
-    pub counts_by_kind: BTreeMap<String, usize>,
-    pub relation_counts: BTreeMap<String, usize>,
-    pub tombstone_count: usize,
-    /// Committed store revision after the generation was published.
-    pub revision: u64,
-}
-
-/// Result of an import/update: newly staged/published or idempotent replay.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub enum ImportOutcome {
-    Published(GenerationSummary),
-    Replayed(GenerationSummary),
-}
-
-impl ImportOutcome {
-    pub fn summary(&self) -> &GenerationSummary {
-        match self {
-            Self::Published(summary) | Self::Replayed(summary) => summary,
-        }
-    }
 }
 
 /// One published generation: its own bound Meros store plus its directory and
