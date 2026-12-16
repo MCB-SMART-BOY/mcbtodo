@@ -17,7 +17,7 @@ anyhow.workspace = true
 chrono.workspace = true
 chrono-tz.workspace = true
 crossterm.workspace = true
-mcbtodo-application.workspace = true
+mcbtodo-application = { workspace = true, default-features = false }
 mcbtodo-client.workspace = true
 mcbtodo-domain.workspace = true
 mcbtodo-platform.workspace = true

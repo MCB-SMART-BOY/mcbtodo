@@ -12,11 +12,17 @@ documentation = "https://docs.rs/mcbtodo-application"
 [lints]
 workspace = true
 
+[features]
+default = ["meros-graph"]
+# Meros-backed WorkUnit graph queries; disable with --no-default-features.
+meros-graph = ["dep:mcbtodo-meros-adapter"]
+
 [dependencies]
 anyhow.workspace = true
 chrono.workspace = true
 chrono-tz.workspace = true
 mcbtodo-domain.workspace = true
+mcbtodo-meros-adapter = { workspace = true, optional = true }
 mcbtodo-vault.workspace = true
 mcbtodo-workflow.workspace = true
 serde.workspace = true

@@ -8,10 +8,12 @@ prototype validation for `meros-core`, pinned exactly as `=0.3.0` in the
 - **Not verified**: not executed or not covered by this run.
 - **Inferred**: reasoned from source/API inspection rather than a run.
 
-The prototype is an experimental, read-only adapter crate
-(`crates/meros-adapter`, package `mcbtodo-meros-adapter`). It is not wired into
-any application, Daemon, Worker, CLI, or Vault write path. Vault Markdown
-remains the sole authority; there is no write-back path from Meros.
+The adapter crate (`crates/meros-adapter`, package `mcbtodo-meros-adapter`)
+is now wired into the production Daemon WorkUnit graph query path behind the
+default-enabled optional `meros-graph` feature. Sections 1–6 are the dated
+Stage 3 pre-integration assessment; section 7 records the production
+integration architecture and verification. Vault Markdown remains the sole
+authority; there is no write-back path from Meros.
 
 ## 1. Direct dependency feasibility
 
@@ -304,3 +306,26 @@ Proposed phases:
   performed as part of publication; only local package verification was run.
 - Phase 2 prototype branch was inspected read-only for API precedent, not
   re-executed in this worktree.
+
+
+## 7. Production WorkUnit graph integration (2026-12-17)
+
+- **Cut point:** Daemon `Request::WorkUnitGraph` → `query_work_unit_graph()` →
+  `VaultQueries::work_unit_graph()`. The application layer captures one stable
+  Vault observation (`CapturedProjection`, carrying the loaded Vault view and
+  canonical projection bytes), validates it once in `mcbtodo-meros-adapter`,
+  stages/queries a disposable or persistent in-memory Meros Store, and returns
+  the existing owned `WorkUnitGraphNode` DTOs. IPC and Markdown formats are
+  unchanged.
+- **Feature and fallback:** `meros-graph` is default-enabled on
+  `mcbtodo-application`, `mcbtodo`, and `mcbtodo-daemon`. Disabling it with
+  `--no-default-features` compiles the original Vault path. Uninitialized
+  Vaults (missing `.mcbtodo-vault.json`) and any capture/adapter failure also
+  fall back to `project_work_unit_graph(&vault)` without changing behaviour.
+- **Authority and identity:** Vault Markdown stays the only business-data
+  authority. Business UUIDs remain the external identity; Meros `ObjectId`s
+  never enter Markdown, IPC, or workflow configuration. `TaskGraph` and Vault
+  write validation remain in place and no dual write is introduced.
+- **Non-goals:** M3 JSON/CSR persistent state cache, Vault write authority
+  migration, Meros Core changes, facade migration, and task-execution changes
+  are not part of this integration.

@@ -48,6 +48,15 @@ impl ProjectionIndex {
         Self::stage_snapshot(snapshot)
     }
 
+    /// Validate canonical snapshot bytes once and stage the resulting snapshot.
+    ///
+    /// This is the direct in-memory entry point used by production callers
+    /// that captured a projection without writing snapshot files.
+    pub fn from_snapshot_bytes(manifest_bytes: &[u8], records_bytes: &[u8]) -> Result<Self> {
+        let snapshot = crate::snapshot::validate_snapshot_bytes(manifest_bytes, records_bytes)?;
+        Self::stage_snapshot(&snapshot)
+    }
+
     fn stage_snapshot(snapshot: &Snapshot) -> Result<Self> {
         let mut store = Store::new();
         model::register_adapter(&mut store)?;

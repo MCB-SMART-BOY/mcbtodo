@@ -12,7 +12,7 @@ TUI 退出后后台任务继续运行。Daemon 委派脚本和 Agent 节点给�
 | `mcbtodo-domain` (`crates/domain`) | UUID、Inbox entry、任务状态、时间语义、日历投影和 WorkUnit DAG。边从前置单元指向依赖它的单元。 |
 | `mcbtodo-vault` (`crates/vault`) | Markdown 与 YAML front matter、Inbox/任务等引用校验、预览和带修订条件的写入。Vault 持有写锁并协调 Markdown 发布与完成事件恢复。`projection` 子模块从已验证快照导出只读投影 v1，显式初始化 Vault 身份，并在有现存写锁时协作读取；不写业务文档或 SQLite。 |
 | `mcbtodo-workflow` (`crates/workflow`) | 类型化图编译、发布快照、确定性轨迹重放和模拟。文件发布后由摘要标识。 |
-| `mcbtodo-meros-adapter` (`crates/meros-adapter`) | 实验性只读 Meros 适配器：从契约 v1 快照构建一次性内存 Store，验证图查询与候选约束并做 `TaskGraph` parity 测试；不接入应用、Daemon、Worker 或 Vault 写入路径，Vault 仍是唯一权威。 |
+| `mcbtodo-meros-adapter` (`crates/meros-adapter`) | 只读 Meros 投影适配器：从契约 v1 快照构建/增量维护内存 Meros Store 与 generation、外部身份目录和墓碑。`mcbtodo-application` 通过默认启用的可选 `meros-graph` feature 接入 Daemon WorkUnit 图查询；Vault Markdown 仍是唯一权威，Meros 不参与写入验证或任务执行。 |
 | `mcbtodo-execution` (`crates/execution`) | Linux Agent 适配器装配、Bubblewrap 脚本沙箱和 `notify-send` 适配器。 |
 | `mcbtodo-agent-codex` (`crates/agent-codex`) | Codex app-server 协议、Linux 隔离进程及模型请求转发。 |
 | `mcbtodo-plugin` (`crates/plugin`) | 一次性 Agent 插件的有界 stdio 消息契约。由 `mcbtodo-execution` 启动和监督进程。 |

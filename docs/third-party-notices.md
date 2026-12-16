@@ -5,11 +5,15 @@ or license handling needs to be visible outside Cargo metadata. The project's
 own code and documentation remain under Apache-2.0 as stated in the root
 [`LICENSE`](../LICENSE); this record does not modify that license.
 
-## Meros (experimental adapter only)
+## Meros (production WorkUnit graph adapter behind feature)
 
 `mcbtodo-meros-adapter` (`crates/meros-adapter`) is the only workspace package
-that depends on Meros. The applications, Daemon, Worker, Vault, domain,
-application, and other production crates do not depend on it.
+with a direct Meros dependency. The application crate depends on it behind the
+optional `meros-graph` feature, and the `mcbtodo` and `mcbtodo-daemon` binaries
+enable that feature by default so Daemon WorkUnit graph queries use the
+production Meros path. Disable it with `--no-default-features` on those crates.
+Worker, Vault, domain, workflow, execution, storage, client and TUI crates do
+not depend on Meros or the adapter.
 
 - Source: crates.io, repository <https://github.com/MCB-SMART-BOY/meros>
 - Direct dependency: `meros-core` 0.3.0, pinned exactly as `=0.3.0`

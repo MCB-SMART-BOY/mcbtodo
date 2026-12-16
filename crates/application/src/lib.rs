@@ -2,9 +2,13 @@
 
 mod completion_export;
 pub mod graph_diff;
+#[cfg(feature = "meros-graph")]
+pub mod meros_graph;
 mod workflow;
 
 pub use completion_export::CompletionExportEntry;
+#[cfg(feature = "meros-graph")]
+pub use meros_graph::{MerosGraphError, WorkUnitGraphSource};
 pub use workflow::WorkflowUseCases;
 
 use std::{
@@ -1168,7 +1172,28 @@ impl VaultQueries {
     }
 
     pub fn work_unit_graph(&self) -> Result<WorkUnitGraph> {
-        Ok(project_work_unit_graph(&self.snapshot()?))
+        #[cfg(feature = "meros-graph")]
+        {
+            self.work_unit_graph_with_source()
+                .map(|(graph, _source)| graph)
+        }
+        #[cfg(not(feature = "meros-graph"))]
+        {
+            Ok(project_work_unit_graph(&self.snapshot()?))
+        }
+    }
+
+    /// Query the WorkUnit graph and report whether the Meros path or the Vault
+    /// fallback produced the result.
+    #[cfg(feature = "meros-graph")]
+    pub fn work_unit_graph_with_source(&self) -> Result<(WorkUnitGraph, WorkUnitGraphSource)> {
+        match meros_graph::query_work_unit_graph_once(&self.root, self.timezone) {
+            Ok(graph) => Ok((graph, WorkUnitGraphSource::Meros)),
+            Err(_) => Ok((
+                project_work_unit_graph(&self.snapshot()?),
+                WorkUnitGraphSource::VaultFallback,
+            )),
+        }
     }
 
     pub fn preview_work_unit_dependency_change(

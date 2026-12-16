@@ -10,6 +10,10 @@ use toml::Value as TomlValue;
 const ADAPTER: &str = "mcbtodo-meros-adapter";
 const CRATES_IO_REGISTRY: &str = "registry+https://github.com/rust-lang/crates.io-index";
 const ALLOWED_NORMAL_DEPENDENCIES: [&str; 4] = ["meros-core", "serde", "serde_json", "sha2"];
+/// Only the product entry binary and application layer may opt into the
+/// Meros adapter behind the optional `meros-graph` feature. Domain, Vault,
+/// workflow, execution, storage, client and TUI crates stay independent.
+const ALLOWED_ADAPTER_DEPENDENTS: [&str; 3] = ["mcbtodo", "mcbtodo-daemon", "mcbtodo-application"];
 const PRODUCTION_PACKAGES: [&str; 8] = [
     "mcbtodo",
     "mcbtodo-daemon",
@@ -128,10 +132,25 @@ fn validate_metadata(metadata: &Value) -> Result<(), String> {
             }
         } else {
             for dependency in dependencies {
-                if dependency["name"].as_str() == Some(ADAPTER) {
+                let name = dependency["name"]
+                    .as_str()
+                    .ok_or_else(|| "dependency has no name".to_owned())?;
+                if name.starts_with("meros-") {
                     return Err(format!(
-                        "workspace package {package_name} must not depend on {ADAPTER}"
+                        "workspace package {package_name} must not directly depend on Meros crate {name}; only {ADAPTER} may"
                     ));
+                }
+                if name == ADAPTER {
+                    if !ALLOWED_ADAPTER_DEPENDENTS.contains(&package_name) {
+                        return Err(format!(
+                            "workspace package {package_name} must not depend on {ADAPTER}"
+                        ));
+                    }
+                    if dependency["optional"].as_bool() != Some(true) {
+                        return Err(format!(
+                            "workspace package {package_name} adapter dependency must be optional behind the meros-graph feature"
+                        ));
+                    }
                 }
             }
         }
@@ -308,6 +327,54 @@ fn dependency_guard_rejects_unpinned_path_or_production_use() {
         validate_metadata(&production_dependency)
             .unwrap_err()
             .contains("must not depend on")
+    );
+
+    let mut non_optional_application = baseline.clone();
+    match non_optional_application["packages"]
+        .as_array_mut()
+        .unwrap()
+        .iter_mut()
+        .find(|package| package["name"] == "mcbtodo-application")
+        .unwrap()["dependencies"]
+        .as_array_mut()
+        .unwrap()
+        .iter_mut()
+        .find(|dependency| dependency["name"] == ADAPTER)
+    {
+        Some(dependency) => dependency["optional"] = json!(false),
+        None => panic!("application must depend on the adapter behind its feature"),
+    }
+    assert!(
+        validate_metadata(&non_optional_application)
+            .unwrap_err()
+            .contains("must be optional")
+    );
+
+    let mut direct_meros = baseline.clone();
+    let application_index = direct_meros["packages"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .position(|package| package["name"] == "mcbtodo-application")
+        .unwrap();
+    direct_meros["packages"][application_index]["dependencies"]
+        .as_array_mut()
+        .unwrap()
+        .push(json!({
+            "name": "meros-core",
+            "req": "=0.3.0",
+            "kind": null,
+            "source": "registry+https://github.com/rust-lang/crates.io-index",
+            "optional": false,
+            "uses_default_features": true,
+            "features": [],
+            "target": null,
+            "rename": null
+        }));
+    assert!(
+        validate_metadata(&direct_meros)
+            .unwrap_err()
+            .contains("must not directly depend on Meros")
     );
 }
 

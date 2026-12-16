@@ -12,12 +12,16 @@ documentation = "https://docs.rs/mcbtodo"
 [lints]
 workspace = true
 
+[features]
+default = ["meros-graph"]
+meros-graph = ["mcbtodo-application/meros-graph"]
+
 [dependencies]
 anyhow.workspace = true
 base64.workspace = true
 chrono.workspace = true
 clap.workspace = true
-mcbtodo-application.workspace = true
+mcbtodo-application = { workspace = true, default-features = false }
 mcbtodo-client.workspace = true
 mcbtodo-domain.workspace = true
 mcbtodo-platform.workspace = true
