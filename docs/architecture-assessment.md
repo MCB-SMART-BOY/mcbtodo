@@ -83,6 +83,33 @@ package trees contain no Meros dependency; macOS/Windows checks, remote CI
 runners, release binary smoke and sandbox/systemd smoke were not run for this
 follow-up.
 
+### Meros production WorkUnit graph integration M1/M2 (2026-12-17)
+
+The adapter is now wired into the Daemon WorkUnit graph read path through the
+default-enabled optional `meros-graph` feature on `mcbtodo-application`,
+`mcbtodo` and `mcbtodo-daemon` (`client`/`tui` keep the feature off). Vault
+capture provides one `CapturedProjection` with both the loaded Vault view and
+canonical projection bytes; `export_projection` reuses it. The application
+provides a single-shot temporary Store path and a long-lived owner-thread
+`MerosWorkUnitGraph` service with a `ProjectionConsumer` that maintains
+external identity directory entries, tombstones, generations and transactional
+incremental updates. Missing Vault identity, adapter/update failures (with
+full rebuild attempt), different Vault identities/roots and feature-off builds
+use explicit fallback/isolation paths; Vault Markdown remains the sole
+authority and `TaskGraph`/write validation remain unchanged. M3 JSON/CSR
+persistence, Meros version/facade changes and task execution migration were not
+done.
+
+On Linux AArch64 with Rust 1.100.1, formatting, default and feature-off clippy
+all workspace targets, default workspace tests (802 passing results, 0 failed),
+feature-off workspace tests (798 passing results, 0 failed), adapter tests (31
+passed), dependency-boundary tests (3 passed), `cargo xtask check`,
+`cargo xtask verify-crate-packages` (17 crates) and the adapter publish dry
+run passed. Application/daemon publish dry runs require the adapter to be
+published first; macOS/Windows checks, remote CI, release smoke and M3
+persistence were not run. Details and evidence are in the [Meros integration
+assessment](meros-integration.md#7-production-workunit-graph-integration-2026-12-17).
+
 ### Graph dependency commands (2026-11-23)
 
 `a` and `:graph add-dependency` produce the same review for the selected

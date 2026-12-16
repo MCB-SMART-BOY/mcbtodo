@@ -106,6 +106,46 @@ pub struct Snapshot {
     pub records: Vec<SnapshotRecord>,
 }
 
+impl Snapshot {
+    /// Count records by contract kind, including kinds with zero records.
+    pub fn counts_by_kind(&self) -> BTreeMap<&'static str, usize> {
+        let mut counts = BTreeMap::new();
+        for key in crate::model::TYPE_KEYS {
+            counts.insert(key, 0usize);
+        }
+        for record in &self.records {
+            *counts.entry(record.kind.as_str()).or_insert(0) += 1;
+        }
+        counts
+    }
+
+    /// SHA-256 of the canonical sorted NDJSON record bytes, independent of
+    /// manifest fields such as `observed_at`.
+    pub fn content_digest(&self) -> Result<String> {
+        let mut ordered: Vec<&SnapshotRecord> = self.records.iter().collect();
+        ordered.sort_by(|left, right| {
+            (left.kind.as_str(), left.id.as_str()).cmp(&(right.kind.as_str(), right.id.as_str()))
+        });
+        let mut hasher = Sha256::new();
+        for record in ordered {
+            let line =
+                canonical_record_json(record.kind, &record.id, &record.attributes, &record.refs)?;
+            hasher.update(line.as_bytes());
+            hasher.update(b"\n");
+        }
+        Ok(format!("sha256:{:x}", hasher.finalize()))
+    }
+}
+
+impl SnapshotRecord {
+    /// SHA-256 of this record's exact canonical NDJSON line bytes
+    /// (excluding the trailing newline), matching contract digest semantics.
+    pub fn record_digest(&self) -> Result<String> {
+        let line = canonical_record_json(self.kind, &self.id, &self.attributes, &self.refs)?;
+        Ok(format!("sha256:{:x}", Sha256::digest(line.as_bytes())))
+    }
+}
+
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 struct RawRecord {

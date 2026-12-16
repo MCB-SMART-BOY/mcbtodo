@@ -17,6 +17,18 @@ pub mod codes {
 
     /// Adapter-local code for a failure reported by meros-core.
     pub const MEROS_STORE_ERROR: &str = "meros_store_error";
+    /// Consumer-local code for querying before any generation is published.
+    pub const NO_GENERATION: &str = "no_generation";
+    /// Consumer-local code for a dependency cycle found by the graph query.
+    pub const DEPENDENCY_CYCLE: &str = "dependency_cycle";
+    /// Consumer-local code for an unknown work-unit business UUID query.
+    pub const UNKNOWN_ENTITY: &str = "unknown_entity";
+    /// Consumer-local code when one consumer receives a different vault_id.
+    pub const VAULT_ID_MISMATCH: &str = "vault_id_mismatch";
+    /// Consumer-local code for state file I/O failures.
+    pub const STATE_IO_ERROR: &str = "state_io_error";
+    /// Consumer-local code for an injected mid-build failure.
+    pub const INJECTED_BUILD_FAILURE: &str = "injected_build_failure";
 }
 
 /// Error returned by the prototype adapter.

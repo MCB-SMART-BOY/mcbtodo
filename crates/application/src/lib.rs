@@ -8,7 +8,9 @@ mod workflow;
 
 pub use completion_export::CompletionExportEntry;
 #[cfg(feature = "meros-graph")]
-pub use meros_graph::{MerosGraphError, WorkUnitGraphSource};
+pub use meros_graph::{
+    MerosGraphError, MerosWorkUnitGraph, WorkUnitGraphQuery, WorkUnitGraphSource,
+};
 pub use workflow::WorkflowUseCases;
 
 use std::{

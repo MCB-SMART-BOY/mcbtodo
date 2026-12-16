@@ -98,10 +98,11 @@ Distribution channel checks for `v0.1.0` are dated 2026-11-23.
 - The recorded crates.io publication covers the 13 publishable packages
   in the `v0.1.0` tag, including `mcbtodo` and `mcbtodo-daemon`.
   The current workspace includes `mcbtodo-client`, `mcbtodo-tui`,
-  `mcbtodo-plugin`, and the experimental `mcbtodo-meros-adapter`. Include
-  them in the next versioned release after the adapter's API review;
-  `docs/third-party-notices.md` records its Meros dependency attribution and
-  the workspace pins `meros-core = "=0.3.0"`.
+  `mcbtodo-plugin`, and the read-only `mcbtodo-meros-adapter`. Include them
+  in the next versioned release after the adapter's API review;
+  `docs/third-party-notices.md` records the Meros dependency attribution and
+  the workspace pins `meros-core = "=0.3.0"`. The default Daemon binary links
+  the adapter behind the optional `meros-graph` feature.
 - The recorded Nix evaluation passed and the build failed Cargo's
   `rust-version` check. NUR and nixpkgs remained pending before submission.
   See [Nix status](nix/README.md#v010-status).

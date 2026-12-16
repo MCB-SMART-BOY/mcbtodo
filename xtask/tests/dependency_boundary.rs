@@ -329,6 +329,34 @@ fn dependency_guard_rejects_unpinned_path_or_production_use() {
             .contains("must not depend on")
     );
 
+    let mut tui_dependency = baseline.clone();
+    let tui_index = tui_dependency["packages"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .position(|package| package["name"] == "mcbtodo-tui")
+        .unwrap();
+    tui_dependency["packages"][tui_index]["dependencies"]
+        .as_array_mut()
+        .unwrap()
+        .push(json!({
+            "name": ADAPTER,
+            "req": "^0.1.0",
+            "kind": null,
+            "source": null,
+            "path": "crates/meros-adapter",
+            "optional": true,
+            "uses_default_features": true,
+            "features": [],
+            "target": null,
+            "rename": null
+        }));
+    assert!(
+        validate_metadata(&tui_dependency)
+            .unwrap_err()
+            .contains("must not depend on")
+    );
+
     let mut non_optional_application = baseline.clone();
     match non_optional_application["packages"]
         .as_array_mut()

@@ -26,8 +26,8 @@ mod meros_enabled {
     use std::{fs, path::Path};
 
     use super::*;
-    use mcbtodo_application::WorkUnitGraphSource;
     use mcbtodo_application::meros_graph::query_work_unit_graph_once;
+    use mcbtodo_application::{MerosWorkUnitGraph, WorkUnitGraphSource};
     use mcbtodo_domain::Id;
 
     fn copy_tree(source: &Path, destination: &Path) {
@@ -103,5 +103,151 @@ mod meros_enabled {
         assert_eq!(source, WorkUnitGraphSource::VaultFallback);
         let expected = project_work_unit_graph(&Vault::load(&root, UTC).unwrap());
         assert_eq!(graph, expected);
+    }
+    #[test]
+    fn long_lived_service_reuses_generation_and_updates_incrementally() {
+        let temp = tempfile::tempdir().unwrap();
+        let root = temp.path().join("vault");
+        copy_tree(&fixture_vault(), &root);
+        let service = MerosWorkUnitGraph::new().unwrap();
+
+        let first = service.query(&root, UTC).unwrap();
+        assert_eq!(first.source, WorkUnitGraphSource::Meros);
+        assert_eq!(first.generation, Some(1));
+        assert!(!first.updated);
+        assert!(!first.rebuilt);
+        let expected = project_work_unit_graph(&Vault::load(&root, UTC).unwrap());
+        assert_eq!(first.graph, expected);
+
+        // A title-only edit does not change projection records, so the
+        // existing Meros store generation is reused while the fresh title from
+        // the captured Vault observation is returned.
+        let read_spec = root.join("projects/demo/units/read-spec.md");
+        let title_edit = fs::read_to_string(&read_spec)
+            .unwrap()
+            .replace("# Read Specification", "# Read Specification Edited");
+        fs::write(&read_spec, title_edit).unwrap();
+        let second = service.query(&root, UTC).unwrap();
+        assert_eq!(second.source, WorkUnitGraphSource::Meros);
+        assert_eq!(second.generation, Some(1));
+        assert!(!second.updated);
+        assert!(!second.rebuilt);
+        assert!(
+            second
+                .graph
+                .nodes
+                .iter()
+                .any(|node| node.title == "Read Specification Edited")
+        );
+
+        // A status/dependency change triggers one transactional incremental
+        // update in the same long-lived store generation chain.
+        let implement = root.join("projects/demo/units/implement.md");
+        let edited = fs::read_to_string(&implement)
+            .unwrap()
+            .replace("status: in_progress", "status: completed")
+            .replace(
+                "depends_on: [30000000-0000-4000-8000-000000000001]",
+                "depends_on: []",
+            );
+        fs::write(&implement, edited).unwrap();
+        let third = service.query(&root, UTC).unwrap();
+        assert_eq!(third.source, WorkUnitGraphSource::Meros);
+        assert_eq!(third.generation, Some(2));
+        assert!(third.updated);
+        assert!(!third.rebuilt);
+        let expected = project_work_unit_graph(&Vault::load(&root, UTC).unwrap());
+        assert_eq!(third.graph, expected);
+        let implement_id = Id::parse_str("30000000-0000-4000-8000-000000000002").unwrap();
+        let implement_node = third
+            .graph
+            .nodes
+            .iter()
+            .find(|node| node.id == implement_id)
+            .unwrap();
+        assert!(!implement_node.blocked);
+        assert!(implement_node.prerequisites.is_empty());
+
+        // Adding a WorkUnit updates the same store incrementally again.
+        fs::write(
+            root.join("projects/demo/units/verify.md"),
+            "---\nschema: mcbtodo.work-unit/v1\n\
+             id: 30000000-0000-4000-8000-000000000003\n\
+             project_id: 10000000-0000-4000-8000-000000000001\n\
+             parent_task_id: 02051d37-d7d9-4331-88f5-ce38a1a36f05\n\
+             status: todo\n\
+             priority: normal\n\
+             estimated_minutes: 30\n\
+             depends_on: [30000000-0000-4000-8000-000000000002]\n\
+             tags: [verify]\n---\n\n# Verify Projection\n",
+        )
+        .unwrap();
+        let fourth = service.query(&root, UTC).unwrap();
+        assert_eq!(fourth.source, WorkUnitGraphSource::Meros);
+        assert_eq!(fourth.generation, Some(3));
+        assert!(fourth.updated);
+        assert!(!fourth.rebuilt);
+        let expected = project_work_unit_graph(&Vault::load(&root, UTC).unwrap());
+        assert_eq!(fourth.graph, expected);
+        let verify_id = Id::parse_str("30000000-0000-4000-8000-000000000003").unwrap();
+        assert!(
+            fourth
+                .graph
+                .nodes
+                .iter()
+                .find(|node| node.id == verify_id)
+                .is_some()
+        );
+
+        // Removing an entity also updates incrementally and keeps parity.
+        fs::remove_file(root.join("projects/demo/units/verify.md")).unwrap();
+        let fifth = service.query(&root, UTC).unwrap();
+        assert_eq!(fifth.source, WorkUnitGraphSource::Meros);
+        assert_eq!(fifth.generation, Some(4));
+        assert!(fifth.updated);
+        assert!(fifth.graph.nodes.iter().all(|node| node.id != verify_id));
+        assert_eq!(
+            fifth.graph,
+            project_work_unit_graph(&Vault::load(&root, UTC).unwrap())
+        );
+    }
+
+    #[test]
+    fn service_isolates_vault_roots_and_falls_back_without_identity() {
+        let temp = tempfile::tempdir().unwrap();
+        let root_a = temp.path().join("vault-a");
+        let root_b = temp.path().join("vault-b");
+        copy_tree(&fixture_vault(), &root_a);
+        copy_tree(&fixture_vault(), &root_b);
+        fs::write(
+            root_b.join(".mcbtodo-vault.json"),
+            "{\"schema\":\"mcbtodo.vault/v1\",\"vault_id\":\"22222222-2222-4222-8222-222222222222\"}\n",
+        )
+        .unwrap();
+        let service = MerosWorkUnitGraph::new().unwrap();
+
+        let a = service.query(&root_a, UTC).unwrap();
+        assert_eq!(a.source, WorkUnitGraphSource::Meros);
+        assert_eq!(a.generation, Some(1));
+        let b = service.query(&root_b, UTC).unwrap();
+        assert_eq!(b.source, WorkUnitGraphSource::Meros);
+        assert_eq!(b.generation, Some(1));
+        let a_again = service.query(&root_a, UTC).unwrap();
+        assert_eq!(a_again.source, WorkUnitGraphSource::Meros);
+        assert_eq!(a_again.generation, Some(1));
+        assert_eq!(a_again.graph, a.graph);
+
+        let root_no_id = temp.path().join("vault-no-id");
+        copy_tree(&fixture_vault(), &root_no_id);
+        fs::remove_file(root_no_id.join(".mcbtodo-vault.json")).unwrap();
+        let fallback = service.query(&root_no_id, UTC).unwrap();
+        assert_eq!(fallback.source, WorkUnitGraphSource::VaultFallback);
+        assert_eq!(fallback.generation, None);
+        assert!(!fallback.updated);
+        assert!(!fallback.rebuilt);
+        assert_eq!(
+            fallback.graph,
+            project_work_unit_graph(&Vault::load(&root_no_id, UTC).unwrap())
+        );
     }
 }
