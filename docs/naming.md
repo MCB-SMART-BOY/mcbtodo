@@ -13,7 +13,7 @@ and executable names describe their user-facing role:
 | `mcbtodo-worker` | `apps/mcbtodo-worker` | `mcbtodo-worker` |
 | `mcbtodo-agent-codex` | `crates/agent-codex` | Library |
 | `mcbtodo-plugin` | `crates/plugin` | Library |
-| `mcbtodo-meros-adapter` | `crates/meros-adapter` | Library (experimental read-only adapter) |
+| `mcbtodo-meros-adapter` | `crates/meros-adapter` | Library (read-only Meros projection adapter) |
 | `mcbtodo-application` | `crates/application` | Library |
 | `mcbtodo-client` | `crates/client` | Library |
 | `mcbtodo-domain` | `crates/domain` | Library |

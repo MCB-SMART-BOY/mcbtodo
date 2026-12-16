@@ -619,6 +619,84 @@ fn graph_clients_receive_all_nodes_and_see_subsequent_vault_edits() -> Result<()
 }
 
 #[test]
+fn graph_query_uses_the_long_lived_meros_service_when_vault_id_is_initialized() -> Result<()> {
+    let dir = private_tempdir()?;
+    let paths = WorkspacePaths::from_home(dir.path().to_owned());
+    paths.initialize()?;
+    let root = paths.vault_root();
+    fs::write(
+        root.join(".mcbtodo-vault.json"),
+        "{\"schema\":\"mcbtodo.vault/v1\",\"vault_id\":\"11111111-1111-4111-8111-111111111111\"}\n",
+    )?;
+    let project = root.join("projects/meros-graph");
+    let project_id = Uuid::new_v4();
+    let task_id = Uuid::new_v4();
+    let first_id = Uuid::new_v4();
+    let second_id = Uuid::new_v4();
+    fs::create_dir_all(project.join("tasks"))?;
+    fs::create_dir_all(project.join("units"))?;
+    fs::write(
+        project.join("project.md"),
+        format!("---\nschema: mcbtodo.project/v1\nid: {project_id}\n---\n# Project\n"),
+    )?;
+    fs::write(
+        project.join("tasks/task.md"),
+        format!(
+            "---\nschema: mcbtodo.task/v1\nid: {task_id}\nproject_id: {project_id}\n---\n# Task\n"
+        ),
+    )?;
+    let first = project.join("units/first.md");
+    let first_source = format!(
+        "---\nschema: mcbtodo.work-unit/v1\nid: {first_id}\nproject_id: {project_id}\nparent_task_id: {task_id}\nstatus: todo\ndepends_on: []\n---\n# First\n"
+    );
+    fs::write(&first, &first_source)?;
+    let second = project.join("units/second.md");
+    fs::write(
+        &second,
+        format!(
+            "---\nschema: mcbtodo.work-unit/v1\nid: {second_id}\nproject_id: {project_id}\nparent_task_id: {task_id}\nstatus: todo\ndepends_on: [{first_id}]\n---\n# Second\n"
+        ),
+    )?;
+
+    let socket = paths.socket_path();
+    let mut server = Server::open(paths, crate::DEFAULT_WORKER_SLOTS)?;
+    #[cfg(feature = "meros-graph")]
+    assert!(server.work_unit_graph.is_some());
+    let query = Request::WorkUnitGraph {
+        timezone: "UTC".into(),
+    };
+    let Response::WorkUnitGraph { items, more: false } =
+        status(&mut server, socket.clone(), query.clone())
+    else {
+        panic!("expected a graph");
+    };
+    assert_eq!(
+        items.iter().map(|node| node.id).collect::<Vec<_>>(),
+        [first_id, second_id]
+    );
+    assert_eq!(items[1].prerequisites, vec![first_id]);
+    assert!(items[1].blocked);
+
+    // Completing the prerequisite and renaming the dependent updates both
+    // relation-derived blocking and captured-Vault titles on the next query.
+    fs::write(
+        &first,
+        first_source.replace("status: todo", "status: completed"),
+    )?;
+    fs::write(
+        &second,
+        fs::read_to_string(&second)?.replace("# Second", "# Second Edited"),
+    )?;
+    let Response::WorkUnitGraph { items, more: false } = status(&mut server, socket, query) else {
+        panic!("expected an updated graph");
+    };
+    assert!(items[1].title.starts_with("Second Edited"));
+    assert_eq!(items[1].prerequisites, vec![first_id]);
+    assert!(!items[1].blocked);
+    Ok(())
+}
+
+#[test]
 fn graph_dependency_edits_are_previewed_and_committed_by_the_daemon() -> Result<()> {
     use mcbtodo_domain::Id;
     use mcbtodo_vault::Vault;

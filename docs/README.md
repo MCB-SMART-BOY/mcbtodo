@@ -33,9 +33,9 @@ implementation and its tests, then update the affected documents together.
 - [Read-only projection snapshot contract v1](contracts/mcbtodo-projection-v1.md):
   versioned read-only Vault snapshot format, entity/relation mapping, schemas,
   examples, and consistency vectors used by independent consumers.
-- [Meros Stage 3 integration assessment](meros-integration.md): dated
-  experimental adapter, dependency/license review, graph and constraint
-  parity results, API gaps, and staged recommendation.
+- [Meros integration](meros-integration.md): production WorkUnit graph
+  integration architecture, feature switch/fallback, identity and authority
+  boundaries, lifecycle evidence, and historical Stage 3 assessment.
 - [Focus reports](focus-reports.md): timer report semantics and output formats.
 - [Systemd deployment](../deploy/systemd/README.md): Linux user-service
   installation and diagnostics.

@@ -26,6 +26,7 @@ mcbtodo-agent-codex = { path = "crates/agent-codex", version = "0.1.0" }
 mcbtodo-client = { path = "crates/client", version = "0.1.0" }
 mcbtodo-domain = { path = "crates/domain", version = "0.1.0" }
 mcbtodo-execution = { path = "crates/execution", version = "0.1.0" }
+mcbtodo-meros-adapter = { path = "crates/meros-adapter", version = "0.1.0" }
 mcbtodo-application = { path = "crates/application", version = "0.1.0" }
 mcbtodo-platform = { path = "crates/platform", version = "0.1.0" }
 mcbtodo-plugin = { path = "crates/plugin", version = "0.1.0" }

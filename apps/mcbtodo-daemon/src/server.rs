@@ -36,6 +36,8 @@ pub struct Server {
     runtime: Runtime,
     desktop: Option<DesktopNotifications>,
     reminders: ReminderPoller,
+    #[cfg(feature = "meros-graph")]
+    work_unit_graph: Option<mcbtodo_application::MerosWorkUnitGraph>,
 }
 
 impl Server {
@@ -107,6 +109,14 @@ impl Server {
         } else {
             None
         };
+        #[cfg(feature = "meros-graph")]
+        let work_unit_graph = match mcbtodo_application::MerosWorkUnitGraph::new() {
+            Ok(service) => Some(service),
+            Err(error) => {
+                eprintln!("mcbtodo-daemon: starting Meros WorkUnit graph service: {error}");
+                None
+            }
+        };
         Ok(Self {
             connection: None,
             endpoint,
@@ -114,6 +124,8 @@ impl Server {
             runtime,
             desktop,
             reminders,
+            #[cfg(feature = "meros-graph")]
+            work_unit_graph,
         })
     }
 
@@ -176,6 +188,39 @@ impl Server {
         Ok(())
     }
 
+    #[cfg(feature = "meros-graph")]
+    fn work_unit_graph_response(&self, timezone: &str) -> Response {
+        let Ok(parsed) = timezone.parse::<Tz>() else {
+            return Response::Error {
+                code: ErrorCode::InvalidRequest,
+                message: "expected an IANA timezone".into(),
+            };
+        };
+        let Some(service) = &self.work_unit_graph else {
+            return query_work_unit_graph(self.runtime.paths(), timezone);
+        };
+        match service.query(self.runtime.paths().vault_root(), parsed) {
+            Ok(result) => Response::WorkUnitGraph {
+                items: result.graph.nodes,
+                more: false,
+            },
+            Err(error) => {
+                eprintln!("mcbtodo-daemon: loading WorkUnit graph: {error}");
+                Response::Error {
+                    code: ErrorCode::Internal,
+                    message:
+                        "could not load the default Vault WorkUnit graph; check the daemon log"
+                            .into(),
+                }
+            }
+        }
+    }
+
+    #[cfg(not(feature = "meros-graph"))]
+    fn work_unit_graph_response(&self, timezone: &str) -> Response {
+        query_work_unit_graph(self.runtime.paths(), timezone)
+    }
+
     fn handle_ipc_event(&mut self) -> Result<()> {
         if let Some(mut connection) = self.connection.take() {
             if let ConnectionEvent::Request(request) = connection.event()? {
@@ -223,9 +268,7 @@ impl Server {
                 |synced| Response::DeadlineSet { synced },
             ),
             Request::Inbox => query_inbox(self.runtime.paths()),
-            Request::WorkUnitGraph { timezone } => {
-                query_work_unit_graph(self.runtime.paths(), &timezone)
-            }
+            Request::WorkUnitGraph { timezone } => self.work_unit_graph_response(&timezone),
             Request::PreviewWorkUnitDependencyChange {
                 target,
                 sources,

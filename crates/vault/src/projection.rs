@@ -116,6 +116,61 @@ pub struct ExportReceipt {
     pub output: PathBuf,
 }
 
+/// One validated Vault observation and the projection bytes derived from it.
+///
+/// The Vault view and projection bytes are captured from the same verified
+/// read: callers that need both business metadata (for example WorkUnit
+/// titles) and relation data must not load a second Vault and mix versions.
+#[derive(Debug)]
+pub struct CapturedProjection {
+    vault: Vault,
+    vault_id: String,
+    snapshot_id: String,
+    observed_at: String,
+    record_count: usize,
+    manifest_bytes: Vec<u8>,
+    records_bytes: Vec<u8>,
+    records_digest: String,
+}
+
+impl CapturedProjection {
+    /// The exact validated Vault snapshot used to build the projection bytes.
+    pub fn vault(&self) -> &Vault {
+        &self.vault
+    }
+
+    pub fn vault_id(&self) -> &str {
+        &self.vault_id
+    }
+
+    pub fn snapshot_id(&self) -> &str {
+        &self.snapshot_id
+    }
+
+    pub fn observed_at(&self) -> &str {
+        &self.observed_at
+    }
+
+    pub fn record_count(&self) -> usize {
+        self.record_count
+    }
+
+    /// Canonical `manifest.json` bytes for this observation.
+    pub fn manifest_bytes(&self) -> &[u8] {
+        &self.manifest_bytes
+    }
+
+    /// Canonical `records.ndjson` bytes for this observation.
+    pub fn records_bytes(&self) -> &[u8] {
+        &self.records_bytes
+    }
+
+    /// SHA-256 of `records.ndjson`, independent of `observed_at`.
+    pub fn records_digest(&self) -> &str {
+        &self.records_digest
+    }
+}
+
 #[derive(Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 struct VaultMetadata {
@@ -328,30 +383,47 @@ pub fn initialize_vault_id(root: &Path) -> Result<VaultIdInit, ProjectionError> 
     }
 }
 
-/// Export a complete read-only snapshot of the six Vault document kinds.
+/// Capture one verified read-only observation of the six Vault document kinds.
 ///
-/// The Vault writer lock is acquired on the existing lock file when present,
-/// without creating one. Reads are verified by a second Vault load and retried
-/// a bounded number of times when the source changes.
-pub fn export_projection(
+/// The returned [`CapturedProjection`] carries both the validated Vault view
+/// and the canonical projection bytes derived from that same view. The Vault
+/// writer lock is acquired on the existing lock file when present, without
+/// creating one. Reads are verified by a second Vault load and retried a
+/// bounded number of times when the source changes.
+pub fn capture_projection(
     root: &Path,
     timezone: Tz,
-    output: &Path,
+) -> Result<CapturedProjection, ProjectionError> {
+    capture_projection_at(root, timezone, None)
+}
+
+/// Capture one verified observation with an explicit observation time.
+pub fn capture_projection_at(
+    root: &Path,
+    timezone: Tz,
     observed_at: Option<DateTime<Utc>>,
-) -> Result<ExportReceipt, ProjectionError> {
+) -> Result<CapturedProjection, ProjectionError> {
     let root = canonical_vault_root(root)?;
-    validate_output_target(&root, output)?;
-    let vault_id = read_vault_id_from(&root)?;
+    capture_canonical_vault(&root, timezone, observed_at)
+}
+
+fn capture_canonical_vault(
+    root: &Path,
+    timezone: Tz,
+    observed_at: Option<DateTime<Utc>>,
+) -> Result<CapturedProjection, ProjectionError> {
+    let vault_id = read_vault_id_from(root)?;
     let observed_at = observed_at.unwrap_or_else(Utc::now);
     let observed_at = observed_at.to_rfc3339_opts(SecondsFormat::AutoSi, true);
 
-    let _lock = acquire_existing_read_lock(&root)?;
-    let vault = load_stable_vault(&root, timezone)?;
+    let _lock = acquire_existing_read_lock(root)?;
+    let vault = load_stable_vault(root, timezone)?;
     drop(_lock);
 
-    let (sources, records) = build_records(&root, &vault)?;
+    let (sources, records) = build_records(root, &vault)?;
     validate_records(&records)?;
     let records_bytes = serialize_records(&records)?;
+    let records_digest = format!("sha256:{:x}", Sha256::digest(&records_bytes));
 
     let exporter = Exporter {
         name: EXPORTER_NAME,
@@ -386,13 +458,38 @@ pub fn export_projection(
         .map_err(|error| ProjectionError::new(codes::INVALID_MANIFEST, error.to_string()))?;
     manifest_bytes.push(b'\n');
 
-    let record_count = records.len();
-    publish_snapshot(output, &manifest_bytes, &records_bytes)?;
-    Ok(ExportReceipt {
+    Ok(CapturedProjection {
+        record_count: records.len(),
+        vault,
         vault_id,
         snapshot_id,
         observed_at,
-        record_count,
+        manifest_bytes,
+        records_bytes,
+        records_digest,
+    })
+}
+
+/// Export a complete read-only snapshot of the six Vault document kinds.
+///
+/// The Vault writer lock is acquired on the existing lock file when present,
+/// without creating one. Reads are verified by a second Vault load and retried
+/// a bounded number of times when the source changes.
+pub fn export_projection(
+    root: &Path,
+    timezone: Tz,
+    output: &Path,
+    observed_at: Option<DateTime<Utc>>,
+) -> Result<ExportReceipt, ProjectionError> {
+    let root = canonical_vault_root(root)?;
+    validate_output_target(&root, output)?;
+    let captured = capture_canonical_vault(&root, timezone, observed_at)?;
+    publish_snapshot(output, &captured.manifest_bytes, &captured.records_bytes)?;
+    Ok(ExportReceipt {
+        vault_id: captured.vault_id,
+        snapshot_id: captured.snapshot_id,
+        observed_at: captured.observed_at,
+        record_count: captured.record_count,
         output: output.to_owned(),
     })
 }

@@ -1,0 +1,450 @@
+use std::{
+    collections::BTreeSet,
+    fs,
+    path::{Path, PathBuf},
+};
+
+use chrono_tz::UTC;
+use mcbtodo_meros_adapter::model::{EntityKind, RefRel};
+use mcbtodo_meros_adapter::snapshot::{
+    Snapshot, SnapshotRecord, SnapshotRef, canonical_record_json, read_snapshot_dir,
+    validate_snapshot,
+};
+use mcbtodo_meros_adapter::{
+    ImportOptions, ImportOutcome, ProjectionConsumer, ProjectionIndex, codes,
+};
+use mcbtodo_vault::Vault;
+use mcbtodo_vault::projection::export_projection;
+use serde_json::json;
+
+const PROJECT: &str = "10000000-0000-4000-8000-000000000001";
+const TASK: &str = "02051d37-d7d9-4331-88f5-ce38a1a36f05";
+const UNIT_ONE: &str = "30000000-0000-4000-8000-000000000001";
+const UNIT_TWO: &str = "30000000-0000-4000-8000-000000000002";
+const UNIT_THREE: &str = "30000000-0000-4000-8000-000000000003";
+const CALENDAR: &str = "40000000-0000-4000-8000-000000000001";
+const REMINDER: &str = "50000000-0000-4000-8000-000000000001";
+
+fn repo_root() -> PathBuf {
+    Path::new(env!("CARGO_MANIFEST_DIR")).join("../..")
+}
+
+fn fixture_vault() -> PathBuf {
+    repo_root().join("tests/fixtures/projection-vault")
+}
+
+fn example_snapshot() -> Snapshot {
+    read_snapshot_dir(&repo_root().join("docs/contracts/examples/complete-snapshot")).unwrap()
+}
+
+fn records_bytes(snapshot: &Snapshot) -> Vec<u8> {
+    let mut records: Vec<&SnapshotRecord> = snapshot.records.iter().collect();
+    records.sort_by(|left, right| {
+        (left.kind.as_str(), left.id.as_str()).cmp(&(right.kind.as_str(), right.id.as_str()))
+    });
+    let mut bytes = Vec::new();
+    for record in records {
+        let line = canonical_record_json(record.kind, &record.id, &record.attributes, &record.refs)
+            .unwrap();
+        bytes.extend_from_slice(line.as_bytes());
+        bytes.push(b'\n');
+    }
+    bytes
+}
+
+fn resign(snapshot: &mut Snapshot) {
+    let bytes = records_bytes(snapshot);
+    snapshot.manifest.snapshot_id = snapshot.manifest.compute_snapshot_id(&bytes).unwrap();
+    validate_snapshot(snapshot).unwrap();
+}
+
+fn record_mut<'a>(snapshot: &'a mut Snapshot, id: &str) -> &'a mut SnapshotRecord {
+    snapshot
+        .records
+        .iter_mut()
+        .find(|record| record.id == id)
+        .expect("known fixture record")
+}
+
+fn modified_snapshot() -> Snapshot {
+    let mut snapshot = example_snapshot();
+    let unit_two = record_mut(&mut snapshot, UNIT_TWO);
+    unit_two
+        .attributes
+        .as_object_mut()
+        .unwrap()
+        .insert("status".to_owned(), json!("completed"));
+    unit_two
+        .refs
+        .retain(|reference| reference.rel != RefRel::DependsOn);
+    snapshot.records.retain(|record| record.id != CALENDAR);
+    snapshot.records.push(SnapshotRecord {
+        kind: EntityKind::WorkUnit,
+        id: UNIT_THREE.to_owned(),
+        attributes: json!({
+            "status": "todo",
+            "priority": "normal",
+            "estimated_minutes": null,
+            "deadline": null,
+            "time_blocks": [],
+            "workflow_revision": null,
+            "tags": []
+        }),
+        refs: vec![
+            SnapshotRef {
+                rel: RefRel::Project,
+                target_kind: EntityKind::Project,
+                target_id: PROJECT.to_owned(),
+            },
+            SnapshotRef {
+                rel: RefRel::ParentTask,
+                target_kind: EntityKind::Task,
+                target_id: TASK.to_owned(),
+            },
+            SnapshotRef {
+                rel: RefRel::DependsOn,
+                target_kind: EntityKind::WorkUnit,
+                target_id: UNIT_TWO.to_owned(),
+            },
+        ],
+    });
+    resign(&mut snapshot);
+    snapshot
+}
+
+fn vault_parity(consumer: &ProjectionConsumer) {
+    let vault = Vault::load(&fixture_vault(), UTC).unwrap();
+    let expected = vault.task_graph();
+    let actual = consumer.work_unit_graph().unwrap();
+    let expected_order: Vec<String> = expected.order().iter().map(ToString::to_string).collect();
+    assert_eq!(actual.order, expected_order);
+    let expected_edges: Vec<(String, String)> = expected
+        .edges()
+        .map(|(from, to)| (from.to_string(), to.to_string()))
+        .collect();
+    let actual_edges: Vec<(String, String)> = actual
+        .edges()
+        .map(|(from, to)| (from.to_owned(), to.to_owned()))
+        .collect();
+    assert_eq!(actual_edges, expected_edges);
+    for &id in expected.order() {
+        assert_eq!(actual.blocked(&id.to_string()), expected.blocked(id));
+    }
+}
+
+#[test]
+fn initial_import_replay_and_external_identity_directory() {
+    let snapshot = example_snapshot();
+    let mut consumer = ProjectionConsumer::new();
+    assert_eq!(consumer.generation(), None);
+    assert_eq!(
+        consumer.work_unit_graph().unwrap_err().to_string(),
+        "meros store error: no projection generation is published"
+    );
+
+    let outcome = consumer
+        .import_snapshot(&snapshot, &ImportOptions::default())
+        .unwrap();
+    assert!(matches!(
+        outcome,
+        ImportOutcome::Published(ref summary)
+            if summary.generation == 1
+                && summary.vault_id == "11111111-1111-4111-8111-111111111111"
+                && summary.entity_count == 8
+                && summary.relation_count == 10
+                && summary.tombstone_count == 0
+    ));
+    let summary = outcome.summary().clone();
+    assert_eq!(summary.content_digest, snapshot.content_digest().unwrap());
+    assert_eq!(consumer.generation(), Some(1));
+    assert_eq!(consumer.directory().unwrap().len(), 8);
+    let entry = consumer
+        .entry_by_business_id(EntityKind::WorkUnit, UNIT_TWO)
+        .unwrap();
+    assert_eq!(entry.key.vault_id, snapshot.manifest.vault_id);
+    assert_eq!(entry.key.kind, EntityKind::WorkUnit);
+    assert_eq!(entry.generation, 1);
+    assert_eq!(entry.snapshot_id, snapshot.manifest.snapshot_id);
+    assert_eq!(
+        entry.record_digest,
+        snapshot
+            .records
+            .iter()
+            .find(|r| r.id == UNIT_TWO)
+            .unwrap()
+            .record_digest()
+            .unwrap()
+    );
+    assert_eq!(
+        entry.store_id.as_bytes(),
+        b"mcbtodo-projection/11111111-1111-4111-8111-111111111111/generation/1"
+    );
+
+    let replay = consumer
+        .import_snapshot(&snapshot, &ImportOptions::default())
+        .unwrap();
+    assert!(matches!(replay, ImportOutcome::Replayed(ref s) if s.generation == 1));
+    assert_eq!(consumer.generation(), Some(1));
+    vault_parity(&consumer);
+
+    let refs = consumer
+        .references_of(EntityKind::WorkUnit, UNIT_TWO)
+        .unwrap();
+    let relations: BTreeSet<_> = refs.iter().map(|reference| reference.rel).collect();
+    assert!(relations.contains(&RefRel::Project));
+    assert!(relations.contains(&RefRel::ParentTask));
+    assert!(relations.contains(&RefRel::DependsOn));
+    assert!(
+        refs.iter()
+            .all(|reference| reference.target_business_id != UNIT_TWO
+                || reference.rel != RefRel::Project)
+    );
+}
+
+#[test]
+fn incremental_update_preserves_unchanged_object_ids_and_records_tombstones() {
+    let initial = example_snapshot();
+    let modified = modified_snapshot();
+    let mut consumer = ProjectionConsumer::new();
+    consumer
+        .import_snapshot(&initial, &ImportOptions::default())
+        .unwrap();
+    let object_ids_before: Vec<(String, String)> = [PROJECT, TASK, UNIT_ONE, UNIT_TWO, REMINDER]
+        .into_iter()
+        .map(|id| {
+            consumer
+                .directory()
+                .unwrap()
+                .iter()
+                .find(|(key, _)| key.business_id == id)
+                .map(|(_, entry)| (id.to_owned(), format!("{:?}", entry.object_id)))
+                .unwrap()
+        })
+        .collect();
+
+    let outcome = consumer
+        .update_snapshot(&modified, &ImportOptions::default())
+        .unwrap();
+    assert!(matches!(
+        outcome,
+        ImportOutcome::Published(ref summary)
+            if summary.generation == 2
+                && summary.entity_count == 8
+                && summary.tombstone_count == 1
+    ));
+    for (id, object_id) in &object_ids_before {
+        let after = consumer
+            .directory()
+            .unwrap()
+            .iter()
+            .find(|(key, _)| key.business_id == *id)
+            .map(|(_, entry)| format!("{:?}", entry.object_id))
+            .unwrap();
+        assert_eq!(
+            &after, object_id,
+            "incrementally unchanged entity {id} moved ObjectId"
+        );
+        let entry = consumer
+            .directory()
+            .unwrap()
+            .iter()
+            .find(|(key, _)| key.business_id == *id)
+            .map(|(_, entry)| entry)
+            .unwrap();
+        assert_eq!(entry.generation, 2);
+    }
+    let added = consumer
+        .entry_by_business_id(EntityKind::WorkUnit, UNIT_THREE)
+        .unwrap();
+    assert_eq!(added.generation, 2);
+    assert!(
+        consumer
+            .entry_by_business_id(EntityKind::CalendarEvent, CALENDAR)
+            .is_none()
+    );
+    let tombstone = consumer
+        .tombstones()
+        .values()
+        .find(|tombstone| tombstone.key.business_id == CALENDAR)
+        .unwrap();
+    assert_eq!(tombstone.previous_generation, 1);
+    assert_eq!(tombstone.removed_by_generation, 2);
+    assert_eq!(
+        tombstone.removed_by_snapshot_id,
+        modified.manifest.snapshot_id
+    );
+
+    assert!(
+        consumer.directory().unwrap().values().all(
+            |entry| entry.generation == 2 && entry.snapshot_id == modified.manifest.snapshot_id
+        )
+    );
+    let actual = consumer.work_unit_graph().unwrap();
+    assert_eq!(actual.order, [UNIT_ONE, UNIT_TWO, UNIT_THREE]);
+    assert!(actual.incoming[UNIT_TWO].is_empty());
+    assert_eq!(
+        actual.incoming[UNIT_THREE],
+        BTreeSet::from([UNIT_TWO.to_owned()])
+    );
+    assert_eq!(actual.statuses[UNIT_TWO], "completed");
+    assert!(!actual.blocked(UNIT_TWO));
+    assert!(!actual.blocked(UNIT_THREE));
+
+    // A fresh import of the modified snapshot builds the same graph in a new
+    // full-rebuild generation (which is allowed to reassign ObjectIds).
+    let index = ProjectionIndex::from_snapshot(&modified).unwrap();
+    let expected = index.work_unit_graph().unwrap();
+    assert_eq!(actual, expected);
+
+    // Adding the removed entity back clears its tombstone.
+    let mut restored = modified.clone();
+    restored.records.push(
+        initial
+            .records
+            .iter()
+            .find(|record| record.id == CALENDAR)
+            .unwrap()
+            .clone(),
+    );
+    resign(&mut restored);
+    let outcome = consumer
+        .update_snapshot(&restored, &ImportOptions::default())
+        .unwrap();
+    assert!(matches!(
+        outcome,
+        ImportOutcome::Published(ref summary)
+            if summary.generation == 3 && summary.tombstone_count == 0
+    ));
+    assert!(
+        consumer
+            .entry_by_business_id(EntityKind::CalendarEvent, CALENDAR)
+            .is_some()
+    );
+    assert!(consumer.tombstones().is_empty());
+}
+
+#[test]
+fn invalid_update_access_and_injected_failure_leave_generation_untouched_and_can_rebuild() {
+    let initial = example_snapshot();
+    let modified = modified_snapshot();
+    let mut consumer = ProjectionConsumer::new();
+    consumer
+        .import_snapshot(&initial, &ImportOptions::default())
+        .unwrap();
+    let before = consumer.summary();
+    let directory_before = consumer.directory().unwrap().clone();
+    let graph_before = consumer.work_unit_graph().unwrap();
+
+    // Invalid snapshot directory is rejected by the single validator.
+    let invalid = repo_root().join("docs/contracts/vectors/invalid/duplicate_uuid");
+    let error = consumer.update_snapshot_dir(&invalid).unwrap_err();
+    assert_eq!(error.code(), codes::DUPLICATE_EXTERNAL_ID);
+    assert_eq!(consumer.summary(), before);
+    assert_eq!(consumer.directory().unwrap(), &directory_before);
+    assert_eq!(consumer.work_unit_graph().unwrap(), graph_before);
+
+    // Injected failure inside the incremental transaction rolls back fully.
+    let error = consumer
+        .update_snapshot(
+            &modified,
+            &ImportOptions {
+                inject_failure_after_inserts: Some(1),
+            },
+        )
+        .unwrap_err();
+    assert_eq!(error.code(), codes::INJECTED_BUILD_FAILURE);
+    assert_eq!(consumer.summary(), before);
+    assert_eq!(consumer.directory().unwrap(), &directory_before);
+    assert_eq!(consumer.work_unit_graph().unwrap(), graph_before);
+
+    // A full rebuild from the current validated snapshot recovers cleanly.
+    let rebuilt = consumer
+        .import_snapshot(&modified, &ImportOptions::default())
+        .unwrap();
+    assert!(matches!(
+        rebuilt,
+        ImportOutcome::Published(ref summary) if summary.generation == 2
+    ));
+    assert_eq!(
+        consumer.work_unit_graph().unwrap().order,
+        [UNIT_ONE, UNIT_TWO, UNIT_THREE]
+    );
+    assert!(
+        consumer
+            .tombstones()
+            .values()
+            .any(|t| t.key.business_id == CALENDAR)
+    );
+
+    // A different vault_id is rejected and leaves this consumer isolated.
+    let summary_before_mismatch = consumer.summary();
+    let mut other_vault = modified.clone();
+    other_vault.manifest.vault_id = "22222222-2222-4222-8222-222222222222".to_owned();
+    resign(&mut other_vault);
+    let error = consumer
+        .update_snapshot(&other_vault, &ImportOptions::default())
+        .unwrap_err();
+    assert_eq!(error.code(), codes::VAULT_ID_MISMATCH);
+    assert_eq!(consumer.summary(), summary_before_mismatch);
+    let error = consumer
+        .import_snapshot(&other_vault, &ImportOptions::default())
+        .unwrap_err();
+    assert_eq!(error.code(), codes::VAULT_ID_MISMATCH);
+    assert_eq!(consumer.summary(), summary_before_mismatch);
+
+    // A fresh consumer may project the other Vault independently.
+    let mut other_consumer = ProjectionConsumer::new();
+    other_consumer
+        .import_snapshot(&other_vault, &ImportOptions::default())
+        .unwrap();
+    assert_eq!(other_consumer.generation(), Some(1));
+    assert_eq!(
+        other_consumer.vault_id(),
+        Some("22222222-2222-4222-8222-222222222222")
+    );
+
+    // Update without a generation reports no_generation.
+    let mut empty = ProjectionConsumer::new();
+    let error = empty
+        .update_snapshot(&initial, &ImportOptions::default())
+        .unwrap_err();
+    assert_eq!(error.code(), codes::NO_GENERATION);
+}
+
+#[test]
+fn production_export_fixture_validates_and_stages_without_file_transport() {
+    let temp = tempfile::tempdir().unwrap();
+    let snapshot_dir = temp.path().join("snapshot");
+    let receipt = export_projection(&fixture_vault(), UTC, &snapshot_dir, None).unwrap();
+    let manifest = fs::read(snapshot_dir.join("manifest.json")).unwrap();
+    let records = fs::read(snapshot_dir.join("records.ndjson")).unwrap();
+    let index = ProjectionIndex::from_snapshot_bytes(&manifest, &records).unwrap();
+    assert_eq!(index.manifest().snapshot_id, receipt.snapshot_id);
+    let from_snapshot =
+        ProjectionIndex::from_snapshot(&read_snapshot_dir(&snapshot_dir).unwrap()).unwrap();
+    assert_eq!(
+        index.work_unit_graph().unwrap(),
+        from_snapshot.work_unit_graph().unwrap()
+    );
+    let snapshot = read_snapshot_dir(&snapshot_dir).unwrap();
+    let mut consumer = ProjectionConsumer::new();
+    consumer
+        .import_snapshot(&snapshot, &ImportOptions::default())
+        .unwrap();
+    vault_parity(&consumer);
+}
+
+#[test]
+fn atomic_file_helpers_replace_and_keep_one_backup() {
+    let temp = tempfile::tempdir().unwrap();
+    let path = temp.path().join("state.json");
+    mcbtodo_meros_adapter::atomic::write_atomic(&path, b"one").unwrap();
+    assert_eq!(fs::read(&path).unwrap(), b"one");
+    mcbtodo_meros_adapter::atomic::write_atomic_with_backup(&path, b"two").unwrap();
+    assert_eq!(fs::read(&path).unwrap(), b"two");
+    assert_eq!(
+        fs::read(mcbtodo_meros_adapter::atomic::backup_path(&path)).unwrap(),
+        b"one"
+    );
+    assert!(!mcbtodo_meros_adapter::atomic::temp_path(&path).exists());
+}
