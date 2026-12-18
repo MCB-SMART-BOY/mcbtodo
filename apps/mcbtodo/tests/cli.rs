@@ -315,7 +315,12 @@ fn mixed_work_item_cli_and_mcp_share_fields_and_leave_legacy_paths_intact() {
     let row = |id: &str| all.iter().find(|row| row["id"] == id).unwrap();
     let item = |id| &row(id)["work_item"];
     let assert_original_bytes = |path: &Path| {
-        let original = fixture.join(path.strip_prefix(&vault).unwrap());
+        let original = fixture.join(
+            path.canonicalize()
+                .unwrap()
+                .strip_prefix(vault.canonicalize().unwrap())
+                .unwrap(),
+        );
         assert_eq!(fs::read(path).unwrap(), fs::read(original).unwrap());
     };
     for id in [TASK, PREREQUISITE, UNIT, NATIVE, DEFAULTS] {
