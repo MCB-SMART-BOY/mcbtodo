@@ -41,6 +41,9 @@ pub(crate) use work_query::run as work_query;
 pub(crate) use workflow_case4::run as workflow_case4;
 pub(crate) use workflow_history::run as workflow_history;
 
+#[cfg(test)]
+mod latency;
+
 const GRAPH: &str = r##"
 schema: mcbtodo.workflow/v1
 id: smoke

@@ -32,5 +32,5 @@ chrono.workspace = true
 mcbtodo-agent-codex.workspace = true
 mcbtodo-ports.workspace = true
 mcbtodo-protocol.workspace = true
-rustix = { workspace = true, features = ["fs", "pty", "termios"] }
+rustix = { workspace = true, features = ["event", "fs", "pty", "termios"] }
 vt100 = "0.18.1"

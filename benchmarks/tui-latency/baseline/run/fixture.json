@@ -1,0 +1,224 @@
+{
+  "calendar_check_day": "2022-06-15",
+  "calendar_check_kinds": {
+    "active_period": 41,
+    "deadline": 1,
+    "event": 66,
+    "time_block": 4
+  },
+  "counts": {
+    "calendar_distribution": {
+      "date_span_busy": 240,
+      "date_span_free": 96,
+      "date_time_span_Asia/Shanghai_busy": 270,
+      "date_time_span_Asia/Shanghai_free": 108,
+      "date_time_span_Asia/Tokyo_busy": 90,
+      "date_time_span_Asia/Tokyo_free": 36
+    },
+    "documents": {
+      "calendar-event": 840,
+      "project": 125,
+      "task": 10000,
+      "work-unit": 22500
+    },
+    "edge_type": {
+      "cross_task": 6925,
+      "same_task": 11507
+    },
+    "estimated_minutes": {
+      "15": 8750,
+      "25": 3050,
+      "90": 7000,
+      "120": 850
+    },
+    "event_tag_count": {
+      "1": 184,
+      "2": 575,
+      "3": 78,
+      "4": 3
+    },
+    "event_tags": {
+      "central": 110,
+      "delivery": 105,
+      "docs": 105,
+      "east": 110,
+      "global": 100,
+      "handover": 45,
+      "migration": 105,
+      "north": 110,
+      "operations": 105,
+      "platform": 105,
+      "quality": 105,
+      "research": 105,
+      "retrospective": 65,
+      "south": 100,
+      "support": 105,
+      "west": 100
+    },
+    "plans": {
+      "project_active_period": 100,
+      "project_deadline_date": 31,
+      "project_deadline_date_time": 11,
+      "task_active_period": 4000,
+      "task_deadline_date": 4676,
+      "task_deadline_date_time": 1040,
+      "work_unit_deadline_date": 6733,
+      "work_unit_deadline_date_time": 769,
+      "work_unit_time_block_busy": 4550,
+      "work_unit_time_block_free": 1150
+    },
+    "project_status": {
+      "active": 50,
+      "archived": 12,
+      "cancelled": 13,
+      "completed": 37,
+      "planned": 13
+    },
+    "project_tag_count": {
+      "1": 27,
+      "2": 86,
+      "3": 11,
+      "4": 1
+    },
+    "project_tags": {
+      "central": 21,
+      "delivery": 16,
+      "docs": 15,
+      "east": 21,
+      "global": 10,
+      "handover": 7,
+      "migration": 15,
+      "north": 21,
+      "operations": 16,
+      "platform": 16,
+      "quality": 15,
+      "research": 16,
+      "retrospective": 10,
+      "south": 10,
+      "support": 16,
+      "west": 11
+    },
+    "task_opened_year": {
+      "2020": 2091,
+      "2021": 2087,
+      "2022": 2086,
+      "2023": 2086,
+      "2024": 1650
+    },
+    "task_priority": {
+      "high": 2000,
+      "low": 2000,
+      "normal": 5500,
+      "urgent": 500
+    },
+    "task_status": {
+      "archived": 1400,
+      "cancelled": 300,
+      "completed": 5600,
+      "in_progress": 1000,
+      "todo": 1200,
+      "waiting_review": 500
+    },
+    "task_tag_count": {
+      "1": 2186,
+      "2": 6862,
+      "3": 921,
+      "4": 31
+    },
+    "task_tags": {
+      "central": 1290,
+      "delivery": 1250,
+      "docs": 1250,
+      "east": 1260,
+      "global": 1200,
+      "handover": 527,
+      "migration": 1250,
+      "north": 1230,
+      "operations": 1250,
+      "platform": 1250,
+      "quality": 1250,
+      "research": 1250,
+      "retrospective": 770,
+      "south": 1245,
+      "support": 1250,
+      "west": 1275
+    },
+    "tasks_per_project": {
+      "40": 25,
+      "60": 25,
+      "80": 25,
+      "100": 25,
+      "120": 25
+    },
+    "unit_blocked": {
+      "false": 19001,
+      "true": 3499
+    },
+    "unit_indegree": {
+      "0": 8466,
+      "1": 10006,
+      "2": 3658,
+      "3": 370
+    },
+    "units_per_task": {
+      "1": 2000,
+      "2": 4500,
+      "3": 2500,
+      "4": 1000
+    },
+    "work_unit_priority": {
+      "high": 4400,
+      "low": 4500,
+      "normal": 12500,
+      "urgent": 1100
+    },
+    "work_unit_status": {
+      "cancelled": 500,
+      "completed": 18300,
+      "in_progress": 600,
+      "todo": 2500,
+      "waiting_review": 600
+    },
+    "work_unit_tag_count": {
+      "1": 4905,
+      "2": 15435,
+      "3": 2099,
+      "4": 61
+    },
+    "work_unit_tags": {
+      "central": 2904,
+      "delivery": 2800,
+      "docs": 2800,
+      "east": 2842,
+      "global": 2704,
+      "handover": 1185,
+      "migration": 2850,
+      "north": 2768,
+      "operations": 2800,
+      "platform": 2800,
+      "quality": 2800,
+      "research": 2850,
+      "retrospective": 1731,
+      "south": 2809,
+      "support": 2800,
+      "west": 2873
+    }
+  },
+  "disk": {
+    "directories_excluding_root": 377,
+    "files": 33465,
+    "logical_bytes_by_schema": {
+      "mcbtodo.calendar-event/v1": 257777,
+      "mcbtodo.project/v1": 35567,
+      "mcbtodo.task/v1": 5357777,
+      "mcbtodo.work-unit/v1": 9651397
+    },
+    "logical_file_bytes": 15302518,
+    "sha256_of_sorted_relative_path_manifest": "7321577d687245ac2ad47c18eea26c09b4050a252964e4629f9ac56189a98687",
+    "st_blocks_file_bytes_at_generation": 137072640,
+    "unique_ids": 33465
+  },
+  "graph_edges": 18432,
+  "namespace": "7c61be9e-0f03-4a98-a418-05ab7dea7240",
+  "rule": "UUIDv5 namespace above, UTF-8 names project:00000, task:00000, unit:00000:0, event:00000 (zero-based)"
+}
