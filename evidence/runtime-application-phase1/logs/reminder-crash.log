@@ -1,0 +1,9 @@
+command: uv run --offline --no-project /home/example/orca/workspaces/mcbtodo/runtime-joint-acceptance/evidence/runtime-application-phase1/reminder-crash.py target/phase1-package/extracted/usr/bin
+Config: /tmp/phase1-reminder-vu5pirar/.config/mcbtodo/config.toml
+Vault: /tmp/phase1-reminder-vu5pirar/.mcbtodo/vault
+in_flight, attempt 1, row=('b03fd7ba-9f9b-4775-98e7-b17833118b45', 'Interrupted reminder', 'in_flight', 1, 1795610971210), calls=['Reminder|Interrupted reminder']
+SIGKILL left one durable in-flight occurrence
+delivered, attempt 2, row=('b03fd7ba-9f9b-4775-98e7-b17833118b45', 'Interrupted reminder', 'delivered', 2, None), calls=['Reminder|Interrupted reminder', 'Reminder|Interrupted reminder']
+Timer idle
+Second restart preserved the same Inbox ID and did not retry delivered work
+exit=0

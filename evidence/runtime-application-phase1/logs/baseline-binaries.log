@@ -1,0 +1,5 @@
+command: sha256sum target/phase1-baseline-src/target/debug/mcbtodo target/phase1-baseline-src/target/debug/mcbtodo-daemon target/phase1-baseline-src/target/debug/mcbtodo-worker
+3c99407bca5cc8966afc0c7ed1865ba0ed9f58e0640531c5bff5cd241c5fa6b6  target/phase1-baseline-src/target/debug/mcbtodo
+cf07ae233b49ae4145d9905b2e2952b23bd6d0f6d4d5f0a260191ff3f2ccc749  target/phase1-baseline-src/target/debug/mcbtodo-daemon
+538f6e0cdf0cb5d593c732fbf451919a92a2ebfd5e1a8de27ec728119d8a947d  target/phase1-baseline-src/target/debug/mcbtodo-worker
+exit=0
