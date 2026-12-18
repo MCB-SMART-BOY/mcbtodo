@@ -2893,6 +2893,17 @@ fn daemon_month_to_agenda_and_detail_reuses_month_projection_without_extra_ipc()
 #[test]
 fn async_calendar_keeps_input_non_blocking_discards_late_month_and_preserves_esc_and_writes()
 -> Result<()> {
+    verify_rapid_navigation(false)
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+fn shared_views_discard_a_late_month_without_overwriting_the_agenda_or_outline() -> Result<()> {
+    verify_rapid_navigation(true)
+}
+
+#[cfg(target_os = "linux")]
+fn verify_rapid_navigation(shared: bool) -> Result<()> {
     use std::{
         os::unix::net::UnixListener,
         sync::{
@@ -2939,6 +2950,26 @@ fn async_calendar_keeps_input_non_blocking_discards_late_month_and_preserves_esc
     let done_server = Arc::clone(&done);
     let peer = thread::spawn(move || -> Result<()> {
         let mut feb_count = 0usize;
+        let reply =
+            move |stream: &mut std::os::unix::net::UnixStream, item: CalendarItem| -> Result<()> {
+                if shared {
+                    let mut outline = mcbtodo_application::project_outline(fixture().local());
+                    outline[0].title = item.title.clone();
+                    wire::write_views(
+                        stream,
+                        None,
+                        Id::new_v4(),
+                        mcbtodo_protocol::view_rows(
+                            vec![],
+                            outline.into_iter().enumerate().collect(),
+                            Some(vec![item]),
+                        ),
+                    )?;
+                } else {
+                    wire::write_calendar(stream, vec![item])?;
+                }
+                Ok(())
+            };
         let mut workers = Vec::new();
         listener.set_nonblocking(true)?;
         let deadline = Instant::now() + Duration::from_secs(6);
@@ -2954,13 +2985,27 @@ fn async_calendar_keeps_input_non_blocking_discards_late_month_and_preserves_esc
             stream.set_nonblocking(false)?;
             stream.set_read_timeout(Some(Duration::from_secs(2)))?;
             let req: Request = wire::read(&mut stream)?;
+            let req = match req {
+                Request::Views {
+                    timezone,
+                    start,
+                    through,
+                    base: None,
+                } if shared => Request::CalendarStream {
+                    start,
+                    through,
+                    timezone,
+                },
+                Request::CalendarStream { .. } if !shared => req,
+                other => anyhow::bail!("unexpected request: {other:?}"),
+            };
             match req {
                 Request::CalendarStream {
                     start,
                     through,
                     timezone,
                 } if start == jan_start && through == jan_end && timezone == "Asia/Shanghai" => {
-                    wire::write_calendar(&mut stream, vec![jan_item.clone()])?;
+                    reply(&mut stream, jan_item.clone())?;
                 }
                 Request::CalendarStream {
                     start,
@@ -2975,10 +3020,10 @@ fn async_calendar_keeps_input_non_blocking_discards_late_month_and_preserves_esc
                         workers.push(thread::spawn(move || {
                             let _ = tx.send(());
                             let _ = rx.lock().unwrap().recv_timeout(Duration::from_secs(4));
-                            let _ = wire::write_calendar(&mut stream, vec![item]);
+                            let _ = reply(&mut stream, item);
                         }));
                     } else {
-                        let _ = wire::write_calendar(&mut stream, vec![feb_item_after_esc.clone()]);
+                        let _ = reply(&mut stream, feb_item_after_esc.clone());
                     }
                 }
                 Request::CalendarStream {
@@ -2986,7 +3031,7 @@ fn async_calendar_keeps_input_non_blocking_discards_late_month_and_preserves_esc
                     through,
                     timezone,
                 } if start == feb_start && through == feb_start && timezone == "Asia/Shanghai" => {
-                    wire::write_calendar(&mut stream, vec![agenda_item.clone()])?;
+                    reply(&mut stream, agenda_item.clone())?;
                 }
                 other => anyhow::bail!("unexpected request: {other:?}"),
             }
@@ -2997,7 +3042,16 @@ fn async_calendar_keeps_input_non_blocking_discards_late_month_and_preserves_esc
         Ok(())
     });
 
-    let mut vault = Workspace::daemon(chrono_tz::Asia::Shanghai, paths);
+    let mut vault = if shared {
+        session::open_workspace(
+            &paths.vault_root(),
+            chrono_tz::Asia::Shanghai,
+            jan_end,
+            &paths,
+        )?
+    } else {
+        Workspace::daemon(chrono_tz::Asia::Shanghai, paths)
+    };
     let mut state = State::new(jan_end);
 
     // 1. Startup triggers async January read without blocking first frame.
@@ -3070,6 +3124,10 @@ fn async_calendar_keeps_input_non_blocking_discards_late_month_and_preserves_esc
         "{after_release}"
     );
     assert!(!after_release.contains("Stale February"), "{after_release}");
+
+    if shared {
+        assert_eq!(vault.outline()?[0].title, "Fixture Focus Anchor 0006");
+    }
 
     // 4. Esc returns to Month on 2027-02-01 cleanly and loads fresh February grid.
     press(&mut state, &vault, "\x1b");

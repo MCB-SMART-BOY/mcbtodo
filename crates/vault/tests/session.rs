@@ -18,6 +18,13 @@ const TASK: Id = Id::from_u128(0x02051d37_d7d9_4331_88f5_ce38a1a36f05);
 fn assert_fresh(root: &Path, next: &VaultObservation) -> Result<()> {
     let fresh = Vault::load(root, UTC)?;
     assert!(next.vault.has_same_documents(&fresh));
+    let outline = |v: &Vault| {
+        v.outline()
+            .into_iter()
+            .map(|row| (row.id, row.project_id, row.task_id, row.depth))
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(outline(&next.vault), outline(&fresh));
     let graph = next.vault.task_graph();
     assert_eq!(graph.order(), fresh.task_graph().order());
     assert!(graph.edges().eq(fresh.task_graph().edges()));
@@ -50,6 +57,57 @@ fn fixture() -> Result<TempDir> {
         fs::copy(source.join(path), target)?;
     }
     Ok(root)
+}
+
+#[test]
+fn native_creations_and_external_edits_survive_a_shared_session_and_checkpoint() -> Result<()> {
+    use mcbtodo_domain::{WorkItem, time::DateSpan};
+    use mcbtodo_vault::CreateWorkItem;
+    let root = fixture()?;
+    let cache = tempdir()?;
+    let owner = || VaultSession::default().with_parse_cache(cache.path().to_owned(), [37; 32]);
+    let session = owner();
+    let store = VaultStore::new(root.path(), UTC).with_session(session.clone());
+    session.observe_local(root.path(), UTC, CaptureMode::Verify)?;
+    let id = Id::from_u128(101);
+    let mut item = WorkItem::new(id);
+    item.parent_id = Some(TASK);
+    item.depends_on.push(UNIT);
+    let saved = store.create_work_item(CreateWorkItem {
+        item,
+        title: "Follow up".into(),
+        body: "".into(),
+    })?;
+    let after = session.observe_local(root.path(), UTC, CaptureMode::Committed)?;
+    assert_eq!(after.changes.documents[&id], DocumentChange::Committed);
+    assert_eq!(after.timings.reused_edits, 1);
+    assert_fresh(root.path(), &after)?;
+    let text = fs::read_to_string(&saved.path)?.replacen(
+        "---\n",
+        "---\ndeadline: {kind: date, value: 2026-11-25}\n",
+        1,
+    );
+    fs::write(&saved.path, text)?;
+    let next = session.observe_local(root.path(), UTC, CaptureMode::Verify)?;
+    assert_eq!(next.changes.documents[&id], DocumentChange::External);
+    assert!(after.vault.work_item(id).unwrap().data.deadline.is_none());
+    let day = "2026-11-25".parse()?;
+    let window = DateSpan::new(day, day)?;
+    let restored = owner().observe_local(root.path(), UTC, CaptureMode::Verify)?;
+    assert_fresh(root.path(), &restored)?;
+    assert_eq!(restored.vault.calendar_order(id), 3);
+    let expected = restored
+        .vault
+        .calendar_between(window)?
+        .into_iter()
+        .filter(|entry| entry.id == id)
+        .collect::<Vec<_>>();
+    assert_eq!(expected.len(), 1);
+    assert_eq!(
+        serde_json::to_value(restored.vault.calendar_for(id, window)?)?,
+        serde_json::to_value(expected)?
+    );
+    Ok(())
 }
 
 #[test]

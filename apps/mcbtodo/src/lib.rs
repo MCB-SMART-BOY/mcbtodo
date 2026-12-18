@@ -67,6 +67,7 @@ enum Command {
     /// Verify front matter, references, time ranges and the work-unit DAG.
     Validate,
     /// Set work hours, inspect availability, and schedule independent TimeBlocks.
+    #[command(name = "availability")]
     Schedule {
         #[command(subcommand)]
         command: scheduling_cli::Command,

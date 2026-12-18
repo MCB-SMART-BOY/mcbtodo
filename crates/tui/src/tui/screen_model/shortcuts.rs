@@ -511,28 +511,28 @@ pub(in crate::tui) fn help(keys: &Keymap, ctx: &registry::CommandContext) -> Vec
     )];
     if ctx.workspace.source == registry::WorkspaceSource::Daemon {
         lines.extend([
-        format!(
-            "{command}add [title]   New work · {command}after [title]   New work after the focused item"
-        ),
-        format!(
-            "{command}inbox [title]   View or collect · {command}capture   Collect · {command}file   Turn into work"
-        ),
-        format!("{command}review or {menu} b   Overdue, yesterday, unscheduled on the selected date"),
-        format!("{command}workbench or {menu} w   Pending, ready and timeline · s draft block · m move"),
-        "Workbench   a add · x done · Enter graph · d draft due · n draft unschedule · [ ] change date".into(),
-        format!("{command}plan or {menu} p   Shared plans · Space include/skip · e adjust · Enter review · u undo"),
-        format!("{command}edit TITLE   Rename work · {command}reopen   Reopen completed or cancelled work"),
-        format!("{command}depend NAME / {command}undepend NAME   Add or remove a prerequisite"),
-        format!("{command}unschedule   Remove selected block · {command}undo   Undo last edit to selected work"),
-        format!("{command}due YYYY-MM-DD or clear   Set or clear the selected deadline"),
-        format!(
-            "{command}schedule [date] HH:MM HH:MM   Add a block · {command}move   Replace selected block"
-        ),
-        format!(
-            "{command}done   Finish and see unlocks · {menu} n/i/x   Add/capture/finish (daemon Vault)"
-        ),
-        format!("{command}why   s to schedule a selected neighbor"),
-      ]);
+            format!(
+                "{command}add [title]   New work · {command}after [title]   New work after the focused item"
+            ),
+            format!(
+                "{command}inbox [title]   View or collect · {command}capture   Collect · {command}file   Turn into work"
+            ),
+            format!("{command}review or {menu} b   Overdue, yesterday, unscheduled on the selected date"),
+            format!("{command}workbench or {menu} w   Pending, ready and timeline · s draft block · m move"),
+            "Workbench   a add · x done · Enter graph · d draft due · n draft unschedule · [ ] change date".into(),
+            format!("{command}plan or {menu} p   Shared plans · Space include/skip · e adjust · Enter review · u undo"),
+            format!("{command}edit TITLE   Rename work · {command}reopen   Reopen completed or cancelled work"),
+            format!("{command}depend NAME / {command}undepend NAME   Add or remove a prerequisite"),
+            format!("{command}unschedule   Remove selected block · {command}undo   Undo last edit to selected work"),
+            format!("{command}due YYYY-MM-DD or clear   Set or clear the selected deadline"),
+            format!(
+                "{command}schedule [date] HH:MM HH:MM   Add a block · {command}move   Replace selected block"
+            ),
+            format!(
+                "{command}done   Finish and see unlocks · {menu} n/i/x   Add/capture/finish (daemon Vault)"
+            ),
+            format!("{command}why   s to schedule a selected neighbor"),
+        ]);
     }
     lines.extend([
         format!(
@@ -546,6 +546,7 @@ pub(in crate::tui) fn help(keys: &Keymap, ctx: &registry::CommandContext) -> Vec
         format!("{menu} t b   Add a time block on the calendar date"),
         registry::proposal_open_help_line(keys),
         format!("{menu} Enter   Settings"),
+        format!("{reload}   Reload vault"),
         format!(
             "{command}   view, search, timer, workflow, {}, date, today, reload, quit",
             CommandId::ProposalOpen
@@ -578,9 +579,9 @@ pub(in crate::tui) fn help(keys: &Keymap, ctx: &registry::CommandContext) -> Vec
              Home/End jump, w wrap, HL pan, Esc back"
         ),
         format!("{edit} / {command}edit   Open source in $VISUAL / $EDITOR / hx"),
-        format!("{reload}   Reload vault"),
         "Agenda: Enter opens details. Tab switches Month and its agenda. t jumps to today.".into(),
         format!("{command}create <kind>   {command}graph add-dependency|remove-dependency"),
+        format!("{command}work-item capture   Quick capture in Tasks and Projects"),
         format!("{command}work-item undo   Review last reversible session WorkItem change"),
         format!("{command}work-item complete / reopen / cancel   Update selected native WorkItem"),
         format!(

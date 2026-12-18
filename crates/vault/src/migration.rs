@@ -574,6 +574,7 @@ impl VaultStore {
         let root = self.root.canonicalize()?;
         let lock =
             try_lock(&root).context("taking the Vault writer lock for WorkItem migration")?;
+        crate::persistence::require_settled(&root)?;
         Ok((root, lock))
     }
 }

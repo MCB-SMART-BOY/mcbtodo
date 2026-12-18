@@ -263,7 +263,9 @@ fn vault_build_and_write_path_report_cross_project_mismatch_as_text() {
     let error = Vault::load(temp.path(), UTC).err().unwrap();
     let chain = format!("{error:#}");
     assert!(
-        chain.contains("has a different project from its parent task"),
+        chain.contains("differs from the effective project inherited from the root")
+            && chain.contains(PROJECT_TWO)
+            && chain.contains(PROJECT),
         "unexpected Vault error: {chain}"
     );
 

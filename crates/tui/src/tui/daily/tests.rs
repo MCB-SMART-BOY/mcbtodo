@@ -204,6 +204,7 @@ fn block_identity_and_review_survive_a_dst_fold_and_reject_changed_previews() ->
         before: Some(old),
         after: Some(next),
         conflicts: vec![mcbtodo_domain::CalendarItem {
+            occurrence_key: None,
             id: Id::from_u128(12),
             title: "交流\n伪造".into(),
             kind: CalendarKind::TimeBlock,
@@ -328,4 +329,36 @@ fn completion_follows_only_a_real_unlock_from_the_receipt() {
     receipt.unlocked.clear();
     p.change(Stage::Unlocked(receipt));
     assert_eq!(p.handle(KeyCode::Enter.into()), None);
+}
+
+#[test]
+fn capture_and_undo_keep_the_daily_and_native_intents_distinct() -> Result<()> {
+    let home = tempfile::tempdir()?;
+    let paths = WorkspacePaths::from_home(home.path().to_owned());
+    let vault = Workspace::daemon(chrono_tz::UTC, paths);
+    let mut state = State::new("2026-12-18".parse()?);
+    state.workspace_zone = Some(chrono_tz::UTC);
+    let prompt =
+        |state: &mut State, command| state.execute(Command::parse(command).unwrap(), &vault);
+    state.view = View::Graph;
+    assert_eq!(
+        prompt(&mut state, "capture"),
+        Action::Daily(Step::Open(Kind::Capture, String::new()))
+    );
+    assert_eq!(
+        prompt(&mut state, "undo"),
+        Action::Daily(Step::Open(Kind::Undo, String::new()))
+    );
+    for command in ["capture", "work-item capture"] {
+        state.view = View::Tasks;
+        assert_eq!(prompt(&mut state, command), Action::Continue);
+        assert!(matches!(state.overlay, Overlay::CreateForm(_)));
+        state.overlay = Overlay::None;
+    }
+    for command in ["undo", "work-item undo"] {
+        state.message.clear();
+        assert_eq!(prompt(&mut state, command), Action::Continue);
+        assert!(state.message.contains("Nothing to undo"));
+    }
+    Ok(())
 }

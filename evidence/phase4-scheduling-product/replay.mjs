@@ -40,21 +40,21 @@ function run(args, fail, useDefault = false) {
   return result.stdout.toString();
 }
 const parse = (args, useDefault = false) => JSON.parse(run(args, undefined, useDefault));
-const schedule = (...args) => parse(["schedule", ...args]);
+const schedule = (...args) => parse(["availability", ...args]);
 const day = date => parse(["calendar", "--date", date, "--json"]);
-const dateReport = date => schedule("availability", "--from", date, "--through", date);
-const exactReport = (start, end, date = nov, offset) => schedule("availability", "--start", at(date, start, offset), "--end", at(date, end, offset));
+const dateReport = date => schedule("windows", "--from", date, "--through", date);
+const exactReport = (start, end, date = nov, offset) => schedule("windows", "--start", at(date, start, offset), "--end", at(date, end, offset));
 const clocks = spans => spans.map(({ start, end }) => [start.slice(11, 16), end.slice(11, 16)]);
 const item = uuid => parse(["vault", "list-work-items", "--id", uuid]);
 const blocks = (uuid, date) => schedule("blocks", ...(uuid ? ["--target", uuid] : []), ...(date ? ["--from", date, "--through", date] : []));
 const receipt = (draft, fail) => {
-  const args = ["schedule", "preview", "--file", jsonFile(draft)];
+  const args = ["availability", "preview", "--file", jsonFile(draft)];
   return fail ? run(args, fail) : jsonFile(parse(args));
 };
-const confirm = (file, fail) => fail ? run(["schedule", "confirm", "--file", file, "--yes"], fail) : schedule("confirm", "--file", file, "--yes");
+const confirm = (file, fail) => fail ? run(["availability", "confirm", "--file", file, "--yes"], fail) : schedule("confirm", "--file", file, "--yes");
 const windowed = (weekly, overrides) => ({ timezone: zone, weekly, overrides });
 const setHours = (data, revision, fail) => {
-  const args = ["schedule", "set", "--id", id(100), "--file", jsonFile(data), ...(revision ? ["--revision", revision] : [])];
+  const args = ["availability", "set", "--id", id(100), "--file", jsonFile(data), ...(revision ? ["--revision", revision] : [])];
   return fail ? run(args, fail) : parse(args);
 };
 const draft = (changes, ...targets) => ({ changes, targets: Object.fromEntries(targets.map(uuid => [uuid, item(uuid).revision])) });
@@ -109,7 +109,7 @@ try {
   setHours(windowed(weekly), "bad-revision", /stale revision/i);
   const initialDraft = draft([change(first, target, timed("09:00", "10:00")), change(second, target, timed("11:00", "12:00"))], target);
   const preview = receipt(initialDraft);
-  run(["schedule", "confirm", "--file", preview], /--yes/);
+  run(["availability", "confirm", "--file", preview], /--yes/);
   assert.deepEqual(snapshot(), unchanged);
   assert.deepEqual(confirm(preview).map(row => row.id), [first, second]);
   assert.deepEqual(day(nov).filter(row => row.kind === "time_block").map(row => row.id).sort(), [first, second]);

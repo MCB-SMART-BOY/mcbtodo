@@ -180,11 +180,11 @@ mcbtodo --vault examples/vault --timezone Asia/Shanghai vault work-item migratio
 mcbtodo --vault examples/vault --timezone Asia/Shanghai vault work-item migration-rehearsal --json
 ```
 
-`coverage` 列出根版本、身份、识别的业务路径、忽略项、未支持项和错误。检查未通过时先输出报告再以状态 1 退出。v1 全库读取会拒绝混入的 `work-items/*.md`、错位的 mcbtodo 业务文档、无效根声明和内部链接。普通笔记可与业务数据共存。未初始化身份的库仍可在本地使用。
+`coverage` 列出根版本、身份、识别的业务路径、忽略项、未支持项和错误。检查未通过时先输出报告再以状态 1 退出。本地读取与备份支持原生 WorkItem 和旧文档共存，投影 v1 导出会拒绝原生工作项及独立时间块。全库读取会拒绝错位的 mcbtodo 业务文档、无效根声明和内部链接。普通笔记可与业务数据共存。未初始化身份的库仍可在本地使用。
 
 在一次操作中修改多个截止日、前置关系或工作单元所属任务时，使用 `mcbtodo --vault PATH vault apply-plan < plan.json`。命令会检查所读文件的版本和最终依赖图。遇到未完成的发布时请暂停外部编辑，保留现场，运行 `mcbtodo --vault PATH vault recover-plan`。详见[输入示例、恢复步骤与测量结果](docs/vault-plans.md)。多文件发布需要 Unix，直接打开文件的其他程序可能看到中间状态。
 
-**升级提醒**　已有完成日志只接受数据库模式版本 3，已有工作流和专注库只接受各自的版本 1。已移除旧版完成日志和未标版本工作流库的自动升级。请先停写、备份，在副本上处理旧数据。详见[存储规则](docs/storage-and-sync.md)。
+**升级提醒**　先停止 Daemon 并备份。正常打开时会校验并升级结构匹配的 v1、v2 完成日志至 v3，工作流库从 v1 升至 v2。专注库使用 v1。未标版本的已有数据库和无法确认的结构会被拒绝。详见[存储规则](docs/storage-and-sync.md)。
 
 请在停写的一致副本上运行迁移预演。读取 `migration-preview` 的 `blocked`、逐项映射与 `workspace_checks_required`，即使存在阻塞，生成预演报告也返回 0。报告包含正文和历史事件，请按原库权限保存。
 
@@ -219,18 +219,18 @@ Linux 默认 Vault 的 TUI 在后台读取日历。加载中会显示当前日�
 
 ### 工作时段与独立时间块
 
-`mcbtodo schedule` 直接操作所选 Vault。在 `hours.json` 中声明工作时段，例如
+`mcbtodo availability` 直接操作所选 Vault。在 `hours.json` 中声明工作时段，例如
 `{"timezone":"America/New_York","weekly":{"tuesday":[{"start":"09:00","end":"12:00"},{"start":"13:00","end":"17:00"}]}}`。
 可用 `overrides` 按日期替换整天时段，空列表表示当天休息。
 
 ```sh
-mcbtodo --vault ./my-vault schedule set --id <SCHEDULE_UUID> --file hours.json
-mcbtodo --vault ./my-vault schedule show
-mcbtodo --vault ./my-vault --timezone America/New_York schedule availability --from 2026-11-10 --through 2026-11-10
-mcbtodo --vault ./my-vault schedule blocks --target <WORK_ITEM_UUID>
+mcbtodo --vault ./my-vault availability set --id <SCHEDULE_UUID> --file hours.json
+mcbtodo --vault ./my-vault availability show
+mcbtodo --vault ./my-vault --timezone America/New_York availability windows --from 2026-11-10 --through 2026-11-10
+mcbtodo --vault ./my-vault availability blocks --target <WORK_ITEM_UUID>
 ```
 
-更新工作时段时传入 `schedule show` 返回的 UUID 和 `--revision`。可用
+更新工作时段时传入 `availability show` 返回的 UUID 和 `--revision`。可用
 `--start` 和 `--end` 两个带偏移的 RFC 3339 时刻查询日内半开区间。
 可用时间输出工作窗口、合并后的 Busy 区间及来源、剩余空闲窗口与非占用的业务日期。
 配置缺省时工作时段为空。旧日历活动、内嵌 Busy 块和原生 `planned_time` 继续参与占用计算。
@@ -253,13 +253,13 @@ mcbtodo --vault ./my-vault schedule blocks --target <WORK_ITEM_UUID>
 ```
 
 ```sh
-mcbtodo --vault ./my-vault schedule preview --file draft.json > review.json
+mcbtodo --vault ./my-vault availability preview --file draft.json > review.json
 # Review the UUIDs, spans and revisions in review.json before confirming.
-mcbtodo --vault ./my-vault schedule confirm --file review.json --yes
+mcbtodo --vault ./my-vault availability confirm --file review.json --yes
 ```
 
 确认时在 Vault 写锁内重新检查所有块和占用。发生冲突或 revision 变化时，重新读取并预览整批。
-编辑时从 `schedule blocks` 读取 `block` 和 revision，在 `changes` 条目中传入
+编辑时从 `availability blocks` 读取 `block` 和 revision，在 `changes` 条目中传入
 `expected_revision` 并省略 `title`。取消时只将 `block.status` 改为 `cancelled`。
 日期范围可用 `blocks --from … --through …` 展开有效发生。周期块可配置有限
 `recurrence` 与按原本地日期和 fold 标识的 `exceptions`，写入端需要校验全系列。
@@ -398,7 +398,7 @@ mcbtodo vault list-work-items --id WORK_ITEM_UUID
 
 ```sh
 mcbtodo --vault /path/to/vault-snapshot --timezone Asia/Shanghai \
-  vault work-item migration-preview --json
+  vault work-item reviewed-migration-preview --json
 ```
 
 报告按 UUID 排列 v1 Task 和 WorkUnit，列出源路径、内容 revision、拟议 v2
@@ -411,7 +411,7 @@ stderr。适用范围和工作区历史核对见[存储与同步](docs/storage-a
 外并逐项审阅。为同一批次的每个 UUID 添加一个 `--id`。
 
 ```sh
-mcbtodo --timezone Asia/Shanghai vault work-item migration-preview --json > reviewed.json
+mcbtodo --timezone Asia/Shanghai vault work-item reviewed-migration-preview --json > reviewed.json
 mcbtodo --timezone Asia/Shanghai vault work-item migration-apply --plan reviewed.json --id WORK_ITEM_UUID
 mcbtodo --timezone Asia/Shanghai vault work-item migration-recover --transaction TRANSACTION_UUID
 mcbtodo --timezone Asia/Shanghai vault work-item migration-recover --transaction TRANSACTION_UUID --rollback

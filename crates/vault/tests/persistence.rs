@@ -97,7 +97,7 @@ fn work_item_status_vocabulary_and_legacy_projections_are_exact() {
     for (value, status, legacy_task, legacy_unit) in states {
         assert_eq!(status.as_str(), value);
         assert_eq!(serde_saphyr::to_string(&status).unwrap().trim(), value);
-        assert_eq!(WorkItemStatus::from(legacy_task), status);
+        assert_eq!(legacy_task, status);
         fs::write(&task, format!("---\nschema: mcbtodo.task/v1\nid: {TASK}\nproject_id: {PROJECT}\nstatus: {value}\n---\n# Task\n")).unwrap();
         fs::write(&file, source(format!("status: {value}\n"))).unwrap();
         if let Some(legacy_unit) = legacy_unit {

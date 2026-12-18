@@ -141,7 +141,14 @@ impl Runtime {
         } else {
             watcher.changes()
         } {
-            Ok(change) => change,
+            Ok(change) => {
+                // A new edit can still fail with the same diagnostic. Notify subscribers
+                // once per observed batch, while keeping repeated reads and audits quiet.
+                if change.is_some() && self.last_vault_error.is_some() {
+                    self.vault_watch_version = Uuid::new_v4();
+                }
+                change
+            }
             Err(error) => {
                 eprintln!("mcbtodo-daemon: Vault watcher stopped: {error:#}");
                 self.vault_watcher = None;

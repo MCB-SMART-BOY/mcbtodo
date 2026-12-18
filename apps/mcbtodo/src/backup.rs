@@ -533,7 +533,15 @@ fn inventory(root: &Path) -> Result<BTreeMap<String, String>> {
             } else {
                 ensure!(kind.is_file(), "unexpected file type at {}", path.display());
                 let mut digest = Sha256::new();
-                io::copy(&mut File::open(&path)?, &mut digest)?;
+                let mut file = File::open(&path)?;
+                let mut buf = [0_u8; 16384];
+                loop {
+                    let n = file.read(&mut buf)?;
+                    if n == 0 {
+                        break;
+                    }
+                    digest.update(&buf[..n]);
+                }
                 hex::encode(digest.finalize())
             };
             entries.insert(name, value);

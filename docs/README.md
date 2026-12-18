@@ -6,6 +6,8 @@ implementation and its tests, then update the affected documents together.
 
 ## Start Here
 
+- [Release 0.2.0](release-0.2.md) covers the commands, migration choices and upgrade precautions.
+
 - [Plan a day together](day-plans.md) covers the shared workbench, MCP drafts, human selection, approval, batch undo and recovery.
 
 - [Resume work the next day](resume.md) covers rollover, rescheduling, dependencies, reopening and guarded undo.

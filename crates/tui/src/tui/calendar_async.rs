@@ -296,7 +296,7 @@ type FetchFn = dyn Fn(&WorkspacePaths, DateSpan, Tz, &AtomicBool) -> Result<Vec<
 
 enum Reply {
     Calendar(Result<Vec<CalendarItem>, String>),
-    Shared(Result<ViewUpdate>),
+    Shared(Result<Box<ViewUpdate>>),
 }
 type Completion = (RequestId, CalendarKey, Reply);
 
@@ -371,7 +371,7 @@ impl CalendarLoader {
                                     request_id,
                                     key.dates,
                                     key.timezone,
-                                    response,
+                                    response.map(|update| *update),
                                 )
                             } else {
                                 Err("Calendar was superseded".into())
@@ -441,7 +441,8 @@ impl CalendarLoader {
                         .spawn(move || {
                             let reply = match request {
                                 Some(request) => Reply::Shared(
-                                    daemon_client::fetch_views_cancellable(&paths, request, &flag),
+                                    daemon_client::fetch_views_cancellable(&paths, request, &flag)
+                                        .map(Box::new),
                                 ),
                                 None => {
                                     Reply::Calendar(fetcher(&paths, key.dates, key.timezone, &flag))

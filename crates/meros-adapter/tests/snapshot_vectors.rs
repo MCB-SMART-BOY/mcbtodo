@@ -1059,8 +1059,8 @@ fn non_canonical_manifest_bytes_are_rejected() {
         1,
     );
     let reordered_exporter = text.replacen(
-        r#""exporter":{"name":"mcbtodo","version":"0.1.0"}"#,
-        r#""exporter":{"version":"0.1.0","name":"mcbtodo"}"#,
+        r#""exporter":{"name":"mcbtodo","version":"0.2.0"}"#,
+        r#""exporter":{"version":"0.2.0","name":"mcbtodo"}"#,
         1,
     );
     let escaped = text.replacen(

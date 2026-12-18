@@ -42,6 +42,24 @@ fn interrupted_plan_and_recovery_wake_readers_without_markdown_writes() -> Resul
 }
 
 #[test]
+fn migration_state_transitions_wake_readers_without_live_markdown() -> Result<()> {
+    let temp = tempdir()?;
+    let ledger = temp
+        .path()
+        .join(".mcbtodo-work-item-migrations/00000000-0000-0000-0000-000000000001");
+    fs::create_dir_all(&ledger)?;
+    let state = ledger.join("state.json");
+    let mut watcher = VaultWatcher::new(temp.path())?;
+    fs::write(&state, "interrupted")?;
+    assert_eq!(watcher.drain_changes()?, Some(WatchChange::Rescan));
+    assert!(Vault::load(temp.path(), UTC).is_err());
+    fs::write(&state, r#""committed""#)?;
+    assert_eq!(watcher.drain_changes()?, Some(WatchChange::Rescan));
+    Vault::load(temp.path(), UTC)?;
+    Ok(())
+}
+
+#[test]
 fn metadata_and_work_item_edits_wake_the_validator_and_allow_repair() -> Result<()> {
     let temp = tempdir()?;
     let root = temp.path();

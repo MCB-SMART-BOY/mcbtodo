@@ -915,7 +915,13 @@ impl State {
                 }
             }
             Command::Daily(daily::Kind::Undo, _)
-                if self.view.uses_task_workspace() || matches!(vault, Workspace::Local(_)) =>
+                if self.view.uses_task_workspace()
+                    || matches!(vault, Workspace::Local(_))
+                    || self.displayed_work.borrow().as_ref().is_some_and(|work| {
+                        self.view == View::Outline
+                            && work.row == self.row
+                            && work.source == WorkItemSource::Native
+                    }) =>
             {
                 self.open_undo_confirm();
             }
@@ -1042,6 +1048,15 @@ impl State {
             Command::Navigate(id) => self.navigate(id, vault),
             Command::Settings => return Action::OpenSettings,
             Command::Search(query) => self.overlay = Overlay::Picker { query, row: 0 },
+            Command::Registered(registry::CommandId::DailyCapture)
+                if self.view.uses_task_workspace() =>
+            {
+                return self.dispatch_command_id(
+                    registry::CommandId::QuickCapture,
+                    registry::EntryPoint::CommandLine,
+                    vault,
+                );
+            }
             Command::Registered(id) => {
                 return self.dispatch_command_id(id, registry::EntryPoint::CommandLine, vault);
             }
@@ -2536,14 +2551,24 @@ impl State {
                 *timezone,
             )
         });
-        views.sync_calendar_window(target) != calendar_async::CalendarUpdate::None
+        let update = views.sync_calendar_window(target);
+        self.apply_calendar_update(vault, update)
     }
 
     fn poll_calendar(&mut self, vault: &mut Workspace) -> bool {
         let Workspace::Daemon { views, .. } = vault else {
             return false;
         };
-        match views.poll_calendar() {
+        let update = views.poll_calendar();
+        self.apply_calendar_update(vault, update)
+    }
+
+    fn apply_calendar_update(
+        &mut self,
+        vault: &Workspace,
+        update: calendar_async::CalendarUpdate,
+    ) -> bool {
+        match update {
             calendar_async::CalendarUpdate::None => return false,
             calendar_async::CalendarUpdate::Redraw => return true,
             calendar_async::CalendarUpdate::RowsChanged => {}

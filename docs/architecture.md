@@ -1,6 +1,6 @@
 # mcbtodo 架构
 
-`mcbtodo` 默认打开 TUI，也提供 CLI 和 stdio MCP。Linux 上，
+`mcb` 和 `mcbtodo` 使用同一套命令和 stdio MCP 入口，不带参数时打开 TUI。Linux 上，
 `mcbtodo-daemon` 独立运行，管理专注计时、提醒、调度和工作流运行状态。
 TUI 退出后后台任务继续运行。Daemon 委派脚本和 Agent 节点给本机
 `mcbtodo-worker`，Markdown Vault 仍是业务文档的权威来源。
@@ -12,7 +12,7 @@ TUI 退出后后台任务继续运行。Daemon 委派脚本和 Agent 节点给�
 | `mcbtodo-domain` (`crates/domain`) | UUID、Inbox entry、统一 WorkItem 状态、时间语义、日历投影和 WorkUnit DAG。边从前置单元指向依赖它的单元。 |
 | `mcbtodo-vault` (`crates/vault`) | Markdown 与 YAML front matter、Inbox/任务/WorkItem 等引用校验、预览和带修订条件的写入。Vault 持有写锁并协调 Markdown 发布与完成事件恢复。 |
 | `mcbtodo-workflow` (`crates/workflow`) | 类型化图编译、发布快照、确定性轨迹重放和模拟。文件发布后由摘要标识。 |
-| `mcbtodo-meros-adapter` (`crates/meros-adapter`) | 只读 Meros 投影适配器。LiveGraph 按批次维护状态和直接边。独立的契约 v1 消费者维护完整快照的代次、外部身份目录和墓碑。`mcbtodo-application` 通过默认启用的可选 `meros-graph` feature 接入 Daemon WorkUnit 图查询；Vault Markdown 仍是唯一权威，Meros 不参与写入验证或任务执行。 |
+| `mcbtodo-meros-adapter` (`crates/meros-adapter`) | 使用 `meros` facade 维护可重建的 WorkUnit 依赖图。LiveGraph 按批次维护状态和直接边。独立的契约 v1 消费者维护完整快照的代次、外部身份目录和墓碑。 |
 | `mcbtodo-execution` (`crates/execution`) | Linux Agent 适配器装配、Bubblewrap 脚本沙箱和 `notify-send` 适配器。 |
 | `mcbtodo-agent-codex` (`crates/agent-codex`) | Codex app-server 协议、Linux 隔离进程及模型请求转发。 |
 | `mcbtodo-plugin` (`crates/plugin`) | 一次性 Agent 插件的有界 stdio 消息契约。由 `mcbtodo-execution` 启动和监督进程。 |
@@ -20,13 +20,15 @@ TUI 退出后后台任务继续运行。Daemon 委派脚本和 Agent 节点给�
 | `mcbtodo-platform` (`crates/platform`) | 用户路径和配置、Linux Unix socket 客户端及 peer 身份验证。 |
 | `mcbtodo-protocol` (`crates/protocol`) | 本机 Unix socket 的计时、日历查询和工作流等请求与响应，以及 Daemon 与单次 Worker 之间有界、带 attempt 身份的消息契约。 |
 | `mcbtodo-storage-sqlite` (`crates/storage-sqlite`) | Daemon 使用工作流运行、调度、通知和专注会话的持久化接口。Vault 使用完成意图、提交、游标读取和快照验证接口。SQLite 连接由适配器持有。 |
-| `mcbtodo-application` (`crates/application`) | 共享 Vault 命令和查询、工作流 revision 发布与运行决策，以及提案的提交、审阅和 Apply 用例。 |
+| `mcbtodo-application` (`crates/application`) | 共享 Vault 命令和查询、工作流 revision 发布与运行决策、提案审阅和执行。默认启用 `meros-graph`，在 Meros Runtime 内串行处理日常查询、业务提交和视图更新。 |
 | `mcbtodo-client` (`crates/client`) | 共用的 Daemon 调用、提案文件队列适配器、Agent 配置摘要及少量共用格式化。 |
 | `mcbtodo-tui` (`crates/tui`) | 终端会话、按键与命令输入、展示模型、Ratatui 渲染和交互表单。 |
-| `mcbtodo` (`apps/mcbtodo`) | 命令行参数解析、默认 TUI 装配、CLI、MCP 和备份恢复入口。 |
-| `mcbtodo-daemon` (`apps/mcbtodo-daemon`) | 单用户守护进程。装配计时、工作流队列、存储、时钟与旧 IPC，按容量调度并监督 Worker 子进程。 |
+| `mcbtodo` (`apps/mcbtodo`) | 提供 `mcb` 与 `mcbtodo` 两个命令，负责参数解析、默认 TUI 装配、MCP 和备份恢复入口。 |
+| `mcbtodo-daemon` (`apps/mcbtodo-daemon`) | 单用户守护进程。管理本地 IPC、Vault 监听、业务服务、计时和提醒，按容量调度工作流并监督 Worker 子进程。 |
 | `mcbtodo-worker` (`apps/mcbtodo-worker`) | 按单次 attempt 运行的 Linux Worker。通过受限协议接收固定输入，复用 Agent 与脚本执行适配器，不拥有队列、Vault 或运行数据库。 |
 | `mcbtodo-xtask` (`xtask`) | 仓库检查、隔离及 systemd 冒烟测试、发行打包、开发用 AI harness 与 workflow 的选择和准备；仅供仓库开发，不发布到 crates.io。 |
+
+[Linux 桌面客户端](../gui/Cargo.toml)独立构建，和终端共用领域、平台、客户端和协议库。
 
 Workflow 发布快照 schema 约束编译器语义。`RevisionStore` 校验原始内容的
 SHA-256 后，只将快照交给支持该语义版本的编译器。Daemon 运行与备份、恢复的
@@ -55,30 +57,31 @@ socket 和对端身份。
 对所有祖先目录竞态、硬链接、任意外部 Vault 或所有运行时文件读写提供完整隔离；
 相关限制与后续验收项见[架构验收评估](architecture-assessment.md)。
 
-CLI、TUI 和 Daemon 在入口解析 `WorkspacePaths` 并传给下游组件。
-Daemon 的 watcher、提醒和 WorkUnit 完成事件触发器绑定默认 Vault。
-Daemon 和本地模式的 TUI 分别使用 Vault 的去抖文件监听，校验并保留最后有效快照。连接模式的 TUI 在后台查询 Daemon 的 Vault 变更标记。
-首次组合查询前，Daemon 的提醒扫描从监听快照取得定义。启用共享视图后，提醒与图使用同一次观察，校验失败保留上次有效提醒。Linux 监听器覆盖根身份、保留目录和嵌套 Markdown。已知路径可按批读取，覆盖范围不确定时重新核对全库。工作流的 `task.create` 由 Daemon 事件循环通过共享应用
+## 默认工作区的监听与查询
 
+各入口解析 `WorkspacePaths`。Linux Daemon 只管理默认 Vault。
+[事件循环](../apps/mcbtodo-daemon/src/server.rs)处理计时器检查点、已就绪的业务结果、
+Worker 和触发器。没有在途业务操作时，循环刷新 Vault 并允许调度器接纳工作流，
+之后处理提醒和新请求。计时器查询无需等待在途的 Vault 写入。
 
-Daemon 的 `WorkspaceService` 与 Workflow `Runtime` 同处一个事件循环。
-`WorkspaceService` 先注册默认 Vault 的去抖监听，再加载首份快照。监听到
-变动时，服务更新 `VaultWatch` 变更标记。校验成功时一起发布 Vault 和 Reminder
-定义并推进快照代际。校验失败时保留上次有效快照和代际，并记录错误。
-Reminder 扫描使用该代际丢弃过期的扫描结果。
+[Daemon Runtime](../apps/mcbtodo-daemon/src/runtime.rs) 启动时先注册监听，再读取提醒。
+启用组合视图后，图、日历、大纲和提醒使用同一次观察。只有提醒集合改变才推进提醒代次，
+扫描器据此丢弃过时结果。校验失败保留上次有效提醒。即使错误信息相同，继续编辑文件
+也会更新 `VaultWatch` 标记。反复查询同一错误不会产生新标记。
 
-事件循环先处理 Worker 和触发器，再轮询 WorkspaceService，随后接纳待运行的
-Workflow、处理 Reminder 和 IPC。连接模式的 TUI 在后台查询 `VaultWatch`。
-`VaultWatcher` 同时监听 `projects`、`work-items`、`calendar`、`reminders`、`inbox`
-与 `.mcbtodo-work-item-migrations`。Daemon 的 `QueryWorkItems`、`CalendarStream` 和
-`Outline` 连接通道共享
-`WorkspaceService` 持有的 `QueryCache`：每次查询先解析默认 Vault 的规范目录身份
-`（canonical_path, dev, ino）` 并以无去抖 `drain_immediate` 检查内核 `inotify` 事件，
-Daemon 写入也会同步失效该缓存，因此路径与内容未变更时直接复用已校验的内存 `Vault`
-快照，而任何符号链接重绑、目录替换、外部或 Daemon 写入都在下一次查询重建监听并
-立即重载；目标缺失或当前 Markdown 无效时清空查询缓存并返回原有错误。
-Calendar 使用该请求的时区投影。TUI 本地模式继续使用 Vault 的去抖监听。
-连接模式在后台获取这些投影，Tasks 优先提交有界 List／Board 查询，再加载完整 Tree。
+Linux 监听器覆盖 `projects`、`work-items`、`calendar`、`time-blocks`、`work-schedule.md`、
+`reminders`、`inbox`、迁移目录和 Vault 身份信息。路径明确时按批读取，覆盖中断时
+重新核对全库。活动会话还有 30 秒一次的定期核对。显式外部 Vault 的 TUI 在本地监听。
+
+[WorkspaceService](../apps/mcbtodo-daemon/src/workspace_service.rs) 持有独立的只读
+`QueryCache`。`QueryWorkItems`、`Outline`、`Calendar`、`CalendarStream`、
+`WorkItemEvidence` 和 `WorkItemHistory` 由连接线程处理。首次查询时才加载快照。
+后续读取先检查发布状态、目录身份（规范路径、设备号和 inode）和未消费的文件事件。
+校验通过后，多个请求可共用内存快照。文件变化、相关提交或目录重绑使缓存失效。
+写锁冲突或未完成的文件发布会阻止读取，校验失败时返回错误。
+日历投影使用请求中的时区。
+
+## 工作流与原生 WorkItem
 
 Workflow 的 Action 处理器和 WorkUnit 完成事件触发器使用默认 Vault。Workflow 编译器
 从内置 Registry 解析 Action 契约，遍历把绑定的契约交给 Application 的
@@ -156,7 +159,8 @@ CLI 的 Vault 写命令从已加载快照取得乐观并发控制 token 时使�
 
 ## 适配器边界
 
-Phase 4 的显式排程由 `mcbtodo schedule` 调用 Application 的共享查询和命令。
+`mcb availability` 直接对选定 Vault 查询工作时段、预览和确认独立时间块。
+`mcb schedule` 则通过 Daemon 在日常工作上安排时间。
 Vault 从 Markdown 投影 `ScheduleSnapshot`。Domain 负责工作时段、周期展开、
 DST 及半开区间的规则。`VaultCommands::review_schedule` 产生只读审阅内容，
 `commit_approved_schedule` 在取得现有 Vault 写锁后复核并整批发布。
@@ -170,7 +174,7 @@ Application 的 `availability_in_snapshot` 和 `time_blocks_in_snapshot` 可由�
 | 其他 CLI | `validate`、`outline`、`graph`、`vault` 和 `calendar` 默认读取本地 Vault。`projection init-vault-id` 显式写入 Vault 元数据，`projection export` 只读导出契约快照，二者都不打开完成事件数据库。`outline --daemon` 和 `calendar --daemon` 使用 TUI 共用的客户端查询默认 Vault，断连时返回错误，且拒绝与 `--vault` 组合。`calendar --daemon` 限于单日查询。计时、通知和工作流运行命令使用 IPC，工作流校验、模拟和发布通过本地应用用例。 |
 | Linux TUI，默认 Vault | 启动时建立服务投影缓存。Month、Week、Day、Agenda、Timeline、大纲、全局搜索、Inbox 列表及分流、Graph 浏览及依赖预览和确认走 IPC。Task 捕获、Project、Deadline 快速创建、全天事件、单次提醒、WorkUnit 时间块和现有截止日期编辑也走 IPC。默认 Vault 的文件监听由 Daemon 持有。 |
 | Linux TUI，外部 Vault，以及非 Linux TUI | 使用本地 Vault 投影和可用的前台编辑功能。外部 Vault 没有独立后台服务。 |
-| MCP | stdio 通过共享用例读取选定 Vault。提案需人工批准。Linux 默认工作区的[日常工具](mcp-daily.md)复用 Daemon 的查询和提交，直接写入须在启动连接时显式开启。工作流发布、执行授权和入队仍各有独立入口。 |
+| MCP | stdio 通过共享用例读取选定 Vault。提案需人工批准。Linux 默认工作区的[日常工具](mcp-daily.md)可以查询、预览和保存计划草稿。通过 `--allow-daily-writes` 可在启动时授权单项写入。MCP 不提供整批计划的批准、调整和撤回工具。工作流发布、执行授权和入队仍各有独立入口。 |
 
 `workflow_ipc` 将既有请求、响应和错误类别映射到 Application 的 `WorkflowCommand`、
 `WorkflowCommandResult` 和 `WorkflowCommandError`。CLI 提供 `workflow run`、
@@ -179,17 +183,15 @@ Application 的 `availability_in_snapshot` 和 `time_blocks_in_snapshot` 可由�
 详情、逐步轨迹和审批确认，通过共享客户端走同一 IPC。MCP 的工作流写入入口
 `propose_workflow_draft` 提交精确快照供人工审查。
 
-Client 的 `proposal::Queue` 持有提案文件锁，核对审查快照并协调 `Applying`、
-结果回执与备份。`Queue::apply` 通过 Application 的 Workflow 发布用例写入精确
-Revision。后续 Proposal 切片从 `proposal::submit` 所委派的入队路径、`Queue::review`、
-`reject` 与 `apply` 接入，把队列决策与文件持久化分开。
+业务提案由 [ProposalCore](../crates/application/src/proposal.rs) 复核审阅记录、推进 `Applying` 并管理回执。
+Client 的 `proposal::Queue` 提供文件锁、JSON 存储和备份。Workflow 提案使用审批时显示的精确快照发布。
 
 CLI 和 TUI 共用[客户端 IPC 模块](../crates/client/src/daemon_client.rs)中的
 请求处理。日历、大纲、文档路径、截止日期、Inbox 和依赖图提供类型化调用，
 由客户端模块处理 IPC 请求及回执。TUI 的查询缓存存放业务投影，Graph 的行号和
 渲染数据由 TUI 转换。TUI 通过该模块判断当前 Vault 是否由 Daemon 管理。
 写入处理保留修订冲突、拒绝和提交结果未知的区别。
-帧编解码和同用户身份检查仍由协议和平台层负责。日历客户端通过 v1 的
+帧编解码和同用户身份检查由协议和平台层负责。独立日历查询通过 v1 的
 `calendar_stream` 命令请求分帧。Daemon 从一次已验证的 Vault 快照投影，
 沿原顺序发送整行，每帧 JSON 至多 64 KiB。客户端收到终止帧后才交付完整结果。
 旧 `calendar` 命令保留原单帧或超限错误路径。查询由
@@ -205,11 +207,8 @@ CLI 和 TUI 共用[客户端 IPC 模块](../crates/client/src/daemon_client.rs)�
 WorkItem 的 CLI 创建和 TUI 创建都经共享 Application command，默认
 Linux Vault 通过 Daemon IPC 转发该命令，显式外部 Vault 使用本地入口。
 Daemon 尝试获取 Vault 写锁，锁被占用时返回 `Conflict`。
-Vault 在写锁下检查所选 Project 或父项的 revision。默认 Vault 的 scoped 创建
-使用独立的加法式 IPC 请求。Outline、WorkItem 列表和按 UUID 查找共用投影，
-返回来源、有效 Project、直接父项和 revision。旧版基线 `a429008` 可以校验并在
-备份/恢复时原字节保留 v2 文件，但其 Outline 会跳过 v2 schema；只有包含
-WorkItem v2 解析与投影的 WorkItem 2.0 版本支持业务读取。兼容性不构成自动迁移。
+Vault 在写锁下检查所选 Project 或父项的 revision。Outline、WorkItem 列表和 UUID 查找
+共用身份、有效 Project、直接父项和 revision。创建或读取原生事项不会自动迁移已有 Task 与 WorkUnit。
 
 原生 WorkItem 的估时和单段计划通过共享 Application 命令更新。Vault 写入器在锁内
 验证 revision、正整数分钟和时间区间，按字段修改原 Markdown。Vault 在 Outline 的
@@ -219,7 +218,8 @@ Outline IPC 保留原来的精简行，供 TUI 展示。Calendar 将单段计划
 活动期和截止期为非忙碌信息，显式时间块按自身占用标记显示。
 
 Linux 默认 Vault 的计划更新和 Evidence 查询使用类型化 IPC。Evidence 查询从详细
-投影中选取绑定和步骤引用，沿用原有的响应结构。所有读取只访问 Vault 数据。
+投影中选取绑定和步骤引用。大型 Evidence 回执按帧传输，客户端收齐才解析。
+读取期间遇到写锁冲突，客户端应在写入结束后重新查询。
 v1 WorkUnit 完成与重放继续使用原有日志、Workflow Binding 和成功步骤校验。
 
 原生 WorkItem 的直接状态写入与批量状态写入共用 Vault 的
@@ -236,12 +236,6 @@ v1 WorkUnit 完成与重放继续使用原有日志、Workflow Binding 和成功
 循环。TUI 每个会话最多有一次在途读取，以代数识别失效响应并按 UUID 恢复选择。
 同一快照与时钟产生相同的有序页。现有 Outline、日历、搜索及详细列表仍使用各自
 的投影。 [查询契约](workitem-query.md)
-
-原生依赖编辑从 CLI 或选中的 Outline 行传入目标 UUID、已读 revision 和带类型的
-编辑操作，经 `VaultCommands::edit_work_item_dependency` 进入 Vault 写入器。
-锁内快照复用涵盖三种 schema 的依赖验证，写入器在原子替换前复核相关源文件。
-默认 Vault 使用独立的 IPC 请求。TUI 保存后走 WorkItem 投影失效与重读流程，
-继续按 UUID 定位。旧 Graph 继续使用独立的 WorkUnit DAG 与原有请求。
 
 Saved Views 的目录由 `mcbtodo-client` 读取和校验。CLI 与 TUI 用同一个稳定 ID
 解析到 Application 的 V1 查询，之后通过原本的本地快照或 Daemon 请求执行。
@@ -286,14 +280,24 @@ Linux 默认 Vault 通过加法式 Daemon IPC（`PreviewWorkItemBatch`、
 [表单](../crates/tui/src/tui/deadline.rs)和
 [动作处理](../crates/tui/src/tui/deadline_io.rs)。
 
-[应用图服务](meros-runtime.md)通过适配器使用相邻源码中的 `meros` facade。每个实例使用一个有界 Runtime 队列，所有者线程持有 Meros 依赖图、当前日历窗口、大纲和提醒。不同 Vault 可以各自运行。[Daemon 业务提交](daemon-submission.md)将八类 IPC 写入、工作流 `task.create` 和组合视图排入同一分区。IPC 在等待票据时仍可处理计时器。工作流动作和定期核对仍同步等候结果。无活动窗口时仅发布提醒。应用库还可以异步提交一批计划修改。写入确认持久化后记录路径、原始字节和解析结果。工作线程按来源版本消费批次，校验后发布投影。直接后继只在完成标记切换时复核。改边须通过全图 DAG 校验，节点位置稳定时仅修改相邻行。搜索和大纲共用行数据。客户端按窗口和版本请求增量结果，漏掉版本时重新收全量。单视图查询和投影 v1 导出仍独立验证。详见[多视图测量](vault-views.md)、[原图服务测量](vault-stages.md)和 [Meros 集成](meros-integration.md)。
+[应用图服务](meros-runtime.md)使用 [Cargo 工作区](../Cargo.toml) 声明的 `meros` facade。
+每个实例有一个有界队列，所有者线程维护 WorkUnit 图、当前日历窗口、大纲和提醒。
+[Daemon 业务提交](daemon-submission.md)复用这个分区。日常计划、完成、原生 WorkItem
+单项创建、状态、依赖和属性编辑均按队列顺序处理。Vault 持有文件写锁并核验修订。
+原生 WorkItem 批量提交使用独立的审阅与逐项回执契约，工作流 `task.create` 使用
+Application 的动作处理器。这两条路径经 Vault 写入后由服务重新核对。
+
+WorkUnit 完成标记变化时复核直接后继，改边仍要验证全图无环。大纲有原生 WorkItem
+层级且文档变化时，会重新投影完整大纲。增量响应要求客户端窗口及基础版本匹配，
+否则发送完整视图。搜索和大纲共用行数据。投影 v1 导出仍独立验证。
+详见[多视图测量](vault-views.md)、[原图服务测量](vault-stages.md)和 [Meros 集成](meros-integration.md)。
 
 [计划写入](vault-plans.md)在同一写锁内合并版本明确的编辑，做一次写前核对。Daemon 在支持的本地文件系统默认核对已知 Markdown、包含空目录在内的目录清单及变更路径。大型清单最多四路并行核对。显式选择 `--managed-writes` 时要求同一 Daemon 独占写入，平时按监听路径核对，保留发布保护。两种策略在覆盖中断时重新读取全库。已缓存响应复用前同时检查前台与会话监听，详见[捕获实验](vault-capture.md)。独立 CLI 和默认会话保持全量核对。多文件替换前持久化决策，协作读取者遇到未完成的决策会停止读取。工作单元增删、路径改名和同项目换父可以按 UUID 更新关系和位置。协议显式传输旧位置与 UUID、新位置和替换行。TUI 和 Daemon 必须一起更新。进程内已确认结果由同一会话共享，独立 CLI 对常驻服务表现为外部编辑。分布式执行仍在设计阶段。
 
 TUI 按查询参数缓存行或错误，
 供渲染与选择共用。手动重载、写入后重载或收到 Daemon 变更标记会清除缓存。
-服务不可用时这些视图报告错误。日历查询最多覆盖 366 个含首尾日期，结果
-超出单个 64 KiB 帧时返回错误。大纲、Inbox 和 Graph 可在同一连接传送
+服务不可用时这些视图报告错误。日历查询最多覆盖 366 天，包含首尾两天。
+`Calendar` 响应超出单帧 64 KiB 时返回错误。`CalendarStream`、大纲、Inbox 和 Graph 可以在同一连接传送
 有序多帧，客户端收齐后才交付结果。日常查询已有增量索引。[Linux GUI](gui-daily.md) 已接入组合视图。通用服务端推送订阅和
 桌面启动器入口仍待实现。帧契约见 [IPC 编解码](../crates/protocol/src/wire.rs)
 与[客户端](../crates/protocol/src/client.rs)。
@@ -302,7 +306,7 @@ TUI 按查询参数缓存行或错误，
 
 `mcbtodo` 继续作为 Cargo 默认入口，在终端中启动 `mcbtodo-tui`。Linux 默认工作区的
 业务读写逐步集中到 Daemon，Vault 继续持有 Markdown 的解析和一致性规则。
-TUI 与单独构建的 GPUI 客户端 共用面向业务的客户端调用，分别维护导航、选中项、草稿与
+TUI 与单独构建的 GPUI 客户端共用面向业务的客户端调用，分别维护导航、选中项、草稿与
 渲染。显式外部 Vault 和现有非 Linux 会话保留本地入口，复用 Application
 用例。连接模式遇到服务错误时展示连接状态。
 
@@ -310,7 +314,7 @@ TUI 与单独构建的 GPUI 客户端 共用面向业务的客户端调用，分
 由 TUI 负责。本机 IPC 保留原始 Unix 路径字节，搜索列表中的显示路径用于匹配。
 手动刷新和 Daemon 变更标记都会使服务投影缓存失效，并按 UUID 或日历实例恢复焦点。
 Daemon 每次启动生成新的标记，检测到文件变化后更新标记，包括 Markdown 校验失败时。
-客户端以约一秒间隔在后台查询标记，断线和重连也触发刷新。每个投影仍独立查询，
+客户端以约一秒间隔在后台查询标记，断线和重连也触发刷新。组合视图按窗口与版本更新，
 文档写入继续使用所见 revision。显式外部 Vault 由本地监听触发快照重验。
 提案的终端审阅与确认由 `mcbtodo-tui` 提供，CLI 共用这一入口。Application 的
 `ProposalCore` 在 `ProposalStore` 的独占写入会话中复核完整审阅记录，再提交决定或
@@ -352,7 +356,7 @@ TUI 的快捷键、菜单和 `:` 命令逐步映射到同一组类型化动作�
 截止日期编辑表单。Graph 的 `a`、`d` 与 `:graph` 的依赖子命令共用预览入口。
 导航、焦点和草稿由各前端维护。比如 TUI 的 `:deadline`
 发出打开表单的命令，确认表单后才向应用用例或 Daemon 提交 UUID、日期和审阅时的
-revision。GUI 尚未开放此编辑动作。终端尺寸变化、文字输入、
+revision。桌面端的日期编辑器可设置或清空截止日。终端尺寸变化、文字输入、
 文件监听和异步响应由各自的事件处理路径消费。WorkUnit 完成事件记录已发生的
 业务事实，可供 Daemon 触发工作流。
 见[TUI 命令](../crates/tui/src/tui/command.rs)。
@@ -362,8 +366,7 @@ revision。GUI 尚未开放此编辑动作。终端尺寸变化、文字输入�
 需要核对的未知结果。计时操作也由 CLI 与 TUI 共用类型化客户端入口。
 Workflow 的列表、运行详情、步骤和审阅决定由 `mcbtodo-client` 映射到协议，
 客户端校验运行回执的 UUID 并拒绝原地重复的分页游标。对应的 CLI 运行命令
-复用这些操作，完成证据查询复用运行详情和步骤接口。TUI 对
-`mcbtodo-protocol` 的直接依赖仅用于模拟服务端的测试。
+复用这些操作，完成证据查询复用运行详情和步骤接口。TUI 的日历后台任务携带组合视图请求，回复经共享客户端校验。
 列表快捷键与 `:workflow` 子命令共用命令分派。批准和拒绝命令读取选中运行，
 由弹窗确认键提交所审阅的决定，Daemon 核验审批凭据。
 
@@ -417,7 +420,7 @@ Unix socket、Codex app-server 和 `stdio_plugin` 共用 `AgentProvider` 端口�
 | 场景 | 共享边界 | 入口差异 |
 | --- | --- | --- |
 | Vault 查询 | CLI、MCP 和 Daemon 使用 `VaultQueries` 的拥有型投影。本地 TUI 使用快照投影函数。 | 各入口选择过滤参数、交互方式和输出格式。`doctor` 与 `validate` 共用 `VaultQueries::validate`。 |
-| 提案 | `ProposalCore` 统一入队、审阅、决定、`Applying` 恢复规则与幂等回执。 | MCP 只能查询 Vault 和排队提案。CLI 与 TUI 提供人工决定。 |
+| 提案 | `ProposalCore` 统一入队、审阅、决定、`Applying` 恢复规则与幂等回执。 | MCP 可排队提案。CLI 与 TUI 提供人工决定。日常计划走独立的草稿与审阅流程。 |
 | Graph Diff | application 负责候选 DAG、预览及发布前验证；Vault 在锁内再次验证并发布。 | MCP 可预览并提交提案；TUI 展示和审批；CLI 暴露相应命令。 |
 | iCalendar 导入 | application 对传输无关的事件草稿执行文本约束，Vault 原子发布整批事件。 | RFC 5545 解析和文件读写仅属于 CLI 导入/导出适配器。 |
 | 专注报告 | application 从同一 Vault snapshot 提供并校验 Project/WorkUnit 元数据。 | CLI 读取 daemon 计时记录、聚合日期范围并渲染报告。 |
@@ -560,7 +563,7 @@ Linux `doctor` 与执行适配器共用 Bubblewrap、Bash 和 Nushell 的安装�
 macOS 和 Windows 的 `doctor` 明确报告 Linux 专用检查为 `unsupported`，
 离线前台功能仍可根据 Vault 自身的校验结果使用。
 
-Linux Daemon 同时接纳最多 16 条本机 IPC 连接。每条连接由独立线程校验 UID 并读写一项请求，请求和响应各有一秒传输期限。额外客户端由内核监听队列承接。主循环按解码后的入队顺序处理 Vault 操作。相邻的组合视图请求通过版本、窗口、时区和文件监听检查后可以共享结果。写入会截断合并。计时器操作独立调度。事件循环继续监督 Worker、保存计时检查点和调度提醒。
+Linux Daemon 同时接纳最多 16 条本机 IPC 连接。每条连接由独立线程校验 UID 并读写一项请求，请求和响应各有一秒传输期限。额外客户端由内核监听队列承接。连接线程可直接运行只读快照查询。主循环按入队顺序处理组合视图、业务写入和日常查询。相邻的组合视图请求通过版本、窗口、时区和文件监听检查后可以共享结果。写入会截断合并。计时器操作独立调度。事件循环继续监督 Worker、保存计时检查点和调度提醒。
 
 ## 数据权威与恢复
 
@@ -573,6 +576,7 @@ Linux Daemon 同时接纳最多 16 条本机 IPC 连接。每条连接由独立�
 | `~/.mcbtodo/vault/` | 默认 Markdown Vault 与该 Vault 的完成事件日志。 |
 | `~/.mcbtodo/state/` | 专注与工作流 SQLite 库、已发布 revision、私有提案和本机运行文件。Daemon socket 与进程锁也在此目录。 |
 | `~/.mcbtodo/state/last-view` | 仅在 `home_view = "restore_last_view"` 时使用的最近一次正常 TUI 视图。缺失或值未知时从 Month 启动。 |
+| `~/.mcbtodo/cache/parsed/` | 可重建的解析缓存。校验密钥单独保存在 `~/.mcbtodo/state/parse-cache.key`。 |
 | `~/.mcbtodo/cache/agents/` | `cargo xtask agent` 生成的上下文和经过摘要验证的文档下载缓存。Unix 平台 API 使用目录文件描述符逐级验证并相对已打开目录读写，拒绝静态符号链接、非普通文件、多硬链接和不安全权限；非 Unix fallback 仍使用路径检查。 |
 
 上述配置与应用数据路径固定相对于用户 home；当前实现不读取 `XDG_CONFIG_HOME` 或 `XDG_DATA_HOME` 来重定位。

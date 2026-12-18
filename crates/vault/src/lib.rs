@@ -304,25 +304,8 @@ impl Vault {
         for doc in self.units.values() {
             append_unit(&mut entries, doc);
         }
-        for (&id, doc) in &self.work_items {
-            append_plan(
-                &mut entries,
-                id,
-                &doc.title,
-                doc.data.active_period,
-                doc.data.deadline,
-            );
-            if let Some(when) = doc.data.planned_time {
-                entries.push(CalendarEntry::time_block(
-                    id,
-                    &doc.title,
-                    when,
-                    mcbtodo_domain::Availability::Busy,
-                ));
-            }
-            entries.extend(doc.data.time_blocks.iter().map(|block| {
-                CalendarEntry::time_block(id, &doc.title, block.when, block.availability)
-            }));
+        for doc in self.work_items.values() {
+            append_native(&mut entries, doc);
         }
         for (id, doc) in &self.events {
             if doc.data.recurrence.is_some() {
@@ -369,40 +352,12 @@ impl Vault {
         for doc in self.events.values() {
             append_recurring(&mut entries, doc, window, timezone)?;
         }
-        if let Some((start, end)) = date_window(window, timezone) {
-            for doc in self
-                .time_blocks
-                .values()
-                .filter(|doc| doc.data.is_active() && doc.data.recurrence().is_some())
-            {
-                // Calendar accepts up to 367 civil dates, while scheduling
-                // expansion limits each window to 366 elapsed days.
-                let mut cursor = start;
-                let mut seen = std::collections::BTreeSet::new();
-                while cursor < end {
-                    let next = cursor
-                        .checked_add_signed(chrono::TimeDelta::days(
-                            mcbtodo_domain::scheduling::MAX_QUERY_DAYS,
-                        ))
-                        .unwrap_or(end)
-                        .min(end);
-                    let span = DateTimeSpan::from_utc(cursor, next, self.timezone)?;
-                    for block in doc.data.expand_in_window(span)? {
-                        if !seen.insert(block.identity) {
-                            continue;
-                        }
-                        let mut entry = CalendarEntry::time_block(
-                            block.block_id,
-                            &doc.title,
-                            block.span,
-                            block.availability,
-                        );
-                        entry.occurrence_key = block.identity.occurrence_key();
-                        entries.push(entry);
-                    }
-                    cursor = next;
-                }
-            }
+        for doc in self
+            .time_blocks
+            .values()
+            .filter(|doc| doc.data.is_active() && doc.data.recurrence().is_some())
+        {
+            append_recurring_block(&mut entries, doc, window, timezone)?;
         }
         Ok(entries)
     }
@@ -417,6 +372,19 @@ impl Vault {
             append_task(&mut entries, doc);
         } else if let Some(doc) = self.projects.get(&id) {
             append_project(&mut entries, doc);
+        } else if let Some(doc) = self.work_items.get(&id) {
+            append_native(&mut entries, doc);
+        } else if let Some(doc) = self.time_blocks.get(&id).filter(|doc| doc.data.is_active()) {
+            if doc.data.recurrence().is_some() {
+                append_recurring_block(&mut entries, doc, window, self.timezone)?;
+                return Ok(entries);
+            }
+            entries.push(CalendarEntry::time_block(
+                id,
+                &doc.title,
+                doc.data.span(),
+                doc.data.availability(),
+            ));
         } else if let Some(doc) = self.events.get(&id) {
             if doc.data.recurrence.is_some() {
                 append_recurring(&mut entries, doc, window, self.timezone)?;
@@ -431,6 +399,31 @@ impl Vault {
         }
         entries.retain(|entry| entry.in_range(window, self.timezone));
         Ok(entries)
+    }
+
+    /// The section of a visible document in `calendar_between`. Within each
+    /// section the Vault emits documents in UUID order and preserves the
+    /// original order of all entries belonging to one document.
+    pub fn calendar_order(&self, id: Id) -> usize {
+        if self.projects.contains_key(&id) {
+            0
+        } else if self.tasks.contains_key(&id) {
+            1
+        } else if self.units.contains_key(&id) {
+            2
+        } else if self.work_items.contains_key(&id) {
+            3
+        } else if let Some(doc) = self.events.get(&id) {
+            if doc.data.recurrence.is_some() { 6 } else { 4 }
+        } else if let Some(doc) = self.time_blocks.get(&id) {
+            if doc.data.recurrence().is_some() {
+                7
+            } else {
+                5
+            }
+        } else {
+            usize::MAX
+        }
     }
 
     /// Recurring events occupy a separate section after all one-off events.
@@ -523,7 +516,7 @@ impl Vault {
                 Some(outline_item(
                     WorkItemSource::LegacyTask,
                     None,
-                    doc.data.status.into(),
+                    doc.data.status,
                     readiness,
                 )),
             )
@@ -586,7 +579,7 @@ impl Vault {
                         doc.title.as_str(),
                         None,
                         WorkItemSource::LegacyTask,
-                        task.status.into(),
+                        task.status,
                         task.priority,
                         task.tags.as_slice(),
                         None,
@@ -660,7 +653,7 @@ impl Vault {
         self.work_items
             .get(&id)
             .map(|doc| doc.data.status)
-            .or_else(|| self.tasks.get(&id).map(|doc| doc.data.status.into()))
+            .or_else(|| self.tasks.get(&id).map(|doc| doc.data.status))
             .or_else(|| self.units.get(&id).map(|doc| doc.data.status.into()))
     }
 
@@ -865,6 +858,70 @@ fn append_unit<'a>(entries: &mut Vec<CalendarEntry<'a>>, doc: &'a Document<WorkU
     entries.extend(doc.data.time_blocks.iter().map(|block| {
         CalendarEntry::time_block(doc.data.id, &doc.title, block.when, block.availability)
     }));
+}
+
+fn append_native<'a>(entries: &mut Vec<CalendarEntry<'a>>, doc: &'a Document<WorkItem>) {
+    let id = doc.data.id;
+    append_plan(
+        entries,
+        id,
+        &doc.title,
+        doc.data.active_period,
+        doc.data.deadline,
+    );
+    if let Some(when) = doc.data.planned_time {
+        entries.push(CalendarEntry::time_block(
+            id,
+            &doc.title,
+            when,
+            mcbtodo_domain::Availability::Busy,
+        ));
+    }
+    entries.extend(
+        doc.data
+            .time_blocks
+            .iter()
+            .map(|block| CalendarEntry::time_block(id, &doc.title, block.when, block.availability)),
+    );
+}
+
+fn append_recurring_block<'a>(
+    entries: &mut Vec<CalendarEntry<'a>>,
+    doc: &'a Document<mcbtodo_domain::scheduling::StandaloneTimeBlock>,
+    window: DateSpan,
+    timezone: Tz,
+) -> Result<()> {
+    if let Some((start, end)) = date_window(window, timezone) {
+        // Calendar accepts up to 367 civil dates, while scheduling
+        // expansion limits each window to 366 elapsed days.
+        let mut cursor = start;
+        let mut seen = std::collections::BTreeSet::new();
+        while cursor < end {
+            let next = cursor
+                .checked_add_signed(chrono::TimeDelta::days(
+                    mcbtodo_domain::scheduling::MAX_QUERY_DAYS,
+                ))
+                .unwrap_or(end)
+                .min(end);
+            let span = DateTimeSpan::from_utc(cursor, next, timezone)?;
+            for block in doc.data.expand_in_window(span)? {
+                if !seen.insert(block.identity) {
+                    continue;
+                }
+                let mut entry = CalendarEntry::time_block(
+                    block.block_id,
+                    &doc.title,
+                    block.span,
+                    block.availability,
+                );
+                entry.occurrence_key = block.identity.occurrence_key();
+                entries.push(entry);
+            }
+            cursor = next;
+        }
+    }
+
+    Ok(())
 }
 
 fn append_recurring<'a>(

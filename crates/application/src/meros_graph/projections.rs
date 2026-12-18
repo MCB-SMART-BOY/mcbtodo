@@ -280,19 +280,12 @@ pub(super) struct CalendarProjection {
 }
 
 impl CalendarProjection {
-    fn calendar_section(vault: &Vault, id: Id) -> usize {
-        vault.outline_entry(id).map_or_else(
-            || 3 + usize::from(vault.is_recurring_event(id)),
-            |(row, _, _)| row.depth,
-        )
-    }
-
     pub(super) fn replace_calendar(&mut self, vault: &Vault, calendar: Vec<CalendarItem>) {
         self.calendar_slots.clear();
         for (i, item) in calendar.iter().enumerate() {
             self.calendar_slots
                 .entry(item.id)
-                .or_insert_with(|| (i..i, Self::calendar_section(vault, item.id)))
+                .or_insert_with(|| (i..i, vault.calendar_order(item.id)))
                 .0
                 .end = i + 1;
         }
@@ -315,12 +308,22 @@ impl CalendarProjection {
                 resized.insert(id, next);
                 continue;
             }
-            moved |= !next.is_empty() && section != Self::calendar_section(vault, id);
+            moved |= !next.is_empty() && section != vault.calendar_order(id);
             for (i, entry) in range.zip(next) {
                 let old = &self.items[i];
-                if (old.kind, old.busy, old.occurrence, old.title.as_str())
-                    != (entry.kind, entry.busy, entry.occurrence, entry.title)
-                {
+                if (
+                    old.kind,
+                    old.busy,
+                    old.occurrence,
+                    old.occurrence_key,
+                    old.title.as_str(),
+                ) != (
+                    entry.kind,
+                    entry.busy,
+                    entry.occurrence,
+                    entry.occurrence_key,
+                    entry.title,
+                ) {
                     patches.push((i, CalendarItem::from(entry)));
                 }
             }
@@ -335,10 +338,9 @@ impl CalendarProjection {
             let mut calendar = std::mem::take(&mut self.items);
             calendar.retain(|item| !resized.contains_key(&item.id));
             calendar.extend(resized.into_values().flatten().map(CalendarItem::from));
-            // calendar_between groups Project, Task, WorkUnit, one-off event
-            // and recurring event in that order, then by UUID. A stable sort
+            // Follow the Vault section order, then UUID. A stable sort
             // preserves the order of time blocks and occurrences for each UUID.
-            let key = |item: &CalendarItem| (Self::calendar_section(vault, item.id), item.id);
+            let key = |item: &CalendarItem| (vault.calendar_order(item.id), item.id);
             if !calendar.is_sorted_by_key(key) {
                 calendar.sort_by_cached_key(key);
                 changed = true;

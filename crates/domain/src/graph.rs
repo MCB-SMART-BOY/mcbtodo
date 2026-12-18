@@ -337,6 +337,16 @@ fn dependency_order(
     Ok(order)
 }
 
+pub fn validate_work_item_dependencies(
+    items: impl IntoIterator<Item = (Id, Vec<Id>)>,
+) -> Result<(), GraphError> {
+    let mut incoming = BTreeMap::new();
+    for (id, deps) in items {
+        insert_edges(&mut incoming, id, deps)?;
+    }
+    dependency_order(&incoming, &mut BTreeMap::new()).map(|_| ())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -502,14 +512,4 @@ mod tests {
         assert!(graph.try_insert_leaf(&first));
         same(&graph, &initial);
     }
-}
-
-pub fn validate_work_item_dependencies(
-    items: impl IntoIterator<Item = (Id, Vec<Id>)>,
-) -> Result<(), GraphError> {
-    let mut incoming = BTreeMap::new();
-    for (id, deps) in items {
-        insert_edges(&mut incoming, id, deps)?;
-    }
-    dependency_order(&incoming, &mut BTreeMap::new()).map(|_| ())
 }

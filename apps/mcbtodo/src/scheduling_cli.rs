@@ -29,6 +29,7 @@ pub enum Command {
         file: PathBuf,
     },
     /// Show working windows, busy intervals, free slots, and non-busy markers.
+    #[command(name = "windows")]
     Availability(AvailabilityWindow),
     /// List independent blocks, optionally for a WorkItem or with occurrences.
     Blocks {

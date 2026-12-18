@@ -1414,7 +1414,7 @@ impl VaultStore {
         } else {
             None
         };
-        let (source, _) = document::render(
+        let (source, parsed) = document::render(
             "mcbtodo.work-item/v2",
             &request.item,
             &request.title,
@@ -1462,6 +1462,7 @@ impl VaultStore {
             }
         }
         publish_in_directory_checked(&lock.root, "work-items", id, source, verify)
+            .inspect(|doc| lock.record_edit(doc, parsed))
     }
 
     /// Compare-and-set a native WorkItem's status. The daemon uses the nonblocking lock.

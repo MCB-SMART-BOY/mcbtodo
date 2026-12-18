@@ -2573,3 +2573,64 @@ fn query_work_items_detects_vault_symlink_rebind_directory_replacement_and_inval
     assert_eq!(cache.load_count(), 3);
     Ok(())
 }
+
+#[test]
+fn work_item_writes_refresh_active_views_and_the_shared_read_cache() -> Result<()> {
+    use mcbtodo_domain::{Priority, WorkItemStatus};
+    use mcbtodo_protocol::ViewCache;
+
+    let dir = private_tempdir()?;
+    let paths = WorkspacePaths::from_home(dir.path().to_owned());
+    paths.initialize()?;
+    let timezone = paths.load_config()?.timezone.name();
+    let socket = paths.socket_path();
+    let mut server = Server::open(paths, crate::TEST_OPTIONS)?;
+    let mut send = |request| status(&mut server, socket.clone(), request);
+    let day = "2026-12-18".parse()?;
+    let window = DateSpan::new(day, day)?;
+    let mut cache = ViewCache::default();
+    let outline = Request::Outline {
+        timezone: timezone.into(),
+    };
+    let initial = cache.request(timezone, window);
+    cache.apply(&initial, send(initial.clone()))?;
+    assert!(cache.outline().is_empty());
+    assert!(matches!(send(outline.clone()), Response::Outline { items, .. } if items.is_empty()));
+
+    let item_id = Uuid::new_v4();
+    assert_eq!(
+        send(Request::CreateWorkItem {
+            item_id,
+            title: "Standalone".into(),
+            body: String::new(),
+            priority: Priority::Normal,
+            tags: vec![],
+        }),
+        Response::WorkItemCreated {
+            item_id,
+            synced: true
+        }
+    );
+    for expected in [WorkItemStatus::Todo, WorkItemStatus::Completed] {
+        let request = cache.request(timezone, window);
+        cache.apply(&request, send(request.clone()))?;
+        let Response::Outline { items, .. } = send(outline.clone()) else {
+            anyhow::bail!("missing native outline");
+        };
+        assert_eq!(items, cache.outline());
+        assert_eq!(items.len(), 1);
+        assert_eq!(items[0].id, item_id);
+        assert_eq!(items[0].work_item.as_ref().unwrap().status, expected);
+        if expected == WorkItemStatus::Todo {
+            assert!(matches!(
+                send(Request::SetWorkItemStatus {
+                    item_id,
+                    revision: items[0].revision.clone(),
+                    status: WorkItemStatus::Completed,
+                }),
+                Response::WorkItemStatusSet { synced: true, .. }
+            ));
+        }
+    }
+    Ok(())
+}

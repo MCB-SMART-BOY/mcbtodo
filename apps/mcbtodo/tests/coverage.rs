@@ -27,7 +27,8 @@ fn assert_exit(output: &Output, expected: i32) {
 }
 
 #[test]
-fn coverage_reports_partial_input_while_validate_and_export_refuse_it() -> Result<()> {
+fn local_coverage_accepts_native_items_while_v1_export_and_unknown_layouts_fail_closed()
+-> Result<()> {
     let home = tempdir()?;
     let vault = tempdir()?;
     let root = vault.path();
@@ -59,11 +60,14 @@ fn coverage_reports_partial_input_while_validate_and_export_refuse_it() -> Resul
     assert_exit(&invoke(&["projection", "init-vault-id"])?, 0);
     fs::create_dir(root.join("work-items"))?;
     fs::write(root.join(WORK_ITEM), NATIVE)?;
-    let partial = report(1)?;
-    assert_eq!(partial["complete"], false);
-    assert_eq!(partial["documents"], clean["documents"]);
-    assert_eq!(partial["unsupported"], json!([WORK_ITEM]));
-    assert_exit(&invoke(&["validate"])?, 1);
+    let mixed = report(0)?;
+    assert_eq!(mixed["complete"], true);
+    assert_eq!(
+        mixed["documents"],
+        json!(["projects/demo/project.md", WORK_ITEM])
+    );
+    assert_eq!(mixed["unsupported"], json!([]));
+    assert_exit(&invoke(&["validate"])?, 0);
     let snapshot = home.path().join("snapshot");
     let export = invoke(&[
         "projection",
@@ -75,6 +79,12 @@ fn coverage_reports_partial_input_while_validate_and_export_refuse_it() -> Resul
     assert!(!snapshot.exists());
     assert_eq!(fs::read_to_string(root.join(WORK_ITEM))?, NATIVE);
 
+    fs::write(
+        root.join(WORK_ITEM),
+        NATIVE.replace("work-item/v2", "work-item/v99"),
+    )?;
+    assert_eq!(report(1)?["complete"], false);
+    assert_exit(&invoke(&["validate"])?, 1);
     fs::remove_file(root.join(WORK_ITEM))?;
     fs::create_dir(root.join("inbox"))?;
     fs::write(root.join("inbox/.broken.md"), "broken")?;
@@ -207,7 +217,8 @@ fn real_completion_events_survive_rehearsal_and_idempotent_retries() -> Result<(
 
 #[cfg(unix)]
 #[test]
-fn backup_and_restore_reject_mixed_layouts_before_publication() -> Result<()> {
+fn backup_and_restore_preserve_native_v2_and_reject_unknown_schemas_before_publication()
+-> Result<()> {
     use sha2::{Digest, Sha256};
 
     let home = tempdir()?;
@@ -215,7 +226,27 @@ fn backup_and_restore_reject_mixed_layouts_before_publication() -> Result<()> {
     let run = |args: &[&str]| cli(home.path()).args(args).output();
     assert_exit(&run(&["init"])?, 0);
 
-    // Simulate an older backup with a valid byte inventory and a v2 document.
+    let root = home.path().join(".mcbtodo/vault");
+    fs::create_dir_all(root.join("work-items"))?;
+    fs::write(root.join(WORK_ITEM), NATIVE)?;
+    let verified = destination.path().join("verified");
+    let archive_v2 = destination.path().join("v2");
+    assert_exit(&run(&["backup", archive_v2.to_str().unwrap()])?, 0);
+    assert_exit(
+        &run(&[
+            "restore",
+            archive_v2.to_str().unwrap(),
+            verified.to_str().unwrap(),
+        ])?,
+        0,
+    );
+    assert_eq!(
+        fs::read_to_string(verified.join(".mcbtodo/vault").join(WORK_ITEM))?,
+        NATIVE
+    );
+
+    // A matching byte inventory must not make an unknown schema valid.
+    let unknown = NATIVE.replace("work-item/v2", "work-item/v99");
     let archive = destination.path().join("archive");
     let backup = |path: &Path| run(&["backup", path.to_str().unwrap()]);
     assert_exit(&backup(&archive)?, 0);
@@ -223,10 +254,9 @@ fn backup_and_restore_reject_mixed_layouts_before_publication() -> Result<()> {
     let mut files: Value = serde_json::from_slice(&fs::read(&manifest)?)?;
     let relative = format!(".mcbtodo/vault/{WORK_ITEM}");
     let item = archive.join("data").join(&relative);
-    fs::create_dir(item.parent().unwrap())?;
-    fs::write(&item, NATIVE)?;
+    fs::write(&item, &unknown)?;
     files[".mcbtodo/vault/work-items"] = json!("directory");
-    files[&relative] = json!(hex::encode(Sha256::digest(NATIVE)));
+    files[&relative] = json!(hex::encode(Sha256::digest(&unknown)));
     fs::write(&manifest, serde_json::to_vec(&files)?)?;
     let restored = destination.path().join("restored");
     let output = run(&[
@@ -241,12 +271,10 @@ fn backup_and_restore_reject_mixed_layouts_before_publication() -> Result<()> {
     );
     assert!(!restored.exists());
 
-    let root = home.path().join(".mcbtodo/vault");
-    fs::create_dir(root.join("work-items"))?;
-    fs::write(root.join(WORK_ITEM), NATIVE)?;
+    fs::write(root.join(WORK_ITEM), &unknown)?;
     let refused = destination.path().join("refused");
     assert_exit(&backup(&refused)?, 1);
     assert!(!refused.exists());
-    assert_eq!(fs::read_to_string(root.join(WORK_ITEM))?, NATIVE);
+    assert_eq!(fs::read_to_string(root.join(WORK_ITEM))?, unknown);
     Ok(())
 }

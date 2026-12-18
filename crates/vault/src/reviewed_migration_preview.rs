@@ -125,8 +125,12 @@ impl Vault {
         root: &Path,
         timezone: Tz,
     ) -> Result<ReviewedMigrationPreview> {
-        let (vault, root, target_paths) = Self::load_with_work_item_paths(root, timezone)?;
-        vault.reviewed_migration_preview(&root, &target_paths)
+        let root = root.canonicalize()?;
+        let lock = crate::projection::read_lock(&root, false)?;
+        let (vault, root, target_paths) = Self::load_with_work_item_paths(&root, timezone)?;
+        let preview = vault.reviewed_migration_preview(&root, &target_paths)?;
+        crate::projection::verify_read_lock(&root, lock.as_ref())?;
+        Ok(preview)
     }
 
     pub(super) fn reviewed_migration_preview(
@@ -369,7 +373,7 @@ fn map_task(task: &Task) -> Result<(WorkItem, Vec<Issue>)> {
         WorkItem {
             id: task.id,
             project_id: Some(task.project_id),
-            status: task.status.into(),
+            status: task.status,
             priority: task.priority,
             tags: task.tags.clone(),
             active_period: task.active_period,

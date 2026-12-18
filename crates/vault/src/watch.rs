@@ -644,7 +644,7 @@ mod linux {
                             | "work-items"
                             | "time-blocks"
                             | "work-schedule.md"
-                            | ".mcbtodo-work-item-migrations"
+                            | crate::migration::LEDGER
                     )
                 ) | (Self::Project, Some("tasks" | "units"))
                     | (_, None)
@@ -838,6 +838,14 @@ mod linux {
                     continue;
                 }
                 if flags.contains(ReadFlags::ISDIR) || dir.reserved(name) {
+                    return Ok(Some(WatchChange::Rescan));
+                }
+                // State transitions can strand a partial migration with no
+                // change to any live Markdown document.
+                if name == "state.json"
+                    && path.parent().and_then(Path::file_name)
+                        == Some(OsStr::new(crate::migration::LEDGER))
+                {
                     return Ok(Some(WatchChange::Rescan));
                 }
                 if matches!(dir, Directory::Root) && name == crate::persistence::PLAN_FILE {

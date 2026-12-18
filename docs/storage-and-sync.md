@@ -21,7 +21,7 @@ validation, captured exports, graph queries and staged backup validation.
 The local API keeps raw Unix paths. Portable checks also require Markdown
 paths representable in the v1 manifest. A root alias resolves to its canonical
 directory. Internal symlinks, misplaced business records, unsupported identities
-and mixed layouts fail validation. Root identity remains optional for local
+and unknown document schemas fail validation. Root identity remains optional for local
 use. The reserved graph staging directory is outside the business layout.
 
 Run `mcbtodo --vault PATH vault coverage --json` before planning a change.
@@ -32,7 +32,7 @@ preview can still report blockers. Use `migration-rehearsal --json` in its
 place to stage, reopen, switch and roll back in a private temporary directory.
 A blocked rehearsal exits with status 1. The [migration guide](vault-standard.md)
 shows how to pair the Vault and offline device state from the same backup.
-Inspect unverified stores separately. The production layout stays at v1.
+Inspect unverified stores separately. The rehearsal leaves the production Vault untouched. A local Vault can also contain native WorkItem v2 documents alongside v1 Tasks and WorkUnits.
 
 A [Vault session](../crates/vault/src/session.rs) records the exact paths and
 bytes of successfully synced publications under the writer lock. A completion
@@ -440,7 +440,7 @@ as `needs_review`. The timer advances its in-memory checkpoint only
 after the repository saves it. Daily reports group checkpoints by the
 local date of the recorded start time.
 
-Workflow and Focus databases each accept their current version 1. Only a
+Workflow databases migrate from version 1 to 2. Focus uses version 1. Only a
 version-zero database with no schema objects can be initialized on open.
 Stop the Daemon and make a private backup before changing binaries. Convert
 older stores offline with a suitable tool before opening them here.
@@ -594,12 +594,7 @@ The journal saves the identity in the same row as the pending completion.
 Recovery and export reuse the recorded value. A read-only export leaves the
 installation identity file untouched.
 
-An existing completion journal must be version 3. Opening an older journal
-fails, including on the disposable copies used for backup and rehearsal.
-Preserve the original files. For a legacy installation, use a compatible
-older binary to convert an offline copy, then verify event counts, UUIDs,
-origins, sequence, pending state and trigger eligibility before switching.
-Ordinary Markdown queries do not establish journal compatibility.
+An ordinary writable open upgrades verified version 1 or 2 completion journals to version 3 in a transaction. Recovery of a durable decision requires version 3. Unknown layouts and incomplete legacy schema records are rejected. Stop all writers and preserve an offline copy before upgrading. Verify event identities and counts on the copy first.
 
 Backup preserves event origins in the journal and excludes `device-id`.
 Restoring to a fresh home generates a different identity on the first

@@ -28,6 +28,7 @@ fn board() -> Workbench {
     let timeline = ["09:30 10:30", "13:00 14:00"]
         .into_iter()
         .map(|time| CalendarItem {
+            occurrence_key: None,
             id,
             title: work.title.clone(),
             kind: CalendarKind::TimeBlock,

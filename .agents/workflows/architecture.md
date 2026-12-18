@@ -101,7 +101,7 @@ For the staged workspace evolution, also follow
 
 ## Meros graph service
 
-Resolve the current facade at `../meros/crates/meros`. Only the graph
+Resolve the current facade from crates.io. Only the graph
 adapter depends directly on Meros. Keep the source identity, calendar
 window and Vault write semantics in mcbtodo. For changes to execution
 or submission, exercise the [cross-thread tests](../../crates/application/tests/concurrent_views.rs)

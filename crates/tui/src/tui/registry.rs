@@ -363,7 +363,7 @@ commands! {
     WorkspaceScope => ("workspace.scope", "Scope to Project", "scope", "Toggle the selected Project query",
         COMMON, ContextSet::MAIN, NORMAL_OR_COMMAND, ["workspace scope"]);
     QuickCapture => ("work.capture", "Quick Capture", "capture", "Capture a WorkItem in the workspace",
-        COMMON, ContextSet::MAIN, NORMAL_OR_COMMAND, ["capture"]);
+        COMMON, ContextSet::MAIN, NORMAL_OR_COMMAND, ["work-item capture"]);
     WorkProperties => ("work.properties", "Edit WorkItem properties", "properties", "Edit the selected WorkItem in the TUI",
         COMMON_CONTEXT, ContextSet::MAIN, NORMAL_OR_COMMAND, ["work-item edit", "workitem edit"]);
     WorkUndo => ("work.undo", "Undo WorkItem change", "undo", "Review the last reversible session WorkItem change",

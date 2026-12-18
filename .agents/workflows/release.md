@@ -4,10 +4,7 @@ This workflow prepares and verifies release inputs. It does not publish
 packages or create a public GitHub Release. The project license is Apache-2.0;
 see the root `LICENSE`.
 
-Development resolves the adjacent Meros facade. Keep both checkout
-revisions in the release evidence. Cargo omits external path dependencies
-when normalizing archives. The registry facade must provide the required
-`runtime` feature and APIs for the full extraction and dry-run checks below.
+Resolve Meros via crates.io with the runtime feature. Verify the locked workspace and extracted packages without a sibling checkout.
 
 1. Confirm the intended version, release scope, target platforms, and package
    set. Publishable packages use the `mcbtodo-` prefix, with `mcbtodo` as the
