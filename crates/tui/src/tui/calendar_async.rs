@@ -432,6 +432,7 @@ mod tests {
     fn item(id: u128, date: &str, title: &str) -> CalendarItem {
         let day = date.parse().unwrap();
         CalendarItem {
+            occurrence_key: None,
             id: Id::from_u128(id),
             title: title.into(),
             kind: CalendarKind::Event,

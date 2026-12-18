@@ -2828,6 +2828,7 @@ fn daemon_month_to_agenda_and_detail_reuses_month_projection_without_extra_ipc()
     let second_id: Id = "40000000-0000-4000-8000-000000000072".parse()?;
     let items = vec![
         CalendarItem {
+            occurrence_key: None,
             id: first_id,
             title: "架构评审 Sync".into(),
             kind: CalendarKind::Event,
@@ -2839,6 +2840,7 @@ fn daemon_month_to_agenda_and_detail_reuses_month_projection_without_extra_ipc()
             )?)),
         },
         CalendarItem {
+            occurrence_key: None,
             id: second_id,
             title: "跨月里程碑 Review".into(),
             kind: CalendarKind::Event,
@@ -2915,6 +2917,7 @@ fn async_calendar_keeps_input_non_blocking_discards_late_month_and_preserves_esc
 
     let make_event = |id: u128, date: NaiveDate, title: &str| -> Result<CalendarItem> {
         Ok(CalendarItem {
+            occurrence_key: None,
             id: Id::from_u128(id),
             title: title.into(),
             kind: CalendarKind::Event,
@@ -3099,6 +3102,7 @@ fn async_calendar_recovers_from_connection_error_and_reconciles_focus_after_inva
     let root = paths.vault_root();
     let day: NaiveDate = "2027-02-01".parse()?;
     let first = CalendarItem {
+        occurrence_key: None,
         id: Id::from_u128(101),
         title: "First item".into(),
         kind: CalendarKind::Event,
@@ -3106,6 +3110,7 @@ fn async_calendar_recovers_from_connection_error_and_reconciles_focus_after_inva
         occurrence: Occurrence::Span(Span::DateSpan(DateSpan::new(day, day)?)),
     };
     let second = CalendarItem {
+        occurrence_key: None,
         id: Id::from_u128(102),
         title: "Second item".into(),
         kind: CalendarKind::Event,
