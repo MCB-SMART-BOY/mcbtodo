@@ -1,0 +1,42 @@
+$ cargo xtask check
+[Test result totals]
+785 passed, 0 failed, 0 ignored
+Exit 0
+
+$ cargo test --locked --offline -p mcbtodo-client --test saved_views
+   Compiling mcbtodo-platform v0.1.0 (./crates/platform)
+   Compiling mcbtodo-storage-sqlite v0.1.0 (./crates/storage-sqlite)
+   Compiling mcbtodo-protocol v0.1.0 (./crates/protocol)
+   Compiling mcbtodo-vault v0.1.0 (./crates/vault)
+   Compiling mcbtodo-application v0.1.0 (./crates/application)
+   Compiling mcbtodo-client v0.1.0 (./crates/client)
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 1.86s
+     Running tests/saved_views.rs (target/debug/build/mcbtodo-client/d67bcb5da1e85650/out/saved_views-d67bcb5da1e85650)
+
+running 5 tests
+test built_in_ast_round_trips_as_configurable_specification ... ok
+test read_and_edit_named_queries_by_stable_id ... ok
+test rejects_invalid_file_and_ast_without_replacing_any_bytes ... ok
+test config_reads_refuse_unsafe_ancestors_unsuitable_files_and_oversize ... ok
+test stale_snapshot_and_busy_lock_keep_the_complete_winning_edit ... ok
+
+test result: ok. 5 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.02s
+Repeated concurrent reader/writer test passed 16/16 runs
+
+$ cargo fmt --all -- --check
+
+$ git diff --check
+
+$ cargo xtask agent validate
+
+$ cargo run --locked -- --vault examples/vault --timezone Asia/Shanghai validate
+    Finished `dev` profile [unoptimized + debuginfo] target(s) in 0.04s
+     Running `target/debug/xtask agent validate`
+agent registry valid
+    Finished `dev` profile [unoptimized + debuginfo] target(s) in 0.03s
+     Running `target/debug/mcbtodo --vault examples/vault --timezone Asia/Shanghai validate`
+Vault is valid (Asia/Shanghai)
+All exit 0
+
+$ git status --porcelain=v1 --ignored -- examples/vault tests/fixtures/workitem-query
+[No output]

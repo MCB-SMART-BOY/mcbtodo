@@ -4,20 +4,25 @@ use std::{
     collections::BTreeSet,
     io,
     path::{Path, PathBuf},
+    sync::atomic::AtomicBool,
 };
 
 use anyhow::{Context, Result, bail};
 use chrono::{DateTime, FixedOffset};
 use chrono_tz::Tz;
 use mcbtodo_application::ProjectPlan;
+use mcbtodo_application::work_item_batch::{BatchCommit, Confirmation, Preview, Selection};
+use mcbtodo_application::work_query::{MAX_RESULT_BYTES, QueryResult};
 use mcbtodo_domain::{
-    CalendarItem, DependencyOperation, Id, InboxSummary, OutlineItem, WorkUnitDependencyPreview,
-    WorkUnitGraphNode,
+    CalendarItem, DependencyOperation, Id, InboxSummary, OutlineItem, Priority, WorkItem,
+    WorkItemCompletion, WorkItemDependencyEdit, WorkItemEvidence, WorkItemPatch, WorkItemPlacement,
+    WorkItemPlanningEdit, WorkItemStatus, WorkUnitDependencyPreview, WorkUnitGraphNode,
     time::{DateSpan, DateTimeSpan, Deadline},
 };
 use mcbtodo_platform::WorkspacePaths;
 use mcbtodo_protocol::{
     ErrorCode, ProjectDates, ProtocolError, Request, Response, TimerStatus, request,
+    request_cancellable,
     workflow::{WorkflowRequest, WorkflowResponse},
 };
 use mcbtodo_workflow::run::RunSummary;
@@ -192,6 +197,38 @@ pub fn timer(paths: &WorkspacePaths, operation: TimerOperation) -> Result<TimerS
     match exchange(paths, request)? {
         Response::Status(status) => Ok(status),
         _ => bail!("unexpected response to timer request"),
+    }
+}
+
+pub fn query_work_items(
+    paths: &WorkspacePaths,
+    timezone: Tz,
+    as_of: chrono::DateTime<chrono::Utc>,
+    preset: Option<&str>,
+    query_json: Option<&str>,
+) -> Result<QueryResult> {
+    match exchange(
+        paths,
+        Request::QueryWorkItems {
+            timezone: timezone.name().into(),
+            as_of,
+            preset: preset.map(str::to_owned),
+            query_json: query_json.map(str::to_owned),
+        },
+    )
+    .context("WorkItem query requires a running daemon with query support")?
+    {
+        Response::WorkItemQuery { page } => {
+            if serde_json::to_vec(&page)?.len() > MAX_RESULT_BYTES {
+                bail!("daemon WorkItem query response exceeds the size limit");
+            }
+            let result: QueryResult = serde_json::from_value(page)?;
+            if result.timezone != timezone || result.as_of != as_of {
+                bail!("daemon WorkItem query response does not match the requested clock");
+            }
+            Ok(result)
+        }
+        _ => bail!("unexpected daemon WorkItem query response"),
     }
 }
 
@@ -382,6 +419,236 @@ pub fn capture_task(
     )
 }
 
+pub fn create_work_item(
+    paths: &WorkspacePaths,
+    id: Id,
+    title: String,
+    body: String,
+    priority: Priority,
+    tags: Vec<String>,
+) -> Result<bool, WriteFailure> {
+    submit_work_item(
+        paths,
+        id,
+        Request::CreateWorkItem {
+            item_id: id,
+            title,
+            body,
+            priority,
+            tags,
+        },
+    )
+}
+
+pub fn create_scoped_work_item(
+    paths: &WorkspacePaths,
+    item: WorkItem,
+    title: String,
+    body: String,
+    placement: WorkItemPlacement,
+    expected_revision: String,
+) -> Result<bool, WriteFailure> {
+    submit_work_item(
+        paths,
+        item.id,
+        Request::CreateScopedWorkItem {
+            item_id: item.id,
+            title,
+            body,
+            priority: item.priority,
+            tags: item.tags,
+            placement,
+            expected_revision,
+        },
+    )
+}
+
+pub fn set_work_item_status(
+    paths: &WorkspacePaths,
+    id: Id,
+    revision: String,
+    status: WorkItemStatus,
+) -> Result<(String, bool), WriteFailure> {
+    submit_write(
+        paths,
+        Request::SetWorkItemStatus {
+            item_id: id,
+            revision,
+            status,
+        },
+        |response| match response {
+            Response::WorkItemStatusSet {
+                item_id,
+                revision,
+                synced,
+            } if item_id == id => Some((revision, synced)),
+            _ => None,
+        },
+    )
+}
+
+pub fn edit_work_item_planning(
+    paths: &WorkspacePaths,
+    id: Id,
+    revision: String,
+    edit: WorkItemPlanningEdit,
+) -> Result<(String, bool), WriteFailure> {
+    submit_write(
+        paths,
+        Request::EditWorkItemPlanning {
+            item_id: id,
+            revision,
+            edit,
+        },
+        |response| match response {
+            Response::WorkItemPlanningEdited {
+                item_id,
+                revision,
+                synced,
+            } if item_id == id => Some((revision, synced)),
+            _ => None,
+        },
+    )
+}
+
+pub fn patch_work_item(
+    paths: &WorkspacePaths,
+    id: Id,
+    revision: String,
+    patch: WorkItemPatch,
+) -> Result<(String, bool), WriteFailure> {
+    submit_write(
+        paths,
+        Request::PatchWorkItem {
+            item_id: id,
+            revision,
+            patch,
+        },
+        |response| match response {
+            Response::WorkItemPatched {
+                item_id,
+                revision,
+                synced,
+            } if item_id == id => Some((revision, synced)),
+            _ => None,
+        },
+    )
+}
+
+pub fn edit_work_item_dependency(
+    paths: &WorkspacePaths,
+    id: Id,
+    revision: String,
+    edit: WorkItemDependencyEdit,
+) -> Result<(String, bool), WriteFailure> {
+    submit_write(
+        paths,
+        Request::EditWorkItemDependency {
+            item_id: id,
+            revision,
+            edit,
+        },
+        |response| match response {
+            Response::WorkItemDependencyEdited {
+                item_id,
+                revision,
+                synced,
+            } if item_id == id => Some((revision, synced)),
+            _ => None,
+        },
+    )
+}
+
+pub fn preview_work_item_batch(paths: &WorkspacePaths, selection: Selection) -> Result<Preview> {
+    let expected: Vec<_> = selection.ids().collect();
+    match exchange(
+        paths,
+        Request::PreviewWorkItemBatch {
+            selection: serde_json::to_value(&selection)?,
+        },
+    )? {
+        Response::WorkItemBatchPreview { preview } => {
+            let preview: Preview = serde_json::from_value(preview)?;
+            anyhow::ensure!(
+                preview.selection == selection
+                    && preview.review.rows.iter().map(|row| row.id).eq(expected),
+                "Batch preview did not match the selection"
+            );
+            Ok(preview)
+        }
+        _ => bail!("unexpected daemon WorkItem batch preview"),
+    }
+}
+
+pub fn commit_work_item_batch(
+    paths: &WorkspacePaths,
+    approval: Confirmation,
+) -> Result<BatchCommit> {
+    let expected: Vec<_> = approval.selection.ids().collect();
+    let confirmation = serde_json::to_value(approval)?;
+    submit_write(
+        paths,
+        Request::CommitWorkItemBatch { confirmation },
+        |response| {
+            let Response::WorkItemBatchCommitted { receipt } = response else {
+                return None;
+            };
+            let receipt: BatchCommit = serde_json::from_value(receipt).ok()?;
+            let matched = match &receipt {
+                BatchCommit::Rejected { review, .. } => review
+                    .rows
+                    .iter()
+                    .map(|row| row.id)
+                    .eq(expected.iter().copied()),
+                BatchCommit::Finished { outcomes } => outcomes
+                    .iter()
+                    .map(|(id, _)| *id)
+                    .eq(expected.iter().copied()),
+            };
+            matched.then_some(receipt)
+        },
+    )
+    .with_context(|| {
+        format!(
+            "Confirming WorkItems {}",
+            expected
+                .iter()
+                .map(Id::to_string)
+                .collect::<Vec<_>>()
+                .join(", ")
+        )
+    })
+}
+
+pub fn work_item_evidence(paths: &WorkspacePaths, id: Id) -> Result<WorkItemEvidence> {
+    match exchange(paths, Request::WorkItemEvidence { item_id: id })? {
+        Response::WorkItemEvidence(item) if item.id == id => Ok(item),
+        _ => bail!("unexpected response to WorkItem Evidence request"),
+    }
+}
+
+pub fn work_item_history(paths: &WorkspacePaths, id: Id) -> Result<Vec<WorkItemCompletion>> {
+    match exchange(paths, Request::WorkItemHistory { item_id: id })? {
+        Response::WorkItemHistory {
+            item_id,
+            items,
+            more: false,
+        } if item_id == id => Ok(items),
+        _ => bail!("unexpected response to WorkItem History request"),
+    }
+}
+
+fn submit_work_item(
+    paths: &WorkspacePaths,
+    id: Id,
+    request: Request,
+) -> Result<bool, WriteFailure> {
+    submit_write(paths, request, |response| match response {
+        Response::WorkItemCreated { item_id, synced } if item_id == id => Some(synced),
+        _ => None,
+    })
+}
+
 pub fn vault_watch_status(paths: &WorkspacePaths) -> Result<VaultWatchStatus> {
     match exchange(paths, Request::VaultWatch)? {
         Response::VaultWatch(status) => Ok(status),
@@ -399,10 +666,19 @@ impl ViewUpdate {
 }
 
 pub fn fetch_views(paths: &WorkspacePaths, request: Request) -> Result<ViewUpdate> {
+    fetch_views_cancellable(paths, request, &AtomicBool::new(false))
+}
+
+/// Cancel a superseded calendar window without installing a partial view.
+pub fn fetch_views_cancellable(
+    paths: &WorkspacePaths,
+    request: Request,
+    cancelled: &AtomicBool,
+) -> Result<ViewUpdate> {
     if !matches!(request, Request::Views { .. }) {
         bail!("expected a views request");
     }
-    let response = exchange(paths, request.clone())?;
+    let response = exchange_cancellable(paths, request.clone(), cancelled)?;
     Ok(ViewUpdate(request, response))
 }
 
@@ -422,13 +698,24 @@ pub fn calendar(
     window: DateSpan,
     timezone: Tz,
 ) -> Result<Vec<CalendarItem>> {
-    match exchange(
+    let cancelled = AtomicBool::new(false);
+    calendar_cancellable(paths, window, timezone, &cancelled)
+}
+
+pub fn calendar_cancellable(
+    paths: &WorkspacePaths,
+    window: DateSpan,
+    timezone: Tz,
+    cancelled: &AtomicBool,
+) -> Result<Vec<CalendarItem>> {
+    match exchange_cancellable(
         paths,
-        Request::Calendar {
+        Request::CalendarStream {
             start: window.start(),
             through: window.through(),
             timezone: timezone.name().into(),
         },
+        cancelled,
     )? {
         Response::Calendar { items } => Ok(items),
         _ => bail!("unexpected response to calendar request"),
@@ -584,8 +871,17 @@ pub fn document_source(paths: &WorkspacePaths, id: Id) -> Result<PathBuf> {
 }
 
 pub fn exchange(paths: &WorkspacePaths, operation: Request) -> Result<Response> {
+    let cancelled = AtomicBool::new(false);
+    exchange_cancellable(paths, operation, &cancelled)
+}
+
+fn exchange_cancellable(
+    paths: &WorkspacePaths,
+    operation: Request,
+    cancelled: &AtomicBool,
+) -> Result<Response> {
     let socket = paths.socket_path();
-    let exchange = request(&socket, operation);
+    let exchange = request_cancellable(&socket, operation, cancelled);
     if let Err(ProtocolError::Io(error)) = &exchange
         && matches!(
             error.kind(),

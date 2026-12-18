@@ -1,0 +1,317 @@
+{
+  "timestamp": "2026-11-28T07:35:04.936Z",
+  "mixed_fixture": {
+    "checks": [
+      {
+        "check": "builtin_or_grouped:today:Asia/Shanghai:2026-11-24T15:30:00Z",
+        "status": "pass",
+        "groups": [
+          [
+            "46000000-0000-4000-8000-000000000008",
+            "46000000-0000-4000-8000-000000000001",
+            "46000000-0000-4000-8000-000000000009",
+            "46000000-0000-4000-8000-000000000007"
+          ]
+        ],
+        "has_more": false,
+        "sha256": "628ae9ee6fc090bb5a05542be1fa9ab9c270169959d43ddfd4d83d30021c4777"
+      },
+      {
+        "check": "builtin_or_grouped:overdue:Asia/Shanghai:2026-11-24T15:30:00Z",
+        "status": "pass",
+        "groups": [
+          [
+            "46000000-0000-4000-8000-000000000002",
+            "46000000-0000-4000-8000-00000000000a"
+          ]
+        ],
+        "has_more": false,
+        "sha256": "554913007344c7acc6375e112499960d9657789dcab4bccb35db35a30719564a"
+      },
+      {
+        "check": "builtin_or_grouped:next:Asia/Shanghai:2026-11-24T15:30:00Z",
+        "status": "pass",
+        "groups": [
+          [
+            "46000000-0000-4000-8000-00000000000a",
+            "46000000-0000-4000-8000-000000000008",
+            "46000000-0000-4000-8000-000000000001",
+            "46000000-0000-4000-8000-000000000009",
+            "46000000-0000-4000-8000-00000000000c",
+            "46000000-0000-4000-8000-00000000000b"
+          ]
+        ],
+        "has_more": false,
+        "sha256": "4ca22e9777d631fb537497ea8d79ff3e0907ade124329700869f23c371f2b0f0"
+      },
+      {
+        "check": "builtin_or_grouped:waiting:Asia/Shanghai:2026-11-24T15:30:00Z",
+        "status": "pass",
+        "groups": [
+          [
+            "46000000-0000-4000-8000-000000000002",
+            "46000000-0000-4000-8000-000000000003"
+          ]
+        ],
+        "has_more": false,
+        "sha256": "f53fbf5fe3319e9352b0a7ff59f653988b651196fefaff0e6d642e4e5aa6ad6b"
+      },
+      {
+        "check": "builtin_or_grouped:completed:Asia/Shanghai:2026-11-24T15:30:00Z",
+        "status": "pass",
+        "groups": [
+          [
+            "46000000-0000-4000-8000-000000000004"
+          ]
+        ],
+        "has_more": false,
+        "sha256": "45bb34b09983c857dcd73324a988df1ea5157832700cba3710c261a3f8bd5c1a"
+      },
+      {
+        "check": "builtin_or_grouped:today:UTC:2026-11-24T15:30:00Z",
+        "status": "pass",
+        "groups": [
+          [
+            "46000000-0000-4000-8000-000000000008",
+            "46000000-0000-4000-8000-00000000000c",
+            "46000000-0000-4000-8000-000000000001",
+            "46000000-0000-4000-8000-000000000009",
+            "46000000-0000-4000-8000-000000000007"
+          ]
+        ],
+        "has_more": false,
+        "sha256": "c954d7f57f5837b3c10b9736cfe1b2859f843993ae6de4d9dd962b89ffd9f7ad"
+      },
+      {
+        "check": "builtin_or_grouped:overdue:Asia/Shanghai:2026-11-24T15:30:01Z",
+        "status": "pass",
+        "groups": [
+          [
+            "46000000-0000-4000-8000-000000000002",
+            "46000000-0000-4000-8000-00000000000a",
+            "46000000-0000-4000-8000-000000000008"
+          ]
+        ],
+        "has_more": false,
+        "sha256": "df7b2a44f7e2911cc145f7db00dfd4b81a540d07d172cab1e4cfef25b1ed4467"
+      },
+      {
+        "check": "builtin_or_grouped:next:Asia/Shanghai:2026-11-24T15:45:00Z",
+        "status": "pass",
+        "groups": [
+          [
+            "46000000-0000-4000-8000-00000000000a",
+            "46000000-0000-4000-8000-000000000008",
+            "46000000-0000-4000-8000-000000000001",
+            "46000000-0000-4000-8000-000000000009",
+            "46000000-0000-4000-8000-00000000000c",
+            "46000000-0000-4000-8000-000000000007",
+            "46000000-0000-4000-8000-00000000000b"
+          ]
+        ],
+        "has_more": false,
+        "sha256": "379c4a6a7d38a0ef926e913086fde876e1d574101686376cab15593e7c0cc6ed"
+      },
+      {
+        "check": "builtin_or_grouped:today:Asia/Shanghai:2026-11-24T16:00:00Z",
+        "status": "pass",
+        "groups": [
+          [
+            "46000000-0000-4000-8000-00000000000c"
+          ]
+        ],
+        "has_more": false,
+        "sha256": "1c61e56372c71e4be02f9a2c660a13a6f9def7fec9af2159c921b3061621fcda"
+      },
+      {
+        "check": "builtin_or_grouped:grouped:Asia/Shanghai:2026-11-24T15:30:00Z",
+        "status": "pass",
+        "groups": [
+          [
+            "46000000-0000-4000-8000-000000000001",
+            "46000000-0000-4000-8000-000000000002"
+          ],
+          [
+            "46000000-0000-4000-8000-00000000000c",
+            "46000000-0000-4000-8000-000000000009",
+            "46000000-0000-4000-8000-000000000008"
+          ]
+        ],
+        "has_more": true,
+        "sha256": "3c4baf9f225ffb7924ac30cedff63acd258c342d9468f07e50909e1580ab49da"
+      },
+      {
+        "check": "null_estimate_unset_grouped_priority",
+        "status": "pass",
+        "groups": [
+          [
+            "46000000-0000-4000-8000-000000000001",
+            "46000000-0000-4000-8000-000000000009",
+            "46000000-0000-4000-8000-000000000007",
+            "46000000-0000-4000-8000-000000000004",
+            "46000000-0000-4000-8000-00000000000b"
+          ]
+        ],
+        "has_more": true
+      },
+      {
+        "check": "null_due_unset_and_not_today",
+        "status": "pass",
+        "groups": [
+          [
+            "46000000-0000-4000-8000-00000000000a",
+            "46000000-0000-4000-8000-00000000000c"
+          ],
+          [
+            "46000000-0000-4000-8000-000000000002"
+          ],
+          [
+            "46000000-0000-4000-8000-000000000004"
+          ]
+        ],
+        "has_more": true
+      },
+      {
+        "check": "pagination_limit_1_vs_2_vs_50",
+        "status": "pass",
+        "groups": [
+          [
+            "46000000-0000-4000-8000-000000000002",
+            "46000000-0000-4000-8000-00000000000a"
+          ]
+        ],
+        "has_more": true
+      },
+      {
+        "check": "nonexistent_project_empty_groups",
+        "status": "pass",
+        "groups": [],
+        "has_more": false
+      },
+      {
+        "check": "disconnected_daemon_explicit_error",
+        "status": "pass"
+      },
+      {
+        "check": "saved_views_persistence_restart_corrupt_fallback",
+        "status": "pass"
+      }
+    ]
+  },
+  "personal_todo_path": {
+    "actions": [
+      {
+        "action_no": 1,
+        "step": "project_create",
+        "surface": "CLI",
+        "description": "Create Project 个人 Q4 计划",
+        "project_id": "55000000-0000-4000-8000-000000000001"
+      },
+      {
+        "action_no": 2,
+        "step": "inbox_capture",
+        "surface": "CLI",
+        "description": "Capture Inbox entry 整理报销单据",
+        "inbox_id": "55000000-0000-4000-8000-000000000002"
+      },
+      {
+        "action_no": 3,
+        "step": "inbox_triage",
+        "surface": "CLI",
+        "description": "Triage Inbox into Project (creates v1 Task)",
+        "task_id": "16684f6b-e609-5f04-8535-069332b04854"
+      },
+      {
+        "action_no": 4,
+        "step": "workitem_create_root",
+        "surface": "CLI",
+        "description": "Create native v2 WorkItem under Project",
+        "work_item_id": "55000000-0000-4000-8000-000000000010"
+      },
+      {
+        "action_no": 5,
+        "step": "workitem_create_child",
+        "surface": "CLI",
+        "description": "Create child native v2 WorkItem inheriting Project",
+        "work_item_id": "55000000-0000-4000-8000-000000000011",
+        "parent_id": "55000000-0000-4000-8000-000000000010"
+      },
+      {
+        "action_no": 6,
+        "step": "query_builtin_next",
+        "surface": "CLI+Daemon+MCP",
+        "description": "Query built-in next view (3 mixed v1/v2 items, CLI==MCP)",
+        "count": 3
+      },
+      {
+        "action_no": 7,
+        "step": "saved_view_create",
+        "surface": "CLI",
+        "description": "Create Saved View my-q4"
+      },
+      {
+        "action_no": 8,
+        "step": "saved_view_open",
+        "surface": "CLI+Daemon",
+        "description": "Open Saved View my-q4 (3 items across priority groups)"
+      },
+      {
+        "action_no": 9,
+        "step": "text_search",
+        "surface": "CLI+Daemon",
+        "description": "Search WorkItems by title text \"季度评审\"",
+        "matched": "55000000-0000-4000-8000-000000000010"
+      },
+      {
+        "action_no": 10,
+        "step": "direct_edit_patch",
+        "surface": "CLI",
+        "description": "Patch WorkItem priority/estimate/deadline/plan; verified in today view"
+      },
+      {
+        "action_no": 11,
+        "step": "batch_preview_patch",
+        "surface": "CLI+Daemon",
+        "description": "Batch preview priority=high on mixed v1 Task + v2 WorkItem"
+      },
+      {
+        "action_no": 12,
+        "step": "batch_confirm_patch",
+        "surface": "CLI+Daemon",
+        "description": "Batch confirm published both mixed v1/v2 documents"
+      },
+      {
+        "action_no": 13,
+        "step": "batch_structural_move",
+        "surface": "CLI+Daemon",
+        "description": "Move parent subtree independent and back to Project (child file bytes untouched)"
+      },
+      {
+        "action_no": 14,
+        "step": "complete_work_item",
+        "surface": "CLI+Daemon",
+        "description": "Complete child WorkItem; verified in completed built-in view"
+      },
+      {
+        "action_no": 15,
+        "step": "restore_work_item",
+        "surface": "CLI+Daemon",
+        "description": "Restore completed WorkItem to todo; verified back in next view"
+      },
+      {
+        "action_no": 16,
+        "step": "explicit_v1_to_v2_migration",
+        "surface": "CLI",
+        "description": "Verified inbox_capture migration guard on triaged Task, and explicitly migrated captured v1 Task -> native v2 WorkItem in Saved View",
+        "migrated_id": "55000000-0000-4000-8000-000000000020"
+      },
+      {
+        "action_no": 17,
+        "step": "backup_restore_verify",
+        "surface": "CLI",
+        "description": "Backup and restore workspace into clean HOME; Vault query output identical and saved-views.toml exclusion boundary verified"
+      }
+    ],
+    "total_actions": 17
+  }
+}

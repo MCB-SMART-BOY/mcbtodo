@@ -1,0 +1,15 @@
+id	exit	passes	command
+event-triggers	0	10	cargo test --offline --locked -p mcbtodo-daemon --bin mcbtodo-daemon runtime::completion_trigger_tests:: -- --test-threads=1
+event-poll-retry	0	1	cargo test --offline --locked -p mcbtodo-daemon --bin mcbtodo-daemon runtime::completion_poller::tests::delivery_failure_retries_from_the_durable_cursor -- --exact
+scheduler	0	3	cargo test --offline --locked -p mcbtodo-daemon --bin mcbtodo-daemon runtime::scheduler_tests:: -- --test-threads=1
+approval	0	1	cargo test --offline --locked -p mcbtodo-daemon --bin mcbtodo-daemon runtime::tests::approval_survives_restart_and_rejection_produces_a_report -- --exact
+deadline-fence	0	1	cargo test --offline --locked -p mcbtodo-daemon --bin mcbtodo-daemon runtime::tests::expired_script_result_is_fenced_at_commit -- --exact
+result-rollback	0	1	cargo test --offline --locked -p mcbtodo-daemon --bin mcbtodo-daemon runtime::tests::result_commit_failure_becomes_unknown_without_replay_after_restart -- --exact
+agent-budget	101	3	cargo test --offline --locked -p mcbtodo-daemon --bin mcbtodo-daemon runtime::agent_budget_tests:: -- --test-threads=1
+sqlite-full-binding	0	1	cargo test --offline --locked -p mcbtodo-storage-sqlite --lib worker_attempts_are_started_once_and_fenced_by_their_full_binding
+sqlite-restart-epoch	0	1	cargo test --offline --locked -p mcbtodo-storage-sqlite --lib worker_attempt_epochs_increase_and_restart_invalidates_uncertain_work
+vault-page	0	2	cargo test --offline --locked -p mcbtodo-vault --lib persistence::tests::completion_page
+vault-reconcile	0	3	cargo test --offline --locked -p mcbtodo-vault --lib persistence::tests::recovery_
+vault-v1	0	1	cargo test --offline --locked -p mcbtodo-vault --lib persistence::tests::version_one_pending_completion_migrates_without_assigning_an_origin
+vault-v2	0	1	cargo test --offline --locked -p mcbtodo-vault --lib persistence::tests::version_two_journal_retains_origin_and_workflow_delivery
+cli-export	0	1	cargo test --offline --locked -p mcbtodo --test cli vault_commands_create_and_schedule_work_with_dependency_checks -- --exact

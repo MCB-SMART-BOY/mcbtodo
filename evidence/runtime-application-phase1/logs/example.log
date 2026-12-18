@@ -1,0 +1,20 @@
+command: cargo run --locked -- --vault examples/vault --timezone Asia/Shanghai validate
+   Compiling rustix v1.1.6
+   Compiling tempfile v3.27.0
+   Compiling crossterm v0.29.0
+   Compiling mcbtodo-platform v0.1.0 (/home/example/orca/workspaces/mcbtodo/runtime-joint-acceptance/crates/platform)
+   Compiling ratatui-crossterm v0.1.2
+   Compiling ratatui v0.30.2
+   Compiling mcbtodo-agent-codex v0.1.0 (/home/example/orca/workspaces/mcbtodo/runtime-joint-acceptance/crates/agent-codex)
+   Compiling mcbtodo-storage-sqlite v0.1.0 (/home/example/orca/workspaces/mcbtodo/runtime-joint-acceptance/crates/storage-sqlite)
+   Compiling mcbtodo-protocol v0.1.0 (/home/example/orca/workspaces/mcbtodo/runtime-joint-acceptance/crates/protocol)
+   Compiling mcbtodo-vault v0.1.0 (/home/example/orca/workspaces/mcbtodo/runtime-joint-acceptance/crates/vault)
+   Compiling mcbtodo-execution v0.1.0 (/home/example/orca/workspaces/mcbtodo/runtime-joint-acceptance/crates/execution)
+   Compiling mcbtodo-application v0.1.0 (/home/example/orca/workspaces/mcbtodo/runtime-joint-acceptance/crates/application)
+   Compiling mcbtodo-client v0.1.0 (/home/example/orca/workspaces/mcbtodo/runtime-joint-acceptance/crates/client)
+   Compiling mcbtodo-tui v0.1.0 (/home/example/orca/workspaces/mcbtodo/runtime-joint-acceptance/crates/tui)
+   Compiling mcbtodo v0.1.0 (/home/example/orca/workspaces/mcbtodo/runtime-joint-acceptance/apps/mcbtodo)
+    Finished `dev` profile [unoptimized] target(s) in 9.43s
+     Running `target/debug/mcbtodo --vault examples/vault --timezone Asia/Shanghai validate`
+Vault is valid (Asia/Shanghai)
+exit=0

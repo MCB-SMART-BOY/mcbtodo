@@ -949,6 +949,14 @@ impl State {
         let Some(vault) = self.vault.as_mut().and_then(Arc::get_mut) else {
             return Ok(false);
         };
+        // Structural edits can invalidate native placement or dependencies.
+        // Let the complete validator check records across both representations.
+        if !vault.work_items.is_empty()
+            || vault.work_schedule.is_some()
+            || !vault.time_blocks.is_empty()
+        {
+            return Ok(false);
+        }
         let mut edges = false;
         let mut recheck_filing = false;
         let mut seen = BTreeSet::new();
@@ -1059,6 +1067,9 @@ impl State {
                         return Ok(false);
                     }
                 }
+                Metadata::WorkItem(_) | Metadata::WorkSchedule(_) | Metadata::TimeBlock(_) => {
+                    return Ok(false);
+                }
                 Metadata::Project(_) => {}
             }
             timings.validation_ns += start.elapsed().as_nanos() as u64;
@@ -1071,6 +1082,7 @@ impl State {
             let id = self.paths.remove(&path).expect("previous unit path");
             if !seen.contains(&id) {
                 vault.units.remove(&id);
+                vault.work_item_locations.remove(&id);
                 vault.revisions.remove(&id);
                 touched.push(id);
                 deleted = true;
@@ -1113,6 +1125,13 @@ impl State {
                         }
                     }
                     timings.patched_units += 1;
+                    vault.work_item_locations.insert(
+                        id,
+                        mcbtodo_domain::WorkItemLocation {
+                            depth: 2,
+                            project_id: Some(data.project_id),
+                        },
+                    );
                     install!(units, data);
                 }
                 Metadata::Task(data) => install!(tasks, data),
@@ -1120,6 +1139,9 @@ impl State {
                 Metadata::Event(data) => install!(events, data),
                 Metadata::Reminder(data) => install!(reminders, data),
                 Metadata::Inbox(data) => install!(inbox, data),
+                Metadata::WorkItem(_) | Metadata::WorkSchedule(_) | Metadata::TimeBlock(_) => {
+                    unreachable!("validated above")
+                }
             }
         }
         if deleted || recheck_filing {

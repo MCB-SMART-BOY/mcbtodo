@@ -14,7 +14,7 @@ use mcbtodo_vault::{ChangeBatch, Vault};
 
 use crate::{
     CalendarItem, OutlineItem, ReminderSummary, WorkUnitGraph, project_calendar, project_outline,
-    project_reminders, revision_digest,
+    project_outline_row, project_reminders,
 };
 
 #[derive(Default)]
@@ -134,7 +134,22 @@ impl Projections {
         graph: &WorkUnitGraph,
         changed_graph: &[usize],
     ) -> Option<OutlineEdits> {
+        // Native hierarchies can be project-less and arbitrarily deep.
+        // The fast ordering key below only describes Project/Task/WorkUnit.
+        if !batch.documents.is_empty()
+            && (vault.has_native_work_items()
+                || batch.documents.keys().any(|id| {
+                    self.positions.get(id).is_some_and(|&i| {
+                        self.outline[i].work_item.as_ref().is_some_and(|item| {
+                            item.source == mcbtodo_domain::WorkItemSource::Native
+                        })
+                    })
+                }))
+        {
+            return None;
+        }
         let mut patches = OutlineEdits::default();
+        let mut readiness_changes = BTreeSet::new();
         for &id in batch.documents.keys() {
             let old = self.positions.get(&id).map(|&i| &self.outline[i]);
             let Some((row, project, task)) = vault.outline_entry(id) else {
@@ -146,16 +161,14 @@ impl Projections {
             patches.reorder |= old.is_none_or(|old| {
                 (old.depth, old.project_id, old.task_id) != (row.depth, Some(project), task)
             });
-            let next = OutlineItem {
-                id,
-                depth: row.depth,
-                title: row.title.to_owned(),
-                source_path: row.path.to_string_lossy().into_owned(),
-                project_id: Some(project),
-                task_id: task,
-                blocked: row.blocked,
-                revision: revision_digest(vault, id),
-            };
+            let next = project_outline_row(vault, row);
+            if old
+                .and_then(|row| row.work_item.as_ref())
+                .map(|item| item.status)
+                != next.work_item.as_ref().map(|item| item.status)
+            {
+                readiness_changes.extend(vault.task_graph().dependents(id).iter().copied());
+            }
             if Some(&next) != old {
                 patches.rows.insert(id, next);
             }
@@ -167,12 +180,33 @@ impl Projections {
             }
             let i = *self.positions.get(&node.id)?;
             let old = &self.outline[i];
-            // A dependent's blocked bit may change without a new source revision.
-            if old.blocked != node.blocked {
+            // Readiness also lists the remaining blockers. A change can
+            // leave the boolean blocked flag set while changing the list.
+            let (row, _, _) = vault.outline_entry(node.id)?;
+            if old.blocked != node.blocked || old.work_item != row.work_item {
                 patches.rows.insert(
                     node.id,
                     OutlineItem {
                         blocked: node.blocked,
+                        work_item: row.work_item,
+                        ..old.clone()
+                    },
+                );
+            }
+        }
+        // A still-blocked successor may have fewer remaining prerequisites.
+        for id in readiness_changes {
+            if patches.rows.contains_key(&id) {
+                continue;
+            }
+            let old = &self.outline[*self.positions.get(&id)?];
+            let (row, _, _) = vault.outline_entry(id)?;
+            if row.work_item != old.work_item {
+                patches.rows.insert(
+                    id,
+                    OutlineItem {
+                        work_item: row.work_item,
+                        blocked: row.blocked,
                         ..old.clone()
                     },
                 );

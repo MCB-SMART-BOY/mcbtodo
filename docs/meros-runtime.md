@@ -4,7 +4,7 @@
 
 ## 在哪里执行
 
-只有 [mcbtodo-meros-adapter](../crates/meros-adapter/Cargo.toml) 直接依赖相邻源码 `../meros/crates/meros`，启用 `runtime`。图服务、CLI 和 Daemon 默认开启 `meros-graph`。关闭特性可以走领域图实现，Cargo 解析工作区仍需要两棵源码树。[依赖检查](../xtask/tests/dependency_boundary.rs)拒绝绕过适配器、多份 Meros 和未启用 Runtime 的配置。[发布约束](licensing.md)另列。
+只有 [mcbtodo-meros-adapter](../crates/meros-adapter/Cargo.toml) 直接依赖crates.io 上的 `meros 0.3`，启用 `runtime`。图服务、CLI 和 Daemon 默认开启 `meros-graph`。关闭特性可以走领域图实现。[依赖检查](../xtask/tests/dependency_boundary.rs)拒绝绕过适配器、多份 Meros 和未启用 Runtime 的配置。[发布约束](licensing.md)另列。
 
 [图服务](../crates/application/src/meros_graph.rs)不再定义 Command、回复通道、接收循环和关机协议。实时和快照各自使用一个类型确定的 Runtime。每个实例在所有者线程上创建状态，最多排队 64 项，正在执行的一项另计。上限是原型选择，未根据实际到达率调优。每个活跃 Vault 建议使用独立实例，同一实例轮换多个库会不断重建基线。
 

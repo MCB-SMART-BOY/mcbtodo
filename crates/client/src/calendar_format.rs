@@ -48,6 +48,7 @@ mod tests {
             id: Id::nil(),
             title: "Review".into(),
             kind: CalendarKind::Event,
+            occurrence_key: None,
             busy,
             occurrence,
         }

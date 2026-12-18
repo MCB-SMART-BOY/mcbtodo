@@ -137,7 +137,10 @@
     If a test fails with an intermittent process/lock collision, rerun that
     exact test in isolation and rerun its full test target with normal
     parallelism. A passing retry shows only that the failure did not
-    reproduce; investigate and report it if it recurs.
+    reproduce. For Vault writer lock failures on Linux, also check for
+    descriptors inherited by a parallel test's subprocess before it execs.
+    The writer guard explicitly unlocks when dropped. A focused test keeps a
+    duplicate descriptor open to verify that release without relying on timing.
     When changing the harness/workflow registry or context assembly, run
     `cargo test --locked -p mcbtodo-xtask --test agents` and verify the complete
     registered matrix remains covered.
@@ -154,5 +157,25 @@
     For changes to the systemd user unit or its smoke runner, run
     `cargo xtask smoke-systemd --bin-dir target/debug` from a Linux user
     session with Bubblewrap and a reachable user manager.
+    For published workflow parser, compiler or traversal changes, run
+    `cargo xtask smoke-workflow-history --bin-dir target/debug`. Keep the
+    expected output from the original binaries and use `--baseline-bin-dir`
+    when verifying recovery from their committed run state. For incompatible
+    changes, advance the compiler semantics version and explicitly support
+    or reject earlier snapshot schemas. See the
+    [historical fixture](../../tests/fixtures/workflow-history/README.md).
+    For Action Registry changes, run `cargo xtask smoke-action-registry
+    --bin-dir target/debug`. Preserve the implicit v1 contracts and byte
+    format. Version semantic changes and test schema, version, and
+    implementation binding rejection with a valid outer revision digest.
+    For new built-in Actions, register the descriptor and Application handler
+    and exercise the persisted outputs through CLI and Daemon.
+    For changes to recoverable Task creation, build the debug Daemon with
+    `mcbtodo-daemon/effect-crash-test` and run `cargo xtask
+    smoke-effect-receipts --bin-dir target/debug`. Check all six crash
+    boundaries, stopped-workspace restore, conflict preservation and stale
+    attempt rejection. Rebuild without the feature for ordinary workspace and
+    sandbox smoke. See the
+    [effect receipt fixture](../../tests/fixtures/workflow-effect-receipts/README.md).
 13. Inspect the final diff and `git status`; do not stage, commit, publish, or
     discard changes unless explicitly requested.

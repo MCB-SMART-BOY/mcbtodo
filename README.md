@@ -4,7 +4,7 @@
 
 ## 开始使用
 
-在 Linux ARM64 或 x86_64 上使用最新稳定版 Rust。当前开发树还需要相邻的 [Meros 源码](docs/licensing.md#meros-release-inputs)。构建守护进程时需要 C 编译工具链来编译随包提供的 SQLite。
+在 Linux ARM64 或 x86_64 上使用最新稳定版 Rust。Cargo 会从 crates.io 下载 [Meros 0.3](docs/licensing.md#meros-release-inputs)。构建守护进程时需要 C 编译工具链来编译随包提供的 SQLite。
 
 ```sh
 cargo run
@@ -110,10 +110,12 @@ Daemon 默认使用一个 Worker 槽。在 TUI 设置的 Daemon 分组中可以�
 mcbtodo-daemon --worker-slots 2
 ```
 
-槽位已占满时，后续工作保持 `pending`，不会提前领取 Attempt 或消耗 Agent
-预算。每个 Worker 的取消和监督彼此隔离。Daemon 重启后，已经 Started 的执行仍
-按 `outcome_unknown` 恢复，尚未领取的工作继续保留。多槽能力是本地有界并发，
-不代表已经提供通用的跨资源调度器。
+槽位已占满时，后续 Script 和 Agent 工作保持 `pending`，不会提前领取 Attempt
+或消耗 Agent 预算。Daemon 内部 Scheduler 以有界轮转在 Host、Script 和 Agent
+之间选择，只有可确定推进的 Host 工作可以在满槽时继续。每个 Worker 的取消和
+监督彼此隔离。Daemon 重启后，已经 Started 的执行仍按 `outcome_unknown` 恢复，
+尚未领取的工作继续保留。多槽能力是本地有界并发，不代表已经提供通用的跨资源
+调度器。
 
 运行 TUI 只需要应用本身。Daemon 执行工作流脚本时需要 Linux Bubblewrap，解释器由脚本的 `runner` 决定。CI 安装 Bubblewrap 和 Nushell，以实际运行脚本的沙箱测试。`cargo xtask smoke-systemd` 使用 Rust 解析 JSON，也可以在没有 `jq` 的环境中运行。
 
@@ -128,7 +130,7 @@ mcbtodo-daemon --worker-slots 2
 | `~/.config/mcbtodo/config.toml` | 用户偏好。`timezone` 默认 `UTC`，`home_view` 可设为 `month`（默认）或 `restore_last_view`，`tui_theme` 可设为 `default`、`high-contrast` 或 `monochrome`。Linux 上的 `worker_slots` 是 1 到 4 之间的整数，默认 1。 |
 | `~/.config/mcbtodo/agents.toml` | 可选的工作流 Agent 策略。每条授权绑定能力和发布摘要。 |
 | `~/.config/mcbtodo/codex.toml` | 可选 Codex Provider 配置。包含受保护的可执行路径、能力、指令和输出 schema。 |
-| `~/.config/mcbtodo/keymap.toml` | 可选 TUI 键位覆盖，可在设置页中编辑。未创建时使用内置默认键位。 |
+| `~/.config/mcbtodo/keymap.toml` | 可选 TUI 键位配置（支持旧版 `[keys]` 单键覆盖、新版 `[keys.normal]`/`[keys.select]` 模态与上下文键序列及 `palette` 开关）。未创建时使用内置默认键位。 |
 | `~/.mcbtodo/vault/` | 默认 Vault，存放可直接编辑的 Markdown。 |
 | `~/.mcbtodo/vault/.mcbtodo-vault.json` | 显式初始化并持久化的 Vault 身份，供只读投影快照导出使用；不根据目录路径生成。 |
 | `~/.mcbtodo/state/` | 计时和工作流 SQLite 状态、提案队列、工作流 revision 快照、进程锁与 Unix socket。工作流产物保存在工作流 SQLite 状态中。 |
@@ -146,9 +148,9 @@ mcbtodo-daemon --worker-slots 2
 
 保存修改时会重新生成 TOML，原有注释和排版可能丢失。使用显式 `--vault` 时也可编辑这份用户配置。
 
-设置中按 `F2` 打开键位页。用方向键或 `Tab` 选择动作，直接按下要绑定的字符键，`Delete` 恢复该动作的默认键位。`Enter` 保存并即时应用，`Esc` 放弃键位草稿并返回设置。键位页单独保存到 `keymap.toml`，未修改时保留文件原文或缺省状态。遇到同一作用域内的重复绑定会留在当前页并显示冲突。遇到文件修改冲突时，`F5` 只重读键位页，偏好草稿会保留。
+设置中按 `F2` 打开键位页。旧版 `[keys]` 单键配置可直接在页内编辑：用方向键或 `Tab` 选择动作，直接按下要绑定的字符键，`Delete` 恢复该动作的默认键位，`Enter` 保存并即时应用，`Esc` 放弃键位草稿并返回设置。当 `keymap.toml` 使用新版模态表（`[keys.normal]`、`[keys.select]` 或上下文子表）时，键位页会显示只读提示并禁止覆盖写回，避免丢失多键序列和上下文覆盖；手工编辑 `keymap.toml` 后可在键位页按 `F5` 原地重读并即时生效。
 
-如果手工修改的 `keymap.toml` 无效，TUI 会提示并使用默认键位启动。进入键位页后，可以从默认键位开始编辑，按 `Enter` 替换无效文件，或按 `Esc` 保留原文件。文件无法读取时，键位页会显示错误。恢复文件访问后可在原页按 `F5` 重试，按 `Esc` 回到原先的偏好草稿。
+如果手工修改的 `keymap.toml` 无效或存在冲突（例如前缀冲突、重复绑定、占用保留键、配置受保护的 `keys.insert`/`keys.command` 或未知命令 ID），TUI 会拒绝整份文件、提示并使用默认键位启动。进入设置 `F2` 键位页会显示具体诊断信息，并从默认键位开始草稿；按 `Esc` 保留原文件不变，按 `Enter` 可显式替换为默认配置。文件无法读取时，键位页会显示错误，恢复访问后可按 `F5` 重试。
 
 设置中按 `F3` 打开 Agents，查看已配置的 Provider、默认路由和授权条数。在 Linux 上，如果已配置多个 Provider，用 `↑` / `↓` 选择，按 `Enter` 保存为默认路由。页面会提示此操作将重定向的授权条数。没有指定 Provider 的授权会跟随默认路由，带有 Provider 的授权继续使用指定路由。
 
@@ -207,7 +209,60 @@ cargo run --locked -- --vault examples/vault --timezone Asia/Shanghai outline
 
 `mcbtodo calendar --daemon --date 2026-11-25 --json` 和 `mcbtodo outline --daemon` 通过与 TUI 共用的客户端查询默认 Vault。两者均支持 `--timezone`。省略 `--daemon` 时直接读取 Vault，可用 `--vault` 指定目录。
 
+Linux 默认 Vault 的 TUI 在后台读取日历。加载中会显示当前日期和视图，仍可切换日期、返回或退出。新窗口只有收到完整结果后才显示条目。新版客户端连接不支持分帧的旧版 Daemon 时会使用旧版单帧查询。若月份仍显示 IPC 大小错误，请同时更新客户端和 Daemon。
+
+宽屏的 Month 首页并排显示月历与选中日期的议程。顶部显示选中日期、`t` 回到今天，以及 `Space u d`、`Space u w`、`Space u m` 日／周／月入口。切换视图保留选中日期。`>` 标识选中日，方括号标识今天，`*`、`!`、`.` 标识占用、期限和其他安排，单色下仍可辨认。
+
+`Enter` 或 `Tab` 从 Month 进入当天议程，`j/k` 选择条目，`Enter` 打开详情。`Esc` 先关闭操作菜单或其他覆盖层，再关闭详情或取消日期选区，最后回到上一层。返回同一天的 Month 后，重新进入议程会恢复原条目。`Tab`／`Shift+Tab` 可在 Month 和其议程之间切换。窄屏沿用相同操作逐层打开。可在命令提示符输入 `:calendar open`、`:calendar pane`，或经 `F5` 查找同一命令。
+
 `calendar export-ical` 输出选定日期窗内的标准 iCalendar：日期区间用排他式 `DTEND`，精确时段统一输出 UTC，截止日输出为 `VTODO/DUE`。活动期、任务发生项、活动、时间块与期限会保留 `X-MCBTODO-KIND` 和 `X-MCBTODO-ID` 来源属性。省略 `--output` 时写入 stdout。`calendar import-ical <PATH>` 只接受可表达为独立日历活动的 `VEVENT`，支持全天日期、UTC 和 IANA 时区；本项目导出的两个 `X-MCBTODO-*` 来源属性可识别但不影响 UID 身份映射，其它未知扩展属性、嵌入式 `VTIMEZONE`、重复属性、重复规则、浮动时刻、DST 歧义/缺口、VTODO 及其他无法映射的属性会拒绝。导入 UID 映射为稳定 UUID，整批先验证，再以一次目录交换发布；任何校验失败都不会导入部分事件。重复导入相同 UID 会因稳定 UUID 已存在而整体失败，不会创建重复事件。
+
+### 工作时段与独立时间块
+
+`mcbtodo schedule` 直接操作所选 Vault。在 `hours.json` 中声明工作时段，例如
+`{"timezone":"America/New_York","weekly":{"tuesday":[{"start":"09:00","end":"12:00"},{"start":"13:00","end":"17:00"}]}}`。
+可用 `overrides` 按日期替换整天时段，空列表表示当天休息。
+
+```sh
+mcbtodo --vault ./my-vault schedule set --id <SCHEDULE_UUID> --file hours.json
+mcbtodo --vault ./my-vault schedule show
+mcbtodo --vault ./my-vault --timezone America/New_York schedule availability --from 2026-11-10 --through 2026-11-10
+mcbtodo --vault ./my-vault schedule blocks --target <WORK_ITEM_UUID>
+```
+
+更新工作时段时传入 `schedule show` 返回的 UUID 和 `--revision`。可用
+`--start` 和 `--end` 两个带偏移的 RFC 3339 时刻查询日内半开区间。
+可用时间输出工作窗口、合并后的 Busy 区间及来源、剩余空闲窗口与非占用的业务日期。
+配置缺省时工作时段为空。旧日历活动、内嵌 Busy 块和原生 `planned_time` 继续参与占用计算。
+
+先用 `vault list-work-items --id <WORK_ITEM_UUID>` 读目标 revision。`draft.json`
+可以包含多个 `changes`，每个新块有自己的 UUID，同一目标只提供一个 revision。
+
+```json
+{
+  "targets": {"71000000-0000-4000-8000-000000000005": "<WORK_ITEM_REVISION>"},
+  "changes": [{
+    "title": "Write analysis",
+    "block": {
+      "id": "71000000-0000-4000-8000-000000000101",
+      "target": "71000000-0000-4000-8000-000000000005",
+      "span": {"start": "2026-11-10T09:00:00-05:00", "end": "2026-11-10T10:00:00-05:00", "timezone": "America/New_York"}
+    }
+  }]
+}
+```
+
+```sh
+mcbtodo --vault ./my-vault schedule preview --file draft.json > review.json
+# Review the UUIDs, spans and revisions in review.json before confirming.
+mcbtodo --vault ./my-vault schedule confirm --file review.json --yes
+```
+
+确认时在 Vault 写锁内重新检查所有块和占用。发生冲突或 revision 变化时，重新读取并预览整批。
+编辑时从 `schedule blocks` 读取 `block` 和 revision，在 `changes` 条目中传入
+`expected_revision` 并省略 `title`。取消时只将 `block.status` 改为 `cancelled`。
+日期范围可用 `blocks --from … --through …` 展开有效发生。周期块可配置有限
+`recurrence` 与按原本地日期和 fold 标识的 `exceptions`，写入端需要校验全系列。
 
 `hjkl` 或方向键移动，`v` 开启日期范围选择，`Enter` 查看议程。`Space u` 打开视图选择，可从月历切换到周历、日历、议程、大纲、任务图、Timeline 或工作流。Timeline 展示焦点日期所在周起始的 14 天计划；`h/l` 移动日期，`j/k` 选择项目，横条区分计划区间、精确时段、任务实例和期限。在 Graph 中用 `v/x` 选择依赖源节点，移动焦点到目标节点后按 `a` 新增边或按 `d` 移除边；预览会显示边方向和受影响的阻塞状态，按 `y` 确认、`Esc` 取消。依赖边方向为前置节点指向依赖它的目标节点。`e` 编辑当前选中项的源文档，按 `$VISUAL`、`$EDITOR`、`hx` 的顺序选择编辑器可执行文件。`r` 重载 Vault，并刷新服务端日历。若编辑后校验失败，前台 Vault 视图保留上一次有效数据，服务端日历显示查询错误。
 
@@ -216,9 +271,32 @@ cargo run --locked -- --vault examples/vault --timezone Asia/Shanghai outline
 单独按 `Space` 可浏览操作菜单。方向键滚动，`Home` 和 `End` 跳到首尾，
 `Esc` 返回原视图。`Space u`、`Space t` 等快捷键仍可直接执行。
 
-也可以直接在 `~/.config/mcbtodo/keymap.toml` 中按动作覆盖。
+### 任务与项目工作区
+
+从日历按 `Space u s` 打开 Tasks，按 `Space u p` 打开 Projects。两者分别记住面板焦点、所选对象和当前查询。
+
+| 默认按键 | 操作 |
+| --- | --- |
+| `1` / `2` / `3`，`Tab` / `Shift+Tab` | 切换 List、Tree、Board，保留各面板的选择 |
+| `Enter` 或 `i`，`Esc` | 打开 Inspector，关闭后回到来源面板 |
+| `n`，输入标题，`Enter` | 快速捕获。Tasks 默认创建独立任务。Tree 选中项目或父任务时创建其下级 |
+| `p`，`Tab` 切字段 | 修改选中的原生 WorkItem，包括优先级、截止日期、估时和计划时间 |
+| `c` / `o`，`[` / `]` | 完成、重开，或移动到相邻状态。Board 会跟随变更后的任务 |
+| `s` / `f` | 切换共享 Saved View，或按选中的项目限定范围 |
+| `F5` / `u` | 搜索可用命令，或查看最近一次可撤销变更 |
+
+Undo 保存本次 TUI 会话最近 32 项可逆变更，包括属性表单保存和工作区内支持逆向转换的状态变更。先用 `u` 查看目标，再按 `Enter` 确认或 `Esc` 取消。创建、依赖、提案和工作流审批均有各自的操作路径。撤销与修改都校验观察到的 revision。属性表单遇到冲突会保留草稿，可复制草稿内容并退出表单，再从新修订重新打开。
+
+默认及项目范围查询各取前 50 条结果。可用 Saved Views 缩小范围。各面板在窄屏上逐个显示，切换键一致。实测步骤、按键数和复现命令见 [Phase 3 工作区证据](evidence/phase3-pane-workspace/report.md)。
+
+也可以直接在 `~/.config/mcbtodo/keymap.toml` 中自定义键位。当前同时支持两种格式：
+
+1. **旧版单键格式（继续支持）**：原有 `[keys]` 扁平键名继续直接读取，无需转换，并可继续在设置 `F2` 键位页内编辑和保存：
 
 ```toml
+# 可选：关闭 F5 Command Palette（默认 true）
+palette = true
+
 [keys]
 quit = "Q"
 move_left = "H"
@@ -234,21 +312,175 @@ view_graph = "6"
 view_workflow = "7"
 ```
 
-每个动作接受单个可打印字符，大小写分别绑定。视图键的作用域为 `Space u` 菜单。原默认键在未分配给其他动作时仍可作为快捷键。`Ctrl+C` 始终退出，设置导航和保存键是固定键。`x`、`a`、`d` 保留给 Graph 操作，`v` 保留给选择。手工配置中的绑定冲突、未知动作或无效值会在启动时报告。
+旧版每个动作接受单个可打印字符，大小写分别绑定；视图键的作用域为 `Space u` 菜单，未分配给其他动作的原默认键仍保留为别名。
 
-按 `/` 可按名称或源文件路径搜索 Project、Task 和 WorkUnit。用上下键选择，Enter 切换到 Outline 并聚焦该对象，Esc 取消并保留原焦点。Linux 默认 Vault 的搜索与 Outline 共用同一份服务响应。
+2. **新版模态键位与命令序列（推荐用于多键序列、命令互换和上下文覆盖）**：使用 `[keys.normal]`、`[keys.select]` 及其上下文子表（`month`、`week`、`day`、`agenda`、`outline`、`graph`、`timeline`、`workflow`、`inbox`、`space`、`views`、`create`、`time`、`proposal-list`、`proposal-detail`、`work-query`、`saved-views`），值为共享 Command Registry 的稳定 `CommandId`。每个绑定支持 1 至 8 个以空格分隔的按键（空格写 `Space`，亦支持 `Enter`、`Tab`、方向键、`Home`、`End`、`PageUp`、`PageDown`、`F1`–`F12` 及单个 Unicode 可打印字符）。
 
-按 `:` 打开命令模式：`:view month|week|day|agenda|outline|graph|timeline|workflow` 切换视图，`:search <文字>` 打开对象搜索，`:timer status|start|pause|stop` 操作计时器，`:proposals` 打开提案审阅；在提案列表中可用 `:proposal refresh|review`，在已显示的待处理提案详情中可用 `:proposal approve|reject`；`:today`、`:date YYYY-MM-DD`、`:reload`、`:help` 和 `:quit` 提供日期、重载、帮助与退出操作。直接输入视图名称也可切换视图。
+```toml
+palette = true
 
-`:create project|task|event|deadline|reminder|time-block` 和 `Space c` 创建菜单打开同一组表单。`:reminder` 和 `:time-block` 也是可用的简写。按表单提示填写后再按 Enter 提交。
+[keys.normal]
+"z w" = "view.week"
+"z d" = "view.day"
+"z m" = "view.month"
+"帮" = "help.open"
+
+[keys.normal.space]
+o = "menu.views"
+
+[keys.normal.outline]
+C = "work.complete"
+
+[keys.select.month]
+"z w" = "view.agenda"
+```
+
+解析与覆盖规则如下：
+
+- **Normal / Select**：`Select`（日历日期区间选择或 Graph 节点多选）先继承同一作用域的 `Normal` 有效映射，再叠加 `[keys.select]` 与 `[keys.select.<上下文>]`。同层支持互换任意两个命令的键位（例如互换 `q` 与 `r`）。按下多键序列前缀时底栏实时提示可用后续键，按 `Esc` 取消当前序列，输入未绑定后续键则提示 `Unbound sequence ...` 且不误触发其他命令。
+- **Insert / Command**：表单（创建表单、Deadline、TimeBlock、Settings、WorkItem 编辑）、搜索挑选器（`/`、Inbox Project 挑选器）、确认对话（Graph/Workflow/Batch 确认、提案确认）以及 `:` 命令行各自保留局部输入状态；配置 `[keys.insert]` 或 `[keys.command]` 会被拒绝并提示由文本输入组件独占。
+- **保留键与冲突诊断**：`Ctrl+C` 始终退出，`Esc`、`F4`、`F5`、方向键及各视图固定操作键（如 Day/Agenda/Outline 的 `g`、Graph 的 `x`/`a`/`d`、Inbox 的 `t`、Workflow 的 `n`/`w`/`H`/`L`、提案面板导航键）受保护。前缀冲突、同层重复键或重复命令、未知模式/上下文/命令及越界序列都会在加载时给出明确诊断并回退到默认键位。
+- **命令 Palette 与上下文菜单**：按 `F5` 打开可搜索的 Command Palette（可在 `keymap.toml` 顶层设 `palette = false` 关闭），按 `F4` 打开当前上下文动作菜单（提案列表/详情及 Outline 选中 WorkItem）。两者与 Space 菜单、快捷键、`:` 命令行及动态帮助（`?`）共用同一份命令描述符、可用性判断和实时键位投影，并在执行前复验焦点与显示快照。
+
+3. **旧设置显式转换参考**：若希望把旧版 `[keys]` 显式改写为新版模态表，可先备份 `~/.config/mcbtodo/keymap.toml`，再按下表替换为 `[keys.normal]` 与 `[keys.normal.views]`（若两类写法同时存在，旧版 `[keys]` 先作为基线，再叠加模态表且不再保留已移走的旧默认别名）：
+
+| 旧版 `[keys]` 键名 | 新版目标表 | 稳定 `CommandId` |
+| --- | --- | --- |
+| `quit` / `reload` / `edit` / `help` | `[keys.normal]` | `app.quit` / `workspace.reload` / `document.edit` / `help.open` |
+| `move_left` / `move_down` / `move_up` / `move_right` | `[keys.normal]` | `navigation.left` / `navigation.down` / `navigation.up` / `navigation.right` |
+| `select` / `space` / `command` / `picker` | `[keys.normal]` | `mode.select` / `menu.space` / `command.open` / `picker.search` |
+| `view_month` / `view_week` / `view_day` / `view_agenda` | `[keys.normal.views]`（或 `[keys.normal]`） | `view.month` / `view.week` / `view.day` / `view.agenda` |
+| `view_outline` / `view_graph` / `view_timeline` / `view_workflow` | `[keys.normal.views]`（或 `[keys.normal]`） | `view.outline` / `view.graph` / `view.timeline` / `view.workflow` |
+
+按 `/` 可按名称、源文件路径或完整 UUID 搜索 Project 和 WorkItem（包括 v1 Task 与 WorkUnit）。用上下键选择，Enter 切换到 Outline 并聚焦该对象，Esc 取消并保留原焦点。Linux 默认 Vault 的搜索与 Outline 共用同一份服务响应。
+
+按 `:` 打开命令模式：`:view month|week|day|agenda|outline|graph|timeline|workflow` 切换视图，`:search <文字>` 打开对象搜索，`:timer status|start|pause|stop` 操作计时器，`:proposals`（或 `:proposal`、`Space a`）打开提案审阅；在提案列表中可用 `:proposal refresh|review`。`:today`、`:date YYYY-MM-DD`、`:reload`、`:help` 和 `:quit` 提供日期、重载、帮助与退出操作。直接输入视图名称也可切换视图。
+
+提案审阅的五个命令共用 TUI Command Registry，保留原有键位覆盖与命令别名。提案列表或详情中按 `F4` 打开可用操作菜单。用 `j`/`k` 或方向键选择，按 Enter 执行，按 Esc 回到原处。列表刷新失败时显示不可用，可通过菜单、`r` 或 `:proposal refresh` 重试，成功后按 UUID 恢复上次选中的提案。
+
+对当前显示的 `pending` 提案，可用 `a` 或 `:proposal approve` 批准，也可用 `x` 或 `:proposal reject` 拒绝。`applying` 的工作流发布提案只支持重新批准，其他 `applying` 提案以及已结束的提案为只读。批准须输入 `apply` 确认。若同一 UUID 的提案在打开详情后发生变化，即使已到确认步骤，也需回到列表按 Enter 重新审阅。
+
+`:create project|task|work-item|event|deadline|reminder|time-block` 和 `Space c` 创建菜单打开同一组表单。`:reminder` 和 `:time-block` 也是可用的简写。按表单提示填写后再按 Enter 提交。
 
 在 Graph 中用 `v` 或 `x` 选择前置 WorkUnit，然后将焦点移到目标。`a` 和 `:graph add-dependency` 打开同一份新增依赖预览，`d` 和 `:graph remove-dependency` 打开移除预览。检查预览后用 `y` 或 Enter 提交。
 
-在 Outline 中选中 Project 后，按 `Space c t` 或输入 `:create task` 可捕获 Task。创建成功后会切换到 Outline 并聚焦新 Task。默认 Vault 的表单使用大纲返回的 Project revision。若该 Project 已被修改，服务会拒绝写入并保留草稿。
+在 Outline 中选中 Project 后，按 `Space c t` 或输入 `:create task` 可捕获 Task。若默认 Vault 的 Outline 正在加载，TUI 会等待当前快照再打开表单。这期间按 `Esc` 或继续操作可取消等待。已有焦点按 UUID 恢复，原 Project 消失时需重新选择。表单显示目标 Project 名称，并用同一快照的 UUID 和 revision 保存。若该 Project 已被修改，服务会拒绝写入并保留草稿。创建成功后会切换到 Outline 并聚焦新 Task。
+
+在 TUI 中输入 `:create work-item`，或在创建菜单按 `w`。在 Outline 选中 Project 时创建项目根项，选中 WorkItem、v1 Task 或 v1 WorkUnit 时创建其子项。其他视图默认创建独立根项，也可随时输入 `:create work-item root`。表单显示目标，保存后 Outline 聚焦新 UUID。若目标在表单打开后被修改，提交会保留草稿。请重新打开表单以选用当前 revision。
+
+在 Outline 选中原生 WorkItem 后，默认按 `c` 可直接完成当前活动项，也可通过 `F4` 上下文菜单、`F5` Command Palette 或命令行 `:work-item complete`、`:work-item reopen`、`:work-item cancel`、`:work-item evidence` 执行同一组注册命令。重新打开已完成或已取消的项会把它恢复为 `todo`，保留 UUID。CLI 可用 `vault list-work-items --id <UUID>` 取得 revision，再用 `vault set-work-item-status --id <UUID> --revision <REVISION> --status completed` 提交。重新打开时传 `todo`，取消时传 `cancelled`。遇到过期 revision，先重新读取并确认当前内容。
+
+在同一行执行 `:work-item history`，按写入顺序查看记录的完成和重开，以及带时区偏移的时间。方向键滚动，Esc 返回 Outline。记录随 Markdown 保存，重启后仍可查看。旧文档或旧版本执行的变化可能没有记录。
+
+原生 WorkItem 的 `depends_on` 可以引用原生项、v1 Task 或 v1 WorkUnit。只有 `completed` 的前置满足依赖。取消的前置仍会阻塞后继，重新打开前置也会重新阻塞尚处于活动状态的后继。父子关系本身不会产生依赖。v1 WorkUnit 的完成仍使用原来的完成路径。
+
+在 Outline 选中原生 WorkItem，输入 `:work-item add-dependency PREREQUISITE_UUID` 建立依赖，或输入 `:work-item remove-dependency PREREQUISITE_UUID` 移除依赖。前置可以属于其他 Project。Outline 保存后会重新计算阻塞状态并保留所选项。CLI 使用下列命令，每次编辑使用最新查询返回的 revision。
+
+```sh
+mcbtodo vault list-work-items --id WORK_ITEM_UUID
+mcbtodo vault add-work-item-dependency --id WORK_ITEM_UUID --revision REVISION --prerequisite PREREQUISITE_UUID
+mcbtodo vault remove-work-item-dependency --id WORK_ITEM_UUID --revision NEW_REVISION --prerequisite PREREQUISITE_UUID
+```
+
+重复添加会被拒绝。移除已存在但未被该项引用的前置会保留原文件和 revision。已完成项的编辑要求变更后的前置全部已完成。
+
+```sh
+mcbtodo vault create-work-item --title "Review the release plan"
+mcbtodo vault create-work-item --title "Release checklist" --project PROJECT_UUID
+mcbtodo vault create-work-item --title "Check the archive" --parent WORK_ITEM_UUID
+mcbtodo vault list-work-items --all-schemas
+mcbtodo vault list-work-items --id WORK_ITEM_UUID
+```
+
+子项通过 `parent_id` 继承根项的 Project 归属。`list-work-items` 以 JSON Lines 输出所有原生 v2 项，`--all-schemas` 加入 v1 Task 和 WorkUnit，`--id` 可跨版本查找。查询与 Outline 共用 UUID、父项、有效 Project 和 revision。详细查询还返回估时、计划、依赖 UUID、Workflow Binding 和 Evidence。MCP 的只读 `list_work_items {}` 和 `get_work_item {"id":"UUID"}` 返回相同的行。Linux 默认 Vault 的创建由 Daemon 保存，写锁被占用时可在释放后重试。显式选择外部 Vault 使用相同的本地写入入口。
+
+对一份固定的 Vault 副本运行只读预览。
+
+```sh
+mcbtodo --vault /path/to/vault-snapshot --timezone Asia/Shanghai \
+  vault work-item migration-preview --json
+```
+
+报告按 UUID 排列 v1 Task 和 WorkUnit，列出源路径、内容 revision、拟议 v2
+字段、正文和需保留的引用。`previewable` 表示当前快照中的字段和引用满足单项
+预览条件。`blocked` 列出需要人工处理的问题。有效快照即使包含 `blocked`
+项也返回 `0`。Vault 或完成 journal 无法读取、校验失败时返回 `1`，错误写到
+stderr。适用范围和工作区历史核对见[存储与同步](docs/storage-and-sync.md#workitem-migration-preview)。
+
+显式迁移使用同一 Vault 与时区。先停止 Daemon 和其他写入者，再将预览保存到 Vault
+外并逐项审阅。为同一批次的每个 UUID 添加一个 `--id`。
+
+```sh
+mcbtodo --timezone Asia/Shanghai vault work-item migration-preview --json > reviewed.json
+mcbtodo --timezone Asia/Shanghai vault work-item migration-apply --plan reviewed.json --id WORK_ITEM_UUID
+mcbtodo --timezone Asia/Shanghai vault work-item migration-recover --transaction TRANSACTION_UUID
+mcbtodo --timezone Asia/Shanghai vault work-item migration-recover --transaction TRANSACTION_UUID --rollback
+```
+
+`migration-apply` 会在持锁状态下重验预览。命令成功时返回 transaction UUID，
+并把 v1 原始字节保存在 Vault 的 `.mcbtodo-work-item-migrations/` 中。用 transaction
+UUID 续跑中断的批次。迁移目标未被编辑且恢复后引用仍有效时，可用 `--rollback`
+恢复 v1。批次约束、历史校验和备份恢复边界见[存储与同步](docs/storage-and-sync.md#explicit-workitem-migration)。
+
+详细查询的 `work_item.field_capabilities` 标记各字段为 `present`（有值）、`default`（未设置或列表为空）或 `no_corresponding_field`（来源 schema 无对应字段）。`native_command_write` 表示原生命令的字段写入能力，当前支持 v2 的估时、单段计划和依赖。完整字段对照见[存储文档](docs/storage-and-sync.md)。
+
+原生 WorkItem 的估时以正整数分钟记录，v1 WorkUnit 已记录的零分钟照原值返回。`planned_time` 的起止时间使用 RFC 3339，偏移须匹配写入所用的 Vault 时区，结束时间须晚于开始时间。Calendar 将 `planned_time` 显示为忙碌时间块。`active_period` 和 `deadline` 为非忙碌计划信息，显式 `time_blocks` 保留各自的占用标记。每次写入都使用 `vault list-work-items --id` 返回的最新 revision。
+
+```text
+mcbtodo vault set-work-item-estimate --id WORK_ITEM_UUID --revision REVISION --minutes 45
+mcbtodo vault set-work-item-plan --id WORK_ITEM_UUID --revision NEW_REVISION --start 2026-11-25T09:00:00Z --end 2026-11-25T10:00:00Z
+mcbtodo vault work-item-evidence --id WORK_ITEM_UUID
+```
+
+清除字段可用 `clear-work-item-estimate` 和 `clear-work-item-plan`，同样需要 `--id` 和 `--revision`。在 TUI Outline 选中项后，可用 `:work-item estimate 45`、`:work-item plan START END`，或在 `estimate` 和 `plan` 后输入 `clear`。`:work-item evidence` 打开可滚动的 Evidence 面板，显示对应 Markdown 中记录的 Workflow Binding 和运行步骤引用。查询也支持 v1 WorkUnit。
+
+### 查询 WorkItem
+
+`mcbtodo query` 和 TUI 的 `:work-query` 读取同一套 WorkItem 字段，包含原生 v2、v1 Task 和 v1 WorkUnit。下列命令使用相同的上海时区与查询时刻。
+
+```sh
+mcbtodo --vault /path/to/vault --timezone Asia/Shanghai \
+  query --preset next --as-of 2026-11-24T15:30:00Z --json
+mcbtodo --vault /path/to/vault --timezone Asia/Shanghai tui
+```
+
+在 TUI 输入 `:work-query at 2026-11-24T15:30:00Z next`。通常可省略 `at` 或 `--as-of` 来使用当前时钟。用 `↑` / `↓` 或 `j` / `k` 选择，`r` 刷新，`Esc` 返回原视图。Linux 默认 Vault 的 TUI 通过 Daemon 读取，CLI 可显式指定 `--daemon`。该选项与 `--vault` 互斥。
+
+| 内建查询 | 选取范围 | 排序 |
+| --- | --- | --- |
+| `today` | 尚未结束且今天截止或计划今天开始 | 截止升序，优先级降序 |
+| `overdue` | 尚未结束且已过截止日期或时刻 | 截止升序，优先级降序 |
+| `next` | 就绪、未等待审核且计划已开始或未设置计划 | 优先级降序，截止升序 |
+| `waiting` | 尚未结束且等待审核或依赖受阻 | 截止升序，优先级降序 |
+| `completed` | 已完成 | 标题升序 |
+
+自定义筛选用 CLI 的 `--query-json`、TUI 的 `:work-query json …` 或 MCP 的 `query_work_items` 工具。JSON 可粘贴到 TUI 命令行。完整语法、缺省值和限制见查询契约。 [`WorkItem 查询契约`](docs/workitem-query.md)
+
+### 搜索和编辑 WorkItem
+
+用 `mcbtodo query --search '关键词' --json` 或 TUI 的 `:work-search 关键词` 搜索。在任意 WorkItem 查询结果中也可以按 `/` 开始搜索。首期在标题和各个标签中逐字段匹配字面子串，按 Unicode 小写映射忽略大小写，忽略查询开头和末尾的空白。内部空白按原样匹配。原有的 `:search` 仍用于打开文档。
+
+在查询结果中选中一项并按 `Enter` 编辑。用 `Tab` / `Shift+Tab` 切换字段，`Delete` 清空当前值，`Enter` 保存，`Esc` 放弃草稿。支持的字段随原文档 schema 而定。若发生并发冲突，表单会保留草稿并刷新查询。退出前可逐字段核对草稿，然后从刷新后的结果重新打开编辑。CLI 也可使用该行的 UUID 和 revision 提交同一类型的补丁。 [字段与命令](docs/workitem-query.md#编辑单个-workitem)
+
+### 批量操作、移动与恢复
+
+在 WorkItem 查询工作区中按 `Space` 标记 1–16 个目标（可跨筛选累计标记，每项保留标记时观察到的查询页摘要与 revision；切到不含该项的筛选时可见隐藏项计数，可用 `c` 或 `:work-batch clear` 清除且不会静默换用新 revision），再用 `:work-batch patch JSON`、`:work-batch status STATUS`、`:work-batch restore` 或 `:work-batch move independent|project UUID|parent UUID` 预览。弹窗列出各目标 UUID、变动、受影响后代及 revision；按 `Enter` 确认，按 `Esc` 取消且不写入磁盘。CLI 使用 `mcbtodo vault work-item batch-preview`（支持一个或多个 `--query-page`）和 `batch-confirm` 执行同一共享预览与提交流程。Linux 默认 Vault 经 Daemon IPC 和既有写锁路径提交，显式外部 Vault 走本地 Application 路径。 [批量与移动契约](docs/workitem-query.md#批量操作结构移动与恢复)
+
+### 保存常用 WorkItem 查询
+
+```sh
+mcbtodo saved-view create review-next --name '下一个就绪项' --preset next
+mcbtodo saved-view list
+mcbtodo --vault examples/vault --timezone Asia/Shanghai query --view review-next --json
+mcbtodo saved-view update review-next --name '就绪工作'
+mcbtodo saved-view remove review-next
+```
+
+TUI 中输入 `:saved-view` 打开选择器，用 `↑` / `↓` 和 `Enter` 选择，或用 `:saved-view open review-next` 直接打开。打开一个查询后，输入 `:saved-view save review-next 就绪工作` 即可保存给定 ID、显示名称和当前筛选。保存定义在同一个用户家目录下持久化，重启后仍可从选择器打开。首期支持平面列表或一层分组，相对日期在查询时按当前时区计算。 [`Saved Views 配置与命令`](docs/workitem-query.md#saved-views)
 
 Linux 上，TUI 将默认 Vault 的 Task 捕获以及 Project、Deadline 和全天事件创建交给 `mcbtodo-daemon` 保存。服务未启动时表单会保留，启动服务后可以提交。若请求发出后连接中断，TUI 会提示核对对应的 UUID，再决定是否重试。显式选择其他 Vault 时，这些操作由前台直接保存。macOS 和 Windows 也走前台保存路径。
 
-将 `examples/vault/projects/` 作为项目和任务的编辑参考。每个项目目录包含 `project.md`、`tasks/*.md` 和 `units/*.md`，独立日历活动在 `calendar/*.md`；未分类事项保存在 `inbox/*.md`。使用 `mcbtodo.project/v1`、`mcbtodo.task/v1`、`mcbtodo.work-unit/v1`、`mcbtodo.calendar-event/v1` 和 `mcbtodo.inbox-entry/v1` 作为 `schema`，为每个对象分配唯一 UUID，正文第一条非空行写 `# 标题`。修改文件名后，基于 UUID 的引用保持有效。`mcbtodo validate` 校验 YAML、时间范围、引用和依赖环。
+将 `examples/vault/projects/` 作为项目和任务的编辑参考。每个项目目录包含 `project.md`、`tasks/*.md` 和 `units/*.md`。独立日历活动在 `calendar/*.md`，所有原生 WorkItem 在 `work-items/*.md`，未分类事项在 `inbox/*.md`。使用 `mcbtodo.project/v1`、`mcbtodo.task/v1`、`mcbtodo.work-unit/v1`、`mcbtodo.work-item/v2`、`mcbtodo.calendar-event/v1` 和 `mcbtodo.inbox-entry/v1` 作为 `schema`，为每个对象分配唯一 UUID，正文第一条非空行写 `# 标题`。在所属目录内修改文件名后，基于 UUID 的引用保持有效。`mcbtodo validate` 校验 YAML、时间范围、引用、归属、父项环和依赖环。读取和创建保留既有 v1 文件的字节。固定基线 `a429008` 的备份和恢复保留 v2 文件的原始字节。其 Outline 跳过 v2 记录，显示这些记录需要支持 v2 的版本。
 
 快速捕获无须先选择 Project。`list-inbox` 输出 JSON Lines。在 TUI 的 Inbox 中按 `t` 可选择 Project。Linux 默认 Vault 由服务读取 Inbox 和 Project 列表，并检查打开选择器时看到的 Inbox revision 后执行分流。分流从 Inbox 标题、正文和标签创建 Task，并在原条目写入 `project_id` 保留来源。Task UUID 从 Inbox UUID 稳定派生。若在发布 Task 后中断，重试会验证并复用完全相同的 Task。目标文件与预期不符或 Inbox revision 过期时，服务拒绝覆盖。
 
@@ -303,6 +535,23 @@ mcbtodo --vault /path/to/source vault completion-events --after 0 --logical > co
 mcbtodo --vault /path/to/destination vault import-completion-events < completions.jsonl
 ```
 
+### 离线交换原生 WorkItem
+
+`mcbtodo sync export` 按 UUID 选择要交换的原生 WorkItem。显式列出所选项所需的原生
+父项和前置依赖。接收方需已拥有同 UUID 的关联 Project。导出包含所选 WorkItem
+的完整 Markdown，请核对内容后手动传递包。
+
+```bash
+mcbtodo --vault "$SOURCE" sync export --id "$PARENT" --id "$CHILD" --id "$PREREQUISITE" > work-items.json
+mcbtodo --vault "$DESTINATION" sync preview work-items.json
+# 核对包内 Markdown 和预览中的 UUID、revision 与操作，再复制 confirmation。
+mcbtodo --vault "$DESTINATION" sync apply work-items.json --confirm "$CONFIRMATION"
+```
+
+后续导出用 `--base work-items.json` 引用上一次共同确认的版本。目标端已经独立修改的
+记录会阻止整个批次。发布依赖文件系统的原子目录操作，首轮实际验收在 Linux 上完成。
+[协议范围、错误与中断恢复](docs/storage-and-sync.md#offline-logical-workitem-exchange)
+
 用 `mcbtodo vault set-deadline --id UUID --date YYYY-MM-DD` 设置 Project、Task 或 WorkUnit 的日期截止日；用 `mcbtodo vault clear-deadline --id UUID` 清除。写入会基于当前读取到的文档 revision 检查冲突。
 
 TUI 选中 Project、Task 或 WorkUnit 后，按 `Space d` 或输入 `:deadline` 打开同一个截止日期表单。按 `Delete` 清除，按 `Enter` 保存。在 Linux 默认 Vault 中，表单经后台服务读取和保存。若文档已更新，按 `r` 刷新 revision，核对表单后再保存。通过 `--vault` 选择外部 Vault 时，表单直接编辑该 Vault。
@@ -319,6 +568,10 @@ cargo run --locked -- workflow simulate target/examples/workflow/graph.yaml --fi
 
 编译器检查图结构、输入输出类型和权限声明。发布摘要固定图文件、脚本和声明的可执行文件字节。`cargo xtask workflow-example` 构建本机静态 ELF，供示例中的 Nushell 脚本检查 Rust 页表模型。启动 `mcbtodo-daemon` 后可运行发布版本。实际运行失败分支前，在生成的图中将 `followup` 的 `project_id` 改为默认 Vault 中用于接收后续任务的项目 UUID。完整的隔离验证见[工作流示例](examples/workflow/README.md)。
 
+`report.create` 和 `task.create` 节点可指定 `action_version: 1`。此时发布摘要也固定所有 Action 节点的版本、输入输出类型和实现标识。只使用这两种 Action 的旧图可省略版本并沿用原有发布格式。新动作 `project.exists` 查询默认 Vault 中的项目 UUID 并输出布尔值 `exists`，`text.concat` 拼接两个字符串并输出 `text`。两者都要求显式指定 `action_version: 1`。编译和加载时会拒绝未知版本或不匹配的契约。详见[发布兼容范围](docs/storage-and-sync.md#published-workflow-compatibility)和[实际执行示例](tests/fixtures/workflow-action-registry/README.md)。
+
+在 `task.create` 节点显式设置 `action_version: 2` 并重新发布，可启用本地 Task 创建的崩溃恢复。恢复会验证原始意图和 Vault 对象，确认后继续运行。使用 `mcbtodo workflow artifact <run-id> <step-index>` 查看 JSON receipt，其中 `observation` 为 `published` 或 `reconciled`，步骤下标从 0 开始。若对象已被编辑、移动或删除，且恢复无法确认结果，使用 `mcbtodo workflow inspect <run-id>` 查看 `outcome_unknown` 和对应的 EffectId。参见[恢复示例](tests/fixtures/workflow-effect-receipts/README.md)。
+
 ```sh
 revision="$(./target/debug/mcbtodo workflow publish target/examples/workflow/graph.yaml)"
 ./target/debug/mcbtodo workflow authorize-script "$revision" test
@@ -329,7 +582,7 @@ revision="$(./target/debug/mcbtodo workflow publish target/examples/workflow/gra
 ./target/debug/mcbtodo notifications
 ```
 
-脚本执行需要宿主机具备可用的 Bubblewrap 和所选的 Bash 或 Nushell。授权绑定发布摘要和节点。沙箱隔离宿主 HOME 和网络。节点可以使用空能力集，或声明一项 `process.exec`，用图目录的相对路径指定一个本机 ELF。守护进程将发布时固定的 ELF 以只读方式交给脚本，并通过 `PROD_EXECUTABLE` 提供沙箱内路径。运行详情由 `workflow inspect`、`trace`、`artifact` 和 TUI 工作流视图提供。守护进程重启后，尚未确认结果的活动工作节点进入 `outcome_unknown`，不会自动重放。操作者核对外部效果后，可运行 `mcbtodo workflow resolve <run-id> --outcome completed|failed|not-started --note "核对依据"` 记录一次性审计结论。该操作不把运行改写为普通成功/失败、不生成步骤证据、不触发依赖工作流；若确认未启动且要重试，请单独提交新的运行。失败分析可接入本机 Agent。 [Agent 适配器](docs/agent-adapter.md)
+脚本执行需要宿主机具备可用的 Bubblewrap 和所选的 Bash 或 Nushell。授权绑定发布摘要和节点。沙箱隔离宿主 HOME 和网络。节点可以使用空能力集，或声明一项 `process.exec`，用图目录的相对路径指定一个本机 ELF。守护进程将发布时固定的 ELF 以只读方式交给脚本，并通过 `PROD_EXECUTABLE` 提供沙箱内路径。运行详情由 `workflow inspect`、`trace`、`artifact` 和 TUI 工作流视图提供。守护进程重启后，已经开始且无法核对结果的副作用进入 `outcome_unknown`。操作者核对外部效果后，可运行 `mcbtodo workflow resolve <run-id> --outcome completed|failed|not-started --note "核对依据"` 记录一次性审计结论。该操作不把运行改写为普通成功/失败、不生成步骤证据、不触发依赖工作流；若确认未启动且要重试，请单独提交新的运行。失败分析可接入本机 Agent。 [Agent 适配器](docs/agent-adapter.md)
 
 `mcbtodo notifications` 以 JSON 返回持久化的工作流终态通知，最新记录优先；`mcbtodo notifications --reminders` 查询提醒 Inbox，记录含 `created_at`（入 Inbox 时间），不代表系统桌面通知已经送达。用上一页的 `next_before` 作为 `--before UUID` 继续查询。桌面通知不可用时仍可查询这些记录。桌面 helper 失败会按有界指数退避重试最多五次，重启会恢复进行中的投递；进程可能在 helper 已显示通知、但成功状态尚未落盘时崩溃，因此这种极少数窗口按至少一次语义处理，可能重复。停机超过 24 小时的旧 occurrence 不会自动补发。
 
@@ -365,9 +618,11 @@ MCP 可读取 Project、Task、WorkUnit、Inbox 和日期范围内的日历投�
 
 停止守护进程后运行 `mcbtodo backup <新备份目录>`。`mcbtodo restore <备份目录> <新家目录>` 验证后发布恢复结果。备份包含默认 Vault、用户配置、SQLite 权威状态、已发布版本和绑定默认 Vault 的提案。默认 Vault 按 canonical 路径识别：若 `~/.mcbtodo/vault` 是指向其他目录的符号链接，指向的目录仍视为默认 Vault，其提案也会纳入备份；恢复时内容写入真实目录，不保留原主机上的符号链接。Vault 内容树内部的符号链接仍会被拒绝，显式选择的外部 Vault 不纳入默认备份。显式选择外部 Vault 的 CLI/TUI 操作不会切换后台 Daemon 的 workspace；提醒扫描和 WorkUnit 完成事件触发器仍服务于默认 Vault。因此 CLI、TUI 和 MCP 都拒绝为外部 Vault 创建提醒，避免显示保存成功但实际不会触发；默认 Vault 的 canonical 符号链接别名仍可使用。Agent 适配器启动时会重建它的 socket。参见 [架构文档](docs/architecture.md)。
 
+加载已发布的工作流需要与快照 schema 兼容的编译器语义版本。恢复遇到不兼容快照时会报错。参见[工作流发布兼容范围](docs/storage-and-sync.md#published-workflow-compatibility)。
+
 ## 开发
 
-本分支跟随最新 stable Rust。把当前 Meros 源码和 mcbtodo 放在同一父目录下，确认 `../meros/crates/meros/Cargo.toml` 提供 `runtime` 特性。Cargo 解析工作区需要该目录，即使本次构建关闭了默认图特性。开发版与已发布的 `meros 0.2.0` 有差异。正式发布与独立源码构建的前提见[依赖维护](docs/dependency-maintenance.md)。
+本分支跟随最新 stable Rust。工作区统一使用 crates.io 的 `meros 0.3.0` 与 `runtime` 特性，具体约束见[依赖维护](docs/dependency-maintenance.md)。
 
 Linux Daemon 使用同一个 Meros Runtime 分区处理 Vault 业务提交和组合视图。多个客户端请求相同版本和日期范围时可以共享结果。没有前台窗口时，提醒也会使用同一份已校验数据。普通本机编辑按路径核对，监听覆盖不足时完整读取。遇到监听无法发现的修改，可以用 `:reload` 主动核对。详见[提交、刷新与实测](docs/daemon-submission.md)和[图服务](docs/meros-runtime.md)。
 
@@ -395,7 +650,7 @@ cargo xtask agent prepare --harness codex --workflow review --offline
 项目按 [Apache-2.0](LICENSE) 许可证发布；贡献材料须有清晰来源，并可
 依照该许可证及其适用条款接收和分发。
 
-`cargo xtask smoke-systemd` 通过临时用户服务验证 TUI 重开后计时继续、Task、Project、Deadline 和全天事件写入，以及服务崩溃恢复。该测试需要可访问的 systemd 用户管理器和 Bubblewrap。`cargo xtask package` 使用 `tar` 将同架构的发行二进制和服务文件打包到 `target/dist/`。
+`cargo xtask smoke-systemd` 通过临时用户服务验证 TUI 重开后计时继续、快速打开 Outline 并捕获 Task、Project、Deadline 和全天事件写入，以及服务崩溃恢复。它还验证 `restore_last_view` 在停服和显式启服后重开 TUI 时的行为。该测试需要可访问的 systemd 用户管理器和 Bubblewrap。`cargo xtask package` 使用 `tar` 将同架构的发行二进制和服务文件打包到 `target/dist/`。
 
 ## 支持范围与发布状态
 

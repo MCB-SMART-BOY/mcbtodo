@@ -8,6 +8,7 @@ fn press(state: &mut State, vault: &Workspace, keys: &str) {
     for key in keys.chars() {
         let code = match key {
             '\n' => KeyCode::Enter,
+            '\t' => KeyCode::Tab,
             '\x1b' => KeyCode::Esc,
             ch => KeyCode::Char(ch),
         };
@@ -44,12 +45,25 @@ pub(super) fn projected_screen(
 }
 
 #[cfg(target_os = "linux")]
+pub(super) fn wait_for_calendar(state: &mut State, vault: &mut Workspace) {
+    let deadline = std::time::Instant::now() + Duration::from_secs(3);
+    state.sync_calendar_demand(vault);
+    while std::time::Instant::now() < deadline {
+        if state.poll_calendar(vault) {
+            return;
+        }
+        std::thread::sleep(Duration::from_millis(4));
+    }
+    panic!("calendar reply did not arrive");
+}
+
+#[cfg(target_os = "linux")]
 #[test]
 fn daemon_calendar_uses_the_same_rows_for_render_selection_and_refresh() -> Result<()> {
     use std::{os::unix::net::UnixListener, thread};
 
     use mcbtodo_domain::time::DateSpan;
-    use mcbtodo_protocol::{Request, Response, wire};
+    use mcbtodo_protocol::{Request, wire};
 
     let home = tempfile::tempdir()?;
     let paths = WorkspacePaths::from_home(home.path().to_path_buf());
@@ -63,6 +77,7 @@ fn daemon_calendar_uses_the_same_rows_for_render_selection_and_refresh() -> Resu
             id: "40000000-0000-4000-8000-000000000001".parse()?,
             title: title.into(),
             kind: CalendarKind::Event,
+            occurrence_key: None,
             busy: true,
             occurrence: Occurrence::Span(Span::DateSpan(DateSpan::new(date, date)?)),
         })
@@ -77,10 +92,10 @@ fn daemon_calendar_uses_the_same_rows_for_render_selection_and_refresh() -> Resu
             stream.set_read_timeout(Some(Duration::from_secs(1)))?;
             assert!(matches!(
                 wire::read(&mut stream)?,
-                Request::Calendar { start: from, through: to, timezone }
+                Request::CalendarStream { start: from, through: to, timezone }
                     if from == start && to == through && timezone == "UTC"
             ));
-            wire::write(&mut stream, &Response::Calendar { items })?;
+            wire::write_calendar(&mut stream, items)?;
         }
         Ok(())
     });
@@ -88,17 +103,20 @@ fn daemon_calendar_uses_the_same_rows_for_render_selection_and_refresh() -> Resu
     let mut vault = Workspace::daemon(vault.timezone(), paths);
     state.anchor = Some(start);
     state.switch(View::Agenda, &vault);
+    wait_for_calendar(&mut state, &mut vault);
     assert!(screen(&state, &vault, 80, 16).contains("Earlier occurrence"));
     press(&mut state, &vault, "j");
     assert_eq!(state.selected_focus(&vault), Some(second_focus));
     assert!(screen(&state, &vault, 40, 6).contains("Second occurrence"));
 
     state.reload(&root, &mut vault);
+    wait_for_calendar(&mut state, &mut vault);
     assert_eq!(state.row, 0);
     assert_eq!(state.selected_focus(&vault), Some(second_focus));
     peer.join().expect("test calendar peer panicked")?;
 
     state.reload(&root, &mut vault);
+    wait_for_calendar(&mut state, &mut vault);
     assert!(screen(&state, &vault, 80, 16).contains("Start mcbtodo-daemon"));
     assert_eq!(state.selected_focus(&vault), None);
     press(&mut state, &vault, "hl");
@@ -1211,7 +1229,7 @@ fn short_graph_shows_edge_actions_and_keeps_the_target_visible() {
 #[test]
 fn graph_shortcut_uses_the_highlighted_work_unit_and_keeps_the_date_range() {
     let vault = fixture();
-    let mapping = "30000000-0000-4000-8000-000000000002".parse().unwrap();
+    let mapping: Id = "30000000-0000-4000-8000-000000000002".parse().unwrap();
     let previously_focused = "30000000-0000-4000-8000-000000000001".parse().unwrap();
     for view_key in ['d', 'a', 'l'] {
         let mut state = State::new("2026-11-24".parse().unwrap());
@@ -1785,5 +1803,1366 @@ fn graph_opens_the_selected_daemon_work_unit_absent_from_local_snapshot() -> Res
         state.message
     );
     peer.join().unwrap()?;
+    Ok(())
+}
+
+#[test]
+fn month_enter_to_agenda_returns_to_month_with_date_and_visible_hint() {
+    let vault = fixture();
+    let start_day = "2026-11-24".parse().unwrap();
+    let selected_day = "2026-11-25".parse().unwrap();
+    let mut state = State::new(start_day);
+
+    press(&mut state, &vault, "l");
+    assert_eq!(state.view, View::Month);
+    assert_eq!(state.day, selected_day);
+    let month_before = screen(&state, &vault, 84, 16);
+    assert!(!month_before.contains("Esc Month"), "{month_before}");
+
+    assert_eq!(
+        state.handle(KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE), &vault),
+        Action::Continue
+    );
+    assert_eq!(state.view, View::Agenda);
+    assert_eq!(state.day, selected_day);
+
+    let wide = screen(&state, &vault, 84, 16);
+    assert!(
+        wide.lines().last().unwrap().contains("Esc Month"),
+        "expected visible Esc Month hint in wide Agenda footer:\n{wide}"
+    );
+    let compact = screen(&state, &vault, 34, 8);
+    assert!(
+        compact.lines().last().unwrap().contains("Esc Month"),
+        "expected visible Esc Month hint in compact Agenda footer:\n{compact}"
+    );
+    let narrow = screen(&state, &vault, 24, 6);
+    let narrow_footer = narrow.lines().last().unwrap();
+    assert!(
+        narrow_footer.contains("Esc Month") && narrow_footer.contains("g Graph"),
+        "expected Esc Month and Graph shortcut in narrow Agenda footer:\n{narrow}"
+    );
+
+    // Move inside Agenda (including peeking at the next day), then Esc must return to Month on selected_day.
+    press(&mut state, &vault, "jl");
+    assert_eq!(state.view, View::Agenda);
+    assert_eq!(state.day.to_string(), "2026-11-26");
+
+    assert_eq!(
+        state.handle(KeyEvent::new(KeyCode::Esc, KeyModifiers::NONE), &vault),
+        Action::Continue
+    );
+    assert_eq!(state.view, View::Month);
+    assert_eq!(state.day, selected_day);
+    let month_after = screen(&state, &vault, 84, 16);
+    assert!(month_after.contains("Month  2026-11-25"), "{month_after}");
+    assert!(!month_after.contains("Esc Month"), "{month_after}");
+
+    // Another Esc at the root Month view must never exit.
+    assert_eq!(
+        state.handle(KeyEvent::new(KeyCode::Esc, KeyModifiers::NONE), &vault),
+        Action::Continue
+    );
+    assert_eq!(state.view, View::Month);
+    assert_eq!(state.day, selected_day);
+}
+
+#[test]
+fn week_enter_day_enter_agenda_returns_layer_by_layer_preserving_date_and_focus() {
+    let (dir, _) = writable_project();
+    let calendar_dir = dir.path().join("calendar");
+    std::fs::create_dir_all(&calendar_dir).unwrap();
+    std::fs::write(
+        calendar_dir.join("morning.md"),
+        r#"---
+schema: mcbtodo.calendar-event/v1
+id: 40000000-0000-4000-8000-000000000021
+when:
+  kind: date_time_span
+  start: "2026-11-25T09:00:00+08:00"
+  end: "2026-11-25T10:00:00+08:00"
+  timezone: Asia/Shanghai
+availability: busy
+---
+# Morning standup
+"#,
+    )
+    .unwrap();
+    std::fs::write(
+        calendar_dir.join("review.md"),
+        r#"---
+schema: mcbtodo.calendar-event/v1
+id: 40000000-0000-4000-8000-000000000022
+when:
+  kind: date_time_span
+  start: "2026-11-25T14:00:00+08:00"
+  end: "2026-11-25T15:30:00+08:00"
+  timezone: Asia/Shanghai
+availability: free
+---
+# Afternoon review
+"#,
+    )
+    .unwrap();
+    let vault = Workspace::load(dir.path(), "Asia/Shanghai".parse().unwrap()).unwrap();
+    let target_day = "2026-11-25".parse().unwrap();
+    let mut state = State::new(target_day);
+
+    press(&mut state, &vault, " uwj");
+    assert_eq!(state.view, View::Week);
+    assert_eq!(state.day, target_day);
+    let week_hour = state.week_hour;
+    assert_eq!(week_hour, 1);
+
+    // Week -> Enter -> Day
+    assert_eq!(
+        state.handle(KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE), &vault),
+        Action::Continue
+    );
+    assert_eq!(state.view, View::Day);
+    assert_eq!(state.day, target_day);
+    assert!(
+        state
+            .source(&vault)
+            .unwrap()
+            .unwrap()
+            .ends_with("review.md")
+    );
+    let day_wide = screen(&state, &vault, 84, 16);
+    assert!(
+        day_wide.lines().last().unwrap().contains("Esc Week"),
+        "expected Esc Week hint in drilled-down Day footer:\n{day_wide}"
+    );
+    let day_narrow = screen(&state, &vault, 24, 6);
+    assert!(
+        day_narrow.lines().last().unwrap().contains("Esc Week"),
+        "expected Esc Week hint in narrow Day footer:\n{day_narrow}"
+    );
+
+    // Move focus inside Day, then Day -> Enter -> Agenda
+    press(&mut state, &vault, "j");
+    let day_row = state.row;
+    let day_focus = state.selected_focus(&vault).unwrap();
+    assert!(
+        state
+            .source(&vault)
+            .unwrap()
+            .unwrap()
+            .ends_with("mapping.md")
+    );
+
+    assert_eq!(
+        state.handle(KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE), &vault),
+        Action::Continue
+    );
+    assert_eq!(state.view, View::Agenda);
+    assert_eq!(state.day, target_day);
+    let agenda_wide = screen(&state, &vault, 84, 16);
+    assert!(
+        agenda_wide.lines().last().unwrap().contains("Esc Day"),
+        "expected Esc Day hint in drilled-down Agenda footer:\n{agenda_wide}"
+    );
+    let agenda_narrow = screen(&state, &vault, 24, 6);
+    assert!(
+        agenda_narrow.lines().last().unwrap().contains("Esc Day"),
+        "expected Esc Day hint in narrow Agenda footer:\n{agenda_narrow}"
+    );
+
+    // Move selection in Agenda before stepping back.
+    press(&mut state, &vault, "k");
+
+    // First Esc: Agenda -> Day, preserving Day date and row focus.
+    assert_eq!(
+        state.handle(KeyEvent::new(KeyCode::Esc, KeyModifiers::NONE), &vault),
+        Action::Continue
+    );
+    assert_eq!(state.view, View::Day);
+    assert_eq!(state.day, target_day);
+    assert_eq!(state.row, day_row);
+    assert_eq!(state.selected_focus(&vault), Some(day_focus));
+    assert!(
+        screen(&state, &vault, 84, 16)
+            .lines()
+            .last()
+            .unwrap()
+            .contains("Esc Week")
+    );
+
+    // Second Esc: Day -> Week, preserving Week date and hour focus.
+    assert_eq!(
+        state.handle(KeyEvent::new(KeyCode::Esc, KeyModifiers::NONE), &vault),
+        Action::Continue
+    );
+    assert_eq!(state.view, View::Week);
+    assert_eq!(state.day, target_day);
+    assert_eq!(state.week_hour, week_hour);
+    assert!(
+        !screen(&state, &vault, 84, 16)
+            .lines()
+            .last()
+            .unwrap()
+            .contains("Esc ")
+    );
+
+    // Third Esc at Week must be a harmless no-op and never quit.
+    assert_eq!(
+        state.handle(KeyEvent::new(KeyCode::Esc, KeyModifiers::NONE), &vault),
+        Action::Continue
+    );
+    assert_eq!(state.view, View::Week);
+    assert_eq!(state.day, target_day);
+    assert_eq!(state.week_hour, week_hour);
+}
+
+#[test]
+fn week_enter_after_prior_agenda_visit_does_not_drift_to_stale_day() {
+    let vault = fixture();
+    let mut state = State::new("2026-11-25".parse().unwrap());
+
+    // Visit Agenda on 2026-11-25, return to Month, then switch to Week and move to 2026-11-26.
+    press(&mut state, &vault, "\n\x1b uwl");
+    assert_eq!(state.view, View::Week);
+    assert_eq!(state.day.to_string(), "2026-11-26");
+
+    press(&mut state, &vault, "\n");
+    assert_eq!(state.view, View::Day);
+    assert_eq!(state.day.to_string(), "2026-11-26");
+
+    press(&mut state, &vault, "\x1b");
+    assert_eq!(state.view, View::Week);
+    assert_eq!(state.day.to_string(), "2026-11-26");
+}
+
+#[test]
+fn direct_agenda_esc_resets_row_without_switching_views_or_exiting_and_hides_back_hint() {
+    let vault = fixture();
+    let day = "2026-11-25".parse().unwrap();
+
+    for entry_keys in [" ua", ":view agenda\n"] {
+        let mut state = State::new(day);
+        press(&mut state, &vault, entry_keys);
+        assert_eq!(state.view, View::Agenda, "{entry_keys:?}");
+        let wide = screen(&state, &vault, 84, 16);
+        let footer = wide.lines().last().unwrap();
+        assert!(!footer.contains("Esc "), "{entry_keys:?}\n{wide}");
+
+        press(&mut state, &vault, "j");
+        assert!(state.row > 0, "{entry_keys:?}");
+        assert_eq!(
+            state.handle(KeyEvent::new(KeyCode::Esc, KeyModifiers::NONE), &vault),
+            Action::Continue
+        );
+        assert_eq!(state.view, View::Agenda, "{entry_keys:?}");
+        assert_eq!(state.row, 0, "{entry_keys:?}");
+
+        assert_eq!(
+            state.handle(KeyEvent::new(KeyCode::Esc, KeyModifiers::NONE), &vault),
+            Action::Continue
+        );
+        assert_eq!(state.view, View::Agenda, "{entry_keys:?}");
+        assert_eq!(state.day, day, "{entry_keys:?}");
+    }
+}
+
+#[test]
+fn date_range_selection_esc_clears_anchor_before_returning_to_origin_view() {
+    let vault = fixture();
+    let range_start = "2026-11-24".parse().unwrap();
+    let range_end = "2026-11-25".parse().unwrap();
+    let mut state = State::new(range_start);
+
+    press(&mut state, &vault, "vl\n");
+    assert_eq!(state.view, View::Agenda);
+    assert_eq!(state.selected_range(), (range_start, range_end));
+    assert_eq!(state.anchor, Some(range_start));
+    let selecting = screen(&state, &vault, 84, 16);
+    assert!(
+        selecting.lines().last().unwrap().contains("Esc clear"),
+        "expected Esc clear while range selection is active:\n{selecting}"
+    );
+
+    press(&mut state, &vault, "j");
+    assert!(state.row > 0);
+
+    // First Esc clears the date-range anchor and stays in Agenda.
+    assert_eq!(
+        state.handle(KeyEvent::new(KeyCode::Esc, KeyModifiers::NONE), &vault),
+        Action::Continue
+    );
+    assert_eq!(state.view, View::Agenda);
+    assert_eq!(state.anchor, None);
+    assert_eq!(state.row, 0);
+    assert_eq!(state.selected_range(), (range_end, range_end));
+    let cleared = screen(&state, &vault, 84, 16);
+    assert!(
+        cleared.lines().last().unwrap().contains("Esc Month"),
+        "expected Esc Month after clearing range selection:\n{cleared}"
+    );
+
+    // Second Esc returns to Month on the selected day.
+    assert_eq!(
+        state.handle(KeyEvent::new(KeyCode::Esc, KeyModifiers::NONE), &vault),
+        Action::Continue
+    );
+    assert_eq!(state.view, View::Month);
+    assert_eq!(state.day, range_end);
+    assert_eq!(state.anchor, None);
+}
+
+#[test]
+fn overlays_manual_view_switches_and_custom_keymaps_preserve_esc_precedence_and_clear_stale_back_stack()
+ {
+    let vault = fixture();
+    let start_day = "2026-11-24".parse().unwrap();
+    let selected_day = "2026-11-25".parse().unwrap();
+    let mut state = State::new(start_day);
+    state.keymap = keymap::Keymap::from_test_config(
+        "[keys]\nspace = 'M'\nhelp = '!'\ncommand = ';'\nmove_left = 'H'\nmove_down = 'J'\n\
+         move_up = 'K'\nmove_right = 'L'\nselect = 'S'\nedit = 'E'\nview_week = '2'\n\
+         view_day = '3'\nview_agenda = '4'\n",
+    );
+
+    // Move with custom key and drill down Month -> Agenda.
+    press(&mut state, &vault, "L\n");
+    assert_eq!(state.view, View::Agenda);
+    assert_eq!(state.day, selected_day);
+    let agenda = screen(&state, &vault, 92, 16);
+    let footer = agenda.lines().last().unwrap();
+    assert!(
+        footer.contains("Esc Month")
+            && footer.contains("HL date")
+            && footer.contains("JK entry")
+            && footer.contains("E edit")
+            && footer.contains("M menu"),
+        "expected drilled-down Agenda footer to combine Esc Month with custom keymap:\n{agenda}"
+    );
+
+    // Overlays opened from a drilled-down view consume Esc first without popping the back stack.
+    press(&mut state, &vault, "M");
+    assert!(matches!(state.overlay, Overlay::Space(_)));
+    press(&mut state, &vault, "\x1b");
+    assert!(matches!(state.overlay, Overlay::None));
+    assert_eq!(state.view, View::Agenda);
+
+    press(&mut state, &vault, ";");
+    assert!(matches!(state.overlay, Overlay::Command { .. }));
+    press(&mut state, &vault, "\x1b");
+    assert!(matches!(state.overlay, Overlay::None));
+    assert_eq!(state.view, View::Agenda);
+
+    press(&mut state, &vault, "!");
+    assert!(matches!(state.overlay, Overlay::Help(_)));
+    let help = screen(&state, &vault, 96, 36);
+    assert!(help.contains("Esc clears selection"), "{help}");
+    assert!(help.contains("Esc returns to previous view"), "{help}");
+    press(&mut state, &vault, "\x1b");
+    assert!(matches!(state.overlay, Overlay::None));
+    assert_eq!(state.view, View::Agenda);
+
+    // Custom select key sets anchor; Esc clears anchor first, then second Esc returns to Month.
+    press(&mut state, &vault, "S");
+    assert_eq!(state.anchor, Some(selected_day));
+    press(&mut state, &vault, "\x1b");
+    assert_eq!(state.anchor, None);
+    assert_eq!(state.view, View::Agenda);
+    press(&mut state, &vault, "\x1b");
+    assert_eq!(state.view, View::Month);
+    assert_eq!(state.day, selected_day);
+
+    // Manual view switch via custom menu clears the drill-down return stack.
+    press(&mut state, &vault, "\nMu2");
+    assert_eq!(state.view, View::Week);
+    press(&mut state, &vault, "\x1b");
+    assert_eq!(state.view, View::Week);
+
+    // Manual :view command from a drilled-down Day clears the return stack and removes the back hint.
+    press(&mut state, &vault, "\n");
+    assert_eq!(state.view, View::Day);
+    press(&mut state, &vault, ";view agenda\n");
+    assert_eq!(state.view, View::Agenda);
+    assert!(
+        !screen(&state, &vault, 92, 16)
+            .lines()
+            .last()
+            .unwrap()
+            .contains("Esc ")
+    );
+    press(&mut state, &vault, "\x1b");
+    assert_eq!(state.view, View::Agenda);
+
+    // Jumping to Graph from a drilled-down Day clears the return stack.
+    press(&mut state, &vault, "Mu2\n");
+    assert_eq!(state.view, View::Day);
+    let mapping: Id = "30000000-0000-4000-8000-000000000002".parse().unwrap();
+    let row = state
+        .row_ids(&vault)
+        .iter()
+        .position(|&id| id == mapping)
+        .unwrap();
+    state.row = row;
+    press(&mut state, &vault, "g");
+    assert_eq!(state.view, View::Graph);
+    press(&mut state, &vault, "Mu3");
+    assert_eq!(state.view, View::Day);
+    press(&mut state, &vault, "\x1b");
+    assert_eq!(state.view, View::Day);
+}
+
+fn calendar_pane_fixture() -> (tempfile::TempDir, Workspace) {
+    let dir = tempfile::tempdir().unwrap();
+    let project_dir = dir.path().join("projects/phase3");
+    let tasks_dir = project_dir.join("tasks");
+    let calendar_dir = dir.path().join("calendar");
+    std::fs::create_dir_all(&tasks_dir).unwrap();
+    std::fs::create_dir_all(&calendar_dir).unwrap();
+    std::fs::write(
+        project_dir.join("project.md"),
+        r#"---
+schema: mcbtodo.project/v1
+id: 10000000-0000-4000-8000-000000000058
+status: active
+active_period:
+  kind: date_span
+  start: 2026-11-20
+  through: 2026-12-15
+deadline:
+  kind: date
+  value: 2026-11-29
+---
+# 日历工作区 Phase 3
+"#,
+    )
+    .unwrap();
+    let template_id: Id = "20000000-0000-4000-8000-000000000099".parse().unwrap();
+    let occurrence_date: NaiveDate = "2026-11-29".parse().unwrap();
+    let occurrence_id = mcbtodo_domain::TaskOccurrence {
+        template_id,
+        date: occurrence_date,
+    }
+    .id();
+    std::fs::write(
+        tasks_dir.join("daily-template.md"),
+        format!(
+            r#"---
+schema: mcbtodo.task/v1
+id: {template_id}
+project_id: 10000000-0000-4000-8000-000000000058
+status: todo
+recurrence:
+  start: "2026-11-29"
+  through: "2026-11-29"
+  frequency: daily
+  interval: 1
+  dst:
+    gap: skip
+    fold: earlier
+---
+# 每日核对模板
+"#
+        ),
+    )
+    .unwrap();
+    std::fs::write(
+        tasks_dir.join("daily-check.md"),
+        format!(
+            r#"---
+schema: mcbtodo.task/v1
+id: {occurrence_id}
+project_id: 10000000-0000-4000-8000-000000000058
+status: todo
+occurrence:
+  template_id: {template_id}
+  date: "2026-11-29"
+---
+# 核对未定时任务 Checklist
+"#
+        ),
+    )
+    .unwrap();
+    std::fs::write(
+        calendar_dir.join("standup.md"),
+        r#"---
+schema: mcbtodo.calendar-event/v1
+id: 40000000-0000-4000-8000-000000000058
+when:
+  kind: date_time_span
+  start: "2026-11-29T09:30:00+08:00"
+  end: "2026-11-29T10:30:00+08:00"
+  timezone: Asia/Shanghai
+availability: busy
+---
+# 今日站会 Standup
+"#,
+    )
+    .unwrap();
+    std::fs::write(
+        calendar_dir.join("cross-month.md"),
+        r#"---
+schema: mcbtodo.calendar-event/v1
+id: 40000000-0000-4000-8000-000000000059
+when:
+  kind: date_span
+  start: 2026-11-29
+  through: 2026-12-01
+availability: busy
+---
+# 跨月里程碑 Review
+"#,
+    )
+    .unwrap();
+    std::fs::write(
+        calendar_dir.join("dec-sync.md"),
+        r#"---
+schema: mcbtodo.calendar-event/v1
+id: 40000000-0000-4000-8000-000000000060
+when:
+  kind: date_time_span
+  start: "2026-12-01T14:00:00+08:00"
+  end: "2026-12-01T15:30:00+08:00"
+  timezone: Asia/Shanghai
+availability: busy
+---
+# 架构评审 Sync
+"#,
+    )
+    .unwrap();
+    std::fs::write(
+        calendar_dir.join("nov-busy.md"),
+        r#"---
+schema: mcbtodo.calendar-event/v1
+id: 40000000-0000-4000-8000-000000000061
+when:
+  kind: date_span
+  start: 2026-11-25
+  through: 2026-11-25
+availability: busy
+---
+# 校园活动 Campus
+"#,
+    )
+    .unwrap();
+    let vault = Workspace::load(dir.path(), chrono_tz::Asia::Shanghai).unwrap();
+    (dir, vault)
+}
+
+fn render_buffer(
+    state: &State,
+    vault: &Workspace,
+    width: u16,
+    height: u16,
+    palette: TuiTheme,
+) -> ratatui::buffer::Buffer {
+    let model = session::present(state, vault);
+    let mut terminal = Terminal::new(TestBackend::new(width, height)).unwrap();
+    terminal
+        .draw(|frame| render::draw(frame, &model, theme::Theme::with_palette(palette)))
+        .unwrap()
+        .buffer
+        .clone()
+}
+
+fn buffer_text(buffer: &ratatui::buffer::Buffer) -> String {
+    (0..buffer.area.height)
+        .map(|y| {
+            let mut line = String::new();
+            let mut x = 0;
+            while x < buffer.area.width {
+                let symbol = buffer[(x, y)].symbol();
+                line.push_str(symbol);
+                x += ratatui::text::Span::raw(symbol).width().max(1) as u16;
+            }
+            line
+        })
+        .collect::<Vec<_>>()
+        .join("\n")
+}
+
+#[test]
+fn month_home_wide_renders_date_bar_calendar_and_grouped_day_agenda_at_100x30_and_110x52() {
+    let (_dir, vault) = calendar_pane_fixture();
+    let today: NaiveDate = "2026-11-29".parse().unwrap();
+    let mut state = State::new(today);
+    state.today = today;
+
+    let wide_100 = screen(&state, &vault, 100, 30);
+    assert!(wide_100.contains("2026-11-29 Sun"), "{wide_100}");
+    assert!(wide_100.contains("[t Today]"), "{wide_100}");
+    assert!(
+        wide_100.contains("Day(d)")
+            && wide_100.contains("Week(w)")
+            && wide_100.contains("[Month(m)]"),
+        "{wide_100}"
+    );
+    assert!(wide_100.contains("▶2026-11"), "{wide_100}");
+    assert!(wide_100.contains(">[29*]"), "{wide_100}");
+    assert!(wide_100.contains("Agenda · 2026-11-29 Sun"), "{wide_100}");
+    // Timed, All-day, untimed tasks & deadlines, and ongoing active periods are clearly separated.
+    assert!(wide_100.contains("Timed"), "{wide_100}");
+    assert!(
+        wide_100.contains("09:30–10:30  今日站会 Standup"),
+        "{wide_100}"
+    );
+    assert!(wide_100.contains("All-day"), "{wide_100}");
+    assert!(wide_100.contains("跨月里程碑 Review"), "{wide_100}");
+    assert!(wide_100.contains("Tasks & Due"), "{wide_100}");
+    assert!(wide_100.contains("[task] 核对未定时任务"), "{wide_100}");
+    assert!(wide_100.contains("[due] 日历工作区 Phase 3"), "{wide_100}");
+    assert!(wide_100.contains("Ongoing"), "{wide_100}");
+    assert!(
+        wide_100.contains("[active] 日历工作区 Phase 3"),
+        "{wide_100}"
+    );
+
+    // 110x52 adds the optional Scope rail alongside Month and Day Agenda.
+    let wide_110 = screen(&state, &vault, 110, 52);
+    assert!(wide_110.contains("Scope"), "{wide_110}");
+    assert!(wide_110.contains("Summary"), "{wide_110}");
+    assert!(wide_110.contains("Agenda · 2026-11-29 Sun"), "{wide_110}");
+
+    // Move to 2026-11-25 and switch Day / Week / Month within 3 keys preserving selected date.
+    press(&mut state, &vault, "hhhh");
+    let target: NaiveDate = "2026-11-25".parse().unwrap();
+    assert_eq!(state.day, target);
+    let moved = screen(&state, &vault, 100, 30);
+    assert!(moved.contains("校园活动 Campus"), "{moved}");
+    assert!(moved.contains(">25*"), "{moved}");
+    assert!(moved.contains("[29*]"), "{moved}");
+
+    press(&mut state, &vault, " ud");
+    assert_eq!(state.view, View::Day);
+    assert_eq!(state.day, target);
+    let day_screen = screen(&state, &vault, 100, 30);
+    assert!(day_screen.contains("[Day(d)]"), "{day_screen}");
+    assert!(day_screen.contains("2026-11-25 Wed"), "{day_screen}");
+
+    press(&mut state, &vault, " uw");
+    assert_eq!(state.view, View::Week);
+    assert_eq!(state.day, target);
+    let week_screen = screen(&state, &vault, 100, 30);
+    assert!(week_screen.contains("[Week(w)]"), "{week_screen}");
+    assert!(week_screen.contains("2026-11-25 Wed"), "{week_screen}");
+
+    press(&mut state, &vault, " um");
+    assert_eq!(state.view, View::Month);
+    assert_eq!(state.day, target);
+    let back_month = screen(&state, &vault, 100, 30);
+    assert!(back_month.contains("[Month(m)]"), "{back_month}");
+    assert!(back_month.contains("2026-11-25 Wed"), "{back_month}");
+
+    // `t` jumps to today via the shared Command::Today path.
+    press(&mut state, &vault, "t");
+    assert_eq!(
+        state.day,
+        chrono::Utc::now()
+            .with_timezone(&vault.timezone())
+            .date_naive()
+    );
+}
+
+#[test]
+fn week_day_agenda_detail_and_range_selection_preserve_esc_precedence() {
+    let (_dir, vault) = calendar_pane_fixture();
+    let dec1: NaiveDate = "2026-12-01".parse().unwrap();
+    let mut state = State::new(dec1);
+    state.today = "2026-11-29".parse().unwrap();
+
+    // Week -> Enter -> Day -> Enter -> Agenda -> j -> Enter -> Detail -> Esc x3 -> Week.
+    press(&mut state, &vault, " uw\n\nj\n");
+    assert_eq!(state.view, View::Agenda);
+    assert!(state.calendar_detail.is_some());
+    assert_eq!(
+        state.selected_document(&vault).unwrap().to_string(),
+        "40000000-0000-4000-8000-000000000059"
+    );
+    assert!(
+        state
+            .source(&vault)
+            .unwrap()
+            .unwrap()
+            .ends_with("cross-month.md")
+    );
+    let detail = screen(&state, &vault, 100, 30);
+    assert!(detail.contains("跨月里程碑 Review"), "{detail}");
+    assert!(
+        detail.lines().last().unwrap().contains("Esc Agenda"),
+        "{detail}"
+    );
+
+    press(&mut state, &vault, "\x1b");
+    assert!(state.calendar_detail.is_none());
+    assert_eq!(state.view, View::Agenda);
+    assert_eq!(state.row, 1);
+
+    press(&mut state, &vault, "\x1b");
+    assert_eq!(state.view, View::Day);
+    assert_eq!(state.day, dec1);
+
+    press(&mut state, &vault, "\x1b");
+    assert_eq!(state.view, View::Week);
+    assert_eq!(state.day, dec1);
+
+    // Date-range selection inside Month -> Agenda -> Detail: Esc closes Detail -> clears anchor -> returns to Month.
+    let mut range_state = State::new("2026-11-30".parse().unwrap());
+    range_state.today = "2026-11-29".parse().unwrap();
+    press(&mut range_state, &vault, "vl\n\n");
+    assert_eq!(range_state.view, View::Agenda);
+    assert!(range_state.calendar_detail.is_some());
+    assert_eq!(range_state.anchor, Some("2026-11-30".parse().unwrap()));
+
+    // First Esc closes Detail, keeping range anchor intact.
+    press(&mut range_state, &vault, "\x1b");
+    assert!(range_state.calendar_detail.is_none());
+    assert_eq!(range_state.anchor, Some("2026-11-30".parse().unwrap()));
+    assert_eq!(range_state.view, View::Agenda);
+
+    // Second Esc clears range anchor, staying in Agenda.
+    press(&mut range_state, &vault, "\x1b");
+    assert_eq!(range_state.anchor, None);
+    assert_eq!(range_state.view, View::Agenda);
+
+    // Third Esc returns to Month on 2026-12-01.
+    press(&mut range_state, &vault, "\x1b");
+    assert_eq!(range_state.view, View::Month);
+    assert_eq!(range_state.day, dec1);
+}
+
+#[test]
+fn month_distinguishes_today_selected_and_scheduled_in_monochrome_high_contrast_and_default() {
+    use ratatui::style::{Color, Modifier};
+
+    let (_dir, vault) = calendar_pane_fixture();
+    let today: NaiveDate = "2026-11-29".parse().unwrap();
+
+    // Case 1: Today + Selected + Scheduled all coincide on 2026-11-29.
+    let mut state = State::new(today);
+    state.today = today;
+    for palette in [
+        TuiTheme::Default,
+        TuiTheme::HighContrast,
+        TuiTheme::Monochrome,
+    ] {
+        let buffer = render_buffer(&state, &vault, 100, 30, palette);
+        let text = buffer_text(&buffer);
+        assert!(text.contains(">[29*]"), "{palette:?}\n{text}");
+        assert!(text.contains(" 25*"), "{palette:?}\n{text}");
+        assert!(text.contains(" 10 "), "{palette:?}\n{text}");
+        assert!(
+            text.contains("2026-11-29 Sun · Today"),
+            "{palette:?}\n{text}"
+        );
+        if palette == TuiTheme::Monochrome {
+            assert!(
+                buffer
+                    .content
+                    .iter()
+                    .all(|cell| cell.fg == Color::Reset && cell.bg == Color::Reset),
+                "NO_COLOR monochrome must not emit foreground or background colors"
+            );
+            // Locate the coinciding cell `>[29*]` and verify REVERSED + BOLD + UNDERLINED.
+            let found = (0..buffer.area.height).any(|y| {
+                (0..buffer.area.width.saturating_sub(5)).any(|x| {
+                    let slice: String = (0..6).map(|dx| buffer[(x + dx, y)].symbol()).collect();
+                    slice == ">[29*]"
+                        && buffer[(x, y)].modifier.contains(Modifier::REVERSED)
+                        && buffer[(x, y)].modifier.contains(Modifier::BOLD)
+                        && buffer[(x, y)].modifier.contains(Modifier::UNDERLINED)
+                })
+            });
+            assert!(
+                found,
+                "coinciding today+selected+scheduled cell must carry REVERSED|BOLD|UNDERLINED in monochrome:\n{text}"
+            );
+        }
+    }
+
+    // Case 2: Move selection to 2026-11-25 so Selected+Scheduled (>25*) is separate from Today+Scheduled ([29*]).
+    press(&mut state, &vault, "hhhh");
+    let mono = render_buffer(&state, &vault, 100, 30, TuiTheme::Monochrome);
+    let mono_text = buffer_text(&mono);
+    assert!(mono_text.contains(">25*"), "{mono_text}");
+    assert!(mono_text.contains("[29*]"), "{mono_text}");
+    assert!(mono_text.contains(" 26."), "{mono_text}");
+    assert!(mono_text.contains(" 10 "), "{mono_text}");
+
+    // Case 3: Compact 28x6 monochrome also keeps Today ([T]), Selected (›), and Scheduled (*) distinct.
+    state.set_day(today);
+    let narrow = render_buffer(&state, &vault, 28, 6, TuiTheme::Monochrome);
+    let narrow_text = buffer_text(&narrow);
+    assert!(narrow_text.contains("Sun 29* [T]"), "{narrow_text}");
+    assert!(
+        narrow
+            .content
+            .iter()
+            .all(|cell| cell.fg == Color::Reset && cell.bg == Color::Reset)
+    );
+}
+
+#[test]
+fn cross_month_agenda_detail_menu_resize_reopen_and_layered_esc_return() {
+    let (_dir, vault) = calendar_pane_fixture();
+    let mut state = State::new("2026-11-30".parse().unwrap());
+    state.today = "2026-11-29".parse().unwrap();
+
+    // Cross month boundary from 2026-11-30 -> 2026-12-01.
+    press(&mut state, &vault, "l");
+    let dec1: NaiveDate = "2026-12-01".parse().unwrap();
+    assert_eq!(state.view, View::Month);
+    assert_eq!(state.day, dec1);
+    let month_110 = screen(&state, &vault, 110, 52);
+    assert!(month_110.contains("2026-12-01 Tue"), "{month_110}");
+    assert!(month_110.contains("架构评审 Sync"), "{month_110}");
+    assert!(month_110.contains("跨月里程碑 Review"), "{month_110}");
+
+    // Enter Agenda, move to the 2nd item (cross-month event), open Detail.
+    press(&mut state, &vault, "\nj");
+    assert_eq!(state.view, View::Agenda);
+    assert_eq!(state.day, dec1);
+    assert_eq!(state.row, 1);
+    let expected_focus = state.selected_focus(&vault).unwrap();
+    let expected_id = expected_focus.document_id();
+    assert_eq!(
+        expected_id.to_string(),
+        "40000000-0000-4000-8000-000000000059"
+    );
+
+    press(&mut state, &vault, "\n");
+    assert!(state.calendar_detail.is_some());
+    let detail_110 = screen(&state, &vault, 110, 52);
+    assert!(detail_110.contains("▶Detail · 2026-12-01"), "{detail_110}");
+    assert!(detail_110.contains("跨月里程碑 Review"), "{detail_110}");
+    assert!(
+        detail_110.contains("2026-11-29 → 2026-12-01"),
+        "{detail_110}"
+    );
+    assert!(
+        detail_110.contains("40000000-0000-4000-8000-000000000059"),
+        "{detail_110}"
+    );
+    assert!(
+        detail_110.lines().last().unwrap().contains("Esc Agenda"),
+        "{detail_110}"
+    );
+
+    // Open and close Space menu, Command prompt, and Help: Detail must remain open on the exact item.
+    for open_key in [" ", ":", "?"] {
+        press(&mut state, &vault, open_key);
+        assert!(!matches!(state.overlay, Overlay::None));
+        press(&mut state, &vault, "\x1b");
+        assert!(matches!(state.overlay, Overlay::None));
+        assert!(state.calendar_detail.is_some());
+        assert_eq!(state.day, dec1);
+        assert_eq!(state.selected_document(&vault), Some(expected_id));
+    }
+
+    // Dynamic resize: 110x52 -> 28x6 -> 110x52 preserves date, identity, focus, scroll, and back stack.
+    let detail_28 = screen(&state, &vault, 28, 6);
+    assert!(detail_28.contains("Detail  2026-12-01"), "{detail_28}");
+    assert!(detail_28.contains("跨月里程碑"), "{detail_28}");
+    assert!(
+        detail_28.lines().last().unwrap().contains("Esc Agenda"),
+        "{detail_28}"
+    );
+    // Scroll down in narrow Detail to verify UUID is reachable and borders stay aligned.
+    state.handle(KeyEvent::new(KeyCode::End, KeyModifiers::NONE), &vault);
+    let scrolled_28 = buffer_text(&render_buffer(&state, &vault, 28, 6, TuiTheme::Monochrome));
+    assert!(scrolled_28.contains("Esc -> Agenda"), "{scrolled_28}");
+    assert!(
+        scrolled_28
+            .lines()
+            .all(|line| ratatui::text::Span::raw(line).width() == 28),
+        "{scrolled_28}"
+    );
+    state.handle(KeyEvent::new(KeyCode::Home, KeyModifiers::NONE), &vault);
+
+    let detail_restored_110 = screen(&state, &vault, 110, 52);
+    assert!(
+        detail_restored_110.contains("跨月里程碑 Review"),
+        "{detail_restored_110}"
+    );
+    assert!(
+        detail_restored_110.contains("40000000-0000-4000-8000-000000000059"),
+        "{detail_restored_110}"
+    );
+
+    // Esc closes Detail -> Agenda keeps 2nd item focused.
+    press(&mut state, &vault, "\x1b");
+    assert!(state.calendar_detail.is_none());
+    assert_eq!(state.view, View::Agenda);
+    assert_eq!(state.day, dec1);
+    assert_eq!(state.row, 1);
+    assert_eq!(state.selected_focus(&vault), Some(expected_focus));
+
+    // Reopening Detail preserves date, identity, focus, and back target.
+    press(&mut state, &vault, "\n");
+    assert!(state.calendar_detail.is_some());
+    assert_eq!(state.day, dec1);
+    assert_eq!(state.selected_document(&vault), Some(expected_id));
+    assert_eq!(state.calendar_back_view(), Some(View::Month));
+
+    // Layered Esc return: Detail -> Agenda -> Month -> root no-op -> q exits.
+    press(&mut state, &vault, "\x1b");
+    assert!(state.calendar_detail.is_none());
+    assert_eq!(state.view, View::Agenda);
+    assert_eq!(state.row, 1);
+    assert_eq!(state.selected_focus(&vault), Some(expected_focus));
+
+    press(&mut state, &vault, "\x1b");
+    assert_eq!(state.view, View::Month);
+    assert_eq!(state.day, dec1);
+    assert_eq!(state.calendar_back_view(), None);
+    assert_eq!(state.calendar_focus, Some(expected_focus));
+    let restored_month = screen(&state, &vault, 110, 52);
+    assert!(
+        restored_month.contains("› * 跨月里程碑 Review"),
+        "{restored_month}"
+    );
+    for open in ["\t", "\n"] {
+        press(&mut state, &vault, open);
+        assert_eq!(state.view, View::Agenda);
+        assert_eq!(state.day, dec1);
+        assert_eq!(state.selected_focus(&vault), Some(expected_focus));
+        assert_eq!(state.calendar_back_view(), Some(View::Month));
+        press(&mut state, &vault, "\x1b");
+    }
+
+    // Extra Esc at root Month is a no-op; q quits cleanly.
+    assert_eq!(
+        state.handle(KeyEvent::new(KeyCode::Esc, KeyModifiers::NONE), &vault),
+        Action::Continue
+    );
+    assert_eq!(state.view, View::Month);
+    assert_eq!(
+        state.handle(
+            KeyEvent::new(KeyCode::Char('q'), KeyModifiers::NONE),
+            &vault
+        ),
+        Action::Quit
+    );
+}
+
+#[test]
+fn calendar_view_switch_uses_the_date_even_when_range_agenda_focus_is_on_another_day() {
+    let (_dir, vault) = calendar_pane_fixture();
+    let mut state = State::new("2026-11-29".parse().unwrap());
+    press(&mut state, &vault, "vll\n");
+    assert_eq!(state.view, View::Agenda);
+    let dec1: NaiveDate = "2026-12-01".parse().unwrap();
+    let earlier_row = state
+        .agenda(&vault)
+        .unwrap()
+        .iter()
+        .position(|entry| !entry.on_day(dec1, vault.timezone()))
+        .unwrap();
+    state.row = earlier_row;
+    for (keys, view) in [
+        (" ud", View::Day),
+        (" uw", View::Week),
+        (" um", View::Month),
+    ] {
+        press(&mut state, &vault, keys);
+        assert_eq!((state.view, state.day), (view, dec1));
+    }
+}
+
+#[test]
+fn narrow_28x6_pure_keyboard_drilldown_and_custom_keymap_return_hints() {
+    let (_dir, vault) = calendar_pane_fixture();
+    let mut state = State::new("2026-11-30".parse().unwrap());
+    state.today = "2026-11-29".parse().unwrap();
+    state.keymap = keymap::Keymap::from_test_config(
+        "[keys]\nmove_left = 'H'\nmove_down = 'J'\nmove_up = 'K'\nmove_right = 'L'\nhelp = '!'\n",
+    );
+
+    press(&mut state, &vault, "L");
+    assert_eq!(state.day.to_string(), "2026-12-01");
+    let month_28 = buffer_text(&render_buffer(&state, &vault, 28, 6, TuiTheme::Monochrome));
+    assert!(month_28.contains("Tue 01*"), "{month_28}");
+    assert!(!month_28.contains("Esc "), "{month_28}");
+
+    press(&mut state, &vault, "\nJ");
+    assert_eq!(state.view, View::Agenda);
+    assert_eq!(state.row, 1);
+    let agenda_28 = buffer_text(&render_buffer(&state, &vault, 28, 6, TuiTheme::Monochrome));
+    let agenda_footer = agenda_28.lines().last().unwrap();
+    assert!(
+        agenda_footer.contains("Esc Month") && agenda_footer.contains('!'),
+        "{agenda_28}"
+    );
+
+    press(&mut state, &vault, "\n");
+    assert!(state.calendar_detail.is_some());
+    let detail_28 = buffer_text(&render_buffer(&state, &vault, 28, 6, TuiTheme::Monochrome));
+    let detail_footer = detail_28.lines().last().unwrap();
+    assert!(
+        detail_footer.contains("Esc Agenda")
+            && detail_footer.contains("JK scroll")
+            && detail_footer.contains('!'),
+        "{detail_28}"
+    );
+
+    press(&mut state, &vault, "\x1b\x1b\x1b");
+    assert_eq!(state.view, View::Month);
+    assert_eq!(state.day.to_string(), "2026-12-01");
+    assert_eq!(
+        state.handle(
+            KeyEvent::new(KeyCode::Char('q'), KeyModifiers::NONE),
+            &vault
+        ),
+        Action::Quit
+    );
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+fn daemon_month_to_agenda_and_detail_reuses_month_projection_without_extra_ipc() -> Result<()> {
+    use std::{os::unix::net::UnixListener, thread};
+
+    use mcbtodo_domain::time::{DateSpan, DateTimeSpan};
+    use mcbtodo_protocol::{Request, wire};
+
+    let home = tempfile::tempdir()?;
+    let paths = WorkspacePaths::from_home(home.path().to_path_buf());
+    paths.initialize()?;
+    let timezone = chrono_tz::Asia::Shanghai;
+    let first_id: Id = "40000000-0000-4000-8000-000000000071".parse()?;
+    let second_id: Id = "40000000-0000-4000-8000-000000000072".parse()?;
+    let items = vec![
+        CalendarItem {
+            occurrence_key: None,
+            id: first_id,
+            title: "架构评审 Sync".into(),
+            kind: CalendarKind::Event,
+            busy: true,
+            occurrence: Occurrence::Span(Span::DateTimeSpan(DateTimeSpan::new(
+                "2026-12-01T14:00:00+08:00".parse()?,
+                "2026-12-01T15:00:00+08:00".parse()?,
+                timezone,
+            )?)),
+        },
+        CalendarItem {
+            occurrence_key: None,
+            id: second_id,
+            title: "跨月里程碑 Review".into(),
+            kind: CalendarKind::Event,
+            busy: true,
+            occurrence: Occurrence::Span(Span::DateSpan(DateSpan::new(
+                "2026-11-29".parse()?,
+                "2026-12-01".parse()?,
+            )?)),
+        },
+    ];
+    let listener = UnixListener::bind(paths.socket_path())?;
+    let peer = thread::spawn(move || -> Result<()> {
+        // Expect exactly ONE Month CalendarStream request for the entire Month -> Agenda -> Detail -> Esc -> Esc flow.
+        let (mut stream, _) = listener.accept()?;
+        stream.set_read_timeout(Some(Duration::from_secs(2)))?;
+        assert!(matches!(
+            wire::read(&mut stream)?,
+            Request::CalendarStream { start, through, .. }
+                if start == "2026-12-01".parse::<NaiveDate>()?
+                    && through == "2026-12-31".parse::<NaiveDate>()?
+        ));
+        wire::write_calendar(&mut stream, items)?;
+        Ok(())
+    });
+
+    let mut vault = Workspace::daemon(timezone, paths);
+    let mut state = State::new("2026-12-01".parse()?);
+    state.today = "2026-11-29".parse()?;
+    wait_for_calendar(&mut state, &mut vault);
+
+    let month_100 = screen(&state, &vault, 100, 30);
+    assert!(month_100.contains("架构评审 Sync"), "{month_100}");
+    assert!(month_100.contains("跨月里程碑 Review"), "{month_100}");
+
+    press(&mut state, &vault, "\nj\n");
+    assert!(state.calendar_detail.is_some());
+    let detail_110 = screen(&state, &vault, 110, 52);
+    assert!(detail_110.contains(&second_id.to_string()), "{detail_110}");
+    let detail_28 = screen(&state, &vault, 28, 6);
+    assert!(detail_28.contains("跨月里程碑"), "{detail_28}");
+
+    press(&mut state, &vault, "\x1b\x1b");
+    assert_eq!(state.view, View::Month);
+    assert_eq!(state.day.to_string(), "2026-12-01");
+    peer.join().expect("daemon peer panicked")?;
+    Ok(())
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+fn async_calendar_keeps_input_non_blocking_discards_late_month_and_preserves_esc_and_writes()
+-> Result<()> {
+    use std::{
+        os::unix::net::UnixListener,
+        sync::{
+            Arc,
+            atomic::{AtomicBool, Ordering},
+            mpsc,
+        },
+        thread,
+        time::Instant,
+    };
+
+    use mcbtodo_domain::time::DateSpan;
+    use mcbtodo_protocol::{Request, wire};
+
+    let home = tempfile::tempdir()?;
+    let paths = WorkspacePaths::from_home(home.path().to_path_buf());
+    paths.initialize()?;
+    let jan_start: NaiveDate = "2027-01-01".parse()?;
+    let jan_end: NaiveDate = "2027-01-31".parse()?;
+    let feb_start: NaiveDate = "2027-02-01".parse()?;
+    let feb_end: NaiveDate = "2027-02-28".parse()?;
+
+    let make_event = |id: u128, date: NaiveDate, title: &str| -> Result<CalendarItem> {
+        Ok(CalendarItem {
+            occurrence_key: None,
+            id: Id::from_u128(id),
+            title: title.into(),
+            kind: CalendarKind::Event,
+            busy: true,
+            occurrence: Occurrence::Span(Span::DateSpan(DateSpan::new(date, date)?)),
+        })
+    };
+    let jan_item = make_event(1, jan_end, "January anchor")?;
+    let feb_item = make_event(2, feb_start, "Stale February month item")?;
+    let agenda_item = make_event(6, feb_start, "Fixture Focus Anchor 0006")?;
+    let agenda_focus = calendar_focus(&agenda_item);
+    let feb_item_after_esc = make_event(7, feb_start, "Fresh February month item")?;
+
+    let listener = UnixListener::bind(paths.socket_path())?;
+    let (feb_held_tx, feb_held_rx) = mpsc::channel();
+    let (release_feb_tx, release_feb_rx) = mpsc::channel();
+    let release_feb_rx = Arc::new(std::sync::Mutex::new(release_feb_rx));
+    let done = Arc::new(AtomicBool::new(false));
+    let done_server = Arc::clone(&done);
+    let peer = thread::spawn(move || -> Result<()> {
+        let mut feb_count = 0usize;
+        let mut workers = Vec::new();
+        listener.set_nonblocking(true)?;
+        let deadline = Instant::now() + Duration::from_secs(6);
+        while !done_server.load(Ordering::Acquire) && Instant::now() < deadline {
+            let mut stream = match listener.accept() {
+                Ok((stream, _)) => stream,
+                Err(err) if err.kind() == io::ErrorKind::WouldBlock => {
+                    thread::sleep(Duration::from_millis(5));
+                    continue;
+                }
+                Err(err) => return Err(err.into()),
+            };
+            stream.set_nonblocking(false)?;
+            stream.set_read_timeout(Some(Duration::from_secs(2)))?;
+            let req: Request = wire::read(&mut stream)?;
+            match req {
+                Request::CalendarStream {
+                    start,
+                    through,
+                    timezone,
+                } if start == jan_start && through == jan_end && timezone == "Asia/Shanghai" => {
+                    wire::write_calendar(&mut stream, vec![jan_item.clone()])?;
+                }
+                Request::CalendarStream {
+                    start,
+                    through,
+                    timezone,
+                } if start == feb_start && through == feb_end && timezone == "Asia/Shanghai" => {
+                    feb_count += 1;
+                    if feb_count == 1 {
+                        let tx = feb_held_tx.clone();
+                        let rx = Arc::clone(&release_feb_rx);
+                        let item = feb_item.clone();
+                        workers.push(thread::spawn(move || {
+                            let _ = tx.send(());
+                            let _ = rx.lock().unwrap().recv_timeout(Duration::from_secs(4));
+                            let _ = wire::write_calendar(&mut stream, vec![item]);
+                        }));
+                    } else {
+                        let _ = wire::write_calendar(&mut stream, vec![feb_item_after_esc.clone()]);
+                    }
+                }
+                Request::CalendarStream {
+                    start,
+                    through,
+                    timezone,
+                } if start == feb_start && through == feb_start && timezone == "Asia/Shanghai" => {
+                    wire::write_calendar(&mut stream, vec![agenda_item.clone()])?;
+                }
+                other => anyhow::bail!("unexpected request: {other:?}"),
+            }
+        }
+        for handle in workers {
+            let _ = handle.join();
+        }
+        Ok(())
+    });
+
+    let mut vault = Workspace::daemon(chrono_tz::Asia::Shanghai, paths);
+    let mut state = State::new(jan_end);
+
+    // 1. Startup triggers async January read without blocking first frame.
+    state.sync_calendar_demand(&mut vault);
+    let loading_jan = screen(&state, &vault, 84, 16);
+    assert!(loading_jan.contains("Month  2027-01-31"), "{loading_jan}");
+    assert!(loading_jan.contains("Loading Month"), "{loading_jan}");
+    assert!(!loading_jan.contains("2027-01 "), "{loading_jan}");
+    wait_for_calendar(&mut state, &mut vault);
+    let loaded_jan = screen(&state, &vault, 84, 16);
+    assert!(loaded_jan.contains("2027-01"), "{loaded_jan}");
+    assert!(loaded_jan.contains("31*"), "{loaded_jan}");
+
+    // 2. Cross month to Feb: never label January's data as February while loading!
+    press(&mut state, &vault, "l");
+    assert_eq!(state.day, feb_start);
+    state.sync_calendar_demand(&mut vault);
+    let loading_feb = screen(&state, &vault, 84, 16);
+    assert!(loading_feb.contains("Month  2027-02-01"), "{loading_feb}");
+    assert!(loading_feb.contains("Loading Month"), "{loading_feb}");
+    assert!(!loading_feb.contains("31*"), "{loading_feb}");
+    feb_held_rx.recv_timeout(Duration::from_secs(2))?;
+
+    // 3. While February Month reply is STILL HELD, press Enter to open Agenda.
+    press(&mut state, &vault, "\n");
+    assert_eq!(state.view, View::Agenda);
+    assert_eq!(state.day, feb_start);
+    state.sync_calendar_demand(&mut vault);
+
+    // Narrow 28x6 loading frame shows navigation state + Esc Month hint without stale rows.
+    let narrow_loading = screen(&state, &vault, 28, 6);
+    assert!(
+        narrow_loading.contains("Agenda  2027-02-01"),
+        "{narrow_loading}"
+    );
+    assert!(
+        narrow_loading.contains("Loading Agenda"),
+        "{narrow_loading}"
+    );
+    assert!(narrow_loading.contains("Esc Month"), "{narrow_loading}");
+
+    // Safe action/write checks while Agenda is still loading: never act on stale rows!
+    assert_eq!(
+        state.execute(Command::EditDeadline, &vault),
+        Action::Continue
+    );
+    assert!(state.message.contains("loading"), "{}", state.message);
+    assert!(state.source(&vault).is_err());
+
+    // Agenda response arrives while February Month is STILL HELD!
+    wait_for_calendar(&mut state, &mut vault);
+    let loaded_agenda = screen(&state, &vault, 84, 16);
+    assert!(
+        loaded_agenda.contains("Agenda  2027-02-01"),
+        "{loaded_agenda}"
+    );
+    assert!(
+        loaded_agenda.contains("Fixture Focus Anchor 0006"),
+        "{loaded_agenda}"
+    );
+    assert_eq!(state.selected_focus(&vault), Some(agenda_focus));
+
+    // Release the old February reply and give it time to settle; Agenda must stay intact.
+    let _ = release_feb_tx.send(());
+    thread::sleep(Duration::from_millis(60));
+    state.poll_calendar(&mut vault);
+    let after_release = screen(&state, &vault, 84, 16);
+    assert!(
+        after_release.contains("Fixture Focus Anchor 0006"),
+        "{after_release}"
+    );
+    assert!(!after_release.contains("Stale February"), "{after_release}");
+
+    // 4. Esc returns to Month on 2027-02-01 cleanly and loads fresh February grid.
+    press(&mut state, &vault, "\x1b");
+    assert_eq!(state.view, View::Month);
+    assert_eq!(state.day, feb_start);
+    state.sync_calendar_demand(&mut vault);
+    wait_for_calendar(&mut state, &mut vault);
+    let loaded_feb = screen(&state, &vault, 84, 16);
+    assert!(loaded_feb.contains("Month  2027-02-01"), "{loaded_feb}");
+    assert!(loaded_feb.contains("2027-02"), "{loaded_feb}");
+    assert!(loaded_feb.contains("1*"), "{loaded_feb}");
+
+    done.store(true, Ordering::Release);
+    peer.join().expect("async test peer panicked")?;
+    Ok(())
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+fn async_calendar_recovers_from_connection_error_and_reconciles_focus_after_invalidation()
+-> Result<()> {
+    use std::{os::unix::net::UnixListener, thread};
+
+    use mcbtodo_domain::time::DateSpan;
+    use mcbtodo_protocol::{Request, wire};
+
+    let home = tempfile::tempdir()?;
+    let paths = WorkspacePaths::from_home(home.path().to_path_buf());
+    paths.initialize()?;
+    let root = paths.vault_root();
+    let day: NaiveDate = "2027-02-01".parse()?;
+    let first = CalendarItem {
+        occurrence_key: None,
+        id: Id::from_u128(101),
+        title: "First item".into(),
+        kind: CalendarKind::Event,
+        busy: true,
+        occurrence: Occurrence::Span(Span::DateSpan(DateSpan::new(day, day)?)),
+    };
+    let second = CalendarItem {
+        occurrence_key: None,
+        id: Id::from_u128(102),
+        title: "Second item".into(),
+        kind: CalendarKind::Event,
+        busy: true,
+        occurrence: Occurrence::Span(Span::DateSpan(DateSpan::new(day, day)?)),
+    };
+    let second_focus = calendar_focus(&second);
+
+    let mut vault = Workspace::daemon(chrono_tz::UTC, paths.clone());
+    let mut state = State::new(day);
+    state.view = View::Agenda;
+
+    // 1. Daemon socket absent -> connection error rendered cleanly.
+    state.sync_calendar_demand(&mut vault);
+    wait_for_calendar(&mut state, &mut vault);
+    let err_screen = screen(&state, &vault, 84, 16);
+    assert!(err_screen.contains("Calendar error"), "{err_screen}");
+    assert!(err_screen.contains("mcbtodo-daemon"), "{err_screen}");
+
+    // 2. Start daemon socket, press reload (`r`), verify recovery and focus reconciliation across reorder.
+    let listener = UnixListener::bind(paths.socket_path())?;
+    let peer = thread::spawn(move || -> Result<()> {
+        for rows in [vec![first.clone(), second.clone()], vec![second, first]] {
+            let (mut stream, _) = listener.accept()?;
+            stream.set_read_timeout(Some(Duration::from_secs(2)))?;
+            assert!(matches!(
+                wire::read::<Request>(&mut stream)?,
+                Request::CalendarStream { .. }
+            ));
+            wire::write_calendar(&mut stream, rows)?;
+        }
+        Ok(())
+    });
+
+    state.reload(&root, &mut vault);
+    state.sync_calendar_demand(&mut vault);
+    wait_for_calendar(&mut state, &mut vault);
+    let recovered = screen(&state, &vault, 84, 16);
+    assert!(recovered.contains("First item"), "{recovered}");
+    assert!(recovered.contains("Second item"), "{recovered}");
+
+    press(&mut state, &vault, "j");
+    assert_eq!(state.row, 1);
+    assert_eq!(state.selected_focus(&vault), Some(second_focus));
+
+    // External Vault invalidation reorders rows; async reload reconciles focus back to `second`.
+    state.refresh_daemon_views(&mut vault);
+    state.sync_calendar_demand(&mut vault);
+    wait_for_calendar(&mut state, &mut vault);
+    assert_eq!(state.row, 0);
+    assert_eq!(state.selected_focus(&vault), Some(second_focus));
+
+    peer.join().expect("recovery test peer panicked")?;
     Ok(())
 }

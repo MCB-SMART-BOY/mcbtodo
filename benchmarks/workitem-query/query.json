@@ -1,0 +1,1 @@
+{"version":1,"filter":{"op":"state","value":"open"},"sort":[{"by":"due","direction":"asc"},{"by":"priority","direction":"desc"}],"group_by":"status","limit":50}

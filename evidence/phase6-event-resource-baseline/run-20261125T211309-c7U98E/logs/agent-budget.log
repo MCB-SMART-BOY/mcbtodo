@@ -1,0 +1,83 @@
+    Finished `test` profile [unoptimized] target(s) in 0.03s
+     Running unittests src/main.rs (target/debug/build/mcbtodo-daemon/d65a36bb772f6e0e/out/mcbtodo_daemon-d65a36bb772f6e0e)
+
+running 14 tests
+test runtime::agent_budget_tests::agent_attempt_claim_failure_rolls_back_the_budget_and_run_state ... FAILED
+test runtime::agent_budget_tests::agent_budget_authorization_denial_is_an_attempt_without_adapter_contact ... FAILED
+test runtime::agent_budget_tests::agent_budget_call_cap_is_shared_across_nodes_and_survives_restart ... FAILED
+test runtime::agent_budget_tests::agent_budget_deadline_cancels_worker_without_replaying_uncertain_call ... FAILED
+test runtime::agent_budget_tests::agent_budget_fails_closed_on_unaccounted_agent_history ... ok
+test runtime::agent_budget_tests::agent_budget_interrupted_claim_is_never_refunded_or_replayed ... ok
+test runtime::agent_budget_tests::agent_budget_rejects_a_stale_claim_without_charging_or_dispatching ... ok
+test runtime::agent_budget_tests::agent_disconnect_after_receiving_request_is_uncertain_and_not_replayed ... FAILED
+test runtime::agent_budget_tests::agent_output_budget_accepts_exact_bytes_and_fences_overflow ... FAILED
+test runtime::agent_budget_tests::agent_reply_with_undeclared_output_is_uncertain_and_not_replayed ... FAILED
+test runtime::agent_budget_tests::malformed_agent_reply_keeps_provider_identity_without_payload ... FAILED
+test runtime::agent_budget_tests::occupied_worker_keeps_the_next_agent_pending_without_claiming_budget ... FAILED
+test runtime::agent_budget_tests::restart_fences_both_started_workers_and_preserves_pending_work ... FAILED
+test runtime::agent_budget_tests::two_worker_slots_bound_claims_and_isolate_cancellation ... FAILED
+
+failures:
+
+---- runtime::agent_budget_tests::agent_attempt_claim_failure_rolls_back_the_budget_and_run_state stdout ----
+Error: unexpected run state: RunSummary { id: 4b7163f1-f903-4a7c-acf9-1994f232a117, revision: "7dea570be8b2ebbd8102ac61f67d047e691a5a83fb594671869aef476f739d5d", due_at: None, schedule_id: None, source_run_id: None, source_event_id: None, state: Failed, current_node: None, step_count: 0, detail: Some("Could not locate mcbtodo-worker: mcbtodo-worker is missing beside /home/example/orca/workspaces/mcbtodo/phase6-event-resource-baseline/target/debug/build/mcbtodo-daemon/d65a36bb772f6e0e/out/mcbtodo_daemon-d65a36bb772f6e0e"), resolution: None }
+
+---- runtime::agent_budget_tests::agent_budget_authorization_denial_is_an_attempt_without_adapter_contact stdout ----
+
+thread 'runtime::agent_budget_tests::agent_budget_authorization_denial_is_an_attempt_without_adapter_contact' (367242) panicked at apps/mcbtodo-daemon/src/agent_budget_tests.rs:630:5:
+assertion failed: elapsed < WALL_MS
+note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+
+---- runtime::agent_budget_tests::agent_budget_call_cap_is_shared_across_nodes_and_survives_restart stdout ----
+Error: unexpected run state: RunSummary { id: 2834fb14-2ccd-4f0f-8b45-5608fd46b298, revision: "7dea570be8b2ebbd8102ac61f67d047e691a5a83fb594671869aef476f739d5d", due_at: None, schedule_id: None, source_run_id: None, source_event_id: None, state: Failed, current_node: None, step_count: 0, detail: Some("Could not locate mcbtodo-worker: mcbtodo-worker is missing beside /home/example/orca/workspaces/mcbtodo/phase6-event-resource-baseline/target/debug/build/mcbtodo-daemon/d65a36bb772f6e0e/out/mcbtodo_daemon-d65a36bb772f6e0e"), resolution: None }
+
+---- runtime::agent_budget_tests::agent_budget_deadline_cancels_worker_without_replaying_uncertain_call stdout ----
+Error: unexpected run state: RunSummary { id: 70a40cdb-7ecc-41af-b58a-c2d531e528d0, revision: "7dea570be8b2ebbd8102ac61f67d047e691a5a83fb594671869aef476f739d5d", due_at: None, schedule_id: None, source_run_id: None, source_event_id: None, state: Failed, current_node: None, step_count: 1, detail: Some("Could not locate mcbtodo-worker: mcbtodo-worker is missing beside /home/example/orca/workspaces/mcbtodo/phase6-event-resource-baseline/target/debug/build/mcbtodo-daemon/d65a36bb772f6e0e/out/mcbtodo_daemon-d65a36bb772f6e0e"), resolution: None }
+
+---- runtime::agent_budget_tests::agent_disconnect_after_receiving_request_is_uncertain_and_not_replayed stdout ----
+Error: unexpected run state: RunSummary { id: 62df6a8b-3927-4f99-ab3e-daa8b6f12501, revision: "7dea570be8b2ebbd8102ac61f67d047e691a5a83fb594671869aef476f739d5d", due_at: None, schedule_id: None, source_run_id: None, source_event_id: None, state: Failed, current_node: None, step_count: 0, detail: Some("Could not locate mcbtodo-worker: mcbtodo-worker is missing beside /home/example/orca/workspaces/mcbtodo/phase6-event-resource-baseline/target/debug/build/mcbtodo-daemon/d65a36bb772f6e0e/out/mcbtodo_daemon-d65a36bb772f6e0e"), resolution: None }
+
+---- runtime::agent_budget_tests::agent_output_budget_accepts_exact_bytes_and_fences_overflow stdout ----
+Error: unexpected run state: RunSummary { id: 424f3734-2c32-4959-85a1-23113f042bcd, revision: "d447ce8271ab9142f77455c02bd255b5176cc4a063a7c95da14d38ba027e261c", due_at: None, schedule_id: None, source_run_id: None, source_event_id: None, state: Failed, current_node: None, step_count: 0, detail: Some("Could not locate mcbtodo-worker: mcbtodo-worker is missing beside /home/example/orca/workspaces/mcbtodo/phase6-event-resource-baseline/target/debug/build/mcbtodo-daemon/d65a36bb772f6e0e/out/mcbtodo_daemon-d65a36bb772f6e0e"), resolution: None }
+
+---- runtime::agent_budget_tests::agent_reply_with_undeclared_output_is_uncertain_and_not_replayed stdout ----
+Error: unexpected run state: RunSummary { id: 7fd6b45a-67f1-4140-b7f4-70f5cff6c6ea, revision: "7dea570be8b2ebbd8102ac61f67d047e691a5a83fb594671869aef476f739d5d", due_at: None, schedule_id: None, source_run_id: None, source_event_id: None, state: Failed, current_node: None, step_count: 0, detail: Some("Could not locate mcbtodo-worker: mcbtodo-worker is missing beside /home/example/orca/workspaces/mcbtodo/phase6-event-resource-baseline/target/debug/build/mcbtodo-daemon/d65a36bb772f6e0e/out/mcbtodo_daemon-d65a36bb772f6e0e"), resolution: None }
+
+---- runtime::agent_budget_tests::malformed_agent_reply_keeps_provider_identity_without_payload stdout ----
+Error: unexpected run state: RunSummary { id: 0e7b2254-1fae-412b-ae23-5c07c85577ce, revision: "7dea570be8b2ebbd8102ac61f67d047e691a5a83fb594671869aef476f739d5d", due_at: None, schedule_id: None, source_run_id: None, source_event_id: None, state: Failed, current_node: None, step_count: 0, detail: Some("Could not locate mcbtodo-worker: mcbtodo-worker is missing beside /home/example/orca/workspaces/mcbtodo/phase6-event-resource-baseline/target/debug/build/mcbtodo-daemon/d65a36bb772f6e0e/out/mcbtodo_daemon-d65a36bb772f6e0e"), resolution: None }
+
+---- runtime::agent_budget_tests::occupied_worker_keeps_the_next_agent_pending_without_claiming_budget stdout ----
+Error: waiting for local test adapter connection
+
+Caused by:
+    Resource temporarily unavailable (os error 11)
+
+---- runtime::agent_budget_tests::restart_fences_both_started_workers_and_preserves_pending_work stdout ----
+Error: waiting for local test adapter connection
+
+Caused by:
+    Resource temporarily unavailable (os error 11)
+
+---- runtime::agent_budget_tests::two_worker_slots_bound_claims_and_isolate_cancellation stdout ----
+Error: waiting for local test adapter connection
+
+Caused by:
+    Resource temporarily unavailable (os error 11)
+
+
+failures:
+    runtime::agent_budget_tests::agent_attempt_claim_failure_rolls_back_the_budget_and_run_state
+    runtime::agent_budget_tests::agent_budget_authorization_denial_is_an_attempt_without_adapter_contact
+    runtime::agent_budget_tests::agent_budget_call_cap_is_shared_across_nodes_and_survives_restart
+    runtime::agent_budget_tests::agent_budget_deadline_cancels_worker_without_replaying_uncertain_call
+    runtime::agent_budget_tests::agent_disconnect_after_receiving_request_is_uncertain_and_not_replayed
+    runtime::agent_budget_tests::agent_output_budget_accepts_exact_bytes_and_fences_overflow
+    runtime::agent_budget_tests::agent_reply_with_undeclared_output_is_uncertain_and_not_replayed
+    runtime::agent_budget_tests::malformed_agent_reply_keeps_provider_identity_without_payload
+    runtime::agent_budget_tests::occupied_worker_keeps_the_next_agent_pending_without_claiming_budget
+    runtime::agent_budget_tests::restart_fences_both_started_workers_and_preserves_pending_work
+    runtime::agent_budget_tests::two_worker_slots_bound_claims_and_isolate_cancellation
+
+test result: FAILED. 3 passed; 11 failed; 0 ignored; 0 measured; 102 filtered out; finished in 50.16s
+
+error: test failed, to rerun pass `-p mcbtodo-daemon --bin mcbtodo-daemon`

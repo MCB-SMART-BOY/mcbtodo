@@ -112,7 +112,7 @@ impl Query {
     }
 }
 
-pub(crate) type WriteResult = Result<(), WriteError>;
+pub(crate) type WriteResult = Result<PersistedDocument, WriteError>;
 
 pub(crate) enum Read {
     Ready(Reply),
@@ -171,7 +171,7 @@ impl Runtime {
                 }
             };
         }
-        Write::Ready(create(VaultCommands::new(root, timezone)).map(drop))
+        Write::Ready(create(VaultCommands::new(root, timezone)))
     }
 
     #[cfg(feature = "meros-graph")]
@@ -180,7 +180,8 @@ impl Runtime {
         timezone: Tz,
         reply: Result<Result<Arc<PublishedCommand>, WriteError>, RuntimeError>,
     ) -> WriteResult {
-        self.finish_command(timezone, reply).map(drop)
+        self.finish_command(timezone, reply)
+            .map(|(document, _)| document)
     }
 
     #[cfg(feature = "meros-graph")]

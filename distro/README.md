@@ -34,6 +34,10 @@ The two CLI names ship together. Before installing, check whether another
 package owns `mcb` on the target system. The v0.1.0 archives predate the
 short entry point.
 
+The [Linux installation replay and report](../evidence/phase8-linux-install/report.md)
+record a locked, offline build, native archive checks, and a Cargo install,
+upgrade, uninstall, and reinstall in a disposable prefix and home.
+
 ## crates.io
 
 The repository's [release-preparation workflow](../.github/workflows/release-preparation.yml)

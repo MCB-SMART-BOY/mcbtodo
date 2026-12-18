@@ -1,0 +1,353 @@
+COMMAND: /home/example/orca/workspaces/mcbtodo/phase2-joint-acceptance/target/release/mcbtodo --vault /tmp/mcbtodo-p2-cal-owqpp2/standalone/vault --timezone Asia/Shanghai tui --date 2027-01-31
+TERMINAL: 110x52
+ENV OVERRIDES: {"TERM": "xterm-256color", "NO_COLOR": "1", "HOME": "/tmp/mcbtodo-p2-cal-owqpp2/standalone/home", "XDG_CONFIG_HOME": "/tmp/mcbtodo-p2-cal-owqpp2/standalone/xdg_config", "XDG_DATA_HOME": "/tmp/mcbtodo-p2-cal-owqpp2/standalone/xdg_data", "XDG_STATE_HOME": "/tmp/mcbtodo-p2-cal-owqpp2/standalone/xdg_state", "XDG_CACHE_HOME": "/tmp/mcbtodo-p2-cal-owqpp2/standalone/xdg_cache", "XDG_RUNTIME_DIR": "/tmp/mcbtodo-p2-cal-owqpp2/standalone/xdg_run"}
+
+=== STEP 0: INITIAL SCREEN ===
+ALIVE: True
+Month  2027-01-31                                                                                       NORMAL
+Asia/Shanghai
+┌ 2027-01 ───────────────────────────────────────────────────────────────────────────────────────────────────┐
+│Mon            Tue             Wed            Thu             Fri            Sat             Sun            │
+│ 1              2               3                                                                           │
+│                                                                                                            │
+│ 4              5               6              7               8              9              10             │
+│                                                                                                            │
+│11             12              13             14              15             16              17             │
+│                                                                                                            │
+│18             19              20             21              22             23              24             │
+│                                                                                                            │
+│25             26              27             28              29             30              31*            │
+│                                                                                             2 busy .       │
+│                                                                                                            │
+│                                                                                                            │
+│                                                                                                            │
+│                                                                                                            │
+│                                                                                                            │
+│                                                                                                            │
+│                                                                                                            │
+│                                                                                                            │
+│                                                                                                            │
+│                                                                                                            │
+│                                                                                                            │
+│                                                                                                            │
+│                                                                                                            │
+│                                                                                                            │
+│                                                                                                            │
+│                                                                                                            │
+│                                                                                                            │
+│                                                                                                            │
+│                                                                                                            │
+│                                                                                                            │
+│                                                                                                            │
+│                                                                                                            │
+│                                                                                                            │
+│                                                                                                            │
+│                                                                                                            │
+│                                                                                                            │
+│                                                                                                            │
+│                                                                                                            │
+│                                                                                                            │
+│                                                                                                            │
+│                                                                                                            │
+│                                                                                                            │
+│                                                                                                            │
+│                                                                                                            │
+└────────────────────────────────────────────────────────────────────────────────────────────────────────────┘
+* Busy   ! Due   . Active / free
+
+ hjkl move  v select  Enter agenda  / search  Space menu
+
+=== STEP 1: Cross month boundary (110x52, keys='l') ===
+ALIVE: True (returncode=None)
+Month  2027-02-01                                                                                       NORMAL
+Asia/Shanghai
+┌ 2027-02 ───────────────────────────────────────────────────────────────────────────────────────────────────┐
+│Mon            Tue             Wed            Thu             Fri            Sat             Sun            │
+│ 1*             2.              3*             4*              5*             6*              7*            │
+│3 busy !.       .              18 busy !.     18 busy !.      15 busy !.     15 busy !.      15 busy !.     │
+│ 8*             9*             10*            11*             12*            13*             14*            │
+│15 busy !.     15 busy !.      15 busy !.     15 busy !.      15 busy !.     15 busy !.      15 busy !.     │
+│15*            16*             17*            18*             19*            20*             21*            │
+│15 busy !.     15 busy !.      15 busy !.     15 busy !.      15 busy !.     15 busy !.      15 busy !.     │
+│22*            23*             24*            25*             26*            27.             28.            │
+│15 busy !.     15 busy !.      15 busy !.     15 busy !.      15 busy !.      .               .             │
+│                                                                                                            │
+│                                                                                                            │
+│                                                                                                            │
+│                                                                                                            │
+│                                                                                                            │
+│                                                                                                            │
+│                                                                                                            │
+│                                                                                                            │
+│                                                                                                            │
+│                                                                                                            │
+│                                                                                                            │
+│                                                                                                            │
+│                                                                                                            │
+│                                                                                                            │
+│                                                                                                            │
+│                                                                                                            │
+│                                                                                                            │
+│                                                                                                            │
+│                                                                                                            │
+│                                                                                                            │
+│                                                                                                            │
+│                                                                                                            │
+│                                                                                                            │
+│                                                                                                            │
+│                                                                                                            │
+│                                                                                                            │
+│                                                                                                            │
+│                                                                                                            │
+│                                                                                                            │
+│                                                                                                            │
+│                                                                                                            │
+│                                                                                                            │
+│                                                                                                            │
+│                                                                                                            │
+│                                                                                                            │
+│                                                                                                            │
+└────────────────────────────────────────────────────────────────────────────────────────────────────────────┘
+* Busy   ! Due   . Active / free
+
+ hjkl move  v select  Enter agenda  / search  Space menu
+
+=== STEP 2: Open February events (110x52, keys='\r') ===
+ALIVE: True (returncode=None)
+Agenda  2027-02-01                                                                                      NORMAL
+Asia/Shanghai
+┌────────────────────────────────────────────────────────────────────────────────────────────────────────────┐
+│› block · busy · Fixture Descendant 0006.1 · 02-01 09:00 +08:00 → 02-01 10:00 +08:00                        │
+│  block · busy · Fixture Descendant 0006.1 · 02-01 11:00 +08:00 → 02-01 12:00 +08:00                        │
+│  active · free · Fixture Focus Anchor 0006 · 2027-01-31 → 2027-02-02                                       │
+│  due · free · Fixture Focus Anchor 0006 · 2027-02-01                                                       │
+│  block · busy · Fixture Focus Anchor 0006 · 01-31 23:30 +08:00 → 02-01 00:30 +08:00                        │
+│  block · free · Fixture Focus Anchor 0006 · 02-01 08:00 +08:00 → 02-01 08:30 +08:00                        │
+│                                                                                                            │
+│                                                                                                            │
+│                                                                                                            │
+│                                                                                                            │
+│                                                                                                            │
+│                                                                                                            │
+│                                                                                                            │
+│                                                                                                            │
+│                                                                                                            │
+│                                                                                                            │
+│                                                                                                            │
+│                                                                                                            │
+│                                                                                                            │
+│                                                                                                            │
+│                                                                                                            │
+│                                                                                                            │
+│                                                                                                            │
+│                                                                                                            │
+│                                                                                                            │
+│                                                                                                            │
+│                                                                                                            │
+│                                                                                                            │
+│                                                                                                            │
+│                                                                                                            │
+│                                                                                                            │
+│                                                                                                            │
+│                                                                                                            │
+│                                                                                                            │
+│                                                                                                            │
+│                                                                                                            │
+│                                                                                                            │
+│                                                                                                            │
+│                                                                                                            │
+│                                                                                                            │
+│                                                                                                            │
+│                                                                                                            │
+│                                                                                                            │
+│                                                                                                            │
+│                                                                                                            │
+│                                                                                                            │
+└────────────────────────────────────────────────────────────────────────────────────────────────────────────┘
+
+ Esc Month  hl date  jk entry  g Graph  e edit  Space menu
+
+=== STEP 3: Shrink while in Agenda (28x6, keys='') ===
+ALIVE: True (returncode=None)
+Agenda  2027-02-01
+┌──────────────────────────┐
+│› block · busy · Fixture D│
+│  block · busy · Fixture D│
+└──────────────────────────┘
+ Esc Month  g Graph  ?
+
+=== STEP 4: Return to Month at 28x6 (28x6, keys='\x1b') ===
+ALIVE: True (returncode=None)
+Month  2027-02-01
+┌ 2027-02 ─────────────────┐
+│› Mon 01*                 │
+│  Tue 02.                 │
+└──────────────────────────┘
+ hjkl move  v select  ?
+
+=== STEP 5: Enlarge and retain selection (110x52, keys='') ===
+ALIVE: True (returncode=None)
+Month  2027-02-01                                                                                       NORMAL
+Asia/Shanghai
+┌ 2027-02 ───────────────────────────────────────────────────────────────────────────────────────────────────┐
+│Mon            Tue             Wed            Thu             Fri            Sat             Sun            │
+│ 1*             2.              3*             4*              5*             6*              7*            │
+│3 busy !.       .              18 busy !.     18 busy !.      15 busy !.     15 busy !.      15 busy !.     │
+│ 8*             9*             10*            11*             12*            13*             14*            │
+│15 busy !.     15 busy !.      15 busy !.     15 busy !.      15 busy !.     15 busy !.      15 busy !.     │
+│15*            16*             17*            18*             19*            20*             21*            │
+│15 busy !.     15 busy !.      15 busy !.     15 busy !.      15 busy !.     15 busy !.      15 busy !.     │
+│22*            23*             24*            25*             26*            27.             28.            │
+│15 busy !.     15 busy !.      15 busy !.     15 busy !.      15 busy !.      .               .             │
+│                                                                                                            │
+│                                                                                                            │
+│                                                                                                            │
+│                                                                                                            │
+│                                                                                                            │
+│                                                                                                            │
+│                                                                                                            │
+│                                                                                                            │
+│                                                                                                            │
+│                                                                                                            │
+│                                                                                                            │
+│                                                                                                            │
+│                                                                                                            │
+│                                                                                                            │
+│                                                                                                            │
+│                                                                                                            │
+│                                                                                                            │
+│                                                                                                            │
+│                                                                                                            │
+│                                                                                                            │
+│                                                                                                            │
+│                                                                                                            │
+│                                                                                                            │
+│                                                                                                            │
+│                                                                                                            │
+│                                                                                                            │
+│                                                                                                            │
+│                                                                                                            │
+│                                                                                                            │
+│                                                                                                            │
+│                                                                                                            │
+│                                                                                                            │
+│                                                                                                            │
+│                                                                                                            │
+│                                                                                                            │
+│                                                                                                            │
+└────────────────────────────────────────────────────────────────────────────────────────────────────────────┘
+* Busy   ! Due   . Active / free
+
+ hjkl move  v select  Enter agenda  / search  Space menu
+
+=== STEP 6: Reopen same day (110x52, keys='\r') ===
+ALIVE: True (returncode=None)
+Agenda  2027-02-01                                                                                      NORMAL
+Asia/Shanghai
+┌────────────────────────────────────────────────────────────────────────────────────────────────────────────┐
+│› block · busy · Fixture Descendant 0006.1 · 02-01 09:00 +08:00 → 02-01 10:00 +08:00                        │
+│  block · busy · Fixture Descendant 0006.1 · 02-01 11:00 +08:00 → 02-01 12:00 +08:00                        │
+│  active · free · Fixture Focus Anchor 0006 · 2027-01-31 → 2027-02-02                                       │
+│  due · free · Fixture Focus Anchor 0006 · 2027-02-01                                                       │
+│  block · busy · Fixture Focus Anchor 0006 · 01-31 23:30 +08:00 → 02-01 00:30 +08:00                        │
+│  block · free · Fixture Focus Anchor 0006 · 02-01 08:00 +08:00 → 02-01 08:30 +08:00                        │
+│                                                                                                            │
+│                                                                                                            │
+│                                                                                                            │
+│                                                                                                            │
+│                                                                                                            │
+│                                                                                                            │
+│                                                                                                            │
+│                                                                                                            │
+│                                                                                                            │
+│                                                                                                            │
+│                                                                                                            │
+│                                                                                                            │
+│                                                                                                            │
+│                                                                                                            │
+│                                                                                                            │
+│                                                                                                            │
+│                                                                                                            │
+│                                                                                                            │
+│                                                                                                            │
+│                                                                                                            │
+│                                                                                                            │
+│                                                                                                            │
+│                                                                                                            │
+│                                                                                                            │
+│                                                                                                            │
+│                                                                                                            │
+│                                                                                                            │
+│                                                                                                            │
+│                                                                                                            │
+│                                                                                                            │
+│                                                                                                            │
+│                                                                                                            │
+│                                                                                                            │
+│                                                                                                            │
+│                                                                                                            │
+│                                                                                                            │
+│                                                                                                            │
+│                                                                                                            │
+│                                                                                                            │
+│                                                                                                            │
+└────────────────────────────────────────────────────────────────────────────────────────────────────────────┘
+
+ Esc Month  hl date  jk entry  g Graph  e edit  Space menu
+
+=== STEP 7: Quit (110x52, keys='q') ===
+ALIVE: False (returncode=0)
+Agenda  2027-02-01                                                                                      NORMAL
+Asia/Shanghai
+┌────────────────────────────────────────────────────────────────────────────────────────────────────────────┐
+│› block · busy · Fixture Descendant 0006.1 · 02-01 09:00 +08:00 → 02-01 10:00 +08:00                        │
+│  block · busy · Fixture Descendant 0006.1 · 02-01 11:00 +08:00 → 02-01 12:00 +08:00                        │
+│  active · free · Fixture Focus Anchor 0006 · 2027-01-31 → 2027-02-02                                       │
+│  due · free · Fixture Focus Anchor 0006 · 2027-02-01                                                       │
+│  block · busy · Fixture Focus Anchor 0006 · 01-31 23:30 +08:00 → 02-01 00:30 +08:00                        │
+│  block · free · Fixture Focus Anchor 0006 · 02-01 08:00 +08:00 → 02-01 08:30 +08:00                        │
+│                                                                                                            │
+│                                                                                                            │
+│                                                                                                            │
+│                                                                                                            │
+│                                                                                                            │
+│                                                                                                            │
+│                                                                                                            │
+│                                                                                                            │
+│                                                                                                            │
+│                                                                                                            │
+│                                                                                                            │
+│                                                                                                            │
+│                                                                                                            │
+│                                                                                                            │
+│                                                                                                            │
+│                                                                                                            │
+│                                                                                                            │
+│                                                                                                            │
+│                                                                                                            │
+│                                                                                                            │
+│                                                                                                            │
+│                                                                                                            │
+│                                                                                                            │
+│                                                                                                            │
+│                                                                                                            │
+│                                                                                                            │
+│                                                                                                            │
+│                                                                                                            │
+│                                                                                                            │
+│                                                                                                            │
+│                                                                                                            │
+│                                                                                                            │
+│                                                                                                            │
+│                                                                                                            │
+│                                                                                                            │
+│                                                                                                            │
+│                                                                                                            │
+│                                                                                                            │
+│                                                                                                            │
+│                                                                                                            │
+└────────────────────────────────────────────────────────────────────────────────────────────────────────────┘
+
+ Esc Month  hl date  jk entry  g Graph  e edit  Space menu
+
+=== FINAL EXIT CODE: 0 ===

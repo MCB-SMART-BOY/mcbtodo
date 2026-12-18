@@ -816,6 +816,7 @@ mod tests {
         )
         .unwrap();
         let event = CalendarItem {
+            occurrence_key: None,
             id: Id::from_u128(1),
             title: "讨论".into(),
             kind: CalendarKind::Event,

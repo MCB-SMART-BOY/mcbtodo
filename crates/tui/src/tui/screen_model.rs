@@ -9,12 +9,13 @@ use ratatui::text::Line;
 use super::{
     Overlay, State, View,
     calendar::{self, Lane, Week},
+    calendar_async::CalendarLoading,
     creation,
     daemon_views::OutlineLoading,
     deadline, picker,
     review::ReviewViewport,
     screen_data::{ScreenData, ViewRows},
-    settings, timeline,
+    settings, task_workspace, timeline, undo, work_item_edit, work_query,
 };
 use mcbtodo_client::calendar_format;
 
@@ -50,29 +51,9 @@ pub(super) struct ScreenChrome {
 
 pub(super) enum ScreenFooter {
     Main(shortcuts::MainHints),
-    Time { can_add_block: bool },
+    Time(Vec<String>),
     Command(String),
     Panel,
-}
-
-impl ScreenFooter {
-    pub(super) fn timer_hint(width: u16, can_add_block: bool) -> &'static str {
-        let (wide, compact) = if can_add_block {
-            (
-                "Esc  b add time block  i status  s start  p pause  x stop",
-                "Esc  b block  i/s/p/x",
-            )
-        } else {
-            (
-                "Esc  i status  s start  p pause  x stop",
-                "Esc  i/s/p/x timer",
-            )
-        };
-        [wide, compact, "Esc  i/s/p/x", "Esc back", "Esc"]
-            .into_iter()
-            .find(|hint| hint.len() < usize::from(width))
-            .unwrap_or_default()
-    }
 }
 
 impl ScreenChrome {
@@ -102,10 +83,16 @@ impl ScreenChrome {
             Overlay::Daily(panel) => panel.mode().into(),
             Overlay::Resume(panel) => format!("{}/{}", panel.position(), panel.items.len()),
             Overlay::Workbench(panel) => panel.mode().into(),
+            Overlay::WorkQuery(panel) if panel.edit.is_some() => "EDIT".into(),
+            Overlay::WorkItemEdit(_) => "EDIT".into(),
+            Overlay::UndoConfirm { .. } => "CONFIRM".into(),
+            Overlay::WorkQuery(_) => "QUERY".into(),
+            Overlay::SavedViews(_) | Overlay::WorkspaceViews(_) => "VIEWS".into(),
             _ if state.view == View::Graph => state.graph_selection.as_ref().map_or_else(
                 || "NORMAL".into(),
                 |selection| format!("SELECT · {} nodes", selection.len()),
             ),
+            _ if state.calendar_detail.is_some() => "DETAIL".into(),
             _ if state.view.uses_dates() && state.anchor.is_some() => "SELECT".into(),
             _ => "NORMAL".into(),
         };
@@ -168,8 +155,26 @@ impl ScreenChrome {
                 String::new(),
                 "! blocker   ✓ completed".into(),
             )
+        } else if let Overlay::WorkQuery(panel) = state.overlay.under_command() {
+            (
+                "WorkItems",
+                format!(" · {}", panel.label()),
+                timezone.to_string(),
+            )
+        } else if matches!(state.overlay.under_command(), Overlay::SavedViews(_)) {
+            ("Saved Views", String::new(), timezone.to_string())
         } else if state.view == View::Workflow {
             (state.view.label(), " runs".into(), "Local daemon".into())
+        } else if state.view.uses_task_workspace() {
+            (
+                state.view.label(),
+                format!(" · {}", state.pane_workspace().active_pane.label()),
+                state.pane_workspace().query_label(),
+            )
+        } else if matches!(state.overlay, Overlay::None)
+            && let Some(detail) = &state.calendar_detail
+        {
+            ("Detail", format!("  {}", detail.day), timezone.to_string())
         } else if state.view.uses_dates() && start != end {
             (
                 state.view.label(),
@@ -187,15 +192,82 @@ impl ScreenChrome {
                 timezone.to_string(),
             )
         };
+        use super::{keymap::KeyScope, registry::CommandId};
+        let mode_for_keys = state.selection_mode();
         let footer = match &state.overlay {
             Overlay::None => ScreenFooter::Main(shortcuts::MainHints::project(
                 &state.keymap,
                 state.view,
                 state.workspace_zone.is_some(),
+                state.calendar_back_view(),
+                state.view.uses_dates() && state.anchor.is_some(),
+                mode_for_keys,
+                state.view == View::Outline
+                    && state.displayed_work.borrow().as_ref().is_some_and(|work| {
+                        work.row == state.row
+                            && work.status.is_active()
+                            && work.source == mcbtodo_domain::WorkItemSource::Native
+                    }),
+                state
+                    .calendar_detail
+                    .as_ref()
+                    .map(|detail| detail.origin_view),
             )),
-            Overlay::Time => ScreenFooter::Time {
-                can_add_block: state.view.uses_dates(),
-            },
+            Overlay::Time => {
+                let block_key = state
+                    .view
+                    .uses_dates()
+                    .then(|| {
+                        state.keymap.command_label(
+                            mode_for_keys,
+                            KeyScope::Time,
+                            CommandId::CreateTimeBlock,
+                        )
+                    })
+                    .flatten();
+                let timer_actions: Vec<_> = [
+                    CommandId::TimerStatus,
+                    CommandId::TimerStart,
+                    CommandId::TimerPause,
+                    CommandId::TimerStop,
+                ]
+                .into_iter()
+                .filter_map(|id| {
+                    state
+                        .keymap
+                        .command_label(mode_for_keys, KeyScope::Time, id)
+                        .map(|key| (key, id.descriptor().short_label))
+                })
+                .collect();
+                let mut wide = "Esc".to_owned();
+                if let Some(key) = &block_key {
+                    wide.push_str(&format!("  {key} add time block"));
+                }
+                for (key, label) in &timer_actions {
+                    wide.push_str(&format!("  {key} {label}"));
+                }
+                let timer_keys = timer_actions
+                    .iter()
+                    .map(|(key, _)| key.as_str())
+                    .collect::<Vec<_>>()
+                    .join("/");
+                let mut hints = vec![wide];
+                if let Some(key) = &block_key {
+                    if timer_keys.is_empty() {
+                        hints.push(format!("Esc  {key} block"));
+                    } else {
+                        hints.push(format!("Esc  {key} block  {timer_keys}"));
+                    }
+                } else if !timer_keys.is_empty() {
+                    hints.push(format!("Esc  {timer_keys} timer"));
+                }
+                if !timer_keys.is_empty() {
+                    hints.push(format!("Esc  {timer_keys}"));
+                }
+                hints.push("Esc back".into());
+                hints.push("Esc".into());
+                ScreenFooter::Time(hints)
+            }
             Overlay::Command { input, .. } => ScreenFooter::Command(format!(
                 "{}{input}",
                 state.keymap.label(super::keymap::Action::Command)
@@ -220,10 +292,12 @@ fn display_line(text: &str) -> String {
 }
 
 pub(super) enum Content<'a> {
-    Month(MonthScreenModel),
+    TaskWorkspace(Box<task_workspace::WorkspaceProjection<'a>>),
+    UndoConfirm(&'a undo::ConfirmDialog),
+    Month(Box<MonthScreenModel>),
     Week(Box<WeekScreenModel>),
     Day(DayScreenModel),
-    Agenda(AgendaScreenModel),
+    Agenda(Box<AgendaScreenModel<'a>>),
     Outline(OutlineScreenModel),
     Inbox(InboxScreenModel),
     Graph(GraphScreenModel<'a>),
@@ -232,7 +306,19 @@ pub(super) enum Content<'a> {
         title: &'static str,
         message: String,
     },
+    CalendarLoading {
+        title: &'static str,
+        message: &'static str,
+    },
     OutlineLoading,
+    WorkQuery {
+        display: work_query::Display,
+        chooser: bool,
+        marked: usize,
+        hidden_marks: usize,
+    },
+    WorkItemEdit(work_item_edit::Model<'a>),
+    WorkItemBatch(&'a super::work_item_batch::Review),
     Workflow(WorkflowScreenModel<'a>),
     Menu {
         title: &'static str,
@@ -249,11 +335,22 @@ pub(super) enum Content<'a> {
     Resume(super::daily::ResumeScreen<'a>),
     Workbench(super::workbench::Screen<'a>),
     Proposals(ProposalScreenModel<'a>),
+    CommandMenu {
+        title: &'static str,
+        labels: Vec<String>,
+        selected: usize,
+        query: Option<&'a str>,
+    },
     Picker(PickerScreenModel),
     InboxProject(ProjectPickerScreenModel),
     Help {
         viewport: &'a ReviewViewport,
         text: String,
+    },
+    WorkItemReview {
+        title: &'static str,
+        viewport: &'a ReviewViewport,
+        text: &'a str,
     },
 }
 
@@ -345,6 +442,19 @@ impl<'a> SettingsScreenModel<'a> {
     }
 
     fn keyboard(shortcuts: &settings::ShortcutForm) -> Self {
+        if shortcuts.draft.is_modal() {
+            return Self {
+                panel: " Bindings ",
+                selected: 0,
+                rows: vec![SettingsEntry {
+                    section: None,
+                    label: "Modal bindings",
+                    value: Cow::Borrowed("Edit keymap.toml directly"),
+                    cursor: false,
+                }],
+                hints: ["F5 reload  Esc back", "F5 Esc", "Esc"],
+            };
+        }
         Self {
             panel: " Bindings ",
             selected: shortcuts.row,
@@ -584,7 +694,11 @@ impl<'a> ScreenModel<'a> {
                 Content::ViewError { .. } => hints.visible(width, height, true),
                 _ => hints.visible(width, height, false),
             },
-            ScreenFooter::Time { can_add_block } => ScreenFooter::timer_hint(width, *can_add_block),
+            ScreenFooter::Time(hints) => hints
+                .iter()
+                .map(String::as_str)
+                .find(|hint| Line::raw(*hint).width() < usize::from(width))
+                .unwrap_or_default(),
             ScreenFooter::Command(input) => input,
             ScreenFooter::Panel if matches!(self.content, Content::ViewError { .. }) => {
                 "Esc cancel"
@@ -596,6 +710,26 @@ impl<'a> ScreenModel<'a> {
     pub(super) fn project(state: &'a State, timezone: Tz, data: ScreenData<'a>) -> Self {
         let content = match data {
             ScreenData::Main(Ok(rows)) => Self::project_view(state, timezone, rows),
+            ScreenData::Main(Err(error)) if error.is::<CalendarLoading>() => {
+                Content::CalendarLoading {
+                    title: match state.view {
+                        View::Month => " Month ",
+                        View::Week => " Week ",
+                        View::Day => " Day ",
+                        View::Agenda => " Agenda ",
+                        View::Timeline => " Timeline ",
+                        _ => " Calendar ",
+                    },
+                    message: match state.view {
+                        View::Month => "Loading Month…",
+                        View::Week => "Loading Week…",
+                        View::Day => "Loading Day…",
+                        View::Agenda => "Loading Agenda…",
+                        View::Timeline => "Loading Timeline…",
+                        _ => "Loading Calendar…",
+                    },
+                }
+            }
             ScreenData::Main(Err(error)) if error.is::<OutlineLoading>() => Content::OutlineLoading,
             ScreenData::Main(Err(error)) => Self::view_error(
                 if state.view == View::Outline {
@@ -605,38 +739,22 @@ impl<'a> ScreenModel<'a> {
                 },
                 error,
             ),
-            ScreenData::Space(viewport) => Content::Menu {
+            ScreenData::Space(viewport, context) => Content::Menu {
                 title: " Actions ",
                 viewport,
-                text: shortcuts::space(
-                    &state.keymap,
-                    state.view.uses_dates() || state.view == View::Outline,
-                    state.workspace_zone.is_some(),
-                ),
+                text: shortcuts::space(&state.keymap, &context),
             },
             ScreenData::Settings(form) => Content::Settings(SettingsScreenModel::project(form)),
-            ScreenData::Views(viewport) => Content::Menu {
+            ScreenData::Views(viewport, context) => Content::Menu {
                 title: " Switch view ",
                 viewport,
-                text: shortcuts::views(&state.keymap, state.view),
+                text: shortcuts::views(&state.keymap, &context),
             },
-            ScreenData::Create(viewport, can_create_task) => {
-                let mut options = vec![
-                    "p  Project",
-                    "e  All-day event",
-                    "d  Deadline",
-                    "r  Reminder",
-                    "b  Time block",
-                ];
-                if can_create_task {
-                    options.insert(1, "t  Task in selected Project");
-                }
-                Content::Menu {
-                    title: " Create ",
-                    viewport,
-                    text: options.join("\n"),
-                }
-            }
+            ScreenData::Create(viewport, context, can_create_task) => Content::Menu {
+                title: " Create ",
+                viewport,
+                text: shortcuts::create(&state.keymap, &context, can_create_task),
+            },
             ScreenData::CreateForm(form) => {
                 Content::CreateForm(CreationScreenModel::from_form(form))
             }
@@ -673,12 +791,62 @@ impl<'a> ScreenModel<'a> {
                     focused: row,
                 })
             }
-            ScreenData::Proposals => {
-                Content::Proposals(ProposalScreenModel::project(&state.proposals))
-            }
-            ScreenData::Help(viewport) => Content::Help {
+            ScreenData::Proposals(context) => Content::Proposals(ProposalScreenModel::project(
+                &state.proposals,
+                &context,
+                &state.keymap,
+            )),
+            ScreenData::CommandMenu(menu, proposals) => Content::CommandMenu {
+                title: match menu.entry_point {
+                    super::registry::EntryPoint::Palette => " Command Palette ",
+                    _ if proposals => " Proposal actions ",
+                    _ => " Context actions ",
+                },
+                labels: menu
+                    .matches()
+                    .map(|entry| match &entry.binding {
+                        Some(key) => format!("{} · {key}", entry.title),
+                        None => entry.title.to_owned(),
+                    })
+                    .collect(),
+                selected: menu.selected,
+                query: (menu.entry_point == super::registry::EntryPoint::Palette)
+                    .then_some(menu.query.as_str()),
+            },
+            ScreenData::Help(viewport, context) => Content::Help {
                 viewport,
-                text: shortcuts::help(&state.keymap, state.workspace_zone.is_some()).join("\n"),
+                text: shortcuts::help(&state.keymap, &context).join("\n"),
+            },
+            ScreenData::WorkQuery(panel) if panel.batch.is_some() => {
+                Content::WorkItemBatch(panel.batch.as_deref().expect("batch review"))
+            }
+            ScreenData::WorkQuery(panel) => match &panel.edit {
+                Some(form) => Content::WorkItemEdit(form.model()),
+                None => Content::WorkQuery {
+                    display: panel.display(),
+                    chooser: false,
+                    marked: panel.marked_count(),
+                    hidden_marks: panel.hidden_marks_count(),
+                },
+            },
+            ScreenData::SavedViews(picker) => Content::WorkQuery {
+                display: picker.display(),
+                chooser: true,
+                marked: 0,
+                hidden_marks: 0,
+            },
+            ScreenData::WorkspaceViews(picker) => Content::WorkQuery {
+                display: picker.display(),
+                chooser: true,
+                marked: 0,
+                hidden_marks: 0,
+            },
+            ScreenData::WorkItemEdit(form) => Content::WorkItemEdit(form.model()),
+            ScreenData::UndoConfirm(dialog) => Content::UndoConfirm(dialog),
+            ScreenData::WorkItemReview(title, viewport, text) => Content::WorkItemReview {
+                title,
+                viewport,
+                text,
             },
         };
         Self {
@@ -718,24 +886,74 @@ impl<'a> ScreenModel<'a> {
     }
 
     fn project_view(state: &'a State, timezone: Tz, rows: ViewRows) -> Content<'a> {
-        match rows {
-            ViewRows::Month(rows) => Content::Month(MonthScreenModel::from_entries(
+        let date_bar = || {
+            calendar::DateBarModel::project(
                 state.day,
+                state.today,
+                state.selected_range(),
+                state.view,
+                state.selection_mode(),
+                &state.keymap,
+            )
+        };
+        match rows {
+            ViewRows::Month(rows) => Content::Month(Box::new(MonthScreenModel::from_entries(
+                state.day,
+                state.today,
                 state.selected_range(),
                 timezone,
                 &rows,
-            )),
+                Some(date_bar()),
+                state.calendar_focus,
+            ))),
             ViewRows::Week(rows) => Content::Week(Box::new(WeekScreenModel::from_week(
                 Week::from_entries(state.day, timezone, rows),
                 state.day,
                 state.selected_range(),
                 state.week_hour,
+                Some(date_bar()),
             ))),
             ViewRows::Day(rows) => Content::Day(DayScreenModel::from_entries(
-                state.day, timezone, rows, state.row,
+                state.day,
+                timezone,
+                rows,
+                state.row,
+                Some(date_bar()),
             )),
-            ViewRows::Agenda(rows) => {
-                Content::Agenda(AgendaScreenModel::from_entries(timezone, rows, state.row))
+            ViewRows::Agenda {
+                rows,
+                month_context,
+            } => {
+                let month_pane = month_context.map(|month_rows| {
+                    Box::new(MonthScreenModel::from_entries(
+                        state.day,
+                        state.today,
+                        state.selected_range(),
+                        timezone,
+                        &month_rows,
+                        None,
+                        None,
+                    ))
+                });
+                let day_agenda = calendar::DayAgendaModel::from_entries(
+                    state.day,
+                    state.selected_range(),
+                    timezone,
+                    &rows,
+                    (!rows.is_empty()).then_some(state.row.min(rows.len().saturating_sub(1))),
+                );
+                let detail = state.calendar_detail.as_ref().map(|detail| {
+                    calendar::DetailModel::project(detail, state.today, timezone, &rows)
+                });
+                Content::Agenda(Box::new(AgendaScreenModel::from_entries(
+                    timezone,
+                    rows,
+                    state.row,
+                    Some(date_bar()),
+                    month_pane,
+                    Some(day_agenda),
+                    detail,
+                )))
             }
             ViewRows::Outline(rows) => {
                 Content::Outline(OutlineScreenModel::project(&rows, state.row))
@@ -756,6 +974,14 @@ impl<'a> ScreenModel<'a> {
                 timezone,
                 &state.keymap,
             )),
+            ViewRows::TaskWorkspace => {
+                Content::TaskWorkspace(Box::new(state.pane_workspace().project(
+                    state.workspace_outline.as_deref().map(Vec::as_slice),
+                    &state.keymap,
+                    state.view,
+                    !state.undo_stack.is_empty(),
+                )))
+            }
         }
     }
 }
@@ -816,10 +1042,12 @@ pub(super) struct OutlineScreenModel {
 }
 
 pub(super) struct OutlineRow {
-    pub(super) indent: &'static str,
+    pub(super) indent: String,
     pub(super) title: String,
     pub(super) is_project: bool,
     pub(super) blocked: bool,
+    pub(super) status: Option<&'static str>,
+    pub(super) planning: String,
 }
 
 impl OutlineScreenModel {
@@ -829,15 +1057,38 @@ impl OutlineScreenModel {
             rows: rows
                 .iter()
                 .map(|row| OutlineRow {
-                    indent: ["", "  ", "    "][row.depth.min(2)],
+                    indent: outline_indent(row.depth),
                     title: display_line(&row.title),
-                    is_project: row.depth == 0,
+                    is_project: row.is_project(),
                     blocked: row.blocked,
+                    status: row.work_item.as_ref().map(|item| item.status.as_str()),
+                    planning: row.work_item.as_ref().map_or_else(String::new, |item| {
+                        let mut text = String::new();
+                        if let Some(minutes) = item.estimated_minutes {
+                            text.push_str(&format!("  {minutes} min"));
+                        }
+                        if let Some(when) = item.planned_time {
+                            text.push_str(&format!(
+                                "  {} → {}",
+                                when.start().format("%m-%d %H:%M"),
+                                when.end().format("%m-%d %H:%M"),
+                            ));
+                        }
+                        text
+                    }),
                 })
                 .collect(),
             focused,
             has_blocked_work,
         }
+    }
+}
+
+fn outline_indent(depth: usize) -> String {
+    if depth <= 5 {
+        "  ".repeat(depth)
+    } else {
+        format!("        [{depth}] ")
     }
 }
 
@@ -854,7 +1105,7 @@ impl PickerScreenModel {
             query: format!("/{}▏", display_line(query)),
             labels: matches
                 .into_iter()
-                .map(|row| format!("{}{}", "  ".repeat(row.depth), display_line(&row.title)))
+                .map(|row| format!("{}{}", outline_indent(row.depth), display_line(&row.title)))
                 .collect(),
             selected,
             empty: "No matching documents",
@@ -947,9 +1198,29 @@ impl<'a> CreationScreenModel<'a> {
                 Some("Type a date to replace the default (YYYY-MM-DD).")
             }
             creation::Kind::Task => None,
+            creation::Kind::WorkItem => None,
         };
         Self {
-            title: format!(" New {} ", form.kind.label().to_lowercase()),
+            title: match &form.task_project {
+                Some(project) => format!(" New task · {} ", display_line(&project.title)),
+                None => match form
+                    .work_item
+                    .as_ref()
+                    .and_then(|capture| capture.destination.as_ref())
+                {
+                    Some(destination) => {
+                        let placement = match destination.placement {
+                            mcbtodo_domain::WorkItemPlacement::Project(_) => "in Project",
+                            mcbtodo_domain::WorkItemPlacement::Parent(_) => "under",
+                        };
+                        format!(
+                            " New workitem {placement} · {} ",
+                            display_line(&destination.title)
+                        )
+                    }
+                    None => format!(" New {} ", form.kind.label().to_lowercase()),
+                },
+            },
             fields,
             selected: form.selected,
             guidance,
@@ -1027,11 +1298,50 @@ impl TimelineScreenModel {
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(super) struct MonthCell {
+    pub(super) day_number: u32,
+    pub(super) marker: char,
     pub(super) compact_label: String,
     pub(super) grid_label: String,
     pub(super) detail: String,
+    pub(super) today: bool,
     pub(super) selected: bool,
     pub(super) in_selection: bool,
+}
+
+impl MonthCell {
+    pub(super) fn wide_grid_label(&self) -> String {
+        if self.selected && self.today {
+            if self.marker == ' ' {
+                format!(">[{:>2}]", self.day_number)
+            } else {
+                format!(">[{:>2}{}]", self.day_number, self.marker)
+            }
+        } else if self.today {
+            if self.marker == ' ' {
+                format!("[{:>2}]", self.day_number)
+            } else {
+                format!("[{:>2}{}]", self.day_number, self.marker)
+            }
+        } else if self.selected {
+            format!(">{:>2}{}", self.day_number, self.marker)
+        } else if self.in_selection {
+            format!("+{:>2}{}", self.day_number, self.marker)
+        } else {
+            format!(" {:>2}{}", self.day_number, self.marker)
+        }
+    }
+
+    pub(super) fn wide_detail(&self) -> Cow<'_, str> {
+        if !self.today {
+            return Cow::Borrowed(self.detail.as_str());
+        }
+        let trimmed = self.detail.trim();
+        if trimmed.is_empty() {
+            Cow::Borrowed("Today")
+        } else {
+            Cow::Owned(format!("T {trimmed}"))
+        }
+    }
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -1040,14 +1350,20 @@ pub(super) struct MonthScreenModel {
     pub(super) weeks: usize,
     pub(super) cells: Vec<Option<MonthCell>>,
     pub(super) focused_row: usize,
+    pub(super) date_bar: Option<calendar::DateBarModel>,
+    pub(super) scope: calendar::MonthScopeModel,
+    pub(super) day_agenda: calendar::DayAgendaModel,
 }
 
 impl MonthScreenModel {
     fn from_entries<'a>(
         selected_day: NaiveDate,
+        today: NaiveDate,
         selection: (NaiveDate, NaiveDate),
         timezone: chrono_tz::Tz,
         entries: impl IntoIterator<Item = &'a CalendarItem>,
+        date_bar: Option<calendar::DateBarModel>,
+        agenda_focus: Option<super::FocusIdentity>,
     ) -> Self {
         let first = selected_day.with_day(1).expect("valid day of month");
         let monday_offset = first.weekday().num_days_from_monday() as usize;
@@ -1058,6 +1374,7 @@ impl MonthScreenModel {
         let weeks = (days.len() + monday_offset).div_ceil(7);
         let (start, end) = selection;
         let entries: Vec<_> = entries.into_iter().collect();
+        let mut scheduled_days = 0usize;
         let cells = (0..weeks * 7)
             .map(|index| {
                 let &day = index
@@ -1085,6 +1402,9 @@ impl MonthScreenModel {
                 } else {
                     ' '
                 };
+                if marker != ' ' {
+                    scheduled_days += 1;
+                }
                 let counts = if busy > 0 {
                     format!("{busy} busy")
                 } else {
@@ -1092,21 +1412,78 @@ impl MonthScreenModel {
                 };
                 let due_mark = if due { "!" } else { "" };
                 let activity_mark = if active_or_free { "." } else { "" };
+                let is_today = day == today;
+                let compact_label = if is_today {
+                    format!("{}{marker} [T]", day.format("%a %d"))
+                } else {
+                    format!("{}{marker}", day.format("%a %d"))
+                };
                 Some(MonthCell {
-                    compact_label: format!("{}{marker}", day.format("%a %d")),
+                    day_number: day.day(),
+                    marker,
+                    compact_label,
                     grid_label: format!("{:>2}{marker}", day.day()),
                     detail: format!("{counts} {due_mark}{activity_mark}"),
+                    today: is_today,
                     selected: day == selected_day,
                     in_selection: (start..=end).contains(&day),
                 })
             })
             .collect();
 
+        let mut busy_count = 0usize;
+        let mut due_count = 0usize;
+        let mut untimed_count = 0usize;
+        let mut ongoing_count = 0usize;
+        for entry in &entries {
+            if entry.busy {
+                busy_count += 1;
+            }
+            match entry.kind {
+                CalendarKind::Deadline => due_count += 1,
+                CalendarKind::TaskOccurrence => untimed_count += 1,
+                CalendarKind::ActivePeriod => ongoing_count += 1,
+                CalendarKind::Event | CalendarKind::TimeBlock => {}
+            }
+        }
+        let scope = calendar::MonthScopeModel {
+            month_label: first.format("%Y-%m").to_string(),
+            today_label: today.to_string(),
+            selected_label: selected_day.to_string(),
+            busy_count,
+            due_count,
+            untimed_count,
+            ongoing_count,
+            scheduled_days,
+        };
+
+        let mut day_entries: Vec<CalendarItem> = entries
+            .into_iter()
+            .filter(|entry| entry.on_day(selected_day, timezone))
+            .cloned()
+            .collect();
+        calendar::sort_agenda(&mut day_entries, timezone);
+        let focused = agenda_focus.and_then(|focus| {
+            day_entries
+                .iter()
+                .position(|entry| super::calendar_focus(entry) == focus)
+        });
+        let day_agenda = calendar::DayAgendaModel::from_entries(
+            selected_day,
+            (selected_day, selected_day),
+            timezone,
+            &day_entries,
+            focused,
+        );
+
         Self {
             title: format!(" {} ", first.format("%Y-%m")),
             weeks,
             cells,
             focused_row: selected_day.day0() as usize,
+            date_bar,
+            scope,
+            day_agenda,
         }
     }
 }
@@ -1121,6 +1498,7 @@ pub(super) enum DayRow {
 pub(super) struct DayScreenModel {
     pub(super) rows: Vec<DayRow>,
     pub(super) focused: usize,
+    pub(super) date_bar: Option<calendar::DateBarModel>,
 }
 
 impl DayScreenModel {
@@ -1129,6 +1507,7 @@ impl DayScreenModel {
         timezone: Tz,
         entries: Vec<CalendarItem>,
         focus: usize,
+        date_bar: Option<calendar::DateBarModel>,
     ) -> Self {
         let mut rows = Vec::new();
         let mut previous_lane = None;
@@ -1149,24 +1528,55 @@ impl DayScreenModel {
             }
             rows.push(DayRow::Entry(calendar::day_label(&entry, date, timezone)));
         }
-        Self { rows, focused }
+        Self {
+            rows,
+            focused,
+            date_bar,
+        }
     }
 }
 
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub(super) struct AgendaScreenModel {
+pub(super) struct AgendaScreenModel<'a> {
     pub(super) labels: Vec<String>,
     pub(super) focused: usize,
+    pub(super) date_bar: Option<calendar::DateBarModel>,
+    pub(super) month_pane: Option<Box<MonthScreenModel>>,
+    pub(super) day_agenda: Option<calendar::DayAgendaModel>,
+    pub(super) detail: Option<calendar::DetailModel<'a>>,
 }
 
-impl AgendaScreenModel {
-    fn from_entries(timezone: Tz, entries: Vec<CalendarItem>, focused: usize) -> Self {
+impl<'a> AgendaScreenModel<'a> {
+    fn from_entries(
+        timezone: Tz,
+        entries: Vec<CalendarItem>,
+        focused: usize,
+        date_bar: Option<calendar::DateBarModel>,
+        month_pane: Option<Box<MonthScreenModel>>,
+        day_agenda: Option<calendar::DayAgendaModel>,
+        detail: Option<calendar::DetailModel<'a>>,
+    ) -> Self {
         Self {
             labels: entries
                 .iter()
                 .map(|entry| calendar_format::item_label(entry, timezone))
                 .collect(),
             focused,
+            date_bar,
+            month_pane,
+            day_agenda,
+            detail,
+        }
+    }
+
+    #[cfg(test)]
+    pub(super) fn simple(labels: Vec<String>, focused: usize) -> Self {
+        Self {
+            labels,
+            focused,
+            date_bar: None,
+            month_pane: None,
+            day_agenda: None,
+            detail: None,
         }
     }
 }
@@ -1183,6 +1593,7 @@ pub(super) struct WeekScreenModel {
     pub(super) selected_day: usize,
     pub(super) selected_hour: usize,
     pub(super) preview: Option<String>,
+    pub(super) date_bar: Option<calendar::DateBarModel>,
 }
 
 pub(super) struct WeekDayHeading {
@@ -1202,6 +1613,7 @@ impl WeekScreenModel {
         date: NaiveDate,
         (start, end): (NaiveDate, NaiveDate),
         hour_index: usize,
+        date_bar: Option<calendar::DateBarModel>,
     ) -> Self {
         let zone = week.timezone();
         let columns: [_; 7] = std::array::from_fn(|index| week.column(index));
@@ -1299,6 +1711,7 @@ impl WeekScreenModel {
             selected_day,
             selected_hour,
             preview: focused_entry.map(|entry| calendar::day_label(entry, date, zone)),
+            date_bar,
         }
     }
 }
@@ -1384,6 +1797,7 @@ mod tests {
                 id: "10000000-0000-4000-8000-000000000001".parse().unwrap(),
                 title: "Busy event".into(),
                 kind: CalendarKind::Event,
+                occurrence_key: None,
                 busy: true,
                 occurrence: Occurrence::Span(Span::DateSpan(busy_day)),
             },
@@ -1391,6 +1805,7 @@ mod tests {
                 id: "10000000-0000-4000-8000-000000000002".parse().unwrap(),
                 title: "Free event".into(),
                 kind: CalendarKind::Event,
+                occurrence_key: None,
                 busy: false,
                 occurrence: Occurrence::Span(Span::DateSpan(free_day)),
             },
@@ -1398,6 +1813,7 @@ mod tests {
                 id: "10000000-0000-4000-8000-000000000003".parse().unwrap(),
                 title: "Due on the busy day".into(),
                 kind: CalendarKind::Deadline,
+                occurrence_key: None,
                 busy: false,
                 occurrence: Occurrence::Deadline(Deadline::Date {
                     value: selected_day,
@@ -1406,9 +1822,12 @@ mod tests {
         ];
         let model = MonthScreenModel::from_entries(
             selected_day,
+            "2026-11-29".parse().unwrap(),
             ("2026-11-19".parse().unwrap(), "2026-11-21".parse().unwrap()),
             "Asia/Shanghai".parse().unwrap(),
             entries.iter(),
+            None,
+            None,
         );
 
         assert_eq!(model.title, " 2026-11 ");
@@ -1441,6 +1860,7 @@ mod tests {
             id: "10000000-0000-4000-8000-000000000003".parse().unwrap(),
             title: "计划 Rust".into(),
             kind: CalendarKind::Event,
+            occurrence_key: None,
             busy: true,
             occurrence: Occurrence::Span(Span::DateTimeSpan(timed)),
         }];
@@ -1450,6 +1870,7 @@ mod tests {
             selected_day,
             ("2026-11-24".parse().unwrap(), selected_day),
             0,
+            None,
         );
 
         assert_eq!(model.title, " 2026-11-23 → 2026-11-29 ");
@@ -1486,6 +1907,7 @@ mod tests {
                 id: uuid::Uuid::nil(),
                 title: "计划 Rust".into(),
                 kind: CalendarKind::Event,
+                occurrence_key: None,
                 busy: true,
                 occurrence: Occurrence::Span(Span::DateTimeSpan(span)),
             }],
@@ -1513,6 +1935,7 @@ mod tests {
                 id: "10000000-0000-4000-8000-000000000004".parse().unwrap(),
                 title: "All day".into(),
                 kind: CalendarKind::Event,
+                occurrence_key: None,
                 busy: false,
                 occurrence: Occurrence::Span(Span::DateSpan(DateSpan::new(date, date).unwrap())),
             },
@@ -1520,13 +1943,14 @@ mod tests {
                 id: "10000000-0000-4000-8000-000000000005".parse().unwrap(),
                 title: "Due".into(),
                 kind: CalendarKind::Deadline,
+                occurrence_key: None,
                 busy: false,
                 occurrence: Occurrence::Deadline(mcbtodo_domain::time::Deadline::Date {
                     value: date,
                 }),
             },
         ];
-        let model = DayScreenModel::from_entries(date, timezone, entries.clone(), 0);
+        let model = DayScreenModel::from_entries(date, timezone, entries.clone(), 0, None);
 
         assert_eq!(
             model.rows,
@@ -1538,7 +1962,7 @@ mod tests {
             ]
         );
         assert_eq!(model.focused, 1);
-        let model = DayScreenModel::from_entries(date, timezone, entries, 1);
+        let model = DayScreenModel::from_entries(date, timezone, entries, 1, None);
         assert_eq!(model.focused, 3);
     }
 
@@ -1550,11 +1974,12 @@ mod tests {
             id: "10000000-0000-4000-8000-000000000006".parse().unwrap(),
             title: "Agenda entry".into(),
             kind: CalendarKind::Event,
+            occurrence_key: None,
             busy: true,
             occurrence: Occurrence::Span(Span::DateSpan(DateSpan::new(date, date).unwrap())),
         }];
 
-        let model = AgendaScreenModel::from_entries(timezone, entries, 0);
+        let model = AgendaScreenModel::from_entries(timezone, entries, 0, None, None, None, None);
 
         assert_eq!(
             model.labels,

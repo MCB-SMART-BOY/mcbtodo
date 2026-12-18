@@ -1,0 +1,5 @@
+PASS v1 offsets, DST skip/next_valid and folds, midnight, recurrence bound and exception rejection, activity/deadline/occupancy
+PASS native planning revision, deliberate overlap accepted, clear/set and legacy byte preservation
+PASS MCP queue, two concurrent CLI approvals of overlapping blocks both committed, receipt replay and legacy bytes
+PASS isolated daemon Calendar parity and Focus accepts legacy WorkUnit only
+PASS base

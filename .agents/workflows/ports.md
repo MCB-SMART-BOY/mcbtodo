@@ -83,8 +83,9 @@ supervised Worker slots. The default is one slot, and the Linux daemon CLI
 accepts an explicit limit from 1 through 4. All slots share the Daemon's
 queue, persistence, policy and result-admission boundaries. Each slot has
 independent supervision, cancellation and result admission. A full set of
-slots leaves later work pending without claiming an Attempt or reserving Agent
-budget. This is local bounded concurrency, not a general ResourceScheduler.
+slots leaves Script and Agent work pending without claiming an Attempt or
+reserving Agent budget. The internal Scheduler can still admit a deterministic
+Host transition, such as setting a pending approval to `waiting`.
 Derive broader scheduling interfaces only from a concrete resource or
 priority requirement. Require `WorkerInput` to enforce the host's absolute
 frame delivery deadline. Keep state ownership and classification of partial
@@ -103,10 +104,13 @@ before sending or parsing frames. The Daemon owns the listener and gives each
 request read and response write its own deadline. Test expiry with buffered
 data, renewed deadlines, cancellation, and IPC request framing.
 
-`WorkflowQueueStore` supplies coherent wake and pending-run snapshots and
-transactional clock delivery to the Daemon loop. Slot availability is host
-input to wake selection. The clock-rule wake remains eligible during Worker
-execution. Eligibility reads grant no Attempt or resource allocation.
+`WorkflowQueueStore` supplies coherent wake and bounded pending-run pages
+ordered by eligibility and insertion. The Scheduler resumes each sweep from
+the adapter's cursor and checks at most one page per daemon turn. It rotates
+Host, Script and Agent using slot availability after supervisor events have
+been handled. While slots are full, the supervisor's poll drives Host
+inspection. Clock-rule wakeups and transactional delivery keep their own
+schedule. Eligibility reads grant no Attempt or resource allocation.
 
 The Linux process controller observes exit without reaping the Worker.
 It signals the owned group while the Worker still holds the group ID,

@@ -1,0 +1,89 @@
+cargo xtask agent validate
+   Compiling proc-macro2 v1.0.107
+   Compiling unicode-ident v1.0.27
+   Compiling serde_core v1.0.229
+   Compiling quote v1.0.47
+   Compiling syn v3.0.10
+   Compiling cfg-if v1.0.5
+   Compiling libc v0.2.191
+   Compiling rustversion v1.0.23
+   Compiling autocfg v1.5.1
+   Compiling version_check v0.9.5
+   Compiling generic-array v0.14.7
+   Compiling num-traits v0.2.19
+   Compiling getrandom v0.4.3
+   Compiling anstyle v1.0.14
+   Compiling typenum v1.20.1
+   Compiling serde v1.0.229
+   Compiling encoding_rs v0.8.44
+   Compiling serde_derive v1.0.229
+   Compiling siphasher v1.0.4
+   Compiling zmij v1.0.23
+   Compiling phf_shared v0.12.1
+   Compiling scopeguard v1.2.0
+   Compiling unicode-width v0.2.3
+   Compiling memchr v2.8.3
+   Compiling simdutf8 v0.1.5
+   Compiling chrono-tz v0.10.4
+   Compiling thiserror v2.0.21
+   Compiling iana-time-zone v0.1.65
+   Compiling multiversion_no_op v1.0.0
+   Compiling chrono v0.4.45
+   Compiling phf v0.12.1
+   Compiling crypto-common v0.1.7
+   Compiling block-buffer v0.10.4
+   Compiling thiserror-impl v2.0.21
+   Compiling itoa v1.0.19
+   Compiling serde_json v1.0.154
+   Compiling arraydeque v0.5.1
+   Compiling sha1_smol v1.0.1
+   Compiling smallvec v1.16.6
+   Compiling granit-parser v1.3.0
+   Compiling uuid v1.29.3
+   Compiling digest v0.10.7
+   Compiling encoding_rs_io v0.1.8
+   Compiling annotate-snippets v0.12.18
+   Compiling cpufeatures v0.2.17
+   Compiling anyhow v1.0.104
+   Compiling base64 v0.23.1
+   Compiling nohash-hasher v0.2.0
+   Compiling rustix v1.1.6
+   Compiling serde-saphyr v1.3.0
+   Compiling sha2 v0.10.9
+   Compiling bitflags v2.13.2
+   Compiling linux-raw-sys v0.12.1
+   Compiling hex v0.4.3
+   Compiling mcbtodo-workflow v0.1.0 (/home/example/orca/workspaces/mcbtodo/research-project-case2/crates/workflow)
+   Compiling mcbtodo-domain v0.1.0 (/home/example/orca/workspaces/mcbtodo/research-project-case2/crates/domain)
+   Compiling utf8parse v0.2.2
+   Compiling winnow v1.0.5
+   Compiling toml_parser v1.1.5+spec-1.1.0
+   Compiling anstyle-parse v1.0.0
+   Compiling mcbtodo-ports v0.1.0 (/home/example/orca/workspaces/mcbtodo/research-project-case2/crates/ports)
+   Compiling serde_spanned v1.1.3
+   Compiling toml_datetime v1.1.3+spec-1.1.0
+   Compiling colorchoice v1.0.5
+   Compiling once_cell v1.21.4
+   Compiling is_terminal_polyfill v1.70.2
+   Compiling fastrand v2.5.0
+   Compiling anstyle-query v1.1.5
+   Compiling toml_writer v1.2.0+spec-1.1.0
+   Compiling tempfile v3.27.0
+   Compiling toml v1.2.1+spec-1.1.0
+   Compiling anstream v1.0.0
+   Compiling clap_lex v1.1.2
+   Compiling heck v0.5.0
+   Compiling arrayvec v0.7.8
+   Compiling strsim v0.11.1
+   Compiling clap_builder v4.6.7
+   Compiling vte v0.15.0
+   Compiling clap_derive v4.6.9
+   Compiling mcbtodo-platform v0.1.0 (/home/example/orca/workspaces/mcbtodo/research-project-case2/crates/platform)
+   Compiling mcbtodo-protocol v0.1.0 (/home/example/orca/workspaces/mcbtodo/research-project-case2/crates/protocol)
+   Compiling clap v4.6.9
+   Compiling vt100 v0.18.1
+   Compiling mcbtodo-agent-codex v0.1.0 (/home/example/orca/workspaces/mcbtodo/research-project-case2/crates/agent-codex)
+   Compiling mcbtodo-xtask v0.1.0 (/home/example/orca/workspaces/mcbtodo/research-project-case2/xtask)
+    Finished `dev` profile [unoptimized + debuginfo] target(s) in 20.57s
+     Running `target/debug/xtask agent validate`
+agent registry valid

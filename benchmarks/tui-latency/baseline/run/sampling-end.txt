@@ -1,0 +1,8 @@
+2026-11-25T14:34:05+08:00
+2.99 2.89 1.86 2/2337 28470
+some avg10=0.00 avg60=0.05 avg300=0.05 total=6013589
+full avg10=0.00 avg60=0.00 avg300=0.00 total=0
+some avg10=0.00 avg60=0.04 avg300=0.04 total=2732143
+full avg10=0.00 avg60=0.04 avg300=0.03 total=2437621
+some avg10=0.00 avg60=0.00 avg300=0.00 total=46
+full avg10=0.00 avg60=0.00 avg300=0.00 total=46

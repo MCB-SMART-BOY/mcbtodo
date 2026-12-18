@@ -50,6 +50,29 @@ Keep the following boundary explicit.
 Vault snapshots must bind to an explicit revision. Stale writes must fail using
 the existing lock, conflict, and atomic publication semantics.
 
+For independent scheduling blocks, save the reviewed target and WorkSchedule
+revisions and repeat the domain conflict check against a freshly loaded
+Vault under the same writer lock as other Markdown writes. Exercise edits
+to Busy occupancy between review and confirmation even when target
+revisions stay the same. Verify that rejection leaves the full batch
+unpublished and that uncertain publication can be reconciled by stable UUID
+and exact source content.
+
+For WorkItem field changes, check CLI and read-only MCP against the same mixed
+v1/v2 fixture. Preserve UUIDs, source revisions, reference order and original
+Markdown bytes. Distinguish unset values, fields absent from the source schema
+and fields without native command support. Check calendar availability
+separately from planning dates. Project Workflow Binding and Evidence from
+Markdown and keep runtime authorization, trace validation and completion fact
+publication in their existing owners.
+
+For native completion history, compare exact revisions across completion
+and reopen cycles, same-value edits and rejected writes. Verify direct and
+batch writes publish the status and its record together, Phase 2 reads the
+Markdown with history, and backup and restore preserve the source bytes.
+Check that documents without records still load and that their history stays
+empty until a writer records a transition.
+
 ## Business Repositories
 
 Prefer business repositories such as `FocusStore`, `TimerStore`,
@@ -174,6 +197,20 @@ watch support have separate owners and do not gate this runtime.
 Validate staged Vault Markdown and completion events together. Reuse the
 validated Markdown revision for pending events. Test invalid Markdown
 without a completion store as well as pending-event digest conflicts.
+
+Run the WorkItem migration preview against a fixed Vault copy. Compare
+reported source revisions and references with the fixture and compare
+the full file tree and content hashes before and after both successful and
+failed previews. Preserve the existing completion, trigger, proposal and
+backup contracts in the same fixture.
+
+For explicit WorkItem migration, use the same unified loader for preview,
+locked revalidation, projected graph checks and reopen. Verify exact archive
+bytes, one active representation per UUID, apply replay and rollback conflicts.
+Interrupt a synthetic batch between source removal and target publication.
+Confirm normal reads, writes and backup report the unsettled receipt, and
+resume or roll back under the same lock order. Reopen a restored backup and
+compare WorkItem projections, completion facts, workflow history and proposals.
 
 For focus and workflow backups, use `mcbtodo-storage-sqlite` for SQLite
 snapshot capture and typed validation. The CLI owns locks, permission and

@@ -65,6 +65,299 @@ fn document_source_follows_moves_and_preserves_unix_path_bytes() -> Result<()> {
 }
 
 #[test]
+fn work_item_creation_reports_writer_conflict_over_ipc_then_retries() -> Result<()> {
+    let dir = private_tempdir()?;
+    let paths = WorkspacePaths::from_home(dir.path().to_owned());
+    paths.initialize()?;
+    let root = paths.vault_root();
+    let socket = paths.socket_path();
+    let mut server = Server::open(paths, crate::TEST_OPTIONS)?;
+    let id = Uuid::from_u128(1);
+    // Also exercise legacy title-only IPC payloads.
+    let capture: Request = serde_json::from_value(serde_json::json!({
+        "command": "create_work_item",
+        "item_id": id,
+        "title": "Independent",
+    }))?;
+    let lock = fs::File::options()
+        .create(true)
+        .truncate(false)
+        .write(true)
+        .open(root.join(".mcbtodo-vault.lock"))?;
+    lock.lock()?;
+    // Bound the regression if an accidental blocking flock stalls server.step().
+    thread::scope(|scope| {
+        let (release, wait) = std::sync::mpsc::channel();
+        scope.spawn(move || {
+            let _ = wait.recv_timeout(Duration::from_secs(3));
+            drop(lock);
+        });
+        assert_eq!(
+            status(&mut server, socket.clone(), capture.clone()),
+            Response::Error {
+                code: ErrorCode::Conflict,
+                message: "Vault is busy".into(),
+            }
+        );
+        assert!(!root.join("work-items").exists());
+        release.send(()).unwrap();
+    });
+    assert_eq!(
+        status(&mut server, socket, capture),
+        Response::WorkItemCreated {
+            item_id: id,
+            synced: true,
+        }
+    );
+    assert!(root.join(format!("work-items/{id}.md")).is_file());
+    Ok(())
+}
+
+#[test]
+fn work_item_lifecycle_rejects_stale_and_blocked_ipc_writes() -> Result<()> {
+    let dir = private_tempdir()?;
+    let paths = WorkspacePaths::from_home(dir.path().to_owned());
+    paths.initialize()?;
+    let root = paths.vault_root();
+    let socket = paths.socket_path();
+    let timezone = paths.load_config()?.timezone;
+    let items = root.join("work-items");
+    fs::create_dir(&items)?;
+    let prerequisite = Uuid::from_u128(1);
+    let dependent = Uuid::from_u128(2);
+    for (id, edges) in [
+        (prerequisite, String::new()),
+        (dependent, format!("depends_on: [{prerequisite}]\n")),
+    ] {
+        fs::write(
+            items.join(format!("{id}.md")),
+            format!(
+                "---\nschema: mcbtodo.work-item/v2\nid: {id}\nstatus: todo\n{edges}---\n# Item\n"
+            ),
+        )?;
+    }
+    let vault = mcbtodo_vault::Vault::load(&root, timezone)?;
+    let revision = |id| vault.revision(id).unwrap().digest();
+    let mut server = Server::open(paths, crate::TEST_OPTIONS)?;
+    let mut set = |item_id, revision, status_value| {
+        status(
+            &mut server,
+            socket.clone(),
+            Request::SetWorkItemStatus {
+                item_id,
+                revision,
+                status: status_value,
+            },
+        )
+    };
+    use mcbtodo_domain::WorkItemStatus::{Completed, Todo};
+    assert!(matches!(
+        set(dependent, revision(dependent), Completed),
+        Response::Error {
+            code: ErrorCode::Conflict,
+            ..
+        }
+    ));
+    let Response::WorkItemStatusSet {
+        item_id,
+        revision: done_revision,
+        synced: true,
+    } = set(prerequisite, revision(prerequisite), Completed)
+    else {
+        anyhow::bail!("completion did not return a synced WorkItem receipt");
+    };
+    assert_eq!(item_id, prerequisite);
+    assert!(matches!(
+        set(prerequisite, revision(prerequisite), Completed),
+        Response::Error {
+            code: ErrorCode::StaleRevision,
+            ..
+        }
+    ));
+    let Response::WorkItemStatusSet {
+        revision: reopened,
+        synced: true,
+        ..
+    } = set(prerequisite, done_revision.clone(), Todo)
+    else {
+        anyhow::bail!("reopen did not return a synced WorkItem receipt");
+    };
+    assert_ne!(reopened, revision(prerequisite));
+    assert!(matches!(
+        set(dependent, revision(dependent), Completed),
+        Response::Error {
+            code: ErrorCode::Conflict,
+            ..
+        }
+    ));
+    use mcbtodo_domain::WorkItemCompletionKind;
+    assert!(matches!(
+        status(&mut server, socket.clone(), Request::WorkItemHistory { item_id }),
+        Response::WorkItemHistory { item_id: id, items, more: false }
+            if id == prerequisite && items.iter().map(|entry| entry.kind).eq([
+                WorkItemCompletionKind::Completed, WorkItemCompletionKind::Reopened
+            ])
+    ));
+    assert!(matches!(
+        status(&mut server, socket, Request::WorkItemHistory { item_id: dependent }),
+        Response::WorkItemHistory { item_id, items, more: false }
+            if item_id == dependent && items.is_empty()
+    ));
+    Ok(())
+}
+
+#[test]
+fn outline_ipc_remains_compact_with_a_large_work_item_evidence_list() -> Result<()> {
+    use std::fmt::Write as _;
+
+    let dir = private_tempdir()?;
+    let paths = WorkspacePaths::from_home(dir.path().to_owned());
+    paths.initialize()?;
+    let root = paths.vault_root();
+    let id = Uuid::from_u128(1);
+    let directory = root.join("work-items");
+    fs::create_dir_all(&directory)?;
+    let mut source = format!("---\nschema: mcbtodo.work-item/v2\nid: {id}\nevidence:\n");
+    for step_index in 0..1200 {
+        writeln!(source, "  - {{run_id: {id}, step_index: {step_index}}}")?;
+    }
+    source.push_str("---\n# Item\n");
+    fs::write(directory.join(format!("{id}.md")), source)?;
+    let queries = VaultQueries::new(root, chrono_tz::UTC);
+    let detailed = queries.get_work_item(id)?.expect("WorkItem");
+    assert!(serde_json::to_vec(&detailed)?.len() > wire::MAX_FRAME_BYTES as usize);
+
+    let socket = paths.socket_path();
+    let mut server = Server::open(paths, crate::TEST_OPTIONS)?;
+    let Response::Outline { items, more } = status(
+        &mut server,
+        socket.clone(),
+        Request::Outline {
+            timezone: "UTC".into(),
+        },
+    ) else {
+        anyhow::bail!("missing Outline reply");
+    };
+    assert!(!more);
+    assert_eq!(items.len(), 1);
+    assert_eq!(items[0].id, id);
+    assert_eq!(items[0].revision, detailed.revision);
+    let compact = items[0].work_item.as_ref().unwrap();
+    assert!(compact.field_capabilities.is_none());
+    assert!(compact.evidence.is_empty());
+    let Response::WorkItemEvidence(evidence) = status(
+        &mut server,
+        socket,
+        Request::WorkItemEvidence { item_id: id },
+    ) else {
+        anyhow::bail!("missing WorkItem evidence");
+    };
+    assert_eq!(evidence.evidence.len(), 1200);
+    assert_eq!(server.workspace.query_cache().load_count(), 1);
+    Ok(())
+}
+
+#[test]
+fn work_item_planning_ipc_checks_writer_lock_and_keeps_evidence_read_only() -> Result<()> {
+    use mcbtodo_domain::WorkItemPlanningEdit::SetEstimate;
+
+    let dir = private_tempdir()?;
+    let paths = WorkspacePaths::from_home(dir.path().to_owned());
+    paths.initialize()?;
+    let root = paths.vault_root();
+    let id = Uuid::from_u128(1);
+    let run = Uuid::from_u128(2);
+    let binding = "ab".repeat(32);
+    let path = root.join(format!("work-items/{id}.md"));
+    fs::create_dir_all(path.parent().unwrap())?;
+    let source = format!(
+        "---\nschema: mcbtodo.work-item/v2\nid: {id}\nworkflow_revision: {binding}\nevidence: [{{run_id: {run}, step_index: 3}}]\n---\n# Item\n"
+    );
+    fs::write(&path, &source)?;
+    let socket = paths.socket_path();
+    let mut server = Server::open(paths, crate::TEST_OPTIONS)?;
+    let mut send = |request| status(&mut server, socket.clone(), request);
+    let query = Request::WorkItemEvidence { item_id: id };
+    let Response::WorkItemEvidence(initial) = send(query.clone()) else {
+        anyhow::bail!("missing Evidence reply");
+    };
+    assert_eq!(
+        initial.workflow_revision.as_ref().unwrap().as_str(),
+        binding
+    );
+    assert_eq!(initial.evidence[0].run_id, run);
+    assert_eq!(initial.evidence[0].step_index, 3);
+    let edit = Request::EditWorkItemPlanning {
+        item_id: id,
+        revision: initial.revision.clone(),
+        edit: SetEstimate {
+            minutes: 45.try_into().unwrap(),
+        },
+    };
+    let lock = fs::File::options()
+        .create(true)
+        .truncate(false)
+        .write(true)
+        .open(root.join(".mcbtodo-vault.lock"))?;
+    lock.lock()?;
+    thread::scope(|scope| {
+        let (release, wait) = std::sync::mpsc::channel();
+        scope.spawn(move || {
+            let _ = wait.recv_timeout(Duration::from_secs(3));
+            drop(lock);
+        });
+        assert!(matches!(
+            send(edit.clone()),
+            Response::Error {
+                code: ErrorCode::Conflict,
+                ..
+            }
+        ));
+        // Neither cached nor fresh reads may cross an active writer's publication barrier.
+        assert!(matches!(
+            send(query.clone()),
+            Response::Error {
+                code: ErrorCode::Conflict,
+                ..
+            }
+        ));
+        assert_eq!(fs::read_to_string(&path).unwrap(), source);
+        release.send(()).unwrap();
+    });
+    assert_eq!(
+        send(query.clone()),
+        Response::WorkItemEvidence(initial.clone())
+    );
+    let Response::WorkItemPlanningEdited {
+        revision,
+        synced: true,
+        ..
+    } = send(edit.clone())
+    else {
+        anyhow::bail!("missing synced planning receipt");
+    };
+    assert_ne!(initial.revision, revision);
+    assert!(matches!(
+        send(edit),
+        Response::Error {
+            code: ErrorCode::StaleRevision,
+            ..
+        }
+    ));
+    let persisted = fs::read_to_string(&path)?;
+    assert_eq!(
+        send(query),
+        Response::WorkItemEvidence(mcbtodo_domain::WorkItemEvidence {
+            revision,
+            ..initial
+        }),
+    );
+    assert_eq!(fs::read_to_string(&path)?, persisted);
+    assert!(persisted.contains("estimated_minutes: 45"));
+    Ok(())
+}
+
+#[test]
 fn deadline_edit_checks_observed_revision_and_writer_lock_over_ipc() -> Result<()> {
     let dir = private_tempdir()?;
     let paths = WorkspacePaths::from_home(dir.path().to_owned());
@@ -413,7 +706,7 @@ fn calendar_uses_the_requested_zone_and_rejects_unusable_projections() -> Result
         status(
             &mut server,
             socket.clone(),
-            Request::Calendar {
+            Request::CalendarStream {
                 start: start.parse().unwrap(),
                 through: through.parse().unwrap(),
                 timezone: timezone.into(),
@@ -462,6 +755,108 @@ fn calendar_uses_the_requested_zone_and_rejects_unusable_projections() -> Result
             ..
         }
     ));
+    Ok(())
+}
+
+#[test]
+fn calendar_returns_all_rows_in_projection_order() -> Result<()> {
+    let dir = private_tempdir()?;
+    let paths = WorkspacePaths::from_home(dir.path().to_owned());
+    paths.initialize()?;
+    let root = paths.vault_root();
+    let calendar = root.join("calendar");
+    fs::create_dir(&calendar)?;
+    // Repeated UUIDs across occurrences and UTF-8/JSON escaping exercise
+    // chunk boundaries without needing a large on-disk Vault.
+    let title = "日\"".repeat(150);
+    for index in 1..=9 {
+        let id = Uuid::from_u128(index);
+        fs::write(
+            calendar.join(format!("{index}.md")),
+            format!(
+                "---\nschema: mcbtodo.calendar-event/v1\nid: {id}\n\
+                 when: {{kind: date_span, start: 2022-05-31, through: 2022-06-02}}\n\
+                 recurrence: {{start: 2022-05-31, frequency: daily, interval: 1, dst: {{gap: skip, fold: earlier}}}}\n\
+                 availability: busy\n---\n\n# {index} {title}\n"
+            ),
+        )?;
+    }
+    let start = "2022-06-01".parse()?;
+    let through = "2022-06-30".parse()?;
+    let expected =
+        VaultQueries::new(&root, chrono_tz::UTC).calendar(DateSpan::new(start, through)?)?;
+    assert!(matches!(
+        wire::write(
+            &mut Vec::new(),
+            &Response::Calendar {
+                items: expected.clone()
+            }
+        ),
+        Err(mcbtodo_protocol::ProtocolError::FrameSize(_)),
+    ));
+    let legacy = Request::Calendar {
+        start,
+        through,
+        timezone: "UTC".into(),
+    };
+    let command = Request::CalendarStream {
+        start,
+        through,
+        timezone: "UTC".into(),
+    };
+    let socket = paths.socket_path();
+    let mut server = Server::open(paths, crate::TEST_OPTIONS)?;
+    assert!(matches!(
+        status(&mut server, socket.clone(), legacy),
+        Response::Error { code: ErrorCode::InvalidRequest, message }
+            if message.contains("IPC size limit")
+    ));
+    assert_eq!(
+        status(&mut server, socket.clone(), command.clone()),
+        Response::Calendar {
+            items: expected.clone(),
+        },
+    );
+
+    let items = thread::scope(|scope| -> Result<_> {
+        let peer = scope.spawn(|| -> Result<_> {
+            let mut stream = UnixStream::connect(&socket)?;
+            stream.set_read_timeout(Some(Duration::from_secs(3)))?;
+            wire::write(&mut stream, &command)?;
+            let mut frames = 0;
+            let mut result = Vec::new();
+            loop {
+                let Response::CalendarChunk { items, more } = wire::read(&mut stream)? else {
+                    anyhow::bail!("expected a Calendar chunk");
+                };
+                frames += 1;
+                assert!(!items.is_empty());
+                result.extend(items);
+                if frames == 1 {
+                    assert!(more);
+                    let path = calendar.join("9.md");
+                    let edited = fs::read_to_string(&path)?.replace("# 9 ", "# Edited ");
+                    fs::write(path, edited)?;
+                }
+                if !more {
+                    break;
+                }
+            }
+            Ok(result)
+        });
+        while !peer.is_finished() {
+            server.step()?;
+        }
+        peer.join().unwrap()
+    })?;
+    assert_eq!(items, expected);
+    let updated =
+        VaultQueries::new(&root, chrono_tz::UTC).calendar(DateSpan::new(start, through)?)?;
+    assert_ne!(updated, expected);
+    assert_eq!(
+        status(&mut server, socket, command),
+        Response::Calendar { items: updated },
+    );
     Ok(())
 }
 
@@ -1910,5 +2305,271 @@ fn active_views_share_commits_replay_one_patch_and_recover_external_edits_over_i
     a.apply(&query, send(&mut server, query.clone()))?;
     assert_eq!(server.runtime.reminder_snapshot().1[0].id, reminder_id);
     assert!(!root.join(VAULT_METADATA_FILE).exists());
+    Ok(())
+}
+
+#[test]
+fn query_work_items_reuses_cached_snapshot_and_observes_immediate_writes_and_errors() -> Result<()>
+{
+    let dir = private_tempdir()?;
+    let paths = WorkspacePaths::from_home(dir.path().to_owned());
+    paths.initialize()?;
+    let root = paths.vault_root();
+    let work_items = root.join("work-items");
+    fs::create_dir_all(&work_items)?;
+    let id1 = Uuid::from_u128(0x101);
+    let id2 = Uuid::from_u128(0x102);
+    let file1 = work_items.join(format!("{id1}.md"));
+    fs::write(
+        &file1,
+        format!("---\nschema: mcbtodo.work-item/v2\nid: {id1}\n---\n\n# Initial item\n"),
+    )?;
+    let socket = paths.socket_path();
+    let mut server = Server::open(paths, crate::TEST_OPTIONS)?;
+    let cache = server.workspace.query_cache();
+    let as_of: chrono::DateTime<chrono::Utc> = "2026-11-24T15:30:00Z".parse()?;
+
+    let query_all = |server: &mut Server, tz: &str| {
+        status(
+            server,
+            socket.clone(),
+            Request::QueryWorkItems {
+                timezone: tz.into(),
+                as_of,
+                preset: None,
+                query_json: Some(r#"{"version":1}"#.into()),
+            },
+        )
+    };
+
+    // Only the first query loads a snapshot; repeated queries across different timezones hit the cache.
+    assert_eq!(cache.load_count(), 0);
+    let Response::WorkItemQuery { page } = query_all(&mut server, "Asia/Shanghai") else {
+        panic!("expected query response");
+    };
+    assert_eq!(page["groups"][0]["rows"].as_array().unwrap().len(), 1);
+    assert_eq!(page["groups"][0]["rows"][0]["title"], "Initial item");
+    assert_eq!(cache.load_count(), 1);
+
+    let Response::WorkItemQuery { page: utc_page } = query_all(&mut server, "UTC") else {
+        panic!("expected UTC query response");
+    };
+    assert_eq!(utc_page["timezone"], "UTC");
+    assert_eq!(utc_page["groups"][0]["rows"][0]["id"], id1.to_string());
+    assert_eq!(cache.load_count(), 1);
+
+    // Immediate external write to work-items/ is visible on the very next query without sleeping.
+    let file2 = work_items.join(format!("{id2}.md"));
+    fs::write(
+        &file2,
+        format!("---\nschema: mcbtodo.work-item/v2\nid: {id2}\n---\n\n# External item\n"),
+    )?;
+    let Response::WorkItemQuery { page } = query_all(&mut server, "Asia/Shanghai") else {
+        panic!("expected query response after external write");
+    };
+    assert_eq!(page["groups"][0]["rows"].as_array().unwrap().len(), 2);
+    assert_eq!(cache.load_count(), 2);
+    // Subsequent clean query hits the newly cached snapshot.
+    let Response::WorkItemQuery { .. } = query_all(&mut server, "Asia/Shanghai") else {
+        panic!("expected cached query response");
+    };
+    assert_eq!(cache.load_count(), 2);
+
+    // External invalid Markdown fails explicitly instead of serving stale cached data.
+    fs::write(&file2, "not valid front matter")?;
+    assert!(matches!(
+        query_all(&mut server, "Asia/Shanghai"),
+        Response::Error {
+            code: ErrorCode::Internal,
+            ..
+        }
+    ));
+    // Repairing restores query service and re-populates the cache.
+    fs::write(
+        &file2,
+        format!("---\nschema: mcbtodo.work-item/v2\nid: {id2}\n---\n\n# Repaired item\n"),
+    )?;
+    let Response::WorkItemQuery { page } = query_all(&mut server, "Asia/Shanghai") else {
+        panic!("expected query response after repair");
+    };
+    assert_eq!(page["groups"][0]["rows"][1]["title"], "Repaired item");
+    let after_repair_loads = cache.load_count();
+    let Response::WorkItemQuery { .. } = query_all(&mut server, "Asia/Shanghai") else {
+        panic!("expected cached query response after repair");
+    };
+    assert_eq!(cache.load_count(), after_repair_loads);
+
+    // Daemon IPC write invalidates the cache immediately.
+    let id3 = Uuid::from_u128(0x103);
+    assert_eq!(
+        status(
+            &mut server,
+            socket.clone(),
+            Request::CreateWorkItem {
+                item_id: id3,
+                title: "Daemon item".into(),
+                body: String::new(),
+                priority: mcbtodo_domain::Priority::Normal,
+                tags: Vec::new(),
+            },
+        ),
+        Response::WorkItemCreated {
+            item_id: id3,
+            synced: true,
+        }
+    );
+    let Response::WorkItemQuery { page } = query_all(&mut server, "Asia/Shanghai") else {
+        panic!("expected query response after daemon write");
+    };
+    assert_eq!(page["groups"][0]["rows"].as_array().unwrap().len(), 3);
+    assert_eq!(cache.load_count(), after_repair_loads + 1);
+    Ok(())
+}
+
+#[test]
+fn query_work_items_detects_vault_symlink_rebind_directory_replacement_and_invalid_targets()
+-> Result<()> {
+    use std::os::unix::fs::symlink;
+
+    let dir = private_tempdir()?;
+    let paths = WorkspacePaths::from_home(dir.path().to_owned());
+    paths.initialize()?;
+    let id = Uuid::from_u128(0x201);
+    let write_item = |vault_dir: &Path, title: &str| -> Result<()> {
+        let items = vault_dir.join("work-items");
+        fs::create_dir_all(&items)?;
+        fs::write(
+            items.join(format!("{id}.md")),
+            format!("---\nschema: mcbtodo.work-item/v2\nid: {id}\n---\n\n# {title}\n"),
+        )?;
+        Ok(())
+    };
+
+    let vault_a = dir.path().join("vault-a");
+    let vault_b = dir.path().join("vault-b");
+    let vault_invalid = dir.path().join("vault-invalid");
+    write_item(&vault_a, "Vault A initial")?;
+    write_item(&vault_b, "Vault B alternate")?;
+    fs::create_dir_all(vault_invalid.join("work-items"))?;
+    fs::write(
+        vault_invalid.join(format!("work-items/{id}.md")),
+        "invalid front matter",
+    )?;
+
+    let default_vault = paths.vault_root();
+    let original_real = dir.path().join("initialized-real");
+    let as_of: chrono::DateTime<chrono::Utc> = "2026-11-28T12:00:00Z".parse()?;
+
+    let query_title = |server: &mut Server, socket: &PathBuf| -> Response {
+        status(
+            server,
+            socket.clone(),
+            Request::QueryWorkItems {
+                timezone: "UTC".into(),
+                as_of,
+                preset: None,
+                query_json: Some(r#"{"version":1}"#.into()),
+            },
+        )
+    };
+    let atomically_relink = |target: &Path, link_path: &Path| -> Result<()> {
+        let tmp = link_path.with_extension("new");
+        let _ = fs::remove_file(&tmp);
+        symlink(target, &tmp)?;
+        fs::rename(&tmp, link_path)?;
+        Ok(())
+    };
+
+    // Case 1: Daemon starts with default vault as a symlink to A, then atomically rebinds to B.
+    fs::rename(&default_vault, &original_real)?;
+    symlink(&vault_a, &default_vault)?;
+    let socket = paths.socket_path();
+    let mut server = Server::open(paths.clone(), crate::TEST_OPTIONS)?;
+    let cache = server.workspace.query_cache();
+    let Response::WorkItemQuery { page } = query_title(&mut server, &socket) else {
+        panic!("expected Vault A query response");
+    };
+    assert_eq!(page["groups"][0]["rows"][0]["title"], "Vault A initial");
+    assert_eq!(cache.load_count(), 1);
+
+    atomically_relink(&vault_b, &default_vault)?;
+    let Response::WorkItemQuery { page } = query_title(&mut server, &socket) else {
+        panic!("expected Vault B query response after symlink rebind");
+    };
+    assert_eq!(page["groups"][0]["rows"][0]["title"], "Vault B alternate");
+    assert_eq!(cache.load_count(), 2);
+    // Repeated query on B hits the newly installed cache for B.
+    let Response::WorkItemQuery { .. } = query_title(&mut server, &socket) else {
+        panic!("expected cached Vault B response");
+    };
+    assert_eq!(cache.load_count(), 2);
+    // Subsequent edit inside new target B is observed immediately.
+    write_item(&vault_b, "Vault B edited")?;
+    let Response::WorkItemQuery { page } = query_title(&mut server, &socket) else {
+        panic!("expected edited Vault B response");
+    };
+    assert_eq!(page["groups"][0]["rows"][0]["title"], "Vault B edited");
+    assert_eq!(cache.load_count(), 3);
+
+    // Rebinding to broken Markdown target fails explicitly instead of serving stale cache.
+    atomically_relink(&vault_invalid, &default_vault)?;
+    assert!(matches!(
+        query_title(&mut server, &socket),
+        Response::Error {
+            code: ErrorCode::Internal,
+            ..
+        }
+    ));
+    // Rebinding to a dangling symlink target also fails explicitly.
+    atomically_relink(&dir.path().join("does-not-exist"), &default_vault)?;
+    assert!(matches!(
+        query_title(&mut server, &socket),
+        Response::Error {
+            code: ErrorCode::Internal,
+            ..
+        }
+    ));
+    // Rebinding back to valid B recovers and re-populates the cache.
+    atomically_relink(&vault_b, &default_vault)?;
+    let Response::WorkItemQuery { page } = query_title(&mut server, &socket) else {
+        panic!("expected recovered Vault B response");
+    };
+    assert_eq!(page["groups"][0]["rows"][0]["title"], "Vault B edited");
+    let loads_after_recover = cache.load_count();
+    let Response::WorkItemQuery { .. } = query_title(&mut server, &socket) else {
+        panic!("expected cached response after recovery");
+    };
+    assert_eq!(cache.load_count(), loads_after_recover);
+    drop(server);
+
+    // Case 2: Daemon starts with a real directory, which is then replaced with a symlink to B.
+    fs::remove_file(&default_vault)?;
+    fs::rename(&original_real, &default_vault)?;
+    write_item(&default_vault, "Real dir initial")?;
+    let mut server = Server::open(paths, crate::TEST_OPTIONS)?;
+    let cache = server.workspace.query_cache();
+    let Response::WorkItemQuery { page } = query_title(&mut server, &socket) else {
+        panic!("expected real-dir query response");
+    };
+    assert_eq!(page["groups"][0]["rows"][0]["title"], "Real dir initial");
+    assert_eq!(cache.load_count(), 1);
+
+    let moved_aside = dir.path().join("moved-real-dir");
+    fs::rename(&default_vault, &moved_aside)?;
+    symlink(&vault_b, &default_vault)?;
+    let Response::WorkItemQuery { page } = query_title(&mut server, &socket) else {
+        panic!("expected Vault B response after real-dir-to-symlink swap");
+    };
+    assert_eq!(page["groups"][0]["rows"][0]["title"], "Vault B edited");
+    assert_eq!(cache.load_count(), 2);
+    write_item(&vault_b, "Vault B edited after real-dir swap")?;
+    let Response::WorkItemQuery { page } = query_title(&mut server, &socket) else {
+        panic!("expected updated Vault B response");
+    };
+    assert_eq!(
+        page["groups"][0]["rows"][0]["title"],
+        "Vault B edited after real-dir swap"
+    );
+    assert_eq!(cache.load_count(), 3);
     Ok(())
 }

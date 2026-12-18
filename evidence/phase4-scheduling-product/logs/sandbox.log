@@ -1,0 +1,51 @@
+code_sha=d68e6074850bd7bd3c2878700c3e29c3809651ba
+$ cargo xtask smoke --bin-dir target/debug --sandbox
+    Finished `dev` profile [unoptimized + debuginfo] target(s) in 0.04s
+     Running `target/debug/xtask smoke --bin-dir target/debug --sandbox`
+Proposal review passed for "a" with a change after showing detail
+Proposal review passed for ":proposal approve\r" with a change after showing detail
+Proposal review passed for "a" with a change during confirmation
+Proposal review passed for ":proposal approve\r" with a change during confirmation
+Proposal review passed for "x" with a change after showing detail
+Proposal review passed for ":proposal reject\r" with a change after showing detail
+Proposal refresh failure and UUID focus recovery passed
+Applying workflow review passed in the normal terminal
+Applying workflow review passed in the compact terminal
+Historical workflow 8d5ddf699a28efec6810f26b71b2aa6cb0b665d0b8be6dbcf3a60b5f750465a9 preserved its run, WorkUnit Evidence, completion and proposal
+mcbtodo ["workflow", "publish", "/tmp/.tmp8721VB/graph.yaml"] rejected as expected (exit status: 1)
+mcbtodo ["workflow", "run", "ea3c01ff81cadb769fae9f8db514d6e9c0f1de25ab7be06c58fad0cdb5c3d47b", "--run-id", "6ed3d663-628e-4c56-a748-48610cd119ef"] rejected as expected (exit status: 1)
+mcbtodo ["workflow", "inspect", "6ed3d663-628e-4c56-a748-48610cd119ef"] rejected as expected (exit status: 1)
+Action Registry CLI smoke passed for revision 5d5dcde33fa5533350f38e66d84c8903bdaf91bd06f72cfc265ba7586af50ef7
+Action extension trace {"artifact":"# Project check\nFound Rust OS ✓\n","run":{"current_node":null,"detail":null,"due_at":null,"id":"40000000-0000-4000-8000-000000000036","revision":"88a816290a13381cada0292d6f3f25cdc4e4322a1f288fcb43df151ebe635953","schedule_id":null,"state":"succeeded","step_count":5},"steps":[{"artifact":null,"trace":{"inputs":{"project_id":"10000000-0000-4000-8000-000000000001"},"node":"lookup","outcome":"success","outputs":{"exists":true},"reason":"succeeded","status":"succeeded"}},{"artifact":null,"trace":{"inputs":{"value":true},"node":"found","outcome":"true","outputs":{},"reason":"evaluated scalar equality","status":"succeeded"}},{"artifact":null,"trace":{"inputs":{},"node":"missing","outcome":null,"outputs":{},"reason":"no active incoming edge","status":"skipped"}},{"artifact":null,"trace":{"inputs":{"left":"# Project check\n","right":"Found Rust OS ✓\n"},"node":"render","outcome":"success","outputs":{"text":"# Project check\nFound Rust OS ✓\n"},"reason":"succeeded","status":"succeeded"}},{"artifact":{"media_type":"text/markdown","sha256":"66502e335473503985ba3e3fb03cdee774962ed3c619fe97dda99379480a0bdd","size_bytes":34},"trace":{"inputs":{"summary":"# Project check\nFound Rust OS ✓\n"},"node":"report","outcome":"success","outputs":{},"reason":"succeeded","status":"succeeded"}}]}
+Action extensions passed for revision 88a816290a13381cada0292d6f3f25cdc4e4322a1f288fcb43df151ebe635953, including replay after restart
+Vault journey preserved Inbox 60000000-0000-4000-8000-000000000021, Task 066286fa-8aac-5a97-8d11-9567a6c2fb99 and applied/rejected/Applying proposals
+explicit Vault: reopened Independent from TUI UUID 38611e92-acf8-4415-83a6-c888830d061a revision "9e77d1d2304385f94c66412e5519ef697ff6920736e917ccbcb8042e9f715300"
+explicit Vault: reopened Independent from CLI UUID cf5a3db4-efaf-44fd-9238-d00aea4cec01 revision "aa621c3768127ec3616af640ee8429bec6380f874cc9ad82d4a568bfd2c02037"
+explicit Vault: CLI/TUI recursive capture and UUID reopen at depth 6 passed, 10 original Markdown files byte-exact
+explicit Vault: completed rejected with exit Some(1): blocked
+explicit Vault: cancelled rejected with exit Some(1): revision
+explicit Vault: cancelled rejected with exit Some(1): transition
+explicit Vault: lifecycle CLI and PTY passed with persisted UUIDs, revisions and readiness
+explicit Vault: ["vault", "set-work-item-estimate", "--id", "cf5a3db4-efaf-44fd-9238-d00aea4cec01", "--revision", "bf395d56b9b4d14bae5cfabcf398766cc86bff7e1890232feac9a47da258225c"] ["--minutes", "0"] exit Some(2)
+explicit Vault: ["vault", "set-work-item-estimate", "--id", "cf5a3db4-efaf-44fd-9238-d00aea4cec01", "--revision", "bf395d56b9b4d14bae5cfabcf398766cc86bff7e1890232feac9a47da258225c"] ["--minutes", "45"] exit Some(0)
+explicit Vault: ["vault", "clear-work-item-estimate", "--id", "cf5a3db4-efaf-44fd-9238-d00aea4cec01", "--revision", "bf395d56b9b4d14bae5cfabcf398766cc86bff7e1890232feac9a47da258225c"] [] exit Some(1)
+explicit Vault: ["vault", "set-work-item-estimate", "--id", "cf5a3db4-efaf-44fd-9238-d00aea4cec01", "--revision", "8cdce52c17cf598afeb706aa84741fc5d067c3204d77f4624bddb080e9aa0b7f"] ["--minutes", "45"] exit Some(0)
+explicit Vault: ["vault", "set-work-item-plan", "--id", "cf5a3db4-efaf-44fd-9238-d00aea4cec01", "--revision", "8cdce52c17cf598afeb706aa84741fc5d067c3204d77f4624bddb080e9aa0b7f"] ["--start", "2026-11-20T16:00:00Z", "--end", "2026-11-20T15:00:00Z"] exit Some(1)
+explicit Vault: ["vault", "set-work-item-plan", "--id", "cf5a3db4-efaf-44fd-9238-d00aea4cec01", "--revision", "8cdce52c17cf598afeb706aa84741fc5d067c3204d77f4624bddb080e9aa0b7f"] ["--start", "2026-11-20T15:00:00+08:00", "--end", "2026-11-20T16:00:00Z"] exit Some(1)
+explicit Vault: ["vault", "set-work-item-plan", "--id", "cf5a3db4-efaf-44fd-9238-d00aea4cec01", "--revision", "8cdce52c17cf598afeb706aa84741fc5d067c3204d77f4624bddb080e9aa0b7f"] ["--start", "2026-11-20T15:00:00Z", "--end", "2026-11-20T16:00:00Z"] exit Some(0)
+explicit Vault: ["vault", "work-item-evidence", "--id", "cf5a3db4-efaf-44fd-9238-d00aea4cec01"] exit Some(0)
+explicit Vault: ["vault", "work-item-evidence", "--id", "30000000-0000-4000-8000-000000000002"] exit Some(0)
+explicit Vault: ["vault", "work-item-evidence", "--id", "20000000-0000-4000-8000-000000000001"] exit Some(0)
+explicit Vault: ["vault", "work-item-evidence", "--id", "cf5a3db4-efaf-44fd-9238-d00aea4cec01"] exit Some(0)
+explicit Vault: ["vault", "work-item-evidence", "--id", "30000000-0000-4000-8000-000000000002"] exit Some(0)
+explicit Vault: ["vault", "set-work-item-plan", "--id", "cf5a3db4-efaf-44fd-9238-d00aea4cec01", "--revision", "921d13dcd478d2a0e677e0dca3a4eeae674db18af12137c464145c488188461d"] ["--start", "2026-11-20T15:00:00Z", "--end", "2026-11-20T16:00:00Z"] exit Some(0)
+explicit Vault: WorkItem planning and Evidence CLI/PTY passed (PTY exit 0), v1 bytes preserved
+mcbtodo-daemon: Vault reload rejected; retaining last valid snapshot: loading Vault at /tmp/.tmppty9q9/home/.mcbtodo/vault: parsing /tmp/.tmppty9q9/home/.mcbtodo/vault/projects/watch-smoke/project.md: expected opening --- on line 1
+mcbtodo-daemon: loading outline: parsing /tmp/.tmppty9q9/home/.mcbtodo/vault/projects/watch-smoke/project.md: expected opening --- on line 1
+mcbtodo-daemon: sending response: IPC I/O error: Broken pipe (os error 32)
+mcbtodo-daemon: sending response: IPC I/O error: Broken pipe (os error 32)
+mcbtodo-daemon: run_id=9675cb84-7ff0-4460-ad2c-b8500d9c300b attempt_id=ae707eda-2f27-4409-9b0e-920c67231136 provider_id=mcbtodo-stdio-plugin outcome=outcome_unknown
+mcbtodo-daemon: run_id=f266bd79-c348-4656-88db-b873c9a50286 attempt_id=334a700d-c57b-499b-866a-0df60b04c4dd provider_id=mcbtodo-stdio-plugin outcome=outcome_unknown
+Workspace smoke test passed
+
+exit=0

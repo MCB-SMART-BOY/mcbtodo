@@ -4,6 +4,7 @@ pub mod agent_discovery;
 pub mod calendar_format;
 pub mod daemon_client;
 pub mod proposal;
+pub mod saved_views;
 
 use chrono::NaiveDate;
 use mcbtodo_domain::time::parse_date;

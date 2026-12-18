@@ -8,7 +8,6 @@ on:
 permissions:
   contents: read
 
-# Cargo resolves ../meros/crates/meros relative to the mcbtodo checkout.
 defaults:
   run:
     working-directory: mcbtodo
@@ -35,15 +34,9 @@ jobs:
       NUSHELL_VERSION: 0.107.0
 
     steps:
-      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           path: mcbtodo
-          persist-credentials: false
-
-      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
-        with:
-          repository: MCB-SMART-BOY/meros
-          path: meros
           persist-credentials: false
 
       - name: Set up Rust on the native runner
@@ -67,15 +60,8 @@ jobs:
       - name: Validate the example Vault
         run: cargo run --locked -- --vault examples/vault --timezone Asia/Shanghai validate
 
-      # Packaging strips path dependencies. Until a registry facade with
-      # runtime is available, build archives for the independent crates here.
-      # Release preparation still extracts and builds every publishable crate.
-      - name: Package crates independent of the local Meros facade
-        run: |
-          cargo package --workspace --locked --no-verify --exclude mcbtodo-xtask \
-            --exclude mcbtodo-meros-adapter --exclude mcbtodo-application \
-            --exclude mcbtodo-client --exclude mcbtodo-tui \
-            --exclude mcbtodo --exclude mcbtodo-daemon
+      - name: Package every publishable crate
+        run: cargo package --workspace --locked --no-verify --exclude mcbtodo-xtask
 
       - name: Verify license metadata and file lists for all publishable crates
         run: cargo xtask verify-crate-packages
@@ -112,7 +98,7 @@ jobs:
             exit 1
           fi
 
-      - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6.0.0
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: mcbtodo-linux-${{ matrix.arch }}
           path: |
@@ -128,15 +114,9 @@ jobs:
     env:
       RUSTFLAGS: -D warnings
     steps:
-      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           path: mcbtodo
-          persist-credentials: false
-
-      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
-        with:
-          repository: MCB-SMART-BOY/meros
-          path: meros
           persist-credentials: false
 
       - name: Set up native Rust
@@ -170,15 +150,9 @@ jobs:
     env:
       RUSTFLAGS: -D warnings
     steps:
-      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           path: mcbtodo
-          persist-credentials: false
-
-      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
-        with:
-          repository: MCB-SMART-BOY/meros
-          path: meros
           persist-credentials: false
 
       - name: Set up native Rust
@@ -228,15 +202,9 @@ jobs:
       RUSTFLAGS: -D warnings
       TARGET: ${{ matrix.target }}
     steps:
-      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           path: mcbtodo
-          persist-credentials: false
-
-      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
-        with:
-          repository: MCB-SMART-BOY/meros
-          path: meros
           persist-credentials: false
 
       - name: Install Rust and target libraries

@@ -1,0 +1,44 @@
+Measured 2026-11-25 (Linux arm64, Bun 1.4.5)
+
+$ git rev-parse HEAD
+733570aa4d7c7e2087481aa4b65113b5e5aa36a0
+exit=0
+
+$ cargo build --locked -p mcbtodo -p mcbtodo-daemon -p mcbtodo-worker
+    Finished `dev` profile [unoptimized + debuginfo] target(s) in 0.14s
+exit=0
+
+$ cargo xtask check
+Final test summary from stdout:
+   Doc-tests mcbtodo_workflow
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+exit=0
+
+$ HOME=$RUN/home target/debug/mcbtodo --vault $RUN/vault --timezone Asia/Shanghai validate
+Vault is a temporary copy of examples/vault.
+Vault is valid (Asia/Shanghai)
+exit=0
+
+History runs from an archive of cf7c89cf11ed30da95a7db3260cf841f3da0489b.
+$ cargo xtask smoke-workflow-history --bin-dir "$HISTORY_BIN"
+Historical workflow 8d5ddf699a28efec6810f26b71b2aa6cb0b665d0b8be6dbcf3a60b5f750465a9 preserved its run, WorkUnit Evidence, completion and proposal
+exit=0
+
+$ cargo xtask smoke-workflow-history --bin-dir "$HISTORY_BIN" --baseline-bin-dir "$BASELINE_BIN"
+BASELINE_BIN built from a429008d03c11e425aaf3b9b6039a5a93baa5244.
+Historical workflow 8d5ddf699a28efec6810f26b71b2aa6cb0b665d0b8be6dbcf3a60b5f750465a9 preserved its run, WorkUnit Evidence, completion and proposal
+exit=0
+
+Comparator exercised with captures of a hand-converted translation WorkUnit in a temporary Vault.
+$ bun check.mjs compare before.json after.json 30000000-0000-4000-8000-000000000003
+PASS: UUIDs, fields, references and history preserved
+exit=0
+
+The negative case removed the prerequisite from the captured data.
+$ bun check.mjs compare before.json damaged.json 30000000-0000-4000-8000-000000000003
+AssertionError: Front matter for 30000000-0000-4000-8000-000000000003
+exit=1

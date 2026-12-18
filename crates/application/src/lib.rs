@@ -4,7 +4,14 @@ mod completion_export;
 pub mod graph_diff;
 #[cfg(feature = "meros-graph")]
 pub mod meros_graph;
+pub mod proposal;
+pub mod scheduling;
+pub mod work_item_batch;
+pub mod work_query;
 mod workflow;
+pub mod workflow_execution;
+pub mod workflow_runtime;
+pub mod workflow_v2;
 
 pub use completion_export::CompletionExportEntry;
 #[cfg(feature = "meros-graph")]
@@ -23,7 +30,9 @@ use chrono::{DateTime, FixedOffset, NaiveDate};
 use chrono_tz::Tz;
 use mcbtodo_domain::{
     Availability, CalendarEvent, EvidenceRef, Id, InboxEntry, Project, Task, TaskGraph, TimeBlock,
-    WorkSummary, WorkUnit, WorkflowRevisionHash,
+    WorkItem, WorkItemCompletion, WorkItemDependencyEdit, WorkItemEvidence, WorkItemPatch,
+    WorkItemPlacement, WorkItemPlanningEdit, WorkItemSource, WorkItemStatus, WorkSummary, WorkUnit,
+    WorkflowRevisionHash,
     recurrence::{Reminder, ReminderSchedule},
     time::{DateSpan, DateTimeSpan, Deadline, Span, ZonedMoment},
 };
@@ -33,9 +42,9 @@ pub use mcbtodo_domain::{
 };
 use mcbtodo_vault::{
     AddWorkUnitGraph, BindWorkflow, CaptureInboxEntry, CaptureTask, CompleteWorkUnit, CreateEvent,
-    CreateProject, CreateReminder, CreateTimeBlock, CreateWorkUnit, MaterializeTaskOccurrences,
-    NewWorkUnit, PersistedDocument, Revision, SetDeadline, SetWorkUnitDependencies,
-    TriageInboxEntry, Vault, VaultStore, WriteError,
+    CreateProject, CreateReminder, CreateTimeBlock, CreateWorkItem, CreateWorkUnit,
+    MaterializeTaskOccurrences, NewWorkUnit, PersistedDocument, Revision, SetDeadline,
+    SetWorkUnitDependencies, TriageInboxEntry, Vault, VaultStore, WriteError,
 };
 use serde::Serialize;
 
@@ -121,7 +130,82 @@ pub struct VaultCommands {
     session: Option<mcbtodo_vault::VaultSession>,
 }
 
+pub fn work_item_evidence_in_snapshot(vault: &Vault, id: Id) -> Option<WorkItemEvidence> {
+    let item = vault.work_item_row(id)?.work_item?;
+    Some(WorkItemEvidence {
+        id,
+        source: item.source,
+        revision: revision_digest(vault, id),
+        workflow_revision: item.workflow_revision,
+        evidence: item.evidence,
+    })
+}
+
 impl VaultCommands {
+    pub fn patch_work_item(
+        &self,
+        id: Id,
+        revision: &str,
+        patch: WorkItemPatch,
+        nonblocking: bool,
+    ) -> Result<PersistedDocument, WriteError> {
+        self.store()
+            .patch_work_item(id, revision, patch, nonblocking)
+    }
+
+    pub fn edit_work_item_dependency(
+        &self,
+        id: Id,
+        revision: &str,
+        edit: WorkItemDependencyEdit,
+        nonblocking: bool,
+    ) -> Result<PersistedDocument, WriteError> {
+        self.store()
+            .edit_work_item_dependency(id, revision, edit, nonblocking)
+    }
+
+    pub fn apply_work_item_migration(
+        &self,
+        reviewed: mcbtodo_vault::ReviewedWorkItemMigration,
+        selected: &std::collections::BTreeSet<Id>,
+        verify_workspace: impl FnOnce(&Path, &[WorkItem]) -> Result<()>,
+    ) -> Result<mcbtodo_vault::MigrationResult> {
+        self.store()
+            .apply_work_item_migration(reviewed, selected, verify_workspace)
+    }
+
+    pub fn recover_work_item_migration(
+        &self,
+        transaction: Id,
+        rollback: bool,
+        verify_workspace: impl FnOnce(&Path, &[WorkItem]) -> Result<()>,
+    ) -> Result<mcbtodo_vault::MigrationResult> {
+        self.store()
+            .recover_work_item_migration(transaction, rollback, verify_workspace)
+    }
+
+    pub fn edit_work_item_planning(
+        &self,
+        id: Id,
+        revision: &str,
+        edit: WorkItemPlanningEdit,
+        nonblocking: bool,
+    ) -> Result<PersistedDocument, WriteError> {
+        self.store()
+            .edit_work_item_planning(id, revision, edit, nonblocking)
+    }
+
+    pub fn set_work_item_status(
+        &self,
+        id: Id,
+        revision: &str,
+        status: WorkItemStatus,
+        nonblocking: bool,
+    ) -> Result<PersistedDocument, WriteError> {
+        self.store()
+            .set_work_item_status(id, revision, status, nonblocking)
+    }
+
     pub fn new(root: impl AsRef<Path>, timezone: Tz) -> Self {
         Self {
             root: root.as_ref().to_owned(),
@@ -375,6 +459,47 @@ impl VaultCommands {
         validate_markdown(title, "").map_err(WriteError::InvalidDocument)?;
         self.store()
             .try_capture_current_task(Task::new(id, project_id), title)
+    }
+
+    /// Creates a WorkItem using the same use case for CLI and interactive callers.
+    pub fn create_work_item(
+        &self,
+        item: WorkItem,
+        title: String,
+        body: String,
+    ) -> Result<PersistedDocument, WriteError> {
+        validate_markdown(&title, &body).map_err(WriteError::InvalidDocument)?;
+        self.store()
+            .create_work_item(CreateWorkItem { item, title, body })
+    }
+
+    /// Creates a WorkItem without waiting for a competing Vault writer.
+    pub fn try_create_work_item(
+        &self,
+        item: WorkItem,
+        title: String,
+        body: String,
+    ) -> Result<PersistedDocument, WriteError> {
+        validate_markdown(&title, &body).map_err(WriteError::InvalidDocument)?;
+        self.store()
+            .try_create_work_item(CreateWorkItem { item, title, body })
+    }
+
+    /// Creates an item at a Project or parent observed by the caller.
+    pub fn create_work_item_at(
+        &self,
+        item: WorkItem,
+        title: String,
+        body: String,
+        expected_revision: &str,
+        nonblocking: bool,
+    ) -> Result<PersistedDocument, WriteError> {
+        validate_markdown(&title, &body).map_err(WriteError::InvalidDocument)?;
+        self.store().create_work_item_at(
+            CreateWorkItem { item, title, body },
+            expected_revision,
+            nonblocking,
+        )
     }
 
     /// Captures a title-only Task from a remote snapshot without waiting for the writer lock.
@@ -749,12 +874,7 @@ pub enum TargetAction {
 /// Projects a supported Vault document into the shared owned target shape.
 pub fn target_summary(vault: &Vault, id: Id) -> Option<TargetSummary> {
     if let Some(row) = vault.outline().into_iter().find(|row| row.id == id) {
-        let kind = match row.depth {
-            0 => TargetKind::Project,
-            1 => TargetKind::Task,
-            2 => TargetKind::WorkUnit,
-            _ => return None,
-        };
+        let kind = outline_target_kind(row.work_item)?;
         return Some(TargetSummary {
             id,
             kind,
@@ -773,13 +893,18 @@ pub fn target_summary(vault: &Vault, id: Id) -> Option<TargetSummary> {
         })
 }
 
+fn outline_target_kind(item: Option<mcbtodo_domain::WorkItemOutline>) -> Option<TargetKind> {
+    match item.map(|item| item.source) {
+        None => Some(TargetKind::Project),
+        Some(WorkItemSource::LegacyTask) => Some(TargetKind::Task),
+        Some(WorkItemSource::LegacyWorkUnit) => Some(TargetKind::WorkUnit),
+        Some(WorkItemSource::Native) => None,
+    }
+}
+
 /// Resolves the revision only when the target is a Project in this snapshot.
 pub fn project_revision_in_snapshot(vault: &Vault, project_id: Id) -> Option<Revision> {
-    if !vault
-        .outline()
-        .iter()
-        .any(|row| row.depth == 0 && row.id == project_id)
-    {
+    if !vault.is_project(project_id) {
         return None;
     }
     vault.revision(project_id).cloned()
@@ -858,12 +983,7 @@ pub fn project_action_targets(vault: &Vault, action: TargetAction) -> Vec<Target
         .outline()
         .into_iter()
         .filter_map(|row| {
-            let kind = match row.depth {
-                0 => TargetKind::Project,
-                1 => TargetKind::Task,
-                2 => TargetKind::WorkUnit,
-                _ => return None,
-            };
+            let kind = outline_target_kind(row.work_item)?;
             target_allows_action(action, kind).then(|| TargetSummary {
                 id: row.id,
                 kind,
@@ -931,32 +1051,25 @@ pub fn project_inbox(vault: &Vault) -> Vec<InboxSummary> {
 
 /// Projects the validated Vault snapshot into the owned hierarchy used by adapters.
 pub fn project_outline(vault: &Vault) -> Vec<OutlineItem> {
-    let mut project_id = None;
-    let mut task_id = None;
     vault
         .outline()
         .into_iter()
-        .map(|row| {
-            match row.depth {
-                0 => {
-                    project_id = Some(row.id);
-                    task_id = None;
-                }
-                1 => task_id = Some(row.id),
-                _ => {}
-            }
-            OutlineItem {
-                id: row.id,
-                depth: row.depth,
-                title: row.title.to_owned(),
-                source_path: row.path.to_string_lossy().into_owned(),
-                project_id,
-                task_id,
-                blocked: row.blocked,
-                revision: revision_digest(vault, row.id),
-            }
-        })
+        .map(|row| project_outline_row(vault, row))
         .collect()
+}
+
+fn project_outline_row(vault: &Vault, row: mcbtodo_vault::OutlineRow<'_>) -> OutlineItem {
+    OutlineItem {
+        id: row.id,
+        depth: row.depth,
+        title: row.title.to_owned(),
+        source_path: row.path.to_string_lossy().into_owned(),
+        project_id: row.project_id,
+        task_id: row.task_id,
+        blocked: row.blocked,
+        revision: revision_digest(vault, row.id),
+        work_item: row.work_item,
+    }
 }
 
 fn work_unit_summary(vault: &Vault, row: OutlineItem) -> WorkUnitSummary {
@@ -987,8 +1100,17 @@ pub struct FocusReportContext {
 
 /// Projects the supplied validated snapshot into owned calendar entries.
 pub fn project_calendar(vault: &Vault, window: DateSpan) -> Result<Vec<CalendarItem>> {
+    project_calendar_in_timezone(vault, window, vault.timezone())
+}
+
+/// Projects a shared snapshot in the caller's display timezone.
+pub fn project_calendar_in_timezone(
+    vault: &Vault,
+    window: DateSpan,
+    timezone: Tz,
+) -> Result<Vec<CalendarItem>> {
     Ok(vault
-        .calendar_between(window)?
+        .calendar_between_in_timezone(window, timezone)?
         .into_iter()
         .map(CalendarItem::from)
         .collect())
@@ -1035,6 +1157,13 @@ pub struct VaultQueries {
 }
 
 impl VaultQueries {
+    /// Projects the legacy migration candidates from a stable Vault directory.
+    pub fn preview_reviewed_work_item_migration(
+        &self,
+    ) -> Result<mcbtodo_vault::ReviewedMigrationPreview> {
+        Vault::preview_reviewed_work_item_migration(&self.root, self.timezone)
+    }
+
     pub fn new(root: impl AsRef<Path>, timezone: Tz) -> Self {
         Self {
             root: root.as_ref().to_owned(),
@@ -1054,7 +1183,7 @@ impl VaultQueries {
         Ok(self
             .outline()?
             .into_iter()
-            .filter(|row| row.depth == 0)
+            .filter(OutlineItem::is_project)
             .map(|row| ProjectSummary {
                 id: row.id,
                 title: row.title,
@@ -1069,7 +1198,7 @@ impl VaultQueries {
         let outline = project_outline(&vault);
         let projects = outline
             .iter()
-            .filter(|row| row.depth == 0)
+            .filter(|row| row.is_project())
             .map(|row| ProjectSummary {
                 id: row.id,
                 title: row.title.clone(),
@@ -1084,7 +1213,7 @@ impl VaultQueries {
         }
         let work_units = outline
             .into_iter()
-            .filter(|row| row.depth == 2)
+            .filter(OutlineItem::is_legacy_work_unit)
             .map(|row| work_unit_summary(&vault, row))
             .collect();
         Ok(FocusReportContext {
@@ -1114,7 +1243,7 @@ impl VaultQueries {
             .outline()?
             .into_iter()
             .filter(|row| {
-                row.depth == 1 && project_filter.is_none_or(|id| row.project_id == Some(id))
+                row.is_legacy_task() && project_filter.is_none_or(|id| row.project_id == Some(id))
             })
             .map(|row| TaskSummary {
                 id: row.id,
@@ -1134,7 +1263,7 @@ impl VaultQueries {
         Ok(project_outline(&vault)
             .into_iter()
             .filter(|row| {
-                row.depth == 2
+                row.is_legacy_work_unit()
                     && project_filter.is_none_or(|id| row.project_id == Some(id))
                     && task_filter.is_none_or(|id| row.task_id == Some(id))
             })
@@ -1156,6 +1285,44 @@ impl VaultQueries {
     pub fn outline(&self) -> Result<Vec<OutlineItem>> {
         let vault = self.snapshot()?;
         Ok(project_outline(&vault))
+    }
+
+    pub fn list_work_items(&self) -> Result<Vec<OutlineItem>> {
+        let vault = self.snapshot()?;
+        Ok(vault
+            .work_item_rows()
+            .map(|row| project_outline_row(&vault, row))
+            .collect())
+    }
+
+    pub fn get_work_item(&self, id: Id) -> Result<Option<OutlineItem>> {
+        let vault = self.snapshot()?;
+        Ok(vault
+            .work_item_row(id)
+            .map(|row| project_outline_row(&vault, row)))
+    }
+
+    pub fn work_item_evidence(&self, id: Id) -> Result<Option<WorkItemEvidence>> {
+        Ok(work_item_evidence_in_snapshot(&self.snapshot()?, id))
+    }
+
+    pub fn work_item_history(&self, id: Id) -> Result<Option<Vec<WorkItemCompletion>>> {
+        self.snapshot()?.work_item_history(id)
+    }
+
+    pub fn work_item_placement_revision(&self, placement: WorkItemPlacement) -> Result<String> {
+        let vault = self.snapshot()?;
+        let id = placement.target();
+        match placement {
+            WorkItemPlacement::Project(_) => {
+                ensure!(vault.is_project(id), "project {id} was not found")
+            }
+            WorkItemPlacement::Parent(_) => ensure!(
+                vault.work_item_readiness(id).is_some(),
+                "WorkItem parent {id} was not found"
+            ),
+        }
+        Ok(revision_digest(&vault, id))
     }
 
     pub fn list_inbox(&self) -> Result<Vec<InboxSummary>> {
@@ -1572,6 +1739,66 @@ mod tests {
                 .unwrap()
                 .len(),
             0
+        );
+    }
+
+    #[test]
+    fn work_item_queries_share_outline_identity_and_keep_legacy_lists_typed() {
+        let temp = tempfile::tempdir().unwrap();
+        let root = temp.path().join("vault");
+        copy_example_vault(&root);
+        let timezone = chrono_tz::Asia::Shanghai;
+        let queries = VaultQueries::new(&root, timezone);
+        let commands = VaultCommands::new(&root, timezone);
+        let root_id = Id::new_v4();
+        let child_id = Id::new_v4();
+        for (id, placement) in [
+            (root_id, WorkItemPlacement::Project(PROJECT_ID)),
+            (child_id, WorkItemPlacement::Parent(root_id)),
+        ] {
+            let revision = queries.work_item_placement_revision(placement).unwrap();
+            commands
+                .create_work_item_at(
+                    WorkItem::new(id).with_placement(Some(placement)),
+                    format!("WorkItem {id}"),
+                    String::new(),
+                    &revision,
+                    false,
+                )
+                .unwrap();
+        }
+        let outline = queries.outline().unwrap();
+        let items = queries.list_work_items().unwrap();
+        for id in [root_id, child_id, TASK_ID, UNIT_ID] {
+            let found = queries.get_work_item(id).unwrap().unwrap();
+            assert_eq!(found.project_id, Some(PROJECT_ID));
+            let compact = outline.iter().find(|row| row.id == id).unwrap();
+            assert_eq!(compact.revision, found.revision);
+            assert_eq!(compact.depth, found.depth);
+            assert_eq!(compact.source_path, found.source_path);
+            let compact = compact.work_item.as_ref().unwrap();
+            let detailed = found.work_item.as_ref().unwrap();
+            assert_eq!(compact.source, detailed.source);
+            assert_eq!(compact.parent_id, detailed.parent_id);
+            assert_eq!(compact.readiness, detailed.readiness);
+            assert!(compact.field_capabilities.is_none());
+            assert!(detailed.field_capabilities.is_some());
+            assert_eq!(items.iter().find(|row| row.id == id), Some(&found));
+        }
+        assert!(queries.get_work_item(PROJECT_ID).unwrap().is_none());
+        assert!(
+            queries
+                .list_tasks(None)
+                .unwrap()
+                .iter()
+                .all(|row| row.id != root_id)
+        );
+        assert!(
+            queries
+                .list_work_units(None, None)
+                .unwrap()
+                .iter()
+                .all(|row| row.id != child_id)
         );
     }
 
@@ -2371,6 +2598,33 @@ mod tests {
     }
 
     #[test]
+    fn standalone_outline_roots_are_not_project_targets() {
+        let temp = tempfile::tempdir().unwrap();
+        let root = temp.path().join("vault");
+        copy_example_vault(&root);
+        let zone = chrono_tz::Asia::Shanghai;
+        let id = Id::new_v4();
+        VaultCommands::new(&root, zone)
+            .create_work_item(WorkItem::new(id), "Independent".into(), String::new())
+            .unwrap();
+        let vault = Vault::load(&root, zone).unwrap();
+        assert!(target_summary(&vault, id).is_none());
+        assert!(project_revision_in_snapshot(&vault, id).is_none());
+        let candidates = project_action_targets(&vault, TargetAction::CaptureTask);
+        assert!(candidates.iter().any(|row| row.id == PROJECT_ID));
+        assert!(!candidates.iter().any(|row| row.id == id));
+        let queries = VaultQueries::new(&root, zone);
+        assert!(
+            !queries
+                .list_projects()
+                .unwrap()
+                .iter()
+                .any(|row| row.id == id)
+        );
+        assert!(queries.focus_report_context(Some(id)).is_err());
+    }
+
+    #[test]
     fn target_queries_return_owned_kind_title_revision_and_omit_unknown_ids() {
         let temp = tempfile::tempdir().unwrap();
         let root = temp.path().join("vault");
@@ -2769,6 +3023,18 @@ mod tests {
         }));
         let los_angeles = Vault::load(&root, chrono_tz::America::Los_Angeles).unwrap();
         let los_angeles_day = project_calendar(&los_angeles, shanghai_window).unwrap();
+        assert_eq!(
+            serde_json::to_value(&los_angeles_day).unwrap(),
+            serde_json::to_value(
+                project_calendar_in_timezone(
+                    &shanghai,
+                    shanghai_window,
+                    chrono_tz::America::Los_Angeles,
+                )
+                .unwrap(),
+            )
+            .unwrap()
+        );
         assert!(
             los_angeles_day
                 .iter()

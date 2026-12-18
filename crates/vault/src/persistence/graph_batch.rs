@@ -29,49 +29,84 @@ impl VaultStore {
         let (project, mut graph) = validate(&vault, &request)?;
         let parent = project.parent().expect("project document has a parent");
         let destination = parent.join("units");
-
-        let mut published = Vec::new();
-        publish(parent, &destination, &request.units, &mut published, || {
-            // Recheck the global UUID namespace, graph and reviewed documents
-            // in case an external editor bypassed the writer lock while staging.
-            let current = if let Some(session) = &lock.session {
-                let current = session
-                    .before_write(&lock.root, self.timezone)
-                    .map_err(WriteError::InvalidVault)?;
-                if Arc::ptr_eq(&current, &vault) {
-                    return Ok(());
-                }
-                current
-            } else {
-                // No session on a standalone CLI. Recheck the namespace
-                // without decoding and rebuilding an identical graph twice.
-                let mut stats = Default::default();
-                let input = crate::coverage::scan_local(&lock.root, &mut stats)
-                    .map_err(WriteError::InvalidVault)?;
-                if input.matches(&vault) {
-                    return Ok(());
-                }
-                Arc::new(
-                    input
-                        .parse_with_changes(
-                            self.timezone,
-                            Some(vault.clone()),
-                            &mut stats,
-                            &mut Vec::new(),
-                            Default::default(),
-                        )
-                        .map_err(WriteError::InvalidVault)?,
+        let mut published = Vec::with_capacity(request.units.len());
+        let files = request
+            .units
+            .iter()
+            .map(|entry| {
+                let id = entry.unit.id;
+                let name = format!("{id}.md");
+                let (source, parsed) = document::render(
+                    "mcbtodo.work-unit/v1",
+                    &entry.unit,
+                    &entry.title,
+                    &entry.body,
                 )
-            };
-            let (path, updated) = validate(&current, &request)?;
-            graph = updated;
-            if path != project {
-                return Err(WriteError::StaleRevision {
-                    id: request.project_id,
-                });
-            }
-            Ok(())
-        })?;
+                .map_err(WriteError::InvalidDocument)?;
+                published.push((
+                    PersistedDocument {
+                        id,
+                        path: destination.join(&name),
+                        revision: Revision::from_source(source.clone()),
+                    },
+                    parsed,
+                ));
+                Ok(BatchFile {
+                    id,
+                    name: name.into(),
+                    source,
+                    expected: None,
+                })
+            })
+            .collect::<Result<Vec<_>, WriteError>>()?;
+
+        publish_files(
+            &destination,
+            GRAPH_STAGE_PREFIX,
+            &files,
+            |directory, source| WriteError::GraphPublicationUncertain { directory, source },
+            || {
+                // Recheck the global UUID namespace, graph and reviewed documents
+                // in case an external editor bypassed the writer lock while staging.
+                let current = if let Some(session) = &lock.session {
+                    let current = session
+                        .before_write(&lock.root, self.timezone)
+                        .map_err(WriteError::InvalidVault)?;
+                    if Arc::ptr_eq(&current, &vault) {
+                        return Ok(());
+                    }
+                    current
+                } else {
+                    // No session on a standalone CLI. Recheck the namespace
+                    // without decoding and rebuilding an identical graph twice.
+                    let mut stats = Default::default();
+                    let input = crate::coverage::scan_local(&lock.root, &mut stats)
+                        .map_err(WriteError::InvalidVault)?;
+                    if input.matches(&vault) {
+                        return Ok(());
+                    }
+                    Arc::new(
+                        input
+                            .parse_with_changes(
+                                self.timezone,
+                                Some(vault.clone()),
+                                &mut stats,
+                                &mut Vec::new(),
+                                Default::default(),
+                            )
+                            .map_err(WriteError::InvalidVault)?,
+                    )
+                };
+                let (path, updated) = validate(&current, &request)?;
+                graph = updated;
+                if path != project {
+                    return Err(WriteError::StaleRevision {
+                        id: request.project_id,
+                    });
+                }
+                Ok(())
+            },
+        )?;
         if let Some(session) = &lock.session {
             session.committed_with_graph(&lock.root, published, Some(graph));
         }
@@ -183,20 +218,28 @@ impl DirectorySnapshot {
     }
 }
 
+pub(super) struct BatchFile {
+    pub id: Id,
+    pub name: std::ffi::OsString,
+    pub source: String,
+    pub expected: Option<Revision>,
+}
+
 #[cfg(unix)]
-fn publish(
-    parent: &Path,
+pub(super) fn publish_files(
     destination: &Path,
-    units: &[NewWorkUnit],
-    published: &mut Vec<(PersistedDocument, document::Parsed)>,
+    prefix: &str,
+    files: &[BatchFile],
+    uncertain: impl FnOnce(PathBuf, anyhow::Error) -> WriteError,
     verify: impl FnOnce() -> Result<(), WriteError>,
 ) -> Result<(), WriteError> {
     use std::os::unix::fs::PermissionsExt;
 
+    let parent = destination.parent().expect("batch directory has a parent");
     let parent_dir = open_directory(parent).map_err(WriteError::Storage)?;
     let before = DirectorySnapshot::read(destination).map_err(WriteError::Storage)?;
     let staged = tempfile::Builder::new()
-        .prefix(GRAPH_STAGE_PREFIX)
+        .prefix(prefix)
         .tempdir_in(parent)
         .map_err(|error| storage(error, "staging graph in", parent))?;
     if let Some(before) = &before {
@@ -207,29 +250,6 @@ fn publish(
                 storage(error, "staging existing file", &destination.join(name))
             })?;
         }
-    }
-    for entry in units {
-        let id = entry.unit.id;
-        let path = staged.path().join(format!("{id}.md"));
-        let (source, parsed) = document::render(
-            "mcbtodo.work-unit/v1",
-            &entry.unit,
-            &entry.title,
-            &entry.body,
-        )
-        .map_err(WriteError::InvalidDocument)?;
-        stage(staged.path(), &source, None)
-            .map_err(WriteError::Storage)?
-            .persist_noclobber(&path)
-            .map_err(|error| publish_error(error.error, &destination.join(format!("{id}.md"))))?;
-        published.push((
-            PersistedDocument {
-                id,
-                path: destination.join(format!("{id}.md")),
-                revision: Revision::from_source(source),
-            },
-            parsed,
-        ));
     }
     let stage_dir = open_directory(staged.path()).map_err(WriteError::Storage)?;
     if let Some(before) = &before {
@@ -242,28 +262,48 @@ fn publish(
             .all(|(name, identity)| linked.entries.get(name) == Some(identity))
         {
             return Err(WriteError::Storage(anyhow!(
-                "units changed while staging the graph"
+                "files changed while staging {}",
+                destination.display()
             )));
         }
         fs::set_permissions(staged.path(), fs::Permissions::from_mode(before.mode))
             .map_err(|error| storage(error, "setting permissions for", staged.path()))?;
+    }
+    for entry in files {
+        let staged_path = staged.path().join(&entry.name);
+        let destination_path = destination.join(&entry.name);
+        if let Some(expected) = &entry.expected {
+            let permissions = check_on_disk(&destination_path, entry.id, expected)?.permissions();
+            stage(staged.path(), &entry.source, Some(permissions))
+                .map_err(WriteError::Storage)?
+                .persist(staged_path)
+                .map_err(|error| publish_error(error.error, &destination_path))?;
+        } else {
+            stage(staged.path(), &entry.source, None)
+                .map_err(WriteError::Storage)?
+                .persist_noclobber(staged_path)
+                .map_err(|error| publish_error(error.error, &destination_path))?;
+        }
     }
     sync_directory(stage_dir).map_err(|error| storage(error, "syncing", staged.path()))?;
 
     verify()?;
     if DirectorySnapshot::read(destination).map_err(WriteError::Storage)? != before {
         return Err(WriteError::Storage(anyhow!(
-            "units changed while staging the graph"
+            "files changed while staging {}",
+            destination.display()
         )));
     }
     if before.is_some() {
         exchange(staged.path(), destination)
-            .map_err(|error| storage(error, "publishing graph at", destination))?;
+            .map_err(|error| storage(error, "publishing batch at", destination))?;
     } else {
         rename_directory_noclobber(staged.path(), destination)
             .map_err(|error| publish_error(error, destination))?;
     }
-    finish_publication(staged, destination, before, || sync_directory(parent_dir))
+    finish_publication(staged, destination, before, uncertain, || {
+        sync_directory(parent_dir)
+    })
 }
 
 #[cfg(unix)]
@@ -271,6 +311,7 @@ fn finish_publication(
     staged: tempfile::TempDir,
     destination: &Path,
     before: Option<DirectorySnapshot>,
+    uncertain: impl FnOnce(PathBuf, anyhow::Error) -> WriteError,
     sync: impl FnOnce() -> io::Result<()>,
 ) -> Result<(), WriteError> {
     let result = (|| {
@@ -278,7 +319,7 @@ fn finish_publication(
         if let Some(expected) = &before {
             ensure!(
                 DirectorySnapshot::read(staged.path())?.as_ref() == Some(expected),
-                "the displaced units directory changed during publication"
+                "the displaced directory changed during publication"
             );
         }
         Ok(())
@@ -286,16 +327,13 @@ fn finish_publication(
     if let Err(source) = result {
         let source = if before.is_some() {
             source.context(format!(
-                "previous units retained at {}",
+                "previous directory retained at {}",
                 staged.keep().display()
             ))
         } else {
             source
         };
-        return Err(WriteError::GraphPublicationUncertain {
-            directory: destination.to_owned(),
-            source,
-        });
+        return Err(uncertain(destination.to_owned(), source));
     }
     Ok(())
 }
@@ -318,21 +356,53 @@ fn exchange(_from: &Path, _to: &Path) -> io::Result<()> {
 }
 
 #[cfg(not(unix))]
-fn publish(
-    _parent: &Path,
+pub(super) fn publish_files(
     _destination: &Path,
-    _units: &[NewWorkUnit],
-    _published: &mut Vec<(PersistedDocument, document::Parsed)>,
+    _prefix: &str,
+    files: &[BatchFile],
+    _uncertain: impl FnOnce(PathBuf, anyhow::Error) -> WriteError,
     _verify: impl FnOnce() -> Result<(), WriteError>,
 ) -> Result<(), WriteError> {
+    // Keep the same input type on platforms without an atomic directory swap.
+    let _ = files
+        .iter()
+        .map(|file| (&file.id, &file.name, &file.source, &file.expected));
     Err(WriteError::Storage(anyhow!(
-        "atomic graph publication is unsupported on this platform"
+        "atomic directory batch publication is unsupported on this platform"
     )))
 }
 
 #[cfg(all(test, target_os = "linux"))]
 mod tests {
     use super::*;
+
+    #[test]
+    fn failed_final_verification_leaves_the_live_batch_untouched() {
+        let parent = tempfile::tempdir().unwrap();
+        let destination = parent.path().join("time-blocks");
+        fs::create_dir(&destination).unwrap();
+        fs::write(destination.join("old.md"), "old").unwrap();
+        let before = DirectorySnapshot::read(&destination).unwrap();
+        let result = publish_files(
+            &destination,
+            super::super::SCHEDULE_STAGE_PREFIX,
+            &[BatchFile {
+                id: Id::from_u128(1),
+                name: "new.md".into(),
+                source: "new".into(),
+                expected: None,
+            }],
+            |directory, source| WriteError::SchedulePublicationUncertain { directory, source },
+            || {
+                Err(WriteError::InvalidDocument(anyhow!(
+                    "injected final check failure"
+                )))
+            },
+        );
+        assert!(matches!(result, Err(WriteError::InvalidDocument(_))));
+        assert_eq!(DirectorySnapshot::read(&destination).unwrap(), before);
+        assert_eq!(fs::read_dir(parent.path()).unwrap().count(), 1);
+    }
 
     #[test]
     fn sync_failure_keeps_the_displaced_directory_and_reports_uncertainty() {
@@ -347,9 +417,13 @@ mod tests {
         fs::write(staged.path().join("new.md"), "new").unwrap();
         exchange(staged.path(), &destination).unwrap();
 
-        let result = finish_publication(staged, &destination, before, || {
-            Err(io::Error::other("injected sync failure"))
-        });
+        let result = finish_publication(
+            staged,
+            &destination,
+            before,
+            |directory, source| WriteError::GraphPublicationUncertain { directory, source },
+            || Err(io::Error::other("injected sync failure")),
+        );
         assert!(matches!(
             result,
             Err(WriteError::GraphPublicationUncertain { .. })

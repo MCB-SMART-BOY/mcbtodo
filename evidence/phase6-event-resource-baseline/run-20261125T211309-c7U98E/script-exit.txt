@@ -1,0 +1,2 @@
+Process exited with code 127
+evidence/phase6-event-resource-baseline/run-baseline.sh: line 67: olls_back_a_partial_batch_and_retries_after_restart: command not found

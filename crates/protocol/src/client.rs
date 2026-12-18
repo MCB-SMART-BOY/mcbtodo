@@ -1,24 +1,26 @@
-use std::path::Path;
+use std::{path::Path, sync::atomic::AtomicBool};
 
 use crate::{ProtocolError, Request, Response};
 
 #[cfg(target_os = "linux")]
 use std::{
     io::{Error, ErrorKind, Read},
-    sync::atomic::AtomicBool,
     time::{Duration, Instant},
 };
 
 #[cfg(target_os = "linux")]
 use mcbtodo_platform::local_transport::UnixSocketTransport;
 #[cfg(target_os = "linux")]
-use mcbtodo_ports::transport::{LocalPeer, LocalTransport};
+use mcbtodo_ports::{
+    Cancellation,
+    transport::{LocalPeer, LocalTransport},
+};
 
 /// Sends one request to `socket_path` and receives its complete typed response.
 /// Remote errors arrive as [`Response::Error`]. Connection and framing errors
 /// are returned as [`ProtocolError`]. On Linux the peer must run as the
 /// calling user. The exchange has a three-second deadline, extended to
-/// one minute for completion batches that may synchronize many files.
+/// one minute for planning requests and completion batches that may synchronize many files.
 ///
 /// ```no_run
 /// use mcbtodo_protocol::{Request, Response, request};
@@ -33,13 +35,28 @@ use mcbtodo_ports::transport::{LocalPeer, LocalTransport};
 /// # }
 /// ```
 pub fn request(socket_path: impl AsRef<Path>, command: Request) -> Result<Response, ProtocolError> {
+    let cancelled = AtomicBool::new(false);
+    request_cancellable(socket_path, command, &cancelled)
+}
+
+/// Sends one request to `socket_path`, aborting I/O when `cancelled` becomes true.
+pub fn request_cancellable(
+    socket_path: impl AsRef<Path>,
+    command: Request,
+    cancelled: &AtomicBool,
+) -> Result<Response, ProtocolError> {
     #[cfg(target_os = "linux")]
     {
-        request_with(&UnixSocketTransport, socket_path.as_ref(), command)
+        request_with(
+            &UnixSocketTransport,
+            socket_path.as_ref(),
+            command,
+            cancelled,
+        )
     }
     #[cfg(not(target_os = "linux"))]
     {
-        let _ = (socket_path, command);
+        let _ = (socket_path, command, cancelled);
         Err(std::io::Error::new(
             std::io::ErrorKind::Unsupported,
             "mcbtodo Daemon transport requires Linux",
@@ -53,8 +70,8 @@ fn request_with(
     transport: &dyn LocalTransport,
     socket_path: &Path,
     command: Request,
+    cancelled: &dyn Cancellation,
 ) -> Result<Response, ProtocolError> {
-    let cancelled = AtomicBool::new(false);
     let timeout = if matches!(
         command,
         Request::DoneBatch { .. } | Request::Planning { .. }
@@ -63,8 +80,24 @@ fn request_with(
     } else {
         3
     };
-    let deadline = Instant::now() + Duration::from_secs(timeout);
-    let mut stream = transport.connect(socket_path, deadline, &cancelled)?;
+    exchange(
+        transport,
+        socket_path,
+        command,
+        Instant::now() + Duration::from_secs(timeout),
+        cancelled,
+    )
+}
+
+#[cfg(target_os = "linux")]
+fn exchange(
+    transport: &dyn LocalTransport,
+    socket_path: &Path,
+    command: Request,
+    deadline: Instant,
+    cancelled: &dyn Cancellation,
+) -> Result<Response, ProtocolError> {
+    let mut stream = transport.connect(socket_path, deadline, cancelled)?;
     if stream.peer() != LocalPeer::SameUser {
         return Err(Error::new(
             ErrorKind::PermissionDenied,
@@ -99,7 +132,10 @@ fn request_with(
         return crate::wire::request_write(&mut stream, &command);
     }
     crate::wire::write(&mut stream, &command)?;
-    if matches!(command, Request::Daily { .. }) {
+    if matches!(
+        command,
+        Request::Daily { .. } | Request::WorkItemEvidence { .. }
+    ) {
         return crate::wire::read_reply(&mut stream);
     }
     if matches!(command, Request::Views { .. }) {
@@ -107,7 +143,36 @@ fn request_with(
     }
     let response = crate::wire::read(&mut stream)?;
     match command {
+        // Version 1 daemons predating CalendarStream reject it during
+        // decoding. Retry the legacy read only on that initial response.
+        Request::CalendarStream {
+            start,
+            through,
+            timezone,
+        } if matches!(
+            &response,
+            Response::Error { code: crate::ErrorCode::InvalidRequest, message }
+                if message.starts_with("IPC JSON error: unknown variant `calendar_stream`,")
+        ) =>
+        {
+            drop(stream);
+            exchange(
+                transport,
+                socket_path,
+                Request::Calendar {
+                    start,
+                    through,
+                    timezone,
+                },
+                deadline,
+                cancelled,
+            )
+        }
+        Request::CalendarStream { .. } => read_calendar(response, &mut stream),
         Request::Outline { .. } => read_outline(response, &mut stream),
+        Request::WorkItemHistory { item_id } => {
+            read_work_item_history(response, &mut stream, item_id)
+        }
         Request::Inbox => read_rows(
             response,
             &mut stream,
@@ -128,6 +193,44 @@ fn request_with(
         ),
         _ => Ok(response),
     }
+}
+
+#[cfg(target_os = "linux")]
+fn read_work_item_history(
+    response: Response,
+    stream: &mut impl Read,
+    item_id: uuid::Uuid,
+) -> Result<Response, ProtocolError> {
+    read_rows(
+        response,
+        stream,
+        |response| match response {
+            Response::WorkItemHistory {
+                item_id: received,
+                items,
+                more,
+            } if *received == item_id => Some((std::mem::take(items), *more)),
+            _ => None,
+        },
+        |items| Response::WorkItemHistory {
+            item_id,
+            items,
+            more: false,
+        },
+    )
+}
+
+#[cfg(target_os = "linux")]
+fn read_calendar(response: Response, stream: &mut impl Read) -> Result<Response, ProtocolError> {
+    read_rows(
+        response,
+        stream,
+        |response| match response {
+            Response::CalendarChunk { items, more } => Some((std::mem::take(items), *more)),
+            _ => None,
+        },
+        |items| Response::Calendar { items },
+    )
 }
 
 #[cfg(target_os = "linux")]
@@ -174,6 +277,42 @@ mod tests {
     use super::*;
 
     #[test]
+    fn calendar_discards_partial_rows_on_disconnect_or_error() {
+        let item = serde_json::from_value(serde_json::json!({
+            "id": uuid::Uuid::nil(),
+            "title": "Deadline",
+            "kind": "deadline",
+            "busy": false,
+            "occurrence": {"kind": "date", "value": "2022-06-01"},
+        }))
+        .unwrap();
+        let first = Response::CalendarChunk {
+            items: vec![item],
+            more: true,
+        };
+        assert!(matches!(
+            read_calendar(first.clone(), &mut io::empty()),
+            Err(ProtocolError::Io(error)) if error.kind() == ErrorKind::UnexpectedEof
+        ));
+        let remote_error = Response::Error {
+            code: crate::ErrorCode::InvalidRequest,
+            message: "a result row exceeds the IPC size limit".into(),
+        };
+        let mut encoded = Vec::new();
+        crate::wire::write(&mut encoded, &remote_error).unwrap();
+        assert_eq!(
+            read_calendar(first.clone(), &mut encoded.as_slice()).unwrap(),
+            remote_error
+        );
+        encoded.clear();
+        crate::wire::write(&mut encoded, &Response::Calendar { items: vec![] }).unwrap();
+        assert!(matches!(
+            read_calendar(first, &mut encoded.as_slice()),
+            Err(ProtocolError::Io(error)) if error.kind() == ErrorKind::InvalidData
+        ));
+    }
+
+    #[test]
     fn outline_requires_a_final_frame_before_publishing_rows() {
         let mut interrupted = io::empty();
         let first = Response::Outline {
@@ -186,12 +325,44 @@ mod tests {
                 task_id: None,
                 blocked: false,
                 revision: "revision".into(),
+                work_item: None,
             }],
             more: true,
         };
         assert!(matches!(
             read_outline(first, &mut interrupted),
             Err(ProtocolError::Io(error)) if error.kind() == ErrorKind::UnexpectedEof
+        ));
+    }
+
+    #[test]
+    fn work_item_history_rejects_a_truncated_or_mismatched_stream() {
+        let item_id = uuid::Uuid::nil();
+        let first = Response::WorkItemHistory {
+            item_id,
+            items: vec![mcbtodo_domain::WorkItemCompletion {
+                kind: mcbtodo_domain::WorkItemCompletionKind::Completed,
+                recorded_at: chrono::DateTime::UNIX_EPOCH,
+            }],
+            more: true,
+        };
+        assert!(matches!(
+            read_work_item_history(first.clone(), &mut io::empty(), item_id),
+            Err(ProtocolError::Io(error)) if error.kind() == ErrorKind::UnexpectedEof
+        ));
+        let mut encoded = Vec::new();
+        crate::wire::write(
+            &mut encoded,
+            &Response::WorkItemHistory {
+                item_id: uuid::Uuid::from_u128(1),
+                items: Vec::new(),
+                more: false,
+            },
+        )
+        .unwrap();
+        assert!(matches!(
+            read_work_item_history(first, &mut encoded.as_slice(), item_id),
+            Err(ProtocolError::Io(error)) if error.kind() == ErrorKind::InvalidData
         ));
     }
 
@@ -232,9 +403,47 @@ mod tests {
 
     #[test]
     fn typed_client_rejects_different_user_before_request_io() {
-        let error = request_with(&OtherUser, Path::new("unused"), Request::Status).unwrap_err();
+        let cancelled = AtomicBool::new(false);
+        let error =
+            request_with(&OtherUser, Path::new("unused"), Request::Status, &cancelled).unwrap_err();
         assert!(
             matches!(error, ProtocolError::Io(cause) if cause.kind() == ErrorKind::PermissionDenied)
         );
+    }
+
+    #[test]
+    fn cancellable_request_aborts_pending_reply() {
+        use std::{
+            os::unix::net::UnixListener,
+            sync::{Arc, atomic::Ordering, mpsc},
+            thread,
+        };
+
+        let dir = tempfile::tempdir().unwrap();
+        let socket = dir.path().join("daemon.sock");
+        let listener = UnixListener::bind(&socket).unwrap();
+        let (accepted_tx, accepted_rx) = mpsc::channel();
+        let (release_tx, release_rx) = mpsc::channel();
+        let server = thread::spawn(move || {
+            let (mut stream, _) = listener.accept().unwrap();
+            let _: Request = crate::wire::read(&mut stream).unwrap();
+            let _ = accepted_tx.send(());
+            let _ = release_rx.recv_timeout(Duration::from_secs(2));
+        });
+
+        let cancelled = Arc::new(AtomicBool::new(false));
+        let flag = Arc::clone(&cancelled);
+        let socket_copy = socket.clone();
+        let client =
+            thread::spawn(move || request_cancellable(&socket_copy, Request::Status, &flag));
+
+        accepted_rx.recv_timeout(Duration::from_secs(2)).unwrap();
+        let started = Instant::now();
+        cancelled.store(true, Ordering::Release);
+        let error = client.join().unwrap().unwrap_err();
+        assert!(started.elapsed() < Duration::from_millis(500));
+        assert!(matches!(error, ProtocolError::Io(_)), "{error:?}");
+        let _ = release_tx.send(());
+        server.join().unwrap();
     }
 }

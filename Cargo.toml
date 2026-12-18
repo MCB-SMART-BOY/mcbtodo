@@ -4,7 +4,7 @@ members = ["apps/mcbtodo", "apps/mcbtodo-daemon", "apps/mcbtodo-worker", "crates
 default-members = ["apps/mcbtodo"]
 
 [workspace.package]
-version = "0.1.0"
+version = "0.2.0"
 edition = "2024"
 rust-version = "1.100"
 publish = true
@@ -21,29 +21,28 @@ clap = { version = "4.6", features = ["derive"] }
 crossterm = "0.29"
 hex = "0.4"
 icalendar = { version = "0.17.17", default-features = false }
-# Co-develop against the adjacent Meros checkout. Package archives require the matching facade release.
-meros = { path = "../meros/crates/meros", version = "0.2.0", features = ["runtime"] }
-mcbtodo-agent-codex = { path = "crates/agent-codex", version = "0.1.0" }
-mcbtodo-client = { path = "crates/client", version = "0.1.0" }
-mcbtodo-domain = { path = "crates/domain", version = "0.1.0" }
-mcbtodo-execution = { path = "crates/execution", version = "0.1.0" }
-mcbtodo-meros-adapter = { path = "crates/meros-adapter", version = "0.1.0" }
-mcbtodo-application = { path = "crates/application", version = "0.1.0" }
-mcbtodo-platform = { path = "crates/platform", version = "0.1.0" }
-mcbtodo-plugin = { path = "crates/plugin", version = "0.1.0" }
-mcbtodo-ports = { path = "crates/ports", version = "0.1.0" }
-mcbtodo-protocol = { path = "crates/protocol", version = "0.1.0" }
-mcbtodo-storage-sqlite = { path = "crates/storage-sqlite", version = "0.1.0" }
-mcbtodo-workflow = { path = "crates/workflow", version = "0.1.0" }
-mcbtodo-vault = { path = "crates/vault", version = "0.1.0" }
+meros = { version = "0.3.0", features = ["runtime"] }
+mcbtodo-agent-codex = { path = "crates/agent-codex", version = "0.2.0" }
+mcbtodo-client = { path = "crates/client", version = "0.2.0" }
+mcbtodo-domain = { path = "crates/domain", version = "0.2.0" }
+mcbtodo-execution = { path = "crates/execution", version = "0.2.0" }
+mcbtodo-meros-adapter = { path = "crates/meros-adapter", version = "0.2.0" }
+mcbtodo-application = { path = "crates/application", version = "0.2.0" }
+mcbtodo-platform = { path = "crates/platform", version = "0.2.0" }
+mcbtodo-plugin = { path = "crates/plugin", version = "0.2.0" }
+mcbtodo-ports = { path = "crates/ports", version = "0.2.0" }
+mcbtodo-protocol = { path = "crates/protocol", version = "0.2.0" }
+mcbtodo-storage-sqlite = { path = "crates/storage-sqlite", version = "0.2.0" }
+mcbtodo-workflow = { path = "crates/workflow", version = "0.2.0" }
+mcbtodo-vault = { path = "crates/vault", version = "0.2.0" }
 ratatui = { version = "0.30.2", default-features = false, features = ["crossterm"] }
-mcbtodo-tui = { path = "crates/tui", version = "0.1.0" }
-rusqlite = { version = "0.38", features = ["bundled"] }
+mcbtodo-tui = { path = "crates/tui", version = "0.2.0" }
+rusqlite = { version = "0.43", features = ["bundled"] }
 rustix = "1"
-serde = { version = "1", features = ["derive"] }
-serde_json = "1"
-serde-saphyr = "1.3"
-sha2 = "0.10"
+serde = { version = "1.0.230", features = ["derive"] }
+serde_json = "1.0.157"
+serde-saphyr = "3"
+sha2 = "0.11"
 tempfile = "3"
 thiserror = "2"
 toml = "1"

@@ -2,7 +2,7 @@ use mcbtodo_platform::TuiTheme;
 use ratatui::{
     style::{Color, Modifier, Style},
     text::Line,
-    widgets::Block,
+    widgets::{Block, BorderType},
 };
 
 /// Shared visual tokens for every TUI renderer.
@@ -91,6 +91,24 @@ impl Theme {
             .border_style(Style::new().fg(self.border))
             .title(title)
             .title_style(self.title())
+    }
+
+    pub(super) fn focused_panel<'a>(self, title: impl Into<Line<'a>>) -> Block<'a> {
+        Block::bordered()
+            .border_type(BorderType::Thick)
+            .border_style(Style::new().fg(self.border_focus).bold())
+            .title(title)
+            .title_style(self.focus())
+    }
+
+    pub(super) fn today_cell(self) -> Style {
+        Style::new()
+            .fg(self.accent)
+            .add_modifier(Modifier::BOLD | Modifier::UNDERLINED)
+    }
+
+    pub(super) fn selected_today(self) -> Style {
+        self.selected().add_modifier(Modifier::UNDERLINED)
     }
 
     pub(super) fn title(self) -> Style {

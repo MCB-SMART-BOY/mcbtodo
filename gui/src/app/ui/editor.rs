@@ -720,6 +720,7 @@ mod tests {
     #[test]
     fn same_title_conflicts_show_their_own_workspace_times() {
         let mut conflict = CalendarItem {
+            occurrence_key: None,
             id: Id::from_u128(7),
             title: "设计复核".to_string(),
             kind: CalendarKind::TimeBlock,

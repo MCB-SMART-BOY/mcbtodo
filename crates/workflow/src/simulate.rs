@@ -1,9 +1,6 @@
-use std::{collections::BTreeMap, fmt, marker::PhantomData};
+use std::collections::BTreeMap;
 
-use serde::{
-    Deserialize, Serialize,
-    de::{self, MapAccess, Visitor},
-};
+use serde::{Deserialize, Serialize};
 
 use crate::{
     ExecutionPlan, WorkflowError,
@@ -18,7 +15,7 @@ use crate::{
 pub struct Fixture {
     #[serde(rename = "schema")]
     _schema: Schema,
-    #[serde(deserialize_with = "unique_map")]
+    #[serde(deserialize_with = "crate::serde_util::unique_map")]
     nodes: BTreeMap<String, FixtureResult>,
 }
 
@@ -32,7 +29,7 @@ enum Schema {
 #[serde(tag = "status", rename_all = "snake_case", deny_unknown_fields)]
 enum FixtureResult {
     Succeeded {
-        #[serde(default, deserialize_with = "unique_map")]
+        #[serde(default, deserialize_with = "crate::serde_util::unique_map")]
         output: Values,
     },
     Failed {
@@ -126,24 +123,25 @@ pub fn simulate(plan: &ExecutionPlan, fixture: &Fixture) -> Result<SimulationTra
 
 fn validate_fixture(plan: &ExecutionPlan, fixture: &Fixture) -> Result<(), WorkflowError> {
     for (id, result) in &fixture.nodes {
-        let node = &plan
+        let node = plan
             .nodes
             .get(id)
-            .ok_or_else(|| invalid(format!("unknown node `{id}`")))?
-            .node;
+            .ok_or_else(|| invalid(format!("unknown node `{id}`")))?;
         let outcome = match result {
             FixtureResult::Succeeded { .. } => EdgeOutcome::Success,
             FixtureResult::Failed { .. } => EdgeOutcome::Failure,
             FixtureResult::Approved {} => EdgeOutcome::Approved,
             FixtureResult::Rejected {} => EdgeOutcome::Rejected,
         };
-        if !node.outcomes().contains(&outcome) {
+        if !node.node.outcomes().contains(&outcome) {
             return Err(invalid(format!(
                 "invalid fixture outcome `{outcome}` for node `{id}`"
             )));
         }
         match result {
-            FixtureResult::Succeeded { output } => validate_outputs(id, node.outputs(), output),
+            FixtureResult::Succeeded { output } => {
+                validate_outputs(id, node.outputs.as_ref(), output)
+            }
             FixtureResult::Failed { message } => validate_failure_message(id, message),
             _ => Ok(()),
         }
@@ -162,43 +160,6 @@ fn fixture_error(error: TraversalError) -> WorkflowError {
 
 fn invalid(message: impl Into<String>) -> WorkflowError {
     WorkflowError::InvalidFixture(message.into())
-}
-
-// serde_json's normal map deserializer silently keeps the last duplicate value.
-fn unique_map<'de, D, T>(deserializer: D) -> Result<BTreeMap<String, T>, D::Error>
-where
-    D: serde::Deserializer<'de>,
-    T: Deserialize<'de>,
-{
-    struct UniqueMap<T>(PhantomData<T>);
-
-    impl<'de, T: Deserialize<'de>> Visitor<'de> for UniqueMap<T> {
-        type Value = BTreeMap<String, T>;
-
-        fn expecting(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-            f.write_str("an object with unique keys")
-        }
-
-        fn visit_map<M: MapAccess<'de>>(self, mut access: M) -> Result<Self::Value, M::Error> {
-            let mut map = BTreeMap::new();
-            while let Some((key, value)) = access.next_entry::<String, T>()? {
-                match map.entry(key) {
-                    std::collections::btree_map::Entry::Vacant(entry) => {
-                        entry.insert(value);
-                    }
-                    std::collections::btree_map::Entry::Occupied(entry) => {
-                        return Err(de::Error::custom(format_args!(
-                            "duplicate key `{}`",
-                            entry.key()
-                        )));
-                    }
-                }
-            }
-            Ok(map)
-        }
-    }
-
-    deserializer.deserialize_map(UniqueMap(PhantomData))
 }
 
 #[cfg(test)]
@@ -262,7 +223,7 @@ mod tests {
                                 assert_eq!(
                                     job.kind,
                                     JobKind::Action {
-                                        action: "report.create"
+                                        descriptor: &crate::action::REPORT_CREATE_V1
                                     }
                                 );
                                 assert_eq!(

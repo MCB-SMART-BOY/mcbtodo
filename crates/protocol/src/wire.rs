@@ -12,14 +12,15 @@ use serde_json::value::RawValue;
 use thiserror::Error;
 use uuid::Uuid;
 
-use mcbtodo_domain::{InboxSummary, OutlineItem, WorkUnitGraphNode};
+use mcbtodo_domain::{
+    CalendarItem, Id, InboxSummary, OutlineItem, WorkItemCompletion, WorkUnitGraphNode,
+};
 
 use crate::{DailyPage, ErrorCode, Response, ViewRow};
 
 pub const PROTOCOL_VERSION: u16 = 1;
 pub const MAX_FRAME_BYTES: u32 = 64 * 1024;
 // Multi-view frames carry two UUIDs in addition to the usual envelope.
-const ROW_BUDGET: usize = MAX_FRAME_BYTES as usize - 128;
 const VIEW_ROW_BUDGET: usize = MAX_FRAME_BYTES as usize - 192;
 
 #[derive(Debug, Error)]
@@ -134,25 +135,33 @@ pub fn write_outline(
     writer: &mut impl Write,
     items: Vec<OutlineItem>,
 ) -> Result<(), ProtocolError> {
-    write_rows(writer, items, ROW_BUDGET, |items, more| Response::Outline {
+    write_rows(writer, items, |items, more| Response::Outline {
+        items,
+        more,
+    })
+}
+
+pub fn write_calendar(
+    writer: &mut impl Write,
+    items: Vec<CalendarItem>,
+) -> Result<(), ProtocolError> {
+    write_rows(writer, items, |items, more| Response::CalendarChunk {
         items,
         more,
     })
 }
 
 pub fn write_inbox(writer: &mut impl Write, items: Vec<InboxSummary>) -> Result<(), ProtocolError> {
-    write_rows(writer, items, ROW_BUDGET, |items, more| Response::Inbox {
-        items,
-        more,
-    })
+    write_rows(writer, items, |items, more| Response::Inbox { items, more })
 }
 
 pub fn write_work_unit_graph(
     writer: &mut impl Write,
     items: Vec<WorkUnitGraphNode>,
 ) -> Result<(), ProtocolError> {
-    write_rows(writer, items, ROW_BUDGET, |items, more| {
-        Response::WorkUnitGraph { items, more }
+    write_rows(writer, items, |items, more| Response::WorkUnitGraph {
+        items,
+        more,
     })
 }
 
@@ -248,22 +257,41 @@ fn oversized(writer: &mut impl Write) -> Result<(), ProtocolError> {
     )
 }
 
+pub fn write_work_item_history(
+    writer: &mut impl Write,
+    item_id: Id,
+    items: Vec<WorkItemCompletion>,
+) -> Result<(), ProtocolError> {
+    write_rows(writer, items, |items, more| Response::WorkItemHistory {
+        item_id,
+        items,
+        more,
+    })
+}
+
 /// Write one complete result as ordered frames. The reader only publishes
 /// the rows after receiving the final frame.
 fn write_rows<T: Serialize>(
     writer: &mut impl Write,
     items: Vec<T>,
-    budget: usize,
     make_response: impl Fn(Vec<T>, bool) -> Response,
 ) -> Result<(), ProtocolError> {
+    // The empty envelope gives the exact fixed overhead. Each row reserves an
+    // extra byte for its possible array separator.
+    let overhead = serde_json::to_vec(&Envelope {
+        protocol_version: PROTOCOL_VERSION,
+        body: make_response(Vec::new(), false),
+    })?
+    .len();
+    let row_budget = MAX_FRAME_BYTES as usize - overhead;
     let mut bytes = 0;
     let mut frame = Vec::new();
     for item in items {
         let size = serde_json::to_vec(&item)?.len() + 1;
-        if size > budget {
+        if size > row_budget {
             return oversized(writer);
         }
-        if bytes + size > budget {
+        if bytes + size > row_budget {
             write(writer, &make_response(std::mem::take(&mut frame), true))?;
             bytes = 0;
         }

@@ -279,13 +279,20 @@ fn inventory(root: &Path, copy: Option<&Path>) -> Result<Inventory> {
                 directories.push(path);
             } else {
                 let mut file = File::open(&path)?;
-                let mut hash = Sha256::new();
+
                 if let Some(destination) = copy {
                     let mut output = File::create_new(destination.join(relative))?;
                     io::copy(&mut file, &mut output)?;
-                    io::copy(&mut File::open(destination.join(relative))?, &mut hash)?;
-                } else {
-                    io::copy(&mut file, &mut hash)?;
+                    file = File::open(destination.join(relative))?;
+                }
+                let mut hash = Sha256::new();
+                let mut buffer = [0; 8192];
+                loop {
+                    let n = io::Read::read(&mut file, &mut buffer)?;
+                    if n == 0 {
+                        break;
+                    }
+                    hash.update(&buffer[..n]);
                 }
                 entries.insert(relative.to_owned(), Some(hash.finalize().into()));
             }

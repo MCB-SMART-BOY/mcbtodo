@@ -1,5 +1,5 @@
 use super::*;
-use crate::tui::{Command, calendar_tests::screen, tests::fixture};
+use crate::tui::{Command, calendar_tests::screen};
 use mcbtodo_domain::{
     CalendarItem, Id, ReviewItem, WorkSummary, WorkUnitStatus, planning::PlanRow,
 };
@@ -84,7 +84,11 @@ fn press(panel: &mut Panel, code: KeyCode) -> Action {
 fn workbench_shortcuts_look_up_the_same_request_and_three_lanes_fit() {
     let mut state = State::new(board().date);
     state.workspace_zone = Some(chrono_tz::Asia::Shanghai);
-    let vault = fixture();
+    let home = tempfile::tempdir().unwrap();
+    let vault = Workspace::daemon(
+        chrono_tz::Asia::Shanghai,
+        WorkspacePaths::from_home(home.path().to_owned()),
+    );
     for (key, command) in [('w', "workbench"), ('p', "plan")] {
         state.handle(KeyCode::Char(' ').into(), &vault);
         let action = state.handle(KeyCode::Char(key).into(), &vault);

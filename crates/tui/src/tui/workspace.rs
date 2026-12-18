@@ -9,7 +9,7 @@ use mcbtodo_vault::Vault;
 use super::daemon_views::DaemonViews;
 
 pub(super) enum Workspace {
-    Local(Box<Vault>),
+    Local(Arc<Vault>),
     Daemon {
         timezone: Tz,
         views: Box<DaemonViews>,
@@ -26,7 +26,7 @@ impl Workspace {
     }
 
     pub(super) fn load(root: &Path, timezone: Tz) -> Result<Self> {
-        Vault::load(root, timezone).map(|vault| Self::Local(Box::new(vault)))
+        Vault::load(root, timezone).map(|vault| Self::Local(Arc::new(vault)))
     }
 
     pub(super) fn daemon(timezone: Tz, paths: WorkspacePaths) -> Self {
@@ -50,6 +50,13 @@ impl Workspace {
         }
     }
 
+    pub(super) fn cached_outline(&self) -> Option<Arc<Vec<OutlineItem>>> {
+        match self {
+            Self::Local(vault) => Some(Arc::new(project_outline(vault))),
+            Self::Daemon { timezone, views } => views.cached_outline(*timezone),
+        }
+    }
+
     pub(super) fn outline_for_action(&self) -> Result<Arc<Vec<OutlineItem>>> {
         match self {
             Self::Local(_) => self.outline(),
@@ -61,6 +68,10 @@ impl Workspace {
         if let Self::Daemon { views, .. } = self {
             views.invalidate();
         }
+    }
+
+    pub(super) fn has_pending_read(&self) -> bool {
+        matches!(self, Self::Daemon { views, .. } if views.has_pending_read())
     }
 
     #[cfg(test)]

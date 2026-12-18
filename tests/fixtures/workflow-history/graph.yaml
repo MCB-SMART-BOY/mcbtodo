@@ -1,0 +1,23 @@
+schema: mcbtodo.workflow/v1
+id: sv39-mapping-review
+name: Sv39 mapping review
+entry: prepare
+nodes:
+  prepare: {kind: action, action: report.create}
+  review: {kind: approval}
+  judge: {kind: condition, equals: true}
+  report: {kind: action, action: report.create}
+  incomplete: {kind: action, action: report.create}
+  declined: {kind: action, action: report.create}
+edges:
+  - {from: prepare, to: review}
+  - {from: review, to: judge, when: approved}
+  - {from: review, to: declined, when: rejected}
+  - {from: judge, to: report, when: "true"}
+  - {from: judge, to: incomplete, when: "false"}
+literals:
+  - {to: {node: prepare, port: summary}, value: "# Review the Sv39 mapping evidence"}
+  - {to: {node: judge, port: value}, value: true}
+  - {to: {node: report, port: summary}, value: "# Sv39 page mapping verified"}
+  - {to: {node: incomplete, port: summary}, value: "# Sv39 verification incomplete"}
+  - {to: {node: declined, port: summary}, value: "# Sv39 review declined"}

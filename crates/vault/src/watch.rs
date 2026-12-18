@@ -77,6 +77,10 @@ impl VaultWatcher {
     pub fn changed(&mut self) -> anyhow::Result<bool> {
         Ok(self.changes()?.is_some())
     }
+
+    pub fn drain_immediate(&mut self) -> anyhow::Result<bool> {
+        Ok(self.drain_changes()?.is_some())
+    }
 }
 
 #[cfg(target_os = "linux")]
@@ -638,6 +642,9 @@ mod linux {
                             | "reminders"
                             | "inbox"
                             | "work-items"
+                            | "time-blocks"
+                            | "work-schedule.md"
+                            | ".mcbtodo-work-item-migrations"
                     )
                 ) | (Self::Project, Some("tasks" | "units"))
                     | (_, None)

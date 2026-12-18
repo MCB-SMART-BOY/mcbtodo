@@ -5,7 +5,7 @@ use chrono_tz::Tz;
 use crossterm::event::KeyCode;
 use mcbtodo_application::{ProjectPlan, VaultCommands};
 use mcbtodo_domain::{
-    Availability, Id, Occurrence, Task,
+    Availability, Id, Occurrence, Task, WorkItem, WorkItemPlacement,
     recurrence::ReminderSchedule,
     time::{DateSpan, Span, ZonedMoment},
 };
@@ -14,12 +14,13 @@ use mcbtodo_vault::{Revision, WriteError};
 
 use mcbtodo_client::daemon_client::{self, WriteFailure, owns_vault};
 
-use super::{Action, Overlay, State, View, Workspace, time_block};
+use super::{Action, FocusIdentity, Overlay, State, View, Workspace, time_block};
 
 #[derive(Clone, Copy)]
 pub(super) enum Kind {
     Project,
     Task,
+    WorkItem,
     Event,
     Deadline,
     Reminder,
@@ -30,6 +31,7 @@ impl Kind {
         match self {
             Self::Project => "Project",
             Self::Task => "Task",
+            Self::WorkItem => "WorkItem",
             Self::Event => "All-day event",
             Self::Deadline => "Deadline",
             Self::Reminder => "Reminder",
@@ -41,7 +43,8 @@ pub(super) struct Form {
     pub kind: Kind,
     pub fields: Vec<Field>,
     pub selected: usize,
-    task_project: Option<(Id, ProjectRevision)>,
+    pub(super) task_project: Option<TaskProject>,
+    pub(super) work_item: Option<WorkItemCapture>,
     reminder: Option<(Tz, Option<Id>)>,
 }
 
@@ -83,12 +86,32 @@ pub(super) enum Schedule {
         project_id: Id,
         expected_revision: ProjectRevision,
     },
+    WorkItem(WorkItemCapture),
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(super) struct WorkItemCapture {
+    pub(super) id: Id,
+    pub(super) destination: Option<WorkItemDestination>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(super) struct WorkItemDestination {
+    pub(super) placement: WorkItemPlacement,
+    pub(super) title: String,
+    pub(super) revision: String,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(super) enum ProjectRevision {
     Local(Revision),
     Daemon(String),
+}
+
+pub(super) struct TaskProject {
+    pub(super) id: Id,
+    pub(super) title: String,
+    pub(super) revision: ProjectRevision,
 }
 
 impl ProjectRevision {
@@ -114,7 +137,7 @@ impl Form {
     ) -> Self {
         let mut fields = vec![Field::new("Title", None)];
         match kind {
-            Kind::Task | Kind::Reminder => {
+            Kind::Task | Kind::Reminder | Kind::WorkItem => {
                 unreachable!("special forms have dedicated constructors")
             }
             Kind::Project | Kind::Event => {
@@ -128,6 +151,21 @@ impl Form {
             fields,
             selected: 0,
             task_project: None,
+            work_item: None,
+            reminder: None,
+        }
+    }
+
+    pub(super) fn work_item(destination: Option<WorkItemDestination>) -> Self {
+        Self {
+            kind: Kind::WorkItem,
+            fields: vec![Field::new("Title", None)],
+            selected: 0,
+            task_project: None,
+            work_item: Some(WorkItemCapture {
+                id: Id::new_v4(),
+                destination,
+            }),
             reminder: None,
         }
     }
@@ -141,16 +179,18 @@ impl Form {
             ],
             selected: 0,
             task_project: None,
+            work_item: None,
             reminder: Some((timezone, target_id)),
         }
     }
 
-    pub(super) fn task(project_id: Id, expected_revision: ProjectRevision) -> Self {
+    pub(super) fn task(project: TaskProject) -> Self {
         Self {
             kind: Kind::Task,
             fields: vec![Field::new("Title", None)],
             selected: 0,
-            task_project: Some((project_id, expected_revision)),
+            task_project: Some(project),
+            work_item: None,
             reminder: None,
         }
     }
@@ -167,6 +207,7 @@ impl Form {
                 Ok(submission) => {
                     return Some(match submission.schedule {
                         Schedule::Task { .. } => Action::CreateTask(submission),
+                        Schedule::WorkItem(_) => Action::CreateWorkItem(submission),
                         Schedule::Reminder { .. } => Action::CreateReminder(submission),
                         _ => Action::CreateCalendar(submission),
                     });
@@ -196,16 +237,26 @@ impl Form {
             return Err((0, "Enter a title".into()));
         }
         if matches!(self.kind, Kind::Task) {
-            let (project_id, expected_revision) = self
+            let project = self
                 .task_project
                 .as_ref()
                 .expect("task form has a destination Project");
             return Ok(Submission {
                 title: title.to_owned(),
                 schedule: Schedule::Task {
-                    project_id: *project_id,
-                    expected_revision: expected_revision.clone(),
+                    project_id: project.id,
+                    expected_revision: project.revision.clone(),
                 },
+            });
+        }
+        if matches!(self.kind, Kind::WorkItem) {
+            return Ok(Submission {
+                title: title.to_owned(),
+                schedule: Schedule::WorkItem(
+                    self.work_item
+                        .clone()
+                        .expect("WorkItem form has capture context"),
+                ),
             });
         }
         if matches!(self.kind, Kind::Reminder) {
@@ -221,7 +272,9 @@ impl Form {
         }
         let start = self.fields[1].date().map_err(|error| (1, error))?;
         let schedule = match self.kind {
-            Kind::Task | Kind::Reminder => unreachable!("special submissions are created above"),
+            Kind::Task | Kind::WorkItem | Kind::Reminder => {
+                unreachable!("special submissions are created above")
+            }
             Kind::Deadline => Schedule::Deadline(start),
             Kind::Project | Kind::Event => {
                 let through = self.fields[2].date().map_err(|error| (2, error))?;
@@ -240,6 +293,75 @@ impl Form {
 }
 
 impl State {
+    pub(super) fn create_work_item(
+        &mut self,
+        root: &Path,
+        vault: &mut Workspace,
+        paths: &WorkspacePaths,
+        request: Submission,
+    ) {
+        let label = "WorkItem";
+        let Schedule::WorkItem(capture) = request.schedule else {
+            unreachable!("create_work_item receives a WorkItem submission");
+        };
+        let id = capture.id;
+        let saved = match owns_vault(paths, root) {
+            Ok(true) => match capture.destination {
+                Some(destination) => daemon_client::create_scoped_work_item(
+                    paths,
+                    WorkItem::new(id),
+                    request.title,
+                    String::new(),
+                    destination.placement,
+                    destination.revision,
+                ),
+                None => daemon_client::create_work_item(
+                    paths,
+                    id,
+                    request.title,
+                    String::new(),
+                    Default::default(),
+                    Vec::new(),
+                ),
+            }
+            .map(|synced| publication_message(label, id, synced)),
+            Ok(false) => {
+                let commands = VaultCommands::new(root, vault.timezone());
+                let result = match capture.destination {
+                    Some(destination) => commands.create_work_item_at(
+                        WorkItem::new(id).with_placement(Some(destination.placement)),
+                        request.title,
+                        String::new(),
+                        &destination.revision,
+                        false,
+                    ),
+                    None => {
+                        commands.create_work_item(WorkItem::new(id), request.title, String::new())
+                    }
+                };
+                local_publication(label, result)
+            }
+            Err(error) => Err(WriteFailure::Rejected(format!("{error:#}"))),
+        };
+        match saved {
+            Ok(message) => {
+                self.overlay = Overlay::None;
+                self.reload(root, vault);
+                if self.view.uses_task_workspace() {
+                    self.pane_workspace_mut().select_capture(id);
+                } else {
+                    self.switch(View::Outline, vault);
+                    self.restore_focus(vault, Some(FocusIdentity::Document(id)));
+                }
+                self.message = format!("{message} · {}", self.message);
+            }
+            Err(WriteFailure::Unknown) => {
+                self.message = format!("WorkItem {id} · {}", WriteFailure::Unknown);
+            }
+            Err(error) => self.message = format!("WorkItem capture failed · {error}"),
+        }
+    }
+
     pub(super) fn create_calendar(
         &mut self,
         root: &Path,
@@ -255,6 +377,7 @@ impl State {
             Schedule::Deadline(day) => (Kind::Deadline, day),
             Schedule::Reminder { .. } => unreachable!("reminders use create_reminder"),
             Schedule::Task { .. } => unreachable!("task submissions use create_task"),
+            Schedule::WorkItem(_) => unreachable!("WorkItem submissions use create_work_item"),
         };
         let label = kind.label();
         let use_daemon = match owns_vault(paths, root) {
@@ -456,16 +579,15 @@ impl State {
         self.overlay = Overlay::None;
         self.reload(root, vault);
         self.message = if self.message == "Vault reloaded" {
+            let created_focus = super::FocusIdentity::Calendar {
+                id: unit,
+                kind: mcbtodo_domain::CalendarKind::TimeBlock,
+                occurrence: Occurrence::Span(Span::DateTimeSpan(when)),
+            };
             self.switch(View::Day, vault);
-            if let Ok(entries) = self.day_entries(vault)
-                && let Some(row) = entries.iter().position(|entry| {
-                    entry.id == unit
-                    && matches!(entry.occurrence, Occurrence::Span(Span::DateTimeSpan(span)) if span == when)
-                })
-            {
-                self.row = row;
-                self.document_id = Some(unit);
-            }
+            self.calendar_focus = Some(created_focus);
+            self.document_id = Some(unit);
+            self.sync_row(vault, Some(created_focus));
             saved
         } else {
             format!("{saved} · {}", self.message)

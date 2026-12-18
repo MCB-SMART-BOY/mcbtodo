@@ -29,29 +29,29 @@ on [Meros](https://github.com/MCB-SMART-BOY/meros). It uses the `meros`
 facade and its `runtime` feature. The application exposes the adapter through
 `meros-graph`, enabled by default for the CLI and Daemon.
 
-The following packages were resolved from the sibling Meros source tree
-on 2026-12-18. The versions identify local Cargo manifests. All declare
+The following packages were resolved from crates.io
+on 2026-12-18. All declare
 `MIT OR Apache-2.0`. mcbtodo uses the **Apache-2.0** option.
 
 | Package | Version |
 | --- | --- |
-| `meros` | 0.2.0 |
-| `meros-core` | 0.3.0 |
-| `meros-codec` | 0.2.0 |
-| `meros-codec-csr` | 0.1.0 |
-| `meros-derivation` | 0.2.0 |
-| `meros-derivation-transitive` | 0.2.0 |
+| `meros` | 0.3.0 |
+| `meros-core` | 0.4.0 |
+| `meros-codec` | 0.3.0 |
+| `meros-codec-csr` | 0.2.0 |
+| `meros-derivation` | 0.3.0 |
+| `meros-derivation-transitive` | 0.3.0 |
 | `meros-object` | 0.2.0 |
 | `meros-provenance` | 0.1.0 |
-| `meros-query` | 0.2.0 |
-| `meros-query-indexed` | 0.2.0 |
-| `meros-relation` | 0.2.0 |
-| `meros-schema` | 0.2.0 |
-| `meros-scope` | 0.4.0 |
-| `meros-store` | 0.3.0 |
-| `meros-store-memory` | 0.3.0 |
-| `meros-transaction` | 0.2.0 |
-| `meros-types` | 0.2.0 |
+| `meros-query` | 0.3.0 |
+| `meros-query-indexed` | 0.3.0 |
+| `meros-relation` | 0.3.0 |
+| `meros-schema` | 0.2.1 |
+| `meros-scope` | 0.4.1 |
+| `meros-store` | 0.4.0 |
+| `meros-store-memory` | 0.4.0 |
+| `meros-transaction` | 0.3.0 |
+| `meros-types` | 0.2.1 |
 
 The Meros checkout contains `LICENSE-APACHE` and `LICENSE-MIT`. Its tracked
 files included no separate `NOTICE` on the review date. The Linux binary

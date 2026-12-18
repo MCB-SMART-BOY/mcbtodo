@@ -25,8 +25,24 @@ implementation and its tests, then update the affected documents together.
   Daemon and Worker responsibilities, and platform capability gates.
 - [Design](design.md): product goals and acceptance requirements. Goals are
   not implementation claims.
+- [WorkItem query contract](workitem-query.md): V1 syntax, clock, row order,
+  bounds, and follow-on slices.
 - [Architecture acceptance assessment](architecture-assessment.md): source
   audit, dated CI and smoke evidence, and outstanding acceptance gaps.
+- [Phase 3 Proposal command registry acceptance](../evidence/phase3-command-registry/report.md)
+  records the Phase 2 source audit, PTY checks, and compatibility results.
+- [Phase 3 Modal Keymap and Command Hints acceptance](../evidence/phase3-modal-keymap/report.md)
+  records the expanded Command Registry, modal keymap, dynamic help, Command
+  Palette, legacy compatibility, and repeatable PTY verification.
+- [Phase 3 pane workspace acceptance](../evidence/phase3-pane-workspace/report.md)
+  records the keyboard paths and repeatable Tasks and Projects PTY checks.
+- [Phase 3 joint TUI acceptance](../evidence/phase3-joint-acceptance/report.md)
+  records the release candidate, end-to-end PTY journey, large-Vault timings,
+  and Linux workspace, sandbox, and systemd results.
+- [Native WorkItem performance fixture](../benchmarks/native-workitems/README.md):
+  deterministic §18 dataset, release read verification, and PTY input selectors.
+- [§18 Case 2 research-project acceptance](../evidence/research-project-case2/report.md):
+  offline replay, baseline CLI evidence, and joint-candidate assertions.
 - [Naming and publication](naming.md): Cargo package names, binaries, and
   crates.io readiness.
 - [License and third-party material](licensing.md): the project's
@@ -54,6 +70,8 @@ implementation and its tests, then update the affected documents together.
   integration architecture, feature switch/fallback, identity and authority
   boundaries, lifecycle evidence, and historical Stage 3 assessment.
 - [Focus reports](focus-reports.md): timer report semantics and output formats.
+- [Phase 4 scheduling product evidence](../evidence/phase4-scheduling-product/report.md)
+  records the CLI replay and the Product/Runtime integration steps.
 - [Systemd deployment](../deploy/systemd/README.md): Linux user-service
   installation and diagnostics.
 - [Distribution](../distro/README.md): tagged source archives, crates.io
@@ -62,6 +80,8 @@ implementation and its tests, then update the affected documents together.
   review expectations for Cargo and GitHub Actions updates.
 - [Runnable examples](../examples/README.md): release checks in a Vault and
   the page-table check workflow.
+- [Case 4 offline research workflow fixture](../tests/fixtures/workflow-case4/README.md)
+  covers the synthetic square-series experiment and joint-candidate replay.
 - [Documentation workflow](../.agents/workflows/documentation.md):
   documentation ownership, evidence, and synchronization rules.
 - [Architecture workflow](../.agents/workflows/architecture.md): scenario-led
@@ -178,3 +198,7 @@ documentation; change it only when the fixture itself needs to change.
   path capture, IPC recovery and four measured read and response strategies.
 - [Vault stage measurements](vault-stages.md) compares snapshots and typed
   changes for application writes, external edits, watch refreshes and queries.
+- [Theory and engineering standards](standards/README.md) records the RBIC
+  model, the MAS architecture, draft status and open decisions.
+- [Design sources](references/README.md) explains the scope and provenance
+  of the Greenfield architecture draft.

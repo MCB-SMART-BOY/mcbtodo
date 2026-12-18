@@ -74,12 +74,28 @@ published. If a migration is intentionally supported, convert only an exact
 canonical default binding, leave the source untouched, and test cross-home
 idempotency. External bindings are excluded from default-only backup.
 
+## Offline WorkItem packages
+
+Keep the versioned package deterministic and bounded. Require explicit native
+WorkItem selection with its complete parent and prerequisite set. Resolve
+Projects by UUID and paths on the recipient. Keep preview read-only, require
+its confirmation digest, then rebuild the plan under the canonical writer
+lock. Validate the projected Vault and publish the WorkItem directory in one
+filesystem operation. Test process interruption before exchange and after
+exchange but before root sync, plus restart and retry in each case.
+
+For every new object family, define identity, common base, reference closure,
+publication scope and recovery before adding it to the exchange version.
+Revalidate deterministic encoding, review binding, conflict reporting,
+absence of runtime files in the package, and byte preservation on rejected
+batches. Preserve backup coverage for inactive staging directories.
+
 ## Verification
 
 Cover byte-exact backup round trips, malformed events, oversized or malformed
 policy, hot-journal recovery, unsafe journal rejection, pending digest variants,
 proposal validation, default binding conversion, external binding exclusion,
 restore failure cleanup, and repeat capture/restore. Run the focused backup and
-Vault tests, `cargo xtask check`, and the example Vault validation. Mark future
-logical sync as `Planned` until event identity and merge behavior are implemented
-and tested end to end.
+Vault tests, `cargo xtask check`, and the example Vault validation. For offline
+WorkItem exchange, rerun the [Phase 8 acceptance](../../evidence/phase8-logical-sync/report.md).
+Mark unverified object families, transports, and conflict resolution as planned.

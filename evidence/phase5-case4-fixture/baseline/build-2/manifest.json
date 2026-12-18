@@ -1,0 +1,789 @@
+{
+  "approved": {
+    "run": {
+      "current_node": null,
+      "detail": null,
+      "due_at": "2026-01-01T00:00:00Z",
+      "id": "b5634021-da4d-8a64-b2c4-d03e8c317573",
+      "revision": "484e4eb147d6550fb6fc1c4f97ebbe06faf5a90c04af2ec7300d58cbf8c8a276",
+      "schedule_id": null,
+      "state": "succeeded",
+      "step_count": 10
+    },
+    "steps": [
+      {
+        "instance_key": "afe5419639b683a4f0065a166205c778cb80961b32e55258b6113c980b389fe9",
+        "position": 0,
+        "recorded": {
+          "artifact": {
+            "media_type": "application/json",
+            "sha256": "f7a75a3b89b4ac9e08cfb8510cd3c69fd07e63e7bc6908e1d171a986b3c149ee",
+            "size_bytes": 130
+          },
+          "trace": {
+            "inputs": {
+              "config": "{\"experiment\":\"square-series\",\"sample_count\":4,\"as_of\":\"2026-01-01T00:00:00Z\"}"
+            },
+            "node": "read",
+            "outcome": "success",
+            "outputs": {
+              "as_of": "2026-01-01T00:00:00Z",
+              "sample_count": 4
+            },
+            "reason": "succeeded",
+            "status": "succeeded"
+          }
+        }
+      },
+      {
+        "instance_key": "e83546444d5a3cb4700555aac0e445466c4453909997ef9fc9a1291276893eee",
+        "position": 1,
+        "recorded": {
+          "artifact": {
+            "media_type": "application/json",
+            "sha256": "e82feaf7719278e0741300c1a6084222235ce7c2b2237eb2cb6e50884677bb61",
+            "size_bytes": 53
+          },
+          "trace": {
+            "inputs": {
+              "sample_count": 4
+            },
+            "node": "experiment",
+            "outcome": "success",
+            "outputs": {
+              "data": "[1,4,9,16]"
+            },
+            "reason": "succeeded",
+            "status": "succeeded"
+          }
+        }
+      },
+      {
+        "instance_key": "a8445f90204ac75fb5c2d92a0b99a771de3280da41073b06fcc946188e25535e",
+        "position": 2,
+        "recorded": {
+          "artifact": {
+            "media_type": "application/json",
+            "sha256": "c566ff0365138fbd1cd4aa98c0c70162ac0590325198768eb5207567f6e76dc9",
+            "size_bytes": 117
+          },
+          "trace": {
+            "inputs": {
+              "as_of": "2026-01-01T00:00:00Z",
+              "data": "[1,4,9,16]"
+            },
+            "node": "validate",
+            "outcome": "success",
+            "outputs": {
+              "summary": "# Square-series experiment\n\nAs of 2026-01-01T00:00:00Z.\n4 samples, sum of squares = 30.\n",
+              "valid": true
+            },
+            "reason": "succeeded",
+            "status": "succeeded"
+          }
+        }
+      },
+      {
+        "instance_key": "02a724aac86787587d13e7145c95241f00b1f6433441ca81a33c3160b4fb3699",
+        "position": 3,
+        "recorded": {
+          "artifact": null,
+          "trace": {
+            "inputs": {
+              "value": true
+            },
+            "node": "gate",
+            "outcome": "true",
+            "outputs": {},
+            "reason": "evaluated scalar equality",
+            "status": "succeeded"
+          }
+        }
+      },
+      {
+        "instance_key": "a2c0e47a05e8678583301d1163d9a3880dea355959084ef06ce1201d50cebf70",
+        "position": 4,
+        "recorded": {
+          "artifact": null,
+          "trace": {
+            "inputs": {},
+            "node": "invalid",
+            "outcome": null,
+            "outputs": {},
+            "reason": "no active incoming edge",
+            "status": "skipped"
+          }
+        }
+      },
+      {
+        "instance_key": "b5c32ed8e63c7c53f091506999d735d11a27949e8ba52baa60e84f5d388ac931",
+        "position": 5,
+        "recorded": {
+          "artifact": {
+            "media_type": "text/markdown",
+            "sha256": "e27225e5b3bbb1c6fff0a44983a7308e2742dbe2c2050ad2a42c14f284005eab",
+            "size_bytes": 88
+          },
+          "trace": {
+            "inputs": {
+              "summary": "# Square-series experiment\n\nAs of 2026-01-01T00:00:00Z.\n4 samples, sum of squares = 30.\n"
+            },
+            "node": "report",
+            "outcome": "success",
+            "outputs": {},
+            "reason": "succeeded",
+            "status": "succeeded"
+          }
+        }
+      },
+      {
+        "instance_key": "fea72aaff394a6a9d1823f720494a00c941e8a175a0ff492fea6807489cba59c",
+        "position": 6,
+        "recorded": {
+          "artifact": null,
+          "trace": {
+            "inputs": {
+              "summary": "# Square-series experiment\n\nAs of 2026-01-01T00:00:00Z.\n4 samples, sum of squares = 30.\n"
+            },
+            "node": "analyze",
+            "outcome": "success",
+            "outputs": {
+              "title": "Repeat the square-series experiment with eight samples"
+            },
+            "reason": "succeeded",
+            "status": "succeeded"
+          }
+        }
+      },
+      {
+        "instance_key": "4e1a4678f5640d3729030051e92358a28d7c8b94098b9a39b51d864577868b94",
+        "position": 7,
+        "recorded": {
+          "artifact": null,
+          "trace": {
+            "approval_review": "Approve task creation?\n`followup` in project 10000000-0000-4000-8000-000000000001 with title \"Repeat the square-series experiment with eight samples\"",
+            "inputs": {},
+            "node": "review",
+            "outcome": "approved",
+            "outputs": {},
+            "reason": "approved",
+            "status": "succeeded"
+          }
+        }
+      },
+      {
+        "instance_key": "a6691346af353a5cfae54dfd212b2bc1f85582a5ec4200b6a0959fe0307cd84d",
+        "position": 8,
+        "recorded": {
+          "artifact": {
+            "media_type": "application/json"
+          },
+          "trace": {
+            "inputs": {
+              "project_id": "10000000-0000-4000-8000-000000000001",
+              "title": "Repeat the square-series experiment with eight samples"
+            },
+            "node": "followup",
+            "outcome": "success",
+            "outputs": {},
+            "reason": "succeeded",
+            "status": "succeeded"
+          }
+        }
+      },
+      {
+        "instance_key": "d7da528e52501c9a392c5e23417c8b2fc7afd6026a9ed6ceea093b871129549d",
+        "position": 9,
+        "recorded": {
+          "artifact": null,
+          "trace": {
+            "inputs": {},
+            "node": "rejected",
+            "outcome": null,
+            "outputs": {},
+            "reason": "no active incoming edge",
+            "status": "skipped"
+          }
+        }
+      }
+    ]
+  },
+  "clock_input": "2026-01-01T00:00:00Z",
+  "config_sha256": "d7e2a5f72283e0868272452f0f4d9f81c699c2e19cd14b3223240b97724947d7",
+  "effect": {
+    "document_sha256": "47b0282c4920fa69185b3a92bc0b788639005181d8891344597dac1190b88c0e",
+    "effect_id": "fa4b857d-1cec-5a4d-965a-65a23e0bb013",
+    "observation": "published",
+    "project_id": "10000000-0000-4000-8000-000000000001",
+    "task_id": "fa4b857d-1cec-5a4d-965a-65a23e0bb013"
+  },
+  "invalid": {
+    "run": {
+      "current_node": null,
+      "detail": null,
+      "due_at": "2026-01-01T00:00:00Z",
+      "id": "151ef83a-65cc-8c19-b4d0-3e1b8ae34440",
+      "revision": "85d30280e68432374c2e296218f08109af3b7b13469569b134b2a3735446fdc3",
+      "schedule_id": null,
+      "state": "succeeded",
+      "step_count": 10
+    },
+    "steps": [
+      {
+        "instance_key": "401f64e205309331b77fbc67eae2515d3b151bcbc4c0f53925fba367a31ac2a1",
+        "position": 0,
+        "recorded": {
+          "artifact": {
+            "media_type": "application/json",
+            "sha256": "6f92d3109ed561a14c1152e05297448a99cbee9c57e331ce1f2ae480c89ed602",
+            "size_bytes": 130
+          },
+          "trace": {
+            "inputs": {
+              "config": "{\"experiment\":\"square-series\",\"sample_count\":3,\"as_of\":\"2026-01-01T00:00:00Z\"}"
+            },
+            "node": "read",
+            "outcome": "success",
+            "outputs": {
+              "as_of": "2026-01-01T00:00:00Z",
+              "sample_count": 3
+            },
+            "reason": "succeeded",
+            "status": "succeeded"
+          }
+        }
+      },
+      {
+        "instance_key": "9a807a9fcfb8a81c5578369b315fb7da6c6d4726ed595fe475a252496c0c0b5d",
+        "position": 1,
+        "recorded": {
+          "artifact": {
+            "media_type": "application/json",
+            "sha256": "bea002ee468ab32cfb6d99a3df1a4485c430fcac49c95482dca1233f119a7c49",
+            "size_bytes": 50
+          },
+          "trace": {
+            "inputs": {
+              "sample_count": 3
+            },
+            "node": "experiment",
+            "outcome": "success",
+            "outputs": {
+              "data": "[1,4,9]"
+            },
+            "reason": "succeeded",
+            "status": "succeeded"
+          }
+        }
+      },
+      {
+        "instance_key": "24c492faaa7558aef1b76f44495ad72ed36ccd7b2d16428c40e72fa23b522e17",
+        "position": 2,
+        "recorded": {
+          "artifact": {
+            "media_type": "application/json",
+            "sha256": "d1e4f40807e806ab556ca946cce58a53038b90e9b1d997456786614ccd7725db",
+            "size_bytes": 86
+          },
+          "trace": {
+            "inputs": {
+              "as_of": "2026-01-01T00:00:00Z",
+              "data": "[1,4,9]"
+            },
+            "node": "validate",
+            "outcome": "success",
+            "outputs": {
+              "summary": "Expected 4 square samples summing to 30, got 3 summing to 14.",
+              "valid": false
+            },
+            "reason": "succeeded",
+            "status": "succeeded"
+          }
+        }
+      },
+      {
+        "instance_key": "d70b4ec56348427d143d10fadeeb1407c4074b266a86c44f87616a4b088e250d",
+        "position": 3,
+        "recorded": {
+          "artifact": null,
+          "trace": {
+            "inputs": {
+              "value": false
+            },
+            "node": "gate",
+            "outcome": "false",
+            "outputs": {},
+            "reason": "evaluated scalar equality",
+            "status": "succeeded"
+          }
+        }
+      },
+      {
+        "instance_key": "c7d1cfe88508bd1aee5ec2c96c7e555d08000e7fbee95a989838234b6a6f0bb7",
+        "position": 4,
+        "recorded": {
+          "artifact": {
+            "media_type": "text/markdown",
+            "sha256": "7b1df5ec55f8720cabf64793100c933b35dd7043b274f17e4012ae22518b10ca",
+            "size_bytes": 61
+          },
+          "trace": {
+            "inputs": {
+              "summary": "Expected 4 square samples summing to 30, got 3 summing to 14."
+            },
+            "node": "invalid",
+            "outcome": "success",
+            "outputs": {},
+            "reason": "succeeded",
+            "status": "succeeded"
+          }
+        }
+      },
+      {
+        "instance_key": "295964b94746ebc2fbf14836d569ffeac8ac361d28ccc3d3e6c321542fb04b5d",
+        "position": 5,
+        "recorded": {
+          "artifact": null,
+          "trace": {
+            "inputs": {},
+            "node": "report",
+            "outcome": null,
+            "outputs": {},
+            "reason": "no active incoming edge",
+            "status": "skipped"
+          }
+        }
+      },
+      {
+        "instance_key": "74d31912ef3856ef75625a231d7a62c602f65819f97a505a257e00a2a5943a1c",
+        "position": 6,
+        "recorded": {
+          "artifact": null,
+          "trace": {
+            "inputs": {},
+            "node": "analyze",
+            "outcome": null,
+            "outputs": {},
+            "reason": "no active incoming edge",
+            "status": "skipped"
+          }
+        }
+      },
+      {
+        "instance_key": "b4ff7ecdc88b6a18462d5b39f2d39f39140a69af2e60d574becd2e10b25e73c3",
+        "position": 7,
+        "recorded": {
+          "artifact": null,
+          "trace": {
+            "inputs": {},
+            "node": "review",
+            "outcome": null,
+            "outputs": {},
+            "reason": "no active incoming edge",
+            "status": "skipped"
+          }
+        }
+      },
+      {
+        "instance_key": "6eb3c54f28bacea03ea15035793736196397039798a476890d8c896e0d1e635f",
+        "position": 8,
+        "recorded": {
+          "artifact": null,
+          "trace": {
+            "inputs": {},
+            "node": "followup",
+            "outcome": null,
+            "outputs": {},
+            "reason": "no active incoming edge",
+            "status": "skipped"
+          }
+        }
+      },
+      {
+        "instance_key": "1d8f1b1d71fb15de64477e7119a5038e130e6554a6bd31fcddb76109d98e9c8a",
+        "position": 9,
+        "recorded": {
+          "artifact": null,
+          "trace": {
+            "inputs": {},
+            "node": "rejected",
+            "outcome": null,
+            "outputs": {},
+            "reason": "no active incoming edge",
+            "status": "skipped"
+          }
+        }
+      }
+    ]
+  },
+  "invalid_config_sha256": "0f927288aca06534a7e6f55d6683a16503e1175785c4648f79772496ff9a5188",
+  "prior_revision": "31d79c64c524ec7d564d5657108a018aa613e0af45ff9914837e851c1ca95072",
+  "rejected": {
+    "run": {
+      "current_node": null,
+      "detail": null,
+      "due_at": "2026-01-01T00:00:00Z",
+      "id": "1d7d8a8d-7a4f-839b-8b3d-0c98909a4b83",
+      "revision": "31d79c64c524ec7d564d5657108a018aa613e0af45ff9914837e851c1ca95072",
+      "schedule_id": null,
+      "state": "succeeded",
+      "step_count": 10
+    },
+    "steps": [
+      {
+        "instance_key": "900e502df29469f8828ce8def47a097d3a38b6210bdfd57dac9ab66a291a2a3f",
+        "position": 0,
+        "recorded": {
+          "artifact": {
+            "media_type": "application/json",
+            "sha256": "f7a75a3b89b4ac9e08cfb8510cd3c69fd07e63e7bc6908e1d171a986b3c149ee",
+            "size_bytes": 130
+          },
+          "trace": {
+            "inputs": {
+              "config": "{\"experiment\":\"square-series\",\"sample_count\":4,\"as_of\":\"2026-01-01T00:00:00Z\"}"
+            },
+            "node": "read",
+            "outcome": "success",
+            "outputs": {
+              "as_of": "2026-01-01T00:00:00Z",
+              "sample_count": 4
+            },
+            "reason": "succeeded",
+            "status": "succeeded"
+          }
+        }
+      },
+      {
+        "instance_key": "616047d59e7e86aa9f3fcfd3d4c7da3b743f6d7c76cca2a91f8451d333576aad",
+        "position": 1,
+        "recorded": {
+          "artifact": {
+            "media_type": "application/json",
+            "sha256": "e82feaf7719278e0741300c1a6084222235ce7c2b2237eb2cb6e50884677bb61",
+            "size_bytes": 53
+          },
+          "trace": {
+            "inputs": {
+              "sample_count": 4
+            },
+            "node": "experiment",
+            "outcome": "success",
+            "outputs": {
+              "data": "[1,4,9,16]"
+            },
+            "reason": "succeeded",
+            "status": "succeeded"
+          }
+        }
+      },
+      {
+        "instance_key": "8dea07d35c89c61f346c15ec82300f8ab86ba9df332b1f20d164bea16fb7dc7b",
+        "position": 2,
+        "recorded": {
+          "artifact": {
+            "media_type": "application/json",
+            "sha256": "c566ff0365138fbd1cd4aa98c0c70162ac0590325198768eb5207567f6e76dc9",
+            "size_bytes": 117
+          },
+          "trace": {
+            "inputs": {
+              "as_of": "2026-01-01T00:00:00Z",
+              "data": "[1,4,9,16]"
+            },
+            "node": "validate",
+            "outcome": "success",
+            "outputs": {
+              "summary": "# Square-series experiment\n\nAs of 2026-01-01T00:00:00Z.\n4 samples, sum of squares = 30.\n",
+              "valid": true
+            },
+            "reason": "succeeded",
+            "status": "succeeded"
+          }
+        }
+      },
+      {
+        "instance_key": "320c08b2311de55ee4332f22227373891f191ac72a029ab5221d3d5bc498008f",
+        "position": 3,
+        "recorded": {
+          "artifact": null,
+          "trace": {
+            "inputs": {
+              "value": true
+            },
+            "node": "gate",
+            "outcome": "true",
+            "outputs": {},
+            "reason": "evaluated scalar equality",
+            "status": "succeeded"
+          }
+        }
+      },
+      {
+        "instance_key": "f1886a8c6e346bd31d8bd44b9482abb037b5562c9431cf7c200976c23f5eebf4",
+        "position": 4,
+        "recorded": {
+          "artifact": null,
+          "trace": {
+            "inputs": {},
+            "node": "invalid",
+            "outcome": null,
+            "outputs": {},
+            "reason": "no active incoming edge",
+            "status": "skipped"
+          }
+        }
+      },
+      {
+        "instance_key": "a5676e211319fccc61018f2d01c6dc90e99072e5f7a9f37a89573c5cd6971894",
+        "position": 5,
+        "recorded": {
+          "artifact": {
+            "media_type": "text/markdown",
+            "sha256": "e27225e5b3bbb1c6fff0a44983a7308e2742dbe2c2050ad2a42c14f284005eab",
+            "size_bytes": 88
+          },
+          "trace": {
+            "inputs": {
+              "summary": "# Square-series experiment\n\nAs of 2026-01-01T00:00:00Z.\n4 samples, sum of squares = 30.\n"
+            },
+            "node": "report",
+            "outcome": "success",
+            "outputs": {},
+            "reason": "succeeded",
+            "status": "succeeded"
+          }
+        }
+      },
+      {
+        "instance_key": "e17fba6e7ce3a8579af3dce1fa12e831471798698e6dd45d06ced75e8cb0eebd",
+        "position": 6,
+        "recorded": {
+          "artifact": null,
+          "trace": {
+            "inputs": {
+              "summary": "# Square-series experiment\n\nAs of 2026-01-01T00:00:00Z.\n4 samples, sum of squares = 30.\n"
+            },
+            "node": "analyze",
+            "outcome": "success",
+            "outputs": {
+              "title": "Repeat the square-series experiment with eight samples"
+            },
+            "reason": "succeeded",
+            "status": "succeeded"
+          }
+        }
+      },
+      {
+        "instance_key": "bb9b8c3aecac4e018d44fc040f976ea2a11f462e89f191dbec0388d520e77eaf",
+        "position": 7,
+        "recorded": {
+          "artifact": null,
+          "trace": {
+            "inputs": {},
+            "node": "review",
+            "outcome": "rejected",
+            "outputs": {},
+            "reason": "rejected",
+            "status": "succeeded"
+          }
+        }
+      },
+      {
+        "instance_key": "273e6488875dcf382047cc9d2625df21435aa3001a923df24d420af66b50bac4",
+        "position": 8,
+        "recorded": {
+          "artifact": null,
+          "trace": {
+            "inputs": {},
+            "node": "followup",
+            "outcome": null,
+            "outputs": {},
+            "reason": "no active incoming edge",
+            "status": "skipped"
+          }
+        }
+      },
+      {
+        "instance_key": "8dfc09f2c9b07178127d7b3a64e35a387f7209a66ac9ddb3ee5c43c556a44dcd",
+        "position": 9,
+        "recorded": {
+          "artifact": {
+            "media_type": "text/markdown",
+            "sha256": "45637b3f66e2df859904840008827ff1fbe637689492d3864fd25c61c2f545bc",
+            "size_bytes": 33
+          },
+          "trace": {
+            "inputs": {
+              "summary": "Square-series follow-up declined."
+            },
+            "node": "rejected",
+            "outcome": "success",
+            "outputs": {},
+            "reason": "succeeded",
+            "status": "succeeded"
+          }
+        }
+      }
+    ]
+  },
+  "waiting": {
+    "run": {
+      "approval_review": "70ec67bdbca06334a00d4408684ba069dfd8e1bbc9b42b24a848780e315f39cf",
+      "current_node": "review",
+      "detail": "Approve task creation?\n`followup` in project 10000000-0000-4000-8000-000000000001 with title \"Repeat the square-series experiment with eight samples\"",
+      "due_at": "2026-01-01T00:00:00Z",
+      "id": "b5634021-da4d-8a64-b2c4-d03e8c317573",
+      "revision": "484e4eb147d6550fb6fc1c4f97ebbe06faf5a90c04af2ec7300d58cbf8c8a276",
+      "schedule_id": null,
+      "state": "waiting",
+      "step_count": 7
+    },
+    "steps": [
+      {
+        "instance_key": "afe5419639b683a4f0065a166205c778cb80961b32e55258b6113c980b389fe9",
+        "position": 0,
+        "recorded": {
+          "artifact": {
+            "media_type": "application/json",
+            "sha256": "f7a75a3b89b4ac9e08cfb8510cd3c69fd07e63e7bc6908e1d171a986b3c149ee",
+            "size_bytes": 130
+          },
+          "trace": {
+            "inputs": {
+              "config": "{\"experiment\":\"square-series\",\"sample_count\":4,\"as_of\":\"2026-01-01T00:00:00Z\"}"
+            },
+            "node": "read",
+            "outcome": "success",
+            "outputs": {
+              "as_of": "2026-01-01T00:00:00Z",
+              "sample_count": 4
+            },
+            "reason": "succeeded",
+            "status": "succeeded"
+          }
+        }
+      },
+      {
+        "instance_key": "e83546444d5a3cb4700555aac0e445466c4453909997ef9fc9a1291276893eee",
+        "position": 1,
+        "recorded": {
+          "artifact": {
+            "media_type": "application/json",
+            "sha256": "e82feaf7719278e0741300c1a6084222235ce7c2b2237eb2cb6e50884677bb61",
+            "size_bytes": 53
+          },
+          "trace": {
+            "inputs": {
+              "sample_count": 4
+            },
+            "node": "experiment",
+            "outcome": "success",
+            "outputs": {
+              "data": "[1,4,9,16]"
+            },
+            "reason": "succeeded",
+            "status": "succeeded"
+          }
+        }
+      },
+      {
+        "instance_key": "a8445f90204ac75fb5c2d92a0b99a771de3280da41073b06fcc946188e25535e",
+        "position": 2,
+        "recorded": {
+          "artifact": {
+            "media_type": "application/json",
+            "sha256": "c566ff0365138fbd1cd4aa98c0c70162ac0590325198768eb5207567f6e76dc9",
+            "size_bytes": 117
+          },
+          "trace": {
+            "inputs": {
+              "as_of": "2026-01-01T00:00:00Z",
+              "data": "[1,4,9,16]"
+            },
+            "node": "validate",
+            "outcome": "success",
+            "outputs": {
+              "summary": "# Square-series experiment\n\nAs of 2026-01-01T00:00:00Z.\n4 samples, sum of squares = 30.\n",
+              "valid": true
+            },
+            "reason": "succeeded",
+            "status": "succeeded"
+          }
+        }
+      },
+      {
+        "instance_key": "02a724aac86787587d13e7145c95241f00b1f6433441ca81a33c3160b4fb3699",
+        "position": 3,
+        "recorded": {
+          "artifact": null,
+          "trace": {
+            "inputs": {
+              "value": true
+            },
+            "node": "gate",
+            "outcome": "true",
+            "outputs": {},
+            "reason": "evaluated scalar equality",
+            "status": "succeeded"
+          }
+        }
+      },
+      {
+        "instance_key": "a2c0e47a05e8678583301d1163d9a3880dea355959084ef06ce1201d50cebf70",
+        "position": 4,
+        "recorded": {
+          "artifact": null,
+          "trace": {
+            "inputs": {},
+            "node": "invalid",
+            "outcome": null,
+            "outputs": {},
+            "reason": "no active incoming edge",
+            "status": "skipped"
+          }
+        }
+      },
+      {
+        "instance_key": "b5c32ed8e63c7c53f091506999d735d11a27949e8ba52baa60e84f5d388ac931",
+        "position": 5,
+        "recorded": {
+          "artifact": {
+            "media_type": "text/markdown",
+            "sha256": "e27225e5b3bbb1c6fff0a44983a7308e2742dbe2c2050ad2a42c14f284005eab",
+            "size_bytes": 88
+          },
+          "trace": {
+            "inputs": {
+              "summary": "# Square-series experiment\n\nAs of 2026-01-01T00:00:00Z.\n4 samples, sum of squares = 30.\n"
+            },
+            "node": "report",
+            "outcome": "success",
+            "outputs": {},
+            "reason": "succeeded",
+            "status": "succeeded"
+          }
+        }
+      },
+      {
+        "instance_key": "fea72aaff394a6a9d1823f720494a00c941e8a175a0ff492fea6807489cba59c",
+        "position": 6,
+        "recorded": {
+          "artifact": null,
+          "trace": {
+            "inputs": {
+              "summary": "# Square-series experiment\n\nAs of 2026-01-01T00:00:00Z.\n4 samples, sum of squares = 30.\n"
+            },
+            "node": "analyze",
+            "outcome": "success",
+            "outputs": {
+              "title": "Repeat the square-series experiment with eight samples"
+            },
+            "reason": "succeeded",
+            "status": "succeeded"
+          }
+        }
+      }
+    ]
+  }
+}

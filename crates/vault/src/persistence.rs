@@ -1,4 +1,5 @@
 use std::{
+    collections::BTreeSet,
     error::Error,
     fmt,
     fs::{self, File, OpenOptions, TryLockError},
@@ -9,11 +10,13 @@ use std::{
 };
 
 use anyhow::{Context, Result, anyhow, ensure};
-use chrono::Utc;
+use chrono::{DateTime, Utc};
 use chrono_tz::Tz;
 use mcbtodo_domain::{
-    CalendarEvent, EvidenceRef, Id, InboxEntry, Project, Task, TaskGraph, TimeBlock, WorkUnit,
-    WorkUnitCompleted, WorkUnitStatus, WorkflowRevisionHash, recurrence::Reminder, time::Deadline,
+    CalendarEvent, DependencyOperation, EvidenceRef, Id, InboxEntry, Project, Task, TaskGraph,
+    TimeBlock, WorkItem, WorkItemDependencyEdit, WorkItemPatch, WorkItemPlanningEdit,
+    WorkItemReadiness, WorkItemStatus, WorkUnit, WorkUnitCompleted, WorkUnitStatus,
+    WorkflowRevisionHash, recurrence::Reminder, time::Deadline,
 };
 use mcbtodo_storage_sqlite::completion_journal::{CompletionJournal, PendingCompletion};
 use sha2::{Digest, Sha256};
@@ -31,6 +34,14 @@ pub use graph_batch::{AddWorkUnitGraph, GRAPH_STAGE_PREFIX, NewWorkUnit};
 pub(super) use plan::require_settled;
 pub(super) const PLAN_FILE: &str = ".mcbtodo-plan.pending";
 pub use plan::{PlanChange, PlanEdit, PlanPublication, PlanResult, PlanTimings};
+mod scheduling;
+mod task_effect;
+mod work_item_batch;
+pub use scheduling::{SCHEDULE_STAGE_PREFIX, ScheduleBlockChange, ScheduleDraft, ScheduleReview};
+pub use task_effect::{TaskEffectEvent, TaskEffectObservation, TaskEffectTarget};
+pub use work_item_batch::{
+    BatchCommit, BatchDisposition, BatchReview, BatchRow, BatchTarget, BatchValues,
+};
 
 /// An opaque, byte-exact comparison token for one Markdown document.
 /// Clone it from a validated `Vault` snapshot or a successful write result.
@@ -39,10 +50,6 @@ pub use plan::{PlanChange, PlanEdit, PlanPublication, PlanResult, PlanTimings};
 pub struct Revision(Arc<str>);
 
 impl Revision {
-    pub(crate) fn source_bytes(&self) -> &str {
-        &self.0
-    }
-
     pub(crate) fn from_source(source: String) -> Self {
         Self(source.into())
     }
@@ -50,6 +57,10 @@ impl Revision {
     /// Returns the lowercase hexadecimal SHA-256 digest of the exact Markdown bytes.
     pub fn digest(&self) -> String {
         hex::encode(Sha256::digest(self.0.as_bytes()))
+    }
+
+    pub(crate) fn source_bytes(&self) -> &str {
+        &self.0
     }
 }
 
@@ -64,6 +75,48 @@ mod tests {
     const UNIT: Id = Id::from_u128(3);
     const DATABASE: &str = ".mcbtodo-events.sqlite3";
     const ROLLBACK: &str = ".mcbtodo-events.sqlite3-journal";
+
+    #[cfg(unix)]
+    #[test]
+    fn work_item_is_published_under_the_root_locked_before_an_alias_is_retargeted() -> Result<()> {
+        use std::os::unix::fs::symlink;
+
+        let directory = tempfile::tempdir()?;
+        let original = directory.path().join("original");
+        let redirected = directory.path().join("redirected");
+        let alias = directory.path().join("alias");
+        fs::create_dir(&original)?;
+        fs::create_dir(&redirected)?;
+        symlink(&original, &alias)?;
+        let id = Id::new_v4();
+        let saved = VaultStore::new(&alias, chrono_tz::UTC).create_work_item_with(
+            CreateWorkItem {
+                item: WorkItem::new(id),
+                title: "Under the locked root".into(),
+                body: String::new(),
+            },
+            None,
+            |root| {
+                let guard = lock(root)?;
+                assert_eq!(root, original.canonicalize()?);
+                fs::remove_file(&alias)?;
+                symlink(&redirected, &alias)?;
+                Ok(guard)
+            },
+        )?;
+
+        assert_eq!(
+            saved.path,
+            original.canonicalize()?.join(format!("work-items/{id}.md"))
+        );
+        assert!(
+            Vault::load(&original, chrono_tz::UTC)?
+                .work_item(id)
+                .is_some()
+        );
+        assert!(!redirected.join("work-items").exists());
+        Ok(())
+    }
 
     struct InterruptedCompletion {
         root: tempfile::TempDir,
@@ -440,6 +493,26 @@ mod tests {
         ));
     }
 
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn writer_lock_is_released_while_an_inherited_descriptor_is_open() -> Result<()> {
+        let root = tempfile::tempdir()?;
+        for acquire in [lock, try_lock] {
+            let held = acquire(root.path())?;
+            // Like a child before exec, this descriptor shares the writer's open file description.
+            let inherited = held.0.try_clone()?;
+            let blocked = try_lock(root.path()).expect_err("the writer still holds the lock");
+            assert_eq!(
+                blocked.downcast_ref::<io::Error>().map(io::Error::kind),
+                Some(io::ErrorKind::WouldBlock)
+            );
+            drop(held);
+            let _next = try_lock(root.path()).context("reacquiring after the writer returned")?;
+            drop(inherited);
+        }
+        Ok(())
+    }
+
     #[test]
     fn completion_watermark_and_page_are_empty_without_an_event_store() {
         let root = tempfile::tempdir().unwrap();
@@ -505,6 +578,108 @@ mod tests {
             assert!(interrupted.validate_staged().is_err());
             assert_eq!(original, fs::read(&database).unwrap());
         }
+    }
+
+    #[test]
+    fn native_dependency_edits_leave_pending_legacy_completion_for_its_existing_reader() {
+        let interrupted = InterruptedCompletion::prepare();
+        interrupted.publish_markdown();
+        let id = Id::from_u128(4);
+        let root = interrupted.root.path();
+        fs::create_dir(root.join("work-items")).unwrap();
+        let path = root.join("work-items/native.md");
+        fs::write(
+            &path,
+            format!("---\nschema: mcbtodo.work-item/v2\nid: {id}\n---\n\n# Native\n"),
+        )
+        .unwrap();
+        let revision = Vault::load(root, chrono_tz::UTC)
+            .unwrap()
+            .revision(id)
+            .unwrap()
+            .digest();
+        let edit = WorkItemDependencyEdit {
+            operation: DependencyOperation::Add,
+            prerequisite_id: UNIT,
+        };
+        let journal_before = fs::read(root.join(DATABASE)).unwrap();
+        let store = interrupted.store();
+        assert!(matches!(
+            store.edit_work_item_dependency(id, "stale", edit, false),
+            Err(WriteError::StaleRevision { .. })
+        ));
+        store
+            .edit_work_item_dependency(id, &revision, edit, false)
+            .unwrap();
+        assert_eq!(fs::read(root.join(DATABASE)).unwrap(), journal_before);
+        assert_eq!(
+            fs::read_to_string(&interrupted.path).unwrap(),
+            interrupted.after.0.as_ref()
+        );
+        assert_eq!(
+            store.work_unit_completed_events().unwrap(),
+            [interrupted.event]
+        );
+    }
+
+    #[test]
+    fn version_one_pending_completion_migrates_without_assigning_an_origin() {
+        let interrupted = InterruptedCompletion::prepare();
+        let database = interrupted.root.path().join(DATABASE);
+        let old_db = Connection::open(&database).unwrap();
+        old_db
+            .execute_batch(
+                "DROP INDEX completion_event_identity;
+                 DROP INDEX completion_workflow_delivery;
+                 ALTER TABLE work_unit_completions DROP COLUMN trigger_workflows;
+                 ALTER TABLE work_unit_completions DROP COLUMN origin_device_id;
+                 PRAGMA user_version = 1;",
+            )
+            .unwrap();
+        drop(old_db);
+        interrupted.publish_markdown();
+        interrupted.validate_staged().unwrap();
+        let store = interrupted.store().with_completion_origin(Id::new_v4());
+        let page = store.work_unit_completion_export_page(0).unwrap();
+        assert_eq!(page.len(), 1);
+        assert_eq!(page[0].sequence, 1);
+        assert_eq!(page[0].event, interrupted.event);
+        assert_eq!(page[0].observed_revision, interrupted.before.digest());
+        assert_eq!(page[0].origin_device_id, None);
+        let current_db = Connection::open(database).unwrap();
+        let version: i64 = current_db
+            .pragma_query_value(None, "user_version", |row| row.get(0))
+            .unwrap();
+        assert_eq!(version, 3);
+        assert_eq!(
+            store.work_unit_completion_page(0).unwrap(),
+            [(1, interrupted.event)]
+        );
+    }
+
+    #[test]
+    fn version_two_journal_retains_origin_and_workflow_delivery() {
+        let interrupted = InterruptedCompletion::prepare();
+        let database = interrupted.root.path().join(DATABASE);
+        Connection::open(&database)
+            .unwrap()
+            .execute_batch(
+                "DROP INDEX completion_event_identity;
+             DROP INDEX completion_workflow_delivery;
+             ALTER TABLE work_unit_completions DROP COLUMN trigger_workflows;
+             PRAGMA user_version = 2;",
+            )
+            .unwrap();
+        interrupted.publish_markdown();
+        let store = interrupted.store();
+        assert_eq!(
+            store.work_unit_completion_export_page(0).unwrap()[0].origin_device_id,
+            Some(interrupted.origin)
+        );
+        assert_eq!(
+            store.work_unit_completion_page(0).unwrap(),
+            [(1, interrupted.event)]
+        );
     }
 
     #[test]
@@ -720,6 +895,13 @@ pub struct CaptureInboxEntry {
 }
 
 #[derive(Debug)]
+pub struct CreateWorkItem {
+    pub item: WorkItem,
+    pub title: String,
+    pub body: String,
+}
+
+#[derive(Debug)]
 pub struct TriageInboxEntry {
     pub id: Id,
     pub project_id: Id,
@@ -836,6 +1018,22 @@ pub enum WriteError {
     WorkUnitNotFound {
         id: Id,
     },
+    NativeWorkItemRequired {
+        id: Id,
+    },
+    UnsupportedWorkItemField {
+        id: Id,
+        field: &'static str,
+    },
+    WorkItemBlocked {
+        id: Id,
+        prerequisites: Vec<Id>,
+    },
+    InvalidWorkItemTransition {
+        id: Id,
+        from: WorkItemStatus,
+        to: WorkItemStatus,
+    },
     DeadlineTargetNotFound {
         id: Id,
     },
@@ -891,6 +1089,11 @@ pub enum WriteError {
         directory: PathBuf,
         source: anyhow::Error,
     },
+    ScheduleRejected(Box<mcbtodo_domain::scheduling::CommitVerification>),
+    SchedulePublicationUncertain {
+        directory: PathBuf,
+        source: anyhow::Error,
+    },
 }
 
 impl fmt::Display for WriteError {
@@ -900,6 +1103,20 @@ impl fmt::Display for WriteError {
             Self::TaskNotFound { id } => write!(f, "task {id} was not found"),
             Self::InboxEntryNotFound { id } => write!(f, "inbox entry {id} was not found"),
             Self::WorkUnitNotFound { id } => write!(f, "work unit {id} was not found"),
+            Self::NativeWorkItemRequired { id } => write!(f, "native WorkItem {id} was not found"),
+            Self::UnsupportedWorkItemField { id, field } => {
+                write!(f, "WorkItem {id} does not support editing {field}")
+            }
+            Self::WorkItemBlocked { id, prerequisites } => {
+                write!(f, "WorkItem {id} is blocked by incomplete prerequisites")?;
+                for prerequisite in prerequisites {
+                    write!(f, " {prerequisite}")?;
+                }
+                Ok(())
+            }
+            Self::InvalidWorkItemTransition { id, from, to } => {
+                write!(f, "WorkItem {id} cannot transition from {from:?} to {to:?}")
+            }
             Self::DeadlineTargetNotFound { id } => {
                 write!(f, "project, task or work unit {id} was not found")
             }
@@ -952,6 +1169,25 @@ impl fmt::Display for WriteError {
                 "published calendar at {} but its outcome is uncertain: {source:#}",
                 directory.display()
             ),
+            Self::ScheduleRejected(result) => {
+                write!(f, "schedule rejected")?;
+                if !result.stale_revisions.is_empty() {
+                    write!(f, " (stale revision)")?;
+                }
+                if result.conflicts.has_conflicts() {
+                    write!(f, " (conflict)")?;
+                }
+                write!(
+                    f,
+                    ": {}",
+                    serde_json::to_string(result).map_err(|_| fmt::Error)?
+                )
+            }
+            Self::SchedulePublicationUncertain { directory, source } => write!(
+                f,
+                "published schedule at {} but its outcome is uncertain: {source:#}",
+                directory.display()
+            ),
         }
     }
 }
@@ -965,6 +1201,7 @@ impl Error for WriteError {
             | Self::InvalidDocument(error)
             | Self::Storage(error)
             | Self::GraphPublicationUncertain { source: error, .. }
+            | Self::SchedulePublicationUncertain { source: error, .. }
             | Self::CalendarPublicationUncertain { source: error, .. } => Some(error.as_ref()),
             Self::PublishedButNotSynced { source, .. } => Some(source),
             _ => None,
@@ -985,8 +1222,8 @@ impl Error for WriteError {
 /// the pending entry is retained and callers get a recovery conflict.
 #[derive(Debug)]
 pub struct VaultStore {
-    root: PathBuf,
-    timezone: Tz,
+    pub(super) root: PathBuf,
+    pub(super) timezone: Tz,
     completion_origin: Option<Id>,
     session: Option<crate::VaultSession>,
 }
@@ -1102,6 +1339,317 @@ impl VaultStore {
         .map_err(WriteError::InvalidDocument)?;
         publish_in_directory(&lock_guard.root, "inbox", id, source)
             .inspect(|doc| lock_guard.record_edit(doc, parsed))
+    }
+
+    /// Creates a WorkItem against the current locked snapshot.
+    pub fn create_work_item(
+        &self,
+        request: CreateWorkItem,
+    ) -> Result<PersistedDocument, WriteError> {
+        self.create_work_item_with(request, None, lock)
+    }
+
+    /// Creates a WorkItem without waiting for the writer lock.
+    pub fn try_create_work_item(
+        &self,
+        request: CreateWorkItem,
+    ) -> Result<PersistedDocument, WriteError> {
+        self.create_work_item_with(request, None, try_lock)
+    }
+
+    /// Checks the observed placement document revision under the writer lock.
+    pub fn create_work_item_at(
+        &self,
+        request: CreateWorkItem,
+        expected_revision: &str,
+        nonblocking: bool,
+    ) -> Result<PersistedDocument, WriteError> {
+        self.create_work_item_with(
+            request,
+            Some(expected_revision),
+            if nonblocking { try_lock } else { lock },
+        )
+    }
+
+    fn create_work_item_with(
+        &self,
+        request: CreateWorkItem,
+        expected_revision: Option<&str>,
+        acquire_lock: impl FnOnce(&Path) -> Result<WriterLock>,
+    ) -> Result<PersistedDocument, WriteError> {
+        let (lock, vault) = self.locked_snapshot_with(acquire_lock)?;
+        let id = request.item.id;
+        let links = request.item.links();
+        links
+            .check_parent(id)
+            .map_err(|error| WriteError::InvalidDocument(error.into()))?;
+        if let Some(project_id) = request.item.project_id
+            && !vault.projects.contains_key(&project_id)
+        {
+            return Err(WriteError::ProjectNotFound { id: project_id });
+        }
+        if let Some(parent_id) = request.item.parent_id {
+            let parent = vault.work_item_locations.get(&parent_id).ok_or_else(|| {
+                WriteError::InvalidDocument(anyhow!("WorkItem parent {parent_id} was not found"))
+            })?;
+            links
+                .child_location(id, *parent)
+                .map_err(|error| WriteError::InvalidDocument(error.into()))?;
+        }
+        let observed = if let Some(expected) = expected_revision {
+            let target = links.parent_id.or(links.project_id).ok_or_else(|| {
+                WriteError::InvalidDocument(anyhow!(
+                    "a placement revision requires a parent or Project"
+                ))
+            })?;
+            let revision = vault.revision(target).expect("validated placement target");
+            if revision.digest() != expected {
+                return Err(WriteError::StaleRevision { id: target });
+            }
+            Some((
+                target,
+                vault.source(target).expect("validated target path"),
+                revision,
+            ))
+        } else {
+            None
+        };
+        let (source, _) = document::render(
+            "mcbtodo.work-item/v2",
+            &request.item,
+            &request.title,
+            &request.body,
+        )
+        .map_err(WriteError::InvalidDocument)?;
+        let verify = || {
+            if let Some((target, path, revision)) = observed {
+                check_on_disk(path, target, revision)?;
+            }
+            check_work_item_prerequisite_sources(&vault, &request.item.depends_on)
+        };
+        let directory = lock.root.join("work-items");
+        let path = directory.join(format!("{id}.md"));
+        if observed.is_some()
+            && let Some(existing) = vault.work_item(id)
+            && existing.path == path
+            && let Some(revision) = vault.revision(id)
+            && revision.0.as_ref() == source
+        {
+            verify()?;
+            check_on_disk(&path, id, revision)?;
+            return sync_published(
+                open_directory(&directory).map_err(WriteError::Storage)?,
+                id,
+                path,
+                revision.clone(),
+            );
+        }
+        check_new_id(&vault, id)?;
+        if !request.item.depends_on.is_empty() {
+            crate::check_work_item_dependencies(
+                vault
+                    .work_items
+                    .values()
+                    .map(|doc| &doc.data)
+                    .chain([&request.item]),
+                vault.tasks.keys().copied(),
+                vault.units.values().map(|doc| &doc.data),
+                |id| vault.source(id),
+            )
+            .map_err(WriteError::InvalidDocument)?;
+            if request.item.status == WorkItemStatus::Completed {
+                check_work_item_completion(&vault, id, &request.item.depends_on)?;
+            }
+        }
+        publish_in_directory_checked(&lock.root, "work-items", id, source, verify)
+    }
+
+    /// Compare-and-set a native WorkItem's status. The daemon uses the nonblocking lock.
+    pub fn set_work_item_status(
+        &self,
+        id: Id,
+        expected_revision: &str,
+        status: WorkItemStatus,
+        nonblocking: bool,
+    ) -> Result<PersistedDocument, WriteError> {
+        let (_lock, vault) =
+            self.locked_native_status_snapshot(if nonblocking { try_lock } else { lock })?;
+        let doc = vault
+            .work_item(id)
+            .ok_or(WriteError::NativeWorkItemRequired { id })?;
+        let revision = vault
+            .revision(id)
+            .filter(|revision| revision.digest() == expected_revision)
+            .ok_or(WriteError::StaleRevision { id })?;
+        let path = doc.path.clone();
+        let updated =
+            prepare_work_item_status(&doc.data, revision, status, Utc::now(), |dependencies| {
+                check_work_item_completion(&vault, id, dependencies)
+            })?;
+        if updated == *revision {
+            check_on_disk(&path, id, revision)?;
+            return Ok(PersistedDocument {
+                id,
+                path,
+                revision: revision.clone(),
+            });
+        }
+        replace_checked(path, id, revision, updated, || {
+            if status == WorkItemStatus::Completed {
+                check_work_item_prerequisite_sources(&vault, &doc.data.depends_on)?;
+            }
+            Ok(())
+        })
+    }
+
+    /// Changes one planning field without losing the other field or recorded Evidence.
+    pub fn edit_work_item_planning(
+        &self,
+        id: Id,
+        expected_revision: &str,
+        edit: WorkItemPlanningEdit,
+        nonblocking: bool,
+    ) -> Result<PersistedDocument, WriteError> {
+        self.patch_work_item_with(id, expected_revision, edit.into(), nonblocking, true)
+    }
+
+    pub fn patch_work_item(
+        &self,
+        id: Id,
+        expected_revision: &str,
+        patch: WorkItemPatch,
+        nonblocking: bool,
+    ) -> Result<PersistedDocument, WriteError> {
+        self.patch_work_item_with(id, expected_revision, patch, nonblocking, false)
+    }
+
+    fn patch_work_item_with(
+        &self,
+        id: Id,
+        expected_revision: &str,
+        patch: WorkItemPatch,
+        nonblocking: bool,
+        require_native: bool,
+    ) -> Result<PersistedDocument, WriteError> {
+        let (_lock, vault) =
+            self.locked_snapshot_with(if nonblocking { try_lock } else { lock })?;
+        let native = vault.work_item(id).is_some();
+        if require_native && !native {
+            return Err(WriteError::NativeWorkItemRequired { id });
+        }
+        let path = vault
+            .source(id)
+            .filter(|_| vault.work_item_locations.contains_key(&id))
+            .ok_or(WriteError::StaleRevision { id })?
+            .to_owned();
+        let revision = vault
+            .revision(id)
+            .filter(|revision| revision.digest() == expected_revision)
+            .ok_or(WriteError::StaleRevision { id })?;
+        let updated = prepare_work_item_patch(&vault, id, revision, patch)?;
+        if updated == *revision {
+            check_on_disk(&path, id, revision)?;
+            return Ok(PersistedDocument {
+                id,
+                path,
+                revision: revision.clone(),
+            });
+        }
+        replace(path, id, revision, updated)
+    }
+
+    /// Edits one native prerequisite using the complete, lock-held WorkItem snapshot.
+    pub fn edit_work_item_dependency(
+        &self,
+        id: Id,
+        expected_revision: &str,
+        edit: WorkItemDependencyEdit,
+        nonblocking: bool,
+    ) -> Result<PersistedDocument, WriteError> {
+        // This command only edits native Markdown. Leave legacy completion
+        // journal recovery to its existing entry points.
+        let (root, _lock) = self.lock_canonical_root(if nonblocking { try_lock } else { lock })?;
+        let vault =
+            crate::coverage::load(&root, self.timezone).map_err(WriteError::InvalidVault)?;
+        let doc = vault
+            .work_item(id)
+            .ok_or(WriteError::NativeWorkItemRequired { id })?;
+        let revision = vault
+            .revision(id)
+            .filter(|revision| revision.digest() == expected_revision)
+            .ok_or(WriteError::StaleRevision { id })?;
+        let WorkItemDependencyEdit {
+            operation,
+            prerequisite_id,
+        } = edit;
+        if prerequisite_id == id {
+            return Err(WriteError::InvalidDocument(anyhow!(
+                "WorkItem {id} cannot depend on itself"
+            )));
+        }
+        if vault.work_item_status(prerequisite_id).is_none() {
+            return Err(WriteError::InvalidDocument(anyhow!(
+                "WorkItem {id} references missing WorkItem prerequisite {prerequisite_id}"
+            )));
+        }
+
+        let mut updated_item = doc.data.clone();
+        match operation {
+            DependencyOperation::Add => updated_item.depends_on.push(prerequisite_id),
+            DependencyOperation::Remove => {
+                updated_item.depends_on.retain(|&id| id != prerequisite_id);
+            }
+        }
+        let path = doc.path.clone();
+        if updated_item == doc.data {
+            check_work_item_prerequisite_sources(&vault, &[prerequisite_id])?;
+            check_on_disk(&path, id, revision)?;
+            return Ok(PersistedDocument {
+                id,
+                path,
+                revision: revision.clone(),
+            });
+        }
+        if doc.data.status == WorkItemStatus::Archived {
+            return Err(WriteError::InvalidDocument(anyhow!(
+                "archived WorkItem {id} is read-only"
+            )));
+        }
+        crate::check_work_item_dependencies(
+            vault
+                .work_items
+                .values()
+                .filter(|other| other.data.id != id)
+                .map(|other| &other.data)
+                .chain([&updated_item]),
+            vault.tasks.keys().copied(),
+            vault.units.values().map(|doc| &doc.data),
+            |id| vault.source(id),
+        )
+        .map_err(WriteError::InvalidDocument)?;
+        if doc.data.status == WorkItemStatus::Completed {
+            check_work_item_completion(&vault, id, &updated_item.depends_on)?;
+        }
+        let updated = document::set_work_item_dependencies(&revision.0, &updated_item)
+            .map_err(WriteError::InvalidDocument)?;
+        replace_checked(path, id, revision, Revision::from_source(updated), || {
+            // Recheck sources that could change reachability or completion if
+            // an external editor saved since the lock-held snapshot.
+            let mut pending = updated_item.depends_on.clone();
+            pending.push(prerequisite_id);
+            let mut seen = BTreeSet::new();
+            while let Some(id) = pending.pop() {
+                if seen.insert(id) {
+                    check_work_item_prerequisite_sources(&vault, &[id])?;
+                    if let Some(item) = vault.work_item(id) {
+                        pending.extend(&item.data.depends_on);
+                    } else if let Some(unit) = vault.work_unit(id) {
+                        pending.extend(&unit.data.depends_on);
+                    }
+                }
+            }
+            Ok(())
+        })
     }
 
     /// Converts an Inbox entry into a Task while retaining the source entry.
@@ -1528,6 +2076,7 @@ impl VaultStore {
         let lock = crate::projection::read_lock(&root, false)?;
         let vault =
             crate::coverage::load(&root, self.timezone).context("validating staged Markdown")?;
+        crate::migration::validate_archives(&root)?;
         if let Some(pending) = CompletionJournal::validate_snapshot(&root)
             .context("validating WorkUnit completion journal")?
         {
@@ -1823,9 +2372,28 @@ impl VaultStore {
         self.locked_snapshot_with(lock)
     }
 
+    fn locked_native_status_snapshot(
+        &self,
+        acquire_lock: impl FnOnce(&Path) -> Result<WriterLock>,
+    ) -> Result<(LockedRoot, Arc<Vault>), WriteError> {
+        // Leave WorkUnit journal recovery to its existing entry points.
+        let (root, guard) = self.lock_canonical_root(acquire_lock)?;
+        let vault =
+            crate::coverage::load(&root, self.timezone).map_err(WriteError::InvalidVault)?;
+        Ok((
+            LockedRoot {
+                root,
+                completions: None,
+                session: self.session.clone(),
+                _lock: guard,
+            },
+            Arc::new(vault),
+        ))
+    }
+
     fn locked_snapshot_with(
         &self,
-        acquire_lock: fn(&Path) -> Result<WriterLock>,
+        acquire_lock: impl FnOnce(&Path) -> Result<WriterLock>,
     ) -> Result<(LockedRoot, Arc<Vault>), WriteError> {
         let lock = self.lock_root_with(acquire_lock)?;
         let vault = self.read_locked(&lock)?;
@@ -1847,14 +2415,9 @@ impl VaultStore {
 
     fn lock_root_with(
         &self,
-        acquire_lock: fn(&Path) -> Result<WriterLock>,
+        acquire_lock: impl FnOnce(&Path) -> Result<WriterLock>,
     ) -> Result<LockedRoot, WriteError> {
-        let root = self
-            .root
-            .canonicalize()
-            .map_err(|err| storage(err, "opening", &self.root))?;
-        let lock = acquire_lock(&root).map_err(WriteError::Storage)?;
-        require_settled(&root).map_err(WriteError::Storage)?;
+        let (root, lock) = self.lock_canonical_root(acquire_lock)?;
         let completions = CompletionJournal::open(&root, false)
             .context("opening WorkUnit completion journal")
             .map_err(WriteError::Storage)?;
@@ -1865,6 +2428,119 @@ impl VaultStore {
             session: self.session.clone(),
         })
     }
+
+    pub(super) fn lock_canonical_root(
+        &self,
+        acquire_lock: impl FnOnce(&Path) -> Result<WriterLock>,
+    ) -> Result<(PathBuf, WriterLock), WriteError> {
+        let root = self
+            .root
+            .canonicalize()
+            .map_err(|err| storage(err, "opening", &self.root))?;
+        let lock = acquire_lock(&root).map_err(WriteError::Storage)?;
+        require_settled(&root).map_err(WriteError::Storage)?;
+        crate::migration::read_generation(&root).map_err(WriteError::Storage)?;
+        Ok((root, lock))
+    }
+}
+
+fn check_work_item_completion(
+    vault: &Vault,
+    id: Id,
+    dependencies: &[Id],
+) -> Result<(), WriteError> {
+    check_work_item_completion_with(id, dependencies, |id| {
+        vault.work_item_status(id).expect("validated prerequisite")
+    })
+}
+
+fn check_work_item_completion_with(
+    id: Id,
+    dependencies: &[Id],
+    status: impl Fn(Id) -> WorkItemStatus,
+) -> Result<(), WriteError> {
+    let readiness = WorkItemReadiness::derive(
+        WorkItemStatus::Todo,
+        dependencies.iter().map(|&id| (id, status(id))),
+    );
+    match readiness {
+        WorkItemReadiness::Blocked { prerequisite_ids } => Err(WriteError::WorkItemBlocked {
+            id,
+            prerequisites: prerequisite_ids,
+        }),
+        _ => Ok(()),
+    }
+}
+
+fn prepare_work_item_status(
+    item: &WorkItem,
+    revision: &Revision,
+    status: WorkItemStatus,
+    recorded_at: DateTime<Utc>,
+    check_completion: impl FnOnce(&[Id]) -> Result<(), WriteError>,
+) -> Result<Revision, WriteError> {
+    if item.status == status {
+        return Ok(revision.clone());
+    }
+    if !item.status.can_transition_to(status) {
+        return Err(WriteError::InvalidWorkItemTransition {
+            id: item.id,
+            from: item.status,
+            to: status,
+        });
+    }
+    if status == WorkItemStatus::Completed {
+        check_completion(&item.depends_on)?;
+    }
+    document::set_work_item_status(&revision.0, item, status, recorded_at)
+        .map(Revision::from_source)
+        .map_err(WriteError::InvalidDocument)
+}
+
+fn prepare_work_item_patch(
+    vault: &Vault,
+    id: Id,
+    revision: &Revision,
+    patch: WorkItemPatch,
+) -> Result<Revision, WriteError> {
+    if !vault.work_items.contains_key(&id) {
+        if patch.plan.is_some() {
+            return Err(WriteError::UnsupportedWorkItemField {
+                id,
+                field: "planned time",
+            });
+        }
+        if patch.estimate.is_some() && !vault.units.contains_key(&id) {
+            return Err(WriteError::UnsupportedWorkItemField {
+                id,
+                field: "estimate",
+            });
+        }
+    }
+    let updated = document::patch_work_item(&revision.0, patch, vault.timezone())
+        .map_err(WriteError::InvalidDocument)?;
+    if updated != revision.0.as_ref()
+        && vault.work_item_status(id) == Some(WorkItemStatus::Archived)
+    {
+        return Err(WriteError::InvalidDocument(anyhow!(
+            "archived WorkItem {id} is read-only"
+        )));
+    }
+    Ok(Revision::from_source(updated))
+}
+
+fn check_work_item_prerequisite_sources(
+    vault: &Vault,
+    dependencies: &[Id],
+) -> Result<(), WriteError> {
+    for &id in dependencies {
+        check_on_disk(
+            vault.source(id).expect("validated prerequisite path"),
+            id,
+            vault.revision(id).expect("validated prerequisite revision"),
+        )?;
+    }
+    Ok(())
 }
 
 fn ensure_completion_allowed(
@@ -2122,7 +2798,7 @@ impl CalendarDirectorySnapshot {
 }
 
 #[cfg(any(target_os = "linux", target_os = "android", target_vendor = "apple"))]
-fn exchange_directories(from: &Path, to: &Path) -> io::Result<()> {
+pub(super) fn exchange_directories(from: &Path, to: &Path) -> io::Result<()> {
     use rustix::fs::{CWD, RenameFlags, renameat_with};
     renameat_with(CWD, from, CWD, to, RenameFlags::EXCHANGE).map_err(Into::into)
 }
@@ -2131,7 +2807,7 @@ fn exchange_directories(from: &Path, to: &Path) -> io::Result<()> {
     unix,
     not(any(target_os = "linux", target_os = "android", target_vendor = "apple"))
 ))]
-fn exchange_directories(_from: &Path, _to: &Path) -> io::Result<()> {
+pub(super) fn exchange_directories(_from: &Path, _to: &Path) -> io::Result<()> {
     Err(io::Error::new(
         io::ErrorKind::Unsupported,
         "atomic calendar directory exchange unavailable",
@@ -2209,6 +2885,7 @@ fn match_pending_completion(
 // A concurrent process launch can briefly inherit an open file description
 // before exec closes it. Release the advisory lock at the end of the operation
 // even while another process still holds a duplicate descriptor.
+#[derive(Debug)]
 pub(super) struct WriterLock(File);
 
 impl Drop for WriterLock {
@@ -2225,7 +2902,7 @@ pub(super) fn lock(root: &Path) -> Result<WriterLock> {
     Ok(WriterLock(file))
 }
 
-fn try_lock(root: &Path) -> Result<WriterLock> {
+pub(super) fn try_lock(root: &Path) -> Result<WriterLock> {
     let path = root.join(".mcbtodo-vault.lock");
     let file = open_lock_file(&path)?;
     file.try_lock()
@@ -2313,16 +2990,7 @@ fn publish_child(
     verify: impl Fn() -> Result<(), WriteError>,
 ) -> Result<PersistedDocument, WriteError> {
     let parent = project.parent().expect("project has a directory");
-    let child_dir = parent.join(subdirectory);
-    verify()?;
-    ensure_subdirectory(parent, &child_dir).map_err(WriteError::Storage)?;
-    let path = child_dir.join(format!("{id}.md"));
-    let temp = stage(&child_dir, &source, None).map_err(WriteError::Storage)?;
-    let directory = open_directory(&child_dir).map_err(WriteError::Storage)?;
-    verify()?;
-    temp.persist_noclobber(&path)
-        .map_err(|err| publish_error(err.error, &path))?;
-    sync_published(directory, id, path, Revision::from_source(source))
+    publish_in_directory_checked(parent, subdirectory, id, source, verify)
 }
 
 fn publish_in_directory(
@@ -2331,11 +2999,23 @@ fn publish_in_directory(
     id: Id,
     source: String,
 ) -> Result<PersistedDocument, WriteError> {
+    publish_in_directory_checked(root, subdirectory, id, source, || Ok(()))
+}
+
+fn publish_in_directory_checked(
+    root: &Path,
+    subdirectory: &str,
+    id: Id,
+    source: String,
+    verify: impl Fn() -> Result<(), WriteError>,
+) -> Result<PersistedDocument, WriteError> {
     let child_dir = root.join(subdirectory);
+    verify()?;
     ensure_subdirectory(root, &child_dir).map_err(WriteError::Storage)?;
     let path = child_dir.join(format!("{id}.md"));
     let temp = stage(&child_dir, &source, None).map_err(WriteError::Storage)?;
     let directory = open_directory(&child_dir).map_err(WriteError::Storage)?;
+    verify()?;
     temp.persist_noclobber(&path)
         .map_err(|err| publish_error(err.error, &path))?;
     sync_published(directory, id, path, Revision::from_source(source))
@@ -2347,10 +3027,21 @@ fn replace(
     revision: &Revision,
     updated: Revision,
 ) -> Result<PersistedDocument, WriteError> {
-    let parent = path.parent().expect("work unit has a directory");
+    replace_checked(path, id, revision, updated, || Ok(()))
+}
+
+fn replace_checked(
+    path: PathBuf,
+    id: Id,
+    revision: &Revision,
+    updated: Revision,
+    verify: impl FnOnce() -> Result<(), WriteError>,
+) -> Result<PersistedDocument, WriteError> {
+    let parent = path.parent().expect("document has a directory");
     let permissions = check_on_disk(&path, id, revision)?.permissions();
     let temp = stage(parent, &updated.0, Some(permissions)).map_err(WriteError::Storage)?;
     let directory = open_directory(parent).map_err(WriteError::Storage)?;
+    verify()?;
     check_on_disk(&path, id, revision)?;
     temp.persist(&path)
         .map_err(|err| storage(err.error, "replacing", &path))?;
@@ -2397,13 +3088,13 @@ fn publish_project(
 }
 
 #[cfg(any(target_os = "linux", target_os = "android", target_vendor = "apple"))]
-fn rename_directory_noclobber(from: &Path, to: &Path) -> io::Result<()> {
+pub(super) fn rename_directory_noclobber(from: &Path, to: &Path) -> io::Result<()> {
     use rustix::fs::{CWD, RenameFlags, renameat_with};
     renameat_with(CWD, from, CWD, to, RenameFlags::NOREPLACE).map_err(Into::into)
 }
 
 #[cfg(not(any(target_os = "linux", target_os = "android", target_vendor = "apple")))]
-fn rename_directory_noclobber(_from: &Path, _to: &Path) -> io::Result<()> {
+pub(super) fn rename_directory_noclobber(_from: &Path, _to: &Path) -> io::Result<()> {
     Err(io::Error::new(
         io::ErrorKind::Unsupported,
         "atomic no-replace directory rename is unsupported on this platform",
@@ -2420,7 +3111,7 @@ fn publish_error(error: io::Error, path: &Path) -> WriteError {
     }
 }
 
-fn open_directory(dir: &Path) -> Result<Option<File>> {
+pub(super) fn open_directory(dir: &Path) -> Result<Option<File>> {
     check_directory(dir)?;
     #[cfg(unix)]
     return File::open(dir)
@@ -2430,7 +3121,11 @@ fn open_directory(dir: &Path) -> Result<Option<File>> {
     Ok(None)
 }
 
-fn stage(dir: &Path, source: &str, permissions: Option<fs::Permissions>) -> Result<NamedTempFile> {
+pub(super) fn stage(
+    dir: &Path,
+    source: &str,
+    permissions: Option<fs::Permissions>,
+) -> Result<NamedTempFile> {
     check_directory(dir)?;
     let temp = NamedTempFile::new_in(dir)
         .with_context(|| format!("staging an update in {}", dir.display()))?;
@@ -2455,7 +3150,7 @@ fn write_stage(
     Ok(temp)
 }
 
-fn sync_directory(directory: Option<File>) -> io::Result<()> {
+pub(super) fn sync_directory(directory: Option<File>) -> io::Result<()> {
     match directory {
         Some(directory) => directory.sync_all(),
         None => Ok(()),

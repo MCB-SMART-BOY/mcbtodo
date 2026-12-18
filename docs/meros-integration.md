@@ -1,7 +1,7 @@
 # Meros integration
 
 For the current implementation, use [Meros Runtime](meros-runtime.md).
-The adapter now uses the sibling `meros` facade. Its `runtime` feature
+The adapter now uses the published `meros 0.3` facade. Its `runtime` feature
 supplies one bounded owner per graph service. The sections below preserve
 the earlier registry experiments, constraints and fallback decisions.
 Historical package versions, tests and release claims apply to their

@@ -1,11 +1,16 @@
 use anyhow::{Context, Result, ensure};
+use chrono::{DateTime, Utc};
 use mcbtodo_domain::recurrence::Reminder;
 use mcbtodo_domain::{
-    CalendarEvent, EvidenceRef, InboxEntry, Project, Task, TimeBlock, WorkUnit, WorkUnitStatus,
-    WorkflowRevisionHash, time::Deadline,
+    CalendarEvent, EvidenceRef, InboxEntry, Project, Task, TimeBlock, WorkItem, WorkItemCompletion,
+    WorkItemCompletionKind, WorkItemPatch, WorkItemStatus, WorkUnit, WorkUnitStatus,
+    WorkflowRevisionHash,
+    time::{DateTimeSpan, Deadline},
 };
 use serde::{Deserialize, Serialize};
-use serde_saphyr::granit_parser::{Event, Parser, ScalarStyle, Span, StructureStyle};
+use serde_saphyr::granit_parser::{Event, Parser, Span, StructureStyle};
+
+const HISTORY_COMMENT: &str = "# mcbtodo completion-history/v1";
 
 #[derive(Debug, Deserialize)]
 #[serde(tag = "schema")]
@@ -14,6 +19,8 @@ pub(crate) enum Metadata {
     Project(Project),
     #[serde(rename = "mcbtodo.task/v1")]
     Task(Task),
+    #[serde(rename = "mcbtodo.work-item/v2")]
+    WorkItem(WorkItem),
     #[serde(rename = "mcbtodo.work-unit/v1")]
     Unit(WorkUnit),
     #[serde(rename = "mcbtodo.calendar-event/v1")]
@@ -22,6 +29,10 @@ pub(crate) enum Metadata {
     Reminder(Reminder),
     #[serde(rename = "mcbtodo.inbox-entry/v1")]
     Inbox(InboxEntry),
+    #[serde(rename = "mcbtodo.work-schedule/v1")]
+    WorkSchedule(crate::scheduling::WorkScheduleRecord),
+    #[serde(rename = "mcbtodo.time-block/v1")]
+    TimeBlock(mcbtodo_domain::scheduling::StandaloneTimeBlock),
 }
 
 pub(super) fn split(source: &str) -> Result<(&str, &str, &str, &str)> {
@@ -58,8 +69,36 @@ pub(crate) fn parse(source: &str) -> Result<Parsed> {
         .context(
             "the Markdown body must begin with a non-empty # title without control characters",
         )?;
-    let header = serde_saphyr::from_str(header).context("invalid YAML front matter")?;
-    Ok((title.to_owned(), header))
+    let metadata = serde_saphyr::from_str(header).context("invalid YAML front matter")?;
+    if matches!(metadata, Metadata::WorkItem(_)) {
+        history_entries(header).try_for_each(|entry| entry.map(drop))?;
+    }
+    Ok((title.to_owned(), metadata))
+}
+
+// Only the leading, unindented comment block is reserved. Elsewhere a line
+// can be part of a YAML scalar or user-authored Markdown.
+fn leading_comments(header: &str) -> impl Iterator<Item = &str> {
+    header
+        .split_inclusive('\n')
+        .take_while(|line| line.starts_with('#') || line.trim().is_empty())
+}
+
+fn history_entries(header: &str) -> impl Iterator<Item = Result<WorkItemCompletion>> {
+    leading_comments(header)
+        .filter_map(|line| {
+            line.trim_end_matches(['\r', '\n'])
+                .strip_prefix(HISTORY_COMMENT)
+        })
+        .filter(|tail| tail.is_empty() || tail.starts_with(' '))
+        .map(|payload| {
+            serde_json::from_str(payload).context("invalid WorkItem completion-history/v1 comment")
+        })
+}
+
+pub(super) fn work_item_history(source: &str) -> Result<Vec<WorkItemCompletion>> {
+    let (_, header, _, _) = split(source)?;
+    history_entries(header).collect()
 }
 
 pub(crate) type Parsed = (String, Metadata);
@@ -75,6 +114,18 @@ pub(crate) fn render(
         !title.trim().is_empty() && !title.chars().any(char::is_control),
         "a title must be non-empty and contain no control characters"
     );
+    render_parsed(schema, data, &format!("\n# {title}\n\n{body}"))
+}
+
+pub(super) fn render_with_body(
+    schema: &'static str,
+    data: &impl Serialize,
+    markdown: &str,
+) -> Result<String> {
+    Ok(render_parsed(schema, data, markdown)?.0)
+}
+
+fn render_parsed(schema: &'static str, data: &impl Serialize, markdown: &str) -> Result<Rendered> {
     #[derive(Serialize)]
     struct Header<'a, T> {
         schema: &'static str,
@@ -83,7 +134,7 @@ pub(crate) fn render(
     }
     let header =
         serde_saphyr::to_string(&Header { schema, data }).context("serializing front matter")?;
-    let source = format!("---\n{header}---\n\n# {title}\n\n{body}");
+    let source = format!("---\n{header}---\n{markdown}");
     let parsed = parse(&source)?;
     Ok((source, parsed))
 }
@@ -120,6 +171,338 @@ pub(crate) fn complete_unit(
         "edit did not preserve and append the requested evidence"
     );
     Ok((updated, (title, Metadata::Unit(updated_unit))))
+}
+
+pub(crate) fn set_work_item_status(
+    source: &str,
+    item: &WorkItem,
+    status: WorkItemStatus,
+    recorded_at: DateTime<Utc>,
+) -> Result<String> {
+    let (opening, header, closing, body) = split(source)?;
+    let value = serde_saphyr::to_string(&status).context("serializing WorkItem status")?;
+    let newline = newline(opening);
+    let mut header = set_scalar(header, newline, "status", value.trim(), false)?;
+    let mut expected = item.clone();
+    expected.status = status;
+    let kind = WorkItemCompletionKind::for_transition(item.status, status);
+    if let Some(kind) = kind {
+        let entry = WorkItemCompletion { kind, recorded_at };
+        let offset = leading_comments(&header).map(str::len).sum();
+        let record = serde_json::to_string(&entry).context("serializing WorkItem history")?;
+        header.insert_str(offset, &format!("{HISTORY_COMMENT} {record}{newline}"));
+    }
+    let updated = format!("{opening}{header}{closing}{body}");
+    let (_, Metadata::WorkItem(parsed)) = parse(&updated)? else {
+        anyhow::bail!("expected a native WorkItem after editing status");
+    };
+    ensure!(
+        parsed == expected,
+        "status edit changed other WorkItem data"
+    );
+    Ok(updated)
+}
+
+pub(crate) fn set_work_item_dependencies(source: &str, expected: &WorkItem) -> Result<String> {
+    let value = serde_saphyr::to_string(&serde_saphyr::FlowSeq(&expected.depends_on))
+        .context("serializing WorkItem dependencies")?;
+    let updated = set_work_item_field(source, "depends_on", value.trim_end())?;
+    let (_, Metadata::WorkItem(parsed)) = parse(&updated)? else {
+        anyhow::bail!("expected a native WorkItem after editing depends_on");
+    };
+    ensure!(
+        parsed == *expected,
+        "depends_on edit changed other WorkItem data"
+    );
+    Ok(updated)
+}
+
+pub(crate) fn move_work_item(
+    source: &str,
+    item: &WorkItem,
+    links: mcbtodo_domain::WorkItemLinks,
+) -> Result<String> {
+    let mut updated = source.to_owned();
+    if item.parent_id != links.parent_id {
+        updated = patch_field(&updated, "parent_id", &links.parent_id)?;
+    }
+    if item.project_id != links.project_id {
+        updated = patch_field(&updated, "project_id", &links.project_id)?;
+    }
+    let (_, Metadata::WorkItem(parsed)) = parse(&updated)? else {
+        anyhow::bail!("expected a native WorkItem after moving");
+    };
+    let mut expected = item.clone();
+    expected.parent_id = links.parent_id;
+    expected.project_id = links.project_id;
+    ensure!(parsed == expected, "move changed other WorkItem data");
+    Ok(updated)
+}
+
+pub(crate) fn set_work_item_title(source: &str, title: &str) -> Result<String> {
+    ensure!(
+        !title.is_empty() && title.trim() == title && !title.chars().any(char::is_control),
+        "title must be non-empty and have no outer whitespace or control characters"
+    );
+    let (opening, header, closing, body) = split(source)?;
+    let mut offset = opening.len() + header.len() + closing.len();
+    for line in body.split_inclusive('\n') {
+        if line.trim().is_empty() {
+            offset += line.len();
+            continue;
+        }
+        let previous = line.trim_end_matches(['\r', '\n']);
+        ensure!(previous.starts_with("# "), "expected WorkItem heading");
+        let mut updated = source.to_owned();
+        updated.replace_range(offset + 2..offset + previous.len(), title);
+        return Ok(updated);
+    }
+    anyhow::bail!("missing WorkItem heading")
+}
+
+pub(crate) fn patch_work_item(
+    source: &str,
+    patch: WorkItemPatch,
+    timezone: chrono_tz::Tz,
+) -> Result<String> {
+    let (original_title, mut expected) = parse(source)?;
+    let WorkItemPatch {
+        title,
+        priority,
+        tags,
+        estimate,
+        plan,
+        deadline,
+    } = patch;
+    let title = title.unwrap_or_else(|| original_title.clone());
+    let mut updated = if title == original_title {
+        source.to_owned()
+    } else {
+        set_work_item_title(source, &title)?
+    };
+    let (current_priority, current_tags, current_deadline) = match &mut expected {
+        Metadata::WorkItem(item) => {
+            if let Some(edit) = estimate {
+                let value = edit.into_value();
+                if item.estimated_minutes != value {
+                    updated = patch_field(&updated, "estimated_minutes", &value)?;
+                    item.estimated_minutes = value;
+                }
+            }
+            if let Some(edit) = plan {
+                let value = edit
+                    .into_value()
+                    .map(|plan| DateTimeSpan::new(plan.start, plan.end, timezone))
+                    .transpose()?;
+                if item.planned_time != value {
+                    check_editable_mapping(source, "planned_time", &["start", "end", "timezone"])?;
+                    updated = patch_mapping(&updated, "planned_time", value)?;
+                    item.planned_time = value;
+                }
+            }
+            (&mut item.priority, &mut item.tags, &mut item.deadline)
+        }
+        Metadata::Task(item) => {
+            ensure!(
+                estimate.is_none() && plan.is_none(),
+                "unsupported Task planning field"
+            );
+            (&mut item.priority, &mut item.tags, &mut item.deadline)
+        }
+        Metadata::Unit(item) => {
+            ensure!(plan.is_none(), "unsupported WorkUnit planned time");
+            if let Some(edit) = estimate {
+                let value = edit.into_value().map(u32::from);
+                if item.estimated_minutes != value {
+                    updated = patch_field(&updated, "estimated_minutes", &value)?;
+                    item.estimated_minutes = value;
+                }
+            }
+            (&mut item.priority, &mut item.tags, &mut item.deadline)
+        }
+        _ => anyhow::bail!("expected a WorkItem document"),
+    };
+    if let Some(value) = priority
+        && value != *current_priority
+    {
+        updated = patch_field(&updated, "priority", &value)?;
+        *current_priority = value;
+    }
+    if let Some(value) = tags
+        && value != *current_tags
+    {
+        updated = patch_field(&updated, "tags", &serde_saphyr::FlowSeq(&value))?;
+        *current_tags = value;
+    }
+    if let Some(edit) = deadline {
+        let value = edit.into_value();
+        if value != *current_deadline {
+            let keys: &[_] = match current_deadline {
+                Some(Deadline::DateTime(_)) => &["kind", "value", "timezone"],
+                _ => &["kind", "value"],
+            };
+            check_editable_mapping(source, "deadline", keys)?;
+            updated = patch_mapping(&updated, "deadline", value)?;
+            *current_deadline = value;
+        }
+    }
+
+    // Loading the original Vault under the writer lock validates all links.
+    // Comparing the complete candidate proves those fields (and the schema
+    // and identity) stay intact while the typed date constructors check edits.
+    let (parsed_title, parsed) = parse(&updated)?;
+    let same_metadata = match (parsed, expected) {
+        (Metadata::WorkItem(a), Metadata::WorkItem(b)) => a == b,
+        (Metadata::Task(a), Metadata::Task(b)) => a == b,
+        (Metadata::Unit(a), Metadata::Unit(b)) => a == b,
+        _ => false,
+    };
+    ensure!(
+        parsed_title == title && same_metadata,
+        "property edit changed other WorkItem data"
+    );
+    Ok(updated)
+}
+
+fn check_editable_mapping(source: &str, key: &str, supported: &[&str]) -> Result<()> {
+    // Legacy documents may contain additional handwritten metadata. Editing a
+    // mapping must not discard keys that the typed record does not represent.
+    type Mapping = std::collections::BTreeMap<String, serde::de::IgnoredAny>;
+    #[derive(Deserialize)]
+    struct PlanField {
+        planned_time: Option<Mapping>,
+    }
+    #[derive(Deserialize)]
+    struct DeadlineField {
+        deadline: Option<Mapping>,
+    }
+    let (_, header, _, _) = split(source)?;
+    let field = if key == "deadline" {
+        serde_saphyr::from_str::<DeadlineField>(header)?.deadline
+    } else {
+        serde_saphyr::from_str::<PlanField>(header)?.planned_time
+    };
+    if let Some(field) = field
+        && let Some(unknown) = field
+            .keys()
+            .find(|name| !supported.contains(&name.as_str()))
+    {
+        anyhow::bail!("cannot edit {key} with unsupported key {unknown}");
+    }
+    Ok(())
+}
+
+fn patch_mapping<T: Serialize>(source: &str, key: &str, value: Option<T>) -> Result<String> {
+    if let Some(value) = value {
+        patch_field(source, key, &serde_saphyr::FlowMap(value))
+    } else {
+        set_work_item_field(source, key, "null")
+    }
+}
+
+fn patch_field(source: &str, key: &str, value: &impl Serialize) -> Result<String> {
+    let value = serde_saphyr::to_string(value).with_context(|| format!("serializing {key}"))?;
+    set_work_item_field(source, key, value.trim_end())
+}
+
+pub(crate) fn set_work_item_field(source: &str, key: &str, value: &str) -> Result<String> {
+    let (opening, header, closing, body) = split(source)?;
+    let newline = newline(opening);
+    let mapping = mapping_field(header, key)?;
+    let mut updated = header.to_owned();
+    if let Some(field) = mapping.field {
+        let (event, span) = field.start;
+        let anchor = match event {
+            Event::Scalar {
+                anchor_id: anchor, ..
+            }
+            | Event::MappingStart {
+                anchor_id: anchor, ..
+            }
+            | Event::SequenceStart {
+                anchor_id: anchor, ..
+            } => anchor,
+            Event::Alias { .. } => 0,
+            _ => anyhow::bail!("unsupported YAML value for {key}"),
+        };
+        ensure!(
+            !mapping.used_anchors.contains(&anchor)
+                && field.nested_anchors.is_disjoint(&mapping.used_anchors),
+            "cannot change a {key} anchor referenced by another YAML field"
+        );
+        let block = matches!(
+            event,
+            Event::MappingStart {
+                style: StructureStyle::Block,
+                ..
+            } | Event::SequenceStart {
+                style: StructureStyle::Block,
+                ..
+            }
+        );
+        ensure!(
+            !matches!(
+                event,
+                Event::Scalar{style,..} if style.is_literal() || style.is_folded()
+            ),
+            "unsupported block scalar for {key}"
+        );
+        let start = span
+            .start
+            .byte_offset()
+            .with_context(|| format!("missing {key} value offset"))?;
+        let end = (if block {
+            field
+                .last_scalar
+                .with_context(|| format!("expected block values for {key}"))?
+        } else {
+            field.end
+        })
+        .end
+        .byte_offset()
+        .with_context(|| format!("missing {key} value end"))?;
+        ensure!(
+            header.get(start..end).is_some(),
+            "invalid {key} value range"
+        );
+        if block {
+            // The block starts on an indented line. Keep the key line and any
+            // comment intact by putting the new value immediately after its colon.
+            let line_start = header[..start]
+                .rfind('\n')
+                .context("expected block value line")?;
+            let key_end = field
+                .key
+                .end
+                .byte_offset()
+                .context("missing block field key offset")?;
+            let suffix = header
+                .get(key_end..line_start)
+                .context("expected key before the block value")?;
+            let colon = suffix.trim_start_matches(' ');
+            ensure!(colon.starts_with(':'), "expected a colon after {key}");
+            let colon_end = key_end + suffix.len() - colon.len() + 1;
+            let value_line_end = end
+                + header[end..]
+                    .find('\n')
+                    .context("unterminated block value")?;
+            updated.replace_range(line_start + 1..value_line_end + 1, "");
+            updated.insert_str(colon_end, &format!(" {value}"));
+        } else if start == end {
+            let offset = start + usize::from(header.as_bytes().get(start) == Some(&b':'));
+            updated.insert_str(offset, &format!(" {value}"));
+        } else {
+            updated.replace_range(start..end, value);
+        }
+    } else {
+        insert_field(
+            &mut updated,
+            mapping.root,
+            &format!("{key}: {value}"),
+            newline,
+        )?;
+    }
+    Ok(format!("{opening}{updated}{closing}{body}"))
 }
 
 pub(crate) fn bind_workflow(source: &str, revision: &WorkflowRevisionHash) -> Result<Rendered> {
@@ -233,7 +616,11 @@ fn replace_field(header: &mut String, key: &str, mut value: String, nl: &str) ->
             .byte_offset()
             .context("missing field offset")?;
         let end = field.end.end.byte_offset().context("missing field end")?;
-        if let Event::SequenceStart(StructureStyle::Block, ..) = field.start.0 {
+        if let Event::SequenceStart {
+            style: StructureStyle::Block,
+            ..
+        } = field.start.0
+        {
             let (line, indent) = block_indent(header, start)?;
             start = line + indent.len();
             if indent.is_empty() {
@@ -242,8 +629,13 @@ fn replace_field(header: &mut String, key: &str, mut value: String, nl: &str) ->
         }
         if matches!(
             field.start.0,
-            Event::MappingStart(StructureStyle::Block, ..)
-                | Event::SequenceStart(StructureStyle::Block, ..)
+            Event::MappingStart {
+                style: StructureStyle::Block,
+                ..
+            } | Event::SequenceStart {
+                style: StructureStyle::Block,
+                ..
+            }
         ) {
             value.push_str(nl);
         }
@@ -287,7 +679,15 @@ pub(crate) fn remove_block(source: &str, index: usize) -> Result<Rendered> {
     let field = mapping_field(header, "time_blocks")?
         .field
         .context("missing time blocks")?;
-    let (Event::SequenceStart(style, 0, _), span) = field.start else {
+    let (
+        Event::SequenceStart {
+            style,
+            anchor_id: 0,
+            ..
+        },
+        span,
+    ) = field.start
+    else {
         anyhow::bail!("expected an unanchored time block sequence")
     };
     let offset = span
@@ -300,21 +700,21 @@ pub(crate) fn remove_block(source: &str, index: usize) -> Result<Rendered> {
     for entry in Parser::new_from_str(header) {
         let (event, span) = entry?;
         if depth == 0
-            && !(matches!(event, Event::SequenceStart(..))
+            && !(matches!(event, Event::SequenceStart { .. })
                 && span.start.byte_offset() == Some(offset))
         {
             continue;
         }
         if depth == 1 && event.is_node() {
             ensure!(
-                matches!(event, Event::MappingStart(_, 0, _)),
+                matches!(event, Event::MappingStart { anchor_id: 0, .. }),
                 "cannot remove aliased blocks"
             );
             from = span.start.byte_offset().context("missing block start")?;
         }
         match event {
-            Event::MappingStart(..) | Event::SequenceStart(..) => depth += 1,
-            Event::MappingEnd | Event::SequenceEnd => {
+            Event::MappingStart { .. } | Event::SequenceStart { .. } => depth += 1,
+            _ if is_collection_end(&event) => {
                 depth -= 1;
                 if depth == 0 {
                     break;
@@ -367,6 +767,7 @@ pub(crate) fn remove_block(source: &str, index: usize) -> Result<Rendered> {
                 ensure!(start < end, "overlapping time block offsets");
                 edited.replace_range(start..end, "");
             }
+            _ => anyhow::bail!("unsupported YAML sequence style"),
         }
     }
     let text = format!("{opening}{edited}{closing}{body}");
@@ -386,7 +787,7 @@ pub(crate) fn move_block(
         .field
         .context("missing time_blocks")?;
     ensure!(
-        matches!(field.start.0, Event::SequenceStart(_, 0, _)),
+        matches!(field.start.0, Event::SequenceStart { anchor_id: 0, .. }),
         "expected an unanchored block sequence"
     );
     let offset = field
@@ -404,7 +805,7 @@ pub(crate) fn move_block(
     for event in Parser::new_from_str(header) {
         let (event, span) = event.context("reading time block")?;
         if !started {
-            if !matches!(event, Event::SequenceStart(..))
+            if !matches!(event, Event::SequenceStart { .. })
                 || span.start.byte_offset() != Some(offset)
             {
                 continue;
@@ -415,7 +816,7 @@ pub(crate) fn move_block(
             count += 1;
             if count == index + 1 {
                 ensure!(
-                    matches!(event, Event::MappingStart(_, 0, _)),
+                    matches!(event, Event::MappingStart { anchor_id: 0, .. }),
                     "expected an unanchored time block"
                 );
             }
@@ -428,11 +829,14 @@ pub(crate) fn move_block(
                     when = name == "when";
                     if when {
                         ensure!(
-                            matches!(event, Event::MappingStart(_, 0, _)),
+                            matches!(event, Event::MappingStart { anchor_id: 0, .. }),
                             "expected a direct time mapping"
                         )
                     }
-                } else if let Event::Scalar(ref name, ..) = event {
+                } else if let Event::Scalar {
+                    value: ref name, ..
+                } = event
+                {
                     key = Some(name.to_string())
                 }
             } else if depth == 3 && when && event.is_node() {
@@ -447,14 +851,7 @@ pub(crate) fn move_block(
                         ensure!(
                             matches!(
                                 event,
-                                Event::Scalar(
-                                    _,
-                                    ScalarStyle::Plain
-                                        | ScalarStyle::DoubleQuoted
-                                        | ScalarStyle::SingleQuoted,
-                                    0,
-                                    _
-                                )
+                                Event::Scalar{ style, anchor_id:0, ..} if style.is_plain() || style.is_double_quoted() || style.is_single_quoted()
                             ),
                             "expected an unanchored timestamp"
                         );
@@ -466,14 +863,17 @@ pub(crate) fn move_block(
                         );
                         edits.push((start..end, format!("'{value}'")));
                     }
-                } else if let Event::Scalar(ref name, ..) = event {
+                } else if let Event::Scalar {
+                    value: ref name, ..
+                } = event
+                {
                     key = Some(name.to_string())
                 }
             }
         }
         match event {
-            Event::MappingStart(..) | Event::SequenceStart(..) => depth += 1,
-            Event::MappingEnd | Event::SequenceEnd => {
+            Event::MappingStart { .. } | Event::SequenceStart { .. } => depth += 1,
+            _ if is_collection_end(&event) => {
                 depth -= 1;
                 if depth == 0 {
                     break;
@@ -526,17 +926,23 @@ pub(crate) fn append_time_block(
     Ok((updated, (title, Metadata::Unit(updated_unit))))
 }
 
+fn is_collection_end(event: &Event<'_>) -> bool {
+    matches!(event, Event::MappingEnd { .. } | Event::SequenceEnd { .. })
+}
+
 struct Field<'a> {
+    key: Span,
     start: (Event<'a>, Span),
     end: Span,
     node_depth: Option<usize>,
     sequence_end: Option<Span>,
     last_item: Option<Span>,
+    last_scalar: Option<Span>,
+    nested_anchors: std::collections::BTreeSet<usize>,
 }
 
 struct MappingField<'a> {
     root: (StructureStyle, Span),
-    key_span: Option<Span>,
     field: Option<Field<'a>>,
     used_anchors: std::collections::BTreeSet<usize>,
 }
@@ -545,19 +951,21 @@ fn mapping_field<'a>(header: &'a str, key: &str) -> Result<MappingField<'a>> {
     let mut depth = 0;
     let mut root = None;
     let mut expecting_key = true;
-    let mut matches_key = false;
-    let mut key_span = None;
+    let mut matching_key = None;
     let mut field = None::<Field<'_>>;
     let mut in_sequence = false;
     let mut used_anchors = std::collections::BTreeSet::new();
     let mut scalar_anchors = std::collections::BTreeMap::new();
     for event in Parser::new_from_str(header) {
         let (event, span) = event.context("scanning work-unit front matter")?;
-        if let Event::Alias(anchor) = &event {
+        if let Event::Alias {
+            anchor_id: anchor, ..
+        } = &event
+        {
             used_anchors.insert(*anchor);
         }
         if depth == 0
-            && let Event::MappingStart(style, ..) = event
+            && let Event::MappingStart { style, .. } = event
         {
             root = Some((style, span));
             depth = 1;
@@ -565,52 +973,82 @@ fn mapping_field<'a>(header: &'a str, key: &str) -> Result<MappingField<'a>> {
         }
         if depth == 1 && event.is_node() {
             if expecting_key {
-                matches_key = match &event {
-                    Event::Scalar(value, ..) => value == key,
-                    Event::Alias(anchor) => scalar_anchors.get(anchor) == Some(&true),
+                matching_key = match &event {
+                    Event::Scalar { value, .. } => value == key,
+                    Event::Alias {
+                        anchor_id: anchor, ..
+                    } => scalar_anchors.get(anchor) == Some(&true),
                     _ => false,
-                };
-                if matches_key {
-                    key_span = Some(span);
                 }
-            } else if matches_key {
-                in_sequence = matches!(event, Event::SequenceStart(..));
+                .then_some(span);
+            } else if let Some(key_span) = matching_key {
+                in_sequence = matches!(event, Event::SequenceStart { .. });
                 field = Some(Field {
+                    key: key_span,
                     start: (event.clone(), span),
                     end: span,
                     node_depth: match event {
-                        Event::MappingStart(..) | Event::SequenceStart(..) => Some(depth + 1),
+                        Event::MappingStart { .. } | Event::SequenceStart { .. } => Some(depth + 1),
                         _ => None,
                     },
                     sequence_end: None,
                     last_item: None,
+                    last_scalar: None,
+                    nested_anchors: Default::default(),
                 });
             }
             expecting_key = !expecting_key;
         } else if in_sequence {
             let field = field.as_mut().expect("sequence field was found");
             match (&event, depth) {
-                (Event::SequenceEnd, 2) => {
+                (Event::SequenceEnd { .. }, 2) => {
                     field.sequence_end = Some(span);
                     in_sequence = false;
                 }
-                (Event::MappingEnd | Event::SequenceEnd, 3)
-                | (Event::Scalar(..) | Event::Alias(_), 2) => field.last_item = Some(span),
+                (event, 3) if is_collection_end(event) => field.last_item = Some(span),
+                (Event::Scalar { .. } | Event::Alias { .. }, 2) => field.last_item = Some(span),
                 _ => (),
+            }
+        }
+        if let Some(field) = field.as_mut()
+            && field
+                .node_depth
+                .is_some_and(|node_depth| depth >= node_depth)
+        {
+            if matches!(event, Event::Scalar { .. } | Event::Alias { .. }) {
+                field.last_scalar = Some(span);
+            }
+            match event {
+                Event::Scalar {
+                    anchor_id: anchor, ..
+                }
+                | Event::MappingStart {
+                    anchor_id: anchor, ..
+                }
+                | Event::SequenceStart {
+                    anchor_id: anchor, ..
+                } if anchor != 0 => {
+                    field.nested_anchors.insert(anchor);
+                }
+                _ => {}
             }
         }
         if let Some(field) = field.as_mut()
             && let Some(node_depth) = field.node_depth
             && depth == node_depth
-            && matches!(event, Event::MappingEnd | Event::SequenceEnd)
+            && is_collection_end(&event)
         {
             field.end = span;
             field.node_depth = None;
         }
         match event {
-            Event::MappingStart(..) | Event::SequenceStart(..) => depth += 1,
-            Event::MappingEnd | Event::SequenceEnd => depth -= 1,
-            Event::Scalar(value, _, anchor, _) if anchor != 0 => {
+            Event::MappingStart { .. } | Event::SequenceStart { .. } => depth += 1,
+            _ if is_collection_end(&event) => depth -= 1,
+            Event::Scalar {
+                value,
+                anchor_id: anchor,
+                ..
+            } if anchor != 0 => {
                 scalar_anchors.insert(anchor, value == key);
             }
             _ => (),
@@ -618,7 +1056,6 @@ fn mapping_field<'a>(header: &'a str, key: &str) -> Result<MappingField<'a>> {
     }
     Ok(MappingField {
         root: root.context("expected a front matter mapping")?,
-        key_span,
         field,
         used_anchors,
     })
@@ -631,7 +1068,8 @@ pub(super) fn migrate_header(source: &str, schema: &str, unit: bool) -> Result<S
     let mut header = set_scalar(header, newline(opening), "schema", schema, false)?;
     if unit {
         let key = mapping_field(&header, "parent_task_id")?
-            .key_span
+            .field
+            .map(|field| field.key)
             .context("missing WorkUnit parent key")?;
         let start = key.start.byte_offset().context("missing key offset")?;
         let end = key.end.byte_offset().context("missing key end")?;
@@ -667,7 +1105,12 @@ fn set_scalar(header: &str, newline: &str, key: &str, value: &str, quote: bool) 
             .get(start..end)
             .context("invalid scalar byte range")?;
         match event {
-            Event::Scalar(existing, style, anchor, _) => {
+            Event::Scalar {
+                value: existing,
+                style,
+                anchor_id: anchor,
+                ..
+            } => {
                 ensure!(
                     !mapping.used_anchors.contains(&anchor),
                     "cannot change a {key} anchor referenced by another YAML field"
@@ -679,9 +1122,9 @@ fn set_scalar(header: &str, newline: &str, key: &str, value: &str, quote: bool) 
                     return Ok(updated);
                 }
                 let replacement = match style {
-                    ScalarStyle::SingleQuoted => format!("'{value}'"),
-                    ScalarStyle::DoubleQuoted => format!("\"{value}\""),
-                    ScalarStyle::Literal | ScalarStyle::Folded => {
+                    _ if style.is_single_quoted() => format!("'{value}'"),
+                    _ if style.is_double_quoted() => format!("\"{value}\""),
+                    _ if style.is_literal() || style.is_folded() => {
                         // The parser's block scalar span covers the content,
                         // leaving the indicator and its comment outside the edit.
                         ensure!(
@@ -699,7 +1142,7 @@ fn set_scalar(header: &str, newline: &str, key: &str, value: &str, quote: bool) 
                 };
                 updated.replace_range(start..end, &replacement);
             }
-            Event::Alias(_) => updated.replace_range(start..end, &literal),
+            Event::Alias { .. } => updated.replace_range(start..end, &literal),
             _ => anyhow::bail!("expected a scalar value for {key}"),
         }
     } else {
@@ -715,7 +1158,7 @@ fn set_scalar(header: &str, newline: &str, key: &str, value: &str, quote: bool) 
 
 fn flow_item(item: &impl Serialize) -> Result<String> {
     let item = serde_saphyr::to_string(&serde_saphyr::FlowMap(item))
-        .context("serializing a work-unit sequence item")?;
+        .context("serializing a front matter sequence item")?;
     Ok(item.trim_end().to_owned())
 }
 
@@ -723,16 +1166,20 @@ fn append_items(header: &str, newline: &str, key: &str, items: &[String]) -> Res
     let mapping = mapping_field(header, key)?;
     let mut updated = header.to_owned();
     let Some(field) = mapping.field else {
-        insert_field(
-            &mut updated,
-            mapping.root,
-            &format!("{key}: [{}]", items.join(", ")),
-            newline,
-        )?;
+        let field = format!("{key}: [{}]", items.join(", "));
+        insert_field(&mut updated, mapping.root, &field, newline)?;
         return Ok(updated);
     };
 
-    let (Event::SequenceStart(style, anchor, _), start) = field.start else {
+    let (
+        Event::SequenceStart {
+            style,
+            anchor_id: anchor,
+            ..
+        },
+        start,
+    ) = field.start
+    else {
         anyhow::bail!("cannot append to {key} defined by a YAML alias");
     };
     ensure!(
@@ -775,6 +1222,7 @@ fn append_items(header: &str, newline: &str, key: &str, items: &[String]) -> Res
                 .collect();
             updated.insert_str(line, &appended);
         }
+        _ => anyhow::bail!("unsupported YAML sequence style"),
     }
     Ok(updated)
 }
@@ -793,6 +1241,7 @@ fn insert_field(
             let field = format!("{indent}{field}{newline}");
             header.insert_str(line_start, &field);
         }
+        _ => anyhow::bail!("unsupported YAML mapping style"),
     }
     Ok(())
 }
@@ -938,5 +1387,41 @@ time_blocks:
             panic!("expected Project");
         };
         assert_eq!(project.deadline, None);
+    }
+
+    #[test]
+    fn native_dependency_edit_handles_block_sequences_and_protects_shared_anchors() {
+        let id = "00000000-0000-4000-8000-000000000011";
+        let prerequisite = "00000000-0000-4000-8000-000000000012";
+        let source = format!(
+            "---\r\nschema: mcbtodo.work-item/v2\r\nid: {id}\r\n\
+             'depends_on': # Keep key comment\r\n# Keep this too\r\n  - {prerequisite}\r\n\
+             tags: [keep, exact]\r\n---\r\n# Native\r\n\r\nBody stays.\r\n"
+        );
+        let (_, Metadata::WorkItem(mut expected)) = parse(&source).unwrap() else {
+            panic!("expected WorkItem");
+        };
+        expected.depends_on.clear();
+        let updated = set_work_item_dependencies(&source, &expected).unwrap();
+        assert_eq!(
+            updated,
+            source
+                .replace("'depends_on':", "'depends_on': []")
+                .replace(&format!("  - {prerequisite}\r\n"), "")
+        );
+        let anchored = source
+            .replace(
+                &format!(
+                    "'depends_on': # Keep key comment\r\n# Keep this too\r\n  - {prerequisite}"
+                ),
+                &format!("depends_on: &shared [{prerequisite}]"),
+            )
+            .replace("tags: [keep, exact]", "tags: *shared");
+        assert!(
+            set_work_item_dependencies(&anchored, &expected)
+                .unwrap_err()
+                .to_string()
+                .contains("anchor")
+        );
     }
 }

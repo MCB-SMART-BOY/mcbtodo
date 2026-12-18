@@ -1,0 +1,15 @@
+{
+  "request": {
+    "capability": "case4_analyze",
+    "inputs": {
+      "summary": "# Square-series experiment\n\nAs of 2026-01-01T00:00:00Z.\n4 samples, sum of squares = 30.\n"
+    },
+    "schema": "mcbtodo.agent/v1"
+  },
+  "response": {
+    "outputs": {
+      "title": "Repeat the square-series experiment with eight samples"
+    },
+    "schema": "mcbtodo.agent/v1"
+  }
+}

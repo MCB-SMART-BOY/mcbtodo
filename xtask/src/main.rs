@@ -38,6 +38,53 @@ enum Task {
         #[arg(long)]
         sandbox: bool,
     },
+    /// Replay the historical workflow and Vault fixture in temporary homes.
+    #[cfg(target_os = "linux")]
+    SmokeWorkflowHistory {
+        /// Directory of the binaries being checked.
+        #[arg(long, default_value = "target/debug")]
+        bin_dir: PathBuf,
+        /// Optionally create the waiting run with the baseline binaries first.
+        #[arg(long)]
+        baseline_bin_dir: Option<PathBuf>,
+    },
+    /// Run versioned Actions through CLI, Daemon, and a disposable Vault.
+    #[cfg(target_os = "linux")]
+    SmokeActionRegistry {
+        #[arg(long, default_value = "target/debug")]
+        bin_dir: PathBuf,
+    },
+    /// Rebuild and replay the offline Case 4 research workflow twice.
+    #[cfg(target_os = "linux")]
+    SmokeWorkflowCase4 {
+        #[arg(long, default_value = "target/debug")]
+        bin_dir: PathBuf,
+        /// New directory for observations and process output.
+        #[arg(long)]
+        out_dir: PathBuf,
+    },
+    /// Kill and restart a crash-enabled debug Daemon at each Task effect boundary.
+    #[cfg(target_os = "linux")]
+    SmokeEffectReceipts {
+        #[arg(long, default_value = "target/debug")]
+        bin_dir: PathBuf,
+    },
+    /// Exercise Inbox triage across CLI, MCP, TUI and backup/restore.
+    #[cfg(target_os = "linux")]
+    SmokeVaultJourney {
+        /// Directory of the binaries being checked.
+        #[arg(long, default_value = "target/debug")]
+        bin_dir: PathBuf,
+        /// Optional directory of older binaries used to create the pending queue.
+        #[arg(long)]
+        baseline_bin_dir: Option<PathBuf>,
+    },
+    /// Compare frozen WorkItem queries across CLI, MCP and local/daemon PTYs.
+    #[cfg(target_os = "linux")]
+    SmokeWorkQuery {
+        #[arg(long, default_value = "target/debug")]
+        bin_dir: PathBuf,
+    },
     /// Verify TUI reopen and timer recovery through a transient systemd user service.
     SmokeSystemd {
         /// Directory relative to the workspace root, or an absolute path.
@@ -107,6 +154,34 @@ fn main() -> Result<()> {
         Task::Smoke { bin_dir, sandbox } => smoke::run(root, &root.join(bin_dir), sandbox),
         #[cfg(not(target_os = "linux"))]
         Task::Smoke { .. } => anyhow::bail!("workspace smoke requires Linux"),
+        #[cfg(target_os = "linux")]
+        Task::SmokeWorkflowHistory {
+            bin_dir,
+            baseline_bin_dir,
+        } => smoke::workflow_history(
+            root,
+            &root.join(bin_dir),
+            baseline_bin_dir.map(|dir| root.join(dir)).as_deref(),
+        ),
+        #[cfg(target_os = "linux")]
+        Task::SmokeActionRegistry { bin_dir } => smoke::action_registry(root, &root.join(bin_dir)),
+        #[cfg(target_os = "linux")]
+        Task::SmokeWorkflowCase4 { bin_dir, out_dir } => {
+            smoke::workflow_case4(root, &root.join(bin_dir), &root.join(out_dir))
+        }
+        #[cfg(target_os = "linux")]
+        Task::SmokeEffectReceipts { bin_dir } => smoke::effect_receipts(root, &root.join(bin_dir)),
+        #[cfg(target_os = "linux")]
+        Task::SmokeVaultJourney {
+            bin_dir,
+            baseline_bin_dir,
+        } => smoke::vault_journey(
+            root,
+            &root.join(bin_dir),
+            baseline_bin_dir.map(|dir| root.join(dir)).as_deref(),
+        ),
+        #[cfg(target_os = "linux")]
+        Task::SmokeWorkQuery { bin_dir } => smoke::work_query(root, &root.join(bin_dir)),
         #[cfg(target_os = "linux")]
         Task::SmokeSystemd { bin_dir } => systemd_smoke::run(root, &root.join(bin_dir)),
         #[cfg(not(target_os = "linux"))]

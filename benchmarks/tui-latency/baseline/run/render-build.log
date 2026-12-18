@@ -1,0 +1,3 @@
+   Compiling mcbtodo-tui v0.1.0 (/home/example/orca/workspaces/mcbtodo/tui-latency-baseline/crates/tui)
+    Finished `release` profile [optimized] target(s) in 6.09s
+  Executable unittests src/lib.rs (/tmp/mcbtodo-tui.n3O78ZD3/target/release/build/mcbtodo-tui/2f2d1048afbabeb3/out/mcbtodo_tui-2f2d1048afbabeb3)

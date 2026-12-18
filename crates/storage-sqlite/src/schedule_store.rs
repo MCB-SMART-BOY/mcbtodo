@@ -2,11 +2,10 @@
 
 use anyhow::{Context, Result, ensure};
 use chrono::{DateTime, TimeDelta, Utc};
-use mcbtodo_ports::workflow::{WorkflowQueueStore, WorkflowScheduleStore};
-use mcbtodo_workflow::{
-    run::RunSummary,
-    schedule::{Overlap, ScheduleSummary, Trigger},
+use mcbtodo_ports::workflow::{
+    PendingRun, PendingRunCursor, WorkflowQueueStore, WorkflowScheduleStore,
 };
+use mcbtodo_workflow::schedule::{Overlap, ScheduleSummary, Trigger};
 use rusqlite::{Connection, OptionalExtension, params};
 use uuid::Uuid;
 
@@ -111,14 +110,14 @@ impl WorkflowScheduleStore for RunStore {
 }
 
 impl WorkflowQueueStore for RunStore {
-    fn next_wake_at(&self, can_advance_run: bool) -> Result<Option<DateTime<Utc>>> {
+    fn next_wake_at(&self, include_pending: bool) -> Result<Option<DateTime<Utc>>> {
         let due_ms: Option<i64> = self.0.query_row(
             "SELECT min(due) FROM (
                 SELECT min(next_ms) AS due FROM workflow_schedules WHERE next_ms IS NOT NULL
                 UNION ALL
                 SELECT min(due_ms) FROM workflow_runs WHERE ?1 AND state='pending'
              )",
-            [can_advance_run],
+            [include_pending],
             |row| row.get(0),
         )?;
         due_ms
@@ -126,15 +125,53 @@ impl WorkflowQueueStore for RunStore {
             .transpose()
     }
 
-    fn next_pending_at(&self, now: DateTime<Utc>) -> Result<Option<RunSummary>> {
-        Ok(self
-            .0
-            .prepare_cached(&format!(
-                "SELECT {RUN_COLUMNS} FROM workflow_runs
-                 WHERE state='pending' AND due_ms <= ?1 ORDER BY due_ms, rowid LIMIT 1"
-            ))?
-            .query_row([now.timestamp_millis()], read_summary)
-            .optional()?)
+    fn pending_page_at(
+        &self,
+        now: DateTime<Utc>,
+        after: Option<PendingRunCursor>,
+        limit: u32,
+    ) -> Result<Vec<PendingRun>> {
+        // Use the persisted eligibility key, including the rounded-up time
+        // for explicit deadlines and the enqueue time for immediate runs.
+        let eligibility = after.map_or(i64::MIN, |cursor| cursor.eligibility_ms);
+        let insertion = after.map_or(i64::MIN, |cursor| cursor.insertion_order);
+        let watermark = after.map(|cursor| cursor.sweep_watermark);
+        // Split the cursor comparison so SQLite can seek by rowid inside an
+        // equal-time group, rather than rereading its prefix on every page.
+        let mut stmt = self.0.prepare_cached(&format!(
+            "WITH sweep(watermark) AS (
+                SELECT coalesce(?4, (SELECT max(rowid) FROM workflow_runs))
+             )
+             SELECT {RUN_COLUMNS}, due_ms, rowid AS insertion_key, watermark
+             FROM workflow_runs CROSS JOIN sweep
+             WHERE state='pending' AND due_ms = ?2 AND due_ms <= ?1
+                 AND rowid > ?3 AND rowid <= watermark
+             UNION ALL
+             SELECT {RUN_COLUMNS}, due_ms, rowid AS insertion_key, watermark
+             FROM workflow_runs CROSS JOIN sweep
+             WHERE state='pending' AND due_ms > ?2 AND due_ms <= ?1 AND rowid <= watermark
+             ORDER BY due_ms, insertion_key LIMIT ?5"
+        ))?;
+        let rows = stmt.query_map(
+            params![
+                now.timestamp_millis(),
+                eligibility,
+                insertion,
+                watermark,
+                limit
+            ],
+            |row| {
+                Ok(PendingRun {
+                    run: read_summary(row)?,
+                    cursor: PendingRunCursor {
+                        eligibility_ms: row.get(13)?,
+                        insertion_order: row.get(14)?,
+                        sweep_watermark: row.get(15)?,
+                    },
+                })
+            },
+        )?;
+        Ok(rows.collect::<rusqlite::Result<_>>()?)
     }
 
     fn dispatch_due_schedule(&mut self, now: DateTime<Utc>) -> Result<()> {
@@ -281,14 +318,31 @@ mod tests {
         store.insert_schedule(&interval(clock_at), None)?;
         assert_eq!(queue.next_wake_at(false)?, Some(clock_at));
         assert_eq!(queue.next_wake_at(true)?, Some(due_tick));
-        assert!(queue.next_pending_at(before)?.is_none());
+        assert!(queue.pending_page_at(before, None, 1)?.is_empty());
 
-        let candidate = queue.next_pending_at(due_tick)?.unwrap();
-        assert_eq!(candidate.id, first);
-        assert_eq!(candidate.state, RunState::Pending);
-        assert_eq!(queue.next_pending_at(due_tick)?, Some(candidate.clone()));
-        store.transition(&candidate, RunState::Cancelled, None, None)?;
-        assert_eq!(queue.next_pending_at(due_tick)?.unwrap().id, second);
+        let candidate = queue.pending_page_at(due_tick, None, 1)?.pop().unwrap();
+        assert_eq!(candidate.run.id, first);
+        assert_eq!(candidate.run.state, RunState::Pending);
+        assert_eq!(
+            queue.pending_page_at(due_tick, None, 1)?[0].run,
+            candidate.run
+        );
+        let inserted_during_sweep = Uuid::from_u128(4);
+        store.enqueue_if_absent(inserted_during_sweep, "later", Some(due))?;
+        let rest = queue.pending_page_at(due_tick, Some(candidate.cursor), 3)?;
+        assert_eq!(rest.len(), 1);
+        assert_eq!(rest[0].run.id, second);
+        assert!(
+            queue
+                .pending_page_at(before, Some(candidate.cursor), 3)?
+                .is_empty()
+        );
+        store.transition(&candidate.run, RunState::Cancelled, None, None)?;
+        let fresh = queue.pending_page_at(due_tick, None, 3)?;
+        assert_eq!(
+            fresh.iter().map(|entry| entry.run.id).collect::<Vec<_>>(),
+            [second, inserted_during_sweep]
+        );
         Ok(())
     }
 

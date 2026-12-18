@@ -8,7 +8,7 @@ pub mod wire;
 pub mod worker;
 pub mod workflow;
 
-pub use client::request;
+pub use client::{request, request_cancellable};
 pub use mcbtodo_domain::{
     DailyBatchKind, DoneBatchReceipt, DoneItem, DoneReceipt, Edit, EditReceipt, MAX_DONE_TARGETS,
     Unlocked,
@@ -20,8 +20,10 @@ pub use wire::ProtocolError;
 
 use chrono::{DateTime, FixedOffset, NaiveDate, Utc};
 use mcbtodo_domain::{
-    CalendarItem, DependencyOperation, InboxSummary, OutlineItem, WorkUnitDependencyPreview,
-    WorkUnitGraphNode, time::Deadline,
+    CalendarItem, DependencyOperation, InboxSummary, OutlineItem, Priority, WorkItemCompletion,
+    WorkItemDependencyEdit, WorkItemEvidence, WorkItemPatch, WorkItemPlacement,
+    WorkItemPlanningEdit, WorkItemStatus, WorkUnitDependencyPreview, WorkUnitGraphNode,
+    time::Deadline,
 };
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
@@ -80,9 +82,24 @@ pub enum Request {
         /// IANA timezone used to determine which local dates an occurrence overlaps.
         timezone: String,
     },
+    /// The same query as Calendar, opting in to multiple response frames.
+    CalendarStream {
+        start: NaiveDate,
+        through: NaiveDate,
+        timezone: String,
+    },
     /// Project the default Vault hierarchy from one validated snapshot.
     Outline {
         timezone: String,
+    },
+    /// One bounded WorkItem query page from the default Vault.
+    QueryWorkItems {
+        timezone: String,
+        as_of: DateTime<Utc>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        preset: Option<String>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        query_json: Option<String>,
     },
     /// Locate the source Markdown for a document on the local host.
     DocumentSource {
@@ -136,6 +153,59 @@ pub enum Request {
         /// Digest of the Project revision observed when opening the capture form.
         project_revision: String,
         title: String,
+    },
+    /// Create a standalone WorkItem in the daemon's default Vault.
+    CreateWorkItem {
+        item_id: Uuid,
+        title: String,
+        #[serde(default)]
+        body: String,
+        #[serde(default)]
+        priority: Priority,
+        #[serde(default)]
+        tags: Vec<String>,
+    },
+    /// Create a project root or child against the revision of its placement target.
+    CreateScopedWorkItem {
+        item_id: Uuid,
+        title: String,
+        body: String,
+        priority: Priority,
+        tags: Vec<String>,
+        placement: WorkItemPlacement,
+        expected_revision: String,
+    },
+    SetWorkItemStatus {
+        item_id: Uuid,
+        revision: String,
+        status: WorkItemStatus,
+    },
+    EditWorkItemPlanning {
+        item_id: Uuid,
+        revision: String,
+        edit: WorkItemPlanningEdit,
+    },
+    PatchWorkItem {
+        item_id: Uuid,
+        revision: String,
+        patch: WorkItemPatch,
+    },
+    EditWorkItemDependency {
+        item_id: Uuid,
+        revision: String,
+        edit: WorkItemDependencyEdit,
+    },
+    PreviewWorkItemBatch {
+        selection: serde_json::Value,
+    },
+    CommitWorkItemBatch {
+        confirmation: serde_json::Value,
+    },
+    WorkItemEvidence {
+        item_id: Uuid,
+    },
+    WorkItemHistory {
+        item_id: Uuid,
     },
     /// Create a busy, non-recurring all-day event in the daemon's default Vault.
     CreateAllDayEvent {
@@ -208,11 +278,21 @@ pub enum Response {
     Calendar {
         items: Vec<CalendarItem>,
     },
+    /// Ordered rows from one snapshot on the CalendarStream connection.
+    /// The typed client assembles these into a Calendar response.
+    CalendarChunk {
+        items: Vec<CalendarItem>,
+        more: bool,
+    },
     /// One or more ordered frames on a single Outline connection.
     /// The typed client assembles all frames before returning the response.
     Outline {
         items: Vec<OutlineItem>,
         more: bool,
+    },
+    WorkItemQuery {
+        /// The application owns this versioned query surface.
+        page: serde_json::Value,
     },
     DocumentSource {
         /// Exact Unix path bytes, including non-UTF-8 filenames.
@@ -249,6 +329,42 @@ pub enum Response {
     TaskCaptured {
         task_id: Uuid,
         synced: bool,
+    },
+    WorkItemCreated {
+        item_id: Uuid,
+        synced: bool,
+    },
+    WorkItemStatusSet {
+        item_id: Uuid,
+        revision: String,
+        synced: bool,
+    },
+    WorkItemPlanningEdited {
+        item_id: Uuid,
+        revision: String,
+        synced: bool,
+    },
+    WorkItemPatched {
+        item_id: Uuid,
+        revision: String,
+        synced: bool,
+    },
+    WorkItemDependencyEdited {
+        item_id: Uuid,
+        revision: String,
+        synced: bool,
+    },
+    WorkItemBatchPreview {
+        preview: serde_json::Value,
+    },
+    WorkItemBatchCommitted {
+        receipt: serde_json::Value,
+    },
+    WorkItemEvidence(WorkItemEvidence),
+    WorkItemHistory {
+        item_id: Uuid,
+        items: Vec<WorkItemCompletion>,
+        more: bool,
     },
     /// The event is visible. `synced` is false if its durability is uncertain.
     AllDayEventCreated {

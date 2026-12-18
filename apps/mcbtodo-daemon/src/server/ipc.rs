@@ -4,7 +4,7 @@ use super::*;
 use crate::runtime::views::Reply;
 use crate::runtime::views::{Query, Read, Write, WriteResult};
 use connection::Responder;
-use std::collections::VecDeque;
+use std::{collections::VecDeque, sync::Arc};
 #[cfg(feature = "meros-graph")]
 use {
     mcbtodo_application::meros_graph::{CommandTicket, DailyRequest, DailyTicket, ViewTicket},
@@ -13,7 +13,6 @@ use {
     std::{
         os::fd::OwnedFd,
         pin::Pin,
-        sync::Arc,
         task::{Context as TaskContext, Poll, Wake, Waker},
     },
 };
@@ -112,6 +111,7 @@ struct Flight {
 }
 
 pub(super) struct Ipc {
+    query_cache: Arc<QueryCache>,
     lanes: Vec<Connection>,
     queue: VecDeque<(Request, Responder)>,
     #[cfg(feature = "meros-graph")]
@@ -121,8 +121,9 @@ pub(super) struct Ipc {
 }
 
 impl Ipc {
-    pub(super) fn new() -> Result<Self> {
+    pub(super) fn new(query_cache: Arc<QueryCache>) -> Result<Self> {
         Ok(Self {
+            query_cache,
             lanes: vec![],
             queue: VecDeque::new(),
             #[cfg(feature = "meros-graph")]
@@ -195,13 +196,15 @@ impl Ipc {
         if accepting {
             while self.lanes.len() < MAX_CLIENTS {
                 match endpoint.listener.accept() {
-                    Ok((stream, _)) => match Connection::start(stream) {
-                        Ok(connection) => self.lanes.push(connection),
-                        Err(error) => {
-                            eprintln!("mcbtodo-daemon: starting local connection: {error}");
-                            break;
+                    Ok((stream, _)) => {
+                        match Connection::start(stream, Arc::clone(&self.query_cache)) {
+                            Ok(connection) => self.lanes.push(connection),
+                            Err(error) => {
+                                eprintln!("mcbtodo-daemon: starting local connection: {error}");
+                                break;
+                            }
                         }
-                    },
+                    }
                     Err(err) if err.kind() == io::ErrorKind::WouldBlock => break,
                     Err(err) if err.kind() == io::ErrorKind::Interrupted => continue,
                     Err(err) => return Err(err).context("accepting daemon connection"),
@@ -369,6 +372,13 @@ impl Server {
                 return;
             }
         };
+        if matches!(
+            &response,
+            Reply::One(Response::Done(_) | Response::DoneBatch(_) | Response::Edited(_))
+        ) || matches!(&response, Reply::One(Response::Planning(mcbtodo_domain::planning::PlanResponse::Plan(plan))) if plan.status != mcbtodo_domain::planning::PlanStatus::Draft)
+        {
+            self.workspace.invalidate_query_cache();
+        }
         let mut readers = self.ipc.flight.take().unwrap().readers;
         let first = readers.pop().unwrap();
         if readers.is_empty() {
@@ -503,6 +513,111 @@ impl Server {
                     }),
                 }
             }
+            Request::CreateWorkItem {
+                item_id,
+                title,
+                body,
+                priority,
+                tags,
+            } => self.create_in_vault(
+                "WorkItem",
+                item_id,
+                move |commands| {
+                    commands.try_create_work_item(
+                        WorkItem {
+                            priority,
+                            tags,
+                            ..WorkItem::new(item_id)
+                        },
+                        title,
+                        body,
+                    )
+                },
+                move |synced| Response::WorkItemCreated { item_id, synced },
+            ),
+            Request::CreateScopedWorkItem {
+                item_id,
+                title,
+                body,
+                priority,
+                tags,
+                placement,
+                expected_revision,
+            } => self.create_in_vault(
+                "WorkItem",
+                item_id,
+                move |commands| {
+                    commands.create_work_item_at(
+                        WorkItem {
+                            priority,
+                            tags,
+                            ..WorkItem::new(item_id)
+                        }
+                        .with_placement(Some(placement)),
+                        title,
+                        body,
+                        &expected_revision,
+                        true,
+                    )
+                },
+                move |synced| Response::WorkItemCreated { item_id, synced },
+            ),
+            Request::SetWorkItemStatus {
+                item_id,
+                revision,
+                status,
+            } => self.write_in_vault(
+                "WorkItem status",
+                item_id,
+                move |commands| commands.set_work_item_status(item_id, &revision, status, true),
+                move |document, synced| Response::WorkItemStatusSet {
+                    item_id,
+                    revision: document.revision.digest(),
+                    synced,
+                },
+            ),
+            Request::EditWorkItemPlanning {
+                item_id,
+                revision,
+                edit,
+            } => self.write_in_vault(
+                "WorkItem planning",
+                item_id,
+                move |commands| commands.edit_work_item_planning(item_id, &revision, edit, true),
+                move |document, synced| Response::WorkItemPlanningEdited {
+                    item_id,
+                    revision: document.revision.digest(),
+                    synced,
+                },
+            ),
+            Request::PatchWorkItem {
+                item_id,
+                revision,
+                patch,
+            } => self.write_in_vault(
+                "WorkItem properties",
+                item_id,
+                move |commands| commands.patch_work_item(item_id, &revision, patch, true),
+                move |document, synced| Response::WorkItemPatched {
+                    item_id,
+                    revision: document.revision.digest(),
+                    synced,
+                },
+            ),
+            Request::EditWorkItemDependency {
+                item_id,
+                revision,
+                edit,
+            } => self.write_in_vault(
+                "WorkItem dependency",
+                item_id,
+                move |commands| commands.edit_work_item_dependency(item_id, &revision, edit, true),
+                move |document, synced| Response::WorkItemDependencyEdited {
+                    item_id,
+                    revision: document.revision.digest(),
+                    synced,
+                },
+            ),
             Request::SetDeadline {
                 id,
                 revision,
@@ -646,6 +761,16 @@ impl Server {
         create: impl FnOnce(VaultCommands) -> Result<PersistedDocument, WriteError> + Send + 'static,
         created: impl FnOnce(bool) -> Response + Send + 'static,
     ) -> Dispatch {
+        self.write_in_vault(label, id, create, move |_, synced| created(synced))
+    }
+
+    fn write_in_vault(
+        &mut self,
+        label: &'static str,
+        id: Uuid,
+        create: impl FnOnce(VaultCommands) -> Result<PersistedDocument, WriteError> + Send + 'static,
+        written: impl FnOnce(PersistedDocument, bool) -> Response + Send + 'static,
+    ) -> Dispatch {
         let paths = self.runtime.paths();
         let timezone = match paths.load_config() {
             Ok(config) => config.timezone,
@@ -659,7 +784,11 @@ impl Server {
                 });
             }
         };
-        let reply = move |result| write_reply(result, label, id, created);
+        let cache = self.workspace.query_cache();
+        let reply = move |result| {
+            cache.invalidate();
+            write_reply(result, label, id, written)
+        };
         match self.runtime.begin_write(timezone, create) {
             Write::Ready(result) => Dispatch::one(reply(result)),
             #[cfg(feature = "meros-graph")]
@@ -676,10 +805,10 @@ fn write_reply(
     result: WriteResult,
     label: &str,
     id: Uuid,
-    created: impl FnOnce(bool) -> Response,
+    written: impl FnOnce(PersistedDocument, bool) -> Response,
 ) -> Response {
     let error = match result {
-        Ok(()) => return created(true),
+        Ok(document) => return written(document, true),
         Err(WriteError::BatchUncertain(err)) => {
             eprintln!("mcbtodo-daemon: result of {label} {id} is unknown: {err:#}");
             return Response::Error {
@@ -702,7 +831,7 @@ fn write_reply(
                 };
             }
             eprintln!("mcbtodo-daemon: syncing published {label} {id}: {source}");
-            return created(false);
+            return written(document, false);
         }
         Err(error) => error,
     };
@@ -723,8 +852,15 @@ fn write_reply(
         {
             (ErrorCode::Conflict, "Vault is busy".into())
         }
-        WriteError::InvalidDocument(_) => (ErrorCode::InvalidRequest, error.to_string()),
-        WriteError::ReminderTargetNotFound { .. } => (ErrorCode::NotFound, error.to_string()),
+        WriteError::InvalidDocument(_)
+        | WriteError::InvalidWorkItemTransition { .. }
+        | WriteError::UnsupportedWorkItemField { .. } => {
+            (ErrorCode::InvalidRequest, error.to_string())
+        }
+        WriteError::WorkItemBlocked { .. } => (ErrorCode::Conflict, error.to_string()),
+        WriteError::ReminderTargetNotFound { .. } | WriteError::NativeWorkItemRequired { .. } => {
+            (ErrorCode::NotFound, error.to_string())
+        }
         _ => {
             eprintln!("mcbtodo-daemon: creating {label} {id}: {error:#}");
             (

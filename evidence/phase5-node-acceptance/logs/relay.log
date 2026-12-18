@@ -1,0 +1,21 @@
++ env -i HOME=/tmp/p5-relay-uV3f5n CARGO_HOME=/home/example/.cargo RUSTUP_HOME=/home/example/.rustup PATH=/home/example/.cargo/bin:/usr/bin:/bin CARGO_NET_OFFLINE=true TMPDIR=/tmp unshare --user --map-current-user --keep-caps --net -- sh -c 'ip link set lo up && ip -j link show && ip -j route show && exec setpriv --bounding-set=-all --inh-caps=-all --ambient-caps=-all -- cargo test --locked -p mcbtodo-execution --lib model_relay::tests::streams_in_both_directions_and_propagates_half_close -- --exact'
+[{"ifindex":1,"ifname":"lo","flags":["LOOPBACK","UP","LOWER_UP"],"mtu":65536,"qdisc":"noqueue","operstate":"UNKNOWN","linkmode":"DEFAULT","group":"default","txqlen":1000,"link_type":"loopback","address":"00:00:00:00:00:00","broadcast":"00:00:00:00:00:00"}]
+[]
+   Compiling mcbtodo-agent-codex v0.1.0 (/home/example/orca/workspaces/mcbtodo/phase5-node-acceptance/crates/agent-codex)
+   Compiling mcbtodo-plugin v0.1.0 (/home/example/orca/workspaces/mcbtodo/phase5-node-acceptance/crates/plugin)
+   Compiling mcbtodo-platform v0.1.0 (/home/example/orca/workspaces/mcbtodo/phase5-node-acceptance/crates/platform)
+   Compiling mcbtodo-execution v0.1.0 (/home/example/orca/workspaces/mcbtodo/phase5-node-acceptance/crates/execution)
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 2.03s
+     Running unittests src/lib.rs (target/debug/build/mcbtodo-execution/66534457cd920a77/out/mcbtodo_execution-66534457cd920a77)
+
+running 1 test
+test model_relay::tests::streams_in_both_directions_and_propagates_half_close ... ok
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 29 filtered out; finished in 0.04s
+
++ rc=0
++ rmdir /tmp/p5-relay-uV3f5n
++ printf '\n[exit %d]\n' 0
+
+[exit 0]
++ exit 0

@@ -72,7 +72,9 @@ fn menu_and_prompt_share_the_submission_and_cancel_without_a_peer() -> Result<()
     );
     assert!(matches!(
         Command::parse("inbox"),
-        Ok(Command::View(View::Inbox))
+        Ok(Command::Registered(
+            crate::tui::registry::CommandId::ViewInbox
+        ))
     ));
     assert!(matches!(
         Command::parse("inbox file"),
@@ -104,7 +106,10 @@ fn daily_changes_are_explicit_and_keep_the_selected_identity() -> Result<()> {
     ] {
         assert!(matches!(Command::parse(input), Ok(Command::Daily(k, v)) if k == kind && v==value));
     }
-    assert!(matches!(Command::parse("edit"), Ok(Command::Edit)));
+    assert!(matches!(
+        Command::parse("edit"),
+        Ok(Command::Registered(crate::tui::registry::CommandId::Edit))
+    ));
     for verb in ["unschedule", "undo", "reopen"] {
         assert!(Command::parse(&format!("{verb} another")).is_err());
     }

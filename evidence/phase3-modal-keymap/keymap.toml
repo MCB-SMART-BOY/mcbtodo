@@ -1,0 +1,16 @@
+palette = true
+
+[keys.normal]
+"z w" = "view.week"
+"z d" = "view.day"
+"z m" = "view.month"
+"帮" = "help.open"
+
+[keys.normal.space]
+o = "menu.views"
+
+[keys.normal.outline]
+C = "work.complete"
+
+[keys.select.month]
+"z w" = "view.agenda"

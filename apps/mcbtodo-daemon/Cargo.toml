@@ -12,6 +12,7 @@ documentation = "https://docs.rs/mcbtodo-daemon"
 [features]
 default = ["meros-graph"]
 meros-graph = ["mcbtodo-application/meros-graph"]
+effect-crash-test = ["mcbtodo-application/effect-crash-test"]
 
 [dependencies]
 anyhow.workspace = true

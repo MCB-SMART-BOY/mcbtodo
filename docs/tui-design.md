@@ -9,6 +9,27 @@ The renderer receives neither the Vault nor the input `State` or `Keymap`.
 It still owns widget layout and some display formatting. The model is private
 to the TUI.
 
+## Task and Project panes
+
+Tasks and Projects each keep a query, focused pane, stable UUID selections,
+and scroll offsets. The asynchronous WorkItem Query supplies all three
+primary panes. List preserves grouping, Tree arranges matched rows by Project
+and parent, and Board presents rows by persisted status. Project metadata
+comes from Outline. Both workspace requests use the existing Saved Views
+and Query AST. While a replacement query is pending, pane navigation and
+the palette remain available. The loader discards superseded replies.
+
+At wide sizes, Tree sits next to List and Board, with Inspector available as
+a third column. Medium sizes show two panes. At 28×6 only the focused pane
+appears, and Board shows one status column at a time. Inspector closes back
+to its source. A resize adjusts the visible scroll range while preserving
+the pane's stored scroll offset and selected UUID.
+
+All property and status writes carry the selected UUID and revision. Undo
+binds a stored inverse operation to the revision returned by the forward
+write, requires confirmation, and uses the same persistence APIs. Proposal
+and Workflow approvals retain their own confirmations.
+
 The `:` prompt parses text into a typed terminal command. View, timer,
 settings, and proposal menus invoke the same commands as the prompt.
 The edit key and `:edit` share the editor action. A connected session resolves
@@ -28,16 +49,39 @@ Proposal confirmation also belongs to the terminal layer. The TUI and CLI
 display the exact record before passing it to the queue for a locked recheck.
 
 The Month model supplies the month title, grid labels, detail lines, compact
-date labels and focused list row. A busy day keeps its `*` marker in both
-layouts. The tall grid can also display `!` for a deadline on the same day.
-The renderer selects the layout based on terminal size.
+date labels, focused list row, top date bar, month scope summary, and grouped
+selected-day agenda. A busy day keeps its `*` marker in both layouts, while the
+wide calendar layout distinguishes today (`[dd]`), the selected day (`>`), and
+scheduled days (`*`, `!`, `.`) — including when all three coincide (`>[dd*]`) —
+using text symbols and modifiers so they remain legible under `NO_COLOR`. The
+tall grid also displays `!` for a deadline and `T`/`Today` on the current day.
+On wide terminals (100×30 and 110×52), Month displays a top date bar (selected
+date, `t`/`:today`, and Day/Week/Month switcher preserving the selected date),
+the Month grid, and the selected-day Agenda separated into Timed, All-day,
+Tasks & Due, and Ongoing sections (with an optional Scope rail at ≥108 columns).
+At narrow sizes such as 28×6, Month reuses the single-pane compact date list and
+drills down into Agenda and on-demand Item Detail. The shared Command Registry
+registers `calendar.open` (`Enter`, `:calendar open`) and `calendar.pane`
+(`Tab` or `Shift+Tab`, `:calendar pane`). The latter switches between Month
+and its Agenda. Detail shows title, date, occurrence span, kind, and stable
+UUID. The Month return target retains the focused occurrence on the same
+date so reentering Agenda restores it. Overlays
+(`Space`, `:`, `?`) consume `Esc` before Detail, Detail closes before date-range
+selection or view back-navigation, and terminal resizes between wide and narrow
+sizes preserve the date, item identity, selection, scroll position, and return
+stack. The renderer selects the layout based on terminal size.
 
 The Week model supplies the grid labels, compact day counts, selected cell,
 and focused occurrence preview. In the compact layout the panel title shows
 the selected hour. The occurrence title gets a line below the day counts
 when space permits. When only one list row fits, it appears next to the
 selected date. The renderer chooses the layout and the visible range of hour
-rows. Enter opens the same occurrence in Day view.
+rows. Enter opens the same occurrence in Day view. Drilling into Day or Agenda
+with Enter records the origin view, selected date, and focus so Esc returns
+step by step (`Agenda` → `Day` → `Week`, or `Agenda` → `Month`) after clearing
+any active date-range selection first. Drilled-down Day and Agenda footers
+surface `Esc <View>` (or `Esc clear` while a date range is selected), and
+manual view switches clear the return stack.
 
 Calendar views use the same bounded occurrence query. A multi-day recurring
 event that starts before the visible range keeps its original span and document
@@ -67,15 +111,39 @@ back. Compact pending reviews keep approve, reject, and
 return visible. Read-only reviews show navigation, and an empty list shows
 refresh and return.
 
-Open proposals with `:proposals` or `Space a`. Inside the list,
+Open proposals with `:proposals`, `:proposal`, or `Space a`. Inside the list,
 `:proposal refresh` and `:proposal review` use the same actions as `r` and
 Enter. The command prompt keeps the current list or detail visible. Esc
 returns to the same selection or preview. To refresh or open a different
 proposal from a detail, return to the list first. Use `a` or `x` in an eligible
 detail to act on the proposal. `:proposal approve` and `:proposal reject`
-use those same detail actions. Approval shows the record in the terminal and
-asks you to type `apply` before the queue commits it. A decision command is
-ignored when no eligible detail is displayed.
+use those same detail actions. Proposal review actions, global navigation/app
+commands, view switches, Space/Views/Create/Time menus, creation forms, timer
+controls, and Outline native WorkItem actions (`work.complete`, `work.reopen`,
+`work.cancel`, `work.evidence`) share stable `CommandId` descriptors in the TUI
+command registry. Shortcuts, Space menus, `F4` Context actions, the toggleable
+`F5` Command Palette (`palette = true|false` in `keymap.toml`), and command-line
+aliases evaluate the same in-memory context and pass resolved arguments to the
+existing TUI actions. Footer hints and dynamic Help use the same eligibility
+and effective key bindings, fitting by Unicode display width.
+
+In the proposal panel or on an eligible Outline WorkItem, `F4` lists the
+context actions available for the current selection or detail. `F5` opens the
+Command Palette (unless disabled by `palette = false`), allowing keyboard
+filtering across stable IDs, titles, descriptions, and aliases with right-aligned
+query display on narrow screens (such as 28×6). Use arrows (or `j`/`k` in
+context menus) to choose, a fresh Enter to run, and Esc to return. A proposal
+list review binds the selected UUID; a proposal decision binds the displayed
+snapshot; a WorkItem command binds the focused UUID and revision. If the
+selection, snapshot, or Vault changes while the menu or palette is open,
+activation is rejected with zero writes and asks you to reopen the menu.
+
+Approval shows the record from the detail again
+and asks you to type `apply`. The queue checks that same record under its
+writer lock for both decisions. If it changed after you opened the detail,
+including while you were typing the confirmation, the TUI returns to the list
+and asks you to press Enter to review it again. A decision command is ignored
+when no eligible detail is displayed.
 
 `GraphScreenModel` projects visible list rows, selected nodes,
 adjacent dependencies and dependency edit previews. The TUI shares cached
@@ -114,22 +182,31 @@ same date range, selection and navigation keys.
 `OutlineScreenModel` projects hierarchy, focus and blocked state. Project
 headings use the title style. The `!` marker precedes blocked WorkUnit titles
 and the border carries a short legend. Both remain visible in monochrome.
+WorkItem descendants use depth-based indentation and a depth label for deeper
+rows. The global picker accepts exact UUIDs and focuses the matching Outline row.
 
 `InboxScreenModel` puts the entry title first and styles the local capture
 time and tags as secondary metadata. The project picker shows Escape first
 in its footer and skips the assignment hint when no project is available.
 
-Shortcut text is projected through the same `Keymap` used to normalize input.
-The main footer, action menu, view selector, help overlay, and Workflow footer
-reflect user-configured movement, menu, search, reload, help, quit, and view
-keys. The main footer chooses a complete group using displayed column width,
-including wide characters in configured keys. `Space` opens the scrollable
-action menu. Home and End jump to its first and last entries, and Esc
+Shortcut text is projected through the same `Keymap` and modal binding tables
+used to resolve input. The main footer, Space action menu, view selector,
+creation menu, timer footer, dynamic help overlay, `F4` context menu, `F5`
+Command Palette, and Workflow footer reflect user-configured keys in the active
+mode (`Normal` or `Select`) and context. Multi-key sequences (1–8
+whitespace-separated strokes) display live prefix continuations in the feedback
+row, cancel cleanly on `Esc`, and report `Unbound sequence ...` on a miss
+without leaking to fallback handlers. `Insert` (forms) and `Command` (`:`
+prompt), as well as pickers and confirmation dialogs, retain local input
+ownership; `[keys.insert]` and `[keys.command]` tables are rejected with an
+explicit diagnostic. The main footer chooses a complete group using displayed
+column width, including wide characters in configured keys. `Space` opens the
+scrollable action menu. Home and End jump to its first and last entries, and Esc
 returns to the current view. Direct keys work at each scroll position.
-The selector opens from the main menu with `u`. It shows each view on
-its own scrollable row, marks the current view, and keeps `Esc back` in the
-footer. Press a displayed shortcut to switch directly. Escape returns to
-the main menu.
+The selector opens from the main menu with `u` (or its remapped `menu.views`
+key). It shows each view on its own scrollable row, marks the current view, and
+keeps `Esc back` in the footer. Press a displayed shortcut to switch directly.
+Escape returns to the main menu.
 
 The action menu opens Settings with Enter. The command prompt also accepts
 `:settings`. General contains timezone and home view. Appearance contains
@@ -165,8 +242,8 @@ The startup policy reads `last-view` only when restoring. Startup falls back
 to Month for a missing or unrecognized value. A read error opens Month with
 a notice and leaves Settings available. Normal exit attempts to record the
 view if restore is enabled and reports any write error after restoring the
-terminal. Saved view identifiers and `:view` command arguments use the same
-names.
+terminal. The identifiers in `last-view` and the arguments to `:view` share
+the main navigation names.
 
 If a readable `config.toml` is invalid at startup, the TUI opens Settings
 before loading the Vault. Both entry points share the form's input and save
@@ -198,11 +275,18 @@ bindings.
 F5 reloads the focused Keyboard page independently of the preferences draft.
 
 The TUI starts with default shortcuts and shows a notice if it cannot load
-the optional keymap. A readable but invalid keymap opens the Keyboard page
-with a default draft and an explicit `Enter replace` action. Escape leaves
-the original bytes intact. When the keymap cannot be read, Keyboard opens in
-info mode with the cause and a retry hint. F5 retries the read in place.
-Escape returns to the preferences draft.
+the optional keymap (including prefix conflicts, same-layer duplicates,
+reserved keys, protected `keys.insert`/`keys.command` tables, or unknown
+command IDs). A readable but invalid keymap opens the Keyboard page with the
+exact conflict diagnostic, a default draft, and an explicit `Enter replace`
+action; Escape leaves the original bytes intact. When `keymap.toml` contains
+modal tables (`[keys.normal]`/`[keys.select]` or context subtables), Keyboard
+displays a read-only notice directing edits to `keymap.toml`, refuses legacy
+overwrite on `Enter`, and applies updated modal bindings live on `F5` reload.
+Legacy flat `[keys]` files remain readable and editable in Keyboard, preserving
+an explicit `palette = false` setting on save. When the keymap cannot be read,
+Keyboard opens in info mode with the cause and a retry hint. F5 retries the
+read in place. Escape returns to the preferences draft.
 
 Preferences, shortcuts, Agent routing, and Codex parameters use the same
 platform config writer. The writer compares the original file text, including
@@ -261,6 +345,16 @@ columns or shrinking the terminal must preserve navigation history.
   all-day event forms default to the inclusive date selection. The deadline
   form defaults to the focused day. Task capture uses the selected Project
   and its observed revision.
+- WorkItem capture uses the selected Outline Project or WorkItem and its
+  observed revision. A form displays its destination and preserves the draft
+  on a revision conflict. Other views default to an independent root, and
+  `:create work-item root` opens that form from Outline. Successful creation
+  refreshes Outline and focuses the saved UUID.
+- Outline shows native estimates and planned intervals. `:work-item estimate`
+  and `:work-item plan` submit explicit set or clear operations with the
+  selected row's revision. `:work-item evidence` opens a scrollable view of
+  the recorded Workflow Binding and run/step references for the selected row.
+  Escape returns to the same Outline selection.
 - The deadline and time-block forms project their labels and actions. Both
   time-block menus and `:time-block` open the WorkUnit picker on the current
   date. On Linux in the default Vault, it uses the Daemon Outline projection.
@@ -272,6 +366,36 @@ columns or shrinking the terminal must preserve navigation history.
   session, the Daemon Outline identifies the selected Task or WorkUnit for
   reminders and the selected WorkUnit for timers. A query error is displayed
   before either command proceeds.
+- `:saved-view` opens a WorkItem query picker with the five built-ins and any
+  custom IDs. The list keeps the selected entry visible on short terminals.
+  Enter opens the selected definition in the WorkItem query panel, which
+  displays flat rows or single-level groups. The command prompt creates
+  definitions, saves the active query, and updates or removes an open custom
+  definition. Errors appear in the status line. On a config conflict, the
+  open query remains available and reopening the ID picks up the new
+  definition. Saved Views persist separately from navigation state.
+  [Commands and configuration](workitem-query.md#saved-views)
+- `/` from a WorkItem query opens the command prompt for `:work-search`.
+  Enter opens the selected row's property editor with its observed UUID,
+  revision, and values. The editor shows one field at a time, including
+  at 28×6. Tab changes the active field and Enter saves the patch. On
+  conflict the editor retains the draft and the query refreshes behind it.
+  [Search and editing contract](workitem-query.md#文字搜索)
+- In a WorkItem query workspace, `Space` toggles `[x]` marks on up to 16 rows
+  across filter switches, capturing each row's observed revision and page digest
+  without silently replacing it on filter switches or reloads. When marked rows
+  are hidden by the active filter, the panel title and feedback show the total
+  and hidden mark counts (`N marked (M hidden)`) alongside explicit `c` and
+  `:work-batch clear` clearing controls. `:work-batch` opens a scrollable review
+  modal showing each target UUID, title, field/status/parent/Project change,
+  affected descendant count, and displayed/current/proposed revisions.
+  Confirmable previews display `Enter confirm  Esc cancel`; Escape cancels
+  without writing and preserves the marks, while Enter submits the bound
+  approval, clears marks on success, reloads the query, and displays the
+  per-UUID receipt or conflict review. In-memory 28×6 monochrome tests verify
+  single-page and cross-filter marking, hidden-mark counts and clearing,
+  preview footer layout, cancellation with zero writes, and confirmation.
+  [Batch and move contract](workitem-query.md#批量操作结构移动与恢复)
 
 `theme.rs` defines background, surface, active surface, border, focus border,
 primary, secondary and muted text, accent, success, warning, error, selection,

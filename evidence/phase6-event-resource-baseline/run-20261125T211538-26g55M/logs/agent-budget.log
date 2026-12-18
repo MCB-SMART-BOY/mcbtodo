@@ -1,0 +1,21 @@
+    Finished `test` profile [unoptimized] target(s) in 0.04s
+     Running unittests src/main.rs (target/debug/build/mcbtodo-daemon/d65a36bb772f6e0e/out/mcbtodo_daemon-d65a36bb772f6e0e)
+
+running 14 tests
+test runtime::agent_budget_tests::agent_attempt_claim_failure_rolls_back_the_budget_and_run_state ... ok
+test runtime::agent_budget_tests::agent_budget_authorization_denial_is_an_attempt_without_adapter_contact ... ok
+test runtime::agent_budget_tests::agent_budget_call_cap_is_shared_across_nodes_and_survives_restart ... ok
+test runtime::agent_budget_tests::agent_budget_deadline_cancels_worker_without_replaying_uncertain_call ... ok
+test runtime::agent_budget_tests::agent_budget_fails_closed_on_unaccounted_agent_history ... ok
+test runtime::agent_budget_tests::agent_budget_interrupted_claim_is_never_refunded_or_replayed ... ok
+test runtime::agent_budget_tests::agent_budget_rejects_a_stale_claim_without_charging_or_dispatching ... ok
+test runtime::agent_budget_tests::agent_disconnect_after_receiving_request_is_uncertain_and_not_replayed ... ok
+test runtime::agent_budget_tests::agent_output_budget_accepts_exact_bytes_and_fences_overflow ... ok
+test runtime::agent_budget_tests::agent_reply_with_undeclared_output_is_uncertain_and_not_replayed ... ok
+test runtime::agent_budget_tests::malformed_agent_reply_keeps_provider_identity_without_payload ... ok
+test runtime::agent_budget_tests::occupied_worker_keeps_the_next_agent_pending_without_claiming_budget ... ok
+test runtime::agent_budget_tests::restart_fences_both_started_workers_and_preserves_pending_work ... ok
+test runtime::agent_budget_tests::two_worker_slots_bound_claims_and_isolate_cancellation ... ok
+
+test result: ok. 14 passed; 0 failed; 0 ignored; 0 measured; 102 filtered out; finished in 3.41s
+

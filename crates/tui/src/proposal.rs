@@ -3,30 +3,48 @@
 use std::io::{self, BufRead, IsTerminal, Write};
 
 use anyhow::{Result, ensure};
-use mcbtodo_client::proposal::Queue;
+use mcbtodo_client::proposal::{Proposal, Queue};
 use mcbtodo_domain::Id;
 use serde::Serialize;
 
 pub fn apply_interactively(queue: &Queue, id: Id) -> Result<()> {
     let reviewed = queue.review(id)?;
-    if reviewed.requires_approval()? {
-        let stdin = io::stdin();
-        let stdout = io::stdout();
-        ensure!(
-            stdin.is_terminal() && stdout.is_terminal(),
-            "proposal apply requires an interactive terminal"
-        );
-        print_review(&reviewed)?;
-        print!("Type 'apply' to confirm: ");
-        stdout.lock().flush()?;
-        let mut response = String::new();
-        stdin.lock().read_line(&mut response)?;
-        ensure!(response.trim() == "apply", "proposal was not confirmed");
-    }
+    confirm(&reviewed)?;
     let ids = queue.apply(&reviewed)?;
+    print_receipt(&reviewed, &ids);
+    Ok(())
+}
+
+pub(crate) fn apply_reviewed_interactively(queue: &Queue, reviewed: &Proposal) -> Result<()> {
+    confirm(reviewed)?;
+    let ids = queue.apply_reviewed(reviewed)?;
+    print_receipt(reviewed, &ids);
+    Ok(())
+}
+
+fn confirm(reviewed: &Proposal) -> Result<()> {
+    if !reviewed.requires_approval()? {
+        return Ok(());
+    }
+    let stdin = io::stdin();
+    let stdout = io::stdout();
+    ensure!(
+        stdin.is_terminal() && stdout.is_terminal(),
+        "proposal apply requires an interactive terminal"
+    );
+    print_review(reviewed)?;
+    print!("Type 'apply' to confirm: ");
+    stdout.lock().flush()?;
+    let mut response = String::new();
+    stdin.lock().read_line(&mut response)?;
+    ensure!(response.trim() == "apply", "proposal was not confirmed");
+    Ok(())
+}
+
+fn print_receipt(reviewed: &Proposal, ids: &[Id]) {
     if let Some(hash) = reviewed.workflow_revision() {
         println!("Published workflow revision {hash}");
-    } else if let [id] = ids.as_slice() {
+    } else if let [id] = ids {
         println!("Applied proposal {} to document {id}", reviewed.id);
     } else {
         println!(
@@ -35,7 +53,6 @@ pub fn apply_interactively(queue: &Queue, id: Id) -> Result<()> {
             ids.len()
         );
     }
-    Ok(())
 }
 
 // The JSON serializer escapes ASCII controls. Escape Unicode control and

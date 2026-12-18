@@ -1,4 +1,5 @@
 mod calendar;
+mod calendar_async;
 mod command;
 mod creation;
 mod daemon_views;
@@ -8,18 +9,27 @@ mod deadline_io;
 mod graph;
 mod inspector;
 mod keymap;
+#[cfg(all(test, target_os = "linux"))]
+mod latency_bench;
 mod picker;
 mod proposal_review;
+mod registry;
 mod render;
 mod review;
+mod saved_views;
 mod screen_data;
 mod screen_model;
 mod session;
 mod settings;
+mod task_workspace;
 mod theme;
 mod time_block;
 mod timeline;
+mod undo;
 mod watch;
+mod work_item_batch;
+mod work_item_edit;
+mod work_query;
 mod workbench;
 mod workflow;
 mod workspace;
@@ -40,10 +50,13 @@ use chrono::{Datelike, Days, NaiveDate};
 use crossterm::event::{KeyCode, KeyEvent, KeyEventKind, KeyModifiers};
 use mcbtodo_application::{
     CalendarItem, InboxSummary, OutlineItem, VaultCommands, project_calendar, project_inbox,
-    project_revision_in_snapshot,
+    project_revision_in_snapshot, work_item_evidence_in_snapshot,
 };
-use mcbtodo_client::daemon_client::TimerOperation;
-use mcbtodo_domain::{CalendarKind, Id, Occurrence, time::Span};
+use mcbtodo_client::{daemon_client::TimerOperation, proposal::Proposal};
+use mcbtodo_domain::{
+    CalendarKind, DependencyOperation, Id, Occurrence, WorkItemCompletionKind,
+    WorkItemDependencyEdit, WorkItemPlanningEdit, WorkItemSource, WorkItemStatus, time::Span,
+};
 #[cfg(test)]
 use mcbtodo_platform::AppConfig;
 use mcbtodo_platform::{HomeViewPolicy, TuiTheme, WorkspacePaths};
@@ -54,7 +67,7 @@ use ratatui::Terminal;
 use self::command::{Command, TimerCommand};
 use self::workspace::Workspace;
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
 enum View {
     Month,
     Week,
@@ -65,6 +78,8 @@ enum View {
     Timeline,
     Workflow,
     Inbox,
+    Tasks,
+    Projects,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -75,6 +90,11 @@ enum FocusIdentity {
         kind: CalendarKind,
         occurrence: Occurrence,
     },
+}
+
+#[derive(Clone, Copy)]
+struct PendingTaskCapture {
+    project_id: Option<Id>,
 }
 
 impl FocusIdentity {
@@ -112,7 +132,7 @@ fn focus_date(focus: FocusIdentity, timezone: chrono_tz::Tz) -> Option<NaiveDate
 }
 
 impl View {
-    const ALL: [Self; 9] = [
+    const ALL: [Self; 11] = [
         Self::Month,
         Self::Week,
         Self::Day,
@@ -122,6 +142,8 @@ impl View {
         Self::Timeline,
         Self::Workflow,
         Self::Inbox,
+        Self::Tasks,
+        Self::Projects,
     ];
 
     fn label(self) -> &'static str {
@@ -135,11 +157,24 @@ impl View {
             Self::Timeline => "Timeline",
             Self::Workflow => "Workflow",
             Self::Inbox => "Inbox",
+            Self::Tasks => "Tasks",
+            Self::Projects => "Projects",
         }
     }
 
     fn uses_dates(self) -> bool {
         matches!(self, Self::Month | Self::Week | Self::Day | Self::Agenda)
+    }
+
+    fn uses_task_workspace(self) -> bool {
+        matches!(self, Self::Tasks | Self::Projects)
+    }
+
+    fn uses_calendar(self) -> bool {
+        matches!(
+            self,
+            Self::Month | Self::Week | Self::Day | Self::Agenda | Self::Timeline
+        )
     }
 
     fn saved_name(self) -> &'static str {
@@ -153,6 +188,8 @@ impl View {
             Self::Timeline => "timeline",
             Self::Workflow => "workflow",
             Self::Inbox => "inbox",
+            Self::Tasks => "tasks",
+            Self::Projects => "projects",
         }
     }
 
@@ -184,6 +221,14 @@ enum Overlay {
     #[default]
     None,
     Space(review::ReviewViewport),
+    WorkQuery(work_query::Panel),
+    SavedViews(saved_views::Picker),
+    WorkspaceViews(task_workspace::SavedViewChooser),
+    WorkItemEdit(work_item_edit::Form),
+    UndoConfirm {
+        dialog: Box<undo::ConfirmDialog>,
+        previous: Box<Overlay>,
+    },
     Settings(settings::Form),
     Views(review::ReviewViewport),
     Time,
@@ -204,6 +249,10 @@ enum Overlay {
         row: usize,
     },
     Proposals,
+    CommandMenu {
+        menu: Box<registry::CommandMenu>,
+        previous: Box<Overlay>,
+    },
     InboxProject {
         inbox_id: Id,
         revision: InboxRevision,
@@ -211,10 +260,32 @@ enum Overlay {
         row: usize,
     },
     Help(review::ReviewViewport),
+    WorkItemReview {
+        title: &'static str,
+        viewport: review::ReviewViewport,
+        text: String,
+    },
     Command {
         input: String,
-        from_proposals: bool,
+        previous: Box<Overlay>,
+        overflowed: bool,
     },
+}
+
+impl Overlay {
+    fn under_command(&self) -> &Self {
+        match self {
+            Self::Command { previous, .. } => previous,
+            _ => self,
+        }
+    }
+
+    fn under_command_mut(&mut self) -> &mut Self {
+        match self {
+            Self::Command { previous, .. } => previous,
+            _ => self,
+        }
+    }
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -242,8 +313,33 @@ enum Action {
     SetDeadline(deadline::Submission),
     SetGraphDependencies(graph::Submission),
     CreateTask(creation::Submission),
+    CreateWorkItem(creation::Submission),
+    SetWorkItemStatus {
+        id: Id,
+        revision: String,
+        status: WorkItemStatus,
+    },
+    EditWorkItemPlanning {
+        id: Id,
+        revision: String,
+        edit: WorkItemPlanningEdit,
+    },
+    PatchWorkItem(work_item_edit::Submission),
+    Undo(undo::UndoEntry),
+    WorkspaceSavedView(Option<String>),
+    OpenWorkspaceViews,
+    EditWorkItemDependency {
+        id: Id,
+        revision: String,
+        edit: WorkItemDependencyEdit,
+    },
+    PreviewWorkItemBatch(mcbtodo_application::work_item_batch::Selection),
+    CommitWorkItemBatch(mcbtodo_application::work_item_batch::Confirmation),
+    WorkItemEvidence(Id),
+    WorkItemHistory(Id),
+    SavedView(saved_views::Command),
     Proposals(proposal_review::Request),
-    ApplyProposal(Id),
+    ApplyProposal(Rc<Proposal>),
     Workflow(workflow::Operation),
     TriageInbox {
         inbox_id: Id,
@@ -252,21 +348,44 @@ enum Action {
     },
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+struct CalendarBackEntry {
+    view: View,
+    day: NaiveDate,
+    week_hour: usize,
+    focus: Option<FocusIdentity>,
+    document_id: Option<Id>,
+    row: usize,
+}
+
 struct State {
     day: NaiveDate,
     follow_today: bool,
+    today: NaiveDate,
     anchor: Option<NaiveDate>,
     view: View,
+    calendar_back: Vec<CalendarBackEntry>,
+    calendar_detail: Option<calendar::DetailState>,
     overlay: Overlay,
+    pending_task_capture: Option<PendingTaskCapture>,
     row: usize,
     document_id: Option<Id>,
     calendar_focus: Option<FocusIdentity>,
+    pending_calendar_focus: Option<FocusIdentity>,
     week_hour: usize,
     graph_selection: Option<BTreeSet<Id>>,
     graph_nodes: RefCell<Option<Rc<[graph::Node]>>>,
     proposals: proposal_review::Review,
+    work_queries: work_query::Loader,
+    task_workspace: task_workspace::WorkspaceState,
+    project_workspace: task_workspace::WorkspaceState,
+    workspace_outline: Option<Arc<Vec<OutlineItem>>>,
+    undo_stack: undo::UndoStack,
     workflow: workflow::State,
     keymap: keymap::Keymap,
+    pending_keys: Option<(registry::Mode, keymap::KeyScope, keymap::Sequence)>,
+    help_origin: Option<Box<Overlay>>,
+    displayed_work: RefCell<Option<registry::WorkFocus>>,
     home_view: HomeViewPolicy,
     no_color: bool,
     has_timezone_override: bool,
@@ -280,18 +399,31 @@ impl State {
         Self {
             day,
             follow_today: false,
+            today: day,
             anchor: None,
             view: View::Month,
+            calendar_back: Vec::new(),
+            calendar_detail: None,
             overlay: Overlay::None,
+            pending_task_capture: None,
             row: 0,
             document_id: None,
             calendar_focus: None,
+            pending_calendar_focus: None,
             week_hour: 0,
             graph_selection: None,
             graph_nodes: RefCell::new(None),
             proposals: proposal_review::Review::default(),
+            work_queries: work_query::Loader::default(),
+            task_workspace: task_workspace::WorkspaceState::default(),
+            project_workspace: task_workspace::WorkspaceState::projects(),
+            workspace_outline: None,
+            undo_stack: undo::UndoStack::default(),
             workflow: workflow::State::default(),
             keymap: keymap::Keymap::default(),
+            pending_keys: None,
+            help_origin: None,
+            displayed_work: RefCell::new(None),
             home_view: HomeViewPolicy::default(),
             no_color: false,
             has_timezone_override: false,
@@ -299,6 +431,44 @@ impl State {
             message: String::new(),
             vault_warning: None,
         }
+    }
+
+    fn pane_workspace(&self) -> &task_workspace::WorkspaceState {
+        if self.view == View::Projects {
+            &self.project_workspace
+        } else {
+            &self.task_workspace
+        }
+    }
+
+    fn pane_workspace_mut(&mut self) -> &mut task_workspace::WorkspaceState {
+        if self.view == View::Projects {
+            &mut self.project_workspace
+        } else {
+            &mut self.task_workspace
+        }
+    }
+
+    fn calendar_back_view(&self) -> Option<View> {
+        self.calendar_back.last().map(|entry| entry.view)
+    }
+
+    fn drilled_from_month(&self) -> bool {
+        self.view == View::Agenda && self.calendar_back_view() == Some(View::Month)
+    }
+
+    fn day_agenda_from_month(
+        &self,
+        month_rows: &[CalendarItem],
+        timezone: chrono_tz::Tz,
+    ) -> Vec<CalendarItem> {
+        let mut entries: Vec<_> = month_rows
+            .iter()
+            .filter(|entry| entry.on_day(self.day, timezone))
+            .cloned()
+            .collect();
+        calendar::sort_agenda(&mut entries, timezone);
+        entries
     }
 
     fn selected_range(&self) -> (NaiveDate, NaiveDate) {
@@ -319,6 +489,7 @@ impl State {
     }
 
     fn follow_today(&mut self, today: NaiveDate) {
+        self.today = today;
         self.set_day(today);
         self.follow_today = true;
     }
@@ -326,9 +497,16 @@ impl State {
     fn set_day(&mut self, day: NaiveDate) {
         if self.day != day {
             self.follow_today = false;
+            self.calendar_detail = None;
+            if matches!(self.view, View::Month | View::Week) {
+                self.calendar_focus = None;
+            }
         }
         if calendar::monday_of(self.day) != calendar::monday_of(day) {
             self.week_hour = 0;
+        }
+        if self.day != day {
+            self.pending_calendar_focus = None;
         }
         self.day = day;
         if matches!(self.view, View::Day | View::Agenda) {
@@ -337,7 +515,100 @@ impl State {
     }
 
     fn switch(&mut self, view: View, vault: &Workspace) {
+        self.calendar_back.clear();
+        self.calendar_detail = None;
+        self.switch_preserving_back(view, vault);
+    }
+
+    fn drill_down(&mut self, target: View, vault: &Workspace) {
+        if self.view == target {
+            return;
+        }
+        let origin = CalendarBackEntry {
+            view: self.view,
+            day: self.day,
+            week_hour: self.week_hour,
+            focus: self.selected_focus(vault).or(self.pending_calendar_focus),
+            document_id: self.document_id,
+            row: self.row,
+        };
+        self.calendar_back.push(origin);
+        self.switch_preserving_back(target, vault);
+    }
+
+    fn pop_calendar_back(&mut self, vault: &Workspace) -> bool {
+        let agenda_focus = if self.drilled_from_month()
+            && self
+                .calendar_back
+                .last()
+                .is_some_and(|origin| origin.day == self.day)
+        {
+            self.selected_focus(vault)
+        } else {
+            None
+        };
+        let Some(origin) = self.calendar_back.pop() else {
+            return false;
+        };
+        self.calendar_detail = None;
+        self.view = origin.view;
+        self.day = origin.day;
+        self.week_hour = origin.week_hour;
+        self.row = origin.row;
+        self.calendar_focus = agenda_focus.or(origin.focus);
+        self.pending_calendar_focus = self.calendar_focus;
+        self.document_id = self
+            .calendar_focus
+            .map(FocusIdentity::document_id)
+            .or(origin.document_id);
+        self.sync_row(vault, self.calendar_focus);
+        true
+    }
+
+    fn open_calendar_detail(&mut self, vault: &Workspace) {
+        if self.view != View::Agenda {
+            return;
+        }
+        let entries = match self.agenda(vault) {
+            Ok(entries) => entries,
+            Err(error) => {
+                self.message = if error.is::<calendar_async::CalendarLoading>() {
+                    "Calendar is loading · try again once loaded".into()
+                } else {
+                    "Calendar entries unavailable".into()
+                };
+                return;
+            }
+        };
+        let Some(entry) = entries.get(self.row) else {
+            self.message = "No calendar entry on this date".into();
+            return;
+        };
+        let focus = calendar_focus(entry);
+        self.calendar_focus = Some(focus);
+        self.document_id = Some(entry.id);
+        self.calendar_detail = Some(calendar::DetailState::new(
+            focus, self.day, self.view, self.row,
+        ));
+        self.message.clear();
+    }
+
+    fn close_calendar_detail(&mut self, vault: &Workspace) -> bool {
+        let Some(detail) = self.calendar_detail.take() else {
+            return false;
+        };
+        self.day = detail.day;
+        self.row = detail.origin_row;
+        self.calendar_focus = Some(detail.focus);
+        self.document_id = Some(detail.focus.document_id());
+        self.sync_row(vault, Some(detail.focus));
+        true
+    }
+
+    fn switch_preserving_back(&mut self, view: View, vault: &Workspace) {
         if self.view != view {
+            self.displayed_work.get_mut().take();
+            self.calendar_detail = None;
             let selected = if self.view == View::Week && view == View::Day {
                 self.week(vault).ok().and_then(|week| {
                     week.focused_timed(self.day, self.week_hour, vault.timezone())
@@ -345,7 +616,8 @@ impl State {
                 })
             } else {
                 self.selected_focus(vault)
-            };
+            }
+            .or(self.pending_calendar_focus.take());
             match selected {
                 Some(focus @ FocusIdentity::Calendar { .. }) => {
                     self.calendar_focus = Some(focus);
@@ -361,8 +633,10 @@ impl State {
                 .or_else(|| self.document_id.map(FocusIdentity::Document))
             });
             self.document_id = preferred.map(FocusIdentity::document_id);
+            // An Agenda range can focus an occurrence outside the selected date.
             if view == View::Day
-                && let Some(focus @ FocusIdentity::Calendar { occurrence, .. }) = preferred
+                && self.view != View::Agenda
+                && let Some(focus @ FocusIdentity::Calendar { occurrence, .. }) = selected
                 && !occurrence.on_day(self.day, vault.timezone())
                 && let Some(day) = focus_date(focus, vault.timezone())
             {
@@ -378,7 +652,19 @@ impl State {
     }
 
     fn sync_row(&mut self, vault: &Workspace, preferred: Option<FocusIdentity>) {
-        let focuses = self.row_focuses(vault);
+        let focuses = match self.try_row_focuses(vault) {
+            Ok(focuses) => {
+                self.pending_calendar_focus = None;
+                focuses
+            }
+            Err(_) if self.view.uses_calendar() => {
+                if preferred.is_some() {
+                    self.pending_calendar_focus = preferred;
+                }
+                return;
+            }
+            Err(_) => Vec::new(),
+        };
         if let Some(focus) = preferred {
             if focuses.get(self.row) == Some(&focus) {
                 return;
@@ -398,6 +684,14 @@ impl State {
         self.row = self.row.min(focuses.len().saturating_sub(1));
     }
 
+    fn calendar_loading(&self, vault: &Workspace) -> bool {
+        self.view.uses_calendar()
+            && matches!(
+                self.try_row_focuses(vault),
+                Err(error) if error.is::<calendar_async::CalendarLoading>()
+            )
+    }
+
     fn row_ids(&self, vault: &Workspace) -> Vec<Id> {
         self.row_focuses(vault)
             .into_iter()
@@ -406,6 +700,12 @@ impl State {
     }
 
     fn selected_focus(&self, vault: &Workspace) -> Option<FocusIdentity> {
+        if self.view.uses_task_workspace() {
+            return self
+                .pane_workspace()
+                .selected_document_id()
+                .map(FocusIdentity::Document);
+        }
         self.row_focuses(vault).get(self.row).copied()
     }
 
@@ -416,7 +716,9 @@ impl State {
 
     fn try_row_focuses(&self, vault: &Workspace) -> Result<Vec<FocusIdentity>> {
         let calendar = match self.view {
-            View::Month | View::Week | View::Workflow => return Ok(Vec::new()),
+            View::Month | View::Week | View::Workflow | View::Tasks | View::Projects => {
+                return Ok(Vec::new());
+            }
             View::Day => self.day_entries(vault),
             View::Agenda => self.agenda(vault),
             View::Timeline => self.calendar_entries(vault, View::Timeline),
@@ -471,8 +773,26 @@ impl State {
         Ok(entries)
     }
 
+    fn agenda_uses_month(&self, vault: &Workspace) -> bool {
+        self.drilled_from_month()
+            && self.anchor.is_none()
+            && match vault {
+                Workspace::Local(_) => true,
+                Workspace::Daemon { timezone, views } => {
+                    let dates = calendar::window(View::Month, self.day, self.selected_range());
+                    views.calendar(dates, *timezone).is_ok()
+                }
+            }
+    }
+
     fn agenda(&self, vault: &Workspace) -> anyhow::Result<Vec<CalendarItem>> {
-        self.calendar_entries(vault, View::Agenda)
+        if self.agenda_uses_month(vault) {
+            let month_rows = self.calendar_entries(vault, View::Month)?;
+            return Ok(self.day_agenda_from_month(&month_rows, vault.timezone()));
+        }
+        let mut entries = self.calendar_entries(vault, View::Agenda)?;
+        calendar::sort_agenda(&mut entries, vault.timezone());
+        Ok(entries)
     }
 
     fn week(&self, vault: &Workspace) -> Result<calendar::Week> {
@@ -481,6 +801,98 @@ impl State {
             vault.timezone(),
             self.calendar_entries(vault, View::Week)?,
         ))
+    }
+
+    fn selection_mode(&self) -> registry::Mode {
+        if (self.view.uses_dates() && self.anchor.is_some())
+            || (self.view == View::Graph && self.graph_selection.is_some())
+        {
+            registry::Mode::Select
+        } else {
+            registry::Mode::Normal
+        }
+    }
+
+    fn command_context(&self, vault: &Workspace) -> registry::CommandContext {
+        registry::CommandContext::from_state(self, vault)
+    }
+
+    fn dispatch_command_id(
+        &mut self,
+        id: registry::CommandId,
+        entry_point: registry::EntryPoint,
+        vault: &Workspace,
+    ) -> Action {
+        let context = self.command_context(vault);
+        let evaluation = registry::evaluate_for_entry(id, entry_point, &context);
+        if entry_point == registry::EntryPoint::CommandLine
+            && let Overlay::Command { previous, .. } = &mut self.overlay
+        {
+            self.overlay = std::mem::take(previous.as_mut());
+        }
+        self.apply_registry_evaluation(id, entry_point, evaluation, vault)
+    }
+
+    fn activate_anchored_command(
+        &mut self,
+        id: registry::CommandId,
+        entry_point: registry::EntryPoint,
+        anchor: &registry::CommandAnchor,
+        vault: &Workspace,
+    ) -> (Action, registry::Evaluation) {
+        let context = self.command_context(vault);
+        let evaluation = registry::evaluate_with_anchor(id, entry_point, anchor, &context);
+        let action = self.apply_registry_evaluation(id, entry_point, evaluation.clone(), vault);
+        (action, evaluation)
+    }
+
+    fn apply_registry_evaluation(
+        &mut self,
+        id: registry::CommandId,
+        entry_point: registry::EntryPoint,
+        evaluation: registry::Evaluation,
+        vault: &Workspace,
+    ) -> Action {
+        use registry::{CommandId, Dispatch, EntryPoint, Evaluation};
+        match evaluation {
+            Evaluation::Enabled(args) => {
+                if entry_point == EntryPoint::SpaceMenu
+                    && !matches!(
+                        id,
+                        CommandId::Help
+                            | CommandId::Deadline
+                            | CommandId::MenuCreate
+                            | CommandId::MenuViews
+                            | CommandId::MenuTime
+                    )
+                {
+                    self.overlay = Overlay::None;
+                }
+                if id == CommandId::ProposalOpen {
+                    self.overlay = Overlay::Proposals;
+                    self.proposals.detail = None;
+                    self.message.clear();
+                }
+                match registry::dispatch(id, args) {
+                    Dispatch::Effect(action) => action,
+                    Dispatch::Intent(command) => self.execute(command, vault),
+                }
+            }
+            Evaluation::Disabled(reason) => {
+                if entry_point != EntryPoint::Shortcut
+                    || matches!(
+                        id,
+                        CommandId::WorkComplete
+                            | CommandId::WorkReopen
+                            | CommandId::WorkCancel
+                            | CommandId::WorkEvidence
+                    )
+                {
+                    self.message = reason.message().into();
+                }
+                Action::Continue
+            }
+        }
     }
 
     fn execute(&mut self, command: Command, vault: &Workspace) -> Action {
@@ -502,6 +914,11 @@ impl State {
                     return Action::Daily(daily::Step::Review);
                 }
             }
+            Command::Daily(daily::Kind::Undo, _)
+                if self.view.uses_task_workspace() || matches!(vault, Workspace::Local(_)) =>
+            {
+                self.open_undo_confirm();
+            }
             Command::Daily(kind, value) => {
                 self.overlay = Overlay::None;
                 if matches!(vault, Workspace::Local(_)) {
@@ -522,33 +939,111 @@ impl State {
                 }
                 _ => self.message = "Select a WorkUnit in Graph, Day, Agenda or Outline".into(),
             },
-            Command::EditDeadline => match self.selected_document(vault) {
-                Some(id) => return Action::OpenDeadline(id),
-                None => self.message = "Select a Project, Task or WorkUnit first".into(),
-            },
-            Command::Today => self.follow_today(
-                chrono::Utc::now()
+            Command::EditDeadline => {
+                if self.calendar_loading(vault) {
+                    self.message = "Calendar is loading · try again once loaded".into();
+                } else {
+                    match self.selected_document(vault) {
+                        Some(id) => return Action::OpenDeadline(id),
+                        None => self.message = "Select a Project, Task or WorkUnit first".into(),
+                    }
+                }
+            }
+            Command::EditWorkItemPlanning(edit) => {
+                if let Some(row) = self.selected_native_work_item(vault) {
+                    return Action::EditWorkItemPlanning {
+                        id: row.id,
+                        revision: row.revision,
+                        edit,
+                    };
+                }
+            }
+            Command::EditWorkItemDependency(edit) => {
+                if let Some(row) = self.selected_native_work_item(vault) {
+                    return Action::EditWorkItemDependency {
+                        id: row.id,
+                        revision: row.revision,
+                        edit,
+                    };
+                }
+            }
+            Command::Today => {
+                let today = chrono::Utc::now()
                     .with_timezone(&vault.timezone())
-                    .date_naive(),
-            ),
+                    .date_naive();
+                self.calendar_detail = None;
+                self.follow_today(today);
+            }
             Command::Date(day) => {
                 self.set_day(day);
                 self.follow_today = false;
             }
-            Command::Help => self.overlay = Overlay::Help(Default::default()),
+            Command::CalendarPane => {
+                if self.drilled_from_month() {
+                    self.pop_calendar_back(vault);
+                } else {
+                    self.drill_down(View::Agenda, vault);
+                }
+            }
+            Command::CalendarOpen => match self.view {
+                View::Month | View::Day => self.drill_down(View::Agenda, vault),
+                View::Week => self.drill_down(View::Day, vault),
+                View::Agenda => self.open_calendar_detail(vault),
+                _ => {}
+            },
+            Command::WorkQuery(request) => {
+                self.open_work_query(request);
+            }
+            Command::WorkBatch(work_item_batch::BatchCommand::Clear) => match &mut self.overlay {
+                Overlay::WorkQuery(panel) => self.message = panel.clear_marks(),
+                _ => self.message = "Open a WorkItem query first".into(),
+            },
+            Command::WorkBatch(work_item_batch::BatchCommand::Preview(change)) => {
+                let selection = match &self.overlay {
+                    Overlay::WorkQuery(panel) => panel.batch_selection(change),
+                    _ => Err(anyhow::anyhow!("Mark rows in a WorkItem query first")),
+                };
+                match selection {
+                    Ok(selection) => return Action::PreviewWorkItemBatch(selection),
+                    Err(error) => self.message = error.to_string(),
+                }
+            }
+            Command::SavedView(command) => return Action::SavedView(command),
+            Command::Help => {
+                self.help_origin = Some(Box::new(std::mem::take(&mut self.overlay)));
+                self.overlay = Overlay::Help(Default::default());
+            }
+            Command::OpenPrompt => self.open_command(),
+            Command::OpenMenu(menu) => {
+                self.overlay = match menu {
+                    registry::CommandId::MainMenu => Overlay::Space(Default::default()),
+                    registry::CommandId::MenuViews => Overlay::Views(Default::default()),
+                    registry::CommandId::MenuCreate => Overlay::Create(Default::default()),
+                    registry::CommandId::MenuTime => Overlay::Time,
+                    _ => unreachable!("registry menu"),
+                };
+                self.message.clear();
+            }
+            Command::ToggleSelect => {
+                if self.view.uses_dates() {
+                    self.anchor = self.anchor.is_none().then_some(self.day);
+                    if self.view == View::Agenda {
+                        self.pending_calendar_focus = None;
+                        self.row = 0;
+                    }
+                } else if self.view == View::Graph {
+                    self.graph_selection = if self.graph_selection.is_some() {
+                        None
+                    } else {
+                        self.selected_document(vault).map(|id| BTreeSet::from([id]))
+                    };
+                }
+            }
+            Command::Navigate(id) => self.navigate(id, vault),
             Command::Settings => return Action::OpenSettings,
             Command::Search(query) => self.overlay = Overlay::Picker { query, row: 0 },
-            Command::Proposals => {
-                self.overlay = Overlay::Proposals;
-                self.proposals.detail = None;
-                self.message.clear();
-                return Action::Proposals(proposal_review::Request::List);
-            }
-            Command::Proposal(command) => {
-                if matches!(self.overlay, Overlay::Proposals) {
-                    return self.proposals.action(command);
-                }
-                self.message = "Open the proposal list with :proposals first".into();
+            Command::Registered(id) => {
+                return self.dispatch_command_id(id, registry::EntryPoint::CommandLine, vault);
             }
             Command::TimeBlock => {
                 self.overlay = Overlay::None;
@@ -574,12 +1069,22 @@ impl State {
             Command::Create(kind) => {
                 let form = match kind {
                     creation::Kind::Task => {
-                        let Some((project_id, revision)) = self.selected_project_revision(vault)
-                        else {
-                            self.message = "Select a Project in Outline to capture a Task".into();
-                            return Action::Continue;
-                        };
-                        creation::Form::task(project_id, revision)
+                        self.open_task_capture(vault, None);
+                        return Action::Continue;
+                    }
+                    creation::Kind::WorkItem => {
+                        self.overlay = Overlay::None;
+                        match self.selected_work_item_destination(vault) {
+                            Ok(destination) => {
+                                self.message.clear();
+                                creation::Form::work_item(destination)
+                            }
+                            Err(error) => {
+                                self.message =
+                                    format!("Cannot load WorkItem placement · {error:#}");
+                                return Action::Continue;
+                            }
+                        }
                     }
                     creation::Kind::Reminder => {
                         self.overlay = Overlay::None;
@@ -598,6 +1103,11 @@ impl State {
                 };
                 self.overlay = Overlay::CreateForm(form);
             }
+            Command::CreateIndependentWorkItem => {
+                self.message.clear();
+                self.overlay = Overlay::CreateForm(creation::Form::work_item(None));
+            }
+            Command::Workspace(id) => return self.execute_workspace(id),
             Command::View(view) => {
                 self.switch(view, vault);
                 self.message.clear();
@@ -662,8 +1172,116 @@ impl State {
         Action::Continue
     }
 
-    fn handle(&mut self, mut key: KeyEvent, vault: &Workspace) -> Action {
+    fn resolve_key(&mut self, key: KeyEvent, vault: &Workspace) -> Option<Action> {
+        use keymap::{KeyScope, Resolution};
+        use registry::{CommandId, EntryPoint};
+
+        let context = self.command_context(vault);
+        let Some(scope) =
+            KeyScope::from_context(&context).filter(|_| context.mode != registry::Mode::Command)
+        else {
+            self.pending_keys = None;
+            return None;
+        };
+        if let Some((mode, previous, _)) = &self.pending_keys {
+            if key.code == KeyCode::Esc {
+                self.pending_keys = None;
+                self.message.clear();
+                return Some(Action::Continue);
+            }
+            if (*mode, *previous) != (context.mode, scope) {
+                self.pending_keys = None;
+                self.message.clear();
+            } else if key.kind != KeyEventKind::Press {
+                return Some(Action::Continue);
+            }
+        }
+        if key.kind == KeyEventKind::Press {
+            let entry = match key.code {
+                KeyCode::F(4) => Some(EntryPoint::ContextMenu),
+                KeyCode::F(5) if self.keymap.palette => Some(EntryPoint::Palette),
+                _ => None,
+            };
+            if self.pending_keys.is_none()
+                && let Some(entry) = entry
+                && let Some(menu) = registry::CommandMenu::open(entry, &context, &self.keymap)
+            {
+                self.overlay = Overlay::CommandMenu {
+                    menu: Box::new(menu),
+                    previous: Box::new(std::mem::take(&mut self.overlay)),
+                };
+                return Some(Action::Continue);
+            }
+        }
+        let pending = self.pending_keys.take();
+        let had_prefix = pending.is_some();
+        let mut input = pending.map(|(_, _, input)| input).unwrap_or_default();
+        input.push(key.code);
+        match self.keymap.resolve(context.mode, scope, &input) {
+            Resolution::Match(id) => {
+                if had_prefix {
+                    self.message.clear();
+                }
+                if id.fresh_press() && key.kind != KeyEventKind::Press {
+                    return Some(Action::Continue);
+                }
+                // Workflow's run/trace component owns refresh and navigation semantics.
+                if scope == KeyScope::View(View::Workflow) {
+                    let code = match id {
+                        CommandId::Reload => Some(KeyCode::Char('r')),
+                        CommandId::Left => Some(KeyCode::Char('h')),
+                        CommandId::Right => Some(KeyCode::Char('l')),
+                        CommandId::Up => Some(KeyCode::Char('k')),
+                        CommandId::Down => Some(KeyCode::Char('j')),
+                        _ => None,
+                    };
+                    if let Some(code) = code
+                        && let Some(action) = self.handle_workflow(KeyEvent { code, ..key }, vault)
+                    {
+                        return Some(action);
+                    }
+                }
+                Some(self.dispatch_command_id(id, scope.entry_point(), vault))
+            }
+            Resolution::Pending(next) => {
+                if key.kind == KeyEventKind::Press {
+                    self.message = format!(
+                        "{} → {} · Esc",
+                        keymap::sequence_label(&input),
+                        next.join(" · ")
+                    );
+                    self.pending_keys = Some((context.mode, scope, input));
+                }
+                Some(Action::Continue)
+            }
+            Resolution::Miss if had_prefix => {
+                self.message = format!("Unbound sequence {}", keymap::sequence_label(&input));
+                Some(Action::Continue)
+            }
+            Resolution::Miss => None,
+        }
+    }
+
+    fn handle_workflow(&mut self, key: KeyEvent, vault: &Workspace) -> Option<Action> {
+        if matches!(self.workflow.panel, workflow::Panel::Confirm(_)) {
+            let key = if self.keymap.is_modal() {
+                key
+            } else {
+                self.keymap.normalize(key, false)
+            };
+            return self.workflow.handle(key, &self.keymap);
+        }
+        if let Some(command) = self.workflow.command_for_key(key.code) {
+            return Some(self.execute(Command::Workflow(command), vault));
+        }
+        self.workflow.handle(key, &self.keymap)
+    }
+
+    fn handle(&mut self, key: KeyEvent, vault: &Workspace) -> Action {
         use Action::*;
+        if key.kind == KeyEventKind::Release {
+            return Continue;
+        }
         if key.modifiers.contains(KeyModifiers::CONTROL) {
             return if key.code == KeyCode::Char('c') {
                 Quit
@@ -671,19 +1289,46 @@ impl State {
                 Continue
             };
         }
-        if matches!(
-            self.overlay,
-            Overlay::None
-                | Overlay::Space(_)
-                | Overlay::Views(_)
-                | Overlay::Help(_)
-                | Overlay::Inspect(_)
-        ) {
-            key = self
-                .keymap
-                .normalize(key, matches!(self.overlay, Overlay::Views(_)));
+        if self.pending_task_capture.take().is_some() {
+            self.message.clear();
         }
+        if let Some(action) = self.resolve_key(key, vault) {
+            return action;
+        }
+        let selection_mode = self.selection_mode();
         match &mut self.overlay {
+            Overlay::WorkspaceViews(chooser) => {
+                match key.code {
+                    KeyCode::Esc => self.overlay = Overlay::None,
+                    KeyCode::Enter if key.kind == KeyEventKind::Press => {
+                        let selected = chooser.selected_id().map(str::to_owned);
+                        self.overlay = Overlay::None;
+                        return WorkspaceSavedView(selected);
+                    }
+                    code => chooser.navigate(code),
+                }
+                return Continue;
+            }
+            Overlay::WorkItemEdit(form) => {
+                if key.code == KeyCode::Esc {
+                    self.overlay = Overlay::None;
+                } else if key.kind == KeyEventKind::Press || key.code != KeyCode::Enter {
+                    return form.handle(key.code, vault.timezone());
+                }
+                return Continue;
+            }
+            Overlay::UndoConfirm { dialog, previous } => {
+                match key.code {
+                    KeyCode::Esc => self.overlay = std::mem::take(previous.as_mut()),
+                    KeyCode::Enter if key.kind == KeyEventKind::Press => {
+                        let entry = dialog.entry.clone();
+                        self.overlay = std::mem::take(previous.as_mut());
+                        return Undo(entry);
+                    }
+                    code => dialog.viewport.scroll(code),
+                }
+                return Continue;
+            }
             Overlay::Settings(form) => {
                 self.message.clear();
                 match form.handle(key.code) {
@@ -726,6 +1371,7 @@ impl State {
                 return Continue;
             }
             Overlay::Inspect(panel) => {
+                let key = self.keymap.normalize(key, false);
                 if key.code == KeyCode::Char('s')
                     && self.workspace_zone.is_some()
                     && panel.schedulable().is_some()
@@ -757,21 +1403,101 @@ impl State {
                 }
                 return Continue;
             }
+            Overlay::WorkQuery(panel) => {
+                if let Some(review) = &mut panel.batch {
+                    match key.code {
+                        KeyCode::Esc => {
+                            let cancelled = review.can_confirm();
+                            panel.batch = None;
+                            if cancelled {
+                                self.message =
+                                    "Batch cancelled · no selected documents written".into();
+                            }
+                        }
+                        KeyCode::Enter if key.kind == KeyEventKind::Press => {
+                            if let Some(approval) = review.take_confirmation() {
+                                return Action::CommitWorkItemBatch(approval);
+                            }
+                        }
+                        code => review.viewport.scroll(code),
+                    }
+                    return Continue;
+                }
+                if let Some(form) = &mut panel.edit {
+                    match key.code {
+                        KeyCode::Esc => {
+                            panel.edit = None;
+                            self.message.clear();
+                        }
+                        KeyCode::Enter if key.kind != KeyEventKind::Press => {}
+                        key => return form.handle(key, vault.timezone()),
+                    }
+                    return Continue;
+                }
+                match key.code {
+                    KeyCode::Esc => self.overlay = Overlay::None,
+                    KeyCode::Char(' ') if key.kind == KeyEventKind::Press => {
+                        self.message = panel.toggle_mark();
+                    }
+                    KeyCode::Char('c') if key.kind == KeyEventKind::Press => {
+                        self.message = panel.clear_marks();
+                    }
+                    KeyCode::Char('/') => {
+                        self.open_command();
+                        self.paste_command("work-search ");
+                    }
+                    KeyCode::Char('r') => return Action::Reload,
+                    KeyCode::Enter if key.kind == KeyEventKind::Press => {
+                        match panel
+                            .selected_row()
+                            .ok_or("Select a confirmed query row")
+                            .and_then(work_item_edit::Form::new)
+                        {
+                            Ok(form) => {
+                                panel.edit = Some(form);
+                                self.message.clear();
+                            }
+                            Err(message) => self.message = message.into(),
+                        }
+                    }
+                    key => panel.navigate(key),
+                }
+                return Continue;
+            }
+            Overlay::SavedViews(picker) => {
+                match key.code {
+                    KeyCode::Esc => self.overlay = Overlay::None,
+                    KeyCode::Char('r') => return SavedView(saved_views::Command::List),
+                    KeyCode::Enter if key.kind == KeyEventKind::Press => {
+                        return SavedView(picker.open_selected());
+                    }
+                    key => picker.navigate(key),
+                }
+                return Continue;
+            }
             Overlay::Command {
                 input,
-                from_proposals,
+                previous,
+                overflowed,
             } => {
-                let previous = if *from_proposals {
-                    Overlay::Proposals
-                } else {
-                    Overlay::None
-                };
                 match key.code {
-                    KeyCode::Esc => self.overlay = previous,
+                    KeyCode::Esc => self.overlay = std::mem::take(previous.as_mut()),
                     KeyCode::Enter if key.kind == KeyEventKind::Press => {
-                        let parsed = Command::parse(input);
+                        let parsed = if *overflowed {
+                            Err("Command exceeds the input size limit".into())
+                        } else {
+                            Command::parse(input)
+                        };
+                        if let Ok(command @ Command::Registered(_)) = parsed {
+                            return self.execute(command, vault);
+                        }
                         self.overlay = match &parsed {
-                            Ok(Command::Proposal(_)) | Err(_) => previous,
+                            Ok(
+                                Command::SavedView(_)
+                                | Command::WorkQuery(_)
+                                | Command::WorkBatch(_),
+                            )
+                            | Err(_) => std::mem::take(previous.as_mut()),
                             _ => Overlay::None,
                         };
                         match parsed {
@@ -782,7 +1508,15 @@ impl State {
                     KeyCode::Backspace => {
                         input.pop();
                     }
-                    KeyCode::Char(character) => input.push(character),
+                    KeyCode::Char(character)
+                        if input.len() + character.len_utf8() <= work_query::COMMAND_LIMIT =>
+                    {
+                        input.push(character)
+                    }
+                    KeyCode::Char(_) => {
+                        *overflowed = true;
+                        self.message = "Command exceeds the input size limit".into()
+                    }
                     _ => {}
                 }
                 return Continue;
@@ -805,10 +1539,10 @@ impl State {
                             self.message = "No matching documents".into();
                         }
                     }
-                    KeyCode::Up | KeyCode::Char('k') => {
+                    KeyCode::Up => {
                         *row = row.saturating_sub(1);
                     }
-                    KeyCode::Down | KeyCode::Char('j') => {
+                    KeyCode::Down => {
                         if let Ok(matches) = picker::matches(vault, query) {
                             *row = move_row(*row, true, matches.len());
                         }
@@ -854,6 +1588,31 @@ impl State {
                 return Continue;
             }
             Overlay::Help(viewport) => {
+                let close = key.code == KeyCode::Esc
+                    || if self.keymap.is_modal() {
+                        matches!(
+                            self.keymap.resolve(
+                                selection_mode,
+                                keymap::KeyScope::View(self.view),
+                                &[key.code],
+                            ),
+                            keymap::Resolution::Match(registry::CommandId::Help)
+                        )
+                    } else {
+                        self.keymap.normalize(key, false).code == KeyCode::Char('?')
+                    };
+                if close {
+                    self.overlay = self
+                        .help_origin
+                        .take()
+                        .map(|overlay| *overlay)
+                        .unwrap_or_default();
+                } else {
+                    viewport.scroll(key.code);
+                }
+                return Continue;
+            }
+            Overlay::WorkItemReview { viewport, .. } => {
                 if matches!(key.code, KeyCode::Esc | KeyCode::Char('?')) {
                     self.overlay = Overlay::None;
                 } else {
@@ -862,90 +1621,25 @@ impl State {
                 return Continue;
             }
             Overlay::Space(viewport) => {
-                match key.code {
-                    KeyCode::Char('w') if self.workspace_zone.is_some() => {
-                        return self.execute(Command::Workbench, vault);
-                    }
-                    KeyCode::Char('p') if self.workspace_zone.is_some() => {
-                        return self.execute(Command::Plans, vault);
-                    }
-                    KeyCode::Char('b') if self.workspace_zone.is_some() => {
-                        return self.execute(Command::Review, vault);
-                    }
-                    KeyCode::Char('n') => {
-                        return self
-                            .execute(Command::Daily(daily::Kind::Add, String::new()), vault);
-                    }
-                    KeyCode::Char('i') => {
-                        return self
-                            .execute(Command::Daily(daily::Kind::Capture, String::new()), vault);
-                    }
-                    KeyCode::Char('x') => {
-                        return self
-                            .execute(Command::Daily(daily::Kind::Done, String::new()), vault);
-                    }
-                    KeyCode::Enter => return self.execute(Command::Settings, vault),
-                    KeyCode::Char('u') => self.overlay = Overlay::Views(Default::default()),
-                    KeyCode::Char('t') => self.overlay = Overlay::Time,
-                    KeyCode::Char('c') if self.view.uses_dates() || self.view == View::Outline => {
-                        self.overlay = Overlay::Create(Default::default());
-                        self.message.clear();
-                    }
-                    KeyCode::Char('d') => return self.execute(Command::EditDeadline, vault),
-                    KeyCode::Char('a') => return self.execute(Command::Proposals, vault),
-                    KeyCode::Char('?') => return self.execute(Command::Help, vault),
-                    KeyCode::Char('r') => {
-                        self.overlay = Overlay::None;
-                        return self.execute(Command::Reload, vault);
-                    }
-                    KeyCode::Esc => self.overlay = Overlay::None,
-                    code => viewport.scroll(code),
+                if key.code == KeyCode::Esc {
+                    self.overlay = Overlay::None;
+                } else {
+                    viewport.scroll(key.code);
                 }
                 return Continue;
             }
-            Overlay::Views(viewport) => {
-                match key.code {
-                    KeyCode::Esc => self.overlay = Overlay::Space(Default::default()),
-                    code => {
-                        let view = match code {
-                            KeyCode::Char('m') => View::Month,
-                            KeyCode::Char('w') => View::Week,
-                            KeyCode::Char('d') => View::Day,
-                            KeyCode::Char('a') => View::Agenda,
-                            KeyCode::Char('l') => View::Outline,
-                            KeyCode::Char('g') => View::Graph,
-                            KeyCode::Char('t') => View::Timeline,
-                            KeyCode::Char('i') => View::Inbox,
-                            KeyCode::Char('f') => View::Workflow,
-                            _ => {
-                                viewport.scroll(code);
-                                return Continue;
-                            }
-                        };
-                        self.overlay = Overlay::None;
-                        return self.execute(Command::View(view), vault);
-                    }
+            Overlay::Views(viewport) | Overlay::Create(viewport) => {
+                if key.code == KeyCode::Esc {
+                    self.overlay = Overlay::Space(Default::default());
+                } else {
+                    viewport.scroll(key.code);
                 }
                 return Continue;
             }
-            Overlay::Create(viewport) => {
-                let kind = match key.code {
-                    KeyCode::Char('p') => creation::Kind::Project,
-                    KeyCode::Char('t') => creation::Kind::Task,
-                    KeyCode::Char('e') => creation::Kind::Event,
-                    KeyCode::Char('d') => creation::Kind::Deadline,
-                    KeyCode::Char('r') => creation::Kind::Reminder,
-                    KeyCode::Char('b') => return self.execute(Command::TimeBlock, vault),
-                    KeyCode::Esc => {
-                        self.overlay = Overlay::Space(Default::default());
-                        return Continue;
-                    }
-                    _ => {
-                        viewport.scroll(key.code);
-                        return Continue;
-                    }
-                };
-                return self.execute(Command::Create(kind), vault);
+            Overlay::CreateForm(_)
+                if key.code == KeyCode::Enter && key.kind != KeyEventKind::Press =>
+            {
+                return Continue;
             }
             Overlay::CreateForm(form) => {
                 if let Some(action) = form.handle(key.code, &mut self.message) {
@@ -964,22 +1658,10 @@ impl State {
                 return Continue;
             }
             Overlay::Time => {
-                let operation = match key.code {
-                    KeyCode::Char('b') if self.view.uses_dates() => {
-                        return self.execute(Command::TimeBlock, vault);
-                    }
-                    KeyCode::Char('i') => TimerCommand::Status,
-                    KeyCode::Char('s') => TimerCommand::Start,
-                    KeyCode::Char('p') => TimerCommand::Pause,
-                    KeyCode::Char('x') => TimerCommand::Stop,
-                    KeyCode::Esc => {
-                        self.overlay = Overlay::Space(Default::default());
-                        return Continue;
-                    }
-                    _ => return Continue,
-                };
-                self.overlay = Overlay::None;
-                return self.execute(Command::Timer(operation), vault);
+                if key.code == KeyCode::Esc {
+                    self.overlay = Overlay::Space(Default::default());
+                }
+                return Continue;
             }
             Overlay::TimeBlock(form) => {
                 if let Some(action) = form.handle(key.code, &mut self.message) {
@@ -990,16 +1672,6 @@ impl State {
                 return Continue;
             }
             Overlay::Proposals => {
-                if key.code == KeyCode::Char(':') {
-                    self.overlay = Overlay::Command {
-                        input: String::new(),
-                        from_proposals: true,
-                    };
-                    return Continue;
-                }
-                if let Some(command) = self.proposals.command_for_key(key) {
-                    return self.execute(Command::Proposal(command), vault);
-                }
                 if let Some(action) = self.proposals.handle(key, &mut self.message) {
                     return action;
                 }
@@ -1007,22 +1679,58 @@ impl State {
                 self.overlay = Overlay::None;
                 return Continue;
             }
+            Overlay::CommandMenu { menu, previous } => {
+                match key.code {
+                    KeyCode::Esc => self.overlay = std::mem::take(previous.as_mut()),
+                    KeyCode::Enter if key.kind == KeyEventKind::Press => {
+                        let Some(id) = menu.matches().nth(menu.selected).map(|entry| entry.id)
+                        else {
+                            return Continue;
+                        };
+                        let anchor = menu.anchor.clone();
+                        let entry_point = menu.entry_point;
+                        self.overlay = std::mem::take(previous.as_mut());
+                        let (action, evaluation) =
+                            self.activate_anchored_command(id, entry_point, &anchor, vault);
+                        if evaluation
+                            == registry::Evaluation::Disabled(
+                                registry::DisabledReason::AnchorChanged,
+                            )
+                            && matches!(self.overlay, Overlay::Proposals)
+                        {
+                            self.message = "Proposal selection changed · reopen actions".into();
+                        }
+                        return action;
+                    }
+                    code => menu.navigate(code),
+                }
+                return Continue;
+            }
             Overlay::None => {}
         }
-        if self.view == View::Workflow {
-            if let Some(command) = self.workflow.command_for_key(key.code) {
-                return self.execute(Command::Workflow(command), vault);
+        if self.view == View::Workflow
+            && let Some(action) = self.handle_workflow(key, vault)
+        {
+            return action;
+        }
+        if self.view.uses_task_workspace() {
+            return self.handle_panes(key, vault);
+        }
+        if let Some(detail) = &self.calendar_detail
+            && key.code != KeyCode::Char('g')
+        {
+            match key.code {
+                KeyCode::Esc => {
+                    self.close_calendar_detail(vault);
+                }
+                KeyCode::PageUp | KeyCode::PageDown | KeyCode::Home | KeyCode::End => {
+                    detail.viewport.scroll(key.code);
+                }
+                _ => {}
             }
-            if let Some(action) = self.workflow.handle(key, &self.keymap) {
-                return action;
-            }
+            return Continue;
         }
         match key.code {
-            KeyCode::Char('q') => return self.execute(Command::Quit, vault),
-            KeyCode::Char('r') => return self.execute(Command::Reload, vault),
-            KeyCode::Char('e') if self.view != View::Workflow => {
-                return self.execute(Command::Edit, vault);
-            }
             KeyCode::Char('t') if self.view == View::Inbox => {
                 let entries = match self.inbox_rows(vault) {
                     Ok(entries) => entries,
@@ -1062,7 +1770,7 @@ impl State {
                     revision,
                     projects: outline
                         .iter()
-                        .filter(|row| row.depth == 0)
+                        .filter(|row| row.is_project())
                         .map(|row| (row.id, row.title.clone()))
                         .collect(),
                     row: 0,
@@ -1070,6 +1778,10 @@ impl State {
                 self.message.clear();
             }
             KeyCode::Char('g') if matches!(self.view, View::Day | View::Agenda | View::Outline) => {
+                if self.calendar_loading(vault) {
+                    self.message = "Calendar is loading · try again once loaded".into();
+                    return Continue;
+                }
                 let Some(id) = self.selected_document(vault) else {
                     self.message = "Select a WorkUnit to open Graph".into();
                     return Continue;
@@ -1084,34 +1796,17 @@ impl State {
                     Err(error) => self.message = format!("Graph unavailable · {error:#}"),
                 }
             }
-            KeyCode::Char(' ') => self.overlay = Overlay::Space(Default::default()),
-            KeyCode::Char(':') => {
-                self.overlay = Overlay::Command {
-                    input: String::new(),
-                    from_proposals: false,
-                };
-            }
-            KeyCode::Char('/') => return self.execute(Command::Search(String::new()), vault),
-            KeyCode::Char('?') => return self.execute(Command::Help, vault),
             KeyCode::Esc if self.view == View::Graph => self.graph_selection = None,
             KeyCode::Esc if self.view.uses_dates() => {
-                self.anchor = None;
-                if self.view == View::Agenda {
+                if self.anchor.take().is_some() {
+                    if self.view == View::Agenda {
+                        self.pending_calendar_focus = None;
+                        self.row = 0;
+                    }
+                } else if !self.pop_calendar_back(vault) && self.view == View::Agenda {
+                    self.pending_calendar_focus = None;
                     self.row = 0;
                 }
-            }
-            KeyCode::Char('v') if self.view.uses_dates() => {
-                self.anchor = self.anchor.is_none().then_some(self.day);
-                if self.view == View::Agenda {
-                    self.row = 0;
-                }
-            }
-            KeyCode::Char('v') if self.view == View::Graph => {
-                self.graph_selection = if self.graph_selection.is_some() {
-                    None
-                } else {
-                    self.selected_document(vault).map(|id| BTreeSet::from([id]))
-                };
             }
             KeyCode::Char('x') if self.view == View::Graph => {
                 if let Some(id) = self.selected_document(vault) {
@@ -1129,32 +1824,46 @@ impl State {
                 };
                 return self.execute(Command::GraphDependencies(operation), vault);
             }
-            KeyCode::Enter if self.view == View::Graph => return self.execute(Command::Why, vault),
-            KeyCode::Enter if matches!(self.view, View::Month | View::Day) => {
-                self.switch(View::Agenda, vault);
-            }
-            KeyCode::Enter if self.view == View::Week => self.switch(View::Day, vault),
             KeyCode::PageUp if self.view == View::Week => self.change_day(-7),
             KeyCode::PageDown if self.view == View::Week => self.change_day(7),
-            KeyCode::Char('h') | KeyCode::Left if self.view == View::Timeline => {
-                self.change_day(-1);
-            }
-            KeyCode::Char('l') | KeyCode::Right if self.view == View::Timeline => {
-                self.change_day(1);
-            }
-            KeyCode::Char('h') | KeyCode::Left if self.view.uses_dates() => self.change_day(-1),
-            KeyCode::Char('l') | KeyCode::Right if self.view.uses_dates() => self.change_day(1),
-            KeyCode::Char('h') | KeyCode::Left if self.view == View::Graph => {
-                self.follow_edge(false, vault);
-            }
-            KeyCode::Char('l') | KeyCode::Right if self.view == View::Graph => {
-                self.follow_edge(true, vault);
-            }
-            KeyCode::Char('j') | KeyCode::Down => self.vertical(true, vault),
-            KeyCode::Char('k') | KeyCode::Up => self.vertical(false, vault),
+            KeyCode::Left => self.navigate(registry::CommandId::Left, vault),
+            KeyCode::Right => self.navigate(registry::CommandId::Right, vault),
+            KeyCode::Up => self.navigate(registry::CommandId::Up, vault),
+            KeyCode::Down => self.navigate(registry::CommandId::Down, vault),
             _ => {}
         }
         Continue
+    }
+
+    fn navigate(&mut self, id: registry::CommandId, vault: &Workspace) {
+        use registry::CommandId::{Down, Left, Right, Up};
+        if self.view.uses_task_workspace() {
+            let code = match id {
+                Left => KeyCode::Left,
+                Right => KeyCode::Right,
+                Up => KeyCode::Up,
+                Down => KeyCode::Down,
+                _ => return,
+            };
+            self.navigate_panes(code);
+            return;
+        }
+        if let Some(detail) = &self.calendar_detail {
+            match id {
+                Up => detail.viewport.scroll(KeyCode::Up),
+                Down => detail.viewport.scroll(KeyCode::Down),
+                _ => {}
+            }
+            return;
+        }
+        match id {
+            Left | Right if self.view.uses_dates() || self.view == View::Timeline => {
+                self.change_day(if id == Left { -1 } else { 1 });
+            }
+            Left | Right if self.view == View::Graph => self.follow_edge(id == Right, vault),
+            Up | Down => self.vertical(id == Down, vault),
+            _ => {}
+        }
     }
 
     fn vertical(&mut self, down: bool, vault: &Workspace) {
@@ -1178,13 +1887,14 @@ impl State {
                 }
             }
             View::Day | View::Agenda | View::Outline | View::Timeline | View::Inbox => {
-                let ids = self.row_ids(vault);
-                self.row = move_row(self.row, down, ids.len());
-                if let Some(&id) = ids.get(self.row) {
-                    self.document_id = Some(id);
+                if let Ok(focuses) = self.try_row_focuses(vault) {
+                    self.row = move_row(self.row, down, focuses.len());
+                    if let Some(focus) = focuses.get(self.row) {
+                        self.document_id = Some(focus.document_id());
+                    }
                 }
             }
-            View::Workflow => {}
+            View::Workflow | View::Tasks | View::Projects => {}
         }
     }
 
@@ -1264,10 +1974,18 @@ impl State {
     }
 
     fn source(&self, vault: &Workspace) -> Result<Option<PathBuf>> {
-        let Some(focus) = self.try_row_focuses(vault)?.get(self.row).copied() else {
+        let selected = if let Some(detail) = &self.calendar_detail {
+            Some(detail.focus.document_id())
+        } else if self.view.uses_task_workspace() {
+            self.pane_workspace().selected_document_id()
+        } else {
+            self.try_row_focuses(vault)?
+                .get(self.row)
+                .map(|focus| focus.document_id())
+        };
+        let Some(id) = selected else {
             return Ok(None);
         };
-        let id = focus.document_id();
         match vault {
             Workspace::Daemon { views, .. } => views.document_source(id).map(Some),
             Workspace::Local(vault) => Ok(vault.source(id).map(Path::to_owned)),
@@ -1275,6 +1993,12 @@ impl State {
     }
 
     fn selected_document(&self, vault: &Workspace) -> Option<Id> {
+        if self.view.uses_task_workspace() {
+            return self.pane_workspace().selected_document_id();
+        }
+        if let Some(detail) = &self.calendar_detail {
+            return Some(detail.focus.document_id());
+        }
         if self.view == View::Graph {
             return self
                 .graph_nodes(vault)
@@ -1286,7 +2010,9 @@ impl State {
     }
 
     fn selected_time_target(&self, vault: &Workspace, accepts_tasks: bool) -> Result<Option<Id>> {
-        let eligible = |row: &OutlineItem| row.depth == 2 || (accepts_tasks && row.depth == 1);
+        let eligible = |row: &OutlineItem| {
+            row.is_legacy_work_unit() || (accepts_tasks && row.is_legacy_task())
+        };
         if self.view == View::Outline {
             return Ok(self
                 .outline_rows(vault)?
@@ -1294,10 +2020,16 @@ impl State {
                 .filter(|row| eligible(row))
                 .map(|row| row.id));
         }
-        let Some(&focus) = self.try_row_focuses(vault)?.get(self.row) else {
+        let selected = if self.view.uses_task_workspace() {
+            self.pane_workspace().selected_document_id()
+        } else {
+            self.try_row_focuses(vault)?
+                .get(self.row)
+                .map(|focus| focus.document_id())
+        };
+        let Some(id) = selected else {
             return Ok(None);
         };
-        let id = focus.document_id();
         let eligible = match vault {
             Workspace::Daemon { .. } => vault
                 .outline_for_action()?
@@ -1322,26 +2054,86 @@ impl State {
             .clone())
     }
 
-    fn selected_project_revision(
+    fn selected_work_item_destination(
         &self,
         vault: &Workspace,
-    ) -> Option<(Id, creation::ProjectRevision)> {
-        if self.view != View::Outline {
-            return None;
+    ) -> Result<Option<creation::WorkItemDestination>> {
+        use mcbtodo_domain::WorkItemPlacement;
+
+        if self.view.uses_task_workspace() {
+            return self
+                .pane_workspace()
+                .quick_capture_destination(self.workspace_outline.as_deref().map(Vec::as_slice));
         }
-        match vault {
-            Workspace::Daemon { .. } => {
-                let rows = self.outline_rows(vault).ok()?;
-                let row = rows.get(self.row).filter(|row| row.depth == 0)?;
-                Some((
-                    row.id,
-                    creation::ProjectRevision::Daemon(row.revision.clone()),
-                ))
-            }
+        if self.view != View::Outline {
+            return Ok(None);
+        }
+        let rows = self.outline_rows(vault)?;
+        let Some(row) = rows.get(self.row) else {
+            return Ok(None);
+        };
+        let placement = if row.is_project() {
+            WorkItemPlacement::Project(row.id)
+        } else if row.work_item.is_some() || row.is_legacy_task() || row.is_legacy_work_unit() {
+            WorkItemPlacement::Parent(row.id)
+        } else {
+            anyhow::bail!("selected Outline item has no WorkItem placement metadata");
+        };
+        Ok(Some(creation::WorkItemDestination {
+            placement,
+            title: row.title.clone(),
+            revision: row.revision.clone(),
+        }))
+    }
+
+    fn selected_project(&self, vault: &Workspace) -> Result<Option<creation::TaskProject>> {
+        if self.view != View::Outline {
+            return Ok(None);
+        }
+        let rows = self.outline_rows(vault)?;
+        let Some(row) = rows.get(self.row).filter(|row| row.is_project()) else {
+            return Ok(None);
+        };
+        let revision = match vault {
+            Workspace::Daemon { .. } => creation::ProjectRevision::Daemon(row.revision.clone()),
             Workspace::Local(local) => {
-                let id = self.selected_document(vault)?;
-                project_revision_in_snapshot(local, id)
-                    .map(|revision| (id, creation::ProjectRevision::Local(revision)))
+                let Some(revision) = project_revision_in_snapshot(local, row.id) else {
+                    return Ok(None);
+                };
+                creation::ProjectRevision::Local(revision)
+            }
+        };
+        Ok(Some(creation::TaskProject {
+            id: row.id,
+            title: row.title.clone(),
+            revision,
+        }))
+    }
+
+    fn open_task_capture(&mut self, vault: &Workspace, pending: Option<PendingTaskCapture>) {
+        match self.selected_project(vault) {
+            Ok(Some(project))
+                if pending
+                    .and_then(|intent| intent.project_id)
+                    .is_none_or(|id| id == project.id) =>
+            {
+                self.message.clear();
+                self.overlay = Overlay::CreateForm(creation::Form::task(project));
+            }
+            Ok(_) => {
+                self.message = "Select a Project in Outline to capture a Task".into();
+            }
+            Err(error) if error.is::<daemon_views::OutlineLoading>() => {
+                // No row numbers survive a refresh. Keep the retained focus, if any,
+                // and resolve the target only after the active snapshot restores it.
+                self.pending_task_capture = Some(pending.unwrap_or(PendingTaskCapture {
+                    project_id: self.document_id,
+                }));
+                self.overlay = Overlay::None;
+                self.message = "Waiting for Project list · Any key cancels Task capture".into();
+            }
+            Err(error) => {
+                self.message = format!("Cannot load Projects · {error:#} · r reload");
             }
         }
     }
@@ -1349,6 +2141,8 @@ impl State {
     fn reload(&mut self, root: &Path, vault: &mut Workspace) {
         if matches!(vault, Workspace::Daemon { .. }) {
             self.refresh_daemon_views(vault);
+            self.task_workspace.invalidate();
+            self.project_workspace.invalidate();
             self.message = "Vault reloaded".into();
             return;
         }
@@ -1360,6 +2154,245 @@ impl State {
             }
             Err(error) => {
                 self.message = format!("Reload failed · {error:#}");
+            }
+        }
+    }
+
+    fn set_work_item_status(
+        &mut self,
+        root: &Path,
+        vault: &mut Workspace,
+        paths: &WorkspacePaths,
+        id: Id,
+        revision: String,
+        status: WorkItemStatus,
+    ) {
+        let before = self
+            .view
+            .uses_task_workspace()
+            .then(|| self.pane_workspace().focused_work_focus())
+            .flatten()
+            .filter(|work| work.id == id && work.revision == revision);
+        let result = undo::Mutation::Status(status).write(root, vault, paths, id, &revision);
+        if let (Some(work), Ok((new_revision, _))) = (&before, &result) {
+            if self.pane_workspace().effective_primary_pane() == task_workspace::Pane::Board {
+                self.pane_workspace_mut().focus_board_card(id, status);
+            }
+            if work.source == WorkItemSource::Native
+                && work.status.is_active()
+                && status != work.status
+                && status.can_transition_to(work.status)
+                && new_revision != &revision
+            {
+                self.undo_stack.push(undo::UndoEntry {
+                    id,
+                    title: work.title.clone(),
+                    revision: new_revision.clone(),
+                    before_revision: revision.clone(),
+                    summary: format!("{} → {}", work.status.as_str(), status.as_str()),
+                    inverse: undo::Mutation::Status(work.status),
+                });
+            }
+        }
+        self.finish_work_item_write(
+            root,
+            vault,
+            result
+                .map(|(_, synced)| synced)
+                .map_err(anyhow::Error::from),
+            status.as_str(),
+        );
+    }
+
+    fn selected_native_work_item(&mut self, vault: &Workspace) -> Option<registry::WorkFocus> {
+        let focused = if self.view.uses_task_workspace() {
+            self.pane_workspace().focused_work_focus()
+        } else if self.view == View::Outline {
+            match self.outline_rows(vault) {
+                Ok(rows) => rows.get(self.row).and_then(|row| {
+                    let item = row.work_item.as_ref()?;
+                    Some(registry::WorkFocus {
+                        id: row.id,
+                        row: self.row,
+                        title: row.title.clone(),
+                        revision: row.revision.clone(),
+                        status: item.status,
+                        source: item.source,
+                    })
+                }),
+                Err(error) => {
+                    self.message = format!("Cannot load Outline · {error:#}");
+                    return None;
+                }
+            }
+        } else {
+            None
+        };
+        focused
+            .filter(|work| work.source == WorkItemSource::Native)
+            .or_else(|| {
+                self.message =
+                    "Select a native WorkItem in Tasks, Projects or Outline first".into();
+                None
+            })
+    }
+
+    fn edit_work_item_planning(
+        &mut self,
+        root: &Path,
+        vault: &mut Workspace,
+        paths: &WorkspacePaths,
+        id: Id,
+        revision: String,
+        edit: WorkItemPlanningEdit,
+    ) {
+        let result = match vault {
+            Workspace::Daemon { .. } => {
+                mcbtodo_client::daemon_client::edit_work_item_planning(paths, id, revision, edit)
+                    .map(|(_, synced)| synced)
+                    .map_err(anyhow::Error::from)
+            }
+            Workspace::Local(local) => match VaultCommands::new(root, local.timezone())
+                .edit_work_item_planning(id, &revision, edit, true)
+            {
+                Ok(_) => Ok(true),
+                Err(WriteError::PublishedButNotSynced { .. }) => Ok(false),
+                Err(error) => Err(error.into()),
+            },
+        };
+        let label = match edit {
+            WorkItemPlanningEdit::SetEstimate { .. } => "estimate saved",
+            WorkItemPlanningEdit::ClearEstimate => "estimate cleared",
+            WorkItemPlanningEdit::SetPlan { .. } => "plan saved",
+            WorkItemPlanningEdit::ClearPlan => "plan cleared",
+        };
+        self.finish_work_item_write(root, vault, result, label);
+    }
+
+    fn edit_work_item_dependency(
+        &mut self,
+        root: &Path,
+        vault: &mut Workspace,
+        paths: &WorkspacePaths,
+        id: Id,
+        revision: String,
+        edit: WorkItemDependencyEdit,
+    ) {
+        let result = match vault {
+            Workspace::Daemon { .. } => {
+                mcbtodo_client::daemon_client::edit_work_item_dependency(paths, id, revision, edit)
+                    .map(|(_, synced)| synced)
+                    .map_err(anyhow::Error::from)
+            }
+            Workspace::Local(local) => match VaultCommands::new(root, local.timezone())
+                .edit_work_item_dependency(id, &revision, edit, true)
+            {
+                Ok(_) => Ok(true),
+                Err(WriteError::PublishedButNotSynced { .. }) => Ok(false),
+                Err(error) => Err(error.into()),
+            },
+        };
+        let label = match edit.operation {
+            DependencyOperation::Add => "prerequisite added",
+            DependencyOperation::Remove => "prerequisite absent",
+        };
+        self.finish_work_item_write(root, vault, result, label);
+    }
+
+    fn open_work_item_evidence(&mut self, vault: &Workspace, paths: &WorkspacePaths, id: Id) {
+        let result = match vault {
+            Workspace::Daemon { .. } => {
+                mcbtodo_client::daemon_client::work_item_evidence(paths, id)
+            }
+            Workspace::Local(local) => work_item_evidence_in_snapshot(local, id)
+                .ok_or_else(|| anyhow::anyhow!("WorkItem {id} was not found")),
+        };
+        match result {
+            Ok(item) => {
+                let binding = item
+                    .workflow_revision
+                    .as_ref()
+                    .map_or("None", |revision| revision.as_str());
+                let mut lines = vec![
+                    format!("WorkItem {}", item.id),
+                    format!("Workflow Binding: {binding}"),
+                ];
+                if item.evidence.is_empty() {
+                    lines.push("No recorded Evidence".into());
+                }
+                lines.extend(item.evidence.into_iter().map(|reference| {
+                    format!("Run {} · step {}", reference.run_id, reference.step_index)
+                }));
+                self.show_work_item_review(" WorkItem Evidence ", lines.join("\n"));
+            }
+            Err(error) => self.message = format!("Evidence query failed · {error:#}"),
+        }
+    }
+
+    fn open_work_item_history(&mut self, vault: &Workspace, paths: &WorkspacePaths, id: Id) {
+        let result = match vault {
+            Workspace::Daemon { .. } => mcbtodo_client::daemon_client::work_item_history(paths, id),
+            Workspace::Local(local) => local.work_item_history(id).and_then(|items| {
+                items.with_context(|| format!("Native WorkItem {id} was not found"))
+            }),
+        };
+        match result {
+            Ok(items) => {
+                let text = if items.is_empty() {
+                    "No recorded completion history".into()
+                } else {
+                    use std::fmt::Write as _;
+                    let mut text = String::new();
+                    for (index, item) in items.iter().enumerate() {
+                        let label = match item.kind {
+                            WorkItemCompletionKind::Completed => "Completed",
+                            WorkItemCompletionKind::Reopened => "Reopened",
+                        };
+                        let time = item.recorded_at.with_timezone(&vault.timezone());
+                        let _ =
+                            writeln!(text, "{}. {label}\n{}", index + 1, time.format("%F %T %:z"));
+                    }
+                    text.truncate(text.trim_end().len());
+                    text
+                };
+                self.show_work_item_review(" Completion History ", text);
+            }
+            Err(error) => self.message = format!("WorkItem history query failed · {error:#}"),
+        }
+    }
+
+    fn show_work_item_review(&mut self, title: &'static str, text: String) {
+        self.message.clear();
+        self.overlay = Overlay::WorkItemReview {
+            title,
+            viewport: Default::default(),
+            text,
+        };
+    }
+
+    fn finish_work_item_write(
+        &mut self,
+        root: &Path,
+        vault: &mut Workspace,
+        result: anyhow::Result<bool>,
+        label: &str,
+    ) {
+        match result {
+            Ok(synced) => {
+                self.reload(root, vault);
+                let result = format!("WorkItem · {label}");
+                if self.message == "Vault reloaded" {
+                    self.message = result;
+                } else {
+                    self.message = format!("{result} · {}", self.message);
+                }
+                if !synced {
+                    self.message.push_str(" · Directory sync uncertain");
+                }
+            }
+            Err(error) => {
+                self.reload(root, vault);
+                self.message = format!("WorkItem update failed · {error:#}");
             }
         }
     }
@@ -1393,19 +2426,137 @@ impl State {
 
     fn install_vault(&mut self, vault: &mut Workspace, next: Vault) {
         let preferred = self
-            .selected_focus(vault)
+            .calendar_detail
+            .as_ref()
+            .map(|detail| detail.focus)
+            .or_else(|| self.selected_focus(vault))
             .or_else(|| self.document_id.map(FocusIdentity::Document));
-        *vault = Workspace::Local(Box::new(next));
+        *vault = Workspace::Local(std::sync::Arc::new(next));
+        self.invalidate_work_query();
         *self.graph_nodes.get_mut() = None;
+        *self.displayed_work.get_mut() = None;
         self.restore_focus(vault, preferred);
     }
 
     fn refresh_daemon_views(&mut self, vault: &mut Workspace) {
         let preferred = self
-            .selected_focus(vault)
+            .calendar_detail
+            .as_ref()
+            .map(|detail| detail.focus)
+            .or_else(|| self.selected_focus(vault))
+            .or(self.pending_calendar_focus)
             .or_else(|| self.document_id.map(FocusIdentity::Document));
         vault.invalidate_daemon_views();
+        // Keep rows for the same query during watcher refresh. The observed
+        // revision still binds edits if the next reply has not arrived yet.
+        self.task_workspace.refresh();
+        self.project_workspace.refresh();
+        self.invalidate_query_overlay();
+        if matches!(self.overlay, Overlay::CommandMenu { .. }) {
+            *self.displayed_work.get_mut() = None;
+        }
         self.restore_focus(vault, preferred);
+    }
+
+    fn invalidate_work_query(&mut self) {
+        self.task_workspace.invalidate();
+        self.project_workspace.invalidate();
+        self.invalidate_query_overlay();
+    }
+
+    fn invalidate_query_overlay(&mut self) {
+        self.workspace_outline = None;
+        if let Overlay::WorkQuery(panel) = self.overlay.under_command_mut() {
+            panel.invalidate(&mut self.work_queries);
+        }
+    }
+
+    fn poll_work_query(&mut self, vault: &Workspace, paths: &WorkspacePaths) -> bool {
+        if let Overlay::WorkQuery(panel) = self.overlay.under_command_mut() {
+            panel.poll(&mut self.work_queries, vault, paths)
+        } else {
+            false
+        }
+    }
+
+    fn open_command(&mut self) {
+        self.overlay = Overlay::Command {
+            input: String::new(),
+            previous: Box::new(std::mem::take(&mut self.overlay)),
+            overflowed: false,
+        };
+    }
+
+    fn open_work_query(&mut self, request: work_query::Request) {
+        let mut panel = work_query::Panel::new(request);
+        if let Overlay::WorkQuery(previous) = &mut self.overlay {
+            panel.preserve_marks_from(previous);
+        }
+        panel.invalidate(&mut self.work_queries);
+        self.overlay = Overlay::WorkQuery(panel);
+        self.message.clear();
+    }
+
+    fn paste_command(&mut self, text: &str) {
+        if let Overlay::WorkItemEdit(form) = &mut self.overlay {
+            form.paste(text);
+            return;
+        }
+        if let Overlay::WorkQuery(panel) = &mut self.overlay
+            && let Some(form) = &mut panel.edit
+        {
+            form.paste(text);
+            return;
+        }
+        if let Overlay::Command {
+            input, overflowed, ..
+        } = &mut self.overlay
+        {
+            if text.len() <= work_query::COMMAND_LIMIT - input.len() {
+                input.push_str(text);
+            } else {
+                *overflowed = true;
+                self.message = "Paste exceeds the command input size limit".into();
+            }
+        }
+    }
+
+    fn sync_calendar_demand(&mut self, vault: &mut Workspace) -> bool {
+        let projection = if self.view == View::Agenda && self.agenda_uses_month(vault) {
+            View::Month
+        } else {
+            self.view
+        };
+        let Workspace::Daemon { timezone, views } = vault else {
+            return false;
+        };
+        let target = projection.uses_calendar().then(|| {
+            (
+                calendar::window(projection, self.day, self.selected_range()),
+                *timezone,
+            )
+        });
+        views.sync_calendar_window(target) != calendar_async::CalendarUpdate::None
+    }
+
+    fn poll_calendar(&mut self, vault: &mut Workspace) -> bool {
+        let Workspace::Daemon { views, .. } = vault else {
+            return false;
+        };
+        match views.poll_calendar() {
+            calendar_async::CalendarUpdate::None => return false,
+            calendar_async::CalendarUpdate::Redraw => return true,
+            calendar_async::CalendarUpdate::RowsChanged => {}
+        }
+        if matches!(self.view, View::Day | View::Agenda | View::Timeline) {
+            let preferred = self.pending_calendar_focus.take();
+            self.sync_row(vault, preferred);
+            if let Some(focus) = self.selected_focus(vault) {
+                self.calendar_focus = Some(focus);
+                self.document_id = Some(focus.document_id());
+            }
+        }
+        true
     }
 
     fn poll_outline(&mut self, vault: &mut Workspace) -> bool {
@@ -1425,6 +2576,9 @@ impl State {
         }
         if received_rows && let Overlay::Picker { row, .. } = &mut self.overlay {
             *row = 0;
+        }
+        if let Some(pending) = self.pending_task_capture.take() {
+            self.open_task_capture(vault, Some(pending));
         }
         true
     }
@@ -1452,13 +2606,14 @@ impl State {
         root: &Path,
         vault: &mut Workspace,
         paths: &WorkspacePaths,
-        id: Id,
+        reviewed: &Proposal,
     ) {
+        let id = reviewed.id;
         let zone = vault.timezone();
         let apply = mcbtodo_client::proposal::Queue::open(root, zone, paths)
-            .and_then(|queue| crate::proposal::apply_interactively(&queue, id));
+            .and_then(|queue| crate::proposal::apply_reviewed_interactively(&queue, reviewed));
         if let Err(error) = apply {
-            self.message = format!("Proposal apply failed · {error:#}");
+            self.message = self.proposals.failure_message("apply", &error);
             return;
         }
 
@@ -1471,11 +2626,9 @@ impl State {
         self.proposals.detail = None;
         if let Err(error) =
             self.proposals
-                .execute(root, zone, paths, proposal_review::Request::List)
+                .execute(root, zone, paths, &proposal_review::Request::List)
         {
             // The write succeeded even if the queue could not be refreshed.
-            self.proposals.rows.clear();
-            self.proposals.row = 0;
             message.push_str(&format!(" · Proposal list refresh failed · {error:#}"));
         }
         self.message = message;
@@ -1572,9 +2725,13 @@ impl State {
         };
         match command {
             settings::Command::OpenKeyboard => {
-                form.subpage = Some(settings::Subpage::Keyboard(settings::ShortcutForm::load(
-                    paths,
-                )));
+                let loaded = settings::ShortcutForm::load(paths);
+                if let Ok(shortcuts) = &loaded
+                    && let Some(error) = shortcuts.invalid_error()
+                {
+                    self.message = format!("{error:#}");
+                }
+                form.subpage = Some(settings::Subpage::Keyboard(loaded));
                 return None;
             }
             settings::Command::OpenAgents => {
@@ -1588,7 +2745,15 @@ impl State {
                 return None;
             }
             settings::Command::Reload => {
-                self.message = settings::reload_feedback(form.reload(paths));
+                let result = form.reload(paths);
+                self.message = settings::reload_feedback(result);
+                if let Some(settings::Subpage::Keyboard(Ok(shortcuts))) = &form.subpage {
+                    if let Some(error) = shortcuts.invalid_error() {
+                        self.message = format!("{error:#}");
+                    } else if shortcuts.draft.is_modal() {
+                        self.keymap = shortcuts.draft.clone();
+                    }
+                }
                 return None;
             }
             settings::Command::Save => {}
@@ -2817,6 +3982,8 @@ mod tests {
             "l Outline",
             "g Graph",
             "i Inbox",
+            "s Tasks",
+            "p Projects",
             "f Workflow",
         ] {
             press(&mut state, KeyCode::Down);
@@ -3010,8 +4177,11 @@ mod tests {
         let help = screen(&state);
         assert!(help.contains("P   Search Projects"));
         assert!(help.contains("M u m/w/d/8/l/g/f/i"));
-        assert!(help.contains("Q   Quit"));
         assert!(help.contains("R   Reload vault"));
+        state.handle(KeyEvent::new(KeyCode::End, KeyModifiers::NONE), &vault);
+        let end = screen(&state);
+        assert!(end.contains("work-item evidence"));
+        assert!(end.contains("Q   Quit"));
 
         state.overlay = Overlay::None;
         state.view = View::Workflow;

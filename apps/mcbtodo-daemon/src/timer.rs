@@ -86,7 +86,9 @@ impl Timer {
                 | Request::Edit { .. }
                 | Request::Done { .. }
                 | Request::DoneBatch { .. }
+                | Request::CalendarStream { .. }
                 | Request::Outline { .. }
+                | Request::QueryWorkItems { .. }
                 | Request::DocumentSource { .. }
                 | Request::DeadlineContext { .. }
                 | Request::SetDeadline { .. }
@@ -98,6 +100,16 @@ impl Timer {
                 | Request::ListNotifications { .. }
                 | Request::ListReminderNotifications { .. }
                 | Request::CaptureTask { .. }
+                | Request::CreateWorkItem { .. }
+                | Request::CreateScopedWorkItem { .. }
+                | Request::SetWorkItemStatus { .. }
+                | Request::EditWorkItemPlanning { .. }
+                | Request::PatchWorkItem { .. }
+                | Request::EditWorkItemDependency { .. }
+                | Request::PreviewWorkItemBatch { .. }
+                | Request::CommitWorkItemBatch { .. }
+                | Request::WorkItemEvidence { .. }
+                | Request::WorkItemHistory { .. }
                 | Request::CreateAllDayEvent { .. }
                 | Request::CreatePlannedProject { .. }
                 | Request::CreateReminder { .. }

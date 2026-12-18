@@ -174,8 +174,26 @@ impl ReviewViewport {
         text: &str,
         theme: Theme,
     ) {
-        let content = if !title.is_empty() && area.width >= 5 && area.height >= 3 {
-            let panel = theme.panel(title);
+        self.draw_with_panel(
+            frame,
+            area,
+            if title.is_empty() {
+                ratatui::widgets::Block::default()
+            } else {
+                theme.panel(title)
+            },
+            text,
+        );
+    }
+
+    pub(super) fn draw_with_panel(
+        &self,
+        frame: &mut Frame<'_>,
+        area: Rect,
+        panel: ratatui::widgets::Block<'_>,
+        text: &str,
+    ) {
+        let content = if area.width >= 5 && area.height >= 3 {
             let content = panel.inner(area);
             frame.render_widget(panel, area);
             content

@@ -24,8 +24,23 @@ When the command prompt and a shortcut or menu expose the same operation,
 dispatch a shared typed command and test both entry points. Resolve the
 active selection into explicit IDs before invoking a business operation.
 Keep the terminal input and the Daemon request independent.
+For Tasks and Projects, verify distinct List, Tree and Board selections and
+Inspector return by UUID. Repeat at 28×6, including resizing while a scrolled
+row is selected. Use a delayed WorkItem query to exercise palette and pane
+navigation. For property edits and confirmed Undo, compare record bytes after
+an external revision change and check the visible failure feedback.
 For `:create` and the Create menu, exercise form submission to verify that
 both inputs carry the same selected dates or Project identity and revision.
+
+For WorkItem planning and Evidence, exercise the selected Outline row through
+the command prompt in both explicit Vault and default-daemon PTYs. Check the
+estimate display, set and clear one plan, open and dismiss the Evidence panel,
+then confirm the same UUID and the updated fields from a fresh CLI process.
+
+Exercise `:work-item history` after capture, plan, complete, reopen, and
+complete again. Confirm both completions and the intervening reopen in order
+and with the Vault timezone offset. Repeat after restarting the terminal and
+the default Daemon, including a narrow `NO_COLOR` terminal.
 
 Keep domain identity and occurrence identity distinct. A repeated calendar row
 must retain the selected object and occurrence date/time. Shared screen data may
@@ -130,17 +145,43 @@ Use F6 to edit the selected provider endpoint. Cover cancellation, invalid paths
 and comment-only conflicts. Exercise the route with the saved policy reader
 and check the other provider and exact revision grants.
 
-Use the same rule for the proposal queue. Project empty, list, pending detail
-and read-only detail states before rendering. Keep the primary actions and
-return visible in the compact pending footer. Test that empty and read-only
-states only advertise the actions that apply to their content.
+Use the same rule for the proposal queue. Project unavailable, empty, list and
+detail states before rendering. Keep eligible decisions and return visible in
+compact and normal detail footers. Pending details offer both decisions.
+An Applying workflow publication offers approval with confirmation. Other
+Applying and terminal details are read-only.
 Exercise `:proposal refresh` and `:proposal review` through the command
 prompt and compare them with `r` and Enter. Exercise `:proposal approve` and
 `:proposal reject` from a displayed pending detail and compare them with `a`
-and `x`. At 24×5, keep the selected proposal and command input visible
+and `x`. Route proposal commands (`proposal.open`, `proposal.refresh`,
+`proposal.review`, `proposal.approve`, `proposal.reject`), common navigation/app
+actions, views, menus, creation entries, timer controls, and Outline native
+WorkItem lifecycle/Evidence commands (`work.complete`, `work.reopen`,
+`work.cancel`, `work.evidence`) through the TUI command registry. Use the shared
+eligibility rules and modal keymap bindings for shortcuts, multi-key sequences,
+Space menus, command-line aliases, footer hints, dynamic Help, the `F4` context
+menu, and the toggleable `F5` Command Palette (`palette = true|false`). Keep
+forms, pickers, confirmations, and the command prompt owning their local input
+state, and reject `[keys.insert]`/`[keys.command]` plus prefix, duplicate, and
+reserved-key conflicts with exact diagnostics while keeping legacy `[keys]`
+files readable and editable. Context menus and the Command Palette own input
+until Esc or a fresh Enter, and revalidate the captured anchor (context, view,
+source, proposal UUID/snapshot, or WorkItem UUID/revision) on activation.
+At 24×5, keep the selected proposal and command input visible
 together. Verify that Esc restores the same preview, a list command issued
 from a detail does not act on the row behind it, and a held Enter does not
 repeat a decision.
+In the PTY smoke, corrupt an unrelated record after opening a populated list.
+Check that the unavailable list hides old rows and disables both Enter and
+`:proposal review`. Remove the corrupt record, retry, and review the same
+UUID at its new row. In compact and normal PTYs, check that neither reject
+entry point acts on an Applying workflow snapshot. Confirm approval and
+verify the published revision against the reviewed snapshot.
+In the PTY smoke, replace the proposal under the same UUID after the detail
+opens and, for approval, again as a separate case while confirmation is
+waiting. Verify both entry points report a conflict and require a new review
+without writing the queue or Vault. Verify that both decisions work after
+opening the current record and that approval still requires typing `apply`.
 Wrap proposal detail at grapheme boundaries by default. At 24×5, test that
 Page Down reaches the continuation of a mixed-language line, End reveals the
 last content row, and Home restores the first row. Preserve unwrapped
@@ -193,6 +234,16 @@ grid and the compact list, the detailed cell line and the focused list row.
 Test simultaneous busy and deadline entries without a Vault. At compact
 sizes, check that the same selected date remains visible inside the panel.
 
+Replay Month home at 100×30 and 110×52 against a temporary explicit Vault
+and an isolated Linux Daemon. Check the active keymap in the date bar,
+day/week/month switches at the same date, and the selected day's grouped
+agenda. Check Unicode and date markers in default, high-contrast, and
+`NO_COLOR` output. Use `calendar.open` and `calendar.pane` through the
+registry. Select the second occurrence, open Detail, resize to 28×6 and
+back, then verify the stable occurrence, focused row, and return targets.
+Cover overlay dismissal, selection cancellation, the #49 return stack, and
+the complete keyboard sequence at 28×6.
+
 Week projects the selected hour and occurrence title. Verify daily counts
 and the focused preview at 42×18. At 24×5 in monochrome, keep the preview
 beside the selected date, check Chinese alignment and the right border, and
@@ -204,6 +255,19 @@ span and source across a month boundary. When projection exceeds the
 per-rule bound, show the reason in a 24×5 buffer and leave navigation
 available. Compare snapshot source paths and revisions for watch refresh
 so an edit to a recurring template is detected regardless of the active view.
+On the default Linux Vault route, accept a Month result only after all
+Calendar chunks arrive. Use the [large-Vault acceptance](../../benchmarks/calendar-month/REPORT.md)
+to verify complete ordered rows, mixed-client behavior, and Day, Week, and
+Month navigation against a real Daemon.
+In an isolated Linux PTY, hold a Month response and open Agenda at the
+selected date. Verify the exact dated occurrence before and after releasing
+the held response. Replay with a held response and confirm `q` exits cleanly
+within 250 ms while the relay still holds it. Measure first navigation feedback
+and complete data arrival separately. In both connected and standalone modes,
+check that Esc restores the date and focused occurrence across a resize to
+28×6. Exercise timezone and Vault invalidation, rapid navigation, and retry
+after a connection error.
+
 For a timed recurring event during a DST fold, show both offsets when
 the local end time precedes the local start time. Check that Day and Agenda
 retain the same occurrence through reload and resolve it to the template.
@@ -278,6 +342,11 @@ help text.
 For Linux default-Vault Task capture and Project, Deadline, all-day event,
 one-time reminder, and time block creation, exercise the Daemon path with
 `cargo xtask smoke-systemd`. Keep the draft open when the service is absent.
+Send the first Outline and Task capture keys as one PTY write. With a delayed
+Outline response, check that input remains responsive. Verify that pending
+capture uses the restored Project UUID after reordering, displays the Project
+from that response, and submits its revision. Dismiss the request on further
+input and require a new selection if the original Project disappears.
 After an ambiguous response, report the submitted UUID and, for time blocks,
 the submitted interval. Require the user to check the Vault before retrying.
 Check that stale WorkUnit revisions are rejected and a successful save focuses
@@ -311,6 +380,84 @@ For [structural patches](../../docs/vault-plans.md), check insertion, removal,
 reparenting, rename, shifted rows and a stale UUID at the old index.
 Reapply the retained transition from another client and compare a fresh view.
 
+For WorkItem capture, exercise CLI and TUI in both the explicit external Vault
+PTY smoke and the systemd PTY smoke. Cover independent and Project trees,
+legacy Task and WorkUnit parents, a leaf at depth six, and focus after saving
+or searching for a UUID. Match UUID and revision to the persisted Markdown on
+reopen, and compare the original fixture Markdown bytes. Stop the transient
+service to check that default CLI creation requires the Daemon. After restart,
+check the restored view and captured rows.
+
+For native WorkItem lifecycle, use the selected Outline row and its displayed
+revision for `:work-item complete`, `:work-item reopen`, and
+`:work-item cancel`. Refresh the row after the write and preserve UUID focus.
+Exercise both PTY routes with a dependent item and a fresh CLI UUID lookup.
+Check that completion unblocks the dependent, reopening reblocks it, and
+cancellation leaves the prerequisite unsatisfied. Test stale and invalid
+writes against the same fixture and verify the v1 completion journal.
+
+For `:work-query`, run `cargo xtask smoke-work-query` after building the
+CLI and Daemon. Compare ordered UUIDs and group placement in local and
+connected PTYs against the same frozen CLI and MCP requests. Check the
+28×6 layout, empty results, and explicit errors when the service is absent.
+Keep bracketed paste scoped to the command prompt. A rejected oversized input
+must never submit its retained prefix. For refreshes, discard responses from
+older generations, keep the selected UUID when it remains present, and apply
+the minute refresh only to queries that use the live clock.
+
+For native WorkItem dependency editing, create native items in different
+Projects through CLI and TUI. Exercise `:work-item add-dependency` and
+`:work-item remove-dependency` from Outline on explicit Vault and temporary
+default Daemon PTYs. Confirm both blocked and ready rows appear after writes,
+that the UUID remains focused, and that a reopened session reads the same
+revision as CLI. Check reverse cycles, stale target revisions and invalid
+prerequisite UUIDs against the original Markdown files. Cover mixed schema
+prerequisites and compare the legacy bytes and completion events.
+
+The same smoke covers `:saved-view`. Save from the query panel, close and
+relaunch the TUI under the same home, then reopen by ID and through the
+28×6 monochrome picker. Compare the frozen CLI and PTY results for sorting,
+groups and missing estimates on both query routes. Verify that a CLI
+concurrent update triggers a conflict in the open TUI and that reopening
+allows a retry. Exercise invalid config and permissions, a missing ID and a
+referenced Project UUID that no longer exists. Compare Vault file and
+directory inventories before and after these operations.
+
+The same smoke compares ordered UUIDs for `query --search` and `:work-search`
+through both Vault routes and opens a search with `/`. Enter the selected
+query row's property form. Verify single-save changes to every native field
+and a reopened editor in a monochrome 28×6 PTY. Change that item through the
+CLI while keeping the form open and confirm the stale save retains the
+draft. Reopen the refreshed row and check the winning value. Exercise a v1
+Task edit and an unsupported mixed patch. Stop the Daemon during editing
+and confirm the error and retained draft.
+
+The same smoke exercises multi-select batch operations (including cross-filter
+selection), structural moves, and recovery through both external and Daemon
+routes on copies of the mixed fixture. Mark rows with `Space`, preview
+`:work-batch patch`, verify UUIDs and changes with zero writes, cancel with
+`Esc`, trigger a concurrent CLI edit to confirm stale rejection in both PTY and
+CLI, then retry cleanly after a fresh query while preserving v1 schemas. Also
+mark item A under filter A, switch to disjoint filter B, verify visible
+hidden-mark counts (`1 marked (1 hidden)` / `2 marked (1 hidden)`) and `c clear`,
+preview both UUIDs with their original observed revisions and diffs, confirm an
+external edit to hidden item A rejects confirmation with zero writes without
+silently updating its revision, clear marks with `c`, then re-mark across A/B
+and publish both. Reject cycle, wrong-Project, and archived moves/patches with
+zero writes; confirm a subtree move updates descendant inherited Project without
+touching descendant files; and verify `:work-batch restore` and CLI undo-cancel
+preserve UUID, references, Evidence, and Markdown body byte-exact and remain
+visible after reopening a fresh PTY.
+
+For native WorkItem dependency editing, create native items in different
+Projects through CLI and TUI. Exercise `:work-item add-dependency` and
+`:work-item remove-dependency` from Outline on explicit Vault and temporary
+default Daemon PTYs. Confirm both blocked and ready rows appear after writes,
+that the UUID remains focused, and that a reopened session reads the same
+revision as CLI. Check reverse cycles, stale target revisions and invalid
+prerequisite UUIDs against the original Markdown files. Cover mixed schema
+prerequisites and compare the legacy bytes and completion events.
+
 ## Verification
 
 Exercise [dependency navigation](../../docs/tui-daily.md) with a pending
@@ -320,6 +467,14 @@ same Daemon and a private temporary home. Check that returning to the agenda
 restores the selected occurrence. Compare auto-refresh after a batch with R.
 
 Run focused TUI tests and the complete workspace checks.
+
+For joint acceptance, use the fixed release candidate and the deterministic
+large Vault. Compare key-to-visible feedback, settled data, and projection plus
+draw separately. Record the PTY dimensions, backend, sample sizes, and raw
+timings. Replay through a relay that holds actual replies to verify that input
+stays responsive during reads. See the
+[Phase 3 joint acceptance](../../evidence/phase3-joint-acceptance/report.md)
+for the commands and the 50 ms input and 16.7 ms render measurements.
 
 ```sh
 cargo test --locked -p mcbtodo-tui --lib tui::

@@ -1,0 +1,158 @@
+[
+  {
+    "view": "Day",
+    "condition": null,
+    "operation": null,
+    "columns": 28,
+    "rows": 6,
+    "attempted": 100,
+    "outcomes": {
+      "ok": 100
+    },
+    "eligible": 100,
+    "upstream_readable": 0,
+    "load1_min": 2.94,
+    "load1_max": 2.94,
+    "total": {
+      "min_ms": 0.122237,
+      "median_ms": 0.126285,
+      "p95_ms": 0.131181,
+      "max_ms": 0.134077
+    },
+    "projection": {
+      "min_ms": 0.033951,
+      "median_ms": 0.034655,
+      "p95_ms": 0.035071,
+      "max_ms": 0.038719
+    },
+    "draw": {
+      "min_ms": 0.085166,
+      "median_ms": 0.089126,
+      "p95_ms": 0.094126,
+      "max_ms": 0.097054
+    },
+    "model_drop": {
+      "min_ms": 0.002368,
+      "median_ms": 0.002464,
+      "p95_ms": 0.002544,
+      "max_ms": 0.002576
+    }
+  },
+  {
+    "view": "Day",
+    "condition": null,
+    "operation": null,
+    "columns": 100,
+    "rows": 30,
+    "attempted": 100,
+    "outcomes": {
+      "ok": 100
+    },
+    "eligible": 100,
+    "upstream_readable": 0,
+    "load1_min": 2.94,
+    "load1_max": 2.94,
+    "total": {
+      "min_ms": 0.189612,
+      "median_ms": 0.1941875,
+      "p95_ms": 0.200811,
+      "max_ms": 0.203964
+    },
+    "projection": {
+      "min_ms": 0.034287,
+      "median_ms": 0.035071,
+      "p95_ms": 0.035936,
+      "max_ms": 0.039407
+    },
+    "draw": {
+      "min_ms": 0.151677,
+      "median_ms": 0.1565805,
+      "p95_ms": 0.163229,
+      "max_ms": 0.165917
+    },
+    "model_drop": {
+      "min_ms": 0.00248,
+      "median_ms": 0.002592,
+      "p95_ms": 0.002656,
+      "max_ms": 0.002704
+    }
+  },
+  {
+    "view": "Outline",
+    "condition": null,
+    "operation": null,
+    "columns": 28,
+    "rows": 6,
+    "attempted": 100,
+    "outcomes": {
+      "ok": 100
+    },
+    "eligible": 100,
+    "upstream_readable": 0,
+    "load1_min": 3.26,
+    "load1_max": 3.26,
+    "total": {
+      "min_ms": 4.500206,
+      "median_ms": 4.679979,
+      "p95_ms": 5.049107,
+      "max_ms": 6.738574
+    },
+    "projection": {
+      "min_ms": 1.006762,
+      "median_ms": 1.065081,
+      "p95_ms": 1.249621,
+      "max_ms": 2.729605
+    },
+    "draw": {
+      "min_ms": 2.83197,
+      "median_ms": 2.9021455,
+      "p95_ms": 3.136268,
+      "max_ms": 3.434213
+    },
+    "model_drop": {
+      "min_ms": 0.641922,
+      "median_ms": 0.649986,
+      "p95_ms": 0.741648,
+      "max_ms": 0.836206
+    }
+  },
+  {
+    "view": "Outline",
+    "condition": null,
+    "operation": null,
+    "columns": 100,
+    "rows": 30,
+    "attempted": 100,
+    "outcomes": {
+      "ok": 100
+    },
+    "eligible": 100,
+    "upstream_readable": 0,
+    "load1_min": 2.94,
+    "load1_max": 3.26,
+    "total": {
+      "min_ms": 4.567389,
+      "median_ms": 4.7289055,
+      "p95_ms": 5.122929,
+      "max_ms": 5.610871
+    },
+    "projection": {
+      "min_ms": 1.016299,
+      "median_ms": 1.080129,
+      "p95_ms": 1.278885,
+      "max_ms": 1.717435
+    },
+    "draw": {
+      "min_ms": 2.882546,
+      "median_ms": 2.9618715,
+      "p95_ms": 3.238618,
+      "max_ms": 3.442549
+    },
+    "model_drop": {
+      "min_ms": 0.642818,
+      "median_ms": 0.664137,
+      "p95_ms": 0.764527,
+      "max_ms": 0.868189
+    }
+  }
+]

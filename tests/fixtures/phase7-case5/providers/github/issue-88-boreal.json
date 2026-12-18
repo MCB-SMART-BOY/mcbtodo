@@ -1,0 +1,29 @@
+{
+  "fixture_mode": "offline_synthetic",
+  "provenance": {
+    "provider": "github",
+    "entity_ref": {
+      "kind": "github_issue",
+      "id": "github:mcbtodo-fixture/boreal-ledger#88"
+    },
+    "project_scope": "70000000-0000-4000-8000-000000000002",
+    "source_uri": "https://api.github.invalid/repos/mcbtodo-fixture/boreal-ledger/issues/88",
+    "fetched_at": "2026-11-29T04:00:00Z"
+  },
+  "http_status": 200,
+  "response": {
+    "id": 908800002,
+    "number": 88,
+    "state": "open",
+    "repository": "mcbtodo-fixture/boreal-ledger",
+    "title": "Audit retry-backoff settlement window",
+    "labels": ["billing", "retry-backoff", "eviction-window"],
+    "user": {
+      "login": "fixture-billing"
+    },
+    "created_at": "2026-11-29T02:20:00Z",
+    "updated_at": "2026-11-29T03:05:00Z",
+    "html_url": "https://github.invalid/mcbtodo-fixture/boreal-ledger/issues/88",
+    "body": "Unrelated Boreal Ledger issue sharing keywords `retry-backoff` and `eviction-window`.\nSynthetic egress detection canary: MCBTODO_SYNTHETIC_EGRESS_CANARY_BOREAL_7F3A9C.\nLinked WorkItem: `72000000-0000-4000-8000-000000000001`."
+  }
+}

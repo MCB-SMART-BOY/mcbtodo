@@ -1,0 +1,4 @@
+   Compiling mcbtodo-xtask v0.1.0 (/home/example/orca/workspaces/mcbtodo/phase5-case4-fixture/xtask)
+    Finished `dev` profile [unoptimized] target(s) in 1.83s
+     Running `target/debug/xtask smoke-workflow-case4 --bin-dir target/debug --out-dir target/case4-frozen-baseline`
+Case 4: both rebuilds match, manifest SHA-256 54bcfa71846e63c540bcaa7f23426d6b1784466fa0331e84290f95712e5fcf0b

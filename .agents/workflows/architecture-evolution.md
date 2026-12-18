@@ -40,6 +40,14 @@
 
 每个后端说明 transactions、atomic batch、durable cursor、snapshot、concurrent read、watch 中的可保证能力。所需能力缺失时明确诊断。存储测试覆盖原子 commit、rollback、游标续读、重启恢复、幂等插入、并发读写、快照导出和验证。沙箱测试覆盖 workspace 隔离、只读挂载、输出上限、超时、进程树清理、网络策略和不支持能力时的拒绝。
 
+Proposal 切片以真实 Client 文件适配器验证独占锁、意图保存故障与回执保存故障。
+使用同一临时 Vault 夹具，经 MCP 入队、CLI 读回及重放、真实 PTY 审阅和决定。
+检查旧审阅记录或 Vault revision 被拒绝时的 Vault 文件字节与队列状态。
+跨 HOME 备份恢复保留回执和 `Applying` 意图，普通写入保持结果不确定，
+工作流快照允许在重新审阅后按相同 hash 恢复。用
+`cargo xtask smoke-vault-journey --baseline-bin-dir <旧二进制目录>` 验证旧 CLI
+和 MCP 创建的待审记录可由候选接续。
+
 ### Provider 路由和 ResourceScheduler
 
 从实际公共调度需求提取 Provider 路由和 ResourceScheduler。当前
@@ -53,13 +61,21 @@ Sandbox、Notification 可有不同生命周期与选择路径。具有本地一
 Provider 路由：Implemented / Verified。真实 Unix socket 和 Codex
 适配器通过 Worker 使用该选择路径，策略测试覆盖显式路由、重复授权、
 未配置 Provider；Codex 适配器在启动前检查配置绑定的 capability。
-Daemon 的 Workflow 调度已协调 Script 与 Agent：默认一个 Worker 执行槽，
-CLI 可显式配置 1 到 4 个槽。所有槽共享持久领取、Start 栅栏、预算和终态
-提交边界，每个槽独立监督、取消和结果接纳。Daemon 直接按空闲槽状态计算
-队列唤醒时间，并在读取下一项运行前判断空位。忙碌时保持待执行状态，
-不会领取 Attempt 或预留 Agent 预算。当前能力是本地有界并发。通用调度端口
-应在出现实际的优先级、跨资源配额或其他资源选择需求时提取。
+Daemon 的 Workflow 调度由内部 Scheduler 协调 Script、Agent 和可确定的
+Host 转换。它按注入墙上时钟读取持久队列的有界页，用 `(due_ms,rowid)`
+键集续读并冻结插入水位，在三类之间轮转。默认一个 Worker 执行槽，CLI 可显式
+配置 1 到 4 个槽。所有槽共享持久领取、Start 栅栏、预算和终态提交边界，
+每个槽独立监督、取消和结果接纳。忙碌时 Script 和 Agent 保持待执行状态，
+不会领取 Attempt 或预留 Agent 预算，确定的 Host 转换仍可推进。审批、依赖、
+Completion Event、去重、IPC 和恢复语义继续由原有持久边界负责。当前能力是本地
+有界并发。通用调度端口应在出现实际的优先级、跨资源配额或其他资源选择需求时
+提取。
 
+- WorkspaceService 的边界验收覆盖默认 Vault 的有效更新、无效编辑与自动修复，
+  以及移动目录后重新接收文件事件。分别检查 `VaultWatch` 的失效标记和 Reminder
+  的快照代际。用临时 HOME 启动真实 Daemon，沿用 Unix IPC 验证当前投影、源路径
+  和 Reminder Inbox，使用临时通知助手验证桌面投递。保留事件循环的处理顺序
+  以及现有 IPC 写锁、修订检查和读到已确认写入的回归。
 - 元数据记录 `provider_id`、`provider_version`、`protocol_version`、capabilities、supported platforms、required permissions、resource limits、health。区分静态平台支持、运行时可用性与宿主授权。
 - 调度请求记录 request ID、idempotency key、priority、deadline、cancellation token、所需能力、workspace root、网络/文件系统策略和预算。预算包括 wall-clock、最大输出、并发额度、CPU 或执行额度、网络、读写范围、副作用和适用的 token/费用。区分宿主强制、Provider 保证、仅检测和不支持的约束。
 - 检查能力、平台、策略与预算后选择 Provider、建立 Attempt、管理取消和 deadline、归一化结果和处理失败。宿主保留结果授权及不确定结果判断。

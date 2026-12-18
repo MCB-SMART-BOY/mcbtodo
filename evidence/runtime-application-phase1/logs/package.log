@@ -1,0 +1,5 @@
+command: cargo xtask package --bin-dir target/debug --out-dir target/phase1-package
+    Finished `dev` profile [unoptimized] target(s) in 0.04s
+     Running `target/debug/xtask package --bin-dir target/debug --out-dir target/phase1-package`
+/home/example/orca/workspaces/mcbtodo/runtime-joint-acceptance/target/phase1-package/mcbtodo-linux-aarch64.tar.gz
+exit=0

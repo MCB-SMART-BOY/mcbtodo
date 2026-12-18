@@ -19,7 +19,7 @@ use std::{
 
 // Bump for parser, document interpretation or encoding changes, even if
 // Cargo's package version is unchanged. No migration for derived data.
-const FORMAT: &[u8] = b"mcbtodo/typed-documents/3";
+const FORMAT: &[u8] = b"mcbtodo/typed-documents/4";
 const MAX_BYTES: usize = 256 << 20;
 const DELTA: &str = "changes.bin";
 const FILE: &str = "documents.bin";
@@ -106,6 +106,9 @@ fn encode(out: &mut Vec<u8>, (title, meta): &Parsed) -> Result<()> {
     match meta {
         Metadata::Project(d) => save!(d),
         Metadata::Task(d) => save!(d),
+        Metadata::WorkItem(d) => save!(d),
+        Metadata::WorkSchedule(d) => save!(d),
+        Metadata::TimeBlock(d) => save!(d),
         Metadata::Unit(d) => save!(d),
         Metadata::Reminder(d) => save!(d),
         Metadata::Event(d) => save!(d),
@@ -124,6 +127,9 @@ fn decode(kind: Kind, bytes: &[u8]) -> Result<Parsed> {
     Ok(match kind {
         Kind::Project => load!(Project),
         Kind::Task => load!(Task),
+        Kind::WorkItem => load!(WorkItem),
+        Kind::WorkSchedule => load!(WorkSchedule),
+        Kind::TimeBlock => load!(TimeBlock),
         Kind::Unit => load!(Unit),
         Kind::Reminder => load!(Reminder),
         Kind::Event => load!(Event),

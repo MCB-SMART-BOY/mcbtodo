@@ -159,6 +159,7 @@ mod tests {
     fn row(id: u128, date: u32) -> CalendarItem {
         let day = NaiveDate::from_ymd_opt(2026, 12, date).unwrap();
         CalendarItem {
+            occurrence_key: None,
             id: Id::from_u128(id),
             title: "同名".into(),
             kind: CalendarKind::TimeBlock,

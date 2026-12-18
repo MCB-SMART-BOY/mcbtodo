@@ -33,6 +33,7 @@ fn outline(index: usize, revision: &str) -> ViewRow {
     ViewRow::Outline {
         index,
         item: OutlineItem {
+            work_item: None,
             id: ID,
             title: "A".into(),
             source_path: "a.md".into(),
@@ -47,6 +48,7 @@ fn outline(index: usize, revision: &str) -> ViewRow {
 
 fn calendar(title: String) -> ViewRow {
     ViewRow::Calendar(CalendarItem {
+        occurrence_key: None,
         id: ID,
         title,
         busy: false,

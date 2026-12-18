@@ -1,0 +1,255 @@
+{
+  "timestamp": "2026-11-28T07:12:49.042Z",
+  "dataset": {
+    "seed": "mcbtodo-section18-native-workitems-v1",
+    "total_work_items": 10244,
+    "normalized_tree_sha256": "8e7d8daa9e7fc7a8c9518815ffa25e7cbcf94472e5475275e75c22e63105046d",
+    "work_items_uuid_sha256": "ff9003731be3bb613b558aa37b329b17aca56bedd989e9bdb7aa5b7a326b687f",
+    "needle_uuid_sha256": "7936c2940c2a397358beb578bee724e377bee92f3d6fa65430161184710954a4"
+  },
+  "clock": {
+    "timezone": "Asia/Shanghai",
+    "as_of": "2027-02-05T02:00:00Z"
+  },
+  "index_build": {
+    "max_ms": 149.628,
+    "min_ms": 145.459,
+    "p50_ms": 146.282,
+    "p95_ms": 149.352,
+    "samples": 20
+  },
+  "queries": [
+    {
+      "has_more": false,
+      "ipc": {
+        "max_ms": 158.436,
+        "min_ms": 155.456,
+        "p50_ms": 156.432,
+        "p95_ms": 157.927,
+        "samples": 30
+      },
+      "kind": "query_summary",
+      "page_bytes": 5365,
+      "query": "preset_today",
+      "result_rows": 10,
+      "warm": {
+        "max_ms": 1.554,
+        "min_ms": 1.495,
+        "p50_ms": 1.508,
+        "p95_ms": 1.54,
+        "samples": 100
+      },
+      "page_sha256": "189155fda5a4e680db38415abe862e9dfd7e45693a20d18d898801ceaaa0040b",
+      "cli_daemon": {
+        "samples": 20,
+        "min_ms": 161.915,
+        "p50_ms": 168.164,
+        "p95_ms": 183.302,
+        "max_ms": 184.701
+      }
+    },
+    {
+      "has_more": false,
+      "ipc": {
+        "max_ms": 173.509,
+        "min_ms": 155.726,
+        "p50_ms": 156.973,
+        "p95_ms": 173.295,
+        "samples": 30
+      },
+      "kind": "query_summary",
+      "page_bytes": 3514,
+      "query": "preset_overdue",
+      "result_rows": 7,
+      "warm": {
+        "max_ms": 3.675,
+        "min_ms": 1.475,
+        "p50_ms": 1.491,
+        "p95_ms": 2.93,
+        "samples": 100
+      },
+      "page_sha256": "21b0c3189b48b70e3598944f2c3ca9cb052e127a3cd4e5b547ffb9c8ec221193",
+      "cli_daemon": {
+        "samples": 20,
+        "min_ms": 162.404,
+        "p50_ms": 170.013,
+        "p95_ms": 186.004,
+        "max_ms": 189.178
+      }
+    },
+    {
+      "has_more": true,
+      "ipc": {
+        "max_ms": 181.892,
+        "min_ms": 157.407,
+        "p50_ms": 161.763,
+        "p95_ms": 177.437,
+        "samples": 30
+      },
+      "kind": "query_summary",
+      "page_bytes": 20090,
+      "query": "preset_next",
+      "result_rows": 50,
+      "warm": {
+        "max_ms": 1.642,
+        "min_ms": 1.57,
+        "p50_ms": 1.588,
+        "p95_ms": 1.615,
+        "samples": 100
+      },
+      "page_sha256": "a7e7a290475a09d56fe2059c70bacd14a9b39fadbdc4e6f47d81122f685f3bde",
+      "cli_daemon": {
+        "samples": 20,
+        "min_ms": 162.611,
+        "p50_ms": 172.988,
+        "p95_ms": 185.961,
+        "max_ms": 188.417
+      }
+    },
+    {
+      "has_more": true,
+      "ipc": {
+        "max_ms": 177.52,
+        "min_ms": 157.715,
+        "p50_ms": 162.327,
+        "p95_ms": 177.422,
+        "samples": 30
+      },
+      "kind": "query_summary",
+      "page_bytes": 25016,
+      "query": "preset_waiting",
+      "result_rows": 50,
+      "warm": {
+        "max_ms": 1.763,
+        "min_ms": 1.671,
+        "p50_ms": 1.69,
+        "p95_ms": 1.716,
+        "samples": 100
+      },
+      "page_sha256": "497500f332f69f1ca883a6769fa6e33fa0ee7e1ff184f2cbff5cb1d624c9a31f",
+      "cli_daemon": {
+        "samples": 20,
+        "min_ms": 162.245,
+        "p50_ms": 169.374,
+        "p95_ms": 184.576,
+        "max_ms": 184.72
+      }
+    },
+    {
+      "has_more": true,
+      "ipc": {
+        "max_ms": 178.128,
+        "min_ms": 155.988,
+        "p50_ms": 157.996,
+        "p95_ms": 174.86,
+        "samples": 30
+      },
+      "kind": "query_summary",
+      "page_bytes": 22357,
+      "query": "preset_completed",
+      "result_rows": 50,
+      "warm": {
+        "max_ms": 1.627,
+        "min_ms": 1.576,
+        "p50_ms": 1.593,
+        "p95_ms": 1.612,
+        "samples": 100
+      },
+      "page_sha256": "b3908211c03881df04ffe29ffef725db4695815a7ee362b4e53c30ff5a4c582b",
+      "cli_daemon": {
+        "samples": 20,
+        "min_ms": 162.78,
+        "p50_ms": 169.637,
+        "p95_ms": 185.938,
+        "max_ms": 187.325
+      }
+    },
+    {
+      "has_more": true,
+      "ipc": {
+        "max_ms": 176.338,
+        "min_ms": 158.185,
+        "p50_ms": 161.653,
+        "p95_ms": 176.256,
+        "samples": 30
+      },
+      "kind": "query_summary",
+      "page_bytes": 25138,
+      "query": "project_harbor_open",
+      "result_rows": 50,
+      "warm": {
+        "max_ms": 1.681,
+        "min_ms": 1.62,
+        "p50_ms": 1.642,
+        "p95_ms": 1.67,
+        "samples": 100
+      },
+      "page_sha256": "e59681a393552b77fd9138027ca5d48d5f93c9716b6aa661cadcc6a0c79a3e8c",
+      "cli_daemon": {
+        "samples": 20,
+        "min_ms": 160.595,
+        "p50_ms": 169.137,
+        "p95_ms": 184.431,
+        "max_ms": 184.58
+      }
+    },
+    {
+      "has_more": false,
+      "ipc": {
+        "max_ms": 180.135,
+        "min_ms": 158.209,
+        "p50_ms": 160.711,
+        "p95_ms": 178.694,
+        "samples": 30
+      },
+      "kind": "query_summary",
+      "page_bytes": 16814,
+      "query": "text_search_needle",
+      "result_rows": 40,
+      "warm": {
+        "max_ms": 3.687,
+        "min_ms": 3.469,
+        "p50_ms": 3.502,
+        "p95_ms": 3.537,
+        "samples": 100
+      },
+      "page_sha256": "ea97bc08e93168a2c6749ee40972faa2bdaf3b7bf1a124876567da0ee0566096",
+      "cli_daemon": {
+        "samples": 20,
+        "min_ms": 165.824,
+        "p50_ms": 181.978,
+        "p95_ms": 188.312,
+        "max_ms": 190.122
+      }
+    },
+    {
+      "has_more": true,
+      "ipc": {
+        "max_ms": 175.683,
+        "min_ms": 156.081,
+        "p50_ms": 159.968,
+        "p95_ms": 175.247,
+        "samples": 30
+      },
+      "kind": "query_summary",
+      "page_bytes": 24605,
+      "query": "grouped_open_hot",
+      "result_rows": 50,
+      "warm": {
+        "max_ms": 1.678,
+        "min_ms": 1.616,
+        "p50_ms": 1.636,
+        "p95_ms": 1.664,
+        "samples": 100
+      },
+      "page_sha256": "60e052de0cfb8a4b1b854ec0724008341f8eeb61ffeb21460da6ba1ea4a7a0db",
+      "cli_daemon": {
+        "samples": 20,
+        "min_ms": 162.548,
+        "p50_ms": 169.063,
+        "p95_ms": 187.409,
+        "max_ms": 198.808
+      }
+    }
+  ]
+}

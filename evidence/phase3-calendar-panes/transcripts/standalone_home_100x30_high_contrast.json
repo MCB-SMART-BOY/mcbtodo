@@ -1,0 +1,99 @@
+[
+  {
+    "offset": 0,
+    "cols": 100,
+    "rows": 30,
+    "argv": [
+      "/home/example/orca/workspaces/mcbtodo/phase3-calendar-panes/target/debug/mcbtodo",
+      "--vault",
+      "/tmp/mcbtodo-cal-standalone-f3sit59e/vault",
+      "--timezone",
+      "Asia/Shanghai",
+      "tui",
+      "--date",
+      "2026-11-29"
+    ]
+  },
+  {
+    "offset": 4412,
+    "frame_contains": [
+      "2026-11-29 Sun",
+      "[t Today]",
+      "[Month(m)]",
+      ">[29*]",
+      "今日站会 Standup",
+      "跨月里程碑 Review",
+      "Tasks & Due",
+      "核对未定时任务",
+      "Ongoing"
+    ]
+  },
+  {
+    "offset": 4412,
+    "keys": "hhhh"
+  },
+  {
+    "offset": 6195,
+    "frame_contains": [
+      ">25*",
+      "[29*]",
+      "校园活动 Campus",
+      "2026-11-25 Wed"
+    ]
+  },
+  {
+    "offset": 6195,
+    "keys": " ud"
+  },
+  {
+    "offset": 10436,
+    "frame_contains": [
+      "[Day(d)]",
+      "2026-11-25 Wed",
+      "校园活动 Campus"
+    ]
+  },
+  {
+    "offset": 10436,
+    "keys": " uw"
+  },
+  {
+    "offset": 13865,
+    "frame_contains": [
+      "[Week(w)]",
+      "2026-11-25 Wed"
+    ]
+  },
+  {
+    "offset": 13865,
+    "keys": " um"
+  },
+  {
+    "offset": 19561,
+    "frame_contains": [
+      "[Month(m)]",
+      "2026-11-25 Wed",
+      "25*"
+    ]
+  },
+  {
+    "offset": 19561,
+    "keys": "t"
+  },
+  {
+    "offset": 20640,
+    "frame_contains": [
+      "2026-11-29 Sun · Today",
+      ">[29*]",
+      "今日站会 Standup"
+    ]
+  },
+  {
+    "offset": 20640,
+    "keys": "q"
+  },
+  {
+    "offset": 20660,
+    "exit_code": 0
+  }
+]

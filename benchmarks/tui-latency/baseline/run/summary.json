@@ -1,0 +1,398 @@
+[
+  {
+    "view": null,
+    "condition": "outline_pending",
+    "operation": "open_actions",
+    "columns": 28,
+    "rows": 6,
+    "attempted": 40,
+    "outcomes": {
+      "ok": 40
+    },
+    "eligible": 40,
+    "upstream_readable": 0,
+    "load1_min": 2.78,
+    "load1_max": 3.35,
+    "total": {
+      "min_ms": 0.139901,
+      "median_ms": 0.715073,
+      "p95_ms": 1.54693,
+      "max_ms": 2.097878
+    },
+    "projection": null,
+    "draw": null,
+    "model_drop": null
+  },
+  {
+    "view": null,
+    "condition": "outline_pending",
+    "operation": "open_actions",
+    "columns": 100,
+    "rows": 30,
+    "attempted": 40,
+    "outcomes": {
+      "ok": 40
+    },
+    "eligible": 40,
+    "upstream_readable": 0,
+    "load1_min": 2.47,
+    "load1_max": 3.17,
+    "total": {
+      "min_ms": 0.367289,
+      "median_ms": 0.9587495,
+      "p95_ms": 1.604768,
+      "max_ms": 2.120998
+    },
+    "projection": null,
+    "draw": null,
+    "model_drop": null
+  },
+  {
+    "view": null,
+    "condition": "outline_ready",
+    "operation": "close_actions",
+    "columns": 28,
+    "rows": 6,
+    "attempted": 40,
+    "outcomes": {
+      "ok": 40
+    },
+    "eligible": 40,
+    "upstream_readable": 0,
+    "load1_min": 2.67,
+    "load1_max": 3.06,
+    "total": {
+      "min_ms": 5.740338,
+      "median_ms": 7.0563385,
+      "p95_ms": 9.795381,
+      "max_ms": 10.716323
+    },
+    "projection": null,
+    "draw": null,
+    "model_drop": null
+  },
+  {
+    "view": null,
+    "condition": "outline_ready",
+    "operation": "close_actions",
+    "columns": 100,
+    "rows": 30,
+    "attempted": 40,
+    "outcomes": {
+      "ok": 40
+    },
+    "eligible": 40,
+    "upstream_readable": 0,
+    "load1_min": 2.6,
+    "load1_max": 3.28,
+    "total": {
+      "min_ms": 6.350954,
+      "median_ms": 7.578435,
+      "p95_ms": 10.619072,
+      "max_ms": 10.750286
+    },
+    "projection": null,
+    "draw": null,
+    "model_drop": null
+  },
+  {
+    "view": null,
+    "condition": "outline_ready",
+    "operation": "open_actions",
+    "columns": 28,
+    "rows": 6,
+    "attempted": 40,
+    "outcomes": {
+      "ok": 40
+    },
+    "eligible": 40,
+    "upstream_readable": 0,
+    "load1_min": 2.67,
+    "load1_max": 3.06,
+    "total": {
+      "min_ms": 0.544917,
+      "median_ms": 1.1125695,
+      "p95_ms": 1.982698,
+      "max_ms": 2.347811
+    },
+    "projection": null,
+    "draw": null,
+    "model_drop": null
+  },
+  {
+    "view": null,
+    "condition": "outline_ready",
+    "operation": "open_actions",
+    "columns": 100,
+    "rows": 30,
+    "attempted": 40,
+    "outcomes": {
+      "ok": 40
+    },
+    "eligible": 40,
+    "upstream_readable": 0,
+    "load1_min": 2.6,
+    "load1_max": 3.28,
+    "total": {
+      "min_ms": 0.869215,
+      "median_ms": 1.5477615,
+      "p95_ms": 2.900616,
+      "max_ms": 3.118114
+    },
+    "projection": null,
+    "draw": null,
+    "model_drop": null
+  },
+  {
+    "view": null,
+    "condition": "outline_ready",
+    "operation": "row_down",
+    "columns": 28,
+    "rows": 6,
+    "attempted": 40,
+    "outcomes": {
+      "ok": 40
+    },
+    "eligible": 40,
+    "upstream_readable": 0,
+    "load1_min": 2.67,
+    "load1_max": 3.06,
+    "total": {
+      "min_ms": 6.04446,
+      "median_ms": 7.240343,
+      "p95_ms": 10.185805,
+      "max_ms": 11.326231
+    },
+    "projection": null,
+    "draw": null,
+    "model_drop": null
+  },
+  {
+    "view": null,
+    "condition": "outline_ready",
+    "operation": "row_down",
+    "columns": 100,
+    "rows": 30,
+    "attempted": 40,
+    "outcomes": {
+      "ok": 40
+    },
+    "eligible": 40,
+    "upstream_readable": 0,
+    "load1_min": 2.6,
+    "load1_max": 3.28,
+    "total": {
+      "min_ms": 5.970385,
+      "median_ms": 7.5435125,
+      "p95_ms": 10.176985,
+      "max_ms": 11.163717
+    },
+    "projection": null,
+    "draw": null,
+    "model_drop": null
+  },
+  {
+    "view": null,
+    "condition": "outline_ready",
+    "operation": "row_up",
+    "columns": 28,
+    "rows": 6,
+    "attempted": 40,
+    "outcomes": {
+      "ok": 40
+    },
+    "eligible": 40,
+    "upstream_readable": 0,
+    "load1_min": 2.67,
+    "load1_max": 3.06,
+    "total": {
+      "min_ms": 6.280184,
+      "median_ms": 7.3490475,
+      "p95_ms": 9.918866,
+      "max_ms": 10.759267
+    },
+    "projection": null,
+    "draw": null,
+    "model_drop": null
+  },
+  {
+    "view": null,
+    "condition": "outline_ready",
+    "operation": "row_up",
+    "columns": 100,
+    "rows": 30,
+    "attempted": 40,
+    "outcomes": {
+      "ok": 40
+    },
+    "eligible": 40,
+    "upstream_readable": 0,
+    "load1_min": 2.6,
+    "load1_max": 3.28,
+    "total": {
+      "min_ms": 6.249164,
+      "median_ms": 7.765868,
+      "p95_ms": 10.045099,
+      "max_ms": 10.811532
+    },
+    "projection": null,
+    "draw": null,
+    "model_drop": null
+  },
+  {
+    "view": "Day",
+    "condition": null,
+    "operation": null,
+    "columns": 28,
+    "rows": 6,
+    "attempted": 100,
+    "outcomes": {
+      "ok": 100
+    },
+    "eligible": 100,
+    "upstream_readable": 0,
+    "load1_min": 2.99,
+    "load1_max": 2.99,
+    "total": {
+      "min_ms": 0.122046,
+      "median_ms": 0.127637,
+      "p95_ms": 0.134413,
+      "max_ms": 0.136397
+    },
+    "projection": {
+      "min_ms": 0.033631,
+      "median_ms": 0.034191,
+      "p95_ms": 0.034927,
+      "max_ms": 0.042111
+    },
+    "draw": {
+      "min_ms": 0.08555,
+      "median_ms": 0.090758,
+      "p95_ms": 0.09651,
+      "max_ms": 0.099822
+    },
+    "model_drop": {
+      "min_ms": 0.002272,
+      "median_ms": 0.002384,
+      "p95_ms": 0.00248,
+      "max_ms": 0.00544
+    }
+  },
+  {
+    "view": "Day",
+    "condition": null,
+    "operation": null,
+    "columns": 100,
+    "rows": 30,
+    "attempted": 100,
+    "outcomes": {
+      "ok": 100
+    },
+    "eligible": 100,
+    "upstream_readable": 0,
+    "load1_min": 2.99,
+    "load1_max": 2.99,
+    "total": {
+      "min_ms": 0.189708,
+      "median_ms": 0.195884,
+      "p95_ms": 0.202332,
+      "max_ms": 0.203948
+    },
+    "projection": {
+      "min_ms": 0.034063,
+      "median_ms": 0.034895,
+      "p95_ms": 0.035535,
+      "max_ms": 0.040944
+    },
+    "draw": {
+      "min_ms": 0.152829,
+      "median_ms": 0.1583805,
+      "p95_ms": 0.164797,
+      "max_ms": 0.165756
+    },
+    "model_drop": {
+      "min_ms": 0.002432,
+      "median_ms": 0.0025755,
+      "p95_ms": 0.002672,
+      "max_ms": 0.002736
+    }
+  },
+  {
+    "view": "Outline",
+    "condition": null,
+    "operation": null,
+    "columns": 28,
+    "rows": 6,
+    "attempted": 100,
+    "outcomes": {
+      "ok": 100
+    },
+    "eligible": 100,
+    "upstream_readable": 0,
+    "load1_min": 2.99,
+    "load1_max": 2.99,
+    "total": {
+      "min_ms": 4.481957,
+      "median_ms": 4.525412,
+      "p95_ms": 4.621714,
+      "max_ms": 5.247749
+    },
+    "projection": {
+      "min_ms": 1.006379,
+      "median_ms": 1.0175475,
+      "p95_ms": 1.082346,
+      "max_ms": 1.583376
+    },
+    "draw": {
+      "min_ms": 2.824118,
+      "median_ms": 2.858846,
+      "p95_ms": 2.897749,
+      "max_ms": 3.31862
+    },
+    "model_drop": {
+      "min_ms": 0.641251,
+      "median_ms": 0.647259,
+      "p95_ms": 0.66221,
+      "max_ms": 0.775649
+    }
+  },
+  {
+    "view": "Outline",
+    "condition": null,
+    "operation": null,
+    "columns": 100,
+    "rows": 30,
+    "attempted": 100,
+    "outcomes": {
+      "ok": 100
+    },
+    "eligible": 100,
+    "upstream_readable": 0,
+    "load1_min": 2.99,
+    "load1_max": 2.99,
+    "total": {
+      "min_ms": 4.55346,
+      "median_ms": 4.61493,
+      "p95_ms": 4.759311,
+      "max_ms": 5.482513
+    },
+    "projection": {
+      "min_ms": 1.009404,
+      "median_ms": 1.029747,
+      "p95_ms": 1.126378,
+      "max_ms": 1.847899
+    },
+    "draw": {
+      "min_ms": 2.89063,
+      "median_ms": 2.9217005,
+      "p95_ms": 2.990436,
+      "max_ms": 3.337628
+    },
+    "model_drop": {
+      "min_ms": 0.642739,
+      "median_ms": 0.6522665,
+      "p95_ms": 0.67413,
+      "max_ms": 0.751873
+    }
+  }
+]

@@ -119,6 +119,52 @@ impl CompletionJournal {
             db.pragma_query_value(None, "user_version", |row| row.get::<_, i32>(0))?,
         ) {
             (APPLICATION_ID, 3) => (),
+            (APPLICATION_ID, version @ (1 | 2)) if initialize => {
+                // Recovery of a durable decision requires an already initialized
+                // v3 store. Ordinary opens can upgrade an actual legacy layout.
+                let tx = db.transaction()?;
+                let columns = tx
+                    .prepare("PRAGMA table_xinfo(work_unit_completions)")?
+                    .query_map([], |row| row.get::<_, String>(1))?
+                    .collect::<rusqlite::Result<Vec<_>>>()?;
+                let mut expected = vec![
+                    "sequence",
+                    "event",
+                    "before_digest",
+                    "after_digest",
+                    "pending",
+                ];
+                if version == 2 {
+                    expected.push("origin_device_id");
+                }
+                // Legacy writers relied on this partial unique index to keep
+                // recovery unambiguous. A table with the right column names
+                // alone is insufficient evidence of that invariant.
+                let pending_index: bool = tx.query_row(
+                    "SELECT EXISTS(
+                         SELECT 1 FROM pragma_index_list('work_unit_completions')
+                          WHERE name='one_pending_completion' AND [unique]=1 AND partial=1
+                     )",
+                    [],
+                    |row| row.get(0),
+                )?;
+                ensure!(
+                    columns == expected && pending_index,
+                    "unsupported completion store format"
+                );
+                if version == 1 {
+                    tx.execute(
+                        "ALTER TABLE work_unit_completions ADD COLUMN origin_device_id TEXT",
+                        [],
+                    )?;
+                }
+                tx.execute_batch(
+                    "ALTER TABLE work_unit_completions ADD COLUMN trigger_workflows INTEGER
+                        NOT NULL DEFAULT 1 CHECK (trigger_workflows IN (0, 1));",
+                )?;
+                initialize_event_identity(&tx)?;
+                tx.commit()?;
+            }
             (0, 0) if initialize => {
                 let tx = db.transaction()?;
                 let objects: i64 =
@@ -135,14 +181,10 @@ impl CompletionJournal {
                         trigger_workflows INTEGER NOT NULL CHECK (trigger_workflows IN (0, 1))
                     ) STRICT;
                     CREATE UNIQUE INDEX one_pending_completion
-                        ON work_unit_completions(pending) WHERE pending = 1;
-                    CREATE UNIQUE INDEX completion_event_identity
-                        ON work_unit_completions(json_extract(event, '$.event_id'));
-                    CREATE INDEX completion_workflow_delivery ON work_unit_completions(sequence)
-                        WHERE pending = 0 AND trigger_workflows = 1;",
+                        ON work_unit_completions(pending) WHERE pending = 1;",
                 )?;
                 tx.pragma_update(None, "application_id", APPLICATION_ID)?;
-                tx.pragma_update(None, "user_version", 3)?;
+                initialize_event_identity(&tx)?;
                 tx.commit()?;
             }
             _ => anyhow::bail!("unsupported completion store format"),
@@ -434,6 +476,17 @@ impl CompletionJournal {
         }
         Ok(result)
     }
+}
+
+fn initialize_event_identity(tx: &rusqlite::Transaction<'_>) -> Result<()> {
+    tx.execute_batch(
+        "CREATE UNIQUE INDEX completion_event_identity
+            ON work_unit_completions(json_extract(event, '$.event_id'));
+         CREATE INDEX completion_workflow_delivery ON work_unit_completions(sequence)
+            WHERE pending = 0 AND trigger_workflows = 1;",
+    )?;
+    tx.pragma_update(None, "user_version", 3)?;
+    Ok(())
 }
 
 fn read_event(row: &rusqlite::Row<'_>) -> Result<CompletionEventRecord> {

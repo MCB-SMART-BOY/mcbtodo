@@ -52,3 +52,5 @@ CI 在两种 Linux 架构上运行 `cargo xtask check`、示例 Vault 校验、�
 
 macOS 和 Windows 的原生 CI 执行 `mcbtodo-xtask` 测试。Linux 专用的
 `smoke`、`smoke-systemd`、`package` 和 `workflow-example` 在其他平台明确拒绝。
+
+查看[设备迁移与验收交接](migration/README.md)，获取新机恢复步骤、候选分支和 Orca 项目历史。

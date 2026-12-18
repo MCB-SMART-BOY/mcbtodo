@@ -1,0 +1,31 @@
+$ cargo xtask smoke-work-query
+Saved Views CLI and local/daemon PTYs agree for grouped UUIDs and order
+Fixture files and directories retained their original digests
+Search external CLI=0 PTY=0 " sHaReD tiT " ordered UUIDs=[["46000000-0000-4000-8000-000000000001","46000000-0000-4000-8000-000000000009"]]
+Search external CLI=0 PTY=0 "研究" ordered UUIDs=[["46000000-0000-4000-8000-00000000000b","46000000-0000-4000-8000-000000000001"]]
+Search external CLI=0 PTY=0 "Shared  title" ordered UUIDs=[]
+Search external CLI=0 PTY=0 "BodyLookupOnly" ordered UUIDs=[]
+PTY external 28x6 edit reopened with original properties and kept conflict draft
+WorkItems · search      EDIT
+ Title (1/7)
+Conflict draft
+Conflict · draft retained
+Vault reloaded
+ Enter save Tab Esc discard
+Patch external PTY=0 native fields and v1 Task title, unsupported CLI=1 with no partial write
+Patch external PTY=0 unsupported deadline metadata retained with draft
+Search daemon CLI=0 PTY=0 " sHaReD tiT " ordered UUIDs=[["46000000-0000-4000-8000-000000000001","46000000-0000-4000-8000-000000000009"]]
+Search daemon CLI=0 PTY=0 "研究" ordered UUIDs=[["46000000-0000-4000-8000-00000000000b","46000000-0000-4000-8000-000000000001"]]
+Search daemon CLI=0 PTY=0 "Shared  title" ordered UUIDs=[]
+Search daemon CLI=0 PTY=0 "BodyLookupOnly" ordered UUIDs=[]
+PTY daemon 28x6 edit reopened with original properties and kept conflict draft
+WorkItems · search      EDIT
+ Title (1/7)
+Conflict draft
+Conflict · draft retained
+Vault reloaded
+ Enter save Tab Esc discard
+Patch daemon PTY=0 native fields and v1 Task title, unsupported CLI=1 with no partial write
+Patch daemon PTY=0 unsupported deadline metadata retained with draft
+Disconnected daemon PTY=0 with retained draft, CLI=1, original bytes intact
+Exit status: 0

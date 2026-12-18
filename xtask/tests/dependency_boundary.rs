@@ -1,9 +1,4 @@
-use std::{
-    collections::BTreeSet,
-    env, fs,
-    path::{Path, PathBuf},
-    process::Command,
-};
+use std::{collections::BTreeSet, env, fs, path::Path, process::Command};
 
 use anyhow::{Context, Result, ensure};
 use serde_json::{Value, json};
@@ -52,7 +47,6 @@ fn validate_metadata(packages: &[Value]) -> Result<()> {
             "workspace package {required} is missing"
         );
     }
-    let facade = root().join("../meros/crates/meros").canonicalize()?;
     for package in packages {
         let owner = package["name"].as_str().context("missing package name")?;
         let mut normal = Vec::new();
@@ -66,15 +60,14 @@ fn validate_metadata(packages: &[Value]) -> Result<()> {
                     owner == ADAPTER && name == "meros" && dep["kind"].is_null(),
                     "{owner} must not directly depend on {name} outside the adapter's facade dependency"
                 );
-                let path = dep["path"].as_str().map(PathBuf::from);
                 ensure!(
-                    dep["source"].is_null()
+                    dep["source"] == REGISTRY
                         && dep["optional"] == false
                         && dep["features"].as_array().is_some_and(|features| features
                             .iter()
                             .any(|feature| feature == "runtime"))
-                        && path.and_then(|p| p.canonicalize().ok()).as_ref() == Some(&facade),
-                    "{ADAPTER} must use the sibling Meros facade with runtime"
+                        && dep["path"].is_null(),
+                    "{ADAPTER} must use the published Meros facade with runtime"
                 );
             }
             if name == ADAPTER {
@@ -116,7 +109,7 @@ fn validate_metadata(packages: &[Value]) -> Result<()> {
             );
             normal.sort_unstable();
             ensure!(
-                normal == ["meros", "serde", "serde_json", "sha2"],
+                normal == ["hex", "meros", "serde", "serde_json", "sha2"],
                 "unexpected adapter dependencies {normal:?}"
             );
         }
@@ -124,7 +117,7 @@ fn validate_metadata(packages: &[Value]) -> Result<()> {
     Ok(())
 }
 
-// A registry or git copy can introduce an incompatible second set of
+// A second registry or git copy can introduce an incompatible second set of
 // ObjectId/Store types. Keep the module count and versions free to evolve.
 fn validate_lock(packages: &[TomlValue]) -> Result<()> {
     let mut seen = BTreeSet::new();
@@ -132,8 +125,9 @@ fn validate_lock(packages: &[TomlValue]) -> Result<()> {
         let name = package["name"].as_str().context("missing package name")?;
         if is_meros(name) {
             ensure!(
-                package.get("source").is_none() && seen.insert(name),
-                "expected a single local copy of {name}"
+                package.get("source").and_then(TomlValue::as_str) == Some(REGISTRY)
+                    && seen.insert(name),
+                "expected a single crates.io copy of {name}"
             );
         }
     }
@@ -162,7 +156,7 @@ fn dependency_guard_rejects_bypasses() {
     };
     rejects(ADAPTER, |deps| {
         let dep = deps.iter_mut().find(|d| d["name"] == "meros").unwrap();
-        dep["source"] = json!(REGISTRY);
+        dep["source"] = Value::Null;
         dep["path"] = Value::Null;
     });
     rejects(ADAPTER, |deps| {
@@ -193,14 +187,16 @@ fn dependency_guard_rejects_bypasses() {
 }
 
 #[test]
-fn lock_guard_rejects_registry_git_and_duplicate_meros_packages() {
-    let facade: TomlValue = toml::toml! { name = "meros" }.into();
+fn lock_guard_rejects_local_git_and_duplicate_meros_packages() {
+    let facade: TomlValue = toml::toml! { name = "meros"
+    source = "registry+https://github.com/rust-lang/crates.io-index" }
+    .into();
     for extra in [
-        toml::toml! { name = "meros-core"
-        source = "registry+https://github.com/rust-lang/crates.io-index" },
+        toml::toml! { name = "meros-core" },
         toml::toml! { name = "meros-core"
         source = "git+https://github.com/MCB-SMART-BOY/meros" },
-        toml::toml! { name = "meros" },
+        toml::toml! { name = "meros"
+        source = "registry+https://github.com/rust-lang/crates.io-index" },
     ] {
         assert!(validate_lock(&[facade.clone(), extra.into()]).is_err());
     }

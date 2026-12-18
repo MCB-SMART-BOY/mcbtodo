@@ -3,19 +3,7 @@
 Dependabot checks the Cargo workspace and GitHub Actions dependencies weekly.
 It opens update pull requests but does not merge them automatically.
 
-Meros development follows the latest stable Rust and the adjacent
-`../meros/crates/meros` facade with its `runtime` feature. Keep both
-repositories side by side. Cargo resolves the local manifests even when
-building a command without default features. The lockfile records versions
-but does not pin path contents. Record both source revisions for experiments.
-Adapt callers and [dependency tests](../xtask/tests/dependency_boundary.rs)
-together when an interface changes. Recheck [notices](third-party-notices.md)
-when the graph changes.
-
-Development CI checks out both repositories. Release preparation verifies
-all extracted packages against registry dependencies. The registry facade
-must include the runtime feature and the APIs in use before that check can
-pass. See [release constraints](licensing.md).
+Builds follow stable Rust and use the published `meros` facade with `runtime`. Update the lockfile, [boundary tests](../xtask/tests/dependency_boundary.rs) and [notices](third-party-notices.md) when changing the registry dependency.
 
 For each update:
 
@@ -34,3 +22,12 @@ Dependabot configuration does not establish branch protection or reviewer
 ownership. Those controls must be configured and verified in the GitHub
 repository settings once the canonical repository and maintainer policy are
 established.
+
+## Desktop GUI dependencies
+
+The separate, unpublished `gui/` workspace currently uses `gpui-kit` 0.11.
+When upgrading it or its GPUI dependencies, inspect upstream changes and
+the separate lockfile. Build and test that workspace directly, launch it
+against a matching Daemon, and check the calendar, agenda, timer, workbench
+and retry behavior with the service offline. See the [GUI guide](gui-daily.md)
+for the desktop checks.

@@ -1,0 +1,189 @@
+{
+  "fixture": "workitem-phase1",
+  "source_commit": "733570aa4d7c7e2087481aa4b65113b5e5aa36a0",
+  "timezone": "Asia/Shanghai",
+  "calendar_days": ["2026-11-20", "2026-11-21", "2026-11-28"],
+  "vault": "vault",
+  "item_schemas": ["mcbtodo.task/v1", "mcbtodo.work-unit/v1", "mcbtodo.work-item/v2"],
+  "normal_case": {
+    "project": "10000000-0000-4000-8000-000000000001",
+    "legacy_task": "20000000-0000-4000-8000-000000000001",
+    "memory_units": [
+      "30000000-0000-4000-8000-000000000001",
+      "30000000-0000-4000-8000-000000000002",
+      "30000000-0000-4000-8000-000000000003"
+    ],
+    "recurring_task_template": "02051d37-d7d9-4331-88f5-ce38a1a36f05",
+    "recurring_task_occurrences": [
+      "c737d9df-a15d-5428-848c-af8d3f810dde",
+      "f9ecb4cd-b6d7-5f33-b4fa-c7a9d22d066a"
+    ],
+    "legacy_tasks": [
+      "02051d37-d7d9-4331-88f5-ce38a1a36f05",
+      "20000000-0000-4000-8000-000000000001",
+      "20000000-0000-4000-8000-000000000002",
+      "c737d9df-a15d-5428-848c-af8d3f810dde",
+      "f9ecb4cd-b6d7-5f33-b4fa-c7a9d22d066a"
+    ],
+    "core_apply_slice": ["30000000-0000-4000-8000-000000000003"],
+    "planning_apply_slice": [
+      "20000000-0000-4000-8000-000000000002",
+      "30000000-0000-4000-8000-000000000004"
+    ],
+    "outline_titles": ["Native migration root", "Native child five", "Standalone native root", "Native child of legacy Task"],
+    "graph_edges": [
+      "u30000000000040008000000000000001 --> u30000000000040008000000000000002",
+      "u30000000000040008000000000000002 --> u30000000000040008000000000000003",
+      "u30000000000040008000000000000001 --> u30000000000040008000000000000004"
+    ],
+    "day_entries": [
+      ["10000000-0000-4000-8000-000000000001", "active_period"],
+      ["20000000-0000-4000-8000-000000000002", "active_period"],
+      ["30000000-0000-4000-8000-000000000002", "time_block"],
+      ["30000000-0000-4000-8000-000000000004", "time_block"]
+    ],
+    "native_items": [
+      "50000000-0000-4000-8000-000000000001",
+      "50000000-0000-4000-8000-000000000002",
+      "50000000-0000-4000-8000-000000000003",
+      "50000000-0000-4000-8000-000000000004",
+      "50000000-0000-4000-8000-000000000005",
+      "50000000-0000-4000-8000-000000000006",
+      "50000000-0000-4000-8000-000000000007",
+      "50000000-0000-4000-8000-000000000008",
+      "50000000-0000-4000-8000-000000000009"
+    ],
+    "hierarchy": {
+      "project_root": "50000000-0000-4000-8000-000000000001",
+      "deep_chain": [
+        "50000000-0000-4000-8000-000000000001",
+        "50000000-0000-4000-8000-000000000002",
+        "50000000-0000-4000-8000-000000000003",
+        "50000000-0000-4000-8000-000000000004",
+        "50000000-0000-4000-8000-000000000005",
+        "50000000-0000-4000-8000-000000000006"
+      ],
+      "standalone_root": "50000000-0000-4000-8000-000000000007",
+      "standalone_child": "50000000-0000-4000-8000-000000000008",
+      "legacy_task_child": "50000000-0000-4000-8000-000000000009"
+    },
+    "readiness_before_completion": {
+      "ready": "50000000-0000-4000-8000-000000000001",
+      "blocked": [
+        "30000000-0000-4000-8000-000000000003",
+        "50000000-0000-4000-8000-000000000002"
+      ],
+      "not_applicable": [
+        "50000000-0000-4000-8000-000000000005",
+        "50000000-0000-4000-8000-000000000006"
+      ]
+    },
+    "field_samples": {
+      "20000000-0000-4000-8000-000000000002": {
+        "active_period": {"kind": "date_span", "start": "2026-11-20", "through": "2026-11-24"},
+        "deadline": {"kind": "date", "value": "2026-11-24"},
+        "tags": ["migration", "planning"]
+      },
+      "30000000-0000-4000-8000-000000000004": {
+        "parent_id": "20000000-0000-4000-8000-000000000002",
+        "depends_on": ["30000000-0000-4000-8000-000000000001"],
+        "estimated_minutes": 45,
+        "deadline": {"kind": "date", "value": "2026-11-24"},
+        "time_blocks": [
+          {"when": {"start": "2026-11-20T13:00:00+08:00", "end": "2026-11-20T13:45:00+08:00", "timezone": "Asia/Shanghai"}}
+        ]
+      },
+      "30000000-0000-4000-8000-000000000002": {
+        "status": "completed",
+        "estimated_minutes": 120,
+        "workflow_revision": "8d5ddf699a28efec6810f26b71b2aa6cb0b665d0b8be6dbcf3a60b5f750465a9",
+        "evidence": [{"run_id": "40000000-0000-4000-8000-000000000031", "step_index": 5}]
+      },
+      "02051d37-d7d9-4331-88f5-ce38a1a36f05": {
+        "recurrence": {"start": "2026-11-21", "through": "2026-11-28", "frequency": "weekly", "interval": 1, "dst": {"gap": "skip", "fold": "earlier"}}
+      },
+      "c737d9df-a15d-5428-848c-af8d3f810dde": {
+        "occurrence": {"template_id": "02051d37-d7d9-4331-88f5-ce38a1a36f05", "date": "2026-11-28"}
+      },
+      "f9ecb4cd-b6d7-5f33-b4fa-c7a9d22d066a": {
+        "occurrence": {"template_id": "02051d37-d7d9-4331-88f5-ce38a1a36f05", "date": "2026-11-21"}
+      }
+    },
+    "workflow": {
+      "revision": "8d5ddf699a28efec6810f26b71b2aa6cb0b665d0b8be6dbcf3a60b5f750465a9",
+      "bound_unit": "30000000-0000-4000-8000-000000000002",
+      "run_id": "40000000-0000-4000-8000-000000000031",
+      "evidence_step": 5,
+      "proposal_id": "40000000-0000-4000-8000-000000000032"
+    }
+  },
+  "field_expectations": {
+    "preserve_exactly": [
+      "UUID",
+      "title",
+      "body",
+      "tags",
+      "parent_id or legacy parent_task_id",
+      "project_id or inherited Project",
+      "depends_on",
+      "status",
+      "priority",
+      "deadline",
+      "active_period when representable",
+      "estimated_minutes",
+      "time_blocks",
+      "workflow_revision",
+      "evidence run_id and step_index"
+    ],
+    "reference_checks": [
+      "Project",
+      "parent",
+      "dependency prerequisite",
+      "recurrence template",
+      "workflow revision",
+      "completion event WorkUnit and Project IDs",
+      "proposal target and expected revision"
+    ],
+    "phase1_v2_native_fields": [
+      "id",
+      "project_id",
+      "parent_id",
+      "status",
+      "priority",
+      "tags",
+      "depends_on"
+    ],
+    "preview_blockers": [
+      "legacy recurrence or occurrence requires an explicit lossless representation",
+      "existing target work-items/<uuid>.md path",
+      "missing dependency reference",
+      "a historical completion or pending proposal with a content revision tied to the original document requires a compatible migration strategy"
+    ]
+  },
+  "conflicts": {
+    "target-path-collision": {
+      "validate_exit": 0,
+      "id": "52000000-0000-4000-8000-000000000001",
+      "occupied_path": "work-items/52000000-0000-4000-8000-000000000001.md",
+      "occupant_id": "52000000-0000-4000-8000-000000000002"
+    },
+    "unmappable-recurrence": {
+      "validate_exit": 0,
+      "id": "53000000-0000-4000-8000-000000000001",
+      "unmappable_source_field": "recurrence"
+    },
+    "missing-dependency": {
+      "validate_exit": 1,
+      "id": "50000000-0000-4000-8000-000000000010",
+      "diagnostic": "references missing WorkItem prerequisite 50000000-0000-0000-0000-000000000001"
+    }
+  },
+  "history": {
+    "candidate_commit": "cf7c89cf11ed30da95a7db3260cf841f3da0489b",
+    "fixture": "history",
+    "bound_unit_path": "projects/rust-os/units/mapping.md",
+    "baseline_commit_in_observed": "a429008d03c11e425aaf3b9b6039a5a93baa5244",
+    "runner": "cargo xtask smoke-workflow-history --bin-dir target/debug",
+    "joint_upgrade_runner": "cargo xtask smoke-workflow-history --bin-dir target/debug --baseline-bin-dir /path/to/a429008/target/debug"
+  }
+}

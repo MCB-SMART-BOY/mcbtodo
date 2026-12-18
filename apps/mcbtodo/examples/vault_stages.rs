@@ -251,7 +251,7 @@ impl Trial<'_> {
                 "nodes": items.len(), "edges": edges, "changed": changed,
                 "generation": query.generation, "updated": query.updated, "rebuilt": query.rebuilt,
                 "write_ns": write_ns, "query_ns": query_ns, "total_ns": total_ns, "wire_ns": wire_ns,
-                "wire_sha256": format!("{:x}", Sha256::digest(&bytes)),
+                "wire_sha256": hex::encode(Sha256::digest(&bytes)),
                 "watch_ns": watch_ns, "watch_stages": watch_stages, "wire_bytes": bytes.len(), "frames": frames, "stages": timings
             })
         );

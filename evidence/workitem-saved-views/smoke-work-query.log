@@ -1,0 +1,37 @@
+$ cargo build --locked --offline -p mcbtodo -p mcbtodo-daemon
+$ cargo xtask smoke-work-query
+[Saved Views output and final smoke checks]
+saved-view open active-work 2026-11-24T15:30:00Z "local PTY" ["Project 46000000-0000-4000-8000-000000000064", "46000000-0000-4000-8000-000000000001", "46000000-0000-4000-8000-000000000002", "Unassigned", "46000000-0000-4000-8000-00000000000c", "46000000-0000-4000-8000-000000000009", "46000000-0000-4000-8000-000000000008"]
+saved-view open active-work 2026-11-24T15:30:00Z "daemon PTY" ["Project 46000000-0000-4000-8000-000000000064", "46000000-0000-4000-8000-000000000001", "46000000-0000-4000-8000-000000000002", "Unassigned", "46000000-0000-4000-8000-00000000000c", "46000000-0000-4000-8000-000000000009", "46000000-0000-4000-8000-000000000008"]
+Saved Views CLI and local/daemon PTYs agree for grouped UUIDs and order
+Saved Views picker selected the stable ID in a fresh monochrome 28×6 PTY
+Saved Views            VIEWS
+┌ Saved Views ─────────────┐
+│  completed · built-in    │
+│› active-work · 当前工作  │
+└──────────────────────────┘
+ Esc  ↑↓  Enter  :
+saved-view open active-work 2026-11-24T15:30:00Z "local PTY" ["Priority Normal", "46000000-0000-4000-8000-000000000001", "46000000-0000-4000-8000-000000000009", "46000000-0000-4000-8000-000000000007", "46000000-0000-4000-8000-000000000004", "46000000-0000-4000-8000-00000000000b"]
+saved-view open active-work 2026-11-24T15:30:00Z "daemon PTY" ["Priority Normal", "46000000-0000-4000-8000-000000000001", "46000000-0000-4000-8000-000000000009", "46000000-0000-4000-8000-000000000007", "46000000-0000-4000-8000-000000000004", "46000000-0000-4000-8000-00000000000b"]
+Saved Views rejects stale TUI edits and preserves CLI/TUI missing-value and priority groups
+Saved Views local CLI=1 and PTY rendered Unknown saved view
+Saved Views daemon CLI=1 and PTY rendered Unknown saved view
+saved-view open due-today 2026-11-24T15:30:00Z "daemon PTY" ["46000000-0000-4000-8000-000000000008", "46000000-0000-4000-8000-000000000001", "46000000-0000-4000-8000-000000000009", "46000000-0000-4000-8000-000000000007"]
+saved-view open due-today 2026-11-24T16:00:00Z "daemon PTY" ["46000000-0000-4000-8000-00000000000c"]
+Saved Views recomputes today across Shanghai midnight through CLI and daemon PTY
+Saved Views local CLI=1 and PTY rendered unknown field
+Saved Views daemon CLI=1 and PTY rendered unknown field
+Saved Views local CLI=1 and PTY rendered expected `list`
+Saved Views daemon CLI=1 and PTY rendered expected `list`
+Saved Views local CLI=1 and PTY rendered Invalid query AST
+Saved Views daemon CLI=1 and PTY rendered Invalid query AST
+Saved Views local CLI=1 and PTY rendered Cannot read saved-views.toml
+Saved Views daemon CLI=1 and PTY rendered Cannot read saved-views.toml
+saved-view open waiting 2026-11-24T15:30:00Z "local PTY" ["46000000-0000-4000-8000-000000000002", "46000000-0000-4000-8000-000000000003"]
+Saved Views CLI and PTY report unknown IDs, invalid fields, layout and AST, and unsafe permissions, with built-ins still usable
+CLI daemon near budget=0 (32360 bytes), over budget=1
+CLI disconnected daemon=1
+PTY disconnected daemon=0 with explicit query failure
+Fixture files and directories retained their original digests
+
+Exit 0

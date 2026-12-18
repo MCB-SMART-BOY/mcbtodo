@@ -69,9 +69,27 @@ fn local_reads_allow_an_uninitialized_vault_and_exports_cover_hidden_sources() -
 }
 
 #[test]
+fn native_items_load_locally_but_cannot_disappear_from_v1_projection() -> Result<()> {
+    let vault = tempdir()?;
+    let root = vault.path();
+    projection::initialize_vault_id(root)?;
+    put(root, "projects/demo/project.md", PROJECT)?;
+    let id = "30000000-0000-4000-8000-000000000003";
+    put(root, &format!("work-items/{id}.md"), NATIVE)?;
+    let snapshot = Vault::load(root, UTC)?;
+    assert_eq!(snapshot.work_item(id.parse()?).unwrap().title, "Standalone");
+    VaultStore::new(root, UTC).validate_staged_snapshot()?;
+    assert!(Vault::coverage(root, UTC)?.complete);
+    let output = tempdir()?;
+    let dest = output.path().join("projection");
+    assert!(projection::export_projection(root, UTC, &dest, None).is_err());
+    assert!(!dest.exists());
+    Ok(())
+}
+
+#[test]
 fn no_full_read_can_silently_drop_unsupported_or_misplaced_records() -> Result<()> {
     for (path, source) in [
-        ("work-items/30000000-0000-4000-8000-000000000003.md", NATIVE),
         ("work-items/.draft.md", "# Still a reserved business path\n"),
         (
             "work-items/draft.MD",

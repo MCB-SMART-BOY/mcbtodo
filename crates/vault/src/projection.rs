@@ -505,7 +505,7 @@ fn capture_canonical_vault(
     )?;
     let mut sources: Vec<_> = rows.values().map(|row| &row.source).collect();
     sources.sort_unstable_by(|a, b| a.path.cmp(&b.path));
-    let records_digest = format!("sha256:{:x}", Sha256::digest(&records_bytes));
+    let records_digest = format!("sha256:{}", hex::encode(Sha256::digest(&records_bytes)));
 
     let exporter = Exporter {
         name: EXPORTER_NAME,

@@ -1,0 +1,426 @@
+{
+  "items": [
+    {
+      "number": 1,
+      "title": "mcbtodo 项目管理与收尾",
+      "state": "done",
+      "updated": "2026-11-24T05:56:08+00:00"
+    },
+    {
+      "number": 2,
+      "title": "修复并验收 mcbtodo systemd smoke 的 Outline 就绪竞态",
+      "state": "done",
+      "updated": "2026-11-24T07:43:05+00:00"
+    },
+    {
+      "number": 3,
+      "title": "固化 mcbtodo workflow revision 兼容性与综合 Vault fixture",
+      "state": "done",
+      "updated": "2026-11-24T07:55:59+00:00"
+    },
+    {
+      "number": 4,
+      "title": "补齐 mcbtodo CLI、备份恢复与性能基线验收",
+      "state": "done",
+      "updated": "2026-11-24T07:50:51+00:00"
+    },
+    {
+      "number": 5,
+      "title": "设计 Phase 1 WorkItem 纵向切片",
+      "state": "done",
+      "updated": "2026-11-24T07:43:05+00:00"
+    },
+    {
+      "number": 6,
+      "title": "交付 WorkItem 2.0 首个纵向切片：独立任务",
+      "state": "done",
+      "updated": "2026-11-24T08:03:58+00:00"
+    },
+    {
+      "number": 7,
+      "title": "确保提案决策绑定已审阅版本",
+      "state": "done",
+      "updated": "2026-11-24T07:56:00+00:00"
+    },
+    {
+      "number": 8,
+      "title": "联合验收独立 WorkItem 与现有 Outline Task 捕获",
+      "state": "done",
+      "updated": "2026-11-25T06:27:54+00:00"
+    },
+    {
+      "number": 9,
+      "title": "设计 Phase 2 Query Engine 与首个查询切片",
+      "state": "done",
+      "updated": "2026-11-24T08:04:34+00:00"
+    },
+    {
+      "number": 10,
+      "title": "修正提案刷新失败与 Applying 操作提示",
+      "state": "done",
+      "updated": "2026-11-24T08:09:11+00:00"
+    },
+    {
+      "number": 11,
+      "title": "补测 10,000 个任务的混合 Vault 性能基线",
+      "state": "done",
+      "updated": "2026-11-24T08:09:11+00:00"
+    },
+    {
+      "number": 12,
+      "title": "补齐 Phase 0 跨入口 Vault 验收样本",
+      "state": "done",
+      "updated": "2026-11-24T08:14:50+00:00"
+    },
+    {
+      "number": 14,
+      "title": "设计 Phase 3 Command Registry 与旧键位兼容",
+      "state": "done",
+      "updated": "2026-11-25T06:37:20+00:00"
+    },
+    {
+      "number": 15,
+      "title": "建立 10,000+ WorkItem 的 TUI 输入与渲染基线",
+      "state": "done",
+      "updated": "2026-11-25T06:39:50+00:00"
+    },
+    {
+      "number": 16,
+      "title": "设计 Workflow Engine 2.0 的兼容执行切片",
+      "state": "done",
+      "updated": "2026-11-25T06:39:30+00:00"
+    },
+    {
+      "number": 23,
+      "title": "交付递归 WorkItem 子任务",
+      "state": "done",
+      "updated": "2026-11-25T06:53:48+00:00"
+    },
+    {
+      "number": 24,
+      "title": "提取 WorkerSupervisor 并验证现有执行边界",
+      "state": "done",
+      "updated": "2026-11-25T07:34:18+00:00"
+    },
+    {
+      "number": 25,
+      "title": "修复大 Vault 的 Calendar Month 查询失败",
+      "state": "done",
+      "updated": "2026-11-25T07:21:04+00:00"
+    },
+    {
+      "number": 26,
+      "title": "核对 Phase 8 的 macOS 与 Windows 实机验收路径",
+      "state": "done",
+      "updated": "2026-11-25T07:04:45+00:00"
+    },
+    {
+      "number": 27,
+      "title": "交付 WorkItem 完成、重新打开与 readiness",
+      "state": "done",
+      "updated": "2026-11-25T07:31:32+00:00"
+    },
+    {
+      "number": 28,
+      "title": "提供 Phase 8 原生平台验收资源",
+      "state": "waiting",
+      "updated": "2026-11-25T08:09:36+00:00"
+    },
+    {
+      "number": 29,
+      "title": "交付 WorkItem 估时、计划与 Evidence 查询切片",
+      "state": "done",
+      "updated": "2026-11-25T08:07:33+00:00"
+    },
+    {
+      "number": 30,
+      "title": "提取 Scheduler 并解除 Host 对 Worker 槽的依赖",
+      "state": "done",
+      "updated": "2026-11-25T08:38:49+00:00"
+    },
+    {
+      "number": 31,
+      "title": "准备 WorkItem 迁移的混合 Vault 验收 fixture",
+      "state": "done",
+      "updated": "2026-11-25T08:27:53+00:00"
+    },
+    {
+      "number": 32,
+      "title": "合入 Phase 1 所需的历史 Workflow、Inbox 与提案兼容候选",
+      "state": "done",
+      "updated": "2026-11-25T08:25:35+00:00"
+    },
+    {
+      "number": 33,
+      "title": "逐条验收 mcbtodo Phase 0–8 与 §18 硬指标",
+      "state": "planned",
+      "updated": "2026-11-29T04:39:35+00:00"
+    },
+    {
+      "number": 34,
+      "title": "统一 WorkItem 字段投影与只读 MCP list/get",
+      "state": "done",
+      "updated": "2026-11-25T12:42:33+00:00"
+    },
+    {
+      "number": 35,
+      "title": "联合验收 Phase 1 Runtime、WorkItem 与兼容切片",
+      "state": "done",
+      "updated": "2026-11-25T13:15:38+00:00"
+    },
+    {
+      "number": 36,
+      "title": "实现 Phase 3 Action Registry 首个兼容切片",
+      "state": "done",
+      "updated": "2026-11-25T12:44:19+00:00"
+    },
+    {
+      "number": 37,
+      "title": "提取 WorkspaceService 的监听与提醒投影",
+      "state": "done",
+      "updated": "2026-11-25T12:46:01+00:00"
+    },
+    {
+      "number": 38,
+      "title": "交付 WorkItem v1 到 v2 的只读迁移预览",
+      "state": "done",
+      "updated": "2026-11-25T12:57:13+00:00"
+    },
+    {
+      "number": 39,
+      "title": "联合验收 Daemon Runtime 职责拆分",
+      "state": "done",
+      "updated": "2026-11-25T12:55:28+00:00"
+    },
+    {
+      "number": 40,
+      "title": "建立 10,000+ 原生 WorkItem 的可复跑性能测试集",
+      "state": "done",
+      "updated": "2026-11-25T13:01:01+00:00"
+    },
+    {
+      "number": 41,
+      "title": "将 Workflow 运行与审批迁入 Application 服务",
+      "state": "done",
+      "updated": "2026-11-25T13:15:38+00:00"
+    },
+    {
+      "number": 42,
+      "title": "核对 Phase 4 时间管理接入点与验收样本",
+      "state": "done",
+      "updated": "2026-11-25T13:09:49+00:00"
+    },
+    {
+      "number": 43,
+      "title": "交付原生 WorkItem 跨项目依赖编辑",
+      "state": "done",
+      "updated": "2026-11-25T13:15:38+00:00"
+    },
+    {
+      "number": 44,
+      "title": "交付原生 WorkItem 的 Workflow 绑定与产物 Evidence",
+      "state": "planned",
+      "updated": "2026-11-29T04:39:34+00:00"
+    },
+    {
+      "number": 45,
+      "title": "固化 Phase 6 事件重放与资源调度验收样本",
+      "state": "done",
+      "updated": "2026-11-27T06:02:01+00:00"
+    },
+    {
+      "number": 46,
+      "title": "交付 Phase 2 共享 WorkItem 查询首个切片",
+      "state": "done",
+      "updated": "2026-11-27T06:28:04+00:00"
+    },
+    {
+      "number": 47,
+      "title": "交付 WorkItem v1 到 v2 显式迁移",
+      "state": "done",
+      "updated": "2026-11-27T06:28:04+00:00"
+    },
+    {
+      "number": 48,
+      "title": "将 Proposal 核心用例移入 Application",
+      "state": "done",
+      "updated": "2026-11-27T06:17:54+00:00"
+    },
+    {
+      "number": 50,
+      "title": "将版本化 Action Registry 接入 Workflow Application",
+      "state": "done",
+      "updated": "2026-11-27T06:38:32+00:00"
+    },
+    {
+      "number": 51,
+      "title": "交付 Phase 2 持久化 Saved Views",
+      "state": "done",
+      "updated": "2026-11-27T06:51:24+00:00"
+    },
+    {
+      "number": 52,
+      "title": "交付 Workflow Action 意图、回执与崩溃恢复",
+      "state": "done",
+      "updated": "2026-11-27T07:10:36+00:00"
+    },
+    {
+      "number": 53,
+      "title": "交付 Phase 2 WorkItem 应用内编辑与搜索",
+      "state": "done",
+      "updated": "2026-11-27T07:22:56+00:00"
+    },
+    {
+      "number": 54,
+      "title": "交付 Phase 2 WorkItem 批量操作、移动及恢复",
+      "state": "done",
+      "updated": "2026-11-28T06:59:56+00:00"
+    },
+    {
+      "number": 55,
+      "title": "联合验收 Phase 2 查询、批量和迁移",
+      "state": "done",
+      "updated": "2026-11-28T07:58:42+00:00"
+    },
+    {
+      "number": 56,
+      "title": "交付 Phase 3 Command Registry 首个兼容切片",
+      "state": "done",
+      "updated": "2026-11-28T08:16:27+00:00"
+    },
+    {
+      "number": 57,
+      "title": "交付 Phase 3 Modal Keymap、命令提示与 Palette",
+      "state": "done",
+      "updated": "2026-11-29T04:06:01+00:00"
+    },
+    {
+      "number": 58,
+      "title": "交付 Phase 3 日历、任务与项目多面板工作区",
+      "state": "done",
+      "updated": "2026-11-29T04:41:37+00:00"
+    },
+    {
+      "number": 59,
+      "title": "联合验收 Phase 3 TUI 与个人待办",
+      "state": "in_progress",
+      "updated": "2026-11-30T05:15:50+00:00"
+    },
+    {
+      "number": 60,
+      "title": "交付 Phase 4 工作时段、独立 TimeBlock 与可用时间",
+      "state": "in_progress",
+      "updated": "2026-11-30T06:05:17+00:00"
+    },
+    {
+      "number": 61,
+      "title": "交付 Phase 5 Workflow v2 版本化 IR 与类型化查询",
+      "state": "planned",
+      "updated": "2026-11-29T04:26:06+00:00"
+    },
+    {
+      "number": 62,
+      "title": "固化 §18 Case 5 代码项目验收样本",
+      "state": "done",
+      "updated": "2026-11-29T04:03:17+00:00"
+    },
+    {
+      "number": 63,
+      "title": "固化 §18 Case 4 研究工作流验收样本",
+      "state": "done",
+      "updated": "2026-11-29T04:22:12+00:00"
+    },
+    {
+      "number": 64,
+      "title": "固化 Phase 5 可运行 Workflow 节点验收矩阵",
+      "state": "done",
+      "updated": "2026-11-29T04:26:06+00:00"
+    },
+    {
+      "number": 65,
+      "title": "固化 §18 Case 2 科研项目验收样本",
+      "state": "done",
+      "updated": "2026-11-29T04:39:35+00:00"
+    },
+    {
+      "number": 66,
+      "title": "固化 §18 Case 3 每日自动规划验收样本",
+      "state": "done",
+      "updated": "2026-11-29T04:39:35+00:00"
+    },
+    {
+      "number": 67,
+      "title": "固化 Phase 8 Linux 安装、升级与卸载验收",
+      "state": "done",
+      "updated": "2026-11-30T05:37:30+00:00"
+    },
+    {
+      "number": 68,
+      "title": "交付 Phase 8 逻辑同步协议首个可运行切片",
+      "state": "done",
+      "updated": "2026-11-30T05:42:38+00:00"
+    },
+    {
+      "number": 69,
+      "title": "定位并修复迁移回滚测试的并行失败",
+      "state": "done",
+      "updated": "2026-11-30T05:26:32+00:00"
+    },
+    {
+      "number": 70,
+      "title": "迁移 mcbtodo 代码、验收材料与 Orca 开发记录到新设备",
+      "state": "in_progress",
+      "updated": "2026-11-30T05:38:54+00:00"
+    }
+  ],
+  "workspaces": [
+    "action-registry-v1",
+    "barramundi",
+    "brill",
+    "calendar-joint-preflight",
+    "calendar-month-large-vault",
+    "daily-planning-case3",
+    "device-migration",
+    "migration-parallel-regression",
+    "phase0-e2e-baseline",
+    "phase1-joint-acceptance",
+    "phase2-dependency-preflight",
+    "phase3-calendar-panes",
+    "phase3-joint-acceptance",
+    "phase3-pane-workspace",
+    "phase4-scheduling-domain",
+    "phase4-scheduling-product",
+    "phase5-case4-fixture",
+    "phase5-node-acceptance",
+    "phase5-workflow-typed-query",
+    "phase7-case5-fixture",
+    "phase8-linux-install",
+    "phase8-logical-sync",
+    "phase8-platform-preflight",
+    "pipefish",
+    "product-runtime-preflight",
+    "research-project-case2",
+    "runtime-joint-acceptance",
+    "runtime-worker-supervisor",
+    "runtime-workspace-service",
+    "workitem-field-projection",
+    "workitem-lifecycle-readiness",
+    "workitem-migration-preview",
+    "workitem-recursive-hierarchy",
+    "workitem-standalone-slice"
+  ],
+  "runs": [
+    {
+      "run": "run_dcc381bd56bd",
+      "tasks": 94,
+      "workers": 88,
+      "gates": 0
+    },
+    {
+      "run": "run_5a5cb7d66b8f",
+      "tasks": 1,
+      "workers": 1,
+      "gates": 0
+    }
+  ]
+}

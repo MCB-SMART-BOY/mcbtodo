@@ -20,12 +20,14 @@ use mcbtodo_domain::{
 };
 use mcbtodo_platform::WorkspacePaths;
 
+use super::calendar_async::{CalendarLoader, CalendarLoading, CalendarMessage, CalendarUpdate};
+
 /// Rendering and input use the same responses until the query or Vault changes.
 pub(super) struct DaemonViews {
     paths: WorkspacePaths,
-    calendar: QueryCache<(DateSpan, Tz), CalendarItem>,
+    calendar_loader: CalendarLoader,
     outline: RefCell<Option<(Tz, CachedOutline)>>,
-    views: Option<RefCell<Views>>,
+    views: Option<Rc<RefCell<Views>>>,
     inbox: QueryCache<(), InboxSummary>,
     graph: QueryCache<(Tz, Option<Id>), super::graph::Node>,
 }
@@ -46,11 +48,12 @@ impl std::error::Error for OutlineLoading {}
 
 /// Keep one window. Graph, Outline and the picker share it until the next
 /// calendar query. Invalidation retains the last validated base for retries.
-struct Views {
+pub(super) struct Views {
     window: DateSpan,
     cache: ViewCache,
     latest: Option<(Tz, Result<(), String>)>,
     pending: Option<OutlineRequest>,
+    calendar_request: Option<super::calendar_async::RequestId>,
 }
 
 struct OutlineRequest {
@@ -62,6 +65,7 @@ struct OutlineRequest {
 impl Views {
     fn invalidate(&mut self) {
         self.latest = None;
+        self.calendar_request = None;
         if let Some(pending) = &mut self.pending {
             pending.current = false;
         }
@@ -80,6 +84,60 @@ impl Views {
             status.as_ref().map(|_| ()).map_err(|e| format!("{e:#}")),
         ));
         status
+    }
+
+    /// Begin a shared read without cloning the whole cache for a worker.
+    pub(super) fn start_calendar(
+        &mut self,
+        request_id: super::calendar_async::RequestId,
+        dates: DateSpan,
+        timezone: Tz,
+    ) -> mcbtodo_protocol::Request {
+        self.invalidate();
+        self.window = dates;
+        self.calendar_request = Some(request_id);
+        self.cache.request(timezone.name(), dates)
+    }
+
+    pub(super) fn cancel_calendar(&mut self, id: super::calendar_async::RequestId) {
+        if self.calendar_request == Some(id) {
+            self.calendar_request = None;
+        }
+    }
+
+    pub(super) fn calendar_result(
+        &self,
+        dates: DateSpan,
+        timezone: Tz,
+    ) -> Option<Result<Vec<CalendarItem>, String>> {
+        if self.window != dates {
+            return None;
+        }
+        self.cached(timezone).map(|result| {
+            result
+                .map(|_| self.cache.calendar().to_vec())
+                .map_err(|e| format!("{e:#}"))
+        })
+    }
+
+    /// A foreground read may have won the race since this request started.
+    pub(super) fn finish_calendar(
+        &mut self,
+        id: super::calendar_async::RequestId,
+        dates: DateSpan,
+        timezone: Tz,
+        update: Result<ViewUpdate>,
+    ) -> Result<Vec<CalendarItem>, String> {
+        if self.calendar_request != Some(id) {
+            return self
+                .calendar_result(dates, timezone)
+                .unwrap_or_else(|| Err("Calendar was superseded".into()));
+        }
+        self.calendar_request = None;
+        let result = update.and_then(|update| update.apply(&mut self.cache));
+        self.finished(timezone, result)
+            .map_err(|e| format!("{e:#}"))?;
+        Ok(self.cache.calendar().to_vec())
     }
 
     fn ensure(&mut self, paths: &WorkspacePaths, timezone: Tz) -> Result<()> {
@@ -125,8 +183,8 @@ impl<K: PartialEq, T> QueryCache<K, T> {
 impl DaemonViews {
     pub(super) fn new(paths: WorkspacePaths) -> Self {
         Self {
+            calendar_loader: CalendarLoader::new(paths.clone()),
             paths,
-            calendar: QueryCache(RefCell::new(None)),
             outline: RefCell::new(None),
             views: None,
             inbox: QueryCache(RefCell::new(None)),
@@ -135,26 +193,37 @@ impl DaemonViews {
     }
 
     pub(super) fn calendar(&self, dates: DateSpan, timezone: Tz) -> Result<Vec<CalendarItem>> {
-        if let Some(views) = &self.views {
-            // An invalid Agenda selection must not poison Outline and Graph.
-            anyhow::ensure!(
-                (dates.through() - dates.start()).num_days() < 366,
-                "expected at most 366 inclusive dates"
-            );
-            let mut views = views.borrow_mut();
-            if dates != views.window {
-                views.invalidate();
-                views.window = dates;
-            }
-            views.ensure(&self.paths, timezone)?;
-            return Ok(views.cache.calendar().to_vec());
-        }
-        Ok(self
-            .calendar
-            .rows((dates, timezone), || {
-                daemon_client::calendar(&self.paths, dates, timezone)
-            })?
-            .to_vec())
+        anyhow::ensure!(
+            (dates.through() - dates.start()).num_days() < 366,
+            "expected at most 366 inclusive dates"
+        );
+        self.calendar_loader
+            .cached(dates, timezone)
+            .unwrap_or_else(|| Err(CalendarLoading.into()))
+            .map(|items| items.to_vec())
+    }
+
+    pub(super) fn sync_calendar_window(
+        &mut self,
+        target: Option<(DateSpan, Tz)>,
+    ) -> CalendarUpdate {
+        let message = match target {
+            Some((dates, timezone)) => CalendarMessage::NeedWindow { dates, timezone },
+            None => CalendarMessage::ClearDesired,
+        };
+        self.calendar_loader.dispatch(message)
+    }
+
+    pub(super) fn poll_calendar(&mut self) -> CalendarUpdate {
+        self.calendar_loader.poll()
+    }
+
+    pub(super) fn has_pending_read(&self) -> bool {
+        self.calendar_loader.has_pending()
+            || self
+                .views
+                .as_ref()
+                .is_some_and(|loader| loader.borrow().pending.is_some())
     }
 
     pub(super) fn outline(&self, timezone: Tz) -> Result<Arc<Vec<OutlineItem>>> {
@@ -166,7 +235,7 @@ impl DaemonViews {
             status?;
             return Ok(views.cache.shared_outline());
         }
-        if views.pending.is_none() {
+        if views.pending.is_none() && views.calendar_request.is_none() {
             let (send, reply) = mpsc::channel();
             let paths = self.paths.clone();
             let request = views.cache.request(timezone.name(), views.window);
@@ -187,19 +256,37 @@ impl DaemonViews {
         Err(OutlineLoading.into())
     }
 
+    pub(super) fn cached_outline(&self, timezone: Tz) -> Option<Arc<Vec<OutlineItem>>> {
+        if let Some(views) = &self.views {
+            let views = views.borrow();
+            views.cached(timezone)?.ok()?;
+            return Some(views.cache.shared_outline());
+        }
+        self.outline
+            .borrow()
+            .as_ref()
+            .filter(|(zone, _)| *zone == timezone)?
+            .1
+            .as_ref()
+            .ok()
+            .cloned()
+    }
+
     pub(super) fn enable_views(&mut self, window: DateSpan) {
-        self.views = Some(RefCell::new(Views {
+        self.views = Some(Rc::new(RefCell::new(Views {
             window,
             cache: ViewCache::default(),
             latest: None,
             pending: None,
-        }));
+            calendar_request: None,
+        })));
+        self.calendar_loader.views = self.views.clone();
     }
 
     /// Drains the single outstanding read. Invalidated replies trigger a redraw
     /// so an active consumer can submit the replacement query.
     pub(super) fn poll_outline(&mut self, timezone: Tz) -> Option<OutlineUpdate> {
-        let views = self.views.as_mut()?.get_mut();
+        let mut views = self.views.as_ref()?.borrow_mut();
         let pending = views.pending.as_ref()?;
         let rows = match pending.reply.try_recv() {
             Ok(rows) => rows,
@@ -306,15 +393,16 @@ impl DaemonViews {
     // notification could not be delivered.
     pub(super) fn forget_base(&mut self) {
         if let Some(views) = &mut self.views {
-            views.get_mut().cache = ViewCache::default();
+            views.borrow_mut().cache = ViewCache::default();
         }
     }
 
     pub(super) fn invalidate(&mut self) {
-        self.calendar.0.get_mut().take();
+        self.calendar_loader
+            .dispatch(CalendarMessage::InvalidateVault);
         self.outline.get_mut().take();
         if let Some(views) = &mut self.views {
-            views.get_mut().invalidate();
+            views.borrow_mut().invalidate();
         } else {
             self.graph.0.get_mut().take();
         }

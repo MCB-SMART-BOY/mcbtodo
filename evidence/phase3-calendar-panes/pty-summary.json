@@ -1,0 +1,70 @@
+{
+  "repo": "/home/example/orca/workspaces/mcbtodo/phase3-calendar-panes",
+  "source_sha": "4a1bb5fba8fbf59aa131110acc4c650ac4b84ccf",
+  "today": "2026-11-29",
+  "mcbtodo_sha256": "c0b604ee516f3ddfb21af40a5fbcc2902a5ca9954f2c5a786cea1e0d6a7f9cc3",
+  "daemon_sha256": "ed541129a8f6cd8fa55a97c03a1dfadf80ac7ee35035c858566f55a8cb2c5643",
+  "results": [
+    {
+      "mode": "standalone",
+      "case": "home_100x30_default",
+      "exit_code": 0
+    },
+    {
+      "mode": "standalone",
+      "case": "home_100x30_no_color",
+      "exit_code": 0
+    },
+    {
+      "mode": "standalone",
+      "case": "home_100x30_high_contrast",
+      "exit_code": 0
+    },
+    {
+      "mode": "standalone",
+      "case": "cross_month_and_49_100x30",
+      "exit_code": 0
+    },
+    {
+      "mode": "standalone",
+      "case": "dynamic_resize_110x52_28x6_110x52",
+      "exit_code": 0
+    },
+    {
+      "mode": "standalone",
+      "case": "narrow_28x6_full_return",
+      "exit_code": 0
+    },
+    {
+      "mode": "daemon",
+      "case": "home_100x30_default",
+      "exit_code": 0
+    },
+    {
+      "mode": "daemon",
+      "case": "home_100x30_no_color",
+      "exit_code": 0
+    },
+    {
+      "mode": "daemon",
+      "case": "home_100x30_high_contrast",
+      "exit_code": 0
+    },
+    {
+      "mode": "daemon",
+      "case": "cross_month_and_49_100x30",
+      "exit_code": 0
+    },
+    {
+      "mode": "daemon",
+      "case": "dynamic_resize_110x52_28x6_110x52",
+      "exit_code": 0
+    },
+    {
+      "mode": "daemon",
+      "case": "narrow_28x6_full_return",
+      "exit_code": 0
+    }
+  ],
+  "frame_count": 60
+}

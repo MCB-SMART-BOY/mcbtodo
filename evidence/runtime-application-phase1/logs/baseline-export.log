@@ -1,0 +1,2 @@
+command: bash -o pipefail -c git\ archive\ a429008d03c11e425aaf3b9b6039a5a93baa5244\ \|\ tar\ -xf\ -\ -C\ target/phase1-baseline-src
+exit=0

@@ -1,0 +1,36 @@
+{
+  "fixture": "section18-research-project-case2-v1",
+  "rebuilds": [
+    {
+      "inputs_sha256": "d0b0b6a504d87098c2d3a4d939610f133687ddcbfdd393d35baa9575fe25b903",
+      "stable_sha256": "3bdeb83518b052662b43020afe1c45fcd6f48173d3e78d1cba37d6a7b573e891",
+      "vault_sha256": "cfd36e3282c113379fb154d7e40634495b6d3429ddc021826690035ecf83555c",
+      "artifact_sha256": "4689a58ca713bc89ad18a0986512603966036d8d13b18feb534f4699a401969a"
+    },
+    {
+      "inputs_sha256": "d0b0b6a504d87098c2d3a4d939610f133687ddcbfdd393d35baa9575fe25b903",
+      "stable_sha256": "3bdeb83518b052662b43020afe1c45fcd6f48173d3e78d1cba37d6a7b573e891",
+      "vault_sha256": "2a764bb2bad78c3bd2576faa216811d1569517ac62afe211c57b731761203395",
+      "artifact_sha256": "4689a58ca713bc89ad18a0986512603966036d8d13b18feb534f4699a401969a"
+    }
+  ],
+  "dynamically_allocated": [
+    "study",
+    "reference",
+    "program",
+    "method",
+    "analysis",
+    "replicate",
+    "draft",
+    "calibrate",
+    "legacyTask",
+    "legacyUnit",
+    "focusSession",
+    "run"
+  ],
+  "deterministic_import": "meeting",
+  "binaries": {
+    "/home/example/orca/workspaces/mcbtodo/phase2-joint-acceptance/target/debug/mcbtodo": "e963e77e4c7c1fa6e22e4dbc32684c573c2d389e2cf028428636e102d866df48",
+    "/home/example/orca/workspaces/mcbtodo/phase2-joint-acceptance/target/debug/mcbtodo-daemon": "263547fa94135e9709090c2d2d7b560911cf713a89bd3f472266bce513cd182d"
+  }
+}

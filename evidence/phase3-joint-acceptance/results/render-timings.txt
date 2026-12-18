@@ -1,0 +1,7 @@
+connected          Month n=171 min=0.259 p50=1.567 p95=5.142 max=6.209
+connected          Tasks n= 58 min=0.454 p50=1.092 p95=2.074 max=2.225
+local              Month n=113 min=0.759 p50=2.051 p95=4.120 max=5.192
+local              Tasks n= 58 min=0.761 p50=1.308 p95=1.533 max=3.628
+calendar_stream    Month n= 33 min=0.372 p50=0.526 p95=1.333 max=1.617
+query_work_items   Month n=  2 min=0.229 p50=0.941 p95=1.652 max=1.652
+query_work_items   Tasks n= 58 min=0.488 p50=0.748 p95=0.784 max=1.509

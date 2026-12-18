@@ -1,0 +1,10 @@
+{
+  "case_id": "stale-revision",
+  "description": "Rejects ChangeSet approval/apply or status update when expected_revision does not match the current Vault document raw SHA-256.",
+  "target_work_item_id": "71000000-0000-4000-8000-000000000001",
+  "actual_initial_revision": "4d809881a0e2d8cedb3fb0a435b61b9906b07f9ad745acb5533660345eba81ac",
+  "stale_expected_revision": "0000000000000000000000000000000000000000000000000000000000000001",
+  "attempted_status": "in_progress",
+  "expected_error_class": "stale_revision",
+  "expected_vault_writes": 0
+}

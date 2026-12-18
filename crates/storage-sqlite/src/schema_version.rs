@@ -7,7 +7,7 @@ pub(crate) const FOCUS: Schema = Schema {
 };
 pub(crate) const WORKFLOW: Schema = Schema {
     name: "workflow",
-    version: 1,
+    version: 2,
 };
 
 pub(crate) struct Schema {
@@ -28,7 +28,7 @@ impl Schema {
                 |row| row.get::<_, bool>(0),
             )?;
         ensure!(
-            version == self.version || empty,
+            (1..=self.version).contains(&version) || empty,
             "unsupported {} database schema version {version}",
             self.name
         );

@@ -1,5 +1,6 @@
 mod inspection;
 mod schedule;
+mod task_workspace;
 mod workbench;
 mod workflow;
 
@@ -14,11 +15,12 @@ use ratatui::{
 use super::{
     screen_model::{
         Content, CreationScreenModel, DeadlineScreenModel, GraphEditScreenModel, GraphScreenModel,
-        MonthScreenModel, OutlineScreenModel, PickerScreenModel, ProposalPanel, ScreenFooter,
-        ScreenModel, SettingsRow, SettingsScreenModel, TimeBlockPanel, TimeBlockScreenModel,
+        OutlineScreenModel, PickerScreenModel, ProposalPanel, ScreenFooter, ScreenModel,
+        SettingsRow, SettingsScreenModel, TimeBlockPanel, TimeBlockScreenModel,
         TimelineScreenModel, WorkflowPanel,
     },
     theme::Theme,
+    work_query::Display as QueryDisplay,
 };
 
 pub(super) fn draw(frame: &mut Frame<'_>, model: &ScreenModel<'_>, theme: Theme) {
@@ -89,6 +91,19 @@ pub(super) fn draw(frame: &mut Frame<'_>, model: &ScreenModel<'_>, theme: Theme)
         frame.render_widget(Paragraph::new(chrome.feedback.as_str()), feedback);
     }
     let hint = match &model.content {
+        Content::TaskWorkspace(workspace) => {
+            task_workspace::draw(frame, body, workspace, theme);
+            std::iter::once(&workspace.hint)
+                .chain(&workspace.compact_hints)
+                .find(|hint| Line::raw(hint.as_str()).width() < usize::from(footer.width))
+                .map_or("", String::as_str)
+        }
+        Content::UndoConfirm(dialog) => {
+            dialog
+                .viewport
+                .draw(frame, body, " Undo WorkItem ", &dialog.text, theme);
+            "Enter undo · Esc cancel"
+        }
         Content::Menu {
             title,
             viewport,
@@ -96,6 +111,47 @@ pub(super) fn draw(frame: &mut Frame<'_>, model: &ScreenModel<'_>, theme: Theme)
         } => {
             viewport.draw(frame, body, title, text, theme);
             "Esc back  ↑↓ scroll"
+        }
+        Content::CommandMenu {
+            title,
+            labels,
+            selected,
+            query,
+        } => {
+            let mut entries = body;
+            if let Some(query) = query
+                && body.height > 0
+            {
+                // Keep one results row available even at 28×6.
+                let mut prompt = Line::raw(format!("> {query}"));
+                if prompt.width() > usize::from(body.width) {
+                    prompt = prompt.right_aligned();
+                }
+                let prompt_row = Rect { height: 1, ..body };
+                frame.render_widget(prompt.style(theme.focus()), prompt_row);
+                entries.y = entries.y.saturating_add(1);
+                entries.height = entries.height.saturating_sub(1);
+            }
+            render_list(
+                frame,
+                entries,
+                if labels.is_empty() {
+                    vec![ListItem::new("No matching commands")]
+                } else {
+                    labels
+                        .iter()
+                        .map(|label| ListItem::new(label.as_str()))
+                        .collect()
+                },
+                *selected,
+                theme.panel(*title),
+                theme,
+            );
+            if query.is_some() {
+                "Enter run  Esc back  ↑↓"
+            } else {
+                "Enter run  Esc back"
+            }
         }
         Content::Settings(settings) => {
             draw_settings(frame, body, settings, theme);
@@ -208,6 +264,117 @@ pub(super) fn draw(frame: &mut Frame<'_>, model: &ScreenModel<'_>, theme: Theme)
             } else {
                 "Esc back  ↑↓ scroll  PgUp/Dn page  Home/End"
             }
+        }
+        Content::WorkQuery {
+            display,
+            chooser,
+            marked,
+            hidden_marks,
+        } => {
+            let title = if *chooser {
+                " Saved Views ".into()
+            } else if *hidden_marks > 0 {
+                if body.width < 44 {
+                    format!(" {marked} marked ({hidden_marks} hidden) ")
+                } else {
+                    format!(" WorkItem query · {marked} marked ({hidden_marks} hidden) ")
+                }
+            } else if *marked > 0 {
+                format!(" WorkItem query · {marked} marked ")
+            } else {
+                " WorkItem query ".into()
+            };
+            let block = theme.panel(title);
+            match display {
+                QueryDisplay::Message(message) => frame.render_widget(
+                    Paragraph::new(message.replace(char::is_control, " "))
+                        .block(content_panel(block, body))
+                        .wrap(Wrap { trim: true }),
+                    body,
+                ),
+                QueryDisplay::Rows { rows, selected } => render_list(
+                    frame,
+                    body,
+                    rows.iter()
+                        .map(|(heading, label)| {
+                            let line = Line::raw(label.replace(char::is_control, " "));
+                            ListItem::new(if *heading {
+                                line.style(theme.accent())
+                            } else {
+                                line
+                            })
+                        })
+                        .collect(),
+                    *selected,
+                    block,
+                    theme,
+                ),
+            }
+            match (*chooser, *marked > 0, footer.width < 48) {
+                (true, _, true) => "Esc  ↑↓  Enter  :",
+                (true, _, false) => "Esc back  ↑↓ select  Enter open  r reload  : command",
+                (false, true, true) => "Space  c clear  Enter  Esc",
+                (false, true, false) => {
+                    "Space mark  c clear  :work-batch  Enter edit  / search  Esc"
+                }
+                (false, false, true) => "Space mark  Enter edit  Esc",
+                (false, false, false) => "Space mark  :work-batch  Enter edit  / search  Esc",
+            }
+        }
+        Content::WorkItemBatch(review) => {
+            review
+                .viewport
+                .draw(frame, body, " WorkItem batch ", &review.text, theme);
+            if review.can_confirm() {
+                "Enter confirm  Esc cancel"
+            } else {
+                "Esc back  ↑↓ scroll"
+            }
+        }
+        Content::WorkItemEdit(form) => {
+            let [label, value, details] = Layout::vertical([
+                Constraint::Length(u16::from(body.height >= 2)),
+                Constraint::Length(u16::from(body.height > 0)),
+                Constraint::Min(0),
+            ])
+            .areas(body);
+            let field = format!(" {} ({}/{})", form.label, form.position.0, form.position.1);
+            frame.render_widget(Paragraph::new(field).style(theme.accent()), label);
+            let line = Line::raw(form.value.replace(char::is_control, " "));
+            let offset = line
+                .width()
+                .saturating_sub(value.width.saturating_sub(1) as usize);
+            frame.render_widget(
+                Paragraph::new(line)
+                    .style(theme.focus())
+                    .scroll((0, offset as u16)),
+                value,
+            );
+            let detail = if form.feedback.is_empty() {
+                vec![
+                    Line::raw(form.help),
+                    Line::raw(form.title.replace(char::is_control, " ")),
+                ]
+            } else {
+                vec![
+                    Line::raw(form.feedback.replace(char::is_control, " ")),
+                    Line::raw(form.help),
+                ]
+            };
+            frame.render_widget(Paragraph::new(detail).wrap(Wrap { trim: true }), details);
+            if footer.width < 42 {
+                "Enter save Tab Esc discard"
+            } else {
+                "Enter save  Tab field  Del clear  Esc discard"
+            }
+        }
+        Content::WorkItemReview {
+            title,
+            viewport,
+            text,
+        } => {
+            viewport.draw(frame, body, title, text, theme);
+            "Esc back  ↑↓ scroll"
         }
         Content::Picker(picker) => {
             draw_picker(frame, body, picker, Some(" Picker "), theme);
@@ -517,10 +684,20 @@ fn draw_picker(
 }
 
 fn render_view(frame: &mut Frame<'_>, area: Rect, model: &Content<'_>, theme: Theme) {
-    let agenda = match model {
-        Content::Month(month_model) => return month(frame, area, month_model, theme),
-        Content::Week(week) => return schedule::week(frame, area, week, theme),
-        Content::Day(day) => return schedule::day(frame, area, day, theme),
+    match model {
+        Content::Month(month_model) => schedule::month(frame, area, month_model, theme),
+        Content::Week(week) => schedule::week(frame, area, week, theme),
+        Content::Day(day) => schedule::day(frame, area, day, theme),
+        Content::Agenda(agenda) => schedule::agenda(frame, area, agenda, theme),
+        Content::CalendarLoading { title, message } => {
+            frame.render_widget(
+                Paragraph::new(*message)
+                    .style(theme.muted())
+                    .block(content_panel(theme.panel(*title), area))
+                    .wrap(Wrap { trim: true }),
+                area,
+            );
+        }
         Content::OutlineLoading => {
             frame.render_widget(
                 Paragraph::new("Loading Outline…")
@@ -528,7 +705,6 @@ fn render_view(frame: &mut Frame<'_>, area: Rect, model: &Content<'_>, theme: Th
                     .block(content_panel(theme.panel(" Outline "), area)),
                 area,
             );
-            return;
         }
         Content::ViewError { title, message } => {
             frame.render_widget(
@@ -538,10 +714,8 @@ fn render_view(frame: &mut Frame<'_>, area: Rect, model: &Content<'_>, theme: Th
                     .wrap(Wrap { trim: true }),
                 area,
             );
-            return;
         }
-        Content::Agenda(agenda) => agenda,
-        Content::Outline(outline) => return draw_outline(frame, area, outline, theme),
+        Content::Outline(outline) => draw_outline(frame, area, outline, theme),
         Content::Inbox(inbox) => {
             let items = inbox
                 .rows
@@ -553,28 +727,15 @@ fn render_view(frame: &mut Frame<'_>, area: Rect, model: &Content<'_>, theme: Th
                     ]))
                 })
                 .collect();
-            return list(frame, area, items, inbox.focused, "Inbox is empty", theme);
+            list(frame, area, items, inbox.focused, "Inbox is empty", theme);
         }
-        Content::Graph(graph) => return draw_graph(frame, area, graph, theme),
-        Content::Timeline(timeline) => return draw_timeline(frame, area, timeline, theme),
+        Content::Graph(graph) => draw_graph(frame, area, graph, theme),
+        Content::Timeline(timeline) => draw_timeline(frame, area, timeline, theme),
         Content::Workflow(workflow_model) => {
-            return workflow::draw(frame, area, workflow_model, theme);
+            workflow::draw(frame, area, workflow_model, theme);
         }
         _ => unreachable!("main view requires its projection"),
-    };
-    let items = agenda
-        .labels
-        .iter()
-        .map(|label| ListItem::new(label.as_str()))
-        .collect();
-    list(
-        frame,
-        area,
-        items,
-        agenda.focused,
-        "No entries for the selection",
-        theme,
-    );
+    }
 }
 
 fn draw_outline(frame: &mut Frame<'_>, area: Rect, model: &OutlineScreenModel, theme: Theme) {
@@ -599,9 +760,15 @@ fn draw_outline(frame: &mut Frame<'_>, area: Rect, model: &OutlineScreenModel, t
                 Style::default()
             };
             ListItem::new(Line::from(vec![
-                Span::raw(row.indent),
+                Span::raw(&row.indent),
                 Span::styled(if row.blocked { "! " } else { "" }, theme.warning()),
                 Span::styled(row.title.as_str(), style),
+                Span::styled(
+                    row.status
+                        .map_or_else(String::new, |status| format!("  [{status}]")),
+                    theme.muted(),
+                ),
+                Span::styled(&row.planning, theme.muted()),
             ]))
         })
         .collect();
@@ -733,67 +900,6 @@ fn draw_graph(frame: &mut Frame<'_>, area: Rect, model: &GraphScreenModel<'_>, t
     }
 }
 
-fn month(frame: &mut Frame<'_>, area: Rect, model: &MonthScreenModel, theme: Theme) {
-    if area.width < 23 || usize::from(area.height) < model.weeks + 4 {
-        let items = model
-            .cells
-            .iter()
-            .flatten()
-            .map(|cell| {
-                let row = ListItem::new(cell.compact_label.as_str());
-                if cell.in_selection && !cell.selected {
-                    row.style(theme.selected_cell())
-                } else {
-                    row
-                }
-            })
-            .collect();
-        render_list(
-            frame,
-            area,
-            items,
-            model.focused_row,
-            theme.panel(model.title.as_str()),
-            theme,
-        );
-        return;
-    }
-    let compact = area.width < 58;
-    let tall = !compact && usize::from(area.height) > 2 + 2 * model.weeks;
-    let rows = model.cells.as_chunks::<7>().0.iter().map(|week| {
-        let cells = week.iter().map(|cell| {
-            let Some(cell) = cell else {
-                return Cell::default();
-            };
-            let style = if cell.selected {
-                theme.selected()
-            } else if cell.in_selection {
-                theme.selected_cell()
-            } else {
-                Style::default()
-            };
-            let mut lines = vec![Line::from(cell.grid_label.as_str())];
-            if tall {
-                lines.push(Line::from(cell.detail.as_str()));
-            }
-            Cell::from(lines).style(style)
-        });
-        Row::new(cells).height(if tall { 2 } else { 1 })
-    });
-    let [grid, legend] = Layout::vertical([Constraint::Min(0), Constraint::Length(1)]).areas(area);
-    let headings = if compact {
-        ["Mo", "Tu", "We", "Th", "Fr", "Sa", "Su"]
-    } else {
-        ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"]
-    };
-    let table = Table::new(rows, [Constraint::Ratio(1, 7); 7])
-        .column_spacing(0)
-        .header(Row::new(headings).style(theme.title()))
-        .block(theme.panel(model.title.as_str()));
-    frame.render_widget(table, grid);
-    frame.render_widget(Paragraph::new("* Busy   ! Due   . Active / free"), legend);
-}
-
 fn list(
     frame: &mut Frame<'_>,
     area: Rect,
@@ -885,7 +991,7 @@ mod tests {
 
     #[test]
     fn month_footer_chooses_a_complete_hint_for_wide_key_labels() {
-        use crate::tui::keymap::Keymap;
+        use crate::tui::{keymap::Keymap, screen_model::MonthScreenModel};
 
         let day = "2026-11-25".parse().unwrap();
         let mut state = State::new(day);
@@ -898,9 +1004,27 @@ mod tests {
                 weeks: 5,
                 cells: vec![None; 35],
                 focused_row: 0,
+                date_bar: None,
+                scope: super::super::calendar::MonthScopeModel {
+                    month_label: "2026-11".into(),
+                    today_label: day.to_string(),
+                    selected_label: day.to_string(),
+                    busy_count: 0,
+                    due_count: 0,
+                    untimed_count: 0,
+                    ongoing_count: 0,
+                    scheduled_days: 0,
+                },
+                day_agenda: super::super::calendar::DayAgendaModel::from_entries(
+                    day,
+                    (day, day),
+                    chrono_tz::UTC,
+                    &[],
+                    None,
+                ),
             };
             let buffer = render(
-                Content::Month(month),
+                Content::Month(Box::new(month)),
                 &state,
                 (width, 6),
                 Theme::with_palette(mcbtodo_platform::TuiTheme::Monochrome),
@@ -936,21 +1060,24 @@ mod tests {
         let mut state = State::new("2026-11-25".parse().unwrap());
         state.view = View::Outline;
         let theme = Theme::with_palette(mcbtodo_platform::TuiTheme::HighContrast);
-        let row = |depth, title: &str, blocked| OutlineItem {
-            id: Uuid::new_v4(),
+        let project = Uuid::new_v4();
+        let row = |id, depth, title: &str, project_id, blocked| OutlineItem {
+            id,
             depth,
             title: title.into(),
             source_path: String::new(),
-            project_id: None,
+            project_id,
             task_id: None,
             blocked,
             revision: String::new(),
+            work_item: None,
         };
         let model = OutlineScreenModel::project(
             &[
-                row(0, "规划 Plan", false),
-                row(1, "导入 Import", false),
-                row(2, "校验 Review", true),
+                row(project, 0, "规划 Plan", Some(project), false),
+                row(Uuid::new_v4(), 1, "导入 Import", Some(project), false),
+                row(Uuid::new_v4(), 2, "校验 Review", Some(project), true),
+                row(Uuid::new_v4(), 0, "独立 Independent", None, false),
             ],
             2,
         );
@@ -962,6 +1089,8 @@ mod tests {
         assert_eq!(screen[(7, 5)].symbol(), "!");
         assert_eq!(screen[(9, 5)].symbol(), "校");
         assert_eq!(screen[(71, 5)].fg, theme.border);
+        assert_eq!(screen[(3, 6)].symbol(), "独");
+        assert!(!screen[(3, 6)].modifier.contains(Modifier::BOLD));
         let empty = render(
             Content::Outline(OutlineScreenModel::project(&[], 0)),
             &state,
@@ -1035,10 +1164,10 @@ mod tests {
         let mut state = State::new("2026-11-25".parse().unwrap());
         state.view = View::Agenda;
         let buffer = render(
-            Content::Agenda(AgendaScreenModel {
-                labels: vec!["中A文B标题很长，需要在边框前截断".into()],
-                focused: 0,
-            }),
+            Content::Agenda(Box::new(AgendaScreenModel::simple(
+                vec!["中A文B标题很长，需要在边框前截断".into()],
+                0,
+            ))),
             &state,
             (20, 7),
             Theme::with_palette(mcbtodo_platform::TuiTheme::Monochrome),
@@ -1075,6 +1204,7 @@ mod tests {
                 id: uuid::Uuid::nil(),
                 title: "中A文B计划排期需要在边框前截断".into(),
                 kind: CalendarKind::Event,
+                occurrence_key: None,
                 busy: true,
                 occurrence: Occurrence::Span(Span::DateSpan(DateSpan::new(day, day).unwrap())),
             }],
@@ -1136,10 +1266,10 @@ mod tests {
         state.view = View::Agenda;
         state.anchor = Some("2026-11-24".parse().unwrap());
         let buffer = render(
-            Content::Agenda(AgendaScreenModel {
-                labels: vec!["中文 Task".into()],
-                focused: 0,
-            }),
+            Content::Agenda(Box::new(AgendaScreenModel::simple(
+                vec!["中文 Task".into()],
+                0,
+            ))),
             &state,
             (27, 5),
             Theme::with_palette(mcbtodo_platform::TuiTheme::Monochrome),
@@ -1164,10 +1294,10 @@ mod tests {
         state.message = "Nothing to open".into();
         state.vault_warning = Some("Reload failed · invalid Markdown".into());
         let buffer = render(
-            Content::Agenda(AgendaScreenModel {
-                labels: vec!["Another entry".into(), "中文 Task".into()],
-                focused: 1,
-            }),
+            Content::Agenda(Box::new(AgendaScreenModel::simple(
+                vec!["Another entry".into(), "中文 Task".into()],
+                1,
+            ))),
             &state,
             (24, 5),
             Theme::with_palette(mcbtodo_platform::TuiTheme::Monochrome),
@@ -1194,10 +1324,10 @@ mod tests {
         state.message = "Nothing to open".into();
         state.vault_warning = Some("Reload failed · invalid Markdown".into());
         let content = || {
-            Content::Agenda(AgendaScreenModel {
-                labels: vec!["Another entry".into(), "中文 Task".into()],
-                focused: 1,
-            })
+            Content::Agenda(Box::new(AgendaScreenModel::simple(
+                vec!["Another entry".into(), "中文 Task".into()],
+                1,
+            )))
         };
         let theme = Theme::with_palette(mcbtodo_platform::TuiTheme::Monochrome);
         let buffer = render(content(), &state, (24, 4), theme);
@@ -1253,10 +1383,10 @@ mod tests {
         state.view = View::Agenda;
         state.overlay = Overlay::Time;
         let content = || {
-            Content::Agenda(AgendaScreenModel {
-                labels: vec!["中文 Task".into()],
-                focused: 0,
-            })
+            Content::Agenda(Box::new(AgendaScreenModel::simple(
+                vec!["中文 Task".into()],
+                0,
+            )))
         };
         let theme = Theme::with_palette(mcbtodo_platform::TuiTheme::Monochrome);
         let buffer = render(content(), &state, (24, 5), theme);
@@ -1352,6 +1482,7 @@ mod tests {
                 task_id: None,
                 blocked: false,
                 revision: "observed".into(),
+                work_item: None,
             }],
         );
         form.handle(crossterm::event::KeyCode::Enter, &mut state.message);

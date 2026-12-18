@@ -1,0 +1,32 @@
+jan 3 1
+feb 738 3
+day 6 1
+outline 10249 87
+ipc.jan                           n=25 min=   1.045 p50=   1.654 p95=   3.353 max=   3.524
+ipc.feb                           n=25 min=   2.098 p50=   6.162 p95=   9.282 max=   9.951
+ipc.day                           n=25 min=   0.996 p50=   1.427 p95=   2.615 max=   2.637
+ipc.outline                       n=25 min=  35.437 p50=  39.286 p95=  54.410 max=  62.679
+same_month.feedback               n=50 min=   2.585 p50=   3.767 p95=   5.049 max=   5.323
+same_month.settled                n=50 min=   3.556 p50=   4.745 p95=   6.105 max=   6.302
+cross_month.feedback              n=50 min=   2.324 p50=   2.959 p95=   3.825 max=   4.358
+cross_month.settled               n=50 min=   8.485 p50=  12.403 p95=  19.857 max=  24.273
+tasks.first_entry.feedback        n= 1 min=   5.580 p50=   5.580 p95=   5.580 max=   5.580
+tasks.first_entry.rows            n= 1 min=  22.602 p50=  22.602 p95=  22.602 max=  22.602
+tasks.board                       n=25 min=   2.330 p50=   3.564 p95=   4.899 max=   5.254
+tasks.list                        n=25 min=   2.209 p50=   3.440 p95=   4.271 max=   4.286
+tasks.entry.feedback              n=25 min=   4.635 p50=   5.340 p95=   7.521 max=  11.783
+tasks.entry.rows                  n=25 min=  12.236 p50=  17.635 p95=  21.132 max=  21.197
+held_calendar.open                n=25 min=   2.114 p50=   2.132 p95=   2.168 max=   3.139
+held_calendar.close               n=25 min=   2.136 p50=   2.150 p95=   2.162 max=   2.371
+held_tasks.board                  n=25 min=   2.218 p50=   2.431 p95=   2.722 max=   3.667
+held_tasks.list                   n=25 min=   2.203 p50=   2.430 p95=   3.629 max=   3.629
+local.same_month.feedback         n=50 min=   2.312 p50=   3.173 p95=   4.134 max=   6.421
+local.same_month.settled          n=50 min=   3.292 p50=   4.152 p95=   5.130 max=   7.420
+local.cross_month.feedback        n=50 min=   2.671 p50=   3.857 p95=   5.790 max=   6.362
+local.cross_month.settled         n=50 min=   3.650 p50=   4.839 p95=   6.785 max=   7.348
+local.tasks.first_entry.feedback  n= 1 min=   4.638 p50=   4.638 p95=   4.638 max=   4.638
+local.tasks.first_entry.rows      n= 1 min=  12.806 p50=  12.806 p95=  12.806 max=  12.806
+local.tasks.board                 n=25 min=   2.207 p50=   3.413 p95=   3.609 max=   3.679
+local.tasks.list                  n=25 min=   2.212 p50=   2.577 p95=   4.118 max=   4.494
+local.tasks.entry.feedback        n=25 min=   3.323 p50=   4.868 p95=   5.000 max=   5.924
+local.tasks.entry.rows            n=25 min=   8.205 p50=  11.657 p95=  15.416 max=  20.179

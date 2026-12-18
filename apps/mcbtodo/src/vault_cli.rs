@@ -1,5 +1,6 @@
 use std::{
-    io::{self, BufRead, Write},
+    io::{self, BufRead, Read, Write},
+    num::NonZeroU32,
     path::{Path, PathBuf},
 };
 
@@ -8,12 +9,17 @@ use chrono::Utc;
 use chrono::{DateTime, FixedOffset, NaiveDate};
 use clap::{Args, Subcommand, ValueEnum};
 use mcbtodo_application::{
-    CompletionExportEntry, VaultCommands, WorkflowUseCases, document_revision_in_snapshot,
-    project_inbox, work_unit_completion_context,
+    CompletionExportEntry, VaultCommands, VaultQueries, WorkflowUseCases,
+    document_revision_in_snapshot, project_inbox, work_unit_completion_context,
+};
+use mcbtodo_application::{
+    work_item_batch::{MAX_CHANGE_BYTES, MAX_TARGETS, Preview, Selection},
+    work_query::QueryResult,
 };
 use mcbtodo_domain::{
-    Availability, EvidenceRef, Id, InboxEntry, Priority, Project, Task, WorkUnit,
-    WorkflowRevisionHash,
+    Availability, DependencyOperation, EvidenceRef, Id, InboxEntry, Priority, Project, Task,
+    WorkItem, WorkItemDependencyEdit, WorkItemPatch, WorkItemPlacement, WorkItemPlanningEdit,
+    WorkItemSource, WorkItemStatus, WorkUnit, WorkflowRevisionHash,
     recurrence::{CalendarRecurrence, ReminderSchedule},
     time::{DateSpan, Deadline, Span},
 };
@@ -21,23 +27,6 @@ use mcbtodo_platform::WorkspacePaths;
 use mcbtodo_vault::{Revision, Vault, VaultStore};
 
 use crate::{daemon_client, parse_day};
-
-#[derive(Subcommand)]
-pub(crate) enum WorkItemCommand {
-    /// Preview v1 migration without writing files. Inspect blocked and issues.
-    MigrationPreview {
-        #[arg(long)]
-        json: bool,
-    },
-    /// Rehearse a v2 switch and rollback on isolated copies of a stopped Vault.
-    MigrationRehearsal {
-        /// Check data/.mcbtodo/state from the same stopped workspace backup as --vault.
-        #[arg(long, value_name = "DIR")]
-        workspace_snapshot: Option<PathBuf>,
-        #[arg(long)]
-        json: bool,
-    },
-}
 
 #[derive(Subcommand)]
 pub(crate) enum Command {
@@ -50,11 +39,6 @@ pub(crate) enum Command {
     ApplyPlan,
     /// Finish an interrupted planning or multi-item completion decision.
     RecoverPlan,
-    /// Inspect migration to WorkItem v2.
-    WorkItem {
-        #[command(subcommand)]
-        command: WorkItemCommand,
-    },
     /// Capture an unclassified item in the Inbox.
     CaptureInbox {
         #[command(flatten)]
@@ -62,6 +46,83 @@ pub(crate) enum Command {
     },
     /// Print Inbox entries as JSON Lines.
     ListInbox,
+    /// Capture a WorkItem independently, under a Project, or under an existing item.
+    CreateWorkItem {
+        #[command(flatten)]
+        document: NewDocument,
+        #[arg(long, value_enum, default_value = "normal")]
+        priority: PriorityArg,
+        #[arg(long, conflicts_with = "parent")]
+        project: Option<Id>,
+        #[arg(long)]
+        parent: Option<Id>,
+    },
+    /// Print native WorkItems as JSON Lines.
+    ListWorkItems {
+        /// Include v1 Task and WorkUnit documents in the same projection.
+        #[arg(long)]
+        all_schemas: bool,
+        /// Find exactly one WorkItem by UUID, across all schemas.
+        #[arg(long)]
+        id: Option<Id>,
+    },
+    /// Preview, apply, or recover legacy WorkItem migrations, or run bounded WorkItem batch operations.
+    WorkItem {
+        #[command(subcommand)]
+        command: WorkItemCommand,
+    },
+    /// Update a native WorkItem against the revision returned by list-work-items.
+    SetWorkItemStatus {
+        #[arg(long)]
+        id: Id,
+        #[arg(long)]
+        revision: String,
+        /// todo (also reopens), in_progress, waiting_review, completed, cancelled or archived (same-value only).
+        #[arg(long, value_parser = parse_work_item_status)]
+        status: WorkItemStatus,
+    },
+    /// Change properties of one WorkItem against its confirmed revision.
+    PatchWorkItem {
+        #[command(flatten)]
+        target: WorkItemRevision,
+        #[arg(long, value_name = "JSON")]
+        patch_json: String,
+    },
+    /// Set a native WorkItem estimate in positive whole minutes.
+    SetWorkItemEstimate {
+        #[command(flatten)]
+        target: WorkItemRevision,
+        #[arg(long)]
+        minutes: NonZeroU32,
+    },
+    /// Clear a native WorkItem estimate.
+    ClearWorkItemEstimate {
+        #[command(flatten)]
+        target: WorkItemRevision,
+    },
+    /// Set a native WorkItem's planned time using RFC 3339 endpoints.
+    SetWorkItemPlan {
+        #[command(flatten)]
+        target: WorkItemRevision,
+        #[arg(long, value_parser = parse_timestamp)]
+        start: DateTime<FixedOffset>,
+        #[arg(long, value_parser = parse_timestamp)]
+        end: DateTime<FixedOffset>,
+    },
+    /// Clear a native WorkItem's planned time.
+    ClearWorkItemPlan {
+        #[command(flatten)]
+        target: WorkItemRevision,
+    },
+    /// Add an existing WorkItem, Task or WorkUnit as a native WorkItem's prerequisite.
+    AddWorkItemDependency(WorkItemDependencyTarget),
+    /// Remove an existing prerequisite from a native WorkItem.
+    RemoveWorkItemDependency(WorkItemDependencyTarget),
+    /// Print the recorded Evidence references and Workflow Binding as JSON.
+    WorkItemEvidence {
+        #[arg(long)]
+        id: Id,
+    },
     /// Assign an Inbox entry to an existing Project without losing its notes.
     TriageInbox {
         #[arg(long)]
@@ -230,6 +291,78 @@ pub(crate) enum AvailabilityArg {
     Free,
 }
 
+#[derive(Args)]
+pub(crate) struct WorkItemRevision {
+    #[arg(long)]
+    id: Id,
+    #[arg(long)]
+    revision: String,
+}
+
+#[derive(Args)]
+pub(crate) struct WorkItemDependencyTarget {
+    #[command(flatten)]
+    target: WorkItemRevision,
+    #[arg(long)]
+    prerequisite: Id,
+}
+
+#[derive(Subcommand)]
+pub(crate) enum WorkItemCommand {
+    /// Preview v1 migration without writing files. Inspect blocked and issues.
+    MigrationPreview {
+        #[arg(long)]
+        json: bool,
+    },
+    /// Rehearse a v2 switch and rollback on isolated copies of a stopped Vault.
+    MigrationRehearsal {
+        /// Check data/.mcbtodo/state from the same stopped workspace backup as --vault.
+        #[arg(long, value_name = "DIR")]
+        workspace_snapshot: Option<PathBuf>,
+        #[arg(long)]
+        json: bool,
+    },
+    /// Preview v1 Task and WorkUnit conversion from a fixed Vault snapshot.
+    #[command(name = "reviewed-migration-preview")]
+    Preview {
+        /// Pretty-print the JSON report.
+        #[arg(long)]
+        json: bool,
+    },
+    /// Preview one change on explicit UUIDs from one or more query --json results.
+    BatchPreview {
+        #[arg(long, required = true)]
+        query_page: Vec<PathBuf>,
+        #[arg(long, required = true)]
+        select: Vec<Id>,
+        #[arg(long)]
+        change_json: String,
+    },
+    /// Confirm a reviewed batch by passing the saved preview JSON.
+    BatchConfirm {
+        #[arg(long)]
+        preview: PathBuf,
+    },
+    /// Apply selected UUIDs from the reviewed-migration-preview JSON.
+    #[command(name = "migration-apply")]
+    Apply {
+        /// Path to the complete reviewed preview JSON.
+        #[arg(long)]
+        plan: std::path::PathBuf,
+        /// UUID of a v1 Task or WorkUnit. Repeat to migrate a batch together.
+        #[arg(long, required = true)]
+        id: Vec<Id>,
+    },
+    /// Resume an interrupted transaction, or restore its v1 sources.
+    #[command(name = "migration-recover")]
+    Recover {
+        #[arg(long)]
+        transaction: Id,
+        #[arg(long)]
+        rollback: bool,
+    },
+}
+
 pub(crate) fn requires_snapshot(command: &Command) -> bool {
     !matches!(
         command,
@@ -240,6 +373,17 @@ pub(crate) fn requires_snapshot(command: &Command) -> bool {
             | Command::Coverage { .. }
             | Command::WorkItem { .. }
             | Command::CaptureInbox { .. }
+            | Command::CreateWorkItem { .. }
+            | Command::ListWorkItems { .. }
+            | Command::SetWorkItemStatus { .. }
+            | Command::PatchWorkItem { .. }
+            | Command::SetWorkItemEstimate { .. }
+            | Command::ClearWorkItemEstimate { .. }
+            | Command::SetWorkItemPlan { .. }
+            | Command::ClearWorkItemPlan { .. }
+            | Command::AddWorkItemDependency(_)
+            | Command::RemoveWorkItemDependency(_)
+            | Command::WorkItemEvidence { .. }
             | Command::CompletionEvents { .. }
             | Command::ImportCompletionEvents
     )
@@ -332,6 +476,73 @@ pub(crate) fn run_without_snapshot(
             print_report(&report, json)?;
             ensure!(!report.blocked, "WorkItem rehearsal blocked");
         }
+        Command::WorkItem {
+            command: WorkItemCommand::Preview { json },
+        } => {
+            let preview =
+                VaultQueries::new(root, timezone).preview_reviewed_work_item_migration()?;
+            let mut output = io::stdout().lock();
+            if json {
+                serde_json::to_writer_pretty(&mut output, &preview)?;
+            } else {
+                serde_json::to_writer(&mut output, &preview)?;
+            }
+            writeln!(output)?;
+            output.flush()?;
+        }
+        Command::WorkItem {
+            command:
+                WorkItemCommand::BatchPreview {
+                    query_page,
+                    select,
+                    change_json,
+                },
+        } => {
+            ensure!(
+                change_json.len() <= MAX_CHANGE_BYTES,
+                "WorkItem batch change exceeds 4 KiB"
+            );
+            ensure!(
+                (1..=MAX_TARGETS).contains(&query_page.len()),
+                "Provide 1–{MAX_TARGETS} query pages"
+            );
+            let pages: Vec<QueryResult> = query_page
+                .iter()
+                .map(|path| read_batch_file(path))
+                .collect::<Result<_>>()?;
+            let page_refs: Vec<&QueryResult> = pages.iter().collect();
+            let selection =
+                Selection::from_pages(&page_refs, &select, serde_json::from_str(&change_json)?)?;
+            let preview = if daemon_client::owns_vault(paths, root)? {
+                daemon_client::preview_work_item_batch(paths, selection)?
+            } else {
+                VaultCommands::new(root, timezone).review_work_item_batch(selection)?
+            };
+            println!("{}", serde_json::to_string_pretty(&preview)?);
+            ensure!(
+                preview.review.approval.is_some(),
+                "Batch preview rejected · see UUIDs and errors in the report"
+            );
+        }
+        Command::WorkItem {
+            command: WorkItemCommand::BatchConfirm { preview },
+        } => {
+            let preview: Preview = read_batch_file(&preview)?;
+            let confirmation = preview.confirm()?;
+            let receipt = if daemon_client::owns_vault(paths, root)? {
+                daemon_client::commit_work_item_batch(paths, confirmation)?
+            } else {
+                VaultCommands::new(root, timezone).commit_work_item_batch(confirmation, false)?
+            };
+            println!("{}", serde_json::to_string_pretty(&receipt)?);
+            ensure!(
+                receipt.succeeded(),
+                "Batch did not finish · inspect the receipt and take a fresh query before retrying"
+            );
+        }
+        Command::WorkItem { command } => {
+            crate::migration_cli::run(command, root, timezone, paths)?;
+        }
         Command::CaptureInbox { document } => {
             let written = VaultCommands::new(root, timezone).capture_inbox_entry(
                 InboxEntry {
@@ -345,6 +556,195 @@ pub(crate) fn run_without_snapshot(
                 document.body,
             )?;
             println!("{} {}", written.id, written.path.display());
+        }
+        Command::CreateWorkItem {
+            document,
+            priority,
+            project,
+            parent,
+        } => {
+            let id = document.id.unwrap_or_else(Id::new_v4);
+            let placement = project
+                .map(WorkItemPlacement::Project)
+                .or_else(|| parent.map(WorkItemPlacement::Parent));
+            let item = WorkItem {
+                priority: priority.into(),
+                tags: document.tags,
+                ..WorkItem::new(id)
+            }
+            .with_placement(placement);
+            if parent == Some(id) {
+                anyhow::bail!("WorkItem {id} cannot parent itself");
+            }
+            let commands = VaultCommands::new(root, timezone);
+            match (daemon_client::owns_vault(paths, root)?, placement) {
+                (true, placement) => {
+                    let synced = match placement {
+                        None => daemon_client::create_work_item(
+                            paths,
+                            id,
+                            document.title,
+                            document.body,
+                            item.priority,
+                            item.tags,
+                        ),
+                        Some(placement) => {
+                            let revision = VaultQueries::new(root, timezone)
+                                .work_item_placement_revision(placement)?;
+                            daemon_client::create_scoped_work_item(
+                                paths,
+                                item,
+                                document.title,
+                                document.body,
+                                placement,
+                                revision,
+                            )
+                        }
+                    }
+                    .with_context(|| format!("creating WorkItem {id}"))?;
+                    if !synced {
+                        eprintln!(
+                            "WorkItem {id} published but directory sync could not be confirmed"
+                        );
+                    }
+                }
+                (false, Some(placement)) => {
+                    let revision = VaultQueries::new(root, timezone)
+                        .work_item_placement_revision(placement)?;
+                    commands.create_work_item_at(
+                        item,
+                        document.title,
+                        document.body,
+                        &revision,
+                        false,
+                    )?;
+                }
+                (false, None) => {
+                    commands.create_work_item(item, document.title, document.body)?;
+                }
+            }
+            println!("{id}");
+        }
+        Command::ListWorkItems { all_schemas, id } => {
+            let queries = VaultQueries::new(root, timezone);
+            let mut output = io::stdout().lock();
+            if let Some(id) = id {
+                let row = queries
+                    .get_work_item(id)?
+                    .with_context(|| format!("WorkItem {id} was not found"))?;
+                serde_json::to_writer(&mut output, &row)?;
+                writeln!(output)?;
+            } else {
+                for row in queries.list_work_items()?.into_iter().filter(|row| {
+                    all_schemas
+                        || row
+                            .work_item
+                            .as_ref()
+                            .is_some_and(|item| item.source == WorkItemSource::Native)
+                }) {
+                    serde_json::to_writer(&mut output, &row)?;
+                    writeln!(output)?;
+                }
+            }
+        }
+        Command::SetWorkItemStatus {
+            id,
+            revision,
+            status,
+        } => {
+            let (revision, synced) = if daemon_client::owns_vault(paths, root)? {
+                daemon_client::set_work_item_status(paths, id, revision, status)?
+            } else {
+                let result = VaultCommands::new(root, timezone)
+                    .set_work_item_status(id, &revision, status, false);
+                match result {
+                    Ok(document) => (document.revision.digest(), true),
+                    Err(mcbtodo_vault::WriteError::PublishedButNotSynced { document, .. }) => {
+                        (document.revision.digest(), false)
+                    }
+                    Err(error) => return Err(error.into()),
+                }
+            };
+            println!("{id} {revision}");
+            if !synced {
+                eprintln!("WorkItem {id} published but directory sync could not be confirmed");
+            }
+        }
+        Command::PatchWorkItem {
+            target: WorkItemRevision { id, revision },
+            patch_json,
+        } => {
+            let patch: WorkItemPatch =
+                serde_json::from_str(&patch_json).context("invalid WorkItem property patch")?;
+            let (revision, synced) = if daemon_client::owns_vault(paths, root)? {
+                daemon_client::patch_work_item(paths, id, revision, patch)?
+            } else {
+                match VaultCommands::new(root, timezone)
+                    .patch_work_item(id, &revision, patch, false)
+                {
+                    Ok(document) => (document.revision.digest(), true),
+                    Err(mcbtodo_vault::WriteError::PublishedButNotSynced { document, .. }) => {
+                        (document.revision.digest(), false)
+                    }
+                    Err(error) => return Err(error.into()),
+                }
+            };
+            println!("{id} {revision}");
+            if !synced {
+                eprintln!("WorkItem {id} published but directory sync could not be confirmed");
+            }
+        }
+        Command::SetWorkItemEstimate { target, minutes } => {
+            edit_planning(
+                root,
+                timezone,
+                paths,
+                target,
+                WorkItemPlanningEdit::SetEstimate { minutes },
+            )?;
+        }
+        Command::ClearWorkItemEstimate { target } => {
+            edit_planning(
+                root,
+                timezone,
+                paths,
+                target,
+                WorkItemPlanningEdit::ClearEstimate,
+            )?;
+        }
+        Command::SetWorkItemPlan { target, start, end } => {
+            edit_planning(
+                root,
+                timezone,
+                paths,
+                target,
+                WorkItemPlanningEdit::SetPlan { start, end },
+            )?;
+        }
+        Command::ClearWorkItemPlan { target } => {
+            edit_planning(
+                root,
+                timezone,
+                paths,
+                target,
+                WorkItemPlanningEdit::ClearPlan,
+            )?;
+        }
+        Command::AddWorkItemDependency(args) => {
+            edit_dependency(root, timezone, paths, args, DependencyOperation::Add)?;
+        }
+        Command::RemoveWorkItemDependency(args) => {
+            edit_dependency(root, timezone, paths, args, DependencyOperation::Remove)?;
+        }
+        Command::WorkItemEvidence { id } => {
+            let evidence = if daemon_client::owns_vault(paths, root)? {
+                daemon_client::work_item_evidence(paths, id)?
+            } else {
+                VaultQueries::new(root, timezone)
+                    .work_item_evidence(id)?
+                    .with_context(|| format!("WorkItem {id} was not found"))?
+            };
+            println!("{}", serde_json::to_string(&evidence)?);
         }
         Command::CompletionEvents { after, logical } => {
             let store = VaultStore::new(root, timezone);
@@ -407,6 +807,17 @@ pub(crate) fn run(
         | Command::Coverage { .. }
         | Command::WorkItem { .. }
         | Command::CaptureInbox { .. }
+        | Command::CreateWorkItem { .. }
+        | Command::ListWorkItems { .. }
+        | Command::SetWorkItemStatus { .. }
+        | Command::PatchWorkItem { .. }
+        | Command::SetWorkItemEstimate { .. }
+        | Command::ClearWorkItemEstimate { .. }
+        | Command::SetWorkItemPlan { .. }
+        | Command::ClearWorkItemPlan { .. }
+        | Command::AddWorkItemDependency(_)
+        | Command::RemoveWorkItemDependency(_)
+        | Command::WorkItemEvidence { .. }
         | Command::CompletionEvents { .. }
         | Command::ImportCompletionEvents => {
             unreachable!("snapshot-independent command used snapshot path")
@@ -584,6 +995,82 @@ pub(crate) fn run(
     };
     println!("{} {}", written.id, written.path.display());
     Ok(())
+}
+
+fn edit_planning(
+    root: &Path,
+    timezone: chrono_tz::Tz,
+    paths: &WorkspacePaths,
+    WorkItemRevision { id, revision }: WorkItemRevision,
+    edit: WorkItemPlanningEdit,
+) -> Result<()> {
+    let (revision, synced) = if daemon_client::owns_vault(paths, root)? {
+        daemon_client::edit_work_item_planning(paths, id, revision, edit)?
+    } else {
+        match VaultCommands::new(root, timezone).edit_work_item_planning(id, &revision, edit, false)
+        {
+            Ok(document) => (document.revision.digest(), true),
+            Err(mcbtodo_vault::WriteError::PublishedButNotSynced { document, .. }) => {
+                (document.revision.digest(), false)
+            }
+            Err(error) => return Err(error.into()),
+        }
+    };
+    println!("{id} {revision}");
+    if !synced {
+        eprintln!("WorkItem {id} published but directory sync could not be confirmed");
+    }
+    Ok(())
+}
+
+fn edit_dependency(
+    root: &Path,
+    timezone: chrono_tz::Tz,
+    paths: &WorkspacePaths,
+    args: WorkItemDependencyTarget,
+    operation: DependencyOperation,
+) -> Result<()> {
+    let WorkItemRevision { id, revision } = args.target;
+    let edit = WorkItemDependencyEdit {
+        operation,
+        prerequisite_id: args.prerequisite,
+    };
+    let (revision, synced) = if daemon_client::owns_vault(paths, root)? {
+        daemon_client::edit_work_item_dependency(paths, id, revision, edit)?
+    } else {
+        match VaultCommands::new(root, timezone)
+            .edit_work_item_dependency(id, &revision, edit, false)
+        {
+            Ok(document) => (document.revision.digest(), true),
+            Err(mcbtodo_vault::WriteError::PublishedButNotSynced { document, .. }) => {
+                (document.revision.digest(), false)
+            }
+            Err(error) => return Err(error.into()),
+        }
+    };
+    println!("{id} {revision}");
+    if !synced {
+        eprintln!("WorkItem {id} published but directory sync could not be confirmed");
+    }
+    Ok(())
+}
+
+fn parse_work_item_status(value: &str) -> Result<WorkItemStatus, serde_json::Error> {
+    serde_json::from_value(serde_json::Value::String(value.into()))
+}
+
+fn read_batch_file<T: serde::de::DeserializeOwned>(path: &Path) -> Result<T> {
+    // Allow pretty-printed pages and previews while retaining a hard input cap.
+    const LIMIT: u64 = 128 * 1024;
+    let mut bytes = Vec::new();
+    std::fs::File::open(path)?
+        .take(LIMIT + 1)
+        .read_to_end(&mut bytes)?;
+    ensure!(
+        bytes.len() as u64 <= LIMIT,
+        "WorkItem batch input exceeds 128 KiB"
+    );
+    serde_json::from_slice(&bytes).with_context(|| format!("reading {}", path.display()))
 }
 
 fn validate_evidence(

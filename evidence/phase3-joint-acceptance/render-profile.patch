@@ -1,0 +1,35 @@
+--- a/crates/tui/src/tui/session.rs
++++ b/crates/tui/src/tui/session.rs
+@@ -144,6 +144,7 @@
+             }
+         },
+     };
++    let mut render_samples = Vec::with_capacity(1024);
+     match keymap::Keymap::load_config(paths) {
+         Ok(keymap) => state.keymap = keymap,
+         Err(_) => state.message = "Cannot load keymap · Default keys active · Settings F2".into(),
+@@ -193,8 +194,14 @@
+                 .workflow
+                 .poll(paths, state.view == View::Workflow, &mut state.message);
+             if redraw {
++                let started = std::time::Instant::now();
+                 let model = present(&state, &vault);
+                 terminal.draw(|frame| render::draw(frame, &model, theme))?;
++                render_samples.push((
++                    state.view,
++                    matches!(state.overlay, Overlay::None),
++                    started.elapsed().as_nanos(),
++                ));
+                 redraw = false;
+             }
+             let pending_query = vault.has_pending_read()
+@@ -336,6 +343,9 @@
+         drop(screen);
+         match handoff {
+             TerminalHandoff::Quit => {
++                for (view, main, ns) in render_samples {
++                    eprintln!("render,{view:?},{main},{ns}");
++                }
+                 if let Some(run_id) = state.workflow.pending_decision_id() {
+                     eprintln!("mcbtodo: {}", workflow::unknown_decision(run_id));
+                 }

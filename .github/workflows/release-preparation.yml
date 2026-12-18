@@ -9,7 +9,6 @@ on:
 permissions:
   contents: read
 
-# Cargo resolves ../meros/crates/meros relative to the mcbtodo checkout.
 defaults:
   run:
     working-directory: mcbtodo
@@ -20,8 +19,6 @@ env:
 jobs:
   package-validation:
     name: Validate crates.io packages
-    outputs:
-      meros_sha: ${{ steps.meros.outputs.sha }}
     runs-on: ubuntu-24.04
     timeout-minutes: 30
     env:
@@ -29,20 +26,10 @@ jobs:
       NUSHELL_VERSION: 0.107.0
 
     steps:
-      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           path: mcbtodo
           persist-credentials: false
-
-      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
-        with:
-          repository: MCB-SMART-BOY/meros
-          path: meros
-          persist-credentials: false
-
-      - name: Record the Meros revision for both binary builds
-        id: meros
-        run: echo "sha=$(git -C ../meros rev-parse HEAD)" >> "$GITHUB_OUTPUT"
 
       - name: Set up Rust
         run: rustup toolchain install "$RUSTUP_TOOLCHAIN" --profile minimal --component rustfmt --component clippy
@@ -86,16 +73,9 @@ jobs:
       NUSHELL_VERSION: 0.107.0
 
     steps:
-      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           path: mcbtodo
-          persist-credentials: false
-
-      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
-        with:
-          repository: MCB-SMART-BOY/meros
-          ref: ${{ needs.package-validation.outputs.meros_sha }}
-          path: meros
           persist-credentials: false
 
       - name: Set up Rust
@@ -130,7 +110,7 @@ jobs:
           done
           cargo xtask smoke --bin-dir "$package_dir/usr/bin" --sandbox
 
-      - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6.0.0
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: mcbtodo-linux-${{ matrix.arch }}
           path: |

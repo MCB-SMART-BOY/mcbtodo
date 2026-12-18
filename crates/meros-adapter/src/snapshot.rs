@@ -87,7 +87,7 @@ impl Manifest {
         hasher.update(&digest_bytes);
         hasher.update(b"\n");
         hasher.update(records_bytes);
-        Ok(format!("sha256:{:x}", hasher.finalize()))
+        Ok(format!("sha256:{}", hex::encode(hasher.finalize())))
     }
 }
 
@@ -207,7 +207,7 @@ impl ValidatedSnapshot {
 }
 
 fn digest(bytes: &[u8]) -> String {
-    format!("sha256:{:x}", Sha256::digest(bytes))
+    format!("sha256:{}", hex::encode(Sha256::digest(bytes)))
 }
 
 impl Snapshot {
@@ -237,7 +237,7 @@ impl Snapshot {
             hasher.update(line.as_bytes());
             hasher.update(b"\n");
         }
-        Ok(format!("sha256:{:x}", hasher.finalize()))
+        Ok(format!("sha256:{}", hex::encode(hasher.finalize())))
     }
 }
 
@@ -355,7 +355,7 @@ pub(super) fn validate_with_digests(snapshot: &Snapshot) -> Result<SnapshotDiges
         content.update(b"\n");
     })?;
     Ok(SnapshotDigests {
-        content: format!("sha256:{:x}", content.finalize()),
+        content: format!("sha256:{}", hex::encode(content.finalize())),
         records,
     })
 }

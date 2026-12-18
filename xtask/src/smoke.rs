@@ -1,4 +1,5 @@
 use std::{
+    collections::BTreeMap,
     fs,
     io::{ErrorKind, Read, Write, stdin, stdout},
     num::NonZeroU16,
@@ -25,6 +26,23 @@ use rustix::{
     termios::{Winsize, tcsetwinsize},
 };
 use serde_json::{Value, json};
+use sha2::{Digest, Sha256};
+
+mod action_registry;
+mod effect_receipts;
+mod vault_journey;
+mod work_query;
+mod workflow_case4;
+mod workflow_history;
+pub(crate) use action_registry::run as action_registry;
+pub(crate) use effect_receipts::run as effect_receipts;
+pub(crate) use vault_journey::run as vault_journey;
+pub(crate) use work_query::run as work_query;
+pub(crate) use workflow_case4::run as workflow_case4;
+pub(crate) use workflow_history::run as workflow_history;
+
+#[cfg(test)]
+mod latency;
 
 const GRAPH: &str = r##"
 schema: mcbtodo.workflow/v1
@@ -72,6 +90,28 @@ const RUST_OS_PROJECT: &str = "10000000-0000-4000-8000-000000000001";
 const MEMORY_TASK: &str = "20000000-0000-4000-8000-000000000001";
 
 pub(crate) fn run(root: &Path, bin_dir: &Path, sandbox: bool) -> Result<()> {
+    exercise_proposal_registry_menu(root, bin_dir, false).context("standalone Proposal actions")?;
+    exercise_proposal_registry_menu(root, bin_dir, true).context("connected Proposal actions")?;
+    exercise_proposal_review_conflicts(root, bin_dir)?;
+    exercise_proposal_refresh_recovery(root, bin_dir)?;
+    for (label, size, approve) in [
+        ("normal", TERMINAL_SIZE, "a"),
+        (
+            "compact",
+            TerminalSize {
+                rows: NonZeroU16::new(6).unwrap(),
+                columns: NonZeroU16::new(28).unwrap(),
+            },
+            ":proposal approve\r",
+        ),
+    ] {
+        exercise_applying_workflow_review(root, bin_dir, size, approve)
+            .with_context(|| format!("{label} Applying workflow proposal review"))?;
+        println!("Applying workflow review passed in the {label} terminal");
+    }
+    workflow_history(root, bin_dir, None)?;
+    action_registry(root, bin_dir)?;
+    vault_journey(root, bin_dir, None)?;
     let temp = tempfile::tempdir()?;
     let home = temp.path().join("home");
     fs::create_dir(&home)?;
@@ -116,6 +156,15 @@ pub(crate) fn run(root: &Path, bin_dir: &Path, sandbox: bool) -> Result<()> {
     .edit_settings_in_tui()?;
     let external_vault = temp.path().join("offline-vault");
     fs::create_dir(&external_vault)?;
+    let work_item_vault = temp.path().join("work-item-vault");
+    fs::create_dir(&work_item_vault)?;
+    copy_fixture(&root.join("tests/fixtures/vault"), &work_item_vault)?;
+    let work_item_client = || {
+        let mut command = smoke.command("mcbtodo");
+        command.arg("--vault").arg(&work_item_vault);
+        command
+    };
+    exercise_work_item_capture(&work_item_vault, "explicit Vault", work_item_client)?;
     let mut compact_tui = smoke.command("mcbtodo");
     compact_tui
         .env("PATH", empty_path)
@@ -558,6 +607,464 @@ fn verify_daily_queries(smoke: &Smoke<'_>, planned: &Value) -> Result<()> {
         "the daemon's calendar must include the TUI time block at the same version: {today}"
     );
     Ok(())
+}
+
+fn exercise_proposal_review_conflicts(root: &Path, bin_dir: &Path) -> Result<()> {
+    let mut failures = Vec::new();
+    for (approve, change_at_prompt, keys) in [
+        (true, false, "a"),
+        (true, false, ":proposal approve\r"),
+        (true, true, "a"),
+        (true, true, ":proposal approve\r"),
+        (false, false, "x"),
+        (false, false, ":proposal reject\r"),
+    ] {
+        let timing = if change_at_prompt {
+            "during confirmation"
+        } else {
+            "after showing detail"
+        };
+        match proposal_review_conflict(root, bin_dir, approve, change_at_prompt, keys) {
+            Ok(()) => println!("Proposal review passed for {keys:?} with a change {timing}"),
+            Err(error) => failures.push(format!("{keys:?}, change {timing}: {error:#}")),
+        }
+    }
+    ensure!(failures.is_empty(), "{}", failures.join("\n"));
+    Ok(())
+}
+
+fn proposal_review_conflict(
+    root: &Path,
+    bin_dir: &Path,
+    approve: bool,
+    change_at_prompt: bool,
+    keys: &str,
+) -> Result<()> {
+    let home = tempfile::tempdir()?;
+    let smoke = Smoke {
+        bin_dir,
+        home: home.path().to_owned(),
+    };
+    let paths = smoke.paths();
+    paths.initialize()?;
+    let relative = "projects/rust-os/project.md";
+    let source = paths.vault_root().join(relative);
+    let project = source.parent().context("fixture project directory")?;
+    fs::create_dir_all(project)?;
+    fs::copy(root.join("tests/fixtures/vault").join(relative), &source)?;
+    let original = fs::read(&source)?;
+    let queued = smoke.mcp_call(
+        "propose_capture_task",
+        json!({"project_id": RUST_OS_PROJECT, "title": "Reviewed task", "body": "Fixture body."}),
+    )?;
+    let id = queued["proposal_id"].as_str().context("proposal UUID")?;
+    let directory = paths.proposals_dir();
+    let proposal_path = directory.join(format!("{id}.json"));
+    let mut changed: Value = serde_json::from_slice(&fs::read(&proposal_path)?)?;
+    let result_id = changed["result_id"].as_str().context("result UUID")?;
+    let target = project.join("tasks").join(format!("{result_id}.md"));
+    changed["operation"]["title"] = json!("Replacement task");
+    let replacement = serde_json::to_vec(&changed)?;
+    let replace_record = || -> Result<()> {
+        let _lock = fs::OpenOptions::new()
+            .write(true)
+            .open(directory.join(".lock"))?;
+        _lock.lock()?;
+        fs::write(&proposal_path, &replacement)?;
+        Ok(())
+    };
+
+    let mut command = smoke.command("mcbtodo");
+    command.args(["--timezone", "UTC", "tui", "--date", "2026-11-20"]);
+    let (mut child, mut master) = Smoke::terminal(command, TERMINAL_SIZE)?;
+    let mut terminal = TERMINAL_SIZE.parser();
+    let mut wait = |master: &mut fs::File, marker| {
+        wait_for_terminal_marker(&mut child, master, &mut terminal, marker)
+    };
+    wait(&mut master, "Month")?;
+    master.write_all(b":proposals\r")?;
+    wait(&mut master, "Enter review")?;
+    master.write_all(b"\r")?;
+    wait(&mut master, "a approve")?;
+    wait(&mut master, "Reviewed task")?;
+    if !change_at_prompt {
+        replace_record()?;
+    }
+    master.write_all(keys.as_bytes())?;
+    if approve {
+        wait(&mut master, "Type 'apply' to confirm: ")?;
+        if change_at_prompt {
+            replace_record()?;
+        }
+        master.write_all(b"apply\n")?;
+    }
+    let expected = "Enter to review again";
+    poll("proposal decision result", || {
+        let mut chunk = Vec::new();
+        read_terminal(&mut master, &mut chunk)?;
+        terminal.process(&chunk);
+        let screen = terminal.screen().contents();
+        Ok([
+            expected,
+            "Applied proposal",
+            "Rejected proposal",
+            "proposal changed during review",
+        ]
+        .iter()
+        .any(|marker| screen.contains(marker)))
+    })?;
+    let after: Value = serde_json::from_slice(&fs::read(&proposal_path)?)?;
+    ensure!(
+        fs::read(&proposal_path)? == replacement
+            && fs::read_dir(&directory)?.count() == 2
+            && fs::read(&source)? == original
+            && fs::read_dir(project)?.count() == 1,
+        "stale decision changed the queue or Vault (status {}, task created {})",
+        after["status"],
+        target.exists()
+    );
+    let feedback = terminal.screen().contents();
+    ensure!(
+        feedback.contains(expected),
+        "Missing review prompt:\n{feedback}"
+    );
+
+    master.write_all(b"\r")?;
+    wait_for_terminal_marker(&mut child, &mut master, &mut terminal, "Replacement task")?;
+    wait_for_terminal_marker(&mut child, &mut master, &mut terminal, "a approve")?;
+    master.write_all(keys.as_bytes())?;
+    if approve {
+        wait_for_terminal_marker(
+            &mut child,
+            &mut master,
+            &mut terminal,
+            "Type 'apply' to confirm: ",
+        )?;
+        master.write_all(b"apply\n")?;
+    }
+    wait_for_terminal_marker(
+        &mut child,
+        &mut master,
+        &mut terminal,
+        if approve {
+            "Applied proposal"
+        } else {
+            "Rejected proposal"
+        },
+    )?;
+    let receipt = smoke.json(&["proposal", "show", id])?;
+    if approve {
+        ensure!(
+            receipt["status"] == "applied"
+                && fs::read_to_string(&target)?.contains("Replacement task"),
+            "the current review did not apply the replacement task"
+        );
+    } else {
+        ensure!(
+            receipt["status"] == "rejected" && fs::read_dir(project)?.count() == 1,
+            "the current review did not reject the replacement without a Vault write"
+        );
+    }
+    master.write_all(b"\x1b")?;
+    wait_for_terminal_marker(&mut child, &mut master, &mut terminal, "NORMAL")?;
+    master.write_all(b"q")?;
+    poll("TUI exit after proposal review", || {
+        let Some(status) = child.0.try_wait()? else {
+            return Ok(false);
+        };
+        ensure!(status.success(), "TUI exited with {status}");
+        Ok(true)
+    })
+}
+
+fn exercise_proposal_registry_menu(root: &Path, bin_dir: &Path, connected: bool) -> Result<()> {
+    const F4: &str = "\x1bOS";
+    const TITLE: &str = "提案 Café";
+    let home = tempfile::tempdir()?;
+    let smoke = Smoke::with_fixture(root, bin_dir, home.path())?;
+    let paths = smoke.paths();
+    let vault = if connected {
+        paths.vault_root()
+    } else {
+        let external = home.path().join("explicit-vault");
+        fs::create_dir(&external)?;
+        copy_fixture(&root.join("tests/fixtures/vault"), &external)?;
+        fs::write(paths.config_path(), "tui_theme = \"high-contrast\"\n")?;
+        fs::write(
+            paths.keymap_path(),
+            "[keys]\nspace = '空'\ncommand = '；'\n",
+        )?;
+        external
+    };
+    let client = || {
+        let mut command = smoke.command("mcbtodo");
+        if !connected {
+            command.arg("--vault").arg(&vault);
+        }
+        command
+    };
+    let queued = Smoke::mcp_call_with(
+        client(),
+        "propose_capture_task",
+        json!({"project_id": RUST_OS_PROJECT, "title": TITLE, "body": "Registry smoke fixture."}),
+    )?;
+    let id = queued["proposal_id"].as_str().context("proposal UUID")?;
+    let mut command = client();
+    command.env_remove("NO_COLOR");
+    let (_daemon, size, label) = if connected {
+        command.env("NO_COLOR", "1");
+        (
+            Some(smoke.start_daemon()?),
+            TerminalSize {
+                rows: NonZeroU16::new(8).unwrap(),
+                columns: NonZeroU16::new(28).unwrap(),
+            },
+            "connected 28×8 NO_COLOR",
+        )
+    } else {
+        (
+            None,
+            TERMINAL_SIZE,
+            "explicit Vault 100×30 high contrast with Unicode keymap",
+        )
+    };
+
+    let original = work_query::fingerprint(&vault)?;
+    let mut tui = ProposalPty::open_command(command, size)?;
+    tui.step("", "Month")?;
+    if connected {
+        tui.step(" ", "Actions")?;
+    } else {
+        tui.step(
+            "；proposal approve\r",
+            "Open the proposal list with :proposals first",
+        )?;
+        tui.step("空", "a AI proposals")?;
+    }
+    tui.step("a", "Enter review")?;
+    let list_menu = tui.step(F4, "Refresh proposals")?;
+    ensure!(list_menu.contains("Enter run  Esc back"), "{list_menu}");
+    if !connected {
+        ensure!(
+            tui.screen.screen().cell(2, 0).is_some_and(|cell| {
+                cell.contents() == "┌" && cell.fgcolor() == vt100::Color::Idx(15)
+            }),
+            "Proposal actions lost the high-contrast border:\n{list_menu}"
+        );
+    }
+    tui.step("\r", "Enter review")?;
+    tui.step(F4, "Review proposal")?;
+    tui.step("j\r", "AI proposal")?;
+    let detail_menu = tui.step(F4, "Approve proposal")?;
+    ensure!(
+        detail_menu.contains("Reject proposal"),
+        "pending Proposal actions lost rejection:\n{detail_menu}"
+    );
+    tui.step("\x1b", "AI proposal")?;
+    ensure!(
+        work_query::fingerprint(&vault)? == original,
+        "opening, refreshing, reviewing or closing the menu changed the Vault"
+    );
+
+    if connected {
+        tui.step(F4, "Approve proposal")?;
+        tui.step("\r", "Type 'apply' to confirm: ")?;
+        ensure!(
+            work_query::fingerprint(&vault)? == original
+                && smoke.json(&["proposal", "show", id])?["status"] == "pending",
+            "F4 approval wrote before the typed confirmation"
+        );
+        tui.step("apply\n", "Applied proposal")?;
+        ensure!(
+            smoke.json(&["proposal", "show", id])?["status"] == "applied"
+                && smoke.cli(&["outline", "--daemon"])?.contains(TITLE),
+            "approval was not reflected in the queue and Daemon Outline"
+        );
+    } else {
+        let unicode = tui.step("", TITLE)?;
+        println!("Proposal registry PTY ({label}) Unicode preview:\n{unicode}");
+        tui.step(F4, "Reject proposal")?;
+        tui.step("j\r", "Rejected proposal")?;
+        let output = client().args(["proposal", "show", id]).output()?;
+        ensure!(output.status.success(), "could not read rejection receipt");
+        let receipt: Value = serde_json::from_slice(&output.stdout)?;
+        ensure!(
+            receipt["status"] == "rejected" && work_query::fingerprint(&vault)? == original,
+            "F4 rejection did not record the decision with zero Vault writes"
+        );
+        ensure!(
+            !paths.socket_path().exists(),
+            "standalone smoke opened a socket"
+        );
+    }
+    tui.quit()?;
+    println!("Proposal registry PTY ({label}) list menu:\n{list_menu}");
+    println!("Proposal registry PTY ({label}) detail menu:\n{detail_menu}");
+    Ok(())
+}
+
+fn exercise_proposal_refresh_recovery(root: &Path, bin_dir: &Path) -> Result<()> {
+    let home = tempfile::tempdir()?;
+    let smoke = Smoke::with_fixture(root, bin_dir, home.path())?;
+    let mut proposals = ["Refresh alpha", "Refresh beta", "Refresh gamma"]
+        .into_iter()
+        .map(|title| {
+            let queued = smoke.mcp_call(
+                "propose_capture_task",
+                json!({"project_id": RUST_OS_PROJECT, "title": title, "body": "Refresh fixture."}),
+            )?;
+            let id = queued["proposal_id"].as_str().context("proposal UUID")?;
+            Ok((id.to_owned(), title))
+        })
+        .collect::<Result<Vec<_>>>()?;
+    proposals.sort_unstable();
+    let (expected_id, expected_title) = &proposals[2];
+    let broken = smoke
+        .paths()
+        .proposals_dir()
+        .join(format!("{}.json", proposals[0].0));
+
+    let mut tui = ProposalPty::open(&smoke, TERMINAL_SIZE)?;
+    tui.step("", "Month")?;
+    tui.step(":proposals\r", "Enter review")?;
+    tui.step(
+        "jj",
+        &format!("› pending · Capture task · {expected_title}"),
+    )?;
+    fs::write(&broken, b"{")?;
+    let unavailable = "Proposal list unavailable";
+    let failed = tui.step("r", unavailable)?;
+    ensure!(
+        !failed.contains("Enter review") && !failed.contains("Capture task"),
+        "stale rows or review hint after refresh:\n{failed}"
+    );
+    let command = tui.step("\r:proposal review", ":proposal review")?;
+    ensure!(
+        command.contains(unavailable),
+        "Enter left the unavailable list:\n{command}"
+    );
+    let command = tui.step("\r:proposal refresh", ":proposal refresh")?;
+    ensure!(
+        command.contains(unavailable),
+        ":proposal review left the unavailable list:\n{command}"
+    );
+    tui.step("\r", "r refresh  Esc back")?;
+    fs::remove_file(broken)?;
+    tui.step(":proposal refresh\r", "Enter review")?;
+    tui.step("", &format!("› pending · Capture task · {expected_title}"))?;
+    let detail = tui.step("\r", "x reject")?;
+    ensure!(
+        detail.contains(expected_title),
+        "recovered review showed a different proposal:\n{detail}"
+    );
+    tui.step("x", "Rejected proposal")?;
+    ensure!(
+        smoke.json(&["proposal", "show", expected_id])?["status"] == "rejected",
+        "the recovered list did not review and reject the previously selected proposal"
+    );
+    tui.quit()?;
+    println!("Proposal refresh failure and UUID focus recovery passed");
+    Ok(())
+}
+
+fn exercise_applying_workflow_review(
+    root: &Path,
+    bin_dir: &Path,
+    size: TerminalSize,
+    approve: &str,
+) -> Result<()> {
+    let home = tempfile::tempdir()?;
+    let smoke = Smoke::with_fixture(root, bin_dir, home.path())?;
+    let queued = smoke.mcp_call(
+        "propose_workflow_draft",
+        json!({
+            "graph": MCP_WORKFLOW_GRAPH,
+            "sources": { "scripts/check.nu": STANDARD.encode(MCP_WORKFLOW_SOURCE) }
+        }),
+    )?;
+    let id = queued["proposal_id"].as_str().context("proposal UUID")?;
+    let revision = queued["workflow_revision"]
+        .as_str()
+        .context("workflow revision")?;
+    let path = smoke.paths().proposals_dir().join(format!("{id}.json"));
+    let mut record: Value = serde_json::from_slice(&fs::read(&path)?)?;
+    record["status"] = json!("applying");
+    let applying = serde_json::to_vec(&record)?;
+    fs::write(&path, &applying)?;
+
+    let mut tui = ProposalPty::open(&smoke, size)?;
+    tui.step("", "Month")?;
+    tui.step(":proposals\r", "applying")?;
+    let detail = tui.step("\r", "a approve")?;
+    ensure!(
+        detail.contains("Workflow snapshot") && !detail.contains("x reject"),
+        "incorrect Applying detail actions:\n{detail}"
+    );
+    for (keys, marker) in [
+        ("x:proposal reject", ":proposal reject"),
+        ("\r", "a approve"),
+    ] {
+        let screen = tui.step(keys, marker)?;
+        ensure!(
+            screen.contains("Workflow snapshot") && !screen.contains("Proposal reject failed"),
+            "Applying rejection left the detail or reached the queue:\n{screen}"
+        );
+    }
+    ensure!(
+        fs::read(&path)? == applying && smoke.cli(&["workflow", "revisions"])?.is_empty(),
+        "an Applying rejection changed the proposal or published its revision"
+    );
+    tui.step(approve, "Type 'apply' to confirm: ")?;
+    ensure!(
+        fs::read(&path)? == applying,
+        "Applying workflow was approved before confirmation"
+    );
+    tui.step("apply\n", "Enter review")?;
+    ensure!(
+        smoke.json(&["proposal", "show", id])?["status"] == "applied"
+            && smoke.cli(&["workflow", "revisions"])?.trim() == revision,
+        "Applying workflow did not publish the exact reviewed revision"
+    );
+    tui.quit()
+}
+
+struct ProposalPty {
+    child: Daemon,
+    master: fs::File,
+    screen: vt100::Parser,
+}
+
+impl ProposalPty {
+    fn open(smoke: &Smoke<'_>, size: TerminalSize) -> Result<Self> {
+        Self::open_command(smoke.command("mcbtodo"), size)
+    }
+
+    fn open_command(mut command: Command, size: TerminalSize) -> Result<Self> {
+        command.args(["--timezone", "UTC", "tui", "--date", "2026-11-20"]);
+        let (child, master) = Smoke::terminal(command, size)?;
+        Ok(Self {
+            child,
+            master,
+            screen: size.parser(),
+        })
+    }
+
+    fn step(&mut self, keys: &str, marker: &str) -> Result<String> {
+        self.master.write_all(keys.as_bytes())?;
+        wait_for_terminal_marker(&mut self.child, &mut self.master, &mut self.screen, marker)?;
+        Ok(self.screen.screen().contents())
+    }
+
+    fn quit(&mut self) -> Result<()> {
+        self.master.write_all(b":quit\r")?;
+        poll("TUI exit after proposal review", || {
+            let Some(status) = self.child.0.try_wait()? else {
+                return Ok(false);
+            };
+            ensure!(status.success(), "TUI exited with {status}");
+            Ok(true)
+        })
+    }
 }
 
 fn exercise_planning(smoke: &Smoke<'_>, rust_os: &Path) -> Result<(String, String)> {
@@ -2409,6 +2916,17 @@ struct Smoke<'a> {
 }
 
 impl Smoke<'_> {
+    fn with_fixture<'a>(root: &Path, bin_dir: &'a Path, home: &Path) -> Result<Smoke<'a>> {
+        let smoke = Smoke {
+            bin_dir,
+            home: home.to_owned(),
+        };
+        let paths = smoke.paths();
+        paths.initialize()?;
+        copy_fixture(&root.join("tests/fixtures/vault"), &paths.vault_root())?;
+        Ok(smoke)
+    }
+
     fn paths(&self) -> WorkspacePaths {
         WorkspacePaths::from_home(self.home.clone())
     }
@@ -2447,8 +2965,11 @@ impl Smoke<'_> {
     }
 
     fn mcp_call(&self, name: &str, arguments: Value) -> Result<Value> {
-        let mut child = self
-            .command("mcbtodo")
+        Self::mcp_call_with(self.command("mcbtodo"), name, arguments)
+    }
+
+    fn mcp_call_with(mut command: Command, name: &str, arguments: Value) -> Result<Value> {
+        let mut child = command
             .args(["mcp", "serve"])
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
@@ -2996,11 +3517,11 @@ impl Smoke<'_> {
     }
 
     fn start_daemon(&self) -> Result<Daemon> {
-        let mut daemon = Daemon(
-            self.command("mcbtodo-daemon")
-                .spawn()
-                .context("starting mcbtodo-daemon")?,
-        );
+        self.start_daemon_command(&mut self.command("mcbtodo-daemon"))
+    }
+
+    fn start_daemon_command(&self, command: &mut Command) -> Result<Daemon> {
+        let mut daemon = Daemon(command.spawn().context("starting mcbtodo-daemon")?);
         poll("daemon socket", || {
             if let Some(status) = daemon.0.try_wait()? {
                 bail!("mcbtodo-daemon quit with {status}");
@@ -3118,6 +3639,678 @@ const TERMINAL_SIZE: TerminalSize = TerminalSize {
 pub(crate) fn drive_default_tui(command: Command, steps: &[(&str, &str)]) -> Result<()> {
     Smoke::drive_terminal(command, TERMINAL_SIZE, steps)?;
     Ok(())
+}
+
+const CLI_WORK_ITEM: &str = "Independent from CLI";
+const TUI_WORK_ITEM: &str = "Independent from TUI";
+pub(crate) const DEEP_WORK_ITEM: &str = "Project leaf at depth 6";
+const CLI_WORK_ITEM_ID: &str = "cf5a3db4-efaf-44fd-9238-d00aea4cec01";
+
+pub(crate) fn exercise_work_item_capture(
+    vault: &Path,
+    label: &str,
+    client: impl Fn() -> Command,
+) -> Result<Vec<Value>> {
+    let md = markdown_bytes(vault)?;
+    ensure!(md.len() > 1, "expected mixed-vault regression inputs");
+    let output = client()
+        .args([
+            "vault",
+            "create-work-item",
+            "--id",
+            CLI_WORK_ITEM_ID,
+            "--title",
+            CLI_WORK_ITEM,
+            "--body",
+            "Capture details",
+            "--priority",
+            "high",
+            "--tag",
+            "smoke",
+        ])
+        .output()?;
+    ensure!(
+        output.status.success()
+            && String::from_utf8_lossy(&output.stdout).trim() == CLI_WORK_ITEM_ID,
+        "CLI capture failed: {output:?}"
+    );
+    drive_default_tui(
+        client(),
+        &[
+            ("Month", " cw"),
+            ("New workitem", ""),
+            ("Title", &format!("{TUI_WORK_ITEM}\r")),
+            ("WorkItem saved", ":view month\r"),
+            ("Month", "q"),
+        ],
+    )?;
+    let independent = work_item_rows(client())?;
+    ensure!(
+        independent.len() == 2,
+        "expected only two standalone rows: {independent:?}"
+    );
+    for row in &independent {
+        let id = row["id"].as_str().context("missing WorkItem UUID")?;
+        let title = row["title"].as_str().context("missing WorkItem title")?;
+        ensure!(
+            row["depth"] == 0 && row["project_id"].is_null() && row["task_id"].is_null(),
+            "expected root Outline row: {row:?}"
+        );
+        let source = fs::read_to_string(vault.join(format!("work-items/{id}.md")))?;
+        ensure!(
+            source.contains("schema: mcbtodo.work-item/v2")
+                && source.contains(&format!("id: {id}\n"))
+                && source.contains(&format!("# {title}\n"))
+                && row["revision"] == hex::encode(Sha256::digest(source.as_bytes())),
+            "reopened row does not identify the published WorkItem: {row:?}"
+        );
+        if title == CLI_WORK_ITEM {
+            ensure!(
+                id == CLI_WORK_ITEM_ID
+                    && source.contains("priority: high")
+                    && source.contains("- smoke")
+                    && source.contains("Capture details"),
+                "CLI capture lost metadata: {source}"
+            );
+        }
+        println!(
+            "{label}: reopened {title} UUID {id} revision {}",
+            row["revision"]
+        );
+    }
+    drive_default_tui(
+        client(),
+        &[
+            ("Month", ":view outline\r"),
+            ("Rust OS", &format!(":search {CLI_WORK_ITEM_ID}\r")),
+            (&format!("› {CLI_WORK_ITEM}"), "\r"),
+            ("Outline  ", ":create task\r"),
+            ("Select a Project in Outline", " cw"),
+            (
+                "New workitem under · Independent from CLI",
+                "Standalone child\r",
+            ),
+            ("WorkItem saved", ":create work-item\r"),
+            ("New workitem under · Standalone child", "\x1b"),
+            ("jk move  g Graph", ":view month\r"),
+            ("Month", "q"),
+        ],
+    )
+    .context("creating and focusing an independent child")?;
+    // Create a Project root and its first child through the contextual TUI form.
+    drive_default_tui(
+        client(),
+        &[
+            ("Month", ":view outline\r"),
+            ("Rust OS", &format!(":search {RUST_OS_PROJECT}\r")),
+            ("› Rust OS", "\r"),
+            ("Outline  ", ":create work-item\r"),
+            (
+                "New workitem in Project · Rust OS",
+                "Project WorkItem from TUI\r",
+            ),
+            ("WorkItem saved", " cw"),
+            (
+                "New workitem under · Project WorkItem from TUI",
+                "Project child from TUI\r",
+            ),
+            // The parent's save message can still be visible during child capture.
+            ("Project child from TUI  [todo]", ":view month\r"),
+            ("Month", "q"),
+        ],
+    )?;
+    let create_at = |title: &str, flag: &str, target: &str| -> Result<String> {
+        let output = client()
+            .args(["vault", "create-work-item", "--title", title, flag, target])
+            .output()?;
+        ensure!(
+            output.status.success(),
+            "scoped CLI create failed: {output:?}"
+        );
+        Ok(String::from_utf8(output.stdout)?.trim().to_owned())
+    };
+    let mut project_leaf = create_at("Project WorkItem from CLI", "--project", RUST_OS_PROJECT)?;
+    for depth in 2..=6 {
+        let title = if depth == 6 {
+            DEEP_WORK_ITEM.to_owned()
+        } else {
+            format!("Project item at depth {depth}")
+        };
+        project_leaf = create_at(&title, "--parent", &project_leaf)?;
+    }
+    let task_child = create_at("Child of legacy Task", "--parent", MEMORY_TASK)?;
+    let unit_child = create_at("Child of legacy WorkUnit", "--parent", MAPPING_UNIT)?;
+    const INVALID_ITEM: &str = "cf5a3db4-efaf-44fd-9238-d00aea4cec02";
+    const MISSING_PARENT: &str = "cf5a3db4-efaf-44fd-9238-d00aea4cec03";
+    for (parent, diagnostic) in [
+        (INVALID_ITEM, "cannot parent itself"),
+        (MISSING_PARENT, "was not found"),
+        (RUST_OS_PROJECT, "was not found"),
+    ] {
+        let output = client()
+            .args([
+                "vault",
+                "create-work-item",
+                "--id",
+                INVALID_ITEM,
+                "--title",
+                "Invalid child",
+                "--parent",
+                parent,
+            ])
+            .output()?;
+        ensure!(
+            !output.status.success()
+                && String::from_utf8_lossy(&output.stderr).contains(diagnostic),
+            "invalid parent {parent} was not rejected: {output:?}"
+        );
+    }
+    let rows = work_item_rows(client())?;
+    ensure!(
+        rows.len() == 13,
+        "unexpected number of native rows: {}",
+        rows.len()
+    );
+    for row in &rows {
+        let id = row["id"].as_str().context("missing WorkItem UUID")?;
+        let source = fs::read(vault.join(format!("work-items/{id}.md")))?;
+        ensure!(
+            row["revision"] == hex::encode(Sha256::digest(&source)),
+            "reopened revision differs from published WorkItem {id}"
+        );
+    }
+    let expected = [
+        (&project_leaf[..], 6, Some(RUST_OS_PROJECT), None),
+        (&task_child[..], 2, Some(RUST_OS_PROJECT), Some(MEMORY_TASK)),
+        (
+            &unit_child[..],
+            3,
+            Some(RUST_OS_PROJECT),
+            Some(MAPPING_UNIT),
+        ),
+    ];
+    for (id, depth, project, parent) in expected {
+        let row = rows
+            .iter()
+            .find(|row| row["id"] == id)
+            .context("missing native child")?;
+        ensure!(
+            row["depth"] == depth
+                && row["project_id"].as_str() == project
+                && parent.is_none_or(|parent| row["work_item"]["parent_id"] == parent)
+                && work_item_rows_with(client(), &["--id", id])? == [row.clone()],
+            "UUID lookup disagrees with inherited project and hierarchy: {row:?}"
+        );
+    }
+    let standalone_child = rows
+        .iter()
+        .find(|row| row["title"] == "Standalone child")
+        .context("missing standalone child")?;
+    ensure!(
+        standalone_child["depth"] == 1
+            && standalone_child["project_id"].is_null()
+            && standalone_child["work_item"]["parent_id"] == CLI_WORK_ITEM_ID,
+        "standalone child scope was not inherited: {standalone_child:?}"
+    );
+    let mixed = work_item_rows_with(client(), &["--all-schemas"])?;
+    for (id, kind) in [
+        (MEMORY_TASK, "legacy_task"),
+        (MAPPING_UNIT, "legacy_work_unit"),
+    ] {
+        let row = mixed
+            .iter()
+            .find(|row| row["id"] == id)
+            .context("missing legacy row")?;
+        ensure!(
+            row["work_item"]["source"] == kind
+                && work_item_rows_with(client(), &["--id", id])? == [row.clone()],
+            "legacy row identity differs across queries: {row:?}"
+        );
+    }
+    drive_default_tui(
+        client(),
+        &[
+            ("Month", ":view outline\r"),
+            ("Rust OS", &format!(":search {project_leaf}\r")),
+            (&format!("[6] {DEEP_WORK_ITEM}"), "\r"),
+            ("Outline  ", ":create work-item\r"),
+            (&format!("New workitem under · {DEEP_WORK_ITEM}"), "\x1b"),
+            ("jk move  g Graph", ":view month\r"),
+            ("Month", "q"),
+        ],
+    )?;
+    ensure!(
+        work_item_rows(client())? == rows,
+        "second read changed WorkItem rows"
+    );
+    let mut current = markdown_bytes(vault)?;
+    current.retain(|path, _| !path.starts_with(vault.join("work-items")));
+    ensure!(
+        current == md,
+        "{label}: existing mixed-vault Markdown changed"
+    );
+    println!(
+        "{label}: CLI/TUI recursive capture and UUID reopen at depth 6 passed, {} original Markdown files byte-exact",
+        md.len(),
+    );
+    let dependent = standalone_child["id"]
+        .as_str()
+        .context("missing standalone child UUID")?;
+    exercise_work_item_lifecycle(vault, label, &client, dependent)?;
+    exercise_work_item_planning(vault, label, &client)?;
+    work_item_rows(client())
+}
+
+fn exercise_work_item_planning(
+    vault: &Path,
+    label: &str,
+    client: &impl Fn() -> Command,
+) -> Result<()> {
+    const START: &str = "2026-11-20T15:00:00Z";
+    const END: &str = "2026-11-20T16:00:00Z";
+    const RUN: &str = "6195d444-f926-48b7-a484-527fe2abf3ac";
+    let id = CLI_WORK_ITEM_ID;
+    let native = vault.join(format!("work-items/{id}.md"));
+    let legacy = vault.join("projects/rust-os/units/mapping.md");
+    let legacy_original = fs::read_to_string(&legacy)?;
+    let binding = "a".repeat(64);
+    let recorded = format!(
+        "workflow_revision: '{binding}'\nevidence: [{{run_id: {RUN}, step_index: 2}}, {{run_id: {RUN}, step_index: 0}}]\n"
+    );
+    for path in [&native, &legacy] {
+        let document = fs::read_to_string(path)?;
+        fs::write(
+            path,
+            document.replacen("\n---\n", &format!("\n{recorded}---\n"), 1),
+        )?;
+    }
+    let original = markdown_bytes(vault)?;
+    let item = || -> Result<Value> {
+        work_item_rows_with(client(), &["--id", id])?
+            .pop()
+            .context("missing item")
+    };
+    let edit = |operation: &str,
+                revision: &str,
+                options: &[&str],
+                diagnostic: Option<&str>|
+     -> Result<()> {
+        let args = ["vault", operation, "--id", id, "--revision", revision];
+        let result = client().args(args).args(options).output()?;
+        if let Some(text) = diagnostic {
+            ensure!(
+                !result.status.success()
+                    && String::from_utf8_lossy(&result.stderr)
+                        .to_ascii_lowercase()
+                        .contains(text),
+                "{label}: wrong rejection for {operation}: {result:?}"
+            );
+        } else {
+            let current = item()?;
+            let current_revision = current["revision"].as_str().context("missing revision")?;
+            ensure!(
+                result.status.success()
+                    && String::from_utf8_lossy(&result.stdout).trim()
+                        == format!("{id} {current_revision}"),
+                "{label}: receipt does not match fresh lookup: {result:?}"
+            );
+        }
+        println!(
+            "{label}: {args:?} {options:?} exit {:?}",
+            result.status.code()
+        );
+        Ok(())
+    };
+    let original_revision = item()?["revision"]
+        .as_str()
+        .context("missing revision")?
+        .to_owned();
+    edit(
+        "set-work-item-estimate",
+        &original_revision,
+        &["--minutes", "0"],
+        Some("non-zero"),
+    )?;
+    edit(
+        "set-work-item-estimate",
+        &original_revision,
+        &["--minutes", "45"],
+        None,
+    )?;
+    let current = item()?;
+    let estimate_revision = current["revision"].as_str().context("missing revision")?;
+    let estimate_bytes = fs::read(&native)?;
+    let calendar_has_plan = || -> Result<bool> {
+        let output = client()
+            .args(["calendar", "--date", "2026-11-20", "--json"])
+            .output()?;
+        ensure!(output.status.success(), "calendar query failed: {output:?}");
+        let rows: Vec<Value> = serde_json::from_slice(&output.stdout)?;
+        Ok(rows
+            .iter()
+            .any(|row| row["id"] == id && row["kind"] == "time_block" && row["busy"] == true))
+    };
+    ensure!(
+        !calendar_has_plan()?,
+        "estimate alone reserved calendar time"
+    );
+    edit(
+        "clear-work-item-estimate",
+        &original_revision,
+        &[],
+        Some("revision"),
+    )?;
+    edit(
+        "set-work-item-estimate",
+        estimate_revision,
+        &["--minutes", "45"],
+        None,
+    )?;
+    edit(
+        "set-work-item-plan",
+        estimate_revision,
+        &["--start", END, "--end", START],
+        Some("start before"),
+    )?;
+    edit(
+        "set-work-item-plan",
+        estimate_revision,
+        &["--start", "2026-11-20T15:00:00+08:00", "--end", END],
+        Some("offset"),
+    )?;
+    ensure!(
+        fs::read(&native)? == estimate_bytes,
+        "rejected or same-value edit changed bytes"
+    );
+    edit(
+        "set-work-item-plan",
+        estimate_revision,
+        &["--start", START, "--end", END],
+        None,
+    )?;
+    let current = item()?;
+    ensure!(
+        current["work_item"]["estimated_minutes"] == 45
+            && current["work_item"]["planned_time"]["start"]
+                .as_str()
+                .and_then(|start| chrono::DateTime::parse_from_rfc3339(start).ok())
+                == Some(chrono::DateTime::parse_from_rfc3339(START)?)
+            && calendar_has_plan()?,
+        "fresh process did not read both planning values: {current:?}"
+    );
+    let evidence = |target: &str| -> Result<Value> {
+        let args = ["vault", "work-item-evidence", "--id", target];
+        let output = client().args(args).output()?;
+        ensure!(output.status.success(), "Evidence query failed: {output:?}");
+        println!("{label}: {args:?} exit {:?}", output.status.code());
+        Ok(serde_json::from_slice(&output.stdout)?)
+    };
+    let before_queries = markdown_bytes(vault)?;
+    for (target, schema) in [(id, "native"), (MAPPING_UNIT, "legacy_work_unit")] {
+        let found = evidence(target)?;
+        let rows = work_item_rows_with(client(), &["--id", target])?;
+        ensure!(
+            found["id"] == target
+                && found["source"] == schema
+                && found["revision"] == rows[0]["revision"]
+                && found["workflow_revision"] == binding
+                && found["evidence"]
+                    == serde_json::json!([
+                        {"run_id": RUN, "step_index": 2}, {"run_id": RUN, "step_index": 0}
+                    ]),
+            "query lost binding, order, or revision: {found:?}"
+        );
+    }
+    let task = evidence(MEMORY_TASK)?;
+    ensure!(
+        task["source"] == "legacy_task"
+            && task["workflow_revision"].is_null()
+            && task["evidence"] == serde_json::json!([]),
+        "wrong legacy Task Evidence"
+    );
+    ensure!(
+        markdown_bytes(vault)? == before_queries,
+        "Evidence query changed Markdown"
+    );
+    drive_default_tui(
+        client(),
+        &[
+            ("Month", &format!(":search {id}\r")),
+            (&format!("› {CLI_WORK_ITEM}"), "\r"),
+            ("45 min", ":work-item evidence\r"),
+            ("step 2", ""),
+            ("Workflow Binding", "\x1b"),
+            ("45 min", ":work-item estimate clear\r"),
+            (
+                "WorkItem · estimate cleared",
+                &format!(":work-item plan {START} {END}\r"),
+            ),
+            ("WorkItem · plan saved", ":work-item plan clear\r"),
+            ("WorkItem · plan cleared", ":work-item estimate 25\r"),
+            ("25 min", ":view month\r"),
+            ("Month", "q"),
+        ],
+    )?;
+    let current = item()?;
+    ensure!(
+        current["work_item"]["estimated_minutes"] == 25
+            && current["work_item"]["planned_time"].is_null()
+            && !calendar_has_plan()?,
+        "fresh process did not read TUI edits: {current:?}"
+    );
+    let after_queries = markdown_bytes(vault)?;
+    ensure!(
+        after_queries
+            .iter()
+            .all(|(path, bytes)| path == &native || original.get(path) == Some(bytes))
+            && before_queries.len() == after_queries.len()
+            && evidence(id)?["workflow_revision"] == binding
+            && fs::read_to_string(&native)?.contains(&recorded),
+        "planning edits or Evidence queries changed unrelated Markdown"
+    );
+    ensure!(
+        evidence(MAPPING_UNIT)?["evidence"]
+            .as_array()
+            .is_some_and(|refs| refs.len() == 2),
+        "legacy recorded Evidence changed"
+    );
+    let events = client().args(["vault", "completion-events"]).output()?;
+    ensure!(
+        events.status.success() && events.stdout.is_empty(),
+        "planning or Evidence emitted completion events: {events:?}"
+    );
+    fs::write(legacy, legacy_original)?;
+    edit(
+        "set-work-item-plan",
+        current["revision"].as_str().context("missing revision")?,
+        &["--start", START, "--end", END],
+        None,
+    )?;
+    println!(
+        "{label}: WorkItem planning and Evidence CLI/PTY passed (PTY exit 0), v1 bytes preserved"
+    );
+    Ok(())
+}
+
+fn exercise_work_item_lifecycle(
+    vault: &Path,
+    label: &str,
+    client: &impl Fn() -> Command,
+    dependent: &str,
+) -> Result<()> {
+    let item = |id: &str| -> Result<Value> {
+        let mut rows = work_item_rows_with(client(), &["--id", id])?;
+        ensure!(
+            rows.len() == 1 && rows[0]["id"] == id,
+            "unexpected rows {rows:?}"
+        );
+        Ok(rows.remove(0))
+    };
+    let revision = |id: &str| -> Result<String> {
+        Ok(item(id)?["revision"]
+            .as_str()
+            .context("missing revision")?
+            .into())
+    };
+    let set = |id: &str, expected: &str, status: &str, rejection: Option<&str>| -> Result<()> {
+        let result = client()
+            .args([
+                "vault",
+                "set-work-item-status",
+                "--id",
+                id,
+                "--revision",
+                expected,
+                "--status",
+                status,
+            ])
+            .output()?;
+        if let Some(diagnostic) = rejection {
+            ensure!(
+                !result.status.success()
+                    && String::from_utf8_lossy(&result.stderr)
+                        .to_ascii_lowercase()
+                        .contains(diagnostic),
+                "expected {diagnostic}: {result:?}"
+            );
+            println!(
+                "{label}: {status} rejected with exit {:?}: {diagnostic}",
+                result.status.code()
+            );
+        } else {
+            let observed = revision(id)?;
+            ensure!(
+                result.status.success()
+                    && String::from_utf8_lossy(&result.stdout).trim() == format!("{id} {observed}"),
+                "status update and fresh UUID lookup disagree: {result:?}"
+            );
+            ensure!(
+                item(id)?["work_item"]["status"] == status,
+                "wrong persisted status"
+            );
+        }
+        Ok(())
+    };
+    let parent = vault.join(format!("work-items/{CLI_WORK_ITEM_ID}.md"));
+    let child = vault.join(format!("work-items/{dependent}.md"));
+    let parent_todo = fs::read_to_string(&parent)?;
+    let child_todo = fs::read_to_string(&child)?.replacen(
+        "status: todo",
+        &format!("status: todo\ndepends_on: [{CLI_WORK_ITEM_ID}]"),
+        1,
+    );
+    fs::write(&child, &child_todo)?;
+    let child_revision = revision(dependent)?;
+    let todo_revision = revision(CLI_WORK_ITEM_ID)?;
+    set(dependent, &child_revision, "completed", Some("blocked"))?;
+    set(CLI_WORK_ITEM_ID, &todo_revision, "todo", None)?;
+    ensure!(
+        fs::read_to_string(&parent)? == parent_todo,
+        "same-value update changed bytes"
+    );
+    set(CLI_WORK_ITEM_ID, &todo_revision, "cancelled", None)?;
+    set(
+        CLI_WORK_ITEM_ID,
+        &todo_revision,
+        "cancelled",
+        Some("revision"),
+    )?;
+    ensure!(
+        item(dependent)?["work_item"]["readiness"]["kind"] == "blocked",
+        "cancelled prerequisite unblocked child"
+    );
+    set(CLI_WORK_ITEM_ID, &revision(CLI_WORK_ITEM_ID)?, "todo", None)?;
+
+    drive_default_tui(
+        client(),
+        &[
+            ("Month", &format!(":search {CLI_WORK_ITEM_ID}\r")),
+            (&format!("› {CLI_WORK_ITEM}"), "\r"),
+            ("Outline  ", ":work-item complete\r"),
+            ("WorkItem · completed", ":work-item history\r"),
+            ("1. Completed", "\x1b"),
+            ("Space menu", ":view month\r"),
+            ("Month", "q"),
+        ],
+    )?;
+    let completed = item(CLI_WORK_ITEM_ID)?;
+    ensure!(
+        completed["work_item"]["status"] == "completed"
+            && item(dependent)?["work_item"]["readiness"]["kind"] == "ready",
+        "completion was not visible from a fresh CLI read"
+    );
+    set(
+        CLI_WORK_ITEM_ID,
+        &revision(CLI_WORK_ITEM_ID)?,
+        "cancelled",
+        Some("transition"),
+    )?;
+    drive_default_tui(
+        client(),
+        &[
+            ("Month", &format!(":search {CLI_WORK_ITEM_ID}\r")),
+            (&format!("› {CLI_WORK_ITEM}"), "\r"),
+            ("Outline  ", ":work-item reopen\r"),
+            ("WorkItem · todo", ":work-item cancel\r"),
+            ("WorkItem · cancelled", ":work-item reopen\r"),
+            ("WorkItem · todo", ":work-item history\r"),
+            ("2. Reopened", "\x1b"),
+            ("Space menu", "q"),
+        ],
+    )?;
+    let reopened = item(CLI_WORK_ITEM_ID)?;
+    ensure!(
+        reopened["work_item"]["status"] == "todo"
+            && reopened["revision"] != todo_revision
+            && item(dependent)?["work_item"]["readiness"]["prerequisite_ids"]
+                == serde_json::json!([CLI_WORK_ITEM_ID])
+            && fs::read_to_string(parent)?
+                .lines()
+                .filter(|line| !line.starts_with("# mcbtodo completion-history/v1 "))
+                .eq(parent_todo.lines())
+            && fs::read_to_string(child)? == child_todo,
+        "PTY reopen did not restore the parent and reblock the same child"
+    );
+    let events = client().args(["vault", "completion-events"]).output()?;
+    ensure!(
+        events.status.success() && events.stdout.is_empty(),
+        "native writes emitted legacy events: {events:?}"
+    );
+    println!("{label}: lifecycle CLI and PTY passed with persisted UUIDs, revisions and readiness");
+    Ok(())
+}
+
+pub(crate) fn work_item_rows(command: Command) -> Result<Vec<Value>> {
+    work_item_rows_with(command, &[])
+}
+
+fn work_item_rows_with(mut command: Command, options: &[&str]) -> Result<Vec<Value>> {
+    let result = command
+        .args(["vault", "list-work-items"])
+        .args(options)
+        .output()?;
+    ensure!(
+        result.status.success(),
+        "reading WorkItems failed: {result:?}"
+    );
+    String::from_utf8(result.stdout)?
+        .lines()
+        .map(|line| serde_json::from_str(line).context("decoding WorkItem row"))
+        .collect()
+}
+
+fn markdown_bytes(dir: &Path) -> Result<BTreeMap<PathBuf, Vec<u8>>> {
+    let mut files = BTreeMap::new();
+    for entry in fs::read_dir(dir)? {
+        let entry = entry?;
+        let path = entry.path();
+        if entry.file_type()?.is_dir() {
+            files.extend(markdown_bytes(&path)?);
+        } else if path.extension().is_some_and(|extension| extension == "md") {
+            files.insert(path.clone(), fs::read(path)?);
+        }
+    }
+    Ok(files)
 }
 
 impl TerminalSize {

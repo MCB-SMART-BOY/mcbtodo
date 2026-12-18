@@ -1,0 +1,30 @@
+code_sha=d68e6074850bd7bd3c2878700c3e29c3809651ba
+$ cargo test --locked -p mcbtodo-domain --test scheduling
+   Compiling serde_core v1.0.229
+   Compiling num-traits v0.2.19
+   Compiling serde v1.0.229
+   Compiling uuid v1.29.3
+   Compiling serde_json v1.0.154
+   Compiling chrono v0.4.45
+   Compiling chrono-tz v0.10.4
+   Compiling mcbtodo-domain v0.1.0 (/home/example/orca/workspaces/mcbtodo/phase4-scheduling-product/crates/domain)
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 4.97s
+     Running tests/scheduling.rs (target/debug/build/mcbtodo-domain/24d1236dffefd468/out/scheduling-24d1236dffefd468)
+
+running 11 tests
+test multi_day_and_cross_timezone_queries_are_independent_of_host_timezone ... ok
+test ny_dst_spring_gap_rejects_direct_endpoint_and_applies_skip_vs_next_valid ... ok
+test ny_dst_fall_fold_supports_adjacent_earlier_and_later_occurrences_and_independent_moves ... ok
+test cross_midnight_and_midnight_boundary_blocks_follow_half_open_semantics ... ok
+test locked_commit_verification_catches_concurrent_overlap_external_event_and_batch_self_conflict ... ok
+test invalid_inputs_produce_explicit_scheduling_errors ... ok
+test standalone_time_blocks_preserve_identity_target_source_and_cancel_semantics ... ok
+test serde_round_trips_valid_models_and_rejects_invalid_payloads ... ok
+test recurrence_exceptions_support_skip_replace_stable_keys_and_idempotent_replay ... ok
+test work_schedule_minus_busy_matches_phase4_preflight_sample_270_minutes ... ok
+test recurring_calendar_event_exceptions_and_anchor_on_fold_work_consistently ... ok
+
+test result: ok. 11 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+
+exit=0

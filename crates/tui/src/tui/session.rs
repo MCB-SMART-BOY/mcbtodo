@@ -5,6 +5,7 @@ use std::{
     io::{self, IsTerminal},
     path::{Path, PathBuf},
     process::Command,
+    rc::Rc,
     time::Duration,
 };
 
@@ -13,23 +14,26 @@ use chrono::NaiveDate;
 use chrono_tz::Tz;
 use crossterm::{
     cursor::Show,
-    event::{self, Event, KeyCode, KeyEventKind, KeyModifiers},
+    event::{
+        self, DisableBracketedPaste, EnableBracketedPaste, Event, KeyCode, KeyEventKind,
+        KeyModifiers,
+    },
     execute,
     terminal::{EnterAlternateScreen, LeaveAlternateScreen, disable_raw_mode, enable_raw_mode},
 };
-use mcbtodo_domain::Id;
+use mcbtodo_client::proposal::Proposal;
 use mcbtodo_platform::{AppConfig, AppConfigSnapshot, HomeViewPolicy, TuiTheme, WorkspacePaths};
 use ratatui::{DefaultTerminal, Terminal, backend::CrosstermBackend};
 
 use super::{
-    Action, State, View, Workspace, initial_view, keymap, proposal_review, render, screen_data,
-    screen_model, settings, theme, watch, workflow,
+    Action, Overlay, State, View, Workspace, initial_view, keymap, proposal_review, render,
+    screen_data, screen_model, settings, theme, watch, workflow,
 };
 
 enum TerminalHandoff {
     Quit,
     Edit(PathBuf),
-    ApplyProposal(Id),
+    ApplyProposal(Rc<Proposal>),
 }
 
 pub fn repair_config(
@@ -132,6 +136,7 @@ pub fn run(
     let mut state = State::new(day);
     state.follow_today = date.is_none();
     state.workspace_zone = connected.then_some(config.timezone);
+    state.today = chrono::Utc::now().with_timezone(&timezone).date_naive();
     state.has_timezone_override = has_timezone_override;
     state.no_color = no_color_requested();
     let mut theme = theme::Theme::for_session(config.tui_theme, state.no_color);
@@ -194,7 +199,7 @@ pub fn run(
     // review once to close the startup gap without a false "changed" warning.
     let mut baseline = review;
     loop {
-        let (screen, mut terminal) = Screen::enter()?;
+        let (mut screen, mut terminal) = Screen::enter()?;
         let mut redraw = true;
         let handoff = loop {
             if let Some(active) = local_watcher.as_mut() {
@@ -264,6 +269,15 @@ pub fn run(
             if let super::Overlay::Inspect(panel) = &mut state.overlay {
                 redraw |= panel.poll(&vault, paths);
             }
+            redraw |= state.sync_calendar_demand(&mut vault);
+            redraw |= state.poll_calendar(&mut vault);
+            redraw |= state.poll_work_query(&vault, paths);
+            redraw |= state.poll_task_workspace(&vault, paths);
+            screen.set_command_paste(
+                matches!(state.overlay, Overlay::Command { .. })
+                    || matches!(state.overlay, Overlay::WorkItemEdit(_))
+                    || matches!(&state.overlay, Overlay::WorkQuery(panel) if panel.edit.is_some()),
+            )?;
             redraw |= state
                 .workflow
                 .poll(paths, state.view == View::Workflow, &mut state.message);
@@ -272,15 +286,33 @@ pub fn run(
                 terminal.draw(|frame| render::draw(frame, &model, theme))?;
                 redraw = false;
             }
+            let pending_query = vault.has_pending_read()
+                || (state.view.uses_task_workspace() && state.pane_workspace().has_pending_query())
+                || (matches!(state.overlay.under_command(), Overlay::WorkQuery(_))
+                    && state.work_queries.is_pending());
+            let poll_interval = if pending_query {
+                Duration::from_millis(4)
+            } else {
+                Duration::from_millis(50)
+            };
             // Check workspace changes and query replies even when no keys are pressed.
-            if (local_watcher.is_some() || connected || state.workflow.has_pending_operation())
-                && !event::poll(Duration::from_millis(50))?
+            if (local_watcher.is_some()
+                || connected
+                || state.workflow.has_pending_operation()
+                || state.view.uses_task_workspace()
+                || matches!(state.overlay.under_command(), Overlay::WorkQuery(_)))
+                && !event::poll(poll_interval)?
             {
                 continue;
             }
             redraw = true;
-            let Event::Key(key) = event::read()? else {
-                continue;
+            let key = match event::read()? {
+                Event::Key(key) => key,
+                Event::Paste(text) => {
+                    state.paste_command(&text);
+                    continue;
+                }
+                _ => continue,
             };
             if key.kind == KeyEventKind::Release {
                 continue;
@@ -317,6 +349,45 @@ pub fn run(
                 Action::CreateTask(request) => {
                     state.create_task(root, &mut vault, paths, request);
                 }
+                Action::CreateWorkItem(request) => {
+                    state.create_work_item(root, &mut vault, paths, request);
+                }
+                Action::SetWorkItemStatus {
+                    id,
+                    revision,
+                    status,
+                } => {
+                    state.set_work_item_status(root, &mut vault, paths, id, revision, status);
+                }
+                Action::EditWorkItemPlanning { id, revision, edit } => {
+                    state.edit_work_item_planning(root, &mut vault, paths, id, revision, edit);
+                }
+                Action::PatchWorkItem(submission) => {
+                    state.patch_work_item(root, &mut vault, paths, submission);
+                }
+                Action::Undo(entry) => state.execute_undo(root, &mut vault, paths, entry),
+                Action::OpenWorkspaceViews => state.open_workspace_views(paths),
+                Action::WorkspaceSavedView(id) => {
+                    state.message = match state
+                        .pane_workspace_mut()
+                        .open_saved_view(paths, id.as_deref())
+                    {
+                        Ok(message) => message,
+                        Err(error) => format!("Saved View unavailable · {error:#}"),
+                    };
+                }
+                Action::EditWorkItemDependency { id, revision, edit } => {
+                    state.edit_work_item_dependency(root, &mut vault, paths, id, revision, edit);
+                }
+                Action::PreviewWorkItemBatch(selection) => {
+                    state.preview_work_item_batch(root, &vault, paths, selection);
+                }
+                Action::CommitWorkItemBatch(confirmation) => {
+                    state.commit_work_item_batch(root, &mut vault, paths, confirmation);
+                }
+                Action::WorkItemEvidence(id) => state.open_work_item_evidence(&vault, paths, id),
+                Action::WorkItemHistory(id) => state.open_work_item_history(&vault, paths, id),
+                Action::SavedView(command) => state.apply_saved_view(paths, command),
                 Action::CreateTimeBlock(block) => {
                     state.create_time_block(root, &mut vault, paths, block);
                 }
@@ -332,16 +403,16 @@ pub fn run(
                     state.message =
                         match state
                             .proposals
-                            .execute(root, vault.timezone(), paths, request)
+                            .execute(root, vault.timezone(), paths, &request)
                         {
-                            Ok(()) if let proposal_review::Request::Reject(id) = request => {
-                                format!("Rejected proposal {id}")
+                            Ok(()) if let proposal_review::Request::Reject(reviewed) = request => {
+                                format!("Rejected proposal {}", reviewed.id)
                             }
                             Ok(()) => String::new(),
-                            Err(error) => format!("Proposal review failed · {error:#}"),
+                            Err(error) => state.proposals.failure_message("review", &error),
                         };
                 }
-                Action::ApplyProposal(id) => break TerminalHandoff::ApplyProposal(id),
+                Action::ApplyProposal(reviewed) => break TerminalHandoff::ApplyProposal(reviewed),
                 Action::Workflow(command) => {
                     state.message = state.workflow.execute(paths, command);
                 }
@@ -374,8 +445,8 @@ pub fn run(
                 }
                 return Ok(());
             }
-            TerminalHandoff::ApplyProposal(id) => {
-                state.apply_proposal(root, &mut vault, paths, id);
+            TerminalHandoff::ApplyProposal(reviewed) => {
+                state.apply_proposal(root, &mut vault, paths, &reviewed);
             }
             TerminalHandoff::Edit(path) => {
                 let edit_result = edit(&path);
@@ -388,20 +459,37 @@ pub fn run(
     }
 }
 
-struct Screen;
+struct Screen {
+    command_paste: bool,
+}
 
 impl Screen {
     fn enter() -> io::Result<(Self, DefaultTerminal)> {
         enable_raw_mode()?;
-        let screen = Self;
+        let screen = Self {
+            command_paste: false,
+        };
         execute!(io::stdout(), EnterAlternateScreen)?;
         let terminal = Terminal::new(CrosstermBackend::new(io::stdout()))?;
         Ok((screen, terminal))
+    }
+
+    fn set_command_paste(&mut self, enabled: bool) -> io::Result<()> {
+        if self.command_paste != enabled {
+            self.command_paste = enabled;
+            if enabled {
+                execute!(io::stdout(), EnableBracketedPaste)?;
+            } else {
+                execute!(io::stdout(), DisableBracketedPaste)?;
+            }
+        }
+        Ok(())
     }
 }
 
 impl Drop for Screen {
     fn drop(&mut self) {
+        let _ = self.set_command_paste(false);
         let _ = disable_raw_mode();
         let _ = execute!(io::stdout(), LeaveAlternateScreen, Show);
     }

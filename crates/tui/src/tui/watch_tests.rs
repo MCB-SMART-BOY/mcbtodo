@@ -131,6 +131,7 @@ fn connected_session_shares_one_version_and_retries_a_failed_refresh() -> Result
     let mut vault = session::open_workspace(&root, chrono_tz::UTC, day, &paths)?;
     let mut state = State::new(day);
     let screen = |state: &State, vault: &Workspace| calendar_tests::screen(state, vault, 80, 16);
+    calendar_tests::wait_for_calendar(&mut state, &mut vault);
     assert!(!screen(&state, &vault).contains("error"));
     let graph = state.graph_nodes(&vault)?;
     assert!(!graph.is_empty());
@@ -141,20 +142,24 @@ fn connected_session_shares_one_version_and_retries_a_failed_refresh() -> Result
         outline[0].id
     );
     state.refresh_external(&root, &mut vault);
+    calendar_tests::wait_for_calendar(&mut state, &mut vault);
     let _ = screen(&state, &vault);
     assert_eq!(vault.outline()?[0].revision, "revised");
     assert_ne!(outline[0].revision, "revised");
     assert!(Rc::ptr_eq(&graph, &state.graph_nodes(&vault)?));
     state.refresh_external(&root, &mut vault);
+    calendar_tests::wait_for_calendar(&mut state, &mut vault);
     assert!(screen(&state, &vault).contains("No valid observation"));
     assert!(vault.outline().is_err() && state.graph_nodes(&vault).is_err());
     state.reload(&root, &mut vault);
+    calendar_tests::wait_for_calendar(&mut state, &mut vault);
     let _ = screen(&state, &vault);
     assert_eq!(vault.outline()?[0].revision, "revised");
     state.anchor = Some(day - Days::new(370));
     assert!(state.agenda(&vault).is_err());
     assert!(Rc::ptr_eq(&graph, &state.graph_nodes(&vault)?));
     state.switch(View::Day, &vault);
+    calendar_tests::wait_for_calendar(&mut state, &mut vault);
     assert!(!screen(&state, &vault).contains("error"));
     assert_ne!(vault.outline()?[0].revision, "revised");
     peer.join().unwrap()

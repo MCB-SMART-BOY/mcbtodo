@@ -156,6 +156,119 @@ repeated recovery and process exit. The [concurrency tests](../crates/applicatio
 cover independent owners and readers racing publication. The daemon and
 client exercise versioned structural patches over local IPC. These tests
 do not simulate power loss, partitions or remote failover.
+## Phase 4 scheduling product slice (2026-11-30)
+
+The local CLI persists and queries working hours and standalone time blocks.
+The archived New York replay verifies independent UUIDs after process reopen,
+recurrence exceptions, offset and midnight behavior, legacy Calendar and
+Focus compatibility, and all-or-nothing rejection after Busy or revision
+changes. The product and Runtime joint candidate still owns scheduling
+proposal durability, TUI/IPC/MCP parity, and the complete Case 2 and Case 3
+journeys. See the [fixed-SHA evidence and handoff](../evidence/phase4-scheduling-product/report.md).
+
+## Phase 8 offline WorkItem exchange (2026-11-30)
+
+The Linux AArch64 acceptance used two synthetic Vaults and real CLI subprocesses
+for bidirectional exchange, byte-exact export, conflict rejection, and readback.
+The Vault fault harness exercised all-or-none visibility and retry before and
+after directory exchange. Backup and restore retained the active directory.
+Candidate artifact, transport, and durability follow-up for `task_d3216b17adf6`
+is recorded with commands, exits and byte digests.
+[Phase 8 acceptance](../evidence/phase8-logical-sync/report.md)
+
+## §18 Case 2 research-project baseline (2026-11-29)
+
+Two isolated replays on `d86fb86` matched the synthetic input, normalized
+WorkItem graph and schedule, and Workflow report digests. The CLI created a
+three-level native outline, exercised a cross-project readiness change, and
+persisted a single native plan. Cycle and stale-revision attempts exited with
+unchanged Vault bytes. The public `--unit` routes rejected the native UUID for
+Focus and Evidence. The legacy WorkUnit recorded both and recovered them
+after restart. The [Case 2 report and raw logs](../evidence/research-project-case2/report.md)
+also record the remaining assertions for Phase 4 blocks and Focus and the
+Workflow Artifact association.
+
+## Linux installation lifecycle preflight (2026-11-30)
+
+On Linux AArch64, source baseline `8518291289b79f4d3c6bf3c532b9f57cc331598a`
+passed clean Cargo installation, a same-version replacement of the Phase 0
+binaries, repeat installation, and Cargo uninstall and reinstall in a
+disposable workspace. Configuration and Vault digests were unchanged, and
+timer and workflow history remained readable. The archive extraction test
+overwrote a preexisting destination file. Cargo uninstall left the generated
+user unit in place, and the isolated systemd user-manager probe failed before
+service startup. Final service lifecycle and release acceptance remain open.
+See the [replay, report, and raw evidence](../evidence/phase8-linux-install/report.md).
+
+## Phase 2 joint acceptance (2026-11-28)
+
+On Linux AArch64 (20-core Cortex-X925/A725, 120 GiB RAM, Rust 1.100.0), branch
+`MCB-SMART-BOY/phase2-joint-acceptance` integrated the accepted Phase 2
+successors (`#54` `3f0fd95`), all slices from product preflight `ca20ceb`
+(`#47` explicit migration apply `fef3d7e`, `#25` large daemon calendar IPC
+streaming `b529aff`, `#49` TUI calendar Esc-back `f20bdea`, and `#43`
+cross-project native WorkItem dependencies `bca1a78`), the §18 10,244-WorkItem
+deterministic benchmark fixture (`#40` `7174e31`), and the Daemon
+query-snapshot cache with canonical Vault identity `(canonical_path, dev, ino)`
+validation, watched-target startup seed binding, and monotonic generation guards
+on watcher drains (`0fc22ca` + `d502ba8` + `841f9da` + `2f7863d`). Runtime
+convergence (`f04c9c5`: Application/Action Registry/Effect Receipts) remains
+scoped to its dedicated follow-on task.
+
+- **Integrated regressions, slice verifiers & Phase 1 migration (`2f7863d` / `bca1a78`)**:
+  All 17 isolated suites exited `0` with temporary `HOME`/Vault copies and
+  untouched fixtures: `MCBTODO_REQUIRE_SANDBOX=1 cargo xtask check` (**820
+  tests**, including startup A→B→A seed rejection, symlink/directory rebind,
+  and deterministic concurrent cold-load watcher-drain tests), `cargo xtask
+  agent validate`, `examples/vault` validation,
+  `smoke --sandbox`, `smoke-workflow-history`, `smoke-vault-journey`,
+  `smoke-work-query` (including `#54` dual-route cross-filter A/B marks,
+  hidden-mark guards, external edit rejection with zero writes, and fresh
+  re-mark publish), `#43` `evidence/native-workitem-dependencies/verify.mjs`
+  (`explicit-vault` + `default-daemon`), `#47` `workitem-migration-apply` and
+  `workitem-migration-preview` verifiers, `mcbtodo-vault` migration
+  fault-injection tests, 10,244-WorkItem `native-migration-replay.sh`,
+  `#25`/`#49` standalone and Daemon-connected Calendar PTY cross-month Esc-back
+  & `28×6` resize checks on the 10,244-WorkItem Vault, Chief's `#25` historical
+  month replay on release SHA `bca1a78` (`2022-06` 2 frames / 508 rows,
+  `2020-01` 2 frames / 336 rows, real PTY, legacy Day/Week clients, and Vault
+  digests), the 16-check mixed v1/v2 fixture + 17-action personal todo path
+  verifier, and the default-Vault symlink-rebind repro (`exit=1` before
+  `d502ba8`, `exit=0` on `2f7863d`).
+- **§18 10,244-WorkItem performance & >50 ms P95 fix**: On the deterministic
+  10,244-WorkItem dataset (`normalized_tree_sha256 = 8e7d8daa…`, `as_of =
+  2027-02-05T02:00:00Z`, `Asia/Shanghai`), index/snapshot build (`Vault::load`,
+  n=20) measured P50 **150.527 ms** / P95 **152.736 ms**, and warm in-process
+  queries across 8 hot queries (`today`, `overdue`, `next`, `waiting`,
+  `completed`, `project_harbor_open`, `text_search_needle`, `grouped_open_hot`,
+  n=100 each) measured **1.529–3.464 ms P95**. On baseline `7174e31`, Daemon
+  IPC (`daemon_client::query_work_items`, n=30) measured **157.927–178.694 ms
+  P95** (and CLI `--daemon`, n=20, **183.302–188.312 ms P95**) because the
+  Daemon reloaded `Vault::load` from disk on every IPC query and `VaultWatcher`
+  did not watch `work-items/`. Adding `QueryCache` with immediate `inotify`,
+  canonical Vault identity validation, watched-target startup seed binding, and
+  monotonic generation advancement on watch/identity events (`0fc22ca` +
+  `d502ba8` + `841f9da` + `2f7863d`) reduced Daemon IPC P95 to
+  **8.787–12.293 ms** (n=50) and CLI `--daemon` P95 to **13.145–20.474 ms**
+  (n=20) while preserving bit-identical `page_sha256` digests and immediate
+  read-after-write/rebind/concurrency/error consistency.
+- **Deferred to Phase 3/4**: Runtime convergence (`f04c9c5`), unified command
+  palette / action registry, body full-text/FTS5 search, archive
+  unsealing/tombstones, inbox-linked v1 Task migration, native WorkItem
+  calendar time-blocking / recurring rules / focus timer & workflow triggers,
+  incremental single-file index updates, and non-Linux daemon parity.
+  [Phase 2 joint acceptance report and raw logs](../evidence/phase2-joint-acceptance/report.md)
+
+## Native WorkItem performance fixture (2026-11-25)
+
+The §18 fixture produced 10,240 native WorkItems, four legacy controls and five
+Projects in two isolated Vaults with equal normalized tree digests. The rebuilt
+Linux AArch64 #34 release CLI exported the full native and mixed WorkItem UUID
+sets, and its MCP project tool exported all five Project UUIDs. A real PTY
+verified calendar, search and focused Outline output. The pinned fixture and
+replay instructions are in the [benchmark guide](../benchmarks/native-workitems/README.md).
+Performance thresholds and post-write timings are evaluated against the joint
+Phase 2/3/8 candidates.
 
 ## Workspace source audit (2026-11-23)
 
@@ -255,6 +368,38 @@ run passed. Application/daemon publish dry runs require the adapter to be
 published first; macOS/Windows checks, remote CI, release smoke and M3
 persistence were not run. Details and evidence are in the [Meros integration
 assessment](meros-integration.md#7-production-workunit-graph-integration-2026-12-17).
+### Explicit WorkItem migration (2026-11-27)
+
+On Linux AArch64, an isolated Phase 1 Vault migrated selected v1 Tasks and
+WorkUnits under a reviewed plan. CLI and MCP agreed on the WorkItem
+projections after reopen and restore. The checks covered byte-exact v1
+archives, retained Workflow history and proposal records, completion trigger
+delivery, and rollback. A fixture process exited between v1 removal and v2
+publication. Separate injected apply and rollback I/O failures exercised the
+reported transaction and recovery path. The fixed inputs, raw log locations
+and coverage boundaries are in the [acceptance report](../evidence/workitem-migration-apply/report.md).
+
+### Native WorkItem dependency editing (2026-11-25)
+
+An isolated Linux AArch64 run added and removed dependencies across Projects
+through CLI and Outline in both explicit Vault and temporary default Daemon
+sessions. A connected PTY rejected an outdated Outline revision after an
+intervening CLI write. Vault byte hashes, inodes and modification times
+matched before and after the rejection. The mixed-schema and legacy workflow
+regressions passed, along with workspace smoke, example Vault validation and
+the 771-test workspace check. Commands, outcomes and local PTY evidence are
+indexed in the [acceptance report](../evidence/native-workitem-dependencies/report.md).
+
+### WorkItem migration preview (2026-11-25)
+
+On Linux AArch64, the fixed mixed Vault returned byte-identical previews.
+Vault tree and content hashes matched before and after both successful
+previews and error paths. Mixed CLI and MCP reads matched the accepted
+unified reader. The fixture verified published workflow revisions,
+completion facts, Evidence, trigger progress and proposal revisions
+across preview and backup/restore. The workspace check passed. See the
+[acceptance report](../evidence/workitem-migration-preview/report.md) for
+the fixed inputs, test commands and compatibility scope.
 
 ### Graph dependency commands (2026-11-23)
 
@@ -452,6 +597,40 @@ This verifies local bounded concurrency. A general `ResourceScheduler` with
 cross-provider priority, resource quotas, fallback or health-based selection
 is still planned.
 
+## Runtime Phase 1 Scheduler extraction (2026-11-25)
+
+The daemon now keeps queue selection in an internal Scheduler. It performs
+bounded keyset scans over the existing SQLite due-time index, freezes each
+sweep at its insertion watermark, and rotates Host, Script, and Agent
+eligibility. A full Worker set leaves Script and Agent runs pending without an
+Attempt or Agent budget reservation. Host transitions that are deterministic
+from durable history can continue while the Worker set is full.
+
+The Scheduler owns eligibility, admission order, injected wall-clock reads and
+bounded fairness. Runtime still owns durable step publication, approvals,
+authorization, Agent budget transactions, completion and dependency delivery,
+dedupe, IPC decisions, and Worker result fencing. Focused tests cover due-time
+boundaries, pages of blocked work, capacity release, class rotation, and
+restart-safe occurrence delivery.
+
+## Runtime Phase 1 WorkspaceService extraction (2026-11-25)
+
+The daemon loop now owns a `WorkspaceService` alongside Workflow Runtime.
+WorkspaceService registers the Vault watcher before the initial load and
+publishes the loaded Vault, its Reminder definitions, and their generation
+together after successful validation. Invalid edits advance the IPC watch
+version while the published snapshot and generation remain stable.
+
+On Linux AArch64, a synthetic Vault regression verified that a valid edit
+publishes a new snapshot, an invalid edit preserves the last valid snapshot
+and Reminder definitions, and a later repair clears the error and advances
+the generation. A temporary daemon process with its own HOME verified the
+existing `VaultWatch`, Outline, and DocumentSource IPC responses before and
+after repair and a project directory move. The same process verified that
+a new due Reminder waits for successful validation, then enters the durable
+Inbox and reaches a test `notify-send` helper. Follow-up edits in the moved
+directory also invalidated the watch version.
+
 ## Release preparation refresh (2026-11-23)
 
 The current workspace passed the first-release package preparation checks on
@@ -586,6 +765,60 @@ replay or local publication, and offline capture against an external Vault.
 The AArch64 systemd smoke drove the real TUI Task form and read the resulting
 Task from the isolated Vault.
 
+On 2026-11-24, the delayed Outline regression reproduced a lost Task capture
+when the Outline and capture shortcuts arrived together. The TUI now keeps
+that capture pending while reading the daemon snapshot asynchronously. The
+regressions exercise input during the read, rejection of an invalidated reply,
+UUID-based focus after reordering, removal of the original Project, and
+cancellation. The Task form shows the Project title and submits the UUID and
+revision from the same snapshot. The Linux AArch64 debug systemd smoke covers
+the rapid first capture in a real PTY, then saves Outline, restores it after
+stopping the isolated service, and saves Day. It explicitly starts a new
+transient unit for the same workspace and verifies that the next TUI restores
+Day and can read the captured Task.
+
+The standalone WorkItem integration extends the Linux debug PTY checks to
+both explicit and default Vaults. Fresh CLI and TUI processes reopen the
+captured rows, and the smoke compares UUIDs and revisions with the published
+Markdown and checks the original v1 fixture bytes. Selecting a WorkItem in
+Outline leaves Project-only Task capture unavailable. The systemd check also
+exercises CLI rejection while the daemon is stopped and verifies the same
+WorkItem revisions after restarting the service. Vault and IPC regressions
+cover root alias retargeting and nonblocking writer contention respectively.
+
+### Recursive WorkItem capture, 2026-11-25
+
+The candidate extends the standalone capture commit
+`a5cb0f1ef5e4bc359125c2fb353c66e79988f1f4`. Vault regressions reject
+self-parenting, missing parents, a Project as a parent, a mixed v1/v2 cycle,
+an invalid legacy WorkUnit parent and a conflicting Project declaration.
+The longest domain test resolves a 20,000-item parent chain. Scoped writes
+reject stale target revisions and conflicting UUID retries, while exact
+retries confirm the original document. Application tests compare Outline
+and UUID lookups for native and legacy items. The TUI test checks that a
+stale scoped draft is retained.
+
+The following commands ran on Linux AArch64.
+
+| Command | Result |
+| --- | --- |
+| `cargo build --locked --workspace --bins` | Passed. |
+| `cargo test --locked -p mcbtodo-domain -p mcbtodo-vault -p mcbtodo-application -p mcbtodo-tui -p mcbtodo-daemon -- work_item` | 11 tests passed. |
+| `cargo xtask check` | Formatting and Clippy passed. All 753 tests passed. |
+| `cargo xtask agent validate` | Agent registry valid. |
+| `cargo run --locked -- --vault examples/vault --timezone Asia/Shanghai validate` | Example Vault valid. |
+| `cargo xtask smoke --bin-dir target/debug` | Passed on a serial rerun. An overlapping run passed recursive capture but failed the Workflow worker readiness handshake. |
+| `cargo xtask smoke-systemd --bin-dir target/debug` | Passed with disposable transient user units, including service restart. |
+
+Both PTY runs used copies of the regression Vault. They exercised independent
+and Project trees, children of v1 Task and WorkUnit, and UUID search and focus
+for a leaf at Outline depth six. The CLI checked rejection for an invalid
+parent and checked the persisted revisions against all 13 v2 files. All 10
+original Markdown files matched their pre-capture bytes in each run.
+WorkItem completion and reopening are later slices. This run did not exercise
+MCP WorkItem endpoints, cross-platform PTYs, or injected scoped writer failures
+such as a lost response or a directory sync failure.
+
 CI run `45095220559` passed both Linux jobs, both native foreground jobs,
 and both cross-target checks for default-Vault Task capture.
 
@@ -662,20 +895,39 @@ The Linux default Vault has a typed calendar query over the existing local
 socket. The Daemon loads a fresh validated snapshot in the requested display
 timezone and reuses the application projection. The CLI exposes the route
 with `calendar --daemon`. The protocol carries an inclusive date window and
-returns whole occurrences. An oversized result produces an IPC error.
-Protocol and socket regressions cover the four occurrence shapes, immediate
+returns whole occurrences. As verified on November 25, 2026, the v1
+`calendar_stream` request opts in to ordered chunks from the same snapshot
+with the existing 64 KiB per-frame limit. The client delivers rows after the
+final frame and discards them on a transport or response error. Legacy
+`calendar` requests still receive a single frame or the original size error.
+New clients fall back once when the old Daemon rejects the new request as
+unknown. Protocol and socket regressions cover the four occurrence shapes, immediate
 read after publication, recurring events across local dates, invalid windows,
 an invalid Vault and oversized results. The systemd smoke reads the events,
 Project dates and time blocks saved in the TUI through this route.
 
-The Linux default-Vault TUI uses this query for Month, Week, Day, Agenda
-and Timeline. Rendering and input reuse the latest request result for that
-date window and timezone. Reload and Vault changes invalidate the result.
-The socket regression uses two occurrences with the same document UUID and
-verifies that selection follows the occurrence when a manual refresh reorders
-the rows. A failed query leaves navigation available and the calendar shows
-the service error. The systemd smoke opens a new TUI on the continuation day
-of a saved all-day event and reads it in Day view.
+The November 28, 2026 Calendar slice moves this query into a background
+effect for Month, Week, Day, Agenda and Timeline. Rendering and input reuse a
+published result for the current window, timezone and Vault generation. Reload
+and Vault changes invalidate it. The socket regression uses two occurrences
+with the same document UUID and verifies that selection follows the occurrence
+when a refresh reorders the rows. The Linux PTY replay holds a three-frame
+Month response while Agenda loads the selected date, then checks the Agenda
+after the old response is released. A failed query leaves navigation available
+and shows the service error. The prior systemd smoke opens a new TUI on the
+continuation day of a saved all-day event and reads it in Day view.
+
+On the November 28, 2026 release-binary replay with 10,240 synthetic WorkItems,
+the connected PTY recorded a first-frame P95 of 7.6 ms for crossing into
+February, 8.3 ms for opening Agenda and 8.2 ms for returning with Escape.
+The corresponding complete-data P95 values were 189.1, 182.7 and 185.5 ms.
+The same Vault exercised the three-frame Month response. With that response
+held by a relay, `q` exited in 3.2 ms. The measurement scope is this Calendar
+slice at the fixed Phase 3 base.
+
+The large-Vault acceptance compares Day, Week, and Month rows with the exact
+application projection and drives release binaries in a Linux PTY.
+[Item 25 report and reproduction commands](../benchmarks/calendar-month/REPORT.md).
 
 ### Shared Outline query over local IPC
 
@@ -2157,27 +2409,21 @@ perform use-case work independently for some reads and interactions:
   readiness impact, and the observed target revision come from the application
   preview; publication still uses the revision-checked application command and
   Vault writer lock.
-- `crates/client/src/proposal.rs` keeps proposal snapshots, validation,
-  queue/idempotency, and apply-state coordination in the adapter. Its apply
-  path uses shared commands for Task capture, WorkUnit completion, Inbox
-  conversion, deadlines, time-blocks, reminders, and Graph Diff publication. The
-  application query validates target-kind constraints and the expected target
-  plus related revision set from one snapshot before the adapter records
-  apply intent; the application command then revalidates the reviewed
-  draft/diff and revisions under Vault's writer lock before publication. Inbox
-  conversion is recoverable across its two Markdown writes but is not a
-  cross-file atomic transaction.
-  Enqueue resolves target title,
-  kind, and observed revision through application `TargetAction` validation;
-  Inbox conversion also validates its Project in the same snapshot. Graph Diff
-  review gets the target, diff, and related revision expectations together
-  from `VaultQueries::review_work_unit_graph_diff`, so they come from one Vault
-  snapshot. The adapter maps its transport operation to the application action,
-  while retaining queue locking, idempotency, proposal snapshots, and apply-state
-  coordination.
-- Workflow proposal approval publishes its exact reviewed snapshot through the
-  application workflow use case; proposal status, queue locking, and receipt
-  persistence remain adapter-owned.
+- `crates/application/src/proposal.rs` owns proposal snapshots, validation,
+  submission, review, idempotency, and apply-state decisions. The typed
+  `ProposalStore` and `ProposalWriter` contracts give it a single-writer
+  scope across decision validation, intent, and receipt. Client retains the
+  compatibility facade and the private JSON queue, including locking, atomic
+  writes, and backup. Enqueue resolves the target kind, title, and revision
+  through `VaultQueries`. Inbox triage validates its Project in the same
+  snapshot. Graph Diff review gets its target and all related revisions from
+  one snapshot. Apply calls shared commands for Task capture, WorkUnit
+  completion, Inbox triage, deadlines, time-blocks, reminders, and Graph Diff
+  publication. Vault revalidates the revision tokens under its writer lock.
+  Inbox recovery spans two separately published Markdown documents.
+- Workflow proposal approval calls the workflow publication use case with the
+  reviewed snapshot. A fresh review can complete an `Applying` workflow
+  proposal because publication is idempotent by snapshot hash.
 - `apps/mcbtodo-daemon/src/runtime.rs` routes workflow Task creation through shared
   application query and command APIs. The query returns an opaque Project
   revision token; Vault still checks it under the writer lock. Completion-poller
@@ -2188,7 +2434,7 @@ Adapter parity means that adapters which expose the same business scenario
 preserve its domain rules, revision behavior, and observable result; it does
 not require identical command sets or interaction flows. TUI projections over
 an already-loaded validated snapshot, CLI-only iCalendar parsing, proposal
-queue/idempotency state, and daemon event polling are intentional ownership
+queue file I/O, and daemon event polling are intentional ownership
 differences. The representative scenario matrix below names shared scenarios
 and links them to owner-layer and adapter-level evidence. Its remaining
 limitation is scope: it is not an exhaustive command inventory, and future
@@ -2343,14 +2589,44 @@ validation, Agent registry validation, and the sandbox smoke passed.
 
 Proposal list shortcuts and `:proposal refresh` and `:proposal review`
 dispatch the same typed actions. Detail shortcuts and `:proposal approve` and
-`:proposal reject` use the same typed actions and the displayed detail ID.
+`:proposal reject` carry the same record used to render the detail.
 The prompt keeps the list or preview visible, and cancel returns to the same
 context. A list or decision command cannot act on the selection behind an
-open preview or on a read-only detail. The existing approval handoff and
-queue revision checks continue to govern writes.
+open preview or on a read-only detail. Approval hands off that record to the
+terminal confirmation. The queue compares it under the queue lock before
+applying or rejecting. A conflict closes the stale detail and asks for a new
+review.
 
-On Linux AArch64, `MCBTODO_REQUIRE_SANDBOX=1 cargo xtask check` passed 740
-tests. Agent registry validation, the example Vault check, and the sandbox
+The Linux AArch64 PTY smoke changed a pending proposal under the same UUID
+after displaying the detail and, in separate approval cases, while `apply`
+confirmation was waiting. Six cases cover both shortcuts and both commands.
+Each case verified that the conflict left the queue and fixture Vault
+untouched and that reopening the latest record allowed the decision. The
+client regression also verified final-status conflicts and unchanged legacy
+receipt replay. `MCBTODO_REQUIRE_SANDBOX=1 cargo xtask check` passed 741 tests.
+Agent registry validation, example Vault validation, and sandbox workspace
+smoke passed.
+
+### Historical workflow revision, 2026-11-24
+
+The unmodified `a429008` binaries published a revision for the Sv39 mapping
+WorkUnit and recorded its approval, conditional trace, report artifact,
+completion event and pending deadline proposal in a disposable Vault.
+The current Daemon resumed the approval from the original Daemon's SQLite
+state. The trace, report bytes and stable event fields matched the capture.
+The backup/restore check also compared the full event, bound Markdown,
+snapshot bytes and pending proposal, and retried the run and proposal IDs
+without creating duplicates.
+
+Changing the condition from equality to inequality while retaining compiler
+semantics v1 failed the historical step 3 check. Changing the compiler
+semantics version to v2 caused binding and restore to reject the v1 snapshot
+before changing the WorkUnit or publishing the restore destination. The
+fixture covers this approved host workflow path. Other historical graphs,
+approval outcomes and external executors require separate captures.
+
+On Linux AArch64, `MCBTODO_REQUIRE_SANDBOX=1 cargo xtask check` passed 741
+tests. Agent registry validation, example Vault validation and the sandbox
 workspace smoke passed.
 
 ## Vault coverage and graph updates (2026-12-17)
@@ -2390,3 +2666,394 @@ reload and calendar window changes. Workspace checks passed with 882 tests
 by default and 861 with default features disabled. This evidence covers
 local behavior only. Large cases are synthetic, socket and display time
 are outside the measurements, and independent write preflight remains linear.
+### WorkItem field reads, 2026-11-25
+
+The Phase 1 candidate builds on `613fd5899b13124b5cbd05815e898be0de810d16`.
+CLI and read-only MCP share a detailed UUID projection for v1 Task, v1
+WorkUnit and v2 WorkItem. The mixed fixture covers six Markdown documents,
+five WorkItem rows and five matching source-byte SHA-256 revisions. It
+preserves zero-minute v1 estimates, date and date-time planning data,
+ordered dependencies, block availability, binding hashes and ordered Evidence.
+The [storage field matrix](storage-and-sync.md) records default values,
+source-schema availability and native command write support.
+
+On Linux AArch64, `cargo fmt --all -- --check`, `git diff --check`,
+`cargo xtask agent validate`, `cargo xtask check` and
+`cargo run --locked -- --vault examples/vault --timezone Asia/Shanghai validate`
+all exited 0. The workspace check passed 765 tests, including an Outline IPC
+regression for a document with over 64 KiB of detailed Evidence.
+
+With temporary copies of `tests/fixtures/work-item-fields` and a temporary
+home, these commands used the compiled CLI. Each command used
+`target/debug/mcbtodo --vault "$vault" --timezone Asia/Shanghai`.
+
+| Arguments | Exit | Result |
+| --- | --- | --- |
+| `vault list-work-items --all-schemas` | 0 | Five mixed rows. |
+| `vault list-work-items --id 40000000-0000-4000-8000-000000000001` | 0 | Exact row from the list. |
+| `vault list-work-items` | 0 | Two native rows. |
+| `vault work-item-evidence --id 30000000-0000-4000-8000-000000000002` | 0 | Recorded v1 binding and Evidence. |
+| `calendar --date 2026-11-25 --json` | 0 | Non-busy planning dates and busy/free blocks. |
+| `mcp serve < "$requests"` | 0 | `tools/list` and calls to `list_work_items`, `get_work_item`, `list_work_units` and `calendar_day`. |
+| `vault complete --unit 40000000-0000-4000-8000-000000000001` | 1 | Legacy completion rejects a native UUID. |
+| `vault set-work-item-status --id 40000000-0000-4000-8000-000000000001 --revision "$revision" --status completed` | 0 | Native fields and UUID retained, with a new revision and zero v1 completion facts. |
+| `vault complete --unit 30000000-0000-4000-8000-000000000001` | 0 | Completes the unbound v1 unit on a separate fixture copy where its starting status is `todo`. |
+| `vault completion-events` | 0 | Exactly one v1 event on that separate copy. |
+
+Comparisons using `jq -e` confirmed equality of CLI and MCP list, get and
+calendar results. Discovery marked the new tools read-only. An invalid UUID
+returned a tool error. Reads preserved all fixture bytes and left the
+temporary home empty. Native completion preserved every v1 document byte.
+The workspace tests still exercise v1 successful-step Evidence validation,
+journal replay, workflow event delivery and timer recovery.
+
+The detailed CLI and MCP reads are **Verified** on Linux AArch64. Native
+command writes for the added planning fields, binding and Evidence, plus
+MCP WorkItem writes, are **Unsupported** in this slice. Later slices can
+address explicit migration and write contracts, query pagination for large
+Vaults, and native workflow integration with its own completion semantics.
+Cross-platform runtime verification and production-scale performance
+measurement remain open.
+
+
+### Phase 0 Inbox Vault journey, 2026-11-24
+
+The Linux workspace smoke already exercises Rust OS calendar projection,
+Graph Diff review, workflow execution and recovery. The historical workflow
+fixture adds a published revision, its recovered run and a pending deadline
+proposal. The Inbox journey adds a continuous path from capture to a restored
+decision using the same default Vault across CLI, MCP stdio and TUI.
+
+```sh
+cargo build --locked -p mcbtodo -p mcbtodo-daemon -p mcbtodo-worker
+cargo xtask smoke-vault-journey --bin-dir target/debug
+```
+
+The runner copies `tests/fixtures/vault` into a temporary HOME and generates
+the extra Project, Inbox entry and opaque attachment there. It reuses the
+workspace smoke's CLI, MCP and PTY helpers. Standard `cargo xtask smoke`
+runs this journey with or without `--sandbox`. The standalone command runs
+without Bubblewrap or Nushell.
+
+CLI and MCP return the same Inbox UUID and revision. The TUI shows the
+unassigned entry and the exact reviewed UUID, Project and revision before
+approval. Approval retains the source and creates one `todo` Task with
+the derived UUID. An interactive CLI attempt to approve a competing
+proposal reports the stale revision and leaves both Vault content and
+proposal state unchanged. Replaying the accepted MCP request before and
+after approval, and again after restore, returns its original receipt.
+
+Restore into a second temporary HOME is checked by relative path and byte
+content for every Vault file, including the hidden binary attachment. The
+root `.mcbtodo-vault.lock` is excluded as runtime state. The restore also
+preserves both proposals, their applied and pending states, and the
+Inbox–Project and Task–Project relations. The restored TUI shows an empty
+unassigned Inbox and the Task in the Outline.
+
+This sample covers one Linux default-Vault Inbox journey. Direct TUI
+assignment, interruption between publishing the Task and updating the
+Inbox source, external Vaults, and a complete deadline set/clear journey
+remain outside this sample.
+
+On Linux AArch64, both standalone smoke commands and the full workspace
+smoke with each sandbox setting passed. `MCBTODO_REQUIRE_SANDBOX=1 cargo
+xtask check` passed 741 tests. The agent registry, example Vault, and focused
+CLI, MCP and TUI Inbox regressions also passed.
+
+The follow-up proposal availability check reproduced two failures on candidate
+`533188db69c61b7e791370a349e7f2fed8aa8d50`. A failed list read left stale rows
+and the Enter hint visible. An Applying workflow review dispatched a reject
+request. The Linux AArch64 PTY smoke verified that both review entry points
+stay inactive during a failed refresh and the selected UUID returns at its new
+row after recovery. At 100×30 and 28×6, Applying workflow details offered
+approval and ignored both reject entry points. Confirmation published the
+reviewed revision. The focused tests also cover Pending, other Applying, and
+terminal states. The six review-conflict PTY cases passed again.
+`MCBTODO_REQUIRE_SANDBOX=1 cargo xtask check` passed 743 tests.
+
+## Shared WorkItem query slice (2026-11-27)
+
+The candidate starts at Phase 1 commit `00b980511a9ba963260c4a2f4f76318101e49f90`.
+The Phase 1 index exposes six canonical states across native and legacy WorkItems,
+effective Project, direct parent, readiness, and revision. Native planning supplies
+`planned_time.start`. The query applies five built-in views and the V1 filter, sort,
+and group rules to the same index. [Query contract](workitem-query.md)
+
+On Linux AArch64, `smoke-work-query` checked ten frozen cases across local CLI,
+daemon CLI and MCP at full JSON equality. Twenty PTYs returned the same ordered
+UUIDs and group placement. Additional PTYs covered the 28×6 layout, an empty
+result, and a disconnected daemon. The daemon passed a 32,360-byte page and
+returned an explicit error with empty stdout above the page limit. The smoke
+compared the temporary Vault trees and file digests and verified the empty
+proposal queue. The systemd smoke and example Vault validation also passed.
+[Fixture](../tests/fixtures/workitem-query/README.md) · [Executable smoke](../xtask/src/smoke/work_query.rs)
+
+The item 11 synthetic Vault yielded 32,500 WorkItems for timing. A release CLI
+process with the OS file cache warm measured P95 591.938 ms over 20 samples.
+Executing the same query in process against one installed snapshot measured
+P95 7.129 ms over 100 samples, including compact serialization. Item 11's
+launch-to-visible-Outline, input-response and cached-redraw measurements cover
+different portions of the system. [Timing recipe](../benchmarks/workitem-query/README.md)
+
+## Persistent Saved Views (2026-11-27)
+
+CLI and TUI share a checked per-home catalog of versioned WorkItem queries.
+Custom IDs retain their identity across renames, edits, and restarts. Both
+adapters run a saved definition against the selected Vault with the current
+request clock or an explicitly frozen instant. The layout uses flat lists and
+the existing single-level groups. [Saved Views contract](workitem-query.md#saved-views)
+
+On Linux AArch64, `cargo xtask check` passed 785 tests. The WorkItem query
+smoke used actual local and Daemon-connected PTYs with both copies of the
+mixed fixture. It checked stable UUID order and group placement, missing
+estimates, a stale Project filter, the Shanghai midnight boundary, the
+monochrome 28×6 picker, and configuration errors. In the conflict scenario,
+a CLI rename won over an open TUI snapshot. Reopening accepted a new TUI
+update, and both copies of the Vault retained their original file and
+directory digests. [Report and logs](../evidence/workitem-saved-views/report.md)
+
+## WorkItem editing and text search (2026-11-27)
+
+The CLI and TUI build the same text predicate over titles and individual
+tags. The property form reads its initial values and revision from the
+selected query row. CLI and TUI submit through the same Application command
+and Vault writer. The writer checks the revision, validates the complete
+candidate, and rejects unsupported fields. [WorkItem query and editing contract](workitem-query.md#文字搜索)
+
+On Linux AArch64, `cargo xtask check` passed 788 tests. Local and
+Daemon-connected PTYs returned the same ordered UUIDs as the CLI and
+exercised native and v1 edits, refreshed values after reopening, retained
+drafts after a conflict at 28×6, and reported a disconnected Daemon.
+[Report and logs](../evidence/workitem-edit-search/report.md)
+
+### Versioned Action Registry in Application, 2026-11-27
+
+The Action Registry candidate builds on the ProposalService compatibility
+baseline `97e0c14f66fe08206b5bbfea93d439b488809b56`. The compiler validates
+typed ports and supported combinations of capabilities, effect, idempotency,
+and execution class. Explicit Action versions use a v2 revision envelope with a
+hashed manifest. The v1 publication identity and the existing Workflow DSL,
+history records, and IPC remain compatible.
+
+`WorkflowExecution` dispatches the validated descriptor to an Application
+handler. `project.exists@1` and `text.concat@1` were added after the registry
+migration, with no changes to the traversal or compiler in the extension
+commit. Real CLI and Daemon execution produced revision
+`88a816290a13381cada0292d6f3f25cdc4e4322a1f288fcb43df151ebe635953`.
+The lookup emitted `exists: true` and the text action emitted the report
+body. The smoke compared all five steps after restart and exercised a
+second revision with a missing project. The publication regression replays
+every prefix of the captured history. [Action execution fixture](../tests/fixtures/workflow-action-registry/README.md)
+
+The historical smoke resumed the same waiting run from both the
+ProposalService baseline and the original `a429008` binaries. It matched
+the historical revision, ordered trace, artifact, WorkUnit Evidence,
+completion event, and pending proposal. The current Daemon rejected an
+Action manifest with a mismatched contract and a valid outer digest.
+[Published v1 history fixture](../tests/fixtures/workflow-history/README.md)
+
+Focused regressions covered typed input and output rejection, exact
+revision-scoped script authorization, human approval for Agent-descended
+Vault writes, and stale Worker attempt rejection. A SQLite trigger
+interrupting the result commit after an actual Task write left zero
+committed steps. Reopening the store recovered `OutcomeUnknown`, and
+repeating the request preserved the same single Task.
+
+Linux AArch64 verification passed `cargo xtask check` with
+`MCBTODO_REQUIRE_SANDBOX=1` (760 tests), agent registry validation, example
+Vault validation, and the full smoke with and without `--sandbox`.
+The sandbox run used Bubblewrap 0.13.1 and Nushell 0.117.0. All write
+scenarios used disposable homes and Vaults. Effect receipts and automated
+reconciliation remain outside this slice.
+
+### Recoverable Task creation, November 27, 2026
+
+This candidate builds on the fixed Action Registry commit
+`13efd99cb68ee502adc962ae4fe1e35ed3f34abd`. Explicit `task.create@2`
+persists a run-, revision-, and node-bound EffectIntent and uses the
+zero-based step position to distinguish logical instances. The stable
+EffectId is also the Task UUID. Recovery requires matching Vault evidence
+before it can commit an EffectReceipt and advance the run. The implicit and
+explicit version 1 contracts retain their prior recovery behavior.
+
+On Linux AArch64, `cargo xtask smoke-effect-receipts --bin-dir target/debug`
+used the real CLI and a debug Daemon built with
+`mcbtodo-daemon/effect-crash-test`. The Daemon aborted before and after the
+intent commit, Task visibility and receipt commit. All six cases yielded
+one Task and one receipt when resumed from the original workspace and
+from a stopped-workspace backup restored into a fresh home. The two
+windows between visibility and receipt commit reconciled the Task. A
+committed receipt retained its original bytes across restart and restore.
+Editing, deleting or moving the Task, editing the project before publication,
+and occupying the destination while the stage still existed each yielded
+`outcome_unknown` and preserved the manual change. The focused SQLite tests
+also covered stale and duplicate attempts, rollback on receipt insert
+failure, cancellation of pending recovery, and malformed receipt rejection.
+[Crash fixture and commands](../tests/fixtures/workflow-effect-receipts/README.md)
+
+The default CLI, Daemon and Worker builds passed `cargo xtask agent validate`,
+`MCBTODO_REQUIRE_SANDBOX=1 cargo xtask check` (762 tests), example Vault
+validation, `cargo xtask smoke-action-registry --bin-dir target/debug`, and
+`cargo xtask smoke --bin-dir target/debug` with and without `--sandbox`.
+The sandbox smoke ran the actual Worker with Bubblewrap 0.13.1 and Nushell
+0.117.0. The Task effect runs in the Daemon.
+
+`cargo xtask smoke-workflow-history --bin-dir target/debug --baseline-bin-dir
+<baseline-bin-dir>` passed using binaries at both the fixed Action Registry
+commit and `a429008d03c11e425aaf3b9b6039a5a93baa5244`. Historical revision
+`8d5ddf699a28efec6810f26b71b2aa6cb0b665d0b8be6dbcf3a60b5f750465a9`
+preserved its run, ordered trace, artifact, WorkUnit Evidence, completion
+and proposal. All write tests used disposable Vaults and homes.
+
+The evidence covers Daemon process crashes on a local filesystem. The
+Vault lock coordinates application writers, and the no-replace rename
+protects an occupied destination. External editors can change the filesystem
+between checks. A receipt records the publication observed by the Daemon
+at that time. Power-loss testing and reconciliation of scripts, Agent
+operations or other external effects remain outside this acceptance.
+
+## WorkItem batch operations, structural moves, and recovery (2026-11-28)
+
+CLI and TUI share `mcbtodo_application::work_item_batch` to bind 1–16 selected
+UUIDs to their observed query page digest(s), revisions, parent links, and
+effective Projects—supporting both single-page and cross-filter selections
+without silently replacing an observed revision. In the TUI query workspace,
+marks persist across filter switches with visible hidden-mark counts and
+explicit `c` / `:work-batch clear` controls. Preview validates every target on
+a read-only snapshot without acquiring the writer lock; confirmation
+revalidates targets and guards under the existing Vault writer lock (via
+additive Daemon IPC on the Linux default Vault, returning `Conflict` when
+busy), rejects conflicts with zero writes, and otherwise publishes a valid
+atomic-replacement prefix with per-UUID dispositions. Status transitions and
+recovery reuse Phase 1 lifecycle and dependency rules, preserving UUID, links,
+`workflow_revision`, recorded `evidence`, and Markdown body. [Batch and move contract](workitem-query.md#批量操作结构移动与恢复)
+
+On Linux AArch64, `cargo xtask check` passed 800 tests, including focused
+Application (single-page and cross-filter), Vault prefix-failure/lock, and TUI
+28×6 monochrome tests. Both external and Daemon-connected PTYs and CLI
+subprocesses exercised single-page and cross-filter selection, visible hidden
+counts and clearing, preview, cancellation, concurrent stale rejection (both
+visible and hidden targets) with zero writes and fresh retry across mixed v1/v2
+records, cycle/wrong-Project/archived rejections, subtree moves with descendant
+inheritance, and recovery verified after reopening a fresh PTY.
+[Report and logs](../evidence/workitem-batch-move-recovery/report.md)
+
+## Phase 3 Proposal command registry (2026-11-28)
+
+The first registry slice migrates five Proposal commands from the Phase 2
+joint acceptance baseline. Stable IDs, context checks and argument binding
+are shared by shortcuts, Space, the F4 context menu and the command prompt.
+Palette entry projection and anchor revalidation have tests. The queue and
+session continue to own confirmation, review conflicts and publication.
+The Linux AArch64 rerun covers standalone and Daemon-connected PTYs, compact
+and high-contrast layouts, Unicode, unchanged Vault bytes on rejection and
+exact workflow revision publication from Applying.
+[Candidate and acceptance logs](../evidence/phase3-command-registry/report.md)
+
+## Phase 3 Modal Keymap and Command Hints (2026-11-29)
+
+Built on the Proposal command registry baseline (`b443fb7`), this slice expands
+shared registry dispatch across common TUI commands (app/navigation, views,
+menus, creation, timer, and Outline native WorkItem lifecycle/Evidence), adds
+layered `Normal`/`Select` modal keymaps with 1–8 stroke sequences, swaps,
+context overrides, and conflict diagnostics, delivers §18 Normal Mode single-key
+native WorkItem completion (`c` default, `C` custom via `[keys.normal.outline]`)
+with observed-revision stale-screen rejection and repeat-press idempotency on
+both local Vaults and isolated Daemons, preserves `Insert`/`Command`/form/
+picker/confirmation local input ownership, projects dynamic Help and footers
+from the active bindings, and ships the toggleable `F5` Command Palette
+(`palette = true|false`) alongside `F4` Context actions. Legacy flat `[keys]`
+configs remain readable and editable, with explicit conversion documented in
+`README.md`. Verified on Linux AArch64 against commit `4dd4a68` with
+`MCBTODO_REQUIRE_SANDBOX=1 cargo xtask check` (837 passed, 0 failed),
+`cargo xtask smoke --sandbox`, and the 10-scenario repeatable PTY replay
+covering local Vault and isolated Daemon stale-screen single-key rejection,
+command swaps, remapping, full-keyboard workflows, Help consistency,
+cancellation, proposal confirmation, Unicode text entry, `28×6` narrow layout,
+high-contrast colors, and `NO_COLOR`.
+[Candidate, PTY script, and acceptance logs](../evidence/phase3-modal-keymap/report.md)
+
+## Native WorkItem completion history (2026-11-28)
+
+Direct and batch status writes use the same transition rules and atomic
+Markdown replacement. The status and recorded transition share the content
+revision. The batch approval binds the observed revisions, and the commit
+receipt supplies the revision that includes the recorded time.
+
+The `:work-item history` command reads the selected native item's recorded
+entries from a Vault snapshot. The default Daemon serves them through an
+additive IPC request. The existing Evidence panel and WorkUnit completion
+journal retain their own contracts.
+
+Versioned leading front matter comments preserve the v2 YAML schema and
+travel with the Markdown in backup and restore. Older writers and external
+edits can leave gaps in the recorded sequence. A legacy conversion carries
+its existing completion journal through the migration and starts with an
+empty native history. Phase 6 can attach event publication to the checked
+transition and commit receipt. The Normal Mode completion binding and the
+integrated Case 1 replay belong to the Modal Keymap handoff.
+
+## Phase 3 joint TUI Workspace (2026-11-30)
+
+Candidate `0dcac9eff4488a47141e91a16e48033d782588a1` passed Linux
+AArch64 real-PTY replays for Calendar, Modal Keymap and the Tasks and Projects
+panes. The ordinary task journey used one UUID from projectless capture
+through deadline, scheduled time, single-key completion, Undo and history.
+The replays exercised remapped Space hints, independent pane selections,
+Unicode, high contrast, 28×6 layouts, and navigation with replies held.
+
+On the deterministic 10,244-WorkItem Vault, the sampled input-to-visible P95
+values stayed below 50 ms. The slowest sampled P95 was 21.132 ms for bounded
+Tasks rows on first entry via Daemon. Complete Outline IPC took 54.410 ms P95.
+The longest sampled ordinary render was 6.209 ms against 16.7 ms. The candidate
+also passed default-parallel Vault and workspace tests, the example Vault,
+sandbox, and Linux systemd user-service smoke. See the
+[Phase 3 joint report](../evidence/phase3-joint-acceptance/report.md) for the
+fixed source, timing bounds, commands, and platform coverage.
+
+## Workflow v2 typed system and `work.query@1` read adapter (2026-11-29)
+
+On Linux AArch64 (`28d2b6ea9dcc652e2f8874c6dc9a2479b86f13da`, based on
+`8518291289b79f4d3c6bf3c532b9f57cc331598a`), `mcbtodo-workflow::v2` adds
+explicit v2 types (`Bool`, `I64`, `String`, `Uuid`, `Date`, `Instant`,
+bounded `Duration`, `Option<T>`, `List<T>`, closed versioned
+`Record<schema@version>`, `EntityRef<kind>`, and `ArtifactRef`), a
+deterministic canonical codec rejecting invalid UTF-8, duplicate keys, unknown
+fields, overflow, and depth/length/byte budgets, a strictly typed restricted
+expression compiler/evaluator with explicit clock input, sensitive-field leak
+checks, and step/memory budgets, and the `work.query@1` typed Action contract.
+`mcbtodo-application::workflow_v2` provides the executable read-only
+`work.query@1` adapter over Phase 2 `work_query::query_work_items`, enforcing
+`WorkspaceRead` capability, fixed `as_of`/timezone, bounded pages (≤50 rows,
+≤32 KiB), optional effective-Project narrowing, and `SnapshotReplay`
+fingerprint checks without modifying Vault bytes.
+
+`cargo xtask check` passed 844 workspace tests (0 failed, 0 ignored), example
+Vault validation passed, and `smoke-workflow-history`, `smoke-action-registry`,
+and `smoke-effect-receipts` (with `TMPDIR=/tmp`) all passed with exit 0,
+confirming legacy v1 workflow, Action, approval, and Effect Intent/Receipt
+gates remain intact. v2 DSL/IR publication, `workflow-versioned.sqlite3`, and
+`ForEach`/`Join`/`Wait` runtime execution remain for the formal v2 publication
+and execution task.
+[Report, real outputs, and logs](../evidence/phase5-workflow-typed-query/report.md)
+
+## Phase 5 Workflow node acceptance baseline (2026-11-29)
+
+At `bf93e4e0e41cbbe54a5d1aa60d657d3af39edf58`, the #64 offline acceptance run
+verified seven distinct v1 product node types across eight versioned
+contracts. It exercised real CLI and Daemon runs, Bash and Nushell in the
+sandbox, the historical approval restart, and Effect Receipt recovery and
+conflict handling. The `work.query@1` Application adapter produced the #61
+typed results against a synthetic Vault. The CLI and Daemon rejected the v2
+graph schema, leaving product publication, execution and independent v2
+control behavior open for the joint candidate. The runner exited 0, with
+workspace tests and the loopback relay test run in separate offline
+environments. [Node matrix, runner and logs](../evidence/phase5-node-acceptance/report.md)
+· [Joint-candidate checklist](../evidence/phase5-node-acceptance/joint-candidate.md)
+
+## Case 4 offline research workflow (2026-11-29)
+
+The synthetic square-series fixture exercises the published Workflow through
+the CLI, Daemon, sandbox Worker and offline Unix Agent. The acceptance
+capture records the tested revision, raw traces, process exits and replay
+results. [Fixture and joint-candidate replay](../tests/fixtures/workflow-case4/README.md).

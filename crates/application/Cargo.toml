@@ -16,6 +16,7 @@ workspace = true
 default = ["meros-graph"]
 # Meros-backed WorkUnit graph queries; disable with --no-default-features.
 meros-graph = ["dep:mcbtodo-meros-adapter"]
+effect-crash-test = []
 
 [dependencies]
 anyhow.workspace = true
@@ -23,10 +24,16 @@ chrono.workspace = true
 chrono-tz.workspace = true
 mcbtodo-domain.workspace = true
 mcbtodo-meros-adapter = { workspace = true, optional = true }
+mcbtodo-platform.workspace = true
+mcbtodo-ports.workspace = true
 mcbtodo-vault.workspace = true
 mcbtodo-workflow.workspace = true
 serde.workspace = true
+serde_json.workspace = true
+sha2.workspace = true
+hex.workspace = true
 thiserror.workspace = true
+uuid.workspace = true
 
 [dev-dependencies]
 serde_json.workspace = true

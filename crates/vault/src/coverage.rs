@@ -253,6 +253,17 @@ impl Input {
         documents.events = previous.events;
         documents.reminders = previous.reminders;
         documents.inbox = previous.inbox;
+        documents.work_items = previous.work_items;
+        documents
+            .work_items
+            .retain(|id, doc| unchanged(id, &doc.path));
+        documents.time_blocks = previous.time_blocks;
+        documents
+            .time_blocks
+            .retain(|id, doc| unchanged(id, &doc.path));
+        documents.work_schedule = previous
+            .work_schedule
+            .filter(|doc| unchanged(&doc.data.id, &doc.path));
         documents
             .projects
             .retain(|id, doc| unchanged(id, &doc.path));
@@ -279,6 +290,16 @@ impl Input {
             docs.paths.insert(id, path.to_owned());
             docs.revisions.insert(id, current.clone());
             match kind {
+                Kind::WorkItem => {
+                    docs.work_items.insert(id, previous.work_items[&id].clone());
+                }
+                Kind::TimeBlock => {
+                    docs.time_blocks
+                        .insert(id, previous.time_blocks[&id].clone());
+                }
+                Kind::WorkSchedule => {
+                    docs.work_schedule = previous.work_schedule.clone();
+                }
                 Kind::Project => {
                     docs.projects.insert(id, previous.projects[&id].clone());
                 }
@@ -385,6 +406,11 @@ fn inspect(
         "expected a vault directory at {}",
         root.display()
     );
+    let before = crate::migration::read_generation(&root)?;
+    let work_items = root.join("work-items");
+    let generation = crate::logical_sync::DirectoryGeneration::open(&work_items)?;
+    #[cfg(unix)]
+    let before_blocks = crate::scheduling::block_directory_identity(&root)?;
     match projection::inspect_vault_id(&root, &mut report.root_schema) {
         Ok(id) => report.vault_id = id,
         Err(error) => report.errors.push(format!("{error:#}")),
@@ -453,7 +479,15 @@ fn inspect(
             {
                 report.unsupported.push(name.to_string());
             }
-            if markdown && matches!(parts, [dir,_] if dir.eq_ignore_ascii_case("work-items")) {
+            if (markdown
+                && matches!(parts, [dir,_] if dir.eq_ignore_ascii_case("work-items"))
+                && (mode == Mode::Preview || expected != Some(Kind::WorkItem)))
+                || (mode == Mode::Portable
+                    && matches!(
+                        expected,
+                        Some(Kind::WorkItem | Kind::WorkSchedule | Kind::TimeBlock)
+                    ))
+            {
                 report.unsupported.push(name.into_owned());
                 if kind.is_dir() {
                     dirs.push(path);
@@ -461,7 +495,10 @@ fn inspect(
                 continue;
             }
             if kind.is_dir() {
-                if matches!(parts, ["projects", _, p] if p.starts_with(GRAPH_STAGE_PREFIX)) {
+                if name == crate::migration::LEDGER
+                    || matches!(parts, ["projects", _, p] if p.starts_with(GRAPH_STAGE_PREFIX))
+                    || matches!(parts,[p] if p.starts_with(crate::MIGRATION_STAGE_PREFIX) || p.starts_with(crate::SCHEDULE_STAGE_PREFIX) || p.starts_with(crate::logical_sync::STAGE_PREFIX))
+                {
                     if mode == Mode::Report {
                         report.ignored.push(name.into_owned());
                     }
@@ -484,7 +521,7 @@ fn inspect(
                     .push(format!("expected regular file at {name}"));
             } else if matches!(
                 parts,
-                ["projects" | "calendar" | "reminders" | "inbox" | "work-items"]
+                ["projects" | "calendar" | "reminders" | "inbox" | "work-items" | "time-blocks"]
                     | ["projects", _, "tasks" | "units"]
             ) {
                 report.errors.push(format!("expected directory at {name}"));
@@ -512,6 +549,19 @@ fn inspect(
             }
         }
     }
+    ensure!(
+        generation.is_current(&work_items)?,
+        "WorkItem directory changed while reading the Vault; retry"
+    );
+    ensure!(
+        before == crate::migration::read_generation(&root)?,
+        "WorkItem migration changed the Vault while reading; retry"
+    );
+    #[cfg(unix)]
+    ensure!(
+        before_blocks == crate::scheduling::block_directory_identity(&root)?,
+        "TimeBlock publication changed the Vault while reading; retry"
+    );
     report.documents.sort();
     report.ignored.sort();
     report.unsupported.sort();
@@ -539,6 +589,9 @@ pub(super) fn layout<'a, 'b>(name: &'a str, storage: &'b mut [&'a str; 5]) -> &'
 
 pub(super) fn expected_kind(parts: &[&str]) -> Option<Kind> {
     match parts {
+        ["work-items", p] if p.ends_with(".md") => Some(Kind::WorkItem),
+        ["time-blocks", p] if p.ends_with(".md") => Some(Kind::TimeBlock),
+        ["work-schedule.md"] => Some(Kind::WorkSchedule),
         ["projects", _, "project.md"] => Some(Kind::Project),
         ["projects", _, "tasks", p] if p.ends_with(".md") => Some(Kind::Task),
         ["projects", _, "units", p] if p.ends_with(".md") => Some(Kind::Unit),

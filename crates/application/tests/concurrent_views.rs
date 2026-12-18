@@ -945,3 +945,41 @@ fn daily_ready_ids_seek_is_optional_and_scoped_to_one_version() -> Result<()> {
     assert_eq!(random.data, DailyResult::NextIds { ids: vec![ids[16]] });
     Ok(())
 }
+
+#[test]
+fn a_still_blocked_unit_reports_only_its_remaining_prerequisites() -> Result<()> {
+    use mcbtodo_application::work_unit_completion_context;
+    use mcbtodo_domain::WorkItemReadiness;
+
+    let p = Partition::new(1, 3)?;
+    let remaining = Id::from_u128(1002);
+    let commands = p.service.commands(p.root.path(), UTC);
+    let before = Vault::load(p.root.path(), UTC)?;
+    commands.set_work_unit_dependencies(
+        SHARED,
+        vec![p.prerequisite, remaining],
+        before.revision(SHARED).unwrap().clone(),
+    )?;
+    let first = p.read(None)?;
+    let vault = Vault::load(p.root.path(), UTC)?;
+    commands.complete_work_unit(
+        work_unit_completion_context(&vault, p.prerequisite).unwrap(),
+        &[],
+        |_, _| Ok(()),
+    )?;
+    let update = p.read(Some(first.version))?;
+    assert_eq!(update.base, Some(first.version));
+    let (_, row) = update
+        .outline
+        .iter()
+        .find(|(_, row)| row.id == SHARED)
+        .expect("the remaining blockers changed");
+    assert!(row.blocked);
+    assert_eq!(
+        row.work_item.as_ref().unwrap().readiness,
+        Some(WorkItemReadiness::Blocked {
+            prerequisite_ids: vec![remaining]
+        })
+    );
+    Ok(())
+}

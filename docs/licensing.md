@@ -44,20 +44,4 @@ The application, CLI and Daemon enable `meros-graph` by default. The
 [third-party notices](third-party-notices.md) record the Meros packages and
 the Apache-2.0 license option used by mcbtodo.
 
-Workspace builds resolve the adjacent checkout at `../meros/crates/meros`.
-Cargo.lock records local package versions without a Git revision or checksum.
-Record the Meros commit alongside the mcbtodo commit in release evidence.
-Release preparation reuses the Meros revision from package validation for
-both Linux binary builds.
-
-Development CI checks the file list and license for every publishable crate
-and builds archives for crates independent of Meros. Release preparation
-still builds all extracted archives and runs the publication dry run. Cargo
-removes local paths when packaging, so these steps require a compatible
-registry release of `meros` with `runtime`. Check the published dependencies
-and their notices again before distribution.
-
-The tagged mcbtodo source archive omits the sibling checkout. A standalone
-source build, including the AUR and Nix recipes, also needs a release
-manifest and lockfile resolving the published facade or a matching Meros
-source tree supplied at the sibling path.
+Workspace builds and release archives use Meros 0.3 from crates.io. Cargo.lock pins the package checksums. Verify each extracted crate and its license metadata before publishing.
