@@ -2697,3 +2697,43 @@ also passed default-parallel Vault and workspace tests, the example Vault,
 sandbox, and Linux systemd user-service smoke. See the
 [Phase 3 joint report](../evidence/phase3-joint-acceptance/report.md) for the
 fixed source, timing bounds, commands, and platform coverage.
+
+## Workflow v2 typed system and `work.query@1` read adapter (2026-11-29)
+
+On Linux AArch64 (`28d2b6ea9dcc652e2f8874c6dc9a2479b86f13da`, based on
+`8518291289b79f4d3c6bf3c532b9f57cc331598a`), `mcbtodo-workflow::v2` adds
+explicit v2 types (`Bool`, `I64`, `String`, `Uuid`, `Date`, `Instant`,
+bounded `Duration`, `Option<T>`, `List<T>`, closed versioned
+`Record<schema@version>`, `EntityRef<kind>`, and `ArtifactRef`), a
+deterministic canonical codec rejecting invalid UTF-8, duplicate keys, unknown
+fields, overflow, and depth/length/byte budgets, a strictly typed restricted
+expression compiler/evaluator with explicit clock input, sensitive-field leak
+checks, and step/memory budgets, and the `work.query@1` typed Action contract.
+`mcbtodo-application::workflow_v2` provides the executable read-only
+`work.query@1` adapter over Phase 2 `work_query::query_work_items`, enforcing
+`WorkspaceRead` capability, fixed `as_of`/timezone, bounded pages (≤50 rows,
+≤32 KiB), optional effective-Project narrowing, and `SnapshotReplay`
+fingerprint checks without modifying Vault bytes.
+
+`cargo xtask check` passed 844 workspace tests (0 failed, 0 ignored), example
+Vault validation passed, and `smoke-workflow-history`, `smoke-action-registry`,
+and `smoke-effect-receipts` (with `TMPDIR=/tmp`) all passed with exit 0,
+confirming legacy v1 workflow, Action, approval, and Effect Intent/Receipt
+gates remain intact. v2 DSL/IR publication, `workflow-versioned.sqlite3`, and
+`ForEach`/`Join`/`Wait` runtime execution remain for the formal v2 publication
+and execution task.
+[Report, real outputs, and logs](../evidence/phase5-workflow-typed-query/report.md)
+
+## Phase 5 Workflow node acceptance baseline (2026-11-29)
+
+At `bf93e4e0e41cbbe54a5d1aa60d657d3af39edf58`, the #64 offline acceptance run
+verified seven distinct v1 product node types across eight versioned
+contracts. It exercised real CLI and Daemon runs, Bash and Nushell in the
+sandbox, the historical approval restart, and Effect Receipt recovery and
+conflict handling. The `work.query@1` Application adapter produced the #61
+typed results against a synthetic Vault. The CLI and Daemon rejected the v2
+graph schema, leaving product publication, execution and independent v2
+control behavior open for the joint candidate. The runner exited 0, with
+workspace tests and the loopback relay test run in separate offline
+environments. [Node matrix, runner and logs](../evidence/phase5-node-acceptance/report.md)
+· [Joint-candidate checklist](../evidence/phase5-node-acceptance/joint-candidate.md)
