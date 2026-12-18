@@ -178,7 +178,7 @@ impl Command {
         }
     }
 
-    #[cfg(test)]
+    #[cfg(all(test, unix))]
     pub(super) fn registry_id(&self) -> Option<CommandId> {
         match self {
             Self::Registered(id) => Some(*id),
