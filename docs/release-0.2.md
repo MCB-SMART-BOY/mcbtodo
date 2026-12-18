@@ -1,4 +1,4 @@
-# mcbtodo 0.2.2
+# mcbtodo 0.2.3
 
 This patch releases Vault read locks at the end of each read even when a concurrent child process inherits the file descriptor. A follow-up edit or migration recovery can immediately acquire the writer lock. Other active readers and writers still block conflicting access.
 
@@ -14,4 +14,4 @@ Use the same version of the CLI, Daemon and worker. Stop the Daemon and back up 
 
 The Linux archives include four commands, the user service and the license. The desktop preview is available as a separate source workspace under `gui/`. It is excluded from the CLI package and crates.io release. Use the full repository checkout for GUI development and the complete fixtures.
 
-Builds follow stable Rust. The 17 publishable workspace crates use version 0.2.2.
+Builds follow stable Rust. The 17 publishable workspace crates use version 0.2.3.
