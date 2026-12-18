@@ -8,7 +8,7 @@
 
 ```sh
 cargo install --locked --root "$HOME/.cargo" \
-  mcbtodo@0.2.1 mcbtodo-daemon@0.2.1 mcbtodo-worker@0.2.1
+  mcbtodo@0.2.3 mcbtodo-daemon@0.2.3 mcbtodo-worker@0.2.3
 ```
 
 也可以从本地工作树安装。在仓库根目录分别执行 `cargo install --locked --root "$HOME/.cargo" --path apps/mcbtodo`，并对 `apps/mcbtodo-daemon` 和 `apps/mcbtodo-worker` 执行相同命令。

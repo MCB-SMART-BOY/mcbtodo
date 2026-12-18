@@ -50,6 +50,15 @@ the upstream source asset `mcbtodo-<version>-source.tar.gz`:
    Contributors 0BSD license for the recipe. This project's recipe retains
    the repository's Apache-2.0 license.
 
+## v0.2.3 Status
+
+The [AUR package](https://aur.archlinux.org/packages/mcbtodo) pins the
+[0.2.3 release source](../README.md#v023). The AArch64 package passed
+workspace, interrupted apply and undo, MCP shared plan and scheduling
+checks. The user service and license match the tagged files. Verify
+shared library ownership directly on AArch64 when namcap reports missing
+libraries for a working binary.
+
 ## v0.2.1 Status
 
 `mcbtodo 0.2.1-1` pins the [release source](../README.md#v021). The

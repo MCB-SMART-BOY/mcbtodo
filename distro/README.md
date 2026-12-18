@@ -95,6 +95,26 @@ for review, not evidence that the package has been accepted or merged.
 
 ## Release status
 
+### v0.2.3
+
+The [0.2.3 release](https://github.com/MCB-SMART-BOY/mcbtodo/releases/tag/v0.2.3)
+uses commit `7f54327`. It explicitly releases shared Vault locks even when
+a child process inherits an open descriptor. Use the same patch version
+for the CLI, Daemon and worker. Pause external editors and synchronization
+during migration and recovery.
+
+- [Tag CI](https://github.com/MCB-SMART-BOY/mcbtodo/actions/runs/50311712236)
+  and [release preparation](https://github.com/MCB-SMART-BOY/mcbtodo/actions/runs/50311712570)
+  cover the tagged commit. The v0.2.2 candidate was superseded after a
+  fixture check caught a stale snapshot ID. The ID includes the exporter
+  version. Regenerate both complete snapshot examples on each version bump.
+- The release ships the source archive and the Linux x86_64 and aarch64
+  archives with individual checksums. The source SHA-256 is
+  `61b4d3473e0cb7ac04ed9eb37457f2bb516643f3a9efc53c79fa290af76ead74`.
+- [mcbtodo](https://crates.io/crates/mcbtodo/0.2.3) and the other 16
+  publishable crates use 0.2.3. The [AUR recipe](aur/README.md#v023-status)
+  pins the same source. See the [release notes](../docs/release-0.2.md).
+
 ### v0.2.1
 
 The [v0.2.1 release](https://github.com/MCB-SMART-BOY/mcbtodo/releases/tag/v0.2.1)
@@ -102,7 +122,7 @@ was published on 2026-12-18 from `407b963` after
 [tag CI](https://github.com/MCB-SMART-BOY/mcbtodo/actions/runs/50307031238)
 and [package validation and Linux builds](https://github.com/MCB-SMART-BOY/mcbtodo/actions/runs/50307031202).
 The v0.2.0 candidate exposed a Windows stack limit during command parsing.
-Use v0.2.1 for both command names and all cooperating processes.
+The 0.2.1 release fixed that Windows issue.
 
 - Linux x86_64, Linux aarch64 and the custom source archive each have
   a SHA-256 sidecar. The source SHA-256 is
@@ -111,7 +131,7 @@ Use v0.2.1 for both command names and all cooperating processes.
   [mcbtodo](https://crates.io/crates/mcbtodo/0.2.1), the client, TUI, plugin
   and Meros adapter. Builds resolve the Meros 0.3 facade with the runtime
   feature from crates.io. See [release inputs](../docs/licensing.md).
-- The [AUR package](https://aur.archlinux.org/packages/mcbtodo) is
+- The [AUR package](https://aur.archlinux.org/packages/mcbtodo) was
   `0.2.1-1`. See the [build record](aur/README.md#v021-status).
 - The desktop preview remains in a separate workspace in the full checkout.
   See the [release notes](../docs/release-0.2.md) for upgrade precautions.

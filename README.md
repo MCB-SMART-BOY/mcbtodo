@@ -4,12 +4,12 @@
 
 ## 开始使用
 
-Linux ARM64 和 x86_64 用户可下载 [v0.2.1 发行包](https://github.com/MCB-SMART-BOY/mcbtodo/releases/tag/v0.2.1)，或在 Arch Linux 上安装 [AUR 的 mcbtodo](https://aur.archlinux.org/packages/mcbtodo)。升级前先停止 Daemon 并备份工作区，CLI、Daemon 和 Worker 请使用同一版本。详见[升级说明](docs/release-0.2.md)。
+Linux ARM64 和 x86_64 用户可下载 [v0.2.3 发行包](https://github.com/MCB-SMART-BOY/mcbtodo/releases/tag/v0.2.3)，或在 Arch Linux 上安装 [AUR 的 mcbtodo](https://aur.archlinux.org/packages/mcbtodo)。升级前先停止 Daemon 并备份工作区，迁移或恢复时暂停外部编辑和同步。CLI、Daemon 和 Worker 请使用同一版本。详见[升级说明](docs/release-0.2.md)。
 
 从 crates.io 安装四个命令时，使用最新稳定版 Rust。
 
 ```sh
-cargo install --locked mcbtodo@0.2.1 mcbtodo-daemon@0.2.1 mcbtodo-worker@0.2.1
+cargo install --locked mcbtodo@0.2.3 mcbtodo-daemon@0.2.3 mcbtodo-worker@0.2.3
 ```
 
 按[后台服务指南](deploy/systemd/README.md)启动 Daemon 后，运行 `mcb today` 查看今日工作，或运行 `mcbtodo` 打开 TUI。
