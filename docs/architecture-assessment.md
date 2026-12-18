@@ -137,7 +137,7 @@ durable deduplication and cross-machine failover remain open.
 
 The [current integration and measurements](meros-runtime.md) supersede the
 registry pin and application-owned message loop in earlier assessments.
-The adapter depends on the sibling facade. Both graph paths use a Meros
+The adapter uses the Meros 0.3 facade from crates.io. Both graph paths use a Meros
 Runtime partition. The application can submit a plan and share a receipt.
 The [concurrency tests](../crates/application/tests/concurrent_views.rs)
 check stale revisions, FIFO delivery, sharing across five threads and isolation.

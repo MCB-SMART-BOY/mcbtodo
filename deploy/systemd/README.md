@@ -4,12 +4,11 @@
 
 ## 通过 Cargo 安装到当前用户
 
-以下 Git 命令适用于依赖已发布完整的版本。当前开发树请使用下方本地工作树方式并准备相邻的 [Meros 源码](../../docs/licensing.md#meros-release-inputs)。`--root` 将四个程序（含 `mcb` 短名）统一装到 `~/.cargo/bin`，与下方的 systemd 服务路径一致。终端的 `PATH` 需要包含 `~/.cargo/bin`。
+使用同一版本的 CLI、Daemon 和 Worker。升级前先停止服务并备份工作区。下列命令将四个程序（含 `mcb` 短名）装到 `~/.cargo/bin`。终端的 `PATH` 需要包含该目录。Cargo 从 crates.io 获取 [Meros 0.3](../../docs/licensing.md#meros-release-inputs)。
 
 ```sh
 cargo install --locked --root "$HOME/.cargo" \
-  --git https://github.com/MCB-SMART-BOY/mcbtodo.git \
-  mcbtodo mcbtodo-daemon mcbtodo-worker
+  mcbtodo@0.2.1 mcbtodo-daemon@0.2.1 mcbtodo-worker@0.2.1
 ```
 
 也可以从本地工作树安装。在仓库根目录分别执行 `cargo install --locked --root "$HOME/.cargo" --path apps/mcbtodo`，并对 `apps/mcbtodo-daemon` 和 `apps/mcbtodo-worker` 执行相同命令。
@@ -27,6 +26,8 @@ Cargo 安装程序，`install-service` 写入用户单元，服务的启动和�
 `systemctl --user restart mcbtodo-daemon.service`。从本地工作树重装同一版本时，给三条命令加上 `--force`。
 
 ## 从发行包安装到系统目录
+
+[AUR 包](https://aur.archlinux.org/packages/mcbtodo)已安装 systemd 用户单元。用 `systemctl --user cat mcbtodo-daemon.service` 检查当前生效的 `ExecStart` 是否指向 `/usr/bin/mcbtodo-daemon`。以前通过 Cargo 安装的用户单元可能覆盖系统目录中的版本。
 
 发行包是包含 `usr/bin/` 和 `usr/lib/systemd/user/` 路径的 `.tar.gz` 归档，本身不会安装文件。先从仓库根目录构建归档，再将归档内容解包到系统根目录：
 

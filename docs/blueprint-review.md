@@ -25,7 +25,7 @@ GUI 在原设计第 20 节属于后续目标。新增桌面客户端不应增加
 | M4 工作依赖与流程 | 可[预览图修改](../crates/application/src/graph_diff.rs)，工作流可[编译](../crates/workflow/src/compile.rs)、[模拟](../crates/workflow/src/simulate.rs)、[发布](../crates/workflow/src/publication.rs)。[TUI](../crates/tui/src/tui/workflow_tests.rs)可看运行、查步骤和审批 | **缺功能**　从某次运行查其完整定义并叠加真实路径、带资源假设的关键路径估计、通用验收规则仍不完整。显式人工完成与绑定已核验证据已有入口 |
 | M5 持久调度与执行 | [运行命令](../apps/mcbtodo/src/workflow_runtime_cli.rs)支持定时、周期、前序成功和工作完成触发。发布版本和脚本授权分开。独立 Worker 有[进程故障演练](../xtask/src/smoke.rs)，结果不明时进入人工核对 | [重叠策略](../crates/workflow/src/schedule/spec.rs)提供跳过或排队。本机 Worker 可并行执行独立工作，同一计划仍受重叠策略约束。**待验收**　组合故障下的触发审计、外部副作用核对与实际恢复流程 |
 | M6 MCP 和 AI | [日常工具](mcp-daily.md)通过真实 Codex 客户端验证查询、计划草拟和显式委托创建。[类型化工具](../apps/mcbtodo/src/mcp/tools.rs)能查询、提出依赖图变更和流程草案。已有[提案测试](../apps/mcbtodo/src/mcp/tests.rs)及[预算测试](../apps/mcbtodo-daemon/src/agent_budget_tests.rs) | **缺功能**　工具清单中还没有完整调度提案。**待验收**　真实适配器从失败日志到可核查、可拒绝的修复建议。重叠场景以[共享规则与审批边界](architecture-assessment.md#representative-adapter-coverage)为准 |
-| M7 交付与恢复 | 有[备份恢复](../apps/mcbtodo/src/backup_tests.rs)、[诊断](../apps/mcbtodo/tests/doctor.rs)、[打包](../xtask/src/package.rs)、ARM64 解包和 systemd 恢复记录 | **待验收**　从干净机器安装、实际输入与通知、重启后核对数据、从备份恢复，需在目标平台留证。源码发行还需解决[相邻 Meros 源码依赖](licensing.md#meros-release-inputs) |
+| M7 交付与恢复 | 有[备份恢复](../apps/mcbtodo/src/backup_tests.rs)、[诊断](../apps/mcbtodo/tests/doctor.rs)、[打包](../xtask/src/package.rs)、ARM64 解包和 systemd 恢复记录 | **待验收**　从干净机器安装、实际输入与通知、重启后核对数据、从备份恢复，需在目标平台留证。[v0.2.1 发行包](../distro/README.md#v021)使用 crates.io 的 [Meros 0.3](licensing.md#meros-release-inputs) |
 | M8 扩展 | [完成事件导入](storage-and-sync.md#manual-completion-import)能逐条校验并识别重复事件，备份可迁移本机数据 | **延期**　通用同步、同时写入、远程执行权转移、跨设备审批和移动端仍待设计或实现。现阶段一个 Vault 保留一个活动写入 Daemon |
 
 ## 十二步演练证明了什么

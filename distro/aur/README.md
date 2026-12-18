@@ -3,16 +3,13 @@
 `PKGBUILD` builds all binaries in the CLI, daemon and worker packages from
 the source archive attached to the matching GitHub Release. It installs
 
-- `mcbtodo`, `mcbtodo-daemon`, and `mcbtodo-worker` under `/usr/bin`
-- `/usr/bin/mcb` for releases containing the short CLI entry point
+- `mcb`, `mcbtodo`, `mcbtodo-daemon` and `mcbtodo-worker` under `/usr/bin`
 - `mcbtodo-daemon.service` under `/usr/lib/systemd/user`
 - the project Apache-2.0 license under `/usr/share/licenses/mcbtodo`
 
-The pinned v0.1.0 archive predates `mcb`. When updating the pin for the first
-release with the short name, check for an existing owner of `/usr/bin/mcb`
-and verify `mcb help today` from the installed package. The current
-[development source](../README.md#release-status) also requires the Meros
-facade to be available at build time.
+Check for an existing owner of `/usr/bin/mcb` before installation. Run
+`mcb help today` after installation. Cargo resolves Meros from crates.io
+using the lockfile included in the release source.
 
 The service is a user service. Package installation does not enable or start it;
 users may manage it with `systemctl --user`.
@@ -36,7 +33,7 @@ For a new release, after the matching `v<version>` GitHub Release contains
 the upstream source asset `mcbtodo-<version>-source.tar.gz`:
 
 1. Set `pkgver` to the released version.
-2. Replace `REPLACE_WITH_RELEASE_SHA256` with the SHA-256 from that exact
+2. Update `sha256sums` with the SHA-256 from that exact
    attached source asset. Do not use a checksum for GitHub's automatically
    generated tag archive or for a different release file.
 3. Regenerate `.SRCINFO` with `makepkg --printsrcinfo > .SRCINFO`.
@@ -47,7 +44,20 @@ the upstream source asset `mcbtodo-<version>-source.tar.gz`:
 6. Before submission, check both the official Arch package database and AUR
    for an existing package with this name. If it is available, follow AUR's
    duplicate/adoption rules instead of creating a duplicate.
-7. Run `pkgctl license check` on the final AUR recipe before submission.
+7. Check the SPDX identifier, the license in the source archive and the
+   installed license file against the tagged project. The Arch packaging
+   repository check in `pkgctl license check` expects an Arch Linux
+   Contributors 0BSD license for the recipe. This project's recipe retains
+   the repository's Apache-2.0 license.
+
+## v0.2.1 Status
+
+`mcbtodo 0.2.1-1` pins the [release source](../README.md#v021). The
+AArch64 package built with `makepkg` and passed the packaged workspace,
+MCP plan, interrupted commit and undo recovery checks. The four binaries,
+service and license were checked in the extracted package. The x86_64
+release archive was built and smoke-tested on its native Linux CI runner.
+The source hash is recorded in both `PKGBUILD` and `.SRCINFO`.
 
 ## v0.1.0 Status
 

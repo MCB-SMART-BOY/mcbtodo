@@ -4,7 +4,19 @@
 
 ## 开始使用
 
-在 Linux ARM64 或 x86_64 上使用最新稳定版 Rust。Cargo 会从 crates.io 下载 [Meros 0.3](docs/licensing.md#meros-release-inputs)。构建守护进程时需要 C 编译工具链来编译随包提供的 SQLite。
+Linux ARM64 和 x86_64 用户可下载 [v0.2.1 发行包](https://github.com/MCB-SMART-BOY/mcbtodo/releases/tag/v0.2.1)，或在 Arch Linux 上安装 [AUR 的 mcbtodo](https://aur.archlinux.org/packages/mcbtodo)。升级前先停止 Daemon 并备份工作区，CLI、Daemon 和 Worker 请使用同一版本。详见[升级说明](docs/release-0.2.md)。
+
+从 crates.io 安装四个命令时，使用最新稳定版 Rust。
+
+```sh
+cargo install --locked mcbtodo@0.2.1 mcbtodo-daemon@0.2.1 mcbtodo-worker@0.2.1
+```
+
+按[后台服务指南](deploy/systemd/README.md)启动 Daemon 后，运行 `mcb today` 查看今日工作，或运行 `mcbtodo` 打开 TUI。
+
+### 从源码运行
+
+Cargo 会从 crates.io 下载 [Meros 0.3](docs/licensing.md#meros-release-inputs)。构建守护进程时需要 C 编译工具链来编译随包提供的 SQLite。
 
 ```sh
 cargo run
@@ -91,7 +103,7 @@ Linux 桌面预览版在独立的 [GUI 工程](gui/Cargo.toml)中。启动同版
 
 ### 后台服务
 
-`mcbtodo-daemon` 是后台服务。在 Linux 上，可以用 `cargo install --git` 从已发布且依赖完整的版本一次将 `mcb`、`mcbtodo`、Daemon 和 Worker 安装到 `~/.cargo/bin`，再用 `mcbtodo-daemon install-service` 创建 systemd 用户单元。启用服务后，在任意终端执行 `mcbtodo` 打开 TUI。按 `q` 退出终端界面后，服务继续保存计时、处理提醒和运行工作流。再次打开 TUI，用 `:timer status` 查看同一计时会话，或打开 Workflow 查看后台运行。[systemd 用户服务指南](deploy/systemd/README.md)
+`mcbtodo-daemon` 是后台服务。通过 Cargo 安装后，运行 `mcbtodo-daemon install-service` 创建 systemd 用户单元。AUR 包和 Linux 归档已附带用户单元。启用服务后，在任意终端执行 `mcbtodo` 打开 TUI。按 `q` 退出终端界面后，服务继续保存计时、处理提醒和运行工作流。再次打开 TUI，用 `:timer status` 查看同一计时会话，或打开 Workflow 查看后台运行。[systemd 用户服务指南](deploy/systemd/README.md)
 
 从源码开发时，可以在一个终端启动 Daemon，在另一个终端运行 `cargo run`：
 

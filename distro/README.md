@@ -95,6 +95,29 @@ for review, not evidence that the package has been accepted or merged.
 
 ## Release status
 
+### v0.2.1
+
+The [v0.2.1 release](https://github.com/MCB-SMART-BOY/mcbtodo/releases/tag/v0.2.1)
+was published on 2026-12-18 from `407b963` after
+[tag CI](https://github.com/MCB-SMART-BOY/mcbtodo/actions/runs/50307031238)
+and [package validation and Linux builds](https://github.com/MCB-SMART-BOY/mcbtodo/actions/runs/50307031202).
+The v0.2.0 candidate exposed a Windows stack limit during command parsing.
+Use v0.2.1 for both command names and all cooperating processes.
+
+- Linux x86_64, Linux aarch64 and the custom source archive each have
+  a SHA-256 sidecar. The source SHA-256 is
+  `2643a72e88d2e43db22d2dbb048408ee470be738122d525f99fc2443cde52133`.
+- All 17 publishable crates are available at 0.2.1, including
+  [mcbtodo](https://crates.io/crates/mcbtodo/0.2.1), the client, TUI, plugin
+  and Meros adapter. Builds resolve the Meros 0.3 facade with the runtime
+  feature from crates.io. See [release inputs](../docs/licensing.md).
+- The [AUR package](https://aur.archlinux.org/packages/mcbtodo) is
+  `0.2.1-1`. See the [build record](aur/README.md#v021-status).
+- The desktop preview remains in a separate workspace in the full checkout.
+  See the [release notes](../docs/release-0.2.md) for upgrade precautions.
+
+### v0.1.0
+
 `v0.1.0` was published on 2026-11-23 with the custom source archive and
 CI-built Linux x86_64 and aarch64 archives, each with a checksum sidecar.
 The custom source archive SHA-256 is
@@ -108,7 +131,6 @@ Distribution channel checks for `v0.1.0` are dated 2026-11-23.
   and [build record](aur/README.md#v010-status).
 - The recorded crates.io publication covers the 13 publishable packages
   in the `v0.1.0` tag, including `mcbtodo` and `mcbtodo-daemon`.
-  The 0.2.1 workspace packages 17 crates, including the client, TUI, plugin and Meros adapter. Builds use the published Meros 0.3 facade with the runtime feature. See [release inputs](../docs/licensing.md).
 - The recorded Nix evaluation passed and the build failed Cargo's
   `rust-version` check. NUR and nixpkgs remained pending before submission.
   See [Nix status](nix/README.md#v010-status).
