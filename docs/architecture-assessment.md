@@ -38,6 +38,18 @@ after restart. The [Case 2 report and raw logs](../evidence/research-project-cas
 also record the remaining assertions for Phase 4 blocks and Focus and the
 Workflow Artifact association.
 
+## Linux installation lifecycle preflight (2026-11-30)
+
+On Linux AArch64, source baseline `8518291289b79f4d3c6bf3c532b9f57cc331598a`
+passed clean Cargo installation, a same-version replacement of the Phase 0
+binaries, repeat installation, and Cargo uninstall and reinstall in a
+disposable workspace. Configuration and Vault digests were unchanged, and
+timer and workflow history remained readable. The archive extraction test
+overwrote a preexisting destination file. Cargo uninstall left the generated
+user unit in place, and the isolated systemd user-manager probe failed before
+service startup. Final service lifecycle and release acceptance remain open.
+See the [replay, report, and raw evidence](../evidence/phase8-linux-install/report.md).
+
 ## Phase 2 joint acceptance (2026-11-28)
 
 On Linux AArch64 (20-core Cortex-X925/A725, 120 GiB RAM, Rust 1.100.0), branch

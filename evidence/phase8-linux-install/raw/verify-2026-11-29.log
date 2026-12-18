@@ -1,0 +1,1620 @@
+baseline=8518291289b79f4d3c6bf3c532b9f57cc331598a
+phase0=a429008d03c11e425aaf3b9b6039a5a93baa5244
+candidate=8518291289b79f4d3c6bf3c532b9f57cc331598a
+scratch=/tmp/mcbtodo-i.g5IMwHYb
++ date -u +%FT%TZ
+2026-11-29T04:43:19Z
+exit=0
++ uname -srm
+Linux 7.3.6-10-omarchy aarch64
+exit=0
++ cargo --version
+cargo 1.100.0 (3acc79c0c 2026-11-05)
+exit=0
++ rustc --version
+rustc 1.100.0 (0ef1bc386 2026-11-09)
+exit=0
++ bash -n /home/example/orca/workspaces/mcbtodo/phase8-linux-install/distro/release/replay-linux-install.sh
+exit=0
++ env CARGO_TARGET_DIR=/home/example/orca/workspaces/mcbtodo/phase8-linux-install/target/linux-install-replay/8518291289b79f4d3c6bf3c532b9f57cc331598a/source-candidate/target cargo xtask agent validate
+   Compiling proc-macro2 v1.0.107
+   Compiling serde_core v1.0.229
+   Compiling quote v1.0.47
+   Compiling unicode-ident v1.0.27
+   Compiling cfg-if v1.0.5
+   Compiling libc v0.2.191
+   Compiling version_check v0.9.5
+   Compiling rustversion v1.0.23
+   Compiling autocfg v1.5.1
+   Compiling getrandom v0.4.3
+   Compiling typenum v1.20.1
+   Compiling anstyle v1.0.14
+   Compiling serde v1.0.229
+   Compiling zmij v1.0.23
+   Compiling siphasher v1.0.4
+   Compiling multiversion_no_op v1.0.0
+   Compiling scopeguard v1.2.0
+   Compiling memchr v2.8.3
+   Compiling simdutf8 v0.1.5
+   Compiling iana-time-zone v0.1.65
+   Compiling unicode-width v0.2.3
+   Compiling chrono-tz v0.10.4
+   Compiling thiserror v2.0.21
+   Compiling generic-array v0.14.7
+   Compiling phf_shared v0.12.1
+   Compiling serde_json v1.0.154
+   Compiling smallvec v1.16.6
+   Compiling itoa v1.0.19
+   Compiling arraydeque v0.5.1
+   Compiling sha1_smol v1.0.1
+   Compiling phf v0.12.1
+   Compiling annotate-snippets v0.12.18
+   Compiling base64 v0.23.1
+   Compiling nohash-hasher v0.2.0
+   Compiling num-traits v0.2.19
+   Compiling granit-parser v1.3.0
+   Compiling anyhow v1.0.104
+   Compiling rustix v1.1.6
+   Compiling hex v0.4.3
+   Compiling bitflags v2.13.2
+   Compiling linux-raw-sys v0.12.1
+   Compiling winnow v1.0.5
+   Compiling utf8parse v0.2.2
+   Compiling anstyle-query v1.1.5
+   Compiling fastrand v2.5.0
+   Compiling anstyle-parse v1.0.0
+   Compiling colorchoice v1.0.5
+   Compiling is_terminal_polyfill v1.70.2
+   Compiling toml_writer v1.2.0+spec-1.1.0
+   Compiling once_cell v1.21.4
+   Compiling strsim v0.11.1
+   Compiling arrayvec v0.7.8
+   Compiling anstream v1.0.0
+   Compiling clap_lex v1.1.2
+   Compiling heck v0.5.0
+   Compiling toml_parser v1.1.5+spec-1.1.0
+   Compiling clap_builder v4.6.7
+   Compiling encoding_rs v0.8.44
+   Compiling syn v3.0.10
+   Compiling vte v0.15.0
+   Compiling crypto-common v0.1.7
+   Compiling block-buffer v0.10.4
+   Compiling vt100 v0.18.1
+   Compiling cpufeatures v0.2.17
+   Compiling digest v0.10.7
+   Compiling sha2 v0.10.9
+   Compiling uuid v1.29.3
+   Compiling toml_datetime v1.1.3+spec-1.1.0
+   Compiling serde_spanned v1.1.3
+   Compiling toml v1.2.1+spec-1.1.0
+   Compiling encoding_rs_io v0.1.8
+   Compiling serde-saphyr v1.3.0
+   Compiling serde_derive v1.0.229
+   Compiling thiserror-impl v2.0.21
+   Compiling clap_derive v4.6.9
+   Compiling tempfile v3.27.0
+   Compiling clap v4.6.9
+   Compiling chrono v0.4.45
+   Compiling mcbtodo-workflow v0.1.0 (/home/example/orca/workspaces/mcbtodo/phase8-linux-install/crates/workflow)
+   Compiling mcbtodo-domain v0.1.0 (/home/example/orca/workspaces/mcbtodo/phase8-linux-install/crates/domain)
+   Compiling mcbtodo-ports v0.1.0 (/home/example/orca/workspaces/mcbtodo/phase8-linux-install/crates/ports)
+   Compiling mcbtodo-platform v0.1.0 (/home/example/orca/workspaces/mcbtodo/phase8-linux-install/crates/platform)
+   Compiling mcbtodo-agent-codex v0.1.0 (/home/example/orca/workspaces/mcbtodo/phase8-linux-install/crates/agent-codex)
+   Compiling mcbtodo-protocol v0.1.0 (/home/example/orca/workspaces/mcbtodo/phase8-linux-install/crates/protocol)
+   Compiling mcbtodo-xtask v0.1.0 (/home/example/orca/workspaces/mcbtodo/phase8-linux-install/xtask)
+    Finished `dev` profile [unoptimized + debuginfo] target(s) in 14.08s
+     Running `target/linux-install-replay/8518291289b79f4d3c6bf3c532b9f57cc331598a/source-candidate/target/debug/xtask agent validate`
+agent registry valid
+exit=0
++ env CARGO_TARGET_DIR=/home/example/orca/workspaces/mcbtodo/phase8-linux-install/target/linux-install-replay/8518291289b79f4d3c6bf3c532b9f57cc331598a/source-candidate/target cargo xtask check
+    Finished `dev` profile [unoptimized + debuginfo] target(s) in 0.03s
+     Running `target/debug/xtask check`
+   Compiling syn v3.0.10
+   Compiling libc v0.2.191
+    Checking cfg-if v1.0.5
+    Checking unicode-width v0.2.3
+    Checking scopeguard v1.2.0
+    Checking smallvec v1.16.6
+    Checking itoa v1.0.19
+    Checking memchr v2.8.3
+    Checking iana-time-zone v0.1.65
+    Checking typenum v1.20.1
+    Checking anstyle v1.0.14
+    Checking siphasher v1.0.4
+    Checking sha1_smol v1.0.1
+    Checking serde_core v1.0.229
+    Checking num-traits v0.2.19
+    Checking simdutf8 v0.1.5
+    Checking zmij v1.0.23
+    Checking arraydeque v0.5.1
+    Checking nohash-hasher v0.2.0
+    Checking base64 v0.23.1
+    Checking hex v0.4.3
+    Checking bitflags v2.13.2
+   Compiling rustix v1.1.6
+    Checking anyhow v1.0.104
+    Checking phf_shared v0.12.1
+    Checking linux-raw-sys v0.12.1
+    Checking winnow v1.0.5
+    Checking encoding_rs v0.8.44
+    Checking toml_writer v1.2.0+spec-1.1.0
+    Checking annotate-snippets v0.12.18
+    Checking once_cell v1.21.4
+    Checking fastrand v2.5.0
+    Checking foldhash v0.2.0
+    Checking phf v0.12.1
+   Compiling shlex v2.0.1
+   Compiling find-msvc-tools v0.1.15
+   Compiling pkg-config v0.3.34
+   Compiling vcpkg v0.2.15
+    Checking hashbrown v0.16.1
+    Checking granit-parser v1.3.0
+    Checking fallible-streaming-iterator v0.1.9
+    Checking fallible-iterator v0.3.0
+   Compiling cc v1.11.2
+    Checking utf8parse v0.2.2
+   Compiling syn v2.0.119
+    Checking is_terminal_polyfill v1.70.2
+    Checking toml_parser v1.1.5+spec-1.1.0
+    Checking anstyle-query v1.1.5
+    Checking colorchoice v1.0.5
+    Checking anstyle-parse v1.0.0
+    Checking strsim v0.11.1
+    Checking clap_lex v1.1.2
+    Checking anstream v1.0.0
+   Compiling ident_case v1.0.1
+    Checking equivalent v1.0.3
+    Checking allocator-api2 v0.2.21
+    Checking either v1.19.0
+    Checking hashlink v0.11.1
+   Compiling parking_lot_core v0.9.12
+    Checking clap_builder v4.6.7
+   Compiling unicode-segmentation v1.13.3
+   Compiling signal-hook v0.3.18
+    Checking castaway v0.2.4
+    Checking generic-array v0.14.7
+    Checking ryu v1.0.23
+    Checking static_assertions v1.1.0
+    Checking itertools v0.14.0
+    Checking log v0.4.35
+    Checking encoding_rs_io v0.1.8
+    Checking hashbrown v0.17.1
+    Checking lock_api v0.4.14
+    Checking compact_str v0.9.1
+   Compiling litrs v1.0.1
+   Compiling indoc v2.0.8
+    Checking line-clipping v0.3.8
+    Checking nom v8.0.0
+    Checking arrayvec v0.7.8
+   Compiling convert_case v0.10.0
+    Checking vte v0.15.0
+    Checking crypto-common v0.1.7
+    Checking block-buffer v0.10.4
+    Checking vt100 v0.18.1
+    Checking digest v0.10.7
+   Compiling document-features v0.2.12
+    Checking lru v0.18.5
+    Checking serde_json v1.0.154
+    Checking toml_datetime v1.1.3+spec-1.1.0
+    Checking serde_spanned v1.1.3
+    Checking serde-saphyr v1.3.0
+    Checking getrandom v0.4.3
+    Checking cpufeatures v0.2.17
+    Checking errno v0.3.15
+    Checking mio v1.2.5
+    Checking toml v1.2.1+spec-1.1.0
+    Checking signal-hook-registry v1.4.8
+    Checking sha2 v0.10.9
+    Checking uuid v1.29.3
+    Checking parking_lot v0.12.5
+   Compiling libsqlite3-sys v0.36.0
+    Checking signal-hook-mio v0.2.5
+   Compiling strum_macros v0.28.0
+   Compiling derive_more-impl v2.1.1
+    Checking unicode-truncate v2.0.1
+   Compiling darling_core v0.24.1
+    Checking derive_more v2.1.1
+   Compiling thiserror-impl v2.0.21
+   Compiling serde_derive v1.0.229
+   Compiling clap_derive v4.6.9
+    Checking nom-language v0.1.0
+    Checking iso8601 v0.6.6
+    Checking strum v0.28.0
+    Checking thiserror v2.0.21
+    Checking kasuari v0.4.13
+    Checking tempfile v3.27.0
+    Checking crossterm v0.29.0
+    Checking clap v4.6.9
+    Checking ratatui-core v0.1.2
+   Compiling darling_macro v0.24.1
+    Checking serde v1.0.229
+   Compiling darling v0.24.1
+   Compiling instability v0.3.14
+    Checking chrono v0.4.45
+    Checking ratatui-widgets v0.3.2
+    Checking ratatui-crossterm v0.1.2
+    Checking chrono-tz v0.10.4
+    Checking icalendar v0.17.17
+    Checking ratatui v0.30.2
+    Checking rusqlite v0.38.0
+    Checking mcbtodo-workflow v0.1.0 (/home/example/orca/workspaces/mcbtodo/phase8-linux-install/target/linux-install-replay/8518291289b79f4d3c6bf3c532b9f57cc331598a/source-candidate/crates/workflow)
+    Checking mcbtodo-domain v0.1.0 (/home/example/orca/workspaces/mcbtodo/phase8-linux-install/target/linux-install-replay/8518291289b79f4d3c6bf3c532b9f57cc331598a/source-candidate/crates/domain)
+    Checking mcbtodo-ports v0.1.0 (/home/example/orca/workspaces/mcbtodo/phase8-linux-install/target/linux-install-replay/8518291289b79f4d3c6bf3c532b9f57cc331598a/source-candidate/crates/ports)
+    Checking mcbtodo-platform v0.1.0 (/home/example/orca/workspaces/mcbtodo/phase8-linux-install/target/linux-install-replay/8518291289b79f4d3c6bf3c532b9f57cc331598a/source-candidate/crates/platform)
+    Checking mcbtodo-agent-codex v0.1.0 (/home/example/orca/workspaces/mcbtodo/phase8-linux-install/target/linux-install-replay/8518291289b79f4d3c6bf3c532b9f57cc331598a/source-candidate/crates/agent-codex)
+    Checking mcbtodo-plugin v0.1.0 (/home/example/orca/workspaces/mcbtodo/phase8-linux-install/target/linux-install-replay/8518291289b79f4d3c6bf3c532b9f57cc331598a/source-candidate/crates/plugin)
+    Checking mcbtodo-storage-sqlite v0.1.0 (/home/example/orca/workspaces/mcbtodo/phase8-linux-install/target/linux-install-replay/8518291289b79f4d3c6bf3c532b9f57cc331598a/source-candidate/crates/storage-sqlite)
+    Checking mcbtodo-protocol v0.1.0 (/home/example/orca/workspaces/mcbtodo/phase8-linux-install/target/linux-install-replay/8518291289b79f4d3c6bf3c532b9f57cc331598a/source-candidate/crates/protocol)
+    Checking mcbtodo-execution v0.1.0 (/home/example/orca/workspaces/mcbtodo/phase8-linux-install/target/linux-install-replay/8518291289b79f4d3c6bf3c532b9f57cc331598a/source-candidate/crates/execution)
+    Checking mcbtodo-vault v0.1.0 (/home/example/orca/workspaces/mcbtodo/phase8-linux-install/target/linux-install-replay/8518291289b79f4d3c6bf3c532b9f57cc331598a/source-candidate/crates/vault)
+    Checking mcbtodo-worker v0.1.0 (/home/example/orca/workspaces/mcbtodo/phase8-linux-install/target/linux-install-replay/8518291289b79f4d3c6bf3c532b9f57cc331598a/source-candidate/apps/mcbtodo-worker)
+    Checking mcbtodo-xtask v0.1.0 (/home/example/orca/workspaces/mcbtodo/phase8-linux-install/target/linux-install-replay/8518291289b79f4d3c6bf3c532b9f57cc331598a/source-candidate/xtask)
+    Checking mcbtodo-application v0.1.0 (/home/example/orca/workspaces/mcbtodo/phase8-linux-install/target/linux-install-replay/8518291289b79f4d3c6bf3c532b9f57cc331598a/source-candidate/crates/application)
+    Checking mcbtodo-client v0.1.0 (/home/example/orca/workspaces/mcbtodo/phase8-linux-install/target/linux-install-replay/8518291289b79f4d3c6bf3c532b9f57cc331598a/source-candidate/crates/client)
+    Checking mcbtodo-daemon v0.1.0 (/home/example/orca/workspaces/mcbtodo/phase8-linux-install/target/linux-install-replay/8518291289b79f4d3c6bf3c532b9f57cc331598a/source-candidate/apps/mcbtodo-daemon)
+    Checking mcbtodo-tui v0.1.0 (/home/example/orca/workspaces/mcbtodo/phase8-linux-install/target/linux-install-replay/8518291289b79f4d3c6bf3c532b9f57cc331598a/source-candidate/crates/tui)
+    Checking mcbtodo v0.1.0 (/home/example/orca/workspaces/mcbtodo/phase8-linux-install/target/linux-install-replay/8518291289b79f4d3c6bf3c532b9f57cc331598a/source-candidate/apps/mcbtodo)
+    Finished `dev` profile [unoptimized + debuginfo] target(s) in 11.12s
+   Compiling libc v0.2.191
+   Compiling thiserror v2.0.21
+   Compiling serde v1.0.229
+   Compiling foldhash v0.2.0
+   Compiling fallible-streaming-iterator v0.1.9
+   Compiling fallible-iterator v0.3.0
+   Compiling rustix v1.1.6
+   Compiling unicode-segmentation v1.13.3
+   Compiling allocator-api2 v0.2.21
+   Compiling equivalent v1.0.3
+   Compiling darling_core v0.24.1
+   Compiling either v1.19.0
+   Compiling castaway v0.2.4
+   Compiling log v0.4.35
+   Compiling libsqlite3-sys v0.36.0
+   Compiling ryu v1.0.23
+   Compiling static_assertions v1.1.0
+   Compiling strum v0.28.0
+   Compiling clap v4.6.9
+   Compiling lock_api v0.4.14
+   Compiling line-clipping v0.3.8
+   Compiling nom v8.0.0
+   Compiling hashbrown v0.16.1
+   Compiling itertools v0.14.0
+   Compiling compact_str v0.9.1
+   Compiling hashbrown v0.17.1
+   Compiling convert_case v0.10.0
+   Compiling chrono v0.4.45
+   Compiling hashlink v0.11.1
+   Compiling derive_more-impl v2.1.1
+   Compiling getrandom v0.4.3
+   Compiling cpufeatures v0.2.17
+   Compiling errno v0.3.15
+   Compiling parking_lot_core v0.9.12
+   Compiling mio v1.2.5
+   Compiling sha2 v0.10.9
+   Compiling lru v0.18.5
+   Compiling kasuari v0.4.13
+   Compiling signal-hook-registry v1.4.8
+   Compiling uuid v1.29.3
+   Compiling rusqlite v0.38.0
+   Compiling parking_lot v0.12.5
+   Compiling signal-hook v0.3.18
+   Compiling signal-hook-mio v0.2.5
+   Compiling chrono-tz v0.10.4
+   Compiling derive_more v2.1.1
+   Compiling unicode-truncate v2.0.1
+   Compiling ratatui-core v0.1.2
+   Compiling darling_macro v0.24.1
+   Compiling iso8601 v0.6.6
+   Compiling nom-language v0.1.0
+   Compiling darling v0.24.1
+   Compiling icalendar v0.17.17
+   Compiling instability v0.3.14
+   Compiling tempfile v3.27.0
+   Compiling crossterm v0.29.0
+   Compiling ratatui-widgets v0.3.2
+   Compiling ratatui-crossterm v0.1.2
+   Compiling ratatui v0.30.2
+   Compiling mcbtodo-workflow v0.1.0 (/home/example/orca/workspaces/mcbtodo/phase8-linux-install/target/linux-install-replay/8518291289b79f4d3c6bf3c532b9f57cc331598a/source-candidate/crates/workflow)
+   Compiling mcbtodo-domain v0.1.0 (/home/example/orca/workspaces/mcbtodo/phase8-linux-install/target/linux-install-replay/8518291289b79f4d3c6bf3c532b9f57cc331598a/source-candidate/crates/domain)
+   Compiling mcbtodo-ports v0.1.0 (/home/example/orca/workspaces/mcbtodo/phase8-linux-install/target/linux-install-replay/8518291289b79f4d3c6bf3c532b9f57cc331598a/source-candidate/crates/ports)
+   Compiling mcbtodo-platform v0.1.0 (/home/example/orca/workspaces/mcbtodo/phase8-linux-install/target/linux-install-replay/8518291289b79f4d3c6bf3c532b9f57cc331598a/source-candidate/crates/platform)
+   Compiling mcbtodo-agent-codex v0.1.0 (/home/example/orca/workspaces/mcbtodo/phase8-linux-install/target/linux-install-replay/8518291289b79f4d3c6bf3c532b9f57cc331598a/source-candidate/crates/agent-codex)
+   Compiling mcbtodo-plugin v0.1.0 (/home/example/orca/workspaces/mcbtodo/phase8-linux-install/target/linux-install-replay/8518291289b79f4d3c6bf3c532b9f57cc331598a/source-candidate/crates/plugin)
+   Compiling mcbtodo-storage-sqlite v0.1.0 (/home/example/orca/workspaces/mcbtodo/phase8-linux-install/target/linux-install-replay/8518291289b79f4d3c6bf3c532b9f57cc331598a/source-candidate/crates/storage-sqlite)
+   Compiling mcbtodo-protocol v0.1.0 (/home/example/orca/workspaces/mcbtodo/phase8-linux-install/target/linux-install-replay/8518291289b79f4d3c6bf3c532b9f57cc331598a/source-candidate/crates/protocol)
+   Compiling mcbtodo-execution v0.1.0 (/home/example/orca/workspaces/mcbtodo/phase8-linux-install/target/linux-install-replay/8518291289b79f4d3c6bf3c532b9f57cc331598a/source-candidate/crates/execution)
+   Compiling mcbtodo-vault v0.1.0 (/home/example/orca/workspaces/mcbtodo/phase8-linux-install/target/linux-install-replay/8518291289b79f4d3c6bf3c532b9f57cc331598a/source-candidate/crates/vault)
+   Compiling mcbtodo-xtask v0.1.0 (/home/example/orca/workspaces/mcbtodo/phase8-linux-install/target/linux-install-replay/8518291289b79f4d3c6bf3c532b9f57cc331598a/source-candidate/xtask)
+   Compiling mcbtodo-worker v0.1.0 (/home/example/orca/workspaces/mcbtodo/phase8-linux-install/target/linux-install-replay/8518291289b79f4d3c6bf3c532b9f57cc331598a/source-candidate/apps/mcbtodo-worker)
+   Compiling mcbtodo-application v0.1.0 (/home/example/orca/workspaces/mcbtodo/phase8-linux-install/target/linux-install-replay/8518291289b79f4d3c6bf3c532b9f57cc331598a/source-candidate/crates/application)
+   Compiling mcbtodo-client v0.1.0 (/home/example/orca/workspaces/mcbtodo/phase8-linux-install/target/linux-install-replay/8518291289b79f4d3c6bf3c532b9f57cc331598a/source-candidate/crates/client)
+   Compiling mcbtodo-tui v0.1.0 (/home/example/orca/workspaces/mcbtodo/phase8-linux-install/target/linux-install-replay/8518291289b79f4d3c6bf3c532b9f57cc331598a/source-candidate/crates/tui)
+   Compiling mcbtodo-daemon v0.1.0 (/home/example/orca/workspaces/mcbtodo/phase8-linux-install/target/linux-install-replay/8518291289b79f4d3c6bf3c532b9f57cc331598a/source-candidate/apps/mcbtodo-daemon)
+   Compiling mcbtodo v0.1.0 (/home/example/orca/workspaces/mcbtodo/phase8-linux-install/target/linux-install-replay/8518291289b79f4d3c6bf3c532b9f57cc331598a/source-candidate/apps/mcbtodo)
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 21.20s
+     Running unittests src/main.rs (target/debug/build/mcbtodo/e5a18e53ae7930b7/out/mcbtodo-e5a18e53ae7930b7)
+
+running 49 tests
+test backup::tests::publish_refuses_destinations_created_or_populated_during_staging ... ok
+test backup::tests::a_held_vault_write_lock_prevents_backup ... ok
+test backup::tests::wal_mode_is_rejected_without_creating_staged_sidecars ... ok
+test backup::tests::corrupt_sqlite_does_not_publish_or_replace ... ok
+test backup::tests::destination_must_be_absent_or_an_empty_real_directory ... ok
+test focus_report::tests::mismatched_report_date_fails_the_report ... ok
+test focus_report::tests::csv_retains_summary_counts_and_optional_fields ... ok
+test focus_report::tests::report_accepts_week_with_anchor_and_explicit_range_with_csv ... ok
+test focus_report::tests::report_rejects_an_alternate_vault_before_reading_it ... ok
+test backup::tests::backup_and_restore_reject_malformed_older_focus_session ... ok
+test focus_report::tests::unfiltered_report_preserves_daemon_totals_and_unknown_units ... ok
+test ical_import::tests::imports_utc_and_iana_timezone_instants ... ok
+test ical_import::tests::rejects_duplicate_optional_properties_and_embedded_timezone_definitions ... ok
+test ical_import::tests::rejects_unrecognized_extension_properties ... ok
+test ical_import::tests::rejects_recurrence_floating_ambiguous_and_duplicate_uids ... ok
+test ical_import::tests::imports_exclusive_all_day_end_and_defaults_missing_end_to_one_day ... ok
+test backup::tests::capture_rejects_a_default_vault_replaced_after_identity_resolution ... ok
+test focus_report::tests::report_rejects_partial_ranges_and_incompatible_options ... ok
+test backup::tests::a_held_daemon_lock_prevents_backup ... ok
+test backup::tests::backup_and_restore_reject_invalid_or_oversized_agent_policy ... ok
+test backup::tests::tampered_bundle_and_symlinked_vault_fail_before_install ... ok
+test focus_report::tests::project_report_filters_by_membership_and_counts_each_estimate_once ... ok
+test mcp::tests::old_handshake_does_not_enable_tool_calls_without_request_metadata ... ok
+test backup::tests::backup_refuses_to_make_an_untrusted_agent_policy_active ... ok
+test backup::tests::symlinked_default_vault_is_backed_up_from_its_canonical_directory ... ok
+test focus_report::tests::report_resolves_local_monday_to_sunday_and_validates_inclusive_ranges ... ok
+test mcp::tests::stdio_rejects_batched_and_oversized_messages ... ok
+test backup::tests::backup_and_restore_reject_unsupported_database_versions ... ok
+test vault_cli::evidence_tests::completion_evidence_requires_a_well_formed_successful_step_trace ... ok
+test backup::tests::agent_policy_round_trips_without_live_socket ... ok
+test mcp::tests::list_inbox_returns_revision_and_metadata_without_mutating_markdown ... ok
+test backup::tests::backup_excludes_only_graph_staging_directories_under_projects ... ok
+test workflow::tests::workflow_commands_use_the_supplied_workspace_state_directory ... ok
+test backup::tests::proposal_queue_restores_across_homes_with_its_idempotency_key ... ok
+test backup::tests::restore_rejects_wrong_store_even_with_matching_manifest ... ok
+test mcp::tests::reminder_proposals_reject_external_vaults ... ok
+test backup::tests::completion_event_round_trips_and_malformed_event_blocks_restore ... ok
+test mcp::tests::inbox_triage_proposal_is_revision_bound_idempotent_and_review_only ... ok
+test backup::tests::round_trip_captures_committed_wal_data_and_published_workflows ... ok
+test mcp::tests::workflow_draft_tool_captures_exact_base64_sources_idempotently_for_review ... ok
+test mcp::tests::rejects_invalid_arguments_and_unsupported_requests ... ok
+test mcp::tests::proposals_are_idempotent_and_do_not_change_the_vault ... ok
+test mcp::tests::graph_diff_previews_parallel_units_and_rejects_cycles_without_writes ... ok
+test mcp::tests::modern_stdio_reads_fixture_projections_without_a_handshake ... ok
+test mcp::tests::reminder_proposals_validate_schedule_target_revision_and_are_idempotent ... ok
+test mcp::tests::scheduling_proposal_requires_a_current_revision_and_matching_local_offsets ... ok
+test mcp::tests::graph_diff_submission_replays_the_review_and_rejects_reused_request_ids ... ok
+test backup::tests::backup_and_restore_reject_malformed_workflow_state ... ok
+test mcp::tests::deadline_proposals_are_idempotent_revision_checked_and_leave_vault_unchanged ... ok
+
+test result: ok. 49 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.43s
+
+     Running tests/cli.rs (target/debug/build/mcbtodo/72e3909adc1c7a5e/out/cli-72e3909adc1c7a5e)
+
+running 24 tests
+test outline_rejects_an_explicit_vault_with_the_daemon_route ... ok
+test default_tui_start_initializes_a_fresh_home_without_building_the_daemon ... ok
+test explicit_external_tui_does_not_initialize_the_default_home ... ok
+test calendar_ical_export_preserves_date_bounds_instants_and_deadline_semantics ... ok
+test calendar_ical_import_conflict_does_not_publish_any_event_in_the_batch ... ok
+test reminder_creation_rejects_an_external_vault_before_writing ... ok
+test inbox_capture_and_completion_export_do_not_load_unrelated_vault_documents ... ok
+test timer_start_rejects_unknown_work_unit_before_contacting_the_daemon ... ok
+test renamed_file_keeps_links_and_invalid_graph_leaves_documents_untouched ... ok
+test workflow_approve_requires_the_review_argument_before_contacting_daemon ... ok
+test calendar_explicit_daemon_route_does_not_silently_read_the_local_vault ... ok
+test init_uses_the_requested_home_layout_and_preserves_config ... ok
+test calendar_rejects_dates_outside_the_shared_domain_format ... ok
+test calendar_ical_import_publishes_supported_events_and_preserves_time_semantics ... ok
+test work_item_planning_and_evidence_do_not_fall_back_when_daemon_is_absent ... ok
+test outline_explicit_daemon_route_does_not_silently_read_the_local_vault ... ok
+test vault_command_creates_a_targeted_recurring_reminder ... ok
+test same_documents_drive_calendar_outline_and_dependencies ... ok
+test vault_commands_set_and_clear_a_deadline ... ok
+test work_item_migration_preview_preserves_bytes_and_identifies_loss ... ok
+test inbox_capture_list_and_triage_are_a_complete_cli_workflow ... ok
+test logical_completion_import_retries_a_partial_file_and_preserves_identity ... ok
+test vault_commands_create_and_schedule_work_with_dependency_checks ... ok
+test mixed_work_item_cli_and_mcp_share_fields_and_leave_legacy_paths_intact ... ok
+
+test result: ok. 24 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.57s
+
+     Running tests/doctor.rs (target/debug/build/mcbtodo/1637261fc3e44092/out/doctor-1637261fc3e44092)
+
+running 11 tests
+test doctor_reports_unsafe_state_and_rejects_a_symlink_socket ... ok
+test doctor_reports_a_dangling_config_link_as_an_error ... ok
+test doctor_reports_malformed_config_even_with_a_timezone_override ... ok
+test doctor_scopes_sandbox_checks_to_installation_metadata ... ok
+test offline_workspace_is_usable_and_doctor_leaves_runtime_untouched ... ok
+test uninitialized_home_and_invalid_vault_produce_complete_error_reports ... ok
+test doctor_detects_the_listener_without_connecting_and_preserves_a_stale_socket ... ok
+test external_vault_uses_default_or_explicit_timezone_without_creating_config ... ok
+test doctor_validates_selected_codex_installation_without_launching_or_contacting_it ... ok
+test doctor_distinguishes_notification_session_and_helper_availability ... ok
+test doctor_reports_optional_agent_policy_without_contacting_the_provider ... ok
+
+test result: ok. 11 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.07s
+
+     Running unittests src/lib.rs (target/debug/build/mcbtodo-agent-codex/c13787e43eb492e6/out/mcbtodo_agent_codex-c13787e43eb492e6)
+
+running 12 tests
+test provider::tests::capability_mismatch_is_rejected_before_launch ... ok
+test tests::rejected_initialize_stops_before_thread_start ... ok
+test tests::does_not_dispatch_when_sandbox_network_is_enabled ... ok
+test tests::cancellation_of_acknowledged_turn_interrupts_without_reclassifying_the_outcome ... ok
+test tests::interruption_requires_correlated_acknowledgment_and_terminal_status ... ok
+test tests::skips_notifications_and_correlates_replies ... ok
+test tests::cancellation_and_process_exit_preserve_the_dispatch_boundary ... ok
+test tests::retains_result_delta_from_before_turn_start_reply ... ok
+test tests::fails_closed_on_invalid_frames_and_unexpected_messages ... ok
+test tests::fixture_result_requires_bounded_correlated_stream_and_final_item ... ok
+test tests::accepts_many_small_deltas_without_expanding_the_handshake_limit ... ok
+test tests::bounds_aggregate_stdout_before_parsing_the_next_frame ... ok
+
+test result: ok. 12 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.08s
+
+     Running unittests src/lib.rs (target/debug/build/mcbtodo-application/058bc29b1f224cc0/out/mcbtodo_application-058bc29b1f224cc0)
+
+running 44 tests
+test tests::create_reminder_rejects_invalid_text_without_publishing ... ok
+test tests::imported_event_batch_validates_all_text_before_atomic_publication ... ok
+test tests::create_reminder_writes_through_a_symlinked_vault_root ... ok
+test tests::calendar_creation_commands_share_markdown_validation_and_publish ... ok
+test tests::capture_task_command_publishes_under_the_selected_project ... ok
+test tests::create_reminder_command_publishes_a_valid_reminder ... ok
+test tests::create_reminder_use_case_publishes_without_owning_workspace_policy ... ok
+test tests::calendar_projection_is_owned_and_uses_display_timezone ... ok
+test tests::inbox_capture_command_validates_text_and_publishes ... ok
+test tests::dependency_command_publishes_valid_graph_edits_and_rejects_invalid_edits ... ok
+test tests::deadline_command_publishes_and_returns_the_new_revision ... ok
+test tests::serialized_calendar_preserves_the_dst_fold_and_rejects_a_gap_endpoint ... ok
+test tests::graph_diff_uses_the_vault_dag_and_returns_reviewable_edges_and_ready_units ... ok
+test tests::serialized_timed_recurrence_uses_anchor_zone_and_elapsed_duration ... ok
+test tests::serialized_timed_recurrence_projects_the_selected_fold_once ... ok
+test tests::invalid_completion_evidence_does_not_change_the_work_unit ... ok
+test tests::dependency_preview_reports_readiness_and_rejects_cycles_without_writes ... ok
+test tests::deadline_edit_context_distinguishes_unset_from_unsupported_deadlines ... ok
+test tests::snapshot_revision_projections_distinguish_generic_documents_from_projects ... ok
+test tests::task_capture_validates_text_before_vault_publication ... ok
+test tests::outline_projection_is_owned_and_matches_the_query_snapshot ... ok
+test tests::create_work_unit_command_rejects_stale_parent_without_publication ... ok
+test tests::inbox_projection_is_owned_and_preserves_triage_metadata ... ok
+test tests::project_revision_returns_an_opaque_token_for_revision_checked_writes ... ok
+test tests::action_target_projection_matches_shared_action_constraints ... ok
+test tests::work_unit_completion_context_rejects_non_work_units_and_unknown_ids ... ok
+test tests::action_target_validation_owns_kind_relationship_and_revision_rules ... ok
+test workflow_execution::actions::tests::handlers_require_the_exact_descriptor ... ok
+test tests::work_unit_graph_query_returns_owned_topological_nodes_and_typed_edges ... ok
+test tests::validation_and_empty_inbox_are_queries_without_transport_state ... ok
+test tests::graph_diff_review_returns_target_diff_and_related_revisions_together ... ok
+test tests::graph_diff_command_revalidates_reviewed_revisions_and_publishes_as_one_batch ... ok
+test tests::work_unit_completion_context_returns_revision_and_workflow_binding ... ok
+test tests::target_queries_return_owned_kind_title_revision_and_omit_unknown_ids ... ok
+test tests::triage_command_preserves_content_and_rejects_invalid_target_or_stale_revision ... ok
+test tests::serialized_vault_calendar_projects_business_objects_across_display_zones ... ok
+test tests::complete_work_unit_command_records_completion_event ... ok
+test workflow::tests::validation_publication_and_revision_access_share_one_use_case ... ok
+test tests::outline_summaries_keep_parentage_revisions_and_blocked_state ... ok
+test tests::standalone_outline_roots_are_not_project_targets ... ok
+test tests::work_item_queries_share_outline_identity_and_keep_legacy_lists_typed ... ok
+test tests::work_unit_existence_query_distinguishes_units_from_other_objects ... ok
+test tests::revision_set_validation_uses_action_rules_and_one_snapshot ... ok
+test tests::recurring_task_materialization_is_idempotent_and_revision_checked ... ok
+
+test result: ok. 44 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.05s
+
+     Running tests/work_item_batch.rs (target/debug/build/mcbtodo-application/0cdae6c8692ded1f/out/work_item_batch-0cdae6c8692ded1f)
+
+running 5 tests
+test selection_binds_single_query_page_display_order_and_rejects_bad_inputs ... ok
+test cross_filter_selection_keeps_observed_revisions_rejects_conflicts_and_publishes ... ok
+test batch_move_protects_hierarchy_ownership_cycles_and_descendants ... ok
+test conflict_identity_guard_cross_vault_and_retry_match_disk_state ... ok
+test batch_patch_and_status_reuse_phase_one_lifecycle_and_preserve_v1 ... ok
+
+test result: ok. 5 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.07s
+
+     Running tests/work_query.rs (target/debug/build/mcbtodo-application/d9d94e251be10615/out/work_query-d9d94e251be10615)
+
+running 5 tests
+test invalid_and_oversized_queries_are_rejected ... ok
+test phase_one_fields_and_missing_values_are_preserved ... ok
+test text_search_is_literal_bounded_and_stably_ordered ... ok
+test dst_fold_compares_instants_and_result_budget_is_atomic ... ok
+test presets_and_custom_grouping_match_fixture ... ok
+
+test result: ok. 5 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.02s
+
+     Running unittests src/lib.rs (target/debug/build/mcbtodo-client/62de4a831f03a85a/out/mcbtodo_client-62de4a831f03a85a)
+
+running 25 tests
+test calendar_format::tests::formats_single_and_multi_day_spans ... ok
+test calendar_format::tests::formats_timed_spans_in_the_requested_timezone ... ok
+test calendar_format::tests::formats_date_and_timed_deadlines ... ok
+test proposal::tests::queue_review_is_scoped_and_records_are_private ... ok
+test proposal::tests::snapshot_validator_rejects_external_bindings_and_nonrecord_files ... ok
+test proposal::tests::rejecting_is_idempotent_and_prevents_apply ... ok
+test proposal::tests::symlinked_default_vault_is_bound_to_the_default_path ... ok
+test proposal::tests::failed_applying_intent_leaves_vault_and_queue_untouched ... ok
+test proposal::tests::snapshot_validation_checks_graph_edges_and_revision_expectations ... ok
+test proposal::tests::completion_checks_the_work_unit_revision ... ok
+test proposal::tests::competing_reviewed_decisions_share_one_writer ... ok
+test proposal::tests::approved_inbox_triage_preserves_capture_and_rejects_stale_revision ... ok
+test proposal::tests::approved_time_block_updates_the_projection_once_and_rejects_concurrent_edits ... ok
+test proposal::tests::interruption_after_a_vault_write_fences_retries ... ok
+test proposal::tests::deadline_proposals_apply_once_and_reject_stale_revisions ... ok
+test proposal::tests::blocked_completion_can_retry_when_its_prerequisite_is_done ... ok
+test proposal::tests::reminder_proposals_are_target_checked_atomic_and_revision_bound ... ok
+test proposal::tests::reviewed_decisions_require_the_current_proposal_even_after_a_final_receipt ... ok
+test proposal::tests::task_capture_checks_the_project_revision_and_replay_returns_the_receipt ... ok
+test proposal::tests::graph_diff_applies_all_nodes_and_replays_its_receipt ... ok
+test proposal::tests::graph_diff_rejects_changes_to_reviewed_documents_without_partial_writes ... ok
+test proposal::tests::snapshot_copies_only_portable_records_and_keeps_their_bytes ... ok
+test proposal::tests::workflow_proposal_requires_review_and_publishes_the_exact_snapshot ... ok
+test proposal::tests::graph_diff_uuid_collision_leaves_no_partial_writes_and_can_retry ... ok
+test proposal::tests::applying_workflow_proposal_can_retry_after_publication_before_receipt ... ok
+
+test result: ok. 25 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.04s
+
+     Running tests/saved_views.rs (target/debug/build/mcbtodo-client/c70b62be6dc0e19e/out/saved_views-c70b62be6dc0e19e)
+
+running 5 tests
+test built_in_ast_round_trips_as_configurable_specification ... ok
+test read_and_edit_named_queries_by_stable_id ... ok
+test rejects_invalid_file_and_ast_without_replacing_any_bytes ... ok
+test config_reads_refuse_unsafe_ancestors_unsuitable_files_and_oversize ... ok
+test stale_snapshot_and_busy_lock_keep_the_complete_winning_edit ... ok
+
+test result: ok. 5 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.01s
+
+     Running tests/workflow_ipc.rs (target/debug/build/mcbtodo-client/94f8f3ff661bffa4/out/workflow_ipc-94f8f3ff661bffa4)
+
+running 5 tests
+test workflow_list_rejects_a_cursor_that_does_not_advance ... ok
+test workflow_inspect_rejects_a_different_run ... ok
+test workflow_step_preserves_a_daemon_error ... ok
+test workflow_decision_passes_the_review_token_and_checks_the_receipt ... ok
+test workflow_decision_distinguishes_conflict_from_internal_error ... ok
+
+test result: ok. 5 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running unittests src/main.rs (target/debug/build/mcbtodo-daemon/8ffdf6e97ca5c50a/out/mcbtodo_daemon-8ffdf6e97ca5c50a)
+
+running 127 tests
+test notifications::tests::disconnected_delivery_queue_releases_the_entire_claimed_batch ... ok
+test notifications::tests::notification_identifies_the_schedule_that_created_the_run ... ok
+test endpoint::tests::endpoint_startup_can_wait_for_a_closing_lock_descriptor ... ok
+test notifications::tests::in_memory_sink_receives_plain_text_and_daemon_acknowledges_delivery ... ok
+test notifications::tests::reminder_acknowledgement_retries_after_storage_failure_without_redelivery ... ok
+test notifications::tests::restart_finalizes_an_interrupted_last_reminder_attempt ... ok
+test runtime::agent_budget_tests::agent_budget_rejects_a_stale_claim_without_charging_or_dispatching ... ok
+test runtime::agent_budget_tests::agent_budget_fails_closed_on_unaccounted_agent_history ... ok
+test runtime::completion_poller::tests::delivery_failure_retries_from_the_durable_cursor ... ok
+test notifications::tests::reminder_occurrences_are_atomic_and_deduplicated_across_restart ... ok
+test runtime::agent_budget_tests::agent_budget_interrupted_claim_is_never_refunded_or_replayed ... ok
+test runtime::agent_budget_tests::agent_budget_authorization_denial_is_an_attempt_without_adapter_contact ... ok
+test notifications::tests::notification_pages_follow_completion_order_and_exclude_newer_arrivals ... ok
+test runtime::agent_budget_tests::agent_attempt_claim_failure_rolls_back_the_budget_and_run_state ... ok
+test runtime::completion_trigger_tests::busy_registration_can_retry_without_a_partial_rule ... ok
+test runtime::agent_budget_tests::agent_disconnect_after_receiving_request_is_uncertain_and_not_replayed ... ok
+test notifications::tests::reminder_delivery_retries_after_restart_and_success_is_not_repeated ... ok
+test runtime::completion_trigger_tests::disable_during_page_read_keeps_queued_runs_and_blocks_new_deliveries ... ok
+test runtime::agent_budget_tests::agent_reply_with_undeclared_output_is_uncertain_and_not_replayed ... ok
+test runtime::agent_budget_tests::malformed_agent_reply_keeps_provider_identity_without_payload ... ok
+test runtime::completion_trigger_tests::delivery_rolls_back_receipt_run_and_cursor_and_deduplicates_replayed_event ... ok
+test runtime::agent_budget_tests::occupied_worker_keeps_the_next_agent_pending_without_claiming_budget ... ok
+test endpoint::tests::dropping_endpoint_releases_lock_even_with_a_duplicate_descriptor ... ok
+test runtime::completion_trigger_tests::injected_completion_store_uses_the_registered_cutoff ... ok
+test runtime::agent_budget_tests::restart_fences_both_started_workers_and_preserves_pending_work ... ok
+test runtime::completion_trigger_tests::imported_completion_does_not_queue_a_run_or_hide_later_local_completions ... ok
+test runtime::agent_budget_tests::agent_output_budget_accepts_exact_bytes_and_fences_overflow ... ok
+test notifications::tests::nonzero_helper_exit_is_retried_and_eventually_stops ... ok
+test runtime::dependency_tests::dependency_rejects_unpublished_revisions_cycles_and_duplicate_edges ... ok
+test runtime::completion_trigger_tests::markdown_and_evidence_only_changes_do_not_queue_runs ... ok
+test runtime::dependency_tests::dependency_ignores_history_other_revisions_and_nonsuccess ... ok
+test runtime::tests::agent_worker_timeout_rounds_up_to_cover_the_daemon_budget ... ok
+test runtime::agent_budget_tests::two_worker_slots_bound_claims_and_isolate_cancellation ... ok
+test runtime::completion_trigger_tests::cutoff_and_matching_survive_retry_and_offline_completion ... ok
+test runtime::agent_budget_tests::agent_budget_call_cap_is_shared_across_nodes_and_survives_restart ... ok
+test runtime::dependency_tests::replacing_an_edge_cannot_reenter_an_inflight_lineage ... ok
+test runtime::dependency_tests::failed_fanout_rolls_back_source_success_children_and_notification ... ok
+test runtime::scheduler_tests::injected_clock_drives_due_boundary_and_recovery_keeps_clock_occurrence_unique ... ok
+test runtime::dependency_tests::successful_pinned_revision_queues_downstream_across_restart ... ok
+test runtime::tests::cancelled_running_worker_does_not_commit_a_late_outcome ... ok
+test runtime::tests::action_commit_failure_recovers_as_unknown_without_repeating_the_vault_write ... ok
+test runtime::dependency_tests::dependency_chain_stops_at_eight_edges_and_persists_its_skip ... ok
+test runtime::tests::authorization_is_for_one_exact_published_node_and_no_interrupted_claim_is_replayed ... ok
+test runtime::tests::cancellation_during_worker_result_drain_fences_the_result ... ok
+test runtime::tests::approval_survives_restart_and_rejection_produces_a_report ... ok
+test runtime::tests::observing_worker_exit_terminates_remaining_group_members ... ok
+test runtime::tests::expired_script_result_is_fenced_at_commit ... ok
+test runtime::tests::enqueue_deduplicates_and_a_future_run_can_be_cancelled ... ok
+test runtime::tests::nightly_tokyo_cron_recovers_only_the_latest_missed_run ... ok
+test runtime::tests::production_runtime_uses_paths_from_one_workspace ... ok
+test runtime::tests::cancelling_running_script_through_daemon_reaps_worker_and_records_unknown ... ok
+test runtime::tests::daemon_supervises_worker_process_and_persists_its_result ... ok
+test runtime::tests::malformed_worker_readiness_frame_fails_closed_in_production_supervisor ... ok
+test runtime::tests::runtime_wakes_at_worker_deadlines_instead_of_the_next_poll ... ok
+test runtime::tests::mismatched_worker_result_after_start_becomes_unknown_without_replay ... ok
+test runtime::tests::terminating_worker_kills_its_process_group_and_reaps_the_worker ... ok
+test runtime::tests::recurring_delivery_survives_restart_and_records_lateness_and_overlap ... ok
+test runtime::completion_trigger_tests::unrelated_full_page_does_not_hide_a_later_matching_event ... ok
+test runtime::tests::reaped_worker_drains_the_final_result_without_blocking_the_runtime_tick ... ok
+test runtime::tests::reaped_worker_result_after_drain_expiry_is_not_committed_or_replayed ... ok
+test runtime::tests::result_commit_failure_becomes_unknown_without_replay_after_restart ... ok
+test runtime::tests::worker_release_fences_start_and_preserves_uncertainty_with_a_substitute_store ... ok
+test runtime::tests::a_run_list_page_of_full_task_reviews_fits_the_existing_ipc_frame ... ok
+test runtime::tests::task_creation_uses_the_runtime_workspace_paths ... ok
+test runtime::tests::worker_cancelled_during_prepare_never_crosses_the_start_fence ... ok
+test runtime::tests::worker_execution_budget_includes_start_delivery ... ok
+test runtime::tests::worker_protocol_error_delivered_during_exit_check_is_preserved ... ok
+test runtime::tests::sandbox_setup_failure_persists_a_failed_step_without_an_artifact ... ok
+test runtime::tests::worker_exit_before_ready_fails_the_claim_even_while_a_descendant_holds_the_pipes ... ok
+test runtime::tests::worker_spawn_failure_fails_the_claimed_run_and_invalidates_its_attempt ... ok
+test runtime::tests::workflow_storage_requires_atomic_batches_and_a_durable_cursor ... ok
+test runtime::tests::worker_crash_after_start_becomes_unknown_and_is_not_replayed_after_runtime_restart ... ok
+test server::tests::daemon_does_not_remove_a_non_socket_at_the_socket_path ... ok
+test runtime::tests::oversized_worker_trace_fails_run_and_invalidates_started_attempt ... ok
+test server::tests::daemon_requires_a_private_preinitialized_state_directory ... ok
+test server::tests::daemon_checkpoints_without_any_connected_clients ... ok
+test server::tests::all_day_event_creation_validates_dates_and_refuses_duplicate_ids_over_ipc ... ok
+test server::tests::daemon_keeps_a_live_socket_even_when_its_lock_is_available ... ok
+test server::tests::daemon_answers_commands_and_recovers_running_timer_over_ipc ... ok
+test runtime::tests::task_review_is_persisted_and_missing_review_prevents_a_write ... ok
+test runtime::tests::workflow_command_contract_is_shared_by_application_and_legacy_ipc ... ok
+test server::tests::calendar_uses_the_requested_zone_and_rejects_unusable_projections ... ok
+test runtime::scheduler_tests::script_and_agent_keep_their_turn_across_host_backlog_and_saturated_turns ... ok
+test runtime::scheduler_tests::full_slot_admits_only_host_across_pages_and_poll_release_admits_one_worker ... ok
+test server::tests::document_source_follows_moves_and_preserves_unix_path_bytes ... ok
+test server::tests::malformed_request_receives_a_typed_error_and_does_not_stop_daemon ... ok
+test server::tests::partial_ipc_frame_does_not_hold_the_daemon_step_open ... ok
+test server::tests::deadline_edit_checks_observed_revision_and_writer_lock_over_ipc ... ok
+test server::tests::graph_dependency_edits_are_previewed_and_committed_by_the_daemon ... ok
+test server::tests::production_server_uses_paths_from_one_workspace ... ok
+test server::tests::a_second_daemon_cannot_change_the_live_socket ... ok
+test server::tests::notification_inbox_keeps_terminal_runs_and_recovery_across_restarts ... ok
+test server::tests::inbox_triage_is_shared_and_checks_the_observed_revision_and_lock ... ok
+test server::tests::graph_clients_receive_all_nodes_and_see_subsequent_vault_edits ... ok
+test server::tests::planned_project_creation_preserves_calendar_kind_and_checks_the_writer_lock ... ok
+test server::tests::outline_ipc_remains_compact_with_a_large_work_item_evidence_list ... ok
+test server::tests::outline_returns_one_snapshot_even_when_rows_exceed_one_frame ... ok
+test tests::daemon_prefers_cli_worker_slots_to_the_saved_limit ... ok
+test timer::tests::another_work_unit_cannot_replace_an_active_session ... ok
+test timer::tests::daemon_protocol_accepts_daily_focus_report_queries ... ok
+test timer::tests::daily_report_groups_durable_history_by_work_unit_on_the_local_start_date ... ok
+test server::tests::task_capture_checks_the_project_revision_and_writer_lock_over_ipc ... ok
+test timer::tests::failed_checkpoint_does_not_publish_pause_or_lose_elapsed_time ... ok
+test timer::tests::daily_report_uses_live_elapsed_until_restart_then_only_the_checkpoint ... ok
+test timer::tests::interrupted_running_session_freezes_at_the_last_durable_checkpoint ... ok
+test server::tests::work_item_creation_reports_writer_conflict_over_ipc_then_retries ... ok
+test timer::tests::pause_resume_and_stop_preserve_elapsed_time_without_double_counting ... ok
+test workspace_service::tests::concurrent_cold_load_cannot_republish_stale_snapshot_after_peer_drains_watcher ... ok
+test server::tests::reminder_creation_validates_the_offset_target_and_writer_lock_over_ipc ... ok
+test workspace_service::tests::query_cache_open_rejects_aba_seed_from_different_target_and_binds_startup_seed ... ok
+test server::tests::query_work_items_reuses_cached_snapshot_and_observes_immediate_writes_and_errors ... ok
+test server::tests::work_item_lifecycle_rejects_stale_and_blocked_ipc_writes ... ok
+test server::tests::time_block_creation_checks_offsets_revision_and_writer_lock_over_ipc ... ok
+test server::tests::query_work_items_detects_vault_symlink_rebind_directory_replacement_and_invalid_targets ... ok
+test server::tests::work_item_planning_ipc_checks_writer_lock_and_keeps_evidence_read_only ... ok
+test runtime::dependency_tests::dependency_fanout_and_total_descendants_are_bounded ... ok
+test runtime::completion_trigger_tests::busy_journal_reader_backs_off_without_advancing_the_cursor ... ok
+test runtime::completion_trigger_tests::journal_read_failure_preserves_cursor_and_retries ... ok
+test workspace_service::tests::vault_watcher_only_replaces_the_published_snapshot_after_valid_changes ... ok
+test server::tests::expired_partial_request_releases_admission_without_dispatch ... ok
+test notifications::tests::timed_out_helper_is_not_marked_delivered ... ok
+test notifications::tests::a_hung_desktop_helper_leaves_the_inbox_intact_and_is_not_replayed ... ok
+test runtime::agent_budget_tests::agent_budget_deadline_cancels_worker_without_replaying_uncertain_call ... ok
+test server::tests::reminders_publish_without_connected_clients_and_survive_daemon_restart ... ok
+test server::tests::calendar_returns_all_rows_in_projection_order ... ok
+test runtime::tests::script_worker_that_ignores_cancel_loses_its_execution_slot_without_replay ... ok
+test runtime::tests::worker_that_does_not_read_prepare_releases_the_slot_before_start ... ok
+
+test result: ok. 127 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 5.64s
+
+     Running tests/install_service.rs (target/debug/build/mcbtodo-daemon/56d44bad9faed8a9/out/install_service-56d44bad9faed8a9)
+
+running 1 test
+test installed_daemon_writes_user_unit_without_a_checkout ... ok
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.11s
+
+     Running tests/workspace_service.rs (target/debug/build/mcbtodo-daemon/db25588ed8391ff7/out/workspace_service-db25588ed8391ff7)
+
+running 1 test
+mcbtodo-daemon: Vault reload rejected; retaining last valid snapshot: loading Vault at /tmp/mcbtodo-i.g5IMwHYb/tmp/.tmpCjBv3k/.mcbtodo/vault: parsing /tmp/mcbtodo-i.g5IMwHYb/tmp/.tmpCjBv3k/.mcbtodo/vault/projects/demo/project.md: expected opening --- on line 1
+mcbtodo-daemon: loading outline: parsing /tmp/mcbtodo-i.g5IMwHYb/tmp/.tmpCjBv3k/.mcbtodo/vault/projects/demo/project.md: expected opening --- on line 1
+test daemon_reloads_moved_vault_documents_and_delivers_reminders_after_repair ... ok
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 1.54s
+
+     Running unittests src/lib.rs (target/debug/build/mcbtodo-domain/0b418f1defdf72a5/out/mcbtodo_domain-0b418f1defdf72a5)
+
+running 15 tests
+test recurrence::tests::date_order_and_unbounded_windows_are_rejected ... ok
+test recurrence::tests::daylight_saving_gap_and_fold_follow_declared_policies ... ok
+test time::tests::skipped_local_date_has_no_timed_occupancy ... ok
+test recurrence::tests::calendar_recurrence_expands_only_anchored_dates_in_a_bounded_window ... ok
+test recurrence::tests::calendar_continuations_are_limited_by_matching_anchors_not_duration ... ok
+test time::tests::inclusive_dates_span_a_leap_day ... ok
+test time::tests::date_parser_requires_canonical_calendar_dates_and_supported_years ... ok
+test recurrence::tests::timed_recurrence_preserves_the_explicit_fold_offset_of_its_anchor ... ok
+test time::tests::midnight_endpoint_does_not_fill_the_next_day ... ok
+test recurrence::tests::weekly_interval_preserves_anchor_and_inclusive_end ... ok
+test time::tests::zoned_moment_requires_the_explicit_offset_to_match_its_timezone ... ok
+test recurrence::tests::calendar_recurrence_rejects_windows_over_one_year_and_reversed_rules ... ok
+test time::tests::dst_fold_uses_explicit_offsets_and_gap_is_rejected ... ok
+test recurrence::tests::timed_continuations_share_the_calendar_occurrence_limit ... ok
+test work_item::tests::resolves_a_deep_chain_even_when_the_leaf_is_visited_first ... ok
+
+test result: ok. 15 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.09s
+
+     Running unittests src/lib.rs (target/debug/build/mcbtodo-execution/8fbc5415691dd7fb/out/mcbtodo_execution-8fbc5415691dd7fb)
+
+running 30 tests
+test agent::tests::host_fences_a_provider_independently_of_its_metadata_and_transport ... ok
+test agent::tests::host_rejects_a_different_user_before_sending_any_request_bytes ... ok
+test agent::tests::local_provider_metadata_describes_its_runtime_contract ... ok
+test model_relay::tests::rejects_over_limit_without_forwarding_excess_bytes ... ok
+test agent::tests::transport_classification_does_not_infer_policy_state_from_error_text ... ok
+test agent::tests::refuses_symlinked_socket_and_writable_authorization_file ... ok
+test sandbox::tests::daemon_subprocess ... ok
+test sandbox::tests::loader_recognizes_nameless_vdso_without_ignoring_unknown_files ... ok
+test agent::tests::invalid_policy_denies_otherwise_authorized_calls_before_connecting ... ok
+test sandbox::tests::unavailable_bubblewrap_fails_closed ... ok
+test sandbox::tests::rejects_unsupported_runners_and_cancelled_requests ... ok
+test workflow_script::tests::workflow_normalizes_outputs_and_does_not_hide_isolation_failure ... ok
+test agent::tests::rejects_oversized_request_before_connecting ... ok
+test agent::tests::rejects_oversized_response_from_header_alone ... ok
+test agent::tests::sends_only_typed_bound_inputs_and_accepts_declared_outputs ... ok
+test agent::tests::rejects_work_on_a_pre_cancelled_call ... ok
+test sandbox::tests::namespace_startup_failure_never_releases_the_script ... ok
+test agent::tests::default_denial_and_exact_pair_matching_happen_before_connecting ... ok
+test agent::tests::cancellation_disconnects_an_already_dispatched_adapter_and_preserves_uncertainty ... ok
+
+running 1 test
+test model_relay::tests::streams_in_both_directions_and_propagates_half_close ... ok
+test sandbox::tests::plugin_round_trip_leaves_the_payload_on_stdin ... ok
+test sandbox::tests::daemon_death_kills_descendants_and_inherited_fds_stay_outside ... ok
+test sandbox::tests::plugin_gate_rejects_eof_and_an_invalid_token ... ok
+test agent::tests::rejects_extra_duplicate_missing_and_wrongly_typed_outputs ... ok
+test sandbox::tests::bash_uses_separate_json_and_logs_and_an_isolated_filesystem ... ok
+test sandbox::tests::nushell_reads_and_writes_json_without_host_config ... ok
+test sandbox::tests::rejects_nonzero_exit_invalid_result_and_excess_logs ... ok
+test agent::tests::host_rejects_success_after_provider_deadline_or_cancellation ... ok
+test agent::tests::times_out_on_a_stalled_partial_response_and_disconnects ... ok
+test sandbox::tests::timeout_and_cancellation_stop_the_namespace ... ok
+
+test result: ok. 30 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 1.06s
+
+     Running unittests src/lib.rs (target/debug/build/mcbtodo-platform/4d62a595deada667/out/mcbtodo_platform-4d62a595deada667)
+
+running 2 tests
+test local_transport::tests::accepted_socket_obeys_identity_deadlines_and_cancellation ... ok
+test cache_directory_fd_tests::cache_publication_stays_in_the_open_directory_after_path_replacement ... ok
+
+test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running tests/agent_policy.rs (target/debug/build/mcbtodo-platform/e1ba5aac2717605a/out/agent_policy-e1ba5aac2717605a)
+
+running 11 tests
+test policy_defaults_to_no_grants_and_thirty_seconds ... ok
+test authorization_matches_exact_pairs ... ok
+test an_output_budget_is_optional_and_accepts_positive_byte_counts ... ok
+test policy_infers_a_single_codex_provider_and_keeps_the_mixed_default ... ok
+test provider_selection_is_explicit_and_unknown_providers_fail_closed ... ok
+test rejects_unknown_missing_duplicate_and_mistyped_fields ... ok
+test rejects_unsafe_socket_paths_and_invalid_timeouts ... ok
+test checks_byte_limit_and_utf8 ... ok
+test rejects_bad_grants_and_repeated_pairs ... ok
+test rejects_ambiguous_routes_and_unconfigured_providers ... ok
+test the_same_capability_can_route_different_revisions_to_different_providers ... ok
+
+test result: ok. 11 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running tests/workspace_paths.rs (target/debug/build/mcbtodo-platform/57c329d1ca76dce0/out/workspace_paths-57c329d1ca76dce0)
+
+running 35 tests
+test cache_file_helpers_support_files_at_the_cache_root ... ok
+test a_settings_snapshot_cannot_write_into_another_workspace ... ok
+test cache_file_helpers_reject_final_symlink_and_non_normal_paths ... ok
+test cache_file_helpers_reject_nested_symlinks_hard_links_and_unsafe_modes ... ok
+test config_and_state_readers_reject_hard_linked_files ... ok
+test config_loading_and_initialization_reject_symlinks ... ok
+test config_defaults_only_omitted_preferences ... ok
+test config_loading_revalidates_directory_chain_after_initialization ... ok
+test config_file_reader_rejects_oversized_input ... ok
+test initialization_rejects_a_symlinked_config_parent_without_writing_through_it ... ok
+test default_vault_identity_uses_canonical_directory_paths ... ok
+test config_parses_the_home_view_policy_and_defaults_it_to_month ... ok
+test concurrent_initialization_publishes_a_complete_config ... ok
+test config_reader_rejects_group_writable_files_and_unrelated_paths ... ok
+test paths_use_the_fixed_home_layout ... ok
+test loading_a_missing_config_returns_not_found ... ok
+test initialization_preserves_the_existing_config ... ok
+test prepare_cache_rejects_existing_nonprivate_directories ... ok
+test discovery_uses_the_home_directory ... ok
+test saving_config_persists_preferences_without_creating_a_default_vault ... ok
+test prepare_cache_rejects_symlinks_at_either_directory ... ok
+test initialization_creates_the_default_config_and_empty_vault ... ok
+test saving_unchanged_config_preserves_absence_and_existing_text ... ok
+test initialize_rejects_a_symlinked_workspace_before_creating_children ... ok
+test prepare_cache_only_creates_the_cache_hierarchy_and_is_repeatable ... ok
+test state_file_reader_rejects_symlinks_and_unsafe_permissions ... ok
+test state_file_is_private_bounded_atomic_and_confined_to_state_dir ... ok
+test newly_created_workspace_paths_are_private ... ok
+test prepare_cache_rejects_a_file_in_place_of_the_cache ... ok
+test concurrent_config_saves_admit_at_most_one_update_to_a_snapshot ... ok
+test saving_config_rejects_stale_or_invalid_current_settings ... ok
+test preferences_and_agent_reads_share_traversal_and_keep_distinct_limits ... ok
+test invalid_installation_identity_is_reported_and_preserved ... ok
+test concurrent_identity_creation_preserves_one_private_identity ... ok
+test config_rejects_invalid_and_unknown_fields ... ok
+
+test result: ok. 35 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.01s
+
+     Running unittests src/lib.rs (target/debug/build/mcbtodo-plugin/08145f3d6523cf70/out/mcbtodo_plugin-08145f3d6523cf70)
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running tests/protocol.rs (target/debug/build/mcbtodo-plugin/aecb58f0e2c67f52/out/protocol-aecb58f0e2c67f52)
+
+running 8 tests
+test bad_handshake_stops_before_dispatch ... ok
+test exchange_uses_the_v1_wire_contract_and_omits_revision ... ok
+test blocking_helpers_interoperate_at_the_exact_size_limit ... ok
+test malformed_or_mismatched_result_is_unknown ... ok
+test oversized_request_stops_before_dispatch ... ok
+test partial_reads_honor_deadline_and_cancellation_in_each_phase ... ok
+test first_execute_write_is_the_uncertainty_boundary ... ok
+test partial_io_retries_without_losing_progress ... ok
+
+test result: ok. 8 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.15s
+
+     Running unittests src/lib.rs (target/debug/build/mcbtodo-ports/f39f3f55679275cd/out/mcbtodo_ports-f39f3f55679275cd)
+
+running 1 test
+test agent_result_tests::outputs_preserve_scalar_types_and_reject_ambiguous_json ... ok
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running unittests src/lib.rs (target/debug/build/mcbtodo-protocol/6bc2788176145e13/out/mcbtodo_protocol-6bc2788176145e13)
+
+running 11 tests
+test client::tests::typed_client_rejects_different_user_before_request_io ... ok
+test worker::tests::rejects_unknown_fields ... ok
+test worker::tests::rejects_invalid_attempt_identity_on_write_and_read ... ok
+test worker::tests::uncertain_agent_outcome_carries_status_and_provider_identity ... ok
+test client::tests::calendar_discards_partial_rows_on_disconnect_or_error ... ok
+test worker::tests::rejects_oversized_frames_before_allocation ... ok
+test worker::tests::rejects_oversized_script_sources ... ok
+test worker::tests::round_trips_identity_bound_worker_messages ... ok
+test client::tests::outline_requires_a_final_frame_before_publishing_rows ... ok
+test worker::tests::rejects_an_oversized_result_before_writing_a_frame ... ok
+test worker::tests::rejects_oversized_executable_on_write_and_read ... ok
+
+test result: ok. 11 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.56s
+
+     Running tests/wire.rs (target/debug/build/mcbtodo-protocol/f1539e5df1a6423b/out/wire-f1539e5df1a6423b)
+
+running 12 tests
+test rejects_an_oversized_frame_before_reading_its_body ... ok
+test cron_schedule_preserves_the_stored_and_wire_json_shape ... ok
+test completion_schedule_is_a_workflow_wire_request ... ok
+test native_work_item_dependency_edit_is_additive_and_requires_a_uuid ... ok
+test calendar_occurrences_round_trip_without_changing_the_json_shape ... ok
+test approval_review_survives_framing_and_legacy_decisions_have_no_review ... ok
+test schedule_response_preserves_the_persisted_summary_shape ... ok
+test reports_version_before_decoding_an_unknown_request ... ok
+test client_sends_a_typed_request_and_returns_the_remote_error ... ok
+test notification_page_json_stays_compatible_with_existing_clients ... ok
+test uncertain_run_resolution_round_trips_over_the_versioned_wire ... ok
+test workflow_messages_round_trip_over_the_versioned_wire ... ok
+
+test result: ok. 12 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.01s
+
+     Running unittests src/lib.rs (target/debug/build/mcbtodo-storage-sqlite/e0b7b16e3ff7612e/out/mcbtodo_storage_sqlite-e0b7b16e3ff7612e)
+
+running 17 tests
+test run_store::resolution_tests::uncertain_run_resolution_is_audited_once_without_rewriting_run_state ... ok
+test run_store::resolution_tests::only_uncertain_runs_can_be_resolved ... ok
+test run_store::resolution_tests::host_step_append_cannot_consume_an_active_worker_step ... ok
+test run_store::resolution_tests::failed_worker_result_transaction_keeps_attempt_started_and_run_unchanged ... ok
+test run_store::resolution_tests::a_refreshed_review_fences_an_append_from_the_previous_snapshot ... ok
+test run_store::resolution_tests::worker_attempts_are_started_once_and_fenced_by_their_full_binding ... ok
+test run_store::schedule_store::tests::clock_delivery_rolls_back_a_partial_batch_and_retries_after_restart ... ok
+test run_store::effect_store::tests::cancelling_pending_recovery_keeps_intent_and_does_not_requeue ... ok
+test run_store::resolution_tests::worker_attempt_epochs_increase_and_restart_invalidates_uncertain_work ... ok
+test run_store::resolution_tests::history_decodes_existing_traces_and_resumes_artifact_reads_after_restart ... ok
+test run_store::resolution_tests::cancellation_before_start_requires_an_unreleased_claim ... ok
+test run_store::resolution_tests::simultaneous_enqueue_requests_return_one_durable_run ... ok
+test run_store::resolution_tests::unstarted_worker_failure_atomically_fails_run_and_invalidates_attempt ... ok
+test run_store::effect_store::tests::restart_fences_stale_attempt_and_receipt_commit_is_atomic ... ok
+test run_store::resolution_tests::opening_unversioned_workflow_database_preserves_history_and_fences_future_schemas ... ok
+test run_store::schedule_store::tests::queue_wake_respects_worker_capacity_and_due_selection_does_not_claim ... ok
+test run_store::schedule_store::tests::disabling_after_clock_delivery_keeps_durable_counters ... ok
+
+test result: ok. 17 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.09s
+
+     Running unittests src/lib.rs (target/debug/build/mcbtodo-tui/fa900f2b2bc3f54e/out/mcbtodo_tui-fa900f2b2bc3f54e)
+
+running 201 tests
+test tui::calendar_tests::calendar_views_preserve_recurring_focus_across_every_direct_transition ... ok
+test tui::calendar_tests::extended_calendar_windows_are_clipped_to_the_display_years ... ok
+test tui::calendar_tests::agenda_focus_preserves_a_multiday_all_day_occurrence_from_a_continuation_day ... ok
+test tui::calendar_tests::agenda_focus_preserves_the_selected_recurring_occurrence_across_views_and_reload ... ok
+test tui::calendar_tests::day_rows_allow_editing_the_focused_entry_and_keep_document_focus_across_views ... ok
+test tui::calendar_tests::default_time_block_leaves_the_work_unit_unchanged_when_the_daemon_is_absent ... ok
+test tui::calendar_tests::command_mode_dispatches_timer_and_proposal_actions ... ok
+test tui::calendar_tests::day_displays_separate_sections_with_display_zone_times ... ok
+test tui::calendar_tests::graph_projection_cache_refreshes_with_the_validated_vault_snapshot ... ok
+test tui::calendar_tests::a_stale_time_block_write_keeps_the_form_and_preserves_concurrent_edits ... ok
+test tui::calendar_tests::date_range_selection_esc_clears_anchor_before_returning_to_origin_view ... ok
+test tui::calendar_tests::default_time_block_response_loss_reports_the_interval_without_replaying ... ok
+test tui::calendar_tests::compact_week_keeps_the_focused_hour_and_occurrence_visible ... ok
+test tui::calendar_tests::recurring_occurrence_focus_survives_month_and_week_intermediates_for_multiday_agenda ... ok
+test tui::calendar_tests::recurring_occurrence_focus_survives_round_trips_through_calendar_and_outline_views ... ok
+test tui::calendar_tests::graph_shortcut_explains_why_a_calendar_event_cannot_open_graph ... ok
+test tui::calendar_tests::offline_time_block_picker_does_not_offer_locally_loaded_work_units ... ok
+test tui::calendar_tests::graph_shortcut_uses_the_highlighted_work_unit_and_keeps_the_date_range ... ok
+test tui::calendar_tests::graph_locates_outline_focus_and_follows_outgoing_and_incoming_edges ... ok
+test tui::calendar_tests::day_and_agenda_preserve_the_timed_occurrence_during_the_repeated_hour ... ok
+test tui::calendar_tests::narrow_outline_keeps_the_blocked_indicator_visible_before_a_long_title ... ok
+test tui::calendar_tests::direct_agenda_esc_resets_row_without_switching_views_or_exiting_and_hides_back_hint ... ok
+test tui::calendar_tests::short_document_picker_keeps_match_and_actions_visible ... ok
+test tui::calendar_tests::day_preserves_dst_offsets_and_excludes_the_midnight_end_date ... ok
+test tui::calendar_tests::month_shows_the_same_cross_month_recurring_event_as_day ... ok
+test tui::calendar_tests::graph_opens_the_selected_daemon_work_unit_absent_from_local_snapshot ... ok
+test tui::calendar_tests::narrow_graph_keeps_the_selected_node_in_the_visible_window ... ok
+test tui::calendar_tests::command_mode_navigates_views_and_searches_the_outline ... ok
+test tui::calendar_tests::views_menu_covers_calendar_and_planning_views_without_losing_date_cursor ... ok
+test tui::calendar_tests::narrow_week_keeps_weekdays_and_semantic_counts_visible ... ok
+test tui::creation_tests::a_project_deadline_added_outside_the_tui_refreshes_an_open_snapshot ... ok
+test tui::calendar_tests::short_time_block_form_keeps_active_field_and_escape_visible ... ok
+test tui::calendar_tests::daemon_calendar_uses_the_same_rows_for_render_selection_and_refresh ... ok
+test tui::calendar_tests::short_graph_shows_edge_actions_and_keeps_the_target_visible ... ok
+test tui::calendar_tests::time_block_confirmation_keeps_the_revision_chosen_before_auto_reload ... ok
+test tui::creation_tests::default_all_day_event_reports_its_identity_without_replaying_a_lost_response ... ok
+test tui::calendar_tests::week_enter_after_prior_agenda_visit_does_not_drift_to_stale_day ... ok
+test tui::creation_tests::default_reminder_keeps_the_form_and_does_not_write_when_the_daemon_is_absent ... ok
+test tui::creation_tests::deadline_creation_publishes_a_project_with_no_busy_period ... ok
+test tui::creation_tests::connected_task_capture_focuses_the_new_daemon_document ... ok
+test tui::calendar_tests::month_menu_creates_work_unit_time_block_on_the_selected_date ... ok
+test tui::creation_tests::calendar_create_commands_use_the_selected_dates ... ok
+test tui::calendar_tests::overlays_manual_view_switches_and_custom_keymaps_preserve_esc_precedence_and_clear_stale_back_stack ... ok
+test tui::creation_tests::default_task_capture_keeps_the_form_when_the_daemon_is_absent ... ok
+test tui::calendar_tests::graph_dependency_edit_previews_then_confirms_or_cancels ... ok
+test tui::calendar_tests::week_positions_timed_events_under_display_day_and_hour ... ok
+test tui::calendar_tests::time_block_command_and_both_menus_open_the_same_picker ... ok
+test tui::creation_tests::default_calendar_creation_keeps_its_draft_without_a_daemon ... ok
+test tui::calendar_tests::time_block_retains_the_daemon_candidate_and_reviewed_revision_across_reload ... ok
+test tui::creation_tests::default_task_capture_does_not_repeat_a_request_without_a_response ... ok
+test tui::calendar_tests::timeline_view_can_be_opened_and_renders_calendar_occurrences ... ok
+test tui::creation_tests::keyboard_creates_a_busy_all_day_event_with_inclusive_date_precision ... ok
+test tui::creation_tests::calendar_create_menu_advertises_each_keyboard_action ... ok
+test tui::creation_tests::invalid_project_range_keeps_fields_available_and_escape_cancels ... ok
+test tui::creation_tests::keyboard_submits_a_one_time_reminder_with_an_explicit_local_offset ... ok
+test tui::creation_tests::reminder_form_requires_an_explicit_matching_timezone_offset ... ok
+test tui::creation_tests::failed_vault_write_leaves_form_open_for_retry ... ok
+test tui::creation_tests::both_menus_open_the_precise_time_block_picker ... ok
+test tui::creation_tests::scoped_work_item_keeps_a_stale_draft_and_explicit_root_ignores_outline_context ... ok
+test tui::creation_tests::reminder_response_loss_reports_uuid_without_replay_or_local_write ... ok
+test tui::creation_tests::month_selection_creates_an_inclusive_all_day_event_across_month_boundary ... ok
+test tui::creation_tests::task_capture_keeps_form_open_and_preserves_a_concurrent_project_edit ... ok
+test tui::creation_tests::task_create_command_binds_the_selected_project_and_revision ... ok
+test tui::deadline_tests::daemon_deadline_keeps_timestamp_and_invalidates_views_after_an_uncertain_write ... ok
+test tui::calendar_tests::dense_recurring_event_reports_projection_limit_and_navigation_can_recover ... ok
+test tui::creation_tests::unavailable_daemon_outline_does_not_drop_the_timer_or_reminder_binding ... ok
+test tui::creation_tests::timer_and_reminder_use_the_selected_daemon_outline_target ... ok
+test tui::creation_tests::keyboard_creates_a_long_term_project_as_a_nonbusy_active_period ... ok
+test tui::creation_tests::outline_project_menu_exposes_task_capture ... ok
+test tui::creation_tests::reminder_from_selected_outline_task_keeps_its_target_binding ... ok
+test tui::deadline_tests::external_deadline_editor_persists_locally ... ok
+test tui::deadline_tests::deadline_editor_keeps_input_feedback_and_actions_visible_at_28_by_5 ... ok
+test tui::creation_tests::task_capture_publishes_under_selected_project_and_focuses_the_task ... ok
+test tui::deadline_tests::deadline_editor_uses_daemon_context_for_a_document_absent_locally ... ok
+test tui::creation_tests::work_item_command_and_menu_capture_without_a_project ... ok
+test tui::calendar_tests::week_continuation_hour_opens_the_same_multiday_occurrence_in_day_view ... ok
+test tui::inbox_tests::inbox_project_picker_cancels_without_writing ... ok
+test tui::deadline_tests::default_deadline_editor_never_falls_back_to_a_local_document ... ok
+test tui::creation_tests::project_form_defaults_to_the_inclusive_range_in_reverse_selection ... ok
+test tui::creation_tests::malformed_deadline_date_is_reported_instead_of_using_the_default ... ok
+test tui::inbox_tests::inbox_triage_refuses_to_overwrite_an_external_edit ... ok
+test tui::keymap::tests::loads_partial_bindings_and_keeps_defaults ... ok
+test tui::keymap::tests::rejects_collisions_within_the_same_input_context ... ok
+test tui::keymap::tests::rejects_bindings_that_hide_graph_operations ... ok
+test tui::keymap::tests::rejects_a_symlinked_keymap ... ok
+test tui::picker::tests::fuzzy_score_requires_a_subsequence_and_prefers_tighter_prefix_matches ... ok
+test tui::keymap::tests::unicode_shortcut_uses_the_same_format_when_saved_and_loaded ... ok
+test tui::deadline_tests::selected_outline_document_keeps_invalid_deadline_input_open ... ok
+test tui::deadline_tests::local_deadline_refresh_uses_current_revision_without_discarding_the_draft ... ok
+test tui::calendar_tests::month_enter_to_agenda_returns_to_month_with_date_and_visible_hint ... ok
+test tui::keymap::tests::rejects_unknown_actions_and_multi_character_bindings ... ok
+test tui::inbox_tests::inbox_view_lists_entries_and_triage_uses_the_observed_revision ... ok
+test tui::deadline_tests::selected_outline_document_without_a_deadline_can_add_one ... ok
+test tui::deadline_tests::selected_outline_document_can_set_a_new_date_deadline ... ok
+test tui::calendar_tests::week_and_day_keep_the_date_cursor_and_inclusive_anchor ... ok
+test tui::calendar_tests::week_hour_cursor_previews_and_opens_the_focused_entry ... ok
+test tui::deadline_tests::deadline_prompt_and_menu_dispatch_the_same_selection ... ok
+test tui::inbox_tests::inbox_picker_without_projects_offers_only_cancel ... ok
+test tui::inbox_tests::inbox_keeps_title_and_assignment_controls_in_a_short_terminal ... ok
+test tui::inbox_tests::inbox_uses_the_entry_and_project_seen_over_ipc ... ok
+test tui::picker_tests::default_picker_reports_an_offline_daemon_and_can_be_closed ... ok
+test tui::deadline_tests::selected_outline_document_can_clear_its_deadline ... ok
+test tui::picker_tests::default_picker_can_edit_a_document_absent_from_the_local_snapshot ... ok
+test tui::creation_tests::task_capture_uses_the_revision_displayed_by_the_daemon_outline ... ok
+test tui::creation_tests::short_create_menu_reaches_the_last_action_and_keeps_its_shortcut ... ok
+test tui::proposal_review::tests::deadline_proposals_show_action_and_date_in_list_and_detail ... ok
+test tui::render::tests::empty_inbox_offers_only_applicable_actions ... ok
+test tui::render::tests::compact_timer_menu_keeps_return_and_available_commands_visible ... ok
+test tui::render::tests::high_contrast_help_keeps_border_footer_and_warning_separate ... ok
+test tui::picker_tests::global_picker_matches_vault_source_paths_after_outline_projection ... ok
+test tui::proposal_review::tests::proposal_decision_commands_require_a_displayed_eligible_detail_and_fresh_press ... ok
+test tui::render::tests::monochrome_agenda_keeps_wide_text_and_focus_inside_narrow_borders ... ok
+test tui::render::tests::compact_workflow_footer_tracks_the_selected_runs_actions ... ok
+test tui::render::tests::monochrome_time_block_keeps_the_end_field_and_feedback_in_four_rows ... ok
+test tui::calendar_tests::week_enter_day_enter_agenda_returns_layer_by_layer_preserving_date_and_focus ... ok
+test tui::render::tests::narrow_creation_form_clips_before_a_grapheme_and_keeps_the_cursor ... ok
+test tui::render::tests::short_monochrome_timeline_keeps_mixed_width_title_and_focus_inside_panel ... ok
+test tui::render::tests::short_agenda_keeps_focus_with_feedback_and_a_vault_warning ... ok
+test tui::screen_model::tests::agenda_model_exposes_owned_labels_without_rendering_vault_data ... ok
+test tui::render::tests::outline_projects_hierarchy_and_empty_state_without_a_vault ... ok
+test tui::render::tests::short_creation_form_keeps_the_current_field_and_save_actions_visible ... ok
+test tui::picker_tests::global_picker_no_match_and_escape_preserve_the_current_focus ... ok
+test tui::render::tests::short_terminal_prioritizes_selection_and_content ... ok
+test tui::screen_model::tests::day_model_owns_sections_and_selection_mapping ... ok
+test tui::picker_tests::global_picker_fuzzy_searches_and_focuses_the_selected_outline_document ... ok
+test tui::render::tests::four_row_agenda_keeps_the_focused_entry_and_actions_with_both_status_lines ... ok
+test tui::screen_model::tests::timeline_model_marks_timed_occurrences_across_midnight ... ok
+test tui::screen_model::tests::model_computes_calendar_markers_and_selection_without_rendering ... ok
+test tui::screen_model::tests::week_model_owns_projection_and_exposes_only_display_data ... ok
+test tui::render::tests::month_footer_chooses_a_complete_hint_for_wide_key_labels ... ok
+test tui::tests::codex_settings_reject_stale_and_invalid_drafts_without_changing_policy ... ok
+test tui::tests::agent_settings_change_default_for_inherited_routes_only ... ok
+test tui::proposal_review::tests::review_keeps_its_place_within_a_long_line_across_resizes ... ok
+test tui::tests::agent_settings_edit_only_the_selected_endpoint ... ok
+test tui::render::tests::short_workflow_keeps_empty_and_unavailable_states_visible ... ok
+test tui::screen_model::tests::wide_graph_keeps_the_title_visible_when_details_cannot_fit ... ok
+test tui::tests::configured_printable_keys_never_remap_control_c ... ok
+test tui::tests::failed_reload_preserves_last_valid_snapshot ... ok
+test tui::proposal_review::tests::compact_proposal_review_keeps_actions_contextual ... ok
+test tui::tests::preferences_conflict_on_comment_only_edit ... ok
+test tui::tests::reloading_settings_after_a_conflict_edits_the_new_values_in_place ... ok
+test tui::tests::saved_home_view_names_are_stable_and_invalid_values_do_not_resolve ... ok
+test tui::tests::preferences_can_explicitly_replace_a_config_broken_during_the_session ... ok
+test tui::tests::saving_unchanged_settings_preserves_file_bytes_and_absence ... ok
+test tui::creation_tests::pending_task_capture_survives_refresh_by_project_identity_or_requires_reselection ... ok
+test tui::tests::month_keeps_focused_day_visible_in_short_and_very_narrow_terminals ... ok
+test tui::tests::settings_restart_feedback_tracks_the_active_vault_timezone ... ok
+test tui::tests::settings_pages_work_when_preferences_cannot_be_read ... ok
+test tui::tests::settings_save_the_worker_limit_for_the_next_daemon_start ... ok
+test tui::tests::narrow_workspace_menu_can_reach_hidden_commands ... ok
+test tui::tests::settings_repairs_an_invalid_keymap_only_on_save ... ok
+test tui::tests::settings_groups_preferences_and_keeps_one_focus_order ... ok
+test tui::tests::settings_validate_save_and_discard_drafts ... ok
+test tui::theme::tests::default_theme_has_distinct_semantic_tokens ... ok
+test tui::theme::tests::session_palette_respects_no_color ... ok
+test tui::time_block::tests::dst_gap_and_fold_require_a_real_unambiguous_instant ... ok
+test tui::tests::menu_switches_views_and_preserves_inclusive_selection ... ok
+test tui::time_block::tests::midnight_end_is_the_start_of_the_next_day ... ok
+test tui::tests::configured_view_keys_switch_views ... ok
+test tui::tests::command_line_and_menus_dispatch_the_same_intents ... ok
+test tui::tests::startup_view_reads_state_only_when_restoring_the_last_view ... ok
+test tui::proposal_review::tests::narrow_proposal_review_wraps_long_lines_and_pages_to_the_end ... ok
+test tui::proposal_review::tests::failed_proposal_refresh_disables_review_and_recovers_focus_by_uuid ... ok
+test tui::proposal_review::tests::proposal_commands_share_list_actions_and_keep_review_context ... ok
+test tui::proposal_review::tests::graph_proposal_can_be_reviewed_before_handing_off_to_apply ... ok
+test tui::watch_tests::connected_reload_reconciles_outline_focus_without_reading_the_local_vault ... ok
+test tui::work_item_batch::tests::parse_handles_patch_status_restore_move_and_rejects_invalid_syntax ... ok
+test tui::work_item_batch::tests::receipt_and_preview_text_reflect_conflict_success_and_stopped_dispositions ... ok
+test tui::tests::short_help_scrolls_to_the_last_shortcut_and_returns_to_the_view ... ok
+test tui::tests::keyboard_read_error_keeps_preferences_draft_and_retries_in_place ... ok
+test tui::work_item_batch::tests::cross_filter_marks_keep_original_revision_show_hidden_count_and_clear ... ok
+test tui::tests::month_renders_deadlines_and_busy_entries_at_normal_and_narrow_sizes ... ok
+test tui::proposal_review::tests::workflow_proposal_review_shows_graph_source_digest_and_text ... ok
+test tui::tests::compact_settings_keep_the_field_error_and_actions_visible ... ok
+test tui::tests::compact_view_selector_reaches_every_view_and_preserves_back_navigation ... ok
+test tui::workflow_tests::workflow_confirmation_advertises_remapped_scrolling_in_short_monochrome ... ok
+test tui::work_query::tests::elapsed_interval_refreshes_live_queries_but_keeps_frozen_queries ... ok
+test tui::workflow_tests::workflow_confirmation_keeps_movement_safe_when_y_is_remapped ... ok
+test tui::work_item_batch::tests::tui_mark_preview_cancel_and_compact_monochrome_render_match_disk ... ok
+test tui::work_query::tests::invalidation_discards_old_reply_and_refresh_keeps_uuid_focus ... ok
+test tui::workflow_tests::workflow_confirmation_uses_the_displayed_run_and_node ... ok
+test tui::proposal_review::tests::time_block_review_shows_exact_offsets_and_can_reject_without_a_vault_write ... ok
+test tui::watch_tests::outline_keeps_input_responsive_and_discards_a_reply_after_invalidation ... ok
+test tui::workflow_tests::workflow_prompt_and_keys_share_run_commands ... ok
+test tui::proposal_review::tests::review_keeps_its_source_line_when_reflowing_or_returning_to_wrapped_mode ... ok
+test tui::workflow_tests::workflow_decision_stays_in_flight_until_a_receipt_or_disconnect ... ok
+test tui::workflow_tests::short_workflow_trace_keeps_step_navigation_while_reading_wrapped_output ... ok
+test tui::workflow_tests::workflow_trace_commands_follow_the_visible_step ... ok
+test tui::tests::shortcut_hints_follow_the_same_keymap_as_input ... ok
+test tui::workflow_tests::workflow_paginates_and_shows_recorded_steps_for_the_selected_run ... ok
+test tui::proposal_review::tests::proposal_decision_eligibility_matches_status_and_operation ... ok
+test tui::tests::settings_save_shortcuts_and_update_the_live_hints_and_input ... ok
+test tui::workflow_tests::workflow_refresh_supersedes_an_older_page_without_blocking_input ... ok
+test tui::workflow_tests::workflow_confirmation_reviews_the_entire_snapshot_in_a_narrow_terminal ... ok
+test tui::workflow_tests::workflow_detail_reads_only_open_the_panel_that_requested_them ... ok
+test tui::watch_tests::external_recurring_event_edits_refresh_the_calendar_snapshot ... ok
+test tui::watch_tests::reloads_atomic_editor_save_and_retains_focus ... ok
+test tui::watch_tests::removes_deleted_calendar_markdown_from_projection ... ok
+test tui::watch_tests::unchanged_local_write_notification_keeps_action_feedback ... ok
+test tui::watch_tests::invalid_external_save_keeps_projection_and_repair_clears_warning ... ok
+test tui::watch_tests::watches_populated_projects_directory_moved_into_vault ... ok
+
+test result: ok. 201 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.42s
+
+     Running unittests src/lib.rs (target/debug/build/mcbtodo-vault/a1b8d01db031b5a4/out/mcbtodo_vault-a1b8d01db031b5a4)
+
+running 38 tests
+test migration::tests::migration_child_exits_at_durable_boundary ... ok
+test document::tests::rejects_invalid_known_fields_and_missing_delimiter ... ok
+test document::tests::native_dependency_edit_handles_block_sequences_and_protects_shared_anchors ... ok
+test persistence::graph_batch::tests::sync_failure_keeps_the_displaced_directory_and_reports_uncertainty ... ok
+test document::tests::accepts_crlf_and_ignores_unknown_fields ... ok
+test document::tests::deadline_edit_preserves_document_content_and_crlf ... ok
+test persistence::tests::completion_snapshot_accepts_vault_without_an_event_store ... ok
+test persistence::tests::completion_watermark_and_page_are_empty_without_an_event_store ... ok
+test persistence::tests::completion_snapshot_rejects_an_orphan_rollback_journal ... ok
+test persistence::tests::completion_snapshot_rejects_invalid_markdown_without_an_event_store ... ok
+test persistence::tests::completion_watermark_reports_contention_without_waiting ... ok
+test persistence::tests::completion_snapshot_rejects_a_pending_digest_conflict ... ok
+test persistence::tests::revision_digest_is_lowercase_sha256 ... ok
+test persistence::tests::completion_snapshot_accepts_pending_before_markdown_publication ... ok
+test persistence::tests::completion_snapshot_accepts_pending_after_markdown_publication ... ok
+test persistence::tests::completion_snapshot_rejects_an_invalid_committed_event ... ok
+test persistence::tests::completion_snapshot_rejects_a_malformed_origin_identity ... ok
+test persistence::tests::recovery_commits_the_original_event_after_markdown_publication ... ok
+test persistence::tests::completion_snapshot_rejects_super_journal_framing ... ok
+test persistence::tests::work_item_is_published_under_the_root_locked_before_an_alias_is_retargeted ... ok
+test persistence::tests::completion_snapshot_rejects_wal_sidecars ... ok
+test persistence::tests::recovery_retains_an_ambiguous_event_and_preserves_the_human_edit ... ok
+test persistence::tests::completion_snapshot_recovers_a_hot_journal_on_a_disposable_copy ... ok
+test persistence::tests::completion_page_reconciles_a_pending_publication ... ok
+test persistence::work_item_batch::tests::unconfirmed_durability_stops_prefix_and_marks_remaining_skipped ... ok
+test persistence::tests::completion_snapshot_accepts_committed_events_after_markdown_edits ... ok
+test persistence::tests::version_two_journal_retains_origin_and_workflow_delivery ... ok
+test persistence::tests::recovery_discards_intent_before_markdown_publication ... ok
+test persistence::work_item_batch::tests::nonblocking_commit_reports_busy_lock_without_writing ... ok
+test persistence::tests::import_cannot_change_evidence_or_use_a_stale_revision ... ok
+test persistence::tests::import_recovers_both_pending_states_without_workflow_delivery ... ok
+test persistence::tests::completion_watermark_reconciles_before_returning_the_latest_sequence ... ok
+test migration::tests::migration_reports_io_failure_and_rolls_back_the_partial_batch ... ok
+test persistence::tests::native_dependency_edits_leave_pending_legacy_completion_for_its_existing_reader ... ok
+test persistence::tests::version_one_pending_completion_migrates_without_assigning_an_origin ... ok
+
+running 1 test
+test persistence::work_item_batch::tests::mid_batch_failure_stops_prefix_matches_disk_and_allows_fresh_retry ... ok
+test migration::tests::migration_recovers_cross_process_interruption_and_detects_conflicting_edits ... ok
+test persistence::tests::completion_pages_are_bounded_and_resume_after_an_exclusive_cursor ... ok
+
+test result: ok. 38 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.04s
+
+     Running tests/persistence.rs (target/debug/build/mcbtodo-vault/301fc6d81008980e/out/persistence-301fc6d81008980e)
+
+running 63 tests
+test binding_an_empty_workflow_field_preserves_its_comment ... ok
+test complete_does_not_reopen_a_cancelled_unit ... ok
+test capture_creates_the_tasks_directory_when_missing ... ok
+test capture_creates_a_typed_task_in_the_project_directory ... ok
+test complete_does_not_rewrite_an_already_completed_unit ... ok
+test capture_rejects_a_multiline_title_without_creating_a_file ... ok
+test capture_rejects_an_existing_destination_with_a_different_id ... ok
+test complete_does_not_publish_when_the_event_store_is_unavailable ... ok
+test capture_rejects_a_stale_project_revision ... ok
+test capture_rejects_a_symlinked_tasks_directory ... ok
+test complete_rejects_a_new_cycle_before_writing ... ok
+test complete_does_not_overwrite_a_human_body_edit ... ok
+test complete_rechecks_prerequisites_even_with_a_current_unit_revision ... ok
+test complete_preserves_block_scalar_indicator_comment ... ok
+test complete_inserts_missing_status_without_editing_the_body ... ok
+test complete_rejects_a_symlinked_work_unit ... ok
+test capture_rejects_duplicate_ids_across_document_kinds ... ok
+test complete_rejects_shared_status_anchors_without_changing_extra_metadata ... ok
+test complete_preserves_flow_mapping_and_status_alias_definition ... ok
+test dependency_edit_preserves_crlf_comments_and_markdown_and_checks_revisions ... ok
+test create_events_atomic_rejects_conflicts_before_publishing_anything ... ok
+test create_project_checks_uuid_and_directory_without_overwriting ... ok
+test create_event_rejects_a_duplicate_uuid_without_replacing_bytes ... ok
+test dependency_edit_rejects_invalid_edges_and_cycles_without_writing ... ok
+test complete_changes_only_status_and_unblocks_dependents ... ok
+test create_reminder_allows_an_unassociated_reminder ... ok
+test recurring_date_event_includes_a_continuation_from_before_the_window ... ok
+test recurring_date_event_preserves_interval_and_full_spans_at_window_edges ... ok
+test native_work_item_field_validation_reuses_the_typed_storage_rules ... ok
+test create_event_publishes_a_valid_calendar_document_atomically ... ok
+test setting_the_existing_deadline_is_a_byte_exact_noop ... ok
+test create_events_atomic_publishes_all_events_and_preserves_existing_bytes ... ok
+test property_patch_rejects_invalid_native_plan_and_archived_changes ... ok
+test time_block_rejects_stale_edits_and_shared_sequence_anchors ... ok
+test time_block_preserves_existing_blocks_comments_and_crlf_body ... ok
+test rejected_evidence_completion_never_publishes_the_status_edit ... ok
+test time_block_checks_the_current_dag_before_writing ... ok
+test deadline_updates_and_clears_project_task_and_work_unit_with_revision_checks ... ok
+test standalone_work_item_coexists_without_rewriting_v1_and_reopens_by_uuid ... ok
+test create_reminder_publishes_valid_targeted_markdown_and_rejects_bad_ids_or_targets ... ok
+test vault_rejects_a_recurring_task_occurrence_with_an_unstable_id ... ok
+test scoped_work_item_checks_target_revision_and_confirms_only_an_exact_retry ... ok
+test complete_appends_evidence_once_and_preserves_existing_markdown ... ok
+test completed_work_item_can_only_change_to_satisfied_prerequisites ... ok
+test vault_rejects_malformed_workflow_revisions_and_evidence ... ok
+test time_block_adds_missing_and_appends_to_existing_flow_sequences ... ok
+test property_patch_is_atomic_and_preserves_legacy_work_unit_data ... ok
+test workflow_binding_round_trips_with_stale_and_noop_checks ... ok
+test competing_completions_use_the_revision_under_the_same_lock ... ok
+test vault_rejects_recurring_events_with_mismatched_anchors ... ok
+test inbox_capture_and_triage_preserve_content_and_use_revisions ... ok
+test invalid_work_item_placement_is_never_published ... ok
+test work_item_snapshot_rejects_mixed_schema_parent_cycles_and_invalid_legacy_parents ... ok
+test create_work_unit_checks_parent_revision_and_candidate_dag ... ok
+test recurring_task_occurrences_have_stable_ids_and_retry_without_resetting_state ... ok
+test work_item_status_vocabulary_and_legacy_projections_are_exact ... ok
+test work_item_status_edit_handles_flow_and_block_scalars ... ok
+test work_item_dependency_validation_rejects_invalid_targets_self_edges_and_cycles ... ok
+test work_item_status_is_revision_checked_and_preserves_markdown_on_correction ... ok
+test work_item_readiness_tracks_mixed_prerequisites_without_state_cascades ... ok
+test work_item_planning_edits_hand_written_values_and_preserves_other_bytes ... ok
+test native_dependency_edits_preserve_hierarchy_and_legacy_sources_and_facts ... ok
+test recursive_work_items_inherit_scope_and_leave_legacy_dependencies_and_states_alone ... ok
+
+test result: ok. 63 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.13s
+
+     Running tests/reminders.rs (target/debug/build/mcbtodo-vault/52d6e469b810bdf4/out/reminders-52d6e469b810bdf4)
+
+running 2 tests
+test validates_targets_and_suppresses_reminders_for_closed_work ... ok
+test rejects_invalid_rules_and_duplicate_vault_ids ... ok
+
+test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.01s
+
+     Running unittests src/main.rs (target/debug/build/mcbtodo-worker/72c6586aca4c062c/out/mcbtodo_worker-72c6586aca4c062c)
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running tests/process_protocol.rs (target/debug/build/mcbtodo-worker/9bc2c5b11c49a915/out/process_protocol-9bc2c5b11c49a915)
+
+running 3 tests
+test worker_waits_for_start_and_cancels_before_execution ... ok
+test worker_rejects_a_malformed_prepare_frame_before_readiness ... ok
+test worker_reports_only_uncertainty_after_cancelling_a_dispatched_agent ... ok
+
+test result: ok. 3 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.03s
+
+     Running unittests src/lib.rs (target/debug/build/mcbtodo-workflow/a06bb79ed988e018/out/mcbtodo_workflow-a06bb79ed988e018)
+
+running 6 tests
+test publication::tests::v1_snapshots_require_v1_compiler_semantics ... ok
+test action::tests::compiler_rejects_inconsistent_registry_contracts ... ok
+test simulate::tests::job_reports_script_contract_and_checks_typed_outcomes ... ok
+test simulate::tests::resume_rejects_tampered_history_before_dispatch ... ok
+test simulate::tests::resumed_join_still_blocks_on_a_persisted_blocked_predecessor ... ok
+test simulate::tests::resuming_from_serialized_steps_matches_fixture_simulation ... ok
+
+test result: ok. 6 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.01s
+
+     Running tests/publication.rs (target/debug/build/mcbtodo-workflow/bcc85c88ded58f03/out/publication-bcc85c88ded58f03)
+
+running 18 tests
+test malformed_hashes_are_rejected_before_lookup ... ok
+test workflow_draft_rejects_missing_or_unexpected_sources ... ok
+test script_symlink_cannot_escape_the_graph_directory ... ok
+test draft_limits_script_bytes ... ok
+test missing_script_leaves_no_revision ... ok
+test captured_snapshot_publishes_exact_bytes_after_draft_files_change ... ok
+test invalid_graph_leaves_no_revision ... ok
+test unversioned_actions_keep_the_v1_envelope_bytes ... ok
+test corrupt_revision_is_rejected_and_cannot_be_overwritten_by_publish ... ok
+test publishing_a_deserialized_snapshot_revalidates_source_paths ... ok
+test unknown_actions_versions_and_invalid_port_types_fail_publication ... ok
+test concurrent_publishers_of_identical_content_share_one_revision ... ok
+test executable_input_is_required_and_pinned_in_the_publication ... ok
+test comment_and_script_edits_each_create_a_distinct_revision ... ok
+test published_revision_loads_the_exact_bytes_after_the_draft_is_deleted ... ok
+test registered_action_revision_replays_the_captured_history ... ok
+test explicit_action_round_trips_through_draft_and_revision_store ... ok
+test content_valid_hash_does_not_admit_a_mismatched_action_manifest ... ok
+
+test result: ok. 18 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.03s
+
+     Running tests/schedule.rs (target/debug/build/mcbtodo-workflow/c3dea379af1d3fbd/out/schedule-c3dea379af1d3fbd)
+
+running 17 tests
+test cron_skips_a_whole_deleted_civil_date ... ok
+test cron_fold_can_run_earlier_later_or_twice ... ok
+test cron_handles_sunday_aliases_wildcard_day_fields_and_leap_days ... ok
+test clock_trigger_validates_replay_bounds_and_rejects_event_triggers ... ok
+test historical_subminute_offsets_preserve_the_local_cron_minute ... ok
+test cron_orders_the_second_fold_pass_by_utc ... ok
+test interval_handles_leap_second_cursors_on_its_posix_timeline ... ok
+test date_only_once_uses_midnight_in_its_iana_zone ... ok
+test interval_needs_a_positive_period ... ok
+test cron_trigger_validates_raw_inputs_and_maps_both_fold_occurrences ... ok
+test cron_skips_the_spring_gap ... ok
+test intervals_are_fixed_rate_and_include_the_anchor ... ok
+test once_occurs_only_inside_the_open_closed_window ... ok
+test interval_recovers_a_large_backlog_with_a_bounded_result ... ok
+test cron_supports_ranges_lists_steps_names_and_day_field_or ... ok
+test cron_rejects_invalid_or_impossible_fields ... ok
+test dense_cron_counts_decades_of_missed_minutes_and_keeps_a_short_tail ... ok
+
+test result: ok. 17 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.23s
+
+     Running tests/workflow.rs (target/debug/build/mcbtodo-workflow/9c4d1dfee2e92d4f/out/workflow-9c4d1dfee2e92d4f)
+
+running 12 tests
+test joins_ignore_unchosen_branches_but_block_on_unhandled_failure ... ok
+test approval_shows_the_exact_bound_task_and_escapes_untrusted_text ... ok
+test a_parallel_branch_cannot_supply_task_data_without_preceding_each_approval ... ok
+test invalid_task_targets_fail_before_approval ... ok
+test fixture_rejects_bad_outputs_and_missing_active_results ... ok
+test approval_must_directly_guard_an_agent_descended_write ... ok
+test agent_paths_to_vault_writes_require_a_subsequent_approved_edge ... ok
+test sample_traces_pass_failed_check_and_technical_failure ... ok
+test parsing_rejects_unknown_fields_versions_duplicate_ids_and_unsafe_paths ... ok
+test revision_is_stable_under_reordering_and_depends_on_script_bytes ... ok
+test new_actions_require_explicit_versions_and_type_checked_bindings ... ok
+test compiler_rejects_bad_references_cycles_branches_types_and_capabilities ... ok
+
+test result: ok. 12 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.05s
+
+     Running unittests src/main.rs (target/debug/build/mcbtodo-xtask/0ee8ad07f377b896/out/xtask-0ee8ad07f377b896)
+
+running 5 tests
+test smoke::packaged_worker_failure_requires_the_expected_script_exit ... ok
+test agents::tests::selects_explicit_override_then_session_then_installed_or_generic ... ok
+test smoke::terminal_markers_follow_cursor_updates_and_current_screen ... ok
+test agents::tests::auto_run_skips_active_harnesses_missing_from_path ... ok
+test agents::tests::pinned_remote_requires_hash_and_cached_bytes_are_rechecked_offline ... ok
+
+test result: ok. 5 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.03s
+
+     Running tests/agents.rs (target/debug/build/mcbtodo-xtask/d46e4022266c1395/out/agents-d46e4022266c1395)
+
+running 12 tests
+test validate_checks_remote_pin_format_without_fetching ... ok
+test validate_rejects_missing_generic_fallback ... ok
+test validate_accepts_the_bundled_registry ... ok
+test validate_rejects_unknown_and_duplicate_auto_order_entries ... ok
+test validate_rejects_missing_or_stale_workflow_index_links ... ok
+test validate_rejects_missing_default_workflow ... ok
+test validate_rejects_a_missing_or_invalid_repository_entrypoint ... ok
+test validate_rejects_missing_and_escaping_local_sources ... ok
+test validate_rejects_remote_sources_without_https_markdown_and_lowercase_sha256 ... ok
+test remote_selection_fetches_only_online_and_reuses_verified_bytes_offline ... ok
+test run_from_a_member_delivers_the_selected_context_and_task_to_the_client ... ok
+test bundled_registry_prepares_every_harness_and_workflow_on_a_cold_offline_home ... ok
+
+test result: ok. 12 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.50s
+
+   Doc-tests mcbtodo_agent_codex
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+   Doc-tests mcbtodo_application
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+   Doc-tests mcbtodo_client
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+   Doc-tests mcbtodo_domain
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+   Doc-tests mcbtodo_execution
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+   Doc-tests mcbtodo_platform
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+   Doc-tests mcbtodo_plugin
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+   Doc-tests mcbtodo_ports
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+   Doc-tests mcbtodo_protocol
+
+running 1 test
+test crates/protocol/src/client.rs - client::request (line 22) - compile ... ok
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+all doctests ran in 0.43s; merged doctests compilation took 0.42s
+   Doc-tests mcbtodo_storage_sqlite
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+   Doc-tests mcbtodo_tui
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+   Doc-tests mcbtodo_vault
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+   Doc-tests mcbtodo_workflow
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+exit=0
++ env CARGO_TARGET_DIR=/home/example/orca/workspaces/mcbtodo/phase8-linux-install/target/linux-install-replay/8518291289b79f4d3c6bf3c532b9f57cc331598a/source-candidate/target cargo run --offline --locked -- --vault examples/vault --timezone Asia/Shanghai validate
+   Compiling rustix v1.1.6
+   Compiling tempfile v3.27.0
+   Compiling crossterm v0.29.0
+   Compiling mcbtodo-agent-codex v0.1.0 (/home/example/orca/workspaces/mcbtodo/phase8-linux-install/target/linux-install-replay/8518291289b79f4d3c6bf3c532b9f57cc331598a/source-candidate/crates/agent-codex)
+   Compiling mcbtodo-platform v0.1.0 (/home/example/orca/workspaces/mcbtodo/phase8-linux-install/target/linux-install-replay/8518291289b79f4d3c6bf3c532b9f57cc331598a/source-candidate/crates/platform)
+   Compiling ratatui-crossterm v0.1.2
+   Compiling ratatui v0.30.2
+   Compiling mcbtodo-storage-sqlite v0.1.0 (/home/example/orca/workspaces/mcbtodo/phase8-linux-install/target/linux-install-replay/8518291289b79f4d3c6bf3c532b9f57cc331598a/source-candidate/crates/storage-sqlite)
+   Compiling mcbtodo-protocol v0.1.0 (/home/example/orca/workspaces/mcbtodo/phase8-linux-install/target/linux-install-replay/8518291289b79f4d3c6bf3c532b9f57cc331598a/source-candidate/crates/protocol)
+   Compiling mcbtodo-execution v0.1.0 (/home/example/orca/workspaces/mcbtodo/phase8-linux-install/target/linux-install-replay/8518291289b79f4d3c6bf3c532b9f57cc331598a/source-candidate/crates/execution)
+   Compiling mcbtodo-vault v0.1.0 (/home/example/orca/workspaces/mcbtodo/phase8-linux-install/target/linux-install-replay/8518291289b79f4d3c6bf3c532b9f57cc331598a/source-candidate/crates/vault)
+   Compiling mcbtodo-application v0.1.0 (/home/example/orca/workspaces/mcbtodo/phase8-linux-install/target/linux-install-replay/8518291289b79f4d3c6bf3c532b9f57cc331598a/source-candidate/crates/application)
+   Compiling mcbtodo-client v0.1.0 (/home/example/orca/workspaces/mcbtodo/phase8-linux-install/target/linux-install-replay/8518291289b79f4d3c6bf3c532b9f57cc331598a/source-candidate/crates/client)
+   Compiling mcbtodo-tui v0.1.0 (/home/example/orca/workspaces/mcbtodo/phase8-linux-install/target/linux-install-replay/8518291289b79f4d3c6bf3c532b9f57cc331598a/source-candidate/crates/tui)
+   Compiling mcbtodo v0.1.0 (/home/example/orca/workspaces/mcbtodo/phase8-linux-install/target/linux-install-replay/8518291289b79f4d3c6bf3c532b9f57cc331598a/source-candidate/apps/mcbtodo)
+    Finished `dev` profile [unoptimized + debuginfo] target(s) in 13.26s
+     Running `target/debug/mcbtodo --vault examples/vault --timezone Asia/Shanghai validate`
+Vault is valid (Asia/Shanghai)
+exit=0
++ sha256sum /home/example/orca/workspaces/mcbtodo/phase8-linux-install/target/linux-install-replay/8518291289b79f4d3c6bf3c532b9f57cc331598a/artifacts/candidate/mcbtodo-linux-aarch64.tar.gz
+bfc4bf5a5beacf7f01feacb07d59f5f8f3f3acbb54d4595ed3de8eabfa643f1a  /home/example/orca/workspaces/mcbtodo/phase8-linux-install/target/linux-install-replay/8518291289b79f4d3c6bf3c532b9f57cc331598a/artifacts/candidate/mcbtodo-linux-aarch64.tar.gz
+exit=0
++ sha256sum -c mcbtodo-linux-aarch64.tar.gz.sha256
+mcbtodo-linux-aarch64.tar.gz: OK
+exit=0
++ tar -tvzf /home/example/orca/workspaces/mcbtodo/phase8-linux-install/target/linux-install-replay/8518291289b79f4d3c6bf3c532b9f57cc331598a/artifacts/candidate/mcbtodo-linux-aarch64.tar.gz
+drwxr-xr-x example/example 0 2026-11-29 12:43 usr/
+drwxr-xr-x example/example 0 2026-11-29 12:43 usr/share/
+drwxr-xr-x example/example 0 2026-11-29 12:43 usr/share/licenses/
+drwxr-xr-x example/example 0 2026-11-29 12:43 usr/share/licenses/mcbtodo/
+-rw-r--r-- example/example 10280 2026-11-29 12:43 usr/share/licenses/mcbtodo/LICENSE
+drwxr-xr-x example/example     0 2026-11-29 12:43 usr/lib/
+drwxr-xr-x example/example     0 2026-11-29 12:43 usr/lib/systemd/
+drwxr-xr-x example/example     0 2026-11-29 12:43 usr/lib/systemd/user/
+-rw-r--r-- example/example   198 2026-11-29 12:43 usr/lib/systemd/user/mcbtodo-daemon.service
+drwxr-xr-x example/example     0 2026-11-29 12:43 usr/bin/
+-rwxr-xr-x example/example 2478040 2026-11-29 12:43 usr/bin/mcbtodo-worker
+-rwxr-xr-x example/example 14004864 2026-11-29 12:43 usr/bin/mcbtodo-daemon
+-rwxr-xr-x example/example 20555824 2026-11-29 12:43 usr/bin/mcbtodo
+exit=0
++ test -z ''
+exit=0
++ diff -u /dev/fd/63 /dev/fd/62
+exit=0
++ mkdir /tmp/mcbtodo-i.g5IMwHYb/verify-archive
+exit=0
++ tar -xzf /home/example/orca/workspaces/mcbtodo/phase8-linux-install/target/linux-install-replay/8518291289b79f4d3c6bf3c532b9f57cc331598a/artifacts/candidate/mcbtodo-linux-aarch64.tar.gz -C /tmp/mcbtodo-i.g5IMwHYb/verify-archive
+exit=0
++ diff -u /dev/fd/63 /dev/fd/62
+exit=0
++ test 755 = 755
+exit=0
++ test -f /tmp/mcbtodo-i.g5IMwHYb/verify-archive/usr/bin/mcbtodo
+exit=0
++ test \! -L /tmp/mcbtodo-i.g5IMwHYb/verify-archive/usr/bin/mcbtodo
+exit=0
++ file /tmp/mcbtodo-i.g5IMwHYb/verify-archive/usr/bin/mcbtodo
+/tmp/mcbtodo-i.g5IMwHYb/verify-archive/usr/bin/mcbtodo: ELF 64-bit LSB pie executable, ARM aarch64, version 1 (SYSV), dynamically linked, interpreter /lib/ld-linux-aarch64.so.1, BuildID[sha1]=879ab2cbaad6ba598e6ed2e4e003844ad8842998, for GNU/Linux 3.7.0, not stripped
+exit=0
++ sha256sum /tmp/mcbtodo-i.g5IMwHYb/verify-archive/usr/bin/mcbtodo
+30933253dd78edc2da7605fcd512bc38be4700b605db9f6254b976dfd37d4ac6  /tmp/mcbtodo-i.g5IMwHYb/verify-archive/usr/bin/mcbtodo
+exit=0
++ test 755 = 755
+exit=0
++ test -f /tmp/mcbtodo-i.g5IMwHYb/verify-archive/usr/bin/mcbtodo-daemon
+exit=0
++ test \! -L /tmp/mcbtodo-i.g5IMwHYb/verify-archive/usr/bin/mcbtodo-daemon
+exit=0
++ file /tmp/mcbtodo-i.g5IMwHYb/verify-archive/usr/bin/mcbtodo-daemon
+/tmp/mcbtodo-i.g5IMwHYb/verify-archive/usr/bin/mcbtodo-daemon: ELF 64-bit LSB pie executable, ARM aarch64, version 1 (SYSV), dynamically linked, interpreter /lib/ld-linux-aarch64.so.1, BuildID[sha1]=bc736ca0db29c7df96e0182b87e71ae2a6704cb9, for GNU/Linux 3.7.0, not stripped
+exit=0
++ sha256sum /tmp/mcbtodo-i.g5IMwHYb/verify-archive/usr/bin/mcbtodo-daemon
+82c9715badddde119fd67175f92fcb705acbf6ab8ef807c8d96ed953884b779b  /tmp/mcbtodo-i.g5IMwHYb/verify-archive/usr/bin/mcbtodo-daemon
+exit=0
++ test 755 = 755
+exit=0
++ test -f /tmp/mcbtodo-i.g5IMwHYb/verify-archive/usr/bin/mcbtodo-worker
+exit=0
++ test \! -L /tmp/mcbtodo-i.g5IMwHYb/verify-archive/usr/bin/mcbtodo-worker
+exit=0
++ file /tmp/mcbtodo-i.g5IMwHYb/verify-archive/usr/bin/mcbtodo-worker
+/tmp/mcbtodo-i.g5IMwHYb/verify-archive/usr/bin/mcbtodo-worker: ELF 64-bit LSB pie executable, ARM aarch64, version 1 (SYSV), dynamically linked, interpreter /lib/ld-linux-aarch64.so.1, BuildID[sha1]=90c20570e1ea9871a4ce731dacab81433d764f99, for GNU/Linux 3.7.0, not stripped
+exit=0
++ sha256sum /tmp/mcbtodo-i.g5IMwHYb/verify-archive/usr/bin/mcbtodo-worker
+654f41ea75db6215a2f58a60dbf4b9ca2608774073fb9637aea408c7a13ff95f  /tmp/mcbtodo-i.g5IMwHYb/verify-archive/usr/bin/mcbtodo-worker
+exit=0
++ sha256sum -c /home/example/orca/workspaces/mcbtodo/phase8-linux-install/target/linux-install-replay/8518291289b79f4d3c6bf3c532b9f57cc331598a/artifacts/candidate/binaries.sha256
+mcbtodo: OK
+mcbtodo-daemon: OK
+mcbtodo-worker: OK
+exit=0
++ cmp /home/example/orca/workspaces/mcbtodo/phase8-linux-install/target/linux-install-replay/8518291289b79f4d3c6bf3c532b9f57cc331598a/source-candidate/LICENSE /tmp/mcbtodo-i.g5IMwHYb/verify-archive/usr/share/licenses/mcbtodo/LICENSE
+exit=0
++ cmp /home/example/orca/workspaces/mcbtodo/phase8-linux-install/target/linux-install-replay/8518291289b79f4d3c6bf3c532b9f57cc331598a/source-candidate/apps/mcbtodo-daemon/assets/mcbtodo-daemon.service /tmp/mcbtodo-i.g5IMwHYb/verify-archive/usr/lib/systemd/user/mcbtodo-daemon.service
+exit=0
++ test 644 = 644
+exit=0
++ test 644 = 644
+exit=0
++ grep -Fx unowned\ archive\ sentinel /tmp/mcbtodo-i.g5IMwHYb/verify-archive/keep.txt
+unowned archive sentinel
+exit=0
++ env CARGO_TARGET_DIR=/home/example/orca/workspaces/mcbtodo/phase8-linux-install/target/linux-install-replay/8518291289b79f4d3c6bf3c532b9f57cc331598a/source-candidate/target cargo xtask smoke --bin-dir /tmp/mcbtodo-i.g5IMwHYb/verify-archive/usr/bin --sandbox
+    Finished `dev` profile [unoptimized + debuginfo] target(s) in 0.03s
+     Running `target/debug/xtask smoke --bin-dir /tmp/mcbtodo-i.g5IMwHYb/verify-archive/usr/bin --sandbox`
+Proposal review passed for "a" with a change after showing detail
+Proposal review passed for ":proposal approve\r" with a change after showing detail
+Proposal review passed for "a" with a change during confirmation
+Proposal review passed for ":proposal approve\r" with a change during confirmation
+Proposal review passed for "x" with a change after showing detail
+Proposal review passed for ":proposal reject\r" with a change after showing detail
+Proposal refresh failure and UUID focus recovery passed
+Applying workflow review passed in the normal terminal
+Applying workflow review passed in the compact terminal
+Historical workflow 8d5ddf699a28efec6810f26b71b2aa6cb0b665d0b8be6dbcf3a60b5f750465a9 preserved its run, WorkUnit Evidence, completion and proposal
+mcbtodo ["workflow", "publish", "/tmp/mcbtodo-i.g5IMwHYb/tmp/.tmpbZ7dUL/graph.yaml"] rejected as expected (exit status: 1)
+mcbtodo ["workflow", "run", "ea3c01ff81cadb769fae9f8db514d6e9c0f1de25ab7be06c58fad0cdb5c3d47b", "--run-id", "6ed3d663-628e-4c56-a748-48610cd119ef"] rejected as expected (exit status: 1)
+mcbtodo ["workflow", "inspect", "6ed3d663-628e-4c56-a748-48610cd119ef"] rejected as expected (exit status: 1)
+Action Registry CLI smoke passed for revision 5d5dcde33fa5533350f38e66d84c8903bdaf91bd06f72cfc265ba7586af50ef7
+Action extension trace {"artifact":"# Project check\nFound Rust OS ✓\n","run":{"current_node":null,"detail":null,"due_at":null,"id":"40000000-0000-4000-8000-000000000036","revision":"88a816290a13381cada0292d6f3f25cdc4e4322a1f288fcb43df151ebe635953","schedule_id":null,"state":"succeeded","step_count":5},"steps":[{"artifact":null,"trace":{"inputs":{"project_id":"10000000-0000-4000-8000-000000000001"},"node":"lookup","outcome":"success","outputs":{"exists":true},"reason":"succeeded","status":"succeeded"}},{"artifact":null,"trace":{"inputs":{"value":true},"node":"found","outcome":"true","outputs":{},"reason":"evaluated scalar equality","status":"succeeded"}},{"artifact":null,"trace":{"inputs":{},"node":"missing","outcome":null,"outputs":{},"reason":"no active incoming edge","status":"skipped"}},{"artifact":null,"trace":{"inputs":{"left":"# Project check\n","right":"Found Rust OS ✓\n"},"node":"render","outcome":"success","outputs":{"text":"# Project check\nFound Rust OS ✓\n"},"reason":"succeeded","status":"succeeded"}},{"artifact":{"media_type":"text/markdown","sha256":"66502e335473503985ba3e3fb03cdee774962ed3c619fe97dda99379480a0bdd","size_bytes":34},"trace":{"inputs":{"summary":"# Project check\nFound Rust OS ✓\n"},"node":"report","outcome":"success","outputs":{},"reason":"succeeded","status":"succeeded"}}]}
+Action extensions passed for revision 88a816290a13381cada0292d6f3f25cdc4e4322a1f288fcb43df151ebe635953, including replay after restart
+Vault journey preserved Inbox 60000000-0000-4000-8000-000000000021, Task 066286fa-8aac-5a97-8d11-9567a6c2fb99 and applied/rejected/Applying proposals
+explicit Vault: reopened Independent from TUI UUID 4511dfd5-8210-4e2b-9713-36ebc4336eeb revision "d2b9c246bce4f7a49362f4531f4d1d4f8404f937d051e4ca24113e17690bbda4"
+explicit Vault: reopened Independent from CLI UUID cf5a3db4-efaf-44fd-9238-d00aea4cec01 revision "aa621c3768127ec3616af640ee8429bec6380f874cc9ad82d4a568bfd2c02037"
+explicit Vault: CLI/TUI recursive capture and UUID reopen at depth 6 passed, 10 original Markdown files byte-exact
+explicit Vault: completed rejected with exit Some(1): blocked
+explicit Vault: cancelled rejected with exit Some(1): revision
+explicit Vault: cancelled rejected with exit Some(1): transition
+explicit Vault: lifecycle CLI and PTY passed with persisted UUIDs, revisions and readiness
+explicit Vault: ["vault", "set-work-item-estimate", "--id", "cf5a3db4-efaf-44fd-9238-d00aea4cec01", "--revision", "bf395d56b9b4d14bae5cfabcf398766cc86bff7e1890232feac9a47da258225c"] ["--minutes", "0"] exit Some(2)
+explicit Vault: ["vault", "set-work-item-estimate", "--id", "cf5a3db4-efaf-44fd-9238-d00aea4cec01", "--revision", "bf395d56b9b4d14bae5cfabcf398766cc86bff7e1890232feac9a47da258225c"] ["--minutes", "45"] exit Some(0)
+explicit Vault: ["vault", "clear-work-item-estimate", "--id", "cf5a3db4-efaf-44fd-9238-d00aea4cec01", "--revision", "bf395d56b9b4d14bae5cfabcf398766cc86bff7e1890232feac9a47da258225c"] [] exit Some(1)
+explicit Vault: ["vault", "set-work-item-estimate", "--id", "cf5a3db4-efaf-44fd-9238-d00aea4cec01", "--revision", "8cdce52c17cf598afeb706aa84741fc5d067c3204d77f4624bddb080e9aa0b7f"] ["--minutes", "45"] exit Some(0)
+explicit Vault: ["vault", "set-work-item-plan", "--id", "cf5a3db4-efaf-44fd-9238-d00aea4cec01", "--revision", "8cdce52c17cf598afeb706aa84741fc5d067c3204d77f4624bddb080e9aa0b7f"] ["--start", "2026-11-20T16:00:00Z", "--end", "2026-11-20T15:00:00Z"] exit Some(1)
+explicit Vault: ["vault", "set-work-item-plan", "--id", "cf5a3db4-efaf-44fd-9238-d00aea4cec01", "--revision", "8cdce52c17cf598afeb706aa84741fc5d067c3204d77f4624bddb080e9aa0b7f"] ["--start", "2026-11-20T15:00:00+08:00", "--end", "2026-11-20T16:00:00Z"] exit Some(1)
+explicit Vault: ["vault", "set-work-item-plan", "--id", "cf5a3db4-efaf-44fd-9238-d00aea4cec01", "--revision", "8cdce52c17cf598afeb706aa84741fc5d067c3204d77f4624bddb080e9aa0b7f"] ["--start", "2026-11-20T15:00:00Z", "--end", "2026-11-20T16:00:00Z"] exit Some(0)
+explicit Vault: ["vault", "work-item-evidence", "--id", "cf5a3db4-efaf-44fd-9238-d00aea4cec01"] exit Some(0)
+explicit Vault: ["vault", "work-item-evidence", "--id", "30000000-0000-4000-8000-000000000002"] exit Some(0)
+explicit Vault: ["vault", "work-item-evidence", "--id", "20000000-0000-4000-8000-000000000001"] exit Some(0)
+explicit Vault: ["vault", "work-item-evidence", "--id", "cf5a3db4-efaf-44fd-9238-d00aea4cec01"] exit Some(0)
+explicit Vault: ["vault", "work-item-evidence", "--id", "30000000-0000-4000-8000-000000000002"] exit Some(0)
+explicit Vault: ["vault", "set-work-item-plan", "--id", "cf5a3db4-efaf-44fd-9238-d00aea4cec01", "--revision", "921d13dcd478d2a0e677e0dca3a4eeae674db18af12137c464145c488188461d"] ["--start", "2026-11-20T15:00:00Z", "--end", "2026-11-20T16:00:00Z"] exit Some(0)
+explicit Vault: WorkItem planning and Evidence CLI/PTY passed (PTY exit 0), v1 bytes preserved
+mcbtodo-daemon: Vault reload rejected; retaining last valid snapshot: loading Vault at /tmp/mcbtodo-i.g5IMwHYb/tmp/.tmpyseslD/home/.mcbtodo/vault: parsing /tmp/mcbtodo-i.g5IMwHYb/tmp/.tmpyseslD/home/.mcbtodo/vault/projects/watch-smoke/project.md: expected opening --- on line 1
+mcbtodo-daemon: loading outline: parsing /tmp/mcbtodo-i.g5IMwHYb/tmp/.tmpyseslD/home/.mcbtodo/vault/projects/watch-smoke/project.md: expected opening --- on line 1
+mcbtodo-daemon: sending response: IPC I/O error: Broken pipe (os error 32)
+Error: timed out waiting for run 7fe2490d-4dce-4ade-8bc6-c542c77fa21e to become succeeded
+exit=1
+repository_checks_exit=1
