@@ -183,7 +183,8 @@ fn relay(
     arm: &AtomicBool,
 ) -> Result<()> {
     let request = wire::read::<Request>(&mut client)?;
-    let gated = matches!(request, Request::Outline { .. }) && arm.swap(false, Ordering::SeqCst);
+    // The interactive outline refreshes through the combined views request.
+    let gated = matches!(request, Request::Views { .. }) && arm.swap(false, Ordering::SeqCst);
     let mut upstream = UnixStream::connect(upstream)?;
     wire::write(&mut upstream, &request)?;
     if gated {
@@ -432,25 +433,22 @@ fn release_pty_latency() -> Result<()> {
             pty.quiet(Duration::from_millis(150))?;
             for trial in 0..WARMUP + per_session {
                 relay.arm.store(true, Ordering::SeqCst);
-                let setup = (|| -> Result<Gate> {
-                    pty.master.write_all(b"r")?;
-                    pty.require(LOADING)?;
-                    Ok(relay.gates.recv_timeout(SETUP_BUDGET)?)
-                })();
-                let (gate, error) = match setup {
-                    Ok(gate) => (Some(gate), None),
-                    Err(error) => (None, Some(error.to_string())),
-                };
+                pty.master.write_all(b"r")?;
+                pty.require(LOADING)?;
+                let gate = relay
+                    .gates
+                    .recv_timeout(SETUP_BUDGET)
+                    .context("intercepting the outline refresh through Views")?;
                 let opened = sample(
                     &mut log,
                     &mut pty,
                     (session, trial),
                     &PENDING,
-                    gate.as_ref(),
-                    error,
+                    Some(&gate),
+                    None,
                 )?;
                 let mut refreshed = false;
-                if let Some(gate) = gate.filter(|_| opened) {
+                if opened {
                     pty.master.write_all(b"\x1b")?;
                     pty.require(LOADING)?;
                     let start = Instant::now();
@@ -463,6 +461,8 @@ fn release_pty_latency() -> Result<()> {
                         "release_to_outline",
                         start,
                     )?;
+                } else {
+                    drop(gate.release);
                 }
                 if !refreshed {
                     relay.arm.store(false, Ordering::SeqCst);

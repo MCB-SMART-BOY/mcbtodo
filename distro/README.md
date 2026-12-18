@@ -11,7 +11,7 @@ From a checkout at an approved release tag with no tracked changes, run the
 source archive helper with the matching version:
 
 ```sh
-distro/release/create-source-archive.sh 0.2.1
+distro/release/create-source-archive.sh 0.2.2
 ```
 
 The helper archives the tag's `Cargo.toml`, `Cargo.lock`, `LICENSE`,

@@ -695,9 +695,9 @@ pub fn with_settled_read<T>(root: &Path, read: impl FnOnce() -> T) -> Result<T, 
     verify_read_lock(&path, lock.as_ref())?;
     if let Some(lock) = &lock {
         let current = fs::symlink_metadata(path.join(".mcbtodo-vault.lock")).ok();
-        if !current
-            .is_some_and(|m| m.is_file() && Some(identity(m)) == lock.metadata().ok().map(identity))
-        {
+        if !current.is_some_and(|m| {
+            m.is_file() && Some(identity(m)) == lock.0.metadata().ok().map(identity)
+        }) {
             return Err(ProjectionError::new(
                 codes::UNSTABLE_VAULT,
                 "Vault lock changed during cached read",
@@ -812,9 +812,24 @@ fn canonical_uuid(value: &str) -> Option<Id> {
     (parsed.to_string() == value).then_some(parsed)
 }
 
+// A concurrent fork may retain the open file description until exec.
+// Release at the read boundary even if a duplicate descriptor still exists,
+// just as the exclusive WriterLock does.
+#[derive(Debug)]
+pub(super) struct ReadLock(File);
+
+impl Drop for ReadLock {
+    fn drop(&mut self) {
+        let _ = self.0.unlock();
+    }
+}
+
 // A writer may have created the first lock while an unlocked reader was
 // scanning. Never wait for it while holding a session mutex.
-pub(super) fn verify_read_lock(root: &Path, lock: Option<&File>) -> Result<(), ProjectionError> {
+pub(super) fn verify_read_lock(
+    root: &Path,
+    lock: Option<&ReadLock>,
+) -> Result<(), ProjectionError> {
     if lock.is_none() {
         let path = root.join(".mcbtodo-vault.lock");
         match fs::symlink_metadata(&path) {
@@ -830,17 +845,17 @@ pub(super) fn verify_read_lock(root: &Path, lock: Option<&File>) -> Result<(), P
     Ok(())
 }
 
-pub(super) fn acquire_existing_read_lock(root: &Path) -> Result<Option<File>, ProjectionError> {
+pub(super) fn acquire_existing_read_lock(root: &Path) -> Result<Option<ReadLock>, ProjectionError> {
     read_lock(root, true)
 }
 
-pub(super) fn read_lock(root: &Path, wait: bool) -> Result<Option<File>, ProjectionError> {
+pub(super) fn read_lock(root: &Path, wait: bool) -> Result<Option<ReadLock>, ProjectionError> {
     let lock = existing_lock(root, wait)?;
     crate::persistence::require_settled(root).map_err(classify_vault_load_error)?;
     Ok(lock)
 }
 
-fn existing_lock(root: &Path, wait: bool) -> Result<Option<File>, ProjectionError> {
+fn existing_lock(root: &Path, wait: bool) -> Result<Option<ReadLock>, ProjectionError> {
     let path = root.join(".mcbtodo-vault.lock");
     let metadata = match fs::symlink_metadata(&path) {
         Ok(metadata) => metadata,
@@ -880,7 +895,7 @@ fn existing_lock(root: &Path, wait: bool) -> Result<Option<File>, ProjectionErro
     .map_err(|error| {
         ProjectionError::io(codes::VAULT_LOCK_FAILED, "locking Vault", &path, error)
     })?;
-    Ok(Some(file))
+    Ok(Some(ReadLock(file)))
 }
 
 pub(super) fn load_stable_with(
@@ -1630,6 +1645,26 @@ mod tests {
         .unwrap_err();
         assert_eq!(calls, 6);
         assert_eq!(error.code(), codes::UNSTABLE_VAULT);
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn reader_release_does_not_wait_for_an_inherited_descriptor() -> Result<()> {
+        let root = fixture_vault();
+        drop(crate::persistence::try_lock(root.path())?);
+        for wait in [false, true] {
+            let held = read_lock(root.path(), wait)?.unwrap();
+            let inherited = held.0.try_clone()?;
+            let blocked = crate::persistence::try_lock(root.path()).unwrap_err();
+            assert_eq!(
+                blocked.downcast_ref::<io::Error>().map(io::Error::kind),
+                Some(io::ErrorKind::WouldBlock)
+            );
+            drop(held);
+            let _writer = crate::persistence::try_lock(root.path())?;
+            drop(inherited);
+        }
+        Ok(())
     }
 
     #[test]

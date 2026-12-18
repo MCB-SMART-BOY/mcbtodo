@@ -763,9 +763,6 @@ fn finish(
 mod tests {
     use super::*;
 
-    // The fork in the subprocess test can retain another test's Vault lock
-    // until exec, even after the parent closes its descriptor.
-    static MIGRATION_TEST_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
     const TASK: Id = Id::from_u128(2);
     const UNIT: Id = Id::from_u128(3);
     const TASK_PATH: &str = "projects/project/tasks/task.md";
@@ -802,7 +799,6 @@ mod tests {
 
     #[test]
     fn migration_reports_io_failure_and_rolls_back_the_partial_batch() -> Result<()> {
-        let _serial = MIGRATION_TEST_LOCK.lock().unwrap();
         let sandbox = tempfile::tempdir()?;
         let root = sandbox.path();
         fixture(root)?;
@@ -903,7 +899,6 @@ mod tests {
 
     #[test]
     fn migration_recovers_cross_process_interruption_and_detects_conflicting_edits() -> Result<()> {
-        let _serial = MIGRATION_TEST_LOCK.lock().unwrap();
         let sandbox = tempfile::tempdir()?;
         let root = sandbox.path();
         fixture(root)?;
@@ -934,7 +929,7 @@ mod tests {
         let failure = store
             .recover_work_item_migration(id, false, |_, _| Ok(()))
             .unwrap_err();
-        assert!(failure.to_string().contains("conflict"));
+        assert!(failure.to_string().contains("conflict"), "{failure:#}");
         assert_eq!(fs::read_to_string(&native_unit)?, "conflicting file");
         fs::remove_file(&native_unit)?;
         let done = store.recover_work_item_migration(id, false, |_, _| Ok(()))?;
