@@ -1,0 +1,15 @@
+command: bash /home/example/orca/workspaces/mcbtodo/workflow-application-service/evidence/workflow-application/cli-recovery.sh /home/example/orca/workspaces/mcbtodo/workflow-application-service/target/workflow-application-checks.LJltre/bin
+Config: /tmp/mcbtodo-cli-recovery.QiZyTW/home/.config/mcbtodo/config.toml
+Vault: /tmp/mcbtodo-cli-recovery.QiZyTW/home/.mcbtodo/vault
+true
+{
+  "id": "683934c9-7a53-4e39-bdf2-43827ff8fe55",
+  "revision": "1950b7df25bba037676f4eccac82f800c2fd35fc0f9742cdf69b2228be170832",
+  "due_at": null,
+  "schedule_id": null,
+  "state": "running",
+  "current_node": "test",
+  "step_count": 0,
+  "detail": null
+}
+exit=1

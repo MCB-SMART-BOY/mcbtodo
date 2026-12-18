@@ -1,0 +1,5 @@
+command: cargo run --locked -- --vault examples/vault --timezone Asia/Shanghai validate
+    Finished `dev` profile [unoptimized + debuginfo] target(s) in 0.05s
+     Running `target/debug/mcbtodo --vault examples/vault --timezone Asia/Shanghai validate`
+Vault is valid (Asia/Shanghai)
+exit=0

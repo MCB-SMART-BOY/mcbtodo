@@ -35,6 +35,9 @@ implementation and its tests, then update the affected documents together.
 - [Proposal Application acceptance](../evidence/proposal-application/REPORT.md):
   fixed candidate, raw logs, and reproduction for queue compatibility, PTY
   decisions, and cross-home recovery.
+- [Workflow Application acceptance record](../evidence/workflow-application/REPORT.md):
+  fixed revisions, executable checks, entry-point coverage, and the Proposal
+  follow-up.
 - [Naming and publication](naming.md): Cargo package names, binaries, and
   crates.io readiness.
 - [License and third-party material](licensing.md): the project's
