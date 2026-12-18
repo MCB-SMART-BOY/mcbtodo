@@ -817,6 +817,8 @@ dependencies = [
  "chrono",
  "chrono-tz",
  "mcbtodo-domain",
+ "mcbtodo-platform",
+ "mcbtodo-ports",
  "mcbtodo-vault",
  "mcbtodo-workflow",
  "serde",
@@ -824,6 +826,7 @@ dependencies = [
  "sha2",
  "tempfile",
  "thiserror",
+ "uuid",
 ]
 
 [[package]]
@@ -879,6 +882,7 @@ dependencies = [
  "chrono",
  "chrono-tz",
  "serde",
+ "serde_json",
  "thiserror",
  "uuid",
 ]

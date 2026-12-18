@@ -4,8 +4,9 @@ use sha2::{Digest, Sha256};
 
 use crate::{
     WorkflowDefinition, WorkflowError,
+    action::{ActionBinding, ActionDescriptor, ActionEffect, ActionRegistry},
     definition::{
-        Action, Capability, CapabilityKind, Definition, Edge, EdgeOutcome, Node, Port, PortType,
+        Capability, CapabilityKind, Definition, Edge, EdgeOutcome, Node, Port, PortType, Ports,
         Scalar, relative_path,
     },
 };
@@ -51,11 +52,25 @@ impl ExecutionPlan {
             .get(node)
             .is_some_and(|planned| matches!(planned.node, Node::Script { .. }))
     }
+
+    pub fn action(&self, node: &str) -> Option<&'static ActionDescriptor> {
+        self.nodes.get(node)?.action
+    }
+
+    pub(crate) fn action_bindings(&self) -> BTreeMap<String, ActionBinding> {
+        action_bindings(
+            self.nodes
+                .iter()
+                .filter_map(|(id, node)| node.action.map(|descriptor| (id.as_str(), descriptor))),
+        )
+    }
 }
 
 #[derive(Debug)]
 pub(crate) struct PlannedNode {
     pub(crate) node: Node,
+    pub(crate) action: Option<&'static ActionDescriptor>,
+    pub(crate) outputs: Option<Ports>,
     pub(crate) incoming: Vec<Edge>,
     pub(crate) handles_failure: bool,
     pub(crate) inputs: BTreeMap<String, Input>,
@@ -81,26 +96,39 @@ pub fn compile(
             "expected a workflow identifier and a non-empty name",
         ));
     }
+    let mut actions = BTreeMap::new();
+    let mut input_ports = BTreeMap::new();
+    let mut output_ports = BTreeMap::new();
     for (id, node) in &definition_data.nodes {
         if !identifier(id) {
             return Err(invalid(format!("invalid node identifier `{id}`")));
         }
-        for port in node
-            .inputs()
-            .keys()
-            .chain(node.outputs().into_iter().flatten().map(|(port, _)| port))
+        let (inputs, outputs) = if let Node::Action {
+            action,
+            action_version,
+        } = node
         {
+            let descriptor = ActionRegistry::resolve(action, *action_version)?;
+            actions.insert(id.as_str(), descriptor);
+            (descriptor.input_ports(), Some(descriptor.output_ports()))
+        } else {
+            (node.inputs(), node.outputs().cloned())
+        };
+        for port in inputs.keys().chain(outputs.iter().flat_map(Ports::keys)) {
             if !identifier(port) {
                 return Err(invalid(format!("invalid port identifier `{id}.{port}`")));
             }
         }
+        input_ports.insert(id.as_str(), inputs);
+        output_ports.insert(id.as_str(), outputs);
     }
     let control = Control::resolve(definition_data)?;
     let order = control.topological_order(&definition_data.entry)?;
     control.check_branches(&definition_data.nodes)?;
-    let mut inputs = resolve_inputs(definition_data, &control)?;
+    let mut inputs = resolve_inputs(definition_data, &control, input_ports, &output_ports)?;
     check_capabilities(definition_data)?;
-    let mut approval_targets = control.reviewed_writes(&definition_data.nodes, &order, &inputs)?;
+    let mut approval_targets =
+        control.reviewed_writes(&definition_data.nodes, &order, &inputs, &actions)?;
 
     let script_hashes = definition
         .source_paths()
@@ -111,7 +139,10 @@ pub fn compile(
             Ok((path.to_owned(), hex::encode(Sha256::digest(bytes))))
         })
         .collect::<Result<BTreeMap<_, _>, WorkflowError>>()?;
-    let revision_hash = revision_hash(definition_data.clone(), &script_hashes)?;
+    let bindings = definition
+        .has_action_versions()
+        .then(|| action_bindings(actions.iter().map(|(&id, &descriptor)| (id, descriptor))));
+    let revision_hash = revision_hash(definition_data.clone(), &script_hashes, bindings)?;
     let nodes = definition_data
         .nodes
         .iter()
@@ -127,6 +158,8 @@ pub fn compile(
                 id.clone(),
                 PlannedNode {
                     node: node.clone(),
+                    action: actions.get(id.as_str()).copied(),
+                    outputs: output_ports.remove(id.as_str()).flatten(),
                     incoming,
                     handles_failure,
                     inputs: inputs.remove(id).unwrap_or_default(),
@@ -142,6 +175,14 @@ pub fn compile(
         order,
         nodes,
     })
+}
+
+fn action_bindings<'a>(
+    actions: impl Iterator<Item = (&'a str, &'static ActionDescriptor)>,
+) -> BTreeMap<String, ActionBinding> {
+    actions
+        .map(|(id, descriptor)| (id.to_owned(), descriptor.binding()))
+        .collect()
 }
 
 struct Control<'a> {
@@ -262,6 +303,7 @@ impl<'a> Control<'a> {
         nodes: &BTreeMap<String, Node>,
         order: &[String],
         inputs: &BTreeMap<String, BTreeMap<String, Input>>,
+        actions: &BTreeMap<&str, &ActionDescriptor>,
     ) -> Result<BTreeMap<String, Vec<String>>, WorkflowError> {
         let mut agent_descendants = BTreeSet::new();
         let mut approval_targets = BTreeMap::<String, Vec<String>>::new();
@@ -274,12 +316,9 @@ impl<'a> Control<'a> {
                 agent_descendants.insert(id.as_str());
             }
             if follows_agent
-                && matches!(
-                    nodes[id],
-                    Node::Action {
-                        action: Action::TaskCreate
-                    }
-                )
+                && actions
+                    .get(id.as_str())
+                    .is_some_and(|action| action.effect == ActionEffect::WorkspaceWrite)
             {
                 // Only an Approval can emit Approved. No other edge may activate this write.
                 if incoming
@@ -345,12 +384,9 @@ impl<'a> Control<'a> {
 fn resolve_inputs(
     definition: &Definition,
     control: &Control<'_>,
+    ports: BTreeMap<&str, Ports>,
+    output_ports: &BTreeMap<&str, Option<Ports>>,
 ) -> Result<BTreeMap<String, BTreeMap<String, Input>>, WorkflowError> {
-    let ports: BTreeMap<_, _> = definition
-        .nodes
-        .iter()
-        .map(|(id, node)| (id.as_str(), node.inputs()))
-        .collect();
     let mut assigned = BTreeMap::<String, BTreeMap<String, Input>>::new();
     let mut guarantees = BTreeMap::new();
     let mut assign = |to: &Port, input: Input, actual: PortType| {
@@ -377,12 +413,11 @@ fn resolve_inputs(
     for binding in &definition.bindings {
         let from = &binding.from;
         let to = &binding.to;
-        let source = definition
-            .nodes
-            .get(&from.node)
+        let source = output_ports
+            .get(from.node.as_str())
             .ok_or_else(|| invalid(format!("binding references unknown node `{}`", from.node)))?;
         let output_type = source
-            .outputs()
+            .as_ref()
             .and_then(|outputs| outputs.get(&from.port))
             .ok_or_else(|| invalid(format!("unknown output port `{from}`")))?;
         assign(to, Input::Output(from.clone()), *output_type)?;
@@ -510,6 +545,7 @@ fn valid_scope(capability: &Capability) -> bool {
 fn revision_hash(
     mut definition: Definition,
     scripts: &BTreeMap<String, String>,
+    bindings: Option<BTreeMap<String, ActionBinding>>,
 ) -> Result<String, WorkflowError> {
     definition.capabilities.sort_unstable();
     definition.edges.sort_unstable();
@@ -520,7 +556,10 @@ fn revision_hash(
             capabilities.sort_unstable();
         }
     }
-    let canonical = serde_json::to_vec(&(definition, scripts))?;
+    let canonical = match bindings {
+        Some(bindings) => serde_json::to_vec(&(definition, scripts, bindings))?,
+        None => serde_json::to_vec(&(definition, scripts))?,
+    };
     Ok(hex::encode(Sha256::digest(canonical)))
 }
 

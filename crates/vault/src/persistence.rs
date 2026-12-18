@@ -24,8 +24,12 @@ use tempfile::NamedTempFile;
 use crate::{CompletionEventRecord, Vault, document, is_kind};
 
 mod graph_batch;
+mod scheduling;
+mod task_effect;
 mod work_item_batch;
 pub use graph_batch::{AddWorkUnitGraph, GRAPH_STAGE_PREFIX, NewWorkUnit};
+pub use scheduling::{SCHEDULE_STAGE_PREFIX, ScheduleBlockChange, ScheduleDraft, ScheduleReview};
+pub use task_effect::{TaskEffectEvent, TaskEffectObservation, TaskEffectTarget};
 pub use work_item_batch::{
     BatchCommit, BatchDisposition, BatchReview, BatchRow, BatchTarget, BatchValues,
 };
@@ -939,6 +943,11 @@ pub enum WriteError {
         directory: PathBuf,
         source: anyhow::Error,
     },
+    ScheduleRejected(Box<mcbtodo_domain::scheduling::CommitVerification>),
+    SchedulePublicationUncertain {
+        directory: PathBuf,
+        source: anyhow::Error,
+    },
 }
 
 impl fmt::Display for WriteError {
@@ -1002,6 +1011,25 @@ impl fmt::Display for WriteError {
                 "published calendar at {} but its outcome is uncertain: {source:#}",
                 directory.display()
             ),
+            Self::ScheduleRejected(result) => {
+                write!(f, "schedule rejected")?;
+                if !result.stale_revisions.is_empty() {
+                    write!(f, " (stale revision)")?;
+                }
+                if result.conflicts.has_conflicts() {
+                    write!(f, " (conflict)")?;
+                }
+                write!(
+                    f,
+                    ": {}",
+                    serde_json::to_string(result).map_err(|_| fmt::Error)?
+                )
+            }
+            Self::SchedulePublicationUncertain { directory, source } => write!(
+                f,
+                "published schedule at {} but its outcome is uncertain: {source:#}",
+                directory.display()
+            ),
         }
     }
 }
@@ -1013,6 +1041,7 @@ impl Error for WriteError {
             | Self::InvalidDocument(error)
             | Self::Storage(error)
             | Self::GraphPublicationUncertain { source: error, .. }
+            | Self::SchedulePublicationUncertain { source: error, .. }
             | Self::CalendarPublicationUncertain { source: error, .. } => Some(error.as_ref()),
             Self::PublishedButNotSynced { source, .. } => Some(source),
             _ => None,

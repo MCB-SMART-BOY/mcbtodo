@@ -1761,6 +1761,7 @@ mod tests {
                 id: "10000000-0000-4000-8000-000000000001".parse().unwrap(),
                 title: "Busy event".into(),
                 kind: CalendarKind::Event,
+                occurrence_key: None,
                 busy: true,
                 occurrence: Occurrence::Span(Span::DateSpan(busy_day)),
             },
@@ -1768,6 +1769,7 @@ mod tests {
                 id: "10000000-0000-4000-8000-000000000002".parse().unwrap(),
                 title: "Free event".into(),
                 kind: CalendarKind::Event,
+                occurrence_key: None,
                 busy: false,
                 occurrence: Occurrence::Span(Span::DateSpan(free_day)),
             },
@@ -1775,6 +1777,7 @@ mod tests {
                 id: "10000000-0000-4000-8000-000000000003".parse().unwrap(),
                 title: "Due on the busy day".into(),
                 kind: CalendarKind::Deadline,
+                occurrence_key: None,
                 busy: false,
                 occurrence: Occurrence::Deadline(Deadline::Date {
                     value: selected_day,
@@ -1821,6 +1824,7 @@ mod tests {
             id: "10000000-0000-4000-8000-000000000003".parse().unwrap(),
             title: "计划 Rust".into(),
             kind: CalendarKind::Event,
+            occurrence_key: None,
             busy: true,
             occurrence: Occurrence::Span(Span::DateTimeSpan(timed)),
         }];
@@ -1867,6 +1871,7 @@ mod tests {
                 id: uuid::Uuid::nil(),
                 title: "计划 Rust".into(),
                 kind: CalendarKind::Event,
+                occurrence_key: None,
                 busy: true,
                 occurrence: Occurrence::Span(Span::DateTimeSpan(span)),
             }],
@@ -1894,6 +1899,7 @@ mod tests {
                 id: "10000000-0000-4000-8000-000000000004".parse().unwrap(),
                 title: "All day".into(),
                 kind: CalendarKind::Event,
+                occurrence_key: None,
                 busy: false,
                 occurrence: Occurrence::Span(Span::DateSpan(DateSpan::new(date, date).unwrap())),
             },
@@ -1901,6 +1907,7 @@ mod tests {
                 id: "10000000-0000-4000-8000-000000000005".parse().unwrap(),
                 title: "Due".into(),
                 kind: CalendarKind::Deadline,
+                occurrence_key: None,
                 busy: false,
                 occurrence: Occurrence::Deadline(mcbtodo_domain::time::Deadline::Date {
                     value: date,
@@ -1931,6 +1938,7 @@ mod tests {
             id: "10000000-0000-4000-8000-000000000006".parse().unwrap(),
             title: "Agenda entry".into(),
             kind: CalendarKind::Event,
+            occurrence_key: None,
             busy: true,
             occurrence: Occurrence::Span(Span::DateSpan(DateSpan::new(date, date).unwrap())),
         }];

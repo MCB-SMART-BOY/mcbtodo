@@ -20,6 +20,14 @@ Keep the following boundary explicit.
 Vault snapshots must bind to an explicit revision. Stale writes must fail using
 the existing lock, conflict, and atomic publication semantics.
 
+For independent scheduling blocks, save the reviewed target and WorkSchedule
+revisions and repeat the domain conflict check against a freshly loaded
+Vault under the same writer lock as other Markdown writes. Exercise edits
+to Busy occupancy between review and confirmation even when target
+revisions stay the same. Verify that rejection leaves the full batch
+unpublished and that uncertain publication can be reconciled by stable UUID
+and exact source content.
+
 For WorkItem field changes, check CLI and read-only MCP against the same mixed
 v1/v2 fixture. Preserve UUIDs, source revisions, reference order and original
 Markdown bytes. Distinguish unset values, fields absent from the source schema

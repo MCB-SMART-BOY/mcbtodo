@@ -1,0 +1,16 @@
+schema: mcbtodo.workflow/v1
+id: task-effect-recovery
+name: Task effect recovery
+entry: prepare
+nodes:
+  prepare: {kind: action, action: report.create}
+  create: {kind: action, action: task.create, action_version: 2}
+  report: {kind: action, action: report.create}
+edges:
+  - {from: prepare, to: create}
+  - {from: create, to: report}
+literals:
+  - {to: {node: prepare, port: summary}, value: "Persisted prefix"}
+  - {to: {node: create, port: project_id}, value: "10000000-0000-4000-8000-000000000001"}
+  - {to: {node: create, port: title}, value: "Task effect recovery ✓"}
+  - {to: {node: report, port: summary}, value: "Published once"}

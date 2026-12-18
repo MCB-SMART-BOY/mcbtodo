@@ -48,12 +48,27 @@ enum Task {
         #[arg(long)]
         baseline_bin_dir: Option<PathBuf>,
     },
+    /// Run versioned Actions through CLI, Daemon, and a disposable Vault.
+    #[cfg(target_os = "linux")]
+    SmokeActionRegistry {
+        #[arg(long, default_value = "target/debug")]
+        bin_dir: PathBuf,
+    },
+    /// Kill and restart a crash-enabled debug Daemon at each Task effect boundary.
+    #[cfg(target_os = "linux")]
+    SmokeEffectReceipts {
+        #[arg(long, default_value = "target/debug")]
+        bin_dir: PathBuf,
+    },
     /// Exercise Inbox triage across CLI, MCP, TUI and backup/restore.
     #[cfg(target_os = "linux")]
     SmokeVaultJourney {
         /// Directory of the binaries being checked.
         #[arg(long, default_value = "target/debug")]
         bin_dir: PathBuf,
+        /// Optional directory of older binaries used to create the pending queue.
+        #[arg(long)]
+        baseline_bin_dir: Option<PathBuf>,
     },
     /// Compare frozen WorkItem queries across CLI, MCP and local/daemon PTYs.
     #[cfg(target_os = "linux")]
@@ -140,7 +155,18 @@ fn main() -> Result<()> {
             baseline_bin_dir.map(|dir| root.join(dir)).as_deref(),
         ),
         #[cfg(target_os = "linux")]
-        Task::SmokeVaultJourney { bin_dir } => smoke::vault_journey(root, &root.join(bin_dir)),
+        Task::SmokeActionRegistry { bin_dir } => smoke::action_registry(root, &root.join(bin_dir)),
+        #[cfg(target_os = "linux")]
+        Task::SmokeEffectReceipts { bin_dir } => smoke::effect_receipts(root, &root.join(bin_dir)),
+        #[cfg(target_os = "linux")]
+        Task::SmokeVaultJourney {
+            bin_dir,
+            baseline_bin_dir,
+        } => smoke::vault_journey(
+            root,
+            &root.join(bin_dir),
+            baseline_bin_dir.map(|dir| root.join(dir)).as_deref(),
+        ),
         #[cfg(target_os = "linux")]
         Task::SmokeWorkQuery { bin_dir } => smoke::work_query(root, &root.join(bin_dir)),
         #[cfg(target_os = "linux")]

@@ -1,6 +1,7 @@
 mod graph;
 mod projection;
 pub mod recurrence;
+pub mod scheduling;
 pub mod time;
 mod work_item;
 

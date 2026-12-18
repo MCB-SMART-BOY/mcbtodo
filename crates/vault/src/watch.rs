@@ -119,6 +119,7 @@ mod linux {
                         || named("calendar")
                         || named("reminders")
                         || named("inbox")
+                        || named("time-blocks")
                         || named(".mcbtodo-work-item-migrations")
                 }
                 // Vault also validates the type of direct entries here.
@@ -128,6 +129,7 @@ mod linux {
                 Self::Migration => true,
             };
             let markdown = match self {
+                Self::Root => named("work-schedule.md"),
                 Self::Project => named("project.md"),
                 Self::Markdown => name.extension() == Some(OsStr::new("md")),
                 Self::Migration => true,
@@ -161,7 +163,13 @@ mod linux {
                 watches.add(parent, Directory::Parent(name.into()))?;
             }
             if watches.add(root, Directory::Root)? {
-                for name in ["work-items", "calendar", "reminders", "inbox"] {
+                for name in [
+                    "work-items",
+                    "calendar",
+                    "reminders",
+                    "inbox",
+                    "time-blocks",
+                ] {
                     watches.add(&root.join(name), Directory::Markdown)?;
                 }
                 let projects = root.join("projects");

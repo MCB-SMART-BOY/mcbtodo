@@ -1145,6 +1145,7 @@ mod tests {
                 id: uuid::Uuid::nil(),
                 title: "中A文B计划排期需要在边框前截断".into(),
                 kind: CalendarKind::Event,
+                occurrence_key: None,
                 busy: true,
                 occurrence: Occurrence::Span(Span::DateSpan(DateSpan::new(day, day).unwrap())),
             }],

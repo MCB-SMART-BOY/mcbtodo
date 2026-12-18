@@ -4,106 +4,28 @@ use std::time::Duration;
 
 use anyhow::Result;
 use chrono::{DateTime, Utc};
+use mcbtodo_application::workflow_execution::{DispatchClass, PreparedRun};
 use mcbtodo_ports::workflow::{
     PendingRun, PendingRunCursor, WorkflowQueueStore, WorkflowRepository,
 };
-use mcbtodo_workflow::{
-    JobKind, NodeJob, NodeStatus, Progress, RevisionStore, SimulationTrace, StepTrace,
-    WorkflowRevision, advance, run::RunSummary,
-};
+use mcbtodo_workflow::RevisionStore;
 
 // Bound the number of plans replayed before the next supervisor, timer and IPC turn.
 pub(super) const PAGE_SIZE: u32 = 32;
 // Recheck wall-clock deadlines periodically to account for clock steps and suspend.
 const CLOCK_CHECK: Duration = Duration::from_secs(1);
 
-#[derive(Clone, Copy, Default, PartialEq, Eq)]
-enum Class {
-    #[default]
-    Host,
-    Script,
-    Agent,
-}
-
-impl Class {
-    fn next(self) -> Self {
-        match self {
-            Self::Host => Self::Script,
-            Self::Script => Self::Agent,
-            Self::Agent => Self::Host,
-        }
-    }
-}
-
-pub(super) struct PreparedRun {
-    pub run: RunSummary,
-    pub progress: PreparedProgress,
-}
-
-pub(super) enum PreparedProgress {
-    Fail(String),
-    Complete(SimulationTrace),
-    Next {
-        job: NodeJob,
-        steps: Vec<StepTrace>,
-        revision: Box<WorkflowRevision>,
-        has_prior_agent_step: bool,
-    },
-}
-
-impl PreparedRun {
-    fn read(run: RunSummary, store: &dyn WorkflowRepository, revisions: &RevisionStore) -> Self {
-        Self {
-            progress: Self::evaluate(&run, store, revisions).unwrap_or_else(PreparedProgress::Fail),
-            run,
-        }
-    }
-
-    fn evaluate(
-        run: &RunSummary,
-        store: &dyn WorkflowRepository,
-        revisions: &RevisionStore,
-    ) -> Result<PreparedProgress, String> {
-        let revision = revisions
-            .load(&run.revision)
-            .map_err(|error| format!("Could not load published revision: {error}"))?;
-        let evaluation_error =
-            |error: &dyn std::fmt::Display| format!("Could not evaluate workflow: {error}");
-        let history = store
-            .history(run.id)
-            .map_err(|error| evaluation_error(&error))?;
-        match advance(revision.plan(), &history).map_err(|error| evaluation_error(&error))? {
-            Progress::Complete(trace) => Ok(PreparedProgress::Complete(trace)),
-            Progress::Next { job, steps } => {
-                let has_prior_agent_step = matches!(job.kind, JobKind::Agent { .. })
-                    && history.iter().any(|step| {
-                        step.status != NodeStatus::Skipped && revision.plan().is_agent(&step.node)
-                    });
-                Ok(PreparedProgress::Next {
-                    job,
-                    steps,
-                    revision: Box::new(revision),
-                    has_prior_agent_step,
-                })
-            }
-        }
-    }
-
-    fn class(&self) -> Class {
-        match &self.progress {
-            PreparedProgress::Next { job, .. } => match job.kind {
-                JobKind::Action { .. } | JobKind::Approval { .. } => Class::Host,
-                JobKind::Script { .. } => Class::Script,
-                JobKind::Agent { .. } => Class::Agent,
-            },
-            PreparedProgress::Complete(_) | PreparedProgress::Fail(_) => Class::Host,
-        }
+fn next_class(current: DispatchClass) -> DispatchClass {
+    match current {
+        DispatchClass::Host => DispatchClass::Script,
+        DispatchClass::Script => DispatchClass::Agent,
+        DispatchClass::Agent => DispatchClass::Host,
     }
 }
 
 pub(super) struct Scheduler {
     wall_now: Box<dyn Fn() -> DateTime<Utc> + Send>,
-    preferred: Class,
+    preferred: DispatchClass,
     search_after: Option<PendingRunCursor>,
     host_after: Option<PendingRunCursor>,
 }
@@ -112,7 +34,7 @@ impl Default for Scheduler {
     fn default() -> Self {
         Self {
             wall_now: Box::new(Utc::now),
-            preferred: Class::Host,
+            preferred: DispatchClass::Host,
             search_after: None,
             host_after: None,
         }
@@ -160,7 +82,7 @@ impl Scheduler {
         let preferred = if worker_capacity {
             self.preferred
         } else {
-            Class::Host
+            DispatchClass::Host
         };
         let after = if worker_capacity {
             &mut self.search_after
@@ -175,12 +97,13 @@ impl Scheduler {
             let prepared = PreparedRun::read(run, store, revisions);
             // An unreadable plan or history cannot establish the next job's
             // class. Preserve failure handling once dispatch is unrestricted.
-            if !worker_capacity && matches!(prepared.progress, PreparedProgress::Fail(_)) {
+            let class = prepared.dispatch_class();
+            if !worker_capacity && class.is_none() {
                 continue;
             }
-            if prepared.class() == preferred {
+            if class.unwrap_or(DispatchClass::Host) == preferred {
                 if worker_capacity {
-                    self.preferred = preferred.next();
+                    self.preferred = next_class(preferred);
                     *after = None;
                 } else {
                     *after = Some(cursor);
@@ -195,7 +118,7 @@ impl Scheduler {
         // Resume that search over the same insertion set after a full page.
         *after = if exhausted { None } else { last };
         if worker_capacity && exhausted {
-            self.preferred = preferred.next();
+            self.preferred = next_class(preferred);
         }
         Ok(fallback)
     }

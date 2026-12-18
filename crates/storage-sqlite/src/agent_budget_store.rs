@@ -30,6 +30,10 @@ impl RunStore {
         has_prior_agent_step: bool,
     ) -> Result<AgentAttemptClaim> {
         let tx = self.write_transaction()?;
+        ensure!(
+            !self.has_pending_effect(claim.run_id)?,
+            "a Task effect requires a host claim"
+        );
         let run = self
             .get(claim.run_id)?
             .context("workflow run was not found")?;

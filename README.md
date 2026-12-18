@@ -119,6 +119,53 @@ Linux 默认 Vault 的 TUI 在后台读取日历。加载中会显示当前日�
 
 `calendar export-ical` 输出选定日期窗内的标准 iCalendar：日期区间用排他式 `DTEND`，精确时段统一输出 UTC，截止日输出为 `VTODO/DUE`。活动期、任务发生项、活动、时间块与期限会保留 `X-MCBTODO-KIND` 和 `X-MCBTODO-ID` 来源属性。省略 `--output` 时写入 stdout。`calendar import-ical <PATH>` 只接受可表达为独立日历活动的 `VEVENT`，支持全天日期、UTC 和 IANA 时区；本项目导出的两个 `X-MCBTODO-*` 来源属性可识别但不影响 UID 身份映射，其它未知扩展属性、嵌入式 `VTIMEZONE`、重复属性、重复规则、浮动时刻、DST 歧义/缺口、VTODO 及其他无法映射的属性会拒绝。导入 UID 映射为稳定 UUID，整批先验证，再以一次目录交换发布；任何校验失败都不会导入部分事件。重复导入相同 UID 会因稳定 UUID 已存在而整体失败，不会创建重复事件。
 
+### 工作时段与独立时间块
+
+`mcbtodo schedule` 直接操作所选 Vault。在 `hours.json` 中声明工作时段，例如
+`{"timezone":"America/New_York","weekly":{"tuesday":[{"start":"09:00","end":"12:00"},{"start":"13:00","end":"17:00"}]}}`。
+可用 `overrides` 按日期替换整天时段，空列表表示当天休息。
+
+```sh
+mcbtodo --vault ./my-vault schedule set --id <SCHEDULE_UUID> --file hours.json
+mcbtodo --vault ./my-vault schedule show
+mcbtodo --vault ./my-vault --timezone America/New_York schedule availability --from 2026-11-10 --through 2026-11-10
+mcbtodo --vault ./my-vault schedule blocks --target <WORK_ITEM_UUID>
+```
+
+更新工作时段时传入 `schedule show` 返回的 UUID 和 `--revision`。可用
+`--start` 和 `--end` 两个带偏移的 RFC 3339 时刻查询日内半开区间。
+可用时间输出工作窗口、合并后的 Busy 区间及来源、剩余空闲窗口与非占用的业务日期。
+配置缺省时工作时段为空。旧日历活动、内嵌 Busy 块和原生 `planned_time` 继续参与占用计算。
+
+先用 `vault list-work-items --id <WORK_ITEM_UUID>` 读目标 revision。`draft.json`
+可以包含多个 `changes`，每个新块有自己的 UUID，同一目标只提供一个 revision。
+
+```json
+{
+  "targets": {"71000000-0000-4000-8000-000000000005": "<WORK_ITEM_REVISION>"},
+  "changes": [{
+    "title": "Write analysis",
+    "block": {
+      "id": "71000000-0000-4000-8000-000000000101",
+      "target": "71000000-0000-4000-8000-000000000005",
+      "span": {"start": "2026-11-10T09:00:00-05:00", "end": "2026-11-10T10:00:00-05:00", "timezone": "America/New_York"}
+    }
+  }]
+}
+```
+
+```sh
+mcbtodo --vault ./my-vault schedule preview --file draft.json > review.json
+# Review the UUIDs, spans and revisions in review.json before confirming.
+mcbtodo --vault ./my-vault schedule confirm --file review.json --yes
+```
+
+确认时在 Vault 写锁内重新检查所有块和占用。发生冲突或 revision 变化时，重新读取并预览整批。
+编辑时从 `schedule blocks` 读取 `block` 和 revision，在 `changes` 条目中传入
+`expected_revision` 并省略 `title`。取消时只将 `block.status` 改为 `cancelled`。
+日期范围可用 `blocks --from … --through …` 展开有效发生。周期块可配置有限
+`recurrence` 与按原本地日期和 fold 标识的 `exceptions`，写入端需要校验全系列。
+
 `hjkl` 或方向键移动，`v` 开启日期范围选择，`Enter` 查看议程。`Space u` 打开视图选择，可从月历切换到周历、日历、议程、大纲、任务图、Timeline 或工作流。Timeline 展示焦点日期所在周起始的 14 天计划；`h/l` 移动日期，`j/k` 选择项目，横条区分计划区间、精确时段、任务实例和期限。在 Graph 中用 `v/x` 选择依赖源节点，移动焦点到目标节点后按 `a` 新增边或按 `d` 移除边；预览会显示边方向和受影响的阻塞状态，按 `y` 确认、`Esc` 取消。依赖边方向为前置节点指向依赖它的目标节点。`e` 编辑当前选中项的源文档，按 `$VISUAL`、`$EDITOR`、`hx` 的顺序选择编辑器可执行文件。`r` 重载 Vault，并刷新服务端日历。若编辑后校验失败，前台 Vault 视图保留上一次有效数据，服务端日历显示查询错误。
 
 在月历选中日期后按 `Space t b`，为 WorkUnit 安排精确时段。在 Linux 默认 Vault 中，后台服务按工作区设置的时区保存时间块。创建期间若 WorkUnit 有新修订，需重载并重新选择。按 `Space c r` 可创建默认 Vault 的单次提醒，输入带偏移的 RFC 3339 时间戳，例如 `2026-11-21T09:00:00+08:00`。偏移必须与 Vault 时区相符。在 Outline 选中 Task 或 WorkUnit 后创建，提醒会自动关联该对象。周期提醒可通过 `mcbtodo vault create-reminder` 或 MCP 提案创建。
@@ -406,6 +453,10 @@ cargo run --locked -- workflow simulate target/examples/workflow/graph.yaml --fi
 
 编译器检查图结构、输入输出类型和权限声明。发布摘要固定图文件、脚本和声明的可执行文件字节。`cargo xtask workflow-example` 构建本机静态 ELF，供示例中的 Nushell 脚本检查 Rust 页表模型。启动 `mcbtodo-daemon` 后可运行发布版本。实际运行失败分支前，在生成的图中将 `followup` 的 `project_id` 改为默认 Vault 中用于接收后续任务的项目 UUID。完整的隔离验证见[工作流示例](examples/workflow/README.md)。
 
+`report.create` 和 `task.create` 节点可指定 `action_version: 1`。此时发布摘要也固定所有 Action 节点的版本、输入输出类型和实现标识。只使用这两种 Action 的旧图可省略版本并沿用原有发布格式。新动作 `project.exists` 查询默认 Vault 中的项目 UUID 并输出布尔值 `exists`，`text.concat` 拼接两个字符串并输出 `text`。两者都要求显式指定 `action_version: 1`。编译和加载时会拒绝未知版本或不匹配的契约。详见[发布兼容范围](docs/storage-and-sync.md#published-workflow-compatibility)和[实际执行示例](tests/fixtures/workflow-action-registry/README.md)。
+
+在 `task.create` 节点显式设置 `action_version: 2` 并重新发布，可启用本地 Task 创建的崩溃恢复。恢复会验证原始意图和 Vault 对象，确认后继续运行。使用 `mcbtodo workflow artifact <run-id> <step-index>` 查看 JSON receipt，其中 `observation` 为 `published` 或 `reconciled`，步骤下标从 0 开始。若对象已被编辑、移动或删除，且恢复无法确认结果，使用 `mcbtodo workflow inspect <run-id>` 查看 `outcome_unknown` 和对应的 EffectId。参见[恢复示例](tests/fixtures/workflow-effect-receipts/README.md)。
+
 ```sh
 revision="$(./target/debug/mcbtodo workflow publish target/examples/workflow/graph.yaml)"
 ./target/debug/mcbtodo workflow authorize-script "$revision" test
@@ -416,7 +467,7 @@ revision="$(./target/debug/mcbtodo workflow publish target/examples/workflow/gra
 ./target/debug/mcbtodo notifications
 ```
 
-脚本执行需要宿主机具备可用的 Bubblewrap 和所选的 Bash 或 Nushell。授权绑定发布摘要和节点。沙箱隔离宿主 HOME 和网络。节点可以使用空能力集，或声明一项 `process.exec`，用图目录的相对路径指定一个本机 ELF。守护进程将发布时固定的 ELF 以只读方式交给脚本，并通过 `PROD_EXECUTABLE` 提供沙箱内路径。运行详情由 `workflow inspect`、`trace`、`artifact` 和 TUI 工作流视图提供。守护进程重启后，尚未确认结果的活动工作节点进入 `outcome_unknown`，不会自动重放。操作者核对外部效果后，可运行 `mcbtodo workflow resolve <run-id> --outcome completed|failed|not-started --note "核对依据"` 记录一次性审计结论。该操作不把运行改写为普通成功/失败、不生成步骤证据、不触发依赖工作流；若确认未启动且要重试，请单独提交新的运行。失败分析可接入本机 Agent。 [Agent 适配器](docs/agent-adapter.md)
+脚本执行需要宿主机具备可用的 Bubblewrap 和所选的 Bash 或 Nushell。授权绑定发布摘要和节点。沙箱隔离宿主 HOME 和网络。节点可以使用空能力集，或声明一项 `process.exec`，用图目录的相对路径指定一个本机 ELF。守护进程将发布时固定的 ELF 以只读方式交给脚本，并通过 `PROD_EXECUTABLE` 提供沙箱内路径。运行详情由 `workflow inspect`、`trace`、`artifact` 和 TUI 工作流视图提供。守护进程重启后，已经开始且无法核对结果的副作用进入 `outcome_unknown`。操作者核对外部效果后，可运行 `mcbtodo workflow resolve <run-id> --outcome completed|failed|not-started --note "核对依据"` 记录一次性审计结论。该操作不把运行改写为普通成功/失败、不生成步骤证据、不触发依赖工作流；若确认未启动且要重试，请单独提交新的运行。失败分析可接入本机 Agent。 [Agent 适配器](docs/agent-adapter.md)
 
 `mcbtodo notifications` 以 JSON 返回持久化的工作流终态通知，最新记录优先；`mcbtodo notifications --reminders` 查询提醒 Inbox，记录含 `created_at`（入 Inbox 时间），不代表系统桌面通知已经送达。用上一页的 `next_before` 作为 `--before UUID` 继续查询。桌面通知不可用时仍可查询这些记录。桌面 helper 失败会按有界指数退避重试最多五次，重启会恢复进行中的投递；进程可能在 helper 已显示通知、但成功状态尚未落盘时崩溃，因此这种极少数窗口按至少一次语义处理，可能重复。停机超过 24 小时的旧 occurrence 不会自动补发。
 

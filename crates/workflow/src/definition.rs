@@ -60,6 +60,18 @@ impl WorkflowDefinition {
             _ => None,
         })
     }
+
+    pub(crate) fn has_action_versions(&self) -> bool {
+        self.0.nodes.values().any(|node| {
+            matches!(
+                node,
+                Node::Action {
+                    action_version: Some(_),
+                    ..
+                }
+            )
+        })
+    }
 }
 
 pub fn parse_definition(yaml: &str) -> Result<WorkflowDefinition, WorkflowError> {
@@ -95,7 +107,13 @@ pub(crate) fn relative_path(path: &str) -> bool {
 #[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
 pub(crate) enum Node {
     Action {
-        action: Action,
+        action: String,
+        #[serde(
+            default,
+            skip_serializing_if = "Option::is_none",
+            deserialize_with = "explicit_version"
+        )]
+        action_version: Option<u32>,
     },
     Script {
         runner: Runner,
@@ -123,21 +141,16 @@ pub(crate) enum Node {
 pub(crate) type Ports = BTreeMap<String, PortType>;
 pub(crate) type Values = BTreeMap<String, Scalar>;
 
+fn explicit_version<'de, D: serde::Deserializer<'de>>(de: D) -> Result<Option<u32>, D::Error> {
+    u32::deserialize(de).map(Some)
+}
+
 impl Node {
     pub(crate) fn inputs(&self) -> Ports {
         match self {
-            Self::Action {
-                action: Action::ReportCreate,
-            } => Ports::from([("summary".into(), PortType::String)]),
-            Self::Action {
-                action: Action::TaskCreate,
-            } => Ports::from([
-                ("project_id".into(), PortType::String),
-                ("title".into(), PortType::String),
-            ]),
             Self::Script { inputs, .. } | Self::Agent { inputs, .. } => inputs.clone(),
             Self::Condition { equals } => Ports::from([("value".into(), equals.port_type())]),
-            Self::Approval {} => Ports::new(),
+            Self::Action { .. } | Self::Approval {} => Ports::new(),
         }
     }
 
@@ -159,14 +172,6 @@ impl Node {
 }
 
 #[derive(Debug, Clone, Copy, Deserialize, Serialize)]
-pub(crate) enum Action {
-    #[serde(rename = "report.create")]
-    ReportCreate,
-    #[serde(rename = "task.create")]
-    TaskCreate,
-}
-
-#[derive(Debug, Clone, Copy, Deserialize, Serialize)]
 #[serde(rename_all = "snake_case")]
 pub(crate) enum Runner {
     Nushell,
@@ -176,7 +181,7 @@ pub(crate) enum Runner {
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize, Serialize)]
 #[serde(rename_all = "snake_case")]
-pub(crate) enum PortType {
+pub enum PortType {
     Boolean,
     Integer,
     String,

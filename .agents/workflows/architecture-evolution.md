@@ -40,6 +40,14 @@
 
 每个后端说明 transactions、atomic batch、durable cursor、snapshot、concurrent read、watch 中的可保证能力。所需能力缺失时明确诊断。存储测试覆盖原子 commit、rollback、游标续读、重启恢复、幂等插入、并发读写、快照导出和验证。沙箱测试覆盖 workspace 隔离、只读挂载、输出上限、超时、进程树清理、网络策略和不支持能力时的拒绝。
 
+Proposal 切片以真实 Client 文件适配器验证独占锁、意图保存故障与回执保存故障。
+使用同一临时 Vault 夹具，经 MCP 入队、CLI 读回及重放、真实 PTY 审阅和决定。
+检查旧审阅记录或 Vault revision 被拒绝时的 Vault 文件字节与队列状态。
+跨 HOME 备份恢复保留回执和 `Applying` 意图，普通写入保持结果不确定，
+工作流快照允许在重新审阅后按相同 hash 恢复。用
+`cargo xtask smoke-vault-journey --baseline-bin-dir <旧二进制目录>` 验证旧 CLI
+和 MCP 创建的待审记录可由候选接续。
+
 ### Provider 路由和 ResourceScheduler
 
 从实际公共调度需求提取 Provider 路由和 ResourceScheduler。当前

@@ -1,6 +1,7 @@
 //! Content-addressed publication of validated workflows and their inputs.
 
 use std::{
+    collections::BTreeMap,
     fs::{self, File, OpenOptions},
     io::{self, Read, Write},
     path::{Path, PathBuf},
@@ -14,8 +15,8 @@ use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 
 use crate::{
-    ExecutionPlan, ScriptSources, WorkflowError, compile, compile::SEMANTICS_VERSION,
-    parse_definition,
+    ExecutionPlan, ScriptSources, WorkflowDefinition, WorkflowError, action::ActionBinding,
+    compile, compile::SEMANTICS_VERSION, parse_definition,
 };
 
 const MAX_SOURCE_BYTES: u64 = 1024 * 1024;
@@ -46,6 +47,8 @@ pub enum PublicationError {
         "workflow snapshot requires compiler semantics v{required}, but this binary supports v{active}"
     )]
     IncompatibleCompiler { required: u32, active: u32 },
+    #[error("workflow revision Action manifest does not match its graph or registered contracts")]
+    ActionManifestMismatch,
     #[error("encoding workflow revision: {0}")]
     Encode(#[source] serde_json::Error),
     #[error("workflow revision {}: {source}", path.display())]
@@ -76,13 +79,10 @@ pub struct WorkflowDraft {
 impl WorkflowDraft {
     /// Validate graph and exact source bytes without accessing the filesystem.
     pub fn new(graph: String, scripts: ScriptSources) -> Result<Self, PublicationError> {
-        let snapshot = Snapshot {
-            schema: SnapshotSchema::V1,
-            graph,
-            scripts,
-        };
-        validate_snapshot(snapshot.clone())?;
-        Ok(Self { snapshot })
+        let (revision, _) = build_snapshot(graph, scripts)?;
+        Ok(Self {
+            snapshot: revision.snapshot,
+        })
     }
 
     pub fn graph(&self) -> &str {
@@ -209,9 +209,7 @@ impl RevisionStore {
                 path: path.clone(),
                 source,
             })?;
-        snapshot
-            .schema
-            .require_compiler_version(SEMANTICS_VERSION)?;
+        snapshot.require_compiler_version(SEMANTICS_VERSION)?;
         let definition =
             parse_definition(&snapshot.graph).map_err(|err| workflow_error(&path, err))?;
         if !definition
@@ -225,6 +223,7 @@ impl RevisionStore {
         }
         let plan =
             compile(&definition, &snapshot.scripts).map_err(|err| workflow_error(&path, err))?;
+        snapshot.verify_bindings(&definition, &plan)?;
         Ok(WorkflowRevision {
             hash: actual,
             snapshot,
@@ -303,23 +302,53 @@ struct Snapshot {
     schema: SnapshotSchema,
     graph: String,
     scripts: ScriptSources,
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "action_manifest"
+    )]
+    actions: Option<BTreeMap<String, ActionBinding>>,
 }
 
 #[derive(Debug, Clone, Eq, PartialEq, Serialize, Deserialize)]
 enum SnapshotSchema {
     #[serde(rename = "mcbtodo.workflow-revision/v1")]
     V1,
+    #[serde(rename = "mcbtodo.workflow-revision/v2")]
+    V2,
 }
 
-impl SnapshotSchema {
+fn action_manifest<'de, D: serde::Deserializer<'de>>(
+    deserializer: D,
+) -> Result<Option<BTreeMap<String, ActionBinding>>, D::Error> {
+    crate::serde_util::unique_map(deserializer).map(Some)
+}
+
+impl Snapshot {
     fn require_compiler_version(&self, active: u32) -> Result<(), PublicationError> {
-        let required = match self {
-            Self::V1 => 1,
+        let required = match self.schema {
+            SnapshotSchema::V1 | SnapshotSchema::V2 => 1,
         };
         if active == required {
             Ok(())
         } else {
             Err(PublicationError::IncompatibleCompiler { required, active })
+        }
+    }
+
+    fn verify_bindings(
+        &self,
+        definition: &WorkflowDefinition,
+        plan: &ExecutionPlan,
+    ) -> Result<(), PublicationError> {
+        match (&self.schema, &self.actions) {
+            (SnapshotSchema::V1, None) if !definition.has_action_versions() => Ok(()),
+            (SnapshotSchema::V2, Some(actions))
+                if definition.has_action_versions() && *actions == plan.action_bindings() =>
+            {
+                Ok(())
+            }
+            _ => Err(PublicationError::ActionManifestMismatch),
         }
     }
 }
@@ -362,12 +391,7 @@ fn capture_draft(graph_path: &Path) -> Result<(WorkflowRevision, Vec<u8>), Publi
         }
         scripts.insert(name.to_owned(), bytes);
     }
-    let snapshot = Snapshot {
-        schema: SnapshotSchema::V1,
-        graph,
-        scripts,
-    };
-    validate_snapshot(snapshot).map_err(|error| match error {
+    build_snapshot(graph, scripts).map_err(|error| match error {
         PublicationError::Workflow { source, .. } => workflow_error(&path, source),
         PublicationError::Io { source, .. } => io_error(&path, source),
         error => error,
@@ -375,20 +399,45 @@ fn capture_draft(graph_path: &Path) -> Result<(WorkflowRevision, Vec<u8>), Publi
 }
 
 fn validate_snapshot(snapshot: Snapshot) -> Result<(WorkflowRevision, Vec<u8>), PublicationError> {
-    snapshot
-        .schema
-        .require_compiler_version(SEMANTICS_VERSION)?;
+    snapshot.require_compiler_version(SEMANTICS_VERSION)?;
+    let (definition, plan) = compile_snapshot(&snapshot.graph, &snapshot.scripts)?;
+    snapshot.verify_bindings(&definition, &plan)?;
+    encode_snapshot(snapshot, plan)
+}
+
+fn build_snapshot(
+    graph: String,
+    scripts: ScriptSources,
+) -> Result<(WorkflowRevision, Vec<u8>), PublicationError> {
+    let (definition, plan) = compile_snapshot(&graph, &scripts)?;
+    let explicit = definition.has_action_versions();
+    let snapshot = Snapshot {
+        schema: if explicit {
+            SnapshotSchema::V2
+        } else {
+            SnapshotSchema::V1
+        },
+        graph,
+        scripts,
+        actions: explicit.then(|| plan.action_bindings()),
+    };
+    snapshot.require_compiler_version(SEMANTICS_VERSION)?;
+    encode_snapshot(snapshot, plan)
+}
+
+fn compile_snapshot(
+    graph: &str,
+    scripts: &ScriptSources,
+) -> Result<(WorkflowDefinition, ExecutionPlan), PublicationError> {
     let path = Path::new("<workflow snapshot>");
-    let graph_bytes = snapshot.graph.len() as u64;
+    let graph_bytes = graph.len() as u64;
     if graph_bytes > MAX_SOURCE_BYTES {
         return Err(invalid_data(path, "workflow graph size limit exceeded"));
     }
-    let definition = parse_definition(&snapshot.graph).map_err(|err| workflow_error(path, err))?;
+    let definition = parse_definition(graph).map_err(|err| workflow_error(path, err))?;
     let source_paths: std::collections::BTreeSet<_> =
         definition.source_paths().map(str::to_owned).collect();
-    if source_paths.len() != snapshot.scripts.len()
-        || !source_paths.iter().eq(snapshot.scripts.keys())
-    {
+    if source_paths.len() != scripts.len() || !source_paths.iter().eq(scripts.keys()) {
         return Err(invalid_data(
             path,
             "workflow sources do not match the graph",
@@ -398,7 +447,7 @@ fn validate_snapshot(snapshot: Snapshot) -> Result<(WorkflowRevision, Vec<u8>), 
         definition.script_paths().map(str::to_owned).collect();
     let mut total_inputs = 0_u64;
     let mut total_scripts = 0_u64;
-    for (name, bytes) in &snapshot.scripts {
+    for (name, bytes) in scripts {
         let size = bytes.len() as u64;
         total_inputs += size;
         if script_paths.contains(name) {
@@ -408,7 +457,15 @@ fn validate_snapshot(snapshot: Snapshot) -> Result<(WorkflowRevision, Vec<u8>), 
     if total_inputs > MAX_INPUT_BYTES || total_scripts > MAX_SOURCE_BYTES {
         return Err(invalid_data(path, "workflow input size limit exceeded"));
     }
-    let plan = compile(&definition, &snapshot.scripts).map_err(|err| workflow_error(path, err))?;
+    let plan = compile(&definition, scripts).map_err(|err| workflow_error(path, err))?;
+    Ok((definition, plan))
+}
+
+fn encode_snapshot(
+    snapshot: Snapshot,
+    plan: ExecutionPlan,
+) -> Result<(WorkflowRevision, Vec<u8>), PublicationError> {
+    let path = Path::new("<workflow snapshot>");
     let bytes = serde_json::to_vec(&snapshot).map_err(PublicationError::Encode)?;
     if bytes.len() as u64 > MAX_BUNDLE_BYTES {
         return Err(invalid_data(path, "workflow snapshot size limit exceeded"));
@@ -520,9 +577,15 @@ mod tests {
 
     #[test]
     fn v1_snapshots_require_v1_compiler_semantics() {
-        SnapshotSchema::V1.require_compiler_version(1).unwrap();
+        let snapshot = Snapshot {
+            schema: SnapshotSchema::V1,
+            graph: String::new(),
+            scripts: ScriptSources::new(),
+            actions: None,
+        };
+        snapshot.require_compiler_version(1).unwrap();
         assert!(matches!(
-            SnapshotSchema::V1.require_compiler_version(2),
+            snapshot.require_compiler_version(2),
             Err(PublicationError::IncompatibleCompiler {
                 required: 1,
                 active: 2

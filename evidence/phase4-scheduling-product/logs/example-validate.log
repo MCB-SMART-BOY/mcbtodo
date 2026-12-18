@@ -1,0 +1,17 @@
+code_sha=d68e6074850bd7bd3c2878700c3e29c3809651ba
+$ cargo run --locked -- --vault examples/vault --timezone Asia/Shanghai validate
+   Compiling mcbtodo-platform v0.1.0 (/home/example/orca/workspaces/mcbtodo/phase4-scheduling-product/crates/platform)
+   Compiling mcbtodo-agent-codex v0.1.0 (/home/example/orca/workspaces/mcbtodo/phase4-scheduling-product/crates/agent-codex)
+   Compiling mcbtodo-storage-sqlite v0.1.0 (/home/example/orca/workspaces/mcbtodo/phase4-scheduling-product/crates/storage-sqlite)
+   Compiling mcbtodo-protocol v0.1.0 (/home/example/orca/workspaces/mcbtodo/phase4-scheduling-product/crates/protocol)
+   Compiling mcbtodo-execution v0.1.0 (/home/example/orca/workspaces/mcbtodo/phase4-scheduling-product/crates/execution)
+   Compiling mcbtodo-vault v0.1.0 (/home/example/orca/workspaces/mcbtodo/phase4-scheduling-product/crates/vault)
+   Compiling mcbtodo-application v0.1.0 (/home/example/orca/workspaces/mcbtodo/phase4-scheduling-product/crates/application)
+   Compiling mcbtodo-client v0.1.0 (/home/example/orca/workspaces/mcbtodo/phase4-scheduling-product/crates/client)
+   Compiling mcbtodo-tui v0.1.0 (/home/example/orca/workspaces/mcbtodo/phase4-scheduling-product/crates/tui)
+   Compiling mcbtodo v0.1.0 (/home/example/orca/workspaces/mcbtodo/phase4-scheduling-product/apps/mcbtodo)
+    Finished `dev` profile [unoptimized + debuginfo] target(s) in 5.35s
+     Running `target/debug/mcbtodo --vault examples/vault --timezone Asia/Shanghai validate`
+Vault is valid (Asia/Shanghai)
+
+exit=0

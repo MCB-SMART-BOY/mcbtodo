@@ -1,0 +1,4 @@
+code_sha=d68e6074850bd7bd3c2878700c3e29c3809651ba
+$ git status --porcelain
+
+exit=0
