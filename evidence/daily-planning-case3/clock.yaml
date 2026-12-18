@@ -1,0 +1,8 @@
+schema: mcbtodo.workflow/v1
+id: daily-planning-case3-clock-control
+name: Case 3 clock control
+entry: report
+nodes:
+  report: {kind: action, action: report.create}
+literals:
+  - {to: {node: report, port: summary}, value: "08:00 clock occurrence"}
