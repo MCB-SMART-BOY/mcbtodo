@@ -1,0 +1,11 @@
+command: bash -ec date\ -Iseconds\;\ git\ rev-parse\ HEAD\ main\ origin/main\;\ uname\ -sm\;\ rustc\ -V\;\ bwrap\ --version\;\ nu\ --version\;\ jq\ --version
+2026-11-27T14:12:12+08:00
+97e0c14f66fe08206b5bbfea93d439b488809b56
+a429008d03c11e425aaf3b9b6039a5a93baa5244
+a429008d03c11e425aaf3b9b6039a5a93baa5244
+Linux aarch64
+rustc 1.100.0 (0ef1bc386 2026-11-09)
+bubblewrap 0.13.1
+0.117.0
+jq-1.8.2
+exit=0

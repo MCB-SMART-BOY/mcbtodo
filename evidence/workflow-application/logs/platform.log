@@ -1,0 +1,10 @@
+command: bash -c set\ -e\;\ git\ rev-parse\ HEAD\ main\ origin/main\;\ uname\ -sm\;\ rustc\ -V\;\ bwrap\ --version\;\ nu\ --version\;\ tmux\ -V
+b612c6ad9e6980481889d3b6d3ab0dcfc078d5da
+a429008d03c11e425aaf3b9b6039a5a93baa5244
+a429008d03c11e425aaf3b9b6039a5a93baa5244
+Linux aarch64
+rustc 1.100.0 (0ef1bc386 2026-11-09)
+bubblewrap 0.13.1
+0.117.0
+tmux 3.8
+exit=0

@@ -1,0 +1,5 @@
+command: cargo xtask smoke-workflow-history --bin-dir /home/example/orca/workspaces/mcbtodo/workflow-application-service/target/workflow-application-checks.3qLTUi/bin --baseline-bin-dir /home/example/orca/workspaces/mcbtodo/runtime-joint-acceptance/target/phase1-package/extracted/usr/bin
+    Finished `dev` profile [unoptimized + debuginfo] target(s) in 0.04s
+     Running `target/debug/xtask smoke-workflow-history --bin-dir /home/example/orca/workspaces/mcbtodo/workflow-application-service/target/workflow-application-checks.3qLTUi/bin --baseline-bin-dir /home/example/orca/workspaces/mcbtodo/runtime-joint-acceptance/target/phase1-package/extracted/usr/bin`
+Historical workflow 8d5ddf699a28efec6810f26b71b2aa6cb0b665d0b8be6dbcf3a60b5f750465a9 preserved its run, WorkUnit Evidence, completion and proposal
+exit=0

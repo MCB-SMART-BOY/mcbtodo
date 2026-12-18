@@ -1,0 +1,3 @@
+command: env HOME=/home/example/orca/workspaces/mcbtodo/proposal-application-service/target/proposal-application-checks.9lVnWN/example-home /home/example/orca/workspaces/mcbtodo/proposal-application-service/target/proposal-application-checks.9lVnWN/bin/mcbtodo --vault examples/vault --timezone Asia/Shanghai validate
+Vault is valid (Asia/Shanghai)
+exit=0

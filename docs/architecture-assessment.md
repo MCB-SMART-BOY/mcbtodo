@@ -606,12 +606,12 @@ eligibility. A full Worker set leaves Script and Agent runs pending without an
 Attempt or Agent budget reservation. Host transitions that are deterministic
 from durable history can continue while the Worker set is full.
 
-The Scheduler owns eligibility, admission order, injected wall-clock reads and
-bounded fairness. Runtime still owns durable step publication, approvals,
-authorization, Agent budget transactions, completion and dependency delivery,
-dedupe, IPC decisions, and Worker result fencing. Focused tests cover due-time
-boundaries, pages of blocked work, capacity release, class rotation, and
-restart-safe occurrence delivery.
+At that commit, the Scheduler owned eligibility, admission order, injected
+wall-clock reads and bounded fairness. Runtime still owned durable step
+publication, approvals, authorization, Agent budget transactions, completion
+and dependency delivery, dedupe, IPC decisions, and Worker result fencing.
+Focused tests cover due-time boundaries, pages of blocked work, capacity
+release, class rotation, and restart-safe occurrence delivery.
 
 ## Runtime Phase 1 WorkspaceService extraction (2026-11-25)
 
@@ -630,6 +630,33 @@ after repair and a project directory move. The same process verified that
 a new due Reminder waits for successful validation, then enters the durable
 Inbox and reaches a test `notify-send` helper. Follow-up edits in the moved
 directory also invalidated the watch version.
+
+## Workflow Application migration (2026-11-25)
+
+This slice starts from the jointly accepted Runtime commit `857c7993`. The
+Application command service owns run submission, cancellation, approval,
+operator reconciliation, inspection, and schedule registration. `WorkflowExecution`
+loads the fixed revision and durable trace, advances Host steps, prepares Worker
+dispatch, and interprets admitted results. The daemon adapts the legacy IPC,
+selects available work, controls Worker processes and deadlines, and releases
+Start after the store records Started. SQLite retains the existing schema,
+transaction scope, and full Attempt binding checks.
+
+| Entry | Existing route and verification |
+| --- | --- |
+| CLI | `workflow run`, `inspect`, `resolve`, `runs`, `trace`, `artifact`, `approve`, `reject`, `cancel`, `authorize-script`, `revoke-script`, and `schedule` use legacy IPC. The CLI approval test requires `--review` before contacting the daemon. `smoke-workflow-history` resumes a waiting run across a daemon upgrade. The acceptance record distinguishes command contract coverage from process-level coverage. |
+| TUI | The Workflow view supports list pagination, details, trace and step navigation, and approval or rejection after confirmation. `workflow_tests.rs` exercises displayed run and token binding, pagination, trace navigation, and confirmation via the shared client. |
+| MCP | `propose_workflow_draft` queues the exact graph and source snapshot. The MCP integration test verifies that repeat submissions preserve the proposal ID and revision. The sandbox smoke exercises TUI approval and verifies that publication leaves script authorization and execution pending on their independent CLI routes. |
+| Proposal review | CLI exposes `proposal list`, `show`, `apply` and `reject`. TUI provides the Proposal list, review, and confirmation. `smoke-vault-journey` checks CLI capture, MCP intake, TUI approval, stale Inbox revisions, and preserved proposals after backup and restore. |
+
+`workflow_command_contract_is_shared_by_application_and_legacy_ipc` drives
+the same cases through direct Application calls and IPC frame round trips.
+SQLite and daemon tests cover Attempt fencing, result rollback, Worker
+capacity, deadlines, and budget recovery. Proposal review, `Applying`,
+and file persistence remain in Client. Its submission, reviewed apply, and
+file locking paths are the entry points for the follow-up slice. The run
+manifest records the pinned commits, executable hashes, commands, and
+native platform. [Acceptance record](../evidence/workflow-application/REPORT.md)
 
 ## Release preparation refresh (2026-11-23)
 
@@ -2424,8 +2451,8 @@ perform use-case work independently for some reads and interactions:
 - Workflow proposal approval calls the workflow publication use case with the
   reviewed snapshot. A fresh review can complete an `Applying` workflow
   proposal because publication is idempotent by snapshot hash.
-- `apps/mcbtodo-daemon/src/runtime.rs` routes workflow Task creation through shared
-  application query and command APIs. The query returns an opaque Project
+- `crates/application/src/workflow_execution.rs` routes workflow Task creation
+  through shared application query and command APIs. The query returns an opaque Project
   revision token; Vault still checks it under the writer lock. Completion-poller
   Vault reads are infrastructure for the bounded event stream, not unshared
   business writes.
@@ -2584,6 +2611,17 @@ receipt reports the run UUID and advises inspection before retrying. The
 shared client distinguishes a conflict response from an ambiguous internal
 error. The Linux AArch64 workspace check passed 738 tests. Example Vault
 validation, Agent registry validation, and the sandbox smoke passed.
+
+### Proposal Application, 2026-11-27
+
+On Linux AArch64, candidate `97e0c14f66fe08206b5bbfea93d439b488809b56`
+passed 751 workspace tests and the sandbox smoke with real PTYs. The Inbox
+journey opened version 1 proposal records written by the Workflow Application
+baseline and kept their bytes during reads and intake replay. It exercised TUI
+approval, CLI revision rejection and receipt replay, and backup and restore into
+a second home. Separate tests injected intent and receipt failures and verified
+ordinary `Applying` fencing and same-hash workflow recovery. See the
+[acceptance report and raw logs](../evidence/proposal-application/REPORT.md).
 
 ### Proposal commands, 2026-11-24
 

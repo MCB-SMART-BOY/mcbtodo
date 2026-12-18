@@ -1,0 +1,11 @@
+command: cargo xtask smoke --bin-dir /tmp/mcbtodo-app-acceptance/checks.gSM7uR/bin --sandbox
+    Finished `dev` profile [unoptimized + debuginfo] target(s) in 0.03s
+     Running `target/debug/xtask smoke --bin-dir /tmp/mcbtodo-app-acceptance/checks.gSM7uR/bin --sandbox`
+Historical workflow 8d5ddf699a28efec6810f26b71b2aa6cb0b665d0b8be6dbcf3a60b5f750465a9 preserved its run, WorkUnit Evidence, completion and proposal
+Vault journey preserved Inbox 60000000-0000-4000-8000-000000000021, Task 066286fa-8aac-5a97-8d11-9567a6c2fb99 and both proposal decisions
+mcbtodo-daemon: Vault reload rejected; retaining last valid snapshot: loading Vault at /tmp/.tmpLzaBLD/home/.mcbtodo/vault: parsing /tmp/.tmpLzaBLD/home/.mcbtodo/vault/projects/watch-smoke/project.md: expected opening --- on line 1
+mcbtodo-daemon: loading outline: parsing /tmp/.tmpLzaBLD/home/.mcbtodo/vault/projects/watch-smoke/project.md: expected opening --- on line 1
+mcbtodo-daemon: sending response: IPC I/O error: Broken pipe (os error 32)
+mcbtodo-daemon: sending response: IPC I/O error: Broken pipe (os error 32)
+Error: stdio plugin capability mismatch was not rejected during handshake: {"current_node":null,"detail":null,"due_at":null,"id":"30e95f52-1fb0-4df6-a24a-8321a626f2f7","revision":"3d9bcebf321ce82db0ba8ca9361309705c28a4c19cc19efc77e9093618974961","schedule_id":null,"state":"failed","step_count":4}; trace: {"artifact":null,"trace":{"inputs":{"text":"stdio plugin probe"},"node":"agent","outcome":"failure","outputs":{},"reason":"Plugin executable is missing or untrusted","status":"failed"}}
+exit=1

@@ -1,0 +1,43 @@
+command: bash -x evidence/workflow-application/cli-recovery.sh target/workflow-application-checks.Rj8hOW/bin
++ set -euo pipefail
+++ realpath target/workflow-application-checks.Rj8hOW/bin
++ bin_dir=/home/example/orca/workspaces/mcbtodo/workflow-application-service/target/workflow-application-checks.Rj8hOW/bin
++ test -x /home/example/orca/workspaces/mcbtodo/workflow-application-service/target/workflow-application-checks.Rj8hOW/bin/mcbtodo
++ test -x /home/example/orca/workspaces/mcbtodo/workflow-application-service/target/workflow-application-checks.Rj8hOW/bin/mcbtodo-daemon
++ test -x /home/example/orca/workspaces/mcbtodo/workflow-application-service/target/workflow-application-checks.Rj8hOW/bin/mcbtodo-worker
++ unset DBUS_SESSION_BUS_ADDRESS WAYLAND_DISPLAY DISPLAY XDG_RUNTIME_DIR
+++ mktemp -d /tmp/mcbtodo-cli-recovery.XXXXXX
++ temp=/tmp/mcbtodo-cli-recovery.dFRTIj
++ fixture_home=/tmp/mcbtodo-cli-recovery.dFRTIj/home
++ daemon_pid=
++ trap 'status=$?; if [[ -n "$daemon_pid" ]]; then kill "$daemon_pid" 2>/dev/null || true; wait "$daemon_pid" 2>/dev/null || true; fi; if (( status != 0 )); then cat "$temp"/daemon.log >&2; fi; rm -rf -- "$temp"' EXIT
++ mkdir -p /tmp/mcbtodo-cli-recovery.dFRTIj/home/.mcbtodo
++ cp -R tests/fixtures/vault /tmp/mcbtodo-cli-recovery.dFRTIj/home/.mcbtodo/vault
++ printf '%s\n' 'schema: mcbtodo.workflow/v1' 'id: cli-recovery' 'name: CLI recovery' 'entry: test' nodes: '  test: {kind: script, runner: bash, source: slow.sh, timeout_seconds: 30, capabilities: []}'
++ printf '%s\n' 'printf %s "{}" > "$PROD_OUTPUT_JSON"' 'sleep 25'
++ start_daemon
++ daemon_pid=346115
++ (( i=0 ))
++ (( i<100 ))
++ kill -0 346115
++ cli timer status
++ env HOME=/tmp/mcbtodo-cli-recovery.dFRTIj/home /home/example/orca/workspaces/mcbtodo/workflow-application-service/target/workflow-application-checks.Rj8hOW/bin/mcbtodo-daemon
++ sleep 0.1
++ (( ++i ))
++ (( i<100 ))
++ kill -0 346115
+evidence/workflow-application/cli-recovery.sh: line 22: kill: (346115) - No such process
++ status=1
++ [[ -n 346115 ]]
++ kill 346115
++ true
++ wait 346115
++ true
++ ((  status != 0  ))
++ cat /tmp/mcbtodo-cli-recovery.dFRTIj/daemon.log
+Error: opening state directory /tmp/mcbtodo-cli-recovery.dFRTIj/home/.mcbtodo/state (run `mcbtodo init` first)
+
+Caused by:
+    No such file or directory (os error 2)
++ rm -rf -- /tmp/mcbtodo-cli-recovery.dFRTIj
+exit=1

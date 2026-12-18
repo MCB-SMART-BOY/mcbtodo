@@ -1,0 +1,203 @@
+command: cargo test --locked --workspace worker_attempt
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 0.04s
+     Running unittests src/main.rs (target/debug/build/mcbtodo/c24b8526156690f5/out/mcbtodo-c24b8526156690f5)
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 49 filtered out; finished in 0.00s
+
+     Running tests/cli.rs (target/debug/build/mcbtodo/99acdf507f0aa8d4/out/cli-99acdf507f0aa8d4)
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 21 filtered out; finished in 0.00s
+
+     Running tests/doctor.rs (target/debug/build/mcbtodo/e1e4ff2e12fdb3b8/out/doctor-e1e4ff2e12fdb3b8)
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 11 filtered out; finished in 0.00s
+
+     Running unittests src/lib.rs (target/debug/build/mcbtodo-agent-codex/c13787e43eb492e6/out/mcbtodo_agent_codex-c13787e43eb492e6)
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 12 filtered out; finished in 0.00s
+
+     Running unittests src/lib.rs (target/debug/build/mcbtodo-application/6cc12c875e85e886/out/mcbtodo_application-6cc12c875e85e886)
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 41 filtered out; finished in 0.00s
+
+     Running unittests src/lib.rs (target/debug/build/mcbtodo-client/c990c552269bc7b2/out/mcbtodo_client-c990c552269bc7b2)
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 22 filtered out; finished in 0.00s
+
+     Running tests/workflow_ipc.rs (target/debug/build/mcbtodo-client/5e0e845efef6edea/out/workflow_ipc-5e0e845efef6edea)
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 5 filtered out; finished in 0.00s
+
+     Running unittests src/main.rs (target/debug/build/mcbtodo-daemon/7796728e25bbabac/out/mcbtodo_daemon-7796728e25bbabac)
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 117 filtered out; finished in 0.00s
+
+     Running tests/install_service.rs (target/debug/build/mcbtodo-daemon/4c48e7d80f776287/out/install_service-4c48e7d80f776287)
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 1 filtered out; finished in 0.00s
+
+     Running tests/workspace_service.rs (target/debug/build/mcbtodo-daemon/0183a3408a271000/out/workspace_service-0183a3408a271000)
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 1 filtered out; finished in 0.00s
+
+     Running unittests src/lib.rs (target/debug/build/mcbtodo-domain/0b418f1defdf72a5/out/mcbtodo_domain-0b418f1defdf72a5)
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 14 filtered out; finished in 0.00s
+
+     Running unittests src/lib.rs (target/debug/build/mcbtodo-execution/8fbc5415691dd7fb/out/mcbtodo_execution-8fbc5415691dd7fb)
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 30 filtered out; finished in 0.00s
+
+     Running unittests src/lib.rs (target/debug/build/mcbtodo-platform/4d62a595deada667/out/mcbtodo_platform-4d62a595deada667)
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 2 filtered out; finished in 0.00s
+
+     Running tests/agent_policy.rs (target/debug/build/mcbtodo-platform/e1ba5aac2717605a/out/agent_policy-e1ba5aac2717605a)
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 11 filtered out; finished in 0.00s
+
+     Running tests/workspace_paths.rs (target/debug/build/mcbtodo-platform/57c329d1ca76dce0/out/workspace_paths-57c329d1ca76dce0)
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 35 filtered out; finished in 0.00s
+
+     Running unittests src/lib.rs (target/debug/build/mcbtodo-plugin/08145f3d6523cf70/out/mcbtodo_plugin-08145f3d6523cf70)
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running tests/protocol.rs (target/debug/build/mcbtodo-plugin/aecb58f0e2c67f52/out/protocol-aecb58f0e2c67f52)
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 8 filtered out; finished in 0.00s
+
+     Running unittests src/lib.rs (target/debug/build/mcbtodo-ports/f39f3f55679275cd/out/mcbtodo_ports-f39f3f55679275cd)
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 1 filtered out; finished in 0.00s
+
+     Running unittests src/lib.rs (target/debug/build/mcbtodo-protocol/6bc2788176145e13/out/mcbtodo_protocol-6bc2788176145e13)
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 10 filtered out; finished in 0.00s
+
+     Running tests/wire.rs (target/debug/build/mcbtodo-protocol/f1539e5df1a6423b/out/wire-f1539e5df1a6423b)
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 11 filtered out; finished in 0.00s
+
+     Running unittests src/lib.rs (target/debug/build/mcbtodo-storage-sqlite/e0b7b16e3ff7612e/out/mcbtodo_storage_sqlite-e0b7b16e3ff7612e)
+
+running 2 tests
+test run_store::resolution_tests::worker_attempts_are_started_once_and_fenced_by_their_full_binding ... ok
+test run_store::resolution_tests::worker_attempt_epochs_increase_and_restart_invalidates_uncertain_work ... ok
+
+test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 13 filtered out; finished in 0.01s
+
+     Running unittests src/lib.rs (target/debug/build/mcbtodo-tui/8c05681bf66c9b96/out/mcbtodo_tui-8c05681bf66c9b96)
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 184 filtered out; finished in 0.00s
+
+     Running unittests src/lib.rs (target/debug/build/mcbtodo-vault/a1b8d01db031b5a4/out/mcbtodo_vault-a1b8d01db031b5a4)
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 29 filtered out; finished in 0.00s
+
+     Running tests/persistence.rs (target/debug/build/mcbtodo-vault/301fc6d81008980e/out/persistence-301fc6d81008980e)
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 47 filtered out; finished in 0.00s
+
+     Running tests/reminders.rs (target/debug/build/mcbtodo-vault/52d6e469b810bdf4/out/reminders-52d6e469b810bdf4)
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 2 filtered out; finished in 0.00s
+
+     Running unittests src/main.rs (target/debug/build/mcbtodo-worker/72c6586aca4c062c/out/mcbtodo_worker-72c6586aca4c062c)
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running tests/process_protocol.rs (target/debug/build/mcbtodo-worker/9bc2c5b11c49a915/out/process_protocol-9bc2c5b11c49a915)
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 3 filtered out; finished in 0.00s
+
+     Running unittests src/lib.rs (target/debug/build/mcbtodo-workflow/a06bb79ed988e018/out/mcbtodo_workflow-a06bb79ed988e018)
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 5 filtered out; finished in 0.00s
+
+     Running tests/publication.rs (target/debug/build/mcbtodo-workflow/bcc85c88ded58f03/out/publication-bcc85c88ded58f03)
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 13 filtered out; finished in 0.00s
+
+     Running tests/schedule.rs (target/debug/build/mcbtodo-workflow/c3dea379af1d3fbd/out/schedule-c3dea379af1d3fbd)
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 17 filtered out; finished in 0.00s
+
+     Running tests/workflow.rs (target/debug/build/mcbtodo-workflow/9c4d1dfee2e92d4f/out/workflow-9c4d1dfee2e92d4f)
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 11 filtered out; finished in 0.00s
+
+     Running unittests src/main.rs (target/debug/build/mcbtodo-xtask/0ee8ad07f377b896/out/xtask-0ee8ad07f377b896)
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 5 filtered out; finished in 0.00s
+
+     Running tests/agents.rs (target/debug/build/mcbtodo-xtask/d46e4022266c1395/out/agents-d46e4022266c1395)
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 12 filtered out; finished in 0.00s
+
+exit=0
