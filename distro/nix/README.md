@@ -45,11 +45,7 @@ nix-build --expr '
 ```
 
 A build needs a usable Nixpkgs installation and the locked Cargo dependencies.
-The development workspace also references `../meros/crates/meros`, which
-the filtered source omits. Building that revision in Nix requires packaging
-the matching Meros checkout alongside it or using a release manifest that
-resolves the runtime facade from the registry. The pre-release version is
-a local evaluation label. The v0.1.0 archive predates `mcb`.
+The 0.2.0 manifest resolves Meros with runtime from crates.io. The pre-release version is a local evaluation label. The v0.1.0 archive predates `mcb`.
 
 ## NUR Entry
 

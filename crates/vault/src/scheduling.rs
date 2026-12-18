@@ -1,5 +1,7 @@
+#[cfg(unix)]
 use std::{fs, io, path::Path};
 
+#[cfg(unix)]
 use anyhow::{Context, Result};
 use mcbtodo_domain::{
     Id,
