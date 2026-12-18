@@ -26,6 +26,18 @@ Candidate artifact, transport, and durability follow-up for `task_d3216b17adf6`
 is recorded with commands, exits and byte digests.
 [Phase 8 acceptance](../evidence/phase8-logical-sync/report.md)
 
+## §18 Case 2 research-project baseline (2026-11-29)
+
+Two isolated replays on `d86fb86` matched the synthetic input, normalized
+WorkItem graph and schedule, and Workflow report digests. The CLI created a
+three-level native outline, exercised a cross-project readiness change, and
+persisted a single native plan. Cycle and stale-revision attempts exited with
+unchanged Vault bytes. The public `--unit` routes rejected the native UUID for
+Focus and Evidence. The legacy WorkUnit recorded both and recovered them
+after restart. The [Case 2 report and raw logs](../evidence/research-project-case2/report.md)
+also record the remaining assertions for Phase 4 blocks and Focus and the
+Workflow Artifact association.
+
 ## Phase 2 joint acceptance (2026-11-28)
 
 On Linux AArch64 (20-core Cortex-X925/A725, 120 GiB RAM, Rust 1.100.0), branch
