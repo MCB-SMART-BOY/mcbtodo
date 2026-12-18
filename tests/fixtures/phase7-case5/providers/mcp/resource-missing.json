@@ -1,0 +1,13 @@
+{
+  "jsonrpc": "2.0",
+  "id": "mcp-read-missing-1",
+  "error": {
+    "code": -32002,
+    "message": "Resource not found: mcp://atlas-context/docs/missing-spec.md",
+    "data": {
+      "uri": "mcp://atlas-context/docs/missing-spec.md",
+      "project_scope": "70000000-0000-4000-8000-000000000001",
+      "fixture_mode": "offline_synthetic"
+    }
+  }
+}

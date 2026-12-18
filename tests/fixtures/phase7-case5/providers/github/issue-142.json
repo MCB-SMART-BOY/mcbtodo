@@ -1,0 +1,29 @@
+{
+  "fixture_mode": "offline_synthetic",
+  "provenance": {
+    "provider": "github",
+    "entity_ref": {
+      "kind": "github_issue",
+      "id": "github:mcbtodo-fixture/atlas-cache#142"
+    },
+    "project_scope": "70000000-0000-4000-8000-000000000001",
+    "source_uri": "https://api.github.invalid/repos/mcbtodo-fixture/atlas-cache/issues/142",
+    "fetched_at": "2026-11-29T04:00:00Z"
+  },
+  "http_status": 200,
+  "response": {
+    "id": 914200001,
+    "number": 142,
+    "state": "open",
+    "repository": "mcbtodo-fixture/atlas-cache",
+    "title": "Clamp retry-backoff jitter inside eviction-window cap",
+    "labels": ["bug", "retry-backoff", "eviction-window"],
+    "user": {
+      "login": "fixture-maintainer"
+    },
+    "created_at": "2026-11-29T02:15:00Z",
+    "updated_at": "2026-11-29T03:00:00Z",
+    "html_url": "https://github.invalid/mcbtodo-fixture/atlas-cache/issues/142",
+    "body": "In commit db50d2f6960b7b49e347876e714a51da5d2aaae2, `RetryPolicy::compute_backoff_ms` in `src/retry_backoff.rs` adds `jitter_ms` after clamping to `max_ms`.\n\nExpected behavior:\n- Clamp the post-jitter delay against `min(max_ms, eviction_window_ms)`.\n- Add boundary unit tests in `tests/retry_backoff_test.rs`.\n- Linked WorkItem: `71000000-0000-4000-8000-000000000001`."
+  }
+}

@@ -1,0 +1,37 @@
+{
+  "case_id": "partial-missing-input",
+  "description": "Fail closed when any required ContextProvider source (GitHub Issue, pinned Git commit, or MCP resource) is missing or unreachable offline.",
+  "project_scope": "70000000-0000-4000-8000-000000000001",
+  "target_work_item_id": "71000000-0000-4000-8000-000000000001",
+  "missing_inputs": [
+    {
+      "provider": "github",
+      "entity_ref": {
+        "kind": "github_issue",
+        "id": "github:mcbtodo-fixture/atlas-cache#999"
+      },
+      "offline_stub": "providers/github/issue-404-missing.json",
+      "expected_status": 404
+    },
+    {
+      "provider": "git",
+      "entity_ref": {
+        "kind": "git_commit",
+        "id": "git:mcbtodo-fixture/atlas-cache@deadbeefdeadbeefdeadbeefdeadbeefdeadbeef"
+      },
+      "expected_diagnostic": "missing_git_commit"
+    },
+    {
+      "provider": "mcp",
+      "entity_ref": {
+        "kind": "external_resource",
+        "id": "mcp://atlas-context/docs/missing-spec.md"
+      },
+      "offline_stub": "providers/mcp/resource-missing.json",
+      "expected_rpc_error_code": -32002
+    }
+  ],
+  "expected_behavior": "fail_closed_with_explicit_missing_source_diagnostic",
+  "expected_vault_writes": 0,
+  "forbid_synthetic_fabrication": true
+}

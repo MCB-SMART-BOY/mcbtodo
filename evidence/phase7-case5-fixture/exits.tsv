@@ -1,0 +1,6 @@
+step	exit_code	command
+01-verify-offline	0	bun tests/fixtures/phase7-case5/verify.mjs verify
+02-verify-baseline-cli-mcp	0	bun tests/fixtures/phase7-case5/verify.mjs verify --bin-dir target/debug --out evidence/phase7-case5-fixture/verify-summary.json
+03-dual-rebuild-diff	0	independent two-dir materialize + diff -u inventory & tree
+04-example-validate	0	cargo run --locked -- --vault examples/vault --timezone Asia/Shanghai validate
+05-xtask-check	0	cargo xtask check

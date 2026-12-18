@@ -1,0 +1,36 @@
+{
+  "fixture": "phase7-case5",
+  "source_commit": "8518291289b79f4d3c6bf3c532b9f57cc331598a",
+  "gates": {
+    "dual_directory_rebuild": {
+      "status": "passed",
+      "normalized_materialized_tree_sha256": "c46b0c99646736cecc70d84259f425f0b1c7fdfda9636c20c977375c8fd1c46a",
+      "vault_tree_sha256": "fc7cd3b2d48c3aed75e336f59544418ff0eaa0316c9b37be95e0ec430643fa4f",
+      "file_count": 28
+    },
+    "stable_identities_and_raw_digests": {
+      "status": "passed",
+      "atlas_base_commit": "8f5c0d1505c955287b51cbce72bac2bfb92825b1",
+      "atlas_target_commit": "db50d2f6960b7b49e347876e714a51da5d2aaae2",
+      "boreal_head_commit": "dab309321bb6a3f875a1dff3310193934ab68b6b",
+      "verified_files": 28
+    },
+    "reference_consistency": {
+      "status": "passed",
+      "context_snapshot_items": 5,
+      "context_snapshot_compact_bytes": 2621,
+      "agent_output_compact_bytes": 2377,
+      "forbidden_egress_hits": 0
+    },
+    "negative_fixture_self_checks": {
+      "status": "passed",
+      "oversized_payload_bytes": 4508,
+      "missing_git_commit_exit": 128,
+      "canary_detector_self_test": "caught_both_canaries"
+    },
+    "baseline_product_cli_mcp_checks": {
+      "status": "skipped",
+      "reason": "Pass --bin-dir <target/debug> to execute live baseline CLI and MCP checks"
+    }
+  }
+}

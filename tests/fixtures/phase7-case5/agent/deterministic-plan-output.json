@@ -1,0 +1,81 @@
+{
+  "schema": "mcbtodo.phase7.agent-output/v1-fixture",
+  "job_id": "74000000-0000-4000-8000-000000000001",
+  "capability": "case5_plan_from_context",
+  "project_scope": "70000000-0000-4000-8000-000000000001",
+  "implementation_plan": {
+    "title": "Clamp post-jitter retry-backoff delay to eviction-window cap",
+    "target_commit": "db50d2f6960b7b49e347876e714a51da5d2aaae2",
+    "files": [
+      "src/retry_backoff.rs",
+      "tests/retry_backoff_test.rs"
+    ],
+    "steps": [
+      "Compute effective_cap = self.max_ms.min(self.eviction_window_ms) inside RetryPolicy::compute_backoff_ms.",
+      "Clamp saturating_add(raw, jitter_ms) against effective_cap instead of adding jitter after clamping.",
+      "Add deterministic unit tests in tests/retry_backoff_test.rs for zero jitter, max jitter, and eviction_window_ms < max_ms."
+    ]
+  },
+  "evidence": {
+    "artifact_id": "75000000-0000-4000-8000-000000000001",
+    "run_id": "74000000-0000-4000-8000-000000000001",
+    "step_index": 4,
+    "sources": [
+      "github:mcbtodo-fixture/atlas-cache#142",
+      "git:mcbtodo-fixture/atlas-cache@db50d2f6960b7b49e347876e714a51da5d2aaae2",
+      "mcp://atlas-context/docs/retry-backoff-spec.md"
+    ]
+  },
+  "proposed_changeset": {
+    "changeset_id": "76000000-0000-4000-8000-000000000001",
+    "source": "agent_job:74000000-0000-4000-8000-000000000001",
+    "approval_required": true,
+    "expected_revisions": {
+      "71000000-0000-4000-8000-000000000001": "4d809881a0e2d8cedb3fb0a435b61b9906b07f9ad745acb5533660345eba81ac"
+    },
+    "operations": [
+      {
+        "op": "context.link_relation",
+        "relation_id": "77000000-0000-4000-8000-000000000001",
+        "source": {
+          "kind": "work_item",
+          "id": "71000000-0000-4000-8000-000000000001"
+        },
+        "target": {
+          "kind": "github_issue",
+          "id": "github:mcbtodo-fixture/atlas-cache#142"
+        },
+        "kind": "implements"
+      },
+      {
+        "op": "context.link_relation",
+        "relation_id": "77000000-0000-4000-8000-000000000002",
+        "source": {
+          "kind": "work_item",
+          "id": "71000000-0000-4000-8000-000000000001"
+        },
+        "target": {
+          "kind": "git_commit",
+          "id": "git:mcbtodo-fixture/atlas-cache@db50d2f6960b7b49e347876e714a51da5d2aaae2"
+        },
+        "kind": "references"
+      },
+      {
+        "op": "work_item.record_evidence",
+        "work_item_id": "71000000-0000-4000-8000-000000000001",
+        "expected_revision": "4d809881a0e2d8cedb3fb0a435b61b9906b07f9ad745acb5533660345eba81ac",
+        "evidence": {
+          "run_id": "74000000-0000-4000-8000-000000000001",
+          "step_index": 4
+        }
+      },
+      {
+        "op": "work_item.set_status",
+        "work_item_id": "71000000-0000-4000-8000-000000000001",
+        "expected_revision": "4d809881a0e2d8cedb3fb0a435b61b9906b07f9ad745acb5533660345eba81ac",
+        "from_status": "todo",
+        "to_status": "completed"
+      }
+    ]
+  }
+}
