@@ -1,4 +1,6 @@
-# mcbtodo 0.2.0
+# mcbtodo 0.2.1
+
+This release supersedes the v0.2.0 candidate. Large CLI branches now load on demand, keeping command parsing within the default Windows stack size.
 
 Use the same version of the CLI, Daemon and worker. Stop the Daemon and back up the workspace before upgrading. This release changes IPC, workflow and journal storage. Test recovery on a copy before using older data.
 
@@ -10,4 +12,4 @@ Use the same version of the CLI, Daemon and worker. Stop the Daemon and back up 
 
 The Linux archives include four commands, the user service and the license. The desktop preview is available as a separate source workspace under `gui/`. It is excluded from the CLI package and crates.io release. Use the full repository checkout for GUI development and the complete fixtures.
 
-Builds follow stable Rust. The 17 publishable workspace crates use version 0.2.0.
+Builds follow stable Rust. The 17 publishable workspace crates use version 0.2.1.

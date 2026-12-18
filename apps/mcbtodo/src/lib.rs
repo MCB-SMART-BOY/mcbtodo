@@ -58,6 +58,35 @@ struct Options<C: Subcommand> {
 
 type Cli = Options<Command>;
 
+// Clap derives a separate frame for each command tree. Building the two
+// largest branches inside the root builder exceeds a 1 MiB stack in debug
+// builds. Attach them when clap descends into the selected command.
+struct Deferred<C>(C);
+
+impl<C: FromArgMatches> FromArgMatches for Deferred<C> {
+    fn from_arg_matches(m: &clap::ArgMatches) -> Result<Self, clap::Error> {
+        C::from_arg_matches(m).map(Self)
+    }
+    fn from_arg_matches_mut(m: &mut clap::ArgMatches) -> Result<Self, clap::Error> {
+        C::from_arg_matches_mut(m).map(Self)
+    }
+    fn update_from_arg_matches(&mut self, m: &clap::ArgMatches) -> Result<(), clap::Error> {
+        self.0.update_from_arg_matches(m)
+    }
+}
+
+impl<C: Subcommand> Subcommand for Deferred<C> {
+    fn augment_subcommands(cmd: clap::Command) -> clap::Command {
+        cmd.defer(C::augment_subcommands)
+    }
+    fn augment_subcommands_for_update(cmd: clap::Command) -> clap::Command {
+        cmd.defer(C::augment_subcommands_for_update)
+    }
+    fn has_subcommand(name: &str) -> bool {
+        C::has_subcommand(name)
+    }
+}
+
 #[derive(Subcommand)]
 enum Command {
     #[command(flatten)]
@@ -85,7 +114,7 @@ enum Command {
     /// Make atomic changes to the Markdown vault.
     Vault {
         #[command(subcommand)]
-        command: vault_cli::Command,
+        command: Deferred<vault_cli::Command>,
     },
     /// List projects, tasks and work units.
     Outline {
@@ -157,7 +186,7 @@ enum Command {
     /// Validate, publish, schedule and inspect workflows.
     Workflow {
         #[command(subcommand)]
-        command: workflow::Command,
+        command: Deferred<workflow::Command>,
     },
     /// List persisted notifications as JSON, newest first.
     Notifications {
@@ -349,7 +378,9 @@ fn run(cli: Cli) -> Result<()> {
                 },
             )?;
         }
-        Command::Workflow { command } => workflow::run(command, &paths)?,
+        Command::Workflow {
+            command: Deferred(command),
+        } => workflow::run(command, &paths)?,
         Command::Init => {
             paths.initialize()?;
             println!(
@@ -433,7 +464,9 @@ fn run(cli: Cli) -> Result<()> {
             let (root, timezone) = location.resolve(&paths)?;
             logical_sync_cli::run(command, &root, timezone)?;
         }
-        Command::Vault { command } => {
+        Command::Vault {
+            command: Deferred(command),
+        } => {
             let (root, timezone) = location.resolve(&paths)?;
             if vault_cli::requires_snapshot(&command) {
                 let vault = Vault::load(&root, timezone)?;
@@ -738,4 +771,30 @@ fn export_ical(entries: Vec<CalendarItem>, timezone: Tz, output: Option<&Path>) 
         print!("{serialized}");
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod parser_tests {
+    use super::{Cli, Parser};
+
+    #[test]
+    fn full_cli_and_nested_help_fit_the_windows_stack_budget() {
+        std::thread::Builder::new()
+            .stack_size(1024 * 1024)
+            .spawn(|| {
+                for args in [
+                    &["mcb", "--help"][..],
+                    &["mcb", "vault", "work-item", "--help"],
+                    &["mcb", "workflow", "schedule", "--help"],
+                ] {
+                    let Err(error) = Cli::try_parse_from(args) else {
+                        panic!("expected help for {args:?}");
+                    };
+                    assert_eq!(error.kind(), clap::error::ErrorKind::DisplayHelp);
+                }
+            })
+            .unwrap()
+            .join()
+            .unwrap();
+    }
 }

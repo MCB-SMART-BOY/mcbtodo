@@ -11,7 +11,7 @@ From a checkout at an approved release tag with no tracked changes, run the
 source archive helper with the matching version:
 
 ```sh
-distro/release/create-source-archive.sh 0.2.0
+distro/release/create-source-archive.sh 0.2.1
 ```
 
 The helper archives the tag's `Cargo.toml`, `Cargo.lock`, `LICENSE`,
@@ -108,7 +108,7 @@ Distribution channel checks for `v0.1.0` are dated 2026-11-23.
   and [build record](aur/README.md#v010-status).
 - The recorded crates.io publication covers the 13 publishable packages
   in the `v0.1.0` tag, including `mcbtodo` and `mcbtodo-daemon`.
-  The 0.2.0 workspace packages 17 crates, including the client, TUI, plugin and Meros adapter. Builds use the published Meros 0.3 facade with the runtime feature. See [release inputs](../docs/licensing.md).
+  The 0.2.1 workspace packages 17 crates, including the client, TUI, plugin and Meros adapter. Builds use the published Meros 0.3 facade with the runtime feature. See [release inputs](../docs/licensing.md).
 - The recorded Nix evaluation passed and the build failed Cargo's
   `rust-version` check. NUR and nixpkgs remained pending before submission.
   See [Nix status](nix/README.md#v010-status).
