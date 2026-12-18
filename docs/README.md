@@ -32,6 +32,9 @@ implementation and its tests, then update the affected documents together.
   deterministic §18 dataset, release read verification, and PTY input selectors.
 - [§18 Case 2 research-project acceptance](../evidence/research-project-case2/report.md):
   offline replay, baseline CLI evidence, and joint-candidate assertions.
+- [Proposal Application acceptance](../evidence/proposal-application/REPORT.md):
+  fixed candidate, raw logs, and reproduction for queue compatibility, PTY
+  decisions, and cross-home recovery.
 - [Naming and publication](naming.md): Cargo package names, binaries, and
   crates.io readiness.
 - [License and third-party material](licensing.md): the project's

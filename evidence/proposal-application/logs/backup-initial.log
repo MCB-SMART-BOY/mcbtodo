@@ -1,0 +1,10 @@
+command: cargo test --locked -p mcbtodo --bin mcbtodo backup_tests::
+   Compiling mcbtodo v0.1.0 (/home/example/orca/workspaces/mcbtodo/proposal-application-service/apps/mcbtodo)
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 3.31s
+     Running unittests src/main.rs (target/debug/build/mcbtodo/074aad5512e54322/out/mcbtodo-074aad5512e54322)
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 49 filtered out; finished in 0.00s
+
+exit=0

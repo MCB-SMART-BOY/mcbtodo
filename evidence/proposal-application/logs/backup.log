@@ -1,0 +1,29 @@
+command: cargo test --locked -p mcbtodo --bin mcbtodo backup::tests::
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 0.03s
+     Running unittests src/main.rs (target/debug/build/mcbtodo/074aad5512e54322/out/mcbtodo-074aad5512e54322)
+
+running 20 tests
+test backup::tests::publish_refuses_destinations_created_or_populated_during_staging ... ok
+test backup::tests::a_held_daemon_lock_prevents_backup ... ok
+test backup::tests::a_held_vault_write_lock_prevents_backup ... ok
+test backup::tests::backup_refuses_to_make_an_untrusted_agent_policy_active ... ok
+test backup::tests::capture_rejects_a_default_vault_replaced_after_identity_resolution ... ok
+test backup::tests::corrupt_sqlite_does_not_publish_or_replace ... ok
+test backup::tests::destination_must_be_absent_or_an_empty_real_directory ... ok
+test backup::tests::agent_policy_round_trips_without_live_socket ... ok
+test backup::tests::tampered_bundle_and_symlinked_vault_fail_before_install ... ok
+test backup::tests::wal_mode_is_rejected_without_creating_staged_sidecars ... ok
+test backup::tests::restore_rejects_wrong_store_even_with_matching_manifest ... ok
+test backup::tests::symlinked_default_vault_is_backed_up_from_its_canonical_directory ... ok
+test backup::tests::backup_excludes_only_graph_staging_directories_under_projects ... ok
+test backup::tests::backup_and_restore_reject_malformed_older_focus_session ... ok
+test backup::tests::backup_and_restore_reject_unsupported_database_versions ... ok
+test backup::tests::backup_and_restore_reject_invalid_or_oversized_agent_policy ... ok
+test backup::tests::proposal_queue_restores_across_homes_with_its_idempotency_key ... ok
+test backup::tests::completion_event_round_trips_and_malformed_event_blocks_restore ... ok
+test backup::tests::round_trip_captures_committed_wal_data_and_published_workflows ... ok
+test backup::tests::backup_and_restore_reject_malformed_workflow_state ... ok
+
+test result: ok. 20 passed; 0 failed; 0 ignored; 0 measured; 29 filtered out; finished in 0.24s
+
+exit=0
