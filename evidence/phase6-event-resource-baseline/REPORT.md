@@ -1,6 +1,6 @@
 # Phase 6 事件重放与资源调度基线
 
-Orca #45。固定 Runtime SHA `857c7993e28795c1f5d449c624d68e070dcc7355`。2026-11-25（UTC+08:00）在本机 Linux aarch64 定向执行，**45 个测试通过，19 条 Cargo 命令及脚本退出码均为 `0`**。[命令与退出码](run-20261125T211538-26g55M/exit-codes.tsv) · [环境](run-20261125T211538-26g55M/environment.txt) · [原始日志](run-20261125T211538-26g55M/logs/)
+Orca #45。固定 Runtime SHA `857c7993e28795c1f5d449c624d68e070dcc7355`。2026-11-25（UTC+08:00）在本机 Linux aarch64 定向执行，**45 个测试通过，19 条 Cargo 命令及脚本退出码均为 `0`**。[命令与退出码](run-20261125T211538-26g55M/exit-codes.tsv) · 环境（原始路径，当前检出不含该文件）`run-20261125T211538-26g55M/environment.txt` · [原始日志](run-20261125T211538-26g55M/logs/)
 
 ## 路线图对照
 

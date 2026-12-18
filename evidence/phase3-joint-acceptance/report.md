@@ -90,4 +90,4 @@ for scenario in agenda quit; do
 done
 ```
 
-[测量摘要与退出码](results/)与报告同目录。归档包含命令和日志、前后输入清单、候选与基线的 PTY 时间样本、诊断渲染样本、二进制摘要及暂存 Vault 中的代表性帧。使用 `tar --zstd -tf` 查看内容，使用 `sha256sum -c raw-evidence.sha256` 校验压缩包。[原始归档](raw-evidence.tar.zst)
+[测量摘要与退出码](results/)与报告同目录。归档包含命令和日志、前后输入清单、候选与基线的 PTY 时间样本、诊断渲染样本、二进制摘要及暂存 Vault 中的代表性帧。使用 `tar --zstd -tf` 查看内容，使用 `sha256sum -c raw-evidence.sha256` 校验压缩包。原始归档（原始路径，当前检出不含该文件）`raw-evidence.tar.zst`

@@ -1,97 +1,53 @@
-# Distribution
+# 安装、打包与发行
 
-Distribution recipes and release helpers live here. `examples/` contains
-user walkthroughs and `tests/fixtures/vault/` holds shared test inputs. Keep
-personal Vaults, local configuration, credentials, and runtime state out of
-version control and distribution inputs.
+完整工作台支持 Linux x86_64 和 AArch64。先检查 `command -v mcb`，避免覆盖其他程序。已有安装先看[升级说明](../docs/release-0.2.md)。安装后按[首次使用](../README.md#开始使用)启动前台服务，或[设为登录自启](../deploy/systemd/README.md)。
 
-## Release source
-
-From a checkout at an approved release tag with no tracked changes, run the
-source archive helper with the matching version:
-
-```sh
-distro/release/create-source-archive.sh 0.2.3
-```
-
-The helper archives the tag's `Cargo.toml`, `Cargo.lock`, `LICENSE`,
-`README.md`, `.cargo/`, `apps/`, `crates/`, and `xtask/` and writes a SHA-256
-sidecar under `target/dist/`. The custom archive omits `examples/`, `tests/`,
-and `distro/`. AUR and upstream Nix recipes should pin this exact attached
-source asset. GitHub generates its automatic archives from the tagged
-tree, which includes the tracked examples and fixtures.
-
-The release-preparation workflow stages `mcb`, `mcbtodo`, `mcbtodo-daemon`,
-`mcbtodo-worker`, the systemd user unit and the Apache-2.0 license in Linux
-archives for x86_64 and aarch64. The package smoke test runs `mcb today`,
-`next`, `show` and `why` against the extracted daemon in a temporary workspace.
-It also compares `mcb show` and `mcbtodo show` on the same workspace version.
-CI retains the archives and their checksums as artifacts. Uploading
-the reviewed source and binary assets to the matching GitHub Release is a
-separate, authorized step.
-
-The two CLI names ship together. Before installing, check whether another
-package owns `mcb` on the target system. The v0.1.0 archives predate the
-short entry point.
-
-The [Linux installation replay and report](../evidence/phase8-linux-install/report.md)
-record a locked, offline build, native archive checks, and a Cargo install,
-upgrade, uninstall, and reinstall in a disposable prefix and home.
-
-## crates.io
-
-The repository's [release-preparation workflow](../.github/workflows/release-preparation.yml)
-validates a version tag; it does not publish crates or create a GitHub Release.
-Before publishing, require that workflow and the normal CI checks to have
-completed successfully for the exact commit named by the release tag. A
-successful manual workflow dispatch against another ref is not evidence for
-the tag.
-
-The publisher requires a clean Git worktree, including no untracked files, and
-requires `HEAD` to be exactly the `v<workspace-version>` tag. Review all
-published package archives, third-party notices, and the dependency order
-before running it. To inspect the guarded order without uploading:
-
-```sh
-distro/crates/publish.sh --plan
-```
-
-The first crates.io release is sequential: a crate that depends on another
-`mcbtodo` crate cannot be published until the dependency is available in the
-registry index. The script orders publishable workspace packages by
-their Cargo dependencies and waits between dependency groups for index
-propagation. `mcbtodo-xtask` is repository tooling and is not published.
-
-Each successful upload is permanent for that crate version. If a command
-fails, stop and check crates.io for the exact version before retrying; the
-client may have received an error after the upload was accepted. Once the
-registry state is confirmed, resume with `--from <package>` at the first
-package that is not yet published. The operator is responsible for confirming
-that every earlier dependency version is available. The script intentionally
-does not guess registry state or automatically retry an uncertain upload.
-
-Publishing requires an authorized crates.io login/token and explicit
-confirmation at the prompt. Do not publish until the release tag's validation
-workflow and CI are green, every package version matches the tag, and the
-package-content review is complete.
+| 安装来源 | 谁提供服务单元 | 适用情况 |
+| --- | --- | --- |
+| [AUR](https://aur.archlinux.org/packages/mcbtodo) | Arch 包安装到系统目录 | 使用 Arch 包管理器跟踪安装和升级 |
+| [GitHub Release](https://github.com/MCB-SMART-BOY/mcbtodo/releases/tag/v0.2.3) | Linux 二进制归档自带 | 在受支持架构直接运行 |
+| [crates.io](https://crates.io/crates/mcbtodo/0.2.3) | 安装后运行 `mcbtodo-daemon install-service` | 使用最新 stable Rust 和 C 工具链编译 |
+| [Nix 表达式](nix/README.md) | 本仓库的本地构建入口 | 评估配方。NUR 和 nixpkgs 上游状态单独记录 |
 
 ## Linux distributions
 
-- [AUR](aur/): Arch Linux source package built from the versioned source
-  archive. Run `distro/aur/check.sh --static` before submission. The final
-  recipe needs the real source archive checksum and the maintainer's AUR
-  identity. `--build` also requires an Arch environment with `makepkg`.
-- [Nix](nix/): shared Nix expression plus NUR and nixpkgs entry points. NUR
-  requires a dedicated package repository and a submission to the NUR
-  registry. nixpkgs requires a package pull request. The local entry points
-  filter the checkout to the same top-level paths as the custom archive.
-  They can still pick up local additions within those paths. Upstream
-  recipes need the verified hash of the custom source archive attached to
-  the matching GitHub Release.
+从发行页下载与 `uname -m` 匹配的二进制归档和同名 `.sha256` 文件。在下载目录核对摘要，解开到空目录。以下命令只影响当前终端的程序搜索路径。
 
-Never invent or reuse a checksum from a different archive. Publish or submit
-only after the matching release exists. A nixpkgs pull request is a submission
-for review, not evidence that the package has been accepted or merged.
+```sh
+archive="mcbtodo-linux-$(uname -m).tar.gz"
+sha256sum -c "$archive.sha256"
+prefix=$(mktemp -d)
+tar -xzf "$archive" -C "$prefix"
+export PATH="$prefix/usr/bin:$PATH"
+mcb help today
+```
+
+临时目录适合试用。长期使用时，选择固定路径或用系统包安装。归档的服务单元引用 `/usr/bin/mcbtodo-daemon`，直接解到别处时先核对路径。[AUR 构建与校验](aur/README.md) · [Linux 安装回放](../evidence/phase8-linux-install/report.md)
+
+## crates.io
+
+```sh
+cargo install --locked mcbtodo@0.2.3 mcbtodo-daemon@0.2.3 mcbtodo-worker@0.2.3
+```
+
+三个包提供四个程序。`mcb` 和 `mcbtodo` 共用 CLI，Daemon 在同目录查找 Worker。完整 GUI、示例和测试输入从[源码仓库](../CONTRIBUTING.md)运行。
+
+## Release source
+
+维护者在干净的对应标签上核对[发布准备](../.github/workflows/release-preparation.yml)和 [CI](../.github/workflows/ci.yml)。它们验证源码、包和发行材料。创建公开 Release、上传 crate 与更新 AUR 各自有单独的发布动作。
+
+```sh
+distro/release/create-source-archive.sh 0.2.3
+distro/crates/publish.sh --plan
+```
+
+自制源码归档只包含构建所需的 Cargo 清单、锁文件、`LICENSE`、`README.md`、`.cargo/`、`apps/`、`crates/` 与 `xtask/`。`target/dist/` 中的摘要仅对应这份资产。GitHub 自动生成的标签归档还包含示例与回归输入，二者的校验值不能混用。
+
+[发布流程](../.agents/workflows/release.md)要求检查归档内容、授权和依赖顺序。发布器要求工作树干净且 HEAD 指向对应版本标签。`--plan` 只展示顺序。上传需要授权与确认。每个包版本只能上传一次，结果不明时先核对 registry 中的实际版本，确认先前分组已可解析，再从首个未发布的 `--from <package>` 恢复。`mcbtodo-xtask` 留在仓库内。
+
+## 如何看下方记录
+
+每次发布的提交、构建与摘要留在对应的小节。升级到 0.2.3 时使用这一节列出的资产。0.2.0 和 0.2.2 是候选标签。
 
 ## Release status
 

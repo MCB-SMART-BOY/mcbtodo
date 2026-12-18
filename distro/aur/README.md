@@ -1,54 +1,23 @@
-# Arch Linux (AUR)
+# Arch Linux 的 mcbtodo 包
 
-`PKGBUILD` builds all binaries in the CLI, daemon and worker packages from
-the source archive attached to the matching GitHub Release. It installs
+[AUR 条目](https://aur.archlinux.org/packages/mcbtodo)使用相同版本 GitHub Release 附带的源码包。安装前核对 `/usr/bin/mcb` 是否由其他包占用，审阅 [PKGBUILD](PKGBUILD) 和 [.SRCINFO](.SRCINFO)。安装后运行 `mcb help today`，再[启动用户服务](../../deploy/systemd/README.md)。安装不会自动启用服务。
 
-- `mcb`, `mcbtodo`, `mcbtodo-daemon` and `mcbtodo-worker` under `/usr/bin`
-- `mcbtodo-daemon.service` under `/usr/lib/systemd/user`
-- the project Apache-2.0 license under `/usr/share/licenses/mcbtodo`
-
-Check for an existing owner of `/usr/bin/mcb` before installation. Run
-`mcb help today` after installation. Cargo resolves Meros from crates.io
-using the lockfile included in the release source.
-
-The service is a user service. Package installation does not enable or start it;
-users may manage it with `systemctl --user`.
-
-The repository's Apache-2.0 license covers the package recipe and helper files;
-the package installs the same license from the tagged source archive.
+| 路径 | 内容 |
+| --- | --- |
+| `/usr/bin/` | `mcb`、`mcbtodo`、`mcbtodo-daemon`、`mcbtodo-worker` |
+| `/usr/lib/systemd/user/` | `mcbtodo-daemon.service` |
+| `/usr/share/licenses/mcbtodo/` | 标签归档中的 Apache-2.0 许可 |
 
 ## Local checks
 
-Run the metadata and syntax check on any machine with Arch `makepkg`:
+从仓库根目录运行。静态检查需要 Arch 的 `makepkg`，只核对脚本语法与元数据。完整构建还需要 Cargo 和可获取的发布源码。
 
 ```sh
 distro/aur/check.sh --static
+distro/aur/check.sh --build
 ```
 
-This checks shell syntax and verifies the committed `.SRCINFO` matches
-`makepkg --printsrcinfo`. It does not fetch sources or assert that a release
-exists.
-
-For a new release, after the matching `v<version>` GitHub Release contains
-the upstream source asset `mcbtodo-<version>-source.tar.gz`:
-
-1. Set `pkgver` to the released version.
-2. Update `sha256sums` with the SHA-256 from that exact
-   attached source asset. Do not use a checksum for GitHub's automatically
-   generated tag archive or for a different release file.
-3. Regenerate `.SRCINFO` with `makepkg --printsrcinfo > .SRCINFO`.
-4. Run `distro/aur/check.sh --static`.
-5. On Arch Linux with the `cargo` build dependency available, run
-   `distro/aur/check.sh --build`; then inspect the generated package with
-   `namcap`.
-6. Before submission, check both the official Arch package database and AUR
-   for an existing package with this name. If it is available, follow AUR's
-   duplicate/adoption rules instead of creating a duplicate.
-7. Check the SPDX identifier, the license in the source archive and the
-   installed license file against the tagged project. The Arch packaging
-   repository check in `pkgctl license check` expects an Arch Linux
-   Contributors 0BSD license for the recipe. This project's recipe retains
-   the repository's Apache-2.0 license.
+更新时先核对[发布记录](../README.md#release-status)，再修改 `pkgver` 和对应 `mcbtodo-<version>-source.tar.gz` 的 SHA-256。在本目录运行 `makepkg --printsrcinfo > .SRCINFO`，回到仓库根目录复查。核对同名包、安装路径、SPDX 标识和许可文件，再使用 `namcap` 检查实际产物。Arch 的 `pkgctl license check` 使用 Arch Linux Contributors 的 0BSD 模板，仓库配方和辅助文件沿用项目 Apache-2.0。
 
 ## v0.2.3 Status
 

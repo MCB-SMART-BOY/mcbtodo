@@ -1,6 +1,6 @@
-# Nightly check workflow
+# 复现一次夜间检查
 
-Build the native Rust page-table check and simulate each branch from the repository root.
+在仓库根目录生成 Rust 页表检查程序。先模拟三种情况。模拟器从文件取得外部步骤结果，不会实际运行 Agent。
 
 ```sh
 cargo xtask workflow-example
@@ -10,22 +10,42 @@ cargo run --locked -- workflow simulate target/examples/workflow/graph.yaml --fi
 cargo run --locked -- workflow simulate target/examples/workflow/graph.yaml --fixture examples/workflow/fixtures/script-error.json
 ```
 
-`passed.json` goes straight to the report. `failed.json` represents a check that ran and found a problem. It takes the triage and approval route. `script-error.json` represents a runner failure and activates the explicit error handler. The trace includes the resolved inputs, outputs, outcome, and reason for every node. Compilation reads the script and ELF, and simulation takes external step results from the fixture.
+| 输入文件 | 预期分支 |
+| --- | --- |
+| `passed.json` | 检查通过，直接生成报告 |
+| `failed.json` | 程序运行成功但发现问题，进入分析和人工审批 |
+| `script-error.json` | 执行程序本身失败，进入显式错误处理 |
 
-## Definition schema
+先看每个节点的输入、输出、结果和原因。第二行与第三行区分业务结果和执行错误。命令会读取脚本与 ELF，但外部动作的结果取自样例。
 
-- `mcbtodo.workflow/v1` requires `id`, `name`, `entry`, and a `nodes` map. `edges`, `bindings`, `literals`, and workflow-level `capabilities` default to empty. Every node must be reachable from the entry through an acyclic control graph.
-- Script and agent nodes declare input and output fields inline with `boolean`, `integer` (signed 64-bit), or `string` types. All fields are required. A binding names an upstream output, and a literal supplies a scalar directly. Each input gets exactly one value. A binding is valid when every control path to the consumer passes through an edge that supplies the producer's successful output.
-- A condition compares its `value` input to `equals` and requires both `"true"` and `"false"` edges. Approval requires `approved` and `rejected` edges. Actions, scripts, and agents use `success` (the default) or `failure`. `report.create` accepts `summary`. `task.create` requires `project_id` and `title`.
-- A script declares its runner, a relative source path, a positive timeout, and its scoped capabilities. The graph declares exactly the union of script capabilities and the agents' `agent.invoke` scopes. A script can declare `process.exec` once and scope it to a graph-relative native ELF. The daemon requires a grant for the node and exact publication, then exposes the pinned executable read-only via `PROD_EXECUTABLE`. Use a statically linked ELF with no additional runtime files. A draft may contain up to 2 MiB of scripts and executables, with at most 1 MiB of scripts.
-- The fixture schema `mcbtodo.workflow-fixture/v1` maps node IDs to `succeeded`, `failed`, `approved`, or `rejected` results. Conditions evaluate their typed input. All other active nodes require a matching result. A failed result needs a message. All supplied results are validated against their node contracts, including results for skipped nodes.
-- At joins the simulator waits for all active incoming branches in topological order. It skips unchosen branches and blocks successors of an unhandled failure. An explicit failure edge activates the handler and deactivates the failed node's normal success edges.
+<a id="definition-schema"></a>
 
-For an isolated run, use a temporary home, publish the generated graph, and authorize the `test` node by digest. To build a distinct publication with an injected page-offset failure, run `cargo xtask workflow-example --inject-failure --out-dir target/examples/workflow-fail`. Before publishing, set the `followup` action's `project_id` literal in the generated graph to a Project UUID from that home's default Vault. `cargo xtask smoke --sandbox` copies the Rust OS fixture from `tests/fixtures/vault/` into its own workspace and exercises both publications with a deterministic test adapter. This path is Linux-specific and requires Bubblewrap and Nushell. [Agent adapter](../../docs/agent-adapter.md) · [Workspace guide](../../README.md#工作流)
+## 修改图定义前检查什么
 
-## Acceptance coverage
+- `mcbtodo.workflow/v1` 要求 `id`、`name`、`entry` 和 `nodes`。`edges`、`bindings`、`literals` 与工作流级 `capabilities` 可为空。控制图无环，所有节点都能从入口到达。
+- 脚本和 Agent 节点声明 `boolean`、`integer`（有符号 64 位）或 `string` 字段。每个输入恰有一个值。用常量直接赋值，或绑定到每条到达路径都能提供的上游成功输出。
+- 条件把 `value` 与 `equals` 比较，必须有 `"true"` 和 `"false"` 两条边。审批对应 `approved` 和 `rejected`。动作、脚本和 Agent 对应默认的 `success` 与可选的 `failure`。`report.create` 接收 `summary`。`task.create` 需要 `project_id` 和 `title`。
+- 脚本声明解释器、相对源路径、正超时与能力。整张图的声明等于各脚本和 `agent.invoke` 的作用域并集。每个脚本最多一次 `process.exec`，指定相对图目录的本机静态 ELF。Daemon 按节点和发布摘要核对授权，通过 `PROD_EXECUTABLE` 暴露只读副本。草稿中脚本和可执行文件合计至多 2 MiB，其中脚本至多 1 MiB。
+- `mcbtodo.workflow-fixture/v1` 将节点 ID 映射到 `succeeded`、`failed`、`approved` 或 `rejected`。条件按类型求值。其余活跃节点都要指定结果，失败须有消息。跳过节点若提供了结果，也会检查其契约。
+- 合流点按拓扑顺序等待所有活跃分支。没有错误处理边的失败会阻塞后继。有错误处理边时只激活处理分支，正常成功边关闭。
 
-Build the workspace binaries with `cargo build --locked --workspace`. Run `cargo xtask smoke` for the shared checks and `cargo xtask smoke --sandbox` for the full fixture path, which requires the Linux sandbox and Nushell. The rows follow [Design §23](../../docs/design.md#23-一个贯穿全系统的端到端验收案例).
+## 在隔离工作区运行
+
+按[工作流指南](../../docs/workflows.md)发布并授权 `test` 节点。要构建带偏移错误的独立版本，运行 `cargo xtask workflow-example --inject-failure --out-dir target/examples/workflow-fail`。发布前将生成图中 `followup` 的 `project_id` 常量换为测试用户默认库里存在的 Project UUID。
+
+[Agent 适配器](../../docs/agent-adapter.md)说明提供方授权。Linux 上的隔离演练需要 Bubblewrap 和 Nushell，会将 `tests/fixtures/vault/` 的 Rust OS 样例复制到临时工作区，使用确定性的测试适配器验证两个发布版本。
+
+<a id="acceptance-coverage"></a>
+
+## 十二步验收对照
+
+```sh
+cargo build --release --locked --workspace --bin mcb --bin mcbtodo --bin mcbtodo-daemon --bin mcbtodo-worker
+cargo xtask smoke
+cargo xtask smoke --sandbox
+```
+
+下表保留[设计书第 23 节](../../docs/design.md#23-一个贯穿全系统的端到端验收案例)对应的逐步断言及人工验证范围。
 
 | Step | Smoke coverage |
 | --- | --- |

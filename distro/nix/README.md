@@ -1,27 +1,19 @@
-# Nix Distribution
+# 在本地验证 Nix 配方
 
-`package.nix` builds the CLI entry points `mcb` and `mcbtodo` along with
-`mcbtodo-daemon` and `mcbtodo-worker`. The derivation uses the checked-in
-`Cargo.lock`, installs the systemd user unit and Apache-2.0 license, and
-excludes examples and local Vault data from the build source.
+[共享表达式](package.nix)使用仓库的 `Cargo.lock`，构建两个 CLI 入口、Daemon 和 Worker，并安装 systemd 用户单元与许可。输入过滤掉示例和个人 Vault。目标为 `x86_64-linux`、`aarch64-linux`。运行脚本工作流还需要宿主支持 Bubblewrap 和所选解释器。
 
-The package metadata lists only `x86_64-linux` and `aarch64-linux`, matching
-the Linux release artifact targets. macOS and Windows builds or CLI tests do
-not establish that the complete packaged daemon/worker workflow is supported
-there. Bubblewrap and Nushell are not hard runtime dependencies; workflows
-that require them still depend on the user's host capabilities.
+[NUR](nur/default.nix) 与 [nixpkgs](nixpkgs/default.nix) 是本地入口，默认标签仍为 `0.1.0-pre`。下面在源码根目录直接传入 `0.2.3` 作为本地构建的版本。需要已配置的 `<nixpkgs>`。求值只验证元数据，能否安装还要实际完成构建。
 
 ## Local Evaluation
 
-With Nixpkgs available through `NIX_PATH`, evaluate the shared expression
-against the current checkout:
+检查包名、主程序和平台。
 
 ```sh
 nix-instantiate --eval --strict --json --expr '
   let
     pkgs = import <nixpkgs> {};
     package = pkgs.callPackage ./distro/nix/package.nix {
-      version = "0.1.0-pre";
+      version = "0.2.3";
       src = ./.;
     };
   in {
@@ -32,20 +24,19 @@ nix-instantiate --eval --strict --json --expr '
 '
 ```
 
-To build it, evaluate the derivation itself:
+在可用的 Nix 构建环境运行。
 
 ```sh
 nix-build --expr '
   let pkgs = import <nixpkgs> {};
   in pkgs.callPackage ./distro/nix/package.nix {
-    version = "0.1.0-pre";
+    version = "0.2.3";
     src = ./.;
   }
 '
 ```
 
-A build needs a usable Nixpkgs installation and the locked Cargo dependencies.
-The 0.2.0 manifest resolves Meros with runtime from crates.io. The pre-release version is a local evaluation label. The v0.1.0 archive predates `mcb`.
+Meros 由 crates.io 解析。发布源与 SHA-256 见[对应版本记录](../README.md#v023)。以下保留上游提交方案与 0.1.0 时点验证，其中的工具链和摘要只适用于当时的输入。
 
 ## NUR Entry
 

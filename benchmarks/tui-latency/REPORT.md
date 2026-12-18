@@ -6,7 +6,7 @@
 
 事项 11 的确定性合成生成器产生 33,465 份 Markdown，包括 10,000 个 Task、22,500 个 WorkUnit、125 个 Project 和 840 个 CalendarEvent。独立 daemon 的 Outline 输出与生成器预期逐字节一致，实际查询得到 32,625 行，含全部 10,000 个 Task。采样后重新核对每份 Markdown 的 SHA-256。排序后的清单摘要为 `7321577d687245ac2ad47c18eea26c09b4050a252964e4629f9ac56189a98687`。 [Fixture 分布](baseline/run/fixture.json) · [查询核对](baseline/run/outline-verified.txt) · [清单摘要](baseline/run/fixture.sha256) · [采样后核对](baseline/run/vault-verified.txt)
 
-本机 Linux `7.3.0-79-omarchy`，aarch64，10 核 Cortex-X925（最高 4.004 GHz）与 10 核 Cortex-A725（最高 2.808 GHz），约 120 GiB RAM，Btrfs `ssd` 挂载，Rust 1.100.0，Cargo `--locked --release`。系统保留桌面负载，进程可在 CPU 0–19 调度。两项基准串行执行，无人为施加的负载，采样前完成构建。进程使用新的临时 HOME、配置和自有 daemon。生成、验证和首次 Outline 查询先于采样，保留 OS 文件页缓存。 [机器与工具链](baseline/run/environment.txt) · [发布二进制摘要](baseline/run/binaries.sha256)
+本机 Linux `7.3.0-79-omarchy`，aarch64，10 核 Cortex-X925（最高 4.004 GHz）与 10 核 Cortex-A725（最高 2.808 GHz），约 120 GiB RAM，Btrfs `ssd` 挂载，Rust 1.100.0，Cargo `--locked --release`。系统保留桌面负载，进程可在 CPU 0–19 调度。两项基准串行执行，无人为施加的负载，采样前完成构建。进程使用新的临时 HOME、配置和自有 daemon。生成、验证和首次 Outline 查询先于采样，保留 OS 文件页缓存。 机器与工具链（原始路径，当前检出不含该文件）`baseline/run/environment.txt` · [发布二进制摘要](baseline/run/binaries.sha256)
 
 ## 输入计时边界
 
@@ -38,7 +38,7 @@
 | 就绪 | Esc | 28×6 | 40/40 | 7.056 | 9.795 | 10.716 |
 | 查询中 | Space | 28×6 | 40/40 | 0.715 | 1.547 | 2.098 |
 
-所有输入组达到 50 ms P95 目标。400 次正式尝试与 60 次预热均命中目标屏幕，超时、I/O 错误、屏幕前置条件失败和上游已可读排除均为 0。 [PTY 原始尝试](baseline/run/pty.jsonl) · [汇总](baseline/run/summary.json)
+所有输入组达到 50 ms P95 目标。400 次正式尝试与 60 次预热均命中目标屏幕，超时、I/O 错误、屏幕前置条件失败和上游已可读排除均为 0。 PTY 原始尝试（原始路径，当前检出不含该文件）`baseline/run/pty.jsonl` · [汇总](baseline/run/summary.json)
 
 | 重绘视图 | 输入记录 | 列×行 | 纳入/尝试 | 总中位数 ms | 总 P95 ms | 总最大值 ms | 投影 P95 ms | 绘制 P95 ms | 模型释放 P95 ms |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |

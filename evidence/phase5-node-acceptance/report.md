@@ -15,7 +15,7 @@ uv run --offline --no-project --no-env-file evidence/phase5-node-acceptance/run.
 
 The runner creates disposable homes and Vaults, forces sandbox availability, and denies external network sockets while permitting Unix IPC and Bubblewrap's `NETLINK_ROUTE` setup. The runner uses the synthetic repository Vault and the new measurement graph and Bash source. History, Action Registry, Effect Receipt and #61 tests use their existing inputs. The example Vault validation runs against a temporary copy. [Runner](run.py) · [Measurement graph](../../tests/fixtures/workflow-node-acceptance/measure.yaml) · [Measurement source](../../tests/fixtures/workflow-node-acceptance/measure.sh) · [Vault fixture](../../tests/fixtures/vault)
 
-The command labels below resolve to exact arguments and exit codes in `commands.jsonl`. Tests driven by `xtask` record the actual top-level command there. Their nested CLI calls and assertions are in the linked source. The transcript retains stdout and stderr, including failures. [Command log](logs/commands.jsonl) · [Raw transcript (gzip)](logs/transcript.log.gz) · [Runner exit](logs/runner.log) · [Artifact hashes](logs.sha256)
+The command labels below resolve to exact arguments and exit codes in `commands.jsonl`. Tests driven by `xtask` record the actual top-level command there. Their nested CLI calls and assertions are in the linked source. The transcript retains stdout and stderr, including failures. [Command log](logs/commands.jsonl) · Raw transcript (gzip) (archived path, file unavailable in this checkout) `logs/transcript.log.gz` · [Runner exit](logs/runner.log) · [Artifact hashes](logs.sha256)
 
 ```sh
 (cd evidence/phase5-node-acceptance && sha256sum -c logs.sha256)

@@ -82,14 +82,14 @@ Cargo 检查使用本地缓存、`CARGO_BUILD_JOBS=2` 和较低进程优先级�
 
 | 检查 | 命令 | 退出码 | 日志 |
 | --- | --- | ---: | --- |
-| Case 2 | `bun evidence/research-project-case2/replay.mjs "$bin_dir" "$case2_capture/replay"` | 0 | [启动命令](raw/replay.command) · [A 命令](raw/rebuild-a/commands.log.gz) · [B 命令](raw/rebuild-b/commands.log.gz) |
-| #43 双路依赖 | `env TMPDIR=/tmp bun evidence/native-workitem-dependencies/verify.mjs "$case2_capture/dep-43" "$bin_dir"` | 0 | [启动命令](raw/dep-43.command) · [命令与 PTY](raw/dep-43.tar.gz) |
+| Case 2 | `bun evidence/research-project-case2/replay.mjs "$bin_dir" "$case2_capture/replay"` | 0 | [启动命令](raw/replay.command) · A 命令（原始路径，当前检出不含该文件）`raw/rebuild-a/commands.log.gz` · B 命令（原始路径，当前检出不含该文件）`raw/rebuild-b/commands.log.gz` |
+| #43 双路依赖 | `env TMPDIR=/tmp bun evidence/native-workitem-dependencies/verify.mjs "$case2_capture/dep-43" "$bin_dir"` | 0 | [启动命令](raw/dep-43.command) · 命令与 PTY（原始路径，当前检出不含该文件）`raw/dep-43.tar.gz` |
 | #42 调度样本 | `setsid -w bun ../phase4-time-management-preflight/evidence/phase4-time-management-preflight/verify-v1.mjs "$bin_dir/mcbtodo" base "$bin_dir/mcbtodo-daemon"` | 0 | [命令](raw/phase4.command) · [脚本摘要](raw/phase4-input.sha256) · [输出](raw/phase4.log) |
 | 固定 Workflow History | `setsid -w cargo xtask smoke-workflow-history --bin-dir "$bin_dir" --baseline-bin-dir ../phase0-e2e-baseline/target/debug` | 0 | [命令](raw/workflow-history.command) · [输出](raw/workflow-history.log) |
-| 全量检查 | `RUST_TEST_THREADS=2 cargo xtask check` | 1 | [首次输出](raw/xtask-check.log.gz) |
-| Vault 失败例单跑 | `cargo test --locked -p mcbtodo-vault migration_reports_io_failure_and_rolls_back_the_partial_batch -- --nocapture` | 0 | [输出](raw/migration-isolated.log.gz) |
-| Vault library 常规并行复跑 | `cargo test --locked -p mcbtodo-vault --lib` | 0 | [输出](raw/vault-lib-normal.log.gz) |
-| 全量串行复跑 | `RUST_TEST_THREADS=1 cargo xtask check` | 0 | [复跑输出](raw/xtask-check-serial.log.gz) |
+| 全量检查 | `RUST_TEST_THREADS=2 cargo xtask check` | 1 | 首次输出（原始路径，当前检出不含该文件）`raw/xtask-check.log.gz` |
+| Vault 失败例单跑 | `cargo test --locked -p mcbtodo-vault migration_reports_io_failure_and_rolls_back_the_partial_batch -- --nocapture` | 0 | 输出（原始路径，当前检出不含该文件）`raw/migration-isolated.log.gz` |
+| Vault library 常规并行复跑 | `cargo test --locked -p mcbtodo-vault --lib` | 0 | 输出（原始路径，当前检出不含该文件）`raw/vault-lib-normal.log.gz` |
+| 全量串行复跑 | `RUST_TEST_THREADS=1 cargo xtask check` | 0 | 复跑输出（原始路径，当前检出不含该文件）`raw/xtask-check-serial.log.gz` |
 | Agent 注册表 | `cargo xtask agent validate` | 0 | [输出](raw/agent-validate.log) |
 | 示例 Vault | `mcbtodo --vault "$example_copy" --timezone Asia/Shanghai validate`，临时 HOME 与示例副本 | 0 | [命令与输出](raw/example-validate.log) |
 | diff 检查 | `git diff --check` 与 `git diff --cached --check` | 0 | [输出](raw/diff-check.log) |

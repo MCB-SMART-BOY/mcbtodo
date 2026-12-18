@@ -1,14 +1,16 @@
 # 一次计划编辑怎样提交、恢复和刷新视图
 
-2026-12-18，Linux AArch64，Rust stable 1.100.1，基于 `21586d0` 的工作树。实测使用仓库样例的临时副本和合成图。多机协议是后续设计建议。
+先区分两种计划。CLI、TUI、桌面与 Agent 共用的草稿、选择、审批和撤回见[共享日计划](day-plans.md)。这里的 `vault apply-plan` 接收已经确定的字段变更，适合在一批文档上同时改依赖、父任务和截止日。只有绑定私有决定的日常计划自动续发。
 
-[交互式计划](day-plans.md)沿用这里的批次发布机制，增加默认工作区私有的草稿、选择、确认与整批撤回。只有绑定私有决定的日常计划自动续发。下文的底层 API、计数与性能数据保留原实验范围。
+- [在副本上提交一次](#批次的业务边界)，检查实际写入数和每项新修订。
+- [发布中断时保留现场](#多文件发布和中断恢复)，先区分待恢复决定与外部冲突。
+- [复现实验](#分阶段测量)使用 2026-12-18 的 `21586d0` 工作树、Linux AArch64 和 Rust stable 1.100.1，输入为仓库样例临时副本及合成图。[多机分工](#进程多核与跨机器的分工)保留设计建议。
 
 ## 批次的业务边界
 
 [应用命令](../crates/application/src/lib.rs)的 `apply_plan` 一次提交一项计划决定。支持修改已有 Project、Task、WorkUnit 的截止日，替换 WorkUnit 的直接前置列表，以及把 WorkUnit 移到同项目的另一个 Task 下。后者修改父引用，保留文件路径和工作单元 UUID。截止日表单和依赖编辑共用[计划校验](../crates/vault/src/persistence/plan.rs)。CLI 的即时设置和清除截止日直接使用锁内版本，已打开的表单和批次仍须提供所读版本。
 
-把下列 JSON 保存为 `/tmp/plan.json`，接着在仓库根目录运行示例。它对应 [Demo](../tests/fixtures/projection-vault) 两份原始 Markdown 的小写 SHA-256，依赖方向翻转，第二份同时清空截止日。任一字节变化都会令原版本失效。
+在仓库根目录执行 `work=$(mktemp -d)`，把下列 JSON 保存为 `"$work/plan.json"`。它对应 [Demo](../tests/fixtures/projection-vault) 两份原始 Markdown 的小写 SHA-256，依赖方向翻转，第二份同时清空截止日。任一字节变化都会令原版本失效。
 
 ```json
 [
@@ -31,9 +33,8 @@
 ```
 
 ```bash
-work=$(mktemp -d)
 cp -R tests/fixtures/projection-vault "$work/vault"
-cargo run --locked -- --vault "$work/vault" --timezone UTC vault apply-plan < /tmp/plan.json
+cargo run --locked -- --vault "$work/vault" --timezone UTC vault apply-plan < "$work/plan.json"
 cargo run --locked -- --vault "$work/vault" --timezone UTC validate
 ```
 
@@ -152,7 +153,9 @@ tmpfs 对应的复用总计为 11.986、11.926、11.865 ms。重启后没有可�
 
 ## 版本策略与复现
 
-生产版本只保留实际使用的格式。完成日志只接受现有版本 3，工作流和专注库只接受现有版本 1。非空旧库和不受支持的备份会被拒绝。请在停写的副本上先转换并核对历史。当前 Task / WorkUnit、投影交换和逻辑完成事件仍各有正在使用的 v1 格式。[WorkItem v2](vault-standard.md)仅覆盖离线切换演练。正式切换时一次性转换历史，生产路径只读写新格式。Rust stable 的兼容性不覆盖文件布局、SQLite 表和跨进程消息。
+0.2.3 正常打开时校验数据库结构，完成日志使用 v3，工作流 v2，专注库 v1。[程序升级](release-0.2.md)、[WorkItem 文档迁移](migration.md)与[投影格式](exchange.md)各自独立。Rust stable 的兼容性不覆盖文件布局、SQLite 表和跨进程消息。
+
+较早实验提出过“正式切换时一次性转换历史，生产路径只读写新格式”的方向。目前允许原生 WorkItem 与 Task、WorkUnit 共存。当前读写范围见[存储手册](storage-and-sync.md)。
 
 从仓库根目录运行。示例使用本机 CPU 编号和默认 Cargo 输出目录，`$disk` 指向准备好的实盘临时目录。
 

@@ -1,34 +1,49 @@
-# 完成反馈和批量查询
+# 完成一项，只看这次解锁的工作
 
-2026-12-18，Linux ARM64，Rust 1.100.1 stable。以下是本机开发树的行为与测量。日常操作使用默认工作区和同版本 Daemon。安装后应同时更新 CLI 与服务并重启服务。可从[使用指南](../README.md)开始。
+在[默认工作区](daily-loop.md#准备默认工作区)使用 `mcb done 目标 --ids | mcb show --stdin`，可以把本次刚能开始的工作直接交给下一个命令。一次完成多项见[批量提交](done-batch.md)。
 
 ## 先问原因，再完成，再看后继
 
-以下写入示例在[测试库](../tests/fixtures/vault/)的临时副本中验证。运行前先确认默认 Vault。使用 Bash 的 `pipefail` 能看到上游命令失败。
+以下在空的试用库中运行。Bash 的 `pipefail` 让上游错误反映在整个管道的退出状态里。
 
 ```bash
 set -o pipefail
-mcb why "实现地址转换"
-mcb done "实现 Sv39 页表映射" --ids | mcb show --stdin --json
+mcb add 校对数据
+mcb add 发布报告 --after 校对数据
+mcb why 发布报告 --ids | mcb show --stdin --summary
+mcb done 校对数据 --ids | mcb show --stdin --json
 mcb next --ids | mcb show --stdin --summary --json
-mcb why "实现地址转换" --ids | mcb why --stdin
 ```
 
-第一条 `why` 给出“实现 Sv39 页表映射”。完成后管道返回一条“实现地址转换”，其 `blocked` 为假，直接前置状态为 `completed`。再执行同样的完成命令，管道没有输出。下游失败不会撤销上游提交。
+第一条管道告诉你要先校对数据。第二条真正写入，只返回“发布报告”，它的 `blocked` 变为 `false`。重复完成没有新解锁，管道输出为空。第三条看当前全部可执行工作，包括此前就可以做的。
 
 ### 一次完成提交
 
-- [done](../apps/mcbtodo/src/daily/done.rs) 只提交一次。可以传 UUID 或唯一、非纯数字、精确匹配的工作单元标题。写入在锁内按最新视图选择，标题要遍历工作单元以排除重名。脚本优先用 UUID。需要限定所见内容时，取 `show --json` 的 `data.revision` 传给 `done --revision SHA256`。这只约束目标原文，依赖和其他业务条件仍以写前核对为准。
-- [Daemon](../apps/mcbtodo-daemon/src/server/ipc.rs) 将完成作为写入边界。它前后的请求不会合并。[应用服务](../crates/application/src/meros_graph/daily.rs)通过同一 Meros Runtime 分区执行选取、[Vault 发布](../crates/vault/src/persistence.rs)和视图更新。在写锁下用本次变化前的直接后继判断解锁，保留完成事件、来源设备与工作流触发。先前的外部编辑不计入本次解锁。受阻和取消的目标拒绝完成，已完成的目标仍核对原文，重复提交不新增事件。
-- 默认回显完成状态、标题与新解锁项。`--ids` 只给从受阻变为可执行的直接后继 UUID。仍缺前置、待审、已完成、已取消及间接后代不列入。`--json` 返回单个 `mcb.done/v1` 对象，含 `id`、`title`、`revision`、`completed`、`event_id`、`unlocked` 和 `projection_updated`。其中 `completed` 表示**这次**发生状态转换。无变化时为假，事件 ID 为空。带旧修订重试仍会得到修订冲突。
-- 同一提交结果用于日常查询索引、活跃依赖图、大纲、日历与提醒。[Daemon 收尾](../apps/mcbtodo-daemon/src/runtime/views/daily.rs)确认投影发布。持久化已成功、视图刷新失败时仍返回成功回执，`projection_updated=false` 并向标准错误告警，先重新查询。应用层直接消费提交对象时，投影结果由提交对象中的更新结果表达，此标志由 Daemon 填写。
-- [退出码](recovery-daily.md)中，3 表示未找到或歧义，4 包括修订冲突、受阻、取消、写锁忙，6 表示服务不可用。提交后断连、回执不完整或持久化结果不确定时为 7。先用 `show` 确认，CLI 不自动重发。回执输出失败也可能发生在成功提交之后。外部编辑仍可能发生在最后一次文件检查之后，本地协作锁无法覆盖任意编辑器。
+| 想要的结果 | 选择 |
+| --- | --- |
+| 看标题、完成状态、新解锁项 | `mcb done 校对数据` |
+| 只取新解锁的直接后继 UUID | `--ids`。仍缺其他前置、待审、取消、已完成或间接后代都不列入 |
+| 记录这一次提交 | `--json` 返回一个 `mcb.done/v1` 对象，含 `id`、`title`、`revision`、`completed`、`event_id`、`unlocked` 和 `projection_updated` |
+| 只完成自己刚看过的版本 | 用 `mcb show 目标 --json` 中的 `data.item.id` 和 `data.revision` 执行 `mcb done UUID --revision SHA256`。其他依赖条件仍按写入前的实际状态检查 |
+
+`completed` 表示**这次**发生状态转换。重复完成时它为假，事件 ID 为空。带旧修订重试仍会冲突。受阻、已取消的工作不能完成。外部编辑在提交前已解锁的工作不计入本次结果。
+
+**下游报错不会撤销上游提交。** `projection_updated=false` 表示已经保存、视图需刷新，应重新查询。退出码 7 表示结果未知，先用 `show` 核实，参见[恢复指南](recovery-daily.md)。
 
 ### 批量读取的边界
 
-[show 和 why](../apps/mcbtodo/src/daily/batch.rs) 的 `--stdin` 每行一个 UUID 或标题，忽略空行，保留顺序和重复项。空输入成功。`--json` 每个目标一行 `mcb.daily/v1`。每个目标默认只返回第一页，`--limit` 默认 50、最大 100，`--offset` 和 `--version` 对所有输入目标生效。详情按时间块、前置、后继的次序分页。`show --summary` 省略修订、时间块和双向关系，适合只要标题、状态、归属、截止和阻塞标志的调用方。
+- `show --stdin` 和 `why --stdin` 每行读取一个 UUID 或精确标题，忽略空行，保留顺序和重复项。空输入成功。标题需唯一且非纯数字。`--json` 每个目标一行 `mcb.daily/v1`。
+- `show --summary` 只取摘要，省略修订、时段、前置和后继。要根据结果写入，请取完整详情。
+- 默认每个目标第一页 50 条，`--limit` 最多 100。详情依次列时段、前置和后继。`--offset`、`--version` 对所有输入目标生效。
+- `--ids` 自动翻页。`show` 输出目标本身，`why` 输出未完成的直接前置，同一前置可重复出现。`today --ids` 还能包含项目等其他类型。
+- 一次批量读取会在所有页通过版本核对后才开始输出。若中途发生变更或目标失败，不会把查到的前半段当作成功结果。**管道只传 UUID**，跨命令固定同一次观察要另传 `--version`。它和写入所需的文档修订用途不同。
 
-自动 `--ids` 取全页。`show` 回传目标，`why` 按目标顺序输出未完成的直接前置，跨目标可以重复。`next` 和单目标 `why` 自动用纯 UUID 页，每页最多 1,500 条。连续读取 `next` 时按上页末尾 UUID 继续，游标不匹配时退回偏移。`why --stdin --ids` 首批使用组合查询，长列表的后续页只取 UUID。`today --ids` 还可能给出项目等其他类型。
+## 实现与测量记录
+
+<details>
+<summary>2026-12-18 · Linux ARM64 开发树、Rust 1.100.1 stable · 分帧、宽图与真实管道</summary>
+
+[完成命令](../apps/mcbtodo/src/daily/done.rs)经 [Daemon](../apps/mcbtodo-daemon/src/server/ipc.rs) 交给[应用服务](../crates/application/src/meros_graph/daily.rs)，在同一 Meros Runtime 分区内选定目标、[发布](../crates/vault/src/persistence.rs)和[更新视图](../apps/mcbtodo-daemon/src/runtime/views/daily.rs)。[批量查询](../apps/mcbtodo/src/daily/batch.rs)的以下细节对应当次测试。
 
 每个批次最多 100 个目标，请求按编码字节预算切分。一次执行达到 512 个详情行后在目标边界暂停，外层游标负责目标，内层游标负责各目标详情。各批次与续页绑定第一次响应的版本，变更、目标失败或缺帧时不发布已查询的前缀。CLI 先暂存输出，超过 2 MiB 转用临时文件。这会推迟首行输出。**两个命令之间只传 UUID，版本不会随管道传递。** 跨命令需要固定版本时，显式传入查询给出的 `--version`。它和写入的原文修订用途不同。
 
@@ -142,6 +157,8 @@ W 为 2,048 时拆开看，单位仍为微秒。写入包含写前核对、日�
 | 2,048 个目标 why → why | 25.20 | 29.72 |
 
 详情管道五次范围分别为 34.27–48.87 和 36.57–50.37 ms。Btrfs 上首版同等输出为 71.63 ms。交付版在 tmpfs 开启组合视图时为 46.31 ms。读路径不写完成日志，这些轮次差异不能算作改变日志模式的收益。最终 tmpfs 进程内最后一个前置在受管理与开放编辑下分别为 0.224 和 1.604 ms，开放编辑的元数据耗时为 1.313 ms，仍随文件数量和调度波动。
+
+</details>
 
 ## 后续优化顺序
 

@@ -1,33 +1,34 @@
-# Dependency Maintenance
+# 依赖维护
 
-Dependabot checks the Cargo workspace and GitHub Actions dependencies weekly.
-It opens update pull requests but does not merge them automatically.
+<a name="dependency-maintenance"></a>
 
-Builds follow stable Rust and use the published `meros` facade with `runtime`. Update the lockfile, [boundary tests](../xtask/tests/dependency_boundary.rs) and [notices](third-party-notices.md) when changing the registry dependency.
+开发与 CI 跟随 Rust stable。根工作区在 [Cargo.toml](../Cargo.toml) 声明当前 Rust 版本要求，[Cargo.lock](../Cargo.lock) 固定可复现的构建输入。更新时同时看清单、解析结果和实际发布包。
 
-For each update:
+[Dependabot 配置](../.github/dependabot.yml)每周检查根 Cargo 工作区和 GitHub Actions，每类最多 10 个开放更新请求。它不会代替审查，也不能证明远端仓库已配置分支保护。[GUI](../gui/Cargo.toml)有独立的工作区和锁文件，当前配置没有单独指定 `/gui`。
 
-1. Review the upstream change and any security advisory relevant to the
-   dependency.
-2. Run `cargo xtask check` and
-   `cargo run --locked -- --vault examples/vault --timezone Asia/Shanghai validate`.
-3. For package or build-tool updates, run the package and smoke checks from
-   `.agents/workflows/release.md` that apply to the changed dependency.
-4. Preserve immutable GitHub Action references. Review both the updated commit
-   SHA and its version comment.
-5. Merge only through the repository's configured review and status-check
-   policy. Do not enable automatic merging solely because the checks pass.
+## 修改根依赖
 
-Dependabot configuration does not establish branch protection or reviewer
-ownership. Those controls must be configured and verified in the GitHub
-repository settings once the canonical repository and maintainer policy are
-established.
+1. 先看 `cargo tree --locked -i 包名` 查明实际消费者。检查上游变更、平台要求、相关安全公告与许可。用 `cargo update -p 包名` 局部更新，并逐项审查锁文件新增、移除和多版本依赖。
+2. Meros 只从 crates.io 的 `meros` facade 引入并启用 `runtime`。唯一直接消费者是 [meros-adapter](../crates/meros-adapter/Cargo.toml)。核对[边界测试](../xtask/tests/dependency_boundary.rs)、[集成说明](meros-integration.md)和[第三方通知](third-party-notices.md)。
+3. 如有工作区 crate 版本变化，在根清单同时更新 `workspace.package.version` 与内部 path 依赖的 registry 版本，重新核对 GUI 锁文件中的本地包。`xtask` 和独立 GUI 均不发布到 crates.io。
+4. GitHub Action 更新保留不可变提交 SHA，审核对应的版本注释和工作流权限。涉及打包或构建工具时，按[发布工作流](../.agents/workflows/release.md)检查包内容、发行归档和解包后的实际程序。
 
-## Desktop GUI dependencies
+```sh
+cargo xtask check
+cargo test --locked -p mcbtodo-xtask --test dependency_boundary
+cargo run --locked -- --vault examples/vault --timezone Asia/Shanghai validate
+```
 
-The separate, unpublished `gui/` workspace currently uses `gpui-kit` 0.11.
-When upgrading it or its GPUI dependencies, inspect upstream changes and
-the separate lockfile. Build and test that workspace directly, launch it
-against a matching Daemon, and check the calendar, agenda, timer, workbench
-and retry behavior with the service offline. See the [GUI guide](gui-daily.md)
-for the desktop checks.
+<a name="desktop-gui-dependencies"></a>
+
+## 桌面 GUI 依赖
+
+桌面工作区当前使用 `gpui-kit 0.11`。升级时审查 [gui/Cargo.lock](../gui/Cargo.lock) 的实际变动，独立运行以下检查。
+
+```sh
+cargo build --locked --manifest-path gui/Cargo.toml
+cargo test --locked --manifest-path gui/Cargo.toml
+cargo clippy --locked --manifest-path gui/Cargo.toml --all-targets -- -D warnings
+```
+
+最后连接匹配版本的 Daemon，按[桌面指南](gui-daily.md)验证日历、日程、计时、工作台、断开后的提示和重新连接。根工作区测试不会运行这套独立检查。

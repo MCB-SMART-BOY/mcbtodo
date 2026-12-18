@@ -1,203 +1,98 @@
-# Daily work in the terminal
+# 用终端安排一天
 
-Run `mcb init` once, start `mcbtodo-daemon` and open `mcb tui` in the same
-account. Press `?` for help, or Space to see actions. Each command below
-ends with Enter. Review the item, then press `y` to save or Esc to cancel.
-Backspace in a review returns to an editable value where available.
+先[启动默认工作区服务](daily-loop.md#准备默认工作区)。以下按默认键位操作。按 `?` 看帮助，空格看常用动作，F4 看当前项能做什么，F5 打开命令面板。以 `:` 开头的命令输入后按 Enter。
 
-## Arrange a day with an agent
+| 现在想做什么 | 启动命令 | 窗口已打开时 |
+| --- | --- | --- |
+| 对照待处理、可执行和时间轴 | `mcb tui --workbench` | `:workbench` 或空格再按 w |
+| 找昨天留下的事 | `mcb tui --review` | `:review` 或空格再按 b |
+| 看依赖或记下新工作 | `mcb tui` | `:graph` 或 `:add 标题` |
 
-Run `mcb tui --workbench`, type `:workbench`, or press Space then `w`.
-The workbench follows today in the workspace timezone. Use `--date 2026-12-19`
-to pin a day, or `[` and `]` to change dates. Pending includes overdue,
-unscheduled and unfinished work from yesterday. Ready lists work you can
-start. A task can appear in both lists. Timeline shows the day's commitments.
-The arrow `↔` marks the same work in another column and `!` means blocked.
-Use Tab or Shift-Tab between columns, arrows or j/k within a column. Small
-terminals stack the columns or show just the active one.
+<a id="arrange-a-day-with-an-agent"></a>
 
-1. Press `p` for shared plans, or open `:plan` directly from the main
-   view. Press `r` to see new drafts from another client or an MCP agent.
-   Select one and press Enter to inspect each change. Use PgUp/PgDn to
-   read long diffs and overlapping appointments. A `!` in the plan
-   heading flags conflicts or issues even in a short terminal.
-2. Use Space to include or skip a change. Use `e` on a proposed time,
-   deadline or title to enter a replacement. For example, `10:00 10:45`
-   keeps the proposed date. Prefix it with `YYYY-MM-DD` for a different
-   date. Saving an adjustment updates the shared draft immediately.
-3. Press `+` to pick more work from the board. Choose `s` to schedule,
-   `m` to move a block or `n` to remove it. Moving or removing targets
-   the highlighted time block or the previous block in Pending. A new
-   time defaults to the board date. Use `d` with a date or `clear` for a
-   deadline. These keys also start a new draft from the main workbench.
-4. Press Enter for a final diff of just the included rows. Calendar
-   overlaps are advisory. Issues block submission. Press Esc to go back
-   without publishing, or `y` to apply the entire selection. Press `b`
-   to check the updated day. To undo the batch, open the applied plan,
-   press `u`, review the reverse diff and press `y`.
+## 在工作台挑选计划
 
-If the plan or its targets change during review, press `r` to read the
-latest version. Skip obsolete changes and review the remaining selection.
-After a lost reply, check shared plans and the workbench before trying
-again. The terminal never retries automatically.
+Tab 和 Shift+Tab 换栏，方向键或 j/k 选行，`[` 和 `]` 换日。↔ 标记同一工作的其他位置，! 标记阻塞。窄窗口可能只显示当前栏。Enter 在关系图打开选中工作。
 
-On the board, `a` and `x` open the separate add and finish forms. Each
-has its own confirmation. Enter opens the selected work in Graph. See
-[shared plan rules](day-plans.md) and [MCP tools](mcp-daily.md).
+1. 按 p 找到[共享计划](day-plans.md)，或从主界面输入 `:plan`。r 刷新，Enter 打开。标题中的 ! 提示冲突或问题，长差异用 PgUp 和 PgDn 阅读。
+2. 空格勾选或跳过，e 改时间、截止或标题。输入 `10:00 10:45` 沿用建议日期，前面加 `YYYY-MM-DD` 可以跨日。改动会立即保存到共享草稿。
+3. 按 `+` 从工作台追加。s 新增时段，m 移动，n 移除，d 设截止或填 `clear` 清除。移动和移除针对选中时段或待处理中的昨日末段。在工作台直接按这些键可新起草。
+4. Enter 只检查选中行。重叠可以保留，阻止提交的问题须处理。Esc 返回，y 一次提交全部选中行。按 b 回看结果。要整批撤回，打开已发布计划，按 u 检查反向差异，再按 y。
+5. 如果有人同时修改，按 r 重读，跳过过期行再复核。回执丢失时先核对计划和工作台。工作台的 a 新增、x 完成各自单独确认，不加入草稿。
 
-## From an empty Vault to the next piece of work
+<a id="from-an-empty-vault-to-the-next-piece-of-work"></a>
 
-1. Enter `:add 设计草稿`. Saving selects the new work in Graph. The daemon
-   prepares the default project and task when needed.
-2. Enter `:after 发布说明`. The new work now depends on 设计草稿.
-   Press Enter on the blocked row to inspect its prerequisites.
-3. Highlight 设计草稿 and press `s`. Enter `09:00 10:00`. The review shows
-   the date, offsets and any overlapping busy items. Esc returns to the
-   same neighbor. Saving selects the new block in Day.
-4. Use `:due 2026-12-21`, then `:move 11:00 12:00`. The deadline stays
-   fixed. `:due --clear` removes the deadline and keeps the block.
-5. Use `:done`. The result lists the work unlocked by this submission.
-   Enter jumps to the first unlocked item in Graph. Esc returns to Day.
+## 从空库开始，完成后跳到下一项
 
-| Command or shortcut | Target and effect |
+在主界面依次操作。单项编辑看到确认页后按 y 保存，Esc 取消，支持修改的确认页可按 Backspace 返回输入。
+
+1. 输入 `:add 设计草稿`。首次保存后自动创建默认项目与任务，关系图选中新工作。
+2. 输入 `:after 发布说明`。新工作依赖“设计草稿”。在它上面按 Enter 查看前置。
+3. 选中“设计草稿”，按 s，输入 `09:00 10:00`。核对日期、偏移和忙碌冲突后保存，日视图选中新时段。
+4. 输入 `:due 2026-12-21`，再输入 `:move 11:00 12:00`。截止保持不变。`:due --clear` 只清除截止。
+5. 输入 `:done`。保存后看到“发布说明”被解锁。Enter 跳到第一项，Esc 回日视图。
+
+| 日常命令 | 对选中工作的影响 |
 | --- | --- |
-| `:add [title]` or Space then `n` | Create executable work |
-| `:after [title]` | Create work with the focused unit as a prerequisite |
-| `:inbox` | Show unfiled notes |
-| `:inbox title`, `:capture [title]` or Space then `i` | Collect a note and select it in Inbox |
-| `:file` or `:inbox file` | Turn the selected Inbox note into daily work. Use `:capture file` for a note named file |
-| `:due [YYYY-MM-DD]` or `:due --clear` | Replace the deadline with a date or remove it |
-| `:schedule [date] HH:MM HH:MM` | Add a block on the selected day or an explicit date |
-| `:move [date] HH:MM HH:MM` | Replace the selected block, defaulting to its original start date |
-| `:done` or Space then `x` | Finish the selected work and display actual unlocks |
-| `:review` or Space then `b` | Find overdue, yesterday's unfinished and unscheduled work on the selected date |
-| `:edit TITLE` | Rename the selected work. Bare `:edit` and `e` in the main view open the document in your source editor |
-| `:depend [title or UUID]` | Add the given work as a prerequisite of the selected item |
-| `:undepend [title or UUID]` | Remove that prerequisite. Check the arrow and both UUIDs before confirming |
-| `:unschedule` | Remove the selected time block and keep the work and deadline |
-| `:reopen` | Return a completed or cancelled item to To do. Its dependents may be blocked again |
-| `:undo` | Inspect the last reversible edit on this work. Confirm with y, or Esc to cancel |
+| `:inbox 标题`、`:inbox`、`:file` | 收下一条笔记、查看待整理笔记、转为工作。标题为 file 时在日常视图用 `:capture file` |
+| `:schedule`、`:move`、`:unschedule` | 追加、移动、删除时段。多个时段时先在 Day 或 Agenda 选中具体一段 |
+| `:edit 新标题` | 改名。主界面的裸 `:edit` 或 e 会打开源文件编辑器 |
+| `:depend 前置`、`:undepend 前置` | 增删直接前置，核对箭头和两个 UUID。同名时填 UUID |
+| `:reopen` | 重开已完成或取消的工作，后继可能再次受阻 |
+| `:undo` | 查看可撤回的最近一次单项操作。重启后仍可用，历史和外部效果保留 |
 
-Open `:schedule` or `:move` without arguments for an input field. Use
-`YYYY-MM-DD HH:MM YYYY-MM-DD HH:MM` across midnight. Unqualified times
-use the configured workspace timezone at startup. `--timezone` changes
-the calendar display. When these differ, the editor labels both zones.
-Supply two RFC 3339 instants with explicit offsets for a repeated hour.
-Busy overlaps are advisory. The daemon rechecks them at submission.
+编辑使用工作区时区，`--timezone` 改变日历显示。跨午夜填 `YYYY-MM-DD HH:MM YYYY-MM-DD HH:MM`，重复小时填两端带偏移的 RFC 3339。忙碌冲突只提醒，提交时重新检查。单项草稿保留打开时的修订。过期后关闭表单、刷新，再打开核对。
 
-Day and Agenda use the exact selected interval. From Graph or Outline,
-`:move` and `:unschedule` require exactly one block. For several blocks, select the intended
-one in Day or Agenda. A work edit reads the first two rows of `show` for
-the revision and block choice, regardless of dependency count.
-An open review retains its target and revision across automatic refreshes.
-After a rejection close the panel, reload and reopen the item. For an
-unknown outcome check the Vault before retrying. The terminal never
-repeats an unacknowledged submission automatically.
+<a id="returning-the-next-day"></a>
 
-These daily edits require the default daemon Vault. The separate
-`:deadline` and `:time-block` forms keep their original scope and controls.
+## 第二天继续
 
-## Returning the next day
+`:today` 跟随工作区今天，跨日等打开的草稿关闭。`:date 2026-12-18` 或启动参数 `--date 2026-12-18` 固定日期。进入 `:review` 后，每项工作只占一行，可能同时符合[多种原因](resume.md)。
 
-Start with `mcb tui --review` to follow today across midnight. The date
-advances after closing an open draft. Use `mcb tui --review --date 2026-12-18`
-to pin a day, or Esc then `:today` to resume following today. See the
-[shared rules and recovery checks](resume.md).
+- m 把昨天结束的最后一段移到所选日期。s 另加一段，保留昨天。d 改截止，e 改标题，x 完成。
+- Enter 从清单进入关系图。r 重查清单，尽可能保留选中 UUID。拒绝后刷新不会自动重发写入。
 
-1. Use `:today` to switch to today or `:date 2026-12-19` for a fixed date,
-   then `:review`. The day is interpreted in the workspace timezone. Each
-   unfinished item appears once with all its matching reasons. A work item
-   can be both overdue and unscheduled, even if it had a block yesterday.
-   Unscheduled here means there is no block covering this day or a later day.
-2. Select with j/k, arrows, Home/End or PgUp/PgDn. Press `m` to move the
-   last block that finished yesterday, or `s` to keep it and add a new
-   one. In Review, entering `10:00 11:00` uses the review date. Check
-   both dates and offsets, then press y to save, or Esc to return to the
-   selected row. Saving focuses the new interval in Day.
-3. In Review, `d` changes the deadline, `e` edits the title, `x` finishes
-   work, and Enter goes to the selected item in Graph. From Graph, Enter
-   explains blockers and `:depend` or `:undepend` adjusts a direct edge.
-   A title is resolved to a UUID before confirmation. Use the UUID to
-   disambiguate duplicate titles.
-4. Review keeps one dated snapshot. Press `r` to refresh after another
-   editor or agent changes the work. Refresh retains the selected UUID
-   while it still matches. An edit keeps the revision shown at selection.
-   After a rejected confirmation from Review, `r` re-queries the list
-   without repeating the submission. Check any unknown outcome before
-   attempting another change.
-5. To recover a removed block after restarting the daemon, select the
-   same work in Graph, use `:undo` and inspect the proposed restoration.
-   A newer incompatible edit invalidates the old undo. This operation
-   preserves history and cannot reverse external effects.
+<a id="inspect-work-dependencies"></a>
 
-## Inspect work dependencies
+## 查看依赖
 
-Open `mcb tui`. Type `:graph` and press Enter. Move to a work unit and
-press Enter again to inspect its direct dependencies. From Day, Agenda,
-Outline or Graph, `:why` opens the same panel on the focused work unit.
+在 Day、Agenda、Outline 或 Graph 输入 `:why`，也可在 Graph 选中工作按 Enter。h/l 切前置和后继，j/k 选相邻工作，Home/End 跳到首尾，Enter 跟随，Esc 逐层退回。按 s 可为尚未结束的相邻工作排期。窗口不足 90 列或正文不足 7 行时每次只看一侧。
 
-| Default keys | Action |
-| --- | --- |
-| `h` / `l` or ← / → | Focus prerequisites or dependents |
-| `j` / `k` or ↓ / ↑ | Select a neighbor |
-| Home / End | Jump to the first or last neighbor |
-| Enter | Follow the selected link |
-| `s` | Schedule a selected open neighbor in the daemon Vault |
-| Esc | Go back one step, then return to the original view |
-| `r` | Refresh or retry |
+✓ 表示完成。! 标出的未完成前置排在前面，取消的前置也会阻塞。相邻工作仍可能受其他前置阻塞，是否真正解锁看[完成回执](complete-pipelines.md)。关系面板核对完整的分页结果，刷新时丢弃旧回复，可能与概览短暂不同步。显式选择的外部 Vault 使用本地校验快照。日常编辑需要默认服务。
 
-At 90 columns and 7 available body rows, both sides are visible. Smaller
-terminals show one side at a time. The arrow counts show the totals on both
-sides. A check mark means completed. A leading `!` marks an unfinished
-prerequisite, including a cancelled prerequisite. Blockers appear first.
-A work unit with no dependency blockers can still be completed or cancelled.
-A dependent can have other blockers. Use the result of `mcb done` to see
-which work was actually unlocked.
+## 管理原生 WorkItem
 
-A connected TUI asks the daemon for the focused
-UUID in the background. It reads all pages of that unit's `show` result,
-checking the observation, revision, item and cursor before displaying
-any edges. The graph overview can have a different version. The panel
-uses its own observation for both the center and its neighbors.
-A Vault change invalidates the panel, discards late replies and restores
-the selected neighbor by UUID when available. An explicit external Vault
-uses the local validated snapshot throughout.
+输入 `:tasks` 或 `:projects`，用 1、2、3 切列表、树和看板，i 看详情，Tab 换焦点。n 快速创建，p 编辑属性，c 完成，o 重开，u 查看本会话可撤回的变更。
 
-## Replay the daily flow
+在这两个视图，裸 `:capture` 和 `:undo` 与 `:work-item capture`、`:work-item undo` 同义。在日常视图，前者收进收件箱，后者查单项撤回。查看[工作区和直接编辑](workitems.md)，或[跨类型搜索和批改](workitem-query.md)。
 
-On Linux with tmux, run the following from the repository root. The script
-creates a temporary home and a private tmux socket. It prints captured
-screens and checks cancellation, overlapping blocks, a stale move after a
-concurrent CLI edit, exact focus after reordering, completion and timezones.
+<a id="replay-the-daily-flow"></a>
+
+## 复测
+
+在 Linux 源码根目录，将同一版 `mcb` 和 `mcbtodo-daemon` 放到 PATH，安装 tmux 和 jq。[脚本](../crates/tui/smoke-daily.sh)使用临时 HOME 和独立的 tmux 服务。
 
 ```sh
-cargo build --locked -p mcbtodo --bin mcb -p mcbtodo-daemon --bin mcbtodo-daemon
-PATH="${CARGO_TARGET_DIR:-$PWD/target}/debug:$PATH" bash crates/tui/smoke-daily.sh
-PATH="${CARGO_TARGET_DIR:-$PWD/target}/debug:$PATH" bash crates/tui/smoke-daily.sh --resume
-PATH="${CARGO_TARGET_DIR:-$PWD/target}/debug:$PATH" bash crates/tui/smoke-daily.sh --workbench
+bash crates/tui/smoke-daily.sh
+bash crates/tui/smoke-daily.sh --resume
+bash crates/tui/smoke-daily.sh --workbench
 ```
 
-The second run creates yesterday's work, restarts the daemon, changes
-Markdown during a move preview, checks rejection and recovery, then
-exercises unscheduling, undo across restart, title and dependency edits,
-completion, reopening and arranging the rest of the day.
+三组分别检查取消、时区、重叠、并发改期和解锁，跨日重排与重启撤回，以及 MCP 草稿调整、CLI 并发、部分采纳和保留外部编辑。
 
-The workbench run also needs `jq`. It opens an MCP draft, adjusts a
-conflict, skips one row and races a CLI revision against the final review.
-It applies the updated selection and reverses it after a daemon restart.
-It also builds a second draft, changes one target in a Markdown editor,
-excludes that row and verifies the external edit survives apply and undo.
+<a id="try-external-completion-with-isolated-data"></a>
 
-## Try external completion with isolated data
+<details>
+<summary>在第二个终端完成工作，验证关系图自动刷新</summary>
 
-Use a fresh temporary home and a copy of the repository fixture on Linux.
-This walkthrough assumes `mcb` and `mcbtodo-daemon` are on PATH.
+在仓库根目录启动独立实例，记下打印的临时路径。
 
 ```sh
 (
   set -eu
   home="$(mktemp -d)"
   export HOME="$home"
+  export XDG_CONFIG_HOME="$HOME/.config" XDG_DATA_HOME="$HOME/.local/share" XDG_CACHE_HOME="$HOME/.cache" XDG_STATE_HOME="$HOME/.local/state"
   echo "Use this HOME in the other terminal  $HOME"
   mcb init
   cp -R tests/fixtures/vault/projects "$HOME/.mcbtodo/vault/"
@@ -213,14 +108,15 @@ This walkthrough assumes `mcb` and `mcbtodo-daemon` are on PATH.
 )
 ```
 
-In Graph, select 实现 Sv39 页表映射, press Enter, then `l` and Enter.
-实现地址转换 has one blocker. In the other terminal, use the printed
-temporary home and submit both items in reverse dependency order.
+在 `:graph` 选中“实现 Sv39 页表映射”，按 Enter，再按 l 和 Enter，看到“实现地址转换”还有一个前置。第二个终端把 `home` 换成刚才打印的路径，按依赖逆序提交两项。
 
 ```sh
-printf '%s\n' '实现地址转换' '实现 Sv39 页表映射' | HOME=/path/to/temporary/home mcb done --stdin
+home=/path/to/temporary/home
+printf '%s\n' '实现地址转换' '实现 Sv39 页表映射' | \
+    HOME="$home" XDG_CONFIG_HOME="$home/.config" XDG_DATA_HOME="$home/.local/share" \
+    XDG_CACHE_HOME="$home/.cache" XDG_STATE_HOME="$home/.local/state" mcb done --stdin
 ```
 
-The panel stays on 实现地址转换, shows Done and No blockers, and marks
-实现 Sv39 页表映射 as completed. Both work units belong to the batch.
-Neither appears as newly unlocked work.
+面板仍选中“实现地址转换”，显示 Done 和 No blockers，前置也为已完成。两项都在批内，不会作为新解锁结果返回。演练结束后退出 TUI，临时目录保留供检查。
+
+</details>

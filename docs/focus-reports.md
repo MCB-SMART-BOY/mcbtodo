@@ -1,22 +1,35 @@
-# Focus reports
+# 我实际花了多少时间
 
-Run `mcbtodo timer report` with the local `mcbtodo-daemon` daemon running. Reports use the configured IANA timezone. Use `--timezone` to override it for one command.
+本地 `mcbtodo-daemon` 保存计时记录。先在[默认工作区](daily-loop.md#准备默认工作区)查 `mcb timer status`。已有计时在进行时，先决定是否结束它。
+
+## 给一项工作计时
 
 ```sh
-mcbtodo timer report
-mcbtodo timer report --date 2026-11-20 --json
-mcbtodo timer report --week
-mcbtodo timer report --week --date 2026-11-20
-mcbtodo timer report --from 2026-11-01 --to 2026-11-30 \
-  --project 10000000-0000-4000-8000-000000000001 --csv > focus.csv
+id=$(mcb add 校对报告 --ids)
+mcb timer start --unit "$id"
+mcb timer status
 ```
 
-The default report covers today. A week runs Monday through Sunday and contains the given `--date` or today. Both endpoints of `--from` and `--to` are inclusive. A range can span up to 366 days. The daemon assigns a session's entire elapsed time to its local start date, including time accrued after midnight or after a resume.
+中途休息用 `mcb timer pause`，结束用 `mcb timer stop`。报告里的工作编号是传给 `--unit` 的 UUID，用 `mcb show "$id"` 可以回看工作。
 
-The selected Vault supplies current project membership and estimates. Use `--vault` to select a different Vault. The daemon's timer history belongs to the local workspace, and a project filter selects sessions whose WorkUnits currently belong to that project. The unfiltered report also includes unassigned sessions and UUIDs of WorkUnits absent from the selected Vault.
+## 选择统计区间
 
-Each WorkUnit with recorded sessions in the period has one row. Actual time is the sum of its reported seconds across the period. Its estimate is the current `estimated_minutes` converted to seconds and counted once per row. Variance is actual seconds minus estimated seconds. Missing estimates produce no variance. Review counts identify sessions currently marked as needing review.
+```sh
+mcb timer report
+mcb timer report --date 2026-12-18 --json
+mcb timer report --week --date 2026-12-18 --csv > focus-week.csv
+mcb timer report --from 2026-12-01 --to 2026-12-31
+```
 
-The daemon reports whole seconds per day and WorkUnit. The unfiltered summary sums the daemon's daily totals, and a project summary sums the selected WorkUnit rows. Rounding can make the unfiltered total differ from the sum of its rows. Each day's data is read separately, so the report can reflect timer changes during collection.
+- 默认统计今天，用配置中的 IANA 时区。`--timezone Asia/Shanghai` 只为本次报告换时区。
+- 一周从周一到周日。示例周报覆盖 14 日至 20 日，省略 `--date` 取本周。起止日都计入，范围最多 366 天。
+- 跨午夜或暂停后继续的记录，全部时长都归到**开始那天**。23:50 开始、次日 00:10 结束且未暂停的计时，20 分钟全算前一天。
+- 加 `--project 项目UUID` 按**当前项目归属**筛选。`--vault` 切换用于查询归属与估计的 Vault，计时历史仍取本机。无项目过滤时也会计入未关联工作和所选 Vault 中已找不到的工作。
 
-Markdown is the default. `--json` and `--csv` are mutually exclusive. Both use `date` and `end_date` for the first and last dates. CSV starts with a `total` row followed by `work_unit` rows in the same order as the Markdown and JSON reports. Empty CSV fields indicate absent values, including estimates and variances on the total row.
+## 读懂报告
+
+每项工作一行，实际用时累加各次计时的秒数。当前 `estimated_minutes` 换算成秒，每行只计一次。差值为实际减估计，正数表示超时。缺少估计时差值留空。`Need review` 统计当前标为待复核的计时次数。
+
+默认输出 Markdown。`--json` 和 `--csv` 二选一，`date` 与 `end_date` 表示首尾日期。CSV 先列 `total` 再列 `work_unit`，空字段表示缺值。
+
+无过滤时总计取每日总秒数之和，按项目筛选时取入选行之和。逐日和逐项取整可能出现秒级差异。报告逐日读取，生成过程中若计时仍在变化，重新查询可能得到不同结果。

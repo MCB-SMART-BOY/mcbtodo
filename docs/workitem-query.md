@@ -1,16 +1,143 @@
-# WorkItem 查询契约
+# 跨类型查找、编辑和整理工作
 
-`query` 对原生 v2 WorkItem、v1 Task 和 v1 WorkUnit 使用同一套筛选、排序和分组。周期发生项在 Vault 中已有独立文档时按独立 UUID 参与。每行返回 UUID、来源、标题、有效 Project、直接父项、状态、readiness、revision、优先级、标签、估时、截止和计划起止时间。Project、Inbox、日历事件和时间块继续由原有视图读取。
+想把原生 v2 WorkItem、v1 Task 和 v1 WorkUnit 放在一张清单里，用 `mcb query`。已有独立文档的周期发生项按各自的 UUID 返回。项目、收件箱、日历事件和时间块用各自的视图查看。要找实际日历空档，用[今日工作台](day-plans.md)。
+
+## 先用内建清单
+
+```sh
+mcb query --preset next
+mcb query --preset overdue --as-of 2026-12-19T09:00:00+08:00 --json
+```
+
+| 预设 | 选哪些工作 |
+| --- | --- |
+| `today` | 今天截止或原生计划今天开始的未结束工作 |
+| `overdue` | 已过截止的未结束工作。纯日期比本地日期，精确截止比时刻 |
+| `next` | 已就绪、无需等审核、计划尚未设置或已经开始的未结束工作。先按优先级，再按截止 |
+| `waiting` | 受阻或等待审核的未结束工作 |
+| `completed` | 已完成，按标题排列 |
+
+`--as-of` 固定判断日期和逾期的时钟，仍读取当前文件。默认本地读取，可用 `--vault`、`--timezone` 指定库和时区，`--daemon` 读取 Linux 默认服务。日常 `mcb today` 包含时间块，和上面的 `today` 选择范围不同。
+
+## 文字搜索
+
+以下示例依次执行，需要空的试用库、空目录和 jq。两项工作共用一个标签。
+
+```sh
+mcb vault create-work-item --title 整理记录 --tag 评审
+mcb vault create-work-item --title 校对附录 --tag 评审
+mcb query --search 评审 --json > page.json
+jq '.groups[].rows[] | {id, title, source, revision}' page.json
+```
+
+`--search` 匹配标题或单个标签中的连续文字，覆盖所有状态，按标题和 UUID 返回前 50 项。输入去首尾空白前最多 128 个 UTF-8 字节，不允许控制字符或空白结果。逐字符转 Unicode 小写后按字面比较，内部空格、标点和组合字符编码有意义。
+
+终端输入 `:work-search 评审`，结果中按 `/` 再搜。`:search` 另用于查找源文档。MCP 用 `query_work_items` 的 `query_json` 字符串传入 `text` 筛选。
+
+## 编辑单个 WorkItem
+
+从刚才的结果中取“整理记录”的 UUID 和修订，改成“整理决议”。执行后旧页的修订已经过期。
+
+```sh
+id=$(jq -er '.groups[].rows[] | select(.title == "整理记录") | .id' page.json)
+rev=$(jq -er '.groups[].rows[] | select(.title == "整理记录") | .revision' page.json)
+mcb vault patch-work-item --id "$id" --revision "$rev" \
+    --patch-json '{"title":"整理决议","priority":"urgent"}'
+```
+
+终端中选中结果行，Enter 打开表单。Tab 和 Shift+Tab 切字段，Delete 清空，Enter 保存，Esc 放弃。标签写 JSON 字符串数组，`[]` 清空。估时填正整数分钟。截止可填日期或带偏移的 RFC 3339。定时计划要填带偏移的起止时间，偏移须符合 Vault 时区。清空字段可清除估时或截止，清空两端可移除计划。
+
+| 来源 | 可编辑字段 |
+| --- | --- |
+| v1 Task | 标题、优先级、标签、截止 |
+| v1 WorkUnit | 标题、优先级、标签、截止、估时 |
+| v2 WorkItem | 标题、优先级、标签、截止、估时、定时计划 |
+
+`estimate`、`deadline`、`plan` 使用 `{"operation":"set","value":…}` 或 `{"operation":"clear"}`。`estimate` 的值为正整数，`deadline` 沿用查询行的日期或带时区时刻结构，`plan` 的值为 `{"start":"RFC3339","end":"RFC3339"}`。省略字段表示沿用当前值。身份、归属和关系字段超出补丁范围。CLI 拒绝未知字段、不支持的字段和过期 revision，整笔补丁由一次写入发布。若被编辑的日期或计划映射含有额外 YAML 字段，应用会拒绝替换以保留原数据。
+
+已归档项只读。终端在冲突时保留草稿，先核对差异，Esc 返回后重新打开新版本。Linux 默认库编辑需要 Daemon，外部库用本地应用写入。
+
+## 批量操作、结构移动与恢复
+
+重新查询，检查两行标题后生成预览。这次把两项都设为 `high`，其中“整理决议”会从 `urgent` 下调。
+
+```sh
+mcb query --search 评审 --json > current.json
+jq '.groups[].rows[] | {id, title, priority}' current.json
+first=$(jq -er '.groups[0].rows[0].id' current.json)
+second=$(jq -er '.groups[0].rows[1].id' current.json)
+mcb vault work-item batch-preview --query-page current.json \
+    --select "$first" --select "$second" \
+    --change-json '{"operation":"patch","patch":{"priority":"high"}}' > preview.json
+jq .review preview.json
+```
+
+核对 UUID、属性、父项、项目和受影响的后代。预览未锁定文件。决定修改才运行确认，再重查结果。
+
+```sh
+mcb vault work-item batch-confirm --preview preview.json
+mcb query --search 评审
+```
+
+- 一次选 1 至 16 项，`--query-page` 可重复，最多 16 页。重复 UUID 的修订或归属不一致时拒绝。`--change-json` 最多 4 KiB，支持 `patch`、`status` 和 `move`，后两种只适用于原生 v2。
+- 终端用空格标记，换筛选后隐藏项仍保留原修订。看 `marked` 和 `hidden` 计数，按 c 或 `:work-batch clear` 清空。输入 `:work-batch patch JSON`、`:work-batch status STATUS`、`:work-batch restore` 或 `:work-batch move independent|project UUID|parent UUID`。审阅包含隐藏项，Enter 确认，Esc 取消。
+- 结构移动的目标为 `{"kind":"independent"}`、`{"kind":"project","id":"UUID"}` 或 `{"kind":"parent","id":"UUID"}`。禁止自指、循环、把项目当父项，或让后代明示的项目与新归属冲突。只改被移动项，继承归属的后代原文保持不变。
+- 恢复将完成或取消的项改回 `todo`，保留 UUID、依赖、层级、流程修订、证据和正文。归档项不能恢复，依赖未满足时不能完成。
+
+**确认时先在写锁内检查全部目标。** 修改、移动、删除、身份变化、跨库重放或预览被篡改都会触发核对。预检拒绝（`rejected`）时没有写入。通过后逐项替换文件，首次失败或目录同步未确认后停止，前面成功的项会保留。这里与[整批发布的日程计划](day-plans.md)处理方式不同。
+
+| 逐项回执 | 下一步 |
+| --- | --- |
+| `published`、`unchanged` | 已发布或原文无需修改 |
+| `published_unconfirmed` | 文件已替换，目录同步未确认。先核对实际内容 |
+| `failed`、`skipped` | 失败或未执行。刷新查询后，只为仍要改的项重新预览 |
+
+## Saved Views
+
+把查法保存为命名视图，每次打开都从当前 Vault 取结果。
+
+```sh
+mcb saved-view create due-review --name 过期工作 --preset overdue
+mcb query --view due-review --as-of 2026-12-19T09:00:00+08:00 --json
+```
+
+CLI 和 TUI 共享 `~/.config/mcbtodo/saved-views.toml`。上面的五个内建 ID 只读。自定义 ID 以小写 ASCII 字母开头，后续可用小写字母、数字或连字符，末尾不能为连字符，共 1 至 48 字符。显示名允许重复，限 1 至 96 个 UTF-8 字节，无首尾空白和控制字符。最多保存 64 个定义。
+
+| 操作 | CLI | TUI |
+| --- | --- | --- |
+| 列出 | `mcb saved-view list` | `:saved-view`，用 `↑` / `↓` 定位并按 `Enter` 打开 |
+| 打开 | `mcb query --view ID --json` | `:saved-view open ID` |
+| 创建 | `mcb saved-view create ID --name NAME --query-json 'JSON'`，也可用 `--preset ID` 选择预设 | `:saved-view create ID NAME \| JSON` |
+| 保存当前查询 | 用相同的 JSON 或预设创建 | `:saved-view save ID NAME` |
+| 修改 | `mcb saved-view update ID --name NAME` 或 `--query-json 'JSON'`，两者可合用 | 打开定义后用 `:saved-view update NAME`、`:saved-view update \| JSON` 或 `:saved-view update NAME \| JSON` |
+| 移除 | `mcb saved-view remove ID` | 打开定义后用 `:saved-view remove` |
+
+终端用 `:saved-view open ID RFC3339` 固定时钟。创建、保存或修改后使用实时时钟。r 重新查数据，按 ID 重开还会重读定义。配置出错时仍可用内建项。遇到并发修改，先重开再编辑。保存可能重排 TOML 并移除注释，详见[存储与同步](storage-and-sync.md#saved-views-configuration)。
+
+<details>
+<summary>手写配置示例 · 另建一个按项目分组的清单</summary>
+
+```toml
+version = 1
+
+[views.due-through-today]
+name = "截至今天"
+layout = "list"
+query_json = '{"version":1,"filter":{"op":"due","test":{"op":"through","value":"today"}},"sort":[{"by":"due","direction":"asc"}],"group_by":"project"}'
+```
+
+已有文件只追加对应表。布局仅支持 `list`。无 `group_by` 时显示平面列表，指定后显示单层分组。未知字段、重复 ID、不支持的版本或布局和无效查询会被拒绝。
+
+</details>
 
 ## 自定义查询
 
-下面的请求选择就绪且截至当天有截止日期的工作，取按截止排序的前 20 条，再按 Project 分组。
+以下先按截止排序，取截至今天就绪的前 20 条，再按项目分组。CLI 将 JSON 作为字符串交给 `mcb query --query-json '…' --json`。
 
 ```json
 {"version":1,"filter":{"op":"and","args":[{"op":"readiness","value":"ready"},{"op":"due","test":{"op":"through","value":"today"}}]},"sort":[{"by":"due","direction":"asc"}],"group_by":"project","limit":20}
 ```
 
-- CLI 使用 `mcbtodo query --query-json '<JSON>' --json`。可用 `--preset today` 替换 JSON 参数。用全局 `--vault` 和 `--timezone` 选择本地来源和时区，或用 `query --daemon` 从 Linux 默认 Vault 读取。
 - TUI 使用 `:work-query json <JSON>` 或 `:work-query today`。在 `work-query` 后加 `at <RFC3339>` 可固定时钟。使用实际时钟的面板每分钟重读，也在 Vault 刷新时重读。
 - 只读 MCP 工具 `query_work_items` 接受 `preset` 或 `query_json` 字符串，两者只能传一个。可同时传 `as_of`。工具沿用 MCP 启动时选定的 Vault 和时区。
 
@@ -38,88 +165,6 @@
 全局排序之后取 `limit`，然后才按 `project`、`status` 或 `priority` 做单层分组。Project 按 UUID 排序，未归属最后。状态按待做、进行中、等待审核、完成、取消、归档排列。优先级组从低到高。同组保留原相对顺序。省略 `group_by` 时，非空结果为一个 `key: null` 的平面组，零匹配时 `groups` 为空。
 
 请求上限为 8 KiB UTF-8 JSON、8 层、64 个筛选节点、每个组合 1–16 项、标签 128 字节、最多 3 个不同排序键。`limit` 默认为 50，范围 1–200。版本、未知字段、重复键、显式 `null`、类型错配和超限输入会报错。`has_more` 表示结果还有匹配项，可缩小筛选范围。紧凑 JSON 页最多 32 KiB，超过时整次返回 `result_too_large`。可以降低 `limit` 或通过现有按 UUID 的详细读取查看单个项。
-
-## 文字搜索
-
-CLI `query --search TEXT` 和 TUI `:work-search TEXT` 生成同一个 V1 `text` 谓词，按标题升序和 UUID 平局规则返回前 50 个匹配项。在查询结果中按 `/` 可打开预填搜索命令。MCP 可用 `query_json` 执行同一 AST，TUI 也可保存当前搜索为 Saved View。
-
-输入在去掉首尾空白前最多为 128 个 UTF-8 字节。去空白后须有文字，输入禁止控制字符。双方对每个 Unicode 字符分别取小写，再在标题或任一单独标签中找一个完整子串。内部空白和标点按字面匹配，组合字符按原编码比较。匹配须完整落在标题或一个标签内，字段范围覆盖各种 WorkItem 状态。原有 `:search` 文档选择器继续支持打开源文件。
-
-## 编辑单个 WorkItem
-
-从查询结果选择一行，按 `Enter` 打开属性表单。表单用同一结果行的 UUID、revision 和属性值初始化。`Tab` / `Shift+Tab` 切换字段，`Delete` 清空当前输入，`Enter` 保存改动，`Esc` 放弃草稿。标签使用 JSON 字符串数组，`[]` 清除全部标签。截止日期接受 `YYYY-MM-DD` 或带显式偏移的 RFC 3339，空白输入清除截止日期。估时使用正整数分钟，空白清除。定时计划使用带偏移的 RFC 3339 起止时间，清空两端可清除计划。定时写入须使用与 Vault 时区相符的偏移。
-
-| 来源 | 可编辑字段 |
-| --- | --- |
-| v1 Task | 标题、优先级、标签、截止 |
-| v1 WorkUnit | 标题、优先级、标签、截止、估时 |
-| v2 WorkItem | 标题、优先级、标签、截止、估时、定时计划 |
-
-已归档的项只读。提交使用打开表单时看到的 revision，并检查完整候选。冲突时保留草稿并刷新后台查询。可先逐字段核对草稿，再按 `Esc` 返回，使用刷新后的行重新打开并合入修改。显式外部 Vault 经本地 Application 写入。Linux 默认 Vault 的编辑经 Daemon 写入，服务离线时反馈错误并保留草稿。
-
-CLI 使用 `query --search … --json` 或 `query --query-json … --json` 取得待编辑行的 UUID 和 revision，然后提交补丁。
-
-```sh
-mcbtodo vault patch-work-item --id UUID --revision REVISION \
-  --patch-json '{"title":"新标题","priority":"high","deadline":{"operation":"set","value":{"kind":"date","value":"2026-12-01"}}}'
-```
-
-`estimate`、`deadline`、`plan` 使用 `{"operation":"set","value":…}` 或 `{"operation":"clear"}`。`estimate` 的值为正整数，`deadline` 沿用查询行的日期或带时区时刻结构，`plan` 的值为 `{"start":"RFC3339","end":"RFC3339"}`。省略字段表示沿用当前值。身份、归属和关系字段超出补丁范围。CLI 拒绝未知字段、不支持的字段和过期 revision，整笔补丁由一次写入发布。若被编辑的日期或计划映射含有额外 YAML 字段，应用会拒绝替换以保留原数据。
-
-## 批量操作、结构移动与恢复
-
-在查询工作区内可跨筛选累计选取 1–16 个已展示目标执行属性批量补丁、状态变更、恢复或结构移动。每个标记固定记录它被标记时所在查询页的摘要及目标行的 UUID、原观察 revision、直接父项与有效 Project；切换筛选或刷新页面不会静默换用新 revision，也不会在确认时重跑查询。
-
-- TUI 在查询结果中用 `Space` 标记或取消标记行（显示 `[x]`，最多 16 项）。在同一查询工作区内切换到不含已标记项的新筛选时，已标记项及其原观察 revision 继续保留，面板标题与状态栏显示总标记数与隐藏标记数（如 `2 marked (1 hidden)`），并提供 `c` 快捷键与 `:work-batch clear` 显式清除入口。输入 `:work-batch patch JSON`、`:work-batch status STATUS`、`:work-batch restore` 或 `:work-batch move independent|project UUID|parent UUID` 打开审阅弹窗。弹窗展示每个目标（含隐藏项）的 UUID、标题、字段/状态/父项/Project 变动、受影响后代数量以及原显示/当前/拟议 revision。审阅通过时按 `Enter` 确认提交（成功后清除标记），按 `Esc` 取消且不写入任何文档；审阅拒绝或回执态仅支持滚动和 `Esc` 返回。
-- CLI 从一次或多次 `query --json` 保存的结果页生成预览并确认（`--query-page` 可重复，上限 16 页；若同一 UUID 在不同页中 revision 或归属不一致则直接拒绝，不静默替换）：
-
-```sh
-mcbtodo query --search 'Past date' --json > page-a.json
-mcbtodo query --search 'Across midnight' --json > page-b.json
-mcbtodo vault work-item batch-preview --query-page page-a.json --query-page page-b.json \
-  --select UUID1 --select UUID2 \
-  --change-json '{"operation":"patch","patch":{"priority":"high"}}' > preview.json
-mcbtodo vault work-item batch-confirm --preview preview.json
-```
-
-`--change-json` 上限 4 KiB，支持 `patch`（复用单行属性补丁 schema 规则）、`status`（仅原生 v2 WorkItem，复用 Phase 1 生命周期与依赖完成校验）和 `move`（仅原生 v2 WorkItem，目标为 `{"kind":"independent"}`、`{"kind":"project","id":"UUID"}` 或 `{"kind":"parent","id":"UUID"}`）。
-
-每个目标均明确验证：
-- 陈旧 revision、有效 Project/父项漂移、重复 UUID、身份冲突（目标被删除或被非 WorkItem 文档占用）、跨 Vault 重放或篡改预览均在写锁预检阶段整批拒绝，不写入任何选定文档。
-- 结构移动校验目标存在性、禁止自父项与父项循环、禁止错误 Project UUID 或将 Project 用作父项、校验已显式声明 `project_id` 的后代不与新有效 Project 冲突，并在预览报告受影响后代数量；仅修改被移动项自身文档，继承 Project 的后代文件保持原字节。移动还受完整层级与 Project 集合的修订守卫保护。
-- 恢复（`:work-batch restore` 或 `status: "todo"`）复用 Phase 1 状态机：可将 `completed` 重新打开或撤销 `cancelled` 回到 `todo`，原样保留 UUID、依赖/层级引用、`workflow_revision`、已记录 `evidence` 与 Markdown 正文；`archived` 保持只读并拒绝修改；依赖未满足时拒绝完成。
-
-提交语义：预览不获取写锁且不写磁盘。确认时在既有写锁（Daemon 路径为非阻塞锁，占锁返回 `Conflict`）下重新验证全部目标与守卫，任何预检失败返回 `rejected` 且零写入；预检通过后按序执行逐文档原子替换前缀，遇首个失败或目录同步未确认即停止，按 UUID 逐项报告 `published`、`unchanged`、`published_unconfirmed`、`failed` 或 `skipped`，已发布的有效前缀保持 Vault 一致，用户刷新查询后可安全重试剩余项。
-
-## Saved Views
-
-CLI 和 TUI 从 `~/.config/mcbtodo/saved-views.toml` 读取同一套定义。缺少文件时，自定义目录为空。ID 为 1–48 个小写 ASCII 字母、数字或连字符，以字母开头并以字母或数字结尾。显示名称为 1–96 个 UTF-8 字节，无首尾空白和控制字符。最多可保存 64 个自定义定义。
-
-```toml
-version = 1
-
-[views.due-review]
-name = "到期工作"
-layout = "list"
-query_json = '{"version":1,"filter":{"op":"due","test":{"op":"through","value":"today"}},"sort":[{"by":"due","direction":"asc"}],"group_by":"project"}'
-```
-
-`list` 是首期唯一的布局，也是缺省值。无 `group_by` 时显示平面列表，有 `group_by` 时显示单层分组。布局沿用同一查询页的上限和顺序。配置拒绝未知字段、重复 ID、未支持的版本或布局，以及无效的 V1 查询。
-
-| 操作 | CLI | TUI |
-| --- | --- | --- |
-| 列出 | `mcbtodo saved-view list` | `:saved-view`，用 `↑` / `↓` 定位并按 `Enter` 打开 |
-| 打开 | `mcbtodo query --view ID --json` | `:saved-view open ID` |
-| 创建 | `mcbtodo saved-view create ID --name NAME --query-json 'JSON'`，也可用 `--preset ID` 提供 AST | `:saved-view create ID NAME \| JSON` |
-| 保存当前查询 | 用相同的 JSON 或预设创建 | `:saved-view save ID NAME` |
-| 修改 | `mcbtodo saved-view update ID --name NAME` 或 `--query-json 'JSON'`，两者可合用 | 打开定义后用 `:saved-view update NAME`、`:saved-view update \| JSON` 或 `:saved-view update NAME \| JSON` |
-| 移除 | `mcbtodo saved-view remove ID` | 打开定义后用 `:saved-view remove` |
-
-`today`、`overdue`、`next`、`waiting` 和 `completed` 保留为内建 ID，定义只读。自定义文件出错时，CLI 可直接按内建 ID 查询，TUI 选择器也会报告错误并保留内建项。查找不存在的 ID 会报错。修改保留 ID，显示名称可重复。
-
-配置保存查询定义。每次打开时重新执行，查询时钟和 Vault 由当前请求决定。`--as-of RFC3339` 或 `:saved-view open ID RFC3339` 可冻结该次查询。TUI 在创建、保存或修改成功后使用实时钟打开。`r` 重新查数据，按 ID 重开则也重新读取定义。失效的 Project UUID 可保留在定义中，按上文的筛选规则查询，例如仅匹配该 Project 的条件返回零行。
-
-修改和移除会比较读取时的配置字节。并发编辑冲突后，重新打开定义并确认编辑。无效的配置须先修复文件。应用保存会重新生成 TOML，手工注释与排版可能变化。配置位置、权限和备份范围见[存储与同步](storage-and-sync.md#saved-views-configuration)。
 
 ## 后续分期
 
