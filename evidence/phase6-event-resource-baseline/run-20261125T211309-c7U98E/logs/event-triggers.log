@@ -1,0 +1,116 @@
+   Compiling proc-macro2 v1.0.107
+   Compiling unicode-ident v1.0.27
+   Compiling quote v1.0.47
+   Compiling serde_core v1.0.229
+   Compiling syn v3.0.10
+   Compiling cfg-if v1.0.5
+   Compiling libc v0.2.191
+   Compiling version_check v0.9.5
+   Compiling rustversion v1.0.23
+   Compiling autocfg v1.5.1
+   Compiling num-traits v0.2.19
+   Compiling generic-array v0.14.7
+   Compiling serde v1.0.229
+   Compiling getrandom v0.4.3
+   Compiling typenum v1.20.1
+   Compiling anstyle v1.0.14
+   Compiling encoding_rs v0.8.44
+   Compiling serde_derive v1.0.229
+   Compiling siphasher v1.0.4
+   Compiling zmij v1.0.23
+   Compiling phf_shared v0.12.1
+   Compiling multiversion_no_op v1.0.0
+   Compiling scopeguard v1.2.0
+   Compiling thiserror v2.0.21
+   Compiling simdutf8 v0.1.5
+   Compiling iana-time-zone v0.1.65
+   Compiling chrono-tz v0.10.4
+   Compiling smallvec v1.16.6
+   Compiling chrono v0.4.45
+   Compiling phf v0.12.1
+   Compiling block-buffer v0.10.4
+   Compiling crypto-common v0.1.7
+   Compiling thiserror-impl v2.0.21
+   Compiling arraydeque v0.5.1
+   Compiling sha1_smol v1.0.1
+   Compiling unicode-width v0.2.3
+   Compiling serde_json v1.0.154
+   Compiling annotate-snippets v0.12.18
+   Compiling uuid v1.29.3
+   Compiling granit-parser v1.3.0
+   Compiling digest v0.10.7
+   Compiling encoding_rs_io v0.1.8
+   Compiling cpufeatures v0.2.17
+   Compiling itoa v1.0.19
+   Compiling anyhow v1.0.104
+   Compiling memchr v2.8.3
+   Compiling nohash-hasher v0.2.0
+   Compiling base64 v0.23.1
+   Compiling serde-saphyr v1.3.0
+   Compiling sha2 v0.10.9
+   Compiling hex v0.4.3
+   Compiling rustix v1.1.6
+   Compiling bitflags v2.13.2
+   Compiling mcbtodo-workflow v0.1.0 (/home/example/orca/workspaces/mcbtodo/phase6-event-resource-baseline/crates/workflow)
+   Compiling mcbtodo-domain v0.1.0 (/home/example/orca/workspaces/mcbtodo/phase6-event-resource-baseline/crates/domain)
+   Compiling linux-raw-sys v0.12.1
+   Compiling mcbtodo-ports v0.1.0 (/home/example/orca/workspaces/mcbtodo/phase6-event-resource-baseline/crates/ports)
+   Compiling winnow v1.0.5
+   Compiling find-msvc-tools v0.1.15
+   Compiling shlex v2.0.1
+   Compiling cc v1.11.2
+   Compiling toml_parser v1.1.5+spec-1.1.0
+   Compiling serde_spanned v1.1.3
+   Compiling toml_datetime v1.1.3+spec-1.1.0
+   Compiling once_cell v1.21.4
+   Compiling vcpkg v0.2.15
+   Compiling fastrand v2.5.0
+   Compiling toml_writer v1.2.0+spec-1.1.0
+   Compiling pkg-config v0.3.34
+   Compiling toml v1.2.1+spec-1.1.0
+   Compiling libsqlite3-sys v0.36.0
+   Compiling tempfile v3.27.0
+   Compiling foldhash v0.2.0
+   Compiling hashbrown v0.16.1
+   Compiling mcbtodo-platform v0.1.0 (/home/example/orca/workspaces/mcbtodo/phase6-event-resource-baseline/crates/platform)
+   Compiling hashlink v0.11.1
+   Compiling fallible-streaming-iterator v0.1.9
+   Compiling utf8parse v0.2.2
+   Compiling fallible-iterator v0.3.0
+   Compiling anstyle-parse v1.0.0
+   Compiling anstyle-query v1.1.5
+   Compiling is_terminal_polyfill v1.70.2
+   Compiling colorchoice v1.0.5
+   Compiling anstream v1.0.0
+   Compiling heck v0.5.0
+   Compiling clap_lex v1.1.2
+   Compiling strsim v0.11.1
+   Compiling clap_builder v4.6.7
+   Compiling rusqlite v0.38.0
+   Compiling clap_derive v4.6.9
+   Compiling mcbtodo-storage-sqlite v0.1.0 (/home/example/orca/workspaces/mcbtodo/phase6-event-resource-baseline/crates/storage-sqlite)
+   Compiling mcbtodo-vault v0.1.0 (/home/example/orca/workspaces/mcbtodo/phase6-event-resource-baseline/crates/vault)
+   Compiling mcbtodo-agent-codex v0.1.0 (/home/example/orca/workspaces/mcbtodo/phase6-event-resource-baseline/crates/agent-codex)
+   Compiling mcbtodo-plugin v0.1.0 (/home/example/orca/workspaces/mcbtodo/phase6-event-resource-baseline/crates/plugin)
+   Compiling mcbtodo-execution v0.1.0 (/home/example/orca/workspaces/mcbtodo/phase6-event-resource-baseline/crates/execution)
+   Compiling mcbtodo-application v0.1.0 (/home/example/orca/workspaces/mcbtodo/phase6-event-resource-baseline/crates/application)
+   Compiling clap v4.6.9
+   Compiling mcbtodo-protocol v0.1.0 (/home/example/orca/workspaces/mcbtodo/phase6-event-resource-baseline/crates/protocol)
+   Compiling mcbtodo-daemon v0.1.0 (/home/example/orca/workspaces/mcbtodo/phase6-event-resource-baseline/apps/mcbtodo-daemon)
+    Finished `test` profile [unoptimized] target(s) in 24.80s
+     Running unittests src/main.rs (target/debug/build/mcbtodo-daemon/d65a36bb772f6e0e/out/mcbtodo_daemon-d65a36bb772f6e0e)
+
+running 10 tests
+test runtime::completion_trigger_tests::busy_journal_reader_backs_off_without_advancing_the_cursor ... ok
+test runtime::completion_trigger_tests::busy_registration_can_retry_without_a_partial_rule ... ok
+test runtime::completion_trigger_tests::cutoff_and_matching_survive_retry_and_offline_completion ... ok
+test runtime::completion_trigger_tests::delivery_rolls_back_receipt_run_and_cursor_and_deduplicates_replayed_event ... ok
+test runtime::completion_trigger_tests::disable_during_page_read_keeps_queued_runs_and_blocks_new_deliveries ... ok
+test runtime::completion_trigger_tests::imported_completion_does_not_queue_a_run_or_hide_later_local_completions ... ok
+test runtime::completion_trigger_tests::injected_completion_store_uses_the_registered_cutoff ... ok
+test runtime::completion_trigger_tests::journal_read_failure_preserves_cursor_and_retries ... ok
+test runtime::completion_trigger_tests::markdown_and_evidence_only_changes_do_not_queue_runs ... ok
+test runtime::completion_trigger_tests::unrelated_full_page_does_not_hide_a_later_matching_event ... ok
+
+test result: ok. 10 passed; 0 failed; 0 ignored; 0 measured; 106 filtered out; finished in 2.33s
+

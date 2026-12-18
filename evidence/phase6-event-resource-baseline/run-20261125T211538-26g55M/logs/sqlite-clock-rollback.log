@@ -1,0 +1,8 @@
+    Finished `test` profile [unoptimized] target(s) in 0.03s
+     Running unittests src/lib.rs (target/debug/build/mcbtodo-storage-sqlite/085498612cb68f15/out/mcbtodo_storage_sqlite-085498612cb68f15)
+
+running 1 test
+test run_store::schedule_store::tests::clock_delivery_rolls_back_a_partial_batch_and_retries_after_restart ... ok
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 14 filtered out; finished in 0.01s
+

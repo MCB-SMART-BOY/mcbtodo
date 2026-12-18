@@ -1,0 +1,10 @@
+    Finished `test` profile [unoptimized] target(s) in 0.03s
+     Running unittests src/lib.rs (target/debug/build/mcbtodo-vault/507fece8b07733b4/out/mcbtodo_vault-507fece8b07733b4)
+
+running 3 tests
+test persistence::tests::recovery_commits_the_original_event_after_markdown_publication ... ok
+test persistence::tests::recovery_discards_intent_before_markdown_publication ... ok
+test persistence::tests::recovery_retains_an_ambiguous_event_and_preserves_the_human_edit ... ok
+
+test result: ok. 3 passed; 0 failed; 0 ignored; 0 measured; 26 filtered out; finished in 0.01s
+
