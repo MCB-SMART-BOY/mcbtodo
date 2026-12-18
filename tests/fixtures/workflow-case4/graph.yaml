@@ -1,0 +1,64 @@
+schema: mcbtodo.workflow/v1
+id: case4-square-series
+name: @NAME@
+entry: read
+capabilities: [{kind: agent.invoke, scope: case4_analyze}]
+nodes:
+  read:
+    kind: script
+    runner: nushell
+    source: scripts/read.nu
+    timeout_seconds: 10
+    capabilities: []
+    inputs: {config: string}
+    outputs: {sample_count: integer, as_of: string}
+  experiment:
+    kind: script
+    runner: nushell
+    source: scripts/experiment.nu
+    timeout_seconds: 10
+    capabilities: []
+    inputs: {sample_count: integer}
+    outputs: {data: string}
+  validate:
+    kind: script
+    runner: nushell
+    source: scripts/validate.nu
+    timeout_seconds: 10
+    capabilities: []
+    inputs: {data: string, as_of: string}
+    outputs: {valid: boolean, summary: string}
+  gate: {kind: condition, equals: true}
+  invalid: {kind: action, action: report.create, action_version: 1}
+  report: {kind: action, action: report.create, action_version: 1}
+  analyze:
+    kind: agent
+    capability: case4_analyze
+    inputs: {summary: string}
+    outputs: {title: string}
+  review: {kind: approval}
+  followup: {kind: action, action: task.create, action_version: 2}
+  rejected: {kind: action, action: report.create, action_version: 1}
+edges:
+  - {from: read, to: experiment}
+  - {from: experiment, to: validate}
+  - {from: validate, to: gate}
+  - {from: gate, to: invalid, when: "false"}
+  - {from: gate, to: report, when: "true"}
+  - {from: report, to: analyze}
+  - {from: analyze, to: review}
+  - {from: review, to: followup, when: approved}
+  - {from: review, to: rejected, when: rejected}
+bindings:
+  - {from: {node: read, port: sample_count}, to: {node: experiment, port: sample_count}}
+  - {from: {node: read, port: as_of}, to: {node: validate, port: as_of}}
+  - {from: {node: experiment, port: data}, to: {node: validate, port: data}}
+  - {from: {node: validate, port: valid}, to: {node: gate, port: value}}
+  - {from: {node: validate, port: summary}, to: {node: invalid, port: summary}}
+  - {from: {node: validate, port: summary}, to: {node: report, port: summary}}
+  - {from: {node: validate, port: summary}, to: {node: analyze, port: summary}}
+  - {from: {node: analyze, port: title}, to: {node: followup, port: title}}
+literals:
+  - {to: {node: read, port: config}, value: @CONFIG@}
+  - {to: {node: followup, port: project_id}, value: "10000000-0000-4000-8000-000000000001"}
+  - {to: {node: rejected, port: summary}, value: "Square-series follow-up declined."}

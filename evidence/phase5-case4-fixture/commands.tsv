@@ -1,0 +1,11 @@
+baseline-replay	cargo xtask smoke-workflow-case4 --bin-dir target/debug --out-dir target/case4-frozen-baseline
+candidate-build	cargo build --locked --offline -p mcbtodo -p mcbtodo-daemon -p mcbtodo-worker --features mcbtodo-daemon/effect-crash-test
+candidate-replay	cargo xtask smoke-workflow-case4 --bin-dir target/debug --out-dir target/case4-candidate
+workspace-check	cargo xtask check
+example-validate	cargo run --locked -- --vault examples/vault --timezone Asia/Shanghai validate
+smoke-workflow-history	cargo xtask smoke-workflow-history --bin-dir target/debug
+smoke-action-registry	cargo xtask smoke-action-registry --bin-dir target/debug
+smoke-effect-receipts	cargo xtask smoke-effect-receipts --bin-dir target/debug
+smoke-sandbox	cargo xtask smoke --bin-dir target/debug --sandbox
+crash-build	cargo build --locked --offline --target-dir target/case4-crash -p mcbtodo -p mcbtodo-daemon -p mcbtodo-worker --features mcbtodo-daemon/effect-crash-test
+smoke-effect-receipts-retry	cargo xtask smoke-effect-receipts --bin-dir target/case4-crash/debug

@@ -2747,3 +2747,10 @@ control behavior open for the joint candidate. The runner exited 0, with
 workspace tests and the loopback relay test run in separate offline
 environments. [Node matrix, runner and logs](../evidence/phase5-node-acceptance/report.md)
 · [Joint-candidate checklist](../evidence/phase5-node-acceptance/joint-candidate.md)
+
+## Case 4 offline research workflow (2026-11-29)
+
+The synthetic square-series fixture exercises the published Workflow through
+the CLI, Daemon, sandbox Worker and offline Unix Agent. The acceptance
+capture records the tested revision, raw traces, process exits and replay
+results. [Fixture and joint-candidate replay](../tests/fixtures/workflow-case4/README.md).

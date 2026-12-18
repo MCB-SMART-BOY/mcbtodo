@@ -32,11 +32,13 @@ mod action_registry;
 mod effect_receipts;
 mod vault_journey;
 mod work_query;
+mod workflow_case4;
 mod workflow_history;
 pub(crate) use action_registry::run as action_registry;
 pub(crate) use effect_receipts::run as effect_receipts;
 pub(crate) use vault_journey::run as vault_journey;
 pub(crate) use work_query::run as work_query;
+pub(crate) use workflow_case4::run as workflow_case4;
 pub(crate) use workflow_history::run as workflow_history;
 
 const GRAPH: &str = r##"

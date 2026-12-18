@@ -54,6 +54,15 @@ enum Task {
         #[arg(long, default_value = "target/debug")]
         bin_dir: PathBuf,
     },
+    /// Rebuild and replay the offline Case 4 research workflow twice.
+    #[cfg(target_os = "linux")]
+    SmokeWorkflowCase4 {
+        #[arg(long, default_value = "target/debug")]
+        bin_dir: PathBuf,
+        /// New directory for observations and process output.
+        #[arg(long)]
+        out_dir: PathBuf,
+    },
     /// Kill and restart a crash-enabled debug Daemon at each Task effect boundary.
     #[cfg(target_os = "linux")]
     SmokeEffectReceipts {
@@ -156,6 +165,10 @@ fn main() -> Result<()> {
         ),
         #[cfg(target_os = "linux")]
         Task::SmokeActionRegistry { bin_dir } => smoke::action_registry(root, &root.join(bin_dir)),
+        #[cfg(target_os = "linux")]
+        Task::SmokeWorkflowCase4 { bin_dir, out_dir } => {
+            smoke::workflow_case4(root, &root.join(bin_dir), &root.join(out_dir))
+        }
         #[cfg(target_os = "linux")]
         Task::SmokeEffectReceipts { bin_dir } => smoke::effect_receipts(root, &root.join(bin_dir)),
         #[cfg(target_os = "linux")]
