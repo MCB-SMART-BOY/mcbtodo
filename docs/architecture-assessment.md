@@ -6,6 +6,157 @@ evidence is a snapshot and must be refreshed when acceptance checks change;
 documentation ownership and synchronization rules are in
 [`docs/README.md`](README.md).
 
+## Planning one day together (2026-12-18)
+
+The Linux ARM64 [workbench](day-plans.md) reads pending work, ready work and
+calendar occurrences at one Vault revision. A schedule proposal may include
+deadline, title and dependency edits on existing work. CLI, TUI, GUI and
+MCP share one local plan. Approval and batch undo are human client actions.
+
+- `scripts/mcp-plan.mjs` ran over stdio and through a local Codex app-server
+  without invoking a model. Two competing revisions yielded one winner.
+  Two of three rows were adopted. Restart preserved the draft and the
+  reverse operation restored both files. An external edit prevented a stale
+  approval and a stale undo. CLI and MCP agreed on 160 extra work items.
+- `crates/tui/smoke-daily.sh --workbench` used tmux down to 24 by 5.
+  `gui/smoke-x11.sh --plan` used an Xvfb window down to 480 by 570.
+  Each received an MCP draft, resolved an overlap, skipped a deadline and
+  reviewed a batch before applying it. The desktop demo also received a
+  draft through Codex. Calendar counts changed from three to five and
+  back to three after approval and undo.
+- `scripts/smoke-plan-recovery.sh` stopped a real daemon after its first
+  replacement on both apply and undo. Restart reconstructed missing
+  stages. A divergent file prevented further recovery writes. Restoring
+  the expected test file allowed recovery to finish, byte for byte.
+  Vault tests cover five interruption points, a missing private decision,
+  a subset that would introduce a cycle and a new overlapping commitment.
+- The packaged smoke verifies a three-row draft, two selected changes and
+  undo. The full board returns all visible items. Large boards still pay
+  to sort and encode results. Archive retention, a week of real usage,
+  cross-machine authority and concurrent external editor isolation remain
+  outside this evidence.
+
+## Resuming work and delegating daily actions (2026-12-18)
+
+On Linux ARM64 the [next-day flow](resume.md) ran against a private default
+Vault. The application indexes one review day, rebuilding on a date change
+and updating affected work on document changes. The Vault checks revisions
+and candidate dependency graphs. Clients choose focus, input and confirmation.
+The [stdio adapter](mcp-daily.md) uses the same daily service. Direct edits
+require explicit delegation when starting the server.
+
+- `scripts/smoke-midnight.sh` advanced isolated processes from 23:58 to
+  00:03 in Asia/Shanghai. The following-day view rolled over, a pinned
+  terminal stayed fixed, and undo restored an interval after daemon restart.
+- `crates/tui/smoke-daily.sh --resume` and `gui/smoke-x11.sh --resume`
+  exercised real terminal and desktop input, stale edits and dependencies.
+  GUI evidence covers Xvfb, including the narrow layout.
+- `scripts/mcp-daily.mjs` checked stale revisions, preview proofs, restart
+  and direct write rejection by default. Codex app-server discovered the
+  tools, read the review and created work through a separately authorized
+  connection. This test used no language model.
+
+Single-work undo retains a private local document copy, leaves completion
+events intact and cannot recall external effects. History for batch edits
+and multi-user authorization remain outside this check.
+
+## Editing from an empty workspace (2026-12-18)
+
+The [daily loop](daily-loop.md) covers first capture, filing, creation,
+dependency, deadline, scheduling, moving, completion and follow-through.
+Linux ARM64 runs used a private Daemon with real CLI processes, a terminal
+multiplexer and GPUI under Xvfb. In each interactive client an intervening
+CLI edit prevented a stale replacement. The packaged workspace smoke test
+also checks a daemon restart. A personal conflict warning is advisory.
+There is no distributed reservation or multi-user authority in this path.
+
+## Batch writes and the daily workspace (2026-12-18)
+
+The [blueprint review](blueprint-review.md) separates functional gaps from
+performance work. [Batch completion](done-batch.md) uses one ordered
+submission and a durable decision. Local tests cover exit before publication,
+partial renames, missing stages, conflicting files, stale event cursors,
+transaction rollback and replay after SQLite commit. A 1,024-item batch
+crossed 16 event pages. Four workflow schedules fired once each across a
+restart. This is local process recovery on Linux ARM64.
+
+The [terminal](tui-daily.md) and [desktop preview](gui-daily.md) share
+version-checked direct neighbors. Real terminal and Xvfb checks observed
+automatic refresh after a CLI batch. Single-block rescheduling is covered
+above. Native desktop acceptance, a workflow canvas and distributed
+ownership remain open.
+
+## Completion and batch reads (2026-12-18)
+
+The [completion study](complete-pipelines.md) covers a single write barrier,
+direct unlocks, sparse blocked-state patches, and versioned batch reads.
+The [application probe](../crates/application/tests/runtime_workload/completion_stages.rs)
+checks the completion journal and contrasts the final predecessor with the
+join itself. The [CLI probe](../apps/mcbtodo-daemon/examples/complete_pipelines.rs)
+compares serial processes and actual pipes, with separate view and codec
+measurements. Local Btrfs runs split journal preparation, prerequisite
+checks, Markdown replacement and journal finalization. Synthetic widths
+reach 2,048 on Linux ARM64. No real-world
+edit distribution or distributed transaction protocol has been evaluated.
+
+## Parse recovery and daily queries (2026-12-18)
+
+The [recovery and query measurements](recovery-daily.md) cover the disposable
+base and overlay, six source types, format invalidation and daemon restarts.
+The [release probe](../apps/mcbtodo-daemon/examples/daily_queries.rs)
+compares four CLI reads with socket pages and a live TUI baseline. The
+measurements use synthetic local Vaults. A restart still reads all Markdown
+and validates the graph. Stable short numbers and creation remain open.
+
+## Local change capture (2026-12-18)
+
+The [capture experiments](vault-capture.md) extend the daemon baseline below.
+Default local writes check known Markdown files and directory inventories.
+The optional single-writer mode relies on notifications between full audits.
+It does not enforce exclusive access. The [failure tests](../crates/vault/src/session/experiments.rs)
+compare both modes with a fresh Vault. A [test-only record](../crates/vault/src/session/record.rs)
+identifies interrupted publications but cannot establish complete external
+coverage after restart. Both modes still check the actual files on startup.
+See the [CLI decisions](cli-review.md) for current and planned commands.
+
+## Daemon submission and observation (2026-12-18)
+
+The [daemon workload](daemon-submission.md) supersedes the earlier
+single-connection checkpoint. A bounded set of local readers shares
+same-scope results. [Admission tests](../apps/mcbtodo-daemon/src/server/ipc/tests.rs)
+exercise a paused owner, timer progress, a queued write, external changes,
+replay and lock failure. [Session tests](../crates/vault/tests/session.rs)
+exercise path evidence, restored mtimes, missed hints, hard links and recovery.
+A write still checks the metadata of known Markdown files on the local fast
+path. Periodic audits, startup and manual reload retain independent reads.
+Published commands can succeed even if their projection fails. The
+measurements use synthetic Vaults on local filesystems. Remote ownership,
+durable deduplication and cross-machine failover remain open.
+
+## Meros facade and execution (2026-12-18)
+
+The [current integration and measurements](meros-runtime.md) supersede the
+registry pin and application-owned message loop in earlier assessments.
+The adapter depends on the sibling facade. Both graph paths use a Meros
+Runtime partition. The application can submit a plan and share a receipt.
+The [concurrency tests](../crates/application/tests/concurrent_views.rs)
+check stale revisions, FIFO delivery, sharing across five threads and isolation.
+[Publication tests](../crates/vault/src/persistence/plan/publication/tests.rs)
+keep an earlier observation alive across a later commit. Standalone
+registry packaging requires a facade release with the runtime feature.
+
+## Planning batches and structural projections (2026-12-18)
+
+The [measurements and operational guide](vault-plans.md) cover Linux AArch64
+release binaries, two fixture Vaults and synthetic dependency graphs.
+[CLI tests](../apps/mcbtodo/tests/plan.rs) and
+[interruption tests](../crates/vault/src/persistence/plan/publication/tests.rs)
+exercise stale edits, cyclic intermediate states, conflict preservation,
+repeated recovery and process exit. The [concurrency tests](../crates/application/tests/concurrent_views.rs)
+cover independent owners and readers racing publication. The daemon and
+client exercise versioned structural patches over local IPC. These tests
+do not simulate power loss, partitions or remote failover.
+
 ## Workspace source audit (2026-11-23)
 
 This review traced the checked-out source. The CI runs and smoke results
@@ -88,19 +239,14 @@ follow-up.
 The adapter is now wired into the Daemon WorkUnit graph read path through the
 default-enabled optional `meros-graph` feature on `mcbtodo-application`,
 `mcbtodo` and `mcbtodo-daemon` (`client`/`tui` keep the feature off). Vault
-capture provides one `CapturedProjection` with both the loaded Vault view and
-canonical projection bytes; `export_projection` reuses it. The application
-provides a single-shot temporary Store path and a long-lived owner-thread
-`MerosWorkUnitGraph` service with a `ProjectionConsumer` that maintains
-external identity directory entries, tombstones, generations and transactional
-incremental updates. Missing Vault identity, adapter/update failures (with
-full rebuild attempt), different Vault identities/roots and feature-off builds
-use explicit fallback/isolation paths; Vault Markdown remains the sole
-authority and `TaskGraph`/write validation remain unchanged. M3 JSON/CSR
-persistence, Meros version/facade changes and task execution migration were not
-done.
+exports and single-shot graph queries use `CapturedProjection`.
+`ProjectionConsumer` handles full snapshot identity, replay and updates.
+The Daemon now shares a verified Vault session between business commands
+and the owner thread's live dependency graph. See the
+[integration notes](meros-integration.md) for the feature switch, invalidation
+and fallback behavior. The store remains disposable and Vault owns writes.
 
-On Linux AArch64 with Rust 1.100.1, formatting, default and feature-off clippy
+The initial M1 and M2 checks follow. On Linux AArch64 with Rust 1.100.1, formatting, default and feature-off clippy
 all workspace targets, default workspace tests (802 passing results, 0 failed),
 feature-off workspace tests (798 passing results, 0 failed), adapter tests (31
 passed), dependency-boundary tests (3 passed), `cargo xtask check`,
@@ -945,7 +1091,7 @@ The Daemon IPC checkpoint passed 602 Linux AArch64 workspace tests with
 zero failures and zero ignored. The twelve focused server tests verify that
 the main loop yields on a partial frame, a completed frame gets a response,
 and an expired partial Start releases admission without starting the timer.
-The socket thread handles one accepted connection at a time. Only the main
+At this checkpoint the socket thread handled one connection at a time. Only the main
 loop dispatches complete commands. The request and response retain separate
 one-second transfer deadlines and same-user authorization.
 
@@ -1143,8 +1289,8 @@ Worker clients now share the Linux `LocalTransport` connector. The CLI
 rejects an unexpected peer UID before framing the request.
 
 Daemon workflow and focus connections moved to `mcbtodo-storage-sqlite`.
-The workflow adapter registers the existing version 0 schema as version 1
-inside its initialization and recovery transaction. Tests verify preservation
+The workflow adapter initializes an empty database at version 1 and rejects
+nonempty version 0 databases, including on restore. Tests verify preservation
 of history, notifications, and cursors and rejection of unknown schema versions.
 The completion journal now uses the same SQLite adapter crate. Vault still
 owns the writer lock and decides completion recovery from the old and new
@@ -1279,7 +1425,7 @@ digest. The regression verifies cursor resume, rejection of negative cursors,
 and exact SHA-256 output. The existing bare event output retains its shape.
 New CLI completions and applied completion proposals record the installation
 UUID in the pending row. The Linux AArch64 tests verify first-use races,
-export from another home, historical version 1 migration, origin validation,
+export from another home, historical version 1 rejection, origin validation,
 recovery, a byte-exact backup and restoration to a new identity. Logical
 export with `--logical` uses that same bounded page and projects the facts
 into a `mcbtodo.completion-event/v1` envelope. The CLI test checks the full
@@ -1287,7 +1433,7 @@ envelope against the original event, cross-home stability, and rejection
 without a cursor. Manual logical import uses the existing intent protocol
 and a durable UUID index. The CLI regression verifies partial-file retry,
 identity conflicts and export from a second home. Vault regressions verify
-versions 1 and 2 migrating to version 3, recovery before and after Markdown
+rejection of journal versions 1 and 2, version 3 reopening, recovery before and after Markdown
 publication, stale revisions and preservation of local evidence. The
 Daemon regression verifies that a matching rule fires only for the local
 completion when both a historical import and a local completion are
@@ -2206,3 +2352,41 @@ queue revision checks continue to govern writes.
 On Linux AArch64, `MCBTODO_REQUIRE_SANDBOX=1 cargo xtask check` passed 740
 tests. Agent registry validation, the example Vault check, and the sandbox
 workspace smoke passed.
+
+## Vault coverage and graph updates (2026-12-17)
+
+Linux AArch64, Rust 1.100.1, local branch based on `21586d0`. The
+[coverage cases](../crates/vault/tests/coverage.rs) exercise local loads,
+staged validation and export rejection. [CLI tests](../apps/mcbtodo/tests/coverage.rs)
+cover capture, preflight and restore refusal. The
+[rehearsal tests](../crates/vault/tests/migration_preview.rs) cover recurring
+items, Inbox conflicts, occupied targets and immutable completion history.
+The example and two fixture Vaults switched and rolled back in temporary
+directories with 3, 4 and 7 items. [Offline backup tests](../apps/mcbtodo/tests/workspace_rehearsal.rs)
+cover proposal conflicts, focus sessions and completion history.
+
+[Service tests](../crates/application/tests/vault_stages.rs) and
+[session tests](../crates/vault/tests/session.rs) cover same-size edits with
+preserved mtime, shared dependents, retained observations, overwrites,
+invalid input and last-good reminder refresh. [Projection tests](../crates/vault/tests/projection.rs)
+compare canonical bytes with fresh exports. [Release measurements](vault-stages.md)
+separate command, graph, protocol and watcher costs. The workspace passed
+855 tests with defaults and 843 with default features disabled, including the
+feature-off domain fallback. Both all-target Clippy checks, the agent registry
+and the example Vault validation passed. Production v2 migration,
+power-loss recovery during a switch, real daily edit traces and desktop
+latency remain unverified.
+
+## Shared Vault views (2026-12-17)
+
+The default Linux daemon and TUI now use [one versioned observation](vault-views.md)
+for the graph, calendar, outline and picker. The same observation refreshes
+the daemon's reminder definitions. The local release probe validated 2,664
+responses against independent native projections. All 78 earlier graph
+scenarios retained the same frame counts and SHA-256 digests as the snapshot
+reader. A temporary HOME with the Rust OS fixture exercised a real daemon
+and terminal, automatic refresh after an atomic rename, search, selection,
+reload and calendar window changes. Workspace checks passed with 882 tests
+by default and 861 with default features disabled. This evidence covers
+local behavior only. Large cases are synthetic, socket and display time
+are outside the measurements, and independent write preflight remains linear.

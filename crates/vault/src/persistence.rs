@@ -5,15 +5,15 @@ use std::{
     io::{self, Write},
     path::{Path, PathBuf},
     sync::Arc,
+    time::Instant,
 };
 
 use anyhow::{Context, Result, anyhow, ensure};
 use chrono::Utc;
 use chrono_tz::Tz;
 use mcbtodo_domain::{
-    CalendarEvent, EvidenceRef, Id, InboxEntry, Priority, Project, Task, TaskGraph, TaskStatus,
-    TimeBlock, WorkUnit, WorkUnitCompleted, WorkUnitStatus, WorkflowRevisionHash,
-    recurrence::Reminder, time::Deadline,
+    CalendarEvent, EvidenceRef, Id, InboxEntry, Project, Task, TaskGraph, TimeBlock, WorkUnit,
+    WorkUnitCompleted, WorkUnitStatus, WorkflowRevisionHash, recurrence::Reminder, time::Deadline,
 };
 use mcbtodo_storage_sqlite::completion_journal::{CompletionJournal, PendingCompletion};
 use sha2::{Digest, Sha256};
@@ -21,8 +21,16 @@ use tempfile::NamedTempFile;
 
 use crate::{CompletionEventRecord, Vault, document, is_kind};
 
+mod daily;
 mod graph_batch;
+pub(crate) mod undo;
+pub use daily::DailyEdit;
+pub(super) use daily::inbox_unit;
+mod plan;
 pub use graph_batch::{AddWorkUnitGraph, GRAPH_STAGE_PREFIX, NewWorkUnit};
+pub(super) use plan::require_settled;
+pub(super) const PLAN_FILE: &str = ".mcbtodo-plan.pending";
+pub use plan::{PlanChange, PlanEdit, PlanPublication, PlanResult, PlanTimings};
 
 /// An opaque, byte-exact comparison token for one Markdown document.
 /// Clone it from a validated `Vault` snapshot or a successful write result.
@@ -31,6 +39,10 @@ pub use graph_batch::{AddWorkUnitGraph, GRAPH_STAGE_PREFIX, NewWorkUnit};
 pub struct Revision(Arc<str>);
 
 impl Revision {
+    pub(crate) fn source_bytes(&self) -> &str {
+        &self.0
+    }
+
     pub(crate) fn from_source(source: String) -> Self {
         Self(source.into())
     }
@@ -166,6 +178,93 @@ mod tests {
     }
 
     #[test]
+    fn external_prerequisite_edit_aborts_prepared_completion() -> Result<()> {
+        conflicting_prerequisites(1, &[0])
+    }
+
+    #[test]
+    fn wide_completion_aborts_on_the_first_stale_prerequisite_in_document_order() -> Result<()> {
+        // Uneven chunks. First change just the last input. Leave it stale
+        // while introducing earlier conflicts in a worker and in the caller.
+        conflicting_prerequisites(131, &[130, 65, 1])
+    }
+
+    fn conflicting_prerequisites(count: u128, edits: &[usize]) -> Result<()> {
+        let fixture = InterruptedCompletion::prepare();
+        let store = fixture.store();
+        // Recover the fixture's interrupted event before taking the snapshot.
+        drop(store.locked_snapshot()?);
+        let deps: Vec<_> = (4..4 + count)
+            .rev()
+            .map(|i| Id::from_u128(i).to_string())
+            .collect();
+        for dep in &deps {
+            let peer = fixture.path.with_file_name(format!("{dep}.md"));
+            fs::write(
+                peer,
+                fixture.after.source_bytes().replace(&UNIT.to_string(), dep),
+            )?;
+        }
+        fs::write(
+            &fixture.path,
+            fixture.before.source_bytes().replace(
+                "status: todo",
+                &format!("status: todo\ndepends_on: [{}]", deps.join(", ")),
+            ),
+        )?;
+        let (lock, vault) = store.locked_snapshot()?;
+        assert!(!vault.graph.blocked(UNIT));
+        let revision = vault.revisions[&UNIT].clone();
+        let publish = || {
+            publish_completion(
+                &lock,
+                &vault,
+                PersistedDocument {
+                    path: fixture.path.clone(),
+                    id: UNIT,
+                    revision: revision.clone(),
+                },
+                Revision::from_source(
+                    revision
+                        .source_bytes()
+                        .replace("todo\ndepends_on", "completed\ndepends_on"),
+                ),
+                &fixture.event,
+                None,
+                true,
+            )
+        };
+        let journal = lock.completions.as_ref().unwrap();
+        let dependencies = &vault.units[&UNIT].data.depends_on;
+        for &index in edits {
+            let dep = dependencies[index];
+            let prior = vault.revisions[&dep].source_bytes();
+            // A same-length edit that leaves the status unchanged still conflicts.
+            let changed = if count == 1 {
+                prior.replace("completed", "todo")
+            } else {
+                prior.replace("# Unit", "# Edit")
+            };
+            fs::write(&vault.units[&dep].path, changed)?;
+            assert!(matches!(publish(), Err(WriteError::StaleRevision { id }) if id == dep));
+            assert!(journal.pending()?.is_none());
+            assert!(journal.events()?.is_empty());
+            assert_eq!(fs::read_to_string(&fixture.path)?, revision.source_bytes());
+        }
+        for &index in edits {
+            let dep = dependencies[index];
+            fs::write(
+                &vault.units[&dep].path,
+                vault.revisions[&dep].source_bytes(),
+            )?;
+        }
+        publish()?;
+        assert!(journal.pending()?.is_none());
+        assert_eq!(journal.events()?.len(), 1);
+        Ok(())
+    }
+
+    #[test]
     fn completion_snapshot_accepts_vault_without_an_event_store() {
         let root = tempfile::tempdir().unwrap();
         let store = VaultStore::new(root.path(), chrono_tz::UTC);
@@ -237,6 +336,22 @@ mod tests {
         .unwrap();
         db.close().unwrap();
         assert!(interrupted.validate_staged().is_err());
+    }
+
+    #[test]
+    fn completion_reuses_an_empty_rollback_file_across_recovery() -> Result<()> {
+        let interrupted = InterruptedCompletion::prepare();
+        let rollback = interrupted.root.path().join(ROLLBACK);
+        assert_eq!(fs::metadata(&rollback)?.len(), 0);
+        interrupted.publish_markdown();
+        let store = interrupted.store();
+        let events = store.work_unit_completed_events()?;
+        assert_eq!(events.as_slice(), std::slice::from_ref(&interrupted.event));
+        assert_eq!(fs::metadata(&rollback)?.len(), 0);
+        // A clean rollback file may be missing after a backup or cleanup.
+        fs::remove_file(&rollback)?;
+        assert_eq!(store.work_unit_completed_events()?, events);
+        Ok(())
     }
 
     #[test]
@@ -377,63 +492,19 @@ mod tests {
     }
 
     #[test]
-    fn version_one_pending_completion_migrates_without_assigning_an_origin() {
-        let interrupted = InterruptedCompletion::prepare();
-        let database = interrupted.root.path().join(DATABASE);
-        let old_db = Connection::open(&database).unwrap();
-        old_db
-            .execute_batch(
-                "DROP INDEX completion_event_identity;
-                 DROP INDEX completion_workflow_delivery;
-                 ALTER TABLE work_unit_completions DROP COLUMN trigger_workflows;
-                 ALTER TABLE work_unit_completions DROP COLUMN origin_device_id;
-                 PRAGMA user_version = 1;",
-            )
-            .unwrap();
-        drop(old_db);
-        interrupted.publish_markdown();
-        interrupted.validate_staged().unwrap();
-        let store = interrupted.store().with_completion_origin(Id::new_v4());
-        let page = store.work_unit_completion_export_page(0).unwrap();
-        assert_eq!(page.len(), 1);
-        assert_eq!(page[0].sequence, 1);
-        assert_eq!(page[0].event, interrupted.event);
-        assert_eq!(page[0].observed_revision, interrupted.before.digest());
-        assert_eq!(page[0].origin_device_id, None);
-        let current_db = Connection::open(database).unwrap();
-        let version: i64 = current_db
-            .pragma_query_value(None, "user_version", |row| row.get(0))
-            .unwrap();
-        assert_eq!(version, 3);
-        assert_eq!(
-            store.work_unit_completion_page(0).unwrap(),
-            [(1, interrupted.event)]
-        );
-    }
-
-    #[test]
-    fn version_two_journal_retains_origin_and_workflow_delivery() {
-        let interrupted = InterruptedCompletion::prepare();
-        let database = interrupted.root.path().join(DATABASE);
-        Connection::open(&database)
-            .unwrap()
-            .execute_batch(
-                "DROP INDEX completion_event_identity;
-             DROP INDEX completion_workflow_delivery;
-             ALTER TABLE work_unit_completions DROP COLUMN trigger_workflows;
-             PRAGMA user_version = 2;",
-            )
-            .unwrap();
-        interrupted.publish_markdown();
-        let store = interrupted.store();
-        assert_eq!(
-            store.work_unit_completion_export_page(0).unwrap()[0].origin_device_id,
-            Some(interrupted.origin)
-        );
-        assert_eq!(
-            store.work_unit_completion_page(0).unwrap(),
-            [(1, interrupted.event)]
-        );
+    fn unsupported_completion_journals_are_rejected_without_rewriting_them() {
+        for version in [1, 2, 4] {
+            let interrupted = InterruptedCompletion::prepare();
+            let database = interrupted.root.path().join(DATABASE);
+            Connection::open(&database)
+                .unwrap()
+                .pragma_update(None, "user_version", version)
+                .unwrap();
+            let original = fs::read(&database).unwrap();
+            assert!(interrupted.store().work_unit_completed_events().is_err());
+            assert!(interrupted.validate_staged().is_err());
+            assert_eq!(original, fs::read(&database).unwrap());
+        }
     }
 
     #[test]
@@ -655,6 +726,18 @@ pub struct TriageInboxEntry {
     pub expected_revision: Revision,
 }
 
+/// The exact v1 publication bytes are also the retry token for interrupted triage.
+pub(super) fn inbox_task_source(
+    entry: &InboxEntry,
+    source: &str,
+    project_id: Id,
+) -> Result<document::Rendered> {
+    let (title, body) = document::inbox_task_content(source)?;
+    let mut task = Task::new(entry.task_id(), project_id);
+    task.tags = entry.tags.clone();
+    document::render("mcbtodo.task/v1", &task, &title, &body)
+}
+
 #[derive(Debug)]
 pub struct MaterializeTaskOccurrences {
     pub template_id: Id,
@@ -732,7 +815,7 @@ pub struct CreateWorkUnit {
     pub expected_revision: Revision,
 }
 
-#[derive(Debug)]
+#[derive(Debug, Clone)]
 pub struct PersistedDocument {
     pub id: Id,
     pub path: PathBuf,
@@ -781,6 +864,12 @@ pub enum WriteError {
     },
     CompletionIdentityConflict {
         event_id: Id,
+    },
+    BatchUncertain(anyhow::Error),
+    FilingUncertain {
+        entry: Id,
+        work: Id,
+        source: anyhow::Error,
     },
     InvalidVault(anyhow::Error),
     InvalidDocument(anyhow::Error),
@@ -833,6 +922,18 @@ impl fmt::Display for WriteError {
                 "cannot recover completion for work unit {id}: expected Markdown revision \
                  {before} (before) or {after} (after); the journal has been retained"
             ),
+            Self::FilingUncertain {
+                entry,
+                work,
+                source,
+            } => write!(
+                f,
+                "Work {work} exists. Check the inbox. If entry {entry} remains unfiled, fix the cause and retry mcb inbox file {entry} with the original documents intact. {source:#}"
+            ),
+            Self::BatchUncertain(error) => write!(
+                f,
+                "plan publication uncertain, run vault recover-plan before retrying: {error:#}"
+            ),
             Self::InvalidVault(error) => write!(f, "invalid vault snapshot: {error:#}"),
             Self::InvalidDocument(error) => write!(f, "invalid Markdown update: {error:#}"),
             Self::Storage(error) => write!(f, "vault write failed: {error:#}"),
@@ -859,6 +960,8 @@ impl Error for WriteError {
     fn source(&self) -> Option<&(dyn Error + 'static)> {
         match self {
             Self::InvalidVault(error)
+            | Self::FilingUncertain { source: error, .. }
+            | Self::BatchUncertain(error)
             | Self::InvalidDocument(error)
             | Self::Storage(error)
             | Self::GraphPublicationUncertain { source: error, .. }
@@ -885,6 +988,7 @@ pub struct VaultStore {
     root: PathBuf,
     timezone: Tz,
     completion_origin: Option<Id>,
+    session: Option<crate::VaultSession>,
 }
 
 impl VaultStore {
@@ -893,7 +997,13 @@ impl VaultStore {
             root: root.into(),
             timezone,
             completion_origin: None,
+            session: None,
         }
+    }
+
+    pub fn with_session(mut self, session: crate::VaultSession) -> Self {
+        self.session = Some(session);
+        self
     }
 
     /// Attributes new WorkUnit completions to the calling installation.
@@ -911,6 +1021,16 @@ impl VaultStore {
             lock,
             |revision| revision == &request.expected_revision,
         )
+    }
+
+    /// Capture without an earlier review. Bind the project to its revision
+    /// under this writer lock and recheck its exact bytes before publishing.
+    pub fn try_capture_current_task(
+        &self,
+        task: Task,
+        title: &str,
+    ) -> Result<PersistedDocument, WriteError> {
+        self.capture_task_with(task, title, "", try_lock, |_| true)
     }
 
     /// Captures a Task using a cross-process revision digest, with no wait for the writer lock.
@@ -931,10 +1051,10 @@ impl VaultStore {
         task: Task,
         title: &str,
         body: &str,
-        acquire_lock: fn(&Path) -> Result<File>,
+        acquire_lock: fn(&Path) -> Result<WriterLock>,
         matches_revision: impl FnOnce(&Revision) -> bool,
     ) -> Result<PersistedDocument, WriteError> {
-        let (_lock, vault) = self.locked_snapshot_with(acquire_lock)?;
+        let (lock_guard, vault) = self.locked_snapshot_with(acquire_lock)?;
         let project_id = task.project_id;
         let project = vault
             .projects
@@ -946,12 +1066,13 @@ impl VaultStore {
             .ok_or(WriteError::StaleRevision { id: project_id })?;
         let id = task.id;
         check_new_id(&vault, id)?;
-        let source = document::render("mcbtodo.task/v1", &task, title, body)
+        let (source, parsed) = document::render("mcbtodo.task/v1", &task, title, body)
             .map_err(WriteError::InvalidDocument)?;
         publish_child(&project.path, "tasks", id, source, || {
             check_on_disk(&project.path, project_id, revision)?;
             Ok(())
         })
+        .inspect(|doc| lock_guard.record_edit(doc, parsed))
     }
 
     /// Captures an unclassified Markdown item in `inbox/<uuid>.md`.
@@ -959,7 +1080,12 @@ impl VaultStore {
         &self,
         request: CaptureInboxEntry,
     ) -> Result<PersistedDocument, WriteError> {
-        let (lock, vault) = self.locked_snapshot()?;
+        let (lock_guard, vault) = self.locked_snapshot()?;
+        if request.entry.filed_work_id.is_some() {
+            return Err(WriteError::InvalidDocument(anyhow!(
+                "cannot capture an already filed entry"
+            )));
+        }
         if let Some(project_id) = request.entry.project_id
             && !vault.projects.contains_key(&project_id)
         {
@@ -967,14 +1093,15 @@ impl VaultStore {
         }
         check_new_id(&vault, request.entry.id)?;
         let id = request.entry.id;
-        let source = document::render(
+        let (source, parsed) = document::render(
             "mcbtodo.inbox-entry/v1",
             &request.entry,
             &request.title,
             &request.body,
         )
         .map_err(WriteError::InvalidDocument)?;
-        publish_in_directory(&lock.root, "inbox", id, source)
+        publish_in_directory(&lock_guard.root, "inbox", id, source)
+            .inspect(|doc| lock_guard.record_edit(doc, parsed))
     }
 
     /// Converts an Inbox entry into a Task while retaining the source entry.
@@ -1005,10 +1132,10 @@ impl VaultStore {
         &self,
         id: Id,
         project_id: Id,
-        acquire_lock: fn(&Path) -> Result<File>,
+        acquire_lock: fn(&Path) -> Result<WriterLock>,
         matches_revision: impl FnOnce(&Revision) -> bool,
     ) -> Result<PersistedDocument, WriteError> {
-        let (_lock, vault) = self.locked_snapshot_with(acquire_lock)?;
+        let (lock_guard, vault) = self.locked_snapshot_with(acquire_lock)?;
         let entry = vault
             .inbox
             .get(&id)
@@ -1021,25 +1148,17 @@ impl VaultStore {
             .projects
             .get(&project_id)
             .ok_or(WriteError::ProjectNotFound { id: project_id })?;
+        if entry.data.filed_work_id.is_some() {
+            return Err(WriteError::InvalidDocument(anyhow!(
+                "already filed as work"
+            )));
+        }
         let source = revision.0.as_ref();
-        let (title, body) =
-            document::inbox_task_content(source).map_err(WriteError::InvalidDocument)?;
-        let updated =
-            document::set_inbox_project(source, project_id).map_err(WriteError::InvalidDocument)?;
-        let task_id = entry.data.task_id();
-        let task = Task {
-            id: task_id,
-            project_id,
-            status: TaskStatus::Todo,
-            priority: Priority::Normal,
-            active_period: None,
-            deadline: None,
-            recurrence: None,
-            occurrence: None,
-            tags: entry.data.tags.clone(),
-        };
-        let task_source = document::render("mcbtodo.task/v1", &task, &title, &body)
+        let (task_source, task_parsed) = inbox_task_source(&entry.data, source, project_id)
             .map_err(WriteError::InvalidDocument)?;
+        let (updated, parsed) = document::set_inbox_project(source, project_id, None)
+            .map_err(WriteError::InvalidDocument)?;
+        let task_id = entry.data.task_id();
         if let Some(existing) = vault.tasks.get(&task_id) {
             let existing_source = fs::read_to_string(&existing.path)
                 .map_err(|error| storage(error, "reading", &existing.path))?;
@@ -1057,7 +1176,8 @@ impl VaultStore {
                     vault.revision(project_id).expect("loaded Project revision"),
                 )
                 .map(|_| ())
-            })?;
+            })
+            .inspect(|doc| lock_guard.record_edit(doc, task_parsed))?;
         }
         replace(
             entry.path.clone(),
@@ -1065,6 +1185,7 @@ impl VaultStore {
             revision,
             Revision::from_source(updated),
         )
+        .inspect(|doc| lock_guard.record_edit(doc, parsed))
     }
 
     /// Materializes recurring Task dates as stable, independent Markdown Tasks.
@@ -1073,7 +1194,7 @@ impl VaultStore {
         &self,
         request: MaterializeTaskOccurrences,
     ) -> Result<Vec<Id>, WriteError> {
-        let (_lock, vault) = self.locked_snapshot()?;
+        let (lock_guard, vault) = self.locked_snapshot()?;
         let template = vault
             .tasks
             .get(&request.template_id)
@@ -1101,10 +1222,8 @@ impl VaultStore {
             .revision(project_id)
             .expect("validated Project has a revision")
             .clone();
-        let body = fs::read_to_string(&template_path)
-            .map_err(|error| storage(error, "reading", &template_path))?;
-        let (_, _, _, markdown_body) =
-            document::split(&body).map_err(WriteError::InvalidDocument)?;
+        let (_, _, _, markdown_body) = document::split(template_revision.source_bytes())
+            .map_err(WriteError::InvalidDocument)?;
         let title_heading = format!("\n# {title}\n\n");
         let body = markdown_body.strip_prefix(&title_heading).ok_or_else(|| {
             WriteError::InvalidDocument(anyhow!(
@@ -1133,14 +1252,15 @@ impl VaultStore {
             task.occurrence = Some(occurrence);
             task.active_period = None;
             task.deadline = Some(mcbtodo_domain::time::Deadline::Date { value: date });
-            let source =
+            let (source, parsed) =
                 document::render("mcbtodo.task/v1", &task, &format!("{title} ({date})"), body)
                     .map_err(WriteError::InvalidDocument)?;
             publish_child(&project.path, "tasks", id, source, || {
                 check_on_disk(&template_path, template_id, &template_revision)?;
                 check_on_disk(&project_path, project_id, &project_revision)?;
                 Ok(())
-            })?;
+            })
+            .inspect(|doc| lock_guard.record_edit(doc, parsed))?;
             ids.push(id);
         }
         Ok(ids)
@@ -1163,7 +1283,29 @@ impl VaultStore {
         request: CompleteWorkUnit,
         evidence: &[EvidenceRef],
     ) -> Result<PersistedDocument, WriteError> {
-        let (lock, vault) = self.locked_snapshot()?;
+        self.complete_selected(lock, |_| Ok(request), evidence, |_, _, _| ())
+            .map(|(doc, ())| doc)
+    }
+
+    /// Select and guard the target against the same validated preimage as
+    /// the write. Feedback runs only on success, including guarded no-ops.
+    pub fn try_complete_selected<T>(
+        &self,
+        select: impl FnOnce(&Vault) -> Result<CompleteWorkUnit, WriteError>,
+        feedback: impl FnOnce(&Vault, &PersistedDocument, Option<Id>) -> T,
+    ) -> Result<(PersistedDocument, T), WriteError> {
+        self.complete_selected(try_lock, select, &[], feedback)
+    }
+
+    fn complete_selected<T>(
+        &self,
+        acquire: fn(&Path) -> Result<WriterLock>,
+        select: impl FnOnce(&Vault) -> Result<CompleteWorkUnit, WriteError>,
+        evidence: &[EvidenceRef],
+        feedback: impl FnOnce(&Vault, &PersistedDocument, Option<Id>) -> T,
+    ) -> Result<(PersistedDocument, T), WriteError> {
+        let (lock_guard, vault) = self.locked_snapshot_with(acquire)?;
+        let request = select(&vault)?;
         let id = request.id;
         let unit = vault
             .units
@@ -1181,13 +1323,21 @@ impl VaultStore {
         }
         if unit.data.status == WorkUnitStatus::Completed && added.is_empty() {
             check_on_disk(&path, id, &revision)?;
-            return Ok(PersistedDocument { id, path, revision });
+            if let Some(session) = &lock_guard.session {
+                session.committed(&lock_guard.root, []);
+            }
+            let doc = PersistedDocument { id, path, revision };
+            let value = feedback(&vault, &doc, None);
+            return Ok((doc, value));
         }
-        let updated = document::complete_unit(&revision.0, &unit.data, &added)
+        let (updated, parsed) = document::complete_unit(&revision.0, &unit.data, &added)
             .map_err(WriteError::InvalidDocument)?;
         let next_revision = Revision::from_source(updated);
         if unit.data.status == WorkUnitStatus::Completed {
-            return replace(path, id, &revision, next_revision);
+            let doc = replace(path, id, &revision, next_revision)?;
+            lock_guard.record_edit(&doc, parsed);
+            let value = feedback(&vault, &doc, None);
+            return Ok((doc, value));
         }
 
         let event = WorkUnitCompleted {
@@ -1199,14 +1349,27 @@ impl VaultStore {
             previous_status: unit.data.status,
             evidence: unit.data.evidence.iter().copied().chain(added).collect(),
         };
-        publish_completion(
-            &lock,
+        if let Some(session) = &lock_guard.session {
+            session
+                .undo
+                .save(&lock_guard.root, id, &revision, &next_revision)?;
+        }
+        let doc = publish_completion(
+            &lock_guard,
+            &vault,
             PersistedDocument { id, path, revision },
             next_revision,
             &event,
             self.completion_origin,
             true,
-        )
+        )?;
+        lock_guard.record_edit(&doc, parsed);
+        let start = Instant::now();
+        let value = feedback(&vault, &doc, Some(event.event_id));
+        if let Some(session) = &lock_guard.session {
+            session.record_feedback(start.elapsed().as_nanos() as u64);
+        }
+        Ok((doc, value))
     }
 
     /// Replays a historical completion against its exact pre-completion
@@ -1218,8 +1381,8 @@ impl VaultStore {
         observed_revision: &str,
         origin_device_id: Option<Id>,
     ) -> Result<bool, WriteError> {
-        let (lock, vault) = self.locked_snapshot()?;
-        if let Some(journal) = &lock.completions
+        let (lock_guard, vault) = self.locked_snapshot()?;
+        if let Some(journal) = &lock_guard.completions
             && let Some(existing) = journal
                 .committed_event(event.event_id)
                 .map_err(WriteError::Storage)?
@@ -1261,10 +1424,11 @@ impl VaultStore {
             )));
         }
 
-        let updated = document::complete_unit(&revision.0, &unit.data, &[])
+        let (updated, parsed) = document::complete_unit(&revision.0, &unit.data, &[])
             .map_err(WriteError::InvalidDocument)?;
         publish_completion(
-            &lock,
+            &lock_guard,
+            &vault,
             PersistedDocument {
                 id,
                 path: unit.path.clone(),
@@ -1274,7 +1438,8 @@ impl VaultStore {
             event,
             origin_device_id,
             false,
-        )?;
+        )
+        .inspect(|doc| lock_guard.record_edit(doc, parsed))?;
         Ok(true)
     }
 
@@ -1326,7 +1491,7 @@ impl VaultStore {
     fn read_completion_page(
         &self,
         after: i64,
-        acquire_lock: fn(&Path) -> Result<File>,
+        acquire_lock: fn(&Path) -> Result<WriterLock>,
         workflow_only: bool,
     ) -> Result<Vec<CompletionEventRecord>, WriteError> {
         let lock = self.lock_completion_reader(acquire_lock)?;
@@ -1340,13 +1505,14 @@ impl VaultStore {
 
     fn lock_completion_reader(
         &self,
-        acquire_lock: fn(&Path) -> Result<File>,
+        acquire_lock: fn(&Path) -> Result<WriterLock>,
     ) -> Result<LockedRoot, WriteError> {
         let lock = self.lock_root_with(acquire_lock)?;
         if let Some(journal) = lock.completions.as_ref()
             && let Some(pending) = journal.pending().map_err(WriteError::Storage)?
         {
-            let vault = Vault::load(&lock.root, self.timezone).map_err(WriteError::InvalidVault)?;
+            let vault = crate::coverage::load(&lock.root, self.timezone)
+                .map_err(WriteError::InvalidVault)?;
             reconcile_completion(journal, pending, &vault)?;
         }
         Ok(lock)
@@ -1354,22 +1520,26 @@ impl VaultStore {
 
     /// Validates Markdown and completion events in a private, stable staging directory.
     ///
-    /// This takes no Vault lock and does not modify the snapshot. SQLite recovery
+    /// This never creates a lock or modifies the snapshot. SQLite recovery
     /// runs on a disposable copy. A pending completion may match either the
     /// before or after digest of a document in the validated Markdown snapshot.
     pub fn validate_staged_snapshot(&self) -> Result<()> {
-        let vault = Vault::load(&self.root, self.timezone).context("validating staged Markdown")?;
-        if let Some(pending) = CompletionJournal::validate_snapshot(&self.root)
+        let root = self.root.canonicalize()?;
+        let lock = crate::projection::read_lock(&root, false)?;
+        let vault =
+            crate::coverage::load(&root, self.timezone).context("validating staged Markdown")?;
+        if let Some(pending) = CompletionJournal::validate_snapshot(&root)
             .context("validating WorkUnit completion journal")?
         {
             match_pending_completion(&vault, pending)?;
         }
+        crate::projection::verify_read_lock(&root, lock.as_ref())?;
         Ok(())
     }
 
     /// Records a published workflow hash. Callers verify publication in their revision store.
     pub fn bind_workflow(&self, request: BindWorkflow) -> Result<PersistedDocument, WriteError> {
-        let (_lock, vault) = self.locked_snapshot()?;
+        let (lock_guard, vault) = self.locked_snapshot()?;
         let id = request.work_unit_id;
         let unit = vault
             .units
@@ -1382,9 +1552,10 @@ impl VaultStore {
             check_on_disk(&path, id, &revision)?;
             return Ok(PersistedDocument { id, path, revision });
         }
-        let updated = document::bind_workflow(&revision.0, &request.workflow_revision)
+        let (updated, parsed) = document::bind_workflow(&revision.0, &request.workflow_revision)
             .map_err(WriteError::InvalidDocument)?;
         replace(path, id, &revision, Revision::from_source(updated))
+            .inspect(|doc| lock_guard.record_edit(doc, parsed))
     }
 
     /// Appends a validated calendar block to the WorkUnit's Markdown front matter.
@@ -1413,10 +1584,10 @@ impl VaultStore {
         &self,
         id: Id,
         block: TimeBlock,
-        acquire_lock: fn(&Path) -> Result<File>,
+        acquire_lock: fn(&Path) -> Result<WriterLock>,
         matches_revision: impl FnOnce(&Revision) -> bool,
     ) -> Result<PersistedDocument, WriteError> {
-        let (_lock, vault) = self.locked_snapshot_with(acquire_lock)?;
+        let (lock_guard, vault) = self.locked_snapshot_with(acquire_lock)?;
         let unit = vault
             .units
             .get(&id)
@@ -1425,7 +1596,7 @@ impl VaultStore {
             .revision(id)
             .filter(|revision| matches_revision(revision))
             .ok_or(WriteError::StaleRevision { id })?;
-        let updated = document::append_time_block(&revision.0, &unit.data, &block)
+        let (updated, parsed) = document::append_time_block(&revision.0, &unit.data, &block)
             .map_err(WriteError::InvalidDocument)?;
         replace(
             unit.path.clone(),
@@ -1433,121 +1604,7 @@ impl VaultStore {
             revision,
             Revision::from_source(updated),
         )
-    }
-
-    /// Sets or clears a Project, Task or WorkUnit deadline without rewriting
-    /// unrelated front matter or Markdown content.
-    pub fn set_deadline(&self, request: SetDeadline) -> Result<PersistedDocument, WriteError> {
-        self.set_deadline_with(request.id, request.deadline, lock, |revision| {
-            revision == &request.expected_revision
-        })
-    }
-
-    pub fn try_set_deadline(
-        &self,
-        id: Id,
-        deadline: Option<Deadline>,
-        expected_digest: &str,
-    ) -> Result<PersistedDocument, WriteError> {
-        self.set_deadline_with(id, deadline, try_lock, |revision| {
-            revision.digest() == expected_digest
-        })
-    }
-
-    fn set_deadline_with(
-        &self,
-        id: Id,
-        deadline: Option<Deadline>,
-        acquire_lock: fn(&Path) -> Result<File>,
-        matches_revision: impl FnOnce(&Revision) -> bool,
-    ) -> Result<PersistedDocument, WriteError> {
-        let (_lock, vault) = self.locked_snapshot_with(acquire_lock)?;
-        let path = vault
-            .projects
-            .get(&id)
-            .map(|doc| doc.path.clone())
-            .or_else(|| vault.tasks.get(&id).map(|doc| doc.path.clone()))
-            .or_else(|| vault.units.get(&id).map(|doc| doc.path.clone()))
-            .ok_or(WriteError::DeadlineTargetNotFound { id })?;
-        let revision = vault
-            .revision(id)
-            .filter(|revision| matches_revision(revision))
-            .ok_or(WriteError::StaleRevision { id })?;
-        if vault.deadline(id) == Some(deadline) {
-            check_on_disk(&path, id, revision)?;
-            return Ok(PersistedDocument {
-                id,
-                path,
-                revision: revision.clone(),
-            });
-        }
-        let updated =
-            document::set_deadline(&revision.0, deadline).map_err(WriteError::InvalidDocument)?;
-        replace(path, id, revision, Revision::from_source(updated))
-    }
-
-    /// Replaces one WorkUnit's prerequisites after validating the complete candidate DAG.
-    pub fn set_work_unit_dependencies(
-        &self,
-        request: SetWorkUnitDependencies,
-    ) -> Result<PersistedDocument, WriteError> {
-        self.set_work_unit_dependencies_with(
-            request.work_unit_id,
-            request.depends_on,
-            lock,
-            |revision| revision == &request.expected_revision,
-        )
-    }
-
-    pub fn try_set_work_unit_dependencies(
-        &self,
-        id: Id,
-        depends_on: Vec<Id>,
-        expected_digest: &str,
-    ) -> Result<PersistedDocument, WriteError> {
-        self.set_work_unit_dependencies_with(id, depends_on, try_lock, |revision| {
-            revision.digest() == expected_digest
-        })
-    }
-
-    fn set_work_unit_dependencies_with(
-        &self,
-        id: Id,
-        depends_on: Vec<Id>,
-        acquire_lock: fn(&Path) -> Result<File>,
-        matches_revision: impl FnOnce(&Revision) -> bool,
-    ) -> Result<PersistedDocument, WriteError> {
-        let (_lock, vault) = self.locked_snapshot_with(acquire_lock)?;
-        let unit = vault
-            .units
-            .get(&id)
-            .ok_or(WriteError::WorkUnitNotFound { id })?;
-        let revision = vault
-            .revision(id)
-            .filter(|revision| matches_revision(revision))
-            .ok_or(WriteError::StaleRevision { id })?;
-        if unit.data.depends_on == depends_on {
-            check_on_disk(&unit.path, id, revision)?;
-            return Ok(PersistedDocument {
-                id,
-                path: unit.path.clone(),
-                revision: revision.clone(),
-            });
-        }
-        TaskGraph::build_with_dependencies(
-            vault.units.values().map(|document| &document.data),
-            id,
-            &depends_on,
-        )
-        .map_err(|error| WriteError::InvalidDocument(error.into()))?;
-        let updated = document::set_dependencies(&revision.0, &depends_on)
-            .map_err(WriteError::InvalidDocument)?;
-        replace(
-            unit.path.clone(),
-            id,
-            revision,
-            Revision::from_source(updated),
-        )
+        .inspect(|doc| lock_guard.record_edit(doc, parsed))
     }
 
     /// Publishes a Project with a new UUID and an unused directory name.
@@ -1566,9 +1623,9 @@ impl VaultStore {
     fn create_project_with(
         &self,
         request: CreateProject,
-        acquire_lock: fn(&Path) -> Result<File>,
+        acquire_lock: fn(&Path) -> Result<WriterLock>,
     ) -> Result<PersistedDocument, WriteError> {
-        let (lock, vault) = self.locked_snapshot_with(acquire_lock)?;
+        let (lock_guard, vault) = self.locked_snapshot_with(acquire_lock)?;
         let id = request.project.id;
         check_new_id(&vault, id)?;
         let slug = request.slug.unwrap_or_else(|| id.to_string());
@@ -1583,14 +1640,15 @@ impl VaultStore {
                 "project slug must contain only lowercase ASCII letters, digits and internal hyphens"
             )));
         }
-        let source = document::render(
+        let (source, parsed) = document::render(
             "mcbtodo.project/v1",
             &request.project,
             &request.title,
             &request.body,
         )
         .map_err(WriteError::InvalidDocument)?;
-        publish_project(&lock.root, &slug, id, source)
+        publish_project(&lock_guard.root, &slug, id, source, |_| Ok(()))
+            .inspect(|doc| lock_guard.record_edit(doc, parsed))
     }
 
     /// Publishes an independent calendar event under `calendar/`.
@@ -1606,19 +1664,20 @@ impl VaultStore {
     fn create_event_with(
         &self,
         request: CreateEvent,
-        acquire_lock: fn(&Path) -> Result<File>,
+        acquire_lock: fn(&Path) -> Result<WriterLock>,
     ) -> Result<PersistedDocument, WriteError> {
-        let (lock, vault) = self.locked_snapshot_with(acquire_lock)?;
+        let (lock_guard, vault) = self.locked_snapshot_with(acquire_lock)?;
         let id = request.event.id;
         check_new_id(&vault, id)?;
-        let source = document::render(
+        let (source, parsed) = document::render(
             "mcbtodo.calendar-event/v1",
             &request.event,
             &request.title,
             &request.body,
         )
         .map_err(WriteError::InvalidDocument)?;
-        publish_calendar_event(&lock.root, id, source)
+        publish_calendar_event(&lock_guard.root, id, source)
+            .inspect(|doc| lock_guard.record_edit(doc, parsed))
     }
 
     /// Publishes a batch of independent calendar events with one directory swap.
@@ -1629,16 +1688,17 @@ impl VaultStore {
         if requests.is_empty() {
             return Ok(0);
         }
-        let (lock, vault) = self.locked_snapshot()?;
+        let (lock_guard, vault) = self.locked_snapshot()?;
         let mut ids = std::collections::BTreeSet::new();
         let mut rendered = Vec::with_capacity(requests.len());
+        let mut edits = Vec::with_capacity(requests.len());
         for request in requests {
             let id = request.event.id;
             check_new_id(&vault, id)?;
             if !ids.insert(id) {
                 return Err(WriteError::DuplicateId { id });
             }
-            let source = document::render(
+            let (source, parsed) = document::render(
                 "mcbtodo.calendar-event/v1",
                 &request.event,
                 &request.title,
@@ -1646,9 +1706,30 @@ impl VaultStore {
             )
             .map_err(WriteError::InvalidDocument)?;
             rendered.push((id, source));
+            edits.push(parsed);
         }
-        publish_calendar_batch(&lock.root, &rendered)?;
-        Ok(rendered.len())
+        publish_calendar_batch(&lock_guard.root, &rendered)?;
+        let count = rendered.len();
+        if let Some(session) = &lock_guard.session {
+            let directory = lock_guard.root.join("calendar");
+            session.committed(
+                &lock_guard.root,
+                rendered
+                    .into_iter()
+                    .zip(edits)
+                    .map(|((id, source), parsed)| {
+                        (
+                            PersistedDocument {
+                                id,
+                                path: directory.join(format!("{id}.md")),
+                                revision: Revision::from_source(source),
+                            },
+                            parsed,
+                        )
+                    }),
+            );
+        }
+        Ok(count)
     }
 
     /// Publishes a reminder after validating its optional Task or WorkUnit target.
@@ -1670,9 +1751,9 @@ impl VaultStore {
     fn create_reminder_with(
         &self,
         request: CreateReminder,
-        acquire_lock: fn(&Path) -> Result<File>,
+        acquire_lock: fn(&Path) -> Result<WriterLock>,
     ) -> Result<PersistedDocument, WriteError> {
-        let (lock, vault) = self.locked_snapshot_with(acquire_lock)?;
+        let (lock_guard, vault) = self.locked_snapshot_with(acquire_lock)?;
         let id = request.reminder.id;
         check_new_id(&vault, id)?;
         if let Some(target_id) = request.reminder.target_id
@@ -1680,14 +1761,15 @@ impl VaultStore {
         {
             return Err(WriteError::ReminderTargetNotFound { id: target_id });
         }
-        let source = document::render(
+        let (source, parsed) = document::render(
             "mcbtodo.reminder/v1",
             &request.reminder,
             &request.title,
             &request.body,
         )
         .map_err(WriteError::InvalidDocument)?;
-        publish_reminder(&lock.root, id, source)
+        publish_reminder(&lock_guard.root, id, source)
+            .inspect(|doc| lock_guard.record_edit(doc, parsed))
     }
 
     /// Creates a WorkUnit under its Project after validating the candidate DAG.
@@ -1695,7 +1777,7 @@ impl VaultStore {
         &self,
         request: CreateWorkUnit,
     ) -> Result<PersistedDocument, WriteError> {
-        let (_lock, vault) = self.locked_snapshot()?;
+        let (lock_guard, vault) = self.locked_snapshot()?;
         let unit = &request.unit;
         let project_id = unit.project_id;
         let project = vault
@@ -1715,28 +1797,38 @@ impl VaultStore {
         }
         let id = unit.id;
         check_new_id(&vault, id)?;
-        TaskGraph::build(vault.units.values().map(|doc| &doc.data).chain([unit]))
+        let graph = TaskGraph::build(vault.units.values().map(|doc| &doc.data).chain([unit]))
             .map_err(|error| WriteError::InvalidDocument(error.into()))?;
-        let source = document::render("mcbtodo.work-unit/v1", unit, &request.title, &request.body)
-            .map_err(WriteError::InvalidDocument)?;
+        let (source, parsed) =
+            document::render("mcbtodo.work-unit/v1", unit, &request.title, &request.body)
+                .map_err(WriteError::InvalidDocument)?;
         let project_revision = vault.revision(project_id).expect("project has a revision");
         publish_child(&project.path, "units", id, source, || {
             check_on_disk(&project.path, project_id, project_revision)?;
             check_on_disk(&task.path, task_id, &request.expected_revision)?;
             Ok(())
         })
+        .inspect(|doc| {
+            if let Some(session) = &lock_guard.session {
+                session.committed_with_graph(
+                    &lock_guard.root,
+                    [(doc.clone(), parsed)],
+                    Some(graph),
+                );
+            }
+        })
     }
 
-    fn locked_snapshot(&self) -> Result<(LockedRoot, Vault), WriteError> {
+    fn locked_snapshot(&self) -> Result<(LockedRoot, Arc<Vault>), WriteError> {
         self.locked_snapshot_with(lock)
     }
 
     fn locked_snapshot_with(
         &self,
-        acquire_lock: fn(&Path) -> Result<File>,
-    ) -> Result<(LockedRoot, Vault), WriteError> {
+        acquire_lock: fn(&Path) -> Result<WriterLock>,
+    ) -> Result<(LockedRoot, Arc<Vault>), WriteError> {
         let lock = self.lock_root_with(acquire_lock)?;
-        let vault = Vault::load(&lock.root, self.timezone).map_err(WriteError::InvalidVault)?;
+        let vault = self.read_locked(&lock)?;
         if let Some(journal) = lock.completions.as_ref()
             && let Some(pending) = journal.pending().map_err(WriteError::Storage)?
         {
@@ -1745,15 +1837,24 @@ impl VaultStore {
         Ok((lock, vault))
     }
 
+    fn read_locked(&self, lock: &LockedRoot) -> Result<Arc<Vault>, WriteError> {
+        match &self.session {
+            Some(session) => session.before_write(&lock.root, self.timezone),
+            None => crate::coverage::load(&lock.root, self.timezone).map(Arc::new),
+        }
+        .map_err(WriteError::InvalidVault)
+    }
+
     fn lock_root_with(
         &self,
-        acquire_lock: fn(&Path) -> Result<File>,
+        acquire_lock: fn(&Path) -> Result<WriterLock>,
     ) -> Result<LockedRoot, WriteError> {
         let root = self
             .root
             .canonicalize()
             .map_err(|err| storage(err, "opening", &self.root))?;
         let lock = acquire_lock(&root).map_err(WriteError::Storage)?;
+        require_settled(&root).map_err(WriteError::Storage)?;
         let completions = CompletionJournal::open(&root, false)
             .context("opening WorkUnit completion journal")
             .map_err(WriteError::Storage)?;
@@ -1761,6 +1862,7 @@ impl VaultStore {
             root,
             completions,
             _lock: lock,
+            session: self.session.clone(),
         })
     }
 }
@@ -1780,12 +1882,14 @@ fn ensure_completion_allowed(
 
 fn publish_completion(
     lock: &LockedRoot,
+    vault: &Vault,
     current: PersistedDocument,
     next_revision: Revision,
     event: &WorkUnitCompleted,
     origin_device_id: Option<Id>,
     trigger_workflows: bool,
 ) -> Result<PersistedDocument, WriteError> {
+    let start = Instant::now();
     let PersistedDocument { path, id, revision } = current;
     let journal = match lock.completions.as_ref() {
         Some(journal) => journal,
@@ -1795,8 +1899,15 @@ fn publish_completion(
     };
     check_on_disk(&path, id, &revision)?;
     // The database directory entry must survive a crash before Markdown is published.
+    let sync_started = Instant::now();
     sync_directory(open_directory(&lock.root).map_err(WriteError::Storage)?)
         .map_err(|error| storage(error, "syncing", &lock.root))?;
+    if let Some(session) = &lock.session {
+        session.record_sync(
+            &lock.root,
+            sync_started.elapsed().as_nanos() >= u128::from(plan::SLOW_SYNC_NS),
+        );
+    }
     journal
         .prepare(
             event,
@@ -1807,7 +1918,47 @@ fn publish_completion(
         )
         .context("preparing WorkUnit completion event")
         .map_err(WriteError::Storage)?;
-    match replace(path, id, &revision, next_revision) {
+    // External editors need not honour the Vault lock. Recheck the inputs
+    // that made completion legal, and abort the prepared event on conflict.
+    let guard = Instant::now();
+    let dependencies = &vault.units[&id].data.depends_on;
+    let check = |chunk: &[Id]| {
+        chunk.iter().try_for_each(|&dep| {
+            check_on_disk(&vault.units[&dep].path, dep, &vault.revisions[&dep]).map(|_| ())
+        })
+    };
+    let checked = if dependencies.len() < 128 {
+        check(dependencies)
+    } else {
+        // Keep the journal on its owner. Join in document order so the
+        // first conflict is the same one a sequential scan would report.
+        std::thread::scope(|scope| {
+            let mut chunks = dependencies.chunks(dependencies.len().div_ceil(4));
+            let local = chunks.next().unwrap();
+            let mut threads = Vec::with_capacity(chunks.len());
+            for chunk in chunks {
+                let worker = std::thread::Builder::new().spawn_scoped(scope, move || check(chunk));
+                threads.push((chunk, worker));
+            }
+            let mut result = check(local);
+            for (chunk, worker) in threads {
+                let checked = match worker {
+                    Ok(handle) => handle.join().unwrap_or_else(|_| {
+                        Err(WriteError::Storage(anyhow!(
+                            "prerequisite check thread failed"
+                        )))
+                    }),
+                    Err(_) => check(chunk),
+                };
+                result = result.and(checked);
+            }
+            result
+        })
+    };
+    let replace_start = Instant::now();
+    let replaced = checked.and_then(|()| replace(path, id, &revision, next_revision));
+    let finalize = Instant::now();
+    let publication = match replaced {
         Ok(document) => match journal.commit() {
             Ok(()) => Ok(document),
             Err(error) => Err(WriteError::PublishedButNotSynced {
@@ -1823,7 +1974,17 @@ fn publish_completion(
                 .map_err(WriteError::Storage)?;
             Err(error)
         }
+    };
+    if let Some(session) = &lock.session {
+        session.record_publication(
+            dependencies.len(),
+            guard.duration_since(start).as_nanos() as u64,
+            replace_start.duration_since(guard).as_nanos() as u64,
+            finalize.duration_since(replace_start).as_nanos() as u64,
+            finalize.elapsed().as_nanos() as u64,
+        );
     }
+    publication
 }
 
 fn publish_calendar_event(
@@ -1988,10 +2149,19 @@ fn publish_reminder(root: &Path, id: Id, source: String) -> Result<PersistedDocu
     sync_published(directory, id, path, Revision::from_source(source))
 }
 
+impl LockedRoot {
+    fn record_edit(&self, doc: &PersistedDocument, parsed: document::Parsed) {
+        if let Some(session) = &self.session {
+            session.committed(&self.root, std::iter::once((doc.clone(), parsed)));
+        }
+    }
+}
+
 struct LockedRoot {
+    session: Option<crate::VaultSession>,
     root: PathBuf,
     completions: Option<CompletionJournal>,
-    _lock: File,
+    _lock: WriterLock,
 }
 
 fn reconcile_completion(
@@ -2036,15 +2206,26 @@ fn match_pending_completion(
     })
 }
 
-fn lock(root: &Path) -> Result<File> {
+// A concurrent process launch can briefly inherit an open file description
+// before exec closes it. Release the advisory lock at the end of the operation
+// even while another process still holds a duplicate descriptor.
+pub(super) struct WriterLock(File);
+
+impl Drop for WriterLock {
+    fn drop(&mut self) {
+        let _ = self.0.unlock();
+    }
+}
+
+pub(super) fn lock(root: &Path) -> Result<WriterLock> {
     let path = root.join(".mcbtodo-vault.lock");
     let file = open_lock_file(&path)?;
     file.lock()
         .with_context(|| format!("locking {}", path.display()))?;
-    Ok(file)
+    Ok(WriterLock(file))
 }
 
-fn try_lock(root: &Path) -> Result<File> {
+fn try_lock(root: &Path) -> Result<WriterLock> {
     let path = root.join(".mcbtodo-vault.lock");
     let file = open_lock_file(&path)?;
     file.try_lock()
@@ -2053,7 +2234,7 @@ fn try_lock(root: &Path) -> Result<File> {
             TryLockError::Error(error) => error,
         })
         .with_context(|| format!("locking {}", path.display()))?;
-    Ok(file)
+    Ok(WriterLock(file))
 }
 
 fn open_lock_file(path: &Path) -> Result<File> {
@@ -2181,6 +2362,7 @@ fn publish_project(
     slug: &str,
     id: Id,
     source: String,
+    prepare: impl FnOnce(&Path) -> Result<(), WriteError>,
 ) -> Result<PersistedDocument, WriteError> {
     let projects = root.join("projects");
     ensure_subdirectory(root, &projects).map_err(WriteError::Storage)?;
@@ -2193,6 +2375,7 @@ fn publish_project(
         .map_err(WriteError::Storage)?
         .persist_noclobber(&staged_file)
         .map_err(|err| publish_error(err.error, &staged_file))?;
+    prepare(staged.path())?;
     sync_directory(open_directory(staged.path()).map_err(WriteError::Storage)?)
         .map_err(|err| storage(err, "syncing", staged.path()))?;
 
@@ -2249,8 +2432,16 @@ fn open_directory(dir: &Path) -> Result<Option<File>> {
 
 fn stage(dir: &Path, source: &str, permissions: Option<fs::Permissions>) -> Result<NamedTempFile> {
     check_directory(dir)?;
-    let mut temp = NamedTempFile::new_in(dir)
+    let temp = NamedTempFile::new_in(dir)
         .with_context(|| format!("staging an update in {}", dir.display()))?;
+    write_stage(temp, source, permissions)
+}
+
+fn write_stage(
+    mut temp: NamedTempFile,
+    source: &str,
+    permissions: Option<fs::Permissions>,
+) -> Result<NamedTempFile> {
     temp.write_all(source.as_bytes())
         .context("writing staged Markdown")?;
     if let Some(permissions) = permissions {

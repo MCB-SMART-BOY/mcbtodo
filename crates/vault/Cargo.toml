@@ -26,8 +26,14 @@ sha2.workspace = true
 tempfile.workspace = true
 uuid = { workspace = true, features = ["v4"] }
 
+[target.'cfg(target_os = "linux")'.dependencies]
+blake3.workspace = true
+
+[target.'cfg(not(target_os = "linux"))'.dependencies]
+blake3 = { workspace = true, features = ["pure"] }
+
 [dev-dependencies]
 rusqlite.workspace = true
 
 [target.'cfg(any(target_os = "linux", target_os = "android", target_vendor = "apple"))'.dependencies]
-rustix = { workspace = true, features = ["fs"] }
+rustix = { workspace = true, features = ["fs", "process"] }

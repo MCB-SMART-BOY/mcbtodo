@@ -1,14 +1,23 @@
+mod daily;
+pub mod edit;
+pub use edit::{Edit, EditReceipt, Restore, UndoChange};
 mod graph;
+pub mod planning;
 mod projection;
 pub mod recurrence;
 pub mod time;
+mod work_item;
 
 use std::{fmt, str::FromStr};
 
+pub use daily::{DailyBatchKind, DailyPage, DailyQuery, DailyResult, ReviewItem, WorkSummary};
 pub use graph::{GraphError, TaskGraph};
 pub use projection::{
     CalendarEntry, CalendarItem, CalendarKind, DependencyOperation, InboxSummary, Occurrence,
     OutlineItem, WorkUnitDependencyPreview, WorkUnitGraphNode,
+};
+pub use work_item::{
+    WorkItem, WorkItemCompleted, WorkItemReadiness, WorkItemStatus, WorkItemStatus as TaskStatus,
 };
 
 use serde::{Deserialize, Serialize};
@@ -16,10 +25,49 @@ use time::{DateTimeSpan, Deadline, Span};
 
 pub use uuid::Uuid as Id;
 
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Unlocked {
+    pub id: Id,
+    pub title: String,
+}
+
+/// Feedback for this submission only. A retry never replays an old unlock.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct DoneReceipt {
+    pub id: Id,
+    pub title: String,
+    pub revision: String,
+    pub completed: bool,
+    pub event_id: Option<Id>,
+    pub unlocked: Vec<Unlocked>,
+    pub projection_updated: bool,
+}
+
+/// Upper bound on nonblank input lines, before resolving duplicate targets.
+pub const MAX_DONE_TARGETS: usize = 1024;
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct DoneItem {
+    pub id: Id,
+    pub title: String,
+    pub revision: String,
+    /// Absent when this unit was already complete before the submission.
+    pub event_id: Option<Id>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct DoneBatchReceipt {
+    /// One entry per resolved UUID, in order of first appearance in the input.
+    pub items: Vec<DoneItem>,
+    /// Direct successors that became actionable and remain so after the batch.
+    pub unlocked: Vec<Unlocked>,
+    pub projection_updated: bool,
+}
+
 /// Namespace used to derive the executable Task created from an Inbox entry.
 pub const INBOX_TASK_NAMESPACE: Id = Id::from_u128(0x6d6362746f646f000000000000000001);
 
-#[derive(Debug, Deserialize, Serialize)]
+#[derive(Debug, Clone, Deserialize, Serialize, PartialEq, Eq)]
 pub struct Project {
     pub id: Id,
     #[serde(default)]
@@ -31,11 +79,15 @@ pub struct Project {
 }
 
 /// A captured item that has not yet been turned into project work.
-#[derive(Debug, Clone, Deserialize, Serialize)]
+#[derive(Debug, Clone, Deserialize, Serialize, PartialEq, Eq)]
 #[serde(deny_unknown_fields)]
 pub struct InboxEntry {
     pub id: Id,
     pub captured_at: chrono::DateTime<chrono::Utc>,
+    /// Set only by filing directly as executable work. Distinguishes it
+    /// from a Task at the same deterministic destination.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub filed_work_id: Option<Id>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub project_id: Option<Id>,
     #[serde(default)]
@@ -45,11 +97,16 @@ pub struct InboxEntry {
 impl InboxEntry {
     /// Stable across retries and Vault restores.
     pub fn task_id(&self) -> Id {
+        self.work_item_id()
+    }
+
+    /// Preserve the retry identity across Task → WorkItem migration.
+    pub fn work_item_id(&self) -> Id {
         Id::new_v5(&INBOX_TASK_NAMESPACE, self.id.as_bytes())
     }
 }
 
-#[derive(Debug, Default, Deserialize, Serialize)]
+#[derive(Debug, Clone, Default, Deserialize, Serialize, PartialEq, Eq)]
 #[serde(rename_all = "snake_case")]
 pub enum ProjectStatus {
     Planned,
@@ -60,7 +117,7 @@ pub enum ProjectStatus {
     Archived,
 }
 
-#[derive(Debug, Clone, Deserialize, Serialize)]
+#[derive(Debug, Clone, Deserialize, Serialize, PartialEq, Eq)]
 pub struct Task {
     pub id: Id,
     pub project_id: Id,
@@ -94,34 +151,24 @@ impl Task {
     }
 }
 
-/// Identifies one persisted occurrence generated from a recurring Task template.
+/// Identifies one persisted occurrence generated from a recurring template.
 #[derive(Debug, Clone, Copy, Deserialize, Serialize, PartialEq, Eq)]
 #[serde(deny_unknown_fields)]
-pub struct TaskOccurrence {
+pub struct WorkItemOccurrence {
     pub template_id: Id,
     pub date: chrono::NaiveDate,
 }
 
-impl TaskOccurrence {
+pub type TaskOccurrence = WorkItemOccurrence;
+
+impl WorkItemOccurrence {
     /// Stable across retries, machines, and Vault restores.
     pub fn id(self) -> Id {
         Id::new_v5(&self.template_id, self.date.to_string().as_bytes())
     }
 }
 
-#[derive(Debug, Default, Clone, Copy, Deserialize, Serialize)]
-#[serde(rename_all = "snake_case")]
-pub enum TaskStatus {
-    #[default]
-    Todo,
-    InProgress,
-    WaitingReview,
-    Completed,
-    Cancelled,
-    Archived,
-}
-
-#[derive(Debug, Default, Clone, Copy, Deserialize, Serialize)]
+#[derive(Debug, Default, Clone, Copy, Deserialize, Serialize, PartialEq, Eq)]
 #[serde(rename_all = "snake_case")]
 pub enum Priority {
     Low,
@@ -131,7 +178,7 @@ pub enum Priority {
     Urgent,
 }
 
-#[derive(Debug, Deserialize, Serialize)]
+#[derive(Debug, Clone, Deserialize, Serialize, PartialEq, Eq)]
 pub struct WorkUnit {
     pub id: Id,
     pub project_id: Id,
@@ -239,7 +286,7 @@ pub enum Availability {
     Free,
 }
 
-#[derive(Debug, Deserialize, Serialize)]
+#[derive(Debug, Clone, Deserialize, Serialize)]
 pub struct CalendarEvent {
     pub id: Id,
     pub when: Span,
@@ -251,7 +298,7 @@ pub struct CalendarEvent {
     pub tags: Vec<String>,
 }
 
-#[derive(Debug, Deserialize, Serialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize, Serialize)]
 pub struct TimeBlock {
     pub when: DateTimeSpan,
     #[serde(default)]

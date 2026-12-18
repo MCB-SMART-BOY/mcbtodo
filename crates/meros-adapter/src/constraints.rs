@@ -12,7 +12,7 @@
 
 use std::fmt;
 
-use meros_core::{MerosError, ObjectId, Store};
+use meros::{MerosError, ObjectId, Store};
 
 use crate::{
     error::AdapterError,
@@ -113,7 +113,7 @@ pub struct ConstraintReport {
 /// Stage objects and relations with only Meros per-instance schema checks.
 ///
 /// This intentionally omits cross-object ownership and acyclicity checks so
-/// tests can prove what meros-core enforces by itself.
+/// tests can prove what Meros enforces by itself.
 pub fn stage_with_meros_schema_only(snapshot: &Snapshot) -> Result<Store, AdapterError> {
     validate_staging_identities(snapshot)?;
     let mut store = Store::new();
@@ -254,36 +254,21 @@ fn single_target(
     entity_id: &str,
     object_id: ObjectId,
 ) -> Result<ObjectId, ConstraintError> {
-    let relations: Vec<ObjectId> = store
+    let mut relations = store
         .involving_role(schema_key, "source", object_id)
-        .map_err(ConstraintError::Meros)?
-        .collect();
-    if relations.len() != 1 {
-        return Err(ConstraintError::RelationCardinality {
-            entity: format!("{entity_kind} {entity_id}"),
-            relation: relation_name,
-            expected: 1,
-            actual: relations.len(),
-        });
-    }
-    relation_target(store, relations[0])
-}
-
-fn relation_target(store: &Store, relation: ObjectId) -> Result<ObjectId, ConstraintError> {
-    let mut target = None;
-    for (role, object) in store
-        .bindings_of(relation)
-        .map_err(ConstraintError::Meros)?
+        .map_err(ConstraintError::Meros)?;
+    let first = relations.next();
+    let actual = usize::from(first.is_some()) + relations.count();
+    if let Some(relation) = first
+        && actual == 1
     {
-        if role == "target" {
-            target = Some(object);
-        }
+        return model::relation_target(store, schema_key, relation).map_err(ConstraintError::Meros);
     }
-    target.ok_or_else(|| {
-        ConstraintError::Meros(MerosError::MissingRole {
-            schema: "target".to_owned(),
-            role: "target".to_owned(),
-        })
+    Err(ConstraintError::RelationCardinality {
+        entity: format!("{entity_kind} {entity_id}"),
+        relation: relation_name,
+        expected: 1,
+        actual,
     })
 }
 

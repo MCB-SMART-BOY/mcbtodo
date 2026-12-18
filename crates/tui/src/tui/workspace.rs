@@ -1,4 +1,4 @@
-use std::{path::Path, rc::Rc};
+use std::{path::Path, sync::Arc};
 
 use anyhow::Result;
 use chrono_tz::Tz;
@@ -43,14 +43,14 @@ impl Workspace {
         }
     }
 
-    pub(super) fn outline(&self) -> Result<Rc<[OutlineItem]>> {
+    pub(super) fn outline(&self) -> Result<Arc<Vec<OutlineItem>>> {
         match self {
-            Self::Local(vault) => Ok(project_outline(vault).into()),
+            Self::Local(vault) => Ok(Arc::new(project_outline(vault))),
             Self::Daemon { timezone, views } => views.outline(*timezone),
         }
     }
 
-    pub(super) fn outline_for_action(&self) -> Result<Rc<[OutlineItem]>> {
+    pub(super) fn outline_for_action(&self) -> Result<Arc<Vec<OutlineItem>>> {
         match self {
             Self::Local(_) => self.outline(),
             Self::Daemon { timezone, views } => views.outline_for_action(*timezone),

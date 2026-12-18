@@ -7,8 +7,8 @@ use std::{
 use chrono_tz::UTC;
 use mcbtodo_meros_adapter::model::{EntityKind, RefRel};
 use mcbtodo_meros_adapter::snapshot::{
-    Snapshot, SnapshotRecord, SnapshotRef, canonical_record_json, read_snapshot_dir,
-    validate_snapshot,
+    Snapshot, SnapshotRecord, SnapshotRef, Source, ValidatedSnapshot, canonical_record_json,
+    read_snapshot_dir, validate_snapshot,
 };
 use mcbtodo_meros_adapter::{
     ImportOptions, ImportOutcome, ProjectionConsumer, ProjectionIndex, codes,
@@ -53,9 +53,56 @@ fn records_bytes(snapshot: &Snapshot) -> Vec<u8> {
 }
 
 fn resign(snapshot: &mut Snapshot) {
+    // Each synthetic record stands in for one document of the same kind.
+    let mut sources: Vec<_> = snapshot
+        .records
+        .iter()
+        .map(|record| {
+            let id = &record.id;
+            let path = match record.kind {
+                EntityKind::Project => "projects/demo/project.md".to_owned(),
+                EntityKind::Task => format!("projects/demo/tasks/{id}.md"),
+                EntityKind::WorkUnit => format!("projects/demo/units/{id}.md"),
+                EntityKind::CalendarEvent => format!("calendar/{id}.md"),
+                EntityKind::Reminder => format!("reminders/{id}.md"),
+                EntityKind::InboxEntry => format!("inbox/{id}.md"),
+            };
+            Source {
+                path,
+                sha256: record.record_digest().unwrap()["sha256:".len()..].to_owned(),
+            }
+        })
+        .collect();
+    sources.sort_unstable_by(|left, right| left.path.cmp(&right.path));
+    snapshot.manifest.sources = sources;
     let bytes = records_bytes(snapshot);
     snapshot.manifest.snapshot_id = snapshot.manifest.compute_snapshot_id(&bytes).unwrap();
     validate_snapshot(snapshot).unwrap();
+}
+
+fn verified(snapshot: &Snapshot) -> ValidatedSnapshot {
+    ValidatedSnapshot::from_bytes(
+        &snapshot.manifest.canonical_bytes().unwrap(),
+        &records_bytes(snapshot),
+    )
+    .unwrap()
+}
+
+fn unit_two_links(consumer: &ProjectionConsumer) -> Vec<meros::ObjectId> {
+    let source = consumer
+        .entry_by_business_id(EntityKind::WorkUnit, UNIT_TWO)
+        .unwrap()
+        .object_id;
+    [RefRel::Project, RefRel::ParentTask, RefRel::DependsOn]
+        .into_iter()
+        .flat_map(|rel| {
+            consumer
+                .store()
+                .unwrap()
+                .involving_role(rel.schema_key(), "source", source)
+                .unwrap()
+        })
+        .collect()
 }
 
 fn record_mut<'a>(snapshot: &'a mut Snapshot, id: &str) -> &'a mut SnapshotRecord {
@@ -409,6 +456,219 @@ fn invalid_update_access_and_injected_failure_leave_generation_untouched_and_can
         .update_snapshot(&initial, &ImportOptions::default())
         .unwrap_err();
     assert_eq!(error.code(), codes::NO_GENERATION);
+}
+
+#[test]
+fn verified_bytes_share_digests_with_unsorted_structured_input_and_keep_unmodified_edges() {
+    let mut initial = example_snapshot();
+    let options = ImportOptions::default();
+    let mut consumer = ProjectionConsumer::new();
+    assert!(consumer.work_unit_status_changes().is_none());
+    let validated = verified(&initial);
+    assert_eq!(validated.snapshot(), &initial);
+    assert_eq!(
+        consumer
+            .update_validated(&validated, &options)
+            .unwrap_err()
+            .code(),
+        codes::NO_GENERATION
+    );
+    let first = consumer.import_validated(&validated, &options).unwrap();
+    assert!(consumer.work_unit_status_changes().is_none());
+    let links = unit_two_links(&consumer);
+    assert_eq!(links.len(), 3);
+    let mut structured = ProjectionConsumer::new();
+    initial.records.reverse();
+    assert_eq!(
+        structured.import_snapshot(&initial, &options).unwrap(),
+        first
+    );
+    for record in &initial.records {
+        let digest = record.record_digest().unwrap();
+        for reader in [&consumer, &structured] {
+            assert_eq!(
+                reader
+                    .entry_by_business_id(record.kind, &record.id)
+                    .unwrap()
+                    .record_digest,
+                digest
+            );
+        }
+    }
+    record_mut(&mut initial, UNIT_TWO).attributes["status"] = json!("completed");
+    // A mutable snapshot with a stale manifest cannot pass the replay check.
+    assert_eq!(
+        consumer
+            .update_snapshot(&initial, &options)
+            .unwrap_err()
+            .code(),
+        codes::SNAPSHOT_DIGEST_MISMATCH
+    );
+    assert_eq!(
+        ValidatedSnapshot::from_bytes(
+            &initial.manifest.canonical_bytes().unwrap(),
+            &records_bytes(&initial)
+        )
+        .unwrap_err()
+        .code(),
+        codes::SNAPSHOT_DIGEST_MISMATCH
+    );
+    assert_eq!(consumer.summary(), *first.summary());
+    resign(&mut initial);
+    let changed = verified(&initial);
+    let updated = consumer.update_validated(&changed, &options).unwrap();
+    assert_eq!(
+        consumer.work_unit_status_changes().unwrap(),
+        [(UNIT_TWO.to_owned(), "completed".to_owned())]
+    );
+    assert_eq!(
+        structured.update_snapshot(&initial, &options).unwrap(),
+        updated
+    );
+    assert_eq!(
+        updated.summary().content_digest,
+        initial.content_digest().unwrap()
+    );
+    assert_eq!(unit_two_links(&consumer), links);
+    assert_eq!(
+        consumer.work_unit_graph().unwrap().statuses[UNIT_TWO],
+        "completed"
+    );
+    assert_eq!(
+        consumer.update_validated(&changed, &options).unwrap(),
+        ImportOutcome::Replayed(consumer.summary())
+    );
+    assert!(consumer.work_unit_status_changes().unwrap().is_empty());
+}
+
+#[test]
+fn status_changes_track_committed_work_units_and_invalidate_on_topology_edits() {
+    let options = ImportOptions::default();
+    let mut snapshot = modified_snapshot();
+    let mut consumer = ProjectionConsumer::new();
+    consumer.import_snapshot(&snapshot, &options).unwrap();
+    record_mut(&mut snapshot, UNIT_TWO).attributes["priority"] = json!("normal");
+    record_mut(&mut snapshot, UNIT_ONE).attributes["status"] = json!("todo");
+    resign(&mut snapshot);
+    consumer.update_snapshot(&snapshot, &options).unwrap();
+    let statuses = consumer.work_unit_graph().unwrap().statuses;
+    let expected = [UNIT_ONE, UNIT_TWO].map(|id| (id.to_owned(), statuses[id].clone()));
+    assert_eq!(consumer.work_unit_status_changes().unwrap(), expected);
+
+    // Replacing a dependency changes the graph even though its size is stable.
+    record_mut(&mut snapshot, UNIT_THREE).refs[2].target_id = UNIT_ONE.to_owned();
+    resign(&mut snapshot);
+    let fail = ImportOptions {
+        inject_failure_after_inserts: Some(1),
+    };
+    consumer.update_snapshot(&snapshot, &fail).unwrap_err();
+    assert_eq!(consumer.work_unit_status_changes().unwrap(), expected);
+    consumer.update_snapshot(&snapshot, &options).unwrap();
+    assert!(consumer.work_unit_status_changes().is_none());
+    let edge = record_mut(&mut snapshot, UNIT_THREE).refs.pop().unwrap();
+    resign(&mut snapshot);
+    consumer.update_snapshot(&snapshot, &options).unwrap();
+    assert!(consumer.work_unit_status_changes().is_none());
+    record_mut(&mut snapshot, UNIT_THREE).refs.push(edge);
+    resign(&mut snapshot);
+    consumer.update_snapshot(&snapshot, &options).unwrap();
+    assert!(consumer.work_unit_status_changes().is_none());
+
+    // Non-dependency references can change without invalidating the graph.
+    record_mut(&mut snapshot, REMINDER).refs[0].target_id = UNIT_ONE.to_owned();
+    resign(&mut snapshot);
+    consumer.update_snapshot(&snapshot, &options).unwrap();
+    assert!(consumer.work_unit_status_changes().unwrap().is_empty());
+    consumer.import_snapshot(&snapshot, &options).unwrap();
+    assert!(consumer.work_unit_status_changes().is_none());
+
+    // Keep the UUID but change the kind of an isolated WorkUnit, then restore it.
+    let original = snapshot.clone();
+    let mut calendar = record_mut(&mut example_snapshot(), CALENDAR).clone();
+    calendar.id = UNIT_TWO.to_owned();
+    *record_mut(&mut snapshot, UNIT_TWO) = calendar;
+    resign(&mut snapshot);
+    consumer.update_snapshot(&snapshot, &options).unwrap();
+    assert!(consumer.work_unit_status_changes().is_none());
+    assert!(
+        consumer
+            .entry_by_business_id(EntityKind::WorkUnit, UNIT_TWO)
+            .is_none()
+    );
+    assert!(
+        consumer
+            .entry_by_business_id(EntityKind::CalendarEvent, UNIT_TWO)
+            .is_some()
+    );
+    consumer.update_snapshot(&original, &options).unwrap();
+    assert!(consumer.work_unit_status_changes().is_none());
+    assert!(
+        consumer
+            .entry_by_business_id(EntityKind::WorkUnit, UNIT_TWO)
+            .is_some()
+    );
+    assert!(
+        consumer
+            .entry_by_business_id(EntityKind::CalendarEvent, UNIT_TWO)
+            .is_none()
+    );
+}
+
+#[test]
+fn removal_of_a_dependency_target_and_its_edge_is_atomic_and_reversible() {
+    let initial = example_snapshot();
+    let options = ImportOptions::default();
+    let mut consumer = ProjectionConsumer::new();
+    consumer
+        .import_validated(&verified(&initial), &options)
+        .unwrap();
+    let before = consumer.summary();
+    let links = unit_two_links(&consumer);
+    let mut modified = initial.clone();
+    record_mut(&mut modified, UNIT_TWO).refs.pop();
+    modified.records.retain(|record| record.id != UNIT_ONE);
+    resign(&mut modified);
+    let verified_change = verified(&modified);
+    for limit in 0..=2 {
+        let failure = ImportOptions {
+            inject_failure_after_inserts: Some(limit),
+        };
+        let error = consumer
+            .update_validated(&verified_change, &failure)
+            .unwrap_err();
+        assert_eq!(error.code(), codes::INJECTED_BUILD_FAILURE);
+        assert_eq!(consumer.summary(), before);
+        assert_eq!(unit_two_links(&consumer), links);
+        assert!(consumer.tombstones().is_empty());
+    }
+    consumer
+        .update_validated(&verified_change, &options)
+        .unwrap();
+    assert_eq!(unit_two_links(&consumer), links[..2]);
+    assert_eq!(consumer.tombstones().len(), 1);
+    let mut rebuilt = ProjectionConsumer::new();
+    rebuilt.import_snapshot(&modified, &options).unwrap();
+    assert_eq!(
+        consumer.summary().counts_by_kind,
+        rebuilt.summary().counts_by_kind
+    );
+    assert_eq!(
+        consumer.summary().relation_counts,
+        rebuilt.summary().relation_counts
+    );
+    assert_eq!(
+        consumer.work_unit_graph().unwrap(),
+        rebuilt.work_unit_graph().unwrap()
+    );
+    // Restoring the removed endpoint and the edge to it in one update must
+    // resolve the new ObjectId and clear the tombstone.
+    consumer
+        .update_validated(&verified(&initial), &options)
+        .unwrap();
+    assert_eq!(consumer.summary().relation_counts, before.relation_counts);
+    assert_eq!(consumer.summary().counts_by_kind, before.counts_by_kind);
+    assert!(consumer.tombstones().is_empty());
+    vault_parity(&consumer);
 }
 
 #[test]

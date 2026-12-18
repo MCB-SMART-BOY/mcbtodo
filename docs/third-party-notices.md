@@ -3,31 +3,39 @@
 This file records third-party material used by the workspace where attribution
 or license handling needs to be visible outside Cargo metadata. The project's
 own code and documentation remain under Apache-2.0 as stated in the root
-[`LICENSE`](../LICENSE); this record does not modify that license.
+[`LICENSE`](../LICENSE).
 
-## Meros (production WorkUnit graph adapter behind feature)
+## Separate desktop preview
 
-`mcbtodo-meros-adapter` (`crates/meros-adapter`) is the only workspace package
-with a direct Meros dependency. The application crate depends on it behind the
-optional `meros-graph` feature, and the `mcbtodo` and `mcbtodo-daemon` binaries
-enable that feature by default so Daemon WorkUnit graph queries use the
-production Meros path. Disable it with `--no-default-features` on those crates.
-Worker, Vault, domain, workflow, execution, storage, client and TUI crates do
-not depend on Meros or the adapter.
+The [GUI manifest](../gui/Cargo.toml) uses [gpui-kit](https://github.com/longbridge/gpui-kit)
+0.11.0 (Apache-2.0) and its bundled assets. The [GUI lockfile](../gui/Cargo.lock)
+is independent of the headless workspace. The default Linux package excludes
+the desktop renderer. Review the transitive licenses and bundled asset notices
+before publishing a desktop package.
 
-- Source: crates.io, repository <https://github.com/MCB-SMART-BOY/meros>
-- Direct dependency: `meros-core` 0.3.0, pinned exactly as `=0.3.0`
-- All Meros packages declare the dual license `MIT OR Apache-2.0`
-- mcbtodo uses the **Apache-2.0** option; the root `LICENSE` contains the
-  Apache License 2.0 text
-- No Meros source code, documentation, or fixtures are copied into mcbtodo;
-  Meros is consumed only as Cargo registry dependencies
+## Vault parse cache
 
-Crates resolved in `Cargo.lock` on 2026-12-15 (all from crates.io, all
-`MIT OR Apache-2.0`, all with the repository URL above):
+The Vault uses [blake3](https://github.com/BLAKE3-team/BLAKE3) 1.8.7 for
+content fingerprints and keyed authentication. The newly resolved dependencies
+include [constant_time_eq](https://github.com/cesarb/constant_time_eq) 0.4.2
+and [cpufeatures](https://github.com/RustCrypto/utils) 0.3.1. This workspace
+uses the Apache-2.0 option for all three. The release archive carries the
+license text at `usr/share/licenses/mcbtodo/LICENSE`.
+
+## Meros WorkUnit graph and runtime
+
+`mcbtodo-meros-adapter` is the only workspace package that depends directly
+on [Meros](https://github.com/MCB-SMART-BOY/meros). It uses the `meros`
+facade and its `runtime` feature. The application exposes the adapter through
+`meros-graph`, enabled by default for the CLI and Daemon.
+
+The following packages were resolved from the sibling Meros source tree
+on 2026-12-18. The versions identify local Cargo manifests. All declare
+`MIT OR Apache-2.0`. mcbtodo uses the **Apache-2.0** option.
 
 | Package | Version |
 | --- | --- |
+| `meros` | 0.2.0 |
 | `meros-core` | 0.3.0 |
 | `meros-codec` | 0.2.0 |
 | `meros-codec-csr` | 0.1.0 |
@@ -45,12 +53,8 @@ Crates resolved in `Cargo.lock` on 2026-12-15 (all from crates.io, all
 | `meros-transaction` | 0.2.0 |
 | `meros-types` | 0.2.0 |
 
-The published 0.3.0 `.crate` archives inspected on 2026-12-15 declare these
-license fields in Cargo metadata but contain no `LICENSE` or `NOTICE` file and
-no copyright header. There is therefore no upstream NOTICE text to copy at
-present. The upstream packaging omission is pending correction; if upstream
-adds NOTICE or copyright text, preserve it here and in release artifacts.
-Before publishing a binary that links this adapter, include this attribution
-record and the Apache-2.0 license text in the release review. See
-[Licensing](licensing.md) and the [Meros integration
-assessment](meros-integration.md).
+The Meros checkout contains `LICENSE-APACHE` and `LICENSE-MIT`. Its tracked
+files included no separate `NOTICE` on the review date. The Linux binary
+archive carries the Apache-2.0 text at `usr/share/licenses/mcbtodo/LICENSE`.
+Review the exact Meros revision and any updated notices when preparing a
+release. See [Meros release inputs](licensing.md#meros-release-inputs).

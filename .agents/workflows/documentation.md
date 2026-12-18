@@ -28,7 +28,7 @@ records, examples, agent instructions, or AI workflows.
    Configuration belongs under `~/.config/mcbtodo/`; mutable runtime data,
    cache, sockets, locks, and the default Vault belong under `~/.mcbtodo/`.
    Crate and package names use the `mcbtodo-` prefix; the user-facing binaries
-   are `mcbtodo` and `mcbtodo-daemon`. The default Vault identity is the exact
+   are `mcb`, `mcbtodo` and `mcbtodo-daemon`. The default Vault identity is the exact
    canonical-path match against the configured default root: its symlink alias
    preserves default proposal binding and backup inclusion, while symlinks
    within its contents remain rejected. Document and test that distinction.

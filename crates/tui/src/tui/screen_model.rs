@@ -19,6 +19,8 @@ use super::{
 use mcbtodo_client::calendar_format;
 
 mod dependency_graph;
+mod inspection;
+pub(super) use inspection::Inspection;
 mod proposals;
 pub(super) mod shortcuts;
 mod time_block_form;
@@ -96,6 +98,10 @@ impl ScreenChrome {
                 "INSERT".into()
             }
             Overlay::Proposals => "REVIEW".into(),
+            Overlay::Inspect(_) => "INSPECT".into(),
+            Overlay::Daily(panel) => panel.mode().into(),
+            Overlay::Resume(panel) => format!("{}/{}", panel.position(), panel.items.len()),
+            Overlay::Workbench(panel) => panel.mode().into(),
             _ if state.view == View::Graph => state.graph_selection.as_ref().map_or_else(
                 || "NORMAL".into(),
                 |selection| format!("SELECT · {} nodes", selection.len()),
@@ -150,6 +156,18 @@ impl ScreenChrome {
                 },
             };
             (title, String::new(), subtitle.into())
+        } else if let Overlay::Workbench(panel) = &state.overlay {
+            panel.heading()
+        } else if let Overlay::Resume(panel) = &state.overlay {
+            ("Review", format!("  {}", panel.day), panel.subtitle())
+        } else if let Overlay::Daily(panel) = &state.overlay {
+            (panel.title(), String::new(), panel.subtitle(timezone))
+        } else if matches!(state.overlay, Overlay::Inspect(_)) {
+            (
+                "Dependencies",
+                String::new(),
+                "! blocker   ✓ completed".into(),
+            )
         } else if state.view == View::Workflow {
             (state.view.label(), " runs".into(), "Local daemon".into())
         } else if state.view.uses_dates() && start != end {
@@ -170,13 +188,18 @@ impl ScreenChrome {
             )
         };
         let footer = match &state.overlay {
-            Overlay::None => {
-                ScreenFooter::Main(shortcuts::MainHints::project(&state.keymap, state.view))
-            }
+            Overlay::None => ScreenFooter::Main(shortcuts::MainHints::project(
+                &state.keymap,
+                state.view,
+                state.workspace_zone.is_some(),
+            )),
             Overlay::Time => ScreenFooter::Time {
                 can_add_block: state.view.uses_dates(),
             },
-            Overlay::Command { input, .. } => ScreenFooter::Command(format!(":{input}")),
+            Overlay::Command { input, .. } => ScreenFooter::Command(format!(
+                "{}{input}",
+                state.keymap.label(super::keymap::Action::Command)
+            )),
             _ => ScreenFooter::Panel,
         };
         Self {
@@ -221,6 +244,10 @@ pub(super) enum Content<'a> {
     Deadline(DeadlineScreenModel<'a>),
     TimeBlock(TimeBlockScreenModel<'a>),
     GraphEdit(GraphEditScreenModel<'a>),
+    Inspect(Inspection<'a>),
+    Daily(super::daily::Screen<'a>),
+    Resume(super::daily::ResumeScreen<'a>),
+    Workbench(super::workbench::Screen<'a>),
     Proposals(ProposalScreenModel<'a>),
     Picker(PickerScreenModel),
     InboxProject(ProjectPickerScreenModel),
@@ -584,6 +611,7 @@ impl<'a> ScreenModel<'a> {
                 text: shortcuts::space(
                     &state.keymap,
                     state.view.uses_dates() || state.view == View::Outline,
+                    state.workspace_zone.is_some(),
                 ),
             },
             ScreenData::Settings(form) => Content::Settings(SettingsScreenModel::project(form)),
@@ -616,6 +644,14 @@ impl<'a> ScreenModel<'a> {
             ScreenData::TimeBlock(form) => {
                 Content::TimeBlock(TimeBlockScreenModel::from_form(form))
             }
+            ScreenData::Inspect(panel) => Content::Inspect(Inspection::project(
+                panel,
+                &state.keymap,
+                state.workspace_zone.is_some(),
+            )),
+            ScreenData::Daily(panel) => Content::Daily(panel.project()),
+            ScreenData::Resume(panel) => Content::Resume(panel.project()),
+            ScreenData::Workbench(panel) => Content::Workbench(panel.project()),
             ScreenData::GraphEdit(edit, viewport) => {
                 Content::GraphEdit(GraphEditScreenModel::project(edit, viewport))
             }
@@ -642,7 +678,7 @@ impl<'a> ScreenModel<'a> {
             }
             ScreenData::Help(viewport) => Content::Help {
                 viewport,
-                text: shortcuts::help(&state.keymap).join("\n"),
+                text: shortcuts::help(&state.keymap, state.workspace_zone.is_some()).join("\n"),
             },
         };
         Self {
@@ -1300,6 +1336,7 @@ mod tests {
             Node {
                 id: Id::from_u128(1),
                 title: "Prepare fixtures".into(),
+                status: mcbtodo_domain::WorkUnitStatus::Completed,
                 blocked: false,
                 prerequisites: Vec::new(),
                 dependents: vec![1],
@@ -1307,6 +1344,7 @@ mod tests {
             Node {
                 id: Id::from_u128(2),
                 title: title.into(),
+                status: mcbtodo_domain::WorkUnitStatus::Todo,
                 blocked: true,
                 prerequisites: vec![0],
                 dependents: Vec::new(),

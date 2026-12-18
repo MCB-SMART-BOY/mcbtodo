@@ -6,11 +6,11 @@ use std::{
 use serde_json::{Value, json};
 
 use mcbtodo_meros_adapter::snapshot::{
-    Manifest, Snapshot, SnapshotRef, canonical_record_json, read_snapshot_dir,
+    Manifest, Snapshot, SnapshotRef, ValidatedSnapshot, canonical_record_json, read_snapshot_dir,
     validate_snapshot_bytes,
 };
 use mcbtodo_meros_adapter::{
-    AdapterError, ConstraintError, EntityKind, ProjectionIndex, RefRel, codes,
+    AdapterError, ConstraintError, EntityKind, ProjectionConsumer, ProjectionIndex, RefRel, codes,
     stage_with_meros_schema_only, validate_candidate,
 };
 
@@ -104,6 +104,94 @@ fn find_record_mut<'a>(records: &'a mut [Value], id: &str) -> &'a mut Value {
         .iter_mut()
         .find(|record| record["id"] == id)
         .unwrap_or_else(|| panic!("missing record {id}"))
+}
+
+#[test]
+fn refresh_only_parses_changed_lines_even_after_insertions_and_deletions() {
+    let (mut manifest, records) = base_manifest_and_records();
+    let bytes = manifest.canonical_bytes().unwrap();
+    let cold = ValidatedSnapshot::from_bytes(&bytes, records.as_bytes()).unwrap();
+    assert_eq!(cold.validated_records(), records.lines().count());
+    let replay = cold.refresh(&bytes, records.as_bytes()).unwrap();
+    assert_eq!(replay.validated_records(), 0);
+
+    // Remove the first record and change the first WorkUnit, leaving all
+    // subsequent lines at different offsets in the new NDJSON.
+    let (_, suffix) = records.split_once('\n').unwrap();
+    let removed = manifest.sources.remove(0);
+    let edited = suffix.replacen("\"completed\"", "\"todo\"", 1);
+    assert_ne!(edited, suffix);
+    manifest.snapshot_id = manifest.compute_snapshot_id(edited.as_bytes()).unwrap();
+    let changed = replay
+        .refresh(&manifest.canonical_bytes().unwrap(), edited.as_bytes())
+        .unwrap();
+    assert_eq!(changed.validated_records(), 1);
+    assert_eq!(
+        *changed.snapshot(),
+        validate_with_manifest(&manifest, &edited).unwrap()
+    );
+
+    let restored = changed.refresh(&bytes, records.as_bytes()).unwrap();
+    assert_eq!(restored.validated_records(), 2);
+    manifest.sources.insert(0, removed);
+    assert_eq!(
+        *restored.snapshot(),
+        validate_snapshot_bytes(&bytes, records.as_bytes()).unwrap()
+    );
+    manifest.vault_id = "22222222-2222-4222-8222-222222222222".to_owned();
+    manifest.snapshot_id = manifest.compute_snapshot_id(records.as_bytes()).unwrap();
+    let switched = restored
+        .refresh(&manifest.canonical_bytes().unwrap(), records.as_bytes())
+        .unwrap();
+    assert_eq!(switched.validated_records(), records.lines().count());
+    manifest.sources.clear();
+    manifest.snapshot_id = manifest.compute_snapshot_id(&[]).unwrap();
+    let empty = switched
+        .refresh(&manifest.canonical_bytes().unwrap(), &[])
+        .unwrap();
+    assert_eq!(empty.validated_records(), 0);
+    assert!(empty.snapshot().records.is_empty());
+}
+
+#[test]
+fn refresh_rechecks_global_constraints_and_rejects_noncanonical_edits() {
+    let (manifest, records) = base_manifest_and_records();
+    let bytes = manifest.canonical_bytes().unwrap();
+    let cold = || ValidatedSnapshot::from_bytes(&bytes, records.as_bytes()).unwrap();
+    let mut lines: Vec<_> = records.split_inclusive('\n').collect();
+    let missing_project: String = lines
+        .iter()
+        .copied()
+        .filter(|line| !line.starts_with(r#"{"kind":"mcbtodo.project/v1""#))
+        .collect();
+    lines.swap(0, 1);
+    let wrong_order = lines.concat();
+    let duplicate = format!("{}{}", lines[1], records);
+    let invalid_status = records.replacen("\"completed\"", "\"unknown\"", 1);
+    let padded = records.replacen("\"completed\"", " \"completed\"", 1);
+    for (changed, code) in [
+        (missing_project, codes::DANGLING_REF),
+        (wrong_order, codes::INVALID_RECORD),
+        (duplicate, codes::DUPLICATE_EXTERNAL_ID),
+        (invalid_status, codes::INVALID_RECORD),
+        (padded, codes::INVALID_RECORD),
+    ] {
+        let mut next = manifest.clone();
+        next.snapshot_id = next.compute_snapshot_id(changed.as_bytes()).unwrap();
+        let signed = next.canonical_bytes().unwrap();
+        let error = cold().refresh(&signed, changed.as_bytes()).unwrap_err();
+        assert_eq!(error.code(), code);
+        assert_eq!(
+            error,
+            validate_snapshot_bytes(&signed, changed.as_bytes()).unwrap_err()
+        );
+    }
+    let mut stale = manifest.clone();
+    stale.observed_at = "2030-01-01T00:00:00Z".to_owned();
+    let error = cold()
+        .refresh(&stale.canonical_bytes().unwrap(), records.as_bytes())
+        .unwrap_err();
+    assert_eq!(error.code(), codes::SNAPSHOT_DIGEST_MISMATCH);
 }
 
 #[test]
@@ -304,9 +392,67 @@ fn snapshots_with_missing_duplicate_or_wrong_references_are_rejected() {
 }
 
 #[test]
+fn mismatched_source_inventory_cannot_publish_deletions() {
+    let (mut manifest, records) = base_manifest_and_records();
+    let bytes = manifest.canonical_bytes().unwrap();
+    let cold = ValidatedSnapshot::from_bytes(&bytes, records.as_bytes()).unwrap();
+    let mut consumer = ProjectionConsumer::new();
+    consumer
+        .import_validated(&cold, &Default::default())
+        .unwrap();
+    let before = consumer.summary();
+    let mut structured = cold.snapshot().clone();
+    structured.records.clear();
+
+    // The digest is correct for an empty record stream, but the manifest
+    // still lists the original sources. This is not a valid empty Vault.
+    manifest.snapshot_id = manifest.compute_snapshot_id(&[]).unwrap();
+    structured.manifest = manifest.clone();
+    let signed = manifest.canonical_bytes().unwrap();
+    let temp = tempfile::tempdir().unwrap();
+    fs::write(temp.path().join("manifest.json"), &signed).unwrap();
+    fs::write(temp.path().join("records.ndjson"), []).unwrap();
+    for error in [
+        validate_snapshot_bytes(&signed, &[]).unwrap_err(),
+        ValidatedSnapshot::from_bytes(&signed, &[]).unwrap_err(),
+        cold.refresh(&signed, &[]).unwrap_err(),
+        consumer.update_snapshot_dir(temp.path()).unwrap_err(),
+        consumer
+            .update_snapshot(&structured, &Default::default())
+            .unwrap_err(),
+    ] {
+        assert_eq!(error.code(), codes::INVALID_MANIFEST, "{error}");
+    }
+    assert_eq!(consumer.summary(), before);
+    assert!(consumer.tombstones().is_empty());
+}
+
+#[test]
 fn snapshots_with_invalid_source_metadata_are_rejected() {
     let (base_manifest, base_records) = base_manifest_and_records();
     let mut cases: Vec<(&str, ManifestMutation)> = vec![
+        (
+            "missing source",
+            Box::new(|manifest| {
+                manifest.sources.pop();
+            }),
+        ),
+        (
+            "same count but wrong kind",
+            Box::new(|manifest| manifest.sources[0].path = "inbox/another.md".to_owned()),
+        ),
+        (
+            "nested source",
+            Box::new(|manifest| {
+                manifest.sources[0].path = "calendar/sub/planning.md".to_owned();
+            }),
+        ),
+        (
+            "unsupported source",
+            Box::new(|manifest| {
+                manifest.sources.last_mut().unwrap().path = "work-items/plan.md".to_owned();
+            }),
+        ),
         (
             "empty path",
             Box::new(|manifest| manifest.sources[0].path.clear()),

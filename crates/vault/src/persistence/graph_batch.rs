@@ -26,26 +26,63 @@ impl VaultStore {
     /// Existing entries must be regular files in a flat `units` directory.
     pub fn add_work_unit_graph(&self, request: AddWorkUnitGraph) -> Result<(), WriteError> {
         let (lock, vault) = self.locked_snapshot()?;
-        let project = validate(&vault, &request)?;
+        let (project, mut graph) = validate(&vault, &request)?;
         let parent = project.parent().expect("project document has a parent");
         let destination = parent.join("units");
 
-        publish(parent, &destination, &request.units, || {
+        let mut published = Vec::new();
+        publish(parent, &destination, &request.units, &mut published, || {
             // Recheck the global UUID namespace, graph and reviewed documents
             // in case an external editor bypassed the writer lock while staging.
-            let current =
-                Vault::load(&lock.root, self.timezone).map_err(WriteError::InvalidVault)?;
-            if validate(&current, &request)? != project {
+            let current = if let Some(session) = &lock.session {
+                let current = session
+                    .before_write(&lock.root, self.timezone)
+                    .map_err(WriteError::InvalidVault)?;
+                if Arc::ptr_eq(&current, &vault) {
+                    return Ok(());
+                }
+                current
+            } else {
+                // No session on a standalone CLI. Recheck the namespace
+                // without decoding and rebuilding an identical graph twice.
+                let mut stats = Default::default();
+                let input = crate::coverage::scan_local(&lock.root, &mut stats)
+                    .map_err(WriteError::InvalidVault)?;
+                if input.matches(&vault) {
+                    return Ok(());
+                }
+                Arc::new(
+                    input
+                        .parse_with_changes(
+                            self.timezone,
+                            Some(vault.clone()),
+                            &mut stats,
+                            &mut Vec::new(),
+                            Default::default(),
+                        )
+                        .map_err(WriteError::InvalidVault)?,
+                )
+            };
+            let (path, updated) = validate(&current, &request)?;
+            graph = updated;
+            if path != project {
                 return Err(WriteError::StaleRevision {
                     id: request.project_id,
                 });
             }
             Ok(())
-        })
+        })?;
+        if let Some(session) = &lock.session {
+            session.committed_with_graph(&lock.root, published, Some(graph));
+        }
+        Ok(())
     }
 }
 
-fn validate<'a>(vault: &'a Vault, request: &AddWorkUnitGraph) -> Result<&'a Path, WriteError> {
+fn validate<'a>(
+    vault: &'a Vault,
+    request: &AddWorkUnitGraph,
+) -> Result<(&'a Path, TaskGraph), WriteError> {
     let project_id = request.project_id;
     let task_id = request.task_id;
     let project = vault
@@ -93,7 +130,7 @@ fn validate<'a>(vault: &'a Vault, request: &AddWorkUnitGraph) -> Result<&'a Path
     for (&id, revision) in &request.expected_related {
         check_revision(vault, id, revision)?;
     }
-    TaskGraph::build(
+    let graph = TaskGraph::build(
         vault
             .units
             .values()
@@ -101,7 +138,7 @@ fn validate<'a>(vault: &'a Vault, request: &AddWorkUnitGraph) -> Result<&'a Path
             .chain(request.units.iter().map(|entry| &entry.unit)),
     )
     .map_err(|error| WriteError::InvalidDocument(error.into()))?;
-    Ok(&project.path)
+    Ok((&project.path, graph))
 }
 
 #[cfg(unix)]
@@ -151,6 +188,7 @@ fn publish(
     parent: &Path,
     destination: &Path,
     units: &[NewWorkUnit],
+    published: &mut Vec<(PersistedDocument, document::Parsed)>,
     verify: impl FnOnce() -> Result<(), WriteError>,
 ) -> Result<(), WriteError> {
     use std::os::unix::fs::PermissionsExt;
@@ -173,7 +211,7 @@ fn publish(
     for entry in units {
         let id = entry.unit.id;
         let path = staged.path().join(format!("{id}.md"));
-        let source = document::render(
+        let (source, parsed) = document::render(
             "mcbtodo.work-unit/v1",
             &entry.unit,
             &entry.title,
@@ -184,6 +222,14 @@ fn publish(
             .map_err(WriteError::Storage)?
             .persist_noclobber(&path)
             .map_err(|error| publish_error(error.error, &destination.join(format!("{id}.md"))))?;
+        published.push((
+            PersistedDocument {
+                id,
+                path: destination.join(format!("{id}.md")),
+                revision: Revision::from_source(source),
+            },
+            parsed,
+        ));
     }
     let stage_dir = open_directory(staged.path()).map_err(WriteError::Storage)?;
     if let Some(before) = &before {
@@ -276,6 +322,7 @@ fn publish(
     _parent: &Path,
     _destination: &Path,
     _units: &[NewWorkUnit],
+    _published: &mut Vec<(PersistedDocument, document::Parsed)>,
     _verify: impl FnOnce() -> Result<(), WriteError>,
 ) -> Result<(), WriteError> {
     Err(WriteError::Storage(anyhow!(

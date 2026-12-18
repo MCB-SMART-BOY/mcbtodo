@@ -89,23 +89,49 @@ pub(super) fn present<'a>(state: &'a State, vault: &Workspace) -> screen_model::
     screen_model::ScreenModel::project(state, vault.timezone(), data)
 }
 
-pub fn run(
+pub(super) fn open_workspace(
     root: &Path,
     timezone: Tz,
     day: NaiveDate,
     paths: &WorkspacePaths,
+) -> Result<Workspace> {
+    let mut vault = Workspace::open(root, timezone, paths)?;
+    if let Workspace::Daemon { views, .. } = &mut vault {
+        views.enable_views(super::calendar::window(View::Month, day, (day, day)));
+    }
+    Ok(vault)
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum TuiStart {
+    Default,
+    Review,
+    Workbench,
+}
+
+pub fn run(
+    root: &Path,
+    timezone: Tz,
+    date: Option<NaiveDate>,
+    paths: &WorkspacePaths,
     config: AppConfig,
     has_timezone_override: bool,
+    start: TuiStart,
 ) -> Result<()> {
-    let mut vault = Workspace::open(root, timezone, paths)?;
-    let connected = if let Workspace::Daemon { views, .. } = &mut vault {
-        views.enable_outline_loader();
-        true
+    let review = start == TuiStart::Review;
+    let zone = if start != TuiStart::Default {
+        config.timezone
     } else {
-        false
+        timezone
     };
+    let today = chrono::Utc::now().with_timezone(&zone).date_naive();
+    let day = date.unwrap_or(today);
+    let mut vault = open_workspace(root, timezone, day, paths)?;
+    let connected = matches!(vault, Workspace::Daemon { .. });
     require_terminal()?;
     let mut state = State::new(day);
+    state.follow_today = date.is_none();
+    state.workspace_zone = connected.then_some(config.timezone);
     state.has_timezone_override = has_timezone_override;
     state.no_color = no_color_requested();
     let mut theme = theme::Theme::for_session(config.tui_theme, state.no_color);
@@ -113,6 +139,19 @@ pub fn run(
     let restored_view = initial_view(paths, config.home_view);
     if let Ok(view) = &restored_view {
         state.view = *view;
+    }
+    if review {
+        ensure!(connected, "Review requires the default daemon Vault");
+        state.view = View::Day;
+        state.daily(super::daily::Step::Review, &mut vault, paths);
+    } else if start == TuiStart::Workbench {
+        ensure!(connected, "Workbench requires the default daemon Vault");
+        state.view = View::Day;
+        state.workbench(
+            super::workbench::Step::Open { plans: false },
+            &mut vault,
+            paths,
+        );
     }
     if state.view == View::Workflow
         && let Action::Workflow(request) = state.workflow.open()
@@ -143,7 +182,7 @@ pub fn run(
         Ok(keymap) => state.keymap = keymap,
         Err(_) => state.message = "Cannot load keymap · Default keys active · Settings F2".into(),
     }
-    if restored_view.is_err() {
+    if start == TuiStart::Default && restored_view.is_err() {
         if !state.message.is_empty() {
             state.message.push_str(" · ");
         }
@@ -151,6 +190,9 @@ pub fn run(
             .message
             .push_str("Saved view unavailable · Showing Month");
     }
+    // The first watcher sample establishes a baseline. Re-read an open
+    // review once to close the startup gap without a false "changed" warning.
+    let mut baseline = review;
     loop {
         let (screen, mut terminal) = Screen::enter()?;
         let mut redraw = true;
@@ -173,8 +215,55 @@ pub fn run(
                     .auto_refresh_unavailable()
                     .then(|| "Auto-reload unavailable · r reload".into());
                 redraw |= state.refresh_external(root, &mut vault);
+                if let super::Overlay::Workbench(panel) = &mut state.overlay {
+                    panel.changed = true;
+                    if panel.on_board() {
+                        state.workbench(super::workbench::Step::Reload, &mut vault, paths);
+                    }
+                    redraw = true;
+                }
+                if std::mem::take(&mut baseline)
+                    && matches!(state.overlay, super::Overlay::Resume(_))
+                {
+                    state.daily(super::daily::Step::Review, &mut vault, paths);
+                }
+            }
+            // Keep following today while a draft is open, but defer the move
+            // until its target is no longer being edited.
+            if state.follow_today && state.anchor.is_none() {
+                let review_open = matches!(state.overlay, super::Overlay::Resume(_));
+                let board_open =
+                    matches!(&state.overlay, super::Overlay::Workbench(panel) if panel.on_board());
+                if board_open
+                    || review_open
+                    || (state.view.uses_dates() && matches!(state.overlay, super::Overlay::None))
+                {
+                    let zone = if board_open || review_open {
+                        state.workspace_zone.unwrap_or(vault.timezone())
+                    } else {
+                        vault.timezone()
+                    };
+                    let now = chrono::Utc::now().with_timezone(&zone).date_naive();
+                    if state.day != now {
+                        state.follow_today(now);
+                        if board_open {
+                            state.workbench(super::workbench::Step::Reload, &mut vault, paths);
+                        } else if review_open {
+                            state.daily(super::daily::Step::Review, &mut vault, paths);
+                            if let super::Overlay::Resume(panel) = &mut state.overlay
+                                && panel.day != now
+                            {
+                                panel.changed = true;
+                            }
+                        }
+                        redraw = true;
+                    }
+                }
             }
             redraw |= state.poll_outline(&mut vault);
+            if let super::Overlay::Inspect(panel) = &mut state.overlay {
+                redraw |= panel.poll(&vault, paths);
+            }
             redraw |= state
                 .workflow
                 .poll(paths, state.view == View::Workflow, &mut state.message);
@@ -199,8 +288,15 @@ pub fn run(
             match state.handle(key, &vault) {
                 Action::Continue => {}
                 Action::Quit => break TerminalHandoff::Quit,
-                Action::Reload => state.reload(root, &mut vault),
+                Action::Reload => {
+                    if let Workspace::Daemon { views, .. } = &mut vault {
+                        views.forget_base();
+                    }
+                    state.reload(root, &mut vault);
+                }
                 Action::OpenSettings => state.open_settings(paths),
+                Action::Daily(step) => state.daily(step, &mut vault, paths),
+                Action::Workbench(step) => state.workbench(step, &mut vault, paths),
                 Action::Settings(command) => {
                     if let Some(palette) = state.apply_settings(command, paths, vault.timezone()) {
                         theme = theme::Theme::for_session(palette, state.no_color);

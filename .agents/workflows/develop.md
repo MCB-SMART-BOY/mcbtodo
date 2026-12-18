@@ -116,7 +116,7 @@
    adapter; keep environment and presentation diagnostics in their owning app.
    Follow `docs/README.md` to identify related documents and workflow files.
 9. For release-facing changes, preserve `mcbtodo-` crate/package naming and
-   the `mcbtodo`, `mcbtodo-daemon`, and `mcbtodo-worker` binary names. The
+   the `mcb`, `mcbtodo`, `mcbtodo-daemon`, and `mcbtodo-worker` binary names. The
    project is original software identified by its maintainer and distributed
    under Apache-2.0. Do not invent a specific author identity or canonical
    repository URL; use maintainer-provided values when available. Review

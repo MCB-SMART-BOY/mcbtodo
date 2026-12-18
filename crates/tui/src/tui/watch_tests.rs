@@ -58,6 +58,110 @@ fn rendered_text(
 
 #[cfg(target_os = "linux")]
 #[test]
+fn connected_session_shares_one_version_and_retries_a_failed_refresh() -> Result<()> {
+    use mcbtodo_protocol::{ErrorCode, Request, Response, view_rows, wire};
+    use std::os::unix::net::UnixListener;
+
+    let home = tempfile::tempdir()?;
+    let paths = WorkspacePaths::from_home(home.path().to_owned());
+    paths.initialize()?;
+    let root = paths.vault_root();
+    let day = "2026-11-20".parse()?;
+    let month = calendar::window(View::Month, day, (day, day));
+    let single = calendar::window(View::Day, day, (day, day));
+    let listener = UnixListener::bind(paths.socket_path())?;
+    let peer = thread::spawn(move || -> Result<()> {
+        let fixture = tests::fixture();
+        let graph = mcbtodo_application::project_work_unit_graph(fixture.local()).nodes;
+        let mut outline = mcbtodo_application::project_outline(fixture.local());
+        outline[0].title = "Shared title".into();
+        let full = |window| -> Result<_> {
+            Ok(view_rows(
+                graph.iter().cloned().enumerate().collect(),
+                outline.iter().cloned().enumerate().collect(),
+                Some(project_calendar(fixture.local(), window)?),
+            ))
+        };
+        let accept = |window: mcbtodo_domain::time::DateSpan, base| -> Result<_> {
+            let (mut stream, _) = listener.accept()?;
+            stream.set_read_timeout(Some(Duration::from_secs(3)))?;
+            assert_eq!(
+                wire::read::<Request>(&mut stream)?,
+                Request::Views {
+                    timezone: "UTC".into(),
+                    start: window.start(),
+                    through: window.through(),
+                    base,
+                }
+            );
+            Ok(stream)
+        };
+        let first = Id::from_u128(1);
+        let second = Id::from_u128(2);
+        wire::write_views(&mut accept(month, None)?, None, first, full(month)?)?;
+        let mut changed = outline[0].clone();
+        changed.revision = "revised".into();
+        wire::write_views(
+            &mut accept(month, Some(first))?,
+            Some(first),
+            second,
+            view_rows(vec![], vec![(0, changed)], None),
+        )?;
+        wire::write(
+            &mut accept(month, Some(second))?,
+            &Response::Error {
+                code: ErrorCode::Internal,
+                message: "No valid observation".into(),
+            },
+        )?;
+        wire::write_views(
+            &mut accept(month, Some(second))?,
+            Some(second),
+            second,
+            vec![],
+        )?;
+        wire::write_views(
+            &mut accept(single, None)?,
+            None,
+            Id::from_u128(3),
+            full(single)?,
+        )?;
+        Ok(())
+    });
+    let mut vault = session::open_workspace(&root, chrono_tz::UTC, day, &paths)?;
+    let mut state = State::new(day);
+    let screen = |state: &State, vault: &Workspace| calendar_tests::screen(state, vault, 80, 16);
+    assert!(!screen(&state, &vault).contains("error"));
+    let graph = state.graph_nodes(&vault)?;
+    assert!(!graph.is_empty());
+    let outline = vault.outline()?;
+    assert!(Arc::ptr_eq(&outline, &vault.outline_for_action()?));
+    assert_eq!(
+        picker::matches(&vault, "Shared title")?[0].id,
+        outline[0].id
+    );
+    state.refresh_external(&root, &mut vault);
+    let _ = screen(&state, &vault);
+    assert_eq!(vault.outline()?[0].revision, "revised");
+    assert_ne!(outline[0].revision, "revised");
+    assert!(Rc::ptr_eq(&graph, &state.graph_nodes(&vault)?));
+    state.refresh_external(&root, &mut vault);
+    assert!(screen(&state, &vault).contains("No valid observation"));
+    assert!(vault.outline().is_err() && state.graph_nodes(&vault).is_err());
+    state.reload(&root, &mut vault);
+    let _ = screen(&state, &vault);
+    assert_eq!(vault.outline()?[0].revision, "revised");
+    state.anchor = Some(day - Days::new(370));
+    assert!(state.agenda(&vault).is_err());
+    assert!(Rc::ptr_eq(&graph, &state.graph_nodes(&vault)?));
+    state.switch(View::Day, &vault);
+    assert!(!screen(&state, &vault).contains("error"));
+    assert_ne!(vault.outline()?[0].revision, "revised");
+    peer.join().unwrap()
+}
+
+#[cfg(target_os = "linux")]
+#[test]
 fn connected_reload_reconciles_outline_focus_without_reading_the_local_vault() -> Result<()> {
     use std::os::unix::net::UnixListener;
 
@@ -105,7 +209,7 @@ fn connected_reload_reconciles_outline_focus_without_reading_the_local_vault() -
 fn outline_keeps_input_responsive_and_discards_a_reply_after_invalidation() -> Result<()> {
     use std::{os::unix::net::UnixListener, sync::mpsc::channel};
 
-    use mcbtodo_protocol::{Request, wire};
+    use mcbtodo_protocol::{Request, view_patch, view_rows, wire};
 
     let home = tempfile::tempdir()?;
     let paths = WorkspacePaths::from_home(home.path().to_owned());
@@ -115,17 +219,21 @@ fn outline_keeps_input_responsive_and_discards_a_reply_after_invalidation() -> R
     let selected = original[1].id;
     let mut superseded = original.clone();
     superseded[1].title = "Superseded title".into();
-    let mut refreshed = original.clone();
-    refreshed[1].title = "Refreshed title".into();
-    refreshed.reverse();
+    let mut refreshed = original[1].clone();
+    refreshed.title = "Refreshed title".into();
 
-    let accept = |listener: &UnixListener| -> Result<_> {
+    let day = "2026-11-20".parse()?;
+    let window = calendar::window(View::Month, day, (day, day));
+    let accept = move |listener: &UnixListener, base| -> Result<_> {
         let (mut stream, _) = listener.accept()?;
         stream.set_read_timeout(Some(Duration::from_secs(3)))?;
         assert_eq!(
             wire::read::<Request>(&mut stream)?,
-            Request::Outline {
-                timezone: "UTC".into()
+            Request::Views {
+                timezone: "UTC".into(),
+                start: window.start(),
+                through: window.through(),
+                base,
             }
         );
         Ok(stream)
@@ -133,12 +241,29 @@ fn outline_keeps_input_responsive_and_discards_a_reply_after_invalidation() -> R
     let (started_tx, started_rx) = channel();
     let (release_tx, release_rx) = channel();
     let peer = thread::spawn(move || -> Result<()> {
-        wire::write_outline(&mut accept(&listener)?, original)?;
-        let mut stream = accept(&listener)?;
+        let first = Id::from_u128(1);
+        let full = |items: Vec<_>| {
+            view_rows(
+                vec![],
+                items.into_iter().enumerate().collect(),
+                Some(vec![]),
+            )
+        };
+        wire::write_views(&mut accept(&listener, None)?, None, first, full(original))?;
+        let mut stream = accept(&listener, Some(first))?;
         started_tx.send(())?;
         release_rx.recv_timeout(Duration::from_secs(2))?;
-        wire::write_outline(&mut stream, superseded)?;
-        wire::write_outline(&mut accept(&listener)?, refreshed)?;
+        wire::write_views(&mut stream, None, Id::from_u128(2), full(superseded))?;
+        wire::write_views(
+            &mut accept(&listener, Some(first))?,
+            Some(first),
+            Id::from_u128(3),
+            view_patch(
+                Default::default(),
+                (vec![(2, refreshed)], vec![(1, selected)], vec![2]),
+                None,
+            )?,
+        )?;
         Ok(())
     });
 
@@ -146,8 +271,8 @@ fn outline_keeps_input_responsive_and_discards_a_reply_after_invalidation() -> R
     let Workspace::Daemon { views, .. } = &mut vault else {
         unreachable!()
     };
-    views.enable_outline_loader();
-    let mut state = State::new("2026-11-20".parse()?);
+    views.enable_views(window);
+    let mut state = State::new(day);
     state.view = View::Outline;
     let wait_for_reply = |state: &mut State, vault: &mut Workspace| {
         let deadline = Instant::now() + Duration::from_secs(3);
@@ -192,7 +317,8 @@ fn outline_keeps_input_responsive_and_discards_a_reply_after_invalidation() -> R
     assert!(!loading.contains("Superseded title"), "{loading}");
     wait_for_reply(&mut state, &mut vault);
     assert_eq!(state.selected_document(&vault), Some(selected));
-    assert_ne!(state.row, 1);
+    assert_eq!(state.row, 2);
+    assert_eq!(picker::matches(&vault, "Refreshed title")?[0].id, selected);
     assert!(calendar_tests::screen(&state, &vault, 80, 12).contains("Refreshed title"));
     peer.join().unwrap()?;
     Ok(())

@@ -21,11 +21,18 @@ and `distro/`. AUR and upstream Nix recipes should pin this exact attached
 source asset. GitHub generates its automatic archives from the tagged
 tree, which includes the tracked examples and fixtures.
 
-The release-preparation workflow stages the three Linux executables, the
-systemd user unit, and the Apache-2.0 license in binary archives for x86_64
-and aarch64. It retains them and their checksums as CI artifacts. Uploading
+The release-preparation workflow stages `mcb`, `mcbtodo`, `mcbtodo-daemon`,
+`mcbtodo-worker`, the systemd user unit and the Apache-2.0 license in Linux
+archives for x86_64 and aarch64. The package smoke test runs `mcb today`,
+`next`, `show` and `why` against the extracted daemon in a temporary workspace.
+It also compares `mcb show` and `mcbtodo show` on the same workspace version.
+CI retains the archives and their checksums as artifacts. Uploading
 the reviewed source and binary assets to the matching GitHub Release is a
 separate, authorized step.
+
+The two CLI names ship together. Before installing, check whether another
+package owns `mcb` on the target system. The v0.1.0 archives predate the
+short entry point.
 
 ## crates.io
 
@@ -101,7 +108,10 @@ Distribution channel checks for `v0.1.0` are dated 2026-11-23.
   `mcbtodo-plugin`, and the read-only `mcbtodo-meros-adapter`. Include them
   in the next versioned release after the adapter's API review;
   `docs/third-party-notices.md` records the Meros dependency attribution and
-  the workspace pins `meros-core = "=0.3.0"`. The default Daemon binary links
+  the development workspace uses `../meros/crates/meros` with `runtime`.
+  A source-only archive needs the matching sibling checkout or a release
+  manifest and lockfile pointing to a published facade with this feature.
+  See [release constraints](../docs/licensing.md). The default Daemon binary links
   the adapter behind the optional `meros-graph` feature.
 - The recorded Nix evaluation passed and the build failed Cargo's
   `rust-version` check. NUR and nixpkgs remained pending before submission.

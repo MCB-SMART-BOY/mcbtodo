@@ -837,6 +837,7 @@ fn inbox_capture_and_triage_preserve_content_and_use_revisions() {
         .capture_inbox_entry(CaptureInboxEntry {
             entry: InboxEntry {
                 id: INBOX,
+                filed_work_id: None,
                 captured_at: "2026-11-20T12:00:00Z".parse().unwrap(),
                 project_id: None,
                 tags: vec!["idea".into()],

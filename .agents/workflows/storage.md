@@ -1,9 +1,39 @@
 # Storage and Persistence Workflow
 
+For [reviewed batches](../../docs/day-plans.md), run `cargo test --locked -p mcbtodo-vault reviewed::` and `bash scripts/smoke-plan-recovery.sh`. Exercise both directions and refuse divergent files before resuming a decision.
+
+For [single-work undo](../../docs/resume.md), check recovery across daemon
+restart, a changed document, a stale preview with the same current revision,
+and a dependency cycle introduced by restoring an earlier edge. Confirm
+that completion events remain available and user edits survive a refusal.
+
 Use this workflow when changing Vault persistence, SQLite state, business
 repositories, event logs, snapshots, migrations, cursors, or recovery. Storage
 interfaces must preserve business semantics and transaction guarantees rather
 than merely hide SQL behind a generic trait.
+
+## Vault plans and graphs
+
+For [batch completion](../../docs/done-batch.md), check reverse input,
+aliases, pending decisions, the exact event suffix on restart, and an
+overwritten event database. Interrupt after the first rename and after
+SQLite commit. Verify one topological fact per transition, a single postimage
+and no replay of intermediate unlocks. Measure on a temporary Btrfs Vault.
+
+For the [graph service](../../docs/meros-runtime.md), keep Vault publication
+and in-memory Store commits distinct. Test no-op and stale plans, a held
+observation across the next write, same-base readers and independent roots.
+For plans, capture the published observation under the original writer
+lock, then release it before projection. A single command can lose the
+follow-up observation after releasing the lock. Exercise the
+[local session](../../docs/daemon-submission.md) with pending writer echoes,
+external overwrites, missing coverage and no active calendar. A lost reply or failed projection must not
+trigger an automatic replay of a write. Recheck the Vault when watcher
+hints are lost. For [capture policy changes](../../docs/vault-capture.md),
+exercise lost additions, same-count renames, in-place edits, restored mtimes,
+queue saturation, topology changes and startup after an interrupted publication.
+Measure directory and file checks separately on wide and partitioned fixtures.
+Compare the committed observation with a fresh read before running a repair audit.
 
 ## Data Authority
 
@@ -37,7 +67,7 @@ not grant duplicate external execution. A late or mismatched result must not
 commit. A result lost after an external side effect must become
 `outcome_unknown` and must not be replayed automatically.
 
-Keep completion journal SQL, schema migration and SQLite snapshot validation
+Keep completion journal SQL, schema checks and SQLite snapshot validation
 in `mcbtodo-storage-sqlite`. Vault owns the writer lock, Markdown publication,
 revision comparison and the recovery decision. Use the established
 prepare, publish, commit or abort sequence and retain recovery tests in
@@ -152,8 +182,8 @@ data when making a standalone snapshot. Reject WAL-mode staged files before
 SQLite opens them. Verify byte preservation, absence of staged sidecars and
 rejection of the wrong store even when the backup manifest matches.
 Use the Daemon's version checks for snapshot validation. Verify that capture
-and restore reject unsupported schema versions before publication. Preserve
-version 0 Workflow snapshots for startup migration.
+and restore reject unsupported schema versions before publication. Reject
+version 0 Workflow snapshots and nonempty unversioned stores at startup.
 Decode every Focus session using the startup checkpoint decoder. Test a
 malformed historical timestamp in a structurally valid database with a
 matching manifest. Check that capture and restore reject it before publication
@@ -178,3 +208,35 @@ Run focused package tests, then the full workspace check and example Vault
 validation. Record database and platform prerequisites. Do not claim a remote or
 cross-device backend exists because a local interface can theoretically support
 it.
+Use the [shared inventory](../../crates/vault/src/coverage.rs) for full reads.
+Verify mixed or misplaced records fail before a snapshot can imply removals.
+Keep the [preview and rehearsal](../../docs/vault-standard.md) read-only on
+the source Vault and device state. Test both rollback and blocked switching.
+For the [graph service](../../docs/vault-stages.md), compare responses with a
+fresh Vault after local publications, external edits and mixed batches. Test
+that invalid input cannot authorize writes or replace valid reminder data.
+Check cached export bytes against a fresh export separately.
+
+Exercise [restart recovery](../../docs/recovery-daily.md) against a fresh
+load, including a same-size offline edit, damaged base and overlay, format
+change and a move across document kinds. Change the format marker whenever
+parser semantics or the typed encoding changes. Keep cache and authentication
+material outside backups. Count scanned documents separately from parser hits.
+
+For [completion](../../docs/complete-pipelines.md), verify an external edit,
+a stale revision, a busy writer and a repeat against the completion journal.
+Measure prerequisite checks independently of incremental graph maintenance.
+
+For [planning batches](../../docs/vault-plans.md), count full inventories,
+target guards, stage checks, candidate parses, graph builds and publications
+separately. Exercise process exit after the decision, a rename, directory
+sync and a second interruption during recovery. Test divergent files and
+confirm no intermediate state can drive an independent projection.
+
+For [shared views](../../docs/vault-views.md), arm the watcher before the first
+observation. Cover same-mtime overwrites, atomic saves, broken references,
+watch gaps, inventory recovery and the independent audit. Count Markdown reads,
+parses and reused publications separately. Compare every result to a fresh
+native projection. Export and standalone writers verify full coverage.
+Check open-mode inventories independently of the listener and confirm the
+single-writer mode retains target guards and falls back on known gaps.

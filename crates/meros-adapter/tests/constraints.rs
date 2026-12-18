@@ -16,7 +16,7 @@ use mcbtodo_meros_adapter::{
 };
 use mcbtodo_vault::projection::export_projection;
 use mcbtodo_vault::{CreateWorkUnit, Vault, VaultStore, WriteError};
-use meros_core::MerosError;
+use meros::MerosError;
 
 const PROJECT: &str = "10000000-0000-4000-8000-000000000001";
 const PROJECT_TWO: &str = "10000000-0000-4000-8000-000000000002";
@@ -211,7 +211,7 @@ fn meros_schema_instances_allow_duplicate_edges_but_adapter_reports_them() {
 
 #[test]
 fn schema_catalog_contains_projection_relations() {
-    let mut store = meros_core::Store::new();
+    let mut store = meros::Store::new();
     mcbtodo_meros_adapter::model::register_adapter(&mut store).unwrap();
     let keys: Vec<&str> = store.schemas().collect();
     assert!(keys.contains(&SCHEMA_REF_PROJECT));

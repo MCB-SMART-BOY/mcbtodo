@@ -97,7 +97,7 @@ session advances between clients. It captures a Task through the service and
 reads it back from the Vault. It exercises checkpoint recovery after the
 service restarts.
 
-For Cargo installation changes, verify all three binaries in the same Cargo
+For Cargo installation changes, verify all four binaries in the same Cargo
 `bin` directory. Run the installed `mcbtodo-daemon install-service` outside the
 checkout with temporary user config, verify that the unit resolves `ExecStart`
 to the installed Daemon, and verify that an existing user unit is preserved. Run
@@ -114,7 +114,7 @@ For macOS and Windows, use the CI jobs or native hosts and record which checks
 were actually executed. Missing prerequisites are evidence of an unavailable
 runtime capability, not a passing test.
 
-Compile-check all three application entry points and their tests in each native
+Compile-check all four application entry points and their tests in each native
 CLI CI job with warnings denied. Run the in-memory TUI renderer and screen model
 tests in the native macOS and Windows jobs. Exercise Settings input and
 rendering, config publication and replacement, unchanged saves, and concurrent

@@ -4,13 +4,16 @@ use std::{
     fmt,
     path::PathBuf,
     rc::Rc,
-    sync::mpsc::{self, Receiver, TryRecvError},
+    sync::{
+        Arc,
+        mpsc::{self, Receiver, TryRecvError},
+    },
     thread,
 };
 
 use anyhow::{Error, Result};
 use chrono_tz::Tz;
-use mcbtodo_client::daemon_client::{self, DeadlineContext, WriteFailure};
+use mcbtodo_client::daemon_client::{self, DeadlineContext, ViewCache, ViewUpdate, WriteFailure};
 use mcbtodo_domain::{
     CalendarItem, DependencyOperation, Id, InboxSummary, OutlineItem, WorkUnitDependencyPreview,
     time::{DateSpan, Deadline},
@@ -21,13 +24,14 @@ use mcbtodo_platform::WorkspacePaths;
 pub(super) struct DaemonViews {
     paths: WorkspacePaths,
     calendar: QueryCache<(DateSpan, Tz), CalendarItem>,
-    outline: QueryCache<Tz, OutlineItem>,
-    outline_loader: Option<RefCell<OutlineLoader>>,
+    outline: RefCell<Option<(Tz, CachedOutline)>>,
+    views: Option<RefCell<Views>>,
     inbox: QueryCache<(), InboxSummary>,
-    graph: QueryCache<Tz, super::graph::Node>,
+    graph: QueryCache<(Tz, Option<Id>), super::graph::Node>,
 }
 
 type CachedRows<T> = Result<Rc<[T]>, String>;
+type CachedOutline = Result<Arc<Vec<OutlineItem>>, String>;
 
 #[derive(Debug)]
 pub(super) struct OutlineLoading;
@@ -40,15 +44,53 @@ impl fmt::Display for OutlineLoading {
 
 impl std::error::Error for OutlineLoading {}
 
-#[derive(Default)]
-struct OutlineLoader {
+/// Keep one window. Graph, Outline and the picker share it until the next
+/// calendar query. Invalidation retains the last validated base for retries.
+struct Views {
+    window: DateSpan,
+    cache: ViewCache,
+    latest: Option<(Tz, Result<(), String>)>,
     pending: Option<OutlineRequest>,
 }
 
 struct OutlineRequest {
     timezone: Tz,
     current: bool,
-    reply: Receiver<Result<Vec<OutlineItem>, String>>,
+    reply: Receiver<Result<ViewUpdate>>,
+}
+
+impl Views {
+    fn invalidate(&mut self) {
+        self.latest = None;
+        if let Some(pending) = &mut self.pending {
+            pending.current = false;
+        }
+    }
+
+    fn cached(&self, timezone: Tz) -> Option<Result<()>> {
+        self.latest
+            .as_ref()
+            .filter(|(previous, _)| *previous == timezone)
+            .map(|(_, status)| status.clone().map_err(Error::msg))
+    }
+
+    fn finished(&mut self, timezone: Tz, status: Result<()>) -> Result<()> {
+        self.latest = Some((
+            timezone,
+            status.as_ref().map(|_| ()).map_err(|e| format!("{e:#}")),
+        ));
+        status
+    }
+
+    fn ensure(&mut self, paths: &WorkspacePaths, timezone: Tz) -> Result<()> {
+        if let Some(status) = self.cached(timezone) {
+            return status;
+        }
+        // A synchronous read for an action or another view takes precedence.
+        self.invalidate();
+        let status = daemon_client::views(paths, self.window, timezone, &mut self.cache);
+        self.finished(timezone, status)
+    }
 }
 
 pub(super) enum OutlineUpdate {
@@ -85,41 +127,58 @@ impl DaemonViews {
         Self {
             paths,
             calendar: QueryCache(RefCell::new(None)),
-            outline: QueryCache(RefCell::new(None)),
-            outline_loader: None,
+            outline: RefCell::new(None),
+            views: None,
             inbox: QueryCache(RefCell::new(None)),
             graph: QueryCache(RefCell::new(None)),
         }
     }
 
-    pub(super) fn calendar(&self, dates: DateSpan, timezone: Tz) -> Result<Rc<[CalendarItem]>> {
-        self.calendar.rows((dates, timezone), || {
-            daemon_client::calendar(&self.paths, dates, timezone)
-        })
+    pub(super) fn calendar(&self, dates: DateSpan, timezone: Tz) -> Result<Vec<CalendarItem>> {
+        if let Some(views) = &self.views {
+            // An invalid Agenda selection must not poison Outline and Graph.
+            anyhow::ensure!(
+                (dates.through() - dates.start()).num_days() < 366,
+                "expected at most 366 inclusive dates"
+            );
+            let mut views = views.borrow_mut();
+            if dates != views.window {
+                views.invalidate();
+                views.window = dates;
+            }
+            views.ensure(&self.paths, timezone)?;
+            return Ok(views.cache.calendar().to_vec());
+        }
+        Ok(self
+            .calendar
+            .rows((dates, timezone), || {
+                daemon_client::calendar(&self.paths, dates, timezone)
+            })?
+            .to_vec())
     }
 
-    pub(super) fn outline(&self, timezone: Tz) -> Result<Rc<[OutlineItem]>> {
-        let Some(loader) = &self.outline_loader else {
+    pub(super) fn outline(&self, timezone: Tz) -> Result<Arc<Vec<OutlineItem>>> {
+        let Some(views) = &self.views else {
             return self.outline_for_action(timezone);
         };
-        if let Some(rows) = self.outline.cached(&timezone) {
-            return rows;
+        let mut views = views.borrow_mut();
+        if let Some(status) = views.cached(timezone) {
+            status?;
+            return Ok(views.cache.shared_outline());
         }
-        let mut loader = loader.borrow_mut();
-        if loader.pending.is_none() {
+        if views.pending.is_none() {
             let (send, reply) = mpsc::channel();
             let paths = self.paths.clone();
+            let request = views.cache.request(timezone.name(), views.window);
             let worker = thread::Builder::new()
-                .name("mcbtodo-outline".into())
+                .name("mcbtodo-views".into())
                 .spawn(move || {
-                    let rows = daemon_client::outline(&paths, timezone)
-                        .map_err(|error| format!("{error:#}"));
-                    let _ = send.send(rows);
+                    let _ = send.send(daemon_client::fetch_views(&paths, request));
                 });
             if let Err(error) = worker {
-                return self.outline.install(timezone, Err(error.to_string()));
+                views.finished(timezone, Err(error.into()))?;
             }
-            loader.pending = Some(OutlineRequest {
+            views.pending = Some(OutlineRequest {
                 timezone,
                 current: true,
                 reply,
@@ -128,43 +187,54 @@ impl DaemonViews {
         Err(OutlineLoading.into())
     }
 
-    pub(super) fn enable_outline_loader(&mut self) {
-        self.outline_loader = Some(RefCell::default());
+    pub(super) fn enable_views(&mut self, window: DateSpan) {
+        self.views = Some(RefCell::new(Views {
+            window,
+            cache: ViewCache::default(),
+            latest: None,
+            pending: None,
+        }));
     }
 
     /// Drains the single outstanding read. Invalidated replies trigger a redraw
     /// so an active consumer can submit the replacement query.
     pub(super) fn poll_outline(&mut self, timezone: Tz) -> Option<OutlineUpdate> {
-        let loader = self.outline_loader.as_mut()?.get_mut();
-        let pending = loader.pending.as_ref()?;
+        let views = self.views.as_mut()?.get_mut();
+        let pending = views.pending.as_ref()?;
         let rows = match pending.reply.try_recv() {
             Ok(rows) => rows,
             Err(TryRecvError::Empty) => return None,
-            Err(TryRecvError::Disconnected) => Err("Outline reader disconnected".into()),
+            Err(TryRecvError::Disconnected) => Err(Error::msg("Outline reader disconnected")),
         };
-        let update = if pending.current
-            && pending.timezone == timezone
-            && self.outline.install(timezone, rows).is_ok()
-        {
-            OutlineUpdate::RowsChanged
+        let current = pending.current && pending.timezone == timezone;
+        views.pending = None;
+        if !current {
+            return Some(OutlineUpdate::Redraw);
+        }
+        let status = rows.and_then(|update| update.apply(&mut views.cache));
+        if views.finished(timezone, status).is_ok() {
+            Some(OutlineUpdate::RowsChanged)
         } else {
-            OutlineUpdate::Redraw
-        };
-        loader.pending = None;
-        Some(update)
+            Some(OutlineUpdate::Redraw)
+        }
     }
 
-    pub(super) fn outline_for_action(&self, timezone: Tz) -> Result<Rc<[OutlineItem]>> {
-        self.outline.rows(timezone, || {
-            // An explicit operation can need Outline outside the browsing views.
-            // Its fresh synchronous read supersedes the outstanding display read.
-            if let Some(loader) = &self.outline_loader
-                && let Some(pending) = &mut loader.borrow_mut().pending
-            {
-                pending.current = false;
-            }
-            daemon_client::outline(&self.paths, timezone)
-        })
+    pub(super) fn outline_for_action(&self, timezone: Tz) -> Result<Arc<Vec<OutlineItem>>> {
+        if let Some(views) = &self.views {
+            let mut views = views.borrow_mut();
+            views.ensure(&self.paths, timezone)?;
+            return Ok(views.cache.shared_outline());
+        }
+        if let Some((previous, rows)) = &*self.outline.borrow()
+            && *previous == timezone
+        {
+            return rows.clone().map_err(Error::msg);
+        }
+        let rows = daemon_client::outline(&self.paths, timezone)
+            .map(Arc::new)
+            .map_err(|e| format!("{e:#}"));
+        *self.outline.borrow_mut() = Some((timezone, rows.clone()));
+        rows.map_err(Error::msg)
     }
 
     pub(super) fn deadline_context(&self, id: Id) -> Result<DeadlineContext> {
@@ -189,8 +259,18 @@ impl DaemonViews {
     }
 
     pub(super) fn graph(&self, timezone: Tz) -> Result<Rc<[super::graph::Node]>> {
-        self.graph.rows(timezone, || {
-            daemon_client::work_unit_graph(&self.paths, timezone).map(super::graph::nodes)
+        if let Some(views) = &self.views {
+            let mut views = views.borrow_mut();
+            views.ensure(&self.paths, timezone)?;
+            return self
+                .graph
+                .rows((timezone, views.cache.graph_version()), || {
+                    Ok(super::graph::nodes(views.cache.graph()))
+                });
+        }
+        self.graph.rows((timezone, None), || {
+            daemon_client::work_unit_graph(&self.paths, timezone)
+                .map(|items| super::graph::nodes(&items))
         })
     }
 
@@ -222,15 +302,22 @@ impl DaemonViews {
         )
     }
 
+    // Explicit reload asks for an independent check, even if a filesystem
+    // notification could not be delivered.
+    pub(super) fn forget_base(&mut self) {
+        if let Some(views) = &mut self.views {
+            views.get_mut().cache = ViewCache::default();
+        }
+    }
+
     pub(super) fn invalidate(&mut self) {
         self.calendar.0.get_mut().take();
-        self.outline.0.get_mut().take();
-        if let Some(loader) = &mut self.outline_loader
-            && let Some(pending) = &mut loader.get_mut().pending
-        {
-            pending.current = false;
+        self.outline.get_mut().take();
+        if let Some(views) = &mut self.views {
+            views.get_mut().invalidate();
+        } else {
+            self.graph.0.get_mut().take();
         }
         self.inbox.0.get_mut().take();
-        self.graph.0.get_mut().take();
     }
 }

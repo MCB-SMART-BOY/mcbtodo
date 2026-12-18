@@ -2,9 +2,11 @@ mod calendar;
 mod command;
 mod creation;
 mod daemon_views;
+mod daily;
 mod deadline;
 mod deadline_io;
 mod graph;
+mod inspector;
 mod keymap;
 mod picker;
 mod proposal_review;
@@ -18,10 +20,11 @@ mod theme;
 mod time_block;
 mod timeline;
 mod watch;
+mod workbench;
 mod workflow;
 mod workspace;
 
-pub use session::{repair_config, run};
+pub use session::{TuiStart, repair_config, run};
 
 use std::{
     cell::RefCell,
@@ -29,6 +32,7 @@ use std::{
     io,
     path::{Path, PathBuf},
     rc::Rc,
+    sync::Arc,
 };
 
 use anyhow::{Context, Result};
@@ -187,6 +191,10 @@ enum Overlay {
     CreateForm(creation::Form),
     Deadline(deadline::Form),
     TimeBlock(time_block::Form),
+    Inspect(Box<inspector::Inspector>),
+    Resume(daily::Resume),
+    Workbench(Box<workbench::Panel>),
+    Daily(Box<daily::Panel>),
     GraphEdit {
         edit: graph::Edit,
         viewport: review::ReviewViewport,
@@ -228,6 +236,8 @@ enum Action {
     CreateReminder(creation::Submission),
     CreateTimeBlock(time_block::Submission),
     OpenDeadline(Id),
+    Daily(daily::Step),
+    Workbench(workbench::Step),
     RefreshDeadline,
     SetDeadline(deadline::Submission),
     SetGraphDependencies(graph::Submission),
@@ -244,6 +254,7 @@ enum Action {
 
 struct State {
     day: NaiveDate,
+    follow_today: bool,
     anchor: Option<NaiveDate>,
     view: View,
     overlay: Overlay,
@@ -259,6 +270,7 @@ struct State {
     home_view: HomeViewPolicy,
     no_color: bool,
     has_timezone_override: bool,
+    workspace_zone: Option<chrono_tz::Tz>,
     message: String,
     vault_warning: Option<String>,
 }
@@ -267,6 +279,7 @@ impl State {
     fn new(day: NaiveDate) -> Self {
         Self {
             day,
+            follow_today: false,
             anchor: None,
             view: View::Month,
             overlay: Overlay::None,
@@ -282,6 +295,7 @@ impl State {
             home_view: HomeViewPolicy::default(),
             no_color: false,
             has_timezone_override: false,
+            workspace_zone: None,
             message: String::new(),
             vault_warning: None,
         }
@@ -304,7 +318,15 @@ impl State {
         }
     }
 
+    fn follow_today(&mut self, today: NaiveDate) {
+        self.set_day(today);
+        self.follow_today = true;
+    }
+
     fn set_day(&mut self, day: NaiveDate) {
+        if self.day != day {
+            self.follow_today = false;
+        }
         if calendar::monday_of(self.day) != calendar::monday_of(day) {
             self.week_hour = 0;
         }
@@ -427,12 +449,12 @@ impl State {
     fn calendar_entries(&self, vault: &Workspace, view: View) -> Result<Vec<CalendarItem>> {
         let dates = calendar::window(view, self.day, self.selected_range());
         match vault {
-            Workspace::Daemon { timezone, views } => Ok(views.calendar(dates, *timezone)?.to_vec()),
+            Workspace::Daemon { timezone, views } => views.calendar(dates, *timezone),
             Workspace::Local(vault) => project_calendar(vault, dates),
         }
     }
 
-    fn outline_rows(&self, vault: &Workspace) -> Result<Rc<[OutlineItem]>> {
+    fn outline_rows(&self, vault: &Workspace) -> Result<Arc<Vec<OutlineItem>>> {
         vault.outline()
     }
 
@@ -466,16 +488,53 @@ impl State {
             Command::Quit => return Action::Quit,
             Command::Reload => return Action::Reload,
             Command::Edit => return Action::Edit,
+            Command::Workbench | Command::Plans => {
+                self.overlay = Overlay::None;
+                return Action::Workbench(workbench::Step::Open {
+                    plans: matches!(command, Command::Plans),
+                });
+            }
+            Command::Review => {
+                self.overlay = Overlay::None;
+                if matches!(vault, Workspace::Local(_)) {
+                    self.message = "Review needs the default daemon Vault".into();
+                } else {
+                    return Action::Daily(daily::Step::Review);
+                }
+            }
+            Command::Daily(kind, value) => {
+                self.overlay = Overlay::None;
+                if matches!(vault, Workspace::Local(_)) {
+                    self.message = "Daily edits need the default daemon Vault".into();
+                } else {
+                    return Action::Daily(daily::Step::Open(kind, value));
+                }
+            }
+            Command::Why => match self.selected_document(vault) {
+                Some(id)
+                    if matches!(
+                        self.view,
+                        View::Graph | View::Day | View::Agenda | View::Outline
+                    ) =>
+                {
+                    self.message.clear();
+                    self.overlay = Overlay::Inspect(Box::new(inspector::Inspector::new(id)));
+                }
+                _ => self.message = "Select a WorkUnit in Graph, Day, Agenda or Outline".into(),
+            },
             Command::EditDeadline => match self.selected_document(vault) {
                 Some(id) => return Action::OpenDeadline(id),
                 None => self.message = "Select a Project, Task or WorkUnit first".into(),
             },
-            Command::Today => self.set_day(
+            Command::Today => self.follow_today(
                 chrono::Utc::now()
                     .with_timezone(&vault.timezone())
                     .date_naive(),
             ),
-            Command::Date(day) => self.set_day(day),
+            Command::Date(day) => {
+                self.set_day(day);
+                self.follow_today = false;
+            }
             Command::Help => self.overlay = Overlay::Help(Default::default()),
             Command::Settings => return Action::OpenSettings,
             Command::Search(query) => self.overlay = Overlay::Picker { query, row: 0 },
@@ -614,7 +673,11 @@ impl State {
         }
         if matches!(
             self.overlay,
-            Overlay::None | Overlay::Space(_) | Overlay::Views(_) | Overlay::Help(_)
+            Overlay::None
+                | Overlay::Space(_)
+                | Overlay::Views(_)
+                | Overlay::Help(_)
+                | Overlay::Inspect(_)
         ) {
             key = self
                 .keymap
@@ -629,6 +692,50 @@ impl State {
                         self.overlay = Overlay::Space(Default::default());
                     }
                     settings::Input::Command(command) => return Settings(command),
+                }
+                return Continue;
+            }
+            Overlay::Workbench(panel) => {
+                self.message.clear();
+                if let Some(action) = panel.handle(key, &mut self.message) {
+                    return action;
+                }
+                self.overlay = Overlay::None;
+                return Continue;
+            }
+            Overlay::Resume(panel) => {
+                self.message.clear();
+                if let Some(action) = panel.handle(key) {
+                    return action;
+                }
+                self.overlay = Overlay::None;
+                return Continue;
+            }
+            Overlay::Daily(panel) => {
+                if matches!(key.code, KeyCode::Char(_) | KeyCode::Backspace) {
+                    self.message.clear();
+                }
+                if let Some(action) = panel.handle(key) {
+                    return action;
+                }
+                self.overlay = panel.close();
+                self.message.clear();
+                if matches!(self.overlay, Overlay::Workbench(_)) {
+                    return Workbench(workbench::Step::Reload);
+                }
+                return Continue;
+            }
+            Overlay::Inspect(panel) => {
+                if key.code == KeyCode::Char('s')
+                    && self.workspace_zone.is_some()
+                    && panel.schedulable().is_some()
+                {
+                    return Daily(daily::Step::Open(daily::Kind::Schedule, String::new()));
+                }
+                match panel.handle(key.code) {
+                    Some(Reload) if matches!(vault, Workspace::Daemon { .. }) => panel.invalidate(),
+                    Some(action) => return action,
+                    None => self.overlay = Overlay::None,
                 }
                 return Continue;
             }
@@ -756,6 +863,27 @@ impl State {
             }
             Overlay::Space(viewport) => {
                 match key.code {
+                    KeyCode::Char('w') if self.workspace_zone.is_some() => {
+                        return self.execute(Command::Workbench, vault);
+                    }
+                    KeyCode::Char('p') if self.workspace_zone.is_some() => {
+                        return self.execute(Command::Plans, vault);
+                    }
+                    KeyCode::Char('b') if self.workspace_zone.is_some() => {
+                        return self.execute(Command::Review, vault);
+                    }
+                    KeyCode::Char('n') => {
+                        return self
+                            .execute(Command::Daily(daily::Kind::Add, String::new()), vault);
+                    }
+                    KeyCode::Char('i') => {
+                        return self
+                            .execute(Command::Daily(daily::Kind::Capture, String::new()), vault);
+                    }
+                    KeyCode::Char('x') => {
+                        return self
+                            .execute(Command::Daily(daily::Kind::Done, String::new()), vault);
+                    }
                     KeyCode::Enter => return self.execute(Command::Settings, vault),
                     KeyCode::Char('u') => self.overlay = Overlay::Views(Default::default()),
                     KeyCode::Char('t') => self.overlay = Overlay::Time,
@@ -1001,6 +1129,7 @@ impl State {
                 };
                 return self.execute(Command::GraphDependencies(operation), vault);
             }
+            KeyCode::Enter if self.view == View::Graph => return self.execute(Command::Why, vault),
             KeyCode::Enter if matches!(self.view, View::Month | View::Day) => {
                 self.switch(View::Agenda, vault);
             }
@@ -1188,7 +1317,7 @@ impl State {
         let mut cached = self.graph_nodes.borrow_mut();
         Ok(cached
             .get_or_insert_with(|| {
-                graph::nodes(mcbtodo_application::project_work_unit_graph(vault).nodes).into()
+                graph::nodes(&mcbtodo_application::project_work_unit_graph(vault).nodes).into()
             })
             .clone())
     }
@@ -1301,6 +1430,12 @@ impl State {
     }
 
     fn restore_focus(&mut self, vault: &Workspace, preferred: Option<FocusIdentity>) {
+        if let Overlay::Resume(panel) = &mut self.overlay {
+            panel.changed = true;
+        }
+        if let Overlay::Inspect(panel) = &mut self.overlay {
+            panel.invalidate();
+        }
         self.document_id = preferred.map(FocusIdentity::document_id);
         self.sync_row(vault, preferred);
         if self.graph_selection.is_some()

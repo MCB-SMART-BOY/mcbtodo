@@ -1,4 +1,13 @@
-# Meros Stage 3 Integration Assessment
+# Meros integration
+
+For the current implementation, use [Meros Runtime](meros-runtime.md).
+The adapter now uses the sibling `meros` facade. Its `runtime` feature
+supplies one bounded owner per graph service. The sections below preserve
+the earlier registry experiments, constraints and fallback decisions.
+Historical package versions, tests and release claims apply to their
+recorded builds only.
+
+## Stage 3 assessment
 
 Assessment date: 2026-12-15. Scope: direct dependency feasibility and minimal
 prototype validation for `meros-core`, pinned exactly as `=0.3.0` in the
@@ -310,106 +319,68 @@ Proposed phases:
 
 ## 7. Production WorkUnit graph integration (2026-12-17)
 
-### Architecture and cut point
+### Process-local graph
 
-- The only production cut point is the Daemon WorkUnit graph read path:
-  `Request::WorkUnitGraph` → `Server::work_unit_graph_response()` →
-  `MerosWorkUnitGraph::query()` (or `VaultQueries::work_unit_graph()` for
-  non-Daemon callers) → `CapturedProjection` → `mcbtodo-meros-adapter` →
-  `meros-core` relation reads → owned `WorkUnitGraphNode` DTOs. IPC structures,
-  TUI/GUI shapes and Markdown formats are unchanged.
-- `mcbtodo-vault` adds `CapturedProjection` and `capture_projection(root,
-  timezone)` (plus `capture_projection_at` for deterministic observation
-  time). One verified Vault read produces both the loaded `Vault` view and the
-  canonical projection bytes; `export_projection` reuses the same capture and
-  then serializes files, preserving existing snapshot bytes. Callers never
-  combine a Vault view from one read with projection data from another.
-- `mcbtodo-application` depends optionally on `mcbtodo-meros-adapter` behind
-  the `meros-graph` feature. `VaultQueries::work_unit_graph()` uses a
-  single-shot temporary in-memory Meros Store for request-scoped application
-  callers. The Daemon holds a long-lived `MerosWorkUnitGraph` service that
-  starts a single owner thread; the thread owns `ProjectionConsumer` (a
-  non-`Sync` `BoundStore` plus identity directory) and returns only owned
-  `WorkUnitGraph`/`WorkUnitGraphQuery` values across the channel.
+The Daemon routes `Request::WorkUnitGraph` through
+[`MerosWorkUnitGraph::new`](../crates/application/src/meros_graph.rs).
+One thread owns the non-`Sync` [live store](../crates/meros-adapter/src/live.rs)
+and graph cache. IPC business commands and workflow `task.create` use the
+same [Vault session](../crates/vault/src/session.rs) through
+`Runtime::commands`. Their durable publications can be matched by exact path
+and revision. Other processes, direct CLI writes and unmatched changes are
+external to this session. A successful publication may cover several UUIDs.
+Counts include intermediate observations. The batch carries one final change
+per UUID and the matching immutable Vault.
 
-### Feature switch and fallback
+Independent reads check root, Vault identity, timezone, coverage and Markdown
+bytes. A previous observation plus the synced revisions must match an entire
+new scan. Otherwise capture needs two agreeing observations. Source changes,
+invalid observations and revision gaps invalidate incremental use. The
+writer lock precedes the session mutex. The first default-timezone `Views` request
+activates shared projections. The watcher can then provide path hints to
+the same worker. Successful writes provide parsed documents after sync.
+One typed observation feeds the graph, calendar, reminders and outline.
+The picker uses outline rows. The daemon keeps its previous reminder
+definitions if validation fails.
 
-- `meros-graph` is default-enabled on `mcbtodo-application`, `mcbtodo-daemon`
-  and `mcbtodo` (the application dependency is declared with
-  `default-features = false` in those crates so disabling works). `client` and
-  `tui` depend on the application crate without the feature. Disabling with
-  `cargo ... --no-default-features` compiles and uses the original
-  `Vault::task_graph()`/`project_work_unit_graph()` implementation.
-- An uninitialized Vault (missing `.mcbtodo-vault.json`, diagnostic
-  `missing_vault_id`), a capture/adapter/query failure, or an unavailable owner
-  thread falls back to the original Vault path without returning an error for
-  missing identity. A failed incremental update discards the old generation
-  from the service's active cache and performs a full rebuild in a fresh
-  `ProjectionConsumer` from the same validated snapshot; if that rebuild fails,
-  the query falls back to the freshly loaded Vault implementation. Stale or
-  cross-generation cache data is never used for the current graph decision.
-- Before returning a Meros graph, the application checks that the consumer's
-  vault id and record-content digest match the captured projection and that
-  the WorkUnit set/statuses agree with the captured Vault view.
+The [application worker](../crates/application/src/meros_graph/live.rs)
+uses the source revision as its base. A generation advances only when the
+live dependency projection changes. Titles come from the same Vault view.
+A deadline, priority or body edit can advance the source revision while
+leaving the Meros generation unchanged. The adapter updates statuses or sets
+of direct edges transactionally, with explicit removals. Changed completion
+flags invalidate direct dependents once per batch. After an edge edit, the worker checks the validated
+Vault order. Stable positions permit a local read of the changed Meros
+relations and updates to the corresponding reverse lists. A changed membership or order now moves surviving rows by UUID.
+The worker checks affected relations, retains the validated order and emits
+explicit removals, insertions and replacements. A changed calendar window
+is still sent in full. Individual graph requests return all nodes.
+The daemon retains one transition for multiple readers. A gap requires
+a complete response. See [publication, recovery and structural updates](vault-plans.md),
+[the four-way measurements](vault-views.md) and the
+[earlier graph measurements](vault-stages.md).
 
-### Identity and authority boundary
+### Exchange and failure handling
 
-- Vault Markdown remains the sole authority for business data; Meros is a
-  read-only derived cache with no write-back path. `TaskGraph` and Vault write
-  validation remain in use for writes and are not deleted or replaced.
-- Business UUIDs remain the external identity: `ExternalKey { vault_id, kind,
-  business_id }` maps to `DirectoryEntry { store_id, object_id, generation,
-  snapshot_id, record_digest }`. Meros `StoreId`/`ObjectId` never enter
-  Markdown, IPC or workflow configuration. Incremental updates preserve the
-  `ObjectId` of unchanged entities; full rebuilds may allocate new ids. A
-  removed business key is moved to tombstones; reappearing removes its
-  tombstone. Consumers reject a different `vault_id`, and the Daemon service
-  resets its projection when the Vault root or vault identity changes.
-- Change detection compares the canonical record-content digest from the
-  capture, not only `snapshot_id` (which also includes `observed_at`). A
-  title-only or timestamp-only change reuses the existing store generation
-  while titles come from the fresh captured Vault view; relation/status/data
-  changes apply one transactional incremental update and advance generation.
+- Exports, single-shot `VaultQueries::work_unit_graph()` and the explicit
+  `MerosWorkUnitGraph::snapshot()` comparison use the
+  [projection v1 contract](contracts/mcbtodo-projection-v1.md).
+  `CapturedProjection` pairs one checked Vault with its canonical bytes.
+  `ProjectionConsumer` retains the external identity directory, tombstones
+  and validated record digests for complete snapshots. The live graph only
+  indexes WorkUnit UUIDs, statuses and direct edges within its owning session.
+- `meros-graph` defaults on for application, daemon and CLI. Builds with
+  default features disabled use the domain graph. Missing identity or an
+  unavailable adapter can use a fresh Vault query. Invalid input, lock errors
+  and unstable capture propagate. A failed live update discards the graph
+  generation. Subsequent use starts with a full build.
+- Vault owns writes, revision checks, the DAG and completion facts.
+  Meros IDs never enter Markdown, IPC or workflow definitions. The in-memory
+  store has no persistent cache, event delivery or write-back role. The
+  December 17 build used the registry `meros-core 0.3.0`. The independent
+  Meros projection prototype continues to check the exchange contract.
 
-### L2 absorption in the existing adapter crate
-
-- The final adapter source files are `snapshot.rs`, `model.rs`, `projection.rs`,
-  `identity.rs`, `graph.rs`, `state.rs`, `constraints.rs`, `error.rs` (plus the
-  crate entry `lib.rs` and the reusable `atomic.rs` helper module).
-  `snapshot.rs` remains the single contract validator (merged with the L2
-  contract validation role); `model.rs` keeps one payload/schema registration
-  and type-key list, generic over `Store`/`BoundStore`; `identity.rs` carries
-  external keys, directory entries, tombstones and external references;
-  `projection.rs` keeps `ProjectionIndex` and adds `ProjectionConsumer` with
-  full build, idempotent replay, transactional incremental update, rollback on
-  failure, generation metadata and graph query; `state.rs` is exported by
-  `lib.rs` and currently holds only in-memory read-only generation/state
-  metadata (`GenerationSummary`, `ImportOutcome`) for the consumer. JSON/CSR
-  state persistence and recovery, durable projection caches and cross-process
-  state directories are explicitly M3 and are not implemented in `state.rs`
-  or elsewhere in M2; M2 does not persist the store. `atomic.rs` retains
-  reusable temp/sync/rename/backup file helpers for future persistence. No new
-  crate or third-party dependency was added.
-- Meros `tools/projection-prototype` remains the independent conformance
-  validation consumer for the projection contract; `mcbtodo`'s
-  `crates/meros-adapter` is the actual product integration implementation
-  embedded in the workspace.
-
-### Non-goals and limitations
-
-- Not in scope / not done: M3 JSON/CSR persistent projection cache, Vault write
-  authority migration, Meros Core changes, switching to the repository Meros
-  facade, version upgrade from `meros-core = "=0.3.0"`, task execution/scheduler
-  migration, new intermediate crate, and deleting `TaskGraph`.
-- The Daemon still captures the Vault once per graph query to detect changes
-  and obtain titles; only the Meros Store/generation is reused rather than
-  rebuilt. Incremental updates are valued for identity and transaction
-  consistency, not a promise of being faster than full build in every case.
-- Projection data does not include WorkUnit titles (contract v1), so titles
-  always come from the same captured Vault observation paired with the Meros
-  relation data.
-
-### Verified scope (2026-12-17, Linux AArch64, Rust 1.100.1)
+### Earlier M1 and M2 checks (2026-12-17, Linux AArch64, Rust 1.100.1)
 
 All commands were run from the integration worktree after M1 and M2:
 

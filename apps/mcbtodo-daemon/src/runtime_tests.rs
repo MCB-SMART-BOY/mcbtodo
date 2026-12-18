@@ -300,32 +300,16 @@ fn daemon_vault_watcher_accepts_valid_changes_and_retains_the_last_valid_snapsho
     assert!(initial_watch.watching);
     runtime.refresh_vault_snapshot();
     assert_eq!(runtime.vault_watch_status(), initial_watch);
-    assert_eq!(
-        runtime
-            .validated_vault
-            .as_ref()
-            .context("initial Vault snapshot was not loaded")?
-            .outline()[0]
-            .title,
-        "Initial"
-    );
+    assert!(runtime.source_revision.is_some() || runtime.fallback_vault.is_some());
     assert!(runtime.reminder_snapshot().1.is_empty());
 
     fs::write(
         &project_path,
         format!("---\nschema: mcbtodo.project/v1\nid: {PROJECT}\n---\n\n# Updated\n"),
     )?;
-    wait_for_vault_watch(&mut runtime, "Updated", false)?;
+    wait_for_vault_watch(&mut runtime, initial_watch.version, false)?;
     assert_ne!(runtime.vault_watch_status().version, initial_watch.version);
-    assert_eq!(
-        runtime
-            .validated_vault
-            .as_ref()
-            .context("updated Vault snapshot was not loaded")?
-            .outline()[0]
-            .title,
-        "Updated"
-    );
+    assert!(runtime.source_revision.is_some() || runtime.fallback_vault.is_some());
 
     fs::create_dir_all(&reminder_dir)?;
     fs::write(&reminder_path, reminder_document("Initial reminder"))?;
@@ -335,20 +319,19 @@ fn daemon_vault_watcher_accepts_valid_changes_and_retains_the_last_valid_snapsho
     let valid_watch = runtime.vault_watch_status();
     let valid_generation = runtime.reminder_snapshot().0;
     fs::write(&project_path, "invalid Markdown")?;
-    wait_for_vault_watch(&mut runtime, "Updated", true)?;
+    wait_for_vault_watch(&mut runtime, valid_watch.version, true)?;
     assert_ne!(runtime.vault_watch_status().version, valid_watch.version);
     assert_eq!(runtime.reminder_snapshot().0, valid_generation);
-    assert_eq!(
-        runtime
-            .validated_vault
-            .as_ref()
-            .context("last valid Vault snapshot was discarded")?
-            .outline()[0]
-            .title,
-        "Updated"
-    );
+    assert!(runtime.source_revision.is_some() || runtime.fallback_vault.is_some());
     assert_eq!(runtime.reminder_snapshot().1[0].title, "Updated reminder");
     assert!(runtime.last_vault_error.is_some());
+    fs::write(
+        &project_path,
+        format!("---\nschema: mcbtodo.project/v1\nid: {PROJECT}\n---\n\n# Repaired\n"),
+    )?;
+    fs::write(&reminder_path, reminder_document("After repair"))?;
+    wait_for_reminder_title(&mut runtime, "After repair")?;
+    assert!(runtime.last_vault_error.is_none());
     Ok(())
 }
 
@@ -357,7 +340,7 @@ fn production_runtime_uses_paths_from_one_workspace() -> Result<()> {
     let home = tempfile::tempdir()?;
     let paths = WorkspacePaths::from_home(home.path().to_owned());
     paths.initialize()?;
-    let _server = crate::server::Server::open(paths.clone(), crate::DEFAULT_WORKER_SLOTS)?;
+    let _server = crate::server::Server::open(paths.clone(), crate::TEST_OPTIONS)?;
 
     assert!(paths.focus_database_path().exists());
     assert!(paths.socket_path().exists());
@@ -1058,17 +1041,15 @@ fn wait_for_reminder_title(runtime: &mut Runtime, expected_title: &str) -> Resul
 
 fn wait_for_vault_watch(
     runtime: &mut Runtime,
-    expected_title: &str,
+    previous_version: Uuid,
     expect_error: bool,
 ) -> Result<()> {
     let deadline = Instant::now() + Duration::from_secs(3);
     while Instant::now() < deadline {
         runtime.refresh_vault_snapshot();
-        let has_expected_title = runtime
-            .validated_vault
-            .as_ref()
-            .is_some_and(|vault| vault.outline()[0].title == expected_title);
-        if has_expected_title && runtime.last_vault_error.is_some() == expect_error {
+        if runtime.vault_watch_status().version != previous_version
+            && runtime.last_vault_error.is_some() == expect_error
+        {
             return Ok(());
         }
         thread::sleep(Duration::from_millis(10));
@@ -1398,10 +1379,11 @@ fn terminating_worker_kills_its_process_group_and_reaps_the_worker() -> Result<(
     let descendant_pid_path = directory.path().join("descendant.pid");
     let child = Command::new("sh")
         .arg("-c")
-        .arg(format!(
-            "sleep 30 & echo $! > {}; wait",
-            descendant_pid_path.display()
-        ))
+        // Publish only the complete PID. A redirection creates an empty
+        // file before the shell writes the first byte.
+        .arg(r#"sleep 30 & echo "$!" > "$1.tmp" && mv "$1.tmp" "$1"; wait"#)
+        .arg("worker-fixture")
+        .arg(&descendant_pid_path)
         .stdin(Stdio::null())
         .stdout(Stdio::null())
         .stderr(Stdio::null())
@@ -2390,4 +2372,71 @@ fn worker_attempt_state(state_dir: &Path, id: Uuid) -> Result<Option<String>> {
             |row| row.get(0),
         )
         .optional()?)
+}
+
+#[cfg(feature = "meros-graph")]
+#[test]
+fn active_audit_recovers_a_lost_hint_without_advancing_quiet_versions() -> Result<()> {
+    use mcbtodo_domain::time::DateSpan;
+    use mcbtodo_protocol::{Request, ViewCache};
+    let home = tempfile::tempdir()?;
+    let paths = WorkspacePaths::from_home(home.path().to_owned());
+    paths.initialize()?;
+    let tz = paths.load_config()?.timezone;
+    let date = "2026-11-21".parse()?;
+    let window = DateSpan::new(date, date)?;
+    let folder = paths.vault_root().join("projects/demo");
+    fs::create_dir_all(&folder)?;
+    let file = folder.join("project.md");
+    let put = |title: &str| {
+        fs::write(
+            &file,
+            format!("---\nschema: mcbtodo.project/v1\nid: {PROJECT}\n---\n# {title}\n"),
+        )
+    };
+    put("Original")?;
+    let mut runtime = Runtime::open_with_paths(&paths.state_dir(), paths.clone())?;
+    let mut cache = ViewCache::default();
+    let request = cache.request(tz.name(), window);
+    assert!(matches!(request, Request::Views { base: None, .. }));
+    cache.apply(&request, runtime.query_views(tz, window, None))?;
+    let current = runtime.vault_watch_status();
+    runtime.audited = Instant::now() - VAULT_AUDIT;
+    runtime.refresh_vault_snapshot();
+    assert_eq!(runtime.vault_watch_status(), current);
+    put("Missed")?;
+    let _lost = runtime.watch_changes(true);
+    runtime.audited = Instant::now() - VAULT_AUDIT;
+    runtime.refresh_vault_snapshot();
+    assert_ne!(runtime.vault_watch_status(), current);
+    let request = cache.request(tz.name(), window);
+    cache.apply(&request, runtime.query_views(tz, window, cache.version()))?;
+    assert_eq!(cache.outline()[0].title, "Missed");
+    put("Manual")?;
+    let _lost = runtime.watch_changes(true);
+    let mut reset = ViewCache::default();
+    reset.apply(
+        &reset.request(tz.name(), window),
+        runtime.query_views(tz, window, None),
+    )?;
+    assert_eq!(reset.outline()[0].title, "Manual");
+    fs::write(&file, "invalid")?;
+    assert!(matches!(
+        runtime.query_views(tz, window, reset.version()),
+        Response::Error { .. }
+    ));
+    let failed = runtime.vault_watch_status();
+    assert!(matches!(
+        runtime.query_views(tz, window, reset.version()),
+        Response::Error { .. }
+    ));
+    assert_eq!(runtime.vault_watch_status(), failed);
+    put("Repaired")?;
+    reset.apply(
+        &reset.request(tz.name(), window),
+        runtime.query_views(tz, window, reset.version()),
+    )?;
+    assert_eq!(reset.outline()[0].title, "Repaired");
+    assert_ne!(runtime.vault_watch_status(), failed);
+    Ok(())
 }

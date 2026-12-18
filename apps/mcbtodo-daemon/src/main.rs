@@ -18,7 +18,11 @@ use clap::{Parser, Subcommand};
 use mcbtodo_platform::WorkerSlots;
 
 #[cfg(all(test, target_os = "linux"))]
-const DEFAULT_WORKER_SLOTS: u8 = WorkerSlots::MIN;
+const TEST_OPTIONS: runtime::RuntimeOptions = runtime::RuntimeOptions {
+    worker_slots: WorkerSlots::MIN,
+    #[cfg(feature = "meros-graph")]
+    managed_writes: false,
+};
 
 #[derive(Parser)]
 #[command(
@@ -33,6 +37,11 @@ struct Args {
             .range(i64::from(WorkerSlots::MIN)..=i64::from(WorkerSlots::MAX))
     )]
     worker_slots: Option<u8>,
+    /// Skip per-file checks between audits. Only use when all writes go through this daemon.
+    /// External edits can be missed until the next audit.
+    #[cfg(all(target_os = "linux", feature = "meros-graph"))]
+    #[arg(long)]
+    managed_writes: bool,
     #[command(subcommand)]
     command: Option<Command>,
 }
@@ -45,6 +54,14 @@ enum Command {
 
 #[cfg(target_os = "linux")]
 impl Args {
+    fn runtime_options(&self, paths: &mcbtodo_platform::WorkspacePaths) -> runtime::RuntimeOptions {
+        runtime::RuntimeOptions {
+            worker_slots: self.worker_limit(paths),
+            #[cfg(feature = "meros-graph")]
+            managed_writes: self.managed_writes,
+        }
+    }
+
     fn worker_limit(&self, paths: &mcbtodo_platform::WorkspacePaths) -> u8 {
         if let Some(limit) = self.worker_slots {
             return limit;
@@ -68,8 +85,8 @@ fn main() -> Result<()> {
         match args.command {
             Some(Command::InstallService) => service::install(paths.home_dir()),
             None => {
-                let worker_limit = args.worker_limit(&paths);
-                server::Server::open(paths, worker_limit)?.run()
+                let options = args.runtime_options(&paths);
+                server::Server::open(paths, options)?.run()
             }
         }
     }
@@ -84,6 +101,26 @@ fn main() -> Result<()> {
 mod tests {
     use super::*;
     use mcbtodo_platform::WorkspacePaths;
+
+    #[test]
+    fn managed_writes_require_an_explicit_flag_and_meros() -> Result<()> {
+        let managed = Args::try_parse_from(["mcbtodo-daemon", "--managed-writes"]);
+        #[cfg(feature = "meros-graph")]
+        {
+            let home = tempfile::tempdir()?;
+            let paths = WorkspacePaths::from_home(home.path().to_owned());
+            let defaults = Args::try_parse_from(["mcbtodo-daemon"])?;
+            assert!(!defaults.runtime_options(&paths).managed_writes);
+            assert!(managed?.runtime_options(&paths).managed_writes);
+            assert!(
+                Args::try_parse_from(["mcbtodo-daemon", "--managed-writes", "install-service"])
+                    .is_err()
+            );
+        }
+        #[cfg(not(feature = "meros-graph"))]
+        assert!(managed.is_err());
+        Ok(())
+    }
 
     #[test]
     fn daemon_prefers_cli_worker_slots_to_the_saved_limit() -> Result<()> {

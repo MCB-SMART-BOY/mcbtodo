@@ -124,6 +124,19 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "3ded4057c258ba199e2d26386d3af3780957ecaee6c4ef4041c6b4b8b97c0b06"
 
 [[package]]
+name = "blake3"
+version = "1.8.7"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "6d9e454fc11f76977dc803893aff6304ed33d6a26efae8696573bea74baa27ae"
+dependencies = [
+ "arrayvec",
+ "cc",
+ "cfg-if",
+ "constant_time_eq",
+ "cpufeatures 0.3.1",
+]
+
+[[package]]
 name = "block-buffer"
 version = "0.10.4"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -255,6 +268,12 @@ dependencies = [
 ]
 
 [[package]]
+name = "constant_time_eq"
+version = "0.4.2"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "3d52eff69cd5e647efe296129160853a42795992097e8af39800e1060caeea9b"
+
+[[package]]
 name = "convert_case"
 version = "0.10.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -280,6 +299,15 @@ name = "cpufeatures"
 version = "0.2.17"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "59ed5838eebb26a2bb2e58f6d5b5316989ae9d08bab10e0e6d103e656d1b0280"
+dependencies = [
+ "libc",
+]
+
+[[package]]
+name = "cpufeatures"
+version = "0.3.1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "5ca28b0ae3115b884660db4118d803791fd6756b6e88f39c0f3f7859060d7566"
 dependencies = [
  "libc",
 ]
@@ -821,6 +849,7 @@ dependencies = [
  "mcbtodo-vault",
  "mcbtodo-workflow",
  "serde",
+ "serde_json",
  "tempfile",
  "thiserror",
 ]
@@ -905,7 +934,7 @@ dependencies = [
  "chrono-tz",
  "mcbtodo-domain",
  "mcbtodo-vault",
- "meros-core",
+ "meros",
  "serde",
  "serde_json",
  "sha2",
@@ -1016,6 +1045,7 @@ name = "mcbtodo-vault"
 version = "0.1.0"
 dependencies = [
  "anyhow",
+ "blake3",
  "chrono",
  "chrono-tz",
  "hex",
@@ -1090,10 +1120,15 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "cf8baf1c55e62ffcace7a9f06f4bd9cd3f0c4beb022d3b367256b91b87513d98"
 
 [[package]]
+name = "meros"
+version = "0.2.0"
+dependencies = [
+ "meros-core",
+]
+
+[[package]]
 name = "meros-codec"
 version = "0.2.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "ca763e9a07b1d548e85823079fc2709675aa960c5ed84cddc43487969767e60a"
 dependencies = [
  "meros-derivation",
  "meros-object",
@@ -1109,8 +1144,6 @@ dependencies = [
 [[package]]
 name = "meros-codec-csr"
 version = "0.1.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "0908dbccebb481d0bfceb39ae41e36e08645bdf215481a0697af3c0c38a76d34"
 dependencies = [
  "meros-codec",
  "meros-derivation",
@@ -1126,8 +1159,6 @@ dependencies = [
 [[package]]
 name = "meros-core"
 version = "0.3.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "c19d955193fe749072329d947991f490e61c36a92db39f5f5ae552481e0bdec7"
 dependencies = [
  "meros-codec",
  "meros-codec-csr",
@@ -1149,8 +1180,6 @@ dependencies = [
 [[package]]
 name = "meros-derivation"
 version = "0.2.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "760bccb30ab39c6a89b840eb688f4aa3b06c66bdb86efabb3337a342ae636bf3"
 dependencies = [
  "meros-schema",
  "meros-types",
@@ -1159,12 +1188,9 @@ dependencies = [
 [[package]]
 name = "meros-derivation-transitive"
 version = "0.2.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "6ac0a7538d1c9304e450adbc292d33801ce195050177be7d84ad65c5fc4f0bd1"
 dependencies = [
  "meros-derivation",
  "meros-provenance",
- "meros-relation",
  "meros-schema",
  "meros-store",
  "meros-transaction",
@@ -1174,8 +1200,6 @@ dependencies = [
 [[package]]
 name = "meros-object"
 version = "0.2.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "582fb9065b08f19cdceffb9ce34acc9698e0646d933068b4c8893a32ab37a99e"
 dependencies = [
  "meros-provenance",
  "meros-types",
@@ -1184,8 +1208,6 @@ dependencies = [
 [[package]]
 name = "meros-provenance"
 version = "0.1.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "55c9c89dd93b02def11a2bd84d1fe71d4eb808c018555d03e7911383f829c014"
 dependencies = [
  "meros-types",
 ]
@@ -1193,8 +1215,6 @@ dependencies = [
 [[package]]
 name = "meros-query"
 version = "0.2.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "2f9827465c7b84842451b8c11ba724c8b08c1959479edf999b36ab9974ea79a6"
 dependencies = [
  "meros-derivation",
  "meros-object",
@@ -1209,8 +1229,6 @@ dependencies = [
 [[package]]
 name = "meros-query-indexed"
 version = "0.2.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "88fe02d0b135e3651b7fa61868132a5bee3c99f935de666bd461ab6022389275"
 dependencies = [
  "meros-object",
  "meros-query",
@@ -1224,8 +1242,6 @@ dependencies = [
 [[package]]
 name = "meros-relation"
 version = "0.2.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "bb7dcc1cfc5265b5788aedb4fc429a45bd303e177504b3431aa991148c8172e4"
 dependencies = [
  "meros-object",
  "meros-provenance",
@@ -1236,8 +1252,6 @@ dependencies = [
 [[package]]
 name = "meros-schema"
 version = "0.2.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "c0326020c19529c0367293b75576df6b1f6da65acb1f5912d458187e12fa0b43"
 dependencies = [
  "meros-object",
  "meros-types",
@@ -1246,8 +1260,6 @@ dependencies = [
 [[package]]
 name = "meros-scope"
 version = "0.4.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "a0874e71afb1a71fee79343878e8f36a4f598881461fcab0d06b5750487a9b37"
 dependencies = [
  "meros-object",
  "meros-provenance",
@@ -1257,8 +1269,6 @@ dependencies = [
 [[package]]
 name = "meros-store"
 version = "0.3.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "c23706b576baf02968a57969b20a8fc16448a3eaf0a9496ab2447c9af7448373"
 dependencies = [
  "meros-derivation",
  "meros-object",
@@ -1272,8 +1282,6 @@ dependencies = [
 [[package]]
 name = "meros-store-memory"
 version = "0.3.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "f53e09a3f95c6896fc4c061916322c733607737b282a70383dc063b6ec5a8beb"
 dependencies = [
  "meros-codec",
  "meros-derivation",
@@ -1291,8 +1299,6 @@ dependencies = [
 [[package]]
 name = "meros-transaction"
 version = "0.2.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "576801be4e0b88290ddf1b55b3c860ac1f40498e16ec6e337b63a8eb212438df"
 dependencies = [
  "meros-derivation",
  "meros-object",
@@ -1307,8 +1313,6 @@ dependencies = [
 [[package]]
 name = "meros-types"
 version = "0.2.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "1d1264e061530d9f6e62a6669d9fe552e62049fd9f5cf292b33f857e66fbbc26"
 
 [[package]]
 name = "mio"
@@ -1738,7 +1742,7 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "a7507d819769d01a365ab707794a4084392c824f54a7a6a7862f8c3d0892b283"
 dependencies = [
  "cfg-if",
- "cpufeatures",
+ "cpufeatures 0.2.17",
  "digest",
 ]
 

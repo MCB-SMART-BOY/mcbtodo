@@ -40,6 +40,7 @@ rustPlatform.buildRustPackage {
   cargoBuildFlags = [
     "--locked"
     "--workspace"
+    "--bin=mcb"
     "--bin=mcbtodo"
     "--bin=mcbtodo-daemon"
     "--bin=mcbtodo-worker"
@@ -50,6 +51,7 @@ rustPlatform.buildRustPackage {
   doCheck = false;
 
   postInstall = ''
+    test -x "$out/bin/mcb"
     install -Dm644 "${source}/LICENSE" \
       "$out/share/licenses/mcbtodo/LICENSE"
     install -Dm644 \

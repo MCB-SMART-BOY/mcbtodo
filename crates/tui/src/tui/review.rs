@@ -174,7 +174,7 @@ impl ReviewViewport {
         text: &str,
         theme: Theme,
     ) {
-        let content = if area.width >= 5 && area.height >= 3 {
+        let content = if !title.is_empty() && area.width >= 5 && area.height >= 3 {
             let panel = theme.panel(title);
             let content = panel.inner(area);
             frame.render_widget(panel, area);

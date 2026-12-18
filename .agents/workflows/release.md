@@ -4,6 +4,11 @@ This workflow prepares and verifies release inputs. It does not publish
 packages or create a public GitHub Release. The project license is Apache-2.0;
 see the root `LICENSE`.
 
+Development resolves the adjacent Meros facade. Keep both checkout
+revisions in the release evidence. Cargo omits external path dependencies
+when normalizing archives. The registry facade must provide the required
+`runtime` feature and APIs for the full extraction and dry-run checks below.
+
 1. Confirm the intended version, release scope, target platforms, and package
    set. Publishable packages use the `mcbtodo-` prefix, with `mcbtodo` as the
    CLI package name. Exclude repository-only `mcbtodo-xtask` from crates.io
@@ -39,10 +44,13 @@ see the root `LICENSE`.
 5. Inspect the custom source tarball produced by
    `distro/release/create-source-archive.sh` and both CI-built Linux binary
    archives. Verify the source tarball's tagged inputs and the binary
-   archives' architecture labels, three executables, and systemd user unit.
+   archives' architecture labels, four executables, and systemd user unit.
    Check SHA-256 sidecars and compare the included `LICENSE` files with the
    tagged repository copy. Review sandbox smoke results for the extracted
-   binaries. System installation and long-term reliability require
+   binaries. For a local sandbox smoke test, extract into a private directory
+   under the user's home. The test builds a plugin alongside the binaries
+   and rejects group or world writable ancestors such as `/tmp`.
+   System installation and long-term reliability require
    separate evidence.
 6. Check AUR and upstream Nix recipes against the exact custom source asset
    from the matching GitHub Release before submitting changes. Review the

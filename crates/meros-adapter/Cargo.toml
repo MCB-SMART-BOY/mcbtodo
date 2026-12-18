@@ -6,14 +6,14 @@ edition.workspace = true
 rust-version.workspace = true
 publish.workspace = true
 license.workspace = true
-description = "Experimental read-only Meros adapter for mcbtodo projection snapshots and task graph parity checks."
+description = "Meros facade adapter for live mcbtodo dependency graphs and read-only projection snapshots."
 documentation = "https://docs.rs/mcbtodo-meros-adapter"
 
 [lints]
 workspace = true
 
 [dependencies]
-meros-core.workspace = true
+meros.workspace = true
 serde.workspace = true
 serde_json.workspace = true
 sha2.workspace = true

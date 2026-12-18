@@ -23,7 +23,7 @@ use chrono::{DateTime, FixedOffset, NaiveDate};
 use chrono_tz::Tz;
 use mcbtodo_domain::{
     Availability, CalendarEvent, EvidenceRef, Id, InboxEntry, Project, Task, TaskGraph, TimeBlock,
-    WorkUnit, WorkflowRevisionHash,
+    WorkSummary, WorkUnit, WorkflowRevisionHash,
     recurrence::{Reminder, ReminderSchedule},
     time::{DateSpan, DateTimeSpan, Deadline, Span, ZonedMoment},
 };
@@ -43,6 +43,28 @@ pub use graph_diff::{Draft as WorkUnitGraphDraft, Edge as GraphEdge, GraphDiff, 
 
 pub const MAX_TITLE_CHARS: usize = 200;
 pub const MAX_BODY_BYTES: usize = 16 * 1024;
+/// Summary of a verified WorkUnit in this Vault.
+pub fn work_summary(vault: &Vault, id: Id) -> WorkSummary {
+    let doc = vault.work_unit(id).expect("verified work unit");
+    let unit = &doc.data;
+    let title = |id| {
+        vault
+            .outline_entry(id)
+            .expect("verified parent")
+            .0
+            .title
+            .to_owned()
+    };
+    WorkSummary {
+        id,
+        title: doc.title.clone(),
+        status: unit.status,
+        project: title(unit.project_id),
+        task: title(unit.parent_task_id),
+        blocked: vault.task_graph().blocked(id),
+        deadline: unit.deadline,
+    }
+}
 
 /// Transport-neutral event data accepted by the atomic calendar import use case.
 #[derive(Debug)]
@@ -96,6 +118,7 @@ pub struct VaultCommands {
     root: PathBuf,
     timezone: Tz,
     completion_origin: Option<Id>,
+    session: Option<mcbtodo_vault::VaultSession>,
 }
 
 impl VaultCommands {
@@ -104,6 +127,15 @@ impl VaultCommands {
             root: root.as_ref().to_owned(),
             timezone,
             completion_origin: None,
+            session: None,
+        }
+    }
+
+    fn store(&self) -> VaultStore {
+        let store = VaultStore::new(&self.root, self.timezone);
+        match &self.session {
+            Some(session) => store.with_session(session.clone()),
+            None => store,
         }
     }
 
@@ -122,7 +154,7 @@ impl VaultCommands {
         body: String,
     ) -> Result<PersistedDocument, WriteError> {
         validate_markdown(&title, &body).map_err(WriteError::InvalidDocument)?;
-        VaultStore::new(&self.root, self.timezone).create_project(CreateProject {
+        self.store().create_project(CreateProject {
             project,
             slug,
             title,
@@ -137,7 +169,7 @@ impl VaultCommands {
         plan: ProjectPlan,
         title: String,
     ) -> Result<PersistedDocument, WriteError> {
-        VaultStore::new(&self.root, self.timezone).create_project(plan.draft(id, title)?)
+        self.store().create_project(plan.draft(id, title)?)
     }
 
     /// Publishes the same Project without waiting for the writer lock.
@@ -147,7 +179,7 @@ impl VaultCommands {
         plan: ProjectPlan,
         title: String,
     ) -> Result<PersistedDocument, WriteError> {
-        VaultStore::new(&self.root, self.timezone).try_create_project(plan.draft(id, title)?)
+        self.store().try_create_project(plan.draft(id, title)?)
     }
 
     /// Creates a CalendarEvent after applying the shared Markdown policy.
@@ -158,7 +190,8 @@ impl VaultCommands {
         body: String,
     ) -> Result<PersistedDocument, WriteError> {
         validate_markdown(&title, &body).map_err(WriteError::InvalidDocument)?;
-        VaultStore::new(&self.root, self.timezone).create_event(CreateEvent { event, title, body })
+        self.store()
+            .create_event(CreateEvent { event, title, body })
     }
 
     /// Creates the busy, non-recurring all-day event offered by the quick-create form.
@@ -179,7 +212,7 @@ impl VaultCommands {
         title: String,
     ) -> Result<PersistedDocument, WriteError> {
         validate_markdown(&title, "").map_err(WriteError::InvalidDocument)?;
-        VaultStore::new(&self.root, self.timezone).try_create_event(CreateEvent {
+        self.store().try_create_event(CreateEvent {
             event: all_day_event(id, span),
             title,
             body: String::new(),
@@ -203,7 +236,7 @@ impl VaultCommands {
                 body: draft.body,
             });
         }
-        VaultStore::new(&self.root, self.timezone).create_events_atomic(requests)
+        self.store().create_events_atomic(requests)
     }
 
     /// Materializes recurring Task dates using the caller's observed template revision.
@@ -216,13 +249,12 @@ impl VaultCommands {
         window: DateSpan,
         expected_revision: Revision,
     ) -> Result<Vec<Id>, WriteError> {
-        VaultStore::new(&self.root, self.timezone).materialize_task_occurrences(
-            MaterializeTaskOccurrences {
+        self.store()
+            .materialize_task_occurrences(MaterializeTaskOccurrences {
                 template_id,
                 window,
                 expected_revision,
-            },
-        )
+            })
     }
 
     /// Publishes an approved WorkUnit graph diff after revalidating the review payload.
@@ -262,7 +294,7 @@ impl VaultCommands {
                 body: entry.body.clone(),
             })
             .collect();
-        VaultStore::new(&self.root, self.timezone).add_work_unit_graph(AddWorkUnitGraph {
+        self.store().add_work_unit_graph(AddWorkUnitGraph {
             project_id: diff.project_id,
             task_id: diff.task_id,
             expected_task: expected_task_revision,
@@ -270,6 +302,23 @@ impl VaultCommands {
             units,
         })?;
         Ok(ids)
+    }
+
+    /// Publish one reviewed planning decision against one locked snapshot.
+    pub fn apply_plan(
+        &self,
+        edits: Vec<mcbtodo_vault::PlanEdit>,
+    ) -> Result<mcbtodo_vault::PlanResult, WriteError> {
+        self.store().apply_plan(edits)
+    }
+
+    /// For immediate commands only. An editor must supply its prior revision.
+    pub fn set_current_deadline(
+        &self,
+        id: Id,
+        deadline: Option<Deadline>,
+    ) -> Result<PersistedDocument, WriteError> {
+        self.store().set_current_deadline(id, deadline)
     }
 
     /// Sets or clears a deadline using the revision observed by the caller.
@@ -281,7 +330,7 @@ impl VaultCommands {
         deadline: Option<Deadline>,
         expected_revision: Revision,
     ) -> Result<PersistedDocument, WriteError> {
-        VaultStore::new(&self.root, self.timezone).set_deadline(SetDeadline {
+        self.store().set_deadline(SetDeadline {
             id,
             deadline,
             expected_revision,
@@ -295,7 +344,7 @@ impl VaultCommands {
         deadline: Option<Deadline>,
         expected_digest: &str,
     ) -> Result<PersistedDocument, WriteError> {
-        VaultStore::new(&self.root, self.timezone).try_set_deadline(id, deadline, expected_digest)
+        self.store().try_set_deadline(id, deadline, expected_digest)
     }
 
     /// Captures a Task under its Project using the caller's observed revision.
@@ -307,12 +356,25 @@ impl VaultCommands {
         expected_revision: Revision,
     ) -> Result<PersistedDocument, WriteError> {
         validate_markdown(&title, &body).map_err(WriteError::InvalidDocument)?;
-        VaultStore::new(&self.root, self.timezone).capture_task(CaptureTask {
+        self.store().capture_task(CaptureTask {
             task,
             title,
             body,
             expected_revision,
         })
+    }
+
+    /// A workflow has no reviewed Project snapshot. Bind it to the current
+    /// Project revision under the Vault writer lock and recheck at publication.
+    pub fn try_capture_current_task(
+        &self,
+        id: Id,
+        project_id: Id,
+        title: &str,
+    ) -> Result<PersistedDocument, WriteError> {
+        validate_markdown(title, "").map_err(WriteError::InvalidDocument)?;
+        self.store()
+            .try_capture_current_task(Task::new(id, project_id), title)
     }
 
     /// Captures a title-only Task from a remote snapshot without waiting for the writer lock.
@@ -324,12 +386,8 @@ impl VaultCommands {
         project_revision: &str,
     ) -> Result<PersistedDocument, WriteError> {
         validate_markdown(title, "").map_err(WriteError::InvalidDocument)?;
-        VaultStore::new(&self.root, self.timezone).try_capture_task(
-            Task::new(id, project_id),
-            title,
-            "",
-            project_revision,
-        )
+        self.store()
+            .try_capture_task(Task::new(id, project_id), title, "", project_revision)
     }
 
     /// Captures an unclassified item after applying the shared Markdown policy.
@@ -340,11 +398,8 @@ impl VaultCommands {
         body: String,
     ) -> Result<PersistedDocument, WriteError> {
         validate_markdown(&title, &body).map_err(WriteError::InvalidDocument)?;
-        VaultStore::new(&self.root, self.timezone).capture_inbox_entry(CaptureInboxEntry {
-            entry,
-            title,
-            body,
-        })
+        self.store()
+            .capture_inbox_entry(CaptureInboxEntry { entry, title, body })
     }
 
     /// Creates a WorkUnit after applying the shared Markdown policy.
@@ -359,7 +414,7 @@ impl VaultCommands {
         expected_revision: Revision,
     ) -> Result<PersistedDocument, WriteError> {
         validate_markdown(&title, &body).map_err(WriteError::InvalidDocument)?;
-        VaultStore::new(&self.root, self.timezone).create_work_unit(CreateWorkUnit {
+        self.store().create_work_unit(CreateWorkUnit {
             unit,
             title,
             body,
@@ -384,7 +439,7 @@ impl VaultCommands {
             validate_evidence(context.workflow_revision.as_ref(), evidence)
                 .map_err(CompleteWorkUnitError::InvalidEvidence)?;
         }
-        let mut store = VaultStore::new(&self.root, self.timezone);
+        let mut store = self.store();
         if let Some(origin) = self.completion_origin {
             store = store.with_completion_origin(origin);
         }
@@ -408,7 +463,7 @@ impl VaultCommands {
         workflow_revision: WorkflowRevisionHash,
         expected_revision: Revision,
     ) -> Result<PersistedDocument, WriteError> {
-        VaultStore::new(&self.root, self.timezone).bind_workflow(BindWorkflow {
+        self.store().bind_workflow(BindWorkflow {
             work_unit_id,
             workflow_revision,
             expected_revision,
@@ -425,7 +480,7 @@ impl VaultCommands {
         availability: Availability,
         expected_revision: Revision,
     ) -> Result<PersistedDocument, WriteError> {
-        VaultStore::new(&self.root, self.timezone).create_time_block(CreateTimeBlock {
+        self.store().create_time_block(CreateTimeBlock {
             work_unit_id,
             block: self.time_block(start, end, availability)?,
             expected_revision,
@@ -440,7 +495,7 @@ impl VaultCommands {
         end: DateTime<FixedOffset>,
         work_unit_revision: &str,
     ) -> Result<PersistedDocument, WriteError> {
-        VaultStore::new(&self.root, self.timezone).try_create_time_block(
+        self.store().try_create_time_block(
             work_unit_id,
             self.time_block(start, end, Availability::Busy)?,
             work_unit_revision,
@@ -470,7 +525,7 @@ impl VaultCommands {
         title: String,
         body: String,
     ) -> Result<PersistedDocument, WriteError> {
-        VaultStore::new(&self.root, self.timezone)
+        self.store()
             .create_reminder(reminder_draft(id, target_id, schedule, title, body)?)
     }
 
@@ -485,7 +540,7 @@ impl VaultCommands {
     ) -> Result<PersistedDocument, WriteError> {
         let at = ZonedMoment::new(at, self.timezone)
             .map_err(|error| WriteError::InvalidDocument(error.into()))?;
-        VaultStore::new(&self.root, self.timezone).try_create_reminder(reminder_draft(
+        self.store().try_create_reminder(reminder_draft(
             id,
             target_id,
             ReminderSchedule::Once { at },
@@ -503,13 +558,12 @@ impl VaultCommands {
         depends_on: Vec<Id>,
         expected_revision: Revision,
     ) -> Result<PersistedDocument, WriteError> {
-        VaultStore::new(&self.root, self.timezone).set_work_unit_dependencies(
-            SetWorkUnitDependencies {
+        self.store()
+            .set_work_unit_dependencies(SetWorkUnitDependencies {
                 work_unit_id,
                 depends_on,
                 expected_revision,
-            },
-        )
+            })
     }
 
     /// Replaces prerequisites without waiting for a competing Vault writer.
@@ -519,11 +573,8 @@ impl VaultCommands {
         depends_on: Vec<Id>,
         expected_digest: &str,
     ) -> Result<PersistedDocument, WriteError> {
-        VaultStore::new(&self.root, self.timezone).try_set_work_unit_dependencies(
-            work_unit_id,
-            depends_on,
-            expected_digest,
-        )
+        self.store()
+            .try_set_work_unit_dependencies(work_unit_id, depends_on, expected_digest)
     }
 
     /// Assigns a captured Inbox entry to an existing Project without losing its content.
@@ -535,7 +586,7 @@ impl VaultCommands {
         project_id: Id,
         expected_revision: Revision,
     ) -> Result<PersistedDocument, WriteError> {
-        VaultStore::new(&self.root, self.timezone).triage_inbox_entry(TriageInboxEntry {
+        self.store().triage_inbox_entry(TriageInboxEntry {
             id,
             project_id,
             expected_revision,
@@ -549,11 +600,8 @@ impl VaultCommands {
         project_id: Id,
         expected_digest: &str,
     ) -> Result<PersistedDocument, WriteError> {
-        VaultStore::new(&self.root, self.timezone).try_triage_inbox_entry(
-            id,
-            project_id,
-            expected_digest,
-        )
+        self.store()
+            .try_triage_inbox_entry(id, project_id, expected_digest)
     }
 }
 
@@ -1191,6 +1239,7 @@ impl VaultQueries {
     pub fn work_unit_graph_with_source(&self) -> Result<(WorkUnitGraph, WorkUnitGraphSource)> {
         match meros_graph::query_work_unit_graph_once(&self.root, self.timezone) {
             Ok(graph) => Ok((graph, WorkUnitGraphSource::Meros)),
+            Err(error) if error.requires_failure() => Err(error.into()),
             Err(_) => Ok((
                 project_work_unit_graph(&self.snapshot()?),
                 WorkUnitGraphSource::VaultFallback,
@@ -1244,29 +1293,25 @@ impl VaultQueries {
 /// This is also used by the TUI when it already holds the current Vault
 /// snapshot, avoiding a second disk load while keeping graph semantics shared.
 pub fn project_work_unit_graph(vault: &Vault) -> WorkUnitGraph {
-    let mut prerequisites = std::collections::BTreeMap::<Id, Vec<Id>>::new();
-    let mut dependents = std::collections::BTreeMap::<Id, Vec<Id>>::new();
-    for (prerequisite, dependent) in vault.task_graph().edges() {
-        dependents.entry(prerequisite).or_default().push(dependent);
-        prerequisites
-            .entry(dependent)
-            .or_default()
-            .push(prerequisite);
-    }
-
+    let graph = vault.task_graph();
     WorkUnitGraph {
-        nodes: vault
-            .task_graph()
+        nodes: graph
             .order()
             .iter()
             .map(|&id| {
                 let document = vault.work_unit(id).expect("validated graph unit exists");
                 WorkUnitGraphNode {
                     id,
+                    status: document.data.status,
                     title: document.title.clone(),
-                    blocked: vault.task_graph().blocked(id),
-                    prerequisites: prerequisites.remove(&id).unwrap_or_default(),
-                    dependents: dependents.remove(&id).unwrap_or_default(),
+                    blocked: graph.blocked(id),
+                    prerequisites: graph
+                        .prerequisites(id)
+                        .expect("ordered unit")
+                        .iter()
+                        .copied()
+                        .collect(),
+                    dependents: graph.dependents(id).to_vec(),
                 }
             })
             .collect(),
@@ -1837,6 +1882,7 @@ mod tests {
         let id = Id::new_v4();
         let entry = InboxEntry {
             id,
+            filed_work_id: None,
             captured_at: chrono::Utc::now(),
             project_id: None,
             tags: vec!["idea".into()],
@@ -2235,6 +2281,7 @@ mod tests {
             .capture_inbox_entry(CaptureInboxEntry {
                 entry: InboxEntry {
                     id: inbox_id,
+                    filed_work_id: None,
                     captured_at: chrono::Utc::now(),
                     project_id: None,
                     tags: vec!["review".into()],
@@ -2333,6 +2380,7 @@ mod tests {
             .capture_inbox_entry(
                 InboxEntry {
                     id: inbox_id,
+                    filed_work_id: None,
                     captured_at: chrono::Utc::now(),
                     project_id: None,
                     tags: Vec::new(),
@@ -2366,6 +2414,7 @@ mod tests {
             .capture_inbox_entry(
                 InboxEntry {
                     id: inbox_id,
+                    filed_work_id: None,
                     captured_at: chrono::Utc::now(),
                     project_id: None,
                     tags: Vec::new(),
@@ -2550,6 +2599,7 @@ mod tests {
             .capture_inbox_entry(
                 InboxEntry {
                     id,
+                    filed_work_id: None,
                     captured_at: chrono::Utc::now(),
                     project_id: None,
                     tags: vec!["idea".into()],

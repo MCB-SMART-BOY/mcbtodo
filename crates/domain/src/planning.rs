@@ -1,0 +1,119 @@
+//! Shared day-planning protocol. Saving a draft never publishes its edits.
+use crate::{CalendarItem, Edit, Id, ReviewItem, WorkSummary};
+use chrono::NaiveDate;
+use serde::{Deserialize, Serialize};
+use std::collections::BTreeMap;
+
+pub const MAX_PLAN_ROWS: usize = 24;
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "action", rename_all = "snake_case", deny_unknown_fields)]
+pub enum PlanRequest {
+    Draft {
+        source: String,
+        edits: Vec<Edit>,
+    },
+    Show {
+        id: Id,
+    },
+    Revise {
+        id: Id,
+        proof: String,
+        rows: Vec<PlanChoice>,
+    },
+    Apply {
+        id: Id,
+        proof: String,
+    },
+    Undo {
+        id: Id,
+        proof: String,
+    },
+    List,
+    Workbench {
+        date: NaiveDate,
+    },
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "kind", content = "data", rename_all = "snake_case")]
+pub enum PlanResponse {
+    Plan(Box<DayPlan>),
+    Plans(Vec<PlanSummary>),
+    Workbench(Box<Workbench>),
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum PlanStatus {
+    Draft,
+    Applied,
+    Undone,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct PlanChoice {
+    pub selected: bool,
+    pub edit: Edit,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct PlanRow {
+    pub id: Id,
+    pub title: String,
+    pub selected: bool,
+    pub edit: Edit,
+    pub before: String,
+    pub after: String,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct DayPlan {
+    pub id: Id,
+    pub source: String,
+    pub status: PlanStatus,
+    pub proof: String,
+    pub rows: Vec<PlanRow>,
+    pub conflicts: Vec<String>,
+    pub issues: Vec<String>,
+}
+
+impl DayPlan {
+    pub fn choices(&self) -> Vec<PlanChoice> {
+        self.rows
+            .iter()
+            .map(|row| PlanChoice {
+                selected: row.selected,
+                edit: row.edit.clone(),
+            })
+            .collect()
+    }
+    pub fn summary(&self) -> PlanSummary {
+        PlanSummary {
+            id: self.id,
+            source: self.source.clone(),
+            status: self.status,
+            selected: self.rows.iter().filter(|r| r.selected).count(),
+            total: self.rows.len(),
+        }
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct PlanSummary {
+    pub id: Id,
+    pub source: String,
+    pub status: PlanStatus,
+    pub selected: usize,
+    pub total: usize,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Workbench {
+    pub date: NaiveDate,
+    pub pending: Vec<ReviewItem>,
+    pub ready: Vec<WorkSummary>,
+    pub timeline: Vec<CalendarItem>,
+    pub revisions: BTreeMap<Id, String>,
+}

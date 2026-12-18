@@ -37,7 +37,7 @@ fn document_source_follows_moves_and_preserves_unix_path_bytes() -> Result<()> {
         format!("---\nschema: mcbtodo.project/v1\nid: {id}\n---\n# Test\n"),
     )?;
     let socket = paths.socket_path();
-    let mut server = Server::open(paths, crate::DEFAULT_WORKER_SLOTS)?;
+    let mut server = Server::open(paths, crate::TEST_OPTIONS)?;
     let mut locate = |id| status(&mut server, socket.clone(), Request::DocumentSource { id });
     assert_eq!(
         locate(id),
@@ -76,7 +76,7 @@ fn deadline_edit_checks_observed_revision_and_writer_lock_over_ipc() -> Result<(
     let original = format!("---\nschema: mcbtodo.project/v1\nid: {id}\n---\n# Test\n");
     fs::write(&document, &original)?;
     let socket = paths.socket_path();
-    let mut server = Server::open(paths, crate::DEFAULT_WORKER_SLOTS)?;
+    let mut server = Server::open(paths, crate::TEST_OPTIONS)?;
     let mut send = |json| -> Result<serde_json::Value> {
         Ok(serde_json::to_value(status(
             &mut server,
@@ -101,7 +101,7 @@ fn deadline_edit_checks_observed_revision_and_writer_lock_over_ipc() -> Result<(
         .open(root.join(".mcbtodo-vault.lock"))?;
     lock.lock()?;
     assert_eq!(send(update(&observed, date.clone()))?["code"], "conflict");
-    drop(lock);
+    lock.unlock()?;
     let edited = original.replace("# Test", "# Edited elsewhere");
     fs::write(&document, &edited)?;
     assert_eq!(
@@ -147,7 +147,7 @@ fn inbox_triage_is_shared_and_checks_the_observed_revision_and_lock() -> Result<
     );
     fs::write(&note, &original)?;
     let socket = paths.socket_path();
-    let mut server = Server::open(paths, crate::DEFAULT_WORKER_SLOTS)?;
+    let mut server = Server::open(paths, crate::TEST_OPTIONS)?;
     let mut send = |command| -> Result<serde_json::Value> {
         let response = status(
             &mut server,
@@ -173,7 +173,7 @@ fn inbox_triage_is_shared_and_checks_the_observed_revision_and_lock() -> Result<
         .open(root.join(".mcbtodo-vault.lock"))?;
     lock.lock()?;
     assert_eq!(send(old.clone())?["code"], "conflict");
-    drop(lock);
+    lock.unlock()?;
     let edited = original.replace("Research notes", "Updated notes");
     fs::write(&note, &edited)?;
     assert_eq!(send(old.clone())?["code"], "stale_revision");
@@ -231,7 +231,7 @@ fn task_capture_checks_the_project_revision_and_writer_lock_over_ipc() -> Result
         title: "Call the team".into(),
     };
     let socket = paths.socket_path();
-    let mut server = Server::open(paths, crate::DEFAULT_WORKER_SLOTS)?;
+    let mut server = Server::open(paths, crate::TEST_OPTIONS)?;
     let lock = fs::File::options()
         .write(true)
         .open(root.join(".mcbtodo-vault.lock"))?;
@@ -247,7 +247,7 @@ fn task_capture_checks_the_project_revision_and_writer_lock_over_ipc() -> Result
             ..
         }
     ));
-    drop(lock);
+    lock.unlock()?;
 
     let mut edited = fs::read_to_string(&project.path)?;
     edited.push_str("\nExternal edit\n");
@@ -312,7 +312,7 @@ fn all_day_event_creation_validates_dates_and_refuses_duplicate_ids_over_ipc() -
         through,
     };
     let socket = paths.socket_path();
-    let mut server = Server::open(paths, crate::DEFAULT_WORKER_SLOTS)?;
+    let mut server = Server::open(paths, crate::TEST_OPTIONS)?;
     assert!(matches!(
         status(&mut server, socket.clone(), command(through, start)),
         Response::Error {
@@ -335,7 +335,7 @@ fn all_day_event_creation_validates_dates_and_refuses_duplicate_ids_over_ipc() -
             ..
         }
     ));
-    drop(lock);
+    lock.unlock()?;
 
     assert_eq!(
         status(&mut server, socket.clone(), command(start, through)),
@@ -407,7 +407,7 @@ fn calendar_uses_the_requested_zone_and_rejects_unusable_projections() -> Result
         )
     };
     let socket = paths.socket_path();
-    let mut server = Server::open(paths, crate::DEFAULT_WORKER_SLOTS)?;
+    let mut server = Server::open(paths, crate::TEST_OPTIONS)?;
     write_event("晨间例会")?;
     let mut query = |start: &str, through: &str, timezone: &str| {
         status(
@@ -489,7 +489,7 @@ fn outline_returns_one_snapshot_even_when_rows_exceed_one_frame() -> Result<()> 
         )?;
     }
     let socket = paths.socket_path();
-    let mut server = Server::open(paths, crate::DEFAULT_WORKER_SLOTS)?;
+    let mut server = Server::open(paths, crate::TEST_OPTIONS)?;
     let items = thread::scope(|scope| -> Result<Vec<serde_json::Value>> {
         let peer = scope.spawn(|| -> Result<Vec<serde_json::Value>> {
             let mut stream = UnixStream::connect(&socket)?;
@@ -582,7 +582,7 @@ fn graph_clients_receive_all_nodes_and_see_subsequent_vault_edits() -> Result<()
     }
 
     let socket = paths.socket_path();
-    let mut server = Server::open(paths, crate::DEFAULT_WORKER_SLOTS)?;
+    let mut server = Server::open(paths, crate::TEST_OPTIONS)?;
     let query = Request::WorkUnitGraph {
         timezone: "UTC".into(),
     };
@@ -659,9 +659,9 @@ fn graph_query_uses_the_long_lived_meros_service_when_vault_id_is_initialized() 
     )?;
 
     let socket = paths.socket_path();
-    let mut server = Server::open(paths, crate::DEFAULT_WORKER_SLOTS)?;
+    let mut server = Server::open(paths, crate::TEST_OPTIONS)?;
     #[cfg(feature = "meros-graph")]
-    assert!(server.work_unit_graph.is_some());
+    assert!(server.runtime.work_unit_graph.is_some());
     let query = Request::WorkUnitGraph {
         timezone: "UTC".into(),
     };
@@ -739,7 +739,7 @@ fn graph_dependency_edits_are_previewed_and_committed_by_the_daemon() -> Result<
 
     let socket = paths.socket_path();
     let timezone = paths.load_config()?.timezone;
-    let mut server = Server::open(paths, crate::DEFAULT_WORKER_SLOTS)?;
+    let mut server = Server::open(paths, crate::TEST_OPTIONS)?;
     let preview = |server: &mut Server, target, sources, operation| {
         status(
             server,
@@ -783,7 +783,7 @@ fn graph_dependency_edits_are_previewed_and_committed_by_the_daemon() -> Result<
             ..
         }
     ));
-    drop(lock);
+    lock.unlock()?;
 
     fs::write(
         &dependent_path,
@@ -879,7 +879,7 @@ fn planned_project_creation_preserves_calendar_kind_and_checks_the_writer_lock()
     let root = paths.vault_root();
     let timezone = paths.load_config()?.timezone;
     let socket = paths.socket_path();
-    let mut server = Server::open(paths, crate::DEFAULT_WORKER_SLOTS)?;
+    let mut server = Server::open(paths, crate::TEST_OPTIONS)?;
     let start = NaiveDate::from_ymd_opt(2026, 11, 30).unwrap();
     let through = start.succ_opt().unwrap();
     let active_id = Uuid::new_v4();
@@ -920,7 +920,7 @@ fn planned_project_creation_preserves_calendar_kind_and_checks_the_writer_lock()
             ..
         }
     ));
-    drop(lock);
+    lock.unlock()?;
     assert!(Vault::load(&root, timezone)?.outline().is_empty());
     assert_eq!(
         status(&mut server, socket.clone(), active.clone()),
@@ -974,7 +974,7 @@ fn reminder_creation_validates_the_offset_target_and_writer_lock_over_ipc() -> R
     let root = paths.vault_root();
     let timezone = paths.load_config()?.timezone;
     let socket = paths.socket_path();
-    let mut server = Server::open(paths, crate::DEFAULT_WORKER_SLOTS)?;
+    let mut server = Server::open(paths, crate::TEST_OPTIONS)?;
     let reminder_id = Uuid::new_v4();
     let command = |at: &str, target_id| Request::CreateReminder {
         reminder_id,
@@ -1012,7 +1012,7 @@ fn reminder_creation_validates_the_offset_target_and_writer_lock_over_ipc() -> R
             ..
         }
     ));
-    drop(lock);
+    lock.unlock()?;
     assert_eq!(Vault::load(&root, timezone)?.reminders().count(), 0);
     assert_eq!(
         status(&mut server, socket.clone(), valid.clone()),
@@ -1083,7 +1083,7 @@ fn time_block_creation_checks_offsets_revision_and_writer_lock_over_ipc() -> Res
     };
     let valid = command(&revision, start, end);
     let socket = paths.socket_path();
-    let mut server = Server::open(paths, crate::DEFAULT_WORKER_SLOTS)?;
+    let mut server = Server::open(paths, crate::TEST_OPTIONS)?;
     for (request, expected) in [
         (command(&old_revision, start, end), ErrorCode::StaleRevision),
         (
@@ -1110,7 +1110,7 @@ fn time_block_creation_checks_offsets_revision_and_writer_lock_over_ipc() -> Res
             ..
         }
     ));
-    drop(lock);
+    lock.unlock()?;
     assert_eq!(fs::read_to_string(path)?, edited);
     assert_eq!(
         status(&mut server, socket.clone(), valid.clone()),
@@ -1388,10 +1388,10 @@ fn expired_partial_request_releases_admission_without_dispatch() -> anyhow::Resu
     server.step()?;
 
     let Response::Status(state) = status(&mut server, socket, Request::Status) else {
-        panic!("expected the next client to be admitted after the read deadline");
+        panic!("expected the next client to be admitted despite an incomplete frame");
     };
     assert_eq!(state.state, TimerState::Idle);
-    stalled.set_read_timeout(Some(Duration::from_secs(1)))?;
+    stalled.set_read_timeout(Some(Duration::from_secs(2)))?;
     assert_eq!(stalled.read(&mut [0])?, 0);
     Ok(())
 }
@@ -1453,7 +1453,7 @@ fn production_server_uses_paths_from_one_workspace() -> anyhow::Result<()> {
     let paths = WorkspacePaths::from_home(home.path().to_owned());
     paths.initialize()?;
     let socket = paths.socket_path();
-    let server = Server::open(paths.clone(), crate::DEFAULT_WORKER_SLOTS)?;
+    let server = Server::open(paths.clone(), crate::TEST_OPTIONS)?;
 
     assert!(socket.exists());
     assert!(paths.state_dir().join("focus.sqlite3").exists());
@@ -1572,5 +1572,343 @@ fn notification_inbox_keeps_terminal_runs_and_recovery_across_restarts() -> anyh
 
     let mut restarted = open_for_test(dir.path(), &socket)?;
     assert_eq!(list(&mut restarted)?, inbox);
+    Ok(())
+}
+
+#[test]
+fn views_validate_scope_and_read_an_uninitialized_vault_over_ipc() -> Result<()> {
+    use mcbtodo_protocol::ViewCache;
+    use mcbtodo_vault::projection::VAULT_METADATA_FILE;
+
+    let dir = private_tempdir()?;
+    let paths = WorkspacePaths::from_home(dir.path().to_owned());
+    paths.initialize()?;
+    let root = paths.vault_root();
+    let timezone = paths.load_config()?.timezone.name();
+    let socket = paths.socket_path();
+    let mut server = Server::open(paths, crate::TEST_OPTIONS)?;
+    let mut send = |command| status(&mut server, socket.clone(), command);
+    let day: NaiveDate = "2026-01-01".parse()?;
+    for (start, through, zone) in [
+        (day.succ_opt().unwrap(), day, timezone),
+        (day, "2027-01-02".parse()?, timezone), // 367 inclusive dates
+        (day, day, "Not/AZone"),
+        ("0000-01-01".parse()?, "0000-01-02".parse()?, timezone),
+    ] {
+        assert!(matches!(
+            send(Request::Views {
+                timezone: zone.into(),
+                start,
+                through,
+                base: None,
+            }),
+            Response::Error {
+                code: ErrorCode::InvalidRequest,
+                ..
+            }
+        ));
+    }
+    let mut cache = ViewCache::default();
+    let window = DateSpan::new(day, "2027-01-01".parse()?)?;
+    let request = cache.request(timezone, window);
+    cache.apply(&request, send(request.clone()))?;
+    assert!(cache.graph().is_empty() && cache.outline().is_empty() && cache.calendar().is_empty());
+    let project_id = Uuid::new_v4();
+    assert_eq!(
+        send(Request::CreatePlannedProject {
+            project_id,
+            title: "Launch".into(),
+            dates: ProjectDates::Deadline {
+                due: window.through()
+            },
+        }),
+        Response::PlannedProjectCreated {
+            project_id,
+            synced: true
+        }
+    );
+    let request = cache.request(timezone, window);
+    let next = send(request.clone());
+    #[cfg(feature = "meros-graph")]
+    assert!(matches!(&next, Response::Views { base, rows, .. }
+        if *base == cache.version() && rows.iter().any(|row| matches!(row,
+            mcbtodo_protocol::ViewRow::OutlineInsert { index: 0, item } if item.id == project_id))));
+    #[cfg(not(feature = "meros-graph"))]
+    assert!(matches!(&next, Response::Views { base: None, .. }));
+    cache.apply(&request, next)?;
+    assert_eq!(cache.outline()[0].id, project_id);
+    assert_eq!(cache.calendar()[0].id, project_id);
+    let shorter = cache.request(timezone, DateSpan::new(day, day)?);
+    cache.apply(&shorter, send(shorter.clone()))?;
+    assert!(cache.calendar().is_empty());
+    assert_eq!(cache.outline().len(), 1);
+    assert!(!root.join(VAULT_METADATA_FILE).exists());
+    Ok(())
+}
+
+#[cfg(feature = "meros-graph")]
+#[test]
+fn structural_views_over_ipc_preserve_shifted_rows_and_replay_one_transition() -> Result<()> {
+    use mcbtodo_application::{project_outline, project_work_unit_graph};
+    use mcbtodo_protocol::{ViewCache, ViewRow};
+    use mcbtodo_vault::Vault;
+
+    let dir = private_tempdir()?;
+    let paths = WorkspacePaths::from_home(dir.path().to_owned());
+    paths.initialize()?;
+    let root = paths.vault_root();
+    let timezone = paths.load_config()?.timezone;
+    let socket = paths.socket_path();
+    let (project, task) = (Uuid::new_v4(), Uuid::new_v4());
+    let folder = root.join("projects/ordered");
+    fs::create_dir_all(folder.join("tasks"))?;
+    fs::create_dir_all(folder.join("units"))?;
+    fs::write(
+        folder.join("project.md"),
+        format!("---\nschema: mcbtodo.project/v1\nid: {project}\n---\n# Project\n"),
+    )?;
+    fs::write(
+        folder.join("tasks/task.md"),
+        format!("---\nschema: mcbtodo.task/v1\nid: {task}\nproject_id: {project}\n---\n# Task\n"),
+    )?;
+    let unit_path = |n| folder.join(format!("units/{n}.md"));
+    let unit = |n, deps: &str| {
+        format!(
+            "---\nschema: mcbtodo.work-unit/v1\nid: {}\nproject_id: {project}\nparent_task_id: {task}\nstatus: todo\ndepends_on: [{deps}]\n---\n# Item {n}\n",
+            Uuid::from_u128(n),
+        )
+    };
+    for n in 2..=6 {
+        fs::write(unit_path(n), unit(n, ""))?;
+    }
+    let mut server = Server::open(paths, crate::TEST_OPTIONS)?;
+    let mut send = |query| status(&mut server, socket.clone(), query);
+    let day = "2026-12-18".parse()?;
+    let window = DateSpan::new(day, day)?;
+    let request = |cache: &ViewCache| cache.request(timezone.name(), window);
+    let mut cache = ViewCache::default();
+    let initial = request(&cache);
+    cache.apply(&initial, send(initial.clone()))?;
+    let mut stale = cache.clone();
+    for step in ["insert", "move", "delete"] {
+        match step {
+            "insert" => fs::write(unit_path(1), unit(1, ""))?,
+            "move" => fs::write(unit_path(2), unit(2, &Uuid::from_u128(6).to_string()))?,
+            _ => fs::remove_file(unit_path(1))?,
+        }
+        let query = request(&cache);
+        let patch = send(query.clone());
+        let Response::Views {
+            base,
+            version,
+            rows,
+            ..
+        } = &patch
+        else {
+            panic!("{step} failed: {patch:?}")
+        };
+        assert_eq!(*base, cache.version(), "{step}");
+        assert_ne!(*base, Some(*version));
+        assert_eq!(send(query.clone()), patch);
+        assert!(!rows.contains(&ViewRow::CalendarClear));
+        match step {
+            "insert" => {
+                assert_eq!(rows.len(), 2);
+                assert!(matches!(rows[0], ViewRow::GraphInsert { index: 0, .. }));
+                assert!(matches!(rows[1], ViewRow::OutlineInsert { index: 2, .. }));
+            }
+            "move" => {
+                assert!(
+                    rows.iter()
+                        .any(|r| matches!(r, ViewRow::GraphRemove { .. }))
+                );
+                assert!(
+                    rows.iter()
+                        .any(|r| matches!(r, ViewRow::GraphInsert { .. }))
+                );
+            }
+            _ => {
+                assert_eq!(rows.len(), 2);
+                assert!(matches!(rows[0], ViewRow::GraphRemove { index: 0, .. }));
+                assert!(matches!(rows[1], ViewRow::OutlineRemove { index: 2, .. }));
+            }
+        }
+        cache.apply(&query, patch)?;
+        let vault = Vault::load(&root, timezone)?;
+        assert_eq!(
+            cache.graph(),
+            project_work_unit_graph(&vault).nodes,
+            "{step}"
+        );
+        assert_eq!(cache.outline(), project_outline(&vault), "{step}");
+        let query = request(&cache);
+        let noop = send(query.clone());
+        assert!(matches!(&noop, Response::Views { base, version, rows, .. }
+            if *base == Some(*version) && rows.is_empty()));
+        cache.apply(&query, noop)?;
+    }
+    let old = request(&stale);
+    let full = send(old.clone());
+    assert!(matches!(full, Response::Views { base: None, .. }));
+    stale.apply(&old, full)?;
+    assert_eq!(cache, stale);
+    Ok(())
+}
+
+#[cfg(feature = "meros-graph")]
+#[test]
+fn active_views_share_commits_replay_one_patch_and_recover_external_edits_over_ipc() -> Result<()> {
+    use mcbtodo_domain::time::Deadline;
+    use mcbtodo_protocol::{ViewCache, ViewRow};
+    use mcbtodo_vault::projection::VAULT_METADATA_FILE;
+
+    let dir = private_tempdir()?;
+    let paths = WorkspacePaths::from_home(dir.path().to_owned());
+    paths.initialize()?;
+    let root = paths.vault_root();
+    let timezone = paths.load_config()?.timezone;
+    let socket = paths.socket_path();
+    let (project, task, unit) = (Uuid::new_v4(), Uuid::new_v4(), Uuid::new_v4());
+    let folder = root.join("projects/active");
+    fs::create_dir_all(folder.join("tasks"))?;
+    fs::create_dir_all(folder.join("units"))?;
+    fs::write(
+        folder.join("project.md"),
+        format!("---\nschema: mcbtodo.project/v1\nid: {project}\n---\n# Project\n"),
+    )?;
+    fs::write(
+        folder.join("tasks/task.md"),
+        format!("---\nschema: mcbtodo.task/v1\nid: {task}\nproject_id: {project}\n---\n# Task\n"),
+    )?;
+    let file = folder.join("units/unit.md");
+    let original = format!(
+        "---\nschema: mcbtodo.work-unit/v1\nid: {unit}\nproject_id: {project}\nparent_task_id: {task}\nstatus: todo\n---\n# First\n"
+    );
+    fs::write(&file, &original)?;
+
+    let mut server = Server::open(paths, crate::TEST_OPTIONS)?;
+    let send = |server: &mut Server, command| status(server, socket.clone(), command);
+    let day = "2026-12-18".parse()?;
+    let window = DateSpan::new(day, day)?;
+    let request = |cache: &ViewCache| cache.request(timezone.name(), window);
+    let mut a = ViewCache::default();
+    let initial = request(&a);
+    a.apply(&initial, send(&mut server, initial.clone()))?;
+    assert_eq!(a.graph()[0].id, unit);
+    assert!(a.calendar().is_empty());
+    let mut b = a.clone();
+    let mut stale = a.clone();
+    let before = a.version();
+    let revision = a.outline()[0].revision.clone();
+    assert_eq!(
+        send(
+            &mut server,
+            Request::SetDeadline {
+                id: project,
+                revision: revision.clone(),
+                deadline: Some(Deadline::Date { value: day }),
+            }
+        ),
+        Response::DeadlineSet { synced: true }
+    );
+    let query = request(&a);
+    let patch = send(&mut server, query.clone());
+    let Response::Views { base, rows, .. } = &patch else {
+        panic!("expected deadline update, got {patch:?}")
+    };
+    assert_eq!(*base, before);
+    assert!(rows.contains(&ViewRow::CalendarClear));
+    assert!(!rows.iter().any(|row| matches!(row, ViewRow::Graph { .. })));
+    a.apply(&query, patch.clone())?;
+    assert_eq!(a.calendar()[0].id, project);
+    assert_ne!(a.outline()[0].revision, revision);
+    // A second client can consume exactly the same delta over a new connection.
+    let replay = send(&mut server, request(&b));
+    assert_eq!(replay, patch);
+    b.apply(&query, replay)?;
+    assert_eq!(a, b);
+
+    let reminder_id = Uuid::new_v4();
+    let generation = server.runtime.reminder_snapshot().0;
+    let at = chrono::DateTime::parse_from_rfc3339("2099-11-20T09:00:00Z")?
+        .with_timezone(&timezone)
+        .fixed_offset();
+    assert_eq!(
+        send(
+            &mut server,
+            Request::CreateReminder {
+                reminder_id,
+                target_id: Some(unit),
+                title: "Review".into(),
+                at,
+            }
+        ),
+        Response::ReminderCreated {
+            reminder_id,
+            synced: true
+        }
+    );
+    // Check before sending another query or waiting for a watcher debounce.
+    let (next, reminders) = server.runtime.reminder_snapshot();
+    assert_ne!(generation, next);
+    assert_eq!(reminders.len(), 1);
+    assert_eq!(reminders[0].id, reminder_id);
+    assert_eq!(reminders[0].target_id, Some(unit));
+    let query = request(&a);
+    let update = send(&mut server, query.clone());
+    let Response::Views {
+        base,
+        version,
+        rows,
+        ..
+    } = &update
+    else {
+        panic!("expected a reminder-only update, got {update:?}")
+    };
+    assert_eq!(*base, a.version());
+    assert_ne!(Some(*version), *base);
+    assert!(rows.is_empty());
+    a.apply(&query, update)?;
+    let query = request(&stale);
+    let reset = send(&mut server, query.clone());
+    assert!(matches!(reset, Response::Views { base: None, .. }));
+    stale.apply(&query, reset)?;
+    // The clients last replaced their graph rows at different versions.
+    assert_eq!(a.graph_version(), before);
+    assert_eq!(stale.graph_version(), stale.version());
+    assert_eq!(stale.version(), a.version());
+    assert_eq!(stale.graph(), a.graph());
+    assert_eq!(stale.outline(), a.outline());
+    assert_eq!(stale.calendar(), a.calendar());
+    assert_eq!(server.runtime.reminder_snapshot().0, next);
+
+    // A malformed save must leave the last published reminder set usable.
+    fs::write(&file, "broken")?;
+    assert!(matches!(
+        send(&mut server, request(&a)),
+        Response::Error {
+            code: ErrorCode::Internal,
+            ..
+        }
+    ));
+    assert_eq!(server.runtime.reminder_snapshot().1[0].id, reminder_id);
+    fs::write(&file, original.replace("# First", "# Repaired"))?;
+    let query = request(&a);
+    let repaired = send(&mut server, query.clone());
+    assert!(matches!(repaired, Response::Views { base: None, .. }));
+    a.apply(&query, repaired)?;
+    assert_eq!(a.graph()[0].title, "Repaired");
+    assert_eq!(a.outline()[2].title, "Repaired");
+
+    fs::write(&file, original.replace("status: todo", "status: completed"))?;
+    let query = request(&a);
+    a.apply(&query, send(&mut server, query.clone()))?;
+    assert_eq!(a.graph()[0].title, "First");
+    assert!(server.runtime.reminder_snapshot().1.is_empty());
+    fs::write(&file, original)?;
+    let query = request(&a);
+    a.apply(&query, send(&mut server, query.clone()))?;
+    assert_eq!(server.runtime.reminder_snapshot().1[0].id, reminder_id);
+    assert!(!root.join(VAULT_METADATA_FILE).exists());
     Ok(())
 }

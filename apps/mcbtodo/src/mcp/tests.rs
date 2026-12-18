@@ -33,6 +33,7 @@ fn exchange_in(root: &Path, paths: &WorkspacePaths, messages: &[Value]) -> Vec<V
         root,
         chrono_tz::Asia::Shanghai,
         paths,
+        false,
         &input[..],
         &mut output,
     )
@@ -111,6 +112,10 @@ fn modern_stdio_reads_fixture_projections_without_a_handshake() {
     assert_eq!(responses[4]["id"], "discovery");
     assert_eq!(result(4)["supportedVersions"], json!(["2026-07-28"]));
     assert_eq!(result(4)["resultType"], "complete");
+    for i in [4, 5] {
+        assert_eq!(result(i)["cacheScope"], "private");
+        assert_eq!(result(i)["ttlMs"], 0);
+    }
     assert_eq!(result(4)["_meta"][SERVER_INFO]["name"], "mcbtodo");
     let tools = result(5)["tools"].as_array().unwrap();
     assert_eq!(tools.len(), if cfg!(unix) { 15 } else { 6 });
@@ -328,25 +333,160 @@ fn inbox_triage_proposal_is_revision_bound_idempotent_and_review_only() {
 }
 
 #[test]
-fn old_handshake_does_not_enable_tool_calls_without_request_metadata() {
-    let mut unsupported = modern(json!(4), "tools/list", json!({}));
-    unsupported["params"]["_meta"][PROTOCOL_VERSION] = json!("2025-11-25");
-    let responses = exchange(&[
-        json!({"jsonrpc": "2.0", "id": 1, "method": "initialize", "params": {
-            "protocolVersion": "2025-11-25", "capabilities": {}, "clientInfo": {"name": "test", "version": "1"}
-        }}),
-        json!({"jsonrpc": "2.0", "method": "notifications/initialized"}),
-        json!({"jsonrpc": "2.0", "id": 3, "method": "tools/list"}),
-        unsupported,
-    ]);
-    assert_eq!(responses.len(), 3);
-    assert_eq!(responses[0]["error"]["code"], -32602);
-    assert_eq!(responses[1]["error"]["code"], -32602);
-    assert_eq!(responses[2]["error"]["code"], -32022);
-    assert_eq!(
-        responses[2]["error"]["data"]["supported"],
-        json!(["2026-07-28"])
+fn initialize_requires_a_real_handshake_before_tool_calls() {
+    for version in HANDSHAKE_VERSIONS {
+        let request = json!({"jsonrpc":"2.0","id":2,"method":"tools/list"});
+        let initialize = json!({"jsonrpc": "2.0", "id": 1, "method": "initialize", "params": {
+            "protocolVersion": version, "capabilities": {}, "clientInfo": {"name": "test", "version": "1"}
+        }});
+        let responses = exchange(&[
+            request.clone(),
+            initialize.clone(),
+            request.clone(),
+            json!({"jsonrpc": "2.0", "method": "notifications/initialized"}),
+            request,
+            initialize,
+            json!({"jsonrpc":"2.0","id":3,"method":"tools/call","params":{"name":"list_projects"}}),
+        ]);
+        assert_eq!(responses.len(), 6);
+        assert_eq!(responses[0]["error"]["code"], -32602);
+        assert_eq!(responses[1]["result"]["protocolVersion"], version);
+        assert_eq!(responses[2]["error"]["code"], -32600);
+        assert!(responses[3]["result"]["tools"].is_array());
+        assert!(responses[3]["result"].get("resultType").is_none());
+        assert_eq!(responses[4]["error"]["code"], -32601);
+        assert_eq!(
+            responses[5]["result"]["structuredContent"]["projects"][0]["id"],
+            PROJECT
+        );
+    }
+}
+
+#[test]
+fn daily_delegation_is_bound_to_the_default_daemon_vault() {
+    let home = tempfile::tempdir().unwrap();
+    let paths = WorkspacePaths::from_home(home.path().to_owned());
+    let err = serve_io(fixture(), chrono_tz::UTC, &paths, true, &[][..], Vec::new()).unwrap_err();
+    assert!(err.to_string().contains("default Vault"));
+    let responses = exchange_in(
+        fixture(),
+        &paths,
+        &[
+            call(1, "daily_review", json!({})),
+            call(2, "daily_add", json!({"title":"No"})),
+            call(3, "daily_plan_list", json!({})),
+            call(4, "daily_plan_draft", json!({"edits":[]})),
+        ],
     );
+    for response in responses {
+        assert_eq!(response["error"]["code"], -32602);
+    }
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+fn daily_tools_require_explicit_local_write_authority_and_exact_inputs() {
+    let home = tempfile::tempdir().unwrap();
+    let paths = WorkspacePaths::from_home(home.path().to_owned());
+    let root = paths.vault_root();
+    std::fs::create_dir_all(&root).unwrap();
+    let list = modern(json!(1), "tools/list", json!({}));
+    let mut messages = vec![
+        list.clone(),
+        call(
+            2,
+            "daily_add",
+            json!({"title":"No","allow_daily_writes":true}),
+        ),
+        call(3, "daily_preview_schedule", json!({"preview":false})),
+    ];
+    let responses = exchange_in(&root, &paths, &messages);
+    let visible = responses[0]["result"]["tools"].as_array().unwrap();
+    assert!(visible.iter().any(|t| t["name"] == "daily_review"));
+    assert!(
+        visible
+            .iter()
+            .any(|t| t["name"] == "daily_preview_schedule")
+    );
+    assert!(!visible.iter().any(|t| t["name"] == "daily_add"));
+    let draft = visible
+        .iter()
+        .find(|t| t["name"] == "daily_plan_draft")
+        .unwrap();
+    assert_eq!(draft["annotations"]["readOnlyHint"], false);
+    assert_eq!(draft["annotations"]["destructiveHint"], false);
+    assert!(!visible.iter().any(|t| t["name"] == "daily_plan_apply"));
+    assert_eq!(responses[1]["error"]["code"], -32602);
+    assert_eq!(responses[2]["result"]["isError"], true);
+    messages.truncate(1);
+    messages.extend([
+        call(4,"daily_done",json!({"id":BLOCKED_UNIT})),
+        call(5,"daily_due",json!({"id":BLOCKED_UNIT,"expected_revision":"0".repeat(64),"date":null})),
+        call(6,"daily_schedule",json!({"id":BLOCKED_UNIT,"expected_revision":"0".repeat(64),"start":"09:30","end":"11:30","original":{}})),
+        call(7,"daily_move",json!({"id":"title","expected_revision":"0".repeat(64),"start":"09:30","end":"11:30","original":{}})),
+        call(8,"daily_show",json!({"target":BLOCKED_UNIT,"offset":1})),
+        call(9,"daily_edit",json!({"id":BLOCKED_UNIT,"title":"No","expected_revision":"x".repeat(64)})),
+        call(10,"daily_plan_draft",json!({"edits":[{"id":BLOCKED_UNIT,"action":"due","date":"2026-12-19"}]})),
+        call(11,"daily_plan_draft",json!({"edits":[{"id":BLOCKED_UNIT,"expected_revision":"f".repeat(64),"action":"clear_due","apply":true}]})),
+    ]);
+    let input = messages
+        .iter()
+        .map(|v| format!("{v}\n"))
+        .collect::<String>();
+    let mut out = Vec::new();
+    serve_io(
+        &root,
+        chrono_tz::UTC,
+        &paths,
+        true,
+        input.as_bytes(),
+        &mut out,
+    )
+    .unwrap();
+    let mut responses = out
+        .split(|&b| b == b'\n')
+        .filter(|line| !line.is_empty())
+        .map(|s| serde_json::from_slice::<Value>(s).unwrap());
+    let inventory = responses.next().unwrap();
+    for tool in inventory["result"]["tools"].as_array().unwrap() {
+        assert!(!matches!(
+            tool["name"].as_str(),
+            Some("daily_plan_apply" | "daily_plan_undo" | "daily_plan_revise")
+        ));
+    }
+    for name in [
+        "daily_done",
+        "daily_add",
+        "daily_move",
+        "daily_file",
+        "daily_undo",
+    ] {
+        let tool = inventory["result"]["tools"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|t| t["name"] == name)
+            .unwrap();
+        assert_eq!(tool["annotations"]["readOnlyHint"], false);
+        let schema = &tool["inputSchema"];
+        assert_eq!(schema["additionalProperties"], false);
+        if name != "daily_add" {
+            assert!(
+                schema["required"]
+                    .as_array()
+                    .unwrap()
+                    .contains(&json!("expected_revision"))
+            );
+        }
+    }
+    for response in responses {
+        assert_eq!(response["result"]["isError"], true);
+        let message = response["result"]["content"][0]["text"].as_str().unwrap();
+        assert!(
+            !message.contains("daemon") && !message.contains("unknown."),
+            "{message}"
+        );
+    }
 }
 
 #[test]
@@ -387,6 +527,7 @@ fn stdio_rejects_batched_and_oversized_messages() {
         fixture(),
         chrono_tz::Asia::Shanghai,
         &paths,
+        false,
         &input[..],
         &mut output,
     )

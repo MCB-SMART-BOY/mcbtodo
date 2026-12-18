@@ -859,9 +859,9 @@ fn init_uses_the_requested_home_layout_and_preserves_config() {
 }
 
 #[test]
-fn default_tui_start_initializes_a_fresh_home_without_building_the_daemon() {
+fn explicit_tui_start_initializes_a_fresh_home_without_building_the_daemon() {
     let home = tempfile::tempdir().unwrap();
-    let result = cli_in_home(home.path()).output().unwrap();
+    let result = cli_in_home(home.path()).arg("tui").output().unwrap();
 
     assert!(!result.status.success());
     assert!(

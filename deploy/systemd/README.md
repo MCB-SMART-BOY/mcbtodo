@@ -4,7 +4,7 @@
 
 ## 通过 Cargo 安装到当前用户
 
-从任意目录运行以下命令。`--root` 将三个程序统一装到 `~/.cargo/bin`，与下方的 systemd 服务路径一致。终端的 `PATH` 需要包含 `~/.cargo/bin`。
+以下 Git 命令适用于依赖已发布完整的版本。当前开发树请使用下方本地工作树方式并准备相邻的 [Meros 源码](../../docs/licensing.md#meros-release-inputs)。`--root` 将四个程序（含 `mcb` 短名）统一装到 `~/.cargo/bin`，与下方的 systemd 服务路径一致。终端的 `PATH` 需要包含 `~/.cargo/bin`。
 
 ```sh
 cargo install --locked --root "$HOME/.cargo" \
@@ -31,7 +31,7 @@ Cargo 安装程序，`install-service` 写入用户单元，服务的启动和�
 发行包是包含 `usr/bin/` 和 `usr/lib/systemd/user/` 路径的 `.tar.gz` 归档，本身不会安装文件。先从仓库根目录构建归档，再将归档内容解包到系统根目录：
 
 ```sh
-cargo build --release --locked --workspace --bin mcbtodo --bin mcbtodo-daemon --bin mcbtodo-worker
+cargo build --release --locked --workspace --bin mcb --bin mcbtodo --bin mcbtodo-daemon --bin mcbtodo-worker
 cargo xtask package
 sudo tar -xzf target/dist/mcbtodo-linux-$(uname -m).tar.gz -C /
 ```
@@ -72,6 +72,6 @@ journalctl --user-unit mcbtodo-daemon.service -b -n 50
 从仓库根目录可运行实际的用户服务冒烟测试。`xtask` 用 Bubblewrap（`bwrap`）挂载临时 home，在 systemd 用户管理器中启动临时服务。测试在两个先后启动的 TUI 进程中读取同一个持续计时的会话，并通过 TUI 创建 Task、Project、Deadline、跨月全天事件、WorkUnit 时间块和单次提醒。测试复查日历、提醒 Inbox、计时检查点、服务自动重启以及 Markdown 和 JSON 报告。临时服务禁用桌面通知。JSON 由 Rust 解析。
 
 ```sh
-cargo build --release --locked --workspace --bin mcbtodo --bin mcbtodo-daemon --bin mcbtodo-worker
+cargo build --release --locked --workspace --bin mcb --bin mcbtodo --bin mcbtodo-daemon --bin mcbtodo-worker
 cargo xtask smoke-systemd
 ```

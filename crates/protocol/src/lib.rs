@@ -3,12 +3,19 @@
 mod client;
 pub mod focus;
 pub mod notifications;
+mod views;
 pub mod wire;
 pub mod worker;
 pub mod workflow;
 
 pub use client::request;
+pub use mcbtodo_domain::{
+    DailyBatchKind, DoneBatchReceipt, DoneItem, DoneReceipt, Edit, EditReceipt, MAX_DONE_TARGETS,
+    Unlocked,
+};
+pub use mcbtodo_domain::{DailyPage, DailyQuery, DailyResult, WorkSummary};
 pub use mcbtodo_ports::focus::TimerState;
+pub use views::{ViewCache, ViewRow, view_patch, view_rows};
 pub use wire::ProtocolError;
 
 use chrono::{DateTime, FixedOffset, NaiveDate, Utc};
@@ -25,6 +32,20 @@ pub enum Request {
     Status,
     /// Check whether cached default Vault projections should be queried again.
     VaultWatch,
+    Planning {
+        action: mcbtodo_domain::planning::PlanRequest,
+    },
+    Edit {
+        edit: Edit,
+    },
+    Done {
+        target: String,
+        revision: Option<String>,
+    },
+    /// One business submission. A client must never split it into smaller writes.
+    DoneBatch {
+        targets: Vec<String>,
+    },
     /// Starts a new session or resumes the current paused session.
     /// Omit the work unit to start an unassigned session or resume the existing work unit.
     Start {
@@ -36,6 +57,21 @@ pub enum Request {
         date: NaiveDate,
         /// IANA timezone used to determine the local session start date.
         timezone: String,
+    },
+    /// Small default-workspace query. A nonzero offset must carry the
+    /// previous page's version. See DailyQuery::max_limit.
+    Daily {
+        query: DailyQuery,
+        limit: u16,
+        offset: u32,
+        version: Option<Uuid>,
+    },
+    /// Request the graph, outline and calendar at one version of the default Vault.
+    Views {
+        timezone: String,
+        start: NaiveDate,
+        through: NaiveDate,
+        base: Option<Uuid>,
     },
     /// Project the default Vault over an inclusive window of at most 366 days.
     Calendar {
@@ -156,7 +192,19 @@ pub struct VaultWatchStatus {
 pub enum Response {
     Status(TimerStatus),
     VaultWatch(VaultWatchStatus),
+    Daily(Box<DailyPage>),
+    Edited(Box<EditReceipt>),
+    Planning(mcbtodo_domain::planning::PlanResponse),
+    Done(Box<DoneReceipt>),
+    DoneBatch(Box<DoneBatchReceipt>),
     FocusReport(focus::DailyFocusReport),
+    /// A missing base replaces all three views, even if the request supplied a base.
+    Views {
+        base: Option<Uuid>,
+        version: Uuid,
+        rows: Vec<ViewRow>,
+        more: bool,
+    },
     Calendar {
         items: Vec<CalendarItem>,
     },
@@ -232,10 +280,13 @@ pub enum Response {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum ErrorCode {
+    OutcomeUnknown,
+    Rejected,
     Conflict,
     StaleRevision,
     InvalidRequest,
     UnsupportedVersion,
+    ServiceUnavailable,
     NotFound,
     PermissionDenied,
     Internal,

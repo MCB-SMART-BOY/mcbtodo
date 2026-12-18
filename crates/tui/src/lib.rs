@@ -3,4 +3,4 @@
 pub mod proposal;
 mod tui;
 
-pub use tui::{repair_config, run};
+pub use tui::{TuiStart, repair_config, run};

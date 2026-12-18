@@ -1,9 +1,17 @@
 # Agent Provider Workflow
 
+Verify the default draft tools using `bun scripts/mcp-plan.mjs /path/to/bin`. Test stale revisions and partial adoption through the human clients. Keep plan publication separate from the opt-in direct edit tools.
+
 Use this workflow when changing Agent invocation, policy, transport, sessions,
 provider discovery, supervision, Codex integration, or execution authorization.
 The host owns policy and business consistency. Providers supply capability and
 execution services within an explicitly bounded request.
+
+For an external client calling mcbtodo, use the [daily MCP guide](../../docs/mcp-daily.md).
+The inbound stdio service and the outbound provider have separate permissions.
+When changing tool access, test discovery and a direct call by name with
+delegation both disabled and enabled. Include a stale edit from a second
+client. The optional Codex probe uses a temporary configuration and no model.
 
 ## Layer Responsibilities
 

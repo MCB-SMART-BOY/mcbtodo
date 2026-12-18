@@ -1,0 +1,403 @@
+//! Human approval is tied to the exact plan proof shown at preview time.
+use super::{Failure, Format, JsonReceipt, clean, edit::client_error, headline, review_reasons};
+use crate::planning::{self, Caller};
+use chrono::NaiveDate;
+use clap::{Args, Subcommand};
+use mcbtodo_client::{calendar_format, daemon_client, parse_day};
+use mcbtodo_domain::{
+    Edit, Id,
+    planning::{DayPlan, MAX_PLAN_ROWS, PlanChoice, PlanRequest, PlanStatus, PlanSummary},
+};
+use mcbtodo_platform::WorkspacePaths;
+use mcbtodo_protocol::{ErrorCode, wire::MAX_FRAME_BYTES};
+use serde::Serialize;
+use std::{
+    collections::HashSet,
+    io::{self, Read, Write},
+    num::NonZeroUsize,
+};
+
+#[derive(Args)]
+pub(crate) struct Reviewed {
+    /// UUID from mcb plan list.
+    id: Id,
+    /// Copy the proof printed by mcb plan show after reviewing the selected rows.
+    #[arg(long, value_parser = proof)]
+    proof: String,
+}
+
+fn proof(s: &str) -> Result<String, &'static str> {
+    super::revision(s).map_err(|_| "expected the SHA-256 proof from mcb plan show")
+}
+
+#[derive(Subcommand)]
+pub(crate) enum Command {
+    /// List recent shared drafts, applied and undone plans.
+    List,
+    /// Inspect differences and conflicts. An applied plan shows an undo preview.
+    Show { id: Id },
+    /// Save 1–24 changes for review. This leaves the Vault untouched.
+    #[command(after_help = r#"Examples:
+  mcb plan draft --schedule Draft 2026-12-19T09:00 10:00 --due Send 2026-12-20
+  echo '[{"action":"schedule","target":"Draft","start":"2026-12-19T09:00","end":"10:00"},{"action":"due","target":"Send","date":"2026-12-20"}]' | mcb plan draft --stdin
+
+Use an exact title or UUID in target. Scripts may pass id and expected_revision
+from mcb workbench --json. Actions and extra fields:
+  schedule     start, end
+  move         original, start, end
+  unschedule   original (exact blocks[].when from mcb show --json)
+  due          date (YYYY-MM-DD)
+  clear_due
+  edit         title
+  depend       prerequisite
+  undepend     prerequisite"#)]
+    Draft {
+        /// Read one JSON array of edits instead of flags.
+        #[arg(long,required_unless_present_any=["schedule","due"],conflicts_with_all=["schedule","due"])]
+        stdin: bool,
+        /// Add a time block. Repeat for more work. These rows precede deadline rows.
+        #[arg(long, num_args=3, value_names=["WORK","START","END"], action=clap::ArgAction::Append)]
+        schedule: Vec<String>,
+        /// Set a deadline. Repeat for more work.
+        #[arg(long, num_args=2, value_names=["WORK","YYYY-MM-DD"], action=clap::ArgAction::Append)]
+        due: Vec<String>,
+    },
+    /// Change a draft, preview again and receive its new proof.
+    #[command(
+        after_help = "Example: mcb plan revise ID --proof HASH --only 1,3 --time 1 2026-12-19T10:00 11:00"
+    )]
+    Revise {
+        #[command(flatten)]
+        reviewed: Reviewed,
+        /// Keep only these row numbers, starting at 1. Omit to preserve selection.
+        #[arg(long,value_delimiter=',',value_name="ROW,...",required_unless_present_any=["time","stdin"])]
+        only: Vec<NonZeroUsize>,
+        /// Change a schedule or move row. Repeat for more rows.
+        #[arg(long, num_args=3, value_names=["ROW","START","END"], action=clap::ArgAction::Append)]
+        time: Vec<String>,
+        /// Replace all rows with the same JSON format as draft. Select all unless --only is given.
+        #[arg(long)]
+        stdin: bool,
+    },
+    /// Publish all selected rows as one batch. Recheck issues and conflicts first.
+    Apply(Reviewed),
+    /// Restore an applied batch. Use the proof from its undo preview.
+    Undo(Reviewed),
+}
+
+fn invalid(message: impl Into<String>) -> Failure {
+    Failure(2, format!("invalid_request: {}", clean(&message.into())))
+}
+
+fn stale(id: Id) -> Failure {
+    Failure::remote(
+        ErrorCode::StaleRevision,
+        format!(
+            "The plan or its work changed. Review the new differences with mcb plan show {id}."
+        ),
+    )
+}
+
+fn read_edits() -> Result<Vec<Edit>, Failure> {
+    let mut data = Vec::new();
+    io::stdin()
+        .lock()
+        .take(u64::from(MAX_FRAME_BYTES) + 1)
+        .read_to_end(&mut data)?;
+    if data.len() > MAX_FRAME_BYTES as usize {
+        return Err(invalid("Plan input exceeds 64 KiB."));
+    }
+    let raw = serde_json::from_slice(&data)
+        .map_err(|e| invalid(format!("Expected a JSON array of edits. {e}")))?;
+    planning::edits(&raw, Caller::Cli).map_err(|e| invalid(format!("{e:#}")))
+}
+
+fn flag_edits(schedule: &[String], due: &[String]) -> Result<Vec<Edit>, Failure> {
+    let schedule = schedule.as_chunks::<3>().0;
+    let due = due.as_chunks::<2>().0;
+    if schedule.len() + due.len() > MAX_PLAN_ROWS {
+        return Err(invalid(format!("Expected at most {MAX_PLAN_ROWS} edits.")));
+    }
+    let mut edits = Vec::with_capacity(schedule.len() + due.len());
+    for [target, start, end] in schedule {
+        edits.push(Edit::Schedule {
+            target: target.clone(),
+            revision: None,
+            start: start.clone(),
+            end: end.clone(),
+            replace: None,
+            preview: false,
+        });
+    }
+    for [target, date] in due {
+        edits.push(Edit::Due {
+            target: target.clone(),
+            revision: None,
+            date: Some(parse_day(date).map_err(invalid)?),
+        });
+    }
+    Ok(edits)
+}
+
+fn adjust(rows: &mut [PlanChoice], only: &[NonZeroUsize], times: &[String]) -> Result<(), Failure> {
+    if !only.is_empty() {
+        if let Some(row) = only.iter().find(|x| x.get() > rows.len()) {
+            return Err(invalid(format!("No row {row}.")));
+        }
+        for (i, choice) in rows.iter_mut().enumerate() {
+            choice.selected = only.iter().any(|row| row.get() == i + 1);
+        }
+    }
+    for [number, from, to] in times.as_chunks::<3>().0 {
+        let row = number
+            .parse::<NonZeroUsize>()
+            .ok()
+            .and_then(|row| rows.get_mut(row.get() - 1))
+            .ok_or_else(|| invalid(format!("No row {number}.")))?;
+        let Edit::Schedule { start, end, .. } = &mut row.edit else {
+            return Err(invalid(format!(
+                "Row {number} does not schedule or move a block."
+            )));
+        };
+        start.clone_from(from);
+        end.clone_from(to);
+    }
+    Ok(())
+}
+
+pub(super) fn execute(
+    paths: &WorkspacePaths,
+    command: Command,
+    format: Format,
+    out: &mut impl Write,
+) -> Result<(), Failure> {
+    if [format.json, format.ids, format.plain]
+        .into_iter()
+        .filter(|flag| *flag)
+        .count()
+        > 1
+    {
+        return Err(invalid("Use only one of --ids, --json or --plain."));
+    }
+    let request = match command {
+        Command::List => {
+            let plans = daemon_client::plans(paths).map_err(|e| client_error(e, false))?;
+            if format.json {
+                return json(out, "mcb.plans/v1", &serde_json::json!({"plans":plans}))
+                    .map_err(Into::into);
+            }
+            if plans.is_empty() && !format.ids {
+                writeln!(out, "No plans. Try mcb plan draft --help.")?;
+            }
+            for plan in plans {
+                if format.ids {
+                    writeln!(out, "{}", plan.id)?;
+                } else {
+                    header(out, &plan)?;
+                }
+            }
+            return Ok(());
+        }
+        Command::Show { id } => PlanRequest::Show { id },
+        Command::Draft {
+            stdin,
+            schedule,
+            due,
+        } => PlanRequest::Draft {
+            source: "CLI".into(),
+            edits: if stdin {
+                read_edits()?
+            } else {
+                flag_edits(&schedule, &due)?
+            },
+        },
+        Command::Revise {
+            reviewed: Reviewed { id, proof },
+            only,
+            time,
+            stdin,
+        } => {
+            let mut rows = if stdin {
+                read_edits()?
+                    .into_iter()
+                    .map(|edit| PlanChoice {
+                        selected: true,
+                        edit,
+                    })
+                    .collect()
+            } else {
+                let plan = daemon_client::plan(paths, PlanRequest::Show { id })
+                    .map_err(|e| client_error(e, false))?;
+                if plan.proof != proof {
+                    return Err(stale(id));
+                }
+                plan.choices()
+            };
+            adjust(&mut rows, &only, &time)?;
+            PlanRequest::Revise { id, proof, rows }
+        }
+        Command::Apply(Reviewed { id, proof }) => PlanRequest::Apply { id, proof },
+        Command::Undo(Reviewed { id, proof }) => PlanRequest::Undo { id, proof },
+    };
+    let show = matches!(request, PlanRequest::Show { .. });
+    let reviewed = match request {
+        PlanRequest::Apply { id, .. }
+        | PlanRequest::Undo { id, .. }
+        | PlanRequest::Revise { id, .. } => Some(id),
+        _ => None,
+    };
+    let plan = daemon_client::plan(paths, request).map_err(|e| {
+        if let Some(id) = reviewed
+            && e.downcast_ref::<daemon_client::RemoteError>()
+                .is_some_and(|error| error.code == ErrorCode::StaleRevision)
+        {
+            return stale(id);
+        }
+        let mut err = client_error(e, !show);
+        if err.0 == 7 {
+            let command = reviewed.map_or_else(
+                || "mcb plan list".into(),
+                |id| format!("mcb plan show {id}"),
+            );
+            err.1 = format!("outcome_unknown: check {command} before retrying.");
+        }
+        err
+    })?;
+    if format.json {
+        json(out, "mcb.plan/v1", &plan)?;
+    } else if format.ids {
+        writeln!(out, "{}", plan.id)?;
+    } else {
+        render(out, &plan, show)?;
+    }
+    Ok(())
+}
+
+fn json(out: &mut impl Write, schema: &'static str, receipt: &impl Serialize) -> io::Result<()> {
+    serde_json::to_writer(&mut *out, &JsonReceipt { schema, receipt })?;
+    writeln!(out)
+}
+
+fn header(out: &mut impl Write, plan: &PlanSummary) -> io::Result<()> {
+    writeln!(
+        out,
+        "{}  {:?}  {}  {}/{} selected",
+        plan.id,
+        plan.status,
+        clean(&plan.source),
+        plan.selected,
+        plan.total
+    )
+}
+
+fn render(out: &mut impl Write, plan: &DayPlan, show: bool) -> io::Result<()> {
+    header(out, &plan.summary())?;
+    let undo = show && plan.status == PlanStatus::Applied;
+    if undo {
+        writeln!(out, "Undo preview · restore the selected changes together")?;
+    }
+    for (i, row) in plan.rows.iter().enumerate() {
+        if plan.status != PlanStatus::Draft && !row.selected {
+            continue;
+        }
+        let mark = if row.selected { 'x' } else { ' ' };
+        let (before, after) = if undo || plan.status == PlanStatus::Undone {
+            (&row.after, &row.before)
+        } else {
+            (&row.before, &row.after)
+        };
+        let field = match &row.edit {
+            Edit::Schedule { .. } | Edit::Unschedule { .. } => "Time block",
+            Edit::Due { .. } => "Deadline",
+            Edit::Rename { .. } => "Title",
+            Edit::Dependency { .. } => "Prerequisite",
+            _ => "Change",
+        };
+        writeln!(
+            out,
+            "  {:>2} [{mark}] {}  {}\n         {field}  {} → {}",
+            i + 1,
+            clean(&row.title),
+            row.id,
+            clean(before),
+            clean(after)
+        )?;
+        if let Edit::Dependency { prerequisite, .. } = &row.edit {
+            writeln!(out, "         {}", clean(prerequisite))?;
+        }
+    }
+    for conflict in &plan.conflicts {
+        writeln!(out, "  ! Conflict · {}", clean(conflict))?;
+    }
+    for issue in &plan.issues {
+        writeln!(out, "  ! Blocked · {}", clean(issue))?;
+    }
+    match plan.status {
+        PlanStatus::Draft if plan.issues.is_empty() && plan.rows.iter().any(|r| r.selected) => {
+            writeln!(out, "  mcb plan apply {} --proof {}", plan.id, plan.proof)?;
+        }
+        PlanStatus::Applied if undo && plan.issues.is_empty() => {
+            writeln!(out, "  mcb plan undo {} --proof {}", plan.id, plan.proof)?;
+        }
+        PlanStatus::Draft => {
+            writeln!(out, "  Revise before applying · proof {}", plan.proof)?;
+        }
+        PlanStatus::Applied if undo => {}
+        PlanStatus::Applied => writeln!(out, "  Inspect undo with mcb plan show {}", plan.id)?,
+        PlanStatus::Undone => {}
+    }
+    Ok(())
+}
+
+pub(super) fn workbench(
+    paths: &WorkspacePaths,
+    date: Option<NaiveDate>,
+    format: Format,
+    out: &mut impl Write,
+) -> Result<(), Failure> {
+    let result = planning::workbench(paths, date).map_err(|e| client_error(e, false))?;
+    let zone = result.timezone;
+    let board = &result.day;
+    if format.json {
+        json(out, "mcb.workbench/v1", &result)?;
+    } else if format.ids {
+        let mut seen = HashSet::new();
+        for id in board
+            .pending
+            .iter()
+            .map(|r| r.item.id)
+            .chain(board.ready.iter().map(|r| r.id))
+            .chain(board.timeline.iter().map(|r| r.id))
+        {
+            if board.revisions.contains_key(&id) && seen.insert(id) {
+                writeln!(out, "{id}")?;
+            }
+        }
+    } else {
+        writeln!(
+            out,
+            "{}  {zone}\n\nPending  {}",
+            board.date,
+            board.pending.len()
+        )?;
+        for row in &board.pending {
+            headline(out, &row.item, zone)?;
+            writeln!(out, "  {}", review_reasons(row))?;
+        }
+        writeln!(out, "\nReady  {}", board.ready.len())?;
+        for item in &board.ready {
+            headline(out, item, zone)?;
+            writeln!(out)?;
+        }
+        writeln!(out, "\nTimeline  {}", board.timeline.len())?;
+        for item in &board.timeline {
+            writeln!(out, "  {}", clean(&calendar_format::item_label(item, zone)))?;
+        }
+        if board.revisions.is_empty() {
+            writeln!(out, "\nTry mcb add \"First step\" or mcb inbox.")?;
+        } else {
+            writeln!(out, "\nSee suggestions with mcb plan list.")?;
+        }
+    }
+    Ok(())
+}

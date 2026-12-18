@@ -3,10 +3,19 @@
 Dependabot checks the Cargo workspace and GitHub Actions dependencies weekly.
 It opens update pull requests but does not merge them automatically.
 
-The experimental `meros-core` dependency is pinned exactly to `=0.3.0`.
-Any 0.3.x upgrade requires explicit review, an updated `Cargo.lock`, and the
-third-party notice review in [third-party notices](third-party-notices.md);
-CI uses `--locked` to reject unrecorded lockfile drift.
+Meros development follows the latest stable Rust and the adjacent
+`../meros/crates/meros` facade with its `runtime` feature. Keep both
+repositories side by side. Cargo resolves the local manifests even when
+building a command without default features. The lockfile records versions
+but does not pin path contents. Record both source revisions for experiments.
+Adapt callers and [dependency tests](../xtask/tests/dependency_boundary.rs)
+together when an interface changes. Recheck [notices](third-party-notices.md)
+when the graph changes.
+
+Development CI checks out both repositories. Release preparation verifies
+all extracted packages against registry dependencies. The registry facade
+must include the runtime feature and the APIs in use before that check can
+pass. See [release constraints](licensing.md).
 
 For each update:
 

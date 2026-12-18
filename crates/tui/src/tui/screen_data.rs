@@ -1,6 +1,6 @@
 //! Collect the rows and form context needed for the active terminal screen.
 
-use std::rc::Rc;
+use std::{rc::Rc, sync::Arc};
 
 use anyhow::Result;
 use mcbtodo_application::{CalendarItem, InboxSummary, OutlineItem};
@@ -20,6 +20,10 @@ pub(super) enum ScreenData<'a> {
     CreateForm(&'a creation::Form),
     Deadline(&'a deadline::Form),
     TimeBlock(&'a time_block::Form),
+    Inspect(&'a super::inspector::Inspector),
+    Daily(&'a super::daily::Panel),
+    Resume(&'a super::daily::Resume),
+    Workbench(&'a super::workbench::Panel),
     GraphEdit(&'a graph::Edit, &'a ReviewViewport),
     Picker(&'a str, usize, Result<Vec<picker::Match>>),
     InboxProject(&'a [(Id, String)], usize),
@@ -32,7 +36,7 @@ pub(super) enum ViewRows {
     Week(Vec<CalendarItem>),
     Day(Vec<CalendarItem>),
     Agenda(Vec<CalendarItem>),
-    Outline(Rc<[OutlineItem]>),
+    Outline(Arc<Vec<OutlineItem>>),
     Inbox(Rc<[InboxSummary]>),
     Graph(Rc<[graph::Node]>),
     Timeline(Vec<CalendarItem>),
@@ -63,6 +67,10 @@ impl<'a> ScreenData<'a> {
             Overlay::CreateForm(form) => Self::CreateForm(form),
             Overlay::Deadline(form) => Self::Deadline(form),
             Overlay::TimeBlock(form) => Self::TimeBlock(form),
+            Overlay::Inspect(panel) => Self::Inspect(panel),
+            Overlay::Daily(panel) => Self::Daily(panel),
+            Overlay::Resume(panel) => Self::Resume(panel),
+            Overlay::Workbench(panel) => Self::Workbench(panel),
             Overlay::GraphEdit { edit, viewport } => Self::GraphEdit(edit, viewport),
             Overlay::Picker { query, row } => {
                 Self::Picker(query, *row, picker::matches(vault, query))

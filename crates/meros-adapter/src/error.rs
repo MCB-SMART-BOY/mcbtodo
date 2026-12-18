@@ -2,7 +2,7 @@
 
 use std::fmt;
 
-use meros_core::MerosError;
+use meros::MerosError;
 
 /// Stable projection contract diagnostic codes returned by this adapter.
 pub mod codes {
@@ -15,7 +15,7 @@ pub mod codes {
     pub const INVALID_REFERENCE: &str = "invalid_reference";
     pub const SNAPSHOT_DIGEST_MISMATCH: &str = "snapshot_digest_mismatch";
 
-    /// Adapter-local code for a failure reported by meros-core.
+    /// Adapter-local code for a failure reported by Meros.
     pub const MEROS_STORE_ERROR: &str = "meros_store_error";
     /// Consumer-local code for querying before any generation is published.
     pub const NO_GENERATION: &str = "no_generation";
@@ -36,7 +36,7 @@ pub mod codes {
 pub enum AdapterError {
     /// A projection contract diagnostic with a stable code.
     Contract { code: &'static str, message: String },
-    /// An error reported by meros-core while staging or querying the store.
+    /// An error reported by Meros while staging or querying the store.
     Meros(MerosError),
 }
 

@@ -1,5 +1,6 @@
 use std::{
     collections::VecDeque,
+    sync::Arc,
     sync::mpsc::{self, Receiver, Sender, TryRecvError},
     thread,
     time::{Duration, Instant},
@@ -31,7 +32,7 @@ pub struct ReminderPoller {
 struct ReminderScan {
     generation: u64,
     now: DateTime<Utc>,
-    reminders: Vec<ReminderSummary>,
+    reminders: Arc<Vec<ReminderSummary>>,
 }
 
 struct ReminderScanResult {
@@ -80,7 +81,7 @@ impl ReminderPoller {
         &mut self,
         inbox: &dyn NotificationStore,
         generation: u64,
-        reminders: &[ReminderSummary],
+        reminders: &Arc<Vec<ReminderSummary>>,
     ) -> Result<Vec<ReminderNotification>> {
         let now = Instant::now();
         if generation != self.snapshot_generation {
@@ -133,7 +134,7 @@ impl ReminderPoller {
                 .send(ReminderScan {
                     generation: self.snapshot_generation,
                     now: Utc::now(),
-                    reminders: reminders.to_vec(),
+                    reminders: Arc::clone(reminders),
                 })
                 .is_err()
             {

@@ -1,4 +1,6 @@
+mod inspection;
 mod schedule;
+mod workbench;
 mod workflow;
 
 use ratatui::{
@@ -120,6 +122,48 @@ pub(super) fn draw(frame: &mut Frame<'_>, model: &ScreenModel<'_>, theme: Theme)
             draw_time_block(frame, body, form, theme);
             form.hint(footer.width)
         }
+        Content::Inspect(view) => {
+            inspection::draw(frame, body, view, theme);
+            view.hint(footer.width)
+        }
+        Content::Workbench(panel) => {
+            workbench::draw(frame, body, panel, theme);
+            panel.hint(footer.width)
+        }
+        Content::Resume(panel) => {
+            let (first, rows) = panel.visible(body.height);
+            list(
+                frame,
+                body,
+                rows.map(ListItem::new).collect(),
+                panel.selected - first,
+                "All caught up",
+                theme,
+            );
+            panel.hint(footer.width)
+        }
+        Content::Daily(panel) => {
+            let [review, input] = Layout::vertical([
+                Constraint::Min(0),
+                Constraint::Length(u16::from(panel.input.is_some())),
+            ])
+            .areas(body);
+            panel.viewport.draw(
+                frame,
+                review,
+                if review.height >= 6 {
+                    panel.heading
+                } else {
+                    ""
+                },
+                &panel.text,
+                theme,
+            );
+            if let Some(value) = panel.input {
+                draw_prompt(frame, input, &format!("› {value}▏"));
+            }
+            panel.hint(footer.width)
+        }
         Content::GraphEdit(review) => {
             review.viewport.draw(
                 frame,
@@ -191,7 +235,7 @@ pub(super) fn draw(frame: &mut Frame<'_>, model: &ScreenModel<'_>, theme: Theme)
         }
     };
     if let ScreenFooter::Command(input) = &chrome.footer {
-        frame.render_widget(Paragraph::new(input.as_str()), footer);
+        draw_prompt(frame, footer, input);
         return;
     }
     let footer_text = format!(" {hint}");
@@ -201,6 +245,21 @@ pub(super) fn draw(frame: &mut Frame<'_>, model: &ScreenModel<'_>, theme: Theme)
         Paragraph::new(footer_text)
     };
     frame.render_widget(footer_widget, footer);
+}
+
+fn draw_prompt(frame: &mut Frame<'_>, area: Rect, input: &str) {
+    use ratatui::buffer::CellWidth;
+    let mut width = Line::raw(input).width();
+    let mut offset = 0;
+    // Horizontal scrolling into half of a CJK glyph can hide the last key.
+    for grapheme in Span::raw(input).styled_graphemes(Style::default()) {
+        if width <= usize::from(area.width) {
+            break;
+        }
+        width = width.saturating_sub(usize::from(grapheme.symbol.cell_width()));
+        offset += grapheme.symbol.len();
+    }
+    frame.render_widget(Paragraph::new(&input[offset..]), area);
 }
 
 fn draw_settings(frame: &mut Frame<'_>, area: Rect, model: &SettingsScreenModel<'_>, theme: Theme) {

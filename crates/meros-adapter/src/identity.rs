@@ -4,7 +4,7 @@
 //! `StoreId`s are confined to the adapter's consumer-side directory and never
 //! appear in Vault Markdown, IPC payloads or workflow configuration.
 
-use meros_core::{ObjectId, StoreId};
+use meros::{ObjectId, StoreId};
 
 use crate::model::{EntityKind, RefRel};
 

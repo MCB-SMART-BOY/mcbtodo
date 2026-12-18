@@ -9,7 +9,7 @@ use std::{
     fmt,
 };
 
-use meros_core::{MerosError, ObjectId, Provenance, Store};
+use meros::{MerosError, ObjectId, Provenance, Store};
 use serde_json::Value;
 
 use crate::{
@@ -107,20 +107,12 @@ impl GraphData {
         let mut incoming: BTreeMap<String, BTreeSet<String>> = BTreeMap::new();
         for (business_id, object_id) in objects {
             let mut prerequisites = BTreeSet::new();
-            let relations: Vec<ObjectId> = store
+            for relation in store
                 .involving_role(SCHEMA_REF_DEPENDS_ON, "source", object_id)
                 .map_err(store_error)?
-                .collect();
-            for relation in relations {
-                let mut target = None;
-                for (role, object) in store.bindings_of(relation).map_err(store_error)? {
-                    if role == "target" {
-                        target = Some(object);
-                    }
-                }
-                let target = target.ok_or_else(|| {
-                    GraphError::Store("depends_on relation has no target binding".to_owned())
-                })?;
+            {
+                let target = model::relation_target(store, SCHEMA_REF_DEPENDS_ON, relation)
+                    .map_err(store_error)?;
                 let (target_kind, target_id) = reverse.get(&target).ok_or_else(|| {
                     GraphError::Store(
                         "depends_on target is missing from the external directory".to_owned(),

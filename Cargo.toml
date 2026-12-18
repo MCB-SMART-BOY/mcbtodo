@@ -14,14 +14,15 @@ repository = "https://github.com/MCB-SMART-BOY/mcbtodo"
 [workspace.dependencies]
 anyhow = "1"
 base64 = "0.23"
+blake3 = "1.8"
 chrono = { version = "0.4", features = ["serde"] }
 chrono-tz = { version = "0.10.4", features = ["serde"] }
 clap = { version = "4.6", features = ["derive"] }
 crossterm = "0.29"
 hex = "0.4"
 icalendar = { version = "0.17.17", default-features = false }
-# Exact pin: review any meros-core 0.3.x upgrade explicitly and update Cargo.lock; CI uses --locked.
-meros-core = "=0.3.0"
+# Co-develop against the adjacent Meros checkout. Package archives require the matching facade release.
+meros = { path = "../meros/crates/meros", version = "0.2.0", features = ["runtime"] }
 mcbtodo-agent-codex = { path = "crates/agent-codex", version = "0.1.0" }
 mcbtodo-client = { path = "crates/client", version = "0.1.0" }
 mcbtodo-domain = { path = "crates/domain", version = "0.1.0" }

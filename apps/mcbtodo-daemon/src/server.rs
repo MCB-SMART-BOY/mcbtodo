@@ -21,31 +21,30 @@ use uuid::Uuid;
 
 use crate::endpoint::Endpoint;
 use crate::notifications::{DesktopNotifications, reminders::ReminderPoller};
-use crate::runtime::Runtime;
+use crate::runtime::{Runtime, RuntimeOptions};
 use crate::timer::Timer;
 use crate::worker_process::LinuxWorkerLauncher;
 
 mod connection;
+mod ipc;
 
 use connection::{Connection, ConnectionEvent};
 
 pub struct Server {
-    connection: Option<Connection>,
+    ipc: ipc::Ipc,
     endpoint: Endpoint,
     timer: Timer,
     runtime: Runtime,
     desktop: Option<DesktopNotifications>,
     reminders: ReminderPoller,
-    #[cfg(feature = "meros-graph")]
-    work_unit_graph: Option<mcbtodo_application::MerosWorkUnitGraph>,
 }
 
 impl Server {
-    pub fn open(paths: WorkspacePaths, worker_slots: u8) -> Result<Self> {
+    pub fn open(paths: WorkspacePaths, options: RuntimeOptions) -> Result<Self> {
         let state_dir = paths.state_dir();
         let socket_path = paths.socket_path();
         let lock_path = paths.daemon_lock_path();
-        Self::open_components(&state_dir, &socket_path, &lock_path, paths, worker_slots)
+        Self::open_components(&state_dir, &socket_path, &lock_path, paths, options)
     }
 
     #[cfg(test)]
@@ -60,7 +59,7 @@ impl Server {
             socket_path,
             &lock_path,
             paths,
-            crate::DEFAULT_WORKER_SLOTS,
+            crate::TEST_OPTIONS,
         )
     }
 
@@ -69,7 +68,7 @@ impl Server {
         socket_path: &Path,
         lock_path: &Path,
         paths: WorkspacePaths,
-        worker_slots: u8,
+        options: RuntimeOptions,
     ) -> Result<Self> {
         let endpoint = Endpoint::bind(state_dir, socket_path, lock_path)?;
         let path = if state_dir == paths.state_dir() {
@@ -87,13 +86,7 @@ impl Server {
         };
         let workflow = RunStore::open(&workflow_path)
             .with_context(|| format!("opening {}", workflow_path.display()))?;
-        let runtime = Runtime::new(
-            state_dir,
-            paths,
-            workflow,
-            LinuxWorkerLauncher,
-            worker_slots,
-        )?;
+        let runtime = Runtime::new(state_dir, paths, workflow, LinuxWorkerLauncher, options)?;
         let reminders = ReminderPoller::start()?;
         let desktop = if let Some(sink) = NotifySend::for_session() {
             match DesktopNotifications::start(runtime.notifications(), sink) {
@@ -109,23 +102,13 @@ impl Server {
         } else {
             None
         };
-        #[cfg(feature = "meros-graph")]
-        let work_unit_graph = match mcbtodo_application::MerosWorkUnitGraph::new() {
-            Ok(service) => Some(service),
-            Err(error) => {
-                eprintln!("mcbtodo-daemon: starting Meros WorkUnit graph service: {error}");
-                None
-            }
-        };
         Ok(Self {
-            connection: None,
+            ipc: ipc::Ipc::new()?,
             endpoint,
             timer,
             runtime,
             desktop,
             reminders,
-            #[cfg(feature = "meros-graph")]
-            work_unit_graph,
         })
     }
 
@@ -140,7 +123,7 @@ impl Server {
             .timer
             .checkpoint_due()
             .map(|due| due.saturating_duration_since(Instant::now()));
-        let runtime_wait = self.runtime.wait_timeout()?;
+        let runtime_wait = self.runtime.next_timeout(self.ipc.busy())?;
         let timeout = focus_wait
             .into_iter()
             .chain(runtime_wait)
@@ -150,19 +133,15 @@ impl Server {
                 tv_sec: left.as_secs() as i64,
                 tv_nsec: left.subsec_nanos().into(),
             });
-        let mut fds = [match &self.connection {
-            Some(connection) => PollFd::new(connection.wake(), PollFlags::IN),
-            None => PollFd::new(&self.endpoint.listener, PollFlags::IN),
-        }];
-        let ready = match poll(&mut fds, timeout.as_ref()) {
-            Err(Errno::INTR) => return Ok(()),
-            Err(error) => return Err(error).context("waiting for a daemon connection"),
-            Ok(ready) => ready,
-        };
+        self.ipc.poll(&self.endpoint, timeout.as_ref())?;
         self.timer
             .checkpoint(Instant::now())
             .context("checkpointing focus timer")?;
-        self.runtime.tick().context("advancing workflow queue")?;
+        #[cfg(feature = "meros-graph")]
+        self.complete_flight();
+        self.runtime
+            .tick_with_vault(self.ipc.busy())
+            .context("advancing workflow queue")?;
         let (generation, reminders) = self.runtime.reminder_snapshot();
         match self
             .reminders
@@ -177,9 +156,7 @@ impl Server {
             }
             Err(error) => eprintln!("mcbtodo-daemon: publishing reminders: {error:#}"),
         }
-        if ready != 0 {
-            self.handle_ipc_event()?;
-        }
+        self.dispatch();
         if let Some(desktop) = &mut self.desktop
             && let Err(error) = desktop.dispatch(self.runtime.notifications())
         {
@@ -189,14 +166,15 @@ impl Server {
     }
 
     #[cfg(feature = "meros-graph")]
-    fn work_unit_graph_response(&self, timezone: &str) -> Response {
+    fn work_unit_graph_response(&mut self, timezone: &str) -> Response {
         let Ok(parsed) = timezone.parse::<Tz>() else {
             return Response::Error {
                 code: ErrorCode::InvalidRequest,
                 message: "expected an IANA timezone".into(),
             };
         };
-        let Some(service) = &self.work_unit_graph else {
+        self.runtime.invalidate_views();
+        let Some(service) = &self.runtime.work_unit_graph else {
             return query_work_unit_graph(self.runtime.paths(), timezone);
         };
         match service.query(self.runtime.paths().vault_root(), parsed) {
@@ -221,30 +199,7 @@ impl Server {
         query_work_unit_graph(self.runtime.paths(), timezone)
     }
 
-    fn handle_ipc_event(&mut self) -> Result<()> {
-        if let Some(mut connection) = self.connection.take() {
-            if let ConnectionEvent::Request(request) = connection.event()? {
-                connection.reply(self.reply(request));
-                self.connection = Some(connection);
-            }
-        } else {
-            match self.endpoint.listener.accept() {
-                Ok((stream, _)) => match Connection::start(stream) {
-                    Ok(connection) => self.connection = Some(connection),
-                    Err(error) => eprintln!("mcbtodo-daemon: starting local connection: {error}"),
-                },
-                Err(error)
-                    if matches!(
-                        error.kind(),
-                        io::ErrorKind::Interrupted | io::ErrorKind::WouldBlock
-                    ) => {}
-                Err(error) => return Err(error).context("accepting daemon connection"),
-            }
-        }
-        Ok(())
-    }
-
-    fn reply(&mut self, request: Request) -> Response {
+    fn reply_now(&mut self, request: Request) -> Response {
         match request {
             Request::Workflow(command) => self.runtime.handle(command),
             Request::VaultWatch => Response::VaultWatch(self.runtime.vault_watch_status()),
@@ -256,17 +211,6 @@ impl Server {
             Request::Outline { timezone } => query_outline(self.runtime.paths(), &timezone),
             Request::DocumentSource { id } => query_document_source(self.runtime.paths(), id),
             Request::DeadlineContext { id } => query_deadline(self.runtime.paths(), id),
-            Request::SetDeadline {
-                id,
-                revision,
-                deadline,
-            } => create_in_vault(
-                self.runtime.paths(),
-                "Deadline",
-                id,
-                |commands| commands.try_set_deadline(id, deadline, &revision),
-                |synced| Response::DeadlineSet { synced },
-            ),
             Request::Inbox => query_inbox(self.runtime.paths()),
             Request::WorkUnitGraph { timezone } => self.work_unit_graph_response(&timezone),
             Request::PreviewWorkUnitDependencyChange {
@@ -280,132 +224,6 @@ impl Server {
                 &sources,
                 operation,
                 &timezone,
-            ),
-            Request::SetWorkUnitDependencies {
-                target,
-                prerequisites,
-                revision,
-            } => create_in_vault(
-                self.runtime.paths(),
-                "WorkUnit dependencies",
-                target,
-                |commands| {
-                    commands.try_set_work_unit_dependencies(target, prerequisites, &revision)
-                },
-                |synced| Response::WorkUnitDependenciesSet { synced },
-            ),
-            Request::TriageInbox {
-                inbox_id,
-                project_id,
-                inbox_revision,
-            } => create_in_vault(
-                self.runtime.paths(),
-                "Inbox assignment",
-                inbox_id,
-                |commands| commands.try_triage_inbox_entry(inbox_id, project_id, &inbox_revision),
-                |synced| Response::InboxTriaged { synced },
-            ),
-            Request::CaptureTask {
-                task_id,
-                project_id,
-                project_revision,
-                title,
-            } => create_in_vault(
-                self.runtime.paths(),
-                "Task",
-                task_id,
-                |commands| {
-                    commands.try_capture_task(task_id, project_id, &title, &project_revision)
-                },
-                |synced| Response::TaskCaptured { task_id, synced },
-            ),
-            Request::CreateAllDayEvent {
-                event_id,
-                title,
-                start,
-                through,
-            } => {
-                let span = match DateSpan::new(start, through) {
-                    Ok(span) => span,
-                    Err(error) => {
-                        return Response::Error {
-                            code: ErrorCode::InvalidRequest,
-                            message: error.to_string(),
-                        };
-                    }
-                };
-                create_in_vault(
-                    self.runtime.paths(),
-                    "All-day event",
-                    event_id,
-                    |commands| commands.try_create_all_day_event(event_id, span, title),
-                    |synced| Response::AllDayEventCreated { event_id, synced },
-                )
-            }
-            Request::CreatePlannedProject {
-                project_id,
-                title,
-                dates,
-            } => {
-                let (label, plan) = match dates {
-                    ProjectDates::ActivePeriod { start, through } => {
-                        let span = match DateSpan::new(start, through) {
-                            Ok(span) => span,
-                            Err(error) => {
-                                return Response::Error {
-                                    code: ErrorCode::InvalidRequest,
-                                    message: error.to_string(),
-                                };
-                            }
-                        };
-                        ("Project", ProjectPlan::ActivePeriod(span))
-                    }
-                    ProjectDates::Deadline { due } => ("Deadline", ProjectPlan::Deadline(due)),
-                };
-                create_in_vault(
-                    self.runtime.paths(),
-                    label,
-                    project_id,
-                    |commands| commands.try_create_planned_project(project_id, plan, title),
-                    |synced| Response::PlannedProjectCreated { project_id, synced },
-                )
-            }
-            Request::CreateReminder {
-                reminder_id,
-                target_id,
-                title,
-                at,
-            } => create_in_vault(
-                self.runtime.paths(),
-                "Reminder",
-                reminder_id,
-                |commands| commands.try_create_one_time_reminder(reminder_id, target_id, at, title),
-                |synced| Response::ReminderCreated {
-                    reminder_id,
-                    synced,
-                },
-            ),
-            Request::CreateTimeBlock {
-                work_unit_id,
-                work_unit_revision,
-                start,
-                end,
-            } => create_in_vault(
-                self.runtime.paths(),
-                "Time block",
-                work_unit_id,
-                |commands| {
-                    commands.try_create_busy_time_block(
-                        work_unit_id,
-                        start,
-                        end,
-                        &work_unit_revision,
-                    )
-                },
-                |synced| Response::TimeBlockCreated {
-                    work_unit_id,
-                    synced,
-                },
             ),
             Request::ListNotifications { before } => {
                 match self.runtime.notifications().workflow_page(before) {
@@ -468,27 +286,38 @@ impl Server {
     }
 }
 
+fn calendar_window(
+    start: NaiveDate,
+    through: NaiveDate,
+    timezone: &str,
+) -> std::result::Result<(DateSpan, Tz), &'static str> {
+    let (Ok(window), Ok(timezone)) = (DateSpan::new(start, through), timezone.parse::<Tz>()) else {
+        return Err("expected an ordered date range and an IANA timezone");
+    };
+    if !(1..=9999).contains(&start.year())
+        || !(1..=9999).contains(&through.year())
+        || (through - start).num_days() >= 366
+    {
+        return Err("expected at most 366 inclusive dates with years from 0001 to 9999");
+    }
+    Ok((window, timezone))
+}
+
 fn query_calendar(
     paths: &WorkspacePaths,
     start: NaiveDate,
     through: NaiveDate,
     timezone: &str,
 ) -> Response {
-    let (Ok(window), Ok(timezone)) = (DateSpan::new(start, through), timezone.parse::<Tz>()) else {
-        return Response::Error {
-            code: ErrorCode::InvalidRequest,
-            message: "expected an ordered date range and an IANA timezone".into(),
-        };
+    let (window, timezone) = match calendar_window(start, through, timezone) {
+        Ok(pair) => pair,
+        Err(message) => {
+            return Response::Error {
+                code: ErrorCode::InvalidRequest,
+                message: message.into(),
+            };
+        }
     };
-    if !(1..=9999).contains(&start.year())
-        || !(1..=9999).contains(&through.year())
-        || (through - start).num_days() >= 366
-    {
-        return Response::Error {
-            code: ErrorCode::InvalidRequest,
-            message: "expected at most 366 inclusive dates with years from 0001 to 9999".into(),
-        };
-    }
     // A fresh validated snapshot includes writes acknowledged by earlier requests.
     match VaultQueries::new(paths.vault_root(), timezone).calendar(window) {
         Ok(items) => Response::Calendar { items },
@@ -636,76 +465,6 @@ fn preview_work_unit_dependency_change(
             message: error.to_string(),
         },
     }
-}
-
-fn create_in_vault(
-    paths: &WorkspacePaths,
-    label: &str,
-    id: Uuid,
-    create: impl FnOnce(VaultCommands) -> Result<PersistedDocument, WriteError>,
-    created: impl FnOnce(bool) -> Response,
-) -> Response {
-    let timezone = match paths.load_config() {
-        Ok(config) => config.timezone,
-        Err(error) => {
-            eprintln!(
-                "mcbtodo-daemon: loading workspace configuration for {label} creation: {error:#}"
-            );
-            return Response::Error {
-                code: ErrorCode::Internal,
-                message: "could not load workspace configuration".into(),
-            };
-        }
-    };
-    let error = match create(VaultCommands::new(paths.vault_root(), timezone)) {
-        Ok(_) => return created(true),
-        Err(WriteError::PublishedButNotSynced { document, source }) => {
-            if document.id != id {
-                eprintln!(
-                    "mcbtodo-daemon: syncing related document {}: {source}",
-                    document.id
-                );
-                return Response::Error {
-                    code: ErrorCode::Internal,
-                    message: format!(
-                        "Task {} is visible but its durability is uncertain. The Inbox assignment was not saved. Reopen the Inbox before retrying.",
-                        document.id
-                    ),
-                };
-            }
-            eprintln!("mcbtodo-daemon: syncing published {label} {id}: {source}");
-            return created(false);
-        }
-        Err(error) => error,
-    };
-    let (code, message) = match &error {
-        WriteError::StaleRevision { .. }
-        | WriteError::DeadlineTargetNotFound { .. }
-        | WriteError::ProjectNotFound { .. }
-        | WriteError::InboxEntryNotFound { .. }
-        | WriteError::WorkUnitNotFound { .. } => (ErrorCode::StaleRevision, error.to_string()),
-        WriteError::DuplicateId { .. } | WriteError::DestinationExists { .. } => (
-            ErrorCode::Conflict,
-            format!("{label} ID {id} is already in use"),
-        ),
-        WriteError::Storage(cause)
-            if cause
-                .downcast_ref::<io::Error>()
-                .is_some_and(|error| error.kind() == io::ErrorKind::WouldBlock) =>
-        {
-            (ErrorCode::Conflict, "Vault is busy".into())
-        }
-        WriteError::InvalidDocument(_) => (ErrorCode::InvalidRequest, error.to_string()),
-        WriteError::ReminderTargetNotFound { .. } => (ErrorCode::NotFound, error.to_string()),
-        _ => {
-            eprintln!("mcbtodo-daemon: creating {label} {id}: {error:#}");
-            (
-                ErrorCode::Internal,
-                format!("could not save {label} to the Vault"),
-            )
-        }
-    };
-    Response::Error { code, message }
 }
 
 #[cfg(test)]

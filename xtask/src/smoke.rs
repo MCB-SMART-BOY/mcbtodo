@@ -89,6 +89,7 @@ pub(crate) fn run(root: &Path, bin_dir: &Path, sandbox: bool) -> Result<()> {
         ],
     )?;
     verify_first_run(&smoke)?;
+    verify_daily_edits(bin_dir, temp.path().join("daily"))?;
     let projects = smoke.paths().vault_root().join("projects");
     fs::create_dir(&projects)?;
     let invalid_project = projects.join("invalid");
@@ -158,7 +159,8 @@ pub(crate) fn run(root: &Path, bin_dir: &Path, sandbox: bool) -> Result<()> {
     ensure!(revision.len() == 64, "publication did not return a SHA-256");
     let mut daemon = smoke.start_daemon()?;
     smoke.watch_vault_in_tui(&mut daemon)?;
-    smoke.create_time_block_in_tui()?;
+    let planned = smoke.create_time_block_in_tui()?;
+    verify_daily_queries(&smoke, &planned)?;
     ensure!(
         smoke.json(&["workflow", "runs"])?["runs"]
             .as_array()
@@ -350,6 +352,210 @@ fn verify_first_run(smoke: &Smoke<'_>) -> Result<()> {
                 .iter()
                 .any(|check| { check["id"] == "daemon" && check["status"] == "offline" })),
         "fresh initialized workspace did not pass doctor: {doctor}"
+    );
+    Ok(())
+}
+
+fn verify_day_plan(smoke: &Smoke<'_>, before: &Value) -> Result<()> {
+    let show = ["show", "起草", "--json"];
+    let board = ["workbench", "--date", "2026-12-18", "--json"];
+    let original = smoke.json(&board)?;
+    let draft = smoke.json(&[
+        "plan",
+        "draft",
+        "--schedule",
+        "起草",
+        "2026-12-18T11:30",
+        "12:30",
+        "--schedule",
+        "查资料",
+        "2026-12-18T14:00",
+        "15:00",
+        "--due",
+        "复核",
+        "2026-12-21",
+        "--json",
+    ])?;
+    ensure!(
+        draft["conflicts"].as_array().is_some_and(|v| !v.is_empty())
+            && smoke.json(&board)? == original,
+        "missing conflict or draft modified the board"
+    );
+    let id = draft["id"].as_str().context("expected plan ID")?;
+    let revised = smoke.json(&[
+        "plan",
+        "revise",
+        id,
+        "--proof",
+        draft["proof"].as_str().context("draft proof")?,
+        "--only",
+        "1,2",
+        "--time",
+        "1",
+        "2026-12-18T12:00",
+        "13:00",
+        "--json",
+    ])?;
+    ensure!(
+        revised["conflicts"] == json!([]) && revised["rows"][2]["selected"] == false,
+        "bad selection"
+    );
+    let result = smoke.json(&[
+        "plan",
+        "apply",
+        id,
+        "--proof",
+        revised["proof"].as_str().context("revised proof")?,
+        "--json",
+    ])?;
+    ensure!(
+        result["status"] == "applied"
+            && smoke.json(&board)?["timeline"]
+                .as_array()
+                .is_some_and(|v| v.len() == 4),
+        "wrong timeline after selected changes"
+    );
+    let preview = smoke.json(&["plan", "show", id, "--json"])?;
+    let undone = smoke.json(&[
+        "plan",
+        "undo",
+        id,
+        "--proof",
+        preview["proof"].as_str().context("undo proof")?,
+        "--json",
+    ])?;
+    ensure!(
+        undone["status"] == "undone"
+            && smoke.json(&board)? == original
+            && smoke.json(&show)?["data"] == before["data"],
+        "batch undo lost original work"
+    );
+    Ok(())
+}
+
+fn verify_daily_edits(bin_dir: &Path, home: PathBuf) -> Result<()> {
+    fs::create_dir(&home)?;
+    let smoke = Smoke { bin_dir, home };
+    let mcb = |args: &[&str]| smoke.run_cli("mcb", args);
+    mcb(&["init"])?;
+    let mut daemon = smoke.start_daemon()?;
+    ensure!(
+        mcb(&["next", "--ids"])?.is_empty(),
+        "expected a fresh workspace"
+    );
+    let first = mcb(&["add", "起草", "--ids"])?;
+    let review = mcb(&["add", "复核", "--after", first.trim(), "--ids"])?;
+    ensure!(mcb(&["why", "复核", "--ids"])? == first, "missing blocker");
+    mcb(&["inbox", "查资料"])?;
+    mcb(&["inbox", "file", "查资料"])?;
+    ensure!(
+        mcb(&["inbox", "--ids"])?.is_empty(),
+        "assigned note still visible"
+    );
+    mcb(&["due", "起草", "2026-12-20"])?;
+    mcb(&["schedule", "起草", "2026-12-18T09:00", "10:00"])?;
+    mcb(&["schedule", "查资料", "2026-12-18T11:00", "12:00"])?;
+    let show = ["show", "起草", "--json"];
+    let before = smoke.json(&show)?;
+    verify_day_plan(&smoke, &before)?;
+    // Batch apply and undo each advance the query version even after exact restoration.
+    let before = smoke.json(&show)?;
+    let preview = smoke.json(&[
+        "move",
+        "起草",
+        "2026-12-18T10:30",
+        "11:30",
+        "--preview",
+        "--json",
+    ])?;
+    ensure!(
+        preview["preview"] == true
+            && preview["conflicts"][0]["title"] == "查资料"
+            && smoke.json(&show)? == before,
+        "preview changed work or missed the conflict"
+    );
+    mcb(&["move", "起草", "2026-12-18T10:00", "11:00"])?;
+    ensure!(
+        mcb(&["why", "复核", "--ids"])? == first,
+        "scheduling unlocked work"
+    );
+    ensure!(
+        mcb(&["done", "起草", "--ids"])? == review,
+        "wrong unlock set"
+    );
+    daemon.stop()?;
+    let mut daemon = smoke.start_daemon()?;
+    let work = smoke.json(&show)?;
+    let data = &work["data"];
+    ensure!(
+        data["blocks"].as_array().is_some_and(|b| b.len() == 1)
+            && data["blocks"][0]["when"]["start"]
+                .as_str()
+                .is_some_and(|s| s.contains("T10:00:"))
+            && data["item"]["deadline"]["value"] == "2026-12-20"
+            && data["item"]["status"] == "completed"
+            && mcb(&["done", "起草", "--ids"])?.is_empty()
+            && mcb(&["why", "复核", "--ids"])?.is_empty(),
+        "restart lost schedule, deadline or completion state"
+    );
+    daemon.stop()?;
+    Ok(())
+}
+
+fn verify_daily_queries(smoke: &Smoke<'_>, planned: &Value) -> Result<()> {
+    let short = |args: &[&str]| smoke.run_cli("mcb", args);
+    let expected = format!("{MAPPING_UNIT}\n{TRANSLATION_UNIT}\n");
+    ensure!(
+        short(&["next", "--ids"])? == expected
+            && short(&["why", "Test the page table", "--ids"])? == expected,
+        "the two ready branches must also be the test's direct blockers"
+    );
+
+    let mut batch = smoke
+        .command("mcb")
+        .args(["show", "--stdin", "--summary", "--ids"])
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .spawn()?;
+    batch
+        .stdin
+        .take()
+        .context("missing batch input")?
+        .write_all(expected.as_bytes())?;
+    let result = batch.wait_with_output()?;
+    ensure!(
+        result.status.success() && result.stdout == expected.as_bytes(),
+        "batch did not preserve ordered ready IDs"
+    );
+    let show = ["show", MAPPING_UNIT, "--json"];
+    let page: Value = serde_json::from_str(&short(&show)?)?;
+    let data = &page["data"];
+    ensure!(
+        page == smoke.json(&show)?
+            && data["item"]["id"] == MAPPING_UNIT
+            && page["total"] == 3
+            && data["blocks"][0]["when"]["start"].is_string()
+            && data["prerequisites"][0]["id"] == READ_SPEC_UNIT
+            && data["dependents"][0]["id"] == TEST_UNIT,
+        "both CLI names must return the same version and direct links: {page}"
+    );
+    let today: Value = serde_json::from_str(&short(&["today", "--date", "2026-11-20", "--json"])?)?;
+    // The storage projection groups by source. Today is chronological.
+    let by_source = |rows: &Value| -> Result<Vec<String>> {
+        let mut values = rows
+            .as_array()
+            .context("calendar items")?
+            .iter()
+            .map(Value::to_string)
+            .collect::<Vec<_>>();
+        values.sort_unstable();
+        Ok(values)
+    };
+    ensure!(
+        today["version"].is_string()
+            && today["version"] == page["version"]
+            && by_source(&today["data"]["items"])? == by_source(planned)?,
+        "the daemon's calendar must include the TUI time block at the same version: {today}"
     );
     Ok(())
 }
@@ -829,7 +1035,38 @@ fn exercise_sandbox(root: &Path, temp: &Path, smoke: &Smoke<'_>) -> Result<Strin
             && logs["stderr"].is_string(),
         "worker did not save the Rust test output: {logs}"
     );
-    smoke.cli(&["vault", "complete", "--unit", TRANSLATION_UNIT])?;
+    let mut command = smoke
+        .command("mcb")
+        .args(["done", "--stdin", "--json"])
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .spawn()?;
+    writeln!(
+        command.stdin.take().context("completion input")?,
+        "{TRANSLATION_UNIT}\n{MAPPING_UNIT}\n{TRANSLATION_UNIT}"
+    )?;
+    let result = command.wait_with_output()?;
+    ensure!(result.status.success(), "batch completion failed");
+    let receipt: Value = serde_json::from_slice(&result.stdout)?;
+    ensure!(
+        receipt["schema"] == "mcb.done_batch/v1"
+            && receipt["items"]
+                .as_array()
+                .is_some_and(|items| items.len() == 2)
+            && receipt["items"][0]["id"] == TRANSLATION_UNIT
+            && receipt["items"][0]["event_id"].is_string()
+            && receipt["items"][1]["id"] == MAPPING_UNIT
+            && receipt["items"][1]["event_id"].is_null()
+            && receipt["projection_updated"] == true
+            && receipt["unlocked"][0]["id"] == TEST_UNIT,
+        "completion did not unlock the test branch: {receipt}"
+    );
+    ensure!(
+        smoke
+            .run_cli("mcb", &["done", TRANSLATION_UNIT, "--ids"])?
+            .is_empty(),
+        "retry repeated unlocks"
+    );
     let before = fs::read(test_file)?;
     let prior_events = smoke.cli(&["vault", "completion-events"])?;
     let wrong_revision = smoke
@@ -2183,18 +2420,22 @@ impl Smoke<'_> {
     }
 
     fn cli(&self, args: &[&str]) -> Result<String> {
+        self.run_cli("mcbtodo", args)
+    }
+
+    fn run_cli(&self, binary: &str, args: &[&str]) -> Result<String> {
         let Output {
             status,
             stdout,
             stderr,
         } = self
-            .command("mcbtodo")
+            .command(binary)
             .args(args)
             .output()
-            .with_context(|| format!("starting mcbtodo {args:?}"))?;
+            .with_context(|| format!("starting {binary} {args:?}"))?;
         ensure!(
             status.success(),
-            "mcbtodo {args:?}: {}",
+            "{binary} {args:?}: {}",
             String::from_utf8_lossy(&stderr)
         );
         Ok(String::from_utf8(stdout)?)
@@ -2678,7 +2919,7 @@ impl Smoke<'_> {
         fs::write(&source, document("Watch updated project"))?;
         wait("Watch updated project")?;
         fs::write(&source, "invalid Markdown")?;
-        wait("could not load the default Vault outline")?;
+        wait("could not load the Vault views")?;
         fs::write(&source, document("Watch repaired project"))?;
         wait("Watch repaired project")?;
         daemon.stop()?;
@@ -2703,7 +2944,7 @@ impl Smoke<'_> {
         Ok(())
     }
 
-    fn create_time_block_in_tui(&self) -> Result<()> {
+    fn create_time_block_in_tui(&self) -> Result<Value> {
         // The daemon uses the default UTC config. Later UI checks display
         // this same interval as 09:00–11:00 in Asia/Shanghai.
         self.drive_tui(
@@ -2727,7 +2968,7 @@ impl Smoke<'_> {
                 })),
             "the mapping time block did not appear in the calendar: {planned}"
         );
-        Ok(())
+        Ok(planned)
     }
 
     fn terminal(mut command: Command, size: TerminalSize) -> Result<(Daemon, fs::File)> {

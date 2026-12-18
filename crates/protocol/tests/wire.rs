@@ -313,3 +313,51 @@ fn uncertain_run_resolution_round_trips_over_the_versioned_wire() {
         response
     );
 }
+
+#[test]
+fn daily_batch_and_single_keep_the_same_cursors_even_across_frames() {
+    use mcbtodo_domain::WorkUnitStatus;
+    use mcbtodo_protocol::{DailyPage, DailyResult, Response, WorkSummary};
+    use uuid::Uuid;
+    let item = WorkSummary {
+        id: Uuid::nil(),
+        title: "段".repeat(32000),
+        status: WorkUnitStatus::Todo,
+        project: "p".into(),
+        task: "t".into(),
+        deadline: None,
+        blocked: false,
+    };
+    let single = DailyPage {
+        version: Uuid::from_u128(12),
+        timezone: "UTC".into(),
+        total: 24,
+        next_offset: Some(17),
+        data: DailyResult::Show {
+            item: item.clone(),
+            revision: "rev".into(),
+            blocks: vec![],
+            prerequisites: vec![item],
+            dependents: vec![],
+        },
+    };
+    let batch = DailyPage {
+        total: 5,
+        next_offset: Some(4),
+        data: DailyResult::Batch {
+            pages: vec![single.clone(); 2],
+        },
+        ..single.clone()
+    };
+    for page in [single, batch] {
+        let mut bytes = Vec::new();
+        wire::write_daily(&mut bytes, Box::new(page.clone())).unwrap();
+        assert!(bytes.len() > wire::MAX_FRAME_BYTES as usize);
+        assert!(wire::read::<Request>(&mut bytes.as_slice()).is_err());
+        assert!(wire::read_reply(&mut &bytes[..bytes.len() - 1]).is_err());
+        assert_eq!(
+            wire::read_reply(&mut bytes.as_slice()).unwrap(),
+            Response::Daily(Box::new(page))
+        );
+    }
+}

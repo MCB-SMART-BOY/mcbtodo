@@ -1,11 +1,18 @@
 # Arch Linux (AUR)
 
-`PKGBUILD` builds the three release executables from the versioned source
-archive attached to the matching GitHub Release. It installs:
+`PKGBUILD` builds all binaries in the CLI, daemon and worker packages from
+the source archive attached to the matching GitHub Release. It installs
 
 - `mcbtodo`, `mcbtodo-daemon`, and `mcbtodo-worker` under `/usr/bin`
+- `/usr/bin/mcb` for releases containing the short CLI entry point
 - `mcbtodo-daemon.service` under `/usr/lib/systemd/user`
 - the project Apache-2.0 license under `/usr/share/licenses/mcbtodo`
+
+The pinned v0.1.0 archive predates `mcb`. When updating the pin for the first
+release with the short name, check for an existing owner of `/usr/bin/mcb`
+and verify `mcb help today` from the installed package. The current
+[development source](../README.md#release-status) also requires the Meros
+facade to be available at build time.
 
 The service is a user service. Package installation does not enable or start it;
 users may manage it with `systemctl --user`.

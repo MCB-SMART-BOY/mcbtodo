@@ -141,7 +141,7 @@ impl DateTimeSpan {
         self.end
     }
 
-    pub(crate) fn timezone(self) -> Tz {
+    pub fn timezone(self) -> Tz {
         self.timezone
     }
 

@@ -1,10 +1,9 @@
 # Nix Distribution
 
-`package.nix` is the shared Nixpkgs-style derivation for the three Linux
-executables shipped by the project: `mcbtodo`, `mcbtodo-daemon`, and
-`mcbtodo-worker`. It compiles from Cargo sources, uses the checked-in
-`Cargo.lock`, installs the existing systemd user unit and Apache-2.0 license,
-and excludes examples and local Vault data from the build source.
+`package.nix` builds the CLI entry points `mcb` and `mcbtodo` along with
+`mcbtodo-daemon` and `mcbtodo-worker`. The derivation uses the checked-in
+`Cargo.lock`, installs the systemd user unit and Apache-2.0 license, and
+excludes examples and local Vault data from the build source.
 
 The package metadata lists only `x86_64-linux` and `aarch64-linux`, matching
 the Linux release artifact targets. macOS and Windows builds or CLI tests do
@@ -45,9 +44,12 @@ nix-build --expr '
 '
 ```
 
-A build needs a usable Nixpkgs installation and network access to fetch locked
-Cargo dependencies. The current pre-release version is only a local
-evaluation label; it is not a published version.
+A build needs a usable Nixpkgs installation and the locked Cargo dependencies.
+The development workspace also references `../meros/crates/meros`, which
+the filtered source omits. Building that revision in Nix requires packaging
+the matching Meros checkout alongside it or using a release manifest that
+resolves the runtime facade from the registry. The pre-release version is
+a local evaluation label. The v0.1.0 archive predates `mcb`.
 
 ## NUR Entry
 

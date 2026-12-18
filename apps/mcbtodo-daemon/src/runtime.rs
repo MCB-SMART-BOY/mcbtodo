@@ -5,6 +5,7 @@ use std::{
     io::{BufReader, BufWriter},
     path::{Path, PathBuf},
     sync::{
+        Arc,
         atomic::{AtomicBool, Ordering},
         mpsc::{self, Receiver, TryRecvError},
     },
@@ -17,8 +18,7 @@ use std::collections::BTreeMap;
 
 use anyhow::{Context, Result, ensure};
 use chrono::Utc;
-use mcbtodo_application::{ReminderSummary, VaultCommands, VaultQueries, project_reminders};
-use mcbtodo_domain::Task;
+use mcbtodo_application::{ReminderSummary, VaultCommands, project_reminders};
 use mcbtodo_platform::WorkspacePaths;
 use mcbtodo_ports::process::{
     LaunchedWorker, ProcessController, ProcessLauncher, WorkerExit, WorkerInput,
@@ -49,6 +49,9 @@ use uuid::Uuid;
 
 #[path = "completion_poller.rs"]
 mod completion_poller;
+pub(crate) mod views;
+
+const VAULT_AUDIT: Duration = Duration::from_secs(30);
 
 use completion_poller::CompletionPoller;
 
@@ -68,27 +71,99 @@ const WORKER_CANCEL_GRACE: Duration = Duration::from_secs(2);
 const CLOCK_CHECK: Duration = Duration::from_secs(1);
 const VAULT_WATCH_POLL: Duration = Duration::from_secs(1);
 
-fn load_vault_snapshot(paths: &WorkspacePaths) -> Result<Vault> {
+fn load_vault_snapshot(
+    paths: &WorkspacePaths,
+    current: &mut Option<Vault>,
+) -> Result<Vec<ReminderSummary>> {
     let config = paths
         .load_config()
         .context("loading workspace configuration")?;
     let root = paths.vault_root();
-    Vault::load(&root, config.timezone)
-        .with_context(|| format!("loading Vault at {}", root.display()))
+    let context = || format!("loading Vault at {}", root.display());
+    let vault = if let Some(vault) = current {
+        vault
+            .refresh_local(&root, config.timezone)
+            .with_context(context)?;
+        vault
+    } else {
+        current.insert(Vault::load(&root, config.timezone).with_context(context)?)
+    };
+    Ok(project_reminders(vault))
+}
+
+#[derive(Clone, Copy)]
+pub(crate) struct RuntimeOptions {
+    pub worker_slots: u8,
+    #[cfg(feature = "meros-graph")]
+    pub managed_writes: bool,
+}
+
+#[cfg(feature = "meros-graph")]
+impl RuntimeOptions {
+    fn open_graph(self, paths: &WorkspacePaths) -> Option<mcbtodo_application::MerosWorkUnitGraph> {
+        use mcbtodo_application::MerosWorkUnitGraph;
+        use mcbtodo_vault::VaultSession;
+        let session = if self.managed_writes {
+            VaultSession::managed()
+        } else {
+            VaultSession::local_incremental()
+        };
+        let session = match parse_checkpoint(paths) {
+            Ok((directory, key)) => session.with_parse_cache(directory, key),
+            Err(error) => {
+                eprintln!("mcbtodo-daemon: parse cache unavailable: {error:#}");
+                session
+            }
+        };
+        let service = MerosWorkUnitGraph::start_live(session.with_history(paths.state_dir()));
+        service
+            .inspect_err(|error| {
+                eprintln!("mcbtodo-daemon: starting Meros WorkUnit graph service: {error}");
+            })
+            .ok()
+    }
+}
+
+// Local authentication material lives outside both the writable Markdown
+// tree and disposable cache. A new installation can discard both files.
+#[cfg(feature = "meros-graph")]
+fn parse_checkpoint(paths: &WorkspacePaths) -> Result<(PathBuf, [u8; 32])> {
+    let directory = paths.prepare_cache_directory(Path::new("parsed"))?;
+    let key_path = paths.state_dir().join("parse-cache.key");
+    let key = if key_path.try_exists()? {
+        paths.read_state_file(&key_path)?
+    } else {
+        let key = format!("{}{}", Uuid::new_v4().simple(), Uuid::new_v4().simple());
+        paths.write_state_file(&key_path, key.as_bytes())?;
+        key
+    };
+    let mut bytes = [0; 32];
+    ensure!(key.len() == 64 && key.is_ascii(), "invalid parse cache key");
+    for (i, byte) in bytes.iter_mut().enumerate() {
+        *byte = u8::from_str_radix(&key[2 * i..2 * i + 2], 16)?;
+    }
+    Ok((directory, bytes))
 }
 
 pub struct Runtime {
+    #[cfg(feature = "meros-graph")]
+    pub(super) work_unit_graph: Option<mcbtodo_application::MerosWorkUnitGraph>,
     store: Box<dyn WorkflowRepository + Send>,
     revisions: RevisionStore,
     paths: WorkspacePaths,
     worker_launcher: Box<dyn ProcessLauncher>,
     workers: VecDeque<WorkerSlot>,
-    worker_limit: usize,
+    options: RuntimeOptions,
     completions: CompletionPoller,
+    #[cfg(feature = "meros-graph")]
+    active_views: Option<views::Active>,
+    audited: Instant,
     vault_watcher: Option<VaultWatcher>,
     vault_watch_version: Uuid,
-    validated_vault: Option<Vault>,
-    reminders: Vec<ReminderSummary>,
+    // Used only when the graph service is unavailable.
+    fallback_vault: Option<Vault>,
+    source_revision: Option<u64>,
+    reminders: Arc<Vec<ReminderSummary>>,
     vault_generation: u64,
     last_vault_error: Option<String>,
 }
@@ -217,7 +292,7 @@ impl Runtime {
             paths,
             store,
             crate::worker_process::LinuxWorkerLauncher,
-            crate::DEFAULT_WORKER_SLOTS,
+            crate::TEST_OPTIONS,
         )
     }
 
@@ -226,9 +301,22 @@ impl Runtime {
         paths: WorkspacePaths,
         store: impl WorkflowRepository + Send + 'static,
         worker_launcher: impl ProcessLauncher + 'static,
-        worker_slots: u8,
+        options: RuntimeOptions,
     ) -> Result<Self> {
         require_workflow_storage(store.capabilities())?;
+        #[cfg(feature = "meros-graph")]
+        if paths.vault_root().is_dir() {
+            let recovery =
+                mcbtodo_vault::VaultStore::new(paths.vault_root(), paths.load_config()?.timezone)
+                    .with_session(
+                        mcbtodo_vault::VaultSession::default().with_history(paths.state_dir()),
+                    );
+            if let Err(error) = recovery.recover_day_plan() {
+                eprintln!(
+                    "mcbtodo-daemon: unfinished day plan, check the conflicting files before recovery: {error:#}"
+                );
+            }
+        }
         let vault_watcher = match VaultWatcher::new(&paths.vault_root()) {
             Ok(watcher) => Some(watcher),
             Err(error) => {
@@ -236,34 +324,66 @@ impl Runtime {
                 None
             }
         };
-        let (validated_vault, reminders) = match load_vault_snapshot(&paths) {
-            Ok(vault) => {
-                let reminders = project_reminders(&vault);
-                (Some(vault), reminders)
-            }
-            Err(error) => {
-                eprintln!("mcbtodo-daemon: validating Vault: {error:#}");
-                (None, Vec::new())
-            }
-        };
-        Ok(Self {
+        let mut runtime = Self {
+            #[cfg(feature = "meros-graph")]
+            work_unit_graph: options.open_graph(&paths),
             store: Box::new(store),
             revisions: RevisionStore::new(state_dir),
             worker_launcher: Box::new(worker_launcher),
-            workers: VecDeque::with_capacity(usize::from(worker_slots)),
-            worker_limit: usize::from(worker_slots),
+            workers: VecDeque::with_capacity(usize::from(options.worker_slots)),
+            options,
             completions: CompletionPoller::new(paths.clone()),
+            #[cfg(feature = "meros-graph")]
+            active_views: None,
+            audited: Instant::now(),
             vault_watcher,
             vault_watch_version: Uuid::new_v4(),
-            validated_vault,
-            reminders,
+            fallback_vault: None,
+            source_revision: None,
+            reminders: Arc::default(),
             vault_generation: 0,
             last_vault_error: None,
             paths,
-        })
+        };
+        if let Err(error) = runtime.refresh_reminders(mcbtodo_vault::CaptureMode::Verify) {
+            eprintln!("mcbtodo-daemon: validating Vault: {error:#}");
+            if runtime.paths.vault_root().exists() {
+                runtime.last_vault_error = Some(format!("{error:#}"));
+            }
+        }
+        Ok(runtime)
     }
 
-    pub fn reminder_snapshot(&self) -> (u64, &[ReminderSummary]) {
+    fn refresh_reminders(&mut self, mode: mcbtodo_vault::CaptureMode) -> Result<()> {
+        #[cfg(feature = "meros-graph")]
+        if let Some(service) = &self.work_unit_graph {
+            let config = self.paths.load_config()?;
+            let update = service.reminders(self.paths.vault_root(), config.timezone, mode)?;
+            self.publish_snapshot(Some(update.source_revision), Some(update.reminders));
+            return Ok(());
+        }
+        #[cfg(not(feature = "meros-graph"))]
+        let _ = mode;
+        let reminders = load_vault_snapshot(&self.paths, &mut self.fallback_vault)?;
+        self.publish_snapshot(None, Some(reminders));
+        Ok(())
+    }
+
+    fn publish_snapshot(&mut self, source: Option<u64>, reminders: Option<Vec<ReminderSummary>>) {
+        let recovered = self.last_vault_error.take().is_some();
+        if recovered || source.is_none() || source != self.source_revision {
+            self.vault_watch_version = Uuid::new_v4();
+        }
+        self.source_revision = source;
+        if let Some(reminders) = reminders
+            && reminders != *self.reminders
+        {
+            self.reminders = Arc::new(reminders);
+            self.vault_generation = self.vault_generation.wrapping_add(1);
+        }
+    }
+
+    pub fn reminder_snapshot(&self) -> (u64, &Arc<Vec<ReminderSummary>>) {
         (self.vault_generation, &self.reminders)
     }
 
@@ -279,13 +399,18 @@ impl Runtime {
     }
 
     fn has_worker_capacity(&self) -> bool {
-        self.workers.len() < self.worker_limit
+        self.workers.len() < usize::from(self.options.worker_slots)
     }
 
+    #[cfg(test)]
     pub fn wait_timeout(&self) -> Result<Option<Duration>> {
+        self.next_timeout(false)
+    }
+
+    pub fn next_timeout(&self, busy: bool) -> Result<Option<Duration>> {
         let timed_wait = self
             .store
-            .next_wake_at(self.has_worker_capacity())?
+            .next_wake_at(!busy && self.has_worker_capacity())?
             .map(|due| {
                 (due - Utc::now())
                     .to_std()
@@ -294,15 +419,24 @@ impl Runtime {
             });
         let now = Instant::now();
         let worker_wait = self.workers.iter().map(|worker| worker.wait_timeout(now));
+        let audit = self.fallback_vault.is_some()
+            || self.source_revision.is_some()
+            || self.last_vault_error.is_some();
         Ok(timed_wait
             .into_iter()
             .chain(worker_wait)
             .chain(self.completions.wait_timeout(self.store.as_ref())?)
             .chain(self.vault_watcher.as_ref().map(|_| VAULT_WATCH_POLL))
+            .chain((audit && !busy).then(|| VAULT_AUDIT.saturating_sub(self.audited.elapsed())))
             .min())
     }
 
+    #[cfg(test)]
     pub fn tick(&mut self) -> Result<()> {
+        self.tick_with_vault(false)
+    }
+
+    pub fn tick_with_vault(&mut self, busy: bool) -> Result<()> {
         // Poll each occupied slot once. Live Workers go back at the end.
         for _ in 0..self.workers.len() {
             let worker = self.workers.pop_front().expect("occupied Worker slot");
@@ -316,6 +450,9 @@ impl Runtime {
         }
         self.store.dispatch_due_schedule(Utc::now())?;
         self.completions.tick(self.store.as_ref())?;
+        if busy {
+            return Ok(());
+        }
         self.refresh_vault_snapshot();
         // Advance one run per tick so timers and IPC get a turn between admissions.
         if self.has_worker_capacity()
@@ -328,38 +465,34 @@ impl Runtime {
     }
 
     fn refresh_vault_snapshot(&mut self) {
-        let changed = match self.vault_watcher.as_mut() {
-            Some(watcher) => match watcher.changed() {
-                Ok(changed) => changed,
-                Err(error) => {
-                    eprintln!("mcbtodo-daemon: Vault watcher stopped: {error:#}");
-                    self.vault_watcher = None;
-                    false
-                }
-            },
-            None => false,
-        };
-        if !changed {
+        let due = self.audited.elapsed() >= VAULT_AUDIT;
+        let change = self.watch_changes(false);
+        if !due && change.is_none() {
             return;
         }
-        // Projections also need to see a failed validation and the subsequent repair.
-        self.vault_watch_version = Uuid::new_v4();
-        match load_vault_snapshot(&self.paths) {
-            Ok(vault) => {
-                self.reminders = project_reminders(&vault);
-                self.validated_vault = Some(vault);
-                self.vault_generation = self.vault_generation.wrapping_add(1);
-                self.last_vault_error = None;
+        if due {
+            self.audited = Instant::now();
+        }
+        let mode = if due {
+            mcbtodo_vault::CaptureMode::Verify
+        } else {
+            mcbtodo_vault::CaptureMode::Watch(change.expect("pending watch event"))
+        };
+        #[cfg(feature = "meros-graph")]
+        if self.active_views.is_some() {
+            if self.refresh_active(mode) {
+                return;
             }
-            Err(error) => {
-                let message = format!("{error:#}");
-                if self.last_vault_error.as_ref() != Some(&message) {
-                    eprintln!(
-                        "mcbtodo-daemon: Vault reload rejected; retaining last valid snapshot: {message}"
-                    );
-                    self.last_vault_error = Some(message);
-                }
-            }
+            // The configured timezone no longer matches the active window.
+            self.refresh_background(mcbtodo_vault::CaptureMode::Verify);
+            return;
+        }
+        self.refresh_background(mode);
+    }
+
+    fn refresh_background(&mut self, mode: mcbtodo_vault::CaptureMode) {
+        if let Err(error) = self.refresh_reminders(mode) {
+            self.failed_view(error);
         }
     }
 
@@ -822,7 +955,7 @@ impl Runtime {
     fn run_task_create(&mut self, run: &RunSummary, job: NodeJob) -> Result<()> {
         self.store
             .transition(run, RunState::Running, Some(&job.node), None)?;
-        let result = execute_task_create(&self.paths, &job, &AtomicBool::new(false));
+        let result = execute_task_create(self, &job, &AtomicBool::new(false));
         let active = self.run(run.id)?;
         match result {
             Ok(Some(result)) => self.finish_job(&active, &job, result),
@@ -1444,7 +1577,7 @@ fn encode_trace(trace: &StepTrace) -> Result<String> {
 }
 
 fn execute_task_create(
-    paths: &WorkspacePaths,
+    runtime: &mut Runtime,
     job: &NodeJob,
     cancel: &AtomicBool,
 ) -> Result<Option<JobResult>> {
@@ -1454,21 +1587,23 @@ fn execute_task_create(
         anyhow::bail!("Task action requires a project UUID and a title");
     };
     let project_id = project_id.parse().context("Invalid project UUID")?;
+    let paths = runtime.paths();
     let timezone = paths.load_config()?.timezone;
-    let root = paths.vault_root();
-    let expected_revision = VaultQueries::new(&root, timezone)
-        .project_revision(project_id)?
-        .context("Task action project is missing")?;
     if cancel.load(Ordering::Acquire) {
         return Ok(None);
     }
     let id = Uuid::new_v4();
-    let result = VaultCommands::new(&root, timezone).capture_task(
-        Task::new(id, project_id),
-        title.clone(),
-        String::new(),
-        expected_revision,
-    );
+    let title = title.clone();
+    let submitted = runtime.begin_write(timezone, move |commands| {
+        commands.try_capture_current_task(id, project_id, &title)
+    });
+    #[cfg(not(feature = "meros-graph"))]
+    let views::Write::Ready(result) = submitted;
+    #[cfg(feature = "meros-graph")]
+    let result = match submitted {
+        views::Write::Ready(result) => result,
+        views::Write::Pending(ticket) => runtime.finish_write(timezone, ticket.wait()),
+    };
     match result {
         Ok(_) => Ok(Some(JobResult {
             outcome: NodeOutcome::Succeeded {
@@ -1479,7 +1614,9 @@ fn execute_task_create(
                 bytes: serde_json::to_vec(&json!({"task_id": id, "project_id": project_id}))?,
             }),
         })),
-        Err(error @ WriteError::PublishedButNotSynced { .. }) => Err(UncertainWrite(error).into()),
+        Err(error @ (WriteError::PublishedButNotSynced { .. } | WriteError::BatchUncertain(_))) => {
+            Err(UncertainWrite(error).into())
+        }
         Err(error) => Ok(Some(JobResult {
             outcome: NodeOutcome::Failed {
                 message: error.to_string().chars().take(1024).collect(),

@@ -19,8 +19,27 @@ const APPLICATION_ID: i32 = 0x4d434245; // MCBE
 /// Markdown. This adapter does not read or modify Markdown.
 pub struct CompletionJournal(Connection);
 
+/// One member of an ordered, durable Vault decision. No separate SQLite
+/// pending row is needed: the multi-document decision survives until COMMIT.
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct CompletionFact {
+    pub event: WorkUnitCompleted,
+    pub before: String,
+    pub after: String,
+    pub origin: Option<Id>,
+}
+
+/// Tail observed under the Vault lock, before publishing a batch decision.
+#[derive(Debug, Copy, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct CompletionBase {
+    sequence: i64,
+    event: Option<Id>,
+}
+
 /// A committed fact with its journal-local cursor and source document revision.
-#[derive(serde::Serialize)]
+#[derive(serde::Serialize, PartialEq, Eq)]
 pub struct CompletionEventRecord {
     pub sequence: i64,
     /// SHA-256 of the WorkUnit Markdown bytes immediately before completion.
@@ -38,9 +57,28 @@ pub struct PendingCompletion {
     pub after: String,
 }
 
+/// Completion history and prepared intents observed in a stable Vault snapshot.
+#[derive(serde::Serialize, PartialEq, Eq)]
+pub struct CompletionSnapshotEntry {
+    #[serde(flatten)]
+    pub record: CompletionEventRecord,
+    pub resulting_revision: String,
+    pub pending: bool,
+    pub trigger_workflows: bool,
+}
+
 impl CompletionJournal {
     /// The caller holds the Vault writer lock for the lifetime of the connection.
     pub fn open(root: &Path, create: bool) -> Result<Option<Self>> {
+        Self::open_inner(root, create, true)
+    }
+
+    /// A durable decision always names an already initialized database.
+    pub fn open_for_recovery(root: &Path) -> Result<Self> {
+        Self::open_inner(root, false, false)?.context("missing completion database")
+    }
+
+    fn open_inner(root: &Path, create: bool, initialize: bool) -> Result<Option<Self>> {
         let path = root.join(DATABASE);
         match fs::symlink_metadata(&path) {
             Ok(metadata) => check_database_file(&path, &metadata)?,
@@ -66,31 +104,22 @@ impl CompletionJournal {
         db.pragma_update(None, "trusted_schema", false)?;
         db.pragma_update(None, "synchronous", "EXTRA")?;
         let mode: String = db.pragma_query_value(None, "journal_mode", |row| row.get(0))?;
+        // Reject WAL before changing anything. TRUNCATE is connection-local
+        // and reuses the rollback file across prepare and commit. Keep EXTRA
+        // and allow recovery from the same database + rollback file pair.
         ensure!(
             mode == "delete",
-            "completion store must use DELETE journal mode"
+            "expected a rollback-mode completion store"
         );
+        let mode: String =
+            db.pragma_update_and_check(None, "journal_mode", "TRUNCATE", |row| row.get(0))?;
+        ensure!(mode == "truncate", "could not enable TRUNCATE journal mode");
         match (
             db.pragma_query_value(None, "application_id", |row| row.get::<_, i32>(0))?,
             db.pragma_query_value(None, "user_version", |row| row.get::<_, i32>(0))?,
         ) {
             (APPLICATION_ID, 3) => (),
-            (APPLICATION_ID, version @ (1 | 2)) => {
-                let tx = db.transaction()?;
-                if version == 1 {
-                    tx.execute(
-                        "ALTER TABLE work_unit_completions ADD COLUMN origin_device_id TEXT",
-                        [],
-                    )?;
-                }
-                tx.execute_batch(
-                    "ALTER TABLE work_unit_completions ADD COLUMN trigger_workflows INTEGER
-                        NOT NULL DEFAULT 1 CHECK (trigger_workflows IN (0, 1));",
-                )?;
-                initialize_event_identity(&tx)?;
-                tx.commit()?;
-            }
-            (0, 0) => {
+            (0, 0) if initialize => {
                 let tx = db.transaction()?;
                 let objects: i64 =
                     tx.query_row("SELECT count(*) FROM sqlite_schema", [], |row| row.get(0))?;
@@ -106,10 +135,14 @@ impl CompletionJournal {
                         trigger_workflows INTEGER NOT NULL CHECK (trigger_workflows IN (0, 1))
                     ) STRICT;
                     CREATE UNIQUE INDEX one_pending_completion
-                        ON work_unit_completions(pending) WHERE pending = 1;",
+                        ON work_unit_completions(pending) WHERE pending = 1;
+                    CREATE UNIQUE INDEX completion_event_identity
+                        ON work_unit_completions(json_extract(event, '$.event_id'));
+                    CREATE INDEX completion_workflow_delivery ON work_unit_completions(sequence)
+                        WHERE pending = 0 AND trigger_workflows = 1;",
                 )?;
                 tx.pragma_update(None, "application_id", APPLICATION_ID)?;
-                initialize_event_identity(&tx)?;
+                tx.pragma_update(None, "user_version", 3)?;
                 tx.commit()?;
             }
             _ => anyhow::bail!("unsupported completion store format"),
@@ -118,6 +151,26 @@ impl CompletionJournal {
     }
 
     pub fn validate_snapshot(root: &Path) -> Result<Option<PendingCompletion>> {
+        let mut pending = None;
+        Self::inspect_snapshot(root, |entry| {
+            if entry.pending {
+                pending = Some(PendingCompletion {
+                    event: entry.record.event,
+                    before: entry.record.observed_revision,
+                    after: entry.resulting_revision,
+                });
+            }
+            Ok(())
+        })?;
+        Ok(pending)
+    }
+
+    /// Reads the journal from a stable Vault directory without opening SQLite
+    /// on the source or acquiring a Vault writer lock.
+    pub fn inspect_snapshot(
+        root: &Path,
+        mut inspect: impl FnMut(CompletionSnapshotEntry) -> Result<()>,
+    ) -> Result<()> {
         ensure!(fs::metadata(root)?.is_dir(), "expected a Vault directory");
         let database = root.join(DATABASE);
         let rollback = check_sidecars(root)?;
@@ -126,12 +179,24 @@ impl CompletionJournal {
                 rollback.is_none(),
                 "rollback journal has no completion database"
             );
-            return Ok(None);
+            return Ok(());
         }
 
         // Opening SQLite can recover a hot journal or initialize an empty store.
         // Even a file staged with read-only permissions can be recovered here.
-        let copy = tempfile::tempdir()?;
+        let scratch = std::env::temp_dir().canonicalize()?;
+        ensure!(
+            !scratch.starts_with(root.canonicalize()?),
+            "completion journal scratch directory must be outside the Vault"
+        );
+        let mut builder = tempfile::Builder::new();
+        builder.prefix("mcbtodo-completion-");
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            builder.permissions(fs::Permissions::from_mode(0o700));
+        }
+        let copy = builder.tempdir_in(scratch)?;
         copy_database_file(&database, copy.path())?;
         if let Some(rollback) = rollback {
             let copied = copy_database_file(&rollback, copy.path())?;
@@ -147,35 +212,41 @@ impl CompletionJournal {
             "completion database integrity check failed: {integrity}"
         );
         let mut query = journal.0.prepare(
-            "SELECT event, before_digest, after_digest, pending, origin_device_id
+            "SELECT sequence, before_digest, event, origin_device_id,
+                    after_digest, pending, trigger_workflows
              FROM work_unit_completions ORDER BY sequence",
         )?;
         let mut rows = query.query([])?;
-        let mut pending = None;
+        let mut pending_seen = false;
         while let Some(row) = rows.next()? {
-            let event = serde_json::from_str(row.get_ref(0)?.as_str()?)
-                .context("decoding WorkUnit completion event")?;
-            let before: String = row.get(1)?;
-            let after: String = row.get(2)?;
-            read_origin(row, 4)?;
+            let record = read_event(row).context("decoding WorkUnit completion event")?;
+            let resulting_revision: String = row.get(4)?;
             ensure!(
-                is_revision_digest(&before) && is_revision_digest(&after) && before != after,
+                is_revision_digest(&record.observed_revision)
+                    && is_revision_digest(&resulting_revision)
+                    && record.observed_revision != resulting_revision,
                 "invalid completion revision digests"
             );
-            match row.get::<_, i64>(3)? {
-                0 => (),
-                1 if pending.is_none() => {
-                    pending = Some(PendingCompletion {
-                        event,
-                        before,
-                        after,
-                    })
-                }
+            let pending = match row.get::<_, i64>(5)? {
+                0 => false,
+                1 if !pending_seen => true,
                 1 => anyhow::bail!("multiple pending completions"),
                 _ => anyhow::bail!("invalid completion publication state"),
-            }
+            };
+            pending_seen |= pending;
+            let trigger_workflows = match row.get::<_, i64>(6)? {
+                0 => false,
+                1 => true,
+                _ => anyhow::bail!("invalid completion workflow delivery state"),
+            };
+            inspect(CompletionSnapshotEntry {
+                record,
+                resulting_revision,
+                pending,
+                trigger_workflows,
+            })?;
         }
-        Ok(pending)
+        Ok(())
     }
 
     pub fn prepare(
@@ -198,6 +269,89 @@ impl CompletionJournal {
                 trigger_workflows,
             ],
         )?;
+        Ok(())
+    }
+
+    pub fn batch_base(&self) -> Result<CompletionBase> {
+        ensure!(self.pending()?.is_none(), "unreconciled completion");
+        let row=self.0.query_row(
+            "SELECT sequence, json_extract(event,'$.event_id') FROM work_unit_completions ORDER BY sequence DESC LIMIT 1",[],
+            |row| Ok((row.get(0)?,row.get::<_,String>(1)?))
+        ).optional()?;
+        Ok(match row {
+            Some((sequence, id)) => CompletionBase {
+                sequence,
+                event: Some(id.parse()?),
+            },
+            None => CompletionBase {
+                sequence: 0,
+                event: None,
+            },
+        })
+    }
+
+    /// Accept only the original tail or its exact, already committed extension.
+    /// Called before recovery publishes any path and again inside the transaction.
+    pub fn batch_present(&self, base: CompletionBase, facts: &[CompletionFact]) -> Result<bool> {
+        ensure!(!facts.is_empty(), "empty completion decision");
+        let tail = self.batch_base()?;
+        if tail == base {
+            return Ok(false);
+        }
+        ensure!(
+            base.sequence.checked_add(facts.len() as i64) == Some(tail.sequence),
+            "completion journal no longer matches the decision"
+        );
+        if let Some(id) = base.event {
+            ensure!(
+                self.committed_event(id)?
+                    .is_some_and(|r| r.sequence == base.sequence),
+                "different completion journal history"
+            );
+        } else {
+            ensure!(base.sequence == 0, "invalid completion baseline");
+        }
+        let mut read=self.0.prepare(
+            "SELECT event, before_digest, after_digest, origin_device_id, trigger_workflows, sequence
+             FROM work_unit_completions WHERE sequence > ?1 ORDER BY sequence"
+        )?;
+        let mut rows = read.query([base.sequence])?;
+        for (i, fact) in facts.iter().enumerate() {
+            let row = rows.next()?.context("incomplete completion suffix")?;
+            ensure!(
+                row.get::<_, i64>(5)? == base.sequence + 1 + i as i64
+                    && serde_json::from_str::<WorkUnitCompleted>(row.get_ref(0)?.as_str()?)?
+                        == fact.event
+                    && row.get_ref(1)?.as_str()? == fact.before
+                    && row.get_ref(2)?.as_str()? == fact.after
+                    && read_origin(row, 3)? == fact.origin
+                    && row.get::<_, i64>(4)? == 1,
+                "different completion already recorded for {}",
+                fact.event.event_id
+            );
+        }
+        Ok(true)
+    }
+
+    /// Commit the complete suffix in one transaction, including on replay.
+    pub fn append_batch(&self, base: CompletionBase, facts: &[CompletionFact]) -> Result<()> {
+        let tx = self.0.unchecked_transaction()?;
+        if !self.batch_present(base, facts)? {
+            let mut insert = tx.prepare(
+                "INSERT INTO work_unit_completions
+                 (event, before_digest, after_digest, pending, origin_device_id, trigger_workflows)
+                 VALUES (?1, ?2, ?3, 0, ?4, 1)",
+            )?;
+            for fact in facts {
+                insert.execute(params![
+                    serde_json::to_string(&fact.event)?,
+                    fact.before,
+                    fact.after,
+                    fact.origin.map(|id| id.to_string())
+                ])?;
+            }
+        }
+        tx.commit()?;
         Ok(())
     }
 
@@ -280,17 +434,6 @@ impl CompletionJournal {
         }
         Ok(result)
     }
-}
-
-fn initialize_event_identity(tx: &rusqlite::Transaction<'_>) -> Result<()> {
-    tx.execute_batch(
-        "CREATE UNIQUE INDEX completion_event_identity
-            ON work_unit_completions(json_extract(event, '$.event_id'));
-         CREATE INDEX completion_workflow_delivery ON work_unit_completions(sequence)
-            WHERE pending = 0 AND trigger_workflows = 1;",
-    )?;
-    tx.pragma_update(None, "user_version", 3)?;
-    Ok(())
 }
 
 fn read_event(row: &rusqlite::Row<'_>) -> Result<CompletionEventRecord> {

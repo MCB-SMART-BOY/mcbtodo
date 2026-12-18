@@ -1,6 +1,6 @@
 use std::{
     io::{self, BufRead, Write},
-    path::Path,
+    path::{Path, PathBuf},
 };
 
 use anyhow::{Context, Result, ensure};
@@ -23,7 +23,38 @@ use mcbtodo_vault::{Revision, Vault, VaultStore};
 use crate::{daemon_client, parse_day};
 
 #[derive(Subcommand)]
+pub(crate) enum WorkItemCommand {
+    /// Preview v1 migration without writing files. Inspect blocked and issues.
+    MigrationPreview {
+        #[arg(long)]
+        json: bool,
+    },
+    /// Rehearse a v2 switch and rollback on isolated copies of a stopped Vault.
+    MigrationRehearsal {
+        /// Check data/.mcbtodo/state from the same stopped workspace backup as --vault.
+        #[arg(long, value_name = "DIR")]
+        workspace_snapshot: Option<PathBuf>,
+        #[arg(long)]
+        json: bool,
+    },
+}
+
+#[derive(Subcommand)]
 pub(crate) enum Command {
+    /// Classify the entire Vault and validate all supported documents.
+    Coverage {
+        #[arg(long)]
+        json: bool,
+    },
+    /// Apply a JSON array of revision-checked planning edits from standard input.
+    ApplyPlan,
+    /// Finish an interrupted planning or multi-item completion decision.
+    RecoverPlan,
+    /// Inspect migration to WorkItem v2.
+    WorkItem {
+        #[command(subcommand)]
+        command: WorkItemCommand,
+    },
     /// Capture an unclassified item in the Inbox.
     CaptureInbox {
         #[command(flatten)]
@@ -202,22 +233,110 @@ pub(crate) enum AvailabilityArg {
 pub(crate) fn requires_snapshot(command: &Command) -> bool {
     !matches!(
         command,
-        Command::CaptureInbox { .. }
+        Command::ApplyPlan
+            | Command::SetDeadline { .. }
+            | Command::ClearDeadline { .. }
+            | Command::RecoverPlan
+            | Command::Coverage { .. }
+            | Command::WorkItem { .. }
+            | Command::CaptureInbox { .. }
             | Command::CompletionEvents { .. }
             | Command::ImportCompletionEvents
     )
+}
+
+fn print_report(value: &impl serde::Serialize, compact: bool) -> Result<()> {
+    let mut out = io::stdout().lock();
+    if compact {
+        serde_json::to_writer(&mut out, value)?;
+    } else {
+        serde_json::to_writer_pretty(&mut out, value)?;
+    }
+    writeln!(out)?;
+    Ok(())
 }
 
 pub(crate) fn run_without_snapshot(
     command: Command,
     root: &Path,
     timezone: chrono_tz::Tz,
+    paths: &WorkspacePaths,
 ) -> Result<()> {
     match command {
+        Command::SetDeadline { id, date } => {
+            let doc = VaultCommands::new(root, timezone)
+                .set_current_deadline(id, Some(date_deadline(date)))?;
+            println!("{} {}", doc.id, doc.path.display());
+        }
+        Command::ClearDeadline { id } => {
+            let doc = VaultCommands::new(root, timezone).set_current_deadline(id, None)?;
+            println!("{} {}", doc.id, doc.path.display());
+        }
+        Command::ApplyPlan => {
+            let edits =
+                serde_json::from_reader(io::stdin().lock()).context("reading plan edits")?;
+            let result = VaultCommands::new(root, timezone).apply_plan(edits)?;
+            let revisions = result
+                .documents
+                .iter()
+                .map(|doc| (doc.id, doc.revision.digest()))
+                .collect::<std::collections::BTreeMap<_, _>>();
+            print_report(
+                &serde_json::json!({"revisions":revisions, "written": result.timings.candidates}),
+                true,
+            )?;
+        }
+        Command::RecoverPlan => {
+            let recovered = VaultStore::new(root, timezone)
+                .with_session(
+                    mcbtodo_vault::VaultSession::default().with_history(paths.state_dir()),
+                )
+                .recover_plan()?;
+            print_report(&serde_json::json!({"recovered":recovered}), true)?;
+        }
+        Command::Coverage { json } => {
+            let report = Vault::coverage(root, timezone)?;
+            print_report(&report, json)?;
+            ensure!(report.complete, "incomplete Vault coverage");
+        }
+        Command::WorkItem {
+            command: WorkItemCommand::MigrationPreview { json },
+        } => {
+            print_report(&Vault::preview_work_item_migration(root, timezone)?, json)?;
+        }
+        Command::WorkItem {
+            command:
+                WorkItemCommand::MigrationRehearsal {
+                    json,
+                    workspace_snapshot,
+                },
+        } => {
+            let report = Vault::rehearse_work_item_migration_with(
+                root,
+                timezone,
+                workspace_snapshot.as_deref(),
+                |vault, state, audit| {
+                    #[cfg(unix)]
+                    {
+                        audit.proposals = crate::proposal::audit_work_item_migration(
+                            state,
+                            vault,
+                            &mut audit.blockers,
+                        )?;
+                    }
+                    #[cfg(not(unix))]
+                    let _ = (vault, state, audit);
+                    Ok(())
+                },
+            )?;
+            print_report(&report, json)?;
+            ensure!(!report.blocked, "WorkItem rehearsal blocked");
+        }
         Command::CaptureInbox { document } => {
             let written = VaultCommands::new(root, timezone).capture_inbox_entry(
                 InboxEntry {
                     id: document.id.unwrap_or_else(Id::new_v4),
+                    filed_work_id: None,
                     captured_at: Utc::now(),
                     project_id: None,
                     tags: document.tags,
@@ -280,188 +399,189 @@ pub(crate) fn run(
     vault: &Vault,
     paths: &WorkspacePaths,
 ) -> Result<()> {
-    let written =
-        match command {
-            Command::CaptureInbox { .. }
-            | Command::CompletionEvents { .. }
-            | Command::ImportCompletionEvents => {
-                unreachable!("snapshot-independent command used snapshot path")
+    let written = match command {
+        Command::ApplyPlan
+        | Command::SetDeadline { .. }
+        | Command::ClearDeadline { .. }
+        | Command::RecoverPlan
+        | Command::Coverage { .. }
+        | Command::WorkItem { .. }
+        | Command::CaptureInbox { .. }
+        | Command::CompletionEvents { .. }
+        | Command::ImportCompletionEvents => {
+            unreachable!("snapshot-independent command used snapshot path")
+        }
+        Command::ListInbox => {
+            let entries = project_inbox(vault);
+            let mut output = io::stdout().lock();
+            for entry in entries {
+                serde_json::to_writer(&mut output, &entry)?;
+                writeln!(output)?;
             }
-            Command::ListInbox => {
-                let entries = project_inbox(vault);
-                let mut output = io::stdout().lock();
-                for entry in entries {
-                    serde_json::to_writer(&mut output, &entry)?;
-                    writeln!(output)?;
-                }
-                output.flush()?;
-                return Ok(());
-            }
-            Command::TriageInbox { id, project } => VaultCommands::new(root, vault.timezone())
-                .triage_inbox_entry(id, project, revision(vault, id)?)?,
-            Command::Capture {
-                project,
-                document,
-                priority,
-                recurrence,
-            } => VaultCommands::new(root, vault.timezone()).capture_task(
-                Task {
-                    id: document.id.unwrap_or_else(Id::new_v4),
-                    project_id: project,
-                    status: Default::default(),
-                    priority: priority.into(),
-                    active_period: None,
-                    deadline: document.deadline.map(date_deadline),
-                    recurrence: recurrence
-                        .map(|value| {
-                            serde_json::from_str::<CalendarRecurrence>(&value)
-                                .context("invalid task recurrence JSON")
-                        })
-                        .transpose()?,
-                    occurrence: None,
-                    tags: document.tags,
-                },
-                document.title,
-                document.body,
-                revision(vault, project)?,
-            )?,
-            Command::MaterializeTaskOccurrences {
+            output.flush()?;
+            return Ok(());
+        }
+        Command::TriageInbox { id, project } => VaultCommands::new(root, vault.timezone())
+            .triage_inbox_entry(id, project, revision(vault, id)?)?,
+        Command::Capture {
+            project,
+            document,
+            priority,
+            recurrence,
+        } => VaultCommands::new(root, vault.timezone()).capture_task(
+            Task {
+                id: document.id.unwrap_or_else(Id::new_v4),
+                project_id: project,
+                status: Default::default(),
+                priority: priority.into(),
+                active_period: None,
+                deadline: document.deadline.map(date_deadline),
+                recurrence: recurrence
+                    .map(|value| {
+                        serde_json::from_str::<CalendarRecurrence>(&value)
+                            .context("invalid task recurrence JSON")
+                    })
+                    .transpose()?,
+                occurrence: None,
+                tags: document.tags,
+            },
+            document.title,
+            document.body,
+            revision(vault, project)?,
+        )?,
+        Command::MaterializeTaskOccurrences {
+            template,
+            from,
+            through,
+        } => {
+            let window = DateSpan::new(from, through)?;
+            let ids = VaultCommands::new(root, vault.timezone()).materialize_task_occurrences(
                 template,
-                from,
-                through,
-            } => {
-                let window = DateSpan::new(from, through)?;
-                let ids = VaultCommands::new(root, vault.timezone()).materialize_task_occurrences(
-                    template,
-                    window,
-                    revision(vault, template)?,
-                )?;
-                println!(
-                    "{}",
-                    ids.iter()
-                        .map(ToString::to_string)
-                        .collect::<Vec<_>>()
-                        .join("\n")
-                );
-                return Ok(());
-            }
-            Command::Complete { unit, evidence } => {
-                let context = work_unit_completion_context(vault, unit)
-                    .with_context(|| format!("no work unit with ID {unit} in the vault"))?;
-                let origin = paths.load_or_create_device_identity()?;
-                VaultCommands::new(root, vault.timezone())
-                    .with_completion_origin(origin)
-                    .complete_work_unit(context, &evidence, |binding, evidence| {
-                        validate_evidence(paths, binding, evidence)
-                    })?
-            }
-            Command::SetDeadline { id, date } => VaultCommands::new(root, vault.timezone())
-                .set_deadline(id, Some(date_deadline(date)), revision(vault, id)?)?,
-            Command::ClearDeadline { id } => VaultCommands::new(root, vault.timezone())
-                .set_deadline(id, None, revision(vault, id)?)?,
-            Command::BindWorkflow {
+                window,
+                revision(vault, template)?,
+            )?;
+            println!(
+                "{}",
+                ids.iter()
+                    .map(ToString::to_string)
+                    .collect::<Vec<_>>()
+                    .join("\n")
+            );
+            return Ok(());
+        }
+        Command::Complete { unit, evidence } => {
+            let context = work_unit_completion_context(vault, unit)
+                .with_context(|| format!("no work unit with ID {unit} in the vault"))?;
+            let origin = paths.load_or_create_device_identity()?;
+            VaultCommands::new(root, vault.timezone())
+                .with_completion_origin(origin)
+                .complete_work_unit(context, &evidence, |binding, evidence| {
+                    validate_evidence(paths, binding, evidence)
+                })?
+        }
+        Command::BindWorkflow {
+            unit,
+            revision: workflow_revision,
+        } => {
+            let expected_revision = revision(vault, unit)?;
+            WorkflowUseCases::new(paths.state_dir())
+                .load_revision(workflow_revision.as_str())
+                .with_context(|| {
+                    format!("loading published workflow revision {workflow_revision}")
+                })?;
+            VaultCommands::new(root, vault.timezone()).bind_workflow(
                 unit,
-                revision: workflow_revision,
-            } => {
-                let expected_revision = revision(vault, unit)?;
-                WorkflowUseCases::new(paths.state_dir())
-                    .load_revision(workflow_revision.as_str())
-                    .with_context(|| {
-                        format!("loading published workflow revision {workflow_revision}")
-                    })?;
-                VaultCommands::new(root, vault.timezone()).bind_workflow(
-                    unit,
-                    workflow_revision,
-                    expected_revision,
-                )?
-            }
-            Command::CreateTimeBlock {
-                unit,
-                start,
-                end,
-                availability,
-            } => VaultCommands::new(root, vault.timezone()).create_time_block(
-                unit,
-                start,
-                end,
-                match availability {
-                    AvailabilityArg::Busy => Availability::Busy,
-                    AvailabilityArg::Free => Availability::Free,
-                },
-                revision(vault, unit)?,
-            )?,
-            Command::CreateProject {
-                slug,
-                document,
-                active_from,
-                active_through,
-            } => {
-                let active_period = active_from
-                    .zip(active_through)
-                    .map(|(start, end)| DateSpan::new(start, end).map(Span::DateSpan))
-                    .transpose()?;
-                VaultCommands::new(root, vault.timezone()).create_project(
-                    Project {
-                        id: document.id.unwrap_or_else(Id::new_v4),
-                        status: Default::default(),
-                        active_period,
-                        deadline: document.deadline.map(date_deadline),
-                        tags: document.tags,
-                    },
-                    slug,
-                    document.title,
-                    document.body,
-                )?
-            }
-            Command::CreateWorkUnit {
-                project,
-                task,
-                document,
-                priority,
-                estimated_minutes,
-                depends_on,
-            } => VaultCommands::new(root, vault.timezone()).create_work_unit(
-                WorkUnit {
+                workflow_revision,
+                expected_revision,
+            )?
+        }
+        Command::CreateTimeBlock {
+            unit,
+            start,
+            end,
+            availability,
+        } => VaultCommands::new(root, vault.timezone()).create_time_block(
+            unit,
+            start,
+            end,
+            match availability {
+                AvailabilityArg::Busy => Availability::Busy,
+                AvailabilityArg::Free => Availability::Free,
+            },
+            revision(vault, unit)?,
+        )?,
+        Command::CreateProject {
+            slug,
+            document,
+            active_from,
+            active_through,
+        } => {
+            let active_period = active_from
+                .zip(active_through)
+                .map(|(start, end)| DateSpan::new(start, end).map(Span::DateSpan))
+                .transpose()?;
+            VaultCommands::new(root, vault.timezone()).create_project(
+                Project {
                     id: document.id.unwrap_or_else(Id::new_v4),
-                    project_id: project,
-                    parent_task_id: task,
                     status: Default::default(),
-                    priority: priority.into(),
-                    depends_on,
-                    estimated_minutes,
+                    active_period,
                     deadline: document.deadline.map(date_deadline),
-                    time_blocks: Vec::new(),
-                    workflow_revision: None,
-                    evidence: Vec::new(),
                     tags: document.tags,
                 },
+                slug,
                 document.title,
                 document.body,
-                revision(vault, task)?,
-            )?,
-            Command::CreateReminder {
-                id,
+            )?
+        }
+        Command::CreateWorkUnit {
+            project,
+            task,
+            document,
+            priority,
+            estimated_minutes,
+            depends_on,
+        } => VaultCommands::new(root, vault.timezone()).create_work_unit(
+            WorkUnit {
+                id: document.id.unwrap_or_else(Id::new_v4),
+                project_id: project,
+                parent_task_id: task,
+                status: Default::default(),
+                priority: priority.into(),
+                depends_on,
+                estimated_minutes,
+                deadline: document.deadline.map(date_deadline),
+                time_blocks: Vec::new(),
+                workflow_revision: None,
+                evidence: Vec::new(),
+                tags: document.tags,
+            },
+            document.title,
+            document.body,
+            revision(vault, task)?,
+        )?,
+        Command::CreateReminder {
+            id,
+            target,
+            title,
+            body,
+            schedule,
+        } => {
+            let schedule: ReminderSchedule =
+                serde_json::from_str(&schedule).context("invalid reminder schedule JSON")?;
+            ensure!(
+                paths.is_default_vault(root)?,
+                "background reminders are only supported for the default Vault ({})",
+                paths.vault_root().display()
+            );
+            VaultCommands::new(root, vault.timezone()).create_reminder(
+                id.unwrap_or_else(Id::new_v4),
                 target,
+                schedule,
                 title,
                 body,
-                schedule,
-            } => {
-                let schedule: ReminderSchedule =
-                    serde_json::from_str(&schedule).context("invalid reminder schedule JSON")?;
-                ensure!(
-                    paths.is_default_vault(root)?,
-                    "background reminders are only supported for the default Vault ({})",
-                    paths.vault_root().display()
-                );
-                VaultCommands::new(root, vault.timezone()).create_reminder(
-                    id.unwrap_or_else(Id::new_v4),
-                    target,
-                    schedule,
-                    title,
-                    body,
-                )?
-            }
-        };
+            )?
+        }
+    };
     println!("{} {}", written.id, written.path.display());
     Ok(())
 }

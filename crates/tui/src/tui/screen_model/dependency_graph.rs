@@ -71,9 +71,14 @@ impl<'a> GraphScreenModel<'a> {
             .map(|(index, node)| {
                 let marked = self.selection.is_some_and(|ids| ids.contains(&node.id));
                 let marker = if marked { '*' } else { ' ' };
-                let blocked = if node.blocked { " [blocked]" } else { "" };
+                let status = match node.status {
+                    mcbtodo_domain::WorkUnitStatus::Completed => " [done]",
+                    mcbtodo_domain::WorkUnitStatus::Cancelled => " [cancelled]",
+                    _ if node.blocked => " [blocked]",
+                    _ => "",
+                };
                 GraphRow {
-                    label: format!("{marker} {}  {}{blocked}", index + 1, node.title),
+                    label: format!("{marker} {}  {}{status}", index + 1, node.title),
                     focused: index == self.row,
                 }
             })

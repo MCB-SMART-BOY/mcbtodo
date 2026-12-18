@@ -7,7 +7,7 @@ use mcbtodo_domain::{
 use serde::{Deserialize, Serialize};
 use serde_saphyr::granit_parser::{Event, Parser, ScalarStyle, Span, StructureStyle};
 
-#[derive(Deserialize)]
+#[derive(Debug, Deserialize)]
 #[serde(tag = "schema")]
 pub(crate) enum Metadata {
     #[serde(rename = "mcbtodo.project/v1")]
@@ -47,7 +47,7 @@ pub(super) fn split(source: &str) -> Result<(&str, &str, &str, &str)> {
     ))
 }
 
-pub(crate) fn parse(source: &str) -> Result<(String, Metadata)> {
+pub(crate) fn parse(source: &str) -> Result<Parsed> {
     let (_, header, _, body) = split(source)?;
     let title = body
         .lines()
@@ -62,12 +62,15 @@ pub(crate) fn parse(source: &str) -> Result<(String, Metadata)> {
     Ok((title.to_owned(), header))
 }
 
+pub(crate) type Parsed = (String, Metadata);
+pub(crate) type Rendered = (String, Parsed);
+
 pub(crate) fn render(
     schema: &'static str,
     data: &impl Serialize,
     title: &str,
     body: &str,
-) -> Result<String> {
+) -> Result<Rendered> {
     ensure!(
         !title.trim().is_empty() && !title.chars().any(char::is_control),
         "a title must be non-empty and contain no control characters"
@@ -81,15 +84,15 @@ pub(crate) fn render(
     let header =
         serde_saphyr::to_string(&Header { schema, data }).context("serializing front matter")?;
     let source = format!("---\n{header}---\n\n# {title}\n\n{body}");
-    parse(&source)?;
-    Ok(source)
+    let parsed = parse(&source)?;
+    Ok((source, parsed))
 }
 
 pub(crate) fn complete_unit(
     source: &str,
     unit: &WorkUnit,
     evidence: &[EvidenceRef],
-) -> Result<String> {
+) -> Result<Rendered> {
     let (opening, header, closing, body) = split(source)?;
     let newline = newline(opening);
     let mut header = if unit.status == WorkUnitStatus::Completed {
@@ -102,7 +105,7 @@ pub(crate) fn complete_unit(
         header = append_items(&header, newline, "evidence", &items)?;
     }
     let updated = format!("{opening}{header}{closing}{body}");
-    let (_, Metadata::Unit(updated_unit)) = parse(&updated)? else {
+    let (title, Metadata::Unit(updated_unit)) = parse(&updated)? else {
         anyhow::bail!("expected a work unit after completing it");
     };
     ensure!(
@@ -116,10 +119,10 @@ pub(crate) fn complete_unit(
             .eq(unit.evidence.iter().chain(evidence)),
         "edit did not preserve and append the requested evidence"
     );
-    Ok(updated)
+    Ok((updated, (title, Metadata::Unit(updated_unit))))
 }
 
-pub(crate) fn bind_workflow(source: &str, revision: &WorkflowRevisionHash) -> Result<String> {
+pub(crate) fn bind_workflow(source: &str, revision: &WorkflowRevisionHash) -> Result<Rendered> {
     let (opening, header, closing, body) = split(source)?;
     let header = set_scalar(
         header,
@@ -129,17 +132,21 @@ pub(crate) fn bind_workflow(source: &str, revision: &WorkflowRevisionHash) -> Re
         true,
     )?;
     let updated = format!("{opening}{header}{closing}{body}");
-    let (_, Metadata::Unit(unit)) = parse(&updated)? else {
+    let (title, Metadata::Unit(unit)) = parse(&updated)? else {
         anyhow::bail!("expected a work unit after binding its workflow");
     };
     ensure!(
         unit.workflow_revision.as_ref() == Some(revision),
         "edit did not bind the requested workflow revision"
     );
-    Ok(updated)
+    Ok((updated, (title, Metadata::Unit(unit))))
 }
 
-pub(crate) fn set_inbox_project(source: &str, project_id: mcbtodo_domain::Id) -> Result<String> {
+pub(crate) fn set_inbox_project(
+    source: &str,
+    project_id: mcbtodo_domain::Id,
+    work: Option<mcbtodo_domain::Id>,
+) -> Result<Rendered> {
     let (opening, header, closing, body) = split(source)?;
     let header = set_scalar(
         header,
@@ -148,15 +155,26 @@ pub(crate) fn set_inbox_project(source: &str, project_id: mcbtodo_domain::Id) ->
         &project_id.to_string(),
         false,
     )?;
+    let header = if let Some(id) = work {
+        set_scalar(
+            &header,
+            newline(opening),
+            "filed_work_id",
+            &id.to_string(),
+            false,
+        )?
+    } else {
+        header
+    };
     let updated = format!("{opening}{header}{closing}{body}");
-    let (_, Metadata::Inbox(entry)) = parse(&updated)? else {
+    let (title, Metadata::Inbox(entry)) = parse(&updated)? else {
         anyhow::bail!("expected an Inbox entry after triage");
     };
     ensure!(
-        entry.project_id == Some(project_id),
+        entry.project_id == Some(project_id) && entry.filed_work_id == work,
         "edit did not assign the requested Project"
     );
-    Ok(updated)
+    Ok((updated, (title, Metadata::Inbox(entry))))
 }
 
 pub(crate) fn inbox_task_content(source: &str) -> Result<(String, String)> {
@@ -176,103 +194,312 @@ pub(crate) fn inbox_task_content(source: &str) -> Result<(String, String)> {
     Ok((title, content))
 }
 
-pub(crate) fn set_dependencies(
+/// Edit all requested fields in one candidate. Only the final YAML is decoded.
+pub(crate) fn edit_plan(
     source: &str,
-    dependencies: &[mcbtodo_domain::Id],
-) -> Result<String> {
+    deadline: Option<Option<Deadline>>,
+    dependencies: Option<&[mcbtodo_domain::Id]>,
+    parent: Option<mcbtodo_domain::Id>,
+) -> Result<Rendered> {
     let (opening, header, closing, body) = split(source)?;
-    let mapping = mapping_field(header, "depends_on")?;
-    let value = serde_saphyr::to_string(&serde_saphyr::FlowSeq(dependencies))
-        .context("serializing WorkUnit dependencies")?
-        .trim()
-        .to_owned();
-    let mut updated_header = header.to_owned();
-    if let Some(field) = mapping.field {
-        let start = field
-            .start
-            .1
-            .start
-            .byte_offset()
-            .context("missing dependency offset")?;
-        let end = field
-            .end
-            .end
-            .byte_offset()
-            .context("missing dependency end offset")?;
-        updated_header.replace_range(start..end, &value);
-    } else {
-        insert_field(
-            &mut updated_header,
-            mapping.root,
-            &format!("depends_on: {value}"),
-            newline(opening),
-        )?;
+    let nl = newline(opening);
+    let mut header = header.to_owned();
+    if let Some(deadline) = deadline {
+        let value = match deadline {
+            Some(deadline) => flow_item(&deadline)?,
+            None => "null".to_owned(),
+        };
+        replace_field(&mut header, "deadline", value, nl)?;
     }
-    let updated = format!("{opening}{updated_header}{closing}{body}");
-    let (_, Metadata::Unit(unit)) = parse(&updated)? else {
-        anyhow::bail!("expected a work unit after editing dependencies");
-    };
-    ensure!(
-        unit.depends_on == dependencies,
-        "dependency edit did not produce the requested prerequisites"
-    );
-    Ok(updated)
+    if let Some(ids) = dependencies {
+        let value = serde_saphyr::to_string(&serde_saphyr::FlowSeq(ids))?;
+        replace_field(&mut header, "depends_on", value.trim().to_owned(), nl)?;
+    }
+    if let Some(task) = parent {
+        header = set_scalar(&header, nl, "parent_task_id", &task.to_string(), false)?;
+    }
+    let updated = format!("{opening}{header}{closing}{body}");
+    let parsed = parse(&updated)?;
+    Ok((updated, parsed))
 }
 
-pub(crate) fn set_deadline(source: &str, deadline: Option<Deadline>) -> Result<String> {
-    let (opening, header, closing, body) = split(source)?;
-    let mapping = mapping_field(header, "deadline")?;
-    let value = match deadline {
-        Some(deadline) => serde_saphyr::to_string(&serde_saphyr::FlowMap(deadline))
-            .context("serializing deadline")?
-            .trim()
-            .to_owned(),
-        None => "null".to_owned(),
-    };
-    let mut updated_header = header.to_owned();
+fn replace_field(header: &mut String, key: &str, mut value: String, nl: &str) -> Result<()> {
+    let mapping = mapping_field(header, key)?;
     if let Some(field) = mapping.field {
-        let start = field
+        let mut start = field
             .start
             .1
             .start
             .byte_offset()
-            .context("missing deadline offset")?;
-        let end = field
-            .end
-            .end
-            .byte_offset()
-            .context("missing deadline end offset")?;
-        let replacement = match field.start.0 {
-            Event::MappingStart(StructureStyle::Block, ..) => {
-                format!("{value}{}", newline(opening))
+            .context("missing field offset")?;
+        let end = field.end.end.byte_offset().context("missing field end")?;
+        if let Event::SequenceStart(StructureStyle::Block, ..) = field.start.0 {
+            let (line, indent) = block_indent(header, start)?;
+            start = line + indent.len();
+            if indent.is_empty() {
+                value.insert_str(0, "  ");
             }
-            _ => value,
-        };
-        updated_header.replace_range(start..end, &replacement);
+        }
+        if matches!(
+            field.start.0,
+            Event::MappingStart(StructureStyle::Block, ..)
+                | Event::SequenceStart(StructureStyle::Block, ..)
+        ) {
+            value.push_str(nl);
+        }
+        ensure!(header.get(start..end).is_some(), "invalid {key} offsets");
+        header.replace_range(start..end, &value);
     } else {
-        insert_field(
-            &mut updated_header,
-            mapping.root,
-            &format!("deadline: {value}"),
-            newline(opening),
-        )?;
+        insert_field(header, mapping.root, &format!("{key}: {value}"), nl)?;
     }
-    let updated = format!("{opening}{updated_header}{closing}{body}");
-    let (_, metadata) = parse(&updated)?;
-    match metadata {
-        Metadata::Project(project) => ensure!(project.deadline == deadline),
-        Metadata::Task(task) => ensure!(task.deadline == deadline),
-        Metadata::Unit(unit) => ensure!(unit.deadline == deadline),
-        _ => anyhow::bail!("deadlines can only be set on projects, tasks and work units"),
+    Ok(())
+}
+
+pub(crate) fn rename_unit(source: &str, title: &str) -> Result<Rendered> {
+    let (_, _, _, body) = split(source)?;
+    let mut start = source.len() - body.len();
+    for line in body.split_inclusive('\n') {
+        if line.trim().is_empty() {
+            start += line.len();
+            continue;
+        }
+        ensure!(line.starts_with("# "), "expected work heading");
+        let end = start + line.trim_end_matches(['\r', '\n']).len();
+        let mut text = source.to_owned();
+        text.replace_range(start + 2..end, title);
+        let parsed = parse(&text)?;
+        return Ok((text, parsed));
     }
-    Ok(updated)
+    anyhow::bail!("Missing work title")
+}
+
+pub(crate) fn reopen(source: &str) -> Result<Rendered> {
+    let (opening, header, closing, body) = split(source)?;
+    let header = set_scalar(header, newline(opening), "status", "todo", false)?;
+    let text = format!("{opening}{header}{closing}{body}");
+    let parsed = parse(&text)?;
+    Ok((text, parsed))
+}
+
+/// Remove one direct mapping, preserving opaque data on every other block.
+pub(crate) fn remove_block(source: &str, index: usize) -> Result<Rendered> {
+    let (opening, header, closing, body) = split(source)?;
+    let field = mapping_field(header, "time_blocks")?
+        .field
+        .context("missing time blocks")?;
+    let (Event::SequenceStart(style, 0, _), span) = field.start else {
+        anyhow::bail!("expected an unanchored time block sequence")
+    };
+    let offset = span
+        .start
+        .byte_offset()
+        .context("missing sequence offset")?;
+    let mut depth = 0;
+    let mut ranges = Vec::new();
+    let mut from = 0;
+    for entry in Parser::new_from_str(header) {
+        let (event, span) = entry?;
+        if depth == 0
+            && !(matches!(event, Event::SequenceStart(..))
+                && span.start.byte_offset() == Some(offset))
+        {
+            continue;
+        }
+        if depth == 1 && event.is_node() {
+            ensure!(
+                matches!(event, Event::MappingStart(_, 0, _)),
+                "cannot remove aliased blocks"
+            );
+            from = span.start.byte_offset().context("missing block start")?;
+        }
+        match event {
+            Event::MappingStart(..) | Event::SequenceStart(..) => depth += 1,
+            Event::MappingEnd | Event::SequenceEnd => {
+                depth -= 1;
+                if depth == 0 {
+                    break;
+                }
+                if depth == 1 {
+                    ranges.push(from..span.end.byte_offset().context("missing block end")?);
+                }
+            }
+            _ => (),
+        }
+    }
+    let mut edited = header.to_owned();
+    let selected = ranges.get(index).context("missing time block")?;
+    if ranges.len() == 1 {
+        replace_field(&mut edited, "time_blocks", "[]".into(), newline(opening))?;
+    } else {
+        match style {
+            StructureStyle::Flow => {
+                let range = if index == 0 {
+                    selected.start..ranges[1].start
+                } else {
+                    ranges[index - 1].end..selected.end
+                };
+                edited.replace_range(range, "");
+            }
+            StructureStyle::Block => {
+                let (_, indent) = block_indent(header, offset)?;
+                let marker = |at: usize| -> Result<usize> {
+                    header[..at]
+                        .rmatch_indices(&format!("\n{indent}-"))
+                        .next()
+                        .map(|(pos, _)| pos + 1)
+                        .or_else(|| header.starts_with(&format!("{indent}-")).then_some(0))
+                        .context("cannot identify the selected time block")
+                };
+                let start = marker(selected.start)?;
+                let end = if let Some(next) = ranges.get(index + 1) {
+                    marker(next.start)?
+                } else {
+                    line_indent(
+                        header,
+                        field
+                            .end
+                            .start
+                            .byte_offset()
+                            .context("missing sequence end")?,
+                    )?
+                    .0
+                };
+                ensure!(start < end, "overlapping time block offsets");
+                edited.replace_range(start..end, "");
+            }
+        }
+    }
+    let text = format!("{opening}{edited}{closing}{body}");
+    let parsed = parse(&text)?;
+    Ok((text, parsed))
+}
+
+/// Touch only the three scalar values in time_blocks[index].when. Replacing
+/// the sequence would also rewrite comments, unknown fields and other blocks.
+pub(crate) fn move_block(
+    source: &str,
+    index: usize,
+    next: mcbtodo_domain::time::DateTimeSpan,
+) -> Result<Rendered> {
+    let (opening, header, closing, body) = split(source)?;
+    let field = mapping_field(header, "time_blocks")?
+        .field
+        .context("missing time_blocks")?;
+    ensure!(
+        matches!(field.start.0, Event::SequenceStart(_, 0, _)),
+        "expected an unanchored block sequence"
+    );
+    let offset = field
+        .start
+        .1
+        .start
+        .byte_offset()
+        .context("missing time_blocks span")?;
+    let mut depth = 0;
+    let mut count = 0;
+    let mut key = None;
+    let mut when = false;
+    let mut edits = Vec::new();
+    let mut started = false;
+    for event in Parser::new_from_str(header) {
+        let (event, span) = event.context("reading time block")?;
+        if !started {
+            if !matches!(event, Event::SequenceStart(..))
+                || span.start.byte_offset() != Some(offset)
+            {
+                continue;
+            }
+            started = true;
+        }
+        if depth == 1 && event.is_node() {
+            count += 1;
+            if count == index + 1 {
+                ensure!(
+                    matches!(event, Event::MappingStart(_, 0, _)),
+                    "expected an unanchored time block"
+                );
+            }
+            when = false;
+            key = None;
+        }
+        if count == index + 1 {
+            if depth == 2 && event.is_node() {
+                if let Some(name) = key.take() {
+                    when = name == "when";
+                    if when {
+                        ensure!(
+                            matches!(event, Event::MappingStart(_, 0, _)),
+                            "expected a direct time mapping"
+                        )
+                    }
+                } else if let Event::Scalar(ref name, ..) = event {
+                    key = Some(name.to_string())
+                }
+            } else if depth == 3 && when && event.is_node() {
+                if let Some(name) = key.take() {
+                    let value = match name.as_str() {
+                        "start" => Some(next.start().to_rfc3339()),
+                        "end" => Some(next.end().to_rfc3339()),
+                        "timezone" => Some(next.timezone().to_string()),
+                        _ => None,
+                    };
+                    if let Some(value) = value {
+                        ensure!(
+                            matches!(
+                                event,
+                                Event::Scalar(
+                                    _,
+                                    ScalarStyle::Plain
+                                        | ScalarStyle::DoubleQuoted
+                                        | ScalarStyle::SingleQuoted,
+                                    0,
+                                    _
+                                )
+                            ),
+                            "expected an unanchored timestamp"
+                        );
+                        let start = span.start.byte_offset().context("missing timestamp")?;
+                        let end = span.end.byte_offset().context("missing timestamp end")?;
+                        ensure!(
+                            header.get(start..end).is_some(),
+                            "invalid timestamp offsets"
+                        );
+                        edits.push((start..end, format!("'{value}'")));
+                    }
+                } else if let Event::Scalar(ref name, ..) = event {
+                    key = Some(name.to_string())
+                }
+            }
+        }
+        match event {
+            Event::MappingStart(..) | Event::SequenceStart(..) => depth += 1,
+            Event::MappingEnd | Event::SequenceEnd => {
+                depth -= 1;
+                if depth == 0 {
+                    break;
+                }
+            }
+            _ => (),
+        }
+    }
+    ensure!(
+        edits.len() == 3,
+        "cannot safely move this block. Use direct start, end and timezone fields"
+    );
+    let mut updated = header.to_owned();
+    for (range, value) in edits.into_iter().rev() {
+        updated.replace_range(range, &value)
+    }
+    let source = format!("{opening}{updated}{closing}{body}");
+    let parsed = parse(&source)?;
+    Ok((source, parsed))
 }
 
 pub(crate) fn append_time_block(
     source: &str,
     unit: &WorkUnit,
     block: &TimeBlock,
-) -> Result<String> {
+) -> Result<Rendered> {
     let (opening, header, closing, body) = split(source)?;
     let header = append_items(
         header,
@@ -281,7 +508,7 @@ pub(crate) fn append_time_block(
         &[flow_item(block)?],
     )?;
     let updated = format!("{opening}{header}{closing}{body}");
-    let (_, Metadata::Unit(updated_unit)) = parse(&updated)? else {
+    let (title, Metadata::Unit(updated_unit)) = parse(&updated)? else {
         anyhow::bail!("expected a work unit after the time-block edit");
     };
     let expected = unit.time_blocks.iter().chain([block]);
@@ -296,7 +523,7 @@ pub(crate) fn append_time_block(
                 }),
         "edit did not append exactly one time block"
     );
-    Ok(updated)
+    Ok((updated, (title, Metadata::Unit(updated_unit))))
 }
 
 struct Field<'a> {
@@ -309,6 +536,7 @@ struct Field<'a> {
 
 struct MappingField<'a> {
     root: (StructureStyle, Span),
+    key_span: Option<Span>,
     field: Option<Field<'a>>,
     used_anchors: std::collections::BTreeSet<usize>,
 }
@@ -318,6 +546,7 @@ fn mapping_field<'a>(header: &'a str, key: &str) -> Result<MappingField<'a>> {
     let mut root = None;
     let mut expecting_key = true;
     let mut matches_key = false;
+    let mut key_span = None;
     let mut field = None::<Field<'_>>;
     let mut in_sequence = false;
     let mut used_anchors = std::collections::BTreeSet::new();
@@ -341,6 +570,9 @@ fn mapping_field<'a>(header: &'a str, key: &str) -> Result<MappingField<'a>> {
                     Event::Alias(anchor) => scalar_anchors.get(anchor) == Some(&true),
                     _ => false,
                 };
+                if matches_key {
+                    key_span = Some(span);
+                }
             } else if matches_key {
                 in_sequence = matches!(event, Event::SequenceStart(..));
                 field = Some(Field {
@@ -386,12 +618,36 @@ fn mapping_field<'a>(header: &'a str, key: &str) -> Result<MappingField<'a>> {
     }
     Ok(MappingField {
         root: root.context("expected a front matter mapping")?,
+        key_span,
         field,
         used_anchors,
     })
 }
 
-// Both callers supply values that are safe as single- and double-quoted YAML scalars.
+/// Patch only the schema and, for a WorkUnit, its top-level parent key. Leave
+/// all scalar values, comments, line endings and Markdown bytes in place.
+pub(super) fn migrate_header(source: &str, schema: &str, unit: bool) -> Result<String> {
+    let (opening, header, closing, body) = split(source)?;
+    let mut header = set_scalar(header, newline(opening), "schema", schema, false)?;
+    if unit {
+        let key = mapping_field(&header, "parent_task_id")?
+            .key_span
+            .context("missing WorkUnit parent key")?;
+        let start = key.start.byte_offset().context("missing key offset")?;
+        let end = key.end.byte_offset().context("missing key end")?;
+        let token = header.get(start..end).context("invalid YAML key span")?;
+        let offset = token
+            .find("parent_task_id")
+            .context("uneditable parent key")?;
+        header.replace_range(
+            start + offset..start + offset + "parent_task_id".len(),
+            "parent_id",
+        );
+    }
+    Ok(format!("{opening}{header}{closing}{body}"))
+}
+
+// Callers supply values that are safe as single- and double-quoted YAML scalars.
 fn set_scalar(header: &str, newline: &str, key: &str, value: &str, quote: bool) -> Result<String> {
     let mapping = mapping_field(header, key)?;
     let mut updated = header.to_owned();
@@ -541,6 +797,22 @@ fn insert_field(
     Ok(())
 }
 
+// An indentless sequence may start its parser span just after the
+// first dash. Normalise both legal forms to the actual sequence marker.
+fn block_indent(header: &str, offset: usize) -> Result<(usize, &str)> {
+    let line = header
+        .get(..offset)
+        .context("invalid YAML offset")?
+        .rfind('\n')
+        .map_or(0, |i| i + 1);
+    let indent = header[line..].bytes().take_while(|b| *b == b' ').count();
+    ensure!(
+        header[line + indent..].starts_with('-'),
+        "Expected a YAML sequence marker at {line} (span {offset})"
+    );
+    Ok((line, &header[line..line + indent]))
+}
+
 fn line_indent(source: &str, offset: usize) -> Result<(usize, &str)> {
     let prefix = source.get(..offset).context("invalid YAML offset")?;
     let line_start = prefix.rfind('\n').map_or(0, |position| position + 1);
@@ -576,10 +848,73 @@ mod tests {
     }
 
     #[test]
+    fn migration_only_rewrites_schema_and_top_level_parent_key() {
+        let source = "---\r\n'schema': 'mcbtodo.work-unit/v1' # parent_task_id\r\n\"parent_task_id\": 123 # parent_task_id\r\ntags: [parent_task_id]\r\n---\r\n# mcbtodo.work-unit/v1\r\n";
+        let expected = source
+            .replacen("mcbtodo.work-unit/v1", "mcbtodo.work-item/v2", 1)
+            .replace("\"parent_task_id\"", "\"parent_id\"");
+        assert_eq!(
+            migrate_header(source, "mcbtodo.work-item/v2", true).unwrap(),
+            expected
+        );
+    }
+
+    #[test]
     fn rejects_invalid_known_fields_and_missing_delimiter() {
         assert!(parse("---\nschema: mcbtodo.project/v1\n# Project").is_err());
         let source = "---\nschema: mcbtodo.project/v1\nid: invalid\n---\n# Project";
         assert!(parse(source).is_err());
+    }
+
+    #[test]
+    fn move_edits_only_the_selected_block_and_preserves_unknown_metadata() {
+        let source = "---
+schema: mcbtodo.work-unit/v1
+id: 00000000-0000-4000-8000-000000000001
+project_id: 00000000-0000-4000-8000-000000000002
+parent_task_id: 00000000-0000-4000-8000-000000000003
+tags: [中文]
+time_blocks:
+  - when: {start: '2026-12-18T07:00:00+00:00', end: '2026-12-18T08:00:00+00:00', timezone: UTC}
+  - when:
+      start: '2026-12-18T09:00:00+00:00' # 备注
+      end: '2026-12-18T10:00:00+00:00'
+      timezone: 'UTC'
+      extra: {start: literal}
+    availability: free
+    custom: keep
+---
+# 我的一天
+
+正文 start: 09:00
+"
+        .replace('\n', "\r\n");
+        let next =
+            mcbtodo_domain::edit::parse_block("2026-12-18 11:00", "12:00", chrono_tz::UTC).unwrap();
+        let (remaining, _) = remove_block(&source, 0).unwrap();
+        assert!(remaining.contains("custom: keep\r\n") && remaining.contains("# 备注\r\n"));
+        assert!(!remaining.contains("07:00"));
+        let (first, _) = remove_block(&source, 1).unwrap();
+        assert!(!first.contains("custom: keep") && first.contains("T07:00"));
+        let (_, (_, Metadata::Unit(empty))) = remove_block(&first, 0).unwrap() else {
+            panic!()
+        };
+        assert!(empty.time_blocks.is_empty());
+        let (moved, _) = move_block(&source, 1, next).unwrap();
+        assert_eq!(
+            moved,
+            source
+                .replace("T09:00", "T11:00")
+                .replace("T10:00", "T12:00")
+        );
+        assert!(
+            move_block(
+                &source.replace("  - when:\r\n", "  - when: &shared\r\n"),
+                1,
+                next
+            )
+            .is_err()
+        );
     }
 
     #[test]
@@ -588,7 +923,7 @@ mod tests {
         let deadline = Deadline::Date {
             value: NaiveDate::from_ymd_opt(2026, 12, 1).unwrap(),
         };
-        let updated = set_deadline(source, Some(deadline)).unwrap();
+        let (updated, _) = edit_plan(source, Some(Some(deadline)), None, None).unwrap();
         assert!(updated.contains("custom: keep # comment\r\n"));
         assert!(
             updated.contains("deadline:\r\n  {kind: date, value: \"2026-12-01\"}\r\n"),
@@ -596,7 +931,7 @@ mod tests {
         );
         assert!(updated.ends_with("# Project\r\n\r\nBody stays.\r\n"));
 
-        let cleared = set_deadline(&updated, None).unwrap();
+        let (cleared, _) = edit_plan(&updated, Some(None), None, None).unwrap();
         assert!(cleared.contains("deadline:\r\n  null\r\n"));
         assert!(cleared.ends_with("# Project\r\n\r\nBody stays.\r\n"));
         let (_, Metadata::Project(project)) = parse(&cleared).unwrap() else {

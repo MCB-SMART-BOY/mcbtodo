@@ -231,6 +231,10 @@ limited. Home and End reach the first and last entries. Action letters
 open their forms from any scroll position, and Escape returns to the
 previous menu.
 
+Use the [dependency inspector](tui-daily.md) to follow the selected WorkUnit
+from a calendar, outline or graph. The selected edge is an ID. Changing
+columns or shrinking the terminal must preserve navigation history.
+
 ## Visual hierarchy
 
 - A presentation model supplies the header's view, date context, time zone

@@ -6,24 +6,26 @@ pub(super) struct Node {
     pub(super) id: Id,
     pub(super) title: String,
     pub(super) blocked: bool,
+    pub(super) status: mcbtodo_domain::WorkUnitStatus,
     pub(super) prerequisites: Vec<usize>,
     pub(super) dependents: Vec<usize>,
 }
 
 pub(super) type Edit = WorkUnitDependencyPreview;
 
-pub(super) fn nodes(items: Vec<WorkUnitGraphNode>) -> Vec<Node> {
+pub(super) fn nodes(items: &[WorkUnitGraphNode]) -> Vec<Node> {
     let indices: BTreeMap<_, _> = items
         .iter()
         .enumerate()
         .map(|(index, node)| (node.id, index))
         .collect();
     items
-        .into_iter()
+        .iter()
         .map(|node| Node {
             id: node.id,
-            title: node.title,
+            title: node.title.clone(),
             blocked: node.blocked,
+            status: node.status,
             prerequisites: node
                 .prerequisites
                 .iter()

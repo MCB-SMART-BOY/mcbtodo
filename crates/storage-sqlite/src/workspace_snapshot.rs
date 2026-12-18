@@ -38,6 +38,10 @@ impl SnapshotKind {
     /// Inspect a private staged file whose directory has been checked for
     /// unexpected entries, including SQLite sidecars.
     pub fn validate(self, path: &Path) -> Result<()> {
+        self.open_validated(path).map(drop)
+    }
+
+    pub(crate) fn open_validated(self, path: &Path) -> Result<Connection> {
         ensure!(
             path.is_file(),
             "expected database file at {}",
@@ -77,16 +81,16 @@ impl SnapshotKind {
         ensure!(matching, "SQLite snapshot is missing the {table} table");
         match self {
             Self::Focus => {
-                schema_version::check_focus(&db, false)?;
+                schema_version::FOCUS.check(&db, false)?;
                 focus::validate_sessions(&db)?;
             }
             Self::Workflow => {
-                schema_version::check_workflow(&db)?;
+                schema_version::WORKFLOW.check(&db, false)?;
                 run_store::validate_history(&db)?;
                 run_store::validate_schedules(&db)?;
             }
         }
-        Ok(())
+        Ok(db)
     }
 }
 

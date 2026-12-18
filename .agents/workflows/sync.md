@@ -32,8 +32,8 @@ revision fidelity, and backward compatibility of the bare JSON Lines format.
 Keep cursor scope local and leave unavailable origin metadata absent. Generate
 the installation UUID once per home in private state. Capture it alongside
 the pending completion, including for an explicit external Vault. Verify
-concurrent first use, stable attribution after crash recovery, the version 1
-journal migration and byte preservation during staged validation. Exclude
+concurrent first use, stable attribution after crash recovery, rejection of old
+journals and byte preservation during staged validation. Exclude
 the installation identity file from backups. Verify that restore preserves
 historical origins and attributes new completions to the restored home.
 
@@ -51,8 +51,8 @@ journal assigns the sequence. Test identical and conflicting duplicates,
 stale revision, partial import, both pending digests, and unknown origin.
 Import preserves existing evidence references and does not deliver Workflow
 triggers. Test the production poller with an imported event followed by a
-matching local completion. Validate version 1 and 2 migrations without
-changing the delivery eligibility of existing records. Device identity and
+matching local completion. Reject journal versions 1 and 2. Preserve
+the delivery eligibility of current records. Device identity and
 key management must be explicit before claiming a sync protocol.
 
 ## Backup and Restore Validation

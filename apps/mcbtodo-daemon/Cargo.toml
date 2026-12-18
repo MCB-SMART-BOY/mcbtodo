@@ -19,9 +19,7 @@ chrono.workspace = true
 chrono-tz.workspace = true
 clap.workspace = true
 mcbtodo-domain.workspace = true
-mcbtodo-application = { workspace = true, default-features = false }
 mcbtodo-platform.workspace = true
-mcbtodo-protocol.workspace = true
 mcbtodo-workflow.workspace = true
 mcbtodo-vault.workspace = true
 serde.workspace = true
@@ -31,7 +29,14 @@ thiserror.workspace = true
 toml.workspace = true
 uuid = { workspace = true, features = ["v4"] }
 
+[target.'cfg(not(target_os = "linux"))'.dev-dependencies]
+# Socket workload examples are compile-checked on all targets.
+mcbtodo-application = { workspace = true, default-features = false }
+mcbtodo-protocol.workspace = true
+
 [target.'cfg(target_os = "linux")'.dependencies]
+mcbtodo-application = { workspace = true, default-features = false }
+mcbtodo-protocol.workspace = true
 mcbtodo-execution.workspace = true
 mcbtodo-ports.workspace = true
 mcbtodo-storage-sqlite.workspace = true

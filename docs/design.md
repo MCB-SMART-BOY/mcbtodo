@@ -9,6 +9,10 @@
 
 ## 0. 阅读指南与决策摘要
 
+2026-12-18 的[蓝图核对](blueprint-review.md)按首发、日常工作台和协作扩展分别评估。开发树已开始[桌面预览](gui-daily.md)，GUI 仍可单独构建。以用户能在不同入口选中同一工作、理解依赖、看到操作结果并找回原时段为优先验收路径。
+
+2026-12-18 当前实现按图服务实例创建一个 [Meros Runtime 分区](meros-runtime.md)。每个分区串行执行，独立库并行。应用库提供有界异步提交，多个消费者可共享同一份已提交结果。Daemon 对同版本同窗口的组合视图可合并在途请求，工作流动作和定期核对仍同步等待。监听与写前核对由 Vault 管理，[默认允许外部编辑](vault-capture.md)，[日常命令](recovery-daily.md)通过同一个常驻服务执行四个只读查询及[完成提交与批量查询](complete-pipelines.md)。重启按当前文件内容校验解析缓存，持久化格式可随解析语义演进。后续写入与稳定编号见[交互提案](cli-review.md)。后续可按输入版本分配只读计算并由单个写入者校验提交。多机协作还需要持久化操作标识、去重、权限、任期和断线追赶。详见[持久化与恢复](vault-plans.md)。
+
 本文同时保留产品目标和架构决策。除明确标为“当前实现”的段落外，交互示意、候选方案、示例 schema、验收要求和里程碑都属于目标或设计建议，不应视为现有 CLI/TUI/API 契约。Cargo package、二进制及源码目录的实际命名见[命名规范](naming.md)；当前 workspace 结构及架构差距见[架构说明](architecture.md)和[架构验收评估](architecture-assessment.md)。
 
 这不是“用 Rust 再做一款滴答清单”，而是 **Local-first、Markdown-first、Terminal-first、Helix-inspired、Graph-based、AI-native 的个人工作管理与自动化运行时**。
@@ -93,7 +97,7 @@ Workspace / Vault
 
 ### 2.2 关键字段
 
-- `id`：稳定、不依赖路径的 ULID/UUID；删除后的 ID 不复用。
+- Vault 业务对象使用与路径无关的 UUID，删除后的 ID 不复用。
 - `title`、`description`、`tags`、`priority`、`status`、`revision`。
 - `estimate`：预计工作量，不意味着已经占用日历时间。
 - `acceptance`：可核验的验收条件；自动化证据要按规则关联。
@@ -396,6 +400,8 @@ Space
 
 ### 7.1 Vault 结构
 
+[Vault 标准草案](vault-standard.md)规定了目标布局、读取覆盖范围、业务写入与只读投影的分工，以及从下列 v1 布局迁往 WorkItem 的验收条件。当前已实现周期实例、历史事件和结构化引用的映射，支持在停写副本中切换和回退。生产布局仍为 v1。
+
 下面的目标布局用于说明领域关系。实际 schema、目录与命令见 `README.md` 和 `examples/vault/`。CLI 创建的 Task 文件使用 UUID 命名，WorkUnit 示例位于 `units/`。可执行工作流源快照由提案和发布流程管理。
 
 ```text
@@ -407,10 +413,12 @@ Space
 │       ├── project.md
 │       ├── tasks/
 │       │   └── <task-uuid>.md
-│       ├── units/
-│       │   └── <work-unit-file>.md
-├── calendar/
-│   └── <calendar-entry>.md
+│       └── units/
+│           └── <work-unit-file>.md
+├── reminders/
+│   └── <reminder>.md
+└── calendar/
+    └── <calendar-entry>.md
 ```
 
 当前 Inbox capture 与 triage、Project/Task/WorkUnit 等对象的 schema 和行为，以 README、Vault 实现及 fixture 为准。Inbox triage 从标题、正文与标签生成 Task，Task UUID 由 Inbox UUID 稳定派生；Vault 先发布 Task，再更新保留的 Inbox 来源记录。此流程不宣称跨文件原子性：中断后重试必须精确验证已存在 Task，冲突时失败关闭，不覆盖外部编辑。
@@ -484,7 +492,7 @@ tags: [riscv, paging]
 - Front Matter 是结构化字段；Body 是自由 Markdown。不要全量重新序列化正文。
 - 解析器应保留未知字段、注释、空白、代码块；不认识的必需语义字段必须报错。
 - 直接修改文件与通过 API 修改都受到相同的有效性检查；但文件外部编辑无法天然被 API 事务控制。
-- 文件 watcher 去抖、内容哈希和合法性检查；解析失败时保持最后一个有效运行快照，并提示用户。
+- 文件监听器合并路径，Vault 负责读入和校验。已提交结果在应用层共享，失败时显示错误并保留最后有效的提醒定义。详见[多视图更新](vault-views.md)和[业务批次](vault-plans.md)。
 - Git 版本跟踪可以保留，但不能当作多设备并发事务引擎。
 
 ---
@@ -505,7 +513,7 @@ tags: [riscv, paging]
 | WorkflowRun/NodeRun/Queue | SQLite | 权威运行状态 |
 | Approval/Authorization | SQLite | 权威授权记录 |
 | Audit/DomainEvent | SQLite 持久化事件 + 可导出 JSONL | 具备查询与恢复语义 |
-| 搜索/Graph 投影/统计缓存 | SQLite 派生表 | 可以重建 |
+| 搜索、图投影与统计缓存 | 应用按需计算或维护可重建索引 | 内存复用或按成本选用持久化缓存 |
 | 大型日志/报告/测试结果 | Artifact Store | 以内容哈希引用、按策略保留 |
 
 建议 SQLite WAL + 可靠备份；对关键事务考虑 `synchronous=FULL`，明确不同设置的性能与断电持久性权衡。备份要使用 SQLite 一致性备份机制，不直接只复制可能处于 WAL 事务中的单个主库文件。
@@ -1091,7 +1099,7 @@ xtask/                     # mcbtodo-xtask package; cargo xtask check/smoke/pack
 | 阶段 | 状态 | 当前已实现的主要部分 | 仍未完成的目标/验收 |
 |---|---|---|---|
 | M0 — 核心领域与时间规范 | 部分 | UUID 业务身份、时间类型与投影、重复规则、WorkUnit DAG。跨层测试验证日期与定时截止日期、跨显示时区的归属日、定时重复事件的 DST 跳时和回拨 | 定时重复事件的完整交互视图矩阵与桌面会话待验收。 |
-| M1 — Markdown Vault + CLI | 部分 | Vault 加载、校验、原子写入、监听；CLI 与 TUI/MCP 共用 application 查询投影和业务命令，TUI 复用当前 snapshot | 尚无按实际 Vault 规模验证的查询性能基线；不以通用 daemon 查询/索引服务作为首发要求。 |
+| M1 — Markdown Vault + CLI | 部分 | Vault 加载、校验、原子写入、监听；CLI 与 TUI/MCP 共用 application 查询投影和业务命令，TUI 复用当前 snapshot | 已[对比应用内提交、外部修改、监听刷新和查询](vault-stages.md)，并接入[多视图增量响应](vault-views.md)。已测[批次、恢复及本机实盘](vault-plans.md)，还缺日常库的连续观测与跨机故障测试。 |
 | M2 — Daemon + IPC + Time Engine | 部分 | Unix socket、计时持久化/恢复、提醒持久 outbox 与有界重试、完成事件分页、Vault 变更校验、systemd smoke | 桌面送达为崩溃窗口下的至少一次语义；24 小时以外 occurrence 不补偿，仍需更完整的跨进程、长时间运行和平台验收。 |
 | M3 — Calendar-first + TUI | 部分 | 日历投影、Inbox triage、Graph/Timeline 等视图及若干创建/编辑流程；首页策略支持 Month/恢复上次视图并有配置和状态存储测试；日历行焦点包含 UUID、类型和 occurrence；Agenda/Day 切换、reload，以及 Month/Week/Day/Agenda 四种日历视图间 16 种有向切换均有针对性回归测试 | 完整 Month/Week/Day/Agenda/Outline 交互矩阵尚未整体验收；多日定时条目、时区边界、窄终端与真实交互会话仍需验证。 |
 | M4 — Task Graph + Workflow Compiler | 部分 | DAG 校验、Graph Diff、类型化 workflow 编译、发布、模拟 | 大型图渲染与规模行为未充分验证；更广的图交互仍属目标。 |

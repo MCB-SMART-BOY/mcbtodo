@@ -8,6 +8,14 @@ on:
 permissions:
   contents: read
 
+# Cargo resolves ../meros/crates/meros relative to the mcbtodo checkout.
+defaults:
+  run:
+    working-directory: mcbtodo
+
+env:
+  RUSTUP_TOOLCHAIN: stable
+
 jobs:
   build:
     name: Linux ${{ matrix.arch }}
@@ -23,13 +31,19 @@ jobs:
             runner: ubuntu-24.04
     env:
       CARGO_TERM_COLOR: always
-      RUSTUP_TOOLCHAIN: 1.100.0
       ARCH: ${{ matrix.arch }}
       NUSHELL_VERSION: 0.107.0
 
     steps:
       - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
         with:
+          path: mcbtodo
+          persist-credentials: false
+
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+        with:
+          repository: MCB-SMART-BOY/meros
+          path: meros
           persist-credentials: false
 
       - name: Set up Rust on the native runner
@@ -45,7 +59,7 @@ jobs:
           MCBTODO_REQUIRE_SANDBOX: '1'
         run: cargo xtask check
 
-      - name: Verify experimental Meros adapter and dependency boundary
+      - name: Verify the Meros adapter and dependency boundary
         run: |
           cargo test --locked -p mcbtodo-meros-adapter
           cargo test --locked -p mcbtodo-xtask --test dependency_boundary
@@ -53,14 +67,21 @@ jobs:
       - name: Validate the example Vault
         run: cargo run --locked -- --vault examples/vault --timezone Asia/Shanghai validate
 
-      - name: Validate publishable workspace packages
-        run: cargo package --workspace --exclude mcbtodo-xtask --locked --no-verify
+      # Packaging strips path dependencies. Until a registry facade with
+      # runtime is available, build archives for the independent crates here.
+      # Release preparation still extracts and builds every publishable crate.
+      - name: Package crates independent of the local Meros facade
+        run: |
+          cargo package --workspace --locked --no-verify --exclude mcbtodo-xtask \
+            --exclude mcbtodo-meros-adapter --exclude mcbtodo-application \
+            --exclude mcbtodo-client --exclude mcbtodo-tui \
+            --exclude mcbtodo --exclude mcbtodo-daemon
 
-      - name: Verify crate license metadata and archive contents
+      - name: Verify license metadata and file lists for all publishable crates
         run: cargo xtask verify-crate-packages
 
       - name: Build the app, daemon, and worker
-        run: cargo build --release --locked --workspace --bin mcbtodo --bin mcbtodo-daemon --bin mcbtodo-worker
+        run: cargo build --release --locked --workspace --bin mcb --bin mcbtodo --bin mcbtodo-daemon --bin mcbtodo-worker
 
       - name: Package the release binaries
         run: |
@@ -78,7 +99,9 @@ jobs:
           tar -xzf "$RUNNER_TEMP/mcbtodo-linux-$ARCH.tar.gz" -C "$package_dir"
           cmp apps/mcbtodo-daemon/assets/mcbtodo-daemon.service "$package_dir/usr/lib/systemd/user/mcbtodo-daemon.service"
           cmp LICENSE "$package_dir/usr/share/licenses/mcbtodo/LICENSE"
-          test -x "$package_dir/usr/bin/mcbtodo-worker"
+          for binary in mcb mcbtodo mcbtodo-daemon mcbtodo-worker; do
+            test -x "$package_dir/usr/bin/$binary"
+          done
           cargo xtask smoke --bin-dir "$package_dir/usr/bin" --sandbox
 
       - name: Verify tests leave the Vault sources clean
@@ -103,11 +126,17 @@ jobs:
     runs-on: macos-15
     timeout-minutes: 20
     env:
-      RUSTUP_TOOLCHAIN: 1.100.0
       RUSTFLAGS: -D warnings
     steps:
       - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
         with:
+          path: mcbtodo
+          persist-credentials: false
+
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+        with:
+          repository: MCB-SMART-BOY/meros
+          path: meros
           persist-credentials: false
 
       - name: Set up native Rust
@@ -129,7 +158,7 @@ jobs:
         run: cargo test --locked -p mcbtodo-platform --test workspace_paths -- config_defaults_only_omitted_preferences config_rejects_invalid_and_unknown_fields saving_config saving_unchanged_config concurrent_config_saves
 
       - name: Run the CLI integration suite
-        run: cargo test --locked -p mcbtodo --test cli
+        run: cargo test --locked -p mcbtodo --test cli --test daily
 
       - name: Validate the example Vault
         run: cargo run --locked -- --vault examples/vault --timezone Asia/Shanghai validate
@@ -139,11 +168,17 @@ jobs:
     runs-on: windows-2025
     timeout-minutes: 20
     env:
-      RUSTUP_TOOLCHAIN: 1.100.0
       RUSTFLAGS: -D warnings
     steps:
       - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
         with:
+          path: mcbtodo
+          persist-credentials: false
+
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+        with:
+          repository: MCB-SMART-BOY/meros
+          path: meros
           persist-credentials: false
 
       - name: Set up native Rust
@@ -162,6 +197,9 @@ jobs:
       - name: Test settings file persistence
         run: cargo test --locked -p mcbtodo-platform --test workspace_paths -- config_defaults_only_omitted_preferences config_rejects_invalid_and_unknown_fields saving_config saving_unchanged_config concurrent_config_saves
 
+      - name: Test help and argument validation for both CLI names
+        run: cargo test --locked -p mcbtodo --test daily
+
       - name: Verify that unsupported workspace operations fail closed
         run: cargo test --locked -p mcbtodo --test cli windows_unsupported_workspace_operations
 
@@ -173,7 +211,7 @@ jobs:
 
       - name: Verify MCP discovery and unavailable proposal diagnostics
         run: |
-          cargo test --locked -p mcbtodo --bin mcbtodo mcp::tests::
+          cargo test --locked -p mcbtodo --lib mcp::tests::
 
       - name: Validate the example Vault
         run: cargo run --locked -- --vault examples/vault --timezone Asia/Shanghai validate
@@ -187,12 +225,18 @@ jobs:
       matrix:
         target: [aarch64-apple-darwin, x86_64-pc-windows-msvc]
     env:
-      RUSTUP_TOOLCHAIN: 1.100.0
       RUSTFLAGS: -D warnings
       TARGET: ${{ matrix.target }}
     steps:
       - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
         with:
+          path: mcbtodo
+          persist-credentials: false
+
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+        with:
+          repository: MCB-SMART-BOY/meros
+          path: meros
           persist-credentials: false
 
       - name: Install Rust and target libraries

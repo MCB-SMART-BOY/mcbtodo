@@ -1,5 +1,12 @@
 # Architecture Workflow
 
+For [shared plans](../../docs/day-plans.md), verify one owner observation for the three lanes and one publication for all selected documents. Keep the review version stable while the client receives background updates.
+
+For daily work across adapters, keep date classification, dependency rules
+and commit semantics in the shared service. Check the default MCP connection
+and the explicitly delegated connection separately with
+`bun scripts/mcp-daily.mjs /path/to/bin`. See [agent access](../../docs/mcp-daily.md).
+
 Use this workflow when changing crate boundaries, adding an adapter or service,
 moving business behavior between layers, changing persistence ownership, or
 revising the runtime/configuration layout.
@@ -91,6 +98,41 @@ For the staged workspace evolution, also follow
    backup, and symlinks within the Vault content tree remain rejected. Test
    binding, backup inclusion, replacement detection, restore, and `--vault`
    behavior together.
+
+## Meros graph service
+
+Resolve the current facade at `../meros/crates/meros`. Only the graph
+adapter depends directly on Meros. Keep the source identity, calendar
+window and Vault write semantics in mcbtodo. For changes to execution
+or submission, exercise the [cross-thread tests](../../crates/application/tests/concurrent_views.rs)
+and [dependency guard](../../xtask/tests/dependency_boundary.rs). Compare
+the [release workloads](../../docs/meros-runtime.md) and the
+[Daemon socket probe](../../docs/daemon-submission.md) when assessing latency.
+Check same-version sharing on both sides of a queued write, a blocked owner,
+a changed window and an external edit. Keep timer requests independent.
+Exercise [open and managed capture](../../docs/vault-capture.md) through
+owner replacement. Check a cached reply after consuming only the foreground
+notification. Keep publication and filesystem policy outside Meros.
+
+For [daily queries](../../docs/recovery-daily.md), compare application stages
+and the installed CLI through a private daemon socket. Test the same source
+version across pages, an external edit between pages, and a TUI consuming a
+patch after a daily query. Keep the CLI independent of the Vault read path.
+Check [completion and batch pipelines](../../docs/complete-pipelines.md)
+with a wide join and split. Compare the live patch to a fresh load and
+verify both process statuses, output order and version changes.
+
+For [multi-target writes](../../docs/done-batch.md), count admissions,
+preflights, event transactions, publications and committed Meros versions
+separately. Compare against the cold oracle and the packaged CLI. Keep
+the desktop workspace optional and the shared inspector in the client.
+
+For [daily edits](../../docs/daily-loop.md), exercise an empty workspace,
+an overlapping preview, an external edit before confirmation, and a
+restart between filing operations. Run the [application tests](../../crates/application/tests/daily_edit.rs).
+Check the terminal and desktop scripts against matching binaries. Compare
+the original interval, deadline, final status and unlocks through the CLI.
+Keep the display timezone distinct from the workspace input timezone.
 
 ## Synchronize and Verify
 

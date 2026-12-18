@@ -1,20 +1,31 @@
 //! Length-prefixed JSON frames for the local protocol.
 
+mod done;
+#[cfg(target_os = "linux")]
+pub(crate) use done::request_write;
+pub use done::{write_done, write_done_batch};
+
 use std::io::{self, Read, Write};
 
 use serde::{Deserialize, Serialize, de::DeserializeOwned};
 use serde_json::value::RawValue;
 use thiserror::Error;
+use uuid::Uuid;
 
 use mcbtodo_domain::{InboxSummary, OutlineItem, WorkUnitGraphNode};
 
-use crate::{ErrorCode, Response};
+use crate::{DailyPage, ErrorCode, Response, ViewRow};
 
 pub const PROTOCOL_VERSION: u16 = 1;
 pub const MAX_FRAME_BYTES: u32 = 64 * 1024;
+// Multi-view frames carry two UUIDs in addition to the usual envelope.
+const ROW_BUDGET: usize = MAX_FRAME_BYTES as usize - 128;
+const VIEW_ROW_BUDGET: usize = MAX_FRAME_BYTES as usize - 192;
 
 #[derive(Debug, Error)]
 pub enum ProtocolError {
+    #[error("write outcome unknown: {0}")]
+    OutcomeUnknown(String),
     #[error("IPC I/O error: {0}")]
     Io(#[from] io::Error),
     #[error("IPC JSON error: {0}")]
@@ -23,6 +34,8 @@ pub enum ProtocolError {
     FrameSize(u64),
     #[error("unsupported IPC protocol version: {0} (expected {PROTOCOL_VERSION})")]
     UnsupportedVersion(u16),
+    #[error("invalid IPC views response: {0}")]
+    InvalidViews(&'static str),
 }
 
 #[derive(Deserialize, Serialize)]
@@ -52,38 +65,187 @@ pub fn write<T: Serialize>(writer: &mut impl Write, body: &T) -> Result<(), Prot
         protocol_version: PROTOCOL_VERSION,
         body,
     })?;
+    write_frame(writer, &data)
+}
+
+fn write_frame(writer: &mut impl Write, data: &[u8]) -> Result<(), ProtocolError> {
     let size = data.len() as u64;
     if size == 0 || size > u64::from(MAX_FRAME_BYTES) {
         return Err(ProtocolError::FrameSize(size));
     }
     writer.write_all(&(size as u32).to_be_bytes())?;
-    writer.write_all(&data)?;
+    writer.write_all(data)?;
     writer.flush()?;
     Ok(())
+}
+
+// High bit means another piece of this exact JSON envelope follows.
+// Only opted-in response readers accept continuation frames. Requests
+// and ordinary messages keep the single-frame limit, including before I/O.
+const MORE: u32 = 1 << 31;
+
+pub fn write_reply(writer: &mut impl Write, body: Response) -> Result<(), ProtocolError> {
+    let data = serde_json::to_vec(&Envelope {
+        protocol_version: PROTOCOL_VERSION,
+        body,
+    })?;
+    let mut pieces = data.chunks(MAX_FRAME_BYTES as usize).peekable();
+    while let Some(piece) = pieces.next() {
+        let header = piece.len() as u32 | if pieces.peek().is_some() { MORE } else { 0 };
+        writer.write_all(&header.to_be_bytes())?;
+        writer.write_all(piece)?;
+    }
+    writer.flush()?;
+    Ok(())
+}
+
+/// Decode only complete envelopes. A short read, invalid continuation or
+/// wrong version invalidates the entire response.
+pub fn read_reply(reader: &mut impl Read) -> Result<Response, ProtocolError> {
+    let mut data = Vec::new();
+    loop {
+        let mut header = [0; 4];
+        reader.read_exact(&mut header)?;
+        let word = u32::from_be_bytes(header);
+        let size = word & !MORE;
+        if size == 0 || size > MAX_FRAME_BYTES || (word & MORE != 0 && size != MAX_FRAME_BYTES) {
+            return Err(ProtocolError::FrameSize(size.into()));
+        }
+        let start = data.len();
+        data.resize(start + size as usize, 0);
+        reader.read_exact(&mut data[start..])?;
+        if word & MORE == 0 {
+            break;
+        }
+    }
+    let envelope: Envelope<Response> = serde_json::from_slice(&data)?;
+    if envelope.protocol_version != PROTOCOL_VERSION {
+        return Err(ProtocolError::UnsupportedVersion(envelope.protocol_version));
+    }
+    Ok(envelope.body)
+}
+
+/// Transport fragmentation never changes a business cursor.
+pub fn write_daily(writer: &mut impl Write, page: Box<DailyPage>) -> Result<(), ProtocolError> {
+    write_reply(writer, Response::Daily(page))
 }
 
 pub fn write_outline(
     writer: &mut impl Write,
     items: Vec<OutlineItem>,
 ) -> Result<(), ProtocolError> {
-    write_rows(writer, items, |items, more| Response::Outline {
+    write_rows(writer, items, ROW_BUDGET, |items, more| Response::Outline {
         items,
         more,
     })
 }
 
 pub fn write_inbox(writer: &mut impl Write, items: Vec<InboxSummary>) -> Result<(), ProtocolError> {
-    write_rows(writer, items, |items, more| Response::Inbox { items, more })
+    write_rows(writer, items, ROW_BUDGET, |items, more| Response::Inbox {
+        items,
+        more,
+    })
 }
 
 pub fn write_work_unit_graph(
     writer: &mut impl Write,
     items: Vec<WorkUnitGraphNode>,
 ) -> Result<(), ProtocolError> {
-    write_rows(writer, items, |items, more| Response::WorkUnitGraph {
-        items,
-        more,
+    write_rows(writer, items, ROW_BUDGET, |items, more| {
+        Response::WorkUnitGraph { items, more }
     })
+}
+
+pub fn write_views(
+    writer: &mut impl Write,
+    base: Option<Uuid>,
+    version: Uuid,
+    rows: Vec<ViewRow>,
+) -> Result<(), ProtocolError> {
+    let frame = |rows, more| Response::Views {
+        base,
+        version,
+        rows,
+        more,
+    };
+    // An adjacency list may exceed a frame even when every title is small.
+    // Keep ordinary rows together and fragment only exceptional graph rows.
+    let mut pending = Vec::new();
+    let mut size = 0;
+    let count = rows.len();
+    for (i, row) in rows.into_iter().enumerate() {
+        let encoded = serde_json::to_string(&row)?;
+        let len = encoded.len() + 1;
+        if size + len > VIEW_ROW_BUDGET && !pending.is_empty() {
+            write(writer, &frame(std::mem::take(&mut pending), true))?;
+            size = 0;
+        }
+        if len > VIEW_ROW_BUDGET {
+            if !matches!(row, ViewRow::Graph { .. } | ViewRow::GraphInsert { .. }) {
+                return oversized(writer);
+            }
+            let more = i + 1 < count;
+            write_reply(writer, frame(vec![row], more))?;
+            if !more {
+                return Ok(());
+            }
+        } else {
+            pending.push(row);
+            size += len;
+        }
+    }
+    write(writer, &frame(pending, false))
+}
+
+/// Assemble one reply. An error frame supersedes all preceding pages.
+pub fn read_views(reader: &mut impl Read) -> Result<Response, ProtocolError> {
+    let mut expected = None;
+    let mut rows = Vec::new();
+    loop {
+        match read_reply(reader)? {
+            error @ Response::Error { .. } => return Ok(error),
+            Response::Views {
+                base,
+                version,
+                rows: page,
+                more,
+            } => {
+                if expected.is_some_and(|pair| pair != (base, version)) {
+                    return Err(ProtocolError::InvalidViews(
+                        "version changed between frames",
+                    ));
+                }
+                if page.is_empty() && (more || expected.is_some()) {
+                    return Err(ProtocolError::InvalidViews("empty continuation frame"));
+                }
+                if expected.is_none() {
+                    rows = page;
+                } else {
+                    rows.extend(page);
+                }
+                if !more {
+                    return Ok(Response::Views {
+                        base,
+                        version,
+                        rows,
+                        more,
+                    });
+                }
+                expected = Some((base, version));
+            }
+            _ => return Err(ProtocolError::InvalidViews("unexpected frame type")),
+        }
+    }
+}
+
+fn oversized(writer: &mut impl Write) -> Result<(), ProtocolError> {
+    write(
+        writer,
+        &Response::Error {
+            code: ErrorCode::InvalidRequest,
+            message: "a result row exceeds the IPC size limit".into(),
+        },
+    )
 }
 
 /// Write one complete result as ordered frames. The reader only publishes
@@ -91,24 +253,17 @@ pub fn write_work_unit_graph(
 fn write_rows<T: Serialize>(
     writer: &mut impl Write,
     items: Vec<T>,
+    budget: usize,
     make_response: impl Fn(Vec<T>, bool) -> Response,
 ) -> Result<(), ProtocolError> {
-    // Leave room for the fixed envelope fields and array separators.
-    const ROW_BUDGET: usize = MAX_FRAME_BYTES as usize - 128;
     let mut bytes = 0;
     let mut frame = Vec::new();
     for item in items {
         let size = serde_json::to_vec(&item)?.len() + 1;
-        if size > ROW_BUDGET {
-            return write(
-                writer,
-                &Response::Error {
-                    code: ErrorCode::InvalidRequest,
-                    message: "a result row exceeds the IPC size limit".into(),
-                },
-            );
+        if size > budget {
+            return oversized(writer);
         }
-        if bytes + size > ROW_BUDGET {
+        if bytes + size > budget {
             write(writer, &make_response(std::mem::take(&mut frame), true))?;
             bytes = 0;
         }

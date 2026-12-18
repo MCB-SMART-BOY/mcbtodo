@@ -6,6 +6,17 @@ implementation and its tests, then update the affected documents together.
 
 ## Start Here
 
+- [Plan a day together](day-plans.md) covers the shared workbench, MCP drafts, human selection, approval, batch undo and recovery.
+
+- [Resume work the next day](resume.md) covers rollover, rescheduling, dependencies, reopening and guarded undo.
+- [Daily MCP tools](mcp-daily.md) covers agent setup, permissions, preview and verification.
+- [Daily work from an empty Vault](daily-loop.md) covers new work, inbox, deadlines, block moves, conflict review and unlocks.
+- [Workbench and collaboration review](workspace-decisions.md) distinguishes selection, scope, delegation, scheduling and completion.
+- [Blueprint review](blueprint-review.md) compares launch goals, implemented features and missing daily workflows.
+- [Complete a batch](done-batch.md) covers stdin, event order, recovery and Btrfs measurements.
+- [TUI daily work and dependencies](tui-daily.md) covers keyboard focus and terminal sizes.
+- [Desktop workbench](gui-daily.md) covers the separate Linux GUI build and window checks.
+
 - [User guide and command reference](../README.md): supported commands,
   configuration locations, operating-system scope, and release status.
 - [Contribution guide](../CONTRIBUTING.md): change scope, testing, and
@@ -21,7 +32,7 @@ implementation and its tests, then update the affected documents together.
 - [License and third-party material](licensing.md): the project's
   Apache-2.0 license and review requirements for externally sourced material.
 - [Third-party notices](third-party-notices.md): Meros dependency attribution,
-  license option, and upstream notice status for the experimental adapter.
+  license option, and upstream notice status for the graph adapter.
 - [Apache License 2.0](../LICENSE): project license text.
 - [Agent adapter protocol](agent-adapter.md): local adapter authorization,
   Unix socket and stdio plugin contracts, and Codex configuration.
@@ -33,6 +44,12 @@ implementation and its tests, then update the affected documents together.
 - [Read-only projection snapshot contract v1](contracts/mcbtodo-projection-v1.md):
   versioned read-only Vault snapshot format, entity/relation mapping, schemas,
   examples, and consistency vectors used by independent consumers.
+- [Vault change capture](vault-capture.md) compares write policies, directory evidence, dropped events, process restarts and publication timings.
+- [Restart recovery and daily queries](recovery-daily.md) covers cache trust, CLI behavior, timings and reproducible experiments.
+- [Completion and batch queries](complete-pipelines.md) covers receipts, versioned input, wide graphs, process pipelines and repeatable measurements.
+- [Daily CLI design review](cli-review.md) tracks the implemented reads and completion alongside future editing commands and stable numbers.
+- [Daemon submissions and measurements](daemon-submission.md) covers shared queries, local write preflight, fallback and socket workloads.
+- [Meros Runtime](meros-runtime.md) covers the local facade, submission, commit receipts, failure handling and performance measurements.
 - [Meros integration](meros-integration.md): production WorkUnit graph
   integration architecture, feature switch/fallback, identity and authority
   boundaries, lifecycle evidence, and historical Stage 3 assessment.
@@ -153,3 +170,11 @@ The documentation set includes user and engineering guides, agent harness and
 workflow instructions, deployment docs, and executable example guides.
 Example Vault Markdown is user-data-shaped fixture content, not project policy
 documentation; change it only when the fixture itself needs to change.
+- [Vault coverage and WorkItem migration](vault-standard.md) covers the v2
+  mapping, offline state audit, scratch switch, rollback and remaining limits.
+- [Vault planning batches](vault-plans.md) covers publication, recovery,
+  structural updates, stage measurements and distributed execution boundaries.
+- [Shared Vault views](vault-views.md) covers in-process publication, Linux
+  path capture, IPC recovery and four measured read and response strategies.
+- [Vault stage measurements](vault-stages.md) compares snapshots and typed
+  changes for application writes, external edits, watch refreshes and queries.

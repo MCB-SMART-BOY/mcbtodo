@@ -18,7 +18,7 @@ use rusqlite::{
 use sha2::{Digest, Sha256};
 use uuid::Uuid;
 
-use crate::schema_version::{WORKFLOW as SCHEMA_VERSION, check_workflow};
+use crate::schema_version::WORKFLOW;
 
 #[path = "agent_budget_store.rs"]
 mod agent_budget_store;
@@ -65,7 +65,7 @@ impl RunStore {
         db.pragma_update(None, "foreign_keys", "ON")?;
         db.pragma_update(None, "synchronous", "FULL")?;
         let tx = db.transaction()?;
-        let version = check_workflow(&tx)?;
+        let version = WORKFLOW.check(&tx, true)?;
         tx.execute_batch(schedule_store::SCHEMA)?;
         tx.execute_batch(
             "
@@ -150,7 +150,7 @@ impl RunStore {
             [],
         )?;
         if version == 0 {
-            tx.pragma_update(None, "user_version", SCHEMA_VERSION)?;
+            tx.pragma_update(None, "user_version", WORKFLOW.version)?;
         }
         tx.commit()?;
         Ok(Self(db))
@@ -868,8 +868,7 @@ mod resolution_tests {
     }
 
     #[test]
-    fn opening_unversioned_workflow_database_preserves_history_and_fences_future_schemas()
-    -> Result<()> {
+    fn reopening_current_workflow_database_preserves_history() -> Result<()> {
         let dir = tempfile::tempdir()?;
         let path = dir.path().join("workflow.sqlite3");
         let id = Uuid::new_v4();
@@ -884,7 +883,6 @@ mod resolution_tests {
         let original = store.get(id)?.unwrap();
         let page = store.workflow_page(None)?;
         let watermark = store.workflow_watermark()?;
-        store.0.pragma_update(None, "user_version", 0)?;
         drop(store);
 
         let reopened = RunStore::open(&path)?;
@@ -894,22 +892,23 @@ mod resolution_tests {
         assert_eq!(
             reopened
                 .0
-                .pragma_query_value(None, "user_version", |r| r.get::<_, u32>(0))?,
-            SCHEMA_VERSION
+                .pragma_query_value(None, "user_version", |r| r.get::<_, i32>(0))?,
+            WORKFLOW.version
         );
-        reopened
-            .0
-            .pragma_update(None, "user_version", SCHEMA_VERSION + 1)?;
         drop(reopened);
 
-        let error = RunStore::open(&path)
-            .err()
-            .context("future schema was accepted")?;
-        assert!(
-            error
-                .to_string()
-                .contains("unsupported workflow database schema version")
-        );
+        for version in [0, WORKFLOW.version + 1] {
+            Connection::open(&path)?.pragma_update(None, "user_version", version)?;
+            let before = std::fs::read(&path)?;
+            let error = RunStore::open(&path)
+                .err()
+                .context("unsupported schema was accepted")?;
+            assert_eq!(
+                error.to_string(),
+                format!("unsupported workflow database schema version {version}")
+            );
+            assert_eq!(std::fs::read(&path)?, before);
+        }
         Ok(())
     }
 

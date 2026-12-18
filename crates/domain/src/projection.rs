@@ -192,6 +192,7 @@ pub struct InboxSummary {
 /// A node in the ordered WorkUnit dependency graph. Edges use WorkUnit identities.
 #[derive(Clone, Debug, Deserialize, Serialize, PartialEq, Eq)]
 pub struct WorkUnitGraphNode {
+    pub status: crate::WorkUnitStatus,
     pub id: Id,
     pub title: String,
     pub blocked: bool,

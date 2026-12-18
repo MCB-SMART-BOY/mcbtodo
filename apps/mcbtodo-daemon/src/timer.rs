@@ -80,6 +80,12 @@ impl Timer {
                 | Request::VaultWatch
                 | Request::FocusReport { .. }
                 | Request::Calendar { .. }
+                | Request::Views { .. }
+                | Request::Daily { .. }
+                | Request::Planning { .. }
+                | Request::Edit { .. }
+                | Request::Done { .. }
+                | Request::DoneBatch { .. }
                 | Request::Outline { .. }
                 | Request::DocumentSource { .. }
                 | Request::DeadlineContext { .. }

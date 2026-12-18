@@ -26,7 +26,7 @@ use mcbtodo_domain::{
     time::{DateTimeSpan, Deadline},
 };
 use mcbtodo_platform::WorkspacePaths;
-#[cfg(all(test, unix))]
+#[cfg(unix)]
 use mcbtodo_vault::Vault;
 #[cfg(all(test, unix))]
 use mcbtodo_vault::VaultStore;
@@ -680,18 +680,79 @@ impl ProposalSnapshot {
 /// Validate the staged or restored proposal subset without creating state.
 #[cfg(unix)]
 pub fn validate_snapshot(paths: &WorkspacePaths) -> Result<()> {
-    let directory = paths.proposals_dir();
-    let metadata = match fs::symlink_metadata(&directory) {
+    inspect_snapshot(&paths.proposals_dir(), |_| Ok(())).map(drop)
+}
+
+/// Inspect the staged default-Vault queue without opening a live Queue.
+/// Return None for a missing snapshot and never refresh an approval digest.
+#[cfg(unix)]
+pub fn audit_work_item_migration(
+    state: &Path,
+    vault: &Vault,
+    blockers: &mut Vec<String>,
+) -> Result<Option<usize>> {
+    inspect_snapshot(&state.join("proposals"), |record| {
+        let id = record.id;
+        // A terminal decision is immutable. In particular the digest of an
+        // applied write will usually differ from the current target.
+        if matches!(record.status, Status::Applied | Status::Rejected) {
+            return Ok(());
+        }
+        if record.status == Status::Applying {
+            blockers.push(format!("proposal {id} has an unresolved apply attempt"));
+            return Ok(());
+        }
+        let Some(action) = record.operation.target_action() else {
+            return Ok(()); // Publishing an immutable Workflow has no Vault target.
+        };
+        let target = record.operation.target();
+        match mcbtodo_application::validate_target_in_snapshot(
+            vault,
+            action,
+            target,
+            Some(&record.expected_revision),
+        ) {
+            Err(error) => blockers.push(format!("proposal {id} has an invalid target: {error}")),
+            Ok(summary)
+                if action == TargetAction::SetDeadline
+                    && summary.kind == mcbtodo_application::TargetKind::Project => {}
+            Ok(_) => blockers.push(format!(
+                "proposal {id} for {target} requires a new review after migration"
+            )),
+        }
+        if let Some(graph) = &record.graph {
+            for (&related, digest) in &graph.expected_revisions {
+                if vault
+                    .revision(related)
+                    .is_none_or(|r| r.digest() != *digest)
+                {
+                    blockers.push(format!(
+                        "proposal {id} has a stale graph reference {related}"
+                    ));
+                }
+            }
+        }
+        Ok(())
+    })
+}
+
+#[cfg(unix)]
+fn inspect_snapshot(
+    directory: &Path,
+    mut visit: impl FnMut(Proposal) -> Result<()>,
+) -> Result<Option<usize>> {
+    let metadata = match fs::symlink_metadata(directory) {
         Ok(metadata) => metadata,
-        Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(()),
+        Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(None),
         Err(error) => return Err(error).context("checking proposal snapshot directory"),
     };
     ensure!(
         metadata.is_dir(),
         "proposal snapshot must be a real directory"
     );
-    verify_private(&directory, &metadata)?;
-    for entry in fs::read_dir(&directory)? {
+    verify_private(directory, &metadata)?;
+    let mut count = 0;
+    for entry in fs::read_dir(directory)? {
         let path = entry?.path();
         let id = record_id(&path)
             .with_context(|| format!("invalid proposal snapshot filename {}", path.display()))?;
@@ -700,8 +761,10 @@ pub fn validate_snapshot(paths: &WorkspacePaths) -> Result<()> {
             record.vault == Binding::Default,
             "proposal {id} is not bound to the default Vault"
         );
+        visit(record)?;
+        count += 1;
     }
-    Ok(())
+    Ok(Some(count))
 }
 
 fn canonical_workspace(paths: &WorkspacePaths) -> Result<WorkspacePaths> {
@@ -1493,6 +1556,50 @@ bindings:
         fixture.queue.reject(proposal.id).unwrap();
         fixture.queue.reject(proposal.id).unwrap();
         assert!(fixture.queue.apply(&proposal).is_err());
+    }
+
+    #[test]
+    fn migration_checks_pending_and_uncertain_work_without_changing_receipts() -> Result<()> {
+        let fixture = Fixture::new();
+        let mut proposal = fixture.propose(graph_operation());
+        let staged = tempfile::tempdir()?;
+        let paths = WorkspacePaths::from_home(staged.path().to_owned());
+        let state = paths.state_dir();
+        let mut blockers = Vec::new();
+        let vault = fixture.vault();
+        assert_eq!(
+            audit_work_item_migration(&state, &vault, &mut blockers)?,
+            None
+        );
+        lock_for_snapshot(&fixture.paths)?.copy_to(&paths)?;
+        let path = paths.proposals_dir().join(format!("{}.json", proposal.id));
+        let bytes = fs::read(&path)?;
+        assert_eq!(
+            audit_work_item_migration(&state, &vault, &mut blockers)?,
+            Some(1)
+        );
+        assert_eq!(blockers.len(), 1);
+        assert!(blockers[0].contains("new review"));
+        assert_eq!(fs::read(&path)?, bytes);
+        let related = vault.source(MAPPING).unwrap();
+        fs::OpenOptions::new()
+            .append(true)
+            .open(related)?
+            .write_all(b"\nChanged\n")?;
+        blockers.clear();
+        audit_work_item_migration(&state, &fixture.vault(), &mut blockers)?;
+        assert!(blockers.iter().any(|b| b.contains("stale graph reference")));
+        for status in [Status::Applying, Status::Rejected, Status::Applied] {
+            proposal.status = status;
+            let bytes = serde_json::to_vec(&proposal)?;
+            fs::write(&path, &bytes)?;
+            blockers.clear();
+            audit_work_item_migration(&state, &fixture.vault(), &mut blockers)?;
+            assert_eq!(blockers.len(), usize::from(status == Status::Applying));
+            assert_eq!(fs::read(&path)?, bytes);
+        }
+        assert_eq!(fs::read_dir(paths.proposals_dir())?.count(), 1);
+        Ok(())
     }
 
     #[test]

@@ -17,7 +17,8 @@ use mcbtodo_ports::transport::{LocalPeer, LocalTransport};
 /// Sends one request to `socket_path` and receives its complete typed response.
 /// Remote errors arrive as [`Response::Error`]. Connection and framing errors
 /// are returned as [`ProtocolError`]. On Linux the peer must run as the
-/// calling user and the entire exchange has a three-second deadline.
+/// calling user. The exchange has a three-second deadline, extended to
+/// one minute for completion batches that may synchronize many files.
 ///
 /// ```no_run
 /// use mcbtodo_protocol::{Request, Response, request};
@@ -54,7 +55,15 @@ fn request_with(
     command: Request,
 ) -> Result<Response, ProtocolError> {
     let cancelled = AtomicBool::new(false);
-    let deadline = Instant::now() + Duration::from_secs(3);
+    let timeout = if matches!(
+        command,
+        Request::DoneBatch { .. } | Request::Planning { .. }
+    ) {
+        60
+    } else {
+        3
+    };
+    let deadline = Instant::now() + Duration::from_secs(timeout);
     let mut stream = transport.connect(socket_path, deadline, &cancelled)?;
     if stream.peer() != LocalPeer::SameUser {
         return Err(Error::new(
@@ -63,7 +72,39 @@ fn request_with(
         )
         .into());
     }
+    if let Request::Planning { action } = &command {
+        use mcbtodo_domain::planning::PlanRequest;
+        if matches!(
+            action,
+            PlanRequest::Show { .. } | PlanRequest::List | PlanRequest::Workbench { .. }
+        ) {
+            crate::wire::write(&mut stream, &command)?;
+            return crate::wire::read_reply(&mut stream);
+        }
+        return crate::wire::request_write(&mut stream, &command);
+    }
+    if matches!(
+        command,
+        Request::Edit {
+            edit: crate::Edit::Schedule { preview: true, .. } | crate::Edit::PreviewUndo { .. }
+        }
+    ) {
+        crate::wire::write(&mut stream, &command)?;
+        return crate::wire::read_reply(&mut stream);
+    }
+    if matches!(
+        command,
+        Request::Edit { .. } | Request::Done { .. } | Request::DoneBatch { .. }
+    ) {
+        return crate::wire::request_write(&mut stream, &command);
+    }
     crate::wire::write(&mut stream, &command)?;
+    if matches!(command, Request::Daily { .. }) {
+        return crate::wire::read_reply(&mut stream);
+    }
+    if matches!(command, Request::Views { .. }) {
+        return crate::wire::read_views(&mut stream);
+    }
     let response = crate::wire::read(&mut stream)?;
     match command {
         Request::Outline { .. } => read_outline(response, &mut stream),

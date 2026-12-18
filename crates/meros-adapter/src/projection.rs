@@ -4,9 +4,9 @@
 //! read-only projection/generation built inside one Meros transaction; it has
 //! no write-back path to mcbtodo.
 
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::{BTreeMap, HashMap};
 
-use meros_core::{BoundStore, MerosError, ObjectId, Provenance, Store, StoreId, Transaction};
+use meros::{BoundStore, MerosError, ObjectId, Provenance, Store, StoreId, Transaction};
 use serde_json::Value;
 
 use crate::{
@@ -17,7 +17,10 @@ use crate::{
         self, CalendarEventPayload, EntityKind, InboxEntryPayload, ProjectPayload, RefRel,
         ReminderPayload, SCHEMA_KEYS, TaskPayload, WorkUnitPayload,
     },
-    snapshot::{Manifest, Snapshot, SnapshotRecord, read_snapshot_dir, validate_snapshot},
+    snapshot::{
+        Manifest, Snapshot, SnapshotDigests, SnapshotRecord, SnapshotRef, ValidatedSnapshot,
+        read_snapshot_dir, validate_snapshot, validate_with_digests,
+    },
 };
 
 pub use crate::state::{GenerationSummary, ImportOutcome};
@@ -119,21 +122,8 @@ impl ProjectionIndex {
                     format!("unknown relation schema {schema_key}"),
                 )
             })?;
-            let relations: Vec<ObjectId> = self
-                .store
-                .involving_role(schema_key, "source", source)?
-                .collect();
-            for relation in relations {
-                let mut target = None;
-                for (role, object) in self.store.bindings_of(relation)? {
-                    if role == "target" {
-                        target = Some(object);
-                    }
-                }
-                let target = target.ok_or(MerosError::MissingRole {
-                    schema: schema_key.to_owned(),
-                    role: "target".to_owned(),
-                })?;
+            for relation in self.store.involving_role(schema_key, "source", source)? {
+                let target = model::relation_target(&self.store, schema_key, relation)?;
                 let (target_kind, target_id) = self
                     .reverse
                     .get(&target)
@@ -326,12 +316,44 @@ pub struct PublishedGeneration {
     relation_counts: BTreeMap<String, usize>,
 }
 
+impl PublishedGeneration {
+    /// A validated record has at most one reference per (relation, target).
+    /// Keep the Meros IDs so unchanged relations can survive an update.
+    fn outgoing(&self, source: ObjectId) -> Result<BTreeMap<(RefRel, EntityKind, &str), ObjectId>> {
+        let store: &Store = &self.store;
+        let mut refs = BTreeMap::new();
+        for schema in SCHEMA_KEYS {
+            let rel = model::rel_from_schema(schema).expect("registered adapter schema");
+            for relation in store.involving_role(schema, "source", source)? {
+                let target = model::relation_target(store, schema, relation)?;
+                let (kind, id) = self.reverse_directory.get(&target).ok_or_else(|| {
+                    AdapterError::contract(
+                        codes::MEROS_STORE_ERROR,
+                        "relation target missing from directory",
+                    )
+                })?;
+                refs.insert((rel, *kind, id.as_str()), relation);
+            }
+        }
+        Ok(refs)
+    }
+}
+
+struct Edit<'a> {
+    key: ExternalKey,
+    record: &'a SnapshotRecord,
+    digest: &'a String,
+    existing: Option<ObjectId>,
+    links: Vec<&'a SnapshotRef>,
+}
+
 /// Read-only projection consumer with staged generation replacement,
 /// external identity directory, tombstones and transactional updates.
 #[derive(Debug, Default)]
 pub struct ProjectionConsumer {
     current: Option<PublishedGeneration>,
     tombstones: BTreeMap<ExternalKey, Tombstone>,
+    work_unit_status_changes: Option<Vec<(String, String)>>,
 }
 
 impl ProjectionConsumer {
@@ -356,8 +378,7 @@ impl ProjectionConsumer {
         dir: &std::path::Path,
         options: &ImportOptions,
     ) -> Result<ImportOutcome> {
-        let snapshot = read_snapshot_dir(dir)?;
-        self.import_snapshot(&snapshot, options)
+        self.import_validated(&ValidatedSnapshot::from_dir(dir)?, options)
     }
 
     /// Import an already structured snapshot into a fresh store (full build).
@@ -370,7 +391,25 @@ impl ProjectionConsumer {
         snapshot: &Snapshot,
         options: &ImportOptions,
     ) -> Result<ImportOutcome> {
-        validate_snapshot(snapshot)?;
+        let digests = validate_with_digests(snapshot)?;
+        self.import_prepared(snapshot, &digests, options)
+    }
+
+    /// Import a verified snapshot without re-encoding or revalidating it.
+    pub fn import_validated(
+        &mut self,
+        snapshot: &ValidatedSnapshot,
+        options: &ImportOptions,
+    ) -> Result<ImportOutcome> {
+        self.import_prepared(snapshot.snapshot(), &snapshot.digests, options)
+    }
+
+    fn import_prepared(
+        &mut self,
+        snapshot: &Snapshot,
+        digests: &SnapshotDigests,
+        options: &ImportOptions,
+    ) -> Result<ImportOutcome> {
         let manifest = &snapshot.manifest;
         if let Some(current) = &self.current {
             if current.vault_id != manifest.vault_id {
@@ -383,6 +422,7 @@ impl ProjectionConsumer {
                 ));
             }
             if current.snapshot_id == manifest.snapshot_id {
+                self.work_unit_status_changes = None;
                 return Ok(ImportOutcome::Replayed(self.summary()));
             }
         }
@@ -408,7 +448,7 @@ impl ProjectionConsumer {
         model::register_adapter(&mut store)?;
         let mut directory: BTreeMap<ExternalKey, DirectoryEntry> = BTreeMap::new();
         let mut reverse_directory: ReverseDirectory = BTreeMap::new();
-        let mut relation_counts: BTreeMap<String, usize> = BTreeMap::new();
+        let mut relation_counts: BTreeMap<&str, usize> = BTreeMap::new();
         let mut object_by_id: Directory = BTreeMap::new();
 
         let mut tx = store.begin_transaction();
@@ -425,8 +465,8 @@ impl ProjectionConsumer {
                     ),
                 ));
             }
-            let object_id = insert_record(&mut tx, record).map_err(meros_error)?;
-            let record_digest = record.record_digest()?;
+            let object_id = insert_record(&mut tx, record)?;
+            let record_digest = digests.records[inserted].clone();
             object_by_id.insert(record.id.clone(), object_id);
             let key = ExternalKey::new(manifest.vault_id.clone(), record.kind, record.id.clone());
             directory.insert(
@@ -448,28 +488,24 @@ impl ProjectionConsumer {
         }
         for record in &snapshot.records {
             for reference in &record.refs {
-                *relation_counts
-                    .entry(reference.rel.as_str().to_owned())
-                    .or_insert(0) += 1;
+                *relation_counts.entry(reference.rel.as_str()).or_default() += 1;
             }
         }
-        if let Err(error) = tx.commit() {
-            return Err(meros_error(error));
-        }
+        tx.commit()?;
 
         let counts_by_kind: BTreeMap<String, usize> = snapshot
             .counts_by_kind()
             .into_iter()
             .map(|(kind, count)| (kind.to_owned(), count))
             .collect();
-        let relation_count: usize = relation_counts.values().sum();
-
-        let mut tombstones = self.tombstones.clone();
+        let relation_counts = relation_counts
+            .into_iter()
+            .map(|(rel, count)| (rel.to_owned(), count))
+            .collect();
         if let Some(current) = &self.current {
-            let new_keys: BTreeSet<ExternalKey> = directory.keys().cloned().collect();
             for (key, entry) in &current.directory {
-                if key.vault_id == manifest.vault_id && !new_keys.contains(key) {
-                    tombstones.insert(
+                if !directory.contains_key(key) {
+                    self.tombstones.insert(
                         key.clone(),
                         Tombstone {
                             key: key.clone(),
@@ -485,27 +521,15 @@ impl ProjectionConsumer {
             }
         }
         for key in directory.keys() {
-            tombstones.remove(key);
+            self.tombstones.remove(key);
         }
 
-        let summary = GenerationSummary {
-            generation,
-            vault_id: manifest.vault_id.clone(),
-            snapshot_id: manifest.snapshot_id.clone(),
-            content_digest: snapshot.content_digest()?,
-            entity_count: snapshot.records.len(),
-            relation_count,
-            counts_by_kind: counts_by_kind.clone(),
-            relation_counts: relation_counts.clone(),
-            tombstone_count: tombstones.len(),
-            revision: store.revision().as_u64(),
-        };
         self.current = Some(PublishedGeneration {
             generation,
             store_id,
             vault_id: manifest.vault_id.clone(),
             snapshot_id: manifest.snapshot_id.clone(),
-            content_digest: summary.content_digest.clone(),
+            content_digest: digests.content.clone(),
             manifest: snapshot.manifest.clone(),
             store,
             directory,
@@ -513,14 +537,14 @@ impl ProjectionConsumer {
             counts_by_kind,
             relation_counts,
         });
-        self.tombstones = tombstones;
-        Ok(ImportOutcome::Published(summary))
+        self.work_unit_status_changes = None;
+        Ok(ImportOutcome::Published(self.summary()))
     }
 
     /// Apply a snapshot as an incremental update in one Meros transaction.
     ///
     /// Unchanged records keep their `ObjectId`; changed records update their
-    /// payload and replace only their reference relations; added records are
+    /// payload and only the references that changed; added records are
     /// inserted and absent records are removed with tombstones recorded. Any
     /// validation or injected failure rolls the transaction back and leaves
     /// the published generation untouched.
@@ -534,8 +558,7 @@ impl ProjectionConsumer {
         dir: &std::path::Path,
         options: &ImportOptions,
     ) -> Result<ImportOutcome> {
-        let snapshot = read_snapshot_dir(dir)?;
-        self.update_snapshot(&snapshot, options)
+        self.update_validated(&ValidatedSnapshot::from_dir(dir)?, options)
     }
 
     /// Apply an already structured snapshot incrementally to the current store.
@@ -545,330 +568,265 @@ impl ProjectionConsumer {
         options: &ImportOptions,
     ) -> Result<ImportOutcome> {
         if self.current.is_none() {
+            return Err(no_generation());
+        }
+        let digests = validate_with_digests(snapshot)?;
+        self.update_prepared(snapshot, &digests, options)
+    }
+
+    /// Update the current generation from previously verified canonical bytes.
+    pub fn update_validated(
+        &mut self,
+        snapshot: &ValidatedSnapshot,
+        options: &ImportOptions,
+    ) -> Result<ImportOutcome> {
+        self.update_prepared(snapshot.snapshot(), &snapshot.digests, options)
+    }
+
+    fn update_prepared(
+        &mut self,
+        snapshot: &Snapshot,
+        digests: &SnapshotDigests,
+        options: &ImportOptions,
+    ) -> Result<ImportOutcome> {
+        let current = self.current.as_mut().ok_or_else(no_generation)?;
+        let manifest = &snapshot.manifest;
+        if current.vault_id != manifest.vault_id {
             return Err(AdapterError::contract(
-                codes::NO_GENERATION,
-                "incremental update requires an existing published generation",
+                codes::VAULT_ID_MISMATCH,
+                format!(
+                    "consumer already projects vault {}; cannot switch to vault {}",
+                    current.vault_id, manifest.vault_id
+                ),
             ));
         }
-        validate_snapshot(snapshot)?;
-        let manifest = &snapshot.manifest;
-        {
-            let current = self.current.as_ref().expect("checked above");
-            if current.vault_id != manifest.vault_id {
+        if current.snapshot_id == manifest.snapshot_id {
+            self.work_unit_status_changes = Some(Vec::new());
+            return Ok(ImportOutcome::Replayed(self.summary()));
+        }
+        let generation = current.generation + 1;
+
+        // Compare borrowed identities for the whole snapshot. Only changed or
+        // removed sources need a lookup in the Meros relation index.
+        let mut unseen: HashMap<_, _> = current
+            .directory
+            .iter()
+            .map(|(key, entry)| ((key.kind, key.business_id.as_str()), entry))
+            .collect();
+        let mut edits = Vec::new();
+        let mut unlinks = Vec::new();
+        for (record, digest) in snapshot.records.iter().zip(&digests.records) {
+            let previous = unseen.remove(&(record.kind, record.id.as_str()));
+            if previous.is_some_and(|entry| &entry.record_digest == digest) {
+                continue;
+            }
+            let existing = previous.map(|entry| entry.object_id);
+            let mut outgoing = match existing {
+                Some(id) => current.outgoing(id)?,
+                None => BTreeMap::new(),
+            };
+            let mut links = Vec::new();
+            for reference in &record.refs {
+                let identity = (
+                    reference.rel,
+                    reference.target_kind,
+                    reference.target_id.as_str(),
+                );
+                if outgoing.remove(&identity).is_none() {
+                    links.push(reference);
+                }
+            }
+            unlinks.extend(outgoing.into_iter().map(|((rel, _, _), id)| (rel, id)));
+            edits.push(Edit {
+                key: ExternalKey::new(&manifest.vault_id, record.kind, &record.id),
+                record,
+                digest,
+                existing,
+                links,
+            });
+        }
+        let mut removed: Vec<_> = unseen
+            .into_values()
+            .map(|entry| entry.key.clone())
+            .collect();
+        removed.sort_unstable();
+        for key in &removed {
+            let outgoing = current.outgoing(current.directory[key].object_id)?;
+            unlinks.extend(outgoing.into_iter().map(|((rel, _, _), id)| (rel, id)));
+        }
+
+        // Validation ruled out references to absent targets. Remove obsolete
+        // edges first, then insert every new endpoint before linking it.
+        let check_failure = |processed| {
+            if options.inject_failure_after_inserts == Some(processed) {
                 return Err(AdapterError::contract(
-                    codes::VAULT_ID_MISMATCH,
+                    codes::INJECTED_BUILD_FAILURE,
                     format!(
-                        "consumer already projects vault {}; cannot switch to vault {}",
-                        current.vault_id, manifest.vault_id
+                        "injected failure after {processed} incremental entity mutation(s) in generation {generation}"
                     ),
                 ));
             }
-            if current.snapshot_id == manifest.snapshot_id {
-                return Ok(ImportOutcome::Replayed(self.summary()));
+            Ok(())
+        };
+        check_failure(0)?;
+        let mut inserted = BTreeMap::new();
+        let mut tx = current.store.begin_transaction();
+        for &(_, id) in &unlinks {
+            tx.remove(id)?;
+        }
+        for (index, edit) in edits.iter().enumerate() {
+            if let Some(id) = edit.existing {
+                update_record(&mut tx, id, edit.record)?;
+            } else {
+                inserted.insert(
+                    edit.record.id.as_str(),
+                    insert_record(&mut tx, edit.record)?,
+                );
+            }
+            check_failure(index + 1)?;
+        }
+        for (index, key) in removed.iter().enumerate() {
+            tx.remove(current.directory[key].object_id)?;
+            check_failure(edits.len() + index + 1)?;
+        }
+        for edit in &edits {
+            let source = edit
+                .existing
+                .unwrap_or_else(|| inserted[edit.record.id.as_str()]);
+            for reference in &edit.links {
+                let target = inserted
+                    .get(reference.target_id.as_str())
+                    .copied()
+                    .or_else(|| {
+                        let key = ExternalKey::new(
+                            &manifest.vault_id,
+                            reference.target_kind,
+                            &reference.target_id,
+                        );
+                        current.directory.get(&key).map(|entry| entry.object_id)
+                    })
+                    .ok_or_else(|| {
+                        AdapterError::contract(
+                            codes::MEROS_STORE_ERROR,
+                            "internal update ref target missing",
+                        )
+                    })?;
+                tx.insert_relation(
+                    reference.rel.schema_key(),
+                    &[("source", source), ("target", target)],
+                    Provenance::Observed,
+                )?;
             }
         }
+        tx.commit()?;
 
-        let mut new_digests: BTreeMap<ExternalKey, String> = BTreeMap::new();
-        for record in &snapshot.records {
-            let key = ExternalKey::new(manifest.vault_id.clone(), record.kind, record.id.clone());
-            new_digests.insert(key, record.record_digest()?);
-        }
-        let content_digest = snapshot.content_digest()?;
-        let generation = self.current.as_ref().expect("checked above").generation + 1;
-        let old_directory = self
-            .current
-            .as_ref()
-            .expect("checked above")
-            .directory
-            .clone();
-
-        let removed_keys: Vec<ExternalKey> = old_directory
-            .keys()
-            .filter(|key| !new_digests.contains_key(*key))
-            .cloned()
-            .collect();
-        let mut added_keys: BTreeSet<ExternalKey> = BTreeSet::new();
-        let mut changed_keys: BTreeSet<ExternalKey> = BTreeSet::new();
-        for (key, digest) in &new_digests {
-            match old_directory.get(key) {
-                None => {
-                    added_keys.insert(key.clone());
-                }
-                Some(entry) if &entry.record_digest != digest => {
-                    changed_keys.insert(key.clone());
-                }
-                Some(_) => {}
-            }
-        }
-
-        let mut relations_to_remove: BTreeSet<ObjectId> = BTreeSet::new();
-        let changed_or_removed_ids: BTreeSet<ObjectId> = changed_keys
-            .iter()
-            .chain(removed_keys.iter())
-            .map(|key| old_directory[key].object_id)
-            .collect();
-        {
-            let current = self.current.as_ref().expect("checked above");
-            let store: &Store = &current.store;
-            for key in changed_keys.iter().chain(removed_keys.iter()) {
-                let old_id = old_directory[key].object_id;
-                for schema_key in SCHEMA_KEYS {
-                    let relations: Vec<ObjectId> = store
-                        .involving_role(schema_key, "source", old_id)
-                        .map_err(meros_error)?
-                        .collect();
-                    relations_to_remove.extend(relations);
-                }
-            }
-            for key in &removed_keys {
-                let old_id = old_directory[key].object_id;
-                for schema_key in SCHEMA_KEYS {
-                    let relations: Vec<ObjectId> = store
-                        .involving_role(schema_key, "target", old_id)
-                        .map_err(meros_error)?
-                        .collect();
-                    for relation_id in relations {
-                        if !relations_to_remove.contains(&relation_id) {
-                            let bindings: Vec<(String, ObjectId)> = store
-                                .bindings_of(relation_id)
-                                .map_err(meros_error)?
-                                .map(|(role, object)| (role.to_owned(), object))
-                                .collect();
-                            let source = bindings
-                                .iter()
-                                .find(|(role, _)| role == "source")
-                                .map(|(_, id)| *id);
-                            if !source.is_some_and(|id| changed_or_removed_ids.contains(&id)) {
-                                return Err(AdapterError::contract(
-                                    codes::MEROS_STORE_ERROR,
-                                    "unchanged source still references a removed object",
-                                ));
-                            }
-                            relations_to_remove.insert(relation_id);
-                        }
-                    }
-                }
-            }
-        }
-
-        let mut new_ids: BTreeMap<String, ObjectId> = BTreeMap::new();
-        let mut new_directory = old_directory.clone();
-        for (key, digest) in &new_digests {
-            if let Some(entry) = old_directory.get(key)
-                && &entry.record_digest == digest
+        // A cached task graph remains usable only if its node and edge sets
+        // are unchanged. A failed payload lookup also forces a full read.
+        self.work_unit_status_changes =
+            if removed.iter().any(|key| key.kind == EntityKind::WorkUnit)
+                || unlinks.iter().any(|(rel, _)| *rel == RefRel::DependsOn)
             {
-                new_ids.insert(key.business_id.clone(), entry.object_id);
+                None
+            } else {
+                let store: &Store = &current.store;
+                edits
+                    .iter()
+                    .filter(|edit| edit.key.kind == EntityKind::WorkUnit)
+                    .map(|edit| {
+                        if edit.links.iter().any(|link| link.rel == RefRel::DependsOn) {
+                            return None;
+                        }
+                        let payload = store.get::<WorkUnitPayload>(edit.existing?).ok()?;
+                        Some((edit.key.business_id.clone(), payload.status.clone()))
+                    })
+                    .collect()
+            };
+
+        // Nothing published before commit. Update indices and counters only
+        // for the delta, keeping original metadata for tombstones.
+        for (rel, _) in unlinks {
+            let count = current
+                .relation_counts
+                .get_mut(rel.as_str())
+                .expect("existing relation");
+            *count -= 1;
+            if *count == 0 {
+                current.relation_counts.remove(rel.as_str());
             }
         }
-        for key in &changed_keys {
-            let entry = &old_directory[key];
-            new_ids.insert(key.business_id.clone(), entry.object_id);
-            new_directory.insert(
-                key.clone(),
-                DirectoryEntry {
-                    key: key.clone(),
-                    store_id: entry.store_id.clone(),
-                    object_id: entry.object_id,
-                    generation,
-                    snapshot_id: manifest.snapshot_id.clone(),
-                    record_digest: new_digests[key].clone(),
+        for key in removed {
+            let previous = current.directory.remove(&key).expect("existing key");
+            current.reverse_directory.remove(&previous.object_id);
+            *current
+                .counts_by_kind
+                .get_mut(key.kind.as_str())
+                .expect("registered kind") -= 1;
+            self.tombstones.insert(
+                key,
+                Tombstone {
+                    key: previous.key,
+                    previous_store_id: previous.store_id,
+                    previous_object_id: previous.object_id,
+                    previous_generation: previous.generation,
+                    previous_snapshot_id: previous.snapshot_id,
+                    removed_by_generation: generation,
+                    removed_by_snapshot_id: manifest.snapshot_id.clone(),
                 },
             );
         }
-        for key in &added_keys {
-            new_directory.remove(key);
-        }
-
-        let fail_at = options.inject_failure_after_inserts;
-        let mut processed = 0usize;
-        let abort = |tx: &mut Transaction<'_>, processed: usize| -> AdapterError {
-            tx.rollback();
-            AdapterError::contract(
-                codes::INJECTED_BUILD_FAILURE,
-                format!(
-                    "injected failure after {processed} incremental entity mutation(s) in generation {generation}"
-                ),
-            )
-        };
-
-        {
-            let current = self.current.as_mut().expect("checked above");
-            let store_id = current.store_id.clone();
-            let mut tx = current.store.begin_transaction();
-            if fail_at.is_some_and(|limit| limit == 0) {
-                return Err(abort(&mut tx, 0));
+        for edit in edits {
+            for reference in edit.links {
+                *current
+                    .relation_counts
+                    .entry(reference.rel.as_str().to_owned())
+                    .or_default() += 1;
             }
-            for relation_id in &relations_to_remove {
-                if let Err(error) = tx.remove(*relation_id) {
-                    return Err(meros_error(error));
-                }
-            }
-            for record in &snapshot.records {
-                let key =
-                    ExternalKey::new(manifest.vault_id.clone(), record.kind, record.id.clone());
-                if changed_keys.contains(&key) {
-                    let object_id = old_directory[&key].object_id;
-                    if let Err(error) = update_record(&mut tx, object_id, record) {
-                        return Err(meros_error(error));
-                    }
-                    new_directory.insert(
-                        key.clone(),
-                        DirectoryEntry {
-                            key: key.clone(),
-                            store_id: store_id.clone(),
-                            object_id,
-                            generation,
-                            snapshot_id: manifest.snapshot_id.clone(),
-                            record_digest: new_digests[&key].clone(),
-                        },
-                    );
-                    processed += 1;
-                    if fail_at.is_some_and(|limit| processed >= limit) {
-                        return Err(abort(&mut tx, processed));
-                    }
-                } else if added_keys.contains(&key) {
-                    let object_id = match insert_record(&mut tx, record) {
-                        Ok(id) => id,
-                        Err(error) => return Err(meros_error(error)),
-                    };
-                    new_ids.insert(record.id.clone(), object_id);
-                    new_directory.insert(
-                        key.clone(),
-                        DirectoryEntry {
-                            key: key.clone(),
-                            store_id: store_id.clone(),
-                            object_id,
-                            generation,
-                            snapshot_id: manifest.snapshot_id.clone(),
-                            record_digest: new_digests[&key].clone(),
-                        },
-                    );
-                    processed += 1;
-                    if fail_at.is_some_and(|limit| processed >= limit) {
-                        return Err(abort(&mut tx, processed));
-                    }
-                }
-            }
-            for key in &removed_keys {
-                let object_id = old_directory[key].object_id;
-                if let Err(error) = tx.remove(object_id) {
-                    return Err(meros_error(error));
-                }
-                new_directory.remove(key);
-                processed += 1;
-                if fail_at.is_some_and(|limit| processed >= limit) {
-                    return Err(abort(&mut tx, processed));
-                }
-            }
-            for (key, digest) in &new_digests {
-                if let Some(entry) = new_directory.get_mut(key)
-                    && &entry.record_digest == digest
-                {
-                    entry.generation = generation;
-                    entry.snapshot_id = manifest.snapshot_id.clone();
-                }
-            }
-            for record in &snapshot.records {
-                let key =
-                    ExternalKey::new(manifest.vault_id.clone(), record.kind, record.id.clone());
-                let source = match new_ids.get(&record.id).copied() {
-                    Some(id) => id,
-                    None => {
-                        return Err(AdapterError::contract(
-                            codes::MEROS_STORE_ERROR,
-                            "internal update source missing",
-                        ));
-                    }
-                };
-                if added_keys.contains(&key) || changed_keys.contains(&key) {
-                    for reference in &record.refs {
-                        let target = match new_ids.get(&reference.target_id).copied() {
-                            Some(id) => id,
-                            None => {
-                                return Err(AdapterError::contract(
-                                    codes::MEROS_STORE_ERROR,
-                                    "internal update ref target missing",
-                                ));
-                            }
-                        };
-                        if let Err(error) = tx.insert_relation(
-                            reference.rel.schema_key(),
-                            &[("source", source), ("target", target)],
-                            Provenance::Observed,
-                        ) {
-                            return Err(meros_error(error));
-                        }
-                    }
-                }
-            }
-            if let Err(error) = tx.commit() {
-                return Err(meros_error(error));
-            }
-        }
-
-        let mut reverse_directory: ReverseDirectory = BTreeMap::new();
-        for (key, entry) in &new_directory {
-            reverse_directory.insert(entry.object_id, (key.kind, key.business_id.clone()));
-        }
-        let counts_by_kind: BTreeMap<String, usize> = snapshot
-            .counts_by_kind()
-            .into_iter()
-            .map(|(kind, count)| (kind.to_owned(), count))
-            .collect();
-        let relation_counts: BTreeMap<String, usize> = snapshot
-            .records
-            .iter()
-            .flat_map(|record| record.refs.iter())
-            .fold(BTreeMap::new(), |mut counts, reference| {
-                *counts.entry(reference.rel.as_str().to_owned()).or_insert(0) += 1;
-                counts
-            });
-        let relation_count: usize = relation_counts.values().sum();
-
-        let mut tombstones = self.tombstones.clone();
-        for (key, entry) in &old_directory {
-            if !new_digests.contains_key(key) {
-                tombstones.insert(
+            if let Some(entry) = current.directory.get_mut(&edit.key) {
+                entry.record_digest.clone_from(edit.digest);
+            } else {
+                let object_id = inserted[edit.record.id.as_str()];
+                let key = edit.key;
+                *current
+                    .counts_by_kind
+                    .get_mut(key.kind.as_str())
+                    .expect("registered kind") += 1;
+                self.tombstones.remove(&key);
+                current
+                    .reverse_directory
+                    .insert(object_id, (key.kind, key.business_id.clone()));
+                current.directory.insert(
                     key.clone(),
-                    Tombstone {
-                        key: key.clone(),
-                        previous_store_id: entry.store_id.clone(),
-                        previous_object_id: entry.object_id,
-                        previous_generation: entry.generation,
-                        previous_snapshot_id: entry.snapshot_id.clone(),
-                        removed_by_generation: generation,
-                        removed_by_snapshot_id: manifest.snapshot_id.clone(),
+                    DirectoryEntry {
+                        key,
+                        store_id: current.store_id.clone(),
+                        object_id,
+                        generation,
+                        snapshot_id: manifest.snapshot_id.clone(),
+                        record_digest: edit.digest.clone(),
                     },
                 );
             }
         }
-        for key in new_digests.keys() {
-            tombstones.remove(key);
+        // DirectoryEntry exposes the generation and snapshot ID for *all*
+        // records, including unchanged ones. Reuse its allocated strings.
+        for entry in current.directory.values_mut() {
+            entry.generation = generation;
+            entry.snapshot_id.clone_from(&manifest.snapshot_id);
         }
-
-        let current = self.current.as_mut().expect("checked above");
         current.generation = generation;
-        current.snapshot_id = manifest.snapshot_id.clone();
-        current.content_digest = content_digest.clone();
-        current.manifest = snapshot.manifest.clone();
-        current.directory = new_directory;
-        current.reverse_directory = reverse_directory;
-        current.counts_by_kind = counts_by_kind.clone();
-        current.relation_counts = relation_counts.clone();
-        let summary = GenerationSummary {
-            generation,
-            vault_id: manifest.vault_id.clone(),
-            snapshot_id: manifest.snapshot_id.clone(),
-            content_digest,
-            entity_count: snapshot.records.len(),
-            relation_count,
-            counts_by_kind,
-            relation_counts,
-            tombstone_count: tombstones.len(),
-            revision: current.store.revision().as_u64(),
-        };
-        self.tombstones = tombstones;
-        Ok(ImportOutcome::Published(summary))
+        current.snapshot_id.clone_from(&manifest.snapshot_id);
+        current.content_digest.clone_from(&digests.content);
+        current.manifest = manifest.clone();
+        Ok(ImportOutcome::Published(self.summary()))
+    }
+
+    /// Updated WorkUnit UUIDs and committed statuses from the last successful
+    /// incremental update, including edits that kept the same status. Apply
+    /// only to a graph of the immediately preceding generation. A replay
+    /// yields an empty slice. Imports and topology changes require a full
+    /// graph read and return `None`. Failed updates preserve the last result.
+    pub fn work_unit_status_changes(&self) -> Option<&[(String, String)]> {
+        self.work_unit_status_changes.as_deref()
     }
 
     /// Current generation number, if any.
@@ -988,55 +946,15 @@ impl ProjectionConsumer {
                 ),
             )
         })?;
-        let store: &Store = &current.store;
-        let mut out = Vec::new();
-        for schema_key in SCHEMA_KEYS {
-            let relations: Vec<ObjectId> = store
-                .involving_role(schema_key, "source", entry.object_id)
-                .map_err(meros_error)?
-                .collect();
-            for relation_id in relations {
-                let mut target_business_id = None;
-                for (role, target) in store.bindings_of(relation_id).map_err(meros_error)? {
-                    if role == "source" {
-                        continue;
-                    }
-                    if role != "target" {
-                        return Err(AdapterError::contract(
-                            codes::MEROS_STORE_ERROR,
-                            "adapter relation has unexpected role",
-                        ));
-                    }
-                    let (target_kind, target_id) =
-                        current.reverse_directory.get(&target).ok_or_else(|| {
-                            AdapterError::contract(
-                                codes::MEROS_STORE_ERROR,
-                                "relation target missing from directory",
-                            )
-                        })?;
-                    target_business_id = Some((*target_kind, target_id.clone()));
-                }
-                let rel = model::rel_from_schema(schema_key).ok_or_else(|| {
-                    AdapterError::contract(
-                        codes::MEROS_STORE_ERROR,
-                        "unknown adapter relation schema",
-                    )
-                })?;
-                let (target_kind, target_business_id) = target_business_id.ok_or_else(|| {
-                    AdapterError::contract(
-                        codes::MEROS_STORE_ERROR,
-                        "adapter relation missing target binding",
-                    )
-                })?;
-                out.push(ExternalRef {
-                    rel,
-                    target_kind,
-                    target_business_id,
-                });
-            }
-        }
-        out.sort();
-        Ok(out)
+        Ok(current
+            .outgoing(entry.object_id)?
+            .into_keys()
+            .map(|(rel, target_kind, id)| ExternalRef {
+                rel,
+                target_kind,
+                target_business_id: id.to_owned(),
+            })
+            .collect())
     }
 
     /// Query the WorkUnit `depends_on` graph over the current generation.
@@ -1050,6 +968,9 @@ impl ProjectionConsumer {
     }
 }
 
-fn meros_error(error: MerosError) -> AdapterError {
-    AdapterError::Meros(error)
+fn no_generation() -> AdapterError {
+    AdapterError::contract(
+        codes::NO_GENERATION,
+        "incremental update requires an existing published generation",
+    )
 }

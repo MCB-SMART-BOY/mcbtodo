@@ -1,10 +1,10 @@
 # mcbtodo
 
-以 Markdown Vault 为基础的个人工作台。终端打开 TUI 后，可以用 Helix 风格的键位查看月历、任务层级和依赖。Linux 上的后台服务 `mcbtodo-daemon` 负责计时、提醒和工作流。安装与平台范围见[发行说明](distro/README.md)和[平台验证范围](docs/architecture.md#平台验证范围)。
+以 Markdown Vault 为基础的个人工作台。用 `mcb today` 查看日程，用 `mcb next` 找出能开始的工作，用 `mcb why` 查看还缺哪些前置条件。终端打开 TUI 后，可以用 Helix 风格的键位查看月历、任务层级和依赖。Linux 上的后台服务 `mcbtodo-daemon` 负责计时、提醒和工作流。安装与平台范围见[发行说明](distro/README.md)和[平台验证范围](docs/architecture.md#平台验证范围)。
 
 ## 开始使用
 
-在 Linux ARM64 或 x86_64 上使用 Rust 1.100 或更高版本。构建守护进程时需要 C 编译工具链来编译随包提供的 SQLite。
+在 Linux ARM64 或 x86_64 上使用最新稳定版 Rust。当前开发树还需要相邻的 [Meros 源码](docs/licensing.md#meros-release-inputs)。构建守护进程时需要 C 编译工具链来编译随包提供的 SQLite。
 
 ```sh
 cargo run
@@ -12,15 +12,92 @@ cargo run
 
 根 `Cargo.toml` 将 `apps/mcbtodo` 设为唯一 `default-member`，所以在仓库根目录直接运行 `cargo run` 会启动 TUI。首次启动会创建默认配置、状态目录和空 Vault，并保留已有配置。`mcbtodo init` 可以提前初始化。Cargo 参数与程序参数用 `--` 分隔，例如 `cargo run -- --help` 或 `cargo run -- init`。
 
+### 从空库开始
+
+Linux 上先执行 `mcb init`，按下节启动同版本 `mcbtodo-daemon`。在另一个终端运行以下命令会写入默认 Vault。时间按工作区配置解释，首次运行请先核对时区。
+
+```sh
+mcb add 设计草稿
+mcb add 送审 --after 设计草稿
+mcb due 设计草稿 2026-12-20
+mcb schedule 设计草稿 2026-12-18T09:00 10:00
+mcb move 设计草稿 2026-12-18T11:00 12:00 --preview
+mcb move 设计草稿 2026-12-18T11:00 12:00
+mcb why 送审
+mcb done 设计草稿
+mcb next
+```
+
+只想先记下来时用 `mcb inbox 校对术语`，用 `mcb inbox` 看待整理内容，再用 `mcb inbox file 校对术语` 转成可执行工作。首次未指定父任务的创建会准备“个人 / 日常”。已有任务可用 `mcb add 标题 --to 任务`。清除截止日期用 `mcb due 标题 --clear`。多个时间块用 `--from` 指明原起点，同起点再加 `--until`。冲突会提示，省略 `--preview` 会直接提交。详见[操作、冲突和恢复](docs/daily-loop.md)。
+
+### 和 Agent 一起安排一天
+
+先运行 `mcb workbench` 查看待处理、可执行和当天时间轴。终端用 `mcb tui --workbench`，桌面默认进入工作台。在 [MCP 默认连接](docs/mcp-daily.md)上，Agent 可保存一份计划草稿。使用 `mcb plan list`、`mcb plan show 计划UUID` 或工作台的 P 查看差异。
+
+[共享计划](docs/day-plans.md)可调整时间、跳过部分行，再一次发布或整批撤回。调整会保存到草稿，只有确认后才改动日程。过期时重新检查，冲突不会自动覆盖后来的编辑。创建和完成继续使用各自的业务命令。
+
+### 第二天继续工作
+
+用 `mcb review` 查过期、昨日未完成和未排期的工作。每项只出现一次。终端从 `mcb tui --review` 进入，桌面从 `mcbtodo-gui --review` 进入。昨日的时段可移动，也可保留原记录另排一段。
+
+用 `mcb edit 旧标题 新标题` 改名，`mcb unschedule 标题` 取消一个时段，`mcb reopen 标题` 重开已完成或取消的工作。`mcb depend 目标 前置` 加入已有前置，`mcb undepend 目标 前置` 解除。撤回前用 `mcb undo 标题 --preview` 核对，去掉 `--preview` 执行。详见[次日操作与恢复边界](docs/resume.md)和[让 Agent 协助安排](docs/mcp-daily.md)。
+
+### 查看、完成和批量查询
+
+先启动下节的同版本 Linux Daemon。默认构建启用 Meros Runtime。已安装时可直接执行以下命令，源码开发时把 `mcb` 换成 `cargo run --locked --bin mcb --`。示例标题来自[测试库](tests/fixtures/vault/)，请换成默认工作区中的标题或 UUID。
+
+```sh
+mcb today
+mcb today --date 2026-11-20 --json
+mcb next --ids
+mcb next --ids | mcb show --stdin --summary --json
+mcb why "实现地址转换" --ids | mcb why --stdin
+mcb show "实现地址转换"
+mcb why "实现地址转换"
+mcb help all
+```
+
+- `today` 按工作区时区列出全天事项和日期截止，再按实际时刻排列有时间的条目。`--ids` 会按来源去重，结果可能包含项目等其他类型。
+- `next` 列出直接前置全部完成的待办和进行中工作单元。待审、已取消和已完成的工作单元不会出现在列表中。取消前置不会满足依赖。
+- `show` 展示所属项目、任务、状态、时段及双向直接依赖。`why` 列出未完成的直接前置。两者接受工作单元的 UUID 或唯一的非纯数字精确标题。标题重名时请用 UUID。`show --ids` 只给目标，`why --ids` 只给阻塞者。
+- `show --stdin` 和 `why --stdin` 每行接受一个工作单元，跳过空行，保留顺序和重复项。`--json` 每个输入返回一行，`--limit` 作用于每个目标。`show --summary` 只取摘要。`today --ids` 可能包含其他类型，不能直接用作工作单元列表。
+- `mcb` 与 `mcbtodo` 共用实现。交互终端无参数进入 TUI，管道无参数显示简短帮助。这些日常命令只访问 Daemon 的默认工作区，拒绝 `--vault` 和 `--timezone`。服务不可用时会明确报错。独立查看其他库可用 `mcbtodo --vault PATH calendar`、`outline` 或 `graph`。
+
+默认输出为纯文本。可选 `--plain`、`--json`、`--ids` 互斥。文本和 JSON 每页默认 50 条，可设 `--limit 1..100`。用返回的 `next_offset` 与 `version` 传入 `--offset`、`--version`，续查日历时还需传入原日期。未指定页大小和偏移的 `--ids` 自动取全，校验通过后才输出。详见[退出码、分页与恢复实测](docs/recovery-daily.md)。
+
+以下命令会**修改默认 Vault**。完成指定工作单元后，`--ids` 只输出刚解锁的直接后继。没有解锁或目标已经完成时，管道没有输出。省略 `--ids` 可以直接看完成回执和后继标题。
+
+```bash
+set -o pipefail
+mcb done "实现 Sv39 页表映射" --ids | mcb show --stdin
+```
+
+脚本可用 `mcb done UUID --revision SHA256 --json` 限定为 `show --json` 返回的原文修订。退出码 7 表示写入结果未知，请先用 `show` 核对。管道下游失败也不会撤销已完成的写入。详见[完成回执、批量查询与实测](docs/complete-pipelines.md)。
+
+可以把已经审核、确实要完成的工作单元放在 `完成清单.txt` 中，每行一个 UUID 或唯一精确标题。以下第二条命令会**一次提交整份清单**。
+
+```bash
+mcb show --stdin --summary < 完成清单.txt
+mcb done --stdin --ids < 完成清单.txt | mcb show --stdin --summary
+```
+
+允许后写前置，重复项合并。整批完成后只输出仍可开始的新解锁项。清单内只要有不存在、重名、已取消或缺少批外前置的目标，整批拒绝。最多 1,024 个非空输入行，编码请求不超过 64 KiB。批量操作按提交时的内容执行，预览不会锁定版本。需要逐项核对结果时用 `mcb done --stdin --json`。中断后按[批量完成与恢复](docs/done-batch.md)核对。
+
+### 从日程追到阻塞原因
+
+`mcb tui` 输入 `:add 标题` 创建，`:after 后续标题` 新增依赖它的工作。用 `:due`、`:schedule`、`:move`、`:done` 编辑和完成。选中工作单元后输入 `:why`，在依赖图里也可直接按 Enter。用 h/l 切换前置与后继，用 j/k 选行，Enter 跟随，Esc 返回。见[终端操作](docs/tui-daily.md)。
+
+Linux 桌面预览版在独立的 [GUI 工程](gui/Cargo.toml)中。启动同版本 Daemon 后从仓库根目录运行 `cargo run --locked --manifest-path gui/Cargo.toml`。用 A 新建、F 添加后续、D 设截止、S 安排、M 移动、X 完成、U 打开解锁项。在日程里按 Enter 查看关系，按 Esc 回到原选择。见[桌面指南](docs/gui-daily.md)与[蓝图验收](docs/blueprint-review.md)。
+
 ### 后台服务
 
-`mcbtodo-daemon` 是后台服务。在 Linux 上，可以用 `cargo install --git` 一次将 TUI、Daemon 和 Worker 安装到 `~/.cargo/bin`，再用 `mcbtodo-daemon install-service` 创建 systemd 用户单元。启用服务后，在任意终端执行 `mcbtodo` 打开 TUI。按 `q` 退出终端界面后，服务继续保存计时、处理提醒和运行工作流。再次打开 TUI，用 `:timer status` 查看同一计时会话，或打开 Workflow 查看后台运行。[systemd 用户服务指南](deploy/systemd/README.md)
+`mcbtodo-daemon` 是后台服务。在 Linux 上，可以用 `cargo install --git` 从已发布且依赖完整的版本一次将 `mcb`、`mcbtodo`、Daemon 和 Worker 安装到 `~/.cargo/bin`，再用 `mcbtodo-daemon install-service` 创建 systemd 用户单元。启用服务后，在任意终端执行 `mcbtodo` 打开 TUI。按 `q` 退出终端界面后，服务继续保存计时、处理提醒和运行工作流。再次打开 TUI，用 `:timer status` 查看同一计时会话，或打开 Workflow 查看后台运行。[systemd 用户服务指南](deploy/systemd/README.md)
 
 从源码开发时，可以在一个终端启动 Daemon，在另一个终端运行 `cargo run`：
 
 ```sh
 cargo run --locked -- init
-cargo build --locked --workspace --bin mcbtodo --bin mcbtodo-daemon --bin mcbtodo-worker
+cargo build --locked --workspace --bin mcb --bin mcbtodo --bin mcbtodo-daemon --bin mcbtodo-worker
 cargo run --locked -p mcbtodo-daemon
 ```
 
@@ -93,6 +170,24 @@ home_view = "restore_last_view"
 
 在 Unix 上，配置读取逐层打开 `.config`、`mcbtodo` 和配置文件，拒绝符号链接、非当前用户属主以及允许组或其他用户写入的权限。普通偏好和键位文件有 1 MiB 上限，Agent 策略和 Codex 配置有 64 KiB 上限。普通偏好还要求应用配置目录为私有目录。
 
+## 检查 Vault 与预演迁移
+
+```sh
+mcbtodo --vault examples/vault --timezone Asia/Shanghai vault coverage --json
+mcbtodo --vault examples/vault --timezone Asia/Shanghai vault work-item migration-preview --json
+mcbtodo --vault examples/vault --timezone Asia/Shanghai vault work-item migration-rehearsal --json
+```
+
+`coverage` 列出根版本、身份、识别的业务路径、忽略项、未支持项和错误。检查未通过时先输出报告再以状态 1 退出。v1 全库读取会拒绝混入的 `work-items/*.md`、错位的 mcbtodo 业务文档、无效根声明和内部链接。普通笔记可与业务数据共存。未初始化身份的库仍可在本地使用。
+
+在一次操作中修改多个截止日、前置关系或工作单元所属任务时，使用 `mcbtodo --vault PATH vault apply-plan < plan.json`。命令会检查所读文件的版本和最终依赖图。遇到未完成的发布时请暂停外部编辑，保留现场，运行 `mcbtodo --vault PATH vault recover-plan`。详见[输入示例、恢复步骤与测量结果](docs/vault-plans.md)。多文件发布需要 Unix，直接打开文件的其他程序可能看到中间状态。
+
+**升级提醒**　已有完成日志只接受数据库模式版本 3，已有工作流和专注库只接受各自的版本 1。已移除旧版完成日志和未标版本工作流库的自动升级。请先停写、备份，在副本上处理旧数据。详见[存储规则](docs/storage-and-sync.md)。
+
+请在停写的一致副本上运行迁移预演。读取 `migration-preview` 的 `blocked`、逐项映射与 `workspace_checks_required`，即使存在阻塞，生成预演报告也返回 0。报告包含正文和历史事件，请按原库权限保存。
+
+`migration-rehearsal` 在临时副本上切到 WorkItem v2，重读校验后切回 v1。发现阻塞返回 1。可用 `--workspace-snapshot` 检查同一次备份中的设备状态。请核对 `switched`、`rolled_back` 和未验证项。生产读写仍使用 v1，演练不会修改原库或重放工作流。操作示例和范围见 [Vault 标准与迁移](docs/vault-standard.md)，应用写入和外部编辑的对照见[分阶段测量](docs/vault-stages.md)。
+
 ## 试用示例 Vault
 
 `examples/vault/` 用仓库实际的发布检查演示项目、任务和 WorkUnit 依赖。安装后运行 `mcbtodo init` 会在用户 home 初始化空 Vault。示例随源码 checkout 提供，写入演示使用临时副本。
@@ -107,6 +202,8 @@ cargo run --locked -- --vault examples/vault --timezone Asia/Shanghai outline
 ## 日历和任务
 
 在 Linux 上，默认 Vault 的 TUI 月历、周历、日历、议程、Timeline、大纲、Inbox 和 Graph 从 `mcbtodo-daemon` 读取。Graph 的依赖编辑预览与确认也经由服务。服务离线时会显示启动提示，TUI 菜单仍可使用。服务恢复后按 `r` 重试。议程日期范围最多 366 天，结果过大时请缩小日期范围。通过 `--vault` 打开的外部 Vault 和非 Linux 前台模式从本地读取。
+
+请配套更新 TUI 和 daemon。默认时区下，日历、依赖图、大纲和搜索共享同一次读取，提醒也随这次更新刷新。日常自动刷新按文件变化更新，显式重载会重新核对整个 Vault。用其他工具直接改写文件后，如果暂时没看到变化，可执行 `:reload`。默认服务每 30 秒复核一次。详见[多视图更新与性能测量](docs/vault-views.md)。
 
 `mcbtodo calendar --daemon --date 2026-11-25 --json` 和 `mcbtodo outline --daemon` 通过与 TUI 共用的客户端查询默认 Vault。两者均支持 `--timezone`。省略 `--daemon` 时直接读取 Vault，可用 `--vault` 指定目录。
 
@@ -258,11 +355,11 @@ mcbtodo --vault tests/fixtures/projection-vault --timezone UTC projection export
   --output /tmp/mcbtodo-snapshot --observed-at 2026-11-20T00:00:00Z
 ```
 
-`projection export --output <DIR>` 读取时尽量获取现存 `.mcbtodo-vault.lock` 共享锁，读取前后复核文档集合与摘要；若编辑过程中发生变化，会在有限次重试后以 `unstable_vault` 失败。快照先写入输出目录同父目录的临时目录，校验完整后原子发布；失败不会留下半成品或破坏已有旧快照。`--observed-at` 使用 RFC 3339 并规范化为 UTC；省略时取当前 UTC 时间，因此相同内容重复导出应传入相同观察时间以获得相同 `snapshot_id`。错误诊断包含契约诊断码（如 `missing_vault_id`、`duplicate_external_id`、`dangling_ref`、`snapshot_digest_mismatch`）。
+`projection export --output <DIR>` 读取时尽量获取现存 `.mcbtodo-vault.lock` 共享锁，连续复核业务路径、原始字节和根身份；若编辑过程中发生变化，会在有限次重试后以 `unstable_vault` 失败。快照先写入输出目录同父目录的临时目录，校验完整后原子发布；失败不会留下半成品或破坏已有旧快照。`--observed-at` 使用 RFC 3339 并规范化为 UTC；省略时取当前 UTC 时间，因此相同内容重复导出应传入相同观察时间以获得相同 `snapshot_id`。错误诊断包含契约诊断码（如 `missing_vault_id`、`duplicate_external_id`、`dangling_ref`、`snapshot_digest_mismatch`）。
 
 ## MCP 提案与备份
 
-将 `mcbtodo mcp serve` 配置为本机 stdio 服务。客户端须支持 MCP `2026-07-28`，并在每个请求中携带该版本所需的元数据。客户端能读取 Vault 和提交提案。用 TUI 或 `mcbtodo proposal show <UUID>` 查看提案，CLI 用 `mcbtodo proposal apply <UUID>` 交互批准，或用 `mcbtodo proposal reject <UUID>` 拒绝。
+将 `mcb mcp serve` 配置为本机 stdio 服务。支持 `2026-07-28` 的逐请求元数据，以及 `2025-11-25`、`2025-06-18` 的初始化握手。默认可读取、预览与提交提案。仅在受信任的 Linux 默认工作区连接上按需加 `--allow-daily-writes`，这会开放无需逐项审批的直接日常写入。见[配置与边界](docs/mcp-daily.md)。用 TUI 或 `mcbtodo proposal show <UUID>` 查看提案，CLI 用 `mcbtodo proposal apply <UUID>` 交互批准，或用 `mcbtodo proposal reject <UUID>` 拒绝。
 
 MCP 可读取 Project、Task、WorkUnit、Inbox 和日期范围内的日历投影；Inbox 查询返回捕获时间、标签、Project 分配及当前 revision。MCP 还可提议捕获 Task、把 Inbox 条目转换为指定 Project 下的 Task、完成 WorkUnit、创建时间块、设置或清除 Project/Task/WorkUnit 的日期截止日、为 Task/WorkUnit 创建一次性或周期提醒、批量调整 WorkUnit 依赖图，以及提交工作流快照供人工审核。工作流工具接收 YAML `graph` 和以标准 Base64 编码的 `sources` 映射；重用相同 `request_id` 与相同输入会返回原提案。TUI 审核页展示图、文本源码及源码 SHA-256/字节数；二进制源码以摘要和长度标识。批准只发布不可变 revision，不授权也不执行脚本，授权和运行仍使用独立命令。提案进入 `applying` 后可对内容寻址的工作流发布安全重试。Inbox 分流提案使用 `list_inbox` 提供的条目 revision，并在人工审批时保留来源条目及其捕获内容；生成 Task 使用稳定 ID，过期修订会被拒绝。截止日和提醒提案必须附带 `list_projects`、`list_tasks` 或 `list_work_units` 返回的当前 revision；提交和批准时都会检查，过期提案不会覆盖修改。提醒由人工审批后才写入 Vault。Graph Diff 批准时重新校验审核过的修订、UUID 和候选 DAG，在 Linux 上一次发布整批 WorkUnit。若发布后无法确认结果，提案会停留在 `applying`，需要人工核对。项目内 `units/` 使用平铺的常规文件布局，项目目录中的 `.mcbtodo-graph-*` 暂存目录由 Vault 保留。
 
@@ -270,9 +367,17 @@ MCP 可读取 Project、Task、WorkUnit、Inbox 和日期范围内的日历投�
 
 ## 开发
 
+本分支跟随最新 stable Rust。把当前 Meros 源码和 mcbtodo 放在同一父目录下，确认 `../meros/crates/meros/Cargo.toml` 提供 `runtime` 特性。Cargo 解析工作区需要该目录，即使本次构建关闭了默认图特性。开发版与已发布的 `meros 0.2.0` 有差异。正式发布与独立源码构建的前提见[依赖维护](docs/dependency-maintenance.md)。
+
+Linux Daemon 使用同一个 Meros Runtime 分区处理 Vault 业务提交和组合视图。多个客户端请求相同版本和日期范围时可以共享结果。没有前台窗口时，提醒也会使用同一份已校验数据。普通本机编辑按路径核对，监听覆盖不足时完整读取。遇到监听无法发现的修改，可以用 `:reload` 主动核对。详见[提交、刷新与实测](docs/daemon-submission.md)和[图服务](docs/meros-runtime.md)。
+
+**直接编辑 Markdown、使用同步软件或运行独立写命令时，请保留默认的开放编辑模式。** 它在写入前核对已知文件和目录，再读取可能变化的内容。只有全部写入都经过同一台机器的同一个 Daemon 时，才适合在 Linux 默认构建下手动运行 `mcbtodo-daemon --managed-writes`。这个选项跳过两次完整核对之间的逐文件检查，不会阻止外部程序改文件。未通知的修改可能要等到下一次完整核对才可见。服务安装命令不会替你启用它。详见[变化捕获与恢复实验](docs/vault-capture.md)。
+
+[日常 CLI 设计评估](docs/cli-review.md)记录了短命令、编号、排程和依赖插入的取舍，其中的候选语法尚未发布。
+
 ```sh
 cargo xtask check
-cargo build --release --locked --workspace --bin mcbtodo --bin mcbtodo-daemon --bin mcbtodo-worker
+cargo build --release --locked --workspace --bin mcb --bin mcbtodo --bin mcbtodo-daemon --bin mcbtodo-worker
 cargo xtask smoke
 cargo xtask smoke --sandbox
 cargo xtask smoke-systemd

@@ -1724,9 +1724,9 @@ fn graph_opens_the_selected_daemon_work_unit_absent_from_local_snapshot() -> Res
             &mut stream,
             &json!({
                 "result": "work_unit_graph", "more": false, "items": [
-                    {"id": first, "title": "Remote prerequisite", "blocked": false,
+                    {"id": first, "title": "Remote prerequisite", "status": "todo", "blocked": false,
                      "prerequisites": [], "dependents": [second]},
-                    {"id": second, "title": "Remote dependent", "blocked": true,
+                    {"id": second, "title": "Remote dependent", "status": "todo", "blocked": true,
                      "prerequisites": [first], "dependents": []}
                 ]
             }),

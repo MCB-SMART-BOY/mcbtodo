@@ -1,21 +1,30 @@
+mod cache;
+mod coverage;
+pub use cache::CacheTimings;
+mod session;
+pub use session::{CaptureMode, ChangeBatch, DocumentChange, VaultObservation, VaultSession};
 mod document;
+mod migration_preview;
 mod persistence;
 pub mod projection;
 mod watch;
 
+pub use coverage::VaultCoverage;
 pub use mcbtodo_storage_sqlite::completion_journal::CompletionEventRecord;
+pub use migration_preview::{WorkItemMigrationPreview, WorkItemRehearsal};
 pub use persistence::{
     AddWorkUnitGraph, BindWorkflow, CaptureInboxEntry, CaptureTask, CompleteWorkUnit, CreateEvent,
-    CreateProject, CreateReminder, CreateTimeBlock, CreateWorkUnit, GRAPH_STAGE_PREFIX,
-    MaterializeTaskOccurrences, NewWorkUnit, PersistedDocument, Revision, SetDeadline,
-    SetWorkUnitDependencies, TriageInboxEntry, VaultStore, WriteError,
+    CreateProject, CreateReminder, CreateTimeBlock, CreateWorkUnit, DailyEdit, GRAPH_STAGE_PREFIX,
+    MaterializeTaskOccurrences, NewWorkUnit, PersistedDocument, PlanChange, PlanEdit,
+    PlanPublication, PlanResult, PlanTimings, Revision, SetDeadline, SetWorkUnitDependencies,
+    TriageInboxEntry, VaultStore, WriteError,
 };
-pub use watch::VaultWatcher;
+pub use watch::{VaultWatcher, WatchChange};
 
 use std::{
     collections::BTreeMap,
     fmt::Write as _,
-    fs, io,
+    fs,
     path::{Path, PathBuf},
 };
 
@@ -24,10 +33,10 @@ use chrono_tz::Tz;
 use document::Metadata;
 use mcbtodo_domain::{
     CalendarEntry, CalendarEvent, GraphError, Id, InboxEntry, Project, Task, TaskGraph, TaskStatus,
-    WorkUnit, WorkUnitStatus, recurrence::Reminder, time::DateSpan,
+    WorkUnit, recurrence::Reminder, time::DateSpan,
 };
 
-#[derive(Debug)]
+#[derive(Debug, Clone)]
 pub struct Document<T> {
     pub path: PathBuf,
     pub title: String,
@@ -68,28 +77,7 @@ pub struct OutlineRow<'a> {
 
 impl Vault {
     pub fn load(root: &Path, timezone: Tz) -> Result<Self> {
-        let root = root
-            .canonicalize()
-            .with_context(|| format!("opening vault {}", root.display()))?;
-        ensure!(
-            root.is_dir(),
-            "expected a vault directory at {}",
-            root.display()
-        );
-        let mut documents = Documents::default();
-        for entry in entries(&root.join("projects"))? {
-            if !is_kind(&entry, fs::FileType::is_dir)? {
-                continue;
-            }
-            documents.read(&entry.join("project.md"), Kind::Project)?;
-            for (subdir, kind) in [("tasks", Kind::Task), ("units", Kind::Unit)] {
-                documents.read_markdown(&entry.join(subdir), kind)?;
-            }
-        }
-        documents.read_markdown(&root.join("calendar"), Kind::Event)?;
-        documents.read_markdown(&root.join("reminders"), Kind::Reminder)?;
-        documents.read_markdown(&root.join("inbox"), Kind::Inbox)?;
-        documents.build(timezone)
+        Self::load_profiled(root, timezone).map(|(vault, _)| vault)
     }
 
     pub fn timezone(&self) -> Tz {
@@ -98,61 +86,42 @@ impl Vault {
 
     /// Reminder definitions whose optional Task or WorkUnit is still active.
     pub fn reminders(&self) -> impl Iterator<Item = &Document<Reminder>> {
-        self.reminders.values().filter(|doc| {
-            doc.data.target_id.is_none_or(|id| {
-                if let Some(task) = self.tasks.get(&id) {
-                    !matches!(
-                        task.data.status,
-                        TaskStatus::Completed | TaskStatus::Cancelled | TaskStatus::Archived
-                    )
-                } else {
-                    self.units.get(&id).is_some_and(|unit| {
-                        !matches!(
-                            unit.data.status,
-                            WorkUnitStatus::Completed | WorkUnitStatus::Cancelled
-                        )
-                    })
-                }
-            })
+        self.reminder_definitions().filter(|doc| {
+            doc.data
+                .target_id
+                .is_none_or(|id| self.reminder_target_active(id))
         })
+    }
+
+    /// Include inactive definitions so reopening a target can restore its reminders.
+    pub fn reminder_definitions(&self) -> impl Iterator<Item = &Document<Reminder>> {
+        self.reminders.values()
+    }
+
+    pub fn reminder_definition(&self, id: Id) -> Option<&Document<Reminder>> {
+        self.reminders.get(&id)
+    }
+
+    pub fn reminder_target_active(&self, id: Id) -> bool {
+        self.tasks
+            .get(&id)
+            .is_some_and(|doc| doc.data.status.is_active())
+            || self
+                .units
+                .get(&id)
+                .is_some_and(|doc| TaskStatus::from(doc.data.status).is_active())
     }
 
     pub fn calendar(&self) -> Vec<CalendarEntry<'_>> {
         let mut entries = Vec::new();
-        for (id, doc) in &self.projects {
-            append_plan(
-                &mut entries,
-                *id,
-                &doc.title,
-                doc.data.active_period,
-                doc.data.deadline,
-            );
+        for doc in self.projects.values() {
+            append_project(&mut entries, doc);
         }
-        for (id, doc) in &self.tasks {
-            append_plan(
-                &mut entries,
-                *id,
-                &doc.title,
-                doc.data.active_period,
-                if doc.data.occurrence.is_some() {
-                    None
-                } else {
-                    doc.data.deadline
-                },
-            );
-            if let Some(occurrence) = doc.data.occurrence {
-                entries.push(CalendarEntry::task_occurrence(
-                    *id,
-                    &doc.title,
-                    occurrence.date,
-                ));
-            }
+        for doc in self.tasks.values() {
+            append_task(&mut entries, doc);
         }
-        for (id, doc) in &self.units {
-            append_plan(&mut entries, *id, &doc.title, None, doc.data.deadline);
-            entries.extend(doc.data.time_blocks.iter().map(|block| {
-                CalendarEntry::time_block(*id, &doc.title, block.when, block.availability)
-            }));
+        for doc in self.units.values() {
+            append_unit(&mut entries, doc);
         }
         for (id, doc) in &self.events {
             if doc.data.recurrence.is_some() {
@@ -170,32 +139,66 @@ impl Vault {
 
     /// Project calendar entries intersecting an inclusive date window of at most 366 days.
     pub fn calendar_between(&self, window: DateSpan) -> Result<Vec<CalendarEntry<'_>>> {
-        ensure!(
-            (window.through() - window.start()).num_days() <= 366,
-            "calendar query window must span no more than 366 days"
-        );
+        validate_calendar_window(window)?;
         let mut entries: Vec<_> = self
             .calendar()
             .into_iter()
             .filter(|entry| entry.in_range(window, self.timezone))
             .collect();
-        for (id, doc) in &self.events {
-            let Some(rule) = doc.data.recurrence else {
-                continue;
-            };
-            for occurrence in rule
-                .overlapping_events(doc.data.when, window, self.timezone)
-                .with_context(|| format!("projecting recurring event {}", doc.path.display()))?
-            {
-                entries.push(CalendarEntry::event(
-                    *id,
-                    &doc.title,
-                    occurrence,
-                    doc.data.availability,
-                ));
-            }
+        for doc in self.events.values() {
+            append_recurring(&mut entries, doc, window, self.timezone)?;
         }
         Ok(entries)
+    }
+
+    /// The contiguous part of `calendar_between` contributed by one document.
+    pub fn calendar_for(&self, id: Id, window: DateSpan) -> Result<Vec<CalendarEntry<'_>>> {
+        validate_calendar_window(window)?;
+        let mut entries = Vec::new();
+        if let Some(doc) = self.units.get(&id) {
+            append_unit(&mut entries, doc);
+        } else if let Some(doc) = self.tasks.get(&id) {
+            append_task(&mut entries, doc);
+        } else if let Some(doc) = self.projects.get(&id) {
+            append_project(&mut entries, doc);
+        } else if let Some(doc) = self.events.get(&id) {
+            if doc.data.recurrence.is_some() {
+                append_recurring(&mut entries, doc, window, self.timezone)?;
+                return Ok(entries);
+            }
+            entries.push(CalendarEntry::event(
+                id,
+                &doc.title,
+                doc.data.when,
+                doc.data.availability,
+            ));
+        }
+        entries.retain(|entry| entry.in_range(window, self.timezone));
+        Ok(entries)
+    }
+
+    /// Recurring events occupy a separate section after all one-off events.
+    pub fn is_recurring_event(&self, id: Id) -> bool {
+        self.events
+            .get(&id)
+            .is_some_and(|doc| doc.data.recurrence.is_some())
+    }
+
+    /// One outline row and its enclosing Project and optional Task IDs.
+    pub fn outline_entry(&self, id: Id) -> Option<(OutlineRow<'_>, Id, Option<Id>)> {
+        if let Some(doc) = self.units.get(&id) {
+            Some((
+                row(doc, id, 2, self.graph.blocked(id)),
+                doc.data.project_id,
+                Some(doc.data.parent_task_id),
+            ))
+        } else if let Some(doc) = self.tasks.get(&id) {
+            Some((row(doc, id, 1, false), doc.data.project_id, Some(id)))
+        } else {
+            self.projects
+                .get(&id)
+                .map(|doc| (row(doc, id, 0, false), id, None))
+        }
     }
 
     pub fn outline(&self) -> Vec<OutlineRow<'_>> {
@@ -262,6 +265,10 @@ impl Vault {
         self.units.get(&id)
     }
 
+    pub fn tasks(&self) -> impl Iterator<Item = &Document<Task>> {
+        self.tasks.values()
+    }
+
     pub fn work_units(&self) -> impl Iterator<Item = &Document<WorkUnit>> {
         self.units.values()
     }
@@ -293,6 +300,89 @@ impl Vault {
         }
         output
     }
+}
+
+fn validate_calendar_window(window: DateSpan) -> Result<()> {
+    ensure!(
+        (window.through() - window.start()).num_days() <= 366,
+        "calendar query window must span no more than 366 days"
+    );
+    Ok(())
+}
+
+fn validate_filing(entry: &InboxEntry, units: &BTreeMap<Id, Document<WorkUnit>>) -> Result<()> {
+    if let Some(id) = entry.filed_work_id {
+        ensure!(
+            entry.work_item_id() == id
+                && units
+                    .get(&id)
+                    .is_some_and(|unit| Some(unit.data.project_id) == entry.project_id),
+            "Inbox entry {} does not match its filed work {id}",
+            entry.id
+        );
+    }
+    Ok(())
+}
+
+fn append_project<'a>(entries: &mut Vec<CalendarEntry<'a>>, doc: &'a Document<Project>) {
+    append_plan(
+        entries,
+        doc.data.id,
+        &doc.title,
+        doc.data.active_period,
+        doc.data.deadline,
+    );
+}
+
+fn append_task<'a>(entries: &mut Vec<CalendarEntry<'a>>, doc: &'a Document<Task>) {
+    let task = &doc.data;
+    append_plan(
+        entries,
+        task.id,
+        &doc.title,
+        task.active_period,
+        if task.occurrence.is_some() {
+            None
+        } else {
+            task.deadline
+        },
+    );
+    if let Some(occurrence) = task.occurrence {
+        entries.push(CalendarEntry::task_occurrence(
+            task.id,
+            &doc.title,
+            occurrence.date,
+        ));
+    }
+}
+
+fn append_unit<'a>(entries: &mut Vec<CalendarEntry<'a>>, doc: &'a Document<WorkUnit>) {
+    append_plan(entries, doc.data.id, &doc.title, None, doc.data.deadline);
+    entries.extend(doc.data.time_blocks.iter().map(|block| {
+        CalendarEntry::time_block(doc.data.id, &doc.title, block.when, block.availability)
+    }));
+}
+
+fn append_recurring<'a>(
+    entries: &mut Vec<CalendarEntry<'a>>,
+    doc: &'a Document<CalendarEvent>,
+    window: DateSpan,
+    timezone: Tz,
+) -> Result<()> {
+    if let Some(rule) = doc.data.recurrence {
+        for occurrence in rule
+            .overlapping_events(doc.data.when, window, timezone)
+            .with_context(|| format!("projecting recurring event {}", doc.path.display()))?
+        {
+            entries.push(CalendarEntry::event(
+                doc.data.id,
+                &doc.title,
+                occurrence,
+                doc.data.availability,
+            ));
+        }
+    }
+    Ok(())
 }
 
 fn append_plan<'a>(
@@ -344,34 +434,34 @@ struct Documents {
     inbox: BTreeMap<Id, Document<InboxEntry>>,
 }
 
-impl Documents {
-    fn read_markdown(&mut self, dir: &Path, kind: Kind) -> Result<()> {
-        for path in entries(dir)? {
-            if path.extension().is_some_and(|extension| extension == "md") {
-                self.read(&path, kind)?;
-            }
-        }
-        Ok(())
-    }
-
-    fn read(&mut self, path: &Path, expected: Kind) -> Result<()> {
-        ensure!(
-            is_kind(path, fs::FileType::is_file)?,
-            "expected a file at {}",
-            path.display()
-        );
-        let source =
-            fs::read_to_string(path).with_context(|| format!("reading {}", path.display()))?;
-        let (title, metadata) =
-            document::parse(&source).with_context(|| format!("parsing {}", path.display()))?;
-        let (id, kind) = match &metadata {
+impl Metadata {
+    fn identity(&self) -> (Id, Kind) {
+        match self {
             Metadata::Project(data) => (data.id, Kind::Project),
             Metadata::Task(data) => (data.id, Kind::Task),
             Metadata::Unit(data) => (data.id, Kind::Unit),
             Metadata::Event(data) => (data.id, Kind::Event),
             Metadata::Reminder(data) => (data.id, Kind::Reminder),
             Metadata::Inbox(data) => (data.id, Kind::Inbox),
-        };
+        }
+    }
+}
+
+impl Documents {
+    fn read(&mut self, path: &Path, expected: Kind, source: Revision) -> Result<Id> {
+        let (title, metadata) = document::parse(source.source_bytes())
+            .with_context(|| format!("parsing {}", path.display()))?;
+        self.insert(path, expected, source, (title, metadata))
+    }
+
+    fn insert(
+        &mut self,
+        path: &Path,
+        expected: Kind,
+        source: Revision,
+        (title, metadata): document::Parsed,
+    ) -> Result<Id> {
+        let (id, kind) = metadata.identity();
         ensure!(
             kind == expected,
             "{} has {kind:?} schema, expected {expected:?}",
@@ -384,7 +474,7 @@ impl Documents {
                 path.display()
             );
         }
-        self.revisions.insert(id, Revision::from_source(source));
+        self.revisions.insert(id, source);
         let path = path.to_owned();
         match metadata {
             Metadata::Project(data) => {
@@ -406,11 +496,12 @@ impl Documents {
                 self.inbox.insert(id, Document { path, title, data });
             }
         }
-        Ok(())
+        Ok(id)
     }
 
     fn build(self, timezone: Tz) -> Result<Vault> {
         for entry in self.inbox.values() {
+            validate_filing(&entry.data, &self.units)?;
             if let Some(project_id) = entry.data.project_id {
                 ensure!(
                     self.projects.contains_key(&project_id),
@@ -500,18 +591,7 @@ impl Documents {
                 );
             }
         }
-        let graph =
-            TaskGraph::build(self.units.values().map(|doc| &doc.data)).map_err(|error| {
-                let id = match error {
-                    GraphError::DuplicateUnit(id)
-                    | GraphError::Cycle(id)
-                    | GraphError::MissingOverride(id) => id,
-                    GraphError::Missing { unit, .. } | GraphError::DuplicateEdge { unit, .. } => {
-                        unit
-                    }
-                };
-                anyhow::Error::new(error).context(self.paths[&id].display().to_string())
-            })?;
+        let graph = build_graph(&self.units)?;
         Ok(Vault {
             timezone,
             projects: self.projects,
@@ -526,22 +606,16 @@ impl Documents {
     }
 }
 
-fn entries(dir: &Path) -> Result<Vec<PathBuf>> {
-    let metadata = match fs::symlink_metadata(dir) {
-        Ok(metadata) => metadata,
-        Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(Vec::new()),
-        Err(error) => return Err(error).with_context(|| format!("reading {}", dir.display())),
-    };
-    ensure!(metadata.is_dir(), "expected directory at {}", dir.display());
-    let mut paths = fs::read_dir(dir)
-        .and_then(|entries| {
-            entries
-                .map(|entry| entry.map(|entry| entry.path()))
-                .collect::<io::Result<Vec<_>>>()
-        })
-        .with_context(|| format!("listing {}", dir.display()))?;
-    paths.sort_unstable();
-    Ok(paths)
+fn build_graph(units: &BTreeMap<Id, Document<WorkUnit>>) -> Result<TaskGraph> {
+    TaskGraph::build(units.values().map(|doc| &doc.data)).map_err(|error| {
+        let id = match error {
+            GraphError::DuplicateUnit(id)
+            | GraphError::Cycle(id)
+            | GraphError::MissingOverride(id) => id,
+            GraphError::Missing { unit, .. } | GraphError::DuplicateEdge { unit, .. } => unit,
+        };
+        anyhow::Error::new(error).context(units[&id].path.display().to_string())
+    })
 }
 
 fn is_kind(path: &Path, check: impl FnOnce(&fs::FileType) -> bool) -> Result<bool> {

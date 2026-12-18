@@ -1,0 +1,326 @@
+use super::*;
+use crate::tui::{Command, calendar_tests::screen, tests::fixture};
+use mcbtodo_domain::Unlocked;
+use mcbtodo_protocol::ErrorCode;
+
+fn draft(kind: Kind, value: &str) -> Draft {
+    Draft {
+        kind,
+        day: "2026-12-18".parse().unwrap(),
+        timezone: chrono_tz::Asia::Shanghai,
+        value: value.into(),
+        target: Some(Target {
+            id: Id::from_u128(7),
+            title: "草稿".into(),
+            revision: "at-open".into(),
+            due: None,
+            replace: None,
+        }),
+    }
+}
+
+fn panel(draft: Draft, stage: Stage) -> Panel {
+    Panel {
+        draft,
+        stage,
+        previous: Overlay::None,
+        viewport: ReviewViewport::default(),
+    }
+}
+
+#[test]
+fn menu_and_prompt_share_the_submission_and_cancel_without_a_peer() -> Result<()> {
+    let home = tempfile::tempdir()?;
+    let paths = WorkspacePaths::from_home(home.path().to_owned());
+    let mut vault = Workspace::daemon(chrono_tz::UTC, paths.clone());
+    let mut state = State::new("2026-12-18".parse()?);
+    state.workspace_zone = Some(chrono_tz::Asia::Shanghai);
+    for (key, cmd, kind) in [
+        ('n', "add", Kind::Add),
+        ('i', "capture", Kind::Capture),
+        ('x', "done", Kind::Done),
+    ] {
+        state.handle(KeyCode::Char(' ').into(), &vault);
+        let action = state.handle(KeyCode::Char(key).into(), &vault);
+        assert_eq!(action, Action::Daily(Step::Open(kind, String::new())));
+        assert_eq!(action, state.execute(Command::parse(cmd).unwrap(), &vault));
+    }
+    state.handle(KeyCode::Char(' ').into(), &vault);
+    let action = state.handle(KeyCode::Char('b').into(), &vault);
+    assert_eq!(action, Action::Daily(Step::Review));
+    assert_eq!(
+        action,
+        state.execute(Command::parse("review").unwrap(), &vault)
+    );
+    state.daily(Step::Open(Kind::Add, String::new()), &mut vault, &paths);
+    for c in "中 A  B  开始写草稿：跨部门研究论文请审阅".chars() {
+        state.handle(KeyCode::Char(c).into(), &vault);
+    }
+    let tiny = screen(&state, &vault, 24, 5);
+    assert!(tiny.contains("请审阅▏") && tiny.contains("Esc"), "{tiny}");
+    state.daily(Step::Prepare, &mut vault, &paths);
+    let review = screen(&state, &vault, 108, 14);
+    assert!(review.contains("中 A  B  开始写草稿"));
+    assert_eq!(
+        state.handle(KeyCode::Enter.into(), &vault),
+        Action::Continue
+    );
+    assert_eq!(state.handle(KeyCode::Esc.into(), &vault), Action::Continue);
+    assert!(matches!(state.overlay, Overlay::None));
+    assert!(
+        matches!(Command::parse("inbox A  B"),Ok(Command::Daily(Kind::Capture,v)) if v=="A  B")
+    );
+    assert!(matches!(
+        Command::parse("inbox"),
+        Ok(Command::View(View::Inbox))
+    ));
+    assert!(matches!(
+        Command::parse("inbox file"),
+        Ok(Command::Daily(Kind::File, _))
+    ));
+    assert!(Command::parse("done B").is_err());
+    Ok(())
+}
+
+#[test]
+fn an_external_vault_never_sends_an_add_to_the_default_daemon() {
+    let mut state = State::new("2026-12-18".parse().unwrap());
+    assert_eq!(
+        state.execute(Command::parse("add Never write").unwrap(), &fixture()),
+        Action::Continue
+    );
+    assert!(state.message.contains("default daemon Vault"));
+}
+
+#[test]
+fn daily_changes_are_explicit_and_keep_the_selected_identity() -> Result<()> {
+    for (input, kind, value) in [
+        ("edit 新标题  保留空格", Kind::Rename, "新标题  保留空格"),
+        ("depend 起草", Kind::Depend, "起草"),
+        ("undepend 起草", Kind::Undepend, "起草"),
+        ("unschedule", Kind::Unschedule, ""),
+        ("reopen", Kind::Reopen, ""),
+        ("undo", Kind::Undo, ""),
+    ] {
+        assert!(matches!(Command::parse(input), Ok(Command::Daily(k, v)) if k == kind && v==value));
+    }
+    assert!(matches!(Command::parse("edit"), Ok(Command::Edit)));
+    for verb in ["unschedule", "undo", "reopen"] {
+        assert!(Command::parse(&format!("{verb} another")).is_err());
+    }
+    let home = tempfile::tempdir()?;
+    let paths = WorkspacePaths::from_home(home.path().to_owned());
+    let id = Id::from_u128(7).to_string();
+    let mut form = draft(Kind::Unschedule, "");
+    assert!(form.prepare(&paths).is_err());
+    let span = parse_block("2026-12-18 10:00", "11:00", form.timezone).unwrap();
+    form.target.as_mut().unwrap().replace = Some(span);
+    assert!(
+        matches!(form.prepare(&paths)?, Stage::Review(Edit::Unschedule { target, revision: Some(r),remove }, _) if target == id && r=="at-open" && remove==span)
+    );
+    assert!(
+        matches!(draft(Kind::Rename, "新标题").prepare(&paths)?, Stage::Review(Edit::Rename {target, revision: Some(r),title}, _) if target == id && r=="at-open" && title=="新标题")
+    );
+    assert!(
+        matches!(draft(Kind::Reopen, "").prepare(&paths)?, Stage::Review(Edit::Reopen {target, revision: Some(r)}, _) if target == id && r=="at-open")
+    );
+    Ok(())
+}
+
+#[test]
+fn after_and_due_use_the_frozen_identity_and_revision() -> Result<()> {
+    let home = tempfile::tempdir()?;
+    let paths = WorkspacePaths::from_home(home.path().to_owned());
+    let id = Id::from_u128(7).to_string();
+    let after = draft(Kind::After, "发布");
+    assert!(
+        matches!(after.prepare(&paths)?,Stage::Review(Edit::Add{after,..},_) if after==[id.clone()])
+    );
+    for clear in ["clear", "--clear"] {
+        let form = draft(Kind::Due, clear);
+        assert!(
+            matches!(form.prepare(&paths)?,Stage::Review(Edit::Due{target,revision:Some(r),date:None},_) if r=="at-open" && target==id)
+        );
+    }
+    assert!(draft(Kind::Due, "2026-02-30").prepare(&paths).is_err());
+    Ok(())
+}
+
+#[test]
+fn block_identity_and_review_survive_a_dst_fold_and_reject_changed_previews() -> Result<()> {
+    let mut form = draft(
+        Kind::Move,
+        "2026-11-01T01:30:00-04:00 2026-11-01T01:30:00-05:00",
+    );
+    form.timezone = chrono_tz::America::New_York;
+    let next = form.block()?;
+    let old = parse_block("2026-11-01 02:00", "03:00", form.timezone).unwrap();
+    let target = form.target.as_mut().unwrap();
+    let id = target.id;
+    target.replace = Some(old);
+    let block = |when| TimeBlock {
+        when,
+        availability: Default::default(),
+    };
+    let blocks = [block(next), block(old)];
+    assert!(selected_span(FocusIdentity::Document(id), &blocks).is_err());
+    assert_eq!(
+        selected_span(FocusIdentity::Document(id), &blocks[1..])?,
+        old
+    );
+    let occurrence = Occurrence::Span(Span::DateTimeSpan(old));
+    assert!(
+        selected_span(
+            FocusIdentity::Calendar {
+                id,
+                kind: CalendarKind::Event,
+                occurrence
+            },
+            &blocks
+        )
+        .is_err()
+    );
+    assert_eq!(
+        selected_span(
+            FocusIdentity::Calendar {
+                id,
+                kind: CalendarKind::TimeBlock,
+                occurrence
+            },
+            &blocks
+        )?,
+        old
+    );
+    let preview = EditReceipt {
+        id,
+        title: "草稿".into(),
+        revision: "at-open".into(),
+        date: None,
+        before: Some(old),
+        after: Some(next),
+        conflicts: vec![mcbtodo_domain::CalendarItem {
+            id: Id::from_u128(12),
+            title: "交流\n伪造".into(),
+            kind: CalendarKind::TimeBlock,
+            busy: true,
+            occurrence: Occurrence::Span(Span::DateTimeSpan(next)),
+        }],
+        preview: true,
+        changed: false,
+        projection_updated: false,
+        undo: None,
+    };
+    let Stage::Review(
+        Edit::Schedule {
+            start,
+            end,
+            replace,
+            preview: false,
+            revision,
+            ..
+        },
+        text,
+    ) = form.review_schedule(next, preview.clone())?
+    else {
+        panic!("Expected confirmation")
+    };
+    assert_eq!(replace, Some(old));
+    assert_eq!(revision.as_deref(), Some("at-open"));
+    assert_eq!(parse_block(&start, &end, form.timezone).unwrap(), next);
+    assert!(text.contains("-04:00") && text.contains("-05:00"));
+    assert!(text.contains("Conflicts  1") && text.contains("交流\\n伪造"));
+    assert!(text.contains("block · busy") && text.contains("11-01 01:30 -04:00"));
+    assert!(text.contains(&Id::from_u128(12).to_string()));
+    assert!(
+        form.review_schedule(
+            next,
+            EditReceipt {
+                revision: "new".into(),
+                ..preview.clone()
+            }
+        )
+        .is_err()
+    );
+    assert!(
+        form.review_schedule(
+            next,
+            EditReceipt {
+                before: None,
+                ..preview.clone()
+            }
+        )
+        .is_err()
+    );
+    assert!(
+        form.review_schedule(
+            next,
+            EditReceipt {
+                after: Some(old),
+                ..preview
+            }
+        )
+        .is_err()
+    );
+    form.value = "2026-11-01 01:30 03:00".into();
+    assert!(form.block().is_err());
+    Ok(())
+}
+
+#[test]
+fn explicit_confirmation_cannot_be_repeated_after_a_rejection_or_a_missing_reply() {
+    for (error, notice) in [
+        (anyhow::anyhow!("Disconnected"), "Outcome unknown"),
+        (
+            RemoteError {
+                code: ErrorCode::OutcomeUnknown,
+                message: "Lost reply".into(),
+            }
+            .into(),
+            "Outcome unknown",
+        ),
+        (
+            RemoteError {
+                code: ErrorCode::StaleRevision,
+                message: "Changed".into(),
+            }
+            .into(),
+            "Rejected",
+        ),
+    ] {
+        let mut p = panel(draft(Kind::Done, ""), Stage::Complete);
+        let mut key = KeyEvent::from(KeyCode::Char('y'));
+        assert_eq!(p.handle(key), Some(Action::Daily(Step::Confirm)));
+        key.kind = KeyEventKind::Repeat;
+        assert_eq!(p.handle(key), Some(Action::Continue));
+        p.failed(error);
+        assert!(p.project().text.contains(notice));
+        assert_eq!(p.handle(KeyCode::Char('y').into()), Some(Action::Continue));
+        assert_eq!(p.handle(KeyCode::Esc.into()), None);
+    }
+}
+
+#[test]
+fn completion_follows_only_a_real_unlock_from_the_receipt() {
+    let id = Id::from_u128(100);
+    let mut receipt = DoneReceipt {
+        id: Id::from_u128(7),
+        title: "草稿".into(),
+        revision: "saved".into(),
+        completed: true,
+        event_id: Some(Id::from_u128(11)),
+        unlocked: vec![Unlocked {
+            id,
+            title: "发布".into(),
+        }],
+        projection_updated: true,
+    };
+    let mut p = panel(draft(Kind::Done, ""), Stage::Unlocked(receipt.clone()));
+    assert!(p.project().text.contains("→ 发布"));
+    assert_eq!(
+        p.handle(KeyCode::Enter.into()),
+        Some(Action::Daily(Step::Follow(id)))
+    );
+    receipt.unlocked.clear();
+    p.change(Stage::Unlocked(receipt));
+    assert_eq!(p.handle(KeyCode::Enter.into()), None);
+}

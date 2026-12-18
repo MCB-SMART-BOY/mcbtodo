@@ -47,6 +47,18 @@ impl ExecutionPlan {
             .get(node)
             .is_some_and(|planned| matches!(planned.node, Node::Script { .. }))
     }
+
+    /// Only this built-in action records a Task identity in its JSON artifact.
+    pub fn is_task_create(&self, node: &str) -> bool {
+        self.nodes.get(node).is_some_and(|planned| {
+            matches!(
+                planned.node,
+                Node::Action {
+                    action: Action::TaskCreate
+                }
+            )
+        })
+    }
 }
 
 #[derive(Debug)]

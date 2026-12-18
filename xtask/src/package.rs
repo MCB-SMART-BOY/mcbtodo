@@ -115,6 +115,7 @@ pub fn build(root: &Path, bin_dir: &Path, out_dir: &Path) -> Result<PathBuf> {
         fs::set_permissions(path, fs::Permissions::from_mode(0o755))?;
     }
     for (source, destination, mode) in [
+        (bin_dir.join("mcb"), "usr/bin/mcb", 0o755),
         (bin_dir.join("mcbtodo"), "usr/bin/mcbtodo", 0o755),
         (
             bin_dir.join("mcbtodo-daemon"),

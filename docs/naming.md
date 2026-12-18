@@ -8,9 +8,10 @@ and executable names describe their user-facing role:
 
 | Cargo package | Source directory | Binary |
 | --- | --- | --- |
-| `mcbtodo` | `apps/mcbtodo` | `mcbtodo` |
+| `mcbtodo` | `apps/mcbtodo` | `mcbtodo` (default), `mcb` |
 | `mcbtodo-daemon` | `apps/mcbtodo-daemon` | `mcbtodo-daemon` |
 | `mcbtodo-worker` | `apps/mcbtodo-worker` | `mcbtodo-worker` |
+| `mcbtodo-gui` | `gui` (separate workspace) | `mcbtodo-gui` (desktop preview) |
 | `mcbtodo-agent-codex` | `crates/agent-codex` | Library |
 | `mcbtodo-plugin` | `crates/plugin` | Library |
 | `mcbtodo-meros-adapter` | `crates/meros-adapter` | Library (read-only Meros projection adapter) |
@@ -36,8 +37,7 @@ repository command provided by `.cargo/config.toml`.
 
 The daemon executable is `mcbtodo-daemon`; its systemd unit is
 `mcbtodo-daemon.service`, its Unix socket is `mcbtodo-daemon.sock`, and its
-state lock is `mcbtodo-daemon.lock`. User-facing commands remain under the
-`mcbtodo` executable.
+state lock is `mcbtodo-daemon.lock`. The `mcb` and `mcbtodo` executables share a CLI library, command definitions and workspace. `cargo run` defaults to `mcbtodo`.
 
 Rust library imports use the corresponding underscore form, for example
 `mcbtodo_domain` for the Cargo package `mcbtodo-domain`. Source directories

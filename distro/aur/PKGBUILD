@@ -12,15 +12,17 @@ sha256sums=('fb15e9fae29a69b8b6852bb2c05926e718ac01195833ee65be52e8e2fc2ef037')
 
 build() {
   cd "$srcdir/mcbtodo-$pkgver"
-  cargo build --locked --release --workspace \
-    --bin mcbtodo \
-    --bin mcbtodo-daemon \
-    --bin mcbtodo-worker
+  cargo build --locked --release --bins \
+    -p mcbtodo -p mcbtodo-daemon -p mcbtodo-worker
 }
 
 package() {
   cd "$srcdir/mcbtodo-$pkgver"
 
+  # The pinned v0.1.0 source predates the short CLI entry point.
+  if [[ -f apps/mcbtodo/src/bin/mcb.rs ]]; then
+    install -Dm755 target/release/mcb "$pkgdir/usr/bin/mcb"
+  fi
   install -Dm755 target/release/mcbtodo "$pkgdir/usr/bin/mcbtodo"
   install -Dm755 target/release/mcbtodo-daemon "$pkgdir/usr/bin/mcbtodo-daemon"
   install -Dm755 target/release/mcbtodo-worker "$pkgdir/usr/bin/mcbtodo-worker"

@@ -9,7 +9,7 @@ use chrono_tz::UTC;
 use mcbtodo_domain::{Id, Priority, TaskGraph, WorkUnit, WorkUnitStatus};
 use mcbtodo_meros_adapter::model::{EntityKind, RefRel};
 use mcbtodo_meros_adapter::snapshot::{
-    Exporter, Manifest, Snapshot, SnapshotRecord, SnapshotRef, canonical_record_json,
+    Exporter, Manifest, Snapshot, SnapshotRecord, SnapshotRef, Source, canonical_record_json,
 };
 use mcbtodo_meros_adapter::{ProjectionIndex, validate_candidate};
 use mcbtodo_vault::Vault;
@@ -124,6 +124,18 @@ fn synthetic_snapshot(unit_count: usize) -> Snapshot {
     };
     let mut records_bytes = Vec::new();
     for record in &snapshot.records {
+        // The synthetic probe has no Markdown files. Use a deterministic
+        // placeholder digest for each mock source in projection order.
+        let path = match record.kind {
+            EntityKind::Project => "projects/probe/project.md".to_owned(),
+            EntityKind::Task => format!("projects/probe/tasks/{}.md", record.id),
+            EntityKind::WorkUnit => format!("projects/probe/units/{}.md", record.id),
+            _ => unreachable!(),
+        };
+        snapshot.manifest.sources.push(Source {
+            path,
+            sha256: "0".repeat(64),
+        });
         let line = canonical_record_json(record.kind, &record.id, &record.attributes, &record.refs)
             .unwrap();
         records_bytes.extend_from_slice(line.as_bytes());

@@ -1,7 +1,7 @@
 use chrono::NaiveDate;
 use mcbtodo_domain::DependencyOperation;
 
-use super::{View, creation::Kind};
+use super::{View, creation::Kind, daily};
 
 /// An intentional terminal action, independent of the key or text that invokes it.
 pub(super) enum Command {
@@ -9,6 +9,11 @@ pub(super) enum Command {
     Reload,
     Edit,
     EditDeadline,
+    Daily(daily::Kind, String),
+    Review,
+    Workbench,
+    Plans,
+    Why,
     Today,
     Date(NaiveDate),
     Help,
@@ -27,11 +32,39 @@ pub(super) enum Command {
 impl Command {
     pub(super) fn parse(input: &str) -> Result<Self, String> {
         let parts = input.split_whitespace().collect::<Vec<_>>();
+        if matches!(parts.as_slice(), ["inbox", "file"]) {
+            return Ok(Self::Daily(daily::Kind::File, String::new()));
+        }
+        if matches!(parts.as_slice(), ["inbox", _, ..]) {
+            return Ok(Self::Daily(
+                daily::Kind::Capture,
+                input.trim()["inbox".len()..].trim().to_owned(),
+            ));
+        }
+        if matches!(parts.as_slice(), ["edit", _, ..]) {
+            return Ok(Self::Daily(
+                daily::Kind::Rename,
+                input.trim()["edit".len()..].trim().to_owned(),
+            ));
+        }
+        if let Some(verb) = parts.first()
+            && let Some(kind) = daily::Kind::parse(verb)
+        {
+            let value = input.trim()[verb.len()..].trim();
+            if !value.is_empty() && !kind.has_value() {
+                return Err(format!("Use :{verb} on the selected row"));
+            }
+            return Ok(Self::Daily(kind, value.to_owned()));
+        }
         match parts.as_slice() {
             ["q" | "quit"] => Ok(Self::Quit),
             ["reload"] => Ok(Self::Reload),
+            ["review"] => Ok(Self::Review),
+            ["workbench"] => Ok(Self::Workbench),
+            ["plans" | "plan"] => Ok(Self::Plans),
             ["edit"] => Ok(Self::Edit),
             ["deadline"] => Ok(Self::EditDeadline),
+            ["why"] => Ok(Self::Why),
             ["today"] => Ok(Self::Today),
             ["date", value] => mcbtodo_client::parse_day(value).map(Self::Date),
             ["help" | "?"] => Ok(Self::Help),

@@ -2,7 +2,7 @@
 
 | Data | Authority and lifecycle |
 | --- | --- |
-| Default or external Markdown Vault | User-editable projects, tasks, WorkUnits, Inbox captures and calendar documents. CLI, TUI and Daemon writes ultimately use the Vault writer, which checks the observed revision under its write lock. Calendar, Outline and Graph are derived views. |
+| Default or external Markdown Vault | User-editable projects, tasks, WorkUnits, Inbox captures, reminders and calendar documents. CLI, TUI and Daemon writes ultimately use the Vault writer, which checks the observed revision under its write lock. Calendar, Outline and Graph are derived views. |
 | `.mcbtodo-events.sqlite3` inside a Vault | Vault-scoped completion facts and recovery intents. Vault owns the publication and recovery decisions. The SQLite adapter implements intent storage and cursor reads. |
 | `.mcbtodo-vault.json` inside a Vault | Explicitly initialized Vault identity (`mcbtodo.vault/v1`) used by read-only projection snapshots. Created only by `mcbtodo projection init-vault-id`; export reads it without creating or overwriting it. |
 | `~/.mcbtodo/state/focus.sqlite3` | Daemon-owned focus checkpoints and recovery state. The timer uses a separate `FocusSessionStore`. |
@@ -13,6 +13,68 @@
 Storage entry points are in the [Vault writer](../crates/vault/src/persistence.rs),
 the [SQLite adapter](../crates/storage-sqlite/src/lib.rs) and the
 [Daemon startup](../apps/mcbtodo-daemon/src/server.rs).
+
+## Complete reads and migration preview
+
+The [Vault inventory](../crates/vault/src/coverage.rs) feeds local loads,
+validation, captured exports, graph queries and staged backup validation.
+The local API keeps raw Unix paths. Portable checks also require Markdown
+paths representable in the v1 manifest. A root alias resolves to its canonical
+directory. Internal symlinks, misplaced business records, unsupported identities
+and mixed layouts fail validation. Root identity remains optional for local
+use. The reserved graph staging directory is outside the business layout.
+
+Run `mcbtodo --vault PATH vault coverage --json` before planning a change.
+Run `mcbtodo --vault PATH vault work-item migration-preview --json` on a
+quiescent copy. The preview maps recurring Task identities, WorkUnits and
+committed event targets while preserving the original journal. A generated
+preview can still report blockers. Use `migration-rehearsal --json` in its
+place to stage, reopen, switch and roll back in a private temporary directory.
+A blocked rehearsal exits with status 1. The [migration guide](vault-standard.md)
+shows how to pair the Vault and offline device state from the same backup.
+Inspect unverified stores separately. The production layout stays at v1.
+
+A [Vault session](../crates/vault/src/session.rs) records the exact paths and
+bytes of successfully synced publications under the writer lock. A completion
+also requires the journal commit. An uncertain write, a no-op or a failed
+revision check produces no receipt. An active [shared view](vault-views.md)
+consumes the already parsed, synced document with its original revision.
+Independent reads and standalone writers check the full inventory. A continuous
+Linux watcher supplies paths for local reads. In [open mode](vault-capture.md)
+the daemon checks directories and known Markdown metadata before writes.
+An explicit `--managed-writes` skips these checks between full audits only
+under the assumption that this daemon owns every write. Both modes retain
+target guards, full startup reads and a 30-second audit schedule. Direct edits may bypass both locks and
+notifications. An explicit TUI reload requests an independent observation.
+A failed capture leaves the last valid reminder definitions in service.
+
+A [disposable parse cache](recovery-daily.md) is local to the Daemon. Its
+authenticated base and optional overlay live under `~/.mcbtodo/cache/parsed/`.
+The private key lives separately at `~/.mcbtodo/state/parse-cache.key`. Omit
+both from backup and sync. Entries contain readable titles and typed metadata.
+A restart reads the actual Markdown, derives revisions and paths from it,
+and checks cross-references and cycles again. Package, parser, identity or
+timezone changes invalidate the entries. Standalone writers, exports and
+restore validation still use their own full inventory.
+Derived views cannot acknowledge events or authorize writes.
+
+### Planning edits and publication
+
+A [Vault plan](vault-plans.md) binds all edits to one locked inventory and
+checks the final dependency graph if edges change. Writers sync candidates
+first. For multiple replacements, the durable decision in
+`.mcbtodo-plan.pending` precedes any rename. Local readers take an
+existing shared lock and refuse a pending decision. If the first lock
+appears during capture, readers must take a new observation.
+Stop direct edits and run `vault recover-plan` on the original Vault before
+backup or upgrade. Recovery validates the complete proposed result and
+finishes missing renames. Unrecognized content blocks recovery. Independent
+editors can observe an intermediate state. [Batch completion](done-batch.md) also uses this decision for a single changed
+target. It binds the event cursor, the previous event ID and the exact ordered
+facts. After syncing the changed directories, a single SQLite transaction
+appends those facts. Recovery checks the cursor and any committed suffix
+before replacing files. Creation batches and single-target `done UUID`
+retain their own publication protocols.
 
 ## Transactions and compatibility
 
@@ -77,13 +139,10 @@ as `needs_review`. The timer advances its in-memory checkpoint only
 after the repository saves it. Daily reports group checkpoints by the
 local date of the recorded start time.
 
-The adapter move preserves database paths and schemas. Opening an existing
-version 0 `workflow.sqlite3` registers version 1 in the same transaction as
-initialization and recovery. Errors roll back that transaction and unknown
-versions are rejected. `focus.sqlite3` keeps version 1. The release procedure
-uses a stopped Daemon and a private backup as the recovery point. If rollback
-across versions is required, restore the pre-upgrade backup to a fresh home
-and validate it before use.
+Workflow and Focus databases each accept their current version 1. Only a
+version-zero database with no schema objects can be initialized on open.
+Stop the Daemon and make a private backup before changing binaries. Convert
+older stores offline with a suitable tool before opening them here.
 
 ## Backup versus multi-device exchange
 
@@ -114,12 +173,22 @@ Focus snapshots require version 1
 and validate every session with the checkpoint decoder used at startup. This
 catches malformed historical values that could break reports. A running
 checkpoint stays intact in the snapshot and is marked for review when the
-restored Daemon starts. Workflow version 0 remains eligible for migration
-on first Daemon open. Validation preserves the snapshot bytes. A WAL-mode
+restored Daemon starts. Workflow snapshots also require version 1.
+Validation preserves the snapshot bytes. A WAL-mode
 snapshot is rejected before SQLite can create sidecars in the staging directory.
 Vault staging validates Markdown once and uses that snapshot to check the
 before or after digest of any pending completion. SQLite rollback recovery
 runs on a disposable copy.
+
+The [completion journal](../crates/storage-sqlite/src/completion_journal.rs)
+uses TRUNCATE rollback journaling per connection with EXTRA synchronization.
+A successful transaction can leave a zero-length
+`.mcbtodo-events.sqlite3-journal` beside the database. Keep any rollback
+file with the database during backup. Recovery can require a nonempty file.
+Do not discard it or switch this database to WAL. The intent and committed
+fact still bracket the Markdown replacement. See the [completion
+measurements](complete-pipelines.md) for disk and in-memory runs.
+
 Available evidence and install scope are in the [architecture assessment](architecture-assessment.md).
 
 `mcbtodo vault completion-events --after 0` exports a page of up to 64
@@ -140,12 +209,12 @@ The journal saves the identity in the same row as the pending completion.
 Recovery and export reuse the recorded value. A read-only export leaves the
 installation identity file untouched.
 
-Version 1 and 2 journals migrate to version 3 in one SQLite transaction on
-open. Earlier events retain their sequence, UUID, payload, revision digest
-and eligibility to trigger local workflows. Version 1 events have no
-origin metadata. Validation of a captured journal runs the migration on
-the disposable copy. To revert to a binary that supports only version 1 or
-2, restore a pre-upgrade backup to a fresh home.
+An existing completion journal must be version 3. Opening an older journal
+fails, including on the disposable copies used for backup and rehearsal.
+Preserve the original files. For a legacy installation, use a compatible
+older binary to convert an offline copy, then verify event counts, UUIDs,
+origins, sequence, pending state and trigger eligibility before switching.
+Ordinary Markdown queries do not establish journal compatibility.
 
 Backup preserves event origins in the journal and excludes `device-id`.
 Restoring to a fresh home generates a different identity on the first

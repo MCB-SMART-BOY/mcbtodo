@@ -6,7 +6,7 @@ use chrono_tz::Tz;
 use mcbtodo_ports::focus::{FocusCheckpoint, FocusEntry, FocusSessionStore, TimerState};
 use rusqlite::{Connection, OpenFlags, Row, params};
 
-use crate::schema_version;
+use crate::schema_version::FOCUS;
 
 const SESSION_COLUMNS: &str = "id, work_unit_id, state, started_at, stopped_at, elapsed_ns";
 
@@ -22,7 +22,7 @@ impl FocusStore {
         )?;
         db.pragma_update(None, "synchronous", "FULL")?;
         let tx = db.transaction()?;
-        if schema_version::check_focus(&tx, true)? == 0 {
+        if FOCUS.check(&tx, true)? == 0 {
             tx.execute_batch(
                 "CREATE TABLE focus_sessions (
                     id TEXT NOT NULL UNIQUE,
@@ -36,7 +36,7 @@ impl FocusStore {
                 CREATE UNIQUE INDEX one_active_focus_session ON focus_sessions ((1))
                     WHERE state <> 'stopped';",
             )?;
-            tx.pragma_update(None, "user_version", schema_version::FOCUS)?;
+            tx.pragma_update(None, "user_version", FOCUS.version)?;
         }
         // The elapsed value of a running session is already its durable checkpoint.
         tx.execute(

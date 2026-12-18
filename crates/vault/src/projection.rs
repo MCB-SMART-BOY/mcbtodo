@@ -25,7 +25,8 @@ use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use tempfile::NamedTempFile;
 
-use crate::Vault;
+pub use crate::coverage::CaptureTimings;
+use crate::{Vault, coverage};
 
 /// Contract name written to `manifest.json`.
 pub const CONTRACT: &str = "mcbtodo.projection";
@@ -41,8 +42,8 @@ pub const VAULT_METADATA_FILE: &str = ".mcbtodo-vault.json";
 pub const VAULT_METADATA_SCHEMA: &str = "mcbtodo.vault/v1";
 
 const EXPORTER_NAME: &str = "mcbtodo";
-const STABLE_ATTEMPTS: usize = 3;
-const STABLE_RETRY_DELAY: Duration = Duration::from_millis(5);
+pub(super) const STABLE_ATTEMPTS: usize = 3;
+pub(super) const STABLE_RETRY_DELAY: Duration = Duration::from_millis(5);
 const MAX_METADATA_BYTES: u64 = 4 * 1024;
 
 /// Contract diagnostic codes used by the exporter and snapshot validation.
@@ -123,6 +124,9 @@ pub struct ExportReceipt {
 /// titles) and relation data must not load a second Vault and mix versions.
 #[derive(Debug)]
 pub struct CapturedProjection {
+    pub timings: CaptureTimings,
+    /// True when the previous observation was verified byte-for-byte and reused.
+    pub reused: bool,
     vault: Vault,
     vault_id: String,
     snapshot_id: String,
@@ -131,12 +135,24 @@ pub struct CapturedProjection {
     manifest_bytes: Vec<u8>,
     records_bytes: Vec<u8>,
     records_digest: String,
+    root: PathBuf,
+    rows: RowIndex,
+    touched_units: Vec<Id>,
 }
 
 impl CapturedProjection {
     /// The exact validated Vault snapshot used to build the projection bytes.
     pub fn vault(&self) -> &Vault {
         &self.vault
+    }
+
+    pub fn root(&self) -> &Path {
+        &self.root
+    }
+
+    /// Current WorkUnits added or re-encoded since the previous observation.
+    pub fn touched_units(&self) -> &[Id] {
+        &self.touched_units
     }
 
     pub fn vault_id(&self) -> &str {
@@ -198,7 +214,7 @@ struct Manifest<'a> {
     snapshot_id: &'a str,
     observed_at: &'a str,
     exporter: &'a Exporter<'a>,
-    sources: &'a [SourceEntry],
+    sources: &'a [&'a SourceEntry],
 }
 
 /// Manifest fields serialized in the same fixed order as `manifest.json`,
@@ -210,20 +226,20 @@ struct ManifestDigestView<'a> {
     vault_id: &'a str,
     observed_at: &'a str,
     exporter: &'a Exporter<'a>,
-    sources: &'a [SourceEntry],
+    sources: &'a [&'a SourceEntry],
 }
 
 #[derive(Debug, Serialize)]
 struct Record<'a> {
     kind: &'static str,
-    id: String,
+    id: Id,
     attributes: Attributes<'a>,
     refs: Vec<Ref>,
 }
 
 impl Record<'_> {
-    fn sort_key(&self) -> (&'static str, &str) {
-        (self.kind, self.id.as_str())
+    fn sort_key(&self) -> (&'static str, Id) {
+        (self.kind, self.id)
     }
 }
 
@@ -288,7 +304,7 @@ struct InboxEntryAttributes<'a> {
 struct Ref {
     rel: &'static str,
     target_kind: &'static str,
-    target_id: String,
+    target_id: Id,
 }
 
 const KIND_PROJECT: &str = "mcbtodo.project/v1";
@@ -311,6 +327,9 @@ pub fn read_vault_id(root: &Path) -> Result<String, ProjectionError> {
 /// `created = false`; malformed or invalid existing metadata is rejected.
 pub fn initialize_vault_id(root: &Path) -> Result<VaultIdInit, ProjectionError> {
     let root = canonical_vault_root(root)?;
+    let _lock = crate::persistence::lock(&root)
+        .map_err(|error| ProjectionError::new(codes::VAULT_LOCK_FAILED, error.to_string()))?;
+    crate::persistence::require_settled(&root).map_err(classify_vault_load_error)?;
     if let Some(existing) = read_optional_vault_id(&root)? {
         return Ok(VaultIdInit {
             vault_id: existing,
@@ -388,7 +407,7 @@ pub fn initialize_vault_id(root: &Path) -> Result<VaultIdInit, ProjectionError> 
 /// The returned [`CapturedProjection`] carries both the validated Vault view
 /// and the canonical projection bytes derived from that same view. The Vault
 /// writer lock is acquired on the existing lock file when present, without
-/// creating one. Reads are verified by a second Vault load and retried a
+/// creating one. Reads are verified by a second byte-exact scan and retried a
 /// bounded number of times when the source changes.
 pub fn capture_projection(
     root: &Path,
@@ -404,25 +423,88 @@ pub fn capture_projection_at(
     observed_at: Option<DateTime<Utc>>,
 ) -> Result<CapturedProjection, ProjectionError> {
     let root = canonical_vault_root(root)?;
-    capture_canonical_vault(&root, timezone, observed_at)
+    capture_canonical_vault(&root, timezone, observed_at, None)
+}
+
+/// Single-owner cache for graph queries. An unchanged observation keeps its
+/// original timestamp. Explicit exports always construct a fresh manifest.
+#[derive(Default)]
+pub struct ProjectionReader {
+    last: Option<(PathBuf, CapturedProjection)>,
+}
+
+impl ProjectionReader {
+    pub fn capture(
+        &mut self,
+        root: &Path,
+        timezone: Tz,
+    ) -> Result<&CapturedProjection, ProjectionError> {
+        let previous = self.last.take();
+        let root = canonical_vault_root(root)?;
+        let previous = previous
+            .filter(|(path, _)| *path == root)
+            .map(|(_, value)| value);
+        let next = capture_canonical_vault(&root, timezone, None, previous)?;
+        Ok(&self.last.insert((root, next)).1)
+    }
 }
 
 fn capture_canonical_vault(
     root: &Path,
     timezone: Tz,
     observed_at: Option<DateTime<Utc>>,
+    previous: Option<CapturedProjection>,
 ) -> Result<CapturedProjection, ProjectionError> {
+    let mut timings = CaptureTimings::default();
+    let lock = acquire_existing_read_lock(root)?;
     let vault_id = read_vault_id_from(root)?;
     let observed_at = observed_at.unwrap_or_else(Utc::now);
     let observed_at = observed_at.to_rfc3339_opts(SecondsFormat::AutoSi, true);
+    let input = load_stable_with(STABLE_ATTEMPTS, STABLE_RETRY_DELAY, || {
+        coverage::scan(root, &mut timings)
+    })?;
+    verify_read_lock(root, lock.as_ref())?;
+    if input.vault_id.as_deref() != Some(&vault_id)
+        || read_optional_vault_id(root)?.as_deref() != Some(&vault_id)
+    {
+        return Err(ProjectionError::new(
+            codes::UNSTABLE_VAULT,
+            "Vault identity changed during capture",
+        ));
+    }
+    drop(lock);
 
-    let _lock = acquire_existing_read_lock(root)?;
-    let vault = load_stable_vault(root, timezone)?;
-    drop(_lock);
-
-    let (sources, records) = build_records(root, &vault)?;
+    let previous =
+        previous.filter(|last| last.vault_id == vault_id && last.vault.timezone == timezone);
+    let start = std::time::Instant::now();
+    let (previous, mut rows, previous_bytes) = match previous {
+        Some(mut last) if input.matches(&last.vault) => {
+            timings.reuse_ns = start.elapsed().as_nanos() as u64;
+            last.timings = timings;
+            last.reused = true;
+            last.touched_units.clear();
+            return Ok(last);
+        }
+        Some(last) => (Some(last.vault), last.rows, last.records_bytes),
+        None => Default::default(),
+    };
+    timings.reuse_ns = start.elapsed().as_nanos() as u64;
+    let vault = input
+        .parse(timezone, previous, &mut timings)
+        .map_err(classify_vault_load_error)?;
+    let start = std::time::Instant::now();
+    let records = build_records(&vault)?;
     validate_records(&records)?;
-    let records_bytes = serialize_records(&records)?;
+    let (records_bytes, touched_units) = encode_records(
+        root,
+        &vault,
+        &records,
+        &mut rows,
+        &previous_bytes,
+        &mut timings,
+    )?;
+    let mut sources: Vec<_> = rows.values().map(|row| &row.source).collect();
+    sources.sort_unstable_by(|a, b| a.path.cmp(&b.path));
     let records_digest = format!("sha256:{:x}", Sha256::digest(&records_bytes));
 
     let exporter = Exporter {
@@ -458,8 +540,14 @@ fn capture_canonical_vault(
         .map_err(|error| ProjectionError::new(codes::INVALID_MANIFEST, error.to_string()))?;
     manifest_bytes.push(b'\n');
 
+    timings.encode_ns = start.elapsed().as_nanos() as u64;
     Ok(CapturedProjection {
+        timings,
+        reused: false,
         record_count: records.len(),
+        root: root.to_owned(),
+        touched_units,
+        rows,
         vault,
         vault_id,
         snapshot_id,
@@ -473,7 +561,7 @@ fn capture_canonical_vault(
 /// Export a complete read-only snapshot of the six Vault document kinds.
 ///
 /// The Vault writer lock is acquired on the existing lock file when present,
-/// without creating one. Reads are verified by a second Vault load and retried
+/// without creating one. Reads are verified by a second byte-exact scan and retried
 /// a bounded number of times when the source changes.
 pub fn export_projection(
     root: &Path,
@@ -483,7 +571,7 @@ pub fn export_projection(
 ) -> Result<ExportReceipt, ProjectionError> {
     let root = canonical_vault_root(root)?;
     validate_output_target(&root, output)?;
-    let captured = capture_canonical_vault(&root, timezone, observed_at)?;
+    let captured = capture_canonical_vault(&root, timezone, observed_at, None)?;
     publish_snapshot(output, &captured.manifest_bytes, &captured.records_bytes)?;
     Ok(ExportReceipt {
         vault_id: captured.vault_id,
@@ -564,7 +652,11 @@ fn validate_output_target(root: &Path, output: &Path) -> Result<(), ProjectionEr
     Ok(())
 }
 
-fn canonical_vault_root(root: &Path) -> Result<PathBuf, ProjectionError> {
+pub(super) fn canonical_vault_root(root: &Path) -> Result<PathBuf, ProjectionError> {
+    vault_directory(root).map(|(canonical, _)| canonical)
+}
+
+fn vault_directory(root: &Path) -> Result<(PathBuf, fs::Metadata), ProjectionError> {
     let canonical = fs::canonicalize(root).map_err(|error| {
         ProjectionError::io(codes::INVALID_VAULT_DOCUMENT, "opening Vault", root, error)
     })?;
@@ -582,10 +674,49 @@ fn canonical_vault_root(root: &Path) -> Result<PathBuf, ProjectionError> {
             format!("expected a Vault directory at {}", canonical.display()),
         ));
     }
-    Ok(canonical)
+    Ok((canonical, metadata))
 }
 
-fn read_vault_id_from(root: &Path) -> Result<String, ProjectionError> {
+/// Borrow a cached result under the same nonblocking publication barrier
+/// used by local reads. The caller must still establish that the cached
+/// revision is current, e.g. by draining a continuous watcher inside `read`.
+/// Only publish the result after this function succeeds. A new Vault may
+/// have neither a writer lock file nor an explicit identity.
+#[cfg(unix)]
+pub fn with_settled_read<T>(root: &Path, read: impl FnOnce() -> T) -> Result<T, ProjectionError> {
+    use std::os::unix::fs::MetadataExt;
+
+    let identity = |meta: fs::Metadata| (meta.dev(), meta.ino());
+    let (path, directory) = vault_directory(root)?;
+    let lock = read_lock(&path, false)?;
+    let id = read_optional_vault_id(&path)?;
+    let result = read();
+
+    verify_read_lock(&path, lock.as_ref())?;
+    if let Some(lock) = &lock {
+        let current = fs::symlink_metadata(path.join(".mcbtodo-vault.lock")).ok();
+        if !current
+            .is_some_and(|m| m.is_file() && Some(identity(m)) == lock.metadata().ok().map(identity))
+        {
+            return Err(ProjectionError::new(
+                codes::UNSTABLE_VAULT,
+                "Vault lock changed during cached read",
+            ));
+        }
+    }
+    crate::persistence::require_settled(&path).map_err(classify_vault_load_error)?;
+    if read_optional_vault_id(&path)? != id
+        || fs::metadata(root).ok().map(identity) != Some(identity(directory))
+    {
+        return Err(ProjectionError::new(
+            codes::UNSTABLE_VAULT,
+            "Vault identity changed during cached read",
+        ));
+    }
+    Ok(result)
+}
+
+pub(super) fn read_vault_id_from(root: &Path) -> Result<String, ProjectionError> {
     read_optional_vault_id(root)?.ok_or_else(|| {
         ProjectionError::new(
             codes::MISSING_VAULT_ID,
@@ -597,7 +728,14 @@ fn read_vault_id_from(root: &Path) -> Result<String, ProjectionError> {
     })
 }
 
-fn read_optional_vault_id(root: &Path) -> Result<Option<String>, ProjectionError> {
+pub(super) fn read_optional_vault_id(root: &Path) -> Result<Option<String>, ProjectionError> {
+    inspect_vault_id(root, &mut None)
+}
+
+pub(super) fn inspect_vault_id(
+    root: &Path,
+    declared_schema: &mut Option<String>,
+) -> Result<Option<String>, ProjectionError> {
     let path = root.join(VAULT_METADATA_FILE);
     let metadata = match fs::symlink_metadata(&path) {
         Ok(metadata) => metadata,
@@ -646,6 +784,7 @@ fn read_optional_vault_id(root: &Path) -> Result<Option<String>, ProjectionError
             format!("invalid Vault metadata file {}: {error}", path.display()),
         )
     })?;
+    *declared_schema = Some(metadata.schema.clone());
     if metadata.schema != VAULT_METADATA_SCHEMA {
         return Err(ProjectionError::new(
             codes::INVALID_VAULT_ID,
@@ -673,7 +812,35 @@ fn canonical_uuid(value: &str) -> Option<Id> {
     (parsed.to_string() == value).then_some(parsed)
 }
 
-fn acquire_existing_read_lock(root: &Path) -> Result<Option<File>, ProjectionError> {
+// A writer may have created the first lock while an unlocked reader was
+// scanning. Never wait for it while holding a session mutex.
+pub(super) fn verify_read_lock(root: &Path, lock: Option<&File>) -> Result<(), ProjectionError> {
+    if lock.is_none() {
+        let path = root.join(".mcbtodo-vault.lock");
+        match fs::symlink_metadata(&path) {
+            Err(e) if e.kind() == io::ErrorKind::NotFound => {}
+            _ => {
+                return Err(ProjectionError::new(
+                    codes::UNSTABLE_VAULT,
+                    "Vault lock appeared during capture",
+                ));
+            }
+        }
+    }
+    Ok(())
+}
+
+pub(super) fn acquire_existing_read_lock(root: &Path) -> Result<Option<File>, ProjectionError> {
+    read_lock(root, true)
+}
+
+pub(super) fn read_lock(root: &Path, wait: bool) -> Result<Option<File>, ProjectionError> {
+    let lock = existing_lock(root, wait)?;
+    crate::persistence::require_settled(root).map_err(classify_vault_load_error)?;
+    Ok(lock)
+}
+
+fn existing_lock(root: &Path, wait: bool) -> Result<Option<File>, ProjectionError> {
     let path = root.join(".mcbtodo-vault.lock");
     let metadata = match fs::symlink_metadata(&path) {
         Ok(metadata) => metadata,
@@ -705,37 +872,27 @@ fn acquire_existing_read_lock(root: &Path) -> Result<Option<File>, ProjectionErr
             ));
         }
     };
-    file.lock_shared().map_err(|error| {
+    if wait {
+        file.lock_shared()
+    } else {
+        file.try_lock_shared().map_err(io::Error::from)
+    }
+    .map_err(|error| {
         ProjectionError::io(codes::VAULT_LOCK_FAILED, "locking Vault", &path, error)
     })?;
     Ok(Some(file))
 }
 
-fn load_stable_vault(root: &Path, timezone: Tz) -> Result<Vault, ProjectionError> {
-    load_stable_with(
-        root,
-        timezone,
-        STABLE_ATTEMPTS,
-        STABLE_RETRY_DELAY,
-        Vault::load,
-    )
-}
-
-fn load_stable_with(
-    root: &Path,
-    timezone: Tz,
+pub(super) fn load_stable_with(
     attempts: usize,
     delay: Duration,
-    mut load: impl FnMut(&Path, Tz) -> Result<Vault>,
-) -> Result<Vault, ProjectionError> {
+    mut scan: impl FnMut() -> Result<coverage::Input>,
+) -> Result<coverage::Input, ProjectionError> {
     let attempts = attempts.max(1);
     for attempt in 0..attempts {
-        let before = load(root, timezone).map_err(classify_vault_load_error)?;
-        if !delay.is_zero() {
-            std::thread::sleep(delay);
-        }
-        let after = load(root, timezone).map_err(classify_vault_load_error)?;
-        if before.has_same_documents(&after) {
+        let before = scan().map_err(classify_vault_load_error)?;
+        let after = scan().map_err(classify_vault_load_error)?;
+        if before == after {
             return Ok(after);
         }
         if attempt + 1 < attempts && !delay.is_zero() {
@@ -750,7 +907,7 @@ fn load_stable_with(
     ))
 }
 
-fn classify_vault_load_error(error: anyhow::Error) -> ProjectionError {
+pub(super) fn classify_vault_load_error(error: anyhow::Error) -> ProjectionError {
     for cause in error.chain() {
         if let Some(graph) = cause.downcast_ref::<GraphError>() {
             let code = match graph {
@@ -774,18 +931,13 @@ fn classify_vault_load_error(error: anyhow::Error) -> ProjectionError {
     ProjectionError::new(code, format!("invalid Vault: {text}"))
 }
 
-fn build_records<'a>(
-    root: &Path,
-    vault: &'a Vault,
-) -> Result<(Vec<SourceEntry>, Vec<Record<'a>>), ProjectionError> {
-    let mut sources = Vec::new();
-    let mut records = Vec::new();
+fn build_records(vault: &Vault) -> Result<Vec<Record<'_>>, ProjectionError> {
+    let mut records = Vec::with_capacity(vault.revisions.len());
 
     for (&id, document) in &vault.projects {
-        sources.push(source_entry(root, vault, id, &document.path)?);
         records.push(Record {
             kind: KIND_PROJECT,
-            id: id.to_string(),
+            id,
             attributes: Attributes::Project(ProjectAttributes {
                 status: &document.data.status,
                 active_period: document.data.active_period,
@@ -797,22 +949,21 @@ fn build_records<'a>(
     }
 
     for (&id, document) in &vault.tasks {
-        sources.push(source_entry(root, vault, id, &document.path)?);
         let mut refs = vec![Ref {
             rel: "project",
             target_kind: KIND_PROJECT,
-            target_id: document.data.project_id.to_string(),
+            target_id: document.data.project_id,
         }];
         if let Some(occurrence) = document.data.occurrence {
             refs.push(Ref {
                 rel: "template",
                 target_kind: KIND_TASK,
-                target_id: occurrence.template_id.to_string(),
+                target_id: occurrence.template_id,
             });
         }
         records.push(Record {
             kind: KIND_TASK,
-            id: id.to_string(),
+            id,
             attributes: Attributes::Task(TaskAttributes {
                 status: &document.data.status,
                 priority: &document.data.priority,
@@ -825,27 +976,26 @@ fn build_records<'a>(
     }
 
     for (&id, document) in &vault.units {
-        sources.push(source_entry(root, vault, id, &document.path)?);
         let mut refs = vec![
             Ref {
                 rel: "project",
                 target_kind: KIND_PROJECT,
-                target_id: document.data.project_id.to_string(),
+                target_id: document.data.project_id,
             },
             Ref {
                 rel: "parent_task",
                 target_kind: KIND_TASK,
-                target_id: document.data.parent_task_id.to_string(),
+                target_id: document.data.parent_task_id,
             },
         ];
         refs.extend(document.data.depends_on.iter().map(|&dependency| Ref {
             rel: "depends_on",
             target_kind: KIND_WORK_UNIT,
-            target_id: dependency.to_string(),
+            target_id: dependency,
         }));
         records.push(Record {
             kind: KIND_WORK_UNIT,
-            id: id.to_string(),
+            id,
             attributes: Attributes::WorkUnit(WorkUnitAttributes {
                 status: &document.data.status,
                 priority: &document.data.priority,
@@ -864,10 +1014,9 @@ fn build_records<'a>(
     }
 
     for (&id, document) in &vault.events {
-        sources.push(source_entry(root, vault, id, &document.path)?);
         records.push(Record {
             kind: KIND_CALENDAR_EVENT,
-            id: id.to_string(),
+            id,
             attributes: Attributes::CalendarEvent(CalendarEventAttributes {
                 when: document.data.when,
                 availability: document.data.availability,
@@ -878,7 +1027,6 @@ fn build_records<'a>(
     }
 
     for (&id, document) in &vault.reminders {
-        sources.push(source_entry(root, vault, id, &document.path)?);
         let mut refs = Vec::new();
         if let Some(target_id) = document.data.target_id {
             let target_kind = if vault.tasks.contains_key(&target_id) {
@@ -894,12 +1042,12 @@ fn build_records<'a>(
             refs.push(Ref {
                 rel: "target",
                 target_kind,
-                target_id: target_id.to_string(),
+                target_id,
             });
         }
         records.push(Record {
             kind: KIND_REMINDER,
-            id: id.to_string(),
+            id,
             attributes: Attributes::Reminder(ReminderAttributes {
                 schedule: document.data.schedule,
             }),
@@ -908,7 +1056,6 @@ fn build_records<'a>(
     }
 
     for (&id, document) in &vault.inbox {
-        sources.push(source_entry(root, vault, id, &document.path)?);
         let refs = document
             .data
             .project_id
@@ -916,13 +1063,13 @@ fn build_records<'a>(
                 vec![Ref {
                     rel: "project",
                     target_kind: KIND_PROJECT,
-                    target_id: project_id.to_string(),
+                    target_id: project_id,
                 }]
             })
             .unwrap_or_default();
         records.push(Record {
             kind: KIND_INBOX_ENTRY,
-            id: id.to_string(),
+            id,
             attributes: Attributes::InboxEntry(InboxEntryAttributes {
                 captured_at: document.data.captured_at,
                 tags: &document.data.tags,
@@ -931,27 +1078,76 @@ fn build_records<'a>(
         });
     }
 
-    sources.sort_by(|left, right| left.path.cmp(&right.path));
     records.sort_by(|left, right| left.sort_key().cmp(&right.sort_key()));
-    Ok((sources, records))
+    Ok(records)
 }
 
-fn source_entry(
+// The bytes for a row are already in records_bytes. Keep only its range,
+// source metadata and a shared reference to the exact Markdown revision.
+type RowIndex = BTreeMap<Id, EncodedRow>;
+
+#[derive(Debug)]
+struct EncodedRow {
+    revision: crate::Revision,
+    source: SourceEntry,
+    range: std::ops::Range<usize>,
+    reminder_target_kind: Option<&'static str>,
+}
+
+fn encode_records(
     root: &Path,
     vault: &Vault,
-    id: Id,
-    path: &Path,
-) -> Result<SourceEntry, ProjectionError> {
-    let revision = vault.revision(id).ok_or_else(|| {
-        ProjectionError::new(
-            codes::INVALID_VAULT_DOCUMENT,
-            format!("document {id} has no captured revision"),
-        )
-    })?;
-    Ok(SourceEntry {
-        path: relative_source_path(root, path)?,
-        sha256: revision.digest(),
-    })
+    records: &[Record<'_>],
+    rows: &mut RowIndex,
+    previous: &[u8],
+    timings: &mut CaptureTimings,
+) -> Result<(Vec<u8>, Vec<Id>), ProjectionError> {
+    let mut touched_units = Vec::new();
+    let mut bytes = Vec::with_capacity(previous.len());
+    rows.retain(|id, _| vault.revisions.contains_key(id));
+    for record in records {
+        let id = record.id;
+        let start = bytes.len();
+        let revision = &vault.revisions[&id];
+        let path = vault.source(id).expect("validated document");
+        // The reminder's target kind is determined by another document.
+        let reminder_target_kind = if record.kind == KIND_REMINDER {
+            record.refs.first().map(|r| r.target_kind)
+        } else {
+            None
+        };
+        if let Some(row) = rows.get_mut(&id)
+            && row.revision == *revision
+            && row.reminder_target_kind == reminder_target_kind
+            && path
+                .strip_prefix(root)
+                .is_ok_and(|relative| relative == Path::new(&row.source.path))
+        {
+            bytes.extend_from_slice(&previous[row.range.clone()]);
+            row.range = start..bytes.len();
+            continue;
+        }
+        serde_json::to_writer(&mut bytes, record)
+            .map_err(|error| ProjectionError::new(codes::INVALID_RECORD, error.to_string()))?;
+        bytes.push(b'\n');
+        timings.encoded += 1;
+        if record.kind == KIND_WORK_UNIT {
+            touched_units.push(id);
+        }
+        rows.insert(
+            id,
+            EncodedRow {
+                revision: revision.clone(),
+                source: SourceEntry {
+                    path: relative_source_path(root, path)?,
+                    sha256: revision.digest(),
+                },
+                range: start..bytes.len(),
+                reminder_target_kind,
+            },
+        );
+    }
+    Ok((bytes, touched_units))
 }
 
 fn relative_source_path(root: &Path, path: &Path) -> Result<String, ProjectionError> {
@@ -992,15 +1188,10 @@ fn relative_source_path(root: &Path, path: &Path) -> Result<String, ProjectionEr
 }
 
 fn validate_records(records: &[Record<'_>]) -> Result<(), ProjectionError> {
-    let mut kinds_by_id = BTreeMap::<String, &'static str>::new();
+    // IDs are typed UUIDs. Serde writes canonical lowercase hyphenated text.
+    let mut kinds_by_id = BTreeMap::new();
     for record in records {
-        if canonical_uuid(&record.id).is_none() {
-            return Err(ProjectionError::new(
-                codes::INVALID_RECORD,
-                format!("record {} has a non-canonical UUID", record.id),
-            ));
-        }
-        if let Some(first_kind) = kinds_by_id.insert(record.id.clone(), record.kind) {
+        if let Some(first_kind) = kinds_by_id.insert(record.id, record.kind) {
             return Err(ProjectionError::new(
                 codes::DUPLICATE_EXTERNAL_ID,
                 format!(
@@ -1012,15 +1203,6 @@ fn validate_records(records: &[Record<'_>]) -> Result<(), ProjectionError> {
     }
     for record in records {
         for reference in &record.refs {
-            if canonical_uuid(&reference.target_id).is_none() {
-                return Err(ProjectionError::new(
-                    codes::INVALID_REFERENCE,
-                    format!(
-                        "{} {} has a non-canonical ref target UUID {}",
-                        record.kind, record.id, reference.target_id
-                    ),
-                ));
-            }
             match kinds_by_id.get(&reference.target_id) {
                 None => {
                     return Err(ProjectionError::new(
@@ -1054,16 +1236,6 @@ fn validate_records(records: &[Record<'_>]) -> Result<(), ProjectionError> {
         }
     }
     Ok(())
-}
-
-fn serialize_records(records: &[Record<'_>]) -> Result<Vec<u8>, ProjectionError> {
-    let mut bytes = Vec::new();
-    for record in records {
-        serde_json::to_writer(&mut bytes, record)
-            .map_err(|error| ProjectionError::new(codes::INVALID_RECORD, error.to_string()))?;
-        bytes.push(b'\n');
-    }
-    Ok(bytes)
 }
 
 fn publish_snapshot(output: &Path, manifest: &[u8], records: &[u8]) -> Result<(), ProjectionError> {
@@ -1407,11 +1579,9 @@ mod tests {
         let task_path = root.path().join("projects/demo/tasks/task.md");
         let mut calls = 0;
         let vault = load_stable_with(
-            root.path(),
-            chrono_tz::UTC,
             3,
             Duration::ZERO,
-            |path, timezone| {
+            || {
                 calls += 1;
                 if calls == 2 {
                     fs::write(
@@ -1420,10 +1590,13 @@ mod tests {
                     )
                     .unwrap();
                 }
-                Vault::load(path, timezone)
+                coverage::scan(root.path(),&mut CaptureTimings::default())
             },
         )
         .unwrap();
+        let vault = vault
+            .parse(chrono_tz::UTC, None, &mut CaptureTimings::default())
+            .unwrap();
         assert_eq!(calls, 4);
         let task_id: Id = "20000000-0000-4000-8000-000000000001".parse().unwrap();
         let task = vault
@@ -1439,11 +1612,9 @@ mod tests {
         let task_path = root.path().join("projects/demo/tasks/task.md");
         let mut calls = 0;
         let error = load_stable_with(
-            root.path(),
-            chrono_tz::UTC,
             3,
             Duration::ZERO,
-            |path, timezone| {
+            || {
                 calls += 1;
                 let status = if calls % 2 == 0 { "todo" } else { "in_progress" };
                 fs::write(
@@ -1453,7 +1624,7 @@ mod tests {
                     ),
                 )
                 .unwrap();
-                Vault::load(path, timezone)
+                coverage::scan(root.path(),&mut CaptureTimings::default())
             },
         )
         .unwrap_err();
@@ -1475,6 +1646,7 @@ mod tests {
             .open(&lock_path)
             .unwrap();
         writer.lock().unwrap();
+        assert!(verify_read_lock(root.path(), None).is_err());
         let (send, receive) = mpsc::channel();
         let path = root.path().to_path_buf();
         let reader = thread::spawn(move || {
@@ -1501,5 +1673,57 @@ mod tests {
         let other = initialize_vault_id(second.path()).unwrap();
         assert_ne!(other.vault_id, initiated.vault_id);
         assert_eq!(read_vault_id(first.path()).unwrap(), initiated.vault_id);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn cached_read_requires_a_settled_vault_and_an_uncontended_lock() -> Result<()> {
+        let dir = fixture_vault();
+        let root = dir.path();
+        let lock = root.join(".mcbtodo-vault.lock");
+        let pending = root.join(crate::persistence::PLAN_FILE);
+        assert_eq!(with_settled_read(root, || 42)?, 42);
+        assert!(!lock.exists());
+        let writer = File::create(&lock)?;
+        writer.lock()?;
+        let busy = with_settled_read(root, || panic!("writer active"));
+        assert_eq!(busy.unwrap_err().code(), codes::VAULT_LOCK_FAILED);
+        writer.unlock()?;
+        with_settled_read(root, || assert!(writer.try_lock().is_err()))?;
+        let changed = with_settled_read(root, || fs::write(&pending, "pending").unwrap());
+        assert!(changed.is_err());
+        assert!(with_settled_read(root, || panic!("pending publication")).is_err());
+        Ok(())
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn cached_read_rejects_lock_replacement_and_identity_changes() -> Result<()> {
+        let dir = fixture_vault();
+        let root = dir.path();
+        let lock = root.join(".mcbtodo-vault.lock");
+        let first = with_settled_read(root, || fs::write(&lock, "").unwrap());
+        assert_eq!(first.unwrap_err().code(), codes::UNSTABLE_VAULT);
+        let replaced = with_settled_read(root, || {
+            fs::remove_file(&lock).unwrap();
+            fs::write(&lock, "").unwrap();
+        });
+        assert_eq!(replaced.unwrap_err().code(), codes::UNSTABLE_VAULT);
+        initialize_vault_id(root)?;
+        let deleted = with_settled_read(root, || {
+            fs::remove_file(root.join(VAULT_METADATA_FILE)).unwrap();
+        });
+        assert_eq!(deleted.unwrap_err().code(), codes::UNSTABLE_VAULT);
+        fs::remove_file(&lock)?;
+        let other = fixture_vault();
+        let aliases = tempfile::tempdir()?;
+        let alias = aliases.path().join("current");
+        std::os::unix::fs::symlink(root, &alias)?;
+        let moved = with_settled_read(&alias, || {
+            fs::remove_file(&alias).unwrap();
+            std::os::unix::fs::symlink(other.path(), &alias).unwrap();
+        });
+        assert_eq!(moved.unwrap_err().code(), codes::UNSTABLE_VAULT);
+        Ok(())
     }
 }

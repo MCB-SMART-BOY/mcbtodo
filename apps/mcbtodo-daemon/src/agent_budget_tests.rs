@@ -99,6 +99,8 @@ impl Fixture {
     }
 
     fn open_with_slots(&self, slots: u8) -> Result<Runtime> {
+        let mut options = crate::TEST_OPTIONS;
+        options.worker_slots = slots;
         Runtime::new(
             &self.paths.state_dir(),
             self.paths.clone(),
@@ -106,7 +108,7 @@ impl Fixture {
                 &self.paths.workflow_database_path(),
             )?,
             crate::worker_process::LinuxWorkerLauncher,
-            slots,
+            options,
         )
     }
 

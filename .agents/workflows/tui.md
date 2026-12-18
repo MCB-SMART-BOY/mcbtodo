@@ -1,5 +1,11 @@
 # TUI Design and Verification Workflow
 
+For [shared plans](../../docs/day-plans.md), run `bash crates/tui/smoke-daily.sh --workbench`. Check narrow review, external changes and switching between work and a specific time block. Compare the desktop sequence in `bash gui/smoke-x11.sh --plan`.
+
+For [next-day work](../../docs/resume.md), replay
+`bash crates/tui/smoke-daily.sh --resume`. For date tracking, compare live
+and fixed days using `bash scripts/smoke-midnight.sh` with both clients on PATH.
+
 Use this workflow when changing TUI rendering, screen state, keymaps, layout,
 theme, status messages, dialogs, or terminal compatibility. Preserve current
 business and interaction semantics while separating presentation from data and
@@ -23,7 +29,7 @@ both inputs carry the same selected dates or Project identity and revision.
 
 Keep domain identity and occurrence identity distinct. A repeated calendar row
 must retain the selected object and occurrence date/time. Shared screen data may
-serve future GUI or web clients, while terminal coordinates and Ratatui styles
+serve the desktop inspector or future web clients, while terminal coordinates and Ratatui styles
 remain presentation details.
 
 For a form backed by the daemon or an explicit local Vault, open it with
@@ -296,7 +302,22 @@ Check that global search can find a document by title and source path from the
 same response and focus it in Outline even when the local snapshot lacks it.
 Check the startup hint and Esc dismissal when the service is offline.
 
+For the default daemon, verify [versioned views](../../docs/vault-views.md)
+through the real session. Check that the picker and Outline share rows, that
+stale asynchronous responses are discarded, and that a failed or partial
+reply leaves the last complete version available for retry. Test explicit
+reload, date and timezone changes, and manual recovery after a missed event.
+For [structural patches](../../docs/vault-plans.md), check insertion, removal,
+reparenting, rename, shifted rows and a stale UUID at the old index.
+Reapply the retained transition from another client and compare a fresh view.
+
 ## Verification
+
+Exercise [dependency navigation](../../docs/tui-daily.md) with a pending
+lookup, narrow terminal and changed blocker. For shared client changes,
+check the separate [desktop window](../../docs/gui-daily.md) with the
+same Daemon and a private temporary home. Check that returning to the agenda
+restores the selected occurrence. Compare auto-refresh after a batch with R.
 
 Run focused TUI tests and the complete workspace checks.
 

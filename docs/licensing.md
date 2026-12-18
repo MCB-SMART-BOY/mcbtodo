@@ -35,17 +35,29 @@ repository for its PTY smoke tests. Cargo records `vte` (Apache-2.0 OR MIT)
 and `arrayvec` (MIT OR Apache-2.0) as transitive dependencies. The distributed
 application binaries do not use this parser.
 
-The `mcbtodo-meros-adapter` crate depends on `meros-core` 0.3.0 (pinned
-exactly as `=0.3.0`) and 15 transitive `meros-*` crates from crates.io; all
-declare `MIT OR Apache-2.0`. It is enabled behind the optional `meros-graph`
-feature (default on for `mcbtodo-application`, `mcbtodo` and
-`mcbtodo-daemon`), so release binaries link Meros on the Daemon WorkUnit
-graph query path. mcbtodo takes the Apache-2.0
-option, keeps the root Apache-2.0 license text, and records
-package/version/license attribution in
-[third-party notices](third-party-notices.md) and release reviews. The
-published Meros 0.3.0 crate archives inspected on 2026-12-15 contain no
-`LICENSE`, `NOTICE` or copyright header; no upstream NOTICE text is required
-to be copied, but the missing upstream license file is tracked in the [Meros
-integration assessment](meros-integration.md). See the third-party notice for
-attribution requirements when distributing binaries that link the adapter.
+The [parse cache dependencies](third-party-notices.md#vault-parse-cache) use the Apache-2.0 option. Check their locked versions with the Vault package before release.
+
+## Meros release inputs
+
+`mcbtodo-meros-adapter` uses the `meros` facade with its `runtime` feature.
+The application, CLI and Daemon enable `meros-graph` by default. The
+[third-party notices](third-party-notices.md) record the Meros packages and
+the Apache-2.0 license option used by mcbtodo.
+
+Workspace builds resolve the adjacent checkout at `../meros/crates/meros`.
+Cargo.lock records local package versions without a Git revision or checksum.
+Record the Meros commit alongside the mcbtodo commit in release evidence.
+Release preparation reuses the Meros revision from package validation for
+both Linux binary builds.
+
+Development CI checks the file list and license for every publishable crate
+and builds archives for crates independent of Meros. Release preparation
+still builds all extracted archives and runs the publication dry run. Cargo
+removes local paths when packaging, so these steps require a compatible
+registry release of `meros` with `runtime`. Check the published dependencies
+and their notices again before distribution.
+
+The tagged mcbtodo source archive omits the sibling checkout. A standalone
+source build, including the AUR and Nix recipes, also needs a release
+manifest and lockfile resolving the published facade or a matching Meros
+source tree supplied at the sibling path.

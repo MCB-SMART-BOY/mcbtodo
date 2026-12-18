@@ -80,6 +80,8 @@ snapshot-dir/
 
 `sources` 只包含被投影的六类 Vault 文档（`projects/*/project.md`、`projects/*/tasks/*.md`、`projects/*/units/*.md`、`calendar/*.md`、`reminders/*.md`、`inbox/*.md`），不包含锁文件、身份元数据、SQLite 文件、正文之外的临时文件或非 Markdown 文件。
 
+每类来源路径数必须与对应 kind 的记录数相同。消费端对非法来源路径和数量不符的清单报告 `invalid_manifest`。v1 未声明路径与 UUID 的逐条对应关系。若生产端同时漏掉源和记录，消费端无法仅凭清单发现，必须在遍历 Vault 时拒绝不完整输入。
+
 `source.sha256` 是逐文档摘要，仅用于来源核对；它不是 Vault 全局 revision，也不是 Meros Revision。
 
 ### 3.2 记录
@@ -108,7 +110,7 @@ Vault 身份显式持久化在 Vault 根目录的独立元数据文件 `.mcbtodo
 规则：
 
 - `vault_id` 是随机生成的 UUID（每次显式初始化生成），**不根据 Vault 绝对路径、设备或目录名生成**，因此移动 Vault 后身份不变；
-- 仅通过显式初始化入口创建（CLI `mcbtodo projection init-vault-id`）；创建时使用同目录临时文件、同步和 no-replace 原子发布；
+- 仅通过显式初始化入口创建（CLI `mcbtodo projection init-vault-id`）；初始化时获取 Vault 独占写锁，必要时创建锁文件。创建身份时使用同目录临时文件、同步和 no-replace 原子发布。
 - 已存在且有效的元数据文件不被覆盖；已存在但格式、schema、字段或 UUID 非法时拒绝；
 - 只读导出读取该文件；文件缺失时导出失败（诊断码 `missing_vault_id`），**绝不自动创建**该文件或任何其他 Vault 文件；
 - Vault 元数据文件不是业务文档，不进入 `sources` 或记录。
@@ -250,9 +252,9 @@ CLI 错误输出包含诊断码；例如 `mcbtodo: dangling_ref: ...`。
 ## 10. 导出流程、锁与原子发布
 
 1. 解析并规范化 Vault 根目录；读取 `.mcbtodo-vault.json`，缺失或非法立即失败，不创建任何文件。输出路径同样规范化（包括尚不存在的目标与符号链接）后必须位于 Vault 之外且不得是 Vault 的祖先目录；等于、位于或包含 Vault 根目录时以 `invalid_snapshot_target` 拒绝，不创建或替换任何目录。
-2. 若 Vault 根已存在 `.mcbtodo-vault.lock`，只读打开并获取共享锁（协作读取）；**不创建锁文件**，不打开或写入 `.mcbtodo-events.sqlite3`。
-3. 读取 Vault 快照并复用 Vault 既有 YAML、领域校验和引用/DAG 校验；读取前后各加载一次并比较文件集合与逐文档内容摘要；变化时最多重试 3 次（每次双重读取间隔 5ms），仍不稳定则失败并返回 `unstable_vault`。
-4. 按第 5 节映射记录，按第 6 节计算 `snapshot_id`；导出器自身再校验 UUID 规范小写、全局唯一和引用完整性。
+2. 若 Vault 根已存在 `.mcbtodo-vault.lock`，只读打开并获取共享锁（协作读取）；**不创建锁文件**，不打开或写入 `.mcbtodo-events.sqlite3`。如有 `.mcbtodo-plan.pending` 则停止捕获，先在原库执行 `vault recover-plan`。若捕获期间首次出现锁文件，丢弃该次结果。
+3. 执行[完整覆盖检查](../vault-standard.md)，连续两次核对业务路径集合、原始字节与根身份。两次扫描不一致时等 5 ms 再试，总计最多三组双读。持续不稳定或首尾身份变化返回 `unstable_vault`。遇到无效或不完整的输入直接失败。对稳定输入执行 YAML、领域、全库引用和 DAG 校验。可复用逐字节相同的文档，复用范围受根路径、身份和时区约束。
+4. 按第 5 节映射记录，按第 6 节计算 `snapshot_id`。导出器用 UUID 类型生成小写规范文本，再校验全局唯一和引用完整性。
 5. 在输出目标的同父目录临时目录中写入 `manifest.json` 和 `records.ndjson`，逐文件同步并同步临时目录；目标不存在时以 no-replace 重命名原子发布。目标已存在且为目录时，Linux/Android/Apple 使用原子目录交换替换并清理旧目录；其他平台先把旧目录重命名为同父目录备份，再把暂存目录重命名到目标，成功后删除备份，任一步失败恢复旧快照（若恢复本身也失败，旧快照保留在备份路径并在错误中报告）。任何失败都不会留下半成品或破坏旧快照。
 6. 导出过程不写 Vault 业务文档、锁文件、SQLite 或任何 Vault 内文件；除显式初始化元数据外，Vault 文件集合和字节保持不变。
 

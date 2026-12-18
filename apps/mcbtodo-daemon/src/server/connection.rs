@@ -10,6 +10,7 @@ use std::{
     time::{Duration, Instant},
 };
 
+use crate::runtime::views::Reply;
 use mcbtodo_platform::local_transport::UnixSocketConnection;
 use mcbtodo_ports::transport::{LocalConnection, LocalPeer};
 use mcbtodo_protocol::{ErrorCode, ProtocolError, Request, Response, wire};
@@ -21,7 +22,7 @@ const TRANSFER_TIMEOUT: Duration = Duration::from_secs(1);
 pub(super) struct Connection {
     wake: UnixStream,
     request: Receiver<Request>,
-    reply: SyncSender<Response>,
+    reply: Responder,
     cancelled: Arc<AtomicBool>,
 }
 
@@ -53,7 +54,7 @@ impl Connection {
         Ok(Self {
             wake,
             request,
-            reply,
+            reply: Responder(reply),
             cancelled,
         })
     }
@@ -82,9 +83,21 @@ impl Connection {
         }
     }
 
-    pub fn reply(&self, response: Response) {
-        // The lane sends one request and therefore has room for its only reply.
-        let _ = self.reply.try_send(response);
+    pub fn responder(&self) -> Responder {
+        self.reply.clone()
+    }
+}
+
+#[derive(Clone)]
+pub(super) struct Responder(SyncSender<Reply>);
+impl Responder {
+    #[cfg(all(test, feature = "meros-graph"))]
+    pub(super) fn channel() -> (Self, Receiver<Reply>) {
+        let (tx, rx) = mpsc::sync_channel(1);
+        (Self(tx), rx)
+    }
+    pub fn send(self, reply: Reply) {
+        let _ = self.0.try_send(reply);
     }
 }
 
@@ -98,7 +111,7 @@ fn exchange(
     socket: UnixStream,
     mut notifier: UnixStream,
     send_request: SyncSender<Request>,
-    receive_reply: Receiver<Response>,
+    receive_reply: Receiver<Reply>,
     read_deadline: Instant,
     cancelled: &AtomicBool,
 ) {
@@ -118,7 +131,27 @@ fn exchange(
             let Ok(response) = receive_reply.recv() else {
                 return;
             };
-            response
+            match response {
+                Reply::One(response) => response,
+                #[cfg(feature = "meros-graph")]
+                Reply::Shared(frames) => {
+                    let Ok(bytes) = frames.bytes() else {
+                        let _ = wire::write(
+                            &mut stream,
+                            &Response::Error {
+                                code: ErrorCode::Internal,
+                                message: "could not encode Vault views".into(),
+                            },
+                        );
+                        return;
+                    };
+                    stream.set_deadline(Instant::now() + TRANSFER_TIMEOUT);
+                    if let Err(err) = stream.write_all(bytes) {
+                        eprintln!("mcbtodo-daemon: sending shared response: {err}");
+                    }
+                    return;
+                }
+            }
         }
         Err(ProtocolError::Io(_)) => return,
         Err(error) => Response::Error {
@@ -132,9 +165,14 @@ fn exchange(
     };
     stream.set_deadline(Instant::now() + TRANSFER_TIMEOUT);
     let result = match response {
+        Response::Daily(page) => wire::write_daily(&mut stream, page),
+        edited @ (Response::Edited(_) | Response::Planning(_)) => wire::write_reply(&mut stream,edited),
+        Response::Done(receipt) => wire::write_done(&mut stream, receipt),
+        Response::DoneBatch(receipt) => wire::write_done_batch(&mut stream, receipt),
         Response::Outline { items, .. } => wire::write_outline(&mut stream, items),
         Response::Inbox { items, .. } => wire::write_inbox(&mut stream, items),
         Response::WorkUnitGraph { items, .. } => wire::write_work_unit_graph(&mut stream, items),
+        Response::Views { base, version, rows, .. } => wire::write_views(&mut stream, base, version, rows),
         // The encoder checks size before writing any bytes.
         response @ (Response::Calendar { .. } | Response::WorkUnitDependencyPreview(_)) => match wire::write(&mut stream, &response) {
             Err(ProtocolError::FrameSize(_)) => wire::write(
@@ -154,4 +192,42 @@ fn exchange(
     if let Err(error) = result {
         eprintln!("mcbtodo-daemon: sending response: {error}");
     }
+}
+
+#[test]
+fn views_response_can_span_frames_on_a_single_connection() -> anyhow::Result<()> {
+    use chrono::NaiveDate;
+    use mcbtodo_domain::{
+        CalendarItem, CalendarKind, Id, Occurrence,
+        time::{DateSpan, Deadline},
+    };
+    use mcbtodo_protocol::{ViewCache, ViewRow};
+
+    let (server, mut client) = UnixStream::pair()?;
+    let mut connection = Connection::start(server)?;
+    let day = NaiveDate::from_ymd_opt(2026, 12, 17).unwrap();
+    let mut cache = ViewCache::default();
+    let request = cache.request("UTC", DateSpan::new(day, day)?);
+    wire::write(&mut client, &request)?;
+    assert!(matches!(connection.event()?, ConnectionEvent::Request(r) if r == request));
+    let entry = |id| {
+        ViewRow::Calendar(CalendarItem {
+            id: Id::from_u128(id),
+            title: "a".repeat(36_000),
+            busy: false,
+            kind: CalendarKind::Deadline,
+            occurrence: Occurrence::Deadline(Deadline::Date { value: day }),
+        })
+    };
+    connection.responder().send(Reply::One(Response::Views {
+        base: None,
+        version: Id::from_u128(10),
+        rows: vec![ViewRow::CalendarClear, entry(1), entry(2)],
+        more: false,
+    }));
+    cache.apply(&request, wire::read_views(&mut client)?)?;
+    assert_eq!(cache.calendar().len(), 2);
+    assert_eq!(cache.calendar()[1].id, Id::from_u128(2));
+    assert!(matches!(connection.event()?, ConnectionEvent::Finished));
+    Ok(())
 }

@@ -1,5 +1,6 @@
 [package]
 name = "mcbtodo"
+default-run = "mcbtodo"
 repository.workspace = true
 version.workspace = true
 edition.workspace = true
@@ -48,3 +49,11 @@ rustix = { workspace = true, features = ["fs", "process"] }
 [target.'cfg(unix)'.dev-dependencies]
 mcbtodo-ports.workspace = true
 rusqlite.workspace = true
+
+[[example]]
+name = "vault_stages"
+required-features = ["meros-graph"]
+
+[[example]]
+name = "vault_views"
+required-features = ["meros-graph"]

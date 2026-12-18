@@ -22,7 +22,157 @@ use mcbtodo_protocol::{
 };
 use mcbtodo_workflow::run::RunSummary;
 
-pub use mcbtodo_protocol::VaultWatchStatus;
+pub use mcbtodo_protocol::{Edit, EditReceipt, VaultWatchStatus, ViewCache};
+
+use mcbtodo_domain::planning::{DayPlan, PlanRequest, PlanResponse, PlanSummary, Workbench};
+
+fn planning(paths: &WorkspacePaths, action: PlanRequest) -> Result<PlanResponse> {
+    match exchange(paths, Request::Planning { action })? {
+        Response::Planning(reply) => Ok(reply),
+        _ => bail!("Unexpected planning response. Check the plan before retrying."),
+    }
+}
+
+pub fn plan(paths: &WorkspacePaths, request: PlanRequest) -> Result<DayPlan> {
+    let expected = match &request {
+        PlanRequest::Show { id }
+        | PlanRequest::Revise { id, .. }
+        | PlanRequest::Apply { id, .. }
+        | PlanRequest::Undo { id, .. } => Some(*id),
+        _ => None,
+    };
+    match planning(paths, request)? {
+        PlanResponse::Plan(plan) if expected.is_none_or(|id| plan.id == id) => Ok(*plan),
+        _ => bail!("Unexpected plan. Check the plan before retrying."),
+    }
+}
+
+pub fn plans(paths: &WorkspacePaths) -> Result<Vec<PlanSummary>> {
+    match planning(paths, PlanRequest::List)? {
+        PlanResponse::Plans(plans) => Ok(plans),
+        _ => bail!("Expected plan list"),
+    }
+}
+
+pub fn workbench(paths: &WorkspacePaths, date: chrono::NaiveDate) -> Result<Workbench> {
+    match planning(paths, PlanRequest::Workbench { date })? {
+        PlanResponse::Workbench(board) if board.date == date => Ok(*board),
+        _ => bail!("Expected workbench for {date}"),
+    }
+}
+
+#[derive(Debug)]
+pub struct RemoteError {
+    pub code: ErrorCode,
+    pub message: String,
+}
+impl std::fmt::Display for RemoteError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "{:?}: {}", self.code, self.message)
+    }
+}
+impl std::error::Error for RemoteError {}
+impl RemoteError {
+    pub fn outcome_unknown(&self) -> bool {
+        matches!(self.code, ErrorCode::OutcomeUnknown | ErrorCode::Internal)
+    }
+}
+
+/// Validate the response once for every client, including the difference
+/// between a read-only preview and an acknowledged mutation.
+pub fn edit(paths: &WorkspacePaths, edit: Edit) -> Result<EditReceipt> {
+    let preview_undo = matches!(&edit, Edit::PreviewUndo { .. });
+    let is_undo = preview_undo || matches!(&edit, Edit::Undo { .. });
+    let removed = match &edit {
+        Edit::Unschedule { remove, .. } => Some(*remove),
+        _ => None,
+    };
+    let (target, day, block) = match &edit {
+        Edit::Rename { target, .. }
+        | Edit::Dependency { target, .. }
+        | Edit::Unschedule { target, .. }
+        | Edit::Undo { target, .. }
+        | Edit::PreviewUndo { target, .. }
+        | Edit::Reopen { target, .. } => (target.parse::<Id>().ok(), None, None),
+        Edit::Due { target, date, .. } => (target.parse::<Id>().ok(), *date, None),
+        Edit::Schedule {
+            target,
+            preview,
+            replace,
+            revision,
+            ..
+        } => (
+            target.parse::<Id>().ok(),
+            None,
+            Some((*preview, *replace, revision.clone())),
+        ),
+        _ => (None, None, None),
+    };
+    let Response::Edited(receipt) = exchange(paths, Request::Edit { edit })? else {
+        bail!("Unexpected edit response. Inspect before retrying.")
+    };
+    let valid = target.is_none_or(|id| id == receipt.id)
+        && day == receipt.date
+        && is_undo == receipt.undo.is_some()
+        && match block {
+            None => {
+                receipt.preview == preview_undo
+                    && (!preview_undo || !receipt.changed)
+                    && receipt.before == removed
+                    && receipt.after.is_none()
+                    && receipt.conflicts.is_empty()
+            }
+            Some((preview, old, revision)) => {
+                receipt.preview == preview
+                    && receipt.before == old
+                    && receipt.after.is_some()
+                    && (!preview
+                        || (!receipt.changed
+                            && revision.is_none_or(|r| r.eq_ignore_ascii_case(&receipt.revision))))
+            }
+        };
+    anyhow::ensure!(valid, "Inconsistent edit receipt. Inspect before retrying.");
+    Ok(*receipt)
+}
+
+pub fn preview_undo(
+    paths: &WorkspacePaths,
+    id: Id,
+    revision: String,
+) -> Result<mcbtodo_domain::UndoChange> {
+    let result = edit(
+        paths,
+        Edit::PreviewUndo {
+            target: id.to_string(),
+            revision: Some(revision.clone()),
+        },
+    )?;
+    anyhow::ensure!(
+        result.revision.eq_ignore_ascii_case(&revision),
+        "Undo preview has changed"
+    );
+    result.undo.map(|c| *c).context("Expected undo preview")
+}
+
+pub fn complete(
+    paths: &WorkspacePaths,
+    id: Id,
+    revision: String,
+) -> Result<mcbtodo_domain::DoneReceipt> {
+    match exchange(
+        paths,
+        Request::Done {
+            target: id.to_string(),
+            revision: Some(revision),
+        },
+    )? {
+        Response::Done(receipt) if receipt.id == id => Ok(*receipt),
+        _ => bail!("Unexpected completion response. Inspect before retrying."),
+    }
+}
+
+mod dependencies;
+pub use dependencies::{DependencyDetails, dependency_details, edit_target, resolve_work, review};
 
 #[derive(Debug, PartialEq, Eq)]
 pub enum TimerOperation {
@@ -239,6 +389,34 @@ pub fn vault_watch_status(paths: &WorkspacePaths) -> Result<VaultWatchStatus> {
     }
 }
 
+/// A background read can be discarded before touching the displayed cache.
+pub struct ViewUpdate(Request, Response);
+
+impl ViewUpdate {
+    pub fn apply(self, cache: &mut ViewCache) -> Result<()> {
+        Ok(cache.apply(&self.0, self.1)?)
+    }
+}
+
+pub fn fetch_views(paths: &WorkspacePaths, request: Request) -> Result<ViewUpdate> {
+    if !matches!(request, Request::Views { .. }) {
+        bail!("expected a views request");
+    }
+    let response = exchange(paths, request.clone())?;
+    Ok(ViewUpdate(request, response))
+}
+
+/// Publish all three projections together once the complete reply has been validated.
+pub fn views(
+    paths: &WorkspacePaths,
+    window: DateSpan,
+    timezone: Tz,
+    cache: &mut ViewCache,
+) -> Result<()> {
+    let request = cache.request(timezone.name(), window);
+    fetch_views(paths, request)?.apply(cache)
+}
+
 pub fn calendar(
     paths: &WorkspacePaths,
     window: DateSpan,
@@ -417,7 +595,7 @@ pub fn exchange(paths: &WorkspacePaths, operation: Request) -> Result<Response> 
         return exchange.context("Start mcbtodo-daemon and try again");
     }
     match exchange.with_context(|| format!("contacting mcbtodo-daemon at {}", socket.display()))? {
-        Response::Error { code, message } => bail!("{code:?}: {message}"),
+        Response::Error { code, message } => Err(RemoteError { code, message }.into()),
         response => Ok(response),
     }
 }
@@ -461,7 +639,7 @@ fn submit_write<T>(
             ..
         }) => Err(WriteFailure::StaleRevision),
         Ok(Response::Error {
-            code: ErrorCode::Internal,
+            code: ErrorCode::Internal | ErrorCode::OutcomeUnknown,
             ..
         }) => Err(WriteFailure::Unknown),
         Ok(Response::Error { message, .. }) => Err(WriteFailure::Rejected(message)),

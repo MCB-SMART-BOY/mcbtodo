@@ -1,12 +1,18 @@
 //! Minimal read-only reader for mcbtodo projection v1 snapshot directories.
 //!
 //! The prototype validates manifest contract/version, record structure,
-//! canonical UUIDs, global ID uniqueness, reference endpoints/kinds, temporal
+//! source paths and counts by kind, canonical UUIDs, global ID uniqueness,
+//! reference endpoints/kinds, temporal
 //! date/clock/offset ranges in manifest and record attributes, and the
 //! snapshot digest. Other domain-level attribute validation remains the
 //! exporter's responsibility.
 
-use std::{cmp::Ordering, collections::BTreeMap, fs, path::Path};
+use std::{
+    cmp::Ordering,
+    collections::{BTreeMap, HashMap},
+    fs,
+    path::Path,
+};
 
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
@@ -106,6 +112,104 @@ pub struct Snapshot {
     pub records: Vec<SnapshotRecord>,
 }
 
+/// A snapshot validated from canonical projection bytes. The records and
+/// their digests stay together and cannot be modified by callers.
+#[derive(Debug)]
+pub struct ValidatedSnapshot {
+    snapshot: Snapshot,
+    pub(super) digests: SnapshotDigests,
+    canonical_records: String,
+    validated_records: usize,
+}
+
+#[derive(Debug)]
+pub(super) struct SnapshotDigests {
+    pub content: String,
+    /// Same order as the snapshot, including for structured, unsorted input.
+    pub records: Vec<String>,
+}
+
+impl ValidatedSnapshot {
+    /// Verify the complete wire contract once, then hash the verified bytes
+    /// directly. Only the content digest includes the LF after each record.
+    pub fn from_bytes(manifest: &[u8], records: &[u8]) -> Result<Self> {
+        Self::prepare(None, manifest, records)
+    }
+
+    /// Consume the previous snapshot, moving unchanged records and digests
+    /// from this vault. Invalid input returns an error and drops the cache.
+    /// The caller's published consumer generation is independent of it.
+    pub fn refresh(self, manifest: &[u8], records: &[u8]) -> Result<Self> {
+        Self::prepare(Some(self), manifest, records)
+    }
+
+    /// Number of lines parsed and validated individually on the last read.
+    /// Global checks always cover the complete snapshot.
+    pub fn validated_records(&self) -> usize {
+        self.validated_records
+    }
+
+    fn prepare(previous: Option<Self>, manifest: &[u8], records: &[u8]) -> Result<Self> {
+        let (manifest, text) = validate_envelope(manifest, records)?;
+        let (mut canonical_records, old_records, old_digests) = previous
+            .filter(|old| old.snapshot.manifest.vault_id == manifest.vault_id)
+            .map(|old| {
+                (
+                    old.canonical_records,
+                    old.snapshot.records,
+                    old.digests.records,
+                )
+            })
+            .unwrap_or_default();
+        let mut hashes = Vec::with_capacity(old_digests.len());
+        let mut previous = canonical_records
+            .lines()
+            .zip(old_records.into_iter().zip(old_digests))
+            .peekable();
+        let mut validated_records = 0;
+        let snapshot = validate_records(manifest, text, |index, line| {
+            // Canonical v1 lines start with (kind, id) in fixed order. A
+            // sorted merge tolerates inserts/deletes without shifting the
+            // cache. Only exact equality can bypass per-line validation.
+            while previous.peek().is_some_and(|(old, _)| *old < line) {
+                previous.next();
+            }
+            if let Some((_, (record, hash))) = previous.next_if(|(old, _)| *old == line) {
+                hashes.push(hash);
+                return Ok(record);
+            }
+            let record = parse_record(index, line)?;
+            hashes.push(digest(line.as_bytes()));
+            validated_records += 1;
+            Ok(record)
+        })?;
+        canonical_records.clear();
+        canonical_records.push_str(text);
+        Ok(Self {
+            snapshot,
+            digests: SnapshotDigests {
+                content: digest(records),
+                records: hashes,
+            },
+            canonical_records,
+            validated_records,
+        })
+    }
+
+    pub(super) fn from_dir(dir: &Path) -> Result<Self> {
+        let (manifest, records) = read_snapshot_bytes(dir)?;
+        Self::from_bytes(&manifest, &records)
+    }
+
+    pub fn snapshot(&self) -> &Snapshot {
+        &self.snapshot
+    }
+}
+
+fn digest(bytes: &[u8]) -> String {
+    format!("sha256:{:x}", Sha256::digest(bytes))
+}
+
 impl Snapshot {
     /// Count records by contract kind, including kinds with zero records.
     pub fn counts_by_kind(&self) -> BTreeMap<&'static str, usize> {
@@ -142,7 +246,7 @@ impl SnapshotRecord {
     /// (excluding the trailing newline), matching contract digest semantics.
     pub fn record_digest(&self) -> Result<String> {
         let line = canonical_record_json(self.kind, &self.id, &self.attributes, &self.refs)?;
-        Ok(format!("sha256:{:x}", Sha256::digest(line.as_bytes())))
+        Ok(digest(line.as_bytes()))
     }
 }
 
@@ -165,6 +269,11 @@ struct RawRef {
 
 /// Read and validate one snapshot directory without modifying it.
 pub fn read_snapshot_dir(dir: &Path) -> Result<Snapshot> {
+    let (manifest, records) = read_snapshot_bytes(dir)?;
+    validate_snapshot_bytes(&manifest, &records)
+}
+
+fn read_snapshot_bytes(dir: &Path) -> Result<(Vec<u8>, Vec<u8>)> {
     let manifest_bytes = fs::read(dir.join(MANIFEST_FILE)).map_err(|error| {
         AdapterError::contract(
             codes::INVALID_MANIFEST,
@@ -177,7 +286,7 @@ pub fn read_snapshot_dir(dir: &Path) -> Result<Snapshot> {
             format!("reading {}: {error}", dir.join(RECORDS_FILE).display()),
         )
     })?;
-    validate_snapshot_bytes(&manifest_bytes, &records_bytes)
+    Ok((manifest_bytes, records_bytes))
 }
 
 fn validate_manifest_fields(manifest: &Manifest) -> Result<()> {
@@ -234,8 +343,26 @@ fn validate_manifest_fields(manifest: &Manifest) -> Result<()> {
 /// serialization is checked by `validate_snapshot_bytes` and
 /// `read_snapshot_dir`.
 pub fn validate_snapshot(snapshot: &Snapshot) -> Result<()> {
+    validate_structured(snapshot, |_, _| {})
+}
+
+pub(super) fn validate_with_digests(snapshot: &Snapshot) -> Result<SnapshotDigests> {
+    let mut records = vec![String::new(); snapshot.records.len()];
+    let mut content = Sha256::new();
+    validate_structured(snapshot, |index, line| {
+        records[index] = digest(line);
+        content.update(line);
+        content.update(b"\n");
+    })?;
+    Ok(SnapshotDigests {
+        content: format!("sha256:{:x}", content.finalize()),
+        records,
+    })
+}
+
+fn validate_structured(snapshot: &Snapshot, mut visit: impl FnMut(usize, &[u8])) -> Result<()> {
     validate_manifest_fields(&snapshot.manifest)?;
-    let mut kinds_by_id: BTreeMap<&str, EntityKind> = BTreeMap::new();
+    let mut kinds_by_id = HashMap::with_capacity(snapshot.records.len());
     for record in &snapshot.records {
         if !is_canonical_uuid(&record.id) {
             return Err(AdapterError::contract(
@@ -306,7 +433,247 @@ pub fn validate_snapshot(snapshot: &Snapshot) -> Result<()> {
             ));
         }
     }
-    for record in &snapshot.records {
+    validate_reference_targets(&snapshot.records, &kinds_by_id)?;
+
+    let mut ordered_records: Vec<_> = snapshot.records.iter().enumerate().collect();
+    ordered_records.sort_unstable_by(|(_, left), (_, right)| {
+        (left.kind.as_str(), left.id.as_str()).cmp(&(right.kind.as_str(), right.id.as_str()))
+    });
+    let mut records_bytes = Vec::new();
+    for (index, record) in ordered_records {
+        let line =
+            canonical_record_json(record.kind, &record.id, &record.attributes, &record.refs)?;
+        visit(index, line.as_bytes());
+        records_bytes.extend_from_slice(line.as_bytes());
+        records_bytes.push(b'\n');
+    }
+    let expected = snapshot.manifest.compute_snapshot_id(&records_bytes)?;
+    if snapshot.manifest.snapshot_id != expected {
+        return Err(AdapterError::contract(
+            codes::SNAPSHOT_DIGEST_MISMATCH,
+            format!(
+                "manifest snapshot_id {} does not match computed {}",
+                snapshot.manifest.snapshot_id, expected
+            ),
+        ));
+    }
+    validate_source_coverage(&snapshot.manifest.sources, &snapshot.records)
+}
+
+/// Validate manifest and records bytes and return a typed snapshot.
+pub fn validate_snapshot_bytes(manifest_bytes: &[u8], records_bytes: &[u8]) -> Result<Snapshot> {
+    let (manifest, text) = validate_envelope(manifest_bytes, records_bytes)?;
+    validate_records(manifest, text, parse_record)
+}
+
+fn validate_envelope<'a>(
+    manifest_bytes: &[u8],
+    records_bytes: &'a [u8],
+) -> Result<(Manifest, &'a str)> {
+    let manifest: Manifest = serde_json::from_slice(manifest_bytes)
+        .map_err(|error| AdapterError::contract(codes::INVALID_MANIFEST, error.to_string()))?;
+    validate_manifest_fields(&manifest)?;
+    let canonical_manifest = manifest.canonical_bytes()?;
+    if manifest_bytes != canonical_manifest.as_slice() {
+        return Err(AdapterError::contract(
+            codes::INVALID_MANIFEST,
+            "manifest.json must use canonical compact serialization with fixed field order and exactly one trailing LF",
+        ));
+    }
+
+    let records_text = std::str::from_utf8(records_bytes)
+        .map_err(|error| AdapterError::contract(codes::INVALID_RECORD, error.to_string()))?;
+    if !records_text.is_empty() && !records_text.ends_with('\n') {
+        return Err(AdapterError::contract(
+            codes::INVALID_RECORD,
+            "records.ndjson must end with a newline",
+        ));
+    }
+    if records_bytes.contains(&b'\r') {
+        return Err(AdapterError::contract(
+            codes::INVALID_RECORD,
+            "records.ndjson must use LF line endings",
+        ));
+    }
+    Ok((manifest, records_text))
+}
+
+fn parse_record(index: usize, line: &str) -> Result<SnapshotRecord> {
+    if line.is_empty() {
+        return Err(AdapterError::contract(
+            codes::INVALID_RECORD,
+            format!("empty record line {}", index + 1),
+        ));
+    }
+    let raw: RawRecord = serde_json::from_str(line).map_err(|error| {
+        AdapterError::contract(
+            codes::INVALID_RECORD,
+            format!("record line {}: {error}", index + 1),
+        )
+    })?;
+    let kind = EntityKind::from_contract(&raw.kind).ok_or_else(|| {
+        AdapterError::contract(
+            codes::UNSUPPORTED_KIND,
+            format!("unsupported record kind {}", raw.kind),
+        )
+    })?;
+    if !is_canonical_uuid(&raw.id) {
+        return Err(AdapterError::contract(
+            codes::INVALID_RECORD,
+            format!("record id {} is not a canonical UUID", raw.id),
+        ));
+    }
+    if !raw.attributes.is_object() {
+        return Err(AdapterError::contract(
+            codes::INVALID_RECORD,
+            format!("record {} attributes must be an object", raw.id),
+        ));
+    }
+    validate_record_attributes(kind, &raw.attributes).map_err(|message| {
+        AdapterError::contract(
+            codes::INVALID_RECORD,
+            format!("record {} ({}): {message}", raw.id, kind.as_str()),
+        )
+    })?;
+    let mut refs = Vec::with_capacity(raw.refs.len());
+    let mut seen_refs = std::collections::BTreeSet::new();
+    for raw_ref in raw.refs {
+        let rel = RefRel::from_contract(&raw_ref.rel).ok_or_else(|| {
+            AdapterError::contract(
+                codes::INVALID_REFERENCE,
+                format!("unknown relation {}", raw_ref.rel),
+            )
+        })?;
+        let target_kind = EntityKind::from_contract(&raw_ref.target_kind).ok_or_else(|| {
+            AdapterError::contract(
+                codes::INVALID_REFERENCE,
+                format!("unknown target kind {}", raw_ref.target_kind),
+            )
+        })?;
+        if !is_canonical_uuid(&raw_ref.target_id) {
+            return Err(AdapterError::contract(
+                codes::INVALID_REFERENCE,
+                format!("reference target id {} is not canonical", raw_ref.target_id),
+            ));
+        }
+        if !ref_shape_allowed(kind, rel, target_kind) {
+            return Err(AdapterError::contract(
+                codes::INVALID_REFERENCE,
+                format!(
+                    "relation {} from {} to {} is not allowed",
+                    rel.as_str(),
+                    kind.as_str(),
+                    target_kind.as_str()
+                ),
+            ));
+        }
+        if !seen_refs.insert((rel, raw_ref.target_id.clone())) {
+            return Err(AdapterError::contract(
+                codes::INVALID_REFERENCE,
+                format!(
+                    "record {} ({}): duplicate {} reference to {}",
+                    raw.id,
+                    kind.as_str(),
+                    rel.as_str(),
+                    raw_ref.target_id
+                ),
+            ));
+        }
+        refs.push(SnapshotRef {
+            rel,
+            target_kind,
+            target_id: raw_ref.target_id,
+        });
+    }
+    validate_ref_shape(kind, &refs).map_err(|message| {
+        AdapterError::contract(
+            codes::INVALID_REFERENCE,
+            format!("record {} ({}): {message}", raw.id, kind.as_str()),
+        )
+    })?;
+    let canonical_record = canonical_record_json(kind, &raw.id, &raw.attributes, &refs)?;
+    if line != canonical_record {
+        return Err(AdapterError::contract(
+            codes::INVALID_RECORD,
+            format!(
+                "record line {} is not the contract's canonical compact record serialization",
+                index + 1
+            ),
+        ));
+    }
+    Ok(SnapshotRecord {
+        kind,
+        id: raw.id,
+        attributes: raw.attributes,
+        refs,
+    })
+}
+
+fn validate_records(
+    manifest: Manifest,
+    records_text: &str,
+    mut decode: impl FnMut(usize, &str) -> Result<SnapshotRecord>,
+) -> Result<Snapshot> {
+    let records: Vec<_> = records_text
+        .lines()
+        .enumerate()
+        .map(|(index, line)| decode(index, line))
+        .collect::<Result<_>>()?;
+
+    let mut kinds_by_id = HashMap::with_capacity(records.len());
+    for record in &records {
+        if kinds_by_id
+            .insert(record.id.as_str(), record.kind)
+            .is_some()
+        {
+            return Err(AdapterError::contract(
+                codes::DUPLICATE_EXTERNAL_ID,
+                format!("duplicate external UUID {}", record.id),
+            ));
+        }
+    }
+    let mut previous_key: Option<(&str, &str)> = None;
+    for (index, record) in records.iter().enumerate() {
+        let key = (record.kind.as_str(), record.id.as_str());
+        if let Some(previous) = previous_key
+            && key <= previous
+        {
+            return Err(AdapterError::contract(
+                codes::INVALID_RECORD,
+                format!(
+                    "records.ndjson line {} is not strictly sorted by (kind, id): {} {} follows {} {}",
+                    index + 1,
+                    key.0,
+                    key.1,
+                    previous.0,
+                    previous.1
+                ),
+            ));
+        }
+        previous_key = Some(key);
+    }
+    validate_reference_targets(&records, &kinds_by_id)?;
+
+    let expected = manifest.compute_snapshot_id(records_text.as_bytes())?;
+    if expected != manifest.snapshot_id {
+        return Err(AdapterError::contract(
+            codes::SNAPSHOT_DIGEST_MISMATCH,
+            format!(
+                "manifest snapshot_id {} does not match computed {}",
+                manifest.snapshot_id, expected
+            ),
+        ));
+    }
+
+    validate_source_coverage(&manifest.sources, &records)?;
+    Ok(Snapshot { manifest, records })
+}
+
+fn validate_reference_targets(
+    records: &[SnapshotRecord],
+    kinds_by_id: &HashMap<&str, EntityKind>,
+) -> Result<()> {
+    for record in records {
         for reference in &record.refs {
             let actual_kind = kinds_by_id
                 .get(reference.target_id.as_str())
@@ -335,239 +702,7 @@ pub fn validate_snapshot(snapshot: &Snapshot) -> Result<()> {
             }
         }
     }
-
-    let mut ordered_records: Vec<&SnapshotRecord> = snapshot.records.iter().collect();
-    ordered_records.sort_by(|left, right| {
-        (left.kind.as_str(), left.id.as_str()).cmp(&(right.kind.as_str(), right.id.as_str()))
-    });
-    let mut records_bytes = Vec::new();
-    for record in ordered_records {
-        let line =
-            canonical_record_json(record.kind, &record.id, &record.attributes, &record.refs)?;
-        records_bytes.extend_from_slice(line.as_bytes());
-        records_bytes.push(b'\n');
-    }
-    let expected = snapshot.manifest.compute_snapshot_id(&records_bytes)?;
-    if snapshot.manifest.snapshot_id != expected {
-        return Err(AdapterError::contract(
-            codes::SNAPSHOT_DIGEST_MISMATCH,
-            format!(
-                "manifest snapshot_id {} does not match computed {}",
-                snapshot.manifest.snapshot_id, expected
-            ),
-        ));
-    }
     Ok(())
-}
-
-/// Validate manifest and records bytes and return a typed snapshot.
-pub fn validate_snapshot_bytes(manifest_bytes: &[u8], records_bytes: &[u8]) -> Result<Snapshot> {
-    let manifest: Manifest = serde_json::from_slice(manifest_bytes)
-        .map_err(|error| AdapterError::contract(codes::INVALID_MANIFEST, error.to_string()))?;
-    validate_manifest_fields(&manifest)?;
-    let canonical_manifest = manifest.canonical_bytes()?;
-    if manifest_bytes != canonical_manifest.as_slice() {
-        return Err(AdapterError::contract(
-            codes::INVALID_MANIFEST,
-            "manifest.json must use canonical compact serialization with fixed field order and exactly one trailing LF",
-        ));
-    }
-
-    let records_text = std::str::from_utf8(records_bytes)
-        .map_err(|error| AdapterError::contract(codes::INVALID_RECORD, error.to_string()))?;
-    if !records_text.is_empty() && !records_text.ends_with('\n') {
-        return Err(AdapterError::contract(
-            codes::INVALID_RECORD,
-            "records.ndjson must end with a newline",
-        ));
-    }
-    if records_bytes.contains(&b'\r') {
-        return Err(AdapterError::contract(
-            codes::INVALID_RECORD,
-            "records.ndjson must use LF line endings",
-        ));
-    }
-    let mut records = Vec::new();
-    for (index, line) in records_text.lines().enumerate() {
-        if line.is_empty() {
-            return Err(AdapterError::contract(
-                codes::INVALID_RECORD,
-                format!("empty record line {}", index + 1),
-            ));
-        }
-        let raw: RawRecord = serde_json::from_str(line).map_err(|error| {
-            AdapterError::contract(
-                codes::INVALID_RECORD,
-                format!("record line {}: {error}", index + 1),
-            )
-        })?;
-        let kind = EntityKind::from_contract(&raw.kind).ok_or_else(|| {
-            AdapterError::contract(
-                codes::UNSUPPORTED_KIND,
-                format!("unsupported record kind {}", raw.kind),
-            )
-        })?;
-        if !is_canonical_uuid(&raw.id) {
-            return Err(AdapterError::contract(
-                codes::INVALID_RECORD,
-                format!("record id {} is not a canonical UUID", raw.id),
-            ));
-        }
-        if !raw.attributes.is_object() {
-            return Err(AdapterError::contract(
-                codes::INVALID_RECORD,
-                format!("record {} attributes must be an object", raw.id),
-            ));
-        }
-        validate_record_attributes(kind, &raw.attributes).map_err(|message| {
-            AdapterError::contract(
-                codes::INVALID_RECORD,
-                format!("record {} ({}): {message}", raw.id, kind.as_str()),
-            )
-        })?;
-        let mut refs = Vec::with_capacity(raw.refs.len());
-        let mut seen_refs = std::collections::BTreeSet::new();
-        for raw_ref in raw.refs {
-            let rel = RefRel::from_contract(&raw_ref.rel).ok_or_else(|| {
-                AdapterError::contract(
-                    codes::INVALID_REFERENCE,
-                    format!("unknown relation {}", raw_ref.rel),
-                )
-            })?;
-            let target_kind = EntityKind::from_contract(&raw_ref.target_kind).ok_or_else(|| {
-                AdapterError::contract(
-                    codes::INVALID_REFERENCE,
-                    format!("unknown target kind {}", raw_ref.target_kind),
-                )
-            })?;
-            if !is_canonical_uuid(&raw_ref.target_id) {
-                return Err(AdapterError::contract(
-                    codes::INVALID_REFERENCE,
-                    format!("reference target id {} is not canonical", raw_ref.target_id),
-                ));
-            }
-            if !ref_shape_allowed(kind, rel, target_kind) {
-                return Err(AdapterError::contract(
-                    codes::INVALID_REFERENCE,
-                    format!(
-                        "relation {} from {} to {} is not allowed",
-                        rel.as_str(),
-                        kind.as_str(),
-                        target_kind.as_str()
-                    ),
-                ));
-            }
-            if !seen_refs.insert((rel, raw_ref.target_id.clone())) {
-                return Err(AdapterError::contract(
-                    codes::INVALID_REFERENCE,
-                    format!(
-                        "record {} ({}): duplicate {} reference to {}",
-                        raw.id,
-                        kind.as_str(),
-                        rel.as_str(),
-                        raw_ref.target_id
-                    ),
-                ));
-            }
-            refs.push(SnapshotRef {
-                rel,
-                target_kind,
-                target_id: raw_ref.target_id,
-            });
-        }
-        validate_ref_shape(kind, &refs).map_err(|message| {
-            AdapterError::contract(
-                codes::INVALID_REFERENCE,
-                format!("record {} ({}): {message}", raw.id, kind.as_str()),
-            )
-        })?;
-        let canonical_record = canonical_record_json(kind, &raw.id, &raw.attributes, &refs)?;
-        if line != canonical_record {
-            return Err(AdapterError::contract(
-                codes::INVALID_RECORD,
-                format!(
-                    "record line {} is not the contract's canonical compact record serialization",
-                    index + 1
-                ),
-            ));
-        }
-        records.push(SnapshotRecord {
-            kind,
-            id: raw.id,
-            attributes: raw.attributes,
-            refs,
-        });
-    }
-
-    let mut kinds_by_id: BTreeMap<String, EntityKind> = BTreeMap::new();
-    for record in &records {
-        if kinds_by_id.insert(record.id.clone(), record.kind).is_some() {
-            return Err(AdapterError::contract(
-                codes::DUPLICATE_EXTERNAL_ID,
-                format!("duplicate external UUID {}", record.id),
-            ));
-        }
-    }
-    let mut previous_key: Option<(&str, &str)> = None;
-    for (index, record) in records.iter().enumerate() {
-        let key = (record.kind.as_str(), record.id.as_str());
-        if let Some(previous) = previous_key
-            && key <= previous
-        {
-            return Err(AdapterError::contract(
-                codes::INVALID_RECORD,
-                format!(
-                    "records.ndjson line {} is not strictly sorted by (kind, id): {} {} follows {} {}",
-                    index + 1,
-                    key.0,
-                    key.1,
-                    previous.0,
-                    previous.1
-                ),
-            ));
-        }
-        previous_key = Some(key);
-    }
-    for record in &records {
-        for reference in &record.refs {
-            let actual_kind = kinds_by_id.get(&reference.target_id).ok_or_else(|| {
-                AdapterError::contract(
-                    codes::DANGLING_REF,
-                    format!(
-                        "{} {} references missing {} {}",
-                        record.kind.as_str(),
-                        record.id,
-                        reference.target_kind.as_str(),
-                        reference.target_id
-                    ),
-                )
-            })?;
-            if *actual_kind != reference.target_kind {
-                return Err(AdapterError::contract(
-                    codes::INVALID_REFERENCE,
-                    format!(
-                        "reference target {} has kind {}, expected {}",
-                        reference.target_id,
-                        actual_kind.as_str(),
-                        reference.target_kind.as_str()
-                    ),
-                ));
-            }
-        }
-    }
-
-    let expected = manifest.compute_snapshot_id(records_bytes)?;
-    if expected != manifest.snapshot_id {
-        return Err(AdapterError::contract(
-            codes::SNAPSHOT_DIGEST_MISMATCH,
-            format!(
-                "manifest snapshot_id {} does not match computed {}",
-                manifest.snapshot_id, expected
-            ),
-        ));
-    }
-
-    Ok(Snapshot { manifest, records })
 }
 
 /// Render the contract's canonical compact JSON line for a record.
@@ -1473,7 +1608,6 @@ fn is_utc_timestamp(value: &str) -> bool {
 }
 
 fn validate_sources(sources: &[Source]) -> std::result::Result<(), String> {
-    let mut seen_entries = std::collections::BTreeSet::new();
     let mut previous_path: Option<&str> = None;
     for (index, source) in sources.iter().enumerate() {
         let ctx = format!("[{index}]");
@@ -1489,9 +1623,6 @@ fn validate_sources(sources: &[Source]) -> std::result::Result<(), String> {
                 source.sha256
             ));
         }
-        if !seen_entries.insert((source.path.as_str(), source.sha256.as_str())) {
-            return Err(format!("{ctx} duplicates an earlier source entry"));
-        }
         if let Some(previous) = previous_path
             && source.path.as_bytes() <= previous.as_bytes()
         {
@@ -1503,6 +1634,54 @@ fn validate_sources(sources: &[Source]) -> std::result::Result<(), String> {
         previous_path = Some(source.path.as_str());
     }
     Ok(())
+}
+
+// A v1 source describes one document. Verify everything that can be inferred
+// from the wire format before a missing record can trigger a removal. Only
+// the exporter can detect a document omitted from both lists or verify that
+// a file contains a specific UUID. v1 has no source-to-UUID field.
+fn validate_source_coverage(sources: &[Source], records: &[SnapshotRecord]) -> Result<()> {
+    let mut counts = BTreeMap::new();
+    for source in sources {
+        let kind = source_kind(&source.path).ok_or_else(|| {
+            AdapterError::contract(
+                codes::INVALID_MANIFEST,
+                format!("unsupported v1 source path {}", source.path),
+            )
+        })?;
+        counts.entry(kind).or_insert((0usize, 0usize)).0 += 1;
+    }
+    for record in records {
+        counts.entry(record.kind).or_default().1 += 1;
+    }
+    for (kind, (sources, records)) in counts {
+        if sources != records {
+            return Err(AdapterError::contract(
+                codes::INVALID_MANIFEST,
+                format!(
+                    "{} has {sources} sources but {records} records",
+                    kind.as_str()
+                ),
+            ));
+        }
+    }
+    Ok(())
+}
+
+// Manifest validation has already checked that each path is normalized.
+fn source_kind(path: &str) -> Option<EntityKind> {
+    let (dir, file) = path.rsplit_once('/')?;
+    file.strip_suffix(".md")?;
+    let mut parts = dir.split('/');
+    match (parts.next()?, parts.next(), parts.next(), parts.next()) {
+        ("projects", Some(_), None, None) if file == "project.md" => Some(EntityKind::Project),
+        ("projects", Some(_), Some("tasks"), None) => Some(EntityKind::Task),
+        ("projects", Some(_), Some("units"), None) => Some(EntityKind::WorkUnit),
+        ("calendar", None, None, None) => Some(EntityKind::CalendarEvent),
+        ("reminders", None, None, None) => Some(EntityKind::Reminder),
+        ("inbox", None, None, None) => Some(EntityKind::InboxEntry),
+        _ => None,
+    }
 }
 
 fn is_valid_source_path(path: &str) -> bool {

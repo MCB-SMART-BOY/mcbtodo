@@ -9,20 +9,40 @@ on:
 permissions:
   contents: read
 
+# Cargo resolves ../meros/crates/meros relative to the mcbtodo checkout.
+defaults:
+  run:
+    working-directory: mcbtodo
+
+env:
+  RUSTUP_TOOLCHAIN: stable
+
 jobs:
   package-validation:
     name: Validate crates.io packages
+    outputs:
+      meros_sha: ${{ steps.meros.outputs.sha }}
     runs-on: ubuntu-24.04
     timeout-minutes: 30
     env:
       CARGO_TERM_COLOR: always
-      RUSTUP_TOOLCHAIN: 1.100.0
       NUSHELL_VERSION: 0.107.0
 
     steps:
       - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
         with:
+          path: mcbtodo
           persist-credentials: false
+
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+        with:
+          repository: MCB-SMART-BOY/meros
+          path: meros
+          persist-credentials: false
+
+      - name: Record the Meros revision for both binary builds
+        id: meros
+        run: echo "sha=$(git -C ../meros rev-parse HEAD)" >> "$GITHUB_OUTPUT"
 
       - name: Set up Rust
         run: rustup toolchain install "$RUSTUP_TOOLCHAIN" --profile minimal --component rustfmt --component clippy
@@ -62,13 +82,20 @@ jobs:
             runner: ubuntu-24.04
     env:
       CARGO_TERM_COLOR: always
-      RUSTUP_TOOLCHAIN: 1.100.0
       ARCH: ${{ matrix.arch }}
       NUSHELL_VERSION: 0.107.0
 
     steps:
       - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
         with:
+          path: mcbtodo
+          persist-credentials: false
+
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+        with:
+          repository: MCB-SMART-BOY/meros
+          ref: ${{ needs.package-validation.outputs.meros_sha }}
+          path: meros
           persist-credentials: false
 
       - name: Set up Rust
@@ -80,7 +107,7 @@ jobs:
         run: bash .github/scripts/install-nushell.sh "$ARCH"
 
       - name: Build release binaries
-        run: cargo build --release --locked --workspace --bin mcbtodo --bin mcbtodo-daemon --bin mcbtodo-worker
+        run: cargo build --release --locked --workspace --bin mcb --bin mcbtodo --bin mcbtodo-daemon --bin mcbtodo-worker
 
       - name: Package and checksum binaries
         run: |
@@ -98,7 +125,9 @@ jobs:
           tar -xzf "$RUNNER_TEMP/mcbtodo-linux-$ARCH.tar.gz" -C "$package_dir"
           cmp apps/mcbtodo-daemon/assets/mcbtodo-daemon.service "$package_dir/usr/lib/systemd/user/mcbtodo-daemon.service"
           cmp LICENSE "$package_dir/usr/share/licenses/mcbtodo/LICENSE"
-          test -x "$package_dir/usr/bin/mcbtodo-worker"
+          for binary in mcb mcbtodo mcbtodo-daemon mcbtodo-worker; do
+            test -x "$package_dir/usr/bin/$binary"
+          done
           cargo xtask smoke --bin-dir "$package_dir/usr/bin" --sandbox
 
       - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6.0.0

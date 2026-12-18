@@ -59,6 +59,13 @@ fn round_trip_captures_committed_wal_data_and_published_workflows() -> Result<()
     fs::write(paths.vault_root().join("page-table-check"), executable)?;
     let revision = RevisionStore::new(paths.state_dir()).publish(&draft)?;
     fs::create_dir(paths.state_dir().join("scratch"))?;
+    paths.write_state_file(&paths.state_dir().join("parse-cache.key"), b"local-only")?;
+    fs::write(
+        paths
+            .prepare_cache_directory(Path::new("parsed"))?
+            .join("documents.bin"),
+        b"derived",
+    )?;
     let _socket = std::os::unix::net::UnixListener::bind(paths.socket_path())?;
     fs::write(paths.prepare_cache()?.join("cache.txt"), "runtime cache")?;
 
@@ -84,7 +91,6 @@ fn round_trip_captures_committed_wal_data_and_published_workflows() -> Result<()
         }),
     )?;
     drop(store);
-    Connection::open(workflow)?.pragma_update(None, "user_version", 0)?;
 
     let archive = root.path().join("archive");
     let destination = root.path().join("restored");
@@ -152,6 +158,7 @@ fn round_trip_captures_committed_wal_data_and_published_workflows() -> Result<()
     for path in [
         restored.socket_path(),
         restored.cache_dir(),
+        restored.state_dir().join("parse-cache.key"),
         restored.vault_root().join(".mcbtodo-vault.lock"),
         restored.state_dir().join("scratch"),
         restored.state_dir().join("mcbtodo-daemon.lock"),
@@ -590,44 +597,45 @@ fn restore_rejects_wrong_store_even_with_matching_manifest() -> Result<()> {
 
 #[test]
 fn backup_and_restore_reject_unsupported_database_versions() -> Result<()> {
-    for (path, table, name) in [
+    for (path, name) in [
         (
             WorkspacePaths::focus_database_path as fn(&WorkspacePaths) -> _,
-            "focus_sessions",
             "focus",
         ),
-        (
-            WorkspacePaths::workflow_database_path,
-            "workflow_runs",
-            "workflow",
-        ),
+        (WorkspacePaths::workflow_database_path, "workflow"),
     ] {
         let root = tempdir()?;
         let paths = initialize(&root.path().join("live"))?;
+        // Exercise only the version check, with an otherwise valid store.
+        FocusStore::open(&paths.focus_database_path())?;
+        RunStore::open(&paths.workflow_database_path())?;
         let archive = root.path().join("archive");
         backup(&paths, &archive)?;
         let payload = archive.join(PAYLOAD);
         let captured = WorkspacePaths::from_home(payload.clone());
-        for database in [path(&paths), path(&captured)] {
-            fs::File::create_new(&database)?.set_permissions(fs::Permissions::from_mode(0o600))?;
-            Connection::open(&database)?.execute_batch(&format!(
-                "CREATE TABLE {table} (id TEXT); PRAGMA user_version = 2147483647;"
-            ))?;
-        }
-        serde_json::to_writer(
-            fs::File::create(archive.join(MANIFEST))?,
-            &inventory(&payload)?,
-        )?;
+        for version in [0, i32::MAX] {
+            for database in [path(&paths), path(&captured)] {
+                Connection::open(database)?.pragma_update(None, "user_version", version)?;
+            }
+            serde_json::to_writer(
+                fs::File::create(archive.join(MANIFEST))?,
+                &inventory(&payload)?,
+            )?;
 
-        let diagnostic = format!("unsupported {name} database schema version 2147483647");
-        let rejected_archive = root.path().join("rejected-archive");
-        let error = backup(&paths, &rejected_archive).unwrap_err();
-        assert!(format!("{error:#}").contains(&diagnostic), "{error:#}");
-        assert!(!rejected_archive.exists());
-        let destination = root.path().join("restored");
-        let error = restore(&archive, &destination).unwrap_err();
-        assert!(format!("{error:#}").contains(&diagnostic), "{error:#}");
-        assert!(!destination.exists());
+            let diagnostic = format!("unsupported {name} database schema version {version}");
+            let live = fs::read(path(&paths))?;
+            let staged = fs::read(path(&captured))?;
+            let rejected_archive = root.path().join("rejected-archive");
+            let error = backup(&paths, &rejected_archive).unwrap_err();
+            assert!(format!("{error:#}").contains(&diagnostic), "{error:#}");
+            assert!(!rejected_archive.exists());
+            let destination = root.path().join("restored");
+            let error = restore(&archive, &destination).unwrap_err();
+            assert!(format!("{error:#}").contains(&diagnostic), "{error:#}");
+            assert!(!destination.exists());
+            assert_eq!(fs::read(path(&paths))?, live);
+            assert_eq!(fs::read(path(&captured))?, staged);
+        }
     }
     Ok(())
 }

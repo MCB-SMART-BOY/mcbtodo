@@ -479,3 +479,39 @@ fn export_rejects_symlinked_output_paths_overlapping_the_vault() {
     assert!(!vault.join("new-snapshot").exists());
     assert!(links.join("vault-root").is_symlink());
 }
+
+#[test]
+fn sparse_capture_is_byte_identical_to_an_independent_full_export() {
+    use mcbtodo_vault::projection::{ProjectionReader, capture_projection_at};
+    let vault = temp_vault();
+    let root = vault.path();
+    let mut reader = ProjectionReader::default();
+    let mut compare = |parsed, encoded| {
+        let cached = reader.capture(root, UTC).unwrap();
+        let full =
+            capture_projection_at(root, UTC, Some(cached.observed_at().parse().unwrap())).unwrap();
+        assert_eq!(cached.manifest_bytes(), full.manifest_bytes());
+        assert_eq!(cached.records_bytes(), full.records_bytes());
+        assert_eq!(cached.timings.parsed, parsed);
+        assert_eq!(cached.timings.encoded, encoded);
+    };
+    compare(8, 8);
+    compare(0, 0);
+    let file = root.join("projects/demo/units/implement.md");
+    let original = fs::read_to_string(&file).unwrap();
+    fs::write(&file, original.replace("Implement Projection", "Build")).unwrap();
+    compare(1, 1);
+    fs::write(&file, original.replace("in_progress", "completed")).unwrap();
+    compare(1, 1);
+    // The reminder's own source is unchanged but its target kind changes.
+    let task = root.join("projects/demo/tasks/replacement.md");
+    fs::remove_file(&file).unwrap();
+    fs::write(&task,"---\nschema: mcbtodo.task/v1\nid: 30000000-0000-4000-8000-000000000002\nproject_id: 10000000-0000-4000-8000-000000000001\n---\n# Reclassified\n").unwrap();
+    compare(1, 2);
+    fs::remove_file(task).unwrap();
+    fs::write(file, original).unwrap();
+    compare(1, 2);
+    fs::remove_file(root.join("reminders/review.md")).unwrap();
+    compare(0, 0);
+    compare(0, 0);
+}
