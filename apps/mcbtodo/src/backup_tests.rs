@@ -936,3 +936,31 @@ fn backup_excludes_only_graph_staging_directories_under_projects() -> Result<()>
     assert!(vault.join(stage).join("displaced.md").is_file());
     Ok(())
 }
+
+#[test]
+fn backup_omits_inactive_logical_sync_staging_and_restores_active_items() -> Result<()> {
+    let root = tempdir()?;
+    let paths = initialize(&root.path().join("live"))?;
+    let vault = paths.vault_root();
+    let stage = vault.join(format!(
+        "{}displaced",
+        mcbtodo_vault::logical_sync::STAGE_PREFIX
+    ));
+    fs::create_dir(&stage)?;
+    fs::write(stage.join("old.md"), "displaced data")?;
+    let active = "work-items/active.md";
+    fs::create_dir(vault.join("work-items"))?;
+    let markdown = "---\nschema: mcbtodo.work-item/v2\nid: 77900000-0000-4000-8000-000000000001\n---\n\n# Active WorkItem\n";
+    fs::write(vault.join(active), markdown)?;
+    let archive = root.path().join("archive");
+    let destination = root.path().join("restored");
+    backup(&paths, &archive)?;
+    restore(&archive, &destination)?;
+    for home in [archive.join(PAYLOAD), destination] {
+        let copy = WorkspacePaths::from_home(home).vault_root();
+        assert!(!copy.join(stage.file_name().unwrap()).exists());
+        assert_eq!(fs::read_to_string(copy.join(active))?, markdown);
+    }
+    assert_eq!(fs::read_to_string(stage.join("old.md"))?, "displaced data");
+    Ok(())
+}

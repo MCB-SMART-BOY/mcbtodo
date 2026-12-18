@@ -16,6 +16,16 @@ changes. The product and Runtime joint candidate still owns scheduling
 proposal durability, TUI/IPC/MCP parity, and the complete Case 2 and Case 3
 journeys. See the [fixed-SHA evidence and handoff](../evidence/phase4-scheduling-product/report.md).
 
+## Phase 8 offline WorkItem exchange (2026-11-30)
+
+The Linux AArch64 acceptance used two synthetic Vaults and real CLI subprocesses
+for bidirectional exchange, byte-exact export, conflict rejection, and readback.
+The Vault fault harness exercised all-or-none visibility and retry before and
+after directory exchange. Backup and restore retained the active directory.
+Candidate artifact, transport, and durability follow-up for `task_d3216b17adf6`
+is recorded with commands, exits and byte digests.
+[Phase 8 acceptance](../evidence/phase8-logical-sync/report.md)
+
 ## Phase 2 joint acceptance (2026-11-28)
 
 On Linux AArch64 (20-core Cortex-X925/A725, 120 GiB RAM, Rust 1.100.0), branch
