@@ -1,6 +1,6 @@
 # 在桌面上安排和完成工作
 
-本页说明开发分支的 Linux 桌面版。已发布版本的功能见 [0.4.1 说明](release-0.4.md)。从旧单根升级先[转换到新目录](migration.md#升级旧-sqlite-工作区)。
+本页说明 [0.5.0 的 Linux 桌面版](release-0.5.md)。从旧单根升级先[转换到新目录](migration.md#升级旧-sqlite-工作区)。
 
 ## 工作台实拍
 
@@ -265,7 +265,7 @@ env -u MCB_SESSION HOME="$demo" "$CARGO_TARGET_DIR/debug/mcbtodo-gui"
 
 ## Linux 窗口复测
 
-在源码根目录准备 Xvfb、xdotool、xclip、ImageMagick 的 `import` 和可显示中文的字体，运行以下命令。
+在源码根目录准备 Xvfb、xkbcomp、xdotool、xclip、ImageMagick 的 `import` 和可显示中文的字体，运行以下命令。
 
 ```sh
 export CARGO_TARGET_DIR="${CARGO_TARGET_DIR:-$PWD/target}"

@@ -101,7 +101,34 @@ impl<'a> Window<'a> {
     }
 
     fn xdo(&self, args: &[&str]) -> Result<()> {
-        let status = self.tool("/usr/bin/xdotool").args(args).status()?;
+        let mut tool = self.tool("/usr/bin/xdotool");
+        // Some XKB layouts repeat F2 at the Alt level. xdotool resolves the
+        // name to Alt+F2 even with --clearmodifiers. Send the physical key
+        // from this private Xvfb server's active map, without changing it.
+        if let Some((last, prefix)) = args.split_last()
+            && prefix.contains(&"key")
+            && let Some(n @ 1..=12) = last.strip_prefix('F').and_then(|s| s.parse::<u8>().ok())
+        {
+            let map = self
+                .tool("/usr/bin/xkbcomp")
+                .args(["-xkb", &self.display, "-"])
+                .output()?;
+            ensure!(map.status.success(), "cannot read Xvfb keymap");
+            let name = format!("<FK{n:02}>");
+            let code = std::str::from_utf8(&map.stdout)?
+                .lines()
+                .filter_map(|line| line.split_once('='))
+                .find(|(key, _)| key.trim() == name)
+                .with_context(|| format!("missing {name} in Xvfb keymap"))?
+                .1
+                .trim()
+                .trim_end_matches(';')
+                .parse::<u8>()?;
+            tool.args(prefix).arg(code.to_string());
+        } else {
+            tool.args(args);
+        }
+        let status = tool.status()?;
         ensure!(status.success(), "X input failed for {args:?}");
         Ok(())
     }

@@ -71,7 +71,7 @@ Linux Daemon 启动时先建立[工作区监听](../crates/vault/src/watch.rs)�
 
 ## 平台验证范围
 
-[持续集成](../.github/workflows/ci.yml)在 Linux AArch64 与 x86-64 构建四个程序并对解包结果做沙箱冒烟测试。macOS ARM64 和 Windows x86-64 覆盖前台、配置、部分 TUI 和工作区诊断。Daemon、Worker、桌面通知适配器和 systemd 的运行目标是 Linux。Windows 上的备份、恢复与私有提案操作会明确拒绝。GUI 另行测试。
+[持续集成](../.github/workflows/ci.yml)在 Linux AArch64 与 x86-64 构建四个程序并对解包结果做沙箱冒烟测试。macOS ARM64 和 Windows x86-64 覆盖前台、配置、部分 TUI 和工作区诊断。Daemon、Worker、桌面通知适配器和 systemd 的运行目标是 Linux。Windows 上的备份、恢复与私有提案操作会明确拒绝。[发行流程](../.github/workflows/release-preparation.yml)另在 macOS 和 Windows 的 x86_64、ARM64 机器上构建并解包运行离线终端。GPUI 具备各系统后端，当前单根服务通信和客户端启动依赖 Linux。systemd 是常驻服务的一种选择，窗口可以自行启动配套进程。移植工作见 [#27](https://github.com/MCB-SMART-BOY/mcbtodo/issues/27)。
 
 ## 执行与部署
 

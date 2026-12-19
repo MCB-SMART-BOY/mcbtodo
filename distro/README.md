@@ -1,15 +1,17 @@
 # 安装、打包与发行
 
-完整工作台支持 Linux x86_64 和 AArch64。先检查 `command -v mcb`，避免覆盖其他程序。已有安装先看[0.4.1 切换条件](../docs/release-0.4.md)。安装后按[首次使用](../README.md#试用单根工作区)启动前台服务，或[设为登录自启](../deploy/systemd/README.md)。
+完整工作台支持 Linux x86_64 和 AArch64。先检查 `command -v mcb`，避免覆盖其他程序。已有安装先看[0.5.0 文件选择和切换条件](../docs/release-0.5.md)。安装后按[首次使用](../README.md#试用单根工作区)启动前台服务，或[设为登录自启](../deploy/systemd/README.md)。
 
 | 安装来源 | 谁提供服务单元 | 适用情况 |
 | --- | --- | --- |
-| [AUR](https://aur.archlinux.org/packages/mcbtodo) | Arch 包安装到系统目录 | 从应用菜单打开桌面工作台，也可使用全部终端命令 |
-| [GitHub Release](https://github.com/MCB-SMART-BOY/mcbtodo/releases/tag/v0.4.1) | Linux 二进制归档自带 | 在受支持架构直接运行 |
-| [crates.io](https://crates.io/crates/mcbtodo/0.4.1) | 安装后运行 `mcbtodo-daemon install-service` | 使用最新 stable Rust 和 C 工具链编译 |
+| [AUR 预编译](https://aur.archlinux.org/packages/mcbtodo-bin) 或 [源码](https://aur.archlinux.org/packages/mcbtodo) | Arch 包安装到系统目录 | 从应用菜单打开桌面工作台，也可使用全部终端命令 |
+| [GitHub Release](https://github.com/MCB-SMART-BOY/mcbtodo/releases/tag/v0.5.0) | Linux 归档和系统包自带 | Linux 桌面或终端，macOS 与 Windows 离线终端 |
+| [crates.io](https://crates.io/crates/mcbtodo/0.5.0) | 安装后运行 `mcbtodo-daemon install-service` | 使用最新 stable Rust 和 C 工具链编译 |
 | [Nix 表达式](nix/README.md) | 本仓库的本地构建入口 | 评估配方。NUR 和 nixpkgs 上游状态单独记录 |
 
 ## Linux distributions
+
+Linux 桌面可选 DEB、RPM 或 `mcbtodo-desktop-linux-` 归档。请先核对 [CPU 与平台对照](../docs/release-0.5.md)。用本机包管理器安装下载的 DEB 或 RPM，或把桌面归档解压到空目录，再进入解压出的文件夹运行 `./usr/bin/mcbtodo-gui --setup`。下例为仅含终端和服务的归档。
 
 从发行页下载与 `uname -m` 匹配的二进制归档和同名 `.sha256` 文件。在下载目录核对摘要，解开到空目录。以下命令只影响当前终端的程序搜索路径。
 
@@ -27,10 +29,10 @@ mcb help today
 ## crates.io
 
 ```sh
-cargo install --locked mcbtodo@0.4.1 mcbtodo-daemon@0.4.1 mcbtodo-worker@0.4.1
+cargo install --locked mcbtodo@0.5.0 mcbtodo-daemon@0.5.0 mcbtodo-worker@0.5.0
 ```
 
-三个包提供四个程序。`mcb` 和 `mcbtodo` 共用 CLI，Daemon 在同目录查找 Worker。GUI 使用[独立工作区](../docs/gui-daily.md)，从完整标签源码构建。v0.3.0 的 Linux 二进制、AUR 和 crates.io 包不含桌面程序。从 0.3.1 起，AUR 使用带 GUI 的源码归档构建桌面入口。GitHub Linux 二进制归档和 Cargo 安装仍只提供四个标准程序。
+三个包提供四个程序。`mcb` 和 `mcbtodo` 共用 CLI，Daemon 在同目录查找 Worker。GUI 使用[独立工作区](../docs/gui-daily.md)，从完整标签源码构建。v0.3.0 的 Linux 二进制、AUR 和 crates.io 包不含桌面程序。从 0.3.1 起，AUR 使用带 GUI 的源码归档构建桌面入口。0.5.0 起，GitHub 另提供含五个程序的 Linux 桌面归档、DEB 和 RPM。
 
 ## Release source
 
@@ -44,6 +46,8 @@ cargo xtask publish-plan
 自制源码归档包含构建所需的 Cargo 清单、锁文件、`LICENSE`、`README.md`、`docs/third-party-notices.md`、`.cargo/`、`apps/`、`crates/` 与 `xtask/`。新生成的归档另含独立工作区 `desktop/` 及其锁文件，以及 AUR 所用的桌面入口。Cargo 目标目录下的 `dist/` 保存归档及其摘要。GitHub 自动生成的标签归档还包含 GUI、示例与回归输入，二者的校验值不能混用。
 
 [发布流程](../.agents/workflows/release.md)要求检查内容、授权和依赖顺序。源码归档要求工作树干净且 HEAD 指向对应版本标签。`publish-plan` 仅打印顺序，允许在开发目录预查。实际上传前核对版本、标签和 registry 状态，取得授权后逐包执行 `cargo publish --locked -p NAME`。结果不明时先核实线上版本，确认依赖已经可解析，再用 `cargo xtask publish-plan --from NAME` 检查剩余顺序。`mcbtodo-xtask` 留在仓库内。
+
+`cargo xtask linux-dist --bin-dir target/release --out-dir dist` 对同次构建的五个原生程序打包，在 Ubuntu 24.04 安装构建和打包依赖的步骤见[发行工作流](../.github/workflows/release-preparation.yml)。在 macOS 和 Windows 上用 `cargo xtask portable-dist --out-dir dist` 构建并验证两项终端程序。归档名和真实二进制的架构必须一致。拿到同一标签的源码和两种架构的桌面归档及各自的摘要后，使用 `cargo xtask aur --pin /path/to/assets` 同步[两份 AUR 配方](aur/README.md)。
 
 ## 如何看下方记录
 
