@@ -55,7 +55,9 @@ Linux Daemon 启动时先建立[工作区监听](../crates/vault/src/watch.rs)�
 
 ## Cargo 工作区
 
-[根清单](../Cargo.toml)列出 18 个成员。目录名省略 `mcbtodo-` 前缀的 crate 使用同一套[命名规则](naming.md)。[桌面客户端](../gui/README.md)有独立的 Cargo 工作区和锁文件。桌面管理工作台视图、位置历史与本机交互，依赖同仓的客户端和协议，与服务同批验证。
+[根清单](../Cargo.toml)列出 18 个成员。目录名省略 `mcbtodo-` 前缀的 crate 使用同一套[命名规则](naming.md)。[桌面客户端](../desktop/README.md)有独立的 Cargo 工作区和锁文件。桌面只直接依赖一个业务包 [mcbtodo-client](../crates/client/src/lib.rs)。客户端导出[前端使用的类型](../crates/client/src/model.rs)，负责[识别与打开工作区](../crates/client/src/desk/workspace.rs)、连接和统一提交。底层类型仍来自领域和协议包，修改这些类型时要联合验证。
+
+[桌面窗口](../desktop/src/windows.rs)共享事件循环，工作台窗口可以单独关闭。同一个工作区的各窗口共用后台服务，分别从游标刷新。窗口间只传递浏览位置。新窗口不复制正在编辑的表单、Agent 的运行或授权决定。[浏览历史](../desktop/src/desk/travel.rs)可以重放选区和视图，不会重放提交。各窗口提交仍需经过服务的版本校验。可用 `cargo xtask desktop-checkout ../mcbtodo-desktop` 导出源码并单独构建，仍需配套的客户端源码与运行程序。
 
 | 想修改什么 | 先定位到哪里 | 约束或对应测试 |
 | --- | --- | --- |
@@ -63,7 +65,7 @@ Linux Daemon 启动时先建立[工作区监听](../crates/vault/src/watch.rs)�
 | Markdown、版本、外部变化、发布 | [vault](../crates/vault/src/lib.rs) 与 [storage-sqlite](../crates/storage-sqlite/src/lib.rs) | [存储与恢复](storage-and-sync.md)区分当前文档、历史事件和可重建状态 |
 | 用例、日常查询、物化边 | [application](../crates/application/src/lib.rs) 与 [meros-adapter](../crates/meros-adapter/src/lib.rs) | [Meros 集成](meros-integration.md)和[分阶段测量](vault-stages.md) |
 | 进程间消息和客户端 | [protocol](../crates/protocol/src/lib.rs)、[client](../crates/client/src/lib.rs)、[platform](../crates/platform/src/lib.rs) | [客户端测试](../crates/client/tests/views_ipc.rs)覆盖分帧和基线 |
-| 交互、显示、快捷键 | [CLI 和 MCP](../apps/mcbtodo/src/lib.rs)、[TUI](../crates/tui/src/lib.rs)、[GUI](../gui/src/lib.rs) | 客户端保留焦点和未提交表单，提交时带上用户看过的版本 |
+| 交互、显示、快捷键 | [CLI 和 MCP](../apps/mcbtodo/src/lib.rs)、[TUI](../crates/tui/src/lib.rs)、[GUI](../desktop/src/lib.rs) | 客户端保留焦点和未提交表单，提交时带上用户看过的版本 |
 | Workflow、扩展与隔离 | [workflow](../crates/workflow/src/lib.rs)、[ports](../crates/ports/src/lib.rs)、[execution](../crates/execution/src/lib.rs)、[plugin](../crates/plugin/src/lib.rs)、[agent-codex](../crates/agent-codex/src/lib.rs) | 测授权失败、已发送但无回执及重启 |
 | 检查、打包、冒烟测试 | [xtask](../xtask/src/main.rs) | [依赖维护](dependency-maintenance.md)与[发布流程](../.agents/workflows/release.md) |
 

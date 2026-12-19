@@ -58,7 +58,7 @@
 | `crates/execution`、`crates/plugin`、`crates/agent-codex` | Runtime Executor、Provider 接入与 Agent Provider |
 | `crates/platform` | Platform 适配层 |
 | `crates/storage-sqlite` | 各权威模块的持久化实现 |
-| `crates/client`、`crates/tui`、`gui/` | SDK 与官方客户端 |
+| `crates/client`、`crates/tui`、`desktop/` | SDK 与官方客户端 |
 | `apps/mcbtodo`、`apps/mcbtodo-daemon`、`apps/mcbtodo-worker` | 统一入口、Runtime Host／Flow Coordinator、受控执行进程 |
 | `xtask` | 符合性与工程工具 |
 

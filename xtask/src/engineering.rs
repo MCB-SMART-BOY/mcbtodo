@@ -202,8 +202,14 @@ pub(crate) fn verify(root: &Path, profile: Profile) -> Result<()> {
 
 #[cfg(target_os = "linux")]
 pub(crate) fn gui_tests(root: &Path) -> Result<()> {
-    run(cargo(root).args(["fmt", "--manifest-path", "gui/Cargo.toml", "--", "--check"]))?;
-    run(cargo(root).args(["test", "--locked", "--manifest-path", "gui/Cargo.toml"]))
+    run(cargo(root).args([
+        "fmt",
+        "--manifest-path",
+        "desktop/Cargo.toml",
+        "--",
+        "--check",
+    ]))?;
+    run(cargo(root).args(["test", "--locked", "--manifest-path", "desktop/Cargo.toml"]))
 }
 
 #[cfg(target_os = "linux")]
@@ -353,7 +359,7 @@ pub(crate) fn gui_program(root: &Path) -> Result<PathBuf> {
             "build",
             "--locked",
             "--manifest-path",
-            "gui/Cargo.toml",
+            "desktop/Cargo.toml",
             "--bin",
             "mcbtodo-gui",
             "--message-format=json-render-diagnostics",

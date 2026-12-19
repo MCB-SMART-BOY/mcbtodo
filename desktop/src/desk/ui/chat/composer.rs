@@ -1,0 +1,588 @@
+//! The recipient and any attached work are visible before sending.
+//! A turn and a tool request are separate decisions.
+use super::*;
+
+pub(super) const NATIVE: [&str; 2] = ["opencode", "codex"];
+const RECIPIENTS: [&str; 3] = ["local", NATIVE[0], NATIVE[1]];
+
+pub(super) fn agent_label(id: &str) -> &str {
+    match id {
+        "local" => "本机记录",
+        "codex" => "Codex",
+        "opencode" => "OpenCode",
+        _ => id,
+    }
+}
+
+pub(super) fn prompt_text(line: &str) -> &str {
+    let Some(tail) = line.trim_start().strip_prefix("/ask") else {
+        return line;
+    };
+    if !tail.starts_with(char::is_whitespace) {
+        return line;
+    }
+    let prompt = tail.trim_start();
+    if Desk::shares_focus(line) {
+        prompt
+            .strip_prefix("--focus")
+            .unwrap_or(prompt)
+            .trim_start()
+    } else {
+        prompt
+    }
+}
+
+// Never allow pasting a bare piece of text to turn into a disclosure flag.
+fn routed(line: &str, local: bool, attached: bool) -> Result<String, String> {
+    let text = line.trim();
+    if local || text.starts_with('/') || text.is_empty() {
+        return Ok(line.into());
+    }
+    if !attached && text.split_whitespace().next() == Some("--focus") {
+        return Err("开头的 --focus 会附带工作。请点「附上工作」，或换一种问法。".into());
+    }
+    Ok(if attached {
+        format!("/ask --focus {text}")
+    } else {
+        format!("/ask {text}")
+    })
+}
+
+// Recovery only creates an editable draft. Never reattach work, transform
+// literal text into a command, or record a question as an ordinary note.
+fn restored(input: &str, local: bool) -> String {
+    let text = prompt_text(input);
+    if text.split_whitespace().next() == Some("--focus") {
+        format!("/ask 问题是「{text}」")
+    } else if local || text.starts_with('/') {
+        format!("/ask {text}")
+    } else {
+        text.to_owned()
+    }
+}
+
+fn stop_button(cx: &mut Context<Workbench>) -> Stateful<Div> {
+    outline("stop-agent")
+        .h(px(35.))
+        .px_3()
+        .text_color(rgb(colors().red))
+        .child(div().size(px(10.)).rounded_sm().bg(rgb(colors().red)))
+        .child("停止")
+        .on_click(cx.listener(|app, _, _, cx| app.stop_reply(cx)))
+}
+
+impl Workbench {
+    /// Work examples include an editable attachment preview, never a submission.
+    pub(super) fn examples(&self, cx: &mut Context<Self>) -> Div {
+        let work = self.selected().is_some();
+        let draft = self.shown.can_draft();
+        let choices = if work {
+            [
+                (
+                    "拆解工作",
+                    "请把这项工作拆成几个可执行的小步骤。",
+                    Icon::List,
+                ),
+                if draft {
+                    (
+                        "安排明天",
+                        "请把这项工作安排在明天上午 10 点到 11 点，先起草计划。",
+                        Icon::Calendar,
+                    )
+                } else {
+                    (
+                        "估算用时",
+                        "完成这项工作大约需要多久？请说明估计依据。",
+                        Icon::Clock,
+                    )
+                },
+            ]
+        } else {
+            [
+                (
+                    "安排一天",
+                    "请先问我今天要完成什么、有哪些固定安排，再帮我安排一天。",
+                    Icon::Calendar,
+                ),
+                (
+                    "梳理思路",
+                    "我想梳理一件事，请先问我一个问题，帮我明确目标。",
+                    Icon::Chat,
+                ),
+            ]
+        };
+        let mut group = row().justify_center().flex_wrap();
+        for (label, prompt, glyph) in choices {
+            let example = outline(label)
+                .h(px(36.))
+                .child(icon(glyph, colors().blue))
+                .child(label);
+            group = group.child(example.on_click(cx.listener(move |app, _, w, cx| {
+                if app.input.read(cx).value().is_empty() && !app.sending {
+                    if work && app.selected().is_some() {
+                        app.attach();
+                    }
+                    app.complete(prompt, w, cx);
+                }
+            })));
+        }
+        group
+    }
+
+    fn attach(&mut self) {
+        self.draft = Some(DraftContext::new(&self.shown));
+        self.chat_share = Some((self.shown.conversation_id(), DraftContext::new(&self.shown)));
+    }
+
+    pub(super) fn attachment_is_stale(&self) -> bool {
+        self.chat_share.as_ref().is_some_and(|(chat, context)| {
+            *chat != self.shown.conversation_id()
+                || context != &DraftContext::new(&self.shown)
+                || self.selected().is_none()
+        })
+    }
+
+    pub(in crate::desk) fn chat_submission(&self, line: &str) -> Result<String, String> {
+        let local = self.shown.agent_name() == "local";
+        if local && line.split_whitespace().next() == Some("/ask") {
+            return Err("请先在输入框上方选择 Agent。".into());
+        }
+        if !local && !line.trim_start().starts_with('/') && self.attachment_is_stale() {
+            return Err("工作或日期已变化。请取消附件并重新选择，核对后再发送。".into());
+        }
+        routed(line, local, self.chat_share.is_some())
+    }
+
+    pub(super) fn pick_recipient(&mut self, name: &str, w: &mut Window, cx: &mut Context<Self>) {
+        if self.sending {
+            return;
+        }
+        if self.shown.agent_name() != name {
+            self.submit(format!("/agent {name}"), Source::Button, w, cx);
+        }
+        self.input.update(cx, |s, cx| s.focus(w, cx));
+        cx.notify();
+    }
+
+    fn recipients(&self, compact: bool, cx: &mut Context<Self>) -> Div {
+        let current = self.shown.agent_name();
+        let mut group = row()
+            .max_w(gpui_kit::relative(1.))
+            .min_w_0()
+            .flex_wrap()
+            .gap_1()
+            .rounded_lg()
+            .bg(rgb(colors().bg))
+            .p_1();
+        for (i, name) in RECIPIENTS.iter().copied().enumerate() {
+            let selected = name == current;
+            let mut item = control(("recipient", i))
+                .px(px(if compact { 7. } else { 11. }))
+                .h(px(31.))
+                .text_size(px(if compact { 13. } else { 14. }))
+                .on_click(cx.listener(move |app, _, w, cx| {
+                    if name == "local" {
+                        app.pick_recipient(name, w, cx);
+                    } else if app.shown.agent_name() == name
+                        || app.shown.native_program(name).is_err()
+                        || app.shown.uses_existing(name)
+                        || app.shown.local_model(name).is_none()
+                    {
+                        app.configure_model(name, w, cx);
+                    } else {
+                        app.pick_recipient(name, w, cx);
+                    }
+                }));
+            if selected {
+                item = item
+                    .bg(rgb(colors().select))
+                    .text_color(rgb(colors().text))
+                    .font_weight(FontWeight::SEMIBOLD);
+                if !compact {
+                    item = item.child(icon(Icon::Check, colors().sky));
+                }
+            }
+            group = group.child(item.child(agent_label(name)));
+        }
+        let more = control("other-agents")
+            .px(px(if compact { 5. } else { 9. }))
+            .h(px(31.))
+            .child(icon(Icon::Edit, colors().muted))
+            .min_w_0()
+            .flex_shrink(1.)
+            .child(div().truncate().child(if RECIPIENTS.contains(&current) {
+                "设置".to_owned()
+            } else {
+                current.to_owned()
+            }))
+            .on_click(cx.listener(|app, _, w, cx| app.open_agent_settings(w, cx)));
+        group.child(more)
+    }
+
+    fn disclosure(&self, line: &str, compact: bool, cx: &mut Context<Self>) -> Div {
+        let desk = &self.shown;
+        let agent = desk.agent_name();
+        let slash = line.trim_start().starts_with('/');
+        let mut bar = row().flex_1().min_w_0().gap_2();
+        if line.is_empty() && !self.sending && self.chat_share.is_none() {
+            bar = bar.child(
+                control("chat-commands")
+                    .px_1()
+                    .child(icon(Icon::Command, colors().sky))
+                    .child("命令")
+                    .on_click(cx.listener(|app, _, w, cx| {
+                        if app.input.read(cx).value().is_empty() {
+                            app.complete("/", w, cx);
+                        }
+                    })),
+            );
+        }
+        if slash {
+            let (label, ink) = if agent == "local" && line.split_whitespace().next() == Some("/ask")
+            {
+                ("请先选择 Agent".into(), colors().sky)
+            } else if Desk::shares_focus(line) {
+                (
+                    format!("附上工作与日期 · {}", agent_label(agent)),
+                    colors().amber,
+                )
+            } else if line.split_whitespace().next() == Some("/ask") {
+                (format!("仅发问题给 {}", agent_label(agent)), colors().sky)
+            } else {
+                ("本地命令".into(), colors().muted)
+            };
+            return bar.child(caption(label).text_color(rgb(ink)).truncate());
+        }
+        if agent == "local" {
+            return bar
+                .child(icon(Icon::Lock, colors().muted))
+                .child(caption("仅保存在本机").truncate());
+        }
+        let sharing = self.chat_share.is_some();
+        if self.selected().is_some() || sharing {
+            let mut attach = outline("share-work")
+                .h(px(34.))
+                .flex_shrink(1.)
+                .min_w_0()
+                .on_click(cx.listener(|app, _, w, cx| {
+                    if app.chat_share.take().is_none() && app.selected().is_some() {
+                        app.attach();
+                    }
+                    app.input.update(cx, |s, cx| s.focus(w, cx));
+                    cx.notify();
+                }));
+            if sharing {
+                let stale = self.attachment_is_stale();
+                let title = if stale {
+                    "工作已变化，请移除"
+                } else {
+                    "移除工作附件"
+                };
+                attach = attach
+                    .bg(rgb(colors().select))
+                    .text_color(rgb(if stale { colors().amber } else { colors().sky }))
+                    .child(div().truncate().flex_shrink(1.).child(title))
+                    .child(icon(Icon::Close, colors().sky));
+            } else {
+                attach = attach
+                    .child(icon(Icon::Plus, colors().sky))
+                    .child("附上工作");
+            }
+            bar = bar.child(attach);
+        }
+        if !sharing && (!compact || self.selected().is_none() && !line.is_empty()) {
+            bar = bar.child(caption("仅发送问题").truncate());
+        }
+        bar
+    }
+
+    fn progress(&self, compact: bool, cx: &mut Context<Self>) -> Div {
+        let mut panel = column()
+            .flex_none()
+            .rounded_lg()
+            .bg(rgb(colors().panel))
+            .border_1()
+            .border_color(rgb(colors().border))
+            .px_3()
+            .py_2()
+            .gap_2();
+        if self.live.as_ref().is_some_and(|reply| reply.stopping) {
+            return panel.child(
+                row()
+                    .child(icon(Icon::Clock, colors().amber))
+                    .child("正在停止，保留已有回复…"),
+            );
+        }
+        let Some(request) = self.shown.agent_approval() else {
+            return panel.child(
+                row()
+                    .child(icon(Icon::Clock, colors().sky))
+                    .child(div().flex_1().truncate().child(format!(
+                        "{} 正在处理…",
+                        agent_label(self.shown.agent_name())
+                    )))
+                    .child(stop_button(cx)),
+            );
+        };
+        let id = request.id;
+        let mut actions = row()
+            .flex_wrap()
+            .child(stop_button(cx))
+            .child(div().flex_1());
+        for (allow, label) in [(false, "拒绝"), (true, "仅允许这次")] {
+            let mut choice = outline(label)
+                .px_3()
+                .h(px(35.))
+                .child(label)
+                .on_click(
+                    cx.listener(move |app, event: &gpui_kit::ClickEvent, _, cx| {
+                        if event.click_count() > 1 {
+                            return;
+                        }
+                        if !app.shown.answer_agent(id, allow) {
+                            app.error = Some("这项工具请求已结束，请核对当前状态。".into());
+                        }
+                        cx.notify();
+                    }),
+                );
+            if allow {
+                choice = choice
+                    .bg(rgb(colors().select))
+                    .text_color(rgb(colors().sky))
+                    .font_weight(FontWeight::SEMIBOLD);
+            }
+            actions = actions.child(choice);
+        }
+        panel = panel
+            .border_color(rgb(colors().amber))
+            .child(
+                row().child(icon(Icon::Lock, colors().amber)).child(
+                    title(format!(
+                        "{} 请求使用工具",
+                        agent_label(self.shown.agent_name())
+                    ))
+                    .text_size(px(16.)),
+                ),
+            )
+            .child(
+                column()
+                    .id(format!("permission-{id}"))
+                    .overflow_scroll()
+                    .max_h(px(if compact { 118. } else { 160. }))
+                    .bg(rgb(colors().bg))
+                    .rounded_md()
+                    .p_3()
+                    .gap_1()
+                    .child(
+                        div()
+                            .flex_none()
+                            .font_weight(FontWeight::SEMIBOLD)
+                            .child(request.name),
+                    )
+                    .child(
+                        div()
+                            .flex_none()
+                            .line_height(px(22.))
+                            .font_family("monospace")
+                            .child(request.detail),
+                    ),
+            )
+            .child(
+                caption("允许后会立即运行一次，可能联网。更改工作仍需审阅计划。")
+                    .line_height(px(20.)),
+            )
+            .child(actions);
+        panel
+    }
+
+    pub(super) fn composer(&self, compact: bool, short: bool, cx: &mut Context<Self>) -> Div {
+        if self.live.is_some() {
+            return self.progress(compact || short, cx);
+        }
+        let desk = &self.shown;
+        let line = self.input.read(cx).value();
+        let agent = desk.agent_name();
+        let local = agent == "local";
+        let slash = line.trim_start().starts_with('/');
+        let ask = line.split_whitespace().next() == Some("/ask");
+        let enabled = !self.sending
+            && self.offline.is_none()
+            && !line.trim().is_empty()
+            && !(ask && local)
+            && (slash || local || !self.attachment_is_stale());
+        let label = if self.sending {
+            "处理中"
+        } else if ask || (!slash && !local) {
+            "发送"
+        } else if slash {
+            "执行"
+        } else {
+            "记录"
+        };
+        let send = button("send", label).min_w(px(72.)).h(px(36.));
+        let send = if enabled {
+            primary(send)
+                .cursor_pointer()
+                .on_click(cx.listener(|app, _, w, cx| {
+                    let text = app.input.read(cx).value().to_string();
+                    app.submit(text, Source::Chat, w, cx)
+                }))
+        } else {
+            send.bg(rgb(colors().card)).text_color(rgb(colors().muted))
+        };
+        let mut area = column().flex_none().gap_2();
+        if !self.sending
+            && let Some(input) = desk.retry_prompt()
+        {
+            let mut recovery = row()
+                .flex_none()
+                .child(icon(Icon::Undo, colors().amber))
+                .child(caption("上次提问未完成").flex_1().truncate());
+            if line.is_empty() {
+                recovery = recovery.child(outline("restore-prompt").child("恢复提问").on_click(
+                    cx.listener(move |app, _, w, cx| {
+                        if app.input.read(cx).value().is_empty() {
+                            app.chat_share = None;
+                            let draft = restored(&input, app.shown.agent_name() == "local");
+                            app.complete(&draft, w, cx);
+                        }
+                    }),
+                ));
+            } else {
+                recovery = recovery.child(caption("核对后可再次发送").truncate());
+            }
+            area = area.child(recovery);
+        }
+        let mut input = column()
+            .flex_none()
+            .capture_action(cx.listener(|app, _: &IndentInline, w, cx| {
+                let line = app.input.read(cx).value();
+                if !app.sending
+                    && let Some((command, _)) = completions(&line).next()
+                {
+                    cx.stop_propagation();
+                    app.complete(command, w, cx);
+                }
+            }))
+            .bg(rgb(colors().panel))
+            .border_1()
+            .border_color(rgb(if !local {
+                colors().blue
+            } else {
+                colors().border
+            }))
+            .rounded_xl()
+            .px_3()
+            .py_3()
+            .gap_2();
+        let mut recipients = row()
+            .flex_none()
+            .flex_wrap()
+            .child(self.recipients(compact, cx));
+        if !local {
+            let (source, ink) = match desk.active_model() {
+                Some((_, true)) => ("已有配置 · 可能计费", colors().amber),
+                Some((_, false)) => ("本机模型", colors().muted),
+                _ => ("单次调用", colors().muted),
+            };
+            recipients = recipients
+                .child(div().flex_1())
+                .child(caption(source).text_color(rgb(ink)).truncate());
+        }
+        input = input.child(recipients).child(
+            div().min_w_0().child(
+                Textarea::new(&self.input)
+                    .appearance(false)
+                    .aria_label("会话输入")
+                    .w_full()
+                    .min_h(px(if short { 34. } else { 56. }))
+                    .text_size(px(16.))
+                    .bg(rgb(colors().panel)),
+            ),
+        );
+        if (!slash && !local && self.chat_share.is_some() && !self.attachment_is_stale()
+            || Desk::shares_focus(&line) && !local)
+            && let Some(work) = self.selected()
+        {
+            let due = work
+                .item
+                .due
+                .map_or_else(|| "无截止日".into(), |d| format!("{d} 截止"));
+            let block = work.item.block.map_or_else(
+                || "未排期".into(),
+                |b| {
+                    format!(
+                        "{} {}",
+                        b.start.with_timezone(&desk.zone).format("%m/%d"),
+                        agenda::time_label(desk, b)
+                    )
+                },
+            );
+            let ready = if work.ready { "可开始" } else { "未就绪" };
+            let description = &work.item.title;
+            input = input.child(
+                div()
+                    .id("attachment-preview")
+                    .max_h(px(if short { 64. } else { 90. }))
+                    .overflow_y_scroll()
+                    .rounded_md()
+                    .bg(rgb(colors().bg))
+                    .px_3()
+                    .py_2()
+                    .flex_none()
+                    .child(
+                        caption(format!(
+                            "{description} · {ready} · {due} · {block}\n工作日 {} · {}",
+                            desk.view.date, desk.zone
+                        ))
+                        .line_height(px(20.))
+                        .text_color(rgb(colors().text)),
+                    ),
+            );
+        }
+        area.child(
+            input.child(
+                row()
+                    .flex_none()
+                    .child(self.disclosure(&line, compact, cx))
+                    .child(send),
+            ),
+        )
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn switching_between_notes_and_agents_never_changes_slash_commands() {
+        let text = "明天准备什么？";
+        assert_eq!(routed(text, true, false).unwrap(), text);
+        assert_eq!(routed(text, false, false).unwrap(), "/ask 明天准备什么？");
+        assert_eq!(
+            routed(text, false, true).unwrap(),
+            "/ask --focus 明天准备什么？"
+        );
+        for cmd in ["/done", " /review", "/ask test", "/ask --focus 核对"] {
+            assert_eq!(routed(cmd, false, true).unwrap(), cmd);
+        }
+        for line in ["--focus", " --focus test", "--focus\n说明", "--focus\t"] {
+            assert!(routed(line, false, false).is_err());
+        }
+    }
+    #[test]
+    fn recovery_never_attaches_current_work_or_runs_a_pasted_command() {
+        assert_eq!(restored("/ask --focus 建议", false), "建议");
+        assert_eq!(restored("/ask --focus 建议", true), "/ask 建议");
+        assert_eq!(restored("/ask --focus /done", false), "/ask /done");
+        let nested = restored("/ask --focus --focus again", false);
+        assert!(!Desk::shares_focus(&nested));
+    }
+
+    #[test]
+    fn a_prompt_can_contain_more_than_one_flag() {
+        assert_eq!(prompt_text("/ask --focus --focus again"), "--focus again");
+        assert_eq!(prompt_text("/asking"), "/asking");
+        assert_eq!(prompt_text("/ask hello world"), "hello world");
+    }
+}

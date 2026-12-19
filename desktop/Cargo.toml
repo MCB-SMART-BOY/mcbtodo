@@ -1,0 +1,28 @@
+[workspace]
+
+[package]
+name = "mcbtodo-desktop"
+
+description = "Desktop agenda and work dependencies for the mcbtodo Daemon"
+version = "0.4.1"
+edition = "2024"
+license = "Apache-2.0"
+publish = false
+
+[[bin]]
+name = "mcbtodo-gui"
+path = "src/main.rs"
+
+[dependencies]
+anyhow = "1"
+chrono = "0.4"
+clap = { version = "4.6", features = ["derive"] }
+chrono-tz = "0.10"
+gpui-kit = "0.11"
+mcbtodo-client = { path = "../crates/client" }
+
+[lints.rust]
+unsafe_code = "forbid"
+
+[profile.dev]
+debug = 0

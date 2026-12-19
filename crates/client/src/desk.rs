@@ -29,7 +29,7 @@ pub use environment::Environment;
 #[cfg(target_os = "linux")]
 mod startup;
 #[cfg(target_os = "linux")]
-pub use startup::installed;
+pub mod workspace;
 
 pub fn is_workspace(root: &Path) -> Result<bool> {
     mcbtodo_vault::is_workspace(root)
@@ -46,6 +46,19 @@ pub struct Message {
     #[serde(default)]
     pub plan: Option<Id>,
     pub tools: Vec<Tool>,
+}
+
+const NOTE_RECEIPT: &str = "已记在本次会话，未发送给模型。用 /add 标题 新建工作，或输入 下一步。";
+
+impl Message {
+    /// Recognize only the local acknowledgement, never an agent echo or tool result.
+    pub fn is_note_receipt(&self) -> bool {
+        !self.user
+            && self.actor.is_none()
+            && self.plan.is_none()
+            && self.tools.is_empty()
+            && self.text == NOTE_RECEIPT
+    }
 }
 
 mod history;
@@ -1222,7 +1235,7 @@ impl Desk {
                 }
             }
             _ if cmd.starts_with('/') => bail!("未知指令，请输入 /help"),
-            _ => self.say("已记在本次会话，未发送给模型。用 /add 标题 新建工作，或输入 下一步。"),
+            _ => self.say(NOTE_RECEIPT),
         }
         Ok(())
     }
@@ -1318,6 +1331,26 @@ fn on_date(s: &str, day: NaiveDate) -> Result<(String, String)> {
         start = format!("{day}T{start}");
     }
     Ok((start, end))
+}
+
+#[test]
+fn identical_text_from_a_user_or_agent_is_not_a_local_receipt() {
+    let mut reply = Message {
+        text: NOTE_RECEIPT.into(),
+        actor: None,
+        plan: None,
+        tools: vec![],
+        user: false,
+    };
+    assert!(reply.is_note_receipt());
+    reply.user = true;
+    assert!(!reply.is_note_receipt());
+    reply.user = false;
+    reply.actor = Some("codex".into());
+    assert!(!reply.is_note_receipt());
+    reply.actor = None;
+    reply.plan = Some(Id::new_v4());
+    assert!(!reply.is_note_receipt());
 }
 
 #[test]

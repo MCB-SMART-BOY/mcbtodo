@@ -41,7 +41,7 @@ cargo xtask source-archive
 cargo xtask publish-plan
 ```
 
-自制源码归档包含构建所需的 Cargo 清单、锁文件、`LICENSE`、`README.md`、`docs/third-party-notices.md`、`.cargo/`、`apps/`、`crates/` 与 `xtask/`。新生成的归档另含独立工作区 `gui/` 及其锁文件，以及 AUR 所用的桌面入口。Cargo 目标目录下的 `dist/` 保存归档及其摘要。GitHub 自动生成的标签归档还包含 GUI、示例与回归输入，二者的校验值不能混用。
+自制源码归档包含构建所需的 Cargo 清单、锁文件、`LICENSE`、`README.md`、`docs/third-party-notices.md`、`.cargo/`、`apps/`、`crates/` 与 `xtask/`。新生成的归档另含独立工作区 `desktop/` 及其锁文件，以及 AUR 所用的桌面入口。Cargo 目标目录下的 `dist/` 保存归档及其摘要。GitHub 自动生成的标签归档还包含 GUI、示例与回归输入，二者的校验值不能混用。
 
 [发布流程](../.agents/workflows/release.md)要求检查内容、授权和依赖顺序。源码归档要求工作树干净且 HEAD 指向对应版本标签。`publish-plan` 仅打印顺序，允许在开发目录预查。实际上传前核对版本、标签和 registry 状态，取得授权后逐包执行 `cargo publish --locked -p NAME`。结果不明时先核实线上版本，确认依赖已经可解析，再用 `cargo xtask publish-plan --from NAME` 检查剩余顺序。`mcbtodo-xtask` 留在仓库内。
 

@@ -1,0 +1,50 @@
+# mcbtodo 桌面客户端
+
+`mcbtodo-desktop` 是独立的 Rust 工作区，生成 Linux 桌面程序 `mcbtodo-gui`。在同一个工作范围（Scope）里，可以用日程安排时间，用工作项清单处理待办，用关系图查看依赖，用画布比较集合。切换视图时仍能找到刚才选中的工作。
+
+## 独立构建与启动
+
+使用最新 stable Rust。运行图形界面需要可用的 Linux 桌面、Vulkan 驱动和中文字体，推荐 Noto Sans CJK SC。已有同版 mcbtodo 运行程序时，可跳过第一条构建命令，把 `runtime` 设为它们所在目录的绝对路径。
+
+在 **mcbtodo 主仓库根目录** 执行下列命令。示例把桌面源码导出到主仓库旁边的新目录，并分别构建后台程序和桌面。
+
+```sh
+cargo build --locked --bins --target-dir target -p mcbtodo -p mcbtodo-daemon -p mcbtodo-worker
+runtime="$PWD/target/debug"
+cargo xtask desktop-checkout ../mcbtodo-desktop
+cd ../mcbtodo-desktop
+cargo build --locked --target-dir target
+MCB_RUNTIME_DIR="$runtime" ./target/debug/mcbtodo-gui --setup
+```
+
+- 导出命令要求目标父目录已存在，目标本身尚不存在且位于 `desktop/` 之外。相对路径从主仓库根目录算起。导出包含源码、清单、锁文件、README、`.gitignore` 和许可证，遇到源码符号链接会停止。
+- 桌面只直接依赖一个 mcbtodo 库。导出时，[Cargo.toml](Cargo.toml) 中的 `mcbtodo-client` 路径会指向原仓库的 `crates/client` 绝对路径，**编译时仍需要这份源码及其工作区依赖**。也可在导出命令后加 `--client /path/to/mcbtodo/crates/client` 选择另一份源码。换机后重新导出或更新这一路径。
+- 安装时将同版 `mcbtodo-gui`、`mcb`、`mcbtodo-daemon` 和 `mcbtodo-worker` 放在同一目录即可。分开安装时，像示例一样用 `MCB_RUNTIME_DIR` 指定后三个程序所在的绝对目录。它与编译时的 `--client` 各自独立。
+
+## 从第一项工作开始
+
+首次打开时，核对位置后点「创建本地工作区」。已有数据可选「打开已有工作区或备份」，也可以用 `mcbtodo-gui --choose` 重新选择。以下操作适用于单根 SQLite 工作台。
+
+1. 在日程里点「新建工作」或按 `A`，填入标题并保存。拖到时间轴安排，拖动已有时段改期。需要精确指定日期和时长时，选中工作按 `T`。
+2. 右击工作行或点「…」可改标题、设置截止日期、取消排期或查看详情。点行内圆圈完成工作。误操作可按 `Ctrl+Z` 撤销，`Ctrl+Shift+Z` 重做。编辑文字时快捷键由输入框处理。
+3. 按 `F9` 看关系图，`F10` 打开画布。在空白处拖动平移，按住 `Ctrl` 滚动或用触控板捏合缩放。「适配」查看全图，「定位」回到选中工作。画布试排只改变当前视图。
+4. 按 `Ctrl+L` 打开当前范围的独立会话，`Ctrl+N` 开新会话。「原始记录」可复查命令和回执。按 `Ctrl+P` 审阅共享计划，核对差异后再确认提交。
+
+## 窗口、历史与外观
+
+| 操作 | 影响范围 |
+| --- | --- |
+| `Ctrl+Shift+N` 新建窗口 | 从当前范围、日期和工作位置打开。窗口共享工作区服务和用户身份，各自追踪最新提交。新窗口不继承多选、草稿、待确认操作或正在进行的 Agent 请求 |
+| `Ctrl+W` 关闭当前窗口 | 若本窗口正在接收回复，先请求停止。其他窗口继续使用服务。最后一个窗口关闭后桌面退出，桌面临时拉起的服务随最后一个持有者退出，系统管理的后台服务继续运行 |
+| `Alt+←` / `Alt+→` 后退与前进 | 只恢复本窗口的浏览位置，不会重发命令。`Ctrl+H` 查看本窗口在当前范围的操作历史。已提交的工作和计划保存在工作区，已保存的对话可在本机重新打开 |
+| `Ctrl+Shift+T` 切换外观 | 宽屏顶栏可选「跟随系统」「浅色」「深色」。同一桌面进程的窗口一起切换。下次启动默认跟随系统，可用 `--appearance system`、`--appearance light` 或 `--appearance dark` 指定本次外观 |
+
+用 `Ctrl+Shift+S` 切换范围，`Ctrl+Shift+P` 搜索命令，`F1` 查看指南。若连接中断，按 `F5` 尝试重连，检查工作状态后再决定是否重试。
+
+## 开发入口
+
+- [窗口](src/windows.rs)管理事件循环和窗口生命周期。[外观](src/appearance.rs)和[组件](src/components.rs)统一颜色、排版和控件。
+- [工作台](src/desk.rs)协调界面和客户端请求。[导航](src/desk/navigation.rs)记录选区和视图，[浏览记录](src/desk/travel.rs)负责位置恢复。[会话](src/desk/ui/chat.rs)与[计划审阅](src/desk/ui/plans.rs)通过 `mcbtodo-client` 访问业务能力。
+- [启动页](src/setup.rs)处理工作区选择。[Markdown 工作区](src/markdown.rs)通过 `--markdown` 独立打开，使用自己的视图和快捷键。
+
+在桌面目录运行 `cargo test --locked` 和 `cargo clippy --locked --all-targets -- -D warnings`。需要联动后台服务复测时，回到主仓库运行 `cargo xtask smoke gui --gui-binary /absolute/path/to/mcbtodo-gui`。

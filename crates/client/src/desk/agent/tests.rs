@@ -72,6 +72,17 @@ fn local_only_until_explicit_selection_and_profile_changes_invalidate_dispatch()
     desk.send("/agent helper")?;
     assert_eq!(desk.agent_name(), "helper");
     assert!(!desk.confirm);
+    #[cfg(target_os = "linux")]
+    {
+        let _turn = desk.turn.start()?;
+        desk.turn.ask("read", "file")?;
+        let request = desk.agent_approval().unwrap();
+        let window = desk.independent_view();
+        assert_eq!(window.agent_name(), "local");
+        assert!(!window.agent_running() && window.agent_approval().is_none());
+        assert!(!window.answer_agent(request.id, true) && !window.cancel_agent());
+        assert!(desk.answer_agent(request.id, false));
+    }
     assert_eq!(
         desk.payload("hello")?,
         (b"{\"prompt\":\"hello\"}\n".to_vec(), false)

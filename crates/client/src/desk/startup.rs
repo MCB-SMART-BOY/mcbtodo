@@ -11,7 +11,14 @@ use std::{
 
 const UNIT: &str = "mcbtodo-daemon.service";
 
-pub fn installed(name: &str) -> Result<PathBuf> {
+pub(super) fn installed(name: &str) -> Result<PathBuf> {
+    if let Some(dir) = std::env::var_os("MCB_RUNTIME_DIR") {
+        let dir = PathBuf::from(dir);
+        ensure!(dir.is_absolute(), "MCB_RUNTIME_DIR 需要指定绝对路径");
+        let program = dir.join(name);
+        ensure!(program.is_file(), "找不到配套程序 {}", program.display());
+        return Ok(program);
+    }
     Ok(std::env::current_exe()?.with_file_name(name))
 }
 
@@ -95,6 +102,44 @@ fn system_start(paths: &WorkspacePaths, root: &Path, daemon: &Path) -> Result<bo
 }
 
 impl Desk {
+    /// Open another window on this projection. Unlike a background worker
+    /// clone, it must never answer, cancel or replay the original window's work.
+    /// Each window polls from its own cursor after the first copy-on-write.
+    pub fn independent_view(&self) -> Self {
+        let mut window = Self {
+            service: self.service.clone(),
+            paths: self.paths.clone(),
+            socket: self.socket.clone(),
+            root: self.root.clone(),
+            access: self.access.clone(),
+            user: self.user.clone(),
+            rights: self.rights.clone(),
+            scope: self.scope,
+            scopes: self.scopes.clone(),
+            calendar: self.calendar,
+            zone: self.zone,
+            date: self.date,
+            view: Arc::clone(&self.view),
+            focus: self.focus,
+            plans: self.plans.clone(),
+            plan: None,
+            sessions: Default::default(),
+            history: History::default(),
+            drafting: false,
+            confirm: false,
+            reviewed: None,
+            agent: None,
+            messages: vec![],
+            chats: Chats::default(),
+            stream: Default::default(),
+            turn: Default::default(),
+        };
+        // Polling keeps the new, unsaved tab selected while listing archived
+        // conversations. Opening a window must not write to the archive.
+        window.refresh_chats();
+        window
+    }
+
     /// Reattach only after an explicit request. Reuse the original cursor,
     /// scope and credential so reconnection never changes the caller or
     /// silently accepts a restored generation. Never replay a write.

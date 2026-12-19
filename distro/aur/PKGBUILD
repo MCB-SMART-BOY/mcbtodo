@@ -20,7 +20,7 @@ build() {
   cargo build --locked --release --target-dir target --bins \
     -p mcbtodo -p mcbtodo-daemon -p mcbtodo-worker
 
-  cargo build --locked --release --manifest-path gui/Cargo.toml \
+  cargo build --locked --release --manifest-path desktop/Cargo.toml \
     --target-dir "$PWD/target" --bin mcbtodo-gui
 }
 

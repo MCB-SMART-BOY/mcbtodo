@@ -322,7 +322,7 @@ pub(crate) fn source_archive(root: &Path, out: &Path) -> Result<()> {
             "apps",
             "crates",
             "xtask",
-            "gui",
+            "desktop",
             "distro/desktop/mcbtodo.desktop",
         ])
         .stdout(Stdio::from(tar.reopen()?)))?;
@@ -344,9 +344,9 @@ pub(crate) fn source_archive(root: &Path, out: &Path) -> Result<()> {
     let entries = std::str::from_utf8(&listed.stdout)?;
     for path in [
         "Cargo.lock",
-        "gui/Cargo.toml",
-        "gui/Cargo.lock",
-        "gui/src/setup.rs",
+        "desktop/Cargo.toml",
+        "desktop/Cargo.lock",
+        "desktop/src/setup.rs",
         "distro/desktop/mcbtodo.desktop",
     ] {
         let expected = format!("mcbtodo-{version}/{path}");

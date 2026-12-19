@@ -628,6 +628,84 @@ mod tests {
     }
 
     #[test]
+    #[cfg(target_os = "linux")]
+    fn independent_window_polls_separately_and_cannot_confirm_a_review() -> Result<()> {
+        use super::super::{BoardUpdate, DayPlan, PlanStatus};
+        let home = tempfile::tempdir()?;
+        let mut source = open(home.path(), cursor(), Id::new_v4(), Id::new_v4());
+        let mut plan = DayPlan {
+            id: Id::new_v4(),
+            status: PlanStatus::Applied,
+            source: "shared".into(),
+            proof: "first".into(),
+            rows: vec![],
+            issues: vec![],
+            conflicts: vec![],
+        };
+        source.record_decision(&plan);
+        source.send_ephemeral("/new")?;
+        plan.id = Id::new_v4();
+        plan.status = PlanStatus::Draft;
+        source.plans.push(plan.summary());
+        source.plan = Some(plan);
+        source.send_ephemeral("/review")?;
+
+        let mut window = source.independent_view();
+        assert!(Arc::ptr_eq(&source.view, &window.view));
+        assert_eq!(window.plans, source.plans);
+        assert!(window.history().is_empty() && window.plan.is_none());
+        assert!(!window.confirm && !window.drafting());
+        assert!(
+            window
+                .send_ephemeral("/confirm")
+                .unwrap_err()
+                .to_string()
+                .contains("/review")
+        );
+        assert!(source.confirm && source.drafting() && !source.history().is_empty());
+        let mut view = (*source.view).clone();
+        view.cursor.seq += 1;
+        view.cursor.digest = "next".into();
+        assert!(window.apply_board(BoardUpdate {
+            view,
+            reset: false,
+            plans: None,
+            scopes: None,
+            removed: vec![],
+        })?);
+        assert_eq!(source.view.cursor.seq + 1, window.view.cursor.seq);
+        Ok(())
+    }
+
+    #[test]
+    #[cfg(target_os = "linux")]
+    fn independent_window_keeps_saved_chats_without_adopting_a_turn() -> Result<()> {
+        let home = tempfile::tempdir()?;
+        let mut source = open(home.path(), cursor(), Id::new_v4(), Id::new_v4());
+        source.send("已保存的记录")?;
+        let saved = source.conversations();
+        let file = source.storage()?.unwrap().file;
+        let bytes = fs::read(&file)?;
+        source.send_ephemeral("/help")?;
+        *source.stream.lock().unwrap() = source.messages.last().cloned();
+
+        let mut window = source.independent_view();
+        assert_eq!(window.user_id(), source.user_id());
+        assert_eq!(window.scope, source.scope);
+        let blank = window.conversation_id();
+        assert_ne!(blank, source.conversation_id());
+        assert!(window.messages.is_empty() && window.streaming().is_none());
+        assert_eq!(&window.conversations()[1..], saved);
+        assert_eq!(fs::read(&file)?, bytes);
+        source.send("继续")?;
+        assert!(window.refresh_chats());
+        assert_eq!(window.conversation_id(), blank);
+        window.send(&format!("/switch {}", source.conversation_id()))?;
+        assert_eq!(window.messages, source.messages);
+        Ok(())
+    }
+
+    #[test]
     fn another_window_observes_turn_completion_without_losing_its_tab() -> Result<()> {
         let home = tempfile::tempdir()?;
         let head = cursor();

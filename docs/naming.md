@@ -9,7 +9,7 @@
 | `mcbtodo` | `apps/mcbtodo` | `mcbtodo` (默认), `mcb` |
 | `mcbtodo-daemon` | `apps/mcbtodo-daemon` | `mcbtodo-daemon` |
 | `mcbtodo-worker` | `apps/mcbtodo-worker` | `mcbtodo-worker` |
-| `mcbtodo-gui` | `gui` (独立工作区) | `mcbtodo-gui` (桌面预览) |
+| `mcbtodo-desktop` | `desktop` (独立工作区) | `mcbtodo-gui` (桌面预览) |
 | `mcbtodo-agent-codex` | `crates/agent-codex` | 库 |
 | `mcbtodo-plugin` | `crates/plugin` | 库 |
 | `mcbtodo-meros-adapter` | `crates/meros-adapter` | Meros 投影与图服务适配器 |
@@ -32,6 +32,6 @@
 
 ## crates.io package rules
 
-工作区内部依赖同时声明 `path` 和 `version`。本地用相对路径，发布后从 registry 解析。根工作区可发布 17 个包。`mcbtodo-xtask` 留在仓库内，`gui/` 有独立清单。
+工作区内部依赖同时声明 `path` 和 `version`。本地用相对路径，发布后从 registry 解析。根工作区可发布 17 个包。`mcbtodo-xtask` 留在仓库内，`desktop/` 有独立清单。
 
 更新包名或新增包时同步检查工作区成员、描述、仓库 URL、docs.rs 目标、[许可证](licensing.md)和[发行包清单](../distro/README.md)。从根目录运行 `cargo xtask verify-crate-packages`，再按包核对 `cargo package --list -p mcbtodo` 等清单。发布准备会从归档构建并执行发布预演。上传顺序见[发布工作流](../.agents/workflows/release.md)。

@@ -6,7 +6,7 @@
 
 CI 用 `cargo package --workspace --locked --exclude mcbtodo-xtask` 逐包解开编译。按[发布检查](../.agents/workflows/release.md)复查依赖、许可证和发布顺序。
 
-[Dependabot 配置](../.github/dependabot.yml)每周检查根 Cargo 工作区和 GitHub Actions，每类最多 10 个开放更新请求。它不会代替审查，也不能证明远端仓库已配置分支保护。[GUI](../gui/Cargo.toml)有独立的工作区和锁文件，当前配置没有单独指定 `/gui`。
+[Dependabot 配置](../.github/dependabot.yml)每周检查根 Cargo 工作区和 GitHub Actions，每类最多 10 个开放更新请求。它不会代替审查，也不能证明远端仓库已配置分支保护。[GUI](../desktop/Cargo.toml)有独立的工作区和锁文件，桌面清单由单独的 `/desktop` 更新任务检查。
 
 反复解包同一个开发版本时，给打包和 `cargo xtask verify-crate-packages` 提供同一个新的 `CARGO_TARGET_DIR`。这样可避开 Cargo 临时注册表中同名同版本的旧包。更新 Meros 时，先确认所需版本已在 crates.io 公开。
 
@@ -28,12 +28,12 @@ cargo run --locked --bin mcb -- --vault tests/fixtures/vault --timezone Asia/Sha
 
 ## 桌面 GUI 依赖
 
-桌面工作区当前使用 `gpui-kit 0.11`。升级时审查 [gui/Cargo.lock](../gui/Cargo.lock) 的实际变动，独立运行以下检查。
+桌面工作区当前使用 `gpui-kit 0.11`。升级时审查 [desktop/Cargo.lock](../desktop/Cargo.lock) 的实际变动，独立运行以下检查。
 
 ```sh
-cargo build --locked --manifest-path gui/Cargo.toml
-cargo test --locked --manifest-path gui/Cargo.toml
-cargo clippy --locked --manifest-path gui/Cargo.toml --all-targets -- -D warnings
+cargo build --locked --manifest-path desktop/Cargo.toml
+cargo test --locked --manifest-path desktop/Cargo.toml
+cargo clippy --locked --manifest-path desktop/Cargo.toml --all-targets -- -D warnings
 ```
 
 最后连接匹配版本的 Daemon，按[桌面指南](gui-daily.md)验证日历、日程、计时、工作台、断开后的提示和重新连接。根工作区测试不会运行这套独立检查。

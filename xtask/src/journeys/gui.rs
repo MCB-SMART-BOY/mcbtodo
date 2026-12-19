@@ -4,6 +4,7 @@ mod connect;
 pub(crate) use connect::connect;
 mod desktop;
 mod drag;
+mod windows;
 
 use super::*;
 use crate::smoke::poll;
@@ -62,18 +63,11 @@ impl<'a> Window<'a> {
         let mut window = String::new();
         poll("GUI window", || {
             ensure!(client.0.try_wait()?.is_none(), "GUI exited during startup");
-            let out = ws
-                .command("/usr/bin/xdotool")
-                .env("DISPLAY", &display)
-                .args([
-                    "search",
-                    "--onlyvisible",
-                    "--pid",
-                    &client.0.id().to_string(),
-                ])
-                .output()?;
-            if let Some(id) = String::from_utf8(out.stdout)?.lines().next() {
-                window = id.to_string();
+            if let Some(id) = visible_windows(ws, &display, client.0.id())?
+                .into_iter()
+                .next()
+            {
+                window = id;
                 return Ok(true);
             }
             Ok(false)
@@ -133,24 +127,35 @@ impl<'a> Window<'a> {
     }
 
     fn frame(&self) -> Result<Vec<u8>> {
-        let out = self
-            .tool("/usr/bin/import")
-            .args([
-                "-window",
-                &self.window,
-                "-resize",
-                "240x156!",
-                "-depth",
-                "8",
-                "gray:-",
-            ])
-            .output()?;
-        ensure!(
-            out.status.success() && !out.stdout.is_empty(),
-            "window capture failed: {}",
-            String::from_utf8_lossy(&out.stderr)
+        // ImageMagick may wait for a pointer pick when a crashed window
+        // disappears. Keep captures bounded, even during error reporting.
+        let mut data = tempfile::tempfile()?;
+        let mut capture = Daemon(
+            self.tool("/usr/bin/import")
+                .args([
+                    "-window",
+                    &self.window,
+                    "-resize",
+                    "240x156!",
+                    "-depth",
+                    "8",
+                    "gray:-",
+                ])
+                .stdout(data.try_clone()?)
+                .spawn()?,
         );
-        Ok(out.stdout)
+        poll("window capture", || {
+            let Some(status) = capture.0.try_wait()? else {
+                return Ok(false);
+            };
+            ensure!(status.success(), "window capture failed: {status}");
+            Ok(true)
+        })?;
+        std::io::Seek::rewind(&mut data)?;
+        let mut pixels = Vec::new();
+        std::io::Read::read_to_end(&mut data, &mut pixels)?;
+        ensure!(pixels.len() == 240 * 156, "incomplete window capture");
+        Ok(pixels)
     }
 
     fn key(&self, key: &str) -> Result<()> {
@@ -160,18 +165,34 @@ impl<'a> Window<'a> {
     }
 
     fn title(&self, state: &str) -> Result<()> {
+        self.window_title(&self.window, state, None)
+    }
+
+    fn window_title(&self, window: &str, state: &str, scope: Option<&str>) -> Result<()> {
         let mut actual = String::new();
         let expected = format!("mcbtodo · {state}");
         poll(&format!("window title {expected}"), || {
             let out = self
                 .tool("/usr/bin/xdotool")
-                .args(["getwindowname", &self.window])
+                .args(["getwindowname", window])
                 .output()?;
-            ensure!(out.status.success(), "GUI window disappeared");
+            ensure!(out.status.success(), "GUI window {window} disappeared");
             actual = String::from_utf8(out.stdout)?;
-            Ok(actual.trim() == expected)
+            // Setup screens have no Scope. Never use a prefix match here:
+            // a draft, busy or disconnected title must not pass as ready.
+            Ok(match actual.trim().split_once(" — ") {
+                Some((title, path)) => {
+                    title == expected && !path.is_empty() && scope.is_none_or(|s| s == path)
+                }
+                None => scope.is_none() && actual.trim() == expected,
+            })
         })
-        .with_context(|| format!("expected {expected}, saw {}", actual.trim()))
+        .with_context(|| {
+            format!(
+                "window {window}: expected {expected} in {scope:?}, saw {}",
+                actual.trim()
+            )
+        })
     }
 
     fn transition(&self, before: &[u8], cause: &str) -> Result<()> {
@@ -249,6 +270,24 @@ impl<'a> Window<'a> {
             Ok(true)
         })
     }
+}
+
+fn visible_windows(ws: &Workspace, display: &str, pid: u32) -> Result<Vec<String>> {
+    let out = ws
+        .command("/usr/bin/xdotool")
+        .env("DISPLAY", display)
+        .args(["search", "--onlyvisible", "--pid", &pid.to_string()])
+        .output()?;
+    // xdotool also exits with 1 while the process has no mapped windows.
+    ensure!(
+        out.status.success() || (out.status.code() == Some(1) && out.stderr.is_empty()),
+        "X window search failed: {}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    Ok(String::from_utf8(out.stdout)?
+        .lines()
+        .map(str::to_owned)
+        .collect())
 }
 
 fn single_root(ws: &Workspace, gui_binary: &Path) -> Result<()> {
@@ -715,6 +754,14 @@ fn environment(ws: &Workspace, binary: &Path) -> Result<()> {
 
 pub(crate) fn gui(bin_dir: &Path, gui_binary: &Path) -> Result<()> {
     let scratch = private_dir(Path::new("/tmp"))?;
+    windows::run(
+        &Workspace::new(bin_dir, &scratch.path().join("windows"))?,
+        gui_binary,
+    )
+    .context("same-Scope desktop windows")?;
+    println!(
+        "GUI independent navigation, shared plan commit and continued use after closing the first window passed"
+    );
     drag::run(
         &Workspace::new(bin_dir, &scratch.path().join("drag"))?,
         gui_binary,

@@ -9,6 +9,8 @@ mod bench;
 #[cfg(target_os = "linux")]
 mod codex_probe;
 #[cfg(target_os = "linux")]
+mod desktop;
+#[cfg(target_os = "linux")]
 mod example;
 #[cfg(target_os = "linux")]
 mod journeys;
@@ -51,6 +53,15 @@ enum Task {
     /// Check the standalone GUI workspace.
     #[cfg(target_os = "linux")]
     GuiCheck,
+    /// Copy the standalone desktop sources into a new directory without building.
+    #[cfg(target_os = "linux")]
+    DesktopCheckout {
+        /// New directory under an existing parent. Relative paths start at the repository root.
+        dest: PathBuf,
+        /// Source directory of mcbtodo-client (defaults to crates/client).
+        #[arg(long, value_name = "PATH")]
+        client: Option<PathBuf>,
+    },
     /// Run an explicit release workload.
     #[cfg(target_os = "linux")]
     Bench {
@@ -266,6 +277,8 @@ fn main() -> Result<()> {
         Task::PublishPlan { from } => package::publish_plan(root, from.as_deref()),
         #[cfg(target_os = "linux")]
         Task::GuiCheck => engineering::gui_tests(root),
+        #[cfg(target_os = "linux")]
+        Task::DesktopCheckout { dest, client } => desktop::checkout(root, &dest, client.as_deref()),
         #[cfg(target_os = "linux")]
         Task::Bench { case } => bench::measure(root, case),
         #[cfg(target_os = "linux")]

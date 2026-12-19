@@ -1,0 +1,227 @@
+//! Prepare exactly the location inspected by the owner. A failed connection
+//! after creation or restore must be retried on the new directory.
+use super::{
+    BACKUP_MANIFEST, Desk, WorkspacePaths, is_workspace, location, requires_upgrade,
+    startup::installed,
+};
+use anyhow::{Context as _, Result, bail, ensure};
+use mcbtodo_protocol::ProtocolError;
+use std::{
+    fs, io,
+    path::{Path, PathBuf},
+    process::Command,
+};
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Kind {
+    Empty,
+    Current,
+    Upgrade,
+    Backup,
+    Other,
+    Unavailable,
+}
+
+fn classify(root: &Path) -> Result<Kind> {
+    let meta = match fs::symlink_metadata(root) {
+        Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(Kind::Empty),
+        other => other?,
+    };
+    ensure!(
+        meta.is_dir() || meta.is_symlink() && root.is_dir(),
+        "工作区目录不存在或无法访问"
+    );
+    if root.join(BACKUP_MANIFEST).try_exists()? {
+        ensure!(
+            !root.join(".mcb").try_exists()?,
+            "工作区和备份混在同一个目录，请分别保留"
+        );
+        return Ok(Kind::Backup);
+    }
+    if is_workspace(root)? {
+        ensure!(
+            !root.join(".mcb-init").try_exists()?,
+            "上次建库中断。请保留原目录，选择另一空目录或从备份恢复。"
+        );
+        return Ok(
+            if requires_upgrade(root).context("无法核对工作区格式，请保留原目录并检查清单")?
+            {
+                Kind::Upgrade
+            } else {
+                Kind::Current
+            },
+        );
+    }
+    Ok(
+        if fs::read_dir(root)?.next().transpose()?.is_none() && meta.is_dir() {
+            Kind::Empty
+        } else {
+            Kind::Other
+        },
+    )
+}
+
+#[derive(Clone)]
+pub struct Target {
+    pub root: PathBuf,
+    pub kind: Kind,
+    pub preserved: Option<PathBuf>,
+}
+
+impl Target {
+    pub fn discover(paths: &WorkspacePaths, path: Option<&Path>) -> Result<Self> {
+        let root = location::resolve(paths, path)?;
+        let kind = classify(&root)?;
+        if path.is_none() && kind == Kind::Other && root == paths.vault_root() {
+            let other = location::alternate(paths);
+            return Ok(Self {
+                kind: classify(&other)?,
+                root: other,
+                preserved: Some(root),
+            });
+        }
+        Ok(Self {
+            root,
+            kind,
+            preserved: None,
+        })
+    }
+
+    pub fn destination(&self, paths: &WorkspacePaths) -> PathBuf {
+        match self.kind {
+            Kind::Upgrade => paths.data_dir().join("upgraded-workspace"),
+            Kind::Backup => paths.data_dir().join("restored-workspace"),
+            _ => self.root.clone(),
+        }
+    }
+
+    fn prepare(&self, paths: &WorkspacePaths) -> Result<Self> {
+        ensure!(classify(&self.root)? == self.kind, "目录已变化，请重新选择");
+        if self.kind == Kind::Current {
+            return Ok(self.clone());
+        }
+        ensure!(
+            std::env::var_os("MCB_SESSION").is_none(),
+            "请由设备所有者创建或恢复工作区"
+        );
+        let mut cli = Command::new(installed("mcb")?);
+        let root = self.destination(paths);
+        match self.kind {
+            Kind::Empty => {
+                cli.arg("--vault")
+                    .arg(&root)
+                    .args(["workspace", "init", "我的工作"]);
+            }
+            Kind::Upgrade | Kind::Backup => {
+                paths.prepare_state()?;
+                ensure!(
+                    !root.try_exists()?,
+                    "目标已存在，已保留两份数据。请点「选择目录」检查已有副本，或用命令行指定另一个新目录。"
+                );
+                cli.arg(if self.kind == Kind::Backup {
+                    "restore"
+                } else {
+                    "upgrade"
+                })
+                .arg(&self.root)
+                .arg(&root);
+            }
+            _ => bail!("请先选择一个可用的目录"),
+        }
+        let result = cli
+            .output()
+            .context("无法运行同目录的 mcb，请检查安装是否完整")?;
+        ensure!(
+            result.status.success(),
+            "{}",
+            String::from_utf8_lossy(&result.stderr).trim()
+        );
+        ensure!(classify(&root)? == Kind::Current, "新工作区尚未就绪");
+        Ok(Self {
+            root,
+            kind: Kind::Current,
+            preserved: None,
+        })
+    }
+}
+
+pub fn setup_error(error: &anyhow::Error) -> String {
+    if matches!(
+        error.downcast_ref::<ProtocolError>(),
+        Some(ProtocolError::MissingDaemonCredential)
+    ) {
+        return "已连接到后台服务，但缺少工作区凭据。请用 mcb doctor 核对安装来源。AUR 的服务应指向 /usr/bin/mcbtodo-daemon。".into();
+    }
+    let detail = format!("{error:#}");
+    if detail.contains("upgrade needs the original SQLite database and its WAL") {
+        return "缺少旧库的数据库或配套 WAL。请保留现场，从同一次备份找回整份原库后重试。".into();
+    }
+    if detail.contains("serving a different root")
+        || detail.contains("holds the daemon state lock")
+        || detail.contains("state directory lock is held")
+        || detail.contains("another workspace owner")
+        || detail.contains("stop the source daemon")
+    {
+        return "请先退出使用原库的客户端。用 mcb doctor 确认服务来源。若由用户服务管理，请运行 systemctl --user stop mcbtodo-daemon.service 后重试。".into();
+    }
+    detail
+}
+
+impl Target {
+    pub fn connect(self, paths: &WorkspacePaths) -> (Self, Result<Desk>) {
+        let ready = match self.prepare(paths) {
+            Ok(ready) => ready,
+            Err(e) => return (self, Err(e)),
+        };
+        let result = (|| {
+            let zone = paths.workspace_timezone()?;
+            let desk = Desk::calendar(paths, ready.root.clone(), zone, None, None)?;
+            if std::env::var_os("MCB_SESSION").is_none()
+                && (location::resolve(paths, None).ok().as_deref() != Some(&ready.root)
+                    || !location::has_selection(paths)?)
+            {
+                location::select(paths, &ready.root, desk.view.cursor.root)?;
+            }
+            Ok(desk)
+        })();
+        (ready, result)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn setup_explains_a_missing_service_credential_without_masking_other_failures() {
+        let missing = anyhow::Error::new(ProtocolError::MissingDaemonCredential).context("重试");
+        assert!(setup_error(&missing).contains("/usr/bin/mcbtodo-daemon"));
+        assert_eq!(
+            setup_error(&anyhow::anyhow!("different root")),
+            "different root"
+        );
+    }
+
+    #[test]
+    fn occupied_missing_and_interrupted_directories_are_not_initialization_requests() -> Result<()>
+    {
+        let root = std::env::temp_dir().join(format!("mcb-setup-{}", mcbtodo_domain::Id::new_v4()));
+        let paths = WorkspacePaths::from_home(root.clone());
+        assert_eq!(classify(&paths.vault_root())?, Kind::Empty);
+        assert!(!root.exists());
+        fs::create_dir_all(paths.vault_root())?;
+        fs::write(paths.vault_root().join("notes.md"), "Hi")?;
+        let preserved = Target::discover(&paths, None)?;
+        assert_eq!(preserved.root, location::alternate(&paths));
+        assert_eq!(classify(&paths.vault_root())?, Kind::Other);
+        fs::create_dir(paths.vault_root().join(".mcb-init"))?;
+        assert!(Target::discover(&paths, None).is_err());
+        fs::rename(
+            paths.vault_root().join(".mcb-init"),
+            paths.vault_root().join(".mcb"),
+        )?;
+        assert!(classify(&paths.vault_root()).is_err());
+        fs::remove_dir_all(&root)?;
+        Ok(())
+    }
+}

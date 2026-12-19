@@ -1,0 +1,672 @@
+use super::*;
+
+enum Mutation {
+    Apply(Vec<Action>),
+    Rename(Id, String),
+    Unlink(Id),
+}
+fn revision_label(media: &str) -> &str {
+    if media == "text/markdown" {
+        "Markdown 文档"
+    } else {
+        "文本资源"
+    }
+}
+fn short(id: Id) -> String {
+    id.to_string()[..8].into()
+}
+pub(super) fn label(env: &Environment, id: Id) -> String {
+    if let Some(s) = env.scopes.iter().find(|s| s.id == id) {
+        return s.name.clone();
+    }
+    if let Some(i) = env.items.iter().find(|i| i.id == id) {
+        return i.title.clone();
+    }
+    if let Some(r) = env.resources.iter().find(|r| r.id == id) {
+        if let Some(title) = env.labels.get(&id) {
+            return title.clone();
+        }
+        return format!("{}  ·  {}", revision_label(&r.media), short(id));
+    }
+    format!("对象  {}", short(id))
+}
+impl Workbench {
+    pub(super) fn room_add(&mut self, w: &mut Window, cx: &mut Context<Self>) {
+        let id = self.selected_scope;
+        if id == self.shown.scope {
+            self.navigate(Page::Board, w, cx);
+            self.new_work(w, cx);
+        } else {
+            self.room.jump = Some((id, None, false));
+            self.choose_scope(id, Page::Board, w, cx);
+        }
+    }
+    pub(super) fn edit_object(&mut self, op: Operation, w: &mut Window, cx: &mut Context<Self>) {
+        let Some(env) = &self.room.inventory else {
+            return;
+        };
+        if !env.editable || self.sending || self.offline.is_some() {
+            return;
+        }
+        let (value, rows) = match op {
+            Operation::Rename => (label(env, self.selected_scope), 1),
+            Operation::Child => (String::new(), 1),
+            Operation::Revise(id) => {
+                let Some((open, rev, text)) = &self.room.opened else {
+                    return;
+                };
+                if *open != id
+                    || !env
+                        .resources
+                        .iter()
+                        .any(|r| r.id == id && r.revision == *rev)
+                {
+                    return;
+                }
+                (text.clone(), 14)
+            }
+            _ => (String::new(), 14),
+        };
+        let field = cx.new(|cx| TextareaState::new(w, cx).rows(rows));
+        field.update(cx, |s, cx| {
+            s.set_value(value, w, cx);
+            s.focus(w, cx);
+        });
+        self.room.editor = Some(Editor {
+            base: env.cursor.clone(),
+            scope: self.selected_scope,
+            op,
+            field,
+        });
+        self.error = None;
+        cx.notify();
+    }
+    pub(in crate::desk::ui) fn save_room(&mut self, w: &mut Window, cx: &mut Context<Self>) {
+        let Some(form) = &self.room.editor else {
+            return;
+        };
+        let Some(env) = &self.room.inventory else {
+            return;
+        };
+        let text = form.field.read(cx).value().to_string();
+        let home = form.scope;
+        let base = form.base.clone();
+        if text.trim().is_empty() {
+            self.error = Some("请填写内容。".into());
+            cx.notify();
+            return;
+        }
+        let change = match form.op {
+            Operation::Child | Operation::Rename => {
+                let name = text.trim().to_string();
+                if name.contains(['\r', '\n']) {
+                    self.error = Some("范围名称只能有一行。".into());
+                    cx.notify();
+                    return;
+                }
+                if matches!(form.op, Operation::Child) {
+                    Mutation::Apply(vec![Action::Scope {
+                        id: new_id(),
+                        home,
+                        name,
+                        project: None,
+                    }])
+                } else {
+                    Mutation::Rename(home, name)
+                }
+            }
+            Operation::Markdown | Operation::Text => {
+                let id = new_id();
+                let md = matches!(form.op, Operation::Markdown);
+                let mut actions = vec![Action::Put {
+                    id,
+                    home,
+                    media: if md { "text/markdown" } else { "text/plain" }.into(),
+                    text,
+                }];
+                if md {
+                    actions.push(Action::Link {
+                        id: new_id(),
+                        item: home,
+                        resource: id,
+                    });
+                }
+                Mutation::Apply(actions)
+            }
+            Operation::Revise(id) => {
+                let Some(r) = env.resources.iter().find(|r| r.id == id) else {
+                    return;
+                };
+                Mutation::Apply(vec![Action::Put {
+                    id,
+                    home: r.home,
+                    media: r.media.clone(),
+                    text,
+                }])
+            }
+        };
+        self.mutate_room(base, change, w, cx);
+    }
+    fn mutate_room(
+        &mut self,
+        base: Cursor,
+        change: Mutation,
+        w: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if self.sending || self.offline.is_some() {
+            return;
+        }
+        if self.shown.view.cursor != base || self.shown.confirm {
+            self.error =
+                Some("工作区已变化或有待确认的计划。请保留草稿，重新核对后再保存。".into());
+            cx.notify();
+            return;
+        }
+        self.error = None;
+        self.sending = true;
+        let mut desk = self.shown.clone();
+        let acting_scope = self.selected_scope;
+        cx.spawn_in(w, async move |this, cx| {
+            let result = cx
+                .background_spawn(async move {
+                    desk.enter_scope(acting_scope)?;
+                    match change {
+                        Mutation::Apply(actions) => desk.manage_at(base, actions),
+                        Mutation::Rename(id, name) => desk.rename_scope(base, id, name),
+                        Mutation::Unlink(id) => desk.unlink(base, id),
+                    }
+                })
+                .await;
+            let _ = this.update_in(cx, |a, w, cx| {
+                a.sending = false;
+                match result {
+                    Ok(()) => {
+                        a.room.editor = None;
+                        a.room.picker = None;
+                        a.room.opened = None;
+                        if a.page == Page::Scopes {
+                            w.focus(&a.focus, cx);
+                        }
+                        a.request(None, w, cx);
+                    }
+                    Err(e) => a.error = Some(format!("{e:#}")),
+                }
+                cx.notify();
+            });
+        })
+        .detach();
+        cx.notify();
+    }
+    pub(super) fn read_object(&mut self, id: Id, w: &mut Window, cx: &mut Context<Self>) {
+        let Some(env) = &self.room.inventory else {
+            return;
+        };
+        if env.scopes.iter().any(|s| s.id == id) {
+            self.selected_scope = id;
+            self.room.home();
+            self.move_scope(0, cx);
+            return;
+        }
+        let Some(r) = env.resources.iter().find(|r| r.id == id) else {
+            self.open_item(id, false, w, cx);
+            return;
+        };
+        let rev = r.revision;
+        let scope = self.selected_scope;
+        let desk = self.shown.clone();
+        self.room.load += 1;
+        let ticket = self.room.load;
+        self.error = None;
+        cx.spawn(async move |this, cx| {
+            let result = cx
+                .background_spawn(async move { desk.read_resource(id, rev) })
+                .await;
+            let _ = this.update(cx, |a, cx| {
+                if a.room.load != ticket || a.selected_scope != scope {
+                    return;
+                }
+                match result {
+                    Ok(text) => a.room.opened = Some((id, rev, text)),
+                    Err(e) => a.error = Some(format!("{e:#}")),
+                }
+                cx.notify()
+            });
+        })
+        .detach();
+    }
+    pub(super) fn editor(&self, edit: &Editor, height: f32, cx: &mut Context<Self>) -> Div {
+        let heading = match edit.op {
+            Operation::Markdown => "新建 Markdown 文档",
+            Operation::Text => "新建文本资源",
+            Operation::Child => "新建子范围",
+            Operation::Rename => "重命名范围",
+            Operation::Revise(_) => "编辑新修订",
+        };
+        let short = matches!(edit.op, Operation::Child | Operation::Rename);
+        let stale = edit.base != self.shown.view.cursor;
+        let mut pane = column()
+            .flex_1()
+            .p_5()
+            .gap_3()
+            .child(caption(scope_caption(&self.shown, edit.scope)))
+            .child(title(heading))
+            .child(
+                Textarea::new(&edit.field)
+                    .disabled(self.sending)
+                    .aria_label(heading)
+                    .h(px(if short {
+                        56.
+                    } else {
+                        (height - 358.).clamp(92., 450.)
+                    })),
+            )
+            .child(
+                row()
+                    .flex_wrap()
+                    .child(
+                        primary(control("save-room").child("保存   Ctrl ↵"))
+                            .on_click(cx.listener(|a, _, w, cx| a.save_room(w, cx))),
+                    )
+                    .child(
+                        control("cancel-room")
+                            .child("取消   Esc")
+                            .on_click(cx.listener(|a, _, w, cx| {
+                                a.dismiss_room(w, cx);
+                            })),
+                    ),
+            );
+        if stale {
+            pane = pane.child(
+                caption("工作区已更新。请复制草稿，重新打开核对后再提交。")
+                    .text_color(rgb(colors().amber)),
+            );
+        }
+        pane
+    }
+    fn action(
+        &self,
+        id: impl Into<ElementId>,
+        name: &'static str,
+        action: Action,
+        cx: &mut Context<Self>,
+    ) -> Stateful<Div> {
+        let base = self.shown.view.cursor.clone();
+        control(id)
+            .child(name)
+            .on_click(cx.listener(move |a, _, w, cx| {
+                a.mutate_room(base.clone(), Mutation::Apply(vec![action.clone()]), w, cx)
+            }))
+    }
+    fn object_row(
+        &self,
+        env: &Environment,
+        home: Id,
+        id: Id,
+        kind: &str,
+        local: bool,
+        cx: &mut Context<Self>,
+    ) -> Div {
+        let collected = env.members.iter().any(|m| m.item == id && m.scope == home);
+        let item = env.items.iter().find(|i| i.id == id);
+        let scope = env.scopes.iter().any(|s| s.id == id);
+        let resource = env.resources.iter().find(|r| r.id == id);
+        let mut line = row()
+            .flex_none()
+            .flex_wrap()
+            .min_h(px(49.))
+            .border_b_1()
+            .border_color(rgb(colors().rule))
+            .child(
+                row()
+                    .id(format!("obj-{id}"))
+                    .flex_1()
+                    .min_w(px(118.))
+                    .h(px(42.))
+                    .cursor_pointer()
+                    .hover(|s| s.bg(rgb(colors().hover)))
+                    .child(icon(
+                        if scope {
+                            Icon::Scope
+                        } else if item.is_some() {
+                            Icon::List
+                        } else {
+                            Icon::Pane
+                        },
+                        if local { colors().sky } else { colors().violet },
+                    ))
+                    .child(div().flex_1().truncate().child(label(env, id)))
+                    .on_click(cx.listener(move |a, _, w, cx| a.read_object(id, w, cx))),
+            );
+        if !local {
+            line = line.child(chip(kind, rgb(colors().violet)))
+        }
+        if let Some(r) = resource {
+            line = line
+                .child(mono(format!("r{} · {} B", r.rev, r.len)).text_color(rgb(colors().muted)));
+        }
+        if let Some(item) = item {
+            line = line.child(caption(if item.inbox {
+                "收件箱".into()
+            } else if item.status.is_active() {
+                item.block
+                    .map_or_else(|| "未排期".into(), |b| agenda::time_label(&self.shown, b))
+            } else {
+                "已完成".into()
+            }));
+        }
+        if env.editable {
+            if collected {
+                line = line.child(self.action(
+                    format!("remove-{id}"),
+                    "移出集合",
+                    Action::Remove {
+                        scope: home,
+                        item: id,
+                    },
+                    cx,
+                ))
+            } else if local {
+                line = line.child(self.action(
+                    format!("collect-{id}"),
+                    "收录",
+                    Action::Collect {
+                        scope: home,
+                        item: id,
+                    },
+                    cx,
+                ))
+            }
+            if local {
+                line = line.child(control(format!("move-{id}")).child("移动…").on_click(
+                    cx.listener(move |a, _, _, cx| {
+                        a.room.picker = Some(Some(id));
+                        cx.notify()
+                    }),
+                ))
+            }
+        }
+        line
+    }
+    fn picker(
+        &self,
+        env: &Environment,
+        scope: Id,
+        target: Option<Id>,
+        cx: &mut Context<Self>,
+    ) -> Stateful<Div> {
+        let mut list = column()
+            .flex_1()
+            .id("picker")
+            .overflow_y_scroll()
+            .gap_1()
+            .child(
+                row()
+                    .flex_none()
+                    .child(
+                        title(if let Some(id) = target {
+                            format!("将「{}」移入…", label(env, id))
+                        } else {
+                            "收录已有对象".into()
+                        })
+                        .flex_1(),
+                    )
+                    .child(control("close-picker").child("取消").on_click(cx.listener(
+                        |a, _, _, cx| {
+                            a.room.picker = None;
+                            cx.notify()
+                        },
+                    ))),
+            );
+        for (id, home, kind) in env
+            .scopes
+            .iter()
+            .map(|s| (s.id, s.home, "范围"))
+            .chain(env.items.iter().map(|i| (i.id, Some(i.home), "工作")))
+            .chain(
+                env.resources
+                    .iter()
+                    .map(|r| (r.id, Some(r.home), revision_label(&r.media))),
+            )
+        {
+            let (name, op) = if let Some(item) = target {
+                if kind != "范围" || id == item || id == scope {
+                    continue;
+                }
+                ("移入", Action::Move { id: item, home: id })
+            } else {
+                if env.members.iter().any(|m| m.item == id && m.scope == scope) {
+                    continue;
+                }
+                ("收录", Action::Collect { scope, item: id })
+            };
+            let path = home.map_or_else(|| "根".into(), |h| agenda::scope_name(&self.shown, h));
+            list = list.child(
+                row()
+                    .h(px(42.))
+                    .flex_none()
+                    .border_b_1()
+                    .border_color(rgb(colors().rule))
+                    .child(caption(format!("{kind} · {path}")).truncate().w(px(137.)))
+                    .child(div().flex_1().truncate().child(label(env, id)))
+                    .child(
+                        self.action(format!("pick-{id}"), name, op, cx)
+                            .text_color(rgb(colors().blue)),
+                    ),
+            );
+        }
+        list
+    }
+    pub(super) fn contents(
+        &self,
+        scope: &Scope,
+        env: &Environment,
+        width: f32,
+        stacked: bool,
+        cx: &mut Context<Self>,
+    ) -> Div {
+        let home = scope.id;
+        let mut pane = column()
+            .flex_1()
+            .gap_2()
+            .px(px(if stacked { 12. } else { 26. }))
+            .py_3()
+            .child(
+                caption(scope_caption(&self.shown, home))
+                    .flex_none()
+                    .truncate(),
+            );
+        let mut head = row()
+            .flex_none()
+            .flex_wrap()
+            .child(title(scope.name.clone()).text_size(px(23.)).flex_1())
+            .child(
+                outline("open-work").child("工作台").on_click(
+                    cx.listener(move |a, _, w, cx| a.choose_scope(home, Page::Board, w, cx)),
+                ),
+            )
+            .child(
+                primary(
+                    control("open-chat")
+                        .child(icon(Icon::Chat, colors().bg))
+                        .child("进入会话"),
+                )
+                .on_click(cx.listener(move |a, _, w, cx| a.choose_scope(home, Page::Chat, w, cx))),
+            );
+        if env.editable && width > 690. {
+            head = head.child(
+                control("rename")
+                    .child("重命名")
+                    .on_click(cx.listener(|a, _, w, cx| a.edit_object(Operation::Rename, w, cx))),
+            )
+        }
+        pane = pane.child(head);
+        if let Some(target) = self.room.picker {
+            return pane.child(self.picker(env, home, target, cx));
+        }
+        if let Some((id, rev, text)) = &self.room.opened
+            && let Some(r) = env
+                .resources
+                .iter()
+                .find(|r| r.id == *id && r.revision == *rev)
+        {
+            let id = *id;
+            let mut actions =
+                row()
+                    .flex_wrap()
+                    .flex_none()
+                    .child(control("go-back").child("‹ 目录").on_click(cx.listener(
+                        |a, _, w, cx| {
+                            a.dismiss_room(w, cx);
+                        },
+                    )))
+                    .child(mono(format!("{}  ·  r{}  ·  {} B", r.media, r.rev, r.len)));
+            if env.editable {
+                actions = actions.child(outline("revise").child("编辑").on_click(
+                    cx.listener(move |a, _, w, cx| a.edit_object(Operation::Revise(id), w, cx)),
+                ));
+                if let Some(link) = env.relations.iter().find(|l| {
+                    l.kind == RelationKind::Describes && l.source == home && l.target == id
+                }) {
+                    let link = link.id;
+                    let base = env.cursor.clone();
+                    actions = actions.child(control("unlink").child("解除说明关联").on_click(
+                        cx.listener(move |a, _, w, cx| {
+                            a.mutate_room(base.clone(), Mutation::Unlink(link), w, cx)
+                        }),
+                    ));
+                } else {
+                    actions = actions.child(self.action(
+                        "describe",
+                        "关联为说明",
+                        Action::Link {
+                            id: new_id(),
+                            item: home,
+                            resource: id,
+                        },
+                        cx,
+                    ));
+                }
+            }
+            let mut body = column()
+                .id("reading")
+                .overflow_y_scroll()
+                .flex_1()
+                .gap_2()
+                .py_3();
+            for l in text.lines() {
+                let line = if r.media == "text/markdown"
+                    && let Some((prefix, heading)) = l.split_once(' ')
+                    && matches!(prefix, "#" | "##" | "###")
+                {
+                    div()
+                        .pt_2()
+                        .font_weight(FontWeight::SEMIBOLD)
+                        .text_size(px(24. - 2. * prefix.len() as f32))
+                        .child(heading.to_owned())
+                } else {
+                    div().child(l.to_owned())
+                };
+                body = body.child(line.flex_none());
+            }
+            return pane.child(actions).child(body);
+        }
+        let mut tools = row().flex_wrap().flex_none();
+        if self.shown.can_write_work() {
+            tools = tools.child(
+                outline("add-work")
+                    .child(icon(Icon::Plus, colors().blue))
+                    .child("工作")
+                    .on_click(cx.listener(|a, _, w, cx| a.room_add(w, cx))),
+            )
+        }
+        if env.editable {
+            for (name, op) in [
+                ("子范围", Operation::Child),
+                ("Markdown", Operation::Markdown),
+                ("文本资源", Operation::Text),
+            ] {
+                tools = tools.child(
+                    control(name)
+                        .child(icon(Icon::Plus, colors().blue))
+                        .child(name)
+                        .on_click(cx.listener(move |a, _, w, cx| a.edit_object(op, w, cx))),
+                );
+            }
+            tools = tools.child(
+                control("collect")
+                    .child(icon(Icon::Graph, colors().violet))
+                    .child("跨范围收录…")
+                    .on_click(cx.listener(|a, _, _, cx| {
+                        a.room.picker = Some(None);
+                        cx.notify()
+                    })),
+            );
+        }
+        pane = pane.child(tools);
+        let mut list = column()
+            .id(format!("dir-{home}"))
+            .flex_1()
+            .overflow_y_scroll();
+        let mut groups: [Vec<(Id, &str)>; 5] = Default::default();
+        for s in &env.scopes {
+            if s.home == Some(home) {
+                groups[0].push((s.id, "范围"))
+            }
+        }
+        for r in &env.resources {
+            if r.home == home {
+                groups[if r.media == "text/markdown" { 1 } else { 2 }].push((r.id, &r.media))
+            }
+        }
+        for i in &env.items {
+            if i.home == home {
+                groups[4].push((i.id, "工作"))
+            }
+        }
+        let local = groups
+            .iter()
+            .flatten()
+            .map(|p| p.0)
+            .collect::<BTreeSet<_>>();
+        for m in env
+            .members
+            .iter()
+            .filter(|m| m.scope == home && !local.contains(&m.item))
+        {
+            groups[3].push((m.item, "收录"))
+        }
+        for l in env
+            .relations
+            .iter()
+            .filter(|r| r.source == home && r.kind == RelationKind::Describes)
+        {
+            if !local.contains(&l.target) && !groups[3].iter().any(|p| p.0 == l.target) {
+                groups[3].push((l.target, "说明"))
+            }
+        }
+        if groups.iter().all(Vec::is_empty) {
+            list = list.child(caption("这里还没有内容。可以新建工作、子范围或文档。").py_4());
+        }
+        for (idx, (name, items)) in ["子范围", "Markdown 文档", "资源", "跨范围引用", "工作项"]
+            .into_iter()
+            .zip(groups)
+            .enumerate()
+        {
+            if items.is_empty() {
+                continue;
+            }
+            list = list.child(
+                row()
+                    .h(px(44.))
+                    .flex_none()
+                    .child(caption(name).font_weight(FontWeight::SEMIBOLD))
+                    .child(mono(items.len().to_string()).text_color(rgb(colors().blue))),
+            );
+            for (id, kind) in items {
+                list = list.child(self.object_row(env, home, id, kind, idx != 3, cx));
+            }
+        }
+        pane.child(list)
+    }
+}

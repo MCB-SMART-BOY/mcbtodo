@@ -5,6 +5,7 @@ pub mod calendar_format;
 pub mod daemon_client;
 #[cfg(unix)]
 pub mod desk;
+pub mod model;
 pub mod proposal;
 pub mod saved_views;
 

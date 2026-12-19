@@ -7,8 +7,8 @@ own code and documentation remain under Apache-2.0 as stated in the root
 
 ## Desktop workspace
 
-The [GUI manifest](../gui/Cargo.toml) uses [gpui-kit](https://github.com/longbridge/gpui-kit)
-0.11.0 (Apache-2.0) and its bundled assets. The [GUI lockfile](../gui/Cargo.lock)
+The [GUI manifest](../desktop/Cargo.toml) uses [gpui-kit](https://github.com/longbridge/gpui-kit)
+0.11.0 (Apache-2.0) and its bundled assets. The [GUI lockfile](../desktop/Cargo.lock)
 is independent of the headless workspace. The Arch desktop build embeds
 Lucide icons via `gpui-kit-assets` 0.11.0 (Lucide 1.43.0). The complete
 upstream ISC and Feather MIT notices are reproduced below. The unmodified
