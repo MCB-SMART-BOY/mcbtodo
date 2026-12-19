@@ -1,10 +1,20 @@
 {
   lib,
+  pkgs,
+  pkg-config,
   rustPlatform,
+  sqlite,
   src,
   version ? (builtins.fromTOML (builtins.readFile (src + "/Cargo.toml"))).workspace.package.version,
 }:
 let
+  required = (builtins.fromTOML (builtins.readFile (src + "/Cargo.toml"))).workspace.package.rust-version;
+  toolchain = "rustPackages_" + builtins.replaceStrings [ "." ] [ "_" ] required;
+  platform =
+    if lib.versionAtLeast rustPlatform.rust.rustc.version required then
+      rustPlatform
+    else
+      pkgs.${toolchain}.rustPlatform or (throw "Update nixpkgs to provide Rust ${required} or newer");
   source = lib.cleanSourceWith {
     inherit src;
     filter =
@@ -33,12 +43,15 @@ let
       ) sourceDirectories;
   };
 in
-rustPlatform.buildRustPackage {
+platform.buildRustPackage {
   pname = "mcbtodo";
   inherit version;
   src = source;
 
   cargoLock.lockFile = "${source}/Cargo.lock";
+  # The nixpkgs Cargo hook selects system SQLite even with rusqlite's bundled feature.
+  nativeBuildInputs = [ pkg-config ];
+  buildInputs = [ sqlite ];
   cargoBuildFlags = [
     "--locked"
     "--workspace"

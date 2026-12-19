@@ -4,6 +4,10 @@
 
 [NUR](nur/default.nix) 与 [nixpkgs](nixpkgs/default.nix) 是本地入口，默认从根 Cargo 清单读取版本。以下示例在源码根目录运行，需要已配置的 `<nixpkgs>`。求值只验证元数据，能否安装还要实际完成构建。
 
+请用主分支配方构建 0.4.1。配方读取工作区的 `rust-version`，默认工具链满足要求时直接使用，否则从同一份 nixpkgs 选择对应的稳定版。若该版本也不可用，请更新 nixpkgs。Nix 的 Cargo 构建钩子会选用系统 SQLite，配方显式提供 pkg-config 和 SQLite。标签内旧配方缺少这两项依赖。
+
+0.4.1 在 AArch64 Linux 上用 [nixpkgs 1e69be9](https://github.com/NixOS/nixpkgs/tree/1e69be93f90631933f1b6cb823bc985c152d2575) 的 Rust 1.100.0 实际构建。两个本地入口解析到相同构建，四个终端程序通过 `daily`、`shell`、`resident` 三组检查。这里没有发布到 NUR 或 nixpkgs 上游。
+
 ## Local Evaluation
 
 检查包名、主程序和平台。
@@ -34,7 +38,7 @@ nix-build --expr '
 '
 ```
 
-当前锁文件由 crates.io 解析 Meros，独立构建无需相邻检出。发布源见[对应版本记录](../README.md#v030)。以下保留上游提交方案与 0.1.0 时点验证，其中的工具链和摘要只适用于当时的输入。
+当前锁文件由 crates.io 解析 Meros，独立构建无需相邻检出。发布源见[对应版本记录](../README.md#v041)。以下保留上游提交方案与 0.1.0 时点验证，其中的工具链和摘要只适用于当时的输入。
 
 ## NUR Entry
 
