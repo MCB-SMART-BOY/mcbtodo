@@ -6,16 +6,18 @@
 
 ## 试用单根工作区
 
-0.3.0 的 Linux CLI、TUI、GUI 和 MCP 共用一个 SQLite 工作区。可以在工作台安排一天，从根或任一子范围进入独立会话，还可以跨客户端拟定、调整、部分采纳和撤回计划。用 `cargo xtask smoke resident` 运行隔离的两日演练，或跟着[建库示例](examples/README.md)亲自试用。首次创建空的默认库用 `mcb workspace init 我的工作`。在该账户下启动同一次构建的 `mcbtodo-daemon`，之后 `mcb today`、`mcb next` 和 `mcb calendar` 就会共享同一份状态。
+0.3.1 的 Linux CLI、TUI、GUI 和 MCP 共用一个 SQLite 工作区。可以在工作台安排一天，从根或任一子范围进入独立会话，还可以跨客户端拟定、调整、部分采纳和撤回计划。用 `cargo xtask smoke resident` 运行隔离的两日演练，或跟着[建库示例](examples/README.md)亲自试用。首次创建空的默认库用 `mcb workspace init 我的工作`。在该账户下启动同一次构建的 `mcbtodo-daemon`，之后 `mcb today`、`mcb next` 和 `mcb calendar` 就会共享同一份状态。
 
 根 Scope 管理工作、关系和文档。说明可以关联多项工作，工作也可以没有说明。旧库不会自动转换。当前 SQLite 契约与前一轮实验库不通用。启动 Daemon 后，用 `mcb tui --chat` 或 `mcbtodo-gui --chat` 进入会话。按 `Ctrl+S` 切换范围，`Ctrl+P` 打开共享计划。查看[从空库到跨客户端交接](docs/workspace-desk.md)和 [MCP 接入方式](docs/mcp-daily.md)。`mcb shell` 打开同一个范围的命令会话。`/whoami` 显示当前 User，`/agent` 选择本机输入程序，`/ask` 显式提问。独立行动的 Agent 可用自己的 User 经 CLI 或 MCP 参与。见[会话、授权和撤权演练](docs/scope-shell.md)。旧备份、工作流与提醒等功能尚未迁到单根。
 
 ## 开始使用
 
-完整工作台支持 Linux x86_64 和 AArch64。可选 [Linux 发行包](https://github.com/MCB-SMART-BOY/mcbtodo/releases/tag/v0.3.0)、[Arch Linux AUR](https://aur.archlinux.org/packages/mcbtodo)，或用最新 stable Rust 和 C 编译工具链安装。
+Arch 用户安装 `mcbtodo` 后可从应用菜单启动。首次打开时确认创建 SQLite 工作区，已有 Markdown 文件会保留。桌面入口需要 systemd 用户会话和可用的图形驱动。使用纯终端或服务器时，选下面的 Linux 归档或 Cargo 安装。
+
+完整工作台支持 Linux x86_64 和 AArch64。可选 [Linux 发行包](https://github.com/MCB-SMART-BOY/mcbtodo/releases/tag/v0.3.1)、[Arch Linux AUR](https://aur.archlinux.org/packages/mcbtodo)，或用最新 stable Rust 和 C 编译工具链安装。
 
 ```sh
-cargo install --locked mcbtodo@0.3.0 mcbtodo-daemon@0.3.0 mcbtodo-worker@0.3.0
+cargo install --locked mcbtodo@0.3.1 mcbtodo-daemon@0.3.1 mcbtodo-worker@0.3.1
 ```
 
 已有工作区请先读[升级说明](docs/release-0.3.md)。保持 CLI、Daemon 和 Worker 同版。`mcb` 与 `mcbtodo` 是同一个命令行程序的两个入口。
@@ -52,11 +54,11 @@ mcb done "$draft" --ids | mcb show --stdin
 | 让 Agent 草拟今天的安排，自己调整和采纳 | [MCP 接入](docs/mcp-daily.md) · [共享计划](docs/day-plans.md) |
 | 在终端查看层级、依赖和视图 | [TUI 入门](docs/tui-daily.md) · [进阶操作](docs/workitems.md) |
 
-[查看工作台和部分采纳的实机截图](docs/gui-daily.md#和-agent-一起审阅计划)。Linux [桌面预览](docs/gui-daily.md)从独立的 `gui/` 源码工程运行，发行包只提供终端程序和后台进程。macOS 和 Windows 的前台验证范围见[平台矩阵](docs/architecture.md#平台验证范围)。
+[查看工作台和部分采纳的实机截图](docs/gui-daily.md#和-agent-一起审阅计划)。Arch 用户从应用菜单打开 [mcbtodo 桌面工作台](docs/gui-daily.md)。GitHub 的 Linux 二进制包和 Cargo 安装保留终端与服务端组件。macOS 和 Windows 的前台验证范围见[平台矩阵](docs/architecture.md#平台验证范围)。
 
 ## 数据位置与设置
 
-默认库在 `~/.mcbtodo/vault/`。Markdown 路径的计划、撤回、计时和工作流还用到 `~/.mcbtodo/state/`。换机前先[备份并试恢复](docs/migration.md)。0.3.0 的 `mcb backup --verify 备份目录` 会做一次隔离恢复。新环境默认暂停自动化，核对后再启用。使用 0.2.3 时，请按[旧版范围](docs/release-0.2.md)另存计划、撤回和个性化设置。单根 SQLite 工作区尚未接入该备份命令。
+默认库在 `~/.mcbtodo/vault/`。Markdown 路径的计划、撤回、计时和工作流还用到 `~/.mcbtodo/state/`。换机前先[备份并试恢复](docs/migration.md)。0.3.1 的 `mcb backup --verify 备份目录` 会做一次隔离恢复。新环境默认暂停自动化，核对后再启用。使用 0.2.3 时，请按[旧版范围](docs/release-0.2.md)另存计划、撤回和个性化设置。单根 SQLite 工作区尚未接入该备份命令。
 
 - 日期不对时先检查时区，默认是 UTC。用 TUI 的 `:settings` 修改，见[配置与键位](docs/settings.md)。
 - 用编辑器或同步软件改文件时保持默认开放编辑模式。未看到修改时用 `:reload` 重新核对。[外部编辑与存储](docs/storage-and-sync.md)

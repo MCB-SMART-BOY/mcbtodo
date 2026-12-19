@@ -1,12 +1,12 @@
 # 安装、打包与发行
 
-完整工作台支持 Linux x86_64 和 AArch64。先检查 `command -v mcb`，避免覆盖其他程序。已有安装先看[0.3.0 切换条件](#v030)。安装后按[首次使用](../README.md#开始使用)启动前台服务，或[设为登录自启](../deploy/systemd/README.md)。
+完整工作台支持 Linux x86_64 和 AArch64。先检查 `command -v mcb`，避免覆盖其他程序。已有安装先看[0.3.1 切换条件](#v031)。安装后按[首次使用](../README.md#开始使用)启动前台服务，或[设为登录自启](../deploy/systemd/README.md)。
 
 | 安装来源 | 谁提供服务单元 | 适用情况 |
 | --- | --- | --- |
-| [AUR](https://aur.archlinux.org/packages/mcbtodo) | Arch 包安装到系统目录 | 使用 Arch 包管理器跟踪安装和升级 |
-| [GitHub Release](https://github.com/MCB-SMART-BOY/mcbtodo/releases/tag/v0.3.0) | Linux 二进制归档自带 | 在受支持架构直接运行 |
-| [crates.io](https://crates.io/crates/mcbtodo/0.3.0) | 安装后运行 `mcbtodo-daemon install-service` | 使用最新 stable Rust 和 C 工具链编译 |
+| [AUR](https://aur.archlinux.org/packages/mcbtodo) | Arch 包安装到系统目录 | 从应用菜单打开桌面工作台，也可使用全部终端命令 |
+| [GitHub Release](https://github.com/MCB-SMART-BOY/mcbtodo/releases/tag/v0.3.1) | Linux 二进制归档自带 | 在受支持架构直接运行 |
+| [crates.io](https://crates.io/crates/mcbtodo/0.3.1) | 安装后运行 `mcbtodo-daemon install-service` | 使用最新 stable Rust 和 C 工具链编译 |
 | [Nix 表达式](nix/README.md) | 本仓库的本地构建入口 | 评估配方。NUR 和 nixpkgs 上游状态单独记录 |
 
 ## Linux distributions
@@ -27,10 +27,10 @@ mcb help today
 ## crates.io
 
 ```sh
-cargo install --locked mcbtodo@0.3.0 mcbtodo-daemon@0.3.0 mcbtodo-worker@0.3.0
+cargo install --locked mcbtodo@0.3.1 mcbtodo-daemon@0.3.1 mcbtodo-worker@0.3.1
 ```
 
-三个包提供四个程序。`mcb` 和 `mcbtodo` 共用 CLI，Daemon 在同目录查找 Worker。GUI 使用[独立工作区](../docs/gui-daily.md)，从完整标签源码构建。v0.3.0 的 Linux 二进制、AUR 和 crates.io 包不含桌面程序。后续 AUR 配方从新的含 GUI 的源码归档构建桌面入口；CLI 二进制归档与 Cargo 安装仍独立。
+三个包提供四个程序。`mcb` 和 `mcbtodo` 共用 CLI，Daemon 在同目录查找 Worker。GUI 使用[独立工作区](../docs/gui-daily.md)，从完整标签源码构建。v0.3.0 的 Linux 二进制、AUR 和 crates.io 包不含桌面程序。从 0.3.1 起，AUR 使用带 GUI 的源码归档构建桌面入口。GitHub Linux 二进制归档和 Cargo 安装仍只提供四个标准程序。
 
 ## Release source
 
@@ -50,6 +50,10 @@ cargo xtask publish-plan
 历史标签和摘要只对应同版本资产。0.2.0 和 0.2.2 是候选标签。
 
 ## Release status
+
+### v0.3.1
+
+[0.3.1 发布说明](../docs/release-0.3.md)包含各渠道的安装范围。Arch 桌面版可从应用菜单连接已有 SQLite 工作区，或确认后在空目录建库。升级前停止旧服务并另存完整数据，保留配套 WAL。
 
 ### v0.3.0
 
@@ -71,7 +75,7 @@ during migration and recovery.
   and [release preparation](https://github.com/MCB-SMART-BOY/mcbtodo/actions/runs/50311712570)
   cover the tagged commit. The v0.2.2 candidate was superseded after a
   fixture check caught a stale snapshot ID. The ID includes the exporter
-  version. Regenerate both complete snapshot examples on each version bump.
+  version. The current release keeps a single complete snapshot in the valid vectors.
 - The release ships the source archive and the Linux x86_64 and aarch64
   archives with individual checksums. The source SHA-256 is
   `61b4d3473e0cb7ac04ed9eb37457f2bb516643f3a9efc53c79fa290af76ead74`.

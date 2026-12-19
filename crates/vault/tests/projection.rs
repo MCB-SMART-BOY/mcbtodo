@@ -19,7 +19,7 @@ fn fixture_vault() -> PathBuf {
 }
 
 fn example_snapshot() -> PathBuf {
-    repo_root().join("docs/contracts/examples/complete-snapshot")
+    repo_root().join("docs/contracts/vectors/valid/complete-snapshot")
 }
 
 fn copy_tree(source: &Path, destination: &Path) {

@@ -9,7 +9,7 @@ plus the contract rules in `../mcbtodo-projection-v1.md`.
 
 | Directory | Expected result |
 | --- | --- |
-| `valid/complete-snapshot` | Valid; identical to `../examples/complete-snapshot` |
+| `valid/complete-snapshot` | Canonical example exported from `tests/fixtures/projection-vault` |
 | `valid/empty-snapshot` | Valid; zero records and zero-byte `records.ndjson` |
 
 ## Invalid
