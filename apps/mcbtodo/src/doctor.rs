@@ -572,7 +572,14 @@ fn running_workspace(paths: &WorkspacePaths, root: &Path) -> Option<(std::path::
                 continue;
             }
             // Opening a control directory for inspection is not ownership.
-            let info = fs::read_to_string(proc.join("fdinfo").join(entry.file_name())).ok()?;
+            // Other threads may close an unrelated control directory between
+            // the fd scan and fdinfo. Only count a lock on the same open file.
+            let Ok(info) = fs::read_to_string(proc.join("fdinfo").join(entry.file_name())) else {
+                continue;
+            };
+            if !fs::metadata(&fd).is_ok_and(|current| fingerprint(&current) == fingerprint(&meta)) {
+                continue;
+            }
             if !info.lines().any(|line| {
                 line.starts_with("lock:")
                     && line
