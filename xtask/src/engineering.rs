@@ -1,7 +1,7 @@
 //! Cargo owns workspace and build paths. Only explicit artifact checks may skip a build.
 use anyhow::{Context, Result, ensure};
 use serde_json::Value;
-#[cfg(target_os = "linux")]
+#[cfg(any(target_os = "linux", target_os = "macos", windows))]
 use std::path::PathBuf;
 use std::{env, path::Path, process::Command};
 
@@ -215,7 +215,7 @@ pub(crate) fn gui_tests(root: &Path) -> Result<()> {
 #[cfg(target_os = "linux")]
 pub(crate) const PROGRAMS: [&str; 4] = ["mcb", "mcbtodo", "mcbtodo-daemon", "mcbtodo-worker"];
 
-#[cfg(target_os = "linux")]
+#[cfg(any(target_os = "linux", target_os = "macos", windows))]
 pub(crate) fn digest(file: &Path) -> Result<String> {
     use sha2::{Digest, Sha256};
     let mut hasher = Sha256::new();
@@ -303,12 +303,16 @@ pub(crate) fn effect_programs(root: &Path, explicit: Option<PathBuf>) -> Result<
 
 #[cfg(target_os = "linux")]
 fn build_programs(mut cmd: Command) -> Result<PathBuf> {
-    cmd.args([
-        "--locked",
-        "--workspace",
-        "--message-format=json-render-diagnostics",
-    ]);
-    for program in PROGRAMS {
+    cmd.arg("--workspace");
+    build_named(cmd, &PROGRAMS)
+}
+
+/// Require the programs requested from Cargo in a single output directory.
+/// Use Cargo's executable paths even with build.target or a custom target-dir.
+#[cfg(any(target_os = "linux", target_os = "macos", windows))]
+pub(crate) fn build_named(mut cmd: Command, names: &[&str]) -> Result<PathBuf> {
+    cmd.args(["--locked", "--message-format=json-render-diagnostics"]);
+    for program in names {
         cmd.args(["--bin", program]);
     }
     eprintln!("+ {cmd:?}");
@@ -319,21 +323,26 @@ fn build_programs(mut cmd: Command) -> Result<PathBuf> {
         let msg: Value = serde_json::from_slice(line)?;
         if let (Some(name), Some(path)) =
             (msg["target"]["name"].as_str(), msg["executable"].as_str())
-            && PROGRAMS.contains(&name)
+            && names.contains(&name)
         {
             eprintln!("{name} features={}", msg["features"]);
             programs.insert(name.to_owned(), PathBuf::from(path));
         }
     }
     ensure!(
-        programs.len() == PROGRAMS.len(),
-        "Cargo did not report all four binaries"
+        programs.len() == names.len(),
+        "Cargo did not report all requested binaries {names:?}"
     );
-    let dir = programs["mcb"]
+    let dir = programs
+        .values()
+        .next()
+        .context("no binaries requested")?
         .parent()
         .context("missing Cargo output directory")?;
     ensure!(
-        programs.iter().all(|(name, path)| dir.join(name) == *path),
+        programs
+            .iter()
+            .all(|(name, path)| dir.join(format!("{name}{}", env::consts::EXE_SUFFIX)) == *path),
         "inconsistent binary locations"
     );
     Ok(dir.to_owned())

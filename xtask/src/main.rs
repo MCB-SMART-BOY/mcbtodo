@@ -1,6 +1,8 @@
 mod agents;
 mod engineering;
 mod package;
+#[cfg(any(target_os = "macos", windows))]
+mod portable_dist;
 #[cfg(target_os = "linux")]
 mod runner;
 
@@ -14,6 +16,8 @@ mod desktop;
 mod example;
 #[cfg(target_os = "linux")]
 mod journeys;
+#[cfg(target_os = "linux")]
+mod linux_dist;
 #[cfg(target_os = "linux")]
 mod native_query;
 #[cfg(target_os = "linux")]
@@ -76,9 +80,26 @@ enum Task {
         #[arg(long)]
         sandbox: bool,
     },
-    /// Check the Arch package recipe, optionally build it.
+    /// Package matching native release binaries as desktop tar, DEB and RPM.
+    #[cfg(target_os = "linux")]
+    LinuxDist {
+        #[arg(long)]
+        bin_dir: PathBuf,
+        #[arg(long)]
+        out_dir: PathBuf,
+    },
+    /// Build, extract and exercise the native offline client distribution.
+    #[cfg(any(target_os = "macos", windows))]
+    PortableDist {
+        #[arg(long)]
+        out_dir: PathBuf,
+    },
+    /// Check both Arch recipes or pin them to verified release files.
     #[cfg(target_os = "linux")]
     Aur {
+        /// Directory containing the source and both desktop assets with their checksums.
+        #[arg(long)]
+        pin: Option<PathBuf>,
         #[arg(long)]
         build: bool,
     },
@@ -286,7 +307,13 @@ fn main() -> Result<()> {
             package::release_check(root, &output(out_dir, "dist")?, sandbox)
         }
         #[cfg(target_os = "linux")]
-        Task::Aur { build } => package::aur(root, build),
+        Task::LinuxDist { bin_dir, out_dir } => {
+            linux_dist::build(root, &root.join(bin_dir), &root.join(out_dir))
+        }
+        #[cfg(any(target_os = "macos", windows))]
+        Task::PortableDist { out_dir } => portable_dist::build(root, &root.join(out_dir)),
+        #[cfg(target_os = "linux")]
+        Task::Aur { build, pin } => package::aur(root, build, pin.as_deref()),
         #[cfg(target_os = "linux")]
         Task::SourceArchive { out_dir } => package::source_archive(root, &output(out_dir, "dist")?),
         #[cfg(target_os = "linux")]

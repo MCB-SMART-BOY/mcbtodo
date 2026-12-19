@@ -356,11 +356,30 @@ pub fn main() -> ExitCode {
         .find(|arg| *arg != "--no-input" && *arg != "help");
     // Build just the daily verbs on frequent paths. The complete
     // parser flattens the same Action enum, including all output options.
-    let mut parser = if brief || verb.and_then(|arg| arg.to_str()).is_some_and(daily::Action::has_subcommand) {
-        Options::<daily::Action>::command()
+    let mut parser = if brief
+        || verb.and_then(|arg| arg.to_str()).is_some_and(daily::Action::has_subcommand)
+    {
+        let daily = Options::<daily::Action>::command()
             .mut_arg("vault", |arg| arg.hide(true))
-            .mut_arg("timezone", |arg| arg.hide(true))
-            .after_help(format!("Create a SQLite root with {name} workspace init NAME. Daily commands use the default root unless you select another SQLite root. Markdown requires mcbtodo-daemon.\n\nScope shell: {name} shell    Identity: {name} whoami    All commands: {name} help all    Command help: {name} help <command>"))
+            .mut_arg("timezone", |arg| arg.hide(true));
+        #[cfg(target_os = "linux")]
+        let tip = format!("Create a SQLite root with {name} workspace init NAME. Daily commands use the default root unless you select another SQLite root. Markdown requires mcbtodo-daemon.\n\nScope shell: {name} shell    Identity: {name} whoami    ");
+        #[cfg(not(target_os = "linux"))]
+        let tip = "";
+        #[cfg(not(target_os = "linux"))]
+        let daily = if brief {
+            let scope = if cfg!(windows) {
+                "SQLite workspaces and the daily service commands below are unavailable on Windows.".to_owned()
+            } else {
+                format!("For offline daily commands, first run {name} workspace init NAME in a fresh location.")
+            };
+            daily.before_help(format!(
+                "Offline Markdown: {name} --vault PATH outline\nAlso available: calendar, graph, validate, doctor and tui.\n{scope} Markdown daily commands require the Linux daemon."
+            ))
+        } else {
+            daily
+        };
+        daily.after_help(format!("{tip}All commands: {name} help all    Command help: {name} help <command>"))
     } else {
         Cli::command()
     }.name(name).bin_name(name);

@@ -1,0 +1,194 @@
+//! Native, offline terminal distributions. Both binaries come from one Cargo invocation.
+use crate::engineering::{build_named, cargo, digest, run};
+use anyhow::{Context, Result, ensure};
+use std::{
+    env::consts::{ARCH, EXE_SUFFIX, OS},
+    fs,
+    path::Path,
+    process::Command,
+};
+
+const CLIENTS: [&str; 2] = ["mcb", "mcbtodo"];
+
+fn tar() -> Result<Command> {
+    // A runner may have Git's GNU tar first in PATH. We need the system
+    // libarchive tar on Windows for ZIP and native drive-letter support.
+    #[cfg(windows)]
+    let exe =
+        std::path::PathBuf::from(std::env::var_os("SystemRoot").context("missing SystemRoot")?)
+            .join("System32/tar.exe");
+    #[cfg(not(windows))]
+    let exe = "/usr/bin/tar";
+    let mut tar = Command::new(exe);
+    tar.env("COPYFILE_DISABLE", "1");
+    Ok(tar)
+}
+
+fn guide() -> String {
+    let cli = if cfg!(windows) { r".\mcb.exe" } else { "./mcb" };
+    format!(
+        r#"# mcbtodo {} · {OS} {ARCH}
+
+解压后在此目录打开终端。Windows 使用 PowerShell。两个程序 mcb 与 mcbtodo 提供相同命令。
+下面的命令只读随包附带的示例 Markdown 工作区，不需要后台服务或在线账号。
+
+```text
+{cli} --version
+{cli} --vault example --timezone Asia/Shanghai validate
+{cli} --vault example --timezone Asia/Shanghai outline
+{cli} --vault example --timezone Asia/Shanghai calendar --date 2026-11-20 --json
+{cli} --vault example --timezone Asia/Shanghai doctor --json
+```
+
+要查看自己的 Markdown 工作区，请将 example 替换为工作区路径。用 `{cli} help all` 查看命令。
+这里提供终端程序。图形界面、Daemon、Worker 和后台自动化不包含在内。
+依赖 Linux 服务的命令不能在此包中使用。Windows 也不提供 SQLite 工作区、备份、恢复和私有提案。
+"#,
+        env!("CARGO_PKG_VERSION")
+    )
+}
+
+// Rosetta and Windows on Arm can run x86_64 binaries. Successful startup alone
+// cannot prove that the archive label describes the executable inside it.
+fn check_machine(exe: &Path) -> Result<()> {
+    use std::io::{Read, Seek, SeekFrom};
+    let mut file = fs::File::open(exe)?;
+    let mut header = [0; 64];
+    file.read_exact(&mut header)?;
+    if cfg!(windows) {
+        ensure!(&header[..2] == b"MZ", "expected a PE executable");
+        let offset = u32::from_le_bytes(header[60..].try_into()?);
+        file.seek(SeekFrom::Start(offset.into()))?;
+        file.read_exact(&mut header[..6])?;
+        ensure!(&header[..4] == b"PE\0\0", "invalid PE signature");
+        let machine = u16::from_le_bytes(header[4..6].try_into()?);
+        ensure!(
+            matches!((ARCH, machine), ("x86_64", 0x8664) | ("aarch64", 0xaa64)),
+            "wrong PE machine for {ARCH}: {machine:#x}"
+        );
+    } else {
+        ensure!(
+            &header[..4] == b"\xcf\xfa\xed\xfe",
+            "expected a thin 64-bit Mach-O binary"
+        );
+        let cpu = u32::from_le_bytes(header[4..8].try_into()?);
+        ensure!(
+            matches!(
+                (ARCH, cpu),
+                ("x86_64", 0x0100_0007) | ("aarch64", 0x0100_000c)
+            ),
+            "wrong Mach-O CPU for {ARCH}: {cpu:#x}"
+        );
+    }
+    Ok(())
+}
+
+fn exercise(dir: &Path) -> Result<()> {
+    let home = tempfile::tempdir()?;
+    let invoke = |name: &str, args: &[&str]| -> Result<Vec<u8>> {
+        let output = Command::new(dir.join(format!("{name}{EXE_SUFFIX}")))
+            .current_dir(dir)
+            .env("HOME", home.path())
+            .env("USERPROFILE", home.path())
+            .env_remove("MCB_SESSION")
+            .env_remove("MCB_VAULT")
+            .args(args)
+            .output()
+            .with_context(|| format!("starting extracted {name}"))?;
+        ensure!(
+            output.status.success(),
+            "{name} {args:?} failed: {}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+        Ok(output.stdout)
+    };
+    for client in CLIENTS {
+        check_machine(&dir.join(format!("{client}{EXE_SUFFIX}")))?;
+        let version = String::from_utf8(invoke(client, &["--version"])?)?;
+        ensure!(
+            version.trim() == format!("{client} {}", env!("CARGO_PKG_VERSION")),
+            "unexpected executable version {version}"
+        );
+    }
+    let example = ["--vault", "example", "--timezone", "Asia/Shanghai"];
+    invoke("mcb", &[&example[..], &["validate"]].concat())?;
+    let calendar = invoke(
+        "mcbtodo",
+        &[
+            &example[..],
+            &["calendar", "--date", "2026-11-20", "--json"],
+        ]
+        .concat(),
+    )?;
+    let calendar: Vec<serde_json::Value> = serde_json::from_slice(&calendar)?;
+    ensure!(
+        calendar
+            .iter()
+            .any(|e| e["kind"] == "time_block" && e["busy"] == true),
+        "calendar missed the scheduled example"
+    );
+    Ok(())
+}
+
+pub(crate) fn build(root: &Path, out: &Path) -> Result<()> {
+    ensure!(
+        matches!(ARCH, "aarch64" | "x86_64"),
+        "unsupported architecture {ARCH}"
+    );
+    let mut cmd = cargo(root);
+    cmd.args(["build", "--release", "-p", "mcbtodo"]);
+    let bin = build_named(cmd, &CLIENTS)?;
+    let stem = format!("mcbtodo-cli-{OS}-{ARCH}");
+    let suffix = if cfg!(windows) { "zip" } else { "tar.gz" };
+    let name = format!("{stem}.{suffix}");
+    fs::create_dir_all(out)?;
+    let staging = tempfile::tempdir_in(out)?;
+    let stage = staging.path();
+    let bundle = stage.join(&stem);
+    fs::create_dir(&bundle)?;
+    for client in CLIENTS {
+        let exe = format!("{client}{EXE_SUFFIX}");
+        fs::copy(bin.join(&exe), bundle.join(&exe))?;
+    }
+    fs::copy(root.join("LICENSE"), bundle.join("LICENSE"))?;
+    fs::copy(
+        root.join("docs/third-party-notices.md"),
+        bundle.join("third-party-notices.md"),
+    )?;
+    fs::write(bundle.join("README.md"), guide())?;
+    // Only ship committed fixture files. Never copy state, user edits or ignored paths.
+    let fixture = stage.join("fixture.tar");
+    run(Command::new("git")
+        .current_dir(root)
+        .args(["archive", "--format=tar", "--prefix=example/", "-o"])
+        .arg(&fixture)
+        .arg("HEAD:tests/fixtures/vault"))?;
+    run(tar()?.current_dir(&bundle).arg("-xf").arg(fixture))?;
+
+    let archive = stage.join(&name);
+    run(tar()?.current_dir(stage).args(["-a", "-cf", &name, &stem]))?;
+    let unpacked = stage.join("unpacked");
+    fs::create_dir(&unpacked)?;
+    run(tar()?
+        .current_dir(stage)
+        .args(["-xf", &name, "-C", "unpacked"]))?;
+    let extracted = unpacked.join(&stem);
+    for file in fs::read_dir(&bundle)? {
+        let file = file?;
+        if file.file_type()?.is_file() {
+            ensure!(
+                digest(&file.path())? == digest(&extracted.join(file.file_name()))?,
+                "archive changed {:?}",
+                file.file_name()
+            );
+        }
+    }
+    exercise(&extracted)?;
+    let sum = digest(&archive)?;
+    let check = format!("{name}.sha256");
+    fs::write(stage.join(&check), format!("{sum}  {name}\n"))?;
+    fs::rename(archive, out.join(&name))?;
+    fs::rename(stage.join(&check), out.join(check))?;
+    eprintln!("verified extracted {name} and example calendar, sha256 {sum}");
+    Ok(())
+}

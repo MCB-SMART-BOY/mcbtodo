@@ -89,12 +89,7 @@ fn cargo_output(root: &Path, args: &[&str]) -> Result<Output> {
 }
 
 #[cfg(target_os = "linux")]
-pub fn build(root: &Path, bin_dir: &Path, out_dir: &Path) -> Result<PathBuf> {
-    ensure!(
-        matches!(ARCH, "aarch64" | "x86_64"),
-        "packaging requires a native Linux aarch64 or x86_64 build"
-    );
-    let staging = tempfile::tempdir().context("creating package staging directory")?;
+pub(crate) fn stage(root: &Path, bin_dir: &Path, staging: &Path) -> Result<()> {
     for dir in [
         "usr",
         "usr/bin",
@@ -105,7 +100,7 @@ pub fn build(root: &Path, bin_dir: &Path, out_dir: &Path) -> Result<PathBuf> {
         "usr/share/licenses",
         "usr/share/licenses/mcbtodo",
     ] {
-        let path = staging.path().join(dir);
+        let path = staging.join(dir);
         fs::create_dir(&path)?;
         fs::set_permissions(path, fs::Permissions::from_mode(0o755))?;
     }
@@ -138,11 +133,22 @@ pub fn build(root: &Path, bin_dir: &Path, out_dir: &Path) -> Result<PathBuf> {
             0o644,
         ),
     ] {
-        let destination = staging.path().join(destination);
+        let destination = staging.join(destination);
         fs::copy(&source, &destination).with_context(|| format!("staging {}", source.display()))?;
         fs::set_permissions(destination, fs::Permissions::from_mode(mode))?;
     }
 
+    Ok(())
+}
+
+#[cfg(target_os = "linux")]
+pub fn build(root: &Path, bin_dir: &Path, out_dir: &Path) -> Result<PathBuf> {
+    ensure!(
+        matches!(ARCH, "aarch64" | "x86_64"),
+        "packaging requires a native Linux aarch64 or x86_64 build"
+    );
+    let staging = tempfile::tempdir().context("creating package staging directory")?;
+    stage(root, bin_dir, staging.path())?;
     fs::create_dir_all(out_dir).with_context(|| format!("creating {}", out_dir.display()))?;
     let archive = out_dir.join(format!("mcbtodo-linux-{ARCH}.tar.gz"));
     let pending = tempfile::NamedTempFile::new_in(out_dir)?;
@@ -219,7 +225,7 @@ pub(crate) fn publish_plan(root: &Path, from: Option<&str>) -> Result<()> {
 }
 
 #[cfg(target_os = "linux")]
-fn write_checksum(path: &Path) -> Result<()> {
+pub(crate) fn write_checksum(path: &Path) -> Result<()> {
     let name = path
         .file_name()
         .unwrap()
@@ -385,71 +391,25 @@ fn check_launchers(root: &Path) -> Result<()> {
 }
 
 #[cfg(target_os = "linux")]
-fn check_aur_source(info: &str) -> Result<()> {
-    let fields = info
-        .lines()
-        .filter_map(|line| line.trim().split_once(" = "));
-    let version = fields
-        .clone()
-        .find(|(key, _)| *key == "pkgver")
-        .context("missing AUR pkgver")?
-        .1;
-    let file = format!("mcbtodo-{version}-source.tar.gz");
-    let source = format!(
-        "{file}::{}/releases/download/v{version}/{file}",
-        env!("CARGO_PKG_REPOSITORY")
-    );
-    let sources: Vec<_> = fields
-        .clone()
-        .filter_map(|(key, value)| (key == "source").then_some(value))
-        .collect();
-    ensure!(sources == [source], "expected the matching release source");
-    // The renderer needs a recognizable UI family even with CJK fonts installed.
-    for font in ["noto-fonts", "noto-fonts-cjk"] {
-        ensure!(
-            fields
-                .clone()
-                .any(|(key, value)| key == "depends" && value == font),
-            "desktop package requires {font}"
-        );
-    }
-    let mut sums = fields.filter_map(|(key, value)| (key == "sha256sums").then_some(value));
-    ensure!(
-        sums.next()
-            .is_some_and(|s| s.len() == 64 && s.bytes().all(|b| b.is_ascii_hexdigit()))
-            && sums.next().is_none(),
-        "expected one SHA-256 checksum for the release source"
-    );
-    Ok(())
-}
+mod aur;
+#[cfg(target_os = "linux")]
+pub(crate) use aur::aur;
 
 #[cfg(target_os = "linux")]
-pub(crate) fn aur(root: &Path, build: bool) -> Result<()> {
-    use crate::engineering::run;
-    check_launchers(root)?;
-    let dir = root.join("distro/aur");
-    run(Command::new("bash")
-        .current_dir(&dir)
-        .args(["-n", "PKGBUILD"]))?;
-    let actual = Command::new("makepkg")
-        .current_dir(&dir)
-        .arg("--printsrcinfo")
-        .output()?;
+pub(crate) fn check_elf(path: &Path, arch: &str) -> Result<()> {
+    use std::io::Read;
+    let machine = match arch {
+        "x86_64" => 62_u16, // EM_X86_64
+        "aarch64" => 183,   // EM_AARCH64
+        _ => anyhow::bail!("unsupported architecture: {arch}"),
+    };
+    let mut header = [0u8; 20];
+    fs::File::open(path)?.read_exact(&mut header)?;
     ensure!(
-        actual.status.success() && actual.stdout == fs::read(dir.join(".SRCINFO"))?,
-        "makepkg failed or .SRCINFO differs"
+        &header[..6] == b"\x7fELF\x02\x01" && header[18..] == machine.to_le_bytes(),
+        "{} is not a little-endian ELF64 for {arch}",
+        path.display()
     );
-    check_aur_source(std::str::from_utf8(&actual.stdout)?)?;
-    if build {
-        run(Command::new("makepkg")
-            .current_dir(&dir)
-            .arg("--verifysource"))?;
-        run(Command::new("makepkg").current_dir(dir).args([
-            "--cleanbuild",
-            "--nodeps",
-            "--noconfirm",
-        ]))?;
-    }
     Ok(())
 }
 
@@ -463,22 +423,6 @@ mod tests {
     fn packaged_launchers_use_the_installed_executables() -> Result<()> {
         let root = Path::new(env!("CARGO_MANIFEST_DIR")).parent().unwrap();
         check_launchers(root)
-    }
-
-    #[cfg(target_os = "linux")]
-    #[test]
-    fn aur_requires_the_exact_versioned_source_and_a_real_checksum() -> Result<()> {
-        let recipe = format!(
-            "pkgver = 1.0.0\n\tdepends = noto-fonts\n\tdepends = noto-fonts-cjk\n\tsource = mcbtodo-1.0.0-source.tar.gz::{}\
-             /releases/download/v1.0.0/mcbtodo-1.0.0-source.tar.gz\n\tsha256sums = ",
-            env!("CARGO_PKG_REPOSITORY")
-        );
-        let valid = format!("{recipe}{}", "a".repeat(64));
-        check_aur_source(&valid)?;
-        assert!(check_aur_source(&valid.replace("depends = noto-fonts\n", "")).is_err());
-        assert!(check_aur_source(&valid.replace("download/v", "download/other-")).is_err());
-        assert!(check_aur_source(&format!("{recipe}SKIP")).is_err());
-        Ok(())
     }
 
     #[test]
