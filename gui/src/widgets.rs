@@ -3,10 +3,19 @@ use gpui_kit::{Div, FontWeight, ParentElement as _, Rgba, Styled as _, div, px};
 use mcbtodo_domain::{Edit, planning::PlanRow};
 pub(crate) const BG: u32 = 0x1a1b26;
 pub(crate) const PANEL: u32 = 0x1e2130;
-pub(crate) const CARD: u32 = 0x25293c;
+pub(crate) const CARD: u32 = 0x24283b;
 pub(crate) const BORDER: u32 = 0x343950;
 pub(crate) const TEXT: u32 = 0xe5ebfc;
 pub(crate) const HOVER: u32 = 0x30354c;
+pub(crate) const MINT: u32 = 0x9ece6a;
+pub(crate) const AMBER: u32 = 0xe0af68;
+pub(crate) const SKY: u32 = 0x92beff;
+pub(crate) const BLUE: u32 = 0x7aa2f7;
+pub(crate) const MUTED: u32 = 0x98a5c5;
+pub(crate) const RED: u32 = 0xf7768e;
+pub(crate) const SELECT: u32 = 0x293654;
+pub(crate) const RULE: u32 = 0x2d3246;
+pub(crate) const VIOLET: u32 = 0xbb9af7;
 pub(crate) const WEEK: [&str; 7] = ["一", "二", "三", "四", "五", "六", "日"];
 
 pub(crate) fn row() -> Div {
@@ -44,6 +53,7 @@ pub(crate) fn chip(label: impl Into<String>, color: Rgba) -> Div {
 }
 pub(crate) fn action_label(edit: &Edit) -> &'static str {
     match edit {
+        Edit::Create { .. } => "新建工作",
         Edit::Schedule {
             replace: Some(_), ..
         } => "移动",

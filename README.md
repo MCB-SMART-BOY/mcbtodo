@@ -6,32 +6,37 @@
 
 ## 试用单根工作区
 
-0.3.1 的 Linux CLI、TUI、GUI 和 MCP 共用一个 SQLite 工作区。可以在工作台安排一天，从根或任一子范围进入独立会话，还可以跨客户端拟定、调整、部分采纳和撤回计划。用 `cargo xtask smoke resident` 运行隔离的两日演练，或跟着[建库示例](examples/README.md)亲自试用。首次创建空的默认库用 `mcb workspace init 我的工作`。在该账户下启动同一次构建的 `mcbtodo-daemon`，之后 `mcb today`、`mcb next` 和 `mcb calendar` 就会共享同一份状态。
+0.4.0 的 Linux CLI、TUI、GUI 和 MCP 共用一个 SQLite 工作区。可以在工作台安排一天，从根或任一子范围进入独立会话，还可以跨客户端拟定、调整、部分采纳和撤回计划。用 `cargo xtask smoke resident` 运行隔离的两日演练，或跟着[建库示例](examples/README.md)亲自试用。首次创建空的默认库用 `mcb workspace init 我的工作`。在该账户下启动同一次构建的 `mcbtodo-daemon`，之后 `mcb today`、`mcb next` 和 `mcb calendar` 就会共享同一份状态。
 
-根 Scope 管理工作、关系和文档。说明可以关联多项工作，工作也可以没有说明。旧库不会自动转换。当前 SQLite 契约与前一轮实验库不通用。启动 Daemon 后，用 `mcb tui --chat` 或 `mcbtodo-gui --chat` 进入会话。按 `Ctrl+S` 切换范围，`Ctrl+P` 打开共享计划。查看[从空库到跨客户端交接](docs/workspace-desk.md)和 [MCP 接入方式](docs/mcp-daily.md)。`mcb shell` 打开同一个范围的命令会话。`/whoami` 显示当前 User，`/agent` 选择本机输入程序，`/ask` 显式提问。独立行动的 Agent 可用自己的 User 经 CLI 或 MCP 参与。见[会话、授权和撤权演练](docs/scope-shell.md)。旧备份、工作流与提醒等功能尚未迁到单根。
+根 Scope 管理工作、关系和文档。说明可以关联多项工作，工作也可以没有说明。旧库不会自动转换。当前 SQLite 契约与前一轮实验库不通用。启动 Daemon 后，用 `mcb tui --chat` 或 `mcbtodo-gui --chat` 进入会话。按 `Ctrl+S` 切换范围，`Ctrl+P` 打开共享计划。查看[从空库到跨客户端交接](docs/workspace-desk.md)和 [MCP 接入方式](docs/mcp-daily.md)。`mcb shell` 打开同一个范围的命令会话。`/whoami` 显示当前 User，`/agent` 选择本机输入程序，`/ask` 显式提问。独立行动的 Agent 可用自己的 User 经 CLI 或 MCP 参与。见[会话、授权和撤权演练](docs/scope-shell.md)。工作流、专注和提醒仍在独立的 Markdown 入口。
 
-## 开始使用
+[0.4.0 升级说明](docs/release-0.4.md) · [工作环境和集合](docs/gui-daily.md#工作环境和集合) ·  [工作台实拍](docs/gui-daily.md#工作台实拍)展示日程、依赖图和整体改期。按[桌面入门](docs/gui-daily.md#在隔离目录试用开发版)在隔离目录运行同一次构建的程序。打开后确认建库，按 `A` 新建，`T` 安排，`X` 完成，`U` 撤回。无冲突的单项操作直接保存，多选排期和时间重叠先预览再确认。现有 0.3.1 SQLite 库需要先停止旧服务，再[升级到新目录](docs/migration.md#升级旧-sqlite-工作区)。另见[项目日期](docs/workspace-root.md#按日期找项目)、[依赖图草稿](docs/workspace-desk.md#从一份草稿创建依赖图)、[离线恢复](docs/migration.md)和[统一蓝图](docs/blueprint-review.md)。
+
+
+<a id="开始使用"></a>
+
+## 安装 0.4.0
 
 Arch 用户安装 `mcbtodo` 后可从应用菜单启动。首次打开时确认创建 SQLite 工作区，已有 Markdown 文件会保留。桌面入口需要 systemd 用户会话和可用的图形驱动。使用纯终端或服务器时，选下面的 Linux 归档或 Cargo 安装。
 
-完整工作台支持 Linux x86_64 和 AArch64。可选 [Linux 发行包](https://github.com/MCB-SMART-BOY/mcbtodo/releases/tag/v0.3.1)、[Arch Linux AUR](https://aur.archlinux.org/packages/mcbtodo)，或用最新 stable Rust 和 C 编译工具链安装。
+完整工作台支持 Linux x86_64 和 AArch64。可选 [Linux 发行包](https://github.com/MCB-SMART-BOY/mcbtodo/releases/tag/v0.4.0)、[Arch Linux AUR](https://aur.archlinux.org/packages/mcbtodo)，或用最新 stable Rust 和 C 编译工具链安装。
 
 ```sh
-cargo install --locked mcbtodo@0.3.1 mcbtodo-daemon@0.3.1 mcbtodo-worker@0.3.1
+cargo install --locked mcbtodo@0.4.0 mcbtodo-daemon@0.4.0 mcbtodo-worker@0.4.0
 ```
 
 已有工作区请先读[升级说明](docs/release-0.3.md)。保持 CLI、Daemon 和 Worker 同版。`mcb` 与 `mcbtodo` 是同一个命令行程序的两个入口。
 
 从源码构建时，Cargo 从 crates.io 获取 Meros，包含 `meros 0.3.1` 和 `meros-dag 0.1.0`。见[开发准备](CONTRIBUTING.md)和[依赖图接口变更](docs/meros-integration.md)。上面的安装命令使用已发布版本。
 
-以下以 Markdown 路径为例。第一次使用，打开一个终端初始化默认工作区并让服务在前台运行。已启用 [systemd 用户服务](deploy/systemd/README.md)时，跳过手动启动。
+在新的账户或[隔离 HOME](docs/workspace-desk.md#从空库开始) 中，打开一个终端建立单根工作区，保持服务在前台运行。已有单根的用户跳过建库。已启用 [systemd 用户服务](deploy/systemd/README.md)时不要再启动第二个服务。
 
 ```sh
-mcb init
+mcb workspace init 我的工作
 mcbtodo-daemon
 ```
 
-在另一个终端创建两项工作。下面的命令会把示例写入自己的默认库，试用时可换成真实标题。
+在另一个终端使用同一个 HOME 创建两项工作。下面的命令会把示例写入该 HOME 的默认库，试用时可换成真实标题。
 
 ```sh
 draft=$(mcb add '准备资料' --ids)
@@ -41,32 +46,30 @@ mcb next
 mcb done "$draft" --ids | mcb show --stdin
 ```
 
-先看到“审阅资料”在等“准备资料”。最后一行把**新解锁的编号**交给 `show`，显示“审阅资料”的详情。误操作时先看 `mcb undo "$draft" --preview`，确认后去掉 `--preview`。详见[批量完成与管道](docs/complete-pipelines.md)。
+先看到“审阅资料”在等“准备资料”。最后一行把**新解锁的编号**交给 `show`。需要撤回完成时用 `mcb undo 完成提交UUID`。提交号在 `mcb done 工作 --json` 的 `commit` 字段中，所有者也可从 `mcb audit` 找回。详见[日常工作与批次](docs/workspace-resident.md)。
 
 ## 日历和任务
 
 | 想做什么 | 从这里开始 |
 | --- | --- |
-| 一起看待整理、可执行和已安排的工作 | `mcb workbench` 或 [`mcb tui --workbench`](docs/tui-daily.md) |
-| 先收集，稍后再决定日期 | [`mcb inbox`、`mcb add`](docs/daily-loop.md) |
-| 设置期限、安排时段、移动或取消排期 | [截止与排期](docs/daily-loop.md) · [日历、空闲与重复任务](docs/calendar.md) |
-| 找回昨天没做完的事、改依赖、重新打开 | [`mcb review` 与跨日整理](docs/resume.md) |
-| 让 Agent 草拟今天的安排，自己调整和采纳 | [MCP 接入](docs/mcp-daily.md) · [共享计划](docs/day-plans.md) |
-| 在终端查看层级、依赖和视图 | [TUI 入门](docs/tui-daily.md) · [进阶操作](docs/workitems.md) |
+| 一起看待处理、可执行和已安排的工作 | `mcb workbench` 或 [`mcb tui`](docs/workspace-desk.md) |
+| 先收集，再安排、调整和完成 | [收件箱、日期、时间块与依赖](docs/workspace-resident.md) |
+| 从昨天继续、重新打开或撤回完成 | [跨日和重试](docs/workspace-resident.md) |
+| 让 Agent 起草，自己调整和采纳 | [MCP 接入](docs/mcp-daily.md) · [共享计划](docs/workspace-desk.md) |
+| 使用独立 Markdown 库的月历、大纲和筛选 | [原日历](docs/calendar.md) · [工作项视图](docs/workitems.md) |
 
-[查看工作台和部分采纳的实机截图](docs/gui-daily.md#和-agent-一起审阅计划)。Arch 用户从应用菜单打开 [mcbtodo 桌面工作台](docs/gui-daily.md)。GitHub 的 Linux 二进制包和 Cargo 安装保留终端与服务端组件。macOS 和 Windows 的前台验证范围见[平台矩阵](docs/architecture.md#平台验证范围)。
+[查看 Markdown 工作台和部分采纳的存档截图](docs/gui-daily.md#和-agent-一起审阅计划)。Arch 用户从应用菜单打开 [mcbtodo 桌面工作台](docs/gui-daily.md)。GitHub 的 Linux 二进制包和 Cargo 安装保留终端与服务端组件。macOS 和 Windows 的前台验证范围见[平台矩阵](docs/architecture.md#平台验证范围)。
 
 ## 数据位置与设置
 
-默认库在 `~/.mcbtodo/vault/`。Markdown 路径的计划、撤回、计时和工作流还用到 `~/.mcbtodo/state/`。换机前先[备份并试恢复](docs/migration.md)。0.3.1 的 `mcb backup --verify 备份目录` 会做一次隔离恢复。新环境默认暂停自动化，核对后再启用。使用 0.2.3 时，请按[旧版范围](docs/release-0.2.md)另存计划、撤回和个性化设置。单根 SQLite 工作区尚未接入该备份命令。
+默认库在 `~/.mcbtodo/vault/`。0.4.0支持停写后备份单根，隔离校验并恢复到新目录。换机后重新签发会话与授权。已发布的 0.3.1 只有 Markdown 备份命令，该路径还使用 `~/.mcbtodo/state/`。请先按[对应格式的换机手册](docs/migration.md)保留原件。
 
-- 日期不对时先检查时区，默认是 UTC。用 TUI 的 `:settings` 修改，见[配置与键位](docs/settings.md)。
-- 用编辑器或同步软件改文件时保持默认开放编辑模式。未看到修改时用 `:reload` 重新核对。[外部编辑与存储](docs/storage-and-sync.md)
-- 连不上服务时运行 `mcb doctor --json`，再按[服务排查指南](deploy/systemd/README.md)定位。指定 `--vault` 不会把后台服务切换到另一个库。
+- 单根用 `--timezone Asia/Shanghai` 等明确选择显示时区，`mcb workspace head` 查看根和版本，正文修订由 `mcb workspace resource put` 显式接纳。
+- Markdown 入口的 `:settings`、`:reload`、`mcb doctor --json` 见[设置](docs/settings.md)和[服务排查](deploy/systemd/README.md)。
 
 ## 工作流
 
-日常排期直接使用工作台。需要按条件运行脚本或调用 Agent 时，阅读[工作流的发布、授权、执行与恢复](docs/workflows.md)。关闭 TUI 后，Daemon 仍可处理计时、提醒和工作流。
+日常排期直接使用工作台。在独立的 Markdown 工作区中，需要按条件运行脚本或调用 Agent 时，阅读[工作流的发布、授权、执行与恢复](docs/workflows.md)。关闭 TUI 后，Daemon 仍可处理计时、提醒和工作流。
 
 ## 开发
 

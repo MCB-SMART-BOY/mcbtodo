@@ -1,291 +1,478 @@
+//! Resolve a workspace before starting anything. Never turn a read failure
+//! into permission to create an empty workspace or replace a live owner.
 use std::{
     fs, io,
     path::{Path, PathBuf},
-    process::{Command, Stdio},
-    thread,
-    time::Duration,
+    process::Command,
 };
 
 use anyhow::{Context as _, Result, bail, ensure};
 use gpui_kit::{
-    AppContext as _, Context, InteractiveElement as _, IntoElement, ParentElement as _, Render,
-    StatefulInteractiveElement as _, Styled as _, Window, div, px, rgb,
+    AppContext as _, Context, Entity, FocusHandle, InteractiveElement as _, IntoElement,
+    KeyBinding, ParentElement as _, PathPromptOptions, Render, StatefulInteractiveElement as _,
+    Styled as _, Window, actions, div, px, rgb,
 };
-use mcbtodo_client::desk::{Desk, is_workspace};
+use mcbtodo_client::desk::{
+    BACKUP_MANIFEST, Desk, installed, is_workspace, location, requires_upgrade,
+};
 use mcbtodo_platform::WorkspacePaths;
 use mcbtodo_protocol::ProtocolError;
 
-use crate::{Opening, launch, run_desk, widgets::*};
+use crate::{
+    Opening,
+    desk::{self, Workbench},
+    launch,
+    widgets::*,
+};
+
+actions!(onboarding, [Continue, Browse, Quit]);
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum RootKind {
-    Sqlite,
+enum Kind {
     Empty,
+    Current,
+    Upgrade,
+    Backup,
     Other,
+    Unavailable,
 }
 
-fn classify(root: &Path) -> Result<RootKind> {
-    match fs::symlink_metadata(root) {
-        Err(e) if e.kind() == io::ErrorKind::NotFound => Ok(RootKind::Empty),
-        Err(e) => Err(e.into()),
-        Ok(meta)
-            if (meta.is_dir() || meta.is_symlink() && root.is_dir()) && is_workspace(root)? =>
-        {
-            Ok(RootKind::Sqlite)
-        }
-        Ok(meta) if meta.is_dir() => Ok(if fs::read_dir(root)?.next().transpose()?.is_none() {
-            RootKind::Empty
-        } else {
-            RootKind::Other
-        }),
-        Ok(_) => Ok(RootKind::Other),
-    }
-}
-
-fn installed(name: &str) -> Result<PathBuf> {
-    Ok(std::env::current_exe()?.with_file_name(name))
-}
-
-fn open_sqlite(paths: &WorkspacePaths, root: &Path) -> Result<Desk> {
-    let zone = paths.load_optional_config()?.unwrap_or_default().timezone;
-    let connect = || Desk::open_in(paths, root.to_path_buf(), zone, None, None);
-    let first_error = match connect() {
-        Ok(desk) => return Ok(desk),
-        Err(error) => error,
+fn classify(root: &Path) -> Result<Kind> {
+    let meta = match fs::symlink_metadata(root) {
+        Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(Kind::Empty),
+        other => other?,
     };
-
-    // Only start a daemon on an absent or stale socket, never replace a live
-    // daemon for a different root or hide a genuine authorization error.
-    let unavailable = matches!(
-        first_error.downcast_ref::<ProtocolError>(),
-        Some(ProtocolError::Io(error)) if error.kind() == io::ErrorKind::NotConnected
-    );
-    if !unavailable {
-        return Err(first_error);
-    }
-
-    let mut start = Command::new("systemctl");
-    if root == paths.vault_root() {
-        start.args(["--user", "start", "mcbtodo-daemon.service"]);
-    } else {
-        start = Command::new("systemd-run");
-        start.args(["--user", "--collect", "--unit=mcbtodo-desktop-workspace"]);
-        start
-            .arg(installed("mcbtodo-daemon")?)
-            .arg("--vault")
-            .arg(root);
-    }
-    let result = start.output().context("启动 mcbtodo 用户服务")?;
     ensure!(
-        result.status.success(),
-        "{}",
-        String::from_utf8_lossy(&result.stderr).trim()
+        meta.is_dir() || meta.is_symlink() && root.is_dir(),
+        "工作区目录不存在或无法访问"
     );
-
-    for _ in 0..20 {
-        thread::sleep(Duration::from_millis(100));
-        if let Ok(desk) = connect() {
-            return Ok(desk);
-        }
+    if root.join(BACKUP_MANIFEST).try_exists()? {
+        ensure!(
+            !root.join(".mcb").try_exists()?,
+            "工作区和备份混在同一个目录，请分别保留"
+        );
+        return Ok(Kind::Backup);
     }
-    connect().context("无法连接此工作区：若另一个工作区正在运行，请先关闭其服务")
+    if is_workspace(root)? {
+        ensure!(
+            !root.join(".mcb-init").try_exists()?,
+            "上次建库中断。请保留原目录，选择另一空目录或从备份恢复。"
+        );
+        return Ok(
+            if requires_upgrade(root).context("无法核对工作区格式，请保留原目录并检查清单")?
+            {
+                Kind::Upgrade
+            } else {
+                Kind::Current
+            },
+        );
+    }
+    Ok(
+        if fs::read_dir(root)?.next().transpose()?.is_none() && meta.is_dir() {
+            Kind::Empty
+        } else {
+            Kind::Other
+        },
+    )
 }
 
-pub fn run_setup(paths: WorkspacePaths) -> Result<()> {
-    let default = paths.vault_root();
-    let alternate = paths.data_dir().join("desktop-workspace");
-    let (root, kind, legacy) = match classify(&default)? {
-        RootKind::Other => {
-            let kind = classify(&alternate)?;
-            (alternate, kind, true)
-        }
-        kind => (default, kind, false),
-    };
+#[derive(Clone)]
+struct Target {
+    root: PathBuf,
+    kind: Kind,
+    preserved: Option<PathBuf>,
+}
 
-    let error = if kind == RootKind::Sqlite && !legacy {
-        match open_sqlite(&paths, &root) {
-            Ok(desk) => {
-                return run_desk(
-                    desk,
-                    Opening {
-                        date: None,
-                        chat: false,
-                        review: false,
-                        agenda: false,
-                    },
+impl Target {
+    fn discover(paths: &WorkspacePaths, path: Option<&Path>) -> Result<Self> {
+        let root = location::resolve(paths, path)?;
+        let kind = classify(&root)?;
+        if path.is_none() && kind == Kind::Other && root == paths.vault_root() {
+            let other = location::alternate(paths);
+            return Ok(Self {
+                kind: classify(&other)?,
+                root: other,
+                preserved: Some(root),
+            });
+        }
+        Ok(Self {
+            root,
+            kind,
+            preserved: None,
+        })
+    }
+
+    fn destination(&self, paths: &WorkspacePaths) -> PathBuf {
+        match self.kind {
+            Kind::Upgrade => paths.data_dir().join("upgraded-workspace"),
+            Kind::Backup => paths.data_dir().join("restored-workspace"),
+            _ => self.root.clone(),
+        }
+    }
+
+    fn prepare(&self, paths: &WorkspacePaths) -> Result<Self> {
+        ensure!(classify(&self.root)? == self.kind, "目录已变化，请重新选择");
+        if self.kind == Kind::Current {
+            return Ok(self.clone());
+        }
+        ensure!(
+            std::env::var_os("MCB_SESSION").is_none(),
+            "请由设备所有者创建或恢复工作区"
+        );
+        let mut cli = Command::new(installed("mcb")?);
+        let root = self.destination(paths);
+        match self.kind {
+            Kind::Empty => {
+                cli.arg("--vault")
+                    .arg(&root)
+                    .args(["workspace", "init", "我的工作"]);
+            }
+            Kind::Upgrade | Kind::Backup => {
+                paths.prepare_state()?;
+                ensure!(
+                    !root.try_exists()?,
+                    "目标已存在，已保留两份数据。请点「选择目录」检查已有副本，或用命令行指定另一个新目录。"
                 );
+                cli.arg(if self.kind == Kind::Backup {
+                    "restore"
+                } else {
+                    "upgrade"
+                })
+                .arg(&self.root)
+                .arg(&root);
             }
-            Err(e) => Some(format!("{e:#}")),
+            _ => bail!("请先选择一个可用的目录"),
         }
-    } else {
-        None
-    };
+        let result = cli
+            .output()
+            .context("无法运行同目录的 mcb，请检查安装是否完整")?;
+        ensure!(
+            result.status.success(),
+            "{}",
+            String::from_utf8_lossy(&result.stderr).trim()
+        );
+        ensure!(classify(&root)? == Kind::Current, "新工作区尚未就绪");
+        Ok(Self {
+            root,
+            kind: Kind::Current,
+            preserved: None,
+        })
+    }
+}
 
+fn setup_error(error: &anyhow::Error) -> String {
+    if matches!(
+        error.downcast_ref::<ProtocolError>(),
+        Some(ProtocolError::MissingDaemonCredential)
+    ) {
+        return "已连接到后台服务，但缺少工作区凭据。请用 mcb doctor 核对安装来源。AUR 的服务应指向 /usr/bin/mcbtodo-daemon。".into();
+    }
+    let detail = format!("{error:#}");
+    if detail.contains("upgrade needs the original SQLite database and its WAL") {
+        return "缺少旧库的数据库或配套 WAL。请保留现场，从同一次备份找回整份原库后重试。".into();
+    }
+    if detail.contains("serving a different root")
+        || detail.contains("holds the daemon state lock")
+        || detail.contains("state directory lock is held")
+        || detail.contains("another workspace owner")
+        || detail.contains("stop the source daemon")
+    {
+        return "请先退出使用原库的客户端。用 mcb doctor 确认服务来源。若由用户服务管理，请运行 systemctl --user stop mcbtodo-daemon.service 后重试。".into();
+    }
+    detail
+}
+
+pub fn run_setup(paths: WorkspacePaths, requested: Option<PathBuf>, choose: bool) -> Result<()> {
     launch(
-        |_| {},
-        move |window, _| {
-            window.set_window_title("mcbtodo · 首次启动");
-            Setup {
+        |cx| {
+            desk::bind_keys(cx);
+            cx.bind_keys([
+                KeyBinding::new("enter", Continue, Some("WorkspaceSetup")),
+                KeyBinding::new("ctrl-o", Browse, Some("WorkspaceSetup")),
+                KeyBinding::new("ctrl-q", Quit, Some("WorkspaceSetup")),
+            ]);
+        },
+        move |window, cx| {
+            let focus = cx.focus_handle();
+            window.focus(&focus, cx);
+            let mut setup = Setup {
+                target: Target {
+                    root: requested.clone().unwrap_or_else(|| paths.vault_root()),
+                    kind: Kind::Unavailable,
+                    preserved: None,
+                },
                 paths,
-                root,
-                kind,
-                legacy,
-                error,
+                focus,
+                error: None,
                 busy: false,
+                board: None,
+            };
+            setup.choose(requested.as_deref());
+            if setup.target.kind == Kind::Current && !choose {
+                setup.open(window, cx);
             }
+            setup
         },
     )
 }
 
 struct Setup {
     paths: WorkspacePaths,
-    root: PathBuf,
-    kind: RootKind,
-    legacy: bool,
+    target: Target,
+    focus: FocusHandle,
     error: Option<String>,
     busy: bool,
+    board: Option<Entity<Workbench>>,
 }
 
 impl Setup {
-    fn open(paths: &WorkspacePaths, root: &Path, create: bool) -> Result<()> {
-        if create {
-            ensure!(classify(root)? == RootKind::Empty, "所选路径已不再为空");
-            let init = Command::new(installed("mcb")?)
-                .arg("--vault")
-                .arg(root)
-                .args(["workspace", "init", "工作室"])
-                .output()
-                .context("初始化 SQLite 工作区")?;
-            ensure!(
-                init.status.success(),
-                "{}",
-                String::from_utf8_lossy(&init.stderr).trim()
-            );
+    fn choose(&mut self, path: Option<&Path>) {
+        match Target::discover(&self.paths, path) {
+            Ok(target) => {
+                self.target = target;
+                self.error = None;
+            }
+            Err(e) => {
+                self.target = Target {
+                    root: path.unwrap_or(Path::new("")).to_owned(),
+                    kind: Kind::Unavailable,
+                    preserved: None,
+                };
+                self.error = Some(setup_error(&e));
+            }
         }
-        ensure!(classify(root)? == RootKind::Sqlite, "未找到 SQLite 工作区");
-        open_sqlite(paths, root)?;
-        Command::new(std::env::current_exe()?)
-            .arg("--vault")
-            .arg(root)
-            .stdin(Stdio::null())
-            .spawn()
-            .context("打开桌面工作台")?;
-        Ok(())
     }
 
-    fn open_markdown(&self) -> Result<()> {
-        if classify(&self.paths.vault_root())? != RootKind::Other {
-            bail!("原库已变化，请重新打开应用");
+    fn browse(&mut self, cx: &mut Context<Self>) {
+        if self.busy || std::env::var_os("MCB_SESSION").is_some() {
+            return;
         }
-        let response =
-            mcbtodo_protocol::request(self.paths.socket_path(), mcbtodo_protocol::Request::Status);
-        if matches!(response, Err(ProtocolError::Io(ref error)) if matches!(error.kind(), io::ErrorKind::NotFound | io::ErrorKind::ConnectionRefused))
-        {
-            let service = Command::new("systemctl")
-                .args(["--user", "start", "mcbtodo-daemon.service"])
-                .output()
-                .context("启动原有工作区用户服务")?;
-            ensure!(
-                service.status.success(),
-                "{}",
-                String::from_utf8_lossy(&service.stderr).trim()
-            );
+        let dialog = cx.prompt_for_paths(PathPromptOptions {
+            files: false,
+            directories: true,
+            multiple: false,
+            prompt: Some("选择工作区、空目录或备份".into()),
+        });
+        self.busy = true;
+        cx.notify();
+        cx.spawn(async move |this, cx| {
+            let result = dialog.await;
+            let _ = this.update(cx, |app, cx| {
+                app.busy = false;
+                match result {
+                    Ok(Ok(Some(choices))) if !choices.is_empty() => app.choose(Some(&choices[0])),
+                    Ok(Ok(_)) => {}
+                    _ => {
+                        app.error = Some(
+                            "无法打开文件选择器。可运行 mcbtodo-gui --choose --vault 目录".into(),
+                        )
+                    }
+                }
+                cx.notify();
+            });
+        })
+        .detach();
+    }
+
+    fn open(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.busy || self.board.is_some() {
+            return;
         }
-        Command::new(std::env::current_exe()?)
-            .stdin(Stdio::null())
-            .spawn()
-            .context("打开原有工作区")?;
-        Ok(())
+        if self.target.kind == Kind::Unavailable {
+            let root = self.target.root.clone();
+            self.choose((!root.as_os_str().is_empty()).then_some(root.as_path()));
+            cx.notify();
+            return;
+        }
+        if self.target.kind == Kind::Other {
+            self.browse(cx);
+            return;
+        }
+        let target = self.target.clone();
+        let paths = self.paths.clone();
+        self.busy = true;
+        self.error = None;
+        cx.notify();
+        cx.spawn_in(window, async move |this, cx| {
+            // Retain the published target even if the subsequent service launch
+            // fails. Retrying must never repeat an import or initialize again.
+            let (ready, result) = cx
+                .background_spawn(async move {
+                    let ready = match target.prepare(&paths) {
+                        Ok(ready) => ready,
+                        Err(e) => return (target, Err(e)),
+                    };
+                    let result = (|| {
+                        let zone = paths.workspace_timezone()?;
+                        let desk = Desk::calendar(&paths, ready.root.clone(), zone, None, None)?;
+                        if std::env::var_os("MCB_SESSION").is_none()
+                            && (location::resolve(&paths, None).ok().as_deref()
+                                != Some(&ready.root)
+                                || !location::has_selection(&paths)?)
+                        {
+                            location::select(&paths, &ready.root, desk.view.cursor.root)?;
+                        }
+                        Ok(desk)
+                    })();
+                    (ready, result)
+                })
+                .await;
+            let _ = this.update_in(cx, |app, window, cx| {
+                app.busy = false;
+                app.target = ready;
+                match result {
+                    Ok(desk) => {
+                        app.board =
+                            Some(cx.new(|cx| Workbench::new(desk, Opening::default(), window, cx)))
+                    }
+                    Err(e) => app.error = Some(setup_error(&e)),
+                }
+                cx.notify();
+            });
+        })
+        .detach();
     }
 }
 
 impl Render for Setup {
-    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let cap = match self.kind {
-            RootKind::Empty => "在此创建新 SQLite 工作区",
-            RootKind::Sqlite if self.error.is_some() => "重试连接 SQLite 工作区",
-            RootKind::Sqlite => "打开 SQLite 工作区",
-            RootKind::Other => "目标目录不为空，不会覆盖",
-        };
-        let button = |id, label| {
-            row()
-                .id(id)
-                .px_3()
-                .py_2()
-                .rounded_md()
-                .bg(rgb(CARD))
-                .cursor_pointer()
-                .hover(|s| s.bg(rgb(HOVER)))
-                .child(label)
-        };
-        let mut actions = row();
-        if self.kind != RootKind::Other {
-            actions = actions.child(button("setup-sqlite", cap).on_click(cx.listener(
-                |setup, _, _, cx| {
-                    if setup.busy {
-                        return;
-                    }
-                    setup.busy = true;
-                    setup.error = None;
-                    let paths = setup.paths.clone();
-                    let root = setup.root.clone();
-                    let create = setup.kind == RootKind::Empty;
-                    cx.notify();
-                    cx.spawn(async move |this, cx| {
-                        let (result, kind) = cx
-                            .background_spawn(async move {
-                                (Self::open(&paths, &root, create), classify(&root).ok())
-                            })
-                            .await;
-                        let _ = this.update(cx, |setup, cx| {
-                            setup.busy = false;
-                            if let Some(kind) = kind {
-                                setup.kind = kind;
-                            }
-                            match result {
-                                Ok(()) => cx.quit(),
-                                Err(error) => {
-                                    setup.error = Some(format!("{error:#}"));
-                                    cx.notify();
-                                }
-                            }
-                        });
-                    })
-                    .detach();
-                },
-            )));
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        if let Some(board) = &self.board {
+            return board.clone().into_any_element();
         }
-        if self.legacy && !self.busy {
-            actions = actions.child(button("setup-legacy", "打开原有 Markdown 工作区").on_click(
-                cx.listener(|setup, _, _, cx| match setup.open_markdown() {
-                    Ok(()) => cx.quit(),
-                    Err(error) => {
-                        setup.error = Some(format!("{error:#}"));
-                        cx.notify();
-                    }
-                }),
-            ));
-        }
-
-        column()
-            .size_full()
-            .p(px(32.))
+        let (heading, copy, action) = match self.target.kind {
+            Kind::Empty => (
+                "从第一项工作开始",
+                "创建后可以随时安排时间、调整顺序和完成工作。数据保存在这台设备上。",
+                "创建工作区",
+            ),
+            Kind::Current => ("打开工作区", "在工作台继续之前的安排。", "打开工作区"),
+            Kind::Upgrade => (
+                "升级已有工作区",
+                "核对历史后复制到新目录并切换。请先停止旧服务，保留原库及其 WAL。旧会话和授权不会生效。",
+                "升级到新目录",
+            ),
+            Kind::Backup => (
+                "从备份恢复",
+                "核对备份并恢复到新目录，原备份不动。恢复后需要重新授权。",
+                "恢复并打开",
+            ),
+            Kind::Other => (
+                "目录里已有文件",
+                "请选择现有工作区或空目录。此处的文件会保留。",
+                "选择其他目录",
+            ),
+            Kind::Unavailable => (
+                "暂时无法打开",
+                "请检查目录或选择已有工作区，也可以选择备份恢复到新目录。",
+                "重新检查",
+            ),
+        };
+        window.set_window_title(match self.target.kind {
+            Kind::Empty => "mcbtodo · 首次启动",
+            Kind::Upgrade => "mcbtodo · 升级工作区",
+            Kind::Backup => "mcbtodo · 恢复工作区",
+            _ => "mcbtodo · 连接工作区",
+        });
+        let mut panel = column()
+            .w_full()
+            .max_w(px(570.))
+            .p(px(26.))
+            .rounded_xl()
             .gap_3()
+            .border_1()
+            .border_color(rgb(BORDER))
+            .bg(rgb(PANEL))
+            .child(title("✓  mcbtodo").text_color(rgb(BLUE)).text_size(px(16.)))
+            .child(div().text_size(px(26.)).child(heading))
+            .child(div().text_color(rgb(MUTED)).child(copy));
+        if let Some(old) = &self.target.preserved {
+            panel = panel
+                .child(div().child(format!("已保留 {} 的文件，不会自动导入。", old.display())));
+        }
+        if !self.target.root.as_os_str().is_empty() {
+            let mut names = column()
+                .p_3()
+                .gap_1()
+                .rounded_md()
+                .bg(rgb(BG))
+                .child(div().child(self.target.root.display().to_string()));
+            let dest = self.target.destination(&self.paths);
+            if dest != self.target.root {
+                names = names.child(
+                    div()
+                        .text_color(rgb(BLUE))
+                        .child(format!("→ {}", dest.display())),
+                );
+            }
+            panel = panel.child(names);
+        }
+        if let Some(error) = &self.error {
+            panel = panel.child(div().text_color(rgb(0xffa49e)).child(error.clone()));
+        }
+        if self.busy {
+            panel = panel.child(div().text_color(rgb(BLUE)).child("正在核对工作区…"));
+        } else {
+            let button = |id, label: &'static str| {
+                row()
+                    .id(id)
+                    .flex_none()
+                    .px_3()
+                    .py_2()
+                    .rounded_md()
+                    .cursor_pointer()
+                    .child(label)
+            };
+            let mut actions = row().flex_wrap().child(
+                button(
+                    "open",
+                    if self.error.is_some() && self.target.kind == Kind::Current {
+                        "重试连接"
+                    } else {
+                        action
+                    },
+                )
+                .bg(rgb(BLUE))
+                .text_color(rgb(BG))
+                .hover(|s| s.bg(rgb(0xa0bcfa)))
+                .on_click(cx.listener(|app, _, window, cx| app.open(window, cx))),
+            );
+            if self.target.kind != Kind::Other && std::env::var_os("MCB_SESSION").is_none() {
+                actions = actions.child(
+                    button("browse", "选择目录")
+                        .bg(rgb(CARD))
+                        .hover(|s| s.bg(rgb(HOVER)))
+                        .on_click(cx.listener(|app, _, _, cx| app.browse(cx))),
+                );
+            }
+            panel = panel.child(actions);
+            panel = panel.child(
+                div()
+                    .text_size(px(12.))
+                    .text_color(rgb(MUTED))
+                    .child("Enter  确认      Ctrl O  选择目录      Ctrl Q  退出"),
+            );
+        }
+        column()
+            .id("setup")
+            .size_full()
+            .overflow_y_scroll()
+            .key_context("WorkspaceSetup")
+            .track_focus(&self.focus)
             .bg(rgb(BG))
             .text_color(rgb(TEXT))
-            .child(title("mcbtodo 桌面工作区"))
-            .child(div().child(if self.legacy {
-                "已发现原有工作区。新建 SQLite 不会迁移或覆盖原有文件。"
-            } else {
-                "工作区保存在本机。仅在你确认后才会创建。"
-            }))
-            .child(div().child(self.root.display().to_string()))
-            .child(div().child(if self.busy {
-                "正在打开工作区…".to_owned()
-            } else {
-                self.error.clone().unwrap_or_default()
-            }))
-            .child(actions)
+            .text_size(px(15.))
+            .on_action(cx.listener(|app, _: &Continue, w, cx| app.open(w, cx)))
+            .on_action(cx.listener(|app, _: &Browse, _, cx| app.browse(cx)))
+            .on_action(cx.listener(|_, _: &Quit, _, cx| cx.quit()))
+            .child(
+                column()
+                    .min_h_full()
+                    .items_center()
+                    .justify_center()
+                    .p_4()
+                    .child(panel),
+            )
+            .into_any_element()
     }
 }
 
@@ -294,20 +481,34 @@ mod tests {
     use super::*;
 
     #[test]
-    fn distinguishes_empty_occupied_and_reserved_roots_without_writes() -> Result<()> {
-        let root = std::env::temp_dir().join(format!(
-            "mcbtodo-gui-setup-{}",
-            mcbtodo_domain::Id::new_v4()
-        ));
-        assert_eq!(classify(&root)?, RootKind::Empty);
+    fn setup_explains_a_missing_service_credential_without_masking_other_failures() {
+        let missing = anyhow::Error::new(ProtocolError::MissingDaemonCredential).context("重试");
+        assert!(setup_error(&missing).contains("/usr/bin/mcbtodo-daemon"));
+        assert_eq!(
+            setup_error(&anyhow::anyhow!("different root")),
+            "different root"
+        );
+    }
+
+    #[test]
+    fn occupied_missing_and_interrupted_directories_are_not_initialization_requests() -> Result<()>
+    {
+        let root = std::env::temp_dir().join(format!("mcb-setup-{}", mcbtodo_domain::Id::new_v4()));
+        let paths = WorkspacePaths::from_home(root.clone());
+        assert_eq!(classify(&paths.vault_root())?, Kind::Empty);
         assert!(!root.exists());
-        fs::create_dir(&root)?;
-        assert_eq!(classify(&root)?, RootKind::Empty);
-        fs::write(root.join("work.md"), "existing")?;
-        assert_eq!(classify(&root)?, RootKind::Other);
-        assert_eq!(fs::read(root.join("work.md"))?, b"existing");
-        fs::create_dir(root.join(".mcb"))?;
-        assert_eq!(classify(&root)?, RootKind::Sqlite);
+        fs::create_dir_all(paths.vault_root())?;
+        fs::write(paths.vault_root().join("notes.md"), "Hi")?;
+        let preserved = Target::discover(&paths, None)?;
+        assert_eq!(preserved.root, location::alternate(&paths));
+        assert_eq!(classify(&paths.vault_root())?, Kind::Other);
+        fs::create_dir(paths.vault_root().join(".mcb-init"))?;
+        assert!(Target::discover(&paths, None).is_err());
+        fs::rename(
+            paths.vault_root().join(".mcb-init"),
+            paths.vault_root().join(".mcb"),
+        )?;
+        assert!(classify(&paths.vault_root()).is_err());
         fs::remove_dir_all(&root)?;
         Ok(())
     }

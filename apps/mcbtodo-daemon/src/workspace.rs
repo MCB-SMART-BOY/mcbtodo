@@ -16,7 +16,10 @@ use std::{
     io,
     os::unix::net::{UnixListener, UnixStream},
     path::Path,
-    sync::atomic::{AtomicBool, Ordering},
+    sync::{
+        Arc,
+        atomic::{AtomicBool, Ordering},
+    },
     thread,
     time::{Duration, Instant},
 };
@@ -26,21 +29,38 @@ use std::{
 const CLIENTS: usize = 4;
 const TRANSFER: Duration = Duration::from_secs(10);
 
-pub fn run(paths: &WorkspacePaths, root: &Path) -> Result<()> {
+pub fn run(paths: &WorkspacePaths, root: &Path, attached: bool) -> Result<()> {
     let root = root.canonicalize().context("resolving workspace root")?;
     paths.prepare_state()?;
     let key = secret();
+    let mut workspace = None;
     let endpoint = Endpoint::bind_after(
         &paths.state_dir(),
         &paths.socket_path(),
         &paths.daemon_lock_path(),
-        || paths.write_state_file(&paths.socket_path().with_extension("owner"), key.as_bytes()),
+        || {
+            workspace = Some(Workspace::open(&root)?);
+            paths.write_state_file(&paths.socket_path().with_extension("owner"), key.as_bytes())
+        },
     )?;
     let listener = &endpoint.listener;
     listener.set_nonblocking(false)?;
-    let workspace = Workspace::open(&root)?;
+    let workspace = workspace.context("missing workspace owner")?;
     let identity = (workspace.head().root, workspace.head().epoch);
     let owner = serve(workspace, 64)?;
+    // The pipe also closes if the launching UI crashes. Stop accepting new
+    // clients; a commit already handed to the owner still reaches a decision.
+    let cancel = Arc::new(AtomicBool::new(false));
+    if attached {
+        let wake = listener.try_clone()?;
+        let stopping = Arc::clone(&cancel);
+        thread::Builder::new()
+            .name("mcbtodo-session".into())
+            .spawn(move || {
+                let _ = std::io::copy(&mut io::stdin().lock(), &mut io::sink());
+                drop(Stop(&wake, &stopping));
+            })?;
+    }
     let dispatch = |caller, command| -> Result<_> {
         // A lost owner's response must close the connection, never send a
         // false rejection. No replacement owner is started in this process.
@@ -55,7 +75,7 @@ pub fn run(paths: &WorkspacePaths, root: &Path) -> Result<()> {
             .wait()??;
         decision(reply, uncertain)
     };
-    let run = serve_clients(listener, &root, identity, &key, dispatch);
+    let run = serve_clients(listener, &root, identity, &key, &cancel, dispatch);
     owner.shutdown()?;
     run
 }
@@ -76,16 +96,16 @@ fn serve_clients(
     root: &Path,
     identity: (mcbtodo_domain::Id, mcbtodo_domain::Id),
     key: &str,
+    cancel: &AtomicBool,
     dispatch: impl Fn(Caller, Command) -> Result<Result<Reply, String>> + Sync,
 ) -> Result<()> {
-    let cancel = AtomicBool::new(false);
     thread::scope(|scope| -> Result<()> {
-        let _startup = Stop(listener, &cancel);
+        let _startup = Stop(listener, cancel);
         let mut workers = Vec::new();
         for _ in 0..CLIENTS {
             let worker = thread::Builder::new().name("mcbtodo-ipc".into());
             workers.push(worker.spawn_scoped(scope, || -> Result<()> {
-                let _stop = Stop(listener, &cancel);
+                let _stop = Stop(listener, cancel);
                 while !cancel.load(Ordering::Acquire) {
                     let socket = match listener.accept() {
                         Ok((socket, _)) => socket,
@@ -100,7 +120,7 @@ fn serve_clients(
                         }
                         Err(e) => return Err(e).context("accepting workspace connection"),
                     };
-                    exchange(socket, root, identity, key, &dispatch, &cancel)?;
+                    exchange(socket, root, identity, key, &dispatch, cancel)?;
                 }
                 Ok(())
             })?);
@@ -191,6 +211,7 @@ fn uncertain_write_closes_the_whole_service_and_returns_no_rejection_frame() -> 
             &root,
             (base.root, base.epoch),
             &key,
+            &AtomicBool::new(false),
             |_, command| {
                 // Exercise the ambiguous side of a real durable decision, after
                 // SQLite accepts it but before sending any acknowledgment.

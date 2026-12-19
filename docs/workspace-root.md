@@ -2,7 +2,11 @@
 
 用 `mcb workspace` 管理默认 SQLite 根，或加 `--vault 路径` 指定另一处。Linux 上的[日常命令和 Daemon](workspace-resident.md)使用相同请求、回执和游标。未运行服务时，所有者命令可独占打开本地根。[具名会话](scope-shell.md)要求 Daemon 在线。工作区完整快照与日志属于管理数据，包含用户、授权及会话校验值，请勿用作公开导出。除 `resource read` 输出原文外，`workspace` 的正常结果均为 JSON。
 
-**先在空目录试用。** 默认路径是 `~/.mcbtodo/vault`。建库前停用同一 HOME 下的 Daemon。现有 Markdown 库和以前的实验库不会自动升级。TUI、桌面和 MCP 共用[范围会话和计划](workspace-desk.md)。工作流、同步和正式备份尚未迁入。以下演练隔离 HOME 和配置，保留原库。
+**已有工作区先核对路径。** 显式指定 `--vault` 优先。省略时沿用桌面记住的本机选择，选中的目录缺失或根身份变化时请重新选择。尚无选择时先检查 `~/.mcbtodo/vault`。若该处没有单根工作区，还会查找原桌面入口建立的 `~/.mcbtodo/desktop-workspace`。用 `mcbtodo-gui --choose` 查看或切换目录。
+
+**从 0.3.1 升级。** 停掉旧服务，保留完整旧根、配套 WAL 和原程序。新版桌面识别可转换的清单后，选择「升级到新目录」，由同目录的 `mcb` 转换并打开新根。命令行可用 `mcb upgrade 源根 新根`，再用 `mcb --vault 新根 workspace head` 核对。源目录保持不变，旧会话与授权在新根失效。切换、验证和中断处理见[升级旧 SQLite 工作区](migration.md#升级旧-sqlite-工作区)。Markdown 库不会自动导入。
+
+**从空目录试用。** 以下演练隔离 HOME 和配置，保留原库。建库前停用同一 HOME 下的 Daemon。TUI、桌面和 MCP 共用[范围会话和计划](workspace-desk.md)。现已支持[离线备份与换机恢复](migration.md#单根-sqlite-换机演练)。工作流和跨设备同步仍待接入。
 
 ## 建库和组织工作
 
@@ -20,12 +24,31 @@ mcb_workspace init 研发
 mcb_workspace head
 ```
 
-`init` 接受新路径或空目录。工作区本身就是根 Scope。初始游标的 `root` 是它的 UUID，`epoch` 标识世代，`seq` 从 0 开始。重试时请保留含 `digest` 的完整游标。系统管理 `.mcb/manifest.toml`、`.mcb/workspace.sqlite3`、相邻的 `-wal` 与 `-shm` 文件和 `.mcb/objects/sha256/`，不要直接修改这些文件。
+`init` 接受新路径或空目录。工作区本身就是根 Scope。初始游标的 `root` 是它的 UUID，`epoch` 标识世代，`seq` 从 0 开始。重试时请保留含 `digest` 的完整游标。`.mcb/` 下的声明、数据库、`confirmed` 确认记录和资源库都由程序管理。正常关闭后 `-wal` 与 `-shm` 可能消失。请勿自行修改或单独复制控制文件。
 
-创建一个项目和嵌套的评审范围。让“发布”依赖“审阅”，“审阅”又依赖“写稿”。
+## 按日期找项目
+
+给 Rust OS 建一个项目 Scope。活动期从 2026 年 11 月 20 日到 2027 年 3 月 1 日，首尾两天都算。先把截止日定在活动期最后一天，再将截止日推迟两周。
 
 ```bash
-project=$(mcb_workspace scope 发布准备 --project | jq -er '.created[0]')
+project=$(mcb_workspace scope 'Rust OS' --project --from 2026-11-20 \
+    --through 2027-03-01 --due 2027-03-01 | jq -er '.created[0]')
+mcb_workspace project "$project" --due 2027-03-15
+mcb_workspace scopes --on 2027-03-01
+mcb_workspace scopes --on 2027-03-02
+mcb_workspace scopes --on 2027-03-15
+```
+
+3 月 1 日按活动期找到项目。3 月 2 日返回空数组。3 月 15 日按截止日再次找到它。两者重合时只列一次。项目日期不占用日历时间，也不更改下属工作的安排。想保留具体时段，请安排对应工作。
+
+- 只用 `--project` 可以先建未定日期的项目。`workspace scopes` 列出可见范围，普通 Scope 的 `project` 为 `null`，项目的 `project` 包含 `active` 和 `due`。未限定 Scope 的 MCP 连接可给 `workspace_scopes` 传入 `date`。
+- 所有者用 `workspace project ID --from 日期 --through 日期` 调整活动期，两端须一起给出。用 `--clear-active` 或 `--clear-due` 清除对应字段。省略的字段保留原值。日期均为 `YYYY-MM-DD`。
+
+## 组织项目内的工作
+
+给项目嵌套一个评审范围。让“发布”依赖“审阅”，“审阅”又依赖“写稿”。
+
+```bash
 review=$(mcb_workspace scope 评审 --home "$project" | jq -er '.created[0]')
 write=$(mcb_workspace add 写稿 --home "$project" | jq -er '.created[0]')
 check=$(mcb_workspace add 审阅 --home "$review" --requires "$write" | jq -er '.created[0]')
@@ -112,7 +135,8 @@ mcb_workspace apply < "$demo/setup.json"
 | --- | --- |
 | 应答中断或进程重启 | 先用 `receipt` 查请求 ID。仍需重试时，把保存的同一份请求交给 `apply`。再次运行快捷写命令会创建新请求 |
 | 工作区正在使用 | 等另一进程释放工作区，再尝试原操作。不要删除目录或锁文件来抢占 |
-| 提示 WAL 缺失或不完整 | 停止写入，原地保留现状。只在隔离副本里恢复同一时点的整组文件并复核头与已知回执。不要手建空文件、混用其他库的 WAL 或用外部工具执行截断 |
+| 外部 SQLite 检查后 WAL 消失 | 当前格式用 `workspace head` 打开根并核对已知回执。正常检查点可以通过。若提示已确认历史缺失、确认记录损坏或资源校验失败，停写、保留原件，按[恢复流程](migration.md#单根-sqlite-换机演练)在新位置验证备份。0.3.1 旧格式缺少配套 WAL 时不能升级 |
+| 从备份恢复后旧游标或计划确认失败 | 用新根重新读取状态和计划。之前的回执仍可按请求 ID 查询，旧请求不能在新世代重交，原有会话和授权需要重新签发 |
 | 建库中断 | 先试 `head` 确认根能否打开。若报告遗留的 `.mcb-init`，保留原目录检查，在另一个新路径建库。不要自行重命名暂存目录 |
 | 没有实际变更 | 回执中 `commit` 为空，提交序号不前进。原请求可以查回同一决定 |
 | 同一请求 ID 的内容不同 | 找回原请求核对。修改业务意图后生成新请求 |

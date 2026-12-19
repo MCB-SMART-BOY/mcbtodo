@@ -4,8 +4,8 @@
 
 | 问题 | 工作流 | 上下文与能推翻结论的观察 |
 | --- | --- | --- |
-| 今天、过期、依赖、计划 | develop | [日常操作](../../docs/daily-loop.md)、[批量完成](../../docs/done-batch.md)、[计划](../../docs/day-plans.md)。预览后另一个客户端改动依赖 |
-| 归属和重复计算 | architecture / architecture-evolution / ports | [实现地图](../../docs/architecture.md)、[集成边界](../../docs/meros-integration.md)、[依赖检查](../../xtask/tests/dependency_boundary.rs)。改标题不改图，查询仍需刷新 |
+| 今天、过期、依赖、计划 | develop | [单根工作台](../../docs/workspace-desk.md)、[协作计划](../../docs/mcp-daily.md)、[历史 Markdown 批次](../../docs/done-batch.md)。预览后另一个客户端改动依赖 |
+| 归属和重复计算 | architecture / architecture-evolution / ports | [产品蓝图](../../docs/blueprint-review.md)、[实现地图](../../docs/architecture.md)、[集成边界](../../docs/meros-integration.md)、[依赖检查](../../xtask/tests/dependency_boundary.rs)。改标题不改图，查询仍需刷新 |
 | Vault 格式、Scope 语义、Schema 与提交协议评审 | vault-design | [正式标准](../../docs/vault-standard.md)、[工程架构](../../docs/vault-architecture.md)。互为成员的 Scope 拆库后，谁还能提交 |
 | 监听、文件、SQLite、业务批次 | storage | [单根常驻服务](../../docs/workspace-resident.md)、[单根提交](../../docs/workspace-commit.md)、[捕获](../../docs/vault-capture.md)、[发布](../../docs/vault-plans.md)、[Markdown 演练](../../docs/vault-markdown.md)。丢事件或提交后丢回执 |
 | 备份、恢复、交换与换机 | sync | [恢复](../../docs/migration.md)、[交换](../../docs/exchange.md)。第二次恢复后重发旧请求、旧审批或已执行事件 |

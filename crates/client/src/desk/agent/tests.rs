@@ -120,10 +120,74 @@ fn process_bounds_cover_both_output_and_waiting_for_exit() -> Result<()> {
         .into(),
         timeout_ms: Some(3_000),
     };
-    let oversized = agent.run(b"large").unwrap_err();
+    let oversized = agent.run(b"large", |_| Ok(())).unwrap_err();
     assert!(oversized.to_string().contains("64 KiB"), "{oversized}");
     agent.timeout_ms = Some(100);
-    let expired = agent.run(b"slow").unwrap_err();
+    let expired = agent.run(b"slow", |_| Ok(())).unwrap_err();
     assert!(expired.to_string().contains("超时"), "{expired}");
     Ok(())
+}
+
+#[test]
+fn stream_decodes_split_utf8_and_interleaved_tool_outcomes_before_eof() -> Result<()> {
+    let mut decoder = stream::Decoder::default();
+    let events = concat!(
+        "{\"delta\":\"检查\"}\n",
+        "{\"tool\":{\"id\":\"a\",\"name\":\"read\",\"status\":\"running\"}}\n",
+        "{\"tool\":{\"id\":\"b\",\"name\":\"find\",\"status\":\"running\"}}\n"
+    );
+    let mut published = 0;
+    for byte in events.as_bytes().chunks(1) {
+        published += usize::from(decoder.feed(byte)?);
+    }
+    assert_eq!(published, 3);
+    let partial = decoder.preview("line");
+    assert_eq!(partial.text, "line · 检查");
+    assert_eq!(partial.tools.len(), 2);
+    assert_eq!(partial.tools[0].status, "running");
+    assert_eq!(partial.actor.as_deref(), Some("line"));
+    decoder.feed(
+        br#"{"tool":{"id":"b","name":"find","status":"failed","detail":"unavailable"}}
+{"tool":{"id":"a","name":"read","status":"completed","detail":"/done"}}
+{"delta":"..."}
+{"message":"OK"}"#,
+    )?;
+    let (reply, tools) = decoder.finish(false)?;
+    assert_eq!(reply.message, "检查...OK");
+    assert!(reply.edits.is_empty());
+    assert_eq!(tools[0].status, "completed");
+    assert_eq!(tools[0].detail, "/done");
+    assert_eq!(tools[1].status, "failed");
+    Ok(())
+}
+
+#[test]
+fn malformed_or_incomplete_reports_cannot_authorize_a_draft() {
+    let running = r#"{"tool":{"id":"a","name":"read","status":"running"}}"#;
+    let done = r#"{"tool":{"id":"a","name":"read","status":"completed"}}"#;
+    let final_result = r#"{"edits":[{"action":"clear"}]}"#;
+    for bad in [
+        running.into(),
+        done.into(),
+        format!("{running}\n{running}\n{done}"),
+        format!("{running}\n{done}\n{done}"),
+        format!("{running}\n{}", done.replace("read", "write")),
+        r#"{"delta":"a","message":"mix"}"#.into(),
+        r#"{"tool":{"id":"a","name":"read","status":"running","command":"rm"}}"#.into(),
+        r#"{"delta":"\u001b"}"#.into(),
+        r#"{"message":"finished"}"#.into(),
+    ] {
+        assert!(
+            Response::decode(format!("{bad}\n{final_result}").as_bytes(), true).is_err(),
+            "{bad}"
+        );
+    }
+    assert!(Response::decode(br#"{"delta":"hello"}"#, false).is_err());
+    assert!(
+        Response::decode(
+            format!("{running}\n{done}\n{final_result}").as_bytes(),
+            false
+        )
+        .is_err()
+    );
 }

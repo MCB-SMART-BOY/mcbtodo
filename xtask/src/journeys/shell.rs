@@ -5,7 +5,7 @@ use super::{
     *,
 };
 use serde_json::json;
-use std::os::unix::net::UnixDatagram;
+use std::os::unix::{fs::DirBuilderExt, net::UnixDatagram};
 
 const DATE: &str = "2026-12-19";
 const ITEM: &str = "校对报告";
@@ -357,7 +357,7 @@ pub(crate) fn run(bin: &Path) -> Result<()> {
     mcp.rejected(SUBMIT, request.clone(), "permission denied")?;
     mcp.rejected("daily_show", target.clone(), "permission denied")?;
 
-    let _replacement = restart(&ws, daemon, &t.peer)?;
+    let mut replacement = restart(&ws, daemon, &t.peer)?;
     mcp.rejected(SUBMIT, request, "permission denied")?;
     let revoked = cli(&t.peer, &["whoami"])?;
     ensure!(
@@ -425,10 +425,336 @@ pub(crate) fn run(bin: &Path) -> Result<()> {
     );
     mcp.rejected("daily_show", target, "closed session")?;
     mcp.finish()?;
+    project_plan(&ws)?;
+    denied(&ws, &["backup", "snapshot"], "workspace owner")?;
+    ensure!(!ws.paths.home_dir().join("snapshot").try_exists()?);
+    replacement.stop()?;
+    change_device(&ws, &t, uid, key, text(&applied["proof"])?)?;
     println!(
-        "Scope Shell passed: scoped inputs, delegated review, live revocation, recovery, session close"
+        "Scope Shell passed: scoped inputs, delegated review, live revocation, session close, offline restore and reauthorization"
     );
     Ok(())
+}
+
+// A draft-only account starts from an empty project. The owner reviews in
+// another client. No model, SQL fixture or shared client state is involved.
+fn project_plan(ws: &Workspace) -> Result<()> {
+    let created = cli(
+        ws,
+        &[
+            "workspace",
+            "scope",
+            "Rust OS",
+            "--project",
+            "--from",
+            "2026-11-20",
+            "--through",
+            "2027-03-01",
+            "--due",
+            "2027-03-01",
+        ],
+    )?;
+    let scope = text(&created["created"][0])?;
+    let projects = cli(ws, &["workspace", "scopes", "--on", "2026-11-20"])?;
+    ensure!(projects[0]["id"] == scope && projects[0]["project"]["due"] == "2027-03-01");
+    ensure!(
+        list(&ws.json(&["--scope", scope, "today", "--date", "2026-11-20"])?["rows"])?.is_empty()
+    );
+    let note = "# Rust OS\n\n页表管理\n";
+    let resource: Value = serde_json::from_str(&ws.input(
+        &["workspace", "resource", "put", "--home", scope],
+        Some(note),
+    )?)?;
+    let doc = text(&resource["created"][0])?;
+    ws.cli(&["workspace", "link", scope, doc])?;
+    let (writer, info) = account(ws, scope, "planner")?;
+    let user = text(&info["user"]["id"])?;
+    cli(
+        ws,
+        &["--scope", scope, "grant", user, "--rights", "read,draft"],
+    )?;
+    let mut agent = Session::project_planner(&writer)?;
+    agent.rejected("scope_notes", json!({}), "permission denied")?;
+    let notes = cli(
+        ws,
+        &["--scope", scope, "grant", user, "--rights", "read,notes"],
+    )?;
+    let mut plain = Session::reader(&writer)?;
+    plain.denied("scope_notes", json!({}))?;
+    plain.finish()?;
+    let context = agent.call("scope_notes", json!({}))?;
+    ensure!(
+        list(&context["notes"])?.len() == 1
+            && context["notes"][0]["text"] == note
+            && context["notes"][0]["resource"] == doc
+            && context["omitted"] == 0
+            && context == cli(&writer, &["notes"])?
+    );
+    let mut reading = shell(&writer)?;
+    ensure!(text(&turn(&mut reading, "/notes", true)?["message"])?.contains("页表管理"));
+    cli(ws, &["revoke", text(&notes["id"])?])?;
+    agent.rejected("scope_notes", json!({}), "permission denied")?;
+    turn(&mut reading, "/notes", false)?;
+    reading.finish()?;
+    let edits = json!({"edits":[
+        {"action":"create","key":"test","title":"运行测试","requires":["@map","@translate"]},
+        {"action":"create","key":"map","title":"映射","requires":["@read"]},
+        {"action":"create","key":"translate","title":"地址转换","requires":["@read"]},
+        {"action":"create","key":"read","title":"阅读 Sv39","requires":[]}
+    ]});
+    let draft = agent.call("daily_plan_draft", edits.clone())?;
+    let id = text(&draft["id"])?;
+    let review = ws.json(&["--scope", scope, "plan", "show", id])?;
+    ensure!(draft["rows"] == review["rows"] && draft["proof"] == review["proof"]);
+    ensure!(
+        ws.cli(&["--scope", scope, "next", "--ids"])?
+            .trim()
+            .is_empty()
+    );
+    agent.rejected(
+        "daily_plan_apply",
+        json!({"id":id,"proof":draft["proof"]}),
+        "permission denied",
+    )?;
+    let partial = ws.json(&[
+        "--scope",
+        scope,
+        "plan",
+        "revise",
+        id,
+        "--only",
+        "2,4",
+        "--proof",
+        text(&draft["proof"])?,
+    ])?;
+    let applied = ws.json(&[
+        "--scope",
+        scope,
+        "plan",
+        "apply",
+        id,
+        "--proof",
+        text(&partial["proof"])?,
+    ])?;
+    ensure!(list(&agent.call("daily_workbench", json!({}))?["view"]["rows"])?.len() == 2);
+    ws.json(&[
+        "--scope",
+        scope,
+        "plan",
+        "undo",
+        id,
+        "--proof",
+        text(&applied["proof"])?,
+    ])?;
+    ensure!(list(&agent.call("daily_workbench", json!({}))?["view"]["rows"])?.is_empty());
+    let full = agent.call("daily_plan_draft", edits)?;
+    let id = text(&full["id"])?;
+    let result = ws.json(&[
+        "--scope",
+        scope,
+        "plan",
+        "apply",
+        id,
+        "--proof",
+        text(&full["proof"])?,
+    ])?;
+    let item = |i: usize| text(&result["rows"][i]["id"]);
+    ensure!(ws.cli(&["workspace", "resource", "read", doc])? == note);
+    ensure!(ws.cli(&["--scope", scope, "next", "--ids"])?.trim() == item(3)?);
+    ws.cli(&[
+        "--scope",
+        scope,
+        "schedule",
+        item(1)?,
+        "2026-11-20T09:00",
+        "11:00",
+    ])?;
+    let today = agent.call("daily_today", json!({"date":"2026-11-20"}))?;
+    ensure!(today["rows"][0]["item"]["id"] == item(1)? && today["rows"][0]["ready"] == false);
+    let selection = format!("{}\n{}\n{}\n", item(1)?, item(2)?, item(3)?);
+    let check: Value = serde_json::from_str(&ws.input(
+        &["--scope", scope, "done", "--stdin", "--json", "--preview"],
+        Some(&selection),
+    )?)?;
+    let receipt: Value = serde_json::from_str(&ws.input(
+        &[
+            "--scope",
+            scope,
+            "done",
+            "--stdin",
+            "--json",
+            "--confirm",
+            text(&check["proof"])?,
+        ],
+        Some(&selection),
+    )?)?;
+    ensure!(
+        receipt["unlocked"] == json!([item(0)?]),
+        "wrong project unlock: {receipt}"
+    );
+    let latest = agent.call("daily_plan_show", json!({"id":id}))?;
+    ensure!(
+        !list(&latest["issues"])?.is_empty(),
+        "cannot remove completed work"
+    );
+    agent.finish()
+}
+
+fn change_device(
+    source: &Workspace,
+    team: &Team,
+    user: &str,
+    plan: &str,
+    old_proof: &str,
+) -> Result<()> {
+    let snapshot = cli(source, &["backup", "snapshot"])?;
+    let home = private_dir(&std::env::temp_dir())?;
+    let target = Workspace::new(&source.bin, home.path())?;
+    let bundle = source.paths.home_dir().join("snapshot");
+    let archive = bundle.to_str().context("backup path")?;
+    ensure!(cli(&target, &["backup", "--verify", archive])? == snapshot);
+    fs::DirBuilder::new()
+        .mode(0o700)
+        .create(target.paths.data_dir())?;
+    let result = cli(&target, &["restore", archive, ".mcbtodo/vault"])?;
+    ensure!(result["snapshot"] == snapshot && !target.paths.state_dir().try_exists()?);
+    let daemon = target.start()?;
+    let head = cli(&target, &["workspace", "head"])?;
+    ensure!(
+        head == result["head"]
+            && head["root"] == snapshot["cursor"]["root"]
+            && head["epoch"] != snapshot["cursor"]["epoch"]
+    );
+
+    // The original ticket was still open at capture. Even substituting the
+    // new public epoch cannot revive its secret or any of the old grants.
+    let old = team.lead.session.as_ref().context("lead ticket")?;
+    denied(
+        &target.authenticated(old.clone()),
+        &["whoami"],
+        "invalid session",
+    )?;
+    let mut stale: Value = serde_json::from_slice(&fs::read(old)?)?;
+    stale["epoch"] = head["epoch"].clone();
+    let mut copy = tempfile::NamedTempFile::new_in(home.path())?;
+    copy.write_all(&serde_json::to_vec(&stale)?)?;
+    denied(
+        &target.authenticated(copy.path().to_owned()),
+        &["whoami"],
+        "closed session",
+    )?;
+
+    let scope = &team.scope;
+    denied(
+        &target,
+        &["--scope", scope, "plan", "undo", plan, "--proof", old_proof],
+        "stale_version",
+    )?;
+    ensure!(cli(&target, &["workspace", "head"])? == head);
+    let preview = target.json(&["--scope", scope, "plan", "show", plan])?;
+    ensure!(preview["status"] == "applied" && preview["proof"] != old_proof);
+    cli(
+        &target,
+        &["--scope", scope, "session", "open", user, "--out", "new"],
+    )?;
+    let peer = target.authenticated(home.path().join("new"));
+    let identity = cli(&peer, &["whoami"])?;
+    ensure!(identity["user"]["id"] == user && list(&identity["rights"])?.is_empty());
+    denied(&peer, &["show", &team.item], "permission denied")?;
+    let read = cli(
+        &target,
+        &["--scope", scope, "grant", user, "--rights", "read"],
+    )?;
+    let _restarted = restart(&target, daemon, &peer)?;
+    ensure!(peer.json(&["show", &team.item])?["rows"][0]["item"]["title"] == "edition-1");
+    daily_questions(&target, &peer, team, user, text(&read["id"])?)
+}
+
+fn daily_questions(
+    owner: &Workspace,
+    peer: &Workspace,
+    team: &Team,
+    user: &str,
+    read: &str,
+) -> Result<()> {
+    let scoped = |args: &[&str]| owner.cli(&[&["--scope", &team.scope][..], args].concat());
+    owner.cli(&["due", "保留", DATE])?;
+    scoped(&["add", "等待复核", "--after", &team.item])?;
+    scoped(&["due", "等待复核", DATE])?;
+    scoped(&[
+        "--timezone",
+        "UTC",
+        "schedule",
+        "等待复核",
+        "2026-12-19T16:15",
+        "17:00",
+    ])?;
+    scoped(&["add", "整理附件"])?;
+    scoped(&["add", "预订会议室"])?;
+    scoped(&["due", "预订会议室", "2026-12-21"])?;
+    scoped(&["schedule", "预订会议室", "2026-12-21T12:00", "13:00"])?;
+    let mut cmd = peer.command("mcb");
+    cmd.args(["--timezone", "Asia/Shanghai", "shell", "--date", DATE]);
+    let mut console = Lines::spawn(cmd)?;
+    let message = |console: &mut Lines, input| -> Result<String> {
+        let reply = turn(console, input, true)?;
+        ensure!(reply["scope"] == team.scope);
+        Ok(text(&reply["message"])?.into())
+    };
+    let today = message(&mut console, "今天")?;
+    ensure!(
+        today == message(&mut console, "/today")?
+            && today.contains("等待复核 · 2026-12-19 截止 · 受阻")
+            && today.contains("edition-1")
+            && !today.contains("00:15")
+            && !today.contains("整理附件")
+            && !today.contains("预订会议室")
+            && !today.contains("保留"),
+        "wrong day or scope: {today}"
+    );
+    let next = message(&mut console, "下一步")?;
+    let same = message(&mut console, "/next")?;
+    let expected = peer.json(&["next"])?;
+    let actual: Vec<_> = next
+        .lines()
+        .skip(1)
+        .map(|s| s.split(" · ").next().unwrap())
+        .collect();
+    let titles = list(&expected["rows"])?
+        .iter()
+        .map(|r| text(&r["item"]["title"]))
+        .collect::<Result<Vec<_>>>()?;
+    ensure!(
+        actual == titles && actual.len() == 3 && next == same && next.contains("缺少 write"),
+        "wrong readiness or rights: {next}"
+    );
+    turn(&mut console, "/day 2026-12-20", true)?;
+    let tomorrow = message(&mut console, "今天做什么？")?;
+    ensure!(
+        tomorrow.contains("等待复核 · 00:15–01:00 · 受阻") && !tomorrow.contains("edition-1"),
+        "wrong timezone or day: {tomorrow}"
+    );
+    turn(&mut console, "/focus edition-1", true)?;
+    let denied = turn(&mut console, "/done", false)?;
+    ensure!(text(&denied["error"])?.contains("permission denied"));
+    let write = cli(
+        owner,
+        &[
+            "--scope",
+            &team.scope,
+            "grant",
+            user,
+            "--rights",
+            "read,write",
+        ],
+    )?;
+    ensure!(!message(&mut console, "/next")?.contains("缺少 write"));
+    cli(owner, &["revoke", text(&write["id"])?])?;
+    ensure!(message(&mut console, "/next")?.contains("缺少 write"));
+    cli(owner, &["revoke", read])?;
+    turn(&mut console, "今天", false)?;
+    turn(&mut console, "/next", false)?;
+    console.finish()
 }
 
 fn restart(ws: &Workspace, mut daemon: Daemon, peer: &Workspace) -> Result<Daemon> {

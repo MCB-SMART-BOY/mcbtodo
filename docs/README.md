@@ -1,12 +1,14 @@
 # mcbtodo 使用与开发手册
 
-[安装程序](../distro/README.md) → [启动服务](../deploy/systemd/README.md) → [创建并完成第一项工作](../README.md#开始使用)。已有数据时先看[升级注意事项](release-0.3.md)。
+[安装程序](../distro/README.md) → [桌面首次使用](gui-daily.md)或[命令行入门](../README.md#开始使用) → [检查服务](../deploy/systemd/README.md)。已有数据时先看[发行说明](release-0.3.md)和[升级与恢复](migration.md)。
+
+**从[统一产品蓝图](blueprint-review.md)看全貌。** 这里按用户场景选择手册。计时、提醒、工作流与原日历视图在独立的 Markdown 入口。单根的业务和恢复请优先使用下一节。
 
 ## 运行单根工作区
 
-按[示例](../examples/README.md)从空目录生成默认 Vault，再看[工作区请求、撤回和文档修订](workspace-root.md)与[常驻日常命令、游标和实测](workspace-resident.md)。单根 CLI、TUI、GUI 和 MCP 的共同入口见[今日工作台与各范围会话](workspace-desk.md)。[Scope Shell 操作手册](scope-shell.md)说明怎样为独立 User 签发会话、委托、切换输入程序和撤权。主体、接入方式和验收责任的区别见[设计检验清单](mcbtodo-design-principles.md)。下列指南还覆盖 Markdown 路径。旧备份和工作流尚未迁到单根。
+按[示例](../examples/README.md)从空目录生成默认 Vault，再看[工作区请求、撤回和文档修订](workspace-root.md)与[常驻日常命令、游标和实测](workspace-resident.md)。单根 CLI、TUI、GUI 和 MCP 的共同入口见[今日工作台与各范围会话](workspace-desk.md)。[Scope Shell 操作手册](scope-shell.md)说明怎样为独立 User 签发会话、委托、切换输入程序和撤权。主体、接入方式和验收责任的区别见[设计检验清单](mcbtodo-design-principles.md)。当前开发树支持[新建依赖图草稿](workspace-desk.md#从一份草稿创建依赖图)、[项目活动期](workspace-root.md#按日期找项目)和[单根离线换机](migration.md)。已发布 0.3.1 的 SQLite 格式与此开发树不同。
 
-## 今天要做什么
+## Markdown 路径的日常操作
 
 | 场景 | 从这里开始 |
 | --- | --- |
@@ -49,7 +51,7 @@
 
 ## 产品方向与设计原文
 
-[设计书](design.md)定义产品目标。[蓝图评估](blueprint-review.md)、[工作区决策](workspace-decisions.md)与 [CLI 评估](cli-review.md)保留场景、取舍和候选方案。另见 [TUI 设计系统](tui-design.md)、[RBIC / MAS 草案](standards/README.md)与[参考材料来源](references/README.md)。使用安装包时以同版命令帮助和操作手册为准。
+[设计书](design.md)定义产品目标。[统一蓝图](blueprint-review.md)、[工作区决策](workspace-decisions.md)与 [CLI 评估](cli-review.md)保留场景、取舍和候选方案。另见 [TUI 设计系统](tui-design.md)、[RBIC / MAS 草案](standards/README.md)与[参考材料来源](references/README.md)。使用安装包时以同版命令帮助和操作手册为准。
 
 ## 参与开发
 

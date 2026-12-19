@@ -16,10 +16,16 @@ pub(crate) struct Completion {
     /// Work unit UUID or unique exact nonnumeric title. Use -- before a leading hyphen.
     #[arg(required_unless_present = "stdin", conflicts_with = "stdin", value_parser = clap::builder::NonEmptyStringValueParser::new())]
     pub(super) target: Option<String>,
-    /// Submit one batch after EOF. One UUID or title per nonblank line.
+    /// Review a SQLite batch after EOF. One UUID or title per nonblank line.
     /// At most 1,024 targets and 64 KiB encoded. Empty input does nothing.
     #[arg(long, conflicts_with = "revision")]
     pub(super) stdin: bool,
+    /// Inspect SQLite completion order without writing.
+    #[arg(long)]
+    pub(super) preview: bool,
+    /// Confirm the exact SQLite batch shown by --preview.
+    #[arg(long, conflicts_with="preview", value_name="SHA256",value_parser=revision)]
+    pub(super) confirm: Option<String>,
     /// Require cursor.digest in SQLite or the Markdown revision from mcb show --json.
     #[arg(long, value_name = "SHA256", value_parser = revision)]
     pub(super) revision: Option<String>,
@@ -32,6 +38,12 @@ pub(super) fn execute(
     args: Completion,
     out: &mut impl Write,
 ) -> Result<(), Failure> {
+    if args.preview || args.confirm.is_some() {
+        return Err(Failure(
+            1,
+            "--preview and --confirm require a SQLite workspace".into(),
+        ));
+    }
     let Some(target) = args.target else {
         return complete_batch(socket, &args.format, out);
     };

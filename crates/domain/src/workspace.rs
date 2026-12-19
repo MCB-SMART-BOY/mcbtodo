@@ -1,6 +1,6 @@
 //! Single-root business facts and candidate changes, independent of storage.
-use crate::{Id, WorkItemStatus};
-use chrono::{DateTime, NaiveDate, Utc};
+use crate::{Id, WorkItemStatus, time::DateSpan};
+use chrono::{DateTime, Datelike, NaiveDate, Utc};
 use meros_dag::Dag;
 use serde::{Deserialize, Deserializer, Serialize};
 use std::collections::{BTreeMap, BTreeSet};
@@ -8,7 +8,9 @@ use std::collections::{BTreeMap, BTreeSet};
 pub mod access;
 use access::{Attribution, Grant, Session, User};
 mod daily;
+mod plans;
 pub mod service;
+pub use daily::Previous;
 use daily::validate_dependency;
 
 #[cfg(test)]
@@ -49,6 +51,17 @@ pub enum Action {
     Access {
         change: Box<Change>,
     },
+    /// Internal operations admitted by the resident's management command.
+    /// They publish ordinary Scope and RemovedRelation after-images.
+    #[serde(skip_deserializing)]
+    RenameScope {
+        id: Id,
+        name: String,
+    },
+    #[serde(skip_deserializing)]
+    Unlink {
+        id: Id,
+    },
     /// Internal envelope. Clients can only submit reviewed PlanRequests.
     #[serde(skip_deserializing)]
     RecordPlan {
@@ -59,7 +72,16 @@ pub enum Action {
         home: Id,
         name: String,
         #[serde(default)]
-        project: bool,
+        project: Option<Project>,
+    },
+    Project {
+        id: Id,
+        active: Option<DateSpan>,
+        due: Option<NaiveDate>,
+        #[serde(default)]
+        clear_active: bool,
+        #[serde(default)]
+        clear_due: bool,
     },
     Add {
         id: Id,
@@ -131,7 +153,32 @@ pub struct Scope {
     pub home: Option<Id>,
     pub rev: u64,
     pub name: String,
-    pub project: bool,
+    pub project: Option<Project>,
+}
+
+/// Civil dates describe a project's horizon and deadline independently.
+/// Neither reserves time nor changes the dates of work in this Scope.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Project {
+    pub active: Option<DateSpan>,
+    pub due: Option<NaiveDate>,
+}
+
+impl Project {
+    pub fn on(self, day: NaiveDate) -> bool {
+        self.active.is_some_and(|span| span.contains(day)) || self.due == Some(day)
+    }
+
+    fn validate(self) -> Valid<()> {
+        let supported = |date: NaiveDate| (1..=9999).contains(&date.year());
+        check(
+            self.active
+                .is_none_or(|span| supported(span.start()) && supported(span.through()))
+                && self.due.is_none_or(supported),
+            "project dates must be in years 1..9999",
+        )
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -246,16 +293,25 @@ pub struct Snapshot {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum Change {
+    /// Disaster recovery severs all ambient access, including grants that
+    /// might have been revoked after this backup was made.
+    Restored {
+        from: Id,
+    },
     User(User),
     Session(Session),
     Grant(Grant),
     Proposal(Box<Proposal>),
     Scope(Scope),
     Item(WorkItem),
+    RemovedItem(WorkItem),
     Resource(Resource),
     Relation(Relation),
     RemovedRelation(Relation),
-    Membership { member: Member, present: bool },
+    Membership {
+        member: Member,
+        present: bool,
+    },
     Event(Event),
 }
 
@@ -330,7 +386,7 @@ impl Facts {
             home: None,
             rev: 1,
             name: name.to_owned(),
-            project: false,
+            project: None,
         })
     }
 
@@ -354,6 +410,14 @@ impl Facts {
 
     fn replace(&mut self, change: &Change) -> Option<WorkItem> {
         match change {
+            Change::Restored { .. } => {
+                for session in self.sessions.values_mut() {
+                    session.closed = true;
+                }
+                for grant in self.grants.values_mut() {
+                    grant.revoked = true;
+                }
+            }
             Change::User(row) => {
                 self.users.insert(row.id, row.clone());
             }
@@ -368,6 +432,10 @@ impl Facts {
             }
             Change::Scope(row) => {
                 self.scopes.insert(row.id, row.clone());
+            }
+            Change::RemovedItem(row) => {
+                self.retired.insert(row.id);
+                return self.items.remove(&row.id);
             }
             Change::Item(row) => {
                 return self.items.insert(row.id, row.clone());
@@ -532,6 +600,9 @@ impl Facts {
         )?;
         for scope in self.scopes.values() {
             label(&scope.name)?;
+            if let Some(project) = scope.project {
+                project.validate()?;
+            }
             check(
                 (scope.id == root) == scope.home.is_none(),
                 "expected exactly one root",
@@ -549,6 +620,26 @@ impl State {
     }
     pub fn resource(&self, id: Id) -> Option<&Resource> {
         self.facts.resources.get(&id)
+    }
+    /// Direct Markdown descriptions only. A link into another home grants
+    /// neither access to its body nor knowledge of its revision.
+    pub fn scope_notes(&self, scope: Id) -> impl Iterator<Item = (Id, &Resource)> {
+        self.facts.relations.values().filter_map(move |r| {
+            if r.kind != RelationKind::Describes || r.source != scope || r.home != scope {
+                return None;
+            }
+            let doc = self.resource(r.target)?;
+            (doc.home == scope && doc.media == "text/markdown").then_some((r.id, doc))
+        })
+    }
+    pub fn resources(&self) -> impl Iterator<Item = &Resource> {
+        self.facts.resources.values()
+    }
+    pub fn members(&self) -> impl Iterator<Item = &Member> {
+        self.facts.members.iter()
+    }
+    pub fn relations(&self) -> impl Iterator<Item = &Relation> {
+        self.facts.relations.values()
     }
     pub fn scopes(&self) -> impl Iterator<Item = &Scope> {
         self.facts.scopes.values()
@@ -625,7 +716,7 @@ impl State {
                 // Structural batches never change event history. Keep the
                 // already validated candidate, including all of its indexes.
                 for change in &plan.changes {
-                    if let Change::Item(w) = change
+                    if let Change::Item(w) | Change::RemovedItem(w) = change
                         && let Some(before) = self.facts.items.remove(&w.id)
                     {
                         replaced.push(before);
@@ -651,6 +742,7 @@ impl State {
         }
         for change in &plan.changes {
             match change {
+                Change::Restored { .. } => self.by_subject.clear(),
                 Change::Grant(g) => {
                     let key = (g.user, g.scope);
                     if g.revoked {
@@ -679,6 +771,19 @@ impl State {
         (plan.receipt, plan.changes, replaced)
     }
 
+    /// This operation has no wire Action. Only an offline, staged restore
+    /// may cross the epoch boundary. History before it remains immutable.
+    pub fn restore_plan(&self, base: &Cursor) -> Plan {
+        let from = base.epoch;
+        let mut plan = Plan::new(base, Id::new_v4());
+        plan.changes.push(Change::Restored { from });
+        plan.receipt.effect = Some(access::Effect::Restored { from });
+        plan.receipt.cursor.epoch = Id::new_v4();
+        plan.receipt.cursor.seq += 1;
+        plan.receipt.commit = Some(Id::new_v4());
+        plan
+    }
+
     pub fn plan(
         &self,
         req: &Request,
@@ -691,24 +796,7 @@ impl State {
             (1..=4096).contains(&req.actions.len()),
             "expected 1 to 4096 actions",
         )?;
-        let mut plan = Plan {
-            changes: Vec::new(),
-            graph: None,
-            blocked: BTreeMap::new(),
-            reblocked: Vec::new(),
-            receipt: Receipt {
-                actor: None,
-                effect: None,
-                request_id: req.request_id,
-                commit: None,
-                cursor: req.base.clone(),
-                created: vec![],
-                completed: vec![],
-                reopened: vec![],
-                unlocked: vec![],
-                events: vec![],
-            },
-        };
+        let mut plan = Plan::new(&req.base, req.request_id);
         match req.actions.as_slice() {
             [Action::Access { change }] => {
                 self.facts.check_change(change)?;
@@ -724,98 +812,67 @@ impl State {
                 plan.changes.push((**change).clone());
             }
             [actions @ .., Action::RecordPlan { record }] => {
-                use crate::planning::PlanStatus::*;
-                let prev = self.proposal(record.plan.id);
-                check(
-                    self.scope(record.scope).is_some()
-                        && prev.is_none_or(|p| p.scope == record.scope),
-                    "invalid plan scope",
-                )?;
-                check(
-                    !record.plan.id.is_nil()
-                        && record.seq == req.base.seq + 1
-                        && matches!(
-                            (prev.map(|p| p.plan.status), record.plan.status),
-                            (None | Some(Draft), Draft)
-                                | (Some(Draft), Applied)
-                                | (Some(Applied), Undone)
-                        ),
-                    "invalid plan transition",
-                )?;
-                check(
-                    (record.plan.status == Draft) == actions.is_empty()
-                        && self.plan_daily(&mut plan, actions)?,
-                    "invalid plan batch",
-                )?;
-                let mut record = record.clone();
-                if record.plan.status == Applied {
-                    // Use the actual new edge identity and coalesced item revision.
-                    // A dry run generates independent, disposable relation IDs.
-                    for change in &plan.changes {
-                        match change {
-                            Change::Item(w) => {
-                                record.revisions.insert(w.id, w.rev);
-                            }
-                            Change::Relation(r) => {
-                                record.edges.push((r.source, r.target, Some(r.id)))
-                            }
-                            Change::RemovedRelation(r) => {
-                                record.edges.push((r.source, r.target, None))
-                            }
-                            _ => return Err(Invalid("unexpected plan action")),
-                        }
-                    }
-                }
-                plan.receipt.effect = Some(access::Effect::Plan {
-                    id: record.plan.id,
-                    status: record.plan.status,
-                });
-                plan.changes.push(Change::Proposal(record));
+                self.plan_decision(&mut plan, actions, record)?;
             }
             [Action::Done { items }] => self.complete(&mut plan, items, at_micros)?,
             [Action::Reopen { items }] => self.reopen(&mut plan, items, at_micros)?,
             [Action::Undo { commit }] => {
-                let original = undo.ok_or(Invalid("unknown completion commit"))?;
+                let original = undo.ok_or(Invalid("unknown commit"))?;
                 check(
                     original.commit == Some(*commit)
                         && original.cursor.root == req.base.root
                         && original.cursor.epoch == req.base.epoch
-                        && original.cursor.seq <= req.base.seq
-                        && !original.completed.is_empty(),
-                    "expected completion commit",
+                        && original.cursor.seq <= req.base.seq,
+                    "commit outside workspace history",
                 )?;
-                let seq = original.cursor.seq;
-                let events = &self.facts.events;
-                let start = events.partition_point(|e| e.seq < seq);
-                let end = events.partition_point(|e| e.seq <= seq);
-                check(
-                    events[start..end] == original.events
-                        && original.events.iter().all(|e| {
-                            e.before_status.is_active() && e.status == WorkItemStatus::Completed
-                        })
-                        && original
-                            .events
-                            .iter()
-                            .map(|e| e.item)
-                            .eq(original.completed.iter().copied()),
-                    "completion receipt differs from history",
-                )?;
-                let batch: BTreeSet<_> = original.completed.iter().copied().collect();
-                for e in original.events.iter().rev() {
-                    let item = self
-                        .facts
-                        .items
-                        .get(&e.item)
-                        .ok_or(Invalid("missing completed item"))?;
+                if let Some(access::Effect::Direct {
+                    item,
+                    revision,
+                    previous,
+                }) = &original.effect
+                {
+                    self.undo_direct(&mut plan, *item, *revision, previous)?;
+                } else {
                     check(
-                        item.rev == e.rev && item.status == WorkItemStatus::Completed,
-                        "completion changed since commit",
+                        !original.completed.is_empty(),
+                        "expected a direct edit or completion commit",
                     )?;
-                    self.allow_reopen(&mut plan, item.id, &batch)?;
-                    plan.transition(item, e.before_status, at_micros);
+                    let seq = original.cursor.seq;
+                    let events = &self.facts.events;
+                    let start = events.partition_point(|e| e.seq < seq);
+                    let end = events.partition_point(|e| e.seq <= seq);
+                    check(
+                        events[start..end] == original.events
+                            && original.events.iter().all(|e| {
+                                e.before_status.is_active() && e.status == WorkItemStatus::Completed
+                            })
+                            && original
+                                .events
+                                .iter()
+                                .map(|e| e.item)
+                                .eq(original.completed.iter().copied()),
+                        "completion receipt differs from history",
+                    )?;
+                    let batch: BTreeSet<_> = original.completed.iter().copied().collect();
+                    for e in original.events.iter().rev() {
+                        let item = self
+                            .facts
+                            .items
+                            .get(&e.item)
+                            .ok_or(Invalid("missing completed item"))?;
+                        check(
+                            item.rev == e.rev && item.status == WorkItemStatus::Completed,
+                            "completion changed since commit",
+                        )?;
+                        self.allow_reopen(&mut plan, item.id, &batch)?;
+                        plan.transition(item, e.before_status, at_micros);
+                    }
                 }
             }
-            _ => self.edit(&mut plan, req, hashes)?,
+            _ => {
+                self.edit(&mut plan, &req.actions, hashes, vec![])?;
+                plan.receipt.effect = self.direct_effect(&req.actions, &plan.changes);
+            }
         }
         if !plan.changes.is_empty() {
             plan.receipt.commit = Some(Id::new_v4());
@@ -898,6 +955,27 @@ impl State {
     }
 }
 impl Plan {
+    fn new(base: &Cursor, request_id: Id) -> Self {
+        Self {
+            changes: Vec::new(),
+            graph: None,
+            blocked: BTreeMap::new(),
+            reblocked: Vec::new(),
+            receipt: Receipt {
+                actor: None,
+                effect: None,
+                request_id,
+                commit: None,
+                cursor: base.clone(),
+                created: vec![],
+                completed: vec![],
+                reopened: vec![],
+                unlocked: vec![],
+                events: vec![],
+            },
+        }
+    }
+
     pub fn attribute(&mut self, actor: Attribution) {
         self.receipt.actor = Some(actor);
     }
@@ -977,16 +1055,22 @@ impl Resource {
 impl State {
     // Structural edits use a private candidate. Nothing reaches readers before
     // the durable compare-and-set. Completion has a separate local graph plan.
-    fn edit(&self, plan: &mut Plan, req: &Request, hashes: &BTreeMap<Id, String>) -> Valid<()> {
+    fn edit(
+        &self,
+        plan: &mut Plan,
+        actions: &[Action],
+        hashes: &BTreeMap<Id, String>,
+        removals: Vec<Change>,
+    ) -> Valid<()> {
         let old = &self.facts;
-        if self.plan_daily(plan, &req.actions)? {
+        if removals.is_empty() && self.plan_daily(plan, actions)? {
             return Ok(());
         }
         // A document-only batch cannot change membership, work or topology.
         // No candidate copies or walks of unrelated objects are required.
-        if req.actions.iter().all(|a| matches!(a, Action::Put { .. })) {
+        if removals.is_empty() && actions.iter().all(|a| matches!(a, Action::Put { .. })) {
             let mut seen = BTreeSet::new();
-            for action in &req.actions {
+            for action in actions {
                 let Action::Put {
                     id,
                     home,
@@ -1025,9 +1109,13 @@ impl State {
             // Historical events are immutable and cannot affect a structural edit.
             events: Vec::new(),
         };
+        for change in removals {
+            next.apply(&change);
+            plan.changes.push(change);
+        }
         let mut puts = BTreeSet::new();
         let mut requirements = BTreeMap::new();
-        for action in &req.actions {
+        for action in actions {
             let new = match action {
                 Action::Scope { id, .. } | Action::Add { id, .. } | Action::Link { id, .. } => {
                     Some(*id)
@@ -1056,6 +1144,40 @@ impl State {
                             project: *project,
                         },
                     );
+                }
+                Action::RenameScope { id, name } => {
+                    next.scopes
+                        .get_mut(id)
+                        .ok_or(Invalid("unknown scope"))?
+                        .name
+                        .clone_from(name);
+                }
+                Action::Project {
+                    id,
+                    active,
+                    due,
+                    clear_active,
+                    clear_due,
+                } => {
+                    let project = next
+                        .scopes
+                        .get_mut(id)
+                        .and_then(|s| s.project.as_mut())
+                        .ok_or(Invalid("expected a project scope"))?;
+                    check(
+                        active.is_some() || due.is_some() || *clear_active || *clear_due,
+                        "specify a project date to set or clear",
+                    )?;
+                    check(
+                        !(active.is_some() && *clear_active || due.is_some() && *clear_due),
+                        "cannot set and clear the same project date",
+                    )?;
+                    if active.is_some() || *clear_active {
+                        project.active = *active;
+                    }
+                    if due.is_some() || *clear_due {
+                        project.due = *due;
+                    }
                 }
                 Action::Add {
                     id,
@@ -1086,12 +1208,26 @@ impl State {
                 } => {
                     requirements.insert((*id, *prerequisite), *present);
                 }
+                Action::Unlink { id } => {
+                    let relation = old
+                        .relations
+                        .get(id)
+                        .filter(|r| r.kind == RelationKind::Describes)
+                        .ok_or(Invalid("expected an existing description link"))?;
+                    check(
+                        !self.collected.contains(id),
+                        "description link is collected",
+                    )?;
+                    let change = Change::RemovedRelation(relation.clone());
+                    next.apply(&change);
+                    plan.changes.push(change);
+                }
                 Action::Link { id, item, resource } => {
                     next.relations.insert(
                         *id,
                         Relation {
                             id: *id,
-                            home: req.base.root,
+                            home: plan.receipt.cursor.root,
                             rev: 1,
                             kind: RelationKind::Describes,
                             source: *item,
@@ -1111,7 +1247,7 @@ impl State {
                     }
                 }
                 Action::Move { id, home } => {
-                    check(*id != req.base.root, "cannot move the root")?;
+                    check(*id != plan.receipt.cursor.root, "cannot move the root")?;
                     if let Some(s) = next.scopes.get_mut(id) {
                         s.home = Some(*home);
                     } else if let Some(w) = next.items.get_mut(id) {
@@ -1147,7 +1283,7 @@ impl State {
         }
         // A removed edge leaves no row for into_state to validate. Resolve
         // these endpoints after the batch so forward references still work.
-        for action in &req.actions {
+        for action in actions {
             if let Action::Remove { scope, item } = action {
                 next.validate_member(*scope, *item)?;
             }
@@ -1206,7 +1342,7 @@ impl State {
         diff!(resources, Resource);
         diff!(relations, Relation);
         plan.graph = Some(GraphChange::Rebuild(Box::new(
-            next.into_state(req.base.root)?,
+            next.into_state(plan.receipt.cursor.root)?,
         )));
         Ok(())
     }

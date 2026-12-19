@@ -379,13 +379,49 @@ fn civil_day_rollover_and_lagging_calendar_recover_on_the_same_daemon() -> Resul
 }
 
 #[test]
+fn login_before_setup_and_attached_exit_leave_no_listener() -> Result<()> {
+    let home = tempfile::tempdir()?;
+    let paths = WorkspacePaths::from_home(home.path().into());
+    let output = process(&paths).output()?;
+    assert!(output.status.success());
+    assert!(!paths.data_dir().exists());
+    let root = paths.vault_root();
+    let head = Workspace::create(&root, "test")?.head().clone();
+    let mut child = Daemon(
+        process(&paths)
+            .arg("--vault")
+            .arg(&root)
+            .arg("--attached")
+            .stdin(std::process::Stdio::piped())
+            .spawn()?,
+    );
+    let deadline = Instant::now() + Duration::from_secs(10);
+    while request_if_running(&paths.socket_path(), &root, &Command::Head)?.is_none() {
+        ensure!(child.0.try_wait()?.is_none() && Instant::now() < deadline);
+        thread::sleep(Duration::from_millis(10));
+    }
+    drop(child.0.stdin.take());
+    loop {
+        if let Some(status) = child.0.try_wait()? {
+            ensure!(status.success(), "attached owner failed on EOF");
+            break;
+        }
+        ensure!(Instant::now() < deadline);
+        thread::sleep(Duration::from_millis(10));
+    }
+    ensure!(!paths.socket_path().exists());
+    assert_eq!(Workspace::open(&root)?.head(), &head);
+    Ok(())
+}
+
+#[test]
 fn interrupted_default_root_never_enters_markdown_runtime() -> Result<()> {
     let home = tempfile::tempdir()?;
     let paths = WorkspacePaths::from_home(home.path().into());
     paths.initialize()?;
     fs::create_dir(paths.vault_root().join(".mcb-init"))?;
     let result = process(&paths).output()?;
-    ensure!(!result.status.success());
+    assert_eq!(result.status.code(), Some(78));
     assert!(String::from_utf8(result.stderr)?.contains("unfinished workspace initialization"));
     ensure!(!paths.workflow_database_path().exists() && !paths.socket_path().exists());
     Ok(())
@@ -515,6 +551,316 @@ fn external_reader_crash_before_checkpoint_replays_without_duplicate_events() ->
 }
 
 #[test]
+fn single_edits_are_local_to_their_desk_and_conflicts_need_a_fresh_decision() -> Result<()> {
+    use mcbtodo_client::desk::Desk;
+    let home = tempfile::tempdir()?;
+    let paths = WorkspacePaths::from_home(home.path().into());
+    let root = paths.vault_root();
+    Workspace::create(&root, "days")?;
+    let _daemon = start(&paths, &root, false)?;
+    let open = || {
+        Desk::open(
+            &paths,
+            root.clone(),
+            chrono_tz::Asia::Shanghai,
+            Some("2026-12-19".parse()?),
+        )
+    };
+    let mut left = open()?;
+    left.send("/add 写稿")?;
+    let draft = left.focus.unwrap();
+    left.send("/edit 修改稿")?;
+    left.send("/time 09:00 10:00")?;
+    left.send("/due 2026-12-19")?;
+    assert_eq!(left.view.cursor.seq, 4);
+    assert!(left.plans.is_empty());
+    let mut right = open()?;
+    assert!(!right.can_undo());
+    assert!(right.send("/undo").is_err());
+    right.send("/add 发布")?;
+    let publish = right.focus.unwrap();
+    left.refresh()?;
+    left.send("/undo")?;
+    assert!(
+        left.view
+            .rows
+            .iter()
+            .find(|r| r.item.id == draft)
+            .unwrap()
+            .item
+            .due
+            .is_none()
+    );
+    assert!(left.view.rows.iter().any(|r| r.item.id == publish));
+    assert!(left.can_undo() && left.can_redo());
+    right.refresh()?;
+    right.send("/new")?;
+    right.send("/edit 待定标题")?;
+    let existing = right.plan.as_ref().unwrap().id;
+    right.send_line("/quick time 09:30 10:30")?;
+    assert!(right.confirm);
+    assert!(right.messages.last().unwrap().text.contains("修改稿"));
+    assert_ne!(right.plan.as_ref().unwrap().id, existing);
+    assert_eq!(right.plan.as_ref().unwrap().rows.len(), 1);
+    assert!(
+        right
+            .view
+            .rows
+            .iter()
+            .find(|r| r.item.id == publish)
+            .unwrap()
+            .item
+            .block
+            .is_none()
+    );
+    left.refresh()?;
+    left.focus = Some(draft);
+    left.send("/time 09:15 10:15")?;
+    assert!(right.send("/confirm").is_err());
+    right.refresh()?;
+    right.send("/review")?;
+    right.send("/confirm")?;
+    let row = right
+        .view
+        .rows
+        .iter()
+        .find(|r| r.item.id == publish)
+        .unwrap();
+    assert_eq!(row.item.title, "发布");
+    assert_eq!(
+        row.item.block.unwrap().start.to_rfc3339(),
+        "2026-12-19T01:30:00+00:00"
+    );
+    left.refresh()?;
+    left.send("/unschedule")?;
+    left.send("/undo")?;
+    assert!(left.confirm, "restoring a now occupied slot must also ask");
+    left.send("/cancel")?;
+    left.send("/time 2026-12-20T09:00 10:00")?;
+    right.refresh()?;
+    right.focus = Some(draft);
+    right.send("/edit 已同步")?;
+    left.refresh()?;
+    assert!(
+        left.send("/undo").is_err(),
+        "another desk edited the same work"
+    );
+    Ok(())
+}
+
+#[test]
+fn desk_history_is_local_to_scope_and_silent_navigation_preserves_it() -> Result<()> {
+    use mcbtodo_client::desk::Desk;
+    let home = tempfile::tempdir()?;
+    let paths = WorkspacePaths::from_home(home.path().into());
+    let root = paths.vault_root();
+    let base = Workspace::create(&root, "scopes")?.head().clone();
+    let _daemon = start(&paths, &root, false)?;
+    let child = Id::new_v4();
+    let parent = base.root;
+    request(
+        &paths.socket_path(),
+        &root,
+        Command::Apply(Request {
+            base,
+            request_id: Id::new_v4(),
+            actions: vec![Action::Scope {
+                id: child,
+                home: parent,
+                name: "写作".into(),
+                project: None,
+            }],
+        }),
+    )?;
+    let mut desk = Desk::calendar(&paths, root, chrono_tz::Asia::Shanghai, None, None)?;
+    desk.send("/add 根任务")?;
+    let at_root = desk.history();
+    desk.enter_scope(child)?;
+    assert!(desk.history().is_empty());
+    desk.send("/add 初稿")?;
+    let a = desk.focus.unwrap();
+    desk.send("/add 校稿")?;
+    let b = desk.focus.unwrap();
+    desk.propose_slots(&[a, b], "09:00 10:00")?;
+    desk.send("/review")?;
+    desk.send("/confirm")?;
+    desk.propose_shift(&[a, b], 1)?;
+    desk.send("/review")?;
+    desk.send("/confirm")?;
+    let plan = desk.plan.as_ref().unwrap().id;
+    let count = desk.messages.len();
+    let tomorrow = Some(desk.view.date.succ_opt().unwrap());
+    desk.set_day(tomorrow)?;
+    desk.select_plan(plan)?;
+    assert!(desk.select_plan(Id::new_v4()).is_err());
+    assert_eq!(desk.plan.as_ref().unwrap().id, plan);
+    assert_eq!(desk.messages.len(), count);
+    desk.send("/undo")?;
+    desk.send("/confirm")?;
+    assert!(desk.can_redo());
+    desk.enter_scope(parent)?;
+    assert_eq!(desk.history(), at_root);
+    assert!(!desk.can_redo());
+    assert!(desk.pinned_date().is_none());
+    desk.enter_scope(child)?;
+    assert_eq!(desk.pinned_date(), tomorrow);
+    desk.send("/undo")?;
+    assert_eq!(desk.pending_redo(), Some(false));
+    let inverse = desk.plan.as_ref().unwrap();
+    assert_eq!(inverse.status, mcbtodo_domain::planning::PlanStatus::Draft);
+    assert_eq!(inverse.rows.len(), 2);
+    assert!(desk.view.rows.iter().all(|r| r.item.block.is_some()));
+    desk.send("/confirm")?;
+    assert!(desk.view.rows.iter().all(|r| r.item.block.is_none()));
+    desk.send("/redo")?;
+    assert_eq!(desk.pending_redo(), Some(true));
+    desk.send("/confirm")?;
+    desk.send("/redo")?;
+    assert_eq!(desk.pending_redo(), Some(true));
+    desk.send("/confirm")?;
+    assert!(
+        desk.view
+            .rows
+            .iter()
+            .filter(|r| [a, b].contains(&r.item.id))
+            .all(|r| Some(
+                r.item
+                    .block
+                    .unwrap()
+                    .start
+                    .with_timezone(&desk.zone)
+                    .date_naive()
+            ) == tomorrow)
+    );
+    Ok(())
+}
+
+#[test]
+fn desk_replays_fields_and_completion_only_across_its_own_writes() -> Result<()> {
+    use mcbtodo_client::desk::Desk;
+    let home = tempfile::tempdir()?;
+    let paths = WorkspacePaths::from_home(home.path().into());
+    let root = paths.vault_root();
+    Workspace::create(&root, "history")?;
+    let _daemon = start(&paths, &root, false)?;
+    let open = || {
+        Desk::open(
+            &paths,
+            root.clone(),
+            chrono_tz::Asia::Shanghai,
+            Some("2026-12-19".parse()?),
+        )
+    };
+    let mut desk = open()?;
+    desk.send("/add 初稿")?;
+    let old = desk.focus.unwrap();
+    desk.send("/undo")?;
+    assert!(desk.view.rows.is_empty());
+    desk.send("/redo")?;
+    assert_ne!(desk.focus.unwrap(), old);
+    for cmd in [
+        "/edit 二稿",
+        "/due 2026-12-19",
+        "/time 09:00 10:00",
+        "/done",
+    ] {
+        desk.send(cmd)?;
+    }
+    for _ in 0..4 {
+        assert!(desk.can_undo());
+        desk.send("/undo")?;
+    }
+    let item = &desk.view.rows[0].item;
+    assert_eq!(item.title, "初稿");
+    assert!(item.due.is_none() && item.block.is_none());
+    assert_eq!(desk.history().iter().filter(|h| h.undone).count(), 4);
+    for _ in 0..4 {
+        assert!(desk.can_redo());
+        desk.send("/redo")?;
+    }
+    desk.send("/undo")?;
+    let item = &desk.view.rows[0].item;
+    assert_eq!(item.title, "二稿");
+    assert!(item.due.is_some() && item.block.is_some());
+    desk.send("/edit 三稿")?;
+    assert!(!desk.can_redo());
+    desk.send("/undo")?;
+    let mut other = open()?;
+    other.send("/edit 外部修改")?;
+    desk.refresh()?;
+    assert!(desk.send("/redo").is_err());
+    assert_eq!(desk.view.rows[0].item.title, "外部修改");
+    Ok(())
+}
+
+#[test]
+fn desk_replays_only_accepted_plan_rows_with_a_fresh_decision() -> Result<()> {
+    use mcbtodo_client::desk::Desk;
+    let home = tempfile::tempdir()?;
+    let paths = WorkspacePaths::from_home(home.path().into());
+    let root = paths.vault_root();
+    Workspace::create(&root, "plans")?;
+    let _daemon = start(&paths, &root, false)?;
+    let mut desk = Desk::open(
+        &paths,
+        root.clone(),
+        chrono_tz::Asia::Shanghai,
+        Some("2026-12-19".parse()?),
+    )?;
+    for cmd in [
+        "/add 初稿",
+        "/new",
+        "/time 09:00 10:00",
+        "/due 2026-12-19",
+        "/edit 二稿",
+        "/toggle 2",
+        "/review",
+        "/confirm",
+    ] {
+        desk.send(cmd)?;
+    }
+    let id = desk.plan.as_ref().unwrap().id;
+    assert_eq!(desk.history()[0].plan, Some(id));
+    desk.send("/undo")?;
+    assert!(desk.confirm && desk.view.rows[0].item.block.is_some());
+    assert_eq!(desk.pending_redo(), Some(false));
+    desk.send("/cancel")?;
+    assert_eq!(desk.pending_redo(), None);
+    assert!(!desk.can_redo());
+    desk.send("/undo")?;
+    desk.send("/confirm")?;
+    assert!(desk.can_redo() && desk.view.rows[0].item.block.is_none());
+    assert_eq!(desk.view.rows[0].item.title, "初稿");
+    desk.send("/redo")?;
+    let plan = desk.plan.as_ref().unwrap();
+    assert!(desk.confirm && desk.view.rows[0].item.block.is_none());
+    assert_ne!(plan.id, id);
+    assert_eq!(plan.rows.len(), 2);
+    desk.send("/confirm")?;
+    assert_eq!(desk.history().len(), 2);
+    assert!(!desk.can_redo());
+    let item = &desk.view.rows[0].item;
+    assert!(item.block.is_some() && item.due.is_none());
+    assert_eq!(item.title, "二稿");
+    let mut remote = Desk::calendar(&paths, root, chrono_tz::UTC, Some(desk.view.date), None)?;
+    remote.send("/review")?;
+    remote.send("/confirm")?;
+    remote.send("/redo")?;
+    assert_eq!(remote.pending_redo(), Some(true));
+    remote.send("/confirm")?;
+    assert_eq!(remote.view.rows[0].item.block, item.block);
+    remote.send("/undo")?;
+    remote.send("/confirm")?;
+    desk.refresh()?;
+    desk.send("/edit 其他窗口")?;
+    desk.send("/undo")?;
+    remote.refresh()?;
+    assert!(remote.send("/redo").is_err());
+    assert!(remote.view.rows[0].item.block.is_none());
+    Ok(())
+}
+
+#[test]
 fn two_live_boards_review_concurrently_then_reconnect_without_reapplying() -> Result<()> {
     use mcbtodo_client::desk::Desk;
     use mcbtodo_domain::planning::{PlanRequest, PlanStatus};
@@ -537,6 +883,7 @@ fn two_live_boards_review_concurrently_then_reconnect_without_reapplying() -> Re
     assert!(!right.refresh()?);
     left.send("/add 检查")?;
     let item = left.focus.unwrap();
+    left.send("/new")?;
     left.send("/time 2026-12-19T09:00 10:00")?;
     left.send("/due 2026-12-19")?;
     assert!(right.refresh()?);
@@ -599,3 +946,6 @@ fn two_live_boards_review_concurrently_then_reconnect_without_reapplying() -> Re
     assert_eq!(open()?.view, left.view);
     Ok(())
 }
+
+#[path = "workspace_root/environment.rs"]
+mod environment;

@@ -200,12 +200,20 @@ fn exchange(
             Command::Scoped { operation, .. } => operation.as_ref(),
             _ => command,
         };
-        let unknown = |e: ProtocolError| match inner {
-            Command::Work(req) | Command::Apply(req) => ProtocolError::OutcomeUnknown(format!(
-                "{e}. Check receipt {} or retry the identical request",
-                req.request_id
+        let expected = match inner {
+            Command::Work(req) | Command::Apply(req) | Command::Daily { request: req, .. } => {
+                Some((req.request_id, &req.base))
+            }
+            Command::Manage {
+                request_id, base, ..
+            } => Some((*request_id, base)),
+            _ => None,
+        };
+        let unknown = |e: ProtocolError| match (expected, inner) {
+            (Some((id, _)), _) => ProtocolError::OutcomeUnknown(format!(
+                "{e}. Check receipt {id} or retry the identical request"
             )),
-            Command::Plan { request, .. }
+            (_, Command::Plan { request, .. })
                 if !matches!(
                     request,
                     mcbtodo_domain::planning::PlanRequest::Show { .. }
@@ -217,7 +225,7 @@ fn exchange(
                     "{e}. Check plan list and show before retrying"
                 ))
             }
-            Command::Admin(_) => ProtocolError::OutcomeUnknown(format!(
+            (_, Command::Admin(_)) => ProtocolError::OutcomeUnknown(format!(
                 "{e}. Inspect grants, users or audit before retrying"
             )),
             _ => e,
@@ -231,9 +239,14 @@ fn exchange(
         let response: Result<Reply, String> =
             wire::read_parts(&mut stream, LIMIT).map_err(unknown)?;
         let reply = response.map_err(ProtocolError::Workspace)?;
-        if let Command::Work(req) | Command::Apply(req) = inner
-            && !matches!(&reply, Reply::Receipt(r) if r.request_id == req.request_id
-                && r.cursor.root == req.base.root && r.cursor.epoch == req.base.epoch)
+        if let Command::Daily { request, .. } = inner
+            && matches!(&reply, Reply::Review(r) if r.request_id == request.request_id && r.base == request.base)
+        {
+            return Ok(Some(reply));
+        }
+        if let Some((id, base)) = expected
+            && !matches!(&reply, Reply::Receipt(r) if r.request_id == id
+                && r.cursor.root == base.root && r.cursor.epoch == base.epoch)
         {
             return Err(unknown(ProtocolError::Workspace(
                 "unexpected receipt".into(),
@@ -260,6 +273,69 @@ mod tests {
         fs::remove_file(&socket).unwrap();
         drop(UnixListener::bind(&socket).unwrap());
         assert_eq!(probe(&socket).unwrap(), None);
+    }
+
+    #[test]
+    fn live_daemon_without_workspace_credential_never_receives_a_request() {
+        let home = tempfile::tempdir().unwrap();
+        let socket = home.path().join("daemon.sock");
+        let listener = UnixListener::bind(&socket).unwrap();
+        listener.set_nonblocking(true).unwrap();
+        let err =
+            request_if_running_as(&socket, home.path(), &Access::local("cli"), &Command::Head)
+                .unwrap_err();
+        assert!(matches!(err, ProtocolError::MissingDaemonCredential));
+        assert!(err.to_string().contains("mcbtodo-daemon"));
+        let (mut peer, _) = listener.accept().unwrap();
+        assert_eq!(peer.read(&mut [0]).unwrap(), 0);
+        assert!(!socket.with_extension("owner").exists());
+    }
+
+    #[test]
+    fn lost_or_unrelated_management_replies_keep_the_original_request_key() {
+        use mcbtodo_domain::workspace::service::Management;
+        use std::os::unix::fs::PermissionsExt;
+        let home = tempfile::tempdir().unwrap();
+        let socket = home.path().join("daemon.sock");
+        let owner = socket.with_extension("owner");
+        fs::write(&owner, b"key").unwrap();
+        fs::set_permissions(&owner, fs::Permissions::from_mode(0o600)).unwrap();
+        let listener = UnixListener::bind(&socket).unwrap();
+        let base = Cursor {
+            root: Id::new_v4(),
+            epoch: Id::new_v4(),
+            seq: 0,
+            digest: String::new(),
+        };
+        let request_id = Id::new_v4();
+        let command = Command::Scoped {
+            scope: base.root,
+            operation: Box::new(Command::Manage {
+                request_id,
+                base: base.clone(),
+                edit: Management::RenameScope {
+                    id: base.root,
+                    name: "New".into(),
+                },
+            }),
+        };
+        for mismatch in [false, true] {
+            std::thread::scope(|s| {
+                let sent = s.spawn(|| {
+                    request_if_running_as(&socket, home.path(), &Access::local("shell"), &command)
+                });
+                let (mut peer, _) = listener.accept().unwrap();
+                let _: Call<Command> = wire::read_parts(&mut peer, LIMIT).unwrap();
+                if mismatch {
+                    write_result(&mut peer, Ok(Reply::Head(base.clone()))).unwrap();
+                }
+                drop(peer);
+                assert!(
+                    matches!(sent.join().unwrap(), Err(ProtocolError::OutcomeUnknown(msg))
+                    if msg.contains(&request_id.to_string()))
+                );
+            });
+        }
     }
 
     #[test]

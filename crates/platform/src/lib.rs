@@ -327,6 +327,27 @@ impl WorkspacePaths {
             .transpose()
     }
 
+    /// New SQLite roots have no config file. Respect the device's civil day
+    /// without installing preferences on a read or changing existing configs.
+    pub fn workspace_timezone(&self) -> Result<Tz> {
+        if let Some(config) = self.load_optional_config()? {
+            return Ok(config.timezone);
+        }
+        let from_env = env::var("TZ")
+            .ok()
+            .and_then(|s| s.trim_start_matches(':').parse().ok());
+        let local = || {
+            fs::canonicalize("/etc/localtime")
+                .ok()?
+                .strip_prefix("/usr/share/zoneinfo")
+                .ok()?
+                .to_str()?
+                .parse()
+                .ok()
+        };
+        Ok(from_env.or_else(local).unwrap_or(chrono_tz::UTC))
+    }
+
     /// Capture an editable snapshot. A read error still prevents editing.
     pub fn read_app_config_snapshot(&self) -> Result<AppConfigSnapshot> {
         self.read_config_snapshot(self.config_path(), Self::parse_config)

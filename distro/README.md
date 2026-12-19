@@ -1,12 +1,12 @@
 # 安装、打包与发行
 
-完整工作台支持 Linux x86_64 和 AArch64。先检查 `command -v mcb`，避免覆盖其他程序。已有安装先看[0.3.1 切换条件](#v031)。安装后按[首次使用](../README.md#开始使用)启动前台服务，或[设为登录自启](../deploy/systemd/README.md)。
+完整工作台支持 Linux x86_64 和 AArch64。先检查 `command -v mcb`，避免覆盖其他程序。已有安装先看[0.4.0 切换条件](../docs/release-0.4.md)。安装后按[首次使用](../README.md#开始使用)启动前台服务，或[设为登录自启](../deploy/systemd/README.md)。
 
 | 安装来源 | 谁提供服务单元 | 适用情况 |
 | --- | --- | --- |
 | [AUR](https://aur.archlinux.org/packages/mcbtodo) | Arch 包安装到系统目录 | 从应用菜单打开桌面工作台，也可使用全部终端命令 |
-| [GitHub Release](https://github.com/MCB-SMART-BOY/mcbtodo/releases/tag/v0.3.1) | Linux 二进制归档自带 | 在受支持架构直接运行 |
-| [crates.io](https://crates.io/crates/mcbtodo/0.3.1) | 安装后运行 `mcbtodo-daemon install-service` | 使用最新 stable Rust 和 C 工具链编译 |
+| [GitHub Release](https://github.com/MCB-SMART-BOY/mcbtodo/releases/tag/v0.4.0) | Linux 二进制归档自带 | 在受支持架构直接运行 |
+| [crates.io](https://crates.io/crates/mcbtodo/0.4.0) | 安装后运行 `mcbtodo-daemon install-service` | 使用最新 stable Rust 和 C 工具链编译 |
 | [Nix 表达式](nix/README.md) | 本仓库的本地构建入口 | 评估配方。NUR 和 nixpkgs 上游状态单独记录 |
 
 ## Linux distributions

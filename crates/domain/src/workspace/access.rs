@@ -39,14 +39,16 @@ impl Session {
 #[serde(rename_all = "snake_case")]
 pub enum Right {
     Read,
+    Notes,
     Draft,
     Decide,
     Write,
     Delegate,
 }
 impl Right {
-    pub const ALL: [Self; 5] = [
+    pub const ALL: [Self; 6] = [
         Self::Read,
+        Self::Notes,
         Self::Draft,
         Self::Decide,
         Self::Write,
@@ -57,6 +59,7 @@ impl std::fmt::Display for Right {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.write_str(match self {
             Self::Read => "read",
+            Self::Notes => "notes",
             Self::Draft => "draft",
             Self::Decide => "decide",
             Self::Write => "write",
@@ -77,11 +80,24 @@ pub struct Grant {
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(rename_all = "snake_case")]
 pub enum Effect {
+    Restored {
+        from: Id,
+    },
     UserAdded(Id),
     SessionOpened(Id),
     SessionClosed(Id),
     Granted(Id),
     Revoked(Id),
+    Direct {
+        item: Id,
+        revision: u64,
+        previous: super::Previous,
+    },
+    Withdrawn {
+        item: Id,
+        home: Id,
+        dependencies: Vec<(Id, Id)>,
+    },
     Plan {
         id: Id,
         status: crate::planning::PlanStatus,

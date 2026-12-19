@@ -83,7 +83,9 @@ pub(crate) fn resident(bin: &Path) -> Result<()> {
         state["published"] == 0 && state["journal_pages"] == 1,
         "replayed a command or bypassed the owner"
     );
-    ws.cli(&["undo", text(&result["commit"])?])?;
+    let commit = text(&result["commit"])?;
+    let preview = ws.json(&["undo", commit, "--preview"])?;
+    ws.cli(&["undo", commit, "--confirm", text(&preview["proof"])?])?;
     ensure!(
         receipt == apply()? && ws.cli(&["next", "--ids"])?.trim() == a,
         "undo/retry reapplied completion"

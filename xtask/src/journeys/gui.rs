@@ -1,5 +1,7 @@
 //! Run GPUI on a private X server. Screen changes only synchronize input.
 //! All durable assertions are independently read back through the CLI.
+mod desktop;
+
 use super::*;
 use crate::smoke::poll;
 use std::io::{BufRead, BufReader};
@@ -14,8 +16,12 @@ struct Window<'a> {
 
 impl<'a> Window<'a> {
     fn open(ws: &'a Workspace, binary: &Path, args: &[&str]) -> Result<Self> {
+        Self::launch(ws, binary, &[&["--date", mcp::DATE][..], args].concat())
+    }
+
+    fn launch(ws: &'a Workspace, binary: &Path, args: &[&str]) -> Result<Self> {
         let runtime = ws.paths.home_dir().join("run");
-        fs::create_dir(&runtime)?;
+        fs::create_dir_all(&runtime)?;
         fs::set_permissions(&runtime, fs::Permissions::from_mode(0o700))?;
         let mut server = Daemon(
             ws.command("/usr/bin/Xvfb")
@@ -46,7 +52,6 @@ impl<'a> Window<'a> {
                 .env("XDG_SESSION_TYPE", "x11")
                 .env("XDG_CACHE_HOME", ws.paths.cache_dir())
                 .env("XDG_RUNTIME_DIR", runtime)
-                .args(["--date", mcp::DATE])
                 .args(args)
                 .spawn()
                 .context("starting mcbtodo-gui")?,
@@ -105,9 +110,8 @@ impl<'a> Window<'a> {
 
     fn frame(&self) -> Result<Vec<u8>> {
         let out = self
-            .tool("/usr/bin/magick")
+            .tool("/usr/bin/import")
             .args([
-                "import",
                 "-window",
                 &self.window,
                 "-resize",
@@ -168,6 +172,11 @@ impl<'a> Window<'a> {
     }
 
     fn paste(&self, value: &str) -> Result<()> {
+        self.xdo(&["key", "ctrl+a"])?;
+        self.paste_at_cursor(value)
+    }
+
+    fn paste_at_cursor(&self, value: &str) -> Result<()> {
         // Keep the clipboard owner in the foreground, scoped to our display.
         let mut owner = Daemon(
             self.tool("/usr/bin/xclip")
@@ -192,7 +201,7 @@ impl<'a> Window<'a> {
         // The X11 selection owner must outlive the asynchronous paste request.
         // An xdotool success only means the key events were sent.
         let before = self.frame()?;
-        self.xdo(&["key", "--delay", "45", "ctrl+a", "ctrl+v"])?;
+        self.xdo(&["key", "--delay", "45", "ctrl+v"])?;
         self.transition(&before, "paste")
             .with_context(|| format!("GUI input {value:?}"))
     }
@@ -228,6 +237,20 @@ fn single_root(ws: &Workspace, gui_binary: &Path) -> Result<()> {
     let next = ws.cli(&["add", "发布", "--after", work, "--ids"])?;
     let next = next.trim();
     let win = Window::open(ws, gui_binary, &["--timezone", "UTC"])?;
+    // A relationship jump must consume the whole chord. A stray D would
+    // open the deadline field and prevent the return trip to the same work.
+    win.key("F9")?;
+    win.xdo(&["key", "g"])?;
+    win.key("r")?;
+    win.key("ctrl+o")?;
+    win.key("F5")?;
+    win.key("ctrl+l")?;
+    win.paste("/to")?;
+    win.key("Tab")?;
+    win.key("Return")?;
+    win.title("会话")?;
+    win.key("Escape")?;
+    win.title("工作台")?;
     let mut agent = session::Session::handshake(ws, false)?;
     let board = agent.call("daily_workbench", serde_json::json!({"date":mcp::DATE}))?;
     let revision = &board["view"]["cursor"]["digest"];
@@ -589,8 +612,97 @@ fn plans(ws: &Workspace, gui_binary: &Path) -> Result<()> {
     win.close()
 }
 
+fn environment(ws: &Workspace, binary: &Path) -> Result<()> {
+    ws.cli(&["workspace", "init", "研究室"])?;
+    let _daemon = ws.start()?;
+    let snapshot =
+        || -> Result<Value> { Ok(serde_json::from_str(&ws.cli(&["workspace", "show"])?)?) };
+    let win = Window::open(ws, binary, &[])?;
+    win.key("ctrl+s")?;
+    win.title("选择范围")?;
+    let markdown = "# 研究室\n\n核对同一对象在多个集合中的身份。";
+    for (key, value, seq) in [("n", "验证集", 1), ("m", markdown, 2)] {
+        win.key(key)?;
+        win.paste(value)?;
+        win.key("ctrl+Return")?;
+        poll("Scope edit published", || {
+            Ok(snapshot()?["cursor"]["seq"] == seq)
+        })?;
+        win.title("选择范围")?;
+    }
+    let state = snapshot()?;
+    let root = &state["cursor"]["root"];
+    ensure!(
+        list(&state["scopes"])?
+            .iter()
+            .any(|s| s["home"] == *root && s["name"] == "验证集"),
+        "missing child Scope"
+    );
+    let doc = &state["resources"][0];
+    let id = text(&doc["id"])?;
+    ensure!(
+        doc["home"] == *root
+            && doc["media"] == "text/markdown"
+            && list(&state["relations"])?
+                .iter()
+                .any(|r| r["kind"] == "describes" && r["source"] == *root && r["target"] == id)
+            && ws.cli(&["workspace", "resource", "read", id])? == markdown,
+        "wrong Markdown revision or scope description"
+    );
+    for key in ["F2", "2", "3", "F2", "ctrl+l"] {
+        win.key(key)?;
+    }
+    let send = |win: &Window, line: &str| -> Result<()> {
+        win.title("会话")?;
+        win.paste(line)?;
+        win.key("Return")?;
+        win.title("会话")
+    };
+    send(&win, "/notes")?;
+    win.key("ctrl+n")?;
+    send(&win, "/chat-title 交付复核")?;
+    win.quit_with("ctrl+q")?;
+
+    // The reopened GUI must be able to select the first thread by position.
+    // Read the resulting order via a separate shell, without parsing local files.
+    let win = Window::open(ws, binary, &["--chat"])?;
+    send(&win, "/switch 2")?;
+    send(&win, "/chat-title 范围核对")?;
+    win.quit_with("ctrl+q")?;
+    let shell: Value = serde_json::from_str(&ws.input(&["shell"], Some("/sessions\n/exit\n"))?)?;
+    let threads = text(&shell["message"])?;
+    ensure!(
+        threads.lines().count() == 2
+            && threads.starts_with("1 · 范围核对 · 2 条")
+            && threads.contains("2 · 交付复核 · 0 条"),
+        "unexpected reopened conversations: {threads}"
+    );
+    ensure!(
+        snapshot()? == state,
+        "browsing or reopening changed the workspace"
+    );
+    Ok(())
+}
+
 pub(crate) fn gui(bin_dir: &Path, gui_binary: &Path) -> Result<()> {
     let scratch = private_dir(Path::new("/tmp"))?;
+    environment(
+        &Workspace::new(bin_dir, &scratch.path().join("environment"))?,
+        gui_binary,
+    )
+    .context("GUI Scope directory and conversations")?;
+    println!("GUI root, child, Markdown, set views and reopened conversations passed");
+    desktop::decisions(
+        &Workspace::new(bin_dir, &scratch.path().join("decisions"))?,
+        gui_binary,
+    )
+    .context("desktop multi-select and conflicting schedule")?;
+    println!("GUI selection order, batch preview, atomic undo and explicit overlap passed");
+    desktop::run(scratch.path(), bin_dir, gui_binary)
+        .context("desktop first launch and recovery")?;
+    println!(
+        "GUI first launch, scheduling, service interruption, completion, restore and reopening passed"
+    );
     shell::interactive(
         &Workspace::new(bin_dir, &scratch.path().join("user"))?,
         |peer| {

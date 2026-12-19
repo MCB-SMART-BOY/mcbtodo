@@ -5,6 +5,64 @@ use mcbtodo_domain::workspace::{Action, TimeBlock};
 use tempfile::TempDir;
 
 #[test]
+fn calendar_delta_updates_both_endpoints_and_partial_unlocks() -> Result<()> {
+    let (_dir, mut s) = setup(8)?;
+    let day: NaiveDate = "2026-12-18".parse()?;
+    let scope = Some(s.workspace.head().root);
+    let before = s.board_projection(scope, UTC, Some(day), None, true)?.view;
+    let send = before.rows.iter().find(|r| r.item.id == C).unwrap();
+    assert_eq!(send.blocked_by.len(), 2);
+    submit(&mut s, vec![Action::Done { items: vec![A] }])?;
+    let patch = s.board_projection(scope, UTC, Some(day), Some((before.cursor, day)), true)?;
+    assert!(!patch.reset);
+    assert_eq!(patch.view.rows.len(), 2);
+    let send = patch.view.rows.iter().find(|r| r.item.id == C).unwrap();
+    assert_eq!(send.blocked_by, vec![B]);
+    assert!(!send.ready);
+    assert!(
+        patch
+            .view
+            .rows
+            .iter()
+            .any(|r| r.item.id == A && !r.item.status.is_active())
+    );
+    submit(
+        &mut s,
+        vec![Action::Require {
+            id: C,
+            prerequisite: B,
+            present: false,
+        }],
+    )?;
+    let update = s.board_projection(scope, UTC, Some(day), Some((patch.view.cursor, day)), true)?;
+    let expected = s.board_projection(scope, UTC, Some(day), None, true)?;
+    assert_eq!(update.view.rows.len(), 2);
+    for row in &update.view.rows {
+        assert_eq!(
+            Some(row),
+            expected.view.rows.iter().find(|r| r.item.id == row.item.id)
+        );
+    }
+    assert!(
+        update
+            .view
+            .rows
+            .iter()
+            .any(|r| r.item.id == B && r.dependents.is_empty())
+    );
+    assert!(update.view.rows.iter().any(|r| r.item.id == C && r.ready));
+    // The lightweight daily response still excludes completed work.
+    assert!(
+        s.board_in(scope, UTC, Some(day), None)?
+            .view
+            .rows
+            .iter()
+            .all(|r| r.item.id != A)
+    );
+    Ok(())
+}
+
+#[test]
 fn calendar_limits_use_first_hit_inside_the_window() -> Result<()> {
     let (_dir, mut s) = setup(8)?;
     let day: NaiveDate = "2026-12-20".parse()?;
@@ -102,6 +160,71 @@ fn setup(capacity: usize) -> Result<(TempDir, Resident)> {
         .collect();
     submit(&mut service, actions)?;
     Ok((dir, service))
+}
+
+#[test]
+fn direct_edits_can_only_undo_the_same_unchanged_revision() -> Result<()> {
+    let (dir, mut s) = setup(8)?;
+    let change = submit(
+        &mut s,
+        vec![Action::Edit {
+            id: A,
+            title: "Edited".into(),
+        }],
+    )?;
+    let undo = Action::Undo {
+        commit: change.commit.unwrap(),
+    };
+    drop(s);
+    let mut s = Resident::new(Workspace::open(dir.path())?, 8)?;
+    submit(&mut s, vec![undo.clone()])?;
+    assert_eq!(s.workspace.current()?.item(A).unwrap().title, "Draft");
+    assert!(submit(&mut s, vec![undo]).is_err());
+    let add = |s: &mut Resident, id| {
+        let home = s.workspace.head().root;
+        submit(
+            s,
+            vec![Action::Add {
+                id,
+                home,
+                title: "Temporary".into(),
+                requires: vec![A],
+            }],
+        )
+    };
+    let id = Id::new_v4();
+    let created = add(&mut s, id)?;
+    submit(
+        &mut s,
+        vec![Action::Undo {
+            commit: created.commit.unwrap(),
+        }],
+    )?;
+    assert!(s.workspace.current()?.item(id).is_none());
+    let used = Id::new_v4();
+    let created = add(&mut s, used)?;
+    submit(
+        &mut s,
+        vec![Action::Require {
+            id: C,
+            prerequisite: used,
+            present: true,
+        }],
+    )?;
+    assert!(
+        submit(
+            &mut s,
+            vec![Action::Undo {
+                commit: created.commit.unwrap()
+            }]
+        )
+        .is_err()
+    );
+    drop(s);
+    let s = Resident::new(Workspace::open(dir.path())?, 8)?;
+    assert!(s.workspace.current()?.item(id).is_none());
+    assert!(s.workspace.current()?.item(used).is_some());
+    Ok(())
 }
 fn next(service: &mut Resident) -> Result<Vec<Id>> {
     Ok(service
@@ -427,8 +550,176 @@ mod scoped_plans {
             id,
             home,
             name: "Studio".into(),
-            project: false,
+            project: None,
         }
+    }
+
+    fn create(key: &str, requires: &[&str]) -> Edit {
+        Edit::Create {
+            key: key.into(),
+            title: key.into(),
+            requires: requires.iter().map(|s| s.to_string()).collect(),
+        }
+    }
+
+    fn undo(p: &DayPlan) -> PlanRequest {
+        PlanRequest::Undo {
+            id: p.id,
+            proof: p.proof.clone(),
+        }
+    }
+
+    #[test]
+    fn partial_creation_graph_survives_restart_and_disappears_from_every_view_on_undo() -> Result<()>
+    {
+        let (dir, mut s) = setup(16)?;
+        let root = s.workspace.head().root;
+        let p = review(
+            &mut s,
+            root,
+            draft(vec![
+                create("test", &["@map", "@translate"]),
+                create("map", &["@read"]),
+                create("translate", &["@read"]),
+                create("read", &[]),
+                create("later", &[]),
+            ]),
+        )?;
+        let ids: Vec<_> = p.rows.iter().map(|r| r.id).collect();
+        assert_eq!(next(&mut s)?, [A, B]);
+        assert!(p.issues.is_empty());
+        let mut rows = p.choices();
+        rows[3].selected = false;
+        let invalid = review(
+            &mut s,
+            root,
+            PlanRequest::Revise {
+                id: p.id,
+                proof: p.proof.clone(),
+                rows: rows.clone(),
+            },
+        )?;
+        assert!(invalid.issues.iter().any(|e| e.contains("@read")));
+        assert!(review(&mut s, root, apply(&invalid)).is_err());
+        assert!(review(&mut s, root, apply(&p)).is_err());
+        rows[3].selected = true;
+        rows[4].selected = false;
+        let Edit::Create { title, .. } = &mut rows[3].edit else {
+            unreachable!()
+        };
+        *title = "Sv39".into();
+        let valid = review(
+            &mut s,
+            root,
+            PlanRequest::Revise {
+                id: p.id,
+                proof: invalid.proof,
+                rows,
+            },
+        )?;
+        assert_eq!(valid.rows[3].id, ids[3]);
+        let before = s.workspace.head().clone();
+        let applied = review(&mut s, root, apply(&valid))?;
+        assert_eq!(applied.status, PlanStatus::Applied);
+        assert_eq!(s.workspace.head().seq, before.seq + 1);
+        assert_eq!(review(&mut s, root, apply(&valid))?, applied);
+        assert!(s.workspace.current()?.item(ids[4]).is_none());
+        drop(s);
+        let mut s = Resident::new(Workspace::open(dir.path())?, 16)?;
+        let why = Query::Why {
+            targets: vec!["test".into()],
+        };
+        let blockers = s.query(why.clone(), UTC, None, None)?.rows[0]
+            .blocked_by
+            .clone();
+        assert_eq!(
+            BTreeSet::from_iter(blockers),
+            BTreeSet::from([ids[1], ids[2]])
+        );
+        assert_eq!(next(&mut s)?, [A, B, ids[3]]);
+        let board = s.board(UTC, None, None)?.view;
+        let withdrawn = review(&mut s, root, undo(&applied))?;
+        assert_eq!(withdrawn.status, PlanStatus::Undone);
+        assert_eq!(review(&mut s, root, undo(&applied))?, withdrawn);
+        let delta = s.board(UTC, None, Some((board.cursor, board.date)))?;
+        if !delta.reset {
+            assert_eq!(
+                BTreeSet::from_iter(delta.removed),
+                BTreeSet::from_iter(ids[..4].iter().copied())
+            );
+        }
+        assert_eq!(next(&mut s)?, [A, B]);
+        assert!(s.query(why, UTC, None, None).is_err());
+        assert_eq!(s.board(UTC, None, None)?.view.rows.len(), 3);
+        drop(s);
+        let mut s = Resident::new(Workspace::open(dir.path())?, 16)?;
+        assert_eq!(
+            review(&mut s, root, PlanRequest::Show { id: p.id })?,
+            withdrawn
+        );
+        assert_eq!(next(&mut s)?, [A, B]);
+        Ok(())
+    }
+
+    #[test]
+    fn unapproved_draft_cannot_lock_a_creation_or_resurrect_its_withdrawn_prerequisite()
+    -> Result<()> {
+        let (_dir, mut s) = setup(16)?;
+        let root = s.workspace.head().root;
+        let a = review(&mut s, root, draft(vec![create("idea", &[])]))?;
+        let a = review(&mut s, root, apply(&a))?;
+        let b = review(
+            &mut s,
+            root,
+            draft(vec![create("later", &[&a.rows[0].id.to_string()])]),
+        )?;
+        review(&mut s, root, undo(&a))?;
+        let latest = review(&mut s, root, PlanRequest::Show { id: b.id })?;
+        assert!(!latest.issues.is_empty());
+        assert!(review(&mut s, root, apply(&b)).is_err());
+        assert!(review(&mut s, root, apply(&latest)).is_err());
+        assert!(s.workspace.current()?.item(b.rows[0].id).is_none());
+        Ok(())
+    }
+
+    #[test]
+    fn creation_rejects_cycles_stale_inputs_and_withdrawal_after_use() -> Result<()> {
+        let (_dir, mut s) = setup(16)?;
+        let root = s.workspace.head().root;
+        let cycle = review(
+            &mut s,
+            root,
+            draft(vec![create("a", &["@b"]), create("b", &["@a"])]),
+        )?;
+        assert!(!cycle.issues.is_empty());
+        assert!(review(&mut s, root, apply(&cycle)).is_err());
+        let proposed = review(
+            &mut s,
+            root,
+            draft(vec![create("child", &[&A.to_string()])]),
+        )?;
+        submit(&mut s, vec![Action::Done { items: vec![A] }])?;
+        assert!(review(&mut s, root, apply(&proposed)).is_err());
+        let p = review(&mut s, root, PlanRequest::Show { id: proposed.id })?;
+        assert!(p.rows[0].after.contains("就绪"));
+        let applied = review(&mut s, root, apply(&p))?;
+        let child = applied.rows[0].id;
+        submit(
+            &mut s,
+            vec![Action::Require {
+                id: B,
+                prerequisite: child,
+                present: true,
+            }],
+        )?;
+        let blocked = review(&mut s, root, PlanRequest::Show { id: p.id })?;
+        assert!(!blocked.issues.is_empty());
+        assert!(review(&mut s, root, undo(&blocked)).is_err());
+        assert_eq!(
+            submit(&mut s, vec![Action::Done { items: vec![child] }])?.unlocked,
+            [B]
+        );
+        Ok(())
     }
 
     fn slot() -> Result<TimeBlock> {
@@ -436,6 +727,84 @@ mod scoped_plans {
             start: "2026-12-19T09:00:00Z".parse()?,
             end: "2026-12-19T10:00:00Z".parse()?,
         })
+    }
+
+    #[test]
+    fn batch_moves_check_only_the_selected_final_intervals() -> Result<()> {
+        let (_dir, mut s) = setup(16)?;
+        let root = s.workspace.head().root;
+        let first = slot()?;
+        let hour = chrono::Duration::hours(1);
+        let second = TimeBlock {
+            start: first.end,
+            end: first.end + hour,
+        };
+        submit(
+            &mut s,
+            vec![
+                Action::Schedule {
+                    id: A,
+                    block: Some(first),
+                },
+                Action::Schedule {
+                    id: B,
+                    block: Some(second),
+                },
+            ],
+        )?;
+        let schedule =
+            |id: Id, original: TimeBlock, start: chrono::DateTime<chrono::Utc>| -> Result<Edit> {
+                Ok(Edit::Schedule {
+                    target: id.to_string(),
+                    revision: None,
+                    start: start.to_rfc3339(),
+                    end: (start + hour).to_rfc3339(),
+                    replace: Some(mcbtodo_domain::time::DateTimeSpan::from_utc(
+                        original.start,
+                        original.end,
+                        UTC,
+                    )?),
+                    preview: false,
+                })
+            };
+        // Swap adjacent hours. Both original slots are vacated by this batch.
+        let swap = review(
+            &mut s,
+            root,
+            draft(vec![
+                schedule(A, first, second.start)?,
+                schedule(B, second, first.start)?,
+            ]),
+        )?;
+        assert!(swap.issues.is_empty() && swap.conflicts.is_empty());
+        let mut rows = swap.choices();
+        rows[1].selected = false;
+        let partial = review(
+            &mut s,
+            root,
+            PlanRequest::Revise {
+                id: swap.id,
+                proof: swap.proof,
+                rows,
+            },
+        )?;
+        assert!(partial.issues.is_empty());
+        assert_eq!(partial.conflicts.len(), 1);
+        assert!(partial.conflicts[0].contains("Review"));
+
+        // Tomorrow was empty. Two overlapping new slots still form one pair.
+        let tomorrow = first.start + chrono::Duration::days(1);
+        let overlap = review(
+            &mut s,
+            root,
+            draft(vec![
+                schedule(A, first, tomorrow)?,
+                schedule(B, second, tomorrow + chrono::Duration::minutes(30))?,
+            ]),
+        )?;
+        assert!(overlap.issues.is_empty());
+        assert_eq!(overlap.conflicts.len(), 1);
+        Ok(())
     }
 
     #[test]
@@ -572,6 +941,32 @@ mod scoped_plans {
         let p = review(&mut s, root, title())?;
         assert_eq!(p.rows[0].id, A);
         assert!(review(&mut s, scope, apply(&p)).is_err());
+        Ok(())
+    }
+
+    #[cfg(feature = "meros-graph")]
+    #[test]
+    fn delayed_collection_drops_work_withdrawn_after_detaching() -> Result<()> {
+        let (_dir, mut s) = setup(16)?;
+        let root = s.workspace.head().root;
+        let scope = Id::new_v4();
+        submit(&mut s, vec![group(root, scope)])?;
+        let draft = review(&mut s, root, draft(vec![create("shared", &[])]))?;
+        let p = review(&mut s, root, apply(&draft))?;
+        let item = p.rows[0].id;
+        submit(&mut s, vec![Action::Collect { scope, item }])?;
+        let old = s.board_in(Some(scope), UTC, None, None)?.view;
+        assert_eq!(old.rows[0].item.id, item);
+        submit(&mut s, vec![Action::Remove { scope, item }])?;
+        review(&mut s, root, undo(&p))?;
+        let delta = s.board_in(
+            Some(scope),
+            UTC,
+            Some(old.date),
+            Some((old.cursor, old.date)),
+        )?;
+        assert!(!delta.reset);
+        assert_eq!(delta.removed, [item]);
         Ok(())
     }
 

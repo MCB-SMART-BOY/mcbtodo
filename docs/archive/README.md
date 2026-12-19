@@ -4,6 +4,7 @@
 
 | 想回查的决定 | 原始记录 | 当前入口 |
 | --- | --- | --- |
+| 早期十二步和 M0–M8 验收落到哪一套库 | [原蓝图与评议](blueprint-review.md) | [统一蓝图](../blueprint-review.md) |
 | 为什么这样划分服务、适配器和执行进程 | [架构与演进](architecture.md) | [架构手册](../architecture.md) |
 | 各阶段完成了哪些场景，哪些目标还在规划 | [架构验收与审计](architecture-assessment.md) | [版本验收](../architecture-assessment.md) |
 | 如何隔离和授权工作流中的 Agent | [适配器协议与故障实验](agent-adapter.md) | [Agent 接入](../agent-adapter.md) |

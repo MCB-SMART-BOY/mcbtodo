@@ -3,16 +3,23 @@ use std::path::Path;
 use anyhow::{Result, bail};
 use mcbtodo_platform::WorkspacePaths;
 
-pub(crate) fn backup(_paths: &WorkspacePaths, _destination: &Path) -> Result<()> {
+pub(super) fn create(
+    _paths: &WorkspacePaths,
+    _selected: Option<&Path>,
+    _destination: &Path,
+) -> Result<()> {
     bail!("workspace backup is unavailable on this platform")
 }
 
-pub(crate) fn restore(_source: &Path, _destination_home: &Path) -> Result<()> {
-    bail!("workspace restore is unavailable on this platform")
+pub(super) fn restore_or_verify(_source: &Path, destination: Option<&Path>) -> Result<()> {
+    if destination.is_some() {
+        bail!("workspace restore is unavailable on this platform")
+    }
+    bail!("workspace backup is unavailable on this platform")
 }
 
-pub(crate) fn verify(_source: &Path) -> Result<()> {
-    bail!("workspace backup is unavailable on this platform")
+pub(super) fn upgrade(_source: &Path, _destination: &Path) -> Result<()> {
+    bail!("workspace upgrade is unavailable on this platform")
 }
 
 pub(crate) fn resume_automation(_paths: &WorkspacePaths) -> Result<()> {

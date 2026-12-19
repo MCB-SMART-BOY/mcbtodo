@@ -41,6 +41,11 @@ pub(crate) enum Case {
         #[arg(long, default_value_t = 3)]
         samples: usize,
     },
+    /// Capture, verify, restore and re-open a SQLite root, including old revisions.
+    WorkspaceRecovery {
+        #[arg(long, default_value_t = 3)]
+        samples: usize,
+    },
     /// Full application with real sockets and process-wide read counters.
     Workspace {
         #[arg(long)]
@@ -250,13 +255,17 @@ pub(crate) fn measure(root: &Path, case: Case) -> Result<()> {
                 &[("MCB_WORKSPACE_SAMPLES", samples.to_string())],
             );
         }
-        Case::WorkspaceCommit { samples } => {
+        Case::WorkspaceCommit { samples } | Case::WorkspaceRecovery { samples } => {
             ensure!(samples > 0, "expected at least one sample");
             return probe_with_env(
                 root,
                 "mcbtodo-application",
                 &["--test", "workspace_bench"],
-                "measure_workspace_commit",
+                if matches!(case, Case::WorkspaceRecovery { .. }) {
+                    "measure_workspace_recovery"
+                } else {
+                    "measure_workspace_commit"
+                },
                 &[("MCB_WORKSPACE_SAMPLES", samples.to_string())],
             );
         }

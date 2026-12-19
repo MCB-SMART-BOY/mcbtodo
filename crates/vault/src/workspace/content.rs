@@ -73,7 +73,7 @@ fn stream(mut file: &File, len: u64, mut consume: impl FnMut(&[u8]) -> Result<()
     check_blob(file, len)
 }
 
-fn load(control: &Path, hash: &str, len: u64, mut output: impl Write) -> Result<()> {
+pub(super) fn load(control: &Path, hash: &str, len: u64, mut output: impl Write) -> Result<()> {
     ensure!(
         hash.len() == 64 && hash.bytes().all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f')),
         "invalid resource digest"

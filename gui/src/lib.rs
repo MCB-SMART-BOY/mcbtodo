@@ -17,7 +17,7 @@ use gpui_kit::{App, AppContext as _, Context, Render, Window, WindowOptions, ope
 use mcbtodo_client::desk::Desk;
 use mcbtodo_platform::{TuiTheme, WorkspacePaths};
 
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, Default)]
 pub struct Opening {
     pub date: Option<NaiveDate>,
     pub chat: bool,
@@ -55,6 +55,12 @@ fn launch<V: Render>(
             gpui_kit::init(cx);
             gpui_kit::component::Theme::change(gpui_kit::component::ThemeMode::Dark, None, cx);
             bind(cx);
+            cx.on_window_closed(|cx, _| {
+                if cx.windows().is_empty() {
+                    cx.quit();
+                }
+            })
+            .detach();
             let bounds = gpui_kit::WindowBounds::centered(
                 None,
                 gpui_kit::size(gpui_kit::px(1200.0), gpui_kit::px(780.0)),

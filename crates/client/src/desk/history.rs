@@ -1,0 +1,537 @@
+//! A window's edit history contains acknowledged intentions, never a Vault
+//! snapshot. A replay is a new, scoped, authorized command against the live
+//! cursor. A shared decision always goes through the normal preview again.
+use super::*;
+use mcbtodo_domain::workspace::{Previous, Receipt, access::Effect};
+use std::collections::BTreeMap;
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct HistoryEntry {
+    pub label: String,
+    /// Stable local number within this window and scope, not a Vault cursor.
+    pub seq: u64,
+    pub undone: bool,
+    pub item: Option<Id>,
+    pub plan: Option<Id>,
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(super) enum Direction {
+    Undo,
+    Redo,
+}
+
+impl Direction {
+    pub(super) fn message(self) -> &'static str {
+        match self {
+            Self::Undo => "已撤回。",
+            Self::Redo => "已重做。",
+        }
+    }
+}
+
+#[derive(Clone, Debug)]
+enum Operation {
+    Direct {
+        action: Action,
+        commit: Id,
+        revision: u64,
+        inverse: Option<Action>,
+    },
+    Plan {
+        edits: Vec<Edit>,
+        inverse: Option<Vec<(Id, FocusEdit)>>,
+        local_changes: bool,
+    },
+}
+
+#[derive(Clone, Debug)]
+struct Step {
+    entry: HistoryEntry,
+    operation: Operation,
+    // Expected revisions on the side from which this step will next run.
+    revisions: BTreeMap<Id, u64>,
+    // The other end of the step. Multiple undos can skip several local
+    // revision numbers. Only reconnect an exactly matching neighbour.
+    back: BTreeMap<Id, u64>,
+}
+
+#[derive(Default, Debug, Clone)]
+pub(super) struct History {
+    sequence: u64,
+    applied: Vec<Arc<Step>>,
+    reversed: Vec<Arc<Step>>,
+    pending: Option<(Id, String, Direction)>,
+}
+
+impl History {
+    pub(super) fn cancel(&mut self) {
+        self.pending = None;
+    }
+    fn stack(&self, d: Direction) -> &[Arc<Step>] {
+        match d {
+            Direction::Undo => &self.applied,
+            Direction::Redo => &self.reversed,
+        }
+    }
+    fn append(&mut self, mut step: Step) {
+        self.sequence += 1;
+        step.entry.seq = self.sequence;
+        self.reversed.clear();
+        self.pending = None;
+        if self.applied.len() >= 100 {
+            self.applied.remove(0);
+        }
+        if step.entry.undone {
+            self.reversed.push(Arc::new(step));
+        } else {
+            self.applied.push(Arc::new(step));
+        }
+    }
+    // Cross only revisions advanced by our own acknowledged write. A
+    // separate writer's edit, even restoring the same value, breaks the chain.
+    fn advance(&mut self, d: Direction, mut step: Step) {
+        self.pending = None;
+        let (from, to) = match d {
+            Direction::Undo => (&mut self.applied, &mut self.reversed),
+            Direction::Redo => (&mut self.reversed, &mut self.applied),
+        };
+        let old = from.pop().expect("advancing a recorded step");
+        for (&id, &revision) in &step.revisions {
+            if let Some(prior) = from
+                .iter_mut()
+                .rev()
+                .find(|s| s.revisions.contains_key(&id))
+                && old.back.get(&id) == prior.revisions.get(&id)
+            {
+                let prior = Arc::make_mut(prior);
+                prior.revisions.insert(id, revision);
+                if let Operation::Plan { local_changes, .. } = &mut prior.operation {
+                    *local_changes = true;
+                }
+            }
+        }
+        step.back.clone_from(&old.revisions);
+        step.entry.undone = d == Direction::Undo;
+        to.push(Arc::new(step));
+    }
+}
+
+impl Desk {
+    /// Only the exact preview which will move this window's history cursor.
+    pub fn pending_redo(&self) -> Option<bool> {
+        let (id, proof, d) = self.history.pending.as_ref()?;
+        let current = self.plan.as_ref()?;
+        (self.confirm && *id == current.id && *proof == current.proof)
+            .then_some(*d == Direction::Redo)
+    }
+
+    pub fn history(&self) -> Vec<HistoryEntry> {
+        self.history
+            .reversed
+            .iter()
+            .chain(self.history.applied.iter().rev())
+            .map(|s| s.entry.clone())
+            .collect()
+    }
+    pub fn undo_label(&self) -> Option<&str> {
+        self.history.applied.last().map(|s| s.entry.label.as_str())
+    }
+    pub fn redo_label(&self) -> Option<&str> {
+        self.history.reversed.last().map(|s| s.entry.label.as_str())
+    }
+    pub fn can_undo(&self) -> bool {
+        self.history
+            .applied
+            .last()
+            .is_some_and(|step| match &step.operation {
+                Operation::Direct {
+                    revision, inverse, ..
+                } => {
+                    self.can_write_work()
+                        && (inverse.is_some() || step.revisions.values().next() == Some(revision))
+                }
+                Operation::Plan { .. } => self.can_decide(),
+            })
+    }
+    pub fn can_redo(&self) -> bool {
+        self.history
+            .reversed
+            .last()
+            .is_some_and(|step| match &step.operation {
+                Operation::Direct { .. } => self.can_write_work(),
+                Operation::Plan { .. } => self.can_draft() && self.can_decide(),
+            })
+    }
+
+    fn revision(&self, id: Id) -> Option<u64> {
+        self.view
+            .rows
+            .iter()
+            .find(|r| r.item.id == id)
+            .map(|r| r.item.rev)
+    }
+
+    pub(super) fn bind_replay(&mut self, d: Direction) -> Result<()> {
+        let p = self.current()?;
+        self.history.pending = Some((p.id, p.proof.clone(), d));
+        Ok(())
+    }
+    pub(super) fn review_replay(
+        &mut self,
+        source: &str,
+        edits: Vec<Edit>,
+        d: Direction,
+    ) -> Result<()> {
+        ensure!(
+            self.can_draft() && self.can_decide(),
+            "重新拟定并采纳计划需要 draft 和 decide 权限"
+        );
+        self.change_as(
+            PlanRequest::Draft {
+                source: source.into(),
+                edits,
+            },
+            self.access.clone(),
+            None,
+            Some(d),
+        )?;
+        self.drafting = false;
+        ensure!(
+            self.history.pending.is_some(),
+            "草稿或相关工作已变化，请重新核对"
+        );
+        self.send_ephemeral("/review")
+    }
+
+    pub(super) fn replay(&mut self, d: Direction) -> Result<()> {
+        let step = self.history.stack(d).last().cloned().context(match d {
+            Direction::Undo => "当前范围没有可撤回的操作",
+            Direction::Redo => "当前范围没有可重做的操作",
+        })?;
+        ensure!(
+            match d {
+                Direction::Undo => self.can_undo(),
+                Direction::Redo => self.can_redo(),
+            },
+            "操作已失效或权限不足"
+        );
+        match &step.operation {
+            Operation::Direct {
+                action,
+                commit,
+                revision,
+                inverse,
+            } => {
+                let id = step.entry.item.unwrap();
+                let op = match d {
+                    Direction::Undo if step.revisions[&id] == *revision => {
+                        Action::Undo { commit: *commit }
+                    }
+                    Direction::Undo => inverse.clone().context("工作已有后续变更，不能直接撤回")?,
+                    Direction::Redo => match action {
+                        Action::Add {
+                            title,
+                            home,
+                            requires,
+                            ..
+                        } => Action::Add {
+                            id: Id::new_v4(),
+                            title: title.clone(),
+                            home: *home,
+                            requires: requires.clone(),
+                        },
+                        _ => action.clone(),
+                    },
+                };
+                if !matches!(op, Action::Undo { .. } | Action::Add { .. }) {
+                    self.check_revisions(&step)?;
+                }
+                return self.perform(op, Some(d));
+            }
+            Operation::Plan {
+                edits,
+                inverse,
+                local_changes,
+            } => match d {
+                Direction::Undo => {
+                    self.select_plan(step.entry.plan.unwrap())?;
+                    ensure!(
+                        self.current()?.status == PlanStatus::Applied,
+                        "这份计划已经撤回"
+                    );
+                    // The original decision still owns its exact revisions.
+                    // Never weaken that proof. Offer a separate compensating
+                    // draft only for a continuous chain of our own changes.
+                    if *local_changes
+                        && !self.current()?.issues.is_empty()
+                        && let Some(inverse) = inverse
+                    {
+                        self.check_revisions(&step)?;
+                        let edits = inverse
+                            .iter()
+                            .map(|(id, edit)| {
+                                let row = self
+                                    .view
+                                    .rows
+                                    .iter()
+                                    .find(|r| r.item.id == *id)
+                                    .context("找不到要撤回的工作")?;
+                                edit.clone().bind_to(&row.item, self)
+                            })
+                            .collect::<Result<_>>()?;
+                        return self.review_replay("撤销 · 补偿计划", edits, d);
+                    }
+                }
+                Direction::Redo => {
+                    self.check_revisions(&step)?;
+                    let mut edits = edits.clone();
+                    for edit in &mut edits {
+                        match edit {
+                            Edit::Rename { revision, .. }
+                            | Edit::Due { revision, .. }
+                            | Edit::Schedule { revision, .. }
+                            | Edit::Unschedule { revision, .. }
+                            | Edit::Dependency { revision, .. } => {
+                                *revision = Some(self.view.cursor.digest.clone())
+                            }
+                            _ => {}
+                        }
+                    }
+                    return self.review_replay("重做", edits, d);
+                }
+            },
+        }
+        self.bind_replay(d)?;
+        self.send_ephemeral("/review")
+    }
+
+    fn check_revisions(&self, step: &Step) -> Result<()> {
+        if step.revisions.is_empty() {
+            return Ok(());
+        }
+        let targets = step.revisions.keys().map(Id::to_string).collect();
+        let Reply::Resolved { items, cursor } = self.call(Command::Resolve { targets })? else {
+            bail!("expected resolved items")
+        };
+        ensure!(
+            cursor == self.view.cursor
+                && items.len() == step.revisions.len()
+                && items
+                    .iter()
+                    .all(|w| step.revisions.get(&w.id) == Some(&w.rev)),
+            "工作已变化，请核对后重新操作"
+        );
+        Ok(())
+    }
+
+    pub(super) fn record_direct(
+        &mut self,
+        action: Action,
+        commit: Id,
+        r: &Receipt,
+        d: Option<Direction>,
+    ) {
+        let (id, revision, inverse) = match &r.effect {
+            Some(Effect::Direct {
+                item,
+                revision,
+                previous,
+            }) => {
+                let id = *item;
+                let inverse = match previous {
+                    Previous::Title(t) => Some(Action::Edit {
+                        id,
+                        title: t.clone(),
+                    }),
+                    Previous::Due(date) => Some(Action::Due { id, due: *date }),
+                    Previous::Block(b) => Some(Action::Schedule { id, block: *b }),
+                    _ => None,
+                };
+                (id, *revision, inverse)
+            }
+            _ if d == Some(Direction::Undo) => {
+                let Some(step) = self.history.applied.last() else {
+                    return;
+                };
+                let id = step.entry.item.unwrap();
+                (id, step.revisions[&id] + 1, None)
+            }
+            _ if r.events.len() == 1 => (r.events[0].item, r.events[0].rev, None),
+            _ => return,
+        };
+        if let Some(d) = d {
+            let mut step = (**self.history.stack(d).last().unwrap()).clone();
+            step.revisions = BTreeMap::from([(id, revision)]);
+            if d == Direction::Redo {
+                step.entry.item = Some(id);
+                step.operation = Operation::Direct {
+                    action,
+                    commit,
+                    revision,
+                    inverse,
+                };
+            }
+            self.history.advance(d, step);
+            return;
+        }
+        let name = self
+            .view
+            .rows
+            .iter()
+            .find(|w| w.item.id == id)
+            .map_or("", |r| r.item.title.as_str());
+        let label = match &action {
+            Action::Add { title, .. } => format!("新建 · {title}"),
+            Action::Edit { title, .. } => format!("改名 · {name} → {title}"),
+            Action::Schedule { block: None, .. } => format!("取消排期 · {name}"),
+            Action::Schedule { .. } => format!("安排时间 · {name}"),
+            Action::Due { .. } => format!("调整截止日 · {name}"),
+            _ => format!("完成 · {name}"),
+        };
+        self.history.append(Step {
+            entry: HistoryEntry {
+                label,
+                seq: 0,
+                undone: false,
+                item: Some(id),
+                plan: None,
+            },
+            operation: Operation::Direct {
+                action,
+                commit,
+                revision,
+                inverse,
+            },
+            revisions: BTreeMap::from([(id, revision)]),
+            back: BTreeMap::from([(id, revision - 1)]),
+        });
+    }
+
+    // Save only the fields owned by this approval. Creation, dependencies
+    // and unavailable items require the service's exact original inverse.
+    fn prior_field(&self, row: &PlanRow) -> Option<(Id, FocusEdit)> {
+        let work = &self.view.rows.iter().find(|r| r.item.id == row.id)?.item;
+        let edit = match row.edit {
+            Edit::Rename { .. } => FocusEdit::Edit {
+                title: work.title.clone(),
+            },
+            Edit::Due { .. } => match work.due {
+                Some(date) => FocusEdit::Due { date },
+                None => FocusEdit::Clear {},
+            },
+            Edit::Schedule { .. } | Edit::Unschedule { .. } => match work.block {
+                Some(b) => FocusEdit::Schedule {
+                    start: b.start.to_rfc3339(),
+                    end: b.end.to_rfc3339(),
+                },
+                None => FocusEdit::Unschedule {},
+            },
+            _ => return None,
+        };
+        Some((row.id, edit))
+    }
+
+    // A shared plan can have been authored in a different timezone. Before
+    // withdrawal capture the applied instants, not the author's wall clock.
+    fn applied_edit(&self, row: &PlanRow, status: PlanStatus) -> Edit {
+        let mut edit = row.edit.clone();
+        if status == PlanStatus::Undone
+            && let Edit::Schedule { start, end, .. } = &mut edit
+            && let Some(block) = self
+                .view
+                .rows
+                .iter()
+                .find(|r| r.item.id == row.id)
+                .and_then(|r| r.item.block)
+        {
+            *start = block.start.to_rfc3339();
+            *end = block.end.to_rfc3339();
+        }
+        edit
+    }
+
+    pub(super) fn record_decision(&mut self, result: &DayPlan) {
+        let selected: Vec<_> = result.rows.iter().filter(|r| r.selected).collect();
+        let pending = self.history.pending.take().and_then(|(id, proof, d)| {
+            (result.id == id
+                && self
+                    .plan
+                    .as_ref()
+                    .is_some_and(|old| old.id == id && old.proof == proof))
+            .then_some(d)
+        });
+        let mut revisions = BTreeMap::new();
+        for row in &selected {
+            match row.edit {
+                Edit::Create { .. } if result.status == PlanStatus::Undone => continue,
+                Edit::Create { .. } => {
+                    revisions.insert(row.id, 1);
+                }
+                _ => {
+                    let add = u64::from(!matches!(row.edit, Edit::Dependency { .. }));
+                    let new = self.revision(row.id).map_or(0, |rev| rev + add);
+                    revisions
+                        .entry(row.id)
+                        .and_modify(|rev| *rev = (*rev).max(new))
+                        .or_insert(new);
+                }
+            }
+        }
+        let step = Step {
+            entry: HistoryEntry {
+                label: format!("{} · {} 项", result.source, selected.len()),
+                seq: 0,
+                undone: result.status == PlanStatus::Undone,
+                item: None,
+                plan: Some(result.id),
+            },
+            operation: Operation::Plan {
+                inverse: selected.iter().map(|r| self.prior_field(r)).collect(),
+                edits: selected
+                    .into_iter()
+                    .map(|r| self.applied_edit(r, result.status))
+                    .collect(),
+                local_changes: false,
+            },
+            back: revisions
+                .keys()
+                .filter_map(|id| self.revision(*id).map(|rev| (*id, rev)))
+                .collect(),
+            revisions,
+        };
+        if result.status == PlanStatus::Undone {
+            if self
+                .history
+                .applied
+                .last()
+                .is_some_and(|s| s.entry.plan == Some(result.id))
+            {
+                let prior = self.history.applied.last().unwrap();
+                let mut reversed = (**prior).clone();
+                reversed.revisions = step.revisions;
+                reversed.operation = step.operation;
+                self.history.advance(Direction::Undo, reversed);
+            } else {
+                // Undoing another user's shared plan is a fresh branch.
+                self.history
+                    .applied
+                    .retain(|s| s.entry.plan != Some(result.id));
+                self.history.append(step);
+            }
+        } else if let Some(d) = pending
+            && let Some(prior) = self.history.stack(d).last()
+        {
+            let mut revised = (**prior).clone();
+            revised.revisions = step.revisions;
+            if d == Direction::Redo {
+                revised.entry.plan = Some(result.id);
+                revised.entry.item = None;
+                revised.operation = step.operation;
+            }
+            self.history.advance(d, revised);
+        } else {
+            self.history.append(step);
+        }
+    }
+}

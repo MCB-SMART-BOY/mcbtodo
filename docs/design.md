@@ -6,20 +6,20 @@
 
 ## 0. 阅读指南与决策摘要
 
-2026-12-18 的[蓝图核对](blueprint-review.md)按首发、日常工作台和协作扩展分别评估。开发树已开始[桌面预览](gui-daily.md)，GUI 仍可单独构建。以用户能在不同入口选中同一工作、理解依赖、看到操作结果并找回原时段为优先验收路径。
+[统一蓝图](blueprint-review.md)按同一单根工作区的十二步业务验收，区分开发树、已发布版本和旧库实验。首要目标是让用户能在不同入口选中同一工作、理解依赖、看到操作结果并找回原时段。
 
-开发树按图服务实例创建一个 [Meros Runtime 分区](meros-runtime.md)。每个分区串行执行，独立库并行。应用库提供有界异步提交，多个消费者可共享同一份已提交结果。Daemon 对同版本同窗口的组合视图可合并在途请求，工作流动作和定期核对仍同步等待。监听与写前核对由 Vault 管理，[默认允许外部编辑](vault-capture.md)，[日常命令](recovery-daily.md)通过同一个常驻服务执行四个只读查询及[完成提交与批量查询](complete-pipelines.md)。重启按当前文件内容校验解析缓存，持久化格式可随解析语义演进。[交互提案](cli-review.md)区分已提供的写入与待验证的稳定短号。[持久化与恢复](vault-plans.md)记录现有文件发布的边界。
+以下为 Markdown 路径的历史实现。按图服务实例创建一个 [Meros Runtime 分区](meros-runtime.md)。每个分区串行执行，独立库并行。应用库提供有界异步提交，多个消费者可共享同一份已提交结果。Daemon 对同版本同窗口的组合视图可合并在途请求，工作流动作和定期核对仍同步等待。监听与写前核对由 Vault 管理，[默认允许外部编辑](vault-capture.md)，[日常命令](recovery-daily.md)通过同一个常驻服务执行四个只读查询及[完成提交与批量查询](complete-pipelines.md)。重启按当前文件内容校验解析缓存，持久化格式可随解析语义演进。[交互提案](cli-review.md)区分已提供的写入与待验证的稳定短号。[持久化与恢复](vault-plans.md)记录现有文件发布的边界。
 
 交互示意、技术选型、用例和里程碑保留原有产品目标。当前 Cargo 包、二进制及源码目录见[命名规范](naming.md)。
 
 mcbtodo 要成为 **Local-first、Markdown-first、Terminal-first、Helix-inspired、Graph-based、AI-native 的个人工作管理与自动化运行时**。
 
-**阅读本文时先分清三层。** [Vault 与 Scope 标准](vault-standard.md)确定了产品语义。[数据库、crate 与提交协议](vault-architecture.md)是实施提案。现有命令仍以 [Markdown 布局](vault-markdown.md)工作，第 7 节保留这些文件作为现状与迁移样例。下文既有用例中的 Task、WorkUnit 描述成果和可执行工作两种角色，目标模型统一用 WorkItem 表达。
+**三层阅读方法。** [Vault 与 Scope 标准](vault-standard.md)确定产品语义。[数据库、crate 与提交协议](vault-architecture.md)说明实现边界。[单根工作台](workspace-desk.md)是当前主线，第 7 节保留 [Markdown 布局](vault-markdown.md)作为迁移样例。下文既有用例中的 Task、WorkUnit 描述成果和可执行工作两种角色，目标模型统一用 WorkItem 表达。
 
 **不变约束**：
 
 1. Linux ARM64（尤其 Omarchy/Arch 环境）是首批目标；x86_64 同步支持。不依赖 Electron 或桌面图形栈。此为目标平台范围，不代表两种架构或桌面环境均已完成现场验收。
-2. 目标是默认打开**日历首页**，以月历为主；周历、日程、Outline、Graph、Timeline、Workflow、Focus、Reports 都是同一业务模型的投影。当前各视图和首页偏好支持程度见架构验收评估。
+2. 单根以**今日工作台**为默认入口。保留以月历为首页或恢复上次视图的交互提案，周历、日程、Outline、Graph、Timeline、Workflow、Focus、Reports 都应投影同一业务模型。不同路径的覆盖见[统一蓝图](blueprint-review.md)。
 3. TUI 模仿 Helix 的模态交互和 selection-first 哲学，包括 Space Mode 可视化菜单、模糊 Picker、`:` 命令、选择后操作、可自定义键位与底部状态栏。
 4. TUI 是临时客户端，Daemon 静默常驻；关闭终端不影响提醒、计时和可授权的计划执行。
 5. Markdown-first 让人能直接读写说明。工作、时间、归属、依赖、审批和执行事实有各自的结构化记录。阅读一份说明无需先读 UUID 或 YAML。已发布的脚本和证据绑定确切内容修订。
@@ -210,7 +210,7 @@ availability: busy
 
 ### 4.1 首页策略
 
-**目标**：第一次打开 `mcbtodo` 进入 `Home / Month`；再次进入可以按配置选择“总是月历”或“恢复上次视图”，默认总是月历。当前 `config.toml` 支持 `home_view = "month" | "restore_last_view"`；恢复策略将上次正常退出时的九种稳定 TUI 视图名保存在私有 `.mcbtodo/state/last-view` 中，缺失或未知值回退 Month。此实现已有配置与平台状态文件测试，但完整 Month/Week/Day/Agenda/Outline 模式矩阵和真实交互仍未整体验收。TUI 日历行焦点身份区分对象 UUID 与具体 occurrence，并在已覆盖的 Agenda/Day 切换、Vault reload，以及从 Week continuation hour 打开多日定时事件的测试中恢复精确 occurrence；多日全天事件也覆盖了从非首日经 Agenda 切换至 Day 并 reload 的场景。源文档编辑仍定位到业务对象 UUID。日历按用户选定的显示时区进行投影，与调度器的触发时区分离。
+**月历作为首页的原方案与 Markdown 实现**：第一次打开 `mcbtodo` 进入 `Home / Month`；再次进入可以按配置选择“总是月历”或“恢复上次视图”，默认总是月历。旧路径的 `config.toml` 支持 `home_view = "month" | "restore_last_view"`；恢复策略将上次正常退出时的九种稳定 TUI 视图名保存在私有 `.mcbtodo/state/last-view` 中，缺失或未知值回退 Month。此实现已有配置与平台状态文件测试，但完整 Month/Week/Day/Agenda/Outline 模式矩阵和真实交互仍未整体验收。TUI 日历行焦点身份区分对象 UUID 与具体 occurrence，并在已覆盖的 Agenda/Day 切换、Vault reload，以及从 Week continuation hour 打开多日定时事件的测试中恢复精确 occurrence；多日全天事件也覆盖了从非首日经 Agenda 切换至 Day 并 reload 的场景。源文档编辑仍定位到业务对象 UUID。日历按用户选定的显示时区进行投影，与调度器的触发时区分离。
 
 新增回归覆盖重复日历事件经 Agenda、Month、Week、Day、Outline 往返切换后，返回 Agenda 能恢复精确 occurrence；Outline 不展示日历行时仅保留源对象 UUID。该用例补足了单条路径的证据，不代表所有视图组合、多日类型或交互式桌面验收完成。
 
@@ -907,7 +907,7 @@ Daemon 以用户身份运行，通过服务日志提供诊断信息。发行归�
 ### 15.4 CLI 示例
 
 ```sh
-mcbtodo                # 默认打开月历 TUI
+mcbtodo                # 单根打开今日工作台，原日历方案默认打开月历
 mcbtodo calendar       # 查询今天的日历
 mcbtodo timer start
 mcbtodo timer pause
@@ -1150,7 +1150,7 @@ xtask/                     # mcbtodo-xtask package; cargo xtask check/smoke/pack
 
 ### 产品设计已定（不等于代码已实现）
 
-- 月历为默认首页；其他视图统一可切换。
+- 单根先打开今日工作台。保留月历首页与恢复上次视图的选项设计，切换后应跟随同一工作和发生实例。
 - 日期精度和 DateTime 精度独立于“长期/短期”；ActivePeriod、Busy Event、TimeBlock、Deadline、Trigger、Session 语义分离。
 - Helix-inspired Selection-first + Space Mode 是产品一级设计约束。
 - Vault 是根 Scope。归属成树、收录成图。Markdown-first 保证正文可读、可改、可独立于工作项存在。业务决定和资源修订在提交时确认。

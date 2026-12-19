@@ -1,6 +1,11 @@
 #![cfg(target_os = "linux")]
 
-use std::{fs, path::Path, process::Command};
+use std::{
+    fs,
+    os::unix::fs::{MetadataExt, symlink},
+    path::Path,
+    process::Command,
+};
 
 use anyhow::Result;
 
@@ -44,10 +49,16 @@ fn installed_daemon_writes_user_unit_without_a_checkout() -> Result<()> {
     assert!(contents.contains("WantedBy=default.target"));
     assert!(!home.join(".mcbtodo").exists());
 
+    let original = fs::metadata(&unit)?.ino();
+    let output = install(Some(&config))?;
+    assert!(output.status.success(), "{output:?}");
+    assert_eq!(original, fs::metadata(&unit)?.ino());
+
     fs::write(&unit, "[Service]\nExecStart=/custom/mcbtodo-daemon\n")?;
     let output = install(Some(&config))?;
     assert!(!output.status.success());
     assert!(String::from_utf8_lossy(&output.stderr).contains("already exists"));
+    assert!(String::from_utf8_lossy(&output.stderr).contains(executable.to_str().unwrap()));
     assert_eq!(
         fs::read_to_string(&unit)?,
         "[Service]\nExecStart=/custom/mcbtodo-daemon\n"
@@ -63,5 +74,10 @@ fn installed_daemon_writes_user_unit_without_a_checkout() -> Result<()> {
         fs::read_to_string(home.join(".config/systemd/user/mcbtodo-daemon.service"))?,
         contents
     );
+
+    fs::remove_file(&unit)?;
+    symlink("/dev/null", &unit)?;
+    assert!(!install(Some(&config))?.status.success());
+    assert_eq!(fs::read_link(&unit)?, Path::new("/dev/null"));
     Ok(())
 }

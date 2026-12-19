@@ -54,6 +54,11 @@ fn decide(vault: &Vault, edit: Edit) -> Result<DailyEdit, WriteError> {
         Index::select(vault, target, None).map_err(|e| WriteError::InvalidDocument(e.into()))
     };
     Ok(match edit {
+        Edit::Create { .. } => {
+            return Err(WriteError::InvalidDocument(anyhow::anyhow!(
+                "create requires a scoped workspace plan"
+            )));
+        }
         Edit::Capture { title: text } => DailyEdit::Capture(title(text)?),
         Edit::Add {
             title: text,

@@ -47,6 +47,184 @@ fn initialized_home() -> (tempfile::TempDir, WorkspacePaths) {
 }
 
 #[test]
+fn sqlite_diagnosis_reads_the_selected_manifest_without_opening_the_database() -> anyhow::Result<()>
+{
+    use mcbtodo_vault::{location, workspace::Workspace};
+    use rustix::fs::inotify::{self, CreateFlags, WatchFlags};
+
+    let home = tempfile::tempdir()?;
+    let paths = WorkspacePaths::from_home(home.path().into());
+    let root = location::alternate(&paths);
+    let id = Workspace::create(&root, "test")?.head().root;
+    let db = root.join(".mcb/workspace.sqlite3");
+    let sentinel = b"doctor must not open this SQLite database";
+    fs::write(&db, sentinel)?;
+    let fd = inotify::init(CreateFlags::NONBLOCK | CreateFlags::CLOEXEC)?;
+    inotify::add_watch(&fd, &db, WatchFlags::OPEN)?;
+    let invoke = || {
+        doctor(home.path())
+            .env("TZ", "Asia/Tokyo")
+            .arg("--json")
+            .output()
+    };
+    let output = invoke()?;
+    let mut events = [std::mem::MaybeUninit::uninit(); 256];
+    let mut reader = inotify::Reader::new(fd, &mut events);
+    assert!(matches!(reader.next(), Err(rustix::io::Errno::AGAIN)));
+    assert!(output.status.success(), "{output:?}");
+    let report = read_report(&output);
+    assert_eq!(check(&report, "vault")["path"], root.to_str().unwrap());
+    assert!(
+        check(&report, "vault")["message"]
+            .as_str()
+            .unwrap()
+            .contains(&id.to_string())
+    );
+    assert_eq!(check(&report, "daemon")["status"], "offline");
+    assert_eq!(report["timezone"], "Asia/Tokyo");
+    assert_eq!(check(&report, "config")["status"], "ok");
+    assert!(!paths.config_path().exists());
+    assert!(!paths.state_dir().exists());
+    assert_eq!(fs::read(&db)?, sentinel);
+    assert!(reader.next().is_ok(), "observer missed the control read");
+    fs::remove_file(&db)?;
+    let missing = invoke()?;
+    assert!(!missing.status.success());
+    assert!(
+        check(&read_report(&missing), "vault")["message"]
+            .as_str()
+            .unwrap()
+            .contains("workspace.sqlite3")
+    );
+    assert!(!db.exists());
+    let manifest = root.join(".mcb/manifest.toml");
+    let previous = fs::read_to_string(&manifest)?.replace(
+        mcbtodo_storage_sqlite::workspace::contract(),
+        mcbtodo_storage_sqlite::workspace::UPGRADE_SOURCE,
+    );
+    fs::write(&manifest, &previous)?;
+    let old = invoke()?;
+    assert!(!old.status.success());
+    assert!(
+        check(&read_report(&old), "vault")["message"]
+            .as_str()
+            .unwrap()
+            .contains("mcb upgrade")
+    );
+    assert_eq!(fs::read_to_string(&manifest)?, previous);
+    fs::write(&manifest, "unrecognized")?;
+    let broken = invoke()?;
+    assert!(!broken.status.success());
+    assert_eq!(check(&read_report(&broken), "vault")["status"], "error");
+    Ok(())
+}
+
+#[test]
+fn sqlite_doctor_distinguishes_which_root_is_held_without_sending_an_ipc_frame()
+-> anyhow::Result<()> {
+    use mcbtodo_vault::workspace::Workspace;
+    let home = tempfile::tempdir_in("/tmp")?;
+    let paths = WorkspacePaths::from_home(home.path().into());
+    paths.prepare_state()?;
+    let other = home.path().join("other");
+    Workspace::create(&other, "other")?;
+    let _workspace = Workspace::create(&paths.vault_root(), "active")?;
+    // Merely inspecting another directory does not transfer ownership.
+    let _open = fs::File::open(other.join(".mcb"))?;
+    let lock = fs::File::create_new(paths.daemon_lock_path())?;
+    lock.try_lock()?;
+    let listener = UnixListener::bind(paths.socket_path())?;
+    listener.set_nonblocking(true)?;
+    paths.write_state_file(&paths.socket_path().with_extension("owner"), &[b'a'; 64])?;
+    let output = doctor(home.path()).arg("--json").output()?;
+    assert!(output.status.success(), "{output:?}");
+    assert_eq!(check(&read_report(&output), "daemon")["status"], "ok");
+    let mismatch = doctor(home.path())
+        .args(["--json", "--vault"])
+        .arg(other)
+        .output()?;
+    assert!(!mismatch.status.success(), "{mismatch:?}");
+    let report = read_report(&mismatch);
+    assert!(
+        check(&report, "daemon")["message"]
+            .as_str()
+            .unwrap()
+            .contains("different workspace")
+    );
+    assert_eq!(listener.accept().unwrap_err().kind(), ErrorKind::WouldBlock);
+    Ok(())
+}
+
+#[test]
+fn sqlite_diagnosis_never_connects_or_falls_back_after_a_selection_failure() -> anyhow::Result<()> {
+    use mcbtodo_vault::{location, workspace::Workspace};
+    let home = tempfile::tempdir_in("/tmp")?;
+    let paths = WorkspacePaths::from_home(home.path().into());
+    let root = home.path().join("selected");
+    let id = Workspace::create(&root, "test")?.head().root;
+    location::select(&paths, &root, id)?;
+    let listener = UnixListener::bind(paths.socket_path())?;
+    listener.set_nonblocking(true)?;
+    let config = home.path().join("xdg");
+    let bin = home.path().join("old-bin");
+    fs::create_dir(&bin)?;
+    symlink("/usr/bin/false", bin.join("mcbtodo-daemon"))?;
+    let unit = config.join("systemd/user/mcbtodo-daemon.service");
+    fs::create_dir_all(unit.parent().unwrap())?;
+    fs::write(
+        &unit,
+        "ExecStart=%h/.cargo/bin/mcbtodo-daemon --token private-value\n",
+    )?;
+    let invoke = || {
+        doctor(home.path())
+            .env("XDG_CONFIG_HOME", &config)
+            .env("PATH", &bin)
+            .arg("--json")
+            .output()
+    };
+    let output = invoke()?;
+    assert!(!output.status.success());
+    let report = read_report(&output);
+    assert_eq!(check(&report, "vault")["path"], root.to_str().unwrap());
+    assert_eq!(check(&report, "daemon")["status"], "error");
+    assert!(
+        check(&report, "daemon")["message"]
+            .as_str()
+            .unwrap()
+            .contains("credential")
+    );
+    assert_eq!(
+        check(&report, "systemd_unit")["path"],
+        unit.to_str().unwrap()
+    );
+    assert_eq!(check(&report, "daemon_path")["status"], "warning");
+    assert!(
+        check(&report, "daemon_path")["message"]
+            .as_str()
+            .unwrap()
+            .contains("type -a mcbtodo-daemon")
+    );
+    assert!(!report.to_string().contains("private-value"));
+    assert_eq!(listener.accept().unwrap_err().kind(), ErrorKind::WouldBlock);
+    drop(listener);
+    assert_eq!(
+        check(&read_report(&invoke()?), "daemon")["status"],
+        "warning"
+    );
+    fs::rename(&root, home.path().join("moved"))?;
+    Workspace::create(&paths.vault_root(), "unselected")?;
+    let missing = invoke()?;
+    assert!(!missing.status.success());
+    assert!(
+        check(&read_report(&missing), "vault")["message"]
+            .as_str()
+            .unwrap()
+            .contains("--choose")
+    );
+    Ok(())
+}
+
+#[test]
 fn offline_workspace_is_usable_and_doctor_leaves_runtime_untouched() {
     let (home, paths) = initialized_home();
     let state = paths.state_dir().join("workflow.sqlite3");

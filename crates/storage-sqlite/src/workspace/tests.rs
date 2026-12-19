@@ -22,10 +22,19 @@ fn accept_as(
     key: Id,
     actor: Option<access::Attribution>,
 ) -> Result<Receipt> {
+    accept_batch(r, vec![action], key, actor)
+}
+
+fn accept_batch(
+    r: &mut Recovered,
+    actions: Vec<Action>,
+    key: Id,
+    actor: Option<access::Attribution>,
+) -> Result<Receipt> {
     let request = Request {
         request_id: key,
         base: r.store.head().clone(),
-        actions: vec![action],
+        actions,
     };
     let mut plan = r.state.plan(&request, &BTreeMap::new(), None, 123)?;
     if let Some(actor) = actor {
@@ -300,11 +309,11 @@ fn interrupt_on_both_sides_of_commit() -> Result<()> {
         accept(&mut r, Action::Done { items: vec![WORK] }, REQUEST)?;
         anyhow::bail!("did not reach interruption point");
     }
-    for phase in ["before", "after"] {
+    for phase in ["before", "after", "written", "synced", "confirmed"] {
         let tmp = seeded()?;
         interrupt(tmp.path(), "interrupt_on_both_sides_of_commit", phase)?;
         let mut r = open(tmp.path())?;
-        let committed = phase == "after";
+        let committed = phase != "before";
         assert_eq!(r.store.head().seq, if committed { 2 } else { 1 });
         assert_eq!(
             r.state.snapshot(r.store.head().clone()).events.len(),
@@ -326,6 +335,90 @@ fn interrupt_on_both_sides_of_commit() -> Result<()> {
         );
         assert_eq!(reply.cursor.seq, 2);
     }
+    Ok(())
+}
+
+#[test]
+fn sqlite_ok_is_insufficient_after_loss_of_a_confirmed_tail() -> Result<()> {
+    if let Some(path) = std::env::var_os(TARGET) {
+        let mut r = open(Path::new(&path))?;
+        let home = r.store.head().root;
+        let action = if std::env::var_os("MCB_TEST_NOOP").is_some() {
+            Action::Remove {
+                scope: home,
+                item: WORK,
+            }
+        } else {
+            Action::Done { items: vec![WORK] }
+        };
+        accept(&mut r, action, REQUEST)?;
+        anyhow::bail!("did not reach interruption point");
+    }
+    for noop in [false, true] {
+        for loss in ["absent", "empty", "prefix"] {
+            let tmp = seeded()?;
+            let dir = tmp.path();
+            let mut cmd = std::process::Command::new(std::env::current_exe()?);
+            if noop {
+                cmd.env("MCB_TEST_NOOP", "1");
+            }
+            let status = cmd
+                .args([
+                    "--exact",
+                    "workspace::tests::sqlite_ok_is_insufficient_after_loss_of_a_confirmed_tail",
+                ])
+                .env(PHASE, "confirmed")
+                .env(TARGET, dir)
+                .output()?;
+            assert_eq!(status.status.code(), Some(73));
+            let wal = dir.join("workspace.sqlite3-wal");
+            let witness = fs::read(dir.join("confirmed"))?;
+            fs::remove_file(dir.join("workspace.sqlite3-shm"))?;
+            if loss == "absent" {
+                fs::remove_file(&wal)?;
+            } else {
+                let length = if loss == "prefix" {
+                    wal.metadata()?.len() - 100
+                } else {
+                    0
+                };
+                OpenOptions::new().write(true).open(&wal)?.set_len(length)?;
+            }
+            // A normal tool can checkpoint a consistent older prefix.
+            let db = Connection::open(dir.join("workspace.sqlite3"))?;
+            assert_eq!(
+                db.query_row("PRAGMA integrity_check", [], |r| r.get::<_, String>(0))?,
+                "ok"
+            );
+            assert_eq!(
+                db.query_row("SELECT head_seq FROM vault", [], |r| r.get::<_, i64>(0))?,
+                1
+            );
+            drop(db);
+            for _ in 0..2 {
+                let err = open(dir).err().expect("silently rolled back");
+                assert!(
+                    err.to_string().contains("confirmed decisions"),
+                    "{loss}: {err:#}"
+                );
+                assert_eq!(fs::read(dir.join("confirmed"))?, witness);
+            }
+        }
+    }
+    Ok(())
+}
+
+#[test]
+fn never_bootstrap_confirmation_from_an_untrusted_root() -> Result<()> {
+    let tmp = seeded()?;
+    let path = tmp.path().join("confirmed");
+    fs::remove_file(&path)?;
+    assert!(open(tmp.path()).is_err());
+    assert!(!path.exists());
+    fs::write(&path, b"short")?;
+    assert!(open(tmp.path()).is_err());
+    fs::write(&path, [b'0'; 64])?;
+    assert!(open(tmp.path()).is_err());
     Ok(())
 }
 
@@ -377,6 +470,25 @@ fn reject_tampering_including_missing_no_op() -> Result<()> {
         let error = open(tmp.path()).err().expect("accepted corruption");
         assert!(error.to_string().contains(reason), "{sql}: {error:#}");
     }
+    Ok(())
+}
+
+#[test]
+fn external_edits_stay_invalid_after_a_clean_checkpoint() -> Result<()> {
+    let tmp = seeded()?;
+    let mut r = open(tmp.path())?;
+    let db = Connection::open(tmp.path().join("workspace.sqlite3"))?;
+    db.execute("UPDATE work_items SET title='Untracked'", [])?;
+    let busy: i64 = db.query_row("PRAGMA wal_checkpoint(TRUNCATE)", [], |row| row.get(0))?;
+    assert_eq!(busy, 0);
+    let err = accept(&mut r, Action::Done { items: vec![WORK] }, REQUEST).unwrap_err();
+    assert!(err.to_string().contains("out-of-band"), "{err:#}");
+    assert_eq!(
+        db.query_row("SELECT count(*) FROM events", [], |r| r.get::<_, i64>(0))?,
+        0
+    );
+    drop((r, db));
+    assert!(open(tmp.path()).is_err());
     Ok(())
 }
 
@@ -626,5 +738,145 @@ fn change_byte_limits_accept_exact_fits_and_never_split_a_commit() -> Result<()>
     assert_eq!(page(&base, total - 1)?.unwrap(), batches[..1]);
     assert_eq!(page(&done.cursor, total - size)?.unwrap(), batches[1..]);
     assert_eq!(page(&base, total)?.unwrap(), batches);
+    Ok(())
+}
+
+#[test]
+fn mixed_creation_and_undo_recover_the_proposal_graph_and_retired_ids() -> Result<()> {
+    use mcbtodo_domain::{
+        Edit,
+        planning::{
+            DayPlan, PlanRow,
+            PlanStatus::{Applied, Draft, Undone},
+        },
+    };
+    let tmp = seeded()?;
+    let mut r = open(tmp.path())?;
+    let scope = r.store.head().root;
+    let plan_id = Id::new_v4();
+    let draft = Id::new_v4();
+    let publish = Id::new_v4();
+    let row = |id, edit| PlanRow {
+        id,
+        title: String::new(),
+        selected: true,
+        edit,
+        before: String::new(),
+        after: String::new(),
+    };
+    let record = |p: Proposal| Action::RecordPlan {
+        record: Box::new(p),
+    };
+    let rename = |title: &str| Action::Edit {
+        id: WORK,
+        title: title.into(),
+    };
+    let mut p = Proposal {
+        scope,
+        seq: r.store.head().seq + 1,
+        timezone: "UTC".into(),
+        plan: DayPlan {
+            id: plan_id,
+            source: "review".into(),
+            status: Draft,
+            proof: String::new(),
+            rows: vec![
+                row(
+                    publish,
+                    Edit::Create {
+                        key: "ship".into(),
+                        title: "Ship".into(),
+                        requires: vec!["@draft".into()],
+                    },
+                ),
+                row(
+                    WORK,
+                    Edit::Rename {
+                        target: WORK.to_string(),
+                        revision: None,
+                        title: "Review".into(),
+                    },
+                ),
+                row(
+                    draft,
+                    Edit::Create {
+                        key: "draft".into(),
+                        title: "Draft".into(),
+                        requires: vec![WORK.to_string()],
+                    },
+                ),
+            ],
+            conflicts: vec![],
+            issues: vec![],
+        },
+        undo: vec![],
+        revisions: BTreeMap::new(),
+        edges: vec![],
+        approved: None,
+    };
+    accept(&mut r, record(p.clone()), Id::new_v4())?;
+    assert_eq!(r.state.items().count(), 1);
+    p.plan.status = Applied;
+    p.seq += 1;
+    p.undo.push(rename("Test"));
+    let add = |id, title: &str, requires| Action::Add {
+        id,
+        home: scope,
+        title: title.into(),
+        requires,
+    };
+    let created = accept_batch(
+        &mut r,
+        vec![
+            add(publish, "Ship", vec![draft]),
+            rename("Review"),
+            add(draft, "Draft", vec![WORK]),
+            record(p),
+        ],
+        Id::new_v4(),
+        None,
+    )?;
+    let applied = r.state.proposal(plan_id).unwrap().clone();
+    assert_eq!(applied.plan.status, Applied);
+    assert_eq!(applied.edges.len(), 2);
+    assert_eq!(applied.revisions[&WORK], 2);
+    assert_eq!(r.state.item(WORK).unwrap().title, "Review");
+    drop(r);
+    let mut r = open(tmp.path())?;
+    assert_eq!(r.state.proposal(plan_id), Some(&applied));
+    r.state.preview_undo(r.store.head(), &applied)?;
+    let mut inverse = applied.clone();
+    inverse.plan.status = Undone;
+    inverse.seq += 1;
+    let mut actions = std::mem::take(&mut inverse.undo);
+    actions.push(record(inverse));
+    let undo = accept_batch(&mut r, actions, Id::new_v4(), None)?;
+    let head = undo.cursor;
+    let expected = r.state.snapshot(head.clone());
+    assert_eq!(expected.proposals[0].plan.status, Undone);
+    assert_eq!(expected.items.len(), 1);
+    assert_eq!(expected.items[0].title, "Test");
+    assert!(expected.relations.is_empty());
+    drop(r);
+    let mut r = open(tmp.path())?;
+    assert_eq!(r.state.snapshot(r.store.head().clone()), expected);
+    let page = r.store.changes_since(&created.cursor, 1)?.unwrap();
+    assert_eq!(page[0].0, head);
+    let removed: Vec<_> = page[0]
+        .1
+        .iter()
+        .filter_map(|change| match change {
+            Change::RemovedItem(w) => Some(w.id),
+            Change::RemovedRelation(edge) => Some(edge.id),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(removed.len(), 4);
+    assert!(removed.contains(&draft) && removed.contains(&publish));
+    for id in removed {
+        assert!(accept(&mut r, add(id, "Reuse", vec![]), Id::new_v4()).is_err());
+    }
+    assert_eq!(r.store.head(), &head);
+    assert_eq!(r.store.receipt(created.request_id)?.unwrap().1, created);
     Ok(())
 }

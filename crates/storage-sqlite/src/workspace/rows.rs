@@ -25,7 +25,13 @@ CREATE INDEX by_home ON objects(home,kind,id);
 CREATE TABLE scopes(
     id BLOB PRIMARY KEY REFERENCES objects(id) DEFERRABLE INITIALLY DEFERRED,
     name TEXT NOT NULL,
-    project INTEGER NOT NULL CHECK(project IN (0,1))
+    project INTEGER NOT NULL CHECK(project IN (0,1)),
+    active_start TEXT,
+    active_through TEXT,
+    due TEXT,
+    CHECK((active_start IS NULL)=(active_through IS NULL)),
+    CHECK(active_start<=active_through),
+    CHECK(project=1 OR (active_start IS NULL AND due IS NULL))
 ) STRICT, WITHOUT ROWID;
 CREATE TABLE users(
     id BLOB PRIMARY KEY CHECK(length(id)=16),
@@ -126,6 +132,15 @@ fn object(db: &Connection, id: Id, kind: &str, home: Option<Id>, rev: u64) -> Re
     Ok(())
 }
 
+fn project_dates(scope: &Scope) -> [Option<String>; 3] {
+    let project = scope.project.unwrap_or_default();
+    [
+        project.active.map(|span| span.start().to_string()),
+        project.active.map(|span| span.through().to_string()),
+        project.due.map(|d| d.to_string()),
+    ]
+}
+
 fn relation_kind(kind: RelationKind) -> &'static str {
     match kind {
         RelationKind::Requires => "requires",
@@ -147,6 +162,10 @@ fn calendar(item: &WorkItem) -> (Option<String>, Option<String>, Option<String>)
 
 pub(super) fn write(db: &Connection, change: &Change) -> Result<()> {
     match change {
+        Change::Restored { .. } => {
+            db.execute("UPDATE sessions SET closed=1 WHERE closed=0", [])?;
+            db.execute("UPDATE grants SET revoked=1 WHERE revoked=0", [])?;
+        }
         Change::User(u) => {
             db.prepare_cached("INSERT INTO users(id,name,owner) VALUES(?1,?2,?3)")?
                 .execute(params![u.id.as_bytes(), u.name, u.owner])?;
@@ -204,11 +223,12 @@ pub(super) fn write(db: &Connection, change: &Change) -> Result<()> {
         }
         Change::Scope(s) => {
             object(db, s.id, "scope", s.home, s.rev)?;
+            let [start, through, due] = project_dates(s);
             db.prepare_cached(
-                "INSERT INTO scopes(id,name,project) VALUES(?1,?2,?3)
-                 ON CONFLICT(id) DO UPDATE SET name=?2,project=?3",
+                "INSERT INTO scopes(id,name,project,active_start,active_through,due) VALUES(?1,?2,?3,?4,?5,?6)
+                 ON CONFLICT(id) DO UPDATE SET name=?2,project=?3,active_start=?4,active_through=?5,due=?6",
             )?
-            .execute(params![s.id.as_bytes(), s.name, s.project])?;
+            .execute(params![s.id.as_bytes(), s.name, s.project.is_some(), start, through, due])?;
         }
         Change::Item(w) => {
             let sql = if w.rev == 1 {
@@ -236,6 +256,27 @@ pub(super) fn write(db: &Connection, change: &Change) -> Result<()> {
                 end
             ])?;
             ensure!(changed == 1, "missing or changed work item");
+        }
+        Change::RemovedItem(w) => {
+            let (due, start, end) = calendar(w);
+            let removed = db
+                .prepare_cached(
+                    "DELETE FROM work_items WHERE id=?1 AND title=?2 AND status=?3 AND inbox=?4
+                    AND due IS ?5 AND block_start IS ?6 AND block_end IS ?7",
+                )?
+                .execute(params![
+                    w.id.as_bytes(),
+                    w.title,
+                    w.status.as_str(),
+                    w.inbox,
+                    due,
+                    start,
+                    end
+                ])?;
+            let object = db.prepare_cached(
+                "DELETE FROM objects WHERE id=?1 AND kind='work' AND home=?2 AND rev=?3 AND rev=1"
+            )?.execute(params![w.id.as_bytes(),w.home.as_bytes(),i64::try_from(w.rev)?])?;
+            ensure!(removed == 1 && object == 1, "missing or changed creation");
         }
         Change::Membership { member, present } => {
             let sql = if *present {
@@ -268,9 +309,16 @@ pub(super) fn write(db: &Connection, change: &Change) -> Result<()> {
             }
         }
         Change::RemovedRelation(r) => {
-            let removed = db.prepare_cached(
-                "DELETE FROM relations WHERE id=?1 AND kind='requires' AND source=?2 AND target=?3"
-            )?.execute(params![r.id.as_bytes(), r.source.as_bytes(), r.target.as_bytes()])?;
+            let removed = db
+                .prepare_cached(
+                    "DELETE FROM relations WHERE id=?1 AND kind=?2 AND source=?3 AND target=?4",
+                )?
+                .execute(params![
+                    r.id.as_bytes(),
+                    relation_kind(r.kind),
+                    r.source.as_bytes(),
+                    r.target.as_bytes()
+                ])?;
             let object = db
                 .prepare_cached(
                     "DELETE FROM objects WHERE id=?1 AND kind='relation' AND home=?2 AND rev=?3",
@@ -280,7 +328,7 @@ pub(super) fn write(db: &Connection, change: &Change) -> Result<()> {
                     r.home.as_bytes(),
                     i64::try_from(r.rev)?
                 ])?;
-            ensure!(removed == 1 && object == 1, "missing or changed dependency");
+            ensure!(removed == 1 && object == 1, "missing or changed relation");
         }
         Change::Resource(r) => {
             object(db, r.id, "resource", Some(r.home), r.rev)?;
@@ -434,13 +482,17 @@ pub(super) fn verify(
     matches_rows(
         db,
         "scopes",
-        "SELECT s.id,o.kind,o.home,o.rev,s.name,s.project
+        "SELECT s.id,o.kind,o.home,o.rev,s.name,s.project,s.active_start,s.active_through,s.due
          FROM scopes s JOIN objects o ON s.id=o.id ORDER BY s.id",
         &snapshot.scopes,
         |row, s| {
+            let [start, through, due] = project_dates(s);
             Ok(header(row, s.id, "scope", s.home, s.rev)?
                 && row.get_ref(4)?.as_str()? == s.name
-                && row.get::<_, i64>(5)? == i64::from(s.project))
+                && row.get::<_, i64>(5)? == i64::from(s.project.is_some())
+                && row.get::<_, Option<String>>(6)? == start
+                && row.get::<_, Option<String>>(7)? == through
+                && row.get::<_, Option<String>>(8)? == due)
         },
     )?;
     matches_rows(
@@ -550,7 +602,7 @@ mod tests {
             home,
             rev: 1,
             name: format!("scope {n}"),
-            project: false,
+            project: None,
         }
     }
 

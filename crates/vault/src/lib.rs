@@ -3,6 +3,8 @@ mod authority;
 mod cache;
 mod coverage;
 #[cfg(unix)]
+pub mod location;
+#[cfg(unix)]
 pub mod workspace;
 pub use cache::CacheTimings;
 mod session;
@@ -67,10 +69,11 @@ use mcbtodo_domain::{
 
 pub(crate) const WORKSPACE_DIR: &str = ".mcb";
 pub(crate) const WORKSPACE_INIT: &str = ".mcb-init";
+pub const BACKUP_MANIFEST: &str = "mcbtodo-workspace.json";
 
 /// Entry names a Markdown scanner must reject before inspecting or copying it.
 pub fn workspace_marker(name: &OsStr) -> bool {
-    name == WORKSPACE_INIT || name == WORKSPACE_DIR
+    name == WORKSPACE_INIT || name == WORKSPACE_DIR || name == BACKUP_MANIFEST
 }
 
 fn workspace_boundary(path: &Path) -> anyhow::Error {
@@ -102,7 +105,7 @@ pub fn is_workspace(root: &Path) -> Result<bool> {
 fn reserved_entry(root: &Path) -> Result<Option<&'static str>> {
     // Check the staging name first so a concurrent rename to the final name
     // cannot move a pre-existing marker past both probes.
-    for name in [WORKSPACE_INIT, WORKSPACE_DIR] {
+    for name in [WORKSPACE_INIT, WORKSPACE_DIR, BACKUP_MANIFEST] {
         let path = root.join(name);
         match fs::symlink_metadata(&path) {
             Ok(_) => return Ok(Some(name)),

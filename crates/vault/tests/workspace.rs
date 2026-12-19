@@ -319,22 +319,34 @@ fn retry_of_a_completion_or_a_no_op_after_undo_returns_the_original_decision() -
 }
 
 #[test]
-fn refuse_a_missing_wal_before_sqlite_can_recreate_it() -> Result<()> {
+fn checkpointed_work_survives_external_inspection_and_an_empty_or_absent_wal() -> Result<()> {
     let tmp = tempdir()?;
     let mut ws = Workspace::create(tmp.path(), "root")?;
     let id = Id::new_v4();
     let req = request(&ws, vec![put(ws.head().root, id, "first")]);
     let receipt = ws.submit(&req)?;
-    drop(ws);
     let path = tmp.path().join(".mcb/workspace.sqlite3-wal");
-    let saved = tmp.path().join("detached");
-    fs::rename(&path, &saved)?;
-    let err = Workspace::open(tmp.path()).err().unwrap();
-    assert!(err.to_string().contains("missing workspace WAL"), "{err:#}");
-    assert!(!path.exists());
-    fs::write(&path, [])?;
-    assert!(Workspace::open(tmp.path()).is_err());
-    fs::rename(&saved, &path)?;
+    let db = tmp.path().join(".mcb/workspace.sqlite3");
+    let tool = rusqlite::Connection::open(&db)?;
+    let busy: i64 = tool.query_row("PRAGMA wal_checkpoint(TRUNCATE)", [], |r| r.get(0))?;
+    assert_eq!(busy, 0);
+    assert_eq!(path.metadata()?.len(), 0);
+    assert_eq!(ws.submit(&req)?, receipt);
+    drop(ws);
+    drop(tool);
+    assert!(!path.try_exists()?);
+    for empty in [false, true] {
+        if empty {
+            fs::write(&path, [])?;
+        }
+        let tool = rusqlite::Connection::open(&db)?;
+        assert_eq!(
+            tool.query_row("PRAGMA integrity_check", [], |r| r.get::<_, String>(0))?,
+            "ok"
+        );
+        drop(tool);
+        assert_eq!(Workspace::open(tmp.path())?.head(), &receipt.cursor);
+    }
     let mut ws = Workspace::open(tmp.path())?;
     assert_eq!(ws.submit(&req)?, receipt);
     assert_eq!(ws.read(id, None)?, b"first");
@@ -369,6 +381,8 @@ fn live_owner_rejects_ambiguous_publication_and_truncated_wal() -> Result<()> {
     fs::remove_file(journal)?;
     assert!(ws.current().is_ok());
     assert_eq!(ws.head(), &req.base);
+    ws.submit(&req)?;
+    let req = request(&ws, vec![put(ws.head().root, Id::new_v4(), "later")]);
     fs::OpenOptions::new()
         .write(true)
         .open(root.join(".mcb/workspace.sqlite3-wal"))?

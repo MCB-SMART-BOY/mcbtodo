@@ -19,6 +19,23 @@ struct Preview {
     inverse: Vec<Action>,
 }
 
+// Draft-local names are references, never authority to choose an object's
+// identity or home. A proposal has no live work until its decision commits.
+fn visible_row(row: &PlanRow, status: PlanStatus, visible: impl Fn(Id) -> bool) -> bool {
+    match &row.edit {
+        Edit::Create { requires, .. } => {
+            (status != PlanStatus::Applied || !row.selected || visible(row.id))
+                && requires
+                    .iter()
+                    .all(|key| key.starts_with('@') || key.parse().is_ok_and(&visible))
+        }
+        Edit::Dependency { prerequisite, .. } => {
+            visible(row.id) && prerequisite.parse().is_ok_and(visible)
+        }
+        _ => visible(row.id),
+    }
+}
+
 fn target(edit: &mut Edit) -> Result<(&mut String, &mut Option<String>)> {
     match edit {
         Edit::Due {
@@ -64,19 +81,201 @@ fn interval(b: Option<TimeBlock>, zone: Tz) -> String {
 }
 
 impl Resident {
+    pub(super) fn daily(
+        &mut self,
+        scope: Option<Id>,
+        request: Request,
+        zone: Tz,
+        preview_only: bool,
+        confirm: Option<String>,
+    ) -> Result<Reply> {
+        use mcbtodo_domain::workspace::{Previous, access::Effect, service::DailyReview};
+        let head = self.workspace.head();
+        let scoped = scope.is_some();
+        let scope = scope.unwrap_or(head.root);
+        let actions = request.actions.as_slice();
+        // A delivery retry after an accepted change must still find its
+        // original receipt, including a creation that has since been withdrawn.
+        if &request.base != head {
+            ensure!(
+                !preview_only && self.workspace.receipt(request.request_id)?.is_some(),
+                "stale workspace cursor"
+            );
+            return self.submit(&request).map(Reply::Receipt);
+        }
+        if scoped {
+            self.check_scope(scope, &request)?;
+        }
+        let mut undo = None;
+        let slot = match actions {
+            [Action::Schedule { id, block }] => block.map(|b| (*id, b)),
+            [Action::Undo { commit }] => {
+                undo = self.workspace.by_commit(*commit)?;
+                ensure!(
+                    undo.as_ref().is_some_and(|r| self.owns_receipt(r)),
+                    "expected a commit by this user in the selected scope"
+                );
+                match undo.as_ref().and_then(|r| r.effect.as_ref()) {
+                    Some(Effect::Direct {
+                        item,
+                        previous: Previous::Block(Some(b)),
+                        ..
+                    }) => Some((*item, *b)),
+                    _ => None,
+                }
+            }
+            [
+                Action::Add { id, .. },
+                Action::Inbox {
+                    id: other,
+                    present: true,
+                },
+            ] if id == other => None,
+            [
+                Action::Add { .. }
+                | Action::Edit { .. }
+                | Action::Due { .. }
+                | Action::Inbox { .. }
+                | Action::Require { .. }
+                | Action::Done { .. }
+                | Action::Reopen { .. },
+            ] => None,
+            _ => bail!("use a shared plan for multiple edits"),
+        };
+        let state = self.workspace.current()?;
+        let mut changes = vec![];
+        let mut collisions = vec![];
+        let mut schedule = None;
+        if let Some((id, block)) = slot {
+            let item = state.item(id).context("expected visible work")?;
+            if item.block != Some(block) {
+                let strict = self.restricted();
+                let calendar = self.calendar.catch_up(state, head)?;
+                collisions = conflicts(
+                    state,
+                    calendar,
+                    &[Action::Schedule {
+                        id,
+                        block: Some(block),
+                    }],
+                    zone,
+                    scope,
+                    strict,
+                )
+                .0;
+                ensure!(
+                    collisions.len() <= 64,
+                    "more than 64 conflicts. Narrow the selection"
+                );
+                if preview_only || confirm.is_some() || !collisions.is_empty() {
+                    changes.push(format!(
+                        "{} ({id}): {} → {}",
+                        item.title,
+                        interval(item.block, zone),
+                        interval(Some(block), zone)
+                    ));
+                    schedule = Some(Edit::Schedule {
+                        target: id.to_string(),
+                        revision: Some(head.digest.clone()),
+                        start: block.start.with_timezone(&zone).to_rfc3339(),
+                        end: block.end.with_timezone(&zone).to_rfc3339(),
+                        replace: item
+                            .block
+                            .map(|old| DateTimeSpan::from_utc(old.start, old.end, zone))
+                            .transpose()?,
+                        preview: false,
+                    });
+                }
+            }
+        }
+        let batch = match actions {
+            [Action::Done { items }] | [Action::Reopen { items }] if items.len() > 1 => true,
+            [Action::Undo { .. }] => undo.as_ref().is_some_and(|r| r.completed.len() > 1),
+            _ => false,
+        };
+        if preview_only || confirm.is_some() || batch || !collisions.is_empty() {
+            let preview = state.plan(&request, &BTreeMap::new(), undo.as_ref(), 0)?;
+            if changes.is_empty() {
+                for change in preview.changes() {
+                    use mcbtodo_domain::workspace::Change;
+                    match change {
+                        Change::Item(w) if preview.receipt().events.is_empty() => {
+                            let old = state.item(w.id).context("expected visible work")?;
+                            let diff = if old.title != w.title {
+                                format!("{} → {}", old.title, w.title)
+                            } else if old.due != w.due {
+                                let date = |value: Option<chrono::NaiveDate>| {
+                                    value.map_or_else(|| "—".into(), |day| day.to_string())
+                                };
+                                format!("due {} → {}", date(old.due), date(w.due))
+                            } else if old.block != w.block {
+                                format!(
+                                    "{} → {}",
+                                    interval(old.block, zone),
+                                    interval(w.block, zone)
+                                )
+                            } else {
+                                format!("inbox {} → {}", old.inbox, w.inbox)
+                            };
+                            changes.push(format!("{} ({}): {diff}", old.title, w.id));
+                        }
+                        Change::RemovedItem(w) => {
+                            changes.push(format!("{} ({}): withdraw", w.title, w.id))
+                        }
+                        _ => {}
+                    }
+                }
+            }
+            for event in &preview.receipt().events {
+                let w = state.item(event.item).context("expected visible work")?;
+                changes.push(format!(
+                    "{} ({}): {:?} → {:?}",
+                    w.title, w.id, event.before_status, event.status
+                ));
+            }
+            let proof = hex::encode(Sha256::digest(serde_json::to_vec(&(
+                head,
+                scope,
+                &self.actor,
+                actions,
+                zone.name(),
+                &changes,
+                &collisions,
+            ))?));
+            if preview_only || confirm.as_deref() != Some(&proof) {
+                return Ok(Reply::Review(Box::new(DailyReview {
+                    request_id: request.request_id,
+                    base: request.base,
+                    changes,
+                    conflicts: collisions,
+                    proof,
+                    schedule,
+                })));
+            }
+            if let Some(actor) = &self.actor
+                && !state.user(actor.user).is_some_and(|u| u.owner)
+                && (batch || !collisions.is_empty())
+            {
+                use mcbtodo_domain::workspace::access::Right;
+                ensure!(
+                    state
+                        .available_grants(actor.user, scope)
+                        .any(|g| g.rights.contains(&Right::Decide)),
+                    "permission denied: confirming a batch or time conflict requires decide in scope {scope}. Ask a User with decide to review the change"
+                );
+            }
+        }
+        self.submit(&request).map(Reply::Receipt)
+    }
+
     pub(super) fn can_view_plan(&self, state: &State, p: &Proposal) -> bool {
         if !self.restricted() {
             return true;
         }
         let visible = |id| state.visible(Some(p.scope), id, true);
         p.plan.rows.iter().all(|r| {
-            visible(r.id)
-                && match &r.edit {
-                    Edit::Dependency { prerequisite, .. } => {
-                        prerequisite.parse().is_ok_and(visible)
-                    }
-                    _ => true,
-                }
+            (p.plan.status != PlanStatus::Draft && !r.selected)
+                || visible_row(r, p.plan.status, visible)
         })
     }
     pub(super) fn summaries(&self, scope: Option<Id>) -> Result<Vec<PlanSummary>> {
@@ -103,10 +302,9 @@ impl Resident {
             if record.plan.status != PlanStatus::Draft && !row.selected {
                 continue;
             }
-            if !state.includes(Some(scope), row.id)
-                || matches!(&row.edit, Edit::Dependency { prerequisite, .. }
-                    if !state.includes(Some(scope), prerequisite.parse()?))
-            {
+            if !visible_row(row, record.plan.status, |id| {
+                state.includes(Some(scope), id)
+            }) {
                 // Keep the historical diff readable without following a moved
                 // target, and let clients continue to advance their board cursor.
                 let mut plan = record.plan.clone();
@@ -150,7 +348,7 @@ impl Resident {
         request: PlanRequest,
     ) -> Result<PlanResponse> {
         let scope = scope.unwrap_or(self.workspace.head().root);
-        let decision = match request {
+        let mut decision = match request {
             PlanRequest::List => return Ok(PlanResponse::Plans(self.summaries(Some(scope))?)),
             PlanRequest::Workbench { .. } => bail!("use the workspace board"),
             PlanRequest::Show { id } => self.inspect(scope, id)?.1.plan,
@@ -198,6 +396,17 @@ impl Resident {
             }
             PlanRequest::Undo { id, proof } => self.decide(scope, id, proof, PlanStatus::Undone)?,
         };
+        // An omitted row can later leave this scope. Keep the stored
+        // decision intact for replay without exposing the lost context.
+        if self.restricted() && decision.status != PlanStatus::Draft {
+            let state = self.workspace.current()?;
+            decision.rows.retain(|row| {
+                row.selected
+                    || visible_row(row, decision.status, |id| {
+                        state.visible(Some(scope), id, true)
+                    })
+            });
+        }
         Ok(PlanResponse::Plan(Box::new(decision)))
     }
 
@@ -241,16 +450,56 @@ impl Resident {
             Ok(id)
         };
         let mut rows = Vec::with_capacity(choices.len());
+        let mut keys = BTreeSet::new();
         for PlanChoice { selected, mut edit } in choices {
-            let (key, rev) = target(&mut edit)?;
-            ensure!(
-                rev.take().is_none_or(|v| v == head.digest),
-                "stale expected_revision. Refresh workspace"
-            );
-            let id = resolve(key)?;
-            if let Edit::Dependency { prerequisite, .. } = &mut edit {
-                resolve(prerequisite)?;
-            }
+            let id = if let Edit::Create {
+                key,
+                title,
+                requires,
+            } = &mut edit
+            {
+                ensure!(
+                    (1..=48).contains(&key.len())
+                        && key
+                            .bytes()
+                            .all(|c| c.is_ascii_alphanumeric() || matches!(c, b'_' | b'-')),
+                    "expected a local key of 1–48 letters, digits, _ or -"
+                );
+                ensure!(keys.insert(key.clone()), "duplicate local key @{key}");
+                ensure!(
+                    !title.trim().is_empty()
+                        && title.len() <= 4096
+                        && !title.chars().any(char::is_control),
+                    "expected a single-line title up to 4096 bytes"
+                );
+                for dep in requires {
+                    if !dep.starts_with('@') {
+                        dep.parse::<Id>()
+                            .context("expected a prerequisite UUID or @key")?;
+                        resolve(dep)?;
+                    }
+                }
+                state
+                    .proposal(id)
+                    .and_then(|prev| {
+                        prev.plan.rows.iter().find_map(|r| {
+                            matches!(&r.edit, Edit::Create {key: old, ..} if old == key)
+                                .then_some(r.id)
+                        })
+                    })
+                    .unwrap_or_else(Id::new_v4)
+            } else {
+                let (key, rev) = target(&mut edit)?;
+                ensure!(
+                    rev.take().is_none_or(|v| v == head.digest),
+                    "stale expected_revision. Refresh workspace"
+                );
+                let id = resolve(key)?;
+                if let Edit::Dependency { prerequisite, .. } = &mut edit {
+                    resolve(prerequisite)?;
+                }
+                id
+            };
             rows.push(PlanRow {
                 id,
                 selected,
@@ -353,8 +602,75 @@ impl Resident {
         let mut fields = BTreeSet::new();
         let mut overlaps = Vec::new();
         if plan.status == PlanStatus::Draft {
+            let local: BTreeMap<_, _> = plan
+                .rows
+                .iter()
+                .enumerate()
+                .filter_map(|(i, r)| {
+                    if let Edit::Create { key, .. } = &r.edit {
+                        Some((format!("@{key}"), (i + 1, r.id, r.selected)))
+                    } else {
+                        None
+                    }
+                })
+                .collect();
             for (i, row) in plan.rows.iter_mut().enumerate() {
                 let id = row.id;
+                if let Edit::Create {
+                    key,
+                    title,
+                    requires,
+                } = &row.edit
+                {
+                    row.title = format!("@{key} · {title}");
+                    row.before = "—".into();
+                    let mut dependencies = Vec::new();
+                    let mut blocked = false;
+                    let mut labels = Vec::new();
+                    for dep in requires {
+                        if dep.starts_with('@') {
+                            let &(number, prerequisite, selected) =
+                                local.get(dep).with_context(|| {
+                                    format!("row {} · unknown prerequisite {dep}", i + 1)
+                                })?;
+                            if row.selected && !selected {
+                                plan.issues.push(format!(
+                                    "第 {} 行需要第 {number} 行 {dep}，请同时选中或修改依赖",
+                                    i + 1
+                                ));
+                            }
+                            blocked = true;
+                            labels.push(dep.clone());
+                            dependencies.push(prerequisite);
+                        } else {
+                            let prerequisite = dep.parse()?;
+                            let w = state.item(prerequisite).context("missing prerequisite")?;
+                            inputs.insert(prerequisite, w.rev);
+                            blocked |= w.status != mcbtodo_domain::WorkItemStatus::Completed;
+                            labels.push(format!("{} ({})", w.title, w.id));
+                            dependencies.push(prerequisite);
+                        }
+                    }
+                    row.after = if blocked {
+                        "新建 · 等待前置"
+                    } else {
+                        "新建 · 就绪"
+                    }
+                    .into();
+                    if !labels.is_empty() {
+                        row.after
+                            .push_str(&format!(" · 依赖 {}", labels.join("、")));
+                    }
+                    if row.selected {
+                        actions.push(Action::Add {
+                            id,
+                            home: record.scope,
+                            title: title.clone(),
+                            requires: dependencies,
+                        });
+                    }
+                    continue;
+                }
                 let w = state.item(id).context("missing plan item")?;
                 row.title.clone_from(&w.title);
                 inputs.insert(id, w.rev);
@@ -487,16 +803,21 @@ impl Resident {
             }
         }
         if plan.status != PlanStatus::Undone {
-            if actions.is_empty() {
+            if actions.is_empty() && plan.status == PlanStatus::Draft {
                 plan.issues.push("select at least one change".into())
             }
             if plan.issues.is_empty() {
-                let req = Request {
-                    request_id: plan.id,
-                    base: head.clone(),
-                    actions: actions.clone(),
+                let valid = if plan.status == PlanStatus::Applied {
+                    state.preview_undo(head, record)
+                } else {
+                    let req = Request {
+                        request_id: plan.id,
+                        base: head.clone(),
+                        actions: actions.clone(),
+                    };
+                    state.plan(&req, &BTreeMap::new(), None, 0).map(|_| ())
                 };
-                if let Err(e) = state.plan(&req, &BTreeMap::new(), None, 0) {
+                if let Err(e) = valid {
                     plan.issues.push(e.to_string())
                 }
             }

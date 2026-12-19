@@ -45,6 +45,7 @@ pub(crate) enum Command {
 
 Use an exact title or UUID in target. Scripts may pass id and expected_revision
 from mcb workbench --json (item.id and cursor.digest on SQLite). Actions and extra fields:
+  create       key, title, requires (SQLite only, e.g. ["@design"] or [] for no prerequisites)
   schedule     start, end
   move         original, start, end
   unschedule   original (exact item.block or blocks[].when from mcb show --json)
@@ -336,6 +337,9 @@ fn header(out: &mut impl Write, plan: &PlanSummary) -> io::Result<()> {
 
 fn render(out: &mut impl Write, plan: &DayPlan, show: bool, invocation: &str) -> io::Result<()> {
     header(out, &plan.summary())?;
+    for edge in mcbtodo_client::creation_graph(plan) {
+        writeln!(out, "  Prerequisite  {edge}")?;
+    }
     let undo = show && plan.status == PlanStatus::Applied;
     if undo {
         writeln!(out, "Undo preview · restore the selected changes together")?;
@@ -351,6 +355,7 @@ fn render(out: &mut impl Write, plan: &DayPlan, show: bool, invocation: &str) ->
             (&row.before, &row.after)
         };
         let field = match &row.edit {
+            Edit::Create { .. } => "New work",
             Edit::Schedule { .. } | Edit::Unschedule { .. } => "Time block",
             Edit::Due { .. } => "Deadline",
             Edit::Rename { .. } => "Title",

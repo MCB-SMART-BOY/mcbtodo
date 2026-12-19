@@ -99,6 +99,9 @@ pub(crate) fn edits(raw: &Value, caller: Caller) -> Result<Vec<Edit>> {
 }
 
 pub(crate) fn edit(mut fields: Map<String, Value>, caller: Caller) -> Result<Edit> {
+    if fields.get("action").and_then(Value::as_str) == Some("create") {
+        return Ok(serde_json::from_value(Value::Object(fields))?);
+    }
     let mcp = caller == Caller::Mcp;
     let target = match fields.remove("id") {
         Some(value) => serde_json::from_value::<Id>(value)

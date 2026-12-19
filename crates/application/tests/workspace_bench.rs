@@ -58,7 +58,7 @@ fn measure(sample: usize, unrelated: usize, batch: usize, fan_out: usize) -> Res
         id: HOME,
         home: root,
         name: "Research".into(),
-        project: true,
+        project: Some(Default::default()),
     }];
     let mut add = |id, previous: Option<Id>| {
         actions.push(Action::Add {
@@ -244,6 +244,103 @@ fn measure_workspace_commit() -> Result<()> {
                     [1, 64][(case >> 1) & 1],
                     [1, 256][case >> 2]
                 )?
+            );
+        }
+    }
+    Ok(())
+}
+
+/// Compare a formerly verified owner re-reading blobs to streaming them
+/// straight into the backup during the same mandatory opening pass.
+#[test]
+#[ignore = "cargo xtask bench workspace-recovery"]
+fn measure_workspace_recovery() -> Result<()> {
+    let samples: usize = std::env::var("MCB_WORKSPACE_SAMPLES")?.parse()?;
+    ensure!(samples > 0, "expected at least one sample");
+    for sample in 0..samples {
+        for case in 0..3 {
+            let (items, bytes) =
+                [(16, 128), (2048, 128), (16, 4 * 1024 * 1024)][(case + sample) % 3];
+            let tmp = tempfile::tempdir()?;
+            let root = tmp.path().join("src");
+            let mut ws = Workspace::create(&root, "Recovery")?;
+            let scope = ws.head().root;
+            let mut actions = vec![Action::Scope {
+                id: HOME,
+                home: scope,
+                name: "Docs".into(),
+                project: None,
+            }];
+            for id in ids(100, items) {
+                actions.push(Action::Add {
+                    id,
+                    home: HOME,
+                    title: format!("prepare {id}"),
+                    requires: vec![],
+                });
+            }
+            // Avoid compressing a benchmark of filesystem I/O into a few pages.
+            let mut rng = 3948921u32;
+            let mut text = || -> String {
+                (0..bytes)
+                    .map(|_| {
+                        rng ^= rng << 13;
+                        rng ^= rng >> 17;
+                        rng ^= rng << 5;
+                        (32 + (rng % 95) as u8) as char
+                    })
+                    .collect()
+            };
+            let original = text();
+            let revised = text();
+            actions.push(put(&original));
+            ws.submit(&request(&ws, actions))?;
+            let revision = ws.resource(NOTE)?.unwrap().revision;
+            ws.submit(&request(&ws, vec![put(&revised)]))?;
+            let item = Id::from_u128(100);
+            let done = ws.submit(&request(&ws, vec![Action::Done { items: vec![item] }]))?;
+            let noop = ws.submit(&request(&ws, vec![Action::Done { items: vec![item] }]))?;
+            ensure!(noop.commit.is_none() && done.cursor == noop.cursor);
+            drop(ws);
+            std::fs::write(root.join("draft.md"), "draft")?;
+            let archive = tmp.path().join("archive");
+            let second = tmp.path().join("reference");
+            let direct = || timed(|| Workspace::backup_root(&root, &archive));
+            let reference = || timed(|| Workspace::open(&root)?.backup(&second));
+            let ((info, capture_ns), (alternative, two_pass_ns)) = if (sample + case) % 2 == 0 {
+                (direct()?, reference()?)
+            } else {
+                let baseline = reference()?;
+                (direct()?, baseline)
+            };
+            ensure!(
+                info == alternative && info.objects == 2 && info.object_bytes == 2 * bytes as u64
+            );
+            let (trial, verify_ns) = timed(|| Workspace::verify_backup(&archive))?;
+            let target = tmp.path().join("restored");
+            let (restored, restore_ns) = timed(|| Workspace::restore(&archive, &target))?;
+            let ((recovered, reopen), reopen_ns) = timed(|| Workspace::profile_open(&target))?;
+            ensure!(info == trial && restored.snapshot == trial);
+            ensure!(
+                recovered.head() == &restored.head
+                    && restored.head.root == scope
+                    && restored.head.epoch != noop.cursor.epoch
+                    && restored.head.seq == noop.cursor.seq + 1
+            );
+            ensure!(
+                recovered.receipt(noop.request_id)? == Some(noop)
+                    && recovered.receipt(done.request_id)? == Some(done)
+            );
+            ensure!(recovered.read(NOTE, Some(revision))? == original.as_bytes());
+            ensure!(recovered.read(NOTE, None)? == revised.as_bytes());
+            ensure!(std::fs::read(target.join("draft.md"))? == b"draft");
+            ensure!(recovered.snapshot()?.items.len() == items);
+            let sqlite_bytes = archive.join("workspace.sqlite3").metadata()?.len();
+            println!(
+                "{}",
+                json!({"sample":sample+1,"items":items,"object_bytes":info.object_bytes,"sqlite_bytes":sqlite_bytes,
+                "capture_ns":capture_ns,"two_pass_ns":two_pass_ns,"verify_ns":verify_ns,"restore_ns":restore_ns,
+                "reopen_ns":reopen_ns,"reopen":reopen})
             );
         }
     }

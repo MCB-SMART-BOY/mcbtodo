@@ -1,18 +1,91 @@
 # 备份、迁移和恢复 Vault
 
-本页的备份、恢复和迁移命令仅适用于 [Markdown 工作区](vault-markdown.md)。创建新根请看[单根 SQLite 指南](workspace-root.md)。已有 Markdown 库转入根 Scope 的方案见[工程架构](vault-architecture.md)。以下演练只检查 Markdown 文件间的转换，不能用来备份 SQLite 根或切换到新根。
+**先核对程序和工作区格式。** 下文使用当前开发树的 Linux 程序。已发布的 [0.3.0 与 0.3.1](release-0.3.md) 没有单根 SQLite 备份入口。开发版日常读写只接受当前契约。用 `mcb upgrade --help` 确认正在使用包含转换工具的新版 CLI。识别依据是清单和数据库中的契约，程序版本号只作参考。
 
 | 目标 | 使用什么 | 能恢复什么 |
 | --- | --- | --- |
-| 换机器、升级前留退路 | `backup`、`backup --verify` 和 `restore` | 默认工作区、日计划与撤回依据、视图、偏好、历史和工作流。设备授权单独处理 |
+| [升级旧 SQLite 工作区](#升级旧-sqlite-工作区) | 桌面确认或 `mcb upgrade 源根 新根` | 一次性转换 0.3.1 使用的旧契约，保留原库，在新目录接管 |
+| [单根 SQLite 换机或恢复](#单根-sqlite-换机演练) | 默认根或 `--vault 路径` 创建备份，恢复到**新根目录** | 当前业务状态、历史、回执、所有引用的资源修订及未接纳的普通文件 |
+| [默认 Markdown 工作区换机](#默认-markdown-工作区) | 默认库创建备份，恢复到**新 HOME** | 默认 Vault、日计划与撤回依据、视图、偏好、历史和工作流。设备授权单独处理 |
 | 将一批 Task、WorkUnit 转成原生 WorkItem | 审阅迁移计划，再按 UUID 应用 | 事务保留原始字节。回退要先检查当前内容和引用 |
 | 交给图工具分析或在两库之间转移工作 | [导出与交换](exchange.md) | 只包含所选格式明确支持的数据 |
 
+## 升级旧 SQLite 工作区
+
+**升级前。** 退出客户端，停掉旧 Daemon，暂停外部编辑、同步和数据库工具。用 systemd 管理时运行 `systemctl --user stop mcbtodo-daemon.service`，检查[用户服务的启动路径](../deploy/systemd/README.md)。在私有位置另存整个源根，包括隐藏的 `.mcb/`、主数据库、配套 WAL、仍存在的 `-shm`、资源和草稿。另存设备配置、状态和原程序。源根是包含 `.mcb/` 的那层目录。先保留原件，不要在原库上运行 SQLite 检查点、重建索引或修改清单。
+
+**桌面操作。** 从新版应用菜单打开，或运行 `mcbtodo-gui --choose --vault 源根`。看到「升级已有工作区」后核对两个路径，确认「升级到新目录」。桌面调用自身同目录下的 `mcb upgrade`，目标为 `~/.mcbtodo/upgraded-workspace`。成功打开后，本机记住新根。若目标已存在，先用「选择目录」核对已有副本。需要另一个目标时用下方命令。未知契约、Markdown 目录和工作区备份不能用这条命令转换。
+
+**命令行操作。** 以工作区所有者身份执行，不带 `MCB_SESSION`、`--scope`、`--vault` 或 `--timezone`。下面假设源根位于默认位置。请替换为实际路径，选择位于所有工作区之外、父目录已存在且目标尚不存在的新目录。命令只安装新根，保留本机原先的选择。
+
+```bash
+src="$HOME/.mcbtodo/vault"
+dst="$HOME/.mcbtodo/upgraded-workspace"
+mcb upgrade "$src" "$dst" &&
+  mcb --vault "$dst" workspace head &&
+  mcb --vault "$dst" workspace show
+```
+
+**接管前核对。** 升级报告中的 `source` 是旧游标，`head` 是新游标，`revisions` 是已核对的资源修订数。根 UUID 不变，新世代的序号比旧序号大一。升级按新契约重新计算历史摘要，原请求、提交、对象和事件的 UUID 保留。旧项目标志转换为未设置日期的项目。用已知工作、事件和请求 ID 核对业务内容，尤其是最后一次完成和撤回。旧回执的游标摘要会变化，不能按字节比较新旧回执。原计划需要重新预览，旧会话关闭，旧授权撤销。普通文件仍是草稿，票据应放在工作区外。核对后可用 `mcbtodo-gui --choose --vault "$dst"` 选中新根，或让服务和客户端都显式指定该路径。切换后再做一次[新格式的可验证备份](#单根-sqlite-换机演练)。
+
+**遇到错误时。**
+
+- 旧格式没有独立确认记录。转换要求配套 WAL。若原有共享内存索引记录的尾部与副本重建的尾部不同，或 WAL 缺失、损坏、无法确认，停止转换并保留原件。不要删掉索引或拼接其他副本的文件重试。所有文件共同回退到自洽旧状态时，转换器无法证明还有更晚的提交，需用已知回执或独立副本核对。
+- 转换在持锁期间复制数据，并在私有暂存区校验历史、业务表和资源，重新打开成功后再发布。中断后目标尚不存在时可重试。若目标已经出现，先核对新根。桌面只在连接成功后切换，连接失败时可点「重试连接」，无需再次转换。
+- 保持旧写入端停用。新世代无法阻止另一台机器继续写入旧库。新根尚无后续写入时可停用新版，用配套旧程序和原库回退。已有新增提交时请保留两边，先核对差异。没有自动合并或反向转换。
+
 ## 先做一次可恢复的备份
 
-**先看 `mcb backup --help` 是否有 `--verify`。** 以下为 Unix 开发版流程。已发布的 [0.2.3](release-0.2.md) 生成 `mcbtodo-backup-v1.json`，缺少日计划、单项撤回、键位、保存的视图和 Codex 设置。当前[恢复入口](../apps/mcbtodo/src/backup.rs)要求备份目录只含这一种清单或开发版的 `mcbtodo-backup-v2.json`，还要通过内容和业务校验。原机还在时，保留旧版备份及原始私有目录，在原路径换用新版工具重新备份。仅有旧备份时，缺失的历史无法重建。
+在源机退出客户端、暂停外部编辑和同步，停止前台 Daemon 或运行 `systemctl --user stop mcbtodo-daemon.service`。使用工作区所有者的本地环境，不带 `MCB_SESSION`、`--scope` 或 `--timezone`。备份未加密。选择自己控制的私有位置，目标父目录须存在，备份放在工作区外。传输整个备份目录，确保新机当前用户拥有副本且其他用户无权访问。核对来源后再运行 `mcb backup --verify 路径`。如果清单和内容同时被替换，包内校验和无法证实来源。
 
-先处理[未完成的发布](recovery-daily.md)，退出客户端，停止前台 Daemon 或运行 `systemctl --user stop mcbtodo-daemon.service`。暂停同步软件和外部编辑。选择私有、空间充足的位置。备份、核验、恢复和恢复自动化都不接受 `--vault` 或 `--timezone`。示例中 `trial` 下的目录用于演练，请把正式备份另存到可信介质。
+### 单根 SQLite 换机演练
+
+以下用同一个开发版 `mcb` 和两个临时 HOME 模拟停服换机。需要 Bash 和 jq。只想备份实际的默认 SQLite 根时，停服后运行 `mcb backup 新备份目录`。指定其他根时运行 `mcb --vault 源根 backup 新备份目录`。`--verify` 与 `restore` 按备份清单识别格式，都不带 `--vault`。SQLite 备份和恢复的目的路径都必须**尚不存在**。
+
+```bash
+(
+  set -eu
+  umask 077
+  unset MCB_SESSION
+  trial=$(mktemp -d)
+  printf '演练目录 %s\n' "$trial"
+  mkdir "$trial/old" "$trial/new"
+  export HOME="$trial/old" XDG_CONFIG_HOME="$trial/old/.config"
+  src="$HOME/library"
+  mcb --vault "$src" workspace init 研发
+  mcb --vault "$src" workspace add 起草 > "$HOME/receipt.json"
+  request=$(jq -er '.request_id' "$HOME/receipt.json")
+  printf '仍在编辑\n' > "$src/草稿.md"
+  mcb --vault "$src" backup "$trial/backup" > "$HOME/snapshot.json"
+
+  export HOME="$trial/new" XDG_CONFIG_HOME="$trial/new/.config"
+  dst="$HOME/library"
+  mcb backup --verify "$trial/backup" > "$HOME/verified.json"
+  cmp "$trial/old/snapshot.json" "$HOME/verified.json"
+  mcb restore "$trial/backup" "$dst" > "$HOME/installed.json"
+  mcb --vault "$dst" workspace head > "$HOME/head.json"
+  jq -e --slurpfile verified "$HOME/verified.json" --slurpfile head "$HOME/head.json" '
+    .snapshot == $verified[0] and .head == $head[0] and
+    .head.root == .snapshot.cursor.root and .head.epoch != .snapshot.cursor.epoch and
+    .head.seq == (.snapshot.cursor.seq + 1)' "$HOME/installed.json"
+  mcb --vault "$dst" workspace receipt "$request" > "$HOME/receipt.json"
+  cmp "$trial/old/receipt.json" "$HOME/receipt.json"
+  cmp "$src/草稿.md" "$dst/草稿.md"
+  mcb --vault "$dst" audit
+)
+```
+
+**检查结果。** `--verify` 在临时区试恢复，核验 SQLite、历史决议、资源和工作文件，不安装可写根，输出源快照。`restore` 返回 `snapshot` 和 `head`。根和业务 ID 保留，恢复在原历史后追加一次决定，开启新世代。无变化请求也有原始回执，可用 `workspace receipt` 核对。旧请求不可重交，旧订阅需从新基线开始，旧计划重新预览。工作文件仍是草稿，不会修改任务或执行脚本。[备份清单与设备边界](storage-and-sync.md#工作区备份的范围)列出收录和排除项。
+
+**实际接管。** 保留源机只读副本，确保原写入服务已停且不会随登录重新启动。新世代只能使旧请求在目标端失效，无法隔离另一台仍在运行的机器。核对备份时间之后的新增事实和外部效果，禁止旧端与新端同时工作。在新机运行 `mcbtodo-daemon --vault 目标根`，客户端选择同一路径。用 `mcb --vault 目标根 session list` 和 `mcb --vault 目标根 grants` 核对旧会话已关闭、旧授权已撤销，按需[重新签发](scope-shell.md)。完成一项新工作后停服，再备份并试恢复一次。
+
+**中断后。** 备份和恢复先写同级私有暂存区，再一次发布目录。目标不存在时可以原路径重试。若输出断开、同步报错或目标已出现，先对备份执行 `backup --verify`，或对恢复的根核对 `workspace head`、`audit` 和已知回执。禁止覆盖已有目标。保留原件，核实进程退出和正式副本有效后再处理遗留的 `.mcb-transfer-*` 目录。运行中 WAL 故障见[提交与重启](workspace-commit.md#怎样判断是否丢失提交)。
+
+### 默认 Markdown 工作区
+
+先处理[未完成的发布](recovery-daily.md)。当前[恢复入口](../apps/mcbtodo/src/backup.rs)只接受 `mcbtodo-backup-v2.json` 和 `data/` 这一组 Markdown 备份文件。[0.2.3](release-0.2.md) 生成的 `mcbtodo-backup-v1.json` 需要配套程序在隔离位置恢复，缺失的日计划、单项撤回、键位、保存的视图和 Codex 设置无法从旧包重建。原机还在时，先保留原件，再从完整工作区重新备份。
+
+以下命令针对默认 Markdown 库，不指定 `--vault`。`trial` 下的目录用于演练，请把正式备份另存到可信介质。
 
 ```sh
 umask 077
@@ -42,7 +115,7 @@ HOME="$trial/restored" mcb doctor
 
 ## 判断能否迁移
 
-旧 Markdown 库可以同时包含 Task、WorkUnit 和原生 WorkItem。从仓库根目录复制[固定回归输入](../tests/fixtures/vault/)到临时目录后演练。检查自己的数据时，把 `vault` 设为上面的恢复副本，并使用实际时区。报告可能含完整正文和事件，按原库权限保管。
+下面的转换只适用于 Markdown 文件之间的迁移。导入单根 SQLite 仍是[目标架构](vault-architecture.md#现有-vault-的一次性迁移)。旧 Markdown 库可以同时包含 Task、WorkUnit 和原生 WorkItem。从仓库根目录复制[固定回归输入](../tests/fixtures/vault/)到临时目录后演练。检查自己的数据时，把 `vault` 设为上面的恢复副本，并使用实际时区。报告可能含完整正文和事件，按原库权限保管。
 
 ```sh
 scratch=$(mktemp -d)

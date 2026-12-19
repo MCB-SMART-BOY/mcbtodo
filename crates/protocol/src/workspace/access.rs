@@ -106,8 +106,14 @@ impl Access {
     pub(super) fn wire(&self, socket: &Path) -> Result<Self, ProtocolError> {
         let mut access = self.clone();
         if self.ticket.is_none() {
+            let key = match private(&socket.with_extension("owner")) {
+                Err(ProtocolError::Io(e)) if e.kind() == std::io::ErrorKind::NotFound => {
+                    return Err(ProtocolError::MissingDaemonCredential);
+                }
+                other => other?,
+            };
             access.owner = Some(
-                String::from_utf8(private(&socket.with_extension("owner"))?)
+                String::from_utf8(key)
                     .map_err(|_| ProtocolError::Workspace("invalid daemon credential".into()))?,
             );
         }

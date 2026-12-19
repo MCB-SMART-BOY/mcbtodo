@@ -10,8 +10,22 @@ use serde::{Deserialize, Serialize};
 #[serde(rename_all = "snake_case", deny_unknown_fields)]
 pub enum Command {
     Whoami,
+    ScopeNotes,
+    /// Current inventory and civil-day membership under one cursor.
+    Environment {
+        timezone: String,
+        date: NaiveDate,
+    },
+    /// Local structural edits, attributed to the active Scope.
+    Manage {
+        request_id: Id,
+        base: Cursor,
+        edit: Management,
+    },
     Admin(Admin),
-    Scopes,
+    Scopes {
+        on: Option<NaiveDate>,
+    },
     Scoped {
         scope: Id,
         operation: Box<Command>,
@@ -31,11 +45,20 @@ pub enum Command {
     Apply(Request),
     /// Only daily actions, checked against the selected scope.
     Work(Request),
+    /// Interactive writes review only a batch or a conflicting time slot.
+    Daily {
+        request: Request,
+        timezone: String,
+        preview: bool,
+        confirm: Option<String>,
+    },
     Plan {
         timezone: String,
         request: crate::planning::PlanRequest,
     },
     Board {
+        /// Include the full visible calendar and its direct relationships.
+        calendar: bool,
         timezone: String,
         date: Option<NaiveDate>,
         since: Option<(Cursor, NaiveDate)>,
@@ -74,6 +97,8 @@ pub enum Query {
 #[serde(rename_all = "snake_case", deny_unknown_fields)]
 pub enum Reply {
     Identity(Identity),
+    ScopeNotes(Box<ScopeNotes>),
+    Environment(Box<Environment>),
     User(User),
     Users(Vec<User>),
     Session(SessionInfo),
@@ -85,6 +110,7 @@ pub enum Reply {
     Head(Cursor),
     Show(Snapshot),
     Receipt(Receipt),
+    Review(Box<DailyReview>),
     Resource {
         cursor: Cursor,
         resource: Option<Resource>,
@@ -99,6 +125,61 @@ pub enum Reply {
     Board(Box<BoardUpdate>),
     Changes(Page),
     Status(Status),
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct DailyReview {
+    pub request_id: Id,
+    pub base: Cursor,
+    pub changes: Vec<String>,
+    pub conflicts: Vec<String>,
+    pub proof: String,
+    /// Reuse the ordinary shared draft if the user needs to adjust this slot.
+    pub schedule: Option<crate::Edit>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case", deny_unknown_fields)]
+pub enum Management {
+    Batch(Vec<super::Action>),
+    RenameScope { id: Id, name: String },
+    Unlink { id: Id },
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Environment {
+    pub cursor: Cursor,
+    pub date: NaiveDate,
+    pub scopes: Vec<super::Scope>,
+    pub items: Vec<WorkItem>,
+    pub resources: Vec<Resource>,
+    /// Optional, bounded display labels derived from authorized text revisions.
+    pub labels: std::collections::BTreeMap<Id, String>,
+    /// Explicit references. Neither the Home tree nor transitive members.
+    pub members: Vec<super::Member>,
+    pub relations: Vec<super::Relation>,
+    pub today: std::collections::BTreeSet<Id>,
+    pub editable: bool,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ScopeNotes {
+    pub cursor: Cursor,
+    pub scope: Id,
+    pub name: String,
+    pub project: Option<super::Project>,
+    pub notes: Vec<Note>,
+    pub omitted: usize,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Note {
+    pub link: Id,
+    pub resource: Id,
+    pub revision: Id,
+    pub bytes: u64,
+    /// A missing body means the entire revision exceeded the remaining budget.
+    pub text: Option<String>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]

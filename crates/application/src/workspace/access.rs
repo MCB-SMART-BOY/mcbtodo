@@ -73,7 +73,8 @@ impl Resident {
         }
         let required = match &command {
             Command::Scoped { .. } => anyhow::bail!("cannot nest scope operations"),
-            Command::Work(_) => Right::Write,
+            Command::Work(_) | Command::Daily { .. } => Right::Write,
+            Command::ScopeNotes => Right::Notes,
             Command::Plan {
                 request: PlanRequest::Draft { .. },
                 ..
@@ -89,8 +90,9 @@ impl Resident {
             | Command::Query { .. }
             | Command::Resolve { .. }
             | Command::Board { .. }
+            | Command::Environment { .. }
             | Command::Plan { .. }
-            | Command::Scopes
+            | Command::Scopes { .. }
             | Command::Receipt { .. } => Right::Read,
             Command::Admin(
                 Admin::Open { .. }
@@ -104,6 +106,10 @@ impl Resident {
                 Right::Read
             }
             Command::Whoami => unreachable!("already handled"),
+            Command::Manage { .. } => {
+                ensure!(user.owner && session.is_none(), "workspace owner required");
+                Right::Write
+            }
             Command::Show
             | Command::Apply(_)
             | Command::Resource { .. }

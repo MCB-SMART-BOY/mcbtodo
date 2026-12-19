@@ -1,7 +1,7 @@
 pkgbase = mcbtodo
 	pkgdesc = Local-first task and workflow manager with terminal and desktop interfaces
 	pkgver = 0.3.1
-	pkgrel = 1
+	pkgrel = 2
 	url = https://github.com/MCB-SMART-BOY/mcbtodo
 	arch = x86_64
 	arch = aarch64
@@ -14,6 +14,8 @@ pkgbase = mcbtodo
 	depends = libxkbcommon-x11
 	depends = fontconfig
 	depends = freetype2
+	depends = noto-fonts
+	depends = noto-fonts-cjk
 	depends = wayland
 	depends = libxcb
 	depends = libx11

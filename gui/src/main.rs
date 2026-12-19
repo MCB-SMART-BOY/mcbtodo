@@ -6,7 +6,7 @@ use anyhow::{Context, Result};
 use chrono::NaiveDate;
 use chrono_tz::Tz;
 use clap::Parser;
-use mcbtodo_client::desk::{Desk, is_workspace};
+use mcbtodo_client::desk::{Desk, is_workspace, location};
 use mcbtodo_platform::WorkspacePaths;
 
 #[derive(Parser)]
@@ -18,6 +18,12 @@ struct Cli {
     /// Launch the packaged desktop workspace setup.
     #[arg(long, conflicts_with_all = ["vault", "chat", "scope", "agenda", "review", "date", "timezone"])]
     setup: bool,
+    /// Inspect and explicitly choose a local workspace or backup directory.
+    #[arg(long, conflicts_with_all = ["setup", "chat", "scope", "agenda", "review", "date", "timezone", "markdown"])]
+    choose: bool,
+    /// Open the separate Markdown workspace in the original default directory.
+    #[arg(long, conflicts_with_all = ["setup", "vault", "chat", "scope"])]
+    markdown: bool,
     /// Open this single-root SQLite workspace. Defaults to the configured Vault.
     #[arg(long, value_name = "PATH")]
     vault: Option<PathBuf>,
@@ -53,8 +59,8 @@ fn main() -> ExitCode {
 
 fn run(cli: Cli) -> Result<()> {
     let paths = WorkspacePaths::discover().context("resolving workspace paths")?;
-    if cli.setup {
-        return mcbtodo_gui::run_setup(paths);
+    if cli.setup || cli.choose || std::env::args_os().len() == 1 {
+        return mcbtodo_gui::run_setup(paths, cli.vault, cli.choose);
     }
     let opening = mcbtodo_gui::Opening {
         date: cli.date,
@@ -62,12 +68,21 @@ fn run(cli: Cli) -> Result<()> {
         review: cli.review,
         agenda: cli.agenda,
     };
-    let root = cli.vault.clone().unwrap_or_else(|| paths.vault_root());
+    let root = if cli.markdown {
+        paths.vault_root()
+    } else {
+        location::resolve(&paths, cli.vault.as_deref())?
+    };
     if is_workspace(&root)? {
-        let zone = cli
-            .timezone
-            .unwrap_or(paths.load_optional_config()?.unwrap_or_default().timezone);
-        let desk = Desk::open_in(&paths, root, zone, cli.date, cli.scope)?;
+        anyhow::ensure!(
+            !cli.markdown,
+            "SQLite directory cannot be opened as Markdown"
+        );
+        let zone = match cli.timezone {
+            Some(zone) => zone,
+            None => paths.workspace_timezone()?,
+        };
+        let desk = Desk::calendar(&paths, root, zone, cli.date, cli.scope)?;
         return mcbtodo_gui::run_desk(desk, opening);
     }
     anyhow::ensure!(

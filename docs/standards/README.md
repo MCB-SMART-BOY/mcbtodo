@@ -1,6 +1,6 @@
 # mcbtodo 理论与工程标准
 
-**2026-12-19 对齐**。工作区层的[Vault 与 Scope 标准](../vault-standard.md)已获批准。这里的 RBIC 与 MAS 仍是草案。理解日常命令先查[当前实现](../architecture.md)。表设计、事务和一次性迁移取舍查[工程架构](../vault-architecture.md)。草案不为旧布局、协议或 CLI 建立长期支持线。
+**2026-12-19 对齐**。工作区层的[Vault 与 Scope 标准](../vault-standard.md)已获批准。这里的 RBIC 与 MAS 仍是草案。理解日常命令先查[当前实现](../architecture.md)。表设计、事务和一次性迁移取舍查[工程架构](../vault-architecture.md)。草案不为旧布局、协议或 CLI 建立长期支持线。 当前产品覆盖和原型顺序见[统一蓝图](../blueprint-review.md)。分布式标准中的首版仅指协作原型。
 
 本目录登记两套规范草案。
 

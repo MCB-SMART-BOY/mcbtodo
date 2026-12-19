@@ -27,14 +27,16 @@ mcbtodo-daemon
 
 `show`、`why`、`done` 的标准输入用 `--stdin`，一行一个目标，最多 1,024 项和 64 KiB 编码目标。未限定范围的纯 UUID 完成只预取头游标，标题在同一次解析中绑定同一观察。`--revision` 接受 `show --json` 的 `cursor.digest`，任何新业务提交都会使旧前提失效。常规视图 JSON 给出 `cursor`、`timezone`、`date` 和 `rows`，`show --summary` 返回游标和选中工作。支持 `--limit` 的 CLI 查询按行或目标限制到 1–100 条，省略时没有这一截断。Markdown 的 `--offset`、`--version` 对单根无效。
 
-**后续进展**。P4.4 已接入[多客户端工作台、范围会话和共享计划](workspace-desk.md)。SQLite 根尚未接入重复规则、提醒、专注、工作流和旧备份。遇到 `.mcb` 或未发布的 `.mcb-init` 时拒绝沿用普通文件写入。契约已改变，旧实验根不能直接打开。没有自动转换器，保留原件，用空目录生成新示例。不要手改摘要、单拷主数据库或删除 WAL。
+**服务边界。** P4.4 已接入[多客户端工作台、范围会话和共享计划](workspace-desk.md)。SQLite 根尚未接入重复规则、提醒、专注和工作流。遇到 `.mcb`、未发布的 `.mcb-init` 或单根备份标记时拒绝沿用普通 Markdown 写入。当前开发树不接受 [0.3.0 和 0.3.1](release-0.3.md) 的 SQLite 根。
+
+**停服换机。** 退出客户端并停掉源服务，暂停编辑。用 `mcb --vault 源根 backup 备份目录` 创建独立快照。`mcb backup --verify 备份目录` 通过后，运行 `mcb restore 备份目录 新根`。旧服务保持停用，目标端才启动 `mcbtodo-daemon --vault 新根`。恢复会关闭原会话、撤销授权并创建新世代。各个消费者丢弃旧游标，从已授权的基线重建，重新审阅计划。历史回执可以按原请求 ID 核对。详见[离线恢复](migration.md#单根-sqlite-换机演练)。
 
 ## 一次写入经过哪些地方
 
 1. [CLI](../apps/mcbtodo/src/workspace_cli.rs)和[日常入口](../apps/mcbtodo/src/daily/workspace.rs)生成同一类请求。先读完管道，再申请持有权。没有监听者时可本地独占执行相同的应用服务。连接被接纳后，超时、错误根、权限失败和断流都不会触发本地重交。`calendar --daemon` 强制走服务。单次离线 `status` 的计数只反映该进程。
 2. [Daemon](../apps/mcbtodo-daemon/src/workspace.rs)验证同用户和规范路径，四个 I/O 线程收发有界消息，每次收发给 10 秒，客户端连接与收发总预算 60 秒。[协议](../crates/protocol/src/workspace.rs)用 64 KiB 分片传递最多 65 MiB 的完整封装。命令排入一个 Meros Runtime。所有者串行读写，慢客户端在所有者外等待。
 3. [Vault](../crates/vault/src/workspace.rs)验证标记、持有权、文件身份与 SQLite 外部变更，按请求 UUID 和内容查回执。已有决议立即返回。新意图必须匹配根、世代、序号和摘要。[领域层](../crates/domain/src/workspace/daily.rs)合并同一项的属性、同一对依赖的最终意图。单叶插入、局部属性和边变更可增量规划。复杂结构批次仍需构造候选、核对归属与图，并复用验证过的结果。
-4. [SQLite](../crates/storage-sqlite/src/workspace.rs)在一个事务持久化当前行、事件、变化、游标与回执。只有确认成功才安装内存结果。[应用服务](../crates/application/src/workspace.rs)用已有前后值、解锁与重新阻塞集合分类一次。无净变更保留决议，不推进业务游标。丢失应答时按原请求查询或重试。结果未知时 CLI 返回 7。若 SQLite 自身的提交结果无法确认，Daemon 终止服务，重开核验后按同键恢复。
+4. [SQLite](../crates/storage-sqlite/src/workspace.rs)在一个事务持久化当前行、事件、变化、游标与回执。同步[决议确认记录](workspace-commit.md#怎样判断是否丢失提交)后才安装内存结果。[应用服务](../crates/application/src/workspace.rs)用已有前后值、解锁与重新阻塞集合分类一次。无净变更保留决议，不推进业务游标。丢失应答时在同一世代按原请求查询或重试。结果未知时 CLI 返回 7。数据库提交或后续确认无法核实时，Daemon 终止服务，重开核验后按同键恢复。
 5. [视图](../crates/application/src/workspace/views.rs)只取所需索引。今日、回顾和日历共享日期索引并读取领域阻塞计数。只有下一步和工作台需要可执行顺序。工作台一次取得同游标的行，再按需要归类。跨日切换、时区和夏令时不产生提交。
 
 Meros 提供分区执行、确定性 DAG 和进程内变化窗口。根身份、事务、工作状态、依赖含义、索引和恢复策略由 mcbtodo 管理。运行时票据只表达作业交付。进程重启后能查回的事实由持久化决议确定。
@@ -60,7 +62,7 @@ cargo xtask bench workspace-commit --samples 1
 
 [两日演练](../xtask/src/journeys/resident.rs)在隔离 HOME 从空库生成 12 次提交，核对共享正文、午夜边界、批次、重启、重试、撤回和独立重读。[进程测试](../apps/mcbtodo-daemon/tests/workspace_root.rs)检查并发写者、断开的客户端、跨根拒绝、滞后 65 笔和外部消费事务中途退出。[视图回归](../crates/application/src/workspace/tests.rs)在一次更新内部破坏第二个标题的旧索引，核对其他读者、下一次重建及原回执。另在临时工作区限制服务文件大小，触发 SQLite 错误 778，服务退出，CLI 返回 7。重开游标未动，原请求再提交两次和查回执的结果一致，只有一条完成事件。
 
-以下为 Linux aarch64、Rust stable 1.100.1、Btrfs、release 的合成数据。源码基线为 `a839eff` 加本地未提交更改。各组十次取中位数。测试没有模拟断电、存储硬件失效、长期历史裁剪或跨机复制。热态检查可以发现常见替换、WAL 缺失或不足头长度、异常回滚日志及外部 SQLite 提交。不能证明识别任意原地篡改或同一份历史整体回滚。
+以下为 P4.3 当时在 Linux aarch64、Rust stable 1.100.1、Btrfs、release 的合成数据。源码基线为 `a839eff` 加本地未提交更改。各组十次取中位数。该实现要求保留 WAL，尚未引入独立的决议确认记录。测试没有模拟断电、存储硬件失效、长期历史裁剪或跨机复制，不能证明识别任意原地篡改或同一份历史整体回滚。
 
 ### 用户能感受到的耗时
 

@@ -36,6 +36,10 @@ pub enum ProtocolError {
     FrameSize(u64),
     #[error("unsupported IPC protocol version: {0} (expected {PROTOCOL_VERSION})")]
     UnsupportedVersion(u16),
+    #[error(
+        "missing workspace credential for the running mcbtodo-daemon. Check that the service and client use the same installation (systemctl --user cat mcbtodo-daemon.service)"
+    )]
+    MissingDaemonCredential,
     #[error("invalid IPC views response: {0}")]
     InvalidViews(&'static str),
     #[error("workspace: {0}")]

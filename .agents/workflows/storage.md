@@ -8,7 +8,7 @@
 | --- | --- |
 | [User 与授权](../../docs/scope-shell.md) | `cargo xtask smoke shell`。撤销父授权时在 COMMIT 前后退出，核对派生权利、原回执和唯一提交。重建授权索引，不复制明文票据 |
 | [常驻单根](../../docs/workspace-resident.md) | `cargo xtask smoke resident`。实测提交后丢应答、错误游标、读者失败、窗口淘汰和跨日。检查结果未知时服务退出并能按原请求恢复 |
-| [单根 SQLite](../../docs/workspace-commit.md) | 目录描述符副本、替换 WAL、旧修订损坏、暂存后中断、提交后断管、同一请求重复送达。核对业务序号、实际写入与原回执 |
+| [单根 SQLite](../../docs/workspace-commit.md) | 目录描述符副本、活跃连接的 WAL 或共享内存替换、旧修订损坏、暂存后中断、提交后断管、同一请求重复送达。核对业务序号、实际写入与原回执 |
 | [业务批次](../../docs/vault-plans.md) | 第一次替换后和 SQLite 提交后分别中断，重复恢复只有一次追加。文件内容既不匹配原稿也不匹配目标稿时停止。拒绝被替换的事件库 |
 | [撤回](../../docs/resume.md)与[计划](../../docs/day-plans.md) | 重启后恢复到相同 UUID。过期预览、依赖回环和外部修改不能被覆盖。撤回保留事件历史 |
 | [监听](../../docs/vault-capture.md) | 丢事件、同数量重命名、恢复 mtime、目录替换、队列溢出、同版本读者跨写入。视图迟到或回执丢失不能重播写入 |
@@ -16,6 +16,13 @@
 | SQLite | 同一事务核对尝试身份、预算与状态。验证过期领取、版本不支持、热日志、WAL 提交、损坏历史及恢复后检查点。验证失败不污染原库 |
 
 可用 `cargo test --locked -p mcbtodo-vault` 和 `cargo test --locked -p mcbtodo-storage-sqlite` 验证所属层。见[故障注入](../../crates/vault/src/persistence/plan/publication/tests.rs)及[跨设备场景](sync.md)。
+
+### 单根的确认与重启
+
+- 用当前契约在临时 HOME 建空库。SQLite `COMMIT` 决定历史。`.mcb/confirmed` 记录向客户端确认的下界。无变化决议的业务游标不变，但回执位置与决议摘要必须推进。
+- 在提交前后、确认写入和同步后分别令子进程退出，重开查原请求并重复提交。检查一次事件、原始回执和撤权结果。进程退出不代表物理断电验证。
+- 将正常关闭、外部 `integrity_check`、合法 `wal_checkpoint(TRUNCATE)` 与直接截断、外部写入分开测试。移走未回写的已确认尾部、截到自洽旧前缀、遗漏无变化回执或删确认文件时，应拒绝回退。仅对隔离样本做破坏性试验。禁止以文件存在或 SQLite 自检通过代替链核对。
+- [存储测试](../../crates/storage-sqlite/src/workspace/tests.rs)和[单根测试](../../crates/vault/tests/workspace.rs)覆盖不同层。跨世代恢复再按 [sync](sync.md) 验证。不要将旧版的缺失 WAL 限制写成当前规则。
 
 ## 实施新标准时追加的验收
 

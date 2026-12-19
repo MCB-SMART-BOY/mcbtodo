@@ -35,6 +35,7 @@ const TEST_OPTIONS: runtime::RuntimeOptions = runtime::RuntimeOptions {
 
 #[derive(Parser)]
 #[command(
+    version,
     about = "Run the local mcbtodo workspace daemon",
     args_conflicts_with_subcommands = true
 )]
@@ -43,6 +44,10 @@ struct Args {
     #[cfg(target_os = "linux")]
     #[arg(long, value_name = "PATH")]
     vault: Option<std::path::PathBuf>,
+    /// Serve until the interactive client closes its control pipe.
+    #[cfg(target_os = "linux")]
+    #[arg(long, requires = "vault", hide = true)]
+    attached: bool,
     /// Override the Worker limit in config.toml (default: 1).
     #[arg(
         long,
@@ -90,6 +95,21 @@ impl Args {
     }
 }
 
+// A missing selection or a different on-disk contract needs a human decision.
+// A login service must not keep restarting against the same unusable root.
+#[cfg(target_os = "linux")]
+fn selected_root(
+    paths: &mcbtodo_platform::WorkspacePaths,
+    requested: Option<&std::path::Path>,
+) -> Result<Option<std::path::PathBuf>> {
+    let root = mcbtodo_vault::location::resolve(paths, requested)?;
+    if requested.is_some() || mcbtodo_vault::is_workspace(&root)? {
+        mcbtodo_vault::workspace::workspace_id(&root)?;
+        return Ok(Some(root));
+    }
+    Ok(None)
+}
+
 fn main() -> Result<()> {
     let args = Args::parse();
     #[cfg(target_os = "linux")]
@@ -98,18 +118,33 @@ fn main() -> Result<()> {
         match args.command {
             Some(Command::InstallService) => service::install(paths.home_dir()),
             None => {
-                let root = args.vault.clone().unwrap_or_else(|| paths.vault_root());
-                if args.vault.is_some() || mcbtodo_vault::is_workspace(&root)? {
+                let selected =
+                    selected_root(&paths, args.vault.as_deref()).unwrap_or_else(|error| {
+                        eprintln!(
+                            "mcbtodo-daemon: {error:#}. Check mcb doctor or mcbtodo-gui --choose."
+                        );
+                        std::process::exit(78);
+                    });
+                if let Some(root) = selected {
                     #[cfg(feature = "meros-graph")]
                     {
                         anyhow::ensure!(
                             args.worker_slots.is_none() && !args.managed_writes,
                             "worker and Markdown audit flags do not apply to SQLite workspaces"
                         );
-                        return workspace::run(&paths, &root);
+                        return workspace::run(&paths, &root, args.attached);
                     }
                     #[cfg(not(feature = "meros-graph"))]
-                    anyhow::bail!("SQLite workspaces require the meros-graph feature");
+                    anyhow::bail!(
+                        "SQLite workspace {} requires the meros-graph feature",
+                        root.display()
+                    );
+                }
+                if !paths.vault_root().try_exists()? && !paths.config_path().try_exists()? {
+                    eprintln!(
+                        "No workspace yet. Open mcbtodo-gui or run mcb workspace init NAME before starting the service."
+                    );
+                    return Ok(());
                 }
                 let options = args.runtime_options(&paths);
                 server::Server::open(paths, options)?.run()

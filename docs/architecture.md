@@ -1,8 +1,8 @@
 # mcbtodo 架构
 
-要改一个业务动作，先确认它操作哪类文档、谁持有写锁、哪个客户端需要刷新。以完成一个前置任务为例，用户关心完成事件是否已经保存、哪些工作可以开始，以及其他窗口看到的是否为同一批变化。这三个问题分别由 Vault、应用层和查询协议回答。
+[统一蓝图](blueprint-review.md)登记当前交付范围、仍在旧库的功能、原十二步场景和下一个用户目标。修改业务前先确定谁持有根、由谁裁决、哪些窗口需要刷新。完成一个前置时，用户要能核对完成事件、新解锁的工作和其他窗口看到的同一次决定。
 
-本文描述当前工作树。使用说明见[用户指南](../README.md)，实测范围见[验收记录](architecture-assessment.md)。[产品设计](design.md)和[早期边界讨论](archive/architecture.md)保留设计目标与历史取舍。
+本文描述当前开发树。[单根指南](workspace-desk.md)演示实际操作，[架构验收记录](architecture-assessment.md)记录 0.2.3 的历史环境。[产品设计](design.md)和[早期边界讨论](archive/architecture.md)保留设计目标与历史取舍。
 
 ## 哪些边界已经改变
 
@@ -10,7 +10,7 @@
 
 [单根工作台](workspace-desk.md)由 [Resident](../crates/application/src/workspace.rs) 统一裁决工作变更和计划。CLI 与 MCP 共享结构化编辑输入。TUI 与 GUI 共享[会话状态和命令](../crates/client/src/desk.rs)，各自处理绘制、输入、焦点和后台请求。根范围与子范围使用同一协议。Scope 决定操作上下文，连接能力和操作者身份分开考虑。[会话凭据](../crates/protocol/src/workspace/access.rs)绑定根和世代。[权限检查](../crates/application/src/workspace/access.rs)在 Meros 队列内进行，每次重新验证当前 User、会话、Scope 和授权路径。SQLite 保存授权事实，设备保存凭据和输入程序配置。[受信边界](scope-shell.md)仍局限于同一操作系统账户。
 
-下文的多客户端架构说明适用于 [Markdown 与事件库](storage-and-sync.md)。两条路径使用各自的库，单根拒绝 Markdown 操作和旧备份。[双引擎实验](vault-authority.md)仅保留在测试中。
+工作区计划的创建、采纳和撤回使用[相同的领域裁决](../crates/domain/src/workspace/plans.rs)和持久提交。工作区离线备份和恢复见[换机手册](migration.md)。下文的多客户端架构说明适用于 [Markdown 与事件库](storage-and-sync.md)，两种根分别启动，各自使用自己的备份格式。[双引擎实验](vault-authority.md)仅保留在测试中。
 
 ## 日常操作
 

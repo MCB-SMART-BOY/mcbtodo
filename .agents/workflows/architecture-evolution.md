@@ -1,6 +1,6 @@
 # 架构演进
 
-选择一个可以替换旧路径的场景，先核对[现状](../../docs/architecture.md)、[目标](../../docs/design.md)和[验收记录](../../docs/architecture-assessment.md)。按下表找依赖和验收入口。阶段号仅用于规划，完成情况逐项查证。
+先从[统一蓝图](../../docs/blueprint-review.md)选择一个能在同一根内走通并替换旧路径的业务场景，再核对[现状](../../docs/architecture.md)、[目标](../../docs/design.md)和[验收记录](../../docs/architecture-assessment.md)。按下表找依赖和验收入口。阶段号仅用于规划，完成情况逐项查证。
 
 | 顺序 | 变化和准入依据 |
 | --- | --- |

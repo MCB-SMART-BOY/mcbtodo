@@ -81,6 +81,8 @@ fn board() -> Ui {
     desk.plans.push(plan.summary());
     desk.plan = Some(plan);
     desk.messages.push(Message {
+        actor: None,
+        tools: vec![],
         user: false,
         text: "检查计划".into(),
     });
@@ -111,6 +113,132 @@ fn screen(ui: &Ui, w: u16, h: u16) -> String {
 }
 
 #[test]
+fn board_edits_only_submit_the_selected_field_and_do_not_invoke_chat() {
+    let mut ui = board();
+    key(&mut ui, Char('a'));
+    ui.handle(Event::Paste("/done".into()));
+    assert_eq!(key(&mut ui, Enter), Action::send("/add /done"));
+    key(&mut ui, Esc);
+    key(&mut ui, Char('e'));
+    assert!(ui.composer.as_ref().unwrap().replace);
+    key(&mut ui, End);
+    ui.handle(Event::Paste("初稿".into()));
+    assert_eq!(
+        key(&mut ui, Enter),
+        Action::send("/quick edit 整理资料初稿")
+    );
+    key(&mut ui, Esc);
+    key(&mut ui, Char('d'));
+    key(&mut ui, Char('-'));
+    assert_eq!(key(&mut ui, Enter), Action::send("/quick clear"));
+    key(&mut ui, Esc);
+    let mut x = KeyEvent::new(Char('x'), KeyModifiers::CONTROL);
+    assert_eq!(ui.handle(Event::Key(x)), Action::Draw);
+    x.kind = KeyEventKind::Repeat;
+    x.modifiers = KeyModifiers::NONE;
+    assert_eq!(ui.handle(Event::Key(x)), Action::Draw);
+    assert_eq!(key(&mut ui, Char('x')), Action::send("/done"));
+    assert_eq!(key(&mut ui, Char('u')), Action::Draw);
+    assert_eq!(key(&mut ui, PageUp), Action::send("/day 2026-12-18"));
+    assert_eq!(key(&mut ui, PageDown), Action::send("/day 2026-12-20"));
+    assert_eq!(key(&mut ui, Char('g')), Action::send("/day today"));
+}
+
+#[test]
+fn moving_prefills_only_times_that_round_trip_on_the_visible_day() {
+    let mut ui = board();
+    let row = &mut std::sync::Arc::make_mut(&mut ui.desk.view).rows[0];
+    row.item.block = Some(mcbtodo_domain::workspace::TimeBlock {
+        start: "2026-12-19T01:00:00Z".parse().unwrap(),
+        end: "2026-12-19T02:00:00Z".parse().unwrap(),
+    });
+    row.unscheduled = false;
+    ui.groups = ui.desk.group_indices();
+    key(&mut ui, Char('3'));
+    assert!(screen(&ui, 86, 18).contains("09:00–10:00"));
+    key(&mut ui, Char('m'));
+    assert_eq!(ui.composer.as_ref().unwrap().text, "09:00 10:00");
+    ui.handle(Event::Paste("11:00 12:00".into()));
+    assert_eq!(key(&mut ui, Enter), Action::send("/quick time 11:00 12:00"));
+    key(&mut ui, Esc);
+    std::sync::Arc::make_mut(&mut ui.desk.view).rows[0]
+        .item
+        .block
+        .as_mut()
+        .unwrap()
+        .end = "2026-12-19T02:00:01Z".parse().unwrap();
+    key(&mut ui, Char('m'));
+    assert!(ui.composer.as_ref().unwrap().text.is_empty());
+    assert_eq!(key(&mut ui, Enter), Action::Draw);
+}
+
+#[test]
+fn compact_workbench_shows_carryover_and_rejects_a_day_change_during_scheduling() {
+    let mut ui = board();
+    let row = &mut std::sync::Arc::make_mut(&mut ui.desk.view).rows[0];
+    row.item.block = Some(mcbtodo_domain::workspace::TimeBlock {
+        start: "2026-12-18T01:00:00Z".parse().unwrap(),
+        end: "2026-12-18T02:00:00Z".parse().unwrap(),
+    });
+    row.yesterday = true;
+    row.unscheduled = false;
+    let narrow = screen(&ui, 38, 12);
+    assert!(
+        narrow.contains("昨日未完") && narrow.contains("12-18 09:00–10:00"),
+        "{narrow}"
+    );
+    key(&mut ui, F(4));
+    assert!(screen(&ui, 36, 13).contains("n 取消安排"));
+    key(&mut ui, Esc);
+    assert_eq!(key(&mut ui, Char('n')), Action::send("/quick unschedule"));
+    key(&mut ui, Char('m'));
+    assert!(ui.composer.as_ref().unwrap().text.is_empty());
+    ui.handle(Event::Paste("10:00".into()));
+    key(&mut ui, Tab);
+    ui.handle(Event::Paste("11:00".into()));
+    assert_eq!(key(&mut ui, Enter), Action::send("/quick time 10:00 11:00"));
+    let mut desk = ui.desk.clone();
+    std::sync::Arc::make_mut(&mut desk.view).date = "2026-12-20".parse().unwrap();
+    ui.receive(Update {
+        feedback: None,
+        version: 1,
+        desk,
+        reply: None,
+        error: None,
+    });
+    assert_eq!(key(&mut ui, Enter), Action::Draw);
+    assert_eq!(key(&mut ui, Enter), Action::Draw);
+    assert!(screen(&ui, 40, 10).contains("日期已变化"));
+}
+
+#[test]
+fn offline_board_preserves_unsubmitted_input_and_never_replays_it() {
+    let mut ui = board();
+    ui.receive(Update {
+        feedback: None,
+        version: 1,
+        desk: ui.desk.clone(),
+        reply: None,
+        error: Some("断开".into()),
+    });
+    assert_eq!(key(&mut ui, Char('x')), Action::Draw);
+    key(&mut ui, Char('a'));
+    ui.handle(Event::Paste("周报".into()));
+    assert_eq!(key(&mut ui, Enter), Action::Draw);
+    assert!(screen(&ui, 40, 10).contains("F5 重连"));
+    assert_eq!(key(&mut ui, F(5)), Action::send(""));
+    ui.receive(Update {
+        feedback: None,
+        version: 2,
+        desk: ui.desk.clone(),
+        reply: Some(String::new()),
+        error: None,
+    });
+    assert!(screen(&ui, 34, 9).contains("周报"));
+    assert_eq!(key(&mut ui, Enter), Action::send("/add 周报"));
+}
+
+#[test]
 fn refresh_keeps_work_identity_and_does_not_send_a_stale_edit() {
     let mut ui = board();
     key(&mut ui, Down);
@@ -123,6 +251,7 @@ fn refresh_keeps_work_identity_and_does_not_send_a_stale_edit() {
     view.date = view.date.succ_opt().unwrap();
     view.rows[0].unscheduled = false;
     ui.receive(Update {
+        feedback: None,
         version: 1,
         desk,
         reply: None,
@@ -132,7 +261,7 @@ fn refresh_keeps_work_identity_and_does_not_send_a_stale_edit() {
     assert_eq!(ui.lane, 1);
     assert_eq!(key(&mut ui, Enter), Action::Draw);
     assert!(screen(&ui, 96, 26).contains("请核对目标"));
-    assert_eq!(key(&mut ui, Enter), Action::send("/edit 整理报告"));
+    assert_eq!(key(&mut ui, Enter), Action::send("/quick edit 整理报告"));
 }
 
 #[test]
@@ -147,6 +276,7 @@ fn sharing_shows_what_leaves_the_desk_and_refuses_a_retargeted_prompt() {
     view.cursor.seq += 1;
     view.rows[0].item.title = "已改为其他内容".into();
     ui.receive(Update {
+        feedback: None,
         version: 1,
         desk,
         reply: None,
@@ -161,13 +291,15 @@ fn sharing_shows_what_leaves_the_desk_and_refuses_a_retargeted_prompt() {
 #[test]
 fn external_changes_never_retarget_a_work_or_plan_edit() {
     let mut ui = board();
-    key(&mut ui, Char('x'));
-    assert!(screen(&ui, 88, 22).contains(&ui.focus().unwrap().to_string()));
+    key(&mut ui, Char('t'));
+    ui.handle(Event::Paste("10:00 11:00".into()));
+    assert!(screen(&ui, 88, 22).contains("安排时间 · 2026-12-19 · 整理资料"));
     let mut desk = ui.desk.clone();
     let view = std::sync::Arc::make_mut(&mut desk.view);
     view.cursor.seq += 1;
     view.rows.remove(0);
     ui.receive(Update {
+        feedback: None,
         version: 1,
         desk,
         reply: None,
@@ -184,6 +316,7 @@ fn external_changes_never_retarget_a_work_or_plan_edit() {
     let mut desk = ui.desk.clone();
     desk.plan.as_mut().unwrap().proof = "next".into();
     ui.receive(Update {
+        feedback: None,
         version: 2,
         desk,
         reply: None,
@@ -203,6 +336,7 @@ fn old_ui_generation_cannot_confirm_an_intervening_preview() {
     for body in ["/review", "/confirm"] {
         send.send(Request {
             version: 0,
+            transcript: true,
             focus: None,
             body: body.into(),
         })
@@ -215,6 +349,43 @@ fn old_ui_generation_cannot_confirm_an_intervening_preview() {
     assert!(preview.error.is_none() && preview.desk.confirm);
     assert!(stale.error.unwrap().contains("工作区已更新"));
     assert_eq!(stale.desk.plan, preview.desk.plan);
+}
+
+#[test]
+fn review_shows_selected_local_dependency_fork_and_join() {
+    let mut ui = board();
+    let plan = ui.desk.plan.as_mut().unwrap();
+    let template = plan.rows[0].clone();
+    plan.rows = [
+        ("test", vec!["@map", "@translate"]),
+        ("map", vec!["@read"]),
+        ("translate", vec!["@read"]),
+        ("read", vec![]),
+    ]
+    .into_iter()
+    .map(|(key, requires)| PlanRow {
+        id: Id::new_v4(),
+        title: key.into(),
+        selected: true,
+        edit: Edit::Create {
+            key: key.into(),
+            title: key.into(),
+            requires: requires.into_iter().map(str::to_owned).collect(),
+        },
+        ..template.clone()
+    })
+    .collect();
+    ui.detail = true;
+    let preview = screen(&ui, 100, 32);
+    for edge in [
+        "@read → @map、@translate",
+        "@map → @test",
+        "@translate → @test",
+    ] {
+        assert!(preview.contains(edge), "{edge} missing from {preview}");
+    }
+    ui.desk.plan.as_mut().unwrap().issues.push("cycle".into());
+    assert!(!screen(&ui, 100, 32).contains("@map → @test"));
 }
 
 #[test]
@@ -243,6 +414,7 @@ fn keyboard_review_only_confirms_after_preparing_the_selected_rows() {
     let mut desk = ui.desk.clone();
     desk.confirm = true;
     ui.receive(Update {
+        feedback: None,
         version: 1,
         desk,
         reply: Some("/review".into()),
@@ -285,6 +457,7 @@ fn resize_keeps_a_unicode_composer_and_paste_cannot_trigger_commands() {
         Action::send("晚些递交，还要处理几份文件。下一步")
     );
     ui.receive(Update {
+        feedback: None,
         version: 1,
         desk: ui.desk.clone(),
         reply: Some("输入".into()),
@@ -319,6 +492,7 @@ fn conversation_is_a_separate_page_with_a_retained_draft_and_plan_navigation() {
     let mut desk = ui.desk.clone();
     desk.send("尚未发送").unwrap();
     ui.receive(Update {
+        feedback: None,
         version: 1,
         desk,
         reply: Some("尚未发送".into()),
@@ -339,6 +513,7 @@ fn conversation_is_a_separate_page_with_a_retained_draft_and_plan_navigation() {
     let mut desk = ui.desk.clone();
     desk.send("/review").unwrap();
     ui.receive(Update {
+        feedback: None,
         version: 2,
         desk,
         reply: Some("/review".into()),
@@ -360,14 +535,14 @@ fn switching_scope_in_the_picker_preserves_separate_unsent_drafts() {
             home: None,
             name: "日常".into(),
             rev: 1,
-            project: false,
+            project: None,
         },
         Scope {
             id: child,
             home: Some(root),
             name: "会议".into(),
             rev: 1,
-            project: false,
+            project: None,
         },
     ];
     key(&mut ui, Char('c'));
@@ -386,6 +561,7 @@ fn switching_scope_in_the_picker_preserves_separate_unsent_drafts() {
     let mut root_view = ui.desk.clone();
     std::sync::Arc::make_mut(&mut child_view.view).rows.clear();
     ui.receive(Update {
+        feedback: None,
         version: 1,
         desk: child_view,
         reply: Some(cmd),
@@ -406,6 +582,7 @@ fn switching_scope_in_the_picker_preserves_separate_unsent_drafts() {
     assert_eq!(key(&mut ui, Enter), Action::send(&format!("/scope {root}")));
     root_view.scope = root;
     ui.receive(Update {
+        feedback: None,
         version: 2,
         desk: root_view,
         reply: Some(format!("/scope {root}")),
@@ -417,4 +594,64 @@ fn switching_scope_in_the_picker_preserves_separate_unsent_drafts() {
             && restored.contains("检查计划")
             && !restored.contains("会议的草稿")
     );
+}
+
+#[test]
+fn streamed_tools_repaint_before_a_durable_reply() {
+    let mut ui = board();
+    ui.open_chat();
+    let mut progress = Message {
+        user: false,
+        actor: Some("reader".into()),
+        text: "reader · 正在核对".into(),
+        tools: vec![mcbtodo_client::desk::Tool {
+            id: "item".into(),
+            name: "compare_due".into(),
+            status: "running".into(),
+            detail: "工作台日期".into(),
+        }],
+    };
+    assert!(ui.show_progress(Some(progress.clone())));
+    let pending = screen(&ui, 90, 24);
+    assert!(
+        pending.contains("运行中")
+            && pending.contains("compare_due")
+            && pending.contains("正在核对")
+    );
+    assert!(!ui.show_progress(Some(progress.clone())));
+    progress.tools[0].status = "completed".into();
+    progress.tools[0].detail = "今天截止".into();
+    assert!(ui.show_progress(Some(progress)));
+    let done = screen(&ui, 90, 24);
+    assert!(done.contains("已完成") && done.contains("今天截止") && !done.contains("运行中"));
+    assert!(ui.show_progress(None));
+    assert!(!screen(&ui, 90, 24).contains("compare_due"));
+}
+
+#[test]
+fn new_conversation_does_not_move_an_unsent_draft() {
+    let mut ui = board();
+    ui.open_chat();
+    ui.handle(Event::Paste("第一条输入".into()));
+    let first = ui.desk.conversation_id();
+    assert_eq!(
+        ui.handle(Event::Key(KeyEvent::new(Char('n'), KeyModifiers::CONTROL))),
+        Action::send("/chat-new")
+    );
+    let mut desk = ui.desk.clone();
+    for (i, body) in ["/chat-new".to_owned(), format!("/switch {first}")]
+        .into_iter()
+        .enumerate()
+    {
+        desk.send(&body).unwrap();
+        ui.receive(Update {
+            feedback: None,
+            version: i as u64 + 1,
+            desk: desk.clone(),
+            reply: Some(body),
+            error: None,
+        });
+        assert!(ui.chat);
+        assert_eq!(screen(&ui, 90, 24).contains("第一条输入"), i == 1);
+    }
 }

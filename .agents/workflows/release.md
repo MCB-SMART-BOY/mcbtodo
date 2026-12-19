@@ -8,6 +8,7 @@
 2. Linux 上运行 `cargo xtask release-check --sandbox`，核对解包后的四个程序、架构、systemd 单元、校验和及实际运行结果。按需执行 `cargo xtask source-archive`。记录源码包所用的准确标签。
 3. 用 `cargo xtask publish-plan` 查看 Cargo 依赖顺序。中途核对可用 `cargo xtask publish-plan --from NAME`。排除仓库自用的 xtask。预演时注明哪些依赖尚未公开。
 4. 用 `cargo xtask aur` 检查配方，具备环境时用 `cargo xtask aur --build` 构建。核对 AUR 与 Nix 使用的准确源码资产和摘要。
+5. Linux 桌面发行先运行 `cargo xtask smoke gui`。再对[实际安装包](../../distro/aur/README.md#local-checks)用独立用户环境演练全新安装、旧包升级和 Cargo 切换。确认菜单、CLI、Daemon、Worker 来自同一次构建。分别核对常驻和随界面启动的服务，先退出旧服务再切换根。验证诊断能识别旧服务占用和路径冲突。核对创建、排期、完成、重启和恢复后的工作记录。区分直接启动程序、菜单启动、服务重启和整机重启的证据。
 
 各项检查均不授予上传权限。已有明确授权时才用 `cargo publish --locked -p NAME` 发布对应包。GitHub Release、资产上传、AUR 与上游各自核对授权和最终可见结果，报告已公开版本与失败项。
 

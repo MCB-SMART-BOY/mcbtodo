@@ -241,6 +241,72 @@ fn plans(ws: &Workspace) -> Result<()> {
     t.quit()
 }
 
+fn single_items(ws: &Workspace) -> Result<()> {
+    ws.cli(&["workspace", "init", "工作安排"])?;
+    let mut service = ws.start()?;
+    let mut t = open(ws, &["--date", mcp::DATE], 108, 24)?;
+    t.step("", "按 a 添加第一项工作")?;
+    t.step("a核对清单\r", "已添加工作")?;
+    let first = ws.cli(&["show", "核对清单", "--ids"])?;
+    let first = first.trim();
+    let show = |id| ws.json(&["show", id]);
+    t.step("e校对报告\r", "已更新标题")?;
+    t.step("d2026-12-19\r", "已设置截止日期")?;
+    t.step("t09:00 10:00\r", "已更新安排")?;
+    let record = show(first)?;
+    let item = &record["rows"][0]["item"];
+    ensure!(
+        item["title"] == "校对报告"
+            && item["due"] == mcp::DATE
+            && item["block"]["start"] == "2026-12-19T09:00:00Z",
+        "direct edits lost the selected item"
+    );
+    t.step("m11:00 12:00\r", "11:00–12:00")?;
+    t.step("\x1b[6~", "昨日未完")?;
+    t.step("m09:00 10:00\r", "已更新安排")?;
+    ensure!(
+        show(first)?["rows"][0]["item"]["block"]["start"] == "2026-12-20T09:00:00Z",
+        "move did not use the displayed date"
+    );
+    t.step("n", "已取消排期")?;
+    ensure!(show(first)?["rows"][0]["item"]["block"].is_null());
+    t.step("u", "已撤回")?;
+    t.step("x", "已完成")?;
+    ensure!(show(first)?["rows"][0]["item"]["status"] == "completed");
+    t.step("u", "已撤回")?;
+    ensure!(show(first)?["rows"][0]["item"]["block"]["start"] == "2026-12-20T09:00:00Z");
+
+    t.step("a回访\r", "已添加工作")?;
+    let second = ws.cli(&["show", "回访", "--ids"])?;
+    let second = second.trim();
+    t.step("t09:30 10:30\r", "y 确认提交")?;
+    ensure!(
+        show(second)?["rows"][0]["item"]["block"].is_null(),
+        "conflict bypassed review"
+    );
+    t.step("y", "共享计划 · 已提交")?;
+    ensure!(
+        show(second)?["rows"][0]["item"]["block"]["start"] == "2026-12-20T09:30:00Z",
+        "review applied a different time"
+    );
+
+    t.step("\x1b", "时间轴")?;
+    t.step("a记录反馈", "记录反馈")?;
+    service.stop()?;
+    t.step("", "离线")?;
+    t.step("\x1b[15~", "Enter 添加")?;
+    ensure!(
+        ws.cli(&["next", "--ids"])?.lines().count() == 2,
+        "reconnect replayed input"
+    );
+    t.step("\r", "已添加工作")?;
+    ensure!(
+        ws.cli(&["next", "--ids"])?.lines().count() == 3,
+        "reconnected write missing"
+    );
+    t.quit()
+}
+
 fn scoped_chat(ws: &Workspace) -> Result<()> {
     use serde_json::json;
 
@@ -325,6 +391,18 @@ fn scoped_chat(ws: &Workspace) -> Result<()> {
 
 pub(crate) fn tui(bin_dir: &Path) -> Result<()> {
     let scratch = private_dir(Path::new("/tmp"))?;
+    let first = Workspace::new(bin_dir, &scratch.path().join("first"))?;
+    let mut terminal = open(&first, &[], 100, 28)?;
+    terminal.step("", "[y/N]")?;
+    ensure!(!first.paths.vault_root().exists());
+    terminal.step("y\r", "今日工作台")?;
+    terminal.quit()?;
+    ensure!(first.paths.vault_root().join(".mcb").is_dir());
+    ensure!(!first.paths.config_path().exists());
+    println!("TUI first launch passed");
+    single_items(&Workspace::new(bin_dir, &scratch.path().join("single"))?)
+        .context("SQLite TUI direct edits, conflicts and reconnect")?;
+    println!("SQLite TUI single-item day and restart passed");
     shell::interactive(
         &Workspace::new(bin_dir, &scratch.path().join("user"))?,
         |peer| {
@@ -332,7 +410,9 @@ pub(crate) fn tui(bin_dir: &Path) -> Result<()> {
             ui.step("", "当前工作 · 校对报告")?;
             ui.step("/agent writer\r", "已选择 writer")?;
             ui.step("/ask --focus rewrite\r", "建议改名")?;
-            ui.step("\x02", "今日工作台")?;
+            let board = ui.step("\x02", "无 write 权限")?;
+            ensure!(board.contains("今日工作台") && !board.contains("x 完成"));
+            ui.step("x", "不能直接创建或完成工作")?;
             ui.quit()
         },
     )

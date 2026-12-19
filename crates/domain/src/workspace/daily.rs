@@ -3,6 +3,97 @@
 use super::*;
 use chrono::{Datelike, Duration};
 
+/// Keep only the value owned by the edit. A creation additionally owns the
+/// exact outgoing dependency identities inserted with it.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Previous {
+    Absent {
+        home: Id,
+        dependencies: Vec<(Id, Id)>,
+    },
+    Title(String),
+    Due(Option<NaiveDate>),
+    Block(Option<TimeBlock>),
+    Inbox(bool),
+}
+
+impl State {
+    pub(super) fn direct_effect(
+        &self,
+        actions: &[Action],
+        changes: &[Change],
+    ) -> Option<access::Effect> {
+        let Change::Item(work) = changes.last()? else {
+            return None;
+        };
+        let previous = match actions {
+            [Action::Add { id, .. }, tail @ ..]
+                if tail.is_empty()
+                    || matches!(tail, [Action::Inbox { id: target, present: true }] if id == target) =>
+            {
+                let dependencies = changes
+                    .iter()
+                    .filter_map(|c| match c {
+                        Change::Relation(r) => Some((r.target, r.id)),
+                        _ => None,
+                    })
+                    .collect();
+                Previous::Absent {
+                    home: work.home,
+                    dependencies,
+                }
+            }
+            [Action::Edit { .. }] => Previous::Title(self.item(work.id)?.title.clone()),
+            [Action::Due { .. }] => Previous::Due(self.item(work.id)?.due),
+            [Action::Schedule { .. }] => Previous::Block(self.item(work.id)?.block),
+            [Action::Inbox { .. }] => Previous::Inbox(self.item(work.id)?.inbox),
+            _ => return None,
+        };
+        Some(access::Effect::Direct {
+            item: work.id,
+            revision: work.rev,
+            previous,
+        })
+    }
+
+    pub(super) fn undo_direct(
+        &self,
+        plan: &mut Plan,
+        id: Id,
+        revision: u64,
+        previous: &Previous,
+    ) -> Valid<()> {
+        check(
+            self.item(id).is_some_and(|w| w.rev == revision),
+            "work changed since commit",
+        )?;
+        let action = match previous {
+            Previous::Absent { home, dependencies } => {
+                let removals = self.facts.withdraw_creation(id, *home, dependencies)?;
+                self.edit(plan, &[], &BTreeMap::new(), removals)?;
+                plan.receipt.effect = Some(access::Effect::Withdrawn {
+                    item: id,
+                    home: *home,
+                    dependencies: dependencies.clone(),
+                });
+                return Ok(());
+            }
+            Previous::Title(title) => Action::Edit {
+                id,
+                title: title.clone(),
+            },
+            Previous::Due(due) => Action::Due { id, due: *due },
+            Previous::Block(block) => Action::Schedule { id, block: *block },
+            Previous::Inbox(present) => Action::Inbox {
+                id,
+                present: *present,
+            },
+        };
+        self.edit(plan, &[action], &BTreeMap::new(), vec![])
+    }
+}
+
 impl WorkItem {
     pub(super) fn executable(&self) -> bool {
         !self.inbox

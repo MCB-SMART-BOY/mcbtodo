@@ -56,6 +56,13 @@ impl Impact {
         let mut old = fresh.replaced.iter().peekable();
         for change in &fresh.changes {
             match change {
+                Change::RemovedItem(w) => {
+                    old.next_if(|p| p.id == w.id);
+                    impact.departures.push((w.home, w.id));
+                    impact.titles.push(w.id);
+                    impact.calendar.push(w.id);
+                    impact.readiness.push(w.id);
+                }
                 Change::Item(w) => {
                     let prior = old.next_if(|p| p.id == w.id);
                     if let Some(before) = prior
@@ -242,21 +249,75 @@ impl Resident {
         Ok(match command {
             Command::Admin(cmd) => self.admin(cmd)?,
             Command::Whoami => unreachable!("identity already returned"),
+            Command::Environment { timezone, date } => {
+                let id = scope.unwrap_or(self.workspace.head().root);
+                Reply::Environment(Box::new(self.environment(id, timezone.parse()?, date)?))
+            }
+            Command::Manage {
+                request_id,
+                base,
+                edit,
+            } => {
+                use mcbtodo_domain::workspace::Action::*;
+                let actions = match edit {
+                    Management::Batch(actions) => {
+                        ensure!(
+                            actions.iter().all(|a| matches!(
+                                a,
+                                Scope { .. }
+                                    | Project { .. }
+                                    | Collect { .. }
+                                    | Remove { .. }
+                                    | Move { .. }
+                                    | Put { .. }
+                                    | Link { .. }
+                            )),
+                            "expected structural scope edits"
+                        );
+                        actions
+                    }
+                    Management::RenameScope { id, name } => vec![RenameScope { id, name }],
+                    Management::Unlink { id } => vec![Unlink { id }],
+                };
+                Reply::Receipt(self.submit(&Request {
+                    request_id,
+                    base,
+                    actions,
+                })?)
+            }
+            Command::ScopeNotes => {
+                let id = scope.unwrap_or(self.workspace.head().root);
+                Reply::ScopeNotes(Box::new(self.scope_notes(id)?))
+            }
             Command::Scoped { .. } => anyhow::bail!("cannot nest scope operations"),
-            Command::Scopes => Reply::Scopes(self.directory()?),
+            Command::Scopes { on } => {
+                let mut rows = self.directory()?;
+                if let Some(day) = on {
+                    rows.retain(|s| s.project.is_some_and(|project| project.on(day)));
+                }
+                Reply::Scopes(rows)
+            }
             Command::Work(req) => {
                 let scope = scope.unwrap_or(self.workspace.head().root);
                 self.check_scope(scope, &req)?;
                 Reply::Receipt(self.submit(&req)?)
             }
+            Command::Daily {
+                request,
+                timezone,
+                preview,
+                confirm,
+            } => self.daily(scope, request, timezone.parse()?, preview, confirm)?,
             Command::Apply(req) => {
                 ensure!(
                     !req.actions.iter().any(|a| matches!(
                         a,
                         mcbtodo_domain::workspace::Action::RecordPlan { .. }
                             | mcbtodo_domain::workspace::Action::Access { .. }
+                            | mcbtodo_domain::workspace::Action::RenameScope { .. }
+                            | mcbtodo_domain::workspace::Action::Unlink { .. }
                     )),
-                    "use a reviewed plan"
+                    "use a reviewed plan or a management command"
                 );
                 Reply::Receipt(self.submit(&req)?)
             }
@@ -264,14 +325,16 @@ impl Resident {
                 Reply::Plan(self.planning_in(scope, timezone.parse()?, request)?)
             }
             Command::Board {
+                calendar,
                 timezone,
                 date,
                 since,
-            } => Reply::Board(Box::new(self.board_in(
+            } => Reply::Board(Box::new(self.board_projection(
                 scope,
                 timezone.parse()?,
                 date,
                 since,
+                calendar,
             )?)),
             Command::Head => Reply::Head(self.workspace.head().clone()),
             Command::Show => Reply::Show(self.workspace.snapshot()?),
@@ -313,6 +376,14 @@ impl Resident {
         })
     }
 
+    fn owns_receipt(&self, receipt: &Receipt) -> bool {
+        receipt
+            .actor
+            .as_ref()
+            .zip(self.actor.as_ref())
+            .is_some_and(|(old, current)| old.user == current.user && old.scope == current.scope)
+    }
+
     fn check_scope(&self, scope: Id, request: &Request) -> Result<()> {
         use mcbtodo_domain::workspace::Action::*;
         let state = self.workspace.current()?;
@@ -339,7 +410,28 @@ impl Resident {
                 Undo { commit } => {
                     request.actions.len() == 1
                         && self.workspace.by_commit(*commit)?.is_some_and(|r| {
-                            !r.completed.is_empty() && r.completed.iter().all(included)
+                            self.owns_receipt(&r)
+                                && match r.effect {
+                                    Some(mcbtodo_domain::workspace::access::Effect::Direct {
+                                        item,
+                                        previous,
+                                        ..
+                                    }) => {
+                                        included(&item)
+                                            && match previous {
+                                                mcbtodo_domain::workspace::Previous::Absent {
+                                                    dependencies,
+                                                    ..
+                                                } => {
+                                                    dependencies.iter().all(|(id, _)| included(id))
+                                                }
+                                                _ => true,
+                                            }
+                                    }
+                                    _ => {
+                                        !r.completed.is_empty() && r.completed.iter().all(included)
+                                    }
+                                }
                         })
                 }
                 _ => false,

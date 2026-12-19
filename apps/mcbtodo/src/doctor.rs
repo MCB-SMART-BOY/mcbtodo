@@ -98,28 +98,92 @@ pub(crate) fn run(
 }
 
 fn inspect(paths: &WorkspacePaths, location: VaultLocation) -> Report {
-    let (config, configured_timezone) = inspect_config(
-        paths,
-        location.timezone_override.is_some() || location.root_override.is_some(),
-    );
-    let timezone = location
-        .timezone_override
-        .or(configured_timezone)
-        .or_else(|| {
-            (location.root_override.is_some() && config.status == Status::Warning)
-                .then_some(AppConfig::default().timezone)
-        });
-    let vault_root = location.root_override.unwrap_or_else(|| paths.vault_root());
-    let state_dir = paths.state_dir();
-    let state = inspect_private_dir("state", &state_dir, false);
+    #[cfg(unix)]
+    let selected = mcbtodo_vault::location::resolve(paths, location.root_override.as_deref())
+        .and_then(|root| Ok((mcbtodo_vault::is_workspace(&root)?, root)));
+    #[cfg(not(unix))]
+    let selected: Result<_> = Ok((
+        false,
+        location
+            .root_override
+            .clone()
+            .unwrap_or_else(|| paths.vault_root()),
+    ));
+    let sqlite = !matches!(selected, Ok((false, _)));
+    let (config, configured_timezone) = if sqlite {
+        let config = |status, message| Check::new("config", status, &paths.config_path(), message);
+        match paths.workspace_timezone() {
+            Ok(zone) => (
+                config(Status::Ok, format!("Workspace timezone: {zone}")),
+                Some(zone),
+            ),
+            Err(error) => (config(Status::Error, format!("{error:#}")), None),
+        }
+    } else {
+        inspect_config(
+            paths,
+            location.timezone_override.is_some() || location.root_override.is_some(),
+        )
+    };
+    let timezone = location.timezone_override.or(configured_timezone);
+    let vault = match &selected {
+        #[cfg(unix)]
+        Ok((true, root)) => inspect_workspace(root),
+        Ok((_, root)) => inspect_vault(root, timezone),
+        Err(error) => Check::new(
+            "vault",
+            Status::Error,
+            &paths.state_dir(),
+            format!(
+                "{error}. Choose a root with `mcbtodo-gui --choose` or `mcb --vault PATH workspace use`."
+            ),
+        ),
+    };
+    let state = inspect_private_dir("state", &paths.state_dir(), sqlite);
     let daemon = inspect_daemon(&paths.socket_path(), state.status);
+    #[cfg(target_os = "linux")]
+    let daemon = match &selected {
+        Ok((true, root)) if daemon.status == Status::Ok => {
+            inspect_workspace_listener(paths, root, daemon)
+        }
+        _ => daemon,
+    };
     let mut checks = vec![
         config,
-        inspect_vault(&vault_root, timezone),
+        vault,
         state,
         inspect_private_dir("cache", &paths.cache_dir(), true),
         daemon,
     ];
+    if let Ok(cli) = std::env::current_exe() {
+        checks.push(Check::new(
+            "cli",
+            Status::Ok,
+            &cli,
+            concat!("mcbtodo ", env!("CARGO_PKG_VERSION")),
+        ));
+        #[cfg(target_os = "linux")]
+        if let (Some(directory), Some(path)) = (cli.parent(), std::env::var_os("PATH")) {
+            for (id, name) in [
+                ("mcb_path", "mcb"),
+                ("mcbtodo_path", "mcbtodo"),
+                ("daemon_path", "mcbtodo-daemon"),
+                ("worker_path", "mcbtodo-worker"),
+            ] {
+                let first = std::env::split_paths(&path)
+                    .map(|dir| dir.join(name))
+                    .find(|p| fs::metadata(p).is_ok_and(|m| m.is_file() && m.mode() & 0o111 != 0));
+                if let Some(exe) = first.and_then(|p| p.canonicalize().ok())
+                    && exe.parent() != Some(directory)
+                {
+                    checks.push(Check::new(id, Status::Warning, &exe,
+                        format!("PATH resolves {name} outside the CLI directory. Check `type -a {name}` before switching installations.")));
+                }
+            }
+        }
+    }
+    #[cfg(target_os = "linux")]
+    checks.push(inspect_service(paths));
     let hold = paths.automation_hold_path();
     if !matches!(fs::symlink_metadata(&hold), Err(e) if e.kind() == io::ErrorKind::NotFound) {
         checks.push(Check::new("automation", Status::Warning, &hold,
@@ -296,21 +360,56 @@ fn inspect_config(paths: &WorkspacePaths, allow_missing: bool) -> (Check, Option
             ),
             Some(config.timezone),
         ),
+        Ok(None) if allow_missing => (
+            check(Status::Warning, "Config is missing. This invocation can use a timezone without it".into()),
+            Some(AppConfig::default().timezone),
+        ),
         Ok(None) => (
-            if allow_missing {
-                check(
-                    Status::Warning,
-                    "Config is missing. This invocation can use a timezone without it".into(),
-                )
-            } else {
-                check(
-                    Status::Error,
-                    "Config is missing. Run `mcbtodo init` to create it".into(),
-                )
-            },
+            check(
+                Status::Error,
+                "Config is missing. Create a new SQLite workspace with `mcb workspace init NAME` or initialize Markdown settings with `mcb init`.".into(),
+            ),
             None,
         ),
         Err(error) => (check(Status::Error, format!("{error:#}")), None),
+    }
+}
+
+#[cfg(unix)]
+fn inspect_workspace(root: &Path) -> Check {
+    use mcbtodo_vault::{
+        BACKUP_MANIFEST,
+        workspace::{requires_upgrade, workspace_id},
+    };
+    let inspect = || -> Result<String> {
+        ensure!(
+            !root.join(BACKUP_MANIFEST).try_exists()?,
+            "Backup archive. Verify with `mcb backup --verify PATH` before restoring to a new root."
+        );
+        let id = match workspace_id(root) {
+            Ok(id) => id,
+            Err(_) if requires_upgrade(root)? => anyhow::bail!(
+                "Earlier SQLite format. Stop the old service and run `mcb upgrade SOURCE NEW_ROOT`."
+            ),
+            Err(error) => return Err(error),
+        };
+        let control = root.join(".mcb");
+        let directory = inspect_private_dir("workspace", &control, false);
+        ensure!(directory.status == Status::Ok, "{}", directory.message);
+        for file in ["workspace.sqlite3", "confirmed"] {
+            ensure!(
+                fs::symlink_metadata(control.join(file))
+                    .is_ok_and(|m| m.is_file() && m.nlink() == 1 && m.len() > 0),
+                "Missing or invalid .mcb/{file}. Preserve the directory and verify a backup."
+            );
+        }
+        Ok(format!(
+            "SQLite workspace {id}. Current manifest and required files present. Database contents were not opened."
+        ))
+    };
+    match inspect() {
+        Ok(message) => Check::new("vault", Status::Ok, root, message),
+        Err(error) => Check::new("vault", Status::Error, root, format!("{error:#}")),
     }
 }
 
@@ -359,7 +458,7 @@ fn inspect_private_dir(id: &'static str, path: &Path, optional: bool) -> Check {
         ),
         Err(error) if error.kind() == io::ErrorKind::NotFound && optional => (
             Status::Skipped,
-            "Cache directory has not been created".into(),
+            "Optional directory has not been created".into(),
         ),
         Err(error) if error.kind() == io::ErrorKind::NotFound => (
             Status::Warning,
@@ -373,6 +472,129 @@ fn inspect_private_dir(id: &'static str, path: &Path, optional: bool) -> Check {
 #[cfg(unix)]
 fn owned_by_us(metadata: &fs::Metadata) -> bool {
     metadata.uid() == rustix::process::geteuid().as_raw()
+}
+
+#[cfg(target_os = "linux")]
+fn inspect_service(paths: &WorkspacePaths) -> Check {
+    let user = std::env::var_os("XDG_CONFIG_HOME")
+        .map(std::path::PathBuf::from)
+        .filter(|path| path.is_absolute())
+        .unwrap_or_else(|| paths.home_dir().join(".config"))
+        .join("systemd/user/mcbtodo-daemon.service");
+    let system = Path::new("/usr/lib/systemd/user/mcbtodo-daemon.service");
+    let inspect = "Check the effective executable with `systemctl --user show mcbtodo-daemon.service -p FragmentPath -p ExecStart`.";
+    match fs::symlink_metadata(&user) {
+        Ok(_) if system.exists() => Check::new(
+            "systemd_unit",
+            Status::Warning,
+            &user,
+            format!("User unit takes precedence over the packaged unit. {inspect}"),
+        ),
+        Ok(_) => Check::new("systemd_unit", Status::Ok, &user, inspect),
+        Err(e) if e.kind() != io::ErrorKind::NotFound => {
+            Check::new("systemd_unit", Status::Warning, &user, e.to_string())
+        }
+        Err(_) if system.is_file() => Check::new("systemd_unit", Status::Ok, system, inspect),
+        Err(_) => Check::new(
+            "systemd_unit",
+            Status::Skipped,
+            &user,
+            "No standard unit found. Run `mcbtodo-daemon` directly or use `mcbtodo-daemon install-service`.",
+        ),
+    }
+}
+
+#[cfg(target_os = "linux")]
+fn inspect_workspace_listener(paths: &WorkspacePaths, root: &Path, mut check: Check) -> Check {
+    let credential = paths.socket_path().with_extension("owner");
+    if !fs::symlink_metadata(credential)
+        .is_ok_and(|m| m.is_file() && owned_by_us(&m) && m.mode() & 0o077 == 0 && m.len() == 64)
+    {
+        check.status = Status::Error;
+        check.message = "Missing or invalid workspace credential. Check for an older or Markdown daemon with `systemctl --user cat mcbtodo-daemon.service`.".into();
+    } else {
+        match running_workspace(paths, root) {
+            Some((exe, true)) => {
+                check.message = format!(
+                    "{} holds this workspace (passive check). Use `mcb workspace status` to test the connection.",
+                    exe.display()
+                )
+            }
+            Some((exe, false)) => {
+                check.status = Status::Error;
+                check.message = format!(
+                    "{} runs against a different workspace. Check the selected path and active service before switching.",
+                    exe.display()
+                );
+            }
+            None => {
+                check.status = Status::Warning;
+                check.message = "Listener found, workspace ownership not verified. Check `mcb workspace status`.".into();
+            }
+        }
+    }
+    check
+}
+
+#[cfg(target_os = "linux")]
+fn running_workspace(paths: &WorkspacePaths, root: &Path) -> Option<(std::path::PathBuf, bool)> {
+    // No IPC, database access or lock acquisition. The kernel lock list can
+    // report a different device for subvolumes, so verify both open files
+    // by their actual device and inode before attributing the workspace.
+    let fingerprint = |m: &fs::Metadata| (m.dev(), m.ino());
+    let lock = fs::symlink_metadata(paths.daemon_lock_path()).ok()?;
+    let control = fs::symlink_metadata(root.join(".mcb")).ok()?;
+    let locks = fs::read_to_string("/proc/locks").ok()?;
+    for line in locks.lines() {
+        let mut fields = line.split_ascii_whitespace().skip(1);
+        if fields.by_ref().take(3).ne(["FLOCK", "ADVISORY", "WRITE"]) {
+            continue;
+        }
+        let pid: u32 = fields.next()?.parse().ok()?;
+        if fields.next()?.rsplit(':').next()?.parse::<u64>().ok()? != lock.ino() {
+            continue;
+        }
+        let proc = std::path::PathBuf::from(format!("/proc/{pid}"));
+        let Ok(fds) = fs::read_dir(proc.join("fd")) else {
+            continue;
+        };
+        let mut daemon = false;
+        let mut workspace = None;
+        for entry in fds.flatten() {
+            let fd = entry.path();
+            let Ok(meta) = fs::metadata(&fd) else {
+                continue;
+            };
+            let state_lock = fingerprint(&meta) == fingerprint(&lock);
+            if !state_lock
+                && !(meta.is_dir() && fs::read_link(&fd).is_ok_and(|path| path.ends_with(".mcb")))
+            {
+                continue;
+            }
+            // Opening a control directory for inspection is not ownership.
+            let info = fs::read_to_string(proc.join("fdinfo").join(entry.file_name())).ok()?;
+            if !info.lines().any(|line| {
+                line.starts_with("lock:")
+                    && line
+                        .split_ascii_whitespace()
+                        .skip(2)
+                        .take(3)
+                        .eq(["FLOCK", "ADVISORY", "WRITE"])
+            }) {
+                continue;
+            }
+            if state_lock {
+                daemon = true;
+            } else {
+                workspace =
+                    Some(workspace.unwrap_or(false) || fingerprint(&meta) == fingerprint(&control));
+            }
+        }
+        if daemon {
+            return Some((fs::read_link(proc.join("exe")).ok()?, workspace?));
+        }
+    }
+    None
 }
 
 #[cfg(target_os = "linux")]

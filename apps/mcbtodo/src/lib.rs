@@ -50,7 +50,7 @@ use mcbtodo_vault::Vault;
 #[derive(Parser)]
 #[command(version, about = "Local calendar and task workspace")]
 struct Options<C: Subcommand> {
-    /// Select a Vault path. Defaults to ~/.mcbtodo/vault.
+    /// Select a Vault path. Defaults to the selected workspace or ~/.mcbtodo/vault.
     #[arg(long, global = true, value_name = "PATH")]
     vault: Option<PathBuf>,
     /// Override the configured IANA display timezone for this invocation.
@@ -62,7 +62,7 @@ struct Options<C: Subcommand> {
     /// Do not prompt (daily commands only).
     #[arg(long, global = true)]
     no_input: bool,
-    /// Print the exact JSON request for workspace apply, without writing (SQLite only).
+    /// Print raw SQLite input for workspace apply. Use --preview to check conflicts.
     #[arg(long, global = true)]
     prepare: bool,
     #[command(subcommand)]
@@ -119,7 +119,7 @@ enum Command {
     },
     /// Diagnose workspace paths, the Vault, and the daemon socket without changing state.
     #[command(
-        after_help = "The Linux daemon check looks for a listening socket without connecting. \
+        after_help = "Checks paths, workspace metadata and the service without connecting or starting programs. \
         A stopped daemon and missing optional prerequisites do not affect the exit status."
     )]
     Doctor {
@@ -135,7 +135,7 @@ enum Command {
     /// Manage the SQLite root at the default path or --vault PATH. JSON output.
     #[cfg(unix)]
     #[command(
-        after_help = "Use --prepare on a write to save the exact JSON request. Submit or retry it with workspace apply < request.json. The running daemon must own the selected root. Without a daemon, the command takes the exclusive owner lock."
+        after_help = "Use --prepare on a write to save the exact JSON request. Inspect it before workspace apply < request.json. This low-level submission does not prompt or review calendar overlaps. For daily edits use --preview and --confirm. The running daemon must own the selected root. Without a daemon, the command takes the exclusive owner lock."
     )]
     Workspace {
         #[command(subcommand)]
@@ -246,7 +246,10 @@ enum Command {
         #[command(subcommand)]
         command: projection_cli::Command,
     },
-    /// Back up the configured workspace while mcbtodo-daemon is stopped.
+    /// Back up a stopped SQLite root (--vault or default) or the default Markdown home.
+    #[command(
+        after_help = "Use a new private destination outside the source. SQLite backups include committed history and resources, exclude device credentials, and print snapshot metadata as JSON. Backups are unencrypted. Use backup --verify PATH to check a backup without installing it."
+    )]
     Backup {
         /// Trial-restore an existing backup without installing it.
         #[arg(long)]
@@ -264,11 +267,19 @@ enum Command {
         #[command(subcommand)]
         command: logical_sync_cli::Command,
     },
-    /// Restore a backup into a new home directory.
+    /// Restore a backup into a new SQLite root or a new Markdown home.
+    #[command(
+        after_help = "For SQLite, DESTINATION is a new root directory. Retire the old writer before switching. Restore keeps the workspace identity, starts a new epoch, closes sessions and revokes grants. It prints the original snapshot and the restored head as JSON. For Markdown, DESTINATION is a new HOME directory."
+    )]
     Restore {
         source: PathBuf,
-        destination_home: PathBuf,
+        destination: PathBuf,
     },
+    /// Convert a stopped, released SQLite workspace into a new root directory.
+    #[command(
+        after_help = "Stop the source daemon and external writers first. Keep the original SQLite database and matching WAL together. The source is preserved. Use a new directory outside it. Upgrade keeps object and event IDs, rebinds history to the new contract, starts a new epoch, closes sessions and revokes grants. Inspect the new root before switching writers."
+    )]
+    Upgrade { source: PathBuf, new_root: PathBuf },
 }
 
 #[derive(Subcommand)]
@@ -299,6 +310,9 @@ enum McpCommand {
         /// Allow direct, non-administrative work requests in the selected SQLite scope.
         #[arg(long, conflicts_with = "allow_daily_writes")]
         allow_work_changes: bool,
+        /// Expose directly linked Markdown notes in this SQLite Scope.
+        #[arg(long, conflicts_with = "allow_daily_writes")]
+        allow_scope_notes: bool,
         /// Allow direct daily writes to a Markdown Vault.
         #[arg(long)]
         allow_daily_writes: bool,
@@ -402,7 +416,7 @@ fn run(cli: Cli) -> Result<()> {
     if let Command::Shell(Deferred(action)) = command {
         ensure!(!cli.prepare, "--prepare requires a business change");
         let paths = WorkspacePaths::discover()?;
-        let root = cli.vault.unwrap_or_else(|| paths.vault_root());
+        let root = mcbtodo_vault::location::resolve(&paths, cli.vault.as_deref())?;
         return shell::run(&paths, root, cli.timezone, cli.work_scope, action);
     }
     #[cfg(unix)]
@@ -416,7 +430,7 @@ fn run(cli: Cli) -> Result<()> {
             "workspace administration is root-wide, omit --scope"
         );
         let paths = WorkspacePaths::discover()?;
-        let root = cli.vault.unwrap_or_else(|| paths.vault_root());
+        let root = mcbtodo_vault::location::resolve(&paths, cli.vault.as_deref())?;
         return workspace_cli::run(&paths, root, action, cli.prepare);
     }
     ensure!(!cli.prepare, "--prepare requires a SQLite business change");
@@ -430,13 +444,45 @@ fn run(cli: Cli) -> Result<()> {
     if !matches!(
         command,
         Command::Init
+            | Command::Doctor { .. }
             | Command::Backup { .. }
             | Command::Restore { .. }
+            | Command::Upgrade { .. }
             | Command::ResumeAutomation { .. }
             | Command::SavedView { .. }
     ) {
         let paths = WorkspacePaths::discover()?;
-        let root = cli.vault.clone().unwrap_or_else(|| paths.vault_root());
+        let root = mcbtodo_vault::location::resolve(&paths, cli.vault.as_deref())?;
+        #[cfg(target_os = "linux")]
+        if matches!(command, Command::Tui { chat: false, .. })
+            && cli.vault.is_none()
+            && cli.work_scope.is_none()
+            && std::env::var_os("MCB_SESSION").is_none()
+            && io::stdin().is_terminal()
+            && io::stdout().is_terminal()
+            && !paths.config_path().try_exists()?
+            && !root.try_exists()?
+        {
+            use io::Write;
+            eprint!("在 {} 创建工作区「我的工作」？[y/N] ", root.display());
+            io::stderr().flush()?;
+            let mut answer = String::new();
+            io::stdin().read_line(&mut answer)?;
+            if !matches!(
+                answer.trim().to_ascii_lowercase().as_str(),
+                "y" | "yes" | "是"
+            ) {
+                return Ok(());
+            }
+            workspace_cli::run(
+                &paths,
+                root.clone(),
+                workspace_cli::Command::Init {
+                    name: "我的工作".into(),
+                },
+                false,
+            )?;
+        }
         if mcbtodo_vault::is_workspace(&root)? {
             if implicit_output {
                 return daily::workspace::execute(
@@ -458,6 +504,7 @@ fn run(cli: Cli) -> Result<()> {
                         allow_daily_writes,
                         allow_plan_decisions,
                         allow_work_changes,
+                        allow_scope_notes,
                     },
             } = command
             {
@@ -472,10 +519,18 @@ fn run(cli: Cli) -> Result<()> {
                     allow_plan_decisions,
                     cli.work_scope,
                     allow_work_changes,
+                    allow_scope_notes,
                 );
             }
             if let Command::Tui { date, chat, .. } = command {
-                let desk = mcbtodo_client::desk::Desk::open_in(
+                let open = mcbtodo_client::desk::Desk::open_in;
+                #[cfg(target_os = "linux")]
+                let open = if io::stdin().is_terminal() && io::stdout().is_terminal() {
+                    mcbtodo_client::desk::Desk::interactive
+                } else {
+                    open
+                };
+                let desk = open(
                     &paths,
                     root,
                     workspace_cli::timezone(&paths, cli.timezone)?,
@@ -514,44 +569,43 @@ fn run(cli: Cli) -> Result<()> {
             mcbtodo_vault::require_markdown(&root)?;
         }
     }
-    ensure!(
-        std::env::var_os("MCB_SESSION").is_none(),
-        "MCB_SESSION requires a SQLite workspace command"
-    );
-    ensure!(
-        cli.work_scope.is_none(),
-        "--scope requires a SQLite daily command or interactive session"
-    );
     if matches!(
         command,
-        Command::Backup { .. } | Command::Restore { .. } | Command::ResumeAutomation { .. }
+        Command::Backup { .. }
+            | Command::Restore { .. }
+            | Command::Upgrade { .. }
+            | Command::ResumeAutomation { .. }
     ) {
         ensure!(
-            cli.vault.is_none() && cli.timezone.is_none(),
-            "workspace operations do not accept --vault or --timezone"
+            cli.work_scope.is_none() && std::env::var_os("MCB_SESSION").is_none(),
+            "workspace owner required for backup, restore, upgrade and resume-automation"
+        );
+        ensure!(
+            cli.timezone.is_none(),
+            "backup, restore, upgrade and resume-automation do not accept --timezone"
+        );
+        ensure!(
+            cli.vault.is_none() || matches!(command, Command::Backup { verify: false, .. }),
+            "use --vault only to select a SQLite root when creating a backup"
         );
         match command {
             Command::Backup { verify: true, path } => {
-                backup::verify(&path)?;
-                println!("Verified backup by trial restore from {}", path.display());
+                backup::restore_or_verify(&path, None)?;
             }
             Command::Backup {
                 verify: false,
                 path,
             } => {
-                backup::backup(&WorkspacePaths::discover()?, &path)?;
-                println!("Backed up default workspace to {}", path.display());
-                eprintln!("Private, unencrypted backup. Keep external Vaults separately.");
+                backup::create(&WorkspacePaths::discover()?, cli.vault.as_deref(), &path)?;
             }
             Command::Restore {
                 source,
-                destination_home,
+                destination,
             } => {
-                backup::restore(&source, &destination_home)?;
-                println!("Restored workspace to {}", destination_home.display());
-                eprintln!(
-                    "Automation paused. Review pending work, schedules and any .mcbtodo/state/restore-review/ settings. Reauthorize scripts locally. With the restored daemon stopped, run mcb resume-automation --confirm."
-                );
+                backup::restore_or_verify(&source, Some(&destination))?;
+            }
+            Command::Upgrade { source, new_root } => {
+                backup::upgrade(&source, &new_root)?;
             }
             Command::ResumeAutomation { confirm: true } => {
                 backup::resume_automation(&WorkspacePaths::discover()?)?;
@@ -563,6 +617,14 @@ fn run(cli: Cli) -> Result<()> {
         }
         return Ok(());
     }
+    ensure!(
+        std::env::var_os("MCB_SESSION").is_none(),
+        "MCB_SESSION requires a SQLite workspace command"
+    );
+    ensure!(
+        cli.work_scope.is_none(),
+        "--scope requires a SQLite daily command or interactive session"
+    );
     let location = VaultLocation {
         root_override: cli.vault,
         timezone_override: cli.timezone,
@@ -651,12 +713,13 @@ fn run(cli: Cli) -> Result<()> {
                     allow_daily_writes,
                     allow_plan_decisions,
                     allow_work_changes,
+                    allow_scope_notes,
                 },
         } => {
             let (root, timezone) = location.resolve(&paths)?;
             ensure!(
-                !allow_plan_decisions && !allow_work_changes,
-                "--allow-plan-decisions and --allow-work-changes require a SQLite workspace"
+                !allow_plan_decisions && !allow_work_changes && !allow_scope_notes,
+                "--allow-plan-decisions, --allow-work-changes and --allow-scope-notes require a SQLite workspace"
             );
             mcp::serve(&root, timezone, &paths, allow_daily_writes)?;
         }
@@ -850,6 +913,7 @@ fn run(cli: Cli) -> Result<()> {
         Command::Daily(_)
         | Command::Doctor { .. }
         | Command::Restore { .. }
+        | Command::Upgrade { .. }
         | Command::Backup { .. }
         | Command::ResumeAutomation { .. } => {
             unreachable!("handled above")

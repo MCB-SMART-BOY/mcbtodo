@@ -44,6 +44,8 @@ pub(crate) fn execute(
     }
     let mut session = Session {
         prepare,
+        preview: false,
+        confirm: None,
         client: Client::new(paths, root, false).in_scope(scope),
         zone: timezone(paths, zone)?,
     };
@@ -59,8 +61,12 @@ pub(crate) fn execute(
             target,
             revision,
             format,
+            preview,
+            confirm,
             ..
         }) => {
+            session.preview = preview;
+            session.confirm = confirm;
             let targets = inputs(target)?;
             if targets.is_empty() {
                 return Ok(());
@@ -84,6 +90,8 @@ pub(crate) fn calendar(
         client,
         zone,
         prepare: false,
+        preview: false,
+        confirm: None,
     }
     .list(
         Query::Calendar { through },
@@ -116,6 +124,8 @@ pub(crate) fn inputs(target: Option<String>) -> Result<Vec<String>> {
 
 struct Session {
     prepare: bool,
+    preview: bool,
+    confirm: Option<String>,
     client: Client,
     zone: Tz,
 }
@@ -293,6 +303,10 @@ impl Session {
             actions,
         };
         if self.prepare {
+            ensure!(
+                !self.preview && self.confirm.is_none(),
+                "choose --prepare or --preview/--confirm"
+            );
             drop(self);
             ensure!(
                 !format.ids && !format.plain,
@@ -300,7 +314,41 @@ impl Session {
             );
             return json(out, &request);
         }
-        let receipt = self.client.apply(request)?;
+        let receipt = match self
+            .client
+            .submit(request, Some((self.zone, self.preview, self.confirm)))?
+        {
+            Reply::Receipt(receipt) => receipt,
+            Reply::Review(review) => {
+                if format.json {
+                    json(out, &review)?;
+                } else if !format.ids {
+                    writeln!(out, "Review · no changes saved")?;
+                    for change in &review.changes {
+                        writeln!(out, "  {change}")?;
+                    }
+                    for conflict in &review.conflicts {
+                        writeln!(out, "  Conflict: {conflict}")?;
+                    }
+                    writeln!(
+                        out,
+                        "Repeat the same command without --preview and add --confirm {}",
+                        review.proof
+                    )?;
+                }
+                out.flush()?;
+                ensure!(
+                    !format.ids,
+                    "review required. Omit --ids to see the changes"
+                );
+                ensure!(
+                    self.preview,
+                    "review required. No changes saved. Repeat with --confirm after checking the preview"
+                );
+                return Ok(());
+            }
+            _ => bail!("expected receipt or review"),
+        };
         let key = receipt.request_id;
         let deliver = || -> Result<()> {
             if format.json {
@@ -515,16 +563,19 @@ impl Session {
                 work,
                 preview,
                 proof,
+                confirm,
                 format,
             } => {
                 ensure!(
-                    !preview && proof.is_none(),
-                    "SQLite undo requires a completion commit UUID, without --proof or --preview"
+                    proof.is_none(),
+                    "SQLite undo uses --confirm with the proof from --preview"
                 );
+                self.preview = preview;
+                self.confirm = confirm;
                 let commit = work
                     .target
                     .parse()
-                    .context("expected completion commit UUID from done --json")?;
+                    .context("expected a commit UUID from the saved work receipt")?;
                 let (base, _) = self.resolve(vec![], work.revision.as_deref())?;
                 (base, Change::Undo { commit }, None, format)
             }
@@ -620,7 +671,8 @@ impl Session {
                 end: span.end_utc(),
             }),
         };
-        self.prepare |= block.preview;
+        self.preview = block.preview;
+        self.confirm = block.confirm;
         self.save(base, vec![action], Some(item.id), block.format, out)
     }
 }

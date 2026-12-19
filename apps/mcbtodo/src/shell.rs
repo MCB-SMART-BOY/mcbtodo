@@ -23,6 +23,8 @@ use std::{
 pub(super) enum Commands {
     /// Show the active User, session, Scope and current grants.
     Whoami,
+    /// Show the current Scope's directly linked Markdown descriptions as JSON.
+    Notes,
     /// Manage workspace identities. A User may work through any input.
     User {
         #[command(subcommand)]
@@ -36,7 +38,7 @@ pub(super) enum Commands {
     /// Issue one grant. Delegation requires one covering --via grant.
     Grant {
         user: Id,
-        #[arg(long, value_name = "read,draft,decide,write,delegate")]
+        #[arg(long, value_name = "read,notes,draft,decide,write,delegate")]
         rights: String,
         #[arg(long)]
         via: Option<Id>,
@@ -127,17 +129,19 @@ pub(super) fn run(
     cmd: Commands,
 ) -> Result<()> {
     if let Commands::Shell { date } = cmd {
-        return interact(Desk::open_in(
-            paths,
-            root,
-            timezone(paths, zone)?,
-            date,
-            scope,
-        )?);
+        let open = Desk::open_in;
+        #[cfg(target_os = "linux")]
+        let open = if io::stdin().is_terminal() && io::stdout().is_terminal() {
+            Desk::interactive
+        } else {
+            open
+        };
+        return interact(open(paths, root, timezone(paths, zone)?, date, scope)?);
     }
     let mut client = Client::new(paths, root.clone(), false).in_scope(scope);
     let answer = match cmd {
         Commands::Whoami => client.call(Command::Whoami)?,
+        Commands::Notes => client.call(Command::ScopeNotes)?,
         Commands::Session {
             command: Sessions::Open { user, out },
         } => open(&mut client, &root, user, &out)?,
@@ -171,6 +175,7 @@ pub(super) fn run(
     };
     match answer {
         Reply::Identity(i) => emit(i),
+        Reply::ScopeNotes(n) => emit(n),
         Reply::User(u) => emit(u),
         Reply::Users(u) => emit(u),
         Reply::Grant(g) => emit(g),

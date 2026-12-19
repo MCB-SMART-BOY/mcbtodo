@@ -138,6 +138,16 @@ impl Session {
         cmd.args(["mcp", "serve", "--allow-plan-decisions"]);
         Self::spawn(cmd, Protocol::Metadata)
     }
+    pub(super) fn project_planner(ws: &Workspace) -> Result<Self> {
+        let mut cmd = ws.command("mcb");
+        cmd.args([
+            "mcp",
+            "serve",
+            "--allow-plan-decisions",
+            "--allow-scope-notes",
+        ]);
+        Self::spawn(cmd, Protocol::Metadata)
+    }
 
     pub(super) fn scoped(ws: &Workspace, scope: &str, work_changes: bool) -> Result<Self> {
         let mut cmd = ws.command("mcb");

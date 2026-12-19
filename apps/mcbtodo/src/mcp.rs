@@ -34,6 +34,7 @@ pub(crate) fn serve_workspace(
     allow_plan_decisions: bool,
     scope: Option<mcbtodo_domain::Id>,
     allow_work_changes: bool,
+    allow_scope_notes: bool,
 ) -> Result<()> {
     let root = vault_path
         .canonicalize()
@@ -44,6 +45,7 @@ pub(crate) fn serve_workspace(
         allow_plan_decisions,
         scope,
         allow_work_changes,
+        allow_scope_notes,
     )?;
     Server {
         session: Session::Fresh,

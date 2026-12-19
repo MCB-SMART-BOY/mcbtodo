@@ -90,7 +90,7 @@ pub(super) enum Action {
     Why(Target),
     /// Complete one work unit or a batch and list the newly unlocked work.
     #[command(
-        after_help = "Examples: mcb done \"Review notes\" --ids | mcb show --stdin\n          mcb done --stdin --json < reviewed-ids.txt\nThe daemon resolves targets together and completes prerequisites first.\nSQLite completes in dependency order. --ids lists only newly unlocked work outside the batch.\nFor SQLite, --revision is cursor.digest from show --json."
+        after_help = "Examples: mcb done \"Review notes\" --ids | mcb show --stdin\n          mcb done --stdin --preview --json < ids.txt\n          mcb done --stdin --confirm PROOF < ids.txt\nSQLite batches require confirmation and complete prerequisites first. --ids lists only newly unlocked work outside the batch.\nFor SQLite, --revision is cursor.digest from show --json."
     )]
     Done(done::Completion),
 }
@@ -263,7 +263,8 @@ fn execute(
     let paths = WorkspacePaths::discover().map_err(|err| Failure(1, err.to_string()))?;
     #[cfg(unix)]
     {
-        let path = root.clone().unwrap_or_else(|| paths.vault_root());
+        let path =
+            mcbtodo_vault::location::resolve(&paths, root.as_deref()).map_err(workspace_failure)?;
         if mcbtodo_vault::is_workspace(&path).map_err(|err| Failure(1, err.to_string()))? {
             if !prepare && let Action::Plan { command, format } = action {
                 let zone = crate::workspace_cli::timezone(&paths, timezone)

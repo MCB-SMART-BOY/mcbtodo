@@ -29,6 +29,7 @@ impl Pending {
 }
 
 pub(super) trait Index: Default {
+    fn remove(&mut self, id: Id) -> Result<()>;
     fn refresh(&mut self, state: &State, item: &WorkItem) -> Result<()>;
 }
 
@@ -79,8 +80,10 @@ impl<T: Index> Subscriber<T> {
         {
             pending.compact();
             for &id in &pending.ids {
-                self.index
-                    .refresh(state, state.item(id).context("missing affected work")?)?;
+                match state.item(id) {
+                    Some(w) => self.index.refresh(state, w)?,
+                    None => self.index.remove(id)?,
+                }
             }
             progress.batches += head.seq - progress.cursor.seq;
             progress.refreshed_items += pending.ids.len() as u64;
@@ -115,14 +118,19 @@ pub(super) struct Titles {
 }
 
 impl Index for Titles {
-    fn refresh(&mut self, _: &State, w: &WorkItem) -> Result<()> {
-        if let Some(old) = self.previous.insert(w.id, w.title.clone()) {
+    fn remove(&mut self, id: Id) -> Result<()> {
+        if let Some(old) = self.previous.remove(&id) {
             let prior = self.names.get_mut(&old).context("missing title index")?;
-            ensure!(prior.remove(&w.id), "missing title association");
+            ensure!(prior.remove(&id), "missing title association");
             if prior.is_empty() {
                 self.names.remove(&old);
             }
         }
+        Ok(())
+    }
+    fn refresh(&mut self, _: &State, w: &WorkItem) -> Result<()> {
+        self.remove(w.id)?;
+        self.previous.insert(w.id, w.title.clone());
         self.names.entry(w.title.clone()).or_default().insert(w.id);
         Ok(())
     }
@@ -177,10 +185,14 @@ pub(super) struct Readiness {
     ready: BTreeMap<Id, Order>,
 }
 impl Index for Readiness {
-    fn refresh(&mut self, state: &State, w: &WorkItem) -> Result<()> {
-        if let Some(key) = self.ready.remove(&w.id) {
-            ensure!(self.next.remove(&(key, w.id)), "missing ready work");
+    fn remove(&mut self, id: Id) -> Result<()> {
+        if let Some(key) = self.ready.remove(&id) {
+            ensure!(self.next.remove(&(key, id)), "missing ready work");
         }
+        Ok(())
+    }
+    fn refresh(&mut self, state: &State, w: &WorkItem) -> Result<()> {
+        self.remove(w.id)?;
         if state.ready(w.id) {
             let key = (w.due.is_none(), w.due, w.title.clone());
             self.next.insert((key.clone(), w.id));
@@ -279,6 +291,12 @@ impl Calendar {
     }
 }
 impl Index for Calendar {
+    fn remove(&mut self, id: Id) -> Result<()> {
+        if let Some(old) = self.slots.remove(&id) {
+            self.update(id, old, false);
+        }
+        Ok(())
+    }
     fn refresh(&mut self, _: &State, w: &WorkItem) -> Result<()> {
         let slot = Slot {
             due: w.due,

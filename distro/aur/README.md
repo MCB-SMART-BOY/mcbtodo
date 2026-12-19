@@ -10,9 +10,15 @@
 | `/usr/lib/systemd/user/` | `mcbtodo-daemon.service` |
 | `/usr/share/licenses/mcbtodo/` | Apache-2.0 许可，0.3.0 起同时提供第三方声明 |
 
+**0.3.1 正式包。** 默认桌面入口需要 systemd 用户会话。第一次打开时核对保存位置再创建，已有 SQLite 根会尝试直接连接。从 Cargo 换到 AUR 后若桌面连不上工作区，先[检查用户服务和终端路径](../../deploy/systemd/README.md#从-cargo-切换到-aur)。安装包不会改写用户目录中的旧服务。
+
+**开发树，尚未发布。** 菜单固定启动 `/usr/bin/mcbtodo-gui --setup`，避免 PATH 中其他版本抢先启动。界面可按需连接常驻服务，或启动同目录的临时服务。更换工作区前，先退出旧窗口并停止原服务，再用 `mcbtodo-gui --choose` 选择工作区或备份。旧格式升级到新目录，原库保留。遇到问题用 `mcb doctor --json` 检查。当前配方仍下载所列发行版，在开发目录运行 `makepkg` 不会自动打包未发布改动。
+
 ## Local checks
 
-从仓库根目录运行。静态检查需要 Arch 的 `makepkg`，核对脚本语法、元数据、一致的版本号和下载地址、SHA-256 格式。完整构建还需要 Cargo 和可获取的发布源码，此时 `makepkg` 对下载内容实际计算摘要。
+精简桌面须同时具备通用界面字体与中文字形。开发配方指定 `noto-fonts` 和 `noto-fonts-cjk`。缺少前者时，即使已有中文字体，GPUI 也可能在首个窗口显示前报 `failed to resolve font '.SystemUIFont'`。已经安装的旧包可用 `pacman -Q noto-fonts noto-fonts-cjk` 检查。
+
+从仓库根目录运行。静态检查需要 Arch 的 `makepkg`，核对脚本语法、元数据、配方版本与下载地址、SHA-256 格式以及开发树的菜单和服务启动路径。完整构建还需要 Cargo 和可获取的发布源码，此时 `makepkg` 对下载内容实际计算摘要。
 
 ```sh
 cargo xtask aur
@@ -21,15 +27,19 @@ cargo xtask aur --build
 
 可用 `SRCDEST` 指向已核对的自制源码包目录，`PKGDEST` 和 `BUILDDIR` 分别指向检出之外的包输出与临时构建目录。这样可以在公开上传之前用完全相同的源码包演练构建。使用新标签与新归档，不能覆盖旧资产。
 
-验收桌面包时，在干净的 Arch 环境安装成品，从应用菜单打开 mcbtodo，确认全新用户可点按创建 SQLite 并进入工作台，不需要终端。重开应连到同一个根。再用旧 Markdown 的一次性副本验证保留原库的入口；已有其他根的常驻服务不应被隐式停止。分别验收 X11 和 Wayland。
+先用 `cargo xtask smoke gui` 在临时 HOME 和独立 X 服务中验证开发树的首次确认、建库、新建工作、安排、断线重连、完成、重开和恢复。它直接启动窗口程序。再在隔离的 Arch 环境用 `pacman` 安装成品，从实际菜单打开，分别核对 X11 和 Wayland。覆盖全新安装、带旧数据升级和保留原 Markdown 目录，确认重新打开后工作、时间块和提交记录仍在。
 
 更新时先核对[发布记录](../README.md#release-status)，再修改 `pkgver` 和对应 `mcbtodo-<version>-source.tar.gz` 的 SHA-256。在本目录运行 `makepkg --printsrcinfo > .SRCINFO`，回到仓库根目录复查。核对同名包、安装路径、SPDX 标识和许可文件，再使用 `namcap` 检查实际产物。Arch 的 `pkgctl license check` 使用 Arch Linux Contributors 的 0BSD 模板，仓库配方和辅助文件沿用项目 Apache-2.0。
+
+另用隔离账户复测换安装渠道。让 PATH 优先命中旧桌面程序，验证菜单仍打开随包程序。让旧用户服务占用通信地址，确认桌面说明如何检查服务，保留运行中的进程和原库。退出旧服务、切回随包单元，从菜单冷启动，核对根身份和提交序号不变。
 
 ## v0.3.1
 
 [发行源码](https://github.com/MCB-SMART-BOY/mcbtodo/releases/tag/v0.3.1)包含独立的 GUI 工程、锁文件和桌面入口。Arch 包安装五个程序。Vulkan 驱动由系统提供，首次启动需要 systemd 用户会话。纯终端用户也可以选择 [Linux 归档或 Cargo](../README.md)。
 
 本机 AArch64 从源码归档用 makepkg 构建，解包后核对了全部文件摘要。在隔离的 X11 和嵌套 Wayland 会话里用 GIO 启动实际菜单文件，验证确认建库和进入工作台。在 X11 重新打开同一库，在 Wayland 从已有 Markdown 库旁新建独立根并确认旧文件未变。服务启动请求转给独立的临时 systemd 用户单元，避免操作本机已有服务。未覆盖全新系统安装、x86_64 桌面环境及物理显示器的硬件加速。
+
+另用 `pacman` 在两个隔离目录全新安装 0.3.1-1 和从 0.3.0-1 升级。两组均通过 18 个文件检查。用对应 CLI 建库，预先启动独立临时服务后，在 Xvfb 中经实际菜单文件创建、安排并完成工作。重新启动服务并打开桌面后，完成状态和时间块一致，升级前的工作仍在。本次复用宿主运行库，重启范围为应用和服务。
 
 ## v0.3.0
 

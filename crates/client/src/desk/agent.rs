@@ -1,6 +1,6 @@
 //! Explicit, single-turn Scope Shell inputs. Profiles are device-local and
-//! selected per scope. A provider receives no session and cannot issue commands.
-use super::{Desk, FocusEdit, PlanRequest, split};
+//! selected per conversation. A provider receives no session and cannot issue commands.
+use super::{Desk, FocusEdit, Message, PlanRequest, Tool, split};
 use anyhow::{Context, Result, ensure};
 use serde::Deserialize;
 use serde_json::json;
@@ -8,6 +8,7 @@ use std::{collections::BTreeMap, fmt, path::PathBuf, sync::Arc};
 
 #[cfg(target_os = "linux")]
 mod process;
+mod stream;
 #[cfg(test)]
 mod tests;
 
@@ -52,10 +53,15 @@ struct Response {
 }
 
 impl Response {
+    #[cfg(test)]
     fn decode(bytes: &[u8], focus: bool) -> Result<Self> {
-        // Do not echo a provider's (potentially sensitive) raw output on failure.
-        let response: Self = serde_json::from_slice(bytes)
-            .map_err(|_| anyhow::anyhow!("Agent 回复格式无效，请只返回 message 或 edits"))?;
+        let mut stream = stream::Decoder::default();
+        stream.feed(bytes)?;
+        Ok(stream.finish(focus)?.0)
+    }
+
+    fn validate(self, focus: bool) -> Result<Self> {
+        let response = self;
         ensure!(response.edits.len() <= 3, "一次最多草拟 3 项修改");
         ensure!(
             focus || response.edits.is_empty(),
@@ -121,7 +127,7 @@ impl Desk {
     pub(super) fn select_agent(&mut self, name: &str) -> Result<()> {
         if name == "local" {
             self.agent = None;
-            self.say("已切回 local · 本范围仅本地输入。");
+            self.say("已切回 local · 本对话仅本地输入。");
         } else if name.is_empty() {
             let profiles = self.profiles()?;
             let choices = if profiles.is_empty() {
@@ -145,7 +151,7 @@ impl Desk {
                 name: name.into(),
                 profile: Arc::new(profile),
             });
-            self.say(format!("本范围已选择 {name} · 主体仍为 {}。/ask 问题 仅发送本条。/ask --focus 问题 还会分享所选工作和日期，可生成共享草稿。", self.user_name()));
+            self.say(format!("本对话已选择 {name} · 主体仍为 {}。/ask 问题 仅发送本条。/ask --focus 问题 还会分享所选工作和日期，可生成共享草稿。", self.user_name()));
         }
         Ok(())
     }
@@ -178,9 +184,9 @@ impl Desk {
             .agent
             .as_ref()
             .context("请先用 /agent 名称 选择本机 Agent")?;
-        let name = &adapter.name;
+        let name = adapter.name.clone();
         ensure!(
-            self.profiles()?.get(name) == Some(&*adapter.profile),
+            self.profiles()?.get(&name) == Some(&*adapter.profile),
             "Agent 配置已变化，请重新选择"
         );
         let (payload, focus) = self.payload(arg)?;
@@ -193,9 +199,20 @@ impl Desk {
             Ok(())
         };
         check()?;
-        let output = adapter.profile.run(&payload)?;
+        let mut decoder = stream::Decoder::default();
+        let result = adapter.profile.run(&payload, |bytes| {
+            if decoder.feed(bytes)? {
+                if self.user.as_ref().is_some_and(|user| !user.owner) {
+                    check()?;
+                }
+                *self.stream.lock().expect("stream") = Some(decoder.preview(&name));
+            }
+            Ok(())
+        });
+        *self.stream.lock().expect("stream") = None;
+        result?;
         check()?;
-        let Response { message, edits } = Response::decode(&output, focus)?;
+        let (Response { message, edits }, tools) = decoder.finish(focus)?;
         let text = if message.trim().is_empty() {
             name.clone()
         } else {
@@ -210,7 +227,16 @@ impl Desk {
                 .collect::<Result<_>>()?;
             let source = format!("agent:{name}");
             let access = self.access.with_input(&source);
-            self.change_as(PlanRequest::Draft { source, edits }, access, Some(text))?;
+            self.change_as(
+                PlanRequest::Draft { source, edits },
+                access,
+                Some(text),
+                None,
+            )?;
+        }
+        if let Some(reply) = self.messages.last_mut() {
+            reply.actor = Some(name);
+            reply.tools = tools;
         }
         Ok(())
     }
@@ -218,7 +244,7 @@ impl Desk {
 
 #[cfg(not(target_os = "linux"))]
 impl Profile {
-    fn run(&self, _: &[u8]) -> Result<Vec<u8>> {
+    fn run(&self, _: &[u8], _: impl FnMut(&[u8]) -> Result<()>) -> Result<()> {
         anyhow::bail!("本机 Agent 输入目前仅支持 Linux")
     }
 }

@@ -89,16 +89,19 @@ pub(crate) enum Command {
     },
     /// Return completed or cancelled work to todo. Keep its history.
     Reopen(One),
-    /// Undo a SQLite completion by COMMIT UUID, or the latest Markdown edit by TARGET.
+    /// Undo a SQLite creation, edit, time change or completion by COMMIT UUID, or a Markdown edit by TARGET.
     Undo {
         #[command(flatten)]
         work: Existing,
-        /// Markdown only. Inspect previous values without applying the change.
+        /// Inspect previous values without applying the change.
         #[arg(long)]
         preview: bool,
         /// Markdown only. Require the undo proof from --preview --json with --revision.
         #[arg(long,requires="revision",conflicts_with="preview",value_parser=revision)]
         proof: Option<String>,
+        /// Confirm the exact SQLite review shown by --preview.
+        #[arg(long, conflicts_with_all=["preview","proof"], value_name="SHA256",value_parser=revision)]
+        confirm: Option<String>,
         #[command(flatten)]
         format: Format,
     },
@@ -108,12 +111,12 @@ pub(crate) enum Command {
     Undepend(Edge),
     /// Add a time block without changing the deadline.
     #[command(
-        after_help = "Example: mcb schedule Review 2026-12-18T09:00 10:00 --preview\nSQLite --preview prints a request for workspace apply. Use mcb plan draft to check SQLite time conflicts."
+        after_help = "Example: mcb schedule Review 2026-12-18T09:00 10:00 --preview\nSQLite checks overlaps before saving. After review repeat with --confirm PROOF."
     )]
     Schedule(Block),
     /// Move one time block without changing the deadline or other blocks.
     #[command(
-        after_help = "Example: mcb move Review 2026-12-18T14:00 15:00 --from 2026-12-18T09:00 --until 10:30\nUse mcb show TARGET to find the original times. Include the offset for ambiguous hours.\nSQLite --preview prints a request for workspace apply. Use mcb plan draft to check SQLite time conflicts."
+        after_help = "Example: mcb move Review 2026-12-18T14:00 15:00 --from 2026-12-18T09:00 --until 10:30\nUse mcb show TARGET to find the original times. Include the offset for ambiguous hours.\nSQLite checks overlaps before saving. After review repeat with --confirm PROOF."
     )]
     Move {
         #[command(flatten)]
@@ -183,9 +186,12 @@ pub(crate) struct Block {
     /// Same as START, or HH:MM on the same local day.
     #[arg(value_parser = NonEmptyStringValueParser::new())]
     pub(super) end: String,
-    /// Print a SQLite request or preview Markdown conflicts without saving.
+    /// Preview the change and its conflicts without saving.
     #[arg(long)]
     pub(super) preview: bool,
+    /// Confirm the exact SQLite review shown by --preview.
+    #[arg(long, conflicts_with="preview", value_name="SHA256",value_parser=revision)]
+    pub(super) confirm: Option<String>,
     #[command(flatten)]
     pub(super) format: Format,
 }
@@ -238,6 +244,24 @@ pub(super) fn execute(
     command: Command,
     out: &mut impl Write,
 ) -> Result<(), Failure> {
+    if matches!(
+        &command,
+        Command::Undo {
+            confirm: Some(_),
+            ..
+        } | Command::Move {
+            block: Block {
+                confirm: Some(_),
+                ..
+            },
+            ..
+        } | Command::Schedule(Block {
+            confirm: Some(_),
+            ..
+        })
+    ) {
+        return Err(Failure(1, "--confirm requires a SQLite workspace".into()));
+    }
     let (intent, format) = match command {
         Command::Add {
             title,
@@ -306,6 +330,7 @@ pub(super) fn execute(
             format,
             preview,
             proof,
+            ..
         } => (
             if preview {
                 Edit::PreviewUndo {
@@ -369,7 +394,7 @@ pub(super) fn execute(
         Edit::PreviewUndo { .. } | Edit::Undo { .. } => "Restored",
         Edit::Dependency { add: true, .. } => "Prerequisite added",
         Edit::Dependency { add: false, .. } => "Prerequisite removed",
-        Edit::Add { .. } => "Added",
+        Edit::Add { .. } | Edit::Create { .. } => "Added",
         Edit::Capture { .. } => "Captured",
         Edit::File { .. } => "Filed",
         Edit::Due { date: None, .. } => "Deadline cleared",

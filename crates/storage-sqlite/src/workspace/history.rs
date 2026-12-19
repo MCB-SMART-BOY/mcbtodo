@@ -1,6 +1,7 @@
 //! History is inside the same transaction as the typed tables. The decision
 //! chain also covers no-ops, whose absence would otherwise go undetected.
 use super::*;
+mod upgrade;
 
 const JOURNAL: &str = "
 CREATE TABLE vault(
@@ -84,11 +85,17 @@ pub(super) fn encode_changes(changes: &[Change], limit: usize) -> Result<Vec<u8>
     Ok(payload.bytes)
 }
 
-fn bind_commit(parent: &str, hash: &str, receipt: &mut Receipt, payload: &[u8]) -> Result<()> {
+fn bind_commit(
+    format: &str,
+    parent: &str,
+    hash: &str,
+    receipt: &mut Receipt,
+    payload: &[u8],
+) -> Result<()> {
     receipt.cursor.digest.clear();
     receipt.cursor.digest = digest(&serde_json::to_vec(&(
         "workspace.commit",
-        contract(),
+        format,
         parent,
         hash,
         &receipt,
@@ -111,15 +118,10 @@ impl Decision {
         );
         let payload = encode_changes(changes, CHANGE_BATCH_BYTES)?;
         if receipt.commit.is_some() {
-            bind_commit(parent, hash, receipt, &payload)?;
+            bind_commit(contract(), parent, hash, receipt, &payload)?;
         }
         let result = serde_json::to_vec(receipt)?;
-        let seal = digest(&serde_json::to_vec(&(
-            "workspace.decision",
-            previous,
-            hash,
-            digest(&result),
-        ))?);
+        let seal = decision_seal(previous, hash, &result)?;
         Ok(Self {
             payload,
             result,
@@ -149,6 +151,15 @@ impl Decision {
             .execute(params![receipt.request_id.as_bytes(),hash,seq,receipt.commit.as_ref().map(Id::as_bytes),self.result])?;
         Ok(())
     }
+}
+
+fn decision_seal(previous: &str, hash: &str, result: &[u8]) -> Result<String> {
+    Ok(digest(&serde_json::to_vec(&(
+        "workspace.decision",
+        previous,
+        hash,
+        digest(result),
+    ))?))
 }
 
 pub(super) fn initialize(db: &Connection, root: Scope) -> Result<()> {
@@ -199,6 +210,9 @@ pub(super) fn initialize(db: &Connection, root: Scope) -> Result<()> {
 pub(super) struct Recovery {
     pub head: Cursor,
     pub seal: String,
+    pub previous: String,
+    pub position: u64,
+    pub epoch_start: u64,
     pub facts: Facts,
     pub revisions: BTreeMap<Id, Resource>,
 }
@@ -259,7 +273,13 @@ pub(super) fn changes_since(
         );
         // Check the digest of the exact bytes before decoding the changes.
         // The decision chain (including no-ops) is checked once on open.
-        bind_commit(&parent, row.get_ref(6)?.as_str()?, &mut receipt, bytes)?;
+        bind_commit(
+            contract(),
+            &parent,
+            row.get_ref(6)?.as_str()?,
+            &mut receipt,
+            bytes,
+        )?;
         ensure!(
             receipt.cursor.digest == expected && serde_json::to_vec(&receipt)? == result,
             "workspace digest mismatch at {seq}"
@@ -276,8 +296,7 @@ pub(super) fn changes_since(
     Ok(Some(page))
 }
 
-pub(super) fn recover(db: &Connection, times: &mut OpenTimings) -> Result<Recovery> {
-    let start = Instant::now();
+pub(super) fn inspect(db: &Connection) -> Result<(Cursor, String)> {
     // The schema contains only tables and indexes, with no semicolons inside
     // statements. Compare the actual DDL, without rebuilding a reference DB.
     let mut expected: Vec<_> = [JOURNAL, rows::SCHEMA]
@@ -288,6 +307,10 @@ pub(super) fn recover(db: &Connection, times: &mut OpenTimings) -> Result<Recove
         .collect();
     expected.sort_unstable();
     ensure!(schema(db)? == expected, "unexpected workspace schema");
+    inspect_head(db, contract())
+}
+
+fn inspect_head(db: &Connection, expected_format: &str) -> Result<(Cursor, String)> {
     let check: String = db.query_row("PRAGMA integrity_check(1)", [], |row| row.get(0))?;
     ensure!(check == "ok", "SQLite integrity: {check}");
     ensure!(
@@ -314,14 +337,33 @@ pub(super) fn recover(db: &Connection, times: &mut OpenTimings) -> Result<Recove
         },
     )?;
     ensure!(
-        format == contract() && !head.epoch.is_nil(),
+        format == expected_format && !head.epoch.is_nil(),
         "unknown workspace contract or epoch"
     );
+    Ok((head, expected_seal))
+}
+
+pub(super) fn restore_hash(parent: &Cursor, seal: &str, to: Id) -> Result<String> {
+    Ok(digest(&serde_json::to_vec(&(
+        "workspace.restore",
+        parent,
+        seal,
+        to,
+    ))?))
+}
+
+pub(super) fn recover(db: &Connection, times: &mut OpenTimings) -> Result<Recovery> {
+    let start = Instant::now();
+    let (head, expected_seal) = inspect(db)?;
     times.integrity_ns = start.elapsed().as_nanos();
     let start = Instant::now();
     let mut facts = Facts::default();
     let mut revisions = BTreeMap::<Id, Resource>::new();
     let mut seal = String::new();
+    let mut previous = String::new();
+    let mut epochs = std::collections::BTreeSet::new();
+    let mut epoch = Id::nil();
+    let mut epoch_start = 0;
     let mut parent = String::new();
     let mut next = 0;
     let mut stmt=db.prepare(
@@ -340,19 +382,23 @@ pub(super) fn recover(db: &Connection, times: &mut OpenTimings) -> Result<Recove
                 && receipt.request_id.is_nil() == (position == 1)
                 && Id::from_bytes(row.get(1)?) == receipt.request_id
                 && cursor.root == head.root
-                && cursor.epoch == head.epoch
+                && !cursor.epoch.is_nil()
                 && cursor.seq == u64::try_from(row.get::<_, i64>(4)?)?
                 && row.get::<_, Option<[u8; 16]>>(5)?.map(Id::from_bytes) == receipt.commit,
             "invalid workspace receipt at position {position}"
         );
         if receipt.commit.is_none() {
             ensure!(
-                next > 0 && cursor.seq == next - 1 && cursor.digest == parent,
+                next > 0
+                    && cursor.seq == next - 1
+                    && cursor.digest == parent
+                    && cursor.epoch == epoch
+                    && receipt.effect.is_none(),
                 "no-op cursor mismatch"
             );
             let decision = Decision::encode(&seal, &parent, hash, &mut receipt, &[])?;
             ensure!(decision.result == result, "invalid no-op encoding");
-            seal = decision.seal;
+            previous = std::mem::replace(&mut seal, decision.seal);
             continue;
         }
         ensure!(
@@ -381,7 +427,41 @@ pub(super) fn recover(db: &Connection, times: &mut OpenTimings) -> Result<Recove
                     && hash == digest(b"workspace.genesis"),
                 "invalid workspace genesis"
             );
+            epoch = receipt.cursor.epoch;
+            epochs.insert(epoch);
         }
+        if let [Change::Restored { from }] = changes.as_slice() {
+            let to = receipt.cursor.epoch;
+            ensure!(
+                next > 0
+                    && epoch == *from
+                    && epochs.insert(to)
+                    && receipt.actor.is_none()
+                    && receipt.effect == Some(access::Effect::Restored { from: epoch })
+                    && hash
+                        == restore_hash(
+                            &Cursor {
+                                root: head.root,
+                                epoch,
+                                seq: next - 1,
+                                digest: parent.clone()
+                            },
+                            &seal,
+                            to
+                        )?,
+                "invalid workspace restore"
+            );
+            epoch = to;
+            epoch_start = next;
+        } else {
+            ensure!(
+                receipt.cursor.epoch == epoch
+                    && !matches!(receipt.effect, Some(access::Effect::Restored { .. }))
+                    && !changes.iter().any(|c| matches!(c, Change::Restored { .. })),
+                "unexpected epoch transition"
+            );
+        }
+        facts.check_withdrawals(&changes, &receipt)?;
         let mut ordinal = 0;
         for change in &changes {
             match change {
@@ -415,13 +495,14 @@ pub(super) fn recover(db: &Connection, times: &mut OpenTimings) -> Result<Recove
             facts.apply(change);
         }
         ensure!(ordinal == receipt.events.len(), "event history mismatch");
-        seal = decision.seal;
+        previous = std::mem::replace(&mut seal, decision.seal);
         parent = receipt.cursor.digest;
         next += 1;
     }
     let count: i64 = db.query_row("SELECT count(*) FROM commits", [], |r| r.get(0))?;
     ensure!(
         next == head.seq + 1
+            && epoch == head.epoch
             && next == u64::try_from(count)?
             && parent == head.digest
             && seal == expected_seal,
@@ -434,6 +515,9 @@ pub(super) fn recover(db: &Connection, times: &mut OpenTimings) -> Result<Recove
     Ok(Recovery {
         head,
         seal,
+        previous,
+        position: u64::try_from(position)?,
+        epoch_start,
         facts,
         revisions,
     })

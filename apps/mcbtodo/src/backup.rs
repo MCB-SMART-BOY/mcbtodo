@@ -17,15 +17,17 @@ use mcbtodo_platform::{
     agent_policy::{AgentPolicy, MAX_POLICY_BYTES},
 };
 use mcbtodo_storage_sqlite::workspace_snapshot::{self, SnapshotKind};
-use mcbtodo_vault::VaultStore;
+use mcbtodo_vault::{
+    VaultStore,
+    workspace::{BACKUP_MANIFEST, Workspace},
+};
 use mcbtodo_workflow::RevisionStore;
 use rustix::fs::{AtFlags, CWD, Dir, FileType, Mode, OFlags, RenameFlags};
 use sha2::{Digest, Sha256};
 
-use crate::proposal;
+use crate::{proposal, workspace_cli::emit};
 
 const MANIFEST: &str = "mcbtodo-backup-v2.json";
-const PREVIOUS_MANIFEST: &str = "mcbtodo-backup-v1.json";
 const DAILY: &str = "daily-state";
 const REVIEW: &str = "restore-review";
 const HOLD: &str = "Review restored schedules and device permissions before enabling automation.\n";
@@ -36,6 +38,81 @@ const REVISIONS: &str = "revisions";
 const DAEMON_LOCK: &str = "mcbtodo-daemon.lock";
 // Match VaultStore writers.
 const VAULT_LOCK: &str = ".mcbtodo-vault.lock";
+
+pub(super) fn create(
+    paths: &WorkspacePaths,
+    selected: Option<&Path>,
+    destination: &Path,
+) -> Result<()> {
+    let resolved = mcbtodo_vault::location::resolve(paths, selected)?;
+    let root = resolved.as_path();
+    if mcbtodo_vault::is_workspace(root)? {
+        // Capture each revision during the owner's opening verification.
+        // No root lock is held while writing the response to a pipe.
+        let info = Workspace::backup_root(root, destination)
+            .context("creating SQLite workspace backup, stop its daemon first")?;
+        eprintln!(
+            "Private, unencrypted SQLite backup. Keep device settings and credentials separate."
+        );
+        emit(info).with_context(|| format!("backup published at {}", destination.display()))
+    } else {
+        ensure!(
+            selected.is_none(),
+            "--vault backup requires a SQLite workspace"
+        );
+        backup(paths, destination)?;
+        println!(
+            "Backed up default Markdown workspace to {}",
+            destination.display()
+        );
+        eprintln!("Private, unencrypted backup. Keep external Vaults separately.");
+        Ok(())
+    }
+}
+
+pub(super) fn upgrade(source: &Path, destination: &Path) -> Result<()> {
+    let report = Workspace::upgrade(source, destination)?;
+    eprintln!(
+        "Converted to {}. Keep the source offline. Sessions and grants are inactive in the new epoch.",
+        destination.display()
+    );
+    emit(report).with_context(|| format!("workspace installed at {}", destination.display()))
+}
+
+/// Select the archive by its own manifest, independently of the current HOME.
+/// A broken workspace archive must never trigger a Markdown restore attempt.
+pub(super) fn restore_or_verify(source: &Path, destination: Option<&Path>) -> Result<()> {
+    let sqlite = metadata_if_present(&source.join(BACKUP_MANIFEST))?.is_some();
+    let markdown = metadata_if_present(&source.join(MANIFEST))?.is_some();
+    ensure!(
+        sqlite != markdown,
+        "expected exactly one supported backup manifest"
+    );
+    match (sqlite, destination) {
+        (true, None) => emit(Workspace::verify_backup(source)?),
+        (true, Some(root)) => {
+            let installed = Workspace::restore(source, root)?;
+            eprintln!(
+                "Restored a new SQLite epoch at {}. Retire the old writer before switching. All previous sessions and grants are inactive. Review access before issuing new ones.",
+                root.display()
+            );
+            emit(installed).with_context(|| format!("workspace restored at {}", root.display()))
+        }
+        (false, None) => {
+            verify(source)?;
+            println!("Verified backup by trial restore from {}", source.display());
+            Ok(())
+        }
+        (false, Some(home)) => {
+            restore(source, home)?;
+            println!("Restored Markdown workspace to {}", home.display());
+            eprintln!(
+                "Automation paused. Review pending work, schedules and any .mcbtodo/state/restore-review/ settings. Reauthorize scripts locally. With the restored daemon stopped, run mcb resume-automation --confirm."
+            );
+            Ok(())
+        }
+    }
+}
 
 fn databases(paths: &WorkspacePaths) -> [(SnapshotKind, PathBuf); 2] {
     [
@@ -59,7 +136,7 @@ impl DirectoryIdentity {
     }
 }
 
-pub(crate) fn backup(paths: &WorkspacePaths, destination: &Path) -> Result<()> {
+fn backup(paths: &WorkspacePaths, destination: &Path) -> Result<()> {
     let destination = Destination::check(destination)?;
     let state_dir = paths.state_dir();
     let config = paths.config_path();
@@ -125,7 +202,7 @@ fn staging_dir(dir: &Path, prefix: &str) -> Result<tempfile::TempDir> {
         .tempdir_in(dir)?)
 }
 
-pub(crate) fn verify(source: &Path) -> Result<()> {
+fn verify(source: &Path) -> Result<()> {
     let scratch = staging_dir(&std::env::temp_dir(), ".mcbtodo-verify-")?;
     restore(source, &scratch.path().join("trial"))?;
     scratch.close()?;
@@ -145,7 +222,7 @@ pub(crate) fn resume_automation(paths: &WorkspacePaths) -> Result<()> {
     sync_directory(&paths.state_dir())
 }
 
-pub(crate) fn restore(source: &Path, destination_home: &Path) -> Result<()> {
+fn restore(source: &Path, destination_home: &Path) -> Result<()> {
     let destination = Destination::check(destination_home)?;
     let source_dir = open_directory(source)?;
     let canonical_source = source
@@ -155,16 +232,9 @@ pub(crate) fn restore(source: &Path, destination_home: &Path) -> Result<()> {
         !destination.path.starts_with(&canonical_source),
         "restore destination must be outside the backup directory"
     );
-    let manifest = match (
-        metadata_if_present(&source.join(MANIFEST))?,
-        metadata_if_present(&source.join(PREVIOUS_MANIFEST))?,
-    ) {
-        (Some(_), None) => MANIFEST,
-        (None, Some(_)) => PREVIOUS_MANIFEST,
-        _ => bail!("expected exactly one supported backup manifest"),
-    };
+    check_children(source, &[source.join(MANIFEST), source.join(PAYLOAD)])?;
     let manifest =
-        open_regular_at(&source_dir, Path::new(manifest)).context("opening backup manifest")?;
+        open_regular_at(&source_dir, Path::new(MANIFEST)).context("opening backup manifest")?;
     let expected: BTreeMap<String, String> =
         serde_json::from_reader(BufReader::new(manifest)).context("reading backup manifest")?;
     let data = open_directory_at(&source_dir, Path::new(PAYLOAD)).context("opening backup data")?;

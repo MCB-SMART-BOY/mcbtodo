@@ -10,10 +10,16 @@ use std::{
     process::{Command, Output, Stdio},
 };
 
+#[path = "workspace_root/transfer.rs"]
+mod transfer;
+#[path = "workspace_root/upgrade.rs"]
+mod upgrade;
+
 fn mcb(home: &Path) -> Command {
     let mut cmd = Command::new(env!("CARGO_BIN_EXE_mcb"));
     cmd.current_dir(home)
         .env("HOME", home)
+        .env_remove("MCB_SESSION")
         .env("XDG_CONFIG_HOME", home.join("config"));
     cmd
 }
@@ -130,6 +136,103 @@ fn closed_reply_pipe_retry_restart_and_undo() -> Result<()> {
 }
 
 #[test]
+fn project_dates_survive_restart_without_reserving_time() -> Result<()> {
+    let tmp = tempfile::tempdir()?;
+    let home = tmp.path();
+    let initial = read(home, &["init", "Research"])?;
+    let root = initial["root"].as_str().unwrap();
+    for args in [
+        &["scope", "Missing project", "--due", "2027-03-01"][..],
+        &["scope", "Partial", "--project", "--from", "2026-11-20"],
+        &[
+            "scope",
+            "Reversed",
+            "--project",
+            "--from",
+            "2027-03-01",
+            "--through",
+            "2026-11-20",
+        ],
+        &["project", root, "--due", "2027-03-01"],
+    ] {
+        reject(home, args, b"")?;
+    }
+    assert_eq!(read(home, &["head"])?, initial);
+
+    let created = read(
+        home,
+        &[
+            "scope",
+            "Rust OS",
+            "--project",
+            "--from",
+            "2026-11-20",
+            "--through",
+            "2027-03-01",
+            "--due",
+            "2027-03-01",
+        ],
+    )?;
+    let project = id(&created);
+    let on = |date: &str| read(home, &["scopes", "--on", date]);
+    assert_eq!(on("2026-11-19")?, json!([]));
+    assert_eq!(on("2027-03-02")?, json!([]));
+    let start = on("2026-11-20")?;
+    assert_eq!(start.as_array().unwrap().len(), 1);
+    assert_eq!(start[0]["id"], project);
+    assert_eq!(
+        start[0]["project"],
+        json!({
+            "active":{"start":"2026-11-20", "through":"2027-03-01"}, "due":"2027-03-01"
+        })
+    );
+    assert_eq!(on("2027-01-01")?, start);
+    assert_eq!(on("2027-03-01")?, start);
+    assert_eq!(read(home, &["show"])?["items"], json!([]));
+
+    let change = ["project", project, "--due", "2027-03-15"];
+    let updated = read(home, &change)?;
+    assert_eq!(read(home, &change)?["cursor"], updated["cursor"]);
+    assert_eq!(on("2027-03-01")?[0]["rev"], 2);
+    assert_eq!(on("2027-03-02")?, json!([]));
+    assert_eq!(on("2027-03-15")?[0]["id"], project);
+    read(home, &["project", project, "--clear-active"])?;
+    assert_eq!(on("2027-03-01")?, json!([]));
+    assert_eq!(on("2027-03-15")?[0]["project"]["active"], Value::Null);
+    read(
+        home,
+        &[
+            "project",
+            project,
+            "--clear-due",
+            "--from",
+            "2028-02-29",
+            "--through",
+            "2028-02-29",
+        ],
+    )?;
+    assert_eq!(on("2027-03-15")?, json!([]));
+    assert_eq!(on("2028-02-29")?[0]["id"], project);
+
+    let db = rusqlite::Connection::open(home.join("data/.mcb/workspace.sqlite3"))?;
+    assert!(
+        db.execute("UPDATE scopes SET active_start=NULL WHERE project=1", [])
+            .is_err()
+    );
+    assert!(
+        db.execute("UPDATE scopes SET due='2026-12-31' WHERE project=0", [])
+            .is_err()
+    );
+    db.execute(
+        "UPDATE scopes SET active_through='2028-03-01' WHERE project=1",
+        [],
+    )?;
+    drop(db);
+    reject(home, &["scopes"], b"")?;
+    Ok(())
+}
+
+#[test]
 fn one_shared_document_two_scopes_and_one_unassociated_item() -> Result<()> {
     let tmp = tempfile::tempdir()?;
     let root = tmp.path();
@@ -238,27 +341,6 @@ fn explicit_isolated_root_and_strict_request() -> Result<()> {
     request["actions"][0]["unexpected"] = json!(true);
     reject(root, &["apply"], &serde_json::to_vec(&request)?)?;
     assert_eq!(read(root, &["head"])?, initial);
-    Ok(())
-}
-
-#[test]
-fn default_markdown_backup_leaves_a_sqlite_root_untouched() -> Result<()> {
-    let tmp = tempfile::tempdir()?;
-    let home = tmp.path();
-    let paths = mcbtodo_platform::WorkspacePaths::from_home(home.to_owned());
-    paths.initialize()?;
-    let root = paths.vault_root();
-    let init = mcb(home)
-        .arg("--vault")
-        .arg(&root)
-        .args(["workspace", "init", "Research"])
-        .output()?;
-    assert!(init.status.success(), "{init:?}");
-    let backup = mcb(home).args(["backup", "bundle"]).output()?;
-    assert!(!backup.status.success(), "{backup:?}");
-    assert!(String::from_utf8(backup.stderr)?.contains("workspace"));
-    assert!(!home.join("bundle").exists());
-    assert!(!root.join(".mcbtodo-vault.lock").exists());
     Ok(())
 }
 
@@ -428,6 +510,17 @@ fn default_root_daily_round_trip_and_cursor_replay() -> Result<()> {
     assert_eq!(show["rows"][0]["item"]["id"], id(&b));
     assert_eq!(show["rows"][1]["item"]["id"], id(&a));
     let planned = json(&["done", "--stdin", "--prepare"], &targets)?;
+    let batch = invoke(&["done", "--stdin", "--json"], &targets)?;
+    assert!(!batch.status.success());
+    let review: Value = serde_json::from_slice(&batch.stdout)?;
+    assert_eq!(review["changes"].as_array().unwrap().len(), 2);
+    assert_eq!(review["base"], show["cursor"]);
+    let proof = review["proof"].as_str().unwrap();
+    assert!(
+        !invoke(&["done", "--stdin", "--confirm", proof], "写稿\n")?
+            .status
+            .success()
+    );
     assert_eq!(planned["base"], show["cursor"]);
     assert_eq!(run(&["workspace", "head"])?, show["cursor"]);
     assert!(!invoke(&["next", "--prepare"], "")?.status.success());
@@ -441,7 +534,16 @@ fn default_root_daily_round_trip_and_cursor_replay() -> Result<()> {
     assert_eq!(json(&["workspace", "apply"], &planned.to_string())?, done);
     assert_eq!(done["completed"], json!([id(&a), id(&b)]));
     assert_eq!(done["unlocked"], json!([id(&c)]));
-    let undo = run(&["undo", done["commit"].as_str().unwrap(), "--json"])?;
+    let commit = done["commit"].as_str().unwrap();
+    let preview = run(&["undo", commit, "--preview", "--json"])?;
+    assert_eq!(run(&["workspace", "head"])?, done["cursor"]);
+    let undo = run(&[
+        "undo",
+        commit,
+        "--confirm",
+        preview["proof"].as_str().unwrap(),
+        "--json",
+    ])?;
     assert_eq!(undo["reopened"], json!([id(&b), id(&a)]));
     run(&["done", "写稿", "--json"])?;
     let reopened = run(&["reopen", "写稿", "--json"])?;
@@ -493,19 +595,25 @@ fn explicit_root_daily_preview_requires_the_same_cursor() -> Result<()> {
         "2026-12-18T23:30",
         "2026-12-19T00:30",
         "--preview",
+        "--json",
     ];
     let preview = run(&args)?;
     assert!(preview.status.success(), "{preview:?}");
     let request: Value = serde_json::from_slice(&preview.stdout)?;
     assert_eq!(request["base"], read(home, &["head"])?);
-    assert_eq!(
-        request["actions"][0]["block"]["start"],
-        "2026-12-18T15:30:00Z"
-    );
+    assert_eq!(request["schedule"]["start"], "2026-12-18T23:30:00+08:00");
     let renamed = run(&["edit", id.trim(), "Review draft"])?;
     assert!(renamed.status.success(), "{renamed:?}");
-    reject(home, &["apply"], &preview.stdout)?;
-    let fresh = run(&args)?;
+    let stale = run(&[
+        "schedule",
+        id.trim(),
+        args[2],
+        args[3],
+        "--confirm",
+        request["proof"].as_str().unwrap(),
+    ])?;
+    assert!(!stale.status.success());
+    let fresh = run(&[args[0], args[1], args[2], args[3], "--prepare"])?;
     let applied = output(home, &["apply"], &fresh.stdout)?;
     assert_eq!(output(home, &["apply"], &fresh.stdout)?, applied);
     for day in ["2026-12-18", "2026-12-19"] {
@@ -514,12 +622,42 @@ fn explicit_root_daily_preview_requires_the_same_cursor() -> Result<()> {
             id.as_bytes()
         );
     }
+    assert!(run(&["add", "Another"])?.status.success());
+    let conflict = ["schedule", "Another", "2026-12-19T00:00", "01:00", "--json"];
+    let before = read(home, &["head"])?;
+    let review = run(&conflict)?;
+    assert!(!review.status.success());
+    assert_eq!(read(home, &["head"])?, before);
+    let review: Value = serde_json::from_slice(&review.stdout)?;
+    assert!(
+        review["conflicts"][0]
+            .as_str()
+            .unwrap()
+            .contains("Review draft")
+    );
+    let accepted = run(&[
+        &conflict[..],
+        &["--confirm", review["proof"].as_str().unwrap()],
+    ]
+    .concat())?;
+    assert!(accepted.status.success(), "{accepted:?}");
+    let receipt: Value = serde_json::from_slice(&accepted.stdout)?;
+    assert!(
+        run(&["undo", receipt["commit"].as_str().unwrap()])?
+            .status
+            .success()
+    );
+    assert!(
+        run(&["schedule", "Another", "2026-12-19T00:30", "01:30"])?
+            .status
+            .success()
+    );
     assert!(
         !run(&["calendar", "--daemon", "--date", "2026-12-19"])?
             .status
             .success()
     );
-    assert_eq!(read(home, &["head"])?["seq"], 3);
+    assert_eq!(read(home, &["head"])?["seq"], 7);
     assert!(!home.join(".mcbtodo/vault").exists());
     Ok(())
 }

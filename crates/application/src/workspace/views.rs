@@ -6,6 +6,20 @@ use mcbtodo_domain::{
     time::{DateSpan, date_window},
 };
 
+const NOTE_LIMIT: usize = 16;
+const NOTE_BYTES: u64 = 16 * 1024;
+
+fn resource_label(text: &str, markdown: bool) -> Option<String> {
+    let line = text.lines().map(str::trim).find(|line| !line.is_empty())?;
+    let title = if markdown {
+        line.trim_start_matches('#').trim_start()
+    } else {
+        line
+    };
+    let title: String = title.chars().filter(|c| !c.is_control()).take(60).collect();
+    (!title.is_empty()).then_some(title)
+}
+
 struct Day {
     date: NaiveDate,
     start: DateTime<Utc>,
@@ -13,14 +27,147 @@ struct Day {
     timezone: Tz,
 }
 
+impl Resident {
+    /// The inventory is a projection of one resident cursor. Do not route it
+    /// through Show: that would copy sessions, grants and historical events.
+    pub(super) fn environment(&self, scope: Id, zone: Tz, date: NaiveDate) -> Result<Environment> {
+        let state = self.workspace.current()?;
+        let day = Day::new(date, zone)?;
+        let restricted = self.restricted();
+        let items: Vec<_> = state
+            .items()
+            .filter(|item| !restricted || item.home == scope)
+            .cloned()
+            .collect();
+        let today = items
+            .iter()
+            .filter(|item| day.today(item))
+            .map(|item| item.id)
+            .collect();
+        let (members, resources, relations) = if restricted {
+            // A scoped session can see the same direct descriptions as
+            // ScopeNotes only with its own Notes grant, never via membership.
+            let user = self.actor.as_ref().context("required caller")?.user;
+            let notes = state.available_grants(user, scope).any(|g| {
+                g.rights
+                    .contains(&mcbtodo_domain::workspace::access::Right::Notes)
+            });
+            let mut resources = vec![];
+            let mut links = BTreeSet::new();
+            if notes {
+                for (link, doc) in state.scope_notes(scope).take(NOTE_LIMIT) {
+                    links.insert(link);
+                    resources.push(doc.clone());
+                }
+            }
+            let relations = state
+                .relations()
+                .filter(|r| match r.kind {
+                    RelationKind::Describes => links.contains(&r.id),
+                    RelationKind::Requires => {
+                        r.home == scope && state.visible(Some(scope), r.target, true)
+                    }
+                })
+                .cloned()
+                .collect();
+            (vec![], resources, relations)
+        } else {
+            (
+                state.members().copied().collect(),
+                state.resources().cloned().collect(),
+                state.relations().cloned().collect(),
+            )
+        };
+        // Scoped readers have exactly the ScopeNotes ordering and budget.
+        // Fall back to the resource's identity for empty, large or non-text data.
+        let mut labels = std::collections::BTreeMap::new();
+        let mut budget = if restricted { NOTE_BYTES } else { 1024 * 1024 };
+        for doc in resources.iter().take(128) {
+            if !matches!(doc.media.as_str(), "text/plain" | "text/markdown") || doc.len > budget {
+                continue;
+            }
+            budget -= doc.len;
+            let bytes = self.workspace.read(doc.id, Some(doc.revision))?;
+            if let Some(title) =
+                resource_label(std::str::from_utf8(&bytes)?, doc.media == "text/markdown")
+            {
+                labels.insert(doc.id, title);
+            }
+        }
+        Ok(Environment {
+            cursor: self.workspace.head().clone(),
+            date,
+            scopes: self.directory()?,
+            items,
+            resources,
+            labels,
+            members,
+            relations,
+            today,
+            editable: !restricted,
+        })
+    }
+
+    // Read only complete revisions. The UI and MCP share the same budget
+    // and must distinguish omitted text from an empty document.
+    pub(super) fn scope_notes(&self, id: Id) -> Result<ScopeNotes> {
+        let state = self.workspace.current()?;
+        let scope = state.scope(id).context("unknown scope")?;
+        let mut remaining = NOTE_BYTES;
+        let mut notes = Vec::new();
+        let mut visible = state.scope_notes(id);
+        for (link, doc) in visible.by_ref().take(NOTE_LIMIT) {
+            let text = if doc.len <= remaining {
+                remaining -= doc.len;
+                Some(String::from_utf8(
+                    self.workspace.read(doc.id, Some(doc.revision))?,
+                )?)
+            } else {
+                None
+            };
+            notes.push(Note {
+                link,
+                resource: doc.id,
+                revision: doc.revision,
+                bytes: doc.len,
+                text,
+            });
+        }
+        Ok(ScopeNotes {
+            cursor: self.workspace.head().clone(),
+            scope: id,
+            name: scope.name.clone(),
+            project: scope.project,
+            notes,
+            omitted: visible.count(),
+        })
+    }
+}
+
 impl Day {
-    fn row(&self, item: &WorkItem, ready: bool) -> Row {
-        let active = !item.inbox && item.status.is_active();
-        let today = active
+    fn new(date: NaiveDate, timezone: Tz) -> Result<Self> {
+        let (start, end) = date_window(DateSpan::new(date, date)?, timezone)
+            .context("no such civil day in timezone")?;
+        Ok(Self {
+            date,
+            start,
+            end,
+            timezone,
+        })
+    }
+
+    fn today(&self, item: &WorkItem) -> bool {
+        !item.inbox
+            && item.status.is_active()
             && (item.due == Some(self.date)
                 || item
                     .block
-                    .is_some_and(|b| b.start < self.end && b.end > self.start));
+                    .is_some_and(|b| b.start < self.end && b.end > self.start))
+    }
+
+    fn row(&self, item: &WorkItem, ready: bool) -> Row {
+        let active = !item.inbox && item.status.is_active();
+        let today = self.today(item);
         let overdue = active && item.due.is_some_and(|d| d < self.date);
         let unscheduled = active && item.block.is_none_or(|b| b.end <= self.start);
         let yesterday = active
@@ -43,6 +190,50 @@ impl Day {
             yesterday,
             unscheduled,
         }
+    }
+    // Show, Why and the calendar use identical visibility rules, including
+    // counts (never IDs) for unmet prerequisites outside the caller's scope.
+    fn details(
+        &self,
+        item: &WorkItem,
+        state: &State,
+        scope: Option<Id>,
+        strict: bool,
+        show: bool,
+        budget: &mut usize,
+    ) -> Result<Row> {
+        let mut row = self.row(item, state.ready(item.id));
+        let mut include = |ids: &mut Vec<Id>, id| -> Result<bool> {
+            *budget = budget
+                .checked_sub(1)
+                .context("too many relationships, request fewer targets")?;
+            let visible = state.visible(scope, id, strict);
+            if visible {
+                ids.push(id);
+            }
+            Ok(visible)
+        };
+        if show || !row.ready {
+            for id in state.prerequisites(item.id) {
+                if show {
+                    include(&mut row.requires, id)?;
+                }
+                if state
+                    .item(id)
+                    .is_some_and(|p| p.status != WorkItemStatus::Completed)
+                    && !include(&mut row.blocked_by, id)?
+                {
+                    *row.outside_blockers.get_or_insert(0) += 1;
+                }
+            }
+        }
+        if show {
+            for id in state.dependents(item.id) {
+                include(&mut row.dependents, id)?;
+            }
+        }
+
+        Ok(row)
     }
 }
 
@@ -73,8 +264,8 @@ impl Resident {
         let state = self.workspace.current()?;
         let head = self.workspace.head();
         let date = date.unwrap_or_else(|| Utc::now().with_timezone(&zone).date_naive());
-        let (start, end) = date_window(DateSpan::new(date, date)?, zone)
-            .context("no such civil day in timezone")?;
+        let day = Day::new(date, zone)?;
+        let (start, end) = (day.start, day.end);
         let (through, window_end) = if let Query::Calendar { through } = query {
             ensure!(
                 (through - date).num_days() < 366,
@@ -86,12 +277,6 @@ impl Resident {
         } else {
             (date, end)
         };
-        let day = Day {
-            date,
-            start,
-            end,
-            timezone: zone,
-        };
         let mut rows = match &query {
             Query::Show { targets } | Query::Why { targets } => {
                 let items = self.titles.resolve(targets, scope, state, head, strict)?;
@@ -99,38 +284,8 @@ impl Resident {
                 let mut budget = 500_000usize;
                 let mut rows = Vec::new();
                 for item in items.into_iter().take(max) {
-                    let mut row = day.row(item, state.ready(item.id));
                     let show = matches!(query, Query::Show { .. });
-                    let mut include = |ids: &mut Vec<Id>, id| -> Result<bool> {
-                        budget = budget
-                            .checked_sub(1)
-                            .context("too many relationships, request fewer targets")?;
-                        let visible = state.visible(scope, id, strict);
-                        if visible {
-                            ids.push(id);
-                        }
-                        Ok(visible)
-                    };
-                    if show || !row.ready {
-                        for id in state.prerequisites(item.id) {
-                            if show {
-                                include(&mut row.requires, id)?;
-                            }
-                            if state
-                                .item(id)
-                                .is_some_and(|p| p.status != WorkItemStatus::Completed)
-                                && !include(&mut row.blocked_by, id)?
-                            {
-                                *row.outside_blockers.get_or_insert(0) += 1;
-                            }
-                        }
-                    }
-                    if show {
-                        for id in state.dependents(item.id) {
-                            include(&mut row.dependents, id)?;
-                        }
-                    }
-                    rows.push(row);
+                    rows.push(day.details(item, state, scope, strict, show, &mut budget)?);
                 }
                 rows
             }
@@ -221,6 +376,16 @@ impl Resident {
         date: Option<NaiveDate>,
         since: Option<(Cursor, NaiveDate)>,
     ) -> Result<BoardUpdate> {
+        self.board_projection(scope, zone, date, since, false)
+    }
+    pub(super) fn board_projection(
+        &mut self,
+        scope: Option<Id>,
+        zone: Tz,
+        date: Option<NaiveDate>,
+        since: Option<(Cursor, NaiveDate)>,
+        calendar: bool,
+    ) -> Result<BoardUpdate> {
         let date = date.unwrap_or_else(|| Utc::now().with_timezone(&zone).date_naive());
         let head = self.workspace.head();
         let patches = since
@@ -247,9 +412,39 @@ impl Resident {
                         })
                 })
         });
+        // Moving between scopes can change the visibility of either endpoint
+        // of a dependency. Re-evaluate the scoped projection in that case.
+        let patches = patches.filter(|pages| {
+            !calendar
+                || !pages.iter().any(|p| {
+                    !p.departures.is_empty()
+                        || p.batch
+                            .changes
+                            .iter()
+                            .any(|c| matches!(c, Change::Membership { .. }))
+                })
+        });
+        let mut budget = 500_000usize;
+        let calendar_day = || Day::new(date, zone);
         let Some(patches) = patches else {
             return Ok(BoardUpdate {
-                view: self.query_in(scope, Query::Workbench, zone, Some(date), None)?,
+                view: if calendar {
+                    let day = calendar_day()?;
+                    let mut rows = state
+                        .items()
+                        .filter(|w| !w.inbox && state.visible(scope, w.id, strict))
+                        .map(|item| day.details(item, state, scope, strict, true, &mut budget))
+                        .collect::<Result<Vec<_>>>()?;
+                    rows.sort_unstable_by(Row::board_order);
+                    View {
+                        date,
+                        timezone: zone.name().into(),
+                        cursor: head.clone(),
+                        rows,
+                    }
+                } else {
+                    self.query_in(scope, Query::Workbench, zone, Some(date), None)?
+                },
                 scopes: Some(self.directory()?),
                 reset: true,
                 removed: vec![],
@@ -266,6 +461,10 @@ impl Resident {
         let mut directory_changed = false;
         let mut dirty = BTreeSet::new();
         let mut plans = std::collections::BTreeMap::new();
+        // A delayed reader can span both removal from a collection and
+        // withdrawal in the home scope. Membership may also refer to a
+        // document or relation, so only emit IDs known to have been work.
+        let mut detached = BTreeSet::new();
         for patch in patches {
             dirty.extend(
                 patch
@@ -284,8 +483,31 @@ impl Resident {
                 );
             }
             for change in &patch.batch.changes {
+                if calendar {
+                    match change {
+                        Change::Relation(r) | Change::RemovedRelation(r)
+                            if r.kind == RelationKind::Requires
+                                && state.visible(scope, r.target, strict) =>
+                        {
+                            dirty.insert(r.target);
+                        }
+                        // Even when a second blocker remains, the inspector must
+                        // remove a finished prerequisite from the waiting list.
+                        Change::Item(w) => dirty.extend(
+                            state
+                                .dependents(w.id)
+                                .filter(|&id| state.visible(scope, id, strict)),
+                        ),
+                        _ => {}
+                    }
+                }
                 match change {
-                    Change::Scope(_) => directory_changed = true,
+                    Change::Scope(s) if !strict || Some(s.id) == scope => directory_changed = true,
+                    Change::RemovedItem(w)
+                        if scope.is_none() || scope == Some(w.home) || detached.contains(&w.id) =>
+                    {
+                        dirty.insert(w.id);
+                    }
                     Change::Item(w) if state.visible(scope, w.id, strict) => {
                         dirty.insert(w.id);
                     }
@@ -295,12 +517,14 @@ impl Resident {
                     {
                         dirty.insert(r.source);
                     }
-                    Change::Membership { member, .. }
-                        if !strict
-                            && Some(member.scope) == scope
-                            && state.item(member.item).is_some() =>
+                    Change::Membership { member, present }
+                        if !strict && Some(member.scope) == scope =>
                     {
-                        dirty.insert(member.item);
+                        if state.item(member.item).is_some() {
+                            dirty.insert(member.item);
+                        } else if !present {
+                            detached.insert(member.item);
+                        }
                     }
                     Change::Proposal(p) if p.scope == scope.unwrap_or(head.root) => {
                         plans.insert(p.plan.id, p);
@@ -310,16 +534,24 @@ impl Resident {
             }
         }
         if !dirty.is_empty() {
-            let (start, end) =
-                date_window(DateSpan::new(date, date)?, zone).context("invalid board date")?;
-            let day = Day {
-                date,
-                start,
-                end,
-                timezone: zone,
-            };
+            let day = calendar_day()?;
             for id in dirty {
                 if let Some(w) = state.item(id).filter(|_| state.visible(scope, id, strict)) {
+                    if calendar {
+                        if w.inbox {
+                            removed.push(id);
+                        } else {
+                            view.rows.push(day.details(
+                                w,
+                                state,
+                                scope,
+                                strict,
+                                true,
+                                &mut budget,
+                            )?);
+                        }
+                        continue;
+                    }
                     let row = day.row(w, state.ready(id));
                     if row.ready || row.today || row.overdue || row.unscheduled {
                         view.rows.push(row);
@@ -338,7 +570,7 @@ impl Resident {
         Ok(BoardUpdate {
             view,
             reset: false,
-            scopes: if directory_changed && !strict {
+            scopes: if directory_changed {
                 Some(self.directory()?)
             } else {
                 None

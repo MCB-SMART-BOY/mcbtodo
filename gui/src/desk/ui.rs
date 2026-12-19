@@ -1,5 +1,18 @@
 //! Daily workbench and plan editor. Conversation has its own page and input.
+mod agenda;
+mod calendar;
+pub(super) use mcbtodo_client::desk::place_block;
 mod chat;
+mod palette;
+mod plans;
+pub(super) use palette::Palette;
+use palette::{Panel, Task};
+mod chrome;
+mod graph;
+mod icons;
+mod inspect;
+mod reschedule;
+pub(super) mod scopes;
 use super::*;
 use crate::widgets::*;
 use chrono::Datelike;
@@ -8,15 +21,7 @@ use gpui_kit::{
     Render, Stateful, StatefulInteractiveElement, Styled as _, component::input::Input, div, px,
     rgb, uniform_list,
 };
-use mcbtodo_domain::{Edit, planning::PlanStatus, workspace::service::Row};
-
-const MINT: u32 = 0x74e1c1;
-const AMBER: u32 = 0xf2bf7f;
-const SKY: u32 = 0x9fbbff;
-const MUTED: u32 = 0xa2aec8;
-const RED: u32 = 0xff9f9f;
-const NAMES: [&str; 3] = ["待处理", "可执行", "时间轴"];
-const COLORS: [u32; 3] = [AMBER, MINT, SKY];
+use icons::{Icon, icon};
 
 fn plan_status(status: PlanStatus, confirm: bool) -> &'static str {
     match (status, confirm) {
@@ -73,571 +78,102 @@ fn command(label: &str, text: impl Into<String>, cx: &mut Context<Workbench>) ->
     }))
 }
 
-fn field(
-    label: &'static str,
-    command: impl Into<String>,
-    value: String,
-    cx: &mut Context<Workbench>,
-) -> Stateful<Div> {
-    let command = command.into();
-    button(command.clone(), label).on_click(cx.listener(move |app, _, window, cx| {
-        app.edit(label, &command, &value, window, cx);
-    }))
-}
-
 fn primary(button: Stateful<Div>) -> Stateful<Div> {
     button
-        .bg(rgb(MINT))
+        .bg(rgb(BLUE))
         .text_color(rgb(BG))
         .font_weight(FontWeight::SEMIBOLD)
 }
 
-fn detail(r: &Row, lane: usize, desk: &Desk) -> String {
-    let mut labels = vec![];
-    if let Some(b) = r.item.block
-        && lane == 2
-    {
-        let start = b.start.with_timezone(&desk.zone);
-        let end = b.end.with_timezone(&desk.zone);
-        let fmt = if start.date_naive() == end.date_naive() {
-            "%H:%M"
-        } else {
-            "%m-%d %H:%M"
-        };
-        labels.push(format!("{} – {}", start.format(fmt), end.format(fmt)));
-    }
-    if let Some(date) = r.item.due {
-        if date == desk.view.date {
-            labels.push("今天截止".into());
-        } else {
-            labels.push(format!(
-                "{} {}",
-                if r.overdue { "逾期" } else { "截止" },
-                date.format("%m-%d")
-            ));
-        }
-    }
-    if r.yesterday {
-        labels.push("昨日未完成".into());
-    } else if r.unscheduled {
-        labels.push("未排期".into());
-    }
-    if !r.ready {
-        labels.push("等待前置".into());
-    }
-    if labels.is_empty() {
-        labels.push("已排期".into());
-    }
-    labels.join("  ·  ")
-}
-
-impl Workbench {
-    fn card(&self, lane: usize, n: usize, cx: &mut Context<Self>) -> AnyElement {
-        let r = &self.shown.view.rows[self.groups[lane][n]];
-        let id = r.item.id;
-        let active = self.shown.focus == Some(id);
-        let tint = if r.overdue && lane != 2 {
-            RED
-        } else {
-            COLORS[lane]
-        };
-        let mut body = row()
-            .id(ElementId::named_usize(NAMES[lane], n))
-            .h(px(57.))
-            .px_3()
-            .rounded_lg()
-            .cursor_pointer()
-            .bg(rgb(if active { HOVER } else { CARD }))
-            .border_1()
-            .border_color(rgb(if active { tint } else { CARD }))
-            .hover(|s| s.bg(rgb(HOVER)))
-            .on_click(cx.listener(move |app, _, _, cx| app.select(id, cx)));
-        if lane == 2 {
-            body = body.child(
-                column()
-                    .h_full()
-                    .items_center()
-                    .child(div().flex_1().w(px(1.)).bg(rgb(BORDER)))
-                    .child(div().size_2().rounded_full().bg(rgb(tint)))
-                    .child(div().flex_1().w(px(1.)).bg(rgb(BORDER))),
-            );
-        }
-        let name = title(r.item.title.clone()).text_size(px(15.));
-        let sub = caption(detail(r, lane, &self.shown))
-            .truncate()
-            .text_color(rgb(if lane == 2 || r.overdue { tint } else { MUTED }));
-        let text = column().gap_1().flex_1();
-        body = body.child(if lane == 2 {
-            text.child(sub).child(name)
-        } else {
-            text.child(name).child(sub)
-        });
-        div().h(px(64.)).child(body).into_any_element()
-    }
-
-    fn lane(&self, lane: usize, cx: &mut Context<Self>) -> Div {
-        let len = self.groups[lane].len();
-        let mut panel = column().p_3().flex_1().rounded_xl().bg(rgb(PANEL)).child(
-            row()
-                .mb_3()
-                .child(div().size_2().rounded_full().bg(rgb(COLORS[lane])))
-                .child(title(NAMES[lane]).text_size(px(16.)))
-                .child(mono(len.to_string()).text_color(rgb(MUTED))),
-        );
-        if len == 0 {
-            panel = panel.child(
-                column()
-                    .flex_1()
-                    .items_center()
-                    .justify_center()
-                    .child(caption(
-                        [
-                            "已整理完毕",
-                            "暂无可执行工作",
-                            "选中工作，再点「安排」添加时间块",
-                        ][lane],
-                    )),
-            );
-        } else {
-            panel = panel.child(
-                uniform_list(
-                    NAMES[lane],
-                    len,
-                    cx.processor(move |app, range: std::ops::Range<usize>, _, cx| {
-                        range
-                            .filter(|i| *i < app.groups[lane].len())
-                            .map(|i| app.card(lane, i, cx))
-                            .collect::<Vec<_>>()
-                    }),
-                )
-                .w_full()
-                .flex_1(),
-            );
-        }
-        panel
-    }
-
-    fn board(&self, compact: bool, cx: &mut Context<Self>) -> Div {
-        let date = self.shown.view.date;
-        let mut body = column().flex_1().gap_3();
-        let mut tabs = row().flex_none();
-        if compact {
-            for (i, name) in NAMES.iter().enumerate() {
-                tabs = tabs.child(
-                    button(*name, *name)
-                        .text_color(rgb(if i == self.lane { COLORS[i] } else { MUTED }))
-                        .on_click(cx.listener(move |app, _, _, cx| {
-                            app.lane = i;
-                            cx.notify();
-                        })),
-                );
-            }
-        } else {
-            tabs = tabs
-                .child(title("工作台"))
-                .child(caption("点选工作，查看可用操作"));
-        }
-        body = body.child(tabs.child(div().flex_1()).child(primary(field(
-            "＋ 新工作",
-            "/add",
-            String::new(),
-            cx,
-        ))));
-        if compact {
-            body = body.child(self.lane(self.lane, cx));
-        } else {
-            body = body
-                .child(
-                    row()
-                        .items_stretch()
-                        .gap_3()
-                        .flex_1()
-                        .min_h_0()
-                        .child(self.lane(0, cx))
-                        .child(self.lane(1, cx)),
-                )
-                .child(self.lane(2, cx));
-        }
-        let mut dock = column()
-            .flex_none()
-            .gap_2()
-            .p_3()
-            .rounded_xl()
-            .bg(rgb(PANEL));
-        if let Some(r) = self
-            .shown
+// Only expand visible names. Retain the server's interval and redaction.
+fn conflict_label(msg: &str, desk: &Desk) -> String {
+    let Some((target, other)) = msg.split_once(" · ") else {
+        return msg.into();
+    };
+    let Some(row) = desk
+        .view
+        .rows
+        .iter()
+        .find(|r| r.item.id.to_string() == target)
+    else {
+        return msg.into();
+    };
+    let mut label = other.to_owned();
+    if let Some((name, rest)) = other.rsplit_once(" (")
+        && let Some((key, slot)) = rest.split_once(") ")
+        && let Ok(id) = key.parse::<Id>()
+        && desk
             .view
             .rows
             .iter()
-            .find(|r| Some(r.item.id) == self.shown.focus)
-        {
-            let mut buttons = row()
-                .flex_wrap()
-                .child(command("为什么", "/why", cx))
-                .child(field("安排", "/time", format!("{date}T09:00 10:00"), cx))
-                .child(field(
-                    "截止",
-                    "/due",
-                    r.item.due.unwrap_or(date).to_string(),
-                    cx,
-                ))
-                .child(field("改名", "/edit", r.item.title.clone(), cx));
-            if r.item.due.is_some() {
-                buttons = buttons.child(command("清除截止", "/clear", cx));
-            }
-            if r.ready {
-                buttons = buttons
-                    .child(div().flex_1())
-                    .child(command("✓ 完成", "/done", cx).text_color(rgb(MINT)));
-            }
-            dock = dock
-                .child(
-                    row()
-                        .child(chip("当前", rgb(MINT)))
-                        .child(title(r.item.title.clone()).text_size(px(15.)).flex_1()),
-                )
-                .child(buttons);
-        } else {
-            dock = dock.child(caption("点击「＋ 新工作」记下第一项工作。"));
-        }
-        body.child(dock)
+            .any(|r| r.item.id == id && r.item.title == name)
+    {
+        label = format!("「{name}」  #{short}   {slot}", short = &key[..8]);
     }
-
-    fn plan(&self, cx: &mut Context<Self>) -> Div {
-        let mut panel = column().min_h_0().gap_2().rounded_lg().bg(rgb(CARD)).p_3();
-        let mut head = row()
-            .flex_none()
-            .child(title("共享计划").text_size(px(16.)));
-        let total = self.shown.plans.len();
-        let Some(plan) = &self.shown.plan else {
-            head = head.child(div().flex_1());
-            if total > 0 {
-                head = head.child(command("查看最新计划", "/plan 1", cx));
-            }
-            return panel.flex_none().child(head).child(caption(
-                "选择工作并点「安排」，或打开其他客户端发来的草案。",
-            ));
-        };
-        let draft = plan.status == PlanStatus::Draft;
-        let undo = plan.status == PlanStatus::Applied;
-        let confirm = self.shown.confirm;
-        let changeable = draft && !confirm;
-        let count = plan.rows.iter().filter(|r| r.selected).count();
-        let status = plan_status(plan.status, confirm);
-        head = head
-            .child(chip(
-                format!("{status}   {count}/{}", plan.rows.len()),
-                rgb(if confirm { AMBER } else { SKY }),
-            ))
-            .child(div().flex_1());
-        if !confirm
-            && total > 1
-            && let Some(i) = self.shown.plans.iter().position(|p| p.id == plan.id)
-        {
-            if i > 0 {
-                head = head.child(command("‹", format!("/plan {i}"), cx));
-            }
-            head = head.child(caption(format!("{}/{}", i + 1, total)));
-            if i + 1 < total {
-                head = head.child(command("›", format!("/plan {}", i + 2), cx));
-            }
-        }
-        let hint = match (plan.status, confirm) {
-            (PlanStatus::Applied, true) => "撤回后恢复原值",
-            (PlanStatus::Applied, false) => "已提交的变更",
-            (PlanStatus::Undone, _) => "历史记录",
-            (PlanStatus::Draft, true) => "仅提交以下选中项",
-            _ => "调整只保存到草案",
-        };
-        panel = panel.flex_1().child(head).child(
-            caption(format!("{hint}  ·  来源  {}", plan.source))
-                .truncate()
-                .flex_none(),
-        );
-        let mut rows = column()
-            .id(format!("diff-{}-{confirm}", plan.id))
-            .overflow_y_scroll()
-            .gap_2()
-            .flex_1();
-        for msg in &plan.issues {
-            rows = rows.child(div().flex_none().text_color(rgb(RED)).child(msg.clone()));
-        }
-        for msg in &plan.conflicts {
-            rows = rows.child(
-                div()
-                    .flex_none()
-                    .text_color(rgb(AMBER))
-                    .child(format!("时间冲突   {msg}")),
-            );
-        }
-        for (i, r) in plan.rows.iter().enumerate() {
-            if confirm && !r.selected {
-                continue;
-            }
-            let n = i + 1;
-            let (before, after) = changes(r, confirm && undo);
-            let mut top = row();
-            if changeable {
-                top = top.child(
-                    command(
-                        if r.selected { "✓ 选用" } else { "跳过" },
-                        format!("/toggle {n}"),
-                        cx,
-                    )
-                    .text_size(px(13.))
-                    .text_color(rgb(if r.selected { MINT } else { MUTED })),
-                );
-            } else if !r.selected {
-                top = top.child(chip("未采纳", rgb(MUTED)));
-            }
-            top = top.child(div().flex_1().min_w_0().child(format!("{n}. {}", r.title)));
-            if changeable && let Some(value) = adjustment(&r.edit) {
-                top = top.child(field("调整", format!("/set {n}"), value, cx).text_color(rgb(SKY)));
-            }
-            let mut diff = column()
-                .gap_1()
-                .p_2()
-                .rounded_md()
-                .flex_none()
-                .bg(rgb(BG))
-                .child(top);
-            let label = if confirm && undo {
-                "撤回后"
-            } else if !r.selected {
-                "拟改为"
-            } else {
-                "改为"
-            };
-            diff = diff
-                .child(caption(format!(
-                    "{}   {before}",
-                    if confirm && undo {
-                        "当前值"
-                    } else {
-                        action_label(&r.edit)
-                    }
-                )))
-                .child(
-                    div()
-                        .text_size(px(13.))
-                        .text_color(rgb(if r.selected { MINT } else { MUTED }))
-                        .child(format!("{label}   {after}")),
-                );
-            rows = rows.child(diff);
-        }
-        let mut foot = row().flex_none();
-        if confirm {
-            foot = foot
-                .child(command("返回调整", "/cancel", cx))
-                .child(div().flex_1())
-                .child(primary(command(
-                    if undo {
-                        "确认整批撤回"
-                    } else {
-                        "确认整批提交"
-                    },
-                    "/confirm",
-                    cx,
-                )));
-        } else {
-            foot = foot
-                .child(command("新计划", "/new", cx))
-                .child(command("最新", "/plan", cx))
-                .child(div().flex_1());
-            if draft || undo {
-                foot = foot.child(primary(command(
-                    if undo { "预览撤回" } else { "核对差异" },
-                    "/review",
-                    cx,
-                )));
-            }
-        }
-        panel.child(rows).child(foot)
-    }
-}
-
-fn adjustment(edit: &Edit) -> Option<String> {
-    Some(match edit {
-        Edit::Schedule { start, end, .. } => format!("{start} {end}"),
-        Edit::Due { date, .. } => date.map_or_else(|| "-".to_string(), |day| day.to_string()),
-        Edit::Rename { title, .. } => title.clone(),
-        _ => return None,
-    })
+    format!("「{}」与 {label}", row.item.title)
 }
 
 impl Workbench {
-    fn tab(&self, label: &str, page: Page, cx: &mut Context<Self>) -> Stateful<Div> {
-        let active = self.page == page;
-        button(label.to_string(), label)
-            .text_color(rgb(if active { MINT } else { MUTED }))
-            .bg(rgb(if active { HOVER } else { PANEL }))
-            .on_click(cx.listener(move |app, _, window, cx| app.navigate(page, window, cx)))
-    }
-
-    fn header(&self, width: f32, cx: &mut Context<Self>) -> Div {
-        let mut bar = row()
-            .h(px(62.))
-            .px_4()
-            .bg(rgb(PANEL))
-            .flex_none()
-            .border_b_1()
-            .border_color(rgb(BORDER));
-        if width >= 680. {
-            bar = bar.child(title("✓  mcbtodo").text_color(rgb(MINT)).mr_4());
-        }
-        bar = bar
-            .child(self.tab("工作台", Page::Board, cx))
-            .child(self.tab("会话", Page::Chat, cx))
-            .child(self.tab(
-                &format!("共享计划  {}", self.shown.plans.len()),
-                Page::Plan,
-                cx,
-            ));
-        if width >= 520. {
-            bar = bar.child(
-                row()
-                    .id("switch-scope")
-                    .ml_1()
-                    .px_2()
-                    .h(px(32.))
-                    .flex_1()
-                    .min_w_0()
-                    .cursor_pointer()
-                    .rounded_md()
-                    .hover(|s| s.bg(rgb(HOVER)))
-                    .child(caption("范围").text_size(px(12.)))
-                    .child(
-                        div()
-                            .min_w_0()
-                            .truncate()
-                            .child(scope_caption(&self.shown, self.shown.scope)),
-                    )
-                    .child(caption("⌄"))
-                    .on_click(
-                        cx.listener(|app, _, window, cx| app.navigate(Page::Scopes, window, cx)),
-                    ),
-            );
-        } else {
-            bar =
-                bar.px_2()
-                    .gap_1()
-                    .child(div().flex_1())
-                    .child(self.tab("范围", Page::Scopes, cx));
-        }
-        let (status, c) = if self.offline.is_some() {
-            ("重连中", RED)
-        } else if self.sending {
-            ("处理中", AMBER)
-        } else {
-            ("已连接", MINT)
-        };
-        if width >= 770. {
-            bar = bar.child(caption(format!(
-                "{}    ·    #{}",
-                self.shown.zone, self.shown.view.cursor.seq
-            )));
-        }
-        if width >= 580. {
-            bar = bar.child(chip(status, rgb(c)));
-        }
-        bar
-    }
-
-    fn scope_option(&self, index: usize, width: f32, cx: &mut Context<Self>) -> Div {
-        let scope = &self.shown.scopes[index];
-        let id = scope.id;
-        let selected = id == self.selected_scope;
-        let name = column()
-            .flex_1()
-            .gap_1()
-            .child(title(scope.name.clone()).text_size(px(16.)))
-            .child(caption(scope_caption(&self.shown, id)).truncate());
-        let mut option = row()
-            .flex_none()
-            .p_3()
-            .rounded_lg()
-            .border_1()
-            .border_color(rgb(if selected { MINT } else { BORDER }))
-            .bg(rgb(if selected { HOVER } else { PANEL }))
-            .child(name);
-        if width >= 600. && id == self.shown.scope {
-            option = option.child(chip("当前", rgb(MINT)));
-        }
-        for (page, label) in [(Page::Board, "工作台"), (Page::Chat, "进入会话")] {
-            let open = button(format!("{id}-{label}"), label)
-                .on_click(cx.listener(move |app, _, w, cx| app.choose_scope(id, page, w, cx)));
-            option = option.child(if page == Page::Chat {
-                primary(open)
-            } else {
-                open
-            });
-        }
-        div().h(px(92.)).child(option.h(px(84.)))
-    }
-
-    fn scopes(&self, width: f32, cx: &mut Context<Self>) -> Div {
-        let choices = uniform_list(
-            "scope-options",
-            self.shown.scopes.len(),
-            cx.processor(move |app, range: std::ops::Range<usize>, _, cx| {
-                range
-                    .filter(|&i| i < app.shown.scopes.len())
-                    .map(|i| app.scope_option(i, width, cx))
-                    .collect::<Vec<_>>()
-            }),
-        )
-        .track_scroll(&self.scope_scroll)
-        .w_full()
-        .flex_1();
-        column().flex_1().items_center().child(
-            column()
-                .flex_1()
-                .w_full()
-                .max_w(px(840.))
-                .gap_3()
-                .py_2()
-                .child(title("选择范围"))
-                .child(caption(
-                    "每个范围保留独立的会话与输入。用 ↑ ↓ 选择，按 Enter 进入会话。",
-                ))
-                .child(choices),
-        )
-    }
-
-    fn calendar(&self, width: f32, cx: &mut Context<Self>) -> Div {
-        let date = self.shown.view.date;
-        let mut line = row().flex_none().px_1().child(title(format!(
-            "{}    周{}",
-            date.format(if width < 480. {
-                "%m-%d"
-            } else {
-                "%Y 年 %-m 月 %-d 日"
-            }),
-            WEEK[date.weekday().num_days_from_monday() as usize]
-        )));
-        line = line.child(div().flex_1());
-        if let Some(day) = date.pred_opt() {
-            line = line.child(command("‹", format!("/day {day}"), cx).text_size(px(21.)));
-        }
-        line = line.child(command("今天", "/day today", cx));
-        if let Some(day) = date.succ_opt() {
-            line = line.child(command("›", format!("/day {day}"), cx).text_size(px(21.)));
-        }
-        line
-    }
-
-    fn edit_form(&self, form: &Form, cx: &mut Context<Self>) -> Div {
+    fn edit_form(&self, form: &Form, width: f32, cx: &mut Context<Self>) -> Div {
         let add = form.command == "/add";
-        let hint = if let Some(index) = form.command.strip_prefix("/set ") {
+        let hint = if form.schedule {
+            format!("{}  ·  {}", form.day, self.shown.zone)
+        } else if let Some(index) = form.command.strip_prefix("/set ") {
             format!("第 {index} 项   ·   {}", self.shown.zone)
         } else if add {
             "工作标题".to_string()
-        } else if form.command == "/time" {
-            format!("开始日期T时间 结束时间   ·   {}", self.shown.zone)
         } else {
-            "保存到共享草案".to_string()
+            "回车保存".to_string()
         };
-        column()
+        let entry = |state: &Entity<InputState>, label: String, i| {
+            div().flex_1().min_w_0().child(
+                Input::new(state)
+                    .aria_label(label)
+                    .tab_index(i)
+                    .disabled(self.sending)
+                    .w_full()
+                    .h(px(38.))
+                    .bg(rgb(BG)),
+            )
+        };
+        let inputs = if form.schedule && width < 520. {
+            column()
+                .gap_1()
+                .flex_none()
+                .child(caption("开始"))
+                .child(entry(&self.field, "开始".into(), 0).flex_none())
+                .child(caption("结束"))
+                .child(entry(&self.end, "结束".into(), 1).flex_none())
+        } else if form.schedule {
+            row()
+                .child(caption("开始"))
+                .child(entry(&self.field, "开始".into(), 0))
+                .child(caption("结束"))
+                .child(entry(&self.end, "结束".into(), 1))
+        } else {
+            row().child(entry(&self.field, form.caption.clone(), 0))
+        };
+        let buttons = row()
+            .child(
+                button("cancel-edit", "取消")
+                    .on_click(cx.listener(|app, _, w, cx| app.cancel_form(w, cx))),
+            )
+            .child(primary(
+                button(
+                    "save-edit",
+                    if add {
+                        "创建"
+                    } else if form.command.starts_with("/set") {
+                        "保存草案"
+                    } else if form.command == "/slots" {
+                        "预览"
+                    } else {
+                        "保存"
+                    },
+                )
+                .on_click(cx.listener(|app, _, w, cx| app.save_form(w, cx))),
+            ));
+        let mut panel = column()
             .flex_none()
             .p_3()
             .bg(rgb(CARD))
@@ -645,29 +181,23 @@ impl Workbench {
             .gap_2()
             .child(
                 row()
-                    .child(title(form.caption.clone()).text_size(px(15.)))
-                    .child(caption(hint)),
-            )
-            .child(
-                row()
-                    .child(
-                        div().flex_1().min_w_0().child(
-                            Input::new(&self.field)
-                                .aria_label(form.caption.clone())
-                                .w_full()
-                                .h(px(38.))
-                                .bg(rgb(BG)),
-                        ),
-                    )
-                    .child(
-                        button("cancel-edit", "取消")
-                            .on_click(cx.listener(|app, _, w, cx| app.cancel_form(w, cx))),
-                    )
-                    .child(primary(
-                        button("save-edit", if add { "创建" } else { "保存草案" })
-                            .on_click(cx.listener(|app, _, w, cx| app.save_form(w, cx))),
-                    )),
-            )
+                    .child(title(form.caption.clone()).text_size(px(15.)).flex_none())
+                    .child(caption(hint).truncate()),
+            );
+        if form.schedule {
+            panel = panel.child(caption(if form.command == "/slots" {
+                "填写第一项的时段，后续工作按选择顺序等长排列。"
+            } else {
+                "输入时分即可。跨天请填写日期和时间。"
+            }));
+        }
+        if width < 520. {
+            panel
+                .child(inputs)
+                .child(row().justify_end().child(buttons))
+        } else {
+            panel.child(inputs.child(buttons))
+        }
     }
 
     fn feedback(&self) -> Option<Stateful<Div>> {
@@ -697,6 +227,7 @@ impl Workbench {
 
 impl Render for Workbench {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        self.finish_jump();
         // The native window switcher should reflect the active page and any
         // pending decision, without exposing message content or work titles.
         let page = match self.page {
@@ -711,6 +242,14 @@ impl Render for Workbench {
             Some("重连中")
         } else if self.error.is_some() {
             Some("需处理")
+        } else if let Some(redo) = self.shown.pending_redo()
+            && self
+                .shown
+                .plan
+                .as_ref()
+                .is_some_and(|p| p.status == PlanStatus::Draft)
+        {
+            Some(if redo { "待重做" } else { "待撤销" })
         } else {
             self.shown
                 .plan
@@ -727,54 +266,61 @@ impl Render for Workbench {
             self.window_title = title;
         }
         let width = window.viewport_size().width.to_f64() as f32;
-        let mut body = column().flex_1().gap_3().p_3();
+        let height = window.viewport_size().height.to_f64() as f32;
+        self.fit_sets(width);
+        let mut body = column().flex_1().overflow_hidden();
+
+        if self.offline.is_some() {
+            body = body.child(
+                row()
+                    .flex_wrap()
+                    .child(caption("连接已中断，保留上次内容和未发送的输入。"))
+                    .child(
+                        button("reconnect", "重新连接  F5")
+                            .on_click(cx.listener(|app, _, w, cx| app.reconnect(w, cx))),
+                    ),
+            );
+        }
         if self.page == Page::Chat {
-            body = body.child(self.dialogue(width, cx));
+            body = body.child(self.dialogue(width, height, cx));
         } else if self.page == Page::Scopes {
-            body = body.child(self.scopes(width, cx));
+            body = body.child(self.scopes(width, height, cx));
             if let Some(note) = self.feedback() {
                 body = body.child(note);
             }
         } else {
-            if width < 520. {
-                body = body.child(caption(scope_caption(&self.shown, self.shown.scope)).truncate());
-            }
-            let wide = width >= 840.;
             if self.page == Page::Board {
-                body = body.child(self.calendar(width, cx));
-                let mut board = row()
-                    .items_stretch()
-                    .min_h_0()
-                    .gap_3()
-                    .flex_1()
-                    .child(self.board(width < 1090., cx));
-                if wide && (self.shown.plan.is_some() || !self.shown.plans.is_empty()) {
-                    board = board.child(column().w(px(390.)).child(self.plan(cx)));
-                }
-                body = body.child(board);
+                body = body.child(self.workspace(width, (height - 60.).max(160.), cx));
             } else {
-                body = body.child(
-                    column().flex_1().items_center().child(
-                        column()
-                            .w_full()
-                            .max_w(px(850.))
-                            .flex_1()
-                            .child(self.plan(cx)),
-                    ),
-                );
+                body = body.child(self.plan(width, cx));
             }
-            if let Some(note) = self.feedback() {
+            if (self.page != Page::Board || self.error.is_some() || self.offline.is_some())
+                && let Some(note) = self.feedback()
+            {
                 body = body.child(note);
             }
-            if let Some(form) = &self.form {
-                body = body.child(self.edit_form(form, cx));
+            if self.page == Page::Plan
+                && let Some(form) = &self.form
+            {
+                body = body.child(self.edit_form(form, width, cx));
             }
         }
-        let board = self.page != Page::Chat && self.form.is_none();
-        column()
-            .key_context(if self.page == Page::Scopes {
-                "DailyDesk DailyScopes"
-            } else if board {
+        let mut root = column()
+            .key_context(if self.palette.is_some() {
+                "DailyPalette"
+            } else if self.nav.shift.is_some() {
+                "DailyReschedule"
+            } else if self.page == Page::Scopes {
+                if self.room.editing() {
+                    "DailyScopeEditor"
+                } else {
+                    "DailyDesk DailyScopes"
+                }
+            } else if self.page == Page::Chat {
+                "DailyDesk DailyChat"
+            } else if self.page == Page::Plan && self.form.is_none() {
+                "DailyDesk DailyPlan"
+            } else if self.page == Page::Board && self.form.is_none() && !self.nav.finding {
                 "DailyDesk DailyBoard"
             } else {
                 CONTEXT
@@ -785,7 +331,240 @@ impl Render for Workbench {
             .text_color(rgb(TEXT))
             .font_family("Noto Sans CJK SC")
             .text_size(px(14.))
+            .capture_action(cx.listener(|app, _: &MarkAll, _, cx| {
+                cx.stop_propagation();
+                app.mark_all(cx)
+            }))
+            .capture_action(cx.listener(|app, _: &Today, w, cx| {
+                cx.stop_propagation();
+                app.perform(Task::Today, w, cx)
+            }))
+            .capture_action(cx.listener(|app, _: &FollowUp, w, cx| {
+                cx.stop_propagation();
+                app.jump_related(true, w, cx)
+            }))
+            .capture_action(cx.listener(|app, _: &FollowDown, w, cx| {
+                cx.stop_propagation();
+                app.jump_related(false, w, cx)
+            }))
+            .capture_action(cx.listener(|app, _: &OpenPanel, w, cx| {
+                cx.stop_propagation();
+                app.open_panel(Panel::Actions, w, cx)
+            }))
+            .capture_action(cx.listener(|app, _: &Guide, w, cx| {
+                cx.stop_propagation();
+                app.open_panel(Panel::Guide, w, cx)
+            }))
+            .capture_action(cx.listener(|app, _: &EditLog, w, cx| {
+                cx.stop_propagation();
+                app.open_panel(Panel::Log, w, cx)
+            }))
+            .capture_action(cx.listener(|app, _: &Previous, w, cx| {
+                cx.stop_propagation();
+                app.travel(true, w, cx)
+            }))
+            .capture_action(cx.listener(|app, _: &NextPage, w, cx| {
+                cx.stop_propagation();
+                app.travel(false, w, cx)
+            }))
+            .capture_action(cx.listener(|app, _: &Dismiss, w, cx| {
+                cx.stop_propagation();
+                app.dismiss_palette(w, cx)
+            }))
+            .capture_action(cx.listener(|app, _: &PickPrev, _, cx| {
+                cx.stop_propagation();
+                app.step_command(-1, cx)
+            }))
+            .capture_action(cx.listener(|app, _: &PickNext, _, cx| {
+                cx.stop_propagation();
+                app.step_command(1, cx)
+            }))
+            .capture_action(cx.listener(|app, _: &RepeatEdit, w, cx| {
+                cx.stop_propagation();
+                app.perform(Task::Redo, w, cx)
+            }))
+            .capture_action(cx.listener(|app, _: &RevertEdit, w, cx| {
+                cx.stop_propagation();
+                app.perform(Task::Undo, w, cx)
+            }))
+            .capture_action(cx.listener(|app, _: &AcceptMenu, w, cx| {
+                cx.stop_propagation();
+                app.apply_command(w, cx)
+            }))
             .on_action(cx.listener(|_, _: &Exit, _, cx| cx.quit()))
+            .capture_action(cx.listener(|app, _: &Reconnect, w, cx| {
+                if app.offline.is_some() {
+                    app.reconnect(w, cx)
+                } else if app.page == Page::Board && app.form.is_none() && !app.nav.finding {
+                    app.set_mode(Mode::Day, w, cx)
+                }
+            }))
+            .on_action(cx.listener(|app, _: &Find, w, cx| app.find(w, cx)))
+            .on_key_down(cx.listener(|app, event: &gpui_kit::KeyDownEvent, w, cx| {
+                if app.palette.is_some() {
+                    return;
+                }
+                if !event.keystroke.modifiers.modified()
+                    && !event.is_held
+                    && !(app.page == Page::Scopes && app.room.editing())
+                    && !app.sending
+                    && app.form.is_none()
+                    && !app.nav.finding
+                {
+                    let key = event.keystroke.key.as_str();
+                    if key == "f2" {
+                        app.toggle_sets(w, cx);
+                        return;
+                    }
+                    if app.page == Page::Scopes {
+                        app.scope_key(key, w, cx);
+                        return;
+                    }
+                }
+                if app.page == Page::Plan
+                    && app.form.is_none()
+                    && !app.sending
+                    && app.offline.is_none()
+                    && !event.is_held
+                    && !event.keystroke.modifiers.modified()
+                {
+                    app.plan_key(&event.keystroke.key, w, cx);
+                    return;
+                }
+                if event.is_held
+                    || event.keystroke.modifiers.modified()
+                    || app.nav.finding
+                    || app.form.is_some()
+                    || app.page != Page::Board
+                    || app.sending
+                    || app.offline.is_some()
+                {
+                    return;
+                }
+                if app.nav.shift.is_some() {
+                    if event.keystroke.key == "escape" {
+                        app.nav.shift = None;
+                        cx.notify();
+                    } else {
+                        app.shift_key(&event.keystroke.key, w, cx);
+                    }
+                    return;
+                }
+                if event.keystroke.key == "v" && !matches!(app.nav.mode, Mode::Day | Mode::Items) {
+                    return;
+                }
+                let key = event.keystroke.key.as_str();
+                if app.nav.multi {
+                    if let Ok(digit @ 0..=9) = key.parse::<usize>() {
+                        app.nav.repeat = (app.nav.repeat * 10 + digit).min(999);
+                        cx.notify();
+                        return;
+                    }
+                    if key == "m" {
+                        app.shift_selection(w, cx);
+                        return;
+                    }
+                    if key != "j" && key != "k" {
+                        app.nav.repeat = 0;
+                    }
+                }
+                if (app.nav.multi
+                    || !matches!(app.nav.calendar_details, navigation::CalendarDetails::Work))
+                    && matches!(
+                        event.keystroke.key.as_str(),
+                        "t" | "m" | "x" | "d" | "n" | "e"
+                    )
+                {
+                    return;
+                }
+                match event.keystroke.key.as_str() {
+                    "space" if !app.nav.multi => app.open_panel(Panel::Actions, w, cx),
+                    "o" | "a" => app.perform(Task::Add, w, cx),
+                    "e" => app.perform(Task::Rename, w, cx),
+                    "t" | "m" => app.perform(Task::Schedule, w, cx),
+                    "d" => app.perform(Task::Due, w, cx),
+                    "n" => app.perform(Task::Unschedule, w, cx),
+                    "u" => app.perform(Task::Undo, w, cx),
+
+                    "enter" if app.nav.multi => app.schedule_selection(w, cx),
+                    "enter" => app.perform(Task::Details, w, cx),
+                    "f4" => app.details(w, cx),
+                    "f6" => app.perform(Task::Week, w, cx),
+                    "f7" => app.perform(Task::Month, w, cx),
+                    "f8" => app.perform(Task::Items, w, cx),
+                    "f9" => app.perform(Task::Graph, w, cx),
+                    "/" => app.find(w, cx),
+                    "j" | "k" if app.nav.multi => {
+                        app.extend_selection(if key == "j" { 1 } else { -1 }, cx)
+                    }
+                    "up" | "k" if matches!(app.nav.mode, Mode::Day | Mode::Items) => {
+                        app.move_selection(-1, cx)
+                    }
+                    "down" | "j" if matches!(app.nav.mode, Mode::Day | Mode::Items) => {
+                        app.move_selection(1, cx)
+                    }
+                    "v" if app.shown.can_write_work() => {
+                        app.toggle_selection(cx);
+                    }
+                    "space" if app.nav.multi => {
+                        if let Some(id) = app.shown.focus {
+                            app.mark(id, cx);
+                        }
+                    }
+                    "h" | "left" => app.shift_day(-1, false, w, cx),
+                    "l" | "right" => app.shift_day(1, false, w, cx),
+                    "x" if app.shown.can_write_work()
+                        && app.selected().is_some_and(|r| r.ready) =>
+                    {
+                        app.completing
+                            .get_or_insert_with(|| DraftContext::new(&app.shown));
+                    }
+                    _ => {}
+                }
+            }))
+            // Act on release so holding X cannot complete the next focused row.
+            .on_key_up(cx.listener(|app, event: &gpui_kit::KeyUpEvent, w, cx| {
+                if event.keystroke.key == "x"
+                    && let Some(target) = app.completing.take()
+                    && target == DraftContext::new(&app.shown)
+                    && !app.nav.multi
+                    && !app.nav.finding
+                    && matches!(app.nav.calendar_details, navigation::CalendarDetails::Work)
+                    && !event.keystroke.modifiers.modified()
+                    && app.page == Page::Board
+                    && app.form.is_none()
+                    && app.offline.is_none()
+                    && app.shown.can_write_work()
+                    && app.selected().is_some_and(|r| r.ready)
+                {
+                    app.submit("/done".into(), Source::Button, w, cx);
+                }
+            }))
+            .on_action(cx.listener(|app, _: &ReviewPlan, w, cx| {
+                if !app.shown.confirm
+                    && app.shown.can_decide()
+                    && app
+                        .shown
+                        .plan
+                        .as_ref()
+                        .is_some_and(|p| p.issues.is_empty() && p.status != PlanStatus::Undone)
+                {
+                    app.submit("/review".into(), Source::Button, w, cx);
+                }
+            }))
+            .on_action(cx.listener(|app, _: &ConfirmPlan, w, cx| {
+                if app.shown.confirm && app.shown.can_decide() {
+                    app.submit("/confirm".into(), Source::Button, w, cx);
+                }
+            }))
+            .capture_action(cx.listener(|app, _: &NewConversation, w, cx| {
+                cx.stop_propagation();
+                app.new_conversation(w, cx);
+            }))
+            .capture_action(cx.listener(|app, _: &ScopeSave, w, cx| {
+                cx.stop_propagation();
+                app.save_room(w, cx);
+            }))
             .capture_action(cx.listener(|app, _: &Compose, w, cx| {
                 cx.stop_propagation();
                 app.navigate(Page::Chat, w, cx);
@@ -796,24 +575,72 @@ impl Render for Workbench {
             }))
             .capture_action(cx.listener(|app, _: &Scopes, w, cx| {
                 cx.stop_propagation();
+                app.room.home();
                 app.navigate(Page::Scopes, w, cx);
             }))
-            .on_action(cx.listener(|app, _: &ScopePrev, _, cx| app.move_scope(-1, cx)))
-            .on_action(cx.listener(|app, _: &ScopeNext, _, cx| app.move_scope(1, cx)))
-            .on_action(cx.listener(|app, _: &ScopeEnter, w, cx| {
-                app.choose_scope(app.selected_scope, Page::Chat, w, cx)
-            }))
+            .on_action(cx.listener(|app, _: &ScopePrev, _, cx| app.room_step(-1, cx)))
+            .on_action(cx.listener(|app, _: &ScopeNext, _, cx| app.room_step(1, cx)))
+            .on_action(cx.listener(|app, _: &ScopeEnter, w, cx| app.enter_room(w, cx)))
             .capture_action(cx.listener(|app, _: &Back, w, cx| {
                 cx.stop_propagation();
                 if matches!(app.page, Page::Board | Page::Plan) && app.form.is_some() {
                     app.cancel_form(w, cx);
+                } else if app.page == Page::Chat && app.conversations_open {
+                    app.activate(Page::Chat, w, cx);
+                } else if app.page == Page::Scopes && app.dismiss_room(w, cx) {
+                } else if app.shown.confirm && matches!(app.page, Page::Plan | Page::Chat) {
+                    app.submit("/cancel".into(), Source::Button, w, cx);
+                } else if app.page == Page::Board && app.nav.finding {
+                    app.nav.finding = false;
+                    app.nav.query.clear();
+                    app.nav.reset_focus(&mut app.shown);
+                    w.focus(&app.focus, cx);
+                    cx.notify();
+                } else if app.page == Page::Board && app.nav.multi {
+                    app.nav.clear_marks();
+                    cx.notify();
+                } else if app.page == Page::Board && app.nav.compact_details {
+                    app.nav.compact_details = false;
+                    cx.notify();
                 } else {
+                    app.error = None;
+                    app.notice = None;
                     app.navigate(Page::Board, w, cx);
                 }
             }))
-            .capture_action(cx.listener(|app, _: &HistoryUp, _, cx| app.scroll_history(1., cx)))
-            .capture_action(cx.listener(|app, _: &HistoryDown, _, cx| app.scroll_history(-1., cx)))
-            .child(self.header(width, cx))
-            .child(body)
+            .capture_action(cx.listener(|app, _: &HistoryUp, w, cx| {
+                if app.page == Page::Board {
+                    app.shift_day(-1, false, w, cx)
+                } else if app.page == Page::Chat {
+                    app.scroll_history(1., cx)
+                }
+            }))
+            .capture_action(cx.listener(|app, _: &HistoryDown, w, cx| {
+                if app.page == Page::Board {
+                    app.shift_day(1, false, w, cx)
+                } else if app.page == Page::Chat {
+                    app.scroll_history(-1., cx)
+                }
+            }))
+            .child(if self.page == Page::Scopes && self.room.editing() {
+                row()
+                    .px_4()
+                    .flex_none()
+                    .h(px(60.))
+                    .child(icon(Icon::Edit, BLUE))
+                    .child("编辑工作环境")
+                    .child(div().flex_1())
+                    .child(caption("Ctrl ↵ 保存    Esc 取消"))
+            } else {
+                self.header(width, cx)
+            })
+            .child(body);
+        if let Some((from, to)) = self.nav.shift {
+            root = root.child(self.date_picker(from, to, width, height, cx));
+        }
+        if self.palette.is_some() {
+            root = root.child(self.command_panel(width, height, cx));
+        }
+        root
     }
 }

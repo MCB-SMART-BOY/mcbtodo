@@ -38,6 +38,7 @@ fn board(s: &mut Resident, t: Id, prior: Option<&BoardUpdate>) -> Result<Box<Boa
     let Reply::Board(b) = s.handle_as(
         named(t),
         Command::Board {
+            calendar: false,
             timezone: "UTC".into(),
             date: None,
             since: prior.map(|b| (b.view.cursor.clone(), b.view.date)),
@@ -53,6 +54,176 @@ fn plan(request: PlanRequest) -> Command {
         timezone: "UTC".into(),
         request,
     }
+}
+
+#[test]
+fn omitted_work_leaving_scope_neither_leaks_nor_strands_an_approval() -> Result<()> {
+    let (_dir, mut app) = setup(16)?;
+    let root = app.workspace.head().root;
+    let (u, t) = user(&mut app, "reviewer")?;
+    grant(&mut app, u, &Right::ALL)?;
+    let decide = |app: &mut Resident, request| -> Result<_> {
+        let Reply::Plan(PlanResponse::Plan(p)) = app.handle_as(named(t), plan(request))? else {
+            unreachable!()
+        };
+        Ok(*p)
+    };
+    let edit = |id: Id| Edit::Rename {
+        target: id.to_string(),
+        revision: None,
+        title: format!("rename {id}"),
+    };
+    let p = decide(
+        &mut app,
+        PlanRequest::Draft {
+            source: "cli".into(),
+            edits: vec![edit(A), edit(B)],
+        },
+    )?;
+    let mut rows = p.choices();
+    rows[0].selected = false;
+    let p = decide(
+        &mut app,
+        PlanRequest::Revise {
+            id: p.id,
+            proof: p.proof,
+            rows,
+        },
+    )?;
+    let p = decide(
+        &mut app,
+        PlanRequest::Apply {
+            id: p.id,
+            proof: p.proof,
+        },
+    )?;
+    let child = Id::new_v4();
+    submit(
+        &mut app,
+        vec![
+            Action::Scope {
+                id: child,
+                home: root,
+                name: "elsewhere".into(),
+                project: None,
+            },
+            Action::Move { id: A, home: child },
+        ],
+    )?;
+    let p = decide(&mut app, PlanRequest::Show { id: p.id })?;
+    assert_eq!(p.rows.len(), 1);
+    assert_eq!(p.rows[0].id, B);
+    let undone = decide(
+        &mut app,
+        PlanRequest::Undo {
+            id: p.id,
+            proof: p.proof,
+        },
+    )?;
+    assert_eq!(undone.rows.len(), 1);
+    assert_eq!(app.workspace.current()?.item(B).unwrap().title, "Review");
+    Ok(())
+}
+
+#[test]
+fn scope_notes_need_a_separate_grant_and_never_cross_home_or_revision() -> Result<()> {
+    let (_dir, mut app) = setup(16)?;
+    let root = app.workspace.head().root;
+    let (u, t) = user(&mut app, "author")?;
+    grant(&mut app, u, &[Right::Read, Right::Draft])?;
+    let child = Id::new_v4();
+    let put = |id, home, media: &str, text: &str| Action::Put {
+        id,
+        home,
+        media: media.into(),
+        text: text.into(),
+    };
+    let link = |item, resource| Action::Link {
+        id: Id::new_v4(),
+        item,
+        resource,
+    };
+    let [doc, foreign, internal, code, unlinked, large] = std::array::from_fn(|_| Id::new_v4());
+    submit(
+        &mut app,
+        vec![
+            Action::Scope {
+                id: child,
+                home: root,
+                name: "other".into(),
+                project: None,
+            },
+            put(doc, root, "text/markdown", "old"),
+            link(root, doc),
+            put(foreign, child, "text/markdown", "outside"),
+            link(root, foreign),
+            Action::Collect {
+                scope: root,
+                item: foreign,
+            },
+            put(internal, root, "text/markdown", "work only"),
+            link(A, internal),
+            put(code, root, "text/x-nushell", "script"),
+            link(root, code),
+            put(unlinked, root, "text/markdown", "unlinked"),
+            put(large, root, "text/markdown", &"x".repeat(16 * 1024 + 1)),
+            link(root, large),
+        ],
+    )?;
+    let older = app.workspace.resource(doc)?.unwrap().revision;
+    submit(&mut app, vec![put(doc, root, "text/markdown", "current")])?;
+    assert!(app.handle_as(named(t), Command::ScopeNotes).is_err());
+    let consent = grant(&mut app, u, &[Right::Read, Right::Notes])?;
+    let Reply::ScopeNotes(view) = app.handle_as(named(t), Command::ScopeNotes)? else {
+        unreachable!()
+    };
+    assert_eq!(view.notes.len(), 2);
+    let Reply::Environment(index) = app.handle_as(
+        named(t),
+        Command::Environment {
+            timezone: "UTC".into(),
+            date: "2026-12-18".parse()?,
+        },
+    )?
+    else {
+        unreachable!()
+    };
+    assert_eq!(index.labels.len(), 1);
+    assert_eq!(index.labels[&doc], "current");
+    assert!(!index.labels.contains_key(&large));
+    let row = view.notes.iter().find(|n| n.resource == doc).unwrap();
+    assert_eq!(row.text.as_deref(), Some("current"));
+    assert_ne!(row.revision, older);
+    assert!(
+        view.notes
+            .iter()
+            .any(|n| n.resource == large && n.text.is_none())
+    );
+    assert!(
+        app.handle_as(
+            named(t),
+            Command::Read {
+                id: doc,
+                revision: Some(older)
+            }
+        )
+        .is_err()
+    );
+    let mut more = Vec::new();
+    for _ in 0..16 {
+        let id = Id::new_v4();
+        more.push(put(id, root, "text/markdown", "note"));
+        more.push(link(root, id));
+    }
+    submit(&mut app, more)?;
+    let Reply::ScopeNotes(view) = app.handle_as(named(t), Command::ScopeNotes)? else {
+        unreachable!()
+    };
+    assert_eq!((view.notes.len(), view.omitted), (16, 2));
+    app.handle(Command::Admin(Admin::Revoke { id: consent }))?;
+    assert!(app.handle_as(named(t), Command::ScopeNotes).is_err());
+    assert!(app.handle_as(named(t), Command::Head).is_ok());
+    Ok(())
 }
 
 #[test]
@@ -85,7 +256,7 @@ fn collection_and_old_plan_do_not_grant_access_after_move() -> Result<()> {
                 id: child,
                 home: root,
                 name: "private".into(),
-                project: false,
+                project: None,
             },
             Action::Move { id: A, home: child },
             Action::Collect {
@@ -138,6 +309,77 @@ fn collection_and_old_plan_do_not_grant_access_after_move() -> Result<()> {
 }
 
 #[test]
+fn project_dates_follow_session_visibility_and_refresh_only_the_directory() -> Result<()> {
+    let (_dir, mut app) = setup(16)?;
+    let home = app.workspace.head().root;
+    let project = Id::new_v4();
+    let other = Id::new_v4();
+    let create = |id, name: &str| Action::Scope {
+        id,
+        home,
+        name: name.into(),
+        project: Some(Default::default()),
+    };
+    submit(
+        &mut app,
+        vec![create(project, "Mine"), create(other, "Private")],
+    )?;
+    let Reply::User(reader) = app.handle(Command::Admin(Admin::AddUser {
+        name: "reader".into(),
+    }))?
+    else {
+        unreachable!()
+    };
+    let user = reader.id;
+    let ticket = Id::new_v4();
+    let scoped = |operation| Command::Scoped {
+        scope: project,
+        operation: Box::new(Command::Admin(operation)),
+    };
+    app.handle(scoped(Admin::Open {
+        id: ticket,
+        user,
+        verifier: "1".repeat(64),
+    }))?;
+    app.handle(scoped(Admin::Grant {
+        user,
+        rights: [Right::Read, Right::Write].into(),
+        via: None,
+    }))?;
+    let before = board(&mut app, ticket, None)?;
+    let day = NaiveDate::from_ymd_opt(2027, 3, 1).unwrap();
+    let deadline = |id| Action::Project {
+        id,
+        active: None,
+        due: Some(day),
+        clear_active: false,
+        clear_due: false,
+    };
+    let req = request(&app, vec![deadline(project)]);
+    assert!(app.handle_as(named(ticket), Command::Apply(req)).is_err());
+    submit(&mut app, vec![deadline(other)])?;
+    let hidden = board(&mut app, ticket, Some(&before))?;
+    assert!(hidden.scopes.is_none());
+    submit(&mut app, vec![deadline(project)])?;
+    let after = board(&mut app, ticket, Some(&hidden))?;
+    assert!(!after.reset && after.view.rows.is_empty() && after.removed.is_empty());
+    let query = Command::Scopes { on: Some(day) };
+    let Reply::Scopes(rows) = app.handle_as(named(ticket), query.clone())? else {
+        unreachable!()
+    };
+    assert_eq!(rows.len(), 1);
+    assert_eq!(rows[0].id, project);
+    assert!(rows[0].home.is_none());
+    assert_eq!(rows[0].project.unwrap().due, Some(day));
+    assert_eq!(after.scopes.as_ref(), Some(&rows));
+    let Reply::Scopes(all) = app.handle(query)? else {
+        unreachable!()
+    };
+    assert_eq!(all.len(), 2);
+    Ok(())
+}
+
+#[test]
 fn independent_grants_do_not_combine_and_revocation_keeps_other_paths() -> Result<()> {
     use Right::*;
     let (_dir, mut app) = setup(16)?;
@@ -178,6 +420,41 @@ fn independent_grants_do_not_combine_and_revocation_keeps_other_paths() -> Resul
 }
 
 #[test]
+fn daily_confirm_is_bound_to_user_authority_and_exact_inputs() -> Result<()> {
+    let (_dir, mut app) = setup(8)?;
+    let (u, t) = user(&mut app, "writer")?;
+    grant(&mut app, u, &[Right::Read, Right::Write])?;
+    let daily = |app: &Resident, action, confirm| Command::Daily {
+        request: request(app, vec![action]),
+        timezone: "UTC".into(),
+        preview: false,
+        confirm,
+    };
+    let apply =
+        |app: &mut Resident, action, confirm| app.handle_as(named(t), daily(app, action, confirm));
+    let done = Action::Done { items: vec![B, A] };
+    let Reply::Review(review) = apply(&mut app, done.clone(), None)? else {
+        panic!("batch was not reviewed")
+    };
+    let err = apply(&mut app, done.clone(), Some(review.proof.clone())).unwrap_err();
+    assert!(err.to_string().contains("decide"));
+    assert_eq!(&review.base, app.workspace.head());
+    grant(&mut app, u, &[Right::Read, Right::Decide])?;
+    let Reply::Review(current) = apply(&mut app, done.clone(), Some(review.proof))? else {
+        panic!("accepted stale proof")
+    };
+    let Reply::Receipt(receipt) = apply(&mut app, done, Some(current.proof))? else {
+        panic!("missing receipt")
+    };
+    assert_eq!(receipt.completed, [A, B]);
+    let undo = Action::Undo {
+        commit: receipt.commit.unwrap(),
+    };
+    assert!(app.handle(daily(&app, undo, None)).is_err(), "foreign undo");
+    Ok(())
+}
+
+#[test]
 fn scoped_completion_filters_unlock_and_cannot_undo_foreign_batch() -> Result<()> {
     let (_dir, mut app) = setup(16)?;
     let root = app.workspace.head().root;
@@ -191,7 +468,7 @@ fn scoped_completion_filters_unlock_and_cannot_undo_foreign_batch() -> Result<()
                 id: child,
                 home: root,
                 name: "private".into(),
-                project: false,
+                project: None,
             },
             Action::Move { id: C, home: child },
         ],
@@ -227,5 +504,133 @@ fn scoped_completion_filters_unlock_and_cannot_undo_foreign_batch() -> Result<()
         )
         .is_err()
     );
+    Ok(())
+}
+
+#[test]
+fn environment_does_not_export_a_foreign_home_or_turn_membership_into_authority() -> Result<()> {
+    let (_dir, mut app) = setup(16)?;
+    let root = app.workspace.head().root;
+    let (u, t) = user(&mut app, "viewer")?;
+    let [child, local, foreign, link, foreign_link] = std::array::from_fn(|_| Id::new_v4());
+    let date = "2026-12-19".parse()?;
+    let description = |id, home| Action::Put {
+        id,
+        home,
+        media: "text/markdown".into(),
+        text: "# Scope".into(),
+    };
+    submit(
+        &mut app,
+        vec![
+            Action::Scope {
+                id: child,
+                home: root,
+                name: "private".into(),
+                project: None,
+            },
+            Action::Move { id: A, home: child },
+            Action::Due {
+                id: A,
+                due: Some(date),
+            },
+            Action::Due {
+                id: B,
+                due: Some(date),
+            },
+            Action::Collect {
+                scope: root,
+                item: A,
+            },
+            Action::Collect {
+                scope: root,
+                item: child,
+            },
+            description(local, root),
+            description(foreign, child),
+            Action::Link {
+                id: link,
+                item: root,
+                resource: local,
+            },
+            Action::Link {
+                id: foreign_link,
+                item: root,
+                resource: foreign,
+            },
+            Action::Collect {
+                scope: root,
+                item: foreign,
+            },
+        ],
+    )?;
+    let inventory = || Command::Environment {
+        timezone: "UTC".into(),
+        date,
+    };
+    let Reply::Environment(owner) = app.handle(inventory())? else {
+        unreachable!()
+    };
+    assert_eq!(owner.today, [A, B].into());
+    assert_eq!(owner.items.len(), 3);
+    assert_eq!(owner.members.len(), 3);
+    assert_eq!(owner.resources.len(), 2);
+    assert!(app.handle_as(named(t), inventory()).is_err());
+    let write = grant(&mut app, u, &[Right::Read, Right::Write])?;
+    let Reply::Environment(view) = app.handle_as(named(t), inventory())? else {
+        unreachable!()
+    };
+    assert!(!view.editable);
+    assert_eq!(view.scopes.len(), 1);
+    assert!(view.members.is_empty() && view.resources.is_empty() && view.labels.is_empty());
+    assert_eq!(view.today, [B].into());
+    assert_eq!(view.items.len(), 2);
+    assert_eq!(view.relations.len(), 1);
+    let dep = &view.relations[0];
+    assert_eq!((dep.source, dep.target), (C, B));
+    let notes = grant(&mut app, u, &Right::ALL)?;
+    let Reply::Environment(view) = app.handle_as(named(t), inventory())? else {
+        unreachable!()
+    };
+    assert_eq!(view.resources.len(), 1);
+    assert_eq!(view.resources[0].id, local);
+    assert_eq!(view.labels.len(), 1);
+    assert_eq!(view.labels[&local], "Scope");
+    assert_eq!(view.relations.len(), 2);
+    assert!(view.relations.iter().any(|r| r.id == link));
+    for edit in [
+        Management::Unlink { id: link },
+        Management::RenameScope {
+            id: root,
+            name: "hijack".into(),
+        },
+        Management::Batch(vec![Action::Collect {
+            scope: root,
+            item: local,
+        }]),
+    ] {
+        let cmd = Command::Manage {
+            base: view.cursor.clone(),
+            request_id: Id::new_v4(),
+            edit,
+        };
+        assert!(app.handle_as(named(t), cmd).is_err());
+    }
+    assert!(
+        app.handle(Command::Manage {
+            base: view.cursor.clone(),
+            request_id: Id::new_v4(),
+            edit: Management::Unlink { id: dep.id }
+        })
+        .is_err()
+    );
+    assert_eq!(app.workspace.head(), &view.cursor);
+    app.handle(Command::Admin(Admin::Revoke { id: notes }))?;
+    let Reply::Environment(view) = app.handle_as(named(t), inventory())? else {
+        unreachable!()
+    };
+    assert!(view.resources.is_empty());
+    app.handle(Command::Admin(Admin::Revoke { id: write }))?;
+    assert!(app.handle_as(named(t), inventory()).is_err());
     Ok(())
 }

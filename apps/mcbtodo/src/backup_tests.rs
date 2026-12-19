@@ -308,7 +308,26 @@ fn moving_twice_preserves_preferences_and_references_without_granting_execution(
 }
 
 #[test]
-fn device_grants_are_removed_only_in_private_copies_including_older_backups() -> Result<()> {
+fn unsupported_or_ambiguous_backup_manifest_is_not_installed() -> Result<()> {
+    let root = tempdir()?;
+    let live = initialize(&root.path().join("live"))?;
+    let bundle = root.path().join("bundle");
+    let destination = root.path().join("new");
+    backup(&live, &bundle)?;
+    let old = bundle.join("mcbtodo-backup-v1.json");
+    fs::copy(bundle.join(MANIFEST), &old)?;
+    assert!(super::restore_or_verify(&bundle, None).is_err());
+    fs::remove_file(bundle.join(MANIFEST))?;
+    assert!(super::restore_or_verify(&bundle, Some(&destination)).is_err());
+    fs::rename(old, bundle.join(MANIFEST))?;
+    fs::write(bundle.join(super::BACKUP_MANIFEST), b"{}")?;
+    assert!(super::restore_or_verify(&bundle, Some(&destination)).is_err());
+    assert!(!destination.exists());
+    Ok(())
+}
+
+#[test]
+fn device_grants_are_removed_only_in_private_copies() -> Result<()> {
     let root = tempdir()?;
     let home = initialize(&root.path().join("live"))?;
     drop(RunStore::open(&home.workflow_database_path())?);
@@ -333,9 +352,8 @@ fn device_grants_are_removed_only_in_private_copies_including_older_backups() ->
     assert_eq!(count(&home)?, 1);
     assert_eq!(count(&captured)?, 0);
     grant(&captured)?;
-    fs::remove_file(bundle.join(MANIFEST))?;
     fs::write(
-        bundle.join(super::PREVIOUS_MANIFEST),
+        bundle.join(MANIFEST),
         serde_json::to_vec(&inventory(captured.home_dir())?)?,
     )?;
     let next = root.path().join("next");

@@ -1,4 +1,4 @@
-//! Shared interactive workbench. Conversation stays local to the session.
+//! Shared interactive workbench. Conversation history stays on this device.
 use anyhow::{Context, Result, bail, ensure};
 use chrono::NaiveDate;
 use chrono_tz::Tz;
@@ -18,28 +18,54 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 mod agent;
+mod batch;
+mod conversations;
+use conversations::Chats;
+pub use conversations::{Conversation, Tool};
+pub mod environment;
+pub use batch::{place_block, shift_block};
+pub use environment::Environment;
+#[cfg(target_os = "linux")]
+mod startup;
+#[cfg(target_os = "linux")]
+pub use startup::installed;
 
 pub fn is_workspace(root: &Path) -> Result<bool> {
     mcbtodo_vault::is_workspace(root)
 }
 
-#[derive(Clone, Debug)]
+pub use mcbtodo_vault::{BACKUP_MANIFEST, location, workspace::requires_upgrade};
+
+#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct Message {
     pub user: bool,
     pub text: String,
+    pub actor: Option<String>,
+    pub tools: Vec<Tool>,
 }
+
+mod history;
+pub use history::HistoryEntry;
+use history::{Direction, History};
 
 #[derive(Clone, Debug)]
 pub struct Desk {
+    #[cfg(target_os = "linux")]
+    service: Option<Arc<startup::SessionService>>,
     pub scope: Id,
     pub scopes: Vec<Scope>,
     sessions: std::collections::BTreeMap<Id, LocalSession>,
+    drafting: bool,
+    history: History,
     reviewed: Option<(Id, String, PlanStatus)>,
     paths: Option<WorkspacePaths>,
     access: Access,
     user: Option<User>,
+    rights: std::collections::BTreeSet<Right>,
     agent: Option<agent::Adapter>,
     socket: PathBuf,
+    calendar: bool,
     root: PathBuf,
     date: Option<NaiveDate>,
     pub view: Arc<View>,
@@ -47,14 +73,19 @@ pub struct Desk {
     pub plans: Vec<PlanSummary>,
     pub plan: Option<DayPlan>,
     pub messages: Vec<Message>,
+    chats: Chats,
+    stream: Arc<std::sync::Mutex<Option<Message>>>,
     pub confirm: bool,
     pub focus: Option<Id>,
 }
 
 #[derive(Clone, Debug, Default)]
 struct LocalSession {
+    drafting: bool,
+    history: History,
     agent: Option<agent::Adapter>,
     messages: Vec<Message>,
+    chats: Chats,
     focus: Option<Id>,
     plan: Option<Id>,
     date: Option<NaiveDate>,
@@ -69,15 +100,21 @@ impl Desk {
         view: View,
     ) -> Self {
         Self {
+            #[cfg(target_os = "linux")]
+            service: None,
             scope: view.cursor.root,
             scopes: vec![],
             sessions: Default::default(),
+            drafting: false,
+            history: History::default(),
             reviewed: None,
             paths: None,
             access: Access::local("shell"),
             user: None,
+            rights: Right::ALL.into(),
             agent: None,
             socket,
+            calendar: false,
             root,
             date,
             zone,
@@ -86,6 +123,8 @@ impl Desk {
             plans: Vec::new(),
             plan: None,
             messages: vec![],
+            chats: Chats::default(),
+            stream: Default::default(),
             confirm: false,
         }
     }
@@ -104,6 +143,16 @@ impl Desk {
         date: Option<NaiveDate>,
         scope: Option<Id>,
     ) -> Result<Self> {
+        Self::open_projection(paths, root, zone, date, scope, false)
+    }
+    fn open_projection(
+        paths: &WorkspacePaths,
+        root: PathBuf,
+        zone: Tz,
+        date: Option<NaiveDate>,
+        scope: Option<Id>,
+        calendar: bool,
+    ) -> Result<Self> {
         let socket = paths.socket_path();
         let access = Access::load("shell")?;
         let Reply::Identity(info) = request_as(&socket, &root, None, &access, Command::Whoami)?
@@ -112,6 +161,7 @@ impl Desk {
         };
         let scope = scope.unwrap_or(info.scope);
         let operation = Box::new(Command::Board {
+            calendar,
             timezone: zone.name().into(),
             date,
             since: None,
@@ -128,14 +178,20 @@ impl Desk {
         };
         let mut desk = Self::from_view(socket, root, zone, date, update.view);
         desk.paths = Some(paths.clone());
+        desk.calendar = calendar;
         desk.access = access;
+        desk.rights = info.rights;
         desk.user = Some(info.user);
         desk.scope = scope;
+        if info.cursor != desk.view.cursor {
+            desk.refresh_rights()?;
+        }
         desk.scopes = update.scopes.unwrap_or_default();
         desk.plans = update.plans.unwrap_or_default();
         if let Some(p) = desk.plans.first() {
             desk.plan = Some(desk.ask(PlanRequest::Show { id: p.id })?);
         }
+        desk.load_chats();
         Ok(desk)
     }
     pub fn user_id(&self) -> Id {
@@ -143,6 +199,29 @@ impl Desk {
     }
     pub fn user_name(&self) -> &str {
         self.user.as_ref().map_or("本地", |user| &user.name)
+    }
+    /// Presentation only. The resident checks every Work request again.
+    pub fn can_write_work(&self) -> bool {
+        self.rights.contains(&Right::Write)
+    }
+    pub fn can_draft(&self) -> bool {
+        self.rights.contains(&Right::Draft)
+    }
+    pub fn can_decide(&self) -> bool {
+        self.rights.contains(&Right::Decide)
+    }
+    pub fn drafting(&self) -> bool {
+        self.drafting
+    }
+    fn refresh_rights(&mut self) -> Result<()> {
+        // Grants and revocations advance the same cursor as ordinary edits.
+        if self.user.as_ref().is_some_and(|u| !u.owner) {
+            self.rights = self.identity()?.rights;
+            if !self.can_decide() && self.confirm {
+                self.cancel();
+            }
+        }
+        Ok(())
     }
     fn identity(&self) -> Result<Identity> {
         let Reply::Identity(info) = self.call(Command::Whoami)? else {
@@ -159,7 +238,29 @@ impl Desk {
         Ok(info)
     }
     pub fn scope_label(&self) -> String {
-        self.scope_path(self.scope)
+        format!(
+            "{}{}",
+            self.scope_path(self.scope),
+            self.project_dates(self.scope)
+        )
+    }
+    pub fn project_dates(&self, id: Id) -> String {
+        let Some(project) = self
+            .scopes
+            .iter()
+            .find(|s| s.id == id)
+            .and_then(|s| s.project)
+        else {
+            return String::new();
+        };
+        let mut dates = String::new();
+        if let Some(span) = project.active {
+            dates.push_str(&format!(" · {} 至 {}", span.start(), span.through()));
+        }
+        if let Some(due) = project.due {
+            dates.push_str(&format!(" · {due} 截止"));
+        }
+        dates
     }
     pub fn scope_path(&self, id: Id) -> String {
         let mut at = Some(id);
@@ -179,10 +280,12 @@ impl Desk {
             return Ok(());
         }
         let saved = self.sessions.get(&id);
+        let first_visit = saved.is_none();
         let date = saved.map_or(self.date, |s| s.date);
         let Reply::Board(update) = self.in_scope(
             id,
             Command::Board {
+                calendar: self.calendar,
                 timezone: self.zone.name().into(),
                 date,
                 since: None,
@@ -218,7 +321,10 @@ impl Desk {
         self.cancel();
         let mut prior = self.sessions.remove(&id).unwrap_or_default();
         std::mem::swap(&mut self.messages, &mut prior.messages);
+        std::mem::swap(&mut self.chats, &mut prior.chats);
         std::mem::swap(&mut self.agent, &mut prior.agent);
+        std::mem::swap(&mut self.history, &mut prior.history);
+        std::mem::swap(&mut self.drafting, &mut prior.drafting);
         prior.focus = self.focus;
         prior.plan = self.plan.as_ref().map(|p| p.id);
         prior.date = self.date;
@@ -228,6 +334,9 @@ impl Desk {
         self.plan = plan;
         self.plans = plans;
         self.scope = id;
+        if first_visit {
+            self.load_chats();
+        }
         self.date = date;
         if let Some(scopes) = update.scopes {
             self.scopes = scopes
@@ -280,9 +389,30 @@ impl Desk {
     fn cancel(&mut self) {
         self.confirm = false;
         self.reviewed = None;
+        self.history.cancel();
+    }
+    pub fn pinned_date(&self) -> Option<NaiveDate> {
+        self.date
+    }
+    pub fn set_day(&mut self, date: Option<NaiveDate>) -> Result<()> {
+        let old = std::mem::replace(&mut self.date, date);
+        if let Err(e) = self.refresh() {
+            self.date = old;
+            return Err(e);
+        }
+        self.cancel();
+        Ok(())
+    }
+    pub fn select_plan(&mut self, id: Id) -> Result<()> {
+        let plan = self.ask(PlanRequest::Show { id })?;
+        self.cancel();
+        self.plan = Some(plan);
+        self.drafting = false;
+        Ok(())
     }
     pub fn refresh(&mut self) -> Result<bool> {
         let Reply::Board(update) = self.call(Command::Board {
+            calendar: self.calendar,
             timezone: self.zone.name().into(),
             date: self.date,
             since: Some((self.view.cursor.clone(), self.view.date)),
@@ -290,6 +420,9 @@ impl Desk {
         else {
             bail!("expected board")
         };
+        if update.view.cursor != self.view.cursor {
+            self.refresh_rights()?;
+        }
         self.apply_board(*update)
     }
 
@@ -321,6 +454,7 @@ impl Desk {
                 .as_ref()
                 .and_then(|ps| ps.iter().find(|p| p.id == current.id).map(|p| p.id)),
             Some(current) => Some(current.id),
+            None if self.drafting => None,
             None => incoming.map(|p| p.id),
         };
         let fresh = selected
@@ -328,7 +462,6 @@ impl Desk {
             .transpose()?;
         if self.view.date != view.date {
             self.cancel();
-            self.say(format!("已切换到 {}，请重新查看安排。", view.date));
         } else if self
             .plan
             .as_ref()
@@ -380,10 +513,81 @@ impl Desk {
         if self.messages.len() >= 100 {
             self.messages.remove(0);
         }
-        self.messages.push(Message { user, text });
+        self.messages.push(Message {
+            user,
+            text,
+            tools: Vec::new(),
+            actor: None,
+        });
     }
     fn say(&mut self, text: impl Into<String>) {
         self.message(false, text.into())
+    }
+    fn query(&self, query: Query, limit: Option<usize>) -> Result<View> {
+        let Reply::View(view) = self.call(Command::Query {
+            query,
+            timezone: self.zone.name().into(),
+            date: Some(self.view.date),
+            limit,
+        })?
+        else {
+            bail!("expected workspace view")
+        };
+        Ok(view)
+    }
+    fn day_summary(&mut self, query: Query) -> Result<()> {
+        let today = matches!(query, Query::Today);
+        let count = if today { 25 } else { 5 };
+        let view = self.query(query, Some(count + 1))?;
+        if view.cursor != self.view.cursor {
+            self.refresh()?;
+            ensure!(
+                view.cursor == self.view.cursor && view.date == self.view.date,
+                "工作台已变化，请重新查询"
+            );
+        }
+        let mut answer = if today {
+            format!("{} · {} · 安排和截止", view.date, self.zone)
+        } else if !self.can_write_work() {
+            "可执行工作 · 当前缺少 write 权限，不能直接完成".to_owned()
+        } else {
+            "可执行工作".to_owned()
+        };
+        if view.rows.is_empty() {
+            answer.push_str(" · 暂无");
+        }
+        let timeline = today
+            .then(|| view.group_indices(self.zone))
+            .map(|[_, _, lane]| lane);
+        for (index, row) in view.rows.iter().take(count).enumerate() {
+            answer.push('\n');
+            answer.push_str(&row.item.title);
+            if let Some(due) = row.item.due
+                && (!today || due == view.date)
+            {
+                answer.push_str(&format!(" · {due} 截止"));
+            }
+            if let Some(block) = row.item.block
+                && timeline.as_ref().is_some_and(|lane| lane.contains(&index))
+            {
+                let start = block.start.with_timezone(&self.zone);
+                let end = block.end.with_timezone(&self.zone);
+                let fmt = if start.date_naive() == end.date_naive() {
+                    "%R"
+                } else {
+                    "%m-%d %R"
+                };
+                answer.push_str(&format!(" · {}–{}", start.format(fmt), end.format(fmt)));
+            }
+            if !row.ready {
+                answer.push_str(" · 受阻");
+            }
+        }
+        if view.rows.len() > count {
+            answer.push_str(&format!("\n仅显示前 {count} 项，请在工作台查看其余工作。"));
+        }
+        self.say(answer);
+        Ok(())
     }
     fn current(&self) -> Result<&DayPlan> {
         self.plan.as_ref().context("请先用 /plan 选择计划")
@@ -399,13 +603,14 @@ impl Desk {
         self.chosen().ok().map(|r| r.item.title.as_str())
     }
     fn change(&mut self, request: PlanRequest) -> Result<()> {
-        self.change_as(request, self.access.clone(), None)
+        self.change_as(request, self.access.clone(), None, None)
     }
     fn change_as(
         &mut self,
         request: PlanRequest,
         access: Access,
         note: Option<String>,
+        replay: Option<Direction>,
     ) -> Result<()> {
         let result = self.ask_as(request, &access).map_err(|err| {
             if let Some((_, zone)) = err.to_string().split_once("revise this plan in ") {
@@ -414,6 +619,10 @@ impl Desk {
                 err
             }
         })?;
+        if result.status != PlanStatus::Draft {
+            self.drafting = false;
+            self.record_decision(&result);
+        }
         let feedback = match result.status {
             PlanStatus::Draft => format!(
                 "已保存草稿，选中 {} / {} 项。/review 查看差异。",
@@ -424,6 +633,9 @@ impl Desk {
             PlanStatus::Undone => "已整批撤回，保留操作记录。".into(),
         };
         self.plan = Some(result);
+        if let Some(d) = replay {
+            self.bind_replay(d)?;
+        }
         self.refresh()
             .context("已保存，但刷新失败。请重新查看工作台")?;
         self.say(match note {
@@ -433,17 +645,58 @@ impl Desk {
         Ok(())
     }
     fn write(&mut self, action: Action) -> Result<()> {
+        self.perform(action, None)
+    }
+    fn perform(&mut self, action: Action, direction: Option<Direction>) -> Result<()> {
+        let feedback = match &action {
+            Action::Edit { .. } => "已更新标题。",
+            Action::Due { due: Some(_), .. } => "已设置截止日期。",
+            Action::Due { due: None, .. } => "已取消截止日期。",
+            Action::Schedule { block: Some(_), .. } => "已更新安排。",
+            Action::Schedule { block: None, .. } => "已取消排期。",
+            Action::Undo { .. } => "已撤回。",
+            _ => "已完成。",
+        };
         let req = Request {
             base: self.view.cursor.clone(),
             request_id: Id::new_v4(),
-            actions: vec![action],
+            actions: vec![action.clone()],
         };
-        let Reply::Receipt(r) = self.call(Command::Work(req))? else {
-            bail!("expected receipt")
+        let r = match self.call(Command::Daily {
+            request: req,
+            timezone: self.zone.name().into(),
+            preview: false,
+            confirm: None,
+        })? {
+            Reply::Receipt(r) => r,
+            Reply::Review(review) => {
+                if self.user.as_ref().is_some_and(|u| !u.owner) {
+                    let identity = self.identity()?;
+                    ensure!(
+                        identity.rights.contains(&Right::Draft),
+                        "时段已被占用，未提交。请调整时间或由有 draft 权限的 User 创建计划。"
+                    );
+                }
+                let edit = review.schedule.context("请通过计划复核多项变更")?;
+                if let Some(direction) = direction {
+                    return self.review_replay("时间冲突", vec![edit], direction);
+                }
+                self.change(PlanRequest::Draft {
+                    source: "时间冲突".into(),
+                    edits: vec![edit],
+                })?;
+                self.drafting = false;
+                return self.send_ephemeral("/review");
+            }
+            _ => bail!("expected receipt or review"),
         };
+        if let Some(commit) = r.commit {
+            self.record_direct(action, commit, &r, direction);
+        }
         self.focus = r
             .created
             .first()
+            .or(r.reopened.first())
             .or(r.unlocked.first())
             .copied()
             .or(self.focus);
@@ -461,10 +714,14 @@ impl Desk {
             .map(|w| w.item.title.as_str())
             .collect::<Vec<_>>()
             .join("、");
-        self.say(if !r.created.is_empty() {
+        self.say(if r.commit.is_none() {
+            "未发生变化。".into()
+        } else if let Some(direction) = direction {
+            direction.message().into()
+        } else if !r.created.is_empty() {
             "已添加工作。".into()
         } else if unlocked.is_empty() {
-            "已完成。".into()
+            feedback.into()
         } else {
             format!("已完成，解锁 {count} 项工作 · {unlocked}")
         });
@@ -477,12 +734,19 @@ impl Desk {
         let (cmd, arg) = split(line.trim());
         let targeted = matches!(
             cmd,
-            "/done" | "/why" | "为什么" | "/edit" | "/time" | "/due" | "/clear"
+            "/done"
+                | "/why"
+                | "为什么"
+                | "/edit"
+                | "/time"
+                | "/due"
+                | "/clear"
+                | "/unschedule"
+                | "/quick"
         ) || Self::shares_focus(line);
-        let plan_edit = matches!(
-            cmd,
-            "/review" | "/confirm" | "/toggle" | "/set" | "/edit" | "/time" | "/due" | "/clear"
-        );
+        let plan_edit = matches!(cmd, "/review" | "/confirm" | "/toggle" | "/set")
+            || (self.drafting
+                && matches!(cmd, "/edit" | "/time" | "/due" | "/clear" | "/unschedule"));
         let target = |desk: &Self| {
             desk.chosen()
                 .ok()
@@ -511,6 +775,15 @@ impl Desk {
             bail!("工作或计划已变化，请用 /focus 或 /plan 核对后重试");
         }
         self.send(line)?;
+        if matches!(cmd, "/chat-title" | "/chat-new" | "/switch") {
+            let chat = &self.conversations()[0];
+            self.say(format!(
+                "当前对话 {} · {} 条 · 输入 {}",
+                chat.title,
+                chat.count,
+                self.agent_name()
+            ));
+        }
         if cmd == "/scope" && !arg.is_empty() {
             self.say(format!(
                 "当前范围 {} · 输入 {}",
@@ -518,9 +791,12 @@ impl Desk {
                 self.agent_name()
             ));
         }
-        if cmd == "/review" {
+        if cmd == "/review" || self.confirm {
             let plan = self.current()?;
             let mut diff = String::new();
+            for edge in crate::creation_graph(plan) {
+                diff.push_str(&format!("本批前置 {edge}\n"));
+            }
             for (i, row) in plan.rows.iter().enumerate().filter(|(_, row)| row.selected) {
                 let (from, to) = if plan.status == PlanStatus::Applied {
                     (&row.after, &row.before)
@@ -548,13 +824,28 @@ impl Desk {
     }
 
     /// Chat is a local transcript. Only explicit commands can persist a change.
-    pub fn send(&mut self, input: &str) -> Result<()> {
+    pub fn send_ephemeral(&mut self, input: &str) -> Result<()> {
         let input = input.trim();
         ensure!(
             !input.is_empty() && input.len() <= 4096,
             "请输入 1 至 4096 字节的内容"
         );
         let (cmd, arg) = split(input);
+        let quick = cmd == "/quick";
+        let (cmd, arg) = if quick {
+            let (op, arg) = split(arg);
+            let cmd = match op {
+                "edit" => "/edit",
+                "due" => "/due",
+                "time" => "/time",
+                "clear" => "/clear",
+                "unschedule" => "/unschedule",
+                _ => bail!("请选择 edit、due、time、clear 或 unschedule"),
+            };
+            (cmd, arg)
+        } else {
+            (cmd, arg)
+        };
         if cmd == "/scope" && !arg.is_empty() {
             let id = if let Ok(id) = arg.parse::<Id>() {
                 id
@@ -568,7 +859,12 @@ impl Desk {
             };
             return self.enter_scope(id);
         }
-        self.message(true, input.into());
+        let shown = if quick {
+            format!("{cmd} {arg}").trim_end().to_owned()
+        } else {
+            input.to_owned()
+        };
+        self.message(true, shown);
         let reviewed = self.reviewed.take();
         self.confirm = false;
         // These answers otherwise use only local data. A named session may
@@ -577,23 +873,34 @@ impl Desk {
         if self.user.as_ref().is_some_and(|u| !u.owner)
             && matches!(
                 cmd,
-                "/scopes"
-                    | "/scope"
-                    | "/focus"
-                    | "/review"
-                    | "/confirm"
-                    | "/next"
-                    | "下一步"
-                    | "今天"
-                    | "今天做什么"
-                    | "今天做什么？"
+                "/scopes" | "/scope" | "/focus" | "/review" | "/confirm"
             )
         {
             can_decide = self.identity()?.rights.contains(&Right::Decide);
         }
         match cmd {
+            "/notes" => {
+                let Reply::ScopeNotes(notes) = self.call(Command::ScopeNotes)? else {
+                    bail!("expected scope notes");
+                };
+                let mut message = format!("{} · 范围说明 {} 份", notes.name, notes.notes.len());
+                for note in notes.notes {
+                    message.push_str(&format!("\n\n修订 {}\n", note.revision));
+                    if let Some(text) = note.text {
+                        message.extend(text.chars().filter(|c| !c.is_control() || *c == '\n'));
+                    } else {
+                        message
+                            .push_str(&format!("已省略正文（{} 字节，超出本次预算）", note.bytes));
+                    }
+                }
+                if notes.omitted > 0 {
+                    message.push_str(&format!("\n另有 {} 份未列出", notes.omitted));
+                }
+                self.say(message);
+            }
             "/whoami" => {
                 let identity = self.identity()?;
+                self.rights.clone_from(&identity.rights);
                 let session = identity
                     .session
                     .map_or_else(|| "本机".into(), |id| id.to_string());
@@ -635,7 +942,15 @@ impl Desk {
                 self.scopes
                     .iter()
                     .enumerate()
-                    .map(|(i, s)| format!("{} · {}  {}", i + 1, self.scope_path(s.id), s.id))
+                    .map(|(i, s)| {
+                        format!(
+                            "{} · {}{}  {}",
+                            i + 1,
+                            self.scope_path(s.id),
+                            self.project_dates(s.id),
+                            s.id
+                        )
+                    })
                     .collect::<Vec<_>>()
                     .join("\n"),
             ),
@@ -645,42 +960,21 @@ impl Desk {
                     "" | "today" => None,
                     _ => Some(arg.parse()?),
                 };
-                let old = std::mem::replace(&mut self.date, date);
-                if let Err(e) = self.refresh() {
-                    self.date = old;
-                    return Err(e);
-                }
+                self.set_day(date)?;
                 self.say(format!("工作台日期 {} · {}", self.view.date, self.zone));
             }
-            "/next" | "下一步" | "今天" | "今天做什么" | "今天做什么？" => {
-                let next = self
-                    .view
-                    .rows
-                    .iter()
-                    .filter(|r| r.ready)
-                    .take(5)
-                    .map(|r| r.item.title.as_str())
-                    .collect::<Vec<_>>()
-                    .join("、");
-                self.say(if next.is_empty() {
-                    "当前没有可执行工作。".into()
-                } else {
-                    format!("可以先做 · {next}")
-                });
+            "/today" | "今天" | "今天做什么" | "今天做什么？" => {
+                self.day_summary(Query::Today)?
             }
+            "/next" | "下一步" => self.day_summary(Query::Next)?,
             "/why" | "为什么" => {
                 let id = self.chosen()?.item.id;
-                let Reply::View(v) = self.call(Command::Query {
-                    query: Query::Why {
+                let v = self.query(
+                    Query::Why {
                         targets: vec![id.to_string()],
                     },
-                    timezone: self.zone.to_string(),
-                    date: Some(self.view.date),
-                    limit: None,
-                })?
-                else {
-                    bail!("expected details")
-                };
+                    None,
+                )?;
                 let row = v.rows.first().context("工作已变化")?;
                 if row.ready {
                     self.say(format!("{} 已可执行。", row.item.title))
@@ -723,15 +1017,28 @@ impl Desk {
                     items: vec![self.chosen()?.item.id],
                 })?
             }
-            "/cancel" => self.say("已取消确认，未提交。"),
+            "/undo" | "/redo" => {
+                ensure!(arg.is_empty(), "请使用 /undo 或 /redo，不需要参数");
+                return self.replay(if cmd == "/redo" {
+                    Direction::Redo
+                } else {
+                    Direction::Undo
+                });
+            }
+            "/cancel" => {
+                self.history.cancel();
+                self.drafting = false;
+                self.say("已取消确认，未提交。")
+            }
             "/new" => {
+                self.drafting = true;
                 self.plan = None;
                 self.say("下一条编辑将新建草稿，已有计划保留在 /plan。")
             }
             "/plan" => {
                 let index = if arg.is_empty() { 0 } else { number(arg)? };
                 let id = self.plans.get(index).context("没有这份计划")?.id;
-                self.plan = Some(self.ask(PlanRequest::Show { id })?);
+                self.select_plan(id)?;
                 let list = self
                     .plans
                     .iter()
@@ -790,7 +1097,7 @@ impl Desk {
                 } else {
                     match &mut row.edit {
                         Edit::Schedule { start, end, .. } => {
-                            (*start, *end) = times(value)?;
+                            (*start, *end) = on_date(value, self.view.date)?;
                         }
                         Edit::Due { date, .. } => {
                             *date = if value == "-" {
@@ -799,7 +1106,9 @@ impl Desk {
                                 Some(value.parse()?)
                             }
                         }
-                        Edit::Rename { title, .. } => *title = value.into(),
+                        Edit::Create { title, .. } | Edit::Rename { title, .. } => {
+                            *title = value.into()
+                        }
                         _ => bail!("仅可调整标题、日期或时段"),
                     }
                 }
@@ -809,18 +1118,49 @@ impl Desk {
                     rows,
                 })?
             }
-            "/time" | "/due" | "/clear" | "/edit" => {
+            "/time" | "/due" | "/clear" | "/edit" | "/unschedule" => {
                 let edit = match cmd {
                     "/time" => {
-                        let (start, end) = times(arg)?;
+                        let (start, end) = on_date(arg, self.view.date)?;
                         FocusEdit::Schedule { start, end }
                     }
                     "/edit" => FocusEdit::Edit { title: arg.into() },
-                    "/clear" => FocusEdit::Clear {},
+                    "/clear" | "/unschedule" => {
+                        ensure!(arg.is_empty(), "请直接输入 {cmd}");
+                        if cmd == "/clear" {
+                            FocusEdit::Clear {}
+                        } else {
+                            FocusEdit::Unschedule {}
+                        }
+                    }
                     _ => FocusEdit::Due { date: arg.parse()? },
                 }
                 .bind(self)?;
-                if let Some(p) = self.plan.as_ref().filter(|p| p.status == PlanStatus::Draft) {
+                if quick || (!self.drafting && self.can_write_work()) {
+                    let id = self.chosen()?.item.id;
+                    let action = match edit {
+                        Edit::Rename { title, .. } => Action::Edit { id, title },
+                        Edit::Due { date, .. } => Action::Due { id, due: date },
+                        Edit::Unschedule { .. } => Action::Schedule { id, block: None },
+                        Edit::Schedule { start, end, .. } => {
+                            let span = mcbtodo_domain::edit::parse_block(&start, &end, self.zone)
+                                .map_err(anyhow::Error::msg)?;
+                            Action::Schedule {
+                                id,
+                                block: Some(mcbtodo_domain::workspace::TimeBlock {
+                                    start: span.start_utc(),
+                                    end: span.end_utc(),
+                                }),
+                            }
+                        }
+                        _ => unreachable!("only focused edits can be submitted directly"),
+                    };
+                    self.write(action)?
+                } else if let Some(p) = self
+                    .plan
+                    .as_ref()
+                    .filter(|p| self.drafting && p.status == PlanStatus::Draft)
+                {
                     let mut rows = p.choices();
                     rows.push(PlanChoice {
                         selected: true,
@@ -846,18 +1186,21 @@ impl Desk {
 }
 
 /// Only the host can bind a suggestion to an object and its observed revision.
-#[derive(serde::Deserialize)]
+#[derive(Clone, Debug, serde::Deserialize)]
 #[serde(tag = "action", rename_all = "snake_case", deny_unknown_fields)]
 enum FocusEdit {
     Edit { title: String },
     Due { date: NaiveDate },
     Clear {},
+    Unschedule {},
     Schedule { start: String, end: String },
 }
 
 impl FocusEdit {
     fn bind(self, desk: &Desk) -> Result<Edit> {
-        let work = &desk.chosen()?.item;
+        self.bind_to(&desk.chosen()?.item, desk)
+    }
+    fn bind_to(self, work: &mcbtodo_domain::workspace::WorkItem, desk: &Desk) -> Result<Edit> {
         let target = work.id.to_string();
         let revision = Some(desk.view.cursor.digest.clone());
         Ok(match self {
@@ -876,6 +1219,14 @@ impl FocusEdit {
                 revision,
                 date: None,
             },
+            Self::Unschedule {} => {
+                let b = work.block.context("当前工作尚未排期")?;
+                Edit::Unschedule {
+                    target,
+                    revision,
+                    remove: DateTimeSpan::from_utc(b.start, b.end, desk.zone)?,
+                }
+            }
             Self::Schedule { start, end } => Edit::Schedule {
                 target,
                 revision,
@@ -892,9 +1243,11 @@ impl FocusEdit {
 }
 
 const HELP: &str = concat!(
-    "立即写入 /add 标题、/done。草拟 /edit 标题、/due 日期、/clear、/time 日期T开始 结束。",
+    "/undo 撤回、/redo 重做。单项 /add 标题、/done、/edit 标题、/due 日期、/clear、/time 09:00 10:00、/unschedule。计划与时间冲突需先复核。",
     "/new 新草稿 · /plan 序号 · /toggle 行 · /set 行 新值 · /review · /confirm · /cancel。",
-    "查询 /why · /next · /day 日期或 today。/scopes 查看范围，/scope 编号 切换会话。\n",
+    "查询 /today 所选日安排和截止 · /next 可执行工作 · /why 前置。\n",
+    "/sessions 列出对话 · /switch 序号 · /chat-new [标题] · /chat-title 标题。\n",
+    "/day 日期或 today 切换日期。/scopes 查看范围，/scope 编号 切换会话，/notes 阅读说明。\n",
     "/whoami 查看主体与权限 · /focus [标题或 UUID] 查看或选择工作。\n",
     "/agent [名称|local] 选择输入。/ask 问题 仅发送问题。\n",
     "/ask --focus 问题 附上当前工作和日期，可生成共享草稿。普通文字始终留在本地。"
@@ -914,6 +1267,13 @@ fn times(s: &str) -> Result<(String, String)> {
     let (start, end) = split(s);
     ensure!(!end.is_empty(), "请输入 YYYY-MM-DDTHH:MM HH:MM");
     Ok((start.into(), end.into()))
+}
+fn on_date(s: &str, day: NaiveDate) -> Result<(String, String)> {
+    let (mut start, end) = times(s)?;
+    if !start.contains('T') {
+        start = format!("{day}T{start}");
+    }
+    Ok((start, end))
 }
 
 #[test]

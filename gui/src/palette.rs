@@ -1,11 +1,6 @@
-//! Semantic presentation tokens for the GUI.
-//!
-//! The slot vocabulary mirrors `crates/tui/src/tui/theme.rs` so both front
-//! ends speak the same design language. Terminal palettes use named ANSI
-//! colors (and `Reset`, which has no RGB equivalent), so this module maps
-//! each semantic slot to a hex value chosen to match the TUI's hue per
-//! theme rather than sharing raw values.
-
+//! Desktop colors. The default uses the same tokens as the workbench and
+//! setup. Explicit high contrast and monochrome choices retain their overrides.
+use crate::widgets::{AMBER, BLUE, MINT, MUTED, RED, VIOLET};
 use mcbtodo_platform::TuiTheme;
 
 /// One RGBA color with components in 0.0..=1.0.
@@ -18,6 +13,10 @@ pub struct Rgba {
 }
 
 impl Rgba {
+    const fn token(hex: u32) -> Self {
+        Self::rgb((hex >> 16) as u8, (hex >> 8) as u8, hex as u8)
+    }
+
     const fn rgb(r: u8, g: u8, b: u8) -> Self {
         Self {
             r: r as f32 / 255.0,
@@ -64,17 +63,15 @@ pub struct Palette {
 impl Palette {
     pub fn for_choice(choice: TuiTheme) -> Self {
         match choice {
-            // Mirrors the TUI default palette: blue accent, green success,
-            // yellow warning, red error.
             TuiTheme::Default => Self {
-                accent: Rgba::rgb(0x82, 0xa7, 0xff),
-                success: Rgba::rgb(0x76, 0xd7, 0xb2),
-                warning: Rgba::rgb(0xff, 0xbf, 0x61),
-                error: Rgba::rgb(0xf8, 0x71, 0x71),
-                muted: Rgba::rgb(0xa1, 0xaf, 0xcc),
-                event: Rgba::rgb(0x82, 0xa7, 0xff),
-                task: Rgba::rgb(0x76, 0xd7, 0xb2),
-                block: Rgba::rgb(0xa7, 0x8b, 0xfa),
+                accent: Rgba::token(BLUE),
+                success: Rgba::token(MINT),
+                warning: Rgba::token(AMBER),
+                error: Rgba::token(RED),
+                muted: Rgba::token(MUTED),
+                event: Rgba::token(BLUE),
+                task: Rgba::token(MINT),
+                block: Rgba::token(VIOLET),
             },
             // High contrast keeps the same hues at full saturation.
             TuiTheme::HighContrast => Self {

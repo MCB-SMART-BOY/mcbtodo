@@ -155,6 +155,7 @@ fn discovery_and_unknown_names_are_handled_before_build_or_workspace_access() ->
                 "done-batch",
                 "workspace",
                 "workspace-commit",
+                "workspace-recovery",
                 "workspace-stages",
                 "dependencies",
                 "publication",
@@ -195,9 +196,14 @@ fn discovery_and_unknown_names_are_handled_before_build_or_workspace_access() ->
 #[test]
 fn invalid_query_sizes_do_not_attempt_a_build() -> Result<()> {
     let root = Path::new(env!("CARGO_MANIFEST_DIR")).parent().unwrap();
-    for case in ["work-query", "workspace", "workspace-commit"] {
+    for case in [
+        "work-query",
+        "workspace",
+        "workspace-commit",
+        "workspace-recovery",
+    ] {
         let mut options = vec!["--samples"];
-        if case != "workspace-commit" {
+        if matches!(case, "work-query" | "workspace") {
             options.push("--units");
         }
         for option in options {

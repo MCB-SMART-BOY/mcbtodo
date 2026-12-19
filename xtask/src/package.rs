@@ -287,6 +287,7 @@ pub(crate) fn release_check(root: &Path, out: &Path, sandbox: bool) -> Result<()
 pub(crate) fn source_archive(root: &Path, out: &Path) -> Result<()> {
     use crate::engineering::run;
     use std::process::Stdio;
+    check_launchers(root)?;
     let version = env!("CARGO_PKG_VERSION");
     let tag = format!("refs/tags/v{version}");
     let git = |args: &[&str]| -> Result<Vec<u8>> {
@@ -360,6 +361,30 @@ pub(crate) fn source_archive(root: &Path, out: &Path) -> Result<()> {
 }
 
 #[cfg(target_os = "linux")]
+fn check_launchers(root: &Path) -> Result<()> {
+    let desktop = fs::read_to_string(root.join("distro/desktop/mcbtodo.desktop"))?;
+    let unit = fs::read_to_string(root.join("apps/mcbtodo-daemon/assets/mcbtodo-daemon.service"))?;
+    let (entry, choose) = desktop
+        .split_once("[Desktop Action Choose]")
+        .context("missing workspace picker action")?;
+    // A bare name can resolve to an older Cargo installation in the desktop session.
+    for (source, key, target) in [
+        (entry, "Exec", "/usr/bin/mcbtodo-gui --setup"),
+        (entry, "TryExec", "/usr/bin/mcbtodo-gui"),
+        (entry, "Actions", "Choose;"),
+        (choose, "Exec", "/usr/bin/mcbtodo-gui --choose"),
+        (unit.as_str(), "ExecStart", "/usr/bin/mcbtodo-daemon"),
+    ] {
+        let values = source.lines().filter_map(|line| {
+            let (field, value) = line.split_once('=')?;
+            (field.trim() == key).then_some(value.trim())
+        });
+        ensure!(values.eq([target]), "expected exactly one {key}={target}");
+    }
+    Ok(())
+}
+
+#[cfg(target_os = "linux")]
 fn check_aur_source(info: &str) -> Result<()> {
     let fields = info
         .lines()
@@ -379,6 +404,15 @@ fn check_aur_source(info: &str) -> Result<()> {
         .filter_map(|(key, value)| (key == "source").then_some(value))
         .collect();
     ensure!(sources == [source], "expected the matching release source");
+    // The renderer needs a recognizable UI family even with CJK fonts installed.
+    for font in ["noto-fonts", "noto-fonts-cjk"] {
+        ensure!(
+            fields
+                .clone()
+                .any(|(key, value)| key == "depends" && value == font),
+            "desktop package requires {font}"
+        );
+    }
     let mut sums = fields.filter_map(|(key, value)| (key == "sha256sums").then_some(value));
     ensure!(
         sums.next()
@@ -392,6 +426,7 @@ fn check_aur_source(info: &str) -> Result<()> {
 #[cfg(target_os = "linux")]
 pub(crate) fn aur(root: &Path, build: bool) -> Result<()> {
     use crate::engineering::run;
+    check_launchers(root)?;
     let dir = root.join("distro/aur");
     run(Command::new("bash")
         .current_dir(&dir)
@@ -425,14 +460,22 @@ mod tests {
 
     #[cfg(target_os = "linux")]
     #[test]
+    fn packaged_launchers_use_the_installed_executables() -> Result<()> {
+        let root = Path::new(env!("CARGO_MANIFEST_DIR")).parent().unwrap();
+        check_launchers(root)
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
     fn aur_requires_the_exact_versioned_source_and_a_real_checksum() -> Result<()> {
         let recipe = format!(
-            "pkgver = 1.0.0\n\tsource = mcbtodo-1.0.0-source.tar.gz::{}\
+            "pkgver = 1.0.0\n\tdepends = noto-fonts\n\tdepends = noto-fonts-cjk\n\tsource = mcbtodo-1.0.0-source.tar.gz::{}\
              /releases/download/v1.0.0/mcbtodo-1.0.0-source.tar.gz\n\tsha256sums = ",
             env!("CARGO_PKG_REPOSITORY")
         );
         let valid = format!("{recipe}{}", "a".repeat(64));
         check_aur_source(&valid)?;
+        assert!(check_aur_source(&valid.replace("depends = noto-fonts\n", "")).is_err());
         assert!(check_aur_source(&valid.replace("download/v", "download/other-")).is_err());
         assert!(check_aur_source(&format!("{recipe}SKIP")).is_err());
         Ok(())

@@ -10,6 +10,13 @@ use serde::{Deserialize, Serialize};
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "action", rename_all = "snake_case", deny_unknown_fields)]
 pub enum Edit {
+    /// A new row in a scoped plan. `@key` refers to another creation in
+    /// the same plan. Existing prerequisites use their business UUID.
+    Create {
+        key: String,
+        title: String,
+        requires: Vec<String>,
+    },
     Add {
         title: String,
         to: Option<String>,

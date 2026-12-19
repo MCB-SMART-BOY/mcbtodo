@@ -1,6 +1,9 @@
 //! Exclusive, local workspace. SQLite decides which pre-published immutable
 //! objects exist logically. A directory entry alone never changes a work item.
 mod content;
+mod portable;
+pub use crate::BACKUP_MANIFEST;
+pub use portable::{BackupInfo, Restored, Upgraded};
 #[cfg(test)]
 mod tests;
 
@@ -57,19 +60,20 @@ pub struct Workspace {
 }
 
 fn manifest(id: Id) -> String {
+    manifest_for(id, contract())
+}
+
+fn manifest_for(id: Id, format: &str) -> String {
     format!(
-        "format = \"mcbtodo.vault\"\nroot = \"{id}\"\nstore = \"sqlite\"\ncontract = \"sha256:{}\"\n",
-        contract()
+        "format = \"mcbtodo.vault\"\nroot = \"{id}\"\nstore = \"sqlite\"\ncontract = \"sha256:{format}\"\n"
     )
 }
 
-fn read_manifest(control: &Path) -> Result<Id> {
-    use rustix::fs::{Mode, OFlags, open};
-    let file = File::from(open(
-        control.join("manifest.toml"),
-        OFlags::RDONLY | OFlags::NOFOLLOW | OFlags::CLOEXEC | OFlags::NONBLOCK,
-        Mode::empty(),
-    )?);
+fn manifest_text(control: &Path) -> Result<(Id, String)> {
+    use rustix::fs::{Mode, OFlags, open, openat};
+    let flags = OFlags::RDONLY | OFlags::NOFOLLOW | OFlags::CLOEXEC | OFlags::NONBLOCK;
+    let dir = open(control, flags | OFlags::DIRECTORY, Mode::empty())?;
+    let file = File::from(openat(&dir, "manifest.toml", flags, Mode::empty())?);
     let meta = file.metadata()?;
     ensure!(
         meta.is_file() && meta.nlink() == 1 && meta.len() < 512,
@@ -84,8 +88,42 @@ fn read_manifest(control: &Path) -> Result<Id> {
         .and_then(|s| s.strip_suffix('"'))
         .context("missing workspace root")?
         .parse()?;
-    ensure!(text == manifest(id), "unknown workspace format or contract");
+    Ok((id, text))
+}
+
+fn read_manifest(control: &Path) -> Result<Id> {
+    let (id, text) = manifest_text(control)?;
+    if text != manifest(id) {
+        ensure!(
+            text == manifest_for(id, mcbtodo_storage_sqlite::workspace::UPGRADE_SOURCE),
+            "unknown workspace format or contract"
+        );
+        anyhow::bail!(
+            "earlier SQLite format. Stop the old service and run `mcb upgrade SOURCE NEW_ROOT` with a new directory"
+        );
+    }
     Ok(id)
+}
+
+/// Discover an existing current root without opening SQLite or acquiring the owner lock.
+pub fn workspace_id(root: &Path) -> Result<Id> {
+    ensure_published(root)?;
+    read_manifest(&root.join(WORKSPACE_DIR))
+}
+
+/// Only a known convertible manifest warrants offering a separate upgrade.
+/// The upgrade itself must still verify the entire locked source.
+pub fn requires_upgrade(root: &Path) -> Result<bool> {
+    ensure_published(root)?;
+    let (id, text) = manifest_text(&root.join(WORKSPACE_DIR))?;
+    if text == manifest(id) {
+        return Ok(false);
+    }
+    ensure!(
+        text == manifest_for(id, mcbtodo_storage_sqlite::workspace::UPGRADE_SOURCE),
+        "unknown workspace format or contract"
+    );
+    Ok(true)
 }
 
 #[cfg(any(target_os = "linux", target_os = "android", target_vendor = "apple"))]
@@ -191,6 +229,13 @@ impl Workspace {
     }
 
     pub fn profile_open(root: &Path) -> Result<(Self, RecoveryTimings)> {
+        Self::open_with(root, content::verify)
+    }
+
+    fn open_with(
+        root: &Path,
+        verify: impl FnMut(&Path, &str, u64) -> Result<()>,
+    ) -> Result<(Self, RecoveryTimings)> {
         let start = Instant::now();
         let root = root.canonicalize()?;
         ensure!(
@@ -200,10 +245,19 @@ impl Workspace {
         ensure_published(&root)?;
         let control = root.join(WORKSPACE_DIR);
         let owner = OwnerLock::acquire(&control).context("opening workspace owner")?;
-        Self::load(control, owner, start)
+        Self::load_with(control, owner, start, verify)
     }
 
     fn load(control: PathBuf, owner: OwnerLock, start: Instant) -> Result<(Self, RecoveryTimings)> {
+        Self::load_with(control, owner, start, content::verify)
+    }
+
+    fn load_with(
+        control: PathBuf,
+        owner: OwnerLock,
+        start: Instant,
+        mut verify: impl FnMut(&Path, &str, u64) -> Result<()>,
+    ) -> Result<(Self, RecoveryTimings)> {
         owner.check(&control)?;
         let id = read_manifest(&control)?;
         let owner_ns = start.elapsed().as_nanos();
@@ -218,7 +272,7 @@ impl Workspace {
         let mut checked = BTreeSet::new();
         for r in revisions.values() {
             if checked.insert((&r.hash, r.len)) {
-                content::verify(&control, &r.hash, r.len)?;
+                verify(&control, &r.hash, r.len)?;
             }
         }
         let ws = Self {
@@ -241,6 +295,17 @@ impl Workspace {
 
     pub fn head(&self) -> &Cursor {
         self.store.head()
+    }
+
+    // Called only inside the unpublished restore. Never expose a copy with
+    // the old epoch or live bearer sessions, even for an empty workspace.
+    fn begin_restored_epoch(&mut self) -> Result<()> {
+        self.check()?;
+        let base = self.head().clone();
+        let mut plan = self.state.restore_plan(&base);
+        self.store.restore_epoch(&base, &mut plan)?;
+        self.state.apply(plan);
+        self.check()
     }
 
     pub fn uncertain(&self) -> bool {

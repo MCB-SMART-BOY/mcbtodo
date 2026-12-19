@@ -12,6 +12,29 @@ use chrono::NaiveDate;
 use mcbtodo_domain::time::parse_date;
 use mcbtodo_protocol::{TimerState, TimerStatus};
 
+/// Only selected, draft-local edges, oriented from prerequisite to successor.
+/// A fork says nothing about resource availability or external blockers.
+pub fn creation_graph(plan: &mcbtodo_domain::planning::DayPlan) -> Vec<String> {
+    use mcbtodo_domain::{Edit, planning::PlanStatus};
+    if plan.status != PlanStatus::Draft || !plan.issues.is_empty() {
+        return Vec::new();
+    }
+    let mut edges = std::collections::BTreeMap::<_, Vec<_>>::new();
+    for row in &plan.rows {
+        if row.selected
+            && let Edit::Create { key, requires, .. } = &row.edit
+        {
+            for prior in requires.iter().filter(|k| k.starts_with('@')) {
+                edges.entry(prior).or_default().push(format!("@{key}"));
+            }
+        }
+    }
+    edges
+        .into_iter()
+        .map(|(from, to)| format!("{from} → {}", to.join("、")))
+        .collect()
+}
+
 pub fn parse_day(value: &str) -> Result<NaiveDate, String> {
     parse_date(value).map_err(|error| error.to_string())
 }

@@ -1,7 +1,9 @@
 //! The only SQLite writer for a local root. A decision, its typed after-images,
 //! events and result have exactly one durability boundary.
+mod durability;
 mod history;
 mod rows;
+use durability::Confirmation;
 
 use anyhow::{Context, Result, ensure};
 use mcbtodo_domain::{Id, workspace::*};
@@ -29,14 +31,18 @@ pub struct WriteTimings {
     pub rows_ns: u128,
     pub journal_ns: u128,
     pub commit_ns: u128,
+    pub confirm_ns: u128,
 }
 
 pub struct Store {
     db: Connection,
     path: PathBuf,
     files: [(u64, u64); 3],
-    version: i64,
+    version: std::cell::Cell<i64>,
     head: Cursor,
+    epoch_start: u64,
+    confirmation: Confirmation,
+    wal_bytes: std::cell::Cell<u64>,
     seal: String,
     uncertain: bool,
     // The connection must close before the root can be acquired again.
@@ -61,6 +67,9 @@ pub struct Recovered {
 
 pub type Changes = Vec<(Cursor, Vec<Change>)>;
 
+/// Exact manifest fingerprint of the single supported one-way import.
+pub const UPGRADE_SOURCE: &str = "e708a6fb8d19814a7e5a74ce4accb310a10a16c017b25f41183a181a80d5480b";
+
 const AUDIT_SQL: &str = "SELECT c.seq,c.commit_id,c.digest,r.request_id,r.result
     FROM commits c LEFT JOIN receipts r ON r.commit_id=c.commit_id AND r.seq=c.seq
     WHERE c.seq>?1 AND c.seq<=?2 ORDER BY c.seq";
@@ -80,10 +89,6 @@ fn identity(path: &Path) -> Result<(u64, u64)> {
 
 fn file_id(path: &Path, m: &fs::Metadata) -> Result<(u64, u64)> {
     ensure!(
-        path.extension().is_none_or(|e| e != "sqlite3-wal") || m.len() >= 32,
-        "incomplete workspace WAL"
-    );
-    ensure!(
         m.is_file() && m.nlink() == 1,
         "expected unaliased file at {}",
         path.display()
@@ -91,16 +96,21 @@ fn file_id(path: &Path, m: &fs::Metadata) -> Result<(u64, u64)> {
     Ok((m.dev(), m.ino()))
 }
 
-fn files(path: &Path) -> Result<[(u64, u64); 3]> {
+fn files(path: &Path) -> Result<([(u64, u64); 3], u64)> {
     ensure!(
         matches!(fs::symlink_metadata(path.with_extension("sqlite3-journal")), Err(e) if e.kind() == std::io::ErrorKind::NotFound),
         "unexpected SQLite sidecar"
     );
-    Ok([
-        identity(path)?,
-        identity(&path.with_extension("sqlite3-wal"))?,
-        identity(&path.with_extension("sqlite3-shm"))?,
-    ])
+    let wal = path.with_extension("sqlite3-wal");
+    let meta = fs::symlink_metadata(&wal)?;
+    Ok((
+        [
+            identity(path)?,
+            file_id(&wal, &meta)?,
+            identity(&path.with_extension("sqlite3-shm"))?,
+        ],
+        meta.len(),
+    ))
 }
 
 fn connect(control: &Path, create: bool) -> Result<(Connection, PathBuf, (u64, u64))> {
@@ -108,16 +118,10 @@ fn connect(control: &Path, create: bool) -> Result<(Connection, PathBuf, (u64, u
     for suffix in ["-wal", "-shm", "-journal"] {
         let side = path.with_extension(format!("sqlite3{suffix}"));
         match fs::symlink_metadata(&side) {
-            Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
-                ensure!(
-                    create || suffix != "-wal",
-                    "missing workspace WAL, preserve the database and restore the matching files"
-                );
-            }
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
             Err(e) => return Err(e.into()),
             Ok(meta) => {
-                // Every published root retains its WAL, including genesis.
-                // Opening without it could silently expose an older checkpoint.
+                // Presence is optional at rest. Never follow aliases through SQLite.
                 ensure!(!create && suffix != "-journal", "unexpected SQLite sidecar");
                 file_id(&side, &meta)?;
             }
@@ -167,6 +171,9 @@ impl Store {
         tx.commit()?;
         let busy: i64 = db.query_row("PRAGMA wal_checkpoint(FULL)", [], |r| r.get(0))?;
         ensure!(busy == 0, "initial checkpoint busy");
+        let seal: String = db.query_row("SELECT seal FROM vault", [], |r| r.get(0))?;
+        Confirmation::install(control, owner, 1, &seal)?;
+        db.set_db_config(DbConfig::SQLITE_DBCONFIG_NO_CKPT_ON_CLOSE, false)?;
         Ok(())
     }
 
@@ -174,6 +181,7 @@ impl Store {
     pub fn open(control: &Path, owner: OwnerLock) -> Result<Recovered> {
         owner.check(control)?;
         let start = Instant::now();
+        let mut confirmation = Confirmation::read(control)?;
         let (mut db, path, inode) = connect(control, false)?;
         let mut timings = OpenTimings {
             connect_ns: start.elapsed().as_nanos(),
@@ -181,11 +189,14 @@ impl Store {
         };
         let tx = db.transaction()?;
         let version = version(&tx)?;
-        let files = files(&path)?;
+        let (files, wal_bytes) = files(&path)?;
         ensure!(files[0] == inode, "database replaced during open");
         let history::Recovery {
             head,
             seal,
+            position,
+            previous,
+            epoch_start,
             facts,
             revisions,
         } = history::recover(&tx, &mut timings)?;
@@ -193,17 +204,26 @@ impl Store {
         let state = facts.into_state(head.root)?;
         timings.graph_ns = start.elapsed().as_nanos();
         tx.commit()?;
+        // At most one decision may have committed before its acknowledgment.
+        // Never bless an arbitrary older (but internally consistent) checkpoint.
+        confirmation.recover(control, &owner, position, &previous, &seal)?;
         let store = Self {
             db,
             path,
             files,
             owner,
-            version,
+            version: std::cell::Cell::new(version),
             head,
+            epoch_start,
+            confirmation,
+            wal_bytes: std::cell::Cell::new(wal_bytes),
             seal,
             uncertain: false,
         };
         store.check()?;
+        store
+            .db
+            .set_db_config(DbConfig::SQLITE_DBCONFIG_NO_CKPT_ON_CLOSE, false)?;
         Ok(Recovered {
             timings,
             store,
@@ -225,12 +245,57 @@ impl Store {
             !self.uncertain,
             "unknown commit outcome, reopen and look up the request"
         );
-        self.owner
-            .check(self.path.parent().expect("control directory"))?;
+        let control = self.path.parent().expect("control directory");
+        self.owner.check(control)?;
+        self.confirmation.check(control)?;
+        self.check_sqlite()
+    }
+
+    fn check_sqlite(&self) -> Result<()> {
+        let (ids, len) = files(&self.path)?;
+        ensure!(ids == self.files, "out-of-band SQLite file replacement");
+        let observed = version(&self.db)?;
+        if len < self.wal_bytes.get() {
+            // A live TRUNCATE checkpoint resets the frame index. A raw
+            // truncation can instead leave readers pointing beyond EOF.
+            let (busy, frames): (i64, i64) =
+                self.db
+                    .query_row("PRAGMA main.wal_checkpoint(NOOP)", [], |r| {
+                        Ok((r.get(0)?, r.get(1)?))
+                    })?;
+            ensure!(
+                busy == 0 && frames == 0,
+                "workspace WAL truncated while in use"
+            );
+        }
+        if observed != self.version.get() {
+            // SQLite also invalidates cached pages on a TRUNCATE checkpoint.
+            // Accept that exceptional path only after revalidating the exact
+            // logical state. A SQL mutation followed by TRUNCATE must fail.
+            ensure!(
+                len == 0 && self.db.is_autocommit(),
+                "out-of-band SQLite change, reopen and verify"
+            );
+            self.recheck_checkpoint(observed)
+                .context("out-of-band SQLite change, reopen and verify")?;
+        }
+        self.wal_bytes.set(len);
+        Ok(())
+    }
+
+    fn recheck_checkpoint(&self, observed: i64) -> Result<()> {
+        let tx = self.db.unchecked_transaction()?;
+        let recovered = history::recover(&tx, &mut OpenTimings::default())?;
         ensure!(
-            files(&self.path)? == self.files && version(&self.db)? == self.version,
-            "out-of-band SQLite change, reopen and verify"
+            recovered.head == self.head && recovered.seal == self.seal,
+            "workspace changed at checkpoint"
         );
+        tx.commit()?;
+        ensure!(
+            version(&self.db)? == observed,
+            "SQLite changed during checkpoint verification"
+        );
+        self.version.set(observed);
         Ok(())
     }
 
@@ -256,7 +321,10 @@ impl Store {
     pub fn changes_since(&self, base: &Cursor, limit: usize) -> Result<Option<Changes>> {
         ensure!(limit != 0, "a change page must allow at least one commit");
         self.check()?;
-        if base.root != self.head.root || base.epoch != self.head.epoch || base.seq > self.head.seq
+        if base.root != self.head.root
+            || base.epoch != self.head.epoch
+            || base.seq > self.head.seq
+            || base.seq < self.epoch_start
         {
             return Ok(None);
         }
@@ -319,7 +387,7 @@ impl Store {
                 seq == u64::try_from(row.get::<_, i64>(0)?)?
                     && r.cursor.seq == seq
                     && r.cursor.root == self.head.root
-                    && r.cursor.epoch == self.head.epoch
+                    && (seq < self.epoch_start || r.cursor.epoch == self.head.epoch)
                     && r.cursor.digest == row.get_ref(2)?.as_str()?
                     && r.commit == Some(Id::from_bytes(row.get(1)?))
                     && r.request_id == Id::from_bytes(row.get(3)?),
@@ -338,13 +406,36 @@ impl Store {
         request_hash: &str,
         plan: &mut Plan,
     ) -> Result<WriteTimings> {
+        ensure!(
+            plan.receipt().cursor.epoch == base.epoch,
+            "unexpected epoch change"
+        );
+        self.persist(base, request_hash, plan)
+    }
+
+    pub fn restore_epoch(&mut self, base: &Cursor, plan: &mut Plan) -> Result<()> {
+        ensure!(
+            matches!(plan.changes(), [Change::Restored { from }] if *from == base.epoch),
+            "expected an offline restore decision"
+        );
+        let hash = history::restore_hash(base, &self.seal, plan.receipt().cursor.epoch)?;
+        self.persist(base, &hash, plan)?;
+        self.epoch_start = self.head.seq;
+        Ok(())
+    }
+
+    fn persist(
+        &mut self,
+        base: &Cursor,
+        request_hash: &str,
+        plan: &mut Plan,
+    ) -> Result<WriteTimings> {
         ensure!(base == &self.head, "stale workspace cursor");
         self.check()?;
         let target = &plan.receipt().cursor;
         ensure!(
             !plan.receipt().request_id.is_nil()
                 && target.root == base.root
-                && target.epoch == base.epoch
                 && target.digest == base.digest
                 && target.seq == base.seq + u64::from(plan.receipt().commit.is_some()),
             "plan cursor mismatch"
@@ -366,7 +457,7 @@ impl Store {
             .db
             .transaction_with_behavior(TransactionBehavior::Immediate)?;
         ensure!(
-            version(&tx)? == self.version && files(&self.path)? == self.files,
+            version(&tx)? == self.version.get() && files(&self.path)?.0 == self.files,
             "workspace changed during preparation"
         );
         times.begin_ns = start.elapsed().as_nanos();
@@ -380,7 +471,7 @@ impl Store {
         let head = &receipt.cursor;
         let changed = tx
             .prepare_cached(
-                "UPDATE vault SET head_seq=?1,head_hash=?2,seal=?3 WHERE singleton=1
+                "UPDATE vault SET head_seq=?1,head_hash=?2,seal=?3,epoch=?10 WHERE singleton=1
             AND root=?4 AND epoch=?5 AND head_seq=?6 AND head_hash=?7 AND seal=?8 AND contract=?9",
             )?
             .execute(params![
@@ -392,7 +483,8 @@ impl Store {
                 i64::try_from(base.seq)?,
                 base.digest,
                 self.seal,
-                contract()
+                contract(),
+                head.epoch.as_bytes()
             ])?;
         ensure!(changed == 1, "workspace head conflict");
         times.journal_ns = start.elapsed().as_nanos();
@@ -404,13 +496,17 @@ impl Store {
             .context("unknown commit outcome, reopen and look up the request")?;
         #[cfg(test)]
         tests::stop("after");
-        let intact = files(&self.path).is_ok_and(|f| f == self.files)
-            && version(&self.db).is_ok_and(|v| v == self.version);
-        ensure!(
-            intact,
-            "unknown commit outcome, SQLite files changed, reopen and verify"
-        );
+        self.check_sqlite()
+            .context("unknown commit outcome, reopen and verify")?;
         times.commit_ns = start.elapsed().as_nanos();
+        let start = Instant::now();
+        let control = self.path.parent().expect("control directory");
+        self.confirmation
+            .advance(control, &self.owner, &decision.seal)
+            .context("unknown commit outcome, reopen and look up the request")?;
+        #[cfg(test)]
+        tests::stop("confirmed");
+        times.confirm_ns = start.elapsed().as_nanos();
         self.head = head.clone();
         plan.set_digest(receipt.cursor.digest);
         self.seal = decision.seal;

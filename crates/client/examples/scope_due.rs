@@ -3,7 +3,7 @@ use anyhow::{Context, Result};
 use chrono::NaiveDate;
 use serde::Deserialize;
 use serde_json::json;
-use std::io::{self, Read};
+use std::io::{self, Read, Write};
 
 #[derive(Deserialize)]
 struct Input {
@@ -21,6 +21,31 @@ struct Work {
 fn main() -> Result<()> {
     let input: Input = serde_json::from_reader(io::stdin().lock().take(65536))?;
     let answer = match (input.prompt.as_str(), input.date, input.focus) {
+        ("检查" | "check", Some(day), Some(work)) => {
+            // No filesystem access. Report the actual local comparison. A demo
+            // delay lets a human observe the two states of this fast operation.
+            let mut out = io::stdout().lock();
+            writeln!(out, "{}", json!({"delta":"正在核对选中工作的截止日期。"}))?;
+            writeln!(
+                out,
+                "{}",
+                json!({"tool":{"id":"due","name":"compare_due","status":"running","detail":format!("工作台日期  {day}")}})
+            )?;
+            out.flush()?;
+            std::thread::sleep(std::time::Duration::from_millis(1800));
+            let result = match work.due {
+                Some(due) if due < day => format!("已过期 {} 天", (day - due).num_days()),
+                Some(due) if due == day => "今天截止".to_owned(),
+                Some(due) => format!("距截止还有 {} 天", (due - day).num_days()),
+                None => "尚未设置截止日".to_owned(),
+            };
+            writeln!(
+                out,
+                "{}",
+                json!({"tool":{"id":"due","name":"compare_due","status":"completed","detail":result}})
+            )?;
+            json!({"message": format!("\n「{}」{result}。",work.title)})
+        }
         ("明天截止" | "tomorrow", Some(day), Some(work)) => {
             let due = day.succ_opt().context("invalid next day")?;
             if work.due == Some(due) {

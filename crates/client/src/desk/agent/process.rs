@@ -38,7 +38,11 @@ impl Profile {
         Ok(program)
     }
 
-    pub(super) fn run(&self, payload: &[u8]) -> Result<Vec<u8>> {
+    pub(super) fn run(
+        &self,
+        payload: &[u8],
+        mut chunk: impl FnMut(&[u8]) -> Result<()>,
+    ) -> Result<()> {
         let scratch = tempfile::tempdir()?;
         let deadline = Instant::now() + Duration::from_millis(self.timeout_ms.unwrap_or(5_000));
         let mut child = Command::new(self.executable()?)
@@ -52,7 +56,7 @@ impl Profile {
             .spawn()
             .context("无法启动 Agent")?;
         let pid = Pid::from_child(&child);
-        let mut transfer = || -> Result<Vec<u8>> {
+        let mut transfer = || -> Result<()> {
             let exit = pidfd_open(pid, PidfdFlags::empty())?;
             let mut input = child.stdin.take().expect("piped stdin");
             let mut output = child.stdout.take().expect("piped stdout");
@@ -70,15 +74,16 @@ impl Profile {
                 }
             }
             drop(input);
-            let mut bytes = Vec::new();
+            let mut total = 0;
             let mut buf = [0; 8192];
             loop {
                 wait(&output, PollFlags::IN, deadline)?;
                 match output.read(&mut buf) {
                     Ok(0) => break,
                     Ok(n) => {
-                        ensure!(bytes.len() + n <= LIMIT, "Agent 回复超过 64 KiB");
-                        bytes.extend_from_slice(&buf[..n]);
+                        total += n;
+                        ensure!(total <= LIMIT, "Agent 回复超过 64 KiB");
+                        chunk(&buf[..n])?;
                     }
                     Err(e)
                         if matches!(e.kind(), ErrorKind::WouldBlock | ErrorKind::Interrupted) => {}
@@ -86,15 +91,15 @@ impl Profile {
                 }
             }
             wait(&exit, PollFlags::IN, deadline)?;
-            Ok(bytes)
+            Ok(())
         };
-        let bytes = transfer();
+        let result = transfer();
         // Keep the leader unreaped until we have stopped this turn's group.
         let _ = kill_process_group(pid, Signal::KILL);
         let status = child.wait()?;
-        let bytes = bytes?;
+        result?;
         ensure!(status.success(), "Agent 异常退出，已丢弃回复");
-        Ok(bytes)
+        Ok(())
     }
 }
 

@@ -20,7 +20,7 @@ fn scope(n: u128, home: Id) -> Action {
         id: id(n),
         home,
         name: format!("scope {n}"),
-        project: false,
+        project: None,
     }
 }
 
@@ -439,6 +439,32 @@ fn clearing_a_schedule_or_due_date_requires_explicit_null() {
 }
 
 #[test]
+fn new_inbox_undo_never_withdraws_an_unrelated_item() -> Valid<()> {
+    let mut f = Fixture::new();
+    f.edit(vec![add(3, &[])])?;
+    let moved = f.edit(vec![
+        add(2, &[]),
+        Inbox {
+            id: id(3),
+            present: true,
+        },
+    ])?;
+    assert!(moved.effect.is_none());
+    assert!(f.undo(&moved).is_err());
+    let captured = f.edit(vec![
+        add(4, &[]),
+        Inbox {
+            id: id(4),
+            present: true,
+        },
+    ])?;
+    f.undo(&captured)?;
+    assert!(f.state.item(id(4)).is_none());
+    assert!(f.state.item(id(3)).unwrap().inbox);
+    Ok(())
+}
+
+#[test]
 fn triage_is_atomic_and_an_inbox_item_can_never_block_another_item() -> Valid<()> {
     let mut f = Fixture::new();
     let inbox = |present| Inbox { id: id(2), present };
@@ -672,4 +698,186 @@ fn large_join_and_fan_out_match_rebuild_in_both_completion_orders() -> Valid<()>
         check_derived_state(&f)?;
     }
     Ok(())
+}
+
+mod creations {
+    use super::*;
+    use crate::{
+        Edit as Intent,
+        planning::{
+            DayPlan, PlanRow,
+            PlanStatus::{Applied, Draft, Undone},
+        },
+    };
+
+    fn decision(p: Proposal) -> Action {
+        RecordPlan {
+            record: Box::new(p),
+        }
+    }
+
+    fn draft() -> Proposal {
+        let create = |n, key: &str, requires: Vec<String>| PlanRow {
+            id: id(n),
+            title: String::new(),
+            selected: n != 4,
+            edit: Intent::Create {
+                key: key.into(),
+                title: format!("item {n}"),
+                requires,
+            },
+            before: String::new(),
+            after: String::new(),
+        };
+        Proposal {
+            scope: ROOT,
+            seq: 1,
+            timezone: "UTC".into(),
+            plan: DayPlan {
+                id: id(20),
+                source: "review".into(),
+                status: Draft,
+                proof: String::new(),
+                rows: vec![
+                    create(2, "publish", vec!["@draft".into()]),
+                    create(3, "draft", vec![]),
+                    create(4, "skip", vec![]),
+                ],
+                conflicts: vec![],
+                issues: vec![],
+            },
+            undo: vec![],
+            revisions: BTreeMap::new(),
+            edges: vec![],
+            approved: None,
+        }
+    }
+
+    fn approve(f: &mut Fixture) -> Valid<Proposal> {
+        let mut p = draft();
+        f.edit(vec![decision(p.clone())])?;
+        assert_eq!(f.state.items().count(), 0);
+        p.plan.status = Applied;
+        p.seq += 1;
+        for invalid in [
+            vec![add(2, &[]), add(3, &[])],
+            vec![add(2, &[3]), add(3, &[]), add(4, &[])],
+            vec![add(3, &[])],
+        ] {
+            assert!(
+                f.edit([invalid, vec![decision(p.clone())]].concat())
+                    .is_err()
+            );
+            assert_eq!(f.state.items().count(), 0);
+        }
+        let receipt = f.edit(vec![add(2, &[3]), add(3, &[]), decision(p)])?;
+        assert_eq!(receipt.created, [id(2), id(3)]);
+        assert!(f.state.item(id(4)).is_none());
+        let after = f.state.proposal(id(20)).unwrap().clone();
+        assert_eq!(after.plan.status, Applied);
+        assert_eq!(after.revisions, BTreeMap::from([(id(2), 1), (id(3), 1)]));
+        let edge = f.state.requirement(id(2), id(3)).unwrap();
+        assert_eq!(after.edges, [(id(2), id(3), Some(edge))]);
+        Ok(after)
+    }
+
+    #[test]
+    fn only_the_selected_fresh_creations_can_be_withdrawn() -> Valid<()> {
+        let mut f = Fixture::new();
+        let mut p = approve(&mut f)?;
+        f.state.preview_undo(&f.head, &p)?;
+        let edge = f.state.requirement(id(2), id(3)).unwrap();
+        p.plan.status = Undone;
+        p.seq += 1;
+        f.edit(vec![decision(p.clone())])?;
+        assert_eq!(f.state.items().count(), 0);
+        assert_eq!(f.state.proposal(id(20)).unwrap().plan.status, Undone);
+        assert!(f.state.requirement(id(2), id(3)).is_none());
+        for old in [id(2), id(3), edge] {
+            assert!(f.edit(vec![add(old.as_u128(), &[])]).is_err());
+        }
+        assert!(f.edit(vec![decision(p)]).is_err());
+        f.edit(vec![add(4, &[])])?;
+        Ok(())
+    }
+
+    #[test]
+    fn references_and_use_block_the_entire_inverse_in_preview_and_commit() -> Valid<()> {
+        for kind in [
+            "edit",
+            "done",
+            "member",
+            "edge_member",
+            "successor",
+            "other_requires",
+            "replaced",
+            "link",
+        ] {
+            let mut f = Fixture::new();
+            let mut p = approve(&mut f)?;
+            let edge = f.state.requirement(id(2), id(3)).unwrap();
+            let dep = |present| Require {
+                id: id(2),
+                prerequisite: id(3),
+                present,
+            };
+            match kind {
+                "edit" => {
+                    f.edit(vec![Edit {
+                        id: id(2),
+                        title: "modified".into(),
+                    }])?;
+                }
+                "done" => {
+                    f.done(&[3])?;
+                }
+                "member" | "edge_member" => {
+                    f.edit(vec![Collect {
+                        scope: ROOT,
+                        item: if kind == "member" { id(2) } else { edge },
+                    }])?;
+                }
+                "successor" => {
+                    f.edit(vec![add(5, &[3])])?;
+                }
+                "other_requires" => {
+                    f.edit(vec![
+                        add(5, &[]),
+                        Require {
+                            id: id(2),
+                            prerequisite: id(5),
+                            present: true,
+                        },
+                    ])?;
+                }
+                "replaced" => {
+                    f.edit(vec![dep(false)])?;
+                    f.edit(vec![dep(true)])?;
+                }
+                "link" => {
+                    f.edit(vec![
+                        Put {
+                            id: id(10),
+                            home: ROOT,
+                            media: "text/plain".into(),
+                            text: "note".into(),
+                        },
+                        Link {
+                            id: id(11),
+                            item: id(2),
+                            resource: id(10),
+                        },
+                    ])?;
+                }
+                _ => unreachable!(),
+            }
+            let start = f.state.snapshot(f.head.clone());
+            assert!(f.state.preview_undo(&f.head, &p).is_err(), "{kind}");
+            p.plan.status = Undone;
+            p.seq = f.head.seq + 1;
+            assert!(f.edit(vec![decision(p)]).is_err(), "{kind}");
+            assert_eq!(f.state.snapshot(f.head.clone()), start);
+        }
+        Ok(())
+    }
 }

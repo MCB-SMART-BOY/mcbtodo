@@ -1,0 +1,498 @@
+//! A device-local transcript is a record of completed turns, never a queue
+//! of commands to replay. The resident still decides every workspace change.
+use super::{Desk, Id, Message, agent::Adapter, number, split};
+use anyhow::{Context, Result, ensure};
+use serde::{Deserialize, Serialize};
+use std::{
+    collections::{BTreeMap, BTreeSet},
+    fs::{File, OpenOptions},
+    io::{ErrorKind, Read, Write},
+    os::unix::fs::{MetadataExt, OpenOptionsExt},
+    path::{Path, PathBuf},
+    sync::Arc,
+};
+
+const LIMIT: u64 = 16 * 1024 * 1024;
+
+#[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(deny_unknown_fields)]
+pub struct Tool {
+    pub id: String,
+    pub name: String,
+    pub status: String,
+    #[serde(default)]
+    pub detail: String,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Conversation {
+    pub id: Id,
+    pub title: String,
+    pub count: usize,
+    pub updated: i64,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Chat {
+    id: Id,
+    title: Option<String>,
+    updated: i64,
+    messages: Vec<Message>,
+}
+
+impl Chat {
+    fn new() -> Self {
+        Self {
+            id: Id::new_v4(),
+            title: None,
+            updated: 0,
+            messages: vec![],
+        }
+    }
+    fn summary(&self) -> Conversation {
+        let title = self.title.clone().unwrap_or_else(|| {
+            self.messages
+                .iter()
+                .filter(|m| m.user)
+                .find_map(|m| {
+                    let line = m.text.trim();
+                    let text = line
+                        .strip_prefix("/ask --focus ")
+                        .or_else(|| line.strip_prefix("/ask "))
+                        .unwrap_or(line);
+                    match split(text).0 {
+                        "/today" => Some("当日安排".into()),
+                        "/next" => Some("下一步".into()),
+                        "/notes" => Some("范围说明".into()),
+                        "/why" => Some("前置工作".into()),
+                        "/review" => Some("复核计划".into()),
+                        "/agent" | "/help" | "/focus" => None,
+                        _ => Some(text.chars().filter(|c| !c.is_control()).take(36).collect()),
+                    }
+                })
+                .unwrap_or_else(|| "新对话".into())
+        });
+        Conversation {
+            id: self.id,
+            title,
+            count: self.messages.len(),
+            updated: self.updated,
+        }
+    }
+}
+
+#[derive(Clone, Debug)]
+pub(super) struct Chats {
+    // The first entry is active in this window. Inactive transcripts are
+    // shared across cheap clones for the GUI and the background executor.
+    entries: Arc<Vec<Chat>>,
+    adapters: BTreeMap<Id, Adapter>,
+    warning: Option<&'static str>,
+}
+
+impl Default for Chats {
+    fn default() -> Self {
+        Self {
+            entries: Arc::new(vec![Chat::new()]),
+            adapters: Default::default(),
+            warning: None,
+        }
+    }
+}
+
+#[derive(Serialize, Deserialize, PartialEq, Eq)]
+#[serde(deny_unknown_fields)]
+struct Key {
+    root: Id,
+    epoch: Id,
+    user: Id,
+    scope: Id,
+}
+
+#[derive(Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Archive {
+    key: Key,
+    entries: Vec<Chat>,
+}
+
+struct Storage {
+    file: PathBuf,
+    key: Key,
+}
+
+impl Storage {
+    fn read(&self) -> Result<Vec<Chat>> {
+        let file = match private(&self.file, false) {
+            Ok(f) => f,
+            Err(e)
+                if e.downcast_ref::<std::io::Error>()
+                    .is_some_and(|i| i.kind() == ErrorKind::NotFound) =>
+            {
+                return Ok(vec![]);
+            }
+            Err(e) => return Err(e),
+        };
+        let mut bytes = Vec::new();
+        file.take(LIMIT + 1).read_to_end(&mut bytes)?;
+        ensure!(bytes.len() as u64 <= LIMIT, "对话记录过大");
+        let data: Archive = serde_json::from_slice(&bytes)?;
+        let mut seen = BTreeSet::new();
+        ensure!(
+            data.key == self.key
+                && !data.entries.is_empty()
+                && data.entries.iter().all(|entry| !entry.id.is_nil()
+                    && seen.insert(entry.id)
+                    && entry.messages.len() <= 100),
+            "对话记录与当前工作环境不符"
+        );
+        Ok(data.entries)
+    }
+
+    fn update(self, op: impl FnOnce(&mut Vec<Chat>) -> Result<()>) -> Result<Vec<Chat>> {
+        let directory = self.file.parent().context("缺少状态目录")?;
+        // Lock the stable sidecar: atomic replacement changes the data inode.
+        let lock = private(&directory.join("chats.lock"), true)?;
+        lock.lock()?;
+        let mut entries = self.read()?;
+        op(&mut entries)?;
+        let data = Archive {
+            key: self.key,
+            entries,
+        };
+        let bytes = serde_json::to_vec(&data)?;
+        ensure!(bytes.len() as u64 <= LIMIT, "对话记录超过 16 MiB");
+        let mut temp = tempfile::NamedTempFile::new_in(directory)?;
+        temp.write_all(&bytes)?;
+        temp.as_file().sync_all()?;
+        temp.persist(&self.file)?;
+        File::open(directory)?.sync_all()?;
+        Ok(data.entries)
+    }
+}
+
+fn private(path: &Path, write: bool) -> Result<File> {
+    let mut options = OpenOptions::new();
+    options.read(true).write(write).create(write).mode(0o600);
+    #[cfg(target_os = "linux")]
+    options
+        .custom_flags((rustix::fs::OFlags::NOFOLLOW | rustix::fs::OFlags::NONBLOCK).bits() as i32);
+    #[cfg(not(target_os = "linux"))]
+    if let Ok(meta) = path.symlink_metadata() {
+        ensure!(meta.is_file(), "对话记录必须是普通文件");
+    }
+    let file = options.open(path)?;
+    let meta = file.metadata()?;
+    ensure!(
+        meta.is_file() && meta.mode() & 0o077 == 0 && meta.nlink() == 1,
+        "对话记录必须为私有文件"
+    );
+    #[cfg(target_os = "linux")]
+    ensure!(
+        meta.uid() == rustix::process::geteuid().as_raw(),
+        "对话记录所有者错误"
+    );
+    Ok(file)
+}
+
+impl Desk {
+    pub fn conversations(&self) -> Vec<Conversation> {
+        self.chats.entries.iter().map(Chat::summary).collect()
+    }
+
+    pub fn conversation_id(&self) -> Id {
+        self.chats.entries[0].id
+    }
+
+    pub fn conversation_warning(&self) -> Option<&str> {
+        self.chats.warning
+    }
+
+    pub fn streaming(&self) -> Option<Message> {
+        self.stream.lock().ok()?.clone()
+    }
+
+    fn storage(&self) -> Result<Option<Storage>> {
+        let Some(paths) = &self.paths else {
+            return Ok(None);
+        };
+        paths.prepare_state()?;
+        let cursor = &self.view.cursor;
+        let key = Key {
+            root: cursor.root,
+            epoch: cursor.epoch,
+            user: self.user_id(),
+            scope: self.scope,
+        };
+        let file = paths.state_dir().join(format!(
+            "chats-{}-{}-{}-{}.json",
+            key.root, key.epoch, key.user, key.scope
+        ));
+        Ok(Some(Storage { file, key }))
+    }
+
+    pub(super) fn load_chats(&mut self) {
+        match self.storage().and_then(|s| s.map(|s| s.read()).transpose()) {
+            Ok(Some(entries)) if !entries.is_empty() => self.install(entries),
+            Err(_) => self.chats.warning = Some("本机记录无法读取 · 本次仅保留在窗口"),
+            _ => {}
+        }
+    }
+
+    fn install(&mut self, entries: Vec<Chat>) {
+        self.messages = entries[0].messages.clone();
+        self.chats.entries = Arc::new(entries);
+    }
+
+    // Never serialize a stale window snapshot over a concurrent writer's turns.
+    // Reapply just this edit under the lock, then adopt the resulting history.
+    fn record(&mut self, mut target: Chat, title: Option<String>, additions: Vec<Message>) {
+        let original = &self.chats.entries[0];
+        let update = |entries: &mut Vec<Chat>| -> Result<()> {
+            // An untouched first tab may already own an unsent GUI draft.
+            if target.id != original.id
+                && original.updated == 0
+                && !entries.iter().any(|chat| chat.id == original.id)
+            {
+                entries.push(original.clone());
+            }
+            if let Some(pos) = entries.iter().position(|c| c.id == target.id) {
+                target = entries.remove(pos);
+            }
+            if title.is_some() {
+                target.title = title.clone();
+            }
+            if target.updated == 0 || title.is_some() || !additions.is_empty() {
+                target.updated = chrono::Utc::now().timestamp();
+            }
+            target.messages.extend_from_slice(&additions);
+            target
+                .messages
+                .drain(..target.messages.len().saturating_sub(100));
+            entries.insert(0, target);
+            Ok(())
+        };
+        if self.chats.warning.is_none() {
+            match self
+                .storage()
+                .and_then(|s| s.map(|s| s.update(update.clone())).transpose())
+            {
+                Ok(Some(entries)) => return self.install(entries),
+                Ok(None) => {}
+                Err(_) => self.chats.warning = Some("未能保存本机记录 · 本次仅保留在窗口"),
+            }
+        }
+        let mut entries = self.chats.entries.as_ref().clone();
+        update(&mut entries).expect("memory edit cannot fail");
+        self.install(entries);
+    }
+
+    fn manage_chat(&mut self, cmd: &str, arg: &str) -> Result<()> {
+        if self.user.as_ref().is_some_and(|user| !user.owner) {
+            self.identity()?;
+        }
+        if cmd == "/sessions" {
+            let list = self
+                .conversations()
+                .iter()
+                .enumerate()
+                .map(|(n, chat)| {
+                    format!(
+                        "{} · {} · {} 条 · {}",
+                        n + 1,
+                        chat.title,
+                        chat.count,
+                        chat.id
+                    )
+                })
+                .collect::<Vec<_>>()
+                .join("\n");
+            self.say(list);
+            return Ok(());
+        }
+        let mut title = None;
+        let target = if cmd == "/switch" {
+            let entries = &self.chats.entries;
+            if let Ok(id) = arg.parse::<Id>() {
+                entries.iter().find(|c| c.id == id)
+            } else {
+                entries.get(number(arg)?)
+            }
+            .context("当前范围没有该对话")?
+            .clone()
+        } else {
+            ensure!(cmd != "/chat-title" || !arg.is_empty(), "请输入对话标题");
+            ensure!(
+                arg.chars().count() <= 80 && !arg.chars().any(char::is_control),
+                "标题过长或包含控制字符"
+            );
+            title = (!arg.is_empty()).then(|| arg.to_owned());
+            if cmd == "/chat-new" {
+                Chat::new()
+            } else {
+                self.chats.entries[0].clone()
+            }
+        };
+        self.cancel();
+        let old = self.conversation_id();
+        if old != target.id {
+            self.drafting = false;
+            if let Some(adapter) = self.agent.take() {
+                self.chats.adapters.insert(old, adapter);
+            }
+            self.agent = self.chats.adapters.remove(&target.id);
+        }
+        self.record(target, title, vec![]);
+        Ok(())
+    }
+
+    pub fn send(&mut self, input: &str) -> Result<()> {
+        let (cmd, arg) = split(input.trim());
+        if matches!(cmd, "/chat-new" | "/chat-title" | "/switch" | "/sessions") {
+            return self.manage_chat(cmd, arg);
+        }
+        // Navigation and restricted notes do not become historical payloads.
+        if (cmd == "/scope" && !arg.is_empty())
+            || (cmd == "/notes" && self.user.as_ref().is_some_and(|u| !u.owner))
+        {
+            return self.send_ephemeral(input);
+        }
+        let prior = std::mem::take(&mut self.messages);
+        let result = self.send_ephemeral(input);
+        let additions = std::mem::replace(&mut self.messages, prior);
+        result?;
+        self.record(self.chats.entries[0].clone(), None, additions);
+        Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use mcbtodo_domain::workspace::{Cursor, access::User, service::View};
+    use mcbtodo_platform::WorkspacePaths;
+    use std::fs;
+
+    fn open(home: &Path, cursor: Cursor, user: Id, scope: Id) -> Desk {
+        let paths = WorkspacePaths::from_home(home.to_owned());
+        let mut desk = Desk::from_view(
+            paths.socket_path(),
+            paths.vault_root(),
+            chrono_tz::UTC,
+            None,
+            View {
+                cursor,
+                date: "2026-12-19".parse().unwrap(),
+                timezone: "UTC".into(),
+                rows: vec![],
+            },
+        );
+        desk.user = Some(User {
+            id: user,
+            name: "writer".into(),
+            owner: true,
+        });
+        desk.scope = scope;
+        desk.paths = Some(paths);
+        desk.load_chats();
+        desk
+    }
+    fn cursor() -> Cursor {
+        Cursor {
+            root: Id::new_v4(),
+            epoch: Id::new_v4(),
+            seq: 2,
+            digest: "head".into(),
+        }
+    }
+
+    #[test]
+    fn conversation_resumes_without_replaying_or_mixing_scope_user_or_epoch() -> Result<()> {
+        let home = tempfile::tempdir()?;
+        let head = cursor();
+        let who = Id::new_v4();
+        let mut desk = open(home.path(), head.clone(), who, head.root);
+        let first = desk.conversation_id();
+        desk.send("/chat-new 第二条")?;
+        let second = desk.conversation_id();
+        assert_ne!(first, second);
+        desk.send("这个文本应仅保存在设备上")?;
+        desk.send("/chat-title 协作计划")?;
+        desk.send_ephemeral("/help")?;
+        desk.confirm = true;
+        desk.send(&format!("/switch {first}"))?;
+        assert!(!desk.confirm && desk.messages.is_empty());
+        desk.send("初稿")?;
+        let path = desk.storage()?.unwrap().file;
+        assert_eq!(path.metadata()?.mode() & 0o077, 0);
+        let mut new = open(home.path(), head.clone(), who, head.root);
+        assert_eq!(new.conversation_id(), first);
+        assert_eq!(new.messages, desk.messages);
+        new.send("/switch 2")?;
+        assert_eq!(new.conversation_id(), second);
+        assert_eq!(new.conversations()[0].title, "协作计划");
+        assert_eq!(new.messages.len(), 2, "ephemeral content leaked");
+        assert_eq!(new.agent_name(), "local");
+        assert!(new.plan.is_none() && !new.confirm && new.history().is_empty());
+        let mut restored = head.clone();
+        restored.epoch = Id::new_v4();
+        for (cursor, user, scope) in [
+            (restored, who, head.root),
+            (head.clone(), who, Id::new_v4()),
+            (head.clone(), Id::new_v4(), head.root),
+            (cursor(), who, head.root),
+        ] {
+            let mut other = open(home.path(), cursor, user, scope);
+            assert!(other.messages.is_empty());
+            assert!(other.send(&format!("/switch {first}")).is_err());
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn stale_windows_append_once_and_invalid_archives_are_preserved() -> Result<()> {
+        let home = tempfile::tempdir()?;
+        let head = cursor();
+        let who = Id::new_v4();
+        let mut desk = open(home.path(), head.clone(), who, head.root);
+        desk.send("一个")?;
+        let mut stale = desk.clone();
+        desk.send("两个")?;
+        stale.send("三个")?;
+        let reopened = open(home.path(), head.clone(), who, head.root);
+        assert_eq!(
+            reopened
+                .messages
+                .iter()
+                .filter(|m| m.user)
+                .map(|m| m.text.as_str())
+                .collect::<Vec<_>>(),
+            ["一个", "两个", "三个"]
+        );
+        let file = desk.storage()?.unwrap().file;
+        // Refuse an oversized file without interpreting a valid prefix.
+        File::options()
+            .write(true)
+            .open(&file)?
+            .set_len(LIMIT + 1)?;
+        let mut full = open(home.path(), head.clone(), who, head.root);
+        assert!(full.conversation_warning().is_some());
+        full.send("do not truncate")?;
+        assert_eq!(file.metadata()?.len(), LIMIT + 1);
+        fs::write(&file, b"broken")?;
+        let mut offline = open(home.path(), head.clone(), who, head.root);
+        assert!(offline.conversation_warning().is_some());
+        offline.send("only in memory")?;
+        assert_eq!(fs::read(&file)?, b"broken");
+        fs::remove_file(&file)?;
+        let secret = home.path().join("unrelated");
+        fs::write(&secret, "private")?;
+        std::os::unix::fs::symlink(&secret, &file)?;
+        stale.send("must not follow links")?;
+        assert!(stale.conversation_warning().is_some());
+        assert_eq!(fs::read(&secret)?, b"private");
+        assert!(file.is_symlink());
+        Ok(())
+    }
+}

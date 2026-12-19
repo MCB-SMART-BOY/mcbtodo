@@ -1,12 +1,14 @@
 //! Both CLI entry points submit typed commands to the same owner. Consume
 //! stdin before opening a local owner and close it before writing a pipeline.
 use anyhow::{Context, Result, bail, ensure};
+use chrono::NaiveDate;
 use clap::{Args, Subcommand};
 use mcbtodo_application::workspace::{Resident, Workspace};
 use mcbtodo_domain::workspace::service::{Command as Call, Reply};
 use mcbtodo_domain::{
     Id,
-    workspace::{Action, Cursor, Receipt, Request},
+    time::{DateSpan, parse_date},
+    workspace::{Action, Cursor, Project, Receipt, Request},
 };
 use mcbtodo_platform::WorkspacePaths;
 use serde::Serialize;
@@ -15,14 +17,44 @@ use std::{
     path::PathBuf,
 };
 
+#[derive(Args)]
+pub(super) struct ProjectDates {
+    /// First active day (YYYY-MM-DD, inclusive).
+    #[arg(long, requires = "through", value_parser = parse_date)]
+    from: Option<NaiveDate>,
+    /// Last active day (YYYY-MM-DD, inclusive).
+    #[arg(long, requires = "from", value_parser = parse_date)]
+    through: Option<NaiveDate>,
+    /// Independent project deadline (YYYY-MM-DD).
+    #[arg(long, value_parser = parse_date)]
+    due: Option<NaiveDate>,
+}
+
+impl ProjectDates {
+    fn active(&self) -> Result<Option<DateSpan>> {
+        self.from
+            .zip(self.through)
+            .map(|(from, through)| DateSpan::new(from, through))
+            .transpose()
+            .map_err(Into::into)
+    }
+}
+
 #[derive(Subcommand)]
 pub(super) enum Command {
     /// Create a root Scope in a new or empty directory. Print its cursor.
     Init { name: String },
+    /// Select this existing SQLite root for subsequent launches on this device.
+    #[command(name = "use")]
+    Select,
     /// Print the exact cursor for new requests.
     Head,
     /// Print the scope directory in management order, beginning with the root.
-    Scopes,
+    Scopes {
+        /// Return only projects active or due on this date (YYYY-MM-DD).
+        #[arg(long, value_parser = parse_date)]
+        on: Option<NaiveDate>,
+    },
     /// Inspect the owner's live publication counters and consumer cursors.
     Status,
     /// Catch up from a complete cursor (JSON or - to read from stdin).
@@ -45,6 +77,18 @@ pub(super) enum Command {
         placement: Placement,
         #[arg(long)]
         project: bool,
+        #[command(flatten)]
+        dates: ProjectDates,
+    },
+    /// Change dates on an existing project Scope. Omitted fields stay unchanged.
+    Project {
+        id: Id,
+        #[command(flatten)]
+        dates: ProjectDates,
+        #[arg(long, conflicts_with = "from")]
+        clear_active: bool,
+        #[arg(long, conflicts_with = "due")]
+        clear_due: bool,
     },
     /// Add a WorkItem. Repeat --requires to declare multiple prerequisites.
     Add {
@@ -150,7 +194,7 @@ pub(super) fn timezone(
 ) -> Result<chrono_tz::Tz> {
     match zone {
         Some(zone) => Ok(zone),
-        None => Ok(paths.load_optional_config()?.unwrap_or_default().timezone),
+        None => paths.workspace_timezone(),
     }
 }
 
@@ -220,9 +264,27 @@ impl Client {
         Ok(cursor)
     }
 
-    pub(super) fn apply(mut self, request: Request) -> Result<Receipt> {
+    pub(super) fn apply(self, request: Request) -> Result<Receipt> {
+        let Reply::Receipt(receipt) = self.submit(request, None)? else {
+            bail!("unexpected review response")
+        };
+        Ok(receipt)
+    }
+
+    pub(super) fn submit(
+        mut self,
+        request: Request,
+        daily: Option<(chrono_tz::Tz, bool, Option<String>)>,
+    ) -> Result<Reply> {
         let key = request.request_id;
-        let result = self.call(if self.scope.is_some() {
+        let result = self.call(if let Some((zone, preview, confirm)) = daily {
+            Call::Daily {
+                request,
+                timezone: zone.name().into(),
+                preview,
+                confirm,
+            }
+        } else if self.scope.is_some() {
             Call::Work(request)
         } else {
             Call::Apply(request)
@@ -232,17 +294,20 @@ impl Client {
                 "request {key} has an unknown outcome. Check workspace receipt {key} or retry the identical request"
             )).into());
         }
-        let Reply::Receipt(receipt) = result.with_context(|| {
+        let reply = result.with_context(|| {
             format!("request {key}. If the outcome is uncertain, check workspace receipt {key}")
-        })?
-        else {
+        })?;
+        if matches!(&reply, Reply::Review(review) if review.request_id == key) {
+            return Ok(reply);
+        }
+        let Reply::Receipt(receipt) = &reply else {
             bail!("missing submission result. Check workspace receipt {key}")
         };
         ensure!(
             receipt.request_id == key,
             "unexpected submission result. Check workspace receipt {key}"
         );
-        Ok(receipt)
+        Ok(reply)
     }
 }
 
@@ -257,9 +322,10 @@ pub(super) fn run(
             !matches!(
                 command,
                 Command::Init { .. }
+                    | Command::Select
                     | Command::Head
                     | Command::Show
-                    | Command::Scopes
+                    | Command::Scopes { .. }
                     | Command::Status
                     | Command::Changes { .. }
                     | Command::Receipt { .. }
@@ -271,14 +337,21 @@ pub(super) fn run(
             "--prepare requires a business change"
         );
     }
-    if let Command::Init { name } = command {
+    if matches!(command, Command::Init { .. } | Command::Select) {
         ensure!(
             std::env::var_os("MCB_SESSION").is_none(),
             "workspace owner required"
         );
         paths.prepare_state()?;
         let lock = crate::backup::lock_daemon_state(&paths.state_dir())?;
-        let cursor = Workspace::create(&root, &name)?.head().clone();
+        let cursor = if let Command::Init { name } = command {
+            Workspace::create(&root, &name)?.head().clone()
+        } else {
+            let workspace = Workspace::open(&root)?;
+            let head = workspace.head().clone();
+            mcbtodo_vault::location::select(paths, &root, head.root)?;
+            head
+        };
         drop(lock);
         return emit(cursor);
     }
@@ -287,7 +360,7 @@ pub(super) fn run(
         Command::Apply => serde_json::from_slice::<Request>(&input(64 * 1024 * 1024)?)?,
         Command::Head => return read(client, Call::Head),
         Command::Show => return read(client, Call::Show),
-        Command::Scopes => return read(client, Call::Scopes),
+        Command::Scopes { on } => return read(client, Call::Scopes { on }),
         Command::Status => return read(client, Call::Status),
         Command::Changes { after, limit } => {
             let base = if after == "-" {
@@ -396,11 +469,33 @@ fn change(client: &mut Client, command: Command) -> Result<(Cursor, Action)> {
             placement,
             name,
             project,
-        } => Action::Scope {
-            id: placement.id.unwrap_or_else(Id::new_v4),
-            home: placement.home.or(client.scope).unwrap_or(base.root),
-            name,
-            project,
+            dates,
+        } => {
+            ensure!(
+                project || dates.from.is_none() && dates.due.is_none(),
+                "project dates require --project"
+            );
+            Action::Scope {
+                id: placement.id.unwrap_or_else(Id::new_v4),
+                home: placement.home.or(client.scope).unwrap_or(base.root),
+                name,
+                project: project.then_some(Project {
+                    active: dates.active()?,
+                    due: dates.due,
+                }),
+            }
+        }
+        Command::Project {
+            id,
+            dates,
+            clear_active,
+            clear_due,
+        } => Action::Project {
+            id,
+            active: dates.active()?,
+            due: dates.due,
+            clear_active,
+            clear_due,
         },
         Command::Add {
             placement,

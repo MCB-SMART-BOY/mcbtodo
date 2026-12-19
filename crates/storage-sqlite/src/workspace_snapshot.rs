@@ -26,9 +26,13 @@ pub enum SnapshotKind {
 /// pre-create an empty destination file in a private staging directory.
 pub fn capture(source: &Path, destination: &Path) -> Result<()> {
     let from = open(source, OpenFlags::SQLITE_OPEN_READ_ONLY)?;
+    capture_from(&from, destination)
+}
+
+pub(crate) fn capture_from(from: &Connection, destination: &Path) -> Result<()> {
     let mut to = open(destination, OpenFlags::SQLITE_OPEN_READ_WRITE)?;
     ensure!(
-        Backup::new(&from, &mut to)?.step(-1)? == StepResult::Done,
+        Backup::new(from, &mut to)?.step(-1)? == StepResult::Done,
         "SQLite snapshot could not acquire its locks"
     );
     to.pragma_update(None, "journal_mode", "DELETE")?;
@@ -84,7 +88,7 @@ pub fn clear_script_authorizations(path: &Path) -> Result<usize> {
     Ok(removed)
 }
 
-fn check_standalone(path: &Path) -> Result<()> {
+pub(crate) fn check_standalone(path: &Path) -> Result<()> {
     ensure!(
         path.is_file(),
         "expected database file at {}",

@@ -10,7 +10,8 @@
     "change_page_bytes":50331648
   },
   "action": {
-    "scope":["id","home","name","project"], "add":["id","home","title","requires"],
+    "scope":["id","home","name","project?"], "add":["id","home","title","requires"],
+    "project":["id","active?","due?","clear_active","clear_due"],
     "collect":["scope","item"], "remove":["scope","item"], "move":["id","home"],
     "put":["id","home","media","text"], "link":["id","item","resource"],
     "edit":["id","title"], "due":["id","due?"], "schedule":["id","block?"],
@@ -18,16 +19,19 @@
     "done":["items"], "reopen":["items"], "undo":["commit"]
   },
   "receipt": ["effect?","actor?","request_id","commit?","cursor","created","completed","unlocked","reopened","events"],
-  "effect": ["user_added","session_opened","session_closed","granted","revoked","plan(id,status)"],
+  "effect": ["user_added","session_opened","session_closed","granted","revoked","plan(id,status)","restored(from)","direct(item,revision,previous)","withdrawn(item,home,dependencies)"],
+  "previous": ["absent(home,dependencies[(target,relation)])","title","due?","block?","inbox"],
   "actor": ["user","session?","scope","grant?","input"],
-  "rights": ["read","draft","decide","write","delegate"],
+  "rights": ["read","notes","draft","decide","write","delegate"],
   "changes": {
+    "restored":["from"],
     "user":["id","name","owner"],
     "session":["id","user","scope","verifier","closed"],
     "grant":["id","issuer","user","scope","rights","parent?","revoked"],
     "proposal":["scope","seq","timezone","plan","undo","revisions","edges","approved?"],
-    "scope":["id","home?","rev","name","project"],
+    "scope":["id","home?","rev","name","project?"],
     "item":["id","home","rev","title","status","inbox","due?","block?"],
+    "removed_item":["id","home","rev","title","status","inbox","due?","block?"],
     "relation":["id","home","rev","kind","source","target"],
     "removed_relation":["id","home","rev","kind","source","target"],
     "resource":["id","home","rev","media","revision","hash","len"],
@@ -35,11 +39,14 @@
     "event":["id","item","home","rev","before_status","status","seq","ordinal","at_micros"]
   },
   "invariants": [
+    "an offline restore starts a new epoch at the next sequence, closes sessions and revokes grants. Earlier receipts remain immutable.",
     "genesis creates one root scope and one owner. Actor attribution belongs to the receipt bound by the decision chain.",
     "session: one user and scope, immutable SHA-256 verifier, no bearer token, closure irreversible",
     "grant: one issuer, user, scope and ordered set of rights. Delegation references a parent held by its issuer within the same scope. Revocation irreversible",
     "day plan drafts are inert. An approval publishes its selected changes and records their inverse at the same sequence. Undo checks item revisions and exact dependency identities.",
+    "selected create(key,title,requires) rows bind work IDs before approval. Only undo of the same approval can withdraw untouched creations and their original dependencies. Withdrawn IDs are retired.",
     "one root scope with no home, acyclic ownership, independent overlapping memberships",
+    "project is an optional scope attribute with independent active {start,through} and due civil dates in years 1..9999. Both endpoints inclusive. Omitted dates stay unchanged on edit. Only explicit clear flags remove dates.",
     "requires: work to work, unique pair, acyclic, homed with source. Detach carries the entire prior row, retired identities never reused",
     "pending inbox work has no due, block or dependency in either direction, triage before completing",
     "due is a civil date, block is a half-open start,end UTC interval up to 366 days. Years 1..9999, no leap seconds. Clear with explicit null",
