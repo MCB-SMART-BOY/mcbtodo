@@ -334,18 +334,8 @@ impl Workbench {
         let mut heading = row()
             .h(px(56.))
             .flex_none()
-            .px_3()
-            .child(
-                control("chat-scope")
-                    .flex_shrink(1.)
-                    .px_0()
-                    .justify_start()
-                    .min_w_0()
-                    .child(icon(Icon::Scope, BLUE))
-                    .child(title(scope_caption(desk, desk.scope)).text_size(px(15.)))
-                    .child(icon(Icon::Right, MUTED))
-                    .on_click(cx.listener(|app, _, w, cx| app.navigate(Page::Scopes, w, cx))),
-            )
+            .px_4()
+            .child(title("会话").text_size(px(16.)))
             .child(div().flex_1());
         if narrow {
             heading = heading.child(
@@ -552,10 +542,16 @@ impl Workbench {
                 );
             }
             rail = rail.child(
-                open_page("chat-current-plan", "查看计划", Icon::Plan, Page::Plan, cx)
-                    .justify_start()
-                    .px_0()
-                    .text_color(rgb(SKY)),
+                open_page(
+                    "chat-current-plan",
+                    "查看计划",
+                    Icon::Plan,
+                    Page::Review,
+                    cx,
+                )
+                .justify_start()
+                .px_0()
+                .text_color(rgb(SKY)),
             );
         } else {
             rail = rail.child(caption(if desk.drafting() {
@@ -637,61 +633,33 @@ impl Workbench {
 
     fn chat_review(&self, cx: &mut Context<Self>) -> Option<Div> {
         let plan = self.shown.plan.as_ref().filter(|_| self.shown.confirm)?;
-        let undo = plan.status == PlanStatus::Applied;
-        let (heading, confirm) = plans::review_labels(&self.shown);
-        let mut review = column()
-            .flex_none()
-            .gap_3()
-            .p_4()
-            .bg(rgb(PANEL))
-            .border_1()
-            .border_color(rgb(BORDER))
-            .rounded_lg()
-            .child(
-                row()
-                    .child(icon(Icon::Plan, SKY))
-                    .child(title(heading).text_size(px(16.)))
-                    .child(div().flex_1())
-                    .child(open_page(
-                        "chat-review-plan",
-                        "查看计划",
-                        Icon::Right,
-                        Page::Plan,
-                        cx,
-                    )),
-            );
-        for r in plan.rows.iter().filter(|r| r.selected) {
-            let (from, to) = plans::review_values(r, undo);
-            review = review.child(
-                column()
-                    .gap_1()
-                    .child(r.title.clone())
-                    .child(caption(format!("{from}   →   {to}"))),
-            );
+        let selected = plan.rows.iter().filter(|r| r.selected).count();
+        let mut summary = format!(
+            "{} · 已选 {selected} 项",
+            plans::review_labels(&self.shown).0
+        );
+        if !plan.conflicts.is_empty() {
+            summary.push_str(&format!(" · {} 处重叠", plan.conflicts.len()));
         }
-        for msg in &plan.conflicts {
-            review = review.child(caption(conflict_label(msg, &self.shown)).text_color(rgb(AMBER)));
-        }
-        if !self.sending && self.offline.is_none() && self.form.is_none() {
-            let mut actions = row().flex_wrap().justify_end().child(plans::plan_action(
-                &self.shown,
-                plan,
-                "取消",
-                "/cancel",
-                cx,
-            ));
-            if self.shown.can_decide() {
-                actions = actions.child(primary(plans::plan_action(
-                    &self.shown,
-                    plan,
-                    &confirm,
-                    "/confirm",
+        // Keep conversation and review linked to the very same decision.
+        Some(
+            row()
+                .flex_none()
+                .flex_wrap()
+                .p_3()
+                .rounded_lg()
+                .bg(rgb(PANEL))
+                .child(icon(Icon::Plan, SKY))
+                .child(summary)
+                .child(div().flex_1())
+                .child(primary(open_page(
+                    "chat-review-plan",
+                    "在工作台核对",
+                    Icon::Right,
+                    Page::Review,
                     cx,
-                )));
-            }
-            review = review.child(actions);
-        }
-        Some(review)
+                ))),
+        )
     }
 
     fn chat_message(&self, i: usize, message: &Message, live: bool, cx: &mut Context<Self>) -> Div {
@@ -1047,9 +1015,6 @@ impl Workbench {
             );
         }
         head = head.child(self.conversation_title(name, compact, cx));
-        if !wide && desk.plan.is_some() && self.chat_rename.is_none() {
-            head = head.child(open_page("chat-plan", "计划", Icon::Plan, Page::Plan, cx));
-        }
         if !left && self.chat_rename.is_none() {
             head = head.child(
                 control("chat-inline-new")
@@ -1058,15 +1023,6 @@ impl Workbench {
                     .child("新建")
                     .on_click(cx.listener(|app, _, w, cx| app.new_conversation(w, cx))),
             );
-        }
-        if !compact && self.chat_rename.is_none() {
-            head = head.child(open_page(
-                "chat-back",
-                "工作台",
-                Icon::Calendar,
-                Page::Board,
-                cx,
-            ));
         }
         let mut page = column()
             .flex_1()
@@ -1077,17 +1033,6 @@ impl Workbench {
             .gap_2()
             .child(head);
         let line = self.input.read(cx).value();
-        if !left {
-            page = page.child(
-                control("chat-scope-compact")
-                    .justify_start()
-                    .px_1()
-                    .child(icon(Icon::Scope, BLUE))
-                    .child(caption(scope_caption(desk, desk.scope)).truncate())
-                    .child(icon(Icon::Right, MUTED))
-                    .on_click(cx.listener(|app, _, w, cx| app.navigate(Page::Scopes, w, cx))),
-            );
-        }
         if !wide && let Some(selected) = self.selected() {
             let (status, ink) = inspect::status(selected);
             page = page.child(

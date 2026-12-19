@@ -831,7 +831,11 @@ impl Workbench {
             .border_b_1()
             .border_color(rgb(BORDER))
             .children(WEEK.map(|d| caption(format!("周{d}")).flex_1().text_center()));
-        let mut weeks = column().id("month-scroll").flex_1().overflow_y_scroll();
+        let mut weeks = column()
+            .id("month-scroll")
+            .flex_1()
+            .track_scroll(&self.nav.month_scroll)
+            .overflow_y_scroll();
         for i in 0..rows {
             let first = start + TimeDelta::days(i as i64 * 7);
             let days = days_from::<7>(desk, first);

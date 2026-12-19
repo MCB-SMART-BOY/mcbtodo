@@ -125,7 +125,7 @@ pub(super) fn run(scratch: &Path, bin_dir: &Path, gui: &Path) -> Result<()> {
     })?;
     win.xdo(&["key", "g"])?;
     win.key("g")?;
-    for key in ["F6", "F7", "F8", "F9", "F5", "F4", "F4"] {
+    for key in ["F6", "F7", "F8", "F9", "F10", "F5", "F4", "F4"] {
         win.key(key)?;
     }
     win.key("x")?;
@@ -206,9 +206,24 @@ pub(super) fn decisions(ws: &Workspace, gui: &Path) -> Result<()> {
         || -> Result<bool> { Ok(item(&a)?["block"].is_null() && item(&b)?["block"].is_null()) };
     let win = Window::open(ws, gui, &["--timezone", "UTC"])?;
     win.title("工作台")?;
+    // Scope navigation and a round trip through every representation must
+    // never publish anything or silently change the target of the next edit.
+    let original = ws.cli(&["workspace", "head"])?;
+    for key in ["Down", "F8", "F9", "F10", "ctrl+shift+s", "Down", "Return"] {
+        win.key(key)?;
+    }
+    win.title("工作台")?;
+    win.key("alt+Left")?;
+    win.title("工作台")?;
+    for key in ["F8", "F5"] {
+        win.key(key)?;
+    }
+    ensure!(
+        ws.cli(&["workspace", "head"])? == original,
+        "navigation wrote to the workspace"
+    );
     // An unfinished form is bound to its scope and item, even when a
     // different scope has no work. The next Enter must still target Bravo.
-    win.key("Down")?;
     win.key("e")?;
     win.paste("Bravo updated")?;
     for key in [
@@ -247,10 +262,16 @@ pub(super) fn decisions(ws: &Workspace, gui: &Path) -> Result<()> {
     poll("undo after redo", || Ok(item(&b)?["title"] == "Bravo"))?;
     win.key("Up")?;
     // Choose B first. Order must survive the preview and publish together.
-    for key in ["Down", "v", "Up", "space", "Return", "Return"] {
+    for key in [
+        "Down", "v", "Up", "space", "F9", "F10", "F8", "F5", "Return", "Return",
+    ] {
         win.key(key)?;
     }
     win.title("共享计划 · 草案")?;
+    for key in ["F8", "F10", "F5"] {
+        win.key(key)?;
+        win.title("共享计划 · 草案")?;
+    }
     ensure!(both_empty()?, "draft leaked into the schedule");
     win.key("Return")?;
     win.title("共享计划 · 待提交")?;

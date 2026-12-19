@@ -100,7 +100,7 @@ impl Workbench {
         }
         self.remember();
         self.select(id, cx);
-        if self.nav.mode != Mode::Graph {
+        if !matches!(self.nav.mode, Mode::Graph | Mode::Canvas) {
             let indices = self.nav.indices(&self.shown);
             if let Some(n) = indices
                 .iter()
@@ -373,7 +373,7 @@ impl Workbench {
         if r.requires.is_empty() && r.dependents.is_empty() && waiting(r) == 0 {
             content = content.child(caption("没有前后依赖").mt_2());
         }
-        if self.nav.mode != Mode::Day
+        if (self.nav.mode != Mode::Day || !navigation::scheduled(r, &self.shown))
             && let Some(b) = item.block
         {
             let date = b.start.with_timezone(&self.shown.zone).date_naive();

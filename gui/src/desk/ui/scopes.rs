@@ -9,9 +9,9 @@ use std::collections::{BTreeMap, BTreeSet};
 // The QML study uses jade to distinguish set membership. Preserve the
 // accent on the canvas while sharing typography and surfaces with the desk.
 const BLUE: u32 = JADE;
-mod boundary;
+pub(super) mod boundary;
 mod directory;
-mod sets;
+pub(super) mod sets;
 
 #[derive(Default, Clone, Copy, PartialEq, Eq)]
 enum Tab {
@@ -38,8 +38,9 @@ struct Editor {
 #[derive(Default)]
 pub(in crate::desk) struct Room {
     tab: Tab,
-    inventory: Option<Environment>,
-    load: u64,
+    pub(super) inventory: Option<Environment>,
+    observed_scope: Option<Id>,
+    pub(in crate::desk) load: u64,
     editor: Option<Editor>,
     picker: Option<Option<Id>>,
     opened: Option<(Id, Id, String)>,
@@ -47,7 +48,7 @@ pub(in crate::desk) struct Room {
     jump: Option<(Id, Option<Id>, bool)>,
 }
 impl Room {
-    pub(super) fn editing(&self) -> bool {
+    pub(in crate::desk) fn editing(&self) -> bool {
         self.editor.is_some()
     }
     pub(super) fn home(&mut self) {
@@ -71,11 +72,14 @@ impl Room {
 }
 impl Workbench {
     pub(in crate::desk) fn refresh_room(&mut self, _: &mut Window, cx: &mut Context<Self>) {
-        if self.room.inventory.as_ref().is_some_and(|env| {
-            env.cursor == self.shown.view.cursor && env.date == self.shown.view.date
-        }) {
+        if self.room.observed_scope == Some(self.shown.scope)
+            && self.room.inventory.as_ref().is_some_and(|env| {
+                env.cursor == self.shown.view.cursor && env.date == self.shown.view.date
+            })
+        {
             return;
         }
+        self.room.observed_scope = Some(self.shown.scope);
         self.room.inventory = None;
         self.room.opened = None;
         self.room.picker = None;
@@ -86,7 +90,7 @@ impl Workbench {
         cx.spawn(async move |this, cx| {
             let result = cx.background_spawn(async move { desk.environment() }).await;
             let _ = this.update(cx, |app, cx| {
-                if ticket != app.room.load {
+                if ticket != app.room.load || app.room.observed_scope != Some(app.shown.scope) {
                     return;
                 }
                 match result {
@@ -296,6 +300,110 @@ impl Workbench {
         }
         root.child(self.directory(env, width, cx))
     }
+    pub(super) fn open_scopes(&mut self, w: &mut Window, cx: &mut Context<Self>) {
+        if self.sending || self.room.editing() || self.nav.shift.is_some() {
+            return;
+        }
+        if self.page == Page::Scopes {
+            self.room.home();
+            self.selected_scope = self.shown.scope;
+            self.move_scope(0, cx);
+            return;
+        }
+        self.selected_scope = self.shown.scope;
+        self.scope_picker = true;
+        self.completing = None;
+        self.move_scope(0, cx);
+        w.focus(&self.focus, cx);
+        cx.notify();
+    }
+    pub(super) fn dismiss_scopes(&mut self, w: &mut Window, cx: &mut Context<Self>) {
+        self.scope_picker = false;
+        if self.page == Page::Chat && self.chat_model.is_none() {
+            self.input.update(cx, |s, cx| s.focus(w, cx));
+        } else if self.form.is_some() {
+            self.field.update(cx, |s, cx| s.focus(w, cx));
+        } else {
+            w.focus(&self.focus, cx);
+        }
+        cx.notify();
+    }
+    pub(super) fn pick_scope(&mut self, id: Id, w: &mut Window, cx: &mut Context<Self>) {
+        if self.sending || !self.shown.scopes.iter().any(|s| s.id == id) {
+            return;
+        }
+        self.dismiss_scopes(w, cx);
+        if id == self.shown.scope && self.page != Page::Scopes {
+            return;
+        }
+        let target = if self.page == Page::Chat {
+            Page::Chat
+        } else {
+            Page::Board
+        };
+        self.choose_scope(id, target, w, cx);
+    }
+    pub(super) fn manage_scopes(&mut self, w: &mut Window, cx: &mut Context<Self>) {
+        self.scope_picker = false;
+        self.room.home();
+        self.navigate(Page::Scopes, w, cx);
+    }
+    pub(super) fn scope_menu(&self, width: f32, height: f32, cx: &mut Context<Self>) -> Div {
+        let choices = self.scope_options(cx);
+        let panel = column()
+            .absolute()
+            .left(px(12.))
+            .top(px(53.))
+            .w(px((width - 24.).min(352.)))
+            .h(px((self.shown.scopes.len() as f32 * 46. + 109.)
+                .min(height - 72.)
+                .min(540.)))
+            .occlude()
+            .bg(rgb(PANEL))
+            .shadow_lg()
+            .border_1()
+            .border_color(rgb(BORDER))
+            .rounded_xl()
+            .overflow_hidden()
+            .child(
+                row()
+                    .flex_none()
+                    .h(px(48.))
+                    .px_4()
+                    .child(title("切换范围").flex_1())
+                    .child(caption("↑ ↓ 选择    ↵ 进入")),
+            )
+            .child(choices)
+            .child(
+                row()
+                    .flex_none()
+                    .border_t_1()
+                    .border_color(rgb(BORDER))
+                    .p_3()
+                    .child(
+                        control("environment")
+                            .w_full()
+                            .text_color(rgb(SKY))
+                            .child(icon(Icon::Scope, SKY))
+                            .child("管理范围、文档和资源")
+                            .child(div().flex_1())
+                            .child(chrome::key("Ctrl S"))
+                            .on_click(cx.listener(|app, _, w, cx| app.manage_scopes(w, cx))),
+                    ),
+            );
+        div()
+            .absolute()
+            .inset_0()
+            .child(
+                div()
+                    .id("dismiss-scopes")
+                    .absolute()
+                    .inset_0()
+                    .occlude()
+                    .on_click(cx.listener(|app, _, w, cx| app.dismiss_scopes(w, cx))),
+            )
+            .child(panel)
+    }
     fn scope_option(&self, index: usize, cx: &mut Context<Self>) -> Div {
         let desk = &self.shown;
         let scope = &desk.scopes[index];
@@ -332,6 +440,10 @@ impl Workbench {
             })
             .child(div().flex_1().truncate().child(scope.name.clone()))
             .on_click(cx.listener(move |app, e: &gpui_kit::ClickEvent, w, cx| {
+                if app.scope_picker {
+                    app.pick_scope(id, w, cx);
+                    return;
+                }
                 app.room.home();
                 app.selected_scope = id;
                 if e.click_count() == 2 {
@@ -340,7 +452,7 @@ impl Workbench {
                 cx.notify();
             }));
         if id == desk.scope {
-            entry = entry.child(caption("当前").text_color(rgb(SKY)));
+            entry = entry.child(icon(Icon::Check, SKY));
         } else if self.has_draft(id) {
             entry = entry.child(caption("草稿").text_color(rgb(AMBER)));
         } else if scope.project.is_some() {
@@ -349,9 +461,8 @@ impl Workbench {
         div().h(px(46.)).px_3().child(entry)
     }
 
-    fn directory(&self, env: &Environment, width: f32, cx: &mut Context<Self>) -> Div {
-        let stacked = width < 800.;
-        let choices = uniform_list(
+    fn scope_options(&self, cx: &mut Context<Self>) -> impl IntoElement + use<> {
+        uniform_list(
             "scope-options",
             self.shown.scopes.len(),
             cx.processor(move |app, range: std::ops::Range<usize>, _, cx| {
@@ -363,7 +474,12 @@ impl Workbench {
         )
         .track_scroll(&self.scope_scroll)
         .w_full()
-        .flex_1();
+        .flex_1()
+    }
+
+    fn directory(&self, env: &Environment, width: f32, cx: &mut Context<Self>) -> Div {
+        let stacked = width < 800.;
+        let choices = self.scope_options(cx);
         let mut tree = column()
             .bg(rgb(PANEL))
             .border_color(rgb(BORDER))

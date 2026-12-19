@@ -57,7 +57,7 @@ impl Workbench {
         }
         let Some(form) = &mut self.form else { return };
         self.error = None;
-        if form.command == "/quick due"
+        if form.due
             && let Choice::Date(day) = choice
         {
             self.field
@@ -83,6 +83,9 @@ impl Workbench {
             self.field.update(cx, |s, cx| s.set_value(start, w, cx));
             self.end.update(cx, |s, cx| s.set_value(end, w, cx));
         }
+        // A pointer click can take focus off both inputs. Keep Enter bound to
+        // this form even when the last edit came from a date or time choice.
+        self.field.update(cx, |s, cx| s.focus(w, cx));
         cx.notify();
     }
 
@@ -192,9 +195,7 @@ impl Workbench {
 
     pub(super) fn edit_form(&self, form: &Form, width: f32, cx: &mut Context<Self>) -> Div {
         let add = form.command == "/add";
-        let quick = form.command == "/quick time"
-            || form.command == "/quick due"
-            || form.command == "/slots";
+        let quick = form.schedule || form.due;
         let entry = |state: &Entity<InputState>, label: String, i| {
             div().flex_1().min_w_0().child(
                 Input::new(state)
@@ -220,14 +221,7 @@ impl Workbench {
             .text_size(px(15.)),
         );
         if form.schedule {
-            heading = heading.child(
-                caption(if quick {
-                    self.shown.zone.to_string()
-                } else {
-                    format!("{} · {}", form.day, self.shown.zone)
-                })
-                .truncate(),
-            );
+            heading = heading.child(caption(self.shown.zone.to_string()).truncate());
         }
         panel = panel.child(heading);
         if quick {

@@ -231,7 +231,8 @@ impl Workbench {
     }
 
     pub(in crate::desk::ui) fn can_place(&self, r: &Row) -> bool {
-        r.item.status.is_active()
+        self.page == Page::Board
+            && r.item.status.is_active()
             && !r.item.inbox
             && !self.sending
             && !self.nav.multi
@@ -500,7 +501,7 @@ impl Workbench {
             timeline = timeline.child(col.id(format!("time-col-{date}")));
         }
         let scroll = self.time_scroll();
-        if scroll.bounds().size.height == px(0.) {
+        if scroll.bounds().size.height == px(0.) && scroll.offset().y == px(0.) {
             let first = days
                 .iter()
                 .filter_map(|d| d.events.first())

@@ -3,6 +3,30 @@ use chrono::{Days, Utc};
 use gpui_kit::{prelude::FluentBuilder as _, relative};
 
 pub(super) use crate::widgets::{control, outline};
+// Prefer the object being visited over a long hierarchy of ancestors.
+// The complete path is available as the location control's tooltip.
+fn scope_tail(path: &str, leaf: &str, budget: f32) -> String {
+    let units = |s: &str| {
+        s.chars()
+            .map(|c| if c.is_ascii() { 1. } else { 2. })
+            .sum::<f32>()
+    };
+    let mut tail = path;
+    if units(tail) <= budget {
+        return path.to_owned();
+    }
+    // Scope names themselves can contain slashes. Never split the leaf.
+    while tail.len() > leaf.len() {
+        let Some((_, next)) = tail.split_once(" / ") else {
+            break;
+        };
+        tail = next;
+        if units(tail) + 5. <= budget {
+            return format!("… / {tail}");
+        }
+    }
+    leaf.to_owned()
+}
 pub(super) fn minutes(m: i64) -> String {
     match (m / 60, m % 60) {
         (0, m) => format!("{m}m"),
@@ -52,8 +76,8 @@ impl Workbench {
             }))
     }
     pub(super) fn header(&self, width: f32, cx: &mut Context<Self>) -> Div {
-        let full = width >= 1040.;
-        let accent = if self.page == Page::Scopes {
+        let board = self.page == Page::Board || self.page == Page::Review && width >= 900.;
+        let accent = if self.page == Page::Scopes || board && self.nav.mode == Mode::Canvas {
             JADE
         } else {
             BLUE
@@ -87,96 +111,111 @@ impl Workbench {
                     },
                 )));
         }
-        if width >= 863. {
-            let mut logo = row().px_3().child(icon(
-                if self.page == Page::Scopes {
-                    Icon::Scope
-                } else {
-                    Icon::Mark
-                },
-                accent,
-            ));
-            if width >= 1180. {
-                logo = logo
-                    .child(
-                        mono("mcbtodo")
-                            .font_weight(FontWeight::BOLD)
-                            .text_size(px(20.)),
-                    )
-                    .pr_2();
-            }
+        // The same anchor stays at the leading edge in every surface.
+        let path = scope_caption(&self.shown, self.shown.scope);
+        let compact = width < 870.;
+        let scope_width = if width < 490. {
+            94.
+        } else if width < 740. {
+            136.
+        } else if compact {
+            151.
+        } else {
+            (width * 0.16).clamp(174., 282.)
+        };
+        let leaf = self
+            .shown
+            .scopes
+            .iter()
+            .find(|s| s.id == self.shown.scope)
+            .map(|s| s.name.as_str())
+            .unwrap_or(&path);
+        let label = scope_tail(&path, leaf, (scope_width - 58.) / 7.6);
+        let scope = control("where")
+            .h(px(36.))
+            .justify_start()
+            .w(px(scope_width))
+            .min_w_0()
+            .when(width >= 490., |b| b.child(icon(Icon::Scope, accent)))
+            .when(width < 490., |b| b.px_1().gap_1())
+            .child(
+                div()
+                    .flex_1()
+                    .truncate()
+                    .font_weight(FontWeight::SEMIBOLD)
+                    .child(label),
+            )
+            .child(icon(Icon::Down, MUTED))
+            .tooltip(move |w, cx| {
+                gpui_kit::component::tooltip::Tooltip::new(format!(
+                    "{path}   ·   切换范围   Ctrl Shift S"
+                ))
+                .build(w, cx)
+            })
+            .on_click(cx.listener(|app, _, w, cx| app.open_scopes(w, cx)));
+        line = line.child(scope);
+        if width >= 760. {
             line = line
-                .child(logo)
-                .child(div().h(px(23.)).w(px(1.)).bg(rgb(BORDER)).mr_1());
-        }
-        if width >= 480. {
-            line = line
+                .child(div().h(px(20.)).w(px(1.)).bg(rgb(BORDER)).mx_1())
                 .child(self.tool(Task::Back, cx).px_1())
-                .child(self.tool(Task::Forward, cx).px_1())
-                .child(div().w(px(6.)));
+                .child(self.tool(Task::Forward, cx).px_1());
         }
-        for (kind, label, page, mode) in [
-            (Icon::Calendar, "日程", Page::Board, Some(Mode::Day)),
-            (Icon::List, "工作项", Page::Board, Some(Mode::Items)),
-            (Icon::Graph, "关系图", Page::Board, Some(Mode::Graph)),
-            (Icon::Scope, "集合", Page::Scopes, None),
-            (Icon::Chat, "会话", Page::Chat, None),
-            (Icon::Plan, "计划", Page::Plan, None),
-        ] {
-            let active = page == self.page
-                && mode.is_none_or(|m| {
-                    m == self.nav.mode
-                        || m == Mode::Day && matches!(self.nav.mode, Mode::Month | Mode::Week)
-                });
-            let color = if active { accent } else { MUTED };
-            let mut tab = row()
-                .id(label)
-                .px_2()
-                .h_full()
+        if width >= 880. {
+            line = line.child(div().w(px(10.)));
+        }
+        if board {
+            let mut views = row()
+                .gap_0()
                 .flex_none()
-                .gap_2()
-                .text_color(rgb(color))
-                .border_b_2()
-                .border_color(rgb(if active { accent } else { PANEL }))
-                .cursor_pointer()
-                .hover(|s| s.bg(rgb(CARD)).text_color(rgb(TEXT)))
-                .on_click(cx.listener(move |app, _, w, cx| {
-                    if let Some(m) = mode {
-                        app.set_mode(m, w, cx)
-                    } else {
-                        if page == Page::Scopes {
-                            app.room.home();
-                        }
-                        app.navigate(page, w, cx)
-                    }
-                }));
-            if full {
-                tab = tab.px_3().child(icon(kind, color));
-            }
-            if width < 530. {
-                tab = tab.px_1().text_size(px(13.));
-            }
-            if width >= 375. {
-                tab = tab.child(label);
-            } else {
-                tab = tab.child(icon(kind, color)).tooltip(move |w, cx| {
-                    gpui_kit::component::tooltip::Tooltip::new(label).build(w, cx)
-                });
-            }
-            if page == Page::Plan
-                && self
-                    .shown
-                    .plan
-                    .as_ref()
-                    .is_some_and(|p| p.status == PlanStatus::Draft)
-            {
-                if width > 840. {
-                    tab = tab.child(chip("待审", rgb(AMBER)));
-                } else {
-                    tab = tab.text_color(rgb(AMBER));
+                .bg(rgb(BG))
+                .rounded_lg()
+                .border_1()
+                .border_color(rgb(RULE))
+                .p(px(3.));
+            for (mode, label, kind, key) in [
+                (Mode::Day, "日程", Icon::Calendar, "F5"),
+                (Mode::Items, "工作项", Icon::List, "F8"),
+                (Mode::Graph, "关系图", Icon::Graph, "F9"),
+                (Mode::Canvas, "画布", Icon::Canvas, "F10"),
+            ] {
+                let active = self.nav.mode == mode
+                    || mode == Mode::Day && matches!(self.nav.mode, Mode::Week | Mode::Month);
+                let ink = if active { accent } else { MUTED };
+                let mut view = control(label)
+                    .h(px(30.))
+                    .text_color(rgb(ink))
+                    .when(active, |b| {
+                        b.bg(rgb(SELECT)).font_weight(FontWeight::SEMIBOLD)
+                    })
+                    .when(width >= 1040., |b| b.px_3())
+                    .when(width < 390., |b| b.px_1())
+                    .tooltip(move |w, cx| {
+                        gpui_kit::component::tooltip::Tooltip::new(format!("{label}   {key}"))
+                            .build(w, cx)
+                    })
+                    .on_click(cx.listener(move |app, _, w, cx| app.set_mode(mode, w, cx)));
+                if width >= 976. || width < 584. {
+                    view = view.child(icon(kind, ink));
                 }
+                if width >= 584. {
+                    view = view.child(label);
+                }
+                views = views.child(view);
             }
-            line = line.child(tab);
+            line = line.child(views);
+        } else {
+            line = line.child(
+                control("return-board")
+                    .child(icon(Icon::Left, SKY))
+                    .child("工作台")
+                    .on_click(cx.listener(|app, _, w, cx| {
+                        if app.page == Page::Review {
+                            app.close_review(w, cx)
+                        } else {
+                            app.navigate(Page::Board, w, cx)
+                        }
+                    })),
+            );
         }
         line = line.child(div().flex_1());
         if self.nav.finding {
@@ -188,44 +227,83 @@ impl Workbench {
                         .bg(rgb(BG)),
                 ),
             );
-        } else if width >= 430. {
+        } else if width >= 715. && self.page != Page::Review {
             let mut search = control("search")
                 .child(icon(Icon::Find, MUTED))
                 .tooltip(|w, cx| {
                     gpui_kit::component::tooltip::Tooltip::new("搜索工作项    Ctrl K").build(w, cx)
                 })
                 .on_click(cx.listener(|app, _, w, cx| app.find(w, cx)));
-            if width >= 1300. {
+            if width >= 1440. {
                 search = search
-                    .w(px((width * 0.17).min(300.)))
+                    .w(px((width * 0.14).min(276.)))
                     .bg(rgb(BG))
                     .border_1()
                     .border_color(rgb(BORDER))
                     .child(caption("搜索工作项"))
                     .child(div().flex_1())
                     .child(key("Ctrl K"))
-                    .mr_3();
+                    .mr_1();
             }
             line = line.child(search);
         }
 
+        let pending = self
+            .shown
+            .plan
+            .as_ref()
+            .is_some_and(|p| p.status == PlanStatus::Draft);
+        let reviewing = self.page == Page::Review;
+        let ink = if pending {
+            AMBER
+        } else if reviewing {
+            BLUE
+        } else {
+            TEXT
+        };
+        line = line.child(
+            control("review")
+                .child(icon(Icon::Plan, ink))
+                .text_color(rgb(ink))
+                .when(reviewing, |b| b.bg(rgb(SELECT)))
+                .when(width >= 693., |b| {
+                    b.child(if pending { "待审阅" } else { "审阅" })
+                })
+                .tooltip(|w, cx| {
+                    gpui_kit::component::tooltip::Tooltip::new("审阅共享计划    Ctrl P")
+                        .build(w, cx)
+                })
+                .on_click(cx.listener(|app, _, w, cx| app.toggle_review(w, cx))),
+        );
+        if self.page != Page::Chat {
+            line = line.child(
+                control("chat")
+                    .child(icon(Icon::Chat, SKY))
+                    .when(width >= 693., |b| b.child("会话"))
+                    .tooltip(|w, cx| {
+                        gpui_kit::component::tooltip::Tooltip::new("进入独立会话    Ctrl L")
+                            .build(w, cx)
+                    })
+                    .on_click(cx.listener(|app, _, w, cx| app.navigate(Page::Chat, w, cx))),
+            );
+        }
         line = line.child(
             control("command-menu")
                 .child(icon(Icon::Command, SKY))
-                .when(width >= 1160., |b| b.child("命令"))
+                .when(width >= 1230., |b| b.child("命令"))
                 .tooltip(|w, cx| {
                     gpui_kit::component::tooltip::Tooltip::new("命令、历史和指南    Ctrl Shift P")
                         .build(w, cx)
                 })
                 .on_click(cx.listener(|app, _, w, cx| app.open_panel(Panel::Actions, w, cx))),
         );
-        if width >= 700. {
+        if width >= 1100. {
             line = line
                 .child(div().mx_1().w(px(1.)).h(px(20.)).bg(rgb(BORDER)))
                 .child(self.tool(Task::Undo, cx))
                 .child(self.tool(Task::Redo, cx));
         }
-        if self.page == Page::Board && width >= 527. && !self.first_work() {
+        if self.page == Page::Board && width >= 867. && !self.first_work() {
             line = line.child(
                 control("details")
                     .tooltip(|w, cx| {
@@ -447,6 +525,7 @@ impl Workbench {
         let label = match self.nav.mode {
             Mode::Items => "工作项".to_string(),
             Mode::Graph => "工作依赖".to_string(),
+            Mode::Canvas => "关系画布".to_string(),
             Mode::Week => {
                 let first = date - Days::new(date.weekday().num_days_from_monday().into());
                 let last = first + Days::new(6);
@@ -482,12 +561,12 @@ impl Workbench {
                 WEEK[date.weekday().num_days_from_monday() as usize]
             )));
         }
-        if self.nav.mode == Mode::Graph && !compact {
-            bar = bar.child(caption(self.shown.scope_label()).truncate().ml_2());
+        if matches!(self.nav.mode, Mode::Graph | Mode::Canvas) {
+            bar = bar.child(caption(date.format("%m 月 %d 日").to_string()).ml_2());
         }
         if self.nav.mode == Mode::Items {
             bar = bar.child(caption(format!("  {} 项", self.shown.view.rows.len())));
-        } else if self.nav.mode != Mode::Graph {
+        } else if !matches!(self.nav.mode, Mode::Graph | Mode::Canvas) && self.page == Page::Board {
             bar = bar
                 .child(day_arrow("prev", -1, false, cx))
                 .child(day_arrow("next", 1, false, cx));
@@ -502,7 +581,7 @@ impl Workbench {
             }
         }
         bar = bar.child(div().flex_1());
-        if !matches!(self.nav.mode, Mode::Graph | Mode::Items) {
+        if !matches!(self.nav.mode, Mode::Graph | Mode::Items | Mode::Canvas) {
             let mut switch = row()
                 .rounded_lg()
                 .p(px(2.))
@@ -527,14 +606,20 @@ impl Workbench {
             }
             bar = bar.child(switch);
         }
-        if self.nav.mode == Mode::Graph {
-            bar = bar.child(
-                outline("switch-items")
-                    .child(icon(Icon::List, MUTED))
-                    .child("工作项")
-                    .on_click(cx.listener(|app, _, w, cx| app.set_mode(Mode::Items, w, cx))),
+        if self.page == Page::Review {
+            return bar;
+        }
+        if self.nav.multi && !matches!(self.nav.mode, Mode::Items | Mode::Day) {
+            return bar.child(
+                control("end-multi")
+                    .child(format!("取消多选 · {}", self.nav.marked.len()))
+                    .on_click(cx.listener(|app, _, _, cx| {
+                        app.nav.clear_marks();
+                        cx.notify();
+                    })),
             );
-        } else if self.shown.can_write_work()
+        }
+        if self.shown.can_write_work()
             && !(self.nav.mode == Mode::Day && self.shown.view.rows.is_empty())
         {
             if !self.shown.view.rows.is_empty()
@@ -582,8 +667,15 @@ impl Workbench {
         }
         bar
     }
-    pub(super) fn workspace(&self, width: f32, height: f32, cx: &mut Context<Self>) -> Div {
-        let rail = width >= 1120. && self.nav.mode == Mode::Day;
+    pub(super) fn workspace(
+        &self,
+        width: f32,
+        height: f32,
+        w: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Div {
+        let review = self.page == Page::Review;
+        let rail = width >= if review { 1340. } else { 1120. } && self.nav.mode == Mode::Day;
         let display_details = if width < 780. {
             self.nav.compact_details
         } else {
@@ -592,9 +684,12 @@ impl Workbench {
         let target = self.nav.mode != Mode::Day
             || self.shown.focus.is_some()
             || self.nav.calendar_details != navigation::CalendarDetails::Work;
-        let inspector = !self.first_work() && (self.form.is_some() || target && display_details);
-        let right = if width < 780. {
+        let inspector =
+            review || !self.first_work() && (self.form.is_some() || target && display_details);
+        let right = if width < 780. || review && width < 900. {
             width
+        } else if review {
+            (width * 0.34).clamp(410., 510.)
         } else {
             let remaining = width - if rail { 282. } else { 0. };
             self.nav
@@ -620,6 +715,7 @@ impl Workbench {
             let content = match self.nav.mode {
                 Mode::Day | Mode::Items => self.agenda(center, height, rail, cx),
                 Mode::Graph => self.graph(center, cx),
+                Mode::Canvas => self.canvas(center, cx),
                 Mode::Week | Mode::Month => self.calendar_grid(
                     self.nav.mode == Mode::Month,
                     center,
@@ -629,7 +725,9 @@ impl Workbench {
             };
             body = body.child(panel.child(content));
         }
-        if inspector {
+        if review {
+            body = body.child(self.review_panel(right, height - 42., w, cx));
+        } else if inspector {
             let mut panel = row()
                 .relative()
                 .flex_none()
@@ -648,7 +746,8 @@ impl Workbench {
     }
 
     pub(super) fn first_work(&self) -> bool {
-        self.nav.mode == Mode::Day
+        self.page == Page::Board
+            && self.nav.mode == Mode::Day
             && self.shown.view.rows.is_empty()
             && self.shown.can_write_work()
             && !self.nav.multi
@@ -732,14 +831,29 @@ impl Workbench {
         if self.sending {
             return foot.child(caption("正在同步…"));
         }
-        if self.form.is_some() {
+        if let Some(form) = &self.form {
+            if form.context != DraftContext::new(&self.shown) {
+                return foot
+                    .child(key("Esc"))
+                    .child(caption("放弃本次输入，返回核对"));
+            }
             return foot
                 .child(key("Enter"))
                 .child(caption("保存"))
                 .child(key("Esc"))
                 .child(caption("取消"));
         }
-        if self.nav.multi {
+        if self.page == Page::Review {
+            if width >= 580. {
+                foot = foot
+                    .child(icon(Icon::Plan, SKY))
+                    .child(caption(if self.shown.confirm {
+                        "正在核对 · Esc 取消确认"
+                    } else {
+                        "Esc 关闭审阅"
+                    }));
+            }
+        } else if self.nav.multi {
             foot = foot.child(chip(
                 format!("已选 {} 项", self.nav.marked.len()),
                 rgb(BLUE),
@@ -747,20 +861,22 @@ impl Workbench {
             if width >= 580. {
                 foot = foot.child(caption("点选工作后一起安排时间"));
             }
-        } else if width >= 645. {
+        } else if width >= 660. {
             foot = foot.child(
-                control("location")
-                    .child(icon(Icon::Scope, BLUE))
-                    .child(caption(self.shown.scope_label()).truncate().max_w(px(140.)))
-                    .child(icon(Icon::Right, MUTED))
-                    .on_click(cx.listener(|app, _, w, cx| {
-                        app.room.home();
-                        app.navigate(Page::Scopes, w, cx)
-                    })),
+                control("view-history")
+                    .child(icon(Icon::History, MUTED))
+                    .child(caption("操作历史"))
+                    .on_click(cx.listener(|app, _, w, cx| app.open_panel(Panel::Log, w, cx))),
             );
         }
-        let note = self.notice.as_deref().unwrap_or("");
-        let action = if self.enabled(Task::Redo) {
+        let note = if self.page == Page::Review {
+            ""
+        } else {
+            self.notice.as_deref().unwrap_or("")
+        };
+        let action = if self.page == Page::Review {
+            None
+        } else if self.enabled(Task::Redo) {
             Some(Task::Redo)
         } else if self.enabled(Task::Undo) {
             Some(Task::Undo)
@@ -822,4 +938,18 @@ pub(super) fn key(text: &str) -> Div {
         .bg(rgb(CARD))
         .border_1()
         .border_color(rgb(0x3b4157))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::scope_tail;
+    #[test]
+    fn location_keeps_the_leaf_when_shortening_its_ancestry() {
+        assert_eq!(scope_tail("工作室 / 交付", "交付", 16.), "工作室 / 交付");
+        assert_eq!(
+            scope_tail("工作室 / 设计 / 甲 / 乙", "甲 / 乙", 6.),
+            "甲 / 乙"
+        );
+        assert_eq!(scope_tail("工作室 / 设计 / 交付", "交付", 10.), "… / 交付");
+    }
 }

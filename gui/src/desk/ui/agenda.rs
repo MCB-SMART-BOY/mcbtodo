@@ -192,6 +192,10 @@ impl Workbench {
                 if app.form.is_some() || app.sending {
                     return;
                 }
+                if app.page == Page::Review {
+                    app.select(id, cx);
+                    return;
+                }
                 if active
                     && app.shown.can_write_work()
                     && (e.modifiers().control || e.modifiers().shift)
@@ -379,7 +383,7 @@ impl Workbench {
             }))
             .flex_none()
             .text_color(rgb(color));
-        if active && self.shown.can_write_work() && !self.nav.multi {
+        if self.page == Page::Board && active && self.shown.can_write_work() && !self.nav.multi {
             inside = inside.child(
                 clock
                     .id(ElementId::named_usize("time", n))
@@ -396,7 +400,7 @@ impl Workbench {
         } else {
             inside = inside.child(clock);
         }
-        if r.ready && self.shown.can_write_work() && !self.nav.multi {
+        if self.page == Page::Board && r.ready && self.shown.can_write_work() && !self.nav.multi {
             inside = inside.child(
                 row()
                     .justify_center()
@@ -520,8 +524,18 @@ impl Workbench {
             .border_color(rgb(RULE));
         if self.nav.multi {
             let n = self.nav.marked.len();
+            let outside = n.saturating_sub(
+                indices
+                    .iter()
+                    .filter(|&&i| self.nav.marked.contains(&rows[i].item.id))
+                    .count(),
+            );
             summary = summary
-                .child(caption(format!("已选 {n} 项")))
+                .child(caption(if outside > 0 {
+                    format!("已选 {n} 项 · 另日 {outside} 项")
+                } else {
+                    format!("已选 {n} 项")
+                }))
                 .child(div().flex_1());
             let scheduled: Vec<_> = rows
                 .iter()
@@ -538,7 +552,7 @@ impl Workbench {
                     .sum();
                 summary = summary.child(caption(format!("已排 {}", minutes(duration))));
             }
-            if n > 1 && n == scheduled.len() {
+            if self.page == Page::Board && n > 1 && n == scheduled.len() {
                 summary = summary.child(
                     control("tomorrow")
                         .bg(rgb(BLUE))
@@ -547,7 +561,7 @@ impl Workbench {
                         .on_click(cx.listener(|app, _, w, cx| app.shift_selection(w, cx))),
                 );
             }
-            if n > 0 {
+            if self.page == Page::Board && n > 0 {
                 summary = summary.child(
                     control("slots")
                         .bg(rgb(SELECT))

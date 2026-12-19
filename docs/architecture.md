@@ -55,7 +55,7 @@ Linux Daemon 启动时先建立[工作区监听](../crates/vault/src/watch.rs)�
 
 ## Cargo 工作区
 
-[根清单](../Cargo.toml)列出 18 个成员。目录名省略 `mcbtodo-` 前缀的 crate 使用同一套[命名规则](naming.md)。[桌面客户端](../gui/Cargo.toml)有独立的 Cargo 工作区和锁文件。
+[根清单](../Cargo.toml)列出 18 个成员。目录名省略 `mcbtodo-` 前缀的 crate 使用同一套[命名规则](naming.md)。[桌面客户端](../gui/README.md)有独立的 Cargo 工作区和锁文件。桌面管理工作台视图、位置历史与本机交互，依赖同仓的客户端和协议，与服务同批验证。
 
 | 想修改什么 | 先定位到哪里 | 约束或对应测试 |
 | --- | --- | --- |

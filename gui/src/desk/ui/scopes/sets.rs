@@ -27,7 +27,10 @@ fn members(env: &Environment, s: Option<Id>) -> Set {
         .map(|m| m.item)
         .collect()
 }
-fn reachable(start: Id, edges: &[mcbtodo_domain::workspace::Member]) -> Set {
+pub(in crate::desk::ui) fn reachable(
+    start: Id,
+    edges: &[mcbtodo_domain::workspace::Member],
+) -> Set {
     let mut links = BTreeMap::<_, Vec<_>>::new();
     for m in edges {
         links.entry(m.scope).or_default().push(m.item);

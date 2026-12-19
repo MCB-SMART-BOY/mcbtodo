@@ -46,6 +46,7 @@ actions!(
         Back,
         Plans,
         Scopes,
+        PickScope,
         ScopePrev,
         ScopeNext,
         ScopeEnter,
@@ -100,6 +101,8 @@ pub fn bind_keys(cx: &mut App) {
         KeyBinding::new("c", Compose, Some(BOARD)),
         KeyBinding::new("s", Scopes, Some(BOARD)),
         KeyBinding::new("ctrl-s", Scopes, Some(CONTEXT)),
+        KeyBinding::new("ctrl-shift-s", PickScope, Some(CONTEXT)),
+        KeyBinding::new("ctrl-q", Exit, Some("DailyScopePicker")),
         KeyBinding::new("up", ScopePrev, Some("DailyScopes")),
         KeyBinding::new("down", ScopeNext, Some("DailyScopes")),
         KeyBinding::new("enter", ScopeEnter, Some("DailyScopes")),
@@ -140,7 +143,7 @@ enum Source {
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Page {
     Board,
-    Plan,
+    Review,
     Chat,
     Scopes,
 }
@@ -153,10 +156,12 @@ struct Form {
     context: DraftContext,
     day: chrono::NaiveDate,
     schedule: bool,
+    due: bool,
 }
 
 enum FormValue {
     Text(String),
+    Due(Option<chrono::NaiveDate>),
     Time(String, String),
 }
 
@@ -310,6 +315,8 @@ pub struct Workbench {
     window_title: String,
     unsent: HashMap<Id, Unsent>,
     selected_scope: Id,
+    scope_picker: bool,
+    review_picker: bool,
     room: ui::scopes::Room,
     scope_scroll: UniformListScrollHandle,
     focus: FocusHandle,
@@ -367,7 +374,11 @@ impl Workbench {
             window,
             |app: &mut Self, input, event: &InputEvent, w, cx| match event {
                 InputEvent::Change => {
-                    app.nav.query = input.read(cx).value().trim().to_lowercase();
+                    let query = input.read(cx).value().trim().to_lowercase();
+                    if !app.nav.finding || app.nav.query == query {
+                        return;
+                    }
+                    app.nav.query = query;
                     app.nav.reset_focus(&mut app.shown);
                     cx.notify();
                 }
@@ -453,6 +464,8 @@ impl Workbench {
         Self {
             unsent: HashMap::new(),
             selected_scope: desk.scope,
+            scope_picker: false,
+            review_picker: false,
             room: Default::default(),
             scope_scroll: Default::default(),
             session: Some(desk.clone()),
@@ -502,7 +515,11 @@ impl Workbench {
     }
 
     fn navigate(&mut self, page: Page, window: &mut Window, cx: &mut Context<Self>) {
-        if self.page == Page::Chat && self.sending {
+        if self.sending || self.room.editing() {
+            return;
+        }
+        if self.shown.confirm && matches!(page, Page::Board | Page::Scopes) {
+            self.submit("/cancel".into(), Source::Switch(page), window, cx);
             return;
         }
         if self.page != page {
@@ -513,7 +530,7 @@ impl Workbench {
     }
     fn activate(&mut self, page: Page, window: &mut Window, cx: &mut Context<Self>) {
         if let Some(form) = &self.form
-            && matches!(page, Page::Board | Page::Plan)
+            && matches!(page, Page::Board | Page::Review)
             && page != form.page
         {
             self.page = form.page;
@@ -527,7 +544,12 @@ impl Workbench {
             self.dismiss_chat_controls(window, cx);
             self.chat_share = None;
         }
+        self.scope_picker = false;
+        self.review_picker = false;
         self.page = page;
+        if matches!(page, Page::Board | Page::Review) && self.nav.mode == Mode::Canvas {
+            self.refresh_room(window, cx);
+        }
         self.conversations_open = false;
         self.nav.finding = false;
         if page == Page::Chat {
@@ -544,6 +566,16 @@ impl Workbench {
             window.focus(&self.focus, cx);
         }
         cx.notify();
+    }
+
+    fn close_review(&mut self, w: &mut Window, cx: &mut Context<Self>) {
+        if self.sending {
+            return;
+        }
+        if self.form.is_some() {
+            self.cancel_form(w, cx);
+        }
+        self.navigate(Page::Board, w, cx);
     }
 
     fn move_scope(&mut self, by: isize, cx: &mut Context<Self>) {
@@ -564,6 +596,7 @@ impl Workbench {
     }
 
     fn choose_scope(&mut self, id: Id, page: Page, window: &mut Window, cx: &mut Context<Self>) {
+        self.scope_picker = false;
         if id == self.shown.scope {
             self.navigate(page, window, cx);
         } else {
@@ -620,7 +653,6 @@ impl Workbench {
             .update(cx, |s, cx| s.set_value(saved.field, window, cx));
         self.end
             .update(cx, |s, cx| s.set_value(saved.end, window, cx));
-        self.notice = None;
         self.error = None;
     }
 
@@ -641,7 +673,10 @@ impl Workbench {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        if self.sending || self.form.is_some() {
+        if self.sending
+            || self.form.is_some()
+            || (self.page == Page::Review && !command.starts_with("/set"))
+        {
             return;
         }
         self.error = None;
@@ -659,9 +694,14 @@ impl Workbench {
             context: DraftContext::new(&self.shown),
             day: value.anchor(&self.shown),
             schedule: matches!(value, FormValue::Time(..)),
+            due: matches!(value, FormValue::Due(_)),
         });
         let (value, end) = match value {
             FormValue::Text(value) => (value.clone(), String::new()),
+            FormValue::Due(day) => (
+                day.map_or_else(|| "-".into(), |d| d.to_string()),
+                String::new(),
+            ),
             FormValue::Time(start, end) => (start.clone(), end.clone()),
         };
         self.end.update(cx, |s, cx| s.set_value(end, window, cx));
@@ -765,7 +805,7 @@ impl Workbench {
             }
         } else if field.trim().is_empty() {
             self.error = Some(
-                if form.command == "/quick due" {
+                if form.due {
                     "请点选日期，或输入年-月-日。"
                 } else {
                     "先写下工作名称。"
@@ -775,7 +815,10 @@ impl Workbench {
             cx.notify();
             return;
         } else {
-            if form.command == "/quick due" && field.trim().parse::<chrono::NaiveDate>().is_err() {
+            if form.due
+                && !(form.page == Page::Review && field.trim() == "-")
+                && field.trim().parse::<chrono::NaiveDate>().is_err()
+            {
                 self.error = Some("请点选日期，或按年-月-日填写，例如 2026-12-21。".into());
                 cx.notify();
                 return;
@@ -803,6 +846,17 @@ impl Workbench {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        if self.page == Page::Review
+            && source == Source::Button
+            && matches!(
+                text.split_whitespace().next(),
+                Some("/done" | "/quick" | "/day" | "/add")
+            )
+        {
+            self.notice = Some("关闭审阅后可以修改工作。".into());
+            cx.notify();
+            return;
+        }
         if self.form.is_some() && source == Source::Button {
             self.error = Some("请先保存当前编辑，或按 Esc 取消。".into());
             cx.notify();
@@ -862,6 +916,7 @@ impl Workbench {
         ) || text.starts_with("/day ")
             || text.starts_with("/plan ")
             || text.starts_with("/scope ")
+            || text.starts_with("/focus ")
         {
             self.remember();
         }
@@ -890,10 +945,10 @@ impl Workbench {
         if matches!(sent.source, Source::Slots(_) | Source::Shift(..)) {
             self.nav.clear_marks();
             self.notice = Some("请核对顺序与时间，可逐项调整或取消选择。".into());
-            return Some(Page::Plan);
+            return Some(Page::Review);
         }
         if matches!(sent.source, Source::OpenPlan(_)) {
-            return Some(Page::Plan);
+            return Some(Page::Review);
         }
         if let Source::Switch(page) = sent.source {
             return Some(page);
@@ -903,7 +958,7 @@ impl Workbench {
             .last()
             .filter(|m| !m.user)
             .map(|m| m.text.clone());
-        if !matches!(self.page, Page::Board | Page::Plan)
+        if !matches!(self.page, Page::Board | Page::Review)
             && !matches!(sent.text.as_str(), "/undo" | "/redo")
         {
             return None;
@@ -911,7 +966,6 @@ impl Workbench {
         match sent.text.split_whitespace().next()? {
             "/add" => {
                 self.nav.calendar_details = navigation::CalendarDetails::Work;
-                self.nav.mode = Mode::Day;
                 self.nav.clear_marks();
                 self.nav.filter = Filter::All;
                 self.nav.query.clear();
@@ -975,7 +1029,7 @@ impl Workbench {
             }
             "/review" if desk.confirm => {
                 self.notice = None;
-                return Some(Page::Plan);
+                return Some(Page::Review);
             }
             "/day" => self.notice = None,
             "/undo"
@@ -986,7 +1040,7 @@ impl Workbench {
                         .is_some_and(|p| p.status == PlanStatus::Applied) =>
             {
                 self.notice = Some("请核对整批撤回后的安排。".into());
-                return Some(Page::Plan);
+                return Some(Page::Review);
             }
             "/undo" | "/redo" if !desk.confirm => {
                 let is_redo = sent.text == "/redo";
@@ -1002,14 +1056,14 @@ impl Workbench {
                     ));
                 }
             }
-            "/new" if self.page == Page::Plan => {
+            "/new" if self.page == Page::Review => {
                 self.notice = None;
                 return Some(Page::Chat);
             }
-            "/plan" | "/toggle" if self.page == Page::Plan => self.notice = None,
+            "/plan" | "/toggle" if self.page == Page::Review => self.notice = None,
             "/redo" if desk.confirm => {
                 self.notice = Some("请核对重做后的安排。".into());
-                return Some(Page::Plan);
+                return Some(Page::Review);
             }
             "/quick" | "/undo" if desk.confirm => {
                 self.notice = Some(
@@ -1019,7 +1073,7 @@ impl Workbench {
                         "请核对撤销后的变化。".into()
                     },
                 );
-                return Some(Page::Plan);
+                return Some(Page::Review);
             }
             "/quick"
                 if desk.plan.as_ref().is_some_and(|p| {
@@ -1027,7 +1081,7 @@ impl Workbench {
                         && self.shown.plan.as_ref().map(|x| x.id) != Some(p.id)
                 }) =>
             {
-                return Some(Page::Plan);
+                return Some(Page::Review);
             }
             "/quick" if desk.view.cursor == self.shown.view.cursor => {
                 self.notice = Some("内容没有变化".into());
@@ -1058,7 +1112,7 @@ impl Workbench {
             }
             "/set" => {
                 self.notice = Some("草案已保存。确认提交后工作台才会更新。".into());
-                return Some(Page::Plan);
+                return Some(Page::Review);
             }
             _ => {}
         }
@@ -1364,47 +1418,7 @@ impl Workbench {
                     app.nav.clear_marks();
                     app.error = Some("工作区或日期已变化，请重新选择改期事项。".into());
                 }
-                if app.shown.scope != desk.scope {
-                    app.nav.query.clear();
-                    app.nav.filter = Filter::All;
-                    app.nav.clear_marks();
-                    app.nav.compact_details = false;
-                    app.nav.calendar_details = navigation::CalendarDetails::Work;
-                    if desk.focus.is_some()
-                        && !app
-                            .nav
-                            .indices(&desk)
-                            .iter()
-                            .any(|&i| Some(desk.view.rows[i].item.id) == desk.focus)
-                    {
-                        app.nav.mode = Mode::Items;
-                    }
-                } else if app.shown.view.date != desk.view.date && !app.nav.retain_selection {
-                    app.nav.reset_focus(&mut desk);
-                }
-                if !app.sending
-                    && (app.nav.retain_selection
-                        || app.shown.focus != desk.focus
-                        || app.shown.view.cursor != desk.view.cursor)
-                    && matches!(app.nav.mode, Mode::Day | Mode::Items)
-                    && app.page == Page::Board
-                    && app.form.is_none()
-                {
-                    let visible = app.nav.indices(&desk);
-                    if let Some(i) = visible
-                        .iter()
-                        .position(|&i| Some(desk.view.rows[i].item.id) == desk.focus)
-                    {
-                        if app.shown.focus != desk.focus || app.nav.retain_selection {
-                            app.nav.scroll_to(&desk, &visible, i);
-                        }
-                    } else if !app.nav.multi && !app.nav.finding {
-                        app.nav.reset_focus(&mut desk);
-                    }
-                }
-                if !app.sending {
-                    app.nav.retain_selection = false;
-                }
+                app.reconcile_navigation(&mut desk, travel.is_some(), refresh);
                 if !app.sending
                     && app.page == Page::Board
                     && destination.is_none()
@@ -1413,7 +1427,7 @@ impl Workbench {
                             && app.shown.plan.as_ref().map(|old| old.id) != Some(p.id)
                     })
                 {
-                    app.notice = Some("收到共享计划，打开「计划」核对差异。".into());
+                    app.notice = Some("收到共享计划，打开「审阅」核对差异。".into());
                 }
                 if !reading_earlier
                     && app.shown.messages.last().map(|m| &m.text)
@@ -1448,6 +1462,7 @@ impl Workbench {
                         .update(cx, |s, cx| s.set_placeholder(hint, window, cx));
                 }
                 if app.nav.multi
+                    && app.shown.scope == desk.scope
                     && destination == Some(Page::Board)
                     && let Some(&id) = app.nav.marked.last()
                 {
@@ -1455,6 +1470,7 @@ impl Workbench {
                 }
                 app.shown = desk.clone();
                 app.session = Some(desk);
+                let load = app.room.load;
                 if let Some((back, old, to)) = travel {
                     app.arrive(back, old, to, window, cx);
                 } else if let Some(page) = destination {
@@ -1462,7 +1478,13 @@ impl Workbench {
                     if page == Page::Board && app.page == page {
                         app.finish_room_jump(window, cx);
                     }
-                } else if app.page == Page::Scopes && (changed || reconnect) {
+                }
+                if (changed || reconnect)
+                    && load == app.room.load
+                    && (app.page == Page::Scopes
+                        || (matches!(app.page, Page::Board | Page::Review)
+                            && app.nav.mode == Mode::Canvas))
+                {
                     app.refresh_room(window, cx);
                 }
                 cx.notify();

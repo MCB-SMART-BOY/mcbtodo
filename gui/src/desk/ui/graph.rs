@@ -6,18 +6,25 @@ use gpui_kit::{PathBuilder, canvas, point};
 use std::collections::{HashSet, VecDeque};
 
 const LIMIT: usize = 32;
-const HEIGHT: f32 = 106.;
+pub(super) const HEIGHT: f32 = 106.;
 
-struct Layers {
-    levels: Vec<Vec<usize>>,
-    local: bool,
+pub(super) struct Layers {
+    pub levels: Vec<Vec<usize>>,
+    pub local: bool,
 }
 fn order(r: &Row) -> (bool, Option<chrono::DateTime<chrono::Utc>>, Id) {
     let start = r.item.block.map(|b| b.start);
     (start.is_none(), start, r.item.id)
 }
 
-fn layers(rows: &[Row], focus: &Row, width: f32) -> Layers {
+pub(super) fn layers(rows: &[Row], focus: &Row, width: f32, stable: bool) -> Layers {
+    let sort = |items: &mut [usize]| {
+        if stable {
+            items.sort_by_key(|&i| rows[i].item.id);
+        } else {
+            items.sort_by_key(|&i| order(&rows[i]));
+        }
+    };
     let index: HashMap<_, _> = rows
         .iter()
         .enumerate()
@@ -38,7 +45,7 @@ fn layers(rows: &[Row], focus: &Row, width: f32) -> Layers {
                 .filter_map(|id| index.get(id).copied())
                 .take(cap)
                 .collect();
-            found.sort_by_key(|&i| order(&rows[i]));
+            sort(&mut found);
             found
         };
         let mut levels = vec![side(&focus.requires), vec![here], side(&focus.dependents)];
@@ -81,7 +88,7 @@ fn layers(rows: &[Row], focus: &Row, width: f32) -> Layers {
         if next.is_empty() || next.len() > 6 || (levels.len() + 1) as f32 * 168. > width {
             return nearby();
         }
-        next.sort_by_key(|&i| order(&rows[i]));
+        sort(&mut next);
         for i in &next {
             pending.remove(i);
         }
@@ -94,17 +101,17 @@ fn layers(rows: &[Row], focus: &Row, width: f32) -> Layers {
 }
 
 #[derive(Clone, Copy)]
-struct Node {
-    index: usize,
-    x: f32,
-    y: f32,
+pub(super) struct Node {
+    pub index: usize,
+    pub x: f32,
+    pub y: f32,
 }
-struct Layout {
-    nodes: Vec<Node>,
-    card: f32,
-    width: f32,
-    height: f32,
-    vertical: bool,
+pub(super) struct Layout {
+    pub nodes: Vec<Node>,
+    pub card: f32,
+    pub width: f32,
+    pub height: f32,
+    pub vertical: bool,
 }
 impl Layout {
     fn new(levels: &[Vec<usize>], width: f32) -> Self {
@@ -149,7 +156,13 @@ impl Layout {
     }
 }
 
-fn links(layout: &Layout, rows: &[Row], selected: Id, local: bool) -> impl IntoElement + use<> {
+pub(super) fn links(
+    layout: &Layout,
+    rows: &[Row],
+    selected: Id,
+    local: bool,
+    regions: bool,
+) -> impl IntoElement + use<> {
     let mut edges = vec![];
     let positions: HashMap<_, _> = layout
         .nodes
@@ -214,26 +227,60 @@ fn links(layout: &Layout, rows: &[Row], selected: Id, local: bool) -> impl IntoE
                 let (x, y) = center(from);
                 let (ex, ey) = center(to);
                 let (x, ex) = (x + half, ex - half - 1.);
-                let color = if active { BLUE } else { 0x6b7ca4 };
+                let color = if active && regions {
+                    JADE
+                } else if active {
+                    BLUE
+                } else {
+                    0x6b7ca4
+                };
                 let mid = (x + ex) / 2.;
                 let mut line = PathBuilder::stroke(px(if active { 2.2 } else { 1.55 }));
-                line.move_to(at(x, y));
-                if ex - x > card && !vertical {
-                    // Route an edge that skips a level above the intermediate cards.
-                    let lane = -13.;
-                    line.cubic_bezier_to(at(x + 15., lane), at(x + 12., y), at(x + 3., lane));
-                    line.line_to(at(ex - 15., lane));
-                    line.cubic_bezier_to(at(ex - 5., ey), at(ex - 4., lane), at(ex - 16., ey));
+                let skip = ex - x > card && !vertical;
+                let (y, ey) = if regions && skip {
+                    (y - 19., ey - 19.)
                 } else {
-                    line.cubic_bezier_to(at(ex - 5., ey), at(mid, y), at(mid, ey));
+                    (y, ey)
+                };
+                let folded = regions && !vertical && from.x == to.x;
+                let mut arrow = PathBuilder::fill();
+                if folded {
+                    let cx = from.x + card / 2.;
+                    let end = to.y - 1.;
+                    line.move_to(at(cx, from.y + HEIGHT));
+                    line.line_to(at(cx, end));
+                    arrow.move_to(at(cx, end));
+                    arrow.line_to(at(cx - 5., end - 7.));
+                    arrow.line_to(at(cx + 5., end - 7.));
+                } else {
+                    line.move_to(at(x, y));
+                    arrow.move_to(at(ex, ey));
+                    arrow.line_to(at(ex - 7., ey - 5.));
+                    arrow.line_to(at(ex - 7., ey + 5.));
+                    if skip {
+                        // Route an edge that skips a level above the intermediate cards.
+                        let lane = if regions { -29. } else { -13. };
+                        line.cubic_bezier_to(at(x + 15., lane), at(x + 12., y), at(x + 3., lane));
+                        line.line_to(at(ex - 15., lane));
+                        line.cubic_bezier_to(at(ex - 5., ey), at(ex - 4., lane), at(ex - 16., ey));
+                    } else if regions && (ey - y).abs() > 86. && !vertical {
+                        // Run through the empty gutter beside one card instead of
+                        // tracing a membership border through the row gap.
+                        let lane = x + 16.;
+                        line.cubic_bezier_to(
+                            at(lane, y + (ey - y).signum() * 15.),
+                            at(lane, y),
+                            at(lane, y),
+                        );
+                        line.line_to(at(lane, ey - (ey - y).signum() * 15.));
+                        line.cubic_bezier_to(at(ex - 5., ey), at(lane, ey), at(lane, ey));
+                    } else {
+                        line.cubic_bezier_to(at(ex - 5., ey), at(mid, y), at(mid, ey));
+                    }
                 }
                 if let Ok(p) = line.build() {
                     window.paint_path(p, rgb(color));
                 }
-                let mut arrow = PathBuilder::fill();
-                arrow.move_to(at(ex, ey));
-                arrow.line_to(at(ex - 7., ey - 5.));
-                arrow.line_to(at(ex - 7., ey + 5.));
                 arrow.close();
                 if let Ok(p) = arrow.build() {
                     window.paint_path(p, rgb(color));
@@ -258,7 +305,7 @@ impl Workbench {
                 .child(caption("请在工作项列表中选择一项，查看前置和后续。"));
         };
         let selected = focus.item.id;
-        let layers = layers(rows, focus, width);
+        let layers = layers(rows, focus, width, false);
         let layout = Layout::new(&layers.levels, width);
         let mut timeline: Vec<_> = layout.nodes.iter().map(|n| &rows[n.index]).collect();
         timeline.sort_by_key(|r| order(r));
@@ -443,7 +490,7 @@ impl Workbench {
             .flex_1()
             .min_h(px(layout.height + 48.))
             .bg(rgb(BG))
-            .child(links(&layout, rows, selected, layers.local))
+            .child(links(&layout, rows, selected, layers.local, false))
             .child(cards);
         column()
             .flex_1()
@@ -452,6 +499,7 @@ impl Workbench {
             .child(
                 column()
                     .id("graph-scroll")
+                    .track_scroll(&self.nav.graph_scroll)
                     .flex_1()
                     .overflow_y_scroll()
                     .child(plane),
@@ -472,11 +520,11 @@ impl Workbench {
 }
 
 #[cfg(test)]
-mod tests {
+pub(super) mod tests {
     use super::*;
     use mcbtodo_domain::workspace::WorkItem;
 
-    fn fixture(size: usize, pairs: &[(usize, usize)]) -> Vec<Row> {
+    pub(in crate::desk::ui) fn fixture(size: usize, pairs: &[(usize, usize)]) -> Vec<Row> {
         let id = |i: usize| Id::from_u128(i as u128 + 1);
         let mut rows: Vec<_> = (0..size)
             .map(|i| Row {
@@ -513,7 +561,7 @@ mod tests {
     fn fork_join_stays_in_place_when_selected_from_either_end() {
         let rows = fixture(7, &[(0, 2), (0, 1), (1, 3), (2, 3), (3, 4), (4, 5)]);
         for index in 0..6 {
-            let view = layers(&rows, &rows[index], 1148.);
+            let view = layers(&rows, &rows[index], 1148., false);
             assert!(!view.local);
             assert_eq!(
                 view.levels,
@@ -528,7 +576,7 @@ mod tests {
                     .all(|n| n.x + layout.card <= layout.width && n.y + HEIGHT <= layout.height)
             );
         }
-        let compact = layers(&rows, &rows[3], 440.);
+        let compact = layers(&rows, &rows[3], 440., false);
         assert_eq!(compact.levels, vec![vec![1, 2], vec![3], vec![4]]);
         let layout = Layout::new(&compact.levels, 440.);
         assert!(layout.vertical && layout.width <= 440.);
@@ -538,7 +586,7 @@ mod tests {
     #[test]
     fn high_fan_in_is_bounded_without_dropping_focus() {
         let rows = fixture(101, &(0..100).map(|i| (i, 100)).collect::<Vec<_>>());
-        let view = layers(&rows, &rows[100], 1148.);
+        let view = layers(&rows, &rows[100], 1148., false);
         assert!(view.local);
         assert_eq!(view.levels[0].len(), 4);
         assert_eq!(view.levels[1], vec![100]);

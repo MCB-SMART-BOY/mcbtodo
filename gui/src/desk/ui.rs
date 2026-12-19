@@ -1,6 +1,7 @@
 //! Daily workbench and plan editor. Conversation has its own page and input.
 mod agenda;
 mod calendar;
+pub(super) mod canvas;
 mod editor;
 pub(super) use mcbtodo_client::desk::place_block;
 mod chat;
@@ -88,6 +89,27 @@ fn conflict_label(msg: &str, desk: &Desk) -> String {
 }
 
 impl Workbench {
+    fn toggle_review(&mut self, w: &mut Window, cx: &mut Context<Self>) {
+        if self.page == Page::Review {
+            self.close_review(w, cx);
+        } else {
+            self.navigate(Page::Review, w, cx);
+        }
+    }
+
+    fn change_view_key(&mut self, key: &str, w: &mut Window, cx: &mut Context<Self>) -> bool {
+        let mode = match key {
+            "f5" => Mode::Day,
+            "f6" => Mode::Week,
+            "f7" => Mode::Month,
+            "f8" => Mode::Items,
+            "f9" => Mode::Graph,
+            "f10" => Mode::Canvas,
+            _ => return false,
+        };
+        self.set_mode(mode, w, cx);
+        true
+    }
     fn feedback(&self) -> Option<Stateful<Div>> {
         let error = self.error.as_ref().or(self.offline.as_ref());
         let notice = error.or_else(|| {
@@ -122,7 +144,7 @@ impl Render for Workbench {
             Page::Chat => "会话",
             Page::Scopes => "选择范围",
             Page::Board => "工作台",
-            Page::Plan => "共享计划",
+            Page::Review => "共享计划",
         };
         let state = if self.sending {
             Some("处理中")
@@ -177,24 +199,18 @@ impl Render for Workbench {
                 body = body.child(note);
             }
         } else {
-            if self.page == Page::Board {
-                body = body.child(self.workspace(width, (height - 60.).max(160.), cx));
-            } else {
-                body = body.child(self.plan(width, cx));
-            }
-            if (self.page != Page::Board || self.error.is_some() || self.offline.is_some())
+            body = body.child(self.workspace(width, (height - 60.).max(160.), window, cx));
+            if self.page == Page::Board
+                && (self.error.is_some() || self.offline.is_some())
                 && let Some(note) = self.feedback()
             {
                 body = body.child(note);
             }
-            if self.page == Page::Plan
-                && let Some(form) = &self.form
-            {
-                body = body.child(self.edit_form(form, width, cx));
-            }
         }
         let mut root = window_content()
-            .key_context(if self.palette.is_some() {
+            .key_context(if self.scope_picker {
+                "DailyScopePicker"
+            } else if self.palette.is_some() {
                 "DailyPalette"
             } else if self.nav.shift.is_some() {
                 "DailyReschedule"
@@ -206,7 +222,7 @@ impl Render for Workbench {
                 }
             } else if self.page == Page::Chat {
                 "DailyDesk DailyChat"
-            } else if self.page == Page::Plan && self.form.is_none() {
+            } else if self.page == Page::Review && self.form.is_none() {
                 "DailyDesk DailyPlan"
             } else if self.page == Page::Board && self.form.is_none() && !self.nav.finding {
                 "DailyDesk DailyBoard"
@@ -282,12 +298,26 @@ impl Render for Workbench {
             .capture_action(cx.listener(|app, _: &Reconnect, w, cx| {
                 if app.offline.is_some() {
                     app.reconnect(w, cx)
-                } else if app.page == Page::Board && app.form.is_none() && !app.nav.finding {
+                } else if matches!(app.page, Page::Board | Page::Review)
+                    && app.form.is_none()
+                    && !app.nav.finding
+                {
                     app.set_mode(Mode::Day, w, cx)
                 }
             }))
             .on_action(cx.listener(|app, _: &Find, w, cx| app.find(w, cx)))
             .on_key_down(cx.listener(|app, event: &gpui_kit::KeyDownEvent, w, cx| {
+                if app.scope_picker {
+                    let key = event.keystroke.key.as_str();
+                    match key {
+                        "up" | "k" => app.move_scope(-1, cx),
+                        "down" | "j" => app.move_scope(1, cx),
+                        "escape" => app.dismiss_scopes(w, cx),
+                        "enter" => app.pick_scope(app.selected_scope, w, cx),
+                        _ => {}
+                    }
+                    return;
+                }
                 if app.palette.is_some() {
                     return;
                 }
@@ -308,14 +338,17 @@ impl Render for Workbench {
                         return;
                     }
                 }
-                if app.page == Page::Plan
+                if app.page == Page::Review
+                    && !app.review_picker
                     && app.form.is_none()
                     && !app.sending
                     && app.offline.is_none()
                     && !event.is_held
                     && !event.keystroke.modifiers.modified()
                 {
-                    app.plan_key(&event.keystroke.key, w, cx);
+                    if !app.change_view_key(&event.keystroke.key, w, cx) {
+                        app.plan_key(&event.keystroke.key, w, cx);
+                    }
                     return;
                 }
                 if event.is_held
@@ -335,6 +368,18 @@ impl Render for Workbench {
                     } else {
                         app.shift_key(&event.keystroke.key, w, cx);
                     }
+                    return;
+                }
+                if app.change_view_key(&event.keystroke.key, w, cx) {
+                    return;
+                }
+                if app.nav.multi
+                    && !matches!(app.nav.mode, Mode::Day | Mode::Items)
+                    && matches!(
+                        event.keystroke.key.as_str(),
+                        "j" | "k" | "enter" | "m" | "space"
+                    )
+                {
                     return;
                 }
                 if event.keystroke.key == "v" && !matches!(app.nav.mode, Mode::Day | Mode::Items) {
@@ -376,10 +421,6 @@ impl Render for Workbench {
                     "enter" if app.nav.multi => app.schedule_selection(w, cx),
                     "enter" => app.perform(Task::Details, w, cx),
                     "f4" => app.details(w, cx),
-                    "f6" => app.perform(Task::Week, w, cx),
-                    "f7" => app.perform(Task::Month, w, cx),
-                    "f8" => app.perform(Task::Items, w, cx),
-                    "f9" => app.perform(Task::Graph, w, cx),
                     "/" => app.find(w, cx),
                     "j" | "k" if app.nav.multi => {
                         app.extend_selection(if key == "j" { 1 } else { -1 }, cx)
@@ -428,7 +469,8 @@ impl Render for Workbench {
                 }
             }))
             .on_action(cx.listener(|app, _: &ReviewPlan, w, cx| {
-                if !app.shown.confirm
+                if !app.review_picker
+                    && !app.shown.confirm
                     && app.shown.can_decide()
                     && app
                         .shown
@@ -440,7 +482,7 @@ impl Render for Workbench {
                 }
             }))
             .on_action(cx.listener(|app, _: &ConfirmPlan, w, cx| {
-                if app.shown.confirm && app.shown.can_decide() {
+                if !app.review_picker && app.shown.confirm && app.shown.can_decide() {
                     app.submit("/confirm".into(), Source::Button, w, cx);
                 }
             }))
@@ -458,12 +500,15 @@ impl Render for Workbench {
             }))
             .capture_action(cx.listener(|app, _: &Plans, w, cx| {
                 cx.stop_propagation();
-                app.navigate(Page::Plan, w, cx);
+                app.toggle_review(w, cx);
+            }))
+            .capture_action(cx.listener(|app, _: &PickScope, w, cx| {
+                cx.stop_propagation();
+                app.open_scopes(w, cx);
             }))
             .capture_action(cx.listener(|app, _: &Scopes, w, cx| {
                 cx.stop_propagation();
-                app.room.home();
-                app.navigate(Page::Scopes, w, cx);
+                app.manage_scopes(w, cx);
             }))
             .on_action(cx.listener(|app, _: &ScopePrev, _, cx| app.room_step(-1, cx)))
             .on_action(cx.listener(|app, _: &ScopeNext, _, cx| app.room_step(1, cx)))
@@ -473,7 +518,7 @@ impl Render for Workbench {
                 if cx.stop_active_drag(w) {
                     return;
                 }
-                if matches!(app.page, Page::Board | Page::Plan) && app.form.is_some() {
+                if matches!(app.page, Page::Board | Page::Review) && app.form.is_some() {
                     app.cancel_form(w, cx);
                 } else if app.page == Page::Chat && app.live.is_some() {
                     app.stop_reply(cx);
@@ -481,13 +526,23 @@ impl Render for Workbench {
                 } else if app.page == Page::Chat && app.conversations_open {
                     app.activate(Page::Chat, w, cx);
                 } else if app.page == Page::Scopes && app.dismiss_room(w, cx) {
-                } else if app.shown.confirm && matches!(app.page, Page::Plan | Page::Chat) {
+                } else if app.page == Page::Review && app.review_picker {
+                    app.review_picker = false;
+                    cx.notify();
+                } else if app.shown.confirm && matches!(app.page, Page::Review | Page::Chat) {
                     app.submit("/cancel".into(), Source::Button, w, cx);
                 } else if app.page == Page::Board && app.nav.finding {
                     app.nav.finding = false;
                     app.nav.query.clear();
                     app.nav.reset_focus(&mut app.shown);
                     w.focus(&app.focus, cx);
+                    cx.notify();
+                } else if app.page == Page::Review {
+                    app.close_review(w, cx);
+                } else if app.page == Page::Board
+                    && app.nav.mode == Mode::Canvas
+                    && app.nav.canvas.clear()
+                {
                     cx.notify();
                 } else if app.page == Page::Board && app.nav.multi {
                     app.nav.clear_marks();
@@ -528,6 +583,9 @@ impl Render for Workbench {
                 self.header(width, cx)
             })
             .child(body);
+        if self.scope_picker {
+            root = root.child(self.scope_menu(width, height, cx));
+        }
         if let Some((from, to)) = self.nav.shift {
             root = root.child(self.date_picker(from, to, width, height, cx));
         }

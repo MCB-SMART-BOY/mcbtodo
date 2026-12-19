@@ -12,7 +12,17 @@ pub(super) struct Location {
     page: Page,
     plan: Option<Id>,
     date: Option<NaiveDate>,
+    board: BoardPosition,
+    chat_y: Point<Pixels>,
+    scope_cursor: Id,
+}
+
+/// A Scope owns its current projection. Calendar date, selected plan, chat
+/// and edit history are already preserved by Desk::enter_scope.
+#[derive(Clone, PartialEq)]
+struct BoardPosition {
     mode: Mode,
+    canvas: ui::canvas::Lens,
     item: Option<Id>,
     filter: Filter,
     query: String,
@@ -23,17 +33,89 @@ pub(super) struct Location {
     marked: Vec<Id>,
     list_y: Point<Pixels>,
     day_y: Point<Pixels>,
+    month_y: Point<Pixels>,
+    graph: Point<Pixels>,
+    canvas_offset: Point<Pixels>,
     weekly_load: bool,
     week_y: Point<Pixels>,
-    chat_y: Point<Pixels>,
-    scope_cursor: Id,
+}
+
+impl BoardPosition {
+    fn capture(nav: &Navigation, desk: &Desk, week: &ScrollHandle) -> Self {
+        Self {
+            mode: nav.mode,
+            canvas: nav.canvas.clone(),
+            item: desk.focus,
+            filter: nav.filter,
+            query: nav.query.clone(),
+            details: nav.calendar_details,
+            compact: nav.compact_details,
+            hide: nav.hide_details,
+            multi: nav.multi,
+            marked: nav.marked.clone(),
+            list_y: nav.list.0.borrow().base_handle.offset(),
+            day_y: nav.day_scroll.offset(),
+            month_y: nav.month_scroll.offset(),
+            graph: nav.graph_scroll.offset(),
+            canvas_offset: nav.canvas_scroll.offset(),
+            weekly_load: nav.weekly_load,
+            week_y: week.offset(),
+        }
+    }
+
+    fn restore(self, nav: &mut Navigation, desk: &mut Desk, week: &ScrollHandle) -> Option<String> {
+        nav.mode = self.mode;
+        nav.canvas = self.canvas;
+        nav.query = self.query;
+        nav.filter = self.filter;
+        nav.hide_details = self.hide;
+        nav.compact_details = self.compact;
+        nav.calendar_details = self.details;
+        if let CalendarDetails::Project(id) = self.details
+            && !desk
+                .scopes
+                .iter()
+                .any(|s| s.id == id && s.project.is_some())
+        {
+            nav.calendar_details = CalendarDetails::Work;
+        }
+        nav.clear_marks();
+        nav.marked = self.marked;
+        nav.multi = self.multi && !nav.marked.is_empty();
+        let lost_marks = nav.retain_marks(desk);
+        nav.list = UniformListScrollHandle::new();
+        nav.list.0.borrow().base_handle.set_offset(self.list_y);
+        nav.day_scroll.set_offset(self.day_y);
+        nav.month_scroll.set_offset(self.month_y);
+        nav.graph_scroll.set_offset(self.graph);
+        nav.canvas_scroll.set_offset(self.canvas_offset);
+        nav.weekly_load = self.weekly_load;
+        week.set_offset(self.week_y);
+        // A focused dependency can sit outside this day's schedule. Preserve
+        // its ID when visible to the Scope, never substitute another row.
+        desk.focus = self
+            .item
+            .filter(|&id| desk.view.rows.iter().any(|r| r.item.id == id));
+        if self.item != desk.focus {
+            nav.compact_details = false;
+            Some("原工作已不在当前范围，请重新选择。".into())
+        } else if lost_marks {
+            Some("部分工作已不可排期，请核对选区。".into())
+        } else {
+            None
+        }
+    }
 }
 
 impl Location {
     // Resolve against the resident before changing either stack. Failure
     // leaves both the live Desk and the visible selection unchanged.
     pub(super) fn load(&self, desk: &mut Desk) -> anyhow::Result<bool> {
+        // Confirmation is transient. Keep it only while inspecting this plan
+        // (possibly via its chat). It is never revived by Forward.
+        let dismiss = desk.confirm && !matches!(self.page, Page::Review | Page::Chat);
         if desk.scope == self.scope
+            && !dismiss
             && self
                 .conversation
                 .is_none_or(|id| id == desk.conversation_id())
@@ -54,6 +136,11 @@ impl Location {
         {
             next.select_plan(id)?;
         }
+        if dismiss && next.confirm {
+            let messages = std::mem::take(&mut next.messages);
+            next.send_ephemeral("/cancel")?;
+            next.messages = messages;
+        }
         // Changing the last active thread updates device-local state. Resolve
         // all fallible workspace lookups before making that selection.
         if let Some(id) = self.conversation
@@ -68,6 +155,7 @@ impl Location {
 
 #[derive(Default)]
 pub(super) struct Trail {
+    scopes: HashMap<Id, BoardPosition>,
     back: Vec<Location>,
     ahead: Vec<Location>,
     pub(super) origin: Option<Location>,
@@ -95,26 +183,85 @@ impl Workbench {
             scope: self.shown.scope,
             conversation: (self.page == Page::Chat).then(|| self.shown.conversation_id()),
             date: self.shown.pinned_date(),
-            mode: self.nav.mode,
-            plan: if self.page == Page::Plan {
+            board: BoardPosition::capture(&self.nav, &self.shown, &self.week_scroll),
+            plan: if self.page == Page::Review {
                 self.shown.plan.as_ref().map(|p| p.id)
             } else {
                 None
             },
-            item: self.shown.focus,
-            filter: self.nav.filter,
-            query: self.nav.query.clone(),
-            details: self.nav.calendar_details,
-            compact: self.nav.compact_details,
-            hide: self.nav.hide_details,
-            multi: self.nav.multi,
-            marked: self.nav.marked.clone(),
             scope_cursor: self.selected_scope,
-            list_y: self.nav.list.0.borrow().base_handle.offset(),
-            day_y: self.nav.day_scroll.offset(),
-            weekly_load: self.nav.weekly_load,
-            week_y: self.week_scroll.offset(),
             chat_y: self.history.offset(),
+        }
+    }
+
+    pub(super) fn reconcile_navigation(&mut self, desk: &mut Desk, traveling: bool, refresh: bool) {
+        let retain = std::mem::take(&mut self.nav.retain_selection);
+        if self.shown.scope != desk.scope {
+            let old = BoardPosition::capture(&self.nav, &self.shown, &self.week_scroll);
+            self.trail.scopes.insert(self.shown.scope, old);
+            let saved = self.trail.scopes.remove(&desk.scope);
+            if !traveling {
+                if let Some(saved) = saved {
+                    self.notice = saved.restore(&mut self.nav, desk, &self.week_scroll);
+                } else {
+                    // First visit inherits the current view and the date passed
+                    // by Desk, but never another Scope's filter or selection.
+                    self.nav = Navigation {
+                        mode: self.nav.mode,
+                        detail_width: self.nav.detail_width,
+                        weekly_load: self.nav.weekly_load,
+                        ..Default::default()
+                    };
+                    self.week_scroll = ScrollHandle::new();
+                    self.nav.reset_focus(desk);
+                }
+            }
+            return;
+        }
+        // arrive() is authoritative for a Back/Forward jump, including the
+        // case where the saved work disappeared.
+        if traveling || self.sending {
+            return;
+        }
+        if self.shown.view.date != desk.view.date && !retain {
+            self.nav.reset_focus(desk);
+            return;
+        }
+        let changed = self.shown.view.cursor != desk.view.cursor;
+        if changed && self.nav.retain_marks(desk) {
+            self.notice = Some("部分工作已不可排期，请核对选区。".into());
+        }
+        if refresh && self.shown.focus != desk.focus {
+            // A poll can return a default row after reassignment. Never let
+            // a pending shortcut or the next edit target that default.
+            desk.focus = self
+                .shown
+                .focus
+                .filter(|&id| desk.view.rows.iter().any(|r| r.item.id == id));
+            if desk.focus.is_none() {
+                if self.shown.focus.is_some() {
+                    self.notice = Some("原工作已不在当前范围，请重新选择。".into());
+                    self.nav.compact_details = false;
+                }
+                return;
+            }
+        }
+        if (retain || self.shown.focus != desk.focus || changed)
+            && matches!(self.nav.mode, Mode::Day | Mode::Items)
+            && self.page == Page::Board
+            && self.form.is_none()
+        {
+            let visible = self.nav.indices(desk);
+            if let Some(i) = visible
+                .iter()
+                .position(|&i| Some(desk.view.rows[i].item.id) == desk.focus)
+            {
+                if retain || self.shown.focus != desk.focus {
+                    self.nav.scroll_to(desk, &visible, i);
+                }
+            } else if !refresh && !self.nav.multi && !self.nav.finding {
+                self.nav.reset_focus(desk);
+            }
         }
     }
 
@@ -134,7 +281,11 @@ impl Workbench {
         }
     }
     pub(super) fn travel(&mut self, back: bool, w: &mut Window, cx: &mut Context<Self>) {
-        if self.sending || self.form.is_some() || self.nav.shift.is_some() || self.offline.is_some()
+        if self.sending
+            || self.form.is_some()
+            || self.nav.shift.is_some()
+            || self.offline.is_some()
+            || self.room.editing()
         {
             return;
         }
@@ -175,46 +326,9 @@ impl Workbench {
             Trail::push(&mut self.trail.back, old);
         }
         self.trail.origin = None;
-        self.nav.mode = to.mode;
-        self.nav.query = to.query;
-        self.nav.filter = to.filter;
-        self.nav.hide_details = to.hide;
-        self.nav.compact_details = to.compact;
-        self.nav.calendar_details = to.details;
-        if let CalendarDetails::Project(id) = to.details
-            && !self.shown.scopes.iter().any(|s| s.id == id)
-        {
-            self.nav.calendar_details = CalendarDetails::Work;
-        }
-        self.nav.clear_marks();
-        let rows = &self.shown.view.rows;
-        let visible = self.nav.indices(&self.shown);
-        let in_list = matches!(to.mode, Mode::Items | Mode::Day);
-        let present = |id: Id| {
-            rows.iter()
-                .enumerate()
-                .any(|(i, r)| r.item.id == id && (!in_list || visible.contains(&i)))
-        };
-        self.shown.focus = to.item.filter(|&id| present(id));
-        if to.item != self.shown.focus {
-            self.notice = Some("原工作已不在当前视图，请重新选择。".into());
-        }
-        self.nav.marked = to
-            .marked
-            .into_iter()
-            .filter(|&id| {
-                present(id)
-                    && rows
-                        .iter()
-                        .any(|r| r.item.id == id && r.item.status.is_active())
-            })
-            .collect();
-        self.nav.multi = to.multi && !self.nav.marked.is_empty();
-        self.nav.list = UniformListScrollHandle::new();
-        self.nav.list.0.borrow().base_handle.set_offset(to.list_y);
-        self.nav.day_scroll.set_offset(to.day_y);
-        self.nav.weekly_load = to.weekly_load;
-        self.week_scroll.set_offset(to.week_y);
+        self.notice = to
+            .board
+            .restore(&mut self.nav, &mut self.shown, &self.week_scroll);
         self.activate(to.page, w, cx);
         if self.page == Page::Chat {
             // activate requests the newest turn on next layout. Cancelling
@@ -227,5 +341,175 @@ impl Workbench {
             self.move_scope(0, cx);
         }
         cx.notify();
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use gpui_kit::{point, px};
+    use mcbtodo_domain::{
+        WorkItemStatus,
+        workspace::{Cursor, WorkItem, service::View},
+    };
+
+    const A: Id = Id::from_u128(11);
+    const B: Id = Id::from_u128(12);
+    const C: Id = Id::from_u128(13);
+
+    fn board() -> Desk {
+        let root = Id::from_u128(1);
+        let view = View {
+            cursor: Cursor {
+                root,
+                epoch: Id::from_u128(2),
+                seq: 3,
+                digest: String::new(),
+            },
+            timezone: "UTC".into(),
+            date: "2026-12-18".parse().unwrap(),
+            rows: [A, B, C]
+                .into_iter()
+                .map(|id| Row {
+                    item: WorkItem {
+                        id,
+                        home: root,
+                        rev: 1,
+                        title: if id == B { "Beta" } else { "Alpha" }.into(),
+                        status: WorkItemStatus::Todo,
+                        inbox: false,
+                        due: None,
+                        block: (id == C).then(|| TimeBlock {
+                            start: "2026-12-19T09:00:00Z".parse().unwrap(),
+                            end: "2026-12-19T10:00:00Z".parse().unwrap(),
+                        }),
+                    },
+                    requires: vec![],
+                    dependents: vec![],
+                    blocked_by: vec![],
+                    outside_blockers: None,
+                    ready: true,
+                    today: false,
+                    overdue: false,
+                    yesterday: false,
+                    unscheduled: id != C,
+                })
+                .collect(),
+        };
+        Desk::from_view(
+            "socket".into(),
+            "vault".into(),
+            chrono_tz::UTC,
+            Some(view.date),
+            view,
+        )
+    }
+
+    #[test]
+    fn views_keep_selection_order_and_never_replace_an_off_day_focus() {
+        let mut desk = board();
+        desk.focus = Some(C);
+        let mut nav = Navigation {
+            mode: Mode::Items,
+            query: "alpha".into(),
+            marked: vec![C, A],
+            multi: true,
+            ..Default::default()
+        };
+        for mode in [
+            Mode::Graph,
+            Mode::Canvas,
+            Mode::Month,
+            Mode::Week,
+            Mode::Day,
+            Mode::Items,
+        ] {
+            nav.switch_view(mode, &mut desk);
+            assert_eq!(desk.focus, Some(C));
+            assert_eq!(desk.pinned_date(), Some(desk.view.date));
+            assert_eq!(nav.marked, [C, A]);
+            assert!(nav.multi && nav.calendar_details == CalendarDetails::Work);
+            if mode == Mode::Day {
+                assert_eq!(nav.indices(&desk), [0, 1]);
+            }
+        }
+        assert_eq!(nav.query, "alpha");
+        nav.switch_view(Mode::Canvas, &mut desk);
+        desk.focus = Some(B);
+        assert!(nav.switch_view(Mode::Items, &mut desk).is_some());
+        assert!(nav.query.is_empty());
+        assert_eq!(desk.focus, Some(B));
+    }
+
+    #[test]
+    fn scope_positions_restore_scroll_and_drop_ineligible_work_by_identity() {
+        let mut desk = board();
+        let mut nav = Navigation {
+            mode: Mode::Canvas,
+            query: "alpha".into(),
+            filter: Filter::Ready,
+            marked: vec![C, A, B],
+            multi: true,
+            weekly_load: true,
+            ..Default::default()
+        };
+        let week = ScrollHandle::new();
+        week.set_offset(point(px(0.), px(-128.)));
+        nav.day_scroll.set_offset(point(px(0.), px(-54.)));
+        nav.month_scroll.set_offset(point(px(0.), px(-75.)));
+        nav.graph_scroll.set_offset(point(px(0.), px(-25.)));
+        nav.canvas_scroll.set_offset(point(px(-210.), px(-87.)));
+        nav.list
+            .0
+            .borrow()
+            .base_handle
+            .set_offset(point(px(0.), px(-12.)));
+        let saved = BoardPosition::capture(&nav, &desk, &week);
+        nav = Navigation::default();
+        week.set_offset(Default::default());
+        let rows = &mut std::sync::Arc::make_mut(&mut desk.view).rows;
+        rows.remove(0);
+        rows[0].item.status = WorkItemStatus::Completed;
+        desk.focus = Some(B);
+        assert!(saved.restore(&mut nav, &mut desk, &week).is_some());
+        assert!(nav.mode == Mode::Canvas && nav.filter == Filter::Ready);
+        assert_eq!(nav.query, "alpha");
+        assert_eq!(week.offset().y, px(-128.));
+        assert_eq!(nav.list.0.borrow().base_handle.offset().y, px(-12.));
+        assert_eq!(nav.day_scroll.offset().y, px(-54.));
+        assert_eq!(nav.month_scroll.offset().y, px(-75.));
+        assert_eq!(nav.graph_scroll.offset().y, px(-25.));
+        assert_eq!(nav.canvas_scroll.offset(), point(px(-210.), px(-87.)));
+        assert!(nav.weekly_load && nav.multi);
+        assert_eq!(nav.marked, [C]);
+        assert_eq!(desk.focus, None);
+    }
+
+    #[test]
+    fn leaving_a_review_drops_confirmation_without_touching_chat_or_workspace() {
+        let mut desk = board();
+        desk.send_ephemeral("讨论记录").unwrap();
+        let messages = desk.messages.clone();
+        let cursor = desk.view.cursor.clone();
+        let mut location = Location {
+            scope: desk.scope,
+            conversation: None,
+            page: Page::Review,
+            plan: None,
+            date: desk.pinned_date(),
+            board: BoardPosition::capture(&Navigation::default(), &desk, &ScrollHandle::new()),
+            chat_y: Default::default(),
+            scope_cursor: desk.scope,
+        };
+        desk.confirm = true;
+        location.load(&mut desk).unwrap();
+        assert!(desk.confirm);
+        location.page = Page::Board;
+        location.load(&mut desk).unwrap();
+        assert!(!desk.confirm);
+        location.page = Page::Review;
+        location.load(&mut desk).unwrap();
+        assert!(!desk.confirm && desk.messages == messages);
+        assert_eq!(desk.view.cursor, cursor);
     }
 }

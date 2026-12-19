@@ -35,18 +35,24 @@ pub(super) fn slots(e: &Environment, t: &[BTreeSet<Id>; 4]) -> Vec<Option<Id>> {
 }
 // Emit only exterior edges. At each corner the diagonal neighbour
 // distinguishes concave bends from convex and disjoint corners.
-fn outline_cells(cells: &[u8], mask: u8, cell: [f32; 2], pad: f32) -> Vec<[(f32, f32); 2]> {
+fn outline_cells(
+    cells: &[u8],
+    columns: usize,
+    mask: u8,
+    cell: [f32; 2],
+    pad: f32,
+) -> Vec<[(f32, f32); 2]> {
     let has = |x: i32, y: i32| {
-        (0..3).contains(&x)
+        (0..columns as i32).contains(&x)
             && y >= 0
             && cells
-                .get((3 * y + x) as usize)
+                .get(columns * y as usize + x as usize)
                 .is_some_and(|b| b & mask != 0)
     };
     let mut edges = vec![];
     let [w, h] = cell;
     for i in 0..cells.len() {
-        let (x, y) = ((i % 3) as i32, (i / 3) as i32);
+        let (x, y) = ((i % columns) as i32, (i / columns) as i32);
         if !has(x, y) {
             continue;
         }
@@ -77,6 +83,70 @@ fn outline_cells(cells: &[u8], mask: u8, cell: [f32; 2], pad: f32) -> Vec<[(f32,
     }
     edges
 }
+pub(in crate::desk::ui) fn outlines(
+    inks: Vec<u8>,
+    cols: usize,
+    h: f32,
+    order: [usize; 3],
+    colors: [u32; 3],
+) -> impl IntoElement + use<> {
+    canvas(
+        |_, _, _| {},
+        move |b, _, w, _| {
+            let cw = b.size.width.to_f64() as f32 / cols as f32;
+            let pt = |(x, y)| point(b.origin.x + px(x), b.origin.y + px(y));
+            for (rank, n) in order.into_iter().enumerate() {
+                if !inks.iter().any(|m| m & (1 << n) != 0) {
+                    continue;
+                }
+                let pad = 4. + rank as f32 * 9.;
+                let mut fill = PathBuilder::fill();
+                for (i, mask) in inks.iter().enumerate() {
+                    if mask & (1 << n) == 0 {
+                        continue;
+                    }
+                    let x = (i % cols) as f32 * cw;
+                    let y = (i / cols) as f32 * h;
+                    let same = |i: usize| inks.get(i).is_some_and(|m| m & (1 << n) != 0);
+                    let l = x + if i % cols == 0 || !same(i - 1) {
+                        pad
+                    } else {
+                        0.
+                    };
+                    let r = x + cw
+                        - if i % cols == cols - 1 || !same(i + 1) {
+                            pad
+                        } else {
+                            0.
+                        };
+                    let top = y + if i < cols || !same(i - cols) { pad } else { 0. };
+                    let bot = y + h - if !same(i + cols) { pad } else { 0. };
+                    fill.move_to(pt((l, top)));
+                    fill.line_to(pt((r, top)));
+                    fill.line_to(pt((r, bot)));
+                    fill.line_to(pt((l, bot)));
+                    fill.close();
+                }
+                if let Ok(p) = fill.build() {
+                    let mut ink = rgb(colors[n]);
+                    ink.a = 0.055;
+                    w.paint_path(p, ink);
+                }
+                let mut path = PathBuilder::stroke(px(1.6));
+                for [start, end] in outline_cells(&inks, cols, 1 << n, [cw, h], pad) {
+                    path.move_to(pt(start));
+                    path.line_to(pt(end));
+                }
+                if let Ok(p) = path.build() {
+                    w.paint_path(p, rgb(colors[n]));
+                }
+            }
+        },
+    )
+    .absolute()
+    .size_full()
+}
+
 pub(super) fn tag(id: Id) -> String {
     let key = id.to_string();
     let prefix = &key[..8];
@@ -110,56 +180,15 @@ impl Workbench {
         let rows = slots.len() / 3;
         let h = ((height - 266.) / rows as f32).max(136.);
         let mut layer = div().relative().flex_none().w_full().h(px(h * rows as f32));
-        let inks = masks.clone();
         let mut order = [0, 1, 2];
         order.sort_by_key(|&i| std::cmp::Reverse(t[i].len()));
-        layer = layer.child(
-            canvas(
-                |_, _, _| {},
-                move |b, _, w, _| {
-                    let cw = b.size.width.to_f64() as f32 / 3.;
-                    let pt = |(x, y)| point(b.origin.x + px(x), b.origin.y + px(y));
-                    for (rank, n) in order.into_iter().enumerate() {
-                        let pad = 4. + rank as f32 * 10.;
-                        let mut fill = PathBuilder::fill();
-                        for (i, mask) in inks.iter().enumerate() {
-                            if mask & (1 << n) == 0 {
-                                continue;
-                            }
-                            let x = (i % 3) as f32 * cw;
-                            let y = (i / 3) as f32 * h;
-                            let same = |i: usize| inks.get(i).is_some_and(|m| m & (1 << n) != 0);
-                            let l = x + if i % 3 == 0 || !same(i - 1) { pad } else { 0. };
-                            let r = x + cw - if i % 3 == 2 || !same(i + 1) { pad } else { 0. };
-                            let top = y + if i < 3 || !same(i - 3) { pad } else { 0. };
-                            let bot = y + h - if !same(i + 3) { pad } else { 0. };
-                            fill.move_to(pt((l, top)));
-                            fill.line_to(pt((r, top)));
-                            fill.line_to(pt((r, bot)));
-                            fill.line_to(pt((l, bot)));
-                            fill.close();
-                        }
-                        if let Ok(p) = fill.build() {
-                            let mut ink = rgb(COLORS[n]);
-                            ink.a = 0.055;
-                            w.paint_path(p, ink);
-                        }
-                        let mut path = PathBuilder::stroke(px(1.6));
-                        for [start, end] in
-                            outline_cells(&inks, 1 << n, [cw, h], 4. + rank as f32 * 10.)
-                        {
-                            path.move_to(pt(start));
-                            path.line_to(pt(end));
-                        }
-                        if let Ok(p) = path.build() {
-                            w.paint_path(p, rgb(COLORS[n]));
-                        }
-                    }
-                },
-            )
-            .absolute()
-            .size_full(),
-        );
+        layer = layer.child(outlines(
+            masks.clone(),
+            3,
+            h,
+            order,
+            [COLORS[0], COLORS[1], COLORS[2]],
+        ));
         for (i, id) in slots.into_iter().enumerate() {
             let Some(id) = id else { continue };
             let trial = self.room.sets.trial == Some(id);
@@ -264,7 +293,7 @@ mod tests {
     fn every_three_by_three_occupancy_has_closed_correct_outlines() {
         for mask in 0..512 {
             let cells = (0..9).map(|i| ((mask >> i) & 1) as u8).collect::<Vec<_>>();
-            let edges = outline_cells(&cells, 1, [80., 60.], 4.);
+            let edges = outline_cells(&cells, 3, 1, [80., 60.], 4.);
             for [a, _] in &edges {
                 assert!(edges.iter().any(|[_, end]| end == a));
             }

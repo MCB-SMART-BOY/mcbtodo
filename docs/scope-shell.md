@@ -1,6 +1,6 @@
 # 在 Scope Shell 里协作
 
-从根开始用 `mcb shell`。在会话中用 `/whoami` 核对 User、Scope、权限和输入方式。用 `/scopes` 看目录，`/scope 编辑部` 进入子范围，`/next` 找到下一步。`/exit` 或输入结束即可离开。TUI 与 GUI 也有独立的会话页面，工作台按 `Ctrl+L` 进入，`Ctrl+S` 选择范围。完整的计划编辑、时间轴和跨日操作见[今日工作台](workspace-desk.md)。
+从根开始用 `mcb shell`。在会话中用 `/whoami` 核对 User、Scope、权限和输入方式。用 `/scopes` 看目录，`/scope 编辑部` 进入子范围，`/next` 找到下一步。`/exit` 或输入结束即可离开。TUI 与 GUI 也有独立的会话页面，工作台按 `Ctrl+L` 进入，终端按 `Ctrl+S` 选择范围，桌面按 `Ctrl+Shift+S` 切换范围。完整的计划编辑、时间轴和跨日操作见[今日工作台](workspace-desk.md)。
 
 ## 今天排了什么，下一步能做什么
 

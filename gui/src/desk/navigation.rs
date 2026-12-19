@@ -1,6 +1,7 @@
 //! Selection and filters belong to the window. Dates and edits go through Desk.
 use super::*;
 use chrono::{Days, Months, NaiveDate};
+use std::collections::HashSet;
 
 #[derive(Clone, Copy, Default, PartialEq, Eq)]
 pub(super) enum Mode {
@@ -10,6 +11,7 @@ pub(super) enum Mode {
     Month,
     Items,
     Graph,
+    Canvas,
 }
 
 #[derive(Clone, Copy, Default, PartialEq, Eq)]
@@ -33,6 +35,7 @@ pub(super) enum CalendarDetails {
 #[derive(Default)]
 pub(super) struct Navigation {
     pub mode: Mode,
+    pub canvas: ui::canvas::Lens,
     pub calendar_details: CalendarDetails,
     pub filter: Filter,
     pub query: String,
@@ -43,6 +46,9 @@ pub(super) struct Navigation {
     pub retain_selection: bool,
     pub list: UniformListScrollHandle,
     pub day_scroll: ScrollHandle,
+    pub month_scroll: ScrollHandle,
+    pub graph_scroll: ScrollHandle,
+    pub canvas_scroll: ScrollHandle,
     pub weekly_load: bool,
     pub multi: bool,
     pub repeat: usize,
@@ -64,6 +70,9 @@ impl Navigation {
     pub fn indices(&self, desk: &Desk) -> Vec<usize> {
         let day = desk.view.date;
         let rows = &desk.view.rows;
+        if matches!(self.mode, Mode::Graph | Mode::Canvas) {
+            return (0..rows.len()).collect();
+        }
         let mut ids: Vec<_> = (0..rows.len())
             .filter(|&i| {
                 let r = &rows[i];
@@ -156,6 +165,83 @@ impl Navigation {
         self.repeat = 0;
         self.multi = false;
     }
+    // Marks are an ordered input to scheduling, not row numbers or a set of
+    // positions in the current projection. Never re-order them on a refresh.
+    pub(super) fn retain_marks(&mut self, desk: &Desk) -> bool {
+        let count = self.marked.len();
+        if count == 0 {
+            return false;
+        }
+        if !desk.can_write_work() {
+            self.clear_marks();
+            return true;
+        }
+        let selectable: HashSet<_> = desk
+            .view
+            .rows
+            .iter()
+            .filter(|r| r.item.status.is_active() && !r.item.inbox)
+            .map(|r| r.item.id)
+            .collect();
+        self.marked.retain(|id| selectable.contains(id));
+        if self.marked.is_empty() {
+            self.clear_marks();
+        }
+        count != self.marked.len()
+    }
+
+    /// Preserve the identity across representations. A search in the work
+    /// list is local to that list. Never let it silently retarget an edit
+    /// after following a dependency, or discard a deliberate multi-selection.
+    pub(super) fn switch_view(&mut self, mode: Mode, desk: &mut Desk) -> Option<String> {
+        self.mode = mode;
+        self.compact_details = false;
+        self.repeat = 0;
+        self.reset_calendar();
+        if desk.focus.is_some() {
+            self.calendar_details = CalendarDetails::Work;
+        }
+        if !matches!(mode, Mode::Day | Mode::Items) {
+            return None;
+        }
+        let mut visible = self.indices(desk);
+        let rows = &desk.view.rows;
+        let mut notice = None;
+        if mode == Mode::Items && (self.filter != Filter::All || !self.query.is_empty()) {
+            let matches: HashSet<_> = visible.iter().map(|&i| rows[i].item.id).collect();
+            if desk
+                .focus
+                .iter()
+                .chain(&self.marked)
+                .any(|id| !matches.contains(id))
+            {
+                self.filter = Filter::All;
+                self.query.clear();
+                visible = self.indices(desk);
+                notice = Some("已清除筛选，显示选中的工作。".into());
+            }
+        }
+        if let Some(n) = visible
+            .iter()
+            .position(|&i| Some(rows[i].item.id) == desk.focus)
+        {
+            self.scroll_to(desk, &visible, n);
+        } else if desk.focus.is_some() && mode == Mode::Day {
+            self.hide_details = false;
+            notice = Some("所选工作不在这一天，仍保留详情。".into());
+        } else if desk.focus.is_none() && !self.multi {
+            self.reset_focus(desk);
+            return notice;
+        }
+        if self.multi && mode == Mode::Day {
+            let ids: HashSet<_> = visible.iter().map(|&i| rows[i].item.id).collect();
+            let outside = self.marked.iter().filter(|id| !ids.contains(*id)).count();
+            if outside > 0 {
+                notice = Some(format!("选区有 {outside} 项不在本日，可切到工作项查看。"));
+            }
+        }
+        notice
+    }
     fn reset_calendar(&mut self) {
         self.calendar_details = if self.mode == Mode::Month {
             CalendarDetails::Date
@@ -167,7 +253,7 @@ impl Navigation {
 
 impl Workbench {
     pub(super) fn set_mode(&mut self, mode: Mode, w: &mut Window, cx: &mut Context<Self>) {
-        if self.sending {
+        if self.sending || self.nav.shift.is_some() || self.room.editing() {
             return;
         }
         if self.form.is_some() {
@@ -175,25 +261,28 @@ impl Workbench {
             return;
         }
         self.remember();
-        self.nav.mode = mode;
-        self.nav.reset_calendar();
-        self.nav.clear_marks();
-        self.nav.compact_details = false;
-        self.navigate(Page::Board, w, cx);
-        if matches!(mode, Mode::Day | Mode::Items) {
-            let ids = self.nav.indices(&self.shown);
-            if let Some(index) = ids
-                .iter()
-                .position(|&i| Some(self.shown.view.rows[i].item.id) == self.shown.focus)
-            {
-                self.nav.scroll_to(&self.shown, &ids, index);
-            } else {
-                self.nav.reset_focus(&mut self.shown);
-            }
+        let page = if self.page == Page::Review {
+            Page::Review
+        } else {
+            Page::Board
+        };
+        let was_canvas = self.nav.mode == Mode::Canvas;
+        self.navigate(page, w, cx);
+        if self.page != page {
+            return;
+        }
+        self.notice = self.nav.switch_view(mode, &mut self.shown);
+        if mode == Mode::Canvas && !was_canvas {
+            self.refresh_room(w, cx);
         }
     }
     pub(super) fn find(&mut self, w: &mut Window, cx: &mut Context<Self>) {
-        if self.form.is_some() || self.sending {
+        if self.form.is_some()
+            || self.sending
+            || self.page == Page::Review
+            || self.room.editing()
+            || self.nav.shift.is_some()
+        {
             return;
         }
         self.remember();
@@ -294,13 +383,7 @@ impl Workbench {
             .selected()
             .and_then(|r| r.item.due)
             .unwrap_or(self.shown.view.date);
-        self.edit(
-            "截止日期",
-            "/quick due",
-            &FormValue::Text(date.to_string()),
-            w,
-            cx,
-        );
+        self.edit("截止日期", "/quick due", &FormValue::Due(Some(date)), w, cx);
     }
     pub(super) fn toggle_selection(&mut self, cx: &mut Context<Self>) {
         if self.sending || self.form.is_some() || !self.shown.can_write_work() {

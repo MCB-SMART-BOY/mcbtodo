@@ -36,6 +36,7 @@ pub(super) enum Task {
     Month,
     Items,
     Graph,
+    Canvas,
     Scopes,
     Chat,
     Agents,
@@ -64,6 +65,7 @@ const TASKS: &[Task] = &[
     Task::Month,
     Task::Items,
     Task::Graph,
+    Task::Canvas,
     Task::Scopes,
     Task::Chat,
     Task::Agents,
@@ -99,7 +101,13 @@ impl Task {
             Self::Month => ("日程 · 月", "F7", "month 月视图", Icon::Calendar),
             Self::Items => ("工作项", "F8", "outline items 大纲", Icon::List),
             Self::Graph => ("关系图", "F9", "graph 依赖图", Icon::Graph),
-            Self::Scopes => ("切换范围", "Ctrl S", "groups scopes scope", Icon::Scope),
+            Self::Canvas => ("画布", "F10", "canvas 流程 边界", Icon::Canvas),
+            Self::Scopes => (
+                "工作环境与资源",
+                "Ctrl S",
+                "groups scopes scope",
+                Icon::Scope,
+            ),
             Self::Agents => (
                 "连接 OpenCode 或 Codex",
                 "",
@@ -107,7 +115,7 @@ impl Task {
                 Icon::Chat,
             ),
             Self::Chat => ("独立会话", "Ctrl L", "chat agent 会话", Icon::Chat),
-            Self::Plans => ("共享计划", "Ctrl P", "plans 计划", Icon::Plan),
+            Self::Plans => ("审阅共享计划", "Ctrl P", "plans 计划", Icon::Plan),
             Self::Back => ("后退", "Ctrl O", "back 返回", Icon::Left),
             Self::Forward => ("前进", "Ctrl I", "forward", Icon::Right),
             Self::Undo => ("撤销", "Ctrl Z", "undo 撤回", Icon::Undo),
@@ -202,6 +210,7 @@ impl Workbench {
                 self.enabled(Rename) && self.selected().is_some_and(|r| r.item.block.is_some())
             }
             Details => board && !self.nav.multi,
+            Find | Today | Date => self.page != Page::Review,
             _ => true,
         }
     }
@@ -437,10 +446,11 @@ impl Workbench {
             Month => self.set_mode(Mode::Month, w, cx),
             Items => self.set_mode(Mode::Items, w, cx),
             Graph => self.set_mode(Mode::Graph, w, cx),
-            Scopes => self.navigate(Page::Scopes, w, cx),
+            Canvas => self.set_mode(Mode::Canvas, w, cx),
+            Scopes => self.manage_scopes(w, cx),
             Agents => self.open_agent_settings(w, cx),
             Chat => self.navigate(Page::Chat, w, cx),
-            Plans => self.navigate(Page::Plan, w, cx),
+            Plans => self.toggle_review(w, cx),
             Log => self.open_panel(Panel::Log, w, cx),
             Help => self.open_panel(Panel::Guide, w, cx),
             Today => {
@@ -465,7 +475,7 @@ impl Workbench {
 // Gestures that don't belong to a single menu entry.
 const GUIDE: &[(&str, &str)] = &[
     ("命令面板", "Space  /  :  /  Ctrl Shift P"),
-    ("切换日、周、月、列表、图", "F5 – F9"),
+    ("日、周、月、工作项、关系图、画布", "F5 – F10"),
     ("跳转日期", "date +2d  /  date 2026-12-18"),
     ("返回与前进", "Ctrl O  /  Ctrl I"),
     ("上一项、下一项", "K  /  J"),
@@ -482,7 +492,8 @@ const GUIDE: &[(&str, &str)] = &[
     ("顺延选区", "plan +2d"),
     ("操作历史", "Ctrl H"),
     ("撤销、重做", "U  /  Shift U"),
-    ("范围、会话、共享计划", "Ctrl S  /  Ctrl L  /  Ctrl P"),
+    ("切换范围、管理工作环境", "Ctrl Shift S  /  Ctrl S"),
+    ("会话、审阅计划", "Ctrl L  /  Ctrl P"),
     ("计划切换、逐行采纳", "[  ]  /  1 – 9"),
     ("复核、确认计划", "Enter  /  Ctrl Enter"),
     ("会话命令补全", "/  然后 Tab"),
