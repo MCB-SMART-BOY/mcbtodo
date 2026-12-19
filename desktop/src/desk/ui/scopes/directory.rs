@@ -4,6 +4,7 @@ enum Mutation {
     Apply(Vec<Action>),
     Rename(Id, String),
     Unlink(Id),
+    Extract(Id, Id, String),
 }
 fn revision_label(media: &str) -> &str {
     if media == "text/markdown" {
@@ -32,14 +33,8 @@ pub(super) fn label(env: &Environment, id: Id) -> String {
 }
 impl Workbench {
     pub(super) fn room_add(&mut self, w: &mut Window, cx: &mut Context<Self>) {
-        let id = self.selected_scope;
-        if id == self.shown.scope {
-            self.navigate(Page::Board, w, cx);
-            self.new_work(w, cx);
-        } else {
-            self.room.jump = Some((id, None, false));
-            self.choose_scope(id, Page::Board, w, cx);
-        }
+        self.navigate(Page::Board, w, cx);
+        self.new_work(w, cx);
     }
     pub(super) fn edit_object(&mut self, op: Operation, w: &mut Window, cx: &mut Context<Self>) {
         let Some(env) = &self.room.inventory else {
@@ -49,8 +44,20 @@ impl Workbench {
             return;
         }
         let (value, rows) = match op {
-            Operation::Rename => (label(env, self.selected_scope), 1),
+            Operation::Rename => (label(env, self.shown.scope), 1),
             Operation::Child => (String::new(), 1),
+            Operation::Write(period, page) => {
+                let Some(text) = self.sheet_text(period, page) else {
+                    return;
+                };
+                (text.to_owned(), 14)
+            }
+            Operation::Extract(id, revision) => {
+                let Some(text) = self.source_text(id, revision) else {
+                    return;
+                };
+                (journal::work_title(text), 1)
+            }
             Operation::Revise(id) => {
                 let Some((open, rev, text)) = &self.room.opened else {
                     return;
@@ -59,7 +66,7 @@ impl Workbench {
                     || !env
                         .resources
                         .iter()
-                        .any(|r| r.id == id && r.revision == *rev)
+                        .any(|r| r.id == id && r.revision == *rev && r.home == self.shown.scope)
                 {
                     return;
                 }
@@ -69,26 +76,52 @@ impl Workbench {
         };
         let field = cx.new(|cx| TextareaState::new(w, cx).rows(rows));
         field.update(cx, |s, cx| {
-            s.set_value(value, w, cx);
+            s.set_value(value.clone(), w, cx);
             s.focus(w, cx);
         });
+        // A second Escape confirms only the draft the user just reviewed.
+        cx.subscribe(&field, |app, field, event: &InputEvent, cx| {
+            if matches!(event, InputEvent::Change)
+                && let Some(edit) = &mut app.room.editor
+                && edit.field == field
+                && edit.discard
+            {
+                edit.discard = false;
+                app.error = None;
+                cx.notify();
+            }
+        })
+        .detach();
         self.room.editor = Some(Editor {
             base: env.cursor.clone(),
-            scope: self.selected_scope,
+            scope: self.shown.scope,
             op,
             field,
+            initial: value,
+            discard: false,
         });
         self.error = None;
         cx.notify();
     }
     pub(in crate::desk::ui) fn save_room(&mut self, w: &mut Window, cx: &mut Context<Self>) {
-        let Some(form) = &self.room.editor else {
+        let Some(form) = &mut self.room.editor else {
             return;
         };
+        if std::mem::take(&mut form.discard) {
+            self.error = None;
+            cx.notify();
+        }
         let Some(env) = &self.room.inventory else {
             return;
         };
         let text = form.field.read(cx).value().to_string();
+        if matches!(form.op, Operation::Write(..) | Operation::Revise(_))
+            && !form.dirty(cx)
+            && !text.is_empty()
+        {
+            self.dismiss_room(w, cx);
+            return;
+        }
         let home = form.scope;
         let base = form.base.clone();
         if text.trim().is_empty() {
@@ -96,7 +129,28 @@ impl Workbench {
             cx.notify();
             return;
         }
+        if self.shown.scope != home {
+            self.error = Some("范围已切换，请保留草稿并核对原范围。".into());
+            cx.notify();
+            return;
+        }
         let change = match form.op {
+            Operation::Write(period, page) => match period.put(env, home, page, text) {
+                Ok(action) => Mutation::Apply(vec![action]),
+                Err(error) => {
+                    self.error = Some(error.to_string());
+                    cx.notify();
+                    return;
+                }
+            },
+            Operation::Extract(id, revision) => {
+                if text.trim().contains(['\r', '\n']) {
+                    self.error = Some("请用一行写下要做的事。原文会保留。".into());
+                    cx.notify();
+                    return;
+                }
+                Mutation::Extract(id, revision, text)
+            }
             Operation::Child | Operation::Rename => {
                 let name = text.trim().to_string();
                 if name.contains(['\r', '\n']) {
@@ -134,12 +188,14 @@ impl Workbench {
                 Mutation::Apply(actions)
             }
             Operation::Revise(id) => {
-                let Some(r) = env.resources.iter().find(|r| r.id == id) else {
+                let Some(r) = env.resources.iter().find(|r| r.id == id && r.home == home) else {
+                    self.error = Some("文档已移出当前范围。请保留草稿，核对文档归属。".into());
+                    cx.notify();
                     return;
                 };
                 Mutation::Apply(vec![Action::Put {
                     id,
-                    home: r.home,
+                    home,
                     media: r.media.clone(),
                     text,
                 }])
@@ -164,17 +220,20 @@ impl Workbench {
             return;
         }
         self.error = None;
+        self.notice = None;
         self.sending = true;
         let mut desk = self.shown.clone();
-        let acting_scope = self.selected_scope;
+        let extracted = matches!(change, Mutation::Extract(..));
         cx.spawn_in(w, async move |this, cx| {
             let result = cx
                 .background_spawn(async move {
-                    desk.enter_scope(acting_scope)?;
                     match change {
                         Mutation::Apply(actions) => desk.manage_at(base, actions),
                         Mutation::Rename(id, name) => desk.rename_scope(base, id, name),
                         Mutation::Unlink(id) => desk.unlink(base, id),
+                        Mutation::Extract(id, revision, title) => {
+                            desk.work_from_note(base, id, revision, title).map(|_| ())
+                        }
                     }
                 })
                 .await;
@@ -182,6 +241,9 @@ impl Workbench {
                 a.sending = false;
                 match result {
                     Ok(()) => {
+                        if extracted {
+                            a.notice = Some("已创建工作并关联原文，可以打开工作安排时间。".into());
+                        }
                         a.room.editor = None;
                         a.room.picker = None;
                         a.room.opened = None;
@@ -203,9 +265,7 @@ impl Workbench {
             return;
         };
         if env.scopes.iter().any(|s| s.id == id) {
-            self.selected_scope = id;
-            self.room.home();
-            self.move_scope(0, cx);
+            self.choose_scope(id, Page::Scopes, w, cx);
             return;
         }
         let Some(r) = env.resources.iter().find(|r| r.id == id) else {
@@ -213,7 +273,9 @@ impl Workbench {
             return;
         };
         let rev = r.revision;
-        let scope = self.selected_scope;
+        let scope = self.shown.scope;
+        self.remember();
+        self.room.select(Tab::Directory);
         let desk = self.shown.clone();
         self.room.load += 1;
         let ticket = self.room.load;
@@ -223,7 +285,7 @@ impl Workbench {
                 .background_spawn(async move { desk.read_resource(id, rev) })
                 .await;
             let _ = this.update(cx, |a, cx| {
-                if a.room.load != ticket || a.selected_scope != scope {
+                if a.room.load != ticket || a.shown.scope != scope {
                     return;
                 }
                 match result {
@@ -237,20 +299,29 @@ impl Workbench {
     }
     pub(super) fn editor(&self, edit: &Editor, height: f32, cx: &mut Context<Self>) -> Div {
         let heading = match edit.op {
-            Operation::Markdown => "新建 Markdown 文档",
+            Operation::Markdown => "新建范围说明 · 授权的会话可读",
+            Operation::Write(_, page) => page.label(),
+            Operation::Extract(..) => "从原文创建工作",
             Operation::Text => "新建文本资源",
             Operation::Child => "新建子范围",
             Operation::Rename => "重命名范围",
             Operation::Revise(_) => "编辑新修订",
         };
-        let short = matches!(edit.op, Operation::Child | Operation::Rename);
+        let short = matches!(
+            edit.op,
+            Operation::Child | Operation::Rename | Operation::Extract(..)
+        );
+        let subtitle = match edit.op {
+            Operation::Write(period, page) => format!("{} · {}", period.title(), page.label()),
+            _ => heading.to_owned(),
+        };
         let stale = edit.base != self.shown.view.cursor;
         let mut pane = column()
             .flex_1()
             .p_5()
             .gap_3()
             .child(caption(scope_caption(&self.shown, edit.scope)))
-            .child(title(heading))
+            .child(title(subtitle))
             .child(
                 Textarea::new(&edit.field)
                     .disabled(self.sending)
@@ -265,17 +336,32 @@ impl Workbench {
                 row()
                     .flex_wrap()
                     .child(
-                        primary(control("save-room").child("保存   Ctrl ↵"))
-                            .on_click(cx.listener(|a, _, w, cx| a.save_room(w, cx))),
+                        primary(control("save-room").child(
+                            if matches!(edit.op, Operation::Extract(..)) {
+                                "创建并关联原文   Ctrl ↵"
+                            } else {
+                                "保存   Ctrl ↵"
+                            },
+                        ))
+                        .on_click(cx.listener(|a, _, w, cx| a.save_room(w, cx))),
                     )
                     .child(
                         control("cancel-room")
-                            .child("取消   Esc")
+                            .child(if edit.discard {
+                                "放弃修改   Esc"
+                            } else {
+                                "取消   Esc"
+                            })
                             .on_click(cx.listener(|a, _, w, cx| {
                                 a.dismiss_room(w, cx);
                             })),
                     ),
             );
+        if matches!(edit.op, Operation::Extract(..)) {
+            pane = pane.child(caption(
+                "可直接修改标题。工作会保留对整篇原文的引用，不会改动原文或自动排期。",
+            ));
+        }
         if stale {
             pane = pane.child(
                 caption("工作区已更新。请复制草稿，重新打开核对后再提交。")
@@ -522,9 +608,32 @@ impl Workbench {
                     )))
                     .child(mono(format!("{}  ·  r{}  ·  {} B", r.media, r.rev, r.len)));
             if env.editable {
-                actions = actions.child(outline("revise").child("编辑").on_click(
-                    cx.listener(move |a, _, w, cx| a.edit_object(Operation::Revise(id), w, cx)),
-                ));
+                if r.home == home {
+                    actions = actions.child(outline("revise").child("编辑").on_click(
+                        cx.listener(move |a, _, w, cx| a.edit_object(Operation::Revise(id), w, cx)),
+                    ));
+                } else {
+                    let origin = r.home;
+                    actions =
+                        actions
+                            .child(caption(format!(
+                                "只读引用 · {}",
+                                scope_caption(&self.shown, origin)
+                            )))
+                            .child(outline("open-home").child("到原范围编辑").on_click(
+                                cx.listener(move |a, _, w, cx| {
+                                    a.choose_scope(origin, Page::Scopes, w, cx)
+                                }),
+                            ));
+                }
+                if r.media == "text/markdown" && r.home == home {
+                    let revision = r.revision;
+                    actions = actions.child(control("extract").child("转为工作…").on_click(
+                        cx.listener(move |a, _, w, cx| {
+                            a.edit_object(Operation::Extract(id, revision), w, cx)
+                        }),
+                    ));
+                }
                 if let Some(link) = env.relations.iter().find(|l| {
                     l.kind == RelationKind::Describes && l.source == home && l.target == id
                 }) {
@@ -554,21 +663,8 @@ impl Workbench {
                 .flex_1()
                 .gap_2()
                 .py_3();
-            for l in text.lines() {
-                let line = if r.media == "text/markdown"
-                    && let Some((prefix, heading)) = l.split_once(' ')
-                    && matches!(prefix, "#" | "##" | "###")
-                {
-                    div()
-                        .pt_2()
-                        .font_weight(FontWeight::SEMIBOLD)
-                        .text_size(px(24. - 2. * prefix.len() as f32))
-                        .child(heading.to_owned())
-                } else {
-                    div().child(l.to_owned())
-                };
-                body = body.child(line.flex_none());
-            }
+            body = body.child(markdown(text, r.media == "text/markdown"));
+            body = body.child(self.related_work(env, id, cx));
             return pane.child(actions).child(body);
         }
         let mut tools = row().flex_wrap().flex_none();
@@ -583,7 +679,7 @@ impl Workbench {
         if env.editable {
             for (name, op) in [
                 ("子范围", Operation::Child),
-                ("Markdown", Operation::Markdown),
+                ("范围说明", Operation::Markdown),
                 ("文本资源", Operation::Text),
             ] {
                 tools = tools.child(
@@ -669,4 +765,24 @@ impl Workbench {
         }
         pane.child(list)
     }
+}
+
+pub(super) fn markdown(text: &str, formatted: bool) -> Div {
+    let mut body = column().flex_none().gap_2();
+    for l in text.lines() {
+        let line = if formatted
+            && let Some((prefix, heading)) = l.split_once(' ')
+            && matches!(prefix, "#" | "##" | "###")
+        {
+            div()
+                .pt_2()
+                .font_weight(FontWeight::SEMIBOLD)
+                .text_size(px(24. - 2. * prefix.len() as f32))
+                .child(heading.to_owned())
+        } else {
+            div().child(l.to_owned())
+        };
+        body = body.child(line.flex_none());
+    }
+    body
 }

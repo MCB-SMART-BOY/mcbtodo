@@ -160,6 +160,7 @@ impl Render for Workbench {
         // pending decision, without exposing message content or work titles.
         let page = match self.page {
             Page::Chat => "会话",
+            Page::Scopes if self.room.is_journal() => "手账",
             Page::Scopes => "选择范围",
             Page::Board => "工作台",
             Page::Review => "共享计划",
@@ -338,7 +339,7 @@ impl Render for Workbench {
                         "up" | "k" => app.move_scope(-1, cx),
                         "down" | "j" => app.move_scope(1, cx),
                         "escape" => app.dismiss_scopes(w, cx),
-                        "enter" => app.pick_scope(app.selected_scope, w, cx),
+                        "enter" => app.pick_scope(app.picker_scope, w, cx),
                         _ => {}
                     }
                     return;
@@ -539,8 +540,8 @@ impl Render for Workbench {
                 cx.stop_propagation();
                 app.manage_scopes(w, cx);
             }))
-            .on_action(cx.listener(|app, _: &ScopePrev, _, cx| app.room_step(-1, cx)))
-            .on_action(cx.listener(|app, _: &ScopeNext, _, cx| app.room_step(1, cx)))
+            .on_action(cx.listener(|app, _: &ScopePrev, w, cx| app.room_step(-1, w, cx)))
+            .on_action(cx.listener(|app, _: &ScopeNext, w, cx| app.room_step(1, w, cx)))
             .on_action(cx.listener(|app, _: &ScopeEnter, w, cx| app.enter_room(w, cx)))
             .capture_action(cx.listener(|app, _: &Back, w, cx| {
                 cx.stop_propagation();

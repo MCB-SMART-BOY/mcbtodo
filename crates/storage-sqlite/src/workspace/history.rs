@@ -217,6 +217,49 @@ pub(super) struct Recovery {
     pub revisions: BTreeMap<Id, Resource>,
 }
 
+pub(super) fn recent_changes(
+    db: &Connection,
+    head: &Cursor,
+    epoch_start: u64,
+    limit: usize,
+    budget: usize,
+) -> Result<Changes> {
+    // Probe BLOB lengths first. Reuse the forward reader and its full chain
+    // validation once we have a base that fits, in the same transaction.
+    let after = head
+        .seq
+        .saturating_sub(u64::try_from(limit)?)
+        .max(epoch_start);
+    let mut query = db.prepare_cached(
+        "SELECT c.seq, c.parent_hash, length(d.payload) + length(r.result)
+         FROM commits c
+         LEFT JOIN changes d ON d.seq=c.seq
+         LEFT JOIN receipts r ON r.commit_id=c.commit_id
+         WHERE c.seq>?1 AND c.seq<=?2 ORDER BY c.seq DESC",
+    )?;
+    let mut rows = query.query(params![i64::try_from(after)?, i64::try_from(head.seq)?])?;
+    let mut remaining = budget;
+    let mut base = head.clone();
+    while base.seq > after {
+        let row = rows.next()?.context("missing recent workspace commit")?;
+        ensure!(
+            u64::try_from(row.get::<_, i64>(0)?)? == base.seq,
+            "discontinuous recent workspace history"
+        );
+        let bytes = usize::try_from(row.get::<_, i64>(2)?)?;
+        let Some(left) = remaining.checked_sub(bytes) else {
+            break;
+        };
+        remaining = left;
+        base.seq -= 1;
+        base.digest = row.get(1)?;
+    }
+    if base.seq == head.seq {
+        return Ok(Vec::new());
+    }
+    changes_since(db, &base, head, limit, budget)?.context("recent workspace anchor mismatch")
+}
+
 pub(super) fn changes_since(
     db: &Connection,
     base: &Cursor,

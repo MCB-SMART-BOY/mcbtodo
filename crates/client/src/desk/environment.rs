@@ -74,7 +74,7 @@ impl Desk {
         self.manage_edit(base, Management::Unlink { id })
     }
 
-    fn manage_edit(&mut self, base: Cursor, edit: Management) -> Result<()> {
+    pub(super) fn manage_edit(&mut self, base: Cursor, edit: Management) -> Result<()> {
         ensure!(base == self.view.cursor, "工作区已更新，请重新核对改动");
         let Reply::Receipt(_) = self.call(Command::Manage {
             request_id: new_id(),

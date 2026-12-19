@@ -704,6 +704,10 @@ fn cursor_catch_up_distinguishes_invalid_anchors_from_broken_history() -> Result
         // page reader's own checks from the independent ownership guard.
         r.store.db.execute_batch(mutation)?;
         assert!(r.store.changes_since(&base, 1).is_err(), "{mutation}");
+        assert!(
+            r.store.recent_changes(1, CHANGE_PAGE_BYTES).is_err(),
+            "{mutation}"
+        );
         drop(r);
         assert!(open(tmp.path()).is_err(), "{mutation}");
     }
@@ -738,6 +742,32 @@ fn change_byte_limits_accept_exact_fits_and_never_split_a_commit() -> Result<()>
     assert_eq!(page(&base, total - 1)?.unwrap(), batches[..1]);
     assert_eq!(page(&done.cursor, total - size)?.unwrap(), batches[1..]);
     assert_eq!(page(&base, total)?.unwrap(), batches);
+    // The recent page is bounded from the other end, including receipts.
+    let newest = total - size + serde_json::to_vec(&reopen)?.len();
+    let both = newest + size + serde_json::to_vec(&done)?.len();
+    assert!(r.store.recent_changes(2, newest - 1)?.is_empty());
+    assert_eq!(r.store.recent_changes(2, newest)?, batches[1..]);
+    assert_eq!(r.store.recent_changes(2, both - 1)?, batches[1..]);
+    assert_eq!(r.store.recent_changes(2, both)?, batches);
+    assert_eq!(r.store.recent_changes(1, both)?, batches[1..]);
+    Ok(())
+}
+
+#[test]
+fn recent_changes_begin_after_restore_even_when_reopened() -> Result<()> {
+    let tmp = seeded()?;
+    let mut r = open(tmp.path())?;
+    let base = r.store.head().clone();
+    let mut plan = r.state.restore_plan(&base);
+    r.store.restore_epoch(&base, &mut plan)?;
+    r.state.apply(plan);
+    assert!(r.store.recent_changes(32, CHANGE_PAGE_BYTES)?.is_empty());
+    let done = accept(&mut r, Action::Done { items: vec![WORK] }, REQUEST)?;
+    drop(r);
+    let r = open(tmp.path())?;
+    let page = r.store.recent_changes(32, CHANGE_PAGE_BYTES)?;
+    assert_eq!(page.len(), 1);
+    assert_eq!(page[0].0, done.cursor);
     Ok(())
 }
 

@@ -1,5 +1,5 @@
 use super::*;
-use chrono::{DateTime, NaiveDate, Utc};
+use chrono::{DateTime, Datelike, NaiveDate, Utc};
 use chrono_tz::Tz;
 use mcbtodo_domain::{
     WorkItemStatus,
@@ -28,6 +28,125 @@ struct Day {
 }
 
 impl Resident {
+    pub(super) fn activity(
+        &self,
+        scope: Id,
+        zone: Tz,
+        start: NaiveDate,
+        through: NaiveDate,
+    ) -> Result<Activity> {
+        let days = DateSpan::new(start, through)?;
+        ensure!(
+            start.year() >= 1 && through.year() <= 9999,
+            "activity date out of range"
+        );
+        ensure!(
+            (through - start).num_days() < 366,
+            "activity window exceeds 366 days"
+        );
+        let (from, until) = date_window(days, zone).context("invalid activity range")?;
+        let window = from.timestamp_micros()..until.timestamp_micros();
+        let state = self.workspace.current()?;
+        let restricted = self.restricted();
+        let mut result = Activity {
+            cursor: self.workspace.head().clone(),
+            scope,
+            completed: 0,
+            reopened: 0,
+            events: vec![],
+            omitted: 0,
+            recent: if restricted {
+                vec![]
+            } else {
+                self.recent_edits(scope, state)?
+            },
+        };
+        // The original home owns the transition. A session also needs access
+        // to the work today. A move or a collection cannot import history.
+        for event in state.events().rev().filter(|e| {
+            e.home == scope
+                && window.contains(&e.at_micros)
+                && (!restricted || state.visible(Some(scope), e.item, true))
+        }) {
+            if event.before_status.is_active() && event.status == WorkItemStatus::Completed {
+                result.completed += 1;
+            } else if event.before_status == WorkItemStatus::Completed && event.status.is_active() {
+                result.reopened += 1;
+            } else {
+                continue;
+            }
+            if result.events.len() < 128 {
+                result.events.push(ActivityEvent {
+                    item: event.item,
+                    status: event.status,
+                    at_micros: event.at_micros,
+                });
+            } else {
+                result.omitted += 1;
+            }
+        }
+        Ok(result)
+    }
+
+    fn recent_edits(&self, scope: Id, state: &State) -> Result<Vec<RecentEdit>> {
+        let mut recent: Vec<RecentEdit> = Vec::new();
+        let page = self.workspace.recent_changes(32, 1024 * 1024)?;
+        for (cursor, changes) in page.into_iter().rev() {
+            // Completion and reopening are standalone batches and already
+            // appear with their real time in the transition history.
+            if changes.iter().any(|c| matches!(c, Change::Event(_))) {
+                continue;
+            }
+            for change in changes {
+                let (id, kind) = match change {
+                    Change::Item(w)
+                        if w.home == scope && state.visible(Some(scope), w.id, true) =>
+                    {
+                        (
+                            w.id,
+                            if w.rev == 1 {
+                                RecentKind::WorkCreated
+                            } else {
+                                RecentKind::WorkUpdated
+                            },
+                        )
+                    }
+                    Change::Resource(r)
+                        if r.home == scope
+                            && state.resource(r.id).is_some_and(|now| now.home == scope) =>
+                    {
+                        (
+                            r.id,
+                            if r.media == "text/markdown" {
+                                RecentKind::Markdown
+                            } else {
+                                RecentKind::Resource
+                            },
+                        )
+                    }
+                    Change::Scope(s)
+                        if s.home == Some(scope)
+                            && state.scope(s.id).is_some_and(|now| now.home == Some(scope)) =>
+                    {
+                        (s.id, RecentKind::Scope)
+                    }
+                    _ => continue,
+                };
+                if !recent.iter().any(|edit| edit.id == id) {
+                    recent.push(RecentEdit {
+                        id,
+                        seq: cursor.seq,
+                        kind,
+                    });
+                    if recent.len() == 8 {
+                        return Ok(recent);
+                    }
+                }
+            }
+        }
+        Ok(recent)
+    }
+
     /// The inventory is a projection of one resident cursor. Do not route it
     /// through Show: that would copy sessions, grants and historical events.
     pub(super) fn environment(&self, scope: Id, zone: Tz, date: NaiveDate) -> Result<Environment> {

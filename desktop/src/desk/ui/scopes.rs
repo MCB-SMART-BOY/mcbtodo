@@ -1,5 +1,5 @@
-//! Scope navigation is a preview. Only opening an item, board or chat
-//! changes the active Desk. All comparisons come from a single observation.
+//! The dropdown has a temporary cursor. In the workspace every view and
+//! every write follows the same active Desk, including the root.
 use super::*;
 use chrome::{control, outline};
 use gpui_kit::component::input::{Textarea, TextareaState};
@@ -8,12 +8,15 @@ use mcbtodo_client::model::workspace::{Action, Cursor, RelationKind, Scope};
 use std::collections::{BTreeMap, BTreeSet};
 pub(super) mod boundary;
 mod directory;
+mod journal;
+use mcbtodo_client::desk::journal::{Page as Sheet, Period, Scale};
 pub(super) mod sets;
 
 #[derive(Default, Clone, Copy, PartialEq, Eq)]
 enum Tab {
     #[default]
     Directory,
+    Journal,
     Boundary,
     Matrix,
     References,
@@ -25,16 +28,31 @@ enum Operation {
     Markdown,
     Text,
     Revise(Id),
+    Write(Period, Sheet),
+    Extract(Id, Id),
 }
 struct Editor {
     base: Cursor,
     scope: Id,
     op: Operation,
     field: Entity<TextareaState>,
+    initial: String,
+    discard: bool,
+}
+impl Editor {
+    fn dirty(&self, cx: &App) -> bool {
+        self.field.read(cx).value().as_ref() != self.initial.as_str()
+    }
+}
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(in crate::desk) struct Position {
+    tab: Tab,
+    sheet: (Scale, Option<chrono::NaiveDate>, Sheet),
 }
 #[derive(Default)]
 pub(in crate::desk) struct Room {
     tab: Tab,
+    journal: journal::Book,
     pub(super) inventory: Option<Environment>,
     observed_scope: Option<Id>,
     pub(in crate::desk) load: u64,
@@ -42,9 +60,25 @@ pub(in crate::desk) struct Room {
     picker: Option<Option<Id>>,
     opened: Option<(Id, Id, String)>,
     sets: sets::Lens,
-    jump: Option<(Id, Option<Id>, bool)>,
+    jump: Option<(Id, Id, bool)>,
 }
 impl Room {
+    pub(in crate::desk) fn position(&self) -> Position {
+        Position {
+            tab: self.tab,
+            sheet: self.journal.position(),
+        }
+    }
+    pub(in crate::desk) fn restore(&mut self, pos: Position) {
+        self.select(pos.tab);
+        self.journal.restore(pos.sheet);
+    }
+    pub(in crate::desk) fn is_journal(&self) -> bool {
+        self.tab == Tab::Journal
+    }
+    pub(in crate::desk) fn unsaved(&self, cx: &App) -> bool {
+        self.editor.as_ref().is_some_and(|edit| edit.dirty(cx))
+    }
     pub(in crate::desk) fn editing(&self) -> bool {
         self.editor.is_some()
     }
@@ -54,12 +88,15 @@ impl Room {
         self.opened = None;
         self.sets.trial = None;
     }
+    fn browsing(&self) -> bool {
+        matches!(self.tab, Tab::Directory | Tab::Journal)
+    }
     fn select(&mut self, tab: Tab) {
         self.tab = tab;
         self.picker = None;
         self.opened = None;
         self.sets.detail = false;
-        if matches!(tab, Tab::References | Tab::Directory) {
+        if matches!(tab, Tab::References | Tab::Directory | Tab::Journal) {
             self.sets.trial = None;
         }
         if tab == Tab::Boundary && self.sets.pair.1 == 3 {
@@ -76,9 +113,22 @@ impl Workbench {
         {
             return;
         }
+        // Following a reference to its home keeps the document open. The
+        // destination must still expose this exact revision before rendering.
+        let follow_home = self.room.observed_scope != Some(self.shown.scope)
+            && self.room.inventory.as_ref().is_some_and(|env| {
+                env.cursor == self.shown.view.cursor
+                    && self.room.opened.as_ref().is_some_and(|(id, rev, _)| {
+                        env.resources.iter().any(|r| {
+                            r.id == *id && r.revision == *rev && r.home == self.shown.scope
+                        })
+                    })
+            });
         self.room.observed_scope = Some(self.shown.scope);
         self.room.inventory = None;
-        self.room.opened = None;
+        if !follow_home {
+            self.room.opened = None;
+        }
         self.room.picker = None;
         self.room.sets.trial = None;
         self.room.load += 1;
@@ -95,10 +145,7 @@ impl Workbench {
                         if env.cursor == app.shown.view.cursor
                             && env.date == app.shown.view.date =>
                     {
-                        if !env.scopes.iter().any(|s| s.id == app.selected_scope) {
-                            app.selected_scope = app.shown.scope;
-                        }
-                        app.room.sets.bind(&env, app.selected_scope);
+                        app.room.sets.bind(&env, app.shown.scope);
                         app.room.inventory = Some(env);
                     }
                     Ok(_) => return,
@@ -113,13 +160,9 @@ impl Workbench {
         if let Some((scope, work, graph)) = self.room.jump.take()
             && scope == self.shown.scope
         {
-            if let Some(work) = work {
-                self.inspect_visible_work(work, w, cx);
-                if graph {
-                    self.set_mode(Mode::Graph, w, cx);
-                }
-            } else {
-                self.new_work(w, cx);
+            self.inspect_visible_work(work, w, cx);
+            if graph {
+                self.set_mode(Mode::Graph, w, cx);
             }
         }
     }
@@ -146,12 +189,21 @@ impl Workbench {
             .and_then(|e| e.items.iter().find(|i| i.id == id))
         {
             let home = item.home;
-            self.room.jump = Some((home, Some(id), graph));
+            self.room.jump = Some((home, id, graph));
             self.choose_scope(home, Page::Board, w, cx);
         }
     }
     pub(super) fn dismiss_room(&mut self, w: &mut Window, cx: &mut Context<Self>) -> bool {
         if self.sending {
+            return true;
+        }
+        if let Some(edit) = &mut self.room.editor
+            && edit.dirty(cx)
+            && !edit.discard
+        {
+            edit.discard = true;
+            self.error = Some("还有未保存的文字。再次按 Esc 放弃修改，或按 Ctrl ↵ 保存。".into());
+            cx.notify();
             return true;
         }
         if self.room.editor.take().is_some() {
@@ -170,7 +222,7 @@ impl Workbench {
         true
     }
     pub(super) fn toggle_sets(&mut self, w: &mut Window, cx: &mut Context<Self>) {
-        if self.page == Page::Scopes && self.room.tab != Tab::Directory {
+        if self.page == Page::Scopes && !self.room.browsing() {
             self.room.home();
             self.navigate(Page::Board, w, cx);
         } else {
@@ -182,39 +234,64 @@ impl Workbench {
         }
     }
     pub(super) fn enter_room(&mut self, w: &mut Window, cx: &mut Context<Self>) {
-        if self.room.tab == Tab::Directory {
-            self.choose_scope(self.selected_scope, Page::Chat, w, cx)
+        if self.room.editing() {
+            return;
+        }
+        if self.room.tab == Tab::Journal {
+            self.edit_sheet(self.room.journal.page(), w, cx);
+        } else if self.room.tab == Tab::Directory {
+            self.choose_scope(self.shown.scope, Page::Chat, w, cx)
         } else {
             self.scope_key("enter", w, cx)
         }
     }
-    pub(super) fn room_step(&mut self, by: isize, cx: &mut Context<Self>) {
-        if self.room.tab == Tab::Directory {
-            self.room.home();
-            self.move_scope(by, cx);
+    fn select_neighbor(&mut self, by: isize, w: &mut Window, cx: &mut Context<Self>) {
+        let scopes = &self.shown.scopes;
+        if let Some(index) = scopes.iter().position(|s| s.id == self.shown.scope)
+            && let Some(scope) = scopes.get(index.saturating_add_signed(by))
+            && scope.id != self.shown.scope
+        {
+            self.choose_scope(scope.id, Page::Scopes, w, cx);
+        }
+    }
+    pub(super) fn room_step(&mut self, by: isize, w: &mut Window, cx: &mut Context<Self>) {
+        if self.room.editing() || self.sending {
+            return;
+        }
+        if self.room.browsing() {
+            self.select_neighbor(by, w, cx);
         } else if let Some(env) = &self.room.inventory {
             self.room.sets.step(env, self.room.tab, by);
             cx.notify();
         }
     }
     pub(super) fn scope_key(&mut self, key: &str, w: &mut Window, cx: &mut Context<Self>) {
+        if self.room.editing() || self.sending {
+            return;
+        }
+        if self.room.browsing() && self.journal_key(key, w, cx) {
+            return;
+        }
         match key {
-            "0" => self.room.home(),
+            "0" => {
+                self.remember();
+                self.room.home()
+            }
             "1" => self.room.select(Tab::Boundary),
             "2" => self.room.select(Tab::Matrix),
             "3" => self.room.select(Tab::References),
-            "j" | "k" => self.room_step(if key == "j" { 1 } else { -1 }, cx),
-            "r" if self.room.tab != Tab::Directory => {
+            "j" | "k" => self.room_step(if key == "j" { 1 } else { -1 }, w, cx),
+            "r" if !self.room.browsing() => {
                 self.room.sets = sets::Lens::default();
                 if let Some(env) = &self.room.inventory {
-                    self.room.sets.bind(env, self.selected_scope);
+                    self.room.sets.bind(env, self.shown.scope);
                 }
             }
-            "n" if self.room.tab == Tab::Directory => self.edit_object(Operation::Child, w, cx),
-            "m" if self.room.tab == Tab::Directory => self.edit_object(Operation::Markdown, w, cx),
-            "a" if self.room.tab == Tab::Directory => self.room_add(w, cx),
-            "c" => self.choose_scope(self.selected_scope, Page::Chat, w, cx),
-            _ if self.room.tab != Tab::Directory => self.query_key(key, w, cx),
+            "n" if self.room.browsing() => self.edit_object(Operation::Child, w, cx),
+            "m" if self.room.browsing() => self.edit_object(Operation::Markdown, w, cx),
+            "a" if self.room.browsing() => self.room_add(w, cx),
+            "c" => self.choose_scope(self.shown.scope, Page::Chat, w, cx),
+            _ if !self.room.browsing() => self.query_key(key, w, cx),
             _ => return,
         }
         cx.notify();
@@ -232,7 +309,8 @@ impl Workbench {
             self.room.select(Tab::Matrix);
         }
     }
-    pub(super) fn scopes(&self, width: f32, height: f32, cx: &mut Context<Self>) -> Div {
+    pub(super) fn scopes(&mut self, width: f32, height: f32, cx: &mut Context<Self>) -> Div {
+        self.load_journal(cx);
         let mut tabs = row()
             .flex_none()
             .flex_wrap()
@@ -241,7 +319,8 @@ impl Workbench {
             .border_b_1()
             .border_color(rgb(colors().border));
         for (tab, id, label, icon_kind) in [
-            (Tab::Directory, 0, "工作环境", Icon::Scope),
+            (Tab::Directory, 0, "目录", Icon::Scope),
+            (Tab::Journal, 4, "手账", Icon::Edit),
             (Tab::Boundary, 1, "边界图", Icon::Multi),
             (Tab::Matrix, 2, "成员矩阵", Icon::List),
             (Tab::References, 3, "集合引用", Icon::Graph),
@@ -260,9 +339,10 @@ impl Workbench {
                 b = b.bg(rgb(colors().select));
             }
             tabs = tabs.child(b.on_click(cx.listener(move |a, _, w, cx| {
-                if a.room.editing() {
+                if a.room.editing() || a.sending {
                     return;
                 }
+                a.remember();
                 a.room.select(tab);
                 w.focus(&a.focus, cx);
                 cx.notify();
@@ -285,7 +365,7 @@ impl Workbench {
                 ),
             );
         };
-        if self.room.tab != Tab::Directory {
+        if !self.room.browsing() {
             tabs = tabs
                 .child(div().flex_1())
                 .child(self.trial_control(env, cx))
@@ -297,7 +377,7 @@ impl Workbench {
                 );
         }
         root = root.child(tabs);
-        if self.room.tab != Tab::Directory {
+        if !self.room.browsing() {
             return root.child(self.query_page(env, width, height, cx));
         }
         if let Some(editor) = &self.room.editor {
@@ -309,13 +389,7 @@ impl Workbench {
         if self.sending || self.room.editing() || self.nav.shift.is_some() {
             return;
         }
-        if self.page == Page::Scopes {
-            self.room.home();
-            self.selected_scope = self.shown.scope;
-            self.move_scope(0, cx);
-            return;
-        }
-        self.selected_scope = self.shown.scope;
+        self.picker_scope = self.shown.scope;
         self.scope_picker = true;
         self.completing = None;
         self.move_scope(0, cx);
@@ -338,10 +412,12 @@ impl Workbench {
             return;
         }
         self.dismiss_scopes(w, cx);
-        if id == self.shown.scope && self.page != Page::Scopes {
+        if id == self.shown.scope {
             return;
         }
-        let target = if self.page == Page::Chat {
+        let target = if self.page == Page::Scopes {
+            Page::Scopes
+        } else if self.page == Page::Chat {
             Page::Chat
         } else {
             Page::Board
@@ -349,7 +425,11 @@ impl Workbench {
         self.choose_scope(id, target, w, cx);
     }
     pub(super) fn manage_scopes(&mut self, w: &mut Window, cx: &mut Context<Self>) {
+        if self.room.editing() || self.sending {
+            return;
+        }
         self.scope_picker = false;
+        self.remember();
         self.room.home();
         self.navigate(Page::Scopes, w, cx);
     }
@@ -413,7 +493,12 @@ impl Workbench {
         let desk = &self.shown;
         let scope = &desk.scopes[index];
         let id = scope.id;
-        let selected = id == self.selected_scope;
+        let selected = id
+            == if self.scope_picker {
+                self.picker_scope
+            } else {
+                desk.scope
+            };
         // The server sends a pre-order traversal. Show only visible parents,
         // capping visual indentation so deeply nested names still fit.
         let mut parent = scope.home;
@@ -454,17 +539,15 @@ impl Workbench {
                 agenda::scope_dot(desk, id)
             })
             .child(div().flex_1().truncate().child(scope.name.clone()))
-            .on_click(cx.listener(move |app, e: &gpui_kit::ClickEvent, w, cx| {
+            .on_click(cx.listener(move |app, _: &gpui_kit::ClickEvent, w, cx| {
                 if app.scope_picker {
                     app.pick_scope(id, w, cx);
                     return;
                 }
-                app.room.home();
-                app.selected_scope = id;
-                if e.click_count() == 2 {
-                    app.choose_scope(id, Page::Chat, w, cx);
+                if app.room.editing() || app.sending {
+                    return;
                 }
-                cx.notify();
+                app.choose_scope(id, Page::Scopes, w, cx);
             }));
         if id == desk.scope {
             entry = entry.child(icon(Icon::Check, colors().sky));
@@ -525,7 +608,11 @@ impl Workbench {
                         .border_t_1()
                         .border_color(rgb(colors().border))
                         .child(mono("Enter").text_color(rgb(colors().sky)))
-                        .child(caption("进入会话"))
+                        .child(caption(if self.room.tab == Tab::Journal {
+                            "编辑"
+                        } else {
+                            "会话"
+                        }))
                         .child(div().flex_1())
                         .child(mono("Esc").text_color(rgb(colors().muted)))
                         .child(caption("返回")),
@@ -538,8 +625,12 @@ impl Workbench {
         };
         page = page.flex_1().child(tree);
 
-        if let Some(scope) = env.scopes.iter().find(|s| s.id == self.selected_scope) {
-            page = page.child(self.contents(scope, env, width, stacked, cx));
+        if let Some(scope) = env.scopes.iter().find(|s| s.id == self.shown.scope) {
+            page = page.child(if self.room.tab == Tab::Journal {
+                self.journal_view(env, stacked, cx)
+            } else {
+                self.contents(scope, env, width, stacked, cx)
+            });
         } else {
             page = page.child(caption("当前范围已不可见，请重新选择。").p_4());
         }

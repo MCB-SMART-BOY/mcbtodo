@@ -19,6 +19,11 @@ impl Workbench {
     }
 
     pub(super) fn can_close(&mut self, cx: &mut Context<Self>) -> bool {
+        if self.room.unsaved(cx) || (self.room.editing() && self.sending) {
+            self.error = Some("有未保存的修改。请先按 Ctrl ↵ 保存，或按 Esc 取消编辑。".into());
+            cx.notify();
+            return false;
+        }
         if let Some(live) = &mut self.live {
             live.quit_when_done = true;
             self.stop_reply(cx);
@@ -146,7 +151,7 @@ impl Workbench {
                             ..
                         }) => desk.select_plan(*id).map(|_| true),
                         Some(Submission {
-                            source: Source::Button,
+                            source: Source::Button | Source::Switch(Page::Board),
                             text,
                             ..
                         }) if text.starts_with("/day ") => {
@@ -243,6 +248,17 @@ impl Workbench {
                         } else {
                             let before = app.location();
                             destination = app.after_submit(&sent, &desk);
+                            // Keep the previous journal page intact until the
+                            // selected date has been accepted by the resident.
+                            if app.page == Page::Scopes && app.room.is_journal() {
+                                if sent.source == Source::Button && sent.text == "/day today" {
+                                    app.follow_today();
+                                } else if sent.source == Source::Switch(Page::Board)
+                                    && sent.text.starts_with("/day ")
+                                {
+                                    app.notice = app.nav.switch_view(Mode::Day, &mut desk);
+                                }
+                            }
                             let followed = follow_move
                                 && destination.is_none()
                                 && desk.view.date != app.shown.view.date;

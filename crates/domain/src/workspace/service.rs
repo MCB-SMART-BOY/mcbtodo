@@ -16,6 +16,12 @@ pub enum Command {
         timezone: String,
         date: NaiveDate,
     },
+    /// Actual transitions in the selected home, inclusive local dates.
+    Activity {
+        timezone: String,
+        start: NaiveDate,
+        through: NaiveDate,
+    },
     /// Local structural edits, attributed to the active Scope.
     Manage {
         request_id: Id,
@@ -99,6 +105,7 @@ pub enum Reply {
     Identity(Identity),
     ScopeNotes(Box<ScopeNotes>),
     Environment(Box<Environment>),
+    Activity(Box<Activity>),
     User(User),
     Users(Vec<User>),
     Session(SessionInfo),
@@ -142,8 +149,61 @@ pub struct DailyReview {
 #[serde(rename_all = "snake_case", deny_unknown_fields)]
 pub enum Management {
     Batch(Vec<super::Action>),
-    RenameScope { id: Id, name: String },
-    Unlink { id: Id },
+    /// One ordinary work item described by an existing Markdown resource.
+    FromResource {
+        resource: Id,
+        revision: Id,
+        title: String,
+        item: Id,
+    },
+    RenameScope {
+        id: Id,
+        name: String,
+    },
+    Unlink {
+        id: Id,
+    },
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Activity {
+    pub cursor: Cursor,
+    pub scope: Id,
+    /// Counts include the entire interval, even when the detail is capped.
+    pub completed: usize,
+    pub reopened: usize,
+    /// Latest transitions first, in durable commit order.
+    pub events: Vec<ActivityEvent>,
+    pub omitted: usize,
+    /// Owner only. Last edits in this home by commit, independent of the date
+    /// filter. The durable change journal has no wall clock for these edits.
+    pub recent: Vec<RecentEdit>,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct RecentEdit {
+    pub id: Id,
+    pub seq: u64,
+    pub kind: RecentKind,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum RecentKind {
+    WorkCreated,
+    WorkUpdated,
+    Markdown,
+    Resource,
+    Scope,
+}
+
+/// A batch can span multiple homes. Do not expose its ordinal or identities
+/// outside the work a reader is allowed to see.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ActivityEvent {
+    pub item: Id,
+    pub status: crate::WorkItemStatus,
+    pub at_micros: i64,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]

@@ -1076,3 +1076,4 @@ mod scoped_plans {
 }
 
 mod access;
+mod activity;

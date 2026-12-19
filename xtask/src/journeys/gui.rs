@@ -4,6 +4,7 @@ mod connect;
 pub(crate) use connect::connect;
 mod desktop;
 mod drag;
+mod journal;
 mod windows;
 
 use super::*;
@@ -278,9 +279,15 @@ fn visible_windows(ws: &Workspace, display: &str, pid: u32) -> Result<Vec<String
         .env("DISPLAY", display)
         .args(["search", "--onlyvisible", "--pid", &pid.to_string()])
         .output()?;
-    // xdotool also exits with 1 while the process has no mapped windows.
+    // While a surface is mapping/unmapping, the property can disappear
+    // between enumeration and the PID lookup. The outer poll rechecks it.
+    let diagnostic = String::from_utf8_lossy(&out.stderr);
     ensure!(
-        out.status.success() || (out.status.code() == Some(1) && out.stderr.is_empty()),
+        out.status.success()
+            || (out.status.code() == Some(1)
+                && diagnostic
+                    .lines()
+                    .all(|l| l.trim() == "XGetWindowProperty failed!")),
         "X window search failed: {}",
         String::from_utf8_lossy(&out.stderr)
     );
@@ -774,6 +781,14 @@ pub(crate) fn gui(bin_dir: &Path, gui_binary: &Path) -> Result<()> {
     )
     .context("GUI Scope directory and conversations")?;
     println!("GUI root, child, Markdown, set views and reopened conversations passed");
+    journal::run(
+        &Workspace::new(bin_dir, &scratch.path().join("journal"))?,
+        gui_binary,
+    )
+    .context("GUI Scope journal and linked work")?;
+    println!(
+        "GUI root and child journals, four time scales, Markdown revisions and linked work passed"
+    );
     desktop::decisions(
         &Workspace::new(bin_dir, &scratch.path().join("decisions"))?,
         gui_binary,

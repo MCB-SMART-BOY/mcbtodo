@@ -635,6 +635,9 @@ impl State {
     pub fn resources(&self) -> impl Iterator<Item = &Resource> {
         self.facts.resources.values()
     }
+    pub fn events(&self) -> impl DoubleEndedIterator<Item = &Event> {
+        self.facts.events.iter()
+    }
     pub fn members(&self) -> impl Iterator<Item = &Member> {
         self.facts.members.iter()
     }

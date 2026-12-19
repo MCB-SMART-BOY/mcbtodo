@@ -338,6 +338,22 @@ impl Store {
         Ok(page)
     }
 
+    /// Return a verified, contiguous suffix of this epoch in commit order.
+    /// The budget counts both change and receipt bytes. If the latest commit
+    /// exceeds it, return nothing instead of silently skipping that commit.
+    pub fn recent_changes(&self, limit: usize, budget: usize) -> Result<Changes> {
+        ensure!(
+            limit > 0 && (1..=CHANGE_PAGE_BYTES).contains(&budget),
+            "invalid history budget"
+        );
+        self.check()?;
+        let tx = self.db.unchecked_transaction()?;
+        let page = history::recent_changes(&tx, &self.head, self.epoch_start, limit, budget)?;
+        tx.commit()?;
+        self.check()?;
+        Ok(page)
+    }
+
     pub fn by_commit(&self, id: Id) -> Result<Option<Receipt>> {
         self.check()?;
         let row: Option<Vec<u8>> = self

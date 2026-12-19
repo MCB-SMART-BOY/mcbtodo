@@ -17,8 +17,10 @@ fn drag(win: &Window, from: (u32, u32), to: (u32, u32), cancel: bool) -> Result<
     // Cross GPUI's drag threshold on the source and let the preview paint.
     let before = win.frame()?;
     point((from.0 + 9, from.1))?;
+    win.transition(&before, "drag start")?;
+    let started = win.frame()?;
     point(to)?;
-    win.transition(&before, "drag preview")?;
+    win.transition(&started, "drag preview")?;
     if cancel {
         win.key("Escape")?;
     }

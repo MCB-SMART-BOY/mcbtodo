@@ -323,7 +323,7 @@ pub struct Workbench {
     page: Page,
     window_title: String,
     unsent: HashMap<Id, Unsent>,
-    selected_scope: Id,
+    picker_scope: Id,
     scope_picker: bool,
     review_picker: bool,
     room: ui::scopes::Room,
@@ -473,7 +473,7 @@ impl Workbench {
         }
         Self {
             unsent: HashMap::new(),
-            selected_scope: desk.scope,
+            picker_scope: desk.scope,
             scope_picker: false,
             review_picker: false,
             room: Default::default(),
@@ -568,7 +568,7 @@ impl Workbench {
             self.history.scroll_to_bottom();
         } else if page == Page::Scopes {
             window.focus(&self.focus, cx);
-            self.selected_scope = self.shown.scope;
+            self.picker_scope = self.shown.scope;
             self.move_scope(0, cx);
             self.refresh_room(window, cx);
         } else if self.form.is_some() {
@@ -596,11 +596,11 @@ impl Workbench {
         }
         let index = scopes
             .iter()
-            .position(|s| s.id == self.selected_scope)
+            .position(|s| s.id == self.picker_scope)
             .unwrap_or(0)
             .saturating_add_signed(by)
             .min(scopes.len() - 1);
-        self.selected_scope = scopes[index].id;
+        self.picker_scope = scopes[index].id;
         self.scope_scroll
             .scroll_to_item(index, ScrollStrategy::Nearest);
         cx.notify();

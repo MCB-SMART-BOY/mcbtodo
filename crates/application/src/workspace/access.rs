@@ -91,6 +91,7 @@ impl Resident {
             | Command::Resolve { .. }
             | Command::Board { .. }
             | Command::Environment { .. }
+            | Command::Activity { .. }
             | Command::Plan { .. }
             | Command::Scopes { .. }
             | Command::Receipt { .. } => Right::Read,

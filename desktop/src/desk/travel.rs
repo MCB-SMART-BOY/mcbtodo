@@ -14,7 +14,7 @@ pub(super) struct Location {
     date: Option<NaiveDate>,
     board: BoardPosition,
     chat_y: Point<Pixels>,
-    scope_cursor: Id,
+    room: Option<ui::scopes::Position>,
 }
 
 /// A Scope owns its current projection. Calendar date, selected plan, chat
@@ -186,7 +186,7 @@ impl Workbench {
             } else {
                 None
             },
-            scope_cursor: self.selected_scope,
+            room: (self.page == Page::Scopes).then(|| self.room.position()),
             chat_y: self.history.offset(),
         }
     }
@@ -333,9 +333,8 @@ impl Workbench {
             self.history = ScrollHandle::new();
             self.history.set_offset(to.chat_y);
         }
-        if self.page == Page::Scopes {
-            self.selected_scope = to.scope_cursor;
-            self.move_scope(0, cx);
+        if let Some(pos) = to.room {
+            self.room.restore(pos);
         }
         cx.notify();
     }
@@ -547,7 +546,7 @@ mod tests {
             date: desk.pinned_date(),
             board: BoardPosition::capture(&Navigation::default(), &desk, &ScrollHandle::new()),
             chat_y: Default::default(),
-            scope_cursor: desk.scope,
+            room: None,
         };
         desk.confirm = true;
         location.load(&mut desk).unwrap();

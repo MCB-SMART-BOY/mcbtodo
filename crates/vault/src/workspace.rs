@@ -332,6 +332,11 @@ impl Workspace {
         self.store.changes_since(base, limit)
     }
 
+    pub fn recent_changes(&self, limit: usize, budget: usize) -> Result<Changes> {
+        self.check()?;
+        self.store.recent_changes(limit, budget)
+    }
+
     pub fn snapshot(&self) -> Result<Snapshot> {
         self.check()?;
         Ok(self.state.snapshot(self.head().clone()))

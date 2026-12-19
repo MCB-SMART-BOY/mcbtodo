@@ -253,6 +253,19 @@ impl Resident {
                 let id = scope.unwrap_or(self.workspace.head().root);
                 Reply::Environment(Box::new(self.environment(id, timezone.parse()?, date)?))
             }
+            Command::Activity {
+                timezone,
+                start,
+                through,
+            } => {
+                let home = scope.unwrap_or(self.workspace.head().root);
+                Reply::Activity(Box::new(self.activity(
+                    home,
+                    timezone.parse()?,
+                    start,
+                    through,
+                )?))
+            }
             Command::Manage {
                 request_id,
                 base,
@@ -278,6 +291,43 @@ impl Resident {
                     }
                     Management::RenameScope { id, name } => vec![RenameScope { id, name }],
                     Management::Unlink { id } => vec![Unlink { id }],
+                    Management::FromResource {
+                        resource,
+                        revision,
+                        title,
+                        item,
+                    } => {
+                        let home = scope.unwrap_or(self.workspace.head().root);
+                        // A stale base can only replay an identical durable receipt.
+                        // Check current facts only for a fresh request, and include
+                        // the selected revision in the deterministic request identity.
+                        if &base == self.workspace.head() {
+                            ensure!(
+                                self.workspace
+                                    .current()?
+                                    .resource(resource)
+                                    .is_some_and(|doc| {
+                                        doc.home == home
+                                            && doc.media == "text/markdown"
+                                            && doc.revision == revision
+                                    }),
+                                "expected the current Markdown revision in this scope"
+                            );
+                        }
+                        vec![
+                            Add {
+                                id: item,
+                                home,
+                                title,
+                                requires: vec![],
+                            },
+                            Link {
+                                id: Id::new_v5(&item, revision.as_bytes()),
+                                item,
+                                resource,
+                            },
+                        ]
+                    }
                 };
                 Reply::Receipt(self.submit(&Request {
                     request_id,

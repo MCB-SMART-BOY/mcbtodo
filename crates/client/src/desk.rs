@@ -24,6 +24,7 @@ mod conversations;
 use conversations::Chats;
 pub use conversations::{Conversation, Tool};
 pub mod environment;
+pub mod journal;
 pub use batch::{place_block, shift_block};
 pub use environment::Environment;
 #[cfg(target_os = "linux")]
