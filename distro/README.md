@@ -53,6 +53,8 @@ cargo xtask publish-plan
 
 ### v0.3.0
 
+[源码提交](https://github.com/MCB-SMART-BOY/mcbtodo/tree/v0.3.0) 为 `78695e5`。自制源码 SHA-256 为 `00b14d0b2907b4be61b2906ceb83c261d1d1032a6868b7b8a36d3d52222dc396`。从 crates.io 安装三个程序包并用隔离的 HOME 验证了日常工作与多主体协作。[Arch 构建说明](aur/README.md#v030)给出配方与实测范围。
+
 本次包含[单根 SQLite 工作区](../docs/workspace-root.md)、[多客户端共享计划](../docs/workspace-desk.md)和 [Scope Shell](../docs/scope-shell.md)。用同一版本的 CLI、Daemon 和 Worker。构建使用 crates.io 的 Meros，无需相邻检出。
 
 切换前停止服务，保留完整原库和本机状态。已有 Markdown 库可按[原有日常路径](../docs/daily-loop.md)使用。单根需要新空目录，既不会自动导入 Markdown，也不能直接打开上一轮实验 SQLite 库。先在副本上核对工作和计划。出现问题时停止新服务，回到原版本和原始数据。保留新库及其 WAL，切勿将新旧数据库文件混用。
