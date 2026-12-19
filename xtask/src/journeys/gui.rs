@@ -280,10 +280,15 @@ fn single_root(ws: &Workspace, gui_binary: &Path) -> Result<()> {
     poll("partial selection", || {
         Ok(read()?["rows"][1]["selected"] == false)
     })?;
+    // The daemon can expose the new revision before the window has consumed
+    // the reply. Wait for both before editing the next row or asking for review.
+    win.title("会话 · 草案")?;
     send("/set 1 2026-12-19T13:00 14:00")?;
     poll("new time in draft", || {
         Ok(read()?["rows"][0]["edit"]["start"] == "2026-12-19T13:00")
-    })?;
+    })
+    .with_context(|| format!("expected updated time, got {:?}", read()))?;
+    win.title("会话 · 草案")?;
     send("/review")?;
     win.title("会话 · 待提交")?;
     win.key("ctrl+p")?;
