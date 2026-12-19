@@ -53,6 +53,31 @@ jobs:
       - name: Dry-run crates.io publication
         run: cargo publish --dry-run --workspace --exclude mcbtodo-xtask --locked --no-verify
 
+  source:
+    name: Prepare the AUR release source
+    if: startsWith(github.ref, 'refs/tags/v')
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          path: mcbtodo
+          persist-credentials: false
+          fetch-depth: 0
+      - name: Set up Rust
+        run: rustup toolchain install "$RUSTUP_TOOLCHAIN" --profile minimal
+      - name: Archive tagged source and verify checksums
+        run: |
+          cargo xtask source-archive --out-dir "$RUNNER_TEMP/mcbtodo-source"
+          cd "$RUNNER_TEMP/mcbtodo-source"
+          sha256sum -c ./*.sha256
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: mcbtodo-source
+          path: ${{ runner.temp }}/mcbtodo-source/
+          if-no-files-found: error
+          compression-level: 0
+
   binaries:
     name: Prepare Linux ${{ matrix.arch }} artifacts
     needs: package-validation

@@ -1,0 +1,8 @@
+[Desktop Entry]
+Type=Application
+Name=mcbtodo
+Comment=Task and workflow workspace
+Exec=mcbtodo-gui --setup
+TryExec=mcbtodo-gui
+Terminal=false
+Categories=Office;ProjectManagement;

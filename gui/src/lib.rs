@@ -5,6 +5,8 @@
 
 mod app;
 mod desk;
+mod setup;
+pub use setup::run_setup;
 mod palette;
 mod widgets;
 

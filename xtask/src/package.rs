@@ -321,6 +321,8 @@ pub(crate) fn source_archive(root: &Path, out: &Path) -> Result<()> {
             "apps",
             "crates",
             "xtask",
+            "gui",
+            "distro/desktop/mcbtodo.desktop",
         ])
         .stdout(Stdio::from(tar.reopen()?)))?;
     let pending = tempfile::NamedTempFile::new_in(out)?;
@@ -328,6 +330,30 @@ pub(crate) fn source_archive(root: &Path, out: &Path) -> Result<()> {
         .arg("-nc")
         .arg(tar.path())
         .stdout(Stdio::from(pending.reopen()?)))?;
+    // Check the release input before persisting the archive or its checksum.
+    let listed = Command::new("tar")
+        .args(["-tzf"])
+        .arg(pending.path())
+        .output()
+        .context("list source archive")?;
+    ensure!(
+        listed.status.success(),
+        "tar could not list the source archive"
+    );
+    let entries = std::str::from_utf8(&listed.stdout)?;
+    for path in [
+        "Cargo.lock",
+        "gui/Cargo.toml",
+        "gui/Cargo.lock",
+        "gui/src/setup.rs",
+        "distro/desktop/mcbtodo.desktop",
+    ] {
+        let expected = format!("mcbtodo-{version}/{path}");
+        ensure!(
+            entries.lines().any(|entry| entry == expected),
+            "source archive is missing {path}"
+        );
+    }
     let archive = out.join(format!("mcbtodo-{version}-source.tar.gz"));
     pending.persist(&archive)?;
     write_checksum(&archive)

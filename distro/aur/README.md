@@ -1,10 +1,12 @@
 # Arch Linux 的 mcbtodo 包
 
-[AUR 条目](https://aur.archlinux.org/packages/mcbtodo)使用相同版本 GitHub Release 附带的源码包。安装前核对 `/usr/bin/mcb` 是否由其他包占用，审阅 [PKGBUILD](PKGBUILD) 和 [.SRCINFO](.SRCINFO)。安装后运行 `mcb help today`，再[启动用户服务](../../deploy/systemd/README.md)。安装不会自动启用服务。
+[AUR 条目](https://aur.archlinux.org/packages/mcbtodo)使用相同版本 GitHub Release 附带的源码包。安装前核对 `/usr/bin/mcb` 是否由其他包占用，审阅 [PKGBUILD](PKGBUILD) 和 [.SRCINFO](.SRCINFO)。安装后运行 `mcb help today`，再[启动用户服务](../../deploy/systemd/README.md)。安装不会自动启用服务。0.3.0 的归档没有桌面程序；用下一版带 GUI 的归档打包后，可从应用菜单直接打开。
 
 | 路径 | 内容 |
 | --- | --- |
 | `/usr/bin/` | `mcb`、`mcbtodo`、`mcbtodo-daemon`、`mcbtodo-worker` |
+| `/usr/bin/mcbtodo-gui` | 桌面程序（0.3.0 之后的归档） |
+| `/usr/share/applications/mcbtodo.desktop` | 应用菜单入口（0.3.0 之后的归档） |
 | `/usr/lib/systemd/user/` | `mcbtodo-daemon.service` |
 | `/usr/share/licenses/mcbtodo/` | Apache-2.0 许可，0.3.0 起同时提供第三方声明 |
 
@@ -17,7 +19,9 @@ cargo xtask aur
 cargo xtask aur --build
 ```
 
-可用 `SRCDEST` 指向已核对的自制源码包目录，`PKGDEST` 和 `BUILDDIR` 分别指向检出之外的包输出与临时构建目录。这样可以在公开上传之前用完全相同的源码包演练构建。`mcbtodo-gui` 需从[完整源码](../../docs/gui-daily.md)另行构建。
+可用 `SRCDEST` 指向已核对的自制源码包目录，`PKGDEST` 和 `BUILDDIR` 分别指向检出之外的包输出与临时构建目录。这样可以在公开上传之前用完全相同的源码包演练构建。0.3.0 的配方仍可用，首次带桌面的包请使用新标签与新归档，不能覆盖旧资产。
+
+桌面包验收：在干净的 Arch 环境安装成品，从应用菜单打开 mcbtodo，确认全新用户可点按创建 SQLite 并进入工作台，不需要终端。重开应连到同一个根。再用旧 Markdown 的一次性副本验证保留原库的入口；已有其他根的常驻服务不应被隐式停止。原生 ARM64 Wayland 需要独立验收。
 
 更新时先核对[发布记录](../README.md#release-status)，再修改 `pkgver` 和对应 `mcbtodo-<version>-source.tar.gz` 的 SHA-256。在本目录运行 `makepkg --printsrcinfo > .SRCINFO`，回到仓库根目录复查。核对同名包、安装路径、SPDX 标识和许可文件，再使用 `namcap` 检查实际产物。Arch 的 `pkgctl license check` 使用 Arch Linux Contributors 的 0BSD 模板，仓库配方和辅助文件沿用项目 Apache-2.0。
 

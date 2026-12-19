@@ -1,5 +1,8 @@
 # 在桌面上安排和完成工作
 
+带桌面的 AUR 包可从应用菜单打开 mcbtodo（`mcbtodo-gui --setup`）。已有 SQLite 根时连接同一个工作区；没有时，确认创建才写入新库。已有非空旧目录时，setup 不覆盖它，可打开旧 Markdown 工作台或将新 SQLite 建在单独目录。若用户服务已服务另一个根，先结束该会话并按提示切换，setup 不会替你停止它。桌面入口需要桌面会话中的 systemd 用户服务。
+
+
 从源码打开单根 SQLite 时，用 `mcbtodo-gui --chat` 进入独立会话。`Ctrl+S` 切换范围，`Ctrl+P` 打开计划。建库、跨日、部分采纳和撤回见[工作台手册](workspace-desk.md)。设置 `MCB_SESSION` 可按独立 User 进入，输入 `/whoami` 核对范围。见 [Scope Shell](scope-shell.md)。下文其余功能针对 Markdown 工作区。
 
 Linux 桌面与 `mcb` 共用[默认工作区和 Daemon](daily-loop.md#准备默认工作区)。桌面程序在独立的 GPUI 工作区构建。使用最新 stable Rust，在仓库根目录运行。
