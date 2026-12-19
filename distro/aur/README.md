@@ -12,11 +12,11 @@
 
 **0.3.1 正式包。** 默认桌面入口需要 systemd 用户会话。第一次打开时核对保存位置再创建，已有 SQLite 根会尝试直接连接。从 Cargo 换到 AUR 后若桌面连不上工作区，先[检查用户服务和终端路径](../../deploy/systemd/README.md#从-cargo-切换到-aur)。安装包不会改写用户目录中的旧服务。
 
-**开发树，尚未发布。** 菜单固定启动 `/usr/bin/mcbtodo-gui --setup`，避免 PATH 中其他版本抢先启动。界面可按需连接常驻服务，或启动同目录的临时服务。更换工作区前，先退出旧窗口并停止原服务，再用 `mcbtodo-gui --choose` 选择工作区或备份。旧格式升级到新目录，原库保留。遇到问题用 `mcb doctor --json` 检查。当前配方仍下载所列发行版，在开发目录运行 `makepkg` 不会自动打包未发布改动。
+**0.4.1。** 菜单固定启动 `/usr/bin/mcbtodo-gui --setup`，避免 PATH 中其他版本抢先启动。界面可按需连接常驻服务，或启动同目录的临时服务。更换工作区前，先退出旧窗口并停止原服务，再用 `mcbtodo-gui --choose` 选择工作区或备份。旧格式升级到新目录，原库保留。遇到问题用 `mcb doctor --json` 检查。当前配方仍下载所列发行版，在开发目录运行 `makepkg` 不会自动打包未发布改动。
 
 ## Local checks
 
-精简桌面须同时具备通用界面字体与中文字形。开发配方指定 `noto-fonts` 和 `noto-fonts-cjk`。缺少前者时，即使已有中文字体，GPUI 也可能在首个窗口显示前报 `failed to resolve font '.SystemUIFont'`。已经安装的旧包可用 `pacman -Q noto-fonts noto-fonts-cjk` 检查。
+精简桌面须同时具备通用界面字体与中文字形。配方指定 `noto-fonts` 和 `noto-fonts-cjk`。缺少前者时，即使已有中文字体，GPUI 也可能在首个窗口显示前报 `failed to resolve font '.SystemUIFont'`。已经安装的旧包可用 `pacman -Q noto-fonts noto-fonts-cjk` 检查。
 
 从仓库根目录运行。静态检查需要 Arch 的 `makepkg`，核对脚本语法、元数据、配方版本与下载地址、SHA-256 格式以及开发树的菜单和服务启动路径。完整构建还需要 Cargo 和可获取的发布源码，此时 `makepkg` 对下载内容实际计算摘要。
 

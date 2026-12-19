@@ -1,6 +1,6 @@
 use super::*;
 
-pub(super) fn verify_first_run(smoke: &Smoke<'_>) -> Result<()> {
+pub(super) fn verify_markdown_init(smoke: &Smoke<'_>) -> Result<()> {
     let paths = smoke.paths();
     let config = paths.config_path();
     let workspace = paths.data_dir();

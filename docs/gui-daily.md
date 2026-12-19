@@ -1,6 +1,6 @@
 # 在桌面上安排和完成工作
 
-本页说明 [0.4.0](release-0.4.md) 的 Linux 桌面版。从旧单根升级先[转换到新目录](migration.md#升级旧-sqlite-工作区)。
+本页说明 [0.4.1](release-0.4.md) 的 Linux 桌面版。从旧单根升级先[转换到新目录](migration.md#升级旧-sqlite-工作区)。
 
 ## 工作台实拍
 

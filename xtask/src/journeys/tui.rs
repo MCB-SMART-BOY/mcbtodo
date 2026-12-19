@@ -389,7 +389,7 @@ fn scoped_chat(ws: &Workspace) -> Result<()> {
     Ok(())
 }
 
-pub(crate) fn tui(bin_dir: &Path) -> Result<()> {
+pub(crate) fn first_tui(bin_dir: &Path) -> Result<()> {
     let scratch = private_dir(Path::new("/tmp"))?;
     let first = Workspace::new(bin_dir, &scratch.path().join("first"))?;
     let mut terminal = open(&first, &[], 100, 28)?;
@@ -400,6 +400,12 @@ pub(crate) fn tui(bin_dir: &Path) -> Result<()> {
     ensure!(first.paths.vault_root().join(".mcb").is_dir());
     ensure!(!first.paths.config_path().exists());
     println!("TUI first launch passed");
+    Ok(())
+}
+
+pub(crate) fn tui(bin_dir: &Path) -> Result<()> {
+    first_tui(bin_dir)?;
+    let scratch = private_dir(Path::new("/tmp"))?;
     single_items(&Workspace::new(bin_dir, &scratch.path().join("single"))?)
         .context("SQLite TUI direct edits, conflicts and reconnect")?;
     println!("SQLite TUI single-item day and restart passed");

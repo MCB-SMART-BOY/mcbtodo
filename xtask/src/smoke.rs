@@ -135,6 +135,10 @@ pub(crate) fn run(root: &Path, bin_dir: &Path, sandbox: bool) -> Result<()> {
     let smoke = Smoke { bin_dir, home };
     let empty_path = temp.path().join("empty-path");
     fs::create_dir(&empty_path)?;
+    // The empty home now offers SQLite. Exercise that real first launch
+    // separately, then explicitly initialise the Markdown-only timer cases.
+    crate::journeys::first_tui(bin_dir)?;
+    smoke.cli(&["init"])?;
     let mut first_run = smoke.command("mcbtodo");
     first_run.env("PATH", &empty_path);
     drive_default_tui(
@@ -145,7 +149,7 @@ pub(crate) fn run(root: &Path, bin_dir: &Path, sandbox: bool) -> Result<()> {
             ("Timer failed", "q"),
         ],
     )?;
-    verify_first_run(&smoke)?;
+    verify_markdown_init(&smoke)?;
     verify_daily_edits(bin_dir, temp.path().join("daily"))?;
     let projects = smoke.paths().vault_root().join("projects");
     fs::create_dir(&projects)?;

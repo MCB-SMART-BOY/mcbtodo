@@ -1,6 +1,8 @@
-# mcbtodo 0.4.0
+# mcbtodo 0.4.1
 
 从根范围进入工作环境，管理子范围、工作、文档、文本资源和跨范围收录。在同一个工作台安排日程、处理依赖、审阅计划，再回到各个范围的对话继续工作。
+
+0.4.0 只用于发行预检。0.4.1 分别验收新建单根和已初始化的 Markdown 工作台。请使用 0.4.1 的同版程序。
 
 ## 升级前
 
@@ -17,6 +19,6 @@
 
 ## 发行范围
 
-[GitHub Release](https://github.com/MCB-SMART-BOY/mcbtodo/releases/tag/v0.4.0) 的 Linux x86_64 和 AArch64 归档提供四个终端程序。源码归档另含 GUI、桌面入口和锁文件。[AUR](https://aur.archlinux.org/packages/mcbtodo) 从该源码构建桌面版。[crates.io](https://crates.io/crates/mcbtodo/0.4.0) 的三个应用包安装终端程序。Nix 为仓库内配方。各渠道以对应页面显示的版本为准。
+[GitHub Release](https://github.com/MCB-SMART-BOY/mcbtodo/releases/tag/v0.4.1) 的 Linux x86_64 和 AArch64 归档提供四个终端程序。源码归档另含 GUI、桌面入口和锁文件。[AUR](https://aur.archlinux.org/packages/mcbtodo) 从该源码构建桌面版。[crates.io](https://crates.io/crates/mcbtodo/0.4.1) 的三个应用包安装终端程序。Nix 为仓库内配方。各渠道以对应页面显示的版本为准。
 
 本版支持 Linux 本机工作区。多机同步、跨设备聊天记录、任意二进制附件编辑、完整 Markdown 排版和自动执行工具均不在这次交付范围内。
