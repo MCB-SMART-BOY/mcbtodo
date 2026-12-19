@@ -88,10 +88,15 @@ fn shared_objects_change_home_independently_of_membership_and_survive_restart() 
     assert!(desk.read_resource(data, first).is_err());
     let mut other = open()?;
     other.manage(vec![put(doc, child, "text/markdown", "# 修订稿")])?;
+    assert!(desk.environment_if_current()?.is_none());
     assert!(desk.environment().is_err());
     let stale = || vec![put(doc, child, "text/markdown", "# 过期")];
     assert!(desk.manage(stale()).is_err());
     desk.refresh()?;
+    assert_eq!(
+        desk.environment_if_current()?.unwrap().cursor,
+        desk.view.cursor
+    );
     assert!(desk.manage_at(inventory.cursor, stale()).is_err());
     let base = desk.view.cursor.clone();
     assert!(

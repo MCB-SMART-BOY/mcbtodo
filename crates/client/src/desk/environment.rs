@@ -10,6 +10,13 @@ pub fn new_id() -> Id {
 impl Desk {
     /// One self-consistent metadata view. Bodies are read by exact revision.
     pub fn environment(&self) -> Result<Environment> {
+        self.environment_if_current()?
+            .context("工作区已更新，请刷新后重试")
+    }
+
+    /// A concurrent commit can reach the inventory before the board poll.
+    /// Return no inventory in that case. Never suppress a failed request.
+    pub fn environment_if_current(&self) -> Result<Option<Environment>> {
         let Reply::Environment(view) = self.call(Command::Environment {
             timezone: self.zone.name().to_owned(),
             date: self.view.date,
@@ -17,11 +24,18 @@ impl Desk {
         else {
             bail!("expected scope environment")
         };
+        let shown = &self.view.cursor;
+        if view.cursor.seq > shown.seq
+            && view.cursor.root == shown.root
+            && view.cursor.epoch == shown.epoch
+        {
+            return Ok(None);
+        }
         ensure!(
-            view.cursor == self.view.cursor,
-            "工作区已更新，请刷新后重试"
+            view.cursor == *shown && view.date == self.view.date,
+            "工作区版本或日期不一致，请重新打开"
         );
-        Ok(*view)
+        Ok(Some(*view))
     }
 
     pub fn read_resource(&self, id: Id, revision: Id) -> Result<String> {

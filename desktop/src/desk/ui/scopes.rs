@@ -69,6 +69,14 @@ pub(in crate::desk) struct Room {
     jump: Option<(Id, Id, bool)>,
 }
 impl Room {
+    // A Scope read can finish after Escape has returned to the board.
+    // Its reply, including an error, belongs only to the requesting views.
+    fn accepts_load(&self, ticket: u64, scope: Id, page: Page, mode: Mode) -> bool {
+        ticket == self.load
+            && self.observed_scope == Some(scope)
+            && (page == Page::Scopes
+                || (matches!(page, Page::Board | Page::Review) && mode == Mode::Canvas))
+    }
     pub(in crate::desk::ui) fn visible_env(&self, desk: &Desk) -> Option<&Environment> {
         self.inventory.as_ref().filter(|env| {
             self.observed_scope == Some(desk.scope)
@@ -197,13 +205,18 @@ impl Workbench {
         let ticket = self.room.load;
         let desk = self.shown.clone();
         cx.spawn(async move |this, cx| {
-            let result = cx.background_spawn(async move { desk.environment() }).await;
+            let result = cx
+                .background_spawn(async move { desk.environment_if_current() })
+                .await;
             let _ = this.update(cx, |app, cx| {
-                if ticket != app.room.load || app.room.observed_scope != Some(app.shown.scope) {
+                if !app
+                    .room
+                    .accepts_load(ticket, app.shown.scope, app.page, app.nav.mode)
+                {
                     return;
                 }
                 match result {
-                    Ok(env)
+                    Ok(Some(env))
                         if env.cursor == app.shown.view.cursor
                             && env.date == app.shown.view.date =>
                     {
@@ -601,4 +614,21 @@ impl Workbench {
         .w_full()
         .flex_1()
     }
+}
+
+#[test]
+fn leaving_scope_view_discards_late_replies_before_they_mask_a_draft() {
+    let scope = Id::from_u128(1);
+    let room = Room {
+        observed_scope: Some(scope),
+        load: 3,
+        ..Room::default()
+    };
+    assert!(room.accepts_load(3, scope, Page::Scopes, Mode::Day));
+    assert!(!room.accepts_load(3, scope, Page::Board, Mode::Day));
+    assert!(!room.accepts_load(3, scope, Page::Chat, Mode::Canvas));
+    assert!(!room.accepts_load(3, Id::from_u128(2), Page::Scopes, Mode::Day));
+    assert!(!room.accepts_load(2, scope, Page::Scopes, Mode::Day));
+    assert!(room.accepts_load(3, scope, Page::Board, Mode::Canvas));
+    assert!(room.accepts_load(3, scope, Page::Review, Mode::Canvas));
 }
