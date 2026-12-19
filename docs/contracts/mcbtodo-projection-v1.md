@@ -261,7 +261,7 @@ CLI 错误输出包含诊断码；例如 `mcbtodo: dangling_ref: ...`。
 ## 11. 机器可读文件、样例与向量
 
 - JSON Schema：`docs/contracts/schema/manifest-v1.schema.json`、`docs/contracts/schema/record-v1.schema.json`
-- 完整样例（由 `tests/fixtures/projection-vault` 导出）：`docs/contracts/examples/complete-snapshot/`
+- 完整样例（由 `tests/fixtures/projection-vault` 导出）：`docs/contracts/vectors/valid/complete-snapshot/`
 - 一致性向量：`docs/contracts/vectors/`（说明见 `docs/contracts/vectors/README.md`），包含合法样例与重复 UUID、悬空引用、未知版本、未知 kind、摘要不一致等非法样例
 - 测试夹具 Vault：`tests/fixtures/projection-vault/`
 

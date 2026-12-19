@@ -77,12 +77,12 @@ fn cli_initializes_and_exports_the_complete_fixture_snapshot() {
     assert!(stdout.contains("Snapshot ID: sha256:"));
     assert_eq!(
         fs::read(snapshot.join("manifest.json")).unwrap(),
-        fs::read(repo_root().join("docs/contracts/examples/complete-snapshot/manifest.json"))
+        fs::read(repo_root().join("docs/contracts/vectors/valid/complete-snapshot/manifest.json"))
             .unwrap()
     );
     assert_eq!(
         fs::read(snapshot.join("records.ndjson")).unwrap(),
-        fs::read(repo_root().join("docs/contracts/examples/complete-snapshot/records.ndjson"))
+        fs::read(repo_root().join("docs/contracts/vectors/valid/complete-snapshot/records.ndjson"))
             .unwrap()
     );
 }

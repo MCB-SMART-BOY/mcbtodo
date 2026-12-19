@@ -640,7 +640,6 @@ fn semantic_validate(snapshot: &Path) -> Result<(), &'static str> {
 fn valid_example_and_vectors_pass_json_schema_and_contract_validation() {
     let root = contracts_root();
     let snapshots = [
-        root.join("examples/complete-snapshot"),
         root.join("vectors/valid/complete-snapshot"),
         root.join("vectors/valid/empty-snapshot"),
     ];
@@ -650,14 +649,6 @@ fn valid_example_and_vectors_pass_json_schema_and_contract_validation() {
         semantic_validate(&snapshot)
             .unwrap_or_else(|code| panic!("{} failed contract: {code}", snapshot.display()));
     }
-    assert_eq!(
-        fs::read(root.join("examples/complete-snapshot/manifest.json")).unwrap(),
-        fs::read(root.join("vectors/valid/complete-snapshot/manifest.json")).unwrap()
-    );
-    assert_eq!(
-        fs::read(root.join("examples/complete-snapshot/records.ndjson")).unwrap(),
-        fs::read(root.join("vectors/valid/complete-snapshot/records.ndjson")).unwrap()
-    );
 }
 
 #[test]
@@ -697,7 +688,7 @@ fn json_schema_rejects_unknown_envelope_fields_and_bad_uuid_formats() {
         serde_json::from_slice(&fs::read(schema_root.join("record-v1.schema.json")).unwrap())
             .unwrap();
     let manifest: Value = serde_json::from_slice(
-        &fs::read(contracts_root().join("examples/complete-snapshot/manifest.json")).unwrap(),
+        &fs::read(contracts_root().join("vectors/valid/complete-snapshot/manifest.json")).unwrap(),
     )
     .unwrap();
 
@@ -721,7 +712,7 @@ fn json_schema_rejects_unknown_envelope_fields_and_bad_uuid_formats() {
     );
 
     let first_record: Value = serde_json::from_str(
-        fs::read_to_string(contracts_root().join("examples/complete-snapshot/records.ndjson"))
+        fs::read_to_string(contracts_root().join("vectors/valid/complete-snapshot/records.ndjson"))
             .unwrap()
             .lines()
             .next()

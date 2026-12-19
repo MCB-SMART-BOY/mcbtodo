@@ -34,7 +34,7 @@ fn fixture_vault() -> PathBuf {
 }
 
 fn example_snapshot() -> Snapshot {
-    read_snapshot_dir(&repo_root().join("docs/contracts/examples/complete-snapshot")).unwrap()
+    read_snapshot_dir(&repo_root().join("docs/contracts/vectors/valid/complete-snapshot")).unwrap()
 }
 
 fn records_bytes(snapshot: &Snapshot) -> Vec<u8> {
