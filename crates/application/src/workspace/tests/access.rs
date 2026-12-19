@@ -5,6 +5,8 @@ use mcbtodo_domain::{
     workspace::access::{Admin, Caller, Right},
 };
 
+mod plan_proof;
+
 fn named(ticket: Id) -> Caller {
     Caller {
         session: Some((ticket, "1".repeat(64))),
