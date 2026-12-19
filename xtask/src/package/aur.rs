@@ -140,11 +140,7 @@ fn pin(source: &Path, binary: &Path, assets: &Path) -> Result<()> {
     let arm = desktop_asset(assets, ARCHES[1])?;
     let mut recipes = Vec::new();
     for dir in [source, binary] {
-        let mut file = dir.join("PKGBUILD");
-        if !file.try_exists()? && dir == binary {
-            file = dir.join("PKGBUILD.in");
-        }
-        let recipe = fs::read_to_string(file)?;
+        let recipe = fs::read_to_string(dir.join("PKGBUILD"))?;
         let mut updated = String::new();
         for line in recipe.lines() {
             let line = match line.split_once('=').map(|(k, _)| k) {

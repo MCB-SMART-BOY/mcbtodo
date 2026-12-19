@@ -74,6 +74,8 @@ platform.buildRustPackage {
     install -Dm644 \
       "${source}/apps/mcbtodo-daemon/assets/mcbtodo-daemon.service" \
       "$out/lib/systemd/user/mcbtodo-daemon.service"
+    substituteInPlace "$out/lib/systemd/user/mcbtodo-daemon.service" \
+      --replace-fail '/usr/bin/mcbtodo-daemon' "$out/bin/mcbtodo-daemon"
   '';
 
   meta = {

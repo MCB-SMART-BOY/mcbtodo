@@ -55,6 +55,14 @@ cargo xtask publish-plan
 
 ## Release status
 
+### v0.5.0
+
+[下载和升级说明](../docs/release-0.5.md)列出各系统可用的功能。[发行源码](https://github.com/MCB-SMART-BOY/mcbtodo/releases/download/v0.5.0/mcbtodo-0.5.0-source.tar.gz)来自 [`a3b7568`](https://github.com/MCB-SMART-BOY/mcbtodo/commit/a3b756839587ed2be497db3d7467a4e54e2e985f)，SHA-256 为 `351dbcb8606bffb7bf851e43a266b8614a5902dde7c88abd98401ef79558ffb1`。桌面归档分别固定在[预编译包配方](aur-bin/PKGBUILD)。[标签构建](https://github.com/MCB-SMART-BOY/mcbtodo/actions/runs/50539105365)和[同一提交的测试](https://github.com/MCB-SMART-BOY/mcbtodo/actions/runs/50539022719)可逐平台查看。
+
+ARM64 在 Ubuntu 24.04.5、Debian 13 和 Fedora 44 容器中分别安装正式 DEB 或 RPM。三套环境均通过日常工作和 11 组 X11 桌面场景。五个程序、服务、菜单和许可文件与同架构桌面归档一致。此次验证未覆盖原生 Wayland 或整机重启。
+
+只用 Linux 终端时可按上面的 Cargo 命令安装。17 个公开包已核对 crates.io 索引和归档摘要。从注册表全新安装后，已用四个程序验证跨日、重启、重试、撤销、备份恢复、TUI、MCP、Scope 授权和撤权。Codex、OpenCode 验证用本机客户端和本地回放的模型应答。
+
 ### v0.4.1
 
 [Scope 工作环境与持久对话](../docs/release-0.4.md)使用 [`b4268b2`](https://github.com/MCB-SMART-BOY/mcbtodo/commit/b4268b2a6a3b6b6fc1903a79bcbab496ad56f516) 的源码。自制源码 SHA-256 为 `bf43c58fc2d69f7ee2ae50bf686afdc75bb044d7ceb7d94ccc16a45804b5faef`。旧版单根 SQLite 用户请保留原件，按[一次性升级](../docs/migration.md#升级旧-sqlite-工作区)转换至新目录。0.4.0 仅为预检标签。
