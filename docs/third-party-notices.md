@@ -8,18 +8,18 @@ own code and documentation remain under Apache-2.0 as stated in the root
 ## Desktop workspace
 
 The [GUI manifest](../desktop/Cargo.toml) uses [gpui-kit](https://github.com/longbridge/gpui-kit)
-0.11.0 (Apache-2.0) and its bundled assets. The [GUI lockfile](../desktop/Cargo.lock)
-is independent of the headless workspace. The Arch desktop build embeds
-Lucide icons via `gpui-kit-assets` 0.11.0 (Lucide 1.43.0). The complete
+1.0.0 (Apache-2.0) and its bundled assets. The [GUI lockfile](../desktop/Cargo.lock)
+is independent of the headless workspace. The Linux desktop build embeds
+Lucide icons via `gpui-kit-assets` 1.0.0 (Lucide 1.43.0). The complete
 upstream ISC and Feather MIT notices are reproduced below. The unmodified
 [option-ext 0.2.0 source](https://crates.io/crates/option-ext/0.2.0) is
 available under [MPL 2.0](https://www.mozilla.org/MPL/2.0/).
 
 ## Local model discovery
 
-The client uses the Apache-2.0 option for `ureq` 3.5.1,
-`ureq-proto` 0.7.1, `utf8-zero` 0.8.1, `percent-encoding` 2.3.2,
-`http` 1.5.0 and `httparse` 1.10.1. The MIT license for
+The client uses the Apache-2.0 option for `ureq` 3.6.0,
+`ureq-proto` 0.7.2, `utf8-zero` 0.8.1, `percent-encoding` 2.3.2,
+`http` 1.6.0 and `httparse` 1.10.1. The MIT license for
 [bytes 1.12.2](https://crates.io/crates/bytes/1.12.2) follows.
 
 ```text
@@ -52,10 +52,10 @@ DEALINGS IN THE SOFTWARE.
 
 ## Vault parse cache
 
-The Vault uses [blake3](https://github.com/BLAKE3-team/BLAKE3) 1.8.7 for
+The Vault uses [blake3](https://github.com/BLAKE3-team/BLAKE3) 1.8.9 for
 content fingerprints and keyed authentication. The newly resolved dependencies
-include [constant_time_eq](https://github.com/cesarb/constant_time_eq) 0.4.2
-and [cpufeatures](https://github.com/RustCrypto/utils) 0.3.1. This workspace
+include [constant_time_eq](https://github.com/cesarb/constant_time_eq) 0.6.2
+and [cpufeatures](https://github.com/RustCrypto/utils) 0.3.2. This workspace
 uses the Apache-2.0 option for all three. The release archive carries the
 license text at `usr/share/licenses/mcbtodo/LICENSE`.
 
@@ -96,7 +96,7 @@ archive carries the Apache-2.0 text at `usr/share/licenses/mcbtodo/LICENSE`.
 Review the exact Meros revision and any updated notices when preparing a
 release. See [Meros release inputs](licensing.md#meros-release-inputs).
 
-## Icon notices from gpui-kit-assets 0.11.0
+## Icon notices from gpui-kit-assets 1.0.0
 
 ```text
 ISC License

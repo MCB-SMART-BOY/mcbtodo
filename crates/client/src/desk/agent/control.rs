@@ -1,10 +1,7 @@
 //! Shared by a foreground window and its single in-flight background turn.
 use super::Desk;
 use anyhow::{Result, ensure};
-use std::sync::{
-    Arc, Mutex,
-    atomic::{AtomicU64, Ordering},
-};
+use std::sync::{Arc, Mutex};
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct AgentApproval {
@@ -48,6 +45,7 @@ impl Control {
     }
     #[cfg(target_os = "linux")]
     pub(super) fn ask(&self, name: &str, detail: &str) -> Result<()> {
+        use std::sync::atomic::{AtomicU64, Ordering};
         static NEXT: AtomicU64 = AtomicU64::new(1);
         let mut state = self.0.lock().expect("turn");
         ensure!(

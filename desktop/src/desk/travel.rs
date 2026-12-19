@@ -354,24 +354,27 @@ impl Workbench {
         };
         let origin = cx.weak_entity();
         cx.defer(move |cx| {
-            let result = crate::windows::open(cx, move |w, cx| {
-                let mut app = Workbench::new(desk, opening, w, cx);
-                app.notice = position.restore(&mut app.nav, &mut app.shown, &app.week_scroll);
-                app.nav.clear_marks();
-                if let Some(session) = app.session.as_mut() {
-                    session.focus = app.shown.focus;
-                }
-                if app.nav.mode == Mode::Canvas && !opening.chat {
-                    app.refresh_room(w, cx);
-                }
-                app
-            });
-            if let Err(error) = result {
-                let _ = origin.update(cx, |app, cx| {
-                    app.error = Some(format!("无法打开新窗口 · {error}"));
-                    cx.notify();
-                });
-            }
+            crate::windows::open(
+                cx,
+                move |w, cx| {
+                    let mut app = Workbench::new(desk, opening, w, cx);
+                    app.notice = position.restore(&mut app.nav, &mut app.shown, &app.week_scroll);
+                    app.nav.clear_marks();
+                    if let Some(session) = app.session.as_mut() {
+                        session.focus = app.shown.focus;
+                    }
+                    if app.nav.mode == Mode::Canvas && !opening.chat {
+                        app.refresh_room(w, cx);
+                    }
+                    app
+                },
+                move |error, cx| {
+                    let _ = origin.update(cx, |app, cx| {
+                        app.error = Some(format!("无法打开新窗口 · {error}"));
+                        cx.notify();
+                    });
+                },
+            );
         });
     }
 }
