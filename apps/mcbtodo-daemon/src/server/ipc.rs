@@ -2,9 +2,13 @@
 //! one active observation. Only the daemon loop mutates subscriber state.
 use super::*;
 use crate::runtime::views::Reply;
-use crate::runtime::views::{Query, Read, Write, WriteResult};
+#[cfg(feature = "meros-graph")]
+use crate::runtime::views::{Query, Read};
+use crate::runtime::views::{Write, WriteResult};
 use connection::Responder;
-use std::{collections::VecDeque, sync::Arc};
+use std::collections::VecDeque;
+#[cfg(feature = "meros-graph")]
+use std::sync::Arc;
 #[cfg(feature = "meros-graph")]
 use {
     mcbtodo_application::meros_graph::{CommandTicket, DailyRequest, DailyTicket, ViewTicket},
@@ -51,6 +55,14 @@ pub(super) enum Pending {
         timezone: Tz,
         ticket: CommandTicket<mcbtodo_protocol::DoneReceipt>,
     },
+    Projection {
+        // Only a small, identical window may join. Never retain arbitrary
+        // user query payloads in the scheduling key.
+        calendar: Option<(DateSpan, Tz)>,
+        timezone: Tz,
+        verify: bool,
+        ticket: mcbtodo_application::meros_graph::ReadTicket<Response>,
+    },
     Daily {
         request: DailyRequest,
         timezone: Tz,
@@ -74,6 +86,28 @@ impl Pending {
     fn matching_timezone(&self, candidate: &Request) -> Option<Tz> {
         match (self, candidate) {
             (Self::Read { query, .. }, _) if query.matches(candidate) => Some(query.timezone),
+            (
+                Self::Projection {
+                    calendar: Some((window, zone)),
+                    timezone,
+                    ..
+                },
+                Request::Calendar {
+                    start,
+                    through,
+                    timezone: requested,
+                }
+                | Request::CalendarStream {
+                    start,
+                    through,
+                    timezone: requested,
+                },
+            ) if *start == window.start()
+                && *through == window.through()
+                && requested == zone.name() =>
+            {
+                Some(*timezone)
+            }
             (
                 Self::Daily {
                     request, timezone, ..
@@ -108,10 +142,10 @@ impl Pending {
 struct Flight {
     job: Pending,
     readers: Vec<Responder>,
+    sealed: bool,
 }
 
 pub(super) struct Ipc {
-    query_cache: Arc<QueryCache>,
     lanes: Vec<Connection>,
     queue: VecDeque<(Request, Responder)>,
     #[cfg(feature = "meros-graph")]
@@ -121,9 +155,8 @@ pub(super) struct Ipc {
 }
 
 impl Ipc {
-    pub(super) fn new(query_cache: Arc<QueryCache>) -> Result<Self> {
+    pub(super) fn new() -> Result<Self> {
         Ok(Self {
-            query_cache,
             lanes: vec![],
             queue: VecDeque::new(),
             #[cfg(feature = "meros-graph")]
@@ -196,15 +229,13 @@ impl Ipc {
         if accepting {
             while self.lanes.len() < MAX_CLIENTS {
                 match endpoint.listener.accept() {
-                    Ok((stream, _)) => {
-                        match Connection::start(stream, Arc::clone(&self.query_cache)) {
-                            Ok(connection) => self.lanes.push(connection),
-                            Err(error) => {
-                                eprintln!("mcbtodo-daemon: starting local connection: {error}");
-                                break;
-                            }
+                    Ok((stream, _)) => match Connection::start(stream) {
+                        Ok(connection) => self.lanes.push(connection),
+                        Err(error) => {
+                            eprintln!("mcbtodo-daemon: starting local connection: {error}");
+                            break;
                         }
-                    }
+                    },
                     Err(err) if err.kind() == io::ErrorKind::WouldBlock => break,
                     Err(err) if err.kind() == io::ErrorKind::Interrupted => continue,
                     Err(err) => return Err(err).context("accepting daemon connection"),
@@ -258,6 +289,7 @@ impl Server {
                     self.ipc.flight = Some(Flight {
                         job,
                         readers: vec![peer],
+                        sealed: false,
                     });
                     self.complete_flight();
                 }
@@ -274,18 +306,24 @@ impl Server {
         };
         let waker = Waker::from(self.ipc.signal.clone());
         let mut cx = TaskContext::from_waker(&waker);
-        if let Some((request, _)) = self.ipc.queue.front()
-            && let Some(timezone) = flight.job.matching_timezone(request)
-            && self.runtime.can_join(timezone)
+        if !flight.sealed
+            && let Some((request, _)) = self.ipc.queue.front()
         {
-            while self
-                .ipc
-                .queue
-                .front()
-                .is_some_and(|(candidate, _)| flight.job.matching_timezone(candidate).is_some())
+            if let Some(timezone) = flight.job.matching_timezone(request)
+                && self.runtime.can_join(timezone)
             {
-                flight.readers.push(self.ipc.queue.pop_front().unwrap().1);
+                while self
+                    .ipc
+                    .queue
+                    .front()
+                    .is_some_and(|(candidate, _)| flight.job.matching_timezone(candidate).is_some())
+                {
+                    flight.readers.push(self.ipc.queue.pop_front().unwrap().1);
+                }
             }
+            // A shared watcher may become quiet when the owner consumes an
+            // edit. A follower already refused at that barrier must stay out.
+            flight.sealed = !self.ipc.queue.is_empty();
         }
         let response = match &mut flight.job {
             Pending::Planning {
@@ -347,6 +385,22 @@ impl Server {
                 };
                 self.runtime.finish_views(*query, *verify, result)
             }
+            Pending::Projection {
+                timezone,
+                verify,
+                ticket,
+                ..
+            } => {
+                let Poll::Ready(result) = Pin::new(ticket).poll(&mut cx) else {
+                    return;
+                };
+                Reply::One(self.runtime.finish_query(
+                    *timezone,
+                    *verify,
+                    result,
+                    std::convert::identity,
+                ))
+            }
             Pending::Daily {
                 timezone,
                 verify,
@@ -372,13 +426,6 @@ impl Server {
                 return;
             }
         };
-        if matches!(
-            &response,
-            Reply::One(Response::Done(_) | Response::DoneBatch(_) | Response::Edited(_))
-        ) || matches!(&response, Reply::One(Response::Planning(mcbtodo_domain::planning::PlanResponse::Plan(plan))) if plan.status != mcbtodo_domain::planning::PlanStatus::Draft)
-        {
-            self.workspace.invalidate_query_cache();
-        }
         let mut readers = self.ipc.flight.take().unwrap().readers;
         let first = readers.pop().unwrap();
         if readers.is_empty() {
@@ -468,6 +515,24 @@ impl Server {
                 code: ErrorCode::ServiceUnavailable,
                 message: "Daily queries require a Meros-enabled mcbtodo-daemon".into(),
             }),
+            request @ (Request::Calendar { .. }
+            | Request::CalendarStream { .. }
+            | Request::QueryWorkItems { .. }
+            | Request::WorkItemEvidence { .. }
+            | Request::WorkItemHistory { .. }
+            | Request::Outline { .. }
+            | Request::Inbox
+            | Request::DeadlineContext { .. }
+            | Request::DocumentSource { .. }
+            | Request::PreviewWorkUnitDependencyChange { .. }) => {
+                match projection::Projection::prepare(request) {
+                    Ok(query) => self.project(query),
+                    Err(error) => Dispatch::one(Response::Error {
+                        code: ErrorCode::InvalidRequest,
+                        message: error.to_string(),
+                    }),
+                }
+            }
             Request::Views {
                 start,
                 through,
@@ -483,35 +548,45 @@ impl Server {
                         });
                     }
                 };
-                let query = Query {
-                    timezone,
-                    window,
-                    base,
-                };
-                match self.runtime.begin_views(query) {
-                    Read::Ready(reply) => {
-                        #[cfg(feature = "meros-graph")]
-                        if let Reply::Shared(_) = &reply {
-                            // These callers were all queued before the cache was
-                            // validated. Reuse that single check up to a barrier.
-                            while self
-                                .ipc
-                                .queue
-                                .front()
-                                .is_some_and(|(r, _)| query.matches(r))
-                            {
-                                self.ipc.queue.pop_front().unwrap().1.send(reply.clone());
+                #[cfg(not(feature = "meros-graph"))]
+                let _ = base;
+                #[cfg(feature = "meros-graph")]
+                if self.runtime.work_unit_graph.is_some()
+                    && self
+                        .runtime
+                        .paths()
+                        .load_config()
+                        .is_ok_and(|cfg| cfg.timezone == timezone)
+                {
+                    let query = Query {
+                        timezone,
+                        window,
+                        base,
+                    };
+                    return match self.runtime.begin_views(query) {
+                        Read::Ready(reply) => {
+                            if let Reply::Shared(_) = &reply {
+                                // These callers were all queued before the cache was
+                                // validated. Reuse that single check up to a barrier.
+                                while self
+                                    .ipc
+                                    .queue
+                                    .front()
+                                    .is_some_and(|(r, _)| query.matches(r))
+                                {
+                                    self.ipc.queue.pop_front().unwrap().1.send(reply.clone());
+                                }
                             }
+                            Dispatch::Now(reply)
                         }
-                        Dispatch::Now(reply)
-                    }
-                    #[cfg(feature = "meros-graph")]
-                    Read::Pending(ticket, verify) => Dispatch::Later(Pending::Read {
-                        query,
-                        verify,
-                        ticket,
-                    }),
+                        Read::Pending(ticket, verify) => Dispatch::Later(Pending::Read {
+                            query,
+                            verify,
+                            ticket,
+                        }),
+                    };
                 }
+                self.project(projection::Projection::Combined(window, timezone))
             }
             Request::CreateWorkItem {
                 item_id,
@@ -754,6 +829,42 @@ impl Server {
             req => Dispatch::one(self.reply_now(req)),
         }
     }
+    fn project(&mut self, query: projection::Projection) -> Dispatch {
+        #[cfg(feature = "meros-graph")]
+        if self.runtime.work_unit_graph.is_some() {
+            let calendar = query.window();
+            return match self.runtime.begin_projection(move |mut read| match query {
+                projection::Projection::Calendar(window, zone) => {
+                    projection::calendar_response(read.calendar(window, zone))
+                }
+                other => other.evaluate(read.vault()),
+            }) {
+                Ok((timezone, verify, ticket)) => Dispatch::Later(Pending::Projection {
+                    calendar,
+                    timezone,
+                    verify,
+                    ticket,
+                }),
+                Err(error) => Dispatch::one(self.runtime.failed_view(error)),
+            };
+        }
+        let mode = self.runtime.read_capture();
+        Dispatch::one(match self.runtime.observe_fallback(mode) {
+            Ok(vault) => query.evaluate(&vault),
+            Err(error) => {
+                let busy = error
+                    .downcast_ref::<mcbtodo_vault::projection::ProjectionError>()
+                    .is_some_and(|e| crate::runtime::views::busy(Some(e.code())));
+                let response = self.runtime.failed_view(error);
+                if busy {
+                    crate::runtime::views::conflict()
+                } else {
+                    response
+                }
+            }
+        })
+    }
+
     fn create_in_vault(
         &mut self,
         label: &'static str,
@@ -784,11 +895,7 @@ impl Server {
                 });
             }
         };
-        let cache = self.workspace.query_cache();
-        let reply = move |result| {
-            cache.invalidate();
-            write_reply(result, label, id, written)
-        };
+        let reply = move |result| write_reply(result, label, id, written);
         match self.runtime.begin_write(timezone, create) {
             Write::Ready(result) => Dispatch::one(reply(result)),
             #[cfg(feature = "meros-graph")]

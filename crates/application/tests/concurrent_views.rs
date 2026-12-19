@@ -406,7 +406,8 @@ fn one_publication_serves_five_readers_and_rejects_stale_writes() -> Result<()> 
     ));
     let published = plan.wait()??;
     assert_eq!(published.plan.documents.len(), 2);
-    assert_eq!(published.plan.timings.graph_builds, 1);
+    assert_eq!(published.plan.timings.graph_builds, 0);
+    assert!(published.plan.timings.edge_edits > 0);
     let delta = published.views.as_ref().unwrap();
     assert_eq!((delta.base, delta.version), (base, replay.version));
     assert_eq!(delta.outline, replay.outline);
@@ -981,5 +982,144 @@ fn a_still_blocked_unit_reports_only_its_remaining_prerequisites() -> Result<()>
             prerequisite_ids: vec![remaining]
         })
     );
+    Ok(())
+}
+
+#[test]
+fn shared_blockers_withdraw_only_after_the_last_edge_and_cancel_between_reads() -> Result<()> {
+    let p = Partition::new(1, 3)?;
+    let root = p.root.path();
+    let target = SHARED;
+    let other = Id::from_u128(1002);
+    let commands = p.service.commands(root, UTC);
+    let mut revision = Vault::load(root, UTC)?.revision(target).unwrap().clone();
+    let first = p.read(None)?;
+    let mut version = first.version;
+    let mut write = |deps| -> Result<()> {
+        revision = commands
+            .set_work_unit_dependencies(target, deps, revision.clone())?
+            .revision;
+        Ok(())
+    };
+    use mcbtodo_application::meros_graph::DailyRequest;
+    use mcbtodo_domain::{DailyQuery, DailyResult};
+    for (deps, changed_edges, flips) in [
+        (vec![p.prerequisite, other], 2, 1),
+        (vec![p.prerequisite], 1, 0),
+        (vec![other], 2, 0),
+        (vec![], 1, 1),
+    ] {
+        write(deps.clone())?;
+        let delta = p.read(Some(version))?;
+        assert_eq!(delta.base, Some(version));
+        assert_eq!(delta.timings.blocked_rechecks, flips);
+        assert_eq!(delta.timings.trusted_edges, Some(changed_edges));
+        assert_eq!(delta.graph.len(), changed_edges + 1);
+        let row = &delta
+            .graph
+            .iter()
+            .find(|(_, node)| node.id == target)
+            .unwrap()
+            .1;
+        assert_eq!(row.blocked, !deps.is_empty());
+        assert_eq!(row.prerequisites, deps);
+        let replay = p.read(Some(version))?;
+        assert_eq!(replay.graph, delta.graph);
+        assert_eq!(replay.version, delta.version);
+        assert_eq!(replay.timings.store_commit, None);
+        version = delta.version;
+        let page = p
+            .service
+            .submit_daily(
+                root,
+                UTC,
+                CaptureMode::Verify,
+                DailyRequest {
+                    query: DailyQuery::WhyIds {
+                        target: target.to_string(),
+                    },
+                    limit: 100,
+                    offset: 0,
+                    version: None,
+                },
+                None,
+                None,
+            )?
+            .wait()??
+            .page?;
+        assert_eq!(page.data, DailyResult::WhyIds { target, ids: deps });
+    }
+    // Two committed publications, one final observation. Do not transiently
+    // block target or manufacture a new relation or store revision.
+    write(vec![p.prerequisite])?;
+    write(vec![])?;
+    let delta = p.read(Some(version))?;
+    assert_eq!(delta.timings.publications, 2);
+    assert_eq!(delta.timings.trusted_edges, Some(0));
+    assert_eq!(delta.timings.store_commit, None);
+    assert!(delta.graph.is_empty() && delta.graph_state.is_empty());
+    let stale = p.read(Some(first.version))?;
+    p.check_reset(&stale)?;
+    Ok(())
+}
+
+#[cfg(unix)]
+#[test]
+fn dropped_runtime_reply_can_be_retried_across_owner_restart() -> Result<()> {
+    use mcbtodo_application::workspace::Workspace;
+    use mcbtodo_domain::workspace::{Action, Request};
+    let tmp = tempfile::tempdir()?;
+    let mut db = Workspace::create(tmp.path(), "Research")?;
+    let home = db.head().root;
+    let ids = [Id::from_u128(42), Id::from_u128(43), Id::from_u128(44)];
+    db.submit(&Request {
+        base: db.head().clone(),
+        request_id: Id::new_v4(),
+        actions: (0..3)
+            .map(|i| Action::Add {
+                id: ids[i],
+                home,
+                title: format!("Work {i}"),
+                requires: if i > 0 { vec![ids[i - 1]] } else { vec![] },
+            })
+            .collect(),
+    })?;
+    let request = Request {
+        base: db.head().clone(),
+        request_id: Id::new_v4(),
+        actions: vec![Action::Done {
+            items: vec![ids[1], ids[0], ids[1]],
+        }],
+    };
+    let owner = mcbtodo_application::workspace::serve(db, 2)?;
+    let lost = request.clone();
+    drop(owner.submit(move |db| db.submit(&lost))?);
+    owner.shutdown()?;
+    let db = Workspace::open(tmp.path())?;
+    let expected = db.receipt(request.request_id)?.unwrap();
+    assert_eq!(expected.completed, ids[..2]);
+    assert_eq!(expected.unlocked, ids[2..]);
+    assert_eq!(expected.cursor.seq, 2);
+    let owner = mcbtodo_application::workspace::serve(db, 2)?;
+    let retry = request.clone();
+    let a = owner.submit(move |db| db.submit(&retry))?;
+    let b = owner.submit(move |db| db.submit(&request))?;
+    assert_eq!(a.wait()??, expected);
+    assert_eq!(b.wait()??, expected);
+    let undo = Request {
+        base: expected.cursor,
+        request_id: Id::new_v4(),
+        actions: vec![Action::Undo {
+            commit: expected.commit.unwrap(),
+        }],
+    };
+    assert_eq!(
+        owner.execute(move |db| db.submit(&undo))??.reopened,
+        [ids[1], ids[0]]
+    );
+    owner.shutdown()?;
+    let image = Workspace::open(tmp.path())?.snapshot()?;
+    assert_eq!(image.cursor.seq, 3);
+    assert_eq!(image.events.len(), 4);
     Ok(())
 }

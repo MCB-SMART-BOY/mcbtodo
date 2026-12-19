@@ -1,5 +1,7 @@
 # Phase 8 offline WorkItem exchange
 
+> 此为历史记录，文中命令和原始文件对应[当时的目录](https://github.com/MCB-SMART-BOY/mcbtodo/tree/a839eff68a6ab2be8ecad1d21e32675549d347a5/evidence/phase8-logical-sync)。当前复测见[工程手册](../../docs/engineering.md)。
+
 Acceptance date 2026-11-30. Base `a8b8daccddfd01dbecfb62b02d9cf7f45c6acd6f`.
 The checks ran in the isolated worktree on Linux AArch64 with Rust 1.100.0
 and temporary synthetic Vaults. Build jobs were limited to two. The logs
@@ -22,14 +24,14 @@ cargo xtask smoke --bin-dir target/debug --sandbox
 The focused tests print the real CLI argv, exit status, stdout byte length
 and SHA-256, and before/after file inventories. The failure checks invoke the
 Vault implementation in a subprocess of the test executable and exit from
-its publication checkpoints. [Focused acceptance log](acceptance.log)
+its publication checkpoints. [Focused acceptance log](https://github.com/MCB-SMART-BOY/mcbtodo/blob/a839eff68a6ab2be8ecad1d21e32675549d347a5/evidence/phase8-logical-sync/acceptance.log)
 
 The workspace gate log contains the agent registry check, the workspace
 format, lint and test checks, and example Vault validation.
-[Workspace gate log](workspace-check.log)
+[Workspace gate log](https://github.com/MCB-SMART-BOY/mcbtodo/blob/a839eff68a6ab2be8ecad1d21e32675549d347a5/evidence/phase8-logical-sync/workspace-check.log)
 
 The workspace binary build and the sandbox smoke test both exited 0.
-[Sandbox smoke log](sandbox-smoke.log)
+[Sandbox smoke log](https://github.com/MCB-SMART-BOY/mcbtodo/blob/a839eff68a6ab2be8ecad1d21e32675549d347a5/evidence/phase8-logical-sync/sandbox-smoke.log)
 
 ## Observed
 

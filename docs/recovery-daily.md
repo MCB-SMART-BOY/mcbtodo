@@ -15,13 +15,13 @@
 | 提示版本、修订或凭据过期 | 重新查询，保留外部改动，按现有内容重新预览。翻页用 `version`，写工作用 `revision`，批准某次预览用 `proof` |
 | 返回 `projection_updated=false` | 保存已成功，重新查询读视图。别为刷新页面重复提交 |
 
-## 仍有待恢复的多文件写入
+## 仍有待恢复的写入
 
 1. 暂停外部编辑，保留整个 Vault（含隐藏文件、暂存、事件库）和本机 `~/.mcbtodo/state/` 的副本。**不要删除 `.mcbtodo-plan.pending`**。
-2. 保持原库、时区、版本和私有状态不变，先让服务在重启时恢复。它会继续已持久化的决定。若提示仍有未决批次，先查冲突文件及报错。发现既不同于原版也不同于目标版的人工编辑、缺少私有决定、暂存损坏或事件尾部异常时，停止自动重试，保留各版并核对备份。
+2. 保持原库、时区、版本和私有状态不变，日计划可在重启时自动继续已有的私有决定。单项或批量完成、多文档计划需要手动检查并执行恢复。若提示仍有未决批次，先查冲突文件及报错。发现既不同于原版也不同于目标版的人工编辑、缺少私有决定、暂存损坏或事件尾部异常时，停止自动重试，保留各版并核对备份。
 3. 确认冲突已解决，且仍有待恢复决定时，在原工作区执行 `mcb vault recover-plan`。随后运行 `mcb validate`，再按上表核实工作、事件或计划。恢复成功后要反悔，按该操作支持的撤回方式另行处理。
 
-单项撤回材料在 `~/.mcbtodo/state/daily-undo/`，共享计划在 `~/.mcbtodo/state/day-plans/`。这些目录含原文，不能当缓存删除。内置备份不包含这两处历史，也不包含 `saved-views.toml`、`codex.toml` 和 `keymap.toml`。若要迁移，先看[存储与同步](storage-and-sync.md)。原生 WorkItem 的批量编辑可能只完成前几项，按[逐项回执](workitem-query.md#批量操作结构移动与恢复)处理。
+单项撤回材料在 `~/.mcbtodo/state/daily-undo/`，共享计划在 `~/.mcbtodo/state/day-plans/`。这些目录含原文，不能当缓存删除。开发版备份会选取默认库已完成核对的历史。0.2.3 的备份缺少这些记录。换机步骤见[迁移与恢复](migration.md)。原生 WorkItem 的批量编辑可能只完成前几项，按[逐项回执](workitem-query.md#批量操作结构移动与恢复)处理。
 
 ## 日常 CLI 退出码
 
@@ -112,7 +112,7 @@ Linux AArch64，Rust 1.100.1 release。单项目、单任务、二叉依赖树�
 
 ### 进程内分解
 
-[应用测量](../crates/application/tests/runtime_workload.rs)以两个 release 实现交替运行 6 轮，固定 CPU 16、17。首次取每轮第一个样本，热查询每轮再测 64 次，宽图每轮再测 7 次。表中为最近秩 p50，4,096 单元。第一轮查找的成本与已建好索引后的单条结果分开统计。
+[应用测量](../crates/application/benches/runtime/workloads.rs)以两个 release 实现交替运行 6 轮，固定 CPU 16、17。首次取每轮第一个样本，热查询每轮再测 64 次，宽图每轮再测 7 次。表中为最近秩 p50，4,096 单元。第一轮查找的成本与已建好索引后的单条结果分开统计。
 
 | 阶段 | 初版 | 优化后 | 原因 |
 | --- | ---: | ---: | --- |
@@ -149,9 +149,10 @@ Linux AArch64，Rust 1.100.1 release。单项目、单任务、二叉依赖树�
 ```sh
 cargo test --locked -p mcbtodo-vault --lib session::recovery
 cargo test --locked -p mcbtodo --test daily
-MCB_RECOVERY_SIZES=128,1024,10000 MCB_RECOVERY_ROUNDS=6 taskset -c 15-19 cargo test -p mcbtodo-vault --release --locked --lib -- session::recovery::restart_cost --ignored --nocapture
-MCB_RECOVERY_SIZES=100000 MCB_RECOVERY_ROUNDS=2 taskset -c 15-19 cargo test -p mcbtodo-vault --release --locked --lib -- session::recovery::restart_cost --ignored --nocapture
-taskset -c 16,17 cargo test --release --locked -p mcbtodo-application --test runtime_workload daily_ -- --ignored --test-threads=1 --nocapture
+MCB_RECOVERY_SIZES=128,1024,10000 MCB_RECOVERY_ROUNDS=6 taskset -c 15-19 cargo xtask bench recovery
+MCB_RECOVERY_SIZES=100000 MCB_RECOVERY_ROUNDS=2 taskset -c 15-19 cargo xtask bench recovery
+taskset -c 16,17 cargo xtask bench daily
+taskset -c 16,17 cargo xtask bench fan-in
 cargo build --release --locked -p mcbtodo-daemon --bin mcbtodo-daemon --example daily_queries -p mcbtodo --bin mcb
 taskset -c 15-19 target/release/examples/daily_queries target/release/mcbtodo-daemon target/release/mcb 128,1024,10000 16
 ```

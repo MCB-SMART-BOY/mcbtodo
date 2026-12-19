@@ -1,5 +1,7 @@
 # Phase 4 候选验收样本
 
+> 此为历史记录，文中命令和原始文件对应[当时的目录](https://github.com/MCB-SMART-BOY/mcbtodo/tree/a839eff68a6ab2be8ecad1d21e32675549d347a5/evidence/phase4-time-management-preflight)。当前复测见[工程手册](../../docs/engineering.md)。
+
 每个样本从独立的合成 Vault 或事务快照开始。时区固定为 `America/New_York`，表中的时间以本地时刻表示，显式 `Z` 和 offset 按原值使用。除非注明日期型，区间均为半开 `[start,end)`。测试向候选的公开入口传入固定 ID、时间和 revision，涉及并发时在同一提交入口设置 barrier 或暂停点。以下排序、补跑和冲突策略是为了固定样本输入而选定的候选策略。现有验证见报告及日志。
 
 ## 独立 TimeBlock 与 Availability · `task_14875a16b2e3`

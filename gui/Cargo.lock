@@ -4137,7 +4137,7 @@ dependencies = [
 
 [[package]]
 name = "mcbtodo-application"
-version = "0.2.3"
+version = "0.3.0"
 dependencies = [
  "anyhow",
  "chrono",
@@ -4157,7 +4157,7 @@ dependencies = [
 
 [[package]]
 name = "mcbtodo-client"
-version = "0.2.3"
+version = "0.3.0"
 dependencies = [
  "anyhow",
  "chrono",
@@ -4168,6 +4168,7 @@ dependencies = [
  "mcbtodo-protocol",
  "mcbtodo-vault",
  "mcbtodo-workflow",
+ "rustix",
  "serde",
  "serde_json",
  "tempfile",
@@ -4176,10 +4177,11 @@ dependencies = [
 
 [[package]]
 name = "mcbtodo-domain"
-version = "0.2.3"
+version = "0.3.0"
 dependencies = [
  "chrono",
  "chrono-tz",
+ "meros-dag",
  "serde",
  "thiserror 2.0.21",
  "uuid",
@@ -4187,7 +4189,7 @@ dependencies = [
 
 [[package]]
 name = "mcbtodo-gui"
-version = "0.2.3"
+version = "0.3.0"
 dependencies = [
  "anyhow",
  "chrono",
@@ -4202,7 +4204,7 @@ dependencies = [
 
 [[package]]
 name = "mcbtodo-platform"
-version = "0.2.3"
+version = "0.3.0"
 dependencies = [
  "anyhow",
  "chrono-tz",
@@ -4216,7 +4218,7 @@ dependencies = [
 
 [[package]]
 name = "mcbtodo-ports"
-version = "0.2.3"
+version = "0.3.0"
 dependencies = [
  "anyhow",
  "chrono",
@@ -4231,22 +4233,25 @@ dependencies = [
 
 [[package]]
 name = "mcbtodo-protocol"
-version = "0.2.3"
+version = "0.3.0"
 dependencies = [
  "chrono",
+ "hex",
  "mcbtodo-domain",
  "mcbtodo-platform",
  "mcbtodo-ports",
  "mcbtodo-workflow",
+ "rustix",
  "serde",
  "serde_json",
+ "sha2 0.11.2",
  "thiserror 2.0.21",
  "uuid",
 ]
 
 [[package]]
 name = "mcbtodo-storage-sqlite"
-version = "0.2.3"
+version = "0.3.0"
 dependencies = [
  "anyhow",
  "chrono",
@@ -4267,7 +4272,7 @@ dependencies = [
 
 [[package]]
 name = "mcbtodo-vault"
-version = "0.2.3"
+version = "0.3.0"
 dependencies = [
  "anyhow",
  "blake3",
@@ -4275,6 +4280,7 @@ dependencies = [
  "chrono-tz",
  "hex",
  "mcbtodo-domain",
+ "mcbtodo-platform",
  "mcbtodo-storage-sqlite",
  "rustix",
  "serde",
@@ -4287,7 +4293,7 @@ dependencies = [
 
 [[package]]
 name = "mcbtodo-workflow"
-version = "0.2.3"
+version = "0.3.0"
 dependencies = [
  "chrono",
  "chrono-tz",
@@ -4333,6 +4339,12 @@ checksum = "488016bfae457b036d996092f6cb448677611ce4449e970ceaf42695203f218a"
 dependencies = [
  "autocfg",
 ]
+
+[[package]]
+name = "meros-dag"
+version = "0.1.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "9821e3ef0649541b2223c7b90eaf483c91b8281c2eb53a2e0cfb5091be651e69"
 
 [[package]]
 name = "mime"

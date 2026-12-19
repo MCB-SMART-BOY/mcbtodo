@@ -2,7 +2,7 @@
   lib,
   rustPlatform,
   src,
-  version,
+  version ? (builtins.fromTOML (builtins.readFile (src + "/Cargo.toml"))).workspace.package.version,
 }:
 let
   source = lib.cleanSourceWith {
@@ -24,6 +24,8 @@ let
         "Cargo.lock"
         "LICENSE"
         "README.md"
+        "docs"
+        "docs/third-party-notices.md"
       ]
       || builtins.any (
         directory:
@@ -46,7 +48,7 @@ rustPlatform.buildRustPackage {
     "--bin=mcbtodo-worker"
   ];
 
-  # The full acceptance suite is run by cargo xtask check in CI. Several tests
+  # The full acceptance suite is run by cargo xtask ci. Several tests
   # exercise host-installed Linux sandbox and script-runner tools.
   doCheck = false;
 
@@ -54,6 +56,8 @@ rustPlatform.buildRustPackage {
     test -x "$out/bin/mcb"
     install -Dm644 "${source}/LICENSE" \
       "$out/share/licenses/mcbtodo/LICENSE"
+    install -Dm644 "${source}/docs/third-party-notices.md" \
+      "$out/share/licenses/mcbtodo/third-party-notices.md"
     install -Dm644 \
       "${source}/apps/mcbtodo-daemon/assets/mcbtodo-daemon.service" \
       "$out/lib/systemd/user/mcbtodo-daemon.service"

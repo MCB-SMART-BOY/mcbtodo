@@ -1,5 +1,7 @@
 # Native WorkItem cross-project dependency acceptance
 
+> 此为历史记录，文中命令和原始文件对应[当时的目录](https://github.com/MCB-SMART-BOY/mcbtodo/tree/a839eff68a6ab2be8ecad1d21e32675549d347a5/evidence/native-workitem-dependencies)。当前复测见[工程手册](../../docs/engineering.md)。
+
 Run on November 25, 2026, on Linux AArch64 with Rust 1.100.0, Bun 1.4.5
 and tmux. The local candidate directly descends from preview commit
 `4564b3fcce355eda628cc8157779ef7463ba498f`, whose parent is

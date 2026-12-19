@@ -120,6 +120,11 @@ fn inspect(paths: &WorkspacePaths, location: VaultLocation) -> Report {
         inspect_private_dir("cache", &paths.cache_dir(), true),
         daemon,
     ];
+    let hold = paths.automation_hold_path();
+    if !matches!(fs::symlink_metadata(&hold), Err(e) if e.kind() == io::ErrorKind::NotFound) {
+        checks.push(Check::new("automation", Status::Warning, &hold,
+            "Automation paused after restore. Review pending work and permissions, then stop the daemon and run mcb resume-automation --confirm."));
+    }
     let agents = agent_discovery::Discovery::inspect(paths);
     #[cfg(target_os = "linux")]
     let agents = check_agent_installations(paths, agents);

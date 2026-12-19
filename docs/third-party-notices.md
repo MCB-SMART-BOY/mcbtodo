@@ -24,20 +24,20 @@ license text at `usr/share/licenses/mcbtodo/LICENSE`.
 
 ## Meros WorkUnit graph and runtime
 
-`mcbtodo-meros-adapter` is the only workspace package that depends directly
-on [Meros](https://github.com/MCB-SMART-BOY/meros). It uses the `meros`
-facade and its `runtime` feature. The application exposes the adapter through
-`meros-graph`, enabled by default for the CLI and Daemon.
+[Meros](https://github.com/MCB-SMART-BOY/meros) provides two entry points.
+`mcbtodo-domain` uses the standalone `meros-dag` library in every build.
+`mcbtodo-meros-adapter` uses the `meros` facade with `runtime`. The application
+exposes the adapter through `meros-graph`, enabled by default for the CLI and Daemon.
 
-The following packages were resolved from crates.io
-on 2026-12-18. All declare
+The following packages are resolved from crates.io by Cargo.lock. All declare
 `MIT OR Apache-2.0`. mcbtodo uses the **Apache-2.0** option.
 
 | Package | Version |
 | --- | --- |
-| `meros` | 0.3.0 |
-| `meros-core` | 0.4.0 |
-| `meros-codec` | 0.3.0 |
+| `meros` | 0.3.1 |
+| `meros-dag` | 0.1.0 |
+| `meros-core` | 0.4.1 |
+| `meros-codec` | 0.3.1 |
 | `meros-codec-csr` | 0.2.0 |
 | `meros-derivation` | 0.3.0 |
 | `meros-derivation-transitive` | 0.3.0 |
@@ -45,11 +45,11 @@ on 2026-12-18. All declare
 | `meros-provenance` | 0.1.0 |
 | `meros-query` | 0.3.0 |
 | `meros-query-indexed` | 0.3.0 |
-| `meros-relation` | 0.3.0 |
+| `meros-relation` | 0.3.1 |
 | `meros-schema` | 0.2.1 |
 | `meros-scope` | 0.4.1 |
 | `meros-store` | 0.4.0 |
-| `meros-store-memory` | 0.4.0 |
+| `meros-store-memory` | 0.4.1 |
 | `meros-transaction` | 0.3.0 |
 | `meros-types` | 0.2.1 |
 

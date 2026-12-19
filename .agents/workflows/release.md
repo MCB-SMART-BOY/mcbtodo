@@ -1,66 +1,12 @@
-# Release Preparation Workflow
+# 发布准备
 
-This workflow prepares and verifies release inputs. It does not publish
-packages or create a public GitHub Release. The project license is Apache-2.0;
-see the root `LICENSE`.
+确认版本、目标平台、源码提交和许可证。按[贡献流程](contribution.md)核对第三方来源与通知，检查标签对应的源码、样例、夹具和归档不含个人数据。核对根与 GUI 的锁文件从 crates.io 解析已发布的 Meros 模块，运行依赖边界测试。CI 和独立解包构建均不得依赖其他仓库的本地检出或补丁。
 
-Resolve Meros via crates.io with the runtime feature. Verify the locked workspace and extracted packages without a sibling checkout.
+发行说明列出破坏性变更、实际可读输入、切换条件、恢复与尚未覆盖的场景。试验结果与设计目标另列。若新增持久格式，须用发行产物验证一次性转换与拒绝路径。
 
-1. Confirm the intended version, release scope, target platforms, and package
-   set. Publishable packages use the `mcbtodo-` prefix, with `mcbtodo` as the
-   CLI package name. Exclude repository-only `mcbtodo-xtask` from crates.io
-   publication. Match CI and release-preparation evidence to the exact commit
-   identified by the release tag.
-2. Follow `.agents/workflows/contribution.md` and
-   `docs/licensing.md` to review externally sourced material for
-   license compatibility, attribution, and notice obligations. Exclude
-   unresolved or incompatible third-party material. Review the tagged tree
-   for public disclosure because GitHub uses it to generate automatic source
-   archives. Review both the user examples and regression fixtures. Keep
-   personal Vault data, credentials, local configuration, backups, and runtime
-   state out of the tag and all artifacts.
-3. Run `cargo xtask check`, example Vault validation,
-   `cargo package --workspace --exclude mcbtodo-xtask --locked`,
-   `cargo xtask verify-crate-packages`,
-   and `cargo publish --dry-run --workspace --locked --no-verify`.
-   The workspace `cargo package` command compiles each extracted crate,
-   resolving unpublished workspace dependencies from Cargo's temporary
-   registry. On a developer machine, use a fresh `CARGO_TARGET_DIR` for that
-   command to keep old packages with the same version out of verification.
-   The dry-run checks the publication path without uploading. A first-release
-   dry-run of a single dependent crate may require its dependencies to be
-   available on crates.io. After authorized dependency releases, rerun
-   isolated dry-runs for dependents.
-4. Inspect every publishable package with
-   `cargo package --list --locked --package <crate-name>` and inspect the
-   generated `.crate` archive from the release checkout. Confirm accurate
-   descriptions, canonical repository metadata, required build inputs,
-   Apache-2.0 license text, third-party notices, and the absence of local
-   data. Examples and shared Vault fixtures sit outside the publishable Cargo members.
-   Review additions within `apps/` and `crates/` for unintended inputs.
-5. Inspect the custom source tarball produced by
-   `distro/release/create-source-archive.sh` and both CI-built Linux binary
-   archives. Verify the source tarball's tagged inputs and the binary
-   archives' architecture labels, four executables, and systemd user unit.
-   Check SHA-256 sidecars and compare the included `LICENSE` files with the
-   tagged repository copy. Review sandbox smoke results for the extracted
-   binaries. For a local sandbox smoke test, extract into a private directory
-   under the user's home. The test builds a plugin alongside the binaries
-   and rejects group or world writable ancestors such as `/tmp`.
-   System installation and long-term reliability require
-   separate evidence.
-6. Check AUR and upstream Nix recipes against the exact custom source asset
-   from the matching GitHub Release before submitting changes. Review the
-   source pin and hash, package build, and installed file list. Static AUR
-   checks and Nix evaluation provide narrower evidence than a package build.
-7. Obtain maintainer approval before any non-dry-run `cargo publish`,
-   public GitHub Release creation, or public asset upload. For an approved
-   crates.io release, publish in dependency order so each dependent crate
-   can resolve the already-published versions.
-8. Record the release tag and commit, commands, package versions, artifact
-   checksums, test evidence, and remaining blockers. Record publication
-   separately using the exact registry version or uploaded release asset.
-   Record downstream submissions and upstream acceptance as separate events.
+1. 从干净、准确的发行检出运行 `cargo xtask ci`。依据[发行说明](../../distro/README.md)检查包清单、必要输入、元数据、LICENSE 与通知。`cargo xtask verify-crate-packages` 验证待发布 crate 的发布约束。
+2. Linux 上运行 `cargo xtask release-check --sandbox`，核对解包后的四个程序、架构、systemd 单元、校验和及实际运行结果。按需执行 `cargo xtask source-archive`。记录源码包所用的准确标签。
+3. 用 `cargo xtask publish-plan` 查看 Cargo 依赖顺序。中途核对可用 `cargo xtask publish-plan --from NAME`。排除仓库自用的 xtask。预演时注明哪些依赖尚未公开。
+4. 用 `cargo xtask aur` 检查配方，具备环境时用 `cargo xtask aur --build` 构建。核对 AUR 与 Nix 使用的准确源码资产和摘要。
 
-Do not invent an author or repository URL to make packaging appear complete.
-A successful dry-run is not approval to publish.
+各项检查均不授予上传权限。已有明确授权时才用 `cargo publish --locked -p NAME` 发布对应包。GitHub Release、资产上传、AUR 与上游各自核对授权和最终可见结果，报告已公开版本与失败项。

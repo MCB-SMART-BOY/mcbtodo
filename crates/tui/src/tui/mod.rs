@@ -6,11 +6,11 @@ mod daemon_views;
 mod daily;
 mod deadline;
 mod deadline_io;
+#[cfg(unix)]
+mod desk;
 mod graph;
 mod inspector;
 mod keymap;
-#[cfg(all(test, target_os = "linux"))]
-mod latency_bench;
 mod picker;
 mod proposal_review;
 mod registry;
@@ -34,7 +34,14 @@ mod workbench;
 mod workflow;
 mod workspace;
 
+#[cfg(unix)]
+pub use desk::run_workspace;
 pub use session::{TuiStart, repair_config, run};
+
+/// Check an optional keymap without initializing a terminal.
+pub fn validate_keymap(paths: &mcbtodo_platform::WorkspacePaths) -> anyhow::Result<()> {
+    keymap::Keymap::load_config(paths).map(drop)
+}
 
 use std::{
     cell::RefCell,
@@ -2545,7 +2552,13 @@ impl State {
         let Workspace::Daemon { timezone, views } = vault else {
             return false;
         };
-        let target = projection.uses_calendar().then(|| {
+        // These full-screen panels own their rows. Keep invalidating the
+        // underlying calendar on changes, but request it only on return.
+        let covered = matches!(
+            self.overlay.under_command(),
+            Overlay::Workbench(_) | Overlay::Resume(_) | Overlay::Daily(_)
+        );
+        let target = (projection.uses_calendar() && !covered).then(|| {
             (
                 calendar::window(projection, self.day, self.selected_range()),
                 *timezone,

@@ -1,5 +1,7 @@
 # Persistent Saved Views verification
 
+> 此为历史记录，文中命令和原始文件对应[当时的目录](https://github.com/MCB-SMART-BOY/mcbtodo/tree/a839eff68a6ab2be8ecad1d21e32675549d347a5/evidence/workitem-saved-views)。当前复测见[工程手册](../../docs/engineering.md)。
+
 November 27, 2026. Linux AArch64, Rust and Cargo 1.100.0.
 Base commit `aec9d7c8e69e50e9b847274d851170ffbc2affbe`.
 
@@ -65,7 +67,7 @@ query clock, and a filter for a missing Project UUID returns an empty page.
 | `cargo run --locked -- --vault examples/vault --timezone Asia/Shanghai validate` | Exit 0. |
 | `git status --porcelain=v1 --ignored -- examples/vault tests/fixtures/workitem-query` | Empty output. |
 
-[PTY and CLI output](smoke-work-query.log) · [Workspace and focused test output](workspace-check.log)
+[PTY and CLI output](https://github.com/MCB-SMART-BOY/mcbtodo/blob/a839eff68a6ab2be8ecad1d21e32675549d347a5/evidence/workitem-saved-views/smoke-work-query.log) · [Workspace and focused test output](https://github.com/MCB-SMART-BOY/mcbtodo/blob/a839eff68a6ab2be8ecad1d21e32675549d347a5/evidence/workitem-saved-views/workspace-check.log)
 
 The committed logs contain relevant output excerpts and the test counts.
 Complete command logs from this run are under `/tmp/mcbtodo-saved-views-*.log`

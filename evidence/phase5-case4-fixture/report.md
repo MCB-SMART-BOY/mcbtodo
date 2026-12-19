@@ -1,5 +1,7 @@
 # §18 Case 4 离线研究工作流验收
 
+> 此为历史记录，文中命令和原始文件对应[当时的目录](https://github.com/MCB-SMART-BOY/mcbtodo/tree/a839eff68a6ab2be8ecad1d21e32675549d347a5/evidence/phase5-case4-fixture)。当前复测见[工程手册](../../docs/engineering.md)。
+
 2026 年 11 月 29 日在 Linux AArch64 执行。固定 Runtime 基线
 `8518291289b79f4d3c6bf3c532b9f57cc331598a`。干净候选
 `f4cf3e061f7c7dd43e3e8b09a82bdf9efaefe21a`。基线构建和候选构建前的

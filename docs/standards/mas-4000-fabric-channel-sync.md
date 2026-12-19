@@ -71,7 +71,8 @@ Handshake／version／features → 认证请求 → admission／授权（**远�
 
 | 数据 | 权威 | 同步方式 |
 | --- | --- | --- |
-| 人类任务、笔记、日历定义 | Vault Markdown | 定义与对象摘要交换 |
+| 工作、日历、收录与关系 | [根 Scope 的提交](../vault-standard.md) | 授权范围内的连续变化或一致基线 |
+| 文档与附件 | 已接纳内容修订，草稿由工作副本持有 | 传输获准的修订与精确字节，草稿单列 |
 | Scope／Flow 定义、配置 | 声明式文件 + 已发布 Revision | Revision DAG 交换 |
 | 编译 IR | 可重建缓存 | 不同步 |
 | Execution／Attempt／outbox／inbox | 本地事务 DB（owner 权威） | 可复制只读摘要；owner 保持提交权 |
@@ -81,6 +82,8 @@ Handshake／version／features → 认证请求 → admission／授权（**远�
 | 密钥／凭据 | OS credential store | 不同步 |
 
 ### 4.2 交换协议
+
+独立根各自维护世代与游标。挂载允许导航，写入回到负责对象的根。离线编辑先形成提案。共同裁决前禁止跨根实时硬前置。移交应先让旧写入方持久封写，再允许唯一目标按同一交接凭据启用。多机执行可共用一个根。
 
 1. **不同步正在运行的 SQLite 文件**；使用逻辑导出／幂等导入。
 2. 事件身份纪律沿用仓库既有规则：`event_id`、`origin_device_id`、`event_type`、`entity_id`、payload、`created_at`、`observed_revision`、`idempotency_key`；本机 sequence 只作游标；时间戳不能独立决定事件身份、排序或冲突胜者。

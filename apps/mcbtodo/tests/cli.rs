@@ -567,22 +567,39 @@ fn work_item_planning_and_evidence_do_not_fall_back_when_daemon_is_absent() {
 
 #[cfg(target_os = "linux")]
 #[test]
-fn calendar_explicit_daemon_route_does_not_silently_read_the_local_vault() {
+fn calendar_reads_require_the_service_unless_a_vault_was_selected() {
     let home = tempfile::tempdir().unwrap();
     output(cli_in_home(home.path()).arg("init").output().unwrap());
-    let day = ["calendar", "--date", "2026-11-26", "--json"];
-    assert_eq!(
-        output(cli_in_home(home.path()).args(day).output().unwrap()).trim(),
-        "[]"
-    );
-    let result = cli_in_home(home.path())
-        .args(day)
-        .arg("--daemon")
-        .output()
-        .unwrap();
-    assert!(!result.status.success());
-    assert!(result.stdout.is_empty());
-    assert!(String::from_utf8_lossy(&result.stderr).contains("Start mcbtodo-daemon"));
+    let vault = home.path().join(".mcbtodo/vault");
+    copy_tree(&fixture(), &vault);
+    let day = ["calendar", "--date", "2026-11-25", "--json"];
+    let export = [
+        "calendar",
+        "export-ical",
+        "--from",
+        "2026-11-25",
+        "--through",
+        "2026-11-26",
+    ];
+    for args in [day.as_slice(), &["calendar", "--daemon"], &export] {
+        let result = cli_in_home(home.path()).args(args).output().unwrap();
+        assert!(!result.status.success());
+        assert!(result.stdout.is_empty());
+        assert!(String::from_utf8_lossy(&result.stderr).contains("Start mcbtodo-daemon"));
+    }
+    let direct = |args: &[&str]| {
+        cli_in_home(home.path())
+            .arg("--vault")
+            .arg(&vault)
+            .args(args)
+            .output()
+            .unwrap()
+    };
+    assert!(output(direct(&day)).contains("校园活动"));
+    assert!(output(direct(&export)).contains("SUMMARY:校园活动"));
+    let mixed = direct(&["calendar", "--daemon"]);
+    assert!(!mixed.status.success());
+    assert!(String::from_utf8_lossy(&mixed.stderr).contains("cannot be combined with --vault"));
 }
 
 #[test]

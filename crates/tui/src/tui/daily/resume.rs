@@ -239,7 +239,9 @@ mod tests {
             Action::Daily(Step::Open(Kind::Move, String::new()))
         );
         let paths = WorkspacePaths::from_home(tempfile::tempdir()?.path().to_owned());
-        let connected = Workspace::daemon(zone, paths.clone());
+        let mut connected = Workspace::daemon(zone, paths.clone());
+        assert!(!state.sync_calendar_demand(&mut connected));
+        assert!(!connected.has_pending_read());
         let draft = Draft::open(&state, &connected, &paths, Kind::Move, "09:00 10:00".into())?;
         assert_eq!(draft.block()?.start().date_naive(), state.day);
         let target = draft.target.unwrap();

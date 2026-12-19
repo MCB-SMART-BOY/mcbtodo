@@ -13,3 +13,6 @@ mod schema_version;
 pub mod workspace_references;
 #[cfg(unix)]
 pub mod workspace_snapshot;
+
+#[cfg(unix)]
+pub mod workspace;

@@ -1058,9 +1058,11 @@ fn non_canonical_manifest_bytes_are_rejected() {
         r#""contract": "mcbtodo.projection""#,
         1,
     );
+    let manifest: serde_json::Value = serde_json::from_slice(&manifest_bytes).unwrap();
+    let version = &manifest["exporter"]["version"];
     let reordered_exporter = text.replacen(
-        r#""exporter":{"name":"mcbtodo","version":"0.2.3"}"#,
-        r#""exporter":{"version":"0.2.3","name":"mcbtodo"}"#,
+        &format!(r#""exporter":{{"name":"mcbtodo","version":{version}}}"#),
+        &format!(r#""exporter":{{"version":{version},"name":"mcbtodo"}}"#),
         1,
     );
     let escaped = text.replacen(

@@ -50,10 +50,6 @@ impl Index {
         date: NaiveDate,
     ) -> Result<Workbench, DailyError> {
         self.observe(obs);
-        if self.source.is_none() {
-            self.source = Some(obs.changes.revision);
-            self.version = Id::new_v4();
-        }
         let vault = &obs.vault;
         let mut revisions = BTreeMap::new();
         let review = self.review_for(vault, date)?;
@@ -100,12 +96,11 @@ impl Index {
                 .then_with(|| a.title.cmp(&b.title))
                 .then_with(|| a.id.cmp(&b.id))
         });
-        let agenda = self.agenda_for(vault, date)?;
-        let timeline = agenda
-            .order
-            .iter()
-            .map(|&i| {
-                let event = &agenda.projection.items[i];
+        let timeline = self
+            .calendars
+            .agenda(vault, date, &mut CalendarStats::default())
+            .map_err(|_| DailyError::Calendar)?
+            .map(|event| {
                 remember(event.id);
                 event.clone()
             })

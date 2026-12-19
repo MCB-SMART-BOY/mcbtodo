@@ -32,7 +32,7 @@ quiescent copy. The preview maps recurring Task identities, WorkUnits and
 committed event targets while preserving the original journal. A generated
 preview can still report blockers. Use `migration-rehearsal --json` in its
 place to stage, reopen, switch and roll back in a private temporary directory.
-A blocked rehearsal exits with status 1. The [migration guide](../vault-standard.md)
+A blocked rehearsal exits with status 1. The [migration guide](../vault-markdown.md)
 shows how to pair the Vault and offline device state from the same backup.
 Inspect unverified stores separately. The rehearsal leaves the production Vault untouched. A local Vault can also contain native WorkItem v2 documents alongside v1 Tasks and WorkUnits.
 

@@ -5,6 +5,10 @@
 > 体系：RBIC — Resource-Bounded Intent Computing  
 > 本文展开 RBIC-1000 的 S 组件与 RBIC-0001 §2 的 Scope 语义：Scope 记录、三种关系、成员解析代数、快照解析与增量失效。定义保留 RBIC-0001 的裁决（资源组织边界），成员解析采纳外部 Greenfield 规范的集合代数（见 §12 对齐记录）。全部语义非形式化；形式化编码属 Phase 1，证明义务属 RBIC-9000（Draft）。
 
+## 与工作区的关系
+
+[Vault 标准](../vault-standard.md)中的管理归属回答哪一个根能确认变化、哪些对象一起移交。本文的计算域回答一次求值能选择哪些资源。Meros Scope 表达显式成员，允许重叠与环。三者可共享业务来源，必须分开解析。不能由可达性推出管理归属，也不能由管理归属推出计算授权。
+
 ## 1. 职责与范围
 
 **职责**：定义 Scope 的结构与成员语义——`S = (id, R, T, H, P, A_s)` 各字段、Containment／Composition／Connectivity 三种关系、成员解析表达式与代数性质、解析快照与增量失效、可见性与授权边界。本文是 RBIC-1000 S 组件的展开规范。

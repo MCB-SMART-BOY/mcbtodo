@@ -35,6 +35,61 @@ fn initialize(root: &Path) -> Result<WorkspacePaths> {
 }
 
 #[test]
+fn vault_copy_stops_before_entering_nested_workspaces() -> Result<()> {
+    use super::{Tree, copy_tree, open_directory};
+
+    for marker in [".mcb", ".mcb-init"] {
+        let root = tempdir()?;
+        let source = root.path().join("source");
+        let protected = Path::new("notes").join(marker);
+        fs::create_dir_all(source.join(&protected))?;
+        fs::write(source.join(&protected).join("private"), "private")?;
+        let vault = root.path().join("vault");
+        let error = copy_tree(&open_directory(&source)?, &vault, Tree::VaultRoot).unwrap_err();
+        assert!(error.to_string().contains("workspace boundary"), "{error}");
+        assert!(!vault.join(&protected).exists());
+
+        let other = root.path().join("payload");
+        let policy = other.join("policy");
+        copy_tree(
+            &open_directory(&source)?,
+            &other,
+            Tree::Backup { policy: &policy },
+        )?;
+        assert_eq!(
+            fs::read(other.join(&protected).join("private"))?,
+            b"private"
+        );
+    }
+    Ok(())
+}
+
+#[test]
+fn a_vault_alias_must_not_capture_device_private_directories() -> Result<()> {
+    let root = tempdir()?;
+    let home = initialize(&root.path().join("live"))?;
+    fs::remove_dir(home.vault_root())?;
+    fs::create_dir(home.cache_dir())?;
+    for dir in [
+        home.state_dir(),
+        home.cache_dir(),
+        home.config_path().parent().unwrap().to_owned(),
+    ] {
+        symlink(dir, home.vault_root())?;
+        let archive = root.path().join("archive");
+        let error = backup(&home, &archive).unwrap_err();
+        assert!(
+            error
+                .to_string()
+                .contains("overlaps private workspace data")
+        );
+        assert!(!archive.exists());
+        fs::remove_file(home.vault_root())?;
+    }
+    Ok(())
+}
+
+#[test]
 fn round_trip_captures_committed_wal_data_and_published_workflows() -> Result<()> {
     let root = tempdir()?;
     let paths = initialize(&root.path().join("live"))?;
@@ -98,6 +153,21 @@ fn round_trip_captures_committed_wal_data_and_published_workflows() -> Result<()
     let captured = WorkspacePaths::from_home(archive.join(PAYLOAD));
     fs::create_dir(&destination)?;
     restore(&archive, &destination)?;
+    // A self-consistent inventory can still be missing the code for a queued run.
+    let published = captured
+        .state_dir()
+        .join("workflows/revisions")
+        .join(format!("{}.json", revision.hash()));
+    fs::remove_file(&published)?;
+    fs::write(
+        archive.join(MANIFEST),
+        serde_json::to_vec(&inventory(captured.home_dir())?)?,
+    )?;
+    let error = super::verify(&archive).unwrap_err();
+    assert!(
+        format!("{error:#}").contains("requires missing published revision"),
+        "{error:#}"
+    );
 
     let restored = WorkspacePaths::from_home(destination);
     assert_eq!(restored.load_config()?.timezone.name(), "Asia/Shanghai");
@@ -187,14 +257,117 @@ fn agent_policy_round_trips_without_live_socket() -> Result<()> {
     backup(&paths, &archive)?;
     restore(&archive, &destination)?;
 
-    for home in [archive.join("data"), destination] {
-        let paths = WorkspacePaths::from_home(home);
-        let path = paths.agent_policy_path();
+    let restored = WorkspacePaths::from_home(destination);
+    let captured = WorkspacePaths::from_home(archive.join("data"));
+    for path in [
+        captured.agent_policy_path(),
+        restored.state_dir().join("restore-review/agents.toml"),
+    ] {
         assert_eq!(fs::read_to_string(&path)?, policy);
         assert_eq!(fs::metadata(path)?.permissions().mode() & 0o777, 0o600);
-        assert!(!paths.vault_root().join("adapter.sock").exists());
     }
+    assert!(!restored.agent_policy_path().exists());
+    assert!(!restored.vault_root().join("adapter.sock").exists());
     assert!(socket.exists());
+    Ok(())
+}
+
+#[test]
+fn moving_twice_preserves_preferences_and_references_without_granting_execution() -> Result<()> {
+    let root = tempdir()?;
+    let mut home = initialize(&root.path().join("live"))?;
+    let keys = "[keys]\nquit = '0'\n";
+    let views = "version = 1\n[views]\n";
+    let provider = "executable = '/old/bin/codex'\ncapability = 'summarize'\ninstructions = 'Summarize'\n[outputs]\ntext = 'string'\n";
+    fs::write(home.codex_provider_path(), provider)?;
+    fs::write(home.keymap_path(), keys)?;
+    fs::write(home.saved_views_path(), views)?;
+    for n in 1..=2 {
+        let bundle = root.path().join(format!("backup-{n}"));
+        backup(&home, &bundle)?;
+        super::verify(&bundle)?;
+        let next = root.path().join(format!("restored-{n}"));
+        restore(&bundle, &next)?;
+        home = WorkspacePaths::from_home(next);
+        assert_eq!(fs::read_to_string(home.keymap_path())?, keys);
+        assert_eq!(fs::read_to_string(home.saved_views_path())?, views);
+        assert!(!home.codex_provider_path().exists());
+        assert_eq!(
+            fs::read_to_string(home.state_dir().join("restore-review/codex.toml"))?,
+            provider
+        );
+        assert!(home.automation_hold_path().is_file());
+        let daemon = super::lock_daemon_state(&home.state_dir())?;
+        assert!(super::resume_automation(&home).is_err());
+        drop(daemon);
+        super::resume_automation(&home)?;
+        assert!(!home.automation_hold_path().exists());
+        assert!(!home.codex_provider_path().exists());
+    }
+    Ok(())
+}
+
+#[test]
+fn device_grants_are_removed_only_in_private_copies_including_older_backups() -> Result<()> {
+    let root = tempdir()?;
+    let home = initialize(&root.path().join("live"))?;
+    drop(RunStore::open(&home.workflow_database_path())?);
+    let grant = |paths: &WorkspacePaths| -> Result<()> {
+        Connection::open(paths.workflow_database_path())?.execute(
+            "INSERT INTO script_authorizations VALUES (?1,'send')",
+            ["c".repeat(64)],
+        )?;
+        Ok(())
+    };
+    let count = |paths: &WorkspacePaths| -> Result<i64> {
+        Ok(Connection::open(paths.workflow_database_path())?.query_row(
+            "SELECT count(*) FROM script_authorizations",
+            [],
+            |row| row.get(0),
+        )?)
+    };
+    grant(&home)?;
+    let bundle = root.path().join("bundle");
+    backup(&home, &bundle)?;
+    let captured = WorkspacePaths::from_home(bundle.join(PAYLOAD));
+    assert_eq!(count(&home)?, 1);
+    assert_eq!(count(&captured)?, 0);
+    grant(&captured)?;
+    fs::remove_file(bundle.join(MANIFEST))?;
+    fs::write(
+        bundle.join(super::PREVIOUS_MANIFEST),
+        serde_json::to_vec(&inventory(captured.home_dir())?)?,
+    )?;
+    let next = root.path().join("next");
+    restore(&bundle, &next)?;
+    assert_eq!(count(&WorkspacePaths::from_home(next))?, 0);
+    assert_eq!(count(&captured)?, 1);
+    Ok(())
+}
+
+#[test]
+fn invalid_preferences_block_capture_and_trial_restore_even_if_inventory_matches() -> Result<()> {
+    let root = tempdir()?;
+    let home = initialize(&root.path().join("live"))?;
+    let archive = root.path().join("archive");
+    backup(&home, &archive)?;
+    let payload = WorkspacePaths::from_home(archive.join(PAYLOAD));
+    for path in [
+        WorkspacePaths::saved_views_path,
+        WorkspacePaths::keymap_path,
+        WorkspacePaths::codex_provider_path,
+    ] {
+        fs::write(path(&home), "invalid = [")?;
+        assert!(backup(&home, &root.path().join("refused")).is_err());
+        fs::remove_file(path(&home))?;
+        fs::write(path(&payload), "invalid = [")?;
+        fs::write(
+            archive.join(MANIFEST),
+            serde_json::to_vec(&inventory(payload.home_dir())?)?,
+        )?;
+        assert!(super::verify(&archive).is_err());
+        fs::remove_file(path(&payload))?;
+    }
     Ok(())
 }
 
@@ -735,7 +908,24 @@ fn backup_and_restore_reject_malformed_workflow_state() -> Result<()> {
         let live = initialize(&root.path().join("live"))?;
         let database = live.workflow_database_path();
         let store = RunStore::open(&database)?;
-        let revision = "a".repeat(64);
+        let graph = root.path().join("workflow.yaml");
+        fs::write(
+            &graph,
+            r#"schema: mcbtodo.workflow/v1
+id: test-report
+name: Backup validation
+entry: report
+nodes:
+  report: {kind: action, action: report.create}
+edges: []
+literals:
+  - {to: {node: report, port: summary}, value: "Summary"}
+"#,
+        )?;
+        let revision = RevisionStore::new(live.state_dir())
+            .publish(&graph)?
+            .hash()
+            .to_owned();
         let due = "2027-01-15T08:00:00.000001Z".parse()?;
         let run = store.enqueue_if_absent(id, &revision, Some(due))?;
         store.append_host_step(

@@ -183,6 +183,7 @@ impl CompletionJournal {
                     CREATE UNIQUE INDEX one_pending_completion
                         ON work_unit_completions(pending) WHERE pending = 1;",
                 )?;
+                create_ledger(&tx)?;
                 tx.pragma_update(None, "application_id", APPLICATION_ID)?;
                 initialize_event_identity(&tx)?;
                 tx.commit()?;
@@ -312,6 +313,31 @@ impl CompletionJournal {
             ],
         )?;
         Ok(())
+    }
+
+    /// Add the identity lazily, under the Vault writer lock. Legacy v3
+    /// databases are untouched by reads and by recovery. The tail alone
+    /// cannot distinguish two unrelated empty journals.
+    pub fn bind_batch(&self) -> Result<(Id, CompletionBase)> {
+        let base = self.batch_base()?;
+        if !self.0.table_exists(None, "completion_ledger")? {
+            let tx = self.0.unchecked_transaction()?;
+            create_ledger(&tx)?;
+            tx.commit()?;
+        }
+        Ok((self.ledger_id()?, base))
+    }
+
+    pub fn ledger_id(&self) -> Result<Id> {
+        let bytes: Vec<u8> = self
+            .0
+            .query_row(
+                "SELECT identity FROM completion_ledger WHERE singleton=1",
+                [],
+                |row| row.get(0),
+            )
+            .context("missing completion ledger identity")?;
+        Ok(Id::from_slice(&bytes)?)
     }
 
     pub fn batch_base(&self) -> Result<CompletionBase> {
@@ -476,6 +502,17 @@ impl CompletionJournal {
         }
         Ok(result)
     }
+}
+
+fn create_ledger(tx: &rusqlite::Transaction<'_>) -> Result<()> {
+    tx.execute_batch(
+        "CREATE TABLE completion_ledger (
+                     singleton INTEGER PRIMARY KEY CHECK(singleton = 1),
+                     identity BLOB NOT NULL CHECK(length(identity) = 16)
+                 ) STRICT;
+                 INSERT INTO completion_ledger VALUES (1, randomblob(16));",
+    )?;
+    Ok(())
 }
 
 fn initialize_event_identity(tx: &rusqlite::Transaction<'_>) -> Result<()> {

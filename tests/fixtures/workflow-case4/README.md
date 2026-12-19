@@ -3,11 +3,8 @@
 在 Linux 上用本机 Cargo 缓存、Bubblewrap 和 Nushell 复跑。工作流各阶段使用仓库内合成数据。
 
 ```sh
-cargo build --locked --offline -p mcbtodo -p mcbtodo-daemon -p mcbtodo-worker \
-  --features mcbtodo-daemon/effect-crash-test
-cargo xtask smoke-workflow-case4 --bin-dir target/debug --out-dir target/case4-run
-(ulimit -c 0; env -u DBUS_SESSION_BUS_ADDRESS -u MCBTODO_TEST_EFFECT_CRASH \
-  cargo xtask smoke-effect-receipts --bin-dir target/debug)
+cargo xtask smoke-workflow-case4 --out-dir case4-run
+cargo xtask smoke-effect-receipts
 ```
 
 `--out-dir` 指向一个尚不存在的目录，父目录须存在。每次执行从独立临时

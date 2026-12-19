@@ -1,5 +1,8 @@
 #[cfg(target_os = "linux")]
 mod endpoint;
+#[cfg(all(test, target_os = "linux"))]
+#[path = "../tests/support/fixture.rs"]
+mod fixture;
 #[cfg(target_os = "linux")]
 mod notifications;
 #[cfg(target_os = "linux")]
@@ -16,8 +19,8 @@ mod timer;
 mod worker_process;
 #[cfg(target_os = "linux")]
 mod worker_supervisor;
-#[cfg(target_os = "linux")]
-mod workspace_service;
+#[cfg(all(target_os = "linux", feature = "meros-graph"))]
+mod workspace;
 
 use anyhow::Result;
 use clap::{Parser, Subcommand};
@@ -36,6 +39,10 @@ const TEST_OPTIONS: runtime::RuntimeOptions = runtime::RuntimeOptions {
     args_conflicts_with_subcommands = true
 )]
 struct Args {
+    /// Serve one SQLite workspace. A managed default root is detected automatically.
+    #[cfg(target_os = "linux")]
+    #[arg(long, value_name = "PATH")]
+    vault: Option<std::path::PathBuf>,
     /// Override the Worker limit in config.toml (default: 1).
     #[arg(
         long,
@@ -91,6 +98,19 @@ fn main() -> Result<()> {
         match args.command {
             Some(Command::InstallService) => service::install(paths.home_dir()),
             None => {
+                let root = args.vault.clone().unwrap_or_else(|| paths.vault_root());
+                if args.vault.is_some() || mcbtodo_vault::is_workspace(&root)? {
+                    #[cfg(feature = "meros-graph")]
+                    {
+                        anyhow::ensure!(
+                            args.worker_slots.is_none() && !args.managed_writes,
+                            "worker and Markdown audit flags do not apply to SQLite workspaces"
+                        );
+                        return workspace::run(&paths, &root);
+                    }
+                    #[cfg(not(feature = "meros-graph"))]
+                    anyhow::bail!("SQLite workspaces require the meros-graph feature");
+                }
                 let options = args.runtime_options(&paths);
                 server::Server::open(paths, options)?.run()
             }

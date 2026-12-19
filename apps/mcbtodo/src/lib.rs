@@ -12,9 +12,13 @@ mod projection_cli;
 mod proposal_cli;
 mod saved_views_cli;
 mod scheduling_cli;
+#[cfg(unix)]
+mod shell;
 mod vault_cli;
 mod workflow;
 mod workflow_runtime_cli;
+#[cfg(unix)]
+mod workspace_cli;
 
 use std::{
     io::{self, IsTerminal},
@@ -34,32 +38,41 @@ use mcbtodo_application::{
 use mcbtodo_client::{
     agent_discovery, calendar_format, daemon_client, parse_day, proposal, timer_label,
 };
-use mcbtodo_domain::{Id, Occurrence, time::Deadline};
+use mcbtodo_domain::{
+    Id, Occurrence,
+    time::{DateSpan, Deadline},
+};
 use mcbtodo_platform::{AppConfig, WorkspacePaths};
 use mcbtodo_protocol::{Request, Response};
 use mcbtodo_tui as tui;
 use mcbtodo_vault::Vault;
 
 #[derive(Parser)]
-#[command(version, about = "Markdown-first calendar and task workspace")]
+#[command(version, about = "Local calendar and task workspace")]
 struct Options<C: Subcommand> {
-    /// Use a Markdown vault other than ~/.mcbtodo/vault.
+    /// Select a Vault path. Defaults to ~/.mcbtodo/vault.
     #[arg(long, global = true, value_name = "PATH")]
     vault: Option<PathBuf>,
     /// Override the configured IANA display timezone for this invocation.
     #[arg(long, global = true, value_name = "ZONE")]
     timezone: Option<Tz>,
+    /// Bind this command or interactive session to a SQLite Scope UUID.
+    #[arg(long = "scope", global = true, value_name = "UUID")]
+    work_scope: Option<mcbtodo_domain::Id>,
     /// Do not prompt (daily commands only).
     #[arg(long, global = true)]
     no_input: bool,
+    /// Print the exact JSON request for workspace apply, without writing (SQLite only).
+    #[arg(long, global = true)]
+    prepare: bool,
     #[command(subcommand)]
     command: Option<C>,
 }
 
 type Cli = Options<Command>;
 
-// Clap derives a separate frame for each command tree. Building the two
-// largest branches inside the root builder exceeds a 1 MiB stack in debug
+// Clap derives a separate frame for each command tree. Building the large
+// branches inside the root builder exceeds a 1 MiB stack in debug
 // builds. Attach them when clap descends into the selected command.
 struct Deferred<C>(C);
 
@@ -89,6 +102,9 @@ impl<C: Subcommand> Subcommand for Deferred<C> {
 
 #[derive(Subcommand)]
 enum Command {
+    #[cfg(unix)]
+    #[command(flatten)]
+    Shell(Deferred<shell::Commands>),
     #[command(flatten)]
     Daily(daily::Action),
     /// Initialize the application directories and config file without overwriting them.
@@ -115,6 +131,15 @@ enum Command {
     Vault {
         #[command(subcommand)]
         command: Deferred<vault_cli::Command>,
+    },
+    /// Manage the SQLite root at the default path or --vault PATH. JSON output.
+    #[cfg(unix)]
+    #[command(
+        after_help = "Use --prepare on a write to save the exact JSON request. Submit or retry it with workspace apply < request.json. The running daemon must own the selected root. Without a daemon, the command takes the exclusive owner lock."
+    )]
+    Workspace {
+        #[command(subcommand)]
+        command: Deferred<workspace_cli::Command>,
     },
     /// List projects, tasks and work units.
     Outline {
@@ -151,13 +176,19 @@ enum Command {
         #[command(subcommand)]
         command: saved_views_cli::Command,
     },
-    /// Show the selected day's calendar projection.
+    /// Show scheduled work and deadlines in a local date window.
+    #[command(
+        after_help = "SQLite uses the running daemon or opens the root exclusively when offline. Markdown requires a daemon unless a path is selected."
+    )]
     Calendar {
-        /// Query the Linux daemon's default Vault for this day.
+        /// Require the Linux daemon for a day query or iCalendar export.
         #[arg(long)]
         daemon: bool,
         #[arg(long, value_parser = parse_day)]
         date: Option<NaiveDate>,
+        /// Include days through this date (SQLite, at most 366 days).
+        #[arg(long, requires = "date", value_parser = parse_day)]
+        through: Option<NaiveDate>,
         #[arg(long)]
         json: bool,
         #[command(subcommand)]
@@ -167,6 +198,9 @@ enum Command {
     Graph,
     /// Open the keyboard-driven workspace.
     Tui {
+        /// Open the independent conversation screen in the SQLite workspace.
+        #[arg(long,conflicts_with_all=["review","workbench"])]
+        chat: bool,
         /// Open the morning review of unfinished work in the daemon workspace.
         #[arg(long)]
         review: bool,
@@ -213,7 +247,18 @@ enum Command {
         command: projection_cli::Command,
     },
     /// Back up the configured workspace while mcbtodo-daemon is stopped.
-    Backup { destination: PathBuf },
+    Backup {
+        /// Trial-restore an existing backup without installing it.
+        #[arg(long)]
+        verify: bool,
+        path: PathBuf,
+    },
+    /// Enable unattended work on the next daemon start after reviewing a restore.
+    ResumeAutomation {
+        /// Confirm review of schedules, pending jobs and local permissions.
+        #[arg(long, required = true)]
+        confirm: bool,
+    },
     /// Exchange explicitly selected native WorkItems via offline packages.
     Sync {
         #[command(subcommand)]
@@ -228,7 +273,7 @@ enum Command {
 
 #[derive(Subcommand)]
 enum CalendarExport {
-    /// Export calendar projections in an inclusive date window as RFC 5545 iCalendar.
+    /// Export an inclusive date window as RFC 5545 iCalendar (up to 366 days via daemon).
     ExportIcal {
         #[arg(long, value_parser = parse_day)]
         from: NaiveDate,
@@ -248,7 +293,13 @@ enum CalendarExport {
 enum McpCommand {
     /// Serve Vault queries and proposal tools over stdio.
     Serve {
-        /// Allow a trusted local caller to write daily work directly through the daemon, bypassing proposal review.
+        /// Allow this connection to revise, apply and undo SQLite plans.
+        #[arg(long, conflicts_with = "allow_daily_writes")]
+        allow_plan_decisions: bool,
+        /// Allow direct, non-administrative work requests in the selected SQLite scope.
+        #[arg(long, conflicts_with = "allow_daily_writes")]
+        allow_work_changes: bool,
+        /// Allow direct daily writes to a Markdown Vault.
         #[arg(long)]
         allow_daily_writes: bool,
     },
@@ -295,7 +346,7 @@ pub fn main() -> ExitCode {
         Options::<daily::Action>::command()
             .mut_arg("vault", |arg| arg.hide(true))
             .mut_arg("timezone", |arg| arg.hide(true))
-            .after_help(format!("Daily commands use the default workspace and require mcbtodo-daemon.\n\nAll commands: {name} help all    Command help: {name} help <command>"))
+            .after_help(format!("Create a SQLite root with {name} workspace init NAME. Daily commands use the default root unless you select another SQLite root. Markdown requires mcbtodo-daemon.\n\nScope shell: {name} shell    Identity: {name} whoami    All commands: {name} help all    Command help: {name} help <command>"))
     } else {
         Cli::command()
     }.name(name).bin_name(name);
@@ -308,13 +359,14 @@ pub fn main() -> ExitCode {
     let matches = parser.get_matches_from(std::iter::once(name.into()).chain(args));
     let cli = Cli::from_arg_matches(&matches).unwrap_or_else(|error| error.exit());
     if let Some(Command::Daily(action)) = cli.command {
-        if cli.vault.is_some() || cli.timezone.is_some() {
-            eprintln!(
-                "{name}: daily commands use the daemon's default Vault and timezone. Remove --vault and --timezone."
-            );
-            return ExitCode::from(2);
-        }
-        return daily::run(name, action);
+        return daily::run(
+            name,
+            action,
+            cli.vault,
+            cli.timezone,
+            cli.work_scope,
+            cli.prepare,
+        );
     }
     if cli.no_input {
         eprintln!("{name}: --no-input is supported only for daily commands");
@@ -324,24 +376,191 @@ pub fn main() -> ExitCode {
         Ok(()) => ExitCode::SUCCESS,
         Err(error) => {
             eprintln!("{name}: {error:#}");
-            ExitCode::FAILURE
+            if matches!(
+                error.downcast_ref::<mcbtodo_protocol::ProtocolError>(),
+                Some(mcbtodo_protocol::ProtocolError::OutcomeUnknown(_))
+            ) {
+                ExitCode::from(7)
+            } else {
+                ExitCode::FAILURE
+            }
         }
     }
 }
 
 fn run(cli: Cli) -> Result<()> {
+    #[cfg(unix)]
+    let implicit_output =
+        cli.command.is_none() && !(io::stdin().is_terminal() && io::stdout().is_terminal());
     let command = cli.command.unwrap_or(Command::Tui {
+        chat: false,
         date: None,
         review: false,
         workbench: false,
     });
-    if let Command::Restore {
-        source,
-        destination_home,
+    #[cfg(unix)]
+    if let Command::Shell(Deferred(action)) = command {
+        ensure!(!cli.prepare, "--prepare requires a business change");
+        let paths = WorkspacePaths::discover()?;
+        let root = cli.vault.unwrap_or_else(|| paths.vault_root());
+        return shell::run(&paths, root, cli.timezone, cli.work_scope, action);
+    }
+    #[cfg(unix)]
+    if let Command::Workspace {
+        command: Deferred(action),
     } = command
     {
-        backup::restore(&source, &destination_home)?;
-        println!("Restored workspace to {}", destination_home.display());
+        ensure!(cli.timezone.is_none(), "workspace does not use --timezone");
+        ensure!(
+            cli.work_scope.is_none(),
+            "workspace administration is root-wide, omit --scope"
+        );
+        let paths = WorkspacePaths::discover()?;
+        let root = cli.vault.unwrap_or_else(|| paths.vault_root());
+        return workspace_cli::run(&paths, root, action, cli.prepare);
+    }
+    ensure!(!cli.prepare, "--prepare requires a SQLite business change");
+    if matches!(command, Command::Init) {
+        ensure!(
+            cli.vault.is_none() && cli.timezone.is_none(),
+            "init configures the default home. To create a workspace use --vault PATH workspace init NAME"
+        );
+    }
+    #[cfg(unix)]
+    if !matches!(
+        command,
+        Command::Init
+            | Command::Backup { .. }
+            | Command::Restore { .. }
+            | Command::ResumeAutomation { .. }
+            | Command::SavedView { .. }
+    ) {
+        let paths = WorkspacePaths::discover()?;
+        let root = cli.vault.clone().unwrap_or_else(|| paths.vault_root());
+        if mcbtodo_vault::is_workspace(&root)? {
+            if implicit_output {
+                return daily::workspace::execute(
+                    &paths,
+                    root,
+                    cli.timezone,
+                    cli.work_scope,
+                    daily::Action::Workbench {
+                        date: None,
+                        format: Default::default(),
+                    },
+                    false,
+                    &mut io::stdout().lock(),
+                );
+            }
+            if let Command::Mcp {
+                command:
+                    McpCommand::Serve {
+                        allow_daily_writes,
+                        allow_plan_decisions,
+                        allow_work_changes,
+                    },
+            } = command
+            {
+                ensure!(
+                    !allow_daily_writes,
+                    "--allow-daily-writes is unavailable for SQLite. Plan decisions require a separate explicit grant"
+                );
+                return mcp::serve_workspace(
+                    &root,
+                    workspace_cli::timezone(&paths, cli.timezone)?,
+                    &paths,
+                    allow_plan_decisions,
+                    cli.work_scope,
+                    allow_work_changes,
+                );
+            }
+            if let Command::Tui { date, chat, .. } = command {
+                let desk = mcbtodo_client::desk::Desk::open_in(
+                    &paths,
+                    root,
+                    workspace_cli::timezone(&paths, cli.timezone)?,
+                    date,
+                    cli.work_scope,
+                )?;
+                return tui::run_workspace(desk, chat);
+            }
+            let Command::Calendar {
+                daemon,
+                date,
+                through,
+                json,
+                export,
+            } = command
+            else {
+                bail!(
+                    "this command is unavailable for a SQLite workspace. Use workbench or workspace status"
+                )
+            };
+            ensure!(
+                export.is_none(),
+                "iCalendar import and export are unavailable for a SQLite workspace"
+            );
+            let timezone = workspace_cli::timezone(&paths, cli.timezone)?;
+            let start = date.unwrap_or_else(|| Utc::now().with_timezone(&timezone).date_naive());
+            return daily::workspace::calendar(
+                workspace_cli::Client::new(&paths, root, daemon).in_scope(cli.work_scope),
+                timezone,
+                start,
+                through.unwrap_or(start),
+                json,
+            );
+        }
+        if cli.vault.is_some() {
+            mcbtodo_vault::require_markdown(&root)?;
+        }
+    }
+    ensure!(
+        std::env::var_os("MCB_SESSION").is_none(),
+        "MCB_SESSION requires a SQLite workspace command"
+    );
+    ensure!(
+        cli.work_scope.is_none(),
+        "--scope requires a SQLite daily command or interactive session"
+    );
+    if matches!(
+        command,
+        Command::Backup { .. } | Command::Restore { .. } | Command::ResumeAutomation { .. }
+    ) {
+        ensure!(
+            cli.vault.is_none() && cli.timezone.is_none(),
+            "workspace operations do not accept --vault or --timezone"
+        );
+        match command {
+            Command::Backup { verify: true, path } => {
+                backup::verify(&path)?;
+                println!("Verified backup by trial restore from {}", path.display());
+            }
+            Command::Backup {
+                verify: false,
+                path,
+            } => {
+                backup::backup(&WorkspacePaths::discover()?, &path)?;
+                println!("Backed up default workspace to {}", path.display());
+                eprintln!("Private, unencrypted backup. Keep external Vaults separately.");
+            }
+            Command::Restore {
+                source,
+                destination_home,
+            } => {
+                backup::restore(&source, &destination_home)?;
+                println!("Restored workspace to {}", destination_home.display());
+                eprintln!(
+                    "Automation paused. Review pending work, schedules and any .mcbtodo/state/restore-review/ settings. Reauthorize scripts locally. With the restored daemon stopped, run mcb resume-automation --confirm."
+                );
+            }
+            Command::ResumeAutomation { confirm: true } => {
+                backup::resume_automation(&WorkspacePaths::discover()?)?;
+                println!(
+                    "Automation enabled on next daemon start. Device permissions remain separate."
+                );
+            }
+            _ => unreachable!(),
+        }
         return Ok(());
     }
     let location = VaultLocation {
@@ -357,7 +576,12 @@ fn run(cli: Cli) -> Result<()> {
             date,
             review,
             workbench,
+            chat,
         } => {
+            ensure!(
+                !chat,
+                "--chat requires a SQLite workspace and its running daemon"
+            );
             let has_timezone_override = location.timezone_override.is_some();
             let Some((root, timezone, config)) = location.resolve_tui(&paths)? else {
                 return Ok(());
@@ -422,9 +646,18 @@ fn run(cli: Cli) -> Result<()> {
             }
         }
         Command::Mcp {
-            command: McpCommand::Serve { allow_daily_writes },
+            command:
+                McpCommand::Serve {
+                    allow_daily_writes,
+                    allow_plan_decisions,
+                    allow_work_changes,
+                },
         } => {
             let (root, timezone) = location.resolve(&paths)?;
+            ensure!(
+                !allow_plan_decisions && !allow_work_changes,
+                "--allow-plan-decisions and --allow-work-changes require a SQLite workspace"
+            );
             mcp::serve(&root, timezone, &paths, allow_daily_writes)?;
         }
         Command::Notifications { before, reminders } => {
@@ -451,14 +684,6 @@ fn run(cli: Cli) -> Result<()> {
         Command::Projection { command } => {
             let (root, timezone) = location.resolve(&paths)?;
             projection_cli::run(command, &root, timezone)?;
-        }
-        Command::Backup { destination } => {
-            ensure!(
-                location.root_override.is_none(),
-                "backup operates on the default Vault"
-            );
-            backup::backup(&paths, &destination)?;
-            println!("Backed up workspace to {}", destination.display());
         }
         Command::Sync { command } => {
             let (root, timezone) = location.resolve(&paths)?;
@@ -565,73 +790,68 @@ fn run(cli: Cli) -> Result<()> {
         }
         Command::Calendar {
             daemon,
-            export:
-                Some(CalendarExport::ExportIcal {
-                    from,
-                    through,
-                    output,
-                }),
-            ..
-        } => {
-            ensure!(
-                !daemon,
-                "--daemon is only supported for calendar day queries"
-            );
-            let (root, timezone) = location.resolve(&paths)?;
-            let window = mcbtodo_domain::time::DateSpan::new(from, through)?;
-            let entries = VaultQueries::new(root, timezone).calendar(window)?;
-            export_ical(entries, timezone, output.as_deref())?;
-        }
-        Command::Calendar {
-            daemon,
             date,
+            through,
             json,
-            export: None,
+            export,
         } => {
+            ensure!(through.is_none(), "--through requires a SQLite workspace");
             ensure!(
                 !daemon || location.root_override.is_none(),
                 "--daemon queries the default Vault and cannot be combined with --vault"
             );
+            let use_daemon =
+                daemon || (cfg!(target_os = "linux") && location.root_override.is_none());
             let (root, timezone) = location.resolve(&paths)?;
-            let date = date.unwrap_or_else(|| Utc::now().with_timezone(&timezone).date_naive());
-            let entries = if daemon {
-                daemon_client::calendar(
-                    &paths,
-                    mcbtodo_domain::time::DateSpan::new(date, date)?,
-                    timezone,
-                )?
+            let source = if use_daemon {
+                CalendarSource::Daemon(&paths)
             } else {
-                VaultQueries::new(root, timezone).calendar_day(date)?
+                CalendarSource::Local(&root)
             };
-            if json {
-                serde_json::to_writer_pretty(io::stdout().lock(), &entries)?;
-                println!();
-            } else {
-                println!("{date} · {timezone}");
-                for entry in &entries {
-                    println!("{}", calendar_format::item_label(entry, timezone));
+            match export {
+                None => {
+                    let date =
+                        date.unwrap_or_else(|| Utc::now().with_timezone(&timezone).date_naive());
+                    let entries = source.read(DateSpan::new(date, date)?, timezone)?;
+                    if json {
+                        serde_json::to_writer_pretty(io::stdout().lock(), &entries)?;
+                        println!();
+                    } else {
+                        println!("{date} · {timezone}");
+                        for entry in &entries {
+                            println!("{}", calendar_format::item_label(entry, timezone));
+                        }
+                    }
+                }
+                Some(CalendarExport::ExportIcal {
+                    from,
+                    through,
+                    output,
+                }) => {
+                    let entries = source.read(DateSpan::new(from, through)?, timezone)?;
+                    export_ical(entries, timezone, output.as_deref())?;
+                }
+                Some(CalendarExport::ImportIcal { input }) => {
+                    ensure!(
+                        !daemon,
+                        "calendar import-ical writes directly to the selected Vault"
+                    );
+                    let imported = ical_import::parse_file(&input)?;
+                    let count =
+                        VaultCommands::new(&root, timezone).create_events_atomic(imported)?;
+                    println!("Imported {count} calendar events");
                 }
             }
         }
-        Command::Calendar {
-            daemon,
-            export: Some(CalendarExport::ImportIcal { input }),
-            ..
-        } => {
-            ensure!(
-                !daemon,
-                "--daemon is only supported for calendar day queries"
-            );
-            let (root, timezone) = location.resolve(&paths)?;
-            Vault::load(&root, timezone)?;
-            let imported = ical_import::parse_file(&input)?;
-            let count = imported.len();
-            VaultCommands::new(&root, timezone)
-                .create_events_atomic(imported)
-                .map_err(anyhow::Error::new)?;
-            println!("Imported {count} calendar events");
-        }
-        Command::Daily(_) | Command::Doctor { .. } | Command::Restore { .. } => {
+        #[cfg(unix)]
+        Command::Shell(_) => unreachable!("handled above"),
+        #[cfg(unix)]
+        Command::Workspace { .. } => unreachable!("handled above"),
+        Command::Daily(_)
+        | Command::Doctor { .. }
+        | Command::Restore { .. }
+        | Command::Backup { .. }
+        | Command::ResumeAutomation { .. } => {
             unreachable!("handled above")
         }
     }
@@ -708,6 +928,20 @@ fn print_work_query(result: QueryResult, json: bool) -> Result<()> {
         println!("More matching WorkItems · narrow the filter");
     }
     Ok(())
+}
+
+enum CalendarSource<'a> {
+    Daemon(&'a WorkspacePaths),
+    Local(&'a Path),
+}
+
+impl CalendarSource<'_> {
+    fn read(self, window: DateSpan, timezone: Tz) -> Result<Vec<CalendarItem>> {
+        match self {
+            Self::Daemon(paths) => daemon_client::calendar(paths, window, timezone),
+            Self::Local(root) => VaultQueries::new(root, timezone).calendar(window),
+        }
+    }
 }
 
 fn export_ical(entries: Vec<CalendarItem>, timezone: Tz, output: Option<&Path>) -> Result<()> {

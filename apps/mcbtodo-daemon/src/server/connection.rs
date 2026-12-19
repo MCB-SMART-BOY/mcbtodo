@@ -15,8 +15,6 @@ use mcbtodo_platform::local_transport::UnixSocketConnection;
 use mcbtodo_ports::transport::{LocalConnection, LocalPeer};
 use mcbtodo_protocol::{ErrorCode, ProtocolError, Request, Response, wire};
 
-use crate::workspace_service::QueryCache;
-
 const TRANSFER_TIMEOUT: Duration = Duration::from_secs(1);
 
 /// One accepted connection. The I/O thread wakes the scheduler after reading a
@@ -34,7 +32,7 @@ pub(super) enum ConnectionEvent {
 }
 
 impl Connection {
-    pub fn start(socket: UnixStream, query_cache: Arc<QueryCache>) -> io::Result<Self> {
+    pub fn start(socket: UnixStream) -> io::Result<Self> {
         let read_deadline = Instant::now() + TRANSFER_TIMEOUT;
         let (wake, notifier) = UnixStream::pair()?;
         let (send_request, request) = mpsc::sync_channel(1);
@@ -51,7 +49,6 @@ impl Connection {
                     receive_reply,
                     read_deadline,
                     &cancel,
-                    &query_cache,
                 );
             })?;
         Ok(Self {
@@ -117,7 +114,6 @@ fn exchange(
     receive_reply: Receiver<Reply>,
     read_deadline: Instant,
     cancelled: &AtomicBool,
-    query_cache: &QueryCache,
 ) {
     let mut stream = match UnixSocketConnection::from_accepted(socket, read_deadline, cancelled) {
         Ok(stream) if stream.peer() == LocalPeer::SameUser => stream,
@@ -129,45 +125,8 @@ fn exchange(
     };
     let mut stream_calendar = false;
     let response = match wire::read::<Request>(&mut stream) {
-        // Keep query evaluation and cold snapshot loads on the bounded
-        // connection lane, outside the timer/workflow scheduler.
-        Ok(Request::QueryWorkItems {
-            timezone,
-            as_of,
-            preset,
-            query_json,
-        }) => super::query_work_items(
-            query_cache,
-            &timezone,
-            as_of,
-            preset.as_deref(),
-            query_json.as_deref(),
-        ),
-        Ok(request @ (Request::Calendar { .. } | Request::CalendarStream { .. })) => {
-            stream_calendar = matches!(request, Request::CalendarStream { .. });
-            let (Request::Calendar {
-                start,
-                through,
-                timezone,
-            }
-            | Request::CalendarStream {
-                start,
-                through,
-                timezone,
-            }) = request
-            else {
-                unreachable!()
-            };
-            super::query_calendar(query_cache, start, through, &timezone)
-        }
-        Ok(Request::WorkItemEvidence { item_id }) => {
-            super::query_work_item_evidence(query_cache, item_id)
-        }
-        Ok(Request::WorkItemHistory { item_id }) => {
-            super::query_work_item_history(query_cache, item_id)
-        }
-        Ok(Request::Outline { timezone }) => super::query_outline(query_cache, &timezone),
         Ok(request) => {
+            stream_calendar = matches!(request, Request::CalendarStream { .. });
             if send_request.try_send(request).is_err() || notifier.write_all(&[1]).is_err() {
                 return;
             }
@@ -252,10 +211,7 @@ fn views_response_can_span_frames_on_a_single_connection() -> anyhow::Result<()>
     use mcbtodo_protocol::{ViewCache, ViewRow};
 
     let (server, mut client) = UnixStream::pair()?;
-    let home = tempfile::tempdir()?;
-    let paths = mcbtodo_platform::WorkspacePaths::from_home(home.path().to_owned());
-    let workspace = crate::workspace_service::WorkspaceService::open(paths);
-    let mut connection = Connection::start(server, workspace.query_cache())?;
+    let mut connection = Connection::start(server)?;
     let day = NaiveDate::from_ymd_opt(2026, 12, 17).unwrap();
     let mut cache = ViewCache::default();
     let request = cache.request("UTC", DateSpan::new(day, day)?);

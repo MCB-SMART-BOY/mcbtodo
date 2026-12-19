@@ -1,12 +1,12 @@
 //! Validated, private directory backups of the authoritative workspace data.
 
 use std::{
-    collections::BTreeMap,
+    collections::{BTreeMap, BTreeSet},
     fs::{self, DirBuilder, File, Metadata, OpenOptions, TryLockError},
     io::{self, BufReader, Read, Write},
     os::unix::{
         ffi::OsStrExt,
-        fs::{DirBuilderExt, MetadataExt, OpenOptionsExt},
+        fs::{DirBuilderExt, MetadataExt, OpenOptionsExt, PermissionsExt},
     },
     path::{Path, PathBuf},
 };
@@ -24,7 +24,11 @@ use sha2::{Digest, Sha256};
 
 use crate::proposal;
 
-const MANIFEST: &str = "mcbtodo-backup-v1.json";
+const MANIFEST: &str = "mcbtodo-backup-v2.json";
+const PREVIOUS_MANIFEST: &str = "mcbtodo-backup-v1.json";
+const DAILY: &str = "daily-state";
+const REVIEW: &str = "restore-review";
+const HOLD: &str = "Review restored schedules and device permissions before enabling automation.\n";
 const PAYLOAD: &str = "data";
 const WORKFLOWS: &str = "workflows";
 const REVISIONS: &str = "revisions";
@@ -70,10 +74,23 @@ pub(crate) fn backup(paths: &WorkspacePaths, destination: &Path) -> Result<()> {
         default_vault.canonicalize()? == vault,
         "the default Vault path changed while resolving its directory"
     );
-    for source in [parent(&config)?, &vault, &state_dir] {
+    ensure!(
+        !destination.path.starts_with(&vault),
+        "backup destination must be outside the Vault"
+    );
+    let cache = paths.cache_dir();
+    for source in [parent(&config)?, &state_dir, &cache] {
+        if source == cache && metadata_if_present(source)?.is_none() {
+            continue;
+        }
         let canonical = source
             .canonicalize()
             .with_context(|| format!("opening {}", source.display()))?;
+        ensure!(
+            !canonical.starts_with(&vault) && !vault.starts_with(&canonical),
+            "the default Vault overlaps private workspace data at {}",
+            canonical.display()
+        );
         ensure!(
             !destination.path.starts_with(&canonical),
             "backup destination must be outside {}",
@@ -81,12 +98,17 @@ pub(crate) fn backup(paths: &WorkspacePaths, destination: &Path) -> Result<()> {
         );
     }
     let _daemon_lock = lock_daemon_state(&state_dir)?;
-    let staging = tempfile::tempdir_in(parent(&destination.path)?)?;
+    let staging = staging_dir(parent(&destination.path)?, ".mcbtodo-backup-")?;
     let bundle = staging.path().join("bundle");
     let data = bundle.join(PAYLOAD);
     let captured = WorkspacePaths::from_home(data.clone());
     capture(paths, &captured, &vault, vault_identity)?;
     validate(&captured)?;
+    let daily = captured.state_dir().join(DAILY);
+    if daily.try_exists()? {
+        mcbtodo_vault::validate_daily_state(&daily)?;
+    }
+    remove_device_grants(&captured)?;
 
     let mut manifest = private_file(&bundle.join(MANIFEST), 0o600)?;
     serde_json::to_writer_pretty(&mut manifest, &inventory(&data)?)?;
@@ -94,6 +116,33 @@ pub(crate) fn backup(paths: &WorkspacePaths, destination: &Path) -> Result<()> {
     manifest.sync_all()?;
     sync_directory(&bundle)?;
     destination.publish(&bundle)
+}
+
+fn staging_dir(dir: &Path, prefix: &str) -> Result<tempfile::TempDir> {
+    Ok(tempfile::Builder::new()
+        .prefix(prefix)
+        .permissions(fs::Permissions::from_mode(0o700))
+        .tempdir_in(dir)?)
+}
+
+pub(crate) fn verify(source: &Path) -> Result<()> {
+    let scratch = staging_dir(&std::env::temp_dir(), ".mcbtodo-verify-")?;
+    restore(source, &scratch.path().join("trial"))?;
+    scratch.close()?;
+    Ok(())
+}
+
+pub(crate) fn resume_automation(paths: &WorkspacePaths) -> Result<()> {
+    let _daemon = lock_daemon_state(&paths.state_dir())?;
+    let marker = paths.automation_hold_path();
+    let meta = metadata_if_present(&marker)?.context("no restored automation hold to remove")?;
+    check_private_file(&meta, &marker)?;
+    ensure!(
+        paths.read_state_file(&marker)? == HOLD,
+        "unexpected automation hold contents"
+    );
+    fs::remove_file(marker)?;
+    sync_directory(&paths.state_dir())
 }
 
 pub(crate) fn restore(source: &Path, destination_home: &Path) -> Result<()> {
@@ -106,12 +155,20 @@ pub(crate) fn restore(source: &Path, destination_home: &Path) -> Result<()> {
         !destination.path.starts_with(&canonical_source),
         "restore destination must be outside the backup directory"
     );
+    let manifest = match (
+        metadata_if_present(&source.join(MANIFEST))?,
+        metadata_if_present(&source.join(PREVIOUS_MANIFEST))?,
+    ) {
+        (Some(_), None) => MANIFEST,
+        (None, Some(_)) => PREVIOUS_MANIFEST,
+        _ => bail!("expected exactly one supported backup manifest"),
+    };
     let manifest =
-        open_regular_at(&source_dir, Path::new(MANIFEST)).context("opening backup manifest")?;
+        open_regular_at(&source_dir, Path::new(manifest)).context("opening backup manifest")?;
     let expected: BTreeMap<String, String> =
         serde_json::from_reader(BufReader::new(manifest)).context("reading backup manifest")?;
     let data = open_directory_at(&source_dir, Path::new(PAYLOAD)).context("opening backup data")?;
-    let staging = tempfile::tempdir_in(parent(&destination.path)?)?;
+    let staging = staging_dir(parent(&destination.path)?, ".mcbtodo-restore-")?;
     let restored_home = staging.path().join("home");
     let restored = WorkspacePaths::from_home(restored_home.clone());
     copy_tree(
@@ -127,7 +184,53 @@ pub(crate) fn restore(source: &Path, destination_home: &Path) -> Result<()> {
         "backup data does not match the manifest"
     );
     validate(&restored)?;
+    prepare_install(
+        &restored,
+        &WorkspacePaths::from_home(destination.path.clone()),
+    )?;
     destination.publish(&restored_home)
+}
+
+fn remove_device_grants(paths: &WorkspacePaths) -> Result<()> {
+    let db = paths.workflow_database_path();
+    if metadata_if_present(&db)?.is_some() {
+        workspace_snapshot::clear_script_authorizations(&db)?;
+    }
+    Ok(())
+}
+
+// Only transform the validated private copy. Never mutate the supplied backup.
+fn prepare_install(staged: &WorkspacePaths, installed: &WorkspacePaths) -> Result<()> {
+    remove_device_grants(staged)?;
+    let state = staged.state_dir();
+    let daily = state.join(DAILY);
+    if daily.try_exists()? {
+        mcbtodo_vault::import_daily_state(
+            &daily,
+            &state,
+            &staged.vault_root(),
+            &installed.vault_root(),
+        )?;
+        fs::remove_dir_all(daily)?;
+    }
+    let review = state.join(REVIEW);
+    for path in [staged.agent_policy_path(), staged.codex_provider_path()] {
+        if path.try_exists()? {
+            private_dirs(&review)?;
+            fs::rename(
+                &path,
+                review.join(path.file_name().context("device setting filename")?),
+            )?;
+        }
+    }
+    if review.try_exists()? {
+        sync_directory(&review)?;
+        sync_directory(parent(&staged.config_path())?)?;
+    }
+    let mut hold = private_file(&staged.automation_hold_path(), 0o600)?;
+    hold.write_all(HOLD.as_bytes())?;
+    hold.sync_all()?;
+    sync_directory(&state)
 }
 
 fn capture(
@@ -141,24 +244,37 @@ fn capture(
     let config_dir = open_directory(parent(&config)?)?;
     let captured_config = destination.config_path();
     private_dirs(parent(&captured_config)?)?;
-    let mut file = open_regular_at(
-        &config_dir,
-        Path::new(config.file_name().context("config filename")?),
-    )?;
-    copy_file(&mut file, &captured_config)?;
-    capture_agent_policy(source, destination, &config_dir)?;
+    for (path, output) in [
+        (config, captured_config),
+        (source.keymap_path(), destination.keymap_path()),
+        (source.saved_views_path(), destination.saved_views_path()),
+    ] {
+        if let Some(text) = source.read_optional_config_file(&path)? {
+            let mut file = private_file(&output, 0o600)?;
+            file.write_all(text.as_bytes())?;
+            file.sync_all()?;
+        }
+    }
+    capture_device_settings(source, destination, &config_dir)?;
     let vault = open_directory(source_vault)?;
     let opened_vault = DirectoryIdentity::of(&vault.metadata()?);
     ensure!(
         opened_vault.device == expected_vault.device && opened_vault.inode == expected_vault.inode,
         "the default Vault directory changed while preparing the backup"
     );
+    mcbtodo_vault::require_markdown(source_vault)?;
     let _vault_lock = lock_vault(&vault)?;
     copy_tree(&vault, &destination.vault_root(), Tree::VaultRoot)?;
 
     let state = source.state_dir();
     let captured_state = destination.state_dir();
     private_dirs(&captured_state)?;
+    mcbtodo_vault::export_daily_state(
+        &state,
+        source_vault,
+        &destination.vault_root(),
+        &captured_state.join(DAILY),
+    )?;
     proposals.copy_to(destination)?;
     for ((_, source), (_, destination)) in databases(source).into_iter().zip(databases(destination))
     {
@@ -166,6 +282,18 @@ fn capture(
             .with_context(|| format!("capturing SQLite database {}", source.display()))?;
     }
 
+    capture_revisions(&state, &captured_state)?;
+    let current = DirectoryIdentity::of(&source.vault_root().metadata()?);
+    ensure!(
+        current.device == expected_vault.device
+            && current.inode == expected_vault.inode
+            && source.vault_root().canonicalize()? == source_vault,
+        "the default Vault directory changed during backup"
+    );
+    Ok(())
+}
+
+fn capture_revisions(state: &Path, captured_state: &Path) -> Result<()> {
     let workflows = state.join(WORKFLOWS);
     if metadata_if_present(&workflows)?.is_some() {
         let workflows = open_directory(&workflows)?;
@@ -189,41 +317,67 @@ fn capture(
     Ok(())
 }
 
-fn capture_agent_policy(
+fn capture_device_settings(
     source: &WorkspacePaths,
     destination: &WorkspacePaths,
     config_dir: &File,
 ) -> Result<()> {
-    let path = source.agent_policy_path();
-    let name = Path::new(path.file_name().context("agent policy filename")?);
-    match rustix::fs::statat(config_dir, name, AtFlags::SYMLINK_NOFOLLOW) {
-        Ok(_) => (),
-        Err(rustix::io::Errno::NOENT) => return Ok(()),
-        Err(error) => return Err(error).context("checking agent policy"),
-    }
-    let config_parent = open_directory(parent(parent(&path)?)?)?;
-    let policy = open_regular_at(config_dir, name).context("opening agent policy")?;
-    // Backup must not turn a policy the daemon distrusts into an active grant.
-    for metadata in [
-        config_parent.metadata()?,
-        config_dir.metadata()?,
-        policy.metadata()?,
+    let state = open_directory(&source.state_dir())?;
+    for output in [
+        destination.agent_policy_path(),
+        destination.codex_provider_path(),
     ] {
-        ensure!(
-            metadata.uid() == rustix::process::geteuid().as_raw() && metadata.mode() & 0o022 == 0,
-            "agent policy and its configuration directories must be user-owned and protected from other writers"
-        );
+        let name = Path::new(output.file_name().context("device setting filename")?);
+        let input = match rustix::fs::statat(config_dir, name, AtFlags::SYMLINK_NOFOLLOW) {
+            Ok(_) => {
+                let file = open_regular_at(config_dir, name)
+                    .context("opening agent policy or provider")?;
+                let metadata = file.metadata()?;
+                ensure!(
+                    metadata.uid() == rustix::process::geteuid().as_raw()
+                        && metadata.mode() & 0o022 == 0,
+                    "agent policy and provider must be user-owned and protected from other writers"
+                );
+                file
+            }
+            Err(rustix::io::Errno::NOENT) => {
+                // Preserve an unreviewed setting across a subsequent device move.
+                let review = match open_directory_at(&state, Path::new(REVIEW)) {
+                    Ok(dir) => dir,
+                    Err(rustix::io::Errno::NOENT) => continue,
+                    Err(error) => return Err(error.into()),
+                };
+                ensure!(
+                    owned_private(&review.metadata()?),
+                    "unsafe review directory"
+                );
+                match rustix::fs::statat(&review, name, AtFlags::SYMLINK_NOFOLLOW) {
+                    Ok(_) => (),
+                    Err(rustix::io::Errno::NOENT) => continue,
+                    Err(error) => return Err(error.into()),
+                }
+                let file = open_regular_at(&review, name)?;
+                check_private_file(&file.metadata()?, name)?;
+                file
+            }
+            Err(error) => return Err(error.into()),
+        };
+        copy_device_setting(input, &output)?;
     }
-    copy_agent_policy(policy, &destination.agent_policy_path())
+    Ok(())
 }
 
-fn copy_agent_policy(policy: File, destination: &Path) -> Result<()> {
+fn copy_device_setting(policy: File, destination: &Path) -> Result<()> {
     let mut bytes = Vec::new();
     policy
         .take((MAX_POLICY_BYTES + 1) as u64)
         .read_to_end(&mut bytes)
         .context("reading agent policy")?;
-    AgentPolicy::parse(&bytes).context("validating agent policy")?;
+    if destination.ends_with("agents.toml") {
+        AgentPolicy::parse(&bytes).context("validating agent policy")?;
+    } else {
+        mcbtodo_platform::codex_config::CodexConfig::parse(std::str::from_utf8(&bytes)?)?;
+    }
     let mut output = private_file(destination, 0o600)?;
     output.write_all(&bytes).context("writing agent policy")?;
     output.sync_all()?;
@@ -313,20 +467,31 @@ fn validate(paths: &WorkspacePaths) -> Result<()> {
     for (dir, allowed) in [
         (root, vec![config_parent.to_owned(), workspace.to_owned()]),
         (config_parent, vec![config_dir.to_owned()]),
-        (config_dir, vec![config.clone(), paths.agent_policy_path()]),
+        (
+            config_dir,
+            vec![
+                config.clone(),
+                paths.agent_policy_path(),
+                paths.codex_provider_path(),
+                paths.keymap_path(),
+                paths.saved_views_path(),
+            ],
+        ),
         (workspace, vec![vault.clone(), state.clone()]),
         (
             &state,
             databases(paths)
                 .into_iter()
                 .map(|(_, path)| path)
-                .chain([workflows.clone(), paths.proposals_dir()])
+                .chain([workflows.clone(), paths.proposals_dir(), state.join(DAILY)])
                 .collect(),
         ),
     ] {
         check_children(dir, &allowed)?;
     }
     let config = paths.load_config().context("validating backup config")?;
+    mcbtodo_tui::validate_keymap(paths).context("validating backup keymap")?;
+    mcbtodo_client::saved_views::Catalog::read(paths).context("validating backup saved views")?;
     let policy = paths.agent_policy_path();
     if let Some(metadata) = metadata_if_present(&policy)? {
         check_private_file(&metadata, &policy)?;
@@ -339,7 +504,8 @@ fn validate(paths: &WorkspacePaths) -> Result<()> {
         .validate_staged_snapshot()
         .context("validating backup Vault")?;
     proposal::validate_snapshot(paths).context("validating backup proposals")?;
-    if workflows.exists() {
+    let mut published = BTreeSet::new();
+    if workflows.try_exists()? {
         check_children(&workflows, std::slice::from_ref(&revisions))?;
         let store = RevisionStore::new(&state);
         for entry in fs::read_dir(&revisions)? {
@@ -350,12 +516,18 @@ fn validate(paths: &WorkspacePaths) -> Result<()> {
             store
                 .load(hash)
                 .with_context(|| format!("validating published revision {hash}"))?;
+            published.insert(hash.to_owned());
         }
     }
     for (kind, database) in databases(paths) {
-        if database.exists() {
-            kind.validate(&database)
-                .with_context(|| format!("validating SQLite snapshot {}", database.display()))?;
+        if database.try_exists()? {
+            match kind {
+                SnapshotKind::Focus => kind.validate(&database),
+                SnapshotKind::Workflow => {
+                    workspace_snapshot::validate_workflow_snapshot(&database, &published)
+                }
+            }
+            .with_context(|| format!("validating SQLite snapshot {}", database.display()))?;
         }
     }
     Ok(())
@@ -437,13 +609,21 @@ fn copy_tree(source: &File, destination: &Path, tree: Tree<'_>) -> Result<()> {
             continue;
         }
         let name = Path::new(std::ffi::OsStr::from_bytes(bytes));
+        if !matches!(tree, Tree::Backup { .. }) && mcbtodo_vault::workspace_marker(name.as_os_str())
+        {
+            bail!(
+                "Markdown backup refused at workspace boundary {}",
+                name.display()
+            );
+        }
         if matches!(tree, Tree::VaultRoot) && name == Path::new(VAULT_LOCK) {
             continue;
         }
         let destination = destination.join(name);
-        if matches!(tree, Tree::Backup { policy } if destination == policy) {
+        if matches!(tree, Tree::Backup { policy } if destination == policy || destination == policy.with_file_name("codex.toml"))
+        {
             let file = open_regular_at(source, name).context("opening backup agent policy")?;
-            copy_agent_policy(file, &destination)?;
+            copy_device_setting(file, &destination)?;
             continue;
         }
         let metadata = rustix::fs::statat(source, name, AtFlags::SYMLINK_NOFOLLOW)?;

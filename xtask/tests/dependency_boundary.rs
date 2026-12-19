@@ -37,6 +37,7 @@ fn validate_metadata(packages: &[Value]) -> Result<()> {
         "mcbtodo-daemon",
         "mcbtodo-worker",
         "mcbtodo-vault",
+        "mcbtodo-storage-sqlite",
         "mcbtodo-domain",
         "mcbtodo-application",
         "mcbtodo-execution",
@@ -55,19 +56,47 @@ fn validate_metadata(packages: &[Value]) -> Result<()> {
             .context("missing dependencies")?
         {
             let name = dep["name"].as_str().context("missing dependency name")?;
-            if is_meros(name) {
+            if dep["kind"].is_null() {
+                ensure!(
+                    !matches!(
+                        (owner, name),
+                        (
+                            "mcbtodo-vault" | "mcbtodo-application" | "mcbtodo-domain",
+                            "rusqlite"
+                        ) | ("mcbtodo-domain", "mcbtodo-vault" | "mcbtodo-storage-sqlite")
+                            | (
+                                "mcbtodo-storage-sqlite",
+                                "mcbtodo-vault" | "mcbtodo-application"
+                            )
+                            | ("mcbtodo-application", "mcbtodo-storage-sqlite")
+                    ),
+                    "invalid workspace storage dependency {owner} -> {name}"
+                );
+            }
+            if name == "meros-dag" {
+                ensure!(
+                    owner == "mcbtodo-domain"
+                        && dep["kind"].is_null()
+                        && dep["source"] == REGISTRY
+                        && dep["req"] == "^0.1.0"
+                        && dep["optional"] == false
+                        && dep["path"].is_null(),
+                    "only the domain may use the standalone DAG utility"
+                );
+            } else if is_meros(name) {
                 ensure!(
                     owner == ADAPTER && name == "meros" && dep["kind"].is_null(),
                     "{owner} must not directly depend on {name} outside the adapter's facade dependency"
                 );
                 ensure!(
                     dep["source"] == REGISTRY
+                        && dep["req"] == "^0.3.1"
                         && dep["optional"] == false
                         && dep["features"].as_array().is_some_and(|features| features
                             .iter()
                             .any(|feature| feature == "runtime"))
                         && dep["path"].is_null(),
-                    "{ADAPTER} must use the published Meros facade with runtime"
+                    "{ADAPTER} must use the crates.io Meros facade with runtime",
                 );
             }
             if name == ADAPTER {
@@ -87,12 +116,10 @@ fn validate_metadata(packages: &[Value]) -> Result<()> {
             }
             if owner == ADAPTER && dep["kind"].is_null() {
                 normal.push(name);
-                if name != "meros" {
-                    ensure!(
-                        dep["source"] == REGISTRY && dep["path"].is_null(),
-                        "{ADAPTER} must use crates.io for {name}"
-                    );
-                }
+                ensure!(
+                    dep["source"] == REGISTRY && dep["path"].is_null(),
+                    "{ADAPTER} must use crates.io for {name}"
+                );
             }
         }
         if owner == ADAPTER {
@@ -109,7 +136,7 @@ fn validate_metadata(packages: &[Value]) -> Result<()> {
             );
             normal.sort_unstable();
             ensure!(
-                normal == ["hex", "meros", "serde", "serde_json", "sha2"],
+                normal == ["hex", "meros", "serde", "serde_json", "sha2", "uuid"],
                 "unexpected adapter dependencies {normal:?}"
             );
         }
@@ -126,12 +153,19 @@ fn validate_lock(packages: &[TomlValue]) -> Result<()> {
         if is_meros(name) {
             ensure!(
                 package.get("source").and_then(TomlValue::as_str) == Some(REGISTRY)
+                    && package
+                        .get("checksum")
+                        .and_then(TomlValue::as_str)
+                        .is_some()
                     && seen.insert(name),
-                "expected a single crates.io copy of {name}"
+                "expected one checksummed crates.io copy of {name}"
             );
         }
     }
-    ensure!(seen.contains("meros"), "missing Meros facade");
+    ensure!(
+        seen.contains("meros") && seen.contains("meros-dag"),
+        "missing Meros facade or DAG"
+    );
     Ok(())
 }
 
@@ -154,6 +188,19 @@ fn dependency_guard_rejects_bypasses() {
             "accepted bypass in {owner}"
         );
     };
+    rejects("mcbtodo-vault", |deps| {
+        deps.push(json!({"name":"rusqlite"}))
+    });
+    rejects("mcbtodo-application", |deps| {
+        deps.push(json!({"name":"mcbtodo-storage-sqlite"}))
+    });
+    rejects("mcbtodo-domain", |deps| deps.push(json!({"name":"meros"})));
+    rejects("mcbtodo-domain", |deps| {
+        deps.iter_mut().find(|d| d["name"] == "meros-dag").unwrap()["path"] = json!(root());
+    });
+    rejects("mcbtodo-vault", |deps| {
+        deps.push(json!({"name":"meros-dag"}))
+    });
     rejects(ADAPTER, |deps| {
         let dep = deps.iter_mut().find(|d| d["name"] == "meros").unwrap();
         dep["source"] = Value::Null;
@@ -162,6 +209,10 @@ fn dependency_guard_rejects_bypasses() {
     rejects(ADAPTER, |deps| {
         let dep = deps.iter_mut().find(|d| d["name"] == "meros").unwrap();
         dep["path"] = json!(root());
+    });
+    rejects(ADAPTER, |deps| {
+        let dep = deps.iter_mut().find(|d| d["name"] == "meros").unwrap();
+        dep["req"] = json!("^0.3.0");
     });
     rejects(ADAPTER, |deps| {
         let dep = deps.iter_mut().find(|d| d["name"] == "meros").unwrap();
@@ -187,17 +238,28 @@ fn dependency_guard_rejects_bypasses() {
 }
 
 #[test]
-fn lock_guard_rejects_local_git_and_duplicate_meros_packages() {
-    let facade: TomlValue = toml::toml! { name = "meros"
-    source = "registry+https://github.com/rust-lang/crates.io-index" }
-    .into();
-    for extra in [
-        toml::toml! { name = "meros-core" },
-        toml::toml! { name = "meros-core"
-        source = "git+https://github.com/MCB-SMART-BOY/meros" },
-        toml::toml! { name = "meros"
-        source = "registry+https://github.com/rust-lang/crates.io-index" },
-    ] {
-        assert!(validate_lock(&[facade.clone(), extra.into()]).is_err());
+fn lock_guard_rejects_path_git_unchecked_and_duplicate_meros_packages() -> Result<()> {
+    let lock: TomlValue = toml::from_str(&fs::read_to_string(root().join("Cargo.lock"))?)?;
+    let baseline = lock["package"].as_array().context("missing packages")?;
+    validate_lock(baseline)?;
+    for field in ["source", "checksum"] {
+        let mut packages = baseline.clone();
+        let dag = packages
+            .iter_mut()
+            .find(|p| p["name"].as_str() == Some("meros-dag"))
+            .unwrap();
+        dag.as_table_mut().unwrap().remove(field);
+        assert!(validate_lock(&packages).is_err());
     }
+    let mut packages = baseline.clone();
+    let idx = packages
+        .iter()
+        .position(|p| p["name"].as_str() == Some("meros"))
+        .unwrap();
+    packages.push(packages[idx].clone());
+    assert!(validate_lock(&packages).is_err());
+    packages.pop();
+    packages[idx]["source"] = "git+https://github.com/MCB-SMART-BOY/meros".into();
+    assert!(validate_lock(&packages).is_err());
+    Ok(())
 }

@@ -1,6 +1,6 @@
 # 跨类型查找、编辑和整理工作
 
-想把原生 v2 WorkItem、v1 Task 和 v1 WorkUnit 放在一张清单里，用 `mcb query`。已有独立文档的周期发生项按各自的 UUID 返回。项目、收件箱、日历事件和时间块用各自的视图查看。要找实际日历空档，用[今日工作台](day-plans.md)。
+想把原生 WorkItem、Task 和 WorkUnit 放在一张清单里，用 `mcb query`。已有独立文档的周期发生项按各自的 UUID 返回。项目、收件箱、日历事件和时间块用各自的视图查看。要找实际日历空档，用[今日工作台](day-plans.md)。
 
 ## 先用内建清单
 
@@ -49,9 +49,9 @@ mcb vault patch-work-item --id "$id" --revision "$rev" \
 
 | 来源 | 可编辑字段 |
 | --- | --- |
-| v1 Task | 标题、优先级、标签、截止 |
-| v1 WorkUnit | 标题、优先级、标签、截止、估时 |
-| v2 WorkItem | 标题、优先级、标签、截止、估时、定时计划 |
+| Task | 标题、优先级、标签、截止 |
+| WorkUnit | 标题、优先级、标签、截止、估时 |
+| WorkItem | 标题、优先级、标签、截止、估时、定时计划 |
 
 `estimate`、`deadline`、`plan` 使用 `{"operation":"set","value":…}` 或 `{"operation":"clear"}`。`estimate` 的值为正整数，`deadline` 沿用查询行的日期或带时区时刻结构，`plan` 的值为 `{"start":"RFC3339","end":"RFC3339"}`。省略字段表示沿用当前值。身份、归属和关系字段超出补丁范围。CLI 拒绝未知字段、不支持的字段和过期 revision，整笔补丁由一次写入发布。若被编辑的日期或计划映射含有额外 YAML 字段，应用会拒绝替换以保留原数据。
 
@@ -79,7 +79,7 @@ mcb vault work-item batch-confirm --preview preview.json
 mcb query --search 评审
 ```
 
-- 一次选 1 至 16 项，`--query-page` 可重复，最多 16 页。重复 UUID 的修订或归属不一致时拒绝。`--change-json` 最多 4 KiB，支持 `patch`、`status` 和 `move`，后两种只适用于原生 v2。
+- 一次选 1 至 16 项，`--query-page` 可重复，最多 16 页。重复 UUID 的修订或归属不一致时拒绝。`--change-json` 最多 4 KiB，支持 `patch`、`status` 和 `move`，后两种只适用于原生 WorkItem。
 - 终端用空格标记，换筛选后隐藏项仍保留原修订。看 `marked` 和 `hidden` 计数，按 c 或 `:work-batch clear` 清空。输入 `:work-batch patch JSON`、`:work-batch status STATUS`、`:work-batch restore` 或 `:work-batch move independent|project UUID|parent UUID`。审阅包含隐藏项，Enter 确认，Esc 取消。
 - 结构移动的目标为 `{"kind":"independent"}`、`{"kind":"project","id":"UUID"}` 或 `{"kind":"parent","id":"UUID"}`。禁止自指、循环、把项目当父项，或让后代明示的项目与新归属冲突。只改被移动项，继承归属的后代原文保持不变。
 - 恢复将完成或取消的项改回 `todo`，保留 UUID、依赖、层级、流程修订、证据和正文。归档项不能恢复，依赖未满足时不能完成。

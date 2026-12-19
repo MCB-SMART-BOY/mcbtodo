@@ -255,6 +255,9 @@ fn inventory(root: &Path, copy: Option<&Path>) -> Result<Inventory> {
         for entry in fs::read_dir(directory)? {
             let entry = entry?;
             let path = entry.path();
+            if path.file_name().is_some_and(crate::workspace_marker) {
+                return Err(crate::workspace_boundary(&path));
+            }
             let relative = path.strip_prefix(root)?;
             let file_type = entry.file_type()?;
             ensure!(

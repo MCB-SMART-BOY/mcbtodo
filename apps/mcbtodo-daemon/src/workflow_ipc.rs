@@ -11,6 +11,25 @@ use mcbtodo_protocol::{
 
 const _: () = assert!(MAX_WORKFLOW_TRACE_BYTES + 512 <= wire::MAX_FRAME_BYTES as usize);
 
+pub(super) fn requires_automation(request: &WorkflowRequest) -> bool {
+    use WorkflowRequest::*;
+    match request {
+        Enqueue { .. } | AddSchedule { .. } | Decide { approved: true, .. } => true,
+        Inspect { .. }
+        | List { .. }
+        | Step { .. }
+        | Artifact { .. }
+        | Cancel { .. }
+        | Decide {
+            approved: false, ..
+        }
+        | ResolveUnknown { .. }
+        | AuthorizeScript { .. }
+        | InspectSchedule { .. }
+        | DisableSchedule { .. } => false,
+    }
+}
+
 pub(super) fn command(request: WorkflowRequest) -> WorkflowCommand {
     match request {
         WorkflowRequest::Enqueue {

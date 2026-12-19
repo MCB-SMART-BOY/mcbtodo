@@ -150,6 +150,23 @@ fn retained_view_is_immutable_and_new_view_reports_only_changed_ids() -> Result<
 }
 
 #[test]
+fn incremental_without_a_cursor_verifies_instead_of_trusting_silence() -> Result<()> {
+    let root = fixture()?;
+    let session = VaultSession::default();
+    let read = || session.observe_local(root.path(), UTC, CaptureMode::Incremental);
+    let previous = read()?;
+    let path = root.path().join(IMPLEMENT);
+    fs::write(
+        &path,
+        fs::read_to_string(&path)?.replace("Implement Projection", "No watcher"),
+    )?;
+    let updated = read()?;
+    assert!(updated.timings.scans > 0);
+    assert_ne!(previous.changes.revision, updated.changes.revision);
+    assert_fresh(root.path(), &updated)
+}
+
+#[test]
 fn exact_receipts_do_not_mask_external_overwrites_or_stale_failures() -> Result<()> {
     let root = fixture()?;
     let session = VaultSession::default();
@@ -419,7 +436,7 @@ fn only_a_complete_exact_publication_can_supply_the_validated_graph() -> Result<
         expected_revision: task_revision,
     })?;
     let next = session.observe_local(root, UTC, CaptureMode::Committed)?;
-    assert_eq!(next.timings.graph_reused, 1);
+    assert_eq!(next.timings.graph_splices, 1);
     assert_eq!(
         (
             next.timings.graph_builds,
@@ -456,12 +473,81 @@ fn only_a_complete_exact_publication_can_supply_the_validated_graph() -> Result<
     let next = session.observe(root, UTC)?;
     assert_eq!(next.timings.reused_edits, 1);
     assert_eq!(
-        (next.timings.graph_reused, next.timings.graph_builds),
-        (0, 1)
+        (
+            next.timings.graph_reused,
+            next.timings.graph_builds,
+            next.timings.edge_edits
+        ),
+        (0, 0, 1)
     );
     assert!(next.vault.task_graph().blocked(UNIT));
     assert_fresh(root, &next)?;
     Ok(())
+}
+
+#[test]
+fn overwritten_receipt_reconciles_final_edges_status_and_renamed_errors() -> Result<()> {
+    let dir = fixture()?;
+    let root = dir.path();
+    let extra = Id::from_u128(111);
+    let read = fs::read_to_string(root.join(READ))?;
+    fs::write(
+        root.join("projects/demo/units/other.md"),
+        read.replace(&READ_ID.to_string(), &extra.to_string()),
+    )?;
+    let source = fs::read_to_string(root.join(IMPLEMENT))?;
+    let session = VaultSession::default();
+    let initial = session.observe(root, UTC)?;
+    let baseline = initial.changes.revision;
+    let expected_revision = initial.vault.revision(UNIT).unwrap().clone();
+    drop(initial);
+    let store = VaultStore::new(root, UTC).with_session(session.clone());
+    store.set_work_unit_dependencies(SetWorkUnitDependencies {
+        work_unit_id: UNIT,
+        expected_revision,
+        depends_on: vec![],
+    })?;
+    // An editor publishes a third image before the next verified read.
+    fs::write(
+        root.join(IMPLEMENT),
+        source.replace(&READ_ID.to_string(), &extra.to_string()),
+    )?;
+    fs::write(
+        root.join("projects/demo/units/other.md"),
+        read.replace(&READ_ID.to_string(), &extra.to_string())
+            .replace("completed", "todo"),
+    )?;
+    let next = session.observe(root, UTC)?;
+    assert_eq!(next.changes.base, Some(baseline));
+    assert_eq!(
+        (
+            next.timings.graph_reused,
+            next.timings.graph_builds,
+            next.timings.edge_edits
+        ),
+        (0, 0, 2)
+    );
+    let delta = next.changes.dependencies.as_ref().unwrap();
+    assert_eq!(delta.added, [(UNIT, extra)].into());
+    assert_eq!(delta.removed, [(UNIT, READ_ID)].into());
+    assert_eq!(next.changes.blocked_changes, Some([UNIT].into()));
+    assert!(next.vault.task_graph().blocked(UNIT));
+    assert_fresh(root, &next)?;
+    drop(next);
+
+    let moved = root.join("projects/demo/units/moved.md");
+    fs::rename(root.join(IMPLEMENT), &moved)?;
+    fs::write(
+        &moved,
+        source.replace(&READ_ID.to_string(), &UNIT.to_string()),
+    )?;
+    let error = session.observe(root, UTC).err().expect("self dependency");
+    assert!(error.to_string().contains("moved.md"), "{error}");
+    fs::write(&moved, source)?;
+    let repaired = session.observe(root, UTC)?;
+    assert!(repaired.changes.base.is_none());
+    assert!(repaired.changes.dependencies.is_none());
+    assert_fresh(root, &repaired)
 }
 
 #[cfg(target_os = "linux")]
@@ -474,6 +560,217 @@ mod writer {
             rustix::fs::statfs(root).unwrap().f_type as u32,
             0x0102_1994 | 0xef53 | 0x9123_683e | 0x5846_5342
         )
+    }
+
+    #[test]
+    fn shared_watch_takes_each_external_edit_once_and_preserves_writes() -> Result<()> {
+        for owner in [VaultSession::local_incremental(), VaultSession::managed()] {
+            let tmp = fixture()?;
+            let root = tmp.path();
+            let mut watcher = VaultWatcher::new(root)?;
+            let owner = owner.with_watcher(Some(watcher.clone()));
+            let watch = || CaptureMode::Watch(WatchChange::Paths(Default::default()));
+            let initial = owner.observe_local(root, UTC, CaptureMode::Verify)?;
+            let original = initial.vault.revision(UNIT).unwrap().clone();
+            drop(initial);
+            if !supported(root) {
+                continue;
+            }
+            assert!(owner.can_replay());
+
+            // Public poll first, then a read that never received the hint.
+            let file = root.join(IMPLEMENT);
+            let edit = fs::read_to_string(&file)?.replace("Implement Projection", "External");
+            fs::write(&file, &edit)?;
+            assert!(watcher.drain_changes()?.is_some());
+            assert!(!owner.can_replay());
+            let changed = owner.observe_local(root, UTC, watch())?;
+            assert_eq!(changed.vault.work_unit(UNIT).unwrap().title, "External");
+            assert_fresh(root, &changed)?;
+            let t = &changed.timings;
+            assert_eq!(
+                (t.scans, t.path_reads, t.parsed, t.validations),
+                (0, 1, 1, 1)
+            );
+            drop(changed);
+            assert!(owner.can_replay());
+            assert_eq!(watcher.drain_changes()?, None);
+            let t = owner.observe_local(root, UTC, watch())?.timings;
+            assert_eq!(
+                (t.scan_reads, t.path_reads, t.parsed, t.validations),
+                (0, 0, 0, 0)
+            );
+
+            // Session barrier first, then the public subscriber. The poll can
+            // be dropped without allowing a stale writer through.
+            fs::write(&file, edit.replace("External", "Newest"))?;
+            assert!(!owner.can_replay());
+            assert!(watcher.drain_changes()?.is_some());
+            let writer = VaultStore::new(root, UTC).with_session(owner.clone());
+            assert!(matches!(
+                writer.set_deadline(SetDeadline {
+                    id: UNIT,
+                    deadline: None,
+                    expected_revision: original
+                }),
+                Err(WriteError::StaleRevision { .. })
+            ));
+            assert!(!owner.can_replay());
+            let t = owner.take_write_timings();
+            assert_eq!((t.path_reads, t.parsed, t.validations), (1, 1, 1));
+            let next = owner.observe_local(root, UTC, watch())?;
+            assert_eq!(next.changes.external, 1);
+            assert_eq!(next.timings.validations, 0);
+            assert_fresh(root, &next)?;
+            drop(next);
+
+            writer.set_current_deadline(UNIT, None)?;
+            let next = owner.observe_local(root, UTC, CaptureMode::Committed)?;
+            let t = &next.timings;
+            assert_eq!(
+                (t.reused_edits, t.path_reads, t.parsed, t.validations),
+                (1, 0, 0, 1)
+            );
+            assert_fresh(root, &next)?;
+            drop(next);
+            assert_eq!(owner.take_write_timings().echoes, 1);
+            assert_eq!(watcher.drain_changes()?, None);
+            assert!(owner.can_replay());
+            let t = owner.observe_local(root, UTC, watch())?.timings;
+            assert_eq!(
+                (t.scans, t.path_reads, t.parsed, t.validations),
+                (0, 0, 0, 0)
+            );
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn local_edit_followed_by_an_overwrite_reaches_the_next_reader() -> Result<()> {
+        for owner in [VaultSession::local_incremental(), VaultSession::managed()] {
+            let tmp = fixture()?;
+            let root = tmp.path();
+            let mut watcher = VaultWatcher::new(root)?;
+            let owner = owner.with_watcher(Some(watcher.clone()));
+            drop(owner.observe_local(root, UTC, CaptureMode::Verify)?);
+            let (_, captured) = owner.publish_edit(root, UTC, |_| {
+                Ok(mcbtodo_vault::DailyEdit::Rename {
+                    id: UNIT,
+                    title: "Local".into(),
+                    revision: None,
+                })
+            })?;
+            let committed = captured?;
+            assert_eq!(committed.vault.work_unit(UNIT).unwrap().title, "Local");
+            let path = root.join(IMPLEMENT);
+            fs::write(
+                &path,
+                fs::read_to_string(&path)?.replace("# Local", "# Other"),
+            )?;
+            drop(committed);
+            let writes = owner.take_write_timings();
+            assert_eq!(writes.target_guard_reads, 1);
+            if supported(root) {
+                assert_eq!(writes.echoes, 1);
+            }
+            assert!(!owner.can_replay());
+            let current = owner.observe_local(
+                root,
+                UTC,
+                CaptureMode::Watch(watcher.drain_changes()?.unwrap()),
+            )?;
+            assert_eq!(current.vault.work_unit(UNIT).unwrap().title, "Other");
+            assert_eq!(current.changes.external, 1);
+            assert_fresh(root, &current)?;
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn rebinding_a_shared_root_disarms_the_old_replay_barrier() -> Result<()> {
+        use std::os::unix::fs::symlink;
+        let dir = tempdir()?;
+        let first = fixture()?;
+        let second = fixture()?;
+        let alias = dir.path().join("alias");
+        symlink(first.path(), &alias)?;
+        let mut watcher = VaultWatcher::new(&alias)?;
+        let session = VaultSession::local_incremental().with_watcher(Some(watcher.clone()));
+        drop(session.observe_local(first.path(), UTC, CaptureMode::Verify)?);
+        let file = second.path().join(IMPLEMENT);
+        let data = fs::read_to_string(&file)?;
+        fs::write(&file, data.replace("Implement Projection", "Second"))?;
+        fs::remove_file(&alias)?;
+        symlink(second.path(), &alias)?;
+        assert_eq!(watcher.drain_changes()?, Some(WatchChange::Rescan));
+        assert!(!session.can_replay());
+        let watch = || CaptureMode::Watch(WatchChange::Paths(Default::default()));
+        let next = session.observe_local(second.path(), UTC, watch())?;
+        assert!(next.timings.scans > 0);
+        assert_eq!(next.vault.work_unit(UNIT).unwrap().title, "Second");
+        drop(next);
+        fs::write(&file, data)?;
+        assert_eq!(
+            watcher.drain_changes()?,
+            Some(WatchChange::Paths([file].into()))
+        );
+        let final_view = session.observe_local(second.path(), UTC, watch())?;
+        assert_fresh(second.path(), &final_view)
+    }
+
+    #[test]
+    fn native_work_item_title_keeps_metadata_and_guarded_rebuild() -> Result<()> {
+        use mcbtodo_domain::WorkItem;
+        use mcbtodo_vault::CreateWorkItem;
+        let tmp = fixture()?;
+        let root = tmp.path();
+        let mut item = WorkItem::new(Id::from_u128(101));
+        item.parent_id = Some(TASK);
+        item.depends_on.push(UNIT);
+        let id = item.id;
+        let saved = VaultStore::new(root, UTC).create_work_item(CreateWorkItem {
+            item,
+            title: "Read".into(),
+            body: "".into(),
+        })?;
+        let mut watcher = VaultWatcher::new(root)?;
+        let session = VaultSession::local_incremental().with_watcher(Some(watcher.clone()));
+        drop(session.observe_local(root, UTC, CaptureMode::Verify)?);
+        let source = fs::read_to_string(&saved.path)?;
+        fs::write(
+            &saved.path,
+            source.replace("# Read", "# Edit\n\nSome notes"),
+        )?;
+        let next = session.observe_local(
+            root,
+            UTC,
+            CaptureMode::Watch(watcher.drain_changes()?.unwrap()),
+        )?;
+        assert_eq!(next.vault.work_item(id).unwrap().title, "Edit");
+        assert_eq!(next.vault.work_item(id).unwrap().data.parent_id, Some(TASK));
+        assert_fresh(root, &next)?;
+        let t = &next.timings;
+        assert_eq!(
+            (t.parsed, t.validations, t.patched_documents, t.graph_builds),
+            (0, 1, 1, 0)
+        );
+        drop(next);
+        fs::write(
+            &saved.path,
+            source.replace(&TASK.to_string(), &id.to_string()),
+        )?;
+        assert!(Vault::load(root, UTC).is_err());
+        assert!(
+            session
+                .observe_local(
+                    root,
+                    UTC,
+                    CaptureMode::Watch(watcher.drain_changes()?.unwrap())
+                )
+                .is_err()
+        );
+        assert!(!session.can_replay());
+        Ok(())
     }
 
     #[test]

@@ -2,15 +2,15 @@
 
 | 要交付的内容 | 命令 | 接收方需要 |
 | --- | --- | --- |
-| 静态关系图 | `projection export` | 能识别 v1 的图消费者 |
+| 静态关系图 | `projection export` | 能读取[投影契约](contracts/mcbtodo-projection-v1.md)的图消费者 |
 | 原生 WorkItem 的完整 Markdown | `sync export` | 目标库、已有的关联项目、人工确认 |
 | 已发生的 WorkUnit 完成事件 | `vault completion-events --logical` | 目标库中完成前的原文 |
 
-完整换机请用[工作区备份](migration.md)。传递前检查内容和接收方。离线包可能包含私有正文。
+这三种操作都不会转移 Scope 的写入权。完整换机请用[工作区备份](migration.md)。独立迁移 Scope 所需的边界引用、授权和交接证明见[目标格式](vault-standard.md)。传递前检查内容和接收方。离线包可能包含私有正文。
 
 ## 导出只读投影
 
-[投影 v1 契约、Schema 和样例](contracts/mcbtodo-projection-v1.md)定义六类文档的静态图。原生 WorkItem 和独立时间块会让导出失败。快照不含正文、证据、Meros ID、周期展开、通知、执行态或完成日志。
+[投影契约、Schema 和样例](contracts/mcbtodo-projection-v1.md)定义六类文档的静态图。原生 WorkItem 和独立时间块会让导出失败。快照不含正文、证据、Meros ID、周期展开、通知、执行态或完成日志。
 
 在仓库根目录准备临时副本。`init-vault-id` 会写入 `.mcbtodo-vault.json`，已有身份的库可以跳过。导出只读业务数据。
 

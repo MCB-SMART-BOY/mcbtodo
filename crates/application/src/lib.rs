@@ -12,6 +12,8 @@ mod workflow;
 pub mod workflow_execution;
 pub mod workflow_runtime;
 pub mod workflow_v2;
+#[cfg(unix)]
+pub mod workspace;
 
 pub use completion_export::CompletionExportEntry;
 #[cfg(feature = "meros-graph")]
@@ -29,9 +31,9 @@ use anyhow::{Result, ensure};
 use chrono::{DateTime, FixedOffset, NaiveDate};
 use chrono_tz::Tz;
 use mcbtodo_domain::{
-    Availability, CalendarEvent, EvidenceRef, Id, InboxEntry, Project, Task, TaskGraph, TimeBlock,
-    WorkItem, WorkItemCompletion, WorkItemDependencyEdit, WorkItemEvidence, WorkItemPatch,
-    WorkItemPlacement, WorkItemPlanningEdit, WorkItemSource, WorkItemStatus, WorkSummary, WorkUnit,
+    Availability, CalendarEvent, EvidenceRef, Id, InboxEntry, Project, Task, TimeBlock, WorkItem,
+    WorkItemCompletion, WorkItemDependencyEdit, WorkItemEvidence, WorkItemPatch, WorkItemPlacement,
+    WorkItemPlanningEdit, WorkItemSource, WorkItemStatus, WorkSummary, WorkUnit,
     WorkflowRevisionHash,
     recurrence::{Reminder, ReminderSchedule},
     time::{DateSpan, DateTimeSpan, Deadline, Span, ZonedMoment},
@@ -60,7 +62,6 @@ pub fn work_summary(vault: &Vault, id: Id) -> WorkSummary {
         vault
             .outline_entry(id)
             .expect("verified parent")
-            .0
             .title
             .to_owned()
     };
@@ -1521,22 +1522,25 @@ pub fn preview_work_unit_dependency_change(
         "the selected WorkUnits do not change this dependency set"
     );
 
-    let graph = TaskGraph::build_with_dependencies(
-        vault.work_units().map(|unit| &unit.data),
-        target,
-        &prerequisites,
-    )?;
-    let mut newly_blocked = Vec::new();
-    let mut unblocked = Vec::new();
-    for unit in vault.work_units() {
-        let was_blocked = vault.task_graph().blocked(unit.data.id);
-        let is_blocked = graph.blocked(unit.data.id);
-        match (was_blocked, is_blocked) {
-            (false, true) => newly_blocked.push(unit.data.id),
-            (true, false) => unblocked.push(unit.data.id),
-            _ => {}
-        }
-    }
+    let graph = vault.task_graph();
+    graph.plan_dependencies([(target, prerequisites.as_slice())])?;
+    let was_blocked = graph.blocked(target);
+    let will_block = prerequisites.iter().any(|&id| {
+        vault
+            .work_unit(id)
+            .expect("checked prerequisite")
+            .data
+            .status
+            != mcbtodo_domain::WorkUnitStatus::Completed
+    });
+    let newly_blocked = (!was_blocked && will_block)
+        .then_some(target)
+        .into_iter()
+        .collect::<Vec<_>>();
+    let unblocked = (was_blocked && !will_block)
+        .then_some(target)
+        .into_iter()
+        .collect::<Vec<_>>();
 
     let titles = std::iter::once(&target)
         .chain(&added)

@@ -80,31 +80,8 @@ fn request_with(
     } else {
         3
     };
-    exchange(
-        transport,
-        socket_path,
-        command,
-        Instant::now() + Duration::from_secs(timeout),
-        cancelled,
-    )
-}
-
-#[cfg(target_os = "linux")]
-fn exchange(
-    transport: &dyn LocalTransport,
-    socket_path: &Path,
-    command: Request,
-    deadline: Instant,
-    cancelled: &dyn Cancellation,
-) -> Result<Response, ProtocolError> {
-    let mut stream = transport.connect(socket_path, deadline, cancelled)?;
-    if stream.peer() != LocalPeer::SameUser {
-        return Err(Error::new(
-            ErrorKind::PermissionDenied,
-            "Daemon peer must run as the calling user",
-        )
-        .into());
-    }
+    let deadline = Instant::now() + Duration::from_secs(timeout);
+    let mut stream = connect(transport, socket_path, deadline, cancelled)?;
     if let Request::Planning { action } = &command {
         use mcbtodo_domain::planning::PlanRequest;
         if matches!(
@@ -143,31 +120,6 @@ fn exchange(
     }
     let response = crate::wire::read(&mut stream)?;
     match command {
-        // Version 1 daemons predating CalendarStream reject it during
-        // decoding. Retry the legacy read only on that initial response.
-        Request::CalendarStream {
-            start,
-            through,
-            timezone,
-        } if matches!(
-            &response,
-            Response::Error { code: crate::ErrorCode::InvalidRequest, message }
-                if message.starts_with("IPC JSON error: unknown variant `calendar_stream`,")
-        ) =>
-        {
-            drop(stream);
-            exchange(
-                transport,
-                socket_path,
-                Request::Calendar {
-                    start,
-                    through,
-                    timezone,
-                },
-                deadline,
-                cancelled,
-            )
-        }
         Request::CalendarStream { .. } => read_calendar(response, &mut stream),
         Request::Outline { .. } => read_outline(response, &mut stream),
         Request::WorkItemHistory { item_id } => {
@@ -193,6 +145,23 @@ fn exchange(
         ),
         _ => Ok(response),
     }
+}
+
+#[cfg(target_os = "linux")]
+pub(crate) fn connect<'a>(
+    transport: &dyn LocalTransport,
+    socket: &Path,
+    deadline: Instant,
+    cancelled: &'a dyn Cancellation,
+) -> std::io::Result<Box<dyn mcbtodo_ports::transport::LocalConnection + 'a>> {
+    let stream = transport.connect(socket, deadline, cancelled)?;
+    if stream.peer() != LocalPeer::SameUser {
+        return Err(Error::new(
+            ErrorKind::PermissionDenied,
+            "Daemon peer must run as the calling user",
+        ));
+    }
+    Ok(stream)
 }
 
 #[cfg(target_os = "linux")]

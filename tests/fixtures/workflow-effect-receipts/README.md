@@ -20,10 +20,7 @@ workspaces and uses the real CLI and Daemon. The debug build enables
 the process abort checkpoints.
 
 ```bash
-cargo build --locked -p mcbtodo -p mcbtodo-daemon -p mcbtodo-worker \
-  --features mcbtodo-daemon/effect-crash-test
-(ulimit -c 0; env -u DBUS_SESSION_BUS_ADDRESS -u MCBTODO_TEST_EFFECT_CRASH \
-  cargo xtask smoke-effect-receipts --bin-dir target/debug)
+cargo xtask smoke-effect-receipts
 ```
 
 | Daemon abort checkpoint | Vault witness at crash | Receipt after recovery |

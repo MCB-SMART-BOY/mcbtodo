@@ -28,7 +28,7 @@ provider = "unix_socket"
 - [策略解析器](../crates/platform/src/agent_policy.rs)接受最多 64 KiB 的 UTF-8 TOML。能力名长度 1 至 96，以 ASCII 字母开头，后续可用字母、数字、下划线和连字符。重复授权、未知字段、未配置的提供方都会使策略无效。
 - [Worker](../crates/execution/src/agent.rs)每次调用前重新检查授权。删除授权影响后续调用。发布版本变化后须明确授权新摘要。没有匹配项就拒绝，提供方失败后不会换路重试。
 - 端点相对于 `~/.mcbtodo/`。配置目录和文件应由用户控制，策略文件建议 `0600`。本机 socket 检查路径与对端用户身份。多个提供方并用时为每条授权显式填写 `provider`，避免切换默认值时重定向已有授权。
-- 用 `mcb doctor --json` 检查 `agent_policy` 和 `agent_codex`。静态检查通过后，仍需验证真实握手、模型连通性和输出契约。备份包含有效的 `agents.toml`，恢复到新环境时重新核对授权并单独准备端点。
+- 用 `mcb doctor --json` 检查 `agent_policy` 和 `agent_codex`。静态检查通过后，仍需验证真实握手、模型连通性和输出契约。开发版[工作区恢复](migration.md)把 `agents.toml`、`codex.toml` 放在 `~/.mcbtodo/state/restore-review/`。核对可执行路径、端点、指令与每项许可后，在新设备单独配置。
 
 <a name="socket-protocol"></a>
 
@@ -81,7 +81,7 @@ title = "string"
 
 在 `[providers]` 下填写 `stdio_plugin = "bin/my-agent"`，并把要路由的授权指向 `"stdio_plugin"`。安装原生程序时确保路径及祖先目录受保护。Linux Worker 通过[插件执行器](../crates/execution/src/plugin_agent.rs)在隔离环境启动一次性进程。标准输出只用于协议，插件应在返回结果后按时成功退出。
 
-[mcbtodo-plugin](../crates/plugin/src/lib.rs)提供有界的 v1 消息。帧长度与上面的 Unix 适配器相同，交换顺序是 `hello` → `ready` → `execute` → `result`。宿主检查版本与能力后才发送输入。取消由宿主终止进程，发送执行消息后失去响应仍要核查结果。
+[mcbtodo-plugin](../crates/plugin/src/lib.rs)当前要求 `PROTOCOL_VERSION = 1`，每帧上限 16 KiB。帧长度与上面的 Unix 适配器相同，交换顺序是 `hello` → `ready` → `execute` → `result`。宿主检查版本与能力后才发送输入。取消由宿主终止进程，发送执行消息后失去响应仍要核查结果。
 
 ## 验证适配器
 

@@ -1,5 +1,7 @@
 # Linux 安装、升级与卸载验收
 
+> 此为历史记录，文中命令和原始文件对应[当时的目录](https://github.com/MCB-SMART-BOY/mcbtodo/tree/a839eff68a6ab2be8ecad1d21e32675549d347a5/evidence/phase8-linux-install)。当前复测见[工程手册](../../docs/engineering.md)。
+
 本次记录对应 #67 和 Phase 8 `task_d3216b17adf6`。2026-11-30 在 Omarchy
 Linux AArch64（内核 `7.3.6-16-omarchy`，Cargo/Rust `1.100.0`，systemd `262.2`，
 Bubblewrap `0.13.1`，Nushell `0.117.0`）复跑。产品源码固定于
@@ -59,19 +61,19 @@ Bubblewrap `0.13.1`，Nushell `0.117.0`）复跑。产品源码固定于
 
 ## 命令日志和归档
 
-- `all` 退出 `0`，其中隔离 systemd 前置探测退出 `1`。[原始安装回放](raw/all.log)
+- `all` 退出 `0`，其中隔离 systemd 前置探测退出 `1`。[原始安装回放](https://github.com/MCB-SMART-BOY/mcbtodo/blob/a839eff68a6ab2be8ecad1d21e32675549d347a5/evidence/phase8-linux-install/raw/all.log)
 - `verify` 退出 `0`。`bash -n`、`cargo xtask agent validate`、
   `cargo xtask check`（834 个测试）、示例 Vault 校验及从候选归档解出的二进制运行
-  `cargo xtask smoke --bin-dir … --sandbox` 均退出 `0`。[原始验证](raw/verify.log)
+  `cargo xtask smoke --bin-dir … --sandbox` 均退出 `0`。[原始验证](https://github.com/MCB-SMART-BOY/mcbtodo/blob/a839eff68a6ab2be8ecad1d21e32675549d347a5/evidence/phase8-linux-install/raw/verify.log)
 - 2026-11-29 的归档 smoke 等待 workflow 进入 `succeeded` 时超时并退出 `1`。
   2026-11-30 的首次验证在测试 stdio plugin 能力握手时发现插件可执行文件不受信任，
   验证退出 `1`。该测试在二进制旁编译探针，Worker 检查真实路径的所有祖先目录，
   `/tmp` 为 `1777`，未通过检查。移到隔离工作树内权限受保护的目录后复跑通过。
-  [超时日志](raw/verify-2026-11-29.log) · [路径检查失败日志](raw/verify-world-writable-ancestor.log)
+  [超时日志](https://github.com/MCB-SMART-BOY/mcbtodo/blob/a839eff68a6ab2be8ecad1d21e32675549d347a5/evidence/phase8-linux-install/raw/verify-2026-11-29.log) · [路径检查失败日志](https://github.com/MCB-SMART-BOY/mcbtodo/blob/a839eff68a6ab2be8ecad1d21e32675549d347a5/evidence/phase8-linux-install/raw/verify-world-writable-ancestor.log)
 - 提交中保留原始日志及清单。可在原始证据目录运行 `sha256sum -c SHA256SUMS`。
   本地完整归档位于 `target/linux-install-replay/mcbtodo-linux-install-8518291-evidence.tar.gz`，
   旁边有 `.sha256` 校验文件。归档另含两份原生制品及生命周期历史输出。
-  [证据清单](raw/SHA256SUMS)
+  [证据清单](https://github.com/MCB-SMART-BOY/mcbtodo/blob/a839eff68a6ab2be8ecad1d21e32675549d347a5/evidence/phase8-linux-install/raw/SHA256SUMS)
 
 ## 复跑
 

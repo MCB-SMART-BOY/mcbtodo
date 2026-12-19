@@ -1,5 +1,7 @@
 # 按场景查验收记录
 
+当前验收请用[工程手册](../docs/engineering.md)。旧驱动、生成数据和原始日志按[固定提交](https://github.com/MCB-SMART-BOY/mcbtodo/tree/a839eff68a6ab2be8ecad1d21e32675549d347a5/evidence)回查。
+
 先看[当前支持范围](../docs/architecture-assessment.md)。这里按问题查找当时的环境、输入、断言和限制。旧报告里的命令、提交与性能数据只对应报告所用版本。部分体积较大的原始日志没有随仓库发布，报告中保留原始路径便于追溯。
 
 ## 使用场景

@@ -932,6 +932,29 @@ fn new_item(id: Id, placement: Option<WorkItemPlacement>) -> CreateWorkItem {
 }
 
 #[test]
+fn markdown_writers_refuse_workspace_before_creating_their_lock() {
+    for marker in [".mcb", ".mcb-init"] {
+        let dir = TempDir::new().unwrap();
+        let root = dir.path();
+        let store = VaultStore::new(root, UTC);
+        let inside = root.join(marker).join("objects");
+        fs::create_dir_all(&inside).unwrap();
+        for create in [
+            VaultStore::create_work_item,
+            VaultStore::try_create_work_item,
+        ] {
+            let error = create(&store, new_item(UNIT, None)).unwrap_err();
+            assert!(error.to_string().contains(marker), "{error}");
+            assert_eq!(fs::read_dir(root).unwrap().count(), 1);
+            let inner = VaultStore::new(&inside, UTC);
+            let error = create(&inner, new_item(UNIT, None)).unwrap_err();
+            assert!(error.to_string().contains(marker), "{error}");
+            assert_eq!(fs::read_dir(&inside).unwrap().count(), 0);
+        }
+    }
+}
+
+#[test]
 fn recursive_work_items_inherit_scope_and_leave_legacy_dependencies_and_states_alone() {
     let fixture = Fixture::new();
     fixture.set_unit(PREREQUISITE, "status: todo\n");

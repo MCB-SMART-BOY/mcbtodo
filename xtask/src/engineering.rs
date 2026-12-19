@@ -1,0 +1,461 @@
+//! Cargo owns workspace and build paths. Only explicit artifact checks may skip a build.
+use anyhow::{Context, Result, ensure};
+use serde_json::Value;
+#[cfg(target_os = "linux")]
+use std::path::PathBuf;
+use std::{env, path::Path, process::Command};
+
+pub(crate) fn cargo(root: &Path) -> Command {
+    let mut c = Command::new(env::var_os("CARGO").unwrap_or_else(|| "cargo".into()));
+    c.current_dir(root);
+    c
+}
+
+pub(crate) fn run(c: &mut Command) -> Result<()> {
+    eprintln!("+ {c:?}");
+    let status = c.status().with_context(|| format!("launching {c:?}"))?;
+    ensure!(status.success(), "{c:?} exited with {status}");
+    Ok(())
+}
+
+pub(crate) fn metadata(root: &Path) -> Result<Value> {
+    let out = cargo(root)
+        .args(["metadata", "--format-version", "1", "--locked", "--no-deps"])
+        .output()?;
+    ensure!(
+        out.status.success(),
+        "cargo metadata failed: {}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    Ok(serde_json::from_slice(&out.stdout)?)
+}
+
+#[cfg(target_os = "linux")]
+pub(crate) fn target(root: &Path) -> Result<PathBuf> {
+    Ok(PathBuf::from(
+        metadata(root)?["target_directory"]
+            .as_str()
+            .context("missing Cargo target_directory")?,
+    ))
+}
+
+pub(crate) fn sources(root: &Path) -> Result<Vec<u8>> {
+    let out = Command::new("git")
+        .current_dir(root)
+        .args([
+            "status",
+            "--porcelain",
+            "--untracked-files=all",
+            "--ignored",
+            "--",
+            "tests/fixtures/vault",
+        ])
+        .output()?;
+    ensure!(out.status.success(), "cannot inspect Vault fixture sources");
+    Ok(out.stdout)
+}
+pub(crate) enum Profile {
+    Quick,
+    Verify,
+    Ci,
+}
+
+pub(crate) fn verify(root: &Path, profile: Profile) -> Result<()> {
+    crate::agents::validate(root)?;
+    if matches!(profile, Profile::Ci) {
+        ensure!(
+            sources(root)?.is_empty(),
+            "expected clean source fixtures before CI"
+        );
+    }
+    #[cfg(any(windows, target_os = "macos"))]
+    if matches!(profile, Profile::Ci | Profile::Verify) {
+        return portable_clients(root);
+    }
+    run(cargo(root).args(["fmt", "--all", "--", "--check"]))?;
+    if matches!(profile, Profile::Quick) {
+        for args in [
+            &[
+                "-p",
+                "mcbtodo-xtask",
+                "--bin",
+                "xtask",
+                "--test",
+                "dependency_boundary",
+                "--test",
+                "engineering",
+                "--test",
+                "agents",
+            ][..],
+            &[
+                "-p",
+                "mcbtodo-application",
+                "--test",
+                "vault_stages",
+                "--test",
+                "workspace_contracts",
+                "--test",
+                "daily_edit",
+            ],
+            &["-p", "mcbtodo-meros-adapter", "--lib"],
+        ] {
+            run(cargo(root).args(["test", "--locked"]).args(args))?;
+        }
+        #[cfg(unix)]
+        run(cargo(root).args([
+            "test",
+            "--locked",
+            "-p",
+            "mcbtodo-domain",
+            "-p",
+            "mcbtodo-storage-sqlite",
+            "-p",
+            "mcbtodo-vault",
+            "--lib",
+            "workspace::",
+        ]))?;
+        #[cfg(unix)]
+        run(cargo(root).args([
+            "test",
+            "--locked",
+            "-p",
+            "mcbtodo-application",
+            "--lib",
+            "workspace::",
+        ]))?;
+        #[cfg(target_os = "linux")]
+        run(cargo(root).args([
+            "test",
+            "--locked",
+            "-p",
+            "mcbtodo-application",
+            "--test",
+            "completion",
+        ]))?;
+        return Ok(());
+    }
+    run(cargo(root).args([
+        "clippy",
+        "--locked",
+        "--workspace",
+        "--all-targets",
+        "--",
+        "-D",
+        "warnings",
+    ]))?;
+    #[cfg(target_os = "linux")]
+    run(cargo(root).args(["build", "--locked", "-p", "mcbtodo-worker"]))?;
+    let mut tests = cargo(root);
+    if matches!(profile, Profile::Ci) && cfg!(target_os = "linux") {
+        tests.env("MCBTODO_REQUIRE_SANDBOX", "1");
+    }
+    run(tests.args(["test", "--locked", "--workspace"]))?;
+    #[cfg(not(target_os = "linux"))]
+    validate_example(root)?;
+    #[cfg(target_os = "linux")]
+    {
+        let bin = build(root, false)?;
+        let before = fingerprints(&bin)?;
+        run(Command::new(bin.join("mcb"))
+            .current_dir(root)
+            .args(EXAMPLE))?;
+        crate::journeys::resident(&bin)?;
+        if matches!(profile, Profile::Ci) {
+            let minimal = target(root)?.join("minimal");
+            run(cargo(root)
+                .args(["build", "--locked", "-p", "mcbtodo-worker", "--target-dir"])
+                .arg(&minimal))?;
+            run(cargo(root)
+                .args([
+                    "test",
+                    "--locked",
+                    "-p",
+                    "mcbtodo-daemon",
+                    "--no-default-features",
+                    "--target-dir",
+                ])
+                .arg(&minimal))?;
+            ensure!(
+                before == fingerprints(&bin)?,
+                "minimal tests changed the standard binaries"
+            );
+            crate::journeys::daily(&bin)?;
+            crate::journeys::mcp(&bin, None)?;
+        }
+        if matches!(profile, Profile::Verify) {
+            gui_tests(root)?;
+            ensure!(
+                before == fingerprints(&bin)?,
+                "GUI checks changed the standard binaries"
+            );
+        } else {
+            eprintln!("GUI checked by the separate CI job: cargo xtask gui-check");
+        }
+    }
+    #[cfg(not(target_os = "linux"))]
+    eprintln!("Skipping Linux GUI and daemon scenarios on this platform");
+    if matches!(profile, Profile::Ci) {
+        ensure!(sources(root)?.is_empty(), "CI modified source fixtures");
+    }
+    Ok(())
+}
+
+#[cfg(target_os = "linux")]
+pub(crate) fn gui_tests(root: &Path) -> Result<()> {
+    run(cargo(root).args(["fmt", "--manifest-path", "gui/Cargo.toml", "--", "--check"]))?;
+    run(cargo(root).args(["test", "--locked", "--manifest-path", "gui/Cargo.toml"]))
+}
+
+#[cfg(target_os = "linux")]
+pub(crate) const PROGRAMS: [&str; 4] = ["mcb", "mcbtodo", "mcbtodo-daemon", "mcbtodo-worker"];
+
+#[cfg(target_os = "linux")]
+pub(crate) fn digest(file: &Path) -> Result<String> {
+    use sha2::{Digest, Sha256};
+    let mut hasher = Sha256::new();
+    let mut input =
+        std::fs::File::open(file).with_context(|| format!("reading {}", file.display()))?;
+    use std::io::Read;
+    let mut buf = [0u8; 65536];
+    loop {
+        let n = input.read(&mut buf)?;
+        if n == 0 {
+            break;
+        }
+        hasher.update(&buf[..n]);
+    }
+    Ok(hex::encode(hasher.finalize()))
+}
+
+#[cfg(target_os = "linux")]
+pub(crate) fn fingerprints(dir: &Path) -> Result<Vec<String>> {
+    use std::os::unix::fs::PermissionsExt;
+    PROGRAMS
+        .iter()
+        .map(|name| {
+            let file = dir.join(name);
+            ensure!(
+                file.is_file() && file.metadata()?.permissions().mode() & 0o111 != 0,
+                "missing executable {}",
+                file.display()
+            );
+            let hash = digest(&file)?;
+            eprintln!("sha256 {hash}  {}", file.display());
+            Ok(hash)
+        })
+        .collect()
+}
+
+#[cfg(target_os = "linux")]
+pub(crate) fn report(root: &Path) {
+    for (tool, args) in [
+        ("rustc", &["-Vv"][..]),
+        ("git", &["rev-parse", "HEAD"]),
+        ("git", &["status", "--porcelain"]),
+    ] {
+        if let Ok(out) = Command::new(tool).current_dir(root).args(args).output()
+            && out.status.success()
+        {
+            if args[0] == "status" {
+                eprintln!("dirty={}", !out.stdout.is_empty());
+            } else {
+                eprint!("{}", String::from_utf8_lossy(&out.stdout));
+            }
+        }
+    }
+}
+
+// Read Cargo's actual executable paths, including an explicit build.target triple.
+#[cfg(target_os = "linux")]
+pub(crate) fn build(root: &Path, release: bool) -> Result<PathBuf> {
+    let mut cmd = cargo(root);
+    cmd.arg("build");
+    if release {
+        cmd.arg("--release");
+    }
+    build_programs(cmd)
+}
+
+// Never install the deliberately aborting daemon over the developer binaries.
+#[cfg(target_os = "linux")]
+pub(crate) fn effect_programs(root: &Path, explicit: Option<PathBuf>) -> Result<PathBuf> {
+    if explicit.is_some() {
+        return binaries(root, explicit, false);
+    }
+    let mut cmd = cargo(root);
+    cmd.args([
+        "build",
+        "--features",
+        "mcbtodo-daemon/effect-crash-test",
+        "--target-dir",
+    ])
+    .arg(target(root)?.join("effect-crash"));
+    let dir = build_programs(cmd)?;
+    fingerprints(&dir)?;
+    Ok(dir)
+}
+
+#[cfg(target_os = "linux")]
+fn build_programs(mut cmd: Command) -> Result<PathBuf> {
+    cmd.args([
+        "--locked",
+        "--workspace",
+        "--message-format=json-render-diagnostics",
+    ]);
+    for program in PROGRAMS {
+        cmd.args(["--bin", program]);
+    }
+    eprintln!("+ {cmd:?}");
+    let out = cmd.stderr(std::process::Stdio::inherit()).output()?;
+    ensure!(out.status.success(), "building standard binaries failed");
+    let mut programs = std::collections::BTreeMap::new();
+    for line in out.stdout.split(|b| *b == b'\n').filter(|s| !s.is_empty()) {
+        let msg: Value = serde_json::from_slice(line)?;
+        if let (Some(name), Some(path)) =
+            (msg["target"]["name"].as_str(), msg["executable"].as_str())
+            && PROGRAMS.contains(&name)
+        {
+            eprintln!("{name} features={}", msg["features"]);
+            programs.insert(name.to_owned(), PathBuf::from(path));
+        }
+    }
+    ensure!(
+        programs.len() == PROGRAMS.len(),
+        "Cargo did not report all four binaries"
+    );
+    let dir = programs["mcb"]
+        .parent()
+        .context("missing Cargo output directory")?;
+    ensure!(
+        programs.iter().all(|(name, path)| dir.join(name) == *path),
+        "inconsistent binary locations"
+    );
+    Ok(dir.to_owned())
+}
+
+#[cfg(target_os = "linux")]
+pub(crate) fn binaries(root: &Path, path: Option<PathBuf>, release: bool) -> Result<PathBuf> {
+    let dir = match path {
+        Some(explicit) => {
+            eprintln!("checking explicit artifacts; build provenance unknown");
+            root.join(explicit).canonicalize()?
+        }
+        None => build(root, release)?,
+    };
+    fingerprints(&dir)?;
+    Ok(dir)
+}
+
+#[cfg(target_os = "linux")]
+pub(crate) fn gui_program(root: &Path) -> Result<PathBuf> {
+    let out = cargo(root)
+        .args([
+            "build",
+            "--locked",
+            "--manifest-path",
+            "gui/Cargo.toml",
+            "--bin",
+            "mcbtodo-gui",
+            "--message-format=json-render-diagnostics",
+        ])
+        .stderr(std::process::Stdio::inherit())
+        .output()?;
+    ensure!(out.status.success(), "building GUI failed");
+    for line in out.stdout.split(|b| *b == b'\n').filter(|s| !s.is_empty()) {
+        let msg: Value = serde_json::from_slice(line)?;
+        if msg["target"]["name"] == "mcbtodo-gui"
+            && let Some(path) = msg["executable"].as_str()
+        {
+            return Ok(PathBuf::from(path));
+        }
+    }
+    anyhow::bail!("Cargo did not report the GUI executable")
+}
+
+const EXAMPLE: [&str; 5] = [
+    "--vault",
+    "tests/fixtures/vault",
+    "--timezone",
+    "Asia/Shanghai",
+    "validate",
+];
+
+#[cfg(not(target_os = "linux"))]
+fn validate_example(root: &Path) -> Result<()> {
+    run(cargo(root)
+        .args(["run", "--locked", "--bin", "mcb", "--"])
+        .args(EXAMPLE))
+}
+
+// Keep native client checks identical between CI and a developer checkout. The
+// supported command surface is smaller on Windows than on macOS.
+#[cfg(any(windows, target_os = "macos"))]
+fn portable_clients(root: &Path) -> Result<()> {
+    run(cargo(root).args([
+        "check",
+        "--locked",
+        "--tests",
+        "-p",
+        "mcbtodo",
+        "-p",
+        "mcbtodo-daemon",
+        "-p",
+        "mcbtodo-worker",
+    ]))?;
+    let test = |package: &str, args: &[&str]| {
+        run(cargo(root)
+            .args(["test", "--locked", "-p", package])
+            .args(args))
+    };
+    test("mcbtodo-xtask", &[])?;
+    test(
+        "mcbtodo-tui",
+        &[
+            "--lib",
+            "--",
+            "tui::render::tests::",
+            "tui::screen_model::tests::",
+            "tui::keymap::tests::",
+            "settings",
+            "session_palette_override",
+        ],
+    )?;
+    test(
+        "mcbtodo-platform",
+        &[
+            "--test",
+            "workspace_paths",
+            "--",
+            "config_defaults_only_omitted_preferences",
+            "config_rejects_invalid_and_unknown_fields",
+            "saving_config",
+            "saving_unchanged_config",
+            "concurrent_config_saves",
+        ],
+    )?;
+    #[cfg(windows)]
+    {
+        test("mcbtodo", &["--test", "daily"])?;
+        test(
+            "mcbtodo",
+            &[
+                "--test",
+                "cli",
+                "--",
+                "windows_unsupported_workspace_operations",
+                "same_documents_drive_calendar_outline_and_dependencies",
+                "doctor_reports_unsupported_linux_capabilities",
+            ],
+        )?;
+        test("mcbtodo", &["--lib", "mcp::tests::"])?;
+    }
+    #[cfg(target_os = "macos")]
+    test("mcbtodo", &["--test", "cli", "--test", "daily"])?;
+    validate_example(root)?;
+    ensure!(
+        sources(root)?.is_empty(),
+        "native checks modified source fixtures"
+    );
+    eprintln!("Linux sandbox, daemon and desktop scenarios are validated on Linux");
+    Ok(())
+}

@@ -1,5 +1,7 @@
 # Phase 5 joint-candidate acceptance checklist (#64)
 
+> 此为历史记录，文中命令和原始文件对应[当时的目录](https://github.com/MCB-SMART-BOY/mcbtodo/tree/a839eff68a6ab2be8ecad1d21e32675549d347a5/evidence/phase5-node-acceptance)。当前复测见[工程手册](../../docs/engineering.md)。
+
 Use one clean joint commit for the formal v2 runtime, registered Actions and the #63 Case 4 handoff. Record product commit, OS and tool versions, fixture and binary digests, raw commands with exit codes, per-node trace and artifacts, state transitions, Vault hashes, and final Git status. Use the same offline disposable homes, sandbox and approval settings as the baseline runner. The candidate plan below is pending until a joint product commit provides the corresponding entry points.
 
 ## 1. Replay the v1 goldens and #61 API evidence

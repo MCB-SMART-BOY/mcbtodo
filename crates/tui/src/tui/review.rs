@@ -218,6 +218,11 @@ struct ReviewRow {
     text: String,
 }
 
+#[cfg(unix)]
+pub(super) fn wrapped_lines(text: &str, width: usize) -> impl DoubleEndedIterator<Item = String> {
+    review_rows(text, width).into_iter().map(|row| row.text)
+}
+
 fn review_rows(text: &str, width: usize) -> Vec<ReviewRow> {
     // Wrap at grapheme boundaries so exact values retain spaces and long tokens fit.
     let mut rows = Vec::new();

@@ -260,6 +260,7 @@ fn blocked_flags_round_trip_without_copying_adjacency_or_publishing_partial_edit
         ),
         Default::default(),
         None,
+        vec![],
     )
     .unwrap();
     let mut bytes = vec![];
@@ -290,6 +291,7 @@ fn mixed_moves_removals_insertions_and_replacements_have_distinct_index_spaces()
         (inserts, vec![], (1..=5).collect(), vec![]),
         Default::default(),
         None,
+        vec![],
     )
     .unwrap();
     cache
@@ -315,6 +317,7 @@ fn mixed_moves_removals_insertions_and_replacements_have_distinct_index_spaces()
         ),
         (vec![(0, new), (1, old[0].clone())], vec![], vec![0]),
         None,
+        vec![],
     )
     .unwrap();
     let version = Uuid::from_u128(12);
@@ -349,6 +352,7 @@ fn mixed_moves_removals_insertions_and_replacements_have_distinct_index_spaces()
         ),
         (vec![], vec![(0, Uuid::from_u128(7))], vec![]),
         None,
+        vec![],
     )
     .unwrap();
     cache
@@ -454,7 +458,8 @@ fn malformed_structure_cannot_publish_any_view_or_change_the_base() {
             view_patch(
                 (vec![(0, old.graph()[0].clone())], vec![], missing, vec![]),
                 Default::default(),
-                None
+                None,
+                vec![]
             )
             .is_err()
         );
@@ -527,5 +532,69 @@ fn an_oversized_row_after_a_valid_page_discards_partial_results() {
     assert!(matches!(
         wire::read_views(&mut bytes.as_slice()),
         Ok(Response::Error { .. })
+    ));
+}
+
+#[test]
+fn calendar_replacements_are_atomic_and_require_the_matching_slot_and_base() {
+    let mut cache = populated();
+    let prior = cache.clone();
+    let request = cache.request("UTC", window());
+    let ViewRow::Calendar(mut item) = calendar("Edited".into()) else {
+        unreachable!()
+    };
+    let patch = |index, item| ViewRow::CalendarReplace { index, item };
+    let valid = patch(0, item.clone());
+    let rows = view_patch(
+        Default::default(),
+        Default::default(),
+        None,
+        vec![(0, item.clone())],
+    )
+    .unwrap();
+    assert_eq!(rows, vec![valid.clone()]);
+    assert!(
+        view_patch(
+            Default::default(),
+            Default::default(),
+            Some(vec![]),
+            vec![(0, item.clone())]
+        )
+        .is_err()
+    );
+    item.id = NEXT;
+    for response in [
+        reply(None, NEXT, vec![valid.clone()]),
+        reply(Some(FIRST), NEXT, vec![valid.clone(), valid.clone()]),
+        reply(
+            Some(FIRST),
+            NEXT,
+            vec![valid.clone(), ViewRow::CalendarClear],
+        ),
+        reply(Some(FIRST), NEXT, vec![ViewRow::CalendarClear, valid]),
+        reply(
+            Some(FIRST),
+            NEXT,
+            vec![outline(0, "changed"), patch(0, item)],
+        ),
+        reply(
+            Some(FIRST),
+            NEXT,
+            vec![patch(1, prior.calendar()[0].clone())],
+        ),
+    ] {
+        assert!(cache.apply(&request, response).is_err());
+        assert_eq!(cache, prior);
+    }
+    let mut bytes = Vec::new();
+    wire::write_views(&mut bytes, Some(FIRST), NEXT, rows).unwrap();
+    cache
+        .apply(&request, wire::read_views(&mut bytes.as_slice()).unwrap())
+        .unwrap();
+    assert_eq!(cache.calendar()[0].title, "Edited");
+    assert_eq!(cache.graph_version(), prior.graph_version());
+    assert!(std::sync::Arc::ptr_eq(
+        &cache.shared_outline(),
+        &prior.shared_outline()
     ));
 }

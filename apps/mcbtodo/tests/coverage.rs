@@ -152,19 +152,20 @@ fn real_completion_events_survive_rehearsal_and_idempotent_retries() -> Result<(
     let home = tempdir()?;
     let vault = tempdir()?;
     let root = vault.path();
-    let project = "projects/mcbtodo-release";
+    let project = "projects/rust-os";
     fs::create_dir_all(root.join(project).join("tasks"))?;
     fs::create_dir(root.join(project).join("units"))?;
     for path in [
         "project.md",
-        "tasks/verify-candidate.md",
-        "units/check-workspace.md",
-        "units/check-archives.md",
+        "tasks/memory.md",
+        "units/read-spec.md",
+        "units/mapping.md",
+        "units/translation.md",
     ] {
         let relative = Path::new(project).join(path);
         fs::copy(
             Path::new(env!("CARGO_MANIFEST_DIR"))
-                .join("../../examples/vault")
+                .join("../../tests/fixtures/vault")
                 .join(&relative),
             root.join(relative),
         )?;
@@ -179,8 +180,8 @@ fn real_completion_events_survive_rehearsal_and_idempotent_retries() -> Result<(
         Ok(output)
     };
     invoke(&["projection", "init-vault-id"])?;
-    let first = "bb50ab51-4a8b-4545-8550-a1884a7347a9";
-    let second = "d229d4ae-8b92-4f7d-af65-6925641236a5";
+    let first = "30000000-0000-4000-8000-000000000002";
+    let second = "30000000-0000-4000-8000-000000000003";
     for id in [first, second] {
         invoke(&["vault", "complete", "--unit", id])?;
     }
@@ -223,8 +224,19 @@ fn backup_and_restore_preserve_native_v2_and_reject_unknown_schemas_before_publi
 
     let home = tempdir()?;
     let destination = tempdir()?;
-    let run = |args: &[&str]| cli(home.path()).args(args).output();
+    let run = |args: &[&str]| {
+        Command::new(env!("CARGO_BIN_EXE_mcbtodo"))
+            .env("HOME", home.path())
+            .args(args)
+            .output()
+    };
     assert_exit(&run(&["init"])?, 0);
+    let refused = destination.path().join("refused");
+    assert_exit(
+        &run(&["--timezone", "UTC", "backup", refused.to_str().unwrap()])?,
+        1,
+    );
+    assert!(!refused.exists());
 
     let root = home.path().join(".mcbtodo/vault");
     fs::create_dir_all(root.join("work-items"))?;
@@ -250,7 +262,7 @@ fn backup_and_restore_preserve_native_v2_and_reject_unknown_schemas_before_publi
     let archive = destination.path().join("archive");
     let backup = |path: &Path| run(&["backup", path.to_str().unwrap()]);
     assert_exit(&backup(&archive)?, 0);
-    let manifest = archive.join("mcbtodo-backup-v1.json");
+    let manifest = archive.join("mcbtodo-backup-v2.json");
     let mut files: Value = serde_json::from_slice(&fs::read(&manifest)?)?;
     let relative = format!(".mcbtodo/vault/{WORK_ITEM}");
     let item = archive.join("data").join(&relative);

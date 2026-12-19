@@ -1,11 +1,3 @@
-# Claude Code harness
+# Claude Code
 
-Use this prepared context for project conventions. Work inside the current repository and use `cargo xtask check` for verification. Keep persistent project guidance in `.agents/`.
-
-For documentation or release work, consult `docs/README.md`,
-`docs/licensing.md`, and the matching workflow. The maintainer identifies this
-as original software distributed under Apache-2.0; check third-party material
-separately.
-
-Before accepting externally supplied code, text, fixtures, or assets, use
-`CONTRIBUTING.md` and `.agents/workflows/contribution.md`.
+从当前检出执行命令。项目规则只维护在共享目录，避免在客户端文件中重复登记 Vault 标准与命令。个人偏好和许可留在客户端。

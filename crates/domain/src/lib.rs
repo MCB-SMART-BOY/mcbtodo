@@ -8,11 +8,12 @@ pub mod recurrence;
 pub mod scheduling;
 pub mod time;
 mod work_item;
+pub mod workspace;
 
 use std::{fmt, str::FromStr};
 
 pub use daily::{DailyBatchKind, DailyPage, DailyQuery, DailyResult, ReviewItem, WorkSummary};
-pub use graph::{GraphError, TaskGraph, validate_work_item_dependencies};
+pub use graph::{DependencyPlan, GraphError, TaskGraph, validate_work_item_dependencies};
 pub use projection::{
     CalendarEntry, CalendarItem, CalendarKind, DependencyOperation, InboxSummary, Occurrence,
     OutlineItem, WorkItemEvidence, WorkItemFieldAvailability, WorkItemFieldCapabilities,

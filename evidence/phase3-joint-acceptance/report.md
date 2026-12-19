@@ -1,5 +1,7 @@
 # Phase 3 TUI Workspace 联合验收（2026-11-30）
 
+> 此为历史记录，文中命令和原始文件对应[当时的目录](https://github.com/MCB-SMART-BOY/mcbtodo/tree/a839eff68a6ab2be8ecad1d21e32675549d347a5/evidence/phase3-joint-acceptance)。当前复测见[工程手册](../../docs/engineering.md)。
+
 源码候选为 `0dcac9eff4488a47141e91a16e48033d782588a1`，Git tree 为 `19e0eb31d1d5ab03fece083e9454dcea31c6c5a3`。验收指向此 release 候选。二进制摘要、实际命令、退出码、屏幕帧和原始样本见本页末尾的归档。
 
 | 固定内容 | 候选中的提交 |
@@ -51,7 +53,7 @@
 
 ## 常规渲染
 
-独立诊断 release 从同一 Git tree 应用计时补丁。采样从 `present(&state, &vault)` 前到 `terminal.draw` 返回，包含 ScreenModel 投影、绘制、终端差分和已发生的终端写入。样本在 Quit 后写入 stderr。下表统计无弹层帧，包含启动和视图切换，完整样本保留弹层和加载帧。此区间在 TUI 进程内计时，显示器刷新与字体栅格化未测量。[计时补丁](render-profile.patch)
+独立诊断 release 从同一 Git tree 应用计时补丁。采样从 `present(&state, &vault)` 前到 `terminal.draw` 返回，包含 ScreenModel 投影、绘制、终端差分和已发生的终端写入。样本在 Quit 后写入 stderr。下表统计无弹层帧，包含启动和视图切换，完整样本保留弹层和加载帧。此区间在 TUI 进程内计时，显示器刷新与字体栅格化未测量。[计时补丁](https://github.com/MCB-SMART-BOY/mcbtodo/blob/a839eff68a6ab2be8ecad1d21e32675549d347a5/evidence/phase3-joint-acceptance/render-profile.patch)
 
 | 渲染路径 | 帧数 | 最小／中位数／P95／最大（ms） |
 | --- | ---: | --- |

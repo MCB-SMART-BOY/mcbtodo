@@ -31,7 +31,6 @@ jobs:
     env:
       CARGO_TERM_COLOR: always
       ARCH: ${{ matrix.arch }}
-      NUSHELL_VERSION: 0.107.0
 
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -45,58 +44,18 @@ jobs:
           rustup toolchain install "$RUSTUP_TOOLCHAIN" --profile minimal --component rustfmt --component clippy
 
       - name: Install sandbox test dependencies
-        run: bash .github/scripts/install-nushell.sh "$ARCH"
+        run: cargo xtask setup-runner
 
-      - name: Check the workspace
-        env:
-          MCBTODO_REQUIRE_SANDBOX: '1'
-        run: cargo xtask check
+      - name: Verify contracts, feature isolation and daily clients
+        run: cargo xtask ci
 
-      - name: Verify the Meros adapter and dependency boundary
+      - name: Check extracted packages against crates.io dependencies
         run: |
-          cargo test --locked -p mcbtodo-meros-adapter
-          cargo test --locked -p mcbtodo-xtask --test dependency_boundary
+          cargo package --workspace --locked --exclude mcbtodo-xtask
+          cargo xtask verify-crate-packages
 
-      - name: Validate the example Vault
-        run: cargo run --locked -- --vault examples/vault --timezone Asia/Shanghai validate
-
-      - name: Package every publishable crate
-        run: cargo package --workspace --locked --no-verify --exclude mcbtodo-xtask
-
-      - name: Verify license metadata and file lists for all publishable crates
-        run: cargo xtask verify-crate-packages
-
-      - name: Build the app, daemon, and worker
-        run: cargo build --release --locked --workspace --bin mcb --bin mcbtodo --bin mcbtodo-daemon --bin mcbtodo-worker
-
-      - name: Package the release binaries
-        run: |
-          cargo xtask package --out-dir "$RUNNER_TEMP"
-          (
-            cd "$RUNNER_TEMP"
-            archive="mcbtodo-linux-$ARCH.tar.gz"
-            sha256sum "$archive" > "$archive.sha256"
-          )
-
-      - name: Smoke-test the packaged binaries
-        run: |
-          (cd "$RUNNER_TEMP" && sha256sum --check "mcbtodo-linux-$ARCH.tar.gz.sha256")
-          package_dir="$(mktemp -d "$RUNNER_TEMP/mcbtodo-package.XXXXXXXX")"
-          tar -xzf "$RUNNER_TEMP/mcbtodo-linux-$ARCH.tar.gz" -C "$package_dir"
-          cmp apps/mcbtodo-daemon/assets/mcbtodo-daemon.service "$package_dir/usr/lib/systemd/user/mcbtodo-daemon.service"
-          cmp LICENSE "$package_dir/usr/share/licenses/mcbtodo/LICENSE"
-          for binary in mcb mcbtodo mcbtodo-daemon mcbtodo-worker; do
-            test -x "$package_dir/usr/bin/$binary"
-          done
-          cargo xtask smoke --bin-dir "$package_dir/usr/bin" --sandbox
-
-      - name: Verify tests leave the Vault sources clean
-        run: |
-          changes="$(git status --porcelain --untracked-files=all --ignored -- examples/vault tests/fixtures/vault)"
-          if [ -n "$changes" ]; then
-            printf '%s\n' "$changes"
-            exit 1
-          fi
+      - name: Build, extract and exercise the native archive
+        run: cargo xtask release-check --sandbox --out-dir "$RUNNER_TEMP"
 
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
@@ -106,6 +65,22 @@ jobs:
             ${{ runner.temp }}/mcbtodo-linux-${{ matrix.arch }}.tar.gz.sha256
           if-no-files-found: error
           compression-level: 0
+
+  gui:
+    name: Linux desktop contracts
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          path: mcbtodo
+          persist-credentials: false
+      - name: Set up native Rust
+        run: rustup toolchain install "$RUSTUP_TOOLCHAIN" --profile minimal --component rustfmt
+      - name: Install desktop build dependencies
+        run: sudo apt-get update && sudo apt-get install --yes libxkbcommon-dev libxkbcommon-x11-dev libfontconfig1-dev libwayland-dev libxcb1-dev libvulkan-dev libx11-dev
+      - name: Test the independent GUI workspace
+        run: cargo xtask gui-check
 
   macos-cli:
     name: macOS ARM64 CLI and Vault
@@ -124,24 +99,8 @@ jobs:
           test "$(uname -m)" = arm64
           rustup toolchain install "$RUSTUP_TOOLCHAIN" --profile minimal
 
-      - name: Check all application entry points
-        run: cargo check --locked --tests -p mcbtodo -p mcbtodo-daemon -p mcbtodo-worker
-
-      - name: Verify native xtask and offline harness preparation
-        run: cargo test --locked -p mcbtodo-xtask
-
-      - name: Test TUI presentation and settings
-        run: |
-          cargo test --locked -p mcbtodo-tui --lib -- tui::render::tests:: tui::screen_model::tests:: tui::keymap::tests:: settings session_palette_override
-
-      - name: Test settings file persistence
-        run: cargo test --locked -p mcbtodo-platform --test workspace_paths -- config_defaults_only_omitted_preferences config_rejects_invalid_and_unknown_fields saving_config saving_unchanged_config concurrent_config_saves
-
-      - name: Run the CLI integration suite
-        run: cargo test --locked -p mcbtodo --test cli --test daily
-
-      - name: Validate the example Vault
-        run: cargo run --locked -- --vault examples/vault --timezone Asia/Shanghai validate
+      - name: Check native clients, settings and offline workspace
+        run: cargo xtask ci
 
   windows-cli:
     name: Windows x86_64 CLI and Vault
@@ -158,37 +117,8 @@ jobs:
       - name: Set up native Rust
         run: rustup toolchain install "$env:RUSTUP_TOOLCHAIN" --profile minimal
 
-      - name: Check all application entry points
-        run: cargo check --locked --tests -p mcbtodo -p mcbtodo-daemon -p mcbtodo-worker
-
-      - name: Verify native xtask and offline harness preparation
-        run: cargo test --locked -p mcbtodo-xtask
-
-      - name: Test TUI presentation and settings
-        run: |
-          cargo test --locked -p mcbtodo-tui --lib -- tui::render::tests:: tui::screen_model::tests:: tui::keymap::tests:: settings session_palette_override
-
-      - name: Test settings file persistence
-        run: cargo test --locked -p mcbtodo-platform --test workspace_paths -- config_defaults_only_omitted_preferences config_rejects_invalid_and_unknown_fields saving_config saving_unchanged_config concurrent_config_saves
-
-      - name: Test help and argument validation for both CLI names
-        run: cargo test --locked -p mcbtodo --test daily
-
-      - name: Verify that unsupported workspace operations fail closed
-        run: cargo test --locked -p mcbtodo --test cli windows_unsupported_workspace_operations
-
-      - name: Verify offline reads and daemon capability diagnostics
-        run: |
-          cargo test --locked -p mcbtodo --test cli same_documents_drive_calendar_outline_and_dependencies
-          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          cargo test --locked -p mcbtodo --test cli doctor_reports_unsupported_linux_capabilities
-
-      - name: Verify MCP discovery and unavailable proposal diagnostics
-        run: |
-          cargo test --locked -p mcbtodo --lib mcp::tests::
-
-      - name: Validate the example Vault
-        run: cargo run --locked -- --vault examples/vault --timezone Asia/Shanghai validate
+      - name: Check native clients, settings and offline workspace
+        run: cargo xtask ci
 
   cross-check:
     name: Cross-check ${{ matrix.target }}
@@ -216,4 +146,3 @@ jobs:
             -p mcbtodo-domain -p mcbtodo-ports -p mcbtodo-agent-codex -p mcbtodo-plugin \
             -p mcbtodo-platform -p mcbtodo-protocol -p mcbtodo-execution -p mcbtodo-worker \
             -p mcbtodo-xtask
-

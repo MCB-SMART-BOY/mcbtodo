@@ -158,7 +158,7 @@
 | 1 | 单机 Kernel 作为库还是独立进程；多 Runtime 实例的一致性边界 | MAS-1000 修订／MAS-2000 |
 | 2 | Kernel 状态的持久化归属：规则在 Kernel、存储实现可替换；崩溃原子性边界 | MAS-7000（Draft） |
 | 3 | `no_std`／嵌入式约束是否值得作为研究项 | 研究项 |
-| 4 | 第三方 Kernel 实现的符合性与版本协商 | MAS-9000（Planned） |
+| 4 | 第三方 Kernel 的当前契约核对与符合性 | MAS-9000（Planned） |
 | 5 | TCB 审计范围与最小化 | MAS-6000（Draft） |
 | 6 | 与现有 daemon／worker／workflow 代码的渐进迁移路径 | MAS-2000；架构演进工作流 |
 

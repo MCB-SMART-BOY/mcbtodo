@@ -10,12 +10,7 @@ use anyhow::{Context, Result, ensure};
 use serde_json::Value;
 
 pub fn verify_crate_packages(root: &Path) -> Result<()> {
-    let metadata = cargo_output(
-        root,
-        &["metadata", "--format-version", "1", "--no-deps", "--locked"],
-    )?;
-    let metadata: Value =
-        serde_json::from_slice(&metadata.stdout).context("parsing cargo metadata")?;
+    let metadata = crate::engineering::metadata(root)?;
     let packages = metadata["packages"]
         .as_array()
         .context("cargo metadata has no packages array")?;
@@ -137,6 +132,11 @@ pub fn build(root: &Path, bin_dir: &Path, out_dir: &Path) -> Result<PathBuf> {
             "usr/share/licenses/mcbtodo/LICENSE",
             0o644,
         ),
+        (
+            root.join("docs/third-party-notices.md"),
+            "usr/share/licenses/mcbtodo/third-party-notices.md",
+            0o644,
+        ),
     ] {
         let destination = staging.path().join(destination);
         fs::copy(&source, &destination).with_context(|| format!("staging {}", source.display()))?;
@@ -147,6 +147,7 @@ pub fn build(root: &Path, bin_dir: &Path, out_dir: &Path) -> Result<PathBuf> {
     let archive = out_dir.join(format!("mcbtodo-linux-{ARCH}.tar.gz"));
     let pending = tempfile::NamedTempFile::new_in(out_dir)?;
     let status = Command::new("tar")
+        .args(["--owner=0", "--group=0", "--numeric-owner"])
         .arg("-czf")
         .arg(pending.path())
         .arg("-C")
@@ -159,4 +160,272 @@ pub fn build(root: &Path, bin_dir: &Path, out_dir: &Path) -> Result<PathBuf> {
         .persist(&archive)
         .with_context(|| format!("publishing {}", archive.display()))?;
     Ok(archive)
+}
+
+/// Cargo resolves versioned dev dependencies when preparing each crate's
+/// lockfile. Only path-only dev dependencies disappear from the archive.
+fn order(metadata: &Value) -> Result<Vec<String>> {
+    use std::collections::{BTreeMap, BTreeSet};
+    let mut graph = BTreeMap::new();
+    for pkg in metadata["packages"]
+        .as_array()
+        .context("missing Cargo packages")?
+    {
+        if pkg["publish"].as_array().is_some_and(Vec::is_empty) {
+            continue;
+        }
+        let name = pkg["name"].as_str().context("missing package name")?;
+        let deps = pkg["dependencies"]
+            .as_array()
+            .context("missing dependencies")?
+            .iter()
+            .filter(|d| d["path"].is_string() && (d["kind"] != "dev" || d["req"] != "*"))
+            .map(|d| d["name"].as_str().context("unnamed dependency"))
+            .collect::<Result<BTreeSet<_>>>()?;
+        graph.insert(name, deps);
+    }
+    let mut sorted = Vec::new();
+    while !graph.is_empty() {
+        let name = *graph
+            .iter()
+            .find(|(_, ds)| ds.is_empty())
+            .with_context(|| {
+                format!("dependency cycle or unpublished local dependency: {graph:?}")
+            })?
+            .0;
+        graph.remove(name);
+        for deps in graph.values_mut() {
+            deps.remove(name);
+        }
+        sorted.push(name.to_owned());
+    }
+    ensure!(!sorted.is_empty(), "no publishable packages");
+    Ok(sorted)
+}
+
+pub(crate) fn publish_plan(root: &Path, from: Option<&str>) -> Result<()> {
+    let names = order(&crate::engineering::metadata(root)?)?;
+    let start = match from {
+        Some(first) => names
+            .iter()
+            .position(|name| name == first)
+            .context("unknown publishable package")?,
+        None => 0,
+    };
+    for name in &names[start..] {
+        println!("{name}");
+    }
+    Ok(())
+}
+
+#[cfg(target_os = "linux")]
+fn write_checksum(path: &Path) -> Result<()> {
+    let name = path
+        .file_name()
+        .unwrap()
+        .to_str()
+        .context("non-UTF-8 archive name")?;
+    let expected = crate::engineering::digest(path)?;
+    let checksum = path.with_file_name(format!("{name}.sha256"));
+    fs::write(&checksum, format!("{expected}  {name}\n"))?;
+    crate::engineering::run(
+        Command::new("sha256sum")
+            .current_dir(path.parent().unwrap())
+            .arg("--check")
+            .arg(checksum),
+    )
+}
+
+#[cfg(target_os = "linux")]
+pub(crate) fn release_check(root: &Path, out: &Path, sandbox: bool) -> Result<()> {
+    use crate::engineering::{build as compile, fingerprints, report, run};
+    let fixtures = crate::engineering::sources(root)?;
+    report(root);
+    let bin = compile(root, true)?;
+    let hashes = fingerprints(&bin)?;
+    let archive = build(root, &bin, out)?;
+    write_checksum(&archive)?;
+    let staging = tempfile::tempdir()?;
+    run(Command::new("tar")
+        .arg("-xzf")
+        .arg(&archive)
+        .arg("-C")
+        .arg(staging.path()))?;
+    for (from, to) in [
+        (
+            "apps/mcbtodo-daemon/assets/mcbtodo-daemon.service",
+            "usr/lib/systemd/user/mcbtodo-daemon.service",
+        ),
+        ("LICENSE", "usr/share/licenses/mcbtodo/LICENSE"),
+        (
+            "docs/third-party-notices.md",
+            "usr/share/licenses/mcbtodo/third-party-notices.md",
+        ),
+    ] {
+        ensure!(
+            fs::read(root.join(from))? == fs::read(staging.path().join(to))?,
+            "archive mismatch for {from}"
+        );
+    }
+    let installed = staging.path().join("usr/bin");
+    ensure!(
+        hashes == fingerprints(&installed)?,
+        "packaged executable mismatch"
+    );
+    crate::journeys::daily(&installed)?;
+    crate::journeys::shell::run(&installed)?;
+    crate::smoke::run(root, &installed, sandbox)?;
+    ensure!(
+        fixtures == crate::engineering::sources(root)?,
+        "release check changed source fixtures"
+    );
+    println!("Verified {}", archive.display());
+    Ok(())
+}
+
+#[cfg(target_os = "linux")]
+pub(crate) fn source_archive(root: &Path, out: &Path) -> Result<()> {
+    use crate::engineering::run;
+    use std::process::Stdio;
+    let version = env!("CARGO_PKG_VERSION");
+    let tag = format!("refs/tags/v{version}");
+    let git = |args: &[&str]| -> Result<Vec<u8>> {
+        let output = Command::new("git").current_dir(root).args(args).output()?;
+        ensure!(output.status.success(), "git {args:?} failed");
+        Ok(output.stdout)
+    };
+    ensure!(
+        git(&["rev-parse", "HEAD"])?
+            == git(&["rev-parse", "--verify", &format!("{tag}^{{commit}}")])?,
+        "HEAD must be exactly v{version}"
+    );
+    ensure!(
+        git(&["status", "--porcelain", "--untracked-files=all"])?.is_empty(),
+        "release checkout must be clean"
+    );
+    fs::create_dir_all(out)?;
+    let tar = tempfile::NamedTempFile::new_in(out)?;
+    run(Command::new("git")
+        .current_dir(root)
+        .arg("archive")
+        .arg(format!("--prefix=mcbtodo-{version}/"))
+        .args([
+            "--format=tar",
+            "HEAD",
+            "Cargo.toml",
+            "Cargo.lock",
+            "LICENSE",
+            "README.md",
+            "docs/third-party-notices.md",
+            ".cargo",
+            "apps",
+            "crates",
+            "xtask",
+        ])
+        .stdout(Stdio::from(tar.reopen()?)))?;
+    let pending = tempfile::NamedTempFile::new_in(out)?;
+    run(Command::new("gzip")
+        .arg("-nc")
+        .arg(tar.path())
+        .stdout(Stdio::from(pending.reopen()?)))?;
+    let archive = out.join(format!("mcbtodo-{version}-source.tar.gz"));
+    pending.persist(&archive)?;
+    write_checksum(&archive)
+}
+
+#[cfg(target_os = "linux")]
+fn check_aur_source(info: &str) -> Result<()> {
+    let fields = info
+        .lines()
+        .filter_map(|line| line.trim().split_once(" = "));
+    let version = fields
+        .clone()
+        .find(|(key, _)| *key == "pkgver")
+        .context("missing AUR pkgver")?
+        .1;
+    let file = format!("mcbtodo-{version}-source.tar.gz");
+    let source = format!(
+        "{file}::{}/releases/download/v{version}/{file}",
+        env!("CARGO_PKG_REPOSITORY")
+    );
+    let sources: Vec<_> = fields
+        .clone()
+        .filter_map(|(key, value)| (key == "source").then_some(value))
+        .collect();
+    ensure!(sources == [source], "expected the matching release source");
+    let mut sums = fields.filter_map(|(key, value)| (key == "sha256sums").then_some(value));
+    ensure!(
+        sums.next()
+            .is_some_and(|s| s.len() == 64 && s.bytes().all(|b| b.is_ascii_hexdigit()))
+            && sums.next().is_none(),
+        "expected one SHA-256 checksum for the release source"
+    );
+    Ok(())
+}
+
+#[cfg(target_os = "linux")]
+pub(crate) fn aur(root: &Path, build: bool) -> Result<()> {
+    use crate::engineering::run;
+    let dir = root.join("distro/aur");
+    run(Command::new("bash")
+        .current_dir(&dir)
+        .args(["-n", "PKGBUILD"]))?;
+    let actual = Command::new("makepkg")
+        .current_dir(&dir)
+        .arg("--printsrcinfo")
+        .output()?;
+    ensure!(
+        actual.status.success() && actual.stdout == fs::read(dir.join(".SRCINFO"))?,
+        "makepkg failed or .SRCINFO differs"
+    );
+    check_aur_source(std::str::from_utf8(&actual.stdout)?)?;
+    if build {
+        run(Command::new("makepkg")
+            .current_dir(&dir)
+            .arg("--verifysource"))?;
+        run(Command::new("makepkg").current_dir(dir).args([
+            "--cleanbuild",
+            "--nodeps",
+            "--noconfirm",
+        ]))?;
+    }
+    Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn aur_requires_the_exact_versioned_source_and_a_real_checksum() -> Result<()> {
+        let recipe = format!(
+            "pkgver = 1.0.0\n\tsource = mcbtodo-1.0.0-source.tar.gz::{}\
+             /releases/download/v1.0.0/mcbtodo-1.0.0-source.tar.gz\n\tsha256sums = ",
+            env!("CARGO_PKG_REPOSITORY")
+        );
+        let valid = format!("{recipe}{}", "a".repeat(64));
+        check_aur_source(&valid)?;
+        assert!(check_aur_source(&valid.replace("download/v", "download/other-")).is_err());
+        assert!(check_aur_source(&format!("{recipe}SKIP")).is_err());
+        Ok(())
+    }
+
+    #[test]
+    fn publish_order_preserves_versioned_dev_edges_and_rejects_cycles() -> Result<()> {
+        let mut graph = json!({"packages":[
+            {"name":"a","dependencies":[{"name":"z","path":"z"}]},
+            {"name":"z","dependencies":[{"name":"a","path":"a","kind":"dev","req":"*"}]},
+            {"name":"xtask","publish":[],"dependencies":[]}
+        ]});
+        assert_eq!(order(&graph)?, ["z", "a"]);
+        graph["packages"][1]["dependencies"][0]["req"] = json!("^0.3.0");
+        assert!(order(&graph).is_err());
+        graph["packages"][1]["dependencies"][0]["kind"] = json!("build");
+        assert!(order(&graph).is_err());
+        graph["packages"][1]["publish"] = json!([]);
+        assert!(order(&graph).is_err());
+        Ok(())
+    }
 }

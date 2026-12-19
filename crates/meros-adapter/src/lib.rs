@@ -8,7 +8,6 @@
 
 #![forbid(unsafe_code)]
 
-pub mod atomic;
 pub mod constraints;
 pub mod error;
 pub mod graph;
@@ -24,10 +23,10 @@ pub use constraints::{
     validate_candidate,
 };
 pub use error::{AdapterError, Result, codes};
-pub use graph::{CandidateUnit, GraphData, GraphError, MerosTaskGraph};
+pub use graph::{GraphData, GraphError};
 pub use identity::{DirectoryEntry, ExternalKey, ExternalRef, Tombstone};
-pub use live::LiveGraph;
-pub use meros::runtime;
+pub use live::{DependencyChanges, LiveGraph, LiveUnit};
+pub use meros::{ChangeWindow, runtime};
 pub use model::{EntityKind, RefRel};
 pub use projection::{ImportOptions, ProjectionConsumer, ProjectionIndex, PublishedGeneration};
 pub use snapshot::{Manifest, Snapshot, SnapshotRecord, SnapshotRef};

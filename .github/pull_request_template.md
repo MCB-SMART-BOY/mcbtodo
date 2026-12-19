@@ -1,12 +1,13 @@
 ## 变更
 
-<!-- 描述用户场景、行为变化与范围。 -->
+<!-- 写明用户场景、已改变的行为和删掉的重复职责。区分标准、提案、已运行的实现。 -->
+<!-- 涉及破坏性调整时说明旧输入处置、切换中断后的判断、保留的事实和临时路径退出点。 -->
 
 ## 验证
 
-- [ ] `cargo xtask check`
-- [ ] `cargo run --locked -- --vault examples/vault --timezone Asia/Shanghai validate`
-- [ ] 已列出未运行的检查及原因
+- [ ] 按[工程手册](../docs/engineering.md)列出适用检查、独立预期和实际结果。开发时使用 `cargo xtask quick`，完整评审使用 `cargo xtask verify`
+- [ ] 调整开发助手时运行 `cargo xtask agent validate` 并检查受影响工作流生成的上下文
+- [ ] 已写明未运行的检查、原因和剩余风险
 
 ## 第三方材料
 

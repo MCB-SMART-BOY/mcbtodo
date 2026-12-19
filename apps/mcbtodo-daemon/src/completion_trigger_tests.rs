@@ -149,6 +149,33 @@ fn poll_until(
 }
 
 #[test]
+fn automation_hold_preserves_offline_completions_until_resume() -> Result<()> {
+    let fixture = Fixture::new()?;
+    let mut runtime = fixture.runtime()?;
+    fixture.rule(&mut runtime, Uuid::new_v4())?;
+    drop(runtime);
+
+    let marker = fixture.paths.automation_hold_path();
+    fs::write(&marker, b"")?;
+    fixture.complete(UNIT, &[])?;
+    let mut held = fixture.runtime()?;
+    assert_eq!(held.automation_timeout(false)?, None);
+    held.tick()?;
+    held.tick_with_vault(true)?;
+    assert_eq!(held.store.next_completion_cursor()?, Some(0));
+    assert!(held.store.list(None)?.0.is_empty());
+    drop(held);
+
+    fs::remove_file(marker)?;
+    let mut resumed = fixture.runtime()?;
+    poll_until(&mut resumed, |runtime| {
+        Ok(runtime.store.next_completion_cursor()? == Some(1))
+    })?;
+    assert_eq!(resumed.store.list(None)?.0.len(), 1);
+    Ok(())
+}
+
+#[test]
 fn cutoff_and_matching_survive_retry_and_offline_completion() -> Result<()> {
     let fixture = Fixture::new()?;
     fixture.complete(UNIT, &[])?;

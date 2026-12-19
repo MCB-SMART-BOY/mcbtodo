@@ -1,12 +1,14 @@
 # 大 Vault TUI 性能基线
 
+> 此为历史记录，文中命令和原始文件对应[当时的目录](https://github.com/MCB-SMART-BOY/mcbtodo/tree/a839eff68a6ab2be8ecad1d21e32675549d347a5/benchmarks/tui-latency)。当前复测见[工程手册](../../docs/engineering.md)。
+
 基线为 `a429008d03c11e425aaf3b9b6039a5a93baa5244`，采样日期为 2026 年 11 月 25 日（Asia/Shanghai）。对照采用任务书 §18 给出的输入 P95 50 ms 和常规重绘 16.7 ms 目标。本次把各重绘组的总耗时 P95 与 16.7 ms 比较，同时列出最大值。
 
 ## Fixture 和机器
 
-事项 11 的确定性合成生成器产生 33,465 份 Markdown，包括 10,000 个 Task、22,500 个 WorkUnit、125 个 Project 和 840 个 CalendarEvent。独立 daemon 的 Outline 输出与生成器预期逐字节一致，实际查询得到 32,625 行，含全部 10,000 个 Task。采样后重新核对每份 Markdown 的 SHA-256。排序后的清单摘要为 `7321577d687245ac2ad47c18eea26c09b4050a252964e4629f9ac56189a98687`。 [Fixture 分布](baseline/run/fixture.json) · [查询核对](baseline/run/outline-verified.txt) · [清单摘要](baseline/run/fixture.sha256) · [采样后核对](baseline/run/vault-verified.txt)
+事项 11 的确定性合成生成器产生 33,465 份 Markdown，包括 10,000 个 Task、22,500 个 WorkUnit、125 个 Project 和 840 个 CalendarEvent。独立 daemon 的 Outline 输出与生成器预期逐字节一致，实际查询得到 32,625 行，含全部 10,000 个 Task。采样后重新核对每份 Markdown 的 SHA-256。排序后的清单摘要为 `7321577d687245ac2ad47c18eea26c09b4050a252964e4629f9ac56189a98687`。 [Fixture 分布](https://github.com/MCB-SMART-BOY/mcbtodo/blob/a839eff68a6ab2be8ecad1d21e32675549d347a5/benchmarks/tui-latency/baseline/run/fixture.json) · [查询核对](https://github.com/MCB-SMART-BOY/mcbtodo/blob/a839eff68a6ab2be8ecad1d21e32675549d347a5/benchmarks/tui-latency/baseline/run/outline-verified.txt) · [清单摘要](https://github.com/MCB-SMART-BOY/mcbtodo/blob/a839eff68a6ab2be8ecad1d21e32675549d347a5/benchmarks/tui-latency/baseline/run/fixture.sha256) · [采样后核对](https://github.com/MCB-SMART-BOY/mcbtodo/blob/a839eff68a6ab2be8ecad1d21e32675549d347a5/benchmarks/tui-latency/baseline/run/vault-verified.txt)
 
-本机 Linux `7.3.0-79-omarchy`，aarch64，10 核 Cortex-X925（最高 4.004 GHz）与 10 核 Cortex-A725（最高 2.808 GHz），约 120 GiB RAM，Btrfs `ssd` 挂载，Rust 1.100.0，Cargo `--locked --release`。系统保留桌面负载，进程可在 CPU 0–19 调度。两项基准串行执行，无人为施加的负载，采样前完成构建。进程使用新的临时 HOME、配置和自有 daemon。生成、验证和首次 Outline 查询先于采样，保留 OS 文件页缓存。 机器与工具链（原始路径，当前检出不含该文件）`baseline/run/environment.txt` · [发布二进制摘要](baseline/run/binaries.sha256)
+本机 Linux `7.3.0-79-omarchy`，aarch64，10 核 Cortex-X925（最高 4.004 GHz）与 10 核 Cortex-A725（最高 2.808 GHz），约 120 GiB RAM，Btrfs `ssd` 挂载，Rust 1.100.0，Cargo `--locked --release`。系统保留桌面负载，进程可在 CPU 0–19 调度。两项基准串行执行，无人为施加的负载，采样前完成构建。进程使用新的临时 HOME、配置和自有 daemon。生成、验证和首次 Outline 查询先于采样，保留 OS 文件页缓存。 机器与工具链（原始路径，当前检出不含该文件）`baseline/run/environment.txt` · [发布二进制摘要](https://github.com/MCB-SMART-BOY/mcbtodo/blob/a839eff68a6ab2be8ecad1d21e32675549d347a5/benchmarks/tui-latency/baseline/run/binaries.sha256)
 
 ## 输入计时边界
 
@@ -19,11 +21,11 @@
 
 `release_cached_redraw` 运行生产 `session::present` 和 `render::draw`。Day 使用 2022-06-15，Outline 使用全量 32,625 行，两者都先用真实 daemon 填充 TUI 查询缓存。在同一已缓存视图来回切换焦点索引 0/1，每组 10 次预热和 100 次正式绘制。总耗时从 `present` 之前到模型释放之后，分段记录投影、`Terminal::draw`、模型释放。投影包含从客户端缓存取数及生成 ScreenModel。绘制包含 Ratatui 差分、Crossterm ANSI 编码和写入器 flush，输出端为 `/dev/null`。PTY 写入、终端消费者、输入处理、查询 IPC 与进程启动均在此计时边界之外。每行另存 ANSI 字节数及 flush 次数，成功样本须有终端输出。
 
-两个 Month 试跑分别使用 2022 年 6 月和 2020 年 1 月。daemon 的 Calendar 单帧超过 64 KiB，未能填充 Month 缓存，因而正式日历组采用 Day。Month 这两次是查询失败，未产生重绘耗时。 [2022-06 日志](baseline/pilots/month-2022-06.log) · [2020-01 日志](baseline/pilots/month-2020-01.log)
+两个 Month 试跑分别使用 2022 年 6 月和 2020 年 1 月。daemon 的 Calendar 单帧超过 64 KiB，未能填充 Month 缓存，因而正式日历组采用 Day。Month 这两次是查询失败，未产生重绘耗时。 [2022-06 日志](https://github.com/MCB-SMART-BOY/mcbtodo/blob/a839eff68a6ab2be8ecad1d21e32675549d347a5/benchmarks/tui-latency/baseline/pilots/month-2022-06.log) · [2020-01 日志](https://github.com/MCB-SMART-BOY/mcbtodo/blob/a839eff68a6ab2be8ecad1d21e32675549d347a5/benchmarks/tui-latency/baseline/pilots/month-2020-01.log)
 
 ## 正式结果
 
-采样窗口为 14:32:29–14:34:05（UTC+08:00）。正式样本的 1 分钟负载为 2.47–3.35。采样前后记录了 CPU、I/O 和内存 PSI。 [起始负载](baseline/run/sampling-start.txt) · [结束负载](baseline/run/sampling-end.txt)
+采样窗口为 14:32:29–14:34:05（UTC+08:00）。正式样本的 1 分钟负载为 2.47–3.35。采样前后记录了 CPU、I/O 和内存 PSI。 [起始负载](https://github.com/MCB-SMART-BOY/mcbtodo/blob/a839eff68a6ab2be8ecad1d21e32675549d347a5/benchmarks/tui-latency/baseline/run/sampling-start.txt) · [结束负载](https://github.com/MCB-SMART-BOY/mcbtodo/blob/a839eff68a6ab2be8ecad1d21e32675549d347a5/benchmarks/tui-latency/baseline/run/sampling-end.txt)
 
 | Outline 输入状态 | 按键 | 列×行 | 纳入/尝试 | 中位数 ms | P95 ms | 最大值 ms |
 | --- | --- | ---: | ---: | ---: | ---: | ---: |
@@ -38,7 +40,7 @@
 | 就绪 | Esc | 28×6 | 40/40 | 7.056 | 9.795 | 10.716 |
 | 查询中 | Space | 28×6 | 40/40 | 0.715 | 1.547 | 2.098 |
 
-所有输入组达到 50 ms P95 目标。400 次正式尝试与 60 次预热均命中目标屏幕，超时、I/O 错误、屏幕前置条件失败和上游已可读排除均为 0。 PTY 原始尝试（原始路径，当前检出不含该文件）`baseline/run/pty.jsonl` · [汇总](baseline/run/summary.json)
+所有输入组达到 50 ms P95 目标。400 次正式尝试与 60 次预热均命中目标屏幕，超时、I/O 错误、屏幕前置条件失败和上游已可读排除均为 0。 PTY 原始尝试（原始路径，当前检出不含该文件）`baseline/run/pty.jsonl` · [汇总](https://github.com/MCB-SMART-BOY/mcbtodo/blob/a839eff68a6ab2be8ecad1d21e32675549d347a5/benchmarks/tui-latency/baseline/run/summary.json)
 
 | 重绘视图 | 输入记录 | 列×行 | 纳入/尝试 | 总中位数 ms | 总 P95 ms | 总最大值 ms | 投影 P95 ms | 绘制 P95 ms | 模型释放 P95 ms |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
@@ -47,7 +49,7 @@
 | Outline | 32,625 | 100×30 | 100/100 | 4.615 | 4.759 | 5.483 | 1.126 | 2.990 | 0.674 |
 | Outline | 32,625 | 28×6 | 100/100 | 4.525 | 4.622 | 5.248 | 1.082 | 2.898 | 0.662 |
 
-四个重绘组的总 P95 和最大值均低于 16.7 ms。400 次正式样本及 40 次预热均产生了 ANSI 输出和 flush，绘制错误为 0。各分段 P95 独立计算。 [重绘原始样本](baseline/run/render.jsonl)
+四个重绘组的总 P95 和最大值均低于 16.7 ms。400 次正式样本及 40 次预热均产生了 ANSI 输出和 flush，绘制错误为 0。各分段 P95 独立计算。 [重绘原始样本](https://github.com/MCB-SMART-BOY/mcbtodo/blob/a839eff68a6ab2be8ecad1d21e32675549d347a5/benchmarks/tui-latency/baseline/run/render.jsonl)
 
 ## 独立观察
 
@@ -57,7 +59,7 @@
 | 解除中继等待到重新看见 Project 焦点，40/40 正式成功，P95 ms | 812.9 | 767.6 |
 | 就绪 TUI 会话 `VmHWM`，两个进程的范围，KiB | 39,740–39,820 | 40,804–40,860 |
 
-新进程的客户端缓存为空，daemon 已启动且文件页缓存经过验证和查询预热。刷新样本沿用查询组的 `r`，关闭菜单并观察到 `Loading Outline…` 后从释放中继开始计时，包含 daemon 剩余查询、响应传输、客户端安装结果和绘制。各尺寸另有 6 次刷新预热，均成功。独立 daemon 的 `VmHWM` 从 118,640 KiB 增至 120,688 KiB，包含验证查询及正式采样期间运行，不能分摊到单次刷新。 [启动、刷新和 TUI RSS 原始样本](baseline/run/extra.jsonl) · [daemon 采样前内存](baseline/run/daemon-memory-before.txt) · [daemon 采样后内存](baseline/run/daemon-memory-after.txt)
+新进程的客户端缓存为空，daemon 已启动且文件页缓存经过验证和查询预热。刷新样本沿用查询组的 `r`，关闭菜单并观察到 `Loading Outline…` 后从释放中继开始计时，包含 daemon 剩余查询、响应传输、客户端安装结果和绘制。各尺寸另有 6 次刷新预热，均成功。独立 daemon 的 `VmHWM` 从 118,640 KiB 增至 120,688 KiB，包含验证查询及正式采样期间运行，不能分摊到单次刷新。 [启动、刷新和 TUI RSS 原始样本](https://github.com/MCB-SMART-BOY/mcbtodo/blob/a839eff68a6ab2be8ecad1d21e32675549d347a5/benchmarks/tui-latency/baseline/run/extra.jsonl) · [daemon 采样前内存](https://github.com/MCB-SMART-BOY/mcbtodo/blob/a839eff68a6ab2be8ecad1d21e32675549d347a5/benchmarks/tui-latency/baseline/run/daemon-memory-before.txt) · [daemon 采样后内存](https://github.com/MCB-SMART-BOY/mcbtodo/blob/a839eff68a6ab2be8ecad1d21e32675549d347a5/benchmarks/tui-latency/baseline/run/daemon-memory-after.txt)
 
 ## 可归因结论与复测
 
@@ -75,8 +77,8 @@ jq -s -f benchmarks/tui-latency/summary.jq \
   benchmarks/tui-latency/baseline/run/render.jsonl
 ```
 
-[复跑脚本](run.sh) · [实际命令记录](baseline/run/commands.log) · [生成器](generate.py) · [PTY 基准](../../xtask/src/smoke/latency.rs) · [重绘基准](../../crates/tui/src/tui/latency_bench.rs)
+[复跑脚本](https://github.com/MCB-SMART-BOY/mcbtodo/blob/a839eff68a6ab2be8ecad1d21e32675549d347a5/benchmarks/tui-latency/run.sh) · [实际命令记录](https://github.com/MCB-SMART-BOY/mcbtodo/blob/a839eff68a6ab2be8ecad1d21e32675549d347a5/benchmarks/tui-latency/baseline/run/commands.log) · [生成器](https://github.com/MCB-SMART-BOY/mcbtodo/blob/a839eff68a6ab2be8ecad1d21e32675549d347a5/benchmarks/tui-latency/generate.py) · [PTY 基准](https://github.com/MCB-SMART-BOY/mcbtodo/blob/a839eff68a6ab2be8ecad1d21e32675549d347a5/xtask/src/smoke/latency.rs) · [重绘基准](https://github.com/MCB-SMART-BOY/mcbtodo/blob/a839eff68a6ab2be8ecad1d21e32675549d347a5/crates/tui/src/tui/latency_bench.rs)
 
-独立 `render` 模式已复跑。100×30 的 Day 和 Outline 总 P95 分别为 0.201 ms 和 5.123 ms，28×6 分别为 0.131 ms 和 5.049 ms。四组共 400 次正式重绘全部成功。 [独立重绘汇总](baseline/render-only/summary.json) · [独立重绘原始样本](baseline/render-only/render.jsonl)
+独立 `render` 模式已复跑。100×30 的 Day 和 Outline 总 P95 分别为 0.201 ms 和 5.123 ms，28×6 分别为 0.131 ms 和 5.049 ms。四组共 400 次正式重绘全部成功。 [独立重绘汇总](https://github.com/MCB-SMART-BOY/mcbtodo/blob/a839eff68a6ab2be8ecad1d21e32675549d347a5/benchmarks/tui-latency/baseline/render-only/summary.json) · [独立重绘原始样本](https://github.com/MCB-SMART-BOY/mcbtodo/blob/a839eff68a6ab2be8ecad1d21e32675549d347a5/benchmarks/tui-latency/baseline/render-only/render.jsonl)
 
-仓库 `cargo +1.100.0 xtask check` 通过，覆盖格式、Clippy 和工作区测试。示例 Vault 的临时副本通过 `validate`。 [仓库检查](baseline/xtask-check.log) · [示例验证](baseline/example-validate.log)
+仓库 `cargo +1.100.0 xtask check` 通过，覆盖格式、Clippy 和工作区测试。示例 Vault 的临时副本通过 `validate`。 [仓库检查](https://github.com/MCB-SMART-BOY/mcbtodo/blob/a839eff68a6ab2be8ecad1d21e32675549d347a5/benchmarks/tui-latency/baseline/xtask-check.log) · [示例验证](https://github.com/MCB-SMART-BOY/mcbtodo/blob/a839eff68a6ab2be8ecad1d21e32675549d347a5/benchmarks/tui-latency/baseline/example-validate.log)

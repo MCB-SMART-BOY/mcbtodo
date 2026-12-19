@@ -6,11 +6,15 @@ edition.workspace = true
 rust-version.workspace = true
 publish.workspace = true
 license.workspace = true
-description = "Markdown Vault persistence, validation, and durable event storage for mcbtodo."
+description = "Local workspaces, immutable resources, and Markdown Vault operations for mcbtodo."
 documentation = "https://docs.rs/mcbtodo-vault"
 
 [lints]
 workspace = true
+
+[[bench]]
+name = "commit_models"
+harness = false
 
 [dependencies]
 anyhow.workspace = true
@@ -32,8 +36,9 @@ blake3.workspace = true
 [target.'cfg(not(target_os = "linux"))'.dependencies]
 blake3 = { workspace = true, features = ["pure"] }
 
+[target.'cfg(unix)'.dependencies]
+mcbtodo-platform.workspace = true
+rustix = { workspace = true, features = ["fs", "process"] }
+
 [dev-dependencies]
 rusqlite.workspace = true
-
-[target.'cfg(any(target_os = "linux", target_os = "android", target_vendor = "apple"))'.dependencies]
-rustix = { workspace = true, features = ["fs", "process"] }

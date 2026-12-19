@@ -48,10 +48,21 @@ impl RowPatch {
     }
 
     pub fn arrange(&mut self, positions: &BTreeMap<Id, usize>, order: &[Id], deleted: &[Id]) {
+        self.arrange_range(positions, order, 0, deleted)
+    }
+
+    pub fn arrange_range(
+        &mut self,
+        positions: &BTreeMap<Id, usize>,
+        order: &[Id],
+        offset: usize,
+        deleted: &[Id],
+    ) {
         self.removed
             .extend(deleted.iter().map(|&id| (positions[&id], id)));
-        let mut survivors = Vec::with_capacity(positions.len());
-        for (dest, id) in order.iter().enumerate() {
+        let mut survivors = Vec::with_capacity(order.len());
+        for (i, id) in order.iter().enumerate() {
+            let dest = offset + i;
             if let Some(&old) = positions.get(id) {
                 survivors.push((old, dest));
             } else {
@@ -76,7 +87,7 @@ impl RowPatch {
                 if keep == Some(i) {
                     keep = previous[i];
                 } else {
-                    self.removed.push((old, order[dest]));
+                    self.removed.push((old, order[dest - offset]));
                     self.inserted.push(dest);
                 }
             }

@@ -70,13 +70,15 @@ mcb vault completion-events --after 0
 
 ### 文件和事件如何恢复
 
-[共享发布代码](../crates/vault/src/persistence/plan/publication.rs)沿用计划编辑的向前恢复机制。批量完成即使只有一个实际变化也保留决议。原有单项完成保留单项日志，支持指定修订和附加证据。
+交互 `done` 与 `done --stdin` 共用[发布协议](vault-plans.md#多文件发布和中断恢复)。实际变化只有一项也保留决议。交互完成在决议持久化后、正文替换前保存撤回材料。批量完成没有单项撤回。附加证据的专用写入及事件导入仍有各自的处理流程。
 
-1. 同目录暂存并逐文件同步，核对变化目标、只读前置和已完成目标。把 Vault 身份、相对路径、前后摘要、补丁、暂存名、有序事件和原事件序号及末行 ID 写入带校验和的 `.mcbtodo-plan.pending`，同步根目录。决议前进程退出可留下不参与加载的隐藏暂存文件。
-2. 逐项复核暂存和目标原文，按依赖顺序原子替换各文件。每个变化的父目录同步一次。核对最终目标和只读输入后，在[事件数据库](../crates/storage-sqlite/src/completion_journal.rs)的同一个 SQLite 事务中写入全部事实。最后检查、删除决议并同步根目录。这里批量摊销的是决议、目录和日志事务，仍然逐文件同步。任意外部读者可能看到中间文件名组合。
-3. 有待恢复决议时，协作读取、事件消费、投影导出、备份核验和后续写入均不能把中间状态当作成功。恢复先验证完整清单、最终依赖图、全部前后摘要和事件基线。只允许原事件尾部或精确追加了本批的尾部。缺失暂存从原文重建，已有最终版本跳过。事件事务重复核对后才追加。进程在事件提交后退出时重放不会再次产生事件。基线核对覆盖尾部身份与序号，不能证明数据库的整个历史从未遭修改。
+1. 同目录暂存并逐文件同步，核对变化目标、只读前置和已完成目标。把 Vault 身份、相对路径、前后摘要、补丁、暂存名、事件库身份、有序事件和原事件序号及末行 ID 写入带校验和的 `.mcbtodo-plan.pending`，同步根目录。决议前进程退出可留下不参与加载的隐藏暂存文件。
+2. 逐项复核暂存和目标原文，按依赖顺序原子替换各文件。每个变化的父目录同步一次。核对最终目标和只读输入后，在[事件数据库](../crates/storage-sqlite/src/completion_journal.rs)的同一个 SQLite 事务中写入全部事实。事务后再次核对目标与只读输入，最后检查、删除决议并同步根目录。这里批量摊销的是决议、目录和日志事务，仍然逐文件同步。任意外部读者可能看到中间文件名组合。
+3. 有待恢复决议时，协作读取、事件消费、投影导出、备份核验和后续写入均不能把中间状态当作成功。恢复先验证完整清单、最终依赖图、全部前后摘要和事件基线。只允许原事件尾部或精确追加了本批的尾部。缺失暂存从原文重建，已有最终版本跳过。事件事务前后均按实际路径重新核对数据库身份和尾部。进程在事件提交后退出时重放不会再次产生事件。基线核对覆盖尾部身份与序号，不能证明数据库的整个历史从未遭修改。
 
 ## 本机实测
+
+下表记录交互完成使用独立预备日志时期的实测。两种完成共用决议后的数据见[业务提交与恢复](vault-commit.md)。
 
 本机 Linux aarch64，Rust 1.100.1 stable，release，Btrfs 的 `@home` 子卷，SSD、zstd:1。合成 1,024 个工作单元，开放编辑，三轮交替先后手，单位 ms。每轮逐项成本先求和，再对各轮取中位数。阶段各自取中位数，部分计时互相包含。测量描述本机的量级，不能推算个人库分布或尾延迟。
 
@@ -87,9 +89,9 @@ mcb vault completion-events --after 0
 | 16 | 1,369.25 | 93.73 | 1,619.76 | 194.76 | 8.32× |
 | 64 | 5,580.69 | 122.95 | 6,286.72 | 215.92 | 29.12× |
 
-[应用实验](../crates/application/tests/runtime_workload/many.rs)预热一次无关完成以创建数据库，图中包含分叉、汇合、仍有批外阻塞者的后继和无关项。检查最终三项解锁、事件顺序、工作流分页、就绪查询及从磁盘重建的各投影。计时为提交至回执到达。单项与批量分别走真实接口。
+[应用实验](../crates/application/tests/support/many.rs)预热一次无关完成以创建数据库，图中包含分叉、汇合、仍有批外阻塞者的后继和无关项。检查最终三项解锁、事件顺序、工作流分页、就绪查询及从磁盘重建的各投影。计时为提交至回执到达。单项与批量分别走真实接口。
 
-[管道实验](../scripts/bench-done-batch.mjs)使用 UUID 乱序的整条依赖链，每轮独立 HOME 和真实 Daemon。预热查询但未预建事件库。两组上游都是 `mcb show --stdin --summary --ids`，下游分别是按拓扑顺序逐个启动 `mcb done UUID --json` 或逆序输入 `mcb done --stdin --json`。包含 Bash、进程、查询、IPC、首次事件库创建、写入和回执。核对所有修订、事件与唯一解锁项。单独的写后 `next --ids` 在 64 项为 9.71 与 9.64 ms。两种实验的图、消费者和初始化不同，不能用两列相减推算 IPC 耗时。
+[管道实验](https://github.com/MCB-SMART-BOY/mcbtodo/blob/a839eff68a6ab2be8ecad1d21e32675549d347a5/scripts/bench-done-batch.mjs)使用 UUID 乱序的整条依赖链，每轮独立 HOME 和真实 Daemon。预热查询但未预建事件库。两组上游都是 `mcb show --stdin --summary --ids`，下游分别是按拓扑顺序逐个启动 `mcb done UUID --json` 或逆序输入 `mcb done --stdin --json`。包含 Bash、进程、查询、IPC、首次事件库创建、写入和回执。核对所有修订、事件与唯一解锁项。单独的写后 `next --ids` 在 64 项为 9.71 与 9.64 ms。两种实验的图、消费者和初始化不同，不能用两列相减推算 IPC 耗时。
 
 ### 64 项的应用分段
 
@@ -125,15 +127,14 @@ mcb vault completion-events --after 0
 
 ### 复测
 
-在 Btrfs 的私有临时目录执行应用实验。将最后一行的二进制目录改成实际构建或解包目录。应用实验原测限制为 CPU 12–19，其他机器按实际核心调整。
+用 `TMPDIR` 指定目标文件系统上的短目录。两项实验都在其中建临时库。上表历史口径包括 Bash 启动。新驱动直接连接子进程，另用 `cargo xtask smoke daily` 验证 Bash 管道，不能把驱动切换当成引擎提速。应用实验原测限制为 CPU 12–19，其他机器按实际核心调整。
 
 ```bash
 work=$(mktemp -d "$HOME/.cache/mcb-done.XXXXXXXX")
 findmnt -T "$work" -no FSTYPE
-TMPDIR="$work" taskset -c 12-19 cargo test --release --locked -p mcbtodo-application --test runtime_workload many::completion_batch_stages -- --ignored --nocapture
+TMPDIR="$work" taskset -c 12-19 cargo xtask bench batch-stages
+TMPDIR="$work" cargo xtask bench done-batch --rounds 3 --sizes 4,16,64
 rmdir "$work"
-cargo build --locked --release -p mcbtodo -p mcbtodo-daemon --bin mcb --bin mcbtodo-daemon
-bun scripts/bench-done-batch.mjs "${CARGO_TARGET_DIR:-target}/release" 3 4,16,64
 ```
 
 </details>

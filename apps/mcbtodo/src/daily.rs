@@ -1,14 +1,15 @@
-//! Default-workspace commands. The daemon owns the observation,
-//! reference resolution, local day and all readiness decisions.
+//! Daily commands. The owner resolves targets, civil days and readiness.
 mod batch;
 mod done;
 mod edit;
 mod plan;
+#[cfg(unix)]
+pub(crate) mod workspace;
 
 use std::{
     collections::HashSet,
     io::{self, BufWriter, Write},
-    path::Path,
+    path::{Path, PathBuf},
     process::ExitCode,
 };
 
@@ -29,7 +30,7 @@ pub(super) enum Action {
     Edit(edit::Command),
     /// See pending work, ready work and the timeline together.
     #[command(
-        after_help = "A ready item may also need attention. --ids lists each work UUID once across all three sections. Try mcb plan draft --help to propose changes."
+        after_help = "A ready item may also need attention. --ids lists each work UUID once across all three sections. Use mcb plan draft to review a group of edits. SQLite business requests also support --prepare."
     )]
     Workbench {
         /// Workspace date. Defaults to today.
@@ -38,7 +39,7 @@ pub(super) enum Action {
         #[command(flatten)]
         format: Format,
     },
-    /// Review a shared draft and apply or undo its selected changes together.
+    /// Review a shared draft, apply selected changes or undo a decision.
     #[command(
         after_help = "Start with mcb plan draft --help or mcb plan list. Use mcb plan show ID to inspect the differences and copy the proof for the next action."
     )]
@@ -48,7 +49,7 @@ pub(super) enum Action {
         #[command(flatten)]
         format: Format,
     },
-    /// List today's calendar in the daemon's workspace timezone.
+    /// List today's calendar in the selected workspace timezone.
     #[command(
         after_help = "Example: mcb today --date 2026-11-20 --json\n--ids lists each calendar source only once."
     )]
@@ -73,10 +74,10 @@ pub(super) enum Action {
     Next(Output),
     /// Show work units, their schedules and direct relationships.
     #[command(
-        after_help = "Examples: mcb show \"Review notes\"\n          mcb next --ids | mcb show --stdin --summary --json\nUse the UUID if the title is ambiguous. --ids returns the selected UUIDs.\nPages count time blocks first, then prerequisites, then dependents per target."
+        after_help = "Examples: mcb show \"Review notes\"\n          mcb next --ids | mcb show --stdin --summary --json\nUse the UUID if the title is ambiguous. --ids returns the selected UUIDs.\nSQLite --limit counts work items. Markdown pages count blocks, prerequisites and dependents per target."
     )]
     Show {
-        /// Skip time blocks, relationships and revisions.
+        /// Skip relationship details. In SQLite, return the cursor and selected work items.
         #[arg(long, conflicts_with_all = ["offset", "limit"])]
         summary: bool,
         #[command(flatten)]
@@ -84,12 +85,12 @@ pub(super) enum Action {
     },
     /// Explain readiness and list unmet direct prerequisites.
     #[command(
-        after_help = "Examples: mcb why \"Review notes\"\n          mcb why \"Review notes\" --ids | mcb why --stdin\n--ids lists unmet direct prerequisites in target order. Paging applies per target."
+        after_help = "Examples: mcb why \"Review notes\"\n          mcb why \"Review notes\" --ids | mcb why --stdin\n--ids lists unmet direct prerequisites in target order. SQLite --limit counts targets. Markdown paging applies per target."
     )]
     Why(Target),
     /// Complete one work unit or a batch and list the newly unlocked work.
     #[command(
-        after_help = "Examples: mcb done \"Review notes\" --ids | mcb show --stdin\n          mcb done --stdin --json < reviewed-ids.txt\nThe daemon resolves targets together and completes prerequisites first.\nEach unit appears once in input order. --ids lists only newly unlocked work outside the batch.\nWithout --revision, the daemon uses the current document at commit time."
+        after_help = "Examples: mcb done \"Review notes\" --ids | mcb show --stdin\n          mcb done --stdin --json < reviewed-ids.txt\nThe daemon resolves targets together and completes prerequisites first.\nSQLite completes in dependency order. --ids lists only newly unlocked work outside the batch.\nFor SQLite, --revision is cursor.digest from show --json."
     )]
     Done(done::Completion),
 }
@@ -100,16 +101,16 @@ pub(super) struct Target {
     #[arg(required_unless_present = "stdin", conflicts_with = "stdin", value_parser = clap::builder::NonEmptyStringValueParser::new())]
     target: Option<String>,
     /// Read one UUID or exact title per nonblank line. Preserve order and repeats.
-    /// With --json, emit one page per line. Errors suppress the full batch.
+    /// SQLite returns one view for the batch. Markdown emits one page per line.
     #[arg(long)]
     stdin: bool,
     #[command(flatten)]
     output: Output,
 }
 
-#[derive(Args)]
+#[derive(Args, Default)]
 pub(crate) struct Format {
-    /// Emit versioned JSON.
+    /// Emit JSON including the observed cursor or revision.
     #[arg(long, global = true, conflicts_with_all = ["ids", "plain"])]
     json: bool,
     /// Emit one UUID per line.
@@ -124,13 +125,13 @@ pub(crate) struct Format {
 pub(super) struct Output {
     #[command(flatten)]
     format: Format,
-    /// Page size (1–100, default 50). --ids fetches all pages unless paged explicitly.
+    /// Limit to 1–100 results. Markdown defaults to 50 and pages --ids automatically.
     #[arg(long, value_parser = clap::value_parser!(u16).range(1..=100))]
     limit: Option<u16>,
-    /// Continue at the previous page's next_offset with --version.
+    /// Continue at the previous Markdown page’s next_offset with --version.
     #[arg(long, requires = "version")]
     offset: Option<u32>,
-    /// Require the source version from a previous page.
+    /// Require the source version from a previous Markdown page.
     #[arg(long, value_name = "UUID")]
     version: Option<Id>,
 }
@@ -219,9 +220,30 @@ impl From<io::Error> for Failure {
     }
 }
 
-pub(super) fn run(name: &str, action: Action) -> ExitCode {
+#[cfg(unix)]
+fn workspace_failure(err: anyhow::Error) -> Failure {
+    if let Some(ProtocolError::OutcomeUnknown(_)) = err.downcast_ref::<ProtocolError>() {
+        return Failure::unknown(&err.to_string());
+    }
+    let msg = clean(&format!("{err:#}"));
+    if msg.contains("stale plan proof") || msg.contains("stale expected_revision") {
+        return Failure::remote(ErrorCode::StaleRevision, msg);
+    }
+    Failure(1, msg)
+}
+
+pub(super) fn run(
+    name: &str,
+    action: Action,
+    root: Option<PathBuf>,
+    timezone: Option<Tz>,
+    scope: Option<mcbtodo_domain::Id>,
+    prepare: bool,
+) -> ExitCode {
     let mut out = BufWriter::new(io::stdout().lock());
-    match execute(action, &mut out).and_then(|()| out.flush().map_err(Into::into)) {
+    match execute(action, &mut out, root, timezone, scope, prepare)
+        .and_then(|()| out.flush().map_err(Into::into))
+    {
         Ok(()) => ExitCode::SUCCESS,
         Err(Failure(code, message)) => {
             eprintln!("{name}: {message}");
@@ -230,8 +252,55 @@ pub(super) fn run(name: &str, action: Action) -> ExitCode {
     }
 }
 
-fn execute(action: Action, out: &mut impl Write) -> Result<(), Failure> {
+fn execute(
+    action: Action,
+    out: &mut impl Write,
+    root: Option<PathBuf>,
+    timezone: Option<Tz>,
+    scope: Option<mcbtodo_domain::Id>,
+    prepare: bool,
+) -> Result<(), Failure> {
     let paths = WorkspacePaths::discover().map_err(|err| Failure(1, err.to_string()))?;
+    #[cfg(unix)]
+    {
+        let path = root.clone().unwrap_or_else(|| paths.vault_root());
+        if mcbtodo_vault::is_workspace(&path).map_err(|err| Failure(1, err.to_string()))? {
+            if !prepare && let Action::Plan { command, format } = action {
+                let zone = crate::workspace_cli::timezone(&paths, timezone)
+                    .map_err(|e| Failure(1, e.to_string()))?;
+                let mut client =
+                    crate::workspace_cli::Client::new(&paths, path, false).in_scope(scope);
+                let invocation = plan::invocation(root.as_deref(), timezone, scope);
+                return plan::run(command, format, out, &invocation, |request| {
+                    use mcbtodo_domain::workspace::service::{Command, Reply};
+                    let Reply::Plan(answer) = client
+                        .call(Command::Plan {
+                            timezone: zone.name().to_owned(),
+                            request,
+                        })
+                        .map_err(workspace_failure)?
+                    else {
+                        return Err(Failure(1, "unexpected plan response".into()));
+                    };
+                    Ok(answer)
+                });
+            }
+            return workspace::execute(&paths, path, timezone, scope, action, prepare, out)
+                .map_err(workspace_failure);
+        }
+    }
+    if std::env::var_os("MCB_SESSION").is_some() {
+        return Err(Failure(2, "MCB_SESSION requires a SQLite workspace".into()));
+    }
+    if prepare {
+        return Err(Failure(2, "--prepare requires a SQLite workspace".into()));
+    }
+    if root.is_some() || timezone.is_some() || scope.is_some() {
+        return Err(Failure(
+            2,
+            "Daily overrides require a SQLite workspace. Use the default Markdown daemon without overrides.".into(),
+        ));
+    }
     let socket = paths.socket_path();
     let (query, options) = match action {
         Action::Edit(command) => return edit::execute(&paths, command, out),

@@ -4,14 +4,18 @@
 
 ## 在本地运行
 
-使用最新 stable Rust、Cargo 与 C 编译工具链。Cargo 按锁文件从 crates.io 解析 Meros，无需相邻的源码仓库。先在仓库根目录只读检查公开样例。
+使用最新 stable Rust、Cargo 与 C 编译工具链。工程工具、测试替身和基准使用 Rust，通过 `cargo xtask` 统一调用。构建使用 crates.io 发布的 [Meros](https://github.com/MCB-SMART-BOY/meros)，按 [Cargo.toml](Cargo.toml) 与 [Cargo.lock](Cargo.lock) 核对 facade、DAG 和特性。从仓库根目录运行单根 SQLite 工作区的进程测试。
 
 ```sh
-cargo run --locked -- --vault examples/vault --timezone Asia/Shanghai validate
-cargo run --locked -- --vault examples/vault --timezone Asia/Shanghai outline
+cargo test --locked -p mcbtodo --test workspace_root
 ```
 
-写入演示使用[临时副本](examples/README.md)。`tests/fixtures/vault/` 存放固定回归输入，`examples/vault/` 新建文件默认由 Git 忽略。要添加已审阅的公开样例时，逐个指定 `git add -f -- <路径>`。个人库、配置、凭据、备份和运行状态留在仓库之外。
+按[操作示例](examples/README.md)在临时 HOME 用 `mcb workspace init` 生成新根。要检查旧 Markdown 数据，用[固定回归输入](tests/fixtures/vault/)只读运行以下命令。涉及写入时仅操作临时副本。个人库、配置、凭据、备份和运行状态留在仓库之外。
+
+```sh
+cargo run --locked --bin mcb -- --vault tests/fixtures/vault --timezone Asia/Shanghai validate
+cargo run --locked --bin mcb -- --vault tests/fixtures/vault --timezone Asia/Shanghai outline
+```
 
 Linux 上构建四个同版程序。要运行真实服务，请使用独立测试账户或临时 HOME，先停掉同一工作区内其他版本的服务。
 
@@ -21,20 +25,21 @@ cargo build --locked --workspace --bin mcb --bin mcbtodo --bin mcbtodo-daemon --
 
 使用构建目录中的程序按[首次使用](README.md#开始使用)运行。桌面预览另有 [GUI 工程](docs/gui-daily.md)。
 
+## 怎样修改契约
+
+跟随最新 stable，允许破坏性变更。一次改完调用方、样例、测试和文档，删除被替代的入口。持久化数据只维护一套当前格式。旧数据需要保留时，写明源清单、一次性转换、拒绝条件、独立重读和切换中断的处理。切换前保留原件，切换后要处理新增提交，禁止直接用旧副本覆盖。未知格式明确报错。可重建缓存可直接作废。
+
+涉及 Vault 时，先区分[已批准的格式与 Scope 语义](docs/vault-standard.md)、[工程架构](docs/vault-architecture.md)、[单根操作](docs/workspace-root.md)和[旧 Markdown 演练](docs/vault-markdown.md)。标准变更写明影响到的决定，工程架构写明替换与退出条件。实现提交需要可复现的运行证据。设计阶段保留待验收项，勿在使用指南中提前承诺。
+
 ## 按受影响的路径验证
 
 ```sh
-cargo xtask agent validate
-cargo xtask check
-cargo run --locked -- --vault examples/vault --timezone Asia/Shanghai validate
+cargo xtask quick
+cargo xtask verify
+cargo xtask smoke daily
 ```
 
-`check` 覆盖格式、Clippy 和工作区测试。集成演练先构建发行程序。
-
-```sh
-cargo build --release --locked --workspace --bin mcb --bin mcbtodo --bin mcbtodo-daemon --bin mcbtodo-worker
-cargo xtask smoke
-```
+入口、平台要求和基准选择见[工程手册](docs/engineering.md)。日常验证自动构建同版程序。验收已解包的程序时显式传 `--bin-dir DIR`。
 
 | 改动 | 追加检查 |
 | --- | --- |
@@ -42,9 +47,11 @@ cargo xtask smoke
 | systemd、计时或服务恢复 | [`cargo xtask smoke-systemd`](deploy/systemd/README.md)，需要可访问的用户管理器 |
 | 交付归档 | `cargo xtask package` 和 [发布工作流](.agents/workflows/release.md)，核实目标架构及归档中的命令 |
 | 文档和示例 | [文档维护流程](.agents/workflows/documentation.md)，检查页面、标题链接和实际命令 |
+| Vault 设计、写入与换机 | [语义评审](.agents/workflows/vault-design.md)、[事务与恢复](.agents/workflows/storage.md)、[跨库操作](.agents/workflows/sync.md) |
+| 开发助手与路由 | `cargo xtask agent validate` 和 `cargo test --locked -p mcbtodo-xtask --test agents`，检查实际加载范围 |
 | 边界与架构 | [开发](.agents/workflows/develop.md)、[架构](.agents/workflows/architecture.md)与[评审](.agents/workflows/review.md)流程 |
 
-开发助手从[共享说明](.agents/instructions.md)和[工作流目录](.agents/README.md)加载上下文。可用 `cargo xtask agent prepare --harness codex --workflow review --offline` 检查本地评审输入。
+开发助手从[共享说明](.agents/instructions.md)和[工作流目录](.agents/README.md)加载上下文。可用 `cargo xtask agent prepare --harness codex --workflow review` 检查本地评审输入。
 
 ## Pull Request 与授权
 

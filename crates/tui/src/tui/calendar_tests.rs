@@ -3042,17 +3042,18 @@ fn verify_rapid_navigation(shared: bool) -> Result<()> {
         Ok(())
     });
 
+    let mut state = State::new(jan_end);
     let mut vault = if shared {
         session::open_workspace(
             &paths.vault_root(),
             chrono_tz::Asia::Shanghai,
-            jan_end,
+            &mut state,
             &paths,
         )?
+        .0
     } else {
         Workspace::daemon(chrono_tz::Asia::Shanghai, paths)
     };
-    let mut state = State::new(jan_end);
 
     // 1. Startup triggers async January read without blocking first frame.
     state.sync_calendar_demand(&mut vault);

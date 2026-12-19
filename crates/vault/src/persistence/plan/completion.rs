@@ -7,11 +7,48 @@ use mcbtodo_storage_sqlite::completion_journal::CompletionFact;
 type Observation = Result<crate::VaultObservation, crate::projection::ProjectionError>;
 
 impl crate::VaultSession {
+    /// The interactive command keeps one undo image. Only the feedback and
+    /// selection policy differ from a list of targets.
+    pub fn publish_completion(
+        &self,
+        root: &Path,
+        timezone: Tz,
+        origin: Id,
+        select: impl FnOnce(&Vault) -> Result<Id, WriteError>,
+    ) -> Result<(mcbtodo_domain::DoneReceipt, Observation), WriteError> {
+        let (mut result, observed) =
+            self.complete_batch(root, timezone, origin, true, |v| Ok(vec![select(v)?]))?;
+        let item = result.items.pop().expect("exactly one selected work unit");
+        Ok((
+            mcbtodo_domain::DoneReceipt {
+                id: item.id,
+                title: item.title,
+                revision: item.revision,
+                completed: item.event_id.is_some(),
+                event_id: item.event_id,
+                unlocked: result.unlocked,
+                projection_updated: result.projection_updated,
+            },
+            observed,
+        ))
+    }
+
     pub fn publish_completions(
         &self,
         root: &Path,
         timezone: Tz,
         origin: Id,
+        select: impl FnOnce(&Vault) -> Result<Vec<Id>, WriteError>,
+    ) -> Result<(DoneBatchReceipt, Observation), WriteError> {
+        self.complete_batch(root, timezone, origin, false, select)
+    }
+
+    fn complete_batch(
+        &self,
+        root: &Path,
+        timezone: Tz,
+        origin: Id,
+        save_undo: bool,
         select: impl FnOnce(&Vault) -> Result<Vec<Id>, WriteError>,
     ) -> Result<(DoneBatchReceipt, Observation), WriteError> {
         if self.uncached {
@@ -55,28 +92,24 @@ impl crate::VaultSession {
                 }
             }
         }
-        // Kahn on the induced subgraph. Unrelated units never enter the queue.
-        let mut degree = BTreeMap::new();
-        let mut ready = BTreeSet::new();
         for &id in &changed {
-            let mut count = 0;
             for &dep in &vault.units[&id].data.depends_on {
                 guards.insert(dep);
-                if changed.contains(&dep) {
-                    count += 1;
-                } else if vault.units[&dep].data.status != WorkUnitStatus::Completed {
+                if !changed.contains(&dep)
+                    && vault.units[&dep].data.status != WorkUnitStatus::Completed
+                {
                     return Err(WriteError::Blocked { id });
                 }
             }
-            degree.insert(id, count);
-            if count == 0 {
-                ready.insert(id);
-            }
         }
+        let completion_order = vault
+            .graph
+            .selected_order(&changed)
+            .map_err(|e| WriteError::InvalidDocument(e.into()))?;
         let mut edits = BTreeMap::new();
         let mut facts = Vec::with_capacity(changed.len());
         let mut item_facts = BTreeMap::new();
-        while let Some(id) = ready.pop_first() {
+        for id in completion_order {
             let unit = &vault.units[&id];
             let data = &unit.data;
             let prior = &vault.revisions[&id];
@@ -111,24 +144,21 @@ impl crate::VaultSession {
                 origin: Some(origin),
             });
             edits.insert(id, Candidate { doc, parsed, patch });
-            for next in vault.graph.dependents(id) {
-                if let Some(n) = degree.get_mut(next) {
-                    *n -= 1;
-                    if *n == 0 {
-                        ready.insert(*next);
-                    }
-                }
-            }
-        }
-        if facts.len() != changed.len() {
-            return Err(WriteError::InvalidDocument(anyhow!(
-                "cyclic completion batch"
-            )));
         }
         stats.candidates = facts.len();
         stats.changes = facts.len();
         stats.prepare_ns = ns(t);
-        publication::publish(&lock, &vault, &guards, &edits, &facts, None, &mut stats)?;
+        let receipt = publication::publish(
+            &lock,
+            &vault,
+            &guards,
+            &edits,
+            publication::Operation::Complete {
+                facts: &facts,
+                interactive: save_undo,
+            },
+            &mut stats,
+        )?;
         let t = Instant::now();
         let items = order
             .into_iter()
@@ -154,7 +184,12 @@ impl crate::VaultSession {
             .collect();
         self.record_feedback(ns(t));
         self.record_batch(stats);
-        self.committed(&lock.root, edits.into_values().map(|c| (c.doc, c.parsed)));
+        self.committed_plan(
+            &lock.root,
+            edits.into_values().map(|c| (c.doc, c.parsed)),
+            None,
+            receipt,
+        );
         drop(vault);
         // Finish before releasing the writer lock. No second filesystem
         // observation and no publication between the command and its input.

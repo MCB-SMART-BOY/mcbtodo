@@ -3,7 +3,7 @@
 [package]
 name = "mcbtodo-gui"
 description = "Desktop agenda and work dependencies for the mcbtodo Daemon"
-version = "0.2.3"
+version = "0.3.0"
 edition = "2024"
 license = "Apache-2.0"
 publish = false

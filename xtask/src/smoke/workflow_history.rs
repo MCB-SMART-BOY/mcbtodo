@@ -195,6 +195,7 @@ pub(crate) fn run(root: &Path, bin_dir: &Path, baseline_bin_dir: Option<&Path>) 
     };
     smoke.cli(&["backup", path_arg(&bundle)?])?;
     smoke.cli(&["restore", path_arg(&bundle)?, path_arg(&restored.home)?])?;
+    restored.cli(&["resume-automation", "--confirm"])?;
     restored.cli(&["validate"])?;
     let restored_paths = restored.paths();
     ensure!(

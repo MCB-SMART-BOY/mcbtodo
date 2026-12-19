@@ -1,5 +1,7 @@
 # Phase 5 Workflow v2 Typed System & Real `work.query@1` Adapter Evidence
 
+> 此为历史记录，文中命令和原始文件对应[当时的目录](https://github.com/MCB-SMART-BOY/mcbtodo/tree/a839eff68a6ab2be8ecad1d21e32675549d347a5/evidence/phase5-workflow-typed-query)。当前复测见[工程手册](../../docs/engineering.md)。
+
 November 29, 2026 (Asia/Shanghai). Linux AArch64 (`Linux 7.3.6-10-omarchy aarch64`), `rustc 1.100.0 (0ef1bc386 2026-11-09)`, `cargo 1.100.0 (3acc79c0c 2026-11-05)`.
 Baseline commit: `8518291289b79f4d3c6bf3c532b9f57cc331598a` (Runtime preflight).
 Verified code commit SHA: `28d2b6ea9dcc652e2f8874c6dc9a2479b86f13da` on branch `MCB-SMART-BOY/phase5-workflow-typed-query` (under `#61`, prepared for absorption by `task_43ff5085a901`).
@@ -43,8 +45,8 @@ Executed against an isolated synthetic temporary Vault (`Asia/Shanghai`, fixed `
 - **Synthetic Vault snapshot fingerprint** (`vault_work_item_fingerprint`, path-free):
   `373a7565897188eb855ba9cfbaadd8a8fe43ace84a9246d520d3a3d217992e11`
 - **Narrowed `overdue` on Alpha Project (`51000000-0000-4000-8000-000000000001`, 5 rows, `has_more = false`)**:
-  - Public Phase 2 `QueryPage` JSON ([overdue-alpha-public.json](overdue-alpha-public.json)): `2433` bytes, SHA-256 `3d9bf0726b7798fa41061933c556f927e30cd908b2efce8f89524a90059b9bbb` (matches `snapshot_ref.page_digest` identically).
-  - Canonical v2 `Record<QueryPage@1>` ([overdue-alpha-v2-canonical.json](overdue-alpha-v2-canonical.json)): `6777` bytes, SHA-256 `0a3ab36e541f83c7a4dc403e9b203073616ef74a8bc6c9bb7dfac37257bab19c`.
+  - Public Phase 2 `QueryPage` JSON ([overdue-alpha-public.json](https://github.com/MCB-SMART-BOY/mcbtodo/blob/a839eff68a6ab2be8ecad1d21e32675549d347a5/evidence/phase5-workflow-typed-query/overdue-alpha-public.json)): `2433` bytes, SHA-256 `3d9bf0726b7798fa41061933c556f927e30cd908b2efce8f89524a90059b9bbb` (matches `snapshot_ref.page_digest` identically).
+  - Canonical v2 `Record<QueryPage@1>` ([overdue-alpha-v2-canonical.json](https://github.com/MCB-SMART-BOY/mcbtodo/blob/a839eff68a6ab2be8ecad1d21e32675549d347a5/evidence/phase5-workflow-typed-query/overdue-alpha-v2-canonical.json)): `6777` bytes, SHA-256 `0a3ab36e541f83c7a4dc403e9b203073616ef74a8bc6c9bb7dfac37257bab19c`.
   - Canonical input digest (`snapshot_ref.query_digest`): `80c5ab324ae1ca557c286e7370fdf0916eeaa8c44de153dad24c0d9b79419fc8`.
   - Verified row order & source revisions (including UUID ascending tie-break on `2026-11-22` / `high` priority):
     1. `52000000-0000-4000-8000-000000000002` (`native`, `blocked` by `...0009`, `2026-11-20` pure date, rev `c7b1f34c06467733a37dcf5cd138cca20414002a7679bc1dcabb6d313d198036`)
@@ -63,21 +65,21 @@ Executed against an isolated synthetic temporary Vault (`Asia/Shanghai`, fixed `
 
 ## D. Per-Command Validation Results & Exit Codes
 
-All artifact hashes are recorded in [logs.sha256](logs.sha256).
+All artifact hashes are recorded in [logs.sha256](https://github.com/MCB-SMART-BOY/mcbtodo/blob/a839eff68a6ab2be8ecad1d21e32675549d347a5/evidence/phase5-workflow-typed-query/logs.sha256).
 
 | # | Command | Exit | Key Result | Log |
 | --- | --- | --- | --- | --- |
-| 1 | `cargo xtask check` | `0` | `agent validate`, `fmt --check`, `clippy -D warnings`, and **844 passed / 0 failed / 0 ignored** workspace tests. | [xtask-check.log](xtask-check.log) |
-| 2 | `cargo test --locked -p mcbtodo-workflow --test v2_types_and_expr -- --nocapture` | `0` | 7/7 passed: v2 types, closed schema versions/fields/cycles, canonical codec, duplicate keys/UTF-8/overflow/bounds, restricted expressions & budgets, `work.query@1` descriptor. | [v2-types-expr.log](v2-types-expr.log) |
-| 3 | `cargo test --locked -p mcbtodo-application --test workflow_v2_work_query -- --nocapture` | `0` | 3/3 passed: synthetic Vault `work.query@1` parity, UUID tie-break, partial/no-match, source revisions, capability/budget/32 KiB/group_by/timezone/SnapshotReplay gates, fixture cross-check & Vault byte preservation. | [v2-work-query.log](v2-work-query.log) |
-| 4 | `cargo run --locked -- --vault examples/vault --timezone Asia/Shanghai validate` | `0` | `Vault is valid (Asia/Shanghai)`. | [example-validate.log](example-validate.log) |
-| 5 | `cargo build --locked -p mcbtodo -p mcbtodo-daemon -p mcbtodo-worker` | `0` | Built default binaries cleanly. | [build-bins.log](build-bins.log) |
-| 6 | `cargo xtask smoke-workflow-history --bin-dir target/debug` | `0` | Historical revision `8d5ddf699a28efec6810f26b71b2aa6cb0b665d0b8be6dbcf3a60b5f750465a9` preserved run, trace, artifact, WorkUnit Evidence, completion, proposal, and backup/restore. | [smoke-workflow-history.log](smoke-workflow-history.log) |
-| 7 | `cargo xtask smoke-action-registry --bin-dir target/debug` | `0` | Original revision `5d5dcde33fa5533350f38e66d84c8903bdaf91bd06f72cfc265ba7586af50ef7` & extension revision `88a816290a13381cada0292d6f3f25cdc4e4322a1f288fcb43df151ebe635953` passed including manifest tamper rejection and restart replay. | [smoke-action-registry.log](smoke-action-registry.log) |
-| 8 | `cargo build --locked -p mcbtodo-daemon --features effect-crash-test` | `0` | Built crash-checkpoint debug Daemon. | [build-daemon-crash.log](build-daemon-crash.log) |
-| 9 | `TMPDIR=/tmp cargo xtask smoke-effect-receipts --bin-dir target/debug` | `0` | All 6 crash windows (`before-intent` through `after-receipt`) and all 5 conflict cases (`edited-task`, `deleted-task`, `moved-task`, `edited-project`, `occupied-destination`) passed. (`TMPDIR=/tmp` kept Unix socket paths within Linux `SUN_LEN` inside nested sandbox temp dir.) | [smoke-effect-receipts.log](smoke-effect-receipts.log) |
-| 10 | `cargo build --locked -p mcbtodo-daemon` | `0` | Restored default non-crash Daemon binary. | [rebuild-daemon-default.log](rebuild-daemon-default.log) |
-| 11 | `git status --porcelain=v1 --ignored -- examples/vault tests/fixtures` | `0` | Empty output (zero writes to example Vault or repo fixtures). | [fixtures-clean.log](fixtures-clean.log) |
+| 1 | `cargo xtask check` | `0` | `agent validate`, `fmt --check`, `clippy -D warnings`, and **844 passed / 0 failed / 0 ignored** workspace tests. | [xtask-check.log](https://github.com/MCB-SMART-BOY/mcbtodo/blob/a839eff68a6ab2be8ecad1d21e32675549d347a5/evidence/phase5-workflow-typed-query/xtask-check.log) |
+| 2 | `cargo test --locked -p mcbtodo-workflow --test v2_types_and_expr -- --nocapture` | `0` | 7/7 passed: v2 types, closed schema versions/fields/cycles, canonical codec, duplicate keys/UTF-8/overflow/bounds, restricted expressions & budgets, `work.query@1` descriptor. | [v2-types-expr.log](https://github.com/MCB-SMART-BOY/mcbtodo/blob/a839eff68a6ab2be8ecad1d21e32675549d347a5/evidence/phase5-workflow-typed-query/v2-types-expr.log) |
+| 3 | `cargo test --locked -p mcbtodo-application --test workflow_v2_work_query -- --nocapture` | `0` | 3/3 passed: synthetic Vault `work.query@1` parity, UUID tie-break, partial/no-match, source revisions, capability/budget/32 KiB/group_by/timezone/SnapshotReplay gates, fixture cross-check & Vault byte preservation. | [v2-work-query.log](https://github.com/MCB-SMART-BOY/mcbtodo/blob/a839eff68a6ab2be8ecad1d21e32675549d347a5/evidence/phase5-workflow-typed-query/v2-work-query.log) |
+| 4 | `cargo run --locked -- --vault examples/vault --timezone Asia/Shanghai validate` | `0` | `Vault is valid (Asia/Shanghai)`. | [example-validate.log](https://github.com/MCB-SMART-BOY/mcbtodo/blob/a839eff68a6ab2be8ecad1d21e32675549d347a5/evidence/phase5-workflow-typed-query/example-validate.log) |
+| 5 | `cargo build --locked -p mcbtodo -p mcbtodo-daemon -p mcbtodo-worker` | `0` | Built default binaries cleanly. | [build-bins.log](https://github.com/MCB-SMART-BOY/mcbtodo/blob/a839eff68a6ab2be8ecad1d21e32675549d347a5/evidence/phase5-workflow-typed-query/build-bins.log) |
+| 6 | `cargo xtask smoke-workflow-history --bin-dir target/debug` | `0` | Historical revision `8d5ddf699a28efec6810f26b71b2aa6cb0b665d0b8be6dbcf3a60b5f750465a9` preserved run, trace, artifact, WorkUnit Evidence, completion, proposal, and backup/restore. | [smoke-workflow-history.log](https://github.com/MCB-SMART-BOY/mcbtodo/blob/a839eff68a6ab2be8ecad1d21e32675549d347a5/evidence/phase5-workflow-typed-query/smoke-workflow-history.log) |
+| 7 | `cargo xtask smoke-action-registry --bin-dir target/debug` | `0` | Original revision `5d5dcde33fa5533350f38e66d84c8903bdaf91bd06f72cfc265ba7586af50ef7` & extension revision `88a816290a13381cada0292d6f3f25cdc4e4322a1f288fcb43df151ebe635953` passed including manifest tamper rejection and restart replay. | [smoke-action-registry.log](https://github.com/MCB-SMART-BOY/mcbtodo/blob/a839eff68a6ab2be8ecad1d21e32675549d347a5/evidence/phase5-workflow-typed-query/smoke-action-registry.log) |
+| 8 | `cargo build --locked -p mcbtodo-daemon --features effect-crash-test` | `0` | Built crash-checkpoint debug Daemon. | [build-daemon-crash.log](https://github.com/MCB-SMART-BOY/mcbtodo/blob/a839eff68a6ab2be8ecad1d21e32675549d347a5/evidence/phase5-workflow-typed-query/build-daemon-crash.log) |
+| 9 | `TMPDIR=/tmp cargo xtask smoke-effect-receipts --bin-dir target/debug` | `0` | All 6 crash windows (`before-intent` through `after-receipt`) and all 5 conflict cases (`edited-task`, `deleted-task`, `moved-task`, `edited-project`, `occupied-destination`) passed. (`TMPDIR=/tmp` kept Unix socket paths within Linux `SUN_LEN` inside nested sandbox temp dir.) | [smoke-effect-receipts.log](https://github.com/MCB-SMART-BOY/mcbtodo/blob/a839eff68a6ab2be8ecad1d21e32675549d347a5/evidence/phase5-workflow-typed-query/smoke-effect-receipts.log) |
+| 10 | `cargo build --locked -p mcbtodo-daemon` | `0` | Restored default non-crash Daemon binary. | [rebuild-daemon-default.log](https://github.com/MCB-SMART-BOY/mcbtodo/blob/a839eff68a6ab2be8ecad1d21e32675549d347a5/evidence/phase5-workflow-typed-query/rebuild-daemon-default.log) |
+| 11 | `git status --porcelain=v1 --ignored -- examples/vault tests/fixtures` | `0` | Empty output (zero writes to example Vault or repo fixtures). | [fixtures-clean.log](https://github.com/MCB-SMART-BOY/mcbtodo/blob/a839eff68a6ab2be8ecad1d21e32675549d347a5/evidence/phase5-workflow-typed-query/fixtures-clean.log) |
 
 ## E. Scope & Follow-on Handoff
 

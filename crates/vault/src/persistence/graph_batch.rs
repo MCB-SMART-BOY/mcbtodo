@@ -108,7 +108,11 @@ impl VaultStore {
             },
         )?;
         if let Some(session) = &lock.session {
-            session.committed_with_graph(&lock.root, published, Some(graph));
+            session.committed_with_graph(
+                &lock.root,
+                published,
+                Some(crate::session::PendingGraph::Rebuild(Box::new(graph))),
+            );
         }
         Ok(())
     }

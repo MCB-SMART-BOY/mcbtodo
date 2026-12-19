@@ -1,6 +1,6 @@
 # 工作区、原生 WorkItem 与直接编辑
 
-日常创建、排期和完成请从[日常指南](daily-loop.md)开始。这里记录 Tasks 与 Projects 面板、原生 WorkItem 字段和直接编辑命令。先在[示例副本](../examples/README.md)试用。示例里大写 UUID 和 revision 占位符须换成实际查询结果。
+新根的创建、排期和完成见[单根 SQLite 指南](workspace-root.md)。本文记录[旧 Markdown 布局](vault-markdown.md)下的 Tasks 与 Projects 面板、原生 WorkItem 字段和直接编辑命令。请在临时 HOME 和[固定回归输入](../tests/fixtures/vault/)的副本里试用。示例里的 UUID 和 revision 占位符须换成实际查询结果。
 
 [跨类型工作项查询](workitem-query.md)覆盖筛选、排序、保存视图、编辑和批量移动。`mcb query` 与工作台的 `mcb next` 有各自的对象范围。
 
@@ -24,7 +24,7 @@ Undo 保存本次 TUI 会话最近 32 项可逆变更，包括属性表单保存
 
 ## 搜索和命令面板
 
-按 `/` 可按名称、源文件路径或完整 UUID 搜索 Project 和 WorkItem（包括 v1 Task 与 WorkUnit）。用上下键选择，Enter 切换到 Outline 并聚焦该对象，Esc 取消并保留原焦点。Linux 默认 Vault 的搜索与 Outline 共用同一份服务响应。
+按 `/` 可按名称、源文件路径或完整 UUID 搜索 Project 和 WorkItem（包括 Task 与 WorkUnit）。用上下键选择，Enter 切换到 Outline 并聚焦该对象，Esc 取消并保留原焦点。Linux 默认 Vault 的搜索与 Outline 共用同一份服务响应。
 
 | 目的 | 输入 |
 | --- | --- |
@@ -48,7 +48,7 @@ Undo 保存本次 TUI 会话最近 32 项可逆变更，包括属性表单保存
 
 在 Outline 中选中 Project 后，按 `Space c t` 或输入 `:create task` 可捕获 Task。若默认 Vault 的 Outline 正在加载，TUI 会等待当前快照再打开表单。这期间按 `Esc` 或继续操作可取消等待。已有焦点按 UUID 恢复，原 Project 消失时需重新选择。表单显示目标 Project 名称，并用同一快照的 UUID 和 revision 保存。若该 Project 已被修改，服务会拒绝写入并保留草稿。创建成功后会切换到 Outline 并聚焦新 Task。
 
-在 TUI 中输入 `:create work-item`，或在创建菜单按 `w`。在 Outline 选中 Project 时创建项目根项，选中 WorkItem、v1 Task 或 v1 WorkUnit 时创建其子项。其他视图默认创建独立根项，也可随时输入 `:create work-item root`。表单显示目标，保存后 Outline 聚焦新 UUID。若目标在表单打开后被修改，提交会保留草稿。请重新打开表单以选用当前 revision。
+在 TUI 中输入 `:create work-item`，或在创建菜单按 `w`。在 Outline 选中 Project 时创建项目根项，选中 WorkItem、Task 或 WorkUnit 时创建其子项。其他视图默认创建独立根项，也可随时输入 `:create work-item root`。表单显示目标，保存后 Outline 聚焦新 UUID。若目标在表单打开后被修改，提交会保留草稿。请重新打开表单以选用当前 revision。
 
 在 Outline 选中原生 WorkItem 后，默认按 `c` 可直接完成当前活动项，也可通过 `F4` 上下文菜单、`F5` Command Palette 或命令行 `:work-item complete`、`:work-item reopen`、`:work-item cancel`、`:work-item evidence` 执行同一组注册命令。重新打开已完成或已取消的项会把它恢复为 `todo`，保留 UUID。
 
@@ -60,7 +60,7 @@ CLI 可用 `vault list-work-items --id <UUID>` 取得 revision，再用 `vault s
 
 `parent_id` 回答“这项工作属于谁”，`depends_on` 回答“先完成什么”。修改后再次读取 revision。
 
-原生 WorkItem 的 `depends_on` 可以引用原生项、v1 Task 或 v1 WorkUnit。只有 `completed` 的前置满足依赖。取消的前置仍会阻塞后继，重新打开前置也会重新阻塞尚处于活动状态的后继。父子关系本身不会产生依赖。v1 WorkUnit 的完成仍使用原来的完成路径。
+原生 WorkItem 的 `depends_on` 可以引用原生项、Task 或 WorkUnit。只有 `completed` 的前置满足依赖。取消的前置仍会阻塞后继，重新打开前置也会重新阻塞尚处于活动状态的后继。父子关系本身不会产生依赖。完成 WorkUnit 使用[日常完成命令](complete-pipelines.md)。
 
 在 Outline 选中原生 WorkItem，输入 `:work-item add-dependency PREREQUISITE_UUID` 建立依赖，或输入 `:work-item remove-dependency PREREQUISITE_UUID` 移除依赖。前置可以属于其他 Project。Outline 保存后会重新计算阻塞状态并保留所选项。CLI 使用下列命令，每次编辑使用最新查询返回的 revision。
 
@@ -82,7 +82,7 @@ mcbtodo vault list-work-items --all-schemas
 mcbtodo vault list-work-items --id WORK_ITEM_UUID
 ```
 
-子项通过 `parent_id` 继承根项的 Project 归属。`list-work-items` 以 JSON Lines 输出所有原生 v2 项，`--all-schemas` 加入 v1 Task 和 WorkUnit，`--id` 可跨版本查找。查询与 Outline 共用 UUID、父项、有效 Project 和 revision。
+子项通过 `parent_id` 继承根项的 Project 归属。`list-work-items` 以 JSON Lines 输出所有原生 WorkItem，`--all-schemas` 加入 Task 和 WorkUnit，`--id` 可跨类型查找。查询与 Outline 共用 UUID、父项、有效 Project 和 revision。
 
 详细查询还返回估时、计划、依赖 UUID、Workflow Binding 和 Evidence。MCP 的只读 `list_work_items {}` 和 `get_work_item {"id":"UUID"}` 返回相同的行。
 
@@ -90,9 +90,9 @@ Linux 默认 Vault 的创建由 Daemon 保存，写锁被占用时可在释放�
 
 ## 字段能力、估时与证据
 
-详细查询的 `work_item.field_capabilities` 标记各字段为 `present`（有值）、`default`（未设置或列表为空）或 `no_corresponding_field`（来源 schema 无对应字段）。`native_command_write` 表示原生命令的字段写入能力，当前支持 v2 的估时、单段计划和依赖。完整字段对照见[存储文档](storage-and-sync.md)。
+详细查询的 `work_item.field_capabilities` 标记各字段为 `present`（有值）、`default`（未设置或列表为空）或 `no_corresponding_field`（来源 schema 无对应字段）。`native_command_write` 表示原生命令的字段写入能力，当前支持原生 WorkItem 的估时、单段计划和依赖。补丁可改的字段按来源列在[单项编辑指南](workitem-query.md#编辑单个-workitem)。
 
-原生 WorkItem 的估时以正整数分钟记录，v1 WorkUnit 已记录的零分钟照原值返回。`planned_time` 的起止时间使用 RFC 3339，偏移须匹配写入所用的 Vault 时区，结束时间须晚于开始时间。Calendar 将 `planned_time` 显示为忙碌时间块。`active_period` 和 `deadline` 为非忙碌计划信息，显式 `time_blocks` 保留各自的占用标记。每次写入都使用 `vault list-work-items --id` 返回的最新 revision。
+原生 WorkItem 的估时以正整数分钟记录，WorkUnit 已记录的零分钟照原值返回。`planned_time` 的起止时间使用 RFC 3339，偏移须匹配写入所用的 Vault 时区，结束时间须晚于开始时间。Calendar 将 `planned_time` 显示为忙碌时间块。`active_period` 和 `deadline` 为非忙碌计划信息，显式 `time_blocks` 保留各自的占用标记。每次写入都使用 `vault list-work-items --id` 返回的最新 revision。
 
 ```text
 mcbtodo vault set-work-item-estimate --id WORK_ITEM_UUID --revision REVISION --minutes 45
@@ -102,16 +102,23 @@ mcbtodo vault work-item-evidence --id WORK_ITEM_UUID
 
 清除字段可用 `clear-work-item-estimate` 和 `clear-work-item-plan`，同样需要 `--id` 和 `--revision`。
 
-在 TUI Outline 选中项后，可用 `:work-item estimate 45`、`:work-item plan START END`，或在 `estimate` 和 `plan` 后输入 `clear`。`:work-item evidence` 打开可滚动的 Evidence 面板，显示对应 Markdown 中记录的 Workflow Binding 和运行步骤引用。查询也支持 v1 WorkUnit。
+在 TUI Outline 选中项后，可用 `:work-item estimate 45`、`:work-item plan START END`，或在 `estimate` 和 `plan` 后输入 `clear`。`:work-item evidence` 打开可滚动的 Evidence 面板，显示对应 Markdown 中记录的 Workflow Binding 和运行步骤引用。查询也支持 WorkUnit。
 
 ## 保存和切换查询
 
+以下命令在临时 HOME 中创建、修改和删除视图，查询时只读仓库里的 Markdown 文件。从仓库根目录运行。
+
 ```sh
-mcbtodo saved-view create review-next --name '下一个就绪项' --preset next
-mcbtodo saved-view list
-mcbtodo --vault examples/vault --timezone Asia/Shanghai query --view review-next --json
-mcbtodo saved-view update review-next --name '就绪工作'
-mcbtodo saved-view remove review-next
+(
+    set -e
+    demo_home=$(mktemp -d)
+    export HOME="$demo_home"
+    mcbtodo saved-view create review-next --name '下一个就绪项' --preset next
+    mcbtodo saved-view list
+    mcbtodo --vault tests/fixtures/vault --timezone Asia/Shanghai query --view review-next --json
+    mcbtodo saved-view update review-next --name '就绪工作'
+    mcbtodo saved-view remove review-next
+)
 ```
 
 TUI 用 `:saved-view` 选择，或用 `:saved-view open review-next` 直接打开。`:saved-view save review-next 就绪工作` 可保存当前筛选。定义在同一用户下跨重启保留，相对日期在查询时计算。完整语法见[保存视图](workitem-query.md#saved-views)。
@@ -120,7 +127,7 @@ TUI 用 `:saved-view` 选择，或用 `:saved-view open review-next` 直接打�
 
 Linux 上，TUI 将默认 Vault 的 Task 捕获以及 Project、Deadline 和全天事件创建交给 `mcbtodo-daemon` 保存。服务未启动时表单会保留，启动服务后可以提交。若请求发出后连接中断，TUI 会提示核对对应的 UUID，再决定是否重试。显式选择其他 Vault 时，这些操作由前台直接保存。macOS 和 Windows 也走前台保存路径。
 
-以[公开样例](../examples/vault/projects/)为参考。每个对象分配唯一 UUID，正文第一条非空行写 `# 标题`。常用文档路径如下。
+以 [Rust OS 回归输入](../tests/fixtures/vault/projects/rust-os/project.md)为参考。每个对象分配唯一 UUID，正文第一条非空行写 `# 标题`。常用文档路径如下。
 
 | 文件 | `schema` |
 | --- | --- |

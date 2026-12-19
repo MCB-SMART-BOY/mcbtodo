@@ -15,16 +15,16 @@ use super::{Failure, Format, JsonReceipt, batch, clean, revision};
 pub(crate) struct Completion {
     /// Work unit UUID or unique exact nonnumeric title. Use -- before a leading hyphen.
     #[arg(required_unless_present = "stdin", conflicts_with = "stdin", value_parser = clap::builder::NonEmptyStringValueParser::new())]
-    target: Option<String>,
+    pub(super) target: Option<String>,
     /// Submit one batch after EOF. One UUID or title per nonblank line.
     /// At most 1,024 targets and 64 KiB encoded. Empty input does nothing.
     #[arg(long, conflicts_with = "revision")]
-    stdin: bool,
-    /// Require the document revision from mcb show --json.
+    pub(super) stdin: bool,
+    /// Require cursor.digest in SQLite or the Markdown revision from mcb show --json.
     #[arg(long, value_name = "SHA256", value_parser = revision)]
-    revision: Option<String>,
+    pub(super) revision: Option<String>,
     #[command(flatten)]
-    format: Format,
+    pub(super) format: Format,
 }
 
 pub(super) fn execute(
@@ -81,7 +81,8 @@ pub(super) fn execute(
     })
 }
 
-fn complete_batch(socket: &Path, format: &Format, out: &mut impl Write) -> Result<(), Failure> {
+/// Both daily stores require bounded input and EOF before a submission.
+pub(super) fn inputs() -> Result<(Vec<String>, usize), Failure> {
     let mut targets = Vec::new();
     let mut bytes = 0;
     batch::read_targets(|line, target, cost| {
@@ -100,6 +101,11 @@ fn complete_batch(socket: &Path, format: &Format, out: &mut impl Write) -> Resul
         targets.push(target);
         Ok(())
     })?;
+    Ok((targets, bytes))
+}
+
+fn complete_batch(socket: &Path, format: &Format, out: &mut impl Write) -> Result<(), Failure> {
+    let (targets, bytes) = inputs()?;
     if targets.is_empty() {
         return Ok(());
     }

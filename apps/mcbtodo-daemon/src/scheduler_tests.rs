@@ -291,6 +291,98 @@ fn script_and_agent_keep_their_turn_across_host_backlog_and_saturated_turns() ->
 }
 
 #[test]
+fn automation_hold_freezes_clock_and_queue_but_allows_review_and_cleanup() -> Result<()> {
+    let fixture = Fixture::new()?;
+    let mut runtime = fixture.open()?;
+    let now = runtime.scheduler.now();
+    let waiting = enqueue(&mut runtime, &fixture.approval, now)?;
+    runtime.tick()?;
+    let pending = enqueue(&mut runtime, &fixture.approval, now)?;
+    let id = Uuid::new_v4();
+    let schedule = WorkflowRequest::AddSchedule {
+        id,
+        revision: fixture.approval.clone(),
+        trigger: Trigger::Interval {
+            anchor: now + TimeDelta::seconds(1),
+            seconds: 60,
+        },
+        missed: Missed::RunOnce,
+        overlap: Overlap::Queue,
+    };
+    assert!(matches!(
+        runtime.handle(schedule.clone()),
+        Response::Workflow(WorkflowResponse::Schedule(_))
+    ));
+    drop(runtime);
+
+    *fixture.clock.lock().unwrap() = now + TimeDelta::minutes(1);
+    let marker = fixture.paths.automation_hold_path();
+    fs::write(&marker, b"")?;
+    let mut held = fixture.open()?;
+    assert_eq!(held.automation_timeout(false)?, None);
+    held.tick_with_vault(true)?;
+    held.tick()?;
+    assert_eq!(held.store.list(None)?.0.len(), 2);
+    assert_eq!(held.run(pending.id)?.state, RunState::Pending);
+    assert!(matches!(
+        held.handle(WorkflowRequest::Inspect { run_id: waiting.id }),
+        Response::Workflow(WorkflowResponse::Run(run)) if run.state == RunState::Waiting
+    ));
+    let decide = |approved| WorkflowRequest::Decide {
+        run_id: waiting.id,
+        node: "review".into(),
+        approved,
+        review: None,
+    };
+    for request in [
+        WorkflowRequest::Enqueue {
+            run_id: Uuid::new_v4(),
+            revision: fixture.approval.clone(),
+            due_at: None,
+        },
+        schedule,
+        decide(true),
+    ] {
+        assert!(matches!(
+            held.handle(request),
+            Response::Error { code: ErrorCode::Conflict, message }
+                if message.contains("mcb resume-automation --confirm")
+        ));
+    }
+    assert!(matches!(
+        held.handle(WorkflowRequest::DisableSchedule { id }),
+        Response::Workflow(WorkflowResponse::Schedule(rule)) if !rule.enabled
+    ));
+    assert!(matches!(
+        held.handle(WorkflowRequest::Cancel { run_id: pending.id }),
+        Response::Workflow(WorkflowResponse::Run(run)) if run.state == RunState::Cancelled
+    ));
+    assert!(matches!(
+        held.handle(WorkflowRequest::AuthorizeScript {
+            revision: fixture.script.clone(),
+            node: "run".into(),
+            granted: true,
+        }),
+        Response::Workflow(WorkflowResponse::ScriptAuthorization { granted: true, .. })
+    ));
+    assert!(matches!(
+        held.handle(decide(false)),
+        Response::Workflow(WorkflowResponse::Run(run)) if run.state == RunState::Pending
+    ));
+    held.tick()?;
+    assert_eq!(held.run(waiting.id)?.state, RunState::Pending);
+    drop(held);
+
+    fs::remove_file(marker)?;
+    let mut resumed = fixture.open()?;
+    resumed.tick()?;
+    resumed.tick()?;
+    assert_eq!(resumed.run(waiting.id)?.state, RunState::Succeeded);
+    assert_eq!(resumed.store.list(None)?.0.len(), 2);
+    Ok(())
+}
+
+#[test]
 fn injected_clock_drives_due_boundary_and_recovery_keeps_clock_occurrence_unique() -> Result<()> {
     let fixture = Fixture::new()?;
     let mut runtime = fixture.open()?;

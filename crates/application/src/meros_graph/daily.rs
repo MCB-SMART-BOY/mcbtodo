@@ -2,19 +2,18 @@
 //! combined view or Meros Store is built just to answer a headless query.
 //! The validated Vault DAG already contains the required direct edges.
 use super::{
-    CommandUpdate, Id, MerosGraphError, MerosWorkUnitGraph, Ticket, Vault, VaultObservation,
-    projections::CalendarProjection, submission_root,
+    CalendarStats, Id, MerosGraphError, MerosWorkUnitGraph, Ticket, Vault, VaultObservation,
+    calendar::Calendars,
 };
 use crate::work_summary as summary;
 use chrono::{Datelike, NaiveDate, Utc};
 use chrono_tz::Tz;
 use mcbtodo_domain::{DailyPage, DailyQuery, DailyResult, WorkUnitStatus, time::DateSpan};
-use mcbtodo_vault::{CaptureMode, projection::CaptureTimings};
+use mcbtodo_vault::CaptureMode;
 use std::{
     collections::{BTreeMap, BTreeSet},
     path::Path,
     sync::Arc,
-    time::Instant,
 };
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -50,16 +49,7 @@ pub enum DailyError {
 
 /// A projection may fail (missing target, changed page, etc.) after a
 /// successful capture. Publish subscriber updates even in that case.
-#[derive(Debug)]
-pub struct DailyUpdate {
-    pub page: Result<Box<DailyPage>, DailyError>,
-    pub subscribers: Option<CommandUpdate>,
-    pub source_revision: u64,
-    pub capture: CaptureTimings,
-    pub capture_ns: u64,
-    pub query_ns: u64,
-}
-
+pub type DailyUpdate = super::ReadUpdate<Result<Box<DailyPage>, DailyError>>;
 pub type DailyTicket = Ticket<Result<DailyUpdate, MerosGraphError>>;
 
 mod edit;
@@ -76,61 +66,26 @@ impl MerosWorkUnitGraph {
         revision: Option<String>,
         origin: Id,
     ) -> Result<super::CommandTicket<mcbtodo_domain::DoneReceipt>, MerosGraphError> {
-        use mcbtodo_domain::{DoneReceipt, Unlocked};
-        use mcbtodo_vault::{CompleteWorkUnit, WriteError};
+        use mcbtodo_vault::WriteError;
         self.submit_with_feedback(root, timezone, active, move |session, root| {
-            mcbtodo_vault::VaultStore::new(root, timezone)
-                .with_session(session.clone())
-                .with_completion_origin(origin)
-                .try_complete_selected(
-                    |vault| {
-                        let id = Index::select(vault, &target, None)
-                            .map_err(|e| WriteError::InvalidDocument(e.into()))?;
-                        let expected_revision =
-                            vault.revision(id).expect("work unit revision").clone();
-                        if let Some(token) = revision {
-                            if token.len() != 64 || !token.bytes().all(|b| b.is_ascii_hexdigit()) {
-                                return Err(WriteError::InvalidDocument(
-                                    DailyError::Invalid("Use the full SHA-256 revision").into(),
-                                ));
-                            }
-                            if !token.eq_ignore_ascii_case(&expected_revision.digest()) {
-                                return Err(WriteError::StaleRevision { id });
-                            }
+            session
+                .publish_completion(root, timezone, origin, |vault| {
+                    let id = Index::select(vault, &target, None)
+                        .map_err(|e| WriteError::InvalidDocument(e.into()))?;
+                    if let Some(token) = revision {
+                        if token.len() != 64 || !token.bytes().all(|b| b.is_ascii_hexdigit()) {
+                            return Err(WriteError::InvalidDocument(
+                                DailyError::Invalid("Use the full SHA-256 revision").into(),
+                            ));
                         }
-                        Ok(CompleteWorkUnit {
-                            id,
-                            expected_revision,
-                        })
-                    },
-                    |vault, doc, event_id| {
-                        let title = |id| {
-                            vault
-                                .work_unit(id)
-                                .expect("validated work unit")
-                                .title
-                                .clone()
-                        };
-                        let unlocked = event_id
-                            .into_iter()
-                            .flat_map(|_| vault.task_graph().unlocks(doc.id))
-                            .map(|id| Unlocked {
-                                id,
-                                title: title(id),
-                            })
-                            .collect();
-                        DoneReceipt {
-                            id: doc.id,
-                            title: title(doc.id),
-                            revision: doc.revision.digest(),
-                            completed: event_id.is_some(),
-                            event_id,
-                            unlocked,
-                            projection_updated: false,
+                        let expected = vault.revision(id).expect("work unit revision");
+                        if !token.eq_ignore_ascii_case(&expected.digest()) {
+                            return Err(WriteError::StaleRevision { id });
                         }
-                    },
-                )
-                .map(|(_, receipt)| (receipt, None))
+                    }
+                    Ok(id)
+                })
+                .map(|(receipt, observed)| (receipt, Some(observed)))
         })
     }
 
@@ -177,7 +132,7 @@ impl MerosWorkUnitGraph {
     }
 
     /// Capture once. When a subscriber is active, project the same change
-    /// batch before releasing the owner. No Arc<Vault> escapes to the client.
+    /// batch before releasing the owner. No `Arc<Vault>` escapes to the client.
     pub fn submit_daily(
         &self,
         root: impl AsRef<Path>,
@@ -187,50 +142,9 @@ impl MerosWorkUnitGraph {
         published: Option<u64>,
         active: Option<(DateSpan, Id)>,
     ) -> Result<DailyTicket, MerosGraphError> {
-        let root = submission_root(root.as_ref())?;
-        let session = self.session.clone();
-        let start = Instant::now();
-        Ok(self.live()?.submit(move |worker| {
-            let waited = start.elapsed();
-            let current = session.observe_local(&root, timezone, mode)?;
-            let source_revision = current.changes.revision;
-            let capture_ns = current.capture_ns;
-            let capture = current.timings.clone();
-            let q = Instant::now();
-            let page = worker.daily.query(&current, request);
-            let query_ns = q.elapsed().as_nanos() as u64;
-            let subscribers = if published == Some(source_revision) {
-                None
-            } else if let Some((window, base)) = active {
-                // A projection error in a different TUI window must not
-                // discard a valid answer or the reminder changes.
-                let vault = current.vault.clone();
-                match worker.views(
-                    session.take_write_timings(),
-                    Ok(current),
-                    window,
-                    Some(base),
-                    waited,
-                ) {
-                    Ok(update) => Some(CommandUpdate::Views(Box::new(update))),
-                    Err(_) => Some(CommandUpdate::Reminders(Box::new(super::ReminderUpdate {
-                        source_revision,
-                        reminders: crate::project_reminders(&vault),
-                        capture: capture.clone(),
-                    }))),
-                }
-            } else {
-                Some(CommandUpdate::Reminders(Box::new(current.into())))
-            };
-            Ok(DailyUpdate {
-                page,
-                subscribers,
-                source_revision,
-                capture,
-                capture_ns,
-                query_ns,
-            })
-        })?)
+        self.submit_read(root, timezone, mode, published, active, move |read| {
+            read.index.query(read.current, request, read.stats)
+        })
     }
 }
 
@@ -245,38 +159,10 @@ pub(super) struct Index {
     // fall back to rank traversal without affecting the selected result.
     ready_cursor: Option<(Id, usize, Id)>,
     names: Option<Names>,
-    calendar: Option<Agenda>,
+    pub(super) calendars: Calendars,
     review: Option<Review>,
     // One target at the current revision, bounded by the largest in-degree.
     blockers: Option<(Id, Vec<Id>)>,
-}
-
-// Storage groups occurrences by source UUID for incremental replacement.
-// Daily readers need one chronological order across all pages.
-struct Agenda {
-    day: NaiveDate,
-    projection: CalendarProjection,
-    order: Vec<usize>,
-}
-
-impl Agenda {
-    fn sort(&mut self) {
-        use mcbtodo_domain::{
-            Occurrence,
-            time::{Deadline, Span},
-        };
-        self.order.clear();
-        self.order.extend(0..self.projection.items.len());
-        self.order.sort_by_key(|&i| {
-            let row = &self.projection.items[i];
-            let instant = match row.occurrence {
-                Occurrence::Span(Span::DateTimeSpan(s)) => Some(s.start().to_utc()),
-                Occurrence::Deadline(Deadline::DateTime(t)) => Some(t.instant()),
-                _ => None,
-            };
-            (instant, row.kind, row.id)
-        });
-    }
 }
 
 // Index the reasons, not a second copy of the graph. Titles and blockers
@@ -411,28 +297,16 @@ impl Names {
 }
 
 impl Index {
-    fn agenda_for(&mut self, vault: &Vault, date: NaiveDate) -> Result<&Agenda, DailyError> {
-        if !(1..=9999).contains(&date.year()) {
-            return Err(DailyError::Invalid("Invalid date"));
-        }
-        if self.calendar.as_ref().is_none_or(|a| a.day != date) {
-            let window = DateSpan::new(date, date).expect("single day");
-            let mut calendar = CalendarProjection::default();
-            calendar.replace_calendar(
-                vault,
-                crate::project_calendar(vault, window).map_err(|_| DailyError::Calendar)?,
-            );
-            let mut agenda = Agenda {
-                day: date,
-                projection: calendar,
-                order: vec![],
-            };
-            agenda.sort();
-            self.calendar = Some(agenda);
-        }
-        let agenda = self.calendar.as_ref().unwrap();
-        Ok(agenda)
+    pub(super) fn calendar(
+        &mut self,
+        current: &VaultObservation,
+        span: DateSpan,
+        stats: &mut CalendarStats,
+    ) -> anyhow::Result<Vec<crate::CalendarItem>> {
+        self.observe(current);
+        self.calendars.calendar(&current.vault, span, stats)
     }
+
     fn review_for(&mut self, vault: &Vault, date: NaiveDate) -> Result<&Review, DailyError> {
         if !(1..=9999).contains(&date.year()) {
             return Err(DailyError::Invalid("Invalid date"));
@@ -453,17 +327,22 @@ impl Index {
 
     pub(super) fn observe(&mut self, current: &VaultObservation) {
         let batch = &current.changes;
-        if self.source.is_none() || self.source == Some(batch.revision) {
+        if self.source == Some(batch.revision) {
             return;
         }
-        if self.source != batch.base {
-            *self = Self::default();
+        if self.source.is_none() || self.source != batch.base {
+            *self = Self {
+                source: Some(batch.revision),
+                version: Id::new_v4(),
+                ..Self::default()
+            };
             return;
         }
+        self.calendars.observe(batch);
         let vault = &current.vault;
         let graph = vault.task_graph();
-        for &id in batch.documents.keys() {
-            if let Some(names) = &mut self.names {
+        if let Some(names) = &mut self.names {
+            for &id in batch.documents.keys() {
                 names.update(id, vault.work_unit(id).map(|unit| unit.title.as_str()));
             }
         }
@@ -486,8 +365,16 @@ impl Index {
             }
         }
         // The single hot why target keeps sorted IDs, never stale titles.
-        // Discard it on structural changes or a large batch of possible edits.
-        if batch.blocked_changes.is_none() || batch.documents.len() > 16 {
+        // A cached target can gain or lose blockers even when it stays
+        // blocked. Invalidate only when its incoming edges actually changed.
+        let incoming_changed = self.blockers.as_ref().is_some_and(|(target, _)| {
+            batch.dependencies.as_ref().is_none_or(|d| {
+                let interval = (*target, Id::nil())..=(*target, Id::max());
+                d.added.range(interval.clone()).next().is_some()
+                    || d.removed.range(interval).next().is_some()
+            })
+        });
+        if incoming_changed || batch.documents.len() > 16 {
             self.blockers = None;
         } else if let Some((target, blockers)) = &mut self.blockers {
             let deps = graph.prerequisites(*target).expect("unchanged graph");
@@ -510,14 +397,6 @@ impl Index {
         if let Some(review) = &mut self.review {
             for id in batch.documents.keys() {
                 review.update(vault, *id);
-            }
-        }
-        if let Some(agenda) = &mut self.calendar {
-            let window = DateSpan::new(agenda.day, agenda.day).expect("single day");
-            match agenda.projection.patch_calendar(vault, batch, window) {
-                Ok(true) => agenda.sort(),
-                Ok(false) => (),
-                Err(_) => self.calendar = None,
             }
         }
         self.version = Id::new_v4();
@@ -585,23 +464,25 @@ impl Index {
         Err(DailyError::Ambiguous(candidates))
     }
 
-    fn query(
+    pub(super) fn query(
         &mut self,
         current: &VaultObservation,
         request: DailyRequest,
+        stats: &mut CalendarStats,
     ) -> Result<Box<DailyPage>, DailyError> {
         self.observe(current);
-        if self.source.is_none() {
-            self.source = Some(current.changes.revision);
-            self.version = Id::new_v4();
-        }
         if request.version.is_some_and(|v| v != self.version) {
             return Err(DailyError::Stale);
         }
-        self.page(&current.vault, request).map(Box::new)
+        self.page(&current.vault, request, stats).map(Box::new)
     }
 
-    fn page(&mut self, vault: &Vault, request: DailyRequest) -> Result<DailyPage, DailyError> {
+    fn page(
+        &mut self,
+        vault: &Vault,
+        request: DailyRequest,
+        stats: &mut CalendarStats,
+    ) -> Result<DailyPage, DailyError> {
         if !(1..=request.query.max_limit()).contains(&request.limit)
             || (request.offset != 0 && request.version.is_none())
         {
@@ -626,15 +507,13 @@ impl Index {
                         "Expected a date between years 0001 and 9999",
                     ));
                 }
-                let agenda = self.agenda_for(vault, date)?;
-                let items = agenda
-                    .order
-                    .iter()
-                    .skip(start)
-                    .take(limit)
-                    .map(|&i| agenda.projection.items[i].clone())
-                    .collect();
-                (DailyResult::Today { date, items }, agenda.order.len())
+                let agenda = self
+                    .calendars
+                    .agenda(vault, date, stats)
+                    .map_err(|_| DailyError::Calendar)?;
+                let total = agenda.len();
+                let items = agenda.skip(start).take(limit).cloned().collect();
+                (DailyResult::Today { date, items }, total)
             }
             DailyQuery::Review { date } => {
                 if date.is_none() && start > 0 {
@@ -713,6 +592,7 @@ impl Index {
                                 offset,
                                 version: request.version,
                             },
+                            stats,
                         )
                         .map_err(|source| DailyError::Target {
                             position: index + 1,

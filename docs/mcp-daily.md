@@ -1,10 +1,10 @@
 # 让 Agent 拟定日程
 
-希望自己决定最后采用哪几项时，使用默认 MCP 连接。Agent 能看工作、试排和保存共享草稿，也能通过 `propose_*` 提交待审提案。修改已有计划、批准和撤回都需要在人的客户端操作。
+如果希望自己决定采用哪些安排，用默认的 `mcb mcp serve`。Agent 可以查看工作、保存新的共享草稿。**默认连接无权直接改工作、修改已有草稿、批准或撤回计划**。看到计划编号和预览证明也无法取得这些权限。
 
 ## 连接默认工作区
 
-日常工具需要 Linux 和同一账户的[默认工作区及 Daemon](daily-loop.md#准备默认工作区)。在支持 stdio 的 MCP 客户端中指定 `mcb` 的绝对路径和两个参数。以 [Codex 配置](https://developers.openai.com/codex/mcp)为例，用 `command -v mcb` 的输出替换路径。
+在 Linux 上用同一账户启动[单根 SQLite 工作区及 Daemon](workspace-resident.md#开始使用)。任意支持 MCP stdio 的客户端都可以连接。以 [Codex 配置](https://developers.openai.com/codex/mcp)为例，用 `command -v mcb` 的输出替换路径。
 
 ```toml
 [mcp_servers.mcbtodo]
@@ -12,17 +12,29 @@ command = "/absolute/path/to/mcb"
 args = ["mcp", "serve"]
 ```
 
-连接后先让 Agent 查今天的工作台。服务离线时，先启动 `mcbtodo-daemon`。日常工具不会改为直接编辑 Markdown。
+使用自选路径时，先让 Daemon 服务同一个根，再把参数改为 `["--vault", "/absolute/path/to/vault", "mcp", "serve"]`。连接时会核对路径并绑定根身份和世代。服务离线时调用失败。相同工作区重启后连接可继续使用。同一路径换库或换世代必须重新连接。
+
+### 以自己的 User 接入
+
+将 [Scope Shell 手册](scope-shell.md)签发的票据路径作为 `MCB_SESSION` 传给 `mcb mcp serve` 进程。先用 `daily_whoami` 核对 User、会话、Scope 和当前授权。设置票据后强制绑定该 Scope，仅开放直接归属工作，不能查看全局变化。工作区检查每次操作的有效授权。启动参数另设工具上限，两者都满足才能执行。已连接的服务也会收到撤权或关闭后的拒绝。新建连接才能更换 User。
+
+### 所有者选择 Scope
+
+不带 `--scope` 时可查看全库工作。计划工具针对根 Scope。用 `workspace_scopes` 查看目录，按 `name` 和父级 `home` 确认要安排的范围，然后为这次会话指定 `["mcp", "serve", "--scope", "范围UUID"]`。切换 Agent 时，只需让新客户端连接同一根和 Scope，再查 `daily_plan_list` 和 `daily_plan_show`。草稿由工作区保存，聊天记录不会自动迁移到其他客户端。
+
+指定 Scope 后，工作台只看本范围拥有或直接收录的工作，子范围要单独进入。每份计划只能在所属 Scope 查看和处理，计划中的目标和新增依赖的前置都要在范围内。根概览里看到的子范围工作未必能放进根计划。
+
+**无票据、未指定范围的所有者连接可查看全库提交日志，包括其他 Scope 的计划和会话校验值。** 显式指定任一 Scope 后，MCP 隐藏目录和全局日志，并拒绝通过工具名直接调用它们。Scope 用来选择工作上下文。它不提供设备账户隔离，相关依赖或日程冲突仍可能涉及范围外对象。Agent 若能另行启动程序、访问套接字或读文件，需要在宿主管理这些能力。
 
 ## 共同安排一天
 
 > 先处理昨天留下的、阻塞发送报告的前置。保留原截止日，试排今天上午，告诉我哪些时间冲突。只起草，等我在工作台采纳。
 
-1. `daily_workbench` 返回 `pending`、`ready`、`timeline` 和 `revisions`。可传 `date`，默认取工作区今天。同一工作可能跨栏出现，用 UUID 匹配修订。
-2. `daily_plan_draft` 接受 `{"edits":[…]}`。每行填 `action`、工作 `id` 和取自 `revisions[id]` 的 `expected_revision`，一次 1 至 24 行。把计划编号、差异、冲突和阻止提交的原因交给用户。草稿只保存在本机计划状态中。
-3. 用户在[工作台或命令行](day-plans.md#先审阅后发布)调整、采纳和撤回。Agent 用 `daily_plan_list` 和 `daily_plan_show` 核实状态。没有收到起草回执时先查列表。已有草稿被人改过时，新的建议另存一份。
+1. 调用 `daily_workbench`。可传 `date` 指定日期，默认取所选时区的今天。在 `view.rows` 里查看 `yesterday`、`overdue`、`unscheduled`、`ready` 和 `item.block`。按 `item.id` 识别工作。`daily_show` 和 `daily_why` 用 `target` 指定 UUID 或唯一标题，返回详情或未完成的前置。需要短列表时用 `daily_review`、`daily_next`、`daily_today` 和 `daily_inbox`，每次最多返回前 `limit` 条，默认 25，最大 100。
+2. 调用 `daily_plan_draft`，传 `{"edits":[…]}`。每行填 `action`、工作 `id` 和同一次观察的 `expected_revision`，一次 1 至 24 行。修订取自工作台的 `view.cursor.digest` 或详情的 `cursor.digest`。保存草稿会推进工作区游标，工作和日程保持原样。没有收到应答时先查计划列表。
+3. 把计划 `id`、每行 `before`、`after`、`conflicts` 和 `issues` 交给用户。时间重叠会提醒，存在 `issues` 则无法提交。用户可在[工作台或命令行](day-plans.md)调整、采纳和撤回。指定范围的命令行示例为 `mcb --scope 范围UUID plan show 计划UUID`。
 
-`daily_plan_show` 接受计划 `id`。状态为 `draft`、`applied` 或 `undone`。JSON 保留正向差异，`selected` 标记采纳行。下表也适用于 `mcb plan draft --stdin` 的数组元素。CLI 直接传数组，允许用 `target` 指定唯一标题或 UUID，省略 `expected_revision` 时以起草时的文档为准。
+`daily_plan_show` 接受计划 `id`。状态为 `draft`、`applied` 或 `undone`。JSON 保留正向差异，`selected` 标记勾选行。下表也适用于 `mcb plan draft --stdin` 的数组元素。CLI 直接传数组，允许用 `target` 指定唯一标题或 UUID，省略 `expected_revision` 时以起草时的工作区状态为准。
 
 | action | 每行额外字段 |
 | --- | --- |
@@ -34,13 +46,59 @@ args = ["mcp", "serve"]
 | `edit` | `title` |
 | `depend`、`undepend` | `prerequisite` 填前置工作 UUID |
 
-`original` 从工作台的 `pending[].previous` 或 `daily_show` 的 `data.blocks[].when` 原样复制，保留完整起止时间及原时区。未注明偏移的时间按工作区时区解释。
+`original` 从 `item.block` 原样复制，保留 UTC 的 `start`、`end`。新时间未注明偏移时按连接所选时区解释。
 
-<a id="在-cli-调整草稿"></a>
+### 跟进其他客户端的修改
 
-命令行示例见[在 CLI 重放三行草稿](day-plans.md#在-cli-重放三行草稿)。
+在同一连接、同一时区继续调用 `daily_workbench`。把上次处理完的 `view.cursor` 整体传给 `base`，把上次的 `view.date` 传给 `previous_date`。要跟随自然跨日，省略本次的 `date`。切换范围或时区应重新读取全量。
+
+- `reset:true` 时用返回值替换工作台和计划列表。首次读取、跨日或变化窗口无法衔接时会重置。
+- `reset:false` 时按 `item.id` 合并 `view.rows`，删除 `removed` 中的编号。将 `plans` 中的摘要按返回顺序移到列表前部，按计划编号替换旧值。`plans:null` 表示计划列表未变。处理成功后保存本次游标。
+- 需要全局原始顺序时，未指定 Scope 的所有者连接可调用 `workspace_changes`，传入完整的 `base` 游标和可选的 `limit`。按 `batches` 顺序逐笔处理，记住最后成功一笔的 `cursor`。位于页尾的批次可能尚未追到 `head`。详见[追赶语义](workspace-resident.md#两种追赶语义)。
 
 ## 单项委托
+
+计划来源字段 `MCP` 只记录调用入口。启动时可以分别委托以下两项能力。共享这条连接的所有调用方都能使用已委托的能力。
+
+### 委托计划决策
+
+仅在愿意让调用方**无需再次确认即可提交或撤回当前范围内的计划**时，在连接启动参数中添加 `--allow-plan-decisions`。这个权限也适用于调用方自己起草的计划。需要人审批时保持默认连接。不能通过调用参数临时开启授权。
+
+| 额外工具 | 输入和结果 |
+| --- | --- |
+| `daily_plan_revise` | 传入计划 `id`、刚看过的 `proof` 和 `only`，如 `[1,3]`。行号从 1 开始，不可重复。需要改内容时同时传入完整的新 `edits`，每行使用当前工作区修订，按新顺序选择 |
+| `daily_plan_apply` | 传入 `id` 和复核过的 `proof`，一次提交所有勾选行 |
+| `daily_plan_undo` | 用已提交计划的 `id` 和当前 `proof` 整批撤回。受影响对象又被改动时会拒绝覆盖 |
+
+`proof` 绑定预览内容和输入。当其他客户端改动工作或选择时，重读差异后再决定。遇到未知结果时用 `daily_plan_show` 查明状态，不要直接替换证明并重发。启动参数不授予执行脚本、管理用户或任意提交原始命令的权限。
+
+### 委托直接修改工作
+
+`--allow-work-changes` 单独开放 `workspace_submit`，**无需经过计划审批就能直接写工作**。它与 `--allow-plan-decisions` 互相独立。仅允许草拟时两个参数都不要加。启动时可同时开放两个工具组。具名 User 还需分别持有 `write` 和 `decide`。工具不会自行弹窗确认。
+
+输入只有一个 `request` 对象，包含新的请求 UUID `request_id`、完整游标 `base` 和操作数组 `actions`。从 `daily_workbench` 复制 `view.cursor` 为 `base`，从顶层 `scope` 复制新增项的 `home`。不指定范围时，直接写入的范围是根 Scope。工具只接受下表中的操作。单条 stdio 消息含换行最多 64 KiB。
+
+| `op` | 其余字段 |
+| --- | --- |
+| `add` | 新工作 UUID `id`、`home`、`title`，可选前置 UUID 数组 `requires` |
+| `edit` | `id`、`title` |
+| `due` | `id`、`due`。传日期或显式 `null` 清除 |
+| `schedule` | `id`、`block`。提供带偏移的 `start`、`end` 替换时段，或传 `null` 清除 |
+| `require` | `id`、`prerequisite`、`present`。以布尔值指定是否保留依赖 |
+| `inbox` | `id`、`present`。以布尔值指定是否放入收件箱 |
+| `done`、`reopen` | `items` 为工作 UUID 数组。完成或重开各自独占一次请求 |
+
+同一请求中的变更整批提交。结果含决议游标、事件与解锁项。丢失应答时保留原始 `request` 并原样重试，也可用 `mcb workspace receipt 请求UUID` 查原始回执。不要用同一个请求编号替换内容。新请求遇到过期游标时，要先取最新事实再做决定。此工具拒绝跨范围目标、管理范围、资源写入、原始撤回和直接写计划记录。
+
+## 独立的 Markdown Vault
+
+本节仅适用于[Markdown 日常服务](daily-loop.md#准备默认工作区)。工具目录与 SQLite 分开，`--allow-plan-decisions` 和 `--allow-work-changes` 仅适用于 SQLite，`--allow-daily-writes` 仅适用于默认 Markdown Vault。不同存储的委托参数不能合用。
+
+在 Markdown 默认库，Agent 还可通过 `propose_*` 提交待审提案。`daily_workbench` 返回 `pending`、`ready`、`timeline` 和 `revisions`。起草时每项取 `revisions[id]`，移动或取消时从 `pending[].previous` 或 `daily_show` 的 `data.blocks[].when` 原样复制 `original`。草稿保存在设备本机。
+
+查某一天的日历可以用 `daily_today` 分页读取工作区时区的议程，或用 `calendar_day` 读取连接所选显示时区的完整一天。在 Linux 默认工作区，两者均查询 Daemon。显式传入默认库路径或它的别名仍然遵守这一约束。连接外部 Markdown Vault 时，`calendar_day` 只读指定目录，日常工具不可用。如果路径改绑导致默认库归属变化，重新连接后再查询。
+
+### Markdown 日常写入
 
 **只在愿意授权直接写入时**，把参数换成 `["mcp", "serve", "--allow-daily-writes"]` 并重连。这个连接可以逐项改工作，工具没有逐次确认弹窗，完成还可能触发工作流。需要先问人的步骤由调用方执行。现有提案仍按原要求审核，计划工具仍不能批准或撤回。
 
@@ -64,16 +122,18 @@ args = ["mcp", "serve"]
 
 ## 复测
 
-在源码根目录，用同版本的 `mcb` 和 `mcbtodo-daemon` 所在目录运行。两次演练共用[隔离工作区](../scripts/mcp-session.mjs)。
+在 Linux 源码根目录运行以下命令。演练使用临时 HOME 和[真实 stdio 会话](../xtask/src/journeys/session.rs)。
 
 ```sh
-bin=$(dirname "$(command -v mcb)")
-bun scripts/mcp-daily.mjs "$bin"
-bun scripts/mcp-plan.mjs "$bin"
+cargo xtask smoke mcp
+cargo xtask smoke mcp --codex /usr/bin/codex
+cargo run --release --locked -p mcbtodo-xtask -- bench workspace-board --mcp --samples 20
 ```
 
-[日常演练](../scripts/mcp-daily.mjs)检查授权、跨日分页、依赖环、外部编辑、并发改期、重启、撤回、解锁和重开。[计划演练](../scripts/mcp-plan.mjs)覆盖两客户端竞争、过期确认、部分采纳、整批撤回和拒绝覆盖。另生成 160 项工作，对照 CLI 与 MCP 超过 64 KiB 的多帧工作台。
+[单根演练](../xtask/src/journeys/mcp/workspace.rs)检查多会话授权、范围选择、并发改名、过期证明、部分采纳、直接提交与重试、按游标更新、跨日、重启、撤回和同路径换库。随后验证独立的 [Markdown 日常服务](../xtask/src/journeys/mcp.rs)和[计划演练](../xtask/src/journeys/plan.rs)。
 
-可在命令末尾追加 Codex 可执行文件路径。此时脚本在临时 CODEX_HOME 通过 [app-server](https://developers.openai.com/codex/app-server) 验证工具发现及调用，没有模型回合。临时环境可能提示无法创建辅助程序别名。
+第二条为可选步骤，Rust 驱动在临时 CODEX_HOME 通过 [app-server](https://developers.openai.com/codex/app-server) 验证工具发现及调用，包括读取另一 MCP 客户端创建的 SQLite 草稿。没有模型回合。临时环境可能提示无法创建辅助程序别名。
+
+第三条对比 256 项工作中 CLI 每次只修改一个标题后的完整与增量工作台。每轮交替两种请求的先后，核对同一游标及行内容。时间从发送工具调用到客户端解析并比对两种返回表示，包含 stdio 和 Daemon 往返，不含进程启动及业务写入。字节只计 `structuredContent` 的紧凑 JSON。使用 release 构建测试驱动，减少驱动自身解析开销。
 
 支持 [2026-07-28 每请求元数据](https://modelcontextprotocol.io/specification/2026-07-28/basic/lifecycle)及 [2025-11-25](https://modelcontextprotocol.io/specification/2025-11-25/basic/lifecycle)、[2025-06-18](https://modelcontextprotocol.io/specification/2025-06-18/basic/lifecycle) 的初始化握手。现代协议的服务发现和工具列表按[发现结果定义](https://modelcontextprotocol.io/specification/2026-07-28/schema#discoverresult)返回私有缓存范围与零缓存时间，以区分不同连接的授权。协议协商不改变授权范围。

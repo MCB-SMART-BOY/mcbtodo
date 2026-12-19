@@ -1,5 +1,7 @@
 # WorkItem v1 → v2 migration preview acceptance
 
+> 此为历史记录，文中命令和原始文件对应[当时的目录](https://github.com/MCB-SMART-BOY/mcbtodo/tree/a839eff68a6ab2be8ecad1d21e32675549d347a5/evidence/workitem-migration-preview)。当前复测见[工程手册](../../docs/engineering.md)。
+
 Run on 2026-11-25 in the local Orca branch
 `MCB-SMART-BOY/workitem-migration-preview` on Linux AArch64, using Rust
 1.100.0 and Bun 1.4.5. The integration run used disposable Vaults,

@@ -38,3 +38,9 @@ uuid.workspace = true
 [dev-dependencies]
 serde_json.workspace = true
 tempfile.workspace = true
+
+[[bench]]
+name = "runtime"
+path = "benches/runtime/main.rs"
+harness = false
+required-features = ["meros-graph"]

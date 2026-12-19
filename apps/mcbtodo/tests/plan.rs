@@ -92,6 +92,7 @@ fn omitted_deadline_value_rejects_the_entire_request_and_null_clears_it() -> Res
     let after = Vault::load(&root, chrono_tz::UTC)?;
     assert_eq!(after.deadline(BUILD.parse()?), Some(None));
     assert_eq!(result["written"], 1);
+    assert_eq!(result.get("receipt"), Some(&Value::Null));
     assert_eq!(
         result["revisions"][BUILD],
         digest(&fs::read(root.join(BUILD_PATH))?)
@@ -125,7 +126,14 @@ fn apply_plan_returns_file_digests_and_recovery_finishes_a_partial_edge_reversal
     assert_eq!(final_view.deadline(BUILD.parse()?), Some(None));
     let revisions =
         json!({(READ): digest(&fs::read(&first)?), (BUILD): digest(&fs::read(&second)?)});
-    assert_eq!(report, json!({"written": 2, "revisions": revisions}));
+    assert_eq!(report["written"], 2);
+    assert_eq!(report["revisions"], revisions);
+    assert_eq!(report["receipt"]["documents"], revisions);
+    assert_eq!(
+        report["receipt"]["before"],
+        json!({(READ):read, (BUILD):build})
+    );
+    assert_eq!(report["receipt"]["decision_id"].as_str().unwrap().len(), 64);
     assert!(!root.join(PENDING).exists());
 
     let stale = cli(&dir, "apply-plan", Some(&plan))?;
@@ -164,13 +172,16 @@ fn apply_plan_returns_file_digests_and_recovery_finishes_a_partial_edge_reversal
     assert!(Vault::load(&root, chrono_tz::UTC).is_err());
     assert_eq!(
         success(cli(&dir, "recover-plan", None)?)?,
-        json!({"recovered": true})
+        json!({"recovered": true, "receipt": {
+            "decision_id": digest(intent.as_bytes()), "vault_id":null,
+            "before":{(READ):read, (BUILD):build}, "documents":revisions, "events":[]
+        }})
     );
     assert!(!root.join(PENDING).exists());
     assert!(final_view.has_same_documents(&Vault::load(&root, chrono_tz::UTC)?));
     assert_eq!(
         success(cli(&dir, "recover-plan", None)?)?,
-        json!({"recovered": false})
+        json!({"recovered": false, "receipt":null})
     );
     Ok(())
 }

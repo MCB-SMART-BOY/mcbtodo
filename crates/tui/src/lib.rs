@@ -3,4 +3,6 @@
 pub mod proposal;
 mod tui;
 
-pub use tui::{TuiStart, repair_config, run};
+#[cfg(unix)]
+pub use tui::run_workspace;
+pub use tui::{TuiStart, repair_config, run, validate_keymap};

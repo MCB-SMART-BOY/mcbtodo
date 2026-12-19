@@ -1,6 +1,11 @@
 use std::collections::{BTreeMap, BTreeSet};
 
+use meros_dag::{Dag, DagError};
 use thiserror::Error;
+
+/// The plan is tied to one graph state. It may be installed only after
+/// publication succeeds and while the source observation still matches.
+pub type DependencyPlan = meros_dag::Plan<Id>;
 
 use crate::{Id, WorkItem, WorkUnit, WorkUnitStatus};
 
@@ -12,7 +17,7 @@ pub enum GraphError {
     Missing { unit: Id, prerequisite: Id },
     #[error("work unit {unit} lists prerequisite {prerequisite} more than once")]
     DuplicateEdge { unit: Id, prerequisite: Id },
-    #[error("cannot override dependencies for missing work unit {0}")]
+    #[error("unknown work unit {0}")]
     MissingOverride(Id),
     #[error("work-unit dependencies contain a cycle (unresolved work unit {0})")]
     Cycle(Id),
@@ -41,157 +46,182 @@ impl State {
 
 #[derive(Debug)]
 pub struct TaskGraph {
-    incoming: BTreeMap<Id, BTreeSet<Id>>,
-    // Already built for topological sorting. Keep direct successors for
-    // small work queries and reevaluate only affected ready candidates.
-    outgoing: BTreeMap<Id, Vec<Id>>,
+    dag: Dag<Id>,
     statuses: BTreeMap<Id, State>,
-    order: Vec<Id>,
+}
+
+fn graph_error(error: DagError<Id>) -> GraphError {
+    match error {
+        DagError::DuplicateNode(id) => GraphError::DuplicateUnit(id),
+        DagError::Missing { node, prerequisite } | DagError::MissingEdge { node, prerequisite } => {
+            GraphError::Missing {
+                unit: node,
+                prerequisite,
+            }
+        }
+        DagError::DuplicateEdge { node, prerequisite } => GraphError::DuplicateEdge {
+            unit: node,
+            prerequisite,
+        },
+        DagError::UnknownNode(id) => GraphError::MissingOverride(id),
+        DagError::Cycle(id) => GraphError::Cycle(id),
+        DagError::StalePlan => unreachable!("only applying an edit can fail its baseline check"),
+    }
 }
 
 impl TaskGraph {
-    /// Check the dependency DAG of migrated WorkItems. Parent and recurrence
-    /// references do not introduce execution dependencies.
     pub fn work_item_order<'a>(
         items: impl IntoIterator<Item = &'a WorkItem>,
     ) -> Result<Vec<Id>, GraphError> {
-        let mut incoming = BTreeMap::new();
-        for item in items {
-            insert_edges(&mut incoming, item.id, item.depends_on.iter().copied())?;
-        }
-        dependency_order(&incoming, &mut BTreeMap::new())
+        let dag = Dag::build(
+            items
+                .into_iter()
+                .map(|item| (item.id, item.depends_on.iter().copied())),
+        )
+        .map_err(graph_error)?;
+        Ok(dag.order().to_vec())
     }
 
     pub fn build<'a>(units: impl IntoIterator<Item = &'a WorkUnit>) -> Result<Self, GraphError> {
-        Self::build_inner(
-            units
-                .into_iter()
-                .map(|unit| (unit.id, unit.status, unit.depends_on.clone())),
-        )
-    }
-
-    pub fn build_with_dependencies<'a>(
-        units: impl IntoIterator<Item = &'a WorkUnit>,
-        target: Id,
-        dependencies: &[Id],
-    ) -> Result<Self, GraphError> {
-        let units: Vec<_> = units.into_iter().collect();
-        if !units.iter().any(|unit| unit.id == target) {
-            return Err(GraphError::MissingOverride(target));
-        }
-        Self::build_inner(units.into_iter().map(|unit| {
-            (
-                unit.id,
-                unit.status,
-                if unit.id == target {
-                    dependencies.to_vec()
-                } else {
-                    unit.depends_on.clone()
-                },
-            )
-        }))
-    }
-
-    fn build_inner(
-        units: impl IntoIterator<Item = (Id, WorkUnitStatus, Vec<Id>)>,
-    ) -> Result<Self, GraphError> {
-        let mut incoming = BTreeMap::new();
         let mut statuses = BTreeMap::new();
-        for (unit, status, depends_on) in units {
-            insert_edges(&mut incoming, unit, depends_on)?;
-            statuses.insert(unit, State { status, unmet: 0 });
-        }
-        let mut outgoing = BTreeMap::new();
-        let order = dependency_order(&incoming, &mut outgoing)?;
-        for (id, dependents) in &outgoing {
-            if !statuses[id].completed() {
-                for dep in dependents {
-                    statuses.get_mut(dep).expect("verified successor").unmet += 1;
-                }
+        let dag = Dag::build(units.into_iter().map(|unit| {
+            statuses.insert(
+                unit.id,
+                State {
+                    status: unit.status,
+                    unmet: 0,
+                },
+            );
+            (unit.id, unit.depends_on.iter().copied())
+        }))
+        .map_err(graph_error)?;
+        for (prerequisite, dependent) in dag.edges() {
+            if !statuses[&prerequisite].completed() {
+                statuses.get_mut(&dependent).expect("known dependent").unmet += 1;
             }
         }
-        Ok(Self {
-            incoming,
-            outgoing,
-            statuses,
-            order,
-        })
+        Ok(Self { dag, statuses })
     }
 
     pub fn order(&self) -> &[Id] {
-        &self.order
+        self.dag.order()
     }
 
-    /// Insert a new unit with existing prerequisites. On false the graph is
-    /// untouched and the caller can use `build` for a complete diagnostic.
+    /// Complete declarations for affected nodes, evaluated as one final state.
+    pub fn plan_dependencies<'a>(
+        &self,
+        rows: impl IntoIterator<Item = (Id, &'a [Id])>,
+    ) -> Result<DependencyPlan, GraphError> {
+        self.dag
+            .plan(
+                rows.into_iter()
+                    .map(|(id, deps)| (id, deps.iter().copied())),
+            )
+            .map_err(graph_error)
+    }
+
+    /// A command carrying the exact edit needs no scan of the old declaration.
+    pub fn plan_dependency(
+        &self,
+        unit: Id,
+        prerequisite: Id,
+        add: bool,
+    ) -> Result<DependencyPlan, GraphError> {
+        let pair = (unit, prerequisite);
+        self.plan_dependency_changes((!add).then_some(pair), add.then_some(pair))
+    }
+
+    /// Each reviewed (work, prerequisite) pair is selected at most once.
+    /// Both directions use business UUIDs. The DAG accepts the opposite
+    /// orientation and checks the final state after all withdrawals.
+    pub fn plan_dependency_changes(
+        &self,
+        removed: impl IntoIterator<Item = (Id, Id)>,
+        added: impl IntoIterator<Item = (Id, Id)>,
+    ) -> Result<DependencyPlan, GraphError> {
+        let reverse = |(work, pre)| (pre, work);
+        self.dag
+            .plan_changes(
+                removed.into_iter().map(reverse),
+                added.into_iter().map(reverse),
+            )
+            .map_err(graph_error)
+    }
+
+    /// A stale plan leaves both the order and the business counts unchanged.
     #[must_use]
-    pub fn try_insert_leaf(&mut self, unit: &WorkUnit) -> bool {
-        let id = unit.id;
-        if self.incoming.contains_key(&id) {
+    pub fn apply_dependencies(
+        &mut self,
+        plan: &DependencyPlan,
+        mut flipped: impl FnMut(Id),
+    ) -> bool {
+        if self.dag.apply(plan).is_err() {
             return false;
         }
-        let mut prerequisites = BTreeSet::new();
-        for &dep in &unit.depends_on {
-            // A valid graph has no references to a new ID. Requiring every
-            // prerequisite to exist also excludes a self-edge.
-            if !self.incoming.contains_key(&dep) || !prerequisites.insert(dep) {
-                return false;
+        for (edges, add) in [(plan.removed(), false), (plan.added(), true)] {
+            for &(prerequisite, unit) in edges {
+                if !self.statuses[&prerequisite].completed() {
+                    let state = self.statuses.get_mut(&unit).expect("verified dependent");
+                    let was = state.unmet != 0;
+                    if add {
+                        state.unmet += 1;
+                    } else {
+                        state.unmet -= 1;
+                    }
+                    if was != (state.unmet != 0) {
+                        flipped(unit);
+                    }
+                }
             }
         }
-        // Kahn's minimum-ready-ID choice only changes once this leaf is
-        // ready and wins over the previous choice. It unlocks no other unit.
-        let mut pending = prerequisites.len();
-        let index = self
-            .order
+        true
+    }
+
+    /// The selected set induces its own minimum-ready order. Filtering the
+    /// global order can give a different order of completion events.
+    pub fn selected_order(&self, selected: &BTreeSet<Id>) -> Result<Vec<Id>, GraphError> {
+        let rows = selected
             .iter()
-            .position(|next| {
-                if pending == 0 {
-                    return *next > id;
-                }
-                pending -= usize::from(prerequisites.contains(next));
-                false
+            .map(|&id| {
+                let deps = self
+                    .dag
+                    .prerequisites(id)
+                    .ok_or(GraphError::MissingOverride(id))?;
+                Ok((id, deps.intersection(selected).copied()))
             })
-            .unwrap_or(self.order.len());
-        for prerequisite in &prerequisites {
-            let successors = self.outgoing.entry(*prerequisite).or_default();
-            let index = successors.partition_point(|other| *other < id);
-            successors.insert(index, id);
+            .collect::<Result<Vec<_>, GraphError>>()?;
+        Ok(Dag::build(rows).map_err(graph_error)?.order().to_vec())
+    }
+
+    #[must_use]
+    pub fn try_insert_leaf(&mut self, unit: &WorkUnit) -> bool {
+        if !self
+            .dag
+            .try_insert_leaf(unit.id, unit.depends_on.iter().copied())
+        {
+            return false;
         }
-        let unmet = prerequisites
+        let unmet = unit
+            .depends_on
             .iter()
             .filter(|dep| !self.statuses[dep].completed())
             .count();
-        self.incoming.insert(id, prerequisites);
         self.statuses.insert(
-            id,
+            unit.id,
             State {
                 status: unit.status,
                 unmet,
             },
         );
-        self.order.insert(index, id);
         true
     }
 
-    /// Remove an existing unit only if nothing depends on it. This preserves
-    /// the relative order of all other units. On false nothing is changed.
     #[must_use]
     pub fn try_remove_leaf(&mut self, id: Id) -> bool {
-        let Some(index) = self.order.iter().position(|&next| next == id) else {
+        if !self.dag.try_remove_leaf(id) {
             return false;
-        };
-        if self.outgoing.contains_key(&id) {
-            return false;
-        }
-        for prerequisite in self.incoming.remove(&id).expect("present leaf") {
-            let successors = self.outgoing.get_mut(&prerequisite).expect("known edge");
-            successors.remove(successors.binary_search(&id).expect("direct successor"));
-            if successors.is_empty() {
-                self.outgoing.remove(&prerequisite);
-            }
         }
         self.statuses.remove(&id);
-        self.order.remove(index);
         true
     }
 
@@ -207,7 +237,7 @@ impl TaskGraph {
         state.status = status;
         let mut changed = Vec::new();
         if was != state.completed() {
-            for &dep in self.outgoing.get(&id).into_iter().flatten() {
+            for &dep in self.dag.dependents(id) {
                 let next = self.statuses.get_mut(&dep).expect("verified successor");
                 let blocked = next.unmet != 0;
                 if was {
@@ -224,21 +254,15 @@ impl TaskGraph {
     }
 
     pub fn edges(&self) -> impl Iterator<Item = (Id, Id)> + '_ {
-        self.incoming.iter().flat_map(|(&unit, prerequisites)| {
-            prerequisites
-                .iter()
-                .map(move |&prerequisite| (prerequisite, unit))
-        })
+        self.dag.edges()
     }
 
-    /// All direct prerequisites in UUID order.
     pub fn prerequisites(&self, unit: Id) -> Option<&BTreeSet<Id>> {
-        self.incoming.get(&unit)
+        self.dag.prerequisites(unit)
     }
 
-    /// All direct successors in UUID order.
     pub fn dependents(&self, unit: Id) -> &[Id] {
-        self.outgoing.get(&unit).map_or(&[], Vec::as_slice)
+        self.dag.dependents(unit)
     }
 
     /// Daily execution excludes review, completed and cancelled work.
@@ -285,66 +309,10 @@ impl TaskGraph {
     }
 }
 
-fn insert_edges(
-    incoming: &mut BTreeMap<Id, BTreeSet<Id>>,
-    unit: Id,
-    depends_on: impl IntoIterator<Item = Id>,
-) -> Result<(), GraphError> {
-    let std::collections::btree_map::Entry::Vacant(entry) = incoming.entry(unit) else {
-        return Err(GraphError::DuplicateUnit(unit));
-    };
-    let prerequisites = entry.insert(BTreeSet::new());
-    for prerequisite in depends_on {
-        if !prerequisites.insert(prerequisite) {
-            return Err(GraphError::DuplicateEdge { unit, prerequisite });
-        }
-    }
-    Ok(())
-}
-
-fn dependency_order(
-    incoming: &BTreeMap<Id, BTreeSet<Id>>,
-    outgoing: &mut BTreeMap<Id, Vec<Id>>,
-) -> Result<Vec<Id>, GraphError> {
-    let mut counts = BTreeMap::new();
-    let mut ready = BTreeSet::new();
-    for (&unit, prerequisites) in incoming {
-        if prerequisites.is_empty() {
-            ready.insert(unit);
-        }
-        counts.insert(unit, prerequisites.len());
-        for &prerequisite in prerequisites {
-            if !incoming.contains_key(&prerequisite) {
-                return Err(GraphError::Missing { unit, prerequisite });
-            }
-            outgoing.entry(prerequisite).or_default().push(unit);
-        }
-    }
-    let mut order = Vec::with_capacity(incoming.len());
-    while let Some(unit) = ready.pop_first() {
-        order.push(unit);
-        for dependent in outgoing.get(&unit).into_iter().flatten() {
-            let count = counts.get_mut(dependent).expect("known dependent");
-            *count -= 1;
-            if *count == 0 {
-                ready.insert(*dependent);
-            }
-        }
-    }
-    if let Some((&unit, _)) = counts.iter().find(|(_, count)| **count > 0) {
-        return Err(GraphError::Cycle(unit));
-    }
-    Ok(order)
-}
-
 pub fn validate_work_item_dependencies(
     items: impl IntoIterator<Item = (Id, Vec<Id>)>,
 ) -> Result<(), GraphError> {
-    let mut incoming = BTreeMap::new();
-    for (id, deps) in items {
-        insert_edges(&mut incoming, id, deps)?;
-    }
-    dependency_order(&incoming, &mut BTreeMap::new()).map(|_| ())
+    Dag::build(items).map(drop).map_err(graph_error)
 }
 
 #[cfg(test)]
@@ -373,9 +341,7 @@ mod tests {
     }
 
     fn same(actual: &TaskGraph, expected: &TaskGraph) {
-        assert_eq!(actual.order, expected.order);
-        assert_eq!(actual.incoming, expected.incoming);
-        assert_eq!(actual.outgoing, expected.outgoing);
+        assert_eq!(actual.dag, expected.dag);
         assert_eq!(actual.statuses, expected.statuses);
     }
 

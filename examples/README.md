@@ -1,47 +1,62 @@
-# 在副本里试一次任务解锁
-
-[发布检查 Vault](vault/projects/mcbtodo-release/project.md) 有两项工作。只有完成“检查工作区”，才能开始“检查 crate 归档”。从仓库根目录操作，用副本练习，保留仓库里的初始状态。
+# 用空目录生成一次发布准备工作区
 
 <a id="用-vault-跟踪一次发布候选"></a>
 
-## 1. 复制并检查
+在 Linux 上从当前源码构建。以下操作把默认 HOME 指向临时目录，运行结束后保留这个副本。需要 Bash 和 jq。个人资料、数据库和固定 UUID 都不放进示例目录。
 
-安装 `mcb` 后在同一终端执行。下列命令直接读取指定目录，无需启动日常服务。
+## 建库与跨日
 
-```sh
-demo_home=$(mktemp -d)
-cp -R examples/vault "$demo_home/vault"
-demo_vault="$demo_home/vault"
-mcb --vault "$demo_vault" --timezone Asia/Shanghai validate
-mcb --vault "$demo_vault" --timezone Asia/Shanghai outline
-mcb --vault "$demo_vault" --timezone Asia/Shanghai graph
+从仓库根目录依次运行。若只想检查整个流程，直接执行 `cargo xtask smoke resident`。它还会启动并重启真实 Daemon，核对回执、变化页、撤回和重新打开的结果。
+
+```bash
+cargo build --locked -p mcbtodo --bin mcb -p mcbtodo-daemon --bin mcbtodo-daemon
+bin=$(cd "${CARGO_TARGET_DIR:-target}/debug" && pwd)
+demo=$(mktemp -d)
+demo_mcb() {
+    HOME="$demo" XDG_CONFIG_HOME="$demo/config" "$bin/mcb" "$@"
+}
+demo_day() {
+    demo_mcb --timezone Asia/Shanghai "$@"
+}
+demo_mcb workspace init 我的工作
+project=$(demo_mcb workspace scope 发布准备 --project | jq -er '.created[0]')
+a=$(demo_mcb add 编写说明 --to "$project" --ids)
+b=$(demo_mcb add 复核说明 --to "$project" --after "$a" --ids)
+c=$(demo_mcb add 发送通知 --after "$b" --ids)
+note=$(printf '# 发布准备\n\n确认示例可运行。\n' |
+    demo_mcb workspace resource put --home "$project" | jq -er '.created[0]')
+demo_mcb workspace link "$project" "$note"
+demo_mcb workspace link "$a" "$note"
+demo_mcb workspace link "$b" "$note"
+demo_day due "$a" 2026-12-19
+demo_day schedule "$a" 2026-12-19T23:00 2026-12-20T00:00
+demo_day workbench --date 2026-12-20
+demo_mcb why "$c"
 ```
 
-大纲展示项目、任务和工作单元。`graph` 输出 Mermaid 依赖图。留意最后一行的阻塞标记。
+第二天，编写说明已过期且需要重新安排。时间块在午夜结束，当日时间轴没有它。发送通知归根 Scope，依赖项目里的复核说明。它没有自己的 Markdown。读取正文用 `demo_mcb workspace resource read "$note"`。
 
-```text
-准备 mcbtodo 发布
-  验证发布候选
-    检查工作区
-    检查 crate 归档 [blocked]
+## 批量完成与撤回
+
+```bash
+demo_mcb workspace head > "$demo/base.json"
+printf '%s\n' "$b" "$a" "$b" |
+    demo_mcb done --stdin --prepare > "$demo/request.json"
+demo_mcb workspace apply < "$demo/request.json" > "$demo/receipt.json"
+jq '{completed, unlocked, commit}' "$demo/receipt.json"
+demo_mcb next --ids
+demo_mcb workspace changes --after - < "$demo/base.json" | jq '.batches | length'
+demo_mcb undo "$(jq -er '.commit' "$demo/receipt.json")"
+demo_mcb workspace apply < "$demo/request.json" | cmp - "$demo/receipt.json"
+demo_mcb next --ids
+printf '演示库 %s\n' "$demo/.mcbtodo/vault"
 ```
 
-## 2. 完成前置，再看大纲
-
-实际准备发布时，先在仓库根目录运行 `cargo xtask check`，通过后再记录完成。以下演练只修改副本。
-
-```sh
-mcb --vault "$demo_vault" --timezone Asia/Shanghai vault complete \
-  --unit bb50ab51-4a8b-4545-8550-a1884a7347a9
-mcb --vault "$demo_vault" --timezone Asia/Shanghai outline
-```
-
-“检查 crate 归档”仍在原位，`[blocked]` 已消失。依赖关系保留，前置已经满足。打开 `"$demo_vault/projects/mcbtodo-release/units"` 下的 Markdown 看两项工作的具体命令。
+第一次 `next` 只列发送通知，变化页含一笔提交。撤回后按原请求重试，回执相同，最后一次 `next` 只列编写说明。以上命令可以独立执行。要在此库上保留常驻索引，在这个终端前台运行 `HOME="$demo" XDG_CONFIG_HOME="$demo/config" "$bin/mcbtodo-daemon"`，另一个终端使用相同的 HOME 和配置目录。
 
 <a id="用-workflow-路由测试结果"></a>
 
-## 3. 选一个场景继续
+## 继续试用
 
-- 要在自己的默认库里从头安排一天，按[日常指南](../docs/daily-loop.md)启动服务。`mcb add` 和 `mcb done` 面向默认工作区，示例副本不会自动成为默认库。
-- 要在 Linux 终端里看这份副本，用 `mcb --vault "$demo_vault" --timezone Asia/Shanghai tui`，再输入 `:view outline` 或 `:view graph`。另见[终端操作](../docs/tui-daily.md)。
-- 要试自动化，从[页表检查工作流](workflow/README.md)开始。它用 Rust 程序演示报告、人工审批和脚本错误分支。
+- [提交与恢复手册](../docs/workspace-root.md)说明资源修订、Scope 收录和重试。[常驻工作区](../docs/workspace-resident.md)解释游标和增量追赶。
+- [页表检查工作流](workflow/README.md)仍使用独立的 Markdown 测试环境，演示报告、人工审批和脚本错误分支。

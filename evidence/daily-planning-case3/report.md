@@ -1,5 +1,7 @@
 # Orca #66 · §18 Case 3 每日自动规划
 
+> 此为历史记录，文中命令和原始文件对应[当时的目录](https://github.com/MCB-SMART-BOY/mcbtodo/tree/a839eff68a6ab2be8ecad1d21e32675549d347a5/evidence/daily-planning-case3)。当前复测见[工程手册](../../docs/engineering.md)。
+
 2026 年 11 月 29 日。Orca 隔离工作树 `daily-planning-case3` 从 Phase 4 排程领域提交 `b1a4e1d9303047fa87a02f7e8bdff6c23add1dfd` 起步。复跑器用 `git rev-parse` 核对该提交，在短路径下用 `git archive` 解包并构建 `mcbtodo` 和 `mcbtodo-daemon`。交付范围为本证据目录。
 
 样本依据路线图 §7、§17 Phase 4 和 §18 Case 3，沿用 Orca #42 归档 `expected.md` 的纽约时钟、`RunOnce` 和本地日期发生键，以及 `report.md` 的 CLI/MCP 查询与审批接缝。Vault、工作流和改动文件均为合成输入。发生键按 `[workspace UUID, schedule UUID, 原计划本地日期]` 记录，3 月 8 日是 `["71000000-0000-4000-8000-000000000302","71000000-0000-4000-8000-000000000301","2026-03-08"]`。

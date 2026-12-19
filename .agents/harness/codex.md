@@ -1,12 +1,3 @@
-# Codex harness
+# Codex
 
-Use the repository working directory for terminal and file tools. Follow the project instructions discovered through `AGENTS.md`. Verify workspace changes with `cargo xtask check` and report the checks that actually ran.
-
-For documentation or release changes, consult `docs/README.md`,
-`docs/licensing.md`, and the matching registered workflow. Do not treat
-package validation or a dry-run as proof that third-party material is license
-compatible; inspect its source and notices as documented in the release
-workflow.
-
-Before accepting externally supplied material, follow
-`CONTRIBUTING.md` and `.agents/workflows/contribution.md`.
+根入口由 AGENTS.md 提供。当前上下文已附选中工作流。避免重复加载全部流程。分派子任务时一并传递只读、仅改文档或允许实施的范围。检查各自检出与独占写入路径。

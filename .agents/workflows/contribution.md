@@ -1,25 +1,8 @@
-# Contribution Workflow
+# 贡献与外部材料评审
 
-Use this workflow when a change introduces external material or fixture data.
-The maintainer identifies the software as their original work; no ownership
-certificate, rights attestation, or private ownership evidence is required.
+按[贡献说明](../../CONTRIBUTING.md)和[许可说明](../../docs/licensing.md)核对本次引入的代码、文档、测试、夹具、生成资产与依赖。维护者已声明项目为原创。无需索要所有权证书、私人合同或身份证件。
 
-1. Read `CONTRIBUTING.md`, `docs/licensing.md`, and the relevant
-   development, architecture, documentation, and review workflows.
-2. Identify code, documentation, tests, fixtures, generated assets, or
-   dependencies sourced outside the project.
-3. For that external material, record its source and check the applicable
-   license, attribution, notices, and redistribution conditions. Do not include
-   material with unclear or incompatible terms.
-4. Review technical quality independently. Apache-2.0 applies to project
-   material distributed under the project license and does not replace the
-   separate terms of third-party material.
-5. Keep user examples and automated test fixtures suitable for public use.
-   Run write tests and public reproductions with disposable copies of the
-   example or fixture. Exclude personal Vault records, backups, credentials, local
-   configuration, and runtime state from commits, PRs, and attachments.
-6. Before a public release, follow `.agents/workflows/release.md` to review
-   package contents, third-party notices, and publication readiness.
-
-Do not request ownership certificates, private contracts, or identity
-documents. Keep licensing guidance in `docs/`.
+1. 逐项记录外部来源、适用许可、署名、通知和再分发要求。来源不明或条款冲突的材料先排除。项目自身的 Apache-2.0 许可不能替代第三方条款。
+2. 独立检查技术质量。涉及架构、行为或使用说明时分别参考[架构](architecture.md)、[开发](develop.md)、[文档](documentation.md)与[评审](review.md)。
+3. 公开样例和自动化夹具只用可公开数据。写入试验使用一次性副本。检查 Markdown、资源、结构化记录与历史引用，排除个人 Vault、备份、凭据、本地配置和运行状态。提交、PR 与附件均适用。
+4. 公开发行前按[发布流程](release.md)检查包内容、第三方通知与授权。长期许可说明统一维护在 `docs/`。

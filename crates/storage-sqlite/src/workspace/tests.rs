@@ -1,0 +1,630 @@
+use super::*;
+
+const PHASE: &str = "MCB_TEST_STOP_WORKSPACE";
+const TARGET: &str = "MCB_TEST_WORKSPACE_PATH";
+const WORK: Id = Id::from_u128(71);
+const REQUEST: Id = Id::from_u128(720);
+
+pub(super) fn stop(point: &str) {
+    if std::env::var(PHASE).as_deref() == Ok(point) {
+        // No destructors, rollback, controlled connection close or response.
+        std::process::exit(73);
+    }
+}
+
+fn accept(r: &mut Recovered, action: Action, key: Id) -> Result<Receipt> {
+    accept_as(r, action, key, None)
+}
+
+fn accept_as(
+    r: &mut Recovered,
+    action: Action,
+    key: Id,
+    actor: Option<access::Attribution>,
+) -> Result<Receipt> {
+    let request = Request {
+        request_id: key,
+        base: r.store.head().clone(),
+        actions: vec![action],
+    };
+    let mut plan = r.state.plan(&request, &BTreeMap::new(), None, 123)?;
+    if let Some(actor) = actor {
+        plan.attribute(actor);
+    }
+    let timings = r.store.commit(
+        &request.base,
+        &digest(&serde_json::to_vec(&request)?),
+        &mut plan,
+    )?;
+    let expected_bytes = if plan.changes().is_empty() {
+        0
+    } else {
+        serde_json::to_vec(plan.changes())?.len()
+    };
+    assert_eq!(timings.change_bytes, expected_bytes);
+    Ok(r.state.apply(plan))
+}
+
+fn open(path: &Path) -> Result<Recovered> {
+    Store::open(path, OwnerLock::acquire(path)?)
+}
+
+fn seeded() -> Result<tempfile::TempDir> {
+    let tmp = tempfile::Builder::new()
+        .permissions(std::os::unix::fs::PermissionsExt::from_mode(0o700))
+        .tempdir()?;
+    let home = Id::new_v4();
+    Store::create(
+        tmp.path(),
+        &OwnerLock::acquire(tmp.path())?,
+        Facts::root(home, "Demo")?,
+    )?;
+    let mut r = open(tmp.path())?;
+    accept(
+        &mut r,
+        Action::Add {
+            id: WORK,
+            home,
+            title: "Test".into(),
+            requires: vec![],
+        },
+        Id::new_v4(),
+    )?;
+    Ok(tmp)
+}
+
+#[test]
+fn closed_sessions_and_revoked_grants_keep_their_original_attribution() -> Result<()> {
+    use access::{Attribution, Grant, Right, Session, User};
+    let tmp = seeded()?;
+    let mut r = open(tmp.path())?;
+    let base = r.store.head().clone();
+    let snapshot = r.state.snapshot(base.clone());
+    let [owner] = snapshot.users.as_slice() else {
+        anyhow::bail!("expected one genesis owner")
+    };
+    assert!(owner.owner);
+    let user = User {
+        id: Id::new_v4(),
+        name: "Pat".into(),
+        owner: false,
+    };
+    let mut grant = Grant {
+        id: Id::new_v4(),
+        issuer: owner.id,
+        user: user.id,
+        scope: base.root,
+        rights: [Right::Read, Right::Write].into(),
+        parent: None,
+        revoked: false,
+    };
+    let mut session = Session {
+        id: Id::new_v4(),
+        user: user.id,
+        scope: base.root,
+        verifier: digest(b"fixture credential"),
+        closed: false,
+    };
+    let admin = |r: &mut Recovered, change| {
+        accept_as(
+            r,
+            Action::Access {
+                change: Box::new(change),
+            },
+            Id::new_v4(),
+            Some(Attribution {
+                user: owner.id,
+                scope: base.root,
+                session: None,
+                grant: None,
+                input: "cli".into(),
+            }),
+        )
+    };
+    admin(&mut r, Change::User(user.clone()))?;
+    admin(&mut r, Change::Grant(grant.clone()))?;
+    admin(&mut r, Change::Session(session.clone()))?;
+    let actor = Attribution {
+        user: user.id,
+        scope: base.root,
+        session: Some(session.id),
+        grant: Some(grant.id),
+        input: "script".into(),
+    };
+    let action = || Action::Done { items: vec![WORK] };
+    let done = accept_as(&mut r, action(), REQUEST, Some(actor.clone()))?;
+    let noop = accept_as(&mut r, action(), Id::new_v4(), Some(actor))?;
+    assert!(noop.commit.is_none());
+    session.closed = true;
+    let close = admin(&mut r, Change::Session(session.clone()))?;
+    grant.revoked = true;
+    let revoke = admin(&mut r, Change::Grant(grant.clone()))?;
+    drop(r);
+
+    let mut r = open(tmp.path())?;
+    let snapshot = r.state.snapshot(r.store.head().clone());
+    assert_eq!(snapshot.sessions, [session]);
+    assert_eq!(snapshot.grants, [grant]);
+    assert_eq!(r.store.receipt(REQUEST)?.unwrap().1, done);
+    assert_eq!(r.store.receipt(noop.request_id)?.unwrap().1, noop);
+    assert_eq!(
+        r.store.audit(done.cursor.seq - 1, 2)?,
+        [done, close.clone()]
+    );
+    assert_eq!(r.store.audit(close.cursor.seq, usize::MAX)?, [revoke]);
+    assert!(r.store.audit(u64::MAX, 1)?.is_empty());
+    assert!(r.store.audit(0, 0).is_err());
+    assert_eq!(
+        r.store.audit(0, usize::MAX)?.len() as u64,
+        snapshot.cursor.seq
+    );
+    let changes = r.store.changes_since(&base, usize::MAX)?.unwrap();
+    assert_eq!(changes.len(), 6);
+    for (table, mutation) in [
+        ("sessions", "UPDATE sessions SET closed=0"),
+        ("sessions", "UPDATE sessions SET verifier=zeroblob(32)"),
+        ("grants", "UPDATE grants SET revoked=0"),
+        ("grants", "UPDATE grants SET rights='[\"read\"]'"),
+        ("users", "UPDATE users SET name='Shadow' WHERE owner=0"),
+        (
+            "digest",
+            "UPDATE receipts SET result=CAST(replace(CAST(result AS TEXT),'script','forged') AS BLOB) WHERE commit_id IS NOT NULL",
+        ),
+    ] {
+        let tx = r.store.db.transaction()?;
+        tx.execute(mutation, [])?;
+        let error = history::recover(&tx, &mut OpenTimings::default())
+            .err()
+            .expect("accepted corruption");
+        assert!(error.to_string().contains(table), "{mutation}: {error:#}");
+        tx.rollback()?;
+    }
+    Ok(())
+}
+
+#[test]
+fn auditing_two_commits_does_not_scan_intervening_no_ops() -> Result<()> {
+    use rusqlite::StatementStatus::VmStep;
+    let tmp = seeded()?;
+    let mut r = open(tmp.path())?;
+    let done = accept(&mut r, Action::Done { items: vec![WORK] }, REQUEST)?;
+    let measure = || -> Result<i32> {
+        r.store.db.prepare_cached(AUDIT_SQL)?.reset_status(VmStep);
+        let page = r.store.audit(0, 2)?;
+        assert_eq!(page.len(), 2);
+        assert_eq!(page[1], done);
+        Ok(r.store.db.prepare_cached(AUDIT_SQL)?.get_status(VmStep))
+    };
+    let before = measure()?;
+    // Isolate the SQL stage. Synthetic no-op rows exist only inside this
+    // rolled-back transaction, with the accepted commits left unmodified.
+    let tx = r.store.db.unchecked_transaction()?;
+    tx.execute_batch(
+        "WITH RECURSIVE n(x) AS (VALUES(1) UNION ALL SELECT x+1 FROM n WHERE x<4096)
+         INSERT INTO receipts(request_id,request_hash,seq,commit_id,result)
+         SELECT randomblob(16),hex(randomblob(32)),1,NULL,zeroblob(128) FROM n",
+    )?;
+    let after = measure()?;
+    tx.rollback()?;
+    eprintln!("audit VM steps for 0 vs 4096 extra no-op receipts: {before} vs {after}");
+    assert!(before > 0 && after <= before * 2);
+    Ok(())
+}
+
+fn interrupt(path: &Path, test: &str, phase: &str) -> Result<()> {
+    let process = std::process::Command::new(std::env::current_exe()?)
+        .args([format!("workspace::tests::{test}"), "--exact".into()])
+        .env(PHASE, phase)
+        .env(TARGET, path)
+        .output()?;
+    assert_eq!(process.status.code(), Some(73), "{process:?}");
+    Ok(())
+}
+
+#[test]
+fn interrupted_revocation_invalidates_a_delegation_only_after_commit() -> Result<()> {
+    use access::{Grant, Right, User};
+    const PARENT: Id = Id::from_u128(63);
+    const CHILD: Id = Id::from_u128(64);
+    let access = |change| Action::Access {
+        change: Box::new(change),
+    };
+    if let Some(path) = std::env::var_os(TARGET) {
+        let mut r = open(Path::new(&path))?;
+        let mut grant = r.state.grant(PARENT).unwrap().clone();
+        grant.revoked = true;
+        accept(&mut r, access(Change::Grant(grant)), REQUEST)?;
+        anyhow::bail!("did not reach interruption point");
+    }
+    for phase in ["before", "after"] {
+        let tmp = seeded()?;
+        let mut r = open(tmp.path())?;
+        let owner = r.state.owner().unwrap().id;
+        let [pat, lee] = [61, 62].map(Id::from_u128);
+        for (id, name) in [(pat, "Pat"), (lee, "Lee")] {
+            let user = User {
+                id,
+                name: name.into(),
+                owner: false,
+            };
+            accept(&mut r, access(Change::User(user)), Id::new_v4())?;
+        }
+        for (id, issuer, user, parent) in
+            [(PARENT, owner, pat, None), (CHILD, pat, lee, Some(PARENT))]
+        {
+            let grant = Grant {
+                id,
+                issuer,
+                user,
+                parent,
+                scope: r.store.head().root,
+                rights: [Right::Read, Right::Delegate].into(),
+                revoked: false,
+            };
+            accept(&mut r, access(Change::Grant(grant)), Id::new_v4())?;
+        }
+        let base = r.store.head().clone();
+        drop(r);
+        interrupt(
+            tmp.path(),
+            "interrupted_revocation_invalidates_a_delegation_only_after_commit",
+            phase,
+        )?;
+        let r = open(tmp.path())?;
+        let committed = phase == "after";
+        assert_eq!(r.store.receipt(REQUEST)?.is_some(), committed);
+        assert_eq!(r.state.grant(PARENT).unwrap().revoked, committed);
+        let child = r.state.grant(CHILD).unwrap();
+        assert!(
+            !child.revoked,
+            "the inherited effect should not rewrite child grants"
+        );
+        assert_eq!(r.state.active(child), !committed);
+        let page = r.store.changes_since(&base, 1)?.unwrap();
+        if committed {
+            assert_eq!(
+                page[0].1,
+                [Change::Grant(r.state.grant(PARENT).unwrap().clone())]
+            );
+        } else {
+            assert!(page.is_empty());
+        }
+    }
+    Ok(())
+}
+
+#[test]
+fn interrupt_on_both_sides_of_commit() -> Result<()> {
+    if let Some(path) = std::env::var_os(TARGET) {
+        let mut r = open(Path::new(&path))?;
+        accept(&mut r, Action::Done { items: vec![WORK] }, REQUEST)?;
+        anyhow::bail!("did not reach interruption point");
+    }
+    for phase in ["before", "after"] {
+        let tmp = seeded()?;
+        interrupt(tmp.path(), "interrupt_on_both_sides_of_commit", phase)?;
+        let mut r = open(tmp.path())?;
+        let committed = phase == "after";
+        assert_eq!(r.store.head().seq, if committed { 2 } else { 1 });
+        assert_eq!(
+            r.state.snapshot(r.store.head().clone()).events.len(),
+            usize::from(committed)
+        );
+        let original = r.store.receipt(REQUEST)?;
+        assert_eq!(original.is_some(), committed);
+        if !committed {
+            accept(&mut r, Action::Done { items: vec![WORK] }, REQUEST)?;
+        }
+        drop(r);
+        let r = open(tmp.path())?;
+        let reply = r.store.receipt(REQUEST)?.unwrap().1;
+        assert_eq!(reply.completed, [WORK]);
+        assert_eq!(reply.events.len(), 1);
+        assert_eq!(
+            reply.events,
+            r.state.snapshot(r.store.head().clone()).events
+        );
+        assert_eq!(reply.cursor.seq, 2);
+    }
+    Ok(())
+}
+
+#[test]
+fn reject_tampering_including_missing_no_op() -> Result<()> {
+    for (sql, reason) in [
+        ("UPDATE vault SET contract=''", "unknown workspace contract"),
+        ("UPDATE vault SET head_hash=''", "decision chain"),
+        (
+            "UPDATE commits SET parent_hash='corrupt' WHERE seq=1",
+            "non-contiguous",
+        ),
+        (
+            "UPDATE changes SET payload=CAST(replace(CAST(payload AS TEXT),'Test','Fake') AS BLOB) WHERE seq=1",
+            "digest mismatch",
+        ),
+        (
+            "UPDATE receipts SET request_hash=lower(hex(randomblob(32))) WHERE seq=1 AND commit_id IS NOT NULL",
+            "digest mismatch",
+        ),
+        (
+            "DELETE FROM receipts WHERE commit_id IS NULL",
+            "decision chain",
+        ),
+        ("UPDATE work_items SET title='Forged'", "work"),
+        ("UPDATE users SET owner=0", "users"),
+        ("CREATE INDEX unauthorized ON members(item)", "schema"),
+    ] {
+        let tmp = seeded()?;
+        let mut r = open(tmp.path())?;
+        let root = r.store.head().root;
+        let no_op = accept(
+            &mut r,
+            Action::Remove {
+                scope: root,
+                item: WORK,
+            },
+            REQUEST,
+        )?;
+        assert_eq!(no_op.commit, None);
+        drop(r);
+        let r = open(tmp.path())?;
+        assert_eq!(r.store.receipt(REQUEST)?.unwrap().1, no_op);
+        drop(r);
+        let db = Connection::open(tmp.path().join("workspace.sqlite3"))?;
+        db.set_db_config(DbConfig::SQLITE_DBCONFIG_NO_CKPT_ON_CLOSE, true)?;
+        db.execute_batch(sql)?;
+        drop(db);
+        let error = open(tmp.path()).err().expect("accepted corruption");
+        assert!(error.to_string().contains(reason), "{sql}: {error:#}");
+    }
+    Ok(())
+}
+
+#[test]
+fn external_writer_invalidates_live_base() -> Result<()> {
+    let tmp = seeded()?;
+    let mut r = open(tmp.path())?;
+    let db = Connection::open(tmp.path().join("workspace.sqlite3"))?;
+    db.execute("UPDATE work_items SET title='Untracked'", [])?;
+    let e = accept(&mut r, Action::Done { items: vec![WORK] }, REQUEST).unwrap_err();
+    assert!(e.to_string().contains("out-of-band"));
+    assert!(r.store.receipt(REQUEST).is_err());
+    assert!(r.store.audit(0, 1).is_err());
+    assert_eq!(
+        db.query_row("SELECT count(*) FROM events", [], |r| r.get::<_, i64>(0))?,
+        0
+    );
+    Ok(())
+}
+
+#[test]
+fn a_detached_wal_or_shm_must_never_receive_an_acknowledged_decision() -> Result<()> {
+    for suffix in ["wal", "shm"] {
+        let tmp = seeded()?;
+        let mut owner = open(tmp.path())?;
+        let path = tmp.path().join(format!("workspace.sqlite3-{suffix}"));
+        let other = tmp.path().join("detached");
+        fs::rename(&path, &other)?;
+        fs::write(&path, [])?;
+        let result = accept(&mut owner, Action::Done { items: vec![WORK] }, REQUEST);
+        fs::remove_file(&path)?;
+        fs::rename(&other, &path)?;
+        assert!(
+            result.is_err(),
+            "accepted a write to a detached SQLite {suffix}"
+        );
+        drop(owner);
+        assert!(open(tmp.path())?.store.receipt(REQUEST)?.is_none());
+    }
+    Ok(())
+}
+
+#[test]
+fn mismatched_plan_cannot_skip_a_sequence_number() -> Result<()> {
+    let tmp = seeded()?;
+    let mut r = open(tmp.path())?;
+    let head = r.store.head().clone();
+    let mut req = Request {
+        base: head.clone(),
+        request_id: REQUEST,
+        actions: vec![Action::Done { items: vec![WORK] }],
+    };
+    req.base.seq += 10;
+    let mut plan = r.state.plan(&req, &BTreeMap::new(), None, 0)?;
+    let e = r
+        .store
+        .commit(&head, &digest(b"test"), &mut plan)
+        .err()
+        .unwrap();
+    assert!(e.to_string().contains("plan cursor"));
+    drop(r);
+    assert_eq!(*open(tmp.path())?.store.head(), head);
+    Ok(())
+}
+
+#[test]
+fn cursor_pages_survive_restart_and_preserve_typed_edits_events_and_detached_identity() -> Result<()>
+{
+    use Action::*;
+    let tmp = seeded()?;
+    let mut r = open(tmp.path())?;
+    let base = r.store.head().clone();
+    let other = Id::new_v4();
+    let block = TimeBlock {
+        start: "2026-12-19T08:59:59.000000001+08:00".parse()?,
+        end: "2026-12-19T08:59:59.000000002+08:00".parse()?,
+    };
+    let due = "2026-12-19".parse()?;
+    let mut expected = Vec::new();
+    let mut detached = None;
+    for action in [
+        Inbox {
+            id: WORK,
+            present: true,
+        },
+        Inbox {
+            id: WORK,
+            present: false,
+        },
+        Edit {
+            id: WORK,
+            title: "Draft".into(),
+        },
+        Due {
+            id: WORK,
+            due: Some(due),
+        },
+        Schedule {
+            id: WORK,
+            block: Some(block),
+        },
+        Add {
+            id: other,
+            home: base.root,
+            title: "Review".into(),
+            requires: vec![WORK],
+        },
+        Done {
+            items: vec![other, WORK],
+        },
+        Done { items: vec![WORK] },
+        Reopen {
+            items: vec![other, WORK],
+        },
+        Require {
+            id: other,
+            prerequisite: WORK,
+            present: false,
+        },
+    ] {
+        let cursor = r.store.head().clone();
+        let result = accept(&mut r, action, Id::new_v4())?;
+        let page = r.store.changes_since(&cursor, 1)?.unwrap();
+        if result.commit.is_none() {
+            assert!(page.is_empty());
+        } else {
+            assert_eq!(page.len(), 1);
+            assert_eq!(page[0].0, result.cursor);
+            if let [Change::RemovedRelation(relation)] = page[0].1.as_slice() {
+                detached = Some(relation.id);
+                assert_eq!((relation.source, relation.target), (other, WORK));
+                assert!(expected.iter().any(|(_, changes): &(Cursor, Vec<Change>)| {
+                    changes.contains(&Change::Relation(relation.clone()))
+                }));
+            }
+            expected.extend(page);
+        }
+    }
+    let snapshot = r.state.snapshot(r.store.head().clone());
+    assert_eq!(expected.len(), 9);
+    drop(r);
+    let mut r = open(tmp.path())?;
+    assert_eq!(r.state.snapshot(r.store.head().clone()), snapshot);
+    let item = r.state.item(WORK).unwrap();
+    assert_eq!((item.due, item.block), (Some(due), Some(block)));
+    assert_eq!(snapshot.events.len(), 4);
+    assert_eq!(snapshot.relations.len(), 0);
+    assert_eq!(r.store.changes_since(&base, usize::MAX)?.unwrap(), expected);
+    let mut cursor = base.clone();
+    let mut replay = Vec::new();
+    while cursor != *r.store.head() {
+        let page = r.store.changes_since(&cursor, 2)?.unwrap();
+        assert!((1..=2).contains(&page.len()));
+        cursor = page.last().unwrap().0.clone();
+        replay.extend(page);
+    }
+    assert_eq!(replay, expected);
+    assert!(r.store.changes_since(&cursor, 1)?.unwrap().is_empty());
+    assert!(r.store.changes_since(&base, 0).is_err());
+    for bad in [
+        Cursor {
+            root: Id::new_v4(),
+            ..base.clone()
+        },
+        Cursor {
+            epoch: Id::new_v4(),
+            ..base.clone()
+        },
+        Cursor {
+            seq: cursor.seq + 1,
+            ..base.clone()
+        },
+        Cursor {
+            digest: "00".repeat(32),
+            ..base.clone()
+        },
+        Cursor {
+            digest: "00".repeat(32),
+            ..cursor
+        },
+    ] {
+        assert!(r.store.changes_since(&bad, 2)?.is_none());
+    }
+    let result = accept(
+        &mut r,
+        Add {
+            id: detached.unwrap(),
+            home: base.root,
+            title: "ambiguous".into(),
+            requires: vec![],
+        },
+        Id::new_v4(),
+    );
+    assert!(result.is_err());
+    Ok(())
+}
+
+#[test]
+fn cursor_catch_up_distinguishes_invalid_anchors_from_broken_history() -> Result<()> {
+    for mutation in [
+        "UPDATE changes SET payload=x'5b5d' WHERE seq=2",
+        "DELETE FROM changes WHERE seq=2",
+        "DELETE FROM receipts WHERE seq=2",
+        "UPDATE commits SET parent_hash='' WHERE seq=2",
+        "UPDATE commits SET digest=lower(hex(randomblob(32))) WHERE seq=1",
+        "UPDATE receipts SET request_hash=lower(hex(randomblob(32))) WHERE seq=2",
+    ] {
+        let tmp = seeded()?;
+        let mut r = open(tmp.path())?;
+        let base = r.store.head().clone();
+        accept(&mut r, Action::Done { items: vec![WORK] }, REQUEST)?;
+        // Write via the same connection to bypass data_version, isolating the
+        // page reader's own checks from the independent ownership guard.
+        r.store.db.execute_batch(mutation)?;
+        assert!(r.store.changes_since(&base, 1).is_err(), "{mutation}");
+        drop(r);
+        assert!(open(tmp.path()).is_err(), "{mutation}");
+    }
+    Ok(())
+}
+
+#[test]
+fn change_byte_limits_accept_exact_fits_and_never_split_a_commit() -> Result<()> {
+    let contract: serde_json::Value = serde_json::from_str(include_str!("contract.json"))?;
+    assert_eq!(contract["limits"]["change_batch_bytes"], CHANGE_BATCH_BYTES);
+    assert_eq!(contract["limits"]["change_page_bytes"], CHANGE_PAGE_BYTES);
+
+    let tmp = seeded()?;
+    let mut r = open(tmp.path())?;
+    let base = r.store.head().clone();
+    let done = accept(&mut r, Action::Done { items: vec![WORK] }, Id::new_v4())?;
+    let reopen = accept(&mut r, Action::Reopen { items: vec![WORK] }, Id::new_v4())?;
+    let batches = r.store.changes_since(&base, 2)?.unwrap();
+    let first = &batches[0].1;
+    let second = &batches[1].1;
+    assert_eq!(first.len(), 2);
+    let bytes = serde_json::to_vec(first)?;
+    let size = bytes.len();
+    let total = size + serde_json::to_vec(second)?.len();
+    assert_eq!(history::encode_changes(first, size)?, bytes);
+    assert!(history::encode_changes(first, size - 1).is_err());
+    let page = |cursor: &Cursor, limit| {
+        history::changes_since(&r.store.db, cursor, &reopen.cursor, 2, limit)
+    };
+    assert!(page(&base, size - 1).is_err());
+    assert_eq!(page(&base, size)?.unwrap(), batches[..1]);
+    assert_eq!(page(&base, total - 1)?.unwrap(), batches[..1]);
+    assert_eq!(page(&done.cursor, total - size)?.unwrap(), batches[1..]);
+    assert_eq!(page(&base, total)?.unwrap(), batches);
+    Ok(())
+}

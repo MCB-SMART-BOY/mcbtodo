@@ -1,11 +1,3 @@
-# Generic harness
+# Generic
 
-Use this context in an AI client that can read and work in the project checkout. Run verification commands from the workspace root.
-
-For documentation or release work, read `docs/README.md`,
-`docs/licensing.md`, and the registered workflow that matches the task. The
-maintainer identifies this as original software distributed under
-Apache-2.0; check third-party material separately.
-
-Before accepting externally supplied material, read `CONTRIBUTING.md` and use
-`.agents/workflows/contribution.md`.
+在能访问实际工作树的客户端读取这份上下文。提示中的仓库路径从根目录解析，Markdown 链接相对原文件解析。缺少源文件或运行环境时列明无法核实的内容。成功生成说明只证明路由成功。

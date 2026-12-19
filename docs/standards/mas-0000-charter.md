@@ -31,7 +31,7 @@
 | 单纯的微服务编排平台 | 否 |
 | 必须依赖大语言模型的系统 | 否 |
 
-**Todo 是 mcbtodo 的重要原生应用，不是整个内核的定义。** 个人工作管理（Work：Project／Task／WorkUnit／Calendar／Inbox／Focus）是生态中的一等应用，与计算运行时共享同一权能、资源与证据语义，但不拥有资源授予权。
+**Todo 是 mcbtodo 的重要原生应用，不是整个内核的定义。** 个人工作管理（Scope、项目资料、WorkItem、Calendar、Inbox、Focus）是生态中的一等应用，与计算运行时共享同一权能、资源与证据语义，但不拥有资源授予权。
 
 ## 2. 职责边界（五层）
 
@@ -58,11 +58,11 @@
 | `crates/execution`、`crates/plugin`、`crates/agent-codex` | Runtime Executor、Provider 接入与 Agent Provider |
 | `crates/platform` | Platform 适配层 |
 | `crates/storage-sqlite` | 各权威模块的持久化实现 |
-| `crates/client`、`crates/tui`、`crates/gui` | SDK 与官方客户端 |
+| `crates/client`、`crates/tui`、`gui/` | SDK 与官方客户端 |
 | `apps/mcbtodo`、`apps/mcbtodo-daemon`、`apps/mcbtodo-worker` | 统一入口、Runtime Host／Flow Coordinator、受控执行进程 |
 | `xtask` | 符合性与工程工具 |
 
-命名以 [命名规范](../naming.md) 为准（Cargo 包使用 `mcbtodo-` 前缀；可执行文件为 `mcbtodo` 与 `mcbtodo-daemon`）。`mcb` 短别名与 `mcbtodo-core` 等目标 crate 名称属于设计候选，需包名与商标查验后才能采用。
+名称与程序见[命名规范](../naming.md)。`mcb` 和 `mcbtodo` 已共用命令入口。目标层名不自动产生新的 Cargo 包。
 
 ## 3. 权威分立
 
@@ -118,7 +118,7 @@
 2. **历史保留**：编号递增，不覆盖已发布决策；已发生的外部效果不得被重新解释成未发生。
 3. **删除优先**：删除抽象优先于叠加抽象；每个新核心概念必须说明不能由现有语义构造的理由。
 4. **Agent 只提议**：编码 Agent 可以提出变更，但不能以自行编辑文档代替项目所有者批准。
-5. **版本独立**：语义版本、协议版本、包版本、定义 Revision 与执行 ID 相互独立；不兼容旧定义显式拒绝或提供转换（[RBIC-0001](../standards/rbic-0001-terminology.md) §4 规则 6）。
+5. **单一当前契约**。最新 stable Rust 上同步更新实现、消费者和测试。允许打破旧约定。协议、包、定义修订和执行身份各自核对。必要时一次性离线转换用户数据，不保留并行解释器。参见[术语](rbic-0001-terminology.md)。
 6. **用户数据保全**：升级前备份持久化用户数据；快速开发不取消基本数据保全要求。
 7. **标准登记**：RBIC／MAS 编号与状态生命周期由[标准索引](../standards/README.md)维护；理论定义、工程契约与平台机制分别维护，不互相替代。
 
@@ -130,7 +130,7 @@
 | --- | --- | --- |
 | C1 | Kernel 门禁：任何计算计划都经相同权能与资源校验，Provider／Planner／Agent 不能绕过 | RBIC-1000 I3、RBIC-2200 M4 |
 | C2 | 权威分立：逻辑权威边界明确，不因同进程部署而合并 | RBIC-0001 §3.5、§3 |
-| C3 | 用户数据权威：Markdown Vault 是用户可编辑主数据；运行时状态不默默覆盖用户定义 | [存储与同步模型](../storage-and-sync.md) |
+| C3 | 每个 Vault 以根 Scope 统一确认业务变化。Markdown 承载可读内容，已接受修订和工作副本分开管理 | [格式与 Scope](../vault-standard.md) |
 | C4 | 验收凭证据：完成判定以 Evidence 对照验收契约，不以退出码或自报 | RBIC-5000 V6、RBIC-1100 IN3 |
 | C5 | 未知显式：不确定结果保留 OutcomeUnknown，不盲重试、不伪造成功 | RBIC-1000 I6、RBIC-4000 E4 |
 | C6 | 机制最小化：简单计算不承担不必要机制；平台支持等级如实报告 | RBIC-0000 P09、RBIC-2200 §4.4 |

@@ -1,12 +1,14 @@
 # Phase 4 排程产品入口 · #60
 
+> 此为历史记录，文中命令和原始文件对应[当时的目录](https://github.com/MCB-SMART-BOY/mcbtodo/tree/a839eff68a6ab2be8ecad1d21e32675549d347a5/evidence/phase4-scheduling-product)。当前复测见[工程手册](../../docs/engineering.md)。
+
 正式任务 `task_14875a16b2e3`。独立 Orca 工作树从排程领域提交
 `b1a4e1d9303047fa87a02f7e8bdff6c23add1dfd` 开始，其父提交为
 `8518291289b79f4d3c6bf3c532b9f57cc331598a`。所有运行使用合成 Vault 和临时本地 Daemon。
 
 ## 真实入口验证
 
-[`replay.mjs`](replay.mjs) 以 #42 的 `expected.md`、#65 的 `joint-candidate.md`
+[`replay.mjs`](https://github.com/MCB-SMART-BOY/mcbtodo/blob/a839eff68a6ab2be8ecad1d21e32675549d347a5/evidence/phase4-scheduling-product/replay.mjs) 以 #42 的 `expected.md`、#65 的 `joint-candidate.md`
 和 #66 的 `case.json` 与 Vault 输入为基准。每次 CLI 调用都另起进程。脚本按路径与
 SHA-256 对照业务文件，跳过 `.mcbtodo-vault.lock`。
 
@@ -51,4 +53,4 @@ SHA-256 对照业务文件，跳过 `.mcbtodo-vault.lock`。
 2026-11-30 在 Linux AArch64 对 `d68e6074850bd7bd3c2878700c3e29c3809651ba`
 完成验证。`cargo xtask check` 的格式、Clippy 和全工作区门禁退出 0，共 848 项测试通过。
 示例 Vault 校验、真实 CLI 回放和 Linux sandbox smoke 均退出 0。
-每份日志以代码 SHA 和命令开头，以退出码结束。参见 [checks.tsv](checks.tsv) 和 [logs/](logs/)。
+每份日志以代码 SHA 和命令开头，以退出码结束。参见 [checks.tsv](https://github.com/MCB-SMART-BOY/mcbtodo/blob/a839eff68a6ab2be8ecad1d21e32675549d347a5/evidence/phase4-scheduling-product/checks.tsv) 和 [logs/](logs/)。

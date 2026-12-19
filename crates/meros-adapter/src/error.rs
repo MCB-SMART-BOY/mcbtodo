@@ -2,7 +2,7 @@
 
 use std::fmt;
 
-use meros::MerosError;
+use meros::{MerosError, relations::ReconcileError};
 
 /// Stable projection contract diagnostic codes returned by this adapter.
 pub mod codes {
@@ -25,8 +25,6 @@ pub mod codes {
     pub const UNKNOWN_ENTITY: &str = "unknown_entity";
     /// Consumer-local code when one consumer receives a different vault_id.
     pub const VAULT_ID_MISMATCH: &str = "vault_id_mismatch";
-    /// Consumer-local code for state file I/O failures.
-    pub const STATE_IO_ERROR: &str = "state_io_error";
     /// Consumer-local code for an injected mid-build failure.
     pub const INJECTED_BUILD_FAILURE: &str = "injected_build_failure";
 }
@@ -71,6 +69,18 @@ impl std::error::Error for AdapterError {}
 impl From<MerosError> for AdapterError {
     fn from(error: MerosError) -> Self {
         Self::Meros(error)
+    }
+}
+
+impl From<ReconcileError> for AdapterError {
+    fn from(error: ReconcileError) -> Self {
+        match error {
+            ReconcileError::Store(error) => error.into(),
+            ReconcileError::DuplicateTarget(_) => {
+                Self::contract(codes::INVALID_REFERENCE, error.to_string())
+            }
+            _ => Self::contract(codes::MEROS_STORE_ERROR, error.to_string()),
+        }
     }
 }
 

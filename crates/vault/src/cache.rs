@@ -437,8 +437,9 @@ impl Cache {
             timings.reuse_ns += elapsed(start);
         }
         let start = Instant::now();
-        let vault = documents.build(timezone)?;
+        let vault = documents.build(timezone, input.vault_id)?;
         timings.graph_builds += 1;
+        timings.validations += 1;
         timings.validation_ns += elapsed(start);
         if rewrite && !stats.write_failed {
             stats.write_failed = if sparse {

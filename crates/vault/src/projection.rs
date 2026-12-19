@@ -318,6 +318,7 @@ const KIND_INBOX_ENTRY: &str = "mcbtodo.inbox-entry/v1";
 /// the metadata file.
 pub fn read_vault_id(root: &Path) -> Result<String, ProjectionError> {
     let root = canonical_vault_root(root)?;
+    crate::require_markdown(&root).map_err(classify_vault_load_error)?;
     read_vault_id_from(&root)
 }
 
@@ -830,6 +831,7 @@ pub(super) fn verify_read_lock(
     root: &Path,
     lock: Option<&ReadLock>,
 ) -> Result<(), ProjectionError> {
+    crate::require_markdown(root).map_err(classify_vault_load_error)?;
     if lock.is_none() {
         let path = root.join(".mcbtodo-vault.lock");
         match fs::symlink_metadata(&path) {

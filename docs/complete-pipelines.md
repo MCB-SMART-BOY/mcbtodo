@@ -30,6 +30,8 @@ mcb next --ids | mcb show --stdin --summary --json
 
 **下游报错不会撤销上游提交。** `projection_updated=false` 表示已经保存、视图需刷新，应重新查询。退出码 7 表示结果未知，先用 `show` 核实，参见[恢复指南](recovery-daily.md)。
 
+`done` 与 `done --stdin` 共用[可恢复的决议](vault-commit.md)，需要 Unix 目录同步。批量完成不生成单项撤回记录。下方早期实验的单项完成使用独立 SQLite 意图。
+
 ### 批量读取的边界
 
 - `show --stdin` 和 `why --stdin` 每行读取一个 UUID 或精确标题，忽略空行，保留顺序和重复项。空输入成功。标题需唯一且非纯数字。`--json` 每个目标一行 `mcb.daily/v1`。
@@ -70,7 +72,7 @@ Meros Runtime 负责分区所有权、有序提交和共享结果。完成条件
 
 ### 提交与投影
 
-[应用层实验](../crates/application/tests/runtime_workload/completion_stages.rs)使用 2W+5 个工作单元，另有项目和任务。预热图、大纲、日历、`next` 和一个汇合节点的 `why`。每轮依次完成独立前置、重复、倒数第二项、最后一项、汇合节点和分叉节点。除重复外每次只映射一份文档、发布一次，提交后复用编辑结果，无全量扫描和二次解析。新加载的结果与事件顺序在计时外校验。首写包含日志初始化。
+[应用层实验](../crates/application/tests/support/completion_stages.rs)使用 2W+5 个工作单元，另有项目和任务。预热图、大纲、日历、`next` 和一个汇合节点的 `why`。每轮依次完成独立前置、重复、倒数第二项、最后一项、汇合节点和分叉节点。除重复外每次只映射一份文档、发布一次，提交后复用编辑结果，无全量扫描和二次解析。新加载的结果与事件顺序在计时外校验。首写包含日志初始化。
 
 受管理写入的中位耗时如下，单位为微秒。左侧为对照，右侧为图和 CLI 优化版。
 
@@ -173,7 +175,7 @@ W 为 2,048 时拆开看，单位仍为微秒。写入包含写前核对、日�
 ```bash
 set -eo pipefail
 export CARGO_TARGET_DIR="$(mktemp -d)"
-cargo test --locked --release -p mcbtodo-application --test runtime_workload width_matrix -- --ignored --nocapture | grep '^{' > stages.jsonl
+cargo xtask bench completion > stages.jsonl
 cargo build --locked --release -p mcbtodo-daemon --bin mcbtodo-daemon -p mcbtodo --bin mcb --example complete_pipelines
 bin="$CARGO_TARGET_DIR/release"
 "$bin/examples/complete_pipelines" "$bin/mcbtodo-daemon" "$bin/mcb" 32,256,1024,2048 5 > pipelines.jsonl

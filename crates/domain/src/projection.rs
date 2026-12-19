@@ -43,6 +43,17 @@ impl Occurrence {
             Self::Deadline(deadline) => deadline.on_day(day, zone),
         }
     }
+
+    /// Shared by direct projection and narrower reads of an expanded window.
+    pub fn in_range(self, dates: DateSpan, zone: Tz) -> bool {
+        match self {
+            Self::Span(Span::DateSpan(span)) => span.overlaps(dates),
+            Self::Span(Span::DateTimeSpan(span)) => span.overlaps_dates(dates, zone),
+            Self::Deadline(deadline) => deadline
+                .local_date(zone)
+                .is_some_and(|day| dates.contains(day)),
+        }
+    }
 }
 
 #[derive(Debug, Serialize)]
@@ -161,13 +172,7 @@ impl<'a> CalendarEntry<'a> {
     }
 
     pub fn in_range(&self, dates: DateSpan, zone: Tz) -> bool {
-        match self.occurrence {
-            Occurrence::Span(Span::DateSpan(span)) => span.overlaps(dates),
-            Occurrence::Span(Span::DateTimeSpan(span)) => span.overlaps_dates(dates, zone),
-            Occurrence::Deadline(deadline) => deadline
-                .local_date(zone)
-                .is_some_and(|day| dates.contains(day)),
-        }
+        self.occurrence.in_range(dates, zone)
     }
 }
 

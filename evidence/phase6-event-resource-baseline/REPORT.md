@@ -1,6 +1,8 @@
 # Phase 6 事件重放与资源调度基线
 
-Orca #45。固定 Runtime SHA `857c7993e28795c1f5d449c624d68e070dcc7355`。2026-11-25（UTC+08:00）在本机 Linux aarch64 定向执行，**45 个测试通过，19 条 Cargo 命令及脚本退出码均为 `0`**。[命令与退出码](run-20261125T211538-26g55M/exit-codes.tsv) · 环境（原始路径，当前检出不含该文件）`run-20261125T211538-26g55M/environment.txt` · [原始日志](run-20261125T211538-26g55M/logs/)
+> 此为历史记录，文中命令和原始文件对应[当时的目录](https://github.com/MCB-SMART-BOY/mcbtodo/tree/a839eff68a6ab2be8ecad1d21e32675549d347a5/evidence/phase6-event-resource-baseline)。当前复测见[工程手册](../../docs/engineering.md)。
+
+Orca #45。固定 Runtime SHA `857c7993e28795c1f5d449c624d68e070dcc7355`。2026-11-25（UTC+08:00）在本机 Linux aarch64 定向执行，**45 个测试通过，19 条 Cargo 命令及脚本退出码均为 `0`**。[命令与退出码](https://github.com/MCB-SMART-BOY/mcbtodo/blob/a839eff68a6ab2be8ecad1d21e32675549d347a5/evidence/phase6-event-resource-baseline/run-20261125T211538-26g55M/exit-codes.tsv) · 环境（原始路径，当前检出不含该文件）`run-20261125T211538-26g55M/environment.txt` · [原始日志](run-20261125T211538-26g55M/logs/)
 
 ## 路线图对照
 
@@ -29,13 +31,13 @@ Orca #45。固定 Runtime SHA `857c7993e28795c1f5d449c624d68e070dcc7355`。2026-
 
 ## 实测断言
 
-表中测试名省略了 Rust 模块前缀。每组标题链接原始日志，完整测试路径可在日志的 `test … ok` 行查看。该组 Cargo 命令和退出码可按同名 `id` 查阅。[命令与退出码](run-20261125T211538-26g55M/exit-codes.tsv)
+表中测试名省略了 Rust 模块前缀。每组标题链接原始日志，完整测试路径可在日志的 `test … ok` 行查看。该组 Cargo 命令和退出码可按同名 `id` 查阅。[命令与退出码](https://github.com/MCB-SMART-BOY/mcbtodo/blob/a839eff68a6ab2be8ecad1d21e32675549d347a5/evidence/phase6-event-resource-baseline/run-20261125T211538-26g55M/exit-codes.tsv)
 
 ### 事件与历史
 
 | 日志 ID（退出码） | 测试 | 实测范围 |
 | --- | --- | --- |
-| [event-triggers](run-20261125T211538-26g55M/logs/event-triggers.log)（0） | `cutoff_and_matching_survive_retry_and_offline_completion` | 注册前的完成及其他 WorkUnit 跳过，停机期间匹配完成在重启后生成一个 run，绑定规则和 revision、来源 UUID 正确，cursor 到 3，重启后 run 数仍为 1。重试旧注册保留 cutoff，晚注册跳过其 watermark 前历史。 |
+| [event-triggers](https://github.com/MCB-SMART-BOY/mcbtodo/blob/a839eff68a6ab2be8ecad1d21e32675549d347a5/evidence/phase6-event-resource-baseline/run-20261125T211538-26g55M/logs/event-triggers.log)（0） | `cutoff_and_matching_survive_retry_and_offline_completion` | 注册前的完成及其他 WorkUnit 跳过，停机期间匹配完成在重启后生成一个 run，绑定规则和 revision、来源 UUID 正确，cursor 到 3，重启后 run 数仍为 1。重试旧注册保留 cutoff，晚注册跳过其 watermark 前历史。 |
 | 同组 | `markdown_and_evidence_only_changes_do_not_queue_runs` | 直接写完成状态并补证据不记录事件，后续无关事件使 cursor 到 1，run 数 0。 |
 | 同组 | `imported_completion_does_not_queue_a_run_or_hide_later_local_completions` | 导入历史保留原 UUID 和空来源，随后本地匹配完成使 cursor 到 2，唯一 run 来源是第二条。 |
 | 同组 | `disable_during_page_read_keeps_queued_runs_and_blocks_new_deliveries` | 禁用后提交已读旧页只留下先前已排队 run，活跃 cursor 为 `None`。 |
@@ -45,36 +47,36 @@ Orca #45。固定 Runtime SHA `857c7993e28795c1f5d449c624d68e070dcc7355`。2026-
 | 同组 | `journal_read_failure_preserves_cursor_and_retries` | journal 路径暂换为目录，读失败期间 cursor 0 且无 run，恢复文件后 cursor 1、一个 run。 |
 | 同组 | `injected_completion_store_uses_the_registered_cutoff` | 注入 journal watermark 41，读后到 42，一个 run 绑定给定事件和规则，Vault journal 为空。 |
 | 同组 | `busy_registration_can_retry_without_a_partial_rule` | 持 Vault 锁时返回 `Conflict` 且无部分规则，解锁后同 ID 注册成功。 |
-| [event-poll-retry](run-20261125T211538-26g55M/logs/event-poll-retry.log)（0） | `delivery_failure_retries_from_the_durable_cursor` | 注入消费 Store 投递失败，退避后以持久 cursor 重读原页，随后推进。 |
-| [vault-page](run-20261125T211538-26g55M/logs/vault-page.log)（0） | `completion_page_reconciles_a_pending_publication` | 读页处理已发布但未提交的 intent，返回原事件。 |
+| [event-poll-retry](https://github.com/MCB-SMART-BOY/mcbtodo/blob/a839eff68a6ab2be8ecad1d21e32675549d347a5/evidence/phase6-event-resource-baseline/run-20261125T211538-26g55M/logs/event-poll-retry.log)（0） | `delivery_failure_retries_from_the_durable_cursor` | 注入消费 Store 投递失败，退避后以持久 cursor 重读原页，随后推进。 |
+| [vault-page](https://github.com/MCB-SMART-BOY/mcbtodo/blob/a839eff68a6ab2be8ecad1d21e32675549d347a5/evidence/phase6-event-resource-baseline/run-20261125T211538-26g55M/logs/vault-page.log)（0） | `completion_page_reconciles_a_pending_publication` | 读页处理已发布但未提交的 intent，返回原事件。 |
 | 同组 | `completion_pages_are_bounded_and_resume_after_an_exclusive_cursor` | 64 条上限，下一页从排他 cursor 续读，末页之后为空。 |
-| [vault-reconcile](run-20261125T211538-26g55M/logs/vault-reconcile.log)（0） | `recovery_discards_intent_before_markdown_publication` | Markdown 仍为旧版本时清掉 intent。 |
+| [vault-reconcile](https://github.com/MCB-SMART-BOY/mcbtodo/blob/a839eff68a6ab2be8ecad1d21e32675549d347a5/evidence/phase6-event-resource-baseline/run-20261125T211538-26g55M/logs/vault-reconcile.log)（0） | `recovery_discards_intent_before_markdown_publication` | Markdown 仍为旧版本时清掉 intent。 |
 | 同组 | `recovery_commits_the_original_event_after_markdown_publication` | Markdown 已发布时提交原 UUID。 |
 | 同组 | `recovery_retains_an_ambiguous_event_and_preserves_the_human_edit` | 摘要出现第三种版本时保留人工编辑与 pending intent 并报冲突。 |
-| [vault-hot-journal](run-20261125T211538-26g55M/logs/vault-hot-journal.log)（0） | `completion_snapshot_recovers_a_hot_journal_on_a_disposable_copy` | 合成已刷盘的未提交 SQLite DB/rollback 文件对，在一次性副本上恢复并验证暂存完成。 |
-| [vault-v1](run-20261125T211538-26g55M/logs/vault-v1.log)（0） | `version_one_pending_completion_migrates_without_assigning_an_origin` | v1 pending 升 v3，保留事件内容、sequence 1、observed revision 及本地投递资格，不补来源。 |
-| [vault-v2](run-20261125T211538-26g55M/logs/vault-v2.log)（0） | `version_two_journal_retains_origin_and_workflow_delivery` | v2 pending 保留来源与 workflow 投递。 |
-| [cli-export](run-20261125T211538-26g55M/logs/cli-export.log)（0） | `vault_commands_create_and_schedule_work_with_dependency_checks` | 创建项目/Task/WorkUnit、错误时区偏移拒绝且文件未变、按依赖完成。合计仅两条合法完成事件，覆盖普通 JSONL、分页与逻辑 envelope、UUID/设备 ID/observed revision 和非法 cursor。 |
-| [cli-import](run-20261125T211538-26g55M/logs/cli-import.log)（0） | `logical_completion_import_retries_a_partial_file_and_preserves_identity` | 第二行坏 key 不撤销第一行。来源 sequence 456 导入为本地 1，原 envelope 和 Markdown 字节保留。重送只计 already recorded，老 UUID 改 `created_at` 报冲突，历史保持原样。 |
+| [vault-hot-journal](https://github.com/MCB-SMART-BOY/mcbtodo/blob/a839eff68a6ab2be8ecad1d21e32675549d347a5/evidence/phase6-event-resource-baseline/run-20261125T211538-26g55M/logs/vault-hot-journal.log)（0） | `completion_snapshot_recovers_a_hot_journal_on_a_disposable_copy` | 合成已刷盘的未提交 SQLite DB/rollback 文件对，在一次性副本上恢复并验证暂存完成。 |
+| [vault-v1](https://github.com/MCB-SMART-BOY/mcbtodo/blob/a839eff68a6ab2be8ecad1d21e32675549d347a5/evidence/phase6-event-resource-baseline/run-20261125T211538-26g55M/logs/vault-v1.log)（0） | `version_one_pending_completion_migrates_without_assigning_an_origin` | v1 pending 升 v3，保留事件内容、sequence 1、observed revision 及本地投递资格，不补来源。 |
+| [vault-v2](https://github.com/MCB-SMART-BOY/mcbtodo/blob/a839eff68a6ab2be8ecad1d21e32675549d347a5/evidence/phase6-event-resource-baseline/run-20261125T211538-26g55M/logs/vault-v2.log)（0） | `version_two_journal_retains_origin_and_workflow_delivery` | v2 pending 保留来源与 workflow 投递。 |
+| [cli-export](https://github.com/MCB-SMART-BOY/mcbtodo/blob/a839eff68a6ab2be8ecad1d21e32675549d347a5/evidence/phase6-event-resource-baseline/run-20261125T211538-26g55M/logs/cli-export.log)（0） | `vault_commands_create_and_schedule_work_with_dependency_checks` | 创建项目/Task/WorkUnit、错误时区偏移拒绝且文件未变、按依赖完成。合计仅两条合法完成事件，覆盖普通 JSONL、分页与逻辑 envelope、UUID/设备 ID/observed revision 和非法 cursor。 |
+| [cli-import](https://github.com/MCB-SMART-BOY/mcbtodo/blob/a839eff68a6ab2be8ecad1d21e32675549d347a5/evidence/phase6-event-resource-baseline/run-20261125T211538-26g55M/logs/cli-import.log)（0） | `logical_completion_import_retries_a_partial_file_and_preserves_identity` | 第二行坏 key 不撤销第一行。来源 sequence 456 导入为本地 1，原 envelope 和 Markdown 字节保留。重送只计 already recorded，老 UUID 改 `created_at` 报冲突，历史保持原样。 |
 
 ### 调度、审批与执行恢复
 
 | 日志 ID（退出码） | 测试 | 实测范围 |
 | --- | --- | --- |
-| [scheduler](run-20261125T211538-26g55M/logs/scheduler.log)（0） | `full_slot_admits_only_host_across_pages_and_poll_release_admits_one_worker` | 单槽从 Starting 进 Active，两页前置 Worker 等候项不阻塞 Approval 到 `Waiting`。等候 Agent/Script 无 claim 或扣费。释放后有序推进，Agent 仅 claim 一次。重开保留审批和账本。 |
+| [scheduler](https://github.com/MCB-SMART-BOY/mcbtodo/blob/a839eff68a6ab2be8ecad1d21e32675549d347a5/evidence/phase6-event-resource-baseline/run-20261125T211538-26g55M/logs/scheduler.log)（0） | `full_slot_admits_only_host_across_pages_and_poll_release_admits_one_worker` | 单槽从 Starting 进 Active，两页前置 Worker 等候项不阻塞 Approval 到 `Waiting`。等候 Agent/Script 无 claim 或扣费。释放后有序推进，Agent 仅 claim 一次。重开保留审批和账本。 |
 | 同组 | `script_and_agent_keep_their_turn_across_host_backlog_and_saturated_turns` | 76 个老 Host 项，新老 Host 持续进入，交替满槽时 Script、Agent 各保有轮次。 |
 | 同组 | `injected_clock_drives_due_boundary_and_recovery_keeps_clock_occurrence_unique` | due 前 1ms 无 run，`RunOnce` 在越过两个周期后只产生一次补跑和当期 run。重开 ID 不变，两条均等待审批、无 step。 |
-| [sqlite-clock-rollback](run-20261125T211538-26g55M/logs/sqlite-clock-rollback.log)（0） | `clock_delivery_rolls_back_a_partial_batch_and_retries_after_restart` | 第二个 occurrence 写入失败使批次 rollback，0 run、排程未变。重开重投恰好 3 个 occurrence，`missed_occurrences=2`，`next_at` 为下一周期。 |
-| [approval](run-20261125T211538-26g55M/logs/approval.log)（0） | `approval_survives_restart_and_rejection_produces_a_report` | 重开保持 Waiting，拒绝错节点与重复决定。有效拒绝路径完成且有 8 字节报告 `Declined`，另一分支跳过。 |
-| [stuck-worker](run-20261125T211538-26g55M/logs/stuck-worker.log)（0） | `script_worker_that_ignores_cancel_loses_its_execution_slot_without_replay` | 本地假 Worker 忽略取消仍被回收，查 `/proc` 确认进程清除。审批在占槽期间成功进入 Waiting，Worker run 变 Unknown 且重开不重跑。 |
-| [deadline-fence](run-20261125T211538-26g55M/logs/deadline-fence.log)（0） | `expired_script_result_is_fenced_at_commit` | 在提交处给过期 Script 成功结果，转 Unknown，无 step 历史。 |
-| [result-rollback](run-20261125T211538-26g55M/logs/result-rollback.log)（0） | `result_commit_failure_becomes_unknown_without_replay_after_restart` | SQLite 拒写 step 后 run Unknown、attempt invalidated、无历史，重开不再起 Worker。 |
-| [sqlite-full-binding](run-20261125T211538-26g55M/logs/sqlite-full-binding.log)（0） | `worker_attempts_are_started_once_and_fenced_by_their_full_binding` | Start、结果提交不可重复，错误绑定及旧 attempt 不提交，单个有效结果持久化。 |
-| [sqlite-restart-epoch](run-20261125T211538-26g55M/logs/sqlite-restart-epoch.log)（0） | `worker_attempt_epochs_increase_and_restart_invalidates_uncertain_work` | 后续节点 claim epoch 递增，重开使未决 attempt 失效并拒绝迟到结果。 |
+| [sqlite-clock-rollback](https://github.com/MCB-SMART-BOY/mcbtodo/blob/a839eff68a6ab2be8ecad1d21e32675549d347a5/evidence/phase6-event-resource-baseline/run-20261125T211538-26g55M/logs/sqlite-clock-rollback.log)（0） | `clock_delivery_rolls_back_a_partial_batch_and_retries_after_restart` | 第二个 occurrence 写入失败使批次 rollback，0 run、排程未变。重开重投恰好 3 个 occurrence，`missed_occurrences=2`，`next_at` 为下一周期。 |
+| [approval](https://github.com/MCB-SMART-BOY/mcbtodo/blob/a839eff68a6ab2be8ecad1d21e32675549d347a5/evidence/phase6-event-resource-baseline/run-20261125T211538-26g55M/logs/approval.log)（0） | `approval_survives_restart_and_rejection_produces_a_report` | 重开保持 Waiting，拒绝错节点与重复决定。有效拒绝路径完成且有 8 字节报告 `Declined`，另一分支跳过。 |
+| [stuck-worker](https://github.com/MCB-SMART-BOY/mcbtodo/blob/a839eff68a6ab2be8ecad1d21e32675549d347a5/evidence/phase6-event-resource-baseline/run-20261125T211538-26g55M/logs/stuck-worker.log)（0） | `script_worker_that_ignores_cancel_loses_its_execution_slot_without_replay` | 本地假 Worker 忽略取消仍被回收，查 `/proc` 确认进程清除。审批在占槽期间成功进入 Waiting，Worker run 变 Unknown 且重开不重跑。 |
+| [deadline-fence](https://github.com/MCB-SMART-BOY/mcbtodo/blob/a839eff68a6ab2be8ecad1d21e32675549d347a5/evidence/phase6-event-resource-baseline/run-20261125T211538-26g55M/logs/deadline-fence.log)（0） | `expired_script_result_is_fenced_at_commit` | 在提交处给过期 Script 成功结果，转 Unknown，无 step 历史。 |
+| [result-rollback](https://github.com/MCB-SMART-BOY/mcbtodo/blob/a839eff68a6ab2be8ecad1d21e32675549d347a5/evidence/phase6-event-resource-baseline/run-20261125T211538-26g55M/logs/result-rollback.log)（0） | `result_commit_failure_becomes_unknown_without_replay_after_restart` | SQLite 拒写 step 后 run Unknown、attempt invalidated、无历史，重开不再起 Worker。 |
+| [sqlite-full-binding](https://github.com/MCB-SMART-BOY/mcbtodo/blob/a839eff68a6ab2be8ecad1d21e32675549d347a5/evidence/phase6-event-resource-baseline/run-20261125T211538-26g55M/logs/sqlite-full-binding.log)（0） | `worker_attempts_are_started_once_and_fenced_by_their_full_binding` | Start、结果提交不可重复，错误绑定及旧 attempt 不提交，单个有效结果持久化。 |
+| [sqlite-restart-epoch](https://github.com/MCB-SMART-BOY/mcbtodo/blob/a839eff68a6ab2be8ecad1d21e32675549d347a5/evidence/phase6-event-resource-baseline/run-20261125T211538-26g55M/logs/sqlite-restart-epoch.log)（0） | `worker_attempt_epochs_increase_and_restart_invalidates_uncertain_work` | 后续节点 claim epoch 递增，重开使未决 attempt 失效并拒绝迟到结果。 |
 
 ### Agent 预算与容量
 
-以下 14 项的 Cargo 命令退出 `0`。测试使用临时目录下的本地假 Agent adapter。 [agent-budget.log](run-20261125T211538-26g55M/logs/agent-budget.log)
+以下 14 项的 Cargo 命令退出 `0`。测试使用临时目录下的本地假 Agent adapter。 [agent-budget.log](https://github.com/MCB-SMART-BOY/mcbtodo/blob/a839eff68a6ab2be8ecad1d21e32675549d347a5/evidence/phase6-event-resource-baseline/run-20261125T211538-26g55M/logs/agent-budget.log)
 
 | 测试 | 实测范围 |
 | --- | --- |
@@ -105,7 +107,7 @@ bash evidence/phase6-event-resource-baseline/run-baseline.sh
 
 | 轮次 | 脚本退出码 | 记录 |
 | --- | --- | --- |
-| 2026-11-25 21:13（UTC+08:00） | 127 | 初版漏构建 `mcbtodo-worker`。Agent 组退出 101，3 通过、11 失败，日志含 Worker 缺失、连接等待失败和一处耗时断言。运行中的 Bash 在脚本同时补行时读到了截断命令并结束。保留已完成命令和终端退出记录。 [退出码](run-20261125T211309-c7U98E/exit-codes.tsv) · [原始 Agent 日志](run-20261125T211309-c7U98E/logs/agent-budget.log) · [脚本退出记录](run-20261125T211309-c7U98E/script-exit.txt) |
-| 2026-11-25 21:15（UTC+08:00） | 0 | 增加定向 Worker 构建并在保存脚本后运行，Agent 组 14/14，19 条命令合计 45 项全过。 [退出码](run-20261125T211538-26g55M/exit-codes.tsv) · [脚本退出记录](run-20261125T211538-26g55M/script-exit.txt) |
+| 2026-11-25 21:13（UTC+08:00） | 127 | 初版漏构建 `mcbtodo-worker`。Agent 组退出 101，3 通过、11 失败，日志含 Worker 缺失、连接等待失败和一处耗时断言。运行中的 Bash 在脚本同时补行时读到了截断命令并结束。保留已完成命令和终端退出记录。 [退出码](https://github.com/MCB-SMART-BOY/mcbtodo/blob/a839eff68a6ab2be8ecad1d21e32675549d347a5/evidence/phase6-event-resource-baseline/run-20261125T211309-c7U98E/exit-codes.tsv) · [原始 Agent 日志](https://github.com/MCB-SMART-BOY/mcbtodo/blob/a839eff68a6ab2be8ecad1d21e32675549d347a5/evidence/phase6-event-resource-baseline/run-20261125T211309-c7U98E/logs/agent-budget.log) · [脚本退出记录](https://github.com/MCB-SMART-BOY/mcbtodo/blob/a839eff68a6ab2be8ecad1d21e32675549d347a5/evidence/phase6-event-resource-baseline/run-20261125T211309-c7U98E/script-exit.txt) |
+| 2026-11-25 21:15（UTC+08:00） | 0 | 增加定向 Worker 构建并在保存脚本后运行，Agent 组 14/14，19 条命令合计 45 项全过。 [退出码](https://github.com/MCB-SMART-BOY/mcbtodo/blob/a839eff68a6ab2be8ecad1d21e32675549d347a5/evidence/phase6-event-resource-baseline/run-20261125T211538-26g55M/exit-codes.tsv) · [脚本退出记录](https://github.com/MCB-SMART-BOY/mcbtodo/blob/a839eff68a6ab2be8ecad1d21e32675549d347a5/evidence/phase6-event-resource-baseline/run-20261125T211538-26g55M/script-exit.txt) |
 
 旧完成触发的实测覆盖 SQLite `ABORT` 后重开、已提交状态重开及不同本地 sequence 重送。独立进程强杀、提交后未 ack、持久业务效果去重和跨介质恢复在候选中各自设验收点。历史数据保留与旧 fail-closed 语义可按实测表复查。通用事件、订阅、事件环、可续约 lease、通用 Wait、跨资源公平性和统一预算由下游候选验证。 [下游验收样本](ACCEPTANCE.md)

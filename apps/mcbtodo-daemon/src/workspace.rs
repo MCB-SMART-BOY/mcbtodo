@@ -1,0 +1,221 @@
+//! Serve one pinned root through the existing user endpoint. Only the Meros
+//! owner touches SQLite. A stalled reader or writer occupies one I/O slot.
+use crate::endpoint::Endpoint;
+use anyhow::{Context, Result};
+use mcbtodo_application::workspace::{Workspace, serve};
+use mcbtodo_domain::workspace::access::Caller;
+use mcbtodo_domain::workspace::service::{Command, Reply};
+use mcbtodo_platform::{WorkspacePaths, local_transport::UnixSocketConnection};
+use mcbtodo_ports::transport::{LocalConnection, LocalPeer};
+use mcbtodo_protocol::{
+    ProtocolError,
+    workspace::{read_authorized, secret, write_result},
+};
+use rustix::net::{Shutdown, shutdown};
+use std::{
+    io,
+    os::unix::net::{UnixListener, UnixStream},
+    path::Path,
+    sync::atomic::{AtomicBool, Ordering},
+    thread,
+    time::{Duration, Instant},
+};
+
+// Bound memory for resource bodies and large snapshots. The kernel backlog
+// absorbs short connection bursts, including parallel clients of one root.
+const CLIENTS: usize = 4;
+const TRANSFER: Duration = Duration::from_secs(10);
+
+pub fn run(paths: &WorkspacePaths, root: &Path) -> Result<()> {
+    let root = root.canonicalize().context("resolving workspace root")?;
+    paths.prepare_state()?;
+    let key = secret();
+    let endpoint = Endpoint::bind_after(
+        &paths.state_dir(),
+        &paths.socket_path(),
+        &paths.daemon_lock_path(),
+        || paths.write_state_file(&paths.socket_path().with_extension("owner"), key.as_bytes()),
+    )?;
+    let listener = &endpoint.listener;
+    listener.set_nonblocking(false)?;
+    let workspace = Workspace::open(&root)?;
+    let identity = (workspace.head().root, workspace.head().epoch);
+    let owner = serve(workspace, 64)?;
+    let dispatch = |caller, command| -> Result<_> {
+        // A lost owner's response must close the connection, never send a
+        // false rejection. No replacement owner is started in this process.
+        let (reply, uncertain) = owner
+            .submit(move |resident| -> Result<_> {
+                // A queued client must not start after an earlier commit
+                // lost its decision, even before the I/O pool has stopped.
+                anyhow::ensure!(!resident.uncertain(), "workspace requires recovery");
+                let reply = resident.handle_as(caller, command);
+                Ok((reply, resident.uncertain()))
+            })?
+            .wait()??;
+        decision(reply, uncertain)
+    };
+    let run = serve_clients(listener, &root, identity, &key, dispatch);
+    owner.shutdown()?;
+    run
+}
+
+// An inner error is a known rejection. An outer error stops all clients
+// without producing a rejection frame or trying the command a second time.
+fn decision(reply: Result<Reply>, uncertain: bool) -> Result<Result<Reply, String>> {
+    if uncertain {
+        return Err(reply
+            .err()
+            .unwrap_or_else(|| anyhow::anyhow!("unknown commit outcome")));
+    }
+    Ok(reply.map_err(|e| format!("{e:#}")))
+}
+
+fn serve_clients(
+    listener: &UnixListener,
+    root: &Path,
+    identity: (mcbtodo_domain::Id, mcbtodo_domain::Id),
+    key: &str,
+    dispatch: impl Fn(Caller, Command) -> Result<Result<Reply, String>> + Sync,
+) -> Result<()> {
+    let cancel = AtomicBool::new(false);
+    thread::scope(|scope| -> Result<()> {
+        let _startup = Stop(listener, &cancel);
+        let mut workers = Vec::new();
+        for _ in 0..CLIENTS {
+            let worker = thread::Builder::new().name("mcbtodo-ipc".into());
+            workers.push(worker.spawn_scoped(scope, || -> Result<()> {
+                let _stop = Stop(listener, &cancel);
+                while !cancel.load(Ordering::Acquire) {
+                    let socket = match listener.accept() {
+                        Ok((socket, _)) => socket,
+                        Err(_) if cancel.load(Ordering::Acquire) => break,
+                        Err(e)
+                            if matches!(
+                                e.kind(),
+                                io::ErrorKind::Interrupted | io::ErrorKind::ConnectionAborted
+                            ) =>
+                        {
+                            continue;
+                        }
+                        Err(e) => return Err(e).context("accepting workspace connection"),
+                    };
+                    exchange(socket, root, identity, key, &dispatch, &cancel)?;
+                }
+                Ok(())
+            })?);
+        }
+        for worker in workers {
+            worker
+                .join()
+                .map_err(|_| anyhow::anyhow!("workspace I/O thread panicked"))??;
+        }
+        Ok(())
+    })
+}
+
+// One fatal owner or listener failure wakes every blocking accept, including
+// when a sibling panics or the I/O pool cannot be fully started.
+struct Stop<'a>(&'a UnixListener, &'a AtomicBool);
+impl Drop for Stop<'_> {
+    fn drop(&mut self) {
+        self.1.store(true, Ordering::Release);
+        let _ = shutdown(self.0, Shutdown::Both);
+    }
+}
+
+fn exchange(
+    socket: UnixStream,
+    root: &Path,
+    identity: (mcbtodo_domain::Id, mcbtodo_domain::Id),
+    key: &str,
+    dispatch: &impl Fn(Caller, Command) -> Result<Result<Reply, String>>,
+    cancel: &AtomicBool,
+) -> Result<()> {
+    let Ok(mut stream) =
+        UnixSocketConnection::from_accepted(socket, Instant::now() + TRANSFER, cancel)
+    else {
+        return Ok(());
+    };
+    if stream.peer() != LocalPeer::SameUser {
+        return Ok(());
+    }
+    let result = match read_authorized(&mut stream, root, identity, key) {
+        Ok((caller, command)) => dispatch(caller, command)?,
+        Err(ProtocolError::Io(_)) => return Ok(()),
+        Err(error) => Err(error.to_string()),
+    };
+    stream.set_deadline(Instant::now() + TRANSFER);
+    if let Err(e) = write_result(&mut stream, result) {
+        eprintln!("mcbtodo-daemon: sending workspace result: {e}");
+    }
+    Ok(())
+}
+
+#[test]
+fn uncertain_write_closes_the_whole_service_and_returns_no_rejection_frame() -> Result<()> {
+    use mcbtodo_domain::{
+        Id,
+        workspace::{Action, Request},
+    };
+    use mcbtodo_protocol::workspace::request;
+
+    let tmp = tempfile::tempdir()?;
+    let root = tmp.path().join("root");
+    let socket = tmp.path().join("daemon.sock");
+    let listener = UnixListener::bind(&socket)?;
+    let key = secret();
+    let file = tempfile::NamedTempFile::new_in(tmp.path())?;
+    std::fs::write(file.path(), &key)?;
+    file.persist(socket.with_extension("owner"))?;
+    let ws = Workspace::create(&root, "Trial")?;
+    let base = ws.head().clone();
+    let request_id = Id::new_v4();
+    let apply = Command::Apply(Request {
+        base: base.clone(),
+        request_id,
+        actions: vec![Action::Add {
+            id: Id::new_v4(),
+            home: base.root,
+            title: "Draft".into(),
+            requires: vec![],
+        }],
+    });
+    let owner = serve(ws, 64)?;
+    // A second client is mid-frame. It must be woken on owner failure.
+    let _idle = UnixStream::connect(&socket)?;
+    thread::scope(|scope| -> Result<()> {
+        let client = scope.spawn(|| request(&socket, &root, apply.clone()));
+        let failed = serve_clients(
+            &listener,
+            &root,
+            (base.root, base.epoch),
+            &key,
+            |_, command| {
+                // Exercise the ambiguous side of a real durable decision, after
+                // SQLite accepts it but before sending any acknowledgment.
+                let reply = owner.execute(move |r| r.handle(command))?;
+                decision(reply, true)
+            },
+        );
+        assert!(
+            failed
+                .unwrap_err()
+                .to_string()
+                .contains("unknown commit outcome")
+        );
+        assert!(
+            matches!(client.join().unwrap(),Err(ProtocolError::OutcomeUnknown(msg)) if msg.contains(&request_id.to_string()))
+        );
+        Ok(())
+    })?;
+    owner.shutdown()?;
+    let mut ws = Workspace::open(&root)?;
+    let receipt = ws.receipt(request_id)?.unwrap();
+    let Command::Apply(retry) = apply else {
+        unreachable!()
+    };
+    assert_eq!(ws.submit(&retry)?, receipt);
+    assert_eq!(ws.head().seq, 1);
+    Ok(())
+}

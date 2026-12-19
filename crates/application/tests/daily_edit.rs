@@ -506,3 +506,46 @@ fn restart_undo_proof_prevents_switching_the_restore_target_and_external_writes_
     assert_eq!(external, fs::read_to_string(file)?);
     Ok(())
 }
+
+#[test]
+fn timezone_change_moves_a_fixed_block_across_midnight_without_editing_its_file() -> Result<()> {
+    let d = Day::new()?;
+    let added = d.edit(add("Midnight", &[]))?;
+    let scheduled = d.at(&added, None, "00:15", "00:45", false)?;
+    let original = d.vault()?.revision(added.id).unwrap().clone();
+    let agenda = |zone, day: &str| -> Result<Vec<Id>> {
+        let date = day.parse()?;
+        let query = DailyRequest {
+            query: DailyQuery::Today { date: Some(date) },
+            offset: 0,
+            limit: 10,
+            version: None,
+        };
+        let result = d
+            .service
+            .submit_daily(d.root(), zone, CaptureMode::Verify, query, None, None)?
+            .wait()??;
+        let DailyResult::Today {
+            date: returned,
+            items,
+        } = result.page?.data
+        else {
+            unreachable!()
+        };
+        assert_eq!(returned, date);
+        Ok(items.into_iter().map(|item| item.id).collect())
+    };
+    let utc = chrono_tz::UTC;
+    for (zone, day, expected) in [
+        (Shanghai, "2026-12-18", vec![added.id]),
+        (utc, "2026-12-18", vec![]),
+        (utc, "2026-12-17", vec![added.id]),
+        (Shanghai, "2026-12-17", vec![]),
+        (Shanghai, "2026-12-18", vec![added.id]),
+    ] {
+        assert_eq!(agenda(zone, day)?, expected, "{zone} {day}");
+    }
+    assert_eq!(scheduled.revision, original.digest());
+    assert_eq!(*d.vault()?.revision(added.id).unwrap(), original);
+    Ok(())
+}

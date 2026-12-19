@@ -1,5 +1,7 @@
 # Phase 3 任务与项目工作区
 
+> 此为历史记录，文中命令和原始文件对应[当时的目录](https://github.com/MCB-SMART-BOY/mcbtodo/tree/a839eff68a6ab2be8ecad1d21e32675549d347a5/evidence/phase3-pane-workspace)。当前复测见[工程手册](../../docs/engineering.md)。
+
 入口使用默认键位。从日历按 `Space u s` 进入 Tasks，或按 `Space u p` 进入 Projects，各 3 键。`1`、`2`、`3` 各用 1 键切到 List、Tree、Board。`Enter` 打开对象详情，`Esc` 回到来源面板及选中的 UUID。
 
 | 实测步骤 | 按键及结果 |

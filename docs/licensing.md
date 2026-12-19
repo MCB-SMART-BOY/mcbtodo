@@ -44,4 +44,4 @@ The application, CLI and Daemon enable `meros-graph` by default. The
 [third-party notices](third-party-notices.md) record the Meros packages and
 the Apache-2.0 license option used by mcbtodo.
 
-Workspace builds and release archives use Meros 0.3 from crates.io. Cargo.lock pins the package checksums. Verify each extracted crate and its license metadata before publishing.
+The workspace and GUI resolve their Meros dependencies from crates.io. Check the versions and registry checksums in both lockfiles before release. Verify each extracted crate and its license metadata before publishing.

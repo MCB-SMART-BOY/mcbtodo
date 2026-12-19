@@ -25,6 +25,8 @@ use tempfile::NamedTempFile;
 use crate::{CompletionEventRecord, Vault, document, is_kind};
 
 mod daily;
+#[cfg(unix)]
+pub(crate) mod daily_state;
 mod graph_batch;
 pub(crate) mod undo;
 pub use daily::DailyEdit;
@@ -33,7 +35,7 @@ mod plan;
 pub use graph_batch::{AddWorkUnitGraph, GRAPH_STAGE_PREFIX, NewWorkUnit};
 pub(super) use plan::require_settled;
 pub(super) const PLAN_FILE: &str = ".mcbtodo-plan.pending";
-pub use plan::{PlanChange, PlanEdit, PlanPublication, PlanResult, PlanTimings};
+pub use plan::{CommitReceipt, PlanChange, PlanEdit, PlanPublication, PlanResult, PlanTimings};
 mod scheduling;
 mod task_effect;
 mod work_item_batch;
@@ -115,6 +117,30 @@ mod tests {
                 .is_some()
         );
         assert!(!redirected.join("work-items").exists());
+        Ok(())
+    }
+
+    #[test]
+    fn last_guard_rejects_same_length_external_saves_during_staging() -> Result<()> {
+        let root = tempfile::tempdir()?;
+        let path = root.path().canonicalize()?.join("target.md");
+        fs::write(&path, "first")?;
+        let result = replace_checked(
+            path.clone(),
+            UNIT,
+            &Revision::from_source("first".into()),
+            Revision::from_source("local".into()),
+            || {
+                fs::write(&path, "other").unwrap();
+                Ok(())
+            },
+        );
+        assert!(matches!(
+            result,
+            Err(WriteError::StaleRevision { id: UNIT })
+        ));
+        assert_eq!(fs::read_to_string(&path)?, "other");
+        assert_eq!(fs::read_dir(root.path())?.count(), 1);
         Ok(())
     }
 
@@ -1832,29 +1858,7 @@ impl VaultStore {
         request: CompleteWorkUnit,
         evidence: &[EvidenceRef],
     ) -> Result<PersistedDocument, WriteError> {
-        self.complete_selected(lock, |_| Ok(request), evidence, |_, _, _| ())
-            .map(|(doc, ())| doc)
-    }
-
-    /// Select and guard the target against the same validated preimage as
-    /// the write. Feedback runs only on success, including guarded no-ops.
-    pub fn try_complete_selected<T>(
-        &self,
-        select: impl FnOnce(&Vault) -> Result<CompleteWorkUnit, WriteError>,
-        feedback: impl FnOnce(&Vault, &PersistedDocument, Option<Id>) -> T,
-    ) -> Result<(PersistedDocument, T), WriteError> {
-        self.complete_selected(try_lock, select, &[], feedback)
-    }
-
-    fn complete_selected<T>(
-        &self,
-        acquire: fn(&Path) -> Result<WriterLock>,
-        select: impl FnOnce(&Vault) -> Result<CompleteWorkUnit, WriteError>,
-        evidence: &[EvidenceRef],
-        feedback: impl FnOnce(&Vault, &PersistedDocument, Option<Id>) -> T,
-    ) -> Result<(PersistedDocument, T), WriteError> {
-        let (lock_guard, vault) = self.locked_snapshot_with(acquire)?;
-        let request = select(&vault)?;
+        let (lock_guard, vault) = self.locked_snapshot()?;
         let id = request.id;
         let unit = vault
             .units
@@ -1876,17 +1880,15 @@ impl VaultStore {
                 session.committed(&lock_guard.root, []);
             }
             let doc = PersistedDocument { id, path, revision };
-            let value = feedback(&vault, &doc, None);
-            return Ok((doc, value));
+            return Ok(doc);
         }
         let (updated, parsed) = document::complete_unit(&revision.0, &unit.data, &added)
             .map_err(WriteError::InvalidDocument)?;
         let next_revision = Revision::from_source(updated);
         if unit.data.status == WorkUnitStatus::Completed {
-            let doc = replace(path, id, &revision, next_revision)?;
+            let doc = lock_guard.replace_recorded(path, id, &revision, next_revision)?;
             lock_guard.record_edit(&doc, parsed);
-            let value = feedback(&vault, &doc, None);
-            return Ok((doc, value));
+            return Ok(doc);
         }
 
         let event = WorkUnitCompleted {
@@ -1913,12 +1915,7 @@ impl VaultStore {
             true,
         )?;
         lock_guard.record_edit(&doc, parsed);
-        let start = Instant::now();
-        let value = feedback(&vault, &doc, Some(event.event_id));
-        if let Some(session) = &lock_guard.session {
-            session.record_feedback(start.elapsed().as_nanos() as u64);
-        }
-        Ok((doc, value))
+        Ok(doc)
     }
 
     /// Replays a historical completion against its exact pre-completion
@@ -2104,7 +2101,8 @@ impl VaultStore {
         }
         let (updated, parsed) = document::bind_workflow(&revision.0, &request.workflow_revision)
             .map_err(WriteError::InvalidDocument)?;
-        replace(path, id, &revision, Revision::from_source(updated))
+        lock_guard
+            .replace_recorded(path, id, &revision, Revision::from_source(updated))
             .inspect(|doc| lock_guard.record_edit(doc, parsed))
     }
 
@@ -2148,13 +2146,14 @@ impl VaultStore {
             .ok_or(WriteError::StaleRevision { id })?;
         let (updated, parsed) = document::append_time_block(&revision.0, &unit.data, &block)
             .map_err(WriteError::InvalidDocument)?;
-        replace(
-            unit.path.clone(),
-            id,
-            revision,
-            Revision::from_source(updated),
-        )
-        .inspect(|doc| lock_guard.record_edit(doc, parsed))
+        lock_guard
+            .replace_recorded(
+                unit.path.clone(),
+                id,
+                revision,
+                Revision::from_source(updated),
+            )
+            .inspect(|doc| lock_guard.record_edit(doc, parsed))
     }
 
     /// Publishes a Project with a new UUID and an unused directory name.
@@ -2347,8 +2346,9 @@ impl VaultStore {
         }
         let id = unit.id;
         check_new_id(&vault, id)?;
-        let graph = TaskGraph::build(vault.units.values().map(|doc| &doc.data).chain([unit]))
-            .map_err(|error| WriteError::InvalidDocument(error.into()))?;
+        // Fresh UUIDs have no incoming references in a valid snapshot.
+        // Existing prerequisites are sufficient to certify a new leaf.
+        check_new_prerequisites(&vault, unit)?;
         let (source, parsed) =
             document::render("mcbtodo.work-unit/v1", unit, &request.title, &request.body)
                 .map_err(WriteError::InvalidDocument)?;
@@ -2356,17 +2356,9 @@ impl VaultStore {
         publish_child(&project.path, "units", id, source, || {
             check_on_disk(&project.path, project_id, project_revision)?;
             check_on_disk(&task.path, task_id, &request.expected_revision)?;
-            Ok(())
+            check_sources(&vault, &unit.depends_on)
         })
-        .inspect(|doc| {
-            if let Some(session) = &lock_guard.session {
-                session.committed_with_graph(
-                    &lock_guard.root,
-                    [(doc.clone(), parsed)],
-                    Some(graph),
-                );
-            }
-        })
+        .inspect(|doc| lock_guard.record_edit(doc, parsed))
     }
 
     fn locked_snapshot(&self) -> Result<(LockedRoot, Arc<Vault>), WriteError> {
@@ -2557,6 +2549,60 @@ fn ensure_completion_allowed(
     }
 }
 
+fn check_new_prerequisites(vault: &Vault, unit: &WorkUnit) -> Result<BTreeSet<Id>, WriteError> {
+    let unique: BTreeSet<_> = unit.depends_on.iter().copied().collect();
+    if unique.len() != unit.depends_on.len()
+        || unique.iter().any(|id| !vault.units.contains_key(id))
+    {
+        return Err(WriteError::InvalidDocument(anyhow!(
+            "Invalid prerequisites"
+        )));
+    }
+    Ok(unique)
+}
+
+/// Parallel reads preserve the first conflict in the caller's order.
+fn check_sources(vault: &Vault, dependencies: &[Id]) -> Result<(), WriteError> {
+    let check = |chunk: &[Id]| {
+        chunk.iter().try_for_each(|&dep| {
+            check_on_disk(
+                vault.source(dep).expect("validated guard"),
+                dep,
+                &vault.revisions[&dep],
+            )
+            .map(|_| ())
+        })
+    };
+    if dependencies.len() < 128 {
+        check(dependencies)
+    } else {
+        // Keep the journal on its owner. Join in document order so the
+        // first conflict is the same one a sequential scan would report.
+        std::thread::scope(|scope| {
+            let mut chunks = dependencies.chunks(dependencies.len().div_ceil(4));
+            let local = chunks.next().unwrap();
+            let mut threads = Vec::with_capacity(chunks.len());
+            for chunk in chunks {
+                let worker = std::thread::Builder::new().spawn_scoped(scope, move || check(chunk));
+                threads.push((chunk, worker));
+            }
+            let mut result = check(local);
+            for (chunk, worker) in threads {
+                let checked = match worker {
+                    Ok(handle) => handle.join().unwrap_or_else(|_| {
+                        Err(WriteError::Storage(anyhow!(
+                            "prerequisite check thread failed"
+                        )))
+                    }),
+                    Err(_) => check(chunk),
+                };
+                result = result.and(checked);
+            }
+            result
+        })
+    }
+}
+
 fn publish_completion(
     lock: &LockedRoot,
     vault: &Vault,
@@ -2599,41 +2645,9 @@ fn publish_completion(
     // that made completion legal, and abort the prepared event on conflict.
     let guard = Instant::now();
     let dependencies = &vault.units[&id].data.depends_on;
-    let check = |chunk: &[Id]| {
-        chunk.iter().try_for_each(|&dep| {
-            check_on_disk(&vault.units[&dep].path, dep, &vault.revisions[&dep]).map(|_| ())
-        })
-    };
-    let checked = if dependencies.len() < 128 {
-        check(dependencies)
-    } else {
-        // Keep the journal on its owner. Join in document order so the
-        // first conflict is the same one a sequential scan would report.
-        std::thread::scope(|scope| {
-            let mut chunks = dependencies.chunks(dependencies.len().div_ceil(4));
-            let local = chunks.next().unwrap();
-            let mut threads = Vec::with_capacity(chunks.len());
-            for chunk in chunks {
-                let worker = std::thread::Builder::new().spawn_scoped(scope, move || check(chunk));
-                threads.push((chunk, worker));
-            }
-            let mut result = check(local);
-            for (chunk, worker) in threads {
-                let checked = match worker {
-                    Ok(handle) => handle.join().unwrap_or_else(|_| {
-                        Err(WriteError::Storage(anyhow!(
-                            "prerequisite check thread failed"
-                        )))
-                    }),
-                    Err(_) => check(chunk),
-                };
-                result = result.and(checked);
-            }
-            result
-        })
-    };
+    let checked = check_sources(vault, dependencies);
     let replace_start = Instant::now();
-    let replaced = checked.and_then(|()| replace(path, id, &revision, next_revision));
+    let replaced = checked.and_then(|()| lock.replace_recorded(path, id, &revision, next_revision));
     let finalize = Instant::now();
     let publication = match replaced {
         Ok(document) => match journal.commit() {
@@ -2827,6 +2841,29 @@ fn publish_reminder(root: &Path, id: Id, source: String) -> Result<PersistedDocu
 }
 
 impl LockedRoot {
+    fn owns_dependencies(&self, vault: &Vault) -> bool {
+        self.session
+            .as_ref()
+            .is_some_and(|s| s.owns_dependencies(vault))
+    }
+
+    fn replace_recorded(
+        &self,
+        path: PathBuf,
+        id: Id,
+        revision: &Revision,
+        updated: Revision,
+    ) -> Result<PersistedDocument, WriteError> {
+        replace_with(
+            path,
+            id,
+            revision,
+            updated,
+            || Ok(()),
+            self.session.as_ref(),
+        )
+    }
+
     fn record_edit(&self, doc: &PersistedDocument, parsed: document::Parsed) {
         if let Some(session) = &self.session {
             session.committed(&self.root, std::iter::once((doc.clone(), parsed)));
@@ -2896,6 +2933,7 @@ impl Drop for WriterLock {
 }
 
 pub(super) fn lock(root: &Path) -> Result<WriterLock> {
+    crate::require_markdown(root)?;
     let path = root.join(".mcbtodo-vault.lock");
     let file = open_lock_file(&path)?;
     file.lock()
@@ -2904,6 +2942,7 @@ pub(super) fn lock(root: &Path) -> Result<WriterLock> {
 }
 
 pub(super) fn try_lock(root: &Path) -> Result<WriterLock> {
+    crate::require_markdown(root)?;
     let path = root.join(".mcbtodo-vault.lock");
     let file = open_lock_file(&path)?;
     file.try_lock()
@@ -2947,18 +2986,27 @@ fn check_new_id(vault: &Vault, id: Id) -> Result<(), WriteError> {
     Ok(())
 }
 
-fn check_on_disk(path: &Path, id: Id, revision: &Revision) -> Result<fs::Metadata, WriteError> {
+fn target_error(err: io::Error, path: &Path, id: Id) -> WriteError {
+    if err.kind() == io::ErrorKind::NotFound {
+        WriteError::StaleRevision { id }
+    } else {
+        storage(err, "reading", path)
+    }
+}
+
+fn target_metadata(path: &Path, id: Id, revision: &Revision) -> Result<fs::Metadata, WriteError> {
     let parent = path.parent().expect("document has a directory");
     check_directory(parent).map_err(WriteError::Storage)?;
-    let check = |err: io::Error| {
-        if err.kind() == io::ErrorKind::NotFound {
-            WriteError::StaleRevision { id }
-        } else {
-            storage(err, "reading", path)
-        }
-    };
-    let metadata = fs::symlink_metadata(path).map_err(check)?;
-    if !metadata.is_file() || fs::read(path).map_err(check)? != revision.0.as_bytes() {
+    let metadata = fs::symlink_metadata(path).map_err(|e| target_error(e, path, id))?;
+    if !metadata.is_file() || metadata.len() != revision.0.len() as u64 {
+        return Err(WriteError::StaleRevision { id });
+    }
+    Ok(metadata)
+}
+
+fn check_on_disk(path: &Path, id: Id, revision: &Revision) -> Result<fs::Metadata, WriteError> {
+    let metadata = target_metadata(path, id, revision)?;
+    if fs::read(path).map_err(|e| target_error(e, path, id))? != revision.0.as_bytes() {
         return Err(WriteError::StaleRevision { id });
     }
     Ok(metadata)
@@ -3038,14 +3086,40 @@ fn replace_checked(
     updated: Revision,
     verify: impl FnOnce() -> Result<(), WriteError>,
 ) -> Result<PersistedDocument, WriteError> {
+    replace_with(path, id, revision, updated, verify, None)
+}
+
+fn replace_with(
+    path: PathBuf,
+    id: Id,
+    revision: &Revision,
+    updated: Revision,
+    verify: impl FnOnce() -> Result<(), WriteError>,
+    session: Option<&crate::VaultSession>,
+) -> Result<PersistedDocument, WriteError> {
     let parent = path.parent().expect("document has a directory");
-    let permissions = check_on_disk(&path, id, revision)?.permissions();
-    let temp = stage(parent, &updated.0, Some(permissions)).map_err(WriteError::Storage)?;
+    // Staging needs only the mode. Compare exact bytes after all other
+    // guards have run, immediately before replacing the target.
+    let permissions = target_metadata(&path, id, revision)?.permissions();
+    let temp = stage(parent, &updated.0, Some(permissions.clone())).map_err(WriteError::Storage)?;
+    if let Some(session) = session
+        && let Ok(metadata) = temp.as_file().metadata()
+    {
+        session.record_stage(&path, &metadata);
+    }
     let directory = open_directory(parent).map_err(WriteError::Storage)?;
     verify()?;
-    check_on_disk(&path, id, revision)?;
-    temp.persist(&path)
-        .map_err(|err| storage(err.error, "replacing", &path))?;
+    let start = Instant::now();
+    let current = check_on_disk(&path, id, revision)?;
+    let elapsed = start.elapsed();
+    if current.permissions() != permissions {
+        return Err(WriteError::StaleRevision { id });
+    }
+    let persisted = temp.persist(&path);
+    if let Some(session) = session {
+        session.record_target_guard(elapsed.as_nanos() as u64);
+    }
+    persisted.map_err(|err| storage(err.error, "replacing", &path))?;
     sync_published(directory, id, path, updated)
 }
 
@@ -3130,7 +3204,9 @@ pub(super) fn stage(
     check_directory(dir)?;
     let temp = NamedTempFile::new_in(dir)
         .with_context(|| format!("staging an update in {}", dir.display()))?;
-    write_stage(temp, source, permissions)
+    let temp = write_stage(temp, source, permissions)?;
+    temp.as_file().sync_all().context("syncing staged file")?;
+    Ok(temp)
 }
 
 fn write_stage(
@@ -3145,9 +3221,6 @@ fn write_stage(
             .set_permissions(permissions)
             .context("setting staged file permissions")?;
     }
-    temp.as_file()
-        .sync_all()
-        .context("syncing staged Markdown")?;
     Ok(temp)
 }
 

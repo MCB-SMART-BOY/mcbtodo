@@ -1,11 +1,3 @@
-# OpenCode harness
+# OpenCode
 
-Read `AGENTS.md` and use the prepared workflow for the active task. Keep project commands reproducible through Cargo and capture verification results in the handoff.
-
-For documentation or release changes, consult `docs/README.md`,
-`docs/licensing.md`, and the matching workflow. The maintainer identifies this
-as original software distributed under Apache-2.0; check third-party material
-separately.
-
-Before accepting externally supplied material, follow
-`CONTRIBUTING.md` and `.agents/workflows/contribution.md`.
+任务与所选说明通过首条提示或其指向的本地文件传入。先核对工作流和角色，按当前检出解析路径。结果引用能在仓库根目录复跑的命令。

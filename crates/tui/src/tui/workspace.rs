@@ -17,14 +17,6 @@ pub(super) enum Workspace {
 }
 
 impl Workspace {
-    pub(super) fn open(root: &Path, timezone: Tz, paths: &WorkspacePaths) -> Result<Self> {
-        if mcbtodo_client::daemon_client::owns_vault(paths, root)? {
-            Ok(Self::daemon(timezone, paths.clone()))
-        } else {
-            Self::load(root, timezone)
-        }
-    }
-
     pub(super) fn load(root: &Path, timezone: Tz) -> Result<Self> {
         Vault::load(root, timezone).map(|vault| Self::Local(Arc::new(vault)))
     }

@@ -59,6 +59,14 @@ impl Drop for StateLock {
 
 impl Endpoint {
     pub fn bind(state_dir: &Path, socket_path: &Path, lock_path: &Path) -> Result<Self> {
+        Self::bind_after(state_dir, socket_path, lock_path, || Ok(()))
+    }
+    pub fn bind_after(
+        state_dir: &Path,
+        socket_path: &Path,
+        lock_path: &Path,
+        prepare: impl FnOnce() -> Result<()>,
+    ) -> Result<Self> {
         let state = fs::symlink_metadata(state_dir).with_context(|| {
             format!(
                 "opening state directory {} (run `mcbtodo init` first)",
@@ -82,6 +90,7 @@ impl Endpoint {
         let lock = StateLock::acquire(open_private_file(lock_path)?)?;
 
         remove_stale_socket(socket_path)?;
+        prepare()?;
         let listener = UnixListener::bind(socket_path)
             .with_context(|| format!("binding {}", socket_path.display()))?;
         let socket = BoundSocket {

@@ -1,5 +1,7 @@
 # Meros 集成边界
 
+本页说明 Markdown 路径的图与投影。开发树的单根 SQLite 工作区见[常驻服务与日常命令](workspace-resident.md)和[空库示例](../examples/README.md)。
+
 <a name="meros-integration"></a>
 
 mcbtodo 把 **可重建的 WorkUnit 依赖图** 交给 Meros。用户编辑的 Markdown、历史事件和 Workflow 状态仍由 mcbtodo 管理。需要新增一个关系或查询时，先确定它是否有稳定身份、明确的更新来源和重复读取需求。
@@ -8,7 +10,7 @@ mcbtodo 把 **可重建的 WorkUnit 依赖图** 交给 Meros。用户编辑的 M
 
 | 问题 | 进程内实时图 | 只读交换快照 |
 | --- | --- | --- |
-| 输入 | [VaultObservation](../crates/vault/src/session.rs) 携带已校验的 Vault 和本次变更 | [投影 v1](contracts/mcbtodo-projection-v1.md) 的 `manifest.json` 与 `records.ndjson` |
+| 输入 | [VaultObservation](../crates/vault/src/session.rs) 携带已校验的 Vault 和本次变更 | [投影契约](contracts/mcbtodo-projection-v1.md) 的 `manifest.json` 与 `records.ndjson` |
 | 入口 | [MerosWorkUnitGraph::start_live](../crates/application/src/meros_graph.rs) | `ProjectionIndex::from_snapshot_bytes`、[ProjectionConsumer](../crates/meros-adapter/src/projection.rs) 或 `MerosWorkUnitGraph::snapshot` |
 | 身份 | 当前库的业务 UUID 映射到本地 `ObjectId`。目录随 Store 一起重建 | 以库身份、对象种类和业务 UUID 定位，记录代次和删除信息 |
 | 更新 | 已知基线可按 UUID 维护状态和直接边。缺失基线时从当前 Vault 重建 | 校验完整输入与引用，再发布新代次。投影格式无法表达库中记录时导出失败 |
@@ -20,11 +22,27 @@ mcbtodo 把 **可重建的 WorkUnit 依赖图** 交给 Meros。用户编辑的 M
 
 以 B 依赖 A 为例。B 的 `depends_on` 含 A。适配器从 B 向 A 存储声明的引用，面向执行的依赖图按 A → B 展示。父子关系或时间相邻都不会产生这条依赖。
 
-1. [Vault](../crates/vault/src/lib.rs)解析文档，领域层确认 UUID、对象类型、引用和无环条件。多次编辑以最终候选图为准。
-2. [LiveGraph::apply](../crates/meros-adapter/src/live.rs)在同一次 `meros::commit` 内先分配端点，再替换直接引用。删除时先解除被删源的出边，再删除对象。存活对象仍引用被删目标会导致失败。提交成功后才更新业务 UUID 与对象 ID 的双向目录。
-3. 单纯完成 A 时，`apply_statuses` 可以跳过直接边。应用层重算受影响的后继。如果 B 还依赖未完成的 X，就保留阻塞，只更新剩余前置原因。[图更新代码](../crates/application/src/meros_graph/live.rs)按来源版本决定增量更新还是重建。
+1. [TaskGraph](../crates/domain/src/graph.rs)用 `meros-dag` 保存直接前置、后继、顺序与位置。它自己维护状态和未满足前置数。只有完成才满足依赖。所有就绪节点按业务 UUID 取最小项，批量完成事件对选中的子图独立排序。
+2. 日常加减前置和已审核的日计划提供确切边。完整声明、撤回时恢复的历史文档和外部编辑只在发生变化的行上求差。先撤销再加入，校验最终图。重排和未解决节点诊断与完整重建对照。计划绑定生成它的图，发布失败时直接丢弃。
+3. [VaultSession](../crates/vault/src/session.rs)只在写前状态与整批已发布字节一致时安装该计划。其他编辑混入、文件改名或覆盖时重新核对实际输入。混合批次先按旧状态改边，再沿最终后继更新状态，阻塞位翻转与关系增删分别在两次观察间抵消。
+4. [LiveGraph](../crates/meros-adapter/src/live.rs)在观察版本连续时将净变化交给 `BinaryRelation::insert_edge` 和 `remove_edge`。内存事务从较小的参与集合查找目标，拒绝不存在的删除、重复新增、并行边歧义与来源不符。若同时更新状态，失败会回滚整个事务。只改标题或截止日期可以跳过图事务。
+5. 成员变化、共享旧快照等情况可能无法产生可靠的精确边集。此时使用完整声明和 `reconcile`，先分配新端点，再调整引用，最后删除不再使用的对象。交换快照也走声明路径。消费者基线缺失或版本不连续时，按当前 Vault 重建。提交成功后返回的业务变化对均按（依赖者，前置）解释。
 
-`apply` 返回的 `Commit<bool>` 中，布尔值表示成员或依赖变化。状态变化也可能推进 Store 修订。标题、截止日变化可以完全跳过图事务。这里没有物化传递闭包，也没有把所有原生 WorkItem 编辑或调度规则统一到 Meros Store。
+[图更新代码](../crates/application/src/meros_graph/live.rs)用回执更新双向邻接。完成 A 后，B 如果还有未完成的前置 X，仍然阻塞，只更新剩余原因。判断可执行需要工作状态、依赖和业务规则，不能只看入边数。实时图不物化传递闭包。顺序未变时跳过排序比较，局部变化只在受影响区间计算行移动，大范围单项移动则旋转区间。`why` 的热点结果在目标的入边变化时失效，即使该工作仍处于阻塞状态。见[成本分解](vault-stages.md#工作依赖的变化传播)。
+
+图和[活动日历](../crates/application/src/meros_graph/calendar.rs)分别保留最近一次可用的查询补丁。`ChangeWindow` 只管理进程内的版本连续性。持有当前版本时响应为空，同一旧版本的多个读者可重复读取同一补丁。游标落后、布局失效或服务重建时返回当前完整视图。业务写入版本、Store 修订和查询游标各有含义，不能互换。
+
+## 根 Scope 切换时要改什么
+
+以下是[Vault 标准](vault-standard.md)对投影的要求。当前快照的 [ExternalKey](../crates/meros-adapter/src/identity.rs)含库身份、对象种类和 UUID。直接把这个组合当成长期身份，会让迁出后的同一项工作在新根下看起来像新建。目标适配器按业务 UUID 识别对象，另记预期类型、位置、权威来源和观测进度。两个根同时声称可写且交接不明时，由 mcbtodo 暂停写入并核对。重建 Store 时允许更换全部本地 ID。
+
+| 产品动作 | Meros 处理的计算 | mcbtodo 保留的决定 |
+| --- | --- | --- |
+| 把工作加入“本周复核” | 在显式 Scope 中维护直接成员，按需做集合查询 | 哪些主体可以收录、撤销哪一份声明、是否还有其他来源支持 |
+| 把工作移到另一个项目 | 按 `home(child, scope)` 关系维护归属视图，提供图校验与差分 | 唯一管理归属、合法根、循环拒绝、权限重查和迁移范围。普通成员关系仍允许重叠和相互收录 |
+| 增加前置或提交证据 | 投影带身份的具名关系，维护支持变化和 DAG | 哪些状态满足前置、证据绑定哪次修订、能否跨根保留。两份证据支持同一结论时，撤销一份不能删掉另一份 |
+
+用两个消费者验证可复用性。让工作依赖与 evidence-index 分别跑过重复投递、同批增删、删除最后一份支持和游标缺口。只有两者对输入、失败和重建有同一要求时，再考虑把持久化游标校验、范围读取或快照发布抽到 Meros。Vault 的文件布局、移交、授权和副作用恢复继续由应用管理。实施步骤见[架构提案](vault-architecture.md)。
 
 ## 修改前先选归属
 
@@ -38,13 +56,15 @@ mcbtodo 把 **可重建的 WorkUnit 依赖图** 交给 Meros。用户编辑的 M
 
 ## 如何验证
 
-根工作区从 crates.io 引入启用 `runtime` 的 `meros 0.3`。只有 [mcbtodo-meros-adapter](../crates/meros-adapter/Cargo.toml)直接依赖该 facade。调整依赖时同时运行[依赖边界测试](../xtask/tests/dependency_boundary.rs)。
+从 crates.io 引入启用 `runtime` 的 `meros 0.3.1`。只有 [mcbtodo-meros-adapter](../crates/meros-adapter/Cargo.toml)直接依赖该 facade。[领域层](../crates/domain/Cargo.toml)直接使用 `meros-dag 0.1.0`，关闭 `meros-graph` 后仍可独立校验 DAG。移除了 `TaskGraph::build_with_dependencies` 和只供测试构造候选图的 `MerosTaskGraph`、`CandidateUnit`。已有基线用 `plan_dependency_changes` 或 `plan_dependencies`，冷启动用 `build`。调整依赖时同时运行[依赖边界测试](../xtask/tests/dependency_boundary.rs)。发布时核对注册表解析、锁文件校验和和独立解包构建。
 
 ```sh
 cargo test --locked -p mcbtodo-xtask --test dependency_boundary
 cargo test --locked -p mcbtodo-meros-adapter
 cargo test --locked -p mcbtodo-application --test meros_graph
 cargo test --locked -p mcbtodo-vault --test projection_contract
+cargo xtask bench dependencies
+cargo xtask bench live-graph
 ```
 
 <a name="7-production-workunit-graph-integration-2026-12-17"></a>

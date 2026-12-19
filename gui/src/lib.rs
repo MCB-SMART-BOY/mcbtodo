@@ -2,21 +2,23 @@
 //!
 //! The GUI is a thin presentation adapter over [`mcbtodo_client`]: every
 //! query and write travels the same daemon protocol as the TUI and CLI.
-//! It serves the default Vault through `mcbtodo-daemon`; external Vaults
-//! stay on the foreground CLI/TUI paths.
 
 mod app;
+mod desk;
 mod palette;
+mod widgets;
 
 use anyhow::Result;
 use chrono::NaiveDate;
 use chrono_tz::Tz;
-use gpui_kit::{AppContext as _, WindowOptions, open_window};
+use gpui_kit::{App, AppContext as _, Context, Render, Window, WindowOptions, open_window};
+use mcbtodo_client::desk::Desk;
 use mcbtodo_platform::{TuiTheme, WorkspacePaths};
 
 #[derive(Clone, Copy)]
 pub struct Opening {
     pub date: Option<NaiveDate>,
+    pub chat: bool,
     pub review: bool,
     pub agenda: bool,
 }
@@ -29,12 +31,28 @@ pub fn run(
     theme: TuiTheme,
     opening: Opening,
 ) -> Result<()> {
+    launch(app::bind_keys, move |window, cx| {
+        app::WorkspaceApp::new(window, cx, paths, timezone, workspace_zone, theme, opening)
+    })
+}
+
+/// Open a single-root daily workbench with the same session commands as the TUI.
+pub fn run_desk(desk: Desk, opening: Opening) -> Result<()> {
+    launch(desk::bind_keys, move |window, cx| {
+        desk::Workbench::new(desk, opening, window, cx)
+    })
+}
+
+fn launch<V: Render>(
+    bind: fn(&mut App),
+    build: impl FnOnce(&mut Window, &mut Context<V>) -> V + 'static,
+) -> Result<()> {
     gpui_kit::application()
         .with_assets(gpui_kit::assets::Assets)
         .run(move |cx| {
             gpui_kit::init(cx);
             gpui_kit::component::Theme::change(gpui_kit::component::ThemeMode::Dark, None, cx);
-            app::bind_keys(cx);
+            bind(cx);
             let bounds = gpui_kit::WindowBounds::centered(
                 None,
                 gpui_kit::size(gpui_kit::px(1200.0), gpui_kit::px(780.0)),
@@ -46,19 +64,7 @@ pub fn run(
                     ..Default::default()
                 },
                 cx,
-                move |window, cx| {
-                    cx.new(|cx| {
-                        app::WorkspaceApp::new(
-                            window,
-                            cx,
-                            paths.clone(),
-                            timezone,
-                            workspace_zone,
-                            theme,
-                            opening,
-                        )
-                    })
-                },
+                move |window, cx| cx.new(|cx| build(window, cx)),
             )
             .expect("failed to open the mcbtodo window");
         });

@@ -23,7 +23,6 @@ jobs:
     timeout-minutes: 30
     env:
       CARGO_TERM_COLOR: always
-      NUSHELL_VERSION: 0.107.0
 
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -35,15 +34,15 @@ jobs:
         run: rustup toolchain install "$RUSTUP_TOOLCHAIN" --profile minimal --component rustfmt --component clippy
 
       - name: Install sandbox test dependencies
-        run: bash .github/scripts/install-nushell.sh x86_64
+        run: cargo xtask setup-runner
 
-      - name: Check the workspace
-        env:
-          MCBTODO_REQUIRE_SANDBOX: '1'
-        run: cargo xtask check
+      - name: Check contracts and feature isolation
+        run: cargo xtask ci
 
-      - name: Validate the example Vault
-        run: cargo run --locked -- --vault examples/vault --timezone Asia/Shanghai validate
+      - name: Install desktop build dependencies
+        run: sudo apt-get install --yes libxkbcommon-dev libxkbcommon-x11-dev libfontconfig1-dev libwayland-dev libxcb1-dev libvulkan-dev libx11-dev
+      - name: Check the desktop workspace
+        run: cargo xtask gui-check
 
       - name: Build all publishable crate archives after extraction
         run: cargo package --workspace --exclude mcbtodo-xtask --locked
@@ -52,7 +51,7 @@ jobs:
         run: cargo xtask verify-crate-packages
 
       - name: Dry-run crates.io publication
-        run: cargo publish --dry-run --workspace --locked --no-verify
+        run: cargo publish --dry-run --workspace --exclude mcbtodo-xtask --locked --no-verify
 
   binaries:
     name: Prepare Linux ${{ matrix.arch }} artifacts
@@ -70,7 +69,6 @@ jobs:
     env:
       CARGO_TERM_COLOR: always
       ARCH: ${{ matrix.arch }}
-      NUSHELL_VERSION: 0.107.0
 
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -84,31 +82,10 @@ jobs:
           rustup toolchain install "$RUSTUP_TOOLCHAIN" --profile minimal
 
       - name: Install sandbox smoke dependencies
-        run: bash .github/scripts/install-nushell.sh "$ARCH"
+        run: cargo xtask setup-runner
 
-      - name: Build release binaries
-        run: cargo build --release --locked --workspace --bin mcb --bin mcbtodo --bin mcbtodo-daemon --bin mcbtodo-worker
-
-      - name: Package and checksum binaries
-        run: |
-          cargo xtask package --out-dir "$RUNNER_TEMP"
-          (
-            cd "$RUNNER_TEMP"
-            archive="mcbtodo-linux-$ARCH.tar.gz"
-            sha256sum "$archive" > "$archive.sha256"
-          )
-
-      - name: Verify archive
-        run: |
-          (cd "$RUNNER_TEMP" && sha256sum --check "mcbtodo-linux-$ARCH.tar.gz.sha256")
-          package_dir="$(mktemp -d "$RUNNER_TEMP/mcbtodo-package.XXXXXXXX")"
-          tar -xzf "$RUNNER_TEMP/mcbtodo-linux-$ARCH.tar.gz" -C "$package_dir"
-          cmp apps/mcbtodo-daemon/assets/mcbtodo-daemon.service "$package_dir/usr/lib/systemd/user/mcbtodo-daemon.service"
-          cmp LICENSE "$package_dir/usr/share/licenses/mcbtodo/LICENSE"
-          for binary in mcb mcbtodo mcbtodo-daemon mcbtodo-worker; do
-            test -x "$package_dir/usr/bin/$binary"
-          done
-          cargo xtask smoke --bin-dir "$package_dir/usr/bin" --sandbox
+      - name: Build, extract and exercise the native archive
+        run: cargo xtask release-check --sandbox --out-dir "$RUNNER_TEMP"
 
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:

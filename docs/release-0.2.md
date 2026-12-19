@@ -2,6 +2,8 @@
 
 [发行包与校验文件](https://github.com/MCB-SMART-BOY/mcbtodo/releases/tag/v0.2.3) · [安装渠道](../distro/README.md) · [备份与试恢复](migration.md)
 
+此页只记录 0.2.3 发行包的行为。文中的编号用于识别当时的存储输入。后续主线允许直接替换契约，升级前以目标发行说明及试恢复结果为准。已批准的[根 Scope 格式](vault-standard.md)尚未在这个发行包中实现。
+
 ## 升级顺序
 
 1. 记下当前版本、安装路径和时区。核对未结束的业务批次和工作流。停止 Daemon，暂停外部编辑与同步。
@@ -9,7 +11,7 @@
 3. 从同一渠道更新 `mcb`、`mcbtodo`、`mcbtodo-daemon` 和 `mcbtodo-worker`。IPC 与状态格式有变化，避免混用版本。先在副本验证。
 4. 核对 [systemd 的 ExecStart](../deploy/systemd/README.md)，再启动服务。用 `mcb doctor --json`、`mcb workbench`、`mcb timer status --json` 核对环境、今日安排和计时，最后恢复外部同步。
 
-正常打开会检查数据库结构。符合条件的完成日志从 v1 或 v2 升至 v3，工作流库从 v1 升至 v2，专注库使用 v1。既有数据库未标版本或结构无法确认时，先保留原件，按[存储规则](storage-and-sync.md)处理。要退回旧程序，请使用升级前的备份副本。
+正常打开会检查数据库结构。符合条件的完成日志从 v1 或 v2 升至 v3，工作流库从 v1 升至 v2，专注库使用 v1。既有数据库未标版本或结构无法确认时，先保留原件，按[存储规则](storage-and-sync.md)处理。确需退回时，先封存并对账升级后的新增事实。旧程序只使用升级前备份的独立副本。
 
 **升级程序与转换工作项可以分开。** Task、WorkUnit 与原生 WorkItem 可以共存。先做[迁移预演](migration.md)，需要时再审批选定项。含原生工作项或独立时间块的库会被投影 v1 拒绝。
 

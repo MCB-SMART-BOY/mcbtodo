@@ -37,6 +37,12 @@ pub struct CaptureTimings {
     pub prepare_ns: u64,
     pub replace_ns: u64,
     pub finalize_ns: u64,
+    /// Final byte comparison for single-document replacements in this session.
+    /// Excludes prerequisite checks and the separate plan/batch protocol.
+    pub target_guard_reads: usize,
+    pub guard_reads: usize,
+    pub guard_ns: u64,
+    pub target_guard_ns: u64,
     pub prerequisite_checks: usize,
     pub prerequisite_ns: u64,
     pub feedback_ns: u64,
@@ -58,6 +64,9 @@ pub struct CaptureTimings {
     /// Markdown files read by coverage scans and by path notifications, respectively.
     pub scan_reads: usize,
     pub path_reads: usize,
+    /// Exactly one expected atomic replacement, already observed from a
+    /// locked receipt, with no concurrent activity on the published name.
+    pub echoes: usize,
     pub reused_edits: usize,
     pub patched_documents: usize,
     pub read_ns: u64,
@@ -65,10 +74,20 @@ pub struct CaptureTimings {
     pub parsed: usize,
     pub parse_ns: u64,
     pub validation_ns: u64,
+    /// Runs of complete or incremental Vault validation. This excludes
+    /// command-specific checks, publication guards and response projection.
+    pub validations: usize,
     pub patched_units: usize,
     pub graph_reused: usize,
     pub graph_builds: usize,
     pub graph_splices: usize,
+    /// DAG comparison and repair work, excluding initial construction.
+    pub dag_visited: usize,
+    pub dag_traversed: usize,
+    pub dag_compared: usize,
+    pub dag_moved: usize,
+    pub edge_edits: usize,
+    pub dag_ns: u64,
     pub encoded: usize,
     pub encode_ns: u64,
 }
@@ -94,7 +113,7 @@ impl Vault {
         let mut timings = CaptureTimings::default();
         let mut input = read_inventory(root, &mut Default::default(), Mode::Local, &mut timings)?;
         let start = Instant::now();
-        if self.timezone == timezone && input.matches(self) {
+        if self.timezone == timezone && self.vault_id == input.vault_id && input.matches(self) {
             timings.reuse_ns += start.elapsed().as_nanos() as u64;
             return Ok(timings);
         }
@@ -127,7 +146,7 @@ impl Vault {
             }
         }
         if report.errors.is_empty()
-            && let Err(error) = documents.build(timezone)
+            && let Err(error) = documents.build(timezone, input.vault_id)
         {
             report.errors.push(format!("{error:#}"));
         }
@@ -378,7 +397,8 @@ impl Input {
         timings.parse_ns += start.elapsed().as_nanos() as u64;
         let start = Instant::now();
         timings.graph_builds += 1;
-        let vault = documents.build(timezone)?;
+        timings.validations += 1;
+        let vault = documents.build(timezone, self.vault_id)?;
         timings.validation_ns += start.elapsed().as_nanos() as u64;
         Ok(vault)
     }
@@ -441,6 +461,9 @@ fn inspect(
                 }
             };
             let path = entry.path();
+            if path.file_name().is_some_and(crate::workspace_marker) {
+                return Err(crate::workspace_boundary(&path));
+            }
             let rel = path.strip_prefix(&root)?;
             // Only ASCII path components determine layout. Always open files
             // using the original PathBuf, including raw Unix filename bytes.

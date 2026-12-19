@@ -22,6 +22,14 @@ const CASES: [(&str, bool, bool, &str); 6] = [
 ];
 
 pub(crate) fn run(root: &Path, bin_dir: &Path) -> Result<()> {
+    use rustix::process::{Resource, Rlimit, setrlimit};
+    setrlimit(
+        Resource::Core,
+        Rlimit {
+            current: Some(0),
+            maximum: Some(0),
+        },
+    )?;
     let temp = tempfile::tempdir()?;
     for (phase, visible, staged, observation) in CASES {
         let case = temp.path().join(phase);
@@ -167,6 +175,7 @@ fn restore<'a>(smoke: &Smoke<'a>, case: &Path) -> Result<Smoke<'a>> {
     };
     smoke.cli(&["backup", path_arg(&bundle)?])?;
     smoke.cli(&["restore", path_arg(&bundle)?, path_arg(&restored.home)?])?;
+    restored.cli(&["resume-automation", "--confirm"])?;
     ensure!(stage_path(&task_path(smoke)).is_file() == stage_path(&task_path(&restored)).is_file());
     Ok(restored)
 }

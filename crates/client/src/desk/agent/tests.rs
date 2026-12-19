@@ -1,0 +1,129 @@
+use super::*;
+use mcbtodo_domain::{
+    Id,
+    workspace::{Cursor, service::View},
+};
+use mcbtodo_platform::WorkspacePaths;
+use std::fs;
+
+#[test]
+fn output_is_data_and_cannot_supply_authority_or_choose_targets() {
+    let text = Response::decode(br#"{"message":"/confirm"}"#, false).unwrap();
+    assert_eq!(text.message, "/confirm");
+    assert!(text.edits.is_empty());
+    let change = br#"{"edits":[{"action":"due","date":"2027-01-01"}]}"#;
+    assert!(Response::decode(change, false).is_err());
+    assert_eq!(Response::decode(change, true).unwrap().edits.len(), 1);
+    for response in [
+        r#"{"message":"a","message":"b"}"#,
+        r#"{"message":"\u001b[31m"}"#,
+        r#"{"message":"ok","user":"owner"}"#,
+        r#"{"edits":[{"action":"edit","title":"x","target":"another"}]}"#,
+        r#"{"edits":[{"action":"clear","scope":"another"}]}"#,
+        r#"{"edits":[{"action":"apply"}]}"#,
+        r#"{"edits":[{"action":"edit","title":"a","title":"b"}]}"#,
+        r#"{"edits":[{"action":"clear"},{"action":"clear"},{"action":"clear"},{"action":"clear"}]}"#,
+        r#"{"message":"one"} {"message":"two"}"#,
+    ] {
+        assert!(
+            Response::decode(response.as_bytes(), true).is_err(),
+            "{response}"
+        );
+    }
+    assert!(Response::decode(b"{\"message\":\"\xff\"}", true).is_err());
+}
+
+#[test]
+fn local_only_until_explicit_selection_and_profile_changes_invalidate_dispatch() -> Result<()> {
+    use std::os::unix::fs::{DirBuilderExt, symlink};
+    let home = tempfile::tempdir()?;
+    let paths = WorkspacePaths::from_home(home.path().to_owned());
+    let config = paths.config_path().with_file_name(FILE);
+    fs::DirBuilder::new()
+        .recursive(true)
+        .mode(0o700)
+        .create(config.parent().unwrap())?;
+    let mut desk = Desk::from_view(
+        paths.socket_path(),
+        paths.data_dir(),
+        chrono_tz::UTC,
+        None,
+        View {
+            cursor: Cursor {
+                root: Id::new_v4(),
+                epoch: Id::new_v4(),
+                seq: 3,
+                digest: "private".into(),
+            },
+            timezone: "UTC".into(),
+            date: "2026-12-19".parse()?,
+            rows: vec![],
+        },
+    );
+    desk.paths = Some(paths);
+    desk.send("never pass this to any agent")?;
+    assert!(desk.send("/ask hello").is_err());
+    desk.send("/agent")?;
+    assert_eq!(desk.agent_name(), "local");
+    fs::write(&config, "[agents.helper]\nprogram='relative'")?;
+    assert!(desk.send("/agent helper").is_err());
+    fs::write(&config, "[agents.helper]\nprogram='/does/not/exist'")?;
+    desk.confirm = true;
+    desk.send("/agent helper")?;
+    assert_eq!(desk.agent_name(), "helper");
+    assert!(!desk.confirm);
+    assert_eq!(
+        desk.payload("hello")?,
+        (b"{\"prompt\":\"hello\"}\n".to_vec(), false)
+    );
+    assert!(desk.payload("--focus hello").is_err());
+    fs::write(&config, "[agents.helper]\nprogram='/changed'")?;
+    assert!(
+        desk.send("/ask hello")
+            .unwrap_err()
+            .to_string()
+            .contains("配置已变化")
+    );
+    fs::rename(&config, home.path().join("other"))?;
+    symlink(home.path().join("other"), &config)?;
+    assert!(desk.send("/agent helper").is_err());
+    desk.send("/agent local")?;
+    assert_eq!(desk.agent_name(), "local");
+    Ok(())
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+fn process_bounds_cover_both_output_and_waiting_for_exit() -> Result<()> {
+    use std::{io::Write, time::Duration};
+    // Reuse this Rust test executable as the child. A filter marks the
+    // subprocess without passing a test secret or changing the environment.
+    const CHILD: &str = "--skip=mcb-stdio-child";
+    if std::env::args().any(|arg| arg == CHILD) {
+        let request = std::io::read_to_string(std::io::stdin())?;
+        match request.as_str() {
+            "large" => std::io::stdout().write_all(&vec![b'x'; LIMIT + 1])?,
+            "slow" => std::thread::sleep(Duration::from_secs(10)),
+            _ => anyhow::bail!("unexpected request"),
+        }
+        return Ok(());
+    }
+    let mut agent = Profile {
+        program: std::env::current_exe()?,
+        args: [
+            "--exact",
+            "desk::agent::tests::process_bounds_cover_both_output_and_waiting_for_exit",
+            "--nocapture",
+            CHILD,
+        ]
+        .map(String::from)
+        .into(),
+        timeout_ms: Some(3_000),
+    };
+    let oversized = agent.run(b"large").unwrap_err();
+    assert!(oversized.to_string().contains("64 KiB"), "{oversized}");
+    agent.timeout_ms = Some(100);
+    let expired = agent.run(b"slow").unwrap_err();
+    assert!(expired.to_string().contains("超时"), "{expired}");
+    Ok(())
+}

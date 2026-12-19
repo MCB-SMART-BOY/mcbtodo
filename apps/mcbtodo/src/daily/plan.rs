@@ -1,4 +1,4 @@
-//! Human approval is tied to the exact plan proof shown at preview time.
+//! Approval is tied to the exact plan proof shown at preview time.
 use super::{Failure, Format, JsonReceipt, clean, edit::client_error, headline, review_reasons};
 use crate::planning::{self, Caller};
 use chrono::NaiveDate;
@@ -6,7 +6,9 @@ use clap::{Args, Subcommand};
 use mcbtodo_client::{calendar_format, daemon_client, parse_day};
 use mcbtodo_domain::{
     Edit, Id,
-    planning::{DayPlan, MAX_PLAN_ROWS, PlanChoice, PlanRequest, PlanStatus, PlanSummary},
+    planning::{
+        DayPlan, MAX_PLAN_ROWS, PlanChoice, PlanRequest, PlanResponse, PlanStatus, PlanSummary,
+    },
 };
 use mcbtodo_platform::WorkspacePaths;
 use mcbtodo_protocol::{ErrorCode, wire::MAX_FRAME_BYTES};
@@ -36,16 +38,16 @@ pub(crate) enum Command {
     List,
     /// Inspect differences and conflicts. An applied plan shows an undo preview.
     Show { id: Id },
-    /// Save 1–24 changes for review. This leaves the Vault untouched.
+    /// Save 1–24 changes for review. Drafts are saved without changing work.
     #[command(after_help = r#"Examples:
   mcb plan draft --schedule Draft 2026-12-19T09:00 10:00 --due Send 2026-12-20
   echo '[{"action":"schedule","target":"Draft","start":"2026-12-19T09:00","end":"10:00"},{"action":"due","target":"Send","date":"2026-12-20"}]' | mcb plan draft --stdin
 
 Use an exact title or UUID in target. Scripts may pass id and expected_revision
-from mcb workbench --json. Actions and extra fields:
+from mcb workbench --json (item.id and cursor.digest on SQLite). Actions and extra fields:
   schedule     start, end
   move         original, start, end
-  unschedule   original (exact blocks[].when from mcb show --json)
+  unschedule   original (exact item.block or blocks[].when from mcb show --json)
   due          date (YYYY-MM-DD)
   clear_due
   edit         title
@@ -89,11 +91,36 @@ fn invalid(message: impl Into<String>) -> Failure {
     Failure(2, format!("invalid_request: {}", clean(&message.into())))
 }
 
-fn stale(id: Id) -> Failure {
+/// Keep a printed follow-up in the same workspace and scope, including
+/// shell-quoted paths selected explicitly by the caller.
+#[cfg(unix)]
+pub(super) fn invocation(
+    root: Option<&std::path::Path>,
+    zone: Option<chrono_tz::Tz>,
+    scope: Option<Id>,
+) -> String {
+    let mut command = String::from("mcb");
+    if let Some(root) = root {
+        let path = root.to_str().filter(|s| !s.chars().any(char::is_control));
+        match path {
+            Some(path) => command.push_str(&format!(" --vault '{}'", path.replace('\'', "'\\''"))),
+            None => command.push_str(" --vault \"$VAULT_PATH\""),
+        }
+    }
+    if let Some(zone) = zone {
+        command.push_str(&format!(" --timezone {zone}"));
+    }
+    if let Some(id) = scope {
+        command.push_str(&format!(" --scope {id}"));
+    }
+    command
+}
+
+fn stale(id: Id, invocation: &str) -> Failure {
     Failure::remote(
         ErrorCode::StaleRevision,
         format!(
-            "The plan or its work changed. Review the new differences with mcb plan show {id}."
+            "The plan or its work changed. Review the new differences with {invocation} plan show {id}."
         ),
     )
 }
@@ -141,12 +168,7 @@ fn flag_edits(schedule: &[String], due: &[String]) -> Result<Vec<Edit>, Failure>
 
 fn adjust(rows: &mut [PlanChoice], only: &[NonZeroUsize], times: &[String]) -> Result<(), Failure> {
     if !only.is_empty() {
-        if let Some(row) = only.iter().find(|x| x.get() > rows.len()) {
-            return Err(invalid(format!("No row {row}.")));
-        }
-        for (i, choice) in rows.iter_mut().enumerate() {
-            choice.selected = only.iter().any(|row| row.get() == i + 1);
-        }
+        planning::select(rows, only).map_err(|e| invalid(e.to_string()))?;
     }
     for [number, from, to] in times.as_chunks::<3>().0 {
         let row = number
@@ -171,6 +193,23 @@ pub(super) fn execute(
     format: Format,
     out: &mut impl Write,
 ) -> Result<(), Failure> {
+    run(command, format, out, "mcb", |request| {
+        let write = !matches!(request, PlanRequest::List | PlanRequest::Show { .. });
+        match request {
+            PlanRequest::List => daemon_client::plans(paths).map(PlanResponse::Plans),
+            _ => daemon_client::plan(paths, request).map(|p| PlanResponse::Plan(Box::new(p))),
+        }
+        .map_err(|e| client_error(e, write))
+    })
+}
+
+pub(super) fn run(
+    command: Command,
+    format: Format,
+    out: &mut impl Write,
+    invocation: &str,
+    mut call: impl FnMut(PlanRequest) -> Result<PlanResponse, Failure>,
+) -> Result<(), Failure> {
     if [format.json, format.ids, format.plain]
         .into_iter()
         .filter(|flag| *flag)
@@ -181,13 +220,15 @@ pub(super) fn execute(
     }
     let request = match command {
         Command::List => {
-            let plans = daemon_client::plans(paths).map_err(|e| client_error(e, false))?;
+            let PlanResponse::Plans(plans) = call(PlanRequest::List)? else {
+                return Err(invalid("expected plan list"));
+            };
             if format.json {
-                return json(out, "mcb.plans/v1", &serde_json::json!({"plans":plans}))
+                return json(out, "mcb.plans", &serde_json::json!({"plans":plans}))
                     .map_err(Into::into);
             }
             if plans.is_empty() && !format.ids {
-                writeln!(out, "No plans. Try mcb plan draft --help.")?;
+                writeln!(out, "No plans. Try {invocation} plan draft --help.")?;
             }
             for plan in plans {
                 if format.ids {
@@ -226,10 +267,11 @@ pub(super) fn execute(
                     })
                     .collect()
             } else {
-                let plan = daemon_client::plan(paths, PlanRequest::Show { id })
-                    .map_err(|e| client_error(e, false))?;
+                let PlanResponse::Plan(plan) = call(PlanRequest::Show { id })? else {
+                    return Err(invalid("expected plan"));
+                };
                 if plan.proof != proof {
-                    return Err(stale(id));
+                    return Err(stale(id, invocation));
                 }
                 plan.choices()
             };
@@ -246,29 +288,31 @@ pub(super) fn execute(
         | PlanRequest::Revise { id, .. } => Some(id),
         _ => None,
     };
-    let plan = daemon_client::plan(paths, request).map_err(|e| {
+    let PlanResponse::Plan(plan) = call(request).map_err(|mut err| {
         if let Some(id) = reviewed
-            && e.downcast_ref::<daemon_client::RemoteError>()
-                .is_some_and(|error| error.code == ErrorCode::StaleRevision)
+            && err.0 == 4
+            && err.1.starts_with("stale_version:")
         {
-            return stale(id);
+            return stale(id, invocation);
         }
-        let mut err = client_error(e, !show);
         if err.0 == 7 {
             let command = reviewed.map_or_else(
-                || "mcb plan list".into(),
-                |id| format!("mcb plan show {id}"),
+                || format!("{invocation} plan list"),
+                |id| format!("{invocation} plan show {id}"),
             );
             err.1 = format!("outcome_unknown: check {command} before retrying.");
         }
         err
-    })?;
+    })?
+    else {
+        return Err(invalid("expected plan"));
+    };
     if format.json {
-        json(out, "mcb.plan/v1", &plan)?;
+        json(out, "mcb.plan", &plan)?;
     } else if format.ids {
         writeln!(out, "{}", plan.id)?;
     } else {
-        render(out, &plan, show)?;
+        render(out, &plan, show, invocation)?;
     }
     Ok(())
 }
@@ -290,7 +334,7 @@ fn header(out: &mut impl Write, plan: &PlanSummary) -> io::Result<()> {
     )
 }
 
-fn render(out: &mut impl Write, plan: &DayPlan, show: bool) -> io::Result<()> {
+fn render(out: &mut impl Write, plan: &DayPlan, show: bool, invocation: &str) -> io::Result<()> {
     header(out, &plan.summary())?;
     let undo = show && plan.status == PlanStatus::Applied;
     if undo {
@@ -334,16 +378,28 @@ fn render(out: &mut impl Write, plan: &DayPlan, show: bool) -> io::Result<()> {
     }
     match plan.status {
         PlanStatus::Draft if plan.issues.is_empty() && plan.rows.iter().any(|r| r.selected) => {
-            writeln!(out, "  mcb plan apply {} --proof {}", plan.id, plan.proof)?;
+            writeln!(
+                out,
+                "  {invocation} plan apply {} --proof {}",
+                plan.id, plan.proof
+            )?;
         }
         PlanStatus::Applied if undo && plan.issues.is_empty() => {
-            writeln!(out, "  mcb plan undo {} --proof {}", plan.id, plan.proof)?;
+            writeln!(
+                out,
+                "  {invocation} plan undo {} --proof {}",
+                plan.id, plan.proof
+            )?;
         }
         PlanStatus::Draft => {
             writeln!(out, "  Revise before applying · proof {}", plan.proof)?;
         }
         PlanStatus::Applied if undo => {}
-        PlanStatus::Applied => writeln!(out, "  Inspect undo with mcb plan show {}", plan.id)?,
+        PlanStatus::Applied => writeln!(
+            out,
+            "  Inspect undo with {invocation} plan show {}",
+            plan.id
+        )?,
         PlanStatus::Undone => {}
     }
     Ok(())

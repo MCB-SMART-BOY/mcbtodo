@@ -1,11 +1,3 @@
-# Pi harness
+# Pi
 
-Use the project filesystem and shell tools from the repository root. Apply the workflow in this context to the current task and run the same Cargo checks as CI.
-
-For documentation or release work, consult `docs/README.md`,
-`docs/licensing.md`, and the matching registered workflow. The maintainer
-identifies this as original software distributed under Apache-2.0; check
-third-party material separately.
-
-Before accepting externally supplied material, follow
-`CONTRIBUTING.md` and `.agents/workflows/contribution.md`.
+从当前仓库根目录使用文件和终端工具。中断续接时先核对分支、现有差异和未完成的检查。角色、授权范围或标准已变时从新检出重新生成上下文。

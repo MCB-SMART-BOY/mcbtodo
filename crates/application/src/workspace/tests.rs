@@ -1,0 +1,644 @@
+use super::*;
+use chrono::NaiveDate;
+use chrono_tz::{Asia::Shanghai, UTC};
+use mcbtodo_domain::workspace::{Action, TimeBlock};
+use tempfile::TempDir;
+
+#[test]
+fn calendar_limits_use_first_hit_inside_the_window() -> Result<()> {
+    let (_dir, mut s) = setup(8)?;
+    let day: NaiveDate = "2026-12-20".parse()?;
+    submit(
+        &mut s,
+        vec![
+            Action::Due {
+                id: A,
+                due: Some(day.pred_opt().unwrap()),
+            },
+            Action::Schedule {
+                id: A,
+                block: Some(TimeBlock {
+                    start: "2026-12-25T10:00:00Z".parse()?,
+                    end: "2026-12-25T11:00:00Z".parse()?,
+                }),
+            },
+            Action::Due {
+                id: B,
+                due: Some(day),
+            },
+        ],
+    )?;
+    let calendar = Query::Calendar {
+        through: "2026-12-26".parse()?,
+    };
+    assert_eq!(
+        s.query(calendar, UTC, Some(day), Some(1))?.rows[0].item.id,
+        B
+    );
+    Ok(())
+}
+
+#[cfg(feature = "meros-graph")]
+#[test]
+fn byte_pressure_keeps_whole_commits_and_accounts_for_evictions() -> Result<()> {
+    let (_dir, s) = setup(8)?;
+    let mut head = s.workspace.head().clone();
+    let base = head.clone();
+    let mut window = Window::new(base.seq, 2);
+    let budget = mcbtodo_domain::workspace::CHANGE_PAGE_BYTES;
+    let mut cursors = vec![base];
+    for bytes in [budget - 1, 1, 2, budget] {
+        let prev = head.clone();
+        head.seq += 1;
+        head.digest = head.seq.to_string();
+        window.publish(Patch {
+            departures: vec![],
+            visibility: vec![],
+            base: prev,
+            batch: Batch {
+                cursor: head.clone(),
+                changes: vec![],
+            },
+            bytes,
+        });
+        cursors.push(head.clone());
+        if cursors.len() == 4 {
+            assert_eq!(window.bytes, 3);
+            assert_eq!(window.since(&cursors[1], &head).unwrap().len(), 2);
+        }
+    }
+    assert_eq!(window.bytes, budget);
+    assert!(window.since(&cursors[2], &head).is_none());
+    assert_eq!(window.since(&cursors[3], &head).unwrap().len(), 1);
+    Ok(())
+}
+
+const A: Id = Id::from_u128(1);
+const B: Id = Id::from_u128(2);
+const C: Id = Id::from_u128(3);
+
+fn request(service: &Resident, actions: Vec<Action>) -> Request {
+    Request {
+        request_id: Id::new_v4(),
+        base: service.workspace.head().clone(),
+        actions,
+    }
+}
+fn submit(service: &mut Resident, actions: Vec<Action>) -> Result<Receipt> {
+    service.submit(&request(service, actions))
+}
+fn setup(capacity: usize) -> Result<(TempDir, Resident)> {
+    let dir = tempfile::tempdir()?;
+    let mut service = Resident::new(Workspace::create(dir.path(), "Release")?, capacity)?;
+    let home = service.workspace.head().root;
+    let actions = [(A, "Draft"), (B, "Review"), (C, "Send")]
+        .into_iter()
+        .map(|(id, title)| Action::Add {
+            id,
+            home,
+            title: title.into(),
+            requires: if id == C { vec![A, B] } else { vec![] },
+        })
+        .collect();
+    submit(&mut service, actions)?;
+    Ok((dir, service))
+}
+fn next(service: &mut Resident) -> Result<Vec<Id>> {
+    Ok(service
+        .query(Query::Next, UTC, None, None)?
+        .rows
+        .into_iter()
+        .map(|r| r.item.id)
+        .collect())
+}
+fn rename(id: Id, title: &str) -> Action {
+    Action::Edit {
+        id,
+        title: title.into(),
+    }
+}
+
+#[test]
+fn batch_unlock_reblock_edge_removal_and_cancellation_match_clean_state() -> Result<()> {
+    let (dir, mut service) = setup(16)?;
+    assert_eq!(next(&mut service)?, [A, B]);
+    let initial = service.workspace.head().clone();
+    let done = request(
+        &service,
+        vec![Action::Done {
+            items: vec![B, A, B],
+        }],
+    );
+    let receipt = service.submit(&done)?;
+    assert_eq!(receipt.unlocked, [C]);
+    assert_eq!(next(&mut service)?, [C]);
+    let query = Query::Why {
+        targets: vec!["Send".into()],
+    };
+    assert!(service.query(query.clone(), UTC, None, None)?.rows[0].ready);
+    submit(
+        &mut service,
+        vec![Action::Undo {
+            commit: receipt.commit.unwrap(),
+        }],
+    )?;
+    assert_eq!(next(&mut service)?, [A, B]);
+    assert_eq!(service.submit(&done)?, receipt);
+    let no_op = submit(&mut service, vec![rename(A, "X"), rename(A, "Draft")])?;
+    assert_eq!(no_op.commit, None);
+    assert_eq!(service.status()?.published, 3);
+    let remove = |prerequisite| Action::Require {
+        id: C,
+        prerequisite,
+        present: false,
+    };
+    submit(&mut service, vec![remove(A)])?;
+    let why = service.query(query.clone(), UTC, None, None)?;
+    assert_eq!(why.rows[0].blocked_by, [B]);
+    assert!(why.rows[0].dependents.is_empty());
+    submit(&mut service, vec![remove(B), rename(C, "ABC")])?;
+    assert_eq!(next(&mut service)?, [C, A, B]);
+    assert!(service.query(query, UTC, None, None).is_err());
+    let page = service.changes(initial.clone(), 32)?;
+    assert_eq!(page.batches.len(), 4);
+    assert!(
+        page.batches[2].changes.iter().any(
+            |change| matches!(change,Change::RemovedRelation(r) if r.source==C && r.target==A)
+        )
+    );
+    let expected = service.query(
+        Query::Workbench,
+        Shanghai,
+        Some("2026-12-20".parse()?),
+        None,
+    )?;
+    drop(service);
+    let mut new = Resident::new(Workspace::open(dir.path())?, 16)?;
+    assert_eq!(new.changes(initial, 32)?, page);
+    assert_eq!(
+        new.query(Query::Workbench, Shanghai, Some(expected.date), None)?,
+        expected
+    );
+    assert_eq!(next(&mut new)?, [C, A, B]);
+    Ok(())
+}
+
+#[test]
+fn civil_boundaries_timezone_changes_and_sort_keys_are_not_commits() -> Result<()> {
+    let (_dir, mut s) = setup(8)?;
+    let day: NaiveDate = "2026-12-19".parse()?;
+    let tomorrow = day.succ_opt().unwrap();
+    let block = |id, end: &str| -> Result<Action> {
+        Ok(Action::Schedule {
+            id,
+            block: Some(TimeBlock {
+                start: "2026-12-19T15:30:00Z".parse()?,
+                end: end.parse()?,
+            }),
+        })
+    };
+    assert_eq!(next(&mut s)?, [A, B]);
+    submit(
+        &mut s,
+        vec![
+            Action::Due {
+                id: B,
+                due: Some(day),
+            },
+            block(A, "2026-12-19T16:00:00Z")?,
+            block(B, "2026-12-19T16:00:00.000000001Z")?,
+        ],
+    )?;
+    assert_eq!(next(&mut s)?, [B, A]);
+    let today = s.query(Query::Today, Shanghai, Some(day), None)?;
+    assert_eq!(today.rows.len(), 2);
+    let status = s.status()?;
+    let review = s.query(Query::Review, Shanghai, Some(tomorrow), None)?;
+    assert!(review.rows[0].overdue && !review.rows[0].unscheduled && !review.rows[0].yesterday);
+    assert!(review.rows[1].yesterday && review.rows[1].unscheduled);
+    assert_eq!(
+        s.query(Query::Today, Shanghai, Some(tomorrow), None)?.rows[0]
+            .item
+            .id,
+        B
+    );
+    assert!(
+        s.query(Query::Today, UTC, Some(tomorrow), None)?
+            .rows
+            .is_empty()
+    );
+    assert_eq!(s.status()?, status);
+    let ny = chrono_tz::America::New_York;
+    let dst = "2026-11-01".parse()?;
+    submit(
+        &mut s,
+        vec![Action::Schedule {
+            id: A,
+            block: Some(TimeBlock {
+                start: "2026-11-01T05:30:00Z".parse()?,
+                end: "2026-11-01T06:30:00Z".parse()?,
+            }),
+        }],
+    )?;
+    assert_eq!(s.query(Query::Today, ny, Some(dst), None)?.rows.len(), 1);
+    Ok(())
+}
+
+#[cfg(feature = "meros-graph")]
+#[test]
+fn catch_up_coalesces_keys_but_audit_pages_keep_every_commit_and_exact_bases() -> Result<()> {
+    let (_dir, mut s) = setup(3)?;
+    let resolve = |s: &mut Resident, name: &str| {
+        s.handle(Command::Resolve {
+            targets: vec![name.to_owned()],
+        })
+    };
+    resolve(&mut s, "Draft")?;
+    let today = s.query(Query::Today, UTC, None, None)?;
+    assert!(s.status()?.readiness.is_none());
+    next(&mut s)?;
+    let status = s.status()?;
+    let base = today.cursor;
+    for n in 0..3 {
+        submit(&mut s, vec![rename(A, &format!("edit {n}"))])?;
+    }
+    let head = s.workspace.head().clone();
+    resolve(&mut s, "edit 2")?;
+    let new = s.status()?;
+    assert_eq!(new.calendar.as_ref().unwrap().cursor, head);
+    assert_eq!(
+        new.calendar.unwrap().refreshed_items,
+        status.calendar.unwrap().refreshed_items
+    );
+    assert_eq!(new.titles.unwrap().refreshed_items, 4);
+    assert_eq!(new.readiness.unwrap().cursor, base);
+    let p = s.changes(base.clone(), 2)?;
+    assert_eq!(p.batches.len(), 2);
+    assert_eq!(p, s.changes(base.clone(), 2)?);
+    assert_eq!(
+        s.changes(p.batches[1].cursor.clone(), 2)?.batches[0].cursor,
+        head
+    );
+    for mut wrong in [head.clone(), base.clone()] {
+        wrong.digest = "bad".into();
+        assert!(s.changes(wrong.clone(), 1).is_err());
+        wrong.epoch = Id::new_v4();
+        assert!(s.changes(wrong, 1).is_err());
+    }
+    submit(&mut s, vec![rename(A, "Review")])?;
+    assert!(resolve(&mut s, "Review").is_err());
+    assert_eq!(next(&mut s)?, [A, B]);
+    assert_eq!(s.status()?.readiness.unwrap().rebuilds, 1);
+    let disk = s.changes(base, 2)?;
+    assert_eq!(disk.batches, p.batches);
+    assert_eq!(s.status()?.journal_pages, 1);
+    Ok(())
+}
+
+#[cfg(feature = "meros-graph")]
+#[test]
+fn partial_consumer_failure_does_not_reject_or_repeat_business_commit() -> Result<()> {
+    let (_dir, mut s) = setup(4)?;
+    let resolve = |s: &mut Resident| {
+        s.handle(Command::Resolve {
+            targets: vec!["Review".into()],
+        })
+    };
+    resolve(&mut s)?;
+    assert_eq!(next(&mut s)?, [A, B]);
+    // Corrupt only the derived posting. Refresh A, then fail on B.
+    s.titles.forget_title("Review");
+    let req = request(&s, vec![rename(A, "Revised"), rename(B, "Check")]);
+    let committed = s.submit(&req)?;
+    let lookup = || Command::Resolve {
+        targets: vec!["Check".into()],
+    };
+    assert!(
+        s.handle(lookup())
+            .unwrap_err()
+            .to_string()
+            .contains("missing title index")
+    );
+    assert!(s.status()?.titles.is_none());
+    assert_eq!(next(&mut s)?, [B, A]);
+    assert_eq!(s.status()?.readiness.unwrap().rebuilds, 1);
+    let Reply::Resolved { cursor, items } = s.handle(lookup())? else {
+        panic!()
+    };
+    assert_eq!(cursor, committed.cursor);
+    assert_eq!(items[0].id, B);
+    assert!(resolve(&mut s).is_err());
+    assert_eq!(s.submit(&req)?, committed);
+    assert_eq!(s.status()?.published, 2);
+    assert_eq!(s.changes(req.base, 8)?.batches.len(), 1);
+    Ok(())
+}
+
+#[test]
+fn pending_budget_counts_unique_keys_and_overflow_rebuilds() -> Result<()> {
+    let (_dir, mut s) = setup(2)?;
+    next(&mut s)?;
+    let state = s.workspace.current()?;
+    let base = s.workspace.head();
+    let mut head = base.clone();
+    head.seq += 1;
+    head.digest = "a".repeat(64);
+    let n = indexes::MAX_PENDING + 1;
+    s.readiness.track(base, &head, vec![A; n]);
+    s.readiness.catch_up(state, &head)?;
+    assert_eq!(s.readiness.progress.as_ref().unwrap().refreshed_items, 4);
+    let later = Cursor {
+        seq: head.seq + 1,
+        digest: "b".repeat(64),
+        ..head.clone()
+    };
+    s.readiness.track(
+        &head,
+        &later,
+        (1..=n).map(|i| Id::from_u128(i as u128)).collect(),
+    );
+    s.readiness.catch_up(state, &later)?;
+    assert_eq!(s.readiness.progress.unwrap().rebuilds, 2);
+    Ok(())
+}
+
+#[test]
+fn missing_publication_rebuilds_only_the_lagging_subscriber() -> Result<()> {
+    let (_dir, mut s) = setup(2)?;
+    next(&mut s)?;
+    s.query(Query::Today, UTC, None, None)?;
+    submit(&mut s, vec![rename(A, "ZZ")])?;
+    // Drop a dirty notification, then receive a contiguous later commit.
+    let mut alien = s.workspace.head().clone();
+    alien.digest = "foreign".into();
+    s.readiness.track(&alien, s.workspace.head(), vec![C]);
+    submit(&mut s, vec![rename(B, "AB")])?;
+    assert_eq!(next(&mut s)?, [B, A]);
+    let status = s.status()?;
+    assert_eq!(status.readiness.unwrap().rebuilds, 2);
+    assert_eq!(status.calendar.unwrap().rebuilds, 1);
+    Ok(())
+}
+
+#[test]
+fn missing_window_never_means_empty_delta_or_implicit_reset() -> Result<()> {
+    let (_dir, mut s) = setup(0)?;
+    let first = s.workspace.head().clone();
+    next(&mut s)?;
+    let commit = submit(&mut s, vec![Action::Done { items: vec![A, B] }])?;
+    assert_eq!(next(&mut s)?, [C]);
+    let page = s.changes(first.clone(), 1)?;
+    assert_eq!(page.batches[0].cursor, commit.cursor);
+    assert_eq!(s.status()?.readiness.unwrap().rebuilds, 1);
+    let mut alien = first;
+    alien.root = Id::new_v4();
+    assert!(s.changes(alien, 1).is_err());
+    assert!(s.changes(commit.cursor, 1)?.batches.is_empty());
+    Ok(())
+}
+
+mod scoped_plans {
+    use super::*;
+    use mcbtodo_domain::{Edit, planning::*};
+
+    fn review(s: &mut Resident, scope: Id, request: PlanRequest) -> Result<DayPlan> {
+        let PlanResponse::Plan(p) = s.planning_in(Some(scope), UTC, request)? else {
+            panic!("expected plan")
+        };
+        Ok(*p)
+    }
+
+    fn draft(edits: Vec<Edit>) -> PlanRequest {
+        PlanRequest::Draft {
+            source: "studio".into(),
+            edits,
+        }
+    }
+
+    fn apply(p: &DayPlan) -> PlanRequest {
+        PlanRequest::Apply {
+            id: p.id,
+            proof: p.proof.clone(),
+        }
+    }
+
+    fn group(home: Id, id: Id) -> Action {
+        Action::Scope {
+            id,
+            home,
+            name: "Studio".into(),
+            project: false,
+        }
+    }
+
+    fn slot() -> Result<TimeBlock> {
+        Ok(TimeBlock {
+            start: "2026-12-19T09:00:00Z".parse()?,
+            end: "2026-12-19T10:00:00Z".parse()?,
+        })
+    }
+
+    #[test]
+    fn slot_conflict_rechecks_the_selected_calendar_and_preserves_later_edits() -> Result<()> {
+        let (_dir, mut s) = setup(16)?;
+        let root = s.workspace.head().root;
+        let scope = Id::new_v4();
+        submit(
+            &mut s,
+            vec![group(root, scope), Action::Collect { scope, item: A }],
+        )?;
+        let p = review(
+            &mut s,
+            scope,
+            draft(vec![Edit::Schedule {
+                target: "Draft".into(),
+                revision: None,
+                start: "2026-12-19T09:00".into(),
+                end: "10:00".into(),
+                replace: None,
+                preview: false,
+            }]),
+        )?;
+        assert!(p.conflicts.is_empty());
+        submit(
+            &mut s,
+            vec![Action::Schedule {
+                id: B,
+                block: Some(slot()?),
+            }],
+        )?;
+        assert!(review(&mut s, scope, apply(&p)).is_err());
+        let p = review(&mut s, scope, PlanRequest::Show { id: p.id })?;
+        assert_eq!(p.conflicts.len(), 1);
+        assert!(!p.conflicts[0].contains("Review"));
+        assert!(!p.conflicts[0].contains(&B.to_string()));
+        let p = review(&mut s, scope, apply(&p))?;
+        assert_eq!(p.status, PlanStatus::Applied);
+        submit(&mut s, vec![rename(A, "Later")])?;
+        let stale = review(&mut s, scope, PlanRequest::Show { id: p.id })?;
+        assert!(!stale.issues.is_empty());
+        assert!(
+            review(
+                &mut s,
+                scope,
+                PlanRequest::Undo {
+                    id: p.id,
+                    proof: stale.proof
+                }
+            )
+            .is_err()
+        );
+        assert_eq!(s.workspace.current()?.item(A).unwrap().block, Some(slot()?));
+        Ok(())
+    }
+
+    #[test]
+    fn cycle_and_replaced_dependency_cannot_be_approved_or_reverted() -> Result<()> {
+        let (_dir, mut s) = setup(16)?;
+        let root = s.workspace.head().root;
+        let needs = |id: Id| {
+            draft(vec![Edit::Dependency {
+                target: A.to_string(),
+                prerequisite: id.to_string(),
+                revision: None,
+                add: true,
+            }])
+        };
+        let cycle = review(&mut s, root, needs(C))?;
+        assert!(!cycle.issues.is_empty());
+        assert!(review(&mut s, root, apply(&cycle)).is_err());
+        let draft = review(&mut s, root, needs(B))?;
+        let p = review(&mut s, root, apply(&draft))?;
+        let first = s.workspace.current()?.requirement(A, B).unwrap();
+        for present in [false, true] {
+            submit(
+                &mut s,
+                vec![Action::Require {
+                    id: A,
+                    prerequisite: B,
+                    present,
+                }],
+            )?;
+        }
+        assert_ne!(s.workspace.current()?.requirement(A, B), Some(first));
+        let p = review(&mut s, root, PlanRequest::Show { id: p.id })?;
+        assert!(p.issues.iter().any(|issue| issue.contains("dependency")));
+        assert!(
+            review(
+                &mut s,
+                root,
+                PlanRequest::Undo {
+                    id: p.id,
+                    proof: p.proof
+                }
+            )
+            .is_err()
+        );
+        Ok(())
+    }
+
+    #[test]
+    fn scoped_batch_resolves_new_edges_and_rejects_foreign_endpoints_atomically() -> Result<()> {
+        let (_dir, mut s) = setup(16)?;
+        let root = s.workspace.head().root;
+        let scope = Id::new_v4();
+        submit(&mut s, vec![group(root, scope)])?;
+        let [x, y] = [Id::new_v4(), Id::new_v4()];
+        let add = |id, deps| Action::Add {
+            id,
+            home: scope,
+            title: "Draft".into(),
+            requires: deps,
+        };
+        let scoped = |s: &Resident, actions| Command::Scoped {
+            scope,
+            operation: Box::new(Command::Work(request(s, actions))),
+        };
+        assert!(
+            s.handle(scoped(&s, vec![add(x, vec![]), add(y, vec![A])]))
+                .is_err()
+        );
+        assert!(s.workspace.current()?.item(x).is_none());
+        s.handle(scoped(&s, vec![add(x, vec![]), add(y, vec![x])]))?;
+        assert!(s.workspace.current()?.requirement(y, x).is_some());
+        let title = || {
+            draft(vec![Edit::Rename {
+                target: "Draft".into(),
+                revision: None,
+                title: "After".into(),
+            }])
+        };
+        assert!(review(&mut s, scope, title()).is_err());
+        let p = review(&mut s, root, title())?;
+        assert_eq!(p.rows[0].id, A);
+        assert!(review(&mut s, scope, apply(&p)).is_err());
+        Ok(())
+    }
+
+    #[cfg(feature = "meros-graph")]
+    #[test]
+    fn moving_a_target_keeps_the_open_plan_readable_and_removes_the_right_row() -> Result<()> {
+        let (_dir, mut s) = setup(16)?;
+        let root = s.workspace.head().root;
+        let scope = Id::new_v4();
+        submit(&mut s, vec![group(root, scope)])?;
+        let p = review(
+            &mut s,
+            root,
+            draft(vec![Edit::Rename {
+                target: "Draft".into(),
+                revision: None,
+                title: "Root edit".into(),
+            }]),
+        )?;
+        let date = "2026-12-19".parse()?;
+        let cursor = s.workspace.head().clone();
+        submit(&mut s, vec![Action::Move { id: A, home: scope }])?;
+        submit(&mut s, vec![rename(A, "Confidential")])?;
+        let delta = s.board_in(Some(root), UTC, Some(date), Some((cursor, date)))?;
+        assert!(!delta.reset);
+        assert_eq!(delta.removed, [A]);
+        let why = s.query_in(
+            Some(root),
+            Query::Why {
+                targets: vec![C.to_string()],
+            },
+            UTC,
+            Some(date),
+            None,
+        )?;
+        assert_eq!(why.rows[0].outside_blockers, Some(1));
+        assert_eq!(why.rows[0].blocked_by, [B]);
+        assert!(delta.view.rows.iter().all(|r| r.item.id != A));
+        assert!(review(&mut s, root, apply(&p)).is_err());
+        let old = review(&mut s, root, PlanRequest::Show { id: p.id })?;
+        assert!(!old.issues.is_empty());
+        assert_eq!(old.rows[0].title, "Draft");
+        assert!(review(&mut s, root, apply(&old)).is_err());
+        let cursor = s.workspace.head().clone();
+        submit(&mut s, vec![rename(A, "Another")])?;
+        let quiet = s.board_in(Some(root), UTC, Some(date), Some((cursor, date)))?;
+        assert!(quiet.view.rows.is_empty() && quiet.removed.is_empty());
+        submit(
+            &mut s,
+            vec![Action::Collect {
+                scope: root,
+                item: A,
+            }],
+        )?;
+        let back = s.board_in(Some(root), UTC, Some(date), Some((quiet.view.cursor, date)))?;
+        assert_eq!(back.view.rows[0].item.title, "Another");
+        submit(
+            &mut s,
+            vec![Action::Remove {
+                scope: root,
+                item: A,
+            }],
+        )?;
+        let gone = s.board_in(Some(root), UTC, Some(date), Some((back.view.cursor, date)))?;
+        assert_eq!(gone.removed, [A]);
+        Ok(())
+    }
+}
+
+mod access;

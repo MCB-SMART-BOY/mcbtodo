@@ -1,5 +1,7 @@
 # §18 Case 2 联合候选接入断言
 
+> 此为历史记录，文中命令和原始文件对应[当时的目录](https://github.com/MCB-SMART-BOY/mcbtodo/tree/a839eff68a6ab2be8ecad1d21e32675549d347a5/evidence/research-project-case2)。当前复测见[工程手册](../../docs/engineering.md)。
+
 以下为联合候选的验收门槛。`d86fb86` 的观察值见同目录验收报告。用真实 CLI、PTY 或候选已公开的应用入口记录动作与结果。故障注入和时钟可通过候选的测试接缝完成，并由应用入口读回结果。
 
 ## 固定输入与 UUID

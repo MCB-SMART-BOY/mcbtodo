@@ -1,5 +1,7 @@
 # §18 原生 WorkItem 性能数据集
 
+> 此为历史记录，文中命令和原始文件对应[当时的目录](https://github.com/MCB-SMART-BOY/mcbtodo/tree/a839eff68a6ab2be8ecad1d21e32675549d347a5/benchmarks/native-workitems)。当前复测见[工程手册](../../docs/engineering.md)。
+
 事项 #40 的 Schema v2 合成 Vault 包含 **10,240** 个原生 WorkItem、2 个 v1 Task、2 个 v1 WorkUnit 和 5 个 Project。数据生成和产品读取于 2026-11-25 在本地 Linux AArch64 验收。Phase 2/3/8 使用此数据集接入各自的联合候选。
 
 ## 固定版本
@@ -50,7 +52,7 @@ fixture_tmp=$(mktemp -d)
 uv run --no-project benchmarks/native-workitems/generate.py "$fixture_tmp/data"
 ```
 
-`data/vault/` 是输入，`data/inventory.jsonl` 按 UUID 保存每个文档的相对路径、schema 来源、源码 SHA-256、标题、层级和字段。`data/manifest.json` 应与仓库清单一致。UUID 使用固定种子和 UUIDv5。规范树按相对 POSIX 路径排序，每行写入 `路径<TAB>文件原始字节 SHA-256<LF>`，然后对连接后的字节取 SHA-256。UUID 集合按 UUID 排序，以每条一行的 ASCII 文本计算 SHA-256。两次隔离生成、全量谱系和字段检查由 `verify.py` 执行。详见 [manifest.json](manifest.json)。
+`data/vault/` 是输入，`data/inventory.jsonl` 按 UUID 保存每个文档的相对路径、schema 来源、源码 SHA-256、标题、层级和字段。`data/manifest.json` 应与仓库清单一致。UUID 使用固定种子和 UUIDv5。规范树按相对 POSIX 路径排序，每行写入 `路径<TAB>文件原始字节 SHA-256<LF>`，然后对连接后的字节取 SHA-256。UUID 集合按 UUID 排序，以每条一行的 ASCII 文本计算 SHA-256。两次隔离生成、全量谱系和字段检查由 `verify.py` 执行。详见 [manifest.json](https://github.com/MCB-SMART-BOY/mcbtodo/blob/a839eff68a6ab2be8ecad1d21e32675549d347a5/benchmarks/native-workitems/manifest.json)。
 
 2,560 组各包含一个根和三级后代。512 个根独立，2,048 个根归属于项目，子项继承项目。Harbor、Orchard、Mesa、Grove 分别包含 4,096、2,048、1,536、512 个原生项目成员，另有 2,048 个独立项。清单记录各范围的 UUID 集合摘要。8,320 条依赖全部指向同组内深度更低的项，保证无环。六种状态均有覆盖，6,827 项有估时，734 项有 `planned_time`，另有 735 条显式时间块。Legacy 项目的 v1 WorkUnit 对照包含 0 和 45 分钟估时。
 

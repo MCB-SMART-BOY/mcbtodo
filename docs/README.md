@@ -1,6 +1,10 @@
 # mcbtodo 使用与开发手册
 
-[安装程序](../distro/README.md) → [启动服务](../deploy/systemd/README.md) → [创建并完成第一项工作](../README.md#开始使用)。已有数据时先看[升级注意事项](release-0.2.md)。
+[安装程序](../distro/README.md) → [启动服务](../deploy/systemd/README.md) → [创建并完成第一项工作](../README.md#开始使用)。已有数据时先看[升级注意事项](release-0.3.md)。
+
+## 运行单根工作区
+
+按[示例](../examples/README.md)从空目录生成默认 Vault，再看[工作区请求、撤回和文档修订](workspace-root.md)与[常驻日常命令、游标和实测](workspace-resident.md)。单根 CLI、TUI、GUI 和 MCP 的共同入口见[今日工作台与各范围会话](workspace-desk.md)。[Scope Shell 操作手册](scope-shell.md)说明怎样为独立 User 签发会话、委托、切换输入程序和撤权。主体、接入方式和验收责任的区别见[设计检验清单](mcbtodo-design-principles.md)。下列指南还覆盖 Markdown 路径。旧备份和工作流尚未迁到单根。
 
 ## 今天要做什么
 
@@ -26,15 +30,26 @@
 
 | 从一个问题出发 | 追踪路径 |
 | --- | --- |
+| 单根提交怎样抵达各个读者 | [Meros Runtime 持有工作区](workspace-resident.md) → [SQLite 决议](workspace-commit.md) |
 | 哪些客户端走同一条业务路径 | [架构和平台矩阵](architecture.md) → [Daemon 提交与查询合并](daemon-submission.md) → [多视图复用](vault-views.md) |
-| 修改 Markdown 后怎样发现变化 | [开放编辑、监听和缓存](vault-capture.md) → [各阶段测量](vault-stages.md) → [写入批次](vault-plans.md) |
+| 修改 Markdown 后怎样发现变化 | [开放编辑、监听和缓存](vault-capture.md) → [各阶段测量](vault-stages.md) → [写入批次](vault-plans.md) → [业务提交与恢复](vault-commit.md) |
 | 直接关系、图服务和持久化分别归谁 | [Meros 接入](meros-integration.md) → [Runtime 分区与提交](meros-runtime.md) → [存储与同步](storage-and-sync.md) |
-| 写适配器或外部工具需要什么 | [Agent 适配器](agent-adapter.md) · [只读投影 v1 契约](contracts/mcbtodo-projection-v1.md) |
+| 写适配器或外部工具需要什么 | [Agent 适配器](agent-adapter.md) · [现有只读投影契约](contracts/mcbtodo-projection-v1.md) |
 | 已经验证到哪一步 | [架构验收](architecture-assessment.md) · [按场景查实测报告](../evidence/README.md) · [原始长文与历史记录](archive/README.md) |
+
+## Vault 与 Scope
+
+| 需要判断什么 | 看哪一份 |
+|---|---|
+| 已定的格式、归属、成员、文档、拆分和协作 | [Vault 与 Scope 标准 A–F](vault-standard.md) |
+| 在新库建 Scope、共享文档、批量完成、重试和撤回 | [单根操作手册](workspace-root.md) · [提交与恢复实测](workspace-commit.md) |
+| 数据库表、提交、crate 分工、Meros 边界及一次性转换 | [工程架构与验收条件](vault-architecture.md) |
+| 既有存储选择的证据与缺口 | [Markdown 提交](vault-commit.md) → [SQLite 与追加日志实验](vault-authority.md) |
+| 目前怎样读库、备份、转换 | [存储手册](storage-and-sync.md) · [Markdown 布局及演练](vault-markdown.md) · [迁移操作](migration.md) |
 
 ## 产品方向与设计原文
 
-[设计书](design.md)定义产品目标。[蓝图评估](blueprint-review.md)、[工作区决策](workspace-decisions.md)与 [CLI 评估](cli-review.md)保留场景、取舍和候选方案。设计细节见 [TUI 设计系统](tui-design.md)、[Vault 标准重规划](vault-standard.md)和 [RBIC / MAS 标准草案](standards/README.md)，另见[参考材料来源](references/README.md)。Vault 标准中“正式切换前”的说明保留了演练当时的边界。0.2.3 已可[审阅后按 UUID 迁移](migration.md)，全库根布局切换与投影 v2 仍各有独立目标。使用已安装版本时优先查询同版命令帮助和上面的操作手册。
+[设计书](design.md)定义产品目标。[蓝图评估](blueprint-review.md)、[工作区决策](workspace-decisions.md)与 [CLI 评估](cli-review.md)保留场景、取舍和候选方案。另见 [TUI 设计系统](tui-design.md)、[RBIC / MAS 草案](standards/README.md)与[参考材料来源](references/README.md)。使用安装包时以同版命令帮助和操作手册为准。
 
 ## 参与开发
 
@@ -46,13 +61,7 @@
 
 开发助手的[共享规则](../.agents/instructions.md)、[说明](../.agents/README.md)与[注册表](../.agents/registry.toml)约束仓库工作。产品里的 Agent 使用上方的 MCP 与适配器指南。
 
-| 任务 | 工作流 |
-| --- | --- |
-| 开发与接收贡献 | [`develop`](../.agents/workflows/develop.md) · [`contribution`](../.agents/workflows/contribution.md) · [`review`](../.agents/workflows/review.md) |
-| 文档、审计与交付 | [`documentation`](../.agents/workflows/documentation.md) · [`audit`](../.agents/workflows/audit.md) · [`completion`](../.agents/workflows/completion.md) · [`release`](../.agents/workflows/release.md) |
-| 架构与边界 | [`architecture`](../.agents/workflows/architecture.md) · [`architecture-evolution`](../.agents/workflows/architecture-evolution.md) · [`ports`](../.agents/workflows/ports.md) |
-| 数据与同步 | [`storage`](../.agents/workflows/storage.md) · [`sync`](../.agents/workflows/sync.md) |
-| 客户端与适配器 | [`agent`](../.agents/workflows/agent.md) · [`platform`](../.agents/workflows/platform.md) · [`tui`](../.agents/workflows/tui.md) |
+从[开发助手目录](../.agents/README.md)选择流程和技能，使用 `cargo xtask agent list` 查看当前路由。测试、基准与交付边界见[工程手册](engineering.md)。
 
 同一条命令的完整示例放在对应操作指南。架构页负责解释实现，验收记录保留输入、环境与局限。新增指南时在这里按用户要做的事登记，并在对应版本实跑。
 

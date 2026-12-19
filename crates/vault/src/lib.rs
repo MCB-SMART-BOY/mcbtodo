@@ -1,8 +1,14 @@
+#[cfg(all(test, unix))]
+mod authority;
 mod cache;
 mod coverage;
+#[cfg(unix)]
+pub mod workspace;
 pub use cache::CacheTimings;
 mod session;
-pub use session::{CaptureMode, ChangeBatch, DocumentChange, VaultObservation, VaultSession};
+pub use session::{
+    CaptureMode, ChangeBatch, DependencyDelta, DocumentChange, VaultObservation, VaultSession,
+};
 mod document;
 pub mod logical_sync;
 mod migration;
@@ -19,6 +25,8 @@ pub use migration::{
     MIGRATION_STAGE_PREFIX, MigrationResult, MigrationState, ReviewedWorkItemMigration,
 };
 pub use migration_preview::{WorkItemMigrationPreview, WorkItemRehearsal};
+#[cfg(unix)]
+pub use persistence::daily_state::{export_daily_state, import_daily_state, validate_daily_state};
 pub use persistence::{
     AddWorkUnitGraph, BatchCommit, BatchDisposition, BatchReview, BatchRow, BatchTarget,
     BatchValues, BindWorkflow, CaptureInboxEntry, CaptureTask, CompleteWorkUnit, CreateEvent,
@@ -28,13 +36,16 @@ pub use persistence::{
     SetWorkUnitDependencies, TaskEffectEvent, TaskEffectObservation, TaskEffectTarget,
     TriageInboxEntry, VaultStore, WriteError,
 };
-pub use persistence::{DailyEdit, PlanChange, PlanEdit, PlanPublication, PlanResult, PlanTimings};
+pub use persistence::{
+    CommitReceipt, DailyEdit, PlanChange, PlanEdit, PlanPublication, PlanResult, PlanTimings,
+};
 pub use reviewed_migration_preview::ReviewedMigrationPreview;
 pub use scheduling::WorkScheduleRecord;
 pub use watch::{VaultWatcher, WatchChange};
 
 use std::{
     collections::BTreeMap,
+    ffi::OsStr,
     fmt::Write as _,
     fs, io,
     path::{Path, PathBuf},
@@ -54,6 +65,56 @@ use mcbtodo_domain::{
     validate_work_item_dependencies,
 };
 
+pub(crate) const WORKSPACE_DIR: &str = ".mcb";
+pub(crate) const WORKSPACE_INIT: &str = ".mcb-init";
+
+/// Entry names a Markdown scanner must reject before inspecting or copying it.
+pub fn workspace_marker(name: &OsStr) -> bool {
+    name == WORKSPACE_INIT || name == WORKSPACE_DIR
+}
+
+fn workspace_boundary(path: &Path) -> anyhow::Error {
+    anyhow::anyhow!(
+        "Markdown Vault access refused at workspace boundary {}",
+        path.display()
+    )
+}
+
+/// Refuse managed roots before opening Markdown state or creating a writer
+/// lock. Even an interrupted creation or dangling link reserves the root.
+/// This checks the format boundary only, not the validity of either format.
+pub fn require_markdown(root: &Path) -> Result<()> {
+    if root.iter().any(workspace_marker) {
+        return Err(workspace_boundary(root));
+    }
+    if let Some(marker) = reserved_entry(root)? {
+        return Err(workspace_boundary(&root.join(marker)));
+    }
+    Ok(())
+}
+
+/// A pending or damaged root belongs to the single-root reader as well.
+/// Probing never opens the store or validates its contents.
+pub fn is_workspace(root: &Path) -> Result<bool> {
+    Ok(reserved_entry(root)?.is_some())
+}
+
+fn reserved_entry(root: &Path) -> Result<Option<&'static str>> {
+    // Check the staging name first so a concurrent rename to the final name
+    // cannot move a pre-existing marker past both probes.
+    for name in [WORKSPACE_INIT, WORKSPACE_DIR] {
+        let path = root.join(name);
+        match fs::symlink_metadata(&path) {
+            Ok(_) => return Ok(Some(name)),
+            Err(error) if error.kind() == io::ErrorKind::NotFound => {}
+            Err(error) => {
+                return Err(error).with_context(|| format!("checking {}", path.display()));
+            }
+        }
+    }
+    Ok(None)
+}
+
 #[derive(Debug, Clone)]
 pub struct Document<T> {
     pub path: PathBuf,
@@ -63,6 +124,8 @@ pub struct Document<T> {
 
 #[derive(Debug)]
 pub struct Vault {
+    // Identity inventoried with these revisions, before any candidate is staged.
+    vault_id: Option<String>,
     timezone: Tz,
     projects: BTreeMap<Id, Document<Project>>,
     tasks: BTreeMap<Id, Document<Task>>,
@@ -200,8 +263,14 @@ impl Vault {
         let before_blocks = scheduling::block_directory_identity(&root)?;
         let work_items = root.join("work-items");
         let generation = logical_sync::DirectoryGeneration::open(&work_items)?;
-        let result = Self::load_documents(&root, &BTreeMap::new())
-            .and_then(|(documents, paths)| Ok((documents.build(timezone)?, root.clone(), paths)));
+        let result =
+            Self::load_documents(&root, &BTreeMap::new()).and_then(|(documents, paths)| {
+                Ok((
+                    documents.build(timezone, projection::read_optional_vault_id(&root)?)?,
+                    root.clone(),
+                    paths,
+                ))
+            });
         ensure!(
             generation.is_current(&work_items)?,
             "WorkItem directory changed while reading the Vault; retry"
@@ -433,9 +502,11 @@ impl Vault {
             .is_some_and(|doc| doc.data.recurrence.is_some())
     }
 
-    /// One outline row and its enclosing Project and optional Task IDs.
-    pub fn outline_entry(&self, id: Id) -> Option<(OutlineRow<'_>, Id, Option<Id>)> {
-        let entry = self.outline_work_item_row(id).or_else(|| {
+    /// One compact row as emitted by [Self::outline], including WorkItems
+    /// without a project. The row carries its own project and task IDs.
+    /// For full planning, dependency and evidence fields use [Self::work_item_row].
+    pub fn outline_entry(&self, id: Id) -> Option<OutlineRow<'_>> {
+        self.outline_work_item_row(id).or_else(|| {
             self.projects.get(&id).map(|project| {
                 row(
                     project,
@@ -449,10 +520,7 @@ impl Vault {
                     None,
                 )
             })
-        })?;
-        let project = entry.project_id?;
-        let task = entry.task_id;
-        Some((entry, project, task))
+        })
     }
 
     pub fn outline(&self) -> Vec<OutlineRow<'_>> {
@@ -1169,7 +1237,7 @@ impl Documents {
         })
     }
 
-    fn build(self, timezone: Tz) -> Result<Vault> {
+    fn build(self, timezone: Tz, vault_id: Option<String>) -> Result<Vault> {
         for item in self.work_items.values() {
             if let Some(project_id) = item.data.project_id {
                 ensure!(
@@ -1294,6 +1362,7 @@ impl Documents {
             )?;
         }
         Ok(Vault {
+            vault_id,
             timezone,
             projects: self.projects,
             tasks: self.tasks,
@@ -1312,15 +1381,18 @@ impl Documents {
 }
 
 fn build_graph(units: &BTreeMap<Id, Document<WorkUnit>>) -> Result<TaskGraph> {
-    TaskGraph::build(units.values().map(|doc| &doc.data)).map_err(|error| {
-        let id = match error {
-            GraphError::DuplicateUnit(id)
-            | GraphError::Cycle(id)
-            | GraphError::MissingOverride(id) => id,
-            GraphError::Missing { unit, .. } | GraphError::DuplicateEdge { unit, .. } => unit,
-        };
-        anyhow::Error::new(error).context(units[&id].path.display().to_string())
-    })
+    TaskGraph::build(units.values().map(|doc| &doc.data))
+        .map_err(|error| graph_error(error, |id| &units[&id].path))
+}
+
+fn graph_error<'a>(error: GraphError, path: impl FnOnce(Id) -> &'a Path) -> anyhow::Error {
+    let id = match error {
+        GraphError::DuplicateUnit(id) | GraphError::Cycle(id) | GraphError::MissingOverride(id) => {
+            id
+        }
+        GraphError::Missing { unit, .. } | GraphError::DuplicateEdge { unit, .. } => unit,
+    };
+    anyhow::Error::new(error).context(path(id).display().to_string())
 }
 
 fn check_work_item_dependencies<'a>(

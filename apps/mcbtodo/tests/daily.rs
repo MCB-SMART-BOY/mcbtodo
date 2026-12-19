@@ -312,6 +312,50 @@ mod socket {
     }
 
     #[test]
+    fn default_calendar_and_export_share_the_stream_with_the_requested_timezone() {
+        let first = "2026-11-20".parse().unwrap();
+        let second = "2026-11-21".parse().unwrap();
+        let id = row(1).id;
+        for (args, through, expected) in [
+            (
+                &["--date", "2026-11-20", "--json"][..],
+                first,
+                "\"title\": \"Daily\"",
+            ),
+            (
+                &[
+                    "export-ical",
+                    "--from",
+                    "2026-11-20",
+                    "--through",
+                    "2026-11-21",
+                ],
+                second,
+                "SUMMARY:Daily",
+            ),
+        ] {
+            let mut command = vec!["--timezone", "Asia/Shanghai", "calendar"];
+            command.extend_from_slice(args);
+            let (out, requests) = query(
+                &command,
+                [Response::CalendarChunk {
+                    items: vec![CalendarEntry::task_occurrence(id, "Daily", first).into()],
+                    more: false,
+                }],
+            );
+            assert!(text(out).contains(expected));
+            assert_eq!(
+                requests,
+                [Request::CalendarStream {
+                    start: first,
+                    through,
+                    timezone: "Asia/Shanghai".into(),
+                }]
+            );
+        }
+    }
+
+    #[test]
     fn today_ids_pin_the_daemon_date_and_deduplicate_across_pages() {
         let date = "2026-11-20".parse().unwrap();
         let id = row(1).id;

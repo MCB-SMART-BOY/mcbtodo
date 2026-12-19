@@ -172,6 +172,8 @@ pub struct ViewUpdate {
     pub graph_inserted: Vec<usize>,
     pub outline_inserted: Vec<usize>,
     pub calendar: Option<Vec<crate::CalendarItem>>,
+    /// Position-preserving rows for a matching window, mutually exclusive with a reset.
+    pub calendar_rows: Vec<(usize, crate::CalendarItem)>,
     pub reminders: Option<Vec<crate::ReminderSummary>>,
     pub timings: GraphTimings,
 }
@@ -259,7 +261,11 @@ pub struct GraphTimings {
     pub external: usize,
     /// Successful durable publications. A publication can cover several UUIDs.
     pub publications: usize,
+    /// SHA-256 of the one journaled decision matched by this incremental update.
+    pub decision_id: Option<String>,
     pub mapped: usize,
+    /// Verified net relationship edits. None means the consumer must reconcile.
+    pub trusted_edges: Option<usize>,
     pub removed: usize,
     pub mapping_ns: u64,
     /// Included in mapping_ns when observing a live batch.
@@ -272,6 +278,7 @@ pub struct GraphTimings {
     pub graph_ns: u64,
     pub outline_ns: u64,
     pub calendar_ns: u64,
+    pub calendar_work: CalendarStats,
     pub reminders_ns: u64,
     pub topology_rebuilt: bool,
     pub blocked_rechecks: usize,
@@ -288,6 +295,47 @@ struct WorkerSuccess {
     updated: bool,
     rebuilt: bool,
 }
+
+/// Read-only during a single owner turn. No snapshot escapes to connection
+/// threads and the capture cannot advance between the query and its subscribers.
+pub struct WorkspaceRead<'a> {
+    index: &'a mut daily::Index,
+    current: &'a VaultObservation,
+    stats: &'a mut CalendarStats,
+}
+
+impl WorkspaceRead<'_> {
+    pub fn vault(&self) -> &Vault {
+        &self.current.vault
+    }
+
+    pub fn calendar(
+        &mut self,
+        window: DateSpan,
+        timezone: Tz,
+    ) -> anyhow::Result<Vec<crate::CalendarItem>> {
+        if self.vault().timezone() != timezone {
+            // A caller's display zone must never replace the workspace baseline.
+            self.stats.full += 1;
+            return crate::project_calendar_in_timezone(self.vault(), window, timezone);
+        }
+        self.index.calendar(self.current, window, self.stats)
+    }
+}
+
+/// The source cursor and the subscriber delta describe exactly the same read.
+/// A lookup error belongs in T so subscribers still get the validated changes.
+#[derive(Debug)]
+pub struct ReadUpdate<T> {
+    pub page: T,
+    pub subscribers: Option<CommandUpdate>,
+    pub source_revision: u64,
+    pub capture: CaptureTimings,
+    pub capture_ns: u64,
+    pub query_ns: u64,
+    pub calendar_work: CalendarStats,
+}
+pub type ReadTicket<T> = Ticket<Result<ReadUpdate<T>, MerosGraphError>>;
 
 /// Long-lived WorkUnit graph service with a single owner thread for the
 /// non-`Sync` Meros projection store.
@@ -314,8 +362,8 @@ impl MerosWorkUnitGraph {
         Self::start_live(VaultSession::managed())
     }
 
-    /// Check the private session watcher before serving a cached reply.
-    /// The caller also checks the foreground watcher and publication lock.
+    /// Check unacknowledged session evidence before serving a cached reply.
+    /// The caller also checks the publication lock.
     pub fn can_replay(&self) -> bool {
         self.session.can_replay()
     }
@@ -415,6 +463,71 @@ impl MerosWorkUnitGraph {
         Ok(self
             .live()?
             .submit(move |worker| observe(worker).map(Arc::new))?)
+    }
+
+    /// Submit a bounded projection to the same owner used by edits, Today and
+    /// the combined views. Source identity is resolved when the turn runs.
+    pub fn submit_read<T: Send + 'static>(
+        &self,
+        root: impl AsRef<Path>,
+        timezone: Tz,
+        mode: CaptureMode,
+        published: Option<u64>,
+        active: Option<(DateSpan, Id)>,
+        project: impl FnOnce(WorkspaceRead<'_>) -> T + Send + 'static,
+    ) -> Result<ReadTicket<T>, MerosGraphError> {
+        let root = root.as_ref().to_owned();
+        let session = self.session.clone();
+        let start = Instant::now();
+        Ok(self.live()?.submit(move |worker| {
+            let waited = start.elapsed();
+            let current = session.observe_local(&root, timezone, mode)?;
+            let source_revision = current.changes.revision;
+            let capture_ns = current.capture_ns;
+            let capture = current.timings.clone();
+            let q = Instant::now();
+            let mut calendar_work = CalendarStats::default();
+            let page = project(WorkspaceRead {
+                index: &mut worker.daily,
+                current: &current,
+                stats: &mut calendar_work,
+            });
+            // A read without an agenda still advances any already-built daily indexes.
+            worker.daily.observe(&current);
+            let query_ns = q.elapsed().as_nanos() as u64;
+            let subscribers = if published == Some(source_revision) {
+                None
+            } else if let Some((window, base)) = active {
+                // A projection error in a different window must not discard
+                // a valid answer or the reminder changes.
+                let vault = current.vault.clone();
+                match worker.views(
+                    session.take_write_timings(),
+                    Ok(current),
+                    window,
+                    Some(base),
+                    waited,
+                ) {
+                    Ok(update) => Some(CommandUpdate::Views(Box::new(update))),
+                    Err(_) => Some(CommandUpdate::Reminders(Box::new(ReminderUpdate {
+                        source_revision,
+                        reminders: crate::project_reminders(&vault),
+                        capture: capture.clone(),
+                    }))),
+                }
+            } else {
+                Some(CommandUpdate::Reminders(Box::new(current.into())))
+            };
+            Ok(ReadUpdate {
+                page,
+                subscribers,
+                source_revision,
+                capture,
+                capture_ns,
+                query_ns,
+                calendar_work,
+            })
+        })?)
     }
 
     /// Keep the same session warm before any calendar window is selected.
@@ -599,8 +712,10 @@ fn submission_root(root: &Path) -> Result<PathBuf, MerosGraphError> {
 
 mod daily;
 pub use daily::{DailyError, DailyRequest, DailyTicket, DailyUpdate};
+mod calendar;
 mod live;
 mod projections;
+pub use calendar::CalendarStats;
 mod rows;
 use rows::RowPatch;
 
@@ -628,41 +743,11 @@ impl CachedGraph {
         Self { graph, positions }
     }
 
-    // Both adjacency lists are sorted by UUID. Positions refer to temporary
-    // storage slots until every edit in the batch has been applied.
-    fn rewire(
-        &mut self,
-        id: Id,
-        next: Vec<Id>,
-        changed: &mut Vec<usize>,
-    ) -> Result<(), MerosGraphError> {
-        let index = self.position(id)?;
-        if self.graph.nodes[index].prerequisites == next {
-            return Ok(());
-        }
-        let old = std::mem::replace(&mut self.graph.nodes[index].prerequisites, next.clone());
-        changed.push(index);
-        for prerequisite in old.iter().filter(|key| next.binary_search(key).is_err()) {
-            let i = self.position(*prerequisite)?;
-            self.graph.nodes[i].dependents.retain(|dep| *dep != id);
-            changed.push(i);
-        }
-        for prerequisite in next.iter().filter(|key| old.binary_search(key).is_err()) {
-            let i = self.position(*prerequisite)?;
-            let deps = &mut self.graph.nodes[i].dependents;
-            if let Err(position) = deps.binary_search(&id) {
-                deps.insert(position, id);
-            }
-            changed.push(i);
-        }
-        Ok(())
-    }
-
-    fn patch(
+    fn patch<'a>(
         &mut self,
         vault: &Vault,
         touched: &[Id],
-        changes: &[(String, String)],
+        changes: impl Iterator<Item = Result<(Id, &'a str), MerosGraphError>>,
         flips: Option<&std::collections::BTreeSet<Id>>,
         changed: &mut Vec<usize>,
     ) -> Result<usize, MerosGraphError> {
@@ -670,8 +755,8 @@ impl CachedGraph {
             .iter()
             .map(|&i| self.graph.nodes[i].id)
             .collect::<std::collections::BTreeSet<_>>();
-        for (key, status) in changes {
-            let id = parse_id(key)?;
+        for change in changes {
+            let (id, status) = change?;
             let index = self.position(id)?;
             if vault
                 .work_unit(id)
@@ -689,7 +774,7 @@ impl CachedGraph {
                     && (previous == mcbtodo_domain::WorkUnitStatus::Completed
                         || status == "completed")
                 {
-                    affected.extend(self.graph.nodes[index].dependents.iter().copied());
+                    affected.extend(vault.task_graph().dependents(id).iter().copied());
                 }
             }
         }
@@ -838,7 +923,9 @@ impl OwnerWorker {
                 timings.blocked_rechecks = cache.patch(
                     captured.vault(),
                     captured.touched_units(),
-                    changes,
+                    changes
+                        .iter()
+                        .map(|(key, status)| Ok((parse_id(key)?, status.as_str()))),
                     None,
                     &mut Vec::new(),
                 )?;

@@ -96,24 +96,20 @@ const VAULT_AUDIT: Duration = Duration::from_secs(30);
 
 const VAULT_WATCH_POLL: Duration = Duration::from_secs(1);
 
-fn load_vault_snapshot(
-    paths: &WorkspacePaths,
-    current: &mut Option<Vault>,
-) -> Result<Vec<ReminderSummary>> {
-    let config = paths
-        .load_config()
-        .context("loading workspace configuration")?;
-    let root = paths.vault_root();
-    let context = || format!("loading Vault at {}", root.display());
-    let vault = if let Some(vault) = current {
-        vault
-            .refresh_local(&root, config.timezone)
-            .with_context(context)?;
-        vault
-    } else {
-        current.insert(Vault::load(&root, config.timezone).with_context(context)?)
-    };
-    Ok(project_reminders(vault))
+const AUTOMATION_PAUSED: &str = "Automation is paused after restore. Review schedules and permissions, stop the daemon, run `mcb resume-automation --confirm`, then restart the daemon.";
+
+// The daemon lock serializes this startup check with offline recovery and resume.
+// A dangling symlink is still a hold. Only an absent marker permits execution.
+fn automation_held(paths: &WorkspacePaths) -> bool {
+    let marker = paths.automation_hold_path();
+    match marker.symlink_metadata() {
+        Ok(_) => true,
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => false,
+        Err(error) => {
+            eprintln!("mcbtodo-daemon: checking {}: {error}", marker.display());
+            true
+        }
+    }
 }
 
 #[derive(Clone, Copy)]
@@ -125,7 +121,11 @@ pub(crate) struct RuntimeOptions {
 
 #[cfg(feature = "meros-graph")]
 impl RuntimeOptions {
-    fn open_graph(self, paths: &WorkspacePaths) -> Option<mcbtodo_application::MerosWorkUnitGraph> {
+    fn open_graph(
+        self,
+        paths: &WorkspacePaths,
+        watcher: Option<VaultWatcher>,
+    ) -> Option<mcbtodo_application::MerosWorkUnitGraph> {
         use mcbtodo_application::MerosWorkUnitGraph;
         use mcbtodo_vault::VaultSession;
         let session = if self.managed_writes {
@@ -133,6 +133,7 @@ impl RuntimeOptions {
         } else {
             VaultSession::local_incremental()
         };
+        let session = session.with_watcher(watcher);
         let session = match parse_checkpoint(paths) {
             Ok((directory, key)) => session.with_parse_cache(directory, key),
             Err(error) => {
@@ -176,6 +177,7 @@ pub struct Runtime {
     store: Box<dyn WorkflowRepository + Send>,
     revisions: RevisionStore,
     paths: WorkspacePaths,
+    automation_held: bool,
     scheduler: Scheduler,
     workers: WorkerSupervisor,
     #[cfg(feature = "meros-graph")]
@@ -187,7 +189,7 @@ pub struct Runtime {
     vault_watcher: Option<VaultWatcher>,
     vault_watch_version: Uuid,
     // Used only when the graph service is unavailable.
-    fallback_vault: Option<Vault>,
+    fallback: Option<mcbtodo_vault::VaultSession>,
     source_revision: Option<u64>,
     reminders: Arc<Vec<ReminderSummary>>,
     vault_generation: u64,
@@ -209,6 +211,10 @@ fn require_workflow_storage(capabilities: WorkflowStorageCapabilities) -> Result
 }
 
 impl Runtime {
+    pub(super) fn automation_held(&self) -> bool {
+        self.automation_held
+    }
+
     pub(super) fn paths(&self) -> &WorkspacePaths {
         &self.paths
     }
@@ -239,6 +245,10 @@ impl Runtime {
         options: RuntimeOptions,
     ) -> Result<Self> {
         require_workflow_storage(store.capabilities())?;
+        let automation_held = automation_held(&paths);
+        if automation_held {
+            eprintln!("mcbtodo-daemon: {AUTOMATION_PAUSED}");
+        }
         #[cfg(feature = "meros-graph")]
         if paths.vault_root().is_dir() {
             let recovery =
@@ -261,8 +271,9 @@ impl Runtime {
         };
         let mut runtime = Self {
             #[cfg(feature = "meros-graph")]
-            work_unit_graph: options.open_graph(&paths),
+            work_unit_graph: options.open_graph(&paths, vault_watcher.clone()),
             store: Box::new(store),
+            automation_held,
             revisions: RevisionStore::new(state_dir),
             scheduler: Scheduler::default(),
             workers: WorkerSupervisor::new(worker_launcher, options.worker_slots),
@@ -274,7 +285,7 @@ impl Runtime {
             audited: Instant::now(),
             vault_watcher,
             vault_watch_version: Uuid::new_v4(),
-            fallback_vault: None,
+            fallback: None,
             source_revision: None,
             reminders: Arc::default(),
             vault_generation: 0,
@@ -298,11 +309,32 @@ impl Runtime {
             self.publish_snapshot(Some(update.source_revision), Some(update.reminders));
             return Ok(());
         }
-        #[cfg(not(feature = "meros-graph"))]
-        let _ = mode;
-        let reminders = load_vault_snapshot(&self.paths, &mut self.fallback_vault)?;
-        self.publish_snapshot(None, Some(reminders));
+        self.observe_fallback(mode)?;
         Ok(())
+    }
+
+    // Minimal builds use the same capture contract without a Meros owner.
+    // There is no independently reloaded connection cache.
+    pub(crate) fn observe_fallback(
+        &mut self,
+        mode: mcbtodo_vault::CaptureMode,
+    ) -> Result<Arc<Vault>> {
+        let timezone = self.paths.load_config()?.timezone;
+        let session = self.fallback.get_or_insert_with(|| {
+            mcbtodo_vault::VaultSession::local_incremental()
+                .with_watcher(self.vault_watcher.clone())
+        });
+        let current = session.observe_local(&self.paths.vault_root(), timezone, mode)?;
+        let revision = current.changes.revision;
+        if self.source_revision != Some(revision) || self.last_vault_error.is_some() {
+            self.publish_snapshot(Some(revision), Some(project_reminders(&current.vault)));
+        }
+        Ok(current.vault)
+    }
+
+    #[cfg(test)]
+    pub(crate) fn observed_revision(&self) -> Option<u64> {
+        self.source_revision
     }
 
     fn publish_snapshot(&mut self, source: Option<u64>, reminders: Option<Vec<ReminderSummary>>) {
@@ -340,20 +372,26 @@ impl Runtime {
     }
 
     pub fn next_timeout(&self, busy: bool) -> Result<Option<Duration>> {
+        let audit = self.source_revision.is_some() || self.last_vault_error.is_some();
+        Ok(self
+            .automation_timeout(busy)?
+            .into_iter()
+            .chain(self.vault_watcher.as_ref().map(|_| VAULT_WATCH_POLL))
+            .chain((audit && !busy).then(|| VAULT_AUDIT.saturating_sub(self.audited.elapsed())))
+            .min())
+    }
+
+    fn automation_timeout(&self, busy: bool) -> Result<Option<Duration>> {
+        if self.automation_held {
+            return Ok(None);
+        }
         let timed_wait = self
             .scheduler
             .wait_timeout(self.store.as_ref(), !busy && self.workers.has_capacity())?;
-        let now = Instant::now();
-        let worker_wait = self.workers.wait_timeout(now);
-        let audit = self.fallback_vault.is_some()
-            || self.source_revision.is_some()
-            || self.last_vault_error.is_some();
         Ok(timed_wait
             .into_iter()
-            .chain(worker_wait)
+            .chain(self.workers.wait_timeout(Instant::now()))
             .chain(self.completions.wait_timeout(self.store.as_ref())?)
-            .chain(self.vault_watcher.as_ref().map(|_| VAULT_WATCH_POLL))
-            .chain((audit && !busy).then(|| VAULT_AUDIT.saturating_sub(self.audited.elapsed())))
             .min())
     }
 
@@ -363,13 +401,18 @@ impl Runtime {
     }
 
     pub fn tick_with_vault(&mut self, busy: bool) -> Result<()> {
-        self.poll_workers_and_triggers()?;
-        if busy {
-            return Ok(());
+        if !self.automation_held {
+            self.poll_workers_and_triggers()?;
         }
-        self.refresh_vault_snapshot();
-        self.advance_pending()
+        if !busy {
+            self.refresh_vault_snapshot();
+            if !self.automation_held {
+                self.advance_pending()?;
+            }
+        }
+        Ok(())
     }
+
     fn refresh_vault_snapshot(&mut self) {
         let due = self.audited.elapsed() >= VAULT_AUDIT;
         let change = self.watch_changes(false);
@@ -402,7 +445,7 @@ impl Runtime {
         }
     }
 
-    pub fn poll_workers_and_triggers(&mut self) -> Result<()> {
+    fn poll_workers_and_triggers(&mut self) -> Result<()> {
         let cancelling: HashSet<_> = self
             .workers
             .run_ids()
@@ -420,7 +463,7 @@ impl Runtime {
         self.completions.tick(self.store.as_ref())
     }
 
-    pub fn advance_pending(&mut self) -> Result<()> {
+    fn advance_pending(&mut self) -> Result<()> {
         // Worker polling handles Ready and restores its slot before admission.
         if let Some(run) = self.scheduler.admit(
             self.store.as_ref(),
@@ -434,6 +477,12 @@ impl Runtime {
     }
 
     pub fn handle(&mut self, request: WorkflowRequest) -> Response {
+        if self.automation_held && workflow_ipc::requires_automation(&request) {
+            return Response::Error {
+                code: ErrorCode::Conflict,
+                message: AUTOMATION_PAUSED.into(),
+            };
+        }
         match self.command(request) {
             Ok(response) => Response::Workflow(response),
             Err(error) => workflow_ipc::error_response(error),
@@ -730,19 +779,46 @@ fn worker_inputs(job: &NodeJob) -> Result<serde_json::Map<String, serde_json::Va
 
 fn worker_binary_path() -> Result<PathBuf> {
     let current = std::env::current_exe().context("locating daemon executable")?;
-    let mut parent = current
+    let parent = current
         .parent()
         .context("daemon executable has no parent")?;
-    for _ in 0..8 {
-        let candidate = parent.join("mcbtodo-worker");
-        if candidate.is_file() {
-            return Ok(candidate);
-        }
-        parent = parent
-            .parent()
-            .context("could not locate worker binary directory")?;
-    }
-    anyhow::bail!("mcbtodo-worker is missing beside {}", current.display())
+    #[cfg(test)]
+    let parent = {
+        // Unit tests live under the Cargo profile's deps/ or build/.../out/.
+        // Never search arbitrary ancestors of an installed executable.
+        parent
+            .ancestors()
+            .find_map(|dir| {
+                matches!(dir.file_name()?.to_str()?, "deps" | "build")
+                    .then(|| dir.parent())
+                    .flatten()
+            })
+            .unwrap_or(parent)
+    };
+    worker_in(parent)
+}
+
+fn worker_in(directory: &Path) -> Result<PathBuf> {
+    let worker = directory.join("mcbtodo-worker");
+    ensure!(
+        worker.is_file(),
+        "mcbtodo-worker is missing in {}",
+        directory.display()
+    );
+    Ok(worker)
+}
+
+#[test]
+fn installed_daemon_never_uses_a_worker_from_an_ancestor() -> Result<()> {
+    let temp = tempfile::tempdir()?;
+    let bin = temp.path().join("bin");
+    std::fs::create_dir(&bin)?;
+    std::fs::write(temp.path().join("mcbtodo-worker"), [])?;
+    assert!(worker_in(&bin).is_err());
+    let sibling = bin.join("mcbtodo-worker");
+    std::fs::write(&sibling, [])?;
+    assert_eq!(worker_in(&bin)?, sibling);
+    Ok(())
 }
 
 fn decode_worker_result(

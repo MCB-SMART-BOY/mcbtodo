@@ -2,7 +2,15 @@
 
 要改一个业务动作，先确认它操作哪类文档、谁持有写锁、哪个客户端需要刷新。以完成一个前置任务为例，用户关心完成事件是否已经保存、哪些工作可以开始，以及其他窗口看到的是否为同一批变化。这三个问题分别由 Vault、应用层和查询协议回答。
 
-本文描述 0.2.3。使用说明见[用户指南](../README.md)，实测范围见[验收记录](architecture-assessment.md)。[产品设计](design.md)和[早期边界讨论](archive/architecture.md)保留设计目标与历史取舍。
+本文描述当前工作树。使用说明见[用户指南](../README.md)，实测范围见[验收记录](architecture-assessment.md)。[产品设计](design.md)和[早期边界讨论](archive/architecture.md)保留设计目标与历史取舍。
+
+## 哪些边界已经改变
+
+[根 Scope 与 Vault 格式](vault-standard.md)和[工程架构](vault-architecture.md)已批准。开发树用 `mcb workspace init NAME` 建库。遇到单根标记时，Daemon 把独占工作区交给 Meros Runtime。CLI 的日常动作、工作区请求、日历和游标追赶进入同一个 [Resident](workspace-resident.md)。提交决定来自 SQLite。Runtime 负责串行执行和短期变化共享。标题、可执行顺序、日历各自追赶。
+
+[单根工作台](workspace-desk.md)由 [Resident](../crates/application/src/workspace.rs) 统一裁决工作变更和计划。CLI 与 MCP 共享结构化编辑输入。TUI 与 GUI 共享[会话状态和命令](../crates/client/src/desk.rs)，各自处理绘制、输入、焦点和后台请求。根范围与子范围使用同一协议。Scope 决定操作上下文，连接能力和操作者身份分开考虑。[会话凭据](../crates/protocol/src/workspace/access.rs)绑定根和世代。[权限检查](../crates/application/src/workspace/access.rs)在 Meros 队列内进行，每次重新验证当前 User、会话、Scope 和授权路径。SQLite 保存授权事实，设备保存凭据和输入程序配置。[受信边界](scope-shell.md)仍局限于同一操作系统账户。
+
+下文的多客户端架构说明适用于 [Markdown 与事件库](storage-and-sync.md)。两条路径使用各自的库，单根拒绝 Markdown 操作和旧备份。[双引擎实验](vault-authority.md)仅保留在测试中。
 
 ## 日常操作
 
@@ -15,14 +23,17 @@
 
 ## 默认工作区的监听与查询
 
+Linux Daemon 启动时先建立[工作区监听](../crates/vault/src/watch.rs)，再用[同一会话](../apps/mcbtodo-daemon/src/runtime.rs)读取提醒。主循环和会话共用这条事件流。连接线程收发请求和响应，工作区读取在服务端排队。默认启用的 `meros-graph` 让今日工作、工作台、日历和原生 WorkItem 查询都能使用同一份已校验的 Vault。
+
 | 从哪里进入 | 读取或提交路径 | 需要留意 |
 | --- | --- | --- |
-| `today`、`next`、`show`、`why`、重新安排、完成、计划 | [日常索引与提交](../crates/application/src/meros_graph/daily.rs) | Linux Daemon 和默认启用的 `meros-graph`。分页绑定版本，过期后重读 |
-| TUI 的组合视图 | [Views](../apps/mcbtodo-daemon/src/runtime/views.rs) | 一个活动日期窗口。图、大纲、日历、提醒共用观察，搜索复用大纲 |
-| 原生 WorkItem 查询、证据、历史、单独的大纲和日历 | [WorkspaceService](../apps/mcbtodo-daemon/src/workspace_service.rs) | 连接线程按需加载独立快照，检查目录身份、监听事件及发布状态 |
-| 显式 `--vault`、独立校验、导出和维护 | [Vault 查询与命令](../crates/application/src/lib.rs) | 直接读取所选库。外部库不会切换后台提醒或触发器的工作区 |
+| `today`、`next`、`show`、`why`、重新安排、完成、计划 | [日常索引与提交](../crates/application/src/meros_graph/daily.rs) | 分页绑定版本，过期后重读。工作台三栏使用同一次观察 |
+| TUI 和 GUI 的组合视图 | [Views](../apps/mcbtodo-daemon/src/runtime/views.rs) | 一个活动窗口。图、大纲、日历、提醒共用观察，搜索复用大纲 |
+| `calendar`、`calendar export-ical` 与绑定默认库的 MCP `calendar_day` | [日历投影](../crates/application/src/meros_graph/calendar.rs) | 同时区优先复用覆盖请求区间的窗口。不同显示时区从当前观察重新投影 |
+| 经 Daemon 查询原生 WorkItem、证据、历史、大纲、收件箱、截止日上下文、文档定位和依赖预览 | [只读请求](../apps/mcbtodo-daemon/src/server/projection.rs)经 [`submit_read`](../crates/application/src/meros_graph.rs) 执行 | 服务先检查参数，随后从本次观察取所需结果。查询也能推进活动视图和提醒 |
+| CLI 显式 `--vault PATH calendar`、独立校验、iCalendar 导入和离线维护 | [Vault 查询与命令](../crates/application/src/lib.rs) | 直接访问所选库。外部库不会切换后台提醒或触发器的工作区 |
 
-[提交与在途查询](daemon-submission.md)解释哪些请求可以合并。[变化捕获](vault-capture.md)说明外部编辑、受管理写入和重启后各自需要的核对。默认 Vault 按规范路径识别。指向默认根的符号链接仍绑定默认提案与备份，内容树内的符号链接会被拒绝。
+命令行大纲需显式使用 `mcb outline --daemon` 才经过后台服务。[提交与在途查询](daemon-submission.md)解释哪些请求可以合并。[变化捕获](vault-capture.md)说明外部编辑、受管理写入和重启后各自需要的核对。默认 Vault 按规范路径识别。指向默认根的符号链接仍绑定默认提案、备份和 [MCP 日常工具](mcp-daily.md)，内容树内的符号链接会被拒绝。
 
 ## 工作流与原生 WorkItem
 

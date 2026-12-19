@@ -1,5 +1,7 @@
 # Phase 3 Proposal Command Registry acceptance
 
+> 此为历史记录，文中命令和原始文件对应[当时的目录](https://github.com/MCB-SMART-BOY/mcbtodo/tree/a839eff68a6ab2be8ecad1d21e32675549d347a5/evidence/phase3-command-registry)。当前复测见[工程手册](../../docs/engineering.md)。
+
 Verified on November 28, 2026 on Linux AArch64 with rustc and Cargo 1.100.0.
 The implementation commit `90d14f6ffa1af8dd60c6e055ae9dfa473dfdbabd`
 and its tree `f860fa5ff7d20349542a5b8df40c03e00c4bef1f` are on local
@@ -88,17 +90,17 @@ controlling TTY size from overriding the child PTY dimensions.
 | Command | Result |
 | --- | --- |
 | `cargo fmt --all -- --check` and `git diff --check` | Pass |
-| `cargo xtask agent validate` | Pass. [Build and validation log](auxiliary-checks.log) |
-| `MCBTODO_REQUIRE_SANDBOX=1 cargo xtask check` | 829 passed, 0 failed, 0 ignored, plus warning-denied Clippy. [Workspace log](workspace-check.log) |
+| `cargo xtask agent validate` | Pass. [Build and validation log](https://github.com/MCB-SMART-BOY/mcbtodo/blob/a839eff68a6ab2be8ecad1d21e32675549d347a5/evidence/phase3-command-registry/auxiliary-checks.log) |
+| `MCBTODO_REQUIRE_SANDBOX=1 cargo xtask check` | 829 passed, 0 failed, 0 ignored, plus warning-denied Clippy. [Workspace log](https://github.com/MCB-SMART-BOY/mcbtodo/blob/a839eff68a6ab2be8ecad1d21e32675549d347a5/evidence/phase3-command-registry/workspace-check.log) |
 | `cargo run --locked -- --vault examples/vault --timezone Asia/Shanghai validate` | Pass |
 | `cargo build --locked --workspace --bins` | Pass |
-| `env TMPDIR=/tmp setsid -w cargo xtask smoke --bin-dir target/debug --sandbox </dev/null` | Pass, including real PTY screens and Bubblewrap/Nushell sandbox. [Smoke log](smoke-sandbox.log) |
-| `env TMPDIR=/tmp uv run --no-project <original-pty-script> "$PWD" target/debug` | Both standalone and connected PTYs passed at 100×30 and 28×6. [Replay log](pty-regression.log) |
+| `env TMPDIR=/tmp setsid -w cargo xtask smoke --bin-dir target/debug --sandbox </dev/null` | Pass, including real PTY screens and Bubblewrap/Nushell sandbox. [Smoke log](https://github.com/MCB-SMART-BOY/mcbtodo/blob/a839eff68a6ab2be8ecad1d21e32675549d347a5/evidence/phase3-command-registry/smoke-sandbox.log) |
+| `env TMPDIR=/tmp uv run --no-project <original-pty-script> "$PWD" target/debug` | Both standalone and connected PTYs passed at 100×30 and 28×6. [Replay log](https://github.com/MCB-SMART-BOY/mcbtodo/blob/a839eff68a6ab2be8ecad1d21e32675549d347a5/evidence/phase3-command-registry/pty-regression.log) |
 
 The supplementary script was the original candidate's local
 `~/.gemini/antigravity-cli/brain/ca77d0d0-9668-41f6-a45c-123cf60c97e4/scratch/pty_regression.py`.
 The in-tree Rust smoke command is the reproducible acceptance entry point for
-F4 and the underlying approval and rejection invariants. [Exit codes](status.tsv)
+F4 and the underlying approval and rejection invariants. [Exit codes](https://github.com/MCB-SMART-BOY/mcbtodo/blob/a839eff68a6ab2be8ecad1d21e32675549d347a5/evidence/phase3-command-registry/status.tsv)
 
 ## E. Capability status
 

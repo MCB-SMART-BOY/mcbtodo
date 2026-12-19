@@ -1,16 +1,12 @@
-use std::collections::BTreeSet;
 use std::io;
-use std::os::unix::ffi::OsStrExt;
 use std::path::Path;
 use std::time::Instant;
 
 use anyhow::{Context, Result};
 use chrono::{Datelike, NaiveDate};
 use chrono_tz::Tz;
-use mcbtodo_application::{
-    ProjectPlan, VaultCommands, VaultQueries, project_calendar_in_timezone, project_outline,
-};
-use mcbtodo_domain::{DependencyOperation, WorkItem, time::DateSpan};
+use mcbtodo_application::{ProjectPlan, VaultCommands, VaultQueries};
+use mcbtodo_domain::{WorkItem, time::DateSpan};
 use mcbtodo_execution::notification::NotifySend;
 use mcbtodo_platform::WorkspacePaths;
 use mcbtodo_protocol::{ErrorCode, ProjectDates, Request, Response};
@@ -26,10 +22,10 @@ use crate::notifications::{DesktopNotifications, reminders::ReminderPoller};
 use crate::runtime::{Runtime, RuntimeOptions};
 use crate::timer::Timer;
 use crate::worker_process::LinuxWorkerLauncher;
-use crate::workspace_service::{QueryCache, WorkspaceService};
 
 mod connection;
 mod ipc;
+mod projection;
 
 use connection::{Connection, ConnectionEvent};
 
@@ -38,9 +34,8 @@ pub struct Server {
     endpoint: Endpoint,
     timer: Timer,
     runtime: Runtime,
-    workspace: WorkspaceService,
     desktop: Option<DesktopNotifications>,
-    reminders: ReminderPoller,
+    reminders: Option<ReminderPoller>,
 }
 
 impl Server {
@@ -75,6 +70,9 @@ impl Server {
         options: RuntimeOptions,
     ) -> Result<Self> {
         let endpoint = Endpoint::bind(state_dir, socket_path, lock_path)?;
+        // Workspace initialization also takes this lock. Recheck here in
+        // case a managed root was published after startup selected Markdown.
+        mcbtodo_vault::require_markdown(&paths.vault_root())?;
         let path = if state_dir == paths.state_dir() {
             paths.focus_database_path()
         } else {
@@ -90,16 +88,13 @@ impl Server {
         };
         let workflow = RunStore::open(&workflow_path)
             .with_context(|| format!("opening {}", workflow_path.display()))?;
-        let runtime = Runtime::new(
-            state_dir,
-            paths.clone(),
-            workflow,
-            LinuxWorkerLauncher,
-            options,
-        )?;
-        let workspace = WorkspaceService::open(paths);
-        let reminders = ReminderPoller::start()?;
-        let desktop = if let Some(sink) = NotifySend::for_session() {
+        let runtime = Runtime::new(state_dir, paths, workflow, LinuxWorkerLauncher, options)?;
+        let reminders = (!runtime.automation_held())
+            .then(ReminderPoller::start)
+            .transpose()?;
+        let desktop = if !runtime.automation_held()
+            && let Some(sink) = NotifySend::for_session()
+        {
             match DesktopNotifications::start(runtime.notifications(), sink) {
                 Ok(desktop) => {
                     runtime.notifications().recover_reminder_deliveries()?;
@@ -114,11 +109,10 @@ impl Server {
             None
         };
         Ok(Self {
-            ipc: ipc::Ipc::new(workspace.query_cache())?,
+            ipc: ipc::Ipc::new()?,
             endpoint,
             timer,
             runtime,
-            workspace,
             desktop,
             reminders,
         })
@@ -139,7 +133,11 @@ impl Server {
         let timeout = focus_wait
             .into_iter()
             .chain(runtime_wait)
-            .chain(self.reminders.wait_timeout())
+            .chain(
+                self.reminders
+                    .as_ref()
+                    .and_then(ReminderPoller::wait_timeout),
+            )
             .min()
             .map(|left| Timespec {
                 tv_sec: left.as_secs() as i64,
@@ -154,19 +152,18 @@ impl Server {
         self.runtime
             .tick_with_vault(self.ipc.busy())
             .context("advancing workflow queue")?;
-        let (generation, reminders) = self.runtime.reminder_snapshot();
-        match self
-            .reminders
-            .tick(self.runtime.notifications(), generation, reminders)
-        {
-            Ok(_published) => {
-                if let Some(desktop) = &mut self.desktop
-                    && let Err(error) = desktop.dispatch_reminders(self.runtime.notifications())
-                {
-                    eprintln!("mcbtodo-daemon: dispatching reminder deliveries: {error:#}");
+        if let Some(poller) = &mut self.reminders {
+            let (generation, reminders) = self.runtime.reminder_snapshot();
+            match poller.tick(self.runtime.notifications(), generation, reminders) {
+                Ok(_published) => {
+                    if let Some(desktop) = &mut self.desktop
+                        && let Err(error) = desktop.dispatch_reminders(self.runtime.notifications())
+                    {
+                        eprintln!("mcbtodo-daemon: dispatching reminder deliveries: {error:#}");
+                    }
                 }
+                Err(error) => eprintln!("mcbtodo-daemon: publishing reminders: {error:#}"),
             }
-            Err(error) => eprintln!("mcbtodo-daemon: publishing reminders: {error:#}"),
         }
         self.dispatch();
         if let Some(desktop) = &mut self.desktop
@@ -211,39 +208,23 @@ impl Server {
         query_work_unit_graph(self.runtime.paths(), timezone)
     }
 
+    fn commands(&self) -> Result<VaultCommands> {
+        let paths = self.runtime.paths();
+        Ok(VaultCommands::new(
+            paths.vault_root(),
+            paths.load_config()?.timezone,
+        ))
+    }
+
     fn reply_now(&mut self, request: Request) -> Response {
         match request {
             Request::Workflow(command) => self.runtime.handle(command),
             Request::VaultWatch => Response::VaultWatch(self.runtime.vault_watch_status()),
-            Request::Inbox => query_inbox(self.runtime.paths()),
             Request::WorkUnitGraph { timezone } => self.work_unit_graph_response(&timezone),
-            Request::Calendar { .. }
-            | Request::CalendarStream { .. }
-            | Request::Outline { .. }
-            | Request::WorkItemEvidence { .. }
-            | Request::WorkItemHistory { .. }
-            | Request::QueryWorkItems { .. } => unreachable!("handled by the connection lane"),
-            Request::DocumentSource { id } => query_document_source(self.workspace.paths(), id),
-            Request::DeadlineContext { id } => query_deadline(self.workspace.paths(), id),
-            Request::PreviewWorkUnitDependencyChange {
-                target,
-                sources,
-                operation,
-                timezone,
-            } => preview_work_unit_dependency_change(
-                self.workspace.paths(),
-                target,
-                &sources,
-                operation,
-                &timezone,
-            ),
             Request::PreviewWorkItemBatch { selection } => {
                 let preview = (|| -> Result<Response> {
                     let selection = serde_json::from_value(selection)?;
-                    let preview = self
-                        .workspace
-                        .commands()?
-                        .review_work_item_batch(selection)?;
+                    let preview = self.commands()?.review_work_item_batch(selection)?;
                     Ok(Response::WorkItemBatchPreview {
                         preview: serde_json::to_value(preview)?,
                     })
@@ -254,10 +235,8 @@ impl Server {
                 let receipt = (|| -> Result<Response> {
                     let confirmation = serde_json::from_value(confirmation)?;
                     let receipt = self
-                        .workspace
                         .commands()?
                         .commit_work_item_batch(confirmation, true)?;
-                    self.workspace.invalidate_query_cache();
                     #[cfg(feature = "meros-graph")]
                     self.runtime.invalidate_views();
                     Ok(Response::WorkItemBatchCommitted {
@@ -363,231 +342,6 @@ fn batch_error(error: anyhow::Error) -> Response {
     }
 }
 
-fn query_calendar(
-    query_cache: &QueryCache,
-    start: NaiveDate,
-    through: NaiveDate,
-    timezone: &str,
-) -> Response {
-    let (window, timezone) = match calendar_window(start, through, timezone) {
-        Ok(pair) => pair,
-        Err(message) => {
-            return Response::Error {
-                code: ErrorCode::InvalidRequest,
-                message: message.into(),
-            };
-        }
-    };
-    let result = query_cache
-        .snapshot(timezone)
-        .and_then(|vault| project_calendar_in_timezone(&vault, window, timezone));
-    match result {
-        Ok(items) => Response::Calendar { items },
-        Err(error) if projection_is_busy(&error) => projection_busy(),
-        Err(error) => {
-            eprintln!("mcbtodo-daemon: loading calendar: {error:#}");
-            Response::Error {
-                code: ErrorCode::Internal,
-                message: "could not load the default Vault calendar; check the daemon log".into(),
-            }
-        }
-    }
-}
-
-fn query_work_items(
-    query_cache: &QueryCache,
-    timezone: &str,
-    as_of: chrono::DateTime<chrono::Utc>,
-    preset: Option<&str>,
-    query_json: Option<&str>,
-) -> Response {
-    use mcbtodo_application::work_query::{self, QueryContext};
-    let validate = || -> Result<_> {
-        let timezone = timezone
-            .parse::<Tz>()
-            .map_err(|_| anyhow::anyhow!("expected an IANA timezone"))?;
-        let query = work_query::parse(preset, query_json)?;
-        let context = QueryContext::new(timezone, as_of)?;
-        Ok((timezone, query, context))
-    };
-    let (timezone, query, context) = match validate() {
-        Ok(request) => request,
-        Err(error) => {
-            return Response::Error {
-                code: ErrorCode::InvalidRequest,
-                message: error.to_string(),
-            };
-        }
-    };
-    let result = query_cache
-        .snapshot(timezone)
-        .and_then(|vault| work_query::query_work_items(&vault, &query, context))
-        .and_then(|page| Ok(serde_json::from_slice(page.json())?));
-    match result {
-        Ok(page) => Response::WorkItemQuery { page },
-        Err(error)
-            if error.is::<work_query::InvalidDateRange>()
-                || error.is::<work_query::ResultTooLarge>() =>
-        {
-            Response::Error {
-                code: ErrorCode::InvalidRequest,
-                message: error.to_string(),
-            }
-        }
-        Err(error) if projection_is_busy(&error) => projection_busy(),
-        Err(error) => {
-            eprintln!("mcbtodo-daemon: WorkItem query: {error:#}");
-            Response::Error {
-                code: ErrorCode::Internal,
-                message: "could not query the default Vault; check the daemon log".into(),
-            }
-        }
-    }
-}
-
-fn query_outline(query_cache: &QueryCache, timezone: &str) -> Response {
-    let Ok(timezone) = timezone.parse::<Tz>() else {
-        return Response::Error {
-            code: ErrorCode::InvalidRequest,
-            message: "expected an IANA timezone".into(),
-        };
-    };
-    match query_cache.snapshot(timezone) {
-        Ok(vault) => Response::Outline {
-            items: project_outline(&vault),
-            more: false,
-        },
-        Err(error) if projection_is_busy(&error) => projection_busy(),
-        Err(error) => {
-            eprintln!("mcbtodo-daemon: loading outline: {error:#}");
-            Response::Error {
-                code: ErrorCode::Internal,
-                message: "could not load the default Vault outline; check the daemon log".into(),
-            }
-        }
-    }
-}
-
-fn query_document_source(paths: &WorkspacePaths, id: Uuid) -> Response {
-    match paths.load_config().and_then(|config| {
-        VaultQueries::new(paths.vault_root(), config.timezone).document_source(id)
-    }) {
-        Ok(Some(path)) => Response::DocumentSource {
-            unix_path: path.as_os_str().as_bytes().to_vec(),
-        },
-        Ok(None) => Response::Error {
-            code: ErrorCode::NotFound,
-            message: format!("No source document for {id}"),
-        },
-        Err(error) => {
-            eprintln!("mcbtodo-daemon: locating document source: {error:#}");
-            Response::Error {
-                code: ErrorCode::Internal,
-                message: "could not locate the default Vault document; check the daemon log".into(),
-            }
-        }
-    }
-}
-
-fn query_deadline(paths: &WorkspacePaths, id: Uuid) -> Response {
-    match paths.load_config().and_then(|config| {
-        VaultQueries::new(paths.vault_root(), config.timezone).deadline_edit_context(id)
-    }) {
-        Ok(Some(context)) => Response::DeadlineContext {
-            revision: context.revision.digest(),
-            deadline: context.deadline,
-        },
-        Ok(None) => Response::Error {
-            code: ErrorCode::NotFound,
-            message: "Selection does not support deadlines".into(),
-        },
-        Err(error) => {
-            eprintln!("mcbtodo-daemon: loading deadline: {error:#}");
-            Response::Error {
-                code: ErrorCode::Internal,
-                message: "could not load the default Vault deadline; check the daemon log".into(),
-            }
-        }
-    }
-}
-
-fn query_inbox(paths: &WorkspacePaths) -> Response {
-    match paths
-        .load_config()
-        .and_then(|config| VaultQueries::new(paths.vault_root(), config.timezone).list_inbox())
-    {
-        Ok(items) => Response::Inbox { items, more: false },
-        Err(error) => {
-            eprintln!("mcbtodo-daemon: loading Inbox: {error:#}");
-            Response::Error {
-                code: ErrorCode::Internal,
-                message: "could not load the default Vault Inbox; check the daemon log".into(),
-            }
-        }
-    }
-}
-
-fn projection_is_busy(error: &anyhow::Error) -> bool {
-    use mcbtodo_vault::projection::{ProjectionError, codes};
-    error
-        .downcast_ref::<ProjectionError>()
-        .is_some_and(|e| matches!(e.code(), codes::VAULT_LOCK_FAILED | codes::UNSTABLE_VAULT))
-}
-
-fn projection_busy() -> Response {
-    Response::Error {
-        code: ErrorCode::Conflict,
-        message: "Vault is busy or changing. Retry after the write completes.".into(),
-    }
-}
-
-fn query_work_item_evidence(cache: &QueryCache, id: Uuid) -> Response {
-    match cache
-        .default_snapshot()
-        .map(|vault| mcbtodo_application::work_item_evidence_in_snapshot(&vault, id))
-    {
-        Ok(Some(item)) => Response::WorkItemEvidence(item),
-        Ok(None) => Response::Error {
-            code: ErrorCode::NotFound,
-            message: format!("WorkItem {id} was not found"),
-        },
-        Err(error) if projection_is_busy(&error) => projection_busy(),
-        Err(error) => {
-            eprintln!("mcbtodo-daemon: querying WorkItem Evidence: {error:#}");
-            Response::Error {
-                code: ErrorCode::Internal,
-                message: "could not query default Vault Evidence; check the daemon log".into(),
-            }
-        }
-    }
-}
-
-fn query_work_item_history(cache: &QueryCache, item_id: Uuid) -> Response {
-    match cache
-        .default_snapshot()
-        .and_then(|vault| vault.work_item_history(item_id))
-    {
-        Ok(Some(items)) => Response::WorkItemHistory {
-            item_id,
-            items,
-            more: false,
-        },
-        Ok(None) => Response::Error {
-            code: ErrorCode::NotFound,
-            message: format!("Native WorkItem {item_id} was not found"),
-        },
-        Err(error) if projection_is_busy(&error) => projection_busy(),
-        Err(error) => {
-            eprintln!("mcbtodo-daemon: querying WorkItem history: {error:#}");
-            Response::Error {
-                code: ErrorCode::Internal,
-                message: "could not query default Vault WorkItem history; check the daemon log"
-                    .into(),
-            }
-        }
-    }
-}
-
 fn query_work_unit_graph(paths: &WorkspacePaths, timezone: &str) -> Response {
     let Ok(timezone) = timezone.parse::<Tz>() else {
         return Response::Error {
@@ -608,41 +362,6 @@ fn query_work_unit_graph(paths: &WorkspacePaths, timezone: &str) -> Response {
                     .into(),
             }
         }
-    }
-}
-
-fn preview_work_unit_dependency_change(
-    paths: &WorkspacePaths,
-    target: Uuid,
-    sources: &BTreeSet<Uuid>,
-    operation: DependencyOperation,
-    timezone: &str,
-) -> Response {
-    let Ok(timezone) = timezone.parse::<Tz>() else {
-        return Response::Error {
-            code: ErrorCode::InvalidRequest,
-            message: "expected an IANA timezone".into(),
-        };
-    };
-    let vault = match mcbtodo_vault::Vault::load(&paths.vault_root(), timezone) {
-        Ok(vault) => vault,
-        Err(error) => {
-            eprintln!("mcbtodo-daemon: loading Vault for dependency preview: {error:#}");
-            return Response::Error {
-                code: ErrorCode::Internal,
-                message: "could not load the default Vault WorkUnit graph; check the daemon log"
-                    .into(),
-            };
-        }
-    };
-    match mcbtodo_application::preview_work_unit_dependency_change(
-        &vault, target, sources, operation,
-    ) {
-        Ok(edit) => Response::WorkUnitDependencyPreview(edit),
-        Err(error) => Response::Error {
-            code: ErrorCode::InvalidRequest,
-            message: error.to_string(),
-        },
     }
 }
 

@@ -1,12 +1,12 @@
 # 安装、打包与发行
 
-完整工作台支持 Linux x86_64 和 AArch64。先检查 `command -v mcb`，避免覆盖其他程序。已有安装先看[升级说明](../docs/release-0.2.md)。安装后按[首次使用](../README.md#开始使用)启动前台服务，或[设为登录自启](../deploy/systemd/README.md)。
+完整工作台支持 Linux x86_64 和 AArch64。先检查 `command -v mcb`，避免覆盖其他程序。已有安装先看[0.3.0 切换条件](#v030)。安装后按[首次使用](../README.md#开始使用)启动前台服务，或[设为登录自启](../deploy/systemd/README.md)。
 
 | 安装来源 | 谁提供服务单元 | 适用情况 |
 | --- | --- | --- |
 | [AUR](https://aur.archlinux.org/packages/mcbtodo) | Arch 包安装到系统目录 | 使用 Arch 包管理器跟踪安装和升级 |
-| [GitHub Release](https://github.com/MCB-SMART-BOY/mcbtodo/releases/tag/v0.2.3) | Linux 二进制归档自带 | 在受支持架构直接运行 |
-| [crates.io](https://crates.io/crates/mcbtodo/0.2.3) | 安装后运行 `mcbtodo-daemon install-service` | 使用最新 stable Rust 和 C 工具链编译 |
+| [GitHub Release](https://github.com/MCB-SMART-BOY/mcbtodo/releases/tag/v0.3.0) | Linux 二进制归档自带 | 在受支持架构直接运行 |
+| [crates.io](https://crates.io/crates/mcbtodo/0.3.0) | 安装后运行 `mcbtodo-daemon install-service` | 使用最新 stable Rust 和 C 工具链编译 |
 | [Nix 表达式](nix/README.md) | 本仓库的本地构建入口 | 评估配方。NUR 和 nixpkgs 上游状态单独记录 |
 
 ## Linux distributions
@@ -27,29 +27,35 @@ mcb help today
 ## crates.io
 
 ```sh
-cargo install --locked mcbtodo@0.2.3 mcbtodo-daemon@0.2.3 mcbtodo-worker@0.2.3
+cargo install --locked mcbtodo@0.3.0 mcbtodo-daemon@0.3.0 mcbtodo-worker@0.3.0
 ```
 
-三个包提供四个程序。`mcb` 和 `mcbtodo` 共用 CLI，Daemon 在同目录查找 Worker。完整 GUI、示例和测试输入从[源码仓库](../CONTRIBUTING.md)运行。
+三个包提供四个程序。`mcb` 和 `mcbtodo` 共用 CLI，Daemon 在同目录查找 Worker。GUI 使用[独立工作区](../docs/gui-daily.md)，从完整标签源码构建。Linux 二进制、AUR 和 crates.io 包都不包含桌面程序。
 
 ## Release source
 
 维护者在干净的对应标签上核对[发布准备](../.github/workflows/release-preparation.yml)和 [CI](../.github/workflows/ci.yml)。它们验证源码、包和发行材料。创建公开 Release、上传 crate 与更新 AUR 各自有单独的发布动作。
 
 ```sh
-distro/release/create-source-archive.sh 0.2.3
-distro/crates/publish.sh --plan
+cargo xtask source-archive
+cargo xtask publish-plan
 ```
 
-自制源码归档只包含构建所需的 Cargo 清单、锁文件、`LICENSE`、`README.md`、`.cargo/`、`apps/`、`crates/` 与 `xtask/`。`target/dist/` 中的摘要仅对应这份资产。GitHub 自动生成的标签归档还包含示例与回归输入，二者的校验值不能混用。
+自制源码归档包含构建所需的 Cargo 清单、锁文件、`LICENSE`、`README.md`、`docs/third-party-notices.md`、`.cargo/`、`apps/`、`crates/` 与 `xtask/`。Cargo 目标目录下的 `dist/` 保存归档及其摘要。GitHub 自动生成的标签归档还包含 GUI、示例与回归输入，二者的校验值不能混用。
 
-[发布流程](../.agents/workflows/release.md)要求检查归档内容、授权和依赖顺序。发布器要求工作树干净且 HEAD 指向对应版本标签。`--plan` 只展示顺序。上传需要授权与确认。每个包版本只能上传一次，结果不明时先核对 registry 中的实际版本，确认先前分组已可解析，再从首个未发布的 `--from <package>` 恢复。`mcbtodo-xtask` 留在仓库内。
+[发布流程](../.agents/workflows/release.md)要求检查内容、授权和依赖顺序。源码归档要求工作树干净且 HEAD 指向对应版本标签。`publish-plan` 仅打印顺序，允许在开发目录预查。实际上传前核对版本、标签和 registry 状态，取得授权后逐包执行 `cargo publish --locked -p NAME`。结果不明时先核实线上版本，确认依赖已经可解析，再用 `cargo xtask publish-plan --from NAME` 检查剩余顺序。`mcbtodo-xtask` 留在仓库内。
 
 ## 如何看下方记录
 
-每次发布的提交、构建与摘要留在对应的小节。升级到 0.2.3 时使用这一节列出的资产。0.2.0 和 0.2.2 是候选标签。
+历史标签和摘要只对应同版本资产。0.2.0 和 0.2.2 是候选标签。
 
 ## Release status
+
+### v0.3.0
+
+本次包含[单根 SQLite 工作区](../docs/workspace-root.md)、[多客户端共享计划](../docs/workspace-desk.md)和 [Scope Shell](../docs/scope-shell.md)。用同一版本的 CLI、Daemon 和 Worker。构建使用 crates.io 的 Meros，无需相邻检出。
+
+切换前停止服务，保留完整原库和本机状态。已有 Markdown 库可按[原有日常路径](../docs/daily-loop.md)使用。单根需要新空目录，既不会自动导入 Markdown，也不能直接打开上一轮实验 SQLite 库。先在副本上核对工作和计划。出现问题时停止新服务，回到原版本和原始数据。保留新库及其 WAL，切勿将新旧数据库文件混用。
 
 ### v0.2.3
 

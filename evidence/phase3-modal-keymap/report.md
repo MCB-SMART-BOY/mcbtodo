@@ -1,5 +1,7 @@
 # Phase 3 Modal Keymap and Command Hints acceptance
 
+> 此为历史记录，文中命令和原始文件对应[当时的目录](https://github.com/MCB-SMART-BOY/mcbtodo/tree/a839eff68a6ab2be8ecad1d21e32675549d347a5/evidence/phase3-modal-keymap)。当前复测见[工程手册](../../docs/engineering.md)。
+
 Verified on November 29, 2026 on Linux AArch64 with rustc and Cargo 1.100.0.
 The fixed local implementation candidate commit
 `4dd4a684829b890f6de85a75f0bafcd9f35a8241` and its tree
@@ -76,7 +78,7 @@ in `task_72d5997d47fa` / `#59`):
   binds `Char('c') -> CommandId::WorkComplete` when unclaimed; no `keymap.toml`
   required).
 - **Custom Normal Mode completion key**: `C` — configured via
-  `[keys.normal.outline]` in [keymap.toml](keymap.toml) (keeps `q` as
+  `[keys.normal.outline]` in [keymap.toml](https://github.com/MCB-SMART-BOY/mcbtodo/blob/a839eff68a6ab2be8ecad1d21e32675549d347a5/evidence/phase3-modal-keymap/keymap.toml) (keeps `q` as
   `app.quit`, `Space c w` as WorkItem capture, and `:work-item ...` intact so
   joint Case 1 replay scripts can reuse it directly):
 
@@ -104,21 +106,21 @@ C = "work.complete"
   - `target/debug/mcbtodo-daemon`: `2e7ca8b54776f35620087db83eb8e0eeec17ab5fcd8d344725d03d9a2c53025f`
 - **Command & exit code**:
   `env TMPDIR=/tmp evidence/phase3-modal-keymap/replay.sh target/debug/mcbtodo target/debug/mcbtodo-daemon`
-  -> exit `0` ([pty-replay.log](pty-replay.log), [dual-route-matrix.tsv](dual-route-matrix.tsv), raw captures `/tmp/mcbtodo-modal-pty.im2NPWXS/`).
+  -> exit `0` ([pty-replay.log](https://github.com/MCB-SMART-BOY/mcbtodo/blob/a839eff68a6ab2be8ecad1d21e32675549d347a5/evidence/phase3-modal-keymap/pty-replay.log), [dual-route-matrix.tsv](https://github.com/MCB-SMART-BOY/mcbtodo/blob/a839eff68a6ab2be8ecad1d21e32675549d347a5/evidence/phase3-modal-keymap/dual-route-matrix.tsv), raw captures `/tmp/mcbtodo-modal-pty.im2NPWXS/`).
 - **Deterministic in-memory counterpart**:
   `tui::registry::tests::stale_screen_single_key_completion_rejects_without_writing_and_recovers_after_reload`
-  in `crates/tui/src/tui/registry.rs` (passed in [workspace-check.log](workspace-check.log)).
+  in `crates/tui/src/tui/registry.rs` (passed in [workspace-check.log](https://github.com/MCB-SMART-BOY/mcbtodo/blob/a839eff68a6ab2be8ecad1d21e32675549d347a5/evidence/phase3-modal-keymap/workspace-check.log)).
 
 ### 2×2 Dual-Route Real PTY Matrix (Normal Mode, Outline)
 
 | Case | Route & Theme | Key & Config Source | WorkItem UUID | Observed Rev (`18-before`) | External Edit / Post-Stale Rev (`20-after-stale`, `todo`, `30 min`, SHA-256 unchanged) | Completed / Post-Repeat Rev (`22-after` == `24-repeat`, `completed`, SHA-256 unchanged) | Exits |
 | --- | --- | --- | --- | --- | --- | --- | --- |
 | `default` | Independent local Vault (`NO_COLOR=1`) | `c` (built-in default, no `keymap.toml`) | `aaf44215-6e39-4f42-b1f3-07ead56282bd` | `63fd8e05…7d4623e` | `732cb585…dbd45026` (`WorkItem update failed`, 0 writes) | `2b562415…83449429` (`already completed or cancelled`, 0 writes) | all `0` |
-| `custom` | Independent local Vault (`high-contrast`) | `C` ([keymap.toml](keymap.toml)) | `f6277047-657f-49f6-82c6-10d87d6a0358` | `b9d57a33…af4b3405` | `2fbc0d4f…19888c3f` (`WorkItem update failed`, 0 writes) | `6387760e…19be8381` (`already completed or cancelled`, 0 writes) | all `0` |
+| `custom` | Independent local Vault (`high-contrast`) | `C` ([keymap.toml](https://github.com/MCB-SMART-BOY/mcbtodo/blob/a839eff68a6ab2be8ecad1d21e32675549d347a5/evidence/phase3-modal-keymap/keymap.toml)) | `f6277047-657f-49f6-82c6-10d87d6a0358` | `b9d57a33…af4b3405` | `2fbc0d4f…19888c3f` (`WorkItem update failed`, 0 writes) | `6387760e…19be8381` (`already completed or cancelled`, 0 writes) | all `0` |
 | `default-daemon` | Isolated Daemon (`NO_COLOR=1`) | `c` (built-in default, no `keymap.toml`) | `7cd85a7b-9613-49cb-aa24-91ec57ea0734` | `f07ad74b…206f58f8` | `4ff47b0f…0cda71ea` (`WorkItem update failed`, 0 writes) | `272ae893…83840e8a` (`already completed or cancelled`, 0 writes) | all `0` |
-| `custom-daemon` | Isolated Daemon (`high-contrast`) | `C` ([keymap.toml](keymap.toml)) | `0f8e5f3f-0513-42a1-b1bb-e94e587eb071` | `0a024fdb…94d204a9` | `6f99c272…d9bc8894` (`WorkItem update failed`, 0 writes) | `e63f1cd2…00469385` (`already completed or cancelled`, 0 writes) | all `0` |
+| `custom-daemon` | Isolated Daemon (`high-contrast`) | `C` ([keymap.toml](https://github.com/MCB-SMART-BOY/mcbtodo/blob/a839eff68a6ab2be8ecad1d21e32675549d347a5/evidence/phase3-modal-keymap/keymap.toml)) | `0f8e5f3f-0513-42a1-b1bb-e94e587eb071` | `0a024fdb…94d204a9` | `6f99c272…d9bc8894` (`WorkItem update failed`, 0 writes) | `e63f1cd2…00469385` (`already completed or cancelled`, 0 writes) | all `0` |
 
-Full 64-hex revision and SHA-256 digests are recorded in [dual-route-matrix.tsv](dual-route-matrix.tsv).
+Full 64-hex revision and SHA-256 digests are recorded in [dual-route-matrix.tsv](https://github.com/MCB-SMART-BOY/mcbtodo/blob/a839eff68a6ab2be8ecad1d21e32675549d347a5/evidence/phase3-modal-keymap/dual-route-matrix.tsv).
 
 - **Joint Case 1 replay invocation** (with `case1-modal-replay/replay.sh` in `#59`):
   - Default key: `"$replay" <candidate-bin-dir> <phase2-bin-dir> <preflight-bin-dir> c`
@@ -150,7 +152,7 @@ Full 64-hex revision and SHA-256 digests are recorded in [dual-route-matrix.tsv]
 - Documentation & repeatable PTY fixture:
   - `README.md`, `docs/tui-design.md`, `docs/architecture.md`,
     `.agents/workflows/tui.md`
-  - [Sample modal keymap](keymap.toml) and [Repeatable PTY script](replay.sh)
+  - [Sample modal keymap](https://github.com/MCB-SMART-BOY/mcbtodo/blob/a839eff68a6ab2be8ecad1d21e32675549d347a5/evidence/phase3-modal-keymap/keymap.toml) and [Repeatable PTY script](https://github.com/MCB-SMART-BOY/mcbtodo/blob/a839eff68a6ab2be8ecad1d21e32675549d347a5/evidence/phase3-modal-keymap/replay.sh)
 
 ## C. Invariants Preserved
 
@@ -182,15 +184,15 @@ and private tmux sockets under `TMPDIR=/tmp`.
 
 | Command | Result |
 | --- | --- |
-| `cargo fmt --all -- --check` and `git diff --check` | Pass. [Auxiliary log](auxiliary-checks.log) |
-| `cargo xtask agent validate` | Pass (`agent registry valid`). [Auxiliary log](auxiliary-checks.log) |
-| `MCBTODO_REQUIRE_SANDBOX=1 cargo xtask check` | Pass: 837 passed, 0 failed, 0 ignored, plus warning-denied Clippy. [Workspace log](workspace-check.log) |
-| `cargo run --locked -- --vault examples/vault --timezone Asia/Shanghai validate` | Pass (`Vault is valid (Asia/Shanghai)`). [Auxiliary log](auxiliary-checks.log) |
-| `cargo build --locked --workspace --bins` | Pass. [Auxiliary log](auxiliary-checks.log) |
-| `env TMPDIR=/tmp setsid -w cargo xtask smoke --bin-dir target/debug --sandbox </dev/null` | Pass: standalone & Daemon-connected PTYs, Proposal registry `F4`, WorkItem lifecycle, and Bubblewrap/Nushell sandbox. [Smoke log](smoke-sandbox.log) |
-| `env TMPDIR=/tmp evidence/phase3-modal-keymap/replay.sh target/debug/mcbtodo target/debug/mcbtodo-daemon` | Pass across all 10 real PTY scenarios: default (`c`, `NO_COLOR`) and custom (`C`, high-contrast) on **both independent local Vault and isolated Daemon** (including external CLI rewrite + stale-screen single-key rejection with byte-exact SHA-256 preservation, refreshed completion, and repeat-press idempotency), command swap (`q`<->`r`), multi-key sequences (`z w`/`z d`/`z m`, `Esc` cancel, `z x` miss), `Select/month` override & Unicode `帮` dynamic Help, Insert isolation, real proposal confirmation & cancellation (`提案 Café`), legacy `[keys]` compatibility, `28×6` narrow `NO_COLOR` Palette/Views, prefix conflict diagnostic with byte-exact file preservation, and `palette = false` opt-out. [PTY log](pty-replay.log) |
+| `cargo fmt --all -- --check` and `git diff --check` | Pass. [Auxiliary log](https://github.com/MCB-SMART-BOY/mcbtodo/blob/a839eff68a6ab2be8ecad1d21e32675549d347a5/evidence/phase3-modal-keymap/auxiliary-checks.log) |
+| `cargo xtask agent validate` | Pass (`agent registry valid`). [Auxiliary log](https://github.com/MCB-SMART-BOY/mcbtodo/blob/a839eff68a6ab2be8ecad1d21e32675549d347a5/evidence/phase3-modal-keymap/auxiliary-checks.log) |
+| `MCBTODO_REQUIRE_SANDBOX=1 cargo xtask check` | Pass: 837 passed, 0 failed, 0 ignored, plus warning-denied Clippy. [Workspace log](https://github.com/MCB-SMART-BOY/mcbtodo/blob/a839eff68a6ab2be8ecad1d21e32675549d347a5/evidence/phase3-modal-keymap/workspace-check.log) |
+| `cargo run --locked -- --vault examples/vault --timezone Asia/Shanghai validate` | Pass (`Vault is valid (Asia/Shanghai)`). [Auxiliary log](https://github.com/MCB-SMART-BOY/mcbtodo/blob/a839eff68a6ab2be8ecad1d21e32675549d347a5/evidence/phase3-modal-keymap/auxiliary-checks.log) |
+| `cargo build --locked --workspace --bins` | Pass. [Auxiliary log](https://github.com/MCB-SMART-BOY/mcbtodo/blob/a839eff68a6ab2be8ecad1d21e32675549d347a5/evidence/phase3-modal-keymap/auxiliary-checks.log) |
+| `env TMPDIR=/tmp setsid -w cargo xtask smoke --bin-dir target/debug --sandbox </dev/null` | Pass: standalone & Daemon-connected PTYs, Proposal registry `F4`, WorkItem lifecycle, and Bubblewrap/Nushell sandbox. [Smoke log](https://github.com/MCB-SMART-BOY/mcbtodo/blob/a839eff68a6ab2be8ecad1d21e32675549d347a5/evidence/phase3-modal-keymap/smoke-sandbox.log) |
+| `env TMPDIR=/tmp evidence/phase3-modal-keymap/replay.sh target/debug/mcbtodo target/debug/mcbtodo-daemon` | Pass across all 10 real PTY scenarios: default (`c`, `NO_COLOR`) and custom (`C`, high-contrast) on **both independent local Vault and isolated Daemon** (including external CLI rewrite + stale-screen single-key rejection with byte-exact SHA-256 preservation, refreshed completion, and repeat-press idempotency), command swap (`q`<->`r`), multi-key sequences (`z w`/`z d`/`z m`, `Esc` cancel, `z x` miss), `Select/month` override & Unicode `帮` dynamic Help, Insert isolation, real proposal confirmation & cancellation (`提案 Café`), legacy `[keys]` compatibility, `28×6` narrow `NO_COLOR` Palette/Views, prefix conflict diagnostic with byte-exact file preservation, and `palette = false` opt-out. [PTY log](https://github.com/MCB-SMART-BOY/mcbtodo/blob/a839eff68a6ab2be8ecad1d21e32675549d347a5/evidence/phase3-modal-keymap/pty-replay.log) |
 
-Exit status summary: [status.tsv](status.tsv).
+Exit status summary: [status.tsv](https://github.com/MCB-SMART-BOY/mcbtodo/blob/a839eff68a6ab2be8ecad1d21e32675549d347a5/evidence/phase3-modal-keymap/status.tsv).
 
 ## E. Capability Status
 

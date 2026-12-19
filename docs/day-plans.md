@@ -1,5 +1,7 @@
 # 和 Agent 一起安排一天
 
+在单根 SQLite 工作区，请先看[范围、会话与共享计划](workspace-desk.md)。下文的交互按键和文件恢复流程针对 Markdown 工作区。两种存储共用 CLI 计划入口，支持的动作以各自手册为准。
+
 在[默认工作区](daily-loop.md#准备默认工作区)，你可以自己决定先做什么，也可以让 Agent 提议几种调整，再逐行挑选。CLI、终端、桌面和 MCP 共用同一账户、同一本机工作区里的草稿，重启后仍能接着看。
 
 ## 先判断今天该处理什么
@@ -80,21 +82,19 @@ mcb plan undo "$id" --proof "$(printf '%s\n' "$applied" | jq -er .proof)"
 
 退出码 7 表示结果未知。先查 `mcb plan list`、`mcb plan show` 和时间轴，再按[恢复指南](recovery-daily.md)处理。列表按修改时间显示最近 50 份，知道 UUID 仍可查看更早的计划。
 
-本机 `~/.mcbtodo/state/day-plans/` 按路径和 Vault 身份保存计划和用于撤回的文档原文。历史不会自动清理，单独迁移 Vault 不会带走计划。
+本机 `~/.mcbtodo/state/day-plans/` 按路径和 Vault 身份保存计划和用于撤回的文档原文。历史不会自动清理。换机使用[开发版工作区备份](migration.md)，恢复后重新预览。单独复制 Vault 会遗漏计划。
 
 服务把同一工作的多行合成一份文档。提交和撤回各有一次持久化决定。决定前中断没有业务改动，决定后重启会继续原决定，前提是本机私有记录匹配。恢复前协作读取会拒绝半批内容，外部编辑器仍能看到文件逐一替换。详见[批次发布](vault-plans.md)。
 
 ## 复测
 
-同版二进制在 PATH，用临时 HOME 运行。前两项分别验证默认 stdio 和可选本机 Codex app-server，均使用固定调用，无模型回合。
-
 ```sh
-bun scripts/mcp-plan.mjs "$(dirname "$(command -v mcb)")"
-bun scripts/mcp-plan.mjs "$(dirname "$(command -v mcb)")" /usr/bin/codex
-bash crates/tui/smoke-daily.sh --workbench
-bash gui/smoke-x11.sh --plan
-bash scripts/smoke-plan-recovery.sh
+cargo xtask smoke daily
+cargo xtask smoke mcp
+cargo xtask smoke tui
+cargo xtask smoke gui
 cargo test --locked -p mcbtodo-vault reviewed::
+cargo test --locked -p mcbtodo-vault publication::tests::
 ```
 
-[验收记录](architecture-assessment.md)列明各环节的证据。关于文件决议和订阅更新，见[批次发布](vault-plans.md)。
+[中断试验](../crates/vault/src/persistence/plan/publication/tests.rs)在发布或撤回期间退出子进程，检验恢复、暂存件丢失和第三方修改。原先的[系统调用拦截实验](https://github.com/MCB-SMART-BOY/mcbtodo/blob/a839eff68a6ab2be8ecad1d21e32675549d347a5/scripts/smoke-plan-recovery.sh)另有 CLI 退出码检查。两组覆盖范围有差异。文件决议和订阅更新见[批次发布](vault-plans.md)。

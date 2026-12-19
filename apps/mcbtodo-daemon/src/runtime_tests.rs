@@ -12,7 +12,15 @@ use anyhow::bail;
 use chrono::TimeDelta;
 
 use super::*;
-use crate::worker_process::LinuxWorkerProcess;
+use crate::{fixture, worker_process::LinuxWorkerProcess};
+
+fn worker_fixture(home: &Path, name: &str) -> io::Result<PathBuf> {
+    use std::sync::OnceLock;
+    static WORKER: OnceLock<Vec<u8>> = OnceLock::new();
+    let binary = home.join(name);
+    fixture::install(&binary, include_str!("../tests/support/worker.rs"), &WORKER)?;
+    Ok(binary)
+}
 
 #[test]
 fn workflow_storage_requires_atomic_batches_and_a_durable_cursor() -> Result<()> {
@@ -300,7 +308,7 @@ fn daemon_vault_watcher_accepts_valid_changes_and_retains_the_last_valid_snapsho
     assert!(initial_watch.watching);
     runtime.refresh_vault_snapshot();
     assert_eq!(runtime.vault_watch_status(), initial_watch);
-    assert!(runtime.source_revision.is_some() || runtime.fallback_vault.is_some());
+    assert!(runtime.source_revision.is_some());
     assert!(runtime.reminder_snapshot().1.is_empty());
 
     fs::write(
@@ -309,7 +317,7 @@ fn daemon_vault_watcher_accepts_valid_changes_and_retains_the_last_valid_snapsho
     )?;
     wait_for_vault_watch(&mut runtime, initial_watch.version, false)?;
     assert_ne!(runtime.vault_watch_status().version, initial_watch.version);
-    assert!(runtime.source_revision.is_some() || runtime.fallback_vault.is_some());
+    assert!(runtime.source_revision.is_some());
 
     fs::create_dir_all(&reminder_dir)?;
     fs::write(&reminder_path, reminder_document("Initial reminder"))?;
@@ -322,7 +330,7 @@ fn daemon_vault_watcher_accepts_valid_changes_and_retains_the_last_valid_snapsho
     wait_for_vault_watch(&mut runtime, valid_watch.version, true)?;
     assert_ne!(runtime.vault_watch_status().version, valid_watch.version);
     assert_eq!(runtime.reminder_snapshot().0, valid_generation);
-    assert!(runtime.source_revision.is_some() || runtime.fallback_vault.is_some());
+    assert!(runtime.source_revision.is_some());
     assert_eq!(runtime.reminder_snapshot().1[0].title, "Updated reminder");
     assert!(runtime.last_vault_error.is_some());
     fs::write(
@@ -543,16 +551,17 @@ fn sandbox_setup_failure_persists_a_failed_step_without_an_artifact() -> Result<
     fs::create_dir(&home)?;
     let paths = WorkspacePaths::from_home(home);
     paths.initialize()?;
-    // Keep the supervisor database in a separate directory so only the
-    // sandbox's scratch setup fails when the Worker's state path is a file.
-    fs::remove_dir(paths.state_dir())?;
-    fs::write(paths.state_dir(), b"not a state directory")?;
     fs::write(
         base.path().join("script.sh"),
         b"printf '{}' > \"$PROD_OUTPUT_JSON\"\n",
     )?;
     let revision = publish(base.path(), SCRIPT_GRAPH)?;
     let mut runtime = Runtime::open_with_paths(base.path(), paths.clone())?;
+    // Inject the Worker scratch failure after the supervisor checks its
+    // automation marker. Its database lives separately from the Worker.
+    fs::rename(paths.state_dir(), base.path().join("saved-state"))?;
+    fs::write(paths.state_dir(), b"not a state directory")?;
+    assert!(automation_held(&paths));
     runtime.store.set_authorization(&revision, "run", true)?;
     let id = Uuid::new_v4();
     request_run(&mut runtime, enqueue(id, revision))?;
@@ -571,6 +580,8 @@ fn sandbox_setup_failure_persists_a_failed_step_without_an_artifact() -> Result<
     }
 
     drop(runtime);
+    fs::remove_file(paths.state_dir())?;
+    fs::rename(base.path().join("saved-state"), paths.state_dir())?;
     let runtime = Runtime::open_with_paths(base.path(), paths)?;
     let run = runtime.run(id)?;
     assert_eq!(run.state, RunState::Failed);
@@ -648,8 +659,6 @@ fn worker_spawn_failure_fails_the_claimed_run_and_invalidates_its_attempt() -> R
 #[cfg(target_os = "linux")]
 #[test]
 fn malformed_worker_readiness_frame_fails_closed_in_production_supervisor() -> Result<()> {
-    use std::os::unix::fs::PermissionsExt;
-
     let base = tempfile::tempdir()?;
     fs::write(base.path().join("script.sh"), b"exit 0\n")?;
     let revision = publish(base.path(), SCRIPT_GRAPH)?;
@@ -676,17 +685,6 @@ fn malformed_worker_readiness_frame_fails_closed_in_production_supervisor() -> R
         .context("published script bytes are missing")?
         .clone();
 
-    let malformed_worker = base.path().join("malformed-worker");
-    // Keep stdin open until the supervisor handles the malformed frame.
-    // An early exit can race the Prepare write and test a broken pipe instead.
-    fs::write(
-        &malformed_worker,
-        b"#!/bin/sh\nprintf '\\000\\000\\000\\001x'\nexec /bin/cat >/dev/null\n",
-    )?;
-    let mut permissions = fs::metadata(&malformed_worker)?.permissions();
-    permissions.set_mode(0o700);
-    fs::set_permissions(&malformed_worker, permissions)?;
-
     runtime.spawn_worker_at(
         &pending,
         job.clone(),
@@ -697,7 +695,7 @@ fn malformed_worker_readiness_frame_fails_closed_in_production_supervisor() -> R
             inputs: worker_inputs(&job)?,
             executable: None,
         },
-        malformed_worker,
+        worker_fixture(base.path(), "malformed-worker")?,
     )?;
 
     let deadline = Instant::now() + Duration::from_secs(3);
@@ -724,8 +722,6 @@ fn malformed_worker_readiness_frame_fails_closed_in_production_supervisor() -> R
 #[test]
 fn worker_exit_before_ready_fails_the_claim_even_while_a_descendant_holds_the_pipes() -> Result<()>
 {
-    use std::os::unix::fs::PermissionsExt;
-
     use rustix::process::{Pid, WaitId, WaitIdOptions, waitid};
 
     let base = tempfile::tempdir()?;
@@ -739,14 +735,7 @@ fn worker_exit_before_ready_fails_the_claim_even_while_a_descendant_holds_the_pi
     let Progress::Next { job, .. } = runtime.progress(&pending, &revision)? else {
         bail!("expected an executable node");
     };
-    let binary = base.path().join("worker-exits-before-ready");
-    // A background command may get /dev/null as stdin. Preserve the Prepare
-    // pipe on a separate descriptor through the fork and stdin redirection.
-    fs::write(
-        &binary,
-        b"#!/bin/sh\nexec 3<&0\n/bin/sleep 10 <&3 &\nprintf '%s\\n' \"$!\" > \"$HOME/descendant.pid\"\nexit 23\n",
-    )?;
-    fs::set_permissions(&binary, fs::Permissions::from_mode(0o700))?;
+    let binary = worker_fixture(base.path(), "worker-exits-before-ready")?;
     let attempt = runtime
         .store
         .claim_attempt(worker_claim(&pending, &job.node)?)?;
@@ -798,8 +787,6 @@ fn worker_exit_before_ready_fails_the_claim_even_while_a_descendant_holds_the_pi
 
 #[test]
 fn worker_cancelled_during_prepare_never_crosses_the_start_fence() -> Result<()> {
-    use std::os::unix::fs::PermissionsExt;
-
     let base = tempfile::tempdir()?;
     fs::write(base.path().join("script.sh"), b"exit 0\n")?;
     let revision = publish(base.path(), SCRIPT_GRAPH)?;
@@ -811,9 +798,7 @@ fn worker_cancelled_during_prepare_never_crosses_the_start_fence() -> Result<()>
     let Progress::Next { job, .. } = runtime.progress(&pending, &published)? else {
         bail!("expected an executable node");
     };
-    let binary = base.path().join("worker-waiting-before-ready");
-    fs::write(&binary, b"#!/bin/sh\nexec /bin/sleep 8\n")?;
-    fs::set_permissions(&binary, fs::Permissions::from_mode(0o700))?;
+    let binary = worker_fixture(base.path(), "worker-waiting-before-ready")?;
     let attempt = runtime
         .store
         .claim_attempt(worker_claim(&pending, &job.node)?)?;
@@ -861,8 +846,6 @@ fn worker_cancelled_during_prepare_never_crosses_the_start_fence() -> Result<()>
 
 #[test]
 fn worker_that_does_not_read_prepare_releases_the_slot_before_start() -> Result<()> {
-    use std::os::unix::fs::PermissionsExt;
-
     let base = tempfile::tempdir()?;
     fs::write(base.path().join("script.sh"), b"exit 0\n")?;
     let revision = publish(base.path(), SCRIPT_GRAPH)?;
@@ -874,14 +857,7 @@ fn worker_that_does_not_read_prepare_releases_the_slot_before_start() -> Result<
     let Progress::Next { job, .. } = runtime.progress(&pending, &published)? else {
         bail!("expected an executable node");
     };
-    let binary = base.path().join("worker-ignoring-prepare");
-    // Keep stdin open without consuming it. Bound the fixture on failure so
-    // that even the old blocking write cannot hang the test suite.
-    fs::write(
-        &binary,
-        b"#!/bin/sh\nprintf '%s\\n' \"$$\" > \"$0.pid\"\nexec /bin/sleep 8\n",
-    )?;
-    fs::set_permissions(&binary, fs::Permissions::from_mode(0o700))?;
+    let binary = worker_fixture(base.path(), "worker-ignoring-prepare")?;
     let pid_path = binary.with_extension("pid");
     let next_revision = publish(base.path(), APPROVAL_GRAPH)?;
     let next_id = Uuid::new_v4();
@@ -943,8 +919,6 @@ fn worker_that_does_not_read_prepare_releases_the_slot_before_start() -> Result<
 
 #[test]
 fn script_worker_that_ignores_cancel_loses_its_execution_slot_without_replay() -> Result<()> {
-    use std::os::unix::fs::PermissionsExt;
-
     let base = tempfile::tempdir()?;
     fs::write(base.path().join("script.sh"), b"exit 0\n")?;
     let revision = publish(
@@ -969,14 +943,8 @@ fn script_worker_that_ignores_cancel_loses_its_execution_slot_without_replay() -
             identity: attempt_identity(&attempt)?,
         },
     )?;
-    let mut command = String::from("#!/bin/sh\nprintf '");
-    for byte in ready {
-        write!(command, "\\{byte:03o}")?;
-    }
-    command.push_str("'\nexec /bin/sleep 60\n");
-    let binary = base.path().join("stalled-worker");
-    fs::write(&binary, command)?;
-    fs::set_permissions(&binary, fs::Permissions::from_mode(0o700))?;
+    let binary = worker_fixture(base.path(), "stalled-worker")?;
+    fs::write(binary.with_extension("frame"), ready)?;
 
     runtime.launch_claimed_worker(
         attempt,
@@ -1614,31 +1582,32 @@ fn cancelled_running_worker_does_not_commit_a_late_outcome() -> Result<()> {
     Ok(())
 }
 
-#[cfg(target_os = "linux")]
-#[test]
-fn terminating_worker_kills_its_process_group_and_reaps_the_worker() -> Result<()> {
-    let directory = tempfile::tempdir()?;
-    let descendant_pid_path = directory.path().join("descendant.pid");
-    let child = Command::new("sh")
-        .arg("-c")
-        // Publish only the complete PID. A redirection creates an empty
-        // file before the shell writes the first byte.
-        .arg(r#"sleep 30 & echo "$!" > "$1.tmp" && mv "$1.tmp" "$1"; wait"#)
-        .arg("worker-fixture")
-        .arg(&descendant_pid_path)
+fn worker_group(home: &Path, name: &str) -> Result<(LinuxWorkerProcess, u32)> {
+    use rustix::process::{Pid, getpgid};
+
+    let descendant_pid_path = home.join("descendant.pid");
+    let child = Command::new(worker_fixture(home, name)?)
         .stdin(Stdio::null())
         .stdout(Stdio::null())
-        .stderr(Stdio::null())
         .process_group(0)
         .spawn()?;
-
+    // Guard the process group even if the fixture fails to publish a PID.
+    let process = LinuxWorkerProcess::new(child);
     let deadline = Instant::now() + Duration::from_secs(2);
     while !descendant_pid_path.exists() && Instant::now() < deadline {
         thread::sleep(Duration::from_millis(5));
     }
     let descendant_pid: u32 = fs::read_to_string(&descendant_pid_path)?.trim().parse()?;
+    let descendant = Pid::from_raw(descendant_pid.try_into()?).context("invalid descendant PID")?;
+    assert_eq!(getpgid(Some(descendant))?.as_raw_pid() as u32, process.id());
+    Ok((process, descendant_pid))
+}
 
-    let mut process = LinuxWorkerProcess::new(child);
+#[cfg(target_os = "linux")]
+#[test]
+fn terminating_worker_kills_its_process_group_and_reaps_the_worker() -> Result<()> {
+    let directory = tempfile::tempdir()?;
+    let (mut process, descendant_pid) = worker_group(directory.path(), "worker-waits")?;
     process.terminate()?;
     assert_eq!(process.try_wait()?, Some(WorkerExit::Failure));
     process.terminate()?;
@@ -1650,18 +1619,7 @@ fn terminating_worker_kills_its_process_group_and_reaps_the_worker() -> Result<(
 #[test]
 fn observing_worker_exit_terminates_remaining_group_members() -> Result<()> {
     let directory = tempfile::tempdir()?;
-    let descendant_pid_path = directory.path().join("descendant.pid");
-    let child = Command::new("sh")
-        .arg("-c")
-        .arg(r#"sleep 10 & printf '%s\n' "$!" > "$1"; exit 0"#)
-        .arg("worker-fixture")
-        .arg(&descendant_pid_path)
-        .stdin(Stdio::null())
-        .stdout(Stdio::null())
-        .stderr(Stdio::null())
-        .process_group(0)
-        .spawn()?;
-    let mut process = LinuxWorkerProcess::new(child);
+    let (mut process, descendant_pid) = worker_group(directory.path(), "worker-exits")?;
     let deadline = Instant::now() + Duration::from_secs(2);
     loop {
         if let Some(exit) = process.try_wait()? {
@@ -1671,7 +1629,6 @@ fn observing_worker_exit_terminates_remaining_group_members() -> Result<()> {
         anyhow::ensure!(Instant::now() < deadline, "Worker did not exit");
         thread::sleep(Duration::from_millis(5));
     }
-    let descendant_pid = fs::read_to_string(&descendant_pid_path)?.trim().parse()?;
     wait_until_descendant_exits(descendant_pid)?;
     assert_eq!(process.try_wait()?, Some(WorkerExit::Success));
     process
@@ -1856,16 +1813,6 @@ fn worker_crash_after_start_becomes_unknown_and_is_not_replayed_after_runtime_re
 #[cfg(target_os = "linux")]
 #[test]
 fn mismatched_worker_result_after_start_becomes_unknown_without_replay() -> Result<()> {
-    use std::os::unix::process::CommandExt;
-
-    fn shell_printf(bytes: &[u8]) -> String {
-        let escaped = bytes
-            .iter()
-            .map(|byte| format!("\\{byte:03o}"))
-            .collect::<String>();
-        format!("printf '{escaped}'")
-    }
-
     let base = tempfile::tempdir()?;
     fs::write(
         base.path().join("script.sh"),
@@ -1906,12 +1853,12 @@ fn mismatched_worker_result_after_start_becomes_unknown_without_replay() -> Resu
             artifact: None,
         },
     )?;
-    let mut child = std::process::Command::new("sh")
-        .args(["-c", &shell_printf(&frame)])
+    let binary = worker_fixture(base.path(), "mismatched-worker")?;
+    fs::write(binary.with_extension("frame"), frame)?;
+    let mut child = Command::new(binary)
         .process_group(0)
-        .stdin(std::process::Stdio::null())
-        .stdout(std::process::Stdio::piped())
-        .stderr(std::process::Stdio::null())
+        .stdin(Stdio::null())
+        .stdout(Stdio::piped())
         .spawn()?;
     let worker_pid = child.id();
     let stdout = child
@@ -1941,6 +1888,10 @@ fn mismatched_worker_result_after_start_becomes_unknown_without_replay() -> Resu
     }
     let uncertain = runtime.run(id)?;
     assert_eq!(uncertain.state, RunState::OutcomeUnknown);
+    assert_eq!(
+        uncertain.detail.as_deref(),
+        Some("Worker returned a mismatched protocol message")
+    );
     assert_eq!(uncertain.step_count, 0);
     assert!(runtime.store.history(id)?.is_empty());
     assert!(runtime.workers.is_empty());

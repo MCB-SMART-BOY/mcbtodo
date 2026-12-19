@@ -7,21 +7,9 @@ use mcbtodo_domain::{
 };
 use mcbtodo_meros_adapter::model::{KIND_WORK_UNIT, SCHEMA_REF_DEPENDS_ON};
 use mcbtodo_meros_adapter::snapshot::read_snapshot_dir;
-use mcbtodo_meros_adapter::{
-    CandidateUnit, GraphError as AdapterGraphError, MerosTaskGraph, ProjectionIndex,
-};
+use mcbtodo_meros_adapter::{GraphData, GraphError as AdapterGraphError, ProjectionIndex};
 use mcbtodo_vault::Vault;
 use mcbtodo_vault::projection::export_projection;
-
-#[derive(Debug, Clone, PartialEq, Eq)]
-enum ParityError {
-    DuplicateUnit(Id),
-    Missing { unit: Id, prerequisite: Id },
-    DuplicateEdge { unit: Id, prerequisite: Id },
-    MissingOverride(Id),
-    Cycle(Id),
-    Store(String),
-}
 
 fn id(n: u128) -> Id {
     Id::from_u128(0x1000_0000_0000_4000_8000_0000_0000_0000 | n)
@@ -54,56 +42,54 @@ fn unit(n: u128, status: WorkUnitStatus, deps: &[u128]) -> WorkUnit {
     }
 }
 
-fn candidate(unit: &WorkUnit) -> CandidateUnit {
-    CandidateUnit {
-        id: unit.id.to_string(),
-        status: status_name(unit.status).to_owned(),
-        depends_on: unit.depends_on.iter().map(ToString::to_string).collect(),
+// Populate a real Store including raw parallel relations. The adapter
+// must recover business ordering from UUIDs, independent of allocation IDs.
+fn stored(units: &[WorkUnit]) -> Result<GraphData, AdapterGraphError> {
+    use mcbtodo_meros_adapter::{
+        model::{EntityKind, WorkUnitPayload, register_adapter},
+        projection::ReverseDirectory,
+    };
+    use meros::{Provenance, Store};
+    let mut store = Store::new();
+    register_adapter(&mut store).unwrap();
+    let mut reverse = ReverseDirectory::new();
+    let mut directory = std::collections::BTreeMap::new();
+    for unit in units {
+        let object = store
+            .insert(
+                WorkUnitPayload {
+                    status: status_name(unit.status).into(),
+                    attributes: serde_json::Value::Null,
+                },
+                Provenance::Observed,
+            )
+            .unwrap();
+        directory.insert(unit.id, object);
+        reverse.insert(object, (EntityKind::WorkUnit, unit.id.to_string()));
     }
-}
-
-fn map_domain(error: DomainGraphError) -> ParityError {
-    match error {
-        DomainGraphError::DuplicateUnit(id) => ParityError::DuplicateUnit(id),
-        DomainGraphError::Missing { unit, prerequisite } => {
-            ParityError::Missing { unit, prerequisite }
+    for unit in units {
+        for dep in &unit.depends_on {
+            store
+                .insert_relation(
+                    SCHEMA_REF_DEPENDS_ON,
+                    &[("source", directory[&unit.id]), ("target", directory[dep])],
+                    Provenance::Observed,
+                )
+                .unwrap();
         }
-        DomainGraphError::DuplicateEdge { unit, prerequisite } => {
-            ParityError::DuplicateEdge { unit, prerequisite }
-        }
-        DomainGraphError::MissingOverride(id) => ParityError::MissingOverride(id),
-        DomainGraphError::Cycle(id) => ParityError::Cycle(id),
     }
-}
-
-fn map_adapter(error: AdapterGraphError) -> ParityError {
-    let parse = |value: &str| Id::parse_str(value).expect("adapter returns UUID strings");
-    match error {
-        AdapterGraphError::DuplicateUnit(unit) => ParityError::DuplicateUnit(parse(&unit)),
-        AdapterGraphError::Missing { unit, prerequisite } => ParityError::Missing {
-            unit: parse(&unit),
-            prerequisite: parse(&prerequisite),
-        },
-        AdapterGraphError::DuplicateEdge { unit, prerequisite } => ParityError::DuplicateEdge {
-            unit: parse(&unit),
-            prerequisite: parse(&prerequisite),
-        },
-        AdapterGraphError::MissingOverride(unit) => ParityError::MissingOverride(parse(&unit)),
-        AdapterGraphError::Cycle(unit) => ParityError::Cycle(parse(&unit)),
-        AdapterGraphError::Store(message) => ParityError::Store(message),
-    }
+    GraphData::from_store(&store, &reverse)
 }
 
 fn assert_parity(units: Vec<WorkUnit>) -> TaskGraph {
     let expected = TaskGraph::build(&units).expect("test case builds a valid domain graph");
-    let candidates = units.iter().map(candidate).collect::<Vec<_>>();
-    let actual = MerosTaskGraph::build(candidates).expect("adapter builds a valid graph");
+    let actual = stored(&units).unwrap();
     let expected_order = expected
         .order()
         .iter()
         .map(ToString::to_string)
         .collect::<Vec<_>>();
-    assert_eq!(actual.order(), expected_order.as_slice(), "order mismatch");
+    assert_eq!(actual.order, expected_order.as_slice(), "order mismatch");
     let expected_edges = expected
         .edges()
         .map(|(from, to)| (from.to_string(), to.to_string()))
@@ -120,12 +106,6 @@ fn assert_parity(units: Vec<WorkUnit>) -> TaskGraph {
             "blocked mismatch for {}",
             unit.id
         );
-        assert_eq!(
-            actual.graph().blocked(&unit.id.to_string()),
-            expected.blocked(unit.id),
-            "GraphData blocked mismatch for {}",
-            unit.id
-        );
     }
     let unknown = id(0xdead);
     assert_eq!(
@@ -134,34 +114,6 @@ fn assert_parity(units: Vec<WorkUnit>) -> TaskGraph {
         "unknown-id blocked semantics mismatch"
     );
     expected
-}
-
-fn assert_error_parity(
-    units: Vec<WorkUnit>,
-    override_target: Option<(Id, Vec<Id>)>,
-) -> (ParityError, ParityError) {
-    let expected = match &override_target {
-        Some((target, deps)) => {
-            TaskGraph::build_with_dependencies(&units, *target, deps).map(|_| ())
-        }
-        None => TaskGraph::build(&units).map(|_| ()),
-    }
-    .expect_err("domain graph must fail");
-    let candidates = units.iter().map(candidate).collect::<Vec<_>>();
-    let actual = match &override_target {
-        Some((target, deps)) => {
-            let deps = deps.iter().map(ToString::to_string).collect::<Vec<_>>();
-            MerosTaskGraph::build_with_dependencies(candidates, &target.to_string(), &deps)
-                .map(|_| ())
-        }
-        None => MerosTaskGraph::build(candidates).map(|_| ()),
-    }
-    .expect_err("adapter graph must fail");
-    let expected = map_domain(expected);
-    let actual = map_adapter(actual);
-    assert_eq!(actual, expected, "error mismatch");
-    assert!(!matches!(actual, ParityError::Store(_)));
-    (expected, actual)
 }
 
 fn repo_root() -> PathBuf {
@@ -272,10 +224,9 @@ fn parity_for_valid_graphs_and_reachability() {
     };
     let graph = assert_parity(diamond());
     assert_eq!(graph.order(), &[id(1), id(2), id(3), id(4)]);
-    let actual =
-        MerosTaskGraph::build(diamond().iter().map(candidate).collect::<Vec<_>>()).unwrap();
+    let actual = stored(&diamond()).unwrap();
     assert_eq!(
-        actual.graph().transitive_dependencies(&id(4).to_string()),
+        actual.transitive_dependencies(&id(4).to_string()),
         Some(BTreeSet::from([
             id(1).to_string(),
             id(2).to_string(),
@@ -283,7 +234,7 @@ fn parity_for_valid_graphs_and_reachability() {
         ]))
     );
     assert_eq!(
-        actual.graph().transitive_dependents(&id(1).to_string()),
+        actual.transitive_dependents(&id(1).to_string()),
         Some(BTreeSet::from([
             id(2).to_string(),
             id(3).to_string(),
@@ -317,122 +268,59 @@ fn parity_for_valid_graphs_and_reachability() {
 }
 
 #[test]
-fn parity_for_duplicate_and_missing_errors_with_order() {
-    assert_error_parity(
+fn raw_store_and_domain_report_the_same_invalid_topology() {
+    use WorkUnitStatus::Todo;
+    for units in [
+        vec![unit(1, Todo, &[]), unit(1, Todo, &[])],
+        vec![unit(1, Todo, &[2, 2]), unit(2, Todo, &[])],
         vec![
-            unit(1, WorkUnitStatus::Todo, &[]),
-            unit(1, WorkUnitStatus::Todo, &[]),
+            unit(4, Todo, &[3]),
+            unit(2, Todo, &[1]),
+            unit(1, Todo, &[2]),
+            unit(3, Todo, &[4]),
         ],
-        None,
-    );
-    // Duplicate unit is detected before missing dependency validation.
-    assert_error_parity(
-        vec![
-            unit(1, WorkUnitStatus::Todo, &[99]),
-            unit(1, WorkUnitStatus::Todo, &[]),
-        ],
-        None,
-    );
-    // Duplicate edge is detected before missing dependency validation.
-    assert_error_parity(
-        vec![
-            unit(1, WorkUnitStatus::Todo, &[2, 2]),
-            unit(2, WorkUnitStatus::Todo, &[]),
-        ],
-        None,
-    );
-    assert_error_parity(vec![unit(1, WorkUnitStatus::Todo, &[99, 99])], None);
-    // Missing dependency scans sorted units, then sorted prerequisites.
-    let (expected, _) = assert_error_parity(
-        vec![
-            unit(3, WorkUnitStatus::Todo, &[99]),
-            unit(1, WorkUnitStatus::Todo, &[98]),
-        ],
-        None,
-    );
+        vec![unit(7, Todo, &[7])],
+    ] {
+        let error = TaskGraph::build(&units).unwrap_err();
+        assert_eq!(stored(&units).unwrap_err().to_string(), error.to_string());
+    }
+}
+
+#[test]
+fn missing_endpoints_cannot_enter_the_store_or_a_live_plan() {
+    use WorkUnitStatus::Todo;
+    let initial = [unit(1, Todo, &[]), unit(2, Todo, &[1])];
+    let mut graph = TaskGraph::build(&initial).unwrap();
+    for result in [
+        graph.plan_dependencies([(id(3), &[][..])]),
+        graph.plan_dependency(id(1), id(2), true),
+        graph.plan_dependencies([(id(2), &[id(1), id(1)][..])]),
+        graph.plan_dependencies([(id(2), &[id(99)][..])]),
+    ] {
+        assert!(result.is_err());
+    }
     assert_eq!(
-        expected,
-        ParityError::Missing {
+        TaskGraph::build([&unit(1, Todo, &[99, 99])]).unwrap_err(),
+        DomainGraphError::Missing {
             unit: id(1),
-            prerequisite: id(98)
+            prerequisite: id(99)
         }
     );
-}
-
-#[test]
-fn parity_for_cycle_uses_first_sorted_unresolved_unit() {
-    let (expected, _) = assert_error_parity(
-        vec![
-            unit(4, WorkUnitStatus::Todo, &[3]),
-            unit(2, WorkUnitStatus::Todo, &[1]),
-            unit(1, WorkUnitStatus::Todo, &[2]),
-            unit(3, WorkUnitStatus::Todo, &[4]),
-            unit(5, WorkUnitStatus::Completed, &[]),
-        ],
-        None,
-    );
-    assert_eq!(expected, ParityError::Cycle(id(1)));
-
-    let (expected, _) = assert_error_parity(vec![unit(7, WorkUnitStatus::Todo, &[7])], None);
-    assert_eq!(expected, ParityError::Cycle(id(7)));
-}
-
-#[test]
-fn parity_for_overrides() {
-    let base = || {
-        vec![
-            unit(1, WorkUnitStatus::Completed, &[]),
-            unit(2, WorkUnitStatus::InProgress, &[1]),
-            unit(3, WorkUnitStatus::Todo, &[1]),
-        ]
-    };
-    // Valid override: 3 now depends on 2.
-    let expected = TaskGraph::build_with_dependencies(&base(), id(3), &[id(2)]).unwrap();
-    let actual = MerosTaskGraph::build_with_dependencies(
-        base().iter().map(candidate).collect::<Vec<_>>(),
-        &id(3).to_string(),
-        &[id(2).to_string()],
-    )
-    .unwrap();
+    let plan = graph
+        .plan_dependencies([(id(2), &[][..]), (id(1), &[id(2)][..])])
+        .unwrap();
+    let mut flips = Vec::new();
+    assert!(graph.apply_dependencies(&plan, |id| flips.push(id)));
+    assert_eq!(flips, [id(2), id(1)]);
+    assert!(!graph.apply_dependencies(&plan, |_| panic!("stale plan")));
+    let fresh = stored(&[unit(1, Todo, &[2]), unit(2, Todo, &[])]).unwrap();
     assert_eq!(
-        actual
+        fresh.order,
+        graph
             .order()
             .iter()
-            .map(|value| Id::parse_str(value).unwrap())
-            .collect::<Vec<_>>(),
-        expected.order()
+            .map(ToString::to_string)
+            .collect::<Vec<_>>()
     );
-    assert!(actual.blocked(&id(3).to_string()) == expected.blocked(id(3)));
-
-    // Override removing dependencies.
-    let expected = TaskGraph::build_with_dependencies(&base(), id(2), &[]).unwrap();
-    let actual = MerosTaskGraph::build_with_dependencies(
-        base().iter().map(candidate).collect::<Vec<_>>(),
-        &id(2).to_string(),
-        &[],
-    )
-    .unwrap();
-    assert_eq!(
-        actual
-            .order()
-            .iter()
-            .map(|value| Id::parse_str(value).unwrap())
-            .collect::<Vec<_>>(),
-        expected.order()
-    );
-    assert_eq!(actual.blocked(&id(2).to_string()), expected.blocked(id(2)));
-
-    // Missing override target is checked before duplicate units.
-    let (expected, _) = assert_error_parity(
-        vec![
-            unit(1, WorkUnitStatus::Todo, &[]),
-            unit(1, WorkUnitStatus::Todo, &[]),
-        ],
-        Some((id(42), vec![id(1)])),
-    );
-    assert_eq!(expected, ParityError::MissingOverride(id(42)));
-
-    assert_error_parity(base(), Some((id(3), vec![id(1), id(1)])));
-    assert_error_parity(base(), Some((id(3), vec![id(99)])));
-    assert_error_parity(base(), Some((id(3), vec![id(3)])));
+    assert!(graph.blocked(id(1)) && !graph.blocked(id(2)));
 }

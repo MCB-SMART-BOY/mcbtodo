@@ -75,7 +75,7 @@ pub(super) struct Panel {
     failure: Option<String>,
 }
 
-fn move_cursor(row: &mut usize, len: usize, key: KeyCode) {
+pub(super) fn move_cursor(row: &mut usize, len: usize, key: KeyCode) {
     let last = len.saturating_sub(1);
     *row = match key {
         KeyCode::Char('j') | KeyCode::Down => (*row + 1).min(last),

@@ -1,4 +1,21 @@
+// Inject a non-cooperating editor into just this test's writer thread.
+struct EditAt(&'static str, Box<dyn FnOnce()>);
+thread_local! {
+    static EDIT: std::cell::Cell<Option<EditAt>> = const { std::cell::Cell::new(None) };
+}
+
+fn edit_at(point: &'static str, edit: impl FnOnce() + 'static) {
+    EDIT.set(Some(EditAt(point, Box::new(edit))));
+}
+
 pub(super) fn interrupt(point: &str) {
+    if let Some(EditAt(trigger, action)) = EDIT.take() {
+        if point == trigger {
+            action();
+        } else {
+            EDIT.set(Some(EditAt(trigger, action)));
+        }
+    }
     if std::env::var("MCBTODO_TEST_INTERRUPT").as_deref() == Ok(point) {
         std::process::exit(73);
     }
@@ -54,6 +71,41 @@ fn flip(v: &Vault) -> Vec<PlanEdit> {
 }
 
 #[test]
+fn failing_sync_stops_the_next_group_and_each_successful_target_is_synced_once() {
+    use std::sync::atomic::{AtomicUsize, Ordering};
+    let items: Vec<_> = (0..WIDTH + 1).collect();
+    for failed in [Some(1), None] {
+        let calls: [_; WIDTH + 1] = std::array::from_fn(|_| AtomicUsize::new(0));
+        let outcome = barrier(&items, true, |&index| {
+            calls[index].fetch_add(1, Ordering::Relaxed);
+            ensure!(Some(index) != failed, "injected sync failure");
+            Ok(())
+        });
+        assert_eq!(outcome.is_err(), failed.is_some());
+        let counts = calls.map(AtomicUsize::into_inner);
+        assert!(counts.iter().all(|&n| n <= 1));
+        assert_eq!(counts[1], 1);
+        assert_eq!(counts[WIDTH], usize::from(failed.is_none()));
+        if failed.is_none() {
+            assert_eq!(counts, [1; WIDTH + 1]);
+        }
+    }
+}
+
+#[test]
+fn changing_the_session_source_invalidates_managed_write_evidence() -> Result<()> {
+    let a = fixture()?;
+    let b = fixture()?;
+    let session = VaultSession::managed();
+    let store = VaultStore::new(a.path(), UTC).with_session(session.clone());
+    let (lock, base) = store.locked_snapshot()?;
+    let other = VaultStore::new(b.path(), UTC).with_session(session);
+    let (_other_lock, _other_base) = other.locked_snapshot()?;
+    assert!(!lock.owns_dependencies(&base));
+    Ok(())
+}
+
+#[test]
 fn planning_uses_one_snapshot_one_final_graph_and_one_receipt() -> Result<()> {
     let dir = fixture()?;
     let root = dir.path();
@@ -68,6 +120,20 @@ fn planning_uses_one_snapshot_one_final_graph_and_one_receipt() -> Result<()> {
     drop(snapshot);
     let result = store.apply_plan(edits)?;
     assert_eq!(result.documents.len(), 3);
+    let receipt = result.receipt.as_ref().unwrap();
+    assert!(receipt.events.is_empty());
+    assert_eq!(
+        receipt.documents,
+        result
+            .documents
+            .iter()
+            .map(|d| (d.id, d.revision.digest()))
+            .collect()
+    );
+    assert_eq!(
+        result.timings.decision_id.as_ref(),
+        Some(&receipt.decision_id)
+    );
     assert_eq!(
         (
             result.timings.candidates,
@@ -75,14 +141,16 @@ fn planning_uses_one_snapshot_one_final_graph_and_one_receipt() -> Result<()> {
             result.timings.graph_builds,
             result.timings.directories
         ),
-        (3, 5, 1, 2)
+        (3, 5, 0, 2)
     );
+    assert_eq!(result.timings.edge_edits, 2);
     let writes = session.take_write_timings();
     assert_eq!(
         (writes.scans, writes.parsed, writes.graph_builds),
         (1, 0, 0)
     );
     let observed = session.observe_local(root, UTC, CaptureMode::Committed)?;
+    assert_eq!(observed.changes.receipt.as_ref(), Some(receipt));
     assert_eq!(
         (observed.changes.publications, observed.changes.committed),
         (1, 3)
@@ -122,6 +190,7 @@ fn pinned_plan_handles_noop_and_retains_its_postimage_across_later_writes() -> R
     assert_eq!(unchanged.plan.timings.candidates, 0);
     let observation = unchanged.observation?;
     assert_eq!(observation.changes.revision, baseline);
+    assert!(observation.changes.receipt.is_none());
     assert_eq!(
         (observation.timings.scans, observation.changes.publications),
         (0, 0)
@@ -134,6 +203,8 @@ fn pinned_plan_handles_noop_and_retains_its_postimage_across_later_writes() -> R
     let published = session.publish_plan(root, UTC, edges)?;
     assert_eq!(published.plan.timings.parallelism, 2);
     let observation = published.observation?;
+    assert!(published.plan.receipt.is_some());
+    assert_eq!(observation.changes.receipt, published.plan.receipt);
     assert_eq!(observation.timings.graph_reused, 1);
     assert_eq!(observation.vault.graph.order(), [SECOND, FIRST]);
     let reverse = vec![
@@ -152,6 +223,61 @@ fn pinned_plan_handles_noop_and_retains_its_postimage_across_later_writes() -> R
     assert_eq!(next.vault.graph.order(), [FIRST, SECOND]);
     assert_eq!(observation.vault.graph.order(), [SECOND, FIRST]);
     assert!(next.vault.has_same_documents(&Vault::load(root, UTC)?));
+    Ok(())
+}
+
+#[test]
+fn observation_never_attributes_multiple_versions_or_an_overwrite_to_one_decision() -> Result<()> {
+    for mode in ["open", "managed"] {
+        for kind in ["coalesced", "overwrite", "gap"] {
+            let dir = fixture()?;
+            let root = dir.path();
+            let session = session_for(mode);
+            let store = VaultStore::new(root, UTC).with_session(session.clone());
+            let initial = session.observe(root, UTC)?;
+            let plan = store.apply_plan(flip(&initial.vault))?;
+            let first_proof = plan.receipt.unwrap();
+            match kind {
+                "coalesced" => {
+                    let base = Vault::load(root, UTC)?;
+                    let second = store.apply_plan(vec![
+                        edit(&base, FIRST, vec![PlanChange::DependsOn(vec![])]),
+                        edit(&base, SECOND, vec![PlanChange::DependsOn(vec![FIRST])]),
+                    ])?;
+                    let receipt = second.receipt.unwrap();
+                    assert_ne!(first_proof.decision_id, receipt.decision_id);
+                    assert_eq!(first_proof.documents, receipt.before);
+                }
+                "overwrite" => {
+                    let path = initial.vault.source(FIRST).unwrap();
+                    fs::write(
+                        path,
+                        format!("{}\nOutside edit\n", fs::read_to_string(path)?),
+                    )?;
+                }
+                _ => {
+                    // A failed observation breaks the chain even if the
+                    // original postimage is restored before the next read.
+                    let path = initial.vault.source(SECOND).unwrap();
+                    let after = fs::read(path)?;
+                    fs::write(path, "broken")?;
+                    assert!(session.observe(root, UTC).is_err());
+                    fs::write(path, after)?;
+                }
+            }
+            let current = session.observe(root, UTC)?;
+            assert!(current.changes.receipt.is_none());
+            assert!(current.vault.has_same_documents(&Vault::load(root, UTC)?));
+            match kind {
+                "coalesced" => assert_eq!(current.changes.publications, 2),
+                "overwrite" => assert_eq!(current.changes.external, 1),
+                _ => assert!(current.changes.base.is_none()),
+            }
+            let quiet = session.observe(root, UTC)?;
+            assert!(quiet.changes.receipt.is_none());
+            assert!(quiet.changes.documents.is_empty());
+        }
+    }
     Ok(())
 }
 
@@ -202,6 +328,7 @@ fn invalid_late_edit_stale_revision_and_cancelled_fields_do_not_publish() -> Res
     );
     let result = store.apply_plan(vec![noop])?;
     assert_eq!(result.timings.candidates, 0);
+    assert!(result.receipt.is_none());
     assert_eq!(result.documents[0].revision, v.revisions[&SECOND]);
     assert_eq!(session.observe(root, UTC)?.changes.publications, 0);
     assert!(serde_json::from_str::<PlanChange>(r#"{"field":"deadline"}"#).is_err());
@@ -212,190 +339,13 @@ fn invalid_late_edit_stale_revision_and_cancelled_fields_do_not_publish() -> Res
     Ok(())
 }
 
-fn crash(root: &Path, step: &str) -> Result<()> {
-    crash_during(root, step, false)
-}
-
-fn crash_during(root: &Path, step: &str, complete: bool) -> Result<()> {
-    let output = Command::new(std::env::current_exe()?)
-        .args([
-            "--exact",
-            "persistence::plan::publication::tests::resume_after_process_exit",
-        ])
-        .env("MCBTODO_TEST_INTERRUPT", step)
-        .env("MCBTODO_TEST_PLAN_ROOT", root)
-        .env("MCBTODO_TEST_COMPLETE", if complete { "1" } else { "0" })
-        .output()?;
-    assert_eq!(
-        output.status.code(),
-        Some(73),
-        "{} {}",
-        String::from_utf8_lossy(&output.stdout),
-        String::from_utf8_lossy(&output.stderr)
-    );
-    Ok(())
-}
-
-#[test]
-fn resume_after_process_exit() -> Result<()> {
-    if let Some(path) = std::env::var_os("MCBTODO_TEST_PLAN_ROOT") {
-        let store = VaultStore::new(&path, UTC);
-        if std::env::var("MCBTODO_TEST_INTERRUPT")?.starts_with("recover") {
-            store.recover_plan()?;
-        } else if std::env::var("MCBTODO_TEST_COMPLETE")? == "1" {
-            VaultSession::default()
-                .publish_completions(Path::new(&path), UTC, Id::max(), |_| {
-                    Ok(vec![SECOND, FIRST])
-                })?
-                .1?;
-        } else {
-            store.apply_plan(flip(&Vault::load(Path::new(&path), UTC)?))?;
-        }
-        panic!("expected child to stop during publication");
+fn session_for(mode: &str) -> VaultSession {
+    match mode {
+        "default" => VaultSession::default(),
+        "open" => VaultSession::local_incremental(),
+        "managed" => VaultSession::managed(),
+        _ => panic!("unknown writer mode"),
     }
-    for step in ["decided", "replaced", "synced"] {
-        let dir = fixture()?;
-        let root = dir.path();
-        let session = VaultSession::default();
-        let store = VaultStore::new(root, UTC);
-        let initial = session.observe(root, UTC)?;
-        crash(root, step)?;
-        assert!(pending(root)?);
-        assert!(Vault::load(root, UTC).is_err());
-        assert!(Vault::coverage(root, UTC).is_err());
-        assert!(store.validate_staged_snapshot().is_err());
-        assert!(projection::capture_projection(root, UTC).is_err());
-        assert!(store.apply_plan(flip(&initial.vault)).is_err());
-        assert!(
-            session
-                .observe_local(root, UTC, CaptureMode::Committed)
-                .is_err()
-        );
-        if step == "decided" {
-            crash(root, "recovering")?;
-            assert!(pending(root)?);
-        }
-        assert!(store.recover_plan()?);
-        assert!(!store.recover_plan()?);
-        let final_view = session.observe(root, UTC)?;
-        assert_eq!(final_view.changes.base, None);
-        assert_eq!(final_view.vault.graph.order(), [SECOND, FIRST]);
-        assert_eq!(final_view.vault.deadline(SECOND), Some(None));
-        assert_eq!(fs::read_dir(root.join(UNITS))?.count(), 2);
-    }
-    Ok(())
-}
-
-#[test]
-fn recovery_checks_the_entire_decision_before_replacing_anything() -> Result<()> {
-    let dir = fixture()?;
-    let root = dir.path();
-    let store = VaultStore::new(root, UTC);
-    let v = Vault::load(root, UTC)?;
-    crash(root, "decided")?;
-    let journal = fs::read(root.join(PENDING))?;
-    fs::write(root.join(PENDING), &journal[1..])?;
-    assert!(store.recover_plan().is_err());
-    fs::write(root.join(PENDING), &journal)?;
-    let target = &v.units[&SECOND].path;
-    let edited = format!("{}\nHuman change", v.revisions[&SECOND].source_bytes());
-    fs::write(target, &edited)?;
-    assert!(store.recover_plan().is_err());
-    assert_eq!(fs::read_to_string(target)?, edited);
-    assert_eq!(
-        fs::read_to_string(&v.units[&FIRST].path)?,
-        v.revisions[&FIRST].source_bytes()
-    );
-    assert_eq!(fs::read(root.join(PENDING))?, journal);
-    fs::write(target, v.revisions[&SECOND].source_bytes())?;
-    assert!(store.recover_plan()?);
-    Ok(())
-}
-
-#[test]
-fn recovery_reuses_only_verified_files_and_rebuilds_a_missing_stage() -> Result<()> {
-    let dir = fixture()?;
-    let root = dir.path();
-    let store = VaultStore::new(root, UTC);
-    let before = Vault::load(root, UTC)?;
-    crash(root, "decided")?;
-    let journal = fs::read_to_string(root.join(PENDING))?;
-    let intent: Intent = serde_json::from_str(journal.split_once('\n').unwrap().1)?;
-    let first = &intent.entries[0];
-    let path = root
-        .join(&first.path)
-        .with_file_name(&first.replacement.as_ref().unwrap().staged);
-    fs::write(&path, "unrelated")?;
-    assert!(store.recover_plan().is_err());
-    assert_eq!(fs::read_to_string(&path)?, "unrelated");
-    for id in [FIRST, SECOND] {
-        assert_eq!(
-            fs::read_to_string(before.source(id).unwrap())?,
-            before.revisions[&id].source_bytes()
-        );
-    }
-    fs::remove_file(path)?;
-    let mut metrics = RecoveryTimings::default();
-    assert!(store.recover_plan_with(&mut metrics)?);
-    assert_eq!((metrics.remaining, metrics.reused), (2, 1));
-    assert_eq!(Vault::load(root, UTC)?.graph.order(), [SECOND, FIRST]);
-    Ok(())
-}
-
-#[test]
-#[ignore = "release measurements on isolated copies, including child process termination"]
-fn measure_plan_recovery() -> Result<()> {
-    let trials = std::env::var("MCBTODO_RECOVERY_TRIALS")
-        .unwrap_or_else(|_| "5".to_owned())
-        .parse::<usize>()?;
-    for nodes in [2u128, 1024] {
-        for trial in 0..trials {
-            for i in 0..3 {
-                let point = ["decided", "replaced", "synced"][(trial + i) % 3];
-                let dir = fixture()?;
-                let root = dir.path();
-                for j in 2..nodes {
-                    let id = Id::from_u128(0x31000000_0000_4000_8000_000000000000 + j);
-                    let parent = if j == 2 {
-                        FIRST
-                    } else {
-                        Id::from_u128(0x31000000_0000_4000_8000_000000000000 + j.div_ceil(2))
-                    };
-                    fs::write(
-                        root.join(UNITS).join(format!("unit-{j}.md")),
-                        format!(
-                            "---\nschema: mcbtodo.work-unit/v1\nid: {id}\nproject_id: {PROJECT}\nparent_task_id: {TASK}\nstatus: todo\npriority: normal\ndepends_on: [{parent}]\n---\n# Generated {j}\n"
-                        ),
-                    )?;
-                }
-                crash(root, point)?;
-                let store = VaultStore::new(root, UTC);
-                let mut stages = RecoveryTimings::default();
-                let start = Instant::now();
-                assert!(store.recover_plan_with(&mut stages)?);
-                let total_ns = ns(start);
-                assert_eq!(stages.remaining, stages.reused);
-                assert_eq!(
-                    stages.remaining,
-                    2 - ["decided", "replaced", "synced"]
-                        .iter()
-                        .position(|&v| v == point)
-                        .unwrap()
-                );
-                let valid = Vault::load(root, UTC)?;
-                assert_eq!(valid.units.len(), nodes as usize);
-                assert_eq!(valid.units[&FIRST].data.depends_on, [SECOND]);
-                assert!(valid.units[&SECOND].data.depends_on.is_empty());
-                assert_eq!(valid.deadline(SECOND), Some(None));
-                assert!(!store.recover_plan()?);
-                println!(
-                    "{}",
-                    serde_json::json!({"case":point,"nodes":nodes,"trial":trial,"total_ns":total_ns,"stages":stages})
-                );
-            }
-        }
-    }
-    Ok(())
 }
 
 fn incomplete_pair() -> Result<tempfile::TempDir> {
@@ -406,125 +356,6 @@ fn incomplete_pair() -> Result<tempfile::TempDir> {
         fs::read_to_string(&file)?.replace("status: completed", "status: todo"),
     )?;
     Ok(dir)
-}
-
-#[test]
-fn batch_completion_crash_recovery_keeps_order_identity_and_exactly_one_fact_per_unit() -> Result<()>
-{
-    for step in ["staged", "decided", "replaced", "synced", "events"] {
-        let dir = incomplete_pair()?;
-        let root = dir.path();
-        let store = VaultStore::new(root, UTC);
-        let before = Vault::load(root, UTC)?;
-        crash_during(root, step, true)?;
-        if step == "staged" {
-            assert!(!store.recover_plan()?);
-            assert!(store.work_unit_completed_events()?.is_empty());
-            assert_eq!(before.revisions, Vault::load(root, UTC)?.revisions);
-            continue;
-        }
-        assert!(pending(root)?);
-        assert!(Vault::load(root, UTC).is_err());
-        assert!(store.work_unit_completed_events().is_err());
-        let journal = fs::read_to_string(root.join(PENDING))?;
-        let intent: Intent = serde_json::from_str(journal.split_once('\n').unwrap().1)?;
-        let facts = intent.completions;
-        assert_eq!(facts.len(), 2);
-        assert_eq!(
-            CompletionJournal::open(root, false)?
-                .unwrap()
-                .events()?
-                .len(),
-            if step == "events" { 2 } else { 0 }
-        );
-        if step == "decided" {
-            let entry = &intent.entries[0];
-            fs::remove_file(
-                root.join(&entry.path)
-                    .with_file_name(&entry.replacement.as_ref().unwrap().staged),
-            )?;
-            crash_during(root, "recovering", true)?;
-            crash_during(root, "recovered-events", true)?;
-        }
-        assert!(store.recover_plan()?);
-        assert!(!store.recover_plan()?);
-        let after = Vault::load(root, UTC)?;
-        let records = store.work_unit_completion_export_page(0)?;
-        assert_eq!(records.len(), 2);
-        for (i, id) in [FIRST, SECOND].into_iter().enumerate() {
-            let record = &records[i];
-            assert_eq!(after.units[&id].data.status, WorkUnitStatus::Completed);
-            assert_eq!(record.event, facts[i].event);
-            assert_eq!(record.event.work_unit_id, id);
-            assert_eq!(record.event.previous_status, before.units[&id].data.status);
-            assert_eq!(record.event.evidence, before.units[&id].data.evidence);
-            assert_eq!(record.observed_revision, before.revisions[&id].digest());
-            assert_eq!(record.origin_device_id, Some(Id::max()));
-            assert_eq!(facts[i].after, after.revisions[&id].digest());
-        }
-        assert_eq!(store.work_unit_completion_page(0)?.len(), 2);
-    }
-    Ok(())
-}
-
-#[test]
-fn batch_completion_conflict_never_overwrites_a_third_image() -> Result<()> {
-    for step in ["decided", "replaced", "synced"] {
-        let dir = incomplete_pair()?;
-        let root = dir.path();
-        let store = VaultStore::new(root, UTC);
-        crash_during(root, step, true)?;
-        let unit = root.join(UNITS).join("implement.md");
-        let other = root.join(UNITS).join("read-spec.md");
-        let prior = fs::read(&other)?;
-        let external = fs::read_to_string(&unit)?.replace("Implement", "Different");
-        fs::write(&unit, &external)?;
-        assert!(store.recover_plan().is_err());
-        assert!(pending(root)?);
-        assert_eq!(fs::read(&other)?, prior);
-        assert_eq!(fs::read_to_string(&unit)?, external);
-        assert!(
-            CompletionJournal::open(root, false)?
-                .unwrap()
-                .events()?
-                .is_empty()
-        );
-    }
-    Ok(())
-}
-
-#[test]
-fn batch_completion_recovery_checks_the_event_cursor_before_any_more_renames() -> Result<()> {
-    let dir = incomplete_pair()?;
-    let root = dir.path();
-    let database = root.join(".mcbtodo-events.sqlite3");
-    let store = VaultStore::new(root, UTC);
-    drop(CompletionJournal::open(root, true)?);
-    let old = fs::read(&database)?;
-    VaultSession::default()
-        .publish_completions(root, UTC, Id::max(), |_| Ok(vec![FIRST]))?
-        .1?;
-    let current = fs::read(&database)?;
-    let other = incomplete_pair()?;
-    VaultSession::default()
-        .publish_completions(other.path(), UTC, Id::max(), |_| Ok(vec![FIRST]))?
-        .1?;
-    let wrong = fs::read(other.path().join(".mcbtodo-events.sqlite3"))?;
-    let target = root.join(UNITS).join("implement.md");
-    let before = fs::read(&target)?;
-    crash_during(root, "decided", true)?;
-    for broken in [old, wrong, Vec::new()] {
-        fs::write(&database, &broken)?;
-        assert!(store.recover_plan().is_err());
-        assert_eq!(fs::read(&database)?, broken);
-        assert_eq!(fs::read(&target)?, before);
-        assert!(pending(root)?);
-    }
-    fs::write(&database, current)?;
-    assert!(store.recover_plan()?);
-    assert_eq!(store.work_unit_completed_events()?.len(), 2);
-    assert!(!store.recover_plan()?);
-    Ok(())
 }
 
 #[test]
@@ -551,39 +382,39 @@ fn batch_completion_rejects_cancelled_and_preserves_a_mixed_noop() -> Result<()>
     assert_eq!(obs?.changes.publications, 1);
     assert_eq!(one.unlocked[0].id, SECOND);
     let (two, obs) = submit(vec![SECOND, FIRST, SECOND])?;
-    assert_eq!(obs?.changes.publications, 1);
+    let delta = obs?.changes;
+    assert_eq!(delta.publications, 1);
+    let proof = delta.receipt.unwrap();
+    assert_eq!(proof.events, [two.items[0].event_id.unwrap()]);
+    // The prerequisite was rechecked but its content wasn't changed.
+    assert_eq!(
+        proof.documents,
+        [(SECOND, two.items[0].revision.clone())].into()
+    );
     assert_eq!(two.items.len(), 2);
     assert_eq!(two.items[1].revision, one.items[0].revision);
     assert_eq!(two.items[1].event_id, None);
     assert!(two.unlocked.is_empty());
     let (again, obs) = submit(vec![FIRST, SECOND])?;
-    assert_eq!(obs?.changes.publications, 0);
+    let unchanged = obs?.changes;
+    assert_eq!(unchanged.publications, 0);
+    assert!(unchanged.receipt.is_none());
     assert!(again.items.iter().all(|item| item.event_id.is_none()));
     assert_eq!(store.work_unit_completed_events()?.len(), 2);
     Ok(())
 }
 
 #[test]
-fn batch_event_insert_failure_rolls_back_earlier_rows_and_keeps_decision() -> Result<()> {
-    let dir = incomplete_pair()?;
-    let root = dir.path();
-    crash_during(root, "synced", true)?;
-    let journal = fs::read_to_string(root.join(PENDING))?;
-    let intent: Intent = serde_json::from_str(journal.split_once('\n').unwrap().1)?;
-    let mut duplicate = intent.completions.clone();
-    duplicate[1].event.event_id = duplicate[0].event.event_id;
-    let db = CompletionJournal::open_for_recovery(root)?;
-    assert!(
-        db.append_batch(intent.event_base.unwrap(), &duplicate)
-            .is_err()
-    );
-    assert!(db.events()?.is_empty());
-    drop(db);
-    let store = VaultStore::new(root, UTC);
-    assert!(store.recover_plan()?);
-    assert_eq!(store.work_unit_completed_events()?.len(), 2);
-    Ok(())
+#[ignore = "release measurements on isolated copies, including child process termination"]
+fn measure_plan_recovery() -> Result<()> {
+    let trials = std::env::var("MCBTODO_RECOVERY_TRIALS")
+        .unwrap_or_else(|_| "5".to_owned())
+        .parse::<usize>()?;
+    ensure!(trials > 0, "positive trial count required");
+    recovery::measure(trials)
 }
+
+mod recovery;
 
 mod reviewed {
     use super::*;
@@ -623,6 +454,209 @@ mod reviewed {
             start: "2026-12-18T09:00".into(),
             end: "10:00".into(),
             preview: false,
+        }
+    }
+    #[cfg(unix)]
+    mod portable {
+        use super::*;
+        use crate::{export_daily_state, import_daily_state, validate_daily_state};
+        use std::os::unix::fs::{PermissionsExt, symlink};
+
+        fn private() -> Result<tempfile::TempDir> {
+            let dir = tempfile::tempdir()?;
+            fs::set_permissions(dir.path(), fs::Permissions::from_mode(0o700))?;
+            Ok(dir)
+        }
+
+        #[test]
+        fn rebinds_all_plans_preserves_order_and_requires_new_approval() -> Result<()> {
+            let staged = incomplete_pair()?;
+            let root = staged.path();
+            let state = private()?;
+            let out = state.path().join("backup");
+            let new_state = private()?;
+            let target = new_state.path().join("new-vault");
+            let session = |dir: &Path| VaultSession::default().with_history(dir.to_owned());
+
+            let initial = Vault::load(root, UTC)?;
+            let (plan, _) = run(root, state.path(), draft(vec![rename(FIRST)]))?;
+            let (published, observation) = run(root, state.path(), apply(&plan))?;
+            let after = &observation.vault.revisions[&FIRST];
+            undo::History::persistent(state.path().into()).save(
+                root,
+                FIRST,
+                &initial.revisions[&FIRST],
+                after,
+            )?;
+            for _ in 0..50 {
+                run(root, state.path(), draft(vec![rename(SECOND)]))?;
+            }
+            let (last, _) = run(root, state.path(), draft(vec![reserve(SECOND)]))?;
+            let listed = session(state.path()).day_plans(root)?;
+            assert_eq!(listed.len(), 50);
+
+            export_daily_state(state.path(), root, root, &out)?;
+            validate_daily_state(&out)?;
+            assert_eq!(fs::read_dir(&out)?.count(), 53);
+            import_daily_state(&out, new_state.path(), root, &target)?;
+            assert!(!target.exists());
+            fs::rename(root, &target)?;
+            assert_eq!(session(new_state.path()).day_plans(&target)?, listed);
+            assert_eq!(
+                undo::History::persistent(new_state.path().into())
+                    .read(&target, FIRST, after)?
+                    .0,
+                initial.revisions[&FIRST].source_bytes()
+            );
+            let request = |action| run(&target, new_state.path(), action);
+            assert!(request(apply(&last)).is_err());
+            let (fresh, _) = request(PlanRequest::Show { id: last.id })?;
+            assert_eq!(fresh.rows, last.rows);
+            assert_ne!(fresh.proof, last.proof);
+
+            let undo = |p: DayPlan| PlanRequest::Undo {
+                id: p.id,
+                proof: p.proof,
+            };
+            let (restored, _) = request(PlanRequest::Show { id: published.id })?;
+            assert!(request(undo(published)).is_err());
+            let (undone, obs) = request(undo(restored))?;
+            assert_eq!(undone.status, PlanStatus::Undone);
+            assert_eq!(initial.revisions, obs.vault.revisions);
+            let again = new_state.path().join("next-backup");
+            export_daily_state(new_state.path(), &target, &target, &again)?;
+            validate_daily_state(&again)?;
+            Ok(())
+        }
+
+        #[test]
+        fn excludes_other_vaults_and_rejects_pending_or_ambiguous_identity() -> Result<()> {
+            let dir = incomplete_pair()?;
+            let root = dir.path();
+            let state = private()?;
+            let out = state.path().join("backup");
+            let backup = || export_daily_state(state.path(), root, root, &out);
+            backup()?;
+            assert!(!out.exists());
+            let other = incomplete_pair()?;
+            fs::remove_file(other.path().join(projection::VAULT_METADATA_FILE))?;
+            let different = || export_daily_state(state.path(), root, other.path(), &out);
+            assert!(different().is_err());
+            assert!(projection::initialize_vault_id(other.path())?.created);
+            assert!(different().is_err());
+            assert!(!out.exists());
+            run(other.path(), state.path(), draft(vec![rename(FIRST)]))?;
+            let unrelated = state.path().join("daily-undo");
+            fs::create_dir(&unrelated)?;
+            fs::write(
+                unrelated.join(format!("{}-{FIRST}.json", undo::scope(other.path()))),
+                "unrelated",
+            )?;
+            backup()?;
+            assert!(!out.exists());
+
+            fs::write(root.join(PENDING), "unsettled")?;
+            assert!(backup().is_err());
+            fs::remove_file(root.join(PENDING))?;
+            fs::remove_file(root.join(projection::VAULT_METADATA_FILE))?;
+            let (plan, _) = run(root, state.path(), draft(vec![rename(FIRST)]))?;
+            let scope = state.path().join("day-plans").join(day::scope(root, None));
+            fs::write(scope.join("publishing"), "unsettled")?;
+            // A staging attempt can encounter valid records first. As in
+            // backup, retry in a fresh directory regardless of readdir order.
+            let staging = private()?;
+            let error =
+                export_daily_state(state.path(), root, root, &staging.path().join("failed"))
+                    .unwrap_err();
+            assert!(format!("{error:#}").contains("unfinished day plan"));
+            fs::remove_file(scope.join("publishing"))?;
+            backup()?;
+            assert_eq!(fs::read_dir(&out)?.count(), 1);
+            let new_state = private()?;
+            let target = new_state.path().join("restored-vault");
+            import_daily_state(&out, new_state.path(), root, &target)?;
+            fs::remove_dir_all(&out)?;
+            assert!(projection::initialize_vault_id(root)?.created);
+            let error = backup().unwrap_err();
+            assert!(format!("{error:#}").contains("before Vault identity"));
+            assert!(!out.exists());
+            fs::remove_file(root.join(projection::VAULT_METADATA_FILE))?;
+            fs::rename(root, &target)?;
+            let (fresh, _) = run(&target, new_state.path(), PlanRequest::Show { id: plan.id })?;
+            assert_eq!(fresh.rows, plan.rows);
+            Ok(())
+        }
+
+        #[test]
+        fn rejects_bad_checksums_links_leaked_permissions_and_forged_targets() -> Result<()> {
+            let dir = incomplete_pair()?;
+            let root = dir.path();
+            let state = private()?;
+            let out = state.path().join("backup");
+            let (plan, _) = run(root, state.path(), draft(vec![rename(FIRST)]))?;
+            let identity = projection::read_optional_vault_id(root)?;
+            let catalog = state
+                .path()
+                .join("day-plans")
+                .join(day::scope(root, identity.as_deref()));
+            let path = catalog.join(format!("{}.json", plan.id));
+            let saved = fs::read_to_string(&path)?;
+            let backup = || export_daily_state(state.path(), root, root, &out);
+            fs::set_permissions(&catalog, fs::Permissions::from_mode(0o775))?;
+            fs::set_permissions(state.path(), fs::Permissions::from_mode(0o755))?;
+            assert!(backup().is_err());
+            fs::set_permissions(state.path(), fs::Permissions::from_mode(0o700))?;
+            fs::write(&path, format!("wrong{saved}"))?;
+            assert!(backup().is_err());
+            fs::remove_file(&path)?;
+            symlink("/dev/null", &path)?;
+            assert!(backup().is_err());
+            fs::remove_file(&path)?;
+            fs::write(&path, &saved)?;
+            fs::set_permissions(&path, fs::Permissions::from_mode(0o600))?;
+            let hard = state.path().join("hardlink");
+            fs::hard_link(&path, &hard)?;
+            assert!(backup().is_err());
+            fs::remove_file(&hard)?;
+            backup()?;
+
+            let invalid = || {
+                assert!(validate_daily_state(&out).is_err());
+                let new_state = private()?;
+                assert!(import_daily_state(&out, new_state.path(), root, root).is_err());
+                Ok::<_, anyhow::Error>(())
+            };
+            let file = out.join(format!("plan-{}.json", plan.id));
+            let portable = fs::read_to_string(&file)?;
+            fs::write(
+                &file,
+                portable.replacen(
+                    &format!("\"target\":\"{FIRST}\""),
+                    &format!("\"target\":\"{SECOND}\""),
+                    1,
+                ),
+            )?;
+            invalid()?;
+            fs::write(&file, &portable)?;
+            let stranger = out.join("unknown");
+            fs::write(&stranger, "extra")?;
+            invalid()?;
+            fs::remove_file(stranger)?;
+            fs::set_permissions(&file, fs::Permissions::from_mode(0o644))?;
+            invalid()?;
+            fs::remove_file(&file)?;
+            symlink(&path, &file)?;
+            invalid()?;
+            fs::remove_file(file)?;
+            invalid()?;
+
+            let vault = Vault::load(root, UTC)?;
+            let rev = &vault.revisions[&FIRST];
+            undo::History::persistent(state.path().into()).save(root, SECOND, rev, rev)?;
+            fs::remove_file(path)?;
+            fs::remove_dir(&out)?;
+            assert!(backup().is_err());
+            Ok(())
         }
     }
     #[test]
@@ -666,7 +700,29 @@ mod reviewed {
             proof: partial.proof,
             rows: p.choices(),
         })?;
-        let (published, obs) = request(apply(&fixed))?;
+        let owner = VaultSession::default().with_history(state.path().to_owned());
+        drop(owner.observe(root, UTC)?);
+        let (published, obs) = owner.day_plan(
+            root,
+            UTC,
+            apply(&fixed),
+            |_, name| Ok(name.parse()?),
+            |_| Ok(()),
+        )?;
+        let obs = obs?;
+        let timings = owner.take_write_timings().batch.unwrap();
+        assert_eq!(
+            (
+                timings.edge_edits,
+                timings.dag_compared,
+                timings.graph_builds
+            ),
+            (2, 0, 0)
+        );
+        assert_eq!(obs.timings.graph_reused, 1);
+        let delta = obs.changes.dependencies.as_ref().unwrap();
+        assert_eq!(delta.added, [(FIRST, SECOND)].into());
+        assert_eq!(delta.removed, [(SECOND, FIRST)].into());
         assert_eq!(published.status, PlanStatus::Applied);
         assert_eq!((obs.changes.publications, obs.changes.committed), (1, 2));
         assert_eq!(obs.vault.units[&FIRST].data.depends_on, [SECOND]);
@@ -714,12 +770,30 @@ mod reviewed {
         Ok(())
     }
 
+    fn interrupt_review(root: &Path, state: &Path, action: PlanRequest, step: &str) -> Result<()> {
+        let output = Command::new(std::env::current_exe()?)
+            .args([
+                "--exact",
+                "persistence::plan::publication::tests::reviewed::resume_reviewed_plan",
+            ])
+            .env("MCBTODO_REVIEW_TEST_ROOT", root)
+            .env("MCBTODO_REVIEW_TEST_STATE", state)
+            .env(
+                "MCBTODO_REVIEW_TEST_REQUEST",
+                serde_json::to_string(&action)?,
+            )
+            .env("MCBTODO_TEST_INTERRUPT", step)
+            .output()?;
+        assert_eq!(output.status.code(), Some(73), "{step} {output:?}");
+        Ok(())
+    }
+
     #[test]
     fn resume_reviewed_plan() -> Result<()> {
         if let Some(path) = std::env::var_os("MCBTODO_REVIEW_TEST_ROOT") {
             let state = PathBuf::from(std::env::var_os("MCBTODO_REVIEW_TEST_STATE").unwrap());
-            let p: DayPlan = serde_json::from_str(&std::env::var("MCBTODO_REVIEW_TEST_PLAN")?)?;
-            run(Path::new(&path), &state, apply(&p))?;
+            let request = serde_json::from_str(&std::env::var("MCBTODO_REVIEW_TEST_REQUEST")?)?;
+            run(Path::new(&path), &state, request)?;
             panic!("expected interrupted plan");
         }
         for step in ["staged", "decided", "replaced", "synced", "recorded"] {
@@ -732,17 +806,7 @@ mod reviewed {
                 state.path(),
                 draft(vec![rename(FIRST), rename(SECOND)]),
             )?;
-            let output = Command::new(std::env::current_exe()?)
-                .args([
-                    "--exact",
-                    "persistence::plan::publication::tests::reviewed::resume_reviewed_plan",
-                ])
-                .env("MCBTODO_REVIEW_TEST_ROOT", root)
-                .env("MCBTODO_REVIEW_TEST_STATE", state.path())
-                .env("MCBTODO_REVIEW_TEST_PLAN", serde_json::to_string(&p)?)
-                .env("MCBTODO_TEST_INTERRUPT", step)
-                .output()?;
-            assert_eq!(output.status.code(), Some(73), "{step} {:?}", output);
+            interrupt_review(root, state.path(), apply(&p), step)?;
             let store = VaultStore::new(root, UTC)
                 .with_session(VaultSession::default().with_history(state.path().to_owned()));
             if step == "staged" {
@@ -771,6 +835,125 @@ mod reviewed {
             )?;
             assert!(initial.has_same_documents(&Vault::load(root, UTC)?));
         }
+        Ok(())
+    }
+
+    #[test]
+    fn interrupted_apply_rebuilds_missing_images_and_undo_refuses_a_late_conflict() -> Result<()> {
+        let dir = incomplete_pair()?;
+        let root = dir.path();
+        let state = tempfile::tempdir()?;
+        let third = Id::from_u128(0x30000000_0000_4000_8000_000000000003);
+        let units = root.join(UNITS);
+        let template = fs::read_to_string(units.join("read-spec.md"))?;
+        fs::write(
+            units.join("send.md"),
+            template.replace(&FIRST.to_string(), &third.to_string()),
+        )?;
+        let initial = Vault::load(root, UTC)?;
+        let files = [FIRST, SECOND, third].map(|id| initial.source(id).unwrap());
+        let snapshot = || files.iter().map(fs::read).collect::<io::Result<Vec<_>>>();
+        let before = snapshot()?;
+        let (plan, _) = run(
+            root,
+            state.path(),
+            draft(vec![
+                reserve(FIRST),
+                reserve(SECOND),
+                Edit::Due {
+                    target: third.to_string(),
+                    revision: None,
+                    date: Some("2026-12-21".parse()?),
+                },
+            ]),
+        )?;
+        let store = VaultStore::new(root, UTC)
+            .with_session(VaultSession::default().with_history(state.path().to_owned()));
+        let show = || run(root, state.path(), PlanRequest::Show { id: plan.id }).map(|v| v.0);
+        interrupt_review(root, state.path(), apply(&plan), "replaced")?;
+        let partial = snapshot()?;
+        assert_eq!(
+            partial.iter().zip(&before).filter(|(a, b)| a != b).count(),
+            1
+        );
+        assert!(Vault::load(root, UTC).is_err());
+        // Lose both remaining staged files. Only the approved private images can finish the plan.
+        let mut removed = 0;
+        for file in fs::read_dir(&units)? {
+            let file = file?;
+            if file
+                .file_name()
+                .to_string_lossy()
+                .starts_with(".mcbtodo-plan-")
+            {
+                fs::remove_file(file.path())?;
+                removed += 1;
+            }
+        }
+        assert_eq!(removed, 2);
+        assert!(store.recover_day_plan()?);
+        let approved = show()?;
+        assert_eq!(approved.status, PlanStatus::Applied);
+        assert!(approved.issues.is_empty());
+        let recovered = Vault::load(root, UTC)?;
+        let start: chrono::DateTime<chrono::Utc> = "2026-12-18T09:00:00Z".parse()?;
+        let end: chrono::DateTime<chrono::Utc> = "2026-12-18T10:00:00Z".parse()?;
+        for id in [FIRST, SECOND] {
+            let mut blocks = recovered.units[&id].data.time_blocks.clone();
+            let previous = &initial.units[&id].data.time_blocks;
+            assert_eq!(blocks.len(), previous.len() + 1);
+            blocks.retain(|b| b.when.start_utc() != start || b.when.end_utc() != end);
+            assert_eq!(&blocks, previous);
+        }
+        assert_eq!(
+            recovered.units[&third].data.deadline,
+            Some(mcbtodo_domain::time::Deadline::Date {
+                value: "2026-12-21".parse()?
+            })
+        );
+        let applied = snapshot()?;
+        assert!(applied.iter().zip(&before).all(|(a, b)| a != b));
+        interrupt_review(
+            root,
+            state.path(),
+            PlanRequest::Undo {
+                id: plan.id,
+                proof: approved.proof,
+            },
+            "replaced",
+        )?;
+        let partial = snapshot()?;
+        assert_eq!(
+            partial.iter().zip(&applied).filter(|(a, b)| a != b).count(),
+            1
+        );
+        // Choose the last unprocessed target. An eager recovery could overwrite
+        // the other one before discovering this third-party change.
+        let i = partial
+            .iter()
+            .zip(&applied)
+            .rposition(|(a, b)| a == b)
+            .unwrap();
+        let mut external = partial[i].clone();
+        external.extend_from_slice(b"\nExternal note\n");
+        fs::write(files[i], external)?;
+        let conflicted = snapshot()?;
+        let journal = fs::read(root.join(PENDING))?;
+        assert!(
+            store
+                .recover_day_plan()
+                .unwrap_err()
+                .to_string()
+                .contains("conflict")
+        );
+        assert_eq!(snapshot()?, conflicted);
+        assert_eq!(fs::read(root.join(PENDING))?, journal);
+        fs::write(files[i], &partial[i])?;
+        assert!(store.recover_day_plan()?);
+        assert!(!store.recover_day_plan()?);
+        assert_eq!(show()?.status, PlanStatus::Undone);
+        assert_eq!(snapshot()?, before);
+        assert!(initial.has_same_documents(&Vault::load(root, UTC)?));
         Ok(())
     }
 }

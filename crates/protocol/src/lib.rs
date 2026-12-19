@@ -7,6 +7,7 @@ mod views;
 pub mod wire;
 pub mod worker;
 pub mod workflow;
+pub mod workspace;
 
 pub use client::{request, request_cancellable};
 pub use mcbtodo_domain::{

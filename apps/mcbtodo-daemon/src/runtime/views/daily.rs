@@ -1,7 +1,9 @@
 //! Small queries are submitted to the same owner as Views and Vault writes.
 //! A successful observation must reach subscribers even on a lookup error.
 use super::*;
-use mcbtodo_application::meros_graph::{DailyError, DailyRequest, DailyTicket, DailyUpdate};
+use mcbtodo_application::meros_graph::{
+    DailyError, DailyRequest, DailyTicket, DailyUpdate, ReadTicket, ReadUpdate, WorkspaceRead,
+};
 
 impl Runtime {
     fn submit_daily_write<T>(
@@ -25,18 +27,6 @@ impl Runtime {
         Ok((timezone, submit(service, timezone, active)?))
     }
 
-    fn daily_capture(&mut self) -> CaptureMode {
-        let changes = self.watch_changes(true);
-        if self.vault_watcher.is_some()
-            && self.audited.elapsed() < VAULT_AUDIT
-            && self.last_vault_error.is_none()
-        {
-            CaptureMode::Watch(changes.unwrap_or_else(|| WatchChange::Paths(Default::default())))
-        } else {
-            CaptureMode::Verify
-        }
-    }
-
     pub(crate) fn begin_planning(
         &mut self,
         action: mcbtodo_domain::planning::PlanRequest,
@@ -52,7 +42,7 @@ impl Runtime {
         // Only a workbench read consumes the watch stream. Plan writes use
         // the writer's own locked preflight, listing uses no Vault observation.
         let mode = if board {
-            self.daily_capture()
+            self.read_capture()
         } else {
             CaptureMode::Verify
         };
@@ -182,6 +172,33 @@ impl Runtime {
         {
             date.get_or_insert_with(|| chrono::Utc::now().with_timezone(&timezone).date_naive());
         }
+        let root = self.paths.vault_root();
+        self.submit_query(timezone, |graph, mode, published, active| {
+            graph.submit_daily(root, timezone, mode, request.clone(), published, active)
+        })
+    }
+
+    pub(crate) fn begin_projection(
+        &mut self,
+        project: impl FnOnce(WorkspaceRead<'_>) -> Response + Send + 'static,
+    ) -> Result<(Tz, bool, ReadTicket<Response>)> {
+        let timezone = self.paths.load_config()?.timezone;
+        let root = self.paths.vault_root();
+        self.submit_query(timezone, |graph, mode, published, active| {
+            graph.submit_read(root, timezone, mode, published, active, project)
+        })
+    }
+
+    fn submit_query<T>(
+        &mut self,
+        timezone: Tz,
+        submit: impl FnOnce(
+            &mcbtodo_application::MerosWorkUnitGraph,
+            CaptureMode,
+            Option<u64>,
+            Option<(DateSpan, Uuid)>,
+        ) -> Result<T, MerosGraphError>,
+    ) -> Result<(Tz, bool, T)> {
         if self
             .active_views
             .as_ref()
@@ -189,24 +206,17 @@ impl Runtime {
         {
             self.active_views = None;
         }
-        let mode = self.daily_capture();
+        let mode = self.read_capture();
         let verify = matches!(mode, CaptureMode::Verify);
         let active = self.active_views.as_ref().map(|a| (a.window, a.version));
         let published = self
             .source_revision
             .filter(|_| self.last_vault_error.is_none());
-        let ticket = self
+        let graph = self
             .work_unit_graph
             .as_ref()
-            .context("Meros Runtime unavailable")?
-            .submit_daily(
-                self.paths.vault_root(),
-                timezone,
-                mode,
-                request.clone(),
-                published,
-                active,
-            )?;
+            .context("Meros Runtime unavailable")?;
+        let ticket = submit(graph, mode, published, active)?;
         Ok((timezone, verify, ticket))
     }
 
@@ -216,12 +226,35 @@ impl Runtime {
         verify: bool,
         reply: Result<Result<DailyUpdate, MerosGraphError>, RuntimeError>,
     ) -> Response {
+        self.finish_query(timezone, verify, reply, |page| match page {
+            Ok(page) => Response::Daily(page),
+            Err(error) => Response::Error {
+                code: daily_error_code(&error),
+                message: error.to_string(),
+            },
+        })
+    }
+
+    pub(crate) fn finish_query<T>(
+        &mut self,
+        timezone: Tz,
+        verify: bool,
+        reply: Result<Result<ReadUpdate<T>, MerosGraphError>, RuntimeError>,
+        respond: impl FnOnce(T) -> Response,
+    ) -> Response {
         let update = match reply
             .map_err(MerosGraphError::from)
             .and_then(|result| result)
         {
             Ok(update) => update,
-            Err(error) => return self.failed_view(error.into()),
+            Err(error) => {
+                let busy = busy(error.code());
+                let response = self.failed_view(error.into());
+                if busy {
+                    return conflict();
+                }
+                return response;
+            }
         };
         if verify {
             self.audited = Instant::now();
@@ -241,13 +274,7 @@ impl Runtime {
             }
             None | Some(CommandUpdate::Unchanged) => {}
         }
-        match update.page {
-            Ok(page) => Response::Daily(page),
-            Err(error) => Response::Error {
-                code: daily_error_code(&error),
-                message: error.to_string(),
-            },
-        }
+        respond(update.page)
     }
 }
 

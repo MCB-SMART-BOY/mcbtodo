@@ -1,6 +1,8 @@
 /target/
 
-# Ignore local additions to the tracked example Vault.
+# Never track locally generated workspace controls and content.
+**/.mcb/
+**/.mcb-init/
 /examples/vault/
 
 # Local workspace when the checkout is used as a temporary home.

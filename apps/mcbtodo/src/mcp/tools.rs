@@ -1,16 +1,19 @@
-use std::path::Path;
-
 use base64::{Engine as _, engine::general_purpose::STANDARD};
 use chrono::{DateTime, NaiveDate, Utc};
 use chrono_tz::Tz;
 use mcbtodo_application::work_query::{self, QueryContext, ResultTooLarge};
 use mcbtodo_application::{MAX_BODY_BYTES, MAX_TITLE_CHARS, VaultQueries, graph_diff};
-use mcbtodo_domain::{Id, time::parse_date};
-use mcbtodo_platform::WorkspacePaths;
+use mcbtodo_domain::{
+    Id,
+    time::{DateSpan, parse_date},
+};
 use mcbtodo_workflow::{ScriptSources, WorkflowDraft};
 use serde_json::{Map, Value, json};
 
-use crate::proposal::{self, Operation};
+use crate::{
+    CalendarSource,
+    proposal::{self, Operation},
+};
 
 #[derive(Clone, Copy)]
 pub(super) enum Tool {
@@ -290,11 +293,10 @@ impl Tool {
 
     pub(super) fn run(
         self,
-        root: &Path,
-        timezone: Tz,
-        paths: &WorkspacePaths,
+        server: &super::Server<'_>,
         arguments: &Map<String, Value>,
     ) -> Result<Value, String> {
+        let (root, timezone, paths) = (server.root, server.timezone, server.paths);
         if !self.available() {
             return Err("The private proposal queue is unavailable on this platform.".into());
         }
@@ -374,19 +376,27 @@ impl Tool {
                 })?;
             return Ok(json!(submission));
         }
+        if matches!(self, Self::Calendar) {
+            let day = arguments
+                .get("date")
+                .and_then(Value::as_str)
+                .and_then(parse_day)
+                .ok_or("date must be a calendar date in YYYY-MM-DD form")?;
+            server.check_vault()?;
+            let source = if matches!(server.access, super::Access::Markdown(Some(_))) {
+                CalendarSource::Daemon(paths)
+            } else {
+                CalendarSource::Local(root)
+            };
+            let window = DateSpan::new(day, day).map_err(|error| error.to_string())?;
+            let entries = source.read(window, timezone).map_err(|error| {
+                eprintln!("mcbtodo MCP calendar query: {error:#}");
+                "Could not project the configured calendar. Check the server's diagnostics."
+            })?;
+            return Ok(json!({"date": day, "timezone": timezone.name(), "entries": entries}));
+        }
         let project = optional_id(arguments, "project_id").ok_or("project_id must be a UUID")?;
         let task = optional_id(arguments, "task_id").ok_or("task_id must be a UUID")?;
-        let day = if matches!(self, Self::Calendar) {
-            Some(
-                arguments
-                    .get("date")
-                    .and_then(Value::as_str)
-                    .and_then(parse_day)
-                    .ok_or("date must be a calendar date in YYYY-MM-DD form")?,
-            )
-        } else {
-            None
-        };
         let queries = VaultQueries::new(root, timezone);
         if matches!(self, Self::PreviewGraphDiff) {
             let draft: graph_diff::Draft = serde_json::from_value(Value::Object(arguments.clone()))
@@ -402,12 +412,6 @@ impl Tool {
                 "Could not query the configured Vault. Check the server's diagnostics."
             })?;
             return Ok(json!({"inbox": inbox}));
-        }
-        if let Some(day) = day {
-            let entries = queries
-                .calendar_day(day)
-                .map_err(|_| "Could not project the configured calendar.")?;
-            return Ok(json!({"date": day, "timezone": timezone.name(), "entries": entries}));
         }
         match self {
             Self::Projects => queries

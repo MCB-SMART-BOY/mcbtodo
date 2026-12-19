@@ -689,7 +689,7 @@ fn preflight(
     }
     Vault::load_documents(root, &overlay)?
         .0
-        .build(receipt.timezone)
+        .build(receipt.timezone, None)
         .context("validating projected WorkItem migration snapshot")?;
     Ok(paths)
 }
@@ -754,7 +754,7 @@ fn finish(
     }
     Vault::load_documents(root, &BTreeMap::new())?
         .0
-        .build(receipt.timezone)
+        .build(receipt.timezone, None)
         .context("validating published WorkItem migration snapshot")?;
     write_state(dir, direction.finished())
 }

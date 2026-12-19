@@ -13,11 +13,12 @@ documentation = "https://docs.rs/mcbtodo-domain"
 workspace = true
 
 [dependencies]
+meros-dag.workspace = true
 chrono.workspace = true
 chrono-tz.workspace = true
 serde.workspace = true
 thiserror.workspace = true
-uuid.workspace = true
+uuid = { workspace = true, features = ["v4"] }
 
 [dev-dependencies]
 serde_json.workspace = true

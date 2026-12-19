@@ -426,7 +426,7 @@ pub(crate) fn run_without_snapshot(
                 .map(|doc| (doc.id, doc.revision.digest()))
                 .collect::<std::collections::BTreeMap<_, _>>();
             print_report(
-                &serde_json::json!({"revisions":revisions, "written": result.timings.candidates}),
+                &serde_json::json!({"revisions":revisions, "written": result.timings.candidates, "receipt":result.receipt}),
                 true,
             )?;
         }
@@ -435,8 +435,11 @@ pub(crate) fn run_without_snapshot(
                 .with_session(
                     mcbtodo_vault::VaultSession::default().with_history(paths.state_dir()),
                 )
-                .recover_plan()?;
-            print_report(&serde_json::json!({"recovered":recovered}), true)?;
+                .recover_plan_receipt()?;
+            print_report(
+                &serde_json::json!({"recovered":recovered.is_some(), "receipt":recovered}),
+                true,
+            )?;
         }
         Command::Coverage { json } => {
             let report = Vault::coverage(root, timezone)?;

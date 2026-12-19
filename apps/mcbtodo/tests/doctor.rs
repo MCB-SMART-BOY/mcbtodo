@@ -111,7 +111,11 @@ fn doctor_distinguishes_notification_session_and_helper_availability() {
     let session = Some("unix:path=/private-session-address");
     assert_eq!(inspect(session)["status"], "warning");
     let helper = bin.join("notify-send");
-    fs::write(&helper, "#!/bin/sh\n: > \"$0.launched\"\n").unwrap();
+    // Watch the executable itself. A passive health check must not launch it.
+    use rustix::fs::inotify::{self, CreateFlags, WatchFlags};
+    fs::copy(env!("CARGO_BIN_EXE_mcbtodo"), &helper).unwrap();
+    let fd = inotify::init(CreateFlags::NONBLOCK | CreateFlags::CLOEXEC).unwrap();
+    inotify::add_watch(&fd, &helper, WatchFlags::OPEN).unwrap();
     fs::set_permissions(&helper, fs::Permissions::from_mode(0o600)).unwrap();
     assert_eq!(inspect(session)["status"], "warning");
 
@@ -119,7 +123,14 @@ fn doctor_distinguishes_notification_session_and_helper_availability() {
     let installed = inspect(session);
     assert_eq!(installed["status"], "ok");
     assert_eq!(installed["path"], helper.to_str().unwrap());
-    assert!(!helper.with_extension("launched").exists());
+    let mut events = [std::mem::MaybeUninit::uninit(); 256];
+    let mut reader = inotify::Reader::new(fd, &mut events);
+    assert!(matches!(reader.next(), Err(rustix::io::Errno::AGAIN)));
+    drop(fs::File::open(&helper).unwrap());
+    assert!(
+        reader.next().is_ok(),
+        "observer missed the positive control"
+    );
     assert_eq!(fs::read_dir(paths.state_dir()).unwrap().count(), 0);
 }
 

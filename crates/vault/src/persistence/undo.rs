@@ -11,10 +11,21 @@ pub(crate) struct History {
 }
 
 #[derive(Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 struct Record {
     after: String,
     before: String,
     source: String,
+}
+
+pub(super) fn scope(root: &Path) -> String {
+    blake3::hash(root.as_os_str().as_encoded_bytes()).to_string()
+}
+
+#[cfg(unix)]
+pub(super) fn validate_backup(id: Id, raw: &str) -> Result<()> {
+    let record: Record = serde_json::from_str(raw)?;
+    daily_state::validate_preimage(id, &record.source, &record.before, &record.after)
 }
 
 impl History {
@@ -36,7 +47,7 @@ impl History {
         } else if dir.try_exists()? {
             check_directory(&dir)?;
         }
-        let scope = blake3::hash(root.as_os_str().as_encoded_bytes()).to_hex();
+        let scope = scope(root);
         Ok(Some(dir.join(format!("{scope}-{id}.json"))))
     }
 

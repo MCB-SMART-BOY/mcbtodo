@@ -70,17 +70,15 @@ mcb undo 整理决议 --preview
 
 撤回恢复原文并重新检查依赖。历史事件、已送达的提醒和已触发的流程仍会保留。创建、收件箱转入和批量完成不支持单项撤回。共享计划按[整批撤回](day-plans.md#先审阅后发布)。
 
-撤回材料含原文，保存在本机 `~/.mcbtodo/state/daily-undo/`，重启后仍可用，跨机复制 Vault 不会带上它。每项只保留一份，发布失败也可能使旧记录不可用。外部修改导致撤回被拒绝时，先刷新并核对新内容。
+撤回材料含原文，保存在本机 `~/.mcbtodo/state/daily-undo/`，重启后仍可用，跨机复制 Vault 不会带上它。每项只保留一份。交互完成在决议后保存新记录，决议前中断仍可撤回上次编辑。其他普通编辑在发布前保存，发布失败可能使旧记录不可用。外部修改导致撤回被拒绝时，先刷新并核对新内容。
 
 ## 复测
 
-将同版本的 mcb、Daemon 和 GUI 加入 PATH。以下脚本用独立工作区。跨日脚本在 Linux 隔离进程内推进实时时钟，使用 cc、tmux、Xvfb、xdotool、ImageMagick 和 jq。窗口脚本另需 xclip。按输出路径检查截图。
-
 ```sh
-bash scripts/smoke-midnight.sh
-bash crates/tui/smoke-daily.sh --resume
-bash gui/smoke-x11.sh --resume
-bun scripts/mcp-daily.mjs "$(dirname "$(command -v mcb)")" /usr/bin/codex
+cargo test --locked -p mcbtodo-tui --lib midnight
+cargo xtask smoke tui
+cargo xtask smoke gui
+cargo xtask smoke mcp
 ```
 
-最后一条的 Codex 路径可省略。传入时验证真实客户端的工具发现和调用，不调用模型。
+TUI 测试用指定日期检查跟随今天、固定日期和编辑中的状态。交互演练另测重排、重开和重启后的撤回。这里没有改变存活进程的系统时钟，旧的[跨午夜时钟实验](https://github.com/MCB-SMART-BOY/mcbtodo/blob/a839eff68a6ab2be8ecad1d21e32675549d347a5/scripts/smoke-midnight.sh)保留在对应提交。最后一条可加 `--codex /usr/bin/codex` 验证客户端的工具发现和调用。

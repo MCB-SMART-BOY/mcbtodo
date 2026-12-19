@@ -8,8 +8,8 @@ use crate::{ProtocolError, ProtocolError::InvalidViews, Request, Response};
 
 /// Positions are zero-based. Removals identify an old position and UUID.
 /// Inserts and replacements use final positions. A move removes and reinserts
-/// the same UUID. Unmentioned rows retain their order. A calendar replacement always
-/// starts with CalendarClear, including when the replacement is empty.
+/// the same UUID. Unmentioned rows retain their order. A complete calendar
+/// starts with CalendarClear, even when empty. Sparse updates use CalendarReplace.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "view", rename_all = "snake_case", deny_unknown_fields)]
 pub enum ViewRow {
@@ -47,6 +47,11 @@ pub enum ViewRow {
     },
     CalendarClear,
     Calendar(CalendarItem),
+    /// An existing position, bound to both document and recurrence identity.
+    CalendarReplace {
+        index: usize,
+        item: CalendarItem,
+    },
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -148,6 +153,7 @@ impl ViewCache {
         let mut flags = Vec::new();
         let mut outline = Changes::new();
         let mut calendar = None;
+        let mut replacements = Vec::new();
         for row in rows {
             match row {
                 ViewRow::Graph { index, item } => graph.replaced.push((index, item)),
@@ -170,7 +176,23 @@ impl ViewCache {
                 ViewRow::Outline { index, item } => outline.replaced.push((index, item)),
                 ViewRow::OutlineInsert { index, item } => outline.inserted.push((index, item)),
                 ViewRow::OutlineRemove { index, id } => outline.removed.push((index, id)),
-                ViewRow::CalendarClear if calendar.is_none() => calendar = Some(Vec::new()),
+                ViewRow::CalendarReplace { index, item } => {
+                    if base.is_none()
+                        || calendar.is_some()
+                        || replacements
+                            .last()
+                            .is_some_and(|&(prior, _)| prior >= index)
+                        || !self.calendar.get(index).is_some_and(|old| {
+                            (old.id, old.occurrence_key) == (item.id, item.occurrence_key)
+                        })
+                    {
+                        return Err(InvalidViews("invalid calendar position or identity"));
+                    }
+                    replacements.push((index, item));
+                }
+                ViewRow::CalendarClear if calendar.is_none() && replacements.is_empty() => {
+                    calendar = Some(Vec::new())
+                }
                 ViewRow::Calendar(item) => calendar
                     .as_mut()
                     .ok_or(InvalidViews("missing calendar clear"))?
@@ -229,6 +251,9 @@ impl ViewCache {
                 &mut self.outline_ids,
                 |item| item.id,
             );
+        }
+        for (index, item) in replacements {
+            self.calendar[index] = item;
         }
         if let Some(calendar) = calendar {
             self.calendar = calendar;
@@ -398,7 +423,11 @@ pub fn view_patch(
     graph: GraphEdits,
     outline: Edits<OutlineItem>,
     calendar: Option<Vec<CalendarItem>>,
+    replacements: Vec<(usize, CalendarItem)>,
 ) -> Result<Vec<ViewRow>, ProtocolError> {
+    if calendar.is_some() && !replacements.is_empty() {
+        return Err(InvalidViews("calendar reset mixed with position changes"));
+    }
     let (graph, graph_removed, graph_inserted, flags) = graph;
     if !flags.is_empty()
         && !(graph.is_empty() && graph_removed.is_empty() && graph_inserted.is_empty())
@@ -417,6 +446,7 @@ pub fn view_patch(
             + outline.len()
             + graph_removed.len()
             + outline_removed.len()
+            + replacements.len()
             + calendar.as_ref().map_or(0, |items| items.len() + 1),
     );
     rows.extend(
@@ -456,6 +486,11 @@ pub fn view_patch(
     if !gi.is_empty() || !oi.is_empty() {
         return Err(InvalidViews("missing inserted row"));
     }
+    rows.extend(
+        replacements
+            .into_iter()
+            .map(|(index, item)| ViewRow::CalendarReplace { index, item }),
+    );
     if let Some(items) = calendar {
         rows.push(ViewRow::CalendarClear);
         rows.extend(items.into_iter().map(ViewRow::Calendar));
@@ -473,6 +508,7 @@ pub fn view_rows(
         (graph, vec![], vec![], vec![]),
         (outline, vec![], vec![]),
         calendar,
+        Vec::new(),
     )
     .expect("a replacement has no insertion indices")
 }

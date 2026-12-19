@@ -3,9 +3,9 @@
 use std::{
     fs,
     io::ErrorKind,
-    os::unix::fs::PermissionsExt,
     path::Path,
     process::{Child, Command},
+    sync::OnceLock,
     thread,
     time::{Duration, Instant},
 };
@@ -15,6 +15,9 @@ use chrono::{TimeDelta, Utc};
 use mcbtodo_platform::WorkspacePaths;
 use mcbtodo_protocol::{ErrorCode, Request, Response, request};
 use uuid::Uuid;
+
+#[path = "support/fixture.rs"]
+mod fixture;
 
 struct TempDaemon(Child);
 
@@ -44,13 +47,13 @@ fn daemon_reloads_moved_vault_documents_and_delivers_reminders_after_repair() ->
 
     let helpers = home.path().join("helpers");
     fs::create_dir(&helpers)?;
-    let helper = helpers.join("notify-send");
     let deliveries = home.path().join("deliveries");
-    fs::write(
-        &helper,
-        "#!/bin/sh\nprintf '%s|%s\\n' \"$3\" \"$4\" >> \"$HOME/deliveries\"\n",
+    static IMAGE: OnceLock<Vec<u8>> = OnceLock::new();
+    fixture::install(
+        &helpers.join("notify-send"),
+        include_str!("support/notify.rs"),
+        &IMAGE,
     )?;
-    fs::set_permissions(&helper, fs::Permissions::from_mode(0o700))?;
     let _daemon = TempDaemon(
         Command::new(env!("CARGO_BIN_EXE_mcbtodo-daemon"))
             .env_clear()

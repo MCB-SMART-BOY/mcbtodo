@@ -1,10 +1,12 @@
 # §18 Case 2 科研项目验收
 
+> 此为历史记录，文中命令和原始文件对应[当时的目录](https://github.com/MCB-SMART-BOY/mcbtodo/tree/a839eff68a6ab2be8ecad1d21e32675549d347a5/evidence/research-project-case2)。当前复测见[工程手册](../../docs/engineering.md)。
+
 2026-11-29 在 Linux AArch64、Bun 1.4.5 上验证，应用候选为 #55 的
 `d86fb86530df2a21c259f31b3e8ff4241cf05d67`。两次复跑使用 #55 已构建的 CLI
 与 Daemon，二进制摘要与其构建留档相符。证据版本由包含本报告的提交标识，
-`raw/SHA256SUMS` 固定归档内容。见[候选构建命令](raw/candidate-build.command)、
-[二进制清单](raw/candidate-binaries.sha256)及[证据校验清单](raw/SHA256SUMS)。
+`raw/SHA256SUMS` 固定归档内容。见[候选构建命令](https://github.com/MCB-SMART-BOY/mcbtodo/blob/a839eff68a6ab2be8ecad1d21e32675549d347a5/evidence/research-project-case2/raw/candidate-build.command)、
+[二进制清单](https://github.com/MCB-SMART-BOY/mcbtodo/blob/a839eff68a6ab2be8ecad1d21e32675549d347a5/evidence/research-project-case2/raw/candidate-binaries.sha256)及[证据校验清单](https://github.com/MCB-SMART-BOY/mcbtodo/blob/a839eff68a6ab2be8ecad1d21e32675549d347a5/evidence/research-project-case2/raw/SHA256SUMS)。
 
 ## 离线复跑
 
@@ -46,8 +48,8 @@ WorkItem 项目、父项、深度、来源、状态、阻塞及直接依赖、�
 运行时分配的 12 个 UUID 在各自运行中逐项核对，比较时替换为别名。iCalendar 导入
 从固定 UID 导出的事件 UUID 在两次运行中相同。运行时日期、实际 Focus 秒数与
 文件 revision 在各自运行中核对，文件过滤和规范化规则由复跑器执行。最终 Vault
-保留各自 UUID，因此摘要不同。见[比较](raw/comparison.json)、
-[重建 A](raw/rebuild-a/summary.json)和[重建 B](raw/rebuild-b/summary.json)。
+保留各自 UUID，因此摘要不同。见[比较](https://github.com/MCB-SMART-BOY/mcbtodo/blob/a839eff68a6ab2be8ecad1d21e32675549d347a5/evidence/research-project-case2/raw/comparison.json)、
+[重建 A](https://github.com/MCB-SMART-BOY/mcbtodo/blob/a839eff68a6ab2be8ecad1d21e32675549d347a5/evidence/research-project-case2/raw/rebuild-a/summary.json)和[重建 B](https://github.com/MCB-SMART-BOY/mcbtodo/blob/a839eff68a6ab2be8ecad1d21e32675549d347a5/evidence/research-project-case2/raw/rebuild-b/summary.json)。
 
 ## 公开入口实测
 
@@ -78,21 +80,21 @@ WorkItem 项目、父项、深度、来源、状态、阻塞及直接依赖、�
 
 以下命令中的 `$bin_dir` 在实测时指向同机 `../phase2-joint-acceptance/target/debug`。
 Cargo 检查使用本地缓存、`CARGO_BUILD_JOBS=2` 和较低进程优先级。完整退出码见
-[gates.tsv](raw/gates.tsv)。
+[gates.tsv](https://github.com/MCB-SMART-BOY/mcbtodo/blob/a839eff68a6ab2be8ecad1d21e32675549d347a5/evidence/research-project-case2/raw/gates.tsv)。
 
 | 检查 | 命令 | 退出码 | 日志 |
 | --- | --- | ---: | --- |
-| Case 2 | `bun evidence/research-project-case2/replay.mjs "$bin_dir" "$case2_capture/replay"` | 0 | [启动命令](raw/replay.command) · A 命令（原始路径，当前检出不含该文件）`raw/rebuild-a/commands.log.gz` · B 命令（原始路径，当前检出不含该文件）`raw/rebuild-b/commands.log.gz` |
-| #43 双路依赖 | `env TMPDIR=/tmp bun evidence/native-workitem-dependencies/verify.mjs "$case2_capture/dep-43" "$bin_dir"` | 0 | [启动命令](raw/dep-43.command) · 命令与 PTY（原始路径，当前检出不含该文件）`raw/dep-43.tar.gz` |
-| #42 调度样本 | `setsid -w bun ../phase4-time-management-preflight/evidence/phase4-time-management-preflight/verify-v1.mjs "$bin_dir/mcbtodo" base "$bin_dir/mcbtodo-daemon"` | 0 | [命令](raw/phase4.command) · [脚本摘要](raw/phase4-input.sha256) · [输出](raw/phase4.log) |
-| 固定 Workflow History | `setsid -w cargo xtask smoke-workflow-history --bin-dir "$bin_dir" --baseline-bin-dir ../phase0-e2e-baseline/target/debug` | 0 | [命令](raw/workflow-history.command) · [输出](raw/workflow-history.log) |
+| Case 2 | `bun evidence/research-project-case2/replay.mjs "$bin_dir" "$case2_capture/replay"` | 0 | [启动命令](https://github.com/MCB-SMART-BOY/mcbtodo/blob/a839eff68a6ab2be8ecad1d21e32675549d347a5/evidence/research-project-case2/raw/replay.command) · A 命令（原始路径，当前检出不含该文件）`raw/rebuild-a/commands.log.gz` · B 命令（原始路径，当前检出不含该文件）`raw/rebuild-b/commands.log.gz` |
+| #43 双路依赖 | `env TMPDIR=/tmp bun evidence/native-workitem-dependencies/verify.mjs "$case2_capture/dep-43" "$bin_dir"` | 0 | [启动命令](https://github.com/MCB-SMART-BOY/mcbtodo/blob/a839eff68a6ab2be8ecad1d21e32675549d347a5/evidence/research-project-case2/raw/dep-43.command) · 命令与 PTY（原始路径，当前检出不含该文件）`raw/dep-43.tar.gz` |
+| #42 调度样本 | `setsid -w bun ../phase4-time-management-preflight/evidence/phase4-time-management-preflight/verify-v1.mjs "$bin_dir/mcbtodo" base "$bin_dir/mcbtodo-daemon"` | 0 | [命令](https://github.com/MCB-SMART-BOY/mcbtodo/blob/a839eff68a6ab2be8ecad1d21e32675549d347a5/evidence/research-project-case2/raw/phase4.command) · [脚本摘要](https://github.com/MCB-SMART-BOY/mcbtodo/blob/a839eff68a6ab2be8ecad1d21e32675549d347a5/evidence/research-project-case2/raw/phase4-input.sha256) · [输出](https://github.com/MCB-SMART-BOY/mcbtodo/blob/a839eff68a6ab2be8ecad1d21e32675549d347a5/evidence/research-project-case2/raw/phase4.log) |
+| 固定 Workflow History | `setsid -w cargo xtask smoke-workflow-history --bin-dir "$bin_dir" --baseline-bin-dir ../phase0-e2e-baseline/target/debug` | 0 | [命令](https://github.com/MCB-SMART-BOY/mcbtodo/blob/a839eff68a6ab2be8ecad1d21e32675549d347a5/evidence/research-project-case2/raw/workflow-history.command) · [输出](https://github.com/MCB-SMART-BOY/mcbtodo/blob/a839eff68a6ab2be8ecad1d21e32675549d347a5/evidence/research-project-case2/raw/workflow-history.log) |
 | 全量检查 | `RUST_TEST_THREADS=2 cargo xtask check` | 1 | 首次输出（原始路径，当前检出不含该文件）`raw/xtask-check.log.gz` |
 | Vault 失败例单跑 | `cargo test --locked -p mcbtodo-vault migration_reports_io_failure_and_rolls_back_the_partial_batch -- --nocapture` | 0 | 输出（原始路径，当前检出不含该文件）`raw/migration-isolated.log.gz` |
 | Vault library 常规并行复跑 | `cargo test --locked -p mcbtodo-vault --lib` | 0 | 输出（原始路径，当前检出不含该文件）`raw/vault-lib-normal.log.gz` |
 | 全量串行复跑 | `RUST_TEST_THREADS=1 cargo xtask check` | 0 | 复跑输出（原始路径，当前检出不含该文件）`raw/xtask-check-serial.log.gz` |
-| Agent 注册表 | `cargo xtask agent validate` | 0 | [输出](raw/agent-validate.log) |
-| 示例 Vault | `mcbtodo --vault "$example_copy" --timezone Asia/Shanghai validate`，临时 HOME 与示例副本 | 0 | [命令与输出](raw/example-validate.log) |
-| diff 检查 | `git diff --check` 与 `git diff --cached --check` | 0 | [输出](raw/diff-check.log) |
+| Agent 注册表 | `cargo xtask agent validate` | 0 | [输出](https://github.com/MCB-SMART-BOY/mcbtodo/blob/a839eff68a6ab2be8ecad1d21e32675549d347a5/evidence/research-project-case2/raw/agent-validate.log) |
+| 示例 Vault | `mcbtodo --vault "$example_copy" --timezone Asia/Shanghai validate`，临时 HOME 与示例副本 | 0 | [命令与输出](https://github.com/MCB-SMART-BOY/mcbtodo/blob/a839eff68a6ab2be8ecad1d21e32675549d347a5/evidence/research-project-case2/raw/example-validate.log) |
+| diff 检查 | `git diff --check` 与 `git diff --cached --check` | 0 | [输出](https://github.com/MCB-SMART-BOY/mcbtodo/blob/a839eff68a6ab2be8ecad1d21e32675549d347a5/evidence/research-project-case2/raw/diff-check.log) |
 
 #43 的 `explicit-vault` 与 `default-daemon` 都通过。#42 通过了时区、占用、计划
 revision 和旧版 Focus 检查，并复现基线允许重叠的两个审批都提交。#42 脚本来自

@@ -316,7 +316,7 @@ fn external_edits_or_a_different_base_or_window_end_a_flight() -> Result<()> {
         settle(&mut server)?;
         for rx in [first, follower] {
             let Reply::One(Response::Views { base: None, .. }) = rx.try_recv()? else {
-                panic!("expected separate resets")
+                panic!("expected separate resets for {barrier}")
             };
         }
     }
@@ -1014,6 +1014,139 @@ mod daily {
             panic!("missing today")
         };
         assert!(matches!(page.data,DailyResult::Today{date:observed,..} if observed==date));
+        Ok(())
+    }
+
+    #[test]
+    fn calendar_and_today_share_publication_across_writes_lost_hints_and_midnight() -> Result<()> {
+        use mcbtodo_protocol::ViewRow;
+        let (_dir, mut server, tz, window) = fixture()?;
+        let day = window.start();
+        let calendar = Request::Calendar {
+            start: day,
+            through: day,
+            timezone: tz.name().into(),
+        };
+        let mut cache = ViewCache::default();
+        cache.apply(
+            &cache.request(tz.name(), window),
+            server.runtime.query_views(tz, window, None),
+        )?;
+        let release = pause_owner(&server, tz)?;
+        let a = enqueue(&mut server, calendar.clone());
+        server.dispatch();
+        let b = enqueue(
+            &mut server,
+            Request::CalendarStream {
+                start: day,
+                through: day,
+                timezone: tz.name().into(),
+            },
+        );
+        let written = enqueue(
+            &mut server,
+            Request::SetDeadline {
+                id: cache.outline()[0].id,
+                revision: cache.outline()[0].revision.clone(),
+                deadline: Some(Deadline::Date { value: day }),
+            },
+        );
+        let c = enqueue(&mut server, calendar.clone());
+        let status = enqueue(&mut server, Request::Status);
+        server.dispatch();
+        server.complete_flight();
+        assert!(matches!(
+            status.try_recv()?,
+            Reply::One(Response::Status(_))
+        ));
+        assert!(c.try_recv().is_err());
+        if server
+            .runtime
+            .work_unit_graph
+            .as_ref()
+            .unwrap()
+            .can_replay()
+        {
+            assert_eq!(server.ipc.flight.as_ref().unwrap().readers.len(), 2);
+        }
+        release.send(())?;
+        settle(&mut server)?;
+        for before in [a, b] {
+            assert!(
+                matches!(before.try_recv()?, Reply::One(Response::Calendar {items}) if items.is_empty())
+            );
+        }
+        assert!(matches!(
+            written.try_recv()?,
+            Reply::One(Response::DeadlineSet { synced: true })
+        ));
+        assert!(
+            matches!(c.try_recv()?, Reply::One(Response::Calendar {items}) if items.len()==1 && items[0].title=="Demo")
+        );
+        let update = cache.request(tz.name(), window);
+        cache.apply(
+            &update,
+            server.runtime.query_views(tz, window, cache.version()),
+        )?;
+        let before = server.runtime.vault_watch_status().version;
+        let root = server.runtime.paths().vault_root();
+        let file = root.join("projects/demo/project.md");
+        fs::write(&file, fs::read_to_string(&file)?.replace("Demo", "Next"))?;
+        // The event loop consumed its hint. The source still owes this observation.
+        assert!(server.runtime.watch_changes(true).is_some());
+        let Response::Calendar { items } = send(&mut server, calendar)? else {
+            panic!("missing calendar")
+        };
+        assert_eq!(items[0].title, "Next");
+        let current = server.runtime.vault_watch_status().version;
+        assert_ne!(before, current);
+        let today = page(&mut server, DailyQuery::Today { date: Some(day) })?;
+        let DailyResult::Today {
+            items: today_items, ..
+        } = today.data
+        else {
+            panic!("expected today")
+        };
+        assert_eq!(today_items, items);
+        let update = cache.request(tz.name(), window);
+        let patch = server.runtime.query_views(tz, window, cache.version());
+        assert!(
+            matches!(&patch,Response::Views{rows,..} if rows.iter().any(|row|matches!(row,ViewRow::CalendarReplace{index:0,..})) && !rows.iter().any(|row|matches!(row,ViewRow::CalendarClear)))
+        );
+        cache.apply(&update, patch)?;
+        let fresh = mcbtodo_vault::Vault::load(&root, tz)?;
+        assert_eq!(
+            cache.calendar(),
+            mcbtodo_application::project_calendar(&fresh, window)?
+        );
+        assert_eq!(cache.calendar(), items);
+        let tomorrow = day.succ_opt().unwrap();
+        assert_eq!(
+            page(
+                &mut server,
+                DailyQuery::Today {
+                    date: Some(tomorrow)
+                }
+            )?
+            .total,
+            0
+        );
+        assert!(
+            matches!(send(&mut server,Request::Calendar{start:tomorrow,through:tomorrow,timezone:tz.name().into()})?,Response::Calendar{items} if items.is_empty())
+        );
+        let other = if tz == chrono_tz::UTC {
+            chrono_tz::Asia::Shanghai
+        } else {
+            chrono_tz::UTC
+        };
+        let mut remote = ViewCache::default();
+        let req = remote.request(other.name(), window);
+        remote.apply(&req, send(&mut server, req.clone())?)?;
+        assert_eq!(
+            remote.calendar(),
+            mcbtodo_application::project_calendar_in_timezone(&fresh, window, other)?
+        );
+        assert_eq!(current, server.runtime.vault_watch_status().version);
         Ok(())
     }
 

@@ -3,7 +3,7 @@ use std::{fs, path::Path};
 
 use anyhow::Result;
 use chrono_tz::UTC;
-use mcbtodo_vault::{GRAPH_STAGE_PREFIX, Vault, VaultStore, projection};
+use mcbtodo_vault::{CaptureMode, GRAPH_STAGE_PREFIX, Vault, VaultSession, VaultStore, projection};
 use serde_json::Value;
 use tempfile::tempdir;
 
@@ -28,6 +28,105 @@ fn reject(root: &Path, suspect: &str) -> Result<()> {
         .expect_err(suspect);
     projection::export_projection(root, UTC, &output, None).expect_err(suspect);
     assert!(!output.exists());
+    Ok(())
+}
+
+#[track_caller]
+fn refuses_boundary<T, E: std::fmt::Display>(result: Result<T, E>, marker: &str) {
+    let Err(error) = result else {
+        panic!("Markdown operation accepted {marker}");
+    };
+    let message = error.to_string();
+    assert!(
+        message.contains("workspace boundary") && message.contains(marker),
+        "{message}"
+    );
+}
+
+#[test]
+fn markdown_readers_and_recovery_reject_reserved_entries_without_touching_them() -> Result<()> {
+    for marker in [".mcb", ".mcb-init"] {
+        for kind in ["empty", "corrupt", "file", "dangling"] {
+            let dir = tempdir()?;
+            let root = dir.path();
+            let path = root.join(marker);
+            match kind {
+                "empty" => fs::create_dir(&path)?,
+                "corrupt" => put(&path, "workspace.sqlite3", "damaged")?,
+                "file" => fs::write(&path, "damaged")?,
+                #[cfg(unix)]
+                "dangling" => std::os::unix::fs::symlink("missing", &path)?,
+                _ => continue,
+            }
+            let store = VaultStore::new(root, UTC);
+            refuses_boundary(Vault::load(root, UTC), marker);
+            refuses_boundary(Vault::coverage(root, UTC), marker);
+            refuses_boundary(store.validate_staged_snapshot(), marker);
+            refuses_boundary(Vault::preview_work_item_migration(root, UTC), marker);
+            refuses_boundary(projection::read_vault_id(root), marker);
+            refuses_boundary(projection::initialize_vault_id(root), marker);
+            refuses_boundary(store.recover_plan(), marker);
+            refuses_boundary(store.recover_day_plan(), marker);
+            assert_eq!(fs::read_dir(root)?.count(), 1);
+            match kind {
+                "empty" => assert_eq!(fs::read_dir(path)?.count(), 0),
+                "corrupt" => assert_eq!(fs::read(path.join("workspace.sqlite3"))?, b"damaged"),
+                "file" => assert_eq!(fs::read(path)?, b"damaged"),
+                _ => assert_eq!(fs::read_link(path)?, Path::new("missing")),
+            }
+        }
+    }
+    Ok(())
+}
+
+#[test]
+fn markdown_session_rejects_a_workspace_created_after_capture() -> Result<()> {
+    let dir = tempdir()?;
+    let root = dir.path();
+    let session = VaultSession::managed();
+    projection::initialize_vault_id(root)?;
+    put(root, "inbox/idea.md", INBOX)?;
+    session.observe_local(root, UTC, CaptureMode::Verify)?;
+    #[cfg(unix)]
+    {
+        let result = projection::with_settled_read(root, || fs::create_dir(root.join(".mcb")));
+        refuses_boundary(result, ".mcb");
+        assert!(root.join(".mcb").is_dir());
+    }
+    #[cfg(not(unix))]
+    fs::create_dir(root.join(".mcb"))?;
+    refuses_boundary(
+        session.observe_local(root, UTC, CaptureMode::Incremental),
+        ".mcb",
+    );
+    refuses_boundary(projection::capture_projection(root, UTC), ".mcb");
+    assert_eq!(fs::read_to_string(root.join("inbox/idea.md"))?, INBOX);
+    Ok(())
+}
+
+#[test]
+fn markdown_inventory_stops_at_nested_workspace_boundaries() -> Result<()> {
+    for marker in [".mcb", ".mcb-init"] {
+        let dir = tempdir()?;
+        let root = dir.path();
+        let control = root.join("notes").join(marker);
+        fs::create_dir_all(&control)?;
+        #[cfg(unix)]
+        std::os::unix::fs::symlink("missing", control.join("unreadable"))?;
+        refuses_boundary(Vault::rehearse_work_item_migration(root, UTC, None), marker);
+        refuses_boundary(Vault::load(root, UTC), marker);
+        refuses_boundary(Vault::coverage(root, UTC), marker);
+        refuses_boundary(Vault::load(&control, UTC), marker);
+        #[cfg(unix)]
+        {
+            let alias = root.join("alias");
+            std::os::unix::fs::symlink(&control, &alias)?;
+            refuses_boundary(projection::initialize_vault_id(&alias), marker);
+            assert_eq!(fs::read_dir(&control)?.count(), 1);
+        }
+        #[cfg(target_os = "linux")]
+        refuses_boundary(mcbtodo_vault::VaultWatcher::new(root), marker);
+    }
     Ok(())
 }
 

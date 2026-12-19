@@ -1,0 +1,52 @@
+{
+  "format": "mcbtodo.vault",
+  "representation": "typed compact JSON, declaration order, UTF-8, UUID lowercase hyphenated, SHA-256 lowercase hex",
+  "owner": "one genesis owner User, exclusive directory lock, one active epoch",
+  "cursor": ["root","epoch","seq","digest"],
+  "request": ["request_id","base","actions"],
+  "limits": {
+    "unit":"bytes of compact JSON changes arrays, excluding cursors and transport, complete commits only",
+    "change_batch_bytes":33554432,
+    "change_page_bytes":50331648
+  },
+  "action": {
+    "scope":["id","home","name","project"], "add":["id","home","title","requires"],
+    "collect":["scope","item"], "remove":["scope","item"], "move":["id","home"],
+    "put":["id","home","media","text"], "link":["id","item","resource"],
+    "edit":["id","title"], "due":["id","due?"], "schedule":["id","block?"],
+    "inbox":["id","present"], "require":["id","prerequisite","present"],
+    "done":["items"], "reopen":["items"], "undo":["commit"]
+  },
+  "receipt": ["effect?","actor?","request_id","commit?","cursor","created","completed","unlocked","reopened","events"],
+  "effect": ["user_added","session_opened","session_closed","granted","revoked","plan(id,status)"],
+  "actor": ["user","session?","scope","grant?","input"],
+  "rights": ["read","draft","decide","write","delegate"],
+  "changes": {
+    "user":["id","name","owner"],
+    "session":["id","user","scope","verifier","closed"],
+    "grant":["id","issuer","user","scope","rights","parent?","revoked"],
+    "proposal":["scope","seq","timezone","plan","undo","revisions","edges","approved?"],
+    "scope":["id","home?","rev","name","project"],
+    "item":["id","home","rev","title","status","inbox","due?","block?"],
+    "relation":["id","home","rev","kind","source","target"],
+    "removed_relation":["id","home","rev","kind","source","target"],
+    "resource":["id","home","rev","media","revision","hash","len"],
+    "membership":["member(scope,item)","present"],
+    "event":["id","item","home","rev","before_status","status","seq","ordinal","at_micros"]
+  },
+  "invariants": [
+    "genesis creates one root scope and one owner. Actor attribution belongs to the receipt bound by the decision chain.",
+    "session: one user and scope, immutable SHA-256 verifier, no bearer token, closure irreversible",
+    "grant: one issuer, user, scope and ordered set of rights. Delegation references a parent held by its issuer within the same scope. Revocation irreversible",
+    "day plan drafts are inert. An approval publishes its selected changes and records their inverse at the same sequence. Undo checks item revisions and exact dependency identities.",
+    "one root scope with no home, acyclic ownership, independent overlapping memberships",
+    "requires: work to work, unique pair, acyclic, homed with source. Detach carries the entire prior row, retired identities never reused",
+    "pending inbox work has no due, block or dependency in either direction, triage before completing",
+    "due is a civil date, block is a half-open start,end UTC interval up to 366 days. Years 1..9999, no leap seconds. Clear with explicit null",
+    "completed work requires completed predecessors. Reopen in reverse dependency order to todo",
+    "describes: scope or work to resource, unique pair, homed in scope or with work",
+    "one immutable content revision per resource per decision, SHA-256 of exact bytes",
+    "complete todo, in_progress or waiting_review in dependency order, undo in reverse at unchanged revisions and restore each before_status",
+    "one immutable result per request, no-op retains cursor, unknown contract rejected"
+  ]
+}

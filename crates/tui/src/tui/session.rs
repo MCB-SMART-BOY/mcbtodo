@@ -76,7 +76,7 @@ pub fn repair_config(
     }
 }
 
-fn require_terminal() -> Result<()> {
+pub(super) fn require_terminal() -> Result<()> {
     ensure!(
         io::stdin().is_terminal() && io::stdout().is_terminal(),
         "the TUI requires an interactive terminal"
@@ -84,7 +84,7 @@ fn require_terminal() -> Result<()> {
     Ok(())
 }
 
-fn no_color_requested() -> bool {
+pub(super) fn no_color_requested() -> bool {
     env::var_os("NO_COLOR").is_some_and(|value| !value.is_empty())
 }
 
@@ -96,14 +96,26 @@ pub(super) fn present<'a>(state: &'a State, vault: &Workspace) -> screen_model::
 pub(super) fn open_workspace(
     root: &Path,
     timezone: Tz,
-    day: NaiveDate,
+    state: &mut State,
     paths: &WorkspacePaths,
-) -> Result<Workspace> {
-    let mut vault = Workspace::open(root, timezone, paths)?;
+) -> Result<(Workspace, Option<watch::Watcher>)> {
+    if !mcbtodo_client::daemon_client::owns_vault(paths, root)? {
+        // Arm the local watcher before reading any documents. An edit made
+        // during the initial load stays queued for the first event loop.
+        let watcher = watch::Watcher::new(root)
+            .inspect_err(|error| {
+                state.vault_warning =
+                    Some(format!("Auto-reload unavailable · {error:#} · r reload"));
+            })
+            .ok();
+        return Ok((Workspace::load(root, timezone)?, watcher));
+    }
+    let day = state.day;
+    let mut vault = Workspace::daemon(timezone, paths.clone());
     if let Workspace::Daemon { views, .. } = &mut vault {
         views.enable_views(super::calendar::window(View::Month, day, (day, day)));
     }
-    Ok(vault)
+    Ok((vault, None))
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -111,6 +123,44 @@ pub enum TuiStart {
     Default,
     Review,
     Workbench,
+}
+
+// A draft keeps the date it was opened on. Leaving the editor catches up
+// with today unless the user explicitly pinned a date or range.
+fn roll_day(
+    state: &mut State,
+    vault: &mut Workspace,
+    paths: &WorkspacePaths,
+    clock: impl FnOnce() -> chrono::DateTime<chrono::Utc>,
+) -> bool {
+    if !state.follow_today || state.anchor.is_some() {
+        return false;
+    }
+    let review = matches!(state.overlay, Overlay::Resume(_));
+    let board = matches!(&state.overlay, Overlay::Workbench(panel) if panel.on_board());
+    let zone = if board || review {
+        state.workspace_zone.unwrap_or(vault.timezone())
+    } else if state.view.uses_dates() && matches!(state.overlay, Overlay::None) {
+        vault.timezone()
+    } else {
+        return false;
+    };
+    let today = clock().with_timezone(&zone).date_naive();
+    if today == state.day {
+        return false;
+    }
+    state.follow_today(today);
+    if board {
+        state.workbench(super::workbench::Step::Reload, vault, paths);
+    } else if review {
+        state.daily(super::daily::Step::Review, vault, paths);
+        if let Overlay::Resume(panel) = &mut state.overlay
+            && panel.day != today
+        {
+            panel.changed = true;
+        }
+    }
+    true
 }
 
 pub fn run(
@@ -130,10 +180,10 @@ pub fn run(
     };
     let today = chrono::Utc::now().with_timezone(&zone).date_naive();
     let day = date.unwrap_or(today);
-    let mut vault = open_workspace(root, timezone, day, paths)?;
+    let mut state = State::new(day);
+    let (mut vault, mut local_watcher) = open_workspace(root, timezone, &mut state, paths)?;
     let connected = matches!(vault, Workspace::Daemon { .. });
     require_terminal()?;
-    let mut state = State::new(day);
     state.follow_today = date.is_none();
     state.workspace_zone = connected.then_some(config.timezone);
     state.today = chrono::Utc::now().with_timezone(&timezone).date_naive();
@@ -163,25 +213,15 @@ pub fn run(
     {
         state.message = state.workflow.execute(paths, request);
     }
-    let (mut local_watcher, mut daemon_watcher) = match &vault {
-        Workspace::Local(_) => match watch::Watcher::new(root) {
-            Ok(watcher) => {
-                // Close the gap between the local snapshot load and watch registration.
-                state.refresh_external(root, &mut vault);
-                (Some(watcher), None)
-            }
-            Err(error) => {
-                state.message = format!("Auto-reload unavailable · {error:#} · r reload");
-                (None, None)
-            }
-        },
-        Workspace::Daemon { .. } => match watch::DaemonWatcher::new(paths.clone()) {
-            Ok(watcher) => (None, Some(watcher)),
-            Err(error) => {
-                state.message = format!("Auto-reload unavailable · {error:#} · r reload");
-                (None, None)
-            }
-        },
+    let mut daemon_watcher = if connected {
+        watch::DaemonWatcher::new(paths.clone())
+            .inspect_err(|error| {
+                state.vault_warning =
+                    Some(format!("Auto-reload unavailable · {error:#} · r reload"));
+            })
+            .ok()
+    } else {
+        None
     };
     match keymap::Keymap::load_config(paths) {
         Ok(keymap) => state.keymap = keymap,
@@ -233,38 +273,7 @@ pub fn run(
                     state.daily(super::daily::Step::Review, &mut vault, paths);
                 }
             }
-            // Keep following today while a draft is open, but defer the move
-            // until its target is no longer being edited.
-            if state.follow_today && state.anchor.is_none() {
-                let review_open = matches!(state.overlay, super::Overlay::Resume(_));
-                let board_open =
-                    matches!(&state.overlay, super::Overlay::Workbench(panel) if panel.on_board());
-                if board_open
-                    || review_open
-                    || (state.view.uses_dates() && matches!(state.overlay, super::Overlay::None))
-                {
-                    let zone = if board_open || review_open {
-                        state.workspace_zone.unwrap_or(vault.timezone())
-                    } else {
-                        vault.timezone()
-                    };
-                    let now = chrono::Utc::now().with_timezone(&zone).date_naive();
-                    if state.day != now {
-                        state.follow_today(now);
-                        if board_open {
-                            state.workbench(super::workbench::Step::Reload, &mut vault, paths);
-                        } else if review_open {
-                            state.daily(super::daily::Step::Review, &mut vault, paths);
-                            if let super::Overlay::Resume(panel) = &mut state.overlay
-                                && panel.day != now
-                            {
-                                panel.changed = true;
-                            }
-                        }
-                        redraw = true;
-                    }
-                }
-            }
+            redraw |= roll_day(&mut state, &mut vault, paths, chrono::Utc::now);
             redraw |= state.poll_outline(&mut vault);
             if let super::Overlay::Inspect(panel) = &mut state.overlay {
                 redraw |= panel.poll(&vault, paths);
@@ -459,12 +468,12 @@ pub fn run(
     }
 }
 
-struct Screen {
+pub(super) struct Screen {
     command_paste: bool,
 }
 
 impl Screen {
-    fn enter() -> io::Result<(Self, DefaultTerminal)> {
+    pub(super) fn enter() -> io::Result<(Self, DefaultTerminal)> {
         enable_raw_mode()?;
         let screen = Self {
             command_paste: false,
@@ -474,7 +483,7 @@ impl Screen {
         Ok((screen, terminal))
     }
 
-    fn set_command_paste(&mut self, enabled: bool) -> io::Result<()> {
+    pub(super) fn set_command_paste(&mut self, enabled: bool) -> io::Result<()> {
         if self.command_paste != enabled {
             self.command_paste = enabled;
             if enabled {
@@ -505,5 +514,47 @@ fn edit(path: &Path) -> Result<()> {
         .status()
         .with_context(|| format!("starting {}", editor.to_string_lossy()))?;
     ensure!(status.success(), "editor exited with {status}");
+    Ok(())
+}
+
+#[cfg(test)]
+#[test]
+fn midnight_keeps_pinned_views_and_defers_a_live_draft_until_dismissed() -> Result<()> {
+    use super::{Command, calendar_tests::screen, daily};
+    let home = tempfile::tempdir()?;
+    let paths = WorkspacePaths::from_home(home.path().to_owned());
+    let zone = chrono_tz::Asia::Shanghai;
+    let mut vault = Workspace::daemon(zone, paths.clone());
+    let old: NaiveDate = "2026-12-18".parse()?;
+    let new: NaiveDate = "2026-12-19".parse()?;
+    let before = "2026-12-18T15:58:00Z".parse()?;
+    let after = "2026-12-18T16:03:00Z".parse()?;
+    let mut state = State::new(old);
+    state.view = View::Day;
+    state.workspace_zone = Some(zone);
+    state.follow_today(old);
+    assert!(!roll_day(&mut state, &mut vault, &paths, || before));
+    state.daily(
+        daily::Step::Open(daily::Kind::Add, String::new()),
+        &mut vault,
+        &paths,
+    );
+    for c in "Late draft".chars() {
+        state.handle(KeyCode::Char(c).into(), &vault);
+    }
+    assert!(!roll_day(&mut state, &mut vault, &paths, || after));
+    assert_eq!(state.day, old);
+    assert!(screen(&state, &vault, 100, 16).contains("Late draft"));
+    state.handle(KeyCode::Esc.into(), &vault);
+    assert!(roll_day(&mut state, &mut vault, &paths, || after));
+    assert_eq!((state.day, state.today), (new, new));
+    assert!(!roll_day(&mut state, &mut vault, &paths, || after));
+    state.execute(Command::Date(old), &vault);
+    assert!(!roll_day(&mut state, &mut vault, &paths, || after));
+    assert_eq!(state.day, old);
+    state.follow_today(old);
+    state.anchor = Some(old);
+    assert!(!roll_day(&mut state, &mut vault, &paths, || after));
+    assert_eq!(state.day, old);
     Ok(())
 }

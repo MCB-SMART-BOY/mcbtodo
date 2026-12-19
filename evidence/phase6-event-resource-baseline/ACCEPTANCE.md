@@ -1,5 +1,7 @@
 # Phase 6 下游验收样本
 
+> 此为历史记录，文中命令和原始文件对应[当时的目录](https://github.com/MCB-SMART-BOY/mcbtodo/tree/a839eff68a6ab2be8ecad1d21e32675549d347a5/evidence/phase6-event-resource-baseline)。当前复测见[工程手册](../../docs/engineering.md)。
+
 `task_a7226fe3ffab` 从 Phase 5 已验收的 Workflow 2.0 SHA 实现事件路由，使用 E01–E09。`task_61b12526360b` 从事件路由验收候选实现资源调度，使用 R01–R07，并在同一个资源候选 SHA 上复跑 E01–E09 和继承的兼容用例。迁移夹具取自 [固定基线报告](REPORT.md) 中的 Rust 测试和合成 Vault。
 
 ## 共用输入和证据

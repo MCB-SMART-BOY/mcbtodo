@@ -2,25 +2,23 @@
 //! graph indices, hierarchy positions and calendar positions are not interchangeable.
 use std::{
     collections::{BTreeMap, BTreeSet},
-    ops::Range,
     time::Instant,
 };
 
-use super::RowPatch;
-use anyhow::Result;
+use super::{RowPatch, calendar::Active};
 use chrono_tz::Tz;
 use mcbtodo_domain::{Id, time::DateSpan};
 use mcbtodo_vault::{ChangeBatch, Vault};
 
 use crate::{
-    CalendarItem, OutlineItem, ReminderSummary, WorkUnitGraph, project_calendar, project_outline,
-    project_outline_row, project_reminders,
+    OutlineItem, ReminderSummary, WorkUnitGraph, project_outline, project_outline_row,
+    project_reminders,
 };
 
 #[derive(Default)]
 pub(super) struct Projections {
     pub(super) outline: Vec<OutlineItem>,
-    pub(super) calendar: CalendarProjection,
+    calendar_version: Option<Id>,
     pub(super) reminders: Vec<ReminderSummary>,
     base: Option<(u64, DateSpan, Tz)>,
     positions: BTreeMap<Id, usize>,
@@ -46,9 +44,9 @@ pub(super) struct ProjectionChanges {
     pub(super) reset: bool,
     pub(super) outline: RowPatch,
     pub(super) calendar: bool,
+    pub(super) calendar_base: Option<Id>,
     pub(super) reminders: bool,
     pub(super) outline_ns: u64,
-    pub(super) calendar_ns: u64,
     pub(super) reminders_ns: u64,
 }
 
@@ -60,37 +58,27 @@ impl Projections {
         graph: &WorkUnitGraph,
         changed_graph: &[usize],
         reset: bool,
-        window: DateSpan,
-    ) -> Result<ProjectionChanges> {
+        calendar: &Active<'_>,
+    ) -> ProjectionChanges {
+        let window = calendar.window;
         let start = Instant::now();
         let mut changes = ProjectionChanges::default();
         // A graph query can precede the first multiview query, or consume one
         // or more observations between queries. Always check our own baseline.
-        let patches = if reset
-            || self.base.is_none()
-            || self.base
-                != batch
-                    .base
-                    .map(|revision| (revision, window, vault.timezone()))
-        {
+        let lost = reset
+            || self.base.is_none_or(|(revision, _, tz)| {
+                Some(revision) != batch.base || tz != vault.timezone()
+            });
+        let patches = if lost {
             None
         } else {
             self.outline_patches(vault, batch, graph, changed_graph)
         };
-        changes.reset = patches.is_none();
+        changes.reset = patches.is_none() || self.base.is_none_or(|(_, old, _)| old != window);
         changes.outline_ns = start.elapsed().as_nanos() as u64;
-
-        // Recurrence expansion and window validation are fallible. Finish all
-        // fallible work before publishing any view from the new observation.
-        let start = Instant::now();
-        if changes.reset {
-            self.calendar
-                .replace_calendar(vault, project_calendar(vault, window)?);
-            changes.calendar = true;
-        } else {
-            changes.calendar = self.calendar.patch_calendar(vault, batch, window)?;
-        }
-        changes.calendar_ns = start.elapsed().as_nanos() as u64;
+        changes.calendar = changes.reset || self.calendar_version != Some(calendar.version);
+        changes.calendar_base = self.calendar_version;
+        self.calendar_version = Some(calendar.version);
 
         let start = Instant::now();
         if let Some(patches) = patches {
@@ -107,7 +95,7 @@ impl Projections {
         changes.outline_ns += start.elapsed().as_nanos() as u64;
 
         let start = Instant::now();
-        if changes.reset {
+        if lost {
             self.reminders = project_reminders(vault);
             self.targets.clear();
             self.reminders_by_target.clear();
@@ -122,7 +110,7 @@ impl Projections {
         }
         changes.reminders_ns = start.elapsed().as_nanos() as u64;
         self.base = Some((batch.revision, window, vault.timezone()));
-        Ok(changes)
+        changes
     }
 
     /// Only the edited documents need source digests, even when adjacent
@@ -134,39 +122,38 @@ impl Projections {
         graph: &WorkUnitGraph,
         changed_graph: &[usize],
     ) -> Option<OutlineEdits> {
-        // Native hierarchies can be project-less and arbitrarily deep.
-        // The fast ordering key below only describes Project/Task/WorkUnit.
-        if !batch.documents.is_empty()
-            && (vault.has_native_work_items()
-                || batch.documents.keys().any(|id| {
-                    self.positions.get(id).is_some_and(|&i| {
-                        self.outline[i].work_item.as_ref().is_some_and(|item| {
-                            item.source == mcbtodo_domain::WorkItemSource::Native
-                        })
-                    })
-                }))
-        {
-            return None;
-        }
         let mut patches = OutlineEdits::default();
         let mut readiness_changes = BTreeSet::new();
         for &id in batch.documents.keys() {
             let old = self.positions.get(&id).map(|&i| &self.outline[i]);
-            let Some((row, project, task)) = vault.outline_entry(id) else {
+            let prior = old.and_then(|row| row.work_item.as_ref());
+            let mixed = vault.has_native_work_items()
+                || prior.is_some_and(|item| item.source == mcbtodo_domain::WorkItemSource::Native);
+            let Some(row) = vault.outline_entry(id) else {
                 if old.is_some() {
+                    if mixed {
+                        return None;
+                    }
                     patches.deleted.push(id);
                 }
                 continue;
             };
-            patches.reorder |= old.is_none_or(|old| {
-                (old.depth, old.project_id, old.task_id) != (row.depth, Some(project), task)
+            let after = row.work_item.as_ref();
+            let moved = old.is_none_or(|old| {
+                (old.depth, old.project_id, old.task_id) != (row.depth, row.project_id, row.task_id)
+                    || prior.map(|w| (w.source, w.parent_id))
+                        != after.map(|w| (w.source, w.parent_id))
             });
+            let status_changed = prior.map(|w| w.status) != after.map(|w| w.status);
+            // The legacy ordering key and reverse dependency map do not cover
+            // native containment or mixed dependencies. Only patch rows whose
+            // neighbours and successors are known to be unchanged in that case.
+            if mixed && (moved || status_changed) {
+                return None;
+            }
+            patches.reorder |= moved;
             let next = project_outline_row(vault, row);
-            if old
-                .and_then(|row| row.work_item.as_ref())
-                .map(|item| item.status)
-                != next.work_item.as_ref().map(|item| item.status)
-            {
+            if status_changed {
                 readiness_changes.extend(vault.task_graph().dependents(id).iter().copied());
             }
             if Some(&next) != old {
@@ -182,7 +169,7 @@ impl Projections {
             let old = &self.outline[i];
             // Readiness also lists the remaining blockers. A change can
             // leave the boolean blocked flag set while changing the list.
-            let (row, _, _) = vault.outline_entry(node.id)?;
+            let row = vault.outline_entry(node.id)?;
             if old.blocked != node.blocked || old.work_item != row.work_item {
                 patches.rows.insert(
                     node.id,
@@ -200,7 +187,7 @@ impl Projections {
                 continue;
             }
             let old = &self.outline[*self.positions.get(&id)?];
-            let (row, _, _) = vault.outline_entry(id)?;
+            let row = vault.outline_entry(id)?;
             if row.work_item != old.work_item {
                 patches.rows.insert(
                     id,
@@ -271,86 +258,6 @@ impl Projections {
         patch
     }
 }
-/// Shared incremental projection machinery. Daily CLI reads do not replace
-/// the interactive calendar window.
-#[derive(Default)]
-pub(super) struct CalendarProjection {
-    pub(super) items: Vec<CalendarItem>,
-    calendar_slots: BTreeMap<Id, (Range<usize>, usize)>,
-}
-
-impl CalendarProjection {
-    pub(super) fn replace_calendar(&mut self, vault: &Vault, calendar: Vec<CalendarItem>) {
-        self.calendar_slots.clear();
-        for (i, item) in calendar.iter().enumerate() {
-            self.calendar_slots
-                .entry(item.id)
-                .or_insert_with(|| (i..i, vault.calendar_order(item.id)))
-                .0
-                .end = i + 1;
-        }
-        self.items = calendar;
-    }
-
-    pub(super) fn patch_calendar(
-        &mut self,
-        vault: &Vault,
-        batch: &ChangeBatch,
-        window: DateSpan,
-    ) -> Result<bool> {
-        let mut patches = Vec::new();
-        let mut resized = BTreeMap::new();
-        let mut moved = false;
-        for &id in batch.documents.keys() {
-            let next = vault.calendar_for(id, window)?;
-            let (range, section) = self.calendar_slots.get(&id).cloned().unwrap_or_default();
-            if range.len() != next.len() {
-                resized.insert(id, next);
-                continue;
-            }
-            moved |= !next.is_empty() && section != vault.calendar_order(id);
-            for (i, entry) in range.zip(next) {
-                let old = &self.items[i];
-                if (
-                    old.kind,
-                    old.busy,
-                    old.occurrence,
-                    old.occurrence_key,
-                    old.title.as_str(),
-                ) != (
-                    entry.kind,
-                    entry.busy,
-                    entry.occurrence,
-                    entry.occurrence_key,
-                    entry.title,
-                ) {
-                    patches.push((i, CalendarItem::from(entry)));
-                }
-            }
-        }
-        let mut changed = !patches.is_empty() || !resized.is_empty();
-        for (i, entry) in patches {
-            self.items[i] = entry;
-        }
-        if moved || !resized.is_empty() {
-            // Reorder only the visible window. Other documents keep their
-            // expanded occurrences, including those crossing a DST transition.
-            let mut calendar = std::mem::take(&mut self.items);
-            calendar.retain(|item| !resized.contains_key(&item.id));
-            calendar.extend(resized.into_values().flatten().map(CalendarItem::from));
-            // Follow the Vault section order, then UUID. A stable sort
-            // preserves the order of time blocks and occurrences for each UUID.
-            let key = |item: &CalendarItem| (vault.calendar_order(item.id), item.id);
-            if !calendar.is_sorted_by_key(key) {
-                calendar.sort_by_cached_key(key);
-                changed = true;
-            }
-            self.replace_calendar(vault, calendar);
-        }
-        Ok(changed)
-    }
-}
-
 impl Projections {
     fn bind(&mut self, vault: &Vault, id: Id, target: Id) {
         self.targets.insert(id, target);
@@ -452,7 +359,7 @@ impl Projections {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::project_work_unit_graph;
+    use crate::{meros_graph::calendar::Calendars, project_calendar, project_work_unit_graph};
     use mcbtodo_vault::DocumentChange;
     use std::{fs, path::Path};
     use tempfile::TempDir;
@@ -470,6 +377,8 @@ mod tests {
     struct Fixture {
         dir: TempDir,
         cache: Projections,
+        calendars: Calendars,
+        last: Option<Id>,
         graph: WorkUnitGraph,
         window: DateSpan,
         revision: u64,
@@ -498,6 +407,8 @@ mod tests {
             let mut fixture = Self {
                 dir,
                 cache: Projections::default(),
+                calendars: Calendars::default(),
+                last: None,
                 graph: WorkUnitGraph::default(),
                 window: window("2026-11-01", "2026-11-30"),
                 revision: 7,
@@ -544,13 +455,18 @@ mod tests {
                 .enumerate()
                 .filter_map(|(i, node)| (Some(node) != self.graph.nodes.get(i)).then_some(i))
                 .collect();
-            let changes = self
-                .cache
-                .refresh(&vault, &batch, &graph, &changed_graph, false, self.window)
+            self.calendars.observe(&batch);
+            let calendar = self
+                .calendars
+                .activate(&vault, self.window, &mut Default::default())
                 .unwrap();
+            let changes =
+                self.cache
+                    .refresh(&vault, &batch, &graph, &changed_graph, false, &calendar);
             assert_eq!(self.cache.outline, project_outline(&vault));
+            self.last = calendar.items.last().map(|item| item.id);
             assert_eq!(
-                self.cache.calendar.items,
+                calendar.items,
                 project_calendar(&vault, self.window).unwrap()
             );
             assert_eq!(self.cache.reminders, project_reminders(&vault));
@@ -671,10 +587,268 @@ mod tests {
         assert!(f.refresh(&[other]).calendar);
         let id = f.edit(EVENT, rule, "");
         assert!(f.refresh(&[id]).calendar);
-        assert_eq!(f.cache.calendar.items.last().unwrap().id, other);
+        assert_eq!(f.last, Some(other));
         fs::write(f.dir.path().join(EVENT), source).unwrap();
         assert!(f.refresh(&[id]).calendar);
-        assert_eq!(f.cache.calendar.items.last().unwrap().id, id);
+        assert_eq!(f.last, Some(id));
+    }
+
+    #[test]
+    fn today_updates_the_active_calendar_once_without_reordering_title_edits() -> anyhow::Result<()>
+    {
+        use crate::meros_graph::{CommandUpdate, DailyRequest, MerosWorkUnitGraph};
+        use chrono_tz::UTC;
+        use mcbtodo_domain::{CalendarKind, DailyQuery, DailyResult};
+        use mcbtodo_vault::CaptureMode;
+
+        let f = Fixture::new();
+        let root = f.dir.path();
+        let service = MerosWorkUnitGraph::new()?;
+        let views = |base| service.views(root, UTC, f.window, base, CaptureMode::Verify);
+        let first = views(None)?;
+        let day = window("2026-11-25", "2026-11-25");
+        let today = |published, base| {
+            service
+                .submit_daily(
+                    root,
+                    UTC,
+                    CaptureMode::Verify,
+                    DailyRequest {
+                        query: DailyQuery::Today {
+                            date: Some(day.start()),
+                        },
+                        version: None,
+                        offset: 0,
+                        limit: 10,
+                    },
+                    Some(published),
+                    Some((f.window, base)),
+                )?
+                .wait()?
+        };
+        assert_eq!(first.timings.calendar_work.full, 1);
+        let revision = first.timings.source_revision;
+        let attached = today(revision, first.version)?;
+        assert_eq!(attached.calendar_work.full, 0);
+        assert_eq!(attached.calendar_work.sorted_days, 1);
+        let mut base = first.calendar.unwrap();
+        assert_eq!(attached.calendar_work.scanned_rows, base.len());
+        let DailyResult::Today { items, .. } = attached.page?.data else {
+            unreachable!()
+        };
+        // Calendar uses document order. Today interleaves the event ahead of
+        // the work deadline, which was emitted first by the Vault.
+        assert_eq!(
+            items.iter().map(|item| item.kind).collect::<Vec<_>>(),
+            [
+                CalendarKind::ActivePeriod,
+                CalendarKind::Event,
+                CalendarKind::Deadline
+            ]
+        );
+
+        let changed = f.edit(BUILD, "Implement Projection", "Updated");
+        let refreshed = today(revision, first.version)?;
+        assert_eq!(refreshed.calendar_work.expanded_documents, 1);
+        assert_eq!(refreshed.calendar_work.sorted_days, 0);
+        assert_eq!(refreshed.calendar_work.scanned_rows, 0);
+        let DailyResult::Today { items, .. } = refreshed.page?.data else {
+            unreachable!()
+        };
+        assert_eq!(items.last().unwrap().id, changed);
+        assert_eq!(items.last().unwrap().title, "Updated");
+        let Some(CommandUpdate::Views(update)) = refreshed.subscribers else {
+            unreachable!()
+        };
+        assert_eq!(update.base, Some(first.version));
+        assert_eq!(update.timings.calendar_work.hits, 1);
+        assert_eq!(update.timings.calendar_work.expanded_documents, 0);
+        assert_eq!(update.timings.calendar_work.full, 0);
+        let fresh = Vault::load(root, UTC)?;
+        // One title contributes both a deadline and a time block in this month.
+        assert!(update.calendar.is_none());
+        assert_eq!(update.calendar_rows.len(), 2);
+        for (i, row) in &update.calendar_rows {
+            assert_eq!(base[*i].id, changed);
+            assert_eq!(row.id, changed);
+            base[*i] = row.clone();
+        }
+        assert_eq!(base, project_calendar(&fresh, f.window)?);
+        // A concurrent non-overlapping window must not evict the active month.
+        let tomorrow = window("2026-11-26", "2026-11-26");
+        let elsewhere = window("2026-12-01", "2026-12-31");
+        for span in [day, tomorrow, elsewhere, window("2026-11-25", "2026-11-27")] {
+            let read = service
+                .submit_read(
+                    root,
+                    UTC,
+                    CaptureMode::Verify,
+                    Some(refreshed.source_revision),
+                    Some((f.window, update.version)),
+                    move |mut read| read.calendar(span, UTC),
+                )?
+                .wait()??;
+            let rows = read.page?;
+            assert_eq!(rows, project_calendar(&fresh, span)?);
+            assert!(read.subscribers.is_none());
+            assert_eq!(read.calendar_work.full, usize::from(span == elsewhere));
+            if span == day {
+                assert_eq!(read.calendar_work.scanned_rows, 0);
+            }
+            if span == tomorrow {
+                assert_eq!(
+                    rows.iter()
+                        .filter(|r| r.kind == CalendarKind::Event)
+                        .count(),
+                    2
+                );
+            }
+        }
+        let warm = today(refreshed.source_revision, update.version)?;
+        assert_eq!(warm.calendar_work.sorted_days, 0);
+        assert_eq!(warm.calendar_work.scanned_rows, 0);
+        assert_eq!(
+            warm.page?.data,
+            DailyResult::Today {
+                date: day.start(),
+                items
+            }
+        );
+        let replay = views(Some(first.version))?;
+        assert_eq!(replay.calendar_rows, update.calendar_rows);
+        assert!(replay.calendar.is_none());
+        assert_eq!(replay.version, update.version);
+        let current = views(Some(update.version))?;
+        assert!(current.calendar_rows.is_empty() && current.calendar.is_none());
+        f.edit(BUILD, "2026-11-25", "2026-11-26");
+        let moved = views(Some(update.version))?;
+        assert_eq!(moved.calendar_rows.len(), 1);
+        assert!(moved.calendar.is_none());
+        let moved_today = today(moved.timings.source_revision, moved.version)?;
+        let DailyResult::Today { items, .. } = moved_today.page?.data else {
+            unreachable!()
+        };
+        assert!(items.iter().all(|item| item.id != changed));
+        let lost = views(Some(first.version))?;
+        assert!(lost.calendar_rows.is_empty() && lost.base.is_none());
+        assert_eq!(
+            lost.calendar,
+            Some(project_calendar(&Vault::load(root, UTC)?, f.window)?)
+        );
+        f.edit(BUILD, "2026-11-26", "2026-12-02");
+        let resized = views(Some(moved.version))?;
+        assert!(resized.calendar_rows.is_empty());
+        assert_eq!(
+            resized.calendar,
+            Some(project_calendar(&Vault::load(root, UTC)?, f.window)?)
+        );
+        Ok(())
+    }
+
+    #[test]
+    fn recurring_block_identity_change_with_equal_count_replaces_the_window() -> anyhow::Result<()>
+    {
+        use crate::meros_graph::MerosWorkUnitGraph;
+        use chrono_tz::UTC;
+        use mcbtodo_vault::CaptureMode;
+
+        let root = tempfile::tempdir()?;
+        let path = root.path().join("time-blocks");
+        fs::create_dir(&path)?;
+        let source = |start, through| {
+            format!(
+                r#"---
+schema: mcbtodo.time-block/v1
+id: 77000000-0000-4000-8000-000000000001
+span:
+  start: "2026-11-{start}T22:00:00+00:00"
+  end: "2026-11-{through}T00:00:00+00:00"
+  timezone: UTC
+recurrence:
+  start: "2026-11-{start}"
+  through: "2026-11-{through}"
+  frequency: daily
+  interval: 1
+  dst: {{gap: skip, fold: earlier}}
+---
+# Evening
+"#
+            )
+        };
+        let file = path.join("77000000-0000-4000-8000-000000000001.md");
+        fs::write(&file, source(20, 21))?;
+        let service = MerosWorkUnitGraph::new()?;
+        let month = window("2026-11-01", "2026-11-30");
+        let views = |base| service.views(root.path(), UTC, month, base, CaptureMode::Verify);
+        let first = views(None)?;
+        let day = window("2026-11-21", "2026-11-21");
+        let read = service
+            .submit_read(
+                root.path(),
+                UTC,
+                CaptureMode::Verify,
+                Some(first.timings.source_revision),
+                Some((month, first.version)),
+                move |mut read| read.calendar(day, UTC),
+            )?
+            .wait()??;
+        // The previous block ends exactly at midnight and is excluded.
+        let items = read.page?;
+        assert_eq!(items.len(), 1);
+        assert_eq!(items[0].occurrence_key.unwrap().original_date, day.start());
+        fs::write(&file, source(21, 22))?;
+        let update = views(Some(first.version))?;
+        assert_eq!(update.base, Some(first.version));
+        assert!(update.calendar_rows.is_empty());
+        let old = first.calendar.unwrap();
+        let new = update.calendar.unwrap();
+        assert_eq!(old.len(), new.len());
+        assert_ne!(old[0].occurrence_key, new[0].occurrence_key);
+        assert_eq!(
+            new,
+            project_calendar(&Vault::load(root.path(), UTC)?, month)?
+        );
+        Ok(())
+    }
+
+    #[test]
+    fn one_day_window_is_promoted_and_missed_revisions_force_a_rebuild() -> anyhow::Result<()> {
+        use crate::meros_graph::{CalendarStats, daily::Index};
+        use chrono_tz::UTC;
+        use mcbtodo_vault::{CaptureMode, VaultSession};
+
+        let f = Fixture::new();
+        let session = VaultSession::default();
+        let observe = || session.observe_local(f.dir.path(), UTC, CaptureMode::Verify);
+        let mut index = Index::default();
+        let span = window("2026-11-20", "2026-11-20");
+        let mut work = CalendarStats::default();
+        let obs = observe()?;
+        let initial = index.calendar(&obs, span, &mut work)?;
+        let items = index
+            .calendars
+            .agenda(&obs.vault, span.start(), &mut work)?
+            .cloned()
+            .collect::<Vec<_>>();
+        assert_eq!(items, initial);
+        let activated = index.calendars.activate(&obs.vault, span, &mut work)?;
+        assert_eq!(activated.items, initial);
+        assert_eq!((work.full, work.hits, work.scanned_rows), (1, 2, 0));
+        // Parallel readers can advance the session without delivering this
+        // change batch to the daily index. Never patch from an unknown base.
+        f.edit(BUILD, "Implement Projection", "Renamed");
+        let missed = observe()?;
+        let now = observe()?;
+        assert_eq!(now.changes.base, Some(missed.changes.revision));
+        assert_ne!(now.changes.base, Some(obs.changes.revision));
+        let latest = index.calendar(&now, span, &mut work)?;
+        assert_eq!(work.full, 2);
+        assert_eq!(
+            latest,
+            project_calendar(&Vault::load(f.dir.path(), UTC)?, span)?
+        );
+        assert_ne!(latest, initial);
+        Ok(())
     }
 
     #[test]
@@ -696,14 +870,11 @@ mod tests {
         let before = f.cache.base;
         let vault = Vault::load(f.dir.path(), chrono_tz::UTC).unwrap();
         assert!(
-            f.cache
-                .refresh(
+            f.calendars
+                .activate(
                     &vault,
-                    &ChangeBatch::default(),
-                    &f.graph,
-                    &[],
-                    true,
-                    window("2025-01-01", "2026-12-31")
+                    window("2025-01-01", "2026-12-31"),
+                    &mut Default::default(),
                 )
                 .is_err()
         );

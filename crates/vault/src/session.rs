@@ -16,7 +16,7 @@ use crate::{
 };
 use anyhow::{Context, ensure};
 use chrono_tz::Tz;
-use mcbtodo_domain::TaskGraph;
+use mcbtodo_domain::{DependencyPlan, TaskGraph};
 use std::{
     collections::{BTreeMap, BTreeSet},
     path::{Path, PathBuf},
@@ -33,21 +33,85 @@ pub enum DocumentChange {
     Deleted,
 }
 
+#[derive(Debug)]
+pub(crate) enum PendingGraph {
+    Edit(DependencyPlan),
+    Rebuild(Box<TaskGraph>),
+}
+
+/// Net changes since the matching observation in business orientation
+/// (dependent, prerequisite). The half-open range covers all changed ranks.
+#[derive(Debug, Default)]
+pub struct DependencyDelta {
+    pub removed: BTreeSet<(Id, Id)>,
+    pub added: BTreeSet<(Id, Id)>,
+    pub reordered: Option<std::ops::Range<usize>>,
+}
+
+impl DependencyDelta {
+    fn record(&mut self, plan: &DependencyPlan) {
+        for &(pre, unit) in plan.removed() {
+            if !self.added.remove(&(unit, pre)) {
+                self.removed.insert((unit, pre));
+            }
+        }
+        for &(pre, unit) in plan.added() {
+            if !self.removed.remove(&(unit, pre)) {
+                self.added.insert((unit, pre));
+            }
+        }
+        if self.removed.is_empty() && self.added.is_empty() {
+            self.reordered = None;
+        } else if let Some(r) = plan.reordered() {
+            self.reordered = Some(match self.reordered.take() {
+                None => r,
+                Some(prev) => prev.start.min(r.start)..prev.end.max(r.end),
+            });
+        }
+    }
+}
+
+impl CaptureTimings {
+    fn topology(&mut self, plan: &DependencyPlan, ns: u64) {
+        let work = plan.work();
+        self.dag_ns += ns;
+        self.dag_compared += work.compared;
+        self.dag_visited += work.visited;
+        self.dag_traversed += work.traversed;
+        self.dag_moved += plan.reordered().map_or(0, |r| r.len());
+        self.edge_edits += plan.added().len() + plan.removed().len();
+    }
+}
+
 /// Changes since the preceding observation. The matching Vault contains the
 /// complete typed after-images. Only a matching base permits incremental use.
 #[derive(Debug, Default)]
 pub struct ChangeBatch {
+    /// Present only when this entire delta matches one durable decision.
+    pub receipt: Option<crate::CommitReceipt>,
     pub base: Option<u64>,
     pub revision: u64,
     /// Coalesced by UUID. When base is None read the entire Vault instead.
     pub documents: BTreeMap<Id, DocumentChange>,
-    /// Net direct blocked-bit flips across status-only patches. None if a
-    /// rebuild or structural edit crossed this batch, even at preflight.
+    /// Net direct blocked-bit flips across dependency and status edits.
+    /// None when membership changes or the graph is rebuilt.
     pub blocked_changes: Option<BTreeSet<Id>>,
+    /// None on reset, membership change or a full rebuild.
+    pub dependencies: Option<DependencyDelta>,
     /// These counters include intermediate observations between queries.
     pub committed: usize,
     pub external: usize,
     pub publications: usize,
+}
+
+impl ChangeBatch {
+    fn flip(&mut self, id: Id) {
+        if let Some(flips) = &mut self.blocked_changes
+            && !flips.insert(id)
+        {
+            flips.remove(&id);
+        }
+    }
 }
 
 /// Choose the evidence available to the caller. Only Verify is appropriate
@@ -55,6 +119,9 @@ pub struct ChangeBatch {
 #[derive(Debug)]
 pub enum CaptureMode {
     Verify,
+    /// Drain the session's own cursor under the read lock. A session without
+    /// a trusted local cursor falls back to the independent verification path.
+    Incremental,
     /// Publish synced after-images from this session's last locked baseline.
     /// This does not consume or supersede any queued external edits.
     Committed,
@@ -88,13 +155,15 @@ struct State {
     // Last durable document per UUID. Never infer deletion from omission.
     receipts: BTreeMap<Id, (PathBuf, Revision)>,
     edits: BTreeMap<Id, document::Parsed>,
-    committed_graph: Option<TaskGraph>,
+    committed_graph: Option<PendingGraph>,
+    decision: Option<crate::CommitReceipt>,
     batch: ChangeBatch,
     serial: u64,
     writes: CaptureTimings,
     slow_directory_sync: bool,
     observed_noop: bool,
     preflight: Option<crate::watch::Preflight>,
+    watcher: Option<crate::VaultWatcher>,
     cache: Option<crate::cache::Cache>,
 }
 
@@ -110,6 +179,17 @@ pub struct VaultSession {
 }
 
 impl VaultSession {
+    /// Bind the Daemon's notification stream to this session's local cursor.
+    /// A public poll can never consume evidence required by a future preflight.
+    /// Without a public watcher the session arms its own local cursor.
+    pub fn with_watcher(self, watcher: Option<crate::VaultWatcher>) -> Self {
+        let mut state = self.state.lock().expect("Vault session");
+        state.watcher = watcher;
+        state.preflight = None;
+        drop(state);
+        self
+    }
+
     /// Keep the last guarded daily change per work across restarts. Supply
     /// private application state outside the editable Vault.
     pub fn with_history(mut self, state: PathBuf) -> Self {
@@ -148,14 +228,16 @@ impl VaultSession {
         self
     }
 
-    /// A second barrier for cached responses, independent of the public
-    /// watcher. Any events drained here stay queued for the next observation.
+    /// A non-blocking barrier for cached responses. Events drained here stay
+    /// queued for the next observation and can also wake the Daemon.
     pub fn can_replay(&self) -> bool {
         self.state.try_lock().is_ok_and(|mut state| {
-            state
-                .preflight
-                .as_mut()
-                .is_some_and(|baseline| baseline.quiet())
+            state.receipts.is_empty()
+                && state.batch.base == Some(state.serial)
+                && state
+                    .preflight
+                    .as_mut()
+                    .is_some_and(|baseline| baseline.quiet())
         })
     }
 
@@ -231,26 +313,38 @@ impl VaultSession {
         let subset = if same_source {
             // For a local owner, hints alone cannot attest to watch
             // coverage. Keep the committed path for exact after-images.
-            let mut mode = if self.local.is_some()
-                && cursor.is_none()
-                && matches!(mode, CaptureMode::Watch(_))
-            {
-                CaptureMode::Verify
-            } else {
-                mode
+            let mut mode = match mode {
+                CaptureMode::Incremental | CaptureMode::Watch(_)
+                    if self.local.is_some() && cursor.is_none() =>
+                {
+                    CaptureMode::Verify
+                }
+                other => other,
             };
             if let Some(baseline) = &mut cursor {
                 // A full Verify still reads every byte, but can reuse
                 // directory watches after absorbing earlier hints. Never
                 // drain again during the scan, nor extend the audit deadline.
                 let start = Instant::now();
+                let mut incremental = crate::WatchChange::Paths(BTreeSet::new());
                 let active = match &mut mode {
                     CaptureMode::Watch(change) => baseline.changes(change, None),
+                    CaptureMode::Incremental => {
+                        let evidence = baseline.changes(&mut incremental, None);
+                        mode = CaptureMode::Watch(incremental);
+                        evidence
+                    }
                     CaptureMode::Verify => {
                         baseline.changes(&mut crate::WatchChange::Paths(BTreeSet::new()), None)
                     }
                     CaptureMode::Committed => Some(()),
                 };
+                if let CaptureMode::Watch(change) = &mode {
+                    timings.watch_ns += start.elapsed().as_nanos() as u64;
+                    if let crate::WatchChange::Paths(paths) = change {
+                        timings.hints += paths.len();
+                    }
+                }
                 if active.is_none() {
                     cursor = None;
                     mode = CaptureMode::Verify;
@@ -268,9 +362,9 @@ impl VaultSession {
         } else {
             if self.local.is_some() && cursor.is_none() {
                 let start = Instant::now();
-                cursor = self
-                    .local
-                    .and_then(|checks| crate::watch::Preflight::start(&root, checks));
+                cursor = self.local.and_then(|checks| {
+                    crate::watch::Preflight::start(&root, checks, state.watcher.as_ref())
+                });
                 let ns = start.elapsed().as_nanos() as u64;
                 timings.metadata_ns += ns;
                 timings.read_ns += ns;
@@ -416,6 +510,49 @@ impl VaultSession {
         self.state.lock().expect("Vault session").writes.feedback_ns += ns;
     }
 
+    pub(super) fn record_target_guard(&self, ns: u64) {
+        let mut state = self.state.lock().expect("Vault session");
+        state.writes.target_guard_reads += 1;
+        state.writes.target_guard_ns += ns;
+    }
+
+    pub(super) fn record_stage(&self, path: &Path, metadata: &std::fs::Metadata) {
+        #[cfg(target_os = "linux")]
+        if let Some(cursor) = &mut self.state.lock().expect("Vault session").preflight {
+            cursor.staged(path, metadata);
+        }
+        #[cfg(not(target_os = "linux"))]
+        let _ = (path, metadata);
+    }
+
+    /// Only a managed writer holding the root lock can rely on its preflight
+    /// for unchanged references. Never discard a queued edit or a watcher gap.
+    pub(super) fn owns_dependencies(&self, vault: &Vault) -> bool {
+        if self.local != Some(crate::watch::Checks::Managed) {
+            return false;
+        }
+        let mut state = self.state.lock().expect("Vault session");
+        state
+            .vault
+            .as_deref()
+            .is_some_and(|v| std::ptr::eq(v, vault))
+            && state.preflight.as_mut().is_some_and(|w| w.quiet())
+    }
+
+    pub(super) fn record_prerequisite_guards(&self, n: usize, ns: u64) {
+        let mut state = self.state.lock().expect("Vault session");
+        state.writes.guard_reads += n;
+        state.writes.guard_ns += ns;
+    }
+
+    pub(super) fn record_topology(&self, plan: &DependencyPlan, ns: u64) {
+        self.state
+            .lock()
+            .expect("Vault session")
+            .writes
+            .topology(plan, ns);
+    }
+
     pub(super) fn record_batch(&self, stats: crate::PlanTimings) {
         self.state.lock().expect("Vault session").writes.batch = Some(Box::new(stats));
     }
@@ -469,7 +606,17 @@ impl VaultSession {
         &self,
         root: &Path,
         docs: impl IntoIterator<Item = (PersistedDocument, document::Parsed)>,
-        graph: Option<TaskGraph>,
+        graph: Option<PendingGraph>,
+    ) {
+        self.committed_plan(root, docs, graph, None);
+    }
+
+    pub(super) fn committed_plan(
+        &self,
+        root: &Path,
+        docs: impl IntoIterator<Item = (PersistedDocument, document::Parsed)>,
+        graph: Option<PendingGraph>,
+        receipt: Option<crate::CommitReceipt>,
     ) {
         if self.uncached {
             return;
@@ -486,6 +633,7 @@ impl VaultSession {
             return;
         }
         state.batch.publications += 1;
+        state.decision = receipt.filter(|_| state.batch.publications == 1);
         state.committed_graph = if state.receipts.is_empty() {
             graph
         } else {
@@ -494,6 +642,18 @@ impl VaultSession {
         for (doc, parsed) in docs {
             state.edits.insert(doc.id, parsed);
             state.receipts.insert(doc.id, (doc.path, doc.revision));
+        }
+        #[cfg(target_os = "linux")]
+        if let State {
+            preflight: Some(cursor),
+            receipts,
+            writes,
+            ..
+        } = &mut *state
+        {
+            let start = Instant::now();
+            writes.echoes += cursor.published(receipts.values().map(|(path, _)| path));
+            writes.watch_ns += start.elapsed().as_nanos() as u64;
         }
     }
 }
@@ -528,7 +688,7 @@ impl State {
             return self.refresh(root, timezone, input, timings, Evidence::Paths(removed));
         }
         let start = Instant::now();
-        let baseline = crate::watch::Preflight::start(root, checks);
+        let baseline = crate::watch::Preflight::start(root, checks, self.watcher.as_ref());
         let ns = start.elapsed().as_nanos() as u64;
         timings.metadata_ns += ns;
         timings.read_ns += ns;
@@ -556,6 +716,7 @@ impl State {
         changes.revision = self.serial;
         self.batch.base = Some(self.serial);
         self.batch.blocked_changes = Some(BTreeSet::new());
+        self.batch.dependencies = Some(DependencyDelta::default());
         Ok(VaultObservation {
             vault,
             vault_id: self.id.clone(),
@@ -575,6 +736,7 @@ impl State {
         self.edits.clear();
         self.receipts.clear();
         self.committed_graph = None;
+        self.decision = None;
         self.batch = ChangeBatch::default();
     }
 
@@ -833,10 +995,27 @@ impl State {
         };
         // A prechecked graph is tied to one exact preimage + receipt batch.
         // No partial matches, additional edits, or transfer across observations.
-        let graph = self.committed_graph.take().filter(|_| {
-            sparse.as_ref().is_some_and(BTreeSet::is_empty)
-                && prepared.len() == self.receipts.len()
-                && prepared.keys().eq(input.files.keys())
+        let exact = sparse.as_ref().is_some_and(BTreeSet::is_empty)
+            && prepared.len() == self.receipts.len()
+            && prepared.keys().eq(input.files.keys());
+        let graph = self.committed_graph.take().filter(|_| exact);
+        // A receipt is for one observed delta. Never label a coalesced change,
+        // a reset, or an editor's third image with the writer's decision.
+        let decision = self.decision.take().filter(|proof| {
+            exact
+                && self.batch.base.is_some()
+                && self.batch.documents.is_empty()
+                && self.id == proof.vault_id
+                && self.receipts.len() == proof.documents.len()
+                && self.vault.as_ref().is_some_and(|before| {
+                    self.receipts.iter().all(|(id, (_, after))| {
+                        before
+                            .revisions
+                            .get(id)
+                            .is_some_and(|rev| proof.before.get(id) == Some(&rev.digest()))
+                            && proof.documents.get(id) == Some(&after.digest())
+                    })
+                })
         });
         timings.reuse_ns += start.elapsed().as_nanos() as u64;
         let vault = if let Some(removed) = sparse {
@@ -898,10 +1077,18 @@ impl State {
             if self.batch.documents.len() > 2 * vault.revisions.len().max(64) {
                 self.batch.documents.clear();
                 self.batch.base = None;
+                self.batch.dependencies = None;
             }
         }
         self.edits.clear();
         self.receipts.clear();
+        if !touched.is_empty() {
+            self.batch.receipt = decision.filter(|proof| {
+                self.batch.base.is_some()
+                    && self.batch.external == 0
+                    && self.batch.committed == proof.documents.len()
+            });
+        }
         self.serial += 1;
         self.vault = Some(vault.clone());
         timings.reuse_ns += start.elapsed().as_nanos() as u64;
@@ -944,11 +1131,36 @@ impl State {
         prepared: &mut BTreeMap<PathBuf, document::Parsed>,
         timings: &mut CaptureTimings,
         touched: &mut Vec<Id>,
-        graph: Option<TaskGraph>,
+        graph: Option<PendingGraph>,
     ) -> anyhow::Result<bool> {
         let Some(vault) = self.vault.as_mut().and_then(Arc::get_mut) else {
             return Ok(false);
         };
+        // Native identity, placement, completion history and all scheduling
+        // data are in the header. An exact byte match retains the validated
+        // typed record. Still apply the ordinary Markdown title rules.
+        if removed.is_empty()
+            && input.files.len() == 1
+            && let Some((path, (Kind::WorkItem, revision))) = input.files.first_key_value()
+            && let Some(&id) = self.paths.get(path)
+            && let Some(item) = vault.work_items.get_mut(&id)
+        {
+            let start = Instant::now();
+            let (_, header, _, body) = document::split(revision.source_bytes())
+                .with_context(|| format!("parsing {}", path.display()))?;
+            if document::split(vault.revisions[&id].source_bytes())?.1 == header {
+                item.title = document::body_title(body)
+                    .with_context(|| format!("parsing {}", path.display()))?
+                    .to_owned();
+                vault.revisions.insert(id, revision.clone());
+                touched.push(id);
+                timings.validations += 1;
+                timings.patched_documents += 1;
+                timings.validation_ns += start.elapsed().as_nanos() as u64;
+                return Ok(true);
+            }
+            timings.reuse_ns += start.elapsed().as_nanos() as u64;
+        }
         // Structural edits can invalidate native placement or dependencies.
         // Let the complete validator check records across both representations.
         if !vault.work_items.is_empty()
@@ -957,7 +1169,9 @@ impl State {
         {
             return Ok(false);
         }
-        let mut edges = false;
+        timings.validations += 1;
+        let mut changed_rows = Vec::new();
+        let mut inserted = false;
         let mut recheck_filing = false;
         let mut seen = BTreeSet::new();
         let mut displaced = removed.clone();
@@ -1031,10 +1245,13 @@ impl State {
                     {
                         return Ok(false);
                     }
-                    edges |= vault
-                        .units
-                        .get(&id)
-                        .is_none_or(|old| old.data.depends_on != unit.depends_on);
+                    match vault.units.get(&id) {
+                        None => inserted = true,
+                        Some(old) if graph.is_none() && old.data.depends_on != unit.depends_on => {
+                            changed_rows.push(path)
+                        }
+                        _ => {}
+                    }
                 }
                 Metadata::Task(task) => {
                     let Some(old) = vault.tasks.get(&id).map(|doc| &doc.data) else {
@@ -1088,10 +1305,60 @@ impl State {
                 deleted = true;
             }
         }
-        edges |= deleted;
-        if edges || graph.is_some() {
+        let structural = inserted || deleted || matches!(graph, Some(PendingGraph::Rebuild(_)));
+        if structural {
             self.batch.blocked_changes = None;
         }
+        // Apply edges against the old statuses, then let status transitions
+        // propagate along the final adjacency, including mixed external edits.
+        let rebuild = match graph {
+            Some(PendingGraph::Rebuild(full)) => {
+                self.batch.dependencies = None;
+                Some(full)
+            }
+            _ if inserted || deleted => {
+                self.batch.dependencies = None;
+                None
+            }
+            incoming if !changed_rows.is_empty() || incoming.is_some() => {
+                let started = Instant::now();
+                let plan = if let Some(PendingGraph::Edit(plan)) = incoming {
+                    timings.graph_reused += 1;
+                    plan
+                } else {
+                    let rows = changed_rows.into_iter().map(|path| {
+                        let Metadata::Unit(unit) = &prepared[path].1 else {
+                            unreachable!("verified work unit")
+                        };
+                        (unit.id, unit.depends_on.as_slice())
+                    });
+                    let plan = vault.graph.plan_dependencies(rows).map_err(|error| {
+                        crate::graph_error(error, |id| {
+                            prepared
+                                .iter()
+                                .find_map(|(path, (_, m))| {
+                                    (m.identity().0 == id).then_some(path.as_path())
+                                })
+                                .unwrap_or_else(|| &vault.units[&id].path)
+                        })
+                    })?;
+                    timings.topology(&plan, 0);
+                    plan
+                };
+                ensure!(
+                    vault
+                        .graph
+                        .apply_dependencies(&plan, |id| self.batch.flip(id)),
+                    "stale dependency plan"
+                );
+                if let Some(delta) = &mut self.batch.dependencies {
+                    delta.record(&plan);
+                }
+                timings.dag_ns += started.elapsed().as_nanos() as u64;
+                None
+            }
+            _ => None,
+        };
         for (path, (_, revision)) in &input.files {
             let (title, metadata) = prepared.remove(path).expect("parsed document");
             let (id, _) = metadata.identity();
@@ -1114,14 +1381,9 @@ impl State {
             }
             match metadata {
                 Metadata::Unit(data) => {
-                    if !edges {
-                        let changed = vault.graph.set_status(id, data.status)?;
-                        if let Some(flips) = &mut self.batch.blocked_changes {
-                            for dep in changed {
-                                if !flips.insert(dep) {
-                                    flips.remove(&dep);
-                                }
-                            }
+                    if !structural {
+                        for dep in vault.graph.set_status(id, data.status)? {
+                            self.batch.flip(dep);
                         }
                     }
                     timings.patched_units += 1;
@@ -1164,10 +1426,10 @@ impl State {
                 }
             }
         }
-        if let Some(graph) = graph {
-            vault.graph = graph;
+        if let Some(graph) = rebuild {
+            vault.graph = *graph;
             timings.graph_reused += 1;
-        } else if edges {
+        } else if structural {
             let mut units = touched.iter().filter(|id| !vault.inbox.contains_key(id));
             if let Some(id) = units.next()
                 && units.next().is_none()
@@ -1197,6 +1459,7 @@ impl State {
         checkpoint: Option<Box<crate::cache::Checkpoint>>,
     ) -> anyhow::Result<Arc<Vault>> {
         self.batch.blocked_changes = None;
+        self.batch.dependencies = None;
         let vault = Arc::new(
             if self.vault.is_none()
                 && prepared.is_empty()

@@ -1,4 +1,9 @@
-use std::{fs, os::unix::fs::PermissionsExt, time::Instant};
+use std::{
+    fs,
+    path::{Path, PathBuf},
+    sync::OnceLock,
+    time::Instant,
+};
 
 use chrono::Utc;
 use mcbtodo_execution::notification::NotifySend;
@@ -11,10 +16,27 @@ use mcbtodo_ports::{
 use mcbtodo_protocol::workflow::{Missed, Overlap, ScheduleSummary, Trigger};
 
 use super::*;
+use crate::fixture;
 use mcbtodo_ports::notifications::{DueReminder, REMINDER_MAX_ATTEMPTS};
 use mcbtodo_protocol::notifications::NotificationPage;
 use mcbtodo_storage_sqlite::run_store::RunStore;
 use rusqlite::Connection;
+
+fn notify_helper(dir: &Path, name: &str) -> Result<PathBuf> {
+    static IMAGE: OnceLock<Vec<u8>> = OnceLock::new();
+    let path = dir.join(name);
+    fixture::install(&path, include_str!("../tests/support/notify.rs"), &IMAGE)?;
+    Ok(path)
+}
+
+fn assert_helper_reaped(helper: &Path) -> Result<()> {
+    use rustix::process::{Pid, test_kill_process};
+
+    let pid = fs::read_to_string(helper.with_extension("pid"))?.parse()?;
+    let pid = Pid::from_raw(pid).expect("helper recorded a positive PID");
+    assert_eq!(test_kill_process(pid), Err(rustix::io::Errno::SRCH));
+    Ok(())
+}
 
 fn complete(store: &RunStore, id: Uuid, state: RunState) -> Result<()> {
     store.enqueue_if_absent(id, "published-revision", None)?;
@@ -151,10 +173,8 @@ fn reminder_occurrences_are_atomic_and_deduplicated_across_restart() -> Result<(
 fn reminder_delivery_retries_after_restart_and_success_is_not_repeated() -> Result<()> {
     let dir = tempfile::tempdir()?;
     let path = dir.path().join("workflow.sqlite3");
-    let helper = dir.path().join("notify-send");
+    let helper = notify_helper(dir.path(), "notify-body")?;
     let log = helper.with_extension("log");
-    fs::write(&helper, "#!/bin/sh\nprintf '%s\\n' \"$4\" >> \"$0.log\"\n")?;
-    fs::set_permissions(&helper, fs::Permissions::from_mode(0o700))?;
     let reminder = DueReminder {
         reminder_id: Uuid::from_u128(21),
         target_id: None,
@@ -372,9 +392,7 @@ fn in_memory_sink_receives_plain_text_and_daemon_acknowledges_delivery() -> Resu
 fn nonzero_helper_exit_is_retried_and_eventually_stops() -> Result<()> {
     let dir = tempfile::tempdir()?;
     let path = dir.path().join("workflow.sqlite3");
-    let helper = dir.path().join("notify-send");
-    fs::write(&helper, "#!/bin/sh\nexit 7\n")?;
-    fs::set_permissions(&helper, fs::Permissions::from_mode(0o700))?;
+    let helper = notify_helper(dir.path(), "notify-fail")?;
     let store = RunStore::open(&path)?;
     let db = Connection::open(&path)?;
     let inbox = &store;
@@ -406,6 +424,12 @@ fn nonzero_helper_exit_is_retried_and_eventually_stops() -> Result<()> {
             attempt,
             &mut desktop,
         )?;
+        let error: String = db.query_row(
+            "SELECT last_error FROM reminder_delivery_outbox",
+            [],
+            |row| row.get(0),
+        )?;
+        assert!(error.ends_with("exit status: 7"), "{error}");
     }
     assert_eq!(inbox.reminder_page(None)?.notifications.len(), 1);
     Ok(())
@@ -415,9 +439,7 @@ fn nonzero_helper_exit_is_retried_and_eventually_stops() -> Result<()> {
 fn timed_out_helper_is_not_marked_delivered() -> Result<()> {
     let dir = tempfile::tempdir()?;
     let path = dir.path().join("workflow.sqlite3");
-    let helper = dir.path().join("notify-send");
-    fs::write(&helper, "#!/bin/sh\nexec /bin/sleep 60\n")?;
-    fs::set_permissions(&helper, fs::Permissions::from_mode(0o700))?;
+    let helper = notify_helper(dir.path(), "notify-timeout")?;
     let store = RunStore::open(&path)?;
     let db = Connection::open(&path)?;
     let inbox = &store;
@@ -430,9 +452,10 @@ fn timed_out_helper_is_not_marked_delivered() -> Result<()> {
         }],
         Utc::now(),
     )?;
-    let mut desktop = DesktopNotifications::start(inbox, NotifySend::new(helper.into()))?;
+    let mut desktop = DesktopNotifications::start(inbox, NotifySend::new(helper.clone().into()))?;
     desktop.dispatch_reminders(inbox)?;
     wait_for_delivery_state(&path, inbox, "pending", 1, &mut desktop)?;
+    assert_helper_reaped(&helper)?;
     let error: String = db.query_row(
         "SELECT last_error FROM reminder_delivery_outbox",
         [],
@@ -447,14 +470,8 @@ fn timed_out_helper_is_not_marked_delivered() -> Result<()> {
 fn a_hung_desktop_helper_leaves_the_inbox_intact_and_is_not_replayed() -> Result<()> {
     let dir = tempfile::tempdir()?;
     let path = dir.path().join("workflow.sqlite3");
-    let helper = dir.path().join("notify-send");
-    let deliveries = dir.path().join("notify-send.log");
-    fs::write(
-        &helper,
-        "#!/bin/sh\nprintf '%s|%s\\n' \"$3\" \"$4\" >> \"$0.log\"\n\
-         if [ \"$3\" = 'Workflow failed' ]; then exec /bin/sleep 60; fi\n",
-    )?;
-    fs::set_permissions(&helper, fs::Permissions::from_mode(0o700))?;
+    let helper = notify_helper(dir.path(), "notify-workflow")?;
+    let deliveries = helper.with_extension("log");
     let store = RunStore::open(&path)?;
     let sink = NotifySend::new(helper.clone().into());
     let mut desktop = DesktopNotifications::start(&store, sink)?;
@@ -466,6 +483,7 @@ fn a_hung_desktop_helper_leaves_the_inbox_intact_and_is_not_replayed() -> Result
     desktop.dispatch(&store)?;
     assert_eq!(entry_ids(&store.workflow_page(None)?), [succeeded, failed],);
     wait_for_deliveries(&deliveries, 2)?;
+    assert_helper_reaped(&helper)?;
 
     drop(desktop);
     drop(store);

@@ -136,7 +136,7 @@
 | # | 问题 | 归属 |
 | --- | --- | --- |
 | 1 | 进程边界阈值：何时从同进程模块拆为独立服务 | MAS-2000 修订 |
-| 2 | daemon／worker 协议演进与兼容策略 | MAS-3000（Draft） |
+| 2 | Daemon 与 Worker 同步切换、契约不符时拒绝接入及在途执行处置 | MAS-3000（Draft） |
 | 3 | 多 Runtime 实例的一致性与协调边界 | RBIC-4200／MAS-2000 |
 | 4 | 调度 priority 与 starvation 策略 | MAS-2000 修订 |
 | 5 | 存储适配器能力声明（事务、原子批、游标、快照、watch） | MAS-7000（Draft） |

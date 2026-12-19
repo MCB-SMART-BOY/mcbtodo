@@ -1,3 +1,3 @@
-The v1 recurring Task has recurrence semantics that the Phase 1 v2 WorkItem
-schema cannot encode without an extension. A migration preview must report a
-lossless-mapping blocker and leave the source untouched.
+# 每周周期规则
+
+目录沿用初版夹具名称。此输入在早期格式下无法表达。当前预览应允许映射，并保留 2026-12-01 至 2027-01-31、每周一次、夏令时缺口跳过及折叠时选择较早时刻的语义。断言见[迁移回归](../../../../../crates/application/tests/workspace_contracts.rs)。

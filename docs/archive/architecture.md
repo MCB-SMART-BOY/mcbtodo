@@ -75,7 +75,7 @@ Linux 监听器覆盖 `projects`、`work-items`、`calendar`、`time-blocks`、`
 `reminders`、`inbox`、迁移目录和 Vault 身份信息。路径明确时按批读取，覆盖中断时
 重新核对全库。活动会话还有 30 秒一次的定期核对。显式外部 Vault 的 TUI 在本地监听。
 
-[WorkspaceService](../../apps/mcbtodo-daemon/src/workspace_service.rs) 持有独立的只读
+[WorkspaceService](https://github.com/MCB-SMART-BOY/mcbtodo/blob/a839eff68a6ab2be8ecad1d21e32675549d347a5/apps/mcbtodo-daemon/src/workspace_service.rs) 持有独立的只读
 `QueryCache`。`QueryWorkItems`、`Outline`、`Calendar`、`CalendarStream`、
 `WorkItemEvidence` 和 `WorkItemHistory` 由连接线程处理。首次查询时才加载快照。
 后续读取先检查发布状态、目录身份（规范路径、设备号和 inode）和未消费的文件事件。

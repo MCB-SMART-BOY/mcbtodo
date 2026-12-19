@@ -1,5 +1,7 @@
 # 用终端安排一天
 
+在单根 SQLite 工作区，`mcb tui` 打开今日工作台，`mcb tui --chat` 打开独立会话。`Ctrl+S` 选择范围，`Ctrl+P` 打开计划。见[工作台手册](workspace-desk.md)。设置 `MCB_SESSION` 可按独立 User 进入，输入 `/whoami` 核对范围。见 [Scope Shell](scope-shell.md)。下文按键和页面针对 Markdown 工作区。
+
 先[启动默认工作区服务](daily-loop.md#准备默认工作区)。以下按默认键位操作。按 `?` 看帮助，空格看常用动作，F4 看当前项能做什么，F5 打开命令面板。以 `:` 开头的命令输入后按 Enter。
 
 | 现在想做什么 | 启动命令 | 窗口已打开时 |
@@ -70,15 +72,7 @@ Tab 和 Shift+Tab 换栏，方向键或 j/k 选行，`[` 和 `]` 换日。↔ �
 
 ## 复测
 
-在 Linux 源码根目录，将同一版 `mcb` 和 `mcbtodo-daemon` 放到 PATH，安装 tmux 和 jq。[脚本](../crates/tui/smoke-daily.sh)使用临时 HOME 和独立的 tmux 服务。
-
-```sh
-bash crates/tui/smoke-daily.sh
-bash crates/tui/smoke-daily.sh --resume
-bash crates/tui/smoke-daily.sh --workbench
-```
-
-三组分别检查取消、时区、重叠、并发改期和解锁，跨日重排与重启撤回，以及 MCP 草稿调整、CLI 并发、部分采纳和保留外部编辑。
+在 Linux 源码根目录运行 `cargo xtask smoke tui`。[Rust 驱动](../xtask/src/journeys/tui.rs)使用真实伪终端、临时 HOME 和独立服务，覆盖日常编辑、第二天整理和计划审阅。按键后从业务接口核实持久结果。
 
 <a id="try-external-completion-with-isolated-data"></a>
 

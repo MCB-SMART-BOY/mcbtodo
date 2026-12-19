@@ -1,5 +1,7 @@
 # WorkItem query timing
 
+> 此为历史记录，文中命令和原始文件对应[当时的目录](https://github.com/MCB-SMART-BOY/mcbtodo/tree/a839eff68a6ab2be8ecad1d21e32675549d347a5/benchmarks/workitem-query)。当前复测见[工程手册](../../docs/engineering.md)。
+
 Build the release CLI and benchmark example. Run both samplers with the same
 Vault, frozen clock, timezone and query file. For the large workload, generate
 the item 11 fixture using its `generate.py` at baseline

@@ -92,7 +92,7 @@ ownership remain open.
 
 The [completion study](../complete-pipelines.md) covers a single write barrier,
 direct unlocks, sparse blocked-state patches, and versioned batch reads.
-The [application probe](../../crates/application/tests/runtime_workload/completion_stages.rs)
+The [application probe](https://github.com/MCB-SMART-BOY/mcbtodo/blob/a839eff68a6ab2be8ecad1d21e32675549d347a5/crates/application/tests/runtime_workload/completion_stages.rs)
 checks the completion journal and contrasts the final predecessor with the
 join itself. The [CLI probe](../../apps/mcbtodo-daemon/examples/complete_pipelines.rs)
 compares serial processes and actual pipes, with separate view and codec

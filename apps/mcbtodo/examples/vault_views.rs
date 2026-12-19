@@ -624,7 +624,7 @@ impl Probe<'_> {
         s.reset = update.base.is_none();
         s.graph_rows = update.graph.len() + update.graph_state.len();
         s.outline_rows = update.outline.len();
-        s.calendar_rows = update.calendar.as_ref().map_or(0, Vec::len);
+        s.calendar_rows = update.calendar.as_ref().map_or(0, Vec::len) + update.calendar_rows.len();
         if let Some(reminders) = update.reminders {
             s.reminder_rows = reminders.len();
             self.reminders = reminders;
@@ -643,6 +643,7 @@ impl Probe<'_> {
                 update.outline_inserted,
             ),
             update.calendar,
+            update.calendar_rows,
         )?;
         s.wire_rows = rows.len();
         let mut bytes = Vec::new();

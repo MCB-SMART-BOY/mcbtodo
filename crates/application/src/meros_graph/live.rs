@@ -1,7 +1,7 @@
 //! One committed dependency graph per session. A source revision can advance
 //! without changing Meros (body, title, deadlines and non-graph documents).
 use super::*;
-use mcbtodo_meros_adapter::{CandidateUnit, LiveGraph};
+use mcbtodo_meros_adapter::{ChangeWindow, DependencyChanges, LiveGraph, LiveUnit};
 
 #[derive(Default)]
 pub(super) struct Worker {
@@ -11,17 +11,15 @@ pub(super) struct Worker {
     generation: u64,
     projections: projections::Projections,
     pub(super) daily: daily::Index,
-    version: Option<Id>,
-    previous: Option<Patch>,
+    patches: Option<ChangeWindow<Id, Patch>>,
 }
 
 /// One transition is sufficient for a watch refresh followed by many readers.
 /// A slower client gets a new snapshot, never a patch against the wrong base.
 struct Patch {
-    base: Id,
     graph: GraphPatch,
     outline: RowPatch,
-    calendar: bool,
+    calendar_base: Option<Id>,
     reminders: bool,
 }
 
@@ -80,50 +78,57 @@ impl Worker {
         let (mut timings, _, _) = self.update(&current, &mut changed)?;
         let graph = &self.graph.as_ref().expect("observed graph").graph;
         let views = &mut self.projections;
-        let change = views
-            .refresh(
-                &current.vault,
-                &current.changes,
-                graph,
-                &changed.rows.changed,
-                timings.topology_rebuilt,
-                window,
-            )
+        let start = Instant::now();
+        let calendar = self
+            .daily
+            .calendars
+            .activate(&current.vault, window, &mut timings.calendar_work)
             .map_err(MerosGraphError::Vault)?;
+        timings.calendar_ns = start.elapsed().as_nanos() as u64;
+        let change = views.refresh(
+            &current.vault,
+            &current.changes,
+            graph,
+            &changed.rows.changed,
+            timings.topology_rebuilt,
+            &calendar,
+        );
         timings.outline_ns = change.outline_ns;
-        timings.calendar_ns = change.calendar_ns;
         timings.reminders_ns = change.reminders_ns;
         let start = Instant::now();
-        if change.reset || self.version.is_none() {
-            self.version = Some(Id::new_v4());
-            self.previous = None;
-        } else if !changed.rows.is_empty()
+        if change.reset {
+            self.patches = None;
+        }
+        let has_patch = !changed.rows.is_empty()
             || !change.outline.is_empty()
             || change.calendar
-            || change.reminders
+            || change.reminders;
+        if let Some(history) = &mut self.patches
+            && has_patch
         {
-            self.previous = Some(Patch {
-                base: self.version.unwrap(),
+            let patch = Patch {
                 graph: changed,
                 outline: change.outline,
-                calendar: change.calendar,
+                calendar_base: change.calendar_base,
                 reminders: change.reminders,
-            });
-            self.version = Some(Id::new_v4());
+            };
+            history
+                .publish(history.version(), Id::new_v4(), patch)
+                .map_err(|err| MerosGraphError::Mismatch(err.to_string()))?;
         }
-        let version = self.version.unwrap();
+        let history = self
+            .patches
+            .get_or_insert_with(|| ChangeWindow::new(Id::new_v4(), 1));
+        let version = history.version();
         let empty = Patch {
-            base: version,
             graph: GraphPatch::default(),
             outline: RowPatch::default(),
-            calendar: false,
+            calendar_base: Some(calendar.version),
             reminders: false,
         };
-        let patch = if base == Some(version) {
-            Some(&empty)
-        } else {
-            self.previous.as_ref().filter(|p| Some(p.base) == base)
-        };
+        let patch = base
+            .and_then(|v| history.since(v))
+            .map(|mut changes| changes.next().map_or(&empty, |change| &change.value));
         let (graph, graph_state) = match patch {
             Some(p) if p.graph.state_only => {
                 let flags = p
@@ -154,15 +159,17 @@ impl Worker {
         let outline_inserted = patch
             .map(|p| p.outline.inserted.clone())
             .unwrap_or_default();
-        let calendar = patch
-            .is_none_or(|p| p.calendar)
-            .then(|| views.calendar.items.clone());
+        let (calendar, calendar_rows) =
+            match calendar.rows_since(patch.and_then(|p| p.calendar_base)) {
+                Some(indices) => (None, rows(calendar.items, Some(indices))),
+                None => (Some(calendar.items.to_vec()), Vec::new()),
+            };
         let reminders = patch
             .is_none_or(|p| p.reminders)
             .then(|| views.reminders.clone());
         timings.response_ns = start.elapsed().as_nanos() as u64;
         Ok(ViewUpdate {
-            base: patch.map(|p| p.base),
+            base: patch.and(base),
             version,
             graph,
             graph_state,
@@ -172,6 +179,7 @@ impl Worker {
             outline_removed,
             outline_inserted,
             calendar,
+            calendar_rows,
             reminders,
             timings,
         })
@@ -233,6 +241,11 @@ impl Worker {
         };
         let start = Instant::now();
         let reset = self.graph.is_none() || self.revision != batch.base;
+        if !reset && let Some(receipt) = &batch.receipt {
+            timings.decision_id = Some(receipt.decision_id.clone());
+        }
+        let known = batch.dependencies.as_ref().filter(|_| !reset);
+        timings.trusted_edges = known.map(|d| d.added.len() + d.removed.len());
         let rebuilt = reset && self.graph.is_some();
         if rebuilt {
             self.reset_views();
@@ -240,24 +253,23 @@ impl Worker {
         let daily = Instant::now();
         self.daily.observe(current);
         timings.daily_ns = daily.elapsed().as_nanos() as u64;
-        let mut units = Vec::new();
-        let mut removed = Vec::new();
+        let mut edits = Vec::new();
         let mut deleted = Vec::new();
         let mut inserted = Vec::new();
         let mut touched = Vec::new();
-        let mut topology = reset;
         if reset {
-            units.extend(vault.work_units());
-            inserted.extend_from_slice(vault.task_graph().order());
+            edits.extend(vault.work_units().map(|doc| LiveUnit {
+                id: doc.data.id,
+                status: contract_status(doc.data.status),
+                depends_on: Some(&doc.data.depends_on),
+            }));
         } else {
             let cache = self.graph.as_ref().expect("known generation");
             for &id in batch.documents.keys() {
                 let old = cache.positions.get(&id).map(|i| &cache.graph.nodes[*i]);
                 let Some(doc) = vault.work_unit(id) else {
                     if old.is_some() {
-                        removed.push(id.to_string());
                         deleted.push(id);
-                        topology = true;
                     }
                     continue;
                 };
@@ -267,125 +279,144 @@ impl Worker {
                 if old.is_none() {
                     inserted.push(id);
                 }
-                let key = id.to_string();
-                // Both sets are duplicate-free. The graph is sorted by UUID,
-                // while Markdown preserves the author's declaration order.
+                // A verified batch delivers all changed pairs separately.
+                // Otherwise compare canonical UUID order, ignoring declaration order.
                 let same_edges = old.is_some_and(|node| {
-                    let sorted = &node.prerequisites;
-                    let declared = &doc.data.depends_on;
-                    sorted == declared
-                        || (sorted.len() == declared.len()
-                            && declared.iter().all(|id| sorted.binary_search(id).is_ok()))
+                    known.is_some()
+                        || (node.prerequisites.len() == doc.data.depends_on.len()
+                            && node
+                                .prerequisites
+                                .iter()
+                                .eq(vault.task_graph().prerequisites(id).expect("verified unit")))
                 });
-                if !same_edges || self.store.status(&key)? != contract_status(doc.data.status) {
-                    topology |= !same_edges;
-                    units.push(doc);
+                if !same_edges || old.is_none_or(|node| node.status != doc.data.status) {
+                    edits.push(LiveUnit {
+                        id,
+                        status: contract_status(doc.data.status),
+                        depends_on: (!same_edges).then_some(doc.data.depends_on.as_slice()),
+                    });
                 }
             }
         }
-        let mut edits = Vec::with_capacity(units.len());
-        let mut changes = Vec::with_capacity(units.len());
-        for doc in units {
-            let key = doc.data.id.to_string();
-            let status = contract_status(doc.data.status).to_owned();
-            if topology {
-                edits.push(CandidateUnit {
-                    id: key,
-                    status,
-                    depends_on: doc
-                        .data
-                        .depends_on
-                        .iter()
-                        .map(ToString::to_string)
-                        .collect(),
-                });
-            } else {
-                changes.push((key, status));
-            }
-        }
-        timings.mapped = edits.len() + changes.len();
-        timings.removed = removed.len();
+        timings.mapped = edits.len();
+        timings.removed = deleted.len();
         timings.mapping_ns = start.elapsed().as_nanos() as u64;
-        let updated = !reset && (timings.mapped + timings.removed > 0);
+        let updated = !reset
+            && (!edits.is_empty()
+                || !deleted.is_empty()
+                || timings.trusted_edges.is_some_and(|n| n > 0));
+        let mut edges = DependencyChanges::default();
         if updated || reset {
             let start = Instant::now();
-            let (base, revision) = if topology {
-                let receipt = self.store.apply(&edits, &removed)?;
-                (receipt.base_revision, receipt.revision)
+            let receipt = if let Some(d) = known {
+                self.store.apply_known(
+                    &edits,
+                    &DependencyChanges {
+                        added: d.added.iter().copied().collect(),
+                        removed: d.removed.iter().copied().collect(),
+                    },
+                )?
             } else {
-                let statuses: Vec<_> = changes
-                    .iter()
-                    .map(|(k, v)| (k.as_str(), v.as_str()))
-                    .collect();
-                let receipt = self.store.apply_statuses(&statuses)?;
-                (receipt.base_revision, receipt.revision)
+                self.store.apply(&edits, &deleted)?
             };
-            timings.store_commit = Some((base.as_u64(), revision.as_u64()));
+            timings.store_commit =
+                Some((receipt.base_revision.as_u64(), receipt.revision.as_u64()));
+            edges = receipt.value;
             self.generation += 1;
             timings.update_ns = start.elapsed().as_nanos() as u64;
         }
-        if topology || !changes.is_empty() || !touched.is_empty() {
+        if reset {
             let start = Instant::now();
-            let cache = self.graph.get_or_insert_with(CachedGraph::default);
+            self.graph = Some(CachedGraph::new(project_work_unit_graph(vault)));
+            timings.topology_rebuilt = true;
+            timings.graph_ns = start.elapsed().as_nanos() as u64;
+        } else if updated || !touched.is_empty() {
+            let start = Instant::now();
+            let cache = self.graph.as_mut().expect("known generation");
             let mut changed = Vec::new();
-            let order = vault.task_graph().order();
+            // Keep deleted endpoints addressable until all reverse rows have
+            // been patched. New nodes occupy temporary slots until reorder.
+            for &id in &inserted {
+                let doc = vault.work_unit(id).expect("validated unit");
+                cache.positions.insert(id, cache.graph.nodes.len());
+                cache.graph.nodes.push(WorkUnitGraphNode {
+                    id,
+                    title: doc.title.clone(),
+                    prerequisites: Vec::new(),
+                    dependents: Vec::new(),
+                    status: doc.data.status,
+                    blocked: false,
+                });
+            }
+            let topology = !inserted.is_empty()
+                || !deleted.is_empty()
+                || !edges.added.is_empty()
+                || !edges.removed.is_empty();
+            let graph = vault.task_graph();
+            let mut sources = std::collections::BTreeSet::new();
+            let mut targets = std::collections::BTreeSet::new();
+            for (source, target) in edges.removed.into_iter().chain(edges.added) {
+                sources.insert(source);
+                targets.insert(target);
+            }
+            // Only the changed declarations can gain or lose blockers.
+            // Reverse rows have to be rendered but do not imply status changes.
+            for id in sources {
+                if let Some(prerequisites) = graph.prerequisites(id) {
+                    let i = cache.position(id)?;
+                    let incoming = &mut cache.graph.nodes[i].prerequisites;
+                    incoming.clear();
+                    incoming.extend(prerequisites);
+                    changed.push(i);
+                }
+            }
+            let statuses = edits
+                .iter()
+                .map(|edit| Ok((edit.id, self.store.status(edit.id)?)));
+            timings.blocked_rechecks = cache.patch(
+                vault,
+                &touched,
+                statuses,
+                batch.blocked_changes.as_ref(),
+                &mut changed,
+            )?;
+            for id in targets {
+                let i = cache.position(id)?;
+                let outgoing = &mut cache.graph.nodes[i].dependents;
+                outgoing.clear();
+                outgoing.extend_from_slice(graph.dependents(id));
+                changed.push(i);
+            }
             if topology {
-                // Every endpoint must be addressable until both directions
-                // of every edge have been patched, including deleted sources.
-                for &id in &inserted {
-                    cache.positions.insert(id, cache.graph.nodes.len());
-                    cache.graph.nodes.push(WorkUnitGraphNode {
-                        id,
-                        title: vault.work_unit(id).expect("validated unit").title.clone(),
-                        prerequisites: Vec::new(),
-                        dependents: Vec::new(),
-                        status: vault.work_unit(id).unwrap().data.status,
-                        blocked: false,
-                    });
-                }
-                for &id in &deleted {
-                    cache.rewire(id, Vec::new(), &mut changed)?;
-                }
-                for edit in edits {
-                    let id = parse_id(&edit.id)?;
-                    let next = self
-                        .store
-                        .prerequisites(&edit.id)?
-                        .into_iter()
-                        .map(parse_id)
-                        .collect::<Result<Vec<_>, _>>()?;
-                    let mut declared = vault
-                        .work_unit(id)
-                        .expect("observed unit")
-                        .data
-                        .depends_on
-                        .clone();
-                    declared.sort_unstable();
-                    if next != declared {
-                        return Err(MerosGraphError::Mismatch(format!("edges differ for {id}")));
+                changed.sort_unstable();
+                changed.dedup();
+                if let Some(d) = known {
+                    if let Some(range) = d.reordered.clone() {
+                        let order = graph.order();
+                        let ids: Vec<_> =
+                            changed.iter().map(|&i| cache.graph.nodes[i].id).collect();
+                        cache.reorder_interval(order, range, &mut patch.rows)?;
+                        patch
+                            .rows
+                            .changed
+                            .extend(ids.iter().map(|id| cache.positions[id]));
+                        patch.rows.finish();
+                    } else {
+                        patch.rows.changed = changed;
                     }
-                    cache.rewire(id, next, &mut changed)?;
-                    changes.push((edit.id, edit.status));
+                } else {
+                    cache.reorder(
+                        graph.order(),
+                        &inserted,
+                        &deleted,
+                        &changed,
+                        &mut patch.rows,
+                    )?;
                 }
-            }
-            for (id, status) in &mut changes {
-                status.clear();
-                status.push_str(self.store.status(id)?);
-            }
-            let flips = if topology {
-                None
             } else {
-                batch.blocked_changes.as_ref()
-            };
-            timings.blocked_rechecks =
-                cache.patch(vault, &touched, &changes, flips, &mut changed)?;
-            if topology && !reset {
-                cache.reorder(order, &inserted, &deleted, &changed, &mut patch.rows)?;
-            } else if !reset {
                 patch.rows.changed = changed;
                 patch.state_only = touched.is_empty();
             }
-            timings.topology_rebuilt = reset;
             timings.graph_ns = start.elapsed().as_nanos() as u64;
         }
         self.revision = Some(batch.revision);
@@ -464,7 +495,7 @@ impl CachedGraph {
                 for id in deleted {
                     self.positions.remove(id);
                 }
-                self.permute(order)?;
+                self.permute(order, 0..order.len())?;
             }
         }
         patch
@@ -474,8 +505,50 @@ impl CachedGraph {
         Ok(())
     }
 
-    fn permute(&mut self, order: &[Id]) -> Result<(), MerosGraphError> {
-        for (i, &id) in order.iter().enumerate() {
+    fn reorder_interval(
+        &mut self,
+        order: &[Id],
+        range: std::ops::Range<usize>,
+        patch: &mut RowPatch,
+    ) -> Result<(), MerosGraphError> {
+        // A long single move needs one rotation and one linear index pass.
+        // For small changes keep every operation bounded by the changed slice.
+        let next = &order[range.clone()];
+        if next.len() >= 2 && next.len() * 2 >= order.len() {
+            let rows = &mut self.graph.nodes[range.clone()];
+            let last = next.len() - 1;
+            if rows[0].id == next[last]
+                && rows[1..]
+                    .iter()
+                    .map(|n| n.id)
+                    .eq(next[..last].iter().copied())
+            {
+                rows.rotate_left(1);
+                patch.shift(&mut self.positions, next[last], Some(range.end - 1));
+                return Ok(());
+            }
+            if rows[last].id == next[0]
+                && rows[..last]
+                    .iter()
+                    .map(|n| n.id)
+                    .eq(next[1..].iter().copied())
+            {
+                rows.rotate_right(1);
+                patch.shift(&mut self.positions, next[0], Some(range.start));
+                return Ok(());
+            }
+        }
+        patch.arrange_range(&self.positions, next, range.start, &[]);
+        self.permute(order, range)
+    }
+
+    fn permute(
+        &mut self,
+        order: &[Id],
+        range: std::ops::Range<usize>,
+    ) -> Result<(), MerosGraphError> {
+        for i in range {
+            let id = order[i];
             if self.graph.nodes[i].id == id {
                 continue;
             }

@@ -30,7 +30,7 @@ fn due(d: Option<Deadline>) -> String {
         None => "—".into(),
     }
 }
-fn target(edit: &mut Edit) -> Result<(&mut String, &mut Option<String>)> {
+pub(super) fn target(edit: &mut Edit) -> Result<(&mut String, &mut Option<String>)> {
     match edit {
         Edit::Schedule {
             target, revision, ..
@@ -141,7 +141,8 @@ pub(super) fn canonical(
 pub(super) struct Preview {
     pub candidates: BTreeMap<Id, Candidate>,
     pub guards: BTreeSet<Id>,
-    pub graph: Option<TaskGraph>,
+    pub graph: Option<mcbtodo_domain::DependencyPlan>,
+    pub graph_ns: u64,
     pub signature: BTreeMap<Id, String>,
 }
 impl Preview {
@@ -205,6 +206,7 @@ impl Preview {
                 groups.entry(id).or_default().push(row);
             }
         }
+        let mut edges = DependencyEdits::default();
         if plan.status == PlanStatus::Applied {
             for (&id, original) in &record.originals {
                 if !vault.is_work_unit(id) || vault.revisions[&id].digest() != original.after {
@@ -224,7 +226,7 @@ impl Preview {
             }
         } else {
             for (id, rows) in groups {
-                match render(vault, id, &rows, &mut next.guards) {
+                match render(vault, id, &rows, &mut next.guards, &mut edges) {
                     Ok(rendered) => next.add(vault, id, rendered)?,
                     Err(e) => plan
                         .issues
@@ -236,17 +238,33 @@ impl Preview {
             plan.issues
                 .push("Select at least one effective change".into());
         }
-        let edges = next
-            .candidates
-            .iter()
-            .any(|(id, c)| unit(c).depends_on != vault.units[id].data.depends_on);
-        if edges {
-            match TaskGraph::build(
+        let start = Instant::now();
+        let graph = if plan.status == PlanStatus::Applied {
+            // Undo restores exact historical documents. The selected UI rows
+            // are not evidence of what those bytes declared.
+            let mut rows = next
+                .candidates
+                .iter()
+                .filter_map(|(&id, c)| {
+                    let deps = &unit(c).depends_on;
+                    (*deps != vault.units[&id].data.depends_on).then_some((id, deps.as_slice()))
+                })
+                .peekable();
+            rows.peek()
+                .is_some()
+                .then(|| vault.graph.plan_dependencies(rows))
+        } else if plan.issues.is_empty() && (!edges.removed.is_empty() || !edges.added.is_empty()) {
+            Some(
                 vault
-                    .units
-                    .iter()
-                    .map(|(id, doc)| next.candidates.get(id).map_or(&doc.data, unit)),
-            ) {
+                    .graph
+                    .plan_dependency_changes(edges.removed, edges.added),
+            )
+        } else {
+            None
+        };
+        if let Some(outcome) = graph {
+            next.graph_ns = ns(start);
+            match outcome {
                 Ok(graph) => next.graph = Some(graph),
                 Err(e) => plan.issues.push(e.to_string()),
             }
@@ -371,11 +389,18 @@ fn unit(c: &Candidate) -> &WorkUnit {
     unit
 }
 
+#[derive(Default)]
+struct DependencyEdits {
+    added: Vec<(Id, Id)>,
+    removed: Vec<(Id, Id)>,
+}
+
 fn render(
     vault: &Vault,
     id: Id,
     rows: &[&PlanRow],
     guards: &mut BTreeSet<Id>,
+    edges: &mut DependencyEdits,
 ) -> Result<document::Rendered> {
     let doc = &vault.units[&id];
     let mut expected = doc.data.clone();
@@ -384,6 +409,7 @@ fn render(
     let mut changed = BTreeSet::new();
     let mut blocks = vec![];
     let mut edited_deadline = false;
+    let mut remove = BTreeSet::new();
     let mut edited_dependencies = false;
     let closed = matches!(
         expected.status,
@@ -413,13 +439,22 @@ fn render(
                     "Repeated prerequisite"
                 );
                 guards.insert(dep);
-                if *add && !expected.depends_on.contains(&dep) {
-                    expected.depends_on.push(dep);
+                if vault
+                    .graph
+                    .prerequisites(id)
+                    .expect("known work")
+                    .contains(&dep)
+                    != *add
+                {
+                    if *add {
+                        expected.depends_on.push(dep);
+                        edges.added.push((id, dep));
+                    } else {
+                        remove.insert(dep);
+                        edges.removed.push((id, dep));
+                    }
+                    edited_dependencies = true;
                 }
-                if !add {
-                    expected.depends_on.retain(|d| *d != dep);
-                }
-                edited_dependencies = doc.data.depends_on != expected.depends_on;
             }
             Edit::Schedule {
                 start,
@@ -441,6 +476,9 @@ fn render(
     let mut parsed = (title.clone(), Metadata::Unit(doc.data.clone()));
     if title != doc.title {
         (source, parsed) = document::rename_unit(&source, &title)?;
+    }
+    if !remove.is_empty() {
+        expected.depends_on.retain(|dep| !remove.contains(dep));
     }
     if edited_dependencies || edited_deadline {
         (source, parsed) = document::edit_plan(

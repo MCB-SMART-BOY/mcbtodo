@@ -4,16 +4,16 @@ use super::*;
 #[cfg(feature = "meros-graph")]
 mod daily;
 use chrono_tz::Tz;
+#[cfg(feature = "meros-graph")]
 use mcbtodo_domain::time::DateSpan;
-use mcbtodo_protocol::view_rows;
-use mcbtodo_vault::{PersistedDocument, WatchChange};
+use mcbtodo_vault::{CaptureMode, PersistedDocument, WatchChange};
 #[cfg(feature = "meros-graph")]
 use {
     mcbtodo_application::meros_graph::{
         CommandTicket, CommandUpdate, MerosGraphError, PublishedCommand, RuntimeError, ViewTicket,
         ViewUpdate,
     },
-    mcbtodo_vault::{CaptureMode, projection::with_settled_read},
+    mcbtodo_vault::projection::with_settled_read,
 };
 
 #[cfg(feature = "meros-graph")]
@@ -97,6 +97,7 @@ impl Active {
     }
 }
 
+#[cfg(feature = "meros-graph")]
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) struct Query {
     pub timezone: Tz,
@@ -114,9 +115,9 @@ impl Query {
 
 pub(crate) type WriteResult = Result<PersistedDocument, WriteError>;
 
+#[cfg(feature = "meros-graph")]
 pub(crate) enum Read {
     Ready(Reply),
-    #[cfg(feature = "meros-graph")]
     Pending(ViewTicket, bool),
 }
 
@@ -154,6 +155,24 @@ impl Runtime {
                 self.vault_watcher = None;
                 Some(WatchChange::Rescan)
             }
+        }
+    }
+
+    /// A missing client cursor asks for all rows. Only a deliberate reset
+    /// of an attached view, an audit, or lost evidence requires all bytes.
+    pub(crate) fn read_capture(&mut self) -> CaptureMode {
+        if self.last_vault_error.is_some() {
+            // Separate attempts may produce the same diagnostic.
+            self.watch_changes(true);
+            return CaptureMode::Verify;
+        }
+        if self.vault_watcher.is_some()
+            && self.source_revision.is_some()
+            && self.audited.elapsed() < VAULT_AUDIT
+        {
+            CaptureMode::Incremental
+        } else {
+            CaptureMode::Verify
         }
     }
 
@@ -251,17 +270,14 @@ impl Runtime {
             // The owner may have finished before the daemon polls its
             // ticket. A late reader needs the same evidence as cache replay.
             // A busy session leaves the reader queued for the next poll.
-            self.vault_watcher
-                .as_mut()
-                .is_some_and(|w| matches!(w.has_pending(), Ok(false)))
-                && self
-                    .work_unit_graph
-                    .as_ref()
-                    .is_some_and(|graph| graph.can_replay())
+            self.work_unit_graph
+                .as_ref()
+                .is_some_and(|graph| graph.can_replay())
         })
         .unwrap_or(false)
     }
 
+    #[cfg(feature = "meros-graph")]
     pub(crate) fn begin_views(&mut self, query: Query) -> Read {
         match self.read_views(query) {
             Ok(read) => read,
@@ -311,67 +327,48 @@ impl Runtime {
         }
     }
 
+    #[cfg(feature = "meros-graph")]
     fn read_views(&mut self, query: Query) -> Result<Read> {
         let Query {
             timezone, window, ..
         } = query;
-        #[cfg(feature = "meros-graph")]
-        if let Some(graph) = &self.work_unit_graph
-            && self.paths.load_config()?.timezone == timezone
-        {
-            // Neither a manual reset nor a missed base is cacheable. A
-            // writer lock, pending journal, changed root or queued path
-            // forces the observation path before any bytes are returned.
-            if self.audited.elapsed() < VAULT_AUDIT
-                && let Some(frames) = self
-                    .active_views
-                    .as_ref()
-                    .and_then(|active| active.cached(query))
-                && let Some(watcher) = self.vault_watcher.as_mut()
-                && !watcher.has_pending()?
-                && with_settled_read(&self.paths.vault_root(), || {
-                    watcher
-                        .has_pending()
-                        .map(|pending| !pending && graph.can_replay())
-                })??
-            {
-                return Ok(Read::Ready(Reply::Shared(frames)));
-            }
-            let change = self.watch_changes(true);
-            let mode = if query.base.is_some()
-                && self.active_views.is_some()
-                && self.vault_watcher.is_some()
-                && self.audited.elapsed() < VAULT_AUDIT
-            {
-                CaptureMode::Watch(change.unwrap_or_else(|| WatchChange::Paths(Default::default())))
-            } else {
-                CaptureMode::Verify
-            };
-            let verify = matches!(mode, CaptureMode::Verify);
-            // A headless refresh may have installed reminders independently
-            // of the owner's last version. Rehydrate every subscriber on attach.
-            let base = self.active_views.as_ref().and(query.base);
-            let ticket = self
-                .work_unit_graph
+        let graph = self
+            .work_unit_graph
+            .as_ref()
+            .context("graph service offline")?;
+        // Neither a manual reset nor a missed base is cacheable. A
+        // writer lock, pending journal, changed root or queued path
+        // forces the observation path before any bytes are returned.
+        if self.audited.elapsed() < VAULT_AUDIT
+            && let Some(frames) = self
+                .active_views
                 .as_ref()
-                .context("graph service offline")?
-                .submit_views(self.paths.vault_root(), timezone, window, base, mode)?;
-            return Ok(Read::Pending(ticket, verify));
+                .and_then(|active| active.cached(query))
+            && self.vault_watcher.is_some()
+            && with_settled_read(&self.paths.vault_root(), || graph.can_replay())?
+        {
+            return Ok(Read::Ready(Reply::Shared(frames)));
         }
-        let vault = Vault::load(&self.paths.vault_root(), timezone)?;
-        let graph = mcbtodo_application::project_work_unit_graph(&vault);
-        let outline = mcbtodo_application::project_outline(&vault);
-        let calendar = mcbtodo_application::project_calendar(&vault, window)?;
-        Ok(Read::Ready(Reply::One(Response::Views {
-            base: None,
-            version: Uuid::new_v4(),
-            rows: view_rows(
-                graph.nodes.into_iter().enumerate().collect(),
-                outline.into_iter().enumerate().collect(),
-                Some(calendar),
-            ),
-            more: false,
-        })))
+        let mode = if query.base.is_none()
+            && self
+                .active_views
+                .as_ref()
+                .is_some_and(|a| a.timezone == timezone && a.window == window)
+        {
+            CaptureMode::Verify
+        } else {
+            self.read_capture()
+        };
+        let verify = matches!(mode, CaptureMode::Verify);
+        // A headless refresh may have installed reminders independently
+        // of the owner's last version. Rehydrate every subscriber on attach.
+        let base = self.active_views.as_ref().and(query.base);
+        let ticket = self
+            .work_unit_graph
+            .as_ref()
+            .context("graph service offline")?
+            .submit_views(self.paths.vault_root(), timezone, window, base, mode)?;
+        Ok(Read::Pending(ticket, verify))
     }
 
     #[cfg(feature = "meros-graph")]
@@ -399,9 +396,12 @@ impl Runtime {
     fn handle_owner_error(&mut self, error: &MerosGraphError) {
         if error.owner_stopped() {
             self.active_views = None;
+            self.fallback = None;
             self.source_revision = None;
             self.audited = Instant::now() - VAULT_AUDIT;
-            self.work_unit_graph = self.options.open_graph(&self.paths);
+            self.work_unit_graph = self
+                .options
+                .open_graph(&self.paths, self.vault_watcher.clone());
         }
     }
 
@@ -461,6 +461,7 @@ impl Runtime {
                 update.outline_inserted,
             ),
             update.calendar,
+            update.calendar_rows,
         ) {
             Ok(rows) => rows,
             Err(error) => return Reply::One(self.failed_view(error.into())),
@@ -507,5 +508,17 @@ impl Runtime {
             version: update.version,
         });
         reply
+    }
+}
+
+pub(crate) fn busy(code: Option<&str>) -> bool {
+    use mcbtodo_vault::projection::codes;
+    matches!(code, Some(codes::VAULT_LOCK_FAILED | codes::UNSTABLE_VAULT))
+}
+
+pub(crate) fn conflict() -> Response {
+    Response::Error {
+        code: ErrorCode::Conflict,
+        message: "Vault is busy or changing. Retry after the write completes.".into(),
     }
 }

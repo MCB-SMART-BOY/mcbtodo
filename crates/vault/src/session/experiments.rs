@@ -218,15 +218,15 @@ fn pause_for_timestamp() {
     std::thread::sleep(std::time::Duration::from_millis(12));
 }
 
-fn lose_private_batch(session: &VaultSession) {
-    session
-        .state
-        .lock()
-        .unwrap()
-        .preflight
-        .as_mut()
-        .unwrap()
-        .discard_events();
+fn lose_private_batch(session: &VaultSession) -> bool {
+    // can_replay() consumes hints and reports busy watchers as unavailable.
+    // Simulate loss on the cursor itself before any read can queue a hint.
+    let mut state = session.state.lock().unwrap();
+    let Some(cursor) = &mut state.preflight else {
+        return false;
+    };
+    cursor.discard_events();
+    true
 }
 
 fn tomorrow() -> Deadline {
@@ -249,9 +249,6 @@ fn lost_events_and_audit() -> Result<()> {
             fixture(&root, 2, 2)?;
             let session = policy(checks);
             drop(session.observe_local(&root, UTC, CaptureMode::Verify)?);
-            if !session.can_replay() {
-                continue;
-            }
             let path = root.join(B);
             let dst = path.with_file_name("new.md");
             let text = fs::read_to_string(&path)?;
@@ -276,7 +273,9 @@ fn lost_events_and_audit() -> Result<()> {
                     }
                 }
             }
-            lose_private_batch(&session);
+            if !lose_private_batch(&session) {
+                continue;
+            }
             let store = VaultStore::new(&root, UTC).with_session(session.clone());
             store.set_current_deadline(Id::from_u128(1), Some(tomorrow()))?;
             let observed = session.observe_local(&root, UTC, CaptureMode::Committed)?;
@@ -315,13 +314,10 @@ fn lost_addition_in_empty_directory_invalidates_preflight() -> Result<()> {
         fs::create_dir(root.join("notes"))?;
         let session = VaultSession::local_incremental();
         drop(session.observe_local(&root, UTC, CaptureMode::Verify)?);
-        let supported = session.can_replay();
         let original = fs::read(root.join(A))?;
         pause_for_timestamp();
         fs::write(root.join(name), &original)?;
-        if supported {
-            lose_private_batch(&session);
-        }
+        lose_private_batch(&session);
         let store = VaultStore::new(&root, UTC).with_session(session.clone());
         assert!(
             store
@@ -348,10 +344,9 @@ fn managed_still_checks_revisions_even_after_loss() -> Result<()> {
             .revision(id)
             .unwrap()
             .digest();
-        let supported = session.can_replay();
         let external = fs::read_to_string(root.join(A))?.replace("# Unit", "# Edit");
         fs::write(root.join(A), &external)?;
-        if supported && lose {
+        if lose {
             lose_private_batch(&session);
         }
         let edits = vec![PlanEdit {
@@ -410,47 +405,70 @@ fn overflow_rebuild() -> Result<()> {
         .parse()?;
     ensure!((1..=1_000_000).contains(&limit));
     for checks in [Checks::Managed, Checks::Open] {
-        let tmp = tempfile::tempdir()?;
-        let root = tmp.path().canonicalize()?;
-        fixture(&root, 2, 2)?;
-        let mut left = fs::File::create(root.join("left"))?;
-        let mut right = fs::File::create(root.join("right"))?;
-        let session = policy(checks);
-        drop(session.observe_local(&root, UTC, CaptureMode::Verify)?);
-        ensure!(session.can_replay());
-        // The production cursor can hit its 4096-event cap first. An
-        // independent descriptor verifies the actual kernel overflow marker.
-        use rustix::fs::inotify::{self, CreateFlags, ReadFlags, WatchFlags};
-        let observer = inotify::init(CreateFlags::NONBLOCK | CreateFlags::CLOEXEC)?;
-        inotify::add_watch(&observer, &root, WatchFlags::MODIFY)?;
-        for _ in 0..=limit / 2 {
-            left.write_all(b"x")?;
-            right.write_all(b"x")?;
-        }
-        fs::write(
-            root.join(B),
-            fs::read_to_string(root.join(B))?.replace("# Unit", "# Edit"),
-        )?;
-        let mut buffer = [std::mem::MaybeUninit::uninit(); 8192];
-        let mut reader = inotify::Reader::new(&observer, &mut buffer);
-        let mut events = 0;
-        loop {
-            let event = reader.next()?;
-            if event.events().contains(ReadFlags::QUEUE_OVERFLOW) {
-                break;
+        for read_first in [true, false] {
+            let tmp = tempfile::tempdir()?;
+            let root = tmp.path().canonicalize()?;
+            fixture(&root, 2, 2)?;
+            let mut left = fs::File::create(root.join("left"))?;
+            let mut right = fs::File::create(root.join("right"))?;
+            let watcher = crate::VaultWatcher::new(&root)?;
+            let session = policy(checks).with_watcher(Some(watcher));
+            drop(session.observe_local(&root, UTC, CaptureMode::Verify)?);
+            ensure!(session.can_replay());
+            // The production cursor can hit its 4096-event cap first. An
+            // independent descriptor verifies the actual kernel overflow marker.
+            use rustix::fs::inotify::{self, CreateFlags, ReadFlags, WatchFlags};
+            let observer = inotify::init(CreateFlags::NONBLOCK | CreateFlags::CLOEXEC)?;
+            inotify::add_watch(&observer, &root, WatchFlags::MODIFY)?;
+            for _ in 0..=limit / 2 {
+                left.write_all(b"x")?;
+                right.write_all(b"x")?;
             }
-            events += 1;
+            fs::write(
+                root.join(B),
+                fs::read_to_string(root.join(B))?.replace("# Unit", "# Edit"),
+            )?;
+            let mut buffer = [std::mem::MaybeUninit::uninit(); 8192];
+            let mut reader = inotify::Reader::new(&observer, &mut buffer);
+            let mut events = 0;
+            loop {
+                let event = reader.next()?;
+                if event.events().contains(ReadFlags::QUEUE_OVERFLOW) {
+                    break;
+                }
+                events += 1;
+            }
+            if read_first {
+                let observed = session.observe_local(&root, UTC, CaptureMode::Incremental)?;
+                verify(&root, &observed.vault)?;
+                ensure!(observed.timings.scans > 0 && observed.changes.external == 1);
+                let source = observed.changes.revision;
+                let source_capture = observed.timings;
+                let source_capture_ns = observed.capture_ns;
+                drop(observed.vault);
+                let again = session.observe_local(&root, UTC, CaptureMode::Incremental)?;
+                ensure!(
+                    again.changes.revision == source
+                        && again.timings.scans == 0
+                        && again.timings.path_reads == 0
+                );
+                println!(
+                    "{}",
+                    serde_json::json!({"kind":"overflow-read","variant":format!("{checks:?}"),"limit":limit,"before_overflow":events,"capture_ns":source_capture_ns,"capture":source_capture,"repeat":again.timings})
+                );
+                continue;
+            }
+            let store = VaultStore::new(&root, UTC).with_session(session.clone());
+            store.set_current_deadline(Id::from_u128(1), Some(tomorrow()))?;
+            let evidence = session.take_write_timings();
+            assert!(evidence.scans > 0 && evidence.incremental_checks == 0);
+            let observed = session.observe_local(&root, UTC, CaptureMode::Committed)?;
+            verify(&root, &observed.vault)?;
+            println!(
+                "{}",
+                serde_json::json!({"kind":"overflow","variant":format!("{checks:?}"),"limit":limit,"before_overflow":events,"writes":evidence})
+            );
         }
-        let store = VaultStore::new(&root, UTC).with_session(session.clone());
-        store.set_current_deadline(Id::from_u128(1), Some(tomorrow()))?;
-        let evidence = session.take_write_timings();
-        assert!(evidence.scans > 0 && evidence.incremental_checks == 0);
-        let observed = session.observe_local(&root, UTC, CaptureMode::Committed)?;
-        verify(&root, &observed.vault)?;
-        println!(
-            "{}",
-            serde_json::json!({"kind":"overflow","variant":format!("{checks:?}"),"limit":limit,"before_overflow":events,"writes":evidence})
-        );
     }
     Ok(())
 }
@@ -460,13 +478,18 @@ fn full_audit_disarms_an_incomplete_inventory() -> Result<()> {
     let tmp = tempfile::tempdir()?;
     let root = tmp.path().canonicalize()?;
     fixture(&root, 2, 2)?;
+    // A writer that predates the first scan can close after the watch is armed.
+    let late_close = fs::OpenOptions::new().append(true).open(root.join(B))?;
     let session = VaultSession::local_incremental();
     drop(session.observe_local(&root, UTC, CaptureMode::Verify)?);
-    let supported = session.can_replay();
+    drop(late_close);
     let added = root.join(B).with_file_name("added.md");
     fs::rename(root.join(B), &added)?;
-    if supported {
-        lose_private_batch(&session);
+    if lose_private_batch(&session) {
+        let state = session.state.lock().unwrap();
+        let cursor = state.preflight.as_ref().unwrap();
+        assert!(cursor.covers(&root.join(B)));
+        assert!(!cursor.covers(&added));
     }
     let audit = session.observe_local(&root, UTC, CaptureMode::Verify)?;
     verify(&root, &audit.vault)?;

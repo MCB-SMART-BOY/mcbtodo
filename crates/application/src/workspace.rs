@@ -1,0 +1,396 @@
+//! One durable authority. Derived indexes advance independently on demand.
+//! No consumer code executes inside a write or changes its receipt.
+mod access;
+use mcbtodo_domain::workspace::access::{Attribution, Caller};
+mod indexes;
+mod plans;
+#[cfg(test)]
+mod tests;
+mod views;
+
+use anyhow::{Context, Result, ensure};
+use indexes::{Calendar, Readiness, Subscriber, Titles};
+use mcbtodo_domain::{
+    Id,
+    workspace::{Change, Cursor, Receipt, RelationKind, Request, State, WorkItem, service::*},
+};
+use mcbtodo_vault::workspace::Publication;
+pub use mcbtodo_vault::workspace::{Timings, Workspace};
+use std::{collections::BTreeSet, time::Instant};
+
+#[cfg(feature = "meros-graph")]
+pub fn serve(
+    workspace: Workspace,
+    capacity: usize,
+) -> Result<mcbtodo_meros_adapter::runtime::Runtime<Resident>> {
+    let resident = Resident::new(workspace, capacity)?;
+    Ok(mcbtodo_meros_adapter::runtime::Runtime::new(
+        "workspace",
+        capacity,
+        move || resident,
+    )?)
+}
+
+/// A single classification shared by all subscribers. Keep only the subsets
+/// that need a new key. Current values come from the one authoritative State.
+#[derive(Default)]
+struct Impact {
+    departures: Vec<(Id, Id)>,
+    titles: Vec<Id>,
+    calendar: Vec<Id>,
+    readiness: Vec<Id>,
+}
+
+struct Patch {
+    departures: Vec<(Id, Id)>,
+    visibility: Vec<Id>,
+    base: Cursor,
+    batch: Batch,
+    bytes: usize,
+}
+
+impl Impact {
+    fn classify(receipt: &Receipt, fresh: &mut Publication) -> Self {
+        let mut impact = Impact::default();
+        // Before-images are emitted in exactly the order of replaced items.
+        let mut old = fresh.replaced.iter().peekable();
+        for change in &fresh.changes {
+            match change {
+                Change::Item(w) => {
+                    let prior = old.next_if(|p| p.id == w.id);
+                    if let Some(before) = prior
+                        && before.home != w.home
+                    {
+                        impact.departures.push((before.home, w.id));
+                    }
+                    if prior.as_ref().is_none_or(|p| p.title != w.title) {
+                        impact.titles.push(w.id);
+                    }
+                    if prior.as_ref().is_none_or(|p| {
+                        (p.due, p.block, p.inbox, p.status) != (w.due, w.block, w.inbox, w.status)
+                    }) {
+                        impact.calendar.push(w.id);
+                    }
+                    if prior.as_ref().is_none_or(|p| {
+                        (p.status, p.inbox, p.due, &p.title) != (w.status, w.inbox, w.due, &w.title)
+                    }) {
+                        impact.readiness.push(w.id);
+                    }
+                }
+                Change::Relation(r) | Change::RemovedRelation(r)
+                    if r.kind == RelationKind::Requires =>
+                {
+                    impact.readiness.push(r.source)
+                }
+                _ => {}
+            }
+        }
+        // The completion planner already determined exactly which direct
+        // successors became ready. Do not walk the fan-out a second time.
+        impact.readiness.extend_from_slice(&receipt.unlocked);
+        impact.readiness.append(&mut fresh.reblocked);
+        impact
+    }
+}
+
+/// Meros versions are local to one owner. Verify the complete external cursor,
+/// including the digest, even on a window hit. No feature means offline reads
+/// from current facts and the durable journal only.
+struct Window {
+    bytes: usize,
+    #[cfg(feature = "meros-graph")]
+    log: mcbtodo_meros_adapter::ChangeWindow<u64, Patch>,
+}
+
+impl Window {
+    fn new(_seq: u64, _capacity: usize) -> Self {
+        Self {
+            #[cfg(feature = "meros-graph")]
+            log: mcbtodo_meros_adapter::ChangeWindow::new(_seq, _capacity),
+            bytes: 0,
+        }
+    }
+
+    fn len(&self) -> usize {
+        #[cfg(feature = "meros-graph")]
+        {
+            self.log.len()
+        }
+        #[cfg(not(feature = "meros-graph"))]
+        {
+            0
+        }
+    }
+
+    fn publish(&mut self, patch: Patch) {
+        #[cfg(feature = "meros-graph")]
+        {
+            let seq = patch.batch.cursor.seq;
+            // The same encoded bytes bound disk pages and the entire hot
+            // suffix. On byte pressure keep the newest whole commit.
+            let capacity = self.log.capacity();
+            if capacity != 0 {
+                if self.log.len() == capacity {
+                    let oldest = self.log.version().saturating_sub(capacity as u64);
+                    if let Some(evicted) = self.log.since(oldest).and_then(|mut rows| rows.next()) {
+                        self.bytes -= evicted.value.bytes;
+                    }
+                }
+                if self.bytes + patch.bytes > mcbtodo_domain::workspace::CHANGE_PAGE_BYTES {
+                    *self = Self::new(patch.base.seq, capacity);
+                }
+                self.bytes += patch.bytes;
+            }
+            if self.log.publish(patch.base.seq, seq, patch).is_err() {
+                // Decision is already durable. Invalidate the window, never
+                // turn a projection gap into a rejected business command.
+                *self = Self::new(seq, self.log.capacity());
+            }
+        }
+        #[cfg(not(feature = "meros-graph"))]
+        let _ = (patch.base, patch.bytes);
+    }
+
+    fn since<'a>(&'a self, base: &Cursor, head: &Cursor) -> Option<Vec<&'a Patch>> {
+        if base == head {
+            return Some(Vec::new());
+        }
+        #[cfg(feature = "meros-graph")]
+        {
+            let rows: Vec<_> = self.log.since(base.seq)?.map(|t| &t.value).collect();
+            if rows.first()?.base == *base && &rows.last()?.batch.cursor == head {
+                return Some(rows);
+            }
+        }
+        None
+    }
+}
+
+pub struct Resident {
+    actor: Option<Attribution>,
+    workspace: Workspace,
+    window: Window,
+    published: u64,
+    memory_pages: u64,
+    journal_pages: u64,
+    titles: Subscriber<Titles>,
+    readiness: Subscriber<Readiness>,
+    calendar: Subscriber<Calendar>,
+}
+
+impl Resident {
+    pub fn new(workspace: Workspace, capacity: usize) -> Result<Self> {
+        ensure!(capacity <= 4096, "workspace change window too large");
+        Ok(Self {
+            actor: None,
+            window: Window::new(workspace.head().seq, capacity),
+            workspace,
+            published: 0,
+            memory_pages: 0,
+            journal_pages: 0,
+            titles: Subscriber::default(),
+            readiness: Subscriber::default(),
+            calendar: Subscriber::default(),
+        })
+    }
+
+    /// After an ambiguous COMMIT the owner must stop and recover from disk.
+    pub fn uncertain(&self) -> bool {
+        self.workspace.uncertain()
+    }
+
+    pub fn submit(&mut self, req: &Request) -> Result<Receipt> {
+        Ok(self.profile(req)?.0)
+    }
+
+    /// Time publication separately from the durable decision and the readers.
+    pub fn profile(&mut self, req: &Request) -> Result<(Receipt, Timings, u128)> {
+        let (receipt, fresh, timings) = self.workspace.decide_as(req, self.actor.clone())?;
+        let start = Instant::now();
+        if let Some(mut fresh) = fresh {
+            let visibility = receipt
+                .unlocked
+                .iter()
+                .chain(&fresh.reblocked)
+                .copied()
+                .collect();
+            let impact = Impact::classify(&receipt, &mut fresh);
+            let base = &req.base;
+            let head = &receipt.cursor;
+            self.calendar.track(base, head, impact.calendar);
+            self.titles.track(base, head, impact.titles);
+            self.readiness.track(base, head, impact.readiness);
+            self.window.publish(Patch {
+                visibility,
+                departures: impact.departures,
+                base: base.clone(),
+                batch: Batch {
+                    cursor: head.clone(),
+                    changes: fresh.changes,
+                },
+                bytes: timings.write.change_bytes,
+            });
+            self.published += 1;
+        }
+        Ok((receipt, timings, start.elapsed().as_nanos()))
+    }
+
+    pub fn handle(&mut self, command: Command) -> Result<Reply> {
+        self.handle_as(Caller::local("cli"), command)
+    }
+    fn dispatch(&mut self, scope: Option<Id>, command: Command) -> Result<Reply> {
+        Ok(match command {
+            Command::Admin(cmd) => self.admin(cmd)?,
+            Command::Whoami => unreachable!("identity already returned"),
+            Command::Scoped { .. } => anyhow::bail!("cannot nest scope operations"),
+            Command::Scopes => Reply::Scopes(self.directory()?),
+            Command::Work(req) => {
+                let scope = scope.unwrap_or(self.workspace.head().root);
+                self.check_scope(scope, &req)?;
+                Reply::Receipt(self.submit(&req)?)
+            }
+            Command::Apply(req) => {
+                ensure!(
+                    !req.actions.iter().any(|a| matches!(
+                        a,
+                        mcbtodo_domain::workspace::Action::RecordPlan { .. }
+                            | mcbtodo_domain::workspace::Action::Access { .. }
+                    )),
+                    "use a reviewed plan"
+                );
+                Reply::Receipt(self.submit(&req)?)
+            }
+            Command::Plan { timezone, request } => {
+                Reply::Plan(self.planning_in(scope, timezone.parse()?, request)?)
+            }
+            Command::Board {
+                timezone,
+                date,
+                since,
+            } => Reply::Board(Box::new(self.board_in(
+                scope,
+                timezone.parse()?,
+                date,
+                since,
+            )?)),
+            Command::Head => Reply::Head(self.workspace.head().clone()),
+            Command::Show => Reply::Show(self.workspace.snapshot()?),
+            Command::Receipt { request_id } => Reply::Receipt(
+                self.workspace
+                    .receipt(request_id)?
+                    .context("request has no local receipt")?,
+            ),
+            Command::Resource { id } => Reply::Resource {
+                cursor: self.workspace.head().clone(),
+                resource: self.workspace.resource(id)?,
+            },
+            Command::Read { id, revision } => {
+                Reply::Read(String::from_utf8(self.workspace.read(id, revision)?)?)
+            }
+            Command::Changes { base, limit } => Reply::Changes(self.changes(base, limit)?),
+            Command::Status => Reply::Status(self.status()?),
+            Command::Resolve { targets } => {
+                let strict = self.restricted();
+                let state = self.workspace.current()?;
+                let head = self.workspace.head();
+                let items = self
+                    .titles
+                    .resolve(&targets, scope, state, head, strict)?
+                    .into_iter()
+                    .cloned()
+                    .collect();
+                Reply::Resolved {
+                    cursor: head.clone(),
+                    items,
+                }
+            }
+            Command::Query {
+                query,
+                timezone,
+                date,
+                limit,
+            } => Reply::View(self.query_in(scope, query, timezone.parse()?, date, limit)?),
+        })
+    }
+
+    fn check_scope(&self, scope: Id, request: &Request) -> Result<()> {
+        use mcbtodo_domain::workspace::Action::*;
+        let state = self.workspace.current()?;
+        let added = request
+            .actions
+            .iter()
+            .filter_map(|a| match a {
+                Add { id, .. } => Some(*id),
+                _ => None,
+            })
+            .collect::<BTreeSet<_>>();
+        let included =
+            |id: &Id| added.contains(id) || state.visible(Some(scope), *id, self.restricted());
+        for action in &request.actions {
+            let allowed = match action {
+                Add { home, requires, .. } => *home == scope && requires.iter().all(included),
+                Edit { id, .. } | Due { id, .. } | Schedule { id, .. } | Inbox { id, .. } => {
+                    included(id)
+                }
+                Require {
+                    id, prerequisite, ..
+                } => included(id) && included(prerequisite),
+                Done { items } | Reopen { items } => items.iter().all(included),
+                Undo { commit } => {
+                    request.actions.len() == 1
+                        && self.workspace.by_commit(*commit)?.is_some_and(|r| {
+                            !r.completed.is_empty() && r.completed.iter().all(included)
+                        })
+                }
+                _ => false,
+            };
+            ensure!(allowed, "operation or target outside scope")
+        }
+        Ok(())
+    }
+
+    pub fn changes(&mut self, base: Cursor, limit: usize) -> Result<Page> {
+        ensure!(
+            (1..=128).contains(&limit),
+            "expected 1 to 128 commits per page"
+        );
+        let head = self.workspace.head().clone();
+        let batches = if let Some(rows) = self.window.since(&base, &head) {
+            self.workspace.current()?;
+            self.memory_pages += 1;
+            rows.into_iter()
+                .take(limit)
+                .map(|p| p.batch.clone())
+                .collect()
+        } else {
+            let rows = self
+                .workspace
+                .changes_since(&base, limit)?
+                .context("unknown workspace cursor, reconcile history before continuing")?;
+            self.journal_pages += 1;
+            rows.into_iter()
+                .map(|(cursor, changes)| Batch { cursor, changes })
+                .collect()
+        };
+        Ok(Page {
+            base,
+            head,
+            batches,
+        })
+    }
+
+    pub fn status(&self) -> Result<Status> {
+        self.workspace.current()?;
+        Ok(Status {
+            head: self.workspace.head().clone(),
+            published: self.published,
+            window: self.window.len(),
+            window_bytes: self.window.bytes,
+            memory_pages: self.memory_pages,
+            journal_pages: self.journal_pages,
+            titles: self.titles.progress.clone(),
+            readiness: self.readiness.progress.clone(),
+            calendar: self.calendar.progress.clone(),
+        })
+    }
+}

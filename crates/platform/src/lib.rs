@@ -1,11 +1,13 @@
 //! Home-relative paths and application configuration for mcbtodo.
 
 pub mod agent_policy;
-#[cfg(target_os = "linux")]
+#[cfg(unix)]
 pub mod codex_config;
 mod device_identity;
 #[cfg(target_os = "linux")]
 pub mod local_transport;
+#[cfg(unix)]
+pub mod owner_lock;
 #[cfg(unix)]
 pub mod private_file;
 #[cfg(target_os = "linux")]
@@ -253,6 +255,11 @@ impl WorkspacePaths {
 
     pub fn state_dir(&self) -> PathBuf {
         self.data_dir().join("state")
+    }
+
+    /// An imported workspace starts with unattended execution paused.
+    pub fn automation_hold_path(&self) -> PathBuf {
+        self.state_dir().join("automation-paused")
     }
 
     pub fn last_view_path(&self) -> PathBuf {
@@ -549,6 +556,12 @@ impl WorkspacePaths {
         })
     }
 
+    /// Prepare local daemon state separately from the configured default Vault.
+    pub fn prepare_state(&self) -> Result<()> {
+        ensure_private_dir(&self.data_dir())?;
+        ensure_private_dir(&self.state_dir())
+    }
+
     /// Atomically replace a bounded private state file directly beneath the state directory.
     pub fn write_state_file(&self, path: &Path, contents: &[u8]) -> Result<()> {
         ensure!(
@@ -562,8 +575,7 @@ impl WorkspacePaths {
             path.display(),
             MAX_USER_STATE_BYTES
         );
-        ensure_private_dir(&self.data_dir())?;
-        ensure_private_dir(&self.state_dir())?;
+        self.prepare_state()?;
         stage_private_file(path, contents)?
             .persist(path)
             .with_context(|| format!("publishing {}", path.display()))?;

@@ -1,10 +1,12 @@
 # 事项 25 大型 Vault 的 Month IPC 验收
 
+> 此为历史记录，文中命令和原始文件对应[当时的目录](https://github.com/MCB-SMART-BOY/mcbtodo/tree/a839eff68a6ab2be8ecad1d21e32675549d347a5/benchmarks/calendar-month)。当前复测见[工程手册](../../docs/engineering.md)。
+
 2026 年 11 月 25 日，Linux AArch64，Rust 1.100.0，tmux 3.8，`Asia/Shanghai`，PTY 100×30。基线为 `a429008d03c11e425aaf3b9b6039a5a93baa5244`。事项 15 附件的生成器按内容摘要校验后生成 33,465 份 Markdown，含 10,000 Task、22,500 WorkUnit、125 Project 和 840 CalendarEvent。基线、候选各用独立临时 HOME 和该 Vault 的副本。运行前校验源文件，停止服务后校验了副本和源文件的全部清单摘要。
 
 ## 根因及修复
 
-Month 请求完整的自然月。`query_calendar` 从一个已验证快照计算整个窗口，按应用投影顺序返回 `Vec<CalendarItem>`。基线连接层把整组行序列化到一个 `Calendar` 帧。两个基线月份的 JSON 分别需要 99,735 和 66,250 字节，编码器在写任何响应字节之前按 65,536 字节上限拒绝。这条错误通过共享客户端到达 TUI，显示 `Calendar error`。使用 9 个重复事件构造的 socket 回归在改协议前也稳定命中同一错误。[先失败的实际回归日志](evidence/regression-red.log)
+Month 请求完整的自然月。`query_calendar` 从一个已验证快照计算整个窗口，按应用投影顺序返回 `Vec<CalendarItem>`。基线连接层把整组行序列化到一个 `Calendar` 帧。两个基线月份的 JSON 分别需要 99,735 和 66,250 字节，编码器在写任何响应字节之前按 65,536 字节上限拒绝。这条错误通过共享客户端到达 TUI，显示 `Calendar error`。使用 9 个重复事件构造的 socket 回归在改协议前也稳定命中同一错误。[先失败的实际回归日志](https://github.com/MCB-SMART-BOY/mcbtodo/blob/a839eff68a6ab2be8ecad1d21e32675549d347a5/benchmarks/calendar-month/evidence/regression-red.log)
 
 v1 加入显式 `calendar_stream` 请求。服务端复用原日期窗校验和投影，每个请求加载一次 Vault，连接层用已有 `write_rows` 逐帧发送完整且有序的行。共享客户端用已有 `read_rows` 组装 `calendar_chunk`，在 `more=false` 时交付 `Response::Calendar`。TUI 沿用原有完整结果、窗口缓存、刷新和错误显示。无分页 token，后续查询使用新快照。单行超限返回明确错误，EOF、错误响应、帧错误或超时均丢弃已接收部分。原请求的单帧 JSON 和超限错误保留。新版客户端仅在首帧收到旧 Daemon 确切的未知命令报文时重试原请求，重试沿用同一个三秒客户端截止时间。
 
@@ -21,11 +23,11 @@ socket 回归比较整个有序序列，包括 JSON 转义和重复 UUID 的独�
 | 2020-01-13 至 2020-01-19 Week | 单帧成功 | 19,995 | 101 |
 | 2020-01-01 至 2020-01-31 Month | 154 字节错误帧 | 65,454 + 894 | 332 + 4 = 336 |
 
-对每个成功的窗口，把 Unix socket 的整行拼接结果与同一日期窗的 `VaultQueries::calendar` 逐项比较，含顺序和重复项。两个月份的最后一帧分别有 162 和 4 行，测试确认终止后连接关闭。PTY 启动各月并用 `:view day`、`:view week`、`:view month` 往返。基线两个月均报错，Day 和 Week 能显示。候选两个月均显示完整月历网格和活动计数，Day 和 Week 正常。两种新旧混搭均完成 Day CLI 投影比对及 Day/Week PTY 渲染，2022 年 6 月 Month 保留基线错误。[实测日志，含二进制 SHA-256 和有序行摘要](evidence/live.log)
+对每个成功的窗口，把 Unix socket 的整行拼接结果与同一日期窗的 `VaultQueries::calendar` 逐项比较，含顺序和重复项。两个月份的最后一帧分别有 162 和 4 行，测试确认终止后连接关闭。PTY 启动各月并用 `:view day`、`:view week`、`:view month` 往返。基线两个月均报错，Day 和 Week 能显示。候选两个月均显示完整月历网格和活动计数，Day 和 Week 正常。两种新旧混搭均完成 Day CLI 投影比对及 Day/Week PTY 渲染，2022 年 6 月 Month 保留基线错误。[实测日志，含二进制 SHA-256 和有序行摘要](https://github.com/MCB-SMART-BOY/mcbtodo/blob/a839eff68a6ab2be8ecad1d21e32675549d347a5/benchmarks/calendar-month/evidence/live.log)
 
-- 2022 年 6 月 PTY。 [基线](evidence/baseline-2022-06-15-startup-month.screen) · [候选](evidence/candidate-2022-06-15-startup-month.screen)
-- 2020 年 1 月 PTY。 [基线](evidence/baseline-2020-01-15-startup-month.screen) · [候选](evidence/candidate-2020-01-15-startup-month.screen)
-- 2022 年 6 月交叉版本 PTY。 [旧 Daemon 与新 TUI](evidence/baseline-mixed-2022-06-15-startup-month.screen) · [新 Daemon 与旧 TUI](evidence/candidate-mixed-2022-06-15-startup-month.screen)
+- 2022 年 6 月 PTY。 [基线](https://github.com/MCB-SMART-BOY/mcbtodo/blob/a839eff68a6ab2be8ecad1d21e32675549d347a5/benchmarks/calendar-month/evidence/baseline-2022-06-15-startup-month.screen) · [候选](https://github.com/MCB-SMART-BOY/mcbtodo/blob/a839eff68a6ab2be8ecad1d21e32675549d347a5/benchmarks/calendar-month/evidence/candidate-2022-06-15-startup-month.screen)
+- 2020 年 1 月 PTY。 [基线](https://github.com/MCB-SMART-BOY/mcbtodo/blob/a839eff68a6ab2be8ecad1d21e32675549d347a5/benchmarks/calendar-month/evidence/baseline-2020-01-15-startup-month.screen) · [候选](https://github.com/MCB-SMART-BOY/mcbtodo/blob/a839eff68a6ab2be8ecad1d21e32675549d347a5/benchmarks/calendar-month/evidence/candidate-2020-01-15-startup-month.screen)
+- 2022 年 6 月交叉版本 PTY。 [旧 Daemon 与新 TUI](https://github.com/MCB-SMART-BOY/mcbtodo/blob/a839eff68a6ab2be8ecad1d21e32675549d347a5/benchmarks/calendar-month/evidence/baseline-mixed-2022-06-15-startup-month.screen) · [新 Daemon 与旧 TUI](https://github.com/MCB-SMART-BOY/mcbtodo/blob/a839eff68a6ab2be8ecad1d21e32675549d347a5/benchmarks/calendar-month/evidence/candidate-mixed-2022-06-15-startup-month.screen)
 
 本次运行的全套本地日志在 `target/item25-evidence/`，包括所有 Day/Week/Month 屏幕、Daemon stdout/stderr（此次两份均为空）、构建和测试输出。`delivery.txt` 记录完整候选 Git SHA 和干净工作树检查。验收测量帧和内容完整性。事项 15 的 Month 重绘耗时需要用联合候选重新采样。
 

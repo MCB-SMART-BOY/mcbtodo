@@ -1,33 +1,7 @@
 use super::super::planning::Panel;
 use super::*;
 use gpui_kit::component::input::Input;
-use mcbtodo_domain::{
-    Edit,
-    planning::{PlanRow, PlanStatus},
-};
-
-fn action_label(edit: &Edit) -> &'static str {
-    match edit {
-        Edit::Schedule {
-            replace: Some(_), ..
-        } => "移动",
-        Edit::Schedule { .. } => "新增时段",
-        Edit::Unschedule { .. } => "取消时段",
-        Edit::Rename { .. } => "改标题",
-        Edit::Due { .. } => "改截止",
-        Edit::Dependency { add: true, .. } => "添加前置",
-        Edit::Dependency { add: false, .. } => "解除前置",
-        _ => "变更",
-    }
-}
-
-fn changes(r: &PlanRow, undo: bool) -> (&str, &str) {
-    if undo && r.selected {
-        (&r.after, &r.before)
-    } else {
-        (&r.before, &r.after)
-    }
-}
+use mcbtodo_domain::planning::{PlanRow, PlanStatus};
 
 impl WorkspaceApp {
     fn plan_entry(&self, i: usize, cx: &mut Context<Self>) -> AnyElement {

@@ -23,6 +23,22 @@ struct Original {
     after: String,
 }
 
+// During restore the final path does not exist yet. Read the identity
+// (including the absence of one) from the staged Vault.
+pub(in crate::persistence) fn scope(root: &Path, identity: Option<&str>) -> String {
+    let mut digest = Sha256::new();
+    digest.update(root.as_os_str().as_encoded_bytes());
+    digest.update([0]);
+    if let Some(id) = identity {
+        digest.update(id);
+    }
+    hex::encode(digest.finalize())
+}
+
+fn valid_source(source: &str) -> bool {
+    matches!(source, "MCP" | "CLI" | "TUI" | "GUI")
+}
+
 fn hash(s: &str) -> String {
     hex::encode(Sha256::digest(s.as_bytes()))
 }
@@ -40,6 +56,119 @@ impl Record {
         ))?);
         Ok(preview)
     }
+}
+
+// A plan may legitimately refer to stale, excluded or deleted work. Validate
+// its internal constraints here. The next preview checks the live documents.
+#[cfg(unix)]
+impl Record {
+    fn validate_backup(&mut self, id: Id) -> Result<()> {
+        let plan = &mut self.plan;
+        ensure!(
+            plan.id == id && valid_source(&plan.source),
+            "invalid plan identity"
+        );
+        ensure!(
+            (1..=MAX_PLAN_ROWS).contains(&plan.rows.len()),
+            "invalid plan size"
+        );
+        ensure!(
+            (plan.status == PlanStatus::Applied) == !self.originals.is_empty(),
+            "plan status does not match its undo history"
+        );
+        let mut originals = BTreeSet::new();
+        for row in &mut plan.rows {
+            let (name, revision) = prepare::target(&mut row.edit)?;
+            let revision = revision.as_deref().context("missing plan revision")?;
+            ensure!(
+                *name == row.id.to_string() && daily_state::is_digest(revision),
+                "invalid plan target"
+            );
+            if row.selected
+                && let Some(original) = self.originals.get(&row.id)
+            {
+                daily_state::validate_preimage(
+                    row.id,
+                    &original.source,
+                    revision,
+                    &original.after,
+                )?;
+                originals.insert(row.id);
+            }
+            match &row.edit {
+                Edit::Dependency { prerequisite, .. } => {
+                    ensure!(
+                        *prerequisite == prerequisite.parse::<Id>()?.to_string(),
+                        "invalid dependency"
+                    );
+                }
+                Edit::Schedule {
+                    start,
+                    end,
+                    preview,
+                    ..
+                } => {
+                    ensure!(!preview, "preview in saved plan");
+                    mcbtodo_domain::edit::parse_block(start, end, self.timezone)
+                        .map_err(anyhow::Error::msg)?;
+                }
+                Edit::Rename { title, .. } => {
+                    ensure!(
+                        !title.trim().is_empty() && !title.chars().any(char::is_control),
+                        "invalid plan title"
+                    );
+                }
+                _ => {}
+            }
+        }
+        ensure!(
+            originals.len() == self.originals.len(),
+            "unrelated undo history in plan"
+        );
+        Ok(())
+    }
+}
+
+#[cfg(unix)]
+pub(in crate::persistence) fn export_plan(
+    id: Id,
+    modified: std::time::SystemTime,
+    raw: &str,
+) -> Result<String> {
+    let json = raw.splitn(3, '\n').nth(2).context("incomplete plan")?;
+    let mut record: Record = serde_json::from_str(json)?;
+    // Recompute both checksums and the list summary from the record itself.
+    ensure!(
+        catalogue::encode(&record, Some(record.plan.summary()))? == raw,
+        "damaged day plan"
+    );
+    record.validate_backup(id)?;
+    // Approval belongs to one live preview. Never transfer it to another device.
+    record.nonce = Id::nil();
+    record.plan.proof.clear();
+    Ok(serde_json::to_string(&(modified, record))?)
+}
+
+#[cfg(unix)]
+pub(in crate::persistence) fn import_plan(
+    id: Id,
+    raw: &str,
+) -> Result<(std::time::SystemTime, String)> {
+    let (modified, mut record): (std::time::SystemTime, Record) = serde_json::from_str(raw)?;
+    ensure!(
+        record.nonce.is_nil() && record.plan.proof.is_empty(),
+        "unexpected plan approval"
+    );
+    ensure!(
+        serde_json::to_string(&(modified, &record))? == raw,
+        "invalid plan encoding"
+    );
+    record.validate_backup(id)?;
+    record.nonce = Id::new_v4();
+    Ok((
+        modified,
+        catalogue::encode(&record, Some(record.plan.summary()))?,
+    ))
 }
 
 type Select = fn(&Vault, &str) -> Result<Id>;
@@ -74,7 +203,7 @@ impl VaultSession {
         let catalogue = Catalogue::open(self, &lock.root).map_err(WriteError::Storage)?;
         let (mut record, proof, save) = match &action {
             PlanRequest::Draft { source, edits } => {
-                if !matches!(source.as_str(), "MCP" | "CLI" | "TUI" | "GUI") {
+                if !valid_source(source) {
                     return Err(WriteError::InvalidDocument(anyhow!("Unknown plan source")));
                 }
                 let rows = edits
@@ -158,6 +287,7 @@ impl VaultSession {
         } else if save {
             catalogue.save(&record).map_err(WriteError::Storage)?;
         }
+        let mut receipt = None;
         let result = if publish {
             if !record.plan.issues.is_empty() || preview.candidates.is_empty() {
                 return Err(WriteError::InvalidDocument(anyhow!(
@@ -184,8 +314,11 @@ impl VaultSession {
             }
             stats.changes = record.plan.rows.iter().filter(|r| r.selected).count();
             stats.candidates = preview.candidates.len();
-            stats.graph_builds = usize::from(preview.graph.is_some());
-            stats.prepare_ns = ns(t);
+            if let Some(plan) = &preview.graph {
+                stats.topology(plan);
+                stats.graph_ns = preview.graph_ns;
+            }
+            stats.prepare_ns = ns(t).saturating_sub(stats.graph_ns);
             record.plan.proof.clear();
             record.plan.conflicts.clear();
             let commit = Commit {
@@ -193,13 +326,12 @@ impl VaultSession {
                 prior,
                 record,
             };
-            publication::publish(
+            receipt = publication::publish(
                 &lock,
                 &vault,
                 &preview.guards,
                 &preview.candidates,
-                &[],
-                Some(&commit),
+                publication::Operation::Day(&commit),
                 &mut stats,
             )?;
             self.record_batch(stats);
@@ -208,10 +340,11 @@ impl VaultSession {
             preview = Preview::default();
             record
         };
-        self.committed_with_graph(
+        self.committed_plan(
             &lock.root,
             preview.candidates.into_values().map(|c| (c.doc, c.parsed)),
-            preview.graph,
+            preview.graph.map(crate::session::PendingGraph::Edit),
+            receipt,
         );
         drop(vault);
         let observation = self.after_plan(&lock.root, timezone);

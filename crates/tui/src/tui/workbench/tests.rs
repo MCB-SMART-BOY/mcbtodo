@@ -81,6 +81,53 @@ fn press(panel: &mut Panel, code: KeyCode) -> Action {
     panel.key(code.into()).unwrap().unwrap()
 }
 
+#[cfg(target_os = "linux")]
+#[test]
+fn a_hidden_day_fetches_only_the_latest_calendar_when_the_board_closes() -> Result<()> {
+    use crate::tui::{calendar_tests::wait_for_calendar, session};
+    use mcbtodo_protocol::{Request, view_rows, wire};
+    use std::{os::unix::net::UnixListener, time::Duration};
+
+    let home = tempfile::tempdir()?;
+    let paths = WorkspacePaths::from_home(home.path().to_owned());
+    paths.initialize()?;
+    let day = board().date;
+    let mut state = State::new(day);
+    let (mut vault, _) =
+        session::open_workspace(&paths.vault_root(), chrono_tz::UTC, &mut state, &paths)?;
+    state.view = crate::tui::View::Day;
+    state.overlay = Overlay::Workbench(Box::new(Panel::new(board(), chrono_tz::UTC)));
+    assert!(!state.sync_calendar_demand(&mut vault));
+    assert!(!vault.has_pending_read());
+    state.refresh_external(&paths.vault_root(), &mut vault);
+    assert!(!state.sync_calendar_demand(&mut vault));
+    assert!(!vault.has_pending_read());
+
+    let listener = UnixListener::bind(paths.socket_path())?;
+    let peer = std::thread::spawn(move || -> Result<()> {
+        let (mut stream, _) = listener.accept()?;
+        stream.set_read_timeout(Some(Duration::from_secs(2)))?;
+        assert!(matches!(
+            wire::read::<Request>(&mut stream)?,
+            Request::Views { start, through, base: None, .. } if start == day && through == day
+        ));
+        let mut rows = board().timeline;
+        rows[0].title = "Edited while hidden".into();
+        wire::write_views(
+            &mut stream,
+            None,
+            Id::new_v4(),
+            view_rows(vec![], vec![], Some(rows)),
+        )?;
+        Ok(())
+    });
+    state.handle(KeyCode::Esc.into(), &vault);
+    wait_for_calendar(&mut state, &mut vault);
+    peer.join().unwrap()?;
+    assert!(screen(&state, &vault, 100, 16).contains("Edited while hidden"));
+    Ok(())
+}
+
 #[test]
 fn workbench_shortcuts_look_up_the_same_request_and_three_lanes_fit() {
     let mut state = State::new(board().date);

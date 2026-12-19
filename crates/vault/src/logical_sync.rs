@@ -392,7 +392,7 @@ fn build_plan<'a>(root: &Path, vault: &Vault, package: &'a Package) -> Result<Pl
         if !conflicts
             && problems.is_empty()
             && let Err(error) = Vault::load_documents(root, &overlay)
-                .and_then(|(docs, _)| docs.build(vault.timezone()))
+                .and_then(|(docs, _)| docs.build(vault.timezone(), vault.vault_id.clone()))
         {
             problems.push(format!("invalid projected Vault: {error:#}"));
         }

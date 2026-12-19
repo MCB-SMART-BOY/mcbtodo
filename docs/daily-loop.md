@@ -1,5 +1,7 @@
 # 从空库到下一项可执行工作
 
+本页说明 Markdown 路径的日常工作台。开发树的单根 SQLite 工作区见[常驻服务与日常命令](workspace-resident.md)和[空库示例](../examples/README.md)。
+
 用两项工作试一次完整流程。先写交付说明，写完才能提交复核。你会看到安排时间、设置截止日和解除阻塞分别改变了什么。
 
 ## 准备默认工作区
@@ -66,7 +68,7 @@ mcb inbox --ids
 | 情况 | 操作 |
 | --- | --- |
 | 同名、纯数字标题或脚本调用 | 用 UUID。新建时可用 `mcb add 标题 --ids` 直接取回编号。以连字符开头的标题放在 `--` 后 |
-| 想指定已有父任务 | 用 `mcb add 标题 --to 任务`。省略时首次创建“个人 / 日常”层级。日常命令操作 WorkUnit。原生 v2 WorkItem 另见[跨类型查询与编辑](workitem-query.md) |
+| 想指定已有父任务 | 用 `mcb add 标题 --to 任务`。省略时首次创建“个人 / 日常”层级。日常命令操作 WorkUnit。原生 WorkItem 另见[跨类型查询与编辑](workitem-query.md) |
 | 同一项有几段时间 | 用 `mcb move 工作 2026-12-18T14:30 15:30 --from 2026-12-18T09:30 --until 10:30`。旧起点唯一时可省略 `--until`。重合且起止完全相同的两段不能自动区分 |
 | 要取消时间或截止 | `mcb unschedule 工作` 移除一段，`mcb due 工作 --clear` 清除截止。用日期覆盖精确截止会丢掉原来的时分 |
 | 跨午夜或遇到夏令时重复小时 | 跨午夜写完整的结束日期和时间。重复小时用带偏移的 RFC 3339。编辑按工作区时区解释，客户端的 `--timezone` 只改变显示 |
@@ -85,7 +87,7 @@ mcb inbox --ids
 
 1. [应用测试](../crates/application/tests/daily_edit.rs)覆盖空库、多个消费者读回、分页重排、过期拒绝、预览后新增冲突和转入中断。按时间移动后再读整天和分页，避免按 UUID 或旧位置拼接结果。
 2. [打包验收](../xtask/src/smoke.rs)实际启动 CLI 与服务，核对空库创建、截止、排期、移动、完成、收件箱和重启后状态。另跑两个前置汇合的例子。先试排再提交，阻塞数保持 2。逐个完成后变为 1、0。另起空库反向批量提交三项，只报告批外的最终后继。参见[批量完成](done-batch.md)。
-3. [tmux 终端脚本](../crates/tui/smoke-daily.sh)及 [X11 窗口脚本](../gui/smoke-x11.sh)实际操作客户端。在预览期间从 CLI 改同一文档，确认被拒绝。桌面还验证一个工作两个时段，试移到另一块上会提示冲突，退回调整后能继续。完成后可跳入新解锁工作。分别按终端和桌面指南复跑。
+3. [tmux 终端脚本](https://github.com/MCB-SMART-BOY/mcbtodo/blob/a839eff68a6ab2be8ecad1d21e32675549d347a5/crates/tui/smoke-daily.sh)及 [X11 窗口脚本](https://github.com/MCB-SMART-BOY/mcbtodo/blob/a839eff68a6ab2be8ecad1d21e32675549d347a5/gui/smoke-x11.sh)实际操作客户端。在预览期间从 CLI 改同一文档，确认被拒绝。桌面还验证一个工作两个时段，试移到另一块上会提示冲突，退回调整后能继续。完成后可跳入新解锁工作。分别按终端和桌面指南复跑。
 4. 主工作区 `cargo xtask check` 通过 1027 项、忽略 14 项。关闭默认特性通过 970 项、忽略 5 项。独立 GUI 通过 8 项。几组测试有重叠。macOS ARM64、Windows x64、Linux x64 做了部分包跨目标编译检查，未实机运行。
 
 采用隔离工作区与构造数据。桌面验证为 Xvfb 上真实 GPUI 窗口和中文剪贴板输入，尚未验收原生 Wayland、输入法候选、休眠恢复和连续多日使用。终端编辑提交仍同步等待。多项联合移动、撤销、多人独占资源预约都在这次验收范围之外。见[工作台取舍](workspace-decisions.md)和[蓝图差距](blueprint-review.md)。

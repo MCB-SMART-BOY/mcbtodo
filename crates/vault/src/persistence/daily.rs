@@ -75,7 +75,11 @@ impl crate::VaultSession {
         let mut graph = None;
         let mut receipt = apply(&lock, &vault, decision, &mut changes, &mut graph)?;
         receipt.changed = !changes.is_empty();
-        self.committed_with_graph(&lock.root, changes, graph);
+        self.committed_with_graph(
+            &lock.root,
+            changes,
+            graph.map(crate::session::PendingGraph::Edit),
+        );
         drop(vault);
         Ok((receipt, self.after_plan(&lock.root, timezone)))
     }
@@ -111,7 +115,7 @@ fn apply(
     vault: &Vault,
     edit: DailyEdit,
     changes: &mut Changes,
-    graph: &mut Option<TaskGraph>,
+    graph: &mut Option<mcbtodo_domain::DependencyPlan>,
 ) -> Result<EditReceipt, WriteError> {
     let (id, token) = match &edit {
         DailyEdit::Capture(title) => {
@@ -163,6 +167,7 @@ fn apply(
         expected.status,
         WorkUnitStatus::Completed | WorkUnitStatus::Cancelled
     );
+    let mut exact = None;
     let (source, parsed) = match edit {
         DailyEdit::Undo { preview, proof, .. } => {
             let (text, prior) = history.read(&lock.root, id, rev)?;
@@ -208,9 +213,16 @@ fn apply(
             if id == prerequisite {
                 return Err(invalid("Work cannot depend on itself"));
             }
-            if expected.depends_on.contains(&prerequisite) == add {
+            if vault
+                .graph
+                .prerequisites(id)
+                .expect("known work")
+                .contains(&prerequisite)
+                == add
+            {
                 return Ok(result);
             }
+            exact = Some((prerequisite, add));
             if add {
                 expected.depends_on.push(prerequisite);
             } else {
@@ -288,25 +300,41 @@ fn apply(
     {
         return Err(invalid("Edit would change unrelated work data"));
     }
-    if expected.depends_on != doc.data.depends_on {
-        *graph = Some(
-            TaskGraph::build_with_dependencies(
-                vault.units.values().map(|u| &u.data),
-                id,
-                &expected.depends_on,
-            )
-            .map_err(|e| WriteError::InvalidDocument(e.into()))?,
-        );
-        for &dep in &expected.depends_on {
-            check_on_disk(&vault.units[&dep].path, dep, &vault.revisions[&dep])?;
+    if exact.is_some() || (reverting && expected.depends_on != doc.data.depends_on) {
+        let start = Instant::now();
+        let plan = match exact {
+            Some((prerequisite, add)) => vault.graph.plan_dependency(id, prerequisite, add),
+            None => vault
+                .graph
+                .plan_dependencies([(id, expected.depends_on.as_slice())]),
         }
+        .map_err(|e| WriteError::InvalidDocument(e.into()))?;
+        if !result.preview
+            && let Some(session) = &lock.session
+        {
+            session.record_topology(&plan, start.elapsed().as_nanos() as u64);
+        }
+        let start = Instant::now();
+        let reads = if lock.owns_dependencies(vault) {
+            for &(dep, _) in plan.added() {
+                check_on_disk(&vault.units[&dep].path, dep, &vault.revisions[&dep])?;
+            }
+            plan.added().len()
+        } else {
+            check_sources(vault, &expected.depends_on)?;
+            expected.depends_on.len()
+        };
+        if let Some(session) = &lock.session {
+            session.record_prerequisite_guards(reads, start.elapsed().as_nanos() as u64);
+        }
+        *graph = Some(plan);
     }
     if !result.preview {
         let next = Revision::from_source(source);
         if !reverting {
             history.save(&lock.root, id, rev, &next)?;
         }
-        let updated = replace(doc.path.clone(), id, rev, next)?;
+        let updated = lock.replace_recorded(doc.path.clone(), id, rev, next)?;
         if reverting {
             history.consume(&lock.root, id);
         }
@@ -458,12 +486,7 @@ fn insert(
     let project = work.project_id;
     let parent = work.parent_task_id;
     check_new_id(vault, id)?;
-    let unique: std::collections::BTreeSet<_> = work.depends_on.iter().copied().collect();
-    if unique.len() != work.depends_on.len()
-        || unique.iter().any(|id| !vault.units.contains_key(id))
-    {
-        return Err(invalid("Invalid prerequisites"));
-    }
+    let unique = check_new_prerequisites(vault, &work)?;
     let verify = || {
         for &target in unique.iter().chain(entry.iter()) {
             check_on_disk(

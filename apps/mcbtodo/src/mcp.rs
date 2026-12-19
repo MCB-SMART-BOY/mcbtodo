@@ -2,9 +2,11 @@
 
 mod daily;
 mod tools;
+#[cfg(unix)]
+mod workspace;
 
 use std::{
-    io::{self, BufRead, Read as _, Write},
+    io::{self, BufRead, BufWriter, Read as _, Write},
     path::Path,
     thread,
     time::{Duration, Instant},
@@ -23,6 +25,36 @@ const CLIENT_CAPABILITIES: &str = "io.modelcontextprotocol/clientCapabilities";
 const SERVER_INFO: &str = "io.modelcontextprotocol/serverInfo";
 const MAX_LINE_BYTES: usize = 64 * 1024;
 const MIN_TOOL_INTERVAL: Duration = Duration::from_millis(50);
+
+#[cfg(unix)]
+pub(crate) fn serve_workspace(
+    vault_path: &Path,
+    timezone: Tz,
+    paths: &WorkspacePaths,
+    allow_plan_decisions: bool,
+    scope: Option<mcbtodo_domain::Id>,
+    allow_work_changes: bool,
+) -> Result<()> {
+    let root = vault_path
+        .canonicalize()
+        .context("opening the MCP workspace")?;
+    let access = workspace::Access::connect(
+        &root,
+        paths,
+        allow_plan_decisions,
+        scope,
+        allow_work_changes,
+    )?;
+    Server {
+        session: Session::Fresh,
+        access: Access::Workspace(access),
+        root: &root,
+        timezone,
+        paths,
+        last_tool_call: None,
+    }
+    .serve(io::stdin().lock(), io::stdout().lock())
+}
 
 pub(crate) fn serve(
     vault_path: &Path,
@@ -52,39 +84,46 @@ fn serve_io(
     timezone: Tz,
     paths: &WorkspacePaths,
     allow_daily_writes: bool,
-    mut input: impl BufRead,
-    mut output: impl Write,
+    input: impl BufRead,
+    output: impl Write,
 ) -> Result<()> {
     let default_vault = daemon_client::owns_vault(paths, root)?;
     ensure!(
         !allow_daily_writes || default_vault,
         "--allow-daily-writes requires the Linux daemon's default Vault"
     );
-    let mut server = Server {
+    Server {
         session: Session::Fresh,
-        daily: default_vault.then_some(daily::Access { allow_daily_writes }),
+        access: Access::Markdown(default_vault.then_some(daily::Access { allow_daily_writes })),
         root,
         timezone,
         paths,
         last_tool_call: None,
-    };
-    let mut line = Vec::new();
-    loop {
-        line.clear();
-        let read = (&mut input)
-            .take((MAX_LINE_BYTES + 1) as u64)
-            .read_until(b'\n', &mut line)?;
-        if read == 0 {
-            return Ok(());
-        }
-        ensure!(
-            read <= MAX_LINE_BYTES,
-            "MCP message exceeds the stdio limit"
-        );
-        if let Some(response) = server.handle(&line) {
-            serde_json::to_writer(&mut output, &response)?;
-            output.write_all(b"\n")?;
-            output.flush()?;
+    }
+    .serve(input, output)
+}
+
+impl Server<'_> {
+    fn serve(mut self, mut input: impl BufRead, output: impl Write) -> Result<()> {
+        let mut output = BufWriter::new(output);
+        let mut line = Vec::new();
+        loop {
+            line.clear();
+            let read = (&mut input)
+                .take((MAX_LINE_BYTES + 1) as u64)
+                .read_until(b'\n', &mut line)?;
+            if read == 0 {
+                return Ok(());
+            }
+            ensure!(
+                read <= MAX_LINE_BYTES,
+                "MCP message exceeds the stdio limit"
+            );
+            if let Some(response) = self.handle(&line) {
+                serde_json::to_writer(&mut output, &response)?;
+                output.write_all(b"\n")?;
+                output.flush()?;
+            }
         }
     }
 }
@@ -99,14 +138,29 @@ enum Session {
 
 struct Server<'a> {
     session: Session,
-    daily: Option<daily::Access>,
+    access: Access,
     root: &'a Path,
     timezone: Tz,
     paths: &'a WorkspacePaths,
     last_tool_call: Option<Instant>,
 }
 
+enum Access {
+    Markdown(Option<daily::Access>),
+    #[cfg(unix)]
+    Workspace(workspace::Access),
+}
+
 impl Server<'_> {
+    // Re-check the selected Vault before a call can cross the daemon boundary.
+    // A local session must not gain access if the default path is retargeted.
+    fn check_vault(&self) -> Result<(), String> {
+        match daemon_client::owns_vault(self.paths, self.root) {
+            Ok(owned) if owned == matches!(self.access, Access::Markdown(Some(_))) => Ok(()),
+            _ => Err("Vault identity changed. Reopen the MCP connection.".into()),
+        }
+    }
+
     fn handle(&mut self, line: &[u8]) -> Option<Value> {
         let message = match serde_json::from_slice::<Value>(line) {
             Ok(message) => message,
@@ -206,42 +260,57 @@ impl Server<'_> {
                 if params.get("cursor").is_some() {
                     return rpc_error(id, -32602, "Invalid tools/list cursor");
                 }
-                let mut list = tools::list();
-                if let Some(access) = self.daily {
-                    list.extend(access.list());
-                }
+                let list = match &self.access {
+                    #[cfg(unix)]
+                    Access::Workspace(access) => access.list(),
+                    Access::Markdown(daily) => {
+                        let mut list = tools::list();
+                        if let Some(access) = daily {
+                            list.extend(access.list());
+                        }
+                        list
+                    }
+                };
                 json!({"tools": list})
             }
             "tools/call" => {
                 let Some(name) = params["name"].as_str() else {
                     return rpc_error(id, -32602, "Expected a tool name");
                 };
+                let empty = Map::new();
                 let arguments = match params.get("arguments") {
-                    Some(Value::Object(arguments)) => arguments.clone(),
-                    None => Map::new(),
+                    Some(Value::Object(arguments)) => arguments,
+                    None => &empty,
                     _ => return rpc_error(id, -32602, "Expected an object for tool arguments"),
                 };
-                let daily = self.daily.and_then(|access| access.named(name));
-                if let Some(last) = self.last_tool_call {
-                    thread::sleep(MIN_TOOL_INTERVAL.saturating_sub(last.elapsed()));
-                }
-                self.last_tool_call = Some(Instant::now());
-                let response = if let Some(tool) = daily {
-                    if !matches!(daemon_client::owns_vault(self.paths, self.root), Ok(true)) {
-                        Err("Vault identity changed. Reopen the MCP connection.".into())
-                    } else {
-                        tool.run(self.paths, arguments)
+                let response = match &self.access {
+                    #[cfg(unix)]
+                    Access::Workspace(access) => access.call(self, name, arguments),
+                    Access::Markdown(daily) => {
+                        if let Some(last) = self.last_tool_call {
+                            thread::sleep(MIN_TOOL_INTERVAL.saturating_sub(last.elapsed()));
+                        }
+                        self.last_tool_call = Some(Instant::now());
+                        if let Some(tool) = daily.and_then(|access| access.named(name)) {
+                            Some(
+                                self.check_vault()
+                                    .and_then(|()| tool.run(self.paths, arguments)),
+                            )
+                        } else {
+                            tools::Tool::named(name).map(|tool| tool.run(self, arguments))
+                        }
                     }
-                } else if let Some(tool) = tools::Tool::named(name) {
-                    tool.run(self.root, self.timezone, self.paths, &arguments)
-                } else {
+                };
+                let Some(response) = response else {
                     return rpc_error(id, -32602, "Unknown tool");
                 };
                 match response {
-                    Ok(data) => json!({
-                        "content": [{"type": "text", "text": data.to_string()}],
-                        "structuredContent": data
-                    }),
+                    Ok(data) => {
+                        let mut result =
+                            json!({"content": [{"type": "text", "text": data.to_string()}]});
+                        result["structuredContent"] = data;
+                        result
+                    }
                     Err(message) => json!({
                         "content": [{"type": "text", "text": message}], "isError": true
                     }),
@@ -268,7 +337,9 @@ fn server_info() -> Value {
 }
 
 fn rpc_result(id: &Value, result: Value) -> Value {
-    json!({"jsonrpc": "2.0", "id": id, "result": result})
+    let mut response = json!({"jsonrpc":"2.0","id":id});
+    response["result"] = result;
+    response
 }
 
 fn rpc_error(id: &Value, code: i32, message: &str) -> Value {

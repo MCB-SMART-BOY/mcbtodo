@@ -1,6 +1,6 @@
 {
   pkgs ? import <nixpkgs> { },
   src ? ../../..,
-  version ? "0.1.0-pre",
+  version ? (builtins.fromTOML (builtins.readFile (src + "/Cargo.toml"))).workspace.package.version,
 }:
 pkgs.callPackage ../package.nix { inherit src version; }

@@ -11,10 +11,12 @@ const PROJECT: &str = include_str!("../../../../tests/fixtures/vault/projects/ru
 const EVENT: &str = include_str!("../../../../tests/fixtures/vault/calendar/review.md");
 
 fn session(root: &Path) -> (Watcher, State, Workspace) {
-    let vault = Workspace::load(root, "Asia/Shanghai".parse().unwrap()).unwrap();
+    let paths = WorkspacePaths::from_home(root.to_owned());
     let mut state = State::new("2026-11-20".parse().unwrap());
+    let (vault, watcher) =
+        session::open_workspace(root, chrono_tz::Asia::Shanghai, &mut state, &paths).unwrap();
     state.switch(View::Outline, &vault);
-    (Watcher::new(root).unwrap(), state, vault)
+    (watcher.expect("local watch armed on open"), state, vault)
 }
 
 fn project(dir: &Path) -> PathBuf {
@@ -128,8 +130,9 @@ fn connected_session_shares_one_version_and_retries_a_failed_refresh() -> Result
         )?;
         Ok(())
     });
-    let mut vault = session::open_workspace(&root, chrono_tz::UTC, day, &paths)?;
     let mut state = State::new(day);
+    let (mut vault, watcher) = session::open_workspace(&root, chrono_tz::UTC, &mut state, &paths)?;
+    assert!(watcher.is_none(), "daemon owns the default Vault watcher");
     let screen = |state: &State, vault: &Workspace| calendar_tests::screen(state, vault, 80, 16);
     calendar_tests::wait_for_calendar(&mut state, &mut vault);
     assert!(!screen(&state, &vault).contains("error"));
@@ -193,7 +196,7 @@ fn connected_reload_reconciles_outline_focus_without_reading_the_local_vault() -
     });
 
     let mut state = State::new("2026-11-20".parse()?);
-    let mut vault = Workspace::open(&paths.vault_root(), chrono_tz::Asia::Shanghai, &paths)?;
+    let mut vault = Workspace::daemon(chrono_tz::Asia::Shanghai, paths.clone());
     state.view = View::Outline;
     assert_eq!(state.selected_document(&vault), Some(selected));
     assert!(!unavailable_root.exists());
@@ -267,6 +270,7 @@ fn outline_keeps_input_responsive_and_discards_a_reply_after_invalidation() -> R
                 Default::default(),
                 (vec![(2, refreshed)], vec![(1, selected)], vec![2]),
                 None,
+                vec![],
             )?,
         )?;
         Ok(())

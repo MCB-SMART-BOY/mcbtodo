@@ -6,16 +6,18 @@
 | --- | --- |
 | `/usr/bin/` | `mcb`、`mcbtodo`、`mcbtodo-daemon`、`mcbtodo-worker` |
 | `/usr/lib/systemd/user/` | `mcbtodo-daemon.service` |
-| `/usr/share/licenses/mcbtodo/` | 标签归档中的 Apache-2.0 许可 |
+| `/usr/share/licenses/mcbtodo/` | Apache-2.0 许可，0.3.0 起同时提供第三方声明 |
 
 ## Local checks
 
-从仓库根目录运行。静态检查需要 Arch 的 `makepkg`，只核对脚本语法与元数据。完整构建还需要 Cargo 和可获取的发布源码。
+从仓库根目录运行。静态检查需要 Arch 的 `makepkg`，核对脚本语法、元数据、一致的版本号和下载地址、SHA-256 格式。完整构建还需要 Cargo 和可获取的发布源码，此时 `makepkg` 对下载内容实际计算摘要。
 
 ```sh
-distro/aur/check.sh --static
-distro/aur/check.sh --build
+cargo xtask aur
+cargo xtask aur --build
 ```
+
+可用 `SRCDEST` 指向已核对的自制源码包目录，`PKGDEST` 和 `BUILDDIR` 分别指向检出之外的包输出与临时构建目录。这样可以在公开上传之前用完全相同的源码包演练构建。`mcbtodo-gui` 需从[完整源码](../../docs/gui-daily.md)另行构建。
 
 更新时先核对[发布记录](../README.md#release-status)，再修改 `pkgver` 和对应 `mcbtodo-<version>-source.tar.gz` 的 SHA-256。在本目录运行 `makepkg --printsrcinfo > .SRCINFO`，回到仓库根目录复查。核对同名包、安装路径、SPDX 标识和许可文件，再使用 `namcap` 检查实际产物。Arch 的 `pkgctl license check` 使用 Arch Linux Contributors 的 0BSD 模板，仓库配方和辅助文件沿用项目 Apache-2.0。
 

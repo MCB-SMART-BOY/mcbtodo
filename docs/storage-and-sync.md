@@ -2,9 +2,11 @@
 
 <a name="storage-recovery-and-sync-model"></a>
 
-先判断要恢复的对象。误改文档、批次中断、换设备和给另一份 Vault 传几条记录需要不同的工具。使用步骤见[迁移与恢复](migration.md)和[导出与交换](exchange.md)。下文说明 0.2.3 的持久化范围、冲突与恢复条件。
+先判断要恢复的对象。误改文档、批次中断、换设备和给另一份 Vault 传几条记录需要不同的工具。使用步骤见[迁移与恢复](migration.md)和[导出与交换](exchange.md)。工作区备份以开发版为准，已发布版本见 [0.2.3 的范围](release-0.2.md)。
 
 ## 数据放在哪里
+
+[单根 SQLite 工作区](workspace-root.md)可在空的默认路径或指定目录用 `mcb workspace init NAME` 建立，日常命令可连接[常驻服务](workspace-resident.md)。根中 `.mcb/` 包含声明、SQLite、WAL 和独立内容库。不要只复制主数据库。旧命令和旧备份在该边界停止。尚无新库的正式备份、还原和离线交换入口。下表仅适用于现有日常 Markdown 库。
 
 | 位置 | 保存的事实 | 维护时注意 |
 | --- | --- | --- |
@@ -12,7 +14,7 @@
 | Vault 内 `.mcbtodo-events.sqlite3` | 完成意图、已提交事件、设备来源及投递信息 | 与原库一起保留，包括可能需要的回滚日志。不要手工改日志模式 |
 | Vault 内 `.mcbtodo-vault.json` | 显式初始化的库身份 | 本地使用可以缺省。只读导出要求存在该文件 |
 | `~/.mcbtodo/state/` | `focus.sqlite3`、`workflow.sqlite3`、`workflows/revisions/`、`proposals/` | 定时状态、运行记录、审批、授权与发布版本不能从 Markdown 推回 |
-| 同一状态目录的 `day-plans/` 与 `daily-undo/` | 本机日计划、发布核对记录与单项撤回依据 | 可以跨服务重启使用。内置整机备份仅复制指定集合，不包含这两个目录 |
+| 同一状态目录的 `day-plans/` 与 `daily-undo/` | 日计划、发布核对记录与单项撤回依据 | 备份选取默认库下可验证的记录，恢复时按目标路径重新定位 |
 | `~/.config/mcbtodo/` | 主配置、Agent 策略、Codex 参数、键位和保存的视图 | 按配置文件分别处理，详见下方备份范围 |
 | `~/.mcbtodo/cache/parsed/` | 可重建的解析结果 | 内容可读，须按个人数据保管。校验密钥单独存放，详见[变化捕获](vault-capture.md) |
 
@@ -24,8 +26,8 @@
 
 | 出现中断的操作 | 持久化决定和恢复办法 |
 | --- | --- |
-| 一项 WorkUnit 完成 | 先登记意图，替换 Markdown 后确认事件。恢复对照修改前后的摘要，无法判定时保持冲突。[事件日志](../crates/storage-sqlite/src/completion_journal.rs)用结构检查区分旧格式与 v3 |
-| 多文档计划、`done --stdin` | [发布协议](../crates/vault/src/persistence/plan/publication.rs)同步候选和 `.mcbtodo-plan.pending` 决定后逐项替换。停止其他写入，在原库运行 `mcb vault recover-plan`。批量完成还要核对事件顺序、游标与已提交后缀。详见[批量完成](done-batch.md) |
+| 携带证据的专用单项完成 | [事件库](../crates/storage-sqlite/src/completion_journal.rs)登记意图，替换 Markdown 后确认事件。恢复对照修改前后的摘要，无法判定时保持冲突 |
+| 多文档计划、`done`、`done --stdin` | 共享[业务提交决议](vault-commit.md)。停止其他写入，在原库运行 `mcb vault recover-plan`。完成操作还核对事件库身份、顺序、游标与已提交后缀。详见[批量完成](done-batch.md) |
 | 日计划采纳或整批撤回 | [私有计划目录](../crates/vault/src/persistence/plan/day/catalogue.rs)记录正在发布的操作。先解决 Vault 未完成的发布，再按[计划指南](day-plans.md)核对计划状态。预览过期时重新审查 |
 | 原生 WorkItem 批改、移动 | [批次接口](../crates/vault/src/persistence/work_item_batch.rs)返回逐项状态。保留结果，重读已发布项后再决定余下操作。不要套用日计划的整批撤回语义 |
 | 旧文档迁移 | 使用本次迁移的事务 UUID 和 `migration-recover`，见下文。保留原件与暂存数据 |
@@ -44,7 +46,7 @@
 | 评估整库切换 | [`migration-preview --json`](../crates/vault/src/migration_preview.rs) 输出 `mcbtodo.work-item-migration-preview/v2` | 检查 `blocked`、`blockers`、周期模板、实例、历史目标和引用。用 `migration-rehearsal --json` 在隔离目录验证切换与回退 |
 | 审阅选定对象的真实转换 | [`reviewed-migration-preview --json`](../crates/vault/src/reviewed_migration_preview.rs) 输出 `mcbtodo.work-item-migration-preview/v1` | 保留完整报告和原始修订。实际转换会阻止无法保真的周期、未知字段和未解决的引用。报告版本与目标 `work-item/v2` 是两件事 |
 
-在停止写入的副本上先运行 `mcb --vault "$vault" vault coverage --json`，确认文件覆盖。需要设备状态时给演练传入同一次备份的 `--workspace-snapshot`，逐项核对未验证的存储。详见[Vault 演练](vault-standard.md)和[设备状态回归](../apps/mcbtodo/tests/workspace_rehearsal.rs)。
+在停止写入的副本上先运行 `mcb --vault "$vault" vault coverage --json`，确认文件覆盖。需要设备状态时给演练传入同一次备份的 `--workspace-snapshot`，逐项核对未验证的存储。详见[Markdown 转换演练](vault-markdown.md)和[设备状态回归](../apps/mcbtodo/tests/workspace_rehearsal.rs)。
 
 <a name="explicit-workitem-migration"></a>
 
@@ -59,9 +61,9 @@
 
 <a name="published-workflow-compatibility"></a>
 
-## 已发布工作流的兼容范围
+## 已发布工作流的加载检查
 
-[发布加载器](../crates/workflow/src/publication.rs)先验原始快照的 SHA-256，再检查编译语义与 Action 契约。`workflow-revision/v1` 使用原始内建动作，显式指定动作版本会用 v2 发布封装。这与[类型化 Workflow v2](../crates/application/src/workflow_v2.rs)的接口范围不同。
+[发布加载器](../crates/workflow/src/publication.rs)先验原始快照的 SHA-256，再检查编译语义与 Action 契约。当前实现用 `mcbtodo.workflow-revision/v1` 封装原始内建动作，用 `mcbtodo.workflow-revision/v2` 封装带显式版本的动作。快照标识、动作契约和[类型化 Workflow 接口](../crates/application/src/workflow_v2.rs)的演进分别判断。
 
 `task.create@2` 通过意图与回执核对单个逻辑创建操作。重启后新尝试须验证 Vault 中的证据，旧尝试不能继续推进运行。可从[历史运行夹具](../tests/fixtures/workflow-history/README.md)、[Action 契约](../tests/fixtures/workflow-action-registry/README.md)和[副作用回执](../tests/fixtures/workflow-effect-receipts/README.md)复查。
 
@@ -77,9 +79,17 @@
 
 [备份演练](migration.md#先做一次可恢复的备份)要求停 Daemon，把结果恢复到新目录。备份清单有明确边界，恢复成功也无法找回清单外的本地文件。
 
-- [内置备份](../apps/mcbtodo/src/backup.rs)复制默认 Vault、完成日志、主配置、存在的 `agents.toml`、专注和 Workflow 数据库、发布版本、默认库提案。还原前检查清单、数据库、发布内容与暂存库。
-- 默认根按规范路径精确匹配。根的符号链接别名保留默认绑定，恢复后得到实际目录。库内链接会被拒绝。显式外部 Vault 另行备份。见[备份回归](../apps/mcbtodo/src/backup_tests.rs)。
-- 还要单独考虑 `codex.toml`、`keymap.toml`、`saved-views.toml`、日计划与撤回历史。先完成待核对的发布。缓存、socket、锁、适配器程序和设备身份不会随备份复制。新环境需重新检查授权和提供方配置。
+| 去向 | 内容与原因 |
+| --- | --- |
+| 跟工作一起走 | 默认 Vault 的内容、附件、已有库身份、完成事件及原设备来源，默认库提案，专注与工作流数据库的独立快照，已发布版本、运行历史和产物。保留执行记录才能核对重试 |
+| 转换后恢复 | [日计划与撤回](../crates/vault/src/persistence/daily_state.rs)按最终规范路径重新定位。计划保留排序和原文，刷新确认凭据。包括列表最近 50 项以外的记录。单项撤回仍须匹配目标修改后的摘要。旧撤回格式仅按路径分库，无法证明同一路径从未换过库 |
+| 保留偏好 | `config.toml`、`keymap.toml`、`saved-views.toml`。带走查询定义，按当前时间、时区和库重新求值。主配置中的工作槽数也会保留，新机按需调整 |
+| 仅供审阅 | `agents.toml` 和 `codex.toml` 经过校验后保留字节，恢复到私有 `~/.mcbtodo/state/restore-review/`。再次备份时优先取当前同名配置，缺失时取审阅副本。恢复自动化不会激活这两个文件 |
+| 在设备上重新建立 | 工作流脚本授权在新备份与导入旧备份时都从副本清除。安装身份、缓存和密钥、锁、socket、最后视图不迁移。另行安装外部提供方、凭据和服务。显式外部库及其私有历史要另存 |
+
+[捕获与安装](../apps/mcbtodo/src/backup.rs)使用 `mcbtodo-backup-v2.json` 和 `data/`。清单核对目录与文件 SHA-256，无法防止同时替换清单和内容。检查[工作流快照](../crates/storage-sqlite/src/workspace_snapshot.rs)时还核对运行、调度、规则、所需发布版本和产物摘要。恢复先暂停工作流推进、触发器、提醒和桌面投递，保留日常读写及历史查询。见[回归场景](../apps/mcbtodo/src/backup_tests.rs)。
+
+默认根可以是指向独立目录的符号链接，恢复后得到实际目录。内容树内的符号链接以及默认库和配置、状态、缓存目录互相包含都会被拒绝。协作锁无法冻结外部编辑器。一个备份对应一份默认工作区，不能合并两台机器上分别产生的变化。
 
 <a name="manual-completion-import"></a>
 
@@ -103,7 +113,7 @@
 
 ## 只读投影快照
 
-[投影 v1](contracts/mcbtodo-projection-v1.md)只供只读消费者使用。导出要求显式库身份，遇到无法表达的记录会失败。选择路径见[Meros 集成](meros-integration.md)。历史设计、兼容性清单和长期协作方向保留在[原存储与同步记录](archive/storage-and-sync.md)。
+[投影契约](contracts/mcbtodo-projection-v1.md)只供只读消费者使用。导出要求显式库身份，遇到无法表达的记录会失败。选择路径见[Meros 集成](meros-integration.md)。历史设计、当时的加载清单和长期协作方向保留在[原存储与同步记录](archive/storage-and-sync.md)。
 
 <a name="complete-reads-and-migration-preview"></a><a name="planning-edits-and-publication"></a><a name="private-proposal-queue"></a><a name="workflow-runtime-stores"></a>
 

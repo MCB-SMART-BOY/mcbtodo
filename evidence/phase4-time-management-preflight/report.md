@@ -1,5 +1,7 @@
 # Orca #42 · mcbtodo Phase 4 时间管理源码预检
 
+> 此为历史记录，文中命令和原始文件对应[当时的目录](https://github.com/MCB-SMART-BOY/mcbtodo/tree/a839eff68a6ab2be8ecad1d21e32675549d347a5/evidence/phase4-time-management-preflight)。当前复测见[工程手册](../../docs/engineering.md)。
+
 审阅日期 2026-11-25。
 
 主审提交 `4564b3fcce355eda628cc8157779ef7463ba498f`（`Preview legacy WorkItem migration without changing the Vault`）。对照提交 `857c7993e28795c1f5d449c624d68e070dcc7355`（`refactor(daemon): extract workspace snapshot service`）。共同祖先为 `a429008d03c11e425aaf3b9b6039a5a93baa5244`。主审提交提供原生 WorkItem 估时和计划，Runtime 候选提供可注入时钟与独立 workspace watcher。两组源码分别构建和测试。
@@ -32,8 +34,8 @@
 
 ## 实测与复跑
 
-- 两份提交均运行了 [合成 v1 脚本](verify-v1.mjs)。它用真实 CLI、MCP stdio、PTY 审批、隔离 daemon IPC。实测覆盖 offset 拒绝、DST 丢失/折叠、跨午夜及半开终点、周期尾日和拒绝例外、活动期与日期/时刻截止、Busy/Free、审批重叠反例、已应用回执重复、legacy 评论/正文/依赖、WorkUnit Focus、直接/IPC Calendar 行相等。主审提交另测原生估时/计划设置与清除、stale revision、接受重叠和 v1 文档字节保留。Runtime 候选的负例使用 legacy Task，主审提交使用原生 WorkItem。
-- 主审提交的日历/周期/持久化、TUI、IPC、Focus 重启及日报、队列 fence、通用时钟与 SQLite 回滚通过。Runtime 候选的注入时钟/重启唯一性、watcher last-good、时钟迟到/重叠、SQLite 回滚通过。两个提交均实际验证了纽约 08:00 的春秋 DST 换算和 `RunOnce` 选择最近一次发生。验证范围为定向 Rust 测试和合成 CLI/IPC/MCP 流程。[定向测试日志](checks.log) · [08:00 时钟 fixture](check-clock.rs)
+- 两份提交均运行了 [合成 v1 脚本](https://github.com/MCB-SMART-BOY/mcbtodo/blob/a839eff68a6ab2be8ecad1d21e32675549d347a5/evidence/phase4-time-management-preflight/verify-v1.mjs)。它用真实 CLI、MCP stdio、PTY 审批、隔离 daemon IPC。实测覆盖 offset 拒绝、DST 丢失/折叠、跨午夜及半开终点、周期尾日和拒绝例外、活动期与日期/时刻截止、Busy/Free、审批重叠反例、已应用回执重复、legacy 评论/正文/依赖、WorkUnit Focus、直接/IPC Calendar 行相等。主审提交另测原生估时/计划设置与清除、stale revision、接受重叠和 v1 文档字节保留。Runtime 候选的负例使用 legacy Task，主审提交使用原生 WorkItem。
+- 主审提交的日历/周期/持久化、TUI、IPC、Focus 重启及日报、队列 fence、通用时钟与 SQLite 回滚通过。Runtime 候选的注入时钟/重启唯一性、watcher last-good、时钟迟到/重叠、SQLite 回滚通过。两个提交均实际验证了纽约 08:00 的春秋 DST 换算和 `RunOnce` 选择最近一次发生。验证范围为定向 Rust 测试和合成 CLI/IPC/MCP 流程。[定向测试日志](https://github.com/MCB-SMART-BOY/mcbtodo/blob/a839eff68a6ab2be8ecad1d21e32675549d347a5/evidence/phase4-time-management-preflight/checks.log) · [08:00 时钟 fixture](https://github.com/MCB-SMART-BOY/mcbtodo/blob/a839eff68a6ab2be8ecad1d21e32675549d347a5/evidence/phase4-time-management-preflight/check-clock.rs)
 - [候选验收样本](expected.md) 规定未来可复验的预期。`WorkSchedule`、独立块/例外、Availability、基础规划、入锁冲突复核、广义 Focus 和每日规划业务均待候选实现。
 
 从当前工作树根目录执行。需要 Rust/Cargo、Bun、util-linux `script`，以及 Cargo 依赖缓存。`CARGO_NET_OFFLINE=true` 用于本次缓存构建。日志里的 Rust 过滤命令在对应解包目录复跑。

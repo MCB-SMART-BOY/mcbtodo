@@ -1,5 +1,7 @@
 # 在桌面上安排和完成工作
 
+从源码打开单根 SQLite 时，用 `mcbtodo-gui --chat` 进入独立会话。`Ctrl+S` 切换范围，`Ctrl+P` 打开计划。建库、跨日、部分采纳和撤回见[工作台手册](workspace-desk.md)。设置 `MCB_SESSION` 可按独立 User 进入，输入 `/whoami` 核对范围。见 [Scope Shell](scope-shell.md)。下文其余功能针对 Markdown 工作区。
+
 Linux 桌面与 `mcb` 共用[默认工作区和 Daemon](daily-loop.md#准备默认工作区)。桌面程序在独立的 GPUI 工作区构建。使用最新 stable Rust，在仓库根目录运行。
 
 ```sh
@@ -40,7 +42,7 @@ cargo build --locked --manifest-path gui/Cargo.toml
 
 ![审阅计划窗口中三项改动选用两项，跳过修改第三项截止日](images/review-plan.png)
 
-两张图均取自 0.2.3 桌面预览的[隔离演练](../gui/check-plan.sh)，内容为脚本创建的示例数据。
+两张图均取自 0.2.3 桌面预览的[隔离演练](https://github.com/MCB-SMART-BOY/mcbtodo/blob/a839eff68a6ab2be8ecad1d21e32675549d347a5/gui/check-plan.sh)，内容为脚本创建的示例数据。
 
 | 要做什么 | 操作 |
 | --- | --- |
@@ -93,22 +95,11 @@ cargo build --locked --manifest-path gui/Cargo.toml
 
 ## Linux 窗口复测
 
-从源码根目录运行，需要 Xvfb、xdotool、ImageMagick 7，编辑类检查另需 xclip 和 jq。以下假定使用默认构建目录，若自定义过则把对应二进制目录加入 PATH。
+在源码根目录准备 Xvfb、xdotool、xclip、ImageMagick 7 的 `magick` 和可显示中文的字体，运行以下命令。
 
 ```sh
-cargo test --locked --manifest-path gui/Cargo.toml
-cargo clippy --locked --manifest-path gui/Cargo.toml --all-targets -- -D warnings
-PATH="$PWD/target/debug:$PWD/gui/target/debug:$PATH" bash gui/smoke-x11.sh
-PATH="$PWD/target/debug:$PWD/gui/target/debug:$PATH" bash gui/smoke-x11.sh --edit
-PATH="$PWD/target/debug:$PWD/gui/target/debug:$PATH" bash gui/smoke-x11.sh --resume
-PATH="$PWD/target/debug:$PWD/gui/target/debug:$PATH" bash gui/smoke-x11.sh --plan
+cargo xtask gui-check
+cargo xtask smoke gui
 ```
 
-[窗口脚本](../gui/smoke-x11.sh)启动独立 X 服务、临时 HOME 和 Daemon。默认窗口 1200 × 780。脚本检查像素差异和 CLI 状态，文字和选中位置仍要看打印目录下的截图。
-
-| 场景 | 核查内容和截图 |
-| --- | --- |
-| 浏览 | Rust OS 夹具中，从“实现 Sv39 页表映射”走到“实现地址转换”。比对键鼠打开的关系图、返回日程和逆序批量完成。`after-batch.png` 应显示两项完成，按 R 后一致 |
-| [编辑](../gui/check-edits.sh) | 中文粘贴、依赖、设与清截止、双时段调整、并发过期、解锁和转入。看 `conflict.png`、`stale.png`、`unlocked.png` |
-| [跨日](../gui/check-resume.sh) | 移动、取消、重启后撤回、改名、关系、重开、外部编辑和旧确认。看 `review.png`、`carry.png`、`undo.png`、`dependency.png`、`reblocked.png`、`stale-rename.png`、`stale-undo.png` 及 480 × 570 的 `narrow-review.png` |
-| [计划](../gui/check-plan.sh) | MCP 三行草稿调时、跳过截止、重启后撤回、桌面追加、并发改动和时间轴恢复。看 `agent-draft.png`、`narrow-confirm.png`、`conflict.png`、`partial.png`、`confirm.png`、`committed.png`、`restore.png`、`outdated.png` |
+[窗口驱动](../xtask/src/journeys/gui.rs)启动独立 X 服务、临时 HOME 和 Daemon，操作真实窗口，覆盖日常编辑、第二天整理和计划审阅。可用 `--gui-binary PATH` 指定已构建窗口程序，用 `--bin-dir DIR` 指定同版的四个工作区程序。窗口演练不覆盖原生 Wayland、真实输入法和连续多日使用。旧版逐项鼠标和截图记录见[原演练](https://github.com/MCB-SMART-BOY/mcbtodo/tree/a839eff68a6ab2be8ecad1d21e32675549d347a5/gui)。

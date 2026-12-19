@@ -7,6 +7,7 @@ mod plans;
 
 use super::edit::Form;
 use super::*;
+use crate::widgets::*;
 use gpui_kit::{
     Action, AnyElement, Div, ElementId, FontWeight, InteractiveElement, IntoElement,
     ParentElement as _, Render, Rgba, StatefulInteractiveElement, Styled as _, div, px, rgb,
@@ -14,47 +15,6 @@ use gpui_kit::{
 };
 use mcbtodo_domain::{CalendarKind, Occurrence, WorkSummary, WorkUnitStatus, time::Span};
 
-const BG: u32 = 0x1a1b26;
-const PANEL: u32 = 0x1e2130;
-const CARD: u32 = 0x25293c;
-const BORDER: u32 = 0x343950;
-const TEXT: u32 = 0xe5ebfc;
-const HOVER: u32 = 0x30354c;
-const WEEK: [&str; 7] = ["一", "二", "三", "四", "五", "六", "日"];
-
-fn row() -> Div {
-    div().flex().items_center().gap_2()
-}
-fn column() -> Div {
-    div().flex().flex_col().min_w_0().min_h_0()
-}
-fn title(label: impl Into<String>) -> Div {
-    div()
-        .font_weight(FontWeight::SEMIBOLD)
-        .text_size(px(19.))
-        .truncate()
-        .child(label.into())
-}
-fn mono(label: impl Into<String>) -> Div {
-    div()
-        .font_family("Maple Mono NF CN")
-        .text_size(px(13.))
-        .truncate()
-        .child(label.into())
-}
-fn chip(label: impl Into<String>, color: Rgba) -> Div {
-    let mut tint = color;
-    tint.a = 0.1;
-    div()
-        .flex_none()
-        .bg(tint)
-        .px_2()
-        .py_0p5()
-        .rounded_md()
-        .text_color(color)
-        .text_size(px(12.))
-        .child(label.into())
-}
 fn button(key: &'static str, label: &'static str, action: impl Action) -> gpui_kit::Stateful<Div> {
     row()
         .id(key)

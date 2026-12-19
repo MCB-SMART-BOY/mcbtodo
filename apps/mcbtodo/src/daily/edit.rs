@@ -1,5 +1,5 @@
-//! Daily edits use one daemon submission. Only a move needs a read first,
-//! to bind the user's selection to an exact span in an observed revision.
+//! Shared edit flags and Markdown commands. SQLite uses the same parser
+//! and binds resolved inputs to one cursor in the workspace client.
 use std::io::{self, Write};
 
 use chrono::NaiveDate;
@@ -30,7 +30,7 @@ pub(crate) enum Command {
         /// Work title. Quote multi-word titles.
         #[arg(value_parser = NonEmptyStringValueParser::new())]
         title: String,
-        /// Parent task UUID or unique title. Defaults to the personal task.
+        /// SQLite Scope UUID (defaults to the selected Scope or root) or Markdown parent task.
         #[arg(long, value_name = "TASK", value_parser = NonEmptyStringValueParser::new())]
         to: Option<String>,
         /// Require this work unit to finish first. Repeat for multiple prerequisites.
@@ -67,7 +67,7 @@ pub(crate) enum Command {
         #[command(flatten)]
         format: Format,
     },
-    /// Change the Markdown title while preserving notes, metadata and UUID.
+    /// Change the title while preserving UUID and other fields.
     Edit {
         #[command(flatten)]
         work: Existing,
@@ -89,14 +89,14 @@ pub(crate) enum Command {
     },
     /// Return completed or cancelled work to todo. Keep its history.
     Reopen(One),
-    /// Revert this work's latest single edit or completion. Keeps events and external effects.
+    /// Undo a SQLite completion by COMMIT UUID, or the latest Markdown edit by TARGET.
     Undo {
         #[command(flatten)]
         work: Existing,
-        /// Inspect the exact previous values without applying the change.
+        /// Markdown only. Inspect previous values without applying the change.
         #[arg(long)]
         preview: bool,
-        /// Require the undo proof from --preview --json together with --revision.
+        /// Markdown only. Require the undo proof from --preview --json with --revision.
         #[arg(long,requires="revision",conflicts_with="preview",value_parser=revision)]
         proof: Option<String>,
         #[command(flatten)]
@@ -108,12 +108,12 @@ pub(crate) enum Command {
     Undepend(Edge),
     /// Add a time block without changing the deadline.
     #[command(
-        after_help = "Example: mcb schedule Review 2026-12-18T09:00 10:00 --preview\nConflicts are warnings. Omit --preview to save even if a block overlaps."
+        after_help = "Example: mcb schedule Review 2026-12-18T09:00 10:00 --preview\nSQLite --preview prints a request for workspace apply. Use mcb plan draft to check SQLite time conflicts."
     )]
     Schedule(Block),
     /// Move one time block without changing the deadline or other blocks.
     #[command(
-        after_help = "Example: mcb move Review 2026-12-18T14:00 15:00 --from 2026-12-18T09:00 --until 10:30\nUse mcb show TARGET to find the original times. Include the offset for ambiguous hours.\nConflicts are warnings. Omit --preview to save even if a block overlaps."
+        after_help = "Example: mcb move Review 2026-12-18T14:00 15:00 --from 2026-12-18T09:00 --until 10:30\nUse mcb show TARGET to find the original times. Include the offset for ambiguous hours.\nSQLite --preview prints a request for workspace apply. Use mcb plan draft to check SQLite time conflicts."
     )]
     Move {
         #[command(flatten)]
@@ -137,27 +137,27 @@ pub(crate) enum Inbox {
 pub(crate) struct Existing {
     /// UUID or unique exact title.
     #[arg(value_parser = NonEmptyStringValueParser::new())]
-    target: String,
-    /// Require the document revision from show --json or inbox --json.
+    pub(super) target: String,
+    /// Require cursor.digest in SQLite or the Markdown revision from show --json or inbox --json.
     #[arg(long, value_name = "SHA256", value_parser = revision)]
-    revision: Option<String>,
+    pub(super) revision: Option<String>,
 }
 
 #[derive(Args)]
 pub(crate) struct One {
     #[command(flatten)]
-    work: Existing,
+    pub(super) work: Existing,
     #[command(flatten)]
-    format: Format,
+    pub(super) format: Format,
 }
 #[derive(Args)]
 pub(crate) struct Edge {
     #[command(flatten)]
-    work: Existing,
+    pub(super) work: Existing,
     #[arg(value_parser=NonEmptyStringValueParser::new())]
-    prerequisite: String,
+    pub(super) prerequisite: String,
     #[command(flatten)]
-    format: Format,
+    pub(super) format: Format,
 }
 impl Edge {
     fn intent(self, add: bool) -> (Edit, Format) {
@@ -176,18 +176,18 @@ impl Edge {
 #[derive(Args)]
 pub(crate) struct Block {
     #[command(flatten)]
-    work: Existing,
+    pub(super) work: Existing,
     /// Workspace local YYYY-MM-DDTHH:MM, quoted "YYYY-MM-DD HH:MM" or RFC3339.
     #[arg(value_parser = NonEmptyStringValueParser::new())]
-    start: String,
+    pub(super) start: String,
     /// Same as START, or HH:MM on the same local day.
     #[arg(value_parser = NonEmptyStringValueParser::new())]
-    end: String,
-    /// Show the proposed time and conflicts without saving.
+    pub(super) end: String,
+    /// Print a SQLite request or preview Markdown conflicts without saving.
     #[arg(long)]
-    preview: bool,
+    pub(super) preview: bool,
     #[command(flatten)]
-    format: Format,
+    pub(super) format: Format,
 }
 
 impl Block {

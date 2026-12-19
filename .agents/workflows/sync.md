@@ -1,101 +1,25 @@
-# Storage and Cross-Device Sync Workflow
+# 备份、换机与跨库交换
 
-Use this workflow when changing backup, event export, restore, device identity,
-merge behavior, or data ownership boundaries. Backup and cross-device sync have
-different contracts and must not be conflated.
+先选目标。按[存储边界](../../docs/storage-and-sync.md)标记每一类事实、恢复材料、设备私有数据和可再生投影。工作区备份、离线交换和裁决权移交分别验收。设备上的锁、套接字、凭据与缓存不进入逻辑交换。SQLite 可用于生成受检备份，复制一个运行中的库文件无法证明同步正确。
 
-## Data Classes
+## 现行备份与恢复
 
-- Markdown Vault is user-editable primary data.
-- SQLite is local derived and execution state where the owning feature defines
-  that authority.
-- Event Log contains logical facts only when identity, payload, and merge rules
-  are explicit.
-- Runtime files include sockets, locks, rollback journals, caches, and temporary
-  files. They are excluded from logical synchronization.
+按[恢复指南](../../docs/migration.md)用独立的临时 HOME 分别捕获、试恢复和正式安装。再从新设备备份到第三处，检查以下反例。
 
-A backup may include a validated SQLite snapshot and recovery material. Direct
-SQLite file copying is not a cross-device synchronization protocol.
+- 检查完整清单、权限、所有者、锁、私有暂存、链接与路径越界。发布前拒绝无效或超限的 Agent 策略、无效偏好和损坏提案。逐字节保留通过验证的策略与文件，核对产物摘要。设备脚本许可只在隔离副本上清理。
+- 在一次发布中途捕获完成事件，核对允许的写前和写后两种文档摘要。需要恢复 SQLite 热日志时先检查超级日志引用，只在一次性副本中打开。验证阶段不得给待发布内容加锁或改写字节。
+- 默认备份排除外部绑定。拒绝把旧绝对路径悄悄绑定到新设备。显式转换仅处理可证明对应默认库的记录，检查跨 HOME 重试不重复修改。日常历史绑定最终路径，陈旧保护仍有效，计划需重新预览。
+- 检查发布前中断、清理、同路径重试、待执行任务能否取回发布修订。恢复后设备设置保持未激活，自动化暂停。人工复核、停服、显式恢复再启动。历史来源保留，新事件使用新设备身份。
 
-## Event Identity
+## 现行离线交换
 
-A cross-device event model must include a globally unique `event_id`,
-`origin_device_id`, `event_type`, `entity_id`, payload, `created_at`,
-`observed_revision`, and `idempotency_key`. The local SQLite sequence remains a
-local cursor only. A timestamp cannot be the sole identity, ordering, or conflict
-winner.
+依据[交换命令](../../docs/exchange.md)分别验证完成历史和 WorkItem 包。覆盖相应的备份、Vault 测试和 `cargo xtask smoke daily`。说明哪些调用真正经过轮询器与恢复逻辑。
 
-For local export, `vault completion-events --after` exposes the journal's
-bounded exclusive sequence cursor, pre-completion document digest, and
-original event payload. Test cursor resume, repeated event identity, observed
-revision fidelity, and backward compatibility of the bare JSON Lines format.
-Keep cursor scope local and leave unavailable origin metadata absent. Generate
-the installation UUID once per home in private state. Capture it alongside
-the pending completion, including for an explicit external Vault. Verify
-concurrent first use, stable attribution after crash recovery, rejection of old
-journals and byte preservation during staged validation. Exclude
-the installation identity file from backups. Verify that restore preserves
-historical origins and attributes new completions to the restored home.
+- 对 `vault completion-events --after` 检查排他游标、分页、重复读取、原始载荷和观察修订。`sequence` 只在本地日志有效。`--logical` 要求提供游标，信封排除本地顺序，同一事件跨 HOME 导出的 `event_id` 与 `idempotency_key` 保持原 UUID。未知来源不得虚构。时间戳不能替代身份、因果关系或冲突处理。
+- 安装 UUID 并发首次使用只生成一次，显式外部库也要在待发布记录里固定来源。排除安装身份文件，重启后保持原事件归因。测试不支持的日志格式被拒绝，验证不会改写日志字节。
+- `vault import-completion-events` 逐条处理可信输入。核对同键相同与冲突内容、旧修订、半途失败、未知来源、证据引用与接收端分配的本地顺序。导入事件不得触发工作流，紧随其后的本地事件仍应投递。
+- WorkItem 包有确定编码和大小限制。显式选择工作及完整父项、前置集合。按 UUID 在目标库查项目和路径。只读预览后绑定确认摘要，在写锁内重新规划并校验整体结果。核对目录交换前、交换后根目录同步前中断，重启后重试。拒绝时原字节不变，备份应处理遗留暂存目录。
 
-`vault completion-events --after 0 --logical` exports the versioned completion
-envelope through the same page query. Keep `sequence` outside the envelope and
-preserve the original event UUID as `event_id` and `idempotency_key`. Confirm
-that exporting the same event from another home produces the same envelope
-and that omitting `--after` is rejected in logical mode. Audit schema changes
-against the documented v1 fields and both existing output shapes.
+## 新标准下的跨库设计
 
-`vault import-completion-events` processes trusted logical JSON Lines in order
-and uses the same per-record intent and recovery path as local completion.
-Preserve the imported UUID, origin and observed revision. The receiving
-journal assigns the sequence. Test identical and conflicting duplicates,
-stale revision, partial import, both pending digests, and unknown origin.
-Import preserves existing evidence references and does not deliver Workflow
-triggers. Test the production poller with an imported event followed by a
-matching local completion. Reject journal versions 1 and 2. Preserve
-the delivery eligibility of current records. Device identity and
-key management must be explicit before claiming a sync protocol.
-
-## Backup and Restore Validation
-
-Capture and restore must validate all staged files before publication. Validate
-agent policy bytes before accepting them and preserve the validated bytes exactly.
-Keep ownership, mode, no-follow regular-file, private staging, lock, and path
-checks in the backup adapter.
-
-Validate completion events through a private staged Vault. If a hot SQLite
-journal is present, recover only in an isolated disposable copy. Reject unsafe
-super-journal references before SQLite opens the staged journal. Validation must
-not create a lock or mutate staged bytes. Accept both valid pending Markdown
-digests when the event contract permits them.
-
-Proposal capture uses the current single schema and fails closed on invalid
-records. Historical unreleased absolute-path records must not be silently
-published. If a migration is intentionally supported, convert only an exact
-canonical default binding, leave the source untouched, and test cross-home
-idempotency. External bindings are excluded from default-only backup.
-
-## Offline WorkItem packages
-
-Keep the versioned package deterministic and bounded. Require explicit native
-WorkItem selection with its complete parent and prerequisite set. Resolve
-Projects by UUID and paths on the recipient. Keep preview read-only, require
-its confirmation digest, then rebuild the plan under the canonical writer
-lock. Validate the projected Vault and publish the WorkItem directory in one
-filesystem operation. Test process interruption before exchange and after
-exchange but before root sync, plus restart and retry in each case.
-
-For every new object family, define identity, common base, reference closure,
-publication scope and recovery before adding it to the exchange version.
-Revalidate deterministic encoding, review binding, conflict reporting,
-absence of runtime files in the package, and byte preservation on rejected
-batches. Preserve backup coverage for inactive staging directories.
-
-## Verification
-
-Cover byte-exact backup round trips, malformed events, oversized or malformed
-policy, hot-journal recovery, unsafe journal rejection, pending digest variants,
-proposal validation, default binding conversion, external binding exclusion,
-restore failure cleanup, and repeat capture/restore. Run the focused backup and
-Vault tests, `cargo xtask check`, and the example Vault validation. For offline
-WorkItem exchange, rerun the [Phase 8 acceptance](../../evidence/phase8-logical-sync/report.md).
-Mark unverified object families, transports, and conflict resolution as planned.
+按照[格式与 Scope 标准](../../docs/vault-standard.md)逐项评审。每个对象族都要给出身份、共同基线、引用闭包、披露范围、写入者切换点和恢复依据。整库移交、历史恢复、独立复制和挂载分别验证。现有手动交换无法证明远端身份、自动合并或多机写入安全。尚未实现的传输、设备授权和冲突策略保留为待验证目标。

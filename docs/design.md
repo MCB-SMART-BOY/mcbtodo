@@ -1,9 +1,6 @@
 # Rust AI-Native Productivity Workspace
 
-> 产品设计与技术架构规范 v2.0（全新整合版）  
-> 日期：2026-11-20  
-> 状态：产品目标与设计约束。本文中的“应当”“建议”“目标”不代表功能已经实现；现状以 `docs/architecture.md`、`docs/architecture-assessment.md`、`README.md` 和源码为准。  
-> 项目名称：`mcbtodo`。
+> mcbtodo 产品目标与设计约束。初稿写于 2026-11-20，2026-12-19 按 [Vault 与 Scope 标准](vault-standard.md)修订。当前可操作的行为见[用户指南](../README.md)，实现与验证范围见[架构](architecture.md)和[验收记录](architecture-assessment.md)。
 
 ---
 
@@ -11,11 +8,13 @@
 
 2026-12-18 的[蓝图核对](blueprint-review.md)按首发、日常工作台和协作扩展分别评估。开发树已开始[桌面预览](gui-daily.md)，GUI 仍可单独构建。以用户能在不同入口选中同一工作、理解依赖、看到操作结果并找回原时段为优先验收路径。
 
-2026-12-18 当前实现按图服务实例创建一个 [Meros Runtime 分区](meros-runtime.md)。每个分区串行执行，独立库并行。应用库提供有界异步提交，多个消费者可共享同一份已提交结果。Daemon 对同版本同窗口的组合视图可合并在途请求，工作流动作和定期核对仍同步等待。监听与写前核对由 Vault 管理，[默认允许外部编辑](vault-capture.md)，[日常命令](recovery-daily.md)通过同一个常驻服务执行四个只读查询及[完成提交与批量查询](complete-pipelines.md)。重启按当前文件内容校验解析缓存，持久化格式可随解析语义演进。后续写入与稳定编号见[交互提案](cli-review.md)。后续可按输入版本分配只读计算并由单个写入者校验提交。多机协作还需要持久化操作标识、去重、权限、任期和断线追赶。详见[持久化与恢复](vault-plans.md)。
+开发树按图服务实例创建一个 [Meros Runtime 分区](meros-runtime.md)。每个分区串行执行，独立库并行。应用库提供有界异步提交，多个消费者可共享同一份已提交结果。Daemon 对同版本同窗口的组合视图可合并在途请求，工作流动作和定期核对仍同步等待。监听与写前核对由 Vault 管理，[默认允许外部编辑](vault-capture.md)，[日常命令](recovery-daily.md)通过同一个常驻服务执行四个只读查询及[完成提交与批量查询](complete-pipelines.md)。重启按当前文件内容校验解析缓存，持久化格式可随解析语义演进。[交互提案](cli-review.md)区分已提供的写入与待验证的稳定短号。[持久化与恢复](vault-plans.md)记录现有文件发布的边界。
 
-本文同时保留产品目标和架构决策。除明确标为“当前实现”的段落外，交互示意、候选方案、示例 schema、验收要求和里程碑都属于目标或设计建议，不应视为现有 CLI/TUI/API 契约。Cargo package、二进制及源码目录的实际命名见[命名规范](naming.md)；当前 workspace 结构及架构差距见[架构说明](architecture.md)和[架构验收评估](architecture-assessment.md)。
+交互示意、技术选型、用例和里程碑保留原有产品目标。当前 Cargo 包、二进制及源码目录见[命名规范](naming.md)。
 
-这不是“用 Rust 再做一款滴答清单”，而是 **Local-first、Markdown-first、Terminal-first、Helix-inspired、Graph-based、AI-native 的个人工作管理与自动化运行时**。
+mcbtodo 要成为 **Local-first、Markdown-first、Terminal-first、Helix-inspired、Graph-based、AI-native 的个人工作管理与自动化运行时**。
+
+**阅读本文时先分清三层。** [Vault 与 Scope 标准](vault-standard.md)确定了产品语义。[数据库、crate 与提交协议](vault-architecture.md)是实施提案。现有命令仍以 [Markdown 布局](vault-markdown.md)工作，第 7 节保留这些文件作为现状与迁移样例。下文既有用例中的 Task、WorkUnit 描述成果和可执行工作两种角色，目标模型统一用 WorkItem 表达。
 
 **不变约束**：
 
@@ -23,18 +22,19 @@
 2. 目标是默认打开**日历首页**，以月历为主；周历、日程、Outline、Graph、Timeline、Workflow、Focus、Reports 都是同一业务模型的投影。当前各视图和首页偏好支持程度见架构验收评估。
 3. TUI 模仿 Helix 的模态交互和 selection-first 哲学，包括 Space Mode 可视化菜单、模糊 Picker、`:` 命令、选择后操作、可自定义键位与底部状态栏。
 4. TUI 是临时客户端，Daemon 静默常驻；关闭终端不影响提醒、计时和可授权的计划执行。
-5. 项目、任务、原子工作单元和说明文档以 Markdown/YAML 为用户可编辑的事实；执行队列、计时、审批、审计等事务性状态以 SQLite 为权威。**“Markdown-first”不等于“只用 Markdown”。**
+5. Markdown-first 让人能直接读写说明。工作、时间、归属、依赖、审批和执行事实有各自的结构化记录。阅读一份说明无需先读 UUID 或 YAML。已发布的脚本和证据绑定确切内容修订。
 6. 同时存在 Task Graph（工作依赖）与 Workflow Graph（可执行逻辑），不混为一种图；执行证据 Evidence 将两者关联。
-7. 目标是由共享 Command/Query API 承载相同业务场景的规则；TUI/CLI/MCP 尽量共用，但不要求命令集合或交互步骤完全一致。MCP 写操作必须经过人工审批，TUI 可复用已加载快照，CLI 可保留格式解析等传输职责。当前共享边界和验收缺口详见架构与架构验收评估。AI 不能通过任意 Shell 或 SQL 越过权限与校验。
+7. CLI、TUI、GUI、MCP 共用业务规则，各自决定交互。TUI 可复用已加载快照，CLI 负责格式与管道。人和 Agent 都可以作为 User 独立行动。执行者、提案者和验收者是参与具体操作的角色。单根 MCP 默认可以查询和起草，直接写工作与决策计划分别取决于连接时的[明确委托](mcp-daily.md#单项委托)。工具参数不能自行扩大权限。具体边界见[主体与范围](mcbtodo-design-principles.md)。
 8. 脚本、定时计划和 AI 修改采用版本固定、权限声明、独立授权、执行隔离、结果留痕、失败恢复。
 9. 单用户、单机、单活动 Vault、单写入 Daemon 加独立本机执行 Worker 为默认首发架构边界；Daemon 可显式配置有限的本机 Worker 并发。分布式 Worker 集群、多设备同步和团队协作延后。
 10. 从第一迭代起写集成测试、属性测试和崩溃恢复测试，UI 不先于核心语义。
 
 **最重要的对象边界**：
 
-- `Project`：长期目标；可拥有活动日期区间、任务和里程碑。
-- `Task`：可交付结果；可含若干可执行工作单元。
-- `WorkUnit`：可计时、可验收的最小管理单元，不等于瞬时事件。
+- `Vault` 是根 Scope。一个普通 Scope 可以嵌套，也可以收录归属在其他地方的工作。
+- `Project` 是具有项目资料的 Scope，可以承载长期目标、活动日期区间、期限和里程碑。
+- `WorkItem` 既可表达交付结果，也可表达可计时、可验收的一步工作。
+- 说明、脚本、附件等资源有独立身份。一项工作可以没有文档，一份说明也可以服务于多个 Scope 和工作项。
 - `CalendarEvent`：日历活动；可能全天、跨日，也可能精确到分钟。
 - `TimeBlock`：打算投入某项工作的时间安排。
 - `TimeSession`：实际工作会话（已发生的时间记录）。
@@ -76,42 +76,41 @@ Inbox、项目、任务、工作单元、日期/时间区间、截止日期、�
 ### 2.1 关系
 
 ```text
-Workspace / Vault
-  ├─ Inbox entries
-  ├─ Project ── Task ── WorkUnit
-  │             │           ├── WorkUnitDependency (DAG)
-  │             │           ├── AcceptanceRule
-  │             │           ├── Planned TimeBlock(s)
-  │             │           ├── Actual TimeSession(s)
-  │             │           └── Evidence reference(s)
-  │             └── Milestone / Deadline
-  ├─ CalendarEvent / Recurrence
-  ├─ WorkflowDefinition ── WorkflowRevision ── WorkflowRun
-  │                              ├── Script snapshot
-  │                              ├── NodeRun / Artifact
-  │                              └── Approval / ScheduleTrigger
-  └─ Audit / Policy / Configuration
+归属示例
+Vault（根 Scope）
+  ├─ 收件箱条目
+  ├─ Rust OS（有项目资料的 Scope）
+  │   ├─ 内存管理（嵌套 Scope）
+  │   │   ├─ 实现映射（WorkItem A）
+  │   │   └─ 回归测试（WorkItem B）
+  │   └─ 页表说明（资源 R）
+  └─ 本周复核（Scope C）
+
+独立声明
+C 收录 A、B          移出 C 时，A、B 仍归属内存管理
+B 依赖 A             仅此声明影响这两项工作的先后
+R 说明 A、B          变更文件名不改变关联
 ```
 
-`Task` 的包含树表达“属于哪个交付物”；`WorkUnitDependency` 的 DAG 表达“谁必须先完成”；`WorkflowGraph` 表达“哪些机器步骤、分支与等待应当被执行”。这些结构不互相替代。
+归属树要求单父和无环。集合可以重叠和相互收录。工作分解表达交付物与步骤的关系，硬前置形成 DAG。日历活动和重复规则、验收条件、计划时段、实际工时、里程碑和期限独立记录。WorkflowDefinition 发布为固定 WorkflowRevision，运行时关联脚本快照、审批、触发、步骤、产物和证据。策略和审计记录各自的决策依据。
 
 ### 2.2 关键字段
 
-- Vault 业务对象使用与路径无关的 UUID，删除后的 ID 不复用。
+- 业务对象和关系使用独立的 UUID，移动或独立迁出保留身份，删除后不复用。新建独立分叉时重映射身份。
 - `title`、`description`、`tags`、`priority`、`status`、`revision`。
 - `estimate`：预计工作量，不意味着已经占用日历时间。
 - `acceptance`：可核验的验收条件；自动化证据要按规则关联。
-- `dependencies`：稳定 WorkUnit ID 列表。
+- 依赖以具名角色指向双方的业务身份。直接前置列表是查询结果。
 - `temporal`：不同时间语义明确分离，详见第 3 节。
 - `origin` / `actor` / `causation_id`：支持审计、Agent 调用和事件回环检测。
 
 ### 2.3 不可违反的不变量
 
-1. 同一 Vault 内业务对象 ID 唯一；路径重命名不改变对象身份。
-2. WorkUnit 依赖图必须无环；不允许引用不存在的前置工作单元。
+1. 根无父。每个非根业务对象有一个管理归属。收录、目录位置和可见性都不自动授予写权限。
+2. 工作硬前置只能连到同一提交域内可验证的工作，更新后全图无环。跨独立根时可引用固定证据。失联或无权查看不能推断前置已完成。
 3. “被阻塞”是根据未满足依赖计算出的就绪属性，不应成为与人工 `status` 冲突的第二份真相。
 4. TimeSession 不得因重复 `pause/stop` 请求而重复累计。
-5. 每个 WorkUnit 可以有多个 TimeBlock 和 TimeSession；不能以一个 `start_at/end_at` 同时表示计划和事实。
+5. 每个 WorkItem 可以有多个 TimeBlock 和 TimeSession，分别记录计划与事实。
 6. 任务完成并不由脚本退出码自动推出；必须满足验收规则或明确由人确认。
 7. 已发布 WorkflowRevision 及其脚本内容不可原地更改。
 8. 修改需校验版本、权限与业务约束；过期 AI 提案不得静默覆盖新数据。
@@ -141,7 +140,7 @@ Workspace / Vault
 - `ZonedDateTime`：当地时间 + IANA 时区 + 可解析 UTC 瞬时；保存原始时区意图。涉及时区歧义时必须明确策略。
 - `DateTimeSpan`：两个真实时刻定义的区间，内部左闭右开；可跨日/跨月。
 - `Deadline`：`Date` 或 `DateTime`，语义是期限，不是 busy 占位。
-- 重复规则与发生实体分离，按有界查询窗口展开。日历规则锚定事件模板的当地开始日期。定时事件保持模板时区的本地开始时刻及实际经过时长，锚定实例保留显式偏移，后续实例按声明的 DST gap/fold 策略生成。任务规则保存在 Task 模板，发生日期通过显式物化成为独立 Task Markdown 实例。实例 UUID 由模板 UUID 与发生日期稳定派生，实例状态与模板分开持久化。
+- 重复规则与发生实体分离，按有界查询窗口展开。日历规则锚定事件模板的当地开始日期。定时事件保持模板时区的本地开始时刻及实际经过时长，锚定实例保留显式偏移，后续实例按声明的 DST gap/fold 策略生成。现有 Task 模板按发生日期显式产生独立 Task 文件，实例 UUID 由模板 UUID 与发生日期稳定派生。切换后保留模板、发生日期和已有实例身份，分别保存模板与实例状态。
 - `Duration`：工作量或实际耗时；不与日历日期/时间戳混用。
 
 建议研究 RFC 5545（iCalendar）中的 DATE、DATE-TIME、RRULE 和非包含式 DTEND 语义，导入/导出时正确转换。
@@ -302,7 +301,7 @@ Space、Picker、Confirm 是覆盖模式，退出后还原原来的 Normal/Selec
 | `v` | 切换扩展选择模式 | 日期区间/多节点/多任务 |
 | `x` | 选择当前行或节点 | 类似 Helix select-line 的对象对应 |
 | `i` | 快速编辑字段 | 仅小文本与简单属性 |
-| `e` | `$EDITOR` 打开源文件 | WorkUnit Markdown 或脚本 |
+| `e` | `$EDITOR` 打开关联资源 | 有多个资源时先选，尚无文档时允许创建 |
 | `o/O` | 新建同级或前置对象 | 上下文决定具体对象类型，预览归属 |
 | `/` | 当前视图过滤搜索 | `n/N` 下一项/上一项 |
 | `:` | Command 模式 | 带补全和日志 |
@@ -369,17 +368,13 @@ Space
 
 ### 6.1 任务与工作单元
 
-`Project` 代表长期目标；`Task` 表达具体成果；`WorkUnit` 表达可独立行动且可验收的最小管理单元。将“阅读规范”“编写实现”“跑测试”拆为不同 WorkUnit，而“开始”“暂停”“完成”是 DomainEvent，不是 WorkUnit。
+为长期项目所在的 Scope 添加项目资料。直接把“阅读规范”“编写实现”“跑测试”作为 WorkItem，也可以用一项工作描述总成果并关联这些步骤。“开始”“暂停”“完成”记录为 DomainEvent。管理归属、工作拆分和依赖顺序应能分别调整。
 
-每个 WorkUnit 最好具有：目标、验收标准、预计工作量、可选的计划时间块、可选截止日期、依赖、状态、证据引用。
+按需为 WorkItem 补充目标、验收标准、预计工作量、计划时间块、截止日期、依赖、状态和证据引用。
 
 ### 6.2 状态模型
 
-`TaskStatus = Todo | InProgress | WaitingReview | Completed | Cancelled | Archived`（具体枚举需规范化）。
-
-`WorkUnitStatus = Todo | InProgress | WaitingReview | Completed | Cancelled`；依赖阻塞 `Blocked` 作为派生 `readiness` 属性，不与持久化 Status 混同。
-
-计时器另有状态机 `Idle | Running | Paused | NeedsReview`，不可混入 TaskStatus。
+原设想的成果与步骤都需要 `Todo | InProgress | WaitingReview | Completed | Cancelled`，成果还需要归档。切换到 WorkItem 时要能保留这些语义和历史，具体状态枚举由领域设计验证。阻塞由前置关系计算。计时器另有状态机 `Idle | Running | Paused | NeedsReview`。
 
 ### 6.3 优先级与计划
 
@@ -391,8 +386,8 @@ Space
 
 - `AcceptanceRule`：可人工或机器校验的条件。
 - `Evidence`：测试报告、GitHub CI 链接、文件哈希、审核记录、截图等。
-- `TaskWorkflowBinding`：连接 WorkUnit 与某个 WorkflowDefinition/Run。
-- 脚本成功仅生成 Evidence；只有规则满足或人工确认后，WorkUnit 才变为 Completed。
+- `TaskWorkflowBinding` 连接工作项与某个 WorkflowDefinition 或 Run。
+- 脚本成功会生成 Evidence。规则满足或人工确认后，WorkItem 才变为 Completed。
 
 ---
 
@@ -400,9 +395,9 @@ Space
 
 ### 7.1 Vault 结构
 
-[Vault 标准草案](vault-standard.md)规定了目标布局、读取覆盖范围、业务写入与只读投影的分工，以及从下列 v1 布局迁往 WorkItem 的验收条件。当前已实现周期实例、历史事件和结构化引用的映射，支持在停写副本中切换和回退。本地支持原生工作项与旧文档共存。工作项版本与根声明、投影版本独立。
+按[已确定的格式](vault-standard.md)，用户可以用一份普通 `README.md` 描述项目，给其中两项工作共用一份规范，再把测试脚本作为独立资源。Scope 可以没有目录。普通链接、复选框和代码块只承载文本。移动目录不会更改管理归属。首次纳入、缺失、覆盖和改名有歧义时，工作台应当展示候选和冲突。
 
-下面的目标布局用于说明领域关系。实际 schema、目录与命令见 `README.md` 和 `examples/vault/`。CLI 创建的 Task 文件使用 UUID 命名，WorkUnit 示例位于 `units/`。可执行工作流源快照由提案和发布流程管理。
+**现有 Markdown 文件与迁移输入。** 以下保留早期布局及第 7.2、7.3 节的设计示例，供理解旧数据。旧文件见 [Markdown 回归输入](../tests/fixtures/vault/)。[Markdown 布局与转换](vault-markdown.md)说明周期、历史和结构化引用的文件级演练。新的 [SQLite 工作区](workspace-root.md)从空目录生成。
 
 ```text
 ~/.mcbtodo/vault/
@@ -489,30 +484,27 @@ tags: [riscv, paging]
 
 ### 7.4 文件编辑原则
 
-- Front Matter 是结构化字段；Body 是自由 Markdown。不要全量重新序列化正文。
-- 解析器应保留未知字段、注释、空白、代码块；不认识的必需语义字段必须报错。
-- 直接修改文件与通过 API 修改都受到相同的有效性检查；但文件外部编辑无法天然被 API 事务控制。
-- 文件监听器合并路径，Vault 负责读入和校验。已提交结果在应用层共享，失败时显示错误并保留最后有效的提醒定义。详见[多视图更新](vault-views.md)和[业务批次](vault-plans.md)。
-- Git 版本跟踪可以保留，但不能当作多设备并发事务引擎。
+- 转换上述输入时，须识别 Front Matter 的业务字段，保留正文、注释、未知字段和原始字节。遇到影响语义的未知字段须列出并停止相关切换。
+- 目标工作副本保留用户的最新草稿。接纳资源修订时固定精确字节。人和 Agent 同改时比对共同基线、磁盘草稿和待提交内容，冲突保留三份依据。
+- 当前文件监听器合并路径，Vault 负责读入和校验。已提交结果在应用层共享，失败时显示错误并保留最后有效的提醒定义。详见[多视图更新](vault-views.md)和[业务批次](vault-plans.md)。
+- 可用 Git 跟踪文件历史。跨设备写入仍需要业务提交与授权。
 
 ---
 
 ## 8. 存储分工、事务和恢复
 
-本节描述目标权威性划分与一致性约束，不表示每一类建议表、Artifact Store 或写入协议都已存在。当前实现使用 Markdown Vault、Vault 完成事件 SQLite，以及 focus/workflow 等运行时 SQLite；备份、恢复、快照校验和当前表用途见 `docs/architecture.md` 与源码。
+本节描述目标语义。数据库表、内容存储和提交流程的实施选择见[架构提案](vault-architecture.md)。开发树在单根 SQLite 提交工作、计划和独立资源修订，见[单根工作台](workspace-desk.md)。Markdown Vault、完成事件库以及 focus 和 workflow 等数据库的路径和恢复命令见[存储与同步](storage-and-sync.md)。
 
 ### 8.1 权威性划分
 
 | 类型 | 权威来源 | 说明 |
 |---|---|---|
-| 项目、任务、WorkUnit、日历声明 | Markdown + YAML | 用户编辑 |
-| WorkflowDefinition | `workflow.md` + `graph.yaml` | 用户编辑；图结构唯一来源为 graph.yaml |
-| 脚本源码 | `.nu`/`.sh`/`.py` 文件 | 用户编辑 |
+| Scope、项目资料、工作、日历、归属、成员与关系 | 结构化业务记录 | 可由不同客户端提交同一业务意图 |
+| Markdown、工作流定义草稿、脚本源码、附件 | 本地草稿和已接纳的资源修订 | 文件供用户编辑。已接纳的字节可恢复，读取已发布内容时明确指定修订 |
 | 已发布 WorkflowRevision | 不可变内容快照 | 运行依据，不能依赖可能改变的路径 |
-| TimeSession | SQLite | 持久化实际工作记录 |
-| WorkflowRun/NodeRun/Queue | SQLite | 权威运行状态 |
-| Approval/Authorization | SQLite | 权威授权记录 |
-| Audit/DomainEvent | SQLite 持久化事件 + 可导出 JSONL | 具备查询与恢复语义 |
+| TimeSession、WorkflowRun、NodeRun | 持久业务记录 | 工作事实、运行结果与未决外部效果随业务保全，队列租约由执行设备管理 |
+| Approval、授权与执行许可 | 业务决定和设备凭据分开保存 | 迁移审批依据，目标设备重新建立本机执行许可 |
+| Audit、DomainEvent | 持久化事实，可导出 JSONL | 具备查询与恢复语义 |
 | 搜索、图投影与统计缓存 | 应用按需计算或维护可重建索引 | 内存复用或按成本选用持久化缓存 |
 | 大型日志/报告/测试结果 | Artifact Store | 以内容哈希引用、按策略保留 |
 
@@ -520,19 +512,18 @@ tags: [riscv, paging]
 
 ### 8.2 一致性与写入协调
 
-- Daemon 是**唯一业务写入协调者**：TUI、CLI、MCP 不直接修改索引或运行时 DB。
-- API 修改使用 `expected_revision` 和 `idempotency_key`；在权威记录中保存操作审计。
-- 人类可直接编辑文件：通过内容哈希比较、来源识别与三方合并/冲突报告对齐。
-- 单文件安全写入：同文件系统暂存、文件内容同步、原子替换、必要的目录同步，具体能力因平台文件系统而异。
-- 多 Markdown 文件不是 ACID 事务：采用 Prepare/Validate/Journal/Commit/Recover；在发布给客户端前保证一致性快照。外部文件查看器仍可能短暂看到中间文件状态，不能对外承诺物理多文件原子性。
-- 首发可以限制一次自动批量修改的文件数与冲突场景；不允许无日志的大规模覆盖。
+- 同一根由一个写入方决定提交。TUI、CLI、GUI、MCP 共享命令与审批规则，首发由 Daemon 协调。
+- 请求携带根、世代、请求身份、基线与预期修订。服务依据可信会话检查权限和完整约束。同一请求重试可查回执，同号不同意图须拒绝。
+- 一次决定保存业务变化、事件、回执和增量。客户端可分别确认业务已提交、视图已追上、工作文件已更新。视图落后按连续游标追赶，出现缺口则重建。
+- 写出工作文件前复查基线，使用同文件系统暂存、同步、原子替换和必要的目录同步。外部编辑器可能看见部分替换。首发可限制批量规模并在冲突时暂停，禁止无日志覆盖。
+- 当前 Markdown 多文件写入仍需独立的[发布与恢复流程](vault-commit.md)。
 - 禁止对指向 Vault 外部的非授权符号链接进行写入；校验路径规范化和目录穿越。
 
 ### 8.3 Schema 与备份
 
-- 每类定义文件含 `schema`，首发只接受现行格式。
-- SQLite 保存权威运行表，派生索引可重新建立。首发直接创建当前结构。
-- 备份必须包含 Vault 定义、不可变执行快照、Runtime SQLite、必要 Artifacts 与密钥引用配置（敏感凭据本体单独处理）。
+- 日常路径只维护一个当前格式。允许破坏性变更，格式标识用于识别和拒绝不匹配输入。需要保全的数据经明确列出的转换器在隔离副本迁移、复读、验证后切换。
+- 权威记录和固定资源字节都要能独立恢复，派生索引可以重建。完整备份另列工作副本中未接纳的文件，防止遗漏草稿。
+- 运行快照、必要产物与未决外部效果必须在恢复中可核对。密钥、设备执行许可和租约不随工作移交。新机恢复后重新核验自动化。
 - 恢复流程具备 `mcbtodo doctor`、备份验证、导出审计清单、冲突恢复报告。
 
 ---
@@ -541,7 +532,7 @@ tags: [riscv, paging]
 
 ### 9.1 DAG 语义
 
-WorkUnit 之间的依赖边 `A -> B` 表示 B 的启用需满足 A 所要求的前置条件。模型支持 `depends_on`、拓扑排序、Ready 集合、阻塞原因、关键路径的有条件估计。
+执行视图中工作项之间的依赖边 `A -> B` 表示 B 的启用需满足 A 所要求的前置条件。模型支持 `depends_on`、拓扑排序、Ready 集合、阻塞原因、关键路径的有条件估计。
 
 `Ready` = 未完成且必要前置工作已满足、没有被明确暂停/取消、没有其他业务限制；不能仅由状态字段直接推断。
 
@@ -605,19 +596,21 @@ Trigger 是工作流启动定义，不占据普通运行节点的控制流。
 
 ### 10.5 工作流定义示例
 
+这组文件用于编写草稿。执行时绑定经审批的发布快照和脚本修订。
+
 目录：
 
 ```text
 workflows/nightly-check/
   workflow.md      # 文字说明和概览
-  graph.yaml       # 唯一可执行图定义
+  graph.yaml       # 流程图源定义
   scripts/test.nu  # 具体脚本
   schemas/test-result.schema.json
   fixtures/passed.json
   fixtures/failed.json
 ```
 
-`graph.yaml`（拟定的本项目 v1 语法，并非现行外部标准）：
+以下 `graph.yaml` 保留原提案的语法示意。
 
 ```yaml
 schema: mcbtodo.workflow/v1
@@ -711,7 +704,7 @@ Worker 仅通过受限本机 IPC 接收信封并返回一个有界的类型化�
 
 取消时 Daemon 先持久化取消状态，再向该尝试发送取消请求；超时后终止 Worker 及其整个进程组，并等待回收。只有确认进程树停止后才可清除当前尝试。已开始执行但没有可验证结果、Daemon 与 Worker 通信中断、Worker 异常退出，或结果事务未提交时，一律转入 `outcome_unknown`；不自动重放该节点，也不调度依赖节点。Worker 仅在已持久化领取且可证明尚未开始副作用时退出，才可按明确状态安全释放领取。
 
-内部 Worker 协议 v2 的 `agent_outcome_unknown` 结果携带 Attempt 身份和所选宿主适配器的 `provider_id`。Daemon 接纳报告后持久化不确定原因，并记录 `run_id`、`attempt_id`、`provider_id`。这条结果帧不传输 Provider 错误原文和工件。若由 Daemon 先判定超时、取消或崩溃，以对应的进程监督诊断为准。Daemon 和 Worker 使用同一构建的版本，用户配置和 SQLite 数据无须迁移。
+当前[内部 Worker 协议](../crates/protocol/src/worker.rs)要求 `protocol_version = 2`。`agent_outcome_unknown` 结果携带 Attempt 身份和所选宿主适配器的 `provider_id`。Daemon 接纳报告后持久化不确定原因，并记录 `run_id`、`attempt_id`、`provider_id`。这条结果帧不传输 Provider 错误原文和工件。若由 Daemon 先判定超时、取消或崩溃，以对应的进程监督诊断为准。Daemon 和 Worker 使用同一构建。
 
 宿主 Action `task.create@2` 可用持久 EffectIntent 恢复单个逻辑实例。Daemon 重启事务先使旧 attempt 失效，再由新 attempt 核对 UUID、原始意图和 Vault 发布凭据。核对成功时同一事务记录 EffectReceipt、步骤和产物并推进运行。证据缺失或冲突时停止于 `outcome_unknown`。该核对范围是本机默认 Vault 的 Task 创建。详见[存储事务边界](storage-and-sync.md#published-workflow-compatibility)。
 
@@ -832,9 +825,11 @@ Linux 优先研究 Bubblewrap + namespace + cgroup/进程限制；不能假定 B
 
 ### 14.1 AI 一等公民，但不接管可靠性
 
-AI 负责规划、分解、文本分析和生成建议；Rust Core 负责身份/权限、类型检查、图验证、事务提交、调度和审计。即使不连接任何模型，TUI/CLI 仍可正常工作。
+AI 负责规划、分解、文本分析和生成建议。mcbtodo 负责身份、权限、类型检查、图的业务约束、事务提交、调度和审计。可复用的图计算交给 [Meros](meros-integration.md)。即使不连接任何模型，TUI/CLI 仍可正常工作。
 
 ### 14.2 API 分类
+
+下表保留最初的能力与命令草案。目标接口把项目资料归到 Scope，把 `task` 和 `unit` 两组动作合并到 WorkItem。集合收录、归属移动、工作拆分和新建依赖要分别预览。当前可调用的工具见 [MCP 指南](mcp-daily.md)。
 
 | 领域 | 典型命令 / 查询 |
 |---|---|
@@ -941,6 +936,7 @@ crates/
 ├── client/                # typed client shared by CLI and TUI
 ├── domain/                # domain types, time semantics, projections, graph
 ├── execution/             # Worker adapters for Agent, sandbox, scripts and notifications
+├── meros-adapter/         # local graph projection and identity mapping
 ├── platform/              # WorkspacePaths, config, Agent policy
 ├── plugin/                # framed stdio Agent plugin protocol
 ├── ports/                 # business-facing adapter contracts
@@ -953,7 +949,7 @@ crates/
 xtask/                     # mcbtodo-xtask package; cargo xtask check/smoke/package/agent
 ```
 
-以上是当前源码树的角色概览，不展开 Rust 模块。workspace 还包含根 `Cargo.toml`/`Cargo.lock`、`.cargo/config.toml`、`.agents/`、`docs/`、`examples/`、`deploy/` 与 `.github/`。`.agents/` 保存项目 AI harness/workflow 注册表及来源文档；`cargo xtask agent` 可按注册表准备上下文并校验缓存。workspace package 名与 binary 名见[命名规范](naming.md)。
+以上是当前源码树的角色概览。目标依赖方向见[架构提案](vault-architecture.md)。独立的 `gui/` 供桌面预览。workspace 还包含根 `Cargo.toml`/`Cargo.lock`、`.cargo/config.toml`、`.agents/`、`docs/`、`examples/`、`deploy/` 与 `.github/`。`.agents/` 保存项目 AI harness/workflow 注册表及来源文档；`cargo xtask agent` 可按注册表准备上下文并校验缓存。workspace package 名与 binary 名见[命名规范](naming.md)。
 
 依赖方向以领域职责为界：应用入口依赖共享 application 用例及较低层库；`application` 仍未覆盖所有适配器读取与编排，不能描述为已完成的唯一业务入口。不要为设计图中的每个逻辑模块额外拆 crate；只有形成稳定边界后再拆分。实际 crate 均以 `mcbtodo-` 为 package 前缀，目录名保持短角色名。
 
@@ -965,7 +961,7 @@ xtask/                     # mcbtodo-xtask package; cargo xtask check/smoke/pack
 | Tokio daemon 与本地通信 | Tokio |
 | 命令行 | clap |
 | Markdown 解析 | comrak / pulldown-cmark |
-| YAML/Front Matter | 可保留注释格式的编辑器 + 严格类型校验 |
+| 现有 YAML 与迁移输入的 Front Matter | 可保留注释格式的编辑器 + 严格类型校验 |
 | 数据序列化 | serde |
 | SQLite | rusqlite + SQLite FTS5 + WAL |
 | 文件变化 | notify |
@@ -976,33 +972,40 @@ xtask/                     # mcbtodo-xtask package; cargo xtask check/smoke/pack
 | 网络集成 | reqwest |
 | Script Runner | 原生进程 + Nushell/Bash；隔离可研究 Bubblewrap |
 | 日志与观测 | tracing、结构化事件 |
-| 内容版本哈希 | blake3 / SHA-256（按用途区分） |
+| 内容摘要 | Vault 的已接纳字节用 SHA-256，非交换场景可评估 BLAKE3 |
 | Linux 服务 | systemd --user |
 
-选型以 ARM64 原生编译、可靠维护、正确性与可测试性为原则。对于日期/时区和 YAML Round-trip，优先验证库的实际能力而非单纯列依赖名称。
+项目工程使用最新 stable Rust 和 `cargo xtask`。允许用户编写的工作流脚本与仓库自身的构建、测试和基准工具分开管理。选型以 ARM64 原生编译、可靠维护、正确性与可测试性为原则。对于日期/时区和 YAML Round-trip，优先验证库的实际能力而非单纯列依赖名称。
 
 ---
 
 ## 17. 配置、数据路径与跨平台
 
+下面列出当前程序使用的主要位置。换机所需文件、设备本地设置与恢复后的授权边界见[工作区备份](storage-and-sync.md#工作区备份的范围)。
+
 ```text
 ~/.config/mcbtodo/config.toml  # 用户偏好
 ~/.config/mcbtodo/agents.toml  # 本机 Agent 授权策略
 ~/.config/mcbtodo/keymap.toml  # TUI 主视图导航与视图切换覆盖
+~/.config/mcbtodo/saved-views.toml  # 保存的查询定义
+~/.config/mcbtodo/codex.toml  # 本机 Codex 设置
 ~/.mcbtodo/vault/              # Markdown 与 YAML 定义
 ~/.mcbtodo/vault/.mcbtodo-events.sqlite3  # Vault 完成事件及恢复日志
 ~/.mcbtodo/state/focus.sqlite3             # 专注会话、工时和恢复状态
 ~/.mcbtodo/state/workflow.sqlite3          # 工作流计划、运行、审批、轨迹及产物
 ~/.mcbtodo/state/workflows/revisions/      # 不可变工作流定义和执行快照
 ~/.mcbtodo/state/proposals/                # 提案队列记录
-~/.mcbtodo/cache/agents/                   # xtask agent 的生成上下文与校验后下载缓存
+~/.mcbtodo/state/day-plans/               # 日计划与发布核对
+~/.mcbtodo/state/daily-undo/              # 单项撤回依据
+~/.mcbtodo/cache/parsed/                  # 可重建的解析缓存
+~/.mcbtodo/cache/agents/                  # xtask agent 的生成上下文与校验后下载缓存
 ```
 
 路径相对于当前用户主目录确定。用户配置统一位于 `~/.config/mcbtodo/`；Vault、权威运行状态、发布快照及可重建缓存位于 `~/.mcbtodo/`。运行时 socket、进程锁和临时沙箱目录属于运行状态，不属于用户配置。备份覆盖配置、Vault 与权威运行状态，不备份可重建缓存、socket、锁和临时目录。Artifact 内容保存在工作流 SQLite 数据库中，不单独维护文件目录。
 
 根目录、配置文件、默认 Vault、提案目录、socket 和缓存路径由 `mcbtodo-platform::WorkspacePaths` 集中解析；表中的 SQLite 文件名和 revision 子目录是当前存储布局。上表不穷举锁及临时目录等运行期路径，详细路径以 `crates/platform/src/lib.rs`、备份实现和 `docs/architecture.md` 为准。发布快照位于 `state/workflows/revisions/`，不是 Artifact 文件目录；workflow Artifact 存在 `workflow.sqlite3`。
 
-默认 Vault 的逻辑身份由其 canonical 目录确定。若 `~/.mcbtodo/vault` 是指向真实目录的符号链接，默认 Vault 提案绑定和备份均以解析后的目标为准；该链接目标会以普通目录内容恢复，不保留主机特定链接。备份拒绝 Vault 内容树内的符号链接，且不会因此将显式选择的其他 Vault 纳入默认备份。
+当前程序用规范路径确定默认库位置和部分私有记录的归属。显式库身份另存于 `.mcbtodo-vault.json`。若 `~/.mcbtodo/vault` 指向独立目录，提案绑定和备份按解析后的目标处理，恢复为普通目录。备份拒绝内容树内的符号链接，显式选择的其他库另存。切换后根身份取根 Scope 的业务 UUID，路径只定位工作副本。
 
 设置项包括：显示时区、每周首日、默认首页行为、终端主题、ASCII fallback、键位、工作时间、提醒安静时间、工时恢复策略、自动化预算、归档与历史保留策略。
 
@@ -1052,9 +1055,11 @@ xtask/                     # mcbtodo-xtask package; cargo xtask check/smoke/pack
 
 **之后**：GitLab/Jira、CalDAV、WebDAV、同步服务、移动端或 GUI 客户端。Git 适合版本追踪和备份，但不自动解决正在运行的 WorkflowRun、TimeSession 和多个设备并发编辑问题。
 
-第一阶段严格规定**一个 Vault 只有一个活动写入 Daemon**。多机共享 Vault 时采用明确的停止-备份-同步-验证-启动流程；没有冲突解决协议前，不开放两机同时写入。
+现阶段**一个 Vault 只有一个活动写入 Daemon**。换机按[停止写入、备份、隔离恢复、核验、接管](migration.md)执行，避免两份目录同时运行。
 
-Phase 8 的离线逻辑交换以 UUID 标识对象，以字节 revision 核对共同基线，并在
+协作逐步验证多 Worker 处理固定输入、多设备向同一根提交、挂载独立根、独立迁出与接回、离线提案重审，最后再研究多写者的冲突与共识。普通子 Scope 共享根的提交序列。迁出须冻结原写入权并证明交接成功。只读挂载不会获得写权限。工作硬前置不得直接跨独立根。需要实时约束的工作应共同迁移，允许使用历史事实时须明确改为固定证据。
+
+当前离线逻辑交换以 UUID 标识对象，以字节 revision 核对共同基线，并在
 整批验证后要求显式确认。候选对象族需定义权限、引用闭包和中断恢复语义。
 传输、设备授权与分歧合并分别验收。首个对象族及其现场范围见
 [存储与同步模型](storage-and-sync.md#offline-logical-workitem-exchange)。
@@ -1067,7 +1072,7 @@ Phase 8 的离线逻辑交换以 UUID 标识对象，以字节 revision 核对�
 
 1. Domain property tests：ID 唯一、状态合法、依赖无环、重复命令不重复计时。
 2. Temporal edge cases：跨月、闰年、日期端点、时区、DST、长期跨度渲染、重复任务与触发器区别。
-3. Markdown round-trip：未知字段、注释、代码块、无效 YAML、外部编辑冲突、文件重命名。
+3. 迁移输入覆盖未知字段、注释、代码块和无效 YAML。目标资源验证字节保真、编辑冲突、改名、同内容复制以及未登记文件的去向。
 4. Compiler tests：非法端口、类型错误、无效分支、环、缺失脚本、权限不足。
 5. Runtime failpoints：入队、领取、脚本运行、结果持久化每个阶段注入崩溃。
 6. Scheduler/Worker tests：关机漏执行、重复发生时间、重叠策略、队列积压、Daemon/Worker 分别重启、取消回收、过期执行隔离、迟到结果 fencing，以及副作用不确定时的 `outcome_unknown`。
@@ -1078,6 +1083,7 @@ Phase 8 的离线逻辑交换以 UUID 标识对象，以字节 revision 核对�
    [`architecture-assessment.md`](architecture-assessment.md#representative-adapter-coverage)。
 9. TUI interaction tests：模式转换、选择集合、Space 菜单、窄终端、Graph Diff、键位冲突。
 10. Linux ARM64 smoke tests：目标 Omarchy/Arch 环境原生编译、systemd、进程隔离、通知降级。
+11. Scope 与提交验收应包括归属环拒绝、交叠收录、移除成员后工作保留、迁出后身份延续、跨根引用、请求重试、结果丢失、增量缺口重建与交接中断。
 
 ### 21.2 首批硬性验收指标
 
@@ -1101,7 +1107,7 @@ Phase 8 的离线逻辑交换以 UUID 标识对象，以字节 revision 核对�
 
 ## 22. 里程碑与当前交付状态
 
-以下状态基于 `docs/architecture-assessment.md` 的验收基线（2026-11-22）。阶段沿用产品规划，状态反映当前证据；“部分”表示有实质实现，但尚未满足该阶段全部目标。不能把测试通过等同于完整日用验收。
+下表保留最初的产品里程碑和阶段证据，部分条目沿用 2026-11-22 的评估。现状请按[蓝图核对](blueprint-review.md)及[验收记录](architecture-assessment.md)复查。M1 所指的 Markdown 文件发布与新的 Vault 格式分别验收。
 
 | 阶段 | 状态 | 当前已实现的主要部分 | 仍未完成的目标/验收 |
 |---|---|---|---|
@@ -1121,19 +1127,19 @@ Phase 8 的离线逻辑交换以 UUID 标识对象，以字节 revision 核对�
 
 ## 23. 一个贯穿全系统的端到端验收案例
 
-以“完成 Rust OS 页表管理模块”为场景。自动化验收使用 `tests/fixtures/vault/` 中的固定输入。
+以“完成 Rust OS 页表管理模块”为场景。现有 Markdown 示例使用 `tests/fixtures/vault/` 中的固定输入，以下是目标模型应能重现的场景。
 
-1. 在 `projects/rust-os/project.md` 建立长期项目，活动期 2026-11-20 至 2027-03-01，截止日是 2027-03-01；日历只显示长期条带，不占用整天。
-2. AI 通过 MCP 读取项目，提出四个 WorkUnit：阅读 Sv39、实现映射、地址转换、测试；分别给出预计时间和验收标准。
-3. Rust Core 校验 DAG，TUI 在 Graph Diff 中显示两个可并行分支；用户批准后 Markdown 文件更新。
+1. 建立 Rust OS 项目 Scope，关联说明文档，活动期 2026-11-20 至 2027-03-01，截止日是 2027-03-01。日历只显示长期条带，不占用整天。
+2. AI 通过 MCP 读取项目，提出阅读 Sv39、实现映射、地址转换、测试四个 WorkItem，分别给出预计时间和验收标准。
+3. mcbtodo 用 Meros 检查 DAG，TUI 在 Graph Diff 中显示两个可并行分支。经用户批准，四项工作与关系共同提交。没有文档变化时，项目说明逐字保持原样。
 4. 用户在月历选中 11/20，创建 09:00–11:00 的 TimeBlock，关联“实现映射”；日历出现精确安排。
 5. 09:00 手动或通过明确的设置启动 Focus Session，关闭 TUI 后 Daemon 持续保存计时状态。暂停后生成实际时长。
-6. 为测试 WorkUnit 绑定 `nightly-check` 工作流。用户在 Helix 编写 `test.nu` 并审核脚本权限。
+6. 为测试 WorkItem 绑定 `nightly-check` 工作流。用户在 Helix 编写 `test.nu` 并审核脚本权限。
 7. 设置每天 23:00 的 Cron 触发，注明 `Asia/Tokyo`，漏执行 `run_once`；Workflow Compiler 固定脚本快照。
 8. 到期后 Scheduler 将 Run 入队，Worker 隔离运行测试，产出 TestResult 和日志 Artifact。
 9. 如果测试失败，Condition 走失败分支，Agent 在授权预算内分析日志并提出修复方案；未经审批不能直接修改源码。
 10. 用户再次打开 TUI，在日历看到当天计划，在 Graph 看到等待验收节点，在 Workflow 查看失败轨迹，在 AI 面板批准或拒绝提案。
-11. 用户确认完成条件后，WorkUnit 完成；系统保存 Evidence 引用、领域事件与实际工时，生成每日 Markdown 报告。
+11. 用户确认完成条件后，WorkItem 完成。系统保存 Evidence 引用、领域事件与实际工时，生成每日 Markdown 报告。
 12. 模拟 Daemon 于“外部脚本已执行、结果尚未持久化”时崩溃，恢复后进入 OutcomeUnknown 或安全核对流程，不能产生未经授权的重复副作用。
 
 如果上述十二步都能可靠完成，这个系统就具备与普通待办工具显著不同的技术价值。
@@ -1147,7 +1153,7 @@ Phase 8 的离线逻辑交换以 UUID 标识对象，以字节 revision 核对�
 - 月历为默认首页；其他视图统一可切换。
 - 日期精度和 DateTime 精度独立于“长期/短期”；ActivePeriod、Busy Event、TimeBlock、Deadline、Trigger、Session 语义分离。
 - Helix-inspired Selection-first + Space Mode 是产品一级设计约束。
-- Markdown-first，不强求运行日志也是 Markdown。
+- Vault 是根 Scope。归属成树、收录成图。Markdown-first 保证正文可读、可改、可独立于工作项存在。业务决定和资源修订在提交时确认。
 - 统一 Command API，MCP/TUI/CLI 共用；AI 不绕开业务事务与权限。
 - Task Graph 与 Workflow Graph 各司其职；Evidence 连接二者。
 - 发布脚本版本不可变；定时执行有持久化队列与审计。
@@ -1157,19 +1163,19 @@ Phase 8 的离线逻辑交换以 UUID 标识对象，以字节 revision 核对�
 
 - Ratatui 在 ARM64/Wayland 所用终端与 tmux 中的键位、剪贴板和终端回显行为。
 - 月历多日色条在 80×24 的最小可用布局、Unicode 宽度与 CJK 标题截断。
-- YAML 格式保真编辑能力及 Markdown Front Matter 的最小修改策略。
+- 现有 YAML 和 Front Matter 的保真迁移，普通 Markdown 的冲突检测与资源修订恢复。
 - 实际 Linux ARM64 沙箱能力、用户 namespace 配置与平台限制。
 - Cron DST 规则、系统休眠事件，以及手工时间调整情况下的稳定语义。
 - 大型 Graph 的终端布局和渲染性能。
 
 ### 不可混淆
 
-- **WorkUnit ≠ DomainEvent**：工作单元是待执行的工作，事件是已发生事实。
+- **WorkItem 与 DomainEvent** 分别表达待执行的工作和已发生的事实。
 - **CalendarEvent ≠ ScheduleTrigger**：参加活动和自动执行脚本不是同一种东西。
 - **ActivePeriod ≠ Busy TimeBlock**：长期项目不是全年占据日历。
 - **WorkflowDefinition ≠ WorkflowRun**：用户修改定义不改变正在运行的实例。
 - **Script success ≠ Task accepted**：通过 Evidence/Acceptance 才能验收。
-- **Markdown-first ≠ SQLite disposable**：运行时权威 SQLite 不可随意删除。
+- **文档与业务记录** 分别保存正文和结构化事实。只复制 Markdown 无法恢复依赖、审批、历史或执行状态。
 - **“一次触发去重” ≠ 外部副作用恰好执行一次**：不能虚构 Exactly-once 保障。
 - **AI can operate ≠ AI can self-authorize**：权限始终由 Rust Policy Engine 约束。
 

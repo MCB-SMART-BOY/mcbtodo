@@ -62,7 +62,23 @@ enum Change {
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub(crate) enum Caller {
     Cli,
-    Agent,
+    Mcp,
+}
+
+pub(crate) fn select(
+    rows: &mut [mcbtodo_domain::planning::PlanChoice],
+    only: &[std::num::NonZeroUsize],
+) -> Result<()> {
+    ensure!(!only.is_empty(), "Expected at least one row to keep");
+    let mut selected = std::collections::BTreeSet::new();
+    for n in only {
+        ensure!(n.get() <= rows.len(), "No row {n}.");
+        ensure!(selected.insert(n.get()), "Duplicate row {n}.");
+    }
+    for (i, row) in rows.iter_mut().enumerate() {
+        row.selected = selected.contains(&(i + 1))
+    }
+    Ok(())
 }
 
 pub(crate) fn edits(raw: &Value, caller: Caller) -> Result<Vec<Edit>> {
@@ -83,12 +99,12 @@ pub(crate) fn edits(raw: &Value, caller: Caller) -> Result<Vec<Edit>> {
 }
 
 pub(crate) fn edit(mut fields: Map<String, Value>, caller: Caller) -> Result<Edit> {
-    let agent = caller == Caller::Agent;
+    let mcp = caller == Caller::Mcp;
     let target = match fields.remove("id") {
         Some(value) => serde_json::from_value::<Id>(value)
             .context("Expected work UUID in id")?
             .to_string(),
-        None if !agent => {
+        None if !mcp => {
             serde_json::from_value::<String>(fields.remove("target").context("Missing target")?)?
         }
         None => anyhow::bail!("Missing work UUID in id"),
@@ -98,14 +114,22 @@ pub(crate) fn edit(mut fields: Map<String, Value>, caller: Caller) -> Result<Edi
         .remove("expected_revision")
         .map(serde_json::from_value::<String>)
         .transpose()?;
-    ensure!(!agent || revision.is_some(), "Missing expected_revision");
+    ensure!(!mcp || revision.is_some(), "Missing expected_revision");
     if let Some(digest) = &revision {
         ensure!(
             digest.len() == 64 && digest.bytes().all(|c| c.is_ascii_hexdigit()),
-            "Expected the SHA-256 document revision"
+            "Expected a SHA-256 revision"
         );
     }
-    if let Some(span) = fields.get("original") {
+    if let Some(span) = fields.get_mut("original") {
+        // A workspace TimeBlock is already UTC and has no display timezone.
+        if let Some(obj) = span.as_object_mut()
+            && obj.len() == 2
+            && obj.contains_key("start")
+            && obj.contains_key("end")
+        {
+            obj.insert("timezone".into(), Value::String("UTC".into()));
+        }
         ensure!(
             span.as_object().is_some_and(|o| o.len() == 3),
             "Copy the original start, end and timezone"
@@ -122,7 +146,7 @@ pub(crate) fn edit(mut fields: Map<String, Value>, caller: Caller) -> Result<Edi
     };
     let dependency = |prerequisite: String, add| -> Result<Edit> {
         ensure!(
-            !agent || prerequisite.parse::<Id>().is_ok(),
+            !mcp || prerequisite.parse::<Id>().is_ok(),
             "Expected prerequisite UUID"
         );
         Ok(Edit::Dependency {
@@ -170,13 +194,13 @@ mod tests {
     use serde_json::json;
 
     #[test]
-    fn drafts_never_accept_execution_authority_or_inferred_agent_targets() {
+    fn drafts_never_accept_execution_authority_or_inferred_mcp_targets() {
         let cli =
             json!([{"action":"schedule","target":"A","start":"2026-12-19T09:30","end":"10:30"}]);
         assert!(edits(&cli, Caller::Cli).is_ok());
-        assert!(edits(&cli, Caller::Agent).is_err());
+        assert!(edits(&cli, Caller::Mcp).is_err());
         let row = json!({"action":"clear_due","id":Id::nil(),"expected_revision":"f".repeat(64)});
-        assert!(edits(&json!([row]), Caller::Agent).is_ok());
+        assert!(edits(&json!([row]), Caller::Mcp).is_ok());
         for (k, v) in [
             ("action", json!("done")),
             ("apply", json!(true)),
@@ -186,8 +210,8 @@ mod tests {
         ] {
             let mut unsafe_row = row.clone();
             unsafe_row[k] = v;
-            assert!(edits(&json!([unsafe_row]), Caller::Agent).is_err(), "{k}");
+            assert!(edits(&json!([unsafe_row]), Caller::Mcp).is_err(), "{k}");
         }
-        assert!(edits(&Value::Array(vec![row; MAX_PLAN_ROWS + 1]), Caller::Agent).is_err());
+        assert!(edits(&Value::Array(vec![row; MAX_PLAN_ROWS + 1]), Caller::Mcp).is_err());
     }
 }

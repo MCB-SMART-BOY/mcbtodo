@@ -1,5 +1,7 @@
 # WorkItem batch operations, structural moves, and recovery verification
 
+> 此为历史记录，文中命令和原始文件对应[当时的目录](https://github.com/MCB-SMART-BOY/mcbtodo/tree/a839eff68a6ab2be8ecad1d21e32675549d347a5/evidence/workitem-batch-move-recovery)。当前复测见[工程手册](../../docs/engineering.md)。
+
 Verification host date November 28, 2026. Linux AArch64 with Rust 1.100.0.
 Base commit `49437745fd59c3d5e91279e84f9830d839a7c038`.
 
@@ -51,7 +53,7 @@ read-only.
 | `git diff --check` | Exit 0. |
 | `git status --porcelain=v1 --ignored -- examples/vault tests/fixtures/workitem-query` | Empty output. |
 
-[PTY and CLI output](smoke-work-query.log) · [Workspace and focused test output](workspace-check.log)
+[PTY and CLI output](https://github.com/MCB-SMART-BOY/mcbtodo/blob/a839eff68a6ab2be8ecad1d21e32675549d347a5/evidence/workitem-batch-move-recovery/smoke-work-query.log) · [Workspace and focused test output](https://github.com/MCB-SMART-BOY/mcbtodo/blob/a839eff68a6ab2be8ecad1d21e32675549d347a5/evidence/workitem-batch-move-recovery/workspace-check.log)
 
 On both external and Daemon routes against copies of the mixed fixture, the
 smoke verified:

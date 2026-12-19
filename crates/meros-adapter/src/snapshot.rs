@@ -1763,22 +1763,26 @@ fn validate_ref_shape(kind: EntityKind, refs: &[SnapshotRef]) -> std::result::Re
     Ok(())
 }
 
-fn ref_shape_allowed(source: EntityKind, rel: RefRel, target: EntityKind) -> bool {
-    match rel {
-        RefRel::Project => {
-            matches!(
-                source,
-                EntityKind::Task | EntityKind::WorkUnit | EntityKind::InboxEntry
-            ) && target == EntityKind::Project
-        }
-        RefRel::ParentTask => source == EntityKind::WorkUnit && target == EntityKind::Task,
-        RefRel::DependsOn => source == EntityKind::WorkUnit && target == EntityKind::WorkUnit,
-        RefRel::Template => source == EntityKind::Task && target == EntityKind::Task,
-        RefRel::Target => {
-            source == EntityKind::Reminder
-                && matches!(target, EntityKind::Task | EntityKind::WorkUnit)
-        }
+/// All managed outgoing schemas for this kind, including optional references
+/// whose absence in an after-image means the old instance must be removed.
+pub(super) fn source_relations(source: EntityKind) -> &'static [RefRel] {
+    match source {
+        EntityKind::Project | EntityKind::CalendarEvent => &[],
+        EntityKind::Task => &[RefRel::Project, RefRel::Template],
+        EntityKind::WorkUnit => &[RefRel::Project, RefRel::ParentTask, RefRel::DependsOn],
+        EntityKind::Reminder => &[RefRel::Target],
+        EntityKind::InboxEntry => &[RefRel::Project],
     }
+}
+
+fn ref_shape_allowed(source: EntityKind, rel: RefRel, target: EntityKind) -> bool {
+    source_relations(source).contains(&rel)
+        && match rel {
+            RefRel::Project => target == EntityKind::Project,
+            RefRel::ParentTask | RefRel::Template => target == EntityKind::Task,
+            RefRel::DependsOn => target == EntityKind::WorkUnit,
+            RefRel::Target => matches!(target, EntityKind::Task | EntityKind::WorkUnit),
+        }
 }
 
 pub fn is_canonical_uuid(value: &str) -> bool {

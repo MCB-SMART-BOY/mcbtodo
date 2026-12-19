@@ -71,10 +71,7 @@ fn expect_reuse(
     assert_eq!(query.graph, previous.graph);
     assert!(!query.updated && !query.rebuilt);
     assert_eq!(timings.vault.parsed, 0);
-    assert_eq!(timings.vault.encode_ns, 0);
-    assert_eq!(timings.snapshot_validation_ns, 0);
-    assert_eq!(timings.update_ns, 0);
-    assert_eq!(timings.graph_ns, 0);
+    assert_eq!(timings.vault.encoded, 0);
     Ok(())
 }
 
@@ -91,6 +88,101 @@ fn rewrite_with_same_metadata(path: &Path, from: &str, to: &str) -> Result<()> {
     let after = fs::metadata(path)?;
     assert_eq!(before.len(), after.len());
     assert_eq!(before.modified()?, after.modified()?);
+    Ok(())
+}
+
+#[test]
+fn native_title_edits_patch_one_row_but_reparenting_and_status_changes_rebuild() -> Result<()> {
+    use mcbtodo_application::{project_calendar, project_outline};
+    use mcbtodo_domain::{Id, time::DateSpan};
+    use mcbtodo_vault::CaptureMode;
+
+    let temp = fixture()?;
+    let root = temp.path();
+    let dir = root.join("work-items");
+    fs::create_dir(&dir)?;
+    let first = Id::from_u128(10);
+    let second = Id::from_u128(11);
+    let child = Id::from_u128(12);
+    for id in [first, second] {
+        fs::write(
+            dir.join(format!("{id}.md")),
+            format!(
+                "---\nschema: mcbtodo.work-item/v2\nid: {id}\nstatus: todo\n---\n# Root {id}\n"
+            ),
+        )?;
+    }
+    let path = dir.join(format!("{child}.md"));
+    let source = format!(
+        "---\nschema: mcbtodo.work-item/v2\nid: {child}\nparent_id: {first}\nstatus: todo\ndepends_on: [{READ_ID}]\ndeadline: {{kind: date, value: 2026-11-25}}\n---\n# Child\nBody\n"
+    );
+    fs::write(&path, &source)?;
+    let service = MerosWorkUnitGraph::new()?;
+    let window = DateSpan::new("2026-11-01".parse()?, "2026-11-30".parse()?)?;
+    let views = |base| service.views(root, UTC, window, base, CaptureMode::Verify);
+    let first_view = views(None)?;
+    let mut rows = first_view.outline;
+    let mut calendar = first_view.calendar.unwrap();
+    let mut version = first_view.version;
+    for (from, to, visible) in [("Child", "Youth", 1), ("Body", "Text", 0)] {
+        rewrite_with_same_metadata(&path, from, to)?;
+        let delta = views(Some(version))?;
+        assert_eq!(delta.base, Some(version));
+        assert_eq!(delta.timings.vault.patched_documents, 1);
+        assert_eq!(delta.timings.vault.graph_builds, 0);
+        assert_eq!(delta.outline.len(), 1);
+        assert_eq!(delta.outline[0].1.id, child);
+        assert!(delta.calendar.is_none());
+        assert_eq!(delta.calendar_rows.len(), visible);
+        for (i, row) in delta.outline {
+            rows[i].1 = row;
+        }
+        for (i, row) in delta.calendar_rows {
+            calendar[i] = row;
+        }
+        let fresh = Vault::load(root, UTC)?;
+        assert!(fresh.outline_entry(child).unwrap().project_id.is_none());
+        assert_eq!(
+            rows,
+            project_outline(&fresh)
+                .into_iter()
+                .enumerate()
+                .collect::<Vec<_>>()
+        );
+        assert_eq!(calendar, project_calendar(&fresh, window)?);
+        version = delta.version;
+    }
+    // The two roots have the same depth and project. A parent change still
+    // requires a different order, and legacy status changes can block a native item.
+    for (file, from, to) in [
+        (path, first.to_string(), second.to_string()),
+        (
+            root.join(READ),
+            "status: completed".into(),
+            "status: todo".into(),
+        ),
+    ] {
+        fs::write(&file, fs::read_to_string(&file)?.replace(&from, &to))?;
+        let reset = views(Some(version))?;
+        assert_eq!(reset.base, None);
+        let fresh = Vault::load(root, UTC)?;
+        assert_eq!(
+            reset.outline,
+            project_outline(&fresh)
+                .into_iter()
+                .enumerate()
+                .collect::<Vec<_>>()
+        );
+        assert_eq!(reset.calendar, Some(project_calendar(&fresh, window)?));
+        assert!(reset.calendar_rows.is_empty());
+        version = reset.version;
+    }
+    assert!(
+        Vault::load(root, UTC)?
+            .outline_entry(child)
+            .unwrap()
+            .blocked
+    );
     Ok(())
 }
 
@@ -205,10 +297,10 @@ fn timezone_and_identity_are_observed_even_when_all_documents_match() -> Result<
     let service = MerosWorkUnitGraph::new()?;
     let first = expect_parsed(&service, root, DOCUMENTS.len())?;
     let (other_zone, timings) = observe(&service, root, Shanghai)?;
-    assert!(timings.vault.validation_ns > 0);
+    assert_eq!(timings.vault.graph_builds, 1);
     assert_eq!(other_zone.graph, first.graph);
     let (_, timings) = observe(&service, root, UTC)?;
-    assert!(timings.vault.validation_ns > 0);
+    assert_eq!(timings.vault.graph_builds, 1);
 
     rewrite_with_same_metadata(&root.join(READ), "status: completed", "status: cancelled")?;
     let before = expect_parsed(&service, root, 1)?;
@@ -603,10 +695,14 @@ fn structural_batches_replay_against_full_vault_views_including_empty_graphs() -
         );
         assert_eq!(graph, project_work_unit_graph(&new).nodes);
         assert_eq!(outline, project_outline(&new));
-        assert_eq!(
-            delta.calendar.unwrap_or(project_calendar(&old, window)?),
-            project_calendar(&new, window)?
-        );
+        assert_eq!(delta.calendar_rows, repeated.calendar_rows);
+        let mut calendar = delta.calendar.unwrap_or(project_calendar(&old, window)?);
+        for (i, row) in delta.calendar_rows {
+            assert_eq!(calendar[i].id, row.id);
+            assert_eq!(calendar[i].occurrence_key, row.occurrence_key);
+            calendar[i] = row;
+        }
+        assert_eq!(calendar, project_calendar(&new, window)?);
         assert!(delta.reminders.is_none());
         base = delta.version;
         old = new;

@@ -2,21 +2,26 @@
 
 <a name="dependency-maintenance"></a>
 
-开发与 CI 跟随 Rust stable。根工作区在 [Cargo.toml](../Cargo.toml) 声明当前 Rust 版本要求，[Cargo.lock](../Cargo.lock) 固定可复现的构建输入。更新时同时看清单、解析结果和实际发布包。
+开发与 CI 跟随 Rust stable。根工作区在 [Cargo.toml](../Cargo.toml) 声明当前 Rust 版本要求，[Cargo.lock](../Cargo.lock) 固定注册表依赖。根和 GUI 工作区分别维护锁文件。Meros 从 crates.io 解析。发布前核对所有内部依赖的版本，避免解包构建选中旧包。
+
+CI 用 `cargo package --workspace --locked --exclude mcbtodo-xtask` 逐包解开编译。按[发布检查](../.agents/workflows/release.md)复查依赖、许可证和发布顺序。
 
 [Dependabot 配置](../.github/dependabot.yml)每周检查根 Cargo 工作区和 GitHub Actions，每类最多 10 个开放更新请求。它不会代替审查，也不能证明远端仓库已配置分支保护。[GUI](../gui/Cargo.toml)有独立的工作区和锁文件，当前配置没有单独指定 `/gui`。
+
+反复解包同一个开发版本时，给打包和 `cargo xtask verify-crate-packages` 提供同一个新的 `CARGO_TARGET_DIR`。这样可避开 Cargo 临时注册表中同名同版本的旧包。更新 Meros 时，先确认所需版本已在 crates.io 公开。
 
 ## 修改根依赖
 
 1. 先看 `cargo tree --locked -i 包名` 查明实际消费者。检查上游变更、平台要求、相关安全公告与许可。用 `cargo update -p 包名` 局部更新，并逐项审查锁文件新增、移除和多版本依赖。
-2. Meros 只从 crates.io 的 `meros` facade 引入并启用 `runtime`。唯一直接消费者是 [meros-adapter](../crates/meros-adapter/Cargo.toml)。核对[边界测试](../xtask/tests/dependency_boundary.rs)、[集成说明](meros-integration.md)和[第三方通知](third-party-notices.md)。
+2. [领域层](../crates/domain/Cargo.toml)使用零依赖的 `meros-dag 0.1.0`。只有 [meros-adapter](../crates/meros-adapter/Cargo.toml)使用 `meros 0.3.1` 和 `runtime`。核对[边界测试](../xtask/tests/dependency_boundary.rs)、[集成说明](meros-integration.md)和[第三方通知](third-party-notices.md)。
 3. 如有工作区 crate 版本变化，在根清单同时更新 `workspace.package.version` 与内部 path 依赖的 registry 版本，重新核对 GUI 锁文件中的本地包。`xtask` 和独立 GUI 均不发布到 crates.io。
 4. GitHub Action 更新保留不可变提交 SHA，审核对应的版本注释和工作流权限。涉及打包或构建工具时，按[发布工作流](../.agents/workflows/release.md)检查包内容、发行归档和解包后的实际程序。
 
 ```sh
-cargo xtask check
+cargo xtask verify
 cargo test --locked -p mcbtodo-xtask --test dependency_boundary
-cargo run --locked -- --vault examples/vault --timezone Asia/Shanghai validate
+cargo test --locked -p mcbtodo --test workspace_root
+cargo run --locked --bin mcb -- --vault tests/fixtures/vault --timezone Asia/Shanghai validate
 ```
 
 <a name="desktop-gui-dependencies"></a>

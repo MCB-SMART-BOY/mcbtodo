@@ -25,6 +25,7 @@ pub(crate) use linux::Preflight;
 pub use linux::VaultWatcher;
 
 #[cfg(not(target_os = "linux"))]
+#[derive(Clone, Debug)]
 pub struct VaultWatcher;
 
 #[cfg(not(target_os = "linux"))]
@@ -41,7 +42,7 @@ impl Preflight {
         false
     }
 
-    pub(crate) fn start(_: &std::path::Path, _: Checks) -> Option<Self> {
+    pub(crate) fn start(_: &std::path::Path, _: Checks, _: Option<&VaultWatcher>) -> Option<Self> {
         None
     }
 
@@ -93,6 +94,7 @@ mod linux {
         mem::MaybeUninit,
         os::unix::{ffi::OsStrExt, fs::MetadataExt},
         path::{Path, PathBuf},
+        sync::{Arc, Mutex},
         time::{Duration, Instant},
     };
 
@@ -109,58 +111,108 @@ mod linux {
     const QUIET_PERIOD: Duration = Duration::from_millis(120);
     const EVENT_LIMIT: usize = 4096;
 
-    pub struct VaultWatcher {
+    /// One kernel stream, one notification consumer and one validated owner.
+    /// Clones share the notification cursor, they are not subscriptions.
+    #[derive(Clone)]
+    pub struct VaultWatcher(Arc<Mutex<Stream>>);
+
+    impl std::fmt::Debug for VaultWatcher {
+        fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+            f.debug_struct("VaultWatcher").finish_non_exhaustive()
+        }
+    }
+
+    struct Stream {
         requested: PathBuf,
         watches: Watches,
+        // The owner adopts this inventory on first use. It is populated
+        // while registering the directories, before reading document bytes.
+        inventory: Option<Stamps>,
+        generation: u64,
         pending: Option<(Instant, WatchChange)>,
+        // A public poll must not discard the owner's unverified evidence.
+        delivered: Option<WatchChange>,
     }
 
     impl VaultWatcher {
         pub fn new(root: &Path) -> Result<Self> {
+            Self::open(root, true)
+        }
+
+        fn open(root: &Path, inventory: bool) -> Result<Self> {
             let requested = std::path::absolute(root)?;
             let root = requested.canonicalize().context("resolving Vault path")?;
-            let watches = Watches::new(&root, None)?;
-            Ok(Self {
+            let mut stamps = Stamps::new();
+            let watches = Watches::new(&root, inventory.then_some(&mut stamps))?;
+            Ok(Self(Arc::new(Mutex::new(Stream {
                 requested,
                 watches,
+                inventory: Some(stamps),
+                generation: 0,
                 pending: None,
-            })
+                delivered: None,
+            }))))
         }
 
         /// Coalesce notifications until the Vault has been quiet for 120 ms.
         pub fn changes(&mut self) -> Result<Option<WatchChange>> {
-            self.poll(true)
+            self.0.lock().expect("Vault watcher").poll(true)
         }
 
         /// Consume the entire pending batch, bypassing debounce. Inotify
         /// cannot see all writes through mmap, remote mounts or outside aliases.
         /// Use a full read when correctness requires independent confirmation.
         pub fn drain_changes(&mut self) -> Result<Option<WatchChange>> {
-            self.poll(false)
+            self.0.lock().expect("Vault watcher").poll(false)
         }
 
         /// Check for an admission barrier without consuming pending changes,
         /// rebinding watches, or extending an existing debounce deadline.
         pub fn has_pending(&mut self) -> Result<bool> {
-            self.collect()?;
-            Ok(self.pending.is_some() || !self.watches.trusted())
+            let Ok(mut stream) = self.0.try_lock() else {
+                return Ok(true);
+            };
+            stream.collect()?;
+            Ok(stream.pending.is_some() || stream.delivered.is_some() || !stream.watches.trusted())
+        }
+    }
+
+    fn merge(before: Option<WatchChange>, next: WatchChange) -> WatchChange {
+        match (before, next) {
+            (None, change) => change,
+            (Some(WatchChange::Paths(mut paths)), WatchChange::Paths(more)) => {
+                paths.extend(more);
+                if paths.len() > EVENT_LIMIT {
+                    WatchChange::Rescan
+                } else {
+                    WatchChange::Paths(paths)
+                }
+            }
+            _ => WatchChange::Rescan,
+        }
+    }
+
+    impl Stream {
+        fn bind(&mut self, root: &Path, inventory: bool) -> Result<()> {
+            let mut stamps = Stamps::new();
+            self.watches = Watches::new(root, inventory.then_some(&mut stamps))?;
+            self.inventory = Some(stamps);
+            self.generation = self.generation.wrapping_add(1);
+            self.delivered = None;
+            Ok(())
         }
 
         fn collect(&mut self) -> Result<()> {
-            match self.watches.drain() {
+            self.collect_replacements(None)
+        }
+
+        fn collect_replacements(
+            &mut self,
+            replacements: Option<&mut BTreeMap<PathBuf, Stamp>>,
+        ) -> Result<()> {
+            match self.watches.drain(replacements) {
                 Ok(Some(change)) => {
-                    let next = match (self.pending.take(), change) {
-                        (None, change) => change,
-                        (Some((_, WatchChange::Paths(mut paths))), WatchChange::Paths(more)) => {
-                            paths.extend(more);
-                            if paths.len() > EVENT_LIMIT {
-                                WatchChange::Rescan
-                            } else {
-                                WatchChange::Paths(paths)
-                            }
-                        }
-                        _ => WatchChange::Rescan,
-                    };
+                    let next = merge(self.pending.take().map(|(_, c)| c), change);
                     self.pending = Some((Instant::now(), next));
                 }
                 Ok(None) => (),
@@ -196,9 +248,13 @@ mod linux {
                     .requested
                     .canonicalize()
                     .unwrap_or_else(|_| self.requested.clone());
-                self.watches = Watches::new(&root, None)?;
+                self.bind(&root, true)?;
             }
-            Ok(self.pending.take().map(|(_, change)| change))
+            let (_, change) = self.pending.take().unwrap();
+            if self.inventory.is_none() {
+                self.delivered = Some(merge(self.delivered.take(), change.clone()));
+            }
+            Ok(Some(change))
         }
     }
 
@@ -209,9 +265,8 @@ mod linux {
             .map(|meta| (meta.dev(), meta.ino()))
     }
 
-    // Keep a private cursor. A view consuming the daemon's hints cannot
-    // accidentally consume a writer's proof of coverage. Always reread
-    // hinted files even when every timestamp and the length still match.
+    // Directory and file stamps supplement notifications at open-mode
+    // write preflight. They never establish that hinted bytes are unchanged.
     const PARALLEL_FILES: usize = 4096;
     type Stamps = BTreeMap<PathBuf, Inventory>;
     struct Inventory {
@@ -227,10 +282,12 @@ mod linux {
     }
 
     pub(crate) struct Preflight {
-        watch: Watches,
-        pending: Option<WatchChange>,
+        watch: VaultWatcher,
+        generation: u64,
+        dev: u64,
         root: PathBuf,
         stamps: Stamps,
+        staged: BTreeMap<PathBuf, Stamp>,
         audited: Instant,
         checks: Checks,
     }
@@ -263,18 +320,43 @@ mod linux {
     }
 
     impl Preflight {
-        pub(crate) fn start(root: &Path, checks: Checks) -> Option<Self> {
-            let mut stamps = BTreeMap::new();
-            let watch =
-                Watches::new(root, (checks != Checks::Managed).then_some(&mut stamps)).ok()?;
-            if !watch.trusted() {
+        pub(crate) fn start(
+            root: &Path,
+            checks: Checks,
+            shared: Option<&VaultWatcher>,
+        ) -> Option<Self> {
+            let inventory = checks != Checks::Managed;
+            let watch = match shared {
+                Some(handle) => handle.clone(),
+                None => VaultWatcher::open(root, inventory).ok()?,
+            };
+            let mut stream = watch.0.lock().ok()?;
+            if stream.requested.canonicalize().ok()? != root {
                 return None;
             }
+            // A public barrier may have observed topology loss before the
+            // owner was armed. Never adopt an inventory across that gap.
+            if stream.inventory.is_none()
+                || matches!(stream.pending, Some((_, WatchChange::Rescan)))
+                || directory_id(root) != stream.watches.identity
+            {
+                stream.bind(root, inventory).ok()?;
+            }
+            if !stream.watches.trusted() {
+                return None;
+            }
+            let generation = stream.generation;
+            let dev = stream.watches.identity?.0;
+            let stamps = stream.inventory.take()?;
+            stream.pending = None;
+            drop(stream);
             Some(Self {
                 watch,
-                pending: None,
+                generation,
+                dev,
                 root: root.to_owned(),
-                stamps,
+                stamps: if inventory { stamps } else { Stamps::new() },
+                staged: BTreeMap::new(),
                 audited: Instant::now(),
                 checks,
             })
@@ -292,22 +374,81 @@ mod linux {
                     })
         }
 
-        fn current(&self) -> bool {
+        fn current(&self, stream: &Stream) -> bool {
             self.audited.elapsed() < Duration::from_secs(30)
-                && directory_id(&self.root) == self.watch.identity
+                && stream.generation == self.generation
+                && directory_id(&self.root) == stream.watches.identity
         }
 
         pub(crate) fn quiet(&mut self) -> bool {
-            if !self.current() || self.pending.is_some() {
-                return false;
+            self.watch.0.try_lock().is_ok_and(|mut stream| {
+                self.current(&stream)
+                    && stream.collect().is_ok()
+                    && stream.pending.is_none()
+                    && stream.delivered.is_none()
+            })
+        }
+
+        pub(crate) fn staged(&mut self, path: &Path, metadata: &fs::Metadata) {
+            if metadata.dev() == self.dev && metadata.is_file() && metadata.nlink() == 1 {
+                self.staged.insert(path.to_owned(), Stamp::from(metadata));
             }
-            self.pending = self.watch.drain().unwrap_or(Some(WatchChange::Rescan));
-            self.pending.is_none()
+        }
+
+        /// A successful writer owns receipts for these exact postimages.
+        /// Only suppress notifications that still identify our staged inode.
+        /// Older public batches, non-atomic edits and all other paths remain.
+        pub(crate) fn published<'a>(
+            &mut self,
+            receipts: impl Iterator<Item = &'a PathBuf>,
+        ) -> usize {
+            let mut expected = std::mem::take(&mut self.staged);
+            if expected.is_empty() {
+                return 0;
+            }
+            let mut stream = self.watch.0.lock().expect("Vault watcher");
+            if !self.current(&stream)
+                || stream.pending.is_some()
+                || stream.delivered.is_some()
+                || stream.collect_replacements(Some(&mut expected)).is_err()
+            {
+                return 0;
+            }
+            let Some((_, WatchChange::Paths(paths))) = &mut stream.pending else {
+                return 0;
+            };
+            let mut count = 0;
+            for path in receipts {
+                if let Some(stamp) = expected.remove(path)
+                    && paths.remove(path)
+                {
+                    if let Some(inventory) = path.parent().and_then(|dir| self.stamps.get_mut(dir))
+                    {
+                        inventory
+                            .files
+                            .insert(path.file_name().unwrap().to_owned(), stamp);
+                    }
+                    count += 1;
+                }
+            }
+            if paths.is_empty() {
+                stream.pending = None;
+            }
+            count
         }
 
         #[cfg(test)]
         pub(crate) fn discard_events(&mut self) {
-            assert!(self.watch.drain().unwrap().is_some());
+            assert!(
+                self.watch
+                    .0
+                    .lock()
+                    .unwrap()
+                    .watches
+                    .drain(None)
+                    .unwrap()
+                    .is_some()
+            );
         }
 
         pub(crate) fn changes(
@@ -315,30 +456,38 @@ mod linux {
             change: &mut WatchChange,
             timings: Option<&mut crate::coverage::CaptureTimings>,
         ) -> Option<()> {
+            self.staged.clear();
             let WatchChange::Paths(paths) = change else {
                 return None;
             };
-            if !self.current() {
-                return None;
-            }
-            let (dev, _) = self.watch.identity?;
             let polled = Instant::now();
-            for hint in [self.pending.take(), self.watch.drain().ok()?] {
-                match hint {
-                    None => (),
-                    Some(WatchChange::Paths(more)) => paths.extend(more),
-                    Some(WatchChange::Rescan) => return None,
-                };
+            let dev = self.dev;
+            {
+                let mut stream = self.watch.0.lock().ok()?;
+                if !self.current(&stream) {
+                    return None;
+                }
+                stream.collect().ok()?;
+                for hint in [
+                    stream.delivered.take(),
+                    stream.pending.take().map(|(_, c)| c),
+                ] {
+                    match hint {
+                        None => (),
+                        Some(WatchChange::Paths(more)) => paths.extend(more),
+                        Some(WatchChange::Rescan) => return None,
+                    }
+                }
             }
             // Prior stamps are from BEFORE the associated content read. A
             // concurrent change either reaches this read, reappears as a
-            // metadata difference, or is still pending on our own descriptor.
+            // metadata difference, or is still pending on the shared descriptor.
             if let Some(timings) = timings {
                 timings.watch_ns += polled.elapsed().as_nanos() as u64;
                 timings.hints += paths.len();
                 self.check_inventory(dev, paths, timings)?;
                 let polled = Instant::now();
-                if self.watch.drain().ok()?.is_some() || !self.current() {
+                if !self.quiet() {
                     return None;
                 }
                 timings.watch_ns += polled.elapsed().as_nanos() as u64;
@@ -631,24 +780,25 @@ mod linux {
         }
 
         fn reserved(&self, name: &OsStr) -> bool {
-            matches!(
-                (self, name.to_str()),
-                (
-                    Self::Root,
-                    Some(
-                        VAULT_METADATA_FILE
-                            | "projects"
-                            | "calendar"
-                            | "reminders"
-                            | "inbox"
-                            | "work-items"
-                            | "time-blocks"
-                            | "work-schedule.md"
-                            | crate::migration::LEDGER
-                    )
-                ) | (Self::Project, Some("tasks" | "units"))
-                    | (_, None)
-            )
+            crate::workspace_marker(name)
+                || matches!(
+                    (self, name.to_str()),
+                    (
+                        Self::Root,
+                        Some(
+                            VAULT_METADATA_FILE
+                                | "projects"
+                                | "calendar"
+                                | "reminders"
+                                | "inbox"
+                                | "work-items"
+                                | "time-blocks"
+                                | "work-schedule.md"
+                                | crate::migration::LEDGER
+                        )
+                    ) | (Self::Project, Some("tasks" | "units"))
+                        | (_, None)
+                )
         }
     }
 
@@ -667,6 +817,7 @@ mod linux {
         }
 
         fn new(root: &Path, mut stamps: Option<&mut Stamps>) -> Result<Self> {
+            crate::require_markdown(root)?;
             let mut watches = Watches {
                 fd: inotify::init(CreateFlags::NONBLOCK | CreateFlags::CLOEXEC)
                     .context("starting inotify")?,
@@ -729,8 +880,12 @@ mod linux {
                 };
                 for entry in entries {
                     let entry = entry?;
+                    let name = entry.file_name();
+                    if crate::workspace_marker(&name) {
+                        return Err(crate::workspace_boundary(&entry.path()));
+                    }
                     let kind = entry.file_type()?;
-                    if kind.is_dir() && !directory.private_stage(&entry.file_name()) {
+                    if kind.is_dir() && !directory.private_stage(&name) {
                         let child = if path == projects {
                             Directory::Project
                         } else {
@@ -747,13 +902,13 @@ mod linux {
                                         watches.aliased = true;
                                     }
                                     if let Some(stamps) = stamps.as_mut()
-                                        && markdown(&entry.file_name())
+                                        && markdown(&name)
                                     {
                                         stamps
                                             .get_mut(&path)
                                             .unwrap()
                                             .files
-                                            .insert(entry.file_name(), Stamp::from(&meta));
+                                            .insert(name, Stamp::from(&meta));
                                     }
                                 }
                                 Err(e) if e.kind() != ErrorKind::NotFound => {
@@ -799,7 +954,10 @@ mod linux {
             }
         }
 
-        fn drain(&self) -> Result<Option<WatchChange>> {
+        fn drain(
+            &self,
+            mut replacements: Option<&mut BTreeMap<PathBuf, Stamp>>,
+        ) -> Result<Option<WatchChange>> {
             let mut buffer = [MaybeUninit::uninit(); 8192];
             let mut reader = inotify::Reader::new(&self.fd, &mut buffer);
             let mut touched = BTreeMap::<PathBuf, ReadFlags>::new();
@@ -851,7 +1009,15 @@ mod linux {
                 if matches!(dir, Directory::Root) && name == crate::persistence::PLAN_FILE {
                     plan = Some(path.join(name));
                 }
-                *touched.entry(path.join(name)).or_default() |= flags;
+                let path = path.join(name);
+                let prior = touched.entry(path.clone()).or_default();
+                if let Some(expected) = &mut replacements
+                    && !(prior.is_empty() && flags == ReadFlags::MOVED_TO
+                        || *prior == ReadFlags::MOVED_TO && flags == ReadFlags::CLOSE_WRITE)
+                {
+                    expected.remove(&path);
+                }
+                *prior |= flags;
             }
 
             // Inspect each final name once. A rename can replace an irregular
@@ -864,7 +1030,19 @@ mod linux {
                 let markdown = markdown(path.as_os_str());
                 let removed = flags.intersects(ReadFlags::DELETE | ReadFlags::MOVED_FROM);
                 match fs::symlink_metadata(&path) {
-                    Ok(meta) if meta.is_file() && meta.nlink() == 1 => (),
+                    Ok(meta) if meta.is_file() && meta.nlink() == 1 => {
+                        // rename changes ctime. Compare the other staged fields
+                        // and bind the next preflight to the post-rename stamp.
+                        if let Some(expected) = &mut replacements
+                            && let Some(stage) = expected.get_mut(&path)
+                        {
+                            let current = Stamp::from(&meta);
+                            stage.ctime = current.ctime;
+                            if *stage != current {
+                                expected.remove(&path);
+                            }
+                        }
+                    }
                     Err(e) if e.kind() == ErrorKind::NotFound && (!markdown || removed) => (),
                     _ => return Ok(Some(WatchChange::Rescan)),
                 }
@@ -885,13 +1063,83 @@ mod linux {
     }
 
     #[test]
+    fn pending_topology_gap_before_first_capture_requires_fresh_registration() -> Result<()> {
+        let dir = tempfile::tempdir()?;
+        let root = dir.path().canonicalize()?;
+        let mut watcher = VaultWatcher::new(&root)?;
+        let subdir = root.join("notes");
+        fs::create_dir(&subdir)?;
+        assert!(watcher.has_pending()?);
+        let Some(mut cursor) = Preflight::start(&root, Checks::Open, Some(&watcher)) else {
+            return Ok(());
+        };
+        assert!(cursor.quiet());
+        let file = subdir.join("new.md");
+        fs::write(&file, "new")?;
+        assert_eq!(
+            watcher.drain_changes()?,
+            Some(WatchChange::Paths([file].into()))
+        );
+        assert!(!cursor.quiet());
+        Ok(())
+    }
+
+    #[test]
+    fn edits_racing_receipt_acknowledgement_are_never_dismissed() -> Result<()> {
+        for op in ["inplace", "rename", "public_poll", "unrelated"] {
+            let dir = tempfile::tempdir()?;
+            let root = dir.path().canonicalize()?;
+            let file = root.join("work.md");
+            let other = root.join("other.md");
+            fs::write(&file, "earlier")?;
+            let mut watcher = VaultWatcher::new(&root)?;
+            let Some(mut owner) = Preflight::start(&root, Checks::Open, Some(&watcher)) else {
+                continue;
+            };
+            let temp = root.join("stage");
+            fs::write(&temp, "written")?;
+            owner.staged(&file, &fs::metadata(&temp)?);
+            fs::rename(&temp, &file)?;
+            // The editor can write during the gap between rename and the
+            // durable receipt. Restore length and mtime to challenge heuristics.
+            let mtime = fs::metadata(&file)?.modified()?;
+            if op == "public_poll" {
+                assert!(watcher.drain_changes()?.is_some());
+            }
+            let outside = match op {
+                "unrelated" => &other,
+                "rename" => &temp,
+                _ => &file,
+            };
+            fs::write(outside, "updated")?;
+            fs::File::options()
+                .write(true)
+                .open(outside)?
+                .set_modified(mtime)?;
+            if op == "rename" {
+                fs::rename(&temp, &file)?;
+            }
+            assert_eq!(
+                owner.published([&file].into_iter()),
+                usize::from(op == "unrelated")
+            );
+            assert!(!owner.quiet());
+            let mut changes = WatchChange::Paths(BTreeSet::new());
+            assert!(owner.changes(&mut changes, None).is_some());
+            let expected = if op == "unrelated" { other } else { file };
+            assert_eq!(changes, WatchChange::Paths([expected].into()));
+        }
+        Ok(())
+    }
+
+    #[test]
     fn unreliable_watchers_cannot_authorize_replay_even_when_quiet() -> Result<()> {
         let dir = tempfile::tempdir()?;
         let mut watcher = VaultWatcher::new(dir.path())?;
-        watcher.watches.local = false;
+        watcher.0.lock().unwrap().watches.local = false;
         assert!(watcher.has_pending()?);
-        watcher.watches.local = true;
-        watcher.watches.aliased = true;
+        watcher.0.lock().unwrap().watches.local = true;
+        watcher.0.lock().unwrap().watches.aliased = true;
         assert!(watcher.has_pending()?);
         Ok(())
     }
@@ -903,7 +1151,7 @@ mod linux {
         let path = root.join("record.md");
         fs::write(&path, "previous")?;
         let mtime = fs::metadata(&path)?.modified()?;
-        let Some(mut cursor) = Preflight::start(&root, Checks::Open) else {
+        let Some(mut cursor) = Preflight::start(&root, Checks::Open, None) else {
             // Unsupported local filesystems never skip the full read.
             return Ok(());
         };
@@ -916,7 +1164,7 @@ mod linux {
         fs::rename(temp, &path)?;
         // Discard the actual writer notification to test the independent
         // inventory check, including the equal length and mtime case.
-        assert!(cursor.watch.drain()?.is_some());
+        cursor.discard_events();
         let mut change = WatchChange::Paths(BTreeSet::new());
         let mut timings = crate::coverage::CaptureTimings::default();
         assert!(cursor.changes(&mut change, Some(&mut timings)).is_some());

@@ -6,6 +6,13 @@ use std::io::{BufRead, BufReader};
 
 fn write(path: &Path, value: &impl Serialize, summary: Option<PlanSummary>) -> Result<()> {
     let dir = path.parent().unwrap();
+    let contents = encode(value, summary)?;
+    stage(dir, &contents, None)?.persist(path)?;
+    sync_directory(open_directory(dir)?)?;
+    Ok(())
+}
+
+pub(super) fn encode(value: &impl Serialize, summary: Option<PlanSummary>) -> Result<String> {
     let text = serde_json::to_string(value)?;
     let mut contents = String::new();
     if let Some(summary) = summary {
@@ -15,9 +22,7 @@ fn write(path: &Path, value: &impl Serialize, summary: Option<PlanSummary>) -> R
     contents.push_str(&hash(&text));
     contents.push('\n');
     contents.push_str(&text);
-    stage(dir, &contents, None)?.persist(path)?;
-    sync_directory(open_directory(dir)?)?;
-    Ok(())
+    Ok(contents)
 }
 fn read<T: DeserializeOwned>(path: &Path) -> Result<T> {
     ensure!(fs::symlink_metadata(path)?.is_file(), "invalid plan record");
@@ -40,13 +45,8 @@ impl Catalogue {
             .as_deref()
             .context("day plans require private daemon state")?;
         let base = state.join("day-plans");
-        let mut digest = Sha256::new();
-        digest.update(root.as_os_str().as_encoded_bytes());
-        digest.update([0]);
-        if let Some(id) = crate::projection::read_optional_vault_id(root)? {
-            digest.update(id);
-        }
-        let dir = base.join(hex::encode(digest.finalize()));
+        let id = crate::projection::read_optional_vault_id(root)?;
+        let dir = base.join(scope(root, id.as_deref()));
         ensure_subdirectory(state, &base)?;
         ensure_subdirectory(&base, &dir)?;
         Ok(Self(dir))

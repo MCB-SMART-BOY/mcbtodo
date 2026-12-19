@@ -18,7 +18,8 @@ use mcbtodo_domain::{
 
 use crate::{DailyPage, ErrorCode, Response, ViewRow};
 
-pub const PROTOCOL_VERSION: u16 = 1;
+// A wire identifier for the current contract. Mixed deployments are rejected.
+pub const PROTOCOL_VERSION: u16 = 2;
 pub const MAX_FRAME_BYTES: u32 = 64 * 1024;
 // Multi-view frames carry two UUIDs in addition to the usual envelope.
 const VIEW_ROW_BUDGET: usize = MAX_FRAME_BYTES as usize - 192;
@@ -37,6 +38,8 @@ pub enum ProtocolError {
     UnsupportedVersion(u16),
     #[error("invalid IPC views response: {0}")]
     InvalidViews(&'static str),
+    #[error("workspace: {0}")]
+    Workspace(String),
 }
 
 #[derive(Deserialize, Serialize)]
@@ -81,16 +84,55 @@ fn write_frame(writer: &mut impl Write, data: &[u8]) -> Result<(), ProtocolError
 }
 
 // High bit means another piece of this exact JSON envelope follows.
-// Only opted-in response readers accept continuation frames. Requests
-// and ordinary messages keep the single-frame limit, including before I/O.
+// Only opted-in readers accept continuations. Ordinary messages
+// keep the single-frame limit, including before I/O.
 const MORE: u32 = 1 << 31;
 
 pub fn write_reply(writer: &mut impl Write, body: Response) -> Result<(), ProtocolError> {
-    let data = serde_json::to_vec(&Envelope {
+    write_parts(writer, &body, usize::MAX)
+}
+
+// Reject a large snapshot during encoding. No partial envelope may reach
+// the socket before deciding whether the response fits.
+struct Buffer {
+    bytes: Vec<u8>,
+    limit: usize,
+}
+
+impl Write for Buffer {
+    fn write(&mut self, bytes: &[u8]) -> io::Result<usize> {
+        if bytes.len() > self.limit - self.bytes.len() {
+            return Err(io::ErrorKind::FileTooLarge.into());
+        }
+        self.bytes.extend_from_slice(bytes);
+        Ok(bytes.len())
+    }
+
+    fn flush(&mut self) -> io::Result<()> {
+        Ok(())
+    }
+}
+
+pub(crate) fn write_parts(
+    writer: &mut impl Write,
+    body: &impl Serialize,
+    limit: usize,
+) -> Result<(), ProtocolError> {
+    let mut out = Buffer {
+        bytes: Vec::with_capacity(128),
+        limit,
+    };
+    let envelope = Envelope {
         protocol_version: PROTOCOL_VERSION,
         body,
-    })?;
-    let mut pieces = data.chunks(MAX_FRAME_BYTES as usize).peekable();
+    };
+    match serde_json::to_writer(&mut out, &envelope) {
+        Err(e) if e.io_error_kind() == Some(io::ErrorKind::FileTooLarge) => {
+            return Err(ProtocolError::FrameSize((limit as u64).saturating_add(1)));
+        }
+        other => other?,
+    }
+    let mut pieces = out.bytes.chunks(MAX_FRAME_BYTES as usize).peekable();
     while let Some(piece) = pieces.next() {
         let header = piece.len() as u32 | if pieces.peek().is_some() { MORE } else { 0 };
         writer.write_all(&header.to_be_bytes())?;
@@ -103,6 +145,13 @@ pub fn write_reply(writer: &mut impl Write, body: Response) -> Result<(), Protoc
 /// Decode only complete envelopes. A short read, invalid continuation or
 /// wrong version invalidates the entire response.
 pub fn read_reply(reader: &mut impl Read) -> Result<Response, ProtocolError> {
+    read_parts(reader, usize::MAX)
+}
+
+pub(crate) fn read_parts<T: DeserializeOwned>(
+    reader: &mut impl Read,
+    limit: usize,
+) -> Result<T, ProtocolError> {
     let mut data = Vec::new();
     loop {
         let mut header = [0; 4];
@@ -113,13 +162,16 @@ pub fn read_reply(reader: &mut impl Read) -> Result<Response, ProtocolError> {
             return Err(ProtocolError::FrameSize(size.into()));
         }
         let start = data.len();
+        if size as usize > limit - start {
+            return Err(ProtocolError::FrameSize(start as u64 + u64::from(size)));
+        }
         data.resize(start + size as usize, 0);
         reader.read_exact(&mut data[start..])?;
         if word & MORE == 0 {
             break;
         }
     }
-    let envelope: Envelope<Response> = serde_json::from_slice(&data)?;
+    let envelope: Envelope<T> = serde_json::from_slice(&data)?;
     if envelope.protocol_version != PROTOCOL_VERSION {
         return Err(ProtocolError::UnsupportedVersion(envelope.protocol_version));
     }

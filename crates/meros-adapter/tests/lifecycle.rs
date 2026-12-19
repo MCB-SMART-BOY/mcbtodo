@@ -672,6 +672,87 @@ fn removal_of_a_dependency_target_and_its_edge_is_atomic_and_reversible() {
 }
 
 #[test]
+fn replacement_at_same_uuid_rebinds_incoming_references_after_commit_only() {
+    let mut snapshot = example_snapshot();
+    let mut consumer = ProjectionConsumer::new();
+    let options = ImportOptions::default();
+    consumer.import_snapshot(&snapshot, &options).unwrap();
+    let summary = consumer.summary();
+    let edge = |consumer: &ProjectionConsumer, rel: RefRel| {
+        let mut ids = consumer
+            .store()
+            .unwrap()
+            .relations_of(rel.schema_key())
+            .unwrap();
+        let id = ids.next().unwrap();
+        assert_eq!(ids.next(), None);
+        id
+    };
+    let old_target = edge(&consumer, RefRel::Target);
+    let template = edge(&consumer, RefRel::Template);
+    let old_unit = consumer
+        .entry_by_business_id(EntityKind::WorkUnit, UNIT_TWO)
+        .unwrap()
+        .object_id;
+    let mut task = record_mut(&mut snapshot, TASK).clone();
+    task.id = UNIT_TWO.to_owned();
+    *record_mut(&mut snapshot, UNIT_TWO) = task;
+    record_mut(&mut snapshot, REMINDER).refs[0].target_kind = EntityKind::Task;
+    resign(&mut snapshot);
+    let changed = verified(&snapshot);
+
+    // The third mutation removes the old endpoint after the reminder was relinked.
+    let fail = ImportOptions {
+        inject_failure_after_inserts: Some(3),
+    };
+    assert_eq!(
+        consumer
+            .update_validated(&changed, &fail)
+            .unwrap_err()
+            .code(),
+        codes::INJECTED_BUILD_FAILURE
+    );
+    assert_eq!(consumer.summary(), summary);
+    assert!(consumer.tombstones().is_empty());
+    assert_eq!(edge(&consumer, RefRel::Target), old_target);
+    assert_eq!(
+        consumer
+            .references_of(EntityKind::Reminder, REMINDER)
+            .unwrap()[0]
+            .target_kind,
+        EntityKind::WorkUnit
+    );
+
+    consumer.update_validated(&changed, &options).unwrap();
+    assert_ne!(
+        consumer
+            .entry_by_business_id(EntityKind::Task, UNIT_TWO)
+            .unwrap()
+            .object_id,
+        old_unit
+    );
+    assert_ne!(edge(&consumer, RefRel::Target), old_target);
+    assert_eq!(edge(&consumer, RefRel::Template), template);
+    assert!(consumer.work_unit_status_changes().is_none());
+    let mut rebuilt = ProjectionConsumer::new();
+    rebuilt.import_validated(&changed, &options).unwrap();
+    assert_eq!(
+        consumer.summary().relation_counts,
+        rebuilt.summary().relation_counts
+    );
+    assert_eq!(
+        consumer.summary().counts_by_kind,
+        rebuilt.summary().counts_by_kind
+    );
+    for record in &snapshot.records {
+        assert_eq!(
+            consumer.references_of(record.kind, &record.id).unwrap(),
+            rebuilt.references_of(record.kind, &record.id).unwrap()
+        );
+    }
+}
+
+#[test]
 fn production_export_fixture_validates_and_stages_without_file_transport() {
     let temp = tempfile::tempdir().unwrap();
     let snapshot_dir = temp.path().join("snapshot");
@@ -692,19 +773,4 @@ fn production_export_fixture_validates_and_stages_without_file_transport() {
         .import_snapshot(&snapshot, &ImportOptions::default())
         .unwrap();
     vault_parity(&consumer);
-}
-
-#[test]
-fn atomic_file_helpers_replace_and_keep_one_backup() {
-    let temp = tempfile::tempdir().unwrap();
-    let path = temp.path().join("state.json");
-    mcbtodo_meros_adapter::atomic::write_atomic(&path, b"one").unwrap();
-    assert_eq!(fs::read(&path).unwrap(), b"one");
-    mcbtodo_meros_adapter::atomic::write_atomic_with_backup(&path, b"two").unwrap();
-    assert_eq!(fs::read(&path).unwrap(), b"two");
-    assert_eq!(
-        fs::read(mcbtodo_meros_adapter::atomic::backup_path(&path)).unwrap(),
-        b"one"
-    );
-    assert!(!mcbtodo_meros_adapter::atomic::temp_path(&path).exists());
 }

@@ -385,6 +385,48 @@ fn daily_delegation_is_bound_to_the_default_daemon_vault() {
 
 #[cfg(target_os = "linux")]
 #[test]
+fn calendar_does_not_switch_sources_when_the_daemon_stops_or_the_vault_moves() {
+    use std::{fs, os::unix::fs::symlink};
+
+    let home = tempfile::tempdir().unwrap();
+    let paths = WorkspacePaths::from_home(home.path().to_owned());
+    let root = home.path().join("first");
+    let other = home.path().join("other");
+    fs::create_dir(&root).unwrap();
+    fs::create_dir(&other).unwrap();
+    fs::create_dir_all(paths.vault_root().parent().unwrap()).unwrap();
+    symlink(&root, paths.vault_root()).unwrap();
+    let message = call(1, "calendar_day", json!({"date":"2026-11-25"}));
+    let response = &exchange_in(&root, &paths, std::slice::from_ref(&message))[0]["result"];
+    assert_eq!(response["isError"], true);
+    assert!(response.get("structuredContent").is_none());
+
+    let mut server = Server {
+        session: Session::Fresh,
+        access: Access::Markdown(Some(daily::Access {
+            allow_daily_writes: false,
+        })),
+        root: &root,
+        timezone: chrono_tz::UTC,
+        paths: &paths,
+        last_tool_call: None,
+    };
+    fs::remove_file(paths.vault_root()).unwrap();
+    symlink(other, paths.vault_root()).unwrap();
+    let response = server
+        .handle(&serde_json::to_vec(&message).unwrap())
+        .unwrap();
+    assert_eq!(response["result"]["isError"], true);
+    assert!(
+        response["result"]["content"][0]["text"]
+            .as_str()
+            .unwrap()
+            .contains("Vault identity changed")
+    );
+}
+
+#[cfg(target_os = "linux")]
+#[test]
 fn daily_tools_require_explicit_local_write_authority_and_exact_inputs() {
     let home = tempfile::tempdir().unwrap();
     let paths = WorkspacePaths::from_home(home.path().to_owned());

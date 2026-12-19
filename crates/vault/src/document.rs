@@ -60,20 +60,21 @@ pub(super) fn split(source: &str) -> Result<(&str, &str, &str, &str)> {
 
 pub(crate) fn parse(source: &str) -> Result<Parsed> {
     let (_, header, _, body) = split(source)?;
-    let title = body
-        .lines()
-        .find(|line| !line.trim().is_empty())
-        .and_then(|line| line.strip_prefix("# "))
-        .map(str::trim)
-        .filter(|line| !line.is_empty() && !line.chars().any(char::is_control))
-        .context(
-            "the Markdown body must begin with a non-empty # title without control characters",
-        )?;
+    let title = body_title(body)?;
     let metadata = serde_saphyr::from_str(header).context("invalid YAML front matter")?;
     if matches!(metadata, Metadata::WorkItem(_)) {
         history_entries(header).try_for_each(|entry| entry.map(drop))?;
     }
     Ok((title.to_owned(), metadata))
+}
+
+pub(super) fn body_title(body: &str) -> Result<&str> {
+    body.lines()
+        .find(|line| !line.trim().is_empty())
+        .and_then(|line| line.strip_prefix("# "))
+        .map(str::trim)
+        .filter(|line| !line.is_empty() && !line.chars().any(char::is_control))
+        .context("the Markdown body must begin with a non-empty # title without control characters")
 }
 
 // Only the leading, unindented comment block is reserved. Elsewhere a line

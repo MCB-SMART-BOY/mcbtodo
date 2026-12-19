@@ -1,0 +1,1213 @@
+//! Single-root business facts and candidate changes, independent of storage.
+use crate::{Id, WorkItemStatus};
+use chrono::{DateTime, NaiveDate, Utc};
+use meros_dag::Dag;
+use serde::{Deserialize, Deserializer, Serialize};
+use std::collections::{BTreeMap, BTreeSet};
+
+pub mod access;
+use access::{Attribution, Grant, Session, User};
+mod daily;
+pub mod service;
+use daily::validate_dependency;
+
+#[cfg(test)]
+mod tests;
+
+/// Measured in bytes of compact JSON change arrays, excluding any wrapper.
+pub const CHANGE_BATCH_BYTES: usize = 32 * 1024 * 1024;
+pub const CHANGE_PAGE_BYTES: usize = 48 * 1024 * 1024;
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Cursor {
+    pub root: Id,
+    pub epoch: Id,
+    pub seq: u64,
+    pub digest: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Request {
+    pub request_id: Id,
+    pub base: Cursor,
+    pub actions: Vec<Action>,
+}
+
+// Missing fields in a command must never silently clear existing dates.
+fn explicit_option<'de, T: Deserialize<'de>, D: Deserializer<'de>>(
+    d: D,
+) -> Result<Option<T>, D::Error> {
+    Option::deserialize(d)
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "op", rename_all = "snake_case", deny_unknown_fields)]
+pub enum Action {
+    #[serde(skip_deserializing)]
+    Access {
+        change: Box<Change>,
+    },
+    /// Internal envelope. Clients can only submit reviewed PlanRequests.
+    #[serde(skip_deserializing)]
+    RecordPlan {
+        record: Box<Proposal>,
+    },
+    Scope {
+        id: Id,
+        home: Id,
+        name: String,
+        #[serde(default)]
+        project: bool,
+    },
+    Add {
+        id: Id,
+        home: Id,
+        title: String,
+        #[serde(default)]
+        requires: Vec<Id>,
+    },
+    Edit {
+        id: Id,
+        title: String,
+    },
+    Due {
+        id: Id,
+        #[serde(deserialize_with = "explicit_option")]
+        due: Option<NaiveDate>,
+    },
+    Schedule {
+        id: Id,
+        #[serde(deserialize_with = "explicit_option")]
+        block: Option<TimeBlock>,
+    },
+    Inbox {
+        id: Id,
+        present: bool,
+    },
+    Require {
+        id: Id,
+        prerequisite: Id,
+        present: bool,
+    },
+    Collect {
+        scope: Id,
+        item: Id,
+    },
+    Remove {
+        scope: Id,
+        item: Id,
+    },
+    Move {
+        id: Id,
+        home: Id,
+    },
+    Put {
+        id: Id,
+        home: Id,
+        media: String,
+        text: String,
+    },
+    Link {
+        id: Id,
+        item: Id,
+        resource: Id,
+    },
+    Done {
+        items: Vec<Id>,
+    },
+    Reopen {
+        items: Vec<Id>,
+    },
+    Undo {
+        commit: Id,
+    },
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Scope {
+    pub id: Id,
+    pub home: Option<Id>,
+    pub rev: u64,
+    pub name: String,
+    pub project: bool,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct WorkItem {
+    pub id: Id,
+    pub home: Id,
+    pub rev: u64,
+    pub title: String,
+    pub status: WorkItemStatus,
+    pub inbox: bool,
+    pub due: Option<NaiveDate>,
+    pub block: Option<TimeBlock>,
+}
+
+/// An appointment is an absolute, half-open interval. A due date is civil.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct TimeBlock {
+    pub start: DateTime<Utc>,
+    pub end: DateTime<Utc>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
+pub struct Member {
+    pub scope: Id,
+    pub item: Id,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum RelationKind {
+    Requires,
+    Describes,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Relation {
+    pub id: Id,
+    pub home: Id,
+    pub rev: u64,
+    pub kind: RelationKind,
+    pub source: Id,
+    pub target: Id,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Resource {
+    pub id: Id,
+    pub home: Id,
+    pub rev: u64,
+    pub media: String,
+    pub revision: Id,
+    pub hash: String,
+    pub len: u64,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Event {
+    pub id: Id,
+    pub item: Id,
+    pub home: Id,
+    pub rev: u64,
+    pub before_status: WorkItemStatus,
+    pub status: WorkItemStatus,
+    pub seq: u64,
+    pub ordinal: usize,
+    pub at_micros: i64,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Receipt {
+    #[serde(skip_serializing_if = "Option::is_none", default)]
+    pub effect: Option<access::Effect>,
+    pub actor: Option<Attribution>,
+    pub request_id: Id,
+    pub commit: Option<Id>,
+    pub cursor: Cursor,
+    pub created: Vec<Id>,
+    pub completed: Vec<Id>,
+    pub unlocked: Vec<Id>,
+    pub reopened: Vec<Id>,
+    pub events: Vec<Event>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Proposal {
+    pub scope: Id,
+    pub seq: u64,
+    pub timezone: String,
+    pub plan: crate::planning::DayPlan,
+    pub undo: Vec<Action>,
+    pub revisions: BTreeMap<Id, u64>,
+    pub edges: Vec<(Id, Id, Option<Id>)>,
+    pub approved: Option<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Snapshot {
+    pub users: Vec<User>,
+    pub sessions: Vec<Session>,
+    pub grants: Vec<Grant>,
+    pub proposals: Vec<Proposal>,
+    pub cursor: Cursor,
+    pub scopes: Vec<Scope>,
+    pub items: Vec<WorkItem>,
+    pub members: Vec<Member>,
+    pub resources: Vec<Resource>,
+    pub relations: Vec<Relation>,
+    pub events: Vec<Event>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Change {
+    User(User),
+    Session(Session),
+    Grant(Grant),
+    Proposal(Box<Proposal>),
+    Scope(Scope),
+    Item(WorkItem),
+    Resource(Resource),
+    Relation(Relation),
+    RemovedRelation(Relation),
+    Membership { member: Member, present: bool },
+    Event(Event),
+}
+
+/// Rebuildable, keyed current facts. Raw resource content stays outside this index.
+#[derive(Default, Clone)]
+pub struct Facts {
+    users: BTreeMap<Id, User>,
+    grants: BTreeMap<Id, Grant>,
+    sessions: BTreeMap<Id, Session>,
+    proposals: BTreeMap<Id, Proposal>,
+    scopes: BTreeMap<Id, Scope>,
+    items: BTreeMap<Id, WorkItem>,
+    members: BTreeSet<Member>,
+    resources: BTreeMap<Id, Resource>,
+    relations: BTreeMap<Id, Relation>,
+    retired: BTreeSet<Id>,
+    events: Vec<Event>,
+}
+
+pub struct State {
+    facts: Facts,
+    // Only the matching subject's grants participate in an admission decision.
+    by_subject: BTreeMap<(Id, Id), BTreeSet<Id>>,
+    dag: Dag<Id>,
+    // Only blocked items need a row. Exact counts are sufficient to decide
+    // readiness. Enumerating the actual blockers is an explicit detail query.
+    blocked: BTreeMap<Id, usize>,
+    requirements: BTreeMap<(Id, Id), Id>,
+    collected: BTreeSet<Id>,
+}
+
+#[derive(Debug, thiserror::Error)]
+#[error("{0}")]
+pub struct Invalid(pub &'static str);
+type Valid<T> = Result<T, Invalid>;
+
+fn check(condition: bool, why: &'static str) -> Valid<()> {
+    if !condition {
+        return Err(Invalid(why));
+    }
+    Ok(())
+}
+
+fn label(s: &str) -> Valid<()> {
+    check(
+        !s.trim().is_empty() && s.len() <= 4096 && !s.contains('\0'),
+        "expected nonempty text up to 4096 bytes",
+    )
+}
+
+pub struct Plan {
+    changes: Vec<Change>,
+    receipt: Receipt,
+    graph: Option<GraphChange>,
+    // Final counts for affected dependents, also used to compute unlocks.
+    blocked: BTreeMap<Id, usize>,
+    reblocked: Vec<Id>,
+}
+
+enum GraphChange {
+    Rebuild(Box<State>),
+    Edges(meros_dag::Plan<Id>),
+    InsertLeaf(Id, Vec<Id>),
+}
+
+impl Facts {
+    pub fn root(id: Id, name: &str) -> Valid<Scope> {
+        label(name)?;
+        check(!id.is_nil(), "nil root")?;
+        Ok(Scope {
+            id,
+            home: None,
+            rev: 1,
+            name: name.to_owned(),
+            project: false,
+        })
+    }
+
+    fn contains(&self, id: Id) -> bool {
+        self.users.contains_key(&id)
+            || self.grants.contains_key(&id)
+            || self.sessions.contains_key(&id)
+            || self.scopes.contains_key(&id)
+            || self.items.contains_key(&id)
+            || self.relations.contains_key(&id)
+            || self.resources.contains_key(&id)
+    }
+
+    fn available(&self, id: Id) -> bool {
+        !id.is_nil() && !self.contains(id) && !self.retired.contains(&id)
+    }
+
+    pub fn apply(&mut self, change: &Change) {
+        self.replace(change);
+    }
+
+    fn replace(&mut self, change: &Change) -> Option<WorkItem> {
+        match change {
+            Change::User(row) => {
+                self.users.insert(row.id, row.clone());
+            }
+            Change::Grant(row) => {
+                self.grants.insert(row.id, row.clone());
+            }
+            Change::Session(row) => {
+                self.sessions.insert(row.id, row.clone());
+            }
+            Change::Proposal(row) => {
+                self.proposals.insert(row.plan.id, (**row).clone());
+            }
+            Change::Scope(row) => {
+                self.scopes.insert(row.id, row.clone());
+            }
+            Change::Item(row) => {
+                return self.items.insert(row.id, row.clone());
+            }
+            Change::Resource(row) => {
+                self.resources.insert(row.id, row.clone());
+            }
+            Change::Relation(row) => {
+                self.relations.insert(row.id, row.clone());
+            }
+            Change::RemovedRelation(row) => {
+                self.relations.remove(&row.id);
+                self.retired.insert(row.id);
+            }
+            Change::Membership { member, present } => {
+                if *present {
+                    self.members.insert(*member);
+                } else {
+                    self.members.remove(member);
+                }
+            }
+            Change::Event(e) => self.events.push(e.clone()),
+        }
+        None
+    }
+    pub fn snapshot(&self, cursor: Cursor) -> Snapshot {
+        Snapshot {
+            cursor,
+            users: self.users.values().cloned().collect(),
+            sessions: self.sessions.values().cloned().collect(),
+            grants: self.grants.values().cloned().collect(),
+            proposals: self.proposals.values().cloned().collect(),
+            scopes: self.scopes.values().cloned().collect(),
+            items: self.items.values().cloned().collect(),
+            members: self.members.iter().copied().collect(),
+            resources: self.resources.values().cloned().collect(),
+            relations: self.relations.values().cloned().collect(),
+            events: self.events.clone(),
+        }
+    }
+
+    pub fn into_state(self, root: Id) -> Valid<State> {
+        let mut ids = BTreeSet::new();
+        for &id in self
+            .scopes
+            .keys()
+            .chain(self.users.keys())
+            .chain(self.grants.keys())
+            .chain(self.sessions.keys())
+            .chain(self.items.keys())
+            .chain(self.resources.keys())
+            .chain(self.relations.keys())
+        {
+            check(
+                !id.is_nil() && !self.retired.contains(&id) && ids.insert(id),
+                "duplicate or nil business identity",
+            )?;
+        }
+        let mut dependencies: BTreeMap<_, Vec<_>> =
+            self.items.keys().map(|&id| (id, vec![])).collect();
+        for item in self.items.values() {
+            item.validate()?;
+            check(self.scopes.contains_key(&item.home), "missing work home")?;
+        }
+        for resource in self.resources.values() {
+            check(
+                self.scopes.contains_key(&resource.home),
+                "missing resource home",
+            )?;
+        }
+        let mut links = BTreeSet::new();
+        let mut requirements = BTreeMap::new();
+        let mut blocked = BTreeMap::new();
+        for r in self.relations.values() {
+            match r.kind {
+                RelationKind::Requires => {
+                    let source = self
+                        .items
+                        .get(&r.source)
+                        .ok_or(Invalid("unknown dependency source"))?;
+                    let target = self
+                        .items
+                        .get(&r.target)
+                        .ok_or(Invalid("unknown prerequisite"))?;
+                    validate_dependency(source, target)?;
+                    requirements.insert((r.source, r.target), r.id);
+                    if target.status != WorkItemStatus::Completed {
+                        *blocked.entry(r.source).or_default() += 1;
+                    }
+                    check(source.home == r.home, "invalid dependency home")?;
+                    dependencies
+                        .get_mut(&r.source)
+                        .ok_or(Invalid("unknown work"))?
+                        .push(r.target);
+                }
+                RelationKind::Describes => {
+                    check(
+                        self.resources.contains_key(&r.target)
+                            && self.home_for_link(r.source)? == r.home,
+                        "invalid description binding",
+                    )?;
+                    check(
+                        links.insert((r.source, r.target)),
+                        "duplicate resource link",
+                    )?;
+                }
+            }
+        }
+        let mut collected = BTreeSet::new();
+        for m in &self.members {
+            self.validate_member(m.scope, m.item)?;
+            if self.relations.contains_key(&m.item) {
+                collected.insert(m.item);
+            }
+        }
+        self.validate_tree(root)?;
+        self.validate_access()?;
+        let dag = Dag::build(dependencies)
+            .map_err(|_| Invalid("work dependency missing, duplicated or cyclic"))?;
+        let mut by_subject = BTreeMap::<_, BTreeSet<_>>::new();
+        for g in self.grants.values().filter(|g| !g.revoked) {
+            by_subject
+                .entry((g.user, g.scope))
+                .or_default()
+                .insert(g.id);
+        }
+        Ok(State {
+            by_subject,
+            facts: self,
+            dag,
+            blocked,
+            requirements,
+            collected,
+        })
+    }
+
+    fn validate_member(&self, scope: Id, item: Id) -> Valid<()> {
+        check(
+            self.scopes.contains_key(&scope)
+                && (self.items.contains_key(&item)
+                    || self.scopes.contains_key(&item)
+                    || self.relations.contains_key(&item)
+                    || self.resources.contains_key(&item)),
+            "invalid scope member",
+        )
+    }
+
+    fn home_for_link(&self, id: Id) -> Valid<Id> {
+        if self.scopes.contains_key(&id) {
+            Ok(id)
+        } else {
+            self.items
+                .get(&id)
+                .map(|w| w.home)
+                .ok_or(Invalid("unknown document owner"))
+        }
+    }
+    fn validate_tree(&self, root: Id) -> Valid<()> {
+        check(
+            self.scopes.get(&root).is_some_and(|s| s.home.is_none()),
+            "invalid root",
+        )?;
+        for scope in self.scopes.values() {
+            label(&scope.name)?;
+            check(
+                (scope.id == root) == scope.home.is_none(),
+                "expected exactly one root",
+            )?;
+        }
+        Dag::build(self.scopes.values().map(|s| (s.id, s.home)))
+            .map_err(|_| Invalid("unknown scope parent or home cycle"))?;
+        Ok(())
+    }
+}
+
+impl State {
+    pub fn snapshot(&self, head: Cursor) -> Snapshot {
+        self.facts.snapshot(head)
+    }
+    pub fn resource(&self, id: Id) -> Option<&Resource> {
+        self.facts.resources.get(&id)
+    }
+    pub fn scopes(&self) -> impl Iterator<Item = &Scope> {
+        self.facts.scopes.values()
+    }
+    pub fn scope(&self, id: Id) -> Option<&Scope> {
+        self.facts.scopes.get(&id)
+    }
+    /// The management tree and explicit collection are independent. Root
+    /// overview is requested by leaving the scope unspecified.
+    pub fn includes(&self, scope: Option<Id>, id: Id) -> bool {
+        self.visible(scope, id, false)
+    }
+    pub fn visible(&self, scope: Option<Id>, id: Id, home_only: bool) -> bool {
+        self.item(id).is_some_and(|item| {
+            scope.is_none_or(|scope| {
+                item.home == scope
+                    || !home_only && self.facts.members.contains(&Member { scope, item: id })
+            })
+        })
+    }
+    pub fn scope_tree(&self, root: Id) -> Vec<Scope> {
+        let mut children = BTreeMap::<Id, Vec<&Scope>>::new();
+        for scope in self.scopes() {
+            if let Some(parent) = scope.home {
+                children.entry(parent).or_default().push(scope)
+            }
+        }
+        let mut result = Vec::with_capacity(self.facts.scopes.len());
+        let mut pending = vec![&self.facts.scopes[&root]];
+        while let Some(scope) = pending.pop() {
+            result.push(scope.clone());
+            if let Some(mut nested) = children.remove(&scope.id) {
+                nested.sort_unstable_by(|a, b| b.name.cmp(&a.name).then(b.id.cmp(&a.id)));
+                pending.extend(nested);
+            }
+        }
+        result
+    }
+    pub fn proposal(&self, id: Id) -> Option<&Proposal> {
+        self.facts.proposals.get(&id)
+    }
+    pub fn proposals(&self) -> impl Iterator<Item = &Proposal> {
+        self.facts.proposals.values()
+    }
+    pub fn requirement(&self, id: Id, prerequisite: Id) -> Option<Id> {
+        self.requirements.get(&(id, prerequisite)).copied()
+    }
+    pub fn item(&self, id: Id) -> Option<&WorkItem> {
+        self.facts.items.get(&id)
+    }
+    pub fn items(&self) -> impl Iterator<Item = &WorkItem> {
+        self.facts.items.values()
+    }
+    pub fn prerequisites(&self, id: Id) -> impl Iterator<Item = Id> + '_ {
+        self.dag.prerequisites(id).into_iter().flatten().copied()
+    }
+    pub fn dependents(&self, id: Id) -> impl Iterator<Item = Id> + '_ {
+        self.dag.dependents(id).iter().copied()
+    }
+    /// Executable now, independent of date and of the caller's view.
+    pub fn ready(&self, id: Id) -> bool {
+        self.item(id).is_some_and(WorkItem::executable) && !self.blocked.contains_key(&id)
+    }
+    pub fn apply(&mut self, plan: Plan) -> Receipt {
+        self.apply_committed(plan).0
+    }
+
+    /// Install the accepted proposal on its exclusive base and hand ownership
+    /// of its exact changes to the publisher without walking the store again.
+    pub fn apply_committed(&mut self, plan: Plan) -> (Receipt, Vec<Change>, Vec<WorkItem>) {
+        let mut replaced = Vec::new();
+        match plan.graph {
+            Some(GraphChange::Rebuild(mut next)) => {
+                // Structural batches never change event history. Keep the
+                // already validated candidate, including all of its indexes.
+                for change in &plan.changes {
+                    if let Change::Item(w) = change
+                        && let Some(before) = self.facts.items.remove(&w.id)
+                    {
+                        replaced.push(before);
+                    }
+                }
+                next.facts.events = std::mem::take(&mut self.facts.events);
+                *self = *next;
+                return (plan.receipt, plan.changes, replaced);
+            }
+            Some(GraphChange::Edges(delta)) => self
+                .dag
+                .apply(&delta)
+                .expect("plan must match exclusive base"),
+            Some(GraphChange::InsertLeaf(id, deps)) => assert!(self.dag.try_insert_leaf(id, deps)),
+            None => (),
+        }
+        for (item, count) in plan.blocked {
+            if count == 0 {
+                self.blocked.remove(&item);
+            } else {
+                self.blocked.insert(item, count);
+            }
+        }
+        for change in &plan.changes {
+            match change {
+                Change::Grant(g) => {
+                    let key = (g.user, g.scope);
+                    if g.revoked {
+                        if let Some(grants) = self.by_subject.get_mut(&key) {
+                            grants.remove(&g.id);
+                            if grants.is_empty() {
+                                self.by_subject.remove(&key);
+                            }
+                        }
+                    } else {
+                        self.by_subject.entry(key).or_default().insert(g.id);
+                    }
+                }
+                Change::Relation(r) if r.kind == RelationKind::Requires => {
+                    self.requirements.insert((r.source, r.target), r.id);
+                }
+                Change::RemovedRelation(r) => {
+                    self.requirements.remove(&(r.source, r.target));
+                }
+                _ => (),
+            }
+            if let Some(previous) = self.facts.replace(change) {
+                replaced.push(previous);
+            }
+        }
+        (plan.receipt, plan.changes, replaced)
+    }
+
+    pub fn plan(
+        &self,
+        req: &Request,
+        hashes: &BTreeMap<Id, String>,
+        undo: Option<&Receipt>,
+        at_micros: i64,
+    ) -> Valid<Plan> {
+        check(!req.request_id.is_nil(), "nil request identity")?;
+        check(
+            (1..=4096).contains(&req.actions.len()),
+            "expected 1 to 4096 actions",
+        )?;
+        let mut plan = Plan {
+            changes: Vec::new(),
+            graph: None,
+            blocked: BTreeMap::new(),
+            reblocked: Vec::new(),
+            receipt: Receipt {
+                actor: None,
+                effect: None,
+                request_id: req.request_id,
+                commit: None,
+                cursor: req.base.clone(),
+                created: vec![],
+                completed: vec![],
+                reopened: vec![],
+                unlocked: vec![],
+                events: vec![],
+            },
+        };
+        match req.actions.as_slice() {
+            [Action::Access { change }] => {
+                self.facts.check_change(change)?;
+                use access::Effect::*;
+                plan.receipt.effect = Some(match change.as_ref() {
+                    Change::User(u) => UserAdded(u.id),
+                    Change::Session(s) if s.closed => SessionClosed(s.id),
+                    Change::Session(s) => SessionOpened(s.id),
+                    Change::Grant(g) if g.revoked => Revoked(g.id),
+                    Change::Grant(g) => Granted(g.id),
+                    _ => unreachable!("validated access change"),
+                });
+                plan.changes.push((**change).clone());
+            }
+            [actions @ .., Action::RecordPlan { record }] => {
+                use crate::planning::PlanStatus::*;
+                let prev = self.proposal(record.plan.id);
+                check(
+                    self.scope(record.scope).is_some()
+                        && prev.is_none_or(|p| p.scope == record.scope),
+                    "invalid plan scope",
+                )?;
+                check(
+                    !record.plan.id.is_nil()
+                        && record.seq == req.base.seq + 1
+                        && matches!(
+                            (prev.map(|p| p.plan.status), record.plan.status),
+                            (None | Some(Draft), Draft)
+                                | (Some(Draft), Applied)
+                                | (Some(Applied), Undone)
+                        ),
+                    "invalid plan transition",
+                )?;
+                check(
+                    (record.plan.status == Draft) == actions.is_empty()
+                        && self.plan_daily(&mut plan, actions)?,
+                    "invalid plan batch",
+                )?;
+                let mut record = record.clone();
+                if record.plan.status == Applied {
+                    // Use the actual new edge identity and coalesced item revision.
+                    // A dry run generates independent, disposable relation IDs.
+                    for change in &plan.changes {
+                        match change {
+                            Change::Item(w) => {
+                                record.revisions.insert(w.id, w.rev);
+                            }
+                            Change::Relation(r) => {
+                                record.edges.push((r.source, r.target, Some(r.id)))
+                            }
+                            Change::RemovedRelation(r) => {
+                                record.edges.push((r.source, r.target, None))
+                            }
+                            _ => return Err(Invalid("unexpected plan action")),
+                        }
+                    }
+                }
+                plan.receipt.effect = Some(access::Effect::Plan {
+                    id: record.plan.id,
+                    status: record.plan.status,
+                });
+                plan.changes.push(Change::Proposal(record));
+            }
+            [Action::Done { items }] => self.complete(&mut plan, items, at_micros)?,
+            [Action::Reopen { items }] => self.reopen(&mut plan, items, at_micros)?,
+            [Action::Undo { commit }] => {
+                let original = undo.ok_or(Invalid("unknown completion commit"))?;
+                check(
+                    original.commit == Some(*commit)
+                        && original.cursor.root == req.base.root
+                        && original.cursor.epoch == req.base.epoch
+                        && original.cursor.seq <= req.base.seq
+                        && !original.completed.is_empty(),
+                    "expected completion commit",
+                )?;
+                let seq = original.cursor.seq;
+                let events = &self.facts.events;
+                let start = events.partition_point(|e| e.seq < seq);
+                let end = events.partition_point(|e| e.seq <= seq);
+                check(
+                    events[start..end] == original.events
+                        && original.events.iter().all(|e| {
+                            e.before_status.is_active() && e.status == WorkItemStatus::Completed
+                        })
+                        && original
+                            .events
+                            .iter()
+                            .map(|e| e.item)
+                            .eq(original.completed.iter().copied()),
+                    "completion receipt differs from history",
+                )?;
+                let batch: BTreeSet<_> = original.completed.iter().copied().collect();
+                for e in original.events.iter().rev() {
+                    let item = self
+                        .facts
+                        .items
+                        .get(&e.item)
+                        .ok_or(Invalid("missing completed item"))?;
+                    check(
+                        item.rev == e.rev && item.status == WorkItemStatus::Completed,
+                        "completion changed since commit",
+                    )?;
+                    self.allow_reopen(&mut plan, item.id, &batch)?;
+                    plan.transition(item, e.before_status, at_micros);
+                }
+            }
+            _ => self.edit(&mut plan, req, hashes)?,
+        }
+        if !plan.changes.is_empty() {
+            plan.receipt.commit = Some(Id::new_v4());
+            plan.receipt.cursor.seq += 1;
+        }
+        Ok(plan)
+    }
+
+    fn done(&self, id: Id) -> bool {
+        self.facts.items[&id].status == WorkItemStatus::Completed
+    }
+
+    fn count<'a>(&self, plan: &'a mut Plan, id: Id) -> &'a mut usize {
+        plan.blocked
+            .entry(id)
+            .or_insert_with(|| self.blocked.get(&id).copied().unwrap_or(0))
+    }
+
+    fn complete(&self, plan: &mut Plan, items: &[Id], at: i64) -> Valid<()> {
+        check(
+            (1..=crate::MAX_DONE_TARGETS).contains(&items.len()),
+            "invalid completion batch length",
+        )?;
+        let mut pending = Vec::new();
+        let mut batch = BTreeSet::new();
+        for &id in items {
+            let rank = self.dag.position(id).ok_or(Invalid("unknown work item"))?;
+            let status = self.facts.items[&id].status;
+            check(
+                !self.facts.items[&id].inbox,
+                "triage inbox work before completion",
+            )?;
+            check(
+                status.can_transition_to(WorkItemStatus::Completed),
+                "cannot complete cancelled or archived work",
+            )?;
+            if status != WorkItemStatus::Completed && batch.insert(id) {
+                pending.push((rank, id));
+            }
+        }
+        pending.sort_unstable();
+        let one = pending.len() == 1;
+        for (_, id) in pending {
+            check(
+                plan.blocked
+                    .get(&id)
+                    .or_else(|| self.blocked.get(&id))
+                    .is_none_or(|&count| count == 0),
+                "work item has an unmet prerequisite",
+            )?;
+            plan.transition(&self.facts.items[&id], WorkItemStatus::Completed, at);
+            if one {
+                // The DAG already supplies a sorted, unique successor list.
+                // Build the ordered patch directly for a single transition.
+                plan.blocked = self
+                    .dependents(id)
+                    .map(|successor| {
+                        let count = self.blocked[&successor] - 1;
+                        if count == 0 && self.facts.items[&successor].executable() {
+                            plan.receipt.unlocked.push(successor);
+                        }
+                        (successor, count)
+                    })
+                    .collect();
+                return Ok(());
+            }
+            for successor in self.dependents(id) {
+                *self.count(plan, successor) -= 1;
+            }
+        }
+        plan.receipt.unlocked = plan
+            .blocked
+            .iter()
+            .filter_map(|(&id, &count)| {
+                (count == 0 && !batch.contains(&id) && self.facts.items[&id].executable())
+                    .then_some(id)
+            })
+            .collect();
+        Ok(())
+    }
+}
+impl Plan {
+    pub fn attribute(&mut self, actor: Attribution) {
+        self.receipt.actor = Some(actor);
+    }
+    /// Only a reopen or an undo can re-block a successor without changing
+    /// its row or its incoming edges. This impact is independent of history.
+    pub fn take_reblocked(&mut self) -> Vec<Id> {
+        std::mem::take(&mut self.reblocked)
+    }
+
+    pub fn changes(&self) -> &[Change] {
+        &self.changes
+    }
+    pub fn receipt(&self) -> &Receipt {
+        &self.receipt
+    }
+
+    /// Only the digest is filled in by the durable store. The business
+    /// decision and event order cannot be edited after validation.
+    pub fn set_digest(&mut self, digest: String) {
+        self.receipt.cursor.digest = digest;
+    }
+
+    fn transition(&mut self, item: &WorkItem, status: WorkItemStatus, at_micros: i64) {
+        let mut next = item.clone();
+        next.rev += 1;
+        next.status = status;
+        let e = Event {
+            id: Id::new_v4(),
+            item: item.id,
+            rev: next.rev,
+            home: item.home,
+            before_status: item.status,
+            status,
+            seq: self.receipt.cursor.seq + 1,
+            ordinal: self.receipt.events.len(),
+            at_micros,
+        };
+        if status == WorkItemStatus::Completed {
+            self.receipt.completed.push(item.id);
+        } else {
+            self.receipt.reopened.push(item.id);
+        }
+        self.changes.push(Change::Item(next));
+        self.changes.push(Change::Event(e.clone()));
+        self.receipt.events.push(e);
+    }
+}
+
+impl Resource {
+    fn revision(
+        id: Id,
+        home: Id,
+        media: &str,
+        text: &str,
+        hash: &str,
+        prior: Option<&Self>,
+    ) -> Valid<Option<Self>> {
+        label(media)?;
+        if let Some(r) = prior {
+            check(home == r.home, "move a resource explicitly")?;
+            if r.hash == hash && r.media == media {
+                return Ok(None);
+            }
+        }
+        Ok(Some(Self {
+            id,
+            home,
+            media: media.to_owned(),
+            rev: prior.map_or(1, |r| r.rev),
+            revision: Id::new_v4(),
+            hash: hash.to_owned(),
+            len: text.len() as u64,
+        }))
+    }
+}
+
+impl State {
+    // Structural edits use a private candidate. Nothing reaches readers before
+    // the durable compare-and-set. Completion has a separate local graph plan.
+    fn edit(&self, plan: &mut Plan, req: &Request, hashes: &BTreeMap<Id, String>) -> Valid<()> {
+        let old = &self.facts;
+        if self.plan_daily(plan, &req.actions)? {
+            return Ok(());
+        }
+        // A document-only batch cannot change membership, work or topology.
+        // No candidate copies or walks of unrelated objects are required.
+        if req.actions.iter().all(|a| matches!(a, Action::Put { .. })) {
+            let mut seen = BTreeSet::new();
+            for action in &req.actions {
+                let Action::Put {
+                    id,
+                    home,
+                    media,
+                    text,
+                } = action
+                else {
+                    unreachable!()
+                };
+                check(seen.insert(*id), "one revision per resource per commit")?;
+                let prior = old.resources.get(id);
+                check(old.scopes.contains_key(home), "missing resource home")?;
+                if prior.is_none() {
+                    check(old.available(*id), "duplicate or nil business identity")?;
+                    plan.receipt.created.push(*id);
+                }
+                let hash = hashes.get(id).ok_or(Invalid("resource content missing"))?;
+                if let Some(mut r) = Resource::revision(*id, *home, media, text, hash, prior)? {
+                    r.rev += u64::from(prior.is_some());
+                    plan.changes.push(Change::Resource(r));
+                }
+            }
+            return Ok(());
+        }
+        let mut next = Facts {
+            users: self.facts.users.clone(),
+            grants: self.facts.grants.clone(),
+            sessions: self.facts.sessions.clone(),
+            proposals: old.proposals.clone(),
+            scopes: old.scopes.clone(),
+            items: old.items.clone(),
+            members: old.members.clone(),
+            resources: old.resources.clone(),
+            relations: old.relations.clone(),
+            retired: old.retired.clone(),
+            // Historical events are immutable and cannot affect a structural edit.
+            events: Vec::new(),
+        };
+        let mut puts = BTreeSet::new();
+        let mut requirements = BTreeMap::new();
+        for action in &req.actions {
+            let new = match action {
+                Action::Scope { id, .. } | Action::Add { id, .. } | Action::Link { id, .. } => {
+                    Some(*id)
+                }
+                Action::Put { id, .. } if !old.resources.contains_key(id) => Some(*id),
+                _ => None,
+            };
+            if let Some(id) = new {
+                check(next.available(id), "duplicate or nil business identity")?;
+                plan.receipt.created.push(id);
+            }
+            match action {
+                Action::Scope {
+                    id,
+                    home,
+                    name,
+                    project,
+                } => {
+                    next.scopes.insert(
+                        *id,
+                        Scope {
+                            id: *id,
+                            home: Some(*home),
+                            rev: 1,
+                            name: name.clone(),
+                            project: *project,
+                        },
+                    );
+                }
+                Action::Add {
+                    id,
+                    home,
+                    title,
+                    requires,
+                } => {
+                    next.items.insert(*id, WorkItem::new(*id, *home, title));
+                    let mut seen = BTreeSet::new();
+                    for &target in requires {
+                        check(seen.insert(target), "duplicate prerequisite")?;
+                        requirements.insert((*id, target), true);
+                    }
+                }
+                Action::Edit { id, .. }
+                | Action::Due { id, .. }
+                | Action::Schedule { id, .. }
+                | Action::Inbox { id, .. } => {
+                    next.items
+                        .get_mut(id)
+                        .ok_or(Invalid("unknown work item"))?
+                        .edit(action)?;
+                }
+                Action::Require {
+                    id,
+                    prerequisite,
+                    present,
+                } => {
+                    requirements.insert((*id, *prerequisite), *present);
+                }
+                Action::Link { id, item, resource } => {
+                    next.relations.insert(
+                        *id,
+                        Relation {
+                            id: *id,
+                            home: req.base.root,
+                            rev: 1,
+                            kind: RelationKind::Describes,
+                            source: *item,
+                            target: *resource,
+                        },
+                    );
+                }
+                Action::Collect { scope, item } | Action::Remove { scope, item } => {
+                    let member = Member {
+                        scope: *scope,
+                        item: *item,
+                    };
+                    if matches!(action, Action::Collect { .. }) {
+                        next.members.insert(member);
+                    } else {
+                        next.members.remove(&member);
+                    }
+                }
+                Action::Move { id, home } => {
+                    check(*id != req.base.root, "cannot move the root")?;
+                    if let Some(s) = next.scopes.get_mut(id) {
+                        s.home = Some(*home);
+                    } else if let Some(w) = next.items.get_mut(id) {
+                        w.home = *home;
+                    } else if let Some(r) = next.resources.get_mut(id) {
+                        r.home = *home;
+                    } else {
+                        return Err(Invalid("unknown or non-movable object"));
+                    }
+                }
+                Action::Put {
+                    id,
+                    home,
+                    media,
+                    text,
+                } => {
+                    check(puts.insert(*id), "one revision per resource per commit")?;
+                    let hash = hashes.get(id).ok_or(Invalid("resource content missing"))?;
+                    if let Some(r) =
+                        Resource::revision(*id, *home, media, text, hash, next.resources.get(id))?
+                    {
+                        next.resources.insert(*id, r);
+                    }
+                }
+                Action::Access { .. } => return Err(Invalid("access change must stand alone")),
+                Action::RecordPlan { .. } => return Err(Invalid("plan decision must be last")),
+                Action::Done { .. } | Action::Undo { .. } | Action::Reopen { .. } => {
+                    return Err(Invalid(
+                        "completion, reopen or undo must be one standalone batch",
+                    ));
+                }
+            }
+        }
+        // A removed edge leaves no row for into_state to validate. Resolve
+        // these endpoints after the batch so forward references still work.
+        for action in &req.actions {
+            if let Action::Remove { scope, item } = action {
+                next.validate_member(*scope, *item)?;
+            }
+        }
+        for ((id, prerequisite), present) in requirements {
+            if let Some(change) =
+                self.dependency_change(|key| next.items.get(&key), id, prerequisite, present)?
+            {
+                next.apply(&change);
+                if matches!(change, Change::RemovedRelation(_)) {
+                    plan.changes.push(change);
+                }
+            }
+        }
+        for r in next.relations.values_mut() {
+            r.home = if r.kind == RelationKind::Describes && next.scopes.contains_key(&r.source) {
+                r.source
+            } else {
+                next.items
+                    .get(&r.source)
+                    .ok_or(Invalid("missing relation source"))?
+                    .home
+            };
+        }
+        let mut touched = BTreeSet::new();
+        for &member in next.members.symmetric_difference(&old.members) {
+            touched.insert(member.scope);
+            plan.changes.push(Change::Membership {
+                member,
+                present: next.members.contains(&member),
+            });
+        }
+        for s in next.scopes.values_mut() {
+            if let Some(prev) = old.scopes.get(&s.id) {
+                if prev == s && !touched.contains(&s.id) {
+                    continue;
+                }
+                s.rev += 1;
+            }
+            plan.changes.push(Change::Scope(s.clone()));
+        }
+        macro_rules! diff {
+            ($table:ident, $kind:ident) => {
+                for row in next.$table.values_mut() {
+                    if let Some(prev) = old.$table.get(&row.id) {
+                        if prev == row {
+                            continue;
+                        }
+                        row.rev += 1;
+                    }
+                    plan.changes.push(Change::$kind(row.clone()));
+                }
+            };
+        }
+        diff!(items, Item);
+        diff!(resources, Resource);
+        diff!(relations, Relation);
+        plan.graph = Some(GraphChange::Rebuild(Box::new(
+            next.into_state(req.base.root)?,
+        )));
+        Ok(())
+    }
+}

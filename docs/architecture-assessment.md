@@ -4,23 +4,27 @@
 
 **2026-12-18，mcbtodo 0.2.3** · 验收对象为 [`v0.2.3`](https://github.com/MCB-SMART-BOY/mcbtodo/releases/tag/v0.2.3) 的 `7f54327` 和本次发行构建。这里区分自动化通过的场景、人工操作记录和仍未验证的能力。[当前架构](architecture.md)解释组件职责，[项目蓝图](blueprint-review.md)讨论产品覆盖。
 
-## 这一版验证了什么
+[根 Scope 标准](vault-standard.md)与[工程架构](vault-architecture.md)已批准。[单根业务验证](workspace-commit.md)、[常驻服务验收](workspace-resident.md)与[历史存储实验](vault-authority.md)分别记录。下列旧库验收未覆盖新库、迁移或多设备写入权切换。
+
+## 开发版增补 · 2026-12-18
+
+Linux 上用独立 HOME 从已发布 0.2.3 生成旧备份，并在原路径换用开发版重新备份。分别验证空库、显式库身份和无身份库，换路径后检查日计划、撤回、外部编辑冲突、依赖重新解锁、偏好、工作流和设备授权。强制终止正在写入暂存副本的备份进程及恢复进程，均未发布半份目标，同路径重试成功。强制终止并重启 Daemon 后仍暂停自动化。另见[导入与校验测试](../apps/mcbtodo/src/backup_tests.rs)和[计划发布与恢复测试](../crates/vault/src/persistence/plan/publication/tests.rs)。本次为同机进程级演练，跨硬件迁移和断电耐久性尚无实测结论。
+
+## 0.2.3 验证了什么
 
 | 场景 | 结果与验证入口 | 范围 |
 | --- | --- | --- |
 | 工作区与打包 | 本地工作区测试 1,216 通过、0 失败、16 忽略。[标签 CI](https://github.com/MCB-SMART-BOY/mcbtodo/actions/runs/50311712236)和[发布准备](https://github.com/MCB-SMART-BOY/mcbtodo/actions/runs/50311712570)均通过 | Linux 两种架构构建并运行解包冒烟测试。macOS、Windows 覆盖范围见[平台矩阵](architecture.md#平台验证范围) |
-| 真实终端刷新 | 33,465 份合成 Markdown 的内容摘要在测试后保持一致。460 次伪终端操作通过，含 60 次预热，正式样本 400 次 | 通过[测试程序](../xtask/src/smoke/latency.rs)观察组合视图请求和实际屏幕变化。样本来自本机夹具，不能推算每台设备的延迟 |
-| 桌面工作台 | [独立 GUI](../gui/Cargo.toml)的 13 项测试及 Clippy 通过。另用 [Xvfb](../gui/smoke-x11.sh) 实跑空库编辑至解锁、跨日整理与共享计划三组窗口操作，见[桌面实录](gui-daily.md#和-agent-一起审阅计划) | 这批测试不能覆盖字体、输入法、窗口管理器或真人长时间操作 |
+| 真实终端刷新 | 33,465 份合成 Markdown 的内容摘要在测试后保持一致。460 次伪终端操作通过，含 60 次预热，正式样本 400 次 | 通过[测试程序](https://github.com/MCB-SMART-BOY/mcbtodo/blob/a839eff68a6ab2be8ecad1d21e32675549d347a5/xtask/src/smoke/latency.rs)观察组合视图请求和实际屏幕变化。样本来自本机夹具，不能推算每台设备的延迟 |
+| 桌面工作台 | [独立 GUI](../gui/Cargo.toml)的 13 项测试及 Clippy 通过。另用 [Xvfb](https://github.com/MCB-SMART-BOY/mcbtodo/blob/a839eff68a6ab2be8ecad1d21e32675549d347a5/gui/smoke-x11.sh) 实跑空库编辑至解锁、跨日整理与共享计划三组窗口操作，见[桌面实录](gui-daily.md#和-agent-一起审阅计划) | 这批测试不能覆盖字体、输入法、窗口管理器或真人长时间操作 |
 | 增量与并发 | 另以 release 构建运行 5 项 Vault 实验和 9 项应用实验，通过了恢复、捕获、并行分区与批次负载检查 | [测量入口](vault-stages.md)给出复测命令。历史性能数字保留原版本和测量口径 |
 | 安装、升级、重启 | 本地 AUR 构建的工作区冒烟测试通过。从 0.2.1 升至 0.2.3，换用 AUR 构建重启后撤回操作成功，已观察到前置工作恢复可执行，后继重新阻塞 | 限本次受控工作区及版本组合。升级其他旧库前仍需备份与演练 |
 
 以上本地计数来自同日发行验证日志。各组有交叉，不能相加为不同测试总数。[持续集成配置](../.github/workflows/ci.yml)和[发布准备配置](../.github/workflows/release-preparation.yml)记录自动运行的检查。下面的命令在仓库根目录复测当前检出版本。
 
 ```sh
-cargo xtask agent validate
-cargo xtask check
-cargo run --locked -- --vault examples/vault --timezone Asia/Shanghai validate
-cargo test --locked --manifest-path gui/Cargo.toml
+cargo xtask verify
+cargo xtask smoke daily
 ```
 
 ## 改动后怎样验收

@@ -19,13 +19,11 @@ pub(super) struct Access {
 
 impl Access {
     fn tools(self) -> impl Iterator<Item = &'static Tool> {
-        TOOLS
-            .iter()
-            .filter(move |tool| self.allow_daily_writes || tool.effect != Effect::Publish)
+        available(TOOLS, self.allow_daily_writes)
     }
 
     pub(super) fn list(self) -> impl Iterator<Item = Value> {
-        self.tools().map(Tool::description)
+        self.tools().map(|tool| tool.description(field))
     }
 
     pub(super) fn named(self, name: &str) -> Option<&'static Tool> {
@@ -40,7 +38,7 @@ const SCHEDULE: &[&str] = &["id", "expected_revision", "start", "end"];
 const LINK: &[&str] = &["id", "expected_revision", "prerequisite"];
 
 pub(super) struct Tool {
-    name: &'static str,
+    pub(super) name: &'static str,
     description: &'static str,
     required: &'static [&'static str],
     optional: &'static [&'static str],
@@ -54,7 +52,23 @@ enum Effect {
     Publish,
 }
 
-const fn read(
+pub(super) fn available(tools: &[Tool], delegated: bool) -> impl Iterator<Item = &Tool> {
+    tools
+        .iter()
+        .filter(move |tool| delegated || tool.effect != Effect::Publish)
+}
+
+pub(super) const fn draft(description: &'static str) -> Tool {
+    Tool {
+        name: "daily_plan_draft",
+        description,
+        required: &["edits"],
+        optional: &[],
+        effect: Effect::Draft,
+    }
+}
+
+pub(super) const fn read(
     name: &'static str,
     description: &'static str,
     required: &'static [&'static str],
@@ -69,7 +83,7 @@ const fn read(
     }
 }
 
-const fn write(
+pub(super) const fn write(
     name: &'static str,
     description: &'static str,
     required: &'static [&'static str],
@@ -103,13 +117,9 @@ const TOOLS: &[Tool] = &[
         &["id"],
         &[],
     ),
-    Tool {
-        name: "daily_plan_draft",
-        description: "Save one shared draft for a person to review. No Vault changes. Each edit needs action, work id and expected_revision from daily_workbench or daily_show. Use a new draft for alternatives. Report the plan UUID, conflicts and issues to the person. Never publish rows separately.",
-        required: &["edits"],
-        optional: &[],
-        effect: Effect::Draft,
-    },
+    draft(
+        "Save one shared draft for a person to review. No Vault changes. Each edit needs action, work id and expected_revision from daily_workbench or daily_show. Use a new draft for alternatives. Report the plan UUID, conflicts and issues to the person. Never publish rows separately.",
+    ),
     read(
         "daily_review",
         "Discover unfinished work with independent overdue, yesterday and unscheduled reasons. Use previous as the original block for a move.",
@@ -238,9 +248,9 @@ const TOOLS: &[Tool] = &[
     ),
 ];
 
-fn field(key: &str) -> Value {
+pub(super) fn field(key: &str) -> Value {
     match key {
-        "edits" => draft_schema(),
+        "edits" => draft_schema(field),
         "date" => {
             json!({"type":"string","format":"date","description":"Workspace day YYYY-MM-DD. Repeat the date on subsequent pages."})
         }
@@ -288,7 +298,7 @@ fn field(key: &str) -> Value {
 
 // Match the direct tool vocabulary while excluding every action which
 // cannot be part of a plan (completion, workflow execution, undo, ...).
-fn draft_schema() -> Value {
+pub(super) fn draft_schema(field: fn(&str) -> Value) -> Value {
     let alternatives:Vec<_> = TOOLS.iter().filter_map(|tool| {
         let action = tool.plan_action()?;
         let mut properties: Map<_, _> = tool.required.iter().map(|&key| (key.to_owned(), field(key))).collect();
@@ -309,7 +319,7 @@ impl Tool {
         }
     }
 
-    fn description(&self) -> Value {
+    pub(super) fn description(&self, field: fn(&str) -> Value) -> Value {
         let properties: Map<_, _> = self
             .required
             .iter()
@@ -334,9 +344,9 @@ impl Tool {
     pub(super) fn run(
         &self,
         paths: &WorkspacePaths,
-        args: Map<String, Value>,
+        args: &Map<String, Value>,
     ) -> Result<Value, String> {
-        self.call(paths, &args).map_err(|e| {
+        self.call(paths, args).map_err(|e| {
             if let Some(remote) = e.downcast_ref::<RemoteError>() {
                 if !remote.outcome_unknown() {
                     return remote.to_string();
@@ -360,7 +370,7 @@ impl Tool {
         })
     }
 
-    fn call(&self, paths: &WorkspacePaths, args: &Map<String, Value>) -> Result<Value> {
+    pub(super) fn validate(&self, args: &Map<String, Value>) -> Result<()> {
         for key in self.required {
             ensure!(
                 args.contains_key(*key),
@@ -375,6 +385,11 @@ impl Tool {
                 "Unknown or null field. See the tool's input schema."
             );
         }
+        Ok(())
+    }
+
+    fn call(&self, paths: &WorkspacePaths, args: &Map<String, Value>) -> Result<Value> {
+        self.validate(args)?;
         let text = |key: &str| {
             args.get(key)
                 .and_then(Value::as_str)
@@ -398,7 +413,7 @@ impl Tool {
                 )?));
             }
             "daily_plan_draft" => {
-                let edits = planning::edits(&args["edits"], Caller::Agent)?;
+                let edits = planning::edits(&args["edits"], Caller::Mcp)?;
                 return Ok(json!(daemon_client::plan(
                     paths,
                     PlanRequest::Draft {
@@ -473,7 +488,7 @@ impl Tool {
         if let Some(action) = action {
             let mut row = args.clone();
             row.insert("action".into(), json!(action));
-            let mut edit = planning::edit(row, Caller::Agent)?;
+            let mut edit = planning::edit(row, Caller::Mcp)?;
             if let Edit::Schedule { preview: flag, .. } = &mut edit {
                 *flag = preview;
             }

@@ -1,5 +1,7 @@
 # #58 日历分栏验收
 
+> 此为历史记录，文中命令和原始文件对应[当时的目录](https://github.com/MCB-SMART-BOY/mcbtodo/tree/a839eff68a6ab2be8ecad1d21e32675549d347a5/evidence/phase3-calendar-panes)。当前复测见[工程手册](../../docs/engineering.md)。
+
 验收日期为 2026-11-29（Asia/Shanghai）。路线图 §12.2 和 Chief 的 Phase 3 验收说明是本切片的范围依据。
 
 | 提交 | 用途 |
@@ -42,14 +44,14 @@ sha256sum target/debug/mcbtodo target/debug/mcbtodo-daemon
 | `cargo xtask check` | 0 | fmt、Clippy 和 Workspace；844 项测试通过，其中 TUI 225 项 |
 | 真实 PTY 回放 | 0 | 独立 Vault 和隔离 Daemon 各 6 个会话，均以 `q` 退出且退出码为 0 |
 
-提交前检查 `git diff --check`。逐项原始日志见本目录的 `*.log` 和 [`exit-codes.txt`](exit-codes.txt)。二进制 SHA-256 及逐会话退出码见 [`pty-summary.json`](pty-summary.json)。
+提交前检查 `git diff --check`。逐项原始日志见本目录的 `*.log` 和 [`exit-codes.txt`](https://github.com/MCB-SMART-BOY/mcbtodo/blob/a839eff68a6ab2be8ecad1d21e32675549d347a5/evidence/phase3-calendar-panes/exit-codes.txt)。二进制 SHA-256 及逐会话退出码见 [`pty-summary.json`](https://github.com/MCB-SMART-BOY/mcbtodo/blob/a839eff68a6ab2be8ecad1d21e32675549d347a5/evidence/phase3-calendar-panes/pty-summary.json)。
 
 ## 会话与帧
 
-- **100×30，默认、高对比、NO_COLOR。** `hhhh` 从 11 月 29 日移动到 25 日，`Space u d` → `Space u w` → `Space u m` 保持 25 日，`t` 返回 29 日。实际帧可见 Unicode 标题、定时与未定时条目分组、`>[29*]` 三重状态以及分开的 `>25*` 与 `[29*]`。单色会话未发出 ANSI 颜色 SGR，仍使用强调修饰符。 [`daemon_home_100x30_no_color_selected_vs_today.txt`](frames/daemon_home_100x30_no_color_selected_vs_today.txt)
-- **跨月及 #49。** `l` 从 11 月 30 日进入 12 月 1 日，`Enter j Enter` 打开第二条“跨月里程碑 Review”。详情可见日期、原始跨度和 UUID `40000000-0000-4000-8000-000000000059`。`Space Esc` 回详情，关闭后 `Enter` 重新打开同一条目。返回 Month 后 `Tab` 恢复这条记录。复验 Week → Day → Agenda 和直接 Agenda 的返回。范围议程中 `Space Esc Esc Esc` 依次关闭菜单、清选区、回 Month。 [`standalone_agenda_after_tab_100x30.txt`](frames/standalone_agenda_after_tab_100x30.txt) · [`daemon_range_after_menu_esc_100x30.txt`](frames/daemon_range_after_menu_esc_100x30.txt)
-- **110×52 → 28×6 → 110×52，NO_COLOR。** 初始宽屏同时提供 Scope、月历与当天议程。第二个条目的详情在缩窄后继续显示同一日期与标题，放宽后显示原 UUID 和 `Esc Agenda`。两次 `Esc` 分别回到原条目与 12 月 1 日的 Month，条目焦点仍可见。 [`daemon_dynamic_110x52_detail_after.txt`](frames/daemon_dynamic_110x52_detail_after.txt) · [`daemon_dynamic_110x52_month_after_esc.txt`](frames/daemon_dynamic_110x52_month_after_esc.txt)
-- **28×6，NO_COLOR。** `l Enter j Enter` 从跨月日期进入第二条详情，两次 `Esc` 逐层回到 Month，额外的根视图 `Esc` 后 `q` 正常退出。 [`standalone_narrow_28x6_detail.txt`](frames/standalone_narrow_28x6_detail.txt)
+- **100×30，默认、高对比、NO_COLOR。** `hhhh` 从 11 月 29 日移动到 25 日，`Space u d` → `Space u w` → `Space u m` 保持 25 日，`t` 返回 29 日。实际帧可见 Unicode 标题、定时与未定时条目分组、`>[29*]` 三重状态以及分开的 `>25*` 与 `[29*]`。单色会话未发出 ANSI 颜色 SGR，仍使用强调修饰符。 [`daemon_home_100x30_no_color_selected_vs_today.txt`](https://github.com/MCB-SMART-BOY/mcbtodo/blob/a839eff68a6ab2be8ecad1d21e32675549d347a5/evidence/phase3-calendar-panes/frames/daemon_home_100x30_no_color_selected_vs_today.txt)
+- **跨月及 #49。** `l` 从 11 月 30 日进入 12 月 1 日，`Enter j Enter` 打开第二条“跨月里程碑 Review”。详情可见日期、原始跨度和 UUID `40000000-0000-4000-8000-000000000059`。`Space Esc` 回详情，关闭后 `Enter` 重新打开同一条目。返回 Month 后 `Tab` 恢复这条记录。复验 Week → Day → Agenda 和直接 Agenda 的返回。范围议程中 `Space Esc Esc Esc` 依次关闭菜单、清选区、回 Month。 [`standalone_agenda_after_tab_100x30.txt`](https://github.com/MCB-SMART-BOY/mcbtodo/blob/a839eff68a6ab2be8ecad1d21e32675549d347a5/evidence/phase3-calendar-panes/frames/standalone_agenda_after_tab_100x30.txt) · [`daemon_range_after_menu_esc_100x30.txt`](https://github.com/MCB-SMART-BOY/mcbtodo/blob/a839eff68a6ab2be8ecad1d21e32675549d347a5/evidence/phase3-calendar-panes/frames/daemon_range_after_menu_esc_100x30.txt)
+- **110×52 → 28×6 → 110×52，NO_COLOR。** 初始宽屏同时提供 Scope、月历与当天议程。第二个条目的详情在缩窄后继续显示同一日期与标题，放宽后显示原 UUID 和 `Esc Agenda`。两次 `Esc` 分别回到原条目与 12 月 1 日的 Month，条目焦点仍可见。 [`daemon_dynamic_110x52_detail_after.txt`](https://github.com/MCB-SMART-BOY/mcbtodo/blob/a839eff68a6ab2be8ecad1d21e32675549d347a5/evidence/phase3-calendar-panes/frames/daemon_dynamic_110x52_detail_after.txt) · [`daemon_dynamic_110x52_month_after_esc.txt`](https://github.com/MCB-SMART-BOY/mcbtodo/blob/a839eff68a6ab2be8ecad1d21e32675549d347a5/evidence/phase3-calendar-panes/frames/daemon_dynamic_110x52_month_after_esc.txt)
+- **28×6，NO_COLOR。** `l Enter j Enter` 从跨月日期进入第二条详情，两次 `Esc` 逐层回到 Month，额外的根视图 `Esc` 后 `q` 正常退出。 [`standalone_narrow_28x6_detail.txt`](https://github.com/MCB-SMART-BOY/mcbtodo/blob/a839eff68a6ab2be8ecad1d21e32675549d347a5/evidence/phase3-calendar-panes/frames/standalone_narrow_28x6_detail.txt)
 
 [`frames/`](frames/) 收录 60 个解码后的终端帧，归档文本省去行末填充空格。每个会话的原始 PTY 字节流在 [`transcripts/`](transcripts/) 的 `*.vt.gz`。同名 JSON 记录 CLI 参数、输入、窗口变化、帧断言、输出字节偏移和退出码。
 

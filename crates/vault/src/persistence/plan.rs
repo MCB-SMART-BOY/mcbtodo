@@ -9,7 +9,7 @@ use std::{
 };
 
 mod completion;
-mod day;
+pub(super) mod day;
 mod publication;
 pub(super) use publication::SLOW_SYNC_NS;
 pub(crate) use publication::require_settled;
@@ -28,6 +28,18 @@ pub enum PlanChange {
     ParentTask(Id),
 }
 
+/// Identity and changed revisions from a single durable Vault decision.
+/// A receipt describes this publication, not a later filesystem snapshot.
+/// An observer must still check its base and account for other writers.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+pub struct CommitReceipt {
+    pub decision_id: String,
+    pub vault_id: Option<String>,
+    pub before: BTreeMap<Id, String>,
+    pub documents: BTreeMap<Id, String>,
+    pub events: Vec<Id>,
+}
+
 /// SHA-256 binds every change to one exact observed Markdown revision.
 #[derive(Debug, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -41,29 +53,63 @@ pub struct PlanEdit {
 pub struct PlanResult {
     /// One result per distinct target in UUID order, including unchanged targets.
     pub documents: Vec<PersistedDocument>,
+    pub receipt: Option<CommitReceipt>,
     pub timings: PlanTimings,
 }
 
 #[derive(Debug, Default, Clone, Serialize)]
 pub struct PlanTimings {
+    pub decision_id: Option<String>,
     pub preflight_ns: u64,
     pub prepare_ns: u64,
     pub graph_ns: u64,
     pub stage_ns: u64,
+    /// Worker elapsed times. These can overlap and must not be added to stage_ns.
+    pub stage_write_sum_ns: u64,
+    pub stage_sync_sum_ns: u64,
+    pub stage_syncs: usize,
+    pub staged_bytes: usize,
     pub intent_ns: u64,
+    pub intent_bytes: usize,
+    pub intent_encode_ns: u64,
+    pub intent_stage_ns: u64,
+    pub intent_write_ns: u64,
+    pub intent_file_sync_ns: u64,
+    pub intent_replace_ns: u64,
+    pub intent_sync_ns: u64,
     pub guard_ns: u64,
     pub replace_ns: u64,
     pub sync_ns: u64,
     pub finish_ns: u64,
+    pub retire_sync_ns: u64,
+    pub directory_syncs: usize,
+    pub sync_groups: usize,
     pub events_ns: u64,
     pub events: usize,
     pub changes: usize,
     pub candidates: usize,
     pub graph_builds: usize,
+    /// DAG comparison and repair work, excluding initial construction.
+    pub dag_visited: usize,
+    pub dag_traversed: usize,
+    pub dag_compared: usize,
+    pub dag_moved: usize,
+    pub edge_edits: usize,
     pub guard_reads: usize,
     pub staged_reads: usize,
     pub directories: usize,
     pub parallelism: usize,
+}
+
+impl PlanTimings {
+    fn topology(&mut self, plan: &mcbtodo_domain::DependencyPlan) {
+        let work = plan.work();
+        self.dag_visited = work.visited;
+        self.dag_traversed = work.traversed;
+        self.dag_compared = work.compared;
+        self.dag_moved = plan.reordered().map_or(0, |r| r.len());
+        self.edge_edits = plan.added().len() + plan.removed().len();
+    }
 }
 
 fn ns(t: Instant) -> u64 {
@@ -162,12 +208,8 @@ impl Patch {
                     guards.insert(parent);
                 }
             }
-            if let Some(deps) = &self.dependencies {
-                if *deps == unit.depends_on {
-                    self.dependencies = None;
-                } else {
-                    guards.extend(deps);
-                }
+            if self.dependencies.as_ref() == Some(&unit.depends_on) {
+                self.dependencies = None;
             }
         }
         Ok(())
@@ -364,31 +406,53 @@ impl VaultStore {
         timings.prepare_ns = ns(start);
         let graph = if edges {
             let start = Instant::now();
-            let graph = TaskGraph::build(vault.units.iter().map(
-                |(id, doc)| match candidates.get(id) {
-                    Some(Candidate {
-                        parsed: (_, Metadata::Unit(unit)),
-                        ..
-                    }) => unit,
-                    _ => &doc.data,
-                },
-            ))
-            .map_err(|error| WriteError::InvalidDocument(error.into()))?;
-            timings.graph_builds = 1;
+            let graph =
+                vault
+                    .graph
+                    .plan_dependencies(candidates.iter().filter_map(|(&id, c)| {
+                        c.patch.dependencies.as_deref().map(|deps| (id, deps))
+                    }))
+                    .map_err(|e| WriteError::InvalidDocument(e.into()))?;
+            timings.topology(&graph);
             timings.graph_ns = ns(start);
+            // Keep the full journal guard set for recovery. Single managed
+            // replacements need only newly referenced files and the target.
+            if candidates.len() == 1 && lock.owns_dependencies(vault) {
+                guards.extend(graph.added().iter().map(|&(pre, _)| pre));
+            } else {
+                guards.extend(
+                    candidates
+                        .values()
+                        .filter_map(|c| c.patch.dependencies.as_ref())
+                        .flatten(),
+                );
+            }
             Some(graph)
         } else {
             None
         };
-        publication::publish(lock, vault, &guards, &candidates, &[], None, &mut timings)?;
+        let receipt = publication::publish(
+            lock,
+            vault,
+            &guards,
+            &candidates,
+            publication::Operation::Plan,
+            &mut timings,
+        )?;
         if let Some(session) = &lock.session {
-            session.committed_with_graph(
+            session.record_batch(timings.clone());
+            session.committed_plan(
                 &lock.root,
                 candidates.into_values().map(|c| (c.doc, c.parsed)),
-                graph,
+                graph.map(crate::session::PendingGraph::Edit),
+                receipt.clone(),
             );
         }
-        Ok(PlanResult { documents, timings })
+        Ok(PlanResult {
+            documents,
+            receipt,
+            timings,
+        })
     }
 
     fn single_change(

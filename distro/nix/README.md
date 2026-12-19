@@ -2,7 +2,7 @@
 
 [共享表达式](package.nix)使用仓库的 `Cargo.lock`，构建两个 CLI 入口、Daemon 和 Worker，并安装 systemd 用户单元与许可。输入过滤掉示例和个人 Vault。目标为 `x86_64-linux`、`aarch64-linux`。运行脚本工作流还需要宿主支持 Bubblewrap 和所选解释器。
 
-[NUR](nur/default.nix) 与 [nixpkgs](nixpkgs/default.nix) 是本地入口，默认标签仍为 `0.1.0-pre`。下面在源码根目录直接传入 `0.2.3` 作为本地构建的版本。需要已配置的 `<nixpkgs>`。求值只验证元数据，能否安装还要实际完成构建。
+[NUR](nur/default.nix) 与 [nixpkgs](nixpkgs/default.nix) 是本地入口，默认从根 Cargo 清单读取版本。以下示例在源码根目录运行，需要已配置的 `<nixpkgs>`。求值只验证元数据，能否安装还要实际完成构建。
 
 ## Local Evaluation
 
@@ -13,7 +13,6 @@ nix-instantiate --eval --strict --json --expr '
   let
     pkgs = import <nixpkgs> {};
     package = pkgs.callPackage ./distro/nix/package.nix {
-      version = "0.2.3";
       src = ./.;
     };
   in {
@@ -30,13 +29,12 @@ nix-instantiate --eval --strict --json --expr '
 nix-build --expr '
   let pkgs = import <nixpkgs> {};
   in pkgs.callPackage ./distro/nix/package.nix {
-    version = "0.2.3";
     src = ./.;
   }
 '
 ```
 
-Meros 由 crates.io 解析。发布源与 SHA-256 见[对应版本记录](../README.md#v023)。以下保留上游提交方案与 0.1.0 时点验证，其中的工具链和摘要只适用于当时的输入。
+当前锁文件由 crates.io 解析 Meros，独立构建无需相邻检出。发布源见[对应版本记录](../README.md#v030)。以下保留上游提交方案与 0.1.0 时点验证，其中的工具链和摘要只适用于当时的输入。
 
 ## NUR Entry
 

@@ -1,5 +1,7 @@
 # WorkItem editing and search verification
 
+> 此为历史记录，文中命令和原始文件对应[当时的目录](https://github.com/MCB-SMART-BOY/mcbtodo/tree/a839eff68a6ab2be8ecad1d21e32675549d347a5/evidence/workitem-edit-search)。当前复测见[工程手册](../../docs/engineering.md)。
+
 Verification host date November 27, 2026. Linux AArch64 with Rust 1.100.0.
 Base commit `7eb4929060287b07d558c07cd341872c40a50a7e`.
 
@@ -31,7 +33,7 @@ the draft open and refreshes the underlying query.
 | `git diff --check` | Exit 0. |
 | `git status --porcelain=v1 --ignored -- examples/vault tests/fixtures/workitem-query` | Empty output. |
 
-[PTY and CLI output](smoke-work-query.log) · [Workspace and focused test output](workspace-check.log)
+[PTY and CLI output](https://github.com/MCB-SMART-BOY/mcbtodo/blob/a839eff68a6ab2be8ecad1d21e32675549d347a5/evidence/workitem-edit-search/smoke-work-query.log) · [Workspace and focused test output](https://github.com/MCB-SMART-BOY/mcbtodo/blob/a839eff68a6ab2be8ecad1d21e32675549d347a5/evidence/workitem-edit-search/workspace-check.log)
 
 The smoke used temporary HOME and Vault copies for both external and
 default Daemon routes. It compared ordered CLI and PTY UUIDs for
