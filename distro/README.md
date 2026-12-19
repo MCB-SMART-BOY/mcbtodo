@@ -1,6 +1,6 @@
 # 安装、打包与发行
 
-完整工作台支持 Linux x86_64 和 AArch64。先检查 `command -v mcb`，避免覆盖其他程序。已有安装先看[0.4.1 切换条件](../docs/release-0.4.md)。安装后按[首次使用](../README.md#开始使用)启动前台服务，或[设为登录自启](../deploy/systemd/README.md)。
+完整工作台支持 Linux x86_64 和 AArch64。先检查 `command -v mcb`，避免覆盖其他程序。已有安装先看[0.4.1 切换条件](../docs/release-0.4.md)。安装后按[首次使用](../README.md#试用单根工作区)启动前台服务，或[设为登录自启](../deploy/systemd/README.md)。
 
 | 安装来源 | 谁提供服务单元 | 适用情况 |
 | --- | --- | --- |
@@ -27,7 +27,7 @@ mcb help today
 ## crates.io
 
 ```sh
-cargo install --locked mcbtodo@0.3.1 mcbtodo-daemon@0.3.1 mcbtodo-worker@0.3.1
+cargo install --locked mcbtodo@0.4.1 mcbtodo-daemon@0.4.1 mcbtodo-worker@0.4.1
 ```
 
 三个包提供四个程序。`mcb` 和 `mcbtodo` 共用 CLI，Daemon 在同目录查找 Worker。GUI 使用[独立工作区](../docs/gui-daily.md)，从完整标签源码构建。v0.3.0 的 Linux 二进制、AUR 和 crates.io 包不含桌面程序。从 0.3.1 起，AUR 使用带 GUI 的源码归档构建桌面入口。GitHub Linux 二进制归档和 Cargo 安装仍只提供四个标准程序。
@@ -50,6 +50,10 @@ cargo xtask publish-plan
 历史标签和摘要只对应同版本资产。0.2.0 和 0.2.2 是候选标签。
 
 ## Release status
+
+### v0.4.1
+
+[Scope 工作环境与持久对话](../docs/release-0.4.md)使用 [`b4268b2`](https://github.com/MCB-SMART-BOY/mcbtodo/commit/b4268b2a6a3b6b6fc1903a79bcbab496ad56f516) 的源码。自制源码 SHA-256 为 `bf43c58fc2d69f7ee2ae50bf686afdc75bb044d7ceb7d94ccc16a45804b5faef`。旧版单根 SQLite 用户请保留原件，按[一次性升级](../docs/migration.md#升级旧-sqlite-工作区)转换至新目录。0.4.0 仅为预检标签。
 
 ### v0.3.1
 

@@ -12,7 +12,11 @@
 
 **0.3.1 正式包。** 默认桌面入口需要 systemd 用户会话。第一次打开时核对保存位置再创建，已有 SQLite 根会尝试直接连接。从 Cargo 换到 AUR 后若桌面连不上工作区，先[检查用户服务和终端路径](../../deploy/systemd/README.md#从-cargo-切换到-aur)。安装包不会改写用户目录中的旧服务。
 
-**0.4.1。** 菜单固定启动 `/usr/bin/mcbtodo-gui --setup`，避免 PATH 中其他版本抢先启动。界面可按需连接常驻服务，或启动同目录的临时服务。更换工作区前，先退出旧窗口并停止原服务，再用 `mcbtodo-gui --choose` 选择工作区或备份。旧格式升级到新目录，原库保留。遇到问题用 `mcb doctor --json` 检查。当前配方仍下载所列发行版，在开发目录运行 `makepkg` 不会自动打包未发布改动。
+**0.4.1。** 菜单固定启动 `/usr/bin/mcbtodo-gui --setup`，避免 PATH 中其他版本抢先启动。界面可按需连接常驻服务，或启动同目录的临时服务。更换工作区前，先退出旧窗口并停止原服务，再用 `mcbtodo-gui --choose` 选择工作区或备份。旧格式升级到新目录，原库保留。遇到问题用 `mcb doctor --json` 检查。配方固定到 [0.4.1](../../docs/release-0.4.md) 的源码与校验和。
+
+## v0.4.1
+
+在 Linux AArch64 从[固定源码](https://github.com/MCB-SMART-BOY/mcbtodo/releases/download/v0.4.1/mcbtodo-0.4.1-source.tar.gz)构建 0.4.1-1。以独立的包数据库和临时根目录分别安装新包、从 0.3.1-1 升级。通过桌面文件在虚拟 X11 显示中启动，验证建库、安排工作、完成、重开和旧库升级后的工作保留。用包内程序运行 `cargo xtask smoke gui` 的八组场景。该次包测试复用主机依赖，不含原生 Wayland、整机重启和实际用户目录。
 
 ## Local checks
 
