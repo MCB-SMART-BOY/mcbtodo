@@ -1,11 +1,11 @@
-//! Native programs have their own persistent home. The Vault, tickets,
-//! default provider credentials and the user's dotfiles are never mounted.
-use super::Adapter;
+//! Native programs keep a private home. Personal connections project only
+//! the chosen provider. No Vault, tickets, personal home, plugins or hooks.
+use super::{Adapter, existing::Selection};
 use anyhow::{Context, Result, ensure};
 use serde_json::json;
 use std::{
     fs,
-    io::{ErrorKind, Write},
+    io::{ErrorKind, Seek, Write},
     os::unix::fs::{DirBuilderExt, MetadataExt},
     path::Path,
     process::{Child, Command, Stdio},
@@ -38,13 +38,20 @@ impl Drop for Running {
     }
 }
 
-pub(super) fn start(
-    base: &Path,
-    adapter: &Adapter,
-    endpoint: &str,
-    model: &str,
-) -> Result<Running> {
+pub(super) fn start(base: &Path, adapter: &Adapter, selection: &Selection) -> Result<Running> {
+    let endpoint = &selection.endpoint;
+    let model = &selection.model;
+    let personal = adapter.profile.existing.is_some();
     let program = adapter.profile.executable()?;
+    if personal {
+        let trusted = Path::new("/usr/bin").join(&adapter.name);
+        ensure!(
+            adapter.profile.program == trusted
+                && program == trusted.canonicalize()?
+                && fs::metadata(&program)?.uid() == 0,
+            "已有登录只支持系统安装的原生程序"
+        );
+    }
     ensure!(
         program.starts_with("/usr") && adapter.profile.args.is_empty(),
         "原生 Agent 必须安装到 /usr 下，启动参数由 mcbtodo 管理"
@@ -101,13 +108,34 @@ pub(super) fn start(
             "LANG",
             "C.UTF-8",
         ]);
+    command.stderr(Stdio::null());
+    if personal && (endpoint.is_empty() || endpoint.starts_with("https://")) {
+        for path in [
+            "/etc/resolv.conf",
+            "/etc/hosts",
+            "/etc/ssl/certs/ca-certificates.crt",
+        ] {
+            command
+                .arg("--ro-bind")
+                .arg(
+                    Path::new(path)
+                        .canonicalize()
+                        .context("请检查系统 DNS 和 CA 证书")?,
+                )
+                .arg(path);
+        }
+    }
     if adapter.name == "codex" {
         let dir = home.join(".codex");
         private(&dir)?;
         let mut file = tempfile::NamedTempFile::new_in(&dir)?;
-        writeln!(
-            file,
-            r#"model="{model}"
+        if let Some(auth) = &selection.auth {
+            ephemeral(&mut command, "/home/.codex/auth.json", auth)?;
+            writeln!(file, "cli_auth_credentials_store=\"file\"")?;
+        } else {
+            writeln!(
+                file,
+                r#"model="{model}"
 model_provider="local"
 [model_providers.local]
 name="Local"
@@ -115,14 +143,15 @@ base_url="{endpoint}"
 wire_api="responses"
 request_max_retries=0
 stream_max_retries=0"#
-        )?;
+            )?;
+        }
         file.persist(dir.join("config.toml"))?;
         command
             .args(["--setenv", "CODEX_HOME", "/home/.codex", "--"])
             .arg(program)
             .arg("app-server");
     } else {
-        let config = json!({
+        let mut config = json!({
             "model":"local/probe",
             "providers":{"local":{"package":"@opencode/ai/providers/openai-compatible",
                 "settings":{"baseURL":endpoint},"models":{"probe":{"modelID":model}}}},
@@ -131,6 +160,17 @@ stream_max_retries=0"#
                 "permissions":[{"action":"*","resource":"*","effect":"deny"},{"action":"shell","resource":"*","effect":"ask"}]
             }}
         });
+        if personal {
+            config["agents"]["mcbtodo"]["permissions"] =
+                json!([{"action":"*","resource":"*","effect":"deny"}]);
+        }
+        if let Some(key) = &selection.auth {
+            config["providers"]["local"]["settings"]["apiKey"] = json!(key);
+            ephemeral(&mut command, "/tmp/opencode.json", &config.to_string())?;
+            command.args(["--setenv", "OPENCODE_CONFIG", "/tmp/opencode.json"]);
+        } else {
+            command.args(["--setenv", "OPENCODE_CONFIG_CONTENT", &config.to_string()]);
+        }
         command
             .args([
                 "--setenv",
@@ -139,9 +179,6 @@ stream_max_retries=0"#
                 "--setenv",
                 "OPENCODE_DISABLE_AUTOUPDATE",
                 "1",
-                "--setenv",
-                "OPENCODE_CONFIG_CONTENT",
-                &config.to_string(),
                 "--",
             ])
             .arg(program)
@@ -151,8 +188,28 @@ stream_max_retries=0"#
         command
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
-            .stderr(Stdio::null())
             .spawn()
             .context("请安装 bubblewrap 以启动独立的会话环境")?,
     ))
+}
+
+// Keep secrets out of argv, the environment and disk. Stdio fd 2 carries
+// a sealed anonymous file into bwrap, consumed as a read-only tmpfs mount
+// before exec. Standard input and output remain the protocol channels.
+fn ephemeral(command: &mut Command, path: &str, contents: &str) -> Result<()> {
+    use rustix::fs::{MemfdFlags, SealFlags, fcntl_add_seals, memfd_create};
+    let mut file = fs::File::from(memfd_create(
+        "agent",
+        MemfdFlags::CLOEXEC | MemfdFlags::ALLOW_SEALING,
+    )?);
+    file.write_all(contents.as_bytes())?;
+    file.rewind()?;
+    fcntl_add_seals(
+        &file,
+        SealFlags::WRITE | SealFlags::GROW | SealFlags::SHRINK | SealFlags::SEAL,
+    )?;
+    command
+        .stderr(Stdio::from(file))
+        .args(["--perms", "0600", "--ro-bind-data", "2", path]);
+    Ok(())
 }

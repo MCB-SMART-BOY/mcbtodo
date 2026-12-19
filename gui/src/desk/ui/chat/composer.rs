@@ -2,7 +2,7 @@
 //! A turn and a tool request are separate decisions.
 use super::*;
 
-const NATIVE: [&str; 2] = ["opencode", "codex"];
+pub(super) const NATIVE: [&str; 2] = ["opencode", "codex"];
 const RECIPIENTS: [&str; 3] = ["local", NATIVE[0], NATIVE[1]];
 
 pub(super) fn agent_label(id: &str) -> &str {
@@ -72,7 +72,69 @@ fn stop_button(cx: &mut Context<Workbench>) -> Stateful<Div> {
 }
 
 impl Workbench {
-    fn attachment_is_stale(&self) -> bool {
+    /// Work examples include an editable attachment preview, never a submission.
+    pub(super) fn examples(&self, cx: &mut Context<Self>) -> Div {
+        let work = self.selected().is_some();
+        let draft = self.shown.can_draft();
+        let choices = if work {
+            [
+                (
+                    "拆解工作",
+                    "请把这项工作拆成几个可执行的小步骤。",
+                    Icon::List,
+                ),
+                if draft {
+                    (
+                        "安排明天",
+                        "请把这项工作安排在明天上午 10 点到 11 点，先起草计划。",
+                        Icon::Calendar,
+                    )
+                } else {
+                    (
+                        "估算用时",
+                        "完成这项工作大约需要多久？请说明估计依据。",
+                        Icon::Clock,
+                    )
+                },
+            ]
+        } else {
+            [
+                (
+                    "安排一天",
+                    "请先问我今天要完成什么、有哪些固定安排，再帮我安排一天。",
+                    Icon::Calendar,
+                ),
+                (
+                    "梳理思路",
+                    "我想梳理一件事，请先问我一个问题，帮我明确目标。",
+                    Icon::Chat,
+                ),
+            ]
+        };
+        let mut group = row().justify_center().flex_wrap();
+        for (label, prompt, glyph) in choices {
+            let example = outline(label)
+                .h(px(36.))
+                .child(icon(glyph, BLUE))
+                .child(label);
+            group = group.child(example.on_click(cx.listener(move |app, _, w, cx| {
+                if app.input.read(cx).value().is_empty() && !app.sending {
+                    if work && app.selected().is_some() {
+                        app.attach();
+                    }
+                    app.complete(prompt, w, cx);
+                }
+            })));
+        }
+        group
+    }
+
+    fn attach(&mut self) {
+        self.draft = Some(DraftContext::new(&self.shown));
+        self.chat_share = Some((self.shown.conversation_id(), DraftContext::new(&self.shown)));
+    }
+
+    pub(super) fn attachment_is_stale(&self) -> bool {
         self.chat_share.as_ref().is_some_and(|(chat, context)| {
             *chat != self.shown.conversation_id()
                 || context != &DraftContext::new(&self.shown)
@@ -91,11 +153,10 @@ impl Workbench {
         routed(line, local, self.chat_share.is_some())
     }
 
-    fn pick_recipient(&mut self, name: &str, w: &mut Window, cx: &mut Context<Self>) {
+    pub(super) fn pick_recipient(&mut self, name: &str, w: &mut Window, cx: &mut Context<Self>) {
         if self.sending {
             return;
         }
-        self.chat_choices = None;
         if self.shown.agent_name() != name {
             self.submit(format!("/agent {name}"), Source::Button, w, cx);
         }
@@ -119,7 +180,13 @@ impl Workbench {
                 .h(px(31.))
                 .text_size(px(if compact { 13. } else { 14. }))
                 .on_click(cx.listener(move |app, _, w, cx| {
-                    if !app.sending && name != "local" && app.shown.local_model(name).is_none() {
+                    if name == "local" {
+                        app.pick_recipient(name, w, cx);
+                    } else if app.shown.agent_name() == name
+                        || app.shown.native_program(name).is_err()
+                        || app.shown.uses_existing(name)
+                        || app.shown.local_model(name).is_none()
+                    {
                         app.configure_model(name, w, cx);
                     } else {
                         app.pick_recipient(name, w, cx);
@@ -136,99 +203,17 @@ impl Workbench {
             }
             group = group.child(item.child(agent_label(name)));
         }
-        let custom = !RECIPIENTS.contains(&current);
-        let mut more = control("other-agents")
+        let more = control("other-agents")
             .px(px(if compact { 5. } else { 9. }))
             .h(px(31.))
-            .on_click(cx.listener(|app, _, _, cx| {
-                if app.chat_choices.take().is_none() {
-                    app.chat_choices = Some(app.shown.agent_choices());
-                }
-                cx.notify();
-            }));
-        if custom || self.chat_choices.is_some() {
-            more = more.bg(rgb(SELECT)).text_color(rgb(SKY));
-        }
-        group = group.child(
-            more.child(
-                div()
-                    .max_w(px(if compact { 66. } else { 108. }))
-                    .truncate()
-                    .child(if custom {
-                        current.to_owned()
-                    } else {
-                        "更多".into()
-                    }),
-            )
-            .child(if self.chat_choices.is_some() {
-                "⌃"
+            .child(icon(Icon::Edit, MUTED))
+            .child(if RECIPIENTS.contains(&current) {
+                "设置".to_owned()
             } else {
-                "⌄"
-            }),
-        );
-        group
-    }
-
-    fn providers_menu(&self, names: &[String], cx: &mut Context<Self>) -> Div {
-        let mut choices = column()
-            .id("provider-choices")
-            .max_h(px(142.))
-            .overflow_y_scroll()
-            .gap_1();
-        for name in NATIVE {
-            choices = choices.child(
-                control(format!("configure-{name}"))
-                    .h(px(33.))
-                    .justify_start()
-                    .child(icon(Icon::Edit, SKY))
-                    .child(format!("设置 {} 的本机模型", agent_label(name)))
-                    .child(div().flex_1())
-                    .child(icon(Icon::Right, MUTED))
-                    .on_click(cx.listener(move |app, _, w, cx| app.configure_model(name, w, cx))),
-            );
-        }
-        let mut found = false;
-        for (i, name) in names
-            .iter()
-            .enumerate()
-            .filter(|(_, n)| !RECIPIENTS.contains(&n.as_str()))
-        {
-            found = true;
-            let current = self.shown.agent_name() == name;
-            let id = name.clone();
-            let item = control(("provider", i))
-                .h(px(34.))
-                .justify_start()
-                .child(icon(if current { Icon::Check } else { Icon::Command }, SKY))
-                .child(div().flex_1().truncate().child(name.clone()))
-                .on_click(cx.listener(move |app, _, w, cx| app.pick_recipient(&id, w, cx)));
-            choices = choices.child(item);
-        }
-        if !found {
-            choices = choices.child(caption("其他程序可在 shell-agents.toml 中添加。"));
-        }
-        column()
-            .gap_1()
-            .flex_none()
-            .px_3()
-            .py_2()
-            .rounded_lg()
-            .bg(rgb(PANEL))
-            .border_1()
-            .border_color(rgb(BORDER))
-            .child(
-                row()
-                    .child(section("模型设置与其他程序"))
-                    .child(div().flex_1())
-                    .child(
-                        control("provider-close")
-                            .child("收起")
-                            .on_click(cx.listener(|app, _, w, cx| {
-                                app.dismiss_chat_controls(w, cx);
-                            })),
-                    ),
-            )
-            .child(choices)
+                current.to_owned()
+            })
+            .on_click(cx.listener(|app, _, w, cx| app.open_agent_settings(w, cx)));
+        group.child(more)
     }
 
     fn disclosure(&self, line: &str, compact: bool, cx: &mut Context<Self>) -> Div {
@@ -262,12 +247,7 @@ impl Workbench {
                 .min_w_0()
                 .on_click(cx.listener(|app, _, w, cx| {
                     if app.chat_share.take().is_none() && app.selected().is_some() {
-                        // The work and recipient are visible and selected now.
-                        if !app.input.read(cx).value().is_empty() {
-                            app.draft = Some(DraftContext::new(&app.shown));
-                        }
-                        app.chat_share =
-                            Some((app.shown.conversation_id(), DraftContext::new(&app.shown)));
+                        app.attach();
                     }
                     app.input.update(cx, |s, cx| s.focus(w, cx));
                     cx.notify();
@@ -289,15 +269,8 @@ impl Workbench {
             }
             bar = bar.child(attach);
         }
-        if !compact || self.selected().is_none() {
-            bar = bar.child(
-                caption(if sharing {
-                    "含日期、排期和状态"
-                } else {
-                    "仅发送问题"
-                })
-                .truncate(),
-            );
+        if !sharing && (!compact || self.selected().is_none()) {
+            bar = bar.child(caption("仅发送问题").truncate());
         }
         bar
     }
@@ -436,9 +409,6 @@ impl Workbench {
             send.bg(rgb(CARD)).text_color(rgb(MUTED))
         };
         let mut area = column().flex_none().gap_2();
-        if let Some(names) = &self.chat_choices {
-            area = area.child(self.providers_menu(names, cx));
-        }
         if !self.sending
             && let Some(input) = desk.retry_prompt()
         {
@@ -483,15 +453,15 @@ impl Workbench {
             .flex_none()
             .flex_wrap()
             .child(self.recipients(compact, cx));
-        if !compact && !local {
-            recipients = recipients.child(div().flex_1()).child(
-                caption(if matches!(agent, "opencode" | "codex") {
-                    "延续当前对话"
-                } else {
-                    "单次调用"
-                })
-                .truncate(),
-            );
+        if !local {
+            let (source, ink) = match desk.active_model() {
+                Some((_, true)) => ("已有配置 · 可能计费", AMBER),
+                Some((_, false)) => ("本机模型", MUTED),
+                _ => ("单次调用", MUTED),
+            };
+            recipients = recipients
+                .child(div().flex_1())
+                .child(caption(source).text_color(rgb(ink)).truncate());
         }
         input = input.child(recipients).child(
             div().min_w_0().child(
@@ -504,6 +474,45 @@ impl Workbench {
                     .bg(rgb(PANEL)),
             ),
         );
+        if (!slash && !local && self.chat_share.is_some() && !self.attachment_is_stale()
+            || Desk::shares_focus(&line) && !local)
+            && let Some(work) = self.selected()
+        {
+            let due = work
+                .item
+                .due
+                .map_or_else(|| "无截止日".into(), |d| format!("{d} 截止"));
+            let block = work.item.block.map_or_else(
+                || "未排期".into(),
+                |b| {
+                    format!(
+                        "{} {}",
+                        b.start.with_timezone(&desk.zone).format("%m/%d"),
+                        agenda::time_label(desk, b)
+                    )
+                },
+            );
+            let ready = if work.ready { "可开始" } else { "未就绪" };
+            let description = if slash {
+                format!("{} · ", work.item.title)
+            } else {
+                String::new()
+            };
+            input = input.child(
+                div()
+                    .id("attachment-preview")
+                    .max_h(px(60.))
+                    .overflow_y_scroll()
+                    .flex_none()
+                    .child(
+                        caption(format!(
+                            "{description}{due} · {block} · {ready}    工作日 {} · {}",
+                            desk.view.date, desk.zone
+                        ))
+                        .line_height(px(19.)),
+                    ),
+            );
+        }
         area.child(
             input.child(
                 row()

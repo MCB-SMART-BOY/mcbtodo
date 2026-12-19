@@ -38,6 +38,7 @@ pub(super) enum Task {
     Graph,
     Scopes,
     Chat,
+    Agents,
     Plans,
     Back,
     Forward,
@@ -65,6 +66,7 @@ const TASKS: &[Task] = &[
     Task::Graph,
     Task::Scopes,
     Task::Chat,
+    Task::Agents,
     Task::Plans,
     Task::Back,
     Task::Forward,
@@ -98,6 +100,12 @@ impl Task {
             Self::Items => ("工作项", "F8", "outline items 大纲", Icon::List),
             Self::Graph => ("关系图", "F9", "graph 依赖图", Icon::Graph),
             Self::Scopes => ("切换范围", "Ctrl S", "groups scopes scope", Icon::Scope),
+            Self::Agents => (
+                "连接 OpenCode 或 Codex",
+                "",
+                "agent 登录 模型 设置 接入",
+                Icon::Chat,
+            ),
             Self::Chat => ("独立会话", "Ctrl L", "chat agent 会话", Icon::Chat),
             Self::Plans => ("共享计划", "Ctrl P", "plans 计划", Icon::Plan),
             Self::Back => ("后退", "Ctrl O", "back 返回", Icon::Left),
@@ -430,6 +438,7 @@ impl Workbench {
             Items => self.set_mode(Mode::Items, w, cx),
             Graph => self.set_mode(Mode::Graph, w, cx),
             Scopes => self.navigate(Page::Scopes, w, cx),
+            Agents => self.open_agent_settings(w, cx),
             Chat => self.navigate(Page::Chat, w, cx),
             Plans => self.navigate(Page::Plan, w, cx),
             Log => self.open_panel(Panel::Log, w, cx),
@@ -500,11 +509,20 @@ impl Workbench {
     pub(super) fn command_panel(&self, width: f32, height: f32, cx: &mut Context<Self>) -> Div {
         let p = self.palette.as_ref().unwrap();
         let small = width < 570.;
-        let (kind, title_text) = match p.panel {
-            Panel::Actions => (Icon::Command, "命令面板"),
-            Panel::Log => (Icon::History, "操作历史"),
-            Panel::Guide => (Icon::List, "操作指南"),
-        };
+        let mut sections = row().gap_1().flex_none();
+        for (page, label) in [
+            (Panel::Actions, "命令"),
+            (Panel::Log, "历史"),
+            (Panel::Guide, "指南"),
+        ] {
+            let mut tab = control(label).child(label);
+            if page == p.panel {
+                tab = tab.bg(rgb(SELECT)).text_color(rgb(SKY));
+            } else {
+                tab = tab.on_click(cx.listener(move |app, _, w, cx| app.open_panel(page, w, cx)));
+            }
+            sections = sections.child(tab);
+        }
         let context = if p.panel == Panel::Log {
             format!("{} · 本窗口", self.shown.scope_label())
         } else if self.nav.multi {
@@ -517,8 +535,7 @@ impl Workbench {
         let header = row()
             .flex_none()
             .h(px(40.))
-            .child(icon(kind, BLUE))
-            .child(title(title_text).text_size(px(17.)).flex_none())
+            .child(sections)
             .child(
                 div()
                     .flex_1()
@@ -528,16 +545,10 @@ impl Workbench {
             )
             .child(
                 control("close-panel")
-                    .child(key("Esc"))
+                    .child(icon(Icon::Close, MUTED))
                     .on_click(cx.listener(|app, _, w, cx| app.dismiss_palette(w, cx))),
             );
-        let mut card = column()
-            .w(px((width - 24.).min(630.)))
-            .rounded_xl()
-            .shadow_lg()
-            .border_1()
-            .border_color(rgb(0x475574))
-            .bg(rgb(PANEL))
+        let mut card = dialog(width)
             .p(px(if small { 10. } else { 16. }))
             .gap_2()
             .child(header);
@@ -745,7 +756,7 @@ impl Workbench {
                     .absolute()
                     .inset_0()
                     .id("dismiss-modal")
-                    .bg(gpui_kit::rgba(0x080b17a4))
+                    .bg(gpui_kit::rgba(SCRIM))
                     .on_click(cx.listener(|app, _, w, cx| app.dismiss_palette(w, cx))),
             )
             .child(div().flex().flex_col().child(card.occlude()))

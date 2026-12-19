@@ -77,7 +77,7 @@ fn date_label(desk: &Desk, r: &Row) -> (String, u32) {
         }
         return (start.format("%m/%d %R").to_string(), MUTED);
     }
-    ("未定时".into(), MUTED)
+    ("待安排".into(), SKY)
 }
 impl Workbench {
     pub(super) fn mark_all(&mut self, cx: &mut Context<Self>) {
@@ -139,7 +139,7 @@ impl Workbench {
         &self,
         r: &Row,
         n: usize,
-        selected: Option<usize>,
+        timeline: bool,
         width: f32,
         h: f32,
         cx: &mut Context<Self>,
@@ -233,6 +233,9 @@ impl Workbench {
                     app.nav.compact_details = true;
                 }
             }));
+        if timeline {
+            line = self.draggable(line, r, cx);
+        }
         if self.nav.mode == Mode::Items && !self.nav.multi {
             let (status, ink) = inspect::status(r);
             let mut name = div()
@@ -331,13 +334,32 @@ impl Workbench {
                     .child(checked.map_or_else(String::new, |i| (i + 1).to_string())),
             );
         } else if !compact {
-            inside = inside.child(row().w(px(25.)).flex_none().child(if focused {
-                icon(Icon::Right, BLUE)
-            } else {
-                mono(selected.map_or(n + 1, |k| k.abs_diff(n)).to_string())
-                    .text_size(px(12.))
-                    .text_color(rgb(0x7d89ac))
-            }));
+            inside = inside.child(row().w(px(25.)).flex_none().child(
+                if timeline && self.can_place(r) {
+                    let dot = || {
+                        div()
+                            .size(px(3.))
+                            .rounded_full()
+                            .bg(rgb(if focused { SKY } else { MUTED }))
+                    };
+                    row()
+                        .gap_1()
+                        .justify_center()
+                        .size(px(21.))
+                        .cursor_grab()
+                        .children(
+                            (0..2).map(|_| {
+                                column().gap(px(3.)).child(dot()).child(dot()).child(dot())
+                            }),
+                        )
+                } else if focused {
+                    icon(Icon::Right, BLUE)
+                } else {
+                    mono((n + 1).to_string())
+                        .text_size(px(12.))
+                        .text_color(rgb(0x7d89ac))
+                },
+            ));
         }
         let color = if !active {
             0x737e9e
@@ -361,6 +383,7 @@ impl Workbench {
             inside = inside.child(
                 clock
                     .id(ElementId::named_usize("time", n))
+                    .cursor_pointer()
                     .hover(|s| s.text_color(rgb(BLUE)).underline())
                     .on_click(cx.listener(move |app, _, w, cx| {
                         cx.stop_propagation();
@@ -375,7 +398,13 @@ impl Workbench {
         }
         if r.ready && self.shown.can_write_work() && !self.nav.multi {
             inside = inside.child(
-                state(r)
+                row()
+                    .justify_center()
+                    .size(px(24.))
+                    .flex_none()
+                    .rounded_full()
+                    .cursor_pointer()
+                    .child(state(r))
                     .id(ElementId::named_usize("check", n))
                     .hover(|s| s.border_color(rgb(MINT)).bg(rgb(0x3b4b40)))
                     .on_click(cx.listener(move |app, _, w, cx| {
@@ -391,14 +420,20 @@ impl Workbench {
                 && active
                 && !self.nav.multi
             {
-                inside = inside.child(state(r).id(ElementId::named_usize("locked", n)).on_click(
-                    cx.listener(move |app, _, w, cx| {
-                        cx.stop_propagation();
-                        app.follow(first, w, cx);
-                    }),
-                ));
+                inside = inside.child(
+                    row()
+                        .size(px(24.))
+                        .justify_center()
+                        .cursor_pointer()
+                        .child(state(r))
+                        .id(ElementId::named_usize("locked", n))
+                        .on_click(cx.listener(move |app, _, w, cx| {
+                            cx.stop_propagation();
+                            app.follow(first, w, cx);
+                        })),
+                );
             } else {
-                inside = inside.child(state(r));
+                inside = inside.child(row().size(px(24.)).justify_center().child(state(r)));
             }
         }
         let mut name = div()
@@ -458,13 +493,21 @@ impl Workbench {
         line.into_any_element()
     }
 
-    pub(super) fn agenda(&self, width: f32, height: f32, cx: &mut Context<Self>) -> Div {
+    pub(super) fn agenda(
+        &self,
+        width: f32,
+        height: f32,
+        rail: bool,
+        cx: &mut Context<Self>,
+    ) -> Div {
         let indices = self.nav.indices(&self.shown);
         let rows = &self.shown.view.rows;
         let total = indices.len();
-        let selected = indices
-            .iter()
-            .position(|&i| Some(rows[i].item.id) == self.shown.focus);
+        if self.first_work() {
+            return column().flex_1().child(self.start_here(width, cx));
+        }
+        let timeline =
+            self.nav.mode == Mode::Day && !self.nav.multi && (!rail || !self.nav.weekly_load);
         let count = |f: fn(&Row) -> bool| indices.iter().filter(|&&i| f(&rows[i])).count();
         let completed = count(|r| !r.item.status.is_active());
         let mut pane = column().flex_1();
@@ -619,15 +662,19 @@ impl Workbench {
                     .filter_map(|&i| rows[i].item.block)
                     .map(|b| calendar::day_minutes(b, self.shown.view.date, self.shown.zone))
                     .sum();
-                summary = summary.child(chip(format!("已排 {}", minutes(load)), rgb(BLUE)));
-                if width >= 600. {
+                if load > 0 {
+                    summary = summary.child(chip(format!("已排 {}", minutes(load)), rgb(BLUE)));
+                }
+                if width >= 600. && total > 0 {
                     summary =
                         summary.child(chip(format!("可执行 {}", count(|r| r.ready)), rgb(MINT)));
                 }
             }
-            summary = summary
-                .child(div().flex_1())
-                .child(caption(format!("{completed} / {total} 已完成")).truncate());
+            if total > 0 {
+                summary = summary
+                    .child(div().flex_1())
+                    .child(caption(format!("{completed} / {total} 已完成")).truncate());
+            }
         }
         if total > 0
             || self.nav.mode == Mode::Items
@@ -645,22 +692,37 @@ impl Workbench {
                 .gap_3()
                 .child(icon(Icon::Calendar, BLUE))
                 .child(title(if empty {
-                    "开始第一项工作"
+                    "这里还没有工作"
                 } else if self.nav.mode == Mode::Day {
                     "这一天还没有安排"
                 } else {
                     "没有匹配的工作"
                 }));
             if self.shown.can_write_work() {
-                space = space.child(caption("按 A 新建，按 T 安排时间。")).child(
-                    control("first")
-                        .bg(rgb(BLUE))
-                        .text_color(rgb(BG))
-                        .child("新建事项")
-                        .on_click(cx.listener(|app, _, w, cx| app.new_work(w, cx))),
-                );
+                space = space
+                    .child(caption(if self.nav.mode == Mode::Items {
+                        "换个筛选条件，或直接新建工作。"
+                    } else {
+                        "新建工作后，拖到时间轴就能安排时间。"
+                    }))
+                    .child(
+                        control("first")
+                            .bg(rgb(BLUE))
+                            .text_color(rgb(BG))
+                            .child("新建工作")
+                            .on_click(cx.listener(|app, _, w, cx| app.new_work(w, cx))),
+                    );
             }
             return pane.child(space);
+        }
+        if timeline && !rail {
+            pane = pane.child(
+                column()
+                    .flex_none()
+                    .h(px((height * 0.27).clamp(108., 198.)))
+                    .px_3()
+                    .child(self.day_schedule(width - 24., cx)),
+            );
         }
         let compact = width < 555.;
         let mut head = row()
@@ -711,7 +773,7 @@ impl Workbench {
                                 let &(idx, n) = entries.get(i)?;
                                 let r = app.shown.view.rows.get(idx)?;
                                 if let Some(n) = n {
-                                    return Some(app.agenda_row(r, n, selected, width, 45., cx));
+                                    return Some(app.agenda_row(r, n, false, width, 45., cx));
                                 }
                                 let home = r.item.home;
                                 Some(
@@ -745,7 +807,13 @@ impl Workbench {
             );
         }
         if !compact || self.nav.multi {
-            head = head.child(caption("↕").w(px(if self.nav.multi { 21. } else { 25. })));
+            head = head.child(
+                caption(if self.nav.multi { "选" } else { "" }).w(px(if self.nav.multi {
+                    21.
+                } else {
+                    25.
+                })),
+            );
         }
         head = head
             .child(caption("时间").w(px(if compact {
@@ -755,7 +823,17 @@ impl Workbench {
             } else {
                 106.
             })))
-            .child(caption("事项").flex_1());
+            .child(
+                caption(
+                    if width >= 620. && timeline && self.shown.can_write_work() {
+                        "工作项 · 拖到时间轴排期"
+                    } else {
+                        "工作项"
+                    },
+                )
+                .truncate()
+                .flex_1(),
+            );
         if !compact {
             head =
                 head.child(caption("项目 / 依赖").w(px(if width >= 740. { 158. } else { 106. })));
@@ -763,11 +841,7 @@ impl Workbench {
         if width > 430. {
             head = head.child(caption("时长").w(px(60.)).text_right());
         }
-        let h = if self.nav.mode == Mode::Items {
-            54.
-        } else {
-            ((height - 220.) / total.max(8) as f32).clamp(50., 80.)
-        };
+        let h = ((height - 220.) / total.max(8) as f32).clamp(50., 80.);
         pane.child(head).child(
             uniform_list(
                 "agenda",
@@ -779,7 +853,7 @@ impl Workbench {
                                 .view
                                 .rows
                                 .get(*indices.get(n)?)
-                                .map(|r| app.agenda_row(r, n, selected, width, h, cx))
+                                .map(|r| app.agenda_row(r, n, timeline, width, h, cx))
                         })
                         .collect::<Vec<_>>()
                 }),

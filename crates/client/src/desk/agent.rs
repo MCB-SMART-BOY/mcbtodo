@@ -52,6 +52,8 @@ struct Profile {
     timeout_ms: Option<u64>,
     model: Option<String>,
     endpoint: Option<String>,
+    #[serde(skip)]
+    existing: Option<String>,
 }
 
 #[derive(Deserialize)]
@@ -103,6 +105,15 @@ impl Desk {
         self.agent.as_ref().map_or("local", |a| a.name.as_str())
     }
 
+    pub fn active_model(&self) -> Option<(&str, bool)> {
+        let profile = &self.agent.as_ref()?.profile;
+        if let Some(label) = &profile.existing {
+            Some((label, true))
+        } else {
+            Some((profile.model.as_deref()?, false))
+        }
+    }
+
     fn profiles(&self) -> Result<BTreeMap<String, Profile>> {
         let paths = self.paths.as_ref().context("请先打开工作区")?;
         let path = paths.config_path().with_file_name(FILE);
@@ -134,7 +145,7 @@ impl Desk {
         }
         #[cfg(target_os = "linux")]
         {
-            native::discover(paths, profiles.agents)
+            native::discover(self, profiles.agents)
         }
         #[cfg(not(target_os = "linux"))]
         {
@@ -149,6 +160,15 @@ impl Desk {
     }
 
     pub(super) fn select_agent(&mut self, name: &str) -> Result<()> {
+        let name = if let Some(name) = name.strip_suffix(" --existing") {
+            self.use_existing(name, &self.existing_model(name)?)?;
+            name
+        } else if let Some(name) = name.strip_suffix(" --local") {
+            self.restore_local(name)?;
+            name
+        } else {
+            name
+        };
         if name == "local" {
             self.agent = None;
             self.say("已切回 local · 本对话仅本地输入。");
@@ -170,14 +190,20 @@ impl Desk {
             let profile = self.profiles()?.remove(name).context(
                 "未找到程序。请安装到 /usr/bin 或在 shell-agents.toml 配置，再重新选择。",
             )?;
+            if let Some(expected) = &profile.existing {
+                ensure!(
+                    &self.existing_model(name)? == expected,
+                    "原程序的模型或服务已变化，请重新选择"
+                );
+            }
             self.agent = Some(Adapter {
                 name: name.into(),
                 profile: Arc::new(profile),
             });
-            let memory = if matches!(name, "codex" | "opencode") {
-                "该程序会保留本对话的前文。"
-            } else {
-                ""
+            let memory = match self.active_model() {
+                Some((label, true)) => format!("已有设置 {label}，可能联网计费，仅对话与草稿。"),
+                _ if matches!(name, "codex" | "opencode") => "该程序会保留本对话的前文。".into(),
+                _ => String::new(),
             };
             self.say(format!("已选择 {name} · 主体 {}。{memory}/ask 提问，/ask --focus 附上工作和日期，可生成草稿。", self.user_name()));
         }
@@ -312,6 +338,21 @@ impl Profile {
 
 #[cfg(not(target_os = "linux"))]
 impl Desk {
+    pub fn native_program(&self, _: &str) -> Result<()> {
+        anyhow::bail!("原生 Agent 目前仅支持 Linux")
+    }
+    fn restore_local(&self, _: &str) -> Result<()> {
+        anyhow::bail!("原生 Agent 目前仅支持 Linux")
+    }
+    pub fn existing_model(&self, _: &str) -> Result<String> {
+        anyhow::bail!("原生 Agent 目前仅支持 Linux")
+    }
+    pub fn use_existing(&self, _: &str, _: &str) -> Result<()> {
+        anyhow::bail!("原生 Agent 目前仅支持 Linux")
+    }
+    pub fn uses_existing(&self, _: &str) -> bool {
+        false
+    }
     pub fn available_models(_: &str) -> Result<Vec<String>> {
         anyhow::bail!("本机 Agent 输入目前仅支持 Linux")
     }

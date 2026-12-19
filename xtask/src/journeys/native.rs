@@ -24,6 +24,7 @@ pub(crate) fn run(bin_dir: &Path) -> Result<()> {
     }});
     fs::write(path, toml::to_string(&config)?)?;
     for agent in ["codex", "opencode"] {
+        existing(&ws, &team, agent, &endpoint).with_context(|| format!("{agent} existing"))?;
         conversation(&ws, &team.scope, agent).with_context(|| format!("{agent} conversation"))?;
         collaborate(&ws, &team, agent).with_context(|| format!("{agent} plan"))?;
         println!(
@@ -59,6 +60,117 @@ pub(crate) fn run(bin_dir: &Path) -> Result<()> {
         );
     }
     io.finish()?;
+    Ok(())
+}
+
+const TEST_KEY: &str = "MCB_PRIVATE_TEST_TOKEN";
+
+pub(super) fn fixture(ws: &Workspace, agent: &str, endpoint: &str) -> Result<(PathBuf, String)> {
+    let home = ws.paths.home_dir();
+    let (path, config) = if agent == "codex" {
+        (
+            home.join(".codex/config.toml"),
+            format!(
+                "model=\"gpt-5\"\nmodel_provider=\"sample\"\n[model_providers.sample]\nname=\"Local\"\nwire_api=\"responses\"\nbase_url=\"{endpoint}\"\n"
+            ),
+        )
+    } else {
+        (
+            home.join(".config/opencode/opencode.json"),
+            json!({
+                "provider":{"sample":{"npm":"@ai-sdk/openai-compatible","options":{
+                    "baseURL":endpoint,"apiKey":TEST_KEY},"models":{"probe":{}}}}
+            })
+            .to_string(),
+        )
+    };
+    fs::create_dir_all(path.parent().unwrap())?;
+    fs::write(&path, &config)?;
+    fs::set_permissions(&path, fs::Permissions::from_mode(0o600))?;
+    if agent == "codex" {
+        // This unrelated login must not be forwarded to the custom service.
+        let auth = path.with_file_name("auth.json");
+        fs::write(&auth, json!({"OPENAI_API_KEY":TEST_KEY}).to_string())?;
+        fs::set_permissions(auth, fs::Permissions::from_mode(0o600))?;
+    }
+    Ok((path, config))
+}
+
+fn existing(ws: &Workspace, team: &Team, agent: &str, endpoint: &str) -> Result<()> {
+    let (path, config) = fixture(ws, agent, endpoint)?;
+    let choose = format!("/agent {agent} --existing");
+    let mut peer = open(&team.peer, &team.scope, agent)?;
+    let rejected = peer.turn(&choose)?;
+    ensure!(
+        rejected["ok"] == false && text(&rejected["error"])?.contains("所有者"),
+        "peer: {rejected}"
+    );
+    peer.finish()?;
+    let mut io = open(ws, &team.scope, agent)?;
+    let selected = io.turn(&choose)?;
+    ensure!(
+        selected["ok"] == true && text(&selected["message"])?.contains(endpoint),
+        "existing: {selected}"
+    );
+    io.finish()?;
+    let mut io = open(ws, &team.scope, agent)?;
+    let response = ask(&mut io, "personal-probe", Action::Read)?;
+    ensure!(
+        text(&response["message"])?.contains("仅限对话"),
+        "personal turn: {response}"
+    );
+    ensure!(io.turn(&format!("/focus {}", team.item))?["ok"] == true);
+    let draft = ask(&mut io, "--focus plan-due", Action::Read)?;
+    let id = text(&draft["plan"])?;
+    let saved = ws.json(&["--scope", &team.scope, "plan", "show", id])?;
+    ensure!(
+        saved["status"] == "draft"
+            && ws.json(&["show", &team.item])?["rows"][0]["item"]["due"].is_null(),
+        "unreviewed plan modified work"
+    );
+    if agent == "codex" {
+        ensure!(
+            fs::read(path.with_file_name("auth.json"))?
+                == serde_json::to_vec(&json!({"OPENAI_API_KEY":TEST_KEY}))?,
+            "login changed"
+        );
+    }
+    ensure!(
+        fs::read_to_string(&path)? == config,
+        "original settings changed"
+    );
+    fs::write(&path, config.replace("sample", "changed"))?;
+    let refused = ask(&mut io, "personal-probe", Action::Unauthorized)?;
+    ensure!(
+        text(&refused["error"])?.contains("变化"),
+        "changed config: {refused}"
+    );
+    ensure!(io.turn(&format!("/agent {agent} --local"))?["ok"] == true);
+    io.finish()?;
+    check_secret(&ws.paths.state_dir())?;
+    check_secret(&ws.paths.vault_root())?;
+    println!(
+        "{agent}: existing model, restart, no borrowed login or persisted token, changed provider blocked"
+    );
+    Ok(())
+}
+
+fn check_secret(path: &Path) -> Result<()> {
+    for entry in fs::read_dir(path)? {
+        let entry = entry?;
+        if entry.file_type()?.is_dir() {
+            check_secret(&entry.path())?;
+        }
+        if entry.file_type()?.is_file() {
+            ensure!(
+                !fs::read(entry.path())?
+                    .windows(TEST_KEY.len())
+                    .any(|w| w == TEST_KEY.as_bytes()),
+                "token in {:?}",
+                entry.path()
+            );
+        }
+    }
     Ok(())
 }
 
@@ -334,7 +446,7 @@ fn collaborate(ws: &Workspace, t: &Team, agent: &str) -> Result<()> {
 }
 
 // One fixture per short-lived smoke process, never a public service.
-fn replay() -> Result<String> {
+pub(super) fn replay() -> Result<String> {
     let listener = TcpListener::bind(("127.0.0.1", 0))?;
     let endpoint = format!("http://{}/v1", listener.local_addr()?);
     thread::spawn(move || {
@@ -394,7 +506,21 @@ fn serve(io: &mut TcpStream, id: usize) -> Result<()> {
         .any(|t| t["function"]["name"] == "shell" || t["name"] == "exec_command");
     let ask = has_shell && prompt.contains("ask-tool") && result.is_none();
     let slow = has_shell && prompt.contains("slow");
-    let chunks = if !has_shell {
+    let chunks = if prompt.contains("personal-probe") {
+        let got_key = headers
+            .lines()
+            .any(|h| h.eq_ignore_ascii_case(&format!("Authorization: Bearer {TEST_KEY}")));
+        if !has_shell && got_key != codex {
+            ["仅限", "对话"]
+        } else {
+            ["未保护", "登录"]
+        }
+    } else if prompt.contains("plan-due") {
+        [
+            r#"{"message":"建议"#,
+            r#"明天截止","edits":[{"action":"due","date":"2026-12-19"}]}"#,
+        ]
+    } else if !has_shell {
         ["Scope", " 演练"] // OpenCode also generates a title in the background.
     } else if slow {
         ["正在核对。", "意外完成。"]
@@ -404,11 +530,6 @@ fn serve(io: &mut TcpStream, id: usize) -> Result<()> {
         } else {
             ["工具", "未执行。"]
         }
-    } else if prompt.contains("plan-due") {
-        [
-            r#"{"message":"建议"#,
-            r#"明天截止","edits":[{"action":"due","date":"2026-12-19"}]}"#,
-        ]
     } else if remembered {
         ["已恢复历史，", "找到 mcb-probe。"]
     } else {

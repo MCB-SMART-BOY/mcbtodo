@@ -29,4 +29,5 @@ toml.workspace = true
 
 [target.'cfg(target_os = "linux")'.dependencies]
 rustix = { workspace = true, features = ["fs", "process", "event"] }
+rusqlite.workspace = true
 ureq.workspace = true

@@ -116,11 +116,27 @@ bin="$(cargo metadata --no-deps --format-version 1 | jq -er .target_directory)/r
 
 ### 连接 OpenCode 和 Codex
 
-1. 在 Linux 上安装 bubblewrap 和所需客户端。默认探测 `/usr/bin/bwrap`、`/usr/bin/opencode`、`/usr/bin/codex`。本机验证过 OpenCode 2.6.4 的 ACP 和 Codex 0.179 的 app-server。系统要能创建用户命名空间。mcbtodo 不继承客户端的个人账户、密钥和默认设置。
-2. 启动自己信任的本机模型服务。只接受 `http://127.0.0.1:端口/v1` 或 `http://[::1]:端口/v1`，无需密钥。OpenCode 需要 Chat Completions，Codex 需要 Responses。核对服务能处理流式输出、工具和多条系统消息。能列出模型不代表接口匹配。
-3. 在工作台按 Ctrl+L。在输入框上方选 OpenCode 或 Codex，填服务地址，点「查找模型」，选模型或手填服务提供的 ID，再点「保存并选用」。设置保存在本机，优先于下方文件。点「更多」可以更改已保存的设置。每轮结束后可以切回「本机记录」。
-4. 选中已有工作，点「附上工作」，输入“请把这项工作的截止日改到明天”。本轮会附上标题、截止日、时段、就绪状态和工作台日期、时区。不会自动发送整库、说明或票据。回复可能包含建议，点「查看这份计划的差异」打开对应草稿。以工作区显示的实际变更为准，核对后再提交。重启后仍可从这条回复进入同一份计划。
-5. 如果只想提问，无需附上工作。**同一 Agent 在这条对话里可能记得以前分享的内容。** 需要隔开上下文时按 Ctrl+N 新建对话。更换 Agent 只切换输入来源，两个程序不会自动交换各自的上下文。
+**用当前 User 征求建议**。在工作台按 Ctrl+L 打开会话，点「连接 Agent」，选择 OpenCode 或 Codex。先核对服务和模型，再点「使用 OpenCode」或「使用 Codex」。选择连接不会发送输入框里的内容。切回「本机记录」后，普通文字留在本机。
+
+| 连接方式 | 适用场景 | 使用前的准备 |
+| --- | --- | --- |
+| 已有配置 | 工作区所有者使用已设置的客户端对话、起草计划，命令工具关闭 | 在原程序登录或设置默认模型，回到连接窗口点「重新检测」。核对服务地址，发送问题和附件可能联网计费 |
+| 本机模型 | 使用独立的模型服务和逐次工具审批 | 启动自己信任的服务，输入 `http://127.0.0.1:端口/v1` 或 `http://[::1]:端口/v1`，点「查找模型」或手动填写模型 ID。无需个人密钥 |
+
+如果只想提问，直接输入并发送。要调整一项工作，选中它，点「附上工作」，输入“请把这项工作的截止日改到明天”。本轮会附上标题、截止日、时段、就绪状态、工作台日期和时区。不会自动发送整库、说明或票据。收到计划时点「查看这份计划的差异」，核对后再提交。重启后仍可从这条回复进入同一份计划。
+
+**同一 Agent 在这条对话里可能记得以前分享的内容。** 按 Ctrl+N 新建对话可隔开上下文。两个程序不会自动交换各自的上下文。选择的连接方式只保存在本机，按工作区世代、User 和程序区分。原程序的模型或服务改变后，需要重新选择。
+
+#### 找不到程序或模型时
+
+- Linux 需要支持用户命名空间并安装 bubblewrap 和所选客户端。默认探测 `/usr/bin/bwrap`、`/usr/bin/opencode`、`/usr/bin/codex`。本机验证过 OpenCode 2.6.4 的 ACP 和 Codex 0.179 的 app-server。已有配置只交给系统安装的对应程序。
+- Codex 读取 `~/.codex/config.toml` 的默认模型。官方服务使用 `~/.codex/auth.json` 中的 OpenAI API 密钥或现有 ChatGPT 访问令牌。到期后先在 Codex 重新登录。自定义服务仅接受无需凭据的本机 Responses 地址。独立 profile 不会自动展开。
+- OpenCode 读取 `~/.config/opencode/opencode.json` 或 `opencode.jsonc` 的标准 JSON 内容。选择默认模型，或只保留一个提供商和一个模型。支持兼容 Chat Completions 的内置适配器、本机地址或 `https://服务域名/v1`，可使用该服务配置中的密钥。未另设提供商的 `openai/模型名` 使用 OpenCode 凭据库内唯一启用的 OpenAI API 密钥。暂不读取 OAuth 刷新令牌、插件或密钥占位符。
+- 登录文件和含密钥的配置应仅当前系统用户可读写。mcbtodo 只在发送时为原生进程提供所需凭据，不把个人目录挂给它。找到配置、列出模型都不保证服务可用。独立本机服务应支持流式输出、工具和多条系统消息，OpenCode 需要 Chat Completions，Codex 需要 Responses。
+
+#### 在终端切换
+
+在 `mcb shell` 里输入 `/agent opencode --existing` 或 `/agent codex --existing` 选用已有配置。`/agent local` 只关闭当前输入程序。`/agent opencode --local` 或 `/agent codex --local` 清除该程序的连接选择，恢复下方文件里的独立本机服务。省略选项时沿用本机已保存的选择。
 
 终端也可直接配置 `~/.config/mcbtodo/shell-agents.toml`，目录权限 0700，文件 0600。把示例模型名和端口换成实际值。原生程序路径须在 `/usr` 下，启动参数由 mcbtodo 管理，默认每轮 240 秒。用 `timeout_ms` 调整，最大 600000 毫秒。
 
@@ -143,7 +159,7 @@ endpoint = "http://127.0.0.1:1234/v1"
 ![OpenCode 请求执行命令，等待一次性批准](images/sqlite-approval.png)
 
 - GUI 显示工具、参数和执行位置。核对后点「仅允许这次」或「拒绝」。TUI 按 y 或 n。CLI 用 `/allow 编号` 或 `/deny 编号`。脚本用 `mcb shell --events` 读取进度快照和本次审批编号，再写回答复。普通管道遇到审批会拒绝。
-- OpenCode 只开放需询问的 shell。Codex 采用只读环境和受限审批策略，内部只读操作可能自动进行。mcbtodo 逐次处理客户端实际发来的审批请求。审批前再次核对当前 User 的 `tool` 权限。拒绝、撤权或工具失败时不采用本轮建议。**已执行的工具可能产生外部影响，撤回计划无法回滚这些影响。**
+- 使用已有配置时禁止命令工具。使用独立本机模型时，OpenCode 只开放需询问的 shell。Codex 采用只读环境和受限审批策略，内部只读操作可能自动进行。mcbtodo 逐次处理客户端实际发来的审批请求。审批前再次核对当前 User 的 `tool` 权限。拒绝、撤权或工具失败时不采用本轮建议。**已执行的工具可能产生外部影响，撤回计划无法回滚这些影响。**
 - 点击「停止」、按 Esc 或在 CLI 输入 `/stop`。需要继续时用 GUI 的「恢复提问」、TUI 的 Ctrl+R 或 CLI 的 `/recover` 取回问题。重新核对结果和附件后自行发送。强制退出时最后一次调用结果可能未知，先查共享计划和工具实际状态。系统不会自动重发问题、沿用批准或从半个词接着生成。
 - 每个原生会话有自己的 `/home` 和 `/work`，只读挂载 `/usr`，不挂载 Vault。**仍共享主机网络。** 仅运行受信任的程序和服务，注意命令可联网。本机地址也可能由其他服务继续转发请求。
 
@@ -197,7 +213,7 @@ cargo xtask bench scope-shell --authority --samples 12
 cargo run --locked --release -p mcbtodo-xtask -- bench scope-shell --samples 32
 ```
 
-`smoke native` 在临时 HOME 启动真实的 Codex、OpenCode 和工作区服务，模型端由 Rust 程序回放固定响应。覆盖工具批准、拒绝、撤权、中断、强制退出、换程序、恢复对话、委托起草、采纳和撤回。实际模型的质量和服务兼容性需要另验。
+`smoke native` 在临时 HOME 启动真实的 Codex、OpenCode 和工作区服务，模型端由 Rust 程序在本机回放固定响应。合成配置覆盖跨用户拒绝、重启恢复、服务变更拦截和测试密钥落盘检查，不使用个人登录。独立本机模式覆盖工具批准、拒绝、撤权、中断、强制退出、换程序、恢复对话、委托起草、采纳和撤回。实际模型的质量和服务兼容性需要另验。
 
 可用 `TMPDIR` 选择一个可写的短路径，便于在不同卷上复验。使用 Unix 域套接字，过长路径会失败。`smoke shell` 创建一次性 HOME，启动真实 CLI、Daemon 和 MCP 进程，用 Rust 测试程序检查输入与撤权。TUI 和 GUI 单独用 `cargo xtask smoke tui`、`cargo xtask smoke gui` 验证。SQLite 测试另行在撤权 COMMIT 前后终止子进程，检查重启后的授权链。
 

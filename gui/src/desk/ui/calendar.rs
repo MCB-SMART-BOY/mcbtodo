@@ -1,5 +1,6 @@
 //! One calendar projection over the selected Scope. The grid uses civil
 //! hours, but duration and day membership are computed on absolute instants.
+mod schedule;
 use super::*;
 use chrome::{control, minutes};
 use chrono::{DateTime, Datelike, NaiveDate, TimeDelta, Timelike, Utc};
@@ -10,9 +11,10 @@ use mcbtodo_domain::{
     workspace::{Cursor, Scope},
 };
 use navigation::{CalendarDetails, scheduled};
+use schedule::DragBlock;
 
 const CHOSEN: u32 = 0x252e46;
-const HOUR: f32 = 44.;
+const HOUR: f32 = 48.;
 
 fn monday(date: NaiveDate) -> NaiveDate {
     date - TimeDelta::days(date.weekday().num_days_from_monday().into())
@@ -103,7 +105,7 @@ struct Day<'a> {
     minutes: i64,
 }
 
-fn week(desk: &Desk, start: NaiveDate) -> [Day<'_>; 7] {
+fn days_from<const N: usize>(desk: &Desk, start: NaiveDate) -> [Day<'_>; N] {
     let mut days = std::array::from_fn(|i| Day {
         date: start + TimeDelta::days(i as i64),
         events: vec![],
@@ -125,7 +127,7 @@ fn week(desk: &Desk, start: NaiveDate) -> [Day<'_>; 7] {
             .max(0);
         let last = (block.end.with_timezone(&zone).date_naive() - start)
             .num_days()
-            .min(6);
+            .min(N as i64 - 1);
         for n in first..=last {
             let day = &mut days[n as usize];
             let Some(part) = clipped(block, day.date, zone) else {
@@ -306,32 +308,6 @@ fn strip(
         }
     }
     (count > 0).then_some(tracks)
-}
-
-#[derive(Clone)]
-struct DragBlock {
-    view_date: NaiveDate,
-    mode: Mode,
-    id: Id,
-    title: String,
-    cursor: Cursor,
-    scope: Id,
-}
-
-impl Render for DragBlock {
-    fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
-        div()
-            .w(px(148.))
-            .px_2()
-            .py_1()
-            .rounded_md()
-            .shadow_md()
-            .bg(rgb(BLUE))
-            .text_color(rgb(BG))
-            .text_size(px(13.))
-            .truncate()
-            .child(self.title.clone())
-    }
 }
 
 impl Workbench {
@@ -533,106 +509,6 @@ impl Workbench {
         )
     }
 
-    fn placement_selection(&self) -> Option<&Row> {
-        self.selected()
-            .filter(|r| self.nav.calendar_details == CalendarDetails::Work && self.can_place(r))
-    }
-
-    fn can_place(&self, r: &Row) -> bool {
-        r.item.status.is_active()
-            && !r.item.inbox
-            && !self.sending
-            && self.offline.is_none()
-            && self.form.is_none()
-            && self.shown.can_write_work()
-    }
-
-    fn drop_slot(
-        &mut self,
-        dragged: Option<&DragBlock>,
-        date: NaiveDate,
-        minute: Option<u32>,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
-        let id = if let Some(source) = dragged {
-            if source.cursor != self.shown.view.cursor
-                || source.scope != self.shown.scope
-                || source.view_date != self.shown.view.date
-                || source.mode != self.nav.mode
-            {
-                self.error = Some("工作区已变化，请核对时间后再移动。".into());
-                cx.notify();
-                return;
-            }
-            source.id
-        } else if let Some(r) = self.placement_selection() {
-            r.item.id
-        } else {
-            self.go_day(date, window, cx);
-            return;
-        };
-        let Some(r) = self
-            .shown
-            .view
-            .rows
-            .iter()
-            .find(|r| r.item.id == id && self.can_place(r))
-        else {
-            return;
-        };
-        let zone = self.shown.zone;
-        let previous = r.item.block;
-        let at = minute.map_or_else(
-            || {
-                previous.map_or_else(
-                    || date.and_hms_opt(9, 0, 0).unwrap(),
-                    |b| date.and_time(b.start.with_timezone(&zone).time()),
-                )
-            },
-            |m| date.and_hms_opt(m / 60, m % 60, 0).unwrap(),
-        );
-        let Some(block) = place_block(at, previous, zone) else {
-            self.error = Some("这个时间不存在或有两种偏移，请在「安排」中指定准确时间。".into());
-            cx.notify();
-            return;
-        };
-        if previous == Some(block) {
-            return;
-        }
-        self.place_event(id, block, window, cx);
-    }
-
-    fn event_button(
-        &self,
-        row: &Row,
-        date: NaiveDate,
-        key: &'static str,
-        cx: &mut Context<Self>,
-    ) -> Stateful<Div> {
-        let id = row.item.id;
-        let card = column()
-            .id(format!("{key}-{date}-{id}"))
-            .overflow_hidden()
-            .cursor_pointer()
-            .on_click(cx.listener(move |app, _, w, cx| {
-                cx.stop_propagation();
-                app.pick_event(id, date, w, cx);
-            }));
-        if !self.can_place(row) || (self.nav.mode == Mode::Month && row.item.block.is_none()) {
-            return card;
-        }
-        let source = DragBlock {
-            view_date: self.shown.view.date,
-            mode: self.nav.mode,
-            id,
-            title: row.item.title.clone(),
-            scope: self.shown.scope,
-            cursor: self.shown.view.cursor.clone(),
-        };
-        card.on_drag(source, |payload, _, _, cx| cx.new(|_| payload.clone()))
-    }
-
     fn day_header(
         &self,
         day: &Day,
@@ -679,12 +555,10 @@ impl Workbench {
         let desk = &self.shown;
         let selected = desk.view.date;
         let first = monday(selected);
-        let days = week(desk, first);
-        let now = Utc::now().with_timezone(&desk.zone);
-        let today = now.date_naive();
+        let days = days_from::<7>(desk, first);
+        let today = Utc::now().with_timezone(&desk.zone).date_naive();
         let narrow = width < 630.;
-        let axis = if narrow { 40. } else { 64. };
-        let col_width = (width - axis) / 7.;
+        let axis = schedule::axis(Mode::Week, width);
         let axis_label = |s: &'static str| caption(s).w(px(axis)).text_center().flex_none();
         let header = row()
             .h(px(49.))
@@ -762,134 +636,8 @@ impl Workbench {
                     })),
             );
         }
-        let ruler = column()
-            .w(px(axis))
-            .flex_none()
-            .children((0..24).map(|hour| {
-                mono(if narrow {
-                    format!("{hour:02}")
-                } else {
-                    format!("{hour:02}:00")
-                })
-                .h(px(HOUR))
-                .text_size(px(12.))
-                .pt_1()
-                .text_center()
-                .border_t_1()
-                .border_color(rgb(RULE))
-                .text_color(rgb(MUTED))
-            }));
-        let mut timeline = row()
-            .gap_0()
-            .items_stretch()
-            .w_full()
-            .h(px(24. * HOUR))
-            .flex_none()
-            .child(ruler);
-        let place = self.placement_selection();
-        for day in &days {
-            let date = day.date;
-            let mut col = column()
-                .relative()
-                .flex_1()
-                .bg(rgb(selected_bg(date, selected)))
-                .border_l_1()
-                .border_color(rgb(RULE));
-            for half in 0..48 {
-                let minute = half * 30;
-                let mut slot = div()
-                    .id(("slot", half as usize))
-                    .group("calendar-slot")
-                    .h(px(HOUR / 2.))
-                    .flex_none()
-                    .cursor_pointer()
-                    .hover(|s| s.bg(rgb(HOVER)))
-                    .drag_over::<DragBlock>(|s, _, _, _| {
-                        s.bg(rgb(0x394f7d)).border_t_2().border_color(rgb(BLUE))
-                    })
-                    .on_drop(cx.listener(move |app, item: &DragBlock, w, cx| {
-                        app.drop_slot(Some(item), date, Some(minute), w, cx)
-                    }))
-                    .on_click(cx.listener(move |app, _, w, cx| {
-                        app.drop_slot(None, date, Some(minute), w, cx)
-                    }));
-                if half % 2 == 0 {
-                    slot = slot.border_t_1().border_color(rgb(RULE));
-                }
-                if place.is_some() {
-                    slot = slot.child(
-                        caption(if narrow {
-                            hhmm(minute)
-                        } else {
-                            format!("＋ {}", hhmm(minute))
-                        })
-                        .text_size(px(12.))
-                        .pl_1()
-                        .text_color(rgb(BLUE))
-                        .invisible()
-                        .group_hover("calendar-slot", |s| s.visible()),
-                    );
-                }
-                col = col.child(slot);
-            }
-            for event in &day.events {
-                col = col.child(self.week_event(date, event, col_width / event.width as f32, cx));
-            }
-            if date == today {
-                let minute = now.num_seconds_from_midnight() as f32 / 60.;
-                col = col.child(
-                    div()
-                        .absolute()
-                        .top(px(minute * HOUR / 60.))
-                        .w_full()
-                        .h(px(1.))
-                        .bg(rgb(RED)),
-                );
-            }
-            timeline = timeline.child(col.id(format!("week-col-{date}")));
-        }
-        if self.week_scroll.bounds().size.height == px(0.) {
-            let first_hour = days
-                .iter()
-                .flat_map(|d| d.events.first())
-                .map(|e| e.start / 60)
-                .min()
-                .unwrap_or(8)
-                .min(8);
-            self.week_scroll
-                .set_offset(point(px(0.), px(-HOUR * first_hour as f32)));
-        }
-        let tip = if let Some(work) = place {
-            if narrow {
-                format!("点击空格安排「{}」· 每格 30 分钟", work.item.title)
-            } else {
-                format!(
-                    "点空白格安排「{}」或拖动时段改期 · 每格 30 分钟",
-                    work.item.title
-                )
-            }
-        } else if !desk.can_write_work() {
-            "点击日期查看当天安排".into()
-        } else {
-            "点击日期查看当天安排 · 拖动时段改期".into()
-        };
-        grid.child(
-            column()
-                .id("week-scroll")
-                .flex_1()
-                .overflow_y_scroll()
-                .track_scroll(&self.week_scroll)
-                .child(timeline),
-        )
-        .child(
-            caption(tip)
-                .flex_none()
-                .truncate()
-                .px_3()
-                .py_1()
-                .border_t_1()
-                .border_color(rgb(RULE)),
-        )
+        grid.child(self.timeline(&days, width, cx))
+            .child(self.to_schedule(width, cx))
     }
 
     fn week_event(&self, date: NaiveDate, e: &Event, width: f32, cx: &mut Context<Self>) -> Div {
@@ -1086,7 +834,7 @@ impl Workbench {
         let mut weeks = column().id("month-scroll").flex_1().overflow_y_scroll();
         for i in 0..rows {
             let first = start + TimeDelta::days(i as i64 * 7);
-            let days = week(desk, first);
+            let days = days_from::<7>(desk, first);
             let mut cells = row()
                 .relative()
                 .gap_0()
@@ -1240,7 +988,7 @@ mod tests {
             ],
         };
         let desk = Desk::from_view("socket".into(), "vault".into(), zone, None, view);
-        let days = week(&desk, date);
+        let days = days_from::<7>(&desk, date);
         let layout: Vec<_> = days[0]
             .events
             .iter()

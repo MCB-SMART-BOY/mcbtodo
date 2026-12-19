@@ -42,6 +42,8 @@ pub(super) struct Navigation {
     pub compact_details: bool,
     pub retain_selection: bool,
     pub list: UniformListScrollHandle,
+    pub day_scroll: ScrollHandle,
+    pub weekly_load: bool,
     pub multi: bool,
     pub repeat: usize,
     pub shift: Option<(NaiveDate, NaiveDate)>,

@@ -30,6 +30,17 @@ pub(super) fn run(
             "apps":false,"hooks":false,"multi_agent":false,"goals":false,"shell_snapshot":false
         }}
     });
+    if io.personal {
+        for feature in [
+            "shell_tool",
+            "unified_exec",
+            "shell_snapshot",
+            "js_repl",
+            "apply_patch_freeform",
+        ] {
+            params["config"]["features"][feature] = json!(false);
+        }
+    }
     if let Some(name) = model {
         params["model"] = json!(name);
     }
@@ -157,6 +168,7 @@ fn stream(io: &mut Bridge<'_>, thread: &str, turn: &str, pending: Vec<Value>) ->
                     return Ok(());
                 }
                 Some("interrupted") => bail!("Codex 已中止本轮"),
+                _ if io.personal => bail!("Codex 请求失败，请先在原程序核对登录、模型和连接"),
                 _ => bail!("Codex 请求失败，请检查本机服务是否支持 Responses、工具和多条系统消息"),
             }
         }

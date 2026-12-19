@@ -1,13 +1,14 @@
 //! The inspector follows selection, including navigation through dependencies.
 use super::*;
 use agenda::{scope_dot, scope_name, state, time_label, waiting};
-use chrome::{control, minutes, outline};
+use chrome::{control, minutes};
 
 fn property(name: &'static str, value: impl Into<String>, color: u32) -> Div {
     row()
-        .min_h(px(30.))
+        .min_h(px(36.))
+        .w_full()
         .flex_none()
-        .child(caption(name).w(px(66.)))
+        .child(caption(name).w(px(48.)))
         .child(div().flex_1().text_color(rgb(color)).child(value.into()))
 }
 pub(super) fn status(r: &Row) -> (&'static str, u32) {
@@ -36,6 +37,10 @@ pub(super) fn inspector_panel(label: &'static str, width: f32, cx: &mut Context<
                 .child(caption(label).font_weight(FontWeight::SEMIBOLD).flex_1())
                 .child(
                     control("hide")
+                        .tooltip(|w, cx| {
+                            gpui_kit::component::tooltip::Tooltip::new("收起详情或取消编辑")
+                                .build(w, cx)
+                        })
                         .child(icon(Icon::Close, MUTED))
                         .on_click(cx.listener(|app, _, w, cx| app.details(w, cx))),
                 ),
@@ -134,7 +139,15 @@ impl Workbench {
         {
             return panel;
         }
-        let mut panel = inspector_panel("工作项详情", width, cx);
+        let mut panel = inspector_panel(
+            if self.form.as_ref().is_some_and(|f| f.command == "/add") {
+                "新建工作"
+            } else {
+                "工作项详情"
+            },
+            width,
+            cx,
+        );
         if let Some(form) = &self.form {
             let mut editor = column()
                 .id("editor")
@@ -142,6 +155,9 @@ impl Workbench {
                 .flex_1()
                 .p_4()
                 .gap_3();
+            if form.command == "/add" {
+                editor = editor.child(caption(self.shown.scope_label()).text_color(rgb(SKY)));
+            }
             if form.command != "/add"
                 && form.command != "/slots"
                 && let Some(r) = self
@@ -173,7 +189,36 @@ impl Workbench {
                     }
                 }
             }
-            return panel.child(editor.child(self.edit_form(form, width, cx)));
+            editor = editor.child(self.edit_form(form, width, cx));
+            let remove = self.selected().and_then(|r| match form.command.as_str() {
+                "/quick time" if r.item.block.is_some() => Some(("取消排期", "/quick unschedule")),
+                "/quick due" if r.item.due.is_some() => Some(("清除截止日期", "/quick clear")),
+                _ => None,
+            });
+            if let Some((label, cmd)) = remove {
+                editor = editor.child(
+                    control("clear-value")
+                        .text_color(rgb(RED))
+                        .child(label)
+                        .on_click(cx.listener(move |app, _, w, cx| {
+                            if app.sending {
+                                return;
+                            }
+                            if app
+                                .form
+                                .as_ref()
+                                .is_none_or(|f| f.context != DraftContext::new(&app.shown))
+                            {
+                                app.error = Some("工作已变化，请重新选择。".into());
+                                cx.notify();
+                                return;
+                            }
+                            app.cancel_form(w, cx);
+                            app.submit(cmd.into(), Source::Button, w, cx);
+                        })),
+                );
+            }
+            return panel.child(editor);
         }
         let Some(r) = self.selected() else {
             return panel.child(
@@ -186,7 +231,8 @@ impl Workbench {
         };
         let item = &r.item;
         let (label, color) = status(r);
-        let writable = self.shown.can_write_work() && !self.nav.multi;
+        let writable = self.shown.can_write_work() && !self.nav.multi && item.status.is_active();
+        let home = item.home;
         let mut name = row().flex_none().mt_3().items_start().child(
             div()
                 .min_w_0()
@@ -198,7 +244,8 @@ impl Workbench {
         if writable {
             name = name.child(
                 control("rename")
-                    .child(icon(Icon::Edit, MUTED))
+                    .child(icon(Icon::Edit, SKY))
+                    .child(caption("编辑").text_color(rgb(SKY)))
                     .on_click(cx.listener(|app, _, w, cx| app.rename(w, cx))),
             );
         }
@@ -209,16 +256,22 @@ impl Workbench {
             .p_5()
             .child(
                 row()
+                    .id("inspect-scope")
+                    .cursor_pointer()
+                    .hover(|s| s.bg(rgb(HOVER)))
                     .child(scope_dot(&self.shown, item.home))
                     .child(
                         div()
+                            .flex_1()
                             .truncate()
                             .text_color(rgb(BLUE))
-                            .child(scope_name(&self.shown, item.home)),
+                            .child(self.shown.scope_path(home)),
                     )
-                    .child(
-                        mono(format!("/  #{}", &item.id.to_string()[..8])).text_color(rgb(MUTED)),
-                    ),
+                    .child(icon(Icon::Right, MUTED))
+                    .on_click(cx.listener(move |app, _, w, cx| {
+                        app.room.home();
+                        app.choose_scope(home, Page::Scopes, w, cx);
+                    })),
             )
             .child(name);
         if r.yesterday || r.overdue || waiting(r) > 0 {
@@ -239,56 +292,53 @@ impl Workbench {
             .mt_4()
             .mb_3()
             .child(property("状态", label, color));
-        if let Some(b) = item.block {
-            let start = b.start.with_timezone(&self.shown.zone);
-            properties = properties
-                .child(property("日期", start.format("%F").to_string(), 0xcdd7ef))
-                .child(property(
-                    "时段",
-                    format!(
-                        "{}  ·  {}",
-                        time_label(&self.shown, b),
-                        minutes((b.end - b.start).num_minutes())
-                    ),
-                    0xcdd7ef,
-                ));
-        } else {
-            properties = properties.child(property("时段", "未安排", MUTED));
+        if let Some(block) = item.block {
+            let start = block.start.with_timezone(&self.shown.zone);
+            properties = properties.child(property("日期", start.format("%F").to_string(), TEXT));
         }
-        properties = properties.child(property(
-            "截止",
-            item.due
-                .map_or_else(|| "未设置".to_owned(), |d| d.to_string()),
-            if r.overdue { RED } else { 0xcdd7ef },
-        ));
+        let slot = item.block.map(|b| {
+            format!(
+                "{} · {}",
+                time_label(&self.shown, b),
+                minutes((b.end - b.start).num_minutes())
+            )
+        });
+        let due = item.due.map(|date| date.to_string());
+        for (task, name, value, empty) in [
+            (Task::Schedule, "时段", slot, "安排时间"),
+            (Task::Due, "截止", due, "设置截止日期"),
+        ] {
+            if writable {
+                let color = if task == Task::Due && r.overdue {
+                    RED
+                } else if value.is_some() {
+                    TEXT
+                } else {
+                    SKY
+                };
+                properties = properties.child(
+                    row()
+                        .id(name)
+                        .rounded_md()
+                        .cursor_pointer()
+                        .hover(|s| s.bg(rgb(HOVER)))
+                        .child(
+                            property(name, value.unwrap_or_else(|| empty.into()), color).flex_1(),
+                        )
+                        .child(icon(Icon::Right, MUTED))
+                        .on_click(cx.listener(move |app, _, w, cx| app.perform(task, w, cx))),
+                );
+            } else {
+                properties =
+                    properties.child(property(name, value.unwrap_or_else(|| "—".into()), MUTED));
+            }
+        }
         content = content.child(properties);
-        let mut project = column()
-            .flex_none()
-            .border_t_1()
-            .border_color(rgb(BORDER))
-            .py_3()
-            .gap_2()
-            .child(caption("所属范围"))
-            .child(
-                row()
-                    .id("inspect-scope")
-                    .cursor_pointer()
-                    .hover(|s| s.bg(rgb(HOVER)).text_color(rgb(TEXT)))
-                    .child(icon(Icon::Scope, BLUE))
-                    .child(
-                        div()
-                            .truncate()
-                            .flex_1()
-                            .child(self.shown.scope_path(item.home)),
-                    )
-                    .child(icon(Icon::Right, MUTED))
-                    .on_click(cx.listener(|app, _, w, cx| app.navigate(Page::Scopes, w, cx))),
-            );
-        let dates = self.shown.project_dates(item.home);
+        let dates = self.shown.project_dates(home);
         if !dates.is_empty() {
-            project = project.child(caption(dates.trim_start_matches(" · ")));
+            content = content
+                .child(caption(format!("所属项目  {}", dates.trim_start_matches(" · "))).mb_3());
         }
-        content = content.child(project);
         content = content.child(
             row()
                 .flex_none()
@@ -353,40 +403,11 @@ impl Workbench {
             .gap_2()
             .border_t_1()
             .border_color(rgb(BORDER));
-        if writable && item.status.is_active() {
-            let schedule = outline("schedule")
-                .flex_1()
-                .child(icon(Icon::Clock, 0xc1cbea))
-                .child(if item.block.is_some() {
-                    "移动时段"
-                } else {
-                    "安排时间"
-                })
-                .on_click(cx.listener(|app, _, w, cx| app.start_schedule(w, cx)));
-            let due = outline("deadline")
-                .flex_1()
-                .child(icon(Icon::Calendar, 0xc1cbea))
-                .child("截止日期")
-                .on_click(cx.listener(|app, _, w, cx| app.deadline(w, cx)));
-            if item.block.is_some() || item.due.is_some() {
-                let mut remove = row();
-                for (exists, label, cmd) in [
-                    (item.block.is_some(), "取消排期", "/quick unschedule"),
-                    (item.due.is_some(), "清除截止", "/quick clear"),
-                ] {
-                    if exists {
-                        remove =
-                            remove.child(control(cmd).child(caption(label)).on_click(cx.listener(
-                                move |app, _, w, cx| app.submit(cmd.into(), Source::Button, w, cx),
-                            )));
-                    }
-                }
-                actions = actions.child(remove);
-            }
-            actions = actions.child(row().child(schedule).child(due));
+        if writable {
             if r.ready {
                 actions = actions.child(
                     control("complete")
+                        .h(px(38.))
                         .bg(rgb(0x2b3536))
                         .child(icon(Icon::Check, MINT))
                         .child(div().text_color(rgb(MINT)).child("标为完成"))
@@ -410,6 +431,10 @@ impl Workbench {
                     .child(caption("已完成").text_color(rgb(MINT))),
             );
         }
-        panel.child(actions)
+        if self.nav.multi {
+            panel
+        } else {
+            panel.child(actions)
+        }
     }
 }

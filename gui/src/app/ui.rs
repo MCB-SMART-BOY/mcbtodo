@@ -16,15 +16,8 @@ use gpui_kit::{
 use mcbtodo_domain::{CalendarKind, Occurrence, WorkSummary, WorkUnitStatus, time::Span};
 
 fn button(key: &'static str, label: &'static str, action: impl Action) -> gpui_kit::Stateful<Div> {
-    row()
-        .id(key)
-        .cursor_pointer()
-        .flex_none()
-        .rounded_md()
+    control(key)
         .px_3()
-        .h(px(31.))
-        .justify_center()
-        .hover(|s| s.bg(rgb(HOVER)))
         .on_click(move |_, window, cx| window.dispatch_action(action.boxed_clone(), cx))
         .child(label)
 }
@@ -424,7 +417,7 @@ impl Render for WorkspaceApp {
             self.reveal();
         }
         let compact = self.viewport.width < px(985.);
-        let mut root = column()
+        let mut root = window_content()
             .key_context(if let Some(panel) = &self.board.panel {
                 if panel.form.is_some() {
                     PLAN_INPUT
@@ -445,11 +438,6 @@ impl Render for WorkspaceApp {
                 CONTEXT
             })
             .track_focus(&self.focus_handle)
-            .size_full()
-            .bg(rgb(BG))
-            .text_color(rgb(TEXT))
-            .font_family("Noto Sans CJK SC")
-            .text_size(px(14.))
             .on_action(cx.listener(|_, _: &Quit, _, cx| cx.quit()))
             .on_action(cx.listener(|app, _: &Reload, _, cx| app.reload(cx)))
             .on_action(cx.listener(|app, _: &Today, _, cx| app.go_to_today(app.today(), cx)))

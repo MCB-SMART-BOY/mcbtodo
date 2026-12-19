@@ -1,6 +1,7 @@
 //! Daily workbench and plan editor. Conversation has its own page and input.
 mod agenda;
 mod calendar;
+mod editor;
 pub(super) use mcbtodo_client::desk::place_block;
 mod chat;
 pub(super) use chat::ModelSettings;
@@ -51,39 +52,11 @@ pub(super) fn scope_caption(desk: &Desk, id: Id) -> String {
     }
 }
 
-fn caption(label: impl Into<String>) -> Div {
-    div()
-        .text_size(px(13.))
-        .text_color(rgb(MUTED))
-        .child(label.into())
-}
-
-fn button(id: impl Into<ElementId>, label: impl Into<String>) -> Stateful<Div> {
-    row()
-        .id(id)
-        .flex_none()
-        .justify_center()
-        .rounded_md()
-        .h(px(32.))
-        .px_3()
-        .bg(rgb(CARD))
-        .cursor_pointer()
-        .hover(|s| s.border_1().border_color(rgb(SKY)))
-        .child(label.into())
-}
-
 fn command(label: &str, text: impl Into<String>, cx: &mut Context<Workbench>) -> Stateful<Div> {
     let text = text.into();
     button(text.clone(), label).on_click(cx.listener(move |app, _, window, cx| {
         app.submit(text.clone(), Source::Button, window, cx);
     }))
-}
-
-fn primary(button: Stateful<Div>) -> Stateful<Div> {
-    button
-        .bg(rgb(BLUE))
-        .text_color(rgb(BG))
-        .font_weight(FontWeight::SEMIBOLD)
 }
 
 // Only expand visible names. Retain the server's interval and redaction.
@@ -115,92 +88,6 @@ fn conflict_label(msg: &str, desk: &Desk) -> String {
 }
 
 impl Workbench {
-    fn edit_form(&self, form: &Form, width: f32, cx: &mut Context<Self>) -> Div {
-        let add = form.command == "/add";
-        let hint = if form.schedule {
-            format!("{}  ·  {}", form.day, self.shown.zone)
-        } else if let Some(index) = form.command.strip_prefix("/set ") {
-            format!("第 {index} 项   ·   {}", self.shown.zone)
-        } else if add {
-            "工作标题".to_string()
-        } else {
-            "回车保存".to_string()
-        };
-        let entry = |state: &Entity<InputState>, label: String, i| {
-            div().flex_1().min_w_0().child(
-                Input::new(state)
-                    .aria_label(label)
-                    .tab_index(i)
-                    .disabled(self.sending)
-                    .w_full()
-                    .h(px(38.))
-                    .bg(rgb(BG)),
-            )
-        };
-        let inputs = if form.schedule && width < 520. {
-            column()
-                .gap_1()
-                .flex_none()
-                .child(caption("开始"))
-                .child(entry(&self.field, "开始".into(), 0).flex_none())
-                .child(caption("结束"))
-                .child(entry(&self.end, "结束".into(), 1).flex_none())
-        } else if form.schedule {
-            row()
-                .child(caption("开始"))
-                .child(entry(&self.field, "开始".into(), 0))
-                .child(caption("结束"))
-                .child(entry(&self.end, "结束".into(), 1))
-        } else {
-            row().child(entry(&self.field, form.caption.clone(), 0))
-        };
-        let buttons = row()
-            .child(
-                button("cancel-edit", "取消")
-                    .on_click(cx.listener(|app, _, w, cx| app.cancel_form(w, cx))),
-            )
-            .child(primary(
-                button(
-                    "save-edit",
-                    if add {
-                        "创建"
-                    } else if form.command.starts_with("/set") {
-                        "保存草案"
-                    } else if form.command == "/slots" {
-                        "预览"
-                    } else {
-                        "保存"
-                    },
-                )
-                .on_click(cx.listener(|app, _, w, cx| app.save_form(w, cx))),
-            ));
-        let mut panel = column()
-            .flex_none()
-            .p_3()
-            .bg(rgb(CARD))
-            .rounded_lg()
-            .gap_2()
-            .child(
-                row()
-                    .child(title(form.caption.clone()).text_size(px(15.)).flex_none())
-                    .child(caption(hint).truncate()),
-            );
-        if form.schedule {
-            panel = panel.child(caption(if form.command == "/slots" {
-                "填写第一项的时段，后续工作按选择顺序等长排列。"
-            } else {
-                "输入时分即可。跨天请填写日期和时间。"
-            }));
-        }
-        if width < 520. {
-            panel
-                .child(inputs)
-                .child(row().justify_end().child(buttons))
-        } else {
-            panel.child(inputs.child(buttons))
-        }
-    }
-
     fn feedback(&self) -> Option<Stateful<Div>> {
         let error = self.error.as_ref().or(self.offline.as_ref());
         let notice = error.or_else(|| {
@@ -306,7 +193,7 @@ impl Render for Workbench {
                 body = body.child(self.edit_form(form, width, cx));
             }
         }
-        let mut root = column()
+        let mut root = window_content()
             .key_context(if self.palette.is_some() {
                 "DailyPalette"
             } else if self.nav.shift.is_some() {
@@ -327,11 +214,6 @@ impl Render for Workbench {
                 CONTEXT
             })
             .track_focus(&self.focus)
-            .size_full()
-            .bg(rgb(BG))
-            .text_color(rgb(TEXT))
-            .font_family("Noto Sans CJK SC")
-            .text_size(px(14.))
             .capture_action(cx.listener(|app, _: &MarkAll, _, cx| {
                 cx.stop_propagation();
                 app.mark_all(cx)
@@ -588,6 +470,9 @@ impl Render for Workbench {
             .on_action(cx.listener(|app, _: &ScopeEnter, w, cx| app.enter_room(w, cx)))
             .capture_action(cx.listener(|app, _: &Back, w, cx| {
                 cx.stop_propagation();
+                if cx.stop_active_drag(w) {
+                    return;
+                }
                 if matches!(app.page, Page::Board | Page::Plan) && app.form.is_some() {
                     app.cancel_form(w, cx);
                 } else if app.page == Page::Chat && app.live.is_some() {

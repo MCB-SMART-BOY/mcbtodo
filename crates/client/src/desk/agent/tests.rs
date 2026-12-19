@@ -121,6 +121,7 @@ fn process_bounds_cover_both_output_and_waiting_for_exit() -> Result<()> {
         timeout_ms: Some(3_000),
         model: None,
         endpoint: None,
+        existing: None,
     };
     let oversized = agent
         .run(b"large", |_| Ok(()), &Control::default())

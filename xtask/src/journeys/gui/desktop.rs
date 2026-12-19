@@ -33,16 +33,18 @@ pub(super) fn run(scratch: &Path, bin_dir: &Path, gui: &Path) -> Result<()> {
             && !ws.paths.socket_path().try_exists()?,
         "created a workspace or started a service before consent"
     );
-    win.key("Return")?;
+    win.viewport("1360", "860")?;
+    win.click("675", "544")?;
     win.title("工作台")?;
     let initial = head()?;
     ensure!(
         initial["seq"] == 0 && ws.paths.socket_path().exists(),
         "expected an empty live workspace"
     );
-    win.key("a")?;
+    win.click("820", "497")?;
     win.paste("准备首次评审")?;
-    win.key("Return")?;
+    win.click("985", "555")?;
+    win.title("工作台")?;
     let id = ws.cli(&["show", "准备首次评审", "--ids"])?;
     let id = id.trim();
     let show = || ws.json(&["show", id]);
@@ -54,6 +56,15 @@ pub(super) fn run(scratch: &Path, bin_dir: &Path, gui: &Path) -> Result<()> {
 
     // No --date for the desktop command. The isolated session uses TZ=UTC.
     let date = text(&added["date"])?;
+    win.click("1160", "272")?;
+    // Presets edit locally. Cancel must not consume a workspace version.
+    win.click("1245", "490")?;
+    win.click("1170", "556")?;
+    win.click("1250", "601")?;
+    ensure!(
+        head()?["seq"] == 1,
+        "cancelled a draft but wrote a time block"
+    );
     win.key("t")?;
     win.paste_at_cursor("09:30")?;
     win.xdo(&["key", "Tab"])?;

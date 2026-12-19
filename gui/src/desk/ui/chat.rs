@@ -75,7 +75,7 @@ fn activity(tool: &Tool) -> Div {
         entry = entry.child(
             caption(tool.detail.clone())
                 .line_height(px(21.))
-                .text_color(rgb(0xc1cbea)),
+                .text_color(rgb(TEXT)),
         );
     }
     entry
@@ -164,10 +164,9 @@ impl Workbench {
         }
     }
     pub(in crate::desk) fn new_conversation(&mut self, w: &mut Window, cx: &mut Context<Self>) {
-        if self.page == Page::Chat && !self.sending && self.chat_model.is_none() {
+        if self.page == Page::Chat && !self.sending {
+            self.dismiss_chat_controls(w, cx);
             self.conversations_open = false;
-            self.chat_rename = None;
-            self.chat_choices = None;
             self.submit("/chat-new".into(), Source::Button, w, cx);
             self.input.update(cx, |s, cx| s.focus(w, cx));
         }
@@ -182,8 +181,7 @@ impl Workbench {
         if configuring {
             self.error = None;
         }
-        let closed =
-            self.chat_rename.take().is_some() | self.chat_choices.take().is_some() | configuring;
+        let closed = self.chat_rename.take().is_some() | configuring;
         if closed {
             self.input.update(cx, |s, cx| s.focus(window, cx));
             cx.notify();
@@ -259,7 +257,6 @@ impl Workbench {
                     s.focus(w, cx);
                     s.select_all(w, cx);
                 });
-                app.chat_choices = None;
                 app.chat_rename = Some(input);
                 cx.notify();
             })));
@@ -326,6 +323,7 @@ impl Workbench {
                     if active {
                         app.activate(Page::Chat, w, cx);
                     } else {
+                        app.dismiss_chat_controls(w, cx);
                         app.conversations_open = false;
                         app.submit(format!("/switch {id}"), Source::Button, w, cx);
                         app.input.update(cx, |s, cx| s.focus(w, cx));
@@ -406,6 +404,7 @@ impl Workbench {
                             }))
                             .child(icon(Icon::Right, MUTED))
                             .on_click(cx.listener(|app, _, w, cx| {
+                                app.dismiss_chat_controls(w, cx);
                                 app.conversations_open = false;
                                 app.submit("/whoami".into(), Source::Button, w, cx)
                             })),
@@ -579,42 +578,54 @@ impl Workbench {
         }
         rail = rail.child(rule()).child(section("本次对话"));
         let local = desk.agent_name() == "local";
-        rail = rail
-            .child(
-                row()
-                    .child(icon(if local { Icon::Lock } else { Icon::Chat }, SKY))
-                    .child(
-                        title(agent_label(desk.agent_name()))
-                            .text_size(px(16.))
-                            .flex_1(),
-                    ),
-            )
-            .child(
+        let mode = desk.active_model();
+        rail = rail.child(
+            row()
+                .child(icon(if local { Icon::Lock } else { Icon::Chat }, SKY))
+                .child(
+                    title(agent_label(desk.agent_name()))
+                        .text_size(px(16.))
+                        .flex_1(),
+                ),
+        );
+        if let Some((label, personal)) = mode {
+            rail = rail
+                .child(caption(label.to_owned()).line_height(px(20.)))
+                .child(
+                    caption(if personal {
+                        "沿用已有配置，可能联网和计费。命令工具已关闭。"
+                    } else {
+                        "使用本机模型。工具逐次审批，获准后可能联网。"
+                    })
+                    .line_height(px(21.)),
+                )
+                .child(caption("切回原模型可继续对话。").line_height(px(21.)));
+        } else {
+            rail = rail.child(
                 caption(if local {
-                    "文字仅保存在本机。用输入框上方的选项切换 Agent。"
-                } else if matches!(desk.agent_name(), "opencode" | "codex") {
-                    "切回时，所选 Agent 会接着上次的内容回复。新建会话可从头开始。"
+                    "普通消息只保存在这台设备上。"
                 } else {
-                    "每次只向所选程序发送本条问题和主动附加的内容。"
+                    "每次只发送当次提问和附件。"
                 })
                 .line_height(px(21.)),
             );
-        if matches!(desk.agent_name(), "opencode" | "codex") {
+        }
+        if !self.sending && !desk.confirm && self.offline.is_none() {
             rail = rail.child(
-                caption("工具授权仅限一次。共享计划由你核对后再提交。").line_height(px(21.)),
+                outline("connection-preferences")
+                    .justify_start()
+                    .px_3()
+                    .child(icon(Icon::Command, SKY))
+                    .child(if local {
+                        "连接 Agent"
+                    } else {
+                        "连接设置"
+                    })
+                    .child(div().flex_1())
+                    .child(icon(Icon::Right, MUTED))
+                    .on_click(cx.listener(|app, _, w, cx| app.open_agent_settings(w, cx))),
             );
         }
-        rail = rail.child(
-            control("chat-tips")
-                .justify_start()
-                .text_color(rgb(SKY))
-                .px_0()
-                .child(icon(Icon::Command, SKY))
-                .child("查看可用命令")
-                .on_click(
-                    cx.listener(|app, _, w, cx| app.submit("/help".into(), Source::Button, w, cx)),
-                ),
-        );
         column()
             .w(px(288.))
             .flex_none()
@@ -786,6 +797,7 @@ impl Workbench {
             && !user
             && !self.sending
             && !self.shown.confirm
+            && self.chat_model.is_none()
             && let Some(id) = message.plan
         {
             let scope = self.shown.scope;
@@ -819,6 +831,7 @@ impl Workbench {
             .py(px(if short { 6. } else { 16. }));
         if desk.messages.is_empty() && !desk.confirm && !self.sending {
             let local = desk.agent_name() == "local";
+            let attached = self.chat_share.is_some() && !self.attachment_is_stale();
             let mut empty =
                 column()
                     .flex_none()
@@ -848,32 +861,40 @@ impl Workbench {
                 )
                 .child(
                     caption(if local {
-                        "先在本机查看工作，或从下方选择 Agent。"
+                        "直接记录想法。需要帮忙时，在下方选择 OpenCode 或 Codex。"
+                    } else if attached {
+                        "发送前请核对下方的工作和日期，点 × 可移除。"
+                    } else if self.selected().is_some() && self.input.read(cx).value().is_empty() {
+                        "选择一个示例会附上当前工作，核对后再发送。"
                     } else if self.selected().is_some() {
-                        "需要建议时可附上当前工作。下面的快捷查询在本机完成。"
+                        "需要调整当前工作时，点「附上工作」。"
                     } else {
-                        "直接输入问题。下面的快捷查询在本机完成。"
+                        "直接输入问题，或在工作台选一项工作再回来。"
                     })
                     .line_height(px(22.))
                     .text_center(),
                 );
-            let mut choices = row().justify_center().flex_wrap();
-            for (label, cmd, glyph) in [
-                ("当日安排", "/today", Icon::Calendar),
-                ("下一步", "/next", Icon::List),
-                ("范围说明", "/notes", Icon::Scope),
-            ] {
-                choices = choices.child(
-                    outline(label)
-                        .h(px(36.))
-                        .child(icon(glyph, BLUE))
-                        .child(label)
-                        .on_click(cx.listener(move |app, _, w, cx| {
-                            app.submit(cmd.into(), Source::Button, w, cx)
-                        })),
-                );
+            if local {
+                let mut choices = row().justify_center().flex_wrap();
+                for (label, cmd, glyph) in [
+                    ("当日安排", "/today", Icon::Calendar),
+                    ("下一步", "/next", Icon::List),
+                    ("范围说明", "/notes", Icon::Scope),
+                ] {
+                    choices = choices.child(
+                        outline(label)
+                            .h(px(36.))
+                            .child(icon(glyph, BLUE))
+                            .child(label)
+                            .on_click(cx.listener(move |app, _, w, cx| {
+                                app.submit(cmd.into(), Source::Button, w, cx)
+                            })),
+                    );
+                }
+                empty = empty.child(choices);
+            } else if self.input.read(cx).value().is_empty() && !self.attachment_is_stale() {
+                empty = empty.child(self.examples(cx));
             }
-            empty = empty.child(choices);
             thread = thread
                 .child(div().flex_1())
                 .child(empty)
@@ -982,20 +1003,28 @@ impl Workbench {
     }
 
     pub(super) fn dialogue(&self, width: f32, height: f32, cx: &mut Context<Self>) -> Div {
-        if let Some(settings) = &self.chat_model {
-            return self.model_settings(settings, cx);
-        }
         let desk = &self.shown;
         let wide = width >= 1120.;
         let left = width >= 830.;
         let compact = width < 580.;
         let short = height < 650.;
         let sessions = desk.conversations();
+        let mut body = row()
+            .gap_0()
+            .items_stretch()
+            .min_h_0()
+            .flex_1()
+            .overflow_hidden();
+        if wide || (left && self.chat_model.is_none()) {
+            body = body.child(self.conversation_rail(&sessions, false, cx));
+        }
+        let name = sessions.first().map_or("新会话", |t| t.title.as_str());
+        if let Some(settings) = &self.chat_model {
+            return body.child(self.connections(settings, name, width, height, cx));
+        }
         if !left && self.conversations_open && !self.sending {
             return self.conversation_rail(&sessions, true, cx);
         }
-        let active = sessions.iter().find(|t| t.id == desk.conversation_id());
-        let name = active.map_or("新会话", |t| t.title.as_str());
         let mut head = row()
             .flex_none()
             .gap_2()
@@ -1074,7 +1103,6 @@ impl Workbench {
             page = page.child(error);
         }
         if !self.sending
-            && self.chat_choices.is_none()
             && let Some(suggestions) = self.chat_suggestions(&line, short, cx)
         {
             page = page.child(suggestions);
@@ -1086,7 +1114,7 @@ impl Workbench {
             let mut hints = row()
                 .flex_none()
                 .px_1()
-                .child(caption("本机 · 保留最近 100 条").flex_1().truncate());
+                .child(caption("本机历史 · 最近 100 条").flex_1().truncate());
             if !compact && self.live.is_none() {
                 hints = hints
                     .child(mono("Shift ↵").text_color(rgb(MUTED)))
@@ -1101,15 +1129,6 @@ impl Workbench {
                         "返回"
                     })),
             );
-        }
-        let mut body = row()
-            .gap_0()
-            .items_stretch()
-            .min_h_0()
-            .flex_1()
-            .overflow_hidden();
-        if left {
-            body = body.child(self.conversation_rail(&sessions, false, cx));
         }
         body = body.child(column().flex_1().items_center().child(page));
         if wide {

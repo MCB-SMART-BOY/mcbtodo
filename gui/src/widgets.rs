@@ -1,5 +1,8 @@
 //! Shared desktop presentation for daily lists and plan differences.
-use gpui_kit::{Div, FontWeight, ParentElement as _, Rgba, Styled as _, div, px};
+use gpui_kit::{
+    Div, ElementId, FontWeight, InteractiveElement as _, ParentElement as _, Rgba, Stateful,
+    Styled as _, div, px, rgb,
+};
 use mcbtodo_domain::{Edit, planning::PlanRow};
 pub(crate) const BG: u32 = 0x1a1b26;
 pub(crate) const PANEL: u32 = 0x1e2130;
@@ -17,6 +20,74 @@ pub(crate) const SELECT: u32 = 0x293654;
 pub(crate) const RULE: u32 = 0x2d3246;
 pub(crate) const VIOLET: u32 = 0xbb9af7;
 pub(crate) const WEEK: [&str; 7] = ["一", "二", "三", "四", "五", "六", "日"];
+
+pub(crate) const JADE: u32 = 0x65dec3;
+pub(crate) const SCRIM: u32 = 0x080b17ac;
+
+/// The setup and both workspaces inherit the same type scale and surfaces.
+pub(crate) fn window_content() -> Div {
+    column()
+        .size_full()
+        .bg(rgb(BG))
+        .text_color(rgb(TEXT))
+        .font_family("Noto Sans CJK SC")
+        .text_size(px(14.))
+}
+pub(crate) fn dialog(width: f32) -> Div {
+    column()
+        .rounded_xl()
+        .shadow_lg()
+        .border_1()
+        .border_color(rgb(0x475574))
+        .bg(rgb(PANEL))
+        .w(px((width - 24.).min(630.)))
+}
+
+fn clickable(id: impl Into<ElementId>) -> Stateful<Div> {
+    row()
+        .id(id)
+        .h(px(32.))
+        .flex_none()
+        .justify_center()
+        .rounded_md()
+        .cursor_pointer()
+}
+
+pub(crate) fn caption(label: impl Into<String>) -> Div {
+    div()
+        .text_size(px(13.))
+        .text_color(rgb(MUTED))
+        .child(label.into())
+}
+
+pub(crate) fn button(id: impl Into<ElementId>, label: impl Into<String>) -> Stateful<Div> {
+    clickable(id)
+        .px_3()
+        .bg(rgb(CARD))
+        .border_1()
+        .border_color(rgb(BORDER))
+        .hover(|s| s.border_color(rgb(SKY)))
+        .child(label.into())
+}
+
+pub(crate) fn primary(button: Stateful<Div>) -> Stateful<Div> {
+    button
+        .bg(rgb(BLUE))
+        .text_color(rgb(BG))
+        .border_color(rgb(BLUE))
+        .font_weight(FontWeight::SEMIBOLD)
+}
+
+pub(crate) fn control(id: impl Into<ElementId>) -> Stateful<Div> {
+    clickable(id)
+        .px_2()
+        .gap_1p5()
+        .text_color(rgb(0xc1cbea))
+        .hover(|s| s.bg(rgb(HOVER)).text_color(rgb(TEXT)))
+}
+pub(crate) fn outline(id: impl Into<ElementId>) -> Stateful<Div> {
+    control(id).border_1().border_color(rgb(0x424963))
+}
 
 pub(crate) fn row() -> Div {
     div().flex().items_center().gap_2()

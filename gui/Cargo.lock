@@ -4168,6 +4168,7 @@ dependencies = [
  "mcbtodo-protocol",
  "mcbtodo-vault",
  "mcbtodo-workflow",
+ "rusqlite",
  "rustix",
  "serde",
  "serde_json",

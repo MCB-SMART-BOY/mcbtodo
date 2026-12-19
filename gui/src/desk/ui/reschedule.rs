@@ -202,13 +202,7 @@ impl Workbench {
                     .on_click(cx.listener(|app, _, w, cx| app.draft_shift(w, cx))),
             );
         }
-        let card = column()
-            .rounded_xl()
-            .shadow_lg()
-            .border_1()
-            .border_color(rgb(0x475574))
-            .bg(rgb(CARD))
-            .w(px((width - 24.).min(628.)))
+        let card = dialog(width)
             .h(px((height - 24.).min(312. + n as f32 * 46.)))
             .gap_3()
             .p(px(if narrow { 12. } else { 22. }))
@@ -222,7 +216,7 @@ impl Workbench {
             .absolute()
             .inset_0()
             .occlude()
-            .bg(gpui_kit::rgba(0x080b17ac))
+            .bg(gpui_kit::rgba(SCRIM))
             .flex()
             .items_center()
             .justify_center()

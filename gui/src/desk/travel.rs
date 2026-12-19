@@ -22,6 +22,8 @@ pub(super) struct Location {
     multi: bool,
     marked: Vec<Id>,
     list_y: Point<Pixels>,
+    day_y: Point<Pixels>,
+    weekly_load: bool,
     week_y: Point<Pixels>,
     chat_y: Point<Pixels>,
     scope_cursor: Id,
@@ -109,6 +111,8 @@ impl Workbench {
             marked: self.nav.marked.clone(),
             scope_cursor: self.selected_scope,
             list_y: self.nav.list.0.borrow().base_handle.offset(),
+            day_y: self.nav.day_scroll.offset(),
+            weekly_load: self.nav.weekly_load,
             week_y: self.week_scroll.offset(),
             chat_y: self.history.offset(),
         }
@@ -208,6 +212,8 @@ impl Workbench {
         self.nav.multi = to.multi && !self.nav.marked.is_empty();
         self.nav.list = UniformListScrollHandle::new();
         self.nav.list.0.borrow().base_handle.set_offset(to.list_y);
+        self.nav.day_scroll.set_offset(to.day_y);
+        self.nav.weekly_load = to.weekly_load;
         self.week_scroll.set_offset(to.week_y);
         self.activate(to.page, w, cx);
         if self.page == Page::Chat {

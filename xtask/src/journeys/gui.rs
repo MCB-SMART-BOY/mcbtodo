@@ -1,6 +1,9 @@
 //! Run GPUI on a private X server. Screen changes only synchronize input.
-//! All durable assertions are independently read back through the CLI.
+//! Read durable state back through the CLI or the local conversation archive.
+mod connect;
+pub(crate) use connect::connect;
 mod desktop;
+mod drag;
 
 use super::*;
 use crate::smoke::poll;
@@ -106,6 +109,27 @@ impl<'a> Window<'a> {
         let status = self.tool("/usr/bin/xdotool").args(args).status()?;
         ensure!(status.success(), "X input failed for {args:?}");
         Ok(())
+    }
+
+    fn viewport(&self, width: &str, height: &str) -> Result<()> {
+        let before = self.frame()?;
+        self.xdo(&[
+            "windowmove",
+            &self.window,
+            "0",
+            "0",
+            "windowsize",
+            &self.window,
+            width,
+            height,
+        ])?;
+        self.transition(&before, "fixed desktop viewport")
+    }
+
+    fn click(&self, x: &str, y: &str) -> Result<()> {
+        let before = self.frame()?;
+        self.xdo(&["mousemove", "--window", &self.window, x, y, "click", "1"])?;
+        self.transition(&before, &format!("click at {x},{y}"))
     }
 
     fn frame(&self) -> Result<Vec<u8>> {
@@ -691,6 +715,12 @@ fn environment(ws: &Workspace, binary: &Path) -> Result<()> {
 
 pub(crate) fn gui(bin_dir: &Path, gui_binary: &Path) -> Result<()> {
     let scratch = private_dir(Path::new("/tmp"))?;
+    drag::run(
+        &Workspace::new(bin_dir, &scratch.path().join("drag"))?,
+        gui_binary,
+    )
+    .context("desktop timeline drag and conflict review")?;
+    println!("GUI drag preview, cancellation, scheduling, move, undo and occupied drop passed");
     environment(
         &Workspace::new(bin_dir, &scratch.path().join("environment"))?,
         gui_binary,

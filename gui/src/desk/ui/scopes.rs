@@ -6,17 +6,9 @@ use gpui_kit::component::input::{Textarea, TextareaState};
 use mcbtodo_client::desk::environment::{Environment, new_id};
 use mcbtodo_domain::workspace::{Action, Cursor, RelationKind, Scope};
 use std::collections::{BTreeMap, BTreeSet};
-// The set workbench follows the Scope study's independent palette.
-const BG: u32 = 0x101516;
-const PANEL: u32 = 0x141b1d;
-const BORDER: u32 = 0x303c3e;
-const RULE: u32 = 0x263133;
-const SELECT: u32 = 0x1e3a39;
-const BLUE: u32 = 0x65dec3;
-const HOVER: u32 = 0x263637;
-const MUTED: u32 = 0x9caeaf;
-const TEXT: u32 = 0xeff7f4;
-const AMBER: u32 = 0xffb366;
+// The QML study uses jade to distinguish set membership. Preserve the
+// accent on the canvas while sharing typography and surfaces with the desk.
+const BLUE: u32 = JADE;
 mod boundary;
 mod directory;
 mod sets;

@@ -341,9 +341,9 @@ impl Render for Setup {
         }
         let (heading, copy, action) = match self.target.kind {
             Kind::Empty => (
-                "从第一项工作开始",
-                "创建后可以随时安排时间、调整顺序和完成工作。数据保存在这台设备上。",
-                "创建工作区",
+                "欢迎使用 mcbtodo",
+                "在这台设备上创建工作区，记下第一件事。稍后也可以在会话里接入 OpenCode 或 Codex。",
+                "创建本地工作区",
             ),
             Kind::Current => ("打开工作区", "在工作台继续之前的安排。", "打开工作区"),
             Kind::Upgrade => (
@@ -375,16 +375,29 @@ impl Render for Setup {
         });
         let mut panel = column()
             .w_full()
-            .max_w(px(570.))
-            .p(px(26.))
+            .max_w(px(520.))
+            .p(px(32.))
             .rounded_xl()
             .gap_3()
             .border_1()
             .border_color(rgb(BORDER))
             .bg(rgb(PANEL))
-            .child(title("✓  mcbtodo").text_color(rgb(BLUE)).text_size(px(16.)))
-            .child(div().text_size(px(26.)).child(heading))
-            .child(div().text_color(rgb(MUTED)).child(copy));
+            .child(
+                row()
+                    .child(
+                        div()
+                            .rounded_lg()
+                            .bg(rgb(SELECT))
+                            .px_3()
+                            .py_1()
+                            .text_color(rgb(BLUE))
+                            .text_size(px(26.))
+                            .child("✓"),
+                    )
+                    .child(mono("mcbtodo").text_size(px(19.))),
+            )
+            .child(title(heading).mt_3().text_size(px(26.)))
+            .child(div().text_color(rgb(0xbac6e1)).child(copy));
         if let Some(old) = &self.target.preserved {
             panel = panel
                 .child(div().child(format!("已保留 {} 的文件，不会自动导入。", old.display())));
@@ -395,7 +408,19 @@ impl Render for Setup {
                 .gap_1()
                 .rounded_md()
                 .bg(rgb(BG))
-                .child(div().child(self.target.root.display().to_string()));
+                .child(div().text_size(px(13.)).text_color(rgb(MUTED)).child(
+                    match self.target.kind {
+                        Kind::Empty => "保存位置",
+                        Kind::Backup => "备份与恢复位置",
+                        Kind::Upgrade => "原工作区与新位置",
+                        _ => "当前目录",
+                    },
+                ))
+                .child(
+                    div()
+                        .text_size(px(13.))
+                        .child(self.target.root.display().to_string()),
+                );
             let dest = self.target.destination(&self.paths);
             if dest != self.target.root {
                 names = names.child(
@@ -412,55 +437,32 @@ impl Render for Setup {
         if self.busy {
             panel = panel.child(div().text_color(rgb(BLUE)).child("正在核对工作区…"));
         } else {
-            let button = |id, label: &'static str| {
-                row()
-                    .id(id)
-                    .flex_none()
-                    .px_3()
-                    .py_2()
-                    .rounded_md()
-                    .cursor_pointer()
-                    .child(label)
-            };
-            let mut actions = row().flex_wrap().child(
-                button(
+            let mut actions = column().gap_2().mt_2().child(
+                primary(button(
                     "open",
                     if self.error.is_some() && self.target.kind == Kind::Current {
                         "重试连接"
                     } else {
                         action
                     },
-                )
-                .bg(rgb(BLUE))
-                .text_color(rgb(BG))
-                .hover(|s| s.bg(rgb(0xa0bcfa)))
+                ))
+                .h(px(40.))
                 .on_click(cx.listener(|app, _, window, cx| app.open(window, cx))),
             );
             if self.target.kind != Kind::Other && std::env::var_os("MCB_SESSION").is_none() {
                 actions = actions.child(
-                    button("browse", "选择目录")
-                        .bg(rgb(CARD))
-                        .hover(|s| s.bg(rgb(HOVER)))
+                    button("browse", "打开已有工作区或备份…")
+                        .h(px(40.))
                         .on_click(cx.listener(|app, _, _, cx| app.browse(cx))),
                 );
             }
             panel = panel.child(actions);
-            panel = panel.child(
-                div()
-                    .text_size(px(12.))
-                    .text_color(rgb(MUTED))
-                    .child("Enter  确认      Ctrl O  选择目录      Ctrl Q  退出"),
-            );
         }
-        column()
+        window_content()
             .id("setup")
-            .size_full()
             .overflow_y_scroll()
             .key_context("WorkspaceSetup")
             .track_focus(&self.focus)
-            .bg(rgb(BG))
-            .text_color(rgb(TEXT))
-            .text_size(px(15.))
             .on_action(cx.listener(|app, _: &Continue, w, cx| app.open(w, cx)))
             .on_action(cx.listener(|app, _: &Browse, _, cx| app.browse(cx)))
             .on_action(cx.listener(|_, _: &Quit, _, cx| cx.quit()))

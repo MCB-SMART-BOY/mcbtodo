@@ -1,8 +1,10 @@
 //! One short-lived protocol connection per turn. Provider history belongs to
 //! a private directory, keyed by the exact authority and conversation.
+mod existing;
 mod launch;
 use super::{Adapter, Desk, LIMIT, Message, Profile, Response, Tool, codex, opencode};
 use anyhow::{Context, Result, bail, ensure};
+use existing::Choice;
 use mcbtodo_domain::{Id, workspace::access::Right};
 use mcbtodo_platform::WorkspacePaths;
 use rustix::fs::{OFlags, fcntl_setfl};
@@ -20,9 +22,10 @@ const TICK: Duration = Duration::from_millis(12);
 const WIRE_LIMIT: usize = 16 * 1024 * 1024;
 
 pub(super) fn discover(
-    paths: &WorkspacePaths,
+    desk: &Desk,
     mut profiles: BTreeMap<String, Profile>,
 ) -> Result<BTreeMap<String, Profile>> {
+    let paths = desk.paths.as_ref().context("请先打开工作区")?;
     for name in ["codex", "opencode"] {
         let program = PathBuf::from("/usr/bin").join(name);
         if program.is_file() {
@@ -32,17 +35,22 @@ pub(super) fn discover(
                 timeout_ms: None,
                 model: None,
                 endpoint: None,
+                existing: None,
             });
         }
         let Some(profile) = profiles.get_mut(name) else {
             continue;
         };
-        let path = paths.state_dir().join(format!("model-{name}.json"));
+        let path = desk.model_path(name)?;
         if path.try_exists()? {
-            let (endpoint, model): (String, String) =
-                serde_json::from_str(&paths.read_state_file(&path)?)?;
-            profile.endpoint = Some(endpoint);
-            profile.model = Some(model);
+            match serde_json::from_str(&paths.read_state_file(&path)?)? {
+                Choice::Local { endpoint, model } => {
+                    profile.endpoint = Some(endpoint);
+                    profile.model = Some(model);
+                }
+                Choice::Default => (),
+                Choice::Existing { label } => profile.existing = Some(label),
+            }
         }
     }
     Ok(profiles)
@@ -63,6 +71,9 @@ fn validate_endpoint(endpoint: &str) -> Result<()> {
 }
 fn validate(endpoint: &str, model: &str) -> Result<()> {
     validate_endpoint(endpoint)?;
+    validate_model(model)
+}
+fn validate_model(model: &str) -> Result<()> {
     ensure!(
         (1..=180).contains(&model.len())
             && model
@@ -130,19 +141,13 @@ impl Desk {
         let endpoint = endpoint.trim().trim_end_matches('/');
         let model = model.trim();
         validate(endpoint, model)?;
-        let profile = self
-            .profiles()?
-            .remove(name)
-            .with_context(|| format!("请先安装 /usr/bin/{name}"))?;
-        profile.executable()?;
-        ensure!(
-            std::path::Path::new("/usr/bin/bwrap").is_file(),
-            "请先安装 bubblewrap"
-        );
-        let paths = self.paths.as_ref().context("请先打开工作区")?;
-        paths.write_state_file(
-            &paths.state_dir().join(format!("model-{name}.json")),
-            &serde_json::to_vec(&(endpoint, model))?,
+        self.native_program(name)?;
+        self.save_choice(
+            name,
+            Choice::Local {
+                endpoint: endpoint.into(),
+                model: model.into(),
+            },
         )
     }
 }
@@ -190,14 +195,23 @@ pub(super) fn run(
 ) -> Result<(Response, Vec<Tool>)> {
     let profile = &adapter.profile;
     let name = &adapter.name;
-    let (endpoint, model) = profile
-        .endpoint
-        .as_deref()
-        .zip(profile.model.as_deref())
-        .context(
-            "请先在会话中设置本地服务地址和模型 ID，或在 shell-agents.toml 填写 endpoint 与 model",
-        )?;
-    validate(endpoint, model)?;
+    let selected = if let Some(label) = &profile.existing {
+        let selection = existing::read(desk, name, true)?;
+        ensure!(
+            selection.label == *label,
+            "原程序设置已变化，请重新选择模型"
+        );
+        selection
+    } else {
+        let (endpoint, model) = profile
+            .endpoint
+            .as_deref()
+            .zip(profile.model.as_deref())
+            .context("请在会话中选择已有设置或本机服务")?;
+        validate(endpoint, model)?;
+        existing::Selection::local(endpoint, model)
+    };
+    let model = &selected.model;
     let prompt = prompt(payload, focus)?;
     let paths = desk.paths.as_ref().context("请先打开工作区")?;
     let cursor = &desk.view.cursor;
@@ -209,8 +223,10 @@ pub(super) fn run(
             desk.user_id(),
             desk.scope,
             name,
-            endpoint,
+            &selected.endpoint,
             model,
+            &profile.existing,
+            selected.account,
             &profile.program,
         ))?,
     );
@@ -223,7 +239,7 @@ pub(super) fn run(
     } else {
         None
     };
-    let mut child = launch::start(&base, adapter, endpoint, model)?;
+    let mut child = launch::start(&base, adapter, &selected)?;
     let input = child.0.stdin.take().context("未连接 Agent")?;
     let output = child.0.stdout.take().context("未连接 Agent")?;
     fcntl_setfl(&input, OFlags::NONBLOCK)?;
@@ -242,11 +258,17 @@ pub(super) fn run(
         text: String::new(),
         tools: vec![],
         denied: false,
+        personal: profile.existing.is_some(),
         focus,
     };
     io.publish();
     let result = if name == "codex" {
-        codex::run(&mut io, session.as_deref(), &prompt, Some(model))
+        codex::run(
+            &mut io,
+            session.as_deref(),
+            &prompt,
+            (!model.is_empty()).then_some(model.as_str()),
+        )
     } else {
         opencode::run(&mut io, session.as_deref(), &prompt, Some("local/probe"))
     };
@@ -278,6 +300,7 @@ pub(super) struct Bridge<'a> {
     text: String,
     tools: Vec<Tool>,
     denied: bool,
+    pub(super) personal: bool,
     focus: bool,
 }
 
@@ -391,6 +414,7 @@ impl Bridge<'_> {
         Ok(())
     }
     pub(super) fn tool(&mut self, id: &str, name: &str, status: &str, detail: &str) -> Result<()> {
+        ensure!(!self.personal, "已有登录仅支持对话和草稿，工具请求已拒绝");
         ensure!(
             id.len() <= 256 && name.len() <= 128 && detail.len() <= 4096,
             "工具描述太长"
@@ -428,6 +452,10 @@ impl Bridge<'_> {
         Ok(())
     }
     fn can_approve(&self) -> Result<()> {
+        ensure!(
+            !self.personal,
+            "已有登录仅支持对话和草稿，命令工具需改用独立本机服务"
+        );
         let info = self.desk.identity()?;
         ensure!(
             info.cursor == self.desk.view.cursor,

@@ -1,23 +1,8 @@
 use super::*;
 use chrono::{Days, Utc};
-use gpui_kit::relative;
+use gpui_kit::{prelude::FluentBuilder as _, relative};
 
-pub(super) fn control(id: impl Into<ElementId>) -> Stateful<Div> {
-    row()
-        .id(id)
-        .h(px(32.))
-        .flex_none()
-        .justify_center()
-        .px_2()
-        .gap_1p5()
-        .rounded_md()
-        .text_color(rgb(0xc1cbea))
-        .cursor_pointer()
-        .hover(|s| s.bg(rgb(HOVER)).text_color(rgb(TEXT)))
-}
-pub(super) fn outline(id: impl Into<ElementId>) -> Stateful<Div> {
-    control(id).border_1().border_color(rgb(0x424963))
-}
+pub(super) use crate::widgets::{control, outline};
 pub(super) fn minutes(m: i64) -> String {
     match (m / 60, m % 60) {
         (0, m) => format!("{m}m"),
@@ -69,7 +54,7 @@ impl Workbench {
     pub(super) fn header(&self, width: f32, cx: &mut Context<Self>) -> Div {
         let full = width >= 1040.;
         let accent = if self.page == Page::Scopes {
-            0x65dec3
+            JADE
         } else {
             BLUE
         };
@@ -78,14 +63,10 @@ impl Workbench {
             .flex_none()
             .px_3()
             .gap_1()
-            .bg(rgb(if self.page == Page::Scopes {
-                0x141b1d
-            } else {
-                PANEL
-            }))
+            .bg(rgb(PANEL))
             .border_b_1()
             .border_color(rgb(BORDER));
-        if self.nav.finding && width < 1260. {
+        if self.nav.finding && width < 1300. {
             return line
                 .child(icon(Icon::Find, MUTED))
                 .child(
@@ -210,14 +191,17 @@ impl Workbench {
         } else if width >= 430. {
             let mut search = control("search")
                 .child(icon(Icon::Find, MUTED))
+                .tooltip(|w, cx| {
+                    gpui_kit::component::tooltip::Tooltip::new("搜索工作项    Ctrl K").build(w, cx)
+                })
                 .on_click(cx.listener(|app, _, w, cx| app.find(w, cx)));
-            if width >= 1270. {
+            if width >= 1300. {
                 search = search
                     .w(px((width * 0.17).min(300.)))
                     .bg(rgb(BG))
                     .border_1()
                     .border_color(rgb(BORDER))
-                    .child(caption("搜索事项"))
+                    .child(caption("搜索工作项"))
                     .child(div().flex_1())
                     .child(key("Ctrl K"))
                     .mr_3();
@@ -228,22 +212,25 @@ impl Workbench {
         line = line.child(
             control("command-menu")
                 .child(icon(Icon::Command, SKY))
+                .when(width >= 1160., |b| b.child("命令"))
                 .tooltip(|w, cx| {
-                    gpui_kit::component::tooltip::Tooltip::new("命令面板    Ctrl Shift P")
+                    gpui_kit::component::tooltip::Tooltip::new("命令、历史和指南    Ctrl Shift P")
                         .build(w, cx)
                 })
                 .on_click(cx.listener(|app, _, w, cx| app.open_panel(Panel::Actions, w, cx))),
         );
         if width >= 700. {
             line = line
-                .child(self.tool(Task::Log, cx))
                 .child(div().mx_1().w(px(1.)).h(px(20.)).bg(rgb(BORDER)))
                 .child(self.tool(Task::Undo, cx))
                 .child(self.tool(Task::Redo, cx));
         }
-        if self.page == Page::Board && width >= 527. {
+        if self.page == Page::Board && width >= 527. && !self.first_work() {
             line = line.child(
                 control("details")
+                    .tooltip(|w, cx| {
+                        gpui_kit::component::tooltip::Tooltip::new("显示或隐藏详情").build(w, cx)
+                    })
                     .child(icon(
                         Icon::Pane,
                         if self.nav.hide_details { MUTED } else { BLUE },
@@ -319,7 +306,7 @@ impl Workbench {
             labels = labels.child(row().flex_1().justify_center().child(caption(name)));
         }
         month = month.child(labels);
-        let cell = ((height - 430.) / weeks as f32).clamp(33., 51.);
+        let cell = ((height - 470.) / weeks as f32).clamp(33., 43.);
         for (i, dates) in days.chunks(7).enumerate() {
             let mut week_row = row().gap_0().h(px(cell));
             for (j, &d) in dates.iter().enumerate() {
@@ -363,55 +350,80 @@ impl Workbench {
             }
             month = month.child(week_row);
         }
-        let mut pane = column()
-            .id("rail")
-            .flex_1()
-            .overflow_y_scroll()
-            .px_5()
-            .pt_4()
-            .child(month)
-            .child(
+        let mut pane = column().flex_1().overflow_hidden().px_5().pt_2();
+        if height >= 525. {
+            pane = pane.child(month);
+        }
+        let mut tabs = row()
+            .flex_none()
+            .gap_0()
+            .my_3()
+            .p_0p5()
+            .rounded_lg()
+            .bg(rgb(BG));
+        for (load, name, glyph) in [
+            (false, "时间轴", Icon::Clock),
+            (true, "本周负荷", Icon::Load),
+        ] {
+            let selected = load == self.nav.weekly_load;
+            let mut tab = control(name)
+                .flex_1()
+                .text_size(px(13.))
+                .child(icon(glyph, if selected { SKY } else { MUTED }))
+                .child(name)
+                .on_click(cx.listener(move |app, _, _, cx| {
+                    app.nav.weekly_load = load;
+                    cx.notify();
+                }));
+            if selected {
+                tab = tab.bg(rgb(SELECT)).text_color(rgb(TEXT));
+            }
+            tabs = tabs.child(tab);
+        }
+        pane = pane.child(tabs);
+        if self.nav.weekly_load {
+            let mut bars = column().id("load-bars").flex_1().overflow_y_scroll().child(
                 row()
-                    .mt_4()
-                    .pt_4()
-                    .pb_2()
-                    .border_t_1()
-                    .border_color(rgb(BORDER))
-                    .child(icon(Icon::Load, BLUE))
-                    .child(title("本周负荷").text_size(px(15.)).flex_1())
-                    .child(mono(minutes(load.iter().sum())).text_color(rgb(MUTED))),
+                    .mb_1()
+                    .justify_between()
+                    .child(caption("已排时长"))
+                    .child(mono(minutes(load.iter().sum())).text_color(rgb(SKY))),
             );
-        let peak = *load.iter().max().unwrap();
-        if peak == 0 {
-            pane = pane.child(caption("本周还没有安排。选择一天，为工作留出时间。"));
-        } else {
-            for (i, m) in load.into_iter().enumerate() {
-                let day = week + Days::new(i as u64);
-                let ink = if day == date { BLUE } else { MUTED };
-                let mut track = row().flex_1().h(px(6.)).bg(rgb(0x2e354d)).rounded_full();
-                if m > 0 {
-                    track = track.child(
-                        div()
-                            .h_full()
-                            .rounded_full()
-                            .bg(rgb(if day == date { BLUE } else { 0x54658d }))
-                            .w(relative(m as f32 / peak as f32)),
+            let peak = *load.iter().max().unwrap();
+            if peak == 0 {
+                bars = bars.child(caption("本周还没有安排。切回时间轴，拖入工作项就能排期。"));
+            } else {
+                for (i, m) in load.into_iter().enumerate() {
+                    let day = week + Days::new(i as u64);
+                    let ink = if day == date { BLUE } else { MUTED };
+                    let mut track = row().flex_1().h(px(6.)).bg(rgb(0x2e354d)).rounded_full();
+                    if m > 0 {
+                        track = track.child(
+                            div()
+                                .h_full()
+                                .rounded_full()
+                                .bg(rgb(if day == date { BLUE } else { 0x54658d }))
+                                .w(relative(m as f32 / peak as f32)),
+                        );
+                    }
+                    bars = bars.child(
+                        row()
+                            .id(ElementId::named_usize("load", i))
+                            .cursor_pointer()
+                            .hover(|s| s.bg(rgb(CARD)))
+                            .h(px(((height - 440.) / 10.).clamp(28., 40.)))
+                            .flex_none()
+                            .text_color(rgb(ink))
+                            .child(div().w(px(35.)).child(format!("周{}", WEEK[i])))
+                            .child(track)
+                            .child(mono(minutes(m)).w(px(60.)).text_right())
+                            .on_click(cx.listener(move |app, _, w, cx| app.go_day(day, w, cx))),
                     );
                 }
-                pane = pane.child(
-                    row()
-                        .id(ElementId::named_usize("load", i))
-                        .cursor_pointer()
-                        .hover(|s| s.bg(rgb(CARD)))
-                        .h(px(((height - 440.) / 10.).clamp(28., 40.)))
-                        .flex_none()
-                        .text_color(rgb(ink))
-                        .child(div().w(px(35.)).child(format!("周{}", WEEK[i])))
-                        .child(track)
-                        .child(mono(minutes(m)).w(px(60.)).text_right())
-                        .on_click(cx.listener(move |app, _, w, cx| app.go_day(day, w, cx))),
-                );
             }
+            pane = pane.child(bars);
+        } else {
+            pane = pane.child(self.day_schedule(241., cx));
         }
         column()
             .flex_none()
@@ -420,21 +432,6 @@ impl Workbench {
             .border_r_1()
             .border_color(rgb(BORDER))
             .child(pane)
-            .child(
-                row()
-                    .id("scope-footer")
-                    .flex_none()
-                    .h(px(60.))
-                    .px_5()
-                    .border_t_1()
-                    .border_color(rgb(BORDER))
-                    .cursor_pointer()
-                    .hover(|s| s.bg(rgb(HOVER)).text_color(rgb(TEXT)))
-                    .child(icon(Icon::Scope, BLUE))
-                    .child(div().truncate().flex_1().child(self.shown.scope_label()))
-                    .child(icon(Icon::Right, MUTED))
-                    .on_click(cx.listener(|app, _, w, cx| app.navigate(Page::Scopes, w, cx))),
-            )
     }
 
     fn toolbar(&self, width: f32, cx: &mut Context<Self>) -> Div {
@@ -545,6 +542,9 @@ impl Workbench {
                 && width >= 475.
             {
                 let mut multi = outline("multi")
+                    .tooltip(|w, cx| {
+                        gpui_kit::component::tooltip::Tooltip::new("选择多项工作").build(w, cx)
+                    })
                     .ml_2()
                     .child(icon(Icon::Multi, if self.nav.multi { BLUE } else { TEXT }))
                     .on_click(cx.listener(|app, _, _, cx| {
@@ -564,14 +564,17 @@ impl Workbench {
                 );
             }
             let mut new = control("create")
+                .tooltip(|w, cx| {
+                    gpui_kit::component::tooltip::Tooltip::new("新建工作    A").build(w, cx)
+                })
                 .ml_2()
                 .bg(rgb(BLUE))
                 .text_color(rgb(BG))
                 .child(icon(Icon::Plus, BG))
                 .on_click(cx.listener(|app, _, w, cx| app.perform(Task::Add, w, cx)));
-            if !compact {
+            if width >= 550. {
                 new = new
-                    .child("新建事项")
+                    .child("新建工作")
                     .font_weight(FontWeight::SEMIBOLD)
                     .px_3();
             }
@@ -581,18 +584,15 @@ impl Workbench {
     }
     pub(super) fn workspace(&self, width: f32, height: f32, cx: &mut Context<Self>) -> Div {
         let rail = width >= 1120. && self.nav.mode == Mode::Day;
-        let inspector = self.form.is_some()
-            || (!self.shown.view.rows.is_empty()
-                || self.nav.mode != Mode::Day
-                || matches!(
-                    self.nav.calendar_details,
-                    navigation::CalendarDetails::Project(_)
-                ))
-                && if width < 780. {
-                    self.nav.compact_details
-                } else {
-                    !self.nav.hide_details
-                };
+        let display_details = if width < 780. {
+            self.nav.compact_details
+        } else {
+            !self.nav.hide_details
+        };
+        let target = self.nav.mode != Mode::Day
+            || self.shown.focus.is_some()
+            || self.nav.calendar_details != navigation::CalendarDetails::Work;
+        let inspector = !self.first_work() && (self.form.is_some() || target && display_details);
         let right = if width < 780. {
             width
         } else {
@@ -618,7 +618,7 @@ impl Workbench {
                 .overflow_hidden()
                 .child(self.toolbar(center, cx));
             let content = match self.nav.mode {
-                Mode::Day | Mode::Items => self.agenda(center, height, cx),
+                Mode::Day | Mode::Items => self.agenda(center, height, rail, cx),
                 Mode::Graph => self.graph(center, cx),
                 Mode::Week | Mode::Month => self.calendar_grid(
                     self.nav.mode == Mode::Month,
@@ -641,121 +641,176 @@ impl Workbench {
             }
             body = body.child(panel);
         }
-        let status = if self.sending {
-            "同步中"
-        } else if self.nav.multi {
-            "多选"
-        } else if self.form.is_some() {
-            "编辑"
-        } else {
-            "NORMAL"
-        };
-        let mut foot = row()
-            .flex_none()
-            .h(px(31.))
-            .bg(rgb(CARD))
-            .text_size(px(13.))
+        column()
+            .flex_1()
+            .child(body)
+            .child(self.status_line(width, cx))
+    }
+
+    pub(super) fn first_work(&self) -> bool {
+        self.nav.mode == Mode::Day
+            && self.shown.view.rows.is_empty()
+            && self.shown.can_write_work()
+            && !self.nav.multi
+            && self.nav.calendar_details == navigation::CalendarDetails::Work
+    }
+
+    pub(super) fn start_here(&self, width: f32, cx: &mut Context<Self>) -> Div {
+        let mut prompt = column()
+            .w_full()
+            .max_w(px(390.))
+            .gap_3()
             .child(
-                row()
-                    .h_full()
-                    .px_5()
-                    .bg(rgb(BLUE))
-                    .text_color(rgb(BG))
-                    .child(mono(status).font_weight(FontWeight::SEMIBOLD)),
+                row().child(icon(Icon::Calendar, BLUE)).child(
+                    caption(self.shown.scope_label())
+                        .text_color(rgb(SKY))
+                        .truncate(),
+                ),
             )
             .child(
-                caption(format!(
-                    "  {}  /  {}",
-                    self.shown.scope_label(),
-                    self.shown.view.date
-                ))
-                .truncate(),
-            );
-        if let Some(note) = &self.notice {
-            foot = foot.child(
-                div()
-                    .flex_1()
-                    .truncate()
-                    .text_color(rgb(MINT))
-                    .child(note.clone()),
-            );
-        } else {
-            foot = foot.child(div().flex_1());
-        }
-        if width > 775. {
-            foot = foot
-                .child(mono(self.shown.zone.to_string()).text_color(rgb(MUTED)))
-                .child(caption(format!("  {}   ", self.shown.user_name())));
-        }
-        let mut result = column().flex_1().child(body).child(foot);
-        if self.form.is_some() {
-            return result.child(
-                row()
-                    .flex_none()
-                    .px_4()
-                    .h(px(36.))
-                    .child(key("Enter"))
-                    .child(caption("确认输入"))
-                    .child(key("Esc"))
-                    .child(caption("取消")),
-            );
-        }
-        if width > 425. && height > 480. {
-            let mut hints = row().flex_none().px_3().gap_1().h(px(36.));
-            if self.nav.multi {
-                for (k, v) in [
-                    ("Space", "点选"),
-                    ("2 J", "扩选"),
-                    ("Enter", "排期"),
-                    ("M", "整体改期"),
-                    ("Esc", "取消"),
-                ] {
-                    if width < 600. && k == "2 J" {
-                        continue;
-                    }
-                    hints = hints.child(key(k)).child(caption(v).mr_1());
-                }
-            } else {
-                for (k, v) in [
-                    ("Space", "操作"),
-                    ("Enter", "详情"),
-                    ("V", "多选"),
-                    ("/", "查找"),
-                    (":", "命令"),
-                    ("F1", "帮助"),
-                ] {
-                    if k == "V" && (!self.enabled(Task::Multi) || width < 600.)
-                        || k == ":" && width < 600.
+                title(
+                    if self.shown.view.date
+                        == Utc::now().with_timezone(&self.shown.zone).date_naive()
                     {
-                        continue;
-                    }
-                    hints =
-                        hints.child(control(k).px_1().child(key(k)).child(caption(v)).on_click(
-                            cx.listener(move |app, _, w, cx| match k {
-                                "Enter" => app.perform(Task::Details, w, cx),
-                                "V" => app.perform(Task::Multi, w, cx),
-                                "/" => app.find(w, cx),
-                                "F1" => app.open_panel(Panel::Guide, w, cx),
-                                _ => app.open_panel(Panel::Actions, w, cx),
-                            }),
-                        ));
-                }
-            }
-            if width > 890. {
-                hints = hints.child(div().flex_1()).child(
+                        "今天想完成什么？"
+                    } else {
+                        "想安排什么工作？"
+                    },
+                )
+                .text_size(px(24.)),
+            );
+        if let Some(form) = &self.form {
+            prompt = prompt.child(self.edit_form(form, width.min(390.), cx));
+        } else {
+            prompt = prompt
+                .child(
                     div()
-                        .id("bottom-navigation")
-                        .flex()
-                        .items_center()
-                        .gap_1()
-                        .child(self.tool(Task::Back, cx))
-                        .child(caption("跳转"))
-                        .child(self.tool(Task::Forward, cx)),
+                        .text_color(rgb(0xbac6e1))
+                        .child("先写下工作名称。可以稍后再安排时间。"),
+                )
+                .child(
+                    primary(button(
+                        "first",
+                        if self.shown.scopes.len() > 1 {
+                            "在此范围新建工作"
+                        } else {
+                            "新建第一项工作"
+                        },
+                    ))
+                    .mt_1()
+                    .h(px(40.))
+                    .on_click(cx.listener(|app, _, w, cx| app.new_work(w, cx))),
+                )
+                .child(div().mt_3().h(px(1.)).bg(rgb(BORDER)))
+                .child(
+                    control("agents")
+                        .h(px(38.))
+                        .child(icon(Icon::Chat, BLUE))
+                        .child("连接 OpenCode 或 Codex")
+                        .child(icon(Icon::Right, MUTED))
+                        .on_click(cx.listener(|app, _, w, cx| app.open_agent_settings(w, cx))),
                 );
-            }
-            result = result.child(hints);
         }
-        result
+        column()
+            .flex_1()
+            .items_center()
+            .justify_center()
+            .p_4()
+            .child(prompt)
+    }
+
+    fn status_line(&self, width: f32, cx: &mut Context<Self>) -> Div {
+        let mut foot = row()
+            .flex_none()
+            .px_3()
+            .gap_2()
+            .h(px(42.))
+            .border_t_1()
+            .border_color(rgb(BORDER))
+            .bg(rgb(PANEL))
+            .text_size(px(13.));
+        if self.sending {
+            return foot.child(caption("正在同步…"));
+        }
+        if self.form.is_some() {
+            return foot
+                .child(key("Enter"))
+                .child(caption("保存"))
+                .child(key("Esc"))
+                .child(caption("取消"));
+        }
+        if self.nav.multi {
+            foot = foot.child(chip(
+                format!("已选 {} 项", self.nav.marked.len()),
+                rgb(BLUE),
+            ));
+            if width >= 580. {
+                foot = foot.child(caption("点选工作后一起安排时间"));
+            }
+        } else if width >= 645. {
+            foot = foot.child(
+                control("location")
+                    .child(icon(Icon::Scope, BLUE))
+                    .child(caption(self.shown.scope_label()).truncate().max_w(px(140.)))
+                    .child(icon(Icon::Right, MUTED))
+                    .on_click(cx.listener(|app, _, w, cx| {
+                        app.room.home();
+                        app.navigate(Page::Scopes, w, cx)
+                    })),
+            );
+        }
+        let note = self.notice.as_deref().unwrap_or("");
+        let action = if self.enabled(Task::Redo) {
+            Some(Task::Redo)
+        } else if self.enabled(Task::Undo) {
+            Some(Task::Undo)
+        } else {
+            None
+        };
+        if let Some(task) = action {
+            let label = task.label(&self.shown);
+            foot = foot.child(
+                control("last-edit")
+                    .bg(rgb(SELECT))
+                    .child(icon(
+                        if task == Task::Undo {
+                            Icon::Undo
+                        } else {
+                            Icon::Redo
+                        },
+                        SKY,
+                    ))
+                    .child(
+                        div()
+                            .truncate()
+                            .max_w(px((width * 0.29).min(320.)))
+                            .text_color(rgb(SKY))
+                            .child(label.clone()),
+                    )
+                    .tooltip(move |w, cx| {
+                        gpui_kit::component::tooltip::Tooltip::new(label.clone()).build(w, cx)
+                    })
+                    .on_click(cx.listener(move |app, _, w, cx| app.perform(task, w, cx))),
+            );
+        }
+        foot = foot.child(
+            div()
+                .flex_1()
+                .truncate()
+                .text_color(rgb(MINT))
+                .child(note.to_owned()),
+        );
+        if width > 900. {
+            foot = foot
+                .child(caption(self.shown.user_name()).truncate().max_w(px(120.)))
+                .child(div().h(px(14.)).w(px(1.)).bg(rgb(BORDER)));
+        }
+        foot.child(
+            control("guide")
+                .child(caption("操作指南"))
+                .child(key("F1"))
+                .on_click(cx.listener(|app, _, w, cx| app.open_panel(Panel::Guide, w, cx))),
+        )
     }
 }
 pub(super) fn key(text: &str) -> Div {

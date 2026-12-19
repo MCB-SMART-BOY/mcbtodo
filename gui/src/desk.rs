@@ -323,7 +323,6 @@ pub struct Workbench {
     history: ScrollHandle,
     conversations_open: bool,
     chat_share: Option<(Id, DraftContext)>,
-    chat_choices: Option<Vec<String>>,
     chat_rename: Option<Entity<InputState>>,
     chat_model: Option<ui::ModelSettings>,
     drafts: ComposerDrafts,
@@ -385,7 +384,7 @@ impl Workbench {
             TextareaState::new(window, cx)
                 .auto_grow(1, 4)
                 .submit_on_enter(true)
-                .placeholder("输入内容，或用 / 查看命令")
+                .placeholder("写下想法或问题…")
         });
         let focus = cx.focus_handle();
         let field = cx.new(|cx| InputState::new(window, cx));
@@ -401,6 +400,9 @@ impl Workbench {
                 window,
                 |app: &mut Self, input, event: &InputEvent, window, cx| match event {
                     InputEvent::PressEnter { .. } => app.save_form(window, cx),
+                    InputEvent::Change if app.form.is_some() => {
+                        cx.notify();
+                    }
                     InputEvent::Focus if app.form.as_ref().is_some_and(|form| form.schedule) => {
                         input.update(cx, |s, cx| s.select_all(window, cx));
                     }
@@ -475,7 +477,6 @@ impl Workbench {
             history,
             conversations_open: false,
             chat_share: None,
-            chat_choices: None,
             chat_rename: None,
             chat_model: None,
             drafts: ComposerDrafts::default(),
@@ -505,6 +506,7 @@ impl Workbench {
             return;
         }
         if self.page != page {
+            self.notice = None;
             self.remember();
         }
         self.activate(page, window, cx);
@@ -664,6 +666,15 @@ impl Workbench {
         };
         self.end.update(cx, |s, cx| s.set_value(end, window, cx));
         self.field.update(cx, |s, cx| {
+            s.set_placeholder(
+                match command {
+                    "/add" | "/quick edit" => "例如，准备周会提纲",
+                    "/quick due" => "年-月-日",
+                    _ => "09:00",
+                },
+                window,
+                cx,
+            );
             s.set_value(value, window, cx);
             s.focus(window, cx);
             s.select_all(window, cx);
@@ -753,10 +764,22 @@ impl Workbench {
                 }
             }
         } else if field.trim().is_empty() {
-            self.error = Some("请先填写内容。".into());
+            self.error = Some(
+                if form.command == "/quick due" {
+                    "请点选日期，或输入年-月-日。"
+                } else {
+                    "先写下工作名称。"
+                }
+                .into(),
+            );
             cx.notify();
             return;
         } else {
+            if form.command == "/quick due" && field.trim().parse::<chrono::NaiveDate>().is_err() {
+                self.error = Some("请点选日期，或按年-月-日填写，例如 2026-12-21。".into());
+                cx.notify();
+                return;
+            }
             field.trim().to_owned()
         };
         if form.command == "/slots" {
@@ -843,7 +866,6 @@ impl Workbench {
             self.remember();
         }
         self.sending = true;
-        self.chat_choices = None;
         self.error = None;
         self.notice = None;
         let transcript = source == Source::Chat
@@ -893,7 +915,8 @@ impl Workbench {
                 self.nav.clear_marks();
                 self.nav.filter = Filter::All;
                 self.nav.query.clear();
-                self.notice = Some("已创建。按 T 安排时间。".into());
+                self.nav.hide_details = false;
+                self.notice = Some("已创建，可以拖到时间轴或点「安排时间」。".into());
             }
             "/done" => {
                 if let Some(title) = self.shown.focus_title() {
@@ -1006,6 +1029,33 @@ impl Workbench {
             {
                 return Some(Page::Plan);
             }
+            "/quick" if desk.view.cursor == self.shown.view.cursor => {
+                self.notice = Some("内容没有变化".into());
+            }
+            "/quick" if sent.text.starts_with("/quick time ") => {
+                if let Some(block) = desk
+                    .view
+                    .rows
+                    .iter()
+                    .find(|r| Some(r.item.id) == self.shown.focus)
+                    .and_then(|r| r.item.block)
+                {
+                    let start = block.start.with_timezone(&desk.zone);
+                    self.notice = Some(format!("已安排在 {}", start.format("%m 月 %d 日 %H:%M")));
+                }
+            }
+            "/quick" => {
+                self.notice = Some(
+                    match sent.text.split_whitespace().nth(1) {
+                        Some("edit") => "已更新标题",
+                        Some("due") => "已设置截止日期",
+                        Some("clear") => "已清除截止日期",
+                        Some("unschedule") => "已取消排期",
+                        _ => "已保存",
+                    }
+                    .into(),
+                );
+            }
             "/set" => {
                 self.notice = Some("草案已保存。确认提交后工作台才会更新。".into());
                 return Some(Page::Plan);
@@ -1115,9 +1165,14 @@ impl Workbench {
             window.focus(&self.focus, cx);
             self.follow_reply(sent.text.clone(), cx);
         }
+        let follow_move = self.page == Page::Board
+            && self.nav.mode == Mode::Day
+            && submission
+                .as_ref()
+                .is_some_and(|s| s.source == Source::Form && s.text.starts_with("/quick time "));
         let reconnect = submission.is_none() && std::mem::take(&mut self.reconnect);
         cx.spawn_in(window, async move |this, cx| {
-            let (mut desk, submission, result, transcript) = cx
+            let (mut desk, submission, result, transcript, move_error) = cx
                 .background_spawn(async move {
                     // Keep desktop feedback out of the Scope conversation, including
                     // on failure and when its 100-message transcript is already full.
@@ -1174,7 +1229,27 @@ impl Workbench {
                         }
                         Some(cmd) => desk.send(&cmd.text).map(|_| true),
                     };
-                    (desk, submission, result, transcript)
+                    // Follow the date of the acknowledged block only. A failed
+                    // read must never turn a successful save into a retry.
+                    let mut move_error = None;
+                    if follow_move
+                        && matches!(result, Ok(true))
+                        && !desk.confirm
+                        && let Some(block) = desk
+                            .view
+                            .rows
+                            .iter()
+                            .find(|r| Some(r.item.id) == focus)
+                            .and_then(|r| r.item.block)
+                    {
+                        let date = block.start.with_timezone(&desk.zone).date_naive();
+                        if date != desk.view.date
+                            && let Err(error) = desk.set_day(Some(date))
+                        {
+                            move_error = Some(format!("已保存到 {date}，打开该日期失败。{error}"));
+                        }
+                    }
+                    (desk, submission, result, transcript, move_error)
                 })
                 .await;
             let _ = this.update_in(cx, |app, window, cx| {
@@ -1191,7 +1266,7 @@ impl Workbench {
                 let mut travel = None;
                 if let Some(sent) = submission {
                     app.sending = false;
-                    app.error = result.err().map(|e| format!("{e:#}"));
+                    app.error = result.err().map(|e| format!("{e:#}")).or(move_error);
                     let interrupted = live.is_some()
                         && desk.retry_prompt().as_deref() == Some(sent.text.trim())
                         && desk.messages != app.shown.messages;
@@ -1223,12 +1298,23 @@ impl Workbench {
                         app.trail.origin = None;
                     }
                     if sent.source != Source::Chat && changed {
+                        if sent.text.starts_with("/add ") && app.page == Page::Board {
+                            app.nav.compact_details =
+                                window.viewport_size().width < gpui_kit::px(780.);
+                        }
                         if let Source::Travel(back, to) = sent.source {
                             travel = Some((back, app.location(), *to));
                         } else {
                             let before = app.location();
                             destination = app.after_submit(&sent, &desk);
-                            if destination.is_some_and(|p| p != app.page) {
+                            let followed = follow_move
+                                && destination.is_none()
+                                && desk.view.date != app.shown.view.date;
+                            if followed {
+                                app.nav.retain_selection = true;
+                                app.nav.day_scroll = ScrollHandle::new();
+                            }
+                            if followed || destination.is_some_and(|p| p != app.page) {
                                 app.trail.origin.get_or_insert(before);
                             }
                         }
@@ -1354,9 +1440,9 @@ impl Workbench {
                 }
                 if app.shown.agent_name() != desk.agent_name() {
                     let hint = if desk.agent_name() == "local" {
-                        "记录想法，或用 / 查看命令"
+                        "写下想法…"
                     } else {
-                        "输入问题，或用 / 查看命令"
+                        "输入问题…"
                     };
                     app.input
                         .update(cx, |s, cx| s.set_placeholder(hint, window, cx));

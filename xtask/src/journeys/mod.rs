@@ -13,7 +13,7 @@ mod tui;
 
 pub(crate) use batch::done_batch;
 pub(crate) use daily::daily;
-pub(crate) use gui::gui;
+pub(crate) use gui::{connect, gui};
 pub(crate) use mcp::{mcp, mcp_board};
 pub(crate) use resident::{resident, resident_cli};
 pub(crate) use tui::{first_tui, tui};
