@@ -4,6 +4,7 @@ mod batch;
 mod daily;
 mod gui;
 mod mcp;
+pub(crate) mod native;
 mod plan;
 mod resident;
 mod session;

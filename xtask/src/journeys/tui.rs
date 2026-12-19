@@ -49,8 +49,10 @@ fn edits(ws: &Workspace) -> Result<()> {
         list(&ws.show(a.trim())?["blocks"])?.len() == 1,
         "conflicting preview published"
     );
-    t.step(":schedule 17:00 18:00\ry", "17:00–18:00")?;
-    t.step(":move 08:00 08:30\ry", "08:00–08:30")?;
+    // A time alone also appears in the preview. Wait for focus to return
+    // to the committed calendar row before issuing another command.
+    t.step(":schedule 17:00 18:00\ry", "› 17:00–18:00")?;
+    t.step(":move 08:00 08:30\ry", "› 08:00–08:30")?;
     t.step(":done\ry", "Unlocked  1")?;
     t.step("", "→ 发布说明")?;
     t.step("\r", "[done]")?;
@@ -415,7 +417,8 @@ pub(crate) fn tui(bin_dir: &Path) -> Result<()> {
             let mut ui = open(peer, &["--chat", "--date", mcp::DATE], 116, 26)?;
             ui.step("", "当前工作 · 校对报告")?;
             ui.step("/agent writer\r", "已选择 writer")?;
-            ui.step("/ask --focus rewrite\r", "建议改名")?;
+            let proposal = ui.step("/ask --focus rewrite\r", "校对报告 → 校对月报")?;
+            ensure!(proposal.contains("共享草稿 · 尚未提交"));
             let board = ui.step("\x02", "无 write 权限")?;
             ensure!(board.contains("今日工作台") && !board.contains("x 完成"));
             ui.step("x", "不能直接创建或完成工作")?;

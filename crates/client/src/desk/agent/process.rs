@@ -21,7 +21,7 @@ use std::{
 };
 
 impl Profile {
-    fn executable(&self) -> Result<PathBuf> {
+    pub(super) fn executable(&self) -> Result<PathBuf> {
         let program = self.program.canonicalize().context("找不到 Agent 程序")?;
         let user = geteuid().as_raw();
         for path in program.ancestors() {
@@ -42,6 +42,7 @@ impl Profile {
         &self,
         payload: &[u8],
         mut chunk: impl FnMut(&[u8]) -> Result<()>,
+        control: &super::Control,
     ) -> Result<()> {
         let scratch = tempfile::tempdir()?;
         let deadline = Instant::now() + Duration::from_millis(self.timeout_ms.unwrap_or(5_000));
@@ -64,7 +65,7 @@ impl Profile {
             fcntl_setfl(&output, OFlags::NONBLOCK)?;
             let mut remaining = payload;
             while !remaining.is_empty() {
-                wait(&input, PollFlags::OUT, deadline)?;
+                wait(&input, PollFlags::OUT, deadline, control)?;
                 match input.write(remaining) {
                     Ok(0) => bail!("Agent 提前关闭输入"),
                     Ok(n) => remaining = &remaining[n..],
@@ -77,7 +78,7 @@ impl Profile {
             let mut total = 0;
             let mut buf = [0; 8192];
             loop {
-                wait(&output, PollFlags::IN, deadline)?;
+                wait(&output, PollFlags::IN, deadline, control)?;
                 match output.read(&mut buf) {
                     Ok(0) => break,
                     Ok(n) => {
@@ -90,7 +91,7 @@ impl Profile {
                     Err(e) => return Err(e.into()),
                 }
             }
-            wait(&exit, PollFlags::IN, deadline)?;
+            wait(&exit, PollFlags::IN, deadline, control)?;
             Ok(())
         };
         let result = transfer();
@@ -103,14 +104,20 @@ impl Profile {
     }
 }
 
-fn wait(fd: &impl AsFd, flags: PollFlags, deadline: Instant) -> Result<()> {
+fn wait(
+    fd: &impl AsFd,
+    flags: PollFlags,
+    deadline: Instant,
+    control: &super::Control,
+) -> Result<()> {
     let mut interest = [PollFd::new(fd, flags)];
     loop {
         let remaining = deadline.saturating_duration_since(Instant::now());
         ensure!(!remaining.is_zero(), "Agent 响应超时");
-        let timeout = Timespec::try_from(remaining)?;
+        control.check()?;
+        let timeout = Timespec::try_from(remaining.min(Duration::from_millis(70)))?;
         match poll(&mut interest, Some(&timeout)) {
-            Ok(0) => bail!("Agent 响应超时"),
+            Ok(0) => continue,
             Ok(_) => return Ok(()),
             Err(Errno::INTR) => {}
             Err(e) => return Err(e.into()),

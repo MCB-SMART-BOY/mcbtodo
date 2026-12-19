@@ -1,10 +1,10 @@
 //! The terminal owns navigation and the composer. Desk owns the conversation,
 //! plan revisions, confirmation, day and all requests to the workspace.
-use std::{collections::HashMap, sync::mpsc, time::Duration};
+use std::{cell::Cell, collections::HashMap, sync::mpsc, time::Duration};
 
 use anyhow::{Result, bail};
 use crossterm::event::{self, Event, KeyCode, KeyEvent, KeyEventKind, KeyModifiers};
-use mcbtodo_client::desk::{Desk, Message};
+use mcbtodo_client::desk::{AgentApproval, Desk, Message};
 use mcbtodo_domain::{Edit, Id, planning::PlanStatus, workspace::service::Row};
 use mcbtodo_platform::TuiTheme;
 
@@ -43,8 +43,11 @@ pub fn run_workspace(desk: Desk, chat: bool) -> Result<()> {
             Err(mpsc::TryRecvError::Disconnected) => bail!("工作区连接已关闭，请检查提交结果"),
             Err(mpsc::TryRecvError::Empty) => {}
         }
-        if ui.busy && ui.chat {
-            draw |= ui.show_progress(ui.desk.streaming());
+        if ui.busy {
+            draw |= ui.show_approval(ui.desk.agent_approval());
+            if ui.chat {
+                draw |= ui.show_progress(ui.desk.streaming());
+            }
         }
         if draw {
             terminal.draw(|frame| render::draw(frame, &ui, theme))?;
@@ -53,25 +56,32 @@ pub fn run_workspace(desk: Desk, chat: bool) -> Result<()> {
         if event::poll(Duration::from_millis(35))? {
             match ui.handle(event::read()?) {
                 Action::Quit => return Ok(()),
+                Action::Answer { id, allow } => {
+                    ui.desk.answer_agent(id, allow);
+                }
+                Action::Stop => {
+                    ui.desk.cancel_agent();
+                }
                 Action::Send(body) => {
                     commands.send(Request {
                         version: ui.version,
                         focus: ui.focus(),
-                        transcript: ui.chat
-                            || matches!(
-                                body.split_whitespace().next(),
-                                Some(
-                                    "/chat-new"
-                                        | "/switch"
-                                        | "/chat-title"
-                                        | "/sessions"
-                                        | "/help"
-                                        | "/scopes"
-                                        | "/new"
-                                        | "/ask"
-                                        | "/agent"
-                                )
-                            ),
+                        transcript: ui.agents.is_none()
+                            && (ui.chat
+                                || matches!(
+                                    body.split_whitespace().next(),
+                                    Some(
+                                        "/chat-new"
+                                            | "/switch"
+                                            | "/chat-title"
+                                            | "/sessions"
+                                            | "/help"
+                                            | "/scopes"
+                                            | "/new"
+                                            | "/ask"
+                                            | "/agent"
+                                    )
+                                )),
                         body,
                     })?;
                     ui.busy = true;
@@ -134,7 +144,7 @@ fn serve(mut desk: Desk, input: mpsc::Receiver<Request>, output: mpsc::Sender<Up
             }
             Err(mpsc::RecvTimeoutError::Disconnected) => break,
             Err(mpsc::RecvTimeoutError::Timeout) => {
-                let change = desk.refresh();
+                let change = desk.poll_workspace();
                 if offline == change.is_err() && !matches!(change, Ok(true)) {
                     continue;
                 }
@@ -163,6 +173,8 @@ fn serve(mut desk: Desk, input: mpsc::Receiver<Request>, output: mpsc::Sender<Up
 enum Action {
     Quit,
     Send(String),
+    Answer { id: u64, allow: bool },
+    Stop,
     Draw,
 }
 
@@ -187,6 +199,10 @@ struct Ui {
     chat: bool,
     drafts: HashMap<(Id, Id), Composer>,
     progress: Option<Message>,
+    approval: Option<AgentApproval>,
+    // A key can answer only the request that was rendered in the last frame.
+    visible: Cell<Option<(u64, bool)>>,
+    agents: Option<(Vec<String>, usize)>,
     picker: Option<Id>,
     chat_scroll: usize,
     transcript: render::Transcript,
@@ -215,6 +231,9 @@ impl Ui {
             chat: false,
             drafts: HashMap::new(),
             progress: None,
+            approval: None,
+            visible: Cell::new(None),
+            agents: None,
             picker: None,
             chat_scroll: 0,
             transcript: Default::default(),
@@ -255,11 +274,23 @@ impl Ui {
         true
     }
 
+    fn show_approval(&mut self, next: Option<AgentApproval>) -> bool {
+        if self.approval == next {
+            return false;
+        }
+        self.visible.set(None);
+        self.approval = next;
+        true
+    }
+
     fn receive(&mut self, update: Update) {
         self.show_progress(None);
+        self.show_approval(None);
         let previous = self.focus();
         let old_plan = self.desk.plan.as_ref().map(|p| p.id);
         let finished = update.reply.is_some();
+        let choosing = finished && self.agents.take().is_some();
+        let previous_version = self.version;
         self.version = update.version;
         let switching = self.desk.scope != update.desk.scope;
         let thread_changed = self.desk.conversation_id() != update.desk.conversation_id();
@@ -277,6 +308,7 @@ impl Ui {
             || self.desk.view.cursor != update.desk.view.cursor
             || self.desk.view.date != update.desk.view.date;
         if switching {
+            self.agents = None;
             if self.chat && self.picker.is_some() {
                 self.leave_chat(false);
             }
@@ -323,7 +355,22 @@ impl Ui {
         } else if finished {
             self.busy = false;
             self.error = update.error;
-            if self.error.is_none() {
+            if choosing || self.error.is_some() {
+                // Choosing a program or stopping a reply changes our local
+                // generation, not the work. Keep any earlier stale draft stale.
+                if !board_changed
+                    && !thread_changed
+                    && (choosing
+                        || update
+                            .reply
+                            .as_deref()
+                            .is_some_and(|s| s.trim_start().starts_with("/ask ")))
+                    && let Some(input) = &mut self.composer
+                    && input.version == previous_version
+                {
+                    input.version = self.version;
+                }
+            } else {
                 self.composer = None;
                 self.viewport = Default::default();
                 let command = update
@@ -540,13 +587,38 @@ impl Ui {
         use KeyCode::*;
         if matches!(event, Event::Key(KeyEvent{code: Char('c'),modifiers,..}) if modifiers.contains(KeyModifiers::CONTROL))
         {
+            if self.busy && self.desk.agent_running() {
+                return Action::Stop;
+            }
             return Action::Quit;
         }
         if self.busy {
+            if let Event::Key(KeyEvent {
+                kind: KeyEventKind::Press,
+                modifiers: KeyModifiers::NONE,
+                code,
+                ..
+            }) = event
+            {
+                if code == Esc {
+                    self.visible.set(None);
+                    return Action::Stop;
+                }
+                if let Some((id, complete)) = self.visible.get()
+                    && (code == Char('n') || (complete && code == Char('y')))
+                {
+                    self.visible.set(None);
+                    return Action::Answer {
+                        id,
+                        allow: code == Char('y'),
+                    };
+                }
+            }
             return Action::Draw;
         }
         if let Event::Paste(text) = event {
             if self.picker.is_none()
+                && self.agents.is_none()
                 && let Some(composer) = &mut self.composer
             {
                 self.error = composer.insert(&text);
@@ -561,6 +633,16 @@ impl Ui {
         }
         let code = key.code;
         self.error = None;
+        if let Some((choices, current)) = &mut self.agents {
+            match code {
+                Esc | F(2) => self.agents = None,
+                Enter if self.offline.is_none() && key.kind == KeyEventKind::Press => {
+                    return Action::Send(format!("/agent {}", choices[*current]));
+                }
+                _ => super::workbench::move_cursor(current, choices.len(), code),
+            }
+            return Action::Draw;
+        }
         if code == F(5) {
             return Action::send("");
         }
@@ -583,9 +665,24 @@ impl Ui {
         if self.chat {
             let control = key.modifiers.contains(KeyModifiers::CONTROL);
             match code {
+                F(2) if self.offline.is_none() => {
+                    let choices = self.desk.agent_choices();
+                    let current = choices
+                        .iter()
+                        .position(|s| s == self.desk.agent_name())
+                        .unwrap_or(0);
+                    self.agents = Some((choices, current));
+                }
                 Esc => self.leave_chat(false),
                 Char('b' | 'p') if control => self.leave_chat(code == Char('p')),
                 Char('n') if control => return Action::send("/chat-new"),
+                Char('r')
+                    if control && self.composer.as_ref().is_some_and(|c| c.text.is_empty()) =>
+                {
+                    if let Some(prompt) = self.desk.retry_prompt() {
+                        return self.compose(prompt);
+                    }
+                }
                 Char('s') if control => self.picker = Some(self.desk.scope),
                 PageUp | Up => {
                     self.chat_scroll = self
@@ -654,6 +751,7 @@ impl Ui {
             let contextual = input.contextual();
             match key.code {
                 Esc => self.composer = None,
+                Enter if key.kind != KeyEventKind::Press => {}
                 Enter if input.text.trim().is_empty() && self.chat => {}
                 Enter if input.text.trim().is_empty() && input.field.is_some() => {
                     self.error = Some("请输入内容，或按 Esc 取消".into())

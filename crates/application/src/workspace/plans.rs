@@ -288,7 +288,10 @@ impl Resident {
             })
             .collect::<Vec<_>>();
         all.sort_unstable_by_key(|p| std::cmp::Reverse(p.seq));
-        Ok(all.into_iter().map(|p| p.plan.summary()).collect())
+        Ok(all
+            .into_iter()
+            .map(|p| p.plan.workspace_summary())
+            .collect())
     }
 
     fn inspect(&mut self, scope: Id, id: Id) -> Result<(&Proposal, Preview)> {

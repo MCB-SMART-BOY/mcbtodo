@@ -15,9 +15,11 @@ use mcbtodo_protocol::workspace::Access;
 use serde_json::json;
 use std::{
     collections::BTreeSet,
-    io::{self, BufRead, IsTerminal, Write},
+    io::{self, IsTerminal, Write},
     path::{Path, PathBuf},
 };
+
+mod stream;
 
 #[derive(Subcommand)]
 pub(super) enum Commands {
@@ -38,7 +40,8 @@ pub(super) enum Commands {
     /// Issue one grant. Delegation requires one covering --via grant.
     Grant {
         user: Id,
-        #[arg(long, value_name = "read,notes,draft,decide,write,delegate")]
+        /// Comma-separated. "tool" permits one-off approvals, "decide" permits shared plan decisions.
+        #[arg(long, value_name = "read,notes,draft,decide,tool,write,delegate")]
         rights: String,
         #[arg(long)]
         via: Option<Id>,
@@ -58,6 +61,9 @@ pub(super) enum Commands {
     Shell {
         #[arg(long,value_parser=mcbtodo_client::parse_day)]
         date: Option<chrono::NaiveDate>,
+        /// Stream JSON lines. Wait for approval before /allow ID or /deny ID. /stop interrupts the reply.
+        #[arg(long)]
+        events: bool,
     },
 }
 #[derive(Subcommand)]
@@ -128,7 +134,7 @@ pub(super) fn run(
     scope: Option<Id>,
     cmd: Commands,
 ) -> Result<()> {
-    if let Commands::Shell { date } = cmd {
+    if let Commands::Shell { date, events } = cmd {
         let open = Desk::open_in;
         #[cfg(target_os = "linux")]
         let open = if io::stdin().is_terminal() && io::stdout().is_terminal() {
@@ -136,7 +142,10 @@ pub(super) fn run(
         } else {
             open
         };
-        return interact(open(paths, root, timezone(paths, zone)?, date, scope)?);
+        return interact(
+            open(paths, root, timezone(paths, zone)?, date, scope)?,
+            events,
+        );
     }
     let mut client = Client::new(paths, root.clone(), false).in_scope(scope);
     let answer = match cmd {
@@ -187,11 +196,11 @@ pub(super) fn run(
     }
 }
 
-fn interact(mut desk: Desk) -> Result<()> {
-    let tty = io::stdin().is_terminal() && io::stdout().is_terminal();
-    let mut lines = io::stdin().lock().lines();
+fn interact(mut desk: Desk, events: bool) -> Result<()> {
+    let tty = !events && io::stdin().is_terminal() && io::stdout().is_terminal();
+    let lines = stream::input();
     if tty {
-        println!("Scope Shell   /help 查看命令   /exit 离开");
+        println!("Scope Shell   /help 查看命令   /stop 停止回复   /exit 离开");
     }
     loop {
         if tty {
@@ -204,12 +213,17 @@ fn interact(mut desk: Desk) -> Result<()> {
             );
             io::stdout().flush()?;
         }
-        let Some(line) = lines.next() else { break };
+        let Ok((_, line)) = lines.recv() else { break };
         let line = line?;
         if line.trim() == "/exit" {
             break;
         }
-        let result = desk.send_line(&line);
+        let mut output = stream::Output::new(tty, events);
+        let result = if line.split_whitespace().next() == Some("/ask") {
+            output.ask(&mut desk, &line, &lines)
+        } else {
+            desk.send_line(&line)
+        };
         match result {
             Ok(()) => {
                 let message = desk
@@ -218,20 +232,14 @@ fn interact(mut desk: Desk) -> Result<()> {
                     .map(|m| m.text.as_str())
                     .unwrap_or_default();
                 if tty {
-                    println!(
-                        "{}",
-                        message
-                            .chars()
-                            .filter(|c| !c.is_control() || *c == '\n')
-                            .collect::<String>()
-                    )
+                    output.finish(message);
                 } else {
                     emit(
                         json!({"ok":true,"message":message,"agent":desk.agent_name(),"scope":desk.scope,"user":desk.user_id(),"cursor":desk.view.cursor,"plan":desk.plan.as_ref().map(|p|p.id)}),
                     )?
                 }
             }
-            Err(e) if tty => eprintln!("{e:#}"),
+            Err(e) if tty => output.error(&format!("{e:#}")),
             Err(e) => emit(json!({"ok":false,"error":format!("{e:#}")}))?,
         }
     }

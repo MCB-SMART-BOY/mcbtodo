@@ -193,7 +193,6 @@ impl Desk {
                 edits,
             },
             self.access.clone(),
-            None,
             Some(d),
         )?;
         self.drafting = false;

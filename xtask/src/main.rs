@@ -190,6 +190,8 @@ enum Task {
 enum Scenario {
     /// Scoped User sessions, delegation, provider changes, revocation and restart.
     Shell,
+    /// Drive installed Codex and OpenCode against local deterministic model responses.
+    Native,
     /// SQLite root, two civil days, retry after a killed daemon, replay and undo.
     Resident,
     /// Workspace, clients, workflows and recovery.
@@ -298,6 +300,7 @@ fn main() -> Result<()> {
                 Scenario::Workspace => smoke::run(root, &bin, sandbox),
                 Scenario::Resident => journeys::resident(&bin),
                 Scenario::Shell => journeys::shell::run(&bin),
+                Scenario::Native => journeys::native::run(&bin),
                 Scenario::Daily => journeys::daily(&bin),
                 Scenario::Tui => journeys::tui(&bin),
                 Scenario::Gui { gui_binary } => {

@@ -48,6 +48,7 @@ Linux Daemon 启动时先建立[工作区监听](../crates/vault/src/watch.rs)�
 - [Daemon 主循环](../apps/mcbtodo-daemon/src/server.rs)维护计时器，处理请求、触发器、提醒及运行状态。[调度器](../apps/mcbtodo-daemon/src/scheduler.rs)和 [Worker 监督器](../apps/mcbtodo-daemon/src/worker_supervisor.rs)在同一进程中。退出终端后，已独立启动的服务继续运行。
 - Meros Runtime 的所有者是进程内线程。它按分区串行访问图和查询索引。独立分区可以并行，跨进程的文件写入仍遵守 Vault 锁。
 - [mcbtodo-worker](../apps/mcbtodo-worker/src/linux.rs)是本机子进程，每次运行一个受监督的脚本或 Agent 尝试。默认一个槽，可配置到四个。子进程通过[执行协议](../crates/protocol/src/worker.rs)返回结果，Daemon 核对尝试身份后提交。取消或重启使旧尝试失去提交资格。
+- [Scope Shell](scope-shell.md) 的客户端按对话启动 OpenCode 或 Codex，管理本机历史与工具审批。Agent 只能通过这一入口提出工作编辑，Daemon 单独检查起草与采纳资格。
 - [Workflow Agent](agent-adapter.md)由 Worker 发起调用。[日常 MCP](mcp-daily.md)由外部客户端向 mcbtodo 发出工具请求。两条路径的授权和故障处理各自独立。
 
 <a name="cargo-workspace"></a>

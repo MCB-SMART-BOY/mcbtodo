@@ -18,6 +18,7 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 mod agent;
+pub use agent::AgentApproval;
 mod batch;
 mod conversations;
 use conversations::Chats;
@@ -42,6 +43,8 @@ pub struct Message {
     pub user: bool,
     pub text: String,
     pub actor: Option<String>,
+    #[serde(default)]
+    pub plan: Option<Id>,
     pub tools: Vec<Tool>,
 }
 
@@ -75,6 +78,7 @@ pub struct Desk {
     pub messages: Vec<Message>,
     chats: Chats,
     stream: Arc<std::sync::Mutex<Option<Message>>>,
+    turn: agent::Control,
     pub confirm: bool,
     pub focus: Option<Id>,
 }
@@ -125,6 +129,7 @@ impl Desk {
             messages: vec![],
             chats: Chats::default(),
             stream: Default::default(),
+            turn: Default::default(),
             confirm: false,
         }
     }
@@ -425,6 +430,11 @@ impl Desk {
         }
         self.apply_board(*update)
     }
+    /// Poll between commands. Never replace a partially assembled response.
+    pub fn poll_workspace(&mut self) -> Result<bool> {
+        let board = self.refresh()?;
+        Ok(self.refresh_chats() || board)
+    }
 
     fn apply_board(&mut self, update: BoardUpdate) -> Result<bool> {
         let BoardUpdate {
@@ -473,7 +483,13 @@ impl Desk {
         if let Some(p) = incoming
             && self.plan.as_ref().is_none_or(|old| old.id != p.id)
         {
-            self.say(format!("收到 {} 的新计划，输入 /plan 1 查看。", p.source));
+            let source = match p.source.as_str() {
+                "agent:codex" => "Codex",
+                "agent:opencode" => "OpenCode",
+                s => s.strip_prefix("agent:").unwrap_or(s),
+            };
+            self.say(format!("收到来自 {source} 的新计划。"));
+            self.messages.last_mut().expect("posted").plan = Some(p.id);
         }
         self.plan = fresh;
         if let Some(scopes) = scopes {
@@ -514,6 +530,7 @@ impl Desk {
             self.messages.remove(0);
         }
         self.messages.push(Message {
+            plan: None,
             user,
             text,
             tools: Vec::new(),
@@ -603,15 +620,15 @@ impl Desk {
         self.chosen().ok().map(|r| r.item.title.as_str())
     }
     fn change(&mut self, request: PlanRequest) -> Result<()> {
-        self.change_as(request, self.access.clone(), None, None)
+        self.change_as(request, self.access.clone(), None)
     }
     fn change_as(
         &mut self,
         request: PlanRequest,
         access: Access,
-        note: Option<String>,
         replay: Option<Direction>,
     ) -> Result<()> {
+        let proposal = matches!(request, PlanRequest::Draft { .. });
         let result = self.ask_as(request, &access).map_err(|err| {
             if let Some((_, zone)) = err.to_string().split_once("revise this plan in ") {
                 anyhow::anyhow!("请在草稿原时区 {zone} 调整时间或选择。")
@@ -632,16 +649,37 @@ impl Desk {
             PlanStatus::Applied => "已整批提交。再次 /review 可预览撤回。".into(),
             PlanStatus::Undone => "已整批撤回，保留操作记录。".into(),
         };
+        let proposal =
+            (result.source.starts_with("agent:") && proposal && result.status == PlanStatus::Draft)
+                .then(|| {
+                    let mut lines = vec!["共享草稿 · 尚未提交".to_owned()];
+                    for row in result.rows.iter().filter(|row| row.selected) {
+                        let field = match row.edit {
+                            Edit::Due { .. } => "截止日",
+                            Edit::Schedule { .. } | Edit::Unschedule { .. } => "时间块",
+                            Edit::Rename { .. } => "标题",
+                            _ => "变更",
+                        };
+                        lines.push(format!(
+                            "{} · {field}  {} → {}",
+                            row.title, row.before, row.after
+                        ));
+                    }
+                    (result.id, lines.join("\n"))
+                });
         self.plan = Some(result);
         if let Some(d) = replay {
             self.bind_replay(d)?;
         }
         self.refresh()
             .context("已保存，但刷新失败。请重新查看工作台")?;
-        self.say(match note {
-            Some(note) => format!("{note}\n{feedback}"),
-            None => feedback,
-        });
+        if let Some((id, diff)) = proposal {
+            let source = self.agent_name().to_owned();
+            self.say(format!("{source} · {diff}"));
+            self.messages.last_mut().expect("posted").plan = Some(id);
+            return Ok(());
+        }
+        self.say(feedback);
         Ok(())
     }
     fn write(&mut self, action: Action) -> Result<()> {
@@ -766,7 +804,7 @@ impl Desk {
             _ => None,
         };
         let item = position(self);
-        if self.refresh()?
+        if self.poll_workspace()?
             && (prior.is_some_and(|seen| seen != target(self))
                 || plan.is_some_and(|p| p != selected(self))
                 || item != position(self))
@@ -1036,6 +1074,11 @@ impl Desk {
                 self.say("下一条编辑将新建草稿，已有计划保留在 /plan。")
             }
             "/plan" => {
+                if let Ok(id) = arg.parse::<Id>() {
+                    self.select_plan(id)?;
+                    self.say("已打开指定计划。");
+                    return Ok(());
+                }
                 let index = if arg.is_empty() { 0 } else { number(arg)? };
                 let id = self.plans.get(index).context("没有这份计划")?.id;
                 self.select_plan(id)?;
@@ -1249,8 +1292,9 @@ const HELP: &str = concat!(
     "/sessions 列出对话 · /switch 序号 · /chat-new [标题] · /chat-title 标题。\n",
     "/day 日期或 today 切换日期。/scopes 查看范围，/scope 编号 切换会话，/notes 阅读说明。\n",
     "/whoami 查看主体与权限 · /focus [标题或 UUID] 查看或选择工作。\n",
+    "/recover 查看上次未完成的提问，不自动重发。\n",
     "/agent [名称|local] 选择输入。/ask 问题 仅发送问题。\n",
-    "/ask --focus 问题 附上当前工作和日期，可生成共享草稿。普通文字始终留在本地。"
+    "/ask --focus 问题 附上当前工作和日期，可生成共享草稿。终端普通文字留在本地，图形会话普通文字发给已选程序。"
 );
 
 fn number(value: &str) -> Result<usize> {

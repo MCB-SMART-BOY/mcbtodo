@@ -83,6 +83,7 @@ impl Decoder {
 
     pub fn preview(&self, name: &str) -> Message {
         Message {
+            plan: None,
             user: false,
             text: format!("{name} · {}", self.text),
             tools: self.tools.clone(),

@@ -81,6 +81,7 @@ fn board() -> Ui {
     desk.plans.push(plan.summary());
     desk.plan = Some(plan);
     desk.messages.push(Message {
+        plan: None,
         actor: None,
         tools: vec![],
         user: false,
@@ -597,10 +598,133 @@ fn switching_scope_in_the_picker_preserves_separate_unsent_drafts() {
 }
 
 #[test]
+fn selecting_an_input_never_sends_the_question_or_hides_a_changed_target() {
+    let mut ui = board();
+    ui.open_chat();
+    let question = "/ask --focus 何时安排？";
+    ui.compose(question);
+    key(&mut ui, F(2));
+    assert!(screen(&ui, 28, 6).contains("仅本地输入"));
+    ui.handle(Event::Paste("误粘贴".into()));
+    key(&mut ui, Esc);
+    assert_eq!(ui.composer.as_ref().unwrap().text, question);
+    key(&mut ui, F(2));
+    assert_eq!(key(&mut ui, Enter), Action::send("/agent local"));
+    let mut desk = ui.desk.clone();
+    ui.receive(Update {
+        feedback: None,
+        version: 1,
+        desk: desk.clone(),
+        reply: Some("/agent local".into()),
+        error: None,
+    });
+    assert_eq!(key(&mut ui, Enter), Action::send(question));
+    key(&mut ui, F(2));
+    let view = std::sync::Arc::make_mut(&mut desk.view);
+    view.cursor.seq += 1;
+    view.rows[0].item.title = "变更过".into();
+    ui.receive(Update {
+        feedback: None,
+        version: 2,
+        desk,
+        reply: Some("/agent local".into()),
+        error: None,
+    });
+    assert_eq!(key(&mut ui, Enter), Action::Draw);
+    assert!(screen(&ui, 90, 24).contains("清空后重新输入"));
+}
+
+#[test]
+fn tool_approval_requires_a_fully_displayed_current_request_and_a_fresh_key() {
+    let mut ui = board();
+    ui.open_chat();
+    ui.compose("/ask --focus 计算结果");
+    ui.busy = true;
+    assert!(screen(&ui, 90, 20).contains("Esc 停止"));
+    let mut request = AgentApproval {
+        id: 41,
+        name: "shell".into(),
+        detail: format!("命令  printf {} END\n工作目录  /work", "会话".repeat(23)),
+    };
+    ui.show_approval(Some(request.clone()));
+    assert_eq!(key(&mut ui, Char('y')), Action::Draw);
+    let full = screen(&ui, 60, 18);
+    assert!(full.contains("shell") && full.contains("END") && full.contains("/work"));
+    assert!(full.contains("y 允许一次") && full.contains("n 拒绝"));
+    for (w, h) in [(28, 6), (24, 5), (75, 7)] {
+        let small = screen(&ui, w, h);
+        assert!(small.contains("请放大终端") && !small.contains("允许一次"));
+        assert_eq!(key(&mut ui, Char('y')), Action::Draw);
+    }
+    assert_eq!(
+        key(&mut ui, Char('n')),
+        Action::Answer {
+            id: 41,
+            allow: false
+        }
+    );
+    request.id = 42;
+    ui.show_approval(Some(request.clone()));
+    assert_eq!(key(&mut ui, Char('y')), Action::Draw);
+    screen(&ui, 90, 20);
+    for kind in [KeyEventKind::Release, KeyEventKind::Repeat] {
+        let mut event = KeyEvent::new(Char('y'), KeyModifiers::NONE);
+        event.kind = kind;
+        assert_eq!(ui.handle(Event::Key(event)), Action::Draw);
+    }
+    assert_eq!(ui.handle(Event::Paste("y".into())), Action::Draw);
+    assert_eq!(key(&mut ui, Enter), Action::Draw);
+    assert_eq!(
+        key(&mut ui, Char('y')),
+        Action::Answer {
+            id: 42,
+            allow: true
+        }
+    );
+    assert_eq!(key(&mut ui, Char('y')), Action::Draw);
+    request.id = 43;
+    ui.show_approval(Some(request));
+    screen(&ui, 90, 20);
+    assert_eq!(key(&mut ui, Esc), Action::Stop);
+    assert!(ui.chat && ui.busy);
+    assert_eq!(ui.composer.unwrap().text, "/ask --focus 计算结果");
+}
+
+#[test]
+fn recovering_an_interrupted_prompt_requires_explicit_send_and_preserves_new_input() {
+    let mut ui = board();
+    ui.open_chat();
+    ui.desk.messages.extend([
+        Message {
+            plan: None,
+            user: true,
+            actor: None,
+            tools: vec![],
+            text: "/ask 核对计划".into(),
+        },
+        Message {
+            plan: None,
+            user: false,
+            actor: Some("opencode".into()),
+            tools: vec![],
+            text: "本轮未完成 · 已停止".into(),
+        },
+    ]);
+    let recall = Event::Key(KeyEvent::new(Char('r'), KeyModifiers::CONTROL));
+    assert!(screen(&ui, 60, 15).contains("Ctrl+R 取回问题"));
+    assert_eq!(ui.handle(recall.clone()), Action::Draw);
+    assert_eq!(key(&mut ui, Enter), Action::send("/ask 核对计划"));
+    ui.compose("另一个问题");
+    assert_eq!(ui.handle(recall), Action::Draw);
+    assert_eq!(key(&mut ui, Enter), Action::send("另一个问题"));
+}
+
+#[test]
 fn streamed_tools_repaint_before_a_durable_reply() {
     let mut ui = board();
     ui.open_chat();
     let mut progress = Message {
+        plan: None,
         user: false,
         actor: Some("reader".into()),
         text: "reader · 正在核对".into(),
@@ -619,6 +743,15 @@ fn streamed_tools_repaint_before_a_durable_reply() {
             && pending.contains("正在核对")
     );
     assert!(!ui.show_progress(Some(progress.clone())));
+    for (state, label) in [
+        ("pending", "待批准"),
+        ("denied", "已拒绝"),
+        ("cancelled", "已取消"),
+    ] {
+        progress.tools[0].status = state.into();
+        assert!(ui.show_progress(Some(progress.clone())));
+        assert!(screen(&ui, 90, 24).contains(label));
+    }
     progress.tools[0].status = "completed".into();
     progress.tools[0].detail = "今天截止".into();
     assert!(ui.show_progress(Some(progress)));

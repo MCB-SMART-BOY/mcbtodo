@@ -44,15 +44,17 @@ pub enum Right {
     Decide,
     Write,
     Delegate,
+    Tool,
 }
 impl Right {
-    pub const ALL: [Self; 6] = [
+    pub const ALL: [Self; 7] = [
         Self::Read,
         Self::Notes,
         Self::Draft,
         Self::Decide,
         Self::Write,
         Self::Delegate,
+        Self::Tool,
     ];
 }
 impl std::fmt::Display for Right {
@@ -64,6 +66,7 @@ impl std::fmt::Display for Right {
             Self::Decide => "decide",
             Self::Write => "write",
             Self::Delegate => "delegate",
+            Self::Tool => "tool",
         })
     }
 }

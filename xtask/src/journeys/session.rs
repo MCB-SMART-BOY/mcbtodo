@@ -39,13 +39,13 @@ impl Lines {
         Ok(Self { child, replies })
     }
 
-    fn send(&mut self, message: impl std::fmt::Display) -> Result<()> {
+    pub(super) fn send(&mut self, message: impl std::fmt::Display) -> Result<()> {
         let input = self.child.0.stdin.as_mut().context("session closed")?;
         writeln!(input, "{message}")?;
         Ok(())
     }
 
-    fn receive(&self, deadline: Instant) -> Result<Value> {
+    pub(super) fn receive(&self, deadline: Instant) -> Result<Value> {
         let remaining = deadline
             .checked_duration_since(Instant::now())
             .context("session timed out")?;

@@ -1,4 +1,4 @@
-use super::{Field, Id, PENDING, PLAN, READY, TIMELINE, Theme, Ui};
+use super::{AgentApproval, Field, Id, PENDING, PLAN, READY, TIMELINE, Theme, Ui};
 use crate::tui::{daily::escaped, review::wrapped_lines};
 use mcbtodo_domain::{
     planning::{DayPlan, PlanStatus},
@@ -11,7 +11,7 @@ use ratatui::{
         Layout, Rect,
     },
     text::{Line, Span},
-    widgets::Paragraph,
+    widgets::{Clear, Paragraph},
 };
 
 const NAMES: [&str; 3] = ["待处理", "可执行", "时间轴"];
@@ -25,7 +25,9 @@ t 安排 · m 移动 · n 取消安排 · d 截止日（输入 - 清除）
 z 新起草 · [ ] 切换计划 · 空格 勾选 · e 调整 · v 完整差异
 计划内 Enter 复核 · y 确认 · Esc 取消 · u 复核整批撤回
 c / Ctrl+L 进入独立会话 · Esc / Ctrl+B 返回 · Ctrl+P 共享计划
+会话中 F2 选择输入方式 · /ask 提问 · /ask --focus 分享所选工作
 s 选择范围 · 在会话中按 Ctrl+S 切换范围 · PgUp / PgDn 翻阅会话
+工具申请 y 仅允许一次 · n 拒绝 · Esc 停止回复 · Ctrl+R 取回未完成的问题
 / 输入命令 · /help 查看命令 · F5 重新连接 · q 退出 · Ctrl+C 强制退出";
 
 fn scope_name(ui: &Ui, id: Id, width: u16) -> String {
@@ -45,8 +47,50 @@ pub(super) fn draw(frame: &mut Frame<'_>, ui: &Ui, theme: Theme) {
         return pick_scope(frame, ui, id, theme);
     }
     if ui.chat {
-        return chat(frame, ui, theme);
+        chat(frame, ui, theme);
+    } else {
+        workbench(frame, ui, theme);
     }
+    if let Some(request) = &ui.approval {
+        approval(frame, ui, request, theme);
+    } else if let Some((choices, current)) = &ui.agents {
+        let area = frame.area();
+        let height = u16::try_from(choices.len())
+            .unwrap_or(u16::MAX)
+            .saturating_add(4);
+        let popup = area.centered(Length(area.width.min(52)), Length(area.height.min(height)));
+        frame.render_widget(Clear, popup);
+        let body = pane(frame, popup, " 选择输入方式 ", true, theme);
+        let [list, hint] = Layout::vertical([Min(1), Length(1)]).areas(body);
+        let start = (current + 1).saturating_sub(usize::from(list.height));
+        for (row, (index, name)) in list.rows().zip(choices.iter().enumerate().skip(start)) {
+            let active = name == ui.desk.agent_name();
+            let label = if name == "local" {
+                "仅本地输入"
+            } else {
+                name
+            };
+            let (marker, style) = if *current == index {
+                ("›", theme.selected())
+            } else {
+                (" ", theme.title())
+            };
+            let status = if active { " · 当前" } else { "" };
+            frame.render_widget(
+                Span::styled(format!("{marker} {label}{status}"), style),
+                row,
+            );
+        }
+        let keys = if hint.width < 30 {
+            "Enter 选 · Esc 返回"
+        } else {
+            "↑↓ 选择 · Enter 切换 · Esc 返回"
+        };
+        frame.render_widget(Span::styled(keys, theme.secondary()), hint);
+    }
+}
+
+fn workbench(frame: &mut Frame<'_>, ui: &Ui, theme: Theme) {
     let area = frame.area();
     let prompt = ui.composer.is_some();
     let feedback = ui.feedback.is_some() && !ui.desk.confirm && !ui.help && !ui.detail;
@@ -195,6 +239,45 @@ pub(super) fn draw(frame: &mut Frame<'_>, ui: &Ui, theme: Theme) {
         }
     }
     footer(frame, input, hint, ui, theme);
+}
+
+fn approval(frame: &mut Frame<'_>, ui: &Ui, request: &AgentApproval, theme: Theme) {
+    const CHOICES: &str = "y 允许一次    n 拒绝    Esc 停止";
+    let area = frame.area();
+    let title = format!("{}  ·  {}", ui.desk.agent_name(), escaped(&request.name));
+    let detail = request
+        .detail
+        .split('\n')
+        .map(escaped)
+        .collect::<Vec<_>>()
+        .join("\n");
+    let width = area.width.min(96);
+    let inner = usize::from(width.saturating_sub(2));
+    let rows = wrapped_lines(&detail, inner.max(1)).collect::<Vec<_>>();
+    // Never offer approval on the basis of a clipped command or tool name.
+    let complete = Line::raw(&title).width().max(Line::raw(CHOICES).width()) <= inner
+        && rows.len() + 6 <= usize::from(area.height);
+    ui.visible.set(Some((request.id, complete)));
+    if !complete {
+        frame.render_widget(Clear, area);
+        frame.render_widget(
+            Paragraph::new(vec![
+                Line::styled("工具请求未完整显示", theme.warning()),
+                Line::raw("请放大终端后核对"),
+                Line::styled("n 拒绝 · Esc 停止", theme.accent()),
+            ]),
+            area,
+        );
+        return;
+    }
+    let popup = area.centered(Length(width), Length(rows.len() as u16 + 6));
+    frame.render_widget(Clear, popup);
+    let body = pane(frame, popup, " 允许这次工具调用？ ", true, theme);
+    let mut lines = vec![Line::styled(title, theme.title()), Line::default()];
+    lines.extend(rows.into_iter().map(Line::raw));
+    lines.push(Line::default());
+    lines.push(Line::styled(CHOICES, theme.accent()));
+    frame.render_widget(Paragraph::new(lines), body);
 }
 
 fn pane(frame: &mut Frame<'_>, area: Rect, title: &str, active: bool, theme: Theme) -> Rect {
@@ -541,35 +624,40 @@ fn chat(frame: &mut Frame<'_>, ui: &Ui, theme: Theme) {
         Length(1),
     ])
     .areas(area);
-    frame.render_widget(
-        Line::from(vec![
-            Span::styled(" 会话 ", theme.selected()),
-            Span::styled(
+    let mut header = Line::from(vec![
+        Span::styled(" 会话 ", theme.selected()),
+        Span::styled(
+            format!(
+                " {}",
+                scope_name(ui, ui.desk.scope, area.width.saturating_sub(25))
+            ),
+            theme.title(),
+        ),
+        Span::styled(
+            if area.width < 51 {
+                format!("  F2 · {}", ui.desk.agent_name())
+            } else if ui.desk.agent_name() == "local" {
                 format!(
-                    " {}",
-                    scope_name(ui, ui.desk.scope, area.width.saturating_sub(25))
-                ),
-                theme.title(),
-            ),
-            Span::styled(
-                if ui.desk.agent_name() == "local" {
-                    format!("  {} · 未连接模型", escaped(ui.desk.user_name()))
-                } else {
-                    format!(
-                        "  {} · /ask → {}",
-                        escaped(ui.desk.user_name()),
-                        ui.desk.agent_name()
-                    )
-                },
-                theme.accent(),
-            ),
-            Span::styled(
-                "    Ctrl+B 工作台   Ctrl+P 共享计划   Ctrl+S 范围",
-                theme.secondary(),
-            ),
-        ]),
-        nav,
-    );
+                    "  {} · 未连接模型 · F2 选择 Agent",
+                    escaped(ui.desk.user_name())
+                )
+            } else {
+                format!(
+                    "  {} · /ask → {} · F2 切换",
+                    escaped(ui.desk.user_name()),
+                    ui.desk.agent_name()
+                )
+            },
+            theme.accent(),
+        ),
+    ]);
+    for key in ["   Ctrl+B 工作台", "   Ctrl+P 共享计划", "   Ctrl+S 范围"] {
+        if header.width() + Line::raw(key).width() > usize::from(nav.width) {
+            break;
+        }
+        header.push_span(Span::styled(key, theme.secondary()));
+    }
+    frame.render_widget(header, nav);
     if large {
         let target = ui
             .composer
@@ -679,8 +767,11 @@ fn history(ui: &Ui, width: u16, theme: Theme) -> Vec<Line<'static>> {
         lines.push(Line::styled(format!("  {}", escaped(name)), style));
         for tool in &msg.tools {
             let (state, ink) = match tool.status.as_str() {
+                "pending" => ("待批准", theme.warning()),
                 "running" => ("运行中", theme.accent()),
                 "completed" => ("已完成", theme.secondary()),
+                "denied" => ("已拒绝", theme.warning()),
+                "cancelled" => ("已取消", theme.muted()),
                 "failed" => ("失败", theme.warning()),
                 _ => ("未知", theme.muted()),
             };
@@ -719,7 +810,14 @@ fn footer(frame: &mut Frame<'_>, input: Rect, hint: Rect, ui: &Ui, theme: Theme)
         .composer
         .as_ref()
         .filter(|editor| editor.field.is_none() && super::Desk::shares_focus(&editor.text));
-    let status = if ui.busy {
+    let asking = ui.busy
+        && ui
+            .composer
+            .as_ref()
+            .is_some_and(|c| c.field.is_none() && c.text.split_whitespace().next() == Some("/ask"));
+    let status = if asking {
+        "正在回复 · Esc 停止"
+    } else if ui.busy {
         "正在处理…"
     } else if ui.help || ui.detail {
         "Esc 返回 · ↑↓ 滚动"
@@ -748,7 +846,13 @@ fn footer(frame: &mut Frame<'_>, input: Rect, hint: Rect, ui: &Ui, theme: Theme)
                     "/time" | "/due" | "/edit" | "/clear" | "/unschedule" | "/add" | "/done"
                     | "/quick" | "/undo",
                 ) => "Enter 立即写入 · 冲突时复核 · Esc 返回",
-                _ if ui.chat && hint.width < 45 => "Enter 发送 · Esc 返回",
+                None if ui.chat && ui.desk.retry_prompt().is_some() => {
+                    "Ctrl+R 取回问题 · F2 选择 Agent"
+                }
+                Some("/ask") if ui.chat && ui.desk.agent_name() == "local" => {
+                    "F2 选择 Agent 后再发送"
+                }
+                _ if ui.chat && hint.width < 45 => "F2 选 Agent · Esc 返回",
                 _ if ui.chat && ui.desk.drafting() => {
                     "起草中 · /review 复核 · /cancel 停止起草 · Esc 工作台"
                 }
@@ -797,7 +901,7 @@ fn footer(frame: &mut Frame<'_>, input: Rect, hint: Rect, ui: &Ui, theme: Theme)
             Span::styled(format!("{prefix}{}", escaped(error)), theme.warning()),
             hint,
         );
-    } else if let Some(editor) = share {
+    } else if let Some(editor) = share.filter(|_| !ui.busy && ui.desk.agent_name() != "local") {
         frame.render_widget(
             Span::styled(
                 format!(

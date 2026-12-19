@@ -84,6 +84,7 @@
 
 | 命令 | 观察结果 |
 |---|---|
+| `cargo xtask smoke native` | [原生会话](../xtask/src/journeys/native.rs)用真实 Codex、OpenCode 和本机模型响应回放，核对委托、工具审批、在途撤权、强制中断、历史恢复和计划撤回 |
 | `cargo xtask smoke gui` | [桌面首次使用](../xtask/src/journeys/gui/desktop.rs)在确认前不建库。核对单项直提、跨日移动、撤回、按选择顺序连续排期、重叠确认、断线重连、完成及恢复副本的重开。另按[发行清单](../distro/aur/README.md#local-checks)检查安装包和用户服务 |
 | `cargo xtask smoke resident` | [日常业务](../xtask/src/journeys/resident.rs)从空根到关联说明、跨日、重试、解锁与重启 |
 | `cargo xtask smoke shell` | [协作与交接](../xtask/src/journeys/shell.rs)核对项目日期，分别验证说明工具开关、授权与撤权。独立 User 经 MCP 草拟依赖图，CLI 部分采纳、撤回、完整采纳、逆序完成，检查换机及新世代 |

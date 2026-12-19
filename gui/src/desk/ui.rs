@@ -3,6 +3,7 @@ mod agenda;
 mod calendar;
 pub(super) use mcbtodo_client::desk::place_block;
 mod chat;
+pub(super) use chat::ModelSettings;
 mod palette;
 mod plans;
 pub(super) use palette::Palette;
@@ -391,7 +392,11 @@ impl Render for Workbench {
                 cx.stop_propagation();
                 app.apply_command(w, cx)
             }))
-            .on_action(cx.listener(|_, _: &Exit, _, cx| cx.quit()))
+            .on_action(cx.listener(|app, _: &Exit, _, cx| {
+                if app.can_close(cx) {
+                    cx.quit();
+                }
+            }))
             .capture_action(cx.listener(|app, _: &Reconnect, w, cx| {
                 if app.offline.is_some() {
                     app.reconnect(w, cx)
@@ -585,6 +590,9 @@ impl Render for Workbench {
                 cx.stop_propagation();
                 if matches!(app.page, Page::Board | Page::Plan) && app.form.is_some() {
                     app.cancel_form(w, cx);
+                } else if app.page == Page::Chat && app.live.is_some() {
+                    app.stop_reply(cx);
+                } else if app.page == Page::Chat && app.dismiss_chat_controls(w, cx) {
                 } else if app.page == Page::Chat && app.conversations_open {
                     app.activate(Page::Chat, w, cx);
                 } else if app.page == Page::Scopes && app.dismiss_room(w, cx) {

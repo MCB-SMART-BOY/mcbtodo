@@ -313,6 +313,16 @@ impl Workbench {
         for p in &desk.plans {
             let id = p.id;
             let current = desk.plan.as_ref().is_some_and(|p| p.id == id);
+            let source = chat::plan_source(&p.source);
+            let hint = p.first_selected.as_ref().filter(|h| !h.title.is_empty());
+            let name = hint.map_or_else(|| source.clone(), |h| h.title.clone());
+            let detail = match hint {
+                Some(h) => match h.due {
+                    Some(day) => format!("{day} 截止 · {source}"),
+                    None => source,
+                },
+                None => format!("#{}", &id.to_string()[..8]),
+            };
             let mut entry = column()
                 .id(format!("plan-{id}"))
                 .flex_none()
@@ -321,14 +331,16 @@ impl Workbench {
                 .gap_2()
                 .child(
                     row()
-                        .child(title(p.source.clone()).flex_1().text_size(px(15.)))
+                        .child(title(name).min_w_0().flex_1().text_size(px(15.)))
                         .child(chip(plan_status(p.status, false), rgb(tint(p.status)))),
                 )
                 .child(
                     row()
-                        .child(mono(format!("#{}", &id.to_string()[..8])).text_color(rgb(MUTED)))
-                        .child(div().flex_1())
-                        .child(caption(format!("{} / {} 项", p.selected, p.total))),
+                        .child(caption(detail).min_w_0().flex_1().truncate())
+                        .children(
+                            (p.total > 1)
+                                .then(|| caption(format!("{} / {} 项", p.selected, p.total))),
+                        ),
                 );
             if current {
                 entry = entry.bg(rgb(SELECT))
@@ -366,7 +378,7 @@ impl Workbench {
         let summary = plan.summary();
         let mut line = row()
             .min_w_0()
-            .child(title(plan.source.clone()).flex_1())
+            .child(title(chat::plan_source(&plan.source)).flex_1())
             .child(chip(
                 match (plan.status, desk.pending_redo()) {
                     (PlanStatus::Draft, Some(true)) => "待重做",
@@ -916,6 +928,7 @@ mod tests {
             status: PlanStatus::Draft,
             selected: 1,
             total: 2,
+            first_selected: None,
         };
         let mut plans = vec![entry(2), entry(1)];
         let anchor = Some(plans[0].id);

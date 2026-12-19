@@ -565,7 +565,10 @@ impl Resident {
         let plans = (!plans.is_empty()).then(|| {
             let mut touched = plans.into_values().collect::<Vec<_>>();
             touched.sort_unstable_by_key(|p| std::cmp::Reverse(p.seq));
-            touched.into_iter().map(|p| p.plan.summary()).collect()
+            touched
+                .into_iter()
+                .map(|p| p.plan.workspace_summary())
+                .collect()
         });
         Ok(BoardUpdate {
             view,

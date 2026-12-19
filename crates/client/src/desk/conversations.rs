@@ -1,5 +1,5 @@
-//! A device-local transcript is a record of completed turns, never a queue
-//! of commands to replay. The resident still decides every workspace change.
+//! A transcript never queues commands for replay. Persist the question and an
+//! unknown outcome before native dispatch. Replace only that turn on success.
 use super::{Desk, Id, Message, agent::Adapter, number, split};
 use anyhow::{Context, Result, ensure};
 use serde::{Deserialize, Serialize};
@@ -39,6 +39,8 @@ struct Chat {
     title: Option<String>,
     updated: i64,
     messages: Vec<Message>,
+    #[serde(default)]
+    pending: Option<Id>,
 }
 
 impl Chat {
@@ -48,6 +50,7 @@ impl Chat {
             title: None,
             updated: 0,
             messages: vec![],
+            pending: None,
         }
     }
     fn summary(&self) -> Conversation {
@@ -88,6 +91,7 @@ pub(super) struct Chats {
     // shared across cheap clones for the GUI and the background executor.
     entries: Arc<Vec<Chat>>,
     adapters: BTreeMap<Id, Adapter>,
+    stamp: Option<Stamp>,
     warning: Option<&'static str>,
 }
 
@@ -96,6 +100,7 @@ impl Default for Chats {
         Self {
             entries: Arc::new(vec![Chat::new()]),
             adapters: Default::default(),
+            stamp: None,
             warning: None,
         }
     }
@@ -115,6 +120,29 @@ struct Key {
 struct Archive {
     key: Key,
     entries: Vec<Chat>,
+}
+
+type Stamp = (u64, i64, i64);
+fn fingerprint(m: &std::fs::Metadata) -> Stamp {
+    (m.ino(), m.ctime(), m.ctime_nsec())
+}
+
+// A concurrent fork can keep a duplicate of the open file description alive
+// until exec. Release flock explicitly at the end of the turn in all paths.
+struct ChatLock(File);
+
+impl ChatLock {
+    fn acquire(file: File) -> Result<Self> {
+        file.try_lock()
+            .context("另一窗口正在使用此对话，请稍后再试或新建对话")?;
+        Ok(Self(file))
+    }
+}
+
+impl Drop for ChatLock {
+    fn drop(&mut self) {
+        let _ = self.0.unlock();
+    }
 }
 
 struct Storage {
@@ -150,11 +178,12 @@ impl Storage {
         Ok(data.entries)
     }
 
-    fn update(self, op: impl FnOnce(&mut Vec<Chat>) -> Result<()>) -> Result<Vec<Chat>> {
+    fn update(self, op: impl FnOnce(&mut Vec<Chat>) -> Result<()>) -> Result<(Vec<Chat>, Stamp)> {
         let directory = self.file.parent().context("缺少状态目录")?;
         // Lock the stable sidecar: atomic replacement changes the data inode.
         let lock = private(&directory.join("chats.lock"), true)?;
         lock.lock()?;
+        let _archive_lock = ChatLock(lock);
         let mut entries = self.read()?;
         op(&mut entries)?;
         let data = Archive {
@@ -166,9 +195,9 @@ impl Storage {
         let mut temp = tempfile::NamedTempFile::new_in(directory)?;
         temp.write_all(&bytes)?;
         temp.as_file().sync_all()?;
-        temp.persist(&self.file)?;
+        let saved = temp.persist(&self.file)?;
         File::open(directory)?.sync_all()?;
-        Ok(data.entries)
+        Ok((data.entries, fingerprint(&saved.metadata()?)))
     }
 }
 
@@ -217,7 +246,6 @@ impl Desk {
         let Some(paths) = &self.paths else {
             return Ok(None);
         };
-        paths.prepare_state()?;
         let cursor = &self.view.cursor;
         let key = Key {
             root: cursor.root,
@@ -232,7 +260,47 @@ impl Desk {
         Ok(Some(Storage { file, key }))
     }
 
+    // Atomic transcript replacement changes the inode even when message count
+    // and wall clock second are unchanged. Never select another window's tab.
+    fn chat_stamp(&self) -> Option<Stamp> {
+        let m = self.storage().ok()??.file.symlink_metadata().ok()?;
+        Some(fingerprint(&m))
+    }
+    pub(super) fn refresh_chats(&mut self) -> bool {
+        if self.chats.warning.is_some() || self.agent_running() {
+            return false;
+        }
+        let stamp = self.chat_stamp();
+        if stamp == self.chats.stamp {
+            return false;
+        }
+        let active = self.conversation_id();
+        let Ok(Some(mut entries)) = self.storage().and_then(|s| s.map(|s| s.read()).transpose())
+        else {
+            self.chats.warning = Some("本机记录无法读取 · 本次仅保留在窗口");
+            return true;
+        };
+        if let Some(pos) = entries.iter().position(|c| c.id == active) {
+            let chat = entries.remove(pos);
+            entries.insert(0, chat);
+        } else {
+            entries.insert(0, self.chats.entries[0].clone());
+        }
+        self.chats.stamp = stamp;
+        let previous = std::mem::take(&mut self.messages);
+        self.install(entries);
+        self.chats.stamp.is_some() || previous != self.messages
+    }
     pub(super) fn load_chats(&mut self) {
+        if self
+            .paths
+            .as_ref()
+            .is_some_and(|paths| paths.prepare_state().is_err())
+        {
+            self.chats.warning = Some("未能打开本机记录 · 本次仅保留在窗口");
+            return;
+        }
+        self.chats.stamp = self.chat_stamp();
         match self.storage().and_then(|s| s.map(|s| s.read()).transpose()) {
             Ok(Some(entries)) if !entries.is_empty() => self.install(entries),
             Err(_) => self.chats.warning = Some("本机记录无法读取 · 本次仅保留在窗口"),
@@ -242,12 +310,32 @@ impl Desk {
 
     fn install(&mut self, entries: Vec<Chat>) {
         self.messages = entries[0].messages.clone();
+        if entries[0].pending.is_some()
+            && let Some(paths) = &self.paths
+            && let Ok(file) = private(
+                &paths
+                    .state_dir()
+                    .join(format!("chat-{}.lock", entries[0].id)),
+                false,
+            )
+            && ChatLock::acquire(file).is_err()
+            && let Some(msg) = self.messages.last_mut()
+        {
+            msg.text = "另一窗口正在处理本轮提问…".into();
+            self.chats.stamp = None;
+        }
         self.chats.entries = Arc::new(entries);
     }
 
     // Never serialize a stale window snapshot over a concurrent writer's turns.
     // Reapply just this edit under the lock, then adopt the resulting history.
-    fn record(&mut self, mut target: Chat, title: Option<String>, additions: Vec<Message>) {
+    fn record(
+        &mut self,
+        mut target: Chat,
+        title: Option<String>,
+        additions: Vec<Message>,
+        turn: Option<(Id, bool)>,
+    ) {
         let original = &self.chats.entries[0];
         let update = |entries: &mut Vec<Chat>| -> Result<()> {
             // An untouched first tab may already own an unsent GUI draft.
@@ -266,6 +354,19 @@ impl Desk {
             if target.updated == 0 || title.is_some() || !additions.is_empty() {
                 target.updated = chrono::Utc::now().timestamp();
             }
+            if let Some((id, starting)) = turn {
+                if starting {
+                    target.pending = Some(id);
+                } else {
+                    ensure!(target.pending == Some(id), "对话已经变化");
+                    target.pending = None;
+                    target
+                        .messages
+                        .truncate(target.messages.len().saturating_sub(2));
+                }
+            } else if !additions.is_empty() {
+                target.pending = None;
+            }
             target.messages.extend_from_slice(&additions);
             target
                 .messages
@@ -278,7 +379,10 @@ impl Desk {
                 .storage()
                 .and_then(|s| s.map(|s| s.update(update.clone())).transpose())
             {
-                Ok(Some(entries)) => return self.install(entries),
+                Ok(Some((entries, stamp))) => {
+                    self.chats.stamp = Some(stamp);
+                    return self.install(entries);
+                }
                 Ok(None) => {}
                 Err(_) => self.chats.warning = Some("未能保存本机记录 · 本次仅保留在窗口"),
             }
@@ -343,7 +447,7 @@ impl Desk {
             }
             self.agent = self.chats.adapters.remove(&target.id);
         }
-        self.record(target, title, vec![]);
+        self.record(target, title, vec![], None);
         Ok(())
     }
 
@@ -352,18 +456,78 @@ impl Desk {
         if matches!(cmd, "/chat-new" | "/chat-title" | "/switch" | "/sessions") {
             return self.manage_chat(cmd, arg);
         }
+        if cmd == "/recover" {
+            self.identity()?;
+            let prompt = self.retry_prompt().context("没有未完成的提问")?;
+            self.say(format!("上次提问（未重发）\n{prompt}"));
+            return Ok(());
+        }
         // Navigation and restricted notes do not become historical payloads.
         if (cmd == "/scope" && !arg.is_empty())
             || (cmd == "/notes" && self.user.as_ref().is_some_and(|u| !u.owner))
         {
             return self.send_ephemeral(input);
         }
+        // Hold the per-chat lock through dispatch, draft publication and the
+        // final transcript update. Unrelated conversations remain independent.
+        let _lock = if let Some(paths) = self.paths.as_ref() {
+            paths.prepare_state()?;
+            let guard = private(
+                &paths
+                    .state_dir()
+                    .join(format!("chat-{}.lock", self.conversation_id())),
+                true,
+            )?;
+            Some(ChatLock::acquire(guard)?)
+        } else {
+            None
+        };
+        let mut pending = None;
+        if cmd == "/ask"
+            && matches!(self.agent_name(), "codex" | "opencode")
+            && input.trim().len() <= 4096
+            && !arg.is_empty()
+        {
+            self.identity()?;
+            let id = Id::new_v4();
+            let actor = self.agent_name().to_owned();
+            let question = Message {
+                user: true,
+                text: input.trim().into(),
+                plan: None,
+                actor: None,
+                tools: vec![],
+            };
+            let unknown = Message {
+                user: false,
+                text: "本轮未完成 · 未收到完整结果，请先核对工具和共享计划。".into(),
+                plan: None,
+                actor: Some(actor),
+                tools: vec![],
+            };
+            self.record(
+                self.chats.entries[0].clone(),
+                None,
+                vec![question, unknown],
+                Some((id, true)),
+            );
+            ensure!(self.chats.warning.is_none(), "无法保存对话，尚未发送");
+            pending = Some((id, false));
+        }
         let prior = std::mem::take(&mut self.messages);
         let result = self.send_ephemeral(input);
         let additions = std::mem::replace(&mut self.messages, prior);
-        result?;
-        self.record(self.chats.entries[0].clone(), None, additions);
-        Ok(())
+        if result.is_ok()
+            || (cmd == "/ask"
+                && additions
+                    .last()
+                    .is_some_and(|m| !m.user && m.actor.is_some()))
+        {
+            self.record(self.chats.entries[0].clone(), None, additions, pending);
+        } else if pending.is_some() {
+            self.record(self.chats.entries[0].clone(), None, vec![], pending);
+        }
+        result
     }
 }
 
@@ -447,6 +611,39 @@ mod tests {
             assert!(other.messages.is_empty());
             assert!(other.send(&format!("/switch {first}")).is_err());
         }
+        Ok(())
+    }
+
+    #[test]
+    fn finished_turn_unlocks_even_while_a_duplicate_handle_exists() -> Result<()> {
+        let dir = tempfile::tempdir()?;
+        let path = dir.path().join("chat.lock");
+        let turn = ChatLock::acquire(private(&path, true)?)?;
+        let duplicate = turn.0.try_clone()?;
+        assert!(ChatLock::acquire(private(&path, true)?).is_err());
+        drop(turn);
+        let _next = ChatLock::acquire(private(&path, true)?)?;
+        drop(duplicate);
+        Ok(())
+    }
+
+    #[test]
+    fn another_window_observes_turn_completion_without_losing_its_tab() -> Result<()> {
+        let home = tempfile::tempdir()?;
+        let head = cursor();
+        let who = Id::new_v4();
+        let mut writer = open(home.path(), head.clone(), who, head.root);
+        writer.send("开始")?;
+        let mut reader = open(home.path(), head.clone(), who, head.root);
+        let id = reader.conversation_id();
+        writer.send("继续")?;
+        assert!(reader.refresh_chats());
+        assert_eq!(reader.messages, writer.messages);
+        assert!(!reader.refresh_chats());
+        writer.send("/chat-new 另一个")?;
+        assert!(reader.refresh_chats());
+        assert_eq!(reader.conversation_id(), id);
+        assert_eq!(reader.conversations().len(), 2);
         Ok(())
     }
 

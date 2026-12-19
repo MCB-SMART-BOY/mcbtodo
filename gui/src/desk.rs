@@ -120,6 +120,8 @@ pub fn bind_keys(cx: &mut App) {
 struct Submission {
     transcript: bool,
     text: String,
+    // Composer text may have been routed to /ask. Never clear a newer draft.
+    entered: Option<String>,
     source: Source,
 }
 
@@ -250,6 +252,9 @@ impl ComposerDrafts {
 struct LiveReply {
     prompt: String,
     message: Option<Message>,
+    approval: Option<u64>,
+    stopping: bool,
+    quit_when_done: bool,
     _poll: gpui_kit::Task<()>,
 }
 
@@ -285,6 +290,9 @@ impl DraftContext {
     }
 
     fn stale(&self, desk: &Desk, text: &str) -> bool {
+        if text.split_whitespace().next() == Some("/ask") && !Desk::shares_focus(text) {
+            return self.agent != desk.agent_name() || self.scope != desk.scope;
+        }
         text.trim_start().starts_with('/') && self != &Self::new(desk)
     }
 }
@@ -314,6 +322,10 @@ pub struct Workbench {
     input: Entity<TextareaState>,
     history: ScrollHandle,
     conversations_open: bool,
+    chat_share: Option<(Id, DraftContext)>,
+    chat_choices: Option<Vec<String>>,
+    chat_rename: Option<Entity<InputState>>,
+    chat_model: Option<ui::ModelSettings>,
     drafts: ComposerDrafts,
     live: Option<LiveReply>,
     sending: bool,
@@ -373,7 +385,7 @@ impl Workbench {
             TextareaState::new(window, cx)
                 .auto_grow(1, 4)
                 .submit_on_enter(true)
-                .placeholder("记录想法，或输入 / 查看命令")
+                .placeholder("输入内容，或用 / 查看命令")
         });
         let focus = cx.focus_handle();
         let field = cx.new(|cx| InputState::new(window, cx));
@@ -428,6 +440,10 @@ impl Workbench {
             }
         })
         .detach();
+        let this = cx.weak_entity();
+        window.on_window_should_close(cx, move |_, cx| {
+            this.update(cx, |app, cx| app.can_close(cx)).unwrap_or(true)
+        });
         let history = ScrollHandle::new();
         if opening.chat {
             history.scroll_to_bottom();
@@ -458,6 +474,10 @@ impl Workbench {
             input,
             history,
             conversations_open: false,
+            chat_share: None,
+            chat_choices: None,
+            chat_rename: None,
+            chat_model: None,
             drafts: ComposerDrafts::default(),
             live: None,
             trail: travel::Trail::default(),
@@ -481,6 +501,9 @@ impl Workbench {
     }
 
     fn navigate(&mut self, page: Page, window: &mut Window, cx: &mut Context<Self>) {
+        if self.page == Page::Chat && self.sending {
+            return;
+        }
         if self.page != page {
             self.remember();
         }
@@ -498,6 +521,10 @@ impl Workbench {
             return;
         }
         self.completing = None;
+        if self.page == Page::Chat {
+            self.dismiss_chat_controls(window, cx);
+            self.chat_share = None;
+        }
         self.page = page;
         self.conversations_open = false;
         self.nav.finding = false;
@@ -547,6 +574,8 @@ impl Workbench {
     }
 
     fn swap_drafts(&mut self, next: &Desk, window: &mut Window, cx: &mut Context<Self>) {
+        self.dismiss_chat_controls(window, cx);
+        self.chat_share = None;
         let input = self.input.read(cx).value().to_string();
         let (text, draft) = self.drafts.exchange(
             (self.shown.scope, self.shown.conversation_id()),
@@ -759,6 +788,22 @@ impl Workbench {
         if self.sending || text.trim().is_empty() {
             return;
         }
+        let (text, entered) = if source == Source::Chat {
+            if self.page != Page::Chat || self.chat_model.is_some() || self.offline.is_some() {
+                return;
+            }
+            let routed = match self.chat_submission(&text) {
+                Ok(line) => line,
+                Err(error) => {
+                    self.error = Some(error);
+                    cx.notify();
+                    return;
+                }
+            };
+            (routed, Some(text))
+        } else {
+            (text, None)
+        };
         if source == Source::Chat
             && self
                 .draft
@@ -773,8 +818,14 @@ impl Workbench {
                 self.error = Some("将分享的工作或 Agent 已变化，请清空后重新输入。".into());
             } else {
                 self.draft = Some(DraftContext::new(&self.shown));
-                self.error =
-                    Some("输入期间工作区或选择已变化。请核对当前工作与计划，再次发送。".into());
+                self.error = Some(
+                    if text.split_whitespace().next() == Some("/ask") {
+                        "草稿尚未发出。请核对当前 Agent 和附件，再次发送。"
+                    } else {
+                        "输入期间工作区或选择已变化。请核对当前工作与计划，再次发送。"
+                    }
+                    .into(),
+                );
             }
             cx.notify();
             return;
@@ -792,15 +843,18 @@ impl Workbench {
             self.remember();
         }
         self.sending = true;
+        self.chat_choices = None;
         self.error = None;
         self.notice = None;
         let transcript = source == Source::Chat
             || (self.page == Page::Chat
                 && source == Source::Button
+                && !text.starts_with("/agent ")
                 && !matches!(text.as_str(), "/undo" | "/redo"));
         self.request(
             Some(Submission {
                 text,
+                entered,
                 source,
                 transcript,
             }),
@@ -968,13 +1022,35 @@ impl Workbench {
         }
     }
 
-    // Only an explicit /ask owns a live stream. Dropping the reply stops
+    fn stop_reply(&mut self, cx: &mut Context<Self>) {
+        if let Some(live) = &mut self.live {
+            // The background worker may still be checking the selected identity.
+            // Retry cancellation in the poller until the turn actually starts.
+            live.stopping = true;
+            self.shown.cancel_agent();
+            cx.notify();
+        }
+    }
+
+    fn can_close(&mut self, cx: &mut Context<Self>) -> bool {
+        if let Some(live) = &mut self.live {
+            live.quit_when_done = true;
+            self.stop_reply(cx);
+            return false;
+        }
+        true
+    }
+
+    // Only a routed /ask owns a live stream. Dropping the reply stops
     // sampling immediately, even if another invocation starts on the next frame.
     fn follow_reply(&mut self, prompt: String, cx: &mut Context<Self>) {
         self.history.scroll_to_bottom();
         self.live = Some(LiveReply {
             prompt,
             message: None,
+            approval: None,
+            stopping: false,
+            quit_when_done: false,
             _poll: cx.spawn(async move |this, cx| {
                 loop {
                     cx.background_executor()
@@ -983,6 +1059,15 @@ impl Workbench {
                     if this
                         .update(cx, |app, cx| {
                             let Some(live) = &mut app.live else { return };
+                            if live.stopping {
+                                app.shown.cancel_agent();
+                            }
+                            // A permission request can arrive without a text delta.
+                            let approval = app.shown.agent_approval().map(|request| request.id);
+                            if live.approval != approval {
+                                live.approval = approval;
+                                cx.notify();
+                            }
                             if let Some(part) = app.shown.streaming()
                                 && live.message.as_ref() != Some(&part)
                             {
@@ -1025,6 +1110,9 @@ impl Workbench {
             && sent.transcript
             && sent.text.split_whitespace().next() == Some("/ask")
         {
+            // The input is replaced by progress and approval controls. Keep
+            // Escape, paging and quit bound to the visible conversation.
+            window.focus(&self.focus, cx);
             self.follow_reply(sent.text.clone(), cx);
         }
         let reconnect = submission.is_none() && std::mem::take(&mut self.reconnect);
@@ -1048,7 +1136,7 @@ impl Workbench {
                         .map(|_| std::mem::take(&mut desk.messages));
                     let result = match &submission {
                         None if reconnect => desk.reconnect(),
-                        None => desk.refresh(),
+                        None => desk.poll_workspace(),
                         Some(Submission {
                             source: Source::Slots(ids),
                             text,
@@ -1091,7 +1179,12 @@ impl Workbench {
                 .await;
             let _ = this.update_in(cx, |app, window, cx| {
                 let changed = matches!(result, Ok(true));
-                let reading_earlier = app.live.take().is_some()
+                let live = app.live.take();
+                if live.as_ref().is_some_and(|reply| reply.quit_when_done) {
+                    cx.quit();
+                    return;
+                }
+                let reading_earlier = live.is_some()
                     && app.history.max_offset().y + app.history.offset().y > gpui_kit::px(12.);
                 let mut destination = None;
                 let refresh = submission.is_none();
@@ -1099,12 +1192,26 @@ impl Workbench {
                 if let Some(sent) = submission {
                     app.sending = false;
                     app.error = result.err().map(|e| format!("{e:#}"));
-                    if sent.source == Source::Chat
-                        && changed
-                        && app.input.read(cx).value().as_str() == sent.text
+                    let interrupted = live.is_some()
+                        && desk.retry_prompt().as_deref() == Some(sent.text.trim())
+                        && desk.messages != app.shown.messages;
+                    if interrupted {
+                        // The persisted reply already shows the failure and the
+                        // composer offers recovery. Avoid a second error banner.
+                        app.error = None;
+                    }
+                    if let Some(entered) = &sent.entered
+                        && (changed || interrupted)
+                        && app.input.read(cx).value().as_str() == entered
                     {
                         app.input.update(cx, |s, cx| s.set_value("", window, cx));
                         app.draft = None;
+                    }
+                    if sent.source == Source::Chat || sent.text.starts_with("/agent ") {
+                        app.chat_share = None;
+                    }
+                    if live.is_some() && app.page == Page::Chat {
+                        app.input.update(cx, |s, cx| s.focus(window, cx));
                     }
                     if matches!(sent.source, Source::Form | Source::Slots(_)) && changed {
                         app.form = None;
@@ -1244,6 +1351,15 @@ impl Workbench {
                     || app.shown.conversation_id() != desk.conversation_id()
                 {
                     app.swap_drafts(&desk, window, cx);
+                }
+                if app.shown.agent_name() != desk.agent_name() {
+                    let hint = if desk.agent_name() == "local" {
+                        "记录想法，或用 / 查看命令"
+                    } else {
+                        "输入问题，或用 / 查看命令"
+                    };
+                    app.input
+                        .update(cx, |s, cx| s.set_placeholder(hint, window, cx));
                 }
                 if app.nav.multi
                     && destination == Some(Page::Board)
@@ -1393,6 +1509,11 @@ mod tests {
         changed.focus = Some(Id::from_u128(6));
         assert!(draft.stale(&changed, "  /done"));
         assert!(!draft.stale(&changed, "记录今天的进度"));
+        assert!(!draft.stale(&changed, "/ask 无附件"));
+        assert!(draft.stale(&changed, "/ask --focus 分享"));
+        let mut recipient = DraftContext::new(&desk);
+        recipient.agent = "opencode".to_owned();
+        assert!(recipient.stale(&desk, "/ask 未发送的草稿"));
         changed = desk.clone();
         changed.plan.as_mut().unwrap().proof = "new revision".into();
         assert!(draft.stale(&changed, "/toggle 1"));

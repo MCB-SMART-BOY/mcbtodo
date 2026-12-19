@@ -714,6 +714,7 @@ pub(crate) fn gui(bin_dir: &Path, gui_binary: &Path) -> Result<()> {
             let win = Window::open(peer, gui_binary, &["--chat", "--timezone", "UTC"])?;
             win.paste("/agent writer")?;
             win.key("Return")?;
+            win.title("会话")?;
             win.paste("/ask --focus rewrite")?;
             win.key("Return")?;
             win.title("会话 · 草案")?;

@@ -96,8 +96,33 @@ impl DayPlan {
             status: self.status,
             selected: self.rows.iter().filter(|r| r.selected).count(),
             total: self.rows.len(),
+            first_selected: None,
         }
     }
+
+    /// Project only an already authorised proposal. Omitted rows may have
+    /// left the scope since approval. Never follow a reference for a label.
+    pub fn workspace_summary(&self) -> PlanSummary {
+        let mut summary = self.summary();
+        summary.first_selected = self
+            .rows
+            .iter()
+            .find(|row| row.selected)
+            .map(|row| PlanHint {
+                title: row.title.chars().take(64).collect(),
+                due: match &row.edit {
+                    Edit::Due { date, .. } => *date,
+                    _ => None,
+                },
+            });
+        summary
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct PlanHint {
+    pub title: String,
+    pub due: Option<NaiveDate>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -107,6 +132,8 @@ pub struct PlanSummary {
     pub status: PlanStatus,
     pub selected: usize,
     pub total: usize,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub first_selected: Option<PlanHint>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]

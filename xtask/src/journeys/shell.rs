@@ -58,7 +58,11 @@ fn configure(ws: &Workspace) -> Result<()> {
     let dir = path.parent().context("missing config directory")?;
     fs::create_dir_all(dir)?;
     fs::set_permissions(dir, fs::Permissions::from_mode(0o700))?;
-    let program = std::env::current_exe()?;
+    // A concurrent cargo build can replace target/debug/xtask, leaving
+    // current_exe() with a deleted path. Pin this running fixture's inode.
+    let program = dir.join("shell-fixture");
+    fs::copy("/proc/self/exe", &program)?;
+    fs::set_permissions(&program, fs::Permissions::from_mode(0o700))?;
     let mut profiles = json!({});
     for name in ["reader", "writer", "pause"] {
         profiles[name] =
@@ -82,7 +86,7 @@ fn denied(ws: &Workspace, args: &[&str], reason: &str) -> Result<()> {
     Ok(())
 }
 
-fn account(ws: &Workspace, scope: &str, name: &str) -> Result<(Workspace, Value)> {
+pub(super) fn account(ws: &Workspace, scope: &str, name: &str) -> Result<(Workspace, Value)> {
     let user = cli(ws, &["user", "add", name])?;
     let path = ws.paths.home_dir().join(name);
     let opened = cli(
@@ -151,17 +155,17 @@ pub(super) fn interactive(
     Ok(())
 }
 
-struct Team {
+pub(super) struct Team {
     lead: Workspace,
-    peer: Workspace,
+    pub(super) peer: Workspace,
     parent: String,
-    grant: String,
-    scope: String,
-    item: String,
+    pub(super) grant: String,
+    pub(super) scope: String,
+    pub(super) item: String,
 }
 
 impl Team {
-    fn create(ws: &Workspace) -> Result<Self> {
+    pub(super) fn create(ws: &Workspace) -> Result<Self> {
         let created = cli(ws, &["workspace", "scope", "编辑"])?;
         let scope = text(&created["created"][0])?;
         let item = ws.cli(&["add", ITEM, "--to", scope, "--ids"])?;

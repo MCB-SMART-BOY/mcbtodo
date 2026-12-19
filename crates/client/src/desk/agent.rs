@@ -1,5 +1,14 @@
-//! Explicit, single-turn Scope Shell inputs. Profiles are device-local and
-//! selected per conversation. A provider receives no session and cannot issue commands.
+//! Scope Shell inputs. Native programs own their threads. Only Desk can bind
+//! suggestions to the observed work and ask the resident to publish a draft.
+mod control;
+pub use control::AgentApproval;
+pub(super) use control::Control;
+#[cfg(target_os = "linux")]
+mod codex;
+#[cfg(target_os = "linux")]
+mod native;
+#[cfg(target_os = "linux")]
+mod opencode;
 use super::{Desk, FocusEdit, Message, PlanRequest, Tool, split};
 use anyhow::{Context, Result, ensure};
 use serde::Deserialize;
@@ -41,6 +50,8 @@ struct Profile {
     #[serde(default)]
     args: Vec<String>,
     timeout_ms: Option<u64>,
+    model: Option<String>,
+    endpoint: Option<String>,
 }
 
 #[derive(Deserialize)]
@@ -95,9 +106,9 @@ impl Desk {
     fn profiles(&self) -> Result<BTreeMap<String, Profile>> {
         let paths = self.paths.as_ref().context("请先打开工作区")?;
         let path = paths.config_path().with_file_name(FILE);
-        let Some(data) = paths.read_optional_config_file(&path)? else {
-            return Ok(BTreeMap::new());
-        };
+        let data = paths
+            .read_optional_config_file(&path)?
+            .unwrap_or_else(|| "[agents]".into());
         ensure!(data.len() <= LIMIT, "{FILE} 超过 64 KiB");
         let profiles: Profiles =
             toml::from_str(&data).map_err(|_| anyhow::anyhow!("{FILE} 配置格式无效"))?;
@@ -117,11 +128,24 @@ impl Desk {
             ensure!(
                 profile
                     .timeout_ms
-                    .is_none_or(|ms| (1..=60_000).contains(&ms)),
-                "{name} 的 timeout_ms 需在 1 至 60000 之间"
+                    .is_none_or(|ms| (1..=600_000).contains(&ms)),
+                "{name} 的 timeout_ms 需在 1 至 600000 之间"
             );
         }
-        Ok(profiles.agents)
+        #[cfg(target_os = "linux")]
+        {
+            native::discover(paths, profiles.agents)
+        }
+        #[cfg(not(target_os = "linux"))]
+        {
+            Ok(profiles.agents)
+        }
+    }
+
+    pub fn agent_choices(&self) -> Vec<String> {
+        std::iter::once("local".into())
+            .chain(self.profiles().unwrap_or_default().into_keys())
+            .collect()
     }
 
     pub(super) fn select_agent(&mut self, name: &str) -> Result<()> {
@@ -143,15 +167,19 @@ impl Desk {
                 self.agent_name()
             ));
         } else {
-            let profile = self
-                .profiles()?
-                .remove(name)
-                .context("未配置这个 Agent，请输入 /agent 查看")?;
+            let profile = self.profiles()?.remove(name).context(
+                "未找到程序。请安装到 /usr/bin 或在 shell-agents.toml 配置，再重新选择。",
+            )?;
             self.agent = Some(Adapter {
                 name: name.into(),
                 profile: Arc::new(profile),
             });
-            self.say(format!("本对话已选择 {name} · 主体仍为 {}。/ask 问题 仅发送本条。/ask --focus 问题 还会分享所选工作和日期，可生成共享草稿。", self.user_name()));
+            let memory = if matches!(name, "codex" | "opencode") {
+                "该程序会保留本对话的前文。"
+            } else {
+                ""
+            };
+            self.say(format!("已选择 {name} · 主体 {}。{memory}/ask 提问，/ask --focus 附上工作和日期，可生成草稿。", self.user_name()));
         }
         Ok(())
     }
@@ -199,20 +227,58 @@ impl Desk {
             Ok(())
         };
         check()?;
-        let mut decoder = stream::Decoder::default();
-        let result = adapter.profile.run(&payload, |bytes| {
-            if decoder.feed(bytes)? {
-                if self.user.as_ref().is_some_and(|user| !user.owner) {
-                    check()?;
-                }
-                *self.stream.lock().expect("stream") = Some(decoder.preview(&name));
+        let _turn = self.turn.start()?;
+        let execute = || -> Result<(Response, Vec<Tool>)> {
+            #[cfg(target_os = "linux")]
+            if matches!(name.as_str(), "codex" | "opencode") {
+                return native::run(self, adapter, &payload, focus);
             }
-            Ok(())
-        });
-        *self.stream.lock().expect("stream") = None;
-        result?;
-        check()?;
-        let (Response { message, edits }, tools) = decoder.finish(focus)?;
+            let mut decoder = stream::Decoder::default();
+            adapter.profile.run(
+                &payload,
+                |bytes| {
+                    if decoder.feed(bytes)? {
+                        if self.user.as_ref().is_some_and(|user| !user.owner) {
+                            check()?;
+                        }
+                        *self.stream.lock().expect("stream") = Some(decoder.preview(&name));
+                    }
+                    Ok(())
+                },
+                &self.turn,
+            )?;
+            decoder.finish(focus)
+        };
+        let result = execute();
+        let last = self.stream.lock().expect("stream").take();
+        let (Response { message, edits }, tools) = match result.and_then(|reply| {
+            self.turn.check()?;
+            check()?;
+            Ok(reply)
+        }) {
+            Ok(reply) => reply,
+            Err(error) => {
+                if let Some(mut msg) = last
+                    && self.identity().is_ok()
+                {
+                    for tool in &mut msg.tools {
+                        if tool.status == "pending" {
+                            tool.status = "cancelled".into();
+                        } else if tool.status == "running" {
+                            tool.status = "unknown".into();
+                        }
+                    }
+                    let body = msg
+                        .text
+                        .strip_prefix(&format!("{name} · "))
+                        .unwrap_or(&msg.text);
+                    msg.text = format!("本轮未完成 · {error}\n{body}").trim_end().into();
+                    self.messages.push(msg);
+                }
+                return Err(error);
+            }
+        };
+        drop(_turn);
         let text = if message.trim().is_empty() {
             name.clone()
         } else {
@@ -227,12 +293,7 @@ impl Desk {
                 .collect::<Result<_>>()?;
             let source = format!("agent:{name}");
             let access = self.access.with_input(&source);
-            self.change_as(
-                PlanRequest::Draft { source, edits },
-                access,
-                Some(text),
-                None,
-            )?;
+            self.change_as(PlanRequest::Draft { source, edits }, access, None)?;
         }
         if let Some(reply) = self.messages.last_mut() {
             reply.actor = Some(name);
@@ -244,7 +305,20 @@ impl Desk {
 
 #[cfg(not(target_os = "linux"))]
 impl Profile {
-    fn run(&self, _: &[u8], _: impl FnMut(&[u8]) -> Result<()>) -> Result<()> {
+    fn run(&self, _: &[u8], _: impl FnMut(&[u8]) -> Result<()>, _: &Control) -> Result<()> {
+        anyhow::bail!("本机 Agent 输入目前仅支持 Linux")
+    }
+}
+
+#[cfg(not(target_os = "linux"))]
+impl Desk {
+    pub fn available_models(_: &str) -> Result<Vec<String>> {
+        anyhow::bail!("本机 Agent 输入目前仅支持 Linux")
+    }
+    pub fn local_model(&self, _: &str) -> Option<(String, String)> {
+        None
+    }
+    pub fn set_local_model(&self, _: &str, _: &str, _: &str) -> Result<()> {
         anyhow::bail!("本机 Agent 输入目前仅支持 Linux")
     }
 }

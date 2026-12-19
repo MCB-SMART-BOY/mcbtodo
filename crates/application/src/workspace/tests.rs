@@ -972,6 +972,45 @@ mod scoped_plans {
 
     #[cfg(feature = "meros-graph")]
     #[test]
+    fn plan_list_and_updates_hint_only_at_selected_work() -> Result<()> {
+        let (_dir, mut s) = setup(16)?;
+        let root = s.workspace.head().root;
+        let date = "2026-12-21".parse()?;
+        let due = |id: Id| Edit::Due {
+            target: id.to_string(),
+            revision: None,
+            date: Some(date),
+        };
+        let p = review(&mut s, root, draft(vec![due(A), due(B)]))?;
+        let cursor = s.workspace.head().clone();
+        let mut rows = p.choices();
+        rows[0].selected = false;
+        let revised = review(
+            &mut s,
+            root,
+            PlanRequest::Revise {
+                id: p.id,
+                proof: p.proof,
+                rows,
+            },
+        )?;
+        review(&mut s, root, apply(&revised))?;
+        let delta = s.board_in(Some(root), UTC, Some(date), Some((cursor, date)))?;
+        assert!(!delta.reset);
+        let full = s.board_in(Some(root), UTC, Some(date), None)?;
+        assert_eq!(delta.plans, full.plans);
+        let plans = full.plans.unwrap();
+        assert_eq!(
+            plans[0].first_selected,
+            Some(PlanHint {
+                title: "Review".into(),
+                due: Some(date)
+            })
+        );
+        Ok(())
+    }
+
+    #[test]
     fn moving_a_target_keeps_the_open_plan_readable_and_removes_the_right_row() -> Result<()> {
         let (_dir, mut s) = setup(16)?;
         let root = s.workspace.head().root;
