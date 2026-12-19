@@ -53,6 +53,8 @@ cargo xtask publish-plan
 
 ### v0.3.1
 
+自制源码对应 [`45dad0e`](https://github.com/MCB-SMART-BOY/mcbtodo/commit/45dad0e838d375777a3901528c33c8388d99f5f0)，SHA-256 为 `f34757880cce325b67904d4a7b333c15e62475f2d0fbe4f570bfbbb1fb662f46`。参见[桌面包实测](aur/README.md#v031)。
+
 [0.3.1 发布说明](../docs/release-0.3.md)包含各渠道的安装范围。Arch 桌面版可从应用菜单连接已有 SQLite 工作区，或确认后在空目录建库。升级前停止旧服务并另存完整数据，保留配套 WAL。
 
 ### v0.3.0
