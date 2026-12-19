@@ -4,14 +4,6 @@ use super::*;
 use chrome::control;
 use mcbtodo_client::model::planning::{DayPlan, PlanRow, PlanSummary};
 
-fn tint(status: PlanStatus) -> u32 {
-    match status {
-        PlanStatus::Draft => colors().blue,
-        PlanStatus::Applied => colors().mint,
-        PlanStatus::Undone => colors().muted,
-    }
-}
-
 // Replaying an individual time change may create a new draft when another
 // reservation overlaps it. Only a previously applied plan reverses its diff.
 fn review(status: PlanStatus, replay: Option<bool>) -> (&'static str, &'static str) {
@@ -340,27 +332,19 @@ impl Workbench {
 
     fn review_heading(&self, cx: &mut Context<Self>) -> Div {
         let desk = &self.shown;
-        let mut head = row()
-            .h(px(54.))
-            .px_3()
-            .flex_none()
-            .border_b_1()
-            .border_color(rgb(colors().border))
-            .child(icon(Icon::Plan, colors().blue))
-            .child(
-                title(if self.review_picker {
-                    "共享计划"
-                } else if self.form.is_some() {
-                    "调整草案"
-                } else if desk.confirm {
-                    review_labels(desk).0
-                } else {
-                    "审阅计划"
-                })
-                .text_size(px(15.))
-                .min_w_0()
-                .flex_1(),
-            );
+        let mut head = row().pt_3().px_4().pb_1().flex_none().child(
+            title(if self.review_picker {
+                "共享计划"
+            } else if self.form.is_some() {
+                "调整草案"
+            } else if desk.confirm {
+                review_labels(desk).0
+            } else {
+                "审阅计划"
+            })
+            .min_w_0()
+            .flex_1(),
+        );
         if !desk.confirm
             && desk.plan.is_some()
             && (desk.plans.len() > 1 || self.review_picker)
@@ -410,8 +394,7 @@ impl Workbench {
                 .justify_center()
                 .items_center()
                 .gap_3()
-                .child(icon(Icon::Plan, colors().blue))
-                .child(title("还没有共享计划"))
+                .child(title("还没有共享计划").text_size(px(17.)))
                 .child(caption(if desk.can_draft() {
                     "在日程中多选工作，或在会话中起草改动。"
                 } else {
@@ -440,12 +423,12 @@ impl Workbench {
                 .child(
                     row()
                         .child(title(name).min_w_0().flex_1().text_size(px(15.)))
-                        .child(chip(plan_status(p.status, false), rgb(tint(p.status)))),
+                        .child(caption(plan_status(p.status, false))),
                 )
                 .child(
                     row()
                         .child(caption(detail).min_w_0().flex_1().truncate())
-                        .child(caption(format!("选用 {} / {} 项", p.selected, p.total))),
+                        .child(caption(format!("已选 {} / {} 项", p.selected, p.total))),
                 );
             if current {
                 entry = entry.bg(rgb(colors().select));
@@ -479,18 +462,11 @@ impl Workbench {
                     .flex_1()
                     .text_size(px(16.)),
             )
-            .child(chip(
-                match (p.status, desk.pending_redo()) {
-                    (PlanStatus::Draft, Some(true)) => "待重做",
-                    (PlanStatus::Draft, Some(false)) => "待撤销",
-                    _ => plan_status(p.status, desk.confirm),
-                },
-                rgb(if desk.confirm {
-                    colors().amber
-                } else {
-                    tint(p.status)
-                }),
-            ));
+            .child(caption(match (p.status, desk.pending_redo()) {
+                (PlanStatus::Draft, Some(true)) => "待重做",
+                (PlanStatus::Draft, Some(false)) => "待撤销",
+                _ => plan_status(p.status, desk.confirm),
+            }));
         if self.plan_available() && !desk.confirm && desk.plans.len() > 1 {
             for (step, symbol, tip) in [
                 (-1, Icon::Left, "上一份计划  ["),
@@ -515,7 +491,7 @@ impl Workbench {
         }
         let label = match (p.status, desk.confirm) {
             (PlanStatus::Draft, false) if !desk.can_decide() => "草案只读",
-            (PlanStatus::Draft, false) => "勾选与调整会同步到共享草案",
+            (PlanStatus::Draft, false) => "选择和调整会同步到共享草案",
             (PlanStatus::Draft, true) => "确认后整批生效",
             (PlanStatus::Applied, false) => "已提交的改动",
             (PlanStatus::Applied, true) => "确认后整批恢复原值",
@@ -525,13 +501,16 @@ impl Workbench {
             .flex_none()
             .gap_1()
             .px_4()
-            .py_3()
+            .pt_1()
+            .pb_3()
+            .border_b_1()
+            .border_color(rgb(colors().border))
             .child(line)
             .child(
                 row()
-                    .child(caption(label).min_w_0().flex_1().truncate())
+                    .child(caption(label).min_w_0().flex_1())
                     .child(caption(format!(
-                        "选用 {} / {} 项",
+                        "已选 {} / {} 项",
                         summary.selected, summary.total
                     ))),
             )
@@ -569,10 +548,8 @@ impl Workbench {
             colors().muted
         } else if overlaps && (p.status == PlanStatus::Draft || reverse) {
             colors().amber
-        } else if reverse || p.status == PlanStatus::Undone {
-            colors().sky
         } else {
-            colors().mint
+            colors().text
         };
         let mut head = row().flex_none().gap_1p5();
         if editable {
@@ -638,14 +615,7 @@ impl Workbench {
                     observed.apply(app, Intent::Inspect(id), w, cx)
                 }));
         }
-        head = head.child(name).child(chip(
-            operation(&r.edit, reverse),
-            rgb(if r.selected {
-                colors().sky
-            } else {
-                colors().muted
-            }),
-        ));
+        head = head.child(name).child(caption(operation(&r.edit, reverse)));
         if editable && editable_field(&r.edit).is_some() {
             let observed = Observed::new(desk, p);
             let mut edit = control(format!("adjust-{i}"))
@@ -769,7 +739,7 @@ impl Workbench {
 
         Some(panel)
     }
-    fn decision_bar(&self, p: &DayPlan, width: f32, cx: &mut Context<Self>) -> Div {
+    fn decision_bar(&self, p: &DayPlan, cx: &mut Context<Self>) -> Div {
         let desk = &self.shown;
         let undo = p.status == PlanStatus::Applied;
         let mut bar = row()
@@ -794,15 +764,17 @@ impl Workbench {
                 (_, Some(false)) => "取消撤销",
                 _ => "返回调整",
             };
-            let mut label = review_labels(desk).1;
-            if p.conflicts.is_empty() && width >= 396. {
-                label.push_str("   Ctrl+Enter");
-            }
+            let label = review_labels(desk).1;
             bar = bar
                 .child(plan_action(desk, p, back, "/cancel", cx))
                 .child(div().flex_1());
             if desk.can_decide() && p.issues.is_empty() {
-                return bar.child(primary(plan_action(desk, p, &label, "/confirm", cx)));
+                return bar.child(
+                    primary(plan_action(desk, p, &label, "/confirm", cx)).tooltip(|w, cx| {
+                        gpui_kit::component::tooltip::Tooltip::new("确认本批改动    Ctrl Enter")
+                            .build(w, cx)
+                    }),
+                );
             }
             return bar.child(caption("计划或权限变化，请重新核对。"));
         }
@@ -829,11 +801,12 @@ impl Workbench {
                 .text_color(rgb(colors().amber)),
             );
         }
-        let mut label = if undo { "预览撤回" } else { "核对差异" }.to_owned();
-        if width >= 384. {
-            label.push_str("   Enter");
-        }
-        bar.child(primary(plan_action(desk, p, &label, "/review", cx)))
+        let label = if undo { "预览撤回" } else { "核对差异" };
+        bar.child(
+            primary(plan_action(desk, p, label, "/review", cx)).tooltip(|w, cx| {
+                gpui_kit::component::tooltip::Tooltip::new("查看整批改动    Enter").build(w, cx)
+            }),
+        )
     }
 
     pub(in crate::desk) fn review_panel(
@@ -847,6 +820,7 @@ impl Workbench {
             .flex_none()
             .w(px(width))
             .overflow_hidden()
+            .pb(px(44.))
             .border_l_1()
             .border_color(rgb(colors().border))
             .bg(rgb(colors().panel))
@@ -930,7 +904,7 @@ impl Workbench {
         panel
             .child(rows)
             .children(self.feedback())
-            .child(self.decision_bar(p, width, cx))
+            .child(self.decision_bar(p, cx))
     }
 }
 

@@ -205,6 +205,7 @@ impl Workbench {
                     // by Desk, but never another Scope's filter or selection.
                     self.nav = Navigation {
                         mode: self.nav.mode,
+                        hide_details: self.nav.hide_details,
                         detail_width: self.nav.detail_width,
                         weekly_load: self.nav.weekly_load,
                         ..Default::default()
@@ -221,6 +222,7 @@ impl Workbench {
             return;
         }
         if self.shown.view.date != desk.view.date && !retain {
+            self.nav.day_scroll = ScrollHandle::new();
             self.nav.reset_focus(desk);
             return;
         }

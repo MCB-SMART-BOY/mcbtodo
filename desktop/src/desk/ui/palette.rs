@@ -204,7 +204,7 @@ impl Workbench {
     // moving the selection. Recheck these same predicates when dispatching.
     pub(super) fn enabled_for(&self, t: Task, target: Option<&Row>) -> bool {
         use Task::*;
-        if self.sending || self.form.is_some() || self.nav.shift.is_some() {
+        if self.sending || self.form.is_some() || self.nav.shift.is_some() || self.room.editing() {
             return false;
         }
         if self.offline.is_some() {
@@ -212,7 +212,7 @@ impl Workbench {
         }
         let board = self.page == Page::Board;
         let write = self.shown.can_write_work();
-        let single = board
+        let single = (board || self.page == Page::Scopes && self.room.is_journal())
             && !self.nav.multi
             && self.nav.calendar_details == navigation::CalendarDetails::Work;
         match t {

@@ -284,7 +284,7 @@ impl Workbench {
     pub(super) fn graph(&self, width: f32, cx: &mut Context<Self>) -> Div {
         let rows = &self.shown.view.rows;
         let Some(focus) = self.selected() else {
-            return column()
+            let empty = column()
                 .flex_1()
                 .justify_center()
                 .items_center()
@@ -292,6 +292,10 @@ impl Workbench {
                 .child(icon(Icon::Graph, colors().muted))
                 .child(title("尚未选择工作项"))
                 .child(caption("请在工作项列表中选择一项，查看前置和后续。"));
+            return column()
+                .flex_1()
+                .child(self.toolbar(width, None, cx))
+                .child(empty);
         };
         let selected = focus.item.id;
         let layers = layers(rows, focus, width, false);
@@ -318,14 +322,10 @@ impl Workbench {
             "没有前置工作".into()
         };
         let mut info = row()
-            .h(px(50.))
-            .px_5()
+            .h(px(34.))
+            .px_6()
             .gap_3()
             .flex_none()
-            .bg(rgb(colors().panel))
-            .border_t_1()
-            .border_b_1()
-            .border_color(rgb(colors().border))
             .child(caption(if layout.vertical {
                 "前置  ↓  后续"
             } else {
@@ -349,17 +349,7 @@ impl Workbench {
                 "{blocked} 项受阻     ·     {unscheduled} 项未排期"
             )));
         }
-        if width >= 570. {
-            info = info.child(frame.controls(cx));
-        } else {
-            info = column().flex_none().child(info).child(
-                row()
-                    .justify_center()
-                    .h(px(38.))
-                    .bg(rgb(colors().panel))
-                    .child(frame.controls(cx)),
-            );
-        }
+        let multiple = timeline.len() > 1;
         let mut cards = div()
             .relative()
             .flex_none()
@@ -496,26 +486,26 @@ impl Workbench {
             cards = cards.child(card);
         }
         let plane = frame.viewport(self, cards, cx);
-        column()
+        let surface = column()
             .flex_1()
             .overflow_hidden()
+            .child(self.toolbar(width, Some(frame), cx))
             .child(info)
-            .child(plane)
-            .child(
-                column()
-                    .flex_none()
-                    .px_5()
-                    .py_3()
-                    .gap_2()
-                    .border_t_1()
-                    .border_color(rgb(colors().border))
-                    .bg(rgb(colors().panel))
-                    .child(
-                        caption("计划顺序 · 拖动平移 · Ctrl + 滚轮缩放")
-                            .font_weight(FontWeight::SEMIBOLD),
-                    )
-                    .child(strip),
-            )
+            .child(plane);
+        if !multiple {
+            return surface;
+        }
+        surface.child(
+            column()
+                .flex_none()
+                .px(px(50.))
+                .py_2()
+                .gap_1()
+                .border_t_1()
+                .border_color(rgb(colors().rule))
+                .child(caption("计划顺序"))
+                .child(strip),
+        )
     }
 }
 

@@ -335,9 +335,8 @@ impl Workbench {
     }
 
     pub(super) fn calendar_inspector(&self, width: f32, cx: &mut Context<Self>) -> Option<Div> {
-        if !matches!(self.nav.mode, Mode::Week | Mode::Month)
-            && !(self.nav.mode == Mode::Day
-                && matches!(self.nav.calendar_details, CalendarDetails::Project(_)))
+        if !matches!(self.nav.mode, Mode::Day | Mode::Week | Mode::Month)
+            || self.page == Page::Scopes
         {
             return None;
         }
@@ -397,12 +396,7 @@ impl Workbench {
                         .child(icon(Icon::Left, colors().blue))
                         .child("当日安排")
                         .on_click(cx.listener(|app, _, w, cx| {
-                            let panel = if app.nav.mode == Mode::Day {
-                                CalendarDetails::Work
-                            } else {
-                                CalendarDetails::Date
-                            };
-                            app.show_calendar_details(panel, w, cx)
+                            app.show_calendar_details(CalendarDetails::Date, w, cx)
                         })),
                 );
         } else {
@@ -422,8 +416,9 @@ impl Workbench {
                     "{} 项    ·    已安排 {}",
                     rows.len(),
                     minutes(total)
-                )))
-                .child(
+                )));
+            if self.nav.mode != Mode::Day {
+                content = content.child(
                     row().child(
                         control("open-day")
                             .bg(rgb(colors().card))
@@ -432,6 +427,29 @@ impl Workbench {
                             .on_click(cx.listener(move |app, _, w, cx| app.go_day(date, w, cx))),
                     ),
                 );
+            }
+        }
+        if project.is_none()
+            && projects
+                .iter()
+                .any(|s| s.project.is_some_and(|p| p.on(date)))
+        {
+            content = content.child(caption("当日项目").mt_3());
+            for s in projects
+                .iter()
+                .filter(|s| s.project.is_some_and(|p| p.on(date)))
+            {
+                let id = s.id;
+                content = content.child(
+                    control(format!("today-plan-{id}"))
+                        .child(icon(Icon::Calendar, scope_color(desk, id).0))
+                        .child(div().flex_1().truncate().child(s.name.clone()))
+                        .child(icon(Icon::Right, colors().muted))
+                        .on_click(cx.listener(move |app, _, w, cx| {
+                            app.show_calendar_details(CalendarDetails::Project(id), w, cx)
+                        })),
+                );
+            }
         }
         content = content.child(div().h(px(1.)).flex_none().bg(rgb(colors().border)).my_2());
         if rows.is_empty() {
@@ -477,23 +495,6 @@ impl Workbench {
                 line = line.bg(rgb(colors().select));
             }
             content = content.child(line);
-        }
-        if project.is_none() {
-            for s in projects
-                .iter()
-                .filter(|s| s.project.is_some_and(|p| p.on(date)))
-            {
-                let id = s.id;
-                content = content.child(
-                    control(format!("today-plan-{id}"))
-                        .child(icon(Icon::Calendar, scope_color(desk, id).0))
-                        .child(div().flex_1().truncate().child(s.name.clone()))
-                        .child(icon(Icon::Right, colors().muted))
-                        .on_click(cx.listener(move |app, _, w, cx| {
-                            app.show_calendar_details(CalendarDetails::Project(id), w, cx)
-                        })),
-                );
-            }
         }
         Some(
             inspect::inspector_panel(
@@ -651,71 +652,89 @@ impl Workbench {
             self.nav.calendar_details == CalendarDetails::Work && Some(r.item.id) == desk.focus;
         let complete = !r.item.status.is_active();
         let (accent, fill) = if complete {
-            (colors().mint, colors().green_fill)
+            (colors().muted, colors().panel)
         } else if !r.ready {
             (colors().amber, colors().amber_fill)
         } else {
-            scope_color(desk, r.item.home)
-        };
-        let label = if complete {
-            format!("✓ {}", r.item.title)
-        } else {
-            r.item.title.clone()
+            (colors().blue, colors().blue_fill)
         };
         let height = ((e.visual_end() - e.start) as f32 * HOUR / 60. - 2.).max(17.);
-        let ink = if complete {
-            colors().muted
-        } else if focus {
-            colors().text
-        } else {
-            accent
-        };
-        let mut text = div()
-            .truncate()
-            .font_weight(FontWeight::SEMIBOLD)
-            .child(label);
-        if complete {
-            text = text.line_through();
-        }
+        let day = self.nav.mode == Mode::Day;
+        let wide = day && width >= 300.;
         let mut card = self
             .event_button(r, date, "week-event", cx)
             .size_full()
-            .px(px(if width < 65. { 1. } else { 4. }))
-            .rounded_sm()
-            .bg(rgb(if focus { colors().select } else { fill }))
-            .border_l_2()
-            .border_color(rgb(if focus { colors().blue } else { accent }))
-            .text_size(px(if width < 75. { 12. } else { 13. }))
-            .line_height(px(16.))
-            .text_color(rgb(ink))
-            .hover(|s| s.bg(rgb(colors().select)))
-            .child(text);
-        if focus {
-            card = card.border_1().border_l_2();
-        }
-        if height >= 34. && width >= 42. {
-            let hours = if width < 92. {
-                hhmm(e.start)
+            .px(px(if wide {
+                9.
+            } else if width < 65. {
+                1.
             } else {
-                format!("{}–{}", hhmm(e.start), hhmm(e.end))
-            };
-            card = card.child(mono(hours).text_size(px(11.)).text_color(rgb(accent)));
+                4.
+            }))
+            .rounded_md()
+            .bg(rgb(if focus && !complete {
+                colors().select
+            } else {
+                fill
+            }))
+            .border_l_2()
+            .border_color(rgb(accent))
+            .text_size(px(if wide {
+                14.
+            } else if width < 75. {
+                12.
+            } else {
+                13.
+            }))
+            .line_height(px(if wide { 19. } else { 16. }))
+            .text_color(rgb(accent))
+            .hover(|s| s.bg(rgb(colors().select)));
+        let mut text = div().truncate().child(r.item.title.clone());
+        if complete {
+            text = text.line_through();
         }
-        if height >= 52. && width >= 76. && !complete {
-            card = card.child(
-                caption(if !r.ready {
-                    "等待前置".into()
-                } else {
-                    agenda::scope_name(desk, r.item.home)
-                })
-                .text_size(px(11.))
-                .truncate()
-                .text_color(rgb(if r.ready {
-                    colors().muted
-                } else {
-                    colors().amber
-                })),
+        if wide {
+            let mut line = row().h_full().min_w_0().gap_2();
+            if height >= 28. {
+                line = line.child(self.calendar_check(r, cx))
+            }
+            line = line.child(text.min_w_0().flex_1()).child(
+                caption(format!("{} – {}", hhmm(e.start), hhmm(e.end))).text_color(rgb(accent)),
             );
+            if !r.ready && !complete && width > 485. {
+                line = line.child(caption("等待前置").text_color(rgb(colors().amber)))
+            }
+            if r.overdue && width > 536. {
+                line = line.child(caption("已逾期").text_color(rgb(colors().red)))
+            }
+            card = card.child(line);
+        } else {
+            card = card.child(text);
+            if height >= 34. && width >= 42. {
+                let times = if width < 92. {
+                    hhmm(e.start)
+                } else {
+                    format!("{}–{}", hhmm(e.start), hhmm(e.end))
+                };
+                card = card.child(mono(times).text_size(px(11.)).text_color(rgb(accent)));
+            }
+            if height >= 52. && width >= 76. && !complete && (!r.ready || r.item.home != desk.scope)
+            {
+                card = card.child(
+                    caption(if !r.ready {
+                        "等待前置".into()
+                    } else {
+                        agenda::scope_name(desk, r.item.home)
+                    })
+                    .text_size(px(11.))
+                    .truncate()
+                    .text_color(rgb(if r.ready {
+                        colors().muted
+                    } else {
+                        colors().amber
+                    })),
+                );
+            }
         }
         div()
             .absolute()

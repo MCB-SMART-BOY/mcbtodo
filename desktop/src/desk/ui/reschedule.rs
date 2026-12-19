@@ -193,9 +193,9 @@ impl Workbench {
         } else if delta == 0 {
             "请选择其他日期。"
         } else if narrow {
-            "保存草稿后核对冲突，尚不改动日程。"
+            "先保存草稿，确认后再移动。"
         } else {
-            "按首项日期整体移动。保留原时刻、时长及截止日，保存草稿后核对冲突。"
+            "按第一项的日期整体移动，保留时刻、时长和截止日。确认后生效。"
         };
         let mut foot = row().flex_none().justify_end().child(
             control("keep-dates")
@@ -207,7 +207,7 @@ impl Workbench {
                 control("draft-dates")
                     .bg(rgb(colors().blue))
                     .text_color(rgb(colors().bg))
-                    .child("保存草稿  Enter")
+                    .child("保存草稿")
                     .on_click(cx.listener(|app, _, w, cx| app.draft_shift(w, cx))),
             );
         }

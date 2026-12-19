@@ -161,7 +161,7 @@ impl Workbench {
         )
         .detach();
         window.focus(&self.focus, cx);
-        self.conversations_open = false;
+        self.chat_panels.drawer = None;
         self.chat_rename = None;
         self.chat_model = Some(ModelSettings {
             providers,
@@ -347,21 +347,12 @@ impl Workbench {
             .px_4()
             .h(px(if short { 46. } else { 57. }))
             .flex_none()
-            .border_b_1()
-            .border_color(rgb(colors().border))
             .child(title("连接 Agent").flex_1())
             .child(
                 control("refresh-connections")
                     .child(icon(Icon::Redo, colors().sky))
                     .child("重新检测")
                     .on_click(cx.listener(move |app, _, w, cx| app.configure_model(name, w, cx))),
-            )
-            .child(
-                control("close-connections")
-                    .child(icon(Icon::Close, colors().muted))
-                    .on_click(cx.listener(|app, _, w, cx| {
-                        app.dismiss_chat_controls(w, cx);
-                    })),
             );
         let mut content = column()
             .id(format!("models-{name}"))
@@ -385,18 +376,18 @@ impl Workbench {
                     .px_3()
                     .py(px(if short { 6. } else { 12. }))
                     .rounded_lg()
-                    .border_1()
-                    .border_color(rgb(if selected {
-                        colors().blue
-                    } else {
-                        colors().border
-                    }))
                     .bg(rgb(if selected {
                         colors().select
                     } else {
-                        colors().bg
+                        colors().panel
                     }))
-                    .hover(|s| s.border_color(rgb(colors().sky)))
+                    .hover(move |s| {
+                        s.bg(rgb(if selected {
+                            colors().select
+                        } else {
+                            colors().hover
+                        }))
+                    })
                     .child(
                         row()
                             .child(title(agent_label(name)).text_size(px(16.)).flex_1())
@@ -596,15 +587,7 @@ impl Workbench {
             row()
                 .flex_none()
                 .h(px(57.))
-                .border_b_1()
-                .border_color(rgb(colors().rule))
-                .child(icon(Icon::Chat, colors().blue))
-                .child(title(title_text).text_size(px(16.)).flex_1())
-                .child(
-                    caption(scope_caption(desk, desk.scope))
-                        .truncate()
-                        .flex_shrink(1.),
-                ),
+                .child(title(title_text).text_size(px(21.)).flex_1()),
         );
         if desk.messages.is_empty() {
             let selected = agent_label(settings.providers[settings.selected].name);
@@ -621,16 +604,6 @@ impl Workbench {
                     .items_center()
                     .justify_center()
                     .gap_3()
-                    .child(
-                        div()
-                            .size(px(46.))
-                            .flex()
-                            .justify_center()
-                            .items_center()
-                            .rounded_full()
-                            .bg(rgb(colors().select))
-                            .child(icon(Icon::Chat, colors().sky)),
-                    )
                     .child(title(heading).text_size(px(22.)))
                     .child(
                         caption(if self.chat_share.is_some() {

@@ -134,6 +134,18 @@ impl Workbench {
                         None if reconnect => desk.reconnect(),
                         None => desk.poll_workspace(),
                         Some(Submission {
+                            source: Source::Home,
+                            ..
+                        }) => {
+                            let mut home = desk.clone();
+                            home.enter_scope(home.view.cursor.root)
+                                .and_then(|()| home.set_day(None))
+                                .map(|()| {
+                                    desk = home;
+                                    true
+                                })
+                        }
+                        Some(Submission {
                             source: Source::Slots(ids),
                             text,
                             ..
@@ -248,6 +260,26 @@ impl Workbench {
                         } else {
                             let before = app.location();
                             destination = app.after_submit(&sent, &desk);
+                            app.recent_edit = app
+                                .notice
+                                .clone()
+                                .filter(|_| {
+                                    desk.view.cursor != app.shown.view.cursor
+                                        && matches!(
+                                            sent.text.split_whitespace().next(),
+                                            Some(
+                                                "/quick"
+                                                    | "/add"
+                                                    | "/done"
+                                                    | "/undo"
+                                                    | "/redo"
+                                                    | "/confirm"
+                                            )
+                                        )
+                                })
+                                .map(|text| {
+                                    (text, desk.view.cursor.seq, std::time::Instant::now())
+                                });
                             // Keep the previous journal page intact until the
                             // selected date has been accepted by the resident.
                             if app.page == Page::Scopes && app.room.is_journal() {
@@ -256,6 +288,7 @@ impl Workbench {
                                 } else if sent.source == Source::Switch(Page::Board)
                                     && sent.text.starts_with("/day ")
                                 {
+                                    app.nav.weekly_load = false;
                                     app.notice = app.nav.switch_view(Mode::Day, &mut desk);
                                 }
                             }

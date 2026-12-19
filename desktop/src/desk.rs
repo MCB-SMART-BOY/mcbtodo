@@ -139,6 +139,7 @@ struct Submission {
 
 #[derive(PartialEq)]
 enum Source {
+    Home,
     Travel(bool, Box<travel::Location>),
     OpenPlan(Id),
     Switch(Page),
@@ -288,6 +289,7 @@ struct DraftContext {
     date: chrono::NaiveDate,
     seq: u64,
     agent: String,
+    drafting: bool,
     plan: Option<(Id, String)>,
 }
 
@@ -299,6 +301,7 @@ impl DraftContext {
             date: desk.view.date,
             seq: desk.view.cursor.seq,
             agent: desk.agent_name().into(),
+            drafting: desk.drafting(),
             plan: desk.plan.as_ref().map(|p| (p.id, p.proof.clone())),
         }
     }
@@ -334,10 +337,12 @@ pub struct Workbench {
     field: Entity<InputState>,
     end: Entity<InputState>,
     notice: Option<String>,
+    recent_edit: Option<(String, u64, std::time::Instant)>,
     draft: Option<DraftContext>,
     input: Entity<TextareaState>,
     history: ScrollHandle,
-    conversations_open: bool,
+    chat_panels: ui::ChatPanels,
+    panels: layout::Panels,
     chat_details: bool,
     chat_share: Option<(Id, DraftContext)>,
     chat_rename: Option<Entity<InputState>>,
@@ -358,7 +363,10 @@ impl Workbench {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Self {
-        let mut nav = Navigation::default();
+        let mut nav = Navigation {
+            hide_details: true,
+            ..Default::default()
+        };
         if opening.review {
             nav.mode = Mode::Items;
             nav.filter = Filter::Review;
@@ -455,7 +463,19 @@ impl Workbench {
             loop {
                 cx.background_executor().timer(Duration::from_secs(1)).await;
                 if this
-                    .update_in(cx, |app, window, cx| app.request(None, window, cx))
+                    .update_in(cx, |app, window, cx| {
+                        if let Some((label, seq, at)) = &app.recent_edit
+                            && (at.elapsed() >= Duration::from_secs(6)
+                                || *seq != app.shown.view.cursor.seq)
+                        {
+                            if app.notice.as_ref() == Some(label) {
+                                app.notice = None;
+                                cx.notify();
+                            }
+                            app.recent_edit = None;
+                        }
+                        app.request(None, window, cx)
+                    })
                     .is_err()
                 {
                     break;
@@ -495,10 +515,12 @@ impl Workbench {
             completing: None,
             form: None,
             notice: None,
+            recent_edit: None,
             draft: None,
             input,
             history,
-            conversations_open: false,
+            chat_panels: Default::default(),
+            panels: Default::default(),
             chat_details: false,
             chat_share: None,
             chat_rename: None,
@@ -550,6 +572,7 @@ impl Workbench {
             cx.notify();
             return;
         }
+        self.panels.drawer = false;
         self.completing = None;
         if self.page == Page::Chat {
             self.dismiss_chat_controls(window, cx);
@@ -561,7 +584,6 @@ impl Workbench {
         if matches!(page, Page::Board | Page::Review) && self.nav.mode == Mode::Canvas {
             self.refresh_room(window, cx);
         }
-        self.conversations_open = false;
         self.nav.finding = false;
         if page == Page::Chat {
             self.input.update(cx, |s, cx| s.focus(window, cx));
@@ -637,7 +659,6 @@ impl Workbench {
             }
         });
         self.draft = draft;
-        self.conversations_open = false;
         self.history.scroll_to_bottom();
         if next.scope == self.shown.scope {
             return;
@@ -654,6 +675,11 @@ impl Workbench {
         }
         let saved = self.unsent.remove(&next.scope).unwrap_or_default();
         self.form = saved.form;
+        self.panels.fold_form = false;
+        self.panels.journal_work = None;
+        if let Some(i) = next.scopes.iter().position(|s| s.id == next.scope) {
+            self.panels.tree.scroll_to_item(i, ScrollStrategy::Nearest);
+        }
         if let Some(form) = &self.form
             && !form.slots.is_empty()
         {
@@ -787,6 +813,9 @@ mod tests {
         });
         let draft = DraftContext::new(&desk);
         assert!(!draft.stale(&desk, "/done"));
+        let mut other_mode = DraftContext::new(&desk);
+        other_mode.drafting = !desk.drafting();
+        assert!(other_mode.stale(&desk, "/time 10:00 11:00"));
         let mut changed = desk.clone();
         changed.focus = Some(Id::from_u128(6));
         assert!(draft.stale(&changed, "  /done"));

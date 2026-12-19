@@ -110,6 +110,11 @@ impl Workbench {
     }
 
     pub(super) fn after_submit(&mut self, sent: &Submission, desk: &Desk) -> Option<Page> {
+        if sent.source == Source::Home {
+            self.room.show_home();
+            self.panels.journal_work = None;
+            return Some(Page::Scopes);
+        }
         if matches!(sent.source, Source::Slots(_) | Source::Shift(..)) {
             self.nav.clear_marks();
             self.notice = Some("请核对顺序与时间，可逐项调整或取消选择。".into());
@@ -126,7 +131,7 @@ impl Workbench {
             .last()
             .filter(|m| !m.user)
             .map(|m| m.text.clone());
-        if !matches!(self.page, Page::Board | Page::Review)
+        if !matches!(self.page, Page::Board | Page::Review | Page::Scopes)
             && !matches!(sent.text.as_str(), "/undo" | "/redo")
         {
             return None;
@@ -138,7 +143,15 @@ impl Workbench {
                 self.nav.filter = Filter::All;
                 self.nav.query.clear();
                 self.nav.hide_details = false;
-                self.notice = Some("已创建，可以拖到时间轴或点「安排时间」。".into());
+                self.notice = Some(
+                    if self.page == Page::Scopes {
+                        self.panels.journal_work = desk.focus;
+                        "已创建，可以在详情里安排时间。"
+                    } else {
+                        "已创建，可以拖到时间轴或点「安排时间」。"
+                    }
+                    .into(),
+                );
             }
             "/done" => {
                 if let Some(title) = self.shown.focus_title() {
@@ -234,13 +247,11 @@ impl Workbench {
                 return Some(Page::Review);
             }
             "/quick" | "/undo" if desk.confirm => {
-                self.notice = Some(
-                    if desk.plan.as_ref().is_some_and(|p| !p.conflicts.is_empty()) {
-                        "时间有冲突，请核对差异或调整时段。".into()
-                    } else {
-                        "请核对撤销后的变化。".into()
-                    },
-                );
+                self.notice = desk
+                    .plan
+                    .as_ref()
+                    .is_none_or(|p| p.conflicts.is_empty())
+                    .then(|| "请核对撤销后的变化。".into());
                 return Some(Page::Review);
             }
             "/quick"

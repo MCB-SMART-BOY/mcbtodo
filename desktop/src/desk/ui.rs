@@ -5,7 +5,7 @@ pub(super) mod canvas;
 mod editor;
 pub(super) use mcbtodo_client::desk::place_block;
 mod chat;
-pub(super) use chat::ModelSettings;
+pub(super) use chat::{ChatPanels, ModelSettings};
 mod palette;
 mod plans;
 pub(super) use palette::Palette;
@@ -16,6 +16,7 @@ mod icons;
 mod inspect;
 mod reschedule;
 pub(super) mod scopes;
+mod shell;
 use super::*;
 use crate::components::*;
 use chrono::Datelike;
@@ -83,7 +84,16 @@ fn conflict_label(msg: &str, desk: &Desk) -> String {
             .iter()
             .any(|r| r.item.id == id && r.item.title == name)
     {
-        label = format!("「{name}」  #{short}   {slot}", short = &key[..8]);
+        label = if desk
+            .view
+            .rows
+            .iter()
+            .any(|r| r.item.id != id && r.item.title == name)
+        {
+            format!("「{name}」  #{short}   {slot}", short = &key[..8])
+        } else {
+            format!("「{name}」  {slot}")
+        };
     }
     format!("「{}」与 {label}", row.item.title)
 }
@@ -199,44 +209,18 @@ impl Render for Workbench {
         }
         let width = window.viewport_size().width.to_f64() as f32;
         let height = window.viewport_size().height.to_f64() as f32;
-        self.fit_sets(width);
-        let mut body = column().flex_1().overflow_hidden();
-
-        if self.offline.is_some() {
-            body = body.child(
-                row()
-                    .flex_wrap()
-                    .child(caption("连接已中断，保留上次内容和未发送的输入。"))
-                    .child(
-                        button("reconnect", "重新连接  F5")
-                            .on_click(cx.listener(|app, _, w, cx| app.reconnect(w, cx))),
-                    ),
-            );
-        }
-        if self.page == Page::Chat {
-            body = body.child(self.dialogue(width, height, cx));
-        } else if self.page == Page::Scopes {
-            body = body.child(self.scopes(width, height, cx));
-            if let Some(note) = self.feedback() {
-                body = body.child(note);
-            }
-        } else {
-            body = body.child(self.workspace(width, (height - 60.).max(160.), window, cx));
-            if self.page == Page::Board
-                && (self.error.is_some() || self.offline.is_some())
-                && let Some(note) = self.feedback()
-            {
-                body = body.child(note);
-            }
-        }
+        let body = self.surface(width, height, window, cx);
         let mut root = window_content()
+            .relative()
             .key_context(if self.scope_picker {
                 "DailyScopePicker"
             } else if self.palette.is_some() {
                 "DailyPalette"
             } else if self.nav.shift.is_some() {
                 "DailyReschedule"
-            } else if self.page == Page::Scopes {
+            } else if self.page == Page::Scopes
+                && self.form.as_ref().is_none_or(|f| f.page != self.page)
+            {
                 if self.room.editing() {
                     "DailyScopeEditor"
                 } else {
@@ -364,7 +348,9 @@ impl Render for Workbench {
                         return;
                     }
                     if app.page == Page::Scopes {
-                        app.scope_key(key, w, cx);
+                        if !app.change_view_key(key, w, cx) {
+                            app.scope_key(key, w, cx);
+                        }
                         return;
                     }
                 }
@@ -548,13 +534,23 @@ impl Render for Workbench {
                 if cx.stop_active_drag(w) {
                     return;
                 }
-                if matches!(app.page, Page::Board | Page::Review) && app.form.is_some() {
+                if app.panels.drawer {
+                    app.panels.drawer = false;
+                    cx.notify();
+                } else if app.form.as_ref().is_some_and(|form| form.page == app.page) {
                     app.cancel_form(w, cx);
+                } else if app.page == Page::Chat
+                    && let Some(left) = app.chat_drawer(w)
+                {
+                    app.toggle_chat_panel(left, w, cx);
                 } else if app.page == Page::Chat && app.live.is_some() {
                     app.stop_reply(cx);
                 } else if app.page == Page::Chat && app.dismiss_chat_controls(w, cx) {
-                } else if app.page == Page::Chat && app.conversations_open {
-                    app.activate(Page::Chat, w, cx);
+                } else if app.page == Page::Scopes
+                    && !app.room.editing()
+                    && app.panels.journal_work.take().is_some()
+                {
+                    cx.notify();
                 } else if app.page == Page::Scopes && app.dismiss_room(w, cx) {
                 } else if app.page == Page::Review && app.review_picker {
                     app.review_picker = false;
@@ -600,19 +596,9 @@ impl Render for Workbench {
                     app.scroll_history(-1., cx)
                 }
             }))
-            .child(if self.page == Page::Scopes && self.room.editing() {
-                row()
-                    .px_4()
-                    .flex_none()
-                    .h(px(60.))
-                    .child(icon(Icon::Edit, colors().blue))
-                    .child("编辑工作环境")
-                    .child(div().flex_1())
-                    .child(caption("Ctrl ↵ 保存    Esc 取消"))
-            } else {
-                self.header(width, cx)
-            })
+            .child(self.header(width, cx))
             .child(body);
+        root = self.decorate(root, width, cx);
         if self.scope_picker {
             root = root.child(self.scope_menu(width, height, cx));
         }

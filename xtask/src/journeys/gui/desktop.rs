@@ -34,16 +34,16 @@ pub(super) fn run(scratch: &Path, bin_dir: &Path, gui: &Path) -> Result<()> {
         "created a workspace or started a service before consent"
     );
     win.viewport("1360", "860")?;
-    win.click("675", "544")?;
+    win.click("675", "536")?;
     win.title("工作台")?;
     let initial = head()?;
     ensure!(
         initial["seq"] == 0 && ws.paths.socket_path().exists(),
         "expected an empty live workspace"
     );
-    win.click("820", "497")?;
+    win.click("790", "516")?;
     win.paste("准备首次评审")?;
-    win.click("985", "555")?;
+    win.click("958", "573")?;
     win.title("工作台")?;
     let id = ws.cli(&["show", "准备首次评审", "--ids"])?;
     let id = id.trim();
@@ -56,11 +56,16 @@ pub(super) fn run(scratch: &Path, bin_dir: &Path, gui: &Path) -> Result<()> {
 
     // No --date for the desktop command. The isolated session uses TZ=UTC.
     let date = text(&added["date"])?;
-    win.click("1160", "272")?;
+    win.click("1152", "192")?;
     // Presets edit locally. Cancel must not consume a workspace version.
-    win.click("1245", "490")?;
-    win.click("1170", "556")?;
-    win.click("1250", "601")?;
+    win.click("1238", "406")?;
+    win.click("1307", "468")?;
+    // The bottom controls only change the layout. Reopening the editor
+    // restores its local time and duration until the user cancels.
+    for x in ["1338", "22", "22", "1338"] {
+        win.click(x, "840")?;
+    }
+    win.click("1250", "514")?;
     ensure!(
         head()?["seq"] == 1,
         "cancelled a draft but wrote a time block"

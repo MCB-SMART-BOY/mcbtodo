@@ -88,28 +88,20 @@ impl WorkspaceApp {
         let has_graph = self.selected_work().is_some();
         let review = matches!(self.location, Location::Review(_));
         let mut left = row()
-            .h(px(60.))
+            .h(px(HEADER_HEIGHT))
             .flex_none()
-            .px_5()
+            .px_3()
+            .gap_1()
             .bg(rgb(colors().panel))
             .border_b_1()
             .border_color(rgb(colors().border))
             .child(
-                div()
-                    .text_size(px(24.))
-                    .text_color(p.accent.gpui())
-                    .child("✓"),
+                control("home")
+                    .px_1()
+                    .child(brand(self.viewport.width >= px(890.)))
+                    .mr_2()
+                    .on_click(|_, w, cx| w.dispatch_action(Agenda.boxed_clone(), cx)),
             );
-        if self.viewport.width >= px(890.) {
-            left = left.child(
-                mono("mcbtodo")
-                    .text_size(px(20.))
-                    .font_weight(FontWeight::BOLD)
-                    .mr_4(),
-            );
-        } else {
-            left = left.px_2().gap_1();
-        }
         for (tab, active, enabled) in [
             (button("agenda", "日程", Agenda), day, true),
             (button("work", "工作项", Work), work, true),
@@ -131,14 +123,9 @@ impl WorkspaceApp {
             } else {
                 tab
             };
-            let tab = tab
-                .h(px(59.))
-                .rounded_none()
-                .border_b_2()
-                .border_color(rgb(colors().panel))
-                .text_color(p.muted.gpui());
+            let tab = tab.h(px(30.)).rounded_md().text_color(p.muted.gpui());
             left = left.child(if active {
-                tab.border_color(p.accent.gpui())
+                tab.bg(rgb(colors().bg))
                     .text_color(p.accent.gpui())
                     .font_weight(FontWeight::SEMIBOLD)
             } else if !enabled {

@@ -84,6 +84,10 @@ pub(super) fn scheduled(row: &Row, desk: &Desk) -> bool {
     })
 }
 
+pub(super) fn on_day(row: &Row, desk: &Desk) -> bool {
+    scheduled(row, desk) || row.item.due == Some(desk.view.date) || row.overdue || row.unscheduled
+}
+
 impl Navigation {
     pub fn indices(&self, desk: &Desk) -> Vec<usize> {
         let day = desk.view.date;
@@ -95,10 +99,7 @@ impl Navigation {
             .filter(|&i| {
                 let r = &rows[i];
                 if self.mode != Mode::Items {
-                    return scheduled(r, desk)
-                        || r.item.due == Some(day)
-                        || r.overdue
-                        || r.unscheduled;
+                    return on_day(r, desk);
                 }
                 (self.query.is_empty()
                     || r.item.title.to_lowercase().contains(&self.query)
@@ -115,8 +116,10 @@ impl Navigation {
         if self.mode == Mode::Items {
             ids.sort_by_key(|&i| {
                 (
-                    rows[i].item.home,
                     !rows[i].item.status.is_active(),
+                    rows[i].item.home != desk.scope,
+                    rows[i].item.home,
+                    self.item_group(&rows[i]),
                     rows[i].item.block.map(|b| b.start),
                     i,
                 )
@@ -149,11 +152,15 @@ impl Navigation {
         ids
     }
     pub fn scroll_to(&self, desk: &Desk, indices: &[usize], n: usize) {
+        if self.mode == Mode::Day && !self.multi {
+            self.scroll_day_target(desk, indices, n);
+            return;
+        }
         let headers = if self.mode == Mode::Items && !self.multi {
             1 + indices
                 .iter()
                 .take(n + 1)
-                .map(|&i| desk.view.rows[i].item.home)
+                .map(|&i| self.item_section(&desk.view.rows[i]))
                 .collect::<Vec<_>>()
                 .windows(2)
                 .filter(|w| w[0] != w[1])
@@ -479,11 +486,24 @@ impl Workbench {
         self.nav.scroll_to(&self.shown, &indices, i);
     }
     pub(super) fn details(&mut self, w: &mut Window, cx: &mut Context<Self>) {
-        if self.form.is_some() {
-            self.cancel_form(w, cx);
-            return;
-        }
-        if w.viewport_size().width < gpui_kit::px(layout::SPLIT) {
+        if self
+            .form
+            .as_ref()
+            .is_some_and(|form| form.page == self.page)
+        {
+            self.panels.fold_form = !self.panels.fold_form;
+            if self.panels.fold_form {
+                w.focus(&self.focus, cx);
+            } else {
+                self.field.update(cx, |s, cx| s.focus(w, cx));
+            }
+        } else if self.page == Page::Scopes {
+            self.panels.journal_work = if self.panels.journal_work.is_none() {
+                self.shown.focus
+            } else {
+                None
+            };
+        } else if w.viewport_size().width < gpui_kit::px(layout::SPLIT) {
             self.nav.compact_details = !self.nav.compact_details;
         } else {
             self.nav.hide_details = !self.nav.hide_details;

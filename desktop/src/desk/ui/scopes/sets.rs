@@ -738,6 +738,15 @@ impl Workbench {
                 }))
             });
         }
+        legend = legend
+            .child(div().flex_1())
+            .child(self.trial_control(e, cx))
+            .child(
+                control("reset-sets")
+                    .child(icon(Icon::Undo, colors().muted))
+                    .child("复位")
+                    .on_click(cx.listener(|a, _, w, cx| a.scope_key("r", w, cx))),
+            );
         let small = width < 930.;
         let mut body = column().flex_1().px_4().child(legend);
 

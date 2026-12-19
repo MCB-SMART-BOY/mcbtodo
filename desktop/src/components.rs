@@ -5,6 +5,39 @@ use gpui_kit::{
     Styled as _, div, px, rgb,
 };
 use mcbtodo_client::model::{Edit, planning::PlanRow};
+pub(crate) const HEADER_HEIGHT: f32 = 46.;
+
+/// The mark is the same path at every window width. Only the word may collapse.
+pub(crate) fn brand(word: bool) -> Div {
+    use gpui_kit::{PathBuilder, canvas, point};
+    let mark = canvas(
+        |_, _, _| {},
+        |bounds, _, window, _| {
+            let pt = |x: f32, y: f32| point(bounds.origin.x + px(x), bounds.origin.y + px(y));
+            let mut path = PathBuilder::stroke(px(3.));
+            path.move_to(pt(2., 7.));
+            path.line_to(pt(8., 13.));
+            path.line_to(pt(18., 3.));
+            path.move_to(pt(11., 19.));
+            path.line_to(pt(22., 19.));
+            if let Ok(path) = path.build() {
+                window.paint_path(path, rgb(colors().blue));
+            }
+        },
+    )
+    .size(px(24.));
+    let badge = row().gap_1p5().flex_none().child(mark);
+    if word {
+        badge.child(
+            mono("mcbtodo")
+                .text_size(px(17.))
+                .font_weight(FontWeight::BOLD)
+                .text_color(rgb(colors().text)),
+        )
+    } else {
+        badge
+    }
+}
 pub(crate) const WEEK: [&str; 7] = ["一", "二", "三", "四", "五", "六", "日"];
 
 /// The setup and both workspaces inherit the same type scale and surfaces.
@@ -26,7 +59,7 @@ pub(crate) fn dialog(width: f32) -> Div {
         .w(px((width - 24.).min(630.)))
 }
 
-fn clickable(id: impl Into<ElementId>) -> Stateful<Div> {
+pub(crate) fn clickable(id: impl Into<ElementId>) -> Stateful<Div> {
     row()
         .id(id)
         .h(px(32.))

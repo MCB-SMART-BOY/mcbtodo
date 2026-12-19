@@ -197,25 +197,7 @@ impl Render for Setup {
             .w_full()
             .max_w(px(520.))
             .p(px(32.))
-            .rounded_xl()
             .gap_3()
-            .border_1()
-            .border_color(rgb(colors().border))
-            .bg(rgb(colors().panel))
-            .child(
-                row()
-                    .child(
-                        div()
-                            .rounded_lg()
-                            .bg(rgb(colors().select))
-                            .px_3()
-                            .py_1()
-                            .text_color(rgb(colors().blue))
-                            .text_size(px(26.))
-                            .child("✓"),
-                    )
-                    .child(mono("mcbtodo").text_size(px(19.))),
-            )
             .child(title(heading).mt_3().text_size(px(26.)))
             .child(div().text_color(rgb(colors().subtle)).child(copy));
         if let Some(old) = &self.target.preserved {
@@ -294,8 +276,18 @@ impl Render for Setup {
             .on_action(cx.listener(|app, _: &Browse, _, cx| app.browse(cx)))
             .on_action(cx.listener(|_, _: &Quit, _, cx| cx.quit()))
             .child(
+                row()
+                    .px_4()
+                    .flex_none()
+                    .h(px(HEADER_HEIGHT))
+                    .bg(rgb(colors().panel))
+                    .border_b_1()
+                    .border_color(rgb(colors().border))
+                    .child(brand(true)),
+            )
+            .child(
                 column()
-                    .min_h_full()
+                    .flex_1()
                     .items_center()
                     .justify_center()
                     .p_4()

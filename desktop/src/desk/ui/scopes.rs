@@ -13,7 +13,7 @@ use mcbtodo_client::desk::journal::{Page as Sheet, Period, Scale};
 pub(super) mod sets;
 
 #[derive(Default, Clone, Copy, PartialEq, Eq)]
-enum Tab {
+pub(in crate::desk) enum Tab {
     #[default]
     Directory,
     Journal,
@@ -44,10 +44,12 @@ impl Editor {
         self.field.read(cx).value().as_ref() != self.initial.as_str()
     }
 }
-#[derive(Clone, Copy, PartialEq, Eq)]
+#[derive(Clone, Copy, PartialEq)]
 pub(in crate::desk) struct Position {
     tab: Tab,
+    document: Option<Id>,
     sheet: (Scale, Option<chrono::NaiveDate>, Sheet),
+    scroll: gpui_kit::Point<gpui_kit::Pixels>,
 }
 #[derive(Default)]
 pub(in crate::desk) struct Room {
@@ -58,20 +60,42 @@ pub(in crate::desk) struct Room {
     pub(in crate::desk) load: u64,
     editor: Option<Editor>,
     picker: Option<Option<Id>>,
+    // History only carries an object ID. The current environment must
+    // independently authorize the revision before any content is shown.
+    document: Option<Id>,
+    loading: Option<(Id, Id)>,
     opened: Option<(Id, Id, String)>,
     sets: sets::Lens,
     jump: Option<(Id, Id, bool)>,
 }
 impl Room {
+    pub(in crate::desk::ui) fn visible_env(&self, desk: &Desk) -> Option<&Environment> {
+        self.inventory.as_ref().filter(|env| {
+            self.observed_scope == Some(desk.scope)
+                && env.cursor == desk.view.cursor
+                && env.date == desk.view.date
+        })
+    }
+    pub(in crate::desk) fn tab(&self) -> Tab {
+        self.tab
+    }
+    pub(in crate::desk) fn show_home(&mut self) {
+        self.select(Tab::Journal);
+        self.journal
+            .restore((Scale::Day, None, Sheet::Note), Default::default());
+    }
     pub(in crate::desk) fn position(&self) -> Position {
         Position {
             tab: self.tab,
+            document: self.document,
             sheet: self.journal.position(),
+            scroll: self.journal.scroll.offset(),
         }
     }
     pub(in crate::desk) fn restore(&mut self, pos: Position) {
         self.select(pos.tab);
-        self.journal.restore(pos.sheet);
+        self.document = pos.document;
+        self.journal.restore(pos.sheet, pos.scroll);
     }
     pub(in crate::desk) fn is_journal(&self) -> bool {
         self.tab == Tab::Journal
@@ -83,10 +107,7 @@ impl Room {
         self.editor.is_some()
     }
     pub(super) fn home(&mut self) {
-        self.tab = Tab::Directory;
-        self.picker = None;
-        self.opened = None;
-        self.sets.trial = None;
+        self.select(Tab::Directory);
     }
     fn browsing(&self) -> bool {
         matches!(self.tab, Tab::Directory | Tab::Journal)
@@ -94,6 +115,8 @@ impl Room {
     fn select(&mut self, tab: Tab) {
         self.tab = tab;
         self.picker = None;
+        self.document = None;
+        self.loading = None;
         self.opened = None;
         self.sets.detail = false;
         if matches!(tab, Tab::References | Tab::Directory | Tab::Journal) {
@@ -104,31 +127,70 @@ impl Room {
         }
     }
 }
+fn page_inset(width: f32) -> f32 {
+    ((width - 792.) / 2.).max(if width < 600. { 19. } else { 42. })
+}
+
 impl Workbench {
-    pub(in crate::desk) fn refresh_room(&mut self, _: &mut Window, cx: &mut Context<Self>) {
-        if self.room.observed_scope == Some(self.shown.scope)
-            && self.room.inventory.as_ref().is_some_and(|env| {
-                env.cursor == self.shown.view.cursor && env.date == self.shown.view.date
-            })
+    fn room_navigation_ready(&mut self, cx: &mut Context<Self>) -> bool {
+        if self.sending || self.nav.shift.is_some() {
+            return false;
+        }
+        if self.room.unsaved(cx) {
+            self.error = Some("还有未保存的文字。按 Ctrl ↵ 保存，或按 Esc 取消。".into());
+            cx.notify();
+            return false;
+        }
+        self.room.editor = None;
+        true
+    }
+    pub(in crate::desk) fn open_home(&mut self, w: &mut Window, cx: &mut Context<Self>) {
+        if !self.room_navigation_ready(cx) {
+            return;
+        }
+        if self.offline.is_some() {
+            self.error = Some("请重新连接后再打开主页。".into());
+            cx.notify();
+            return;
+        }
+        self.remember();
+        self.scope_picker = false;
+        self.submit("主页".into(), Source::Home, w, cx);
+    }
+    pub(in crate::desk) fn open_room_tab(
+        &mut self,
+        tab: Tab,
+        w: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if self.form.as_ref().is_some_and(|f| f.page == Page::Scopes)
+            || !self.room_navigation_ready(cx)
         {
             return;
         }
-        // Following a reference to its home keeps the document open. The
-        // destination must still expose this exact revision before rendering.
-        let follow_home = self.room.observed_scope != Some(self.shown.scope)
-            && self.room.inventory.as_ref().is_some_and(|env| {
-                env.cursor == self.shown.view.cursor
-                    && self.room.opened.as_ref().is_some_and(|(id, rev, _)| {
-                        env.resources.iter().any(|r| {
-                            r.id == *id && r.revision == *rev && r.home == self.shown.scope
-                        })
-                    })
-            });
-        self.room.observed_scope = Some(self.shown.scope);
-        self.room.inventory = None;
-        if !follow_home {
+        self.remember();
+        self.room.select(tab);
+        self.navigate(Page::Scopes, w, cx);
+    }
+    pub(in crate::desk) fn refresh_room(&mut self, _: &mut Window, cx: &mut Context<Self>) {
+        if self.room.visible_env(&self.shown).is_some() {
+            return;
+        }
+        // Keep a document open across unrelated commits. Only follow it
+        // across scopes when opening the original from a reference.
+        if self.room.observed_scope != Some(self.shown.scope)
+            && !self.room.inventory.as_ref().is_some_and(|env| {
+                env.resources
+                    .iter()
+                    .any(|r| Some(r.id) == self.room.document && r.home == self.shown.scope)
+            })
+        {
+            self.room.document = None;
             self.room.opened = None;
         }
+        self.room.observed_scope = Some(self.shown.scope);
+        self.room.inventory = None;
+        self.room.loading = None;
         self.room.picker = None;
         self.room.sets.trial = None;
         self.room.load += 1;
@@ -208,8 +270,10 @@ impl Workbench {
         }
         if self.room.editor.take().is_some() {
             w.focus(&self.focus, cx);
-        } else if self.room.picker.take().is_none() && self.room.opened.take().is_none() {
-            if self.room.sets.detail {
+        } else if self.room.picker.take().is_none() {
+            if self.room.document.is_some() {
+                self.room.home();
+            } else if self.room.sets.detail {
                 self.room.sets.detail = false;
             } else if self.room.tab != Tab::Directory {
                 self.room.home();
@@ -234,13 +298,17 @@ impl Workbench {
         }
     }
     pub(super) fn enter_room(&mut self, w: &mut Window, cx: &mut Context<Self>) {
-        if self.room.editing() {
+        if self.room.editing() || self.form.as_ref().is_some_and(|f| f.page == Page::Scopes) {
             return;
         }
         if self.room.tab == Tab::Journal {
             self.edit_sheet(self.room.journal.page(), w, cx);
         } else if self.room.tab == Tab::Directory {
-            self.choose_scope(self.shown.scope, Page::Chat, w, cx)
+            if let Some((id, _, _)) = &self.room.opened {
+                self.edit_object(Operation::Revise(*id), w, cx);
+            } else if self.room.picker.is_none() && self.room.document.is_none() {
+                self.choose_scope(self.shown.scope, Page::Chat, w, cx);
+            }
         } else {
             self.scope_key("enter", w, cx)
         }
@@ -255,7 +323,10 @@ impl Workbench {
         }
     }
     pub(super) fn room_step(&mut self, by: isize, w: &mut Window, cx: &mut Context<Self>) {
-        if self.room.editing() || self.sending {
+        if self.room.editing()
+            || self.sending
+            || self.form.as_ref().is_some_and(|f| f.page == Page::Scopes)
+        {
             return;
         }
         if self.room.browsing() {
@@ -266,7 +337,10 @@ impl Workbench {
         }
     }
     pub(super) fn scope_key(&mut self, key: &str, w: &mut Window, cx: &mut Context<Self>) {
-        if self.room.editing() || self.sending {
+        if self.room.editing()
+            || self.sending
+            || self.form.as_ref().is_some_and(|f| f.page == Page::Scopes)
+        {
             return;
         }
         if self.room.browsing() && self.journal_key(key, w, cx) {
@@ -277,9 +351,9 @@ impl Workbench {
                 self.remember();
                 self.room.home()
             }
-            "1" => self.room.select(Tab::Boundary),
-            "2" => self.room.select(Tab::Matrix),
-            "3" => self.room.select(Tab::References),
+            "1" => self.open_room_tab(Tab::Boundary, w, cx),
+            "2" => self.open_room_tab(Tab::Matrix, w, cx),
+            "3" => self.open_room_tab(Tab::References, w, cx),
             "j" | "k" => self.room_step(if key == "j" { 1 } else { -1 }, w, cx),
             "r" if !self.room.browsing() => {
                 self.room.sets = sets::Lens::default();
@@ -311,50 +385,23 @@ impl Workbench {
     }
     pub(super) fn scopes(&mut self, width: f32, height: f32, cx: &mut Context<Self>) -> Div {
         self.load_journal(cx);
-        let mut tabs = row()
-            .flex_none()
-            .flex_wrap()
-            .px_3()
-            .py_2()
-            .border_b_1()
-            .border_color(rgb(colors().border));
-        for (tab, id, label, icon_kind) in [
-            (Tab::Directory, 0, "目录", Icon::Scope),
-            (Tab::Journal, 4, "手账", Icon::Edit),
-            (Tab::Boundary, 1, "边界图", Icon::Multi),
-            (Tab::Matrix, 2, "成员矩阵", Icon::List),
-            (Tab::References, 3, "集合引用", Icon::Graph),
-        ] {
-            let active = self.room.tab == tab;
-            let ink = if active {
-                colors().blue
-            } else {
-                colors().muted
-            };
-            let mut b = control(("lens", id as usize))
-                .child(icon(icon_kind, ink))
-                .text_color(rgb(ink))
-                .child(label);
-            if active {
-                b = b.bg(rgb(colors().select));
-            }
-            tabs = tabs.child(b.on_click(cx.listener(move |a, _, w, cx| {
-                if a.room.editing() || a.sending {
-                    return;
-                }
-                a.remember();
-                a.room.select(tab);
-                w.focus(&a.focus, cx);
-                cx.notify();
-            })));
+        self.load_document(cx);
+        if self.room.is_journal() {
+            self.room.journal.prepare_scroll();
         }
-        let mut root = column()
-            .flex_1()
-            .w_full()
-            .bg(rgb(colors().bg))
-            .text_color(rgb(colors().text));
+        let root = column().flex_1().w_full();
+        if let Some(editor) = &self.room.editor
+            && (!self
+                .room
+                .journal
+                .can_edit_inline(editor, self.shown.view.date)
+                || self.room.inventory.is_none()
+                || editor.base != self.shown.view.cursor)
+        {
+            return root.child(self.editor(editor, width, height, cx));
+        }
         let Some(env) = &self.room.inventory else {
-            return root.child(tabs).child(
+            return root.child(
                 row().p_5().child(caption("正在核对工作区…")).child(
                     outline("load-again")
                         .child("重新读取")
@@ -366,24 +413,15 @@ impl Workbench {
             );
         };
         if !self.room.browsing() {
-            tabs = tabs
-                .child(div().flex_1())
-                .child(self.trial_control(env, cx))
-                .child(
-                    control("reset-sets")
-                        .child(icon(Icon::Undo, colors().muted))
-                        .child("复位")
-                        .on_click(cx.listener(|a, _, w, cx| a.scope_key("r", w, cx))),
-                );
-        }
-        root = root.child(tabs);
-        if !self.room.browsing() {
             return root.child(self.query_page(env, width, height, cx));
         }
-        if let Some(editor) = &self.room.editor {
-            return root.child(self.editor(editor, height, cx));
+        let Some(scope) = env.scopes.iter().find(|s| s.id == self.shown.scope) else {
+            return root.child(caption("当前范围已不可见，请重新选择。").p_4());
+        };
+        if self.room.tab == Tab::Journal {
+            return root.child(self.journal_view(env, width, height, cx));
         }
-        root.child(self.directory(env, width, cx))
+        root.child(self.contents(scope, env, width, width < 670., cx))
     }
     pub(super) fn open_scopes(&mut self, w: &mut Window, cx: &mut Context<Self>) {
         if self.sending || self.room.editing() || self.nav.shift.is_some() {
@@ -425,20 +463,14 @@ impl Workbench {
         self.choose_scope(id, target, w, cx);
     }
     pub(super) fn manage_scopes(&mut self, w: &mut Window, cx: &mut Context<Self>) {
-        if self.room.editing() || self.sending {
-            return;
-        }
-        self.scope_picker = false;
-        self.remember();
-        self.room.home();
-        self.navigate(Page::Scopes, w, cx);
+        self.open_room_tab(Tab::Directory, w, cx);
     }
     pub(super) fn scope_menu(&self, width: f32, height: f32, cx: &mut Context<Self>) -> Div {
         let choices = self.scope_options(cx);
         let panel = column()
             .absolute()
-            .left(px(12.))
-            .top(px(53.))
+            .left(px((width - 364.).clamp(12., 182.)))
+            .top(px(46.))
             .w(px((width - 24.).min(352.)))
             .h(px((self.shown.scopes.len() as f32 * 46. + 109.)
                 .min(height - 72.)
@@ -493,12 +525,7 @@ impl Workbench {
         let desk = &self.shown;
         let scope = &desk.scopes[index];
         let id = scope.id;
-        let selected = id
-            == if self.scope_picker {
-                self.picker_scope
-            } else {
-                desk.scope
-            };
+        let selected = id == self.picker_scope;
         // The server sends a pre-order traversal. Show only visible parents,
         // capping visual indentation so deeply nested names still fit.
         let mut parent = scope.home;
@@ -536,18 +563,18 @@ impl Workbench {
             .child(if scope.home.is_none() {
                 icon(Icon::Scope, colors().blue)
             } else {
-                agenda::scope_dot(desk, id)
+                icon(
+                    Icon::Folder,
+                    if selected {
+                        colors().blue
+                    } else {
+                        colors().muted
+                    },
+                )
             })
             .child(div().flex_1().truncate().child(scope.name.clone()))
             .on_click(cx.listener(move |app, _: &gpui_kit::ClickEvent, w, cx| {
-                if app.scope_picker {
-                    app.pick_scope(id, w, cx);
-                    return;
-                }
-                if app.room.editing() || app.sending {
-                    return;
-                }
-                app.choose_scope(id, Page::Scopes, w, cx);
+                app.pick_scope(id, w, cx);
             }));
         if id == desk.scope {
             entry = entry.child(icon(Icon::Check, colors().sky));
@@ -573,67 +600,5 @@ impl Workbench {
         .track_scroll(&self.scope_scroll)
         .w_full()
         .flex_1()
-    }
-
-    fn directory(&self, env: &Environment, width: f32, cx: &mut Context<Self>) -> Div {
-        let stacked = width < 800.;
-        let choices = self.scope_options(cx);
-        let mut tree = column()
-            .bg(rgb(colors().panel))
-            .border_color(rgb(colors().border))
-            .child(
-                row()
-                    .flex_none()
-                    .h(px(56.))
-                    .px_5()
-                    .child(title("工作范围").text_size(px(16.)))
-                    .child(div().flex_1())
-                    .child(mono("↑ ↓").text_color(rgb(colors().muted)))
-                    .child(caption("选择")),
-            )
-            .child(choices);
-        if stacked {
-            let height = 58. + 46. * self.shown.scopes.len().min(3) as f32;
-            tree = tree.flex_1().max_h(px(height)).border_b_1();
-        } else {
-            tree = tree
-                .flex_none()
-                .w(px(if width < 960. { 265. } else { 262. }))
-                .border_r_1()
-                .child(
-                    row()
-                        .flex_none()
-                        .h(px(56.))
-                        .px_5()
-                        .border_t_1()
-                        .border_color(rgb(colors().border))
-                        .child(mono("Enter").text_color(rgb(colors().sky)))
-                        .child(caption(if self.room.tab == Tab::Journal {
-                            "编辑"
-                        } else {
-                            "会话"
-                        }))
-                        .child(div().flex_1())
-                        .child(mono("Esc").text_color(rgb(colors().muted)))
-                        .child(caption("返回")),
-                );
-        }
-        let mut page = if stacked {
-            column()
-        } else {
-            row().gap_0().items_stretch().min_h_0()
-        };
-        page = page.flex_1().child(tree);
-
-        if let Some(scope) = env.scopes.iter().find(|s| s.id == self.shown.scope) {
-            page = page.child(if self.room.tab == Tab::Journal {
-                self.journal_view(env, stacked, cx)
-            } else {
-                self.contents(scope, env, width, stacked, cx)
-            });
-        } else {
-            page = page.child(caption("当前范围已不可见，请重新选择。").p_4());
-        }
-        page
     }
 }

@@ -371,7 +371,10 @@ impl Workbench {
                         .on_click(cx.listener(|app, _, w, cx| app.new_work(w, cx))),
                 );
             }
-            return blank;
+            return column()
+                .flex_1()
+                .child(self.toolbar(width, None, cx))
+                .child(blank);
         };
         let mut lens = self.nav.canvas.clone();
         let flow = Flow::new(rows, focus, width);
@@ -421,10 +424,11 @@ impl Workbench {
         column()
             .flex_1()
             .overflow_hidden()
+            .child(self.toolbar(width, Some(view.frame), cx))
             .child(bar)
             .child(field)
             .child(tags)
-            .child(bottom)
+            .children(bottom)
     }
     fn canvas_controls(
         &self,
@@ -451,26 +455,16 @@ impl Workbench {
             (false, true) => "直接关联",
             (false, false) => "关联工作",
         };
-        let mut bar = row()
-            .h(px(48.))
-            .px_3()
-            .flex_none()
-            .bg(rgb(colors().panel))
-            .border_b_1()
-            .border_color(rgb(colors().border))
-            .child(
-                caption(if (525. ..700.).contains(&width) {
-                    format!("{count} 项")
-                } else {
-                    format!("{context}  {count} 项")
-                })
-                .truncate()
-                .min_w_0()
-                .flex_1(),
-            );
-        if width >= 525. {
-            bar = bar.child(view.frame.controls(cx));
-        }
+        let mut bar = row().h(px(36.)).px_5().flex_none().child(
+            caption(if (525. ..700.).contains(&width) {
+                format!("{count} 项")
+            } else {
+                format!("{context}  {count} 项")
+            })
+            .truncate()
+            .min_w_0()
+            .flex_1(),
+        );
         if let Some(r) = trial.or(trial_to) {
             let id = (r.item.id, r.item.rev, self.shown.view.date);
             let next = trial.is_none().then_some(id);
@@ -520,16 +514,6 @@ impl Workbench {
                 })),
         );
 
-        if width < 525. {
-            return column().flex_none().child(bar).child(
-                row()
-                    .bg(rgb(colors().panel))
-                    .flex_none()
-                    .h(px(38.))
-                    .justify_center()
-                    .child(view.frame.controls(cx)),
-            );
-        }
         bar
     }
 
@@ -759,7 +743,7 @@ impl Workbench {
         view: &Drawing,
         keys: &[Group],
         cx: &mut Context<Self>,
-    ) -> (Stateful<Div>, Stateful<Div>) {
+    ) -> (Stateful<Div>, Option<Stateful<Div>>) {
         let Drawing {
             flow,
             lens,
@@ -775,12 +759,12 @@ impl Workbench {
         };
         let mut tags = row()
             .id("canvas-legend")
+            .mx(px(48.))
             .h(px(48.))
             .px_3()
             .flex_none()
             .border_t_1()
             .border_color(rgb(colors().border))
-            .bg(rgb(colors().panel))
             .overflow_x_scroll();
         for (i, &key) in keys.iter().enumerate() {
             let rank = painted
@@ -821,6 +805,7 @@ impl Workbench {
         }
         let mut bottom = row()
             .id("canvas-results")
+            .mx(px(48.))
             .min_w_0()
             .h(px(44.))
             .flex_none()
@@ -860,7 +845,7 @@ impl Workbench {
             } else if lens.hidden {
                 "边界已隐藏"
             } else {
-                "点图例比较范围 · 拖动平移 · Ctrl + 滚轮缩放"
+                return (tags, None);
             };
             bottom = bottom.child(caption(hint));
         } else {
@@ -884,7 +869,7 @@ impl Workbench {
                 );
         }
 
-        (tags, bottom)
+        (tags, Some(bottom))
     }
 }
 

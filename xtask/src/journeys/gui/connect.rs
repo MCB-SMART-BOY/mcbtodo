@@ -14,10 +14,11 @@ pub(crate) fn connect(bin_dir: &Path, gui: &Path) -> Result<()> {
         let win = Window::open(&ws, gui, &["--timezone", "UTC"])?;
         win.title("工作台")?;
         win.viewport("1360", "860")?;
-        win.click("820", "575")?;
+        // The connection link sits below the first-work action in the main pane.
+        win.click("790", "592")?;
         win.title("会话")?;
         // The only configured provider is selected. No separate model setup.
-        win.click("1286", "825")?;
+        win.click("1290", "825")?;
         poll("device-only provider selection", || {
             Ok(fs::read_dir(ws.paths.state_dir())?.flatten().any(|e| {
                 e.file_name()

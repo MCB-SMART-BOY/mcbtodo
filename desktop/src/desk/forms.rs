@@ -27,6 +27,7 @@ impl Workbench {
         self.error = None;
         self.notice = None;
         self.nav.finding = false;
+        self.panels.fold_form = false;
         self.form = Some(Form {
             page: self.page,
             slots: if command == "/slots" {
@@ -90,8 +91,16 @@ impl Workbench {
         if !row.item.status.is_active() {
             return;
         }
+        // Paging the journal does not change the board's selected date.
+        // Keep an existing block intact until the user chooses another day.
+        let journal_day = if self.page == Page::Scopes {
+            self.room.journal_day(self.shown.view.date)
+        } else {
+            None
+        };
         let mut block = row.item.block;
         if row.unscheduled
+            && journal_day.is_none()
             && let Some(b) = block
         {
             let local = b.start.with_timezone(&self.shown.zone);
@@ -110,7 +119,14 @@ impl Workbench {
             };
             block = Some(moved);
         }
-        let value = FormValue::schedule(&self.shown, block);
+        let value = if let Some(day) = journal_day
+            && block.is_none()
+            && day != self.shown.view.date
+        {
+            FormValue::Time(format!("{day} 09:00"), "10:00".into())
+        } else {
+            FormValue::schedule(&self.shown, block)
+        };
         self.edit(
             if row.item.block.is_some() {
                 "移动时段"

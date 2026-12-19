@@ -50,8 +50,8 @@ pub(super) fn run(ws: &Workspace, gui: &Path) -> Result<()> {
     win.title("工作台")?;
     win.viewport("1360", "840")?;
     // The day strip starts at 08:00. Rows are the two unscheduled titles.
-    let (first, next) = ((550, 245), (550, 314));
-    let (nine, later) = ((125, 508), (125, 582));
+    let (first, next) = ((430, 771), (430, 817));
+    let (nine, later) = ((512, 214), (512, 285));
     let unchanged = head()?;
     drag(&win, first, nine, true)?;
     ensure!(head()? == unchanged, "Escape published the drag");
@@ -62,7 +62,7 @@ pub(super) fn run(ws: &Workspace, gui: &Path) -> Result<()> {
     check_time("10:30", "11:30")?;
     win.title("工作台")?;
     // Use the visible undo control rather than the keyboard.
-    win.click("171", "818")?;
+    win.click("1307", "771")?;
     check_time("09:00", "10:00")?;
     win.title("工作台")?;
     drag(&win, next, nine, false)?;

@@ -3,6 +3,9 @@ use super::*;
 use gpui_kit::{PathBuilder, canvas, point};
 #[derive(Clone, Copy)]
 pub(super) enum Icon {
+    Book,
+    Folder,
+    Sidebar,
     Duplicate,
     Contrast,
     Calendar,
@@ -33,6 +36,37 @@ pub(super) enum Icon {
 pub(super) fn icon(kind: Icon, color: u32) -> Div {
     use Icon::*;
     let strokes: &[&[(i8, i8)]] = match kind {
+        Book => &[&[
+            (9, 4),
+            (6, 2),
+            (1, 2),
+            (1, 15),
+            (6, 15),
+            (9, 16),
+            (12, 15),
+            (17, 15),
+            (17, 2),
+            (12, 2),
+            (9, 4),
+            (9, 16),
+        ]],
+        Folder => &[
+            &[
+                (1, 4),
+                (1, 15),
+                (17, 15),
+                (17, 5),
+                (9, 5),
+                (7, 3),
+                (1, 3),
+                (1, 4),
+            ],
+            &[(1, 7), (17, 7)],
+        ],
+        Sidebar => &[
+            &[(2, 2), (16, 2), (16, 16), (2, 16), (2, 2)],
+            &[(7, 2), (7, 16)],
+        ],
         Duplicate => &[
             &[(4, 5), (4, 2), (16, 2), (16, 12), (13, 12)],
             &[(2, 6), (12, 6), (12, 16), (2, 16), (2, 6)],
@@ -200,7 +234,11 @@ pub(super) fn icon(kind: Icon, color: u32) -> Div {
             &[(9, 4), (9, 9), (12, 11)],
         ],
     };
-    let sz = 16.;
+    let sz = if matches!(kind, Pane | Sidebar) {
+        19.
+    } else {
+        16.
+    };
     div().flex_none().size(px(sz)).child(
         canvas(
             |_, _, _| {},

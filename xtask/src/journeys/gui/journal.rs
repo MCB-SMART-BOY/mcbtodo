@@ -49,6 +49,16 @@ pub(super) fn run(ws: &Workspace, binary: &Path) -> Result<()> {
     win.window_title(&win.window, "手账", Some("工作室"))?;
     win.key("alt+Right")?;
     win.window_title(&win.window, "手账", Some("工作室 / 阅读"))?;
+    // The logo is a navigation target, including when reading a child.
+    // Opening Home or going Back must not publish a Markdown revision.
+    win.click("26", "22")?;
+    win.window_title(&win.window, "手账", Some("工作室"))?;
+    win.key("alt+Left")?;
+    win.window_title(&win.window, "手账", Some("工作室 / 阅读"))?;
+    ensure!(
+        snapshot()?["cursor"] == root["cursor"],
+        "opening Home changed the workspace"
+    );
     let idea = "# 两本书的分歧\n\n- 对照原文\n- 整理出处";
     save("i", idea, 3)?;
     let notes = snapshot()?;

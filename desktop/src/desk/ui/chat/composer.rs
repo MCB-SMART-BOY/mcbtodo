@@ -1,6 +1,13 @@
 //! The recipient and any attached work are visible before sending.
 //! A turn and a tool request are separate decisions.
 use super::*;
+use gpui_kit::{
+    Anchor,
+    component::{
+        button::{Button, ButtonVariants as _},
+        menu::{DropdownMenu as _, PopupMenuItem},
+    },
+};
 
 pub(super) const NATIVE: [&str; 2] = ["opencode", "codex"];
 const RECIPIENTS: [&str; 3] = ["local", NATIVE[0], NATIVE[1]];
@@ -30,6 +37,15 @@ pub(super) fn prompt_text(line: &str) -> &str {
     } else {
         prompt
     }
+}
+
+// A draft only captures focused edits. In particular /done, /add and
+// /quick commands do not change their meaning when drafting is enabled.
+fn draft_edit(line: &str) -> bool {
+    matches!(
+        line.split_whitespace().next(),
+        Some("/edit" | "/time" | "/due" | "/clear" | "/unschedule")
+    )
 }
 
 // Never allow pasting a bare piece of text to turn into a disclosure flag.
@@ -113,7 +129,7 @@ impl Workbench {
         };
         let mut group = row().justify_center().flex_wrap();
         for (label, prompt, glyph) in choices {
-            let example = outline(label)
+            let example = control(label)
                 .h(px(36.))
                 .child(icon(glyph, colors().blue))
                 .child(label);
@@ -145,7 +161,7 @@ impl Workbench {
     pub(in crate::desk) fn chat_submission(&self, line: &str) -> Result<String, String> {
         let local = self.shown.agent_name() == "local";
         if local && line.split_whitespace().next() == Some("/ask") {
-            return Err("请先在输入框上方选择 Agent。".into());
+            return Err("请点输入框下方的「本机记录」，选择接收提问的 Agent。".into());
         }
         if !local && !line.trim_start().starts_with('/') && self.attachment_is_stale() {
             return Err("工作或日期已变化。请取消附件并重新选择，核对后再发送。".into());
@@ -164,59 +180,70 @@ impl Workbench {
         cx.notify();
     }
 
-    fn recipients(&self, compact: bool, cx: &mut Context<Self>) -> Div {
-        let current = self.shown.agent_name();
-        let mut group = row()
-            .max_w(gpui_kit::relative(1.))
-            .min_w_0()
-            .flex_wrap()
-            .gap_1()
-            .rounded_lg()
-            .bg(rgb(colors().bg))
-            .p_1();
-        for (i, name) in RECIPIENTS.iter().copied().enumerate() {
-            let selected = name == current;
-            let mut item = control(("recipient", i))
-                .px(px(if compact { 7. } else { 11. }))
-                .h(px(31.))
-                .text_size(px(if compact { 13. } else { 14. }))
-                .on_click(cx.listener(move |app, _, w, cx| {
-                    if name == "local" {
-                        app.pick_recipient(name, w, cx);
-                    } else if app.shown.agent_name() == name
-                        || app.shown.native_program(name).is_err()
-                        || app.shown.uses_existing(name)
-                        || app.shown.local_model(name).is_none()
-                    {
-                        app.configure_model(name, w, cx);
-                    } else {
-                        app.pick_recipient(name, w, cx);
-                    }
-                }));
-            if selected {
-                item = item
-                    .bg(rgb(colors().select))
-                    .text_color(rgb(colors().text))
-                    .font_weight(FontWeight::SEMIBOLD);
-                if !compact {
-                    item = item.child(icon(Icon::Check, colors().sky));
-                }
-            }
-            group = group.child(item.child(agent_label(name)));
+    fn choose_recipient(&mut self, name: &'static str, w: &mut Window, cx: &mut Context<Self>) {
+        if name == "local" {
+            self.pick_recipient(name, w, cx);
+        } else if self.shown.agent_name() == name
+            || self.shown.native_program(name).is_err()
+            || self.shown.uses_existing(name)
+            || self.shown.local_model(name).is_none()
+        {
+            self.configure_model(name, w, cx);
+        } else {
+            self.pick_recipient(name, w, cx);
         }
-        let more = control("other-agents")
-            .px(px(if compact { 5. } else { 9. }))
-            .h(px(31.))
-            .child(icon(Icon::Edit, colors().muted))
-            .min_w_0()
-            .flex_shrink(1.)
-            .child(div().truncate().child(if RECIPIENTS.contains(&current) {
-                "设置".to_owned()
-            } else {
-                current.to_owned()
-            }))
-            .on_click(cx.listener(|app, _, w, cx| app.open_agent_settings(w, cx)));
-        group.child(more)
+    }
+
+    fn recipient_menu(&self, cx: &mut Context<Self>) -> AnyElement {
+        let current = self.shown.agent_name();
+        let label = agent_label(current).to_owned();
+        let owner = cx.weak_entity();
+        let conversation = self.shown.conversation_id();
+        Button::new("recipient")
+            .ghost()
+            .accessibility_label(format!("选择接收方，当前为{label}"))
+            .tooltip(format!("{label} · 选择本机记录、OpenCode 或 Codex"))
+            .child(div().max_w(px(116.)).truncate().child(label))
+            .child(icon(Icon::Down, colors().muted))
+            .dropdown_menu(move |mut menu, _, cx| {
+                let Some(view) = owner.upgrade() else {
+                    return menu;
+                };
+                let app = view.read(cx);
+                let selected = app.shown.agent_name();
+                for name in RECIPIENTS {
+                    let target = owner.clone();
+                    menu = menu.item(
+                        PopupMenuItem::new(agent_label(name))
+                            .checked(name == selected)
+                            .on_click(move |_, w, cx| {
+                                let _ = target.update(cx, |app, cx| {
+                                    if app.page == Page::Chat
+                                        && !app.sending
+                                        && app.shown.conversation_id() == conversation
+                                    {
+                                        app.choose_recipient(name, w, cx)
+                                    }
+                                });
+                            }),
+                    );
+                }
+                let target = owner.clone();
+                menu.separator()
+                    .item(
+                        PopupMenuItem::new("连接设置与其他程序…").on_click(move |_, w, cx| {
+                            let _ = target.update(cx, |app, cx| {
+                                if app.page == Page::Chat
+                                    && app.shown.conversation_id() == conversation
+                                {
+                                    app.open_agent_settings(w, cx)
+                                }
+                            });
+                        }),
+                    )
+            })
+            .anchor(Anchor::BottomLeft)
+            .into_any_element()
     }
 
     fn disclosure(&self, line: &str, compact: bool, cx: &mut Context<Self>) -> Div {
@@ -228,7 +255,7 @@ impl Workbench {
             bar = bar.child(
                 control("chat-commands")
                     .px_1()
-                    .child(icon(Icon::Command, colors().sky))
+                    .child(icon(Icon::Command, colors().muted))
                     .child("命令")
                     .on_click(cx.listener(|app, _, w, cx| {
                         if app.input.read(cx).value().is_empty() {
@@ -248,19 +275,32 @@ impl Workbench {
                 )
             } else if line.split_whitespace().next() == Some("/ask") {
                 (format!("仅发问题给 {}", agent_label(agent)), colors().sky)
+            } else if desk.drafting() && draft_edit(line) {
+                (
+                    format!(
+                        "共享计划 · {}",
+                        desk.focus_title().unwrap_or("请先选择工作")
+                    ),
+                    colors().sky,
+                )
+            } else if desk.drafting()
+                && matches!(
+                    line.split_whitespace().next(),
+                    Some("/add" | "/done" | "/quick")
+                )
+            {
+                ("直接执行，不加入计划".into(), colors().amber)
             } else {
                 ("本地命令".into(), colors().muted)
             };
             return bar.child(caption(label).text_color(rgb(ink)).truncate());
         }
         if agent == "local" {
-            return bar
-                .child(icon(Icon::Lock, colors().muted))
-                .child(caption("仅保存在本机").truncate());
+            return bar;
         }
         let sharing = self.chat_share.is_some();
         if self.selected().is_some() || sharing {
-            let mut attach = outline("share-work")
+            let mut attach = control("share-work")
                 .h(px(34.))
                 .flex_shrink(1.)
                 .min_w_0()
@@ -290,13 +330,13 @@ impl Workbench {
             }
             bar = bar.child(attach);
         }
-        if !sharing && (!compact || self.selected().is_none() && !line.is_empty()) {
+        if !sharing && !compact {
             bar = bar.child(caption("仅发送问题").truncate());
         }
         bar
     }
 
-    fn progress(&self, compact: bool, cx: &mut Context<Self>) -> Div {
+    fn progress(&self, short: bool, cx: &mut Context<Self>) -> Div {
         let mut panel = column()
             .flex_none()
             .rounded_lg()
@@ -368,7 +408,7 @@ impl Workbench {
                 column()
                     .id(format!("permission-{id}"))
                     .overflow_scroll()
-                    .max_h(px(if compact { 118. } else { 160. }))
+                    .max_h(px(if short { 78. } else { 160. }))
                     .bg(rgb(colors().bg))
                     .rounded_md()
                     .p_3()
@@ -397,7 +437,7 @@ impl Workbench {
 
     pub(super) fn composer(&self, compact: bool, short: bool, cx: &mut Context<Self>) -> Div {
         if self.live.is_some() {
-            return self.progress(compact || short, cx);
+            return self.progress(short, cx);
         }
         let desk = &self.shown;
         let line = self.input.read(cx).value();
@@ -414,12 +454,20 @@ impl Workbench {
             "处理中"
         } else if ask || (!slash && !local) {
             "发送"
+        } else if desk.drafting() && draft_edit(&line) {
+            "起草"
         } else if slash {
             "执行"
         } else {
             "记录"
         };
-        let send = button("send", label).min_w(px(72.)).h(px(36.));
+        let send = button("send", label)
+            .min_w(px(66.))
+            .h(px(34.))
+            .tooltip(|w, cx| {
+                gpui_kit::component::tooltip::Tooltip::new("Enter 提交，Shift Enter 换行")
+                    .build(w, cx)
+            });
         let send = if enabled {
             primary(send)
                 .cursor_pointer()
@@ -464,40 +512,22 @@ impl Workbench {
                     app.complete(command, w, cx);
                 }
             }))
-            .bg(rgb(colors().panel))
+            .bg(rgb(colors().bg))
             .border_1()
-            .border_color(rgb(if !local {
-                colors().blue
-            } else {
-                colors().border
-            }))
+            .border_color(rgb(colors().border))
             .rounded_xl()
             .px_3()
             .py_3()
             .gap_2();
-        let mut recipients = row()
-            .flex_none()
-            .flex_wrap()
-            .child(self.recipients(compact, cx));
-        if !local {
-            let (source, ink) = match desk.active_model() {
-                Some((_, true)) => ("已有配置 · 可能计费", colors().amber),
-                Some((_, false)) => ("本机模型", colors().muted),
-                _ => ("单次调用", colors().muted),
-            };
-            recipients = recipients
-                .child(div().flex_1())
-                .child(caption(source).text_color(rgb(ink)).truncate());
-        }
-        input = input.child(recipients).child(
+        input = input.child(
             div().min_w_0().child(
                 Textarea::new(&self.input)
                     .appearance(false)
                     .aria_label("会话输入")
                     .w_full()
-                    .min_h(px(if short { 34. } else { 56. }))
+                    .min_h(px(if short { 34. } else { 46. }))
                     .text_size(px(16.))
-                    .bg(rgb(colors().panel)),
+                    .bg(rgb(colors().bg)),
             ),
         );
         if (!slash && !local && self.chat_share.is_some() && !self.attachment_is_stale()
@@ -526,7 +556,7 @@ impl Workbench {
                     .max_h(px(if short { 64. } else { 90. }))
                     .overflow_y_scroll()
                     .rounded_md()
-                    .bg(rgb(colors().bg))
+                    .bg(rgb(colors().panel))
                     .px_3()
                     .py_2()
                     .flex_none()
@@ -540,10 +570,17 @@ impl Workbench {
                     ),
             );
         }
+        if !local && (!slash || ask) && desk.active_model().is_some_and(|(_, personal)| personal) {
+            input = input.child(
+                caption("使用已有配置，发送问题和附件可能联网、计费。")
+                    .text_color(rgb(colors().amber)),
+            );
+        }
         area.child(
             input.child(
                 row()
                     .flex_none()
+                    .child(self.recipient_menu(cx))
                     .child(self.disclosure(&line, compact, cx))
                     .child(send),
             ),
@@ -554,6 +591,28 @@ impl Workbench {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn draft_labels_only_describe_edits_that_join_the_plan() {
+        for line in [
+            "/time 10:00 11:00",
+            "/edit 标题",
+            "/due 2026-12-24",
+            "/clear",
+            "/unschedule",
+        ] {
+            assert!(draft_edit(line));
+        }
+        for line in [
+            "/ask /edit 标题",
+            "/add 工作",
+            "/quick time 10:00 11:00",
+            "/done",
+            "/edit-more",
+        ] {
+            assert!(!draft_edit(line));
+        }
+    }
+
     #[test]
     fn switching_between_notes_and_agents_never_changes_slash_commands() {
         let text = "明天准备什么？";

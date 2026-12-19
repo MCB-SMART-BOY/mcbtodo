@@ -224,6 +224,23 @@ impl Render for Preview {
     }
 }
 
+impl Navigation {
+    /// Keyboard navigation should follow the selected appointment without
+    /// re-centering an already visible time block or disturbing manual scroll.
+    pub(in crate::desk) fn reveal_day_block(&self, desk: &Desk, block: TimeBlock) {
+        let Some(visible) = clipped(block, desk.view.date, desk.zone) else {
+            return;
+        };
+        let y = clock(visible.start, desk.view.date, desk.zone) as f32 * HOUR / 60.;
+        let scroll = &self.day_scroll;
+        let top = -scroll.offset().y.to_f64() as f32;
+        let height = scroll.bounds().size.height.to_f64() as f32;
+        if height == 0. || y < top || y + HOUR.min(height) > top + height {
+            scroll.set_offset(point(px(0.), px(-(y - HOUR).max(0.))));
+        }
+    }
+}
+
 impl Workbench {
     fn placement_selection(&self) -> Option<&Row> {
         self.selected()
@@ -363,27 +380,15 @@ impl Workbench {
         )
     }
 
-    pub(in crate::desk::ui) fn day_schedule(&self, width: f32, cx: &mut Context<Self>) -> Div {
-        let days = days_from::<1>(&self.shown, self.shown.view.date);
-        let hint = if !self.shown.can_write_work() || self.nav.multi || self.form.is_some() {
-            "当日安排"
-        } else if days[0].events.is_empty() {
-            "拖入工作项排期"
-        } else {
-            "拖动可调整时间"
-        };
-        let mut head = row()
-            .flex_none()
-            .h(px(30.))
-            .gap_1()
-            .child(caption(hint).flex_1().truncate());
+    pub(in crate::desk::ui) fn hour_stepper(&self, cx: &mut Context<Self>) -> Div {
+        let mut head = row().gap_0().flex_none();
         for (step, name) in [(-1, "更早"), (1, "更晚")] {
             head = head.child(
                 control(name)
                     .px_1()
                     .h(px(26.))
-                    .text_color(rgb(colors().sky))
-                    .text_size(px(12.))
+                    .text_color(rgb(colors().muted))
+                    .text_size(px(13.))
                     .child(name)
                     .on_click(cx.listener(move |app, _, _, cx| {
                         let scroll = &app.nav.day_scroll;
@@ -396,11 +401,17 @@ impl Workbench {
                     })),
             );
         }
-        column()
-            .flex_1()
-            .overflow_hidden()
-            .child(head)
-            .child(self.timeline(&days, width, cx))
+
+        head
+    }
+
+    pub(in crate::desk::ui) fn day_schedule(
+        &self,
+        width: f32,
+        cx: &mut Context<Self>,
+    ) -> Stateful<Div> {
+        let days = days_from::<1>(&self.shown, self.shown.view.date);
+        self.timeline(&days, width, cx)
     }
 
     pub(super) fn timeline(

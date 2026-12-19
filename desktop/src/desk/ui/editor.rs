@@ -3,13 +3,17 @@
 use super::*;
 use chrome::control;
 use chrono::{NaiveDate, TimeDelta, Timelike, Utc};
-use mcbtodo_client::model::edit::parse_start;
+use mcbtodo_client::model::{
+    edit::parse_start,
+    time::{DateSpan, date_window},
+};
 
 #[derive(Clone, Copy)]
 enum Choice {
     Date(NaiveDate),
     Hour(u32),
     Minutes(i64),
+    Slot(TimeBlock),
 }
 
 fn clock_on(day: NaiveDate, time: &str) -> String {
@@ -27,6 +31,9 @@ fn adjusted(
     choice: Choice,
     zone: chrono_tz::Tz,
 ) -> Option<TimeBlock> {
+    if let Choice::Slot(block) = choice {
+        return Some(block);
+    }
     let a = clock_on(day, a);
     if let Choice::Minutes(n) = choice {
         let start = parse_start(&a, zone).ok()?.to_utc();
@@ -45,12 +52,113 @@ fn adjusted(
         Choice::Date(d) if d == local.date_naive() => return Some(old),
         Choice::Date(d) => d.and_time(local.time()),
         Choice::Hour(h) => local.date_naive().and_hms_opt(h, 0, 0)?,
-        Choice::Minutes(_) => unreachable!(),
+        Choice::Minutes(_) | Choice::Slot(_) => unreachable!(),
     };
     place_block(date, Some(old), zone)
 }
 
+// This hint only sees the current Scope. The service checks the entire
+// workspace on save, including reservations invisible to the current User.
+fn alternatives(
+    draft: TimeBlock,
+    zone: chrono_tz::Tz,
+    busy: impl Iterator<Item = TimeBlock>,
+) -> Option<Vec<TimeBlock>> {
+    let day = draft.start.with_timezone(&zone).date_naive();
+    let (_, until) = date_window(DateSpan::new(day, day).ok()?, zone)?;
+    let duration = draft.end - draft.start;
+    if duration <= TimeDelta::zero() {
+        return None;
+    }
+    let mut blocks: Vec<_> = busy
+        .filter(|b| b.start < until && b.end > draft.start)
+        .collect();
+    if !blocks.iter().any(|b| b.start < draft.end) {
+        return None;
+    }
+    blocks.sort_unstable_by_key(|b| b.start);
+    let mut start = draft.start;
+    let mut slots = Vec::new();
+    // Each gap may fit several complete, disjoint appointments. A sentinel
+    // at the next local day boundary also covers the last gap on DST days.
+    for block in blocks.into_iter().chain([TimeBlock {
+        start: until,
+        end: until,
+    }]) {
+        while slots.len() < 3 && block.start - start >= duration {
+            let end = start + duration;
+            slots.push(TimeBlock { start, end });
+            start = end;
+        }
+        start = start.max(block.end);
+        if slots.len() == 3 || start >= until {
+            break;
+        }
+    }
+    Some(slots)
+}
+
 impl Workbench {
+    fn time_options(&self, form: &Form, cx: &mut Context<Self>) -> Option<Div> {
+        if !form.schedule || form.context != DraftContext::new(&self.shown) {
+            return None;
+        }
+        let work = match form.command.as_str() {
+            "/quick time" => form.context.focus?,
+            "/set 1" => {
+                let [line] = self.shown.plan.as_ref()?.rows.as_slice() else {
+                    return None;
+                };
+                line.id
+            }
+            _ => return None,
+        };
+        let span = parse_block(
+            &clock_on(form.day, self.field.read(cx).value().trim()),
+            self.end.read(cx).value().trim(),
+            self.shown.zone,
+        )
+        .ok()?;
+        let draft = TimeBlock {
+            start: span.start_utc(),
+            end: span.end_utc(),
+        };
+        let busy = self
+            .shown
+            .view
+            .rows
+            .iter()
+            .filter(|r| r.item.id != work)
+            .filter_map(|r| r.item.block);
+        let slots = alternatives(draft, self.shown.zone, busy)?;
+        let mut options = column()
+            .flex_none()
+            .gap_1()
+            .child(caption("与当前范围的安排重叠").text_color(rgb(colors().amber)));
+        if slots.is_empty() {
+            return Some(options.child(caption("当天稍后没有足够的空档，可以换一天。")));
+        }
+        options = options.child(caption("以下时段保留原时长，保存时再次核对。"));
+        for slot in slots {
+            let label = agenda::time_label(&self.shown, slot);
+            options =
+                options.child(
+                    row()
+                        .id(format!("slot-{}", slot.start.timestamp()))
+                        .h(px(34.))
+                        .rounded_md()
+                        .cursor_pointer()
+                        .hover(|s| s.bg(rgb(colors().hover)))
+                        .child(div().flex_1().child(label))
+                        .child(caption("改到这里").text_color(rgb(colors().blue)))
+                        .on_click(cx.listener(move |app, _, w, cx| {
+                            app.choose_time(Choice::Slot(slot), w, cx)
+                        })),
+                );
+        }
+        Some(options)
+    }
+
     fn choose_time(&mut self, choice: Choice, w: &mut Window, cx: &mut Context<Self>) {
         if self.sending {
             return;
@@ -234,10 +342,16 @@ impl Workbench {
             column()
                 .gap_1()
                 .flex_none()
-                .child(caption("开始"))
-                .child(entry(&self.field, "开始".into(), 0).flex_none())
-                .child(caption("结束"))
-                .child(entry(&self.end, "结束".into(), 1).flex_none())
+                .child(
+                    row()
+                        .child(caption("开始"))
+                        .child(entry(&self.field, "开始".into(), 0)),
+                )
+                .child(
+                    row()
+                        .child(caption("结束"))
+                        .child(entry(&self.end, "结束".into(), 1)),
+                )
         } else if form.schedule {
             row()
                 .child(caption("开始"))
@@ -247,6 +361,7 @@ impl Workbench {
         } else {
             row().child(entry(&self.field, form.caption.clone(), 0))
         };
+        let alternatives = self.time_options(form, cx);
         let buttons = row()
             .child(
                 button("cancel-edit", "取消")
@@ -259,7 +374,7 @@ impl Workbench {
                         "创建"
                     } else if form.command.starts_with("/set") {
                         "保存草案"
-                    } else if form.command == "/slots" {
+                    } else if form.command == "/slots" || alternatives.is_some() {
                         "预览"
                     } else {
                         "保存"
@@ -274,13 +389,63 @@ impl Workbench {
         if quick && form.schedule {
             panel = panel.child(self.clock_choices(form, cx));
         }
-        panel.child(row().justify_end().child(buttons))
+        panel
+            .child(row().justify_end().child(buttons))
+            .children(alternatives)
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn slots_respect_open_ends_merged_reservations_and_the_day_boundary() {
+        let zone = chrono_tz::Asia::Shanghai;
+        let day = NaiveDate::from_ymd_opt(2026, 12, 31).unwrap();
+        let midnight = day
+            .and_hms_opt(0, 0, 0)
+            .unwrap()
+            .and_local_timezone(zone)
+            .unwrap()
+            .to_utc();
+        let at = |a, b| TimeBlock {
+            start: midnight + TimeDelta::minutes(a),
+            end: midnight + TimeDelta::minutes(b),
+        };
+        let draft = at(600, 660);
+        assert_eq!(
+            alternatives(draft, zone, [at(540, 600), at(660, 720)].into_iter()),
+            None
+        );
+        let occupied = [at(735, 780), at(600, 630), at(590, 675), at(660, 690)];
+        assert_eq!(
+            alternatives(draft, zone, occupied.into_iter()).unwrap(),
+            [at(780, 840), at(840, 900), at(900, 960)]
+        );
+        assert_eq!(
+            alternatives(draft, zone, [at(0, 1380)].into_iter()).unwrap(),
+            [at(1380, 1440)]
+        );
+        assert!(
+            alternatives(draft, zone, [at(0, 1381)].into_iter())
+                .unwrap()
+                .is_empty()
+        );
+    }
+
+    #[test]
+    fn spring_forward_does_not_create_a_spare_hour_after_midnight() {
+        let zone = chrono_tz::America::New_York;
+        let day = NaiveDate::from_ymd_opt(2026, 3, 8).unwrap();
+        let requested = adjusted(day, "01:30", "", Choice::Minutes(60), zone).unwrap();
+        let busy = adjusted(day, "01:00", "23:15", Choice::Date(day), zone).unwrap();
+        assert!(
+            alternatives(requested, zone, [busy].into_iter())
+                .unwrap()
+                .is_empty()
+        );
+    }
+
     #[test]
     fn presets_follow_the_edited_start_and_keep_elapsed_time_across_midnight() {
         let zone = chrono_tz::Asia::Shanghai;

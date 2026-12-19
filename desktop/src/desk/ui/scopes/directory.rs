@@ -33,14 +33,21 @@ pub(super) fn label(env: &Environment, id: Id) -> String {
 }
 impl Workbench {
     pub(super) fn room_add(&mut self, w: &mut Window, cx: &mut Context<Self>) {
-        self.navigate(Page::Board, w, cx);
+        if !self.room.is_journal() {
+            self.navigate(Page::Board, w, cx);
+        }
         self.new_work(w, cx);
     }
     pub(super) fn edit_object(&mut self, op: Operation, w: &mut Window, cx: &mut Context<Self>) {
         let Some(env) = &self.room.inventory else {
             return;
         };
-        if !env.editable || self.sending || self.offline.is_some() {
+        if !env.editable
+            || self.form.is_some()
+            || self.sending
+            || self.offline.is_some()
+            || self.room.editing()
+        {
             return;
         }
         let (value, rows) = match op {
@@ -50,7 +57,7 @@ impl Workbench {
                 let Some(text) = self.sheet_text(period, page) else {
                     return;
                 };
-                (text.to_owned(), 14)
+                (text.to_owned(), 3)
             }
             Operation::Extract(id, revision) => {
                 let Some(text) = self.source_text(id, revision) else {
@@ -78,6 +85,13 @@ impl Workbench {
         field.update(cx, |s, cx| {
             s.set_value(value.clone(), w, cx);
             s.focus(w, cx);
+            if !value.is_empty() {
+                if matches!(op, Operation::Extract(..) | Operation::Rename) {
+                    s.select_all(w, cx);
+                } else {
+                    s.set_cursor_position(end_of_input(&value), w, cx);
+                }
+            }
         });
         // A second Escape confirms only the draft the user just reviewed.
         cx.subscribe(&field, |app, field, event: &InputEvent, cx| {
@@ -124,7 +138,9 @@ impl Workbench {
         }
         let home = form.scope;
         let base = form.base.clone();
-        if text.trim().is_empty() {
+        if text.trim().is_empty()
+            && !(matches!(form.op, Operation::Write(..)) && !form.initial.is_empty())
+        {
             self.error = Some("请填写内容。".into());
             cx.notify();
             return;
@@ -246,7 +262,6 @@ impl Workbench {
                         }
                         a.room.editor = None;
                         a.room.picker = None;
-                        a.room.opened = None;
                         if a.page == Page::Scopes {
                             w.focus(&a.focus, cx);
                         }
@@ -260,52 +275,130 @@ impl Workbench {
         .detach();
         cx.notify();
     }
-    pub(super) fn read_object(&mut self, id: Id, w: &mut Window, cx: &mut Context<Self>) {
-        let Some(env) = &self.room.inventory else {
+    pub(in crate::desk::ui) fn read_object(
+        &mut self,
+        id: Id,
+        w: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if self.sending || self.room.editing() || self.form.is_some() {
+            return;
+        }
+        let Some(env) = self.room.visible_env(&self.shown) else {
             return;
         };
         if env.scopes.iter().any(|s| s.id == id) {
             self.choose_scope(id, Page::Scopes, w, cx);
             return;
         }
-        let Some(r) = env.resources.iter().find(|r| r.id == id) else {
+        if !env.resources.iter().any(|r| r.id == id) {
             self.open_item(id, false, w, cx);
+            return;
+        }
+        self.remember();
+        self.room.select(Tab::Directory);
+        self.room.document = Some(id);
+        self.error = None;
+        if self.page != Page::Scopes {
+            self.navigate(Page::Scopes, w, cx);
+        }
+        cx.notify();
+    }
+
+    pub(super) fn load_document(&mut self, cx: &mut Context<Self>) {
+        let Some(id) = self.room.document else {
+            return;
+        };
+        let Some(env) = self.room.visible_env(&self.shown) else {
+            return;
+        };
+        let Some(r) = env.resources.iter().find(|r| r.id == id) else {
+            self.room.home();
+            self.error = Some("原文档已不在当前范围，请重新选择。".into());
             return;
         };
         let rev = r.revision;
-        let scope = self.shown.scope;
-        self.remember();
-        self.room.select(Tab::Directory);
+        if self
+            .room
+            .opened
+            .as_ref()
+            .is_some_and(|(item, version, _)| (*item, *version) == (id, rev))
+            || self.room.loading == Some((id, rev))
+        {
+            return;
+        }
+        self.room.opened = None;
+        self.room.loading = Some((id, rev));
         let desk = self.shown.clone();
-        self.room.load += 1;
         let ticket = self.room.load;
-        self.error = None;
         cx.spawn(async move |this, cx| {
             let result = cx
                 .background_spawn(async move { desk.read_resource(id, rev) })
                 .await;
             let _ = this.update(cx, |a, cx| {
-                if a.room.load != ticket || a.shown.scope != scope {
+                if a.room.load != ticket || a.room.loading != Some((id, rev)) {
                     return;
                 }
+                a.room.loading = None;
                 match result {
                     Ok(text) => a.room.opened = Some((id, rev, text)),
-                    Err(e) => a.error = Some(format!("{e:#}")),
+                    Err(e) => {
+                        a.room.home();
+                        a.error = Some(format!("{e:#}"));
+                    }
                 }
                 cx.notify()
             });
         })
         .detach();
     }
-    pub(super) fn editor(&self, edit: &Editor, height: f32, cx: &mut Context<Self>) -> Div {
+    pub(super) fn edit_actions(&self, edit: &Editor, cx: &mut Context<Self>) -> Div {
+        row()
+            .flex_wrap()
+            .flex_none()
+            .child(
+                control("cancel-room")
+                    .child(if edit.discard {
+                        "放弃修改"
+                    } else {
+                        "取消"
+                    })
+                    .tooltip(|w, cx| {
+                        gpui_kit::component::tooltip::Tooltip::new("取消编辑    Esc").build(w, cx)
+                    })
+                    .on_click(cx.listener(|a, _, w, cx| {
+                        a.dismiss_room(w, cx);
+                    })),
+            )
+            .child(
+                primary(
+                    control("save-room").child(if matches!(edit.op, Operation::Extract(..)) {
+                        "创建并关联原文"
+                    } else {
+                        "保存"
+                    }),
+                )
+                .tooltip(|w, cx| {
+                    gpui_kit::component::tooltip::Tooltip::new("保存    Ctrl ↵").build(w, cx)
+                })
+                .on_click(cx.listener(|a, _, w, cx| a.save_room(w, cx))),
+            )
+    }
+    pub(super) fn editor(
+        &self,
+        edit: &Editor,
+        width: f32,
+        height: f32,
+        cx: &mut Context<Self>,
+    ) -> Div {
         let heading = match edit.op {
-            Operation::Markdown => "新建范围说明 · 授权的会话可读",
+            Operation::Markdown => "新建范围说明",
             Operation::Write(_, page) => page.label(),
             Operation::Extract(..) => "从原文创建工作",
             Operation::Text => "新建文本资源",
             Operation::Child => "新建子范围",
             Operation::Rename => "重命名范围",
-            Operation::Revise(_) => "编辑新修订",
+            Operation::Revise(_) => "编辑文档",
         };
         let short = matches!(
             edit.op,
@@ -313,15 +406,20 @@ impl Workbench {
         );
         let subtitle = match edit.op {
             Operation::Write(period, page) => format!("{} · {}", period.title(), page.label()),
+            Operation::Revise(id) => self
+                .room
+                .inventory
+                .as_ref()
+                .map_or_else(|| heading.to_owned(), |env| label(env, id)),
             _ => heading.to_owned(),
         };
         let stale = edit.base != self.shown.view.cursor;
         let mut pane = column()
             .flex_1()
-            .p_5()
+            .px(px(page_inset(width)))
+            .pt(px(if height < 480. { 16. } else { 36. }))
             .gap_3()
-            .child(caption(scope_caption(&self.shown, edit.scope)))
-            .child(title(subtitle))
+            .child(title(subtitle).text_size(px(23.)).flex_none())
             .child(
                 Textarea::new(&edit.field)
                     .disabled(self.sending)
@@ -329,34 +427,13 @@ impl Workbench {
                     .h(px(if short {
                         56.
                     } else {
-                        (height - 358.).clamp(92., 450.)
+                        (height - 310.).clamp(92., 450.)
                     })),
             )
-            .child(
-                row()
-                    .flex_wrap()
-                    .child(
-                        primary(control("save-room").child(
-                            if matches!(edit.op, Operation::Extract(..)) {
-                                "创建并关联原文   Ctrl ↵"
-                            } else {
-                                "保存   Ctrl ↵"
-                            },
-                        ))
-                        .on_click(cx.listener(|a, _, w, cx| a.save_room(w, cx))),
-                    )
-                    .child(
-                        control("cancel-room")
-                            .child(if edit.discard {
-                                "放弃修改   Esc"
-                            } else {
-                                "取消   Esc"
-                            })
-                            .on_click(cx.listener(|a, _, w, cx| {
-                                a.dismiss_room(w, cx);
-                            })),
-                    ),
-            );
+            .child(self.edit_actions(edit, cx));
+        if matches!(edit.op, Operation::Markdown) {
+            pane = pane.child(caption("保存后，获准读取范围说明的会话也能看到这篇文档。"));
+        }
         if matches!(edit.op, Operation::Extract(..)) {
             pane = pane.child(caption(
                 "可直接修改标题。工作会保留对整篇原文的引用，不会改动原文或自动排期。",
@@ -368,7 +445,13 @@ impl Workbench {
                     .text_color(rgb(colors().amber)),
             );
         }
-        pane
+        column().flex_1().child(
+            column()
+                .flex_1()
+                .id("edit-object-scroll")
+                .overflow_y_scroll()
+                .child(pane.pb(px(52.)).flex_none()),
+        )
     }
     fn action(
         &self,
@@ -396,7 +479,6 @@ impl Workbench {
         let collected = env.members.iter().any(|m| m.item == id && m.scope == home);
         let item = env.items.iter().find(|i| i.id == id);
         let scope = env.scopes.iter().any(|s| s.id == id);
-        let resource = env.resources.iter().find(|r| r.id == id);
         let mut line = row()
             .flex_none()
             .flex_wrap()
@@ -413,24 +495,21 @@ impl Workbench {
                     .hover(|s| s.bg(rgb(colors().hover)))
                     .child(icon(
                         if scope {
-                            Icon::Scope
+                            Icon::Folder
                         } else if item.is_some() {
                             Icon::List
                         } else {
-                            Icon::Pane
+                            Icon::Book
                         },
-                        if local { colors().sky } else { colors().violet },
+                        if local { colors().muted } else { colors().blue },
                     ))
                     .child(div().flex_1().truncate().child(label(env, id)))
                     .on_click(cx.listener(move |a, _, w, cx| a.read_object(id, w, cx))),
             );
         if !local {
-            line = line.child(chip(kind, rgb(colors().violet)))
+            line = line.child(caption(kind))
         }
-        if let Some(r) = resource {
-            line = line
-                .child(mono(format!("r{} · {} B", r.rev, r.len)).text_color(rgb(colors().muted)));
-        }
+
         if let Some(item) = item {
             line = line.child(caption(if item.inbox {
                 "收件箱".into()
@@ -555,40 +634,14 @@ impl Workbench {
         let mut pane = column()
             .flex_1()
             .gap_2()
-            .px(px(if stacked { 12. } else { 26. }))
-            .py_3()
-            .child(
-                caption(scope_caption(&self.shown, home))
-                    .flex_none()
-                    .truncate(),
-            );
-        let mut head = row()
-            .flex_none()
-            .flex_wrap()
-            .child(title(scope.name.clone()).text_size(px(23.)).flex_1())
-            .child(
-                outline("open-work").child("工作台").on_click(
-                    cx.listener(move |a, _, w, cx| a.choose_scope(home, Page::Board, w, cx)),
-                ),
-            )
-            .child(
-                primary(
-                    control("open-chat")
-                        .child(icon(Icon::Chat, colors().bg))
-                        .child("进入会话"),
-                )
-                .on_click(cx.listener(move |a, _, w, cx| a.choose_scope(home, Page::Chat, w, cx))),
-            );
-        if env.editable && width > 690. {
-            head = head.child(
-                control("rename")
-                    .child("重命名")
-                    .on_click(cx.listener(|a, _, w, cx| a.edit_object(Operation::Rename, w, cx))),
-            )
-        }
-        pane = pane.child(head);
+            .px(px(page_inset(width)))
+            .pt(px(if stacked { 20. } else { 36. }))
+            .pb(px(45.));
         if let Some(target) = self.room.picker {
             return pane.child(self.picker(env, home, target, cx));
+        }
+        if self.room.loading.is_some() {
+            return pane.child(caption("正在打开文档…"));
         }
         if let Some((id, rev, text)) = &self.room.opened
             && let Some(r) = env
@@ -597,16 +650,19 @@ impl Workbench {
                 .find(|r| r.id == *id && r.revision == *rev)
         {
             let id = *id;
-            let mut actions =
-                row()
-                    .flex_wrap()
-                    .flex_none()
-                    .child(control("go-back").child("‹ 目录").on_click(cx.listener(
-                        |a, _, w, cx| {
+            let mut actions = row()
+                .flex_wrap()
+                .flex_none()
+                .child(
+                    control("go-back")
+                        .child(icon(Icon::Left, colors().muted))
+                        .child("目录")
+                        .on_click(cx.listener(|a, _, w, cx| {
                             a.dismiss_room(w, cx);
-                        },
-                    )))
-                    .child(mono(format!("{}  ·  r{}  ·  {} B", r.media, r.rev, r.len)));
+                        })),
+                )
+                .child(caption(revision_label(&r.media)))
+                .child(div().flex_1());
             if env.editable {
                 if r.home == home {
                     actions = actions.child(outline("revise").child("编辑").on_click(
@@ -658,7 +714,7 @@ impl Workbench {
                 }
             }
             let mut body = column()
-                .id("reading")
+                .id(format!("reading-{id}"))
                 .overflow_y_scroll()
                 .flex_1()
                 .gap_2()
@@ -667,6 +723,26 @@ impl Workbench {
             body = body.child(self.related_work(env, id, cx));
             return pane.child(actions).child(body);
         }
+        let mut head = row()
+            .flex_wrap()
+            .flex_none()
+            .child(title("文档与资源").text_size(px(25.)).flex_1())
+            .child(
+                control("open-chat")
+                    .child(icon(Icon::Chat, colors().muted))
+                    .child("进入会话  ↵")
+                    .on_click(
+                        cx.listener(move |a, _, w, cx| a.choose_scope(home, Page::Chat, w, cx)),
+                    ),
+            );
+        if env.editable {
+            head = head.child(
+                control("rename")
+                    .child("重命名范围")
+                    .on_click(cx.listener(|a, _, w, cx| a.edit_object(Operation::Rename, w, cx))),
+            );
+        }
+        pane = pane.child(head);
         let mut tools = row().flex_wrap().flex_none();
         if self.shown.can_write_work() {
             tools = tools.child(
@@ -691,7 +767,7 @@ impl Workbench {
             }
             tools = tools.child(
                 control("collect")
-                    .child(icon(Icon::Graph, colors().violet))
+                    .child(icon(Icon::Graph, colors().muted))
                     .child("跨范围收录…")
                     .on_click(cx.listener(|a, _, _, cx| {
                         a.room.picker = Some(None);
@@ -757,7 +833,7 @@ impl Workbench {
                     .h(px(44.))
                     .flex_none()
                     .child(caption(name).font_weight(FontWeight::SEMIBOLD))
-                    .child(mono(items.len().to_string()).text_color(rgb(colors().blue))),
+                    .child(caption(items.len().to_string())),
             );
             for (id, kind) in items {
                 list = list.child(self.object_row(env, home, id, kind, idx != 3, cx));
@@ -768,7 +844,11 @@ impl Workbench {
 }
 
 pub(super) fn markdown(text: &str, formatted: bool) -> Div {
-    let mut body = column().flex_none().gap_2();
+    let mut body = column()
+        .flex_none()
+        .text_size(px(16.))
+        .line_height(px(27.))
+        .text_color(rgb(colors().subtle));
     for l in text.lines() {
         let line = if formatted
             && let Some((prefix, heading)) = l.split_once(' ')
@@ -777,8 +857,11 @@ pub(super) fn markdown(text: &str, formatted: bool) -> Div {
             div()
                 .pt_2()
                 .font_weight(FontWeight::SEMIBOLD)
-                .text_size(px(24. - 2. * prefix.len() as f32))
+                .text_size(px(22. - 2. * prefix.len() as f32))
+                .text_color(rgb(colors().text))
                 .child(heading.to_owned())
+        } else if l.trim().is_empty() {
+            div().h(px(10.))
         } else {
             div().child(l.to_owned())
         };
