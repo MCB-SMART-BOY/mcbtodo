@@ -30,7 +30,7 @@ mcb help today
 cargo install --locked mcbtodo@0.3.0 mcbtodo-daemon@0.3.0 mcbtodo-worker@0.3.0
 ```
 
-三个包提供四个程序。`mcb` 和 `mcbtodo` 共用 CLI，Daemon 在同目录查找 Worker。GUI 使用[独立工作区](../docs/gui-daily.md)，从完整标签源码构建。Linux 二进制、AUR 和 crates.io 包都不包含桌面程序。
+三个包提供四个程序。`mcb` 和 `mcbtodo` 共用 CLI，Daemon 在同目录查找 Worker。GUI 使用[独立工作区](../docs/gui-daily.md)，从完整标签源码构建。v0.3.0 的 Linux 二进制、AUR 和 crates.io 包不含桌面程序。后续 AUR 配方从新的含 GUI 的源码归档构建桌面入口；CLI 二进制归档与 Cargo 安装仍独立。
 
 ## Release source
 
@@ -41,7 +41,7 @@ cargo xtask source-archive
 cargo xtask publish-plan
 ```
 
-自制源码归档包含构建所需的 Cargo 清单、锁文件、`LICENSE`、`README.md`、`docs/third-party-notices.md`、`.cargo/`、`apps/`、`crates/` 与 `xtask/`。Cargo 目标目录下的 `dist/` 保存归档及其摘要。GitHub 自动生成的标签归档还包含 GUI、示例与回归输入，二者的校验值不能混用。
+自制源码归档包含构建所需的 Cargo 清单、锁文件、`LICENSE`、`README.md`、`docs/third-party-notices.md`、`.cargo/`、`apps/`、`crates/` 与 `xtask/`。新生成的归档另含独立工作区 `gui/` 及其锁文件，以及 AUR 所用的桌面入口。Cargo 目标目录下的 `dist/` 保存归档及其摘要。GitHub 自动生成的标签归档还包含 GUI、示例与回归输入，二者的校验值不能混用。
 
 [发布流程](../.agents/workflows/release.md)要求检查内容、授权和依赖顺序。源码归档要求工作树干净且 HEAD 指向对应版本标签。`publish-plan` 仅打印顺序，允许在开发目录预查。实际上传前核对版本、标签和 registry 状态，取得授权后逐包执行 `cargo publish --locked -p NAME`。结果不明时先核实线上版本，确认依赖已经可解析，再用 `cargo xtask publish-plan --from NAME` 检查剩余顺序。`mcbtodo-xtask` 留在仓库内。
 

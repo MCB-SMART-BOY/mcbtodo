@@ -15,6 +15,9 @@ use mcbtodo_platform::WorkspacePaths;
     about = "Daily workbench, shared plans, dependencies and focus timer for mcbtodo"
 )]
 struct Cli {
+    /// Launch the packaged desktop workspace setup.
+    #[arg(long, conflicts_with_all = ["vault", "chat", "scope", "agenda", "review", "date", "timezone"])]
+    setup: bool,
     /// Open this single-root SQLite workspace. Defaults to the configured Vault.
     #[arg(long, value_name = "PATH")]
     vault: Option<PathBuf>,
@@ -50,6 +53,9 @@ fn main() -> ExitCode {
 
 fn run(cli: Cli) -> Result<()> {
     let paths = WorkspacePaths::discover().context("resolving workspace paths")?;
+    if cli.setup {
+        return mcbtodo_gui::run_setup(paths);
+    }
     let opening = mcbtodo_gui::Opening {
         date: cli.date,
         chat: cli.chat,
