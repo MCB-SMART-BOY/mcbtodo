@@ -1,19 +1,23 @@
-name: Linux suite
+name: Linux system packages
 
 on:
   workflow_dispatch:
     inputs:
-      desktop_tag:
-        description: Released mcbtodo-desktop tag to pair with the selected core tag
+      core_tag:
+        description: Released core tag matching the packaging workspace
         required: true
+        type: string
+      desktop_tag:
+        description: Optional released Desktop tag for pairing and upgrade tests
+        required: false
         type: string
 
 permissions:
   contents: read
 
 jobs:
-  suite:
-    if: startsWith(github.ref, 'refs/tags/v')
+  packages:
+    if: github.ref == 'refs/heads/main'
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 45
     strategy:
@@ -26,64 +30,114 @@ jobs:
             runner: ubuntu-24.04
     env:
       ARCH: ${{ matrix.arch }}
+      CORE_TAG: ${{ inputs.core_tag }}
+      DESKTOP_TAG: ${{ inputs.desktop_tag }}
       RUSTUP_TOOLCHAIN: stable
+      CARGO_PROFILE_DEV_DEBUG: 0
+      CARGO_PROFILE_TEST_DEBUG: 0
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - name: Prepare the sandbox, packaging tools and window test dependencies
+          fetch-depth: 0
+      - name: Verify the native platform and install packaging tools
         run: |
           test "$(uname -m)" = "$ARCH"
+          [[ "$CORE_TAG" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]
           rustup toolchain install stable --profile minimal
-          cargo xtask setup-runner
-          sudo apt-get install --yes dpkg-dev rpm rpm2cpio cpio binutils desktop-file-utils libarchive-tools \
-            libxkbcommon-x11-0 libfontconfig1 libwayland-client0 libxcb1 libvulkan1 libx11-6 \
-            xvfb x11-xserver-utils x11-xkb-utils xdotool xclip imagemagick \
-            fonts-noto-core fonts-noto-cjk libgl1-mesa-dri mesa-vulkan-drivers
-      - name: Fetch both releases and bind the desktop to the requested tag
+          sudo apt-get update
+          sudo apt-get install --yes dpkg-dev rpm rpm2cpio cpio binutils libarchive-tools
+      - name: Repackage the exact released core without a graphical client
         env:
           GH_TOKEN: ${{ github.token }}
-          DESKTOP_TAG: ${{ inputs.desktop_tag }}
+        run: |
+          gh release download "$CORE_TAG" -R "$GITHUB_REPOSITORY" -D "$RUNNER_TEMP/core" \
+            -p "mcbtodo-linux-$ARCH.tar.gz*" -p "provenance-linux-$ARCH.json*"
+          cargo xtask core-packages --core-tag "$CORE_TAG" --core-dir "$RUNNER_TEMP/core" --out-dir "$RUNNER_TEMP/system"
+          (cd "$RUNNER_TEMP/system" && sha256sum -c ./*.sha256)
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: mcbtodo-${{ inputs.core_tag }}-linux-${{ matrix.arch }}
+          path: ${{ runner.temp }}/system/
+          if-no-files-found: error
+          compression-level: 0
+      - name: Verify Desktop archives, source and system packages at their own tag
+        if: inputs.desktop_tag != ''
+        env:
+          GH_TOKEN: ${{ github.token }}
         run: |
           [[ "$DESKTOP_TAG" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]
+          sudo apt-get install --yes desktop-file-utils libxkbcommon-dev libxkbcommon-x11-dev libfontconfig1-dev \
+            libwayland-dev libxcb1-dev libvulkan-dev libx11-dev xvfb xdotool fonts-noto-core fonts-noto-cjk \
+            libgl1-mesa-dri mesa-vulkan-drivers x11-xserver-utils x11-xkb-utils xclip imagemagick
           repo=MCB-SMART-BOY/mcbtodo-desktop
-          gh release download "$GITHUB_REF_NAME" -R "$GITHUB_REPOSITORY" -D "$RUNNER_TEMP/core" \
-            -p "mcbtodo-linux-$ARCH.tar.gz*" -p "provenance-linux-$ARCH.json*"
-          gh release download "$DESKTOP_TAG" -R "$repo" -D "$RUNNER_TEMP/desktop" \
-            -p "mcbtodo-desktop-linux-$ARCH.tar.gz*" -p "provenance-desktop-linux-$ARCH.json*"
-          commit=$(gh api "repos/$repo/commits/$DESKTOP_TAG" --jq .sha)
-          jq -e --arg tag "$DESKTOP_TAG" --arg commit "$commit" '.tag == $tag and .commit == $commit' \
-            "$RUNNER_TEMP/desktop/provenance-desktop-linux-$ARCH.json"
-      - name: Check provenance and assemble the suite from both archives
+          commit=$(gh api "repos/$repo/commits/refs/tags/$DESKTOP_TAG" --jq .sha)
+          dir="$RUNNER_TEMP/desktop"
+          gh release download "$DESKTOP_TAG" -R "$repo" -D "$dir" \
+            -p "mcbtodo-desktop-linux-$ARCH.tar.gz*" -p "provenance-desktop-linux-$ARCH.json*" \
+            -p "mcbtodo-desktop-${DESKTOP_TAG#v}-source.tar.gz*" \
+            -p "mcbtodo-desktop_*_$(dpkg --print-architecture).deb*" -p "mcbtodo-desktop-*.$ARCH.rpm*"
+          cargo xtask suite-dist --core-tag "$CORE_TAG" --core-dir "$RUNNER_TEMP/core" --desktop-dir "$dir" \
+            --desktop-tag "$DESKTOP_TAG" --desktop-commit "$commit" --out-dir "$RUNNER_TEMP/suite"
+          cd "$dir"
+          sha256sum -c ./*.sha256
+          record="provenance-desktop-linux-$ARCH.json"
+          for file in *.tar.gz *.deb *.rpm; do
+            test "$(sha256sum "$file" | cut -d' ' -f1)" = "$(jq -er --arg file "$file" '.asset_sha256[$file]' "$record")"
+          done
+          source="mcbtodo-desktop-${DESKTOP_TAG#v}-source.tar.gz"
+          gzip -dc "$source" > "$RUNNER_TEMP/source.tar"
+          test "$(git get-tar-commit-id < "$RUNNER_TEMP/source.tar")" = "$commit"
+          mkdir "$RUNNER_TEMP/source"
+          tar -xf "$RUNNER_TEMP/source.tar" --strip-components=1 -C "$RUNNER_TEMP/source"
+          cd "$RUNNER_TEMP/suite"
+          sha256sum -c ./*.sha256
+          tar -xzf mcbtodo-suite-*.tar.gz -C "$RUNNER_TEMP"
+          bin="$RUNNER_TEMP/mcbtodo-suite-core-${CORE_TAG#v}-desktop-${DESKTOP_TAG#v}-linux-$ARCH/usr/bin"
+          echo "MCB_RUNTIME_DIR=$bin" >> "$GITHUB_ENV"
+          echo "MCB_TEST_DESKTOP_BINARY=$bin/mcbtodo-desktop" >> "$GITHUB_ENV"
+      - name: Exercise the actual pair through the Desktop release's own black-box test
+        if: inputs.desktop_tag != ''
+        working-directory: ${{ runner.temp }}/source
+        run: cargo test --locked --test gui -- --ignored --exact creates_completes_and_reopens_work --nocapture
+      - name: Test both package managers against a desktop-only patch build
+        if: inputs.desktop_tag != ''
+        working-directory: ${{ runner.temp }}/source
         run: |
-          cargo xtask suite-dist --core-dir "$RUNNER_TEMP/core" --desktop-dir "$RUNNER_TEMP/desktop" --out-dir "$RUNNER_TEMP/dist"
-          (cd "$RUNNER_TEMP/dist" && sha256sum -c ./*.sha256)
-          tar -xzf "$RUNNER_TEMP/dist/mcbtodo-suite-linux-$ARCH.tar.gz" -C "$RUNNER_TEMP"
-          bin="$RUNNER_TEMP/mcbtodo-suite-linux-$ARCH/usr/bin"
-          cargo xtask smoke --bin-dir "$bin" gui --gui-binary "$bin/mcbtodo-desktop"
-      - name: Verify the installed DEB and remove it
+          version=${DESKTOP_TAG#v}
+          next="${version%.*}.$((${version##*.}+1))"
+          sed -i "/^name = \"mcbtodo-desktop\"$/,/^version =/ s/^version = \"$version\"/version = \"$next\"/" Cargo.toml Cargo.lock
+          cargo build --locked --bin mcbtodo-desktop
+          sudo scripts/test-upgrade.sh "$RUNNER_TEMP/system" "$RUNNER_TEMP/desktop" "$PWD/target/debug/mcbtodo-desktop"
+      - name: Resolve and remove actual packages on Ubuntu and Fedora
+        if: inputs.desktop_tag != ''
         run: |
-          sudo apt-get install -y "$RUNNER_TEMP"/dist/*.deb
+          sudo apt-get install --yes "$RUNNER_TEMP"/system/*.deb
+          sudo apt-get install --yes "$RUNNER_TEMP"/desktop/*.deb
           /usr/bin/mcbtodo-desktop --version
           desktop-file-validate /usr/share/applications/mcbtodo.desktop
           XDG_RUNTIME_DIR=$(mktemp -d) systemd-analyze --user verify /usr/lib/systemd/user/mcbtodo-daemon.service
+          sudo apt-get purge --yes mcbtodo-desktop
+          test ! -e /usr/bin/mcbtodo-desktop
           cargo xtask smoke --bin-dir /usr/bin daily
-          sudo apt-get purge -y mcbtodo
-          test ! -e /usr/bin/mcbtodo && test ! -e /usr/bin/mcbtodo-desktop
-      - name: Verify the installed RPM and remove it
-        run: |
-          docker run --rm -v "$RUNNER_TEMP/dist:/packages:ro" registry.fedoraproject.org/fedora:44 bash -eu -c '
-            dnf -y install /packages/*.rpm
-            rpm -V mcbtodo
-            mcbtodo --version
-            mcbtodo serve --help
+          sudo apt-get purge --yes mcbtodo
+          test ! -e /usr/bin/mcbtodo
+          docker run --rm -v "$RUNNER_TEMP/system:/core:ro" -v "$RUNNER_TEMP/desktop:/desktop:ro" \
+            registry.fedoraproject.org/fedora:44 bash -eu -c '
+            dnf -y install /core/*.rpm
+            dnf -y install /desktop/*.rpm
+            rpm -V mcbtodo mcbtodo-desktop
             mcbtodo-desktop --version
+            dnf -y remove mcbtodo-desktop
+            test ! -e /usr/bin/mcbtodo-desktop
+            mcbtodo serve --help
             dnf -y remove mcbtodo
-            test ! -e /usr/bin/mcbtodo && test ! -e /usr/bin/mcbtodo-desktop
+            test ! -e /usr/bin/mcbtodo
           '
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: inputs.desktop_tag != ''
         with:
-          name: mcbtodo-suite-linux-${{ matrix.arch }}
-          path: ${{ runner.temp }}/dist/
+          name: mcbtodo-suite-${{ inputs.core_tag }}-${{ inputs.desktop_tag }}-linux-${{ matrix.arch }}
+          path: ${{ runner.temp }}/suite/
           if-no-files-found: error
           compression-level: 0

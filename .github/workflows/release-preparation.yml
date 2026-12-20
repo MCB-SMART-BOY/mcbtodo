@@ -111,7 +111,10 @@ jobs:
       - name: Build and exercise tagged releases
         if: startsWith(github.ref, 'refs/tags/v')
         run: |
+          sudo apt-get install --yes dpkg-dev rpm rpm2cpio cpio binutils libarchive-tools
           cargo xtask linux-dist --out-dir "$RUNNER_TEMP/dist"
+          cargo xtask core-packages --core-tag "$GITHUB_REF_NAME" --core-dir "$RUNNER_TEMP/dist" --out-dir "$RUNNER_TEMP/system"
+          cp "$RUNNER_TEMP"/system/* "$RUNNER_TEMP/dist/"
           cd "$RUNNER_TEMP/dist"
           sha256sum -c ./*.sha256
           test "$(jq -r .commit "provenance-linux-$ARCH.json")" = "$GITHUB_SHA"
