@@ -70,7 +70,7 @@ cargo xtask aur
 cargo xtask aur --build
 ```
 
-可用 `SRCDEST` 指向已核对的本地归档目录。预编译包在该目录内使用的缓存文件名为 `mcbtodo-suite-<version>-linux-<arch>.tar.gz`，可用同名软链接指向原归档。`PKGDEST` 和 `BUILDDIR` 分别指向检出之外的包输出与临时构建目录。这样可以在公开上传之前用完全相同的源码包演练构建。使用新标签与新归档，不能覆盖旧资产。
+可用 `SRCDEST` 指向已核对的本地归档目录。预编译包在该目录内使用的缓存文件名为 `mcbtodo-suite-<version>-linux-<arch>.tar.gz`，可用同名软链接指向原归档。`cargo xtask aur --build` 在临时目录中运行 makepkg，避免桌面源码继承上层 Cargo 工作区。默认把成品写到 `target/aur/`，也可用 `PKGDEST` 指定另一个输出目录。自定义 `BUILDDIR` 时请选择 Cargo 工作区外的目录。这样可以在公开上传之前用完全相同的源码包演练构建。使用新标签与新归档，不能覆盖旧资产。
 
 在本机解包后将 `BIN` 设为包内 `usr/bin` 的绝对路径。先用 `cargo xtask smoke gui --bin-dir "$BIN" --gui-binary "$BIN/mcbtodo-desktop"` 在临时 HOME 和独立 X 服务中验证包内程序的首次确认、建库、新建工作、安排、断线重连、完成、重开和恢复。它直接启动窗口程序。再在隔离的 Arch 环境用 `pacman` 安装成品，从实际菜单打开，分别核对 X11 和 Wayland。覆盖全新安装、带旧数据升级和保留原 Markdown 目录，确认重新打开后工作、时间块和提交记录仍在。
 

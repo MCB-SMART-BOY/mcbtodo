@@ -297,6 +297,10 @@ pub(crate) fn aur(root: &Path, build: bool, assets: Option<&Path>) -> Result<()>
         );
     }
     if build {
+        let destination = std::env::var_os("PKGDEST")
+            .filter(|p| !p.is_empty())
+            .map_or_else(|| root.join("target/aur"), |p| root.join(p));
+        fs::create_dir_all(&destination)?;
         for dir in [binary, source] {
             // Build as an AUR checkout: Cargo must not discover the parent
             // core workspace when resolving the independent Desktop package.
@@ -306,7 +310,8 @@ pub(crate) fn aur(root: &Path, build: bool, assets: Option<&Path>) -> Result<()>
             }
             let makepkg = || {
                 let mut cmd = Command::new("makepkg");
-                cmd.current_dir(checkout.path()).env("PKGDEST", &dir);
+                cmd.current_dir(checkout.path())
+                    .env("PKGDEST", &destination);
                 cmd
             };
             run(makepkg().arg("--verifysource"))?;
