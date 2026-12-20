@@ -4185,7 +4185,7 @@ dependencies = [
 
 [[package]]
 name = "mcbtodo-application"
-version = "0.5.0"
+version = "0.6.0"
 dependencies = [
  "anyhow",
  "chrono",
@@ -4205,7 +4205,7 @@ dependencies = [
 
 [[package]]
 name = "mcbtodo-client"
-version = "0.5.0"
+version = "0.6.0"
 dependencies = [
  "anyhow",
  "chrono",
@@ -4227,7 +4227,7 @@ dependencies = [
 
 [[package]]
 name = "mcbtodo-desktop"
-version = "0.5.0"
+version = "0.6.0"
 dependencies = [
  "anyhow",
  "chrono",
@@ -4235,11 +4235,13 @@ dependencies = [
  "clap",
  "gpui-kit",
  "mcbtodo-client",
+ "serde",
+ "serde_json",
 ]
 
 [[package]]
 name = "mcbtodo-domain"
-version = "0.5.0"
+version = "0.6.0"
 dependencies = [
  "chrono",
  "chrono-tz",
@@ -4251,7 +4253,7 @@ dependencies = [
 
 [[package]]
 name = "mcbtodo-platform"
-version = "0.5.0"
+version = "0.6.0"
 dependencies = [
  "anyhow",
  "chrono-tz",
@@ -4265,7 +4267,7 @@ dependencies = [
 
 [[package]]
 name = "mcbtodo-ports"
-version = "0.5.0"
+version = "0.6.0"
 dependencies = [
  "anyhow",
  "chrono",
@@ -4280,7 +4282,7 @@ dependencies = [
 
 [[package]]
 name = "mcbtodo-protocol"
-version = "0.5.0"
+version = "0.6.0"
 dependencies = [
  "chrono",
  "hex",
@@ -4298,7 +4300,7 @@ dependencies = [
 
 [[package]]
 name = "mcbtodo-storage-sqlite"
-version = "0.5.0"
+version = "0.6.0"
 dependencies = [
  "anyhow",
  "chrono",
@@ -4319,7 +4321,7 @@ dependencies = [
 
 [[package]]
 name = "mcbtodo-vault"
-version = "0.5.0"
+version = "0.6.0"
 dependencies = [
  "anyhow",
  "blake3",
@@ -4340,7 +4342,7 @@ dependencies = [
 
 [[package]]
 name = "mcbtodo-workflow"
-version = "0.5.0"
+version = "0.6.0"
 dependencies = [
  "chrono",
  "chrono-tz",

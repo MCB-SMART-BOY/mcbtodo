@@ -122,9 +122,19 @@ pub struct Identity {
     pub scope: Id,
     pub rights: BTreeSet<Right>,
 }
+
+/// A single read for authorization review, scoped to what the caller can see.
+#[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)]
+pub struct ScopeAccess {
+    pub cursor: Cursor,
+    pub scope: Id,
+    pub users: Vec<User>,
+    pub grants: Vec<Grant>,
+}
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(rename_all = "snake_case", deny_unknown_fields)]
 pub enum Admin {
+    ScopeAccess,
     AddUser {
         name: String,
     },

@@ -40,6 +40,7 @@ pub(super) enum Task {
     Scopes,
     Chat,
     Agents,
+    Models,
     Plans,
     Back,
     Forward,
@@ -47,6 +48,7 @@ pub(super) enum Task {
     Redo,
     NewWindow,
     Theme,
+    Preferences,
     Log,
     Help,
 }
@@ -70,6 +72,7 @@ const TASKS: &[Task] = &[
     Task::Canvas,
     Task::Scopes,
     Task::Chat,
+    Task::Models,
     Task::Agents,
     Task::Plans,
     Task::Back,
@@ -77,6 +80,7 @@ const TASKS: &[Task] = &[
     Task::Undo,
     Task::Redo,
     Task::NewWindow,
+    Task::Preferences,
     Task::Theme,
     Task::Log,
     Task::Help,
@@ -112,6 +116,12 @@ impl Task {
                 "groups scopes scope",
                 Icon::Scope,
             ),
+            Self::Models => (
+                "选择会话模型",
+                "Ctrl Shift M",
+                "model 模型 切换模型",
+                Icon::Model,
+            ),
             Self::Agents => (
                 "连接 OpenCode 或 Codex",
                 "",
@@ -129,6 +139,12 @@ impl Task {
                 "Ctrl Shift N",
                 "window scope 新窗口",
                 Icon::Duplicate,
+            ),
+            Self::Preferences => (
+                "设置",
+                "Ctrl ,",
+                "preferences settings 设置 外观 模型 快捷键",
+                Icon::Settings,
             ),
             Self::Theme => (
                 "切换外观",
@@ -208,7 +224,7 @@ impl Workbench {
             return false;
         }
         if self.offline.is_some() {
-            return matches!(t, Log | Help);
+            return matches!(t, Log | Help | Preferences);
         }
         let board = self.page == Page::Board;
         let write = self.shown.can_write_work();
@@ -216,6 +232,7 @@ impl Workbench {
             && !self.nav.multi
             && self.nav.calendar_details == navigation::CalendarDetails::Work;
         match t {
+            Models => self.page == Page::Chat && self.settings.is_none() && !self.shown.confirm,
             Back | Forward => self.trail.available(t == Back),
             Undo => self.shown.can_undo() && !self.shown.confirm,
             Redo => self.shown.can_redo() && !self.shown.confirm,
@@ -438,6 +455,7 @@ impl Workbench {
         }
         match t {
             NewWindow => self.spawn_view(cx),
+            Preferences => self.open_preferences(w, cx),
             Theme => {
                 let name = crate::Appearance::cycle(w, cx);
                 self.notice = Some(format!("外观 · {name}"));
@@ -473,6 +491,7 @@ impl Workbench {
             Graph => self.set_mode(Mode::Graph, w, cx),
             Canvas => self.set_mode(Mode::Canvas, w, cx),
             Scopes => self.manage_scopes(w, cx),
+            Models => self.open_model_picker(w, cx),
             Agents => self.open_agent_settings(w, cx),
             Chat => self.navigate(Page::Chat, w, cx),
             Plans => self.toggle_review(w, cx),
@@ -498,7 +517,7 @@ impl Workbench {
 }
 
 // Gestures that don't belong to a single menu entry.
-const GUIDE: &[(&str, &str)] = &[
+pub(super) const GUIDE: &[(&str, &str)] = &[
     ("命令面板", "Space  /  :  /  Ctrl Shift P"),
     ("新建窗口、关闭当前窗口", "Ctrl Shift N  /  Ctrl W"),
     ("切换浅色和深色", "Ctrl Shift T"),
@@ -523,6 +542,8 @@ const GUIDE: &[(&str, &str)] = &[
     ("会话、审阅计划", "Ctrl L  /  Ctrl P"),
     ("计划切换、逐行采纳", "[  ]  /  1 – 9"),
     ("复核、确认计划", "Enter  /  Ctrl Enter"),
+    ("打开设置", "Ctrl ,"),
+    ("选择会话模型", "Ctrl Shift M"),
     ("会话命令补全", "/  然后 Tab"),
     ("取消、退出", "Esc  /  Ctrl Q"),
 ];

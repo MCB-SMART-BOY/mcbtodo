@@ -34,7 +34,7 @@ impl Workbench {
             return;
         }
         let (text, entered) = if source == Source::Chat {
-            if self.page != Page::Chat || self.chat_model.is_some() || self.offline.is_some() {
+            if self.page != Page::Chat || self.settings.is_some() || self.offline.is_some() {
                 return;
             }
             let routed = match self.chat_submission(&text) {
@@ -110,6 +110,10 @@ impl Workbench {
     }
 
     pub(super) fn after_submit(&mut self, sent: &Submission, desk: &Desk) -> Option<Page> {
+        if sent.text.starts_with("/agent ") {
+            self.notice = None;
+            return None;
+        }
         if sent.source == Source::Home {
             self.room.show_home();
             self.panels.journal_work = None;

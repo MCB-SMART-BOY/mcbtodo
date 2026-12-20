@@ -88,6 +88,7 @@ impl Decoder {
             text: format!("{name} · {}", self.text),
             tools: self.tools.clone(),
             actor: Some(name.into()),
+            model: None,
         }
     }
 

@@ -4,7 +4,7 @@
 
 [NUR](nur/default.nix) 与 [nixpkgs](nixpkgs/default.nix) 是本地入口，默认从根 Cargo 清单读取版本。以下示例在源码根目录运行，需要已配置的 `<nixpkgs>`。求值只验证元数据，能否安装还要实际完成构建。
 
-请使用主分支的 [0.5.0 配方](package.nix)。标签内的服务文件假定程序安装在 `/usr/bin`，主分支配方会在安装时写入该次构建的 Nix store 路径。若使用标签构建的旧服务，可以从对应程序目录运行 `mcbtodo-daemon install-service`，再核对用户服务的可执行文件位置。
+请使用[当前配方](package.nix)。0.5.0 标签内的服务文件假定程序安装在 `/usr/bin`，自 0.6.0 起配方会在安装时写入该次构建的 Nix store 路径。若使用标签构建的旧服务，可以从对应程序目录运行 `mcbtodo-daemon install-service`，再核对用户服务的可执行文件位置。
 
 配方读取工作区的 `rust-version`，默认工具链满足要求时直接使用，否则从同一份 nixpkgs 选择对应的稳定版。若该版本也不可用，请更新 nixpkgs。Nix 的 Cargo 构建钩子会选用系统 SQLite，配方显式提供 pkg-config 和 SQLite。
 

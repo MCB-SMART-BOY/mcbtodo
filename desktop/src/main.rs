@@ -15,9 +15,9 @@ use mcbtodo_client::model::WorkspacePaths;
     about = "Daily workbench, shared plans, dependencies and focus timer for mcbtodo"
 )]
 struct Cli {
-    /// Override the desktop system appearance for this session.
-    #[arg(long, value_enum, default_value = "system")]
-    appearance: mcbtodo_desktop::Appearance,
+    /// Override the saved appearance for this session.
+    #[arg(long, value_enum)]
+    appearance: Option<mcbtodo_desktop::Appearance>,
     /// Launch the packaged desktop workspace setup.
     #[arg(long, conflicts_with_all = ["vault", "chat", "scope", "agenda", "review", "date", "timezone"])]
     setup: bool,
@@ -61,8 +61,8 @@ fn main() -> ExitCode {
 }
 
 fn run(cli: Cli) -> Result<()> {
-    cli.appearance.select();
     let paths = WorkspacePaths::discover().context("resolving workspace paths")?;
+    mcbtodo_desktop::Appearance::initialize(&paths, cli.appearance);
     if cli.setup
         || cli.choose
         || (!cli.markdown

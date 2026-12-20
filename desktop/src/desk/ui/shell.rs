@@ -4,6 +4,37 @@ use gpui_kit::component::tooltip::Tooltip;
 use gpui_kit::prelude::FluentBuilder;
 
 impl Workbench {
+    // The server currently returns a text diagnostic. Only classify the
+    // workspace's own read/session failures, never unrelated transport errors.
+    pub(super) fn lost_access(&self) -> bool {
+        self.offline.as_deref().is_some_and(|message| {
+            message.starts_with("workspace: permission denied: read in scope ")
+                || message == "workspace: invalid or closed session"
+                || message == "当前范围的读取权限已撤销"
+        })
+    }
+
+    pub(super) fn connection_banner(&self, cx: &mut Context<Self>) -> Div {
+        let (hint, action) = if self.lost_access() {
+            (
+                "此会话已无权读取当前范围。请联系所有者核对授权或重新取得会话。",
+                "重新核对  F5",
+            )
+        } else {
+            ("连接已中断，保留上次内容和未发送的输入。", "重新连接  F5")
+        };
+        row()
+            .px_4()
+            .py_1()
+            .flex_none()
+            .flex_wrap()
+            .child(caption(hint))
+            .child(
+                button("reconnect", action)
+                    .on_click(cx.listener(|app, _, w, cx| app.reconnect(w, cx))),
+            )
+    }
+
     pub(super) fn surface(
         &mut self,
         width: f32,
@@ -14,17 +45,7 @@ impl Workbench {
         let height = (height - HEADER_HEIGHT).max(120.);
         let mut surface = column().flex_1().overflow_hidden();
         if self.offline.is_some() {
-            surface = surface.child(
-                row()
-                    .px_4()
-                    .py_1()
-                    .flex_wrap()
-                    .child(caption("连接已中断，保留上次内容和未发送的输入。"))
-                    .child(
-                        button("reconnect", "重新连接  F5")
-                            .on_click(cx.listener(|app, _, w, cx| app.reconnect(w, cx))),
-                    ),
-            );
+            surface = surface.child(self.connection_banner(cx));
         }
         if self.page == Page::Chat {
             return surface.child(self.dialogue(width, height, cx));
@@ -171,9 +192,6 @@ impl Workbench {
     fn corner(&self, left: bool, width: f32, cx: &mut Context<Self>) -> Option<Stateful<Div>> {
         let chat = self.page == Page::Chat;
         let (active, name) = if chat {
-            if self.chat_model.is_some() {
-                return None;
-            }
             (
                 self.chat_panel(left, width),
                 if left {

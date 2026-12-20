@@ -42,6 +42,7 @@ actions!(
         Exit,
         SpawnView,
         ChangeAppearance,
+        OpenSettings,
         Dismiss,
         PickPrev,
         PickNext,
@@ -58,6 +59,7 @@ actions!(
         ScopeEnter,
         ScopeSave,
         NewConversation,
+        ChooseModel,
         ReviewPlan,
         ConfirmPlan,
         HistoryUp,
@@ -103,6 +105,18 @@ pub fn bind_keys(cx: &mut App) {
         KeyBinding::new("ctrl-q", Exit, Some(CONTEXT)),
         KeyBinding::new("ctrl-w", Exit, Some(CONTEXT)),
         KeyBinding::new("ctrl-shift-n", SpawnView, Some(CONTEXT)),
+        KeyBinding::new("ctrl-,", OpenSettings, Some(CONTEXT)),
+        KeyBinding::new("ctrl-,", Back, Some("DailySettings")),
+        KeyBinding::new("ctrl-f", Find, Some("DailySettings")),
+        KeyBinding::new("ctrl-k", Find, Some("DailySettings")),
+        KeyBinding::new("up", PickPrev, Some("SettingsQuery")),
+        KeyBinding::new("down", PickNext, Some("SettingsQuery")),
+        KeyBinding::new("escape", Back, Some("DailySettings")),
+        KeyBinding::new("alt-left", Back, Some("DailySettings")),
+        KeyBinding::new("ctrl-q", Exit, Some("DailySettings")),
+        KeyBinding::new("f5", Reconnect, Some("DailySettings")),
+        KeyBinding::new("ctrl-w", Exit, Some("DailySettings")),
+        KeyBinding::new("ctrl-shift-t", ChangeAppearance, Some("DailySettings")),
         KeyBinding::new("ctrl-shift-t", ChangeAppearance, Some(CONTEXT)),
         KeyBinding::new("f5", Reconnect, Some(CONTEXT)),
         KeyBinding::new("cmd-q", Exit, Some(CONTEXT)),
@@ -119,6 +133,7 @@ pub fn bind_keys(cx: &mut App) {
         KeyBinding::new("escape", Back, Some("DailyScopeEditor")),
         KeyBinding::new("ctrl-q", Exit, Some("DailyScopeEditor")),
         KeyBinding::new("ctrl-n", NewConversation, Some("DailyChat")),
+        KeyBinding::new("ctrl-shift-m", ChooseModel, Some("DailyChat")),
         KeyBinding::new("enter", ReviewPlan, Some("DailyPlan")),
         KeyBinding::new("ctrl-enter", ConfirmPlan, Some("DailyPlan")),
         KeyBinding::new("escape", Back, Some(CONTEXT)),
@@ -289,6 +304,9 @@ struct DraftContext {
     date: chrono::NaiveDate,
     seq: u64,
     agent: String,
+    model: Option<(String, bool)>,
+    endpoint: Option<String>,
+    service: Option<Id>,
     drafting: bool,
     plan: Option<(Id, String)>,
 }
@@ -301,6 +319,11 @@ impl DraftContext {
             date: desk.view.date,
             seq: desk.view.cursor.seq,
             agent: desk.agent_name().into(),
+            model: desk
+                .active_model()
+                .map(|(id, personal)| (id.into(), personal)),
+            endpoint: desk.active_endpoint().map(str::to_owned),
+            service: desk.active_service_id(),
             drafting: desk.drafting(),
             plan: desk.plan.as_ref().map(|p| (p.id, p.proof.clone())),
         }
@@ -308,7 +331,15 @@ impl DraftContext {
 
     fn stale(&self, desk: &Desk, text: &str) -> bool {
         if text.split_whitespace().next() == Some("/ask") && !Desk::shares_focus(text) {
-            return self.agent != desk.agent_name() || self.scope != desk.scope;
+            return self.agent != desk.agent_name()
+                || self.endpoint.as_deref() != desk.active_endpoint()
+                || self.service != desk.active_service_id()
+                || self.scope != desk.scope
+                || self
+                    .model
+                    .as_ref()
+                    .map(|(id, personal)| (id.as_str(), *personal))
+                    != desk.active_model();
         }
         text.trim_start().starts_with('/') && self != &Self::new(desk)
     }
@@ -341,12 +372,17 @@ pub struct Workbench {
     draft: Option<DraftContext>,
     input: Entity<TextareaState>,
     history: ScrollHandle,
+    follow_latest: bool,
     chat_panels: ui::ChatPanels,
     panels: layout::Panels,
     chat_details: bool,
     chat_share: Option<(Id, DraftContext)>,
     chat_rename: Option<Entity<InputState>>,
-    chat_model: Option<ui::ModelSettings>,
+    settings: Option<ui::Settings>,
+    chat_options: crate::appearance::Preferences,
+    preference_layers: crate::appearance::layers::ChatPreferences,
+    model_picker: Option<ui::ModelPicker>,
+    tool_overrides: std::collections::HashSet<(Id, usize, String)>,
     drafts: ComposerDrafts,
     live: Option<LiveReply>,
     sending: bool,
@@ -409,10 +445,12 @@ impl Workbench {
             },
         )
         .detach();
+        let mut preference_layers = crate::appearance::layers::ChatPreferences::default();
+        let chat_options = preference_layers.sync(&desk);
         let input = cx.new(|cx| {
             TextareaState::new(window, cx)
                 .auto_grow(1, 4)
-                .submit_on_enter(true)
+                .submit_on_enter(!chat_options.ctrl_enter)
                 .placeholder("写下想法或问题…")
         });
         let focus = cx.focus_handle();
@@ -444,7 +482,10 @@ impl Workbench {
             &input,
             window,
             |app: &mut Self, input, event: &InputEvent, window, cx| match event {
-                InputEvent::PressEnter { shift: false, .. } => {
+                InputEvent::PressEnter {
+                    shift: false,
+                    secondary,
+                } if *secondary || !app.chat_options.ctrl_enter => {
                     app.submit(input.read(cx).value().to_string(), Source::Chat, window, cx)
                 }
                 InputEvent::Change => {
@@ -487,10 +528,6 @@ impl Workbench {
         window.on_window_should_close(cx, move |_, cx| {
             this.update(cx, |app, cx| app.can_close(cx)).unwrap_or(true)
         });
-        let history = ScrollHandle::new();
-        if opening.chat {
-            history.scroll_to_bottom();
-        }
         Self {
             unsent: HashMap::new(),
             picker_scope: desk.scope,
@@ -518,13 +555,18 @@ impl Workbench {
             recent_edit: None,
             draft: None,
             input,
-            history,
-            chat_panels: Default::default(),
+            history: ScrollHandle::new(),
+            follow_latest: true,
+            chat_panels: ui::ChatPanels::with_context(chat_options.show_context),
             panels: Default::default(),
             chat_details: false,
             chat_share: None,
             chat_rename: None,
-            chat_model: None,
+            settings: None,
+            chat_options,
+            preference_layers,
+            model_picker: None,
+            tool_overrides: Default::default(),
             drafts: ComposerDrafts::default(),
             live: None,
             trail: travel::Trail::default(),
@@ -587,7 +629,7 @@ impl Workbench {
         self.nav.finding = false;
         if page == Page::Chat {
             self.input.update(cx, |s, cx| s.focus(window, cx));
-            self.history.scroll_to_bottom();
+            self.follow_latest = true;
         } else if page == Page::Scopes {
             window.focus(&self.focus, cx);
             self.picker_scope = self.shown.scope;
@@ -644,6 +686,7 @@ impl Workbench {
     fn swap_drafts(&mut self, next: &Desk, window: &mut Window, cx: &mut Context<Self>) {
         self.dismiss_chat_controls(window, cx);
         self.chat_share = None;
+        self.tool_overrides.clear();
         let input = self.input.read(cx).value().to_string();
         let (text, draft) = self.drafts.exchange(
             (self.shown.scope, self.shown.conversation_id()),
@@ -659,7 +702,7 @@ impl Workbench {
             }
         });
         self.draft = draft;
-        self.history.scroll_to_bottom();
+        self.follow_latest = true;
         if next.scope == self.shown.scope {
             return;
         }
@@ -825,6 +868,16 @@ mod tests {
         let mut recipient = DraftContext::new(&desk);
         recipient.agent = "opencode".to_owned();
         assert!(recipient.stale(&desk, "/ask 未发送的草稿"));
+        let mut previous = DraftContext::new(&desk);
+        previous.model = Some(("former-model".into(), false));
+        assert!(previous.stale(&desk, "/ask draft"));
+        assert!(previous.stale(&desk, "/ask --focus draft"));
+        let mut rebound = DraftContext::new(&desk);
+        rebound.service = Some(Id::new_v4());
+        assert!(rebound.stale(&desk, "/ask 旧服务"));
+        let mut moved = DraftContext::new(&desk);
+        moved.endpoint = Some("http://127.0.0.1:1234/v1".into());
+        assert!(moved.stale(&desk, "/ask draft"));
         changed = desk.clone();
         changed.plan.as_mut().unwrap().proof = "new revision".into();
         assert!(draft.stale(&changed, "/toggle 1"));

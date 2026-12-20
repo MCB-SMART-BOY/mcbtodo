@@ -17,8 +17,15 @@ use mcbtodo_protocol::workspace::{Access, request_as};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
+mod access;
+pub use access::{AgentAccess, AgentCapability};
+mod grants;
+pub use grants::{GrantEdit, ScopeAccess};
+pub use mcbtodo_domain::workspace::access::Right as ScopeRight;
 mod agent;
 pub use agent::AgentApproval;
+#[cfg(target_os = "linux")]
+pub use agent::ModelService;
 mod batch;
 mod conversations;
 use conversations::Chats;
@@ -44,6 +51,10 @@ pub struct Message {
     pub user: bool,
     pub text: String,
     pub actor: Option<String>,
+    /// Model ID confirmed by the native adapter for this reply. An old message
+    /// or a program without model confirmation has no attributable model.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub model: Option<String>,
     #[serde(default)]
     pub plan: Option<Id>,
     pub tools: Vec<Tool>,
@@ -80,6 +91,7 @@ pub struct Desk {
     access: Access,
     user: Option<User>,
     rights: std::collections::BTreeSet<Right>,
+    agent_rules: Option<access::Rules>,
     agent: Option<agent::Adapter>,
     socket: PathBuf,
     calendar: bool,
@@ -130,6 +142,7 @@ impl Desk {
             access: Access::local("shell"),
             user: None,
             rights: Right::ALL.into(),
+            agent_rules: Some(access::Rules::default()),
             agent: None,
             socket,
             calendar: false,
@@ -202,9 +215,10 @@ impl Desk {
         desk.rights = info.rights;
         desk.user = Some(info.user);
         desk.scope = scope;
-        if info.cursor != desk.view.cursor {
+        if info.cursor != desk.view.cursor || info.scope != scope {
             desk.refresh_rights()?;
         }
+        desk.refresh_agent_access();
         desk.scopes = update.scopes.unwrap_or_default();
         desk.plans = update.plans.unwrap_or_default();
         if let Some(p) = desk.plans.first() {
@@ -218,6 +232,12 @@ impl Desk {
     }
     pub fn user_name(&self) -> &str {
         self.user.as_ref().map_or("本地", |user| &user.name)
+    }
+    pub fn is_owner(&self) -> bool {
+        self.user.as_ref().is_some_and(|user| user.owner)
+    }
+    pub fn has_right(&self, right: ScopeRight) -> bool {
+        self.rights.contains(&right)
     }
     /// Presentation only. The resident checks every Work request again.
     pub fn can_write_work(&self) -> bool {
@@ -247,7 +267,10 @@ impl Desk {
             bail!("expected shell identity")
         };
         ensure!(
-            info.scope == self.scope && info.user.id == self.user_id(),
+            info.scope == self.scope
+                && info.user.id == self.user_id()
+                && info.cursor.root == self.view.cursor.root
+                && info.cursor.epoch == self.view.cursor.epoch,
             "会话身份已变更，请重新打开"
         );
         ensure!(
@@ -353,6 +376,7 @@ impl Desk {
         self.plan = plan;
         self.plans = plans;
         self.scope = id;
+        self.refresh_agent_access();
         if first_visit {
             self.load_chats();
         }
@@ -447,7 +471,8 @@ impl Desk {
     /// Poll between commands. Never replace a partially assembled response.
     pub fn poll_workspace(&mut self) -> Result<bool> {
         let board = self.refresh()?;
-        Ok(self.refresh_chats() || board)
+        let permissions = self.refresh_agent_access();
+        Ok(self.refresh_chats() || board || permissions)
     }
 
     fn apply_board(&mut self, update: BoardUpdate) -> Result<bool> {
@@ -549,6 +574,7 @@ impl Desk {
             text,
             tools: Vec::new(),
             actor: None,
+            model: None,
         });
     }
     fn say(&mut self, text: impl Into<String>) {
@@ -973,7 +999,8 @@ impl Desk {
                     self.agent_name()
                 ));
             }
-            "/agent" => self.select_agent(arg)?,
+            "/agent" => self.select_chat_agent(arg)?,
+            "/agent-access" => self.agent_access_command(arg)?,
             "/ask" => self.ask_agent(arg)?,
             "/focus" => {
                 if !arg.is_empty() {
@@ -1308,6 +1335,7 @@ const HELP: &str = concat!(
     "/whoami 查看主体与权限 · /focus [标题或 UUID] 查看或选择工作。\n",
     "/recover 查看上次未完成的提问，不自动重发。\n",
     "/agent [名称|local] 选择输入。/ask 问题 仅发送问题。\n",
+    "/agent-access [send|focus|draft|tools on|off] 查看或限制本机当前范围的 Agent 能力。\n",
     "/ask --focus 问题 附上当前工作和日期，可生成共享草稿。终端普通文字留在本地，图形会话普通文字发给已选程序。"
 );
 
@@ -1339,11 +1367,15 @@ fn identical_text_from_a_user_or_agent_is_not_a_local_receipt() {
     let mut reply = Message {
         text: NOTE_RECEIPT.into(),
         actor: None,
+        model: None,
         plan: None,
         tools: vec![],
         user: false,
     };
     assert!(reply.is_note_receipt());
+    let previous = serde_json::to_value(&reply).unwrap();
+    assert!(previous.get("model").is_none());
+    assert_eq!(serde_json::from_value::<Message>(previous).unwrap(), reply);
     reply.user = true;
     assert!(!reply.is_note_receipt());
     reply.user = false;

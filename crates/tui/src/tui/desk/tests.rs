@@ -81,6 +81,7 @@ fn board() -> Ui {
     desk.plans.push(plan.summary());
     desk.plan = Some(plan);
     desk.messages.push(Message {
+        model: None,
         plan: None,
         actor: None,
         tools: vec![],
@@ -697,6 +698,7 @@ fn recovering_an_interrupted_prompt_requires_explicit_send_and_preserves_new_inp
     ui.desk.messages.extend([
         Message {
             plan: None,
+            model: None,
             user: true,
             actor: None,
             tools: vec![],
@@ -704,6 +706,7 @@ fn recovering_an_interrupted_prompt_requires_explicit_send_and_preserves_new_inp
         },
         Message {
             plan: None,
+            model: None,
             user: false,
             actor: Some("opencode".into()),
             tools: vec![],
@@ -724,6 +727,7 @@ fn streamed_tools_repaint_before_a_durable_reply() {
     let mut ui = board();
     ui.open_chat();
     let mut progress = Message {
+        model: None,
         plan: None,
         user: false,
         actor: Some("reader".into()),

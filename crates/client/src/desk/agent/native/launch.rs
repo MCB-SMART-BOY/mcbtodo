@@ -38,10 +38,15 @@ impl Drop for Running {
     }
 }
 
-pub(super) fn start(base: &Path, adapter: &Adapter, selection: &Selection) -> Result<Running> {
+pub(super) fn start(
+    base: &Path,
+    adapter: &Adapter,
+    selection: &Selection,
+    tools: bool,
+) -> Result<Running> {
     let endpoint = &selection.endpoint;
     let model = &selection.model;
-    let personal = adapter.profile.existing.is_some();
+    let personal = !selection.label.is_empty();
     let program = adapter.profile.executable()?;
     if personal {
         let trusted = Path::new("/usr/bin").join(&adapter.name);
@@ -152,15 +157,15 @@ stream_max_retries=0"#
             .arg("app-server");
     } else {
         let mut config = json!({
-            "model":"local/probe",
+            "model":format!("local/{model}"),
             "providers":{"local":{"package":"@opencode/ai/providers/openai-compatible",
-                "settings":{"baseURL":endpoint},"models":{"probe":{"modelID":model}}}},
+                "settings":{"baseURL":endpoint},"models":{(model):{"modelID":model}}}},
             "default_agent":"mcbtodo","agents":{"mcbtodo":{"mode":"primary",
                 "system":"You are a concise planning assistant. Only use a tool when explicitly requested. Keep user decisions separate from suggestions.",
                 "permissions":[{"action":"*","resource":"*","effect":"deny"},{"action":"shell","resource":"*","effect":"ask"}]
             }}
         });
-        if personal {
+        if !tools {
             config["agents"]["mcbtodo"]["permissions"] =
                 json!([{"action":"*","resource":"*","effect":"deny"}]);
         }

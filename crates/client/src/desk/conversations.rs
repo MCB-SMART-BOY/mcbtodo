@@ -41,6 +41,17 @@ struct Chat {
     messages: Vec<Message>,
     #[serde(default)]
     pending: Option<Id>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    last_model: Option<ModelHint>,
+}
+
+// Presentation only. Never use an archived hint for dispatch or access.
+#[derive(Clone, Debug, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct ModelHint {
+    agent: String,
+    label: String,
+    personal: bool,
 }
 
 impl Chat {
@@ -51,6 +62,7 @@ impl Chat {
             updated: 0,
             messages: vec![],
             pending: None,
+            last_model: None,
         }
     }
     fn summary(&self) -> Conversation {
@@ -234,6 +246,13 @@ impl Desk {
         self.chats.entries[0].id
     }
 
+    /// Last native model used here, for explicit re-selection after restart.
+    /// No private credential or automatic connection accompanies this hint.
+    pub fn last_model(&self) -> Option<(&str, &str, bool)> {
+        let hint = self.chats.entries[0].last_model.as_ref()?;
+        Some((&hint.agent, &hint.label, hint.personal))
+    }
+
     pub fn conversation_warning(&self) -> Option<&str> {
         self.chats.warning
     }
@@ -337,6 +356,20 @@ impl Desk {
         turn: Option<(Id, bool)>,
     ) {
         let original = &self.chats.entries[0];
+        let hint = if matches!(turn, Some((_, false)))
+            && additions.last().is_some_and(|reply| reply.model.is_some())
+        {
+            self.active_model().map(|(label, personal)| ModelHint {
+                agent: self.agent_name().into(),
+                label: label
+                    .split_once(" · http")
+                    .map_or(label, |(name, _)| name)
+                    .into(),
+                personal,
+            })
+        } else {
+            None
+        };
         let update = |entries: &mut Vec<Chat>| -> Result<()> {
             // An untouched first tab may already own an unsent GUI draft.
             if target.id != original.id
@@ -359,6 +392,9 @@ impl Desk {
                     target.pending = Some(id);
                 } else {
                     ensure!(target.pending == Some(id), "对话已经变化");
+                    if let Some(hint) = hint {
+                        target.last_model = Some(hint);
+                    }
                     target.pending = None;
                     target
                         .messages
@@ -451,6 +487,24 @@ impl Desk {
         Ok(())
     }
 
+    fn chat_lock(&self) -> Result<Option<ChatLock>> {
+        let Some(paths) = self.paths.as_ref() else {
+            return Ok(None);
+        };
+        paths.prepare_state()?;
+        let path = paths
+            .state_dir()
+            .join(format!("chat-{}.lock", self.conversation_id()));
+        Ok(Some(ChatLock::acquire(private(&path, true)?)?))
+    }
+
+    // The desktop also invokes connection changes outside the transcript.
+    // Always serialize those changes with a pending turn in another window.
+    pub(super) fn select_chat_agent(&mut self, arg: &str) -> Result<()> {
+        let _lock = self.chat_lock()?;
+        self.select_agent(arg)
+    }
+
     pub fn send(&mut self, input: &str) -> Result<()> {
         let (cmd, arg) = split(input.trim());
         if matches!(cmd, "/chat-new" | "/chat-title" | "/switch" | "/sessions") {
@@ -462,36 +516,28 @@ impl Desk {
             self.say(format!("上次提问（未重发）\n{prompt}"));
             return Ok(());
         }
-        // Navigation and restricted notes do not become historical payloads.
+        // Connection controls may show endpoint details. Keep them, navigation,
+        // and restricted notes out of the durable conversation.
         if (cmd == "/scope" && !arg.is_empty())
+            || matches!(cmd, "/agent" | "/agent-access")
             || (cmd == "/notes" && self.user.as_ref().is_some_and(|u| !u.owner))
         {
             return self.send_ephemeral(input);
         }
         // Hold the per-chat lock through dispatch, draft publication and the
         // final transcript update. Unrelated conversations remain independent.
-        let _lock = if let Some(paths) = self.paths.as_ref() {
-            paths.prepare_state()?;
-            let guard = private(
-                &paths
-                    .state_dir()
-                    .join(format!("chat-{}.lock", self.conversation_id())),
-                true,
-            )?;
-            Some(ChatLock::acquire(guard)?)
-        } else {
-            None
-        };
+        let _lock = self.chat_lock()?;
         let mut pending = None;
         if cmd == "/ask"
             && matches!(self.agent_name(), "codex" | "opencode")
             && input.trim().len() <= 4096
             && !arg.is_empty()
         {
-            self.identity()?;
+            self.authorize_agent(Self::shares_focus(input))?;
             let id = Id::new_v4();
             let actor = self.agent_name().to_owned();
             let question = Message {
+                model: None,
                 user: true,
                 text: input.trim().into(),
                 plan: None,
@@ -499,6 +545,7 @@ impl Desk {
                 tools: vec![],
             };
             let unknown = Message {
+                model: None,
                 user: false,
                 text: "本轮未完成 · 未收到完整结果，请先核对工具和共享计划。".into(),
                 plan: None,
@@ -611,6 +658,98 @@ mod tests {
             assert!(other.messages.is_empty());
             assert!(other.send(&format!("/switch {first}")).is_err());
         }
+        Ok(())
+    }
+
+    #[test]
+    fn last_model_is_a_per_chat_hint_and_never_reconnects_on_restart() -> Result<()> {
+        let home = tempfile::tempdir()?;
+        let head = cursor();
+        let who = Id::new_v4();
+        let mut desk = open(home.path(), head.clone(), who, head.root);
+        let file = desk
+            .paths
+            .as_ref()
+            .unwrap()
+            .config_path()
+            .with_file_name("shell-agents.toml");
+        desk.paths.as_ref().unwrap().initialize_config()?;
+        fs::File::options()
+            .write(true)
+            .create_new(true)
+            .mode(0o600)
+            .open(&file)?;
+        fs::write(
+            &file,
+            "[agents.opencode]\nprogram='/usr/bin/opencode'\nendpoint='http://127.0.0.1:1234/v1'\nmodel='org/first'",
+        )?;
+        desk.send("/agent opencode")?;
+        let feedback = desk.messages.last().unwrap();
+        assert!(!feedback.user && feedback.text.contains("已选择 opencode"));
+        assert!(feedback.text.contains("org/first"));
+        assert!(desk.chats.entries[0].messages.is_empty());
+        desk.send_ephemeral("/agent opencode")?;
+        assert!(desk.chats.entries[0].messages.is_empty());
+        {
+            let _other_window = desk.chat_lock()?;
+            for switch in [
+                "/agent local",
+                "/agent opencode --model http://127.0.0.1:1234/v1 org/second",
+                "/agent opencode --save-model http://127.0.0.1:2222/v1 org/second",
+                "/agent opencode --save-existing sample/second · http://127.0.0.1:2222/v1",
+            ] {
+                assert!(
+                    desk.send_ephemeral(switch)
+                        .unwrap_err()
+                        .to_string()
+                        .contains("另一窗口")
+                );
+            }
+        }
+        assert_eq!(desk.active_endpoint(), Some("http://127.0.0.1:1234/v1"));
+        #[cfg(target_os = "linux")]
+        assert_eq!(
+            desk.local_model("opencode"),
+            Some(("http://127.0.0.1:1234/v1".into(), "org/first".into()))
+        );
+        let first = desk.conversation_id();
+        let turn = Id::new_v4();
+        desk.record(
+            desk.chats.entries[0].clone(),
+            None,
+            vec![],
+            Some((turn, true)),
+        );
+        let reply = Message {
+            user: false,
+            actor: Some("opencode".into()),
+            model: Some("org/first".into()),
+            text: "下一步".into(),
+            plan: None,
+            tools: vec![],
+        };
+        desk.record(
+            desk.chats.entries[0].clone(),
+            None,
+            vec![reply],
+            Some((turn, false)),
+        );
+        assert_eq!(desk.last_model(), Some(("opencode", "org/first", false)));
+        desk.send("/chat-new 隔离")?;
+        assert_eq!(desk.last_model(), None);
+        assert_eq!(desk.agent_name(), "local");
+        desk.send(&format!("/switch {first}"))?;
+        assert_eq!(desk.active_model(), Some(("org/first", false)));
+        let reopened = open(home.path(), head.clone(), who, head.root);
+        assert_eq!(
+            reopened.last_model(),
+            Some(("opencode", "org/first", false))
+        );
+        assert_eq!(reopened.agent_name(), "local");
+        assert_eq!(reopened.active_model(), None);
+        assert_eq!(reopened.messages.len(), 1);
+        assert_eq!(reopened.messages[0].model.as_deref(), Some("org/first"));
+        assert!(!fs::read_to_string(reopened.storage()?.unwrap().file)?.contains("http://"));
         Ok(())
     }
 

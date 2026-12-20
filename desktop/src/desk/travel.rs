@@ -13,7 +13,7 @@ pub(super) struct Location {
     plan: Option<Id>,
     date: Option<NaiveDate>,
     board: BoardPosition,
-    chat_y: Point<Pixels>,
+    chat_y: Option<Point<Pixels>>,
     room: Option<ui::scopes::Position>,
 }
 
@@ -187,7 +187,7 @@ impl Workbench {
                 None
             },
             room: (self.page == Page::Scopes).then(|| self.room.position()),
-            chat_y: self.history.offset(),
+            chat_y: (!self.follow_latest).then(|| self.history.offset()),
         }
     }
 
@@ -330,10 +330,8 @@ impl Workbench {
             .restore(&mut self.nav, &mut self.shown, &self.week_scroll);
         self.activate(to.page, w, cx);
         if self.page == Page::Chat {
-            // activate requests the newest turn on next layout. Cancelling
-            // that pending scroll keeps Back/Forward at the saved position.
-            self.history = ScrollHandle::new();
-            self.history.set_offset(to.chat_y);
+            self.follow_latest = to.chat_y.is_none();
+            self.history.set_offset(to.chat_y.unwrap_or_default());
         }
         if let Some(pos) = to.room {
             self.room.restore(pos);

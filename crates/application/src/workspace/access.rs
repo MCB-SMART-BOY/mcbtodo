@@ -51,6 +51,18 @@ impl Resident {
         };
         let home = scope.unwrap_or(self.workspace.head().root);
         ensure!(state.scope(home).is_some(), "unknown scope");
+        // Normalize before checking *all* existing scope and lineage rules.
+        // The same resident processes the cursor check and the mutation.
+        let approved = if let Command::AdminAt { base, operation } = command {
+            ensure!(
+                matches!(operation, Admin::Grant { .. } | Admin::Revoke { .. }),
+                "expected a grant or revocation"
+            );
+            command = Command::Admin(operation);
+            Some(base)
+        } else {
+            None
+        };
         let available = || state.available_grants(user.id, home);
         if matches!(command, Command::Whoami) {
             let rights = if user.owner {
@@ -85,7 +97,7 @@ impl Resident {
                 ..
             } => Right::Decide,
             Command::Admin(Admin::Grant { .. } | Admin::Revoke { .. }) => Right::Delegate,
-            Command::Admin(Admin::Grants)
+            Command::Admin(Admin::Grants | Admin::ScopeAccess)
             | Command::Head
             | Command::Query { .. }
             | Command::Resolve { .. }
@@ -106,7 +118,7 @@ impl Resident {
                 ensure!(user.owner, "workspace owner required");
                 Right::Read
             }
-            Command::Whoami => unreachable!("already handled"),
+            Command::Whoami | Command::AdminAt { .. } => unreachable!("already handled"),
             Command::Manage { .. } => {
                 ensure!(user.owner && session.is_none(), "workspace owner required");
                 Right::Write
@@ -154,6 +166,12 @@ impl Resident {
             _ => home,
         };
         ensure!(scope.is_none_or(|s| s == home), "outside selected scope");
+        if let Some(base) = approved {
+            ensure!(
+                &base == self.workspace.head(),
+                "工作区已更新，请重新核对授权"
+            );
+        }
         let uid = user.id;
         self.actor = Some(Attribution {
             user: uid,
@@ -183,6 +201,28 @@ impl Resident {
         let a = self.actor.as_ref().context("required caller")?;
         let state = self.workspace.current()?;
         let change = match op {
+            Admin::ScopeAccess => {
+                let users = if a.session.is_none() {
+                    state.users().cloned().collect()
+                } else {
+                    vec![]
+                };
+                let grants = state
+                    .grants()
+                    .filter(|g| {
+                        g.scope == a.scope
+                            && (a.session.is_none() || g.user == a.user || g.issuer == a.user)
+                            && state.active(g)
+                    })
+                    .cloned()
+                    .collect();
+                return Ok(Reply::ScopeAccess(Box::new(ScopeAccess {
+                    cursor: self.workspace.head().clone(),
+                    scope: a.scope,
+                    users,
+                    grants,
+                })));
+            }
             Admin::AddUser { name } => Change::User(User {
                 id: Id::new_v4(),
                 name: name.trim().to_owned(),

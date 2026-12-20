@@ -7,6 +7,93 @@ use mcbtodo_domain::{
 
 mod plan_proof;
 
+#[test]
+fn visible_grants_are_scoped_and_revocation_cascades() -> Result<()> {
+    let (_dir, mut app) = setup(16)?;
+    let (reviewer, ticket) = user(&mut app, "reviewer")?;
+    let Reply::User(other) = app.handle(Command::Admin(Admin::AddUser {
+        name: "writer".into(),
+    }))?
+    else {
+        unreachable!()
+    };
+    let writer = other.id;
+    let parent = grant(&mut app, reviewer, &[Right::Read, Right::Delegate])?;
+    let independent = grant(&mut app, writer, &[Right::Read, Right::Draft])?;
+    let list = || Command::Admin(Admin::ScopeAccess);
+    let Reply::ScopeAccess(mine) = app.handle_as(named(ticket), list())? else {
+        unreachable!()
+    };
+    assert!(mine.users.is_empty());
+    assert_eq!(mine.grants.len(), 1);
+    assert_eq!(mine.grants[0].id, parent);
+    app.handle_as(
+        named(ticket),
+        Command::Admin(Admin::Grant {
+            user: writer,
+            rights: [Right::Read].into(),
+            via: Some(parent),
+        }),
+    )?;
+    let Reply::ScopeAccess(all) = app.handle(list())? else {
+        unreachable!()
+    };
+    assert_eq!(all.users.len(), 3);
+    assert_eq!(all.grants.len(), 3);
+    app.handle(Command::AdminAt {
+        base: all.cursor,
+        operation: Admin::Revoke { id: parent },
+    })?;
+    assert!(app.handle_as(named(ticket), list()).is_err());
+    let Reply::ScopeAccess(remaining) = app.handle(list())? else {
+        unreachable!()
+    };
+    assert_eq!(remaining.grants.len(), 1);
+    assert_eq!(remaining.grants[0].id, independent);
+    Ok(())
+}
+
+#[test]
+fn reviewed_grants_still_require_the_current_version_and_issuer() -> Result<()> {
+    let (_dir, mut app) = setup(16)?;
+    let (user_id, ticket) = user(&mut app, "reviewer")?;
+    let base = app.workspace.head().clone();
+    let scoped = |at: &Cursor, operation| Command::Scoped {
+        scope: base.root,
+        operation: Box::new(Command::AdminAt {
+            base: at.clone(),
+            operation,
+        }),
+    };
+    let give = scoped(
+        &base,
+        Admin::Grant {
+            user: user_id,
+            rights: [Right::Read, Right::Delegate].into(),
+            via: None,
+        },
+    );
+    assert!(app.handle_as(named(ticket), give.clone()).is_err());
+    assert!(app.handle(scoped(&base, Admin::Users)).is_err());
+    let Reply::Grant(g) = app.handle(give.clone())? else {
+        unreachable!()
+    };
+    let updated = app.workspace.head().clone();
+    assert!(app.handle(give).is_err());
+    let revoke = Admin::Revoke { id: g.id };
+    assert!(app.handle(scoped(&base, revoke.clone())).is_err());
+    assert!(
+        app.handle_as(named(ticket), scoped(&updated, revoke.clone()))
+            .is_err()
+    );
+    assert_eq!(&updated, app.workspace.head());
+    let Reply::Grant(g) = app.handle(scoped(&updated, revoke))? else {
+        unreachable!()
+    };
+    assert!(g.revoked && board(&mut app, ticket, None).is_err());
+    Ok(())
+}
+
 fn named(ticket: Id) -> Caller {
     Caller {
         session: Some((ticket, "1".repeat(64))),

@@ -750,3 +750,36 @@ fn cache_file_helpers_reject_final_symlink_and_non_normal_paths() -> anyhow::Res
     assert!(paths.read_cache_file(Path::new("../outside")).is_err());
     Ok(())
 }
+
+#[cfg(unix)]
+#[test]
+fn state_edits_only_replace_the_snapshot_observed_under_the_device_lock() -> anyhow::Result<()> {
+    let home = TempDir::new()?;
+    let paths = WorkspacePaths::from_home(home.path().to_owned());
+    let path = paths.state_dir().join("pref");
+    paths.compare_write_state(&path, None, b"first")?;
+    assert!(paths.compare_write_state(&path, None, b"lost").is_err());
+    let guard = mcbtodo_platform::private_file::open_private_file(
+        &paths.state_dir().join(".settings.lock"),
+    )?;
+    guard.try_lock()?;
+    assert!(
+        paths
+            .compare_write_state(&path, Some("first"), b"busy")
+            .is_err()
+    );
+    drop(guard);
+    paths.compare_write_state(&path, Some("first"), b"second")?;
+    assert!(
+        paths
+            .compare_write_state(&path, Some("first"), b"stale")
+            .is_err()
+    );
+    assert_eq!(paths.read_state_file(&path)?, "second");
+    assert!(
+        paths
+            .compare_write_state(&home.path().join("outside"), None, b"no")
+            .is_err()
+    );
+    Ok(())
+}

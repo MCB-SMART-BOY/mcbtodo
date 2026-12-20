@@ -3,7 +3,7 @@
 use super::{Desk, Id, validate_endpoint, validate_model};
 use anyhow::{Context, Result, bail, ensure};
 use rusqlite::{Connection, OpenFlags};
-use serde::{Deserialize, Serialize};
+use serde::Deserialize;
 use serde_json::Value;
 use std::{
     fs::{self, File},
@@ -12,31 +12,7 @@ use std::{
     path::{Path, PathBuf},
 };
 
-#[derive(Serialize, Deserialize)]
-#[serde(tag = "mode", rename_all = "snake_case", deny_unknown_fields)]
-pub(super) enum Choice {
-    Local { endpoint: String, model: String },
-    Existing { label: String },
-    Default,
-}
-
 impl Desk {
-    pub(super) fn model_path(&self, name: &str) -> Result<PathBuf> {
-        ensure!(
-            matches!(name, "codex" | "opencode"),
-            "请选择 Codex 或 OpenCode"
-        );
-        let paths = self.paths.as_ref().context("请先打开工作区")?;
-        let key = Id::new_v5(
-            &self.view.cursor.root,
-            &serde_json::to_vec(&(self.view.cursor.epoch, self.user_id()))?,
-        );
-        Ok(paths.state_dir().join(format!("model-{key}-{name}.json")))
-    }
-    pub(super) fn save_choice(&self, name: &str, choice: Choice) -> Result<()> {
-        let paths = self.paths.as_ref().context("请先打开工作区")?;
-        paths.write_state_file(&self.model_path(name)?, &serde_json::to_vec(&choice)?)
-    }
     pub fn native_program(&self, name: &str) -> Result<()> {
         ensure!(
             matches!(name, "codex" | "opencode"),
@@ -56,23 +32,20 @@ impl Desk {
         ensure!(Path::new("/usr/bin/bwrap").is_file(), "请先安装 bubblewrap");
         Ok(())
     }
-    pub(in crate::desk::agent) fn restore_local(&self, name: &str) -> Result<()> {
-        self.save_choice(name, Choice::Default)
-    }
     pub fn existing_model(&self, name: &str) -> Result<String> {
         self.native_program(name)?;
-        Ok(read(self, name, false)?.label)
+        Ok(default_model(home(self, name)?, name, false)?.label)
     }
-    pub fn uses_existing(&self, name: &str) -> bool {
-        self.profiles()
-            .ok()
-            .and_then(|mut p| p.remove(name))
-            .is_some_and(|p| p.existing.is_some())
-    }
-    pub fn use_existing(&self, name: &str, expected: &str) -> Result<()> {
-        let label = self.existing_model(name)?;
-        ensure!(label == expected, "模型或服务已变化，请重新打开连接设置");
-        self.save_choice(name, Choice::Existing { label })
+    /// Compatible choices from the local configuration. No client processes
+    /// or network requests are needed. The configured default comes first.
+    pub fn existing_models(&self, name: &str) -> Result<Vec<String>> {
+        self.native_program(name)?;
+        let home = home(self, name)?;
+        if name == "codex" {
+            Ok(codex_labels(home, &codex(home, false)?))
+        } else {
+            OpenCode::read(home)?.labels()
+        }
     }
 }
 
@@ -113,6 +86,10 @@ fn checked_file(path: &Path, private: bool) -> Result<fs::Metadata> {
     Ok(meta)
 }
 fn read_text(path: &Path, private: bool) -> Result<String> {
+    read_limited(path, private, 1024 * 1024)
+}
+
+fn read_limited(path: &Path, private: bool, limit: usize) -> Result<String> {
     let expected = checked_file(path, private)?;
     let f = File::options()
         .read(true)
@@ -124,12 +101,12 @@ fn read_text(path: &Path, private: bool) -> Result<String> {
         "配置已变化，请重试"
     );
     let mut body = String::new();
-    f.take(1024 * 1024 + 1).read_to_string(&mut body)?;
-    ensure!(body.len() <= 1024 * 1024, "配置文件过大，请改用本机服务");
+    f.take(limit as u64 + 1).read_to_string(&mut body)?;
+    ensure!(body.len() <= limit, "配置文件过大，请改用本机服务");
     Ok(body)
 }
 
-pub(super) fn read(desk: &Desk, name: &str, dispatch: bool) -> Result<Selection> {
+fn home<'a>(desk: &'a Desk, name: &str) -> Result<&'a Path> {
     ensure!(
         desk.user.as_ref().is_some_and(|user| user.owner),
         "仅工作区所有者可使用本机个人登录，请改用本机服务"
@@ -140,12 +117,74 @@ pub(super) fn read(desk: &Desk, name: &str, dispatch: bool) -> Result<Selection>
         profile.program == expected && profile.args.is_empty(),
         "已有登录仅可用于 /usr/bin/{name}"
     );
-    let home = desk.paths.as_ref().context("请先打开工作区")?.home_dir();
+    Ok(desk.paths.as_ref().context("请先打开工作区")?.home_dir())
+}
+
+fn default_model(home: &Path, name: &str, dispatch: bool) -> Result<Selection> {
     if name == "codex" {
         codex(home, dispatch)
     } else {
         opencode(home, dispatch)
     }
+}
+
+pub(super) fn dispatch(desk: &Desk, name: &str, label: &str) -> Result<Selection> {
+    let home = home(desk, name)?;
+    let selected = if name == "codex" {
+        let mut selected = codex(home, true)?;
+        if selected.label != label {
+            ensure!(
+                codex_labels(home, &selected).iter().any(|id| id == label),
+                "Codex 可用模型已变化，请重新选择"
+            );
+            selected.model = label
+                .strip_prefix("OpenAI/")
+                .context("Codex 模型无效")?
+                .into();
+            selected.label = label.into();
+        }
+        selected
+    } else {
+        OpenCode::read(home)?.dispatch(label)?
+    };
+    ensure!(selected.label == label, "原程序设置已变化，请重新选择模型");
+    Ok(selected)
+}
+
+// The Codex catalogue is only a hint for an existing official connection.
+// A custom endpoint never inherits choices from the official account.
+fn codex_labels(home: &Path, selected: &Selection) -> Vec<String> {
+    let mut labels = vec![selected.label.clone()];
+    if !selected.endpoint.is_empty() {
+        return labels;
+    }
+    let cache = home.join(".codex/models_cache.json");
+    let Ok(data) = read_limited(&cache, false, 8 * 1024 * 1024) else {
+        return labels;
+    };
+    #[derive(Deserialize)]
+    struct Model {
+        slug: String,
+        visibility: String,
+    }
+    #[derive(Deserialize)]
+    struct Catalog {
+        models: Vec<Model>,
+    }
+    if let Ok(catalog) = serde_json::from_str::<Catalog>(&data) {
+        for model in catalog.models {
+            if model.visibility == "list" && validate_model(&model.slug).is_ok() {
+                let label = format!("OpenAI/{}", model.slug);
+                if !labels.contains(&label) {
+                    labels.push(label);
+                }
+                if labels.len() >= 100 {
+                    break;
+                }
+            }
+        }
+    }
+    labels
 }
 
 fn codex(home: &Path, dispatch: bool) -> Result<Selection> {
@@ -302,99 +341,172 @@ fn opencode_key(file: &Path) -> Result<String> {
 }
 
 fn opencode(home: &Path, dispatch: bool) -> Result<Selection> {
-    let dir = home.join(".config/opencode");
-    let config_file = ["opencode.json", "opencode.jsonc"]
-        .into_iter()
-        .map(|name| dir.join(name))
-        .find(|p| p.is_file())
-        .context("请在终端打开 OpenCode 并设置默认模型，或选择本机服务")?;
-    let config: Value = serde_json::from_str(&read_text(&config_file, false)?)
-        .map_err(|_| anyhow::anyhow!("无法读取 OpenCode 配置，请使用标准 JSON 或本机服务"))?;
-    let providers = config["providers"]
-        .as_object()
-        .or_else(|| config["provider"].as_object());
-    let (id, alias) = if let Some(model) = config["model"].as_str() {
-        model
-            .split_once('/')
-            .context("请在 OpenCode 选择默认模型")?
-    } else {
-        let Some(list) = providers.filter(|p| p.len() == 1) else {
-            bail!("请在 OpenCode 指定默认模型，或选择本机服务")
-        };
-        let (id, value) = list.iter().next().unwrap();
-        let model = value["models"]
+    let config = OpenCode::read(home)?;
+    let (id, alias) = config.default_model()?;
+    config.select(id, alias, dispatch)
+}
+
+struct OpenCode<'a> {
+    home: &'a Path,
+    config_file: PathBuf,
+    config: Value,
+}
+
+impl<'a> OpenCode<'a> {
+    fn read(home: &'a Path) -> Result<Self> {
+        let dir = home.join(".config/opencode");
+        let config_file = ["opencode.json", "opencode.jsonc"]
+            .into_iter()
+            .map(|name| dir.join(name))
+            .find(|p| p.is_file())
+            .context("请在终端打开 OpenCode 并设置默认模型，或选择本机服务")?;
+        let config: Value = serde_json::from_str(&read_text(&config_file, false)?)
+            .map_err(|_| anyhow::anyhow!("无法读取 OpenCode 配置，请使用标准 JSON 或本机服务"))?;
+        Ok(Self {
+            home,
+            config_file,
+            config,
+        })
+    }
+
+    fn providers(&self) -> Option<&serde_json::Map<String, Value>> {
+        self.config["providers"]
             .as_object()
-            .filter(|m| m.len() == 1)
-            .and_then(|m| m.keys().next())
-            .context("OpenCode 有多个模型，请先指定默认模型")?;
-        (id.as_str(), model.as_str())
-    };
-    validate_model(id)?;
-    let provider = providers.and_then(|p| p.get(id));
-    let mut auth = None;
-    let (url, model) = if let Some(provider) = provider {
-        let kind = provider["package"]
-            .as_str()
-            .or_else(|| provider["npm"].as_str());
-        ensure!(
-            matches!(
-                kind,
-                Some("@opencode/ai/providers/openai-compatible" | "@ai-sdk/openai-compatible")
-            ),
-            "此 OpenCode 提供商未启用，需兼容 Chat Completions 的服务"
-        );
-        let settings = provider
-            .get("settings")
-            .or_else(|| provider.get("options"))
-            .context("请在 OpenCode 配置服务地址")?;
-        let url = settings["baseURL"]
-            .as_str()
-            .context("请在 OpenCode 配置服务地址")?
-            .trim_end_matches('/');
-        compatible_url(url)?;
-        if let Some(key) = settings["apiKey"].as_str().filter(|k| !k.is_empty()) {
-            checked_file(&config_file, true)?;
-            ensure!(
-                !key.contains('{') && !key.contains('}'),
-                "暂不展开 OpenCode 的密钥占位符，请改用本机服务"
-            );
-            if dispatch {
-                auth = Some(key.to_owned())
+            .or_else(|| self.config["provider"].as_object())
+    }
+    fn default_model(&self) -> Result<(&str, &str)> {
+        if let Some(model) = self.config["model"].as_str() {
+            model.split_once('/').context("请在 OpenCode 选择默认模型")
+        } else {
+            let Some(list) = self.providers().filter(|p| p.len() == 1) else {
+                bail!("请在 OpenCode 指定默认模型，或选择本机服务")
+            };
+            let (id, value) = list.iter().next().unwrap();
+            let model = value["models"]
+                .as_object()
+                .filter(|m| m.len() == 1)
+                .and_then(|m| m.keys().next())
+                .context("OpenCode 有多个模型，请先指定默认模型")?;
+            Ok((id.as_str(), model.as_str()))
+        }
+    }
+
+    fn candidates(&self) -> impl Iterator<Item = (&str, &str)> {
+        self.default_model()
+            .into_iter()
+            .chain(
+                self.providers()
+                    .into_iter()
+                    .flatten()
+                    .flat_map(|(id, provider)| {
+                        provider["models"]
+                            .as_object()
+                            .into_iter()
+                            .flatten()
+                            .map(move |(alias, _)| (id.as_str(), alias.as_str()))
+                    }),
+            )
+    }
+
+    fn labels(&self) -> Result<Vec<String>> {
+        let mut labels = Vec::new();
+        for (id, alias) in self.candidates() {
+            if let Ok(item) = self.select(id, alias, false)
+                && !labels.contains(&item.label)
+            {
+                labels.push(item.label);
+                if labels.len() >= 100 {
+                    break;
+                }
             }
         }
-        let model = provider["models"][alias]["modelID"]
-            .as_str()
-            .unwrap_or(alias);
-        (url, model)
-    } else if id == "openai" {
-        let db = home.join(".local/share/opencode/opencode.db");
-        let hint = "请在 OpenCode 选择 OpenAI API 密钥登录，或使用本机服务";
-        ensure!(db.try_exists()?, "请在终端打开 OpenCode 并登录 OpenAI");
-        checked_file(&db, true).context("请确认 OpenCode 登录库仅当前用户可读")?;
-        if dispatch {
-            auth = Some(opencode_key(&db).context(hint)?)
+        if labels.is_empty() {
+            let (id, alias) = self.default_model()?;
+            labels.push(self.select(id, alias, false)?.label);
         }
-        ("https://api.openai.com/v1", alias)
-    } else {
-        bail!("请配置一个兼容 Chat Completions 的 OpenCode 提供商")
-    };
-    validate_model(model)?;
-    let mut selection = Selection {
-        label: format!("{id}/{model} · {url}"),
-        ..Selection::local(url, model)
-    };
-    if let Some(key) = auth {
-        ensure!(
-            (1..=8192).contains(&key.len())
-                && key
-                    .bytes()
-                    .all(|b| b.is_ascii_graphic() && !matches!(b, b'{' | b'}')),
-            "请在 OpenCode 检查登录状态"
-        );
-        selection = selection.identify(&key);
-        selection.auth = Some(key);
+        Ok(labels)
     }
-    Ok(selection)
+
+    fn dispatch(&self, label: &str) -> Result<Selection> {
+        for (id, alias) in self.candidates() {
+            if let Ok(item) = self.select(id, alias, false)
+                && item.label == label
+            {
+                return self.select(id, alias, true);
+            }
+        }
+        bail!("OpenCode 模型或服务已变化，请重新选择")
+    }
+
+    fn select(&self, id: &str, alias: &str, dispatch: bool) -> Result<Selection> {
+        ensure!(!id.contains('/'), "OpenCode 提供商 ID 不能含斜线");
+        validate_model(id)?;
+        let provider = self.providers().and_then(|p| p.get(id));
+        let mut auth = None;
+        let (url, model) = if let Some(provider) = provider {
+            let kind = provider["package"]
+                .as_str()
+                .or_else(|| provider["npm"].as_str());
+            ensure!(
+                matches!(
+                    kind,
+                    Some("@opencode/ai/providers/openai-compatible" | "@ai-sdk/openai-compatible")
+                ),
+                "此 OpenCode 提供商未启用，需兼容 Chat Completions 的服务"
+            );
+            let settings = provider
+                .get("settings")
+                .or_else(|| provider.get("options"))
+                .context("请在 OpenCode 配置服务地址")?;
+            let url = settings["baseURL"]
+                .as_str()
+                .context("请在 OpenCode 配置服务地址")?
+                .trim_end_matches('/');
+            compatible_url(url)?;
+            if let Some(key) = settings["apiKey"].as_str().filter(|k| !k.is_empty()) {
+                checked_file(&self.config_file, true)?;
+                ensure!(
+                    !key.contains('{') && !key.contains('}'),
+                    "暂不展开 OpenCode 的密钥占位符，请改用本机服务"
+                );
+                if dispatch {
+                    auth = Some(key.to_owned())
+                }
+            }
+            let model = provider["models"][alias]["modelID"]
+                .as_str()
+                .unwrap_or(alias);
+            (url, model)
+        } else if id == "openai" {
+            let db = self.home.join(".local/share/opencode/opencode.db");
+            let hint = "请在 OpenCode 选择 OpenAI API 密钥登录，或使用本机服务";
+            ensure!(db.try_exists()?, "请在终端打开 OpenCode 并登录 OpenAI");
+            checked_file(&db, true).context("请确认 OpenCode 登录库仅当前用户可读")?;
+            if dispatch {
+                auth = Some(opencode_key(&db).context(hint)?)
+            }
+            ("https://api.openai.com/v1", alias)
+        } else {
+            bail!("请配置一个兼容 Chat Completions 的 OpenCode 提供商")
+        };
+        validate_model(model)?;
+        let mut selection = Selection {
+            label: format!("{id}/{model} · {url}"),
+            ..Selection::local(url, model)
+        };
+        if let Some(key) = auth {
+            ensure!(
+                (1..=8192).contains(&key.len())
+                    && key
+                        .bytes()
+                        .all(|b| b.is_ascii_graphic() && !matches!(b, b'{' | b'}')),
+                "请在 OpenCode 检查登录状态"
+            );
+            selection = selection.identify(&key);
+            selection.auth = Some(key);
+        }
+        Ok(selection)
+    }
 }
 
 #[cfg(test)]
@@ -447,6 +559,95 @@ mod tests {
         fs::rename(&auth, home.join("other"))?;
         symlink(home.join("other"), &auth)?;
         assert!(codex(home, false).is_err());
+        Ok(())
+    }
+
+    #[test]
+    fn codex_picks_only_visible_cached_ids_for_the_official_login() -> Result<()> {
+        let home = tempfile::tempdir()?;
+        let dir = home.path().join(".codex");
+        write(&dir.join("auth.json"), r#"{"OPENAI_API_KEY":"dummy"}"#)?;
+        write(&dir.join("config.toml"), "model = 'default'")?;
+        let cache = dir.join("models_cache.json");
+        write(
+            &cache,
+            &json!({"models":[
+                {"slug":"disabled", "visibility":"hide"},
+                {"slug":"alternate", "visibility":"list"},
+                {"slug":"alternate", "visibility":"list"},
+                {"slug":"default", "visibility":"list"},
+                {"slug":"x?key=credential", "visibility":"list"}
+            ]})
+            .to_string(),
+        )?;
+        let selected = codex(home.path(), false)?;
+        assert_eq!(
+            codex_labels(home.path(), &selected),
+            ["OpenAI/default", "OpenAI/alternate"]
+        );
+        assert!(selected.auth.is_none());
+        let local = Selection {
+            label: "desk/qwen · http://127.0.0.1:1234/v1".into(),
+            ..Selection::local("http://127.0.0.1:1234/v1", "qwen")
+        };
+        assert_eq!(codex_labels(home.path(), &local), [local.label]);
+        write(&cache, "broken")?;
+        assert_eq!(codex_labels(home.path(), &selected), ["OpenAI/default"]);
+        Ok(())
+    }
+
+    #[test]
+    fn opencode_lists_validated_choices_and_rebinds_the_exact_destination() -> Result<()> {
+        let home = tempfile::tempdir()?;
+        let file = home.path().join(".config/opencode/opencode.json");
+        let mut config = json!({
+            "model":"desk/short",
+            "provider":{
+                "desk":{
+                    "npm":"@ai-sdk/openai-compatible",
+                    "options":{"baseURL":"https://chat.example/v1","apiKey":"dummy-key"},
+                    "models":{
+                        "long":{"modelID":"org/long"},
+                        "short":{"modelID":"org/short"},
+                        "duplicate":{"modelID":"org/short"},
+                        "invalid":{"modelID":"invalid id"}
+                    }
+                },
+                "credentials":{
+                    "npm":"@ai-sdk/openai-compatible",
+                    "options":{"baseURL":"https://user:secret@chat.example/v1"},
+                    "models":{"bad":{}}
+                },
+                "params":{
+                    "npm":"@ai-sdk/openai-compatible",
+                    "options":{"baseURL":"https://chat.example/v1?secret=param"},
+                    "models":{"bad":{}}
+                },
+                "other":{"npm":"plugin", "models":{"unsupported":{}}}
+            }
+        });
+        write(&file, &config.to_string())?;
+        let short = "desk/org/short · https://chat.example/v1";
+        let long = "desk/org/long · https://chat.example/v1";
+        let source = OpenCode::read(home.path())?;
+        assert_eq!(source.labels()?, [short, long]);
+        assert!(source.select("desk", "long", false)?.auth.is_none());
+        let selected = source.dispatch(long)?;
+        assert_eq!(selected.model, "org/long");
+        assert_eq!(selected.auth.as_deref(), Some("dummy-key"));
+        assert!(
+            source
+                .dispatch("desk/long · https://chat.example/v1")
+                .is_err()
+        );
+        config["model"] = Value::Null;
+        write(&file, &config.to_string())?;
+        let source = OpenCode::read(home.path())?;
+        assert!(source.default_model().is_err());
+        assert!(source.labels()?.iter().any(|id| id == long));
+        config["provider"]["desk"]["options"]["baseURL"] = json!("https://other.example/v1");
+        write(&file, &config.to_string())?;
+        assert!(OpenCode::read(home.path())?.dispatch(long).is_err());
         Ok(())
     }
 

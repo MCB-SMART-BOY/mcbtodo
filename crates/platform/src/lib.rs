@@ -583,6 +583,57 @@ impl WorkspacePaths {
         ensure_private_dir(&self.state_dir())
     }
 
+    /// Publish a read-modify-write only if the same device-local snapshot
+    /// is still current. All writers of that file must use this entry point.
+    #[cfg(unix)]
+    pub fn compare_write_state(
+        &self,
+        path: &Path,
+        expected: Option<&str>,
+        contents: &[u8],
+    ) -> Result<()> {
+        ensure!(
+            path.parent() == Some(self.state_dir().as_path()),
+            "invalid device state path"
+        );
+        self.prepare_state()?;
+        let guard = private_file::open_private_file(&self.state_dir().join(".settings.lock"))?;
+        // A concurrent fork can inherit the file description until exec.
+        // Release the lock explicitly even on comparison / I/O failure.
+        struct Unlock(std::fs::File);
+        impl Drop for Unlock {
+            fn drop(&mut self) {
+                let _ = self.0.unlock();
+            }
+        }
+        for attempt in 0.. {
+            match guard.try_lock() {
+                Ok(()) => break,
+                Err(std::fs::TryLockError::WouldBlock) if attempt < 5 => {
+                    std::thread::sleep(std::time::Duration::from_millis(2));
+                }
+                Err(e) => return Err(e).context("其他窗口正在保存设置，请稍后重试"),
+            }
+        }
+        let _unlock = Unlock(guard);
+        let current = match self.read_state_file(path) {
+            Ok(value) => Some(value),
+            Err(err)
+                if err
+                    .downcast_ref::<io::Error>()
+                    .is_some_and(|e| e.kind() == io::ErrorKind::NotFound) =>
+            {
+                None
+            }
+            Err(err) => return Err(err),
+        };
+        ensure!(
+            current.as_deref() == expected,
+            "设置已在其他进程更改，请重新载入"
+        );
+        self.write_state_file(path, contents)
+    }
+
     /// Atomically replace a bounded private state file directly beneath the state directory.
     pub fn write_state_file(&self, path: &Path, contents: &[u8]) -> Result<()> {
         ensure!(

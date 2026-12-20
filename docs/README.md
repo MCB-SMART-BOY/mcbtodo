@@ -1,6 +1,6 @@
 # mcbtodo 使用与开发手册
 
-[安装程序](../distro/README.md) → [桌面首次使用](gui-daily.md)或[命令行入门](../README.md#开始使用) → [检查服务](../deploy/systemd/README.md)。已有数据时先看[发行说明](release-0.5.md)和[升级与恢复](migration.md)。
+[安装程序](../distro/README.md) → [桌面首次使用](gui-daily.md)或[命令行入门](../README.md#开始使用) → [检查服务](../deploy/systemd/README.md)。已有数据时先看[发行说明](release-0.6.md)和[升级与恢复](migration.md)。
 
 **从[统一产品蓝图](blueprint-review.md)看全貌。** 这里按用户场景选择手册。计时、提醒、工作流与原日历视图在独立的 Markdown 入口。单根的业务和恢复请优先使用下一节。
 
@@ -15,6 +15,7 @@
 | 收集想法、添加依赖、设置截止日和时间块 | [从空库到第一次解锁](daily-loop.md) · [可运行的示例库](../examples/README.md) |
 | 过了一晚，昨天的工作怎么办 | [跨日整理、调整依赖、重开与撤回](resume.md) |
 | 人和 Agent 一起排一天 | [MCP 配置与权限](mcp-daily.md) → [看差异、调整、部分采纳、提交与撤回](day-plans.md) |
+| 管理 OpenCode、Codex、服务与权限 | [桌面设置](gui-daily.md#打开桌面设置) · [成员授权](scope-shell.md#在桌面核对成员授权) · [本机限制](scope-shell.md#限制本机-agent) |
 | 换成终端或桌面操作 | [TUI](tui-daily.md) · [Linux 桌面](gui-daily.md) · [路径、时区、主题与键位](settings.md) |
 | 找空闲、移动时间块、重复任务和提醒 | [日历与可用时间](calendar.md) · [专注计时与日报](focus-reports.md) |
 | 查看大纲、依赖、工作项和常用筛选 | [工作区与原生 WorkItem](workitems.md) · [查询、编辑和保存视图](workitem-query.md) |

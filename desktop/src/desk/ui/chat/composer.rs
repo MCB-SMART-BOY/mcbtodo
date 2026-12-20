@@ -9,10 +9,10 @@ use gpui_kit::{
     },
 };
 
-pub(super) const NATIVE: [&str; 2] = ["opencode", "codex"];
+pub(in crate::desk::ui) const NATIVE: [&str; 2] = ["opencode", "codex"];
 const RECIPIENTS: [&str; 3] = ["local", NATIVE[0], NATIVE[1]];
 
-pub(super) fn agent_label(id: &str) -> &str {
+pub(in crate::desk::ui) fn agent_label(id: &str) -> &str {
     match id {
         "local" => "本机记录",
         "codex" => "Codex",
@@ -90,8 +90,9 @@ fn stop_button(cx: &mut Context<Workbench>) -> Stateful<Div> {
 impl Workbench {
     /// Work examples include an editable attachment preview, never a submission.
     pub(super) fn examples(&self, cx: &mut Context<Self>) -> Div {
-        let work = self.selected().is_some();
-        let draft = self.shown.can_draft();
+        let access = self.shown.agent_access();
+        let work = access.focus && self.selected().is_some();
+        let draft = access.draft;
         let choices = if work {
             [
                 (
@@ -146,6 +147,9 @@ impl Workbench {
     }
 
     fn attach(&mut self) {
+        if !self.shown.agent_access().focus {
+            return;
+        }
         self.draft = Some(DraftContext::new(&self.shown));
         self.chat_share = Some((self.shown.conversation_id(), DraftContext::new(&self.shown)));
     }
@@ -166,10 +170,23 @@ impl Workbench {
         if !local && !line.trim_start().starts_with('/') && self.attachment_is_stale() {
             return Err("工作或日期已变化。请取消附件并重新选择，核对后再发送。".into());
         }
-        routed(line, local, self.chat_share.is_some())
+        let routed = routed(line, local, self.chat_share.is_some())?;
+        if routed.split_whitespace().next() == Some("/ask") {
+            if let Some(reason) = self
+                .shown
+                .agent_access()
+                .blocked(Desk::shares_focus(&routed))
+            {
+                return Err(reason.into());
+            }
+            self.shown
+                .validate_active_service()
+                .map_err(|e| e.to_string())?;
+        }
+        Ok(routed)
     }
 
-    pub(super) fn pick_recipient(&mut self, name: &str, w: &mut Window, cx: &mut Context<Self>) {
+    fn pick_recipient(&mut self, name: &str, w: &mut Window, cx: &mut Context<Self>) {
         if self.sending {
             return;
         }
@@ -183,14 +200,20 @@ impl Workbench {
     fn choose_recipient(&mut self, name: &'static str, w: &mut Window, cx: &mut Context<Self>) {
         if name == "local" {
             self.pick_recipient(name, w, cx);
-        } else if self.shown.agent_name() == name
-            || self.shown.native_program(name).is_err()
-            || self.shown.uses_existing(name)
-            || self.shown.local_model(name).is_none()
+        } else if self.shown.agent_name() != name
+            && self.shown.native_program(name).is_ok()
+            && !self.shown.uses_existing(name)
+            && let Some((url, id)) = self.shown.local_model(name)
         {
-            self.configure_model(name, w, cx);
+            self.submit(
+                format!("/agent {name} --model {url} {id}"),
+                Source::Button,
+                w,
+                cx,
+            );
+            self.input.update(cx, |s, cx| s.focus(w, cx));
         } else {
-            self.pick_recipient(name, w, cx);
+            self.configure_model(name, w, cx);
         }
     }
 
@@ -251,7 +274,11 @@ impl Workbench {
         let agent = desk.agent_name();
         let slash = line.trim_start().starts_with('/');
         let mut bar = row().flex_1().min_w_0().gap_2();
-        if line.is_empty() && !self.sending && self.chat_share.is_none() {
+        if line.is_empty()
+            && !self.sending
+            && self.chat_share.is_none()
+            && (!compact || agent == "local")
+        {
             bar = bar.child(
                 control("chat-commands")
                     .px_1()
@@ -296,12 +323,20 @@ impl Workbench {
             return bar.child(caption(label).text_color(rgb(ink)).truncate());
         }
         if agent == "local" {
+            if !compact && let Some((name, model, _)) = desk.last_model() {
+                bar = bar.child(
+                    caption(format!("上次使用 {} · {model}", agent_label(name)))
+                        .min_w_0()
+                        .truncate(),
+                );
+            }
             return bar;
         }
         let sharing = self.chat_share.is_some();
-        if self.selected().is_some() || sharing {
+        if self.selected().is_some() && desk.agent_access().focus || sharing {
             let mut attach = control("share-work")
-                .h(px(34.))
+                .h(px(32.))
+                .px_1()
                 .flex_shrink(1.)
                 .min_w_0()
                 .on_click(cx.listener(|app, _, w, cx| {
@@ -326,11 +361,17 @@ impl Workbench {
             } else {
                 attach = attach
                     .child(icon(Icon::Plus, colors().sky))
-                    .child("附上工作");
+                    .tooltip(|w, cx| {
+                        gpui_kit::component::tooltip::Tooltip::new("附上当前工作和日期")
+                            .build(w, cx)
+                    });
+                if !compact {
+                    attach = attach.child("附上工作");
+                }
             }
             bar = bar.child(attach);
         }
-        if !sharing && !compact {
+        if !sharing && !compact && self.selected().is_none() {
             bar = bar.child(caption("仅发送问题").truncate());
         }
         bar
@@ -445,7 +486,18 @@ impl Workbench {
         let local = agent == "local";
         let slash = line.trim_start().starts_with('/');
         let ask = line.split_whitespace().next() == Some("/ask");
+        let blocked = if !local && (ask || !slash) {
+            desk.agent_access().blocked(if ask {
+                Desk::shares_focus(&line)
+            } else {
+                self.chat_share.is_some()
+            })
+        } else {
+            None
+        };
+        let ctrl_enter = self.chat_options.ctrl_enter;
         let enabled = !self.sending
+            && blocked.is_none()
             && self.offline.is_none()
             && !line.trim().is_empty()
             && !(ask && local)
@@ -461,13 +513,29 @@ impl Workbench {
         } else {
             "记录"
         };
-        let send = button("send", label)
-            .min_w(px(66.))
-            .h(px(34.))
-            .tooltip(|w, cx| {
-                gpui_kit::component::tooltip::Tooltip::new("Enter 提交，Shift Enter 换行")
-                    .build(w, cx)
-            });
+        let send = if label == "发送" {
+            button("send", label)
+                .min_w(px(60.))
+                .px_2()
+                .gap_1()
+                .child(icon(
+                    Icon::Send,
+                    if enabled { colors().bg } else { colors().muted },
+                ))
+        } else {
+            button("send", label).min_w(px(58.))
+        }
+        .h(px(34.))
+        .tooltip(move |w, cx| {
+            let label = if let Some(reason) = blocked {
+                reason
+            } else if ctrl_enter {
+                "Ctrl Enter 提交，Enter 换行"
+            } else {
+                "Enter 提交，Shift Enter 换行"
+            };
+            gpui_kit::component::tooltip::Tooltip::new(label).build(w, cx)
+        });
         let send = if enabled {
             primary(send)
                 .cursor_pointer()
@@ -503,6 +571,20 @@ impl Workbench {
         }
         let mut input = column()
             .flex_none()
+            .capture_action(cx.listener(
+                |app, _: &gpui_kit::component::input::MovePageUp, _, cx| {
+                    if !app.input.read(cx).value().contains('\n') {
+                        app.scroll_history(1., cx)
+                    }
+                },
+            ))
+            .capture_action(cx.listener(
+                |app, _: &gpui_kit::component::input::MovePageDown, _, cx| {
+                    if !app.input.read(cx).value().contains('\n') {
+                        app.scroll_history(-1., cx)
+                    }
+                },
+            ))
             .capture_action(cx.listener(|app, _: &IndentInline, w, cx| {
                 let line = app.input.read(cx).value();
                 if !app.sending
@@ -512,7 +594,7 @@ impl Workbench {
                     app.complete(command, w, cx);
                 }
             }))
-            .bg(rgb(colors().bg))
+            .bg(rgb(colors().panel))
             .border_1()
             .border_color(rgb(colors().border))
             .rounded_xl()
@@ -525,9 +607,9 @@ impl Workbench {
                     .appearance(false)
                     .aria_label("会话输入")
                     .w_full()
-                    .min_h(px(if short { 34. } else { 46. }))
+                    .min_h(px(if short { 30. } else { 40. }))
                     .text_size(px(16.))
-                    .bg(rgb(colors().bg)),
+                    .bg(rgb(colors().panel)),
             ),
         );
         if (!slash && !local && self.chat_share.is_some() && !self.attachment_is_stale()
@@ -570,7 +652,12 @@ impl Workbench {
                     ),
             );
         }
-        if !local && (!slash || ask) && desk.active_model().is_some_and(|(_, personal)| personal) {
+        if let Some(reason) = blocked {
+            input = input.child(caption(reason).text_color(rgb(colors().amber)));
+        } else if !local
+            && (!slash || ask)
+            && desk.active_model().is_some_and(|(_, personal)| personal)
+        {
             input = input.child(
                 caption("使用已有配置，发送问题和附件可能联网、计费。")
                     .text_color(rgb(colors().amber)),
@@ -580,7 +667,10 @@ impl Workbench {
             input.child(
                 row()
                     .flex_none()
+                    .min_w_0()
+                    .gap_1()
                     .child(self.recipient_menu(cx))
+                    .child(self.model_button(compact, cx))
                     .child(self.disclosure(&line, compact, cx))
                     .child(send),
             ),

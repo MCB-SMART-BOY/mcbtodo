@@ -23,8 +23,12 @@ fn drag(win: &Window, from: (u32, u32), to: (u32, u32), cancel: bool) -> Result<
     win.transition(&started, "drag preview")?;
     if cancel {
         win.key("Escape")?;
+        return win.xdo(&["mouseup", "1"]);
     }
-    win.xdo(&["mouseup", "1"])
+    // The committed row may be readable before the new block and undo button paint.
+    let preview = win.frame()?;
+    win.xdo(&["mouseup", "1"])?;
+    win.transition(&preview, "drop")
 }
 
 pub(super) fn run(ws: &Workspace, gui: &Path) -> Result<()> {

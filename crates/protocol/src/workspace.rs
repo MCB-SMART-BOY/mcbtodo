@@ -225,9 +225,9 @@ fn exchange(
                     "{e}. Check plan list and show before retrying"
                 ))
             }
-            (_, Command::Admin(_)) => ProtocolError::OutcomeUnknown(format!(
-                "{e}. Inspect grants, users or audit before retrying"
-            )),
+            (_, Command::Admin(_) | Command::AdminAt { .. }) => ProtocolError::OutcomeUnknown(
+                format!("{e}. Inspect grants, users or audit before retrying"),
+            ),
             _ => e,
         };
         write_call(&mut stream, root, identity, access.wire(socket)?, command).map_err(

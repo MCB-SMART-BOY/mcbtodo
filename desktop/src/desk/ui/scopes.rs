@@ -449,7 +449,7 @@ impl Workbench {
     }
     pub(super) fn dismiss_scopes(&mut self, w: &mut Window, cx: &mut Context<Self>) {
         self.scope_picker = false;
-        if self.page == Page::Chat && self.chat_model.is_none() {
+        if self.page == Page::Chat && self.settings.is_none() {
             self.input.update(cx, |s, cx| s.focus(w, cx));
         } else if self.form.is_some() {
             self.field.update(cx, |s, cx| s.focus(w, cx));

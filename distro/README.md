@@ -1,17 +1,17 @@
 # 安装、打包与发行
 
-完整工作台支持 Linux x86_64 和 AArch64。先检查 `command -v mcb`，避免覆盖其他程序。已有安装先看[0.5.0 文件选择和切换条件](../docs/release-0.5.md)。安装后按[首次使用](../README.md#试用单根工作区)启动前台服务，或[设为登录自启](../deploy/systemd/README.md)。
+完整工作台支持 Linux x86_64 和 AArch64。先检查 `command -v mcb`，避免覆盖其他程序。已有安装先看[0.6.0 文件选择和切换条件](../docs/release-0.6.md)。安装后按[首次使用](../README.md#试用单根工作区)启动前台服务，或[设为登录自启](../deploy/systemd/README.md)。
 
 | 安装来源 | 谁提供服务单元 | 适用情况 |
 | --- | --- | --- |
 | [AUR 预编译](https://aur.archlinux.org/packages/mcbtodo-bin) 或 [源码](https://aur.archlinux.org/packages/mcbtodo) | Arch 包安装到系统目录 | 从应用菜单打开桌面工作台，也可使用全部终端命令 |
-| [GitHub Release](https://github.com/MCB-SMART-BOY/mcbtodo/releases/tag/v0.5.0) | Linux 归档和系统包自带 | Linux 桌面或终端，macOS 与 Windows 离线终端 |
-| [crates.io](https://crates.io/crates/mcbtodo/0.5.0) | 安装后运行 `mcbtodo-daemon install-service` | 使用最新 stable Rust 和 C 工具链编译 |
+| [GitHub Release](https://github.com/MCB-SMART-BOY/mcbtodo/releases/tag/v0.6.0) | Linux 归档和系统包自带 | Linux 桌面或终端，macOS 与 Windows 离线终端 |
+| [crates.io](https://crates.io/crates/mcbtodo/0.6.0) | 安装后运行 `mcbtodo-daemon install-service` | 使用最新 stable Rust 和 C 工具链编译 |
 | [Nix 表达式](nix/README.md) | 本仓库的本地构建入口 | 评估配方。NUR 和 nixpkgs 上游状态单独记录 |
 
 ## Linux distributions
 
-Linux 桌面可选 DEB、RPM 或 `mcbtodo-desktop-linux-` 归档。请先核对 [CPU 与平台对照](../docs/release-0.5.md)。用本机包管理器安装下载的 DEB 或 RPM，或把桌面归档解压到空目录，再进入解压出的文件夹运行 `./usr/bin/mcbtodo-gui --setup`。下例为仅含终端和服务的归档。
+Linux 桌面可选 DEB、RPM 或 `mcbtodo-desktop-linux-` 归档。请先核对 [CPU 与平台对照](../docs/release-0.6.md)。用本机包管理器安装下载的 DEB 或 RPM，或把桌面归档解压到空目录，再进入解压出的文件夹运行 `./usr/bin/mcbtodo-gui --setup`。下例为仅含终端和服务的归档。
 
 从发行页下载与 `uname -m` 匹配的二进制归档和同名 `.sha256` 文件。在下载目录核对摘要，解开到空目录。以下命令只影响当前终端的程序搜索路径。
 
@@ -29,10 +29,10 @@ mcb help today
 ## crates.io
 
 ```sh
-cargo install --locked mcbtodo@0.5.0 mcbtodo-daemon@0.5.0 mcbtodo-worker@0.5.0
+cargo install --locked mcbtodo@0.6.0 mcbtodo-daemon@0.6.0 mcbtodo-worker@0.6.0
 ```
 
-三个包提供四个程序。`mcb` 和 `mcbtodo` 共用 CLI，Daemon 在同目录查找 Worker。GUI 使用[独立工作区](../docs/gui-daily.md)，从完整标签源码构建。v0.3.0 的 Linux 二进制、AUR 和 crates.io 包不含桌面程序。从 0.3.1 起，AUR 使用带 GUI 的源码归档构建桌面入口。0.5.0 起，GitHub 另提供含五个程序的 Linux 桌面归档、DEB 和 RPM。
+三个包提供四个程序。`mcb` 和 `mcbtodo` 共用 CLI，Daemon 在同目录查找 Worker。GUI 使用[独立工作区](../docs/gui-daily.md)，从完整标签源码构建。v0.3.0 的 Linux 二进制、AUR 和 crates.io 包不含桌面程序。从 0.3.1 起，AUR 使用带 GUI 的源码归档构建桌面入口。0.6.0 起，GitHub 另提供含五个程序的 Linux 桌面归档、DEB 和 RPM。
 
 ## Release source
 

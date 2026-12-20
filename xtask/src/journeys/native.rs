@@ -7,6 +7,14 @@ use std::{
     net::{TcpListener, TcpStream},
 };
 
+const PRIMARY: &str = "qwen/qwen3.5-9b";
+pub(super) const SECONDARY: &str = "qwen/qwen3.5-27b";
+const CODEX: &str = "gpt-5";
+
+pub(super) fn primary(agent: &str) -> &'static str {
+    if agent == "codex" { CODEX } else { PRIMARY }
+}
+
 pub(crate) fn run(bin_dir: &Path) -> Result<()> {
     let scratch = private_dir(Path::new("/tmp"))?;
     let ws = Workspace::new(bin_dir, scratch.path())?;
@@ -19,13 +27,14 @@ pub(crate) fn run(bin_dir: &Path) -> Result<()> {
     fs::create_dir_all(dir)?;
     fs::set_permissions(dir, fs::Permissions::from_mode(0o700))?;
     let config = json!({"agents":{
-        "codex":{"program":"/usr/bin/codex","model":"gpt-5","endpoint":endpoint},
-        "opencode":{"program":"/usr/bin/opencode","model":"probe","endpoint":endpoint}
+        "codex":{"program":"/usr/bin/codex","model":CODEX,"endpoint":endpoint},
+        "opencode":{"program":"/usr/bin/opencode","model":PRIMARY,"endpoint":endpoint}
     }});
     fs::write(path, toml::to_string(&config)?)?;
     for agent in ["codex", "opencode"] {
         existing(&ws, &team, agent, &endpoint).with_context(|| format!("{agent} existing"))?;
         conversation(&ws, &team.scope, agent).with_context(|| format!("{agent} conversation"))?;
+        device_limits(&ws, &team, agent).with_context(|| format!("{agent} access limits"))?;
         collaborate(&ws, &team, agent).with_context(|| format!("{agent} plan"))?;
         println!(
             "{agent}: tool allowed, denied and revoked, stream stopped, history resumed, delegated plan applied and undone"
@@ -71,15 +80,18 @@ pub(super) fn fixture(ws: &Workspace, agent: &str, endpoint: &str) -> Result<(Pa
         (
             home.join(".codex/config.toml"),
             format!(
-                "model=\"gpt-5\"\nmodel_provider=\"sample\"\n[model_providers.sample]\nname=\"Local\"\nwire_api=\"responses\"\nbase_url=\"{endpoint}\"\n"
+                "model=\"{CODEX}\"\nmodel_provider=\"sample\"\n[model_providers.sample]\nname=\"Local\"\nwire_api=\"responses\"\nbase_url=\"{endpoint}\"\n"
             ),
         )
     } else {
         (
             home.join(".config/opencode/opencode.json"),
             json!({
+                "model":"sample/primary",
                 "provider":{"sample":{"npm":"@ai-sdk/openai-compatible","options":{
-                    "baseURL":endpoint,"apiKey":TEST_KEY},"models":{"probe":{}}}}
+                    "baseURL":endpoint,"apiKey":TEST_KEY},"models":{
+                        "primary":{"modelID":PRIMARY},"secondary":{"modelID":SECONDARY}
+                    }}}
             })
             .to_string(),
         )
@@ -115,8 +127,9 @@ fn existing(ws: &Workspace, team: &Team, agent: &str, endpoint: &str) -> Result<
     io.finish()?;
     let mut io = open(ws, &team.scope, agent)?;
     let response = ask(&mut io, "personal-probe", Action::Read)?;
+    let model = primary(agent);
     ensure!(
-        text(&response["message"])?.contains("仅限对话"),
+        text(&response["message"])?.ends_with(&format!("仅限对话 · {model}")),
         "personal turn: {response}"
     );
     ensure!(io.turn(&format!("/focus {}", team.item))?["ok"] == true);
@@ -184,11 +197,7 @@ fn independent_rights(ws: &Workspace, scope: &str, agent: &str) -> Result<()> {
     };
     let decision = issue("read,decide")?;
     let mut io = open(&peer, scope, agent)?;
-    let unauthorized = ask(&mut io, "ask-tool", Action::Unauthorized)?;
-    ensure!(
-        text(&unauthorized["error"])?.contains("tool"),
-        "plan decision allowed a tool: {unauthorized}"
-    );
+    no_shell(&mut io)?;
     io.finish()?;
     ws.cli(&["revoke", text(&decision["id"])?])?;
     let grant = issue("read,tool")?;
@@ -326,6 +335,115 @@ fn ask(io: &mut Lines, prompt: &str, action: Action) -> Result<Value> {
     }
 }
 
+// The fixture sends an actual shell request when the native client offers
+// shell. With no authority or a local block, the model must not see it.
+fn no_shell(io: &mut Lines) -> Result<()> {
+    let answer = ask(io, "ask-tool", Action::Read)?;
+    ensure!(
+        text(&answer["message"])?.contains("命令工具已关闭"),
+        "unexpected tools: {answer}"
+    );
+    Ok(())
+}
+
+fn device_limits(ws: &Workspace, team: &Team, agent: &str) -> Result<()> {
+    let before = ws.cli(&["workspace", "head"])?;
+    let mut io = open(ws, &team.scope, agent)?;
+    let set = |io: &mut Lines, flag: &str| -> Result<()> {
+        let v = io.turn(&format!("/agent-access {flag}"))?;
+        ensure!(
+            v["ok"] == true && text(&v["message"])?.contains(flag),
+            "toggle: {v}"
+        );
+        Ok(())
+    };
+    set(&mut io, "send off")?;
+    io.finish()?;
+    let mut io = open(ws, &team.scope, agent)?;
+    let denied = ask(&mut io, "blocked", Action::Unauthorized)?;
+    ensure!(
+        text(&denied["error"])?.contains("已关闭向 Agent"),
+        "send: {denied}"
+    );
+    set(&mut io, "send on")?;
+    set(&mut io, "focus off")?;
+    let denied = ask(&mut io, "--focus blocked", Action::Unauthorized)?;
+    ensure!(
+        text(&denied["error"])?.contains("工作附件"),
+        "attachment: {denied}"
+    );
+    set(&mut io, "focus on")?;
+    set(&mut io, "draft off")?;
+    ensure!(io.turn(&format!("/focus {}", team.item))?["ok"] == true);
+    let suggested = ask(&mut io, "--focus plan-due", Action::Read)?;
+    ensure!(
+        text(&suggested["message"])?.contains("未保存为草案"),
+        "draft: {suggested}"
+    );
+    set(&mut io, "draft on")?;
+    let history = ask(&mut io, "check-focus-history", Action::Read)?;
+    ensure!(
+        text(&history["message"])?.contains("含有工作附件"),
+        "missing prior focus: {history}"
+    );
+    set(&mut io, "focus off")?;
+    let redacted = ask(&mut io, "check-focus-history", Action::Read)?;
+    ensure!(
+        text(&redacted["message"])?.contains("无工作附件"),
+        "attachment replay: {redacted}"
+    );
+    set(&mut io, "focus on")?;
+    let resumed = ask(&mut io, "check-focus-history", Action::Read)?;
+    ensure!(
+        text(&resumed["message"])?.contains("含有工作附件"),
+        "original conversation was not resumed: {resumed}"
+    );
+    // Another process changes the local rule while an approval is pending.
+    // Restoring it must not bring the old one-shot approval back to life.
+    let mut controls = open(ws, &team.scope, agent)?;
+    io.send("/ask ask-tool")?;
+    let deadline = Instant::now() + Duration::from_secs(40);
+    let mut revoked = false;
+    loop {
+        let v = io.receive(deadline)?;
+        match v["event"].as_str() {
+            Some("progress") => ensure!(
+                !list(&v["message"]["tools"])?
+                    .iter()
+                    .any(|t| t["status"] == "completed"),
+                "blocked tool ran"
+            ),
+            Some("approval") => {
+                ensure!(!revoked);
+                set(&mut controls, "tools off")?;
+                set(&mut controls, "tools on")?;
+                revoked = true;
+                io.send(format!("/allow {}", v["id"]))?;
+            }
+            _ => {
+                ensure!(
+                    revoked && v["ok"] == false && text(&v["error"])?.contains("本机 Agent 权限"),
+                    "stale approval: {v}"
+                );
+                break;
+            }
+        }
+    }
+    io.finish()?;
+    set(&mut controls, "tools off")?;
+    no_shell(&mut controls)?;
+    set(&mut controls, "tools on")?;
+    controls.finish()?;
+    ensure!(
+        ws.cli(&["workspace", "head"])? == before,
+        "device setting or denied draft modified the Vault"
+    );
+    println!(
+        "{agent}: device limits persisted, suppressed tools and drafts, invalidated live approvals"
+    );
+    Ok(())
+}
+
 fn conversation(ws: &Workspace, scope: &str, agent: &str) -> Result<()> {
     let mut io = open(ws, scope, agent)?;
     let first = ask(&mut io, "history", Action::Read)?;
@@ -395,11 +513,7 @@ fn conversation(ws: &Workspace, scope: &str, agent: &str) -> Result<()> {
 
 fn collaborate(ws: &Workspace, t: &Team, agent: &str) -> Result<()> {
     let mut io = open(&t.peer, &t.scope, agent)?;
-    let denied = ask(&mut io, "ask-tool", Action::Unauthorized)?;
-    ensure!(
-        text(&denied["error"])?.contains("tool"),
-        "tool did not require approval: {denied}"
-    );
+    no_shell(&mut io)?;
     let focus = io.turn(&format!("/focus {}", t.item))?;
     ensure!(focus["ok"] == true, "focus: {focus}");
     let draft = ask(&mut io, "--focus plan-due", Action::Read)?;
@@ -467,6 +581,15 @@ fn serve(io: &mut TcpStream, id: usize) -> Result<()> {
     while !headers.ends_with("\r\n\r\n") {
         ensure!(headers.len() < 16384 && reader.read_line(&mut headers)? > 0);
     }
+    if headers.starts_with("GET /v1/models ") {
+        let body = json!({"data":[{"id":PRIMARY},{"id":SECONDARY},{"id":CODEX}]}).to_string();
+        write!(
+            io,
+            "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+            body.len()
+        )?;
+        return Ok(());
+    }
     let len: usize = headers
         .lines()
         .find_map(|s| {
@@ -506,20 +629,47 @@ fn serve(io: &mut TcpStream, id: usize) -> Result<()> {
         .any(|t| t["function"]["name"] == "shell" || t["name"] == "exec_command");
     let ask = has_shell && prompt.contains("ask-tool") && result.is_none();
     let slow = has_shell && prompt.contains("slow");
-    let chunks = if prompt.contains("personal-probe") {
+    let model = text(&req["model"])?;
+    let chunks = if prompt.contains("check-focus-history") {
+        let attachment = messages
+            .iter()
+            .any(|m| m["role"] == "user" && m["content"].to_string().contains("plan-due"));
+        [
+            "上下文",
+            if attachment {
+                "含有工作附件"
+            } else {
+                "无工作附件"
+            },
+        ]
+    } else if prompt.contains("personal-probe") {
         let got_key = headers
             .lines()
             .any(|h| h.eq_ignore_ascii_case(&format!("Authorization: Bearer {TEST_KEY}")));
-        if !has_shell && got_key != codex {
-            ["仅限", "对话"]
-        } else {
+        // A correct request model used to coexist with a misleading "probe"
+        // identity in the system prompt generated by the real OpenCode client.
+        if has_shell || got_key == codex {
             ["未保护", "登录"]
+        } else if !codex
+            && messages.iter().any(|m| {
+                m["role"] == "system"
+                    && m["content"].as_str().is_some_and(|s| {
+                        s.lines()
+                            .any(|l| matches!(l.trim(), "- Name: probe" | "- Model ID: probe"))
+                    })
+            })
+        {
+            ["模型身份", "错误"]
+        } else {
+            ["仅限对话 · ", model]
         }
     } else if prompt.contains("plan-due") {
         [
             r#"{"message":"建议"#,
             r#"明天截止","edits":[{"action":"due","date":"2026-12-19"}]}"#,
         ]
+    } else if !has_shell && prompt.contains("ask-tool") {
+        ["命令工具", "已关闭"]
     } else if !has_shell {
         ["Scope", " 演练"] // OpenCode also generates a title in the background.
     } else if slow {
@@ -538,7 +688,7 @@ fn serve(io: &mut TcpStream, id: usize) -> Result<()> {
     let events = if codex {
         responses(id, ask, chunks)
     } else {
-        completions(id, ask, chunks)
+        completions(id, model, ask, chunks)
     };
     write!(
         io,
@@ -576,8 +726,8 @@ fn responses(id: usize, ask: bool, chunks: [&str; 2]) -> Vec<Value> {
     events
 }
 
-fn completions(id: usize, ask: bool, chunks: [&str; 2]) -> Vec<Value> {
-    let chunk = |delta: Value, reason: Option<&str>| json!({"id":format!("chatcmpl_{id}"),"object":"chat.completion.chunk","model":"probe","created":1797657600,"choices":[{"index":0,"delta":delta,"finish_reason":reason}]});
+fn completions(id: usize, model: &str, ask: bool, chunks: [&str; 2]) -> Vec<Value> {
+    let chunk = |delta: Value, reason: Option<&str>| json!({"id":format!("chatcmpl_{id}"),"object":"chat.completion.chunk","model":model,"created":1797657600,"choices":[{"index":0,"delta":delta,"finish_reason":reason}]});
     let mut events = vec![chunk(json!({"role":"assistant","content":""}), None)];
     let reason = if ask {
         let args =

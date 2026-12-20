@@ -9,7 +9,7 @@ pub(super) fn run(
     io: &mut Bridge<'_>,
     session: Option<&str>,
     prompt: &str,
-    model: Option<&str>,
+    model: &str,
 ) -> Result<()> {
     let hello = request(
         io,
@@ -56,24 +56,24 @@ pub(super) fn run(
         None => string(&opened["sessionId"])?,
     };
     io.session(id)?;
-    if let Some(model) = model {
-        let options = request(
-            io,
-            3,
-            "session/set_config_option",
-            json!({
-                "sessionId":id, "configId":"model", "value":model
-            }),
-        )?;
-        ensure!(
-            options["configOptions"]
-                .as_array()
-                .is_some_and(|options| options
-                    .iter()
-                    .any(|o| o["id"] == "model" && o["currentValue"] == model)),
-            "OpenCode 未确认所选模型"
-        );
-    }
+    let route = format!("local/{model}");
+    let options = request(
+        io,
+        3,
+        "session/set_config_option",
+        json!({
+            "sessionId":id, "configId":"model", "value":route
+        }),
+    )?;
+    ensure!(
+        options["configOptions"]
+            .as_array()
+            .is_some_and(|options| options
+                .iter()
+                .any(|o| o["id"] == "model" && o["currentValue"] == route)),
+        "OpenCode 未确认所选模型"
+    );
+    io.confirmed_model(model)?;
     io.send(
         json!({"jsonrpc":"2.0","id":4,"method":"session/prompt","params":{
             "sessionId":id,"prompt":[{"type":"text","text":prompt}]

@@ -8,6 +8,8 @@ mod codex;
 #[cfg(target_os = "linux")]
 mod native;
 #[cfg(target_os = "linux")]
+pub use native::ModelService;
+#[cfg(target_os = "linux")]
 mod opencode;
 use super::{Desk, FocusEdit, Message, PlanRequest, Tool, split};
 use anyhow::{Context, Result, ensure};
@@ -28,6 +30,45 @@ const FILE: &str = "shell-agents.toml";
 pub(super) struct Adapter {
     name: String,
     profile: Arc<Profile>,
+    // Bind each conversation to the reviewed destination. Editing a default
+    // in another window must never redirect a question already being typed.
+    #[cfg(target_os = "linux")]
+    picked: Option<Model>,
+}
+
+#[cfg(target_os = "linux")]
+#[derive(Clone)]
+enum Model {
+    Local {
+        endpoint: String,
+        id: String,
+        service: Option<mcbtodo_domain::Id>,
+    },
+    Existing(String),
+}
+
+impl Adapter {
+    fn model(&self) -> Option<(&str, bool)> {
+        #[cfg(target_os = "linux")]
+        if let Some(picked) = &self.picked {
+            return Some(match picked {
+                Model::Existing(label) => (label, true),
+                Model::Local { id, .. } => (id, false),
+            });
+        }
+        Some((self.profile.model.as_deref()?, false))
+    }
+
+    fn endpoint(&self) -> Option<&str> {
+        #[cfg(target_os = "linux")]
+        if let Some(picked) = &self.picked {
+            return match picked {
+                Model::Local { endpoint, .. } => Some(endpoint),
+                Model::Existing(_) => None,
+            };
+        }
+        self.profile.endpoint.as_deref()
+    }
 }
 
 impl fmt::Debug for Adapter {
@@ -52,8 +93,6 @@ struct Profile {
     timeout_ms: Option<u64>,
     model: Option<String>,
     endpoint: Option<String>,
-    #[serde(skip)]
-    existing: Option<String>,
 }
 
 #[derive(Deserialize)]
@@ -106,12 +145,31 @@ impl Desk {
     }
 
     pub fn active_model(&self) -> Option<(&str, bool)> {
-        let profile = &self.agent.as_ref()?.profile;
-        if let Some(label) = &profile.existing {
-            Some((label, true))
-        } else {
-            Some((profile.model.as_deref()?, false))
+        self.agent.as_ref()?.model()
+    }
+
+    /// No network, login, provider startup or workspace changes. An open chat
+    /// keeps its own model, but cannot use a removed or redirected service.
+    pub fn validate_active_service(&self) -> Result<()> {
+        #[cfg(target_os = "linux")]
+        if let Some(adapter) = &self.agent {
+            self.check_service(adapter)?;
         }
+        Ok(())
+    }
+
+    /// The local endpoint the open conversation is bound to. Never substitute
+    /// a re-read device default while the user is choosing a model.
+    pub fn active_endpoint(&self) -> Option<&str> {
+        let adapter = self.agent.as_ref()?;
+        let (_, personal) = adapter.model()?;
+        if personal || !matches!(adapter.name.as_str(), "codex" | "opencode") {
+            return None;
+        }
+        let endpoint = adapter.endpoint()?;
+        #[cfg(target_os = "linux")]
+        native::validate_endpoint(endpoint).ok()?;
+        Some(endpoint)
     }
 
     fn profiles(&self) -> Result<BTreeMap<String, Profile>> {
@@ -145,7 +203,7 @@ impl Desk {
         }
         #[cfg(target_os = "linux")]
         {
-            native::discover(self, profiles.agents)
+            Ok(native::discover(profiles.agents))
         }
         #[cfg(not(target_os = "linux"))]
         {
@@ -160,15 +218,12 @@ impl Desk {
     }
 
     pub(super) fn select_agent(&mut self, name: &str) -> Result<()> {
-        let name = if let Some(name) = name.strip_suffix(" --existing") {
-            self.use_existing(name, &self.existing_model(name)?)?;
-            name
-        } else if let Some(name) = name.strip_suffix(" --local") {
-            self.restore_local(name)?;
-            name
-        } else {
-            name
-        };
+        ensure!(!self.agent_running(), "请先停止当前回复再切换模型");
+        let (name, options) = split(name);
+        ensure!(
+            options.is_empty() || matches!(name, "opencode" | "codex"),
+            "只有 OpenCode 和 Codex 支持选择模型"
+        );
         if name == "local" {
             self.agent = None;
             self.say("已切回 local · 本对话仅本地输入。");
@@ -190,18 +245,23 @@ impl Desk {
             let profile = self.profiles()?.remove(name).context(
                 "未找到程序。请安装到 /usr/bin 或在 shell-agents.toml 配置，再重新选择。",
             )?;
-            if let Some(expected) = &profile.existing {
-                ensure!(
-                    &self.existing_model(name)? == expected,
-                    "原程序的模型或服务已变化，请重新选择"
-                );
-            }
+            #[cfg(target_os = "linux")]
+            let picked = if matches!(name, "opencode" | "codex") {
+                self.choose_model(name, options, &profile)?
+            } else {
+                None
+            };
+            #[cfg(not(target_os = "linux"))]
+            ensure!(options.is_empty(), "原生 Agent 目前仅支持 Linux");
             self.agent = Some(Adapter {
                 name: name.into(),
                 profile: Arc::new(profile),
+                #[cfg(target_os = "linux")]
+                picked,
             });
             let memory = match self.active_model() {
                 Some((label, true)) => format!("已有设置 {label}，可能联网计费，仅对话与草稿。"),
+                Some((id, false)) => format!("本机模型 {id}。切回原模型可继续之前的对话。"),
                 _ if matches!(name, "codex" | "opencode") => "该程序会保留本对话的前文。".into(),
                 _ => String::new(),
             };
@@ -244,7 +304,10 @@ impl Desk {
             "Agent 配置已变化，请重新选择"
         );
         let (payload, focus) = self.payload(arg)?;
+        let policy = self.authorize_agent(focus)?;
         let check = || -> Result<()> {
+            self.validate_active_service()?;
+            self.check_agent_rules(policy)?;
             let info = self.identity()?;
             ensure!(
                 !focus || info.cursor == self.view.cursor,
@@ -252,12 +315,12 @@ impl Desk {
             );
             Ok(())
         };
-        check()?;
+        self.validate_active_service()?;
         let _turn = self.turn.start()?;
         let execute = || -> Result<(Response, Vec<Tool>)> {
             #[cfg(target_os = "linux")]
             if matches!(name.as_str(), "codex" | "opencode") {
-                return native::run(self, adapter, &payload, focus);
+                return native::run(self, adapter, &payload, focus, policy);
             }
             let mut decoder = stream::Decoder::default();
             adapter.profile.run(
@@ -266,6 +329,8 @@ impl Desk {
                     if decoder.feed(bytes)? {
                         if self.user.as_ref().is_some_and(|user| !user.owner) {
                             check()?;
+                        } else {
+                            self.check_agent_rules(policy)?;
                         }
                         *self.stream.lock().expect("stream") = Some(decoder.preview(&name));
                     }
@@ -312,6 +377,10 @@ impl Desk {
         };
         if edits.is_empty() {
             self.say(text);
+        } else if !policy.draft {
+            self.say(format!(
+                "{text}\n当前范围不允许 Agent 起草共享计划，建议未保存为草案。"
+            ));
         } else {
             let edits = edits
                 .into_iter()
@@ -319,10 +388,12 @@ impl Desk {
                 .collect::<Result<_>>()?;
             let source = format!("agent:{name}");
             let access = self.access.with_input(&source);
+            self.check_agent_rules(policy)?;
             self.change_as(PlanRequest::Draft { source, edits }, access, None)?;
         }
         if let Some(reply) = self.messages.last_mut() {
             reply.actor = Some(name);
+            reply.model = last.and_then(|preview| preview.model);
             reply.tools = tools;
         }
         Ok(())
@@ -341,13 +412,10 @@ impl Desk {
     pub fn native_program(&self, _: &str) -> Result<()> {
         anyhow::bail!("原生 Agent 目前仅支持 Linux")
     }
-    fn restore_local(&self, _: &str) -> Result<()> {
-        anyhow::bail!("原生 Agent 目前仅支持 Linux")
-    }
     pub fn existing_model(&self, _: &str) -> Result<String> {
         anyhow::bail!("原生 Agent 目前仅支持 Linux")
     }
-    pub fn use_existing(&self, _: &str, _: &str) -> Result<()> {
+    pub fn existing_models(&self, _: &str) -> Result<Vec<String>> {
         anyhow::bail!("原生 Agent 目前仅支持 Linux")
     }
     pub fn uses_existing(&self, _: &str) -> bool {
@@ -358,8 +426,5 @@ impl Desk {
     }
     pub fn local_model(&self, _: &str) -> Option<(String, String)> {
         None
-    }
-    pub fn set_local_model(&self, _: &str, _: &str, _: &str) -> Result<()> {
-        anyhow::bail!("本机 Agent 输入目前仅支持 Linux")
     }
 }

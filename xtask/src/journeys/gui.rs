@@ -51,6 +51,42 @@ impl<'a> Window<'a> {
             ":{}",
             line.trim().parse::<u32>().context("no Xvfb display")?
         );
+        // Some Xvfb builds set the framebuffer but leave the virtual output
+        // at 1280×1024. Windows render at full size while pointer warps clamp
+        // to x=1279. Match the output before GPUI discovers its display.
+        let geometry = ws
+            .command("/usr/bin/xdotool")
+            .env("DISPLAY", &display)
+            .arg("getdisplaygeometry")
+            .output()?;
+        ensure!(geometry.status.success(), "cannot query Xvfb output");
+        if geometry.stdout.trim_ascii() != b"1400 900" {
+            for args in [
+                &[
+                    "--newmode",
+                    "mcb",
+                    "108",
+                    "1400",
+                    "1424",
+                    "1472",
+                    "1520",
+                    "900",
+                    "903",
+                    "909",
+                    "926",
+                ][..],
+                &["--addmode", "screen", "mcb"],
+                &["--output", "screen", "--mode", "mcb"],
+            ] {
+                let status = ws
+                    .command("/usr/bin/xrandr")
+                    .env("DISPLAY", &display)
+                    .args(args)
+                    .status()
+                    .context("setting private Xvfb output with xrandr")?;
+                ensure!(status.success(), "cannot set Xvfb output: {args:?}");
+            }
+        }
         let mut client = Daemon(
             ws.command(binary.to_str().context("GUI executable path")?)
                 .env("DISPLAY", &display)
@@ -301,21 +337,32 @@ impl<'a> Window<'a> {
 }
 
 fn visible_windows(ws: &Workspace, display: &str, pid: u32) -> Result<Vec<String>> {
-    let out = ws
-        .command("/usr/bin/xdotool")
-        .env("DISPLAY", display)
-        .args(["search", "--onlyvisible", "--pid", &pid.to_string()])
-        .output()?;
-    // While a surface is mapping/unmapping, the property can disappear
-    // between enumeration and the PID lookup. The outer poll rechecks it.
-    let diagnostic = String::from_utf8_lossy(&out.stderr);
+    // When a window closes between enumeration and PID lookup, xdotool can
+    // abort with a partial list. Only retry that specific failure. An empty
+    // list (no matching window) is handled by the caller's poll.
+    let search = || {
+        ws.command("/usr/bin/xdotool")
+            .env("DISPLAY", display)
+            .args(["search", "--onlyvisible", "--pid", &pid.to_string()])
+            .output()
+    };
+    let mut out = search()?;
+    for _ in 0..3 {
+        if out.status.success()
+            || out.stderr.is_empty()
+            || !String::from_utf8_lossy(&out.stderr)
+                .lines()
+                .all(|l| l.trim() == "XGetWindowProperty failed!")
+        {
+            break;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(20));
+        out = search()?;
+    }
     ensure!(
-        out.status.success()
-            || (out.status.code() == Some(1)
-                && diagnostic
-                    .lines()
-                    .all(|l| l.trim() == "XGetWindowProperty failed!")),
-        "X window search failed: {}",
+        out.status.success() || (out.status.code() == Some(1) && out.stderr.is_empty()),
+        "X window search failed ({}): {}",
+        out.status,
         String::from_utf8_lossy(&out.stderr)
     );
     Ok(String::from_utf8(out.stdout)?

@@ -30,7 +30,7 @@ pub(super) fn run(
             "apps":false,"hooks":false,"multi_agent":false,"goals":false,"shell_snapshot":false
         }}
     });
-    if io.personal {
+    if !io.access.tools {
         for feature in [
             "shell_tool",
             "unified_exec",
@@ -55,6 +55,13 @@ pub(super) fn run(
     io.send(json!({"id":2,"method":method,"params":params}))?;
     let response = reply(io, 2, &mut pending)?;
     let thread = thread_id(&response, io.cwd(), session)?;
+    ensure!(
+        model.is_none_or(|requested| response["model"] == requested),
+        "Codex 未确认所选模型，问题尚未发送"
+    );
+    if let Some(confirmed) = response["model"].as_str() {
+        io.confirmed_model(confirmed)?;
+    }
     io.session(thread)?;
     io.send(json!({"id":3,"method":"turn/start","params":{
         "threadId":thread,"input":[{"type":"text","text":prompt}]

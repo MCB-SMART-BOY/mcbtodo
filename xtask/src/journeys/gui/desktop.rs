@@ -34,7 +34,9 @@ pub(super) fn run(scratch: &Path, bin_dir: &Path, gui: &Path) -> Result<()> {
         "created a workspace or started a service before consent"
     );
     win.viewport("1360", "860")?;
-    win.click("675", "536")?;
+    // The temporary path can wrap on another line. Activate the primary
+    // action via its default key, independent of the size of the path.
+    win.key("Return")?;
     win.title("工作台")?;
     let initial = head()?;
     ensure!(
@@ -96,9 +98,15 @@ pub(super) fn run(scratch: &Path, bin_dir: &Path, gui: &Path) -> Result<()> {
     win.title("工作台")?;
     service.stop()?;
     win.title("工作台 · 重连中")?;
-    // The title can change before X presents the disconnected frame.
-    // A fast reconnect can paint the exact same pixels as the earlier board.
+    // The settings route owns its key bindings. Reconnect here without
+    // leaving the page, then check the original work and cursor.
+    win.viewport("1360", "860")?;
+    win.key("ctrl+comma")?;
+    win.title("设置 · 重连中")?;
+    win.click("70", "210")?;
     win.xdo(&["key", "F5"])?;
+    win.title("设置")?;
+    win.key("Escape")?;
     win.title("工作台")?;
     ensure!(
         head()? == scheduled["cursor"],
@@ -177,6 +185,47 @@ pub(super) fn run(scratch: &Path, bin_dir: &Path, gui: &Path) -> Result<()> {
             && show()?["rows"][0]["item"] == completed["rows"][0]["item"],
         "restore did not retain the work in a new epoch"
     );
+    // Change the send key in settings. Exercise it after a full process restart.
+    win.viewport("1360", "860")?;
+    win.key("ctrl+comma")?;
+    win.title("设置")?;
+    win.key("ctrl+f")?;
+    win.paste("换行")?;
+    win.key("Return")?;
+    win.click("1099", "282")?; // Ctrl Enter at device level
+    win.click("610", "158")?; // Scope
+    win.click("1019", "282")?; // override with Enter
+    win.click("669", "158")?; // Conversation inherits the scope
+    win.click("610", "158")?;
+    win.click("944", "282")?; // remove the scope override
+    win.key("ctrl+f")?;
+    win.paste("工具审批")?;
+    win.key("Return")?;
+    win.click("1125", "343")?; // restrict work attachments for this User + Scope
+    let attachments_blocked = || -> Result<bool> {
+        for entry in fs::read_dir(ws.paths.state_dir())? {
+            let entry = entry?;
+            if entry
+                .file_name()
+                .to_string_lossy()
+                .starts_with("agent-access-")
+            {
+                let rules: Value = serde_json::from_slice(&fs::read(entry.path())?)?;
+                if rules["block_focus"] == true {
+                    return Ok(true);
+                }
+            }
+        }
+        Ok(false)
+    };
+    poll("work attachment restriction saved", attachments_blocked)?;
+    win.key("ctrl+f")?;
+    win.paste("没有这项设置")?;
+    win.key("Escape")?; // close only the settings search
+    win.title("设置")?;
+    win.key("Escape")?;
+    win.title("工作台")?;
+    ensure!(head()? == restored, "settings changed the workspace");
     win.quit_with("ctrl+q")?;
     stopped()?;
     let original = ws.paths.vault_root();
@@ -194,6 +243,37 @@ pub(super) fn run(scratch: &Path, bin_dir: &Path, gui: &Path) -> Result<()> {
     let win = open()?;
     win.title("工作台")?;
     ensure!(head()? == restored, "reopened the wrong copy after restore");
+    ensure!(
+        attachments_blocked()?,
+        "lost local restriction after restart"
+    );
+    win.key("ctrl+l")?;
+    win.title("会话")?;
+    win.viewport("1360", "860")?;
+    win.paste("完成评审")?;
+    // Interrupt an in-progress title edit. Enter should save the name,
+    // with the unfinished multiline note still in the composer.
+    win.click("453", "83")?;
+    win.paste("评审记录")?;
+    win.key("ctrl+comma")?;
+    win.title("设置")?;
+    win.key("Escape")?;
+    win.title("会话")?;
+    win.key("Return")?;
+    poll("restored chat title editor", || {
+        Ok(connect::chat(&ws)?["title"] == "评审记录")
+    })?;
+    let before = connect::chat(&ws)?;
+    win.xdo(&["key", "Return"])?;
+    win.paste_at_cursor("明天跟进")?;
+    ensure!(connect::chat(&ws)? == before, "Enter submitted a draft");
+    win.key("ctrl+Return")?;
+    poll("Ctrl Enter sent one multiline note after restart", || {
+        let chat = connect::chat(&ws)?;
+        Ok(chat["messages"][0]["user"] == true
+            && chat["messages"][0]["text"] == "完成评审\n明天跟进")
+    })?;
+    ensure!(head()? == restored, "a local note changed the workspace");
     win.quit_with("ctrl+q")?;
     stopped()
 }

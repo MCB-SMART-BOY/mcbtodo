@@ -114,6 +114,7 @@ impl Desk {
             access: self.access.clone(),
             user: self.user.clone(),
             rights: self.rights.clone(),
+            agent_rules: self.agent_rules,
             scope: self.scope,
             scopes: self.scopes.clone(),
             calendar: self.calendar,

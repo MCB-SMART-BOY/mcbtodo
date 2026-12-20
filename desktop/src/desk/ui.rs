@@ -5,7 +5,9 @@ pub(super) mod canvas;
 mod editor;
 pub(super) use mcbtodo_client::desk::place_block;
 mod chat;
-pub(super) use chat::{ChatPanels, ModelSettings};
+pub(super) use chat::{ChatPanels, ModelPicker};
+mod settings;
+pub(super) use settings::Settings;
 mod palette;
 mod plans;
 pub(super) use palette::Palette;
@@ -135,7 +137,10 @@ impl Workbench {
         true
     }
     fn feedback(&self) -> Option<Stateful<Div>> {
-        let error = self.error.as_ref().or(self.offline.as_ref());
+        let error = self
+            .error
+            .as_ref()
+            .or_else(|| self.offline.as_ref().filter(|_| !self.lost_access()));
         let notice = error.or_else(|| {
             if self.page == Page::Chat {
                 None
@@ -165,6 +170,7 @@ impl Workbench {
 
 impl Render for Workbench {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        self.sync_chat_options(cx);
         self.finish_jump();
         // The native window switcher should reflect the active page and any
         // pending decision, without exposing message content or work titles.
@@ -177,6 +183,8 @@ impl Render for Workbench {
         };
         let state = if self.sending {
             Some("处理中")
+        } else if self.lost_access() {
+            Some("无访问权限")
         } else if self.offline.is_some() {
             Some("重连中")
         } else if self.error.is_some() {
@@ -196,6 +204,11 @@ impl Render for Workbench {
                 .map(|plan| plan_status(plan.status, self.shown.confirm))
                 .or_else(|| self.has_pending_plan().then_some("草案"))
         };
+        let page = if self.settings.is_some() {
+            "设置"
+        } else {
+            page
+        };
         let mut title = format!("mcbtodo · {page}");
         if let Some(state) = state {
             title.push_str(" · ");
@@ -209,12 +222,15 @@ impl Render for Workbench {
         }
         let width = window.viewport_size().width.to_f64() as f32;
         let height = window.viewport_size().height.to_f64() as f32;
+        if let Some(settings) = &self.settings {
+            return self.settings_view(settings, width, height, cx);
+        }
         let body = self.surface(width, height, window, cx);
         let mut root = window_content()
             .relative()
             .key_context(if self.scope_picker {
                 "DailyScopePicker"
-            } else if self.palette.is_some() {
+            } else if self.palette.is_some() || self.model_picker.is_some() {
                 "DailyPalette"
             } else if self.nav.shift.is_some() {
                 "DailyReschedule"
@@ -236,6 +252,10 @@ impl Render for Workbench {
                 CONTEXT
             })
             .track_focus(&self.focus)
+            .capture_action(cx.listener(|app, _: &OpenSettings, w, cx| {
+                cx.stop_propagation();
+                app.open_preferences(w, cx);
+            }))
             .capture_action(cx.listener(|app, _: &MarkAll, _, cx| {
                 cx.stop_propagation();
                 app.mark_all(cx)
@@ -274,15 +294,27 @@ impl Render for Workbench {
             }))
             .capture_action(cx.listener(|app, _: &Dismiss, w, cx| {
                 cx.stop_propagation();
-                app.dismiss_palette(w, cx)
+                if app.model_picker.is_some() {
+                    app.dismiss_chat_controls(w, cx);
+                } else {
+                    app.dismiss_palette(w, cx)
+                }
             }))
             .capture_action(cx.listener(|app, _: &PickPrev, _, cx| {
                 cx.stop_propagation();
-                app.step_command(-1, cx)
+                if app.model_picker.is_some() {
+                    app.step_model(-1, cx)
+                } else {
+                    app.step_command(-1, cx)
+                }
             }))
             .capture_action(cx.listener(|app, _: &PickNext, _, cx| {
                 cx.stop_propagation();
-                app.step_command(1, cx)
+                if app.model_picker.is_some() {
+                    app.step_model(1, cx)
+                } else {
+                    app.step_command(1, cx)
+                }
             }))
             .capture_action(cx.listener(|app, _: &RepeatEdit, w, cx| {
                 cx.stop_propagation();
@@ -294,7 +326,11 @@ impl Render for Workbench {
             }))
             .capture_action(cx.listener(|app, _: &AcceptMenu, w, cx| {
                 cx.stop_propagation();
-                app.apply_command(w, cx)
+                if app.model_picker.is_some() {
+                    app.accept_model(w, cx)
+                } else {
+                    app.apply_command(w, cx)
+                }
             }))
             .on_action(cx.listener(|app, _: &SpawnView, w, cx| app.perform(Task::NewWindow, w, cx)))
             .on_action(
@@ -328,7 +364,7 @@ impl Render for Workbench {
                     }
                     return;
                 }
-                if app.palette.is_some() {
+                if app.palette.is_some() || app.model_picker.is_some() {
                     return;
                 }
                 // A row menu owns keyboard input until it returns focus to the board.
@@ -510,6 +546,10 @@ impl Render for Workbench {
                 cx.stop_propagation();
                 app.save_room(w, cx);
             }))
+            .capture_action(cx.listener(|app, _: &ChooseModel, w, cx| {
+                cx.stop_propagation();
+                app.open_model_picker(w, cx);
+            }))
             .capture_action(cx.listener(|app, _: &Compose, w, cx| {
                 cx.stop_propagation();
                 app.navigate(Page::Chat, w, cx);
@@ -607,6 +647,9 @@ impl Render for Workbench {
         }
         if self.palette.is_some() {
             root = root.child(self.command_panel(width, height, cx));
+        }
+        if let Some(picker) = &self.model_picker {
+            root = root.child(self.model_overlay(picker, width, height, cx));
         }
         root
     }

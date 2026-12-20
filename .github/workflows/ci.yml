@@ -82,7 +82,7 @@ jobs:
         run: |
           sudo apt-get update
           sudo apt-get install --yes libxkbcommon-dev libxkbcommon-x11-dev libfontconfig1-dev libwayland-dev libxcb1-dev libvulkan-dev libx11-dev \
-            xvfb x11-xkb-utils xdotool xclip imagemagick fonts-noto-core fonts-noto-cjk libgl1-mesa-dri mesa-vulkan-drivers
+            xvfb x11-xserver-utils x11-xkb-utils xdotool xclip imagemagick fonts-noto-core fonts-noto-cjk libgl1-mesa-dri mesa-vulkan-drivers
       - name: Test the independent GUI workspace
         run: cargo xtask gui-check
       - name: Exercise desktop first launch, daily work and recovery

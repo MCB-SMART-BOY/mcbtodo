@@ -217,6 +217,9 @@ impl Workbench {
         }
         views = views.child(self.more_views(visible, overflow, cx));
         let mut right = row().flex_1().min_w_0().justify_end().gap_1();
+        if !tiny {
+            right = right.child(self.tool(Task::Preferences, cx).px_1());
+        }
         if !tiny && self.page != Page::Review {
             right = right.child(self.tool(Task::Find, cx).px_1());
         }
@@ -305,7 +308,13 @@ impl Workbench {
                             Task::Forward,
                         ]);
                     }
-                    extra.extend([Task::Log, Task::Undo, Task::Redo, Task::NewWindow]);
+                    extra.extend([
+                        Task::Preferences,
+                        Task::Log,
+                        Task::Undo,
+                        Task::Redo,
+                        Task::NewWindow,
+                    ]);
                     menu = menu.separator();
                     for task in extra {
                         let view = owner.clone();

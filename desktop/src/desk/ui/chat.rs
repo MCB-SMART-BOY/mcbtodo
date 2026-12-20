@@ -8,10 +8,11 @@ use gpui_kit::{
 };
 
 use mcbtodo_client::desk::{Conversation, Tool};
-mod composer;
-mod model;
+pub(super) mod composer;
+mod picker;
+mod rich_text;
 use composer::{agent_label, prompt_text};
-pub(in crate::desk) use model::ModelSettings;
+pub(in crate::desk) use picker::ModelPicker;
 
 const SESSIONS: f32 = 218.;
 const CONTEXT_WIDTH: f32 = 288.;
@@ -39,6 +40,13 @@ impl Default for ChatPanels {
 }
 
 impl ChatPanels {
+    pub(in crate::desk) fn with_context(context: bool) -> Self {
+        Self {
+            context,
+            prefer_sessions: !context,
+            ..Self::default()
+        }
+    }
     fn visible(&self, left: bool, width: f32) -> bool {
         if width < DRAWER {
             return self.drawer == Some(left);
@@ -105,36 +113,6 @@ fn tool_status(status: &str) -> (&'static str, u32, Icon) {
     }
 }
 
-fn activity(tool: &Tool) -> Div {
-    let (label, color, symbol) = tool_status(&tool.status);
-    let mut entry = column()
-        .flex_none()
-        .gap_1()
-        .border_l_2()
-        .border_color(rgb(colors().border))
-        .px_3()
-        .py_1()
-        .child(
-            row()
-                .child(icon(symbol, color))
-                .child(
-                    mono(tool.name.clone())
-                        .min_w_0()
-                        .flex_1()
-                        .text_color(rgb(colors().text)),
-                )
-                .child(caption(label).text_color(rgb(color))),
-        );
-    if !tool.detail.is_empty() {
-        entry = entry.child(
-            caption(tool.detail.clone())
-                .line_height(px(21.))
-                .text_color(rgb(colors().text)),
-        );
-    }
-    entry
-}
-
 fn reply_text<'a>(actor: Option<&str>, text: &'a str) -> &'a str {
     actor
         .and_then(|name| text.strip_prefix(name)?.strip_prefix(" · "))
@@ -178,10 +156,10 @@ fn navigation<'a>(command: &str, reply: &'a str) -> Option<&'a str> {
     }
 }
 
-fn section(label: &'static str) -> Div {
+pub(super) fn section(label: &'static str) -> Div {
     caption(label).font_weight(FontWeight::SEMIBOLD).flex_none()
 }
-fn rule() -> Div {
+pub(super) fn rule() -> Div {
     div().h(px(1.)).bg(rgb(colors().border)).flex_none().my_2()
 }
 fn open_page(
@@ -209,7 +187,7 @@ fn completions(text: &str) -> impl Iterator<Item = (&'static str, &'static str)>
 
 impl Workbench {
     pub(in crate::desk) fn chat_panel(&self, left: bool, width: f32) -> bool {
-        self.chat_model.is_none() && self.chat_panels.visible(left, width)
+        self.chat_panels.visible(left, width)
     }
 
     pub(in crate::desk) fn chat_drawer(&self, w: &Window) -> Option<bool> {
@@ -224,7 +202,7 @@ impl Workbench {
         w: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        if self.page != Page::Chat || self.chat_model.is_some() {
+        if self.page != Page::Chat || self.settings.is_some() || self.model_picker.is_some() {
             return;
         }
         let width = w.viewport_size().width.to_f64() as f32;
@@ -241,12 +219,14 @@ impl Workbench {
         cx.notify();
     }
 
-    pub(super) fn scroll_history(&self, direction: f32, cx: &mut Context<Self>) {
+    pub(super) fn scroll_history(&mut self, direction: f32, cx: &mut Context<Self>) {
         if self.page == Page::Chat {
             cx.stop_propagation();
             let mut offset = self.history.offset();
             offset.y += self.history.bounds().size.height * direction * 0.85;
+            offset.y = offset.y.clamp(-self.history.max_offset().y, px(0.));
             self.history.set_offset(offset);
+            self.follow_latest = offset.y + self.history.max_offset().y <= px(1.);
             cx.notify();
         }
     }
@@ -258,18 +238,21 @@ impl Workbench {
         }
     }
 
+    // An independent settings page hides temporary overlays but keeps the
+    // pending title edit and composer alive in the original conversation.
+    pub(super) fn close_chat_popovers(&mut self, window: &Window) -> bool {
+        let drawer =
+            self.chat_panels.drawer.take().is_some() && window.viewport_size().width < px(DRAWER);
+        self.model_picker.take().is_some() || drawer
+    }
+
     pub(in crate::desk) fn dismiss_chat_controls(
         &mut self,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> bool {
-        let drawer =
-            self.chat_panels.drawer.take().is_some() && window.viewport_size().width < px(DRAWER);
-        let configuring = self.chat_model.take().is_some();
-        if configuring {
-            self.error = None;
-        }
-        let closed = self.chat_rename.take().is_some() || configuring || drawer;
+        let popup = self.close_chat_popovers(window);
+        let closed = self.chat_rename.take().is_some() || popup;
         if closed {
             self.input.update(cx, |s, cx| s.focus(window, cx));
             cx.notify();
@@ -322,7 +305,7 @@ impl Workbench {
         let name = name.to_owned();
         let mut header = row().flex_1().min_w_0().child(
             title(name.clone())
-                .text_size(px(if compact { 20. } else { 26. }))
+                .text_size(px(if compact { 18. } else { 21. }))
                 .flex_shrink(1.)
                 .min_w_0(),
         );
@@ -688,10 +671,23 @@ impl Workbench {
             );
             if let Some((label, personal)) = mode {
                 rail = rail
-                    .child(caption(label.to_owned()).line_height(px(20.)))
+                    .child(
+                        control("context-model")
+                            .px_0()
+                            .justify_start()
+                            .child(icon(Icon::Model, colors().muted))
+                            .child(caption(picker::display_name(label)).min_w_0().truncate())
+                            .child(icon(Icon::Down, colors().muted))
+                            .on_click(cx.listener(|app, _, w, cx| app.open_model_picker(w, cx))),
+                    )
+                    .children(personal.then(|| label.split_once(" · http")).flatten().map(
+                        |(_, endpoint)| caption(format!("http{endpoint}")).line_height(px(19.)),
+                    ))
                     .child(
                         caption(if personal {
                             "沿用已有配置，可能联网和计费。命令工具已关闭。"
+                        } else if !desk.agent_access().tools {
+                            "使用本机模型。此范围的命令工具已关闭。"
                         } else {
                             "使用本机模型。工具逐次审批，获准后可能联网。"
                         })
@@ -801,6 +797,76 @@ impl Workbench {
         )
     }
 
+    fn tool_activity(&self, i: usize, index: usize, tool: &Tool, cx: &mut Context<Self>) -> Div {
+        let (label, color, symbol) = tool_status(&tool.status);
+        let key = (self.shown.conversation_id(), i, tool.id.clone());
+        let open = self.chat_details
+            || (self.chat_options.expand_tools ^ self.tool_overrides.contains(&key));
+        let has_details = !tool.detail.is_empty();
+        let mut header = control(format!("tool-row-{i}-{index}"))
+            .h(px(30.))
+            .px_1()
+            .gap_1p5()
+            .justify_start()
+            .child(icon(symbol, color))
+            .child(
+                mono(tool.name.clone())
+                    .min_w_0()
+                    .flex_shrink(1.)
+                    .text_color(rgb(colors().subtle)),
+            );
+        if !open && has_details {
+            let line = tool.detail.lines().next().unwrap_or_default();
+            header = header.child(
+                mono(line)
+                    .flex_1()
+                    .min_w_0()
+                    .text_color(rgb(colors().muted)),
+            );
+        } else {
+            header = header.child(div().flex_1());
+        }
+        header = header.child(caption(label).text_size(px(12.)).text_color(rgb(color)));
+        if !self.chat_details && has_details {
+            header = header
+                .child(icon(
+                    if open { Icon::Down } else { Icon::Right },
+                    colors().muted,
+                ))
+                .on_click(cx.listener(move |app, _, _, cx| {
+                    if app.shown.conversation_id() == key.0 {
+                        if !app.tool_overrides.remove(&key) {
+                            app.tool_overrides.insert(key.clone());
+                        }
+                        cx.notify();
+                    }
+                }));
+        } else {
+            header = header.cursor_default();
+        }
+        let mut section = column()
+            .flex_none()
+            .bg(rgb(colors().card))
+            .rounded_md()
+            .px_1()
+            .child(header);
+        if open && has_details {
+            section = section.child(
+                div()
+                    .id(format!("tool-output-{i}-{index}"))
+                    .overflow_scroll()
+                    .max_h(px(196.))
+                    .px_2()
+                    .pb_2()
+                    .text_size(px(13.))
+                    .line_height(px(20.))
+                    .font_family("Maple Mono NF CN")
+                    .child(tool.detail.clone()),
+            );
+        }
+        section
+    }
+
     fn chat_message(&self, i: usize, message: &Message, live: bool, cx: &mut Context<Self>) -> Div {
         let user = message.user;
         let actor = message.actor.as_deref();
@@ -828,29 +894,38 @@ impl Workbench {
         let copy = (!text.is_empty() && !live).then(|| {
             let content = text.clone();
             control(("copy", i))
-                .h(px(28.))
-                .text_size(px(13.))
+                .h(px(25.))
+                .px_1()
                 .invisible()
                 .group_hover("chat-message", |s| s.visible())
-                .child("复制")
+                .child(icon(Icon::Duplicate, colors().muted))
+                .tooltip(|w, cx| {
+                    gpui_kit::component::tooltip::Tooltip::new("复制原文").build(w, cx)
+                })
                 .on_click(move |_, _, cx| {
                     cx.write_to_clipboard(ClipboardItem::new_string(content.clone()))
                 })
         });
-        let content = div()
-            .min_w_0()
-            .text_size(px(16.))
-            .line_height(px(26.))
-            .child(text);
+        let rich = !user && !self.chat_details && actor.is_some() && message.plan.is_none();
+        let content = if rich {
+            rich_text::render(("reply-body", i), &text).into_any_element()
+        } else {
+            div()
+                .min_w_0()
+                .text_size(px(15.))
+                .line_height(px(24.))
+                .child(text)
+                .into_any_element()
+        };
         if user && !self.chat_details && message.tools.is_empty() && message.plan.is_none() {
             let mut bubble = column()
                 .gap_1()
-                .bg(rgb(colors().panel))
+                .bg(rgb(colors().select))
                 .px_4()
-                .py_3()
+                .py_2p5()
                 .rounded_xl();
             if Desk::shares_focus(&message.text) {
-                bubble = bubble.child(caption("已附工作与日期"));
+                bubble = bubble.child(caption("已附工作与日期").text_color(rgb(colors().sky)));
             }
             return row()
                 .group("chat-message")
@@ -860,10 +935,32 @@ impl Workbench {
                 .children(copy)
                 .child(bubble.child(content));
         }
+        let ink = if user { colors().sky } else { colors().subtle };
         let mut head = row()
             .min_w_0()
-            .flex_wrap()
-            .child(caption(who).font_weight(FontWeight::SEMIBOLD).truncate());
+            .gap_1p5()
+            .child(icon(
+                if user || actor.is_none() {
+                    Icon::Chat
+                } else {
+                    Icon::Model
+                },
+                colors().muted,
+            ))
+            .child(
+                caption(who)
+                    .text_color(rgb(ink))
+                    .font_weight(FontWeight::SEMIBOLD)
+                    .truncate(),
+            );
+        if !user && let Some(model) = &message.model {
+            head = head.child(
+                caption(model.clone())
+                    .min_w_0()
+                    .truncate()
+                    .text_size(px(12.)),
+            );
+        }
         if let Some(id) = message.plan
             && let Some(p) = self.shown.plans.iter().find(|p| p.id == id)
         {
@@ -872,33 +969,39 @@ impl Workbench {
         if user && Desk::shares_focus(&message.text) {
             head = head.child(caption("已附工作与日期"));
         }
-        if !message.tools.is_empty() {
-            head = head.child(caption(format!("工具调用 × {}", message.tools.len())).truncate());
+        if live {
+            head = head.child(caption("正在回复…"));
         }
         let mut block = column()
             .group("chat-message")
             .flex_none()
-            .gap_1()
+            .self_start()
+            .max_w(gpui_kit::relative(0.87))
+            .bg(rgb(colors().panel))
+            .border_1()
+            .border_color(rgb(colors().rule))
+            .rounded_xl()
+            .gap_2()
+            .px_4()
+            .pt_2()
+            .pb_3()
             .child(head.child(div().flex_1()).children(copy));
         if user {
-            block = block
-                .self_end()
-                .w(gpui_kit::relative(0.90))
-                .bg(rgb(colors().panel))
-                .px_4()
-                .py_3()
-                .rounded_xl();
+            block = block.self_end().bg(rgb(colors().select));
         }
-        if !message.tools.is_empty() {
-            block = block.child(
-                column()
-                    .gap_1()
-                    .flex_none()
-                    .children(message.tools.iter().map(activity)),
-            );
+        if !message.tools.is_empty() || message.plan.is_some() {
+            block = block.w(gpui_kit::relative(0.87));
+        }
+        for (index, tool) in message.tools.iter().enumerate() {
+            block = block.child(self.tool_activity(i, index, tool, cx));
         }
         if !body.is_empty() {
-            block = block.child(content);
+            block = block.child(
+                div()
+                    .id(format!("bubble-{}-{i}", self.shown.conversation_id()))
+                    .min_w_0()
+                    .child(content),
+            );
         }
         // An older reply may belong to another draft. Reopen by its durable
         // identity, never by the current sidebar selection or by parsing prose.
@@ -906,7 +1009,6 @@ impl Workbench {
             && !user
             && !self.sending
             && !self.shown.confirm
-            && self.chat_model.is_none()
             && let Some(id) = message.plan
         {
             let scope = self.shown.scope;
@@ -931,15 +1033,30 @@ impl Workbench {
 
     fn chat_thread(&self, compact: bool, short: bool, cx: &mut Context<Self>) -> Stateful<Div> {
         let desk = &self.shown;
+        // The composer, approval panel and streamed Markdown all change height.
+        // Follow the new layout until the reader explicitly scrolls away.
+        if self.follow_latest {
+            self.history.scroll_to_bottom();
+        }
         let mut thread = column()
             .id("history")
             .overflow_y_scroll()
             .track_scroll(&self.history)
-            .on_scroll(cx.listener(|_, _, _, cx| cx.notify()))
+            .on_scroll(cx.listener(|_, _, window, cx| {
+                // Read after GPUI has applied the wheel delta, including trackpad steps.
+                cx.defer_in(window, |app, _, cx| {
+                    let at_end = app.history.max_offset().y + app.history.offset().y <= px(1.);
+                    if app.follow_latest != at_end {
+                        app.follow_latest = at_end;
+                        cx.notify();
+                    }
+                });
+            }))
             .flex_1()
-            .gap_4()
+            .gap_3()
             .py(px(if short { 6. } else { 16. }));
-        if desk.messages.is_empty() && !desk.confirm && !self.sending {
+        if desk.messages.is_empty() && !desk.confirm && !self.sending && self.model_picker.is_none()
+        {
             let local = desk.agent_name() == "local";
             let attached = self.chat_share.is_some() && !self.attachment_is_stale();
             let mut empty =
@@ -964,8 +1081,12 @@ impl Workbench {
                         "改标题、排期和截止日期会加入共享计划。新建和完成工作直接生效。"
                     } else if local {
                         "记录只保存在本机。"
+                    } else if let Some(reason) = desk.agent_access().blocked(false) {
+                        reason
                     } else if attached {
                         "发送前请核对下方的工作和日期，点 × 可移除。"
+                    } else if !desk.agent_access().focus {
+                        "只发送问题。此范围的工作附件已关闭。"
                     } else if self.selected().is_some() && self.input.read(cx).value().is_empty() {
                         "选择一个示例会附上当前工作，核对后再发送。"
                     } else if self.selected().is_some() {
@@ -1001,6 +1122,7 @@ impl Workbench {
                         .on_click(cx.listener(|app, _, w, cx| app.open_agent_settings(w, cx))),
                 );
             } else if !local
+                && desk.agent_access().send
                 && self.input.read(cx).value().is_empty()
                 && !self.attachment_is_stale()
             {
@@ -1037,6 +1159,7 @@ impl Workbench {
                 thread = thread.child(
                     row()
                         .flex_none()
+                        .self_center()
                         .px_4()
                         .py_1()
                         .child(icon(
@@ -1054,13 +1177,14 @@ impl Workbench {
             let prompt = Message {
                 user: true,
                 text: live.prompt.clone(),
+                model: None,
                 actor: None,
                 plan: None,
                 tools: vec![],
             };
             thread = thread.child(self.chat_message(desk.messages.len(), &prompt, true, cx));
             if let Some(part) = &live.message {
-                thread = thread.child(self.chat_message(desk.messages.len(), part, true, cx));
+                thread = thread.child(self.chat_message(desk.messages.len() + 1, part, true, cx));
             }
         } else if self.sending {
             thread = thread.child(caption("处理中…").text_color(rgb(colors().sky)));
@@ -1117,6 +1241,22 @@ impl Workbench {
         Some(list)
     }
 
+    pub(super) fn sync_chat_options(&mut self, cx: &mut Context<Self>) {
+        let options = self.preference_layers.sync(&self.shown);
+        if options.ctrl_enter != self.chat_options.ctrl_enter {
+            self.input
+                .update(cx, |s, cx| s.set_submit_on_enter(!options.ctrl_enter, cx));
+        }
+        if options.show_context != self.chat_options.show_context {
+            self.chat_panels.context = options.show_context;
+            self.chat_panels.prefer_sessions = !options.show_context;
+        }
+        if options.expand_tools != self.chat_options.expand_tools {
+            self.tool_overrides.clear();
+        }
+        self.chat_options = options;
+    }
+
     pub(super) fn dialogue(&self, width: f32, height: f32, cx: &mut Context<Self>) -> Div {
         let desk = &self.shown;
         let left = self.chat_panel(true, width);
@@ -1139,10 +1279,7 @@ impl Workbench {
             body = body.child(self.conversation_rail(&sessions, cx));
         }
         let name = sessions.first().map_or("新会话", |t| t.title.as_str());
-        if let Some(settings) = &self.chat_model {
-            return body.child(self.connections(settings, name, width, height, cx));
-        }
-        let mut head = row().flex_none().gap_2().h(px(42.));
+        let mut head = row().flex_none().gap_2().h(px(36.));
         head = head.child(self.conversation_title(name, compact, cx));
         if self.chat_rename.is_none() && !desk.messages.is_empty() {
             let details = self.chat_details;
@@ -1164,11 +1301,7 @@ impl Workbench {
                     .build(w, cx)
                 })
                 .on_click(cx.listener(|app, _, _, cx| {
-                    let bottom = app.history.max_offset().y + app.history.offset().y <= px(12.);
                     app.chat_details = !app.chat_details;
-                    if bottom {
-                        app.history.scroll_to_bottom();
-                    }
                     cx.notify();
                 }));
             if !compact {
@@ -1192,9 +1325,9 @@ impl Workbench {
         let mut page = column()
             .flex_1()
             .w_full()
-            .max_w(px(850.))
+            .max_w(px(920.))
             .px(px(if compact { 18. } else { 42. }))
-            .pt(px(if short { 8. } else { 34. }))
+            .pt(px(if short { 8. } else { 18. }))
             .pb(px(if short && left && right && !drawer {
                 14.
             } else {
@@ -1203,23 +1336,31 @@ impl Workbench {
             .gap_2()
             .child(head);
         let line = self.input.read(cx).value();
-        page = page.child(self.chat_thread(compact, short, cx));
-        if !desk.messages.is_empty()
-            && self.history.max_offset().y + self.history.offset().y > px(48.)
-        {
-            page = page.child(
+        let mut thread = column()
+            .relative()
+            .flex_1()
+            .min_h_0()
+            .child(self.chat_thread(compact, short, cx));
+        if !self.follow_latest && self.history.max_offset().y + self.history.offset().y > px(16.) {
+            thread = thread.child(
                 control("latest-message")
+                    .absolute()
+                    .bottom(px(6.))
                     .self_center()
+                    .rounded_full()
+                    .shadow_sm()
+                    .border_1()
+                    .border_color(rgb(colors().border))
+                    .bg(rgb(colors().panel))
                     .child(icon(Icon::Down, colors().sky))
                     .child("回到最新")
                     .on_click(cx.listener(|app, _, _, cx| {
-                        app.history
-                            .set_offset(gpui_kit::point(px(0.), -app.history.max_offset().y));
-                        app.history.scroll_to_bottom();
+                        app.follow_latest = true;
                         cx.notify();
                     })),
             );
         }
+        page = page.child(thread);
         if let Some(review) = self.chat_review(cx) {
             page = page.child(review);
         }

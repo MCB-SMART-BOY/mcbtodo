@@ -75,6 +75,8 @@ fn local_only_until_explicit_selection_and_profile_changes_invalidate_dispatch()
     #[cfg(target_os = "linux")]
     {
         let _turn = desk.turn.start()?;
+        assert!(desk.select_agent("local").is_err());
+        assert_eq!(desk.agent_name(), "helper");
         desk.turn.ask("read", "file")?;
         let request = desk.agent_approval().unwrap();
         let window = desk.independent_view();
@@ -132,7 +134,6 @@ fn process_bounds_cover_both_output_and_waiting_for_exit() -> Result<()> {
         timeout_ms: Some(3_000),
         model: None,
         endpoint: None,
-        existing: None,
     };
     let oversized = agent
         .run(b"large", |_| Ok(()), &Control::default())

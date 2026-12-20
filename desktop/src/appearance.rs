@@ -6,7 +6,12 @@ use gpui_kit::{
 };
 use std::cell::Cell;
 
-#[derive(Clone, Copy, Default, clap::ValueEnum, PartialEq)]
+mod preferences;
+pub(crate) use preferences::{
+    Preferences, layers, preferences, preferences_error, save_preferences,
+};
+
+#[derive(Clone, Copy, Debug, Default, clap::ValueEnum, PartialEq)]
 pub enum Appearance {
     #[default]
     System,
@@ -15,13 +20,38 @@ pub enum Appearance {
 }
 
 thread_local! {
-    static PREFERENCE: Cell<Appearance> = const { Cell::new(Appearance::System) };
+    static OVERRIDE: Cell<Option<Appearance>> = const { Cell::new(None) };
     static CURRENT: Cell<&'static Colors> = const { Cell::new(&LIGHT) };
 }
 
 impl Appearance {
-    pub fn select(self) {
-        PREFERENCE.set(self);
+    /// Load once for all GPUI windows. A command-line override is not saved
+    /// when changing unrelated preferences.
+    pub fn initialize(paths: &mcbtodo_client::model::WorkspacePaths, appearance: Option<Self>) {
+        preferences::load(paths);
+        OVERRIDE.set(appearance);
+    }
+
+    pub(crate) fn reload(window: &mut Window, cx: &mut App) {
+        let previous = Self::preference();
+        preferences::reload();
+        if Self::preference() != previous {
+            sync(window, cx);
+        }
+    }
+
+    pub(crate) fn preference() -> Self {
+        OVERRIDE.get().unwrap_or_else(|| preferences().appearance)
+    }
+
+    pub(crate) fn choose(self, window: &mut Window, cx: &mut App) -> Result<(), String> {
+        save_preferences(Preferences {
+            appearance: self,
+            ..preferences()
+        })?;
+        OVERRIDE.set(None);
+        sync(window, cx);
+        Ok(())
     }
 
     pub(crate) fn cycle(window: &mut Window, cx: &mut App) -> &'static str {
@@ -30,22 +60,19 @@ impl Appearance {
         } else {
             Self::Dark
         };
-        choice.apply(window, cx);
-        choice.name()
+        match choice.choose(window, cx) {
+            Ok(()) => choice.name(),
+            Err(_) => "未保存，请检查桌面设置",
+        }
     }
 
-    fn name(self) -> &'static str {
+    pub(crate) fn name(self) -> &'static str {
         match self {
             Self::System => "跟随系统",
             Self::Light => "浅色",
             Self::Dark => "深色",
         }
     }
-    fn apply(self, window: &mut Window, cx: &mut App) {
-        self.select();
-        sync(window, cx);
-    }
-
     pub(crate) fn menu(
         mut menu: gpui_kit::component::menu::PopupMenu,
     ) -> gpui_kit::component::menu::PopupMenu {
@@ -53,8 +80,18 @@ impl Appearance {
         for option in [Self::System, Self::Light, Self::Dark] {
             menu = menu.item(
                 PopupMenuItem::new(option.name())
-                    .checked(PREFERENCE.get() == option)
-                    .on_click(move |_, w, cx| option.apply(w, cx)),
+                    .checked(Self::preference() == option)
+                    .on_click(move |_, w, cx| {
+                        if let Err(message) = option.choose(w, cx) {
+                            drop(w.prompt(
+                                gpui_kit::PromptLevel::Warning,
+                                "无法保存外观",
+                                Some(&message),
+                                &["知道了"],
+                                cx,
+                            ));
+                        }
+                    }),
             );
         }
         menu
@@ -62,7 +99,7 @@ impl Appearance {
 }
 
 fn sync(window: &mut Window, cx: &mut App) {
-    let mode = match PREFERENCE.get() {
+    let mode = match Appearance::preference() {
         Appearance::Light => ThemeMode::Light,
         Appearance::Dark => ThemeMode::Dark,
         Appearance::System => window.appearance().into(),

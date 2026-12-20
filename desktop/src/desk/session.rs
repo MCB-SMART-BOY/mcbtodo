@@ -35,7 +35,7 @@ impl Workbench {
     // Only a routed /ask owns a live stream. Dropping the reply stops
     // sampling immediately, even if another invocation starts on the next frame.
     pub(super) fn follow_reply(&mut self, prompt: String, cx: &mut Context<Self>) {
-        self.history.scroll_to_bottom();
+        self.follow_latest = true;
         self.live = Some(LiveReply {
             prompt,
             message: None,
@@ -63,12 +63,6 @@ impl Workbench {
                                 && live.message.as_ref() != Some(&part)
                             {
                                 live.message = Some(part);
-                                // A reader who scrolled up should stay there.
-                                if app.history.max_offset().y + app.history.offset().y
-                                    <= gpui_kit::px(12.)
-                                {
-                                    app.history.scroll_to_bottom();
-                                }
                                 cx.notify();
                             }
                         })
@@ -212,14 +206,16 @@ impl Workbench {
                     window.remove_window();
                     return;
                 }
-                let reading_earlier = live.is_some()
-                    && app.history.max_offset().y + app.history.offset().y > gpui_kit::px(12.);
                 let mut destination = None;
                 let refresh = submission.is_none();
+                let was_offline = app.offline.is_some();
                 let mut travel = None;
                 if let Some(sent) = submission {
                     app.sending = false;
                     app.error = result.err().map(|e| format!("{e:#}")).or(move_error);
+                    if sent.source == Source::Button && sent.text.starts_with("/agent ") {
+                        app.finish_model_setup(window, cx);
+                    }
                     let interrupted = live.is_some()
                         && desk.retry_prompt().as_deref() == Some(sent.text.trim())
                         && desk.messages != app.shown.messages;
@@ -235,8 +231,24 @@ impl Workbench {
                         app.input.update(cx, |s, cx| s.set_value("", window, cx));
                         app.draft = None;
                     }
-                    if sent.source == Source::Chat || sent.text.starts_with("/agent ") {
+                    if sent.source == Source::Chat || (changed && sent.text.starts_with("/agent "))
+                    {
                         app.chat_share = None;
+                    }
+                    if sent.source == Source::Button
+                        && changed
+                        && sent.text.starts_with("/agent ")
+                        && !Desk::shares_focus(&app.input.read(cx).value())
+                        && let Some(draft) = &mut app.draft
+                    {
+                        // The selection is explicit. Retain the other facts observed
+                        // when composing, so a stale work attachment still fails.
+                        draft.agent = desk.agent_name().to_owned();
+                        draft.endpoint = desk.active_endpoint().map(str::to_owned);
+                        draft.service = desk.active_service_id();
+                        draft.model = desk
+                            .active_model()
+                            .map(|(id, personal)| (id.into(), personal));
                     }
                     if live.is_some() && app.page == Page::Chat {
                         app.input.update(cx, |s, cx| s.focus(window, cx));
@@ -303,8 +315,8 @@ impl Workbench {
                                 app.trail.origin.get_or_insert(before);
                             }
                         }
-                    } else if changed && !reading_earlier {
-                        app.history.scroll_to_bottom();
+                    } else if changed && live.is_none() {
+                        app.follow_latest = true;
                     }
                 } else {
                     let offline = result.err().map(|e| format!("{e:#}"));
@@ -322,6 +334,9 @@ impl Workbench {
                         app.sending = false;
                         app.trail.origin = None;
                         app.error = Some("工作区已变化或离线，请核对后重新发送。".into());
+                        if queued.source == Source::Button && queued.text.starts_with("/agent ") {
+                            app.finish_model_setup(window, cx);
+                        }
                     }
                     if app.shown.focus != focus
                         && let Some(id) = app.shown.focus
@@ -360,12 +375,6 @@ impl Workbench {
                 {
                     app.notice = Some("收到共享计划，打开「审阅」核对差异。".into());
                 }
-                if !reading_earlier
-                    && app.shown.messages.last().map(|m| &m.text)
-                        != desk.messages.last().map(|m| &m.text)
-                {
-                    app.history.scroll_to_bottom();
-                }
                 if refresh
                     && app.shown.confirm
                     && !desk.confirm
@@ -377,6 +386,13 @@ impl Workbench {
                         .last()
                         .filter(|m| !m.user)
                         .map(|m| m.text.clone());
+                }
+                if app.shown.user_id() != desk.user_id()
+                    || app.shown.view.cursor.root != desk.view.cursor.root
+                    || app.shown.view.cursor.epoch != desk.view.cursor.epoch
+                {
+                    app.settings = None;
+                    app.model_picker = None;
                 }
                 if app.shown.scope != desk.scope
                     || app.shown.conversation_id() != desk.conversation_id()
@@ -399,8 +415,14 @@ impl Workbench {
                 {
                     desk.focus = Some(id);
                 }
+                if app.shown.scopes != desk.scopes {
+                    app.preference_layers.reload();
+                }
                 app.shown = desk.clone();
                 app.session = Some(desk);
+                if was_offline && app.offline.is_none() {
+                    app.load_connections_if_needed(window, cx);
+                }
                 let load = app.room.load;
                 if let Some((back, old, to)) = travel {
                     app.arrive(back, old, to, window, cx);

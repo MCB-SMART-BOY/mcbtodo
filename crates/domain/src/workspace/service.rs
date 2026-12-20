@@ -29,6 +29,11 @@ pub enum Command {
         edit: Management,
     },
     Admin(Admin),
+    /// A reviewed grant or revocation is valid only for the observed facts.
+    AdminAt {
+        base: Cursor,
+        operation: Admin,
+    },
     Scopes {
         on: Option<NaiveDate>,
     },
@@ -102,6 +107,7 @@ pub enum Query {
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case", deny_unknown_fields)]
 pub enum Reply {
+    ScopeAccess(Box<super::access::ScopeAccess>),
     Identity(Identity),
     ScopeNotes(Box<ScopeNotes>),
     Environment(Box<Environment>),

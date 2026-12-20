@@ -248,7 +248,7 @@ impl Resident {
     fn dispatch(&mut self, scope: Option<Id>, command: Command) -> Result<Reply> {
         Ok(match command {
             Command::Admin(cmd) => self.admin(cmd)?,
-            Command::Whoami => unreachable!("identity already returned"),
+            Command::Whoami | Command::AdminAt { .. } => unreachable!("already handled"),
             Command::Environment { timezone, date } => {
                 let id = scope.unwrap_or(self.workspace.head().root);
                 Reply::Environment(Box::new(self.environment(id, timezone.parse()?, date)?))
