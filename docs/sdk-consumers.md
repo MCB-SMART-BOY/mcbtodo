@@ -65,4 +65,4 @@ cargo xtask smoke gui --bin-dir "$PWD/target/release" --gui-binary "$GUI"
 cargo xtask smoke native --bin-dir "$PWD/target/release" --gui-binary "$GUI"
 ```
 
-最后两项演练从 PATH 选取独立安装的 `mcbtodo-desktop`，也可以直接把 `GUI` 设为[桌面仓库](https://github.com/MCB-SMART-BOY/mcbtodo-desktop) 构建的程序绝对路径。核心路径示例使用默认 `target` 目录。桌面仓库还可用 `MCB_RUNTIME_DIR=/absolute/path/to/bin cargo test --locked --test gui -- --ignored --nocapture` 验证安装的核心。版本核对、安装、升级和回退见[0.7.1 切换指南](release-0.7.1.md)。
+最后两项演练从 PATH 选取独立安装的 `mcbtodo-desktop`，也可以直接把 `GUI` 设为[桌面仓库](https://github.com/MCB-SMART-BOY/mcbtodo-desktop) 构建的程序绝对路径。核心路径示例使用默认 `target` 目录。桌面仓库还可用 `MCB_RUNTIME_DIR=/absolute/path/to/bin cargo test --locked --test gui -- --ignored --nocapture` 验证安装的核心。版本核对、安装、升级和回退见[0.7.2 切换指南](release-0.7.2.md)。

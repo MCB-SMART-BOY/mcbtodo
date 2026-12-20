@@ -2,7 +2,7 @@
 
 [统一蓝图](blueprint-review.md)登记当前交付范围、仍在旧库的功能、原十二步场景和下一个用户目标。修改业务前先确定谁持有根、由谁裁决、哪些窗口需要刷新。完成一个前置时，用户要能核对完成事件、新解锁的工作和其他窗口看到的同一次决定。
 
-本文描述当前核心与 SDK 0.8.0。历史版本见 [0.7.1](release-0.7.1.md)。[单根指南](workspace-desk.md)演示实际操作，[架构验收记录](architecture-assessment.md)记录 0.2.3 的历史环境。[产品设计](design.md)和[早期边界讨论](archive/architecture.md)保留设计目标与历史取舍。
+本文描述当前核心与 SDK 0.8.1。历史版本见 [0.7.2](release-0.7.2.md)。[单根指南](workspace-desk.md)演示实际操作，[架构验收记录](architecture-assessment.md)记录 0.2.3 的历史环境。[产品设计](design.md)和[早期边界讨论](archive/architecture.md)保留设计目标与历史取舍。
 
 ## 一个核心程序，多个进程
 

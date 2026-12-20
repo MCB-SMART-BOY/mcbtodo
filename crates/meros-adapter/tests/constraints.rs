@@ -12,7 +12,7 @@ use mcbtodo_meros_adapter::model::{
 };
 use mcbtodo_meros_adapter::snapshot::{Snapshot, SnapshotRecord, SnapshotRef, read_snapshot_dir};
 use mcbtodo_meros_adapter::{
-    AdapterError, ConstraintError, stage_with_meros_schema_only, validate_candidate,
+    AdapterError, ConstraintError, codes, stage_with_meros_schema_only, validate_candidate,
 };
 use mcbtodo_vault::projection::export_projection;
 use mcbtodo_vault::{CreateWorkUnit, Vault, VaultStore, WriteError};
@@ -66,6 +66,18 @@ fn valid_candidate_passes_and_commits_in_one_transaction() {
     assert_eq!(candidate.store.objects_of_type(KIND_WORK_UNIT).count(), 2);
     assert_eq!(candidate.store.objects_of_type(KIND_PROJECT).count(), 1);
     assert!(candidate.store.revision().as_u64() > 0);
+}
+
+#[test]
+fn a_uuid_cannot_bind_two_candidate_objects_even_of_different_kinds() {
+    let mut snapshot = example_snapshot();
+    work_unit_mut(&mut snapshot, UNIT_TWO).id = PROJECT.to_owned();
+    let duplicate = stage_with_meros_schema_only(&snapshot).err().unwrap();
+    assert_eq!(duplicate.code(), codes::DUPLICATE_EXTERNAL_ID);
+    assert_eq!(
+        validate_candidate(&snapshot).err().unwrap(),
+        ConstraintError::Adapter(duplicate)
+    );
 }
 
 #[test]

@@ -7,10 +7,10 @@ use std::{
     fmt,
 };
 
-use meros::{MerosError, ObjectId, Store};
+use meros::{MerosError, Store};
 
 use crate::{
-    model::{EntityKind, KIND_WORK_UNIT, RefRel, WorkUnitPayload},
+    model::{EntityKind, RefRel, WORK_UNITS},
     projection::ReverseDirectory,
 };
 
@@ -62,13 +62,16 @@ pub struct GraphData {
 impl GraphData {
     /// Read WorkUnits and `depends_on` relations from the store and run the
     /// same deterministic topological algorithm as `mcbtodo_domain::TaskGraph`.
+    /// Even an empty store must register the dependency schema. Each instance
+    /// must bind exactly one source and one target, both WorkUnits.
     pub fn from_store(
         store: &Store,
         reverse: &ReverseDirectory,
     ) -> std::result::Result<Self, GraphError> {
-        let mut objects: Vec<(String, ObjectId)> = Vec::new();
+        let mut incoming = BTreeMap::new();
         let mut statuses = BTreeMap::new();
-        for object_id in store.objects_of_type(KIND_WORK_UNIT) {
+        for object in WORK_UNITS.iter(store) {
+            let (object_id, payload) = object.map_err(store_error)?;
             let (kind, business_id) = reverse.get(&object_id).ok_or_else(|| {
                 GraphError::Store(format!(
                     "work-unit object {object_id:?} is missing from the external directory"
@@ -79,55 +82,48 @@ impl GraphData {
                     "work-unit type key maps to a non-work-unit directory entry".to_owned(),
                 ));
             }
-            let payload = store
-                .get::<WorkUnitPayload>(object_id)
-                .map_err(store_error)?;
             if statuses
                 .insert(business_id.clone(), payload.status.clone())
                 .is_some()
             {
                 return Err(GraphError::DuplicateUnit(business_id.clone()));
             }
-            objects.push((business_id.clone(), object_id));
+            incoming.insert(business_id.clone(), BTreeSet::new());
         }
 
-        let mut incoming: BTreeMap<String, BTreeSet<String>> = BTreeMap::new();
-        let depends_on = RefRel::DependsOn.links();
-        for (business_id, object_id) in objects {
-            let mut prerequisites = BTreeSet::new();
-            // A caller-supplied schema may allow an unbound target. Enumerate
-            // instances first so such a dependency cannot silently disappear.
-            for relation in store
-                .involving_role(depends_on.schema(), "source", object_id)
-                .map_err(store_error)?
-            {
-                let (_, target) = depends_on
-                    .endpoints(store, relation)
-                    .map_err(store_error)?
-                    .ok_or_else(|| {
-                        store_error(MerosError::MissingRole {
-                            schema: depends_on.schema().into(),
-                            role: "target".into(),
-                        })
-                    })?;
-                let (target_kind, target_id) = reverse.get(&target).ok_or_else(|| {
-                    GraphError::Store(
-                        "depends_on target is missing from the external directory".to_owned(),
-                    )
-                })?;
-                if *target_kind != EntityKind::WorkUnit {
-                    return Err(GraphError::Store(
-                        "depends_on target is not a work unit".to_owned(),
-                    ));
-                }
-                if !prerequisites.insert(target_id.clone()) {
-                    return Err(GraphError::DuplicateEdge {
-                        unit: business_id,
-                        prerequisite: target_id.clone(),
-                    });
-                }
+        // A foreign schema can allow either endpoint to be absent. Traverse
+        // the whole relation so a missing source cannot escape validation.
+        let endpoint = |id, role: &str| {
+            let (kind, uuid) = reverse.get(&id).ok_or_else(|| {
+                GraphError::Store(format!(
+                    "depends_on {role} is missing from the external directory"
+                ))
+            })?;
+            if *kind != EntityKind::WorkUnit || store.type_key(id) != Some(WORK_UNITS.key()) {
+                return Err(GraphError::Store(format!(
+                    "depends_on {role} is not a work unit"
+                )));
             }
-            incoming.insert(business_id, prerequisites);
+            Ok(uuid)
+        };
+        for edge in RefRel::DependsOn
+            .links()
+            .strict_edges(store)
+            .map_err(store_error)?
+        {
+            let unit = endpoint(edge.source, "source")?;
+            let prerequisite = endpoint(edge.target, "target")?;
+            let dependencies = incoming.get_mut(unit).ok_or_else(|| {
+                GraphError::Store(format!(
+                    "depends_on source {unit} is missing from the store"
+                ))
+            })?;
+            if !dependencies.insert(prerequisite.clone()) {
+                return Err(GraphError::DuplicateEdge {
+                    unit: unit.clone(),
+                    prerequisite: prerequisite.clone(),
+                });
+            }
         }
 
         // Borrow the directory strings. Store IDs are allocation order and
