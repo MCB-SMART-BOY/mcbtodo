@@ -2,7 +2,7 @@
 
 > 此为历史记录，文中命令和原始文件对应[当时的目录](https://github.com/MCB-SMART-BOY/mcbtodo/tree/a839eff68a6ab2be8ecad1d21e32675549d347a5/evidence/phase3-joint-acceptance)。当前复测见[工程手册](../../docs/engineering.md)。
 
-源码候选为 `0dcac9eff4488a47141e91a16e48033d782588a1`，Git tree 为 `19e0eb31d1d5ab03fece083e9454dcea31c6c5a3`。验收指向此 release 候选。二进制摘要、实际命令、退出码、屏幕帧和原始样本见本页末尾的归档。
+源码候选为 `0dcac9eff4488a47141e91a16e48033d782588a1`，Git tree 为 `19e0eb31d1d5ab03fece083e9454dcea31c6c5a3`。下表保留当时的本地提交号。主线中[对应的候选源码](https://github.com/MCB-SMART-BOY/mcbtodo/tree/d1d17610f093aec1a40dd5410724821d0d54cf2e)与 `0dcac9e` 的差异仅涉及历史记录。二进制摘要、测量命令、退出码和时间汇总见本页末尾。
 
 | 固定内容 | 候选中的提交 |
 | --- | --- |
@@ -29,7 +29,7 @@
 
 ## 大 Vault 测量与复测
 
-复用事项 15 的确定性 release 数据，共 **10,240 个原生 WorkItem + 4 个 v1 对照**，额外含 5 个 Projects。数据树 SHA-256 为 `8e7d8daa9e7fc7a8c9518815ffa25e7cbcf94472e5475275e75c22e63105046d`。基线 `6b25fcc1451d946e05a0e37a4c7c194178b89446` 与候选使用同一输入。归档中的全文件清单可核对候选副本，构建数据见固定生成器。[数据集和复跑](../../benchmarks/native-workitems/README.md)
+复用事项 15 的确定性 release 数据，共 **10,240 个原生 WorkItem + 4 个 v1 对照**，额外含 5 个 Projects。数据树 SHA-256 为 `8e7d8daa9e7fc7a8c9518815ffa25e7cbcf94472e5475275e75c22e63105046d`。基线 `6b25fcc1451d946e05a0e37a4c7c194178b89446` 与候选使用同一输入。[主线中的基线源码](https://github.com/MCB-SMART-BOY/mcbtodo/tree/223e88604265f8c2efd483ceac3c516867323cdc)可用于回查。全文件清单仅存于未发布的原始归档。构建数据见固定生成器。[数据集和复跑](../../benchmarks/native-workitems/README.md)
 
 本机 Linux `7.3.6-16-omarchy` AArch64，20 逻辑 CPU（10 Cortex-X925、10 Cortex-A725），约 120 GiB RAM，`/var/tmp` 为 Btrfs，Rust 1.100.0。测量在 110×52 的真实 PTY 中运行，使用 `xterm-256color`、`NO_COLOR=1`、`C.UTF-8` 和 `Asia/Shanghai`。从向 PTY master 写入前取样，到解析器读到匹配的屏幕帧为止，包含字符处理和 PTY 传输。P95 使用最近秩，每组剔除 3 次预热。稳态组先等首页数据到齐，首次进入 Tasks 另开会话。中继确实收到了被暂扣的请求，在采样完成后释放。
 
@@ -70,7 +70,7 @@
 
 Linux AArch64 上，Vault 与 workspace 默认并行测试、`MCBTODO_REQUIRE_SANDBOX=1 cargo xtask check`、Agent 校验、示例 Vault 校验、Calendar／Modal／Pane PTY、Calendar 乱序和退出探针以及 `smoke-work-query`、sandbox、systemd user service smoke 全部成功。Sandbox 使用 bubblewrap 0.13.1 和 Nushell 0.117.0，systemd 为 262。首次 sandbox 运行的 `--bin-dir` 位于 `/var/tmp`，stdio 插件的规范路径被祖先目录权限检查拒绝。随后将同摘要的二进制复制到家目录下的私有目录，保留 `TMPDIR=/tmp` 以满足 Unix socket 路径上限，完整 smoke 通过。两个中间失败和最后通过均已保留日志。其他平台和剩余 §18 旅程由后续阶段验收。
 
-从仓库根目录可复跑主要路径。`bins` 指向同一候选构建的固定二进制目录，`out` 指向一个尚不存在的测量目录。Sandbox 使用家目录下的私有 `bin`，将同样的三个二进制复制进去。
+以下命令对应[包含回放脚本的历史快照](https://github.com/MCB-SMART-BOY/mcbtodo/tree/ea8f2ebb8d264e2195ec5d52798b13a5b68751e3)，从该快照的仓库根目录运行。`bins` 指向同一候选构建的固定二进制目录，`out` 指向一个尚不存在的测量目录。Sandbox 使用家目录下的私有 `bin`，将同样的三个二进制复制进去。
 
 ```sh
 cargo build --release --locked -p mcbtodo -p mcbtodo-daemon -p mcbtodo-worker
@@ -92,4 +92,4 @@ for scenario in agenda quit; do
 done
 ```
 
-[测量摘要与退出码](results/)与报告同目录。归档包含命令和日志、前后输入清单、候选与基线的 PTY 时间样本、诊断渲染样本、二进制摘要及暂存 Vault 中的代表性帧。使用 `tar --zstd -tf` 查看内容，使用 `sha256sum -c raw-evidence.sha256` 校验压缩包。原始归档（原始路径，当前检出不含该文件）`raw-evidence.tar.zst`
+[历史测量摘要与退出码](https://github.com/MCB-SMART-BOY/mcbtodo/tree/a839eff68a6ab2be8ecad1d21e32675549d347a5/evidence/phase3-joint-acceptance/results)包含 10 份文件。含原始样本、日志和屏幕帧的 `raw-evidence.tar.zst` 未随仓库发布。持有原始归档时，可用[归档校验表](https://github.com/MCB-SMART-BOY/mcbtodo/blob/a839eff68a6ab2be8ecad1d21e32675549d347a5/evidence/phase3-joint-acceptance/raw-evidence.sha256)核对摘要。

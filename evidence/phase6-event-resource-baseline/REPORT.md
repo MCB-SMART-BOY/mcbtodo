@@ -2,7 +2,7 @@
 
 > 此为历史记录，文中命令和原始文件对应[当时的目录](https://github.com/MCB-SMART-BOY/mcbtodo/tree/a839eff68a6ab2be8ecad1d21e32675549d347a5/evidence/phase6-event-resource-baseline)。当前复测见[工程手册](../../docs/engineering.md)。
 
-Orca #45。固定 Runtime SHA `857c7993e28795c1f5d449c624d68e070dcc7355`。2026-11-25（UTC+08:00）在本机 Linux aarch64 定向执行，**45 个测试通过，19 条 Cargo 命令及脚本退出码均为 `0`**。[命令与退出码](https://github.com/MCB-SMART-BOY/mcbtodo/blob/a839eff68a6ab2be8ecad1d21e32675549d347a5/evidence/phase6-event-resource-baseline/run-20261125T211538-26g55M/exit-codes.tsv) · 环境（原始路径，当前检出不含该文件）`run-20261125T211538-26g55M/environment.txt` · [原始日志](run-20261125T211538-26g55M/logs/)
+Orca #45。2026-11-25 21:15（UTC+08:00）在 [Runtime 基线 `857c799`](https://github.com/MCB-SMART-BOY/mcbtodo/commit/857c7993e28795c1f5d449c624d68e070dcc7355) 上复测，**45 个测试通过，19 条 Cargo 命令及脚本退出码均为 `0`**。见[命令与退出码](https://github.com/MCB-SMART-BOY/mcbtodo/blob/a839eff68a6ab2be8ecad1d21e32675549d347a5/evidence/phase6-event-resource-baseline/run-20261125T211538-26g55M/exit-codes.tsv)和[归档日志](https://github.com/MCB-SMART-BOY/mcbtodo/tree/a839eff68a6ab2be8ecad1d21e32675549d347a5/evidence/phase6-event-resource-baseline/run-20261125T211538-26g55M/logs)。
 
 ## 路线图对照
 
@@ -97,13 +97,9 @@ Orca #45。固定 Runtime SHA `857c7993e28795c1f5d449c624d68e070dcc7355`。2026-
 
 ## 复跑与范围
 
-从此工作树根目录运行，需要本机既有的锁定 Cargo 依赖缓存。
+两轮均使用 Linux AArch64、rustc 1.100.0 和 Cargo 1.100.0，设置 `CARGO_BUILD_JOBS=2` 和 `CARGO_PROFILE_TEST_DEBUG=0`。21:15 的复测另设 `CARGO_PROFILE_DEV_DEBUG=0`，并先构建 Worker。
 
-```bash
-bash evidence/phase6-event-resource-baseline/run-baseline.sh
-```
-
-脚本校验基线 SHA 和 tracked 输入，设 `CARGO_BUILD_JOBS=2`，定向构建 Worker，串行跑测试组并校验测试数量。测试用仓库内合成 fixture、临时 Vault 和临时 home。每轮生成 `environment.txt`、`exit-codes.tsv` 和各命令的 stdout/stderr。此交付限定定向验证。
+[当时的脚本](https://github.com/MCB-SMART-BOY/mcbtodo/blob/a839eff68a6ab2be8ecad1d21e32675549d347a5/evidence/phase6-event-resource-baseline/run-baseline.sh)仅在受测提交 `857c799` 且已跟踪文件无改动时运行。脚本使用离线依赖缓存、合成样例、临时 Vault 和临时用户目录，逐组检查退出码与测试数量。当前版本的验证入口见[工程手册](../../docs/engineering.md)。
 
 | 轮次 | 脚本退出码 | 记录 |
 | --- | --- | --- |

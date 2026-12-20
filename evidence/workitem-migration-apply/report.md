@@ -1,6 +1,6 @@
 # WorkItem v1 → v2 explicit migration acceptance
 
-> 此为历史记录，文中命令和原始文件对应[当时的目录](https://github.com/MCB-SMART-BOY/mcbtodo/tree/a839eff68a6ab2be8ecad1d21e32675549d347a5/evidence/workitem-migration-apply)。当前复测见[工程手册](../../docs/engineering.md)。
+> 此为历史记录。原验收驱动见[迁移快照](https://github.com/MCB-SMART-BOY/mcbtodo/tree/6d6eb560c9d0ed452c7acf89479a18520a1a5198/evidence/workitem-migration-apply)。本机补丁、日志及校验表未随库发布。当前的批次提交、重试与回滚复测见[工程手册](../../docs/engineering.md#重构期间必须保住的行为)。
 
 Verified on November 27, 2026 using Linux AArch64, Rust 1.100.0 and Bun
 1.4.5. All migration, fault injection and restore writes used synthetic
@@ -16,11 +16,8 @@ Vaults and temporary homes with private runtime sockets.
 | Historical workflow revision exercised | `8d5ddf699a28efec6810f26b71b2aa6cb0b665d0b8be6dbcf3a60b5f750465a9` |
 
 The baseline binaries came from the Phase 1 joint acceptance checkout at
-its fixed commit. The local `local/candidate-identity.txt` records the
-candidate Git tree SHA, the SHA-256 of its complete patch from the base and
-binary checksums. `local/candidate.patch` includes the worktree changes and
-new source files. The worktree index and branch tip retain their original
-state.
+its fixed commit. The private archive contains the original candidate patch,
+tree identity and binary checksums.
 
 ## Results
 
@@ -63,7 +60,7 @@ cargo fmt --all -- --check
 git diff --check
 ```
 
-Raw build and test output is retained locally under
+Raw build and test output was archived privately from
 `evidence/workitem-migration-apply/local/`. `verify.log` captures the CLI
 invocations, migration diagnostics, tree digests, Workflow history and
 completion receipt comparison. `fault-injection.log` captures the subprocess

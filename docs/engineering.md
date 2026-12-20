@@ -34,6 +34,7 @@ macOS 和 Windows 上的 `verify` 与 `ci` 运行各自支持的客户端、设�
 1. [日常闭环](../xtask/src/journeys/daily.rs)用空工作区创建 A → B → C，提案只预览，采纳后安排 A 并给 B 设截止日期。提交 B、A、B，回执按首次输入顺序列出 B、A，历史事件按依赖顺序写入 A、B，只有 C 解锁。通过真实 Bash 管道重复完成，再重启、备份校验、恢复到另一个 HOME。事件、修订、计划、排期与就绪集合必须一致，自动化保持暂停。
 2. [小图对照](../crates/application/tests/completion.rs)核对汇合、分叉和批外未满足的前置。独立预期、冷加载、分页事件、投影版本分别检查。用[固定输入](../crates/application/tests/workspace_contracts.rs)区分项目过滤、路径冲突、周期规则与无效依赖。
 3. [文件发布](../crates/vault/src/persistence/plan/publication/tests.rs)用子进程在提交及撤回中断，检验缺失暂存文件、外部第三版、重复恢复与字节复原。监听测试区分待消费事件与丢失事件。证据失效后必须回到完整核对，不能只验证响应耗时。
+4. [Markdown 工作项迁移](migration.md)在 Unix 上用 `cargo test --locked -p mcbtodo --test cli reviewed_migration_rechecks_edits_replays_and_restores_the_batch` 复测。预览后改动第二份原件，整批必须拒绝。成功后倒序重试应复用回执，回滚遇到新的编辑必须停下，冲突解除后逐字节恢复两份原件。该用例只操作临时目录。
 
 | Linux 演练 | 覆盖和额外条件 |
 | --- | --- |

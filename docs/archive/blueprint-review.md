@@ -56,7 +56,7 @@ GUI 在原设计第 20 节属于后续目标。新增桌面客户端不应增加
 
 以下记录 2026-12-18 核对时看到的代码与交互设想。分支位置仅用于追溯当时的判断。
 
-- 当时的本机 `main` 位于 `a429008`，比开发基线少 16 个提交。其未跟踪的 `crates/gui/src/app.rs` 已有 GPUI 月历、当日议程、日期导航、计时与离线时手动重试，实际调用 `daemon_client::calendar`、`daemon_client::timer`。该轮在开发树独立的 [gui](../../gui/) 中复用了客户端外壳，原来的主树未改动。该树的 RBIC、MAS 尚处于草案或规划阶段，另附的架构参考包也不能作为验收记录。
+- 当时的本机 `main` 位于 `a429008`，比开发基线少 16 个提交。其未跟踪的 `crates/gui/src/app.rs` 已有 GPUI 月历、当日议程、日期导航、计时与离线时手动重试，实际调用 `daemon_client::calendar`、`daemon_client::timer`。该轮在开发树独立的 [gui](https://github.com/MCB-SMART-BOY/mcbtodo/tree/a839eff68a6ab2be8ecad1d21e32675549d347a5/gui/) 中复用了客户端外壳，原来的主树未改动。该树的 RBIC、MAS 尚处于草案或规划阶段，另附的架构参考包也不能作为验收记录。
 - 12 月 18 日的 `mcb-gui-design.md`、`mcb-workspace-design.md`、`mcb-scopes-design.md`、`mcb-canvas-design.md` 描述内存样机。保留可见动作、键鼠共用命令、预设主视图加详情、每个工作项一张卡片。样机里的 #43 等编号是演示标识，写入使用真实 UUID 和所见修订。
 - 当时另有 `phase3-joint-acceptance`（`0dcac9e`）、`phase4-scheduling-product`（`82e74f2`）、`phase5-workflow-typed-query`（`bf93e4e`）、`workitem-migration-apply`（`00b9805`）、`phase8-logical-sync`（`279a794`）等已分叉的本地分支。优先检查可移植场景和测试，把有用部分接到现有服务后重验。不能按分支名称勾选里程碑。
 

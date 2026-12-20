@@ -270,6 +270,90 @@ fn work_item_migration_preview_preserves_bytes_and_identifies_loss() {
     assert_eq!(files(temp.path()), invalid);
 }
 
+#[cfg(unix)]
+#[test]
+fn reviewed_migration_rechecks_edits_replays_and_restores_the_batch() {
+    use serde_json::{Value, json};
+
+    const TASK: &str = "20000000-0000-4000-8000-000000000002";
+    const UNIT: &str = "30000000-0000-4000-8000-000000000004";
+    let home = tempfile::tempdir().unwrap();
+    output(cli_in_home(home.path()).arg("init").output().unwrap());
+    let vault = home.path().join("trial");
+    let fixture = fixture().with_file_name("workitem-phase1").join("vault");
+    copy_tree(&fixture, &vault);
+    let run = |action: &str, args: &[&str]| {
+        cli_in_home(home.path())
+            .current_dir(home.path())
+            .args(["--timezone", "Asia/Shanghai", "--vault", "trial"])
+            .args(["vault", "work-item", action])
+            .args(args)
+            .output()
+            .unwrap()
+    };
+    let plan = output(run("reviewed-migration-preview", &["--json"]));
+    fs::write(home.path().join("reviewed.json"), plan).unwrap();
+    let apply = |first: &str, second: &str| {
+        run(
+            "migration-apply",
+            &["--plan", "reviewed.json", "--id", first, "--id", second],
+        )
+    };
+    let task = vault.join("projects/rust-os/tasks/migration-sample.md");
+    let unit = vault.join("projects/rust-os/units/migration-sample.md");
+    let sources = [&task, &unit];
+    let originals = sources.map(|path| fs::read(path).unwrap());
+    let targets = [TASK, UNIT].map(|id| vault.join(format!("work-items/{id}.md")));
+
+    // A late edit to the second item must not publish the first.
+    let edited = [originals[1].as_slice(), b"\nNew note\n"].concat();
+    fs::write(&unit, &edited).unwrap();
+    let rejected = |result: Output, reason: &str| {
+        let error = String::from_utf8_lossy(&result.stderr);
+        assert!(
+            !result.status.success() && error.contains(reason),
+            "{error}"
+        );
+    };
+    rejected(apply(TASK, UNIT), "stale source revision");
+    assert_eq!(fs::read(&task).unwrap(), originals[0]);
+    assert_eq!(fs::read(&unit).unwrap(), edited);
+    assert!(targets.iter().all(|path| !path.exists()));
+    fs::write(&unit, &originals[1]).unwrap();
+
+    let mut receipt: Value = serde_json::from_str(&output(apply(TASK, UNIT))).unwrap();
+    assert_eq!(receipt["state"], "committed");
+    assert_eq!(receipt["items"], json!([TASK, UNIT]));
+    assert_eq!(receipt["already_settled"], false);
+    assert!(sources.iter().all(|path| !path.exists()));
+    assert!(targets.iter().all(|path| path.is_file()));
+
+    // A lost reply can be retried in any order, even after a native edit.
+    let native = fs::read(&targets[1]).unwrap();
+    let later = [native.as_slice(), b"\nUpdated after conversion\n"].concat();
+    fs::write(&targets[1], &later).unwrap();
+    let retry: Value = serde_json::from_str(&output(apply(UNIT, TASK))).unwrap();
+    receipt["already_settled"] = true.into();
+    assert_eq!(retry, receipt);
+
+    let transaction = receipt["transaction"].as_str().unwrap();
+    let rollback = || {
+        run(
+            "migration-recover",
+            &["--transaction", transaction, "--rollback"],
+        )
+    };
+    rejected(rollback(), "revision differs from its receipt");
+    assert_eq!(fs::read(&targets[1]).unwrap(), later);
+    assert!(targets[0].is_file());
+    assert!(sources.iter().all(|path| !path.exists()));
+    fs::write(&targets[1], native).unwrap();
+    let restored: Value = serde_json::from_str(&output(rollback())).unwrap();
+    assert_eq!(restored["state"], "rolled_back");
+    assert_eq!(sources.map(|path| fs::read(path).unwrap()), originals);
+    assert!(targets.iter().all(|path| !path.exists()));
+}
+
 #[test]
 fn mixed_work_item_cli_and_mcp_share_fields_and_leave_legacy_paths_intact() {
     use std::{io::Write as _, process::Stdio};

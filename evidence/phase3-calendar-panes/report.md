@@ -9,9 +9,9 @@
 | `b443fb7c57bba84f43102fc2653f03488eef0730` | 指定本地基线 |
 | `9807ee31da14891c3bf653b2ae629c2b1b37d403` | Gemini 原切片，保留原提交，由指定基线派生 |
 | `4dd4a684829b890f6de85a75f0bafcd9f35a8241` | 已验收 #57 Modal 候选，含公共键位与命令入口 |
-| `4a1bb5fba8fbf59aa131110acc4c650ac4b84ccf` | 本次运行的干净源码，位于本地 `MCB-SMART-BOY/phase3-calendar-on-modal` |
+| `4a1bb5fba8fbf59aa131110acc4c650ac4b84ccf` | 本次运行的干净源码，原本地分支为 `MCB-SMART-BOY/phase3-calendar-on-modal` |
 
-`ctx_b77718239923` 可在 #57 候选上 `git cherry-pick 4a1bb5fba8fbf59aa131110acc4c650ac4b84ccf`。验收产物随独立的证据提交归档。源码差异可用 `git diff --stat 4dd4a68 4a1bb5f` 查看，保留本地提交。
+表中为当时的本地提交号。主线保留了[对应的源码差异](https://github.com/MCB-SMART-BOY/mcbtodo/commit/5a95e2f69e84ee80095550ceb9b75018987cb5e3)和[含回放脚本的历史快照](https://github.com/MCB-SMART-BOY/mcbtodo/tree/93da9f269f9b9f95f54cc0e9f0c95a9d60eb7430/evidence/phase3-calendar-panes)。快照中的 Rust 源码与本次验收的 `4a1bb5f` 一致。
 
 ## 实现与合流点
 
@@ -22,10 +22,10 @@
 
 ## 复跑与退出码
 
-在上述源码 SHA 的干净工作树运行。脚本通过 `uv` 创建独立合成 Vault，会话全程使用真实 PTY。Daemon 路径为临时 HOME 的默认 Vault，另设私有 `XDG_RUNTIME_DIR` 并用 `calendar --daemon --date 2026-12-01 --json` 探测服务。固定样本验证跨月，若复跑当天已变化，脚本增加一个当日的合成事件来验证 Today。
+以下命令针对含回放脚本的历史快照。脚本通过 `uv` 创建独立合成 Vault，会话全程使用真实 PTY。Daemon 路径为临时 HOME 的默认 Vault，另设私有 `XDG_RUNTIME_DIR` 并用 `calendar --daemon --date 2026-12-01 --json` 探测服务。固定样本验证跨月，若复跑当天已变化，脚本增加一个当日的合成事件来验证 Today。
 
 ```sh
-git switch --detach 4a1bb5fba8fbf59aa131110acc4c650ac4b84ccf
+git switch --detach 93da9f269f9b9f95f54cc0e9f0c95a9d60eb7430
 git status --porcelain
 cargo build --locked -p mcbtodo -p mcbtodo-daemon
 cargo xtask agent validate
@@ -44,7 +44,7 @@ sha256sum target/debug/mcbtodo target/debug/mcbtodo-daemon
 | `cargo xtask check` | 0 | fmt、Clippy 和 Workspace；844 项测试通过，其中 TUI 225 项 |
 | 真实 PTY 回放 | 0 | 独立 Vault 和隔离 Daemon 各 6 个会话，均以 `q` 退出且退出码为 0 |
 
-提交前检查 `git diff --check`。逐项原始日志见本目录的 `*.log` 和 [`exit-codes.txt`](https://github.com/MCB-SMART-BOY/mcbtodo/blob/a839eff68a6ab2be8ecad1d21e32675549d347a5/evidence/phase3-calendar-panes/exit-codes.txt)。二进制 SHA-256 及逐会话退出码见 [`pty-summary.json`](https://github.com/MCB-SMART-BOY/mcbtodo/blob/a839eff68a6ab2be8ecad1d21e32675549d347a5/evidence/phase3-calendar-panes/pty-summary.json)。
+提交前检查 `git diff --check`。逐项日志见历史快照中的 `*.log` 和 [`exit-codes.txt`](https://github.com/MCB-SMART-BOY/mcbtodo/blob/a839eff68a6ab2be8ecad1d21e32675549d347a5/evidence/phase3-calendar-panes/exit-codes.txt)。二进制 SHA-256 及逐会话退出码见 [`pty-summary.json`](https://github.com/MCB-SMART-BOY/mcbtodo/blob/a839eff68a6ab2be8ecad1d21e32675549d347a5/evidence/phase3-calendar-panes/pty-summary.json)。
 
 ## 会话与帧
 
@@ -53,8 +53,8 @@ sha256sum target/debug/mcbtodo target/debug/mcbtodo-daemon
 - **110×52 → 28×6 → 110×52，NO_COLOR。** 初始宽屏同时提供 Scope、月历与当天议程。第二个条目的详情在缩窄后继续显示同一日期与标题，放宽后显示原 UUID 和 `Esc Agenda`。两次 `Esc` 分别回到原条目与 12 月 1 日的 Month，条目焦点仍可见。 [`daemon_dynamic_110x52_detail_after.txt`](https://github.com/MCB-SMART-BOY/mcbtodo/blob/a839eff68a6ab2be8ecad1d21e32675549d347a5/evidence/phase3-calendar-panes/frames/daemon_dynamic_110x52_detail_after.txt) · [`daemon_dynamic_110x52_month_after_esc.txt`](https://github.com/MCB-SMART-BOY/mcbtodo/blob/a839eff68a6ab2be8ecad1d21e32675549d347a5/evidence/phase3-calendar-panes/frames/daemon_dynamic_110x52_month_after_esc.txt)
 - **28×6，NO_COLOR。** `l Enter j Enter` 从跨月日期进入第二条详情，两次 `Esc` 逐层回到 Month，额外的根视图 `Esc` 后 `q` 正常退出。 [`standalone_narrow_28x6_detail.txt`](https://github.com/MCB-SMART-BOY/mcbtodo/blob/a839eff68a6ab2be8ecad1d21e32675549d347a5/evidence/phase3-calendar-panes/frames/standalone_narrow_28x6_detail.txt)
 
-[`frames/`](frames/) 收录 60 个解码后的终端帧，归档文本省去行末填充空格。每个会话的原始 PTY 字节流在 [`transcripts/`](transcripts/) 的 `*.vt.gz`。同名 JSON 记录 CLI 参数、输入、窗口变化、帧断言、输出字节偏移和退出码。
+[终端帧](https://github.com/MCB-SMART-BOY/mcbtodo/tree/a839eff68a6ab2be8ecad1d21e32675549d347a5/evidence/phase3-calendar-panes/frames)收录 60 个解码后的画面，省去行末填充空格。[12 份会话记录](https://github.com/MCB-SMART-BOY/mcbtodo/tree/a839eff68a6ab2be8ecad1d21e32675549d347a5/evidence/phase3-calendar-panes/transcripts)以 JSON 保存 CLI 参数、输入、窗口变化、帧断言、输出字节偏移和退出码。原始 PTY 字节流 `*.vt.gz` 未随仓库发布。
 
 ## 异步投影接入边界
 
-本次源码 SHA 在同步 Calendar 投影上验收。`86a262c2f3eb3aab4285ea2eba9ece011adf9c82` 合入后，需要复验 `State::calendar_entries`、`State::agenda`、`screen_data::ViewRows::Agenda` 与 `ScreenModel::project` 的边界。用独立 Daemon 设置慢响应和乱序回包，在等待中移动日期、切换日／周／月、Enter／Tab 并缩放。核对旧日期的数据不会填充新日期的 Month 议程，完成前的状态与错误可见，重开详情仍绑定相同的 occurrence，Esc 仍回到原条目与来源。该验证由异步投影候选负责。
+本次验收只覆盖同步 Calendar 投影。当时为[异步投影](https://github.com/MCB-SMART-BOY/mcbtodo/commit/b73a15e350c487f10c57d9e8fe3c4b4994f165ae)保留了以下复验要求。核对 `State::calendar_entries`、`State::agenda`、`screen_data::ViewRows::Agenda` 与 `ScreenModel::project` 的边界。用独立 Daemon 设置慢响应和乱序回包，在等待中移动日期、切换日／周／月、Enter／Tab 并缩放。核对旧日期的数据不会填充新日期的 Month 议程，完成前的状态与错误可见，重开详情仍绑定相同的 occurrence，Esc 仍回到原条目与来源。后续乱序回包和退出探针的结果见[联合验收](../phase3-joint-acceptance/report.md)。
