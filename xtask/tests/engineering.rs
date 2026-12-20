@@ -246,6 +246,8 @@ fn release_commands_never_accept_explicit_binaries() -> Result<()> {
         "package",
         "client-dist",
         "linux-dist",
+        "core-packages",
+        "suite-dist",
         "release-check",
         "portable-dist",
     ] {

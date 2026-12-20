@@ -376,6 +376,33 @@ pub(crate) fn exercise(root: &Path, bin: &Path, out: &Path, sandbox: bool) -> Re
 }
 
 #[cfg(target_os = "linux")]
+fn source_tar(root: &Path, commit: &str, out: &Path) -> Result<()> {
+    let version = env!("CARGO_PKG_VERSION");
+    crate::engineering::run(
+        Command::new("git")
+            .current_dir(root)
+            .arg("archive")
+            .arg(format!("--prefix=mcbtodo-{version}/"))
+            .args([
+                "--format=tar",
+                commit,
+                "Cargo.toml",
+                "Cargo.lock",
+                "LICENSE",
+                "README.md",
+                "docs/third-party-notices.md",
+                ".cargo",
+                "apps",
+                "crates",
+                "xtask",
+                "examples/sdk-daily",
+                "distro/nix",
+            ])
+            .stdout(std::process::Stdio::from(fs::File::create(out)?)),
+    )
+}
+
+#[cfg(target_os = "linux")]
 pub(crate) fn source_archive(root: &Path, out: &Path) -> Result<()> {
     use crate::engineering::run;
     use std::process::Stdio;
@@ -384,26 +411,7 @@ pub(crate) fn source_archive(root: &Path, out: &Path) -> Result<()> {
     let commit = crate::release::checkout(root, true)?;
     fs::create_dir_all(out)?;
     let tar = tempfile::NamedTempFile::new_in(out)?;
-    run(Command::new("git")
-        .current_dir(root)
-        .arg("archive")
-        .arg(format!("--prefix=mcbtodo-{version}/"))
-        .args([
-            "--format=tar",
-            &commit,
-            "Cargo.toml",
-            "Cargo.lock",
-            "LICENSE",
-            "README.md",
-            "docs/third-party-notices.md",
-            ".cargo",
-            "apps",
-            "crates",
-            "xtask",
-            "examples/sdk-daily",
-            "distro/nix",
-        ])
-        .stdout(Stdio::from(tar.reopen()?)))?;
+    source_tar(root, &commit, tar.path())?;
     let pending = tempfile::NamedTempFile::new_in(out)?;
     run(Command::new("gzip")
         .arg("-nc")

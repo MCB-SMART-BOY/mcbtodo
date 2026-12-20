@@ -74,16 +74,6 @@ enum Task {
         #[command(subcommand)]
         case: bench::Case,
     },
-    /// Measure real desktop windows against their respective running services.
-    #[cfg(target_os = "linux")]
-    DesktopComparison {
-        #[arg(long)]
-        legacy: PathBuf,
-        #[arg(long)]
-        current: PathBuf,
-        #[arg(long, default_value_t = 10)]
-        samples: usize,
-    },
     /// Build, package, extract and test the actual native archive. No upload.
     #[cfg(target_os = "linux")]
     ReleaseCheck {
@@ -95,16 +85,12 @@ enum Task {
     /// Build and verify the native core and SDK release.
     #[cfg(target_os = "linux")]
     LinuxDist(Distribution),
-    /// Assemble suite, DEB and RPM packages from independent tagged releases.
+    /// Package only the tagged core as native DEB and RPM files.
     #[cfg(target_os = "linux")]
-    SuiteDist {
-        #[arg(long)]
-        core_dir: PathBuf,
-        #[arg(long)]
-        desktop_dir: PathBuf,
-        #[arg(long)]
-        out_dir: PathBuf,
-    },
+    CorePackages(linux_dist::CorePackages),
+    /// Combine two verified releases into one versioned, portable tar archive.
+    #[cfg(target_os = "linux")]
+    SuiteDist(linux_dist::Suite),
     /// Rehearse a clean install, upgrade and rollback in temporary homes.
     #[cfg(target_os = "linux")]
     UpgradeRehearsal {
@@ -121,7 +107,7 @@ enum Task {
     /// Check both Arch recipes or pin them to verified release files.
     #[cfg(target_os = "linux")]
     Aur {
-        /// Directory with both source archives, suite files, provenance records and checksums.
+        /// Directory with core source, both Linux core archives, provenance records and checksums.
         #[arg(long)]
         pin: Option<PathBuf>,
         #[arg(long)]
@@ -238,11 +224,7 @@ enum Scenario {
     /// Scoped User sessions, delegation, provider changes, revocation and restart.
     Shell,
     /// Drive installed Codex and OpenCode against local deterministic model responses.
-    Native {
-        /// Also connect both programs from the empty desktop and send a first message.
-        #[arg(long)]
-        gui_binary: Option<PathBuf>,
-    },
+    Native,
     /// SQLite root, two civil days, retry after a killed daemon, replay and undo.
     Resident,
     /// Test a standalone Rust consumer against a live service and a lost reply.
@@ -258,12 +240,6 @@ enum Scenario {
     },
     /// Drive a real terminal through a pseudo-terminal.
     Tui,
-    /// Drive a real window on an isolated X display.
-    Gui {
-        /// Path to the independently built mcbtodo-desktop executable.
-        #[arg(long)]
-        gui_binary: PathBuf,
-    },
     /// Exercise a real overflowing Linux watcher queue.
     Overflow,
 }
@@ -327,28 +303,15 @@ fn main() -> Result<()> {
             archive,
         } => upgrade::run(&old_bin_dir, &old_unit, &archive),
         #[cfg(target_os = "linux")]
-        Task::DesktopComparison {
-            legacy,
-            current,
-            samples,
-        } => journeys::gui::compare(&legacy, &current, samples),
-        #[cfg(target_os = "linux")]
         Task::Bench { case } => bench::measure(root, case),
         #[cfg(target_os = "linux")]
         Task::ReleaseCheck { out_dir, sandbox } => {
             package::release_check(root, &output(out_dir, "dist")?, sandbox)
         }
         #[cfg(target_os = "linux")]
-        Task::SuiteDist {
-            core_dir,
-            desktop_dir,
-            out_dir,
-        } => linux_dist::build(
-            root,
-            &root.join(core_dir),
-            &root.join(desktop_dir),
-            &out_dir,
-        ),
+        Task::SuiteDist(options) => options.build(root),
+        #[cfg(target_os = "linux")]
+        Task::CorePackages(options) => options.build(root),
         #[cfg(target_os = "linux")]
         Task::LinuxDist(options) => release::distribute(root, options.out_dir.as_deref()),
         #[cfg(any(target_os = "macos", windows))]
@@ -386,19 +349,9 @@ fn main() -> Result<()> {
                 Scenario::Resident => journeys::resident(&bin),
                 Scenario::Sdk => journeys::sdk(root, &bin),
                 Scenario::Shell => journeys::shell::run(&bin),
-                Scenario::Native { gui_binary } => {
-                    if let Some(gui) = gui_binary {
-                        journeys::connect(&bin, &root.join(gui).canonicalize()?)?;
-                    }
-                    journeys::native::run(&bin)
-                }
+                Scenario::Native => journeys::native::run(&bin),
                 Scenario::Daily => journeys::daily(&bin),
                 Scenario::Tui => journeys::tui(&bin),
-                Scenario::Gui { gui_binary } => {
-                    let gui = root.join(gui_binary).canonicalize()?;
-                    eprintln!("sha256 {}  {}", engineering::digest(&gui)?, gui.display());
-                    journeys::gui(&bin, &gui)
-                }
                 Scenario::Mcp { codex } => journeys::mcp(&bin, codex.as_deref()),
                 Scenario::Overflow => unreachable!(),
             }

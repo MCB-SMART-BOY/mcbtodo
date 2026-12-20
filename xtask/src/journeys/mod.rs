@@ -2,7 +2,6 @@
 //! Output expectations are independent of the application and its serializers.
 mod batch;
 mod daily;
-pub(crate) mod gui;
 mod mcp;
 pub(crate) mod native;
 mod plan;
@@ -14,7 +13,6 @@ mod tui;
 
 pub(crate) use batch::done_batch;
 pub(crate) use daily::daily;
-pub(crate) use gui::{connect, gui};
 pub(crate) use mcp::{mcp, mcp_board};
 pub(crate) use resident::{resident, resident_cli, seed_resident};
 pub(crate) use sdk::sdk;

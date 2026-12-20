@@ -1,8 +1,8 @@
-//! Optional Linux suite assembled from two independently released archives.
+//! Core-only system packages and an optional archive of two verified releases.
 use crate::engineering::{PROGRAMS, digest, run};
 use crate::package::{check_elf, check_entry, check_unit, check_version, write_checksum};
 use anyhow::{Context, Result, ensure};
-use mcbtodo_client::{CORE_VERSION, SDK_VERSION, WORKSPACE_IPC};
+use mcbtodo_client::{CORE_VERSION, WORKSPACE_IPC};
 use serde_json::{Value, json};
 use std::{
     env::consts::ARCH,
@@ -18,7 +18,7 @@ const CORE: &str = "mcbtodo";
 const DESKTOP: &str = "mcbtodo-desktop";
 const ENTRY: &str = "usr/share/applications/mcbtodo.desktop";
 const VERSION_FILE: &str = "usr/share/doc/mcbtodo/version";
-const SUMMARY: &str = "Local-first work planner with desktop and terminal clients";
+const SUMMARY: &str = "Local-first work planner with CLI, TUI and user service";
 const CORE_FILES: &[&str] = &[
     "usr/bin/mcbtodo",
     "usr/lib/systemd/user/mcbtodo-daemon.service",
@@ -28,6 +28,7 @@ const CORE_FILES: &[&str] = &[
 const DESKTOP_FILES: &[&str] = &[
     "usr/bin/mcbtodo-desktop",
     ENTRY,
+    "usr/share/icons/hicolor/scalable/apps/mcbtodo.svg",
     "usr/share/doc/mcbtodo-desktop/README.md",
     "usr/share/doc/mcbtodo-desktop/requires.json",
     "usr/share/licenses/mcbtodo-desktop/LICENSE",
@@ -59,7 +60,7 @@ fn manifest(dir: &Path, file: &str) -> Result<Value> {
     Ok(serde_json::from_slice(&fs::read(dir.join(file))?)?)
 }
 
-pub(crate) fn desktop_version(tag: &str) -> Result<&str> {
+fn desktop_version(tag: &str) -> Result<&str> {
     let version = tag.strip_prefix('v').context("missing desktop v tag")?;
     let mut parts = version.split('.');
     for _ in 0..3 {
@@ -73,200 +74,212 @@ pub(crate) fn desktop_version(tag: &str) -> Result<&str> {
     Ok(version)
 }
 
-pub(crate) fn desktop_contract(version: &str) -> Value {
+fn desktop_contract(version: &str, sdk: &str) -> Value {
     json!({
         "version": version, "core": CORE_VERSION,
-        "sdk": SDK_VERSION, "workspace_ipc": WORKSPACE_IPC,
+        "sdk": sdk, "workspace_ipc": WORKSPACE_IPC,
     })
 }
 
-pub(crate) struct Inputs {
-    core: Value,
-    desktop: Value,
+// Resolve the *input* tag, independently of the revision of the packaging tools.
+pub(crate) fn core_commit(root: &Path, tag: &str) -> Result<String> {
+    ensure!(
+        VERSION == CORE_VERSION && tag == format!("v{VERSION}"),
+        "expected core v{VERSION}"
+    );
+    stdout(Command::new("git").current_dir(root).args([
+        "rev-parse",
+        "--verify",
+        &format!("refs/tags/{tag}^{{commit}}"),
+    ]))
 }
 
-impl Inputs {
-    pub(crate) fn load(core: &Path, desktop: &Path, arch: &str, head: &str) -> Result<Self> {
-        let pair = Self {
-            core: manifest(core, &format!("provenance-linux-{arch}.json"))?,
-            desktop: manifest(desktop, &format!("provenance-desktop-linux-{arch}.json"))?,
-        };
-        pair.verify(arch, head)?;
-        Ok(pair)
-    }
+fn tagged_sdk(root: &Path, head: &str) -> Result<String> {
+    let lock = stdout(
+        Command::new("git")
+            .current_dir(root)
+            .args(["show", &format!("{head}:Cargo.lock")]),
+    )?;
+    locked_sdk(&lock, None)
+}
 
-    fn verify(&self, arch: &str, head: &str) -> Result<()> {
-        for (name, record) in [(CORE, &self.core), (DESKTOP, &self.desktop)] {
-            let commit = record["commit"]
-                .as_str()
-                .context("missing release commit")?;
-            ensure!(
-                record["repository"] == format!("MCB-SMART-BOY/{name}")
-                    && commit.len() == 40
-                    && commit.bytes().all(|b| b.is_ascii_hexdigit())
-                    && record["platform"] == format!("linux-{arch}")
-                    && record["profile"] == "release"
-                    && record["binary_sha256"]
-                        .as_object()
-                        .is_some_and(|b| b.len() == 1)
-                    && record["binary_sha256"][name].is_string()
-                    && record["asset_sha256"][format!("{name}-linux-{arch}.tar.gz")].is_string(),
-                "wrong {name} release provenance for linux-{arch}"
-            );
-        }
-        ensure!(
-            VERSION == CORE_VERSION
-                && self.core["commit"] == head
-                && self.core["tag"] == format!("v{VERSION}")
-                && self.core["versions"][CORE] == VERSION
-                && self.core["versions"]["mcbtodo-client"] == SDK_VERSION
-                && self.core["core_features"] == json!(["default", "meros-graph"])
-                && self.core["workspace_ipc"] == WORKSPACE_IPC
-                && self.desktop["core"] == CORE_VERSION
-                && self.desktop["sdk"] == SDK_VERSION
-                && self.desktop["workspace_ipc"] == WORKSPACE_IPC,
-            "suite requires core {CORE_VERSION} at {head} and mcbtodo-client {SDK_VERSION}"
-        );
-        self.version()?;
-        Ok(())
-    }
+fn desktop_sdk(dir: &Path, version: &str, record: &Value) -> Result<String> {
+    let source = format!("{DESKTOP}-{version}-source.tar.gz");
+    ensure!(
+        asset(dir, &source)? == record["asset_sha256"][&source],
+        "wrong desktop source archive"
+    );
+    let lock = stdout(
+        Command::new("bsdtar")
+            .arg("-xOf")
+            .arg(dir.join(source))
+            .arg(format!("{DESKTOP}-{version}/Cargo.lock")),
+    )?;
+    locked_sdk(
+        &lock,
+        Some("registry+https://github.com/rust-lang/crates.io-index"),
+    )
+}
 
-    pub(crate) fn version(&self) -> Result<&str> {
-        desktop_version(
-            self.desktop["tag"]
-                .as_str()
-                .context("missing desktop tag")?,
-        )
-    }
+fn locked_sdk(lock: &str, source: Option<&str>) -> Result<String> {
+    let lock: toml::Value = toml::from_str(lock)?;
+    let mut clients = lock
+        .get("package")
+        .and_then(toml::Value::as_array)
+        .context("missing tagged packages")?
+        .iter()
+        .filter(|pkg| pkg.get("name").and_then(toml::Value::as_str) == Some("mcbtodo-client"));
+    let client = clients.next().context("missing SDK in tag")?;
+    ensure!(
+        clients.next().is_none() && client.get("source").and_then(toml::Value::as_str) == source,
+        "ambiguous or unexpected SDK source in tag"
+    );
+    let version = client
+        .get("version")
+        .and_then(toml::Value::as_str)
+        .context("missing tagged SDK version")?;
+    Ok(version.to_owned())
+}
 
-    pub(crate) fn desktop_source(&self, hash: &str) -> Result<&str> {
-        let file = format!("mcbtodo-desktop-{}-source.tar.gz", self.version()?);
-        ensure!(
-            self.desktop["asset_sha256"][file] == hash,
-            "unverified desktop source"
-        );
-        self.desktop["commit"]
+fn verify_record(record: &Value, name: &str, arch: &str, tag: &str, commit: &str) -> Result<()> {
+    ensure!(
+        record["repository"] == format!("MCB-SMART-BOY/{name}")
+            && commit.len() == 40
+            && commit.bytes().all(|b| b.is_ascii_hexdigit())
+            && record["commit"] == commit
+            && record["tag"] == tag
+            && record["platform"] == format!("linux-{arch}")
+            && record["profile"] == "release"
+            && record["binary_sha256"]
+                .as_object()
+                .is_some_and(|b| b.len() == 1)
+            && record["binary_sha256"][name].is_string()
+            && record["asset_sha256"][format!("{name}-linux-{arch}.tar.gz")].is_string(),
+        "wrong {name} provenance for {tag} at {commit} on linux-{arch}"
+    );
+    Ok(())
+}
+
+fn verify_core(record: &Value, arch: &str, head: &str, sdk: &str) -> Result<()> {
+    verify_record(record, CORE, arch, &format!("v{VERSION}"), head)?;
+    ensure!(
+        record["versions"][CORE] == VERSION
+            && record["versions"]["mcbtodo-client"] == sdk
+            && record["core_features"] == json!(["default", "meros-graph"])
+            && record["workspace_ipc"] == WORKSPACE_IPC
+            && record["worker_ipc"] == mcbtodo_protocol::worker::WORKER_PROTOCOL_VERSION,
+        "wrong core build or IPC for {head}"
+    );
+    Ok(())
+}
+
+fn verify_desktop(record: &Value, arch: &str, tag: &str, commit: &str, sdk: &str) -> Result<()> {
+    desktop_version(tag)?;
+    verify_record(record, DESKTOP, arch, tag, commit)?;
+    ensure!(
+        record["core"] == CORE_VERSION
+            && record["sdk"] == sdk
+            && record["workspace_ipc"] == WORKSPACE_IPC,
+        "expected core {CORE_VERSION} and SDK {sdk}"
+    );
+    Ok(())
+}
+
+// Each release is extracted into its own temporary root before any files are combined.
+fn stage(
+    dir: &Path,
+    record: &Value,
+    arch: &str,
+    name: &str,
+    files: &[&str],
+    tree: &Path,
+) -> Result<()> {
+    let file = format!("{name}-linux-{arch}.tar.gz");
+    ensure!(
+        asset(dir, &file)? == record["asset_sha256"][&file],
+        "wrong archive for {name}"
+    );
+    let temp = tempfile::tempdir()?;
+    extract(&dir.join(file), temp.path())?;
+    check_files(temp.path(), files)?;
+    let bin = temp.path().join("usr/bin").join(name);
+    check_elf(&bin, arch)?;
+    ensure!(
+        digest(&bin)? == record["binary_sha256"][name],
+        "wrong {name} binary for {arch}"
+    );
+    for path in files {
+        let dest = tree.join(path);
+        fs::create_dir_all(dest.parent().unwrap())?;
+        ensure!(!dest.try_exists()?, "overlapping package path {path}");
+        fs::copy(temp.path().join(path), dest)?;
+    }
+    Ok(())
+}
+
+fn stage_core(root: &Path, dir: &Path, arch: &str, head: &str, tree: &Path) -> Result<Value> {
+    let core = manifest(dir, &format!("provenance-linux-{arch}.json"))?;
+    verify_core(&core, arch, head, &tagged_sdk(root, head)?)?;
+    stage(dir, &core, arch, CORE, CORE_FILES, tree)?;
+    check_unit(&fs::read_to_string(
+        tree.join("usr/lib/systemd/user/mcbtodo-daemon.service"),
+    )?)?;
+    let stamp = tree.join(VERSION_FILE);
+    fs::create_dir_all(stamp.parent().unwrap())?;
+    fs::write(&stamp, format!("{VERSION}\n"))?;
+    fs::set_permissions(stamp, fs::Permissions::from_mode(0o644))?;
+    Ok(core)
+}
+
+// Arch pinning can inspect both releases, but never run a foreign binary.
+pub(crate) fn core_asset(root: &Path, dir: &Path, arch: &str, head: &str) -> Result<String> {
+    let temp = tempfile::tempdir()?;
+    let record = stage_core(root, dir, arch, head, temp.path())?;
+    Ok(
+        record["asset_sha256"][format!("{CORE}-linux-{arch}.tar.gz")]
             .as_str()
-            .context("missing desktop commit")
-    }
-
-    fn record(&self, assets: Value) -> Value {
-        json!({
-            "repository": self.core["repository"], "commit": self.core["commit"],
-            "tag": self.core["tag"], "platform": self.core["platform"], "profile": "release",
-            "inputs": {CORE: self.core, DESKTOP: self.desktop},
-            "binary_sha256": {
-                CORE: self.core["binary_sha256"][CORE],
-                DESKTOP: self.desktop["binary_sha256"][DESKTOP],
-            },
-            "asset_sha256": assets
-        })
-    }
-
-    // AUR may inspect another architecture. Never run the extracted programs here.
-    pub(crate) fn suite_asset(&self, dir: &Path, arch: &str) -> Result<String> {
-        let stem = format!("mcbtodo-suite-linux-{arch}");
-        let file = format!("{stem}.tar.gz");
-        let sum = asset(dir, &file)?;
-        let record = manifest(dir, &format!("provenance-suite-linux-{arch}.json"))?;
-        ensure!(
-            record["asset_sha256"][&file] == sum
-                && record == self.record(record["asset_sha256"].clone()),
-            "wrong suite provenance for {file}"
-        );
-        let scratch = tempfile::tempdir()?;
-        extract(&dir.join(file), scratch.path())?;
-        let tree = scratch.path().join(stem);
-        ensure!(
-            tree.symlink_metadata()?.is_dir() && fs::read_dir(scratch.path())?.count() == 1,
-            "unexpected suite archive layout"
-        );
-        let mut files = [CORE_FILES, DESKTOP_FILES].concat();
-        files.push(VERSION_FILE);
-        check_files(&tree, &files)?;
-        self.check_tree(&tree, arch)?;
-        Ok(sum)
-    }
-
-    fn check_tree(&self, tree: &Path, arch: &str) -> Result<()> {
-        for (name, record) in [(CORE, &self.core), (DESKTOP, &self.desktop)] {
-            let file = tree.join("usr/bin").join(name);
-            check_elf(&file, arch)?;
-            ensure!(
-                digest(&file)? == record["binary_sha256"][name],
-                "wrong {name} binary for {arch}"
-            );
-        }
-        check_unit(&fs::read_to_string(
-            tree.join("usr/lib/systemd/user/mcbtodo-daemon.service"),
-        )?)?;
-        check_entry_file(&fs::read_to_string(tree.join(ENTRY))?)?;
-        let requires: Value = serde_json::from_slice(&fs::read(
-            tree.join("usr/share/doc/mcbtodo-desktop/requires.json"),
-        )?)?;
-        ensure!(
-            requires["mcbtodo"] == format!("={VERSION}")
-                && requires["workspace_ipc"] == WORKSPACE_IPC
-                && fs::read_to_string(tree.join(VERSION_FILE))? == format!("{VERSION}\n"),
-            "wrong core version or IPC in suite"
-        );
-        Ok(())
-    }
-
-    fn stage(&self, core: &Path, desktop: &Path, tree: &Path) -> Result<()> {
-        for (name, dir, record, files) in [
-            (CORE, core, &self.core, CORE_FILES),
-            (DESKTOP, desktop, &self.desktop, DESKTOP_FILES),
-        ] {
-            let file = format!("{name}-linux-{ARCH}.tar.gz");
-            ensure!(
-                asset(dir, &file)? == record["asset_sha256"][&file],
-                "wrong archive for {name}"
-            );
-            let temp = tempfile::tempdir()?;
-            extract(&dir.join(file), temp.path())?;
-            check_files(temp.path(), files)?;
-            for path in files {
-                let dest = tree.join(path);
-                fs::create_dir_all(dest.parent().unwrap())?;
-                fs::copy(temp.path().join(path), dest)?;
-            }
-        }
-        let stamp = tree.join(VERSION_FILE);
-        fs::create_dir_all(stamp.parent().unwrap())?;
-        fs::write(&stamp, format!("{VERSION}\n"))?;
-        fs::set_permissions(stamp, fs::Permissions::from_mode(0o644))?;
-        self.check_tree(tree, ARCH)?;
-        run(Command::new("desktop-file-validate").arg(tree.join(ENTRY)))?;
-        check_version(&tree.join("usr/bin/mcbtodo"), CORE)?;
-        let home = tempfile::tempdir()?;
-        let desktop = |flag| {
-            stdout(
-                Command::new(tree.join("usr/bin/mcbtodo-desktop"))
-                    .arg(flag)
-                    .env_clear()
-                    .env("HOME", home.path())
-                    .current_dir(home.path()),
-            )
-        };
-        let version = self.version()?;
-        ensure!(
-            desktop("--version")? == format!("{DESKTOP} {version}")
-                && serde_json::from_str::<Value>(&desktop("--build-info")?)?
-                    == desktop_contract(version),
-            "desktop binary does not match its version, SDK, core or IPC contract"
-        );
-        Ok(())
-    }
+            .unwrap()
+            .to_owned(),
+    )
 }
 
-pub(crate) fn check_entry_file(desktop: &str) -> Result<()> {
+fn check_desktop(tree: &Path, version: &str, sdk: &str) -> Result<()> {
+    check_entry_file(&fs::read_to_string(tree.join(ENTRY))?)?;
+    let requires: Value = serde_json::from_slice(&fs::read(
+        tree.join("usr/share/doc/mcbtodo-desktop/requires.json"),
+    )?)?;
+    ensure!(
+        requires == json!({"mcbtodo":format!("={VERSION}"),"workspace_ipc":WORKSPACE_IPC}),
+        "wrong desktop runtime requirements"
+    );
+    run(Command::new("desktop-file-validate").arg(tree.join(ENTRY)))?;
+    let home = tempfile::tempdir()?;
+    let desktop = |flag| {
+        stdout(
+            Command::new(tree.join("usr/bin/mcbtodo-desktop"))
+                .arg(flag)
+                .env_clear()
+                .env("HOME", home.path())
+                .current_dir(home.path()),
+        )
+    };
+    ensure!(
+        desktop("--version")? == format!("{DESKTOP} {version}")
+            && serde_json::from_str::<Value>(&desktop("--build-info")?)?
+                == desktop_contract(version, sdk),
+        "desktop binary does not match its version, SDK, core or IPC contract"
+    );
+    Ok(())
+}
+
+fn check_entry_file(desktop: &str) -> Result<()> {
     let (entry, choose) = desktop
         .split_once("[Desktop Action Choose]")
         .context("missing workspace picker action")?;
     for (source, key, target) in [
         (entry, "Exec", "/usr/bin/mcbtodo-desktop --setup"),
         (entry, "TryExec", "/usr/bin/mcbtodo-desktop"),
+        (entry, "Icon", "mcbtodo"),
         (entry, "Actions", "Choose;"),
         (choose, "Exec", "/usr/bin/mcbtodo-desktop --choose"),
     ] {
@@ -321,35 +334,28 @@ fn check_files(root: &Path, files: &[&str]) -> Result<()> {
 }
 
 fn compare(tree: &Path, extracted: &Path) -> Result<()> {
-    for name in [CORE, DESKTOP] {
-        let file = extracted.join("usr/bin").join(name);
-        ensure!(
-            file.symlink_metadata()?.mode() & 0o7777 == 0o755,
-            "incorrect mode on {name}"
-        );
-    }
+    ensure!(
+        extracted.join("usr/bin/mcbtodo").symlink_metadata()?.mode() & 0o7777 == 0o755,
+        "incorrect mode on mcbtodo"
+    );
     run(Command::new("diff")
         .args(["-qr", "--no-dereference"])
         .arg(tree.join("usr"))
         .arg(extracted.join("usr")))
 }
 
-fn deb(tree: &Path, archive: &Path, scratch: &Path, arch: &str) -> Result<PathBuf> {
+fn deb(tree: &Path, scratch: &Path, arch: &str) -> Result<PathBuf> {
     let dir = scratch.join("debian");
     fs::create_dir(&dir)?;
     let package = dir.join("mcbtodo");
     fs::create_dir(&package)?;
-    run(Command::new("tar")
-        .arg("-xzf")
-        .arg(archive)
-        .arg("--strip-components=1")
-        .arg("-C")
+    run(Command::new("cp")
+        .arg("-a")
+        .arg(tree.join("usr"))
         .arg(&package))?;
     compare(tree, &package)?;
     crate::journeys::daily(&package.join("usr/bin"))?;
 
-    // Read the actual shared object versions from the native build. Libraries
-    // loaded at runtime and both GPUI font families are explicit dependencies.
     fs::write(
         dir.join("control"),
         "Source: mcbtodo\n\nPackage: mcbtodo\nArchitecture: any\n",
@@ -359,7 +365,7 @@ fn deb(tree: &Path, archive: &Path, scratch: &Path, arch: &str) -> Result<PathBu
         Command::new("dpkg-shlibdeps")
             .current_dir(scratch)
             .arg("-O")
-            .args(PROGRAMS.into_iter().chain([DESKTOP]).map(|p| bin.join(p))),
+            .args(PROGRAMS.into_iter().map(|p| bin.join(p))),
     )?;
     let requires = deps
         .strip_prefix("shlibs:Depends=")
@@ -380,7 +386,10 @@ fn deb(tree: &Path, archive: &Path, scratch: &Path, arch: &str) -> Result<PathBu
         .next()
         .context("missing installed size")?;
     fs::create_dir(package.join("DEBIAN"))?;
-    fs::write(package.join("DEBIAN/control"), format!("Package: mcbtodo
+    fs::write(
+        package.join("DEBIAN/control"),
+        format!(
+            "Package: mcbtodo
 Version: {VERSION}-1
 Architecture: {arch}
 Section: utils
@@ -388,11 +397,12 @@ Priority: optional
 Maintainer: MCB-SMART-BOY <2720838051@qq.com>
 Homepage: {URL}
 Installed-Size: {kib}
-Depends: {requires}, libfontconfig1, libwayland-client0, libx11-6, libvulkan1, fonts-noto-core, fonts-noto-cjk
-Recommends: mesa-vulkan-drivers | vulkan-icd
+Depends: {requires}
 Description: {SUMMARY}
- Includes the mcbtodo runtime, desktop client and user service definition.
-"))?;
+ Includes the mcbtodo runtime and user service definition.
+"
+        ),
+    )?;
     let file = scratch.join(format!("mcbtodo_{VERSION}-1_{arch}.deb"));
     run(Command::new("dpkg-deb")
         .args(["--root-owner-group", "-Zzstd", "-z8", "--build"])
@@ -433,26 +443,20 @@ Release: 1
 Summary: {SUMMARY}
 License: Apache-2.0
 URL: {URL}
-Source0: mcbtodo-suite-linux-{ARCH}.tar.gz
-Requires: libfontconfig.so.1()(64bit), libwayland-client.so.0()(64bit), libX11.so.6()(64bit), libvulkan.so.1()(64bit)
-Requires: font(notosans), font(notosanscjksc)
+Source0: mcbtodo-linux-{ARCH}.tar.gz
 
 %description
-Desktop client, unified mcbtodo runtime and user service.
+Unified mcbtodo runtime and user service.
 
 %install
 mkdir -p "%{{buildroot}}"
-tar -xzf "%{{SOURCE0}}" -C "%{{buildroot}}" --strip-components=1
+tar -xzf "%{{SOURCE0}}" -C "%{{buildroot}}"
 
 %files
 %defattr(-,root,root,-)
 /usr/bin/mcbtodo
-/usr/bin/mcbtodo-desktop
 /usr/lib/systemd/user/mcbtodo-daemon.service
-/{ENTRY}
 /{VERSION_FILE}
-/usr/share/doc/mcbtodo-desktop
-%license /usr/share/licenses/mcbtodo-desktop
 %license /usr/share/licenses/mcbtodo
 "#
         ),
@@ -498,34 +502,106 @@ tar -xzf "%{{SOURCE0}}" -C "%{{buildroot}}" --strip-components=1
     Ok(file)
 }
 
-pub(crate) fn build(
-    root: &Path,
-    core_dir: &Path,
-    desktop_dir: &Path,
-    out_dir: &Path,
-) -> Result<()> {
-    let arch = match ARCH {
-        "aarch64" => "arm64",
-        "x86_64" => "amd64",
-        _ => anyhow::bail!("unsupported native desktop architecture: {ARCH}"),
-    };
-    let head = crate::release::checkout(root, true)?;
-    let inputs = Inputs::load(core_dir, desktop_dir, ARCH, &head)?;
-    let out = root.join(out_dir);
-    ensure!(!out.try_exists()?, "choose a new suite output directory");
-    let parent = out.parent().context("missing output parent")?;
-    let staging = if parent.starts_with(root) {
-        root.join("target")
-    } else {
-        parent.to_owned()
-    };
-    fs::create_dir_all(&staging)?;
-    let stage_dir = tempfile::tempdir_in(staging.canonicalize()?)?;
-    let scratch = stage_dir.path();
-    let stem = format!("mcbtodo-suite-linux-{ARCH}");
-    let tree = scratch.join(&stem);
-    inputs.stage(core_dir, desktop_dir, &tree)?;
-    let archive = scratch.join(format!("{stem}.tar.gz"));
+#[derive(clap::Args)]
+pub(crate) struct CorePackages {
+    #[arg(long)]
+    core_tag: String,
+    #[arg(long)]
+    core_dir: PathBuf,
+    #[arg(long)]
+    out_dir: PathBuf,
+}
+
+#[derive(clap::Args)]
+pub(crate) struct Suite {
+    #[command(flatten)]
+    core: CorePackages,
+    #[arg(long)]
+    desktop_dir: PathBuf,
+    #[arg(long)]
+    desktop_tag: String,
+    /// Full commit resolved from the tagged desktop repository.
+    #[arg(long)]
+    desktop_commit: String,
+}
+
+impl CorePackages {
+    fn prepare(&self, root: &Path) -> Result<(tempfile::TempDir, Value)> {
+        ensure!(
+            matches!(ARCH, "x86_64" | "aarch64"),
+            "unsupported native architecture {ARCH}"
+        );
+        let out = root.join(&self.out_dir);
+        ensure!(!out.try_exists()?, "choose a new output directory");
+        let parent = out.parent().context("missing output parent")?;
+        fs::create_dir_all(parent)?;
+        let scratch = tempfile::tempdir_in(parent.canonicalize()?)?;
+        let head = core_commit(root, &self.core_tag)?;
+        let tree = scratch.path().join("tree");
+        let core = stage_core(root, &root.join(&self.core_dir), ARCH, &head, &tree)?;
+        check_version(&tree.join("usr/bin/mcbtodo"), CORE)?;
+        Ok((scratch, core))
+    }
+
+    fn finish(
+        &self,
+        root: &Path,
+        scratch: &Path,
+        mut record: Value,
+        label: &str,
+        files: &[PathBuf],
+    ) -> Result<()> {
+        let output = scratch.join("dist");
+        fs::create_dir(&output)?;
+        let mut assets = json!({});
+        for file in files {
+            let name = file
+                .file_name()
+                .unwrap()
+                .to_str()
+                .context("non-UTF8 asset")?;
+            let to = output.join(name);
+            fs::rename(file, &to)?;
+            write_checksum(&to)?;
+            assets[name] = digest(&to)?.into();
+        }
+        record["asset_sha256"] = assets;
+        let path = output.join(format!("provenance-{label}-linux-{ARCH}.json"));
+        fs::write(&path, serde_json::to_vec_pretty(&record)?)?;
+        write_checksum(&path)?;
+        ensure!(
+            record["inputs"][CORE]["commit"] == core_commit(root, &self.core_tag)?,
+            "core tag changed during packaging"
+        );
+        let out = root.join(&self.out_dir);
+        ensure!(
+            !out.try_exists()?,
+            "output directory appeared during packaging"
+        );
+        fs::rename(output, out)?;
+        Ok(())
+    }
+
+    pub(crate) fn build(&self, root: &Path) -> Result<()> {
+        let (stage, core) = self.prepare(root)?;
+        let scratch = stage.path();
+        let tree = scratch.join("tree");
+        let arch = if ARCH == "aarch64" { "arm64" } else { "amd64" };
+        let deb = deb(&tree, scratch, arch)?;
+        archive(scratch, "tree", "usr", &format!("mcbtodo-linux-{ARCH}"))?;
+        let rpm = rpm(&tree, scratch)?;
+        self.finish(
+            root,
+            scratch,
+            json!({"inputs":{CORE:core},"binary_sha256":core["binary_sha256"]}),
+            "core-packages",
+            &[deb, rpm],
+        )
+    }
+}
+
+fn archive(scratch: &Path, dir: &str, member: &str, stem: &str) -> Result<PathBuf> {
+    let file = scratch.join(format!("{stem}.tar.gz"));
     run(Command::new("tar")
         .args([
             "--sort=name",
@@ -535,40 +611,43 @@ pub(crate) fn build(
             "--numeric-owner",
             "-czf",
         ])
-        .arg(&archive)
+        .arg(&file)
         .arg("-C")
-        .arg(scratch)
-        .arg(stem))?;
-    let deb = deb(&tree, &archive, scratch, arch)?;
-    let rpm = rpm(&tree, scratch)?;
-    let output = scratch.join("dist");
-    fs::create_dir(&output)?;
-    let mut assets = json!({});
-    for artifact in [archive, deb, rpm] {
-        let name = artifact
-            .file_name()
-            .unwrap()
-            .to_str()
-            .context("non-UTF8 asset")?;
-        let to = output.join(name);
-        fs::rename(&artifact, &to)?;
-        write_checksum(&to)?;
-        assets[name] = digest(&to)?.into();
+        .arg(scratch.join(dir))
+        .arg(member))?;
+    Ok(file)
+}
+
+fn suite_label(version: &str) -> String {
+    format!("suite-core-{VERSION}-desktop-{version}")
+}
+
+impl Suite {
+    pub(crate) fn build(&self, root: &Path) -> Result<()> {
+        let (temp, core) = self.core.prepare(root)?;
+        let scratch = temp.path();
+        let tree = scratch.join("tree");
+        let dir = root.join(&self.desktop_dir);
+        let desktop = manifest(&dir, &format!("provenance-desktop-linux-{ARCH}.json"))?;
+        let version = desktop_version(&self.desktop_tag)?;
+        let sdk = desktop_sdk(&dir, version, &desktop)?;
+        verify_desktop(
+            &desktop,
+            ARCH,
+            &self.desktop_tag,
+            &self.desktop_commit,
+            &sdk,
+        )?;
+        stage(&dir, &desktop, ARCH, DESKTOP, DESKTOP_FILES, &tree)?;
+        check_desktop(&tree, version, &sdk)?;
+        let label = suite_label(version);
+        let stem = format!("mcbtodo-{label}-linux-{ARCH}");
+        fs::rename(&tree, scratch.join(&stem))?;
+        let file = archive(scratch, ".", &stem, &stem)?;
+        let record = json!({"inputs":{CORE:core,DESKTOP:desktop},
+            "binary_sha256":{CORE:core["binary_sha256"][CORE],DESKTOP:desktop["binary_sha256"][DESKTOP]}});
+        self.core.finish(root, scratch, record, &label, &[file])
     }
-    let record = output.join(format!("provenance-suite-linux-{ARCH}.json"));
-    fs::write(&record, serde_json::to_vec_pretty(&inputs.record(assets))?)?;
-    write_checksum(&record)?;
-    ensure!(
-        crate::release::checkout(root, true)? == head,
-        "core changed during packaging"
-    );
-    fs::create_dir_all(parent)?;
-    ensure!(
-        !out.try_exists()?,
-        "output directory appeared during packaging"
-    );
-    fs::rename(output, out)?;
-    Ok(())
 }
 
 #[cfg(test)]
@@ -576,60 +655,57 @@ mod tests {
     use super::*;
 
     #[test]
-    fn suite_binds_the_two_releases_to_the_same_sdk_and_platform() -> Result<()> {
+    fn lock_requires_one_sdk_of_the_expected_origin() -> Result<()> {
+        let local = r#"[[package]]
+name = "mcbtodo-client"
+version = "1.2.3"
+"#;
+        let published = format!("{local}source = \"registry+test\"\n");
+        assert_eq!(locked_sdk(local, None)?, "1.2.3");
+        assert_eq!(locked_sdk(&published, Some("registry+test"))?, "1.2.3");
+        assert!(locked_sdk(&published, None).is_err());
+        assert!(locked_sdk(local, Some("registry+test")).is_err());
+        assert!(locked_sdk(&format!("{local}{published}"), None).is_err());
+        Ok(())
+    }
+
+    #[test]
+    fn independent_sdk_and_release_versions_are_bound_to_their_own_inputs() -> Result<()> {
         let head = "a".repeat(40);
         let core = json!({
-            "commit": head, "repository": "MCB-SMART-BOY/mcbtodo",
-            "tag": format!("v{VERSION}"), "platform": "linux-aarch64", "profile": "release",
-            "versions": {"mcbtodo": VERSION, "mcbtodo-client": SDK_VERSION},
-            "core_features": ["default", "meros-graph"], "workspace_ipc": WORKSPACE_IPC,
-            "binary_sha256": {"mcbtodo": "a".repeat(64)},
-            "asset_sha256": {"mcbtodo-linux-aarch64.tar.gz": "b".repeat(64)}
+            "commit":head,"repository":"MCB-SMART-BOY/mcbtodo","tag":format!("v{VERSION}"),
+            "platform":"linux-aarch64","profile":"release","versions":{CORE:VERSION,"mcbtodo-client":"0.7.2"},
+            "core_features":["default","meros-graph"],"workspace_ipc":WORKSPACE_IPC,"worker_ipc":mcbtodo_protocol::worker::WORKER_PROTOCOL_VERSION,
+            "binary_sha256":{CORE:"a".repeat(64)},"asset_sha256":{"mcbtodo-linux-aarch64.tar.gz":"b".repeat(64)}
         });
-        let desktop = json!({
-            "commit": "b".repeat(40), "repository": "MCB-SMART-BOY/mcbtodo-desktop",
-            "tag": "v1.2.3", "platform": "linux-aarch64", "profile": "release",
-            "sdk": SDK_VERSION, "core": CORE_VERSION, "workspace_ipc": WORKSPACE_IPC, "binary_sha256": {"mcbtodo-desktop": "c".repeat(64)},
-            "asset_sha256": {
-                "mcbtodo-desktop-linux-aarch64.tar.gz": "d".repeat(64),
-                "mcbtodo-desktop-1.2.3-source.tar.gz": "e".repeat(64)
-            },
+        verify_core(&core, "aarch64", &head, "0.7.2")?;
+        assert!(verify_core(&core, "aarch64", &head, "0.0.0").is_err());
+        let mut desktop = json!({
+            "commit":head, "repository":"MCB-SMART-BOY/mcbtodo-desktop","tag":"v1.2.3","platform":"linux-aarch64","profile":"release",
+            "sdk":"1.4.5","core":CORE_VERSION,"workspace_ipc":WORKSPACE_IPC,
+            "binary_sha256":{DESKTOP:"c".repeat(64)},"asset_sha256":{"mcbtodo-desktop-linux-aarch64.tar.gz":"d".repeat(64)}
         });
-        let mut pair = Inputs { core, desktop };
-        pair.verify("aarch64", &head)?;
-        assert_eq!(pair.version()?, "1.2.3");
-        assert_eq!(pair.desktop_source(&"e".repeat(64))?, "b".repeat(40));
-        assert!(pair.desktop_source(&"d".repeat(64)).is_err());
-        assert!(pair.verify("x86_64", &head).is_err());
-        assert!(pair.verify("aarch64", &"c".repeat(40)).is_err());
-        let record = pair.record(json!({}));
-        assert_eq!(record["inputs"][DESKTOP], pair.desktop);
-        assert_eq!(record["binary_sha256"][CORE], "a".repeat(64));
+        let verify = |record: &Value| verify_desktop(record, "aarch64", "v1.2.3", &head, "1.4.5");
+        verify(&desktop)?;
         for (key, bad) in [
             ("profile", "debug"),
             ("sdk", "0.0.0"),
             ("core", "0.0.0"),
             ("platform", "linux-x86_64"),
             ("repository", "MCB-SMART-BOY/mcbtodo"),
-            ("commit", "dirty"),
-            ("tag", "v1.2.3/path"),
+            ("commit", &"b".repeat(40)),
+            ("tag", "v1.2.4"),
+            ("workspace_ipc", "3"),
         ] {
-            let original = pair.desktop[key].take();
-            pair.desktop[key] = json!(bad);
-            assert!(pair.verify("aarch64", &head).is_err(), "{key}");
-            pair.desktop[key] = original;
+            let original = desktop[key].take();
+            desktop[key] = json!(bad);
+            assert!(verify(&desktop).is_err(), "{key}");
+            desktop[key] = original;
         }
-        pair.core["versions"]["mcbtodo-client"] = json!("0.0.0");
-        assert!(pair.verify("aarch64", &head).is_err());
-        pair.core["versions"]["mcbtodo-client"] = json!(SDK_VERSION);
-        for invalid in [json!(0), json!(-3.5), json!(999), Value::Null] {
-            pair.desktop["workspace_ipc"] = invalid;
-            assert!(pair.verify("aarch64", &head).is_err());
-        }
-        pair.desktop["workspace_ipc"] = json!(WORKSPACE_IPC);
-        pair.verify("aarch64", &head)?;
-        pair.desktop["binary_sha256"][CORE] = json!("b".repeat(64));
-        assert!(pair.verify("aarch64", &head).is_err());
+        assert!(desktop_version("v1.2.3/path").is_err());
+        desktop["binary_sha256"][CORE] = json!("b".repeat(64));
+        assert!(verify(&desktop).is_err());
+        assert_ne!(suite_label("1.2.3"), suite_label("1.2.4"));
         Ok(())
     }
 

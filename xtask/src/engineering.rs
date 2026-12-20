@@ -358,9 +358,6 @@ pub(crate) fn binaries(root: &Path, path: Option<PathBuf>, release: bool) -> Res
     Ok(dir)
 }
 
-#[cfg(target_os = "linux")]
-pub(crate) const DESKTOP: &str = "mcbtodo-desktop";
-
 const EXAMPLE: [&str; 5] = [
     "--vault",
     "tests/fixtures/vault",
