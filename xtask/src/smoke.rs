@@ -658,7 +658,10 @@ impl Smoke<'_> {
                 paths.codex_provider_path(),
                 "# Optional provider configuration\n",
             ),
-            (paths.keymap_path(), "[keys]\nmove_up = 'k'\n"),
+            (
+                paths.keymap_path(),
+                "[keys.normal]\n'k' = 'navigation.up'\n",
+            ),
         ];
         for (path, contents) in &separate_config {
             fs::write(path, contents)?;
@@ -762,7 +765,7 @@ impl Smoke<'_> {
             ],
         )?;
         ensure!(
-            fs::read_to_string(paths.keymap_path())?.contains("quit = \"Q\""),
+            fs::read_to_string(paths.keymap_path())?.contains("Q = \"app.quit\""),
             "the keyboard settings did not persist the new quit binding"
         );
         ensure!(
@@ -841,7 +844,7 @@ impl Smoke<'_> {
         );
         fs::write(paths.agent_policy_path(), separate_config[0].1)?;
 
-        let invalid_keymap = "[keys]\nquit = 'r'\n";
+        let invalid_keymap = "[keys.normal]\nF5 = 'app.quit'\n";
         fs::write(paths.keymap_path(), invalid_keymap)?;
         Self::drive_terminal(
             self.command("mcbtodo"),
@@ -867,7 +870,7 @@ impl Smoke<'_> {
         )?;
         Self::drive_terminal(self.command("mcbtodo"), TERMINAL_SIZE, &[("Week", "Q")])?;
         ensure!(
-            fs::read_to_string(paths.keymap_path())?.contains("quit = \"Q\""),
+            fs::read_to_string(paths.keymap_path())?.contains("Q = \"app.quit\""),
             "the keyboard settings did not repair the invalid keymap"
         );
 

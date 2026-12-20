@@ -5,7 +5,8 @@ use crate::host::installed;
 use anyhow::{Context as _, Result, bail, ensure};
 use chrono::NaiveDate;
 use chrono_tz::Tz;
-use mcbtodo_protocol::ProtocolError;
+use mcbtodo_platform::workspace::SetupFailure;
+use mcbtodo_protocol::{ProtocolError, workspace::FailureCode};
 use std::{
     fs, io,
     path::{Path, PathBuf},
@@ -131,11 +132,7 @@ impl Target {
         let result = cli
             .output()
             .context("无法运行 mcbtodo，请检查安装是否完整")?;
-        ensure!(
-            result.status.success(),
-            "{}",
-            String::from_utf8_lossy(&result.stderr).trim()
-        );
+        check_preparation(self.kind, result)?;
         ensure!(classify(&root)? == Kind::Current, "新工作区尚未就绪");
         Ok(Self {
             root,
@@ -145,26 +142,37 @@ impl Target {
     }
 }
 
+fn check_preparation(kind: Kind, result: std::process::Output) -> Result<()> {
+    if result.status.success() {
+        return Ok(());
+    }
+    match SetupFailure::from_status(result.status) {
+        Some(SetupFailure::OwnerBusy) => bail!(SetupFailure::OwnerBusy),
+        Some(SetupFailure::SourceUnavailable) if kind == Kind::Upgrade => {
+            bail!(SetupFailure::SourceUnavailable)
+        }
+        _ => bail!("{}", String::from_utf8_lossy(&result.stderr).trim()),
+    }
+}
+
 pub fn setup_error(error: &anyhow::Error) -> String {
-    if matches!(
-        error.downcast_ref::<ProtocolError>(),
-        Some(ProtocolError::MissingDaemonCredential)
-    ) {
+    let protocol = error.downcast_ref::<ProtocolError>();
+    if matches!(protocol, Some(ProtocolError::MissingDaemonCredential)) {
         return "已连接到后台服务，但缺少工作区凭据。请用 mcbtodo doctor 核对安装来源。AUR 的服务应运行 /usr/bin/mcbtodo serve。".into();
     }
-    let detail = format!("{error:#}");
-    if detail.contains("upgrade needs the original SQLite database and its WAL") {
-        return "缺少旧库的数据库或配套 WAL。请保留现场，从同一次备份找回整份原库后重试。".into();
-    }
-    if detail.contains("serving a different root")
-        || detail.contains("holds the daemon state lock")
-        || detail.contains("state directory lock is held")
-        || detail.contains("another workspace owner")
-        || detail.contains("stop the source daemon")
+    if matches!(protocol, Some(ProtocolError::WorkspaceFailure(failure)) if failure.code == FailureCode::RootChanged)
+        || matches!(
+            error.downcast_ref::<crate::ClientError>(),
+            Some(crate::ClientError::RootChanged)
+        )
     {
-        return "请先退出使用原库的客户端。用 mcbtodo doctor 确认服务来源。若由用户服务管理，请运行 systemctl --user stop mcbtodo-daemon.service 后重试。".into();
+        return "后台服务的工作区或数据版本已变化。请用 mcbtodo doctor 确认服务正在使用的目录，再重新打开目标工作区。".into();
     }
-    detail
+    match error.downcast_ref::<SetupFailure>() {
+        Some(SetupFailure::SourceUnavailable) => "无法读取旧库的数据库或配套 WAL。请保留现场，从同一次备份找回整份原库后重试。".into(),
+        Some(SetupFailure::OwnerBusy) => "请先退出使用原库的客户端。用 mcbtodo doctor 确认服务来源。若由用户服务管理，请运行 systemctl --user stop mcbtodo-daemon.service 后重试。".into(),
+        None => format!("{error:#}"),
+    }
 }
 
 impl Target {
@@ -225,6 +233,55 @@ mod tests {
         assert_eq!(
             setup_error(&anyhow::anyhow!("different root")),
             "different root"
+        );
+    }
+
+    #[test]
+    fn setup_classifies_workspace_changes_by_code_and_preserves_other_context() {
+        use mcbtodo_protocol::workspace::{Failure, FailureCode};
+        let failure = Failure::rejected(FailureCode::RootChanged, None, "private server detail");
+        for error in [
+            anyhow::Error::new(ProtocolError::WorkspaceFailure(failure)),
+            anyhow::Error::new(crate::ClientError::RootChanged),
+        ] {
+            let diagnostic = format!("{error:#}");
+            assert!(diagnostic.contains("reconnect"));
+            assert!(!diagnostic.contains("private server detail"));
+            assert_eq!(diagnostic.matches("root or epoch changed").count(), 1);
+            let message = setup_error(&error.context("打开失败"));
+            assert!(message.contains("工作区"));
+            assert!(!message.contains("private server detail"));
+        }
+        for diagnostic in [
+            "serving a different root",
+            "another workspace owner",
+            "upgrade needs the original SQLite database and its WAL",
+        ] {
+            let error = anyhow::anyhow!(diagnostic).context("无关命令");
+            assert_eq!(setup_error(&error), format!("无关命令: {diagnostic}"));
+        }
+    }
+
+    #[test]
+    fn preparation_only_interprets_statuses_for_the_relevant_operation() {
+        use std::{os::unix::process::ExitStatusExt, process::Output};
+        let message = |kind, code| {
+            let output = Output {
+                status: std::process::ExitStatus::from_raw(code << 8),
+                stderr: b"unrelated: another workspace owner".to_vec(),
+                stdout: vec![],
+            };
+            setup_error(&check_preparation(kind, output).unwrap_err())
+        };
+        assert!(message(Kind::Upgrade, 66).contains("配套 WAL"));
+        for kind in [Kind::Empty, Kind::Backup, Kind::Upgrade] {
+            assert!(message(kind, 69).contains("请先退出"));
+            assert_eq!(message(kind, 75), "unrelated: another workspace owner");
+            assert_eq!(message(kind, 1), "unrelated: another workspace owner");
+        }
+        assert_eq!(
+            message(Kind::Backup, 66),
+            "unrelated: another workspace owner"
         );
     }
 

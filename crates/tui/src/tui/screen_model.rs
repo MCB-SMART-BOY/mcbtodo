@@ -101,7 +101,7 @@ impl ScreenChrome {
             let (title, subtitle) = match &form.subpage {
                 Some(settings::Subpage::Keyboard(Ok(shortcuts))) => (
                     "Keyboard",
-                    if shortcuts.replaces_invalid_file() {
+                    if shortcuts.loaded().is_err() {
                         "Invalid keymap · Editing defaults"
                     } else {
                         "Type a key · Applies on save"
@@ -268,10 +268,15 @@ impl ScreenChrome {
                 hints.push("Esc".into());
                 ScreenFooter::Time(hints)
             }
-            Overlay::Command { input, .. } => ScreenFooter::Command(format!(
-                "{}{input}",
-                state.keymap.label(super::keymap::Action::Command)
-            )),
+            Overlay::Command {
+                input, previous, ..
+            } => {
+                let (kind, _, mode) = super::registry::classify_overlay(state, previous);
+                let prompt = KeyScope::from_kind(kind, state.view)
+                    .and_then(|scope| state.keymap.command_label(mode, scope, CommandId::Prompt))
+                    .unwrap_or_default();
+                ScreenFooter::Command(format!("{prompt}{input}"))
+            }
             _ => ScreenFooter::Panel,
         };
         Self {
@@ -355,7 +360,7 @@ pub(super) enum Content<'a> {
 }
 
 pub(super) struct SettingsScreenModel<'a> {
-    pub(super) panel: &'static str,
+    pub(super) panel: Cow<'a, str>,
     selected: usize,
     rows: Vec<SettingsEntry<'a>>,
     hints: [&'static str; 3],
@@ -414,7 +419,7 @@ impl<'a> SettingsScreenModel<'a> {
     #[cfg(target_os = "linux")]
     fn codex(draft: &'a settings::CodexForm) -> Self {
         Self {
-            panel: " Provider settings ",
+            panel: " Provider settings ".into(),
             selected: draft.row,
             rows: draft
                 .rows()
@@ -442,33 +447,27 @@ impl<'a> SettingsScreenModel<'a> {
     }
 
     fn keyboard(shortcuts: &settings::ShortcutForm) -> Self {
-        if shortcuts.draft.is_modal() {
-            return Self {
-                panel: " Bindings ",
-                selected: 0,
-                rows: vec![SettingsEntry {
-                    section: None,
-                    label: "Modal bindings",
-                    value: Cow::Borrowed("Edit keymap.toml directly"),
-                    cursor: false,
-                }],
-                hints: ["F5 reload  Esc back", "F5 Esc", "Esc"],
-            };
-        }
         Self {
-            panel: " Bindings ",
+            panel: shortcuts.title().into(),
             selected: shortcuts.row,
             rows: shortcuts
-                .draft
-                .shortcut_labels()
-                .map(|(label, value)| SettingsEntry {
+                .rows()
+                .into_iter()
+                .enumerate()
+                .map(|(index, (label, value))| SettingsEntry {
                     section: None,
                     label,
                     value: Cow::Owned(value),
-                    cursor: false,
+                    cursor: shortcuts.editing() && index == shortcuts.row,
                 })
                 .collect(),
-            hints: if shortcuts.replaces_invalid_file() {
+            hints: if shortcuts.editing() {
+                [
+                    "Type keys (z w, Space, Enter)  Enter apply  Esc cancel",
+                    "Enter apply Esc cancel",
+                    "Enter Esc",
+                ]
+            } else if shortcuts.loaded().is_err() {
                 [
                     "↑/↓ select  F5 reload  Enter replace  Esc cancel",
                     "↑↓ Enter replace Esc",
@@ -476,8 +475,8 @@ impl<'a> SettingsScreenModel<'a> {
                 ]
             } else {
                 [
-                    "↑/↓ select  Del reset  F5 reload  Enter save  Esc cancel",
-                    "↑↓ Del Enter Esc",
+                    "↑↓ select  ←→ scope  F2 mode  F6 sequence  Del reset  F5 reload  Enter save  Esc cancel",
+                    "←→ scope F2 mode F6 keys Del reset Enter save Esc",
                     "Enter Esc",
                 ]
             },
@@ -486,7 +485,7 @@ impl<'a> SettingsScreenModel<'a> {
 
     fn read_error(panel: &'static str, error: &anyhow::Error, hints: [&'static str; 3]) -> Self {
         Self {
-            panel,
+            panel: panel.into(),
             selected: 0,
             rows: vec![SettingsEntry {
                 section: None,
@@ -531,7 +530,7 @@ impl<'a> SettingsScreenModel<'a> {
             ]
         };
         Self {
-            panel: " Preferences ",
+            panel: " Preferences ".into(),
             selected: draft.selected(),
             rows: settings::Field::ALL
                 .iter()
@@ -560,7 +559,7 @@ impl<'a> SettingsScreenModel<'a> {
         #[cfg(target_os = "linux")]
         if let Some((provider, endpoint)) = page.endpoint_draft() {
             return Self {
-                panel: " Provider endpoint ",
+                panel: " Provider endpoint ".into(),
                 selected: 0,
                 rows: vec![SettingsEntry {
                     section: Some(provider),
@@ -621,7 +620,7 @@ impl<'a> SettingsScreenModel<'a> {
             Vec::new()
         };
         Self {
-            panel: " Providers ",
+            panel: " Providers ".into(),
             selected: page.row,
             rows,
             #[cfg(target_os = "linux")]
@@ -764,7 +763,10 @@ impl<'a> ScreenModel<'a> {
             }
             ScreenData::Inspect(panel) => Content::Inspect(Inspection::project(
                 panel,
-                &state.keymap,
+                &state.keymap.labels(
+                    state.selection_mode(),
+                    super::keymap::KeyScope::View(state.view),
+                ),
                 state.workspace_zone.is_some(),
             )),
             ScreenData::Daily(panel) => Content::Daily(panel.project()),

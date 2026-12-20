@@ -127,9 +127,6 @@ fn stage(root: &Path, bin_dir: &Path, staging: &Path) -> Result<()> {
         fs::set_permissions(destination, fs::Permissions::from_mode(mode))?;
     }
 
-    // Always create a relative alias, even when the build directory still
-    // contains a standalone mcb left over from an earlier checkout.
-    std::os::unix::fs::symlink("mcbtodo", staging.join("usr/bin/mcb"))?;
     check_payload(&staging.join("usr"), ARCH, false)
 }
 
@@ -152,11 +149,7 @@ pub(crate) fn check_payload(usr: &Path, arch: &str, desktop: bool) -> Result<()>
         check_elf(&path, arch)?;
     }
     ensure!(
-        fs::read_link(bin.join("mcb"))? == Path::new("mcbtodo"),
-        "mcb must be a relative symlink to mcbtodo"
-    );
-    ensure!(
-        fs::read_dir(&bin)?.count() == programs.len() + 1,
+        fs::read_dir(&bin)?.count() == programs.len(),
         "unexpected programs in {}",
         bin.display()
     );
@@ -524,7 +517,7 @@ mod tests {
         any(target_arch = "aarch64", target_arch = "x86_64")
     ))]
     #[test]
-    fn packaging_ignores_obsolete_binaries_and_preserves_a_relocatable_alias() -> Result<()> {
+    fn package_exposes_only_the_core_and_optional_gui() -> Result<()> {
         use std::os::unix::fs::symlink;
 
         let root = Path::new(env!("CARGO_MANIFEST_DIR")).parent().unwrap();
@@ -542,15 +535,14 @@ mod tests {
         stage(root, build.path(), staged.path())?;
         let usr = staged.path().join("usr");
         let bin = usr.join("bin");
-        assert_eq!(fs::read_link(bin.join("mcb"))?, Path::new("mcbtodo"));
+        assert!(bin.join("mcb").symlink_metadata().is_err());
         assert!(!bin.join("mcbtodo-daemon").exists());
         assert!(!bin.join("mcbtodo-worker").exists());
 
         fs::copy(bin.join("mcbtodo"), bin.join("mcbtodo-gui"))?;
         check_payload(&usr, ARCH, true)?;
         assert!(check_payload(&usr, ARCH, false).is_err());
-        fs::remove_file(bin.join("mcb"))?;
-        symlink(bin.join("mcbtodo"), bin.join("mcb"))?;
+        symlink("mcbtodo", bin.join("mcb"))?;
         assert!(check_payload(&usr, ARCH, true).is_err());
         fs::remove_file(bin.join("mcb"))?;
         fs::hard_link(bin.join("mcbtodo"), bin.join("mcb"))?;

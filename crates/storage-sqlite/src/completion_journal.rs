@@ -13,6 +13,25 @@ use rusqlite::{Connection, OpenFlags, OptionalExtension, params};
 const DATABASE: &str = ".mcbtodo-events.sqlite3";
 const APPLICATION_ID: i32 = 0x4d434245; // MCBE
 
+const FORMAT: i32 = 3;
+const PENDING_INDEX: &str = "CREATE UNIQUE INDEX one_pending_completion
+    ON work_unit_completions(pending) WHERE pending = 1";
+const EVENT_INDEX: &str = "CREATE UNIQUE INDEX completion_event_identity
+    ON work_unit_completions(json_extract(event, '$.event_id'))";
+const DELIVERY_INDEX: &str =
+    "CREATE INDEX completion_workflow_delivery ON work_unit_completions(sequence)
+    WHERE pending = 0 AND trigger_workflows = 1";
+const UPGRADE_REQUIRED: &str =
+    "unsupported completion store format, stop writers and run mcbtodo vault upgrade-completions";
+
+#[derive(Debug, serde::Serialize)]
+pub struct CompletionUpgrade {
+    pub source_version: i32,
+    pub target_version: i32,
+    pub requires_upgrade: bool,
+    pub applied: bool,
+}
+
 /// Durable completion intents and committed facts for a single Markdown Vault.
 ///
 /// The Vault owns the writer lock and coordinates intent publication with
@@ -78,7 +97,7 @@ impl CompletionJournal {
         Self::open_inner(root, false, false)?.context("missing completion database")
     }
 
-    fn open_inner(root: &Path, create: bool, initialize: bool) -> Result<Option<Self>> {
+    fn connect(root: &Path, create: bool) -> Result<Option<Connection>> {
         let path = root.join(DATABASE);
         match fs::symlink_metadata(&path) {
             Ok(metadata) => check_database_file(&path, &metadata)?,
@@ -95,8 +114,10 @@ impl CompletionJournal {
             }
             Err(err) => return Err(err.into()),
         }
-        check_sidecars(root)?;
-        let mut db = Connection::open_with_flags(
+        if let Some(rollback) = check_sidecars(root)? {
+            reject_super_journal_footer(&rollback)?;
+        }
+        let db = Connection::open_with_flags(
             &path,
             OpenFlags::SQLITE_OPEN_READ_WRITE | OpenFlags::SQLITE_OPEN_NOFOLLOW,
         )
@@ -114,57 +135,25 @@ impl CompletionJournal {
         let mode: String =
             db.pragma_update_and_check(None, "journal_mode", "TRUNCATE", |row| row.get(0))?;
         ensure!(mode == "truncate", "could not enable TRUNCATE journal mode");
-        match (
+        Ok(Some(db))
+    }
+
+    fn format(db: &Connection) -> Result<(i32, i32)> {
+        Ok((
             db.pragma_query_value(None, "application_id", |row| row.get::<_, i32>(0))?,
             db.pragma_query_value(None, "user_version", |row| row.get::<_, i32>(0))?,
-        ) {
-            (APPLICATION_ID, 3) => (),
-            (APPLICATION_ID, version @ (1 | 2)) if initialize => {
-                // Recovery of a durable decision requires an already initialized
-                // v3 store. Ordinary opens can upgrade an actual legacy layout.
-                let tx = db.transaction()?;
-                let columns = tx
-                    .prepare("PRAGMA table_xinfo(work_unit_completions)")?
-                    .query_map([], |row| row.get::<_, String>(1))?
-                    .collect::<rusqlite::Result<Vec<_>>>()?;
-                let mut expected = vec![
-                    "sequence",
-                    "event",
-                    "before_digest",
-                    "after_digest",
-                    "pending",
-                ];
-                if version == 2 {
-                    expected.push("origin_device_id");
-                }
-                // Legacy writers relied on this partial unique index to keep
-                // recovery unambiguous. A table with the right column names
-                // alone is insufficient evidence of that invariant.
-                let pending_index: bool = tx.query_row(
-                    "SELECT EXISTS(
-                         SELECT 1 FROM pragma_index_list('work_unit_completions')
-                          WHERE name='one_pending_completion' AND [unique]=1 AND partial=1
-                     )",
-                    [],
-                    |row| row.get(0),
-                )?;
-                ensure!(
-                    columns == expected && pending_index,
-                    "unsupported completion store format"
-                );
-                if version == 1 {
-                    tx.execute(
-                        "ALTER TABLE work_unit_completions ADD COLUMN origin_device_id TEXT",
-                        [],
-                    )?;
-                }
-                tx.execute_batch(
-                    "ALTER TABLE work_unit_completions ADD COLUMN trigger_workflows INTEGER
-                        NOT NULL DEFAULT 1 CHECK (trigger_workflows IN (0, 1));",
-                )?;
-                initialize_event_identity(&tx)?;
-                tx.commit()?;
+        ))
+    }
+
+    fn open_inner(root: &Path, create: bool, initialize: bool) -> Result<Option<Self>> {
+        let Some(mut db) = Self::connect(root, create)? else {
+            return Ok(None);
+        };
+        match Self::format(&db)? {
+            (APPLICATION_ID, FORMAT) => {
+                read_ledger(&db).context(UPGRADE_REQUIRED)?;
             }
+            (APPLICATION_ID, 1 | 2) => anyhow::bail!(UPGRADE_REQUIRED),
             (0, 0) if initialize => {
                 let tx = db.transaction()?;
                 let objects: i64 =
@@ -179,10 +168,9 @@ impl CompletionJournal {
                         pending INTEGER NOT NULL CHECK (pending IN (0, 1)),
                         origin_device_id TEXT,
                         trigger_workflows INTEGER NOT NULL CHECK (trigger_workflows IN (0, 1))
-                    ) STRICT;
-                    CREATE UNIQUE INDEX one_pending_completion
-                        ON work_unit_completions(pending) WHERE pending = 1;",
+                    ) STRICT;",
                 )?;
+                tx.execute(PENDING_INDEX, [])?;
                 create_ledger(&tx)?;
                 tx.pragma_update(None, "application_id", APPLICATION_ID)?;
                 initialize_event_identity(&tx)?;
@@ -193,9 +181,75 @@ impl CompletionJournal {
         Ok(Some(Self(db)))
     }
 
+    /// Explicit offline maintenance. Apply requires the caller's exclusive Vault lock.
+    /// Preview performs the same schema and row checks on a private copy.
+    pub fn upgrade(
+        root: &Path,
+        apply: bool,
+        validate_pending: impl FnOnce(PendingCompletion) -> Result<()>,
+    ) -> Result<CompletionUpgrade> {
+        let copy = if apply {
+            None
+        } else {
+            Some(Self::snapshot_copy(root)?.context("missing completion database")?)
+        };
+        let path = copy.as_ref().map_or(root, |dir| dir.path());
+        let mut db = Self::connect(path, false)?.context("missing completion database")?;
+        let tx = db.transaction()?;
+        let (APPLICATION_ID, version @ (1..=FORMAT)) = Self::format(&tx)? else {
+            anyhow::bail!("unsupported completion store format");
+        };
+        if version < FORMAT {
+            upgrade_schema(&tx, version)?;
+        }
+        let missing_identity = !tx.table_exists(None, "completion_ledger")?;
+        if missing_identity {
+            create_ledger(&tx)?;
+        }
+        read_ledger(&tx)?;
+        if let Some(pending) = Self::validate_rows(&tx)? {
+            validate_pending(pending)?;
+        }
+        tx.commit()?;
+        let requires_upgrade = version < FORMAT || missing_identity;
+        Ok(CompletionUpgrade {
+            source_version: version,
+            target_version: FORMAT,
+            requires_upgrade,
+            applied: apply && requires_upgrade,
+        })
+    }
+
     pub fn validate_snapshot(root: &Path) -> Result<Option<PendingCompletion>> {
+        let Some(copy) = Self::snapshot_copy(root)? else {
+            return Ok(None);
+        };
+        let journal =
+            Self::open(copy.path(), false)?.context("missing copied completion database")?;
+        Self::validate_rows(&journal.0)
+    }
+
+    fn validate_rows(db: &Connection) -> Result<Option<PendingCompletion>> {
+        // integrity_check only checks existing indexes. A missing or replaced
+        // index can allow duplicate facts or ambiguous recovery.
+        let indexes = db.prepare("SELECT sql FROM sqlite_schema WHERE type='index' AND tbl_name='work_unit_completions' AND sql IS NOT NULL")?
+            .query_map([], |row| row.get::<_, String>(0))?
+            .collect::<rusqlite::Result<Vec<_>>>()?;
+        for expected in [PENDING_INDEX, EVENT_INDEX, DELIVERY_INDEX] {
+            ensure!(
+                indexes
+                    .iter()
+                    .any(|sql| sql.split_whitespace().eq(expected.split_whitespace())),
+                "unexpected completion journal indexes"
+            );
+        }
         let mut pending = None;
-        Self::inspect_snapshot(root, |entry| {
+        let mut ids = std::collections::HashSet::new();
+        Self::inspect_rows(db, |entry| {
+            ensure!(
+                entry.record.sequence > 0 && ids.insert(entry.record.event.event_id),
+                "invalid completion sequence or duplicate event identity"
+            );
             if entry.pending {
                 pending = Some(PendingCompletion {
                     event: entry.record.event,
@@ -212,8 +266,17 @@ impl CompletionJournal {
     /// on the source or acquiring a Vault writer lock.
     pub fn inspect_snapshot(
         root: &Path,
-        mut inspect: impl FnMut(CompletionSnapshotEntry) -> Result<()>,
+        inspect: impl FnMut(CompletionSnapshotEntry) -> Result<()>,
     ) -> Result<()> {
+        let Some(copy) = Self::snapshot_copy(root)? else {
+            return Ok(());
+        };
+        let journal =
+            Self::open(copy.path(), false)?.context("missing copied completion database")?;
+        Self::inspect_rows(&journal.0, inspect)
+    }
+
+    fn snapshot_copy(root: &Path) -> Result<Option<tempfile::TempDir>> {
         ensure!(fs::metadata(root)?.is_dir(), "expected a Vault directory");
         let database = root.join(DATABASE);
         let rollback = check_sidecars(root)?;
@@ -222,7 +285,7 @@ impl CompletionJournal {
                 rollback.is_none(),
                 "rollback journal has no completion database"
             );
-            return Ok(());
+            return Ok(None);
         }
 
         // Opening SQLite can recover a hot journal or initialize an empty store.
@@ -242,19 +305,21 @@ impl CompletionJournal {
         let copy = builder.tempdir_in(scratch)?;
         copy_database_file(&database, copy.path())?;
         if let Some(rollback) = rollback {
-            let copied = copy_database_file(&rollback, copy.path())?;
-            reject_super_journal_footer(&copied)?;
+            copy_database_file(&rollback, copy.path())?;
         }
-        let journal =
-            Self::open(copy.path(), false)?.context("missing copied completion database")?;
-        let integrity: String = journal
-            .0
-            .pragma_query_value(None, "integrity_check", |row| row.get(0))?;
+        Ok(Some(copy))
+    }
+
+    fn inspect_rows(
+        db: &Connection,
+        mut inspect: impl FnMut(CompletionSnapshotEntry) -> Result<()>,
+    ) -> Result<()> {
+        let integrity: String = db.pragma_query_value(None, "integrity_check", |row| row.get(0))?;
         ensure!(
             integrity == "ok",
             "completion database integrity check failed: {integrity}"
         );
-        let mut query = journal.0.prepare(
+        let mut query = db.prepare(
             "SELECT sequence, before_digest, event, origin_device_id,
                     after_digest, pending, trigger_workflows
              FROM work_unit_completions ORDER BY sequence",
@@ -315,29 +380,13 @@ impl CompletionJournal {
         Ok(())
     }
 
-    /// Add the identity lazily, under the Vault writer lock. Legacy v3
-    /// databases are untouched by reads and by recovery. The tail alone
-    /// cannot distinguish two unrelated empty journals.
+    /// An empty tail alone cannot distinguish unrelated journals.
     pub fn bind_batch(&self) -> Result<(Id, CompletionBase)> {
-        let base = self.batch_base()?;
-        if !self.0.table_exists(None, "completion_ledger")? {
-            let tx = self.0.unchecked_transaction()?;
-            create_ledger(&tx)?;
-            tx.commit()?;
-        }
-        Ok((self.ledger_id()?, base))
+        Ok((self.ledger_id()?, self.batch_base()?))
     }
 
     pub fn ledger_id(&self) -> Result<Id> {
-        let bytes: Vec<u8> = self
-            .0
-            .query_row(
-                "SELECT identity FROM completion_ledger WHERE singleton=1",
-                [],
-                |row| row.get(0),
-            )
-            .context("missing completion ledger identity")?;
-        Ok(Id::from_slice(&bytes)?)
+        read_ledger(&self.0)
     }
 
     pub fn batch_base(&self) -> Result<CompletionBase> {
@@ -504,6 +553,46 @@ impl CompletionJournal {
     }
 }
 
+fn upgrade_schema(tx: &rusqlite::Transaction<'_>, version: i32) -> Result<()> {
+    let columns = tx
+        .prepare("PRAGMA table_xinfo(work_unit_completions)")?
+        .query_map([], |row| row.get::<_, String>(1))?
+        .collect::<rusqlite::Result<Vec<_>>>()?;
+    let mut expected = vec![
+        "sequence",
+        "event",
+        "before_digest",
+        "after_digest",
+        "pending",
+    ];
+    if version == 2 {
+        expected.push("origin_device_id");
+    }
+    ensure!(columns == expected, "unsupported completion store format");
+    if version == 1 {
+        tx.execute(
+            "ALTER TABLE work_unit_completions ADD COLUMN origin_device_id TEXT",
+            [],
+        )?;
+    }
+    tx.execute_batch(
+        "ALTER TABLE work_unit_completions ADD COLUMN trigger_workflows INTEGER
+            NOT NULL DEFAULT 1 CHECK (trigger_workflows IN (0, 1));",
+    )?;
+    initialize_event_identity(tx)
+}
+
+fn read_ledger(db: &Connection) -> Result<Id> {
+    let bytes: Vec<u8> = db
+        .query_row(
+            "SELECT identity FROM completion_ledger WHERE singleton=1",
+            [],
+            |row| row.get(0),
+        )
+        .context("missing completion ledger identity")?;
+    Ok(Id::from_slice(&bytes)?)
+}
+
 fn create_ledger(tx: &rusqlite::Transaction<'_>) -> Result<()> {
     tx.execute_batch(
         "CREATE TABLE completion_ledger (
@@ -516,13 +605,9 @@ fn create_ledger(tx: &rusqlite::Transaction<'_>) -> Result<()> {
 }
 
 fn initialize_event_identity(tx: &rusqlite::Transaction<'_>) -> Result<()> {
-    tx.execute_batch(
-        "CREATE UNIQUE INDEX completion_event_identity
-            ON work_unit_completions(json_extract(event, '$.event_id'));
-         CREATE INDEX completion_workflow_delivery ON work_unit_completions(sequence)
-            WHERE pending = 0 AND trigger_workflows = 1;",
-    )?;
-    tx.pragma_update(None, "user_version", 3)?;
+    tx.execute(EVENT_INDEX, [])?;
+    tx.execute(DELIVERY_INDEX, [])?;
+    tx.pragma_update(None, "user_version", FORMAT)?;
     Ok(())
 }
 
@@ -565,10 +650,10 @@ fn database_file_exists(path: &Path) -> Result<bool> {
     }
 }
 
-fn copy_database_file(source: &Path, directory: &Path) -> Result<PathBuf> {
+fn copy_database_file(source: &Path, directory: &Path) -> Result<()> {
     let destination = directory.join(source.file_name().context("missing database filename")?);
     io::copy(&mut File::open(source)?, &mut File::create(&destination)?)?;
-    Ok(destination)
+    Ok(())
 }
 
 fn reject_super_journal_footer(path: &Path) -> Result<()> {

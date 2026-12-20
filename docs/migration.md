@@ -1,11 +1,12 @@
 # 备份、迁移和恢复 Vault
 
-**先核对程序和工作区格式。** 下文使用当前开发树的 Linux 程序。已发布的 [0.3.0 与 0.3.1](release-0.3.md) 没有单根 SQLite 备份入口。开发版日常读写只接受当前契约。用 `mcb upgrade --help` 确认正在使用包含转换工具的新版 CLI。识别依据是清单和数据库中的契约，程序版本号只作参考。
+**先核对程序和工作区格式。** 下文使用当前开发树的 Linux 程序。已发布的 [0.3.0 与 0.3.1](release-0.3.md) 没有单根 SQLite 备份入口。开发版日常读写只接受当前契约。用 `mcbtodo upgrade --help` 确认正在使用包含转换工具的新版 CLI。识别依据是清单和数据库中的契约，程序版本号只作参考。
 
 | 目标 | 使用什么 | 能恢复什么 |
 | --- | --- | --- |
-| [升级旧 SQLite 工作区](#升级旧-sqlite-工作区) | 桌面确认或 `mcb upgrade 源根 新根` | 一次性转换 0.3.1 使用的旧契约，保留原库，在新目录接管 |
+| [升级旧 SQLite 工作区](#升级旧-sqlite-工作区) | 桌面确认或 `mcbtodo upgrade 源根 新根` | 一次性转换 0.3.1 使用的旧契约，保留原库，在新目录接管 |
 | [单根 SQLite 换机或恢复](#单根-sqlite-换机演练) | 默认根或 `--vault 路径` 创建备份，恢复到**新根目录** | 当前业务状态、历史、回执、所有引用的资源修订及未接纳的普通文件 |
+| [Markdown 完成日志升级](exchange.md#离线升级-markdown-完成日志) | `mcbtodo --vault 目录 vault upgrade-completions` | 先在副本校验，再显式加 `--apply` 转换 v1、v2 和没有日志身份的早期 v3 |
 | [默认 Markdown 工作区换机](#默认-markdown-工作区) | 默认库创建备份，恢复到**新 HOME** | 默认 Vault、日计划与撤回依据、视图、偏好、历史和工作流。设备授权单独处理 |
 | 将一批 Task、WorkUnit 转成原生 WorkItem | 审阅迁移计划，再按 UUID 应用 | 事务保留原始字节。回退要先检查当前内容和引用 |
 | 交给图工具分析或在两库之间转移工作 | [导出与交换](exchange.md) | 只包含所选格式明确支持的数据 |
@@ -14,16 +15,16 @@
 
 **升级前。** 退出客户端，停掉旧 Daemon，暂停外部编辑、同步和数据库工具。用 systemd 管理时运行 `systemctl --user stop mcbtodo-daemon.service`，检查[用户服务的启动路径](../deploy/systemd/README.md)。在私有位置另存整个源根，包括隐藏的 `.mcb/`、主数据库、配套 WAL、仍存在的 `-shm`、资源和草稿。另存设备配置、状态和原程序。源根是包含 `.mcb/` 的那层目录。先保留原件，不要在原库上运行 SQLite 检查点、重建索引或修改清单。
 
-**桌面操作。** 从新版应用菜单打开，或运行 `mcbtodo-gui --choose --vault 源根`。看到「升级已有工作区」后核对两个路径，确认「升级到新目录」。桌面调用自身同目录下的 `mcb upgrade`，目标为 `~/.mcbtodo/upgraded-workspace`。成功打开后，本机记住新根。若目标已存在，先用「选择目录」核对已有副本。需要另一个目标时用下方命令。未知契约、Markdown 目录和工作区备份不能用这条命令转换。
+**桌面操作。** 从新版应用菜单打开，或运行 `mcbtodo-gui --choose --vault 源根`。看到「升级已有工作区」后核对两个路径，确认「升级到新目录」。桌面核验核心版本后调用 `mcbtodo upgrade`，目标为 `~/.mcbtodo/upgraded-workspace`。成功打开后，本机记住新根。若目标已存在，先用「选择目录」核对已有副本。需要另一个目标时用下方命令。未知契约、Markdown 目录和工作区备份不能用这条命令转换。
 
 **命令行操作。** 以工作区所有者身份执行，不带 `MCB_SESSION`、`--scope`、`--vault` 或 `--timezone`。下面假设源根位于默认位置。请替换为实际路径，选择位于所有工作区之外、父目录已存在且目标尚不存在的新目录。命令只安装新根，保留本机原先的选择。
 
 ```bash
 src="$HOME/.mcbtodo/vault"
 dst="$HOME/.mcbtodo/upgraded-workspace"
-mcb upgrade "$src" "$dst" &&
-  mcb --vault "$dst" workspace head &&
-  mcb --vault "$dst" workspace show
+mcbtodo upgrade "$src" "$dst" &&
+  mcbtodo --vault "$dst" workspace head &&
+  mcbtodo --vault "$dst" workspace show
 ```
 
 **接管前核对。** 升级报告中的 `source` 是旧游标，`head` 是新游标，`revisions` 是已核对的资源修订数。根 UUID 不变，新世代的序号比旧序号大一。升级按新契约重新计算历史摘要，原请求、提交、对象和事件的 UUID 保留。旧项目标志转换为未设置日期的项目。用已知工作、事件和请求 ID 核对业务内容，尤其是最后一次完成和撤回。旧回执的游标摘要会变化，不能按字节比较新旧回执。原计划需要重新预览，旧会话关闭，旧授权撤销。普通文件仍是草稿，票据应放在工作区外。核对后可用 `mcbtodo-gui --choose --vault "$dst"` 选中新根，或让服务和客户端都显式指定该路径。切换后再做一次[新格式的可验证备份](#单根-sqlite-换机演练)。
@@ -36,13 +37,13 @@ mcb upgrade "$src" "$dst" &&
 
 ## 先做一次可恢复的备份
 
-在源机退出客户端、暂停外部编辑和同步，停止前台 Daemon 或运行 `systemctl --user stop mcbtodo-daemon.service`。使用工作区所有者的本地环境，不带 `MCB_SESSION`、`--scope` 或 `--timezone`。备份未加密。选择自己控制的私有位置，目标父目录须存在，备份放在工作区外。传输整个备份目录，确保新机当前用户拥有副本且其他用户无权访问。核对来源后再运行 `mcb backup --verify 路径`。如果清单和内容同时被替换，包内校验和无法证实来源。
+在源机退出客户端、暂停外部编辑和同步，停止前台 Daemon 或运行 `systemctl --user stop mcbtodo-daemon.service`。使用工作区所有者的本地环境，不带 `MCB_SESSION`、`--scope` 或 `--timezone`。备份未加密。选择自己控制的私有位置，目标父目录须存在，备份放在工作区外。传输整个备份目录，确保新机当前用户拥有副本且其他用户无权访问。核对来源后再运行 `mcbtodo backup --verify 路径`。如果清单和内容同时被替换，包内校验和无法证实来源。
 
 ### 单根 SQLite 换机演练
 
 换机前可记下正在使用的服务名称及限制。新设备请在原程序登录或配置可信的本机服务。恢复后打开[桌面设置](gui-daily.md#打开桌面设置)，核对连接与「能力与权限」。服务目录、本机限制、对话和界面偏好均在工作区外。即使在原设备恢复，新世代也不会继承旧世代的本机限制和默认连接。新世代的本机开关初始不额外限制，请在首次向 Agent 发送前重新选择。
 
-以下用同一个开发版 `mcb` 和两个临时 HOME 模拟停服换机。需要 Bash 和 jq。只想备份实际的默认 SQLite 根时，停服后运行 `mcb backup 新备份目录`。指定其他根时运行 `mcb --vault 源根 backup 新备份目录`。`--verify` 与 `restore` 按备份清单识别格式，都不带 `--vault`。SQLite 备份和恢复的目的路径都必须**尚不存在**。
+以下用同一个开发版 `mcbtodo` 和两个临时 HOME 模拟停服换机。需要 Bash 和 jq。只想备份实际的默认 SQLite 根时，停服后运行 `mcbtodo backup 新备份目录`。指定其他根时运行 `mcbtodo --vault 源根 backup 新备份目录`。`--verify` 与 `restore` 按备份清单识别格式，都不带 `--vault`。SQLite 备份和恢复的目的路径都必须**尚不存在**。
 
 ```bash
 (
@@ -54,32 +55,32 @@ mcb upgrade "$src" "$dst" &&
   mkdir "$trial/old" "$trial/new"
   export HOME="$trial/old" XDG_CONFIG_HOME="$trial/old/.config"
   src="$HOME/library"
-  mcb --vault "$src" workspace init 研发
-  mcb --vault "$src" workspace add 起草 > "$HOME/receipt.json"
+  mcbtodo --vault "$src" workspace init 研发
+  mcbtodo --vault "$src" workspace add 起草 > "$HOME/receipt.json"
   request=$(jq -er '.request_id' "$HOME/receipt.json")
   printf '仍在编辑\n' > "$src/草稿.md"
-  mcb --vault "$src" backup "$trial/backup" > "$HOME/snapshot.json"
+  mcbtodo --vault "$src" backup "$trial/backup" > "$HOME/snapshot.json"
 
   export HOME="$trial/new" XDG_CONFIG_HOME="$trial/new/.config"
   dst="$HOME/library"
-  mcb backup --verify "$trial/backup" > "$HOME/verified.json"
+  mcbtodo backup --verify "$trial/backup" > "$HOME/verified.json"
   cmp "$trial/old/snapshot.json" "$HOME/verified.json"
-  mcb restore "$trial/backup" "$dst" > "$HOME/installed.json"
-  mcb --vault "$dst" workspace head > "$HOME/head.json"
+  mcbtodo restore "$trial/backup" "$dst" > "$HOME/installed.json"
+  mcbtodo --vault "$dst" workspace head > "$HOME/head.json"
   jq -e --slurpfile verified "$HOME/verified.json" --slurpfile head "$HOME/head.json" '
     .snapshot == $verified[0] and .head == $head[0] and
     .head.root == .snapshot.cursor.root and .head.epoch != .snapshot.cursor.epoch and
     .head.seq == (.snapshot.cursor.seq + 1)' "$HOME/installed.json"
-  mcb --vault "$dst" workspace receipt "$request" > "$HOME/receipt.json"
+  mcbtodo --vault "$dst" workspace receipt "$request" > "$HOME/receipt.json"
   cmp "$trial/old/receipt.json" "$HOME/receipt.json"
   cmp "$src/草稿.md" "$dst/草稿.md"
-  mcb --vault "$dst" audit
+  mcbtodo --vault "$dst" audit
 )
 ```
 
 **检查结果。** `--verify` 在临时区试恢复，核验 SQLite、历史决议、资源和工作文件，不安装可写根，输出源快照。`restore` 返回 `snapshot` 和 `head`。根和业务 ID 保留，恢复在原历史后追加一次决定，开启新世代。无变化请求也有原始回执，可用 `workspace receipt` 核对。旧请求不可重交，旧订阅需从新基线开始，旧计划重新预览。工作文件仍是草稿，不会修改任务或执行脚本。[备份清单与设备边界](storage-and-sync.md#工作区备份的范围)列出收录和排除项。
 
-**实际接管。** 保留源机只读副本，确保原写入服务已停且不会随登录重新启动。新世代只能使旧请求在目标端失效，无法隔离另一台仍在运行的机器。核对备份时间之后的新增事实和外部效果，禁止旧端与新端同时工作。在新机运行 `mcbtodo serve --vault 目标根`，客户端选择同一路径。用 `mcb --vault 目标根 session list` 和 `mcb --vault 目标根 grants` 核对旧会话已关闭、旧授权已撤销，按需[重新签发](scope-shell.md)。完成一项新工作后停服，再备份并试恢复一次。
+**实际接管。** 保留源机只读副本，确保原写入服务已停且不会随登录重新启动。新世代只能使旧请求在目标端失效，无法隔离另一台仍在运行的机器。核对备份时间之后的新增事实和外部效果，禁止旧端与新端同时工作。在新机运行 `mcbtodo serve --vault 目标根`，客户端选择同一路径。用 `mcbtodo --vault 目标根 session list` 和 `mcbtodo --vault 目标根 grants` 核对旧会话已关闭、旧授权已撤销，按需[重新签发](scope-shell.md)。完成一项新工作后停服，再备份并试恢复一次。
 
 **中断后。** 备份和恢复先写同级私有暂存区，再一次发布目录。目标不存在时可以原路径重试。若输出断开、同步报错或目标已出现，先对备份执行 `backup --verify`，或对恢复的根核对 `workspace head`、`audit` 和已知回执。禁止覆盖已有目标。保留原件，核实进程退出和正式副本有效后再处理遗留的 `.mcb-transfer-*` 目录。运行中 WAL 故障见[提交与重启](workspace-commit.md#怎样判断是否丢失提交)。
 
@@ -92,11 +93,11 @@ mcb upgrade "$src" "$dst" &&
 ```sh
 umask 077
 trial=$(mktemp -d "$HOME/mcb-check.XXXXXXXX")
-mcb backup "$trial/backup"
-mcb backup --verify "$trial/backup"
-mcb restore "$trial/backup" "$trial/restored"
-HOME="$trial/restored" mcb validate
-HOME="$trial/restored" mcb doctor
+mcbtodo backup "$trial/backup"
+mcbtodo backup --verify "$trial/backup"
+mcbtodo restore "$trial/backup" "$trial/restored"
+HOME="$trial/restored" mcbtodo validate
+HOME="$trial/restored" mcbtodo doctor
 ```
 
 `--verify` 在系统临时目录执行完整恢复后清理，需要能容纳一份工作区。它检查文件清单、内容和导入流程，无法验证备份来源、桌面环境或远端服务。请保护整个备份目录，里面有原文、历史、脚本和配置，未加密。跨机复制后再核验一次。切勿把备份的 `data/` 当作 HOME 直接启动。
@@ -105,9 +106,9 @@ HOME="$trial/restored" mcb doctor
 
 ### 恢复后核对什么
 
-1. 查看 [迁移范围](storage-and-sync.md#工作区备份的范围)。`doctor` 应提示自动化暂停。Linux 上在独立终端用恢复后的 HOME 启动新版 `mcbtodo serve`，其他终端也使用同一 HOME。检查 `mcb today`、`mcb plan list`、`mcb workflow runs` 和 `mcb workflow revisions`。日常操作可用，重新查看计划才能获取新的确认凭据。
-2. 核实旧机器已停止执行。按已知调度 ID 用 `mcb workflow schedule inspect ID` 核对错过的运行和触发条件。需要时停用规则、取消排队的运行，查清结果未知的外部操作。启动自动化后，积压的事件和到期工作可能立即执行。检查 `worker_slots`、时区和端点。需要脚本时按[工作流说明](workflows.md)逐项重新授权。按[提供方设置](agent-adapter.md)审阅旧配置后再配置本机。
-3. 确认接管时，停止恢复副本的 Daemon，在该 HOME 内运行 `mcb resume-automation --confirm`，再启动服务。做演练可以一直保持暂停。旧版 Daemon 不识别暂停标记，请勿用它启动恢复后的目录。
+1. 查看 [迁移范围](storage-and-sync.md#工作区备份的范围)。`doctor` 应提示自动化暂停。Linux 上在独立终端用恢复后的 HOME 启动新版 `mcbtodo serve`，其他终端也使用同一 HOME。检查 `mcbtodo today`、`mcbtodo plan list`、`mcbtodo workflow runs` 和 `mcbtodo workflow revisions`。日常操作可用，重新查看计划才能获取新的确认凭据。
+2. 核实旧机器已停止执行。按已知调度 ID 用 `mcbtodo workflow schedule inspect ID` 核对错过的运行和触发条件。需要时停用规则、取消排队的运行，查清结果未知的外部操作。启动自动化后，积压的事件和到期工作可能立即执行。检查 `worker_slots`、时区和端点。需要脚本时按[工作流说明](workflows.md)逐项重新授权。按[提供方设置](agent-adapter.md)审阅旧配置后再配置本机。
+3. 确认接管时，停止恢复副本的 Daemon，在该 HOME 内运行 `mcbtodo resume-automation --confirm`，再启动服务。做演练可以一直保持暂停。旧版 Daemon 不识别暂停标记，请勿用它启动恢复后的目录。
 
 ### 中断和失败
 
@@ -123,9 +124,9 @@ HOME="$trial/restored" mcb doctor
 scratch=$(mktemp -d)
 vault="$scratch/vault"
 cp -R tests/fixtures/vault "$vault"
-mcb --vault "$vault" --timezone Asia/Shanghai vault coverage --json
-mcb --vault "$vault" --timezone Asia/Shanghai vault work-item migration-preview --json
-mcb --vault "$vault" --timezone Asia/Shanghai vault work-item migration-rehearsal --json
+mcbtodo --vault "$vault" --timezone Asia/Shanghai vault coverage --json
+mcbtodo --vault "$vault" --timezone Asia/Shanghai vault work-item migration-preview --json
+mcbtodo --vault "$vault" --timezone Asia/Shanghai vault work-item migration-rehearsal --json
 ```
 
 | 命令 | 看哪里 | 何时停下 |
@@ -142,15 +143,15 @@ mcb --vault "$vault" --timezone Asia/Shanghai vault work-item migration-rehearsa
 
 ```sh
 vault="$trial/restored/.mcbtodo/vault"
-mcb --vault "$vault" --timezone Asia/Shanghai vault work-item reviewed-migration-preview --json > "$trial/reviewed.json"
+mcbtodo --vault "$vault" --timezone Asia/Shanghai vault work-item reviewed-migration-preview --json > "$trial/reviewed.json"
 ```
 
 按 UUID 核对源路径、修订、正文、目标字段和引用。`previewable` 只说明单项可预览。即使有 `blocked`，生成报告也可以返回 0。此处生成的 `reviewed.json` 才能交给 `migration-apply`。把占位符替换为审核过的编号，多项就重复传入 `--id`。
 
 ```sh
-mcb --vault "$vault" --timezone Asia/Shanghai vault work-item migration-apply \
+mcbtodo --vault "$vault" --timezone Asia/Shanghai vault work-item migration-apply \
   --plan "$trial/reviewed.json" --id WORK_ITEM_UUID
-mcb --vault "$vault" --timezone Asia/Shanghai validate
+mcbtodo --vault "$vault" --timezone Asia/Shanghai validate
 ```
 
 写入前会在锁内重新核对。保存返回的事务 UUID 和库内 `.mcbtodo-work-item-migrations/`。发现版本变化时重新审阅，勿手改计划绕过校验。
@@ -160,11 +161,11 @@ mcb --vault "$vault" --timezone Asia/Shanghai validate
 保持停写，先保留现场。以下两条命令**二选一**。第一条续跑，第二条请求回到原文。已编辑目标或回退后引用无效时需要人工核对。
 
 ```sh
-mcb --vault "$vault" --timezone Asia/Shanghai vault work-item migration-recover --transaction TRANSACTION_UUID
+mcbtodo --vault "$vault" --timezone Asia/Shanghai vault work-item migration-recover --transaction TRANSACTION_UUID
 ```
 
 ```sh
-mcb --vault "$vault" --timezone Asia/Shanghai vault work-item migration-recover --transaction TRANSACTION_UUID --rollback
+mcbtodo --vault "$vault" --timezone Asia/Shanghai vault work-item migration-recover --transaction TRANSACTION_UUID --rollback
 ```
 
 恢复后重新运行 `validate` 和 `vault coverage --json`。核对完成再启动服务和外部同步。其他中断请按写入来源分流。

@@ -705,16 +705,18 @@ fn first_completion_refuses_a_different_but_valid_empty_event_database() -> Resu
     let journal = fs::read(root.join(PENDING))?;
     let good = fs::read(&database)?;
     let other_db = other.path().join(".mcbtodo-events.sqlite3");
-    // Legacy v3 files have no ledger. Reads must leave them untouched,
-    // and the first successful binding must persist through another open.
+    // Only explicit offline maintenance may assign an identity to early v3 files.
     rusqlite::Connection::open(&other_db)?.execute_batch("DROP TABLE completion_ledger")?;
     let unbound = fs::read(&other_db)?;
-    assert!(
-        CompletionJournal::open_for_recovery(other.path())?
-            .ledger_id()
-            .is_err()
-    );
+    assert!(CompletionJournal::open_for_recovery(other.path()).is_err());
+    assert!(CompletionJournal::open(other.path(), false).is_err());
+    let other_store = VaultStore::new(other.path(), UTC);
+    let preview = other_store.upgrade_completion_journal(false)?;
+    assert_eq!(preview.source_version, 3);
+    assert!(preview.requires_upgrade && !preview.applied);
     assert_eq!(unbound, fs::read(&other_db)?);
+    assert!(other_store.upgrade_completion_journal(true)?.applied);
+    assert!(!other_store.upgrade_completion_journal(true)?.applied);
     let binding = CompletionJournal::open(other.path(), false)?
         .unwrap()
         .bind_batch()?;
@@ -732,9 +734,7 @@ fn first_completion_refuses_a_different_but_valid_empty_event_database() -> Resu
     assert_ne!(bound, good);
     for replacement in [unbound, bound] {
         fs::write(&database, &replacement)?;
-        let replacement_db = CompletionJournal::open_for_recovery(root)?;
-        assert!(replacement_db.events()?.is_empty());
-        drop(replacement_db);
+        assert!(store.upgrade_completion_journal(true).is_err());
         assert!(store.recover_plan_receipt().is_err());
         assert_eq!(fs::read(&original)?, before);
         assert_eq!(fs::read(&database)?, replacement);

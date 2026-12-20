@@ -45,7 +45,7 @@ pub enum FailureCode {
     Authentication,
     #[error("workspace permission denied")]
     PermissionDenied,
-    #[error("workspace root or epoch changed")]
+    #[error("workspace root or epoch changed. Check the selected root and reconnect explicitly")]
     RootChanged,
     #[error("workspace facts changed")]
     Conflict,
@@ -180,7 +180,7 @@ pub enum Reply {
     Audit(Vec<Receipt>),
     Scopes(Vec<super::Scope>),
     Head(Cursor),
-    Show(Snapshot),
+    Show(PublicSnapshot),
     Receipt(Receipt),
     Review(Box<DailyReview>),
     Resource {
@@ -355,10 +355,39 @@ pub struct BoardUpdate {
     pub plans: Option<Vec<crate::planning::PlanSummary>>,
 }
 
+/// Both in-process clients and IPC readers see exactly the same session fields.
+pub type PublicSnapshot = Snapshot<SessionInfo>;
+
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Batch {
     pub cursor: Cursor,
-    pub changes: Vec<Change>,
+    pub changes: Vec<Change<SessionInfo>>,
+}
+
+impl Batch {
+    /// Project once on publication or on a cold journal read. The in-memory
+    /// history window is public too. Only durable facts need the verifier.
+    pub fn from_changes(cursor: Cursor, changes: Vec<Change>) -> Self {
+        let changes = changes
+            .into_iter()
+            .map(|change| match change {
+                Change::Session(s) => Change::Session(s.info()),
+                Change::Restored { from } => Change::Restored { from },
+                Change::User(v) => Change::User(v),
+                Change::Grant(v) => Change::Grant(v),
+                Change::Proposal(v) => Change::Proposal(v),
+                Change::Scope(v) => Change::Scope(v),
+                Change::Item(v) => Change::Item(v),
+                Change::RemovedItem(v) => Change::RemovedItem(v),
+                Change::Resource(v) => Change::Resource(v),
+                Change::Relation(v) => Change::Relation(v),
+                Change::RemovedRelation(v) => Change::RemovedRelation(v),
+                Change::Membership { member, present } => Change::Membership { member, present },
+                Change::Event(v) => Change::Event(v),
+            })
+            .collect();
+        Self { cursor, changes }
+    }
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]

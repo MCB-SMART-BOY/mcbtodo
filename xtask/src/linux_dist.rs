@@ -175,7 +175,6 @@ tar -xzf "%{{SOURCE0}}" -C "%{{buildroot}}" --strip-components=1
 
 %files
 %defattr(-,root,root,-)
-/usr/bin/mcb
 /usr/bin/mcbtodo
 /usr/bin/mcbtodo-gui
 /usr/lib/systemd/user/mcbtodo-daemon.service

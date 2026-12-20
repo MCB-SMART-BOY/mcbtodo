@@ -14,8 +14,10 @@ use mcbtodo_domain::{
     Id,
     planning::PlanRequest,
     workspace::{
-        Change, Cursor, Receipt, Request, Resource, Scope, Snapshot, WorkItem,
-        service::{BoardUpdate, Command, DailyReview, Page, Query, Reply, Status, View},
+        Cursor, Receipt, Request, Resource, Scope, WorkItem,
+        service::{
+            BoardUpdate, Command, DailyReview, Page, PublicSnapshot, Query, Reply, Status, View,
+        },
     },
 };
 use mcbtodo_platform::WorkspacePaths;
@@ -240,15 +242,11 @@ impl Workspace {
         Ok(cursor)
     }
 
-    /// Retain the existing JSON shape while withholding ticket verifiers.
-    pub fn show(&mut self) -> Result<Snapshot> {
-        let Reply::Show(mut snapshot) = self.call(Command::Show)? else {
+    pub fn show(&mut self) -> Result<PublicSnapshot> {
+        let Reply::Show(snapshot) = self.call(Command::Show)? else {
             bail!("expected workspace snapshot")
         };
         self.check_cursor(&snapshot.cursor)?;
-        for session in &mut snapshot.sessions {
-            session.verifier = String::new();
-        }
         Ok(snapshot)
     }
 
@@ -268,7 +266,7 @@ impl Workspace {
     }
 
     pub fn changes(&mut self, base: Cursor, limit: usize) -> Result<Page> {
-        let Reply::Changes(mut page) = self.call(Command::Changes {
+        let Reply::Changes(page) = self.call(Command::Changes {
             base: base.clone(),
             limit,
         })?
@@ -277,15 +275,6 @@ impl Workspace {
         };
         self.check_cursor(&page.head)?;
         crate::changes::validate_page(&base, limit, &page)?;
-        // An old open or close event can contain a verifier even if the
-        // current session has been closed or removed from the workspace.
-        for batch in &mut page.batches {
-            for change in &mut batch.changes {
-                if let Change::Session(session) = change {
-                    session.verifier = String::new();
-                }
-            }
-        }
         Ok(page)
     }
 

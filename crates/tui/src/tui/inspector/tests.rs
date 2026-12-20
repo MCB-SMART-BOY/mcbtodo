@@ -56,7 +56,8 @@ fn why_uses_remapped_keys_and_discards_an_invalidated_reply() -> Result<()> {
     paths.initialize()?;
     std::fs::write(
         paths.keymap_path(),
-        "[keys]\nmove_right = 'L'\nreload = 'R'\n",
+        "[keys.normal]\n'L' = 'navigation.right'\n'R' = 'workspace.reload'\n\
+            [keys.normal.workflow]\n'l' = 'navigation.right'\n",
     )?;
     let mut state = State::new("2026-11-25".parse()?);
     state.keymap = Keymap::load_config(&paths)?;
@@ -85,6 +86,58 @@ fn why_uses_remapped_keys_and_discards_an_invalidated_reply() -> Result<()> {
     assert!(tx.send(Err(anyhow::anyhow!("stale reply"))).is_err());
     assert!(panel.poll(&vault, &paths));
     assert!(matches!(panel.page, Page::Ready(_)));
+    Ok(())
+}
+
+#[test]
+fn inspector_keeps_follow_and_schedule_keys_but_accepts_navigation_suffixes() -> Result<()> {
+    use crate::tui::daily::{Kind, Step};
+    let vault = fixture();
+    let home = tempfile::tempdir()?;
+    let paths = WorkspacePaths::from_home(home.path().to_owned());
+    let mut state = State::new("2026-11-25".parse()?);
+    state.switch(View::Graph, &vault);
+    state.row = 1;
+    state.workspace_zone = Some(chrono_tz::UTC);
+    state.keymap = Keymap::from_test_config(
+        "[keys.normal.graph]\ns = 'navigation.down'\nEnter = 'navigation.up'\nHome = 'navigation.left'\nEnd = 'navigation.right'\n",
+    );
+    let press = |state: &mut State, code| inspect(state, &vault, &paths, code);
+    for ch in ":why".chars() {
+        press(&mut state, KeyCode::Char(ch));
+    }
+    press(&mut state, KeyCode::Enter);
+    press(&mut state, KeyCode::Right);
+    let frame = screen(&state, &vault, 108, 13);
+    assert!(
+        frame.contains("←→ side  ↓↑ select  Enter follow  s schedule row"),
+        "{frame}"
+    );
+    assert_eq!(
+        state.handle(KeyCode::Char('s').into(), &vault),
+        Action::Daily(Step::Open(Kind::Schedule, String::new()))
+    );
+    for key in [KeyCode::Home, KeyCode::End] {
+        press(&mut state, key);
+        assert!(matches!(&state.overlay, Overlay::Inspect(panel) if panel.outgoing));
+    }
+    state.keymap = Keymap::from_test_config(
+        "[keys.normal.graph]\n'z s' = 'navigation.left'\n'z Enter' = 'navigation.right'\n's R' = 'workspace.reload'\nEnter = 'navigation.down'\n",
+    );
+    assert!(!screen(&state, &vault, 108, 13).contains("s R refresh"));
+    assert_eq!(
+        state.handle(KeyCode::Char('s').into(), &vault),
+        Action::Daily(Step::Open(Kind::Schedule, String::new()))
+    );
+    for (suffix, outgoing) in [(KeyCode::Char('s'), false), (KeyCode::Enter, true)] {
+        press(&mut state, KeyCode::Char('z'));
+        press(&mut state, suffix);
+        assert!(
+            matches!(&state.overlay, Overlay::Inspect(panel) if panel.outgoing == outgoing && panel.history.is_empty())
+        );
+    }
+    press(&mut state, KeyCode::Enter);
+    assert!(matches!(&state.overlay, Overlay::Inspect(panel) if panel.history.len() == 1));
     Ok(())
 }
 

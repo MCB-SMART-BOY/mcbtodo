@@ -5,14 +5,14 @@ use std::collections::BTreeMap;
 use anyhow::{Context, Result, bail};
 use crossterm::event::KeyCode;
 
-use super::{Action, Keymap, MAIN_BINDINGS, VIEW_BINDINGS};
+use super::Keymap;
 use crate::tui::{
     View,
     registry::{CommandContext, CommandId, ContextKind, EntryPoint, Mode},
 };
 
 pub(in crate::tui) type Sequence = Vec<KeyCode>;
-type Map = Vec<(Sequence, CommandId)>;
+pub(super) type Map = Vec<(Sequence, CommandId)>;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub(in crate::tui) enum KeyScope {
@@ -28,32 +28,44 @@ pub(in crate::tui) enum KeyScope {
     SavedViews,
 }
 
-const SCOPES: &[KeyScope] = &[
-    KeyScope::View(View::Month),
-    KeyScope::View(View::Week),
-    KeyScope::View(View::Day),
-    KeyScope::View(View::Agenda),
-    KeyScope::View(View::Outline),
-    KeyScope::View(View::Graph),
-    KeyScope::View(View::Timeline),
-    KeyScope::View(View::Workflow),
-    KeyScope::View(View::Inbox),
-    KeyScope::View(View::Tasks),
-    KeyScope::View(View::Projects),
-    KeyScope::Space,
-    KeyScope::Views,
-    KeyScope::Create,
-    KeyScope::Time,
-    KeyScope::ProposalList,
-    KeyScope::ProposalDetail,
-    KeyScope::WorkQuery,
-    KeyScope::SavedViews,
-];
-
 impl KeyScope {
+    pub(in crate::tui) fn supports(self, mode: Mode) -> bool {
+        match mode {
+            Mode::Normal => true,
+            Mode::Select => match self {
+                Self::View(view) => view.uses_dates() || view == View::Graph,
+                Self::Main | Self::Space | Self::Views | Self::Create | Self::Time => true,
+                Self::ProposalList | Self::ProposalDetail | Self::WorkQuery | Self::SavedViews => {
+                    false
+                }
+            },
+            Mode::Insert | Mode::Command => false,
+        }
+    }
+
+    pub(in crate::tui) fn for_mode(mode: Mode) -> impl Iterator<Item = Self> {
+        std::iter::once(Self::Main)
+            .chain(View::ALL.into_iter().map(Self::View))
+            .chain([
+                Self::Space,
+                Self::Views,
+                Self::Create,
+                Self::Time,
+                Self::ProposalList,
+                Self::ProposalDetail,
+                Self::WorkQuery,
+                Self::SavedViews,
+            ])
+            .filter(move |scope| scope.supports(mode))
+    }
+
     pub(in crate::tui) fn from_context(context: &CommandContext) -> Option<Self> {
-        Some(match context.context {
-            ContextKind::Main => Self::View(context.view),
+        Self::from_kind(context.context, context.view)
+    }
+
+    pub(in crate::tui) fn from_kind(context: ContextKind, view: View) -> Option<Self> {
+        Some(match context {
+            ContextKind::Main => Self::View(view),
             ContextKind::SpaceMenu => Self::Space,
             ContextKind::ViewsMenu => Self::Views,
             ContextKind::CreateMenu => Self::Create,
@@ -80,7 +92,7 @@ impl KeyScope {
         })
     }
 
-    fn name(self) -> &'static str {
+    pub(in crate::tui) fn name(self) -> &'static str {
         match self {
             Self::Main => "main",
             Self::View(view) => view.saved_name(),
@@ -114,6 +126,14 @@ impl KeyScope {
             Self::Space | Self::Views | Self::Create | Self::Time => EntryPoint::SpaceMenu,
             _ => EntryPoint::Shortcut,
         }
+    }
+
+    pub(in crate::tui) fn permits(self, mode: Mode, id: CommandId) -> bool {
+        let descriptor = id.descriptor();
+        self.supports(mode)
+            && descriptor.contexts.contains(self.context())
+            && descriptor.entry_points.contains(self.entry_point())
+            && descriptor.modes.contains(mode)
     }
 
     fn reserved(self, code: KeyCode) -> bool {
@@ -155,55 +175,28 @@ impl KeyScope {
     }
 }
 
-fn main_id(action: Action) -> CommandId {
-    use CommandId as Id;
-    match action {
-        Action::Quit => Id::Quit,
-        Action::Reload => Id::Reload,
-        Action::Edit => Id::Edit,
-        Action::MoveLeft => Id::Left,
-        Action::MoveRight => Id::Right,
-        Action::MoveUp => Id::Up,
-        Action::MoveDown => Id::Down,
-        Action::Select => Id::Select,
-        Action::Space => Id::MainMenu,
-        Action::Command => Id::Prompt,
-        Action::Picker => Id::Picker,
-        Action::Help => Id::Help,
-        Action::ViewMonth => Id::ViewMonth,
-        Action::ViewWeek => Id::ViewWeek,
-        Action::ViewDay => Id::ViewDay,
-        Action::ViewAgenda => Id::ViewAgenda,
-        Action::ViewOutline => Id::ViewOutline,
-        Action::ViewGraph => Id::ViewGraph,
-        Action::ViewTimeline => Id::ViewTimeline,
-        Action::ViewWorkflow => Id::ViewWorkflow,
-    }
-}
-
-fn defaults(keys: &Keymap, scope: KeyScope, keep_aliases: bool) -> Map {
+fn defaults(scope: KeyScope) -> Map {
     use CommandId as Id;
     use KeyCode::{BackTab, Char, Enter, Tab};
-    let configured = |bindings: &[super::Binding]| {
-        let mut map: Map = bindings
-            .iter()
-            .map(|&(action, _, _)| (vec![Char(keys.keys[&action])], main_id(action)))
-            .collect();
-        if keep_aliases {
-            for &(action, original, _) in bindings {
-                let key = Char(original);
-                if !map.iter().any(|(sequence, _)| sequence == &[key]) {
-                    map.push((vec![key], main_id(action)));
-                }
-            }
-        }
-        map
+    let collect = |pairs: &[(KeyCode, Id)]| -> Map {
+        pairs.iter().map(|&(key, id)| (vec![key], id)).collect()
     };
-    let collect =
-        |pairs: &[(KeyCode, Id)]| pairs.iter().map(|&(key, id)| (vec![key], id)).collect();
     match scope {
         KeyScope::Main | KeyScope::View(_) => {
-            let mut map = configured(MAIN_BINDINGS);
+            let mut map = collect(&[
+                (Char('q'), Id::Quit),
+                (Char('r'), Id::Reload),
+                (Char('e'), Id::Edit),
+                (Char('h'), Id::Left),
+                (Char('l'), Id::Right),
+                (Char('k'), Id::Up),
+                (Char('j'), Id::Down),
+                (Char('v'), Id::Select),
+                (Char(' '), Id::MainMenu),
+                (Char(':'), Id::Prompt),
+                (Char('/'), Id::Picker),
+                (Char('?'), Id::Help),
+            ]);
             let extra: &[(KeyCode, Id)] = match scope {
                 KeyScope::View(View::Graph) => &[(Enter, Id::Why)],
                 KeyScope::View(View::Outline) => &[(Char('c'), Id::WorkComplete)],
@@ -235,56 +228,38 @@ fn defaults(keys: &Keymap, scope: KeyScope, keep_aliases: bool) -> Map {
                 ],
                 _ => &[],
             };
-            for &(key, id) in extra {
-                if !map.iter().any(|(keys, _)| keys == &[key]) {
-                    map.push((vec![key], id));
-                }
-            }
+            map.extend(collect(extra));
             map
         }
-        KeyScope::Space => {
-            let mut map: Map = collect(&[(Enter, Id::Settings)]);
-            for (key, id) in [
-                ('c', Id::MenuCreate),
-                ('n', Id::DailyAdd),
-                ('w', Id::Workbench),
-                ('p', Id::Plans),
-                ('b', Id::DailyReview),
-                ('i', Id::DailyCapture),
-                ('x', Id::DailyDone),
-                ('d', Id::Deadline),
-                ('u', Id::MenuViews),
-                ('t', Id::MenuTime),
-                ('a', Id::ProposalOpen),
-                ('r', Id::Reload),
-                ('?', Id::Help),
-            ] {
-                if let Some(mapped) = keys.resolves_in_space(key) {
-                    map.push((vec![Char(mapped)], id));
-                }
-                // Legacy normalization also passed through a vacated canonical key.
-                if keep_aliases
-                    && keys.canonical_char(key, false).is_none()
-                    && !map.iter().any(|(sequence, _)| sequence == &[Char(key)])
-                {
-                    map.push((vec![Char(key)], id));
-                }
-            }
-            map
-        }
-        KeyScope::Views => {
-            let mut map = configured(VIEW_BINDINGS);
-            for (key, id) in [
-                ('i', Id::ViewInbox),
-                ('s', Id::ViewTasks),
-                ('p', Id::ViewProjects),
-            ] {
-                if !map.iter().any(|(sequence, _)| sequence == &[Char(key)]) {
-                    map.push((vec![Char(key)], id));
-                }
-            }
-            map
-        }
+        KeyScope::Space => collect(&[
+            (Enter, Id::Settings),
+            (Char('c'), Id::MenuCreate),
+            (Char('n'), Id::DailyAdd),
+            (Char('w'), Id::Workbench),
+            (Char('p'), Id::Plans),
+            (Char('b'), Id::DailyReview),
+            (Char('i'), Id::DailyCapture),
+            (Char('x'), Id::DailyDone),
+            (Char('d'), Id::Deadline),
+            (Char('u'), Id::MenuViews),
+            (Char('t'), Id::MenuTime),
+            (Char('a'), Id::ProposalOpen),
+            (Char('r'), Id::Reload),
+            (Char('?'), Id::Help),
+        ]),
+        KeyScope::Views => collect(&[
+            (Char('m'), Id::ViewMonth),
+            (Char('w'), Id::ViewWeek),
+            (Char('d'), Id::ViewDay),
+            (Char('a'), Id::ViewAgenda),
+            (Char('l'), Id::ViewOutline),
+            (Char('g'), Id::ViewGraph),
+            (Char('t'), Id::ViewTimeline),
+            (Char('f'), Id::ViewWorkflow),
+            (Char('i'), Id::ViewInbox),
+            (Char('s'), Id::ViewTasks),
+            (Char('p'), Id::ViewProjects),
+        ]),
         KeyScope::Create => collect(&[
             (Char('p'), Id::CreateProject),
             (Char('t'), Id::CreateTask),
@@ -315,24 +290,32 @@ fn defaults(keys: &Keymap, scope: KeyScope, keep_aliases: bool) -> Map {
     }
 }
 
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub(super) struct Bindings(BTreeMap<(Mode, KeyScope), Map>);
+/// Only explicit overrides belong on disk. Defaults and inheritance are
+/// resolved for each view, including the preview in Keyboard settings.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub(in crate::tui) struct Bindings(BTreeMap<(Mode, KeyScope), Map>);
 
 impl Bindings {
-    pub(super) fn parse(keys: &Keymap, tables: BTreeMap<String, toml::Value>) -> Result<Self> {
+    pub(super) fn parse(tables: BTreeMap<String, toml::Value>) -> Result<Self> {
         let mut layers = BTreeMap::<(Mode, KeyScope), Map>::new();
         for (name, table) in tables {
+            let table = table.as_table().with_context(|| format!(
+                "Invalid keymap: keys.{name} must be in a mode table. Use [keys.normal] with Q = 'app.quit' (see docs/settings.md)"
+            ))?;
             let mode = match name.as_str() {
                 "normal" => Mode::Normal,
                 "select" => Mode::Select,
                 "insert" | "command" => bail!("keys.{name} is owned by the text input component"),
                 _ => bail!("Unknown keymap mode {name:?}"),
             };
-            for (stroke, target) in table.as_table().expect("table") {
+            for (stroke, target) in table {
                 if let Some(bindings) = target.as_table() {
                     let scope = KeyScope::named(stroke).with_context(|| {
                         format!("Unknown keymap context {stroke:?} in keys.{name}")
                     })?;
+                    if !scope.supports(mode) {
+                        bail!("keys.{name}.{stroke} is unreachable in {mode:?} mode");
+                    }
                     for (sequence, id) in bindings {
                         insert(&mut layers, mode, scope, sequence, id)
                             .with_context(|| format!("keys.{name}.{stroke}.{sequence}"))?;
@@ -343,25 +326,92 @@ impl Bindings {
                 }
             }
         }
-        let mut effective = BTreeMap::new();
-        for &scope in SCOPES {
-            let mut normal = defaults(keys, scope, false);
-            let is_view = matches!(scope, KeyScope::View(_));
-            if is_view {
-                merge(&mut normal, layers.get(&(Mode::Normal, KeyScope::Main)));
-            }
-            merge(&mut normal, layers.get(&(Mode::Normal, scope)));
-            validate(&normal, Mode::Normal, scope)?;
-            let mut select = normal.clone();
-            if is_view {
-                merge(&mut select, layers.get(&(Mode::Select, KeyScope::Main)));
-            }
-            merge(&mut select, layers.get(&(Mode::Select, scope)));
-            validate(&select, Mode::Select, scope)?;
-            effective.insert((Mode::Normal, scope), normal);
-            effective.insert((Mode::Select, scope), select);
+        for layer in layers.values_mut() {
+            layer.sort_by_key(|(_, id)| *id);
         }
-        Ok(Self(effective))
+        Ok(Self(layers))
+    }
+
+    pub(super) fn tables(&self) -> BTreeMap<String, toml::Value> {
+        use toml::Value;
+        let mut tables = BTreeMap::new();
+        for (&(mode, scope), layer) in &self.0 {
+            let name = match mode {
+                Mode::Normal => "normal",
+                Mode::Select => "select",
+                _ => unreachable!("only editable modes have bindings"),
+            };
+            let table = || Value::Table(Default::default());
+            let group = tables
+                .entry(name.to_owned())
+                .or_insert_with(table)
+                .as_table_mut()
+                .unwrap();
+            let bindings = if scope == KeyScope::Main {
+                group
+            } else {
+                group
+                    .entry(scope.name())
+                    .or_insert_with(table)
+                    .as_table_mut()
+                    .unwrap()
+            };
+            for (sequence, id) in layer {
+                bindings.insert(
+                    sequence_label(sequence),
+                    Value::String(id.descriptor().stable_id.into()),
+                );
+            }
+        }
+        tables
+    }
+
+    pub(in crate::tui) fn set(
+        &mut self,
+        mode: Mode,
+        scope: KeyScope,
+        id: CommandId,
+        sequence: Option<Sequence>,
+    ) {
+        let layer = self.0.entry((mode, scope)).or_default();
+        layer.retain(|(_, current)| *current != id);
+        if let Some(keys) = sequence {
+            layer.push((keys, id));
+            layer.sort_by_key(|(_, id)| *id);
+        }
+        if layer.is_empty() {
+            self.0.remove(&(mode, scope));
+        }
+    }
+
+    pub(in crate::tui) fn preview(&self, mode: Mode, scope: KeyScope) -> Map {
+        let mut map = defaults(scope);
+        for current in [Mode::Normal, Mode::Select] {
+            if matches!(scope, KeyScope::View(_)) {
+                merge(&mut map, self.0.get(&(current, KeyScope::Main)));
+            }
+            merge(&mut map, self.0.get(&(current, scope)));
+            if current == mode {
+                break;
+            }
+        }
+        map
+    }
+
+    pub(in crate::tui) fn compile(self, palette: bool) -> Result<Keymap> {
+        let mut effective = BTreeMap::new();
+        for mode in [Mode::Normal, Mode::Select] {
+            for scope in KeyScope::for_mode(mode) {
+                let map = self.preview(mode, scope);
+                validate(&map, mode, scope)?;
+                effective.insert((mode, scope), map);
+            }
+        }
+        Ok(Keymap {
+            bindings: self,
+            effective,
+            palette,
+        })
     }
 }
 
@@ -375,20 +425,10 @@ fn insert(
     let name = target.as_str().context("Expected a command ID string")?;
     let id =
         CommandId::from_stable_id(name).with_context(|| format!("Unknown command {name:?}"))?;
-    let descriptor = id.descriptor();
-    if !descriptor.contexts.contains(scope.context())
-        || !descriptor.entry_points.contains(scope.entry_point())
-        || !descriptor.modes.contains(mode)
-    {
+    if !scope.permits(mode, id) {
         bail!("{name} is unavailable in {mode:?}/{}", scope.name());
     }
-    let sequence = spec
-        .split_whitespace()
-        .map(parse_key)
-        .collect::<Result<Vec<_>>>()?;
-    if !(1..=8).contains(&sequence.len()) {
-        bail!("Use one to eight whitespace-separated strokes (write Space for a space)");
-    }
+    let sequence = parse_sequence(spec)?;
     let layer = layers.entry((mode, scope)).or_default();
     if layer
         .iter()
@@ -400,6 +440,17 @@ fn insert(
     Ok(())
 }
 
+pub(in crate::tui) fn parse_sequence(spec: &str) -> Result<Sequence> {
+    let sequence = spec
+        .split_whitespace()
+        .map(parse_key)
+        .collect::<Result<Vec<_>>>()?;
+    if !(1..=8).contains(&sequence.len()) {
+        bail!("Use one to eight whitespace-separated strokes (write Space for a space)");
+    }
+    Ok(sequence)
+}
+
 fn parse_key(token: &str) -> Result<KeyCode> {
     use KeyCode::*;
     Ok(match token.to_ascii_lowercase().as_str() {
@@ -407,6 +458,7 @@ fn parse_key(token: &str) -> Result<KeyCode> {
         "enter" => Enter,
         "esc" | "escape" => Esc,
         "tab" => Tab,
+        "backtab" => BackTab,
         "up" => Up,
         "down" => Down,
         "left" => Left,
@@ -458,6 +510,15 @@ fn validate(map: &Map, mode: Mode, scope: KeyScope) -> Result<()> {
             );
         }
         for (other, second_id) in &map[index + 1..] {
+            if sequence == other {
+                bail!(
+                    "{} assigned to {} and {} in {mode:?}/{}",
+                    sequence_label(sequence),
+                    id.descriptor().stable_id,
+                    second_id.descriptor().stable_id,
+                    scope.name()
+                );
+            }
             if sequence.starts_with(other) || other.starts_with(sequence) {
                 bail!(
                     "Keymap prefix conflict in {mode:?}/{}: {} ({}) and {} ({})",
@@ -480,43 +541,47 @@ pub(in crate::tui) enum Resolution {
 }
 
 impl Keymap {
-    fn with_bindings<T>(&self, mode: Mode, scope: KeyScope, visit: impl FnOnce(&Map) -> T) -> T {
-        if let Some(modal) = &self.modal {
-            if let Some(map) = modal.0.get(&(mode, scope)) {
-                return visit(map);
-            }
-            return visit(&Vec::new());
-        }
-        visit(&defaults(self, scope, true))
-    }
-
     pub(in crate::tui) fn resolve(
         &self,
         mode: Mode,
         scope: KeyScope,
         input: &[KeyCode],
     ) -> Resolution {
-        self.with_bindings(mode, scope, |map| {
-            if let Some((_, id)) = map.iter().find(|(sequence, _)| sequence == input) {
-                return Resolution::Match(*id);
-            }
-            let next = map
-                .iter()
-                .filter(|(sequence, _)| sequence.starts_with(input))
-                .map(|(sequence, id)| {
-                    format!(
-                        "{} {}",
-                        sequence_label(&sequence[input.len()..]),
-                        id.descriptor().short_label
-                    )
-                })
-                .collect::<Vec<_>>();
-            if next.is_empty() {
-                Resolution::Miss
-            } else {
-                Resolution::Pending(next)
-            }
-        })
+        self.resolve_where(mode, scope, input, |_| true)
+    }
+
+    pub(in crate::tui) fn resolve_where(
+        &self,
+        mode: Mode,
+        scope: KeyScope,
+        input: &[KeyCode],
+        allowed: impl Fn(CommandId) -> bool,
+    ) -> Resolution {
+        let Some(map) = self.effective.get(&(mode, scope)) else {
+            return Resolution::Miss;
+        };
+        if let Some((_, id)) = map
+            .iter()
+            .find(|(sequence, id)| sequence == input && allowed(*id))
+        {
+            return Resolution::Match(*id);
+        }
+        let next = map
+            .iter()
+            .filter(|(sequence, id)| sequence.starts_with(input) && allowed(*id))
+            .map(|(sequence, id)| {
+                format!(
+                    "{} {}",
+                    sequence_label(&sequence[input.len()..]),
+                    id.descriptor().short_label
+                )
+            })
+            .collect::<Vec<_>>();
+        if next.is_empty() {
+            Resolution::Miss
+        } else {
+            Resolution::Pending(next)
+        }
     }
 
     pub(in crate::tui) fn command_label(
@@ -525,11 +590,20 @@ impl Keymap {
         scope: KeyScope,
         id: CommandId,
     ) -> Option<String> {
-        self.with_bindings(mode, scope, |map| {
-            map.iter()
-                .find(|(_, candidate)| *candidate == id)
-                .map(|(sequence, _)| sequence_label(sequence))
-        })
+        self.command_sequence(mode, scope, id).map(sequence_label)
+    }
+
+    pub(super) fn command_sequence(
+        &self,
+        mode: Mode,
+        scope: KeyScope,
+        id: CommandId,
+    ) -> Option<&[KeyCode]> {
+        self.effective
+            .get(&(mode, scope))?
+            .iter()
+            .find(|(_, candidate)| *candidate == id)
+            .map(|(sequence, _)| sequence.as_slice())
     }
 }
 

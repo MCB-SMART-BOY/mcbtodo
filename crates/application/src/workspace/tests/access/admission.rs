@@ -294,3 +294,26 @@ fn page_progress_stops_at_last_batch_and_foreign_epoch_is_refused() -> Result<()
     assert!(app.workspace.receipt(wrong.request_id)?.is_none());
     Ok(())
 }
+
+#[test]
+fn public_session_history_matches_across_the_memory_window_and_restart() -> Result<()> {
+    let (dir, mut app) = setup(8)?;
+    let base = app.workspace.head().clone();
+    let (actor, id) = user(&mut app, "member")?;
+    app.handle(Command::Admin(Admin::Close { id }))?;
+    let show = Command::Show;
+    let changes = Command::Changes { base, limit: 8 };
+    let snapshot = app.handle(show.clone())?;
+    let page = app.handle(changes.clone())?;
+    for reply in [&snapshot, &page] {
+        let wire = serde_json::to_string(reply)?;
+        assert!(!wire.contains("verifier"));
+        assert!(wire.contains(&actor.to_string()) && wire.contains(&id.to_string()));
+        assert_eq!(serde_json::from_str::<Reply>(&wire)?, *reply);
+    }
+    drop(app);
+    let mut cold = Resident::new(Workspace::open(dir.path())?, 8)?;
+    assert_eq!(cold.handle(show)?, snapshot);
+    assert_eq!(cold.handle(changes)?, page);
+    Ok(())
+}

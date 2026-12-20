@@ -6,7 +6,7 @@
 
 ## 数据放在哪里
 
-[单根 SQLite 工作区](workspace-root.md)可在空的默认路径或指定目录用 `mcb workspace init NAME` 建立，日常命令可连接[常驻服务](workspace-resident.md)。
+[单根 SQLite 工作区](workspace-root.md)可在空的默认路径或指定目录用 `mcbtodo workspace init NAME` 建立，日常命令可连接[常驻服务](workspace-resident.md)。
 
 | 单根中的位置 | 持有的事实 | 恢复边界 |
 | --- | --- | --- |
@@ -24,7 +24,7 @@
 | 位置 | 保存的事实 | 维护时注意 |
 | --- | --- | --- |
 | 默认 `~/.mcbtodo/vault/` 或显式外部 Vault | Markdown 正文与元数据、UUID、引用、时间、状态 | 写前检查原始字节的 SHA-256。同名文件或相同修改时间都不能取代修订 |
-| Vault 内 `.mcbtodo-events.sqlite3` | 完成意图、已提交事件、设备来源及投递信息 | 与原库一起保留，包括可能需要的回滚日志。不要手工改日志模式 |
+| Vault 内 `.mcbtodo-events.sqlite3` | 完成意图、已提交事件、设备来源及投递信息 | 与原库一起保留，包括可能需要的回滚日志。旧日志先[离线预览和升级](exchange.md#离线升级-markdown-完成日志)，不要手工改日志模式 |
 | Vault 内 `.mcbtodo-vault.json` | 显式初始化的库身份 | 本地使用可以缺省。只读导出要求存在该文件 |
 | `~/.mcbtodo/state/` | `focus.sqlite3`、`workflow.sqlite3`、`workflows/revisions/`、`proposals/` | 定时状态、运行记录、审批、授权与发布版本不能从 Markdown 推回 |
 | 同一状态目录的 `day-plans/` 与 `daily-undo/` | 日计划、发布核对记录与单项撤回依据 | 备份选取默认库下可验证的记录，恢复时按目标路径重新定位 |
@@ -40,7 +40,7 @@
 | 出现中断的操作 | 持久化决定和恢复办法 |
 | --- | --- |
 | 携带证据的专用单项完成 | [事件库](../crates/storage-sqlite/src/completion_journal.rs)登记意图，替换 Markdown 后确认事件。恢复对照修改前后的摘要，无法判定时保持冲突 |
-| 多文档计划、`done`、`done --stdin` | 共享[业务提交决议](vault-commit.md)。停止其他写入，在原库运行 `mcb vault recover-plan`。完成操作还核对事件库身份、顺序、游标与已提交后缀。详见[批量完成](done-batch.md) |
+| 多文档计划、`done`、`done --stdin` | 共享[业务提交决议](vault-commit.md)。停止其他写入，在原库运行 `mcbtodo vault recover-plan`。完成操作还核对事件库身份、顺序、游标与已提交后缀。详见[批量完成](done-batch.md) |
 | 日计划采纳或整批撤回 | [私有计划目录](../crates/vault/src/persistence/plan/day/catalogue.rs)记录正在发布的操作。先解决 Vault 未完成的发布，再按[计划指南](day-plans.md)核对计划状态。预览过期时重新审查 |
 | 原生 WorkItem 批改、移动 | [批次接口](../crates/vault/src/persistence/work_item_batch.rs)返回逐项状态。保留结果，重读已发布项后再决定余下操作。不要套用日计划的整批撤回语义 |
 | 旧文档迁移 | 使用本次迁移的事务 UUID 和 `migration-recover`，见下文。保留原件与暂存数据 |
@@ -59,7 +59,7 @@
 | 评估整库切换 | [`migration-preview --json`](../crates/vault/src/migration_preview.rs) 输出 `mcbtodo.work-item-migration-preview/v2` | 检查 `blocked`、`blockers`、周期模板、实例、历史目标和引用。用 `migration-rehearsal --json` 在隔离目录验证切换与回退 |
 | 审阅选定对象的真实转换 | [`reviewed-migration-preview --json`](../crates/vault/src/reviewed_migration_preview.rs) 输出 `mcbtodo.work-item-migration-preview/v1` | 保留完整报告和原始修订。实际转换会阻止无法保真的周期、未知字段和未解决的引用。报告版本与目标 `work-item/v2` 是两件事 |
 
-在停止写入的副本上先运行 `mcb --vault "$vault" vault coverage --json`，确认文件覆盖。需要设备状态时给演练传入同一次备份的 `--workspace-snapshot`，逐项核对未验证的存储。详见[Markdown 转换演练](vault-markdown.md)和[设备状态回归](../apps/mcbtodo/tests/workspace_rehearsal.rs)。
+在停止写入的副本上先运行 `mcbtodo --vault "$vault" vault coverage --json`，确认文件覆盖。需要设备状态时给演练传入同一次备份的 `--workspace-snapshot`，逐项核对未验证的存储。详见[Markdown 转换演练](vault-markdown.md)和[设备状态回归](../apps/mcbtodo/tests/workspace_rehearsal.rs)。
 
 <a name="explicit-workitem-migration"></a>
 
@@ -76,7 +76,7 @@
 
 ## 已发布工作流的加载检查
 
-[发布加载器](../crates/workflow/src/publication.rs)先验原始快照的 SHA-256，再检查编译语义与 Action 契约。当前实现用 `mcbtodo.workflow-revision/v1` 封装原始内建动作，用 `mcbtodo.workflow-revision/v2` 封装带显式版本的动作。快照标识、动作契约和[类型化 Workflow 接口](../crates/application/src/workflow_v2.rs)的演进分别判断。
+[发布加载器](../crates/workflow/src/publication.rs)先验原始快照的 SHA-256，再检查编译语义与 Action 契约。当前实现用 `mcbtodo.workflow-revision/v1` 封装原始内建动作，用 `mcbtodo.workflow-revision/v2` 封装带显式版本的动作。仅 `task.create` 和 `report.create` 可以省略版本，省略时固定为 1。混合图会记录所有动作的版本。相同输入再次发布要得到相同的摘要，已有的绑定和审批才能继续核对。独立的[只读类型化查询](../crates/application/src/workflow_v2.rs)提供 `work.query@1`，其版本号与快照格式分开。
 
 `task.create@2` 通过意图与回执核对单个逻辑创建操作。重启后新尝试须验证 Vault 中的证据，旧尝试不能继续推进运行。可从[历史运行夹具](../tests/fixtures/workflow-history/README.md)、[Action 契约](../tests/fixtures/workflow-action-registry/README.md)和[副作用回执](../tests/fixtures/workflow-effect-receipts/README.md)复查。
 
@@ -90,7 +90,7 @@
 
 ## 工作区备份的范围
 
-[备份演练](migration.md#先做一次可恢复的备份)要求停 Daemon，把结果恢复到新目录。`mcb backup` 按选中的工作区创建目录。`backup --verify` 和 `restore` 只接受一种受支持的清单，缺失、损坏、混入其他格式均拒绝。备份存放明文，目录与内容应由使用者私有。
+[备份演练](migration.md#先做一次可恢复的备份)要求停 Daemon，把结果恢复到新目录。`mcbtodo backup` 按选中的工作区创建目录。`backup --verify` 和 `restore` 只接受一种受支持的清单，缺失、损坏、混入其他格式均拒绝。备份存放明文，目录与内容应由使用者私有。
 
 ### 单根 SQLite 备份
 
@@ -125,7 +125,7 @@
 
 ## 手动导入完成事件
 
-[手动事件交换](exchange.md#手动交换完成事件)使用 `mcb vault completion-events --after 0 --logical` 生成[逻辑事件](../crates/application/src/completion_export.rs)。每页最多 64 项。用来源日志的最后处理序号续页。省略 `--logical` 的普通分页记录和省略 `--after` 的整表输出都不能直接交给导入命令。
+[手动事件交换](exchange.md#手动交换完成事件)使用 `mcbtodo vault completion-events --after 0 --logical` 生成[逻辑事件](../crates/application/src/completion_export.rs)。每页最多 64 项。用来源日志的最后处理序号续页。省略 `--logical` 的普通分页记录和省略 `--after` 的整表输出都不能直接交给导入命令。
 
 导入要求可信来源和目标库中完全对应的完成前文档。导入器逐行提交，保留原事件 UUID 和设备来源，在目标日志分配新序号。重复的相同事件可重试，内容不同的同 UUID 会拒绝。导入不会触发本地工作流。
 

@@ -810,7 +810,9 @@ fn workflow_confirmation_reviews_the_entire_snapshot_in_a_narrow_terminal() {
 fn workflow_confirmation_advertises_remapped_scrolling_in_short_monochrome() {
     let vault = fixture();
     let mut state = State::new("2026-11-25".parse().unwrap());
-    state.keymap = keymap::Keymap::from_test_config("[keys]\nmove_down = 'J'\nmove_up = 'K'\n");
+    state.keymap = keymap::Keymap::from_test_config(
+        "[keys.normal]\n'J' = 'navigation.down'\n'K' = 'navigation.up'\n",
+    );
     open(&mut state, &vault);
     let waiting = run(10, RunState::Waiting, 0);
     state.workflow.install_page(
@@ -858,7 +860,9 @@ fn workflow_confirmation_advertises_remapped_scrolling_in_short_monochrome() {
 fn workflow_confirmation_keeps_movement_safe_when_y_is_remapped() {
     let vault = fixture();
     let mut state = State::new("2026-11-25".parse().unwrap());
-    state.keymap = keymap::Keymap::from_test_config("[keys]\nmove_down = 'y'\nmove_up = 'K'\n");
+    state.keymap = keymap::Keymap::from_test_config(
+        "[keys.normal]\n'y' = 'navigation.down'\n'K' = 'navigation.up'\n",
+    );
     open(&mut state, &vault);
     let waiting = run(10, RunState::Waiting, 0);
     state.workflow.install_page(

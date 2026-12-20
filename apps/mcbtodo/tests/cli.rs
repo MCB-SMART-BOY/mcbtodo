@@ -305,6 +305,16 @@ fn reviewed_migration_rechecks_edits_replays_and_restores_the_batch() {
     let originals = sources.map(|path| fs::read(path).unwrap());
     let targets = [TASK, UNIT].map(|id| vault.join(format!("work-items/{id}.md")));
 
+    // The SDK must acquire the device lock before taking the Vault lock.
+    let paths = mcbtodo_platform::WorkspacePaths::from_home(home.path().to_owned());
+    let owner = paths.lock_daemon_state().unwrap();
+    let busy = apply(TASK, UNIT);
+    assert!(!busy.status.success());
+    assert!(String::from_utf8_lossy(&busy.stderr).contains("state lock"));
+    assert_eq!(fs::read(&task).unwrap(), originals[0]);
+    assert_eq!(fs::read(&unit).unwrap(), originals[1]);
+    drop(owner);
+
     // A late edit to the second item must not publish the first.
     let edited = [originals[1].as_slice(), b"\nNew note\n"].concat();
     fs::write(&unit, &edited).unwrap();
@@ -1150,6 +1160,62 @@ fn vault_commands_create_and_schedule_work_with_dependency_checks() {
     let calendar = output(query(vault, &["calendar", "--date", "2026-11-20"]));
     assert!(calendar.contains("block · free · CLI unit · 11-20 12:00 +08:00 → 11-20 14:00 +08:00"));
     output(query(vault, &["validate"]));
+}
+
+#[cfg(any(target_os = "linux", target_os = "android", target_vendor = "apple"))]
+#[test]
+fn upgrading_completions_is_explicit_and_preserves_logical_events() {
+    let home = tempfile::tempdir().unwrap();
+    let vault = home.path().join("vault");
+    copy_tree(&fixture(), &vault);
+    let run = |args: &[&str]| {
+        cli_in_home(home.path())
+            .args(["--timezone", "Asia/Shanghai", "--vault"])
+            .arg(&vault)
+            .arg("vault")
+            .args(args)
+            .output()
+            .unwrap()
+    };
+    output(run(&[
+        "complete",
+        "--unit",
+        "30000000-0000-4000-8000-000000000002",
+    ]));
+    let export = ["completion-events", "--after", "0", "--logical"];
+    let original = output(run(&export));
+    assert!(!original.is_empty());
+    let journal = vault.join(".mcbtodo-events.sqlite3");
+    rusqlite::Connection::open(&journal)
+        .unwrap()
+        .execute_batch(
+            "DROP INDEX completion_event_identity;
+             DROP INDEX completion_workflow_delivery;
+             ALTER TABLE work_unit_completions DROP COLUMN trigger_workflows;
+             PRAGMA user_version = 2;",
+        )
+        .unwrap();
+
+    let before = fs::read(&journal).unwrap();
+    let rejected = run(&export);
+    assert!(!rejected.status.success());
+    assert!(String::from_utf8_lossy(&rejected.stderr).contains("upgrade-completions"));
+    let report =
+        |args: &[&str]| serde_json::from_str::<serde_json::Value>(&output(run(args))).unwrap();
+    assert_eq!(
+        report(&["upgrade-completions"]),
+        serde_json::json!({"source_version": 2, "target_version": 3, "requires_upgrade": true, "applied": false}),
+    );
+    assert_eq!(fs::read(&journal).unwrap(), before);
+    assert_eq!(
+        report(&["upgrade-completions", "--apply"]),
+        serde_json::json!({"source_version": 2, "target_version": 3, "requires_upgrade": true, "applied": true}),
+    );
+    assert_eq!(
+        report(&["upgrade-completions", "--apply"]),
+        serde_json::json!({"source_version": 3, "target_version": 3, "requires_upgrade": false, "applied": false}),
+    );
+    assert_eq!(output(run(&export)), original);
 }
 
 #[cfg(any(target_os = "linux", target_os = "android", target_vendor = "apple"))]

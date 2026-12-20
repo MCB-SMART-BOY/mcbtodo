@@ -1,6 +1,6 @@
 # 完成一项，只看这次解锁的工作
 
-在[默认工作区](daily-loop.md#准备默认工作区)使用 `mcb done 目标 --ids | mcb show --stdin`，可以把本次刚能开始的工作直接交给下一个命令。一次完成多项见[批量提交](done-batch.md)。
+在[默认工作区](daily-loop.md#准备默认工作区)使用 `mcbtodo done 目标 --ids | mcbtodo show --stdin`，可以把本次刚能开始的工作直接交给下一个命令。一次完成多项见[批量提交](done-batch.md)。
 
 ## 先问原因，再完成，再看后继
 
@@ -8,11 +8,11 @@
 
 ```bash
 set -o pipefail
-mcb add 校对数据
-mcb add 发布报告 --after 校对数据
-mcb why 发布报告 --ids | mcb show --stdin --summary
-mcb done 校对数据 --ids | mcb show --stdin --json
-mcb next --ids | mcb show --stdin --summary --json
+mcbtodo add 校对数据
+mcbtodo add 发布报告 --after 校对数据
+mcbtodo why 发布报告 --ids | mcbtodo show --stdin --summary
+mcbtodo done 校对数据 --ids | mcbtodo show --stdin --json
+mcbtodo next --ids | mcbtodo show --stdin --summary --json
 ```
 
 第一条管道告诉你要先校对数据。第二条真正写入，只返回“发布报告”，它的 `blocked` 变为 `false`。重复完成没有新解锁，管道输出为空。第三条看当前全部可执行工作，包括此前就可以做的。
@@ -21,10 +21,10 @@ mcb next --ids | mcb show --stdin --summary --json
 
 | 想要的结果 | 选择 |
 | --- | --- |
-| 看标题、完成状态、新解锁项 | `mcb done 校对数据` |
+| 看标题、完成状态、新解锁项 | `mcbtodo done 校对数据` |
 | 只取新解锁的直接后继 UUID | `--ids`。仍缺其他前置、待审、取消、已完成或间接后代都不列入 |
 | 记录这一次提交 | `--json` 返回一个 `mcb.done/v1` 对象，含 `id`、`title`、`revision`、`completed`、`event_id`、`unlocked` 和 `projection_updated` |
-| 只完成自己刚看过的版本 | 用 `mcb show 目标 --json` 中的 `data.item.id` 和 `data.revision` 执行 `mcb done UUID --revision SHA256`。其他依赖条件仍按写入前的实际状态检查 |
+| 只完成自己刚看过的版本 | 用 `mcbtodo show 目标 --json` 中的 `data.item.id` 和 `data.revision` 执行 `mcbtodo done UUID --revision SHA256`。其他依赖条件仍按写入前的实际状态检查 |
 
 `completed` 表示**这次**发生状态转换。重复完成时它为假，事件 ID 为空。带旧修订重试仍会冲突。受阻、已取消的工作不能完成。外部编辑在提交前已解锁的工作不计入本次结果。
 
@@ -109,7 +109,7 @@ W 为 2,048 时拆开看，单位仍为微秒。写入包含写前核对、日�
 | 1,024 | 1,027 | 10.72 → 4.40 | 38.37 → 19.62 | 17.20 → 10.75 | 19.71 → 13.16 |
 | 2,048 | 2,051 | 18.03 → 5.50 | 72.24 → 47.02 | 33.36 → 21.87 | 36.54 → 22.88 |
 
-计时单位为毫秒。后三列均已包含生产者。最宽一组详情输出 1,735,102 字节，摘要只有 649,261 字节，返回字段不同。另用 `mcb why SINK --ids | mcb why --stdin --json`查询 2,048 个仍阻塞汇点的直接前置，耗时 33.31 → 31.86 ms，收益较小。
+计时单位为毫秒。后三列均已包含生产者。最宽一组详情输出 1,735,102 字节，摘要只有 649,261 字节，返回字段不同。另用 `mcbtodo why SINK --ids | mcbtodo why --stdin --json`查询 2,048 个仍阻塞汇点的直接前置，耗时 33.31 → 31.86 ms，收益较小。
 
 **单独比较进程开销。** 在图和 CLI 优化版中，用相同的 `next --ids --limit 32` 作为生产者，交替运行 32 个串行 `show --json` 和一次 `show --stdin --json`。在最大库中输出逐字节相同，均为 34,211 字节，中位数 94.83 与 4.76 ms，相差约 20 倍。单次 `done` 的收益小得多，最后一个前置 6.78 → 6.46 ms，解锁 1,024 项 8.45 → 7.82 ms，重复完成 6.09 → 6.44 ms。不能把内存中图更新的加速比外推到进程启动。
 

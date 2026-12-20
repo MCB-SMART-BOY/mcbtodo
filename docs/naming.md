@@ -2,7 +2,7 @@
 
 ## Cargo packages
 
-开发版的核心程序名为 `mcbtodo`。Linux 发行包提供 `mcb` 短名链接。仓库根目录的 `cargo run` 默认启动 `mcbtodo`。传给 `cargo -p` 的是包名，Rust 导入时把连字符换为下划线，例如 `mcbtodo_domain`。
+开发版的核心程序名为 `mcbtodo`。服务、MCP 和交互终端共用这个入口。仓库根目录的 `cargo run` 默认启动 `mcbtodo`。传给 `cargo -p` 的是包名，Rust 导入时把连字符换为下划线，例如 `mcbtodo_domain`。
 
 | Cargo 包名 | 源码目录 | 程序或用途 |
 | --- | --- | --- |

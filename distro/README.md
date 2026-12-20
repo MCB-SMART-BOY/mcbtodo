@@ -4,7 +4,7 @@
 
 在仓库根目录运行 `cargo build --locked --release -p mcbtodo --bin mcbtodo`，或用 `cargo install --locked --path apps/mcbtodo` 安装。Linux 的 CLI、TUI、MCP、后台服务和按需启动的 Worker 共享同一份 `mcbtodo`。用 `mcbtodo serve` 启动前台服务。对固定路径的用户安装，可用 `mcbtodo service install` 生成 systemd 用户单元。单元名仍为 `mcbtodo-daemon.service`。升级前先停止旧服务，检查并保留自定义单元，核对[用户服务与终端路径](../deploy/systemd/README.md)。
 
-Linux 终端归档和 Nix 配方另提供相对符号链接 `mcb → mcbtodo`。桌面归档、DEB 与 RPM 还包含独立的 `mcbtodo-gui`。系统包的服务启动命令为 `/usr/bin/mcbtodo serve`，Nix 使用该次构建的 store 路径。macOS 和 Windows 的离线包分别只提供 `mcbtodo` 和 `mcbtodo.exe`，不含 Linux 后台服务。
+Linux 终端归档和 Nix 配方只安装一个核心程序 `mcbtodo`。桌面归档、DEB 与 RPM 还包含独立的 `mcbtodo-gui`。系统包的服务启动命令为 `/usr/bin/mcbtodo serve`，Nix 使用该次构建的 store 路径。macOS 和 Windows 的离线包分别只提供 `mcbtodo` 和 `mcbtodo.exe`，不含 Linux 后台服务。
 
 ### 0.7.0 候选包
 
@@ -27,7 +27,7 @@ cargo xtask linux-dist --bin-dir target/release --out-dir dist
 
 用 `compatibility-linux-<架构>.json` 核对组件版本、协议版本与摘要。系统包在 `/usr/share/doc/mcbtodo/version` 记录整套版本。不同宿主构建的 glibc 下限可能不同。用 `dpkg-deb -f 文件.deb Depends` 或 `rpm -qpR 文件.rpm` 核对实际依赖，交给目标系统的包管理器解析。需要支持旧发行版时在相应的基线系统重新构建。
 
-从 0.6.0 升级前，退出旧桌面和旧服务，备份工作区，保留旧包、摘要和用户自定义单元。升级后核对 `mcb` 指向 `mcbtodo`，旧的 `mcbtodo-daemon`、`mcbtodo-worker` 已退出并从旧安装目录移除。确认生效单元调用新核心。仅在没有新增写入时成套恢复切换前的快照和程序。已有新提交时禁止降级，保留数据并用当前版本恢复。手动解压时为每个版本使用空目录。
+从 0.6.0 升级前，退出旧桌面和旧服务，备份工作区，保留旧包、摘要和用户自定义单元。升级后核对脚本都在调用 `mcbtodo`，旧的 `mcbtodo-daemon`、`mcbtodo-worker` 已退出并从旧安装目录移除。确认生效单元调用新核心。仅在没有新增写入时成套恢复切换前的快照和程序。已有新提交时禁止降级，保留数据并用当前版本恢复。手动解压时为每个版本使用空目录。
 
 ## 已发布的 0.6.0
 

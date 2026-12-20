@@ -409,10 +409,7 @@ fn move_until_requires_from_and_matches_both_original_endpoints() {
     let mut missing_start = args.to_vec();
     missing_start.push("17:00");
     let tmp = tempfile::tempdir().unwrap();
-    assert_eq!(
-        invoke(CORE, tmp.path(), &missing_start).status.code(),
-        Some(2)
-    );
+    assert_eq!(invoke(tmp.path(), &missing_start).status.code(), Some(2));
 
     let old = "2026-12-18T10:00";
     let before = parse_block(old, "17:00", chrono_tz::UTC).unwrap();

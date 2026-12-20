@@ -42,11 +42,15 @@ use mcbtodo_domain::{
     Id, Occurrence,
     time::{DateSpan, Deadline},
 };
-use mcbtodo_platform::{AppConfig, WorkspacePaths};
+use mcbtodo_platform::{AppConfig, WorkspacePaths, workspace::SetupFailure};
 use mcbtodo_tui as tui;
 
 #[derive(Parser)]
-#[command(version, about = "Local calendar and task workspace")]
+#[command(
+    bin_name = "mcbtodo",
+    version,
+    about = "Local calendar and task workspace"
+)]
 struct Options<C: Subcommand> {
     /// Select a Vault path. Defaults to the selected workspace or ~/.mcbtodo/vault.
     #[arg(long, global = true, value_name = "PATH")]
@@ -347,82 +351,83 @@ enum TimerCommand {
     Report(focus_report::ReportArgs),
 }
 
-/// Both installed names use the same parser, help and dispatch path.
 pub fn main() -> ExitCode {
-    let mut args = std::env::args_os();
-    let name = if args
-        .next()
-        .as_deref()
-        .and_then(|path| Path::new(path).file_stem())
-        == Some("mcb".as_ref())
-    {
-        "mcb"
-    } else {
-        "mcbtodo"
-    };
-    let args: Vec<_> = args.collect();
+    let argv: Vec<_> = std::env::args_os().collect();
+    let args = argv.get(1..).unwrap_or_default();
     let all = args.len() == 2 && args[0] == "help" && args[1] == "all";
     let no_action = args.is_empty() && !(io::stdin().is_terminal() && io::stdout().is_terminal());
-    let brief = no_action
-        || matches!(args.as_slice(), [arg] if arg == "--help" || arg == "-h" || arg == "help");
+    let brief =
+        no_action || matches!(args, [arg] if arg == "--help" || arg == "-h" || arg == "help");
     let verb = args
         .iter()
         .find(|arg| *arg != "--no-input" && *arg != "help");
     // Build just the daily verbs on frequent paths. The complete
     // parser flattens the same Action enum, including all output options.
     let mut parser = if brief
-        || verb.and_then(|arg| arg.to_str()).is_some_and(daily::Action::has_subcommand)
+        || verb
+            .and_then(|arg| arg.to_str())
+            .is_some_and(daily::Action::has_subcommand)
     {
         let daily = Options::<daily::Action>::command()
             .mut_arg("vault", |arg| arg.hide(true))
             .mut_arg("timezone", |arg| arg.hide(true));
         #[cfg(target_os = "linux")]
-        let tip = format!("Create a SQLite root with {name} workspace init NAME. Daily commands use the default root unless you select another SQLite root. Markdown requires {name} serve.\n\nScope shell: {name} shell    Identity: {name} whoami    ");
+        let tip = "Create a SQLite root with mcbtodo workspace init NAME. Daily commands use the default root unless you select another SQLite root. Markdown requires mcbtodo serve.\n\nScope shell: mcbtodo shell    Identity: mcbtodo whoami    ";
         #[cfg(not(target_os = "linux"))]
         let tip = "";
         #[cfg(not(target_os = "linux"))]
         let daily = if brief {
             let scope = if cfg!(windows) {
-                "SQLite workspaces and the daily service commands below are unavailable on Windows.".to_owned()
+                "SQLite workspaces and the daily service commands below are unavailable on Windows."
             } else {
-                format!("For offline daily commands, first run {name} workspace init NAME in a fresh location.")
+                "For offline daily commands, first run mcbtodo workspace init NAME in a fresh location."
             };
             daily.before_help(format!(
-                "Offline Markdown: {name} --vault PATH outline\nAlso available: calendar, graph, validate, doctor and tui.\n{scope} Markdown daily commands require the Linux daemon."
+                "Offline Markdown: mcbtodo --vault PATH outline\nAlso available: calendar, graph, validate, doctor and tui.\n{scope} Markdown daily commands require the Linux daemon."
             ))
         } else {
             daily
         };
-        daily.after_help(format!("{tip}All commands: {name} help all    Command help: {name} help <command>"))
+        daily.after_help(format!(
+            "{tip}All commands: mcbtodo help all    Command help: mcbtodo help <command>"
+        ))
     } else {
         Cli::command()
-    }.name(name).bin_name(name);
+    };
     if all || brief {
         return match parser.print_help() {
             Ok(()) => ExitCode::SUCCESS,
             Err(_) => ExitCode::FAILURE,
         };
     }
-    let matches = parser.get_matches_from(std::iter::once(name.into()).chain(args));
+    let matches = parser.get_matches_from(argv);
     let cli = Cli::from_arg_matches(&matches).unwrap_or_else(|error| error.exit());
     if let Some(Command::Daily(action)) = cli.command {
-        return daily::run(
-            name,
-            action,
-            cli.vault,
-            cli.timezone,
-            cli.work_scope,
-            cli.prepare,
-        );
+        return daily::run(action, cli.vault, cli.timezone, cli.work_scope, cli.prepare);
     }
     if cli.no_input {
-        eprintln!("{name}: --no-input is supported only for daily commands");
+        eprintln!("mcbtodo: --no-input is supported only for daily commands");
         return ExitCode::from(2);
     }
+    // Reserve setup statuses for the commands the desktop invokes. Ordinary
+    // operations keep their existing exit convention, including unknown writes.
+    let setup = match &cli.command {
+        Some(Command::Upgrade { .. } | Command::Restore { .. }) => true,
+        #[cfg(unix)]
+        Some(Command::Workspace {
+            command: Deferred(workspace_cli::Command::Init { .. }),
+        }) => true,
+        #[cfg(target_os = "linux")]
+        Some(Command::Serve(_)) => true,
+        _ => false,
+    };
     match run(cli) {
         Ok(()) => ExitCode::SUCCESS,
         Err(error) => {
-            eprintln!("{name}: {error:#}");
+            eprintln!("mcbtodo: {error:#}");
+            if setup && let Some(failure) = error.downcast_ref::<SetupFailure>() {
+                return ExitCode::from(*failure as u8);
+            }
             if matches!(
                 daemon_client::transport_failure(&error),
                 Some(daemon_client::TransportFailure::OutcomeUnknown(_))
@@ -747,7 +752,7 @@ fn run(cli: Cli) -> Result<()> {
                     if let Some(id) = unit {
                         let (root, zone) = location.resolve(&paths)?;
                         require_default_focus_vault(&paths, &root)?;
-                        let queries = LocalMarkdown::new(&root, zone).queries();
+                        let queries = LocalMarkdown::new(&root, zone);
                         ensure!(
                             queries.contains_work_unit(id)?,
                             "no work unit with ID {id} in the vault"
@@ -863,7 +868,6 @@ fn run(cli: Cli) -> Result<()> {
                 daemon_client::query_work_items(&paths, timezone, as_of, preset, query_json)?
             } else {
                 LocalMarkdown::new(&root, timezone)
-                    .queries()
                     .query_work_items(query, context)?
                     .into_result()?
             };
@@ -878,7 +882,7 @@ fn run(cli: Cli) -> Result<()> {
             let rows = if daemon {
                 daemon_client::outline(&paths, timezone)?
             } else {
-                LocalMarkdown::new(&root, timezone).queries().outline()?
+                LocalMarkdown::new(&root, timezone).outline()?
             };
             for row in rows {
                 let blocked = if row.blocked { " [blocked]" } else { "" };
@@ -893,14 +897,12 @@ fn run(cli: Cli) -> Result<()> {
             let (root, timezone) = location.resolve(&paths)?;
             print!(
                 "{}",
-                LocalMarkdown::new(&root, timezone)
-                    .queries()
-                    .work_unit_graph_mermaid()?
+                LocalMarkdown::new(&root, timezone).work_unit_graph_mermaid()?
             );
         }
         Command::Validate => {
             let (root, timezone) = location.resolve(&paths)?;
-            LocalMarkdown::new(&root, timezone).queries().validate()?;
+            LocalMarkdown::new(&root, timezone).validate()?;
             println!("Vault is valid ({timezone})");
         }
         Command::Schedule { command } => {
@@ -956,9 +958,8 @@ fn run(cli: Cli) -> Result<()> {
                         "calendar import-ical writes directly to the selected Vault"
                     );
                     let imported = ical_import::parse_file(&input)?;
-                    let count = LocalMarkdown::new(&root, timezone)
-                        .commands()
-                        .create_events_atomic(imported)?;
+                    let count =
+                        LocalMarkdown::new(&root, timezone).create_events_atomic(imported)?;
                     println!("Imported {count} calendar events");
                 }
             }
@@ -1059,9 +1060,7 @@ impl CalendarSource<'_> {
     fn read(self, window: DateSpan, timezone: Tz) -> Result<Vec<CalendarItem>> {
         match self {
             Self::Daemon(paths) => daemon_client::calendar(paths, window, timezone),
-            Self::Local(root) => LocalMarkdown::new(root, timezone)
-                .queries()
-                .calendar(window),
+            Self::Local(root) => LocalMarkdown::new(root, timezone).calendar(window),
         }
     }
 }
@@ -1139,9 +1138,9 @@ mod parser_tests {
             .stack_size(1024 * 1024)
             .spawn(|| {
                 for args in [
-                    &["mcb", "--help"][..],
-                    &["mcb", "vault", "work-item", "--help"],
-                    &["mcb", "workflow", "schedule", "--help"],
+                    &["mcbtodo", "--help"][..],
+                    &["mcbtodo", "vault", "work-item", "--help"],
+                    &["mcbtodo", "workflow", "schedule", "--help"],
                 ] {
                     let Err(error) = Cli::try_parse_from(args) else {
                         panic!("expected help for {args:?}");

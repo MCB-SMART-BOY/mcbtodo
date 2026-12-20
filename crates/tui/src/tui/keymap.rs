@@ -1,48 +1,32 @@
 use std::{collections::BTreeMap, path::Path};
 
-use anyhow::{Context, Result, bail};
-use crossterm::event::{KeyCode, KeyEvent};
+use anyhow::{Context, Result};
+use crossterm::event::KeyCode;
 use mcbtodo_client::preferences::terminal::KeymapSnapshot;
 use mcbtodo_platform::WorkspacePaths;
 use serde::{Deserialize, Serialize};
 
 mod modal;
-pub(super) use modal::{KeyScope, Resolution, Sequence, entry_label, sequence_label};
+pub(super) use modal::{
+    Bindings, KeyScope, Resolution, Sequence, entry_label, parse_sequence, sequence_label,
+};
 
-use super::registry::CommandId;
-
-#[derive(Clone, Copy, Debug, Deserialize, Eq, Ord, PartialEq, PartialOrd, Serialize)]
-#[serde(rename_all = "snake_case")]
-pub(super) enum Action {
-    Quit,
-    Reload,
-    Edit,
-    MoveLeft,
-    MoveRight,
-    MoveUp,
-    MoveDown,
-    Select,
-    Space,
-    Command,
-    Picker,
-    Help,
-    ViewMonth,
-    ViewWeek,
-    ViewDay,
-    ViewAgenda,
-    ViewOutline,
-    ViewGraph,
-    ViewTimeline,
-    ViewWorkflow,
-}
+use super::{
+    View,
+    registry::{CommandId, Mode},
+};
 
 #[derive(Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
 struct File {
-    #[serde(default)]
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     keys: BTreeMap<String, toml::Value>,
-    #[serde(default = "palette_default")]
+    #[serde(default = "palette_default", skip_serializing_if = "is_enabled")]
     palette: bool,
+}
+
+fn is_enabled(enabled: &bool) -> bool {
+    *enabled
 }
 
 const fn palette_default() -> bool {
@@ -51,101 +35,71 @@ const fn palette_default() -> bool {
 
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub(super) struct Keymap {
-    keys: BTreeMap<Action, char>,
-    modal: Option<modal::Bindings>,
+    pub(super) bindings: Bindings,
+    effective: BTreeMap<(Mode, KeyScope), modal::Map>,
     pub(super) palette: bool,
-}
-
-type Binding = (Action, char, &'static str);
-
-const MAIN_BINDINGS: &[Binding] = &[
-    (Action::Quit, 'q', "Quit"),
-    (Action::Reload, 'r', "Reload"),
-    (Action::Edit, 'e', "Edit document"),
-    (Action::MoveLeft, 'h', "Move left"),
-    (Action::MoveRight, 'l', "Move right"),
-    (Action::MoveUp, 'k', "Move up"),
-    (Action::MoveDown, 'j', "Move down"),
-    (Action::Select, 'v', "Select"),
-    (Action::Space, ' ', "Actions menu"),
-    (Action::Command, ':', "Command"),
-    (Action::Picker, '/', "Search"),
-    (Action::Help, '?', "Help"),
-];
-
-const VIEW_BINDINGS: &[Binding] = &[
-    (Action::ViewMonth, 'm', "Month view"),
-    (Action::ViewWeek, 'w', "Week view"),
-    (Action::ViewDay, 'd', "Day view"),
-    (Action::ViewAgenda, 'a', "Agenda view"),
-    (Action::ViewOutline, 'l', "Outline view"),
-    (Action::ViewGraph, 'g', "Graph view"),
-    (Action::ViewTimeline, 't', "Timeline view"),
-    (Action::ViewWorkflow, 'f', "Workflow view"),
-];
-
-const fn bindings(views_menu: bool) -> &'static [Binding] {
-    if views_menu {
-        VIEW_BINDINGS
-    } else {
-        MAIN_BINDINGS
-    }
-}
-
-fn all_bindings() -> impl Iterator<Item = &'static Binding> {
-    MAIN_BINDINGS.iter().chain(VIEW_BINDINGS)
 }
 
 impl Default for Keymap {
     fn default() -> Self {
-        Self {
-            keys: all_bindings()
-                .map(|&(action, default, _)| (action, default))
-                .collect(),
-            modal: None,
-            palette: true,
-        }
+        Bindings::default()
+            .compile(true)
+            .expect("valid built-in shortcuts")
+    }
+}
+
+pub(super) struct Labels<'a> {
+    keys: &'a Keymap,
+    mode: Mode,
+    scope: KeyScope,
+}
+
+impl Labels<'_> {
+    pub(super) fn sequence(&self, id: CommandId) -> Option<&[KeyCode]> {
+        self.keys.command_sequence(self.mode, self.scope, id)
+    }
+
+    pub(super) fn label(&self, id: CommandId) -> String {
+        self.keys
+            .command_label(self.mode, self.scope, id)
+            .unwrap_or_else(|| "—".into())
+    }
+
+    pub(super) fn vertical_label(&self) -> String {
+        join_labels(&[self.label(CommandId::Down), self.label(CommandId::Up)])
+    }
+
+    pub(super) fn horizontal_label(&self) -> String {
+        join_labels(&[self.label(CommandId::Left), self.label(CommandId::Right)])
+    }
+}
+
+/// Compact single characters (jk) but keep sequence boundaries (z j/F8).
+pub(super) fn join_labels(labels: &[String]) -> String {
+    if labels.iter().all(|label| label.chars().count() == 1) {
+        labels.concat()
+    } else {
+        labels.join("/")
     }
 }
 
 impl Keymap {
-    pub(super) fn label(&self, action: Action) -> String {
-        match self.keys[&action] {
-            ' ' => "Space".into(),
-            character => character.to_string(),
+    pub(super) fn labels(&self, mode: Mode, scope: KeyScope) -> Labels<'_> {
+        Labels {
+            keys: self,
+            mode,
+            scope,
         }
     }
 
-    pub(super) fn vertical_label(&self) -> String {
-        format!(
-            "{}{}",
-            self.label(Action::MoveDown),
-            self.label(Action::MoveUp)
-        )
-    }
-
-    pub(super) fn horizontal_label(&self) -> String {
-        format!(
-            "{}{}",
-            self.label(Action::MoveLeft),
-            self.label(Action::MoveRight)
-        )
-    }
-
     pub(super) fn workflow_confirmation_key(&self) -> KeyCode {
-        let modal_claims_y = self.is_modal()
-            && !matches!(
-                self.resolve(
-                    super::registry::Mode::Normal,
-                    KeyScope::View(super::View::Workflow),
-                    &[KeyCode::Char('y')],
-                ),
-                Resolution::Miss
-            );
-        if self.canonical_char('y', false).is_some() || modal_claims_y {
-            KeyCode::Enter
-        } else {
-            KeyCode::Char('y')
+        match self.resolve(
+            Mode::Normal,
+            KeyScope::View(View::Workflow),
+            &[KeyCode::Char('y')],
+        ) {
+            Resolution::Miss => KeyCode::Char('y'),
+            _ => KeyCode::Enter,
         }
     }
 
@@ -165,99 +119,15 @@ impl Keymap {
     fn parse(contents: &str, path: &Path) -> Result<Self> {
         let file: File =
             toml::from_str(contents).with_context(|| format!("parsing {}", path.display()))?;
-        let mut keymap = Self {
-            palette: file.palette,
-            ..Self::default()
-        };
-        let mut modal = BTreeMap::new();
-        for (name, value) in file.keys {
-            if value.is_table() {
-                modal.insert(name, value);
-            } else {
-                let action = Action::deserialize(toml::Value::String(name.clone()))
-                    .with_context(|| format!("unknown legacy shortcut {name:?}"))?;
-                let character = char::deserialize(value)
-                    .with_context(|| format!("keys.{name} needs one printable character"))?;
-                keymap.keys.insert(action, character);
-            }
-        }
-        keymap.validate()?;
-        if !modal.is_empty() {
-            keymap.modal = Some(modal::Bindings::parse(&keymap, modal)?);
-        }
-        Ok(keymap)
-    }
-
-    fn validate(&self) -> Result<()> {
-        for context in [MAIN_BINDINGS, VIEW_BINDINGS] {
-            let mut assigned = BTreeMap::new();
-            for &(action, _, label) in context {
-                let character = self.keys[&action];
-                if character.is_control() {
-                    bail!("{label} must be bound to a printable character");
-                }
-                if let Some(previous) = assigned.insert(character, label) {
-                    bail!("{character:?} assigned to {previous} and {label}");
-                }
-            }
-        }
-        for &(action, _, label) in MAIN_BINDINGS {
-            let character = self.keys[&action];
-            if matches!(character, 'x' | 'a' | 'd' | 'v')
-                && (character, action) != ('v', Action::Select)
-            {
-                bail!("{character:?} reserved for Graph ({label})");
-            }
-        }
-        Ok(())
-    }
-
-    pub(super) const SHORTCUT_COUNT: usize = MAIN_BINDINGS.len() + VIEW_BINDINGS.len();
-
-    pub(super) fn shortcut_labels(&self) -> impl Iterator<Item = (&'static str, String)> {
-        all_bindings().map(|&(action, _, label)| (label, self.label(action)))
-    }
-
-    pub(super) fn set_shortcut(&mut self, row: usize, character: Option<char>) {
-        let &(action, default, _) = all_bindings().nth(row).expect("shortcut row");
-        self.keys.insert(action, character.unwrap_or(default));
+        Bindings::parse(file.keys)?.compile(file.palette)
     }
 
     pub(super) fn to_config(&self) -> Result<String> {
-        self.validate()?;
-        if self.modal.is_some() {
-            bail!("Edit modal tables directly in keymap.toml");
-        }
-        let keys = all_bindings()
-            .filter_map(|&(action, default, _)| {
-                let character = self.keys[&action];
-                (character != default).then(|| {
-                    let name = toml::Value::try_from(action).expect("legacy key name");
-                    (
-                        name.as_str().expect("legacy key name").to_owned(),
-                        toml::Value::String(character.to_string()),
-                    )
-                })
-            })
-            .collect();
-        #[derive(Serialize)]
-        struct LegacyFile {
-            keys: BTreeMap<String, toml::Value>,
-            #[serde(skip_serializing_if = "is_enabled")]
-            palette: bool,
-        }
-        fn is_enabled(enabled: &bool) -> bool {
-            *enabled
-        }
-        toml::to_string(&LegacyFile {
-            keys,
+        toml::to_string(&File {
+            keys: self.bindings.tables(),
             palette: self.palette,
         })
         .context("serializing keymap")
-    }
-
-    pub(super) fn is_modal(&self) -> bool {
-        self.modal.is_some()
     }
 
     pub(super) fn proposal_label(&self, id: CommandId) -> Option<String> {
@@ -268,14 +138,6 @@ impl Keymap {
             KeyScope::ProposalDetail
         };
         self.command_label(Normal, scope, id)
-    }
-
-    pub(super) fn proposal_space_label(&self) -> Option<String> {
-        self.command_label(
-            super::registry::Mode::Normal,
-            KeyScope::Space,
-            CommandId::ProposalOpen,
-        )
     }
 
     pub(super) fn proposal_command_label(&self, detail: bool) -> String {
@@ -289,39 +151,6 @@ impl Keymap {
             CommandId::Prompt,
         )
         .unwrap_or_default()
-    }
-
-    fn canonical_char(&self, character: char, views_menu: bool) -> Option<char> {
-        bindings(views_menu)
-            .iter()
-            .find_map(|&(action, canonical, _)| {
-                (self.keys[&action] == character).then_some(canonical)
-            })
-    }
-
-    pub(super) fn resolves_in_space(&self, canonical: char) -> Option<char> {
-        if let Some(&(action, _, _)) = MAIN_BINDINGS
-            .iter()
-            .find(|&&(_, default, _)| default == canonical)
-        {
-            return Some(self.keys[&action]);
-        }
-        self.canonical_char(canonical, false)
-            .is_none()
-            .then_some(canonical)
-    }
-
-    pub(super) fn normalize(&self, key: KeyEvent, views_menu: bool) -> KeyEvent {
-        let KeyCode::Char(character) = key.code else {
-            return key;
-        };
-        KeyEvent {
-            code: KeyCode::Char(
-                self.canonical_char(character, views_menu)
-                    .unwrap_or(character),
-            ),
-            ..key
-        }
     }
 }
 
@@ -340,45 +169,40 @@ mod tests {
 
     #[test]
     fn loads_partial_bindings_and_keeps_defaults() {
-        let (_dir, paths) = workspace();
-        fs::write(
-            paths.keymap_path(),
-            "[keys]\nquit = '0'\nview_month = '1'\n",
-        )
-        .unwrap();
-        let keymap = Keymap::load_config(&paths).unwrap();
-
-        assert_eq!(
-            keymap
-                .normalize(KeyEvent::from(KeyCode::Char('0')), false)
-                .code,
-            KeyCode::Char('q')
+        let keymap = Keymap::from_test_config(
+            "[keys.normal]\n0 = 'app.quit'\n[keys.normal.views]\n1 = 'view.month'\n",
         );
-        assert_eq!(
-            keymap
-                .normalize(KeyEvent::from(KeyCode::Char('1')), true)
-                .code,
-            KeyCode::Char('m')
-        );
-        assert_eq!(
-            keymap
-                .normalize(KeyEvent::from(KeyCode::Char('w')), true)
-                .code,
-            KeyCode::Char('w')
-        );
+        let mode = Mode::Normal;
+        let main = KeyScope::View(View::Month);
+        assert!(matches!(
+            keymap.resolve(mode, main, &[KeyCode::Char('0')]),
+            Resolution::Match(CommandId::Quit)
+        ));
+        assert!(matches!(
+            keymap.resolve(mode, main, &[KeyCode::Char('q')]),
+            Resolution::Miss
+        ));
+        assert!(matches!(
+            keymap.resolve(mode, KeyScope::Views, &[KeyCode::Char('1')]),
+            Resolution::Match(CommandId::ViewMonth)
+        ));
+        assert!(matches!(
+            keymap.resolve(mode, KeyScope::Views, &[KeyCode::Char('w')]),
+            Resolution::Match(CommandId::ViewWeek)
+        ));
     }
 
     #[test]
-    fn rejects_unknown_actions_and_multi_character_bindings() {
+    fn rejects_flat_and_mixed_tables_without_rewriting_the_file() {
         let (_dir, paths) = workspace();
         for contents in [
-            "[keys]\nunknown = 'x'\n",
-            "[keys]\nquit = 'xx'\n",
-            "[keys]\nquit = ''\n",
-            "[keys]\nquit = \"\\n\"\n",
+            "[keys]\nquit = 'Q'\n",
+            "[keys]\nquit = 'Q'\n[keys.select]\nR = 'workspace.reload'\n",
         ] {
             fs::write(paths.keymap_path(), contents).unwrap();
-            assert!(Keymap::load_config(&paths).is_err(), "{contents:?}");
+            let error = Keymap::load_config(&paths).unwrap_err();
+            assert!(format!("{error:#}").contains("[keys.normal]"));
+            assert_eq!(fs::read_to_string(paths.keymap_path()).unwrap(), contents);
         }
     }
 
@@ -386,11 +210,16 @@ mod tests {
     fn unicode_shortcut_uses_the_same_format_when_saved_and_loaded() -> Result<()> {
         let (_dir, paths) = workspace();
         let snapshot = Keymap::read_snapshot(&paths)?;
-        let mut draft = snapshot.value().unwrap().clone();
-        draft.set_shortcut(0, Some('退'));
-
+        let mut draft = snapshot.value().unwrap().bindings.clone();
+        draft.set(
+            Mode::Normal,
+            KeyScope::Main,
+            CommandId::Quit,
+            Some(vec![KeyCode::Char('退')]),
+        );
+        let draft = draft.compile(true)?;
         assert!(snapshot.save(&paths, &draft, Keymap::to_config)?);
-        assert!(fs::read_to_string(paths.keymap_path())?.contains("quit = \"退\""));
+        assert!(fs::read_to_string(paths.keymap_path())?.contains("\"退\" = \"app.quit\""));
         assert_eq!(Keymap::load_config(&paths)?, draft);
         Ok(())
     }
@@ -402,7 +231,7 @@ mod tests {
 
         let (dir, paths) = workspace();
         let target = dir.path().join("outside.toml");
-        fs::write(&target, "[keys]\nquit = '0'\n").unwrap();
+        fs::write(&target, "[keys.normal]\n'0' = 'app.quit'\n").unwrap();
         symlink(target, paths.keymap_path()).unwrap();
 
         assert!(Keymap::load_config(&paths).is_err());
@@ -411,34 +240,39 @@ mod tests {
     #[test]
     fn rejects_collisions_within_the_same_input_context() {
         let (_dir, paths) = workspace();
-        fs::write(paths.keymap_path(), "[keys]\nquit = '0'\nreload = '0'\n").unwrap();
+        fs::write(
+            paths.keymap_path(),
+            "[keys.normal]\nSpace = 'app.quit'\nspace = 'workspace.reload'\n",
+        )
+        .unwrap();
 
-        assert!(
-            Keymap::load_config(&paths)
-                .unwrap_err()
-                .to_string()
-                .contains("assigned")
-        );
+        assert!(format!("{:#}", Keymap::load_config(&paths).unwrap_err()).contains("Duplicate"));
     }
 
     #[test]
     fn rejects_bindings_that_hide_graph_operations() {
         let (_dir, paths) = workspace();
-        for (action, key) in [("move_left", 'x'), ("select", 'a'), ("quit", 'd')] {
-            fs::write(paths.keymap_path(), format!("[keys]\n{action} = '{key}'\n")).unwrap();
+        for (action, key) in [
+            ("navigation.left", 'x'),
+            ("mode.select", 'a'),
+            ("app.quit", 'd'),
+        ] {
+            fs::write(
+                paths.keymap_path(),
+                format!("[keys.normal]\n{key} = '{action}'\n"),
+            )
+            .unwrap();
             assert!(
                 Keymap::load_config(&paths)
                     .unwrap_err()
                     .to_string()
-                    .contains("Graph")
+                    .contains("graph")
             );
         }
     }
 
     #[test]
     fn modal_keymap_supports_sequences_swaps_unicode_and_context_overrides() -> Result<()> {
-        use super::super::{View, registry::Mode};
-
         let keymap = Keymap::from_test_config(
             r#"
 palette = true
@@ -460,7 +294,6 @@ C = "work.complete"
 "z w" = "view.agenda"
 "#,
         );
-        assert!(keymap.is_modal());
         assert!(keymap.palette);
 
         // Swapped commands in Normal/month.
@@ -540,9 +373,56 @@ C = "work.complete"
             ),
             Resolution::Match(CommandId::WorkComplete)
         ));
-        // Modal keymap refuses destructive legacy serialization.
-        assert!(keymap.to_config().is_err());
+        assert_eq!(Keymap::from_test_config(&keymap.to_config()?), keymap);
         Ok(())
+    }
+
+    #[test]
+    fn select_validates_only_reachable_views_and_menus() {
+        for name in [
+            "workflow",
+            "outline",
+            "timeline",
+            "inbox",
+            "tasks",
+            "projects",
+            "proposal-list",
+            "proposal-detail",
+            "work-query",
+            "saved-views",
+        ] {
+            let table = format!("keys.select.{name}");
+            let contents = format!("[{table}]\nQ = 'app.quit'\n");
+            let error = Keymap::parse(&contents, Path::new("keymap.toml")).unwrap_err();
+            assert!(
+                error
+                    .to_string()
+                    .contains(&format!("{table} is unreachable"))
+            );
+        }
+        let keys = Keymap::from_test_config("[keys.select]\nw = 'app.quit'\n");
+        assert!(matches!(
+            keys.resolve(
+                Mode::Select,
+                KeyScope::View(View::Graph),
+                &[KeyCode::Char('w')]
+            ),
+            Resolution::Match(CommandId::Quit)
+        ));
+        assert_eq!(
+            keys.command_label(
+                Mode::Select,
+                KeyScope::View(View::Workflow),
+                CommandId::Quit
+            ),
+            None
+        );
+        assert!(
+            Keymap::parse("[keys.select]\ng = 'app.quit'\n", Path::new("keymap.toml"))
+                .unwrap_err()
+                .to_string()
+                .contains("reserved in Select/day")
+        );
     }
 
     #[test]
@@ -608,19 +488,24 @@ C = "work.complete"
     }
 
     #[test]
-    fn legacy_palette_opt_out_and_modal_workflow_confirmation_key_stay_safe() -> Result<()> {
+    fn palette_opt_out_and_workflow_confirmation_key_stay_safe() -> Result<()> {
         let (_dir, paths) = workspace();
-        fs::write(paths.keymap_path(), "palette = false\n[keys]\nquit = 'Q'\n")?;
+        fs::write(
+            paths.keymap_path(),
+            "palette = false\n[keys.normal]\n'Q' = 'app.quit'\n",
+        )?;
         let snapshot = Keymap::read_snapshot(&paths)?;
         let loaded = snapshot.value().unwrap().clone();
-        assert!(!loaded.is_modal());
         assert!(!loaded.palette);
         let serialized = loaded.to_config()?;
         assert!(serialized.contains("palette = false"), "{serialized}");
-        assert!(serialized.contains("quit = \"Q\""), "{serialized}");
+        assert!(serialized.contains("Q = \"app.quit\""), "{serialized}");
 
         let modal_with_y = Keymap::from_test_config("[keys.normal]\ny = \"view.week\"\n");
         assert_eq!(modal_with_y.workflow_confirmation_key(), KeyCode::Enter);
+        let prefix =
+            Keymap::from_test_config("[keys.normal.workflow]\n'y y' = 'navigation.down'\n");
+        assert_eq!(prefix.workflow_confirmation_key(), KeyCode::Enter);
         let modal_without_y = Keymap::from_test_config("[keys.normal]\n\"z w\" = \"view.week\"\n");
         assert_eq!(
             modal_without_y.workflow_confirmation_key(),

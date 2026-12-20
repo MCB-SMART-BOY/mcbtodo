@@ -65,7 +65,8 @@ platform.buildRustPackage {
 
   postInstall = ''
     test -x "$out/bin/mcbtodo"
-    ln -s mcbtodo "$out/bin/mcb"
+    test ! -e "$out/bin/mcb"
+    test ! -L "$out/bin/mcb"
     test ! -e "$out/bin/mcbtodo-daemon"
     test ! -e "$out/bin/mcbtodo-worker"
     install -Dm644 "${source}/LICENSE" \
@@ -85,7 +86,6 @@ platform.buildRustPackage {
   installCheckPhase = ''
     runHook preInstallCheck
     test "$("$out/bin/mcbtodo" --version)" = "mcbtodo $version"
-    test "$("$out/bin/mcb" --version)" = "mcb $version"
     grep -Fx "ExecStart=$out/bin/mcbtodo serve" "$out/lib/systemd/user/mcbtodo-daemon.service"
     "$out/bin/mcbtodo" serve --help >/dev/null
     "$out/bin/mcbtodo" service install --help >/dev/null

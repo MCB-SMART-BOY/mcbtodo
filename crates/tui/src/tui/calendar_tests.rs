@@ -2117,9 +2117,11 @@ fn overlays_manual_view_switches_and_custom_keymaps_preserve_esc_precedence_and_
     let selected_day = "2026-11-25".parse().unwrap();
     let mut state = State::new(start_day);
     state.keymap = keymap::Keymap::from_test_config(
-        "[keys]\nspace = 'M'\nhelp = '!'\ncommand = ';'\nmove_left = 'H'\nmove_down = 'J'\n\
-         move_up = 'K'\nmove_right = 'L'\nselect = 'S'\nedit = 'E'\nview_week = '2'\n\
-         view_day = '3'\nview_agenda = '4'\n",
+        "[keys.normal]\n'M' = 'menu.space'\n'!' = 'help.open'\n\
+            ';' = 'command.open'\n'H' = 'navigation.left'\n'J' = 'navigation.down'\n\
+            'K' = 'navigation.up'\n'L' = 'navigation.right'\n'S' = 'mode.select'\n\
+            'E' = 'document.edit'\n[keys.normal.views]\n'2' = 'view.week'\n'4' = 'view.agenda'\n'3' = 'view.day'\n[keys.normal.workflow]\n\
+            'h' = 'navigation.left'\n'l' = 'navigation.right'\n",
     );
 
     // Move with custom key and drill down Month -> Agenda.
@@ -2770,7 +2772,9 @@ fn narrow_28x6_pure_keyboard_drilldown_and_custom_keymap_return_hints() {
     let mut state = State::new("2026-11-30".parse().unwrap());
     state.today = "2026-11-29".parse().unwrap();
     state.keymap = keymap::Keymap::from_test_config(
-        "[keys]\nmove_left = 'H'\nmove_down = 'J'\nmove_up = 'K'\nmove_right = 'L'\nhelp = '!'\n",
+        "[keys.normal]\n'H' = 'navigation.left'\n'J' = 'navigation.down'\n\
+            'K' = 'navigation.up'\n'L' = 'navigation.right'\n'!' = 'help.open'\n\
+            [keys.normal.workflow]\n'h' = 'navigation.left'\n'l' = 'navigation.right'\n",
     );
 
     press(&mut state, &vault, "L");

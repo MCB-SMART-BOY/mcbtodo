@@ -253,7 +253,6 @@ fn workspace_failure(err: anyhow::Error) -> Failure {
 }
 
 pub(super) fn run(
-    name: &str,
     action: Action,
     root: Option<PathBuf>,
     timezone: Option<Tz>,
@@ -266,7 +265,7 @@ pub(super) fn run(
     {
         Ok(()) => ExitCode::SUCCESS,
         Err(Failure(code, message)) => {
-            eprintln!("{name}: {message}");
+            eprintln!("mcbtodo: {message}");
             ExitCode::from(code)
         }
     }

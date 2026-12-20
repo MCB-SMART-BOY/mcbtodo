@@ -17,8 +17,8 @@
 ```sh
 trial=$(mktemp -d)
 cp -R tests/fixtures/projection-vault "$trial/vault"
-mcb --vault "$trial/vault" --timezone UTC projection init-vault-id
-mcb --vault "$trial/vault" --timezone UTC projection export \
+mcbtodo --vault "$trial/vault" --timezone UTC projection init-vault-id
+mcbtodo --vault "$trial/vault" --timezone UTC projection export \
   --output "$trial/snapshot" --observed-at 2026-11-20T00:00:00Z
 ```
 
@@ -42,6 +42,15 @@ mcbtodo --vault "$DESTINATION" sync apply work-items.json --confirm "$CONFIRMATI
 后续导出用 `--base work-items.json` 引用上一次共同确认的版本。目标端已经独立修改的
 记录会阻止整个批次。发布依赖文件系统的原子目录操作，首轮实际验收在 Linux 上完成。
 [协议范围、错误与中断恢复](storage-and-sync.md#offline-logical-workitem-exchange)
+
+## 离线升级 Markdown 完成日志
+
+仅在旧 Markdown 库的 `.mcbtodo-events.sqlite3` 为 v1、v2 或缺少日志身份的早期 v3 时需要转换。日常查询、写入与快照校验不会升级旧日志。该命令与单根 SQLite 工作区的 `mcbtodo upgrade` 分开使用。
+
+1. 停止服务和其他写入者，另存整份库，包含隐藏文件和回滚日志。
+2. 运行 `mcbtodo --vault 目录 vault upgrade-completions`。预览在临时副本上执行转换，检查表结构、事件、修订摘要和待提交记录对应的 Markdown。原库保持不变。
+3. 预览显示 `requires_upgrade: true` 并核对源版本后运行 `mcbtodo --vault 目录 vault upgrade-completions --apply`。命令取得写锁，在同一事务中重新检查并转成 v3。已有身份的 v3 只做校验，报告 `applied: false`。缺少日志不会创建新日志。
+4. 用 `mcbtodo --vault 目录 vault completion-events --after 0` 核对事件。序号和已知来源保持不变，v1 不补造设备号。待提交事件仍按原文或已发布文档的摘要恢复。遇到不一致时转换回滚，保留现场并核对同一次备份中的文档与日志，勿单独替换数据库。
 
 ## 手动交换完成事件
 

@@ -1,19 +1,19 @@
 # 第二天从哪一项开始
 
-早晨先运行 `mcb review` 找回需要处理的工作，再用 `mcb why 标题` 查阻塞。只想直接选一项开工，用 `mcb next`。想同时看到今天的会议和空档，用[工作台](day-plans.md)。
+早晨先运行 `mcbtodo review` 找回需要处理的工作，再用 `mcbtodo why 标题` 查阻塞。只想直接选一项开工，用 `mcbtodo next`。想同时看到今天的会议和空档，用[工作台](day-plans.md)。
 
 ## 用两天的例子试一遍
 
 下面会写入[默认工作区](daily-loop.md#准备默认工作区)。在空的试用库运行，固定 17 日为昨天、18 日为今天。
 
 ```sh
-mcb add 整理评审结论
-mcb add 核对会议记录
-mcb add 发送报告 --after 整理评审结论
-mcb due 整理评审结论 2026-12-17
-mcb schedule 整理评审结论 2026-12-17T09:30 10:45
-mcb schedule 核对会议记录 2026-12-17T13:00 14:00
-mcb review --date 2026-12-18
+mcbtodo add 整理评审结论
+mcbtodo add 核对会议记录
+mcbtodo add 发送报告 --after 整理评审结论
+mcbtodo due 整理评审结论 2026-12-17
+mcbtodo schedule 整理评审结论 2026-12-17T09:30 10:45
+mcbtodo schedule 核对会议记录 2026-12-17T13:00 14:00
+mcbtodo review --date 2026-12-18
 ```
 
 | 工作 | 18 日能看到的标记 | 可以怎样处理 |
@@ -31,15 +31,15 @@ mcb review --date 2026-12-18
 ### 调整时段和依赖
 
 ```sh
-mcb edit 整理评审结论 整理决议
-mcb move 整理决议 2026-12-18T09:30 10:45 --preview
-mcb move 整理决议 2026-12-18T09:30 10:45
-mcb depend 发送报告 核对会议记录
-mcb why 发送报告
-mcb undepend 发送报告 核对会议记录
-mcb done 整理决议
-mcb reopen 整理决议
-mcb why 发送报告
+mcbtodo edit 整理评审结论 整理决议
+mcbtodo move 整理决议 2026-12-18T09:30 10:45 --preview
+mcbtodo move 整理决议 2026-12-18T09:30 10:45
+mcbtodo depend 发送报告 核对会议记录
+mcbtodo why 发送报告
+mcbtodo undepend 发送报告 核对会议记录
+mcbtodo done 整理决议
+mcbtodo reopen 整理决议
+mcbtodo why 发送报告
 ```
 
 `edit` 只改标题，正文和 UUID 保持原样。`move` 替换旧时段，要保留原记录则用 `schedule`，两者都不改截止日。多段时用 [`--from` 和 `--until`](daily-loop.md#编辑的承诺和边界) 指定原时段。
@@ -50,8 +50,8 @@ mcb why 发送报告
 
 | 入口 | 找到昨天的工作 | 重新安排 |
 | --- | --- | --- |
-| CLI | `mcb review --json` 看原因，`mcb review --ids \| mcb show --stdin` 看详情 | `move` 移动、`schedule` 追加、`due` 调整截止 |
-| [终端](tui-daily.md) | `mcb tui --review` 或 `:review` | `m` 移动昨日末段，`s` 追加，`d` 改截止 |
+| CLI | `mcbtodo review --json` 看原因，`mcbtodo review --ids \| mcbtodo show --stdin` 看详情 | `move` 移动、`schedule` 追加、`due` 调整截止 |
+| [终端](tui-daily.md) | `mcbtodo tui --review` 或 `:review` | `m` 移动昨日末段，`s` 追加，`d` 改截止 |
 | [桌面](gui-daily.md) | `mcbtodo-gui --review` 或 V | M 移动、S 追加、D 改截止 |
 | [Agent](mcp-daily.md) | `daily_review` 和 `daily_why` | 用 `daily_plan_draft` 留一份待审草稿 |
 
@@ -62,11 +62,11 @@ mcb why 发送报告
 单项工作可以撤回最近一次符合条件的编辑或完成。先检查预览，特别是其他客户端也可能刚改过这项工作。
 
 ```sh
-mcb unschedule 整理决议
-mcb undo 整理决议 --preview
+mcbtodo unschedule 整理决议
+mcbtodo undo 整理决议 --preview
 ```
 
-核对将恢复的旧时段后，运行 `mcb undo 整理决议` **直接执行**。如需严格绑定刚看过的内容，读取 `mcb undo 整理决议 --preview --json` 的 `id`、`revision`、`undo.proof`，分别作为目标、`--revision` 和 `--proof` 提交。
+核对将恢复的旧时段后，运行 `mcbtodo undo 整理决议` **直接执行**。如需严格绑定刚看过的内容，读取 `mcbtodo undo 整理决议 --preview --json` 的 `id`、`revision`、`undo.proof`，分别作为目标、`--revision` 和 `--proof` 提交。
 
 撤回恢复原文并重新检查依赖。历史事件、已送达的提醒和已触发的流程仍会保留。创建、收件箱转入和批量完成不支持单项撤回。共享计划按[整批撤回](day-plans.md#先审阅后发布)。
 

@@ -978,9 +978,9 @@ fn a_still_blocked_unit_reports_only_its_remaining_prerequisites() -> Result<()>
     assert!(row.blocked);
     assert_eq!(
         row.work_item.as_ref().unwrap().readiness,
-        Some(WorkItemReadiness::Blocked {
+        WorkItemReadiness::Blocked {
             prerequisite_ids: vec![remaining]
-        })
+        }
     );
     Ok(())
 }

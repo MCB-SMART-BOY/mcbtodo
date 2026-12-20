@@ -9,9 +9,9 @@
 | 现象 | 下一步 |
 | --- | --- |
 | 窗口或命令没响应 | 确认是原账户、原 Vault 和同一版本的 `mcbtodo serve`。服务离线时重新启动，留意启动报错 |
-| 新建或转入收件箱笔记后中断 | 查 `mcb inbox` 和 `mcb show 标题`。对照来源 UUID、正文和已有工作，再决定要不要[补齐关联](daily-loop.md#编辑的承诺和边界) |
-| 移动、完成或撤回后没收到结果 | 用 `mcb show 工作UUID` 查状态和时段，`mcb today --date YYYY-MM-DD` 查日程。批量完成还要[核对事件](done-batch.md#持久化与恢复) |
-| 计划提交或撤回时断开 | `mcb plan list` 找编号，`mcb plan show 计划UUID` 核对状态、已选行及差异，再看工作台。见[共享计划](day-plans.md#中断与边界) |
+| 新建或转入收件箱笔记后中断 | 查 `mcbtodo inbox` 和 `mcbtodo show 标题`。对照来源 UUID、正文和已有工作，再决定要不要[补齐关联](daily-loop.md#编辑的承诺和边界) |
+| 移动、完成或撤回后没收到结果 | 用 `mcbtodo show 工作UUID` 查状态和时段，`mcbtodo today --date YYYY-MM-DD` 查日程。批量完成还要[核对事件](done-batch.md#持久化与恢复) |
+| 计划提交或撤回时断开 | `mcbtodo plan list` 找编号，`mcbtodo plan show 计划UUID` 核对状态、已选行及差异，再看工作台。见[共享计划](day-plans.md#中断与边界) |
 | 提示版本、修订或凭据过期 | 重新查询，保留外部改动，按现有内容重新预览。翻页用 `version`，写工作用 `revision`，批准某次预览用 `proof` |
 | 返回 `projection_updated=false` | 保存已成功，重新查询读视图。别为刷新页面重复提交 |
 
@@ -19,7 +19,7 @@
 
 1. 暂停外部编辑，保留整个 Vault（含隐藏文件、暂存、事件库）和本机 `~/.mcbtodo/state/` 的副本。**不要删除 `.mcbtodo-plan.pending`**。
 2. 保持原库、时区、版本和私有状态不变，日计划可在重启时自动继续已有的私有决定。单项或批量完成、多文档计划需要手动检查并执行恢复。若提示仍有未决批次，先查冲突文件及报错。发现既不同于原版也不同于目标版的人工编辑、缺少私有决定、暂存损坏或事件尾部异常时，停止自动重试，保留各版并核对备份。
-3. 确认冲突已解决，且仍有待恢复决定时，在原工作区执行 `mcb vault recover-plan`。随后运行 `mcb validate`，再按上表核实工作、事件或计划。恢复成功后要反悔，按该操作支持的撤回方式另行处理。
+3. 确认冲突已解决，且仍有待恢复决定时，在原工作区执行 `mcbtodo vault recover-plan`。随后运行 `mcbtodo validate`，再按上表核实工作、事件或计划。恢复成功后要反悔，按该操作支持的撤回方式另行处理。
 
 单项撤回材料在 `~/.mcbtodo/state/daily-undo/`，共享计划在 `~/.mcbtodo/state/day-plans/`。这些目录含原文，不能当缓存删除。开发版备份会选取默认库已完成核对的历史。0.2.3 的备份缺少这些记录。换机步骤见[迁移与恢复](migration.md)。原生 WorkItem 的批量编辑可能只完成前几项，按[逐项回执](workitem-query.md#批量操作结构移动与恢复)处理。
 

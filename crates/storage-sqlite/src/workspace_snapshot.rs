@@ -1,9 +1,16 @@
 //! Standalone snapshots of the workspace's focus and workflow databases.
 
-use std::{collections::BTreeSet, fs::File, io::Read, os::unix::fs::MetadataExt, path::Path};
+use std::{
+    collections::BTreeSet,
+    fs::File,
+    io::Read,
+    os::unix::fs::{MetadataExt, OpenOptionsExt},
+    path::Path,
+};
 
 use anyhow::{Context, Result, ensure};
 use mcbtodo_domain::{EvidenceRef, Id, WorkItem, WorkItemStatus};
+use mcbtodo_platform::private_file::{check_private_file, metadata_if_present};
 use mcbtodo_workflow::schedule::{ScheduleSummary, Trigger};
 use rusqlite::{
     Connection, OpenFlags, OptionalExtension,
@@ -20,11 +27,38 @@ pub enum SnapshotKind {
     Workflow,
 }
 
+/// Capture an optional database while the caller holds the daemon state lock.
+/// Reject unsafe files and orphaned sidecars before creating the destination.
+pub fn capture_private(source: &Path, destination: &Path) -> Result<()> {
+    let metadata = metadata_if_present(source)?;
+    for suffix in ["-wal", "-shm", "-journal"] {
+        let mut sidecar = source.as_os_str().to_os_string();
+        sidecar.push(suffix);
+        let sidecar = Path::new(&sidecar);
+        if let Some(meta) = metadata_if_present(sidecar)? {
+            check_private_file(&meta, sidecar)?;
+            ensure!(
+                metadata.is_some(),
+                "orphaned SQLite sidecar {}",
+                sidecar.display()
+            );
+        }
+    }
+    let Some(meta) = metadata else { return Ok(()) };
+    check_private_file(&meta, source)?;
+    File::options()
+        .write(true)
+        .create_new(true)
+        .mode(0o600)
+        .open(destination)
+        .with_context(|| format!("creating {}", destination.display()))?;
+    capture(source, destination)
+}
+
 /// Copy a live database, including committed WAL data, into a standalone file.
 ///
-/// The backup host owns the workspace lock and filesystem checks. It must
-/// pre-create an empty destination file in a private staging directory.
-pub fn capture(source: &Path, destination: &Path) -> Result<()> {
+/// The caller has validated the source and exclusively created the destination.
+fn capture(source: &Path, destination: &Path) -> Result<()> {
     let from = open(source, OpenFlags::SQLITE_OPEN_READ_ONLY)?;
     capture_from(&from, destination)
 }
@@ -485,6 +519,42 @@ mod tests {
     }
 
     #[test]
+    fn private_capture_rejects_untrusted_files_before_creating_the_copy() -> Result<()> {
+        use mcbtodo_platform::private_file::open_private_file;
+        use std::{
+            fs,
+            os::unix::fs::{PermissionsExt, symlink},
+        };
+
+        let dir = tempfile::tempdir()?;
+        let source = dir.path().join("workflow.sqlite3");
+        let copy = dir.path().join("copy.sqlite3");
+        capture_private(&source, &copy)?;
+        assert!(!copy.exists());
+        for suffix in ["-shm", "-wal", "-journal"] {
+            let sidecar = dir.path().join(format!("workflow.sqlite3{suffix}"));
+            open_private_file(&sidecar)?;
+            assert!(capture_private(&source, &copy).is_err());
+            assert!(!copy.exists());
+            fs::remove_file(sidecar)?;
+        }
+
+        drop(run_store::RunStore::open(&source)?);
+        let wal = dir.path().join("workflow.sqlite3-wal");
+        symlink(&source, &wal)?;
+        assert!(capture_private(&source, &copy).is_err());
+        fs::remove_file(&wal)?;
+        fs::set_permissions(&source, fs::Permissions::from_mode(0o644))?;
+        assert!(capture_private(&source, &copy).is_err());
+        assert!(!copy.exists());
+        fs::set_permissions(&source, fs::Permissions::from_mode(0o600))?;
+        fs::write(&copy, b"existing")?;
+        assert!(capture_private(&source, &copy).is_err());
+        assert_eq!(fs::read(copy)?, b"existing");
+        Ok(())
+    }
+
+    #[test]
     fn grant_removal_is_standalone_idempotent_and_leaves_source_untouched() -> Result<()> {
         let dir = tempfile::tempdir()?;
         let source = dir.path().join("workflow.sqlite3");
@@ -492,8 +562,8 @@ mod tests {
         store.set_authorization("release", "publish", true)?;
         store.set_authorization("release", "upload", true)?;
         let copy = dir.path().join("copy.sqlite3");
-        mcbtodo_platform::private_file::open_private_file(&copy)?;
-        capture(&source, &copy)?;
+        capture_private(&source, &copy)?;
+        assert_eq!(copy.metadata()?.mode() & 0o777, 0o600);
         SnapshotKind::Workflow.validate(&copy)?;
 
         assert_eq!(clear_script_authorizations(&copy)?, 2);

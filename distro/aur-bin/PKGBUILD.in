@@ -31,7 +31,6 @@ package() {
   for program in mcbtodo mcbtodo-gui; do
     install -Dm755 "usr/bin/$program" "$pkgdir/usr/bin/$program"
   done
-  ln -s mcbtodo "$pkgdir/usr/bin/mcb"
   for file in usr/share/applications/mcbtodo.desktop usr/lib/systemd/user/mcbtodo-daemon.service \
               usr/share/doc/mcbtodo/version \
               usr/share/licenses/mcbtodo/{LICENSE,third-party-notices.md}; do

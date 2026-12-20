@@ -11,11 +11,14 @@ use anyhow::Result;
 
 #[test]
 fn installed_daemon_writes_user_unit_without_a_checkout() -> Result<()> {
-    let installation = tempfile::tempdir()?;
+    // A concurrent fork can inherit a writable copy until exec and make
+    // launching it fail with ETXTBSY. Stage a link on the binary's filesystem.
+    let binary = Path::new(env!("CARGO_BIN_EXE_mcbtodo"));
+    let installation = tempfile::tempdir_in(binary.parent().unwrap())?;
     let bin = installation.path().join("cargo bin %n");
     fs::create_dir(&bin)?;
     let executable = bin.join("mcbtodo");
-    fs::copy(env!("CARGO_BIN_EXE_mcbtodo"), &executable)?;
+    fs::hard_link(binary, &executable)?;
 
     let home = installation.path().join("user-home");
     let config = installation.path().join("user-config");

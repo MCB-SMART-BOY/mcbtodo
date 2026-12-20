@@ -135,7 +135,7 @@ runtime = "1"
 | 3 | 组件 ID 注册与保留策略 | MAS-9000（Planned） |
 | 4 | Profile 默认值与装配矩阵 | MAS-8000（Planned） |
 | 5 | generation 与未引用内容的 GC 策略 | MAS-7000（Draft） |
-| 6 | `mcb` 命令与包名的商标／名称查验 | MAS-9000／[命名规范](../naming.md) |
+| 6 | `mcbtodo` 命令与包名的商标／名称查验 | MAS-9000／[命名规范](../naming.md) |
 
 ## 11. 相关规范
 

@@ -1,7 +1,4 @@
-//! Versioned typed Action contracts and publication/execution integration seams for Workflow v2.
-//!
-//! Kept completely separate from `crate::action` so legacy v1 implicit/explicit
-//! Action descriptors and publication digests remain byte-identical.
+//! Typed Action contracts for validating schemas, capabilities and query results.
 
 use std::collections::BTreeMap;
 
@@ -80,8 +77,7 @@ pub struct V2ActionDescriptor {
     pub artifact_media_type: Option<String>,
 }
 
-/// Locked publication manifest entry for a v2 Action, including deterministic descriptor
-/// and schema closure digests for `task_43ff5085a901` publication envelopes.
+/// A typed Action's descriptor and digests of its input and output schema closures.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct V2ActionBinding {

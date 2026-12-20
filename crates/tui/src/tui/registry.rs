@@ -561,7 +561,10 @@ impl CommandContext {
     }
 }
 
-fn classify_overlay(state: &State, overlay: &Overlay) -> (ContextKind, InputOwner, Mode) {
+pub(super) fn classify_overlay(
+    state: &State,
+    overlay: &Overlay,
+) -> (ContextKind, InputOwner, Mode) {
     let selection_mode = state.selection_mode();
     match overlay {
         Overlay::None => {
@@ -1106,20 +1109,6 @@ pub(super) fn action_hint(id: CommandId, entry_point: EntryPoint, keys: &Keymap)
         .entry_points
         .contains(entry_point)
         .then(|| format!("{key} {}", id.descriptor().short_label))
-}
-
-pub(super) fn proposal_open_help_line(keys: &Keymap) -> String {
-    let descriptor = CommandId::ProposalOpen.descriptor();
-    let menu = keys.label(keymap::Action::Space);
-    match keys.proposal_space_label() {
-        Some(key) => format!("{menu} {key}   {}", descriptor.description),
-        None => format!(
-            "{}{}   {}",
-            keys.label(keymap::Action::Command),
-            descriptor.aliases[0],
-            descriptor.description
-        ),
-    }
 }
 
 pub(super) fn proposal_actions_help_line(keys: &Keymap) -> String {
@@ -2059,7 +2048,8 @@ bindings:
 
         let mut state = State::new("2026-11-20".parse().unwrap());
         state.keymap = Keymap::from_test_config(
-            "[keys]\nspace = '空'\ncommand = '；'\nhelp = '帮'\nreload = 'u'\n",
+            "[keys.normal]\n'空' = 'menu.space'\n'；' = 'command.open'\n\
+            '帮' = 'help.open'\n'u' = 'workspace.reload'\n[keys.normal.space]\n'u' = 'workspace.reload'\n",
         );
 
         // Space menu opens via '空', displays 'a AI proposals' and 'u reload'; 'u' triggers Reload, 'a' opens proposals.
@@ -2509,7 +2499,7 @@ S = "timer.start"
         );
         assert_eq!(fs::read_to_string(paths.keymap_path()).unwrap(), conflict);
 
-        // 4. Valid modal keymap reloads live on F5 in Keyboard settings and refuses legacy overwrite.
+        // 4. F5 reloads live bindings. Saving an untouched draft preserves its original bytes.
         let valid_modal = "[keys.normal]\n\"z w\" = \"view.week\"\n";
         fs::write(paths.keymap_path(), valid_modal).unwrap();
         state.apply_settings(
@@ -2517,7 +2507,6 @@ S = "timer.start"
             &paths,
             vault.timezone(),
         );
-        assert!(state.keymap.is_modal());
         assert_eq!(
             state
                 .keymap
@@ -2535,7 +2524,7 @@ S = "timer.start"
             vault.timezone(),
         );
         assert!(
-            state.message.contains("edited in keymap.toml"),
+            state.message.contains("Key bindings unchanged"),
             "{}",
             state.message
         );

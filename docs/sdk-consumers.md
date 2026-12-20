@@ -12,11 +12,12 @@
 | 草案、逐行调整、审阅、决定、撤回 | CLI、MCP、Shell、TUI、GUI、Agent 起草 | [Workspace::plan](../crates/client/src/workspace/plans.rs)，DeskAction 的 Review、Toggle、Set、Confirm 等，[批量排期](../crates/client/src/desk/batch.rs) | 核对计划 ID 和返回状态。依据审阅当时的证明提交。模型建议只能按权限起草 |
 | 资源版本、范围目录、关系和手账 | CLI、工作台及原有只读调用方 | Workspace 的 resource 和 read，[Desk 的环境与管理编辑](../crates/client/src/desk/environment.rs)、[手账](../crates/client/src/desk/journal.rs) | 保留编辑时游标，受限票据只读取可见范围中允许的笔记版本 |
 | 用户、会话、授权、撤权、审计 | CLI、Shell、GUI 及工作台身份查询 | [Workspace 的管理操作](../crates/client/src/workspace/access.rs)、[授权快照与确认](../crates/client/src/grants.rs) | GUI 用观察到的授权集合和原游标确认。私有票据文件不可覆盖，设备选项不能增加权限 |
-| 全局历史、当前快照、变化通知 | CLI、获准的 MCP 工具、外部 SDK 使用者 | Workspace 的 show 和 changes，[Session::changes](../crates/client/src/changes.rs) | 分页必须连续，消费后才推进游标。默认 SDK 只返回失效信息，工作区 JSON 中的会话 verifier 固定为空串 |
+| 全局历史、当前快照、变化通知 | CLI、获准的 MCP 工具、外部 SDK 使用者 | Workspace 的 show 和 changes，[Session::changes](../crates/client/src/changes.rs) | 分页必须连续，消费后才推进游标。默认 SDK 只返回失效信息，工作区快照和历史页只返回公开会话信息，均不含 `verifier` |
 | 本机模型、工具审批、取消、恢复、聊天记录 | Shell、TUI、GUI | [AgentSelection 与 DeskAction::Ask](../crates/client/src/desk/operations.rs)、[审批](../crates/client/src/desk/agent/control.rs)、[会话](../crates/client/src/desk/conversations.rs) | 明确决定是否附带工作。审批绑定本轮对话和身份，批准后重新核对设备策略、游标和授权。取消后隐藏旧流式内容 |
 | 外观、侧栏、分层偏好、快捷键、Agent 策略 | GUI、TUI 和终端启动 | [Preference](../crates/client/src/preferences.rs)、[terminal](../crates/client/src/preferences/terminal.rs) | 窗口维护展示状态。保存时核对已读版本，避免覆盖另一个编辑者。用户偏好以根和用户为键，更窄的层级还区分世代 |
 | Markdown 日历、完成、提醒、专注、工作流 | CLI、MCP、TUI、GUI 各自原有的子集 | [daemon_client](../crates/client/src/daemon_client.rs)、[markdown](../crates/client/src/daemon_client/markdown.rs)、[runtime](../crates/client/src/daemon_client/runtime.rs) | 保留原服务的资源限制、分页与回执。异步视图使用 ViewRequest 并按缓存基线应用 |
-| 本地 Markdown 查询与写入 | CLI、TUI、获准的 MCP 只读工具 | [LocalMarkdown](../crates/client/src/markdown_local.rs)、proposal、saved_views | 单独启用 markdown-local，沿用应用层的修订检查、发布结果和旧文件格式。GUI 不启用 |
+| 本地 Markdown 查询与写入 | CLI、TUI、获准的 MCP 只读工具 | [LocalMarkdown](../crates/client/src/markdown_local.rs)、proposal、saved_views | 单独启用 `markdown-local`，保留修订检查和发布结果。GUI 不启用 |
+| Markdown 完成事件、逻辑同步、投影、工作项迁移与离线日志升级 | CLI | `LocalMarkdown` 的具名方法 | CLI 解析参数、控制输入输出流和退出码。SDK 负责打开所选库和校验修订。执行和恢复工作项迁移时按设备、提案和 Vault 的次序加锁，检查专注记录、绑定和证据 |
 
 ## 如何确认提交结果
 
@@ -26,7 +27,7 @@
 
 ## 各端还负责什么
 
-- CLI 解析参数、选择根、渲染结果。建库、选择、备份、迁移、修复和服务生命周期保留在宿主。允许离线操作时，CLI 提供[本地独占执行器](../apps/mcbtodo/src/workspace_cli/local.rs)。SDK 仅在首次探测确认没有监听者时选用。具名票据和要求在线的请求没有这个分支。所有准备请求（含所有者的 `workspace apply`）都先只读核对身份，只发送一次写入。已接入服务后即使连接中断，也不会改走本地执行。
+- CLI 解析参数、选择根、渲染结果。建库、选择、备份、单根升级、修复和服务生命周期保留在宿主。允许离线操作时，CLI 提供[本地独占执行器](../apps/mcbtodo/src/workspace_cli/local.rs)。SDK 仅在首次探测确认没有监听者时选用。具名票据和要求在线的请求没有这个分支。所有准备请求（含所有者的 `workspace apply`）都先只读核对身份，只发送一次写入。已接入服务后即使连接中断，也不会改走本地执行。
 - MCP 继续处理 JSON-RPC、工具目录、可见性、参数上限和结果大小。单根工具会话先核对读权限，始终使用原服务身份。工具不能通过参数扩大启动时给定的权限。
 - Shell 处理行输入、终端和管道交互。TUI 和 GUI 管理焦点、表单、窗口和异步任务。控件调用 Desk::execute，需写入会话历史时调用 Desk::execute_recorded。命令输入框使用 send、send_line 或 send_ephemeral。显示标签不用于重新解析控件动作。
 - native-agent 处理可选的模型进程和专用消息格式。工具授权只使用一次。等待回复的窗口要先结束或取消该轮，再切换范围和聊天。另开的独立窗口可继续操作。

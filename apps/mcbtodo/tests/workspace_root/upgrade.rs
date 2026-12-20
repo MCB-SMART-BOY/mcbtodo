@@ -96,14 +96,16 @@ fn released_upgrade_preserves_source_and_never_opens_it_for_sqlite_writes() -> R
     assert!(!err.status.success());
     assert!(String::from_utf8_lossy(&err.stderr).contains("mcbtodo upgrade SOURCE NEW_ROOT"));
     let args = ["upgrade", "data", "new"];
-    let refused = |command: &mut Command| -> Result<()> {
-        assert!(!command.output()?.status.success());
-        assert!(!target.exists());
-        Ok(())
-    };
-    refused(mcb(home).env("MCB_SESSION", "restricted").args(args))?;
+    let restricted = mcb(home)
+        .env("MCB_SESSION", "restricted")
+        .args(args)
+        .output()?;
+    assert_eq!(restricted.status.code(), Some(1));
+    assert!(!target.exists());
     let owner = mcbtodo_platform::owner_lock::OwnerLock::acquire(&data.join(".mcb"))?;
-    refused(mcb(home).args(args))?;
+    let busy = mcb(home).args(args).output()?;
+    assert_eq!(busy.status.code(), Some(69), "{busy:?}");
+    assert!(!target.exists());
     drop(owner);
     let out = mcb(home).args(args).output()?;
     assert!(out.status.success(), "{out:?}");
@@ -133,16 +135,21 @@ fn invalid_upgrade_cannot_publish_a_target() -> Result<()> {
         "UPDATE vault SET seal='bad'",
         "UPDATE changes SET payload=x'00'",
         "UPDATE scopes SET name='truncated'",
-        "",
     ] {
         let tmp = tempfile::tempdir()?;
         let home = tmp.path();
         released(home, corruption)?;
-        if corruption.is_empty() {
-            fs::remove_file(home.join("data/.mcb/workspace.sqlite3-wal"))?;
-        }
         let out = mcb(home).args(["upgrade", "data", "new"]).output()?;
-        assert!(!out.status.success(), "{corruption:?}: {out:?}");
+        assert_eq!(out.status.code(), Some(1), "{corruption:?}: {out:?}");
+        assert!(!home.join("new").exists());
+    }
+    for missing in ["workspace.sqlite3", "workspace.sqlite3-wal"] {
+        let tmp = tempfile::tempdir()?;
+        let home = tmp.path();
+        released(home, "")?;
+        fs::remove_file(home.join("data/.mcb").join(missing))?;
+        let out = mcb(home).args(["upgrade", "data", "new"]).output()?;
+        assert_eq!(out.status.code(), Some(66), "{missing}: {out:?}");
         assert!(!home.join("new").exists());
     }
     let tmp = tempfile::tempdir()?;

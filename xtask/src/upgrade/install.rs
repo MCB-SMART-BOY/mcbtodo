@@ -11,16 +11,23 @@ use std::{
 };
 
 pub(super) const UNIT: &str = "lib/systemd/user/mcbtodo-daemon.service";
-const COMMON: [&str; 3] = ["bin/mcbtodo", "bin/mcb", UNIT];
-const LEGACY: [&str; 2] = ["bin/mcbtodo-daemon", "bin/mcbtodo-worker"];
-const LICENSES: [&str; 2] = [
+const LEGACY: &[&str] = &[
+    "bin/mcbtodo",
+    "bin/mcb",
+    "bin/mcbtodo-daemon",
+    "bin/mcbtodo-worker",
+    UNIT,
+];
+const CURRENT: &[&str] = &[
+    "bin/mcbtodo",
+    UNIT,
     "share/licenses/mcbtodo/LICENSE",
     "share/licenses/mcbtodo/third-party-notices.md",
 ];
 
 pub(super) struct Payload {
     usr: PathBuf,
-    extra: [&'static str; 2],
+    files: &'static [&'static str],
 }
 
 impl Payload {
@@ -29,8 +36,10 @@ impl Payload {
         let usr = dir.join("legacy/usr");
         fs::create_dir_all(usr.join("bin"))?;
         fs::create_dir_all(usr.join("lib/systemd/user"))?;
-        for name in ["mcbtodo", "mcb", "mcbtodo-daemon", "mcbtodo-worker"] {
-            fs::copy(bin.join(name), usr.join("bin").join(name))?;
+        for file in LEGACY {
+            if let Some(name) = file.strip_prefix("bin/") {
+                fs::copy(bin.join(name), usr.join(file))?;
+            }
         }
         ensure!(
             fs::read_to_string(unit)?
@@ -39,7 +48,7 @@ impl Payload {
             "expected a split service unit"
         );
         fs::copy(unit, usr.join(UNIT))?;
-        Ok(Self { usr, extra: LEGACY })
+        Ok(Self { usr, files: LEGACY })
     }
 
     pub(super) fn extract(dir: &Path, archive: &Path) -> Result<Self> {
@@ -71,7 +80,7 @@ impl Payload {
         check_payload(&usr, ARCH, false)?;
         Ok(Self {
             usr,
-            extra: LICENSES,
+            files: CURRENT,
         })
     }
 
@@ -79,72 +88,76 @@ impl Payload {
         self.usr.join("bin/mcbtodo")
     }
 
-    fn files(&self) -> impl Iterator<Item = &'static str> {
-        COMMON.into_iter().chain(self.extra)
-    }
-
     pub(super) fn install(&self, usr: &Path) -> Result<()> {
         // Check the complete set before copying anything, including dangling symlinks.
-        for name in self.files() {
+        for name in self.files {
+            ensure!(
+                self.usr.join(name).symlink_metadata()?.is_file(),
+                "expected regular file {name}"
+            );
             ensure!(
                 matches!(usr.join(name).symlink_metadata(), Err(e) if e.kind() == ErrorKind::NotFound),
                 "occupied destination {name}"
             );
         }
-        for name in self.files() {
+        for name in self.files {
             let path = usr.join(name);
             fs::create_dir_all(path.parent().context("missing parent")?)?;
-            let src = self.usr.join(name);
-            if src.is_symlink() {
-                symlink(fs::read_link(src)?, path)?;
-            } else {
-                fs::copy(src, path)?;
-            }
+            fs::copy(self.usr.join(name), path)?;
         }
         Ok(())
     }
 
     pub(super) fn uninstall(&self, usr: &Path) -> Result<()> {
-        for name in self.files() {
-            let src = self.usr.join(name);
+        for name in self.files {
             let path = usr.join(name);
-            let matches = if src.is_symlink() {
-                fs::read_link(src)? == fs::read_link(path)?
-            } else {
+            ensure!(
                 path.symlink_metadata()?.is_file()
                     && Command::new("cmp")
                         .arg("-s")
-                        .arg(src)
+                        .arg(self.usr.join(name))
                         .arg(path)
                         .status()?
-                        .success()
-            };
-            ensure!(matches, "refusing to remove changed {name}");
+                        .success(),
+                "refusing to remove changed {name}"
+            );
         }
-        for name in self.files() {
+        for name in self.files {
             fs::remove_file(usr.join(name))?;
         }
         Ok(())
     }
 }
 
-pub(super) fn conflicts(new: &Payload, usr: &Path) -> Result<()> {
-    fs::create_dir_all(usr.join("bin"))?;
-    let alias = usr.join("bin/mcb");
+pub(super) fn conflicts(new: &Payload) -> Result<()> {
     for dangling in [false, true] {
+        let prefix = tempfile::tempdir()?;
+        let usr = prefix.path();
+        fs::create_dir(usr.join("bin"))?;
+        let core = usr.join("bin/mcbtodo");
+        let other = usr.join("bin/mcb");
         if dangling {
-            symlink("foreign", &alias)?;
+            symlink("foreign", &core)?;
         } else {
-            fs::write(&alias, "foreign")?;
+            fs::write(&core, "foreign")?;
         }
-        ensure!(new.install(usr).is_err() && !usr.join("bin/mcbtodo").exists());
-        if dangling {
-            ensure!(fs::read_link(&alias)? == Path::new("foreign"));
-        } else {
-            ensure!(fs::read_to_string(&alias)? == "foreign");
-        }
-        fs::remove_file(&alias)?;
+        // A collision with the product must abort before any files are installed.
+        ensure!(new.install(usr).is_err() && !usr.join(UNIT).exists());
+        fs::rename(core, &other)?;
+        // A different program may own this name. Leave it alone in both directions.
+        let preserved = || -> Result<()> {
+            if dangling {
+                ensure!(fs::read_link(&other)? == Path::new("foreign"));
+            } else {
+                ensure!(fs::read_to_string(&other)? == "foreign");
+            }
+            Ok(())
+        };
+        new.install(usr)?;
+        preserved()?;
+        new.uninstall(usr)?;
+        preserved()?;
     }
-    println!("regular and dangling mcb collisions blocked before install");
+    println!("occupied mcbtodo refused, unrelated mcb files and dangling symlinks preserved");
     Ok(())
 }

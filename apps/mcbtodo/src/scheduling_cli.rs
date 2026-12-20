@@ -98,18 +98,16 @@ fn date_query(from: NaiveDate, through: NaiveDate, timezone: Tz) -> Result<Avail
 
 pub fn run(command: Command, root: &Path, timezone: Tz) -> Result<()> {
     let local = LocalMarkdown::new(root, timezone);
-    let queries = local.queries();
-    let commands = local.commands();
     match command {
-        Command::Show => print_json(&queries.work_schedule()?),
+        Command::Show => print_json(&local.work_schedule()?),
         Command::Set { id, revision, file } => {
             let schedule: WorkSchedule = read_json(&file)?;
-            let doc = commands
+            let doc = local
                 .set_work_schedule(&WorkScheduleRecord { id, schedule }, revision.as_deref())?;
             print_json(&serde_json::json!({ "id": doc.id, "revision": doc.revision.digest() }))
         }
         Command::Availability(window) => {
-            print_json(&queries.scheduling_availability(&window.query(timezone)?)?)
+            print_json(&local.scheduling_availability(&window.query(timezone)?)?)
         }
         Command::Blocks {
             target,
@@ -120,16 +118,16 @@ pub fn run(command: Command, root: &Path, timezone: Tz) -> Result<()> {
                 .zip(through)
                 .map(|(from, through)| date_query(from, through, timezone))
                 .transpose()?;
-            print_json(&queries.time_blocks(target, query.as_ref())?)
+            print_json(&local.time_blocks(target, query.as_ref())?)
         }
         Command::Preview { file } => {
             let draft: ScheduleDraft = read_json(&file)?;
-            print_json(&commands.review_schedule(draft)?)
+            print_json(&local.review_schedule(draft)?)
         }
         Command::Confirm { file, yes } => {
             ensure!(yes, "confirm the reviewed schedule with --yes");
             let review: ScheduleReview = read_json(&file)?;
-            let docs = commands.commit_approved_schedule(review, false)?;
+            let docs = local.commit_approved_schedule(review)?;
             let receipt = docs
                 .iter()
                 .map(|doc| serde_json::json!({ "id": doc.id, "revision": doc.revision.digest() }))

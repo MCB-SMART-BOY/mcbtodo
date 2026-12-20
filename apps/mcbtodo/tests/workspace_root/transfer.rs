@@ -262,7 +262,8 @@ fn cli_snapshot_and_history_keep_public_session_details_only() -> Result<()> {
     for row in [&snapshot["sessions"][0], event] {
         assert_eq!(row["id"], opened["id"]);
         assert_eq!(row["user"], user["id"]);
-        assert_eq!(row["verifier"], "");
+        assert_eq!(row, &opened);
+        assert!(row.get("verifier").is_none());
     }
     assert_eq!(snapshot["cursor"], page["head"]);
     Ok(())

@@ -4,7 +4,7 @@ use anyhow::{Context, Result};
 use chrono::{DateTime, Utc};
 use chrono_tz::Tz;
 use clap::Subcommand;
-use mcbtodo_vault::projection;
+use mcbtodo_client::markdown_local::LocalMarkdown;
 
 #[derive(Subcommand)]
 pub(crate) enum Command {
@@ -22,9 +22,10 @@ pub(crate) enum Command {
 }
 
 pub(crate) fn run(command: Command, root: &Path, timezone: Tz) -> Result<()> {
+    let local = LocalMarkdown::new(root, timezone);
     match command {
         Command::InitVaultId => {
-            let initiated = projection::initialize_vault_id(root)?;
+            let initiated = local.initialize_vault_id()?;
             if initiated.created {
                 println!("Initialized Vault ID: {}", initiated.vault_id);
             } else {
@@ -36,7 +37,7 @@ pub(crate) fn run(command: Command, root: &Path, timezone: Tz) -> Result<()> {
             output,
             observed_at,
         } => {
-            let receipt = projection::export_projection(root, timezone, &output, observed_at)?;
+            let receipt = local.export_projection(&output, observed_at)?;
             println!(
                 "Exported {} records to {}\nVault ID: {}\nObserved at: {}\nSnapshot ID: {}",
                 receipt.record_count,

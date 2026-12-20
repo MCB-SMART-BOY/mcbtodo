@@ -156,18 +156,18 @@ fn create_home(home: &Path) -> Result<()> {
 
 fn clean(home: &Path, usr: &Path, new: &Payload) -> Result<()> {
     create_home(home)?;
-    install::conflicts(new, usr)?;
+    install::conflicts(new)?;
     new.install(usr)?;
     let cli = Cli {
         home,
-        bin: usr.join("bin/mcb"),
+        bin: usr.join("bin/mcbtodo"),
     };
     let version = cli.execute(&["--version"])?;
     ensure!(
-        version == concat!("mcb ", env!("CARGO_PKG_VERSION")),
+        version == concat!("mcbtodo ", env!("CARGO_PKG_VERSION")),
         "unexpected {version}"
     );
-    println!("clean alias {version}");
+    println!("clean install {version}");
     cli.json(&["workspace", "init", "Clean"])?;
     cli.execute(&["service", "install"])?;
     let owner = Service::start(home, usr, false)?;
@@ -176,12 +176,12 @@ fn clean(home: &Path, usr: &Path, new: &Payload) -> Result<()> {
     owner.stop()?;
 
     let unit = fs::read(service::user_unit(home))?;
-    let alias = usr.join("bin/mcb");
-    fs::remove_file(&alias)?;
-    fs::write(&alias, "unowned")?;
-    ensure!(new.uninstall(usr).is_err() && fs::read_to_string(&alias)? == "unowned");
-    fs::remove_file(&alias)?;
-    std::os::unix::fs::symlink("mcbtodo", &alias)?;
+    let vendor_unit = usr.join(install::UNIT);
+    let original = fs::read(&vendor_unit)?;
+    fs::write(&vendor_unit, "custom")?;
+    ensure!(new.uninstall(usr).is_err() && fs::read_to_string(&vendor_unit)? == "custom");
+    ensure!(cli.bin.is_file(), "changed unit caused partial uninstall");
+    fs::write(&vendor_unit, original)?;
     let other = usr.join("bin/unrelated");
     fs::write(&other, "preserve")?;
     new.uninstall(usr)?;
@@ -281,6 +281,7 @@ pub(crate) fn run(old_bin_dir: &Path, old_unit: &Path, archive: &Path) -> Result
     let owner = Service::start(&home, &usr, true)?;
     old.uninstall(&usr)?;
     new.install(&usr)?;
+    ensure!(usr.join("bin/mcb").symlink_metadata().is_err());
     owner.replaced(&usr)?;
     legacy.reject(&cli.bin)?;
     owner.replaced(&usr)?;

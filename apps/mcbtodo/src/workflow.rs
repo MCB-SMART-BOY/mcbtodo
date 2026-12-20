@@ -6,7 +6,7 @@ use std::{
 
 use anyhow::{Context, Result, ensure};
 use clap::Subcommand;
-use mcbtodo_client::markdown_local::WorkflowUseCases;
+use mcbtodo_client::markdown_local::workflow;
 use mcbtodo_platform::WorkspacePaths;
 
 const MAX_FIXTURE_BYTES: u64 = 1024 * 1024;
@@ -32,7 +32,7 @@ pub enum Command {
 pub fn run(command: Command, paths: &WorkspacePaths) -> Result<()> {
     match command {
         Command::Validate { graph } => {
-            let revision = WorkflowUseCases::new(paths.state_dir()).validate_draft(graph)?;
+            let revision = workflow::validate_draft(paths, graph)?;
             let plan = revision.plan();
             println!(
                 "{} · {} nodes · {}",
@@ -43,18 +43,17 @@ pub fn run(command: Command, paths: &WorkspacePaths) -> Result<()> {
         }
         Command::Simulate { graph, fixture } => {
             let fixture_source = read_fixture(&fixture)?;
-            let trace = WorkflowUseCases::new(paths.state_dir())
-                .simulate_draft(graph, &fixture_source)
+            let trace = workflow::simulate_draft(paths, graph, &fixture_source)
                 .with_context(|| format!("simulating with fixture {}", fixture.display()))?;
             serde_json::to_writer_pretty(io::stdout().lock(), &trace)?;
             println!();
         }
         Command::Publish { graph } => {
-            let revision = WorkflowUseCases::new(paths.state_dir()).publish_graph(graph)?;
+            let revision = workflow::publish_graph(paths, graph)?;
             println!("{}", revision.hash());
         }
         Command::Revisions => {
-            let revisions = WorkflowUseCases::new(paths.state_dir()).list_revisions()?;
+            let revisions = workflow::list_revisions(paths)?;
             for hash in revisions {
                 println!("{hash}");
             }
@@ -117,9 +116,7 @@ literals:
         )
         .unwrap();
 
-        let revisions = WorkflowUseCases::new(paths.state_dir())
-            .list_revisions()
-            .unwrap();
+        let revisions = workflow::list_revisions(&paths).unwrap();
         assert_eq!(revisions.len(), 1);
         assert!(
             home.path()

@@ -40,7 +40,7 @@ mcbtodo service install
 0.6.0 服务使用 IPC 2，0.7.0 使用 IPC 3。替换磁盘文件不会切换正在运行的服务。旧客户端连接新服务时可能只能看到 IPC JSON 错误，新客户端连接旧服务会报告协议版本不符。先检查终端和服务分别使用哪份安装，保留请求 ID。无需重建库、删除锁文件或手工创建 `.owner`。单元内容可能含私人配置，仅在本机检查。
 
 ```sh
-type -a mcbtodo mcb
+type -a mcbtodo
 readlink -f "$(command -v mcbtodo)"
 mcbtodo --version
 systemctl --user show mcbtodo-daemon.service -p FragmentPath -p DropInPaths -p ExecStart -p MainPID
@@ -53,7 +53,7 @@ fi
 ```
 
 1. 结束计时和工作流，确认没有待核对的写入。对 SQLite 工作区，用匹配的旧客户端运行 `mcbtodo workspace head`，记录根、epoch、序号和摘要。退出临时服务所属客户端，停止手动服务或运行 `systemctl --user stop mcbtodo-daemon.service`。将完整工作区（含隐藏目录和 WAL）、配置、单元、覆盖文件及旧安装包另存到私有目录。
-2. 切换前检查目标目录中 `mcb` 和 `mcbtodo` 的归属。遇到同名文件或悬空链接时先停下核对。用原包管理器升级，手动安装可换到新的固定目录。不要向旧目录直接覆盖解包。新核心、桌面和使用 SDK 的应用应一起核对 IPC 版本。
+2. 切换前检查目标目录中 `mcbtodo` 的归属。旧短命令由原安装渠道管理，保留来源不明的文件。遇到同名文件或悬空链接时先停下核对。用原包管理器升级，手动安装可换到新的固定目录。不要向旧目录直接覆盖解包。新核心、桌面和使用 SDK 的应用应一起核对 IPC 版本。
 3. 用 `mcbtodo doctor --json` 检查 `systemd_unit`。旧用户单元优先于随包单元。若它只指定旧程序路径，将它备份到单元搜索路径以外。系统包使用随包单元，Cargo 或独立目录安装运行 `mcbtodo service install`。有自定义参数、环境变量、屏蔽设置或覆盖文件时逐项保留和复核。路径含空格时仅给程序路径加引号，`serve` 是独立参数。建议让安装命令处理路径转义。
 4. 运行 `systemctl --user daemon-reload`，重新核对上方的 `FragmentPath`、`DropInPaths` 和 `ExecStart`。确认路径和参数后执行 `systemctl --user start mcbtodo-daemon.service`，再核对 PID、实际程序和参数。若程序路径末尾出现 `(deleted)`，先停止旧进程。用 `mcbtodo workspace status` 核对 `head`。没有服务时 CLI 也能独占打开工作区，单次查询成功不能证明服务已切换。
 5. 确认新服务正常后，用原安装渠道清理归属明确的旧版 `mcbtodo-daemon` 和 `mcbtodo-worker`。保留工作区、个人配置、回执和回退所需的安装包。

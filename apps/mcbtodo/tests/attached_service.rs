@@ -13,7 +13,10 @@ use std::{
 
 use anyhow::{Result, ensure};
 use mcbtodo_application::workspace::Workspace;
-use mcbtodo_client::desk::Desk;
+use mcbtodo_client::desk::{
+    Desk,
+    workspace::{Target, setup_error},
+};
 use mcbtodo_platform::{WorkspacePaths, private_file::open_private_file};
 use rustix::fs::{Mode, OFlags, fcntl_setfl, inotify};
 
@@ -76,10 +79,52 @@ fn only_an_attached_state_lock_loser_signals_contention() -> Result<()> {
     let out = attached()?;
     assert_eq!(out.status.code(), Some(75), "{out:?}");
     assert_eq!(serve(&paths).output()?.status.code(), Some(1));
+    let fresh = home.path().join("fresh");
+    let init = Command::new(CORE)
+        .env_clear()
+        .env("HOME", home.path())
+        .arg("--vault")
+        .arg(&fresh)
+        .args(["workspace", "init", "Busy"])
+        .output()?;
+    assert_eq!(init.status.code(), Some(69), "{init:?}");
+    assert!(!fresh.exists());
     drop(lock);
     // A local writer holds the root, but it will never publish a socket.
     let _offline_owner = Workspace::open(&paths.vault_root())?;
-    assert_eq!(attached()?.status.code(), Some(1));
+    assert_eq!(attached()?.status.code(), Some(69));
+    ensure!(!paths.socket_path().exists());
+    Ok(())
+}
+
+#[test]
+fn an_offline_owner_is_reported_by_the_desktop_without_waiting_for_a_listener() -> Result<()> {
+    const FIXTURE: &str = "MCBTODO_TEST_OFFLINE_OWNER";
+    if env::var_os(FIXTURE).is_some() {
+        let paths = WorkspacePaths::discover()?;
+        let target = Target::discover(&paths, Some(&paths.vault_root()))?;
+        let (_, result) = target.connect(&paths, Some(chrono_tz::UTC), None);
+        let error = result
+            .err()
+            .ok_or_else(|| anyhow::anyhow!("unexpected connection"))?;
+        ensure!(setup_error(&error).contains("请先退出"), "{error:#}");
+        return Ok(());
+    }
+
+    let home = tempfile::tempdir()?;
+    let paths = WorkspacePaths::from_home(home.path().into());
+    let _owner = Workspace::create(&paths.vault_root(), "offline")?;
+    let out = Command::new(env::current_exe()?)
+        .args([
+            "--exact",
+            "an_offline_owner_is_reported_by_the_desktop_without_waiting_for_a_listener",
+        ])
+        .env_clear()
+        .env("HOME", home.path())
+        .env("MCB_RUNTIME_DIR", Path::new(CORE).parent().unwrap())
+        .env(FIXTURE, "1")
+        .output()?;
+    ensure!(out.status.success(), "{out:?}");
     ensure!(!paths.socket_path().exists());
     Ok(())
 }

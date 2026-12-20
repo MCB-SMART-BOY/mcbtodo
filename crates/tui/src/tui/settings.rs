@@ -6,7 +6,11 @@ use mcbtodo_platform::{
     WorkspacePaths,
 };
 
-use super::{keymap::Keymap, move_row};
+use super::{
+    keymap::{self, Bindings, KeyScope, Keymap},
+    move_row,
+    registry::{self, CommandId, Mode},
+};
 use mcbtodo_client::{
     agent_discovery::Discovery,
     preferences::terminal::{self, KeymapSnapshot},
@@ -128,10 +132,13 @@ impl Form {
     pub(super) fn reload(&mut self, paths: &WorkspacePaths) -> anyhow::Result<()> {
         match &mut self.subpage {
             Some(Subpage::Keyboard(shortcuts)) => {
-                *shortcuts = Ok(ShortcutForm {
-                    row: shortcuts.as_ref().map_or(0, |draft| draft.row),
-                    ..ShortcutForm::load(paths)?
-                });
+                let mut loaded = ShortcutForm::load(paths)?;
+                if let Ok(previous) = shortcuts {
+                    loaded.row = previous.row;
+                    loaded.mode = previous.mode;
+                    loaded.scope = previous.scope;
+                }
+                *shortcuts = Ok(loaded);
             }
             Some(Subpage::Agents(page)) => page.reload(paths)?,
             #[cfg(target_os = "linux")]
@@ -149,6 +156,13 @@ impl Form {
     }
 
     pub(super) fn handle(&mut self, key: KeyCode) -> Input {
+        if let Some(Subpage::Keyboard(Ok(shortcuts))) = &mut self.subpage
+            && shortcuts.sequence.is_some()
+            && key != KeyCode::F(5)
+        {
+            shortcuts.edit_sequence(key);
+            return Input::Continue;
+        }
         if let Some(input) = Input::editor_key(key) {
             #[cfg(target_os = "linux")]
             if matches!(input, Input::Close)
@@ -485,7 +499,12 @@ impl AgentPage {
 pub(super) struct ShortcutForm {
     original: KeymapSnapshot<Keymap>,
     pub(super) row: usize,
-    pub(super) draft: Keymap,
+    draft: Bindings,
+    palette: bool,
+    mode: Mode,
+    scope: KeyScope,
+    sequence: Option<String>,
+    input_error: Option<String>,
 }
 
 impl ShortcutForm {
@@ -495,44 +514,278 @@ impl ShortcutForm {
         Ok(Self {
             original,
             row: 0,
-            draft,
+            draft: draft.bindings,
+            palette: draft.palette,
+            mode: Mode::Normal,
+            scope: KeyScope::Main,
+            sequence: None,
+            input_error: None,
         })
     }
 
-    pub(super) fn replaces_invalid_file(&self) -> bool {
-        self.original.value().is_err()
+    pub(super) fn loaded(&self) -> Result<&Keymap, &anyhow::Error> {
+        self.original.value()
     }
 
-    pub(super) fn invalid_error(&self) -> Option<&anyhow::Error> {
-        self.original.value().err()
+    pub(super) fn save(&self, paths: &WorkspacePaths) -> anyhow::Result<(bool, Keymap)> {
+        let keymap = self.draft.clone().compile(self.palette)?;
+        let written = self.original.save(paths, &keymap, Keymap::to_config)?;
+        Ok((written, keymap))
     }
 
-    pub(super) fn save(&self, paths: &WorkspacePaths) -> anyhow::Result<bool> {
-        if self.draft.is_modal() {
-            anyhow::bail!("Modal bindings are edited in keymap.toml");
+    fn commands(&self) -> Vec<CommandId> {
+        let mut commands = registry::descriptors()
+            .iter()
+            .map(|entry| entry.id)
+            .filter(|&id| self.scope.permits(self.mode, id))
+            .collect::<Vec<_>>();
+        commands.sort_by_key(|id| *id != CommandId::Quit);
+        commands
+    }
+
+    pub(super) fn title(&self) -> String {
+        let palette = if self.palette { "on" } else { "off" };
+        format!(
+            " {:?} · {} · F7 palette {palette} ",
+            self.mode,
+            self.scope.name()
+        )
+    }
+
+    pub(super) fn editing(&self) -> bool {
+        self.sequence.is_some()
+    }
+
+    pub(super) fn rows(&self) -> Vec<(&'static str, String)> {
+        let bindings = self.draft.preview(self.mode, self.scope);
+        self.commands()
+            .into_iter()
+            .enumerate()
+            .map(|(row, id)| {
+                let value = if let Some(text) = &self.sequence
+                    && self.row == row
+                {
+                    match &self.input_error {
+                        Some(error) => format!("{text} · {error}"),
+                        None => text.clone(),
+                    }
+                } else {
+                    bindings
+                        .iter()
+                        .find(|(_, command)| *command == id)
+                        .map(|(keys, _)| keymap::sequence_label(keys))
+                        .unwrap_or_else(|| "—".to_owned())
+                };
+                (id.descriptor().title, value)
+            })
+            .collect()
+    }
+
+    fn edit_sequence(&mut self, key: KeyCode) {
+        self.input_error = None;
+        let text = self.sequence.as_mut().expect("editing a key sequence");
+        match key {
+            KeyCode::Esc => self.sequence = None,
+            KeyCode::Enter => match keymap::parse_sequence(text) {
+                Ok(sequence) => {
+                    self.draft.set(
+                        self.mode,
+                        self.scope,
+                        self.commands()[self.row],
+                        Some(sequence),
+                    );
+                    self.sequence = None;
+                }
+                Err(error) => self.input_error = Some(error.to_string()),
+            },
+            KeyCode::Backspace => {
+                text.pop();
+            }
+            KeyCode::Char(ch) if !ch.is_control() => text.push(ch),
+            _ => {}
         }
-        self.original.save(paths, &self.draft, Keymap::to_config)
     }
 
     fn handle(&mut self, key: KeyCode) {
-        if self.draft.is_modal() {
-            return;
-        }
+        let commands = self.commands();
         match key {
+            KeyCode::F(2) => {
+                self.mode = if self.mode == Mode::Normal {
+                    Mode::Select
+                } else {
+                    Mode::Normal
+                };
+                if !self.scope.supports(self.mode) {
+                    self.scope = KeyScope::Main;
+                }
+                self.row = 0;
+            }
+            KeyCode::Left | KeyCode::Right => {
+                let scopes = KeyScope::for_mode(self.mode).collect::<Vec<_>>();
+                let index = scopes
+                    .iter()
+                    .position(|scope| *scope == self.scope)
+                    .unwrap();
+                let step = if key == KeyCode::Right {
+                    1
+                } else {
+                    scopes.len() - 1
+                };
+                self.scope = scopes[(index + step) % scopes.len()];
+                self.row = 0;
+            }
+            KeyCode::F(6) => self.sequence = Some(String::new()),
+            KeyCode::F(7) => self.palette = !self.palette,
             KeyCode::Home => self.row = 0,
-            KeyCode::End => self.row = Keymap::SHORTCUT_COUNT - 1,
+            KeyCode::End => self.row = commands.len() - 1,
             KeyCode::Tab | KeyCode::BackTab | KeyCode::Down | KeyCode::Up => {
                 self.row = move_row(
                     self.row,
                     matches!(key, KeyCode::Tab | KeyCode::Down),
-                    Keymap::SHORTCUT_COUNT,
+                    commands.len(),
                 );
             }
-            KeyCode::Delete | KeyCode::Backspace => self.draft.set_shortcut(self.row, None),
-            KeyCode::Char(character) if !character.is_control() => {
-                self.draft.set_shortcut(self.row, Some(character));
+            KeyCode::Delete | KeyCode::Backspace => {
+                self.draft
+                    .set(self.mode, self.scope, commands[self.row], None)
+            }
+            KeyCode::Char(ch) if !ch.is_control() && (!ch.is_whitespace() || ch == ' ') => {
+                self.draft
+                    .set(self.mode, self.scope, commands[self.row], Some(vec![key]));
             }
             _ => {}
         }
+    }
+}
+
+#[cfg(test)]
+mod keyboard_tests {
+    use super::*;
+    use crate::tui::View;
+    use std::fs;
+
+    #[test]
+    fn keyboard_edits_sequences_by_mode_and_scope_without_flattening_inheritance()
+    -> anyhow::Result<()> {
+        use KeyCode::*;
+        let home = tempfile::tempdir()?;
+        let paths = WorkspacePaths::from_home(home.path().to_owned());
+        paths.initialize()?;
+        let original = "palette = false\n[keys.normal]\nQ = 'app.quit'\n[keys.normal.space]\no = 'menu.views'\n";
+        fs::write(paths.keymap_path(), original)?;
+        let mut form = Form::load(&paths);
+        form.subpage = Some(Subpage::Keyboard(ShortcutForm::load(&paths)));
+        fn keyboard(form: &Form) -> &ShortcutForm {
+            match &form.subpage {
+                Some(Subpage::Keyboard(Ok(page))) => page,
+                _ => panic!("expected the keyboard page"),
+            }
+        }
+        for code in [F(2), Right, F(6), Char('z'), Char('w'), Enter] {
+            assert!(matches!(form.handle(code), Input::Continue));
+        }
+        assert!(keyboard(&form).editing());
+        assert!(keyboard(&form).rows()[0].1.contains("Unknown key"));
+        for code in [Backspace, Char(' '), Char('退'), Enter] {
+            assert!(matches!(form.handle(code), Input::Continue));
+        }
+        let draft = keyboard(&form);
+        assert_eq!(draft.rows()[0], ("Quit", "z 退".into()));
+        assert_eq!(fs::read_to_string(paths.keymap_path())?, original);
+        assert!(draft.save(&paths)?.0);
+        let keymap = Keymap::load_config(&paths)?;
+        assert!(!keymap.palette);
+        assert_eq!(
+            keymap
+                .command_label(Mode::Select, KeyScope::View(View::Month), CommandId::Quit)
+                .as_deref(),
+            Some("z 退")
+        );
+        assert_eq!(
+            keymap
+                .command_label(Mode::Normal, KeyScope::View(View::Month), CommandId::Quit)
+                .as_deref(),
+            Some("Q")
+        );
+        assert_eq!(
+            keymap
+                .command_label(Mode::Select, KeyScope::Space, CommandId::MenuViews)
+                .as_deref(),
+            Some("o")
+        );
+        form.reload(&paths)?;
+        assert_eq!(keyboard(&form).rows()[0].1, "z 退");
+        for code in [F(6), Char('X'), Esc, Delete, F(7)] {
+            assert!(matches!(form.handle(code), Input::Continue));
+        }
+        let draft = keyboard(&form);
+        assert_eq!(draft.rows()[0].1, "Q");
+        assert!(draft.save(&paths)?.0);
+        assert!(Keymap::load_config(&paths)?.palette);
+        assert!(!fs::read_to_string(paths.keymap_path())?.contains("select"));
+        Ok(())
+    }
+
+    #[test]
+    fn select_navigation_skips_normal_only_pages_in_both_directions() -> anyhow::Result<()> {
+        let home = tempfile::tempdir()?;
+        let paths = WorkspacePaths::from_home(home.path().to_owned());
+        let mut page = ShortcutForm::load(&paths)?;
+        for scope in [
+            KeyScope::View(View::Workflow),
+            KeyScope::ProposalList,
+            KeyScope::SavedViews,
+        ] {
+            page.scope = scope;
+            page.handle(KeyCode::F(2));
+            assert_eq!((page.mode, page.scope), (Mode::Select, KeyScope::Main));
+            page.handle(KeyCode::F(2));
+        }
+        page.handle(KeyCode::F(2));
+        let reachable = [
+            KeyScope::Main,
+            KeyScope::View(View::Month),
+            KeyScope::View(View::Week),
+            KeyScope::View(View::Day),
+            KeyScope::View(View::Agenda),
+            KeyScope::View(View::Graph),
+            KeyScope::Space,
+            KeyScope::Views,
+            KeyScope::Create,
+            KeyScope::Time,
+        ];
+        for scope in reachable {
+            assert_eq!(page.scope, scope);
+            page.handle(KeyCode::Right);
+        }
+        assert_eq!(page.scope, KeyScope::Main);
+        for scope in reachable.into_iter().rev() {
+            page.handle(KeyCode::Left);
+            assert_eq!(page.scope, scope);
+        }
+        page.handle(KeyCode::Char('w'));
+        assert!(page.save(&paths)?.0);
+        assert!(fs::read_to_string(paths.keymap_path())?.contains("[keys.select]"));
+        Ok(())
+    }
+
+    #[test]
+    fn each_keyboard_page_has_editable_commands_and_valid_defaults() -> anyhow::Result<()> {
+        let home = tempfile::tempdir()?;
+        let paths = WorkspacePaths::from_home(home.path().to_owned());
+        paths.initialize()?;
+        let mut page = ShortcutForm::load(&paths)?;
+        for mode in [Mode::Normal, Mode::Select] {
+            for scope in KeyScope::for_mode(mode) {
+                assert_eq!((page.mode, page.scope), (mode, scope));
+                assert!(!page.rows().is_empty(), "{mode:?}/{scope:?}");
+                page.handle(KeyCode::End);
+                page.handle(KeyCode::Delete);
+                page.handle(KeyCode::Right);
+            }
+            page.handle(KeyCode::F(2));
+        }
+        assert!(!page.save(&paths)?.0);
+        Ok(())
     }
 }

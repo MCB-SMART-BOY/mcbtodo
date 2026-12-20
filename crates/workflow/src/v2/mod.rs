@@ -1,8 +1,7 @@
-//! Workflow Engine v2 explicit type system, canonical codec, restricted expressions,
-//! and versioned typed Action contracts.
+//! Typed workflow values, canonical codec, restricted expressions and read Actions.
 //!
-//! This module is additive and leaves all v1 parsing, compilation, publication,
-//! approval, and effect contracts untouched.
+//! The `work.query@1` adapter consumes these types directly. Published graphs use
+//! [`crate::action`] and scalar ports, including snapshots with an Action manifest.
 
 pub mod action;
 pub mod codec;

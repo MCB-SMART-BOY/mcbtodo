@@ -1,10 +1,12 @@
+use crossterm::event::KeyCode;
 use mcbtodo_domain::{WorkSummary, WorkUnitStatus};
 use ratatui::text::Line;
 
 use super::display_line;
 use crate::tui::{
     inspector::{Inspector, Page},
-    keymap::{Action, Keymap},
+    keymap::{Labels, join_labels, sequence_label},
+    registry::CommandId,
 };
 
 pub(in crate::tui) struct Inspection<'a> {
@@ -42,7 +44,7 @@ fn status(item: &WorkSummary) -> &'static str {
 }
 
 impl<'a> Inspection<'a> {
-    pub(super) fn project(panel: &'a Inspector, keys: &Keymap, connected: bool) -> Self {
+    pub(super) fn project(panel: &'a Inspector, keys: &Labels<'_>, connected: bool) -> Self {
         let details = match &panel.page {
             Page::Ready(details) => Some(details.as_ref()),
             _ => None,
@@ -52,10 +54,25 @@ impl<'a> Inspection<'a> {
             Page::Failed(error) => Some(display_line(error)),
             _ => Some("Loading dependencies…".into()),
         };
-        let horizontal = keys.horizontal_label();
-        let vertical = keys.vertical_label();
-        let reload = keys.label(Action::Reload);
-        let schedule = if connected && panel.schedulable().is_some() {
+        let label = |id| {
+            keys.sequence(id)
+                .filter(|sequence| !panel.owns_key(sequence[0], connected))
+                .map(sequence_label)
+        };
+        let horizontal = join_labels(&[
+            label(CommandId::Left).unwrap_or_else(|| "←".into()),
+            label(CommandId::Right).unwrap_or_else(|| "→".into()),
+        ]);
+        let vertical = join_labels(&[
+            label(CommandId::Down).unwrap_or_else(|| "↓".into()),
+            label(CommandId::Up).unwrap_or_else(|| "↑".into()),
+        ]);
+        let reload = label(CommandId::Reload);
+        let refresh = reload
+            .as_ref()
+            .map(|key| format!("  {key} refresh"))
+            .unwrap_or_default();
+        let schedule = if panel.owns_key(KeyCode::Char('s'), connected) {
             "  s schedule row"
         } else {
             ""
@@ -91,9 +108,12 @@ impl<'a> Inspection<'a> {
             notice,
             hints: [
                 format!(
-                    "{horizontal} side  {vertical} select  Enter follow{schedule}  Esc back  {reload} refresh"
+                    "{horizontal} side  {vertical} select  Enter follow{schedule}  Esc back{refresh}"
                 ),
-                format!("{horizontal} {vertical} Enter Esc {reload}"),
+                format!(
+                    "{horizontal} {vertical} Enter Esc {}",
+                    reload.unwrap_or_default()
+                ),
                 "←→ ↑↓ Enter Esc".into(),
             ],
         }

@@ -187,7 +187,7 @@ pub(super) fn exercise_proposal_registry_menu(
         fs::write(paths.config_path(), "tui_theme = \"high-contrast\"\n")?;
         fs::write(
             paths.keymap_path(),
-            "[keys]\nspace = '空'\ncommand = '；'\n",
+            "[keys.normal]\n'空' = 'menu.space'\n'；' = 'command.open'\n",
         )?;
         external
     };

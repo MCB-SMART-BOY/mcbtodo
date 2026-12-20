@@ -1,7 +1,6 @@
 //! Content-addressed publication of validated workflows and their inputs.
 
 use std::{
-    collections::BTreeMap,
     fs::{self, File, OpenOptions},
     io::{self, Read, Write},
     path::{Path, PathBuf},
@@ -15,10 +14,12 @@ use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 
 use crate::{
-    ExecutionPlan, ScriptSources, WorkflowDefinition, WorkflowError, action::ActionBinding,
-    compile, compile::SEMANTICS_VERSION, parse_definition,
+    ExecutionPlan, ScriptSources, WorkflowDefinition, WorkflowError,
+    compile::{ActionManifest, SEMANTICS_VERSION, compile_with_manifest},
+    parse_definition,
 };
 
+const DRAFT_PATH: &str = "<workflow snapshot>";
 const MAX_SOURCE_BYTES: u64 = 1024 * 1024;
 const MAX_INPUT_BYTES: u64 = 2 * 1024 * 1024;
 const MAX_BUNDLE_BYTES: u64 = 12 * 1024 * 1024;
@@ -79,10 +80,11 @@ pub struct WorkflowDraft {
 impl WorkflowDraft {
     /// Validate graph and exact source bytes without accessing the filesystem.
     pub fn new(graph: String, scripts: ScriptSources) -> Result<Self, PublicationError> {
-        let (revision, _) = build_snapshot(graph, scripts)?;
-        Ok(Self {
-            snapshot: revision.snapshot,
-        })
+        let path = Path::new(DRAFT_PATH);
+        let definition = parse_graph(path, &graph)?;
+        let (snapshot, _) = build_snapshot(path, graph, &definition, scripts)?;
+        snapshot.encode(path)?;
+        Ok(Self { snapshot })
     }
 
     pub fn graph(&self) -> &str {
@@ -95,13 +97,15 @@ impl WorkflowDraft {
 
     /// SHA-256 of the exact serialized graph and source snapshot.
     pub fn hash(&self) -> Result<String, PublicationError> {
-        let bytes = serde_json::to_vec(&self.snapshot).map_err(PublicationError::Encode)?;
+        let bytes = self.snapshot.encode(Path::new(DRAFT_PATH))?;
         Ok(digest(&bytes))
     }
 
     /// Revalidate a deserialized snapshot before it enters a trusted workflow.
     pub fn validate(&self) -> Result<(), PublicationError> {
-        validate_snapshot(self.snapshot.clone()).map(|_| ())
+        let path = Path::new(DRAFT_PATH);
+        self.snapshot.verified_plan(path)?;
+        self.snapshot.encode(path).map(|_| ())
     }
 }
 
@@ -159,7 +163,9 @@ impl RevisionStore {
         &self,
         draft: &WorkflowDraft,
     ) -> Result<WorkflowRevision, PublicationError> {
-        let (revision, bytes) = validate_snapshot(draft.snapshot.clone())?;
+        let path = Path::new(DRAFT_PATH);
+        let plan = draft.snapshot.verified_plan(path)?;
+        let (revision, bytes) = draft.snapshot.clone().into_revision(path, plan)?;
         self.publish_bytes(revision, bytes)
     }
 
@@ -209,21 +215,7 @@ impl RevisionStore {
                 path: path.clone(),
                 source,
             })?;
-        snapshot.require_compiler_version(SEMANTICS_VERSION)?;
-        let definition =
-            parse_definition(&snapshot.graph).map_err(|err| workflow_error(&path, err))?;
-        if !definition
-            .source_paths()
-            .eq(snapshot.scripts.keys().map(String::as_str))
-        {
-            return Err(invalid_data(
-                &path,
-                "workflow sources do not match the graph",
-            ));
-        }
-        let plan =
-            compile(&definition, &snapshot.scripts).map_err(|err| workflow_error(&path, err))?;
-        snapshot.verify_bindings(&definition, &plan)?;
+        let plan = snapshot.verified_plan(&path)?;
         Ok(WorkflowRevision {
             hash: actual,
             snapshot,
@@ -301,13 +293,14 @@ pub fn load_draft(graph_path: impl AsRef<Path>) -> Result<WorkflowRevision, Publ
 struct Snapshot {
     schema: SnapshotSchema,
     graph: String,
+    #[serde(deserialize_with = "crate::serde_util::unique_map")]
     scripts: ScriptSources,
     #[serde(
         default,
         skip_serializing_if = "Option::is_none",
         deserialize_with = "action_manifest"
     )]
-    actions: Option<BTreeMap<String, ActionBinding>>,
+    actions: Option<ActionManifest>,
 }
 
 #[derive(Debug, Clone, Eq, PartialEq, Serialize, Deserialize)]
@@ -318,9 +311,21 @@ enum SnapshotSchema {
     V2,
 }
 
+impl SnapshotSchema {
+    // This choice is part of the publication digest. Republishing the same
+    // graph must preserve its identity, including graphs with no actions.
+    fn for_manifest(actions: Option<&ActionManifest>) -> Self {
+        if actions.is_some() {
+            Self::V2
+        } else {
+            Self::V1
+        }
+    }
+}
+
 fn action_manifest<'de, D: serde::Deserializer<'de>>(
     deserializer: D,
-) -> Result<Option<BTreeMap<String, ActionBinding>>, D::Error> {
+) -> Result<Option<ActionManifest>, D::Error> {
     crate::serde_util::unique_map(deserializer).map(Some)
 }
 
@@ -336,20 +341,37 @@ impl Snapshot {
         }
     }
 
-    fn verify_bindings(
-        &self,
-        definition: &WorkflowDefinition,
-        plan: &ExecutionPlan,
-    ) -> Result<(), PublicationError> {
-        match (&self.schema, &self.actions) {
-            (SnapshotSchema::V1, None) if !definition.has_action_versions() => Ok(()),
-            (SnapshotSchema::V2, Some(actions))
-                if definition.has_action_versions() && *actions == plan.action_bindings() =>
-            {
-                Ok(())
-            }
-            _ => Err(PublicationError::ActionManifestMismatch),
+    fn verified_plan(&self, path: &Path) -> Result<ExecutionPlan, PublicationError> {
+        self.require_compiler_version(SEMANTICS_VERSION)?;
+        let definition = parse_graph(path, &self.graph)?;
+        let (plan, actions) = compile_snapshot(path, &definition, &self.scripts)?;
+        if self.schema != SnapshotSchema::for_manifest(actions.as_ref()) || self.actions != actions
+        {
+            return Err(PublicationError::ActionManifestMismatch);
         }
+        Ok(plan)
+    }
+
+    fn encode(&self, path: &Path) -> Result<Vec<u8>, PublicationError> {
+        let bytes = serde_json::to_vec(self).map_err(PublicationError::Encode)?;
+        if bytes.len() as u64 > MAX_BUNDLE_BYTES {
+            return Err(invalid_data(path, "workflow snapshot size limit exceeded"));
+        }
+        Ok(bytes)
+    }
+
+    fn into_revision(
+        self,
+        path: &Path,
+        plan: ExecutionPlan,
+    ) -> Result<(WorkflowRevision, Vec<u8>), PublicationError> {
+        let bytes = self.encode(path)?;
+        let revision = WorkflowRevision {
+            hash: digest(&bytes),
+            snapshot: self,
+            plan,
+        };
+        Ok((revision, bytes))
     }
 }
 
@@ -362,7 +384,7 @@ fn capture_draft(graph_path: &Path) -> Result<(WorkflowRevision, Vec<u8>), Publi
         .ok_or_else(|| invalid_data(&path, "expected a containing directory"))?;
     let graph = String::from_utf8(read_file(&path, MAX_SOURCE_BYTES)?)
         .map_err(|err| invalid_data(&path, err))?;
-    let definition = parse_definition(&graph).map_err(|err| workflow_error(&path, err))?;
+    let definition = parse_graph(&path, &graph)?;
     let mut scripts = ScriptSources::new();
     let script_paths: std::collections::BTreeSet<_> = definition.script_paths().collect();
     let mut remaining = MAX_INPUT_BYTES;
@@ -391,94 +413,62 @@ fn capture_draft(graph_path: &Path) -> Result<(WorkflowRevision, Vec<u8>), Publi
         }
         scripts.insert(name.to_owned(), bytes);
     }
-    build_snapshot(graph, scripts).map_err(|error| match error {
-        PublicationError::Workflow { source, .. } => workflow_error(&path, source),
-        PublicationError::Io { source, .. } => io_error(&path, source),
-        error => error,
-    })
+    let (snapshot, plan) = build_snapshot(&path, graph, &definition, scripts)?;
+    snapshot.into_revision(&path, plan)
 }
 
-fn validate_snapshot(snapshot: Snapshot) -> Result<(WorkflowRevision, Vec<u8>), PublicationError> {
-    snapshot.require_compiler_version(SEMANTICS_VERSION)?;
-    let (definition, plan) = compile_snapshot(&snapshot.graph, &snapshot.scripts)?;
-    snapshot.verify_bindings(&definition, &plan)?;
-    encode_snapshot(snapshot, plan)
+fn parse_graph(path: &Path, graph: &str) -> Result<WorkflowDefinition, PublicationError> {
+    if graph.len() as u64 > MAX_SOURCE_BYTES {
+        return Err(invalid_data(path, "workflow graph size limit exceeded"));
+    }
+    parse_definition(graph).map_err(|err| workflow_error(path, err))
 }
 
 fn build_snapshot(
+    path: &Path,
     graph: String,
+    definition: &WorkflowDefinition,
     scripts: ScriptSources,
-) -> Result<(WorkflowRevision, Vec<u8>), PublicationError> {
-    let (definition, plan) = compile_snapshot(&graph, &scripts)?;
-    let explicit = definition.has_action_versions();
+) -> Result<(Snapshot, ExecutionPlan), PublicationError> {
+    let (plan, actions) = compile_snapshot(path, definition, &scripts)?;
     let snapshot = Snapshot {
-        schema: if explicit {
-            SnapshotSchema::V2
-        } else {
-            SnapshotSchema::V1
-        },
+        schema: SnapshotSchema::for_manifest(actions.as_ref()),
         graph,
         scripts,
-        actions: explicit.then(|| plan.action_bindings()),
+        actions,
     };
     snapshot.require_compiler_version(SEMANTICS_VERSION)?;
-    encode_snapshot(snapshot, plan)
+    Ok((snapshot, plan))
 }
 
 fn compile_snapshot(
-    graph: &str,
+    path: &Path,
+    definition: &WorkflowDefinition,
     scripts: &ScriptSources,
-) -> Result<(WorkflowDefinition, ExecutionPlan), PublicationError> {
-    let path = Path::new("<workflow snapshot>");
-    let graph_bytes = graph.len() as u64;
-    if graph_bytes > MAX_SOURCE_BYTES {
-        return Err(invalid_data(path, "workflow graph size limit exceeded"));
-    }
-    let definition = parse_definition(graph).map_err(|err| workflow_error(path, err))?;
-    let source_paths: std::collections::BTreeSet<_> =
-        definition.source_paths().map(str::to_owned).collect();
-    if source_paths.len() != scripts.len() || !source_paths.iter().eq(scripts.keys()) {
+) -> Result<(ExecutionPlan, Option<ActionManifest>), PublicationError> {
+    if !definition
+        .source_paths()
+        .eq(scripts.keys().map(String::as_str))
+    {
         return Err(invalid_data(
             path,
             "workflow sources do not match the graph",
         ));
     }
-    let script_paths: std::collections::BTreeSet<_> =
-        definition.script_paths().map(str::to_owned).collect();
+    let script_paths: std::collections::BTreeSet<_> = definition.script_paths().collect();
     let mut total_inputs = 0_u64;
     let mut total_scripts = 0_u64;
     for (name, bytes) in scripts {
         let size = bytes.len() as u64;
         total_inputs += size;
-        if script_paths.contains(name) {
+        if script_paths.contains(name.as_str()) {
             total_scripts += size;
         }
     }
     if total_inputs > MAX_INPUT_BYTES || total_scripts > MAX_SOURCE_BYTES {
         return Err(invalid_data(path, "workflow input size limit exceeded"));
     }
-    let plan = compile(&definition, scripts).map_err(|err| workflow_error(path, err))?;
-    Ok((definition, plan))
-}
-
-fn encode_snapshot(
-    snapshot: Snapshot,
-    plan: ExecutionPlan,
-) -> Result<(WorkflowRevision, Vec<u8>), PublicationError> {
-    let path = Path::new("<workflow snapshot>");
-    let bytes = serde_json::to_vec(&snapshot).map_err(PublicationError::Encode)?;
-    if bytes.len() as u64 > MAX_BUNDLE_BYTES {
-        return Err(invalid_data(path, "workflow snapshot size limit exceeded"));
-    }
-    let hash = digest(&bytes);
-    Ok((
-        WorkflowRevision {
-            hash,
-            snapshot,
-            plan,
-        },
-        bytes,
-    ))
+    compile_with_manifest(definition, scripts).map_err(|err| workflow_error(path, err))
 }
 
 fn read_file(path: &Path, max_bytes: u64) -> Result<Vec<u8>, PublicationError> {

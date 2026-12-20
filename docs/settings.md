@@ -25,7 +25,7 @@ home_view = "restore_last_view"
 
 | 修改项 | 生效时间 |
 | --- | --- |
-| 主题和单键绑定 | 保存后立即生效。非空 `NO_COLOR` 会让当前会话保持单色 |
+| 主题和键位 | 保存后立即生效。非空 `NO_COLOR` 会让当前会话保持单色 |
 | 时区和首页 | 下次打开。`--timezone` 仅覆盖当次会话 |
 | Worker 槽位 | 重启 Daemon 后生效。命令行 `--worker-slots` 优先 |
 
@@ -38,7 +38,7 @@ home_view = "restore_last_view"
 | `~/.config/mcbtodo/config.toml` | 用户偏好。`timezone` 默认 `UTC`，`home_view` 可设为 `month`（默认）或 `restore_last_view`，`tui_theme` 可设为 `default`、`high-contrast` 或 `monochrome`。Linux 上的 `worker_slots` 是 1 到 4 之间的整数，默认 1。 |
 | `~/.config/mcbtodo/agents.toml` | 可选的工作流 Agent 策略。每条授权绑定能力和发布摘要。 |
 | `~/.config/mcbtodo/codex.toml` | 可选 Codex Provider 配置。包含受保护的可执行路径、能力、指令和输出 schema。 |
-| `~/.config/mcbtodo/keymap.toml` | 可选 TUI 键位配置（支持旧版 `[keys]` 单键覆盖、新版 `[keys.normal]`/`[keys.select]` 模态与上下文键序列及 `palette` 开关）。未创建时使用内置默认键位。 |
+| `~/.config/mcbtodo/keymap.toml` | 可选的 Markdown TUI 键位配置。单键和序列都按模式和上下文设置，文件不存在时使用内置键位。 |
 | `~/.config/mcbtodo/saved-views.toml` | 保存的 WorkItem 查询视图，见[视图操作](workitem-query.md#saved-views) |
 | `~/.mcbtodo/vault/` | 默认 Vault，存放可直接编辑的 Markdown。 |
 | `~/.mcbtodo/vault/.mcbtodo-vault.json` | 显式初始化并持久化的 Vault 身份，供只读投影快照导出使用。不根据目录路径生成。 |
@@ -66,42 +66,33 @@ home_view = "restore_last_view"
 
 ## 自定义键位
 
-设置中按 `F2` 打开键位页。旧版 `[keys]` 单键配置可直接在页内编辑，用方向键或 `Tab` 选择动作，直接按下要绑定的字符键，`Delete` 恢复该动作的默认键位，`Enter` 保存并即时应用，`Esc` 放弃键位草稿并返回设置。当 `keymap.toml` 使用新版模态表（`[keys.normal]`、`[keys.select]` 或上下文子表）时，键位页会显示只读提示并禁止覆盖写回，避免丢失多键序列和上下文覆盖。手工编辑 `keymap.toml` 后可在键位页按 `F5` 原地重读并即时生效。
+在 Markdown TUI 输入 `:settings`，按 `F2` 打开键位页。页首显示当前模式、作用域和命令面板开关。动作列表显示当前生效的键位，包括继承来的绑定。`—` 表示未分配快捷键。
 
-如果手工修改的 `keymap.toml` 无效或存在冲突（例如前缀冲突、重复绑定、占用保留键、配置受保护的 `keys.insert`/`keys.command` 或未知命令 ID），TUI 会拒绝整份文件、提示并使用默认键位启动。进入设置 `F2` 键位页会显示具体诊断信息，并从默认键位开始草稿。按 `Esc` 保留原文件不变，按 `Enter` 可显式替换为默认配置。文件无法读取时，键位页会显示错误，恢复访问后可按 `F5` 重试。
+| 操作 | 按键 |
+| --- | --- |
+| 切换 Normal 与 Select | `F2`，当前页没有该模式时返回通用设置 `main` |
+| 切换主视图通用设置、单个视图或菜单 | `←` / `→` |
+| 选择动作 | `↑` / `↓`、`Tab` / `Shift+Tab`、`Home` / `End` |
+| 绑定单个可打印字符 | 直接按该键，大小写有别 |
+| 绑定序列或特殊键 | `F6` 后输入文字，如 `z w` 或 `F8`，再按 `Enter` 写入草稿。`Esc` 取消这次输入 |
+| 清除当前层对该动作的覆盖 | `Delete` 或 `Backspace` |
+| 开关命令面板 | `F7` |
+| 手工改过文件后重读并应用，丢弃当前键位草稿 | `F5` |
+| 保存并立即应用全部键位，或放弃返回偏好页 | `Enter` 或 `Esc` |
 
-### 单键绑定
+键位页独立保存 `~/.config/mcbtodo/keymap.toml`。草稿未变时保留原文件和注释。若打开编辑器后文件被其他程序修改，保存会提示冲突。先核对文件，再按 `F5` 重读。
 
-编辑 `~/.config/mcbtodo/keymap.toml`。以下两种格式任选其一。要关闭命令面板时把 `palette` 设置为 `false`。
+启动时若键位文件无效，TUI 会提示并使用内置键位。键位页显示具体错误，从默认值开始编辑。按 `Esc` 保留原文件，按 `Enter` 会用当前草稿替换整份无效配置。文件无法读取时不能覆盖，恢复访问后按 `F5` 重试。
 
-```toml
-palette = true
+### 单键和序列
 
-[keys]
-quit = "Q"
-move_left = "H"
-move_down = "J"
-move_up = "K"
-move_right = "L"
-view_month = "1"
-view_week = "2"
-view_day = "3"
-view_agenda = "4"
-view_outline = "5"
-view_graph = "6"
-view_workflow = "7"
-```
-
-旧版每个动作接受单个可打印字符，大小写分别绑定。视图键的作用域为 `Space u` 菜单，未分配给其他动作的原默认键仍保留为别名。
-
-### 模态序列
-
-使用 `[keys.normal]`、`[keys.select]` 及其上下文子表（`month`、`week`、`day`、`agenda`、`outline`、`graph`、`timeline`、`workflow`、`inbox`、`space`、`views`、`create`、`time`、`proposal-list`、`proposal-detail`、`work-query`、`saved-views`），值为共享 Command Registry 的稳定 `CommandId`。每个绑定支持 1 至 8 个以空格分隔的按键（空格写 `Space`，亦支持 `Enter`、`Tab`、方向键、`Home`、`End`、`PageUp`、`PageDown`、`F1`–`F12` 及单个 Unicode 可打印字符）。
+使用 `[keys.normal]`、`[keys.select]` 和上下文子表。左边写按键，右边写[命令注册表](../crates/tui/src/tui/registry.rs)中的稳定命令 ID。每个绑定支持 1 至 8 个以空格分隔的按键。可用单个 Unicode 可打印字符、`Space`、`Enter`、`Tab`、`BackTab`、方向键、`Home`、`End`、`PageUp`、`PageDown` 和 `F1` 到 `F12`，受所在视图的保留键限制。
 
 ```toml
 palette = true
 
 [keys.normal]
+Q = "app.quit"
 "z w" = "view.week"
 "z d" = "view.day"
 "z m" = "view.month"
@@ -119,14 +110,20 @@ C = "work.complete"
 
 ### 作用域与冲突
 
-- **Normal / Select** `Select`（日历日期区间选择或 Graph 节点多选）先继承同一作用域的 `Normal` 有效映射，再叠加 `[keys.select]` 与 `[keys.select.<上下文>]`。同层支持互换任意两个命令的键位（例如互换 `q` 与 `r`）。按下多键序列前缀时底栏实时提示可用后续键，按 `Esc` 取消当前序列，输入未绑定后续键则提示 `Unbound sequence ...` 且不误触发其他命令。
+- **主视图** 通用表覆盖内置键位，每个视图还可单独覆盖。可用 `month`、`week`、`day`、`agenda`、`outline`、`graph`、`timeline`、`workflow`、`inbox`、`tasks`、`projects`。
+- **菜单和面板** `space`、`views`、`create`、`time`、`proposal-list`、`proposal-detail`、`work-query`、`saved-views` 各用自己的表。上例中 `Space o` 打开视图菜单，主视图的 `Q` 和 `帮` 不会改变菜单键位。
+- **覆盖规则** 新绑定取代上一层使用同一序列或同一命令的键位。上例中 `Q` 退出后，原来的 `q` 不再退出。工作流确认默认按 `y`。若工作流中 `y` 有绑定或用作序列前缀，则按 `Enter` 确认。
+- **依赖检查器** 在 `:why` 中，`Enter` 跟随邻居，`Home` 和 `End` 跳到首尾。连接服务且选中项可排期时，`s` 打开排期。这些键可作为多键序列的后续按键，作为首键时优先执行检查器操作。
+- **Normal / Select** 只有 `month`、`week`、`day`、`agenda`、`graph` 及其打开的 `space`、`views`、`create`、`time` 菜单能进入 Select。其他页面只用 Normal，切换作用域时会跳过这些页面，手写不可达的表（如 `[keys.select.workflow]`）会报错。Select 继承同一作用域的 Normal 有效映射，再叠加 `[keys.select]` 与 `[keys.select.<上下文>]`。同层支持互换任意两个命令的键位（例如互换 `q` 与 `r`）。按下多键序列前缀时底栏实时提示可用后续键，按 `Esc` 取消当前序列，输入未绑定后续键则提示 `Unbound sequence ...` 且不误触发其他命令。
 - **Insert / Command** 表单（创建表单、Deadline、TimeBlock、Settings、WorkItem 编辑）、搜索挑选器（`/`、Inbox Project 挑选器）、确认对话（Graph/Workflow/Batch 确认、提案确认）以及 `:` 命令行各自保留局部输入状态。配置 `[keys.insert]` 或 `[keys.command]` 会被拒绝并提示由文本输入组件独占。
 - **保留键与冲突诊断** `Ctrl+C` 始终退出，`Esc`、`F4`、`F5`、方向键及各视图固定操作键（如 Day/Agenda/Outline 的 `g`、Graph 的 `x`/`a`/`d`、Inbox 的 `t`、Workflow 的 `n`/`w`/`H`/`L`、提案面板导航键）受保护。前缀冲突、同层重复键或重复命令、未知模式/上下文/命令及越界序列都会在加载时给出明确诊断并回退到默认键位。
 - **命令 Palette 与上下文菜单** 按 `F5` 打开可搜索的 Command Palette（可在 `keymap.toml` 顶层设 `palette = false` 关闭），按 `F4` 打开当前上下文动作菜单（提案列表/详情及 Outline 选中 WorkItem）。两者与 Space 菜单、快捷键、`:` 命令行及动态帮助（`?`）共用同一份命令描述符、可用性判断和实时键位投影，并在执行前复验焦点与显示快照。
 
 ### 从单键表换到模态表
 
-| 旧版 `[keys]` 键名 | 新版目标表 | 稳定 `CommandId` |
+平铺的 `[keys]` 字段会使整份配置被拒绝，混用两种写法也会被拒绝。请先另存原文件，再手工改为上面的格式。比如把 `quit = "Q"` 改成 `[keys.normal]` 下的 `Q = "app.quit"`。如果还需要在空格菜单中重绑刷新或帮助，请在 `[keys.normal.space]` 中单独设置。保存文件后在键位页按 `F5` 重读。
+
+| 原字段 | 目标表 | 命令 ID |
 | --- | --- | --- |
 | `quit` / `reload` / `edit` / `help` | `[keys.normal]` | `app.quit` / `workspace.reload` / `document.edit` / `help.open` |
 | `move_left` / `move_down` / `move_up` / `move_right` | `[keys.normal]` | `navigation.left` / `navigation.down` / `navigation.up` / `navigation.right` |

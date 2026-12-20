@@ -13,7 +13,6 @@ use mcbtodo_workflow::{
     NodeOutcome, Progress, PublicationError, RevisionStore, Scalar, ScriptSources, StepTrace,
     TraversalError, WorkflowDraft, WorkflowStatus, advance, load_draft,
 };
-use serde::Serialize;
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
 
@@ -50,6 +49,10 @@ fn registered_action_revision_replays_the_captured_history() {
     let loaded = fixture.store.load(first.hash()).unwrap();
     let captured: serde_json::Value = serde_json::from_str(EXTENSION_HISTORY).unwrap();
     assert_eq!(captured["run"]["revision"], loaded.hash());
+    assert_eq!(
+        loaded.plan().revision_hash(),
+        "c346954a9d08a0111ece47e1149b1c5b72ba7413a75c315cfd99117815ed5219"
+    );
     let history: Vec<StepTrace> = captured["steps"]
         .as_array()
         .unwrap()
@@ -89,28 +92,25 @@ fn registered_action_revision_replays_the_captured_history() {
 }
 
 #[test]
-fn unversioned_actions_keep_the_v1_envelope_bytes() {
-    #[derive(Serialize)]
-    struct LegacySnapshot<'a> {
-        schema: &'a str,
-        graph: &'a str,
-        scripts: ScriptSources,
-    }
-
+fn implicit_actions_keep_publication_and_plan_identity() {
     let fixture = Fixture::new();
-    let published = fixture.store.publish(&fixture.graph).unwrap();
-    let legacy_bytes = serde_json::to_vec(&LegacySnapshot {
-        schema: "mcbtodo.workflow-revision/v1",
-        graph: GRAPH,
-        scripts: ScriptSources::from([(SOURCE.to_owned(), SCRIPT.to_vec())]),
-    })
+    let draft = WorkflowDraft::new(
+        GRAPH.to_owned(),
+        ScriptSources::from([(SOURCE.to_owned(), SCRIPT.to_vec())]),
+    )
     .unwrap();
-    assert_eq!(published.hash(), hex::encode(Sha256::digest(&legacy_bytes)));
+    let published = fixture.store.publish(&fixture.graph).unwrap();
     assert_eq!(
-        fs::read(fixture.revision_path(published.hash())).unwrap(),
-        legacy_bytes,
+        published.hash(),
+        "541dc4aa23acdc27d8f899c0c8538b8601434487ee7f310624e41c7528b7e6d4"
     );
+    let republished = fixture.store.publish_draft(&draft).unwrap();
+    assert_eq!(published.hash(), republished.hash());
     let loaded = fixture.store.load(published.hash()).unwrap();
+    assert_eq!(
+        loaded.plan().revision_hash(),
+        "270c66da0a3e5588dab2a9da32c4dcbce533ae6fd793ac36d1799dad6193770b"
+    );
     assert_eq!(loaded.plan().action("report"), Some(&REPORT_CREATE_V1));
 }
 
@@ -127,6 +127,14 @@ fn explicit_action_round_trips_through_draft_and_revision_store() {
     let draft: WorkflowDraft =
         serde_json::from_slice(&serde_json::to_vec(&draft).unwrap()).unwrap();
     let revision = fixture.store.publish_draft(&draft).unwrap();
+    assert_eq!(
+        revision.hash(),
+        "8563b8dcc8aed91740ef9612677705711b86c03955cdaa83f3ff9feec95810be"
+    );
+    assert_eq!(
+        revision.plan().revision_hash(),
+        "5e17fdece0e7a15c10bfa13cc120703d1eb979ed09a6bbf913a61200b619f97a"
+    );
     assert_eq!(
         fixture.store.publish(&fixture.graph).unwrap().hash(),
         revision.hash()
@@ -270,6 +278,23 @@ fn published_revision_loads_the_exact_bytes_after_the_draft_is_deleted() {
     assert_eq!(loaded.plan().workflow_id(), "publication-test");
     assert_eq!(loaded.plan().node_order(), draft.plan().node_order());
     assert_eq!(loaded.plan().script_hashes(), draft.plan().script_hashes());
+}
+
+#[test]
+fn loading_an_existing_revision_keeps_the_digest_of_the_stored_bytes() {
+    let fixture = Fixture::new();
+    let published = fixture.store.publish(&fixture.graph).unwrap();
+    let mut bytes = fs::read(fixture.revision_path(published.hash())).unwrap();
+    bytes.push(b'\n');
+    let hash = hex::encode(Sha256::digest(&bytes));
+    fs::write(fixture.revision_path(&hash), bytes).unwrap();
+    let loaded = fixture.store.load(&hash).unwrap();
+    assert_eq!(loaded.hash(), hash);
+    assert_ne!(loaded.hash(), published.hash());
+    assert_eq!(
+        loaded.plan().revision_hash(),
+        published.plan().revision_hash()
+    );
 }
 
 #[test]
@@ -484,6 +509,34 @@ fn draft_limits_script_bytes() {
         .unwrap();
     let error = load_draft(&fixture.graph).unwrap_err();
     assert!(error.to_string().contains("size limit"));
+}
+
+#[test]
+fn stored_sources_must_meet_the_same_size_limit_as_drafts() {
+    let fixture = Fixture::new();
+    let published = fixture.store.publish(&fixture.graph).unwrap();
+    let original = fs::read(fixture.revision_path(published.hash())).unwrap();
+    let mut snapshot: Value = serde_json::from_slice(&original).unwrap();
+    snapshot["scripts"][SOURCE] = json!(vec![0_u8; 1024 * 1024 + 1]);
+    let bytes = serde_json::to_vec(&snapshot).unwrap();
+    let hash = hex::encode(Sha256::digest(&bytes));
+    fs::write(fixture.revision_path(&hash), bytes).unwrap();
+    let error = fixture.store.load(&hash).unwrap_err();
+    assert!(error.to_string().contains("size limit"), "{error}");
+}
+
+#[test]
+fn duplicate_script_keys_are_rejected_even_when_the_file_hash_matches() {
+    let fixture = Fixture::new();
+    let published = fixture.store.publish(&fixture.graph).unwrap();
+    let original = fs::read_to_string(fixture.revision_path(published.hash())).unwrap();
+    let duplicate = original.replace(r#""scripts":{"#, r#""scripts":{"scripts/check.nu":[1],"#);
+    let hash = hex::encode(Sha256::digest(&duplicate));
+    fs::write(fixture.revision_path(&hash), duplicate).unwrap();
+    assert!(matches!(
+        fixture.store.load(&hash),
+        Err(PublicationError::Decode { .. })
+    ));
 }
 
 struct Fixture {

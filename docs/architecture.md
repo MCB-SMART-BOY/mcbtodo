@@ -6,7 +6,7 @@
 
 ## 一个核心程序，多个进程
 
-P2 引入[按需选择能力的 Rust SDK](client-sdk.md)。默认客户端使用共享 IPC v3 连接现有服务，Worker 私有协议保持 v2。工作区服务与客户端需一起切换。P4 将 CLI、Shell、TUI、MCP、交互式 Agent 和桌面接入同一 SDK。[各端操作对照表](sdk-consumers.md)说明权限、回执、设备设置和 Markdown 兼容接口的归属。
+P2 引入[按需选择能力的 Rust SDK](client-sdk.md)。默认客户端使用共享 IPC v3 连接现有服务，Worker 私有协议保持 v2。工作区服务与客户端需一起切换。P4 将 CLI、Shell、TUI、MCP、交互式 Agent 和桌面接入同一 SDK。[各端操作对照表](sdk-consumers.md)说明权限、回执、设备设置和 Markdown 本地与服务接口的归属。
 
 开发树只构建一个非图形产品程序 [mcbtodo](../apps/mcbtodo/src/main.rs)。Linux 上 `mcbtodo serve` 运行[工作区服务](../apps/mcbtodo-daemon/src/lib.rs)，`mcbtodo service install` 安装用户单元。`mcbtodo mcp serve` 继续使用独立的标准输入输出协议。单根、Markdown 和一次性离线命令仍按原有规则选定根与写入者。GUI 使用独立的 `mcbtodo-gui`，没有把图形依赖链接进核心。
 
@@ -16,7 +16,7 @@ Markdown 工作流每次尝试都由服务重新执行自身，子进程使用�
 
 ## 哪些边界已经改变
 
-[根 Scope 与 Vault 格式](vault-standard.md)和[工程架构](vault-architecture.md)已批准。开发树用 `mcb workspace init NAME` 建库。遇到单根标记时，Daemon 把独占工作区交给 Meros Runtime。CLI 的日常动作、工作区请求、日历和游标追赶进入同一个 [Resident](workspace-resident.md)。提交决定来自 SQLite。Runtime 负责串行执行和短期变化共享。标题、可执行顺序、日历各自追赶。
+[根 Scope 与 Vault 格式](vault-standard.md)和[工程架构](vault-architecture.md)已批准。开发树用 `mcbtodo workspace init NAME` 建库。遇到单根标记时，Daemon 把独占工作区交给 Meros Runtime。CLI 的日常动作、工作区请求、日历和游标追赶进入同一个 [Resident](workspace-resident.md)。提交决定来自 SQLite。Runtime 负责串行执行和短期变化共享。标题、可执行顺序、日历各自追赶。
 
 [单根工作台](workspace-desk.md)由 [Resident](../crates/application/src/workspace.rs) 统一裁决工作变更和计划。CLI 与 MCP 共享结构化编辑输入。TUI 与 GUI 共享[会话状态和命令](../crates/client/src/desk.rs)，各自处理绘制、输入、焦点和后台请求。根范围与子范围使用同一协议。Scope 决定操作上下文，连接能力和操作者身份分开考虑。[会话凭据](../crates/protocol/src/workspace/access.rs)绑定根和世代。[权限检查](../crates/application/src/workspace/access.rs)在 Meros 队列内进行，每次重新验证当前 User、会话、Scope 和授权路径。SQLite 保存授权事实，设备保存凭据和输入程序配置。[受信边界](scope-shell.md)仍局限于同一操作系统账户。
 
@@ -24,9 +24,9 @@ Markdown 工作流每次尝试都由服务重新执行自身，子进程使用�
 
 ## 日常操作
 
-以 `mcb done --stdin` 为例，在同一命令里完成 A 和依赖 A 的 B，库里还有依赖 B 的 C。
+以 `mcbtodo done --stdin` 为例，在同一命令里完成 A 和依赖 A 的 B，库里还有依赖 B 的 C。
 
-1. [前台](../apps/mcbtodo/src/daily.rs)负责参数、管道和退出码。日常命令使用默认工作区和服务时区。`mcb` 与 `mcbtodo` 共用[入口](../apps/mcbtodo/src/lib.rs)，无参数打开 TUI。
+1. [前台](../apps/mcbtodo/src/daily.rs)负责参数、管道和退出码。日常命令使用默认工作区和服务时区。[唯一的终端入口 `mcbtodo`](../apps/mcbtodo/src/lib.rs)，无参数打开 TUI。
 2. [Daemon](../apps/mcbtodo-daemon/src/server/ipc.rs)把整批请求交给默认 Vault 的 [Meros Runtime](meros-runtime.md)。这一分区串行更新同一份状态，计时器和其他连接仍能工作。
 3. [应用层](../crates/application/src/meros_graph/daily.rs)在一次写入中解析目标。Vault 核对修订和依赖，按前置顺序发布文档与逐项事件。最终解锁集合只列批次外新就绪的 C。B 在批次中途就绪，随后已完成。
 4. [视图更新](vault-views.md)复用已验证的结果。文件已发布、视图更新失败时，客户端应重读确认。连接中断也可能发生在写入之后。恢复顺序见[批量完成](done-batch.md)。
@@ -41,9 +41,9 @@ Linux Daemon 启动时先建立[工作区监听](../crates/vault/src/watch.rs)�
 | TUI 和 GUI 的组合视图 | [Views](../apps/mcbtodo-daemon/src/runtime/views.rs) | 一个活动窗口。图、大纲、日历、提醒共用观察，搜索复用大纲 |
 | `calendar`、`calendar export-ical` 与绑定默认库的 MCP `calendar_day` | [日历投影](../crates/application/src/meros_graph/calendar.rs) | 同时区优先复用覆盖请求区间的窗口。不同显示时区从当前观察重新投影 |
 | 经 Daemon 查询原生 WorkItem、证据、历史、大纲、收件箱、截止日上下文、文档定位和依赖预览 | [只读请求](../apps/mcbtodo-daemon/src/server/projection.rs)经 [`submit_read`](../crates/application/src/meros_graph.rs) 执行 | 服务先检查参数，随后从本次观察取所需结果。查询也能推进活动视图和提醒 |
-| CLI 显式 `--vault PATH calendar`、独立校验、iCalendar 导入和离线维护 | [Vault 查询与命令](../crates/application/src/lib.rs) | 直接访问所选库。外部库不会切换后台提醒或触发器的工作区 |
+| CLI 显式 `--vault PATH calendar`、独立校验、iCalendar 导入、逻辑同步与完成事件交换 | [LocalMarkdown](../crates/client/src/markdown_local.rs) | SDK 按指定路径和时区访问所选库，CLI 处理参数与流式输入输出。外部库不会切换后台提醒或触发器的工作区 |
 
-命令行大纲需显式使用 `mcb outline --daemon` 才经过后台服务。[提交与在途查询](daemon-submission.md)解释哪些请求可以合并。[变化捕获](vault-capture.md)说明外部编辑、受管理写入和重启后各自需要的核对。默认 Vault 按规范路径识别。指向默认根的符号链接仍绑定默认提案、备份和 [MCP 日常工具](mcp-daily.md)，内容树内的符号链接会被拒绝。
+命令行大纲需显式使用 `mcbtodo outline --daemon` 才经过后台服务。[提交与在途查询](daemon-submission.md)解释哪些请求可以合并。[变化捕获](vault-capture.md)说明外部编辑、受管理写入和重启后各自需要的核对。默认 Vault 按规范路径识别。指向默认根的符号链接仍绑定默认提案、备份和 [MCP 日常工具](mcp-daily.md)，内容树内的符号链接会被拒绝。
 
 ## 工作流与原生 WorkItem
 
@@ -81,11 +81,11 @@ Linux Daemon 启动时先建立[工作区监听](../crates/vault/src/watch.rs)�
 
 ## 平台验证范围
 
-[持续集成](../.github/workflows/ci.yml)在 Linux AArch64 与 x86-64 构建四个程序并对解包结果做沙箱冒烟测试。macOS ARM64 和 Windows x86-64 覆盖前台、配置、部分 TUI 和工作区诊断。Daemon、Worker、桌面通知适配器和 systemd 的运行目标是 Linux。Windows 上的备份、恢复与私有提案操作会明确拒绝。[发行流程](../.github/workflows/release-preparation.yml)另在 macOS 和 Windows 的 x86_64、ARM64 机器上构建并解包运行离线终端。GPUI 具备各系统后端，当前单根服务通信和客户端启动依赖 Linux。systemd 是常驻服务的一种选择，窗口可以自行启动配套进程。移植工作见 [#27](https://github.com/MCB-SMART-BOY/mcbtodo/issues/27)。
+[持续集成](../.github/workflows/ci.yml)在 Linux AArch64 与 x86-64 构建核心程序并对解包结果做沙箱冒烟测试。桌面任务另行导出 GUI 和 SDK，在独立工程中构建并连接核心。macOS ARM64 和 Windows x86-64 覆盖前台、配置、部分 TUI 和工作区诊断。Daemon、Worker、桌面通知适配器和 systemd 的运行目标是 Linux。Windows 上的备份、恢复与私有提案操作会明确拒绝。[发行流程](../.github/workflows/release-preparation.yml)另在 macOS 和 Windows 的 x86_64、ARM64 机器上构建并解包运行离线终端。GPUI 具备各系统后端，当前单根服务通信和客户端启动依赖 Linux。systemd 是常驻服务的一种选择，窗口可以自行启动配套进程。移植工作见 [#27](https://github.com/MCB-SMART-BOY/mcbtodo/issues/27)。
 
 ## 执行与部署
 
-用 `mcb doctor --json` 排查本机能力，按[部署说明](../deploy/systemd/README.md)配置 Linux 用户服务。更新核心后重启服务，使 CLI 与服务使用同一版程序。先停服务并[备份](storage-and-sync.md#backup-versus-multi-device-exchange)。常见检查和复现实验从[验收记录](architecture-assessment.md)进入。
+用 `mcbtodo doctor --json` 排查本机能力，按[部署说明](../deploy/systemd/README.md)配置 Linux 用户服务。更新核心后重启服务，使 CLI 与服务使用同一版程序。先停服务并[备份](storage-and-sync.md#backup-versus-multi-device-exchange)。常见检查和复现实验从[验收记录](architecture-assessment.md)进入。
 
 <a name="适配器边界"></a><a name="应用边界的演进"></a><a name="命令与事件"></a><a name="插件扩展"></a>
 <a name="稳定端口与适配器契约"></a><a name="provider-路由"></a><a name="sqlite-仓储能力"></a><a name="数据权威与恢复"></a>

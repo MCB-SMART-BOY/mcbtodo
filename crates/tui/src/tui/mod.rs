@@ -805,9 +805,12 @@ impl State {
     }
 
     fn selection_mode(&self) -> registry::Mode {
-        if (self.view.uses_dates() && self.anchor.is_some())
-            || (self.view == View::Graph && self.graph_selection.is_some())
-        {
+        let selecting = if self.view == View::Graph {
+            self.graph_selection.is_some()
+        } else {
+            self.anchor.is_some()
+        };
+        if selecting && keymap::KeyScope::View(self.view).supports(registry::Mode::Select) {
             registry::Mode::Select
         } else {
             registry::Mode::Normal
@@ -1188,31 +1191,52 @@ impl State {
         Action::Continue
     }
 
-    fn resolve_key(&mut self, key: KeyEvent, vault: &Workspace) -> Option<Action> {
+    fn resolve_key(&mut self, key: &mut KeyEvent, vault: &Workspace) -> Option<Action> {
         use keymap::{KeyScope, Resolution};
         use registry::{CommandId, EntryPoint};
 
         let context = self.command_context(vault);
-        let Some(scope) =
-            KeyScope::from_context(&context).filter(|_| context.mode != registry::Mode::Command)
-        else {
+        // Overlays borrow navigation only. A remap or prefix must never
+        // dispatch unrelated commands or turn a key into a confirmation.
+        let help = matches!(self.overlay, Overlay::Help(_));
+        let inspect = matches!(self.overlay, Overlay::Inspect(_));
+        let confirm = context.context == registry::ContextKind::WorkflowConfirm;
+        let local = help || inspect || confirm;
+        let (mode, scope) = if local {
+            (self.selection_mode(), KeyScope::View(self.view))
+        } else if let Some(scope) = KeyScope::from_context(&context)
+            && matches!(
+                context.mode,
+                registry::Mode::Normal | registry::Mode::Select
+            )
+        {
+            (context.mode, scope)
+        } else {
             self.pending_keys = None;
             return None;
         };
-        if let Some((mode, previous, _)) = &self.pending_keys {
+        if let Some((pending_mode, previous, _)) = &self.pending_keys {
             if key.code == KeyCode::Esc {
                 self.pending_keys = None;
                 self.message.clear();
                 return Some(Action::Continue);
             }
-            if (*mode, *previous) != (context.mode, scope) {
+            if (*pending_mode, *previous) != (mode, scope) {
                 self.pending_keys = None;
                 self.message.clear();
             } else if key.kind != KeyEventKind::Press {
                 return Some(Action::Continue);
             }
         }
-        if key.kind == KeyEventKind::Press {
+        // Only the first stroke belongs to the inspector. A pending
+        // navigation sequence consumes its own suffix, even Enter or s.
+        if self.pending_keys.is_none()
+            && let Overlay::Inspect(panel) = &self.overlay
+            && panel.owns_key(key.code, self.workspace_zone.is_some())
+        {
+            return None;
+        }
+        if !local && key.kind == KeyEventKind::Press {
             let entry = match key.code {
                 KeyCode::F(4) => Some(EntryPoint::ContextMenu),
                 KeyCode::F(5) if self.keymap.palette => Some(EntryPoint::Palette),
@@ -1233,7 +1257,15 @@ impl State {
         let had_prefix = pending.is_some();
         let mut input = pending.map(|(_, _, input)| input).unwrap_or_default();
         input.push(key.code);
-        match self.keymap.resolve(context.mode, scope, &input) {
+        match self.keymap.resolve_where(mode, scope, &input, |id| {
+            !local
+                || match id {
+                    CommandId::Up | CommandId::Down => true,
+                    CommandId::Left | CommandId::Right | CommandId::Reload => inspect,
+                    CommandId::Help => help,
+                    _ => false,
+                }
+        }) {
             Resolution::Match(id) => {
                 if had_prefix {
                     self.message.clear();
@@ -1241,20 +1273,19 @@ impl State {
                 if id.fresh_press() && key.kind != KeyEventKind::Press {
                     return Some(Action::Continue);
                 }
-                // Workflow's run/trace component owns refresh and navigation semantics.
-                if scope == KeyScope::View(View::Workflow) {
+                if local || scope == KeyScope::View(View::Workflow) {
                     let code = match id {
                         CommandId::Reload => Some(KeyCode::Char('r')),
-                        CommandId::Left => Some(KeyCode::Char('h')),
-                        CommandId::Right => Some(KeyCode::Char('l')),
-                        CommandId::Up => Some(KeyCode::Char('k')),
-                        CommandId::Down => Some(KeyCode::Char('j')),
+                        CommandId::Left => Some(KeyCode::Left),
+                        CommandId::Right => Some(KeyCode::Right),
+                        CommandId::Up => Some(KeyCode::Up),
+                        CommandId::Down => Some(KeyCode::Down),
+                        CommandId::Help if help => Some(KeyCode::Esc),
                         _ => None,
                     };
-                    if let Some(code) = code
-                        && let Some(action) = self.handle_workflow(KeyEvent { code, ..key }, vault)
-                    {
-                        return Some(action);
+                    if let Some(code) = code {
+                        key.code = code;
+                        return None;
                     }
                 }
                 Some(self.dispatch_command_id(id, scope.entry_point(), vault))
@@ -1266,12 +1297,18 @@ impl State {
                         keymap::sequence_label(&input),
                         next.join(" · ")
                     );
-                    self.pending_keys = Some((context.mode, scope, input));
+                    self.pending_keys = Some((mode, scope, input));
                 }
                 Some(Action::Continue)
             }
             Resolution::Miss if had_prefix => {
                 self.message = format!("Unbound sequence {}", keymap::sequence_label(&input));
+                Some(Action::Continue)
+            }
+            Resolution::Miss
+                if (local || scope == KeyScope::View(View::Workflow))
+                    && matches!(key.code, KeyCode::Char('h' | 'j' | 'k' | 'l' | 'r')) =>
+            {
                 Some(Action::Continue)
             }
             Resolution::Miss => None,
@@ -1280,11 +1317,6 @@ impl State {
 
     fn handle_workflow(&mut self, key: KeyEvent, vault: &Workspace) -> Option<Action> {
         if matches!(self.workflow.panel, workflow::Panel::Confirm(_)) {
-            let key = if self.keymap.is_modal() {
-                key
-            } else {
-                self.keymap.normalize(key, false)
-            };
             return self.workflow.handle(key, &self.keymap);
         }
         if let Some(command) = self.workflow.command_for_key(key.code) {
@@ -1293,7 +1325,7 @@ impl State {
         self.workflow.handle(key, &self.keymap)
     }
 
-    fn handle(&mut self, key: KeyEvent, vault: &Workspace) -> Action {
+    fn handle(&mut self, mut key: KeyEvent, vault: &Workspace) -> Action {
         use Action::*;
         if key.kind == KeyEventKind::Release {
             return Continue;
@@ -1308,10 +1340,9 @@ impl State {
         if self.pending_task_capture.take().is_some() {
             self.message.clear();
         }
-        if let Some(action) = self.resolve_key(key, vault) {
+        if let Some(action) = self.resolve_key(&mut key, vault) {
             return action;
         }
-        let selection_mode = self.selection_mode();
         match &mut self.overlay {
             Overlay::WorkspaceViews(chooser) => {
                 match key.code {
@@ -1387,10 +1418,8 @@ impl State {
                 return Continue;
             }
             Overlay::Inspect(panel) => {
-                let key = self.keymap.normalize(key, false);
                 if key.code == KeyCode::Char('s')
-                    && self.workspace_zone.is_some()
-                    && panel.schedulable().is_some()
+                    && panel.owns_key(key.code, self.workspace_zone.is_some())
                 {
                     return Daily(daily::Step::Open(daily::Kind::Schedule, String::new()));
                 }
@@ -1604,20 +1633,7 @@ impl State {
                 return Continue;
             }
             Overlay::Help(viewport) => {
-                let close = key.code == KeyCode::Esc
-                    || if self.keymap.is_modal() {
-                        matches!(
-                            self.keymap.resolve(
-                                selection_mode,
-                                keymap::KeyScope::View(self.view),
-                                &[key.code],
-                            ),
-                            keymap::Resolution::Match(registry::CommandId::Help)
-                        )
-                    } else {
-                        self.keymap.normalize(key, false).code == KeyCode::Char('?')
-                    };
-                if close {
+                if key.code == KeyCode::Esc {
                     self.overlay = self
                         .help_origin
                         .take()
@@ -1930,7 +1946,6 @@ impl State {
                 triage_inbox(paths, inbox_id, project_id, inbox_revision)
             }
             InboxRevision::Local(revision) => match LocalMarkdown::new(root, vault.timezone())
-                .commands()
                 .triage_inbox_entry(inbox_id, project_id, revision)
             {
                 Ok(_) => Ok(true),
@@ -2092,7 +2107,7 @@ impl State {
         };
         let placement = if row.is_project() {
             WorkItemPlacement::Project(row.id)
-        } else if row.work_item.is_some() || row.is_legacy_task() || row.is_legacy_work_unit() {
+        } else if row.work_item.is_some() {
             WorkItemPlacement::Parent(row.id)
         } else {
             anyhow::bail!("selected Outline item has no WorkItem placement metadata");
@@ -2270,14 +2285,10 @@ impl State {
                     .map(|(_, synced)| synced)
                     .map_err(anyhow::Error::from)
             }
-            Workspace::Local(local) => match LocalMarkdown::new(root, local.timezone())
-                .commands()
+            Workspace::Local(local) => LocalMarkdown::new(root, local.timezone())
                 .edit_work_item_planning(id, &revision, edit, true)
-            {
-                Ok(_) => Ok(true),
-                Err(WriteError::PublishedButNotSynced { .. }) => Ok(false),
-                Err(error) => Err(error.into()),
-            },
+                .map(|(_, synced)| synced)
+                .map_err(anyhow::Error::from),
         };
         let label = match edit {
             WorkItemPlanningEdit::SetEstimate { .. } => "estimate saved",
@@ -2303,14 +2314,10 @@ impl State {
                     .map(|(_, synced)| synced)
                     .map_err(anyhow::Error::from)
             }
-            Workspace::Local(local) => match LocalMarkdown::new(root, local.timezone())
-                .commands()
+            Workspace::Local(local) => LocalMarkdown::new(root, local.timezone())
                 .edit_work_item_dependency(id, &revision, edit, true)
-            {
-                Ok(_) => Ok(true),
-                Err(WriteError::PublishedButNotSynced { .. }) => Ok(false),
-                Err(error) => Err(error.into()),
-            },
+                .map(|(_, synced)| synced)
+                .map_err(anyhow::Error::from),
         };
         let label = match edit.operation {
             DependencyOperation::Add => "prerequisite added",
@@ -2716,10 +2723,11 @@ impl State {
             self.message = "WorkUnit changed · r to reload, then retry".into();
             return;
         };
-        match LocalMarkdown::new(root, local.timezone())
-            .commands()
-            .set_work_unit_dependencies(target, edit.prerequisites, revision.clone())
-        {
+        match LocalMarkdown::new(root, local.timezone()).set_work_unit_dependencies(
+            target,
+            edit.prerequisites,
+            revision.clone(),
+        ) {
             Ok(_) => {
                 self.graph_selection = None;
                 self.reload(root, vault);
@@ -2762,7 +2770,7 @@ impl State {
             settings::Command::OpenKeyboard => {
                 let loaded = settings::ShortcutForm::load(paths);
                 if let Ok(shortcuts) = &loaded
-                    && let Some(error) = shortcuts.invalid_error()
+                    && let Err(error) = shortcuts.loaded()
                 {
                     self.message = format!("{error:#}");
                 }
@@ -2781,14 +2789,18 @@ impl State {
             }
             settings::Command::Reload => {
                 let result = form.reload(paths);
-                self.message = settings::reload_feedback(result);
-                if let Some(settings::Subpage::Keyboard(Ok(shortcuts))) = &form.subpage {
-                    if let Some(error) = shortcuts.invalid_error() {
-                        self.message = format!("{error:#}");
-                    } else if shortcuts.draft.is_modal() {
-                        self.keymap = shortcuts.draft.clone();
+                if result.is_ok()
+                    && let Some(settings::Subpage::Keyboard(Ok(shortcuts))) = &form.subpage
+                {
+                    match shortcuts.loaded() {
+                        Ok(loaded) => self.keymap = loaded.clone(),
+                        Err(error) => {
+                            self.message = format!("{error:#}");
+                            return None;
+                        }
                     }
                 }
+                self.message = settings::reload_feedback(result);
                 return None;
             }
             settings::Command::Save => {}
@@ -2797,8 +2809,8 @@ impl State {
         match &mut form.subpage {
             Some(settings::Subpage::Keyboard(Ok(shortcuts))) => {
                 self.message = match shortcuts.save(paths) {
-                    Ok(written) => {
-                        self.keymap = shortcuts.draft.clone();
+                    Ok((written, keymap)) => {
+                        self.keymap = keymap;
                         form.subpage = None;
                         if written {
                             "Key bindings saved"
@@ -2939,6 +2951,9 @@ mod tests {
 
         open(&mut state);
         state.handle(key(KeyCode::Char('r')), &vault);
+        state.handle(key(KeyCode::Down), &vault);
+        state.handle(key(KeyCode::Char('r')), &vault);
+        state.handle(key(KeyCode::Home), &vault);
         save(&mut state);
         assert!(state.message.contains("assigned"));
         assert!(!paths.keymap_path().exists());
@@ -2946,9 +2961,9 @@ mod tests {
         save(&mut state);
         assert!(screen(&state, 24, 5)?.contains("> TZ UTCx"));
         assert!(!paths.config_path().exists());
-        assert!(std::fs::read_to_string(paths.keymap_path())?.contains("quit = \"Q\""));
+        assert!(std::fs::read_to_string(paths.keymap_path())?.contains("Q = \"app.quit\""));
 
-        let edited = "# An unrelated comment\n[keys]\nquit = 'Q'\n";
+        let edited = "# An unrelated comment\n[keys.normal]\n'Q' = 'app.quit'\n";
         std::fs::write(paths.keymap_path(), edited)?;
         open(&mut state);
         save(&mut state);
@@ -2957,7 +2972,7 @@ mod tests {
 
         open(&mut state);
         state.handle(key(KeyCode::Char('0')), &vault);
-        let intervening = "# Edited while Settings was open\n[keys]\nquit = 'Q'\n";
+        let intervening = "# Edited while Settings was open\n[keys.normal]\n'Q' = 'app.quit'\n";
         std::fs::write(paths.keymap_path(), intervening)?;
         save(&mut state);
         assert_eq!(state.message, "Config changed on disk · F5 reload");
@@ -2994,7 +3009,7 @@ mod tests {
         let paths = WorkspacePaths::from_home(home.path().to_owned());
         paths.initialize()?;
         let path = paths.keymap_path();
-        let invalid = "[keys]\nquit = 'r'\n";
+        let invalid = "[keys.normal]\nF5 = 'app.quit'\n";
         std::fs::write(&path, invalid)?;
         let vault = Workspace::load(&paths.vault_root(), chrono_tz::UTC)?;
         let mut state = State::new("2026-11-24".parse()?);
@@ -3025,7 +3040,7 @@ mod tests {
         assert_eq!(std::fs::read_to_string(&path)?, invalid);
 
         open(&mut state);
-        let intervening = "[keys]\nquit = 'Q'\n";
+        let intervening = "[keys.normal]\n'Q' = 'app.quit'\n";
         std::fs::write(&path, intervening)?;
         state.apply_settings(settings::Command::Save, &paths, vault.timezone());
         assert!(state.message.contains("changed on disk"));
@@ -3105,7 +3120,7 @@ mod tests {
         state.apply_settings(settings::Command::Save, &paths, vault.timezone());
         assert!(render_settings(&mut terminal, &state)?.contains("> TZ UTCx"));
         assert_eq!(std::fs::read(paths.config_path())?, config_before);
-        assert!(std::fs::read_to_string(&path)?.contains("quit = \"Q\""));
+        assert!(std::fs::read_to_string(&path)?.contains("Q = \"app.quit\""));
         Ok(())
     }
 
@@ -3114,7 +3129,10 @@ mod tests {
         let home = tempfile::tempdir()?;
         let paths = WorkspacePaths::from_home(home.path().to_owned());
         paths.initialize()?;
-        std::fs::write(paths.keymap_path(), "[keys]\nreload = 'c'\nquit = 'Q'\n")?;
+        std::fs::write(
+            paths.keymap_path(),
+            "[keys.normal]\n'c' = 'workspace.reload'\n'Q' = 'app.quit'\n",
+        )?;
         let vault = Workspace::load(home.path(), chrono_tz::UTC)?;
         let mut state = State::new("2026-11-24".parse()?);
         state.keymap = keymap::Keymap::load_config(&paths)?;
@@ -3367,7 +3385,7 @@ mod tests {
         );
         state.apply_settings(settings::Command::Save, &paths, vault.timezone());
         assert_eq!(state.message, "Key bindings saved");
-        assert!(std::fs::read_to_string(paths.keymap_path())?.contains("quit = \"Q\""));
+        assert!(std::fs::read_to_string(paths.keymap_path())?.contains("Q = \"app.quit\""));
         assert!(config.is_dir());
 
         assert_eq!(
@@ -4158,7 +4176,9 @@ mod tests {
     fn configured_view_keys_switch_views() {
         let vault = fixture();
         let mut state = State::new("2026-11-24".parse().unwrap());
-        state.keymap = keymap::Keymap::from_test_config("[keys]\nview_agenda = '8'\n");
+        state.keymap = keymap::Keymap::from_test_config(
+            "[keys.normal]\n[keys.normal.views]\n'8' = 'view.agenda'\n",
+        );
 
         for key in [' ', 'u', '8'] {
             state.handle(
@@ -4176,8 +4196,13 @@ mod tests {
         let vault = fixture();
         let mut state = State::new("2026-11-24".parse().unwrap());
         state.keymap = keymap::Keymap::from_test_config(
-            "[keys]\nspace = 'M'\nhelp = '!'\nmove_left = 'H'\nmove_down = 'J'\nmove_up = 'K'\nmove_right = 'L'\n\
-             picker = 'P'\nreload = 'R'\nquit = 'Q'\nview_agenda = '8'\n",
+            "[keys.normal]\n'M' = 'menu.space'\n'!' = 'help.open'\n\
+            'H' = 'navigation.left'\n'J' = 'navigation.down'\n'K' = 'navigation.up'\n\
+            'L' = 'navigation.right'\n'P' = 'picker.search'\n'R' = 'workspace.reload'\n\
+            'Q' = 'app.quit'\n\
+            [keys.normal.space]\n'!' = 'help.open'\n'R' = 'workspace.reload'\n\
+            [keys.normal.views]\n'8' = 'view.agenda'\n[keys.normal.workflow]\n\
+            'h' = 'navigation.left'\n'l' = 'navigation.right'\n",
         );
 
         let screen = |state: &State| {

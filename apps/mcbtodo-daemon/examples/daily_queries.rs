@@ -1,4 +1,4 @@
-//! Linux release probe. Run daily_queries <daemon> <mcb> [128,1024,10000] [12].
+//! Linux release probe. Run daily_queries <mcbtodo> [128,1024,10000] [12].
 //! Both binaries use a new private HOME per size. Socket timings include connection
 //! and decoding. CLI timings include process launch through collecting stdout.
 //! Socket bytes measure the reassembled response JSON, excluding wire framing.
@@ -74,7 +74,7 @@ fn start(bin: &Path, paths: &WorkspacePaths) -> Result<Daemon> {
 
 struct Fixture {
     paths: WorkspacePaths,
-    mcb: PathBuf,
+    core: PathBuf,
     nodes: usize,
     zone: Tz,
     window: DateSpan,
@@ -95,7 +95,7 @@ fn unit(n: u128, title: &str) -> String {
 }
 
 impl Fixture {
-    fn create(home: &Path, mcb: &Path, nodes: usize) -> Result<Self> {
+    fn create(home: &Path, core: &Path, nodes: usize) -> Result<Self> {
         ensure!(nodes >= 5, "the target requires two children");
         let paths = WorkspacePaths::from_home(home.to_owned());
         let zone = paths.initialize_config()?.timezone;
@@ -128,7 +128,7 @@ impl Fixture {
         let day = DATE.parse()?;
         Ok(Self {
             paths,
-            mcb: mcb.to_owned(),
+            core: core.to_owned(),
             nodes,
             zone,
             window: DateSpan::new(day, day)?,
@@ -272,7 +272,7 @@ impl Fixture {
     }
 
     fn cli(&self, action: &str, case: &str, sample: Option<usize>) -> Result<DailyPage> {
-        let mut cmd = Command::new(&self.mcb);
+        let mut cmd = Command::new(&self.core);
         cmd.env("HOME", self.paths.home_dir())
             .env_remove("DBUS_SESSION_BUS_ADDRESS");
         match action {
@@ -386,7 +386,7 @@ impl Fixture {
         Ok(previous)
     }
 
-    fn probe(&mut self, bin: &Path, samples: usize, allow_uncached: bool) -> Result<()> {
+    fn probe(&mut self, samples: usize, allow_uncached: bool) -> Result<()> {
         let cache = self.paths.cache_dir().join("parsed/documents.bin");
         ensure!(!cache.try_exists()?);
         // Every child stops before the next iteration. Recheck identical
@@ -406,7 +406,7 @@ impl Fixture {
                     .set_len(7)?;
             }
             let start_time = Instant::now();
-            let _child = start(bin, &self.paths)?;
+            let _child = start(&self.core, &self.paths)?;
             let ready = start_time.elapsed();
             let prefix = if phase == "startup" { "first" } else { phase };
             let version = self
@@ -443,7 +443,7 @@ impl Fixture {
 
 fn main() -> Result<()> {
     let mut args = env::args().skip(1);
-    let mcb = args.next().context("expected path to mcbtodo")?;
+    let core = args.next().context("expected path to mcbtodo")?;
     let sizes = args.next().unwrap_or_else(|| "128,1024,10000".into());
     let samples: usize = args.next().as_deref().unwrap_or("12").parse()?;
     let allow_uncached = match args.next().as_deref() {
@@ -454,9 +454,9 @@ fn main() -> Result<()> {
     ensure!(samples > 0 && args.next().is_none());
     for size in sizes.split(',') {
         let home = tempfile::tempdir()?;
-        let mut fixture = Fixture::create(home.path(), Path::new(&mcb), size.parse()?)?;
+        let mut fixture = Fixture::create(home.path(), Path::new(&core), size.parse()?)?;
         fixture
-            .probe(Path::new(&mcb), samples, allow_uncached)
+            .probe(samples, allow_uncached)
             .with_context(|| format!("daily queries for {size} nodes"))?;
     }
     Ok(())

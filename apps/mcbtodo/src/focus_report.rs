@@ -129,7 +129,7 @@ pub(crate) fn run(
 ) -> Result<()> {
     let today = Utc::now().with_timezone(&timezone).date_naive();
     let dates = args.dates(today)?;
-    let queries = LocalMarkdown::new(root, timezone).queries();
+    let queries = LocalMarkdown::new(root, timezone);
     let context = queries.focus_report_context(args.project)?;
     let report = collect(
         &context.projects,
@@ -458,7 +458,7 @@ mod tests {
                 )?;
             }
         }
-        let queries = LocalMarkdown::new(root, chrono_tz::Asia::Shanghai).queries();
+        let queries = LocalMarkdown::new(root, chrono_tz::Asia::Shanghai);
         Ok((
             queries.list_projects()?,
             queries.list_work_units(None, None)?,

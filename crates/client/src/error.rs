@@ -18,7 +18,7 @@ pub enum ClientError {
     Authentication,
     #[error("access denied in the selected scope")]
     PermissionDenied,
-    #[error("workspace root or epoch changed")]
+    #[error("{}", FailureCode::RootChanged)]
     RootChanged,
     #[error("the request belongs to another identity, scope or view")]
     ContextMismatch,

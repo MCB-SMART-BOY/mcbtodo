@@ -1,7 +1,11 @@
 //! Exclusive ownership of a private local workspace directory.
 
+use crate::workspace::SetupFailure;
 use anyhow::{Context, Result, ensure};
-use std::{fs::File, path::Path};
+use std::{
+    fs::{File, TryLockError},
+    path::Path,
+};
 
 /// Keep this guard alive until the last writable handle has been closed.
 pub struct OwnerLock(File);
@@ -19,8 +23,15 @@ impl OwnerLock {
             meta.mode() & 0o077 == 0 && meta.uid() == rustix::process::geteuid().as_raw(),
             "expected private workspace directory"
         );
-        file.try_lock()
-            .context("another workspace owner is active")?;
+        match file.try_lock() {
+            Ok(()) => {}
+            Err(error @ TryLockError::WouldBlock) => {
+                return Err(error).context(SetupFailure::OwnerBusy);
+            }
+            Err(TryLockError::Error(error)) => {
+                return Err(error).context("locking workspace owner");
+            }
+        }
         Ok(Self(file))
     }
 

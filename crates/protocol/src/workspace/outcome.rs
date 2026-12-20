@@ -1,4 +1,4 @@
-//! Operation-specific response validation shared by the SDK and older clients.
+//! Operation-specific response validation shared by the SDK and workspace transports.
 use super::{Command, Id, ProtocolError};
 #[cfg(target_os = "linux")]
 use super::{Cursor, Reply};
@@ -24,7 +24,7 @@ enum Decision {
 }
 
 /// Only a definite rejection matching this request proves non-admission.
-/// Legacy diagnostic text is not a classification input or an SDK display.
+/// Classification and SDK messages use the code, never the private diagnostic.
 #[derive(Error, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 #[error("{code}")]
@@ -139,6 +139,11 @@ impl ExchangeError {
     pub fn into_protocol_error(self, command: &Command) -> ProtocolError {
         let error = match self {
             Self::NotSent(error) => return error,
+            // Setup must distinguish a responding owner on another root from
+            // a missing listener, without inspecting its diagnostic text.
+            Self::Rejected(failure) if failure.code == FailureCode::RootChanged => {
+                return failure.into();
+            }
             Self::Rejected(failure) => return ProtocolError::Workspace(failure.detail),
             Self::Unknown(ProtocolError::WorkspaceFailure(failure)) => {
                 ProtocolError::Workspace(failure.detail)

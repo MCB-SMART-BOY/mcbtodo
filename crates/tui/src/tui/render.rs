@@ -431,7 +431,7 @@ fn draw_prompt(frame: &mut Frame<'_>, area: Rect, input: &str) {
 
 fn draw_settings(frame: &mut Frame<'_>, area: Rect, model: &SettingsScreenModel<'_>, theme: Theme) {
     let body = if area.width >= 34 && area.height >= 4 {
-        let block = theme.panel(model.panel);
+        let block = theme.panel(model.panel.as_ref());
         let body = block.inner(area);
         frame.render_widget(block, area);
         body
@@ -996,7 +996,9 @@ mod tests {
         let day = "2026-11-25".parse().unwrap();
         let mut state = State::new(day);
         state.keymap = Keymap::from_test_config(
-            "[keys]\nmove_left = '左'\nmove_right = '右'\nmove_up = '上'\nmove_down = '下'\nselect = '选'\nhelp = '问'\n",
+            "[keys.normal]\n'左' = 'navigation.left'\n'右' = 'navigation.right'\n\
+            '上' = 'navigation.up'\n'下' = 'navigation.down'\n'选' = 'mode.select'\n\
+            '问' = 'help.open'\n",
         );
         let footer = |width| {
             let month = MonthScreenModel {
@@ -1482,7 +1484,21 @@ mod tests {
                 task_id: None,
                 blocked: false,
                 revision: "observed".into(),
-                work_item: None,
+                work_item: Some(mcbtodo_domain::WorkItemOutline {
+                    source: mcbtodo_domain::WorkItemSource::LegacyWorkUnit,
+                    parent_id: Some(mcbtodo_domain::Id::from_u128(2)),
+                    status: mcbtodo_domain::WorkItemStatus::Todo,
+                    readiness: mcbtodo_domain::WorkItemReadiness::Ready,
+                    estimated_minutes: None,
+                    planned_time: None,
+                    active_period: None,
+                    deadline: None,
+                    time_blocks: vec![],
+                    depends_on: vec![],
+                    workflow_revision: None,
+                    evidence: vec![],
+                    field_capabilities: None,
+                }),
             }],
         );
         form.handle(crossterm::event::KeyCode::Enter, &mut state.message);

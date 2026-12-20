@@ -10,7 +10,7 @@ Linux Daemon 认领一次执行尝试并保留预算，Worker 根据当前授权
 
 ## 授权一个发布版本
 
-在 `~/.config/mcbtodo/agents.toml` 中为具体能力和发布版本分配提供方。以下示例使用用户自己的 Unix socket。把示例摘要换成 `mcb workflow publish` 返回的完整小写 SHA-256。
+在 `~/.config/mcbtodo/agents.toml` 中为具体能力和发布版本分配提供方。以下示例使用用户自己的 Unix socket。把示例摘要换成 `mcbtodo workflow publish` 返回的完整小写 SHA-256。
 
 ```toml
 timeout_seconds = 30
@@ -28,7 +28,7 @@ provider = "unix_socket"
 - [策略解析器](../crates/platform/src/agent_policy.rs)接受最多 64 KiB 的 UTF-8 TOML。能力名长度 1 至 96，以 ASCII 字母开头，后续可用字母、数字、下划线和连字符。重复授权、未知字段、未配置的提供方都会使策略无效。
 - [Worker](../crates/execution/src/agent.rs)每次调用前重新检查授权。删除授权影响后续调用。发布版本变化后须明确授权新摘要。没有匹配项就拒绝，提供方失败后不会换路重试。
 - 端点相对于 `~/.mcbtodo/`。配置目录和文件应由用户控制，策略文件建议 `0600`。本机 socket 检查路径与对端用户身份。多个提供方并用时为每条授权显式填写 `provider`，避免切换默认值时重定向已有授权。
-- 用 `mcb doctor --json` 检查 `agent_policy` 和 `agent_codex`。静态检查通过后，仍需验证真实握手、模型连通性和输出契约。开发版[工作区恢复](migration.md)把 `agents.toml`、`codex.toml` 放在 `~/.mcbtodo/state/restore-review/`。核对可执行路径、端点、指令与每项许可后，在新设备单独配置。
+- 用 `mcbtodo doctor --json` 检查 `agent_policy` 和 `agent_codex`。静态检查通过后，仍需验证真实握手、模型连通性和输出契约。开发版[工作区恢复](migration.md)把 `agents.toml`、`codex.toml` 放在 `~/.mcbtodo/state/restore-review/`。核对可执行路径、端点、指令与每项许可后，在新设备单独配置。
 
 <a name="socket-protocol"></a>
 

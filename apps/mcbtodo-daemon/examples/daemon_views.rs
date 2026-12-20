@@ -1,5 +1,5 @@
-//! Linux release probe against an independently built daemon with meros-graph.
-//! daemon_views <daemon> [bursts=32] [nodes=128] [rounds=1] [cases=quiet,replay,write,external,reset]
+//! Linux release probe against mcbtodo serve with meros-graph.
+//! daemon_views <mcbtodo> [bursts=32] [nodes=128] [rounds=1] [cases=quiet,replay,write,external,reset]
 //! Uses the normal same-user IPC client, one new connection per request. Only
 //! writes to a private test HOME, which is removed after the child exits.
 use std::{

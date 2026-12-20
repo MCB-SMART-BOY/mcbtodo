@@ -6,9 +6,9 @@
 
 | 需要 | Linux 交付物 | 文件归属 |
 | --- | --- | --- |
-| 终端、后台服务、自动化 | `mcbtodo-linux-<arch>.tar.gz` | `usr/bin/mcbtodo`、相对链接 `mcb`、用户服务单元和许可文件 |
+| 终端、后台服务、自动化 | `mcbtodo-linux-<arch>.tar.gz` | `usr/bin/mcbtodo`、用户服务单元和许可文件 |
 | 只更新独立 GUI | `mcbtodo-gui-linux-<arch>.tar.gz` | `usr/bin/mcbtodo-gui`、桌面入口、许可证、说明和 `requires.json`。核心和服务单元由核心安装件管理 |
-| 一次安装桌面和核心 | `mcbtodo-desktop-linux-<arch>.tar.gz`、DEB、RPM 或 Arch 包 | 组合包管理两份程序、相对链接、桌面入口和用户服务。避免与拆分包覆盖安装 |
+| 一次安装桌面和核心 | `mcbtodo-desktop-linux-<arch>.tar.gz`、DEB、RPM 或 Arch 包 | 组合包管理两份程序、桌面入口和用户服务。避免与拆分包覆盖安装 |
 | 自行编译 GUI | `mcbtodo-gui-0.7.0-source.tar.gz` | 独立工作区，附精确锁定的 SDK、Cargo.lock 和桌面 CI |
 | 开发 Rust 应用 | `mcbtodo-client-0.7.0.tar.gz` | 自带一个可构建的消费程序和六个归一化 Rust 包。默认 SDK 通过服务访问数据 |
 | 从核心源码构建 | `mcbtodo-0.7.0-source.tar.gz` | Cargo 工作区、独立桌面源码、打包工具和构建所需输入。完整测试夹具在仓库中 |
@@ -40,9 +40,15 @@ env -u MCB_SESSION HOME="$trial/home" MCB_RUNTIME_DIR="$trial/core/usr/bin" \
 
 ### Cargo 和 SDK
 
-在完整仓库执行 `cargo install --locked --path apps/mcbtodo --root 新的安装前缀` 只安装长名程序。原来的 Daemon、Worker 包已改为库。需要短名时先核实它没有被其他程序占用。独立桌面和 SDK 示例分别在各自源码包的顶层运行 `cargo build --locked`。第三方依赖需要网络或已填充的 Cargo 缓存。
+在完整仓库执行 `cargo install --locked --path apps/mcbtodo --root 新的安装前缀` 只安装 `mcbtodo`。原来的 Daemon、Worker 包已改为库。独立桌面和 SDK 示例分别在各自源码包的顶层运行 `cargo build --locked`。第三方依赖需要网络或已填充的 Cargo 缓存。
 
-SDK 以库的形式随消费程序编译。0.7.0 已删除通用的 `exchange`、`workflow`、`fetch_views` 和 `fetch_views_cancellable`，Markdown 操作统一使用 `daemon_client::markdown` 及类型化接口。升级要同时保留旧应用、依赖清单和锁文件。候选阶段按 [SDK 接入说明](client-sdk.md) 使用包内相对路径。注册表中全部依赖可用后，可精确依赖 `mcbtodo-client = "=0.7.0"`。先在隔离工作区执行一次读取、提交和回执核对，再切换应用。可选 `markdown-local` 还需要完整发布依赖图。桌面使用 [SDK 的桌面特性](../desktop/README.md)，默认 SDK 保持最小依赖。
+SDK 以库的形式随消费程序编译。0.7.0 已删除通用的 `exchange`、`workflow`、`fetch_views` 和 `fetch_views_cancellable`，在线 Markdown 操作使用 `daemon_client::markdown` 和 `runtime`，本地操作使用 `LocalMarkdown`。升级要同时保留旧应用、依赖清单和锁文件。候选阶段按 [SDK 接入说明](client-sdk.md) 使用包内相对路径。注册表中全部依赖可用后，可精确依赖 `mcbtodo-client = "=0.7.0"`。先在隔离工作区执行一次读取、提交和回执核对，再切换应用。可选 `markdown-local` 还需要完整发布依赖图。桌面使用 [SDK 的桌面特性](../desktop/README.md)，默认 SDK 保持最小依赖。
+
+## 切换前检查脚本和配置
+
+- 快照和历史的公开会话记录不再包含 `verifier` 字段。读取 Markdown 大纲时，工作项必须有 `source` 和 `readiness`，不能用缩进深度猜测文档类型。
+- 使用平铺 `[keys]` 的用户先另存配置，按[键位设置](settings.md#从单键表换到模态表)将键绑定改为 `[keys.normal]` 或 `[keys.select]`。无效配置会提示并使用默认键位。
+- 旧 Markdown 完成日志须在停写和备份后[离线转换](exchange.md#离线升级-markdown-完成日志)。预览成功后再用 `--apply`。单根 SQLite 的升级步骤不受影响。
 
 ## 版本检查与切换
 
@@ -55,7 +61,7 @@ SDK 以库的形式随消费程序编译。0.7.0 已删除通用的 `exchange`�
 
 1. 盘点安装来源、两端程序、有效用户单元、覆盖项、工作区根、当前进度、会话和未完成工作流。记录 `mcbtodo workspace head`、代表性 `workspace receipt 请求ID` 和 `next --ids`。暂停新操作，核对结果不明的外部执行，退出客户端并停服。
 2. 保留旧安装包、配置和服务单元。按[恢复说明](migration.md)备份并验证。若保留原样副本，应停写后完整保留数据、WAL、附件和工作流状态。恢复到新根可能改变世代并撤销凭据，需要重新授权。
-3. 用同一包管理器或全新版本目录切换。将脚本中的 `mcbtodo-daemon` 改为 `mcbtodo serve`，将旧安装命令改为 `mcbtodo service install`，MCP 使用 `mcbtodo mcp serve`。Worker 只由核心启动。旧短名或辅助程序只清理确定归属的文件。
+3. 用同一包管理器或全新版本目录切换。将脚本中的 `mcb` 改为 `mcbtodo`，将 `mcbtodo-daemon` 改为 `mcbtodo serve`，将旧安装命令改为 `mcbtodo service install`，MCP 使用 `mcbtodo mcp serve`。Worker 只由核心启动。旧短名或辅助程序只清理确定归属的文件。
 4. 服务名仍为 `mcbtodo-daemon.service`。按[用户服务迁移指南](../deploy/systemd/README.md)检查 mask、drop-in 和用户单元是否遮蔽系统单元。尊重原有启用策略。需要时执行 `systemctl --user daemon-reload`，再按原策略启动。核对有效 `ExecStart`、`MainPID` 和实际进程路径。
 5. 在真实工作区先只读核对根、世代、进度和回执。在隔离工作区运行 [SDK 示例](client-sdk.md) 验证服务可用，完成前置任务并核对后继任务已就绪。一次成功的 `today` 可能走本地路径，无法单独证明服务已切换。
 

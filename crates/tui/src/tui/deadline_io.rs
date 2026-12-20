@@ -48,7 +48,6 @@ impl State {
                 )
             }),
             Workspace::Local(_) => LocalMarkdown::new(root, timezone)
-                .queries()
                 .deadline_edit_context(form.id)
                 .and_then(|context| context.context("Selected document is no longer available"))
                 .map(|context| {
@@ -117,10 +116,7 @@ impl State {
                 return;
             }
         };
-        match LocalMarkdown::new(root, vault.timezone())
-            .commands()
-            .set_deadline(id, deadline, revision)
-        {
+        match LocalMarkdown::new(root, vault.timezone()).set_deadline(id, deadline, revision) {
             Ok(_) => {
                 self.overlay = Overlay::None;
                 self.reload(root, vault);

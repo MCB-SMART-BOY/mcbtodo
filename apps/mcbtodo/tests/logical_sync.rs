@@ -373,3 +373,16 @@ fn two_vaults_exchange_and_reject_divergence_through_cli() {
     );
     assert_eq!(a.files("after_stale_b_package"), before_conflict);
 }
+
+#[test]
+fn export_rejects_duplicate_ids_before_opening_the_base_package() {
+    let tmp = tempfile::tempdir().unwrap();
+    let vault = Fixture::new(tmp.path(), "duplicate");
+    let output = vault.run(
+        &[
+            "sync", "export", "--id", PARENT, "--id", PARENT, "--base", "absent",
+        ],
+        1,
+    );
+    assert!(String::from_utf8_lossy(&output.stderr).contains("duplicate WorkItem UUID"));
+}

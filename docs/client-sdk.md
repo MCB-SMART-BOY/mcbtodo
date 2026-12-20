@@ -77,26 +77,28 @@ mcbtodo-client = { path = "../mcbtodo/crates/client" }
 
 `host::connect` 连接正在运行的服务，不要求本机另有核心程序。需要创建、恢复、升级或按需启动服务时，先调用 `host::installed()`。它会验证所选程序的版本，返回 `InstalledCore`，用 `path()` 读取实际路径。Linux 上 SDK 在探测和调用本地命令时使用同一个打开的程序文件。版本错误会在创建目标和准备状态目录前返回。
 
+工作区准备失败时，通过 `desk::workspace::setup_error` 取得提示。核心升级命令无法打开旧数据库或配套 WAL 时返回 `66`。建库、恢复、升级或启动服务时确认资源占用返回 `69`。只有附着进程报告状态锁竞争 `75` 时，客户端才在原期限内等待另一个服务就绪。根或世代变化由协议中的 `RootChanged` 表达，需重新选择并连接。
+
 [窗口适配器](../desktop/src/workspace_client.rs)把工作 ID 和观察到的游标交给 `Desk::complete`。Desk 基于发起操作的身份、会话和范围准备请求，按钮、键盘与文本命令共享备妥请求的提交和历史记录逻辑。服务拒绝过期操作时，桌面不会用最新游标代替用户当时看到的版本。
 
 如果 `completion_needs_refresh()` 返回真，写入结果已经确定，只刷新视图。如果 `pending_completion()` 返回标识，桌面继续核对原回执。[本机记录](../crates/client/src/desk/recovery.rs)只保存可解析的 `Pending`，按根、世代、用户、会话和范围隔离。每次更新检查旧值，避免两个窗口清掉彼此的待核对记录。新进程查到回执后更新看板，不从标识重建撤销步骤。
 
 ## 终端、工具和桌面的操作入口
 
-[各端操作对照表](sdk-consumers.md)列出工作区查询、日常提交、计划、授权、历史、Agent、设备偏好与 Markdown 的调用方和可选特性。按钮和快捷键使用 `DeskAction`，真实文本输入继续使用原有解析器。单根 CLI 和 MCP 通过 `workspace` 适配器保留完整业务记录。为避免泄露会话验证值，`workspace show` 和历史页保留 `verifier` 字段并将值置为空字符串。
+[各端操作对照表](sdk-consumers.md)列出工作区查询、日常提交、计划、授权、历史、Agent、设备偏好与 Markdown 的调用方和可选特性。按钮和快捷键使用 `DeskAction`，真实文本输入继续使用原有解析器。单根 CLI 和 MCP 通过 `workspace` 适配器保留完整业务记录。服务端为 `workspace show` 和历史页生成同一份公开会话投影 `SessionInfo`，不发送 `verifier`。
 
-## 旧接口如何过渡
+## 按使用场景启用特性
 
-| 现有入口 | 新代码优先使用 | 过渡期保留方式 |
+| 使用场景 | Cargo 特性 | 入口和边界 |
 |---|---|---|
-| `model::WorkspacePaths`、`desk::location` | 显式 `Endpoint`、`Credentials` 或 `host::connect` | `host` 提供设备目录、安装路径、清单和当前选择检查 |
-| `Desk::open_in`、可变 Scope | `Client::session`、`Session::identity`、`in_scope` | `interactive` 保留 Desk、会话历史与文本命令。临时服务的生命周期还需要 `host` |
-| `model::workspace::{View, Row, WorkItem, Cursor}` | `BoardSnapshot`、`BoardDelta`、`Row`、`Item`、`Cursor` | 桌面渲染使用 `interactive` 的展示类型 |
-| 文本完成命令、`model::workspace::Action` | `DailyAction`、`PreparedDaily`、`DailyReview`、`SubmitOutcome` | 桌面按钮、键盘和文本完成共用 `Desk::complete`，回执与视图刷新分开处理 |
-| `model::planning`、权限命令 | `PlanReview`、`PlanOutcome`、`AccessSnapshot`、`GrantReview`、`GrantOutcome` | 工作台控件使用 `DeskAction`，授权确认绑定所见的授权快照，文本命令继续可用 |
-| 本机模型、OpenCode 配置 | `native-agent` | 启用 `interactive` 及 Linux 原生适配器。其 SQLite 依赖用于读取设备配置 |
-| `daemon_client`、`calendar_format` | `markdown` | 只连接旧 Markdown 服务与格式化。桌面启用这一层 |
-| `proposal`、`saved_views`、需要直接打开旧库的操作 | `markdown-local` | 仅核心 CLI、TUI 等显式启用这组应用和存储依赖 |
+| 连接已有服务，读取看板、提交日常操作、查询计划和授权 | 默认 | `Client::session` 创建会话，`Session::in_scope` 选择范围。写入使用准备好的请求与对应回执 |
+| 在本机查找工作区和核心程序 | `host` | `host::connect` 只连接已有服务。`host::installed` 核对本地核心。桌面准备目录和按需启动还需 `interactive` |
+| 交互终端、桌面或工具 | `interactive` | `DeskAction` 驱动控件，`Desk::complete` 提交完成操作。`model` 提供展示类型。CLI 使用 `Workspace`，MCP 使用 `ToolSession` |
+| 本机模型与 OpenCode 配置 | `native-agent` | 启用 `interactive` 和 Linux 原生适配器。SQLite 依赖用于读取设备配置 |
+| 连接 Markdown 服务 | `markdown` | `daemon_client::markdown` 与 `runtime` 提供具名操作，`calendar_format` 负责显示 |
+| 本地 Markdown 编辑、迁移、投影和交换 | `markdown-local` | `LocalMarkdown::new(root, zone)` 选定根和时区。调用具名方法，保留修订冲突和发布回执。按需启用应用层与存储依赖 |
+
+`LocalMarkdown` 不提供 `commands()` 或 `queries()`。完成事件通过 `completion_page` 分页导出，通过 `import_completion` 逐条导入。逻辑同步依次使用 `export_logical_sync`、`preview_logical_sync` 和 `apply_logical_sync`，确认时使用预览给出的摘要。Unix 上执行或恢复工作项迁移还需传入设备的 `WorkspacePaths`，由 SDK 取得状态锁和提案锁并检查相关历史。
 
 默认 SDK 的正常依赖仍通过协议间接包含 `mcbtodo-workflow`、`mcbtodo-ports` 和 Linux 平台适配。它不含应用层、Vault、工作区 SQLite 存储、执行器、终端或 GUI。桌面当前依赖 `host,interactive,native-agent,markdown`。开发树采用本地路径联调，[独立工程](../desktop/README.md)使用精确版本及随附的 SDK 候选包，不需要核心仓库源码。
 

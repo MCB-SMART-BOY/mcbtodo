@@ -169,6 +169,7 @@ fn sqlite_diagnosis_never_connects_or_falls_back_after_a_selection_failure() -> 
     let bin = home.path().join("old-bin");
     fs::create_dir(&bin)?;
     symlink("/usr/bin/false", bin.join("mcbtodo-daemon"))?;
+    symlink("/usr/bin/false", bin.join("mcb"))?;
     let unit = config.join("systemd/user/mcbtodo-daemon.service");
     fs::create_dir_all(unit.parent().unwrap())?;
     fs::write(
@@ -196,6 +197,13 @@ fn sqlite_diagnosis_never_connects_or_falls_back_after_a_selection_failure() -> 
     assert_eq!(
         check(&report, "systemd_unit")["path"],
         unit.to_str().unwrap()
+    );
+    assert!(
+        !report["checks"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|c| c["id"] == "mcb_path")
     );
     assert_eq!(check(&report, "daemon_path")["status"], "warning");
     assert!(

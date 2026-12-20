@@ -62,7 +62,7 @@
 | `apps/mcbtodo`、`apps/mcbtodo-daemon`、`apps/mcbtodo-worker` | 统一入口、Runtime Host／Flow Coordinator、受控执行进程 |
 | `xtask` | 符合性与工程工具 |
 
-名称与程序见[命名规范](../naming.md)。`mcb` 和 `mcbtodo` 已共用命令入口。目标层名不自动产生新的 Cargo 包。
+名称与程序见[命名规范](../naming.md)。命令入口统一为 `mcbtodo`。目标层名不自动产生新的 Cargo 包。
 
 ## 3. 权威分立
 
@@ -154,7 +154,7 @@ MAS 系列：MAS-1000 Core & Kernel、MAS-2000 Runtime、MAS-3000 Protocol & SDK
 | 3 | 生态内部耦合度与独立发布边界 | MAS-5000／MAS-9000 |
 | 4 | CodeFlowOS 接口映射与平台能力对齐 | MAS-2000／CodeFlowOS 规范 |
 | 5 | 公共插件市场与 DSL 的启用门槛 | MAS-5000／研究项 |
-| 6 | `mcb` 短别名与目标 crate 命名的包名／商标查验 | MAS-9000／[命名规范](../naming.md) |
+| 6 | 目标 crate 命名的包名／商标查验 | MAS-9000／[命名规范](../naming.md) |
 
 ## 10. 对齐记录
 
@@ -171,6 +171,6 @@ MAS 系列：MAS-1000 Core & Kernel、MAS-2000 Runtime、MAS-3000 Protocol & SDK
 | 非目标清单与研究不等于工业承诺 | 采纳 | §4 |
 | RFC 门槛、Accepted≠Verified、删除优先、Agent 只提议、历史保留 | 采纳 | §6 |
 | 目标 workspace 结构与依赖方向 | 作为演进方向；现状以 §2 映射表与架构演进工作流为准 | §2、§9 |
-| `mcb` 别名与目标 crate 命名 | 候选，需包名／商标查验；现行命名以 `naming.md` 为准 | §2、§9 |
+| 目标 crate 命名 | 候选，需包名／商标查验；现行命名以 `naming.md` 为准 | §2、§9 |
 | 外部十条原则 | 已在 RBIC-0000 §9 映射；本宪章只采纳定位与非目标 | RBIC-0000 §9 |
 | D-101–110／O-01–12 决策与开放问题 | 与本文不冲突项不重复登记；冲突项以待决事项保留 | 各归属标准 |

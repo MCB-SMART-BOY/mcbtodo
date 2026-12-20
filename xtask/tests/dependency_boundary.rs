@@ -323,3 +323,36 @@ fn client_frontends_use_the_sdk_for_transport() -> Result<()> {
     assert_eq!(business, ["mcbtodo-client"]);
     Ok(())
 }
+
+#[test]
+fn markdown_cli_cannot_reach_around_the_local_adapter() -> Result<()> {
+    // The SQLite owner, backup and diagnostic entry points still need host
+    // privileges. Check the actual Markdown consumers rather than forbidding
+    // the CLI package's host dependencies wholesale.
+    let cli = root().join("apps/mcbtodo/src");
+    for file in [
+        "vault_cli.rs",
+        "logical_sync_cli.rs",
+        "projection_cli.rs",
+        "migration_cli.rs",
+        "scheduling_cli.rs",
+        "focus_report.rs",
+        "workflow.rs",
+        "mcp/tools.rs",
+    ] {
+        let source = fs::read_to_string(cli.join(file))?;
+        for direct in ["mcbtodo_vault", "mcbtodo_application"] {
+            assert!(
+                !source.contains(direct),
+                "{file} bypasses the SDK via {direct}"
+            );
+        }
+    }
+    for file in ["lib.rs", "doctor.rs"] {
+        let source = fs::read_to_string(cli.join(file))?;
+        for direct in ["VaultCommands", "VaultQueries", "VaultStore"] {
+            assert!(!source.contains(direct), "{file} uses {direct} directly");
+        }
+    }
+    Ok(())
+}

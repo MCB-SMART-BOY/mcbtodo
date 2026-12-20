@@ -50,6 +50,34 @@ fn native_work_item_field_validation_reuses_the_typed_storage_rules() {
 }
 
 #[test]
+fn outlines_and_queries_use_explicit_source_and_readiness() {
+    use mcbtodo_domain::{OutlineItem, WorkItemOutline};
+    let fixture = Fixture::new();
+    let vault = fixture.snapshot();
+    for query in vault.work_item_query_rows() {
+        let detail = vault.work_item_row(query.id).unwrap().work_item.unwrap();
+        let compact = vault.outline_entry(query.id).unwrap().work_item.unwrap();
+        assert_eq!(compact.source, query.source);
+        assert_eq!(compact.readiness, detail.readiness);
+        assert_eq!(detail.estimated_minutes, query.estimated_minutes);
+        assert_eq!(detail.deadline, query.deadline);
+        assert!(compact.field_capabilities.is_none());
+        assert!(detail.field_capabilities.is_some());
+        let mut invalid = serde_json::to_value(compact).unwrap();
+        invalid.as_object_mut().unwrap().remove("readiness");
+        assert!(serde_json::from_value::<WorkItemOutline>(invalid).is_err());
+    }
+    let mut row: OutlineItem = serde_json::from_value(serde_json::json!({
+        "id": TASK, "title": "untyped", "depth": 1, "source_path": "task.md",
+        "project_id": PROJECT, "task_id": TASK, "blocked": false, "revision": "source"
+    }))
+    .unwrap();
+    assert!(!row.is_legacy_task());
+    row.depth = 2;
+    assert!(!row.is_legacy_work_unit());
+}
+
+#[test]
 fn work_item_status_vocabulary_and_legacy_projections_are_exact() {
     use WorkItemStatus::{Archived, Cancelled, Completed, InProgress, Todo, WaitingReview};
     let states = [

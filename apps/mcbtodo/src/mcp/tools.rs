@@ -397,7 +397,7 @@ impl Tool {
         }
         let project = optional_id(arguments, "project_id").ok_or("project_id must be a UUID")?;
         let task = optional_id(arguments, "task_id").ok_or("task_id must be a UUID")?;
-        let queries = LocalMarkdown::new(root, timezone).queries();
+        let queries = LocalMarkdown::new(root, timezone);
         if matches!(self, Self::PreviewGraphDiff) {
             let draft: graph_diff::Draft = serde_json::from_value(Value::Object(arguments.clone()))
                 .map_err(|_| "Invalid graph draft. See the tool's input schema.")?;
@@ -447,7 +447,7 @@ impl Tool {
 }
 
 fn query_work_items(
-    queries: &mcbtodo_client::markdown_local::Queries,
+    queries: &LocalMarkdown<'_>,
     arguments: &Map<String, Value>,
     timezone: Tz,
 ) -> Result<Value, String> {

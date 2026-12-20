@@ -2,7 +2,7 @@
 
 新根的创建、排期和完成见[单根 SQLite 指南](workspace-root.md)。本文记录[旧 Markdown 布局](vault-markdown.md)下的 Tasks 与 Projects 面板、原生 WorkItem 字段和直接编辑命令。请在临时 HOME 和[固定回归输入](../tests/fixtures/vault/)的副本里试用。示例里的 UUID 和 revision 占位符须换成实际查询结果。
 
-[跨类型工作项查询](workitem-query.md)覆盖筛选、排序、保存视图、编辑和批量移动。`mcb query` 与工作台的 `mcb next` 有各自的对象范围。
+[跨类型工作项查询](workitem-query.md)覆盖筛选、排序、保存视图、编辑和批量移动。`mcbtodo query` 与工作台的 `mcbtodo next` 有各自的对象范围。
 
 ## 任务与项目工作区
 
@@ -138,7 +138,7 @@ Linux 上，TUI 将默认 Vault 的 Task 捕获以及 Project、Deadline 和全�
 | `calendar/*.md` | `mcbtodo.calendar-event/v1` |
 | `inbox/*.md` | `mcbtodo.inbox-entry/v1` |
 
-以 UUID 建立引用。重命名时遵守所属目录和固定文件名，运行 `mcb validate` 检查 YAML、时间范围、引用、归属、父项环和依赖环。需要检查整个目录是否识别完整时，另跑 [`vault coverage`](migration.md)。
+以 UUID 建立引用。重命名时遵守所属目录和固定文件名，运行 `mcbtodo validate` 检查 YAML、时间范围、引用、归属、父项环和依赖环。需要检查整个目录是否识别完整时，另跑 [`vault coverage`](migration.md)。
 
 快速捕获无须先选择 Project。`list-inbox` 输出 JSON Lines。在 TUI 的 Inbox 中按 `t` 可选择 Project。Linux 默认 Vault 由服务读取 Inbox 和 Project 列表，并检查打开选择器时看到的 Inbox revision 后执行分流。
 

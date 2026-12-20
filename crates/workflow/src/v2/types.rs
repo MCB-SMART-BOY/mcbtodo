@@ -822,7 +822,7 @@ fn field(name: &str, ty: Type) -> RecordField {
     }
 }
 
-/// Built-in closed schemas aligned with the #16 design report and Phase 2 WorkItem Query.
+/// Built-in closed schemas for typed values and WorkItem queries.
 fn builtin_schemas() -> Vec<RecordSchema> {
     vec![
         RecordSchema::new(

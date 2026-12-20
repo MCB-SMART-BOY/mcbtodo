@@ -1,4 +1,4 @@
-//! Linux release probe: complete_pipelines <daemon> <mcb> [32,256,1024,2048] [5]
+//! Linux release probe: complete_pipelines <mcbtodo> [32,256,1024,2048] [5]
 //! To include the TUI at widths >1500, set MCB_BENCH_WIDE_VIEWS=1.
 //! One new HOME and daemon per sample. Timings include process launch, IPC and
 //! stdout collection, excluding setup and verification. Pipe cases include BOTH
@@ -52,7 +52,7 @@ impl Drop for Daemon {
 
 struct Sample<'a> {
     paths: WorkspacePaths,
-    mcb: &'a Path,
+    core: &'a Path,
     zone: Tz,
     window: DateSpan,
     width: usize,
@@ -78,7 +78,7 @@ fn ids(bytes: &[u8]) -> Result<Vec<Uuid>> {
 }
 
 impl<'a> Sample<'a> {
-    fn new(home: &Path, mcb: &'a Path, width: usize, sample: usize) -> Result<Self> {
+    fn new(home: &Path, core: &'a Path, width: usize, sample: usize) -> Result<Self> {
         ensure!(width >= 2);
         let paths = WorkspacePaths::from_home(home.to_owned());
         let zone = paths.initialize_config()?.timezone;
@@ -143,7 +143,7 @@ impl<'a> Sample<'a> {
         unit(SINK, "todo", &(0..width).map(leaf).collect::<Vec<_>>())?;
         Ok(Self {
             paths,
-            mcb,
+            core,
             zone,
             window: DateSpan::new(day, day)?,
             width,
@@ -152,15 +152,15 @@ impl<'a> Sample<'a> {
         })
     }
 
-    fn command(&self, path: &Path) -> Command {
-        let mut cmd = Command::new(path);
+    fn command(&self) -> Command {
+        let mut cmd = Command::new(self.core);
         cmd.env("HOME", self.paths.home_dir())
             .env_remove("DBUS_SESSION_BUS_ADDRESS");
         cmd
     }
 
-    fn start(&self, bin: &Path) -> Result<Daemon> {
-        let mut daemon = Daemon(self.command(bin).arg("serve").spawn()?);
+    fn start(&self) -> Result<Daemon> {
+        let mut daemon = Daemon(self.command().arg("serve").spawn()?);
         let started = Instant::now();
         loop {
             if let Some(status) = daemon.0.try_wait()? {
@@ -193,8 +193,7 @@ impl<'a> Sample<'a> {
     }
 
     fn cli(&self, args: &[&str]) -> Result<Vec<u8>> {
-        checked(self.command(self.mcb).args(args).output()?)
-            .with_context(|| format!("mcbtodo {args:?}"))
+        checked(self.command().args(args).output()?).with_context(|| format!("mcbtodo {args:?}"))
     }
 
     fn done(&self, case: &str, id: Uuid, expected: &[Uuid]) -> Result<DoneReceipt> {
@@ -259,13 +258,9 @@ impl<'a> Sample<'a> {
     // Connect stdout directly to stdin so both processes can run concurrently.
     // Drain the consumer before waiting on the producer, including large pipes.
     fn pipe(&self, from: &[&str], to: &[&str]) -> Result<Vec<u8>> {
-        let mut producer = self
-            .command(self.mcb)
-            .args(from)
-            .stdout(Stdio::piped())
-            .spawn()?;
+        let mut producer = self.command().args(from).stdout(Stdio::piped()).spawn()?;
         let input = producer.stdout.take().context("expected pipe")?;
-        let result = self.command(self.mcb).args(to).stdin(input).output();
+        let result = self.command().args(to).stdin(input).output();
         let status = producer.wait()?;
         let out = checked(result?)?;
         ensure!(status.success(), "mcbtodo {from:?} failed: {status}");
@@ -396,8 +391,8 @@ impl<'a> Sample<'a> {
         Ok(())
     }
 
-    fn run(&self, daemon: &Path) -> Result<()> {
-        let child = self.start(daemon)?;
+    fn run(&self) -> Result<()> {
+        let child = self.start()?;
         let cold = self.done("done_first", COLD, &[])?;
         let mut cache = ViewCache::default();
         // Above ~1.6k links one graph row exceeds a 64 KiB frame. Opt in
@@ -557,7 +552,7 @@ fn verify(bytes: &[u8], expected: &[Uuid], vault: &Vault, action: &str) -> Resul
 
 fn main() -> Result<()> {
     let mut args = env::args().skip(1);
-    let mcb = args.next().context("expected path to mcbtodo")?;
+    let core = args.next().context("expected path to mcbtodo")?;
     let widths = args.next().unwrap_or_else(|| "32,256,1024,2048".into());
     let samples: usize = args.next().as_deref().unwrap_or("5").parse()?;
     ensure!(samples > 0 && args.next().is_none());
@@ -565,8 +560,8 @@ fn main() -> Result<()> {
         let width = width.parse()?;
         for sample in 0..samples {
             let home = tempfile::tempdir()?;
-            Sample::new(home.path(), Path::new(&mcb), width, sample)?
-                .run(Path::new(&mcb))
+            Sample::new(home.path(), Path::new(&core), width, sample)?
+                .run()
                 .with_context(|| format!("width {width}, sample {sample}"))?;
         }
     }

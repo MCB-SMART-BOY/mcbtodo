@@ -326,14 +326,13 @@ impl State {
             }
             .map(|synced| publication_message(label, id, synced)),
             Ok(false) => {
-                let commands = LocalMarkdown::new(root, vault.timezone()).commands();
+                let commands = LocalMarkdown::new(root, vault.timezone());
                 let result = match capture.destination {
                     Some(destination) => commands.create_work_item_at(
                         WorkItem::new(id).with_placement(Some(destination.placement)),
                         request.title,
                         String::new(),
                         &destination.revision,
-                        false,
                     ),
                     None => {
                         commands.create_work_item(WorkItem::new(id), request.title, String::new())
@@ -387,7 +386,7 @@ impl State {
                 return;
             }
         };
-        let commands = LocalMarkdown::new(root, vault.timezone()).commands();
+        let commands = LocalMarkdown::new(root, vault.timezone());
         let saved = if use_daemon {
             match request.schedule {
                 Schedule::Project(span) => daemon_client::create_planned_project(
@@ -481,15 +480,13 @@ impl State {
         } else {
             local_publication(
                 "Reminder",
-                LocalMarkdown::new(root, vault.timezone())
-                    .commands()
-                    .create_reminder(
-                        id,
-                        target_id,
-                        ReminderSchedule::Once { at },
-                        request.title,
-                        String::new(),
-                    ),
+                LocalMarkdown::new(root, vault.timezone()).create_reminder(
+                    id,
+                    target_id,
+                    ReminderSchedule::Once { at },
+                    request.title,
+                    String::new(),
+                ),
             )
         };
         let saved = match saved {
@@ -542,9 +539,13 @@ impl State {
                 mcbtodo_client::markdown_local::document_revision_in_snapshot(local, unit)
                     .filter(|revision| revision.digest() == block.revision)
         {
-            let result = LocalMarkdown::new(root, vault.timezone())
-                .commands()
-                .create_time_block(unit, when.start(), when.end(), Availability::Busy, revision);
+            let result = LocalMarkdown::new(root, vault.timezone()).create_time_block(
+                unit,
+                when.start(),
+                when.end(),
+                Availability::Busy,
+                revision,
+            );
             match result {
                 Err(WriteError::StaleRevision { .. } | WriteError::WorkUnitNotFound { .. }) => {
                     Err(WriteFailure::StaleRevision)
@@ -625,14 +626,12 @@ impl State {
             )
             .map(|synced| publication_message("Task", id, synced))
         } else if let ProjectRevision::Local(expected_revision) = expected_revision {
-            match LocalMarkdown::new(root, vault.timezone())
-                .commands()
-                .capture_task(
-                    Task::new(id, project_id),
-                    request.title,
-                    String::new(),
-                    expected_revision,
-                ) {
+            match LocalMarkdown::new(root, vault.timezone()).capture_task(
+                Task::new(id, project_id),
+                request.title,
+                String::new(),
+                expected_revision,
+            ) {
                 Ok(_) => Ok("Task saved".to_owned()),
                 Err(WriteError::StaleRevision { .. } | WriteError::ProjectNotFound { .. }) => {
                     Err(WriteFailure::StaleRevision)

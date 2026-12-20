@@ -20,9 +20,12 @@ pub mod projection;
 mod reviewed_migration_preview;
 mod scheduling;
 mod watch;
+mod work_item_projection;
 
 pub use coverage::VaultCoverage;
-pub use mcbtodo_storage_sqlite::completion_journal::CompletionEventRecord;
+pub use mcbtodo_storage_sqlite::completion_journal::{CompletionEventRecord, CompletionUpgrade};
+#[cfg(unix)]
+pub use migration::migration_revisions;
 pub use migration::{
     MIGRATION_STAGE_PREFIX, MigrationResult, MigrationState, ReviewedWorkItemMigration,
 };
@@ -57,9 +60,8 @@ use chrono_tz::Tz;
 use document::Metadata;
 use mcbtodo_domain::{
     CalendarEntry, CalendarEvent, GraphError, Id, InboxEntry, Priority, Project, Task, TaskGraph,
-    TaskStatus, WorkItem, WorkItemCompletion, WorkItemFieldAvailability, WorkItemFieldCapabilities,
-    WorkItemFieldCapability, WorkItemFieldWriteSupport, WorkItemLinks, WorkItemLocation,
-    WorkItemOutline, WorkItemReadiness, WorkItemSource, WorkItemStatus, WorkUnit,
+    TaskStatus, WorkItem, WorkItemCompletion, WorkItemLinks, WorkItemLocation, WorkItemOutline,
+    WorkItemReadiness, WorkItemSource, WorkItemStatus, WorkUnit,
     recurrence::Reminder,
     resolve_work_item_locations,
     time::{DateSpan, DateTimeSpan, date_window},
@@ -156,63 +158,6 @@ pub struct WorkItemQueryRow<'a> {
     pub planned_start: Option<chrono::DateTime<chrono::FixedOffset>>,
     pub planned_end: Option<chrono::DateTime<chrono::FixedOffset>>,
     pub deadline: Option<mcbtodo_domain::time::Deadline>,
-}
-
-fn field_capabilities(item: &WorkItemOutline) -> WorkItemFieldCapabilities {
-    use WorkItemFieldAvailability::{Default, NoCorrespondingField, Present};
-    use WorkItemFieldWriteSupport::{Supported, Unsupported};
-
-    let native = item.source == WorkItemSource::Native;
-    let legacy_unit = item.source == WorkItemSource::LegacyWorkUnit;
-    let field = |exists, present, writable| WorkItemFieldCapability {
-        availability: match (exists, present) {
-            (false, _) => NoCorrespondingField,
-            (true, false) => Default,
-            (true, true) => Present,
-        },
-        native_command_write: if writable { Supported } else { Unsupported },
-    };
-    WorkItemFieldCapabilities {
-        estimated_minutes: field(
-            native || legacy_unit,
-            item.estimated_minutes.is_some(),
-            native,
-        ),
-        planned_time: field(native, item.planned_time.is_some(), native),
-        active_period: field(!legacy_unit, item.active_period.is_some(), false),
-        deadline: field(true, item.deadline.is_some(), false),
-        time_blocks: field(native || legacy_unit, !item.time_blocks.is_empty(), false),
-        depends_on: field(native || legacy_unit, !item.depends_on.is_empty(), native),
-        workflow_revision: field(
-            native || legacy_unit,
-            item.workflow_revision.is_some(),
-            false,
-        ),
-        evidence: field(native || legacy_unit, !item.evidence.is_empty(), false),
-    }
-}
-
-fn outline_item(
-    source: WorkItemSource,
-    parent_id: Option<Id>,
-    status: WorkItemStatus,
-    readiness: WorkItemReadiness,
-) -> WorkItemOutline {
-    WorkItemOutline {
-        source,
-        parent_id,
-        status,
-        readiness: Some(readiness),
-        estimated_minutes: None,
-        planned_time: None,
-        active_period: None,
-        deadline: None,
-        time_blocks: Vec::new(),
-        depends_on: Vec::new(),
-        workflow_revision: None,
-        evidence: Vec::new(),
-        field_capabilities: None,
-    }
 }
 
 impl Vault {
@@ -474,221 +419,6 @@ impl Vault {
         self.events
             .get(&id)
             .is_some_and(|doc| doc.data.recurrence.is_some())
-    }
-
-    /// One compact row as emitted by [Self::outline], including WorkItems
-    /// without a project. The row carries its own project and task IDs.
-    /// For full planning, dependency and evidence fields use [Self::work_item_row].
-    pub fn outline_entry(&self, id: Id) -> Option<OutlineRow<'_>> {
-        self.outline_work_item_row(id).or_else(|| {
-            self.projects.get(&id).map(|project| {
-                row(
-                    project,
-                    id,
-                    WorkItemLocation {
-                        depth: 0,
-                        project_id: Some(id),
-                    },
-                    false,
-                    None,
-                    None,
-                )
-            })
-        })
-    }
-
-    pub fn outline(&self) -> Vec<OutlineRow<'_>> {
-        let mut children = BTreeMap::<Option<Id>, Vec<_>>::new();
-        for &id in self.work_item_locations.keys() {
-            let row = self.outline_work_item_row(id).expect("validated WorkItem");
-            let parent_id = row.work_item.as_ref().expect("WorkItem metadata").parent_id;
-            children
-                .entry(parent_id.or(row.project_id))
-                .or_default()
-                .push(row);
-        }
-        let mut rows = Vec::new();
-        for project in self.projects.values() {
-            rows.push(row(
-                project,
-                project.data.id,
-                WorkItemLocation {
-                    depth: 0,
-                    project_id: Some(project.data.id),
-                },
-                false,
-                None,
-                None,
-            ));
-            append_work_item_tree(&mut rows, &mut children, Some(project.data.id));
-        }
-        append_work_item_tree(&mut rows, &mut children, None);
-        rows
-    }
-
-    fn outline_work_item_row(&self, id: Id) -> Option<OutlineRow<'_>> {
-        let location = *self.work_item_locations.get(&id)?;
-        let readiness = self.work_item_readiness(id)?;
-        let blocked = matches!(readiness, WorkItemReadiness::Blocked { .. });
-        let row = if let Some(doc) = self.work_items.get(&id) {
-            row(
-                doc,
-                id,
-                location,
-                blocked,
-                None,
-                Some(WorkItemOutline {
-                    estimated_minutes: doc.data.estimated_minutes.map(u32::from),
-                    planned_time: doc.data.planned_time,
-                    ..outline_item(
-                        WorkItemSource::Native,
-                        doc.data.parent_id,
-                        doc.data.status,
-                        readiness,
-                    )
-                }),
-            )
-        } else if let Some(doc) = self.tasks.get(&id) {
-            row(
-                doc,
-                id,
-                location,
-                false,
-                Some(id),
-                Some(outline_item(
-                    WorkItemSource::LegacyTask,
-                    None,
-                    doc.data.status,
-                    readiness,
-                )),
-            )
-        } else {
-            let doc = self.units.get(&id)?;
-            row(
-                doc,
-                id,
-                location,
-                self.graph.blocked(id),
-                Some(doc.data.parent_task_id),
-                Some(outline_item(
-                    WorkItemSource::LegacyWorkUnit,
-                    Some(doc.data.parent_task_id),
-                    doc.data.status.into(),
-                    readiness,
-                )),
-            )
-        };
-        Some(row)
-    }
-
-    /// Returns WorkItem query rows in Outline order. Outline itself keeps the
-    /// compact IPC shape so unbounded Evidence or block lists cannot grow its rows.
-    pub fn work_item_rows(&self) -> impl Iterator<Item = OutlineRow<'_>> {
-        self.outline().into_iter().filter_map(|mut row| {
-            self.add_work_item_fields(row.id, row.work_item.as_mut()?);
-            Some(row)
-        })
-    }
-
-    /// Returns the same WorkItem query projection for a single UUID.
-    pub fn work_item_row(&self, id: Id) -> Option<OutlineRow<'_>> {
-        let mut row = self.outline_work_item_row(id)?;
-        self.add_work_item_fields(id, row.work_item.as_mut()?);
-        Some(row)
-    }
-
-    /// Iterates the unified UUID index without constructing an Outline or
-    /// cloning body, graph, Evidence or reservation data for each candidate.
-    pub fn work_item_query_rows(&self) -> impl Iterator<Item = WorkItemQueryRow<'_>> {
-        self.work_item_locations.iter().map(|(&id, location)| {
-            let (title, parent_id, source, status, priority, tags, estimate, plan, deadline) =
-                if let Some(doc) = self.work_items.get(&id) {
-                    let item = &doc.data;
-                    (
-                        doc.title.as_str(),
-                        item.parent_id,
-                        WorkItemSource::Native,
-                        item.status,
-                        item.priority,
-                        item.tags.as_slice(),
-                        item.estimated_minutes.map(u32::from),
-                        item.planned_time,
-                        item.deadline,
-                    )
-                } else if let Some(doc) = self.tasks.get(&id) {
-                    let task = &doc.data;
-                    (
-                        doc.title.as_str(),
-                        None,
-                        WorkItemSource::LegacyTask,
-                        task.status,
-                        task.priority,
-                        task.tags.as_slice(),
-                        None,
-                        None,
-                        task.deadline,
-                    )
-                } else {
-                    let doc = &self.units[&id];
-                    let unit = &doc.data;
-                    (
-                        doc.title.as_str(),
-                        Some(unit.parent_task_id),
-                        WorkItemSource::LegacyWorkUnit,
-                        unit.status.into(),
-                        unit.priority,
-                        unit.tags.as_slice(),
-                        unit.estimated_minutes,
-                        None,
-                        unit.deadline,
-                    )
-                };
-            WorkItemQueryRow {
-                id,
-                title,
-                revision: &self.revisions[&id],
-                project_id: location.project_id,
-                parent_id,
-                source,
-                status,
-                readiness: self.work_item_readiness(id).expect("validated WorkItem"),
-                priority,
-                tags,
-                estimated_minutes: estimate,
-                planned_start: plan.map(|span| span.start()),
-                planned_end: plan.map(|span| span.end()),
-                deadline,
-            }
-        })
-    }
-
-    fn add_work_item_fields(&self, id: Id, item: &mut WorkItemOutline) {
-        match item.source {
-            WorkItemSource::Native => {
-                let native = &self.work_items[&id].data;
-                item.active_period = native.active_period;
-                item.deadline = native.deadline;
-                item.time_blocks.clone_from(&native.time_blocks);
-                item.depends_on.clone_from(&native.depends_on);
-                item.workflow_revision.clone_from(&native.workflow_revision);
-                item.evidence.clone_from(&native.evidence);
-            }
-            WorkItemSource::LegacyTask => {
-                let task = &self.tasks[&id].data;
-                item.active_period = task.active_period;
-                item.deadline = task.deadline;
-            }
-            WorkItemSource::LegacyWorkUnit => {
-                let unit = &self.units[&id].data;
-                item.estimated_minutes = unit.estimated_minutes;
-                item.deadline = unit.deadline;
-                item.time_blocks.clone_from(&unit.time_blocks);
-                item.depends_on.clone_from(&unit.depends_on);
-                item.workflow_revision.clone_from(&unit.workflow_revision);
-                item.evidence.clone_from(&unit.evidence);
-            }
-        }
-        item.field_capabilities = Some(field_capabilities(item));
     }
 
     fn work_item_status(&self, id: Id) -> Option<WorkItemStatus> {
@@ -1000,39 +730,6 @@ fn append_plan<'a>(
     }
     if let Some(deadline) = deadline {
         entries.push(CalendarEntry::deadline(id, title, deadline));
-    }
-}
-
-fn row<T>(
-    doc: &Document<T>,
-    id: Id,
-    location: WorkItemLocation,
-    blocked: bool,
-    task_id: Option<Id>,
-    work_item: Option<WorkItemOutline>,
-) -> OutlineRow<'_> {
-    OutlineRow {
-        id,
-        depth: location.depth,
-        title: &doc.title,
-        path: &doc.path,
-        blocked,
-        project_id: location.project_id,
-        task_id,
-        work_item,
-    }
-}
-
-fn append_work_item_tree<'a>(
-    rows: &mut Vec<OutlineRow<'a>>,
-    children: &mut BTreeMap<Option<Id>, Vec<OutlineRow<'a>>>,
-    parent: Option<Id>,
-) {
-    let mut stack = children.remove(&parent).unwrap_or_default();
-    stack.reverse();
-    while let Some(row) = stack.pop() {
-        stack.extend(children.remove(&Some(row.id)).into_iter().flatten().rev());
-        rows.push(row);
     }
 }
 

@@ -62,7 +62,7 @@ cargo xtask aur --pin /path/to/release-assets
 cargo xtask aur
 ```
 
-当前的 `PKGBUILD` 和 `.SRCINFO` 仍固定在已发布的 0.6.0。准备下一次发行时修改[源码模板](PKGBUILD.in)与[预编译模板](../aur-bin/PKGBUILD.in)。新包安装 `mcbtodo`、相对符号链接 `mcb → mcbtodo` 和 `mcbtodo-gui`。服务单元保留原名，启动 `/usr/bin/mcbtodo serve`。
+当前的 `PKGBUILD` 和 `.SRCINFO` 仍固定在已发布的 0.6.0。准备下一次发行时修改[源码模板](PKGBUILD.in)与[预编译模板](../aur-bin/PKGBUILD.in)。新包安装 `mcbtodo` 和 `mcbtodo-gui`。服务单元保留原名，启动 `/usr/bin/mcbtodo serve`。
 
 `--pin` 核对三个归档的摘要，检查源码中两份锁文件记录的核心、SDK 和桌面版本。两种架构的桌面归档都要带有匹配当前版本的 `usr/share/doc/mcbtodo/version`，并通过 ELF 头、符号链接、服务、桌面入口和许可文件检查。检查其他架构时只读文件。源码与预编译配方的 `check()` 会在本机运行两个程序的版本查询及 `mcbtodo serve --help`。
 

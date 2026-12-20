@@ -212,9 +212,9 @@ impl State {
         let targets: Vec<_> = selection.ids().map(|id| id.to_string()).collect();
         let result = match vault {
             Workspace::Daemon { .. } => daemon_client::preview_work_item_batch(paths, selection),
-            Workspace::Local(local) => LocalMarkdown::new(root, local.timezone())
-                .commands()
-                .review_work_item_batch(selection),
+            Workspace::Local(local) => {
+                LocalMarkdown::new(root, local.timezone()).review_work_item_batch(selection)
+            }
         };
         let review = match result {
             Ok(preview) => Review::new(preview_text(&preview), preview.confirm().ok()),
@@ -244,7 +244,6 @@ impl State {
         let result = match vault {
             Workspace::Daemon { .. } => daemon_client::commit_work_item_batch(paths, confirmation),
             Workspace::Local(local) => LocalMarkdown::new(root, local.timezone())
-                .commands()
                 .commit_work_item_batch(confirmation, true),
         };
         self.reload(root, vault);
@@ -594,7 +593,6 @@ mod tests {
 
         // Externally modify hidden alpha and reload Vault; hidden mark MUST retain original revision.
         LocalMarkdown::new(dir.path(), chrono_tz::UTC)
-            .commands()
             .patch_work_item(
                 alpha,
                 &orig_alpha_rev,

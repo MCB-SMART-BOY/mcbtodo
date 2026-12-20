@@ -231,7 +231,7 @@ fn round_trip_captures_committed_wal_data_and_published_workflows() -> Result<()
         restored.state_dir().join("parse-cache.key"),
         restored.vault_root().join(".mcbtodo-vault.lock"),
         restored.state_dir().join("scratch"),
-        restored.state_dir().join("mcbtodo-daemon.lock"),
+        restored.daemon_lock_path(),
         restored.state_dir().join("focus.sqlite3-wal"),
     ] {
         assert!(!path.exists(), "{}", path.display());
@@ -276,7 +276,7 @@ fn agent_policy_round_trips_without_live_socket() -> Result<()> {
 fn moving_twice_preserves_preferences_and_references_without_granting_execution() -> Result<()> {
     let root = tempdir()?;
     let mut home = initialize(&root.path().join("live"))?;
-    let keys = "[keys]\nquit = '0'\n";
+    let keys = "[keys.normal]\n'0' = 'app.quit'\n";
     let views = "version = 1\n[views]\n";
     let provider = "executable = '/old/bin/codex'\ncapability = 'summarize'\ninstructions = 'Summarize'\n[outputs]\ntext = 'string'\n";
     fs::write(home.codex_provider_path(), provider)?;
@@ -297,7 +297,7 @@ fn moving_twice_preserves_preferences_and_references_without_granting_execution(
             provider
         );
         assert!(home.automation_hold_path().is_file());
-        let daemon = super::lock_daemon_state(&home.state_dir())?;
+        let daemon = home.lock_daemon_state()?;
         assert!(super::resume_automation(&home).is_err());
         drop(daemon);
         super::resume_automation(&home)?;
@@ -658,7 +658,7 @@ fn destination_must_be_absent_or_an_empty_real_directory() -> Result<()> {
 fn a_held_daemon_lock_prevents_backup() -> Result<()> {
     let root = tempdir()?;
     let paths = initialize(&root.path().join("live"))?;
-    let lock = fs::File::create_new(paths.state_dir().join("mcbtodo-daemon.lock"))?;
+    let lock = fs::File::create_new(paths.daemon_lock_path())?;
     lock.set_permissions(fs::Permissions::from_mode(0o600))?;
     lock.lock()?;
     let archive = root.path().join("archive");

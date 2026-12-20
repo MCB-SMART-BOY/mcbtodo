@@ -29,7 +29,7 @@ target/debug/mcbtodo --help
 target/debug/mcbtodo serve
 ```
 
-首次建库见[独立 HOME 演练](examples/README.md)。Cargo 只生成 `mcbtodo`，Linux 发行包另提供短名链接 `mcb`。开发时将手册里的 `mcb` 换成 `mcbtodo`。使用 systemd 时按[服务迁移说明](deploy/systemd/README.md)核对启动路径。服务自己启动工作进程。详见[入口与进程边界](docs/architecture.md#一个核心程序多个进程)。
+首次建库见[独立 HOME 演练](examples/README.md)。Cargo 和发行包都使用 `mcbtodo` 作为唯一的终端命令。使用 systemd 时按[服务迁移说明](deploy/systemd/README.md)核对启动路径。服务自己启动工作进程。详见[入口与进程边界](docs/architecture.md#一个核心程序多个进程)。
 
 ## 安装当前版本
 

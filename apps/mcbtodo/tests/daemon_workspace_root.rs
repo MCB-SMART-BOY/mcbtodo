@@ -16,7 +16,7 @@ use mcbtodo_domain::{
     Id,
     workspace::{
         Action, Request, TimeBlock,
-        service::{Command, Query, Reply},
+        service::{Command, FailureCode, Query, Reply},
     },
 };
 use mcbtodo_platform::WorkspacePaths;
@@ -79,7 +79,7 @@ fn single_owner_serializes_writers_and_never_opens_another_root() -> Result<()> 
     );
     assert!(matches!(
         request(&socket, &other, Command::Head),
-        Err(ProtocolError::Workspace(msg)) if msg.contains("different root")
+        Err(ProtocolError::WorkspaceFailure(failure)) if failure.code == FailureCode::RootChanged
     ));
     // A client without even the frame header must not stop its siblings.
     let _slow = UnixStream::connect(&socket)?;

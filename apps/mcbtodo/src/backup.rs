@@ -15,6 +15,7 @@ use anyhow::{Context, Result, bail, ensure};
 use mcbtodo_platform::{
     WorkspacePaths,
     agent_policy::{AgentPolicy, MAX_POLICY_BYTES},
+    private_file::{check_private_file, metadata_if_present, owned_private},
 };
 use mcbtodo_storage_sqlite::workspace_snapshot::{self, SnapshotKind};
 use mcbtodo_vault::{
@@ -34,8 +35,6 @@ const HOLD: &str = "Review restored schedules and device permissions before enab
 const PAYLOAD: &str = "data";
 const WORKFLOWS: &str = "workflows";
 const REVISIONS: &str = "revisions";
-// Match Endpoint::bind in mcbtodo-daemon. Keep the inode on disk after unlocking.
-const DAEMON_LOCK: &str = "mcbtodo-daemon.lock";
 // Match VaultStore writers.
 const VAULT_LOCK: &str = ".mcbtodo-vault.lock";
 
@@ -174,7 +173,7 @@ fn backup(paths: &WorkspacePaths, destination: &Path) -> Result<()> {
             canonical.display(),
         );
     }
-    let _daemon_lock = lock_daemon_state(&state_dir)?;
+    let _daemon_lock = paths.lock_daemon_state()?;
     let staging = staging_dir(parent(&destination.path)?, ".mcbtodo-backup-")?;
     let bundle = staging.path().join("bundle");
     let data = bundle.join(PAYLOAD);
@@ -210,7 +209,7 @@ fn verify(source: &Path) -> Result<()> {
 }
 
 pub(crate) fn resume_automation(paths: &WorkspacePaths) -> Result<()> {
-    let _daemon = lock_daemon_state(&paths.state_dir())?;
+    let _daemon = paths.lock_daemon_state()?;
     let marker = paths.automation_hold_path();
     let meta = metadata_if_present(&marker)?.context("no restored automation hold to remove")?;
     check_private_file(&meta, &marker)?;
@@ -348,7 +347,7 @@ fn capture(
     proposals.copy_to(destination)?;
     for ((_, source), (_, destination)) in databases(source).into_iter().zip(databases(destination))
     {
-        snapshot_database(&source, &destination)
+        workspace_snapshot::capture_private(&source, &destination)
             .with_context(|| format!("capturing SQLite database {}", source.display()))?;
     }
 
@@ -454,26 +453,6 @@ fn copy_device_setting(policy: File, destination: &Path) -> Result<()> {
     Ok(())
 }
 
-pub(crate) fn lock_daemon_state(state: &Path) -> Result<File> {
-    open_directory(parent(state)?)?;
-    let directory = open_directory(state)?;
-    let meta = directory.metadata()?;
-    ensure!(
-        owned_private(&meta),
-        "state directory {} must be private and owned by the current user",
-        state.display()
-    );
-    let lock = open_lock(&directory, DAEMON_LOCK).context("opening the daemon state lock")?;
-    check_private_file(&lock.metadata()?, &state.join(DAEMON_LOCK))?;
-    match lock.try_lock() {
-        Ok(()) => Ok(lock),
-        Err(TryLockError::WouldBlock) => {
-            bail!("mcbtodo serve holds the daemon state lock; stop it before continuing")
-        }
-        Err(TryLockError::Error(error)) => Err(error).context("taking the daemon state lock"),
-    }
-}
-
 fn lock_vault(directory: &File) -> Result<File> {
     let lock = open_lock(directory, VAULT_LOCK).context("opening the Vault write lock")?;
     let metadata = lock.metadata()?;
@@ -501,27 +480,6 @@ fn open_lock(directory: &File, name: &str) -> rustix::io::Result<File> {
         Mode::RUSR | Mode::WUSR,
     )
     .map(File::from)
-}
-
-pub(crate) fn snapshot_database(source: &Path, destination: &Path) -> Result<()> {
-    let metadata = metadata_if_present(source)?;
-    for suffix in ["-wal", "-shm", "-journal"] {
-        let mut sidecar = source.as_os_str().to_os_string();
-        sidecar.push(suffix);
-        let sidecar = PathBuf::from(sidecar);
-        if let Some(meta) = metadata_if_present(&sidecar)? {
-            check_private_file(&meta, &sidecar)?;
-            ensure!(
-                metadata.is_some(),
-                "orphaned SQLite sidecar {}",
-                sidecar.display()
-            );
-        }
-    }
-    let Some(meta) = metadata else { return Ok(()) };
-    check_private_file(&meta, source)?;
-    private_file(destination, 0o600)?;
-    workspace_snapshot::capture(source, destination)
 }
 
 fn validate(paths: &WorkspacePaths) -> Result<()> {
@@ -754,19 +712,6 @@ fn private_dirs(path: &Path) -> Result<()> {
         .with_context(|| format!("creating directory {}", path.display()))
 }
 
-fn owned_private(meta: &Metadata) -> bool {
-    meta.uid() == rustix::process::geteuid().as_raw() && meta.mode() & 0o077 == 0
-}
-
-fn check_private_file(meta: &Metadata, path: &Path) -> Result<()> {
-    ensure!(
-        meta.is_file() && owned_private(meta) && meta.nlink() == 1,
-        "{} must be a private regular file owned by the current user",
-        path.display()
-    );
-    Ok(())
-}
-
 // Inventory paths include empty directories. ASCII escaping preserves non-UTF-8
 // path bytes and prevents ambiguous names in the portable JSON representation.
 fn inventory(root: &Path) -> Result<BTreeMap<String, String>> {
@@ -813,14 +758,6 @@ fn sync_directory(path: &Path) -> Result<()> {
 fn parent(path: &Path) -> Result<&Path> {
     path.parent()
         .with_context(|| format!("{} must have a parent directory", path.display()))
-}
-
-fn metadata_if_present(path: &Path) -> Result<Option<Metadata>> {
-    match fs::symlink_metadata(path) {
-        Ok(meta) => Ok(Some(meta)),
-        Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(None),
-        Err(error) => Err(error).with_context(|| format!("checking {}", path.display())),
-    }
 }
 
 struct Destination {

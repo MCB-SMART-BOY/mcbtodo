@@ -265,6 +265,54 @@ pub(super) fn validate_archives(root: &Path) -> Result<()> {
     Ok(())
 }
 
+/// Check completed work and active focus references against private device
+/// snapshots. The caller holds the device, proposal and Vault locks, and
+/// must check every returned revision against its publication store.
+#[cfg(unix)]
+pub fn migration_revisions(
+    paths: &mcbtodo_platform::WorkspacePaths,
+    is_default: bool,
+    items: &[WorkItem],
+) -> Result<BTreeSet<String>> {
+    use mcbtodo_storage_sqlite::workspace_snapshot::{
+        capture_private, check_work_item_migration_focus, check_work_item_migration_workflow,
+    };
+
+    let mut revisions: BTreeSet<_> = items
+        .iter()
+        .filter_map(|item| {
+            item.workflow_revision
+                .as_ref()
+                .map(|hash| hash.as_str().to_owned())
+        })
+        .collect();
+    let needs_evidence = items.iter().any(|item| !item.evidence.is_empty());
+    if !is_default {
+        ensure!(
+            !needs_evidence && revisions.is_empty(),
+            "cannot verify Workflow Binding or Evidence for an external Vault; use its owning workspace"
+        );
+        return Ok(revisions);
+    }
+    let staging = tempfile::tempdir().context("staging workspace history for verification")?;
+    let focus = staging.path().join("focus.sqlite3");
+    let workflow = staging.path().join("workflow.sqlite3");
+    capture_private(&paths.focus_database_path(), &focus)?;
+    capture_private(&paths.workflow_database_path(), &workflow)?;
+    if focus.is_file() {
+        check_work_item_migration_focus(&focus, items)?;
+    }
+    if workflow.is_file() {
+        revisions.extend(check_work_item_migration_workflow(&workflow, items)?);
+    } else {
+        ensure!(
+            !needs_evidence,
+            "cannot verify WorkItem Evidence without the workspace Workflow database"
+        );
+    }
+    Ok(revisions)
+}
+
 impl VaultStore {
     /// Apply an explicit selection from the complete reviewed preview. The
     /// callback verifies workspace state while the Vault lock is still held.

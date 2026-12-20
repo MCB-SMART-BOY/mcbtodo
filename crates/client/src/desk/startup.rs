@@ -2,7 +2,10 @@
 //! Queries, delegated clients and ambiguous write outcomes never start one.
 use super::*;
 use crate::host::{installed, workspace_id};
-use mcbtodo_platform::service::{ATTACHED_LOCK_BUSY, start_managed};
+use mcbtodo_platform::{
+    service::{ATTACHED_LOCK_BUSY, start_managed},
+    workspace::SetupFailure,
+};
 use mcbtodo_protocol::ProtocolError;
 use std::{
     io,
@@ -124,6 +127,9 @@ impl Desk {
                 // Keep the original deadline and never start a second child.
                 if status.code() != Some(ATTACHED_LOCK_BUSY) {
                     use std::io::{Read, Seek};
+                    if SetupFailure::from_status(status) == Some(SetupFailure::OwnerBusy) {
+                        bail!(SetupFailure::OwnerBusy);
+                    }
                     let mut reason = String::new();
                     log.rewind()?;
                     let _ = log.take(4096).read_to_string(&mut reason);

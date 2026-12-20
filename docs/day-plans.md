@@ -6,7 +6,7 @@
 
 ## 先判断今天该处理什么
 
-运行 `mcb workbench`、`mcb tui --workbench` 或按桌面上的 W。加 `--date 2026-12-18` 可以换一天看，依据仍是当前工作状态。
+运行 `mcbtodo workbench`、`mcbtodo tui --workbench` 或按桌面上的 W。加 `--date 2026-12-18` 可以换一天看，依据仍是当前工作状态。
 
 | 区域 | 看什么 | 怎样决定 |
 | --- | --- | --- |
@@ -14,7 +14,7 @@
 | 可执行 | 直接前置已满足。有截止日的排在前面，同日按标题和 UUID 排序 | 找出能让后续工作继续的前置，先给它留时间 |
 | 时间轴 | 当天事件、时段、截止等条目 | 区分截止提醒和实际占用。草稿不会占用时间 |
 
-一项工作可能同时出现在三栏，也可能占几个时段。终端用 ↔ 标记，桌面高亮同一 UUID。移动时请选中原来那一段。要数工作项，用 `mcb workbench --ids` 取去重后的编号。`--json` 提供同一次观察下的三栏和修订。大库只看一小部分时可用 `review`、`next`、`today` 或 `show`。
+一项工作可能同时出现在三栏，也可能占几个时段。终端用 ↔ 标记，桌面高亮同一 UUID。移动时请选中原来那一段。要数工作项，用 `mcbtodo workbench --ids` 取去重后的编号。`--json` 提供同一次观察下的三栏和修订。大库只看一小部分时可用 `review`、`next`、`today` 或 `show`。
 
 ## 先审阅，后发布
 
@@ -26,7 +26,7 @@
 | --- | --- | --- |
 | [桌面](gui-daily.md) | W 到工作台，P 打开计划，左右键切换，空格勾选，E 编辑。Z 新起草，计划中 A 追加 | Enter 复核选中行，Ctrl+Enter 提交。P、U 看反向差异，Ctrl+Enter 撤回 |
 | [终端](tui-daily.md) | 工作台按 p 选计划，Enter 查看，空格勾选，e 调整，+ 追加。r 刷新 | Enter 复核后按 y 提交，u 复核后按 y 撤回 |
-| 命令行 | `mcb plan list`、`show`、`revise` | `apply` 或 `undo`，带刚核对过的 `--proof` |
+| 命令行 | `mcbtodo plan list`、`show`、`revise` | `apply` 或 `undo`，带刚核对过的 `--proof` |
 
 **勾选和调整会保存到共享草稿。** Esc 只退出确认，工作文档不变。提交仅处理勾选行。跳过的行留在记录里，想采用时另拟草稿。已提交计划只能整批撤回。来源标记记录操作入口，不能用来证明操作者身份。
 
@@ -35,41 +35,41 @@
 先在空的试用库创建三项工作，故意把前两项排在重叠的时段。以下分段执行，需要 jq。
 
 ```sh
-mcb add 整理评审结论
-mcb add 核对会议记录
-mcb add 发送报告 --after 整理评审结论
-id=$(mcb plan draft --schedule 整理评审结论 2026-12-18T09:30 10:30 \
+mcbtodo add 整理评审结论
+mcbtodo add 核对会议记录
+mcbtodo add 发送报告 --after 整理评审结论
+id=$(mcbtodo plan draft --schedule 整理评审结论 2026-12-18T09:30 10:30 \
                    --schedule 核对会议记录 2026-12-18T10:00 11:00 \
                    --due 发送报告 2026-12-19 --ids)
-draft=$(mcb plan show "$id" --json)
+draft=$(mcbtodo plan show "$id" --json)
 printf '%s\n' "$draft" | jq .
 ```
 
 检查重叠的半小时。保留前两行，把第二项推迟到 10:30，暂不设报告截止日。行号从 1 开始，`--time` 可以重复。
 
 ```sh
-mcb plan revise "$id" --proof "$(printf '%s\n' "$draft" | jq -er .proof)" \
+mcbtodo plan revise "$id" --proof "$(printf '%s\n' "$draft" | jq -er .proof)" \
     --only 1,2 --time 2 2026-12-18T10:30 11:30
-revised=$(mcb plan show "$id" --json)
+revised=$(mcbtodo plan show "$id" --json)
 printf '%s\n' "$revised" | jq .
 ```
 
 确认两段首尾相接、第三行未选中后，提交刚看过的版本。换用临时重读的最新凭据会绕过这次检查。
 
 ```sh
-mcb plan apply "$id" --proof "$(printf '%s\n' "$revised" | jq -er .proof)"
-mcb workbench --date 2026-12-18
-applied=$(mcb plan show "$id" --json)
+mcbtodo plan apply "$id" --proof "$(printf '%s\n' "$revised" | jq -er .proof)"
+mcbtodo workbench --date 2026-12-18
+applied=$(mcbtodo plan show "$id" --json)
 printf '%s\n' "$applied" | jq .
 ```
 
 想恢复演练前的日程，可核对已发布计划后执行撤回。三项工作本身仍在。
 
 ```sh
-mcb plan undo "$id" --proof "$(printf '%s\n' "$applied" | jq -er .proof)"
+mcbtodo plan undo "$id" --proof "$(printf '%s\n' "$applied" | jq -er .proof)"
 ```
 
-计划可以调整 1 至 24 行已有工作。示例用 `--schedule` **新增**时段。要移动原时段，选中工作台中的原时段，或用 `mcb plan draft --stdin` 传 [JSON 数组](mcp-daily.md#共同安排一天)，`action` 填 `move`，`original` 从 `mcb show 目标 --json` 的 `data.blocks[].when` 原样复制。`plan revise` 加 `--proof` 和 `--stdin` 可替换全部行，默认全选。新建、完成、重开和触发工作流单独操作。
+计划可以调整 1 至 24 行已有工作。示例用 `--schedule` **新增**时段。要移动原时段，选中工作台中的原时段，或用 `mcbtodo plan draft --stdin` 传 [JSON 数组](mcp-daily.md#共同安排一天)，`action` 填 `move`，`original` 从 `mcbtodo show 目标 --json` 的 `data.blocks[].when` 原样复制。`plan revise` 加 `--proof` 和 `--stdin` 可替换全部行，默认全选。新建、完成、重开和触发工作流单独操作。
 
 ## 怎么判断是否还能提交
 
@@ -80,7 +80,7 @@ mcb plan undo "$id" --proof "$(printf '%s\n' "$applied" | jq -er .proof)"
 
 ## 中断与边界
 
-退出码 7 表示结果未知。先查 `mcb plan list`、`mcb plan show` 和时间轴，再按[恢复指南](recovery-daily.md)处理。列表按修改时间显示最近 50 份，知道 UUID 仍可查看更早的计划。
+退出码 7 表示结果未知。先查 `mcbtodo plan list`、`mcbtodo plan show` 和时间轴，再按[恢复指南](recovery-daily.md)处理。列表按修改时间显示最近 50 份，知道 UUID 仍可查看更早的计划。
 
 本机 `~/.mcbtodo/state/day-plans/` 按路径和 Vault 身份保存计划和用于撤回的文档原文。历史不会自动清理。换机使用[开发版工作区备份](migration.md)，恢复后重新预览。单独复制 Vault 会遗漏计划。
 

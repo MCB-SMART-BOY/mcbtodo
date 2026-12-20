@@ -1,24 +1,24 @@
 # 我实际花了多少时间
 
-本地 `mcbtodo serve` 保存计时记录。先在[默认工作区](daily-loop.md#准备默认工作区)查 `mcb timer status`。已有计时在进行时，先决定是否结束它。
+本地 `mcbtodo serve` 保存计时记录。先在[默认工作区](daily-loop.md#准备默认工作区)查 `mcbtodo timer status`。已有计时在进行时，先决定是否结束它。
 
 ## 给一项工作计时
 
 ```sh
-id=$(mcb add 校对报告 --ids)
-mcb timer start --unit "$id"
-mcb timer status
+id=$(mcbtodo add 校对报告 --ids)
+mcbtodo timer start --unit "$id"
+mcbtodo timer status
 ```
 
-中途休息用 `mcb timer pause`，结束用 `mcb timer stop`。报告里的工作编号是传给 `--unit` 的 UUID，用 `mcb show "$id"` 可以回看工作。
+中途休息用 `mcbtodo timer pause`，结束用 `mcbtodo timer stop`。报告里的工作编号是传给 `--unit` 的 UUID，用 `mcbtodo show "$id"` 可以回看工作。
 
 ## 选择统计区间
 
 ```sh
-mcb timer report
-mcb timer report --date 2026-12-18 --json
-mcb timer report --week --date 2026-12-18 --csv > focus-week.csv
-mcb timer report --from 2026-12-01 --to 2026-12-31
+mcbtodo timer report
+mcbtodo timer report --date 2026-12-18 --json
+mcbtodo timer report --week --date 2026-12-18 --csv > focus-week.csv
+mcbtodo timer report --from 2026-12-01 --to 2026-12-31
 ```
 
 - 默认统计今天，用配置中的 IANA 时区。`--timezone Asia/Shanghai` 只为本次报告换时区。

@@ -19,6 +19,7 @@ pub struct Session {
 }
 /// Public session handle. The verifier stays inside the root.
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(deny_unknown_fields)]
 pub struct SessionInfo {
     pub id: Id,
     pub user: Id,

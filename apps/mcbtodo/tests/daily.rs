@@ -5,14 +5,14 @@ use std::{
 
 const CORE: &str = env!("CARGO_BIN_EXE_mcbtodo");
 
-fn command(bin: &str, home: &Path, args: &[&str]) -> Command {
-    let mut cmd = Command::new(bin);
+fn command(home: &Path, args: &[&str]) -> Command {
+    let mut cmd = Command::new(CORE);
     cmd.env("HOME", home).env("USERPROFILE", home).args(args);
     cmd
 }
 
-fn invoke(bin: &str, home: &Path, args: &[&str]) -> Output {
-    command(bin, home, args).output().unwrap()
+fn invoke(home: &Path, args: &[&str]) -> Output {
+    command(home, args).output().unwrap()
 }
 
 fn text(result: Output) -> String {
@@ -27,51 +27,57 @@ fn text(result: Output) -> String {
 }
 
 #[test]
-fn both_names_offer_the_same_progressive_help_without_opening_a_workspace() {
+fn progressive_help_never_opens_a_workspace() {
     let tmp = tempfile::tempdir().unwrap();
-    #[cfg(not(unix))]
-    let names = [CORE];
-    #[cfg(unix)]
-    let aliases = tempfile::tempdir().unwrap();
-    #[cfg(unix)]
-    let alias = aliases.path().join("mcb");
-    #[cfg(unix)]
-    let names = {
-        std::os::unix::fs::symlink(CORE, &alias).unwrap();
-        [CORE, alias.to_str().unwrap()]
-    };
-    for bin in names {
-        let brief = text(invoke(bin, tmp.path(), &[]));
-        assert_eq!(text(invoke(bin, tmp.path(), &["--help"])), brief);
-        assert!(brief.contains("help all"));
-        assert!(!brief.contains("workflow"));
-        assert!(text(invoke(bin, tmp.path(), &["help", "all"])).contains("workflow"));
-        for action in [
-            "add",
-            "inbox",
-            "due",
-            "schedule",
-            "move",
-            "today",
-            "next",
-            "show",
-            "why",
-            "done",
-            "review",
-            "workbench",
-            "plan",
-            "edit",
-            "unschedule",
-            "reopen",
-            "undo",
-            "depend",
-            "undepend",
-        ] {
-            assert!(brief.contains(action));
-            let page = text(invoke(bin, tmp.path(), &["help", action]));
-            assert!(page.contains("--json") && page.contains("--ids"));
-            assert!(!page.contains("--vault"));
-        }
+    let brief = text(invoke(tmp.path(), &[]));
+    assert_eq!(text(invoke(tmp.path(), &["--help"])), brief);
+    assert!(brief.contains("Usage: mcbtodo ") && brief.contains("mcbtodo help all"));
+    assert!(!brief.contains("workflow"));
+    assert!(text(invoke(tmp.path(), &["help", "all"])).contains("workflow"));
+    for action in [
+        "add",
+        "inbox",
+        "due",
+        "schedule",
+        "move",
+        "today",
+        "next",
+        "show",
+        "why",
+        "done",
+        "review",
+        "workbench",
+        "plan",
+        "edit",
+        "unschedule",
+        "reopen",
+        "undo",
+        "depend",
+        "undepend",
+    ] {
+        assert!(brief.contains(action));
+        let page = text(invoke(tmp.path(), &["help", action]));
+        assert!(page.contains("--json") && page.contains("--ids"));
+        assert!(!page.contains("--vault"));
+    }
+    assert!(tmp.path().read_dir().unwrap().next().is_none());
+}
+
+#[cfg(unix)]
+#[test]
+fn argv_zero_cannot_select_a_different_cli() {
+    use std::os::unix::process::CommandExt;
+    let tmp = tempfile::tempdir().unwrap();
+    for args in [
+        &["--version"][..],
+        &["--help"],
+        &["help", "all"],
+        &["help", "today"],
+        &["--not-a-command"],
+    ] {
+        let normal = invoke(tmp.path(), args);
+        let renamed = command(tmp.path(), args).arg0("mcb").output().unwrap();
+        assert_eq!(renamed, normal, "{args:?}");
     }
     assert!(tmp.path().read_dir().unwrap().next().is_none());
 }
@@ -131,7 +137,7 @@ fn invalid_queries_are_rejected_before_connecting() {
             "short",
         ],
     ] {
-        let output = invoke(CORE, tmp.path(), args);
+        let output = invoke(tmp.path(), args);
         assert_eq!(output.status.code(), Some(2), "{args:?}");
         assert!(output.stdout.is_empty());
     }
@@ -155,7 +161,7 @@ fn done_rejects_invalid_revisions_paging_and_workspace_overrides_locally() {
         &["done", "Title", "--vault", "elsewhere"],
         &["--timezone", "UTC", "done", "Title"],
     ] {
-        let output = invoke(CORE, tmp.path(), args);
+        let output = invoke(tmp.path(), args);
         assert_eq!(output.status.code(), Some(2), "{args:?}");
         assert!(output.stdout.is_empty());
     }
@@ -166,7 +172,7 @@ fn done_rejects_invalid_revisions_paging_and_workspace_overrides_locally() {
 #[test]
 fn daily_commands_never_fall_back_to_a_local_vault() {
     let tmp = tempfile::tempdir().unwrap();
-    text(invoke(CORE, tmp.path(), &["init"]));
+    text(invoke(tmp.path(), &["init"]));
     for args in [
         &["next"][..],
         &["plan", "list"],
@@ -183,7 +189,7 @@ fn daily_commands_never_fall_back_to_a_local_vault() {
         &["schedule", "title", "2026-12-18T11:00", "12:00"],
         &["move", "title", "2026-12-18T11:00", "12:00"],
     ] {
-        let output = invoke(CORE, tmp.path(), args);
+        let output = invoke(tmp.path(), args);
         assert_eq!(output.status.code(), Some(6), "{args:?}");
         assert!(output.stdout.is_empty());
         assert!(String::from_utf8_lossy(&output.stderr).contains("mcbtodo serve"));
@@ -262,7 +268,7 @@ mod socket {
                 .collect();
             (listener, requests)
         });
-        let mut child = command(CORE, tmp.path(), args)
+        let mut child = command(tmp.path(), args)
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
             .stderr(Stdio::piped())

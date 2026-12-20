@@ -5,8 +5,8 @@
 ## 1. 产品与入口
 
 - **01 · 设计书里说“已采纳”，就可以拿来写使用说明？** 例如 CLI 评估讨论了稳定短号，但单根日常写入按 UUID 或范围内唯一精确标题选目标。Vault 标准与工程架构已批准，后者仍含后续阶段；RBIC、MAS 仍是草案。先查[文档分工](../../docs/README.md)、[CLI 评估](../../docs/cli-review.md)、[单根手册](../../docs/workspace-resident.md)与[标准登记表](../../docs/standards/README.md)。
-- **02 · `mcb init` 会建好单根库？** 它准备默认配置和目录。`mcb workspace init 名称` 才在空位置建单根。原有 Markdown 库不会自动转换，旧备份、提醒和工作流也不能直接套用。[空库示例](../../examples/README.md) · [命令分流](../../apps/mcbtodo/src/lib.rs) · [旧备份碰到单根的测试](../../apps/mcbtodo/tests/workspace_root.rs)
-- **03 · 两种 `today` 只差输出格式？** Markdown 中一项工作只有今天的时间块，没有今天的截止日或原生计划开始日：`mcb today` 能看到这个时段，`mcb query --preset today` 不会仅凭它选中工作。`--as-of` 固定判断时钟，读取的仍是当前文件。[查询手册](../../docs/workitem-query.md) · [预设条件](../../crates/application/src/work_query.rs)
+- **02 · `mcbtodo init` 会建好单根库？** 它准备默认配置和目录。`mcbtodo workspace init 名称` 才在空位置建单根。原有 Markdown 库不会自动转换，旧备份、提醒和工作流也不能直接套用。[空库示例](../../examples/README.md) · [命令分流](../../apps/mcbtodo/src/lib.rs) · [旧备份碰到单根的测试](../../apps/mcbtodo/tests/workspace_root.rs)
+- **03 · 两种 `today` 只差输出格式？** Markdown 中一项工作只有今天的时间块，没有今天的截止日或原生计划开始日：`mcbtodo today` 能看到这个时段，`mcbtodo query --preset today` 不会仅凭它选中工作。`--as-of` 固定判断时钟，读取的仍是当前文件。[查询手册](../../docs/workitem-query.md) · [预设条件](../../crates/application/src/work_query.rs)
 - **04 · 看见日历冲突就意味着无法保存？** Markdown 日常 `schedule --preview` 不占位，实际保存重新算冲突，有重叠也能保存。首尾相接不重叠。截止日不占忙碌时间，排进日历也不能解除依赖。[首次排期](../../docs/daily-loop.md) · [冲突与跨日回归](../../crates/application/tests/daily_edit.rs)
 
 ## 2. 业务模型
@@ -74,8 +74,8 @@
 - **45 · 在相邻目录改了 Meros，重跑 mcbtodo 就能检验改动？** 当前两个工作区都从 crates.io 解析。领域层单独依赖 `meros-dag`，只有 `meros-adapter` 直接接 `meros` 的 `runtime`。要核对实际来源和版本，不能用相邻检出的提交号解释本次结果。[依赖维护](../../docs/dependency-maintenance.md) · [边界反例](../../xtask/tests/dependency_boundary.rs)
 - **46 · `cargo test --workspace` 通过，就测过桌面？** GUI 有独立的清单与锁文件。Linux 上 `cargo xtask verify` 另跑 GUI 格式和测试；`cargo xtask ci` 则把它留给独立的 `cargo xtask gui-check`。窗口操作还要另验。[工程驱动](../../xtask/src/engineering.rs) · [CI](../../.github/workflows/ci.yml) · [桌面演练](../../docs/gui-daily.md)
 - **47 · 同为 0.3.1，各渠道都装了桌面和登录自启？** Arch 的 AUR 包安装五个程序和菜单入口；GitHub Linux 二进制归档和 Cargo 安装提供四个标准程序。源码归档里有 GUI 不等于二进制包里有。安装用户服务单元也不会自动启用登录自启。[发行渠道](../../distro/README.md) · [Arch 配方](../../distro/aur/PKGBUILD) · [用户服务](../../deploy/systemd/README.md)
-- **48 · Daemon 套接字能连接就能做日常查询？** 关闭默认特性构建的服务也可能监听。日常演练还会发 `mcb next --ids`。Linux CI 在独立目录测试精简版，再比对标准程序摘要，用原程序跑日常与 MCP。[启动检查](../../xtask/src/journeys/mod.rs) · [构建隔离](../../xtask/src/engineering.rs)
-- **49 · 烟测的 `--bin-dir` 是指定这次编译的输出目录？** 显式指定会跳过构建，检查该目录已有的四个程序。摘要能识别受测字节，却不能证明来自当前检出。验收解包产物时另核来源；默认构建按 Cargo 报告的实际路径找程序。[工程手册](../../docs/engineering.md) · [产物选择](../../xtask/src/engineering.rs)
+- **48 · Daemon 套接字能连接就能做日常查询？** 关闭默认特性构建的服务也可能监听。日常演练还会发 `mcbtodo next --ids`。Linux CI 在独立目录测试精简版，再比对标准程序摘要，用原程序跑日常与 MCP。[启动检查](../../xtask/src/journeys/mod.rs) · [构建隔离](../../xtask/src/engineering.rs)
+- **49 · 烟测的 `--bin-dir` 是指定这次编译的输出目录？** 显式指定会跳过构建，检查该目录已有的 `mcbtodo`。桌面烟测另指定 `--gui-binary`。摘要能识别受测字节，却不能证明来自当前检出。验收解包产物时另核来源；默认构建按 Cargo 报告的实际路径找程序。[工程手册](../../docs/engineering.md) · [产物选择](../../xtask/src/engineering.rs)
 - **50 · 只升级版本，投影样例改一下版本串就行？** 投影 v1 的 `snapshot_id` 包含 `exporter.version`。记录字节不变，快照身份也会变。用新 CLI 固定观察时间重新导出完整样例；合法空样例和故意无效的样例各自验证不同规则。[发布流程](../workflows/release.md) · [快照契约](../../docs/contracts/mcbtodo-projection-v1.md) · [样例与预期](../../docs/contracts/vectors/README.md)
 - **51 · 按键响应快，说明刷新也快？** 历史 Linux AArch64、100×30 的 Outline 实验里，查询中按空格到菜单可见的 P95 是 1.605 ms；放行响应到重新看到项目焦点的 P95 是 812.9 ms。计时起止点不同。另两次 Month 查询超限失败，没有重绘样本，不能记成零耗时。[历史基线](../../benchmarks/tui-latency/REPORT.md) · [Month 后续验证](../../benchmarks/calendar-month/REPORT.md)
 - **52 · 进程被强杀后能恢复，就证明断电和换机都安全？** 历史 0.2.3 验收与开发版补测有各自的输入。备份、恢复中断是在同机杀进程，单根常驻实验也未模拟硬件失效或跨机复制。先写清库类型、版本和中断点，再引用结果。[验收范围](../../docs/architecture-assessment.md) · [单根实测](../../docs/workspace-resident.md) · [历史导航](../../evidence/README.md)

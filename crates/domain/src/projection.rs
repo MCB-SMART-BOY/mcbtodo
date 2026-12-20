@@ -199,15 +199,15 @@ impl OutlineItem {
     }
 
     pub fn is_legacy_task(&self) -> bool {
-        self.work_item.as_ref().map_or(self.depth == 1, |item| {
-            item.source == WorkItemSource::LegacyTask
-        })
+        self.work_item
+            .as_ref()
+            .is_some_and(|item| item.source == WorkItemSource::LegacyTask)
     }
 
     pub fn is_legacy_work_unit(&self) -> bool {
-        self.work_item.as_ref().map_or(self.depth == 2, |item| {
-            item.source == WorkItemSource::LegacyWorkUnit
-        })
+        self.work_item
+            .as_ref()
+            .is_some_and(|item| item.source == WorkItemSource::LegacyWorkUnit)
     }
 }
 
@@ -216,9 +216,7 @@ pub struct WorkItemOutline {
     pub source: WorkItemSource,
     pub parent_id: Option<Id>,
     pub status: WorkItemStatus,
-    /// Absent only when reading older daemon replies.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub readiness: Option<crate::WorkItemReadiness>,
+    pub readiness: crate::WorkItemReadiness,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub estimated_minutes: Option<u32>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -237,7 +235,7 @@ pub struct WorkItemOutline {
     pub workflow_revision: Option<WorkflowRevisionHash>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub evidence: Vec<EvidenceRef>,
-    /// Per-field read compatibility. This is deliberately separate from the
+    /// Per-field availability and write support. This is deliberately separate from the
     /// projected values so an omitted value can mean either a supported
     /// default or that the source schema has no such field.
     #[serde(default, skip_serializing_if = "Option::is_none")]

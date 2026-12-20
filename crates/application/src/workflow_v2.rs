@@ -1,7 +1,6 @@
-//! Application adapter and host read-dispatch seam for Workflow v2 typed Actions.
+//! Read-only Workflow v2 action adapter.
 //!
-//! Currently provides the executable read-only `work.query@1` adapter backed by
-//! Phase 2 `work_query::query_work_items` on a validated read-only `Vault` snapshot.
+//! `work.query@1` uses `work_query::query_work_items` on a validated Vault snapshot.
 
 use std::{collections::BTreeMap, path::Path};
 
@@ -25,8 +24,7 @@ use crate::{
 
 /// Host-provided read-only execution context for Workflow v2 read Actions.
 ///
-/// Designed as the integration seam for formal v2 publication and runtime
-/// execution (`task_43ff5085a901`): callers pass an already-validated `Vault`
+/// Callers supply an already validated `Vault`
 /// snapshot, explicit granted capabilities, schema registry, and value budget.
 pub struct V2ReadContext<'a> {
     pub vault: &'a Vault,
@@ -208,7 +206,7 @@ pub fn execute_work_query_v1_from_vault_path(
 }
 
 /// Executes `work.query@1` against a single validated read-only `Vault` snapshot
-/// through the shared Phase 2 `work_query::query_work_items` service.
+/// through `work_query::query_work_items`.
 pub fn execute_work_query_v1(
     descriptor: &V2ActionDescriptor,
     inputs: &BTreeMap<String, Value>,
@@ -327,7 +325,6 @@ pub fn execute_work_query_v1(
     query_hasher.update(&tz_bytes);
     let query_digest = hex_lower(&query_hasher.finalize());
 
-    // Delegate strictly to Phase 2 shared WorkItem Query.
     let page =
         work_query::query_work_items(ctx.vault, &effective_query, query_ctx).map_err(|err| {
             if err.is::<ResultTooLarge>() {
@@ -349,7 +346,7 @@ pub fn execute_work_query_v1(
         .into_result()
         .map_err(|err| V2ActionError::QueryRejected {
             action: descriptor.key(),
-            detail: format!("failed to decode Phase 2 query result: {err}"),
+            detail: format!("failed to decode WorkItem query result: {err}"),
         })?;
 
     let mut rows = Vec::new();

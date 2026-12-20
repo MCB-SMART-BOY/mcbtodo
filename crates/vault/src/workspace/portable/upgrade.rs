@@ -1,6 +1,7 @@
 //! Offline, one-way import. Never open the released files through SQLite:
 //! even a reader could create a shared-memory index or checkpoint the WAL.
 use super::*;
+use mcbtodo_platform::workspace::SetupFailure;
 use mcbtodo_storage_sqlite::workspace::UPGRADE_SOURCE;
 
 #[derive(Debug, Serialize)]
@@ -16,7 +17,7 @@ impl Workspace {
         check_destination(&source)?;
         ensure_published(&source)?;
         let old = source.join(WORKSPACE_DIR);
-        let lock = OwnerLock::acquire(&old).context("stop the source daemon before upgrading")?;
+        let lock = OwnerLock::acquire(&old).context("locking the upgrade source")?;
         let (id, text) = manifest_text(&old)?;
         ensure!(
             text == manifest_for(id, UPGRADE_SOURCE),
@@ -35,9 +36,7 @@ impl Workspace {
             let mut copied = Vec::new();
             for name in [DATABASE, "workspace.sqlite3-wal"] {
                 let mut file = create(&control.join(name))?;
-                let original = input
-                    .file(name)
-                    .context("upgrade needs the original SQLite database and its WAL")?;
+                let original = input.file(name).context(SetupFailure::SourceUnavailable)?;
                 copied.push((name, Fingerprint::read(original, &mut file)?));
                 file.sync_all()?;
             }

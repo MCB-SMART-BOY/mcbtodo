@@ -10,7 +10,7 @@ use std::{
 
 use anyhow::{Result, ensure};
 use chrono_tz::Tz;
-use mcbtodo_application::VaultQueries;
+use mcbtodo_client::markdown_local::LocalMarkdown;
 #[cfg(target_os = "linux")]
 use mcbtodo_execution::{codex_host, notification::NotifySend, sandbox::SandboxExecutable};
 #[cfg(target_os = "linux")]
@@ -165,7 +165,6 @@ fn inspect(paths: &WorkspacePaths, location: VaultLocation) -> Report {
         #[cfg(target_os = "linux")]
         if let (Ok(core), Some(path)) = (fs::metadata(&cli), std::env::var_os("PATH")) {
             for (id, name, legacy) in [
-                ("mcb_path", "mcb", false),
                 ("mcbtodo_path", "mcbtodo", false),
                 ("daemon_path", "mcbtodo-daemon", true),
                 ("worker_path", "mcbtodo-worker", true),
@@ -427,7 +426,7 @@ fn inspect_workspace(root: &Path) -> Check {
 fn inspect_vault(root: &Path, timezone: Option<Tz>) -> Check {
     let (status, message) = match fs::metadata(root) {
         Ok(metadata) if metadata.is_dir() => match timezone {
-            Some(timezone) => match VaultQueries::new(root, timezone).validate() {
+            Some(timezone) => match LocalMarkdown::new(root, timezone).validate() {
                 Ok(()) => (Status::Ok, format!("Vault is valid ({timezone})")),
                 Err(error) => (Status::Error, format!("{error:#}")),
             },

@@ -1,6 +1,6 @@
 # 日历、空闲窗口和重复任务
 
-只想安排一件工作时用 [`mcb schedule`](daily-loop.md)。需要回答“某天还有多久可以安排”时，先定义工作时段，再看已占用的时间。截止日期和发生日期能提醒你做事，只有带占用语义的时段才会扣减空闲时间。
+只想安排一件工作时用 [`mcbtodo schedule`](daily-loop.md)。需要回答“某天还有多久可以安排”时，先定义工作时段，再看已占用的时间。截止日期和发生日期能提醒你做事，只有带占用语义的时段才会扣减空闲时间。
 
 ## 从月历进入议程
 
@@ -28,15 +28,15 @@
 
 请配套更新 TUI 和 daemon。默认时区下，日历、依赖图、大纲和搜索共享同一次读取，提醒也随这次更新刷新。日常自动刷新按文件变化更新，显式重载会重新核对整个 Vault。用其他工具直接改写文件后，如果暂时没看到变化，可执行 `:reload`。默认服务约每 30 秒复核一次，具体时刻受主循环调度影响。详见[多视图更新与性能测量](vault-views.md)。
 
-Linux 上，`mcb calendar --date 2026-11-25 --json` 和 `mcb calendar export-ical` 默认通过 Daemon 查询，支持 `--timezone`。导出时按首尾日期都包含在内计算，服务最多接受 366 天。服务离线会报错。显式传入 `--vault PATH` 可直接读取指定目录，即使该路径指向默认 Vault。非 Linux 平台默认直接读取。
+Linux 上，`mcbtodo calendar --date 2026-11-25 --json` 和 `mcbtodo calendar export-ical` 默认通过 Daemon 查询，支持 `--timezone`。导出时按首尾日期都包含在内计算，服务最多接受 366 天。服务离线会报错。显式传入 `--vault PATH` 可直接读取指定目录，即使该路径指向默认 Vault。非 Linux 平台默认直接读取。
 
 ```sh
-mcb calendar --date 2026-11-25 --json
-mcb calendar export-ical --from 2026-11-01 --through 2026-11-30 --output november.ics
-mcb --vault "$HOME/.mcbtodo/vault" calendar --date 2026-11-25 --json
+mcbtodo calendar --date 2026-11-25 --json
+mcbtodo calendar export-ical --from 2026-11-01 --through 2026-11-30 --output november.ics
+mcbtodo --vault "$HOME/.mcbtodo/vault" calendar --date 2026-11-25 --json
 ```
 
-脚本可保留 `calendar --daemon` 强制要求服务，不能和 `--vault` 合用。导入 `calendar import-ical PATH` 仍直接在所选 Vault 的写锁内核对并发布整批活动，服务按外部变化接收。大纲命令仍需显式使用 `mcb outline --daemon` 才会查询服务。
+脚本可保留 `calendar --daemon` 强制要求服务，不能和 `--vault` 合用。导入 `calendar import-ical PATH` 仍直接在所选 Vault 的写锁内核对并发布整批活动，服务按外部变化接收。大纲命令仍需显式使用 `mcbtodo outline --daemon` 才会查询服务。
 
 Linux 默认 Vault 的 TUI 在后台读取日历。加载中会显示当前日期和视图，仍可切换日期、返回或退出。新窗口只有收到完整结果后才显示条目。服务明确拒绝 `calendar_stream` 这个请求类型时，[当前客户端](../crates/protocol/src/client.rs)会尝试单帧查询，整月数据可能超过 IPC 大小限制。请将客户端和 Daemon 更新到同一构建。
 
@@ -59,7 +59,7 @@ TUI 选中 Project、Task 或 WorkUnit 后，按 `Space d` 或输入 `:deadline`
 下面是在默认库创建一次性提醒的写入示例。替换为未来时间，使用与 Vault 时区匹配的偏移。
 
 ```sh
-mcb vault create-reminder --title "复核" \
+mcbtodo vault create-reminder --title "复核" \
   --schedule '{"kind":"once","at":{"value":"2026-12-21T09:00:00+08:00","timezone":"Asia/Shanghai"}}'
 ```
 

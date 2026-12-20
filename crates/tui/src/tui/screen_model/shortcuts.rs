@@ -2,8 +2,8 @@ use ratatui::text::Line;
 
 use super::super::{
     View,
-    keymap::{Action::*, KeyScope, Keymap},
-    registry::{self, CommandId, Mode},
+    keymap::{KeyScope, Keymap, Labels, entry_label, join_labels},
+    registry::{self, CommandId, CommandId::*, Mode},
 };
 
 pub(in crate::tui) struct MainHints {
@@ -46,13 +46,10 @@ impl MainHints {
             .filter(|label| !label.is_empty())
             .collect::<Vec<_>>()
             .join("  ");
+        let keys = &keys.labels(mode, KeyScope::View(view));
         if let Some(origin) = detail_origin {
             let esc = format!("Esc {}", origin.label());
-            let vertical = if keys.is_modal() {
-                "↑/↓".to_owned()
-            } else {
-                keys.vertical_label()
-            };
+            let vertical = keys.vertical_label();
             return Self {
                 back_menu: Some(format!("{esc}  {menu}")),
                 back_only: Some(esc.clone()),
@@ -67,50 +64,6 @@ impl MainHints {
                 wide: format!("{esc}  {vertical} scroll  PgUp/PgDn page  {menu}"),
                 menu,
                 help,
-                full_week: None,
-            };
-        }
-        if keys.is_modal() {
-            let graph = matches!(view, View::Day | View::Agenda | View::Outline)
-                .then_some("g Graph".to_owned());
-            let compact = [
-                esc_action.clone(),
-                can_complete
-                    .then(|| hint(CommandId::WorkComplete, "complete"))
-                    .flatten(),
-                graph,
-                match view {
-                    View::Month | View::Day => hint(CommandId::CalendarOpen, "agenda"),
-                    View::Week => hint(CommandId::CalendarOpen, "day"),
-                    View::Agenda => hint(CommandId::CalendarOpen, "detail"),
-                    _ => None,
-                },
-                Some(menu.clone()),
-            ]
-            .into_iter()
-            .flatten()
-            .filter(|label| !label.is_empty())
-            .collect::<Vec<_>>()
-            .join("  ");
-            let wide = [
-                Some(compact.clone()),
-                hint(CommandId::Prompt, "command"),
-                keys.palette.then_some("F5 Palette".into()),
-            ]
-            .into_iter()
-            .flatten()
-            .filter(|label| !label.is_empty())
-            .collect::<Vec<_>>()
-            .join("  ");
-            return Self {
-                help,
-                menu,
-                back_menu: None,
-                back_only: esc_action,
-                compact_narrow: None,
-                compact,
-                medium: None,
-                wide,
                 full_week: None,
             };
         }
@@ -181,7 +134,7 @@ impl MainHints {
     }
 }
 
-fn compact_narrow_hint(keys: &Keymap, view: View, esc: &str) -> Option<String> {
+fn compact_narrow_hint(keys: &Labels<'_>, view: View, esc: &str) -> Option<String> {
     let help = keys.label(Help);
     match view {
         View::Day | View::Agenda => Some(format!("{esc}  g Graph  {help}")),
@@ -189,13 +142,14 @@ fn compact_narrow_hint(keys: &Keymap, view: View, esc: &str) -> Option<String> {
     }
 }
 
-fn medium_hint(keys: &Keymap, view: View, esc: &str) -> Option<String> {
-    let menu = keys.label(Space);
+fn medium_hint(keys: &Labels<'_>, view: View, esc: &str) -> Option<String> {
+    let menu = keys.label(MainMenu);
+    let open = keys.label(CalendarOpen);
     let vertical = keys.vertical_label();
     let edit = keys.label(Edit);
     match view {
         View::Day => Some(format!(
-            "{esc}  {vertical} entry  g Graph  Enter agenda  {menu} menu"
+            "{esc}  {vertical} entry  g Graph  {open} agenda  {menu} menu"
         )),
         View::Agenda => Some(format!(
             "{esc}  {vertical} entry  g Graph  {edit} edit  {menu} menu"
@@ -205,7 +159,7 @@ fn medium_hint(keys: &Keymap, view: View, esc: &str) -> Option<String> {
 }
 
 fn main(
-    keys: &Keymap,
+    keys: &Labels<'_>,
     view: View,
     connected: bool,
     esc: Option<&str>,
@@ -213,15 +167,15 @@ fn main(
     full_week: bool,
     complete: Option<&str>,
 ) -> String {
-    let menu = keys.label(Space);
+    let menu = keys.label(MainMenu);
+    let open = keys.label(CalendarOpen);
     let help = keys.label(Help);
     let horizontal = keys.horizontal_label();
     let vertical = keys.vertical_label();
-    let left = keys.label(MoveLeft);
-    let right = keys.label(MoveRight);
-    let all = format!("{left}{vertical}{right}");
+    let why = keys.label(Why);
+    let all = join_labels(&[Left, Down, Up, Right].map(|id| keys.label(id)));
     let select = keys.label(Select);
-    let command = keys.label(Command);
+    let command = keys.label(Prompt);
     let prefix = esc.map(|label| format!("{label}  ")).unwrap_or_default();
     if compact {
         return match view {
@@ -229,13 +183,13 @@ fn main(
             View::Day | View::Agenda if connected => {
                 format!("{vertical}  {command}move  {command}done  {help}")
             }
-            View::Graph if connected => format!("{vertical}  Enter why  {command}done  {help}"),
+            View::Graph if connected => format!("{vertical}  {why} why  {command}done  {help}"),
             View::Inbox if connected => format!("{vertical} select  {command}file  {help}"),
             View::Month => format!("{all} move  {select} select  {help}"),
-            View::Week => format!("{horizontal} day  Enter day  {help}"),
+            View::Week => format!("{horizontal} day  {open} day  {help}"),
             View::Day | View::Agenda => format!("{prefix}{vertical} entry  g Graph  {help}"),
             View::Outline => format!("{vertical} move  g Graph  {help}"),
-            View::Graph => format!("{vertical} nodes  Enter why  {help}"),
+            View::Graph => format!("{vertical} nodes  {why} why  {help}"),
             View::Timeline => format!("{horizontal} date  {vertical} plan  {help}"),
             View::Inbox => format!("{vertical} select  t assign  {help}"),
             View::Workflow | View::Tasks | View::Projects => String::new(),
@@ -247,29 +201,29 @@ fn main(
     match view {
         View::Month if connected => {
             format!(
-                "{all} move  {select} select  Enter agenda  {command}add  {command}workbench  {command}review  {search} search  {menu} menu"
+                "{all} move  {select} select  {open} agenda  {command}add  {command}workbench  {command}review  {search} search  {menu} menu"
             )
         }
         View::Month => {
-            format!("{all} move  {select} select  Enter agenda  {search} search  {menu} menu")
+            format!("{all} move  {select} select  {open} agenda  {search} search  {menu} menu")
         }
         View::Week if !full_week => {
-            format!("{horizontal} day  PgUp/Dn week  Enter day  {select} select  {menu} menu")
+            format!("{horizontal} day  PgUp/Dn week  {open} day  {select} select  {menu} menu")
         }
         View::Week => {
-            format!("{horizontal} day  {vertical} hours  PgUp/Dn week  Enter day  {menu} menu")
+            format!("{horizontal} day  {vertical} hours  PgUp/Dn week  {open} day  {menu} menu")
         }
         View::Day | View::Agenda if connected => format!(
             "{horizontal} date  {vertical} entry  g Graph  {command}move  {command}done  {menu} menu"
         ),
         View::Day => {
             format!(
-                "{prefix}{horizontal} date  {vertical} entry  g Graph  Enter agenda  {menu} menu"
+                "{prefix}{horizontal} date  {vertical} entry  g Graph  {open} agenda  {menu} menu"
             )
         }
         View::Agenda => {
             format!(
-                "{prefix}{horizontal} date  {vertical} entry  Enter detail  g Graph  {edit} edit  {menu} menu"
+                "{prefix}{horizontal} date  {vertical} entry  {open} detail  g Graph  {edit} edit  {menu} menu"
             )
         }
         View::Outline => match complete {
@@ -280,11 +234,11 @@ fn main(
         },
         View::Graph if connected => {
             format!(
-                "{vertical} nodes  {horizontal} edges  Enter why  {command}schedule  {command}done  {menu} menu"
+                "{vertical} nodes  {horizontal} edges  {why} why  {command}schedule  {command}done  {menu} menu"
             )
         }
         View::Graph => format!(
-            "{vertical} nodes  {horizontal} edges  Enter why  {select}/x select  {menu} menu"
+            "{vertical} nodes  {horizontal} edges  {why} why  {select}/x select  {menu} menu"
         ),
         View::Timeline => format!("{horizontal} date  {vertical} plan  {edit} edit  {menu} menu"),
         View::Workflow | View::Tasks | View::Projects => String::new(),
@@ -414,70 +368,40 @@ pub(in crate::tui) fn create(
 
 pub(in crate::tui) fn help(keys: &Keymap, ctx: &registry::CommandContext) -> Vec<String> {
     use registry::EntryPoint;
-    let extra = || {
-        let mode = format!("{:?}", ctx.mode);
-        let mut lines = vec![format!("{mode} · {} · {:?}", ctx.view.label(), ctx.context)];
-        if keys.palette {
-            lines.push("F5   Command Palette".into());
-        }
-        for descriptor in registry::descriptors() {
-            let shortcut =
-                crate::tui::keymap::entry_label(keys, ctx, EntryPoint::Shortcut, descriptor.id);
-            let binding = if shortcut.is_some() {
-                shortcut
-            } else {
-                crate::tui::keymap::entry_label(keys, ctx, EntryPoint::Palette, descriptor.id)
-            };
-            let eval_ctx;
-            let eval_target = if ctx.context == registry::ContextKind::Main
-                && matches!(
-                    descriptor.id,
-                    CommandId::MenuViews | CommandId::MenuCreate | CommandId::MenuTime
-                ) {
-                eval_ctx = registry::CommandContext {
-                    context: registry::ContextKind::SpaceMenu,
-                    ..ctx.clone()
-                };
-                &eval_ctx
-            } else {
-                ctx
-            };
-            let result = registry::evaluate(descriptor.id, eval_target);
-            // Report local bindings even when the currently selected record disables them.
-            if let Some(binding) = binding {
-                let suffix = match result {
-                    registry::Evaluation::Disabled(reason) => format!(" · {}", reason.message()),
-                    _ => String::new(),
-                };
-                lines.push(format!("{binding}   {}{suffix}", descriptor.description));
-            }
-        }
-        lines
-    };
-    if keys.is_modal() {
-        let mut lines = extra();
-        lines.extend([
-            "Esc   Cancel a sequence, clear selection or return".into(),
-            "F4   Actions on the current WorkItem or proposal".into(),
-            "↑↓   Navigate panels and pickers".into(),
-            "Command: work-item plan START END (RFC 3339)".into(),
-        ]);
-        lines.extend(registry::descriptors().iter().filter_map(|descriptor| {
-            let alias = descriptor.aliases.first()?;
-            registry::evaluate(descriptor.id, ctx)
-                .is_enabled()
-                .then(|| format!(":{alias}   {}", descriptor.description))
-        }));
-        return lines;
-    }
+    let mode = ctx.mode;
+    let main = keys.labels(mode, KeyScope::View(ctx.view));
+    let [search, menu, edit, reload, command, quit] =
+        [Picker, MainMenu, Edit, Reload, Prompt, Quit].map(|id| main.label(id));
+    let space = keys.labels(mode, KeyScope::Space);
     let [
-        search,
-        menu,
-        select,
-        edit,
-        reload,
-        command,
-        quit,
+        views,
+        create,
+        time,
+        proposals,
+        settings,
+        deadline,
+        review,
+        workbench,
+        plans,
+        add,
+        capture,
+        done,
+    ] = [
+        MenuViews,
+        MenuCreate,
+        MenuTime,
+        ProposalOpen,
+        Settings,
+        Deadline,
+        DailyReview,
+        Workbench,
+        Plans,
+        DailyAdd,
+        DailyCapture,
+        DailyDone,
+    ]
+    .map(|id| space.label(id));
+    let [
         month,
         week,
         day,
@@ -486,14 +410,8 @@ pub(in crate::tui) fn help(keys: &Keymap, ctx: &registry::CommandContext) -> Vec
         graph,
         timeline,
         workflow,
+        inbox,
     ] = [
-        Picker,
-        Space,
-        Select,
-        Edit,
-        Reload,
-        Command,
-        Quit,
         ViewMonth,
         ViewWeek,
         ViewDay,
@@ -502,13 +420,52 @@ pub(in crate::tui) fn help(keys: &Keymap, ctx: &registry::CommandContext) -> Vec
         ViewGraph,
         ViewTimeline,
         ViewWorkflow,
+        ViewInbox,
     ]
-    .map(|action| keys.label(action));
-    let vertical = keys.vertical_label();
-    let horizontal = keys.horizontal_label();
+    .map(|id| keys.labels(mode, KeyScope::Views).label(id));
+    let [project, task, event, due, block] = [
+        CreateProject,
+        CreateTask,
+        CreateEvent,
+        CreateDeadline,
+        CreateTimeBlock,
+    ]
+    .map(|id| keys.labels(mode, KeyScope::Create).label(id));
+    let time_block = keys.labels(mode, KeyScope::Time).label(CreateTimeBlock);
     let mut lines = vec![format!(
         "{search}   Search Projects and WorkItems; Enter focuses in Outline"
     )];
+    lines.push(format!(
+        "{mode:?} · {} · {:?}",
+        ctx.view.label(),
+        ctx.context
+    ));
+    if keys.palette {
+        lines.push("F5   Command Palette".into());
+    }
+    if let Some(binding) = entry_label(keys, ctx, EntryPoint::Palette, MenuViews) {
+        lines.push(format!(
+            "{binding}   {}",
+            MenuViews.descriptor().description
+        ));
+    }
+    // Show the effective shortcuts for the current context, including
+    // sequences, inherited keys and commands disabled for this selection.
+    for descriptor in registry::descriptors() {
+        if matches!(
+            descriptor.id,
+            Picker | MainMenu | Select | Edit | Reload | Prompt | Quit | Left | Right | Up | Down
+        ) {
+            continue;
+        }
+        if let Some(binding) = entry_label(keys, ctx, EntryPoint::Shortcut, descriptor.id) {
+            let suffix = match registry::evaluate(descriptor.id, ctx) {
+                registry::Evaluation::Disabled(reason) => format!(" · {}", reason.message()),
+                _ => String::new(),
+            };
+            lines.push(format!("{binding}   {}{suffix}", descriptor.description));
+        }
+    }
     if ctx.workspace.source == registry::WorkspaceSource::Daemon {
         lines.extend([
             format!(
@@ -517,10 +474,10 @@ pub(in crate::tui) fn help(keys: &Keymap, ctx: &registry::CommandContext) -> Vec
             format!(
                 "{command}inbox [title]   View or collect · {command}capture   Collect · {command}file   Turn into work"
             ),
-            format!("{command}review or {menu} b   Overdue, yesterday, unscheduled on the selected date"),
-            format!("{command}workbench or {menu} w   Pending, ready and timeline · s draft block · m move"),
+            format!("{command}review or {menu} {review}   Overdue, yesterday, unscheduled on the selected date"),
+            format!("{command}workbench or {menu} {workbench}   Pending, ready and timeline · s draft block · m move"),
             "Workbench   a add · x done · Enter graph · d draft due · n draft unschedule · [ ] change date".into(),
-            format!("{command}plan or {menu} p   Shared plans · Space include/skip · e adjust · Enter review · u undo"),
+            format!("{command}plan or {menu} {plans}   Shared plans · Space include/skip · e adjust · Enter review · u undo"),
             format!("{command}edit TITLE   Rename work · {command}reopen   Reopen completed or cancelled work"),
             format!("{command}depend NAME / {command}undepend NAME   Add or remove a prerequisite"),
             format!("{command}unschedule   Remove selected block · {command}undo   Undo last edit to selected work"),
@@ -529,23 +486,23 @@ pub(in crate::tui) fn help(keys: &Keymap, ctx: &registry::CommandContext) -> Vec
                 "{command}schedule [date] HH:MM HH:MM   Add a block · {command}move   Replace selected block"
             ),
             format!(
-                "{command}done   Finish and see unlocks · {menu} n/i/x   Add/capture/finish (daemon Vault)"
+                "{command}done   Finish and see unlocks · {menu} {add}/{capture}/{done}   Add/capture/finish (daemon Vault)"
             ),
             format!("{command}why   s to schedule a selected neighbor"),
         ]);
     }
     lines.extend([
         format!(
-            "{menu} u {month}/{week}/{day}/{agenda}/{outline}/{graph}/{workflow}/i   Switch views"
+            "{menu} {views} {month}/{week}/{day}/{agenda}/{outline}/{graph}/{workflow}/{inbox}   Switch views"
         ),
-        format!("{menu} u {timeline}   Timeline"),
-        format!("{menu} c p/e/d/b   Create project / all-day event / deadline / time block"),
-        format!("Outline: select a Project, then {menu} c t to capture a Task"),
-        format!("{menu} d   Edit deadline on the selected Project, Task or WorkUnit"),
-        format!("{menu} t   Time operations"),
-        format!("{menu} t b   Add a time block on the calendar date"),
-        registry::proposal_open_help_line(keys),
-        format!("{menu} Enter   Settings"),
+        format!("{menu} {views} {timeline}   Timeline"),
+        format!("{menu} {create} {project}/{event}/{due}/{block}   Create project / all-day event / deadline / time block"),
+        format!("Outline: select a Project, then {menu} {create} {task} to capture a Task"),
+        format!("{menu} {deadline}   Edit deadline on the selected Project, Task or WorkUnit"),
+        format!("{menu} {time}   Time operations"),
+        format!("{menu} {time} {time_block}   Add a time block on the calendar date"),
+        format!("{menu} {proposals}   {}", ProposalOpen.descriptor().description),
+        format!("{menu} {settings}   Settings"),
         format!("{reload}   Reload vault"),
         format!(
             "{command}   view, search, timer, workflow, {}, date, today, reload, quit",
@@ -556,30 +513,21 @@ pub(in crate::tui) fn help(keys: &Keymap, ctx: &registry::CommandContext) -> Vec
         registry::proposal_actions_help_line(keys),
         "F4   Actions on the current proposal list or detail".into(),
         "Proposal detail: ↑↓/jk scroll, PgUp/PgDn page, Home/End jump, w wrap, ←→/hl pan".into(),
-        format!("Inbox: {vertical} select, t assign entry to a Project"),
-        format!("{select}   Select an inclusive date range (Esc clears selection)"),
-        "Week: Enter opens Day, PgUp/PgDn moves by week".into(),
-        "Month / Day: Enter opens selection in Agenda; Esc returns to previous view".into(),
-        "Day / Agenda / Outline: g opens Graph on the focused WorkUnit".into(),
-        format!(
-            "{command}why or Graph Enter   {horizontal} side, {vertical} select, Enter follow, Esc back, {reload} refresh"
-        ),
-        format!(
-            "Graph: {vertical} nodes, {horizontal} edges, {select}/x select sources, a add edges, d remove edges"
-        ),
-        "Graph dependency review: ↑↓/jk scroll, PgUp/PgDn page, Home/End jump, y apply, Esc cancel"
-            .into(),
-        format!("Workflow runs: {vertical} select, n older, {reload} refresh, Enter trace"),
-        "Workflow decisions: a approve, d reject, y confirm".into(),
-        format!(
-            "Workflow confirmation: {vertical} scroll, PgUp/PgDn page, Home/End jump, Esc cancel"
-        ),
-        format!(
-            "Workflow trace: {horizontal} step, {vertical} scroll, PgUp/PgDn page, \
-             Home/End jump, w wrap, HL pan, Esc back"
-        ),
         format!("{edit} / {command}edit   Open source in $VISUAL / $EDITOR / hx"),
-        "Agenda: Enter opens details. Tab switches Month and its agenda. t jumps to today.".into(),
+    ]);
+    lines.extend(view_help(keys, ctx));
+    lines.extend([
+        "Esc   Cancel a sequence, clear selection or return".into(),
+        "F4   Actions on the current WorkItem or proposal".into(),
+        "↑↓   Navigate panels and pickers".into(),
+    ]);
+    lines.extend(registry::descriptors().iter().filter_map(|descriptor| {
+        let alias = descriptor.aliases.first()?;
+        registry::evaluate(descriptor.id, ctx)
+            .is_enabled()
+            .then(|| format!("{command}{alias}   {}", descriptor.description))
+    }));
+    lines.extend([
         format!("{command}create <kind>   {command}graph add-dependency|remove-dependency"),
         format!("{command}work-item capture   Quick capture in Tasks and Projects"),
         format!("{command}work-item undo   Review last reversible session WorkItem change"),
@@ -607,10 +555,133 @@ pub(in crate::tui) fn help(keys: &Keymap, ctx: &registry::CommandContext) -> Vec
         format!("{command}saved-view remove   Remove the open saved query"),
         format!("{quit}   Quit"),
     ]);
-    if ctx.view == View::Outline || ctx.view.uses_task_workspace() {
-        lines.splice(0..0, extra());
-    } else if keys.palette {
-        lines.insert(13, "F5   Command Palette".into());
-    }
     lines
+}
+
+fn view_help(keys: &Keymap, ctx: &registry::CommandContext) -> Vec<String> {
+    let labels = |view: View| {
+        // Date views share the same selected range. Graph has its own selection.
+        let mode = if view == ctx.view || (ctx.view.uses_dates() && view.uses_dates()) {
+            ctx.mode
+        } else {
+            Mode::Normal
+        };
+        keys.labels(mode, KeyScope::View(view))
+    };
+    let mut lines = vec![format!(
+        "Inbox: {} select, t assign entry to a Project",
+        labels(View::Inbox).vertical_label()
+    )];
+    for (view, target) in [
+        (View::Month, "Agenda"),
+        (View::Week, "Day"),
+        (View::Day, "Agenda"),
+        (View::Agenda, "details"),
+    ] {
+        let calendar = labels(view);
+        let mut actions = Vec::new();
+        for (id, action) in [
+            (CalendarOpen, format!("opens {target}")),
+            (CalendarPane, "switches Month and its agenda".to_owned()),
+            (Today, "today".to_owned()),
+            (Select, "select range".to_owned()),
+        ] {
+            if let Some(sequence) = calendar.sequence(id) {
+                actions.push(format!(
+                    "{} {action}",
+                    crate::tui::keymap::sequence_label(sequence)
+                ));
+            }
+        }
+        if view == View::Week {
+            actions.push("PgUp/PgDn moves by week".into());
+        }
+        if !actions.is_empty() {
+            lines.push(format!("{}: {}", view.label(), actions.join(", ")));
+        }
+    }
+    let graph = labels(View::Graph);
+    let workflow = labels(View::Workflow);
+    let vertical = workflow.vertical_label();
+    let horizontal = workflow.horizontal_label();
+    let reload = workflow.label(Reload);
+    let confirm = if keys.workflow_confirmation_key() == crossterm::event::KeyCode::Enter {
+        "Enter"
+    } else {
+        "y"
+    };
+    lines.extend([
+        "Calendar: Esc clears selection, then Esc returns to previous view".into(),
+        "Day / Agenda / Outline: g opens Graph on the focused WorkUnit".into(),
+        format!("Graph: {} why, {} nodes, {} edges, {}/x select sources, a add edges, d remove edges",
+            graph.label(Why), graph.vertical_label(), graph.horizontal_label(), graph.label(Select)),
+        format!("{}why   ←→ side, ↑↓ select, Enter follow, Esc back, Home/End first/last",
+            labels(ctx.view).label(Prompt)),
+        "Graph dependency review: ↑↓/jk scroll, PgUp/PgDn page, Home/End jump, y apply, Esc cancel".into(),
+        format!("Workflow runs: {vertical} select, n older, {reload} refresh, Enter trace"),
+        format!("Workflow decisions: a approve, d reject, {confirm} confirm"),
+        format!("Workflow confirmation: {vertical} scroll, PgUp/PgDn page, Home/End jump, Esc cancel"),
+        format!("Workflow trace: {horizontal} step, {vertical} scroll, PgUp/PgDn page, Home/End jump, w wrap, HL pan, Esc back"),
+    ]);
+    lines
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::tui::{State, tests::fixture};
+
+    #[test]
+    fn help_and_footer_use_the_target_views_own_keys_and_separate_sequences() {
+        let vault = fixture();
+        let mut state = State::new("2026-11-25".parse().unwrap());
+        state.keymap = Keymap::from_test_config(
+            r#"
+[keys.normal.month]
+o = "calendar.open"
+P = "calendar.pane"
+T = "date.today"
+"z j" = "navigation.down"
+F8 = "navigation.up"
+[keys.normal.week]
+W = "calendar.open"
+[keys.normal.agenda]
+A = "calendar.open"
+[keys.normal.graph]
+G = "graph.why"
+[keys.normal.inbox]
+I = "navigation.down"
+[keys.normal.workflow]
+R = "workspace.reload"
+"z j" = "navigation.down"
+"z l" = "navigation.right"
+[keys.select.month]
+O = "calendar.open"
+"#,
+        );
+        let hints = help(&state.keymap, &state.command_context(&vault)).join("\n");
+        for expected in [
+            "Month: o opens Agenda, P switches Month and its agenda, T today",
+            "Week: W opens Day",
+            "Day: Enter opens Agenda",
+            "Agenda: A opens details",
+            "Inbox: Ik select",
+            "Graph: G why, jk nodes, hl edges",
+            "Workflow runs: z j/k select, n older, R refresh",
+            "Workflow trace: h/z l step, z j/k scroll",
+        ] {
+            assert!(hints.contains(expected), "{expected} in {hints}");
+        }
+        assert!(!hints.contains("Month / Day: Enter"));
+        let month = state
+            .keymap
+            .labels(Mode::Normal, KeyScope::View(View::Month));
+        assert!(
+            main(&month, View::Month, false, None, false, false, None).contains("h/z j/F8/l move")
+        );
+        state.anchor = Some(state.day);
+        let select = help(&state.keymap, &state.command_context(&vault)).join("\n");
+        assert!(select.contains("Month: O opens Agenda"));
+        assert!(select.contains("Workflow runs: z j/k select, n older, R refresh"));
+    }
 }

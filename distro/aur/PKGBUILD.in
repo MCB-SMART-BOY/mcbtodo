@@ -34,7 +34,6 @@ package() {
   cd "$srcdir/mcbtodo-$pkgver"
 
   install -Dm755 target/release/mcbtodo "$pkgdir/usr/bin/mcbtodo"
-  ln -s mcbtodo "$pkgdir/usr/bin/mcb"
 
   install -Dm755 target/release/mcbtodo-gui "$pkgdir/usr/bin/mcbtodo-gui"
   install -Dm644 distro/desktop/mcbtodo.desktop \

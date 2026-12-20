@@ -52,7 +52,7 @@ cargo xtask bench workspace-stages > "$out/stages.jsonl" 2> "$out/stages.log"
 cargo xtask smoke overflow
 ```
 
-- [跨进程对照](../xtask/src/workspace_bench.rs)在临时 HOME 启动真实 Daemon。`--bin-dir` 可指定已经构建好的四个程序，用于复测相同 IPC 版本的程序。跨版本比较时，每组使用匹配该版协议的驱动。检查 `attach` 后的监听描述符数量。按每轮的 `case` 与 `sample` 配对，将两次 socket 请求的 `ns` 相加后再计算分位数。`write` 单列。`syscr` 包含文件、配置、通知和套接字等进程读取调用，不能当作 Markdown 数量。
+- [跨进程对照](../xtask/src/workspace_bench.rs)在临时 HOME 启动真实 Daemon。`--bin-dir` 可指定已构建的 `mcbtodo` 所在目录，用于复测相同 IPC 版本的程序。跨版本比较时，每组使用匹配该版协议的驱动。检查 `attach` 后的监听描述符数量。按每轮的 `case` 与 `sample` 配对，将两次 socket 请求的 `ns` 相加后再计算分位数。`write` 单列。`syscr` 包含文件、配置、通知和套接字等进程读取调用，不能当作 Markdown 数量。
 - [分阶段对照](../crates/application/benches/runtime/workspace.rs)生成 128、1,024、8,192 个工作单元，按开放与受管理写入、有无活动月历交叉运行。第 0 轮预热。月历有与单元数相同的可见条目，目标日只有一项。交替由今日或日历先读。对照标题、修订、订阅补丁和独立重载。`midnight` 指改查次日，系统时钟保持原样。
 - `writes.target_guard_reads` 记录单文档替换的最终正文比对。`writes.echoes` 统计已经辨认的回显。`capture.reused_edits` 指投影复用了发布时产生的解析结果。`parsed` 和 `validations` 分别统计捕获时解码的文档及校验批次，不含命令构造、候选文档解析和业务检查。`view.vault` 与外层 `capture` 是同一观察，避免重复相加。
 - `calendar_work` 和 `view.calendar_work` 分别记录发起请求与活动窗口的展开、筛选和排序。`sent_calendar_rows` 是给订阅者准备的行数，`response_ns` 只计应用层整理响应。独立日历仍要序列化全部命中项。

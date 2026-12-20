@@ -227,7 +227,7 @@ unchanged draft preserves the file or its absence. The header shows when the
 focused setting takes effect and how to edit it. The renderer applies the saved theme
 immediately. Nonempty `NO_COLOR` keeps the session monochrome and the header
 shows that `NO_COLOR` is active. Saving still updates the theme preference
-in `config.toml`. The legacy `MCBTODO_TUI_THEME` variable is ignored.
+in `config.toml`.
 The Worker slot count is limited to 1–4. Saving a change prompts the user
 to restart the Daemon. Its startup flag `--worker-slots` overrides the saved
 value.
@@ -257,36 +257,32 @@ prevent repair. F5 also reloads the startup form when the file has been
 edited externally. Enter continues with the new values.
 
 F2 opens Keyboard from Settings and keeps the preferences draft in place.
-The settings renderer shows the focused binding in the same row layout.
-Preferences and Keyboard share the same platform configuration snapshot.
-It binds the draft to its source file and compares both the parsed baseline
-and the original file text at save time. An unchanged save preserves absent
-files and existing comments.
-Arrow keys and Tab select an action, typing a character updates the draft,
-and Delete restores the default for that action. Enter validates and saves
-`keymap.toml`, applies the keymap to input and shortcut hints, and returns to
-preferences. Esc returns without applying the draft. The binding table
-supplies default keys, action labels, and the scopes used for validation and
-input normalization. TOML decodes each binding as a single Unicode character.
-File loading and the Keyboard save both use the same checks for control
-characters, conflicting bindings, and reserved keys. The current keymap keeps
-unclaimed default keys as aliases. Ctrl+C is interpreted before printable key
-bindings.
-F5 reloads the focused Keyboard page independently of the preferences draft.
+Inside Keyboard, F2 switches between Normal and Select, Left and Right change
+scope, and Up, Down or Tab select a command from the registry. Select applies
+only to Month, Week, Day, Agenda, Graph and their Space, Views, Create and Time
+menus. Navigation skips unreachable scopes. Switching mode from a scope that
+has no Select page returns to the main bindings. The compiler rejects explicit
+unreachable tables and checks inherited keys only in reachable scopes.
+Type a character
+to rebind it, or press F6 and enter a sequence such as `z w`. Enter accepts a
+sequence into the draft. Esc cancels sequence entry. Delete removes the
+selected override and F7 toggles the Command Palette. The editor displays
+the effective key for each command, including inherited keys.
 
-The TUI starts with default shortcuts and shows a notice if it cannot load
-the optional keymap (including prefix conflicts, same-layer duplicates,
-reserved keys, protected `keys.insert`/`keys.command` tables, or unknown
-command IDs). A readable but invalid keymap opens the Keyboard page with the
-exact conflict diagnostic, a default draft, and an explicit `Enter replace`
-action; Escape leaves the original bytes intact. When `keymap.toml` contains
-modal tables (`[keys.normal]`/`[keys.select]` or context subtables), Keyboard
-displays a read-only notice directing edits to `keymap.toml`, refuses legacy
-overwrite on `Enter`, and applies updated modal bindings live on `F5` reload.
-Legacy flat `[keys]` files remain readable and editable in Keyboard, preserving
-an explicit `palette = false` setting on save. When the keymap cannot be read,
-Keyboard opens in info mode with the cause and a retry hint. F5 retries the
-read in place. Escape returns to the preferences draft.
+Keyboard saves only explicit overrides in `[keys.normal]`, `[keys.select]`
+and their context tables, along with a disabled `palette` setting. The same
+resolver validates files and drafts, replaces keys and commands overridden by
+a more specific layer, and builds the maps used by input and hints. Ctrl+C
+always exits. Workflow decisions require a fresh Enter press when `y` is
+assigned as a shortcut or prefix in Workflow.
+
+Enter saves and applies the draft. Esc leaves the file alone. F5 rereads the
+keyboard file and applies valid bindings independently of preferences.
+The SDK snapshot preserves the source text on an unchanged save and detects
+external edits. A read error blocks saving until a successful retry.
+Invalid files, including flat `[keys]` bindings, show a diagnostic and start
+with default keys. Keyboard offers explicit replacement of a readable invalid
+file. See [the configuration guide](settings.md#自定义键位) for conversion.
 
 Preferences, shortcuts, Agent routing, and Codex parameters use the same
 platform config writer. The writer compares the original file text, including

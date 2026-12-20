@@ -4,7 +4,9 @@ use mcbtodo_workflow::run::RunState;
 use ratatui::text::Line;
 
 use crate::tui::{
-    keymap::{Action, Keymap},
+    View,
+    keymap::{KeyScope, Keymap},
+    registry::{CommandId, Mode},
     review::{PannableReview, ReviewViewport, append_review_line},
     workflow::{Decision, Panel, State},
 };
@@ -63,8 +65,9 @@ impl<'a> WorkflowConfirmation<'a> {
         } else {
             "y"
         };
-        let down = keys.label(Action::MoveDown);
-        let up = keys.label(Action::MoveUp);
+        let keys = keys.labels(Mode::Normal, KeyScope::View(View::Workflow));
+        let down = keys.label(CommandId::Down);
+        let up = keys.label(CommandId::Up);
         Self {
             title: " Confirm decision ",
             text,
@@ -90,9 +93,10 @@ impl<'a> WorkflowConfirmation<'a> {
 
 impl<'a> WorkflowScreenModel<'a> {
     pub(in crate::tui) fn project(state: &'a State, zone: Tz, keys: &Keymap) -> Self {
-        let refresh = keys.label(Action::Reload);
-        let help = keys.label(Action::Help);
-        let vertical = keys.vertical_label();
+        let labels = keys.labels(Mode::Normal, KeyScope::View(View::Workflow));
+        let refresh = labels.label(CommandId::Reload);
+        let help = labels.label(CommandId::Help);
+        let vertical = labels.vertical_label();
         let loading_step = state.is_loading_step();
         let (panel, hint, compact_hint) = match (&state.panel, state.selected()) {
             (Panel::Confirm(decision), _) => (
@@ -122,7 +126,7 @@ impl<'a> WorkflowScreenModel<'a> {
                 },
                 Some(run),
             ) => {
-                let horizontal = keys.horizontal_label();
+                let horizontal = labels.horizontal_label();
                 let (hint, compact_hint) = if loading_step {
                     ("Esc cancel · Loading step…".into(), "Esc cancel".into())
                 } else {

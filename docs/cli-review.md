@@ -1,22 +1,22 @@
 # 日常 CLI 提案评估
 
-`mcb` 与 `mcbtodo` 共用一套命令。下文先说明 SQLite 工作区的日常操作，再保留早期 CLI 设计评估。Markdown 工作区的编辑和恢复边界另见[日常编辑](daily-loop.md)和[恢复边界](resume.md)。
+终端统一使用 `mcbtodo`。下文先说明 SQLite 工作区的日常操作，再保留早期 CLI 设计评估。Markdown 工作区的编辑和恢复边界另见[日常编辑](daily-loop.md)和[恢复边界](resume.md)。
 
 ## 在 SQLite 工作区安排一天
 
 有写入权限时，单项创建、改名、排期、移动、取消排期、设置截止日期和完成默认直接保存。普通文本输出会给出提交编号，JSON 中的 `commit` 是同一个 UUID。无变化时没有新的提交编号。
 
 ```bash
-mcb add 写稿
-mcb add 复核 --after 写稿
-mcb edit 写稿 整理初稿
-mcb schedule 整理初稿 2026-12-18T09:00 10:00
-mcb move 整理初稿 2026-12-18T14:00 15:00
-mcb due 整理初稿 2026-12-18
-mcb review --date 2026-12-19
-mcb move 整理初稿 2026-12-19T09:00 10:00
-mcb done 整理初稿
-mcb next
+mcbtodo add 写稿
+mcbtodo add 复核 --after 写稿
+mcbtodo edit 写稿 整理初稿
+mcbtodo schedule 整理初稿 2026-12-18T09:00 10:00
+mcbtodo move 整理初稿 2026-12-18T14:00 15:00
+mcbtodo due 整理初稿 2026-12-18
+mcbtodo review --date 2026-12-19
+mcbtodo move 整理初稿 2026-12-19T09:00 10:00
+mcbtodo done 整理初稿
+mcbtodo next
 ```
 
 前一晚未完成的工作可以从 `review` 找回。移动排期保留截止日期，如需延后日期，请单独执行 `due`。完成后关注解锁反馈，`why 复核` 可查看仍未满足的前置。
@@ -26,19 +26,19 @@ mcb next
 时间段按左闭右开处理，上午 10 点结束和 10 点开始可相邻。排期、移动或撤回恢复旧时段时，如果与其他工作重叠，命令会列出差异和冲突，保留原安排并以非零状态退出。多项完成和多项完成的撤回同样需要复核。要主动查看差异，可使用 `--preview`。这一步只读，成功时返回零。
 
 ```bash
-mcb schedule 复核 2026-12-19T09:30 10:30 --preview
-mcb schedule 复核 2026-12-19T09:30 10:30 --confirm PROOF
-mcb done --stdin --preview --json < selected.txt
-mcb done --stdin --confirm PROOF --json < selected.txt
+mcbtodo schedule 复核 2026-12-19T09:30 10:30 --preview
+mcbtodo schedule 复核 2026-12-19T09:30 10:30 --confirm PROOF
+mcbtodo done --stdin --preview --json < selected.txt
+mcbtodo done --stdin --confirm PROOF --json < selected.txt
 ```
 
 把每条命令中的 `PROOF` 换成对应预览的 `proof`。批量输入每行写一个 UUID 或唯一标题，按预览的实际依赖顺序完成。复核时请去掉 `--ids`，以便看见差异。确认绑定当前 User、会话、范围、时区、输入和工作区游标，期间发生写入需要重新核对。提交需要 `write`，确认批量或时间冲突还要 `decide`。凭据本身不授予权限。
 
 ### 撤回和协作
 
-- 用 `mcb undo COMMIT --preview` 查看原值。将 `COMMIT` 换成创建、改名、截止日期、排期或完成时收到的提交 UUID。无冲突的单项可直接执行 `mcb undo COMMIT`。需要确认时执行 `mcb undo COMMIT --confirm PROOF`。
+- 用 `mcbtodo undo COMMIT --preview` 查看原值。将 `COMMIT` 换成创建、改名、截止日期、排期或完成时收到的提交 UUID。无冲突的单项可直接执行 `mcbtodo undo COMMIT`。需要确认时执行 `mcbtodo undo COMMIT --confirm PROOF`。
 - 撤回绑定原 User 和 Scope，校验被修改工作的修订。其他人改过同一工作时需重新处理。撤回创建会检查已有历史、外部关系和收录，避免移除已被使用的对象。
-- 在 `mcb shell` 中用 `/time 09:00 10:00` 安排当前选中日，用 `/unschedule` 取消排期，用 `/undo` 撤回当前会话和范围最近一次提交。若为计划，先核对整批撤回差异。切换到别处不会把撤回目标换成其他客户端的提交。
+- 在 `mcbtodo shell` 中用 `/time 09:00 10:00` 安排当前选中日，用 `/unschedule` 取消排期，用 `/undo` 撤回当前会话和范围最近一次提交。若为计划，先核对整批撤回差异。切换到别处不会把撤回目标换成其他客户端的提交。
 - 要一起调整多项工作，先用 `/new` 进入草稿模式，再用 `/edit`、`/time`、`/due`、`/clear` 和 `/unschedule` 编辑。用 `/review` 查看差异，`/confirm` 确认或 `/cancel` 退出，已保存的草稿可从 `/plan` 找回。创建草稿需要 `draft`，批准或撤回计划需要 `decide`。`/add` 和 `/done` 仍是直接操作。
 
 底层 `--prepare` 输出带请求编号和游标的原始 JSON。`workspace apply` 用于显式提交和重试这一完整请求，直接执行原始操作，不提供日历冲突提示。需要人审阅时请用上面的日常命令或[共享计划](day-plans.md)。
@@ -53,7 +53,7 @@ mcb done --stdin --confirm PROOF --json < selected.txt
 
 | 建议 | 评估 | 落地方式 |
 | --- | --- | --- |
-| `mcb`、渐进帮助 | 采纳，短名可选 | 保留 `mcbtodo` 主程序，共用一个解析器。Linux 开发包已带两个入口。正式发布前检查名称冲突、补全和卸载行为。交互终端无参数保留 TUI，管道无参数只打印短帮助。根帮助列可用高频动作，完整帮助和子命令帮助由同一命令树生成。 |
+| 渐进帮助 | 已采用 | `mcbtodo` 在交互终端无参数时打开 TUI，管道中无参数时只打印简短帮助。根帮助列出高频动作，完整帮助和子命令帮助由同一命令树生成。 |
 | `today`、`tomorrow`、`week` | 采纳 | 同一日历查询传入不同窗口。把全天事件、安排、截止、活动期分开。一个工作有多个时段或同时到期时保留各自信息。若显示总时长，标明是计划、忙碌还是已计时。忙碌时长按本地日边界裁剪并对重叠区间取并集。 |
 | `next`、`ls`、`find`、`show`、`why` | 优先采纳 | 共用一份有状态的查询结果。`next` 默认列前置已满足的待办和进行中工作，待审单列，完成与取消排除。`ls --ready` 与其使用相同规则。`find` 允许模糊匹配，写入只接受明确目标。`show` 显示双向直接关系和归属，`why` 先列未完成的直接前置，按需展开路径并去重。 |
 | `done`、`timer start` | 采纳，保留各自语义 | 完成复用现有修订、阻塞、取消、证据和历史事件检查。计时只表示时间经过。保持默认库与后台服务的限制。只回显本次从受阻转为可执行的直接后继，重复完成不重复报告解锁。 |

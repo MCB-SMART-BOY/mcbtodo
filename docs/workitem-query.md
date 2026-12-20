@@ -1,12 +1,14 @@
 # 跨类型查找、编辑和整理工作
 
-想把原生 WorkItem、Task 和 WorkUnit 放在一张清单里，用 `mcb query`。已有独立文档的周期发生项按各自的 UUID 返回。项目、收件箱、日历事件和时间块用各自的视图查看。要找实际日历空档，用[今日工作台](day-plans.md)。
+想把原生 WorkItem、Task 和 WorkUnit 放在一张清单里，用 `mcbtodo query`。已有独立文档的周期发生项按各自的 UUID 返回。项目、收件箱、日历事件和时间块用各自的视图查看。要找实际日历空档，用[今日工作台](day-plans.md)。
+
+大纲、按 UUID 查询与筛选共用[同一份字段映射](../crates/vault/src/work_item_projection.rs)。`source` 表示实际的文档类型，`readiness` 表示当前就绪情况。`depth` 只决定展示层级。查询不会转换文档，转换前须单独预览并复核。
 
 ## 先用内建清单
 
 ```sh
-mcb query --preset next
-mcb query --preset overdue --as-of 2026-12-19T09:00:00+08:00 --json
+mcbtodo query --preset next
+mcbtodo query --preset overdue --as-of 2026-12-19T09:00:00+08:00 --json
 ```
 
 | 预设 | 选哪些工作 |
@@ -17,16 +19,16 @@ mcb query --preset overdue --as-of 2026-12-19T09:00:00+08:00 --json
 | `waiting` | 受阻或等待审核的未结束工作 |
 | `completed` | 已完成，按标题排列 |
 
-`--as-of` 固定判断日期和逾期的时钟，仍读取当前文件。默认本地读取，可用 `--vault`、`--timezone` 指定库和时区，`--daemon` 读取 Linux 默认服务。日常 `mcb today` 包含时间块，和上面的 `today` 选择范围不同。
+`--as-of` 固定判断日期和逾期的时钟，仍读取当前文件。默认本地读取，可用 `--vault`、`--timezone` 指定库和时区，`--daemon` 读取 Linux 默认服务。日常 `mcbtodo today` 包含时间块，和上面的 `today` 选择范围不同。
 
 ## 文字搜索
 
 以下示例依次执行，需要空的试用库、空目录和 jq。两项工作共用一个标签。
 
 ```sh
-mcb vault create-work-item --title 整理记录 --tag 评审
-mcb vault create-work-item --title 校对附录 --tag 评审
-mcb query --search 评审 --json > page.json
+mcbtodo vault create-work-item --title 整理记录 --tag 评审
+mcbtodo vault create-work-item --title 校对附录 --tag 评审
+mcbtodo query --search 评审 --json > page.json
 jq '.groups[].rows[] | {id, title, source, revision}' page.json
 ```
 
@@ -41,7 +43,7 @@ jq '.groups[].rows[] | {id, title, source, revision}' page.json
 ```sh
 id=$(jq -er '.groups[].rows[] | select(.title == "整理记录") | .id' page.json)
 rev=$(jq -er '.groups[].rows[] | select(.title == "整理记录") | .revision' page.json)
-mcb vault patch-work-item --id "$id" --revision "$rev" \
+mcbtodo vault patch-work-item --id "$id" --revision "$rev" \
     --patch-json '{"title":"整理决议","priority":"urgent"}'
 ```
 
@@ -62,11 +64,11 @@ mcb vault patch-work-item --id "$id" --revision "$rev" \
 重新查询，检查两行标题后生成预览。这次把两项都设为 `high`，其中“整理决议”会从 `urgent` 下调。
 
 ```sh
-mcb query --search 评审 --json > current.json
+mcbtodo query --search 评审 --json > current.json
 jq '.groups[].rows[] | {id, title, priority}' current.json
 first=$(jq -er '.groups[0].rows[0].id' current.json)
 second=$(jq -er '.groups[0].rows[1].id' current.json)
-mcb vault work-item batch-preview --query-page current.json \
+mcbtodo vault work-item batch-preview --query-page current.json \
     --select "$first" --select "$second" \
     --change-json '{"operation":"patch","patch":{"priority":"high"}}' > preview.json
 jq .review preview.json
@@ -75,8 +77,8 @@ jq .review preview.json
 核对 UUID、属性、父项、项目和受影响的后代。预览未锁定文件。决定修改才运行确认，再重查结果。
 
 ```sh
-mcb vault work-item batch-confirm --preview preview.json
-mcb query --search 评审
+mcbtodo vault work-item batch-confirm --preview preview.json
+mcbtodo query --search 评审
 ```
 
 - 一次选 1 至 16 项，`--query-page` 可重复，最多 16 页。重复 UUID 的修订或归属不一致时拒绝。`--change-json` 最多 4 KiB，支持 `patch`、`status` 和 `move`，后两种只适用于原生 WorkItem。
@@ -97,20 +99,20 @@ mcb query --search 评审
 把查法保存为命名视图，每次打开都从当前 Vault 取结果。
 
 ```sh
-mcb saved-view create due-review --name 过期工作 --preset overdue
-mcb query --view due-review --as-of 2026-12-19T09:00:00+08:00 --json
+mcbtodo saved-view create due-review --name 过期工作 --preset overdue
+mcbtodo query --view due-review --as-of 2026-12-19T09:00:00+08:00 --json
 ```
 
 CLI 和 TUI 共享 `~/.config/mcbtodo/saved-views.toml`。上面的五个内建 ID 只读。自定义 ID 以小写 ASCII 字母开头，后续可用小写字母、数字或连字符，末尾不能为连字符，共 1 至 48 字符。显示名允许重复，限 1 至 96 个 UTF-8 字节，无首尾空白和控制字符。最多保存 64 个定义。
 
 | 操作 | CLI | TUI |
 | --- | --- | --- |
-| 列出 | `mcb saved-view list` | `:saved-view`，用 `↑` / `↓` 定位并按 `Enter` 打开 |
-| 打开 | `mcb query --view ID --json` | `:saved-view open ID` |
-| 创建 | `mcb saved-view create ID --name NAME --query-json 'JSON'`，也可用 `--preset ID` 选择预设 | `:saved-view create ID NAME \| JSON` |
+| 列出 | `mcbtodo saved-view list` | `:saved-view`，用 `↑` / `↓` 定位并按 `Enter` 打开 |
+| 打开 | `mcbtodo query --view ID --json` | `:saved-view open ID` |
+| 创建 | `mcbtodo saved-view create ID --name NAME --query-json 'JSON'`，也可用 `--preset ID` 选择预设 | `:saved-view create ID NAME \| JSON` |
 | 保存当前查询 | 用相同的 JSON 或预设创建 | `:saved-view save ID NAME` |
-| 修改 | `mcb saved-view update ID --name NAME` 或 `--query-json 'JSON'`，两者可合用 | 打开定义后用 `:saved-view update NAME`、`:saved-view update \| JSON` 或 `:saved-view update NAME \| JSON` |
-| 移除 | `mcb saved-view remove ID` | 打开定义后用 `:saved-view remove` |
+| 修改 | `mcbtodo saved-view update ID --name NAME` 或 `--query-json 'JSON'`，两者可合用 | 打开定义后用 `:saved-view update NAME`、`:saved-view update \| JSON` 或 `:saved-view update NAME \| JSON` |
+| 移除 | `mcbtodo saved-view remove ID` | 打开定义后用 `:saved-view remove` |
 
 终端用 `:saved-view open ID RFC3339` 固定时钟。创建、保存或修改后使用实时时钟。r 重新查数据，按 ID 重开还会重读定义。配置出错时仍可用内建项。遇到并发修改，先重开再编辑。保存可能重排 TOML 并移除注释，详见[存储与同步](storage-and-sync.md#saved-views-configuration)。
 
@@ -132,7 +134,7 @@ query_json = '{"version":1,"filter":{"op":"due","test":{"op":"through","value":"
 
 ## 自定义查询
 
-以下先按截止排序，取截至今天就绪的前 20 条，再按项目分组。CLI 将 JSON 作为字符串交给 `mcb query --query-json '…' --json`。
+以下先按截止排序，取截至今天就绪的前 20 条，再按项目分组。CLI 将 JSON 作为字符串交给 `mcbtodo query --query-json '…' --json`。
 
 ```json
 {"version":1,"filter":{"op":"and","args":[{"op":"readiness","value":"ready"},{"op":"due","test":{"op":"through","value":"today"}}]},"sort":[{"by":"due","direction":"asc"}],"group_by":"project","limit":20}

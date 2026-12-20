@@ -221,35 +221,42 @@ pub const PROJECT_EXISTS_V1: ActionDescriptor = ActionDescriptor {
     artifact_media_type: None,
 };
 
-// Frozen implicit bindings of mcbtodo.workflow-revision/v1. Adding versions to
-// the registry must never change this list or the contracts it references.
-const LEGACY_V1: &[ActionDescriptor] = &[REPORT_CREATE_V1, TASK_CREATE_V1];
-const REGISTERED: &[ActionDescriptor] = &[
-    REPORT_CREATE_V1,
-    TASK_CREATE_V1,
-    TASK_CREATE_V2,
-    TEXT_CONCAT_V1,
-    PROJECT_EXISTS_V1,
+enum ActionVersion {
+    Optional,
+    Required,
+}
+
+// Omitting action_version pins the marked descriptor, never the newest version.
+const REGISTERED: &[(ActionDescriptor, ActionVersion)] = &[
+    (REPORT_CREATE_V1, ActionVersion::Optional),
+    (TASK_CREATE_V1, ActionVersion::Optional),
+    (TASK_CREATE_V2, ActionVersion::Required),
+    (TEXT_CONCAT_V1, ActionVersion::Required),
+    (PROJECT_EXISTS_V1, ActionVersion::Required),
 ];
 
 pub struct ActionRegistry;
 
 impl ActionRegistry {
     pub fn get(id: &str, version: u32) -> Option<&'static ActionDescriptor> {
-        REGISTERED
-            .iter()
-            .find(|descriptor| descriptor.id == id && descriptor.version == version)
+        Self::lookup(id, Some(version))
+    }
+
+    fn lookup(id: &str, version: Option<u32>) -> Option<&'static ActionDescriptor> {
+        REGISTERED.iter().find_map(|(descriptor, requirement)| {
+            let matches_version = match version {
+                Some(version) => descriptor.version == version,
+                None => matches!(requirement, ActionVersion::Optional),
+            };
+            (descriptor.id == id && matches_version).then_some(descriptor)
+        })
     }
 
     pub(crate) fn resolve(
         id: &str,
         version: Option<u32>,
     ) -> Result<&'static ActionDescriptor, WorkflowError> {
-        let descriptor = match version {
-            None => LEGACY_V1.iter().find(|descriptor| descriptor.id == id),
-            Some(version) => Self::get(id, version),
-        }
-        .ok_or_else(|| {
+        let descriptor = Self::lookup(id, version).ok_or_else(|| {
             let action = version.map_or_else(|| id.to_owned(), |version| format!("{id}@{version}"));
             WorkflowError::InvalidDefinition(format!("unknown Action `{action}`"))
         })?;
@@ -261,6 +268,24 @@ impl ActionRegistry {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn optional_action_versions_are_pinned_and_unambiguous() {
+        let mut versions = std::collections::BTreeSet::new();
+        let mut implicit = std::collections::BTreeSet::new();
+        for (descriptor, requirement) in REGISTERED {
+            assert!(versions.insert((descriptor.id, descriptor.version)));
+            if matches!(requirement, ActionVersion::Optional) {
+                assert!(implicit.insert(descriptor.id));
+            }
+        }
+        assert_eq!(
+            ActionRegistry::resolve("task.create", None).unwrap(),
+            &TASK_CREATE_V1
+        );
+        assert_eq!(ActionRegistry::get("task.create", 2), Some(&TASK_CREATE_V2));
+        assert!(ActionRegistry::resolve("text.concat", None).is_err());
+    }
 
     #[test]
     fn compiler_rejects_inconsistent_registry_contracts() {

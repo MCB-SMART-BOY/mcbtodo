@@ -1,18 +1,18 @@
 # 一次完成多项工作
 
-`mcb done --stdin` 读取完整清单，只提交一次，按依赖顺序完成，并报告批外最终解锁的工作。使用[默认工作区](daily-loop.md#准备默认工作区)。**批量完成不能用单项 `undo` 撤回。**
+`mcbtodo done --stdin` 读取完整清单，只提交一次，按依赖顺序完成，并报告批外最终解锁的工作。使用[默认工作区](daily-loop.md#准备默认工作区)。**批量完成不能用单项 `undo` 撤回。**
 
 ## 操作
 
 在空的试用库和空目录里建四项工作。甲乙都完成才能做丙，丙完成才能做丁。故意把丙放在首行，并重复一次乙。
 
 ```sh
-mcb add 甲
-mcb add 乙
-mcb add 丙 --after 甲 --after 乙
-mcb add 丁 --after 丙
+mcbtodo add 甲
+mcbtodo add 乙
+mcbtodo add 丙 --after 甲 --after 乙
+mcbtodo add 丁 --after 丙
 printf '%s\n' 丙 乙 甲 乙 > reviewed.txt
-mcb show --stdin --summary < reviewed.txt
+mcbtodo show --stdin --summary < reviewed.txt
 ```
 
 检查四行。若要脚本生成清单，先确认生成程序成功，再用同一文件提交。直接读取管道遇到上游提前退出时，已收到的半份清单也可能合法。`pipefail` 能报告错误，无法回滚。
@@ -20,7 +20,7 @@ mcb show --stdin --summary < reviewed.txt
 核对无误后执行以下命令，写入默认库。
 
 ```sh
-mcb done --stdin --json < reviewed.txt
+mcbtodo done --stdin --json < reviewed.txt
 ```
 
 ## 批次内的语义
@@ -33,7 +33,7 @@ mcb done --stdin --json < reviewed.txt
 
 `--json` 返回一个 `mcb.done_batch/v1` 对象。`items` 含 UUID、标题、最终修订和事件 ID。已完成项不产生新事件。全都已完成时不会替换文件。若丙另有一个未完成的批外前置，或有取消、缺失、非法、重名目标，整批拒绝。
 
-只想看后继时，把上面的提交命令**换成** `mcb done --stdin --ids < reviewed.txt | mcb show --stdin --summary`。重复提交不会再次报告本轮解锁。下游失败不会撤销完成。
+只想看后继时，把上面的提交命令**换成** `mcbtodo done --stdin --ids < reviewed.txt | mcbtodo show --stdin --summary`。重复提交不会再次报告本轮解锁。下游失败不会撤销完成。
 
 - 每行一个 UUID 或唯一非纯数字精确标题，标题仅移除行结束符。空行忽略。空输入成功且不连接服务。
 - 去重前最多 1,024 个非空行，编码后请求最多 64 KiB。超限、无效 UTF-8、读入错误时整批不发送。服务不会自动拆成多批。
@@ -43,12 +43,12 @@ mcb done --stdin --json < reviewed.txt
 
 `projection_updated=false` 表示保存成功，先刷新读视图。客户端批量完成期限为 60 秒。若断连、超时或退出码 7，**不能凭空白输出认定没有写入**。先停止外部编辑，保留含隐藏文件的现场。
 
-仅当原库有待恢复决定，且核实没有其他版本冲突时，在同一版本和时区运行 `mcb vault recover-plan`。恢复后或没有待恢复决定时，检查工作状态与事件。
+仅当原库有待恢复决定，且核实没有其他版本冲突时，在同一版本和时区运行 `mcbtodo vault recover-plan`。恢复后或没有待恢复决定时，检查工作状态与事件。
 
 ```sh
-mcb validate
-mcb show --stdin --summary < reviewed.txt
-mcb vault completion-events --after 0
+mcbtodo validate
+mcbtodo show --stdin --summary < reviewed.txt
+mcbtodo vault completion-events --after 0
 ```
 
 最后一条读取最多 64 条事件。把最后一个序号传给 `--after` 继续。事件与实际状态可供核实，不能重新取回跨请求的原始回执。完成事件保存后，工作流还需另行消费。
@@ -91,7 +91,7 @@ mcb vault completion-events --after 0
 
 [应用实验](../crates/application/tests/support/many.rs)预热一次无关完成以创建数据库，图中包含分叉、汇合、仍有批外阻塞者的后继和无关项。检查最终三项解锁、事件顺序、工作流分页、就绪查询及从磁盘重建的各投影。计时为提交至回执到达。单项与批量分别走真实接口。
 
-[管道实验](https://github.com/MCB-SMART-BOY/mcbtodo/blob/a839eff68a6ab2be8ecad1d21e32675549d347a5/scripts/bench-done-batch.mjs)使用 UUID 乱序的整条依赖链，每轮独立 HOME 和真实 Daemon。预热查询但未预建事件库。两组上游都是 `mcb show --stdin --summary --ids`，下游分别是按拓扑顺序逐个启动 `mcb done UUID --json` 或逆序输入 `mcb done --stdin --json`。包含 Bash、进程、查询、IPC、首次事件库创建、写入和回执。核对所有修订、事件与唯一解锁项。单独的写后 `next --ids` 在 64 项为 9.71 与 9.64 ms。两种实验的图、消费者和初始化不同，不能用两列相减推算 IPC 耗时。
+[管道实验](https://github.com/MCB-SMART-BOY/mcbtodo/blob/a839eff68a6ab2be8ecad1d21e32675549d347a5/scripts/bench-done-batch.mjs)使用 UUID 乱序的整条依赖链，每轮独立 HOME 和真实 Daemon。预热查询但未预建事件库。两组上游都是 `mcbtodo show --stdin --summary --ids`，下游分别是按拓扑顺序逐个启动 `mcbtodo done UUID --json` 或逆序输入 `mcbtodo done --stdin --json`。包含 Bash、进程、查询、IPC、首次事件库创建、写入和回执。核对所有修订、事件与唯一解锁项。单独的写后 `next --ids` 在 64 项为 9.71 与 9.64 ms。两种实验的图、消费者和初始化不同，不能用两列相减推算 IPC 耗时。
 
 ### 64 项的应用分段
 

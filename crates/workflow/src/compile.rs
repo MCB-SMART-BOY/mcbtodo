@@ -18,6 +18,8 @@ pub(crate) const SEMANTICS_VERSION: u32 = 1;
 /// Workflow source bytes keyed by the graph-relative path from [`WorkflowDefinition::source_paths`].
 pub type ScriptSources = BTreeMap<String, Vec<u8>>;
 
+pub(crate) type ActionManifest = BTreeMap<String, ActionBinding>;
+
 /// An immutable in-memory plan identified by its normalized graph and script digests.
 #[derive(Debug)]
 pub struct ExecutionPlan {
@@ -62,14 +64,6 @@ impl ExecutionPlan {
     pub fn action(&self, node: &str) -> Option<&'static ActionDescriptor> {
         self.nodes.get(node)?.action
     }
-
-    pub(crate) fn action_bindings(&self) -> BTreeMap<String, ActionBinding> {
-        action_bindings(
-            self.nodes
-                .iter()
-                .filter_map(|(id, node)| node.action.map(|descriptor| (id.as_str(), descriptor))),
-        )
-    }
 }
 
 #[derive(Debug)]
@@ -96,6 +90,14 @@ pub fn compile(
     definition: &WorkflowDefinition,
     sources: &ScriptSources,
 ) -> Result<ExecutionPlan, WorkflowError> {
+    compile_with_manifest(definition, sources).map(|(plan, _)| plan)
+}
+
+/// The publication must lock exactly the bindings used for the plan digest.
+pub(crate) fn compile_with_manifest(
+    definition: &WorkflowDefinition,
+    sources: &ScriptSources,
+) -> Result<(ExecutionPlan, Option<ActionManifest>), WorkflowError> {
     let definition_data = &definition.0;
     if !identifier(&definition_data.id) || definition_data.name.trim().is_empty() {
         return Err(invalid(
@@ -145,10 +147,13 @@ pub fn compile(
             Ok((path.to_owned(), hex::encode(Sha256::digest(bytes))))
         })
         .collect::<Result<BTreeMap<_, _>, WorkflowError>>()?;
-    let bindings = definition
-        .has_action_versions()
-        .then(|| action_bindings(actions.iter().map(|(&id, &descriptor)| (id, descriptor))));
-    let revision_hash = revision_hash(definition_data.clone(), &script_hashes, bindings)?;
+    let bindings = definition.has_action_versions().then(|| {
+        actions
+            .iter()
+            .map(|(&id, descriptor)| (id.to_owned(), descriptor.binding()))
+            .collect()
+    });
+    let revision_hash = revision_hash(definition_data.clone(), &script_hashes, bindings.as_ref())?;
     let nodes = definition_data
         .nodes
         .iter()
@@ -174,21 +179,14 @@ pub fn compile(
             )
         })
         .collect();
-    Ok(ExecutionPlan {
+    let plan = ExecutionPlan {
         workflow_id: definition_data.id.clone(),
         revision_hash,
         script_hashes,
         order,
         nodes,
-    })
-}
-
-fn action_bindings<'a>(
-    actions: impl Iterator<Item = (&'a str, &'static ActionDescriptor)>,
-) -> BTreeMap<String, ActionBinding> {
-    actions
-        .map(|(id, descriptor)| (id.to_owned(), descriptor.binding()))
-        .collect()
+    };
+    Ok((plan, bindings))
 }
 
 struct Control<'a> {
@@ -551,7 +549,7 @@ fn valid_scope(capability: &Capability) -> bool {
 fn revision_hash(
     mut definition: Definition,
     scripts: &BTreeMap<String, String>,
-    bindings: Option<BTreeMap<String, ActionBinding>>,
+    bindings: Option<&ActionManifest>,
 ) -> Result<String, WorkflowError> {
     definition.capabilities.sort_unstable();
     definition.edges.sort_unstable();

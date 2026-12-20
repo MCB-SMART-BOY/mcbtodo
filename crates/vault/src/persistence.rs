@@ -457,6 +457,42 @@ mod tests {
         fs::write(interrupted.root.path().join(ROLLBACK), footer).unwrap();
         let error = interrupted.validate_staged().unwrap_err();
         assert!(format!("{error:#}").contains("super-journal"));
+        for apply in [false, true] {
+            let error = interrupted
+                .store()
+                .upgrade_completion_journal(apply)
+                .unwrap_err();
+            assert!(format!("{error:#}").contains("super-journal"));
+            assert_eq!(
+                fs::read(interrupted.root.path().join(ROLLBACK)).unwrap(),
+                footer
+            );
+        }
+    }
+
+    #[test]
+    fn completion_upgrade_refuses_invisible_or_ambiguous_history() -> Result<()> {
+        for corrupt in [
+            "UPDATE work_unit_completions SET sequence=0",
+            "DROP INDEX completion_event_identity",
+            "DROP INDEX one_pending_completion;
+             CREATE UNIQUE INDEX one_pending_completion ON work_unit_completions(sequence) WHERE pending=1",
+            "UPDATE work_unit_completions SET pending=0;
+             INSERT INTO work_unit_completions(event,before_digest,after_digest,pending,trigger_workflows)
+              SELECT json_set(event,'$.event_id',replace(json_extract(event,'$.event_id'),'-','')),
+                     before_digest,after_digest,0,1 FROM work_unit_completions",
+        ] {
+            let interrupted = InterruptedCompletion::prepare();
+            let database = interrupted.root.path().join(DATABASE);
+            Connection::open(&database)?.execute_batch(corrupt)?;
+            let before = fs::read(&database)?;
+            let store = interrupted.store();
+            for apply in [false, true] {
+                assert!(store.upgrade_completion_journal(apply).is_err(), "{corrupt}");
+                assert_eq!(fs::read(&database)?, before);
+            }
+        }
+        Ok(())
     }
 
     #[test]
@@ -664,8 +700,32 @@ mod tests {
             .unwrap();
         drop(old_db);
         interrupted.publish_markdown();
-        interrupted.validate_staged().unwrap();
+        assert!(interrupted.validate_staged().is_err());
         let store = interrupted.store().with_completion_origin(Id::new_v4());
+        let before = staged_files(&store.root);
+        assert_eq!(
+            store
+                .upgrade_completion_journal(false)
+                .unwrap()
+                .source_version,
+            1
+        );
+        assert_eq!(staged_files(&store.root), before);
+        assert!(store.work_unit_completion_export_page(0).is_err());
+        assert_eq!(
+            store
+                .upgrade_completion_journal(true)
+                .unwrap()
+                .source_version,
+            1
+        );
+        assert_eq!(
+            store
+                .upgrade_completion_journal(true)
+                .unwrap()
+                .source_version,
+            3
+        );
         let page = store.work_unit_completion_export_page(0).unwrap();
         assert_eq!(page.len(), 1);
         assert_eq!(page[0].sequence, 1);
@@ -696,8 +756,30 @@ mod tests {
              PRAGMA user_version = 2;",
             )
             .unwrap();
-        interrupted.publish_markdown();
         let store = interrupted.store();
+        assert!(store.work_unit_completion_page(0).is_err());
+        let before = staged_files(&store.root);
+        assert_eq!(
+            store
+                .upgrade_completion_journal(false)
+                .unwrap()
+                .source_version,
+            2
+        );
+        assert_eq!(staged_files(&store.root), before);
+        fs::write(&interrupted.path, format!("{}\nedit", interrupted.before.0)).unwrap();
+        assert!(store.upgrade_completion_journal(false).is_err());
+        assert!(store.upgrade_completion_journal(true).is_err());
+        // The failed transaction must not leave v3 columns or indexes behind.
+        fs::write(&interrupted.path, &*interrupted.before.0).unwrap();
+        interrupted.publish_markdown();
+        assert_eq!(
+            store
+                .upgrade_completion_journal(true)
+                .unwrap()
+                .source_version,
+            2
+        );
         assert_eq!(
             store.work_unit_completion_export_page(0).unwrap()[0].origin_device_id,
             Some(interrupted.origin)
@@ -2062,6 +2144,29 @@ impl VaultStore {
             reconcile_completion(journal, pending, &vault)?;
         }
         Ok(lock)
+    }
+
+    /// Rehearse on a private copy, or explicitly upgrade under the Vault writer lock.
+    /// Pending events remain pending until normal recovery.
+    pub fn upgrade_completion_journal(&self, apply: bool) -> Result<crate::CompletionUpgrade> {
+        let upgrade = |root: &Path| {
+            let vault = crate::coverage::load(root, self.timezone)?;
+            CompletionJournal::upgrade(root, apply, |pending| {
+                match_pending_completion(&vault, pending)?;
+                Ok(())
+            })
+        };
+        if apply {
+            let (root, _lock) = self.lock_canonical_root(try_lock)?;
+            upgrade(&root)
+        } else {
+            let root = self.root.canonicalize()?;
+            let lock = crate::projection::read_lock(&root, false)?;
+            crate::migration::read_generation(&root)?;
+            let version = upgrade(&root)?;
+            crate::projection::verify_read_lock(&root, lock.as_ref())?;
+            Ok(version)
+        }
     }
 
     /// Validates Markdown and completion events in a private, stable staging directory.

@@ -3,8 +3,7 @@
 use std::path::Path;
 
 use mcbtodo_client::daemon_client::{self, WriteFailure};
-use mcbtodo_client::markdown_local::LocalMarkdown;
-use mcbtodo_client::markdown_local::{PersistedDocument, WriteError};
+use mcbtodo_client::markdown_local::{LocalMarkdown, WriteError};
 use mcbtodo_domain::{Id, WorkItemPatch, WorkItemStatus};
 use mcbtodo_platform::WorkspacePaths;
 
@@ -38,7 +37,7 @@ impl Mutation {
                 }
             },
             Workspace::Local(local) => {
-                let commands = LocalMarkdown::new(root, local.timezone()).commands();
+                let commands = LocalMarkdown::new(root, local.timezone());
                 local_result(match self {
                     Self::Patch(patch) => commands.patch_work_item(id, revision, patch, true),
                     Self::Status(status) => {
@@ -51,13 +50,10 @@ impl Mutation {
 }
 
 fn local_result(
-    result: Result<PersistedDocument, WriteError>,
+    result: Result<(String, bool), WriteError>,
 ) -> Result<(String, bool), WriteFailure> {
     match result {
-        Ok(document) => Ok((document.revision.digest(), true)),
-        Err(WriteError::PublishedButNotSynced { document, .. }) => {
-            Ok((document.revision.digest(), false))
-        }
+        Ok(receipt) => Ok(receipt),
         Err(WriteError::StaleRevision { .. }) => Err(WriteFailure::StaleRevision),
         Err(error) => Err(WriteFailure::Rejected(error.to_string())),
     }

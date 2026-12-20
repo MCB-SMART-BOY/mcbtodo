@@ -240,7 +240,7 @@ pub(super) fn run(
             "workspace owner required"
         );
         paths.prepare_state()?;
-        let lock = crate::backup::lock_daemon_state(&paths.state_dir())?;
+        let lock = paths.lock_daemon_state()?;
         let cursor = if let Command::Init { name } = command {
             Workspace::create(&root, &name)?.head().clone()
         } else {

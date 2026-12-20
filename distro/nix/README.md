@@ -1,6 +1,6 @@
 # 在本地验证 Nix 配方
 
-[共享表达式](package.nix)使用仓库的 `Cargo.lock`，构建 `mcbtodo` 并建立相对符号链接 `mcb → mcbtodo`，安装 systemd 用户单元与许可。服务启动命令为 `$out/bin/mcbtodo serve`。输入过滤掉示例和个人 Vault。目标为 `x86_64-linux`、`aarch64-linux`。运行脚本工作流还需要宿主支持 Bubblewrap 和所选解释器。
+[共享表达式](package.nix)使用仓库的 `Cargo.lock`，构建 `mcbtodo` ，安装 systemd 用户单元与许可。服务启动命令为 `$out/bin/mcbtodo serve`。输入过滤掉示例和个人 Vault。目标为 `x86_64-linux`、`aarch64-linux`。运行脚本工作流还需要宿主支持 Bubblewrap 和所选解释器。
 
 [NUR](nur/default.nix) 与 [nixpkgs](nixpkgs/default.nix) 是本地入口，默认从根 Cargo 清单读取版本。以下示例在源码根目录运行，需要已配置的 `<nixpkgs>`。求值只验证元数据，能否安装还要实际完成构建。
 
@@ -12,7 +12,7 @@
 
 0.6.0 使用同一份 nixpkgs 在 `aarch64-linux` 和 `x86_64-linux` 上完成求值与构建计划实例化，均生成 `mcbtodo-0.6.0.drv`。当时未执行 Nix 构建或向上游提交。
 
-0.7.0 配方在能运行目标程序的构建机上检查 `mcbtodo --version` 与短名 `mcb --version`，验证服务单元使用本次输出目录，运行 `serve --help` 和 `service install --help`。两个版本输出的命令名分别为 `mcbtodo` 和 `mcb`。旧的独立服务程序和 Worker 不得出现在 `$out/bin`。
+0.7.0 配方在能运行目标程序的构建机上检查 `mcbtodo --version`，验证服务单元使用本次输出目录，运行 `serve --help` 和 `service install --help`。旧的独立服务程序和 Worker 不得出现在 `$out/bin`。
 
 ### 0.7.0 候选验证范围
 

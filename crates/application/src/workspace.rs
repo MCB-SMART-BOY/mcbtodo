@@ -231,10 +231,7 @@ impl Resident {
                 visibility,
                 departures: impact.departures,
                 base: base.clone(),
-                batch: Batch {
-                    cursor: head.clone(),
-                    changes: fresh.changes,
-                },
+                batch: Batch::from_changes(head.clone(), fresh.changes),
                 bytes: timings.write.change_bytes,
             });
             self.published += 1;
@@ -398,7 +395,11 @@ impl Resident {
                 calendar,
             )?)),
             Command::Head => Reply::Head(self.workspace.head().clone()),
-            Command::Show => Reply::Show(self.workspace.snapshot()?),
+            Command::Show => Reply::Show(
+                self.workspace
+                    .current()?
+                    .public_snapshot(self.workspace.head().clone()),
+            ),
             Command::Receipt { request_id } => Reply::Receipt(
                 self.workspace
                     .receipt(request_id)?
@@ -533,7 +534,7 @@ impl Resident {
                 .context("unknown workspace cursor, reconcile history before continuing")?;
             self.journal_pages += 1;
             rows.into_iter()
-                .map(|(cursor, changes)| Batch { cursor, changes })
+                .map(|(cursor, changes)| Batch::from_changes(cursor, changes))
                 .collect()
         };
         Ok(Page {

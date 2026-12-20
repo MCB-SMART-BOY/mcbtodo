@@ -56,6 +56,14 @@ impl Inspector {
             .map(|row| row.id)
     }
 
+    /// These actions take priority over shortcuts borrowed from the source view.
+    pub(super) fn owns_key(&self, key: KeyCode, connected: bool) -> bool {
+        matches!(
+            key,
+            KeyCode::Esc | KeyCode::Enter | KeyCode::Home | KeyCode::End
+        ) || (key == KeyCode::Char('s') && connected && self.schedulable().is_some())
+    }
+
     pub(super) fn invalidate(&mut self) {
         if let Some(row) = self.rows().get(self.row) {
             self.preferred = Some(row.id);
@@ -79,17 +87,15 @@ impl Inspector {
                     self.page = Page::Requested;
                 }
             }
-            KeyCode::Left | KeyCode::Char('h') | KeyCode::Right | KeyCode::Char('l') => {
-                let outgoing = matches!(key, KeyCode::Right | KeyCode::Char('l'));
+            KeyCode::Left | KeyCode::Right => {
+                let outgoing = key == KeyCode::Right;
                 if self.outgoing != outgoing {
                     self.outgoing = outgoing;
                     self.row = 0;
                 }
             }
-            KeyCode::Down | KeyCode::Char('j') => {
-                self.row = (self.row + 1).min(self.rows().len().saturating_sub(1))
-            }
-            KeyCode::Up | KeyCode::Char('k') => self.row = self.row.saturating_sub(1),
+            KeyCode::Down => self.row = (self.row + 1).min(self.rows().len().saturating_sub(1)),
+            KeyCode::Up => self.row = self.row.saturating_sub(1),
             KeyCode::Home => self.row = 0,
             KeyCode::End => self.row = self.rows().len().saturating_sub(1),
             KeyCode::Char('r') if !matches!(self.page, Page::Loading(_)) => {

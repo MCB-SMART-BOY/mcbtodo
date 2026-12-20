@@ -276,9 +276,9 @@ pub struct Proposal {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-pub struct Snapshot {
+pub struct Snapshot<S = Session> {
     pub users: Vec<User>,
-    pub sessions: Vec<Session>,
+    pub sessions: Vec<S>,
     pub grants: Vec<Grant>,
     pub proposals: Vec<Proposal>,
     pub cursor: Cursor,
@@ -292,14 +292,14 @@ pub struct Snapshot {
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
-pub enum Change {
+pub enum Change<S = Session> {
     /// Disaster recovery severs all ambient access, including grants that
     /// might have been revoked after this backup was made.
     Restored {
         from: Id,
     },
     User(User),
-    Session(Session),
+    Session(S),
     Grant(Grant),
     Proposal(Box<Proposal>),
     Scope(Scope),
@@ -462,10 +462,14 @@ impl Facts {
         None
     }
     pub fn snapshot(&self, cursor: Cursor) -> Snapshot {
+        self.snapshot_with(cursor, Session::clone)
+    }
+
+    fn snapshot_with<S>(&self, cursor: Cursor, session: impl Fn(&Session) -> S) -> Snapshot<S> {
         Snapshot {
             cursor,
             users: self.users.values().cloned().collect(),
-            sessions: self.sessions.values().cloned().collect(),
+            sessions: self.sessions.values().map(session).collect(),
             grants: self.grants.values().cloned().collect(),
             proposals: self.proposals.values().cloned().collect(),
             scopes: self.scopes.values().cloned().collect(),
@@ -617,6 +621,10 @@ impl Facts {
 impl State {
     pub fn snapshot(&self, head: Cursor) -> Snapshot {
         self.facts.snapshot(head)
+    }
+    /// Project directly from the facts so a verifier never enters a reply.
+    pub fn public_snapshot(&self, head: Cursor) -> service::PublicSnapshot {
+        self.facts.snapshot_with(head, Session::info)
     }
     pub fn resource(&self, id: Id) -> Option<&Resource> {
         self.facts.resources.get(&id)

@@ -54,7 +54,6 @@ enum Task {
     #[cfg(target_os = "linux")]
     SetupRunner,
     /// Local workspace verification, including the independent Linux GUI.
-    #[command(alias = "check")]
     Verify,
     /// Native CI with separate minimal build, daily and MCP journeys on Linux.
     Ci,

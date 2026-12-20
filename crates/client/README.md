@@ -75,15 +75,19 @@ A grant ID or plan ID cannot be used as a daily request ID.
   `Desk::execute_recorded` for an archived turn, and the text entry points for
   actual user input. The host supplies any permitted offline owner to
   `workspace::Workspace::cli`. MCP uses `workspace::ToolSession` and cannot
-  fall back to local execution. The workspace snapshot and change page
-  leave session verifier strings empty.
+  fall back to local execution. The service projects sessions into public
+  `SessionInfo` records before returning snapshots or change pages. Neither
+  response contains a `verifier` field.
 * `native-agent` enables optional interactive model adapters.
 * `markdown` adds the Markdown service client, workflow runtime and calendar
   formatting. Create asynchronous calendar requests with `view_request` and
   use `fetch_view_update` or its cancellable variant. Use typed operations and the workflow
   runtime. The SDK accepts only the current IPC version.
 * `markdown-local` adds local Markdown operations, proposals and saved views,
-  including application and storage dependencies. It is intended for the core.
+  including application and storage dependencies. Use `LocalMarkdown::new`
+  with the selected root and time zone. Named operations cover queries,
+  revision-checked edits, logical sync, completion events and offline migration.
+  The default SDK and desktop do not enable this feature.
 
 With `interactive` and `host` on Linux, inspect a workspace using
 `desk::workspace::Target::discover`. Ask the owner before creating, upgrading
