@@ -693,8 +693,10 @@ fn resume(ws: &Workspace, gui_binary: &Path) -> Result<()> {
     ws.cli(&["due", id, "2026-12-18"])?;
     ws.cli(&["schedule", id, "2026-12-18T09:30", "10:45"])?;
     let win = Window::open(ws, gui_binary, &["--review"])?;
+    win.title("工作详情")?;
     win.key("m")?;
     win.key("Return")?;
+    win.title("确认修改")?;
     ensure!(
         ws.show(id)?["blocks"][0]["when"]["start"] == "2026-12-18T09:30:00+08:00",
         "early publication"
@@ -705,21 +707,29 @@ fn resume(ws: &Workspace, gui_binary: &Path) -> Result<()> {
             && v["blocks"][0]["when"]["end"] == "2026-12-19T10:45:00+08:00"
             && v["item"]["deadline"]["value"] == "2026-12-18"
     })?;
+    win.title("工作详情")?;
     win.key("n")?;
+    win.title("编辑")?;
     win.key("Return")?;
     win.check_item(id, "removed schedule", |v| {
         v["blocks"] == serde_json::json!([])
     })?;
+    // A separate client can already see the write while the desktop is
+    // still fetching its new revision. Restart only after that read.
+    win.title("工作详情")?;
     daemon.stop()?;
     let _restarted = ws.start()?;
     win.key("ctrl+z")?;
+    win.title("确认撤回")?;
     win.key("Return")?;
     win.check_item(id, "restored schedule", |v| {
         v["blocks"][0]["when"]["start"] == "2026-12-19T09:30:00+08:00"
     })?;
+    win.title("工作详情")?;
     win.key("b")?;
     win.paste("核对会议记录")?;
     win.key("Return")?;
+    win.title("确认修改")?;
     ensure!(
         list(&ws.show(id)?["prerequisites"])?.is_empty(),
         "early dependency write"

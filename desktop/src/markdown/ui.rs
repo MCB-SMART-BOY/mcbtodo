@@ -399,6 +399,22 @@ impl WorkspaceApp {
 
 impl Render for WorkspaceApp {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        // Do not expose item names in the window manager. A write finishing
+        // and its new editable revision arriving are separate events.
+        let title = match &self.editor {
+            Some(e) if e.busy => "mcbtodo · 处理中",
+            Some(e) if e.error.is_some() || e.locked => "mcbtodo · 请检查",
+            Some(e) if e.undo.is_some() => "mcbtodo · 确认撤回",
+            Some(e) if e.preview.is_some() || e.prerequisite.is_some() => "mcbtodo · 确认修改",
+            Some(_) => "mcbtodo · 编辑",
+            None if self.pending => "mcbtodo · 正在刷新",
+            None if self.details.is_some() => "mcbtodo · 工作详情",
+            None => "mcbtodo · 工作区",
+        };
+        if self.window_title != title {
+            window.set_window_title(title);
+            self.window_title = title;
+        }
         self.palette = Palette::for_choice(self.theme);
         if self.viewport != window.viewport_size() {
             self.viewport = window.viewport_size();
