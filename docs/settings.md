@@ -2,7 +2,7 @@
 
 ## 单根工作区与桌面设置
 
-在桌面按 `Ctrl+,` 打开[设置](gui-daily.md#打开桌面设置)，按 `Ctrl+F` 搜索。以下内容在设备上独立保存，不随单根备份迁移。
+在桌面按 `Ctrl+,` 打开[设置](https://github.com/MCB-SMART-BOY/mcbtodo-desktop/blob/main/docs/gui-daily.md#打开桌面设置)，按 `Ctrl+F` 搜索。以下内容在设备上独立保存，不随单根备份迁移。
 
 | 本机 `~/.mcbtodo/state/` 下的文件 | 用途 |
 | --- | --- |

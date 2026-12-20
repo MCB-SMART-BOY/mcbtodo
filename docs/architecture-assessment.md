@@ -16,7 +16,7 @@ Linux 上用独立 HOME 从已发布 0.2.3 生成旧备份，并在原路径换�
 | --- | --- | --- |
 | 工作区与打包 | 本地工作区测试 1,216 通过、0 失败、16 忽略。[标签 CI](https://github.com/MCB-SMART-BOY/mcbtodo/actions/runs/50311712236)和[发布准备](https://github.com/MCB-SMART-BOY/mcbtodo/actions/runs/50311712570)均通过 | Linux 两种架构构建并运行解包冒烟测试。macOS、Windows 覆盖范围见[平台矩阵](architecture.md#平台验证范围) |
 | 真实终端刷新 | 33,465 份合成 Markdown 的内容摘要在测试后保持一致。460 次伪终端操作通过，含 60 次预热，正式样本 400 次 | 通过[测试程序](https://github.com/MCB-SMART-BOY/mcbtodo/blob/a839eff68a6ab2be8ecad1d21e32675549d347a5/xtask/src/smoke/latency.rs)观察组合视图请求和实际屏幕变化。样本来自本机夹具，不能推算每台设备的延迟 |
-| 桌面工作台 | [独立 GUI](../desktop/Cargo.toml)的 13 项测试及 Clippy 通过。另用 [Xvfb](https://github.com/MCB-SMART-BOY/mcbtodo/blob/a839eff68a6ab2be8ecad1d21e32675549d347a5/gui/smoke-x11.sh) 实跑空库编辑至解锁、跨日整理与共享计划三组窗口操作，见[桌面实录](gui-daily.md#和-agent-一起审阅计划) | 这批测试不能覆盖字体、输入法、窗口管理器或真人长时间操作 |
+| 桌面工作台 | [独立 GUI](https://github.com/MCB-SMART-BOY/mcbtodo/blob/v0.2.3/gui/Cargo.toml)的 13 项测试及 Clippy 通过。另用 [Xvfb](https://github.com/MCB-SMART-BOY/mcbtodo/blob/a839eff68a6ab2be8ecad1d21e32675549d347a5/gui/smoke-x11.sh) 实跑空库编辑至解锁、跨日整理与共享计划三组窗口操作，见[桌面实录](https://github.com/MCB-SMART-BOY/mcbtodo/blob/v0.2.3/docs/gui-daily.md#arrange-the-day-with-another-person-or-an-agent) | 这批测试不能覆盖字体、输入法、窗口管理器或真人长时间操作 |
 | 增量与并发 | 另以 release 构建运行 5 项 Vault 实验和 9 项应用实验，通过了恢复、捕获、并行分区与批次负载检查 | [测量入口](vault-stages.md)给出复测命令。历史性能数字保留原版本和测量口径 |
 | 安装、升级、重启 | 本地 AUR 构建的工作区冒烟测试通过。从 0.2.1 升至 0.2.3，换用 AUR 构建重启后撤回操作成功，已观察到前置工作恢复可执行，后继重新阻塞 | 限本次受控工作区及版本组合。升级其他旧库前仍需备份与演练 |
 

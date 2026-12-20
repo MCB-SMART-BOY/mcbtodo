@@ -9,7 +9,7 @@
 | 位置 | 可以据此做的决定 |
 |---|---|
 | 已发布 0.3.1 | Linux 单根有工作台、依赖、排期、已有工作的共享计划、独立 User 与 Scope Shell。安装和限制见[发行说明](release-0.3.md) |
-| [0.4.1](release-0.4.md) 的单根 SQLite | 产品主线。从[首次启动](gui-daily.md)到项目日期、新建依赖图草稿、授权与查询、撤回和[离线换机](migration.md)。0.3.1 的 SQLite 库经[一次性转换](migration.md#升级旧-sqlite-工作区)切换到新目录。旧库保留原件和原程序 |
+| [0.4.1](release-0.4.md) 的单根 SQLite | 产品主线。从[首次启动](https://github.com/MCB-SMART-BOY/mcbtodo-desktop/blob/main/docs/gui-daily.md)到项目日期、新建依赖图草稿、授权与查询、撤回和[离线换机](migration.md)。0.3.1 的 SQLite 库经[一次性转换](migration.md#升级旧-sqlite-工作区)切换到新目录。旧库保留原件和原程序 |
 | Markdown 库与事件库 | 计时、提醒、原有视图、工作流、报表和外部编辑的实现与对照样本。两套入口独立启动，不会共同提交。不能把两个库各跑通一半当成一次端到端成功 |
 
 核对入口为 [CLI 分流](../apps/mcbtodo/src/lib.rs)、[Daemon 分流](../apps/mcbtodo-daemon/src/lib.rs)和[单根请求](../crates/domain/src/workspace/service.rs)。每条验收都要标清根、主体、操作、可观察结果及失败后的状态。模拟器通过只证明模拟器覆盖的语义。
@@ -85,9 +85,9 @@
 | 命令 | 观察结果 |
 |---|---|
 | `cargo xtask smoke native` | [原生会话](../xtask/src/journeys/native.rs)用真实 Codex、OpenCode 和本机模型响应回放，核对委托、工具审批、在途撤权、强制中断、历史恢复和计划撤回 |
-| `cargo xtask smoke gui` | [桌面首次使用](../xtask/src/journeys/gui/desktop.rs)在确认前不建库。核对单项直提、跨日移动、撤回、按选择顺序连续排期、重叠确认、断线重连、完成及恢复副本的重开。另按[发行清单](../distro/aur/README.md#local-checks)检查安装包和用户服务 |
+| `cargo xtask smoke gui --gui-binary /path/to/mcbtodo-desktop` | [桌面首次使用](../xtask/src/journeys/gui/desktop.rs)在确认前不建库。核对单项直提、跨日移动、撤回、按选择顺序连续排期、重叠确认、断线重连、完成及恢复副本的重开。另按[发行清单](../distro/aur/README.md#local-checks)检查安装包和用户服务 |
 | `cargo xtask smoke resident` | [日常业务](../xtask/src/journeys/resident.rs)从空根到关联说明、跨日、重试、解锁与重启 |
 | `cargo xtask smoke shell` | [协作与交接](../xtask/src/journeys/shell.rs)核对项目日期，分别验证说明工具开关、授权与撤权。独立 User 经 MCP 草拟依赖图，CLI 部分采纳、撤回、完整采纳、逆序完成，检查换机及新世代 |
 | `cargo xtask verify` | 工程与工作区回归，含[计划反例](../crates/application/src/workspace/tests.rs)、[中断恢复](../crates/storage-sqlite/src/workspace/tests.rs)和[备份完整性](../crates/vault/tests/portable.rs) |
 
-交互另跑 `cargo xtask smoke tui`、`cargo xtask smoke gui` 和 `cargo xtask smoke mcp`。发布版本、安装方式与设备验收各有边界。每次交付更新上面的场景、反例和证据，未经过真实路径的能力仍留在待办。
+交互另跑 `cargo xtask smoke tui`、`cargo xtask smoke gui --gui-binary /path/to/mcbtodo-desktop` 和 `cargo xtask smoke mcp`。发布版本、安装方式与设备验收各有边界。每次交付更新上面的场景、反例和证据，未经过真实路径的能力仍留在待办。

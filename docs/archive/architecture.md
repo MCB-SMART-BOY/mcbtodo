@@ -300,7 +300,7 @@ TUI 按查询参数缓存行或错误，
 供渲染与选择共用。手动重载、写入后重载或收到 Daemon 变更标记会清除缓存。
 服务不可用时这些视图报告错误。日历查询最多覆盖 366 天，包含首尾两天。
 `Calendar` 响应超出单帧 64 KiB 时返回错误。`CalendarStream`、大纲、Inbox 和 Graph 可以在同一连接传送
-有序多帧，客户端收齐后才交付结果。日常查询已有增量索引。[Linux GUI](../gui-daily.md) 已接入组合视图。通用服务端推送订阅和
+有序多帧，客户端收齐后才交付结果。日常查询已有增量索引。[Linux GUI](https://github.com/MCB-SMART-BOY/mcbtodo/blob/a839eff68a6ab2be8ecad1d21e32675549d347a5/docs/gui-daily.md) 已接入组合视图。通用服务端推送订阅和
 桌面启动器入口仍待实现。帧契约见 [IPC 编解码](../../crates/protocol/src/wire.rs)
 与[客户端](../../crates/protocol/src/client.rs)。
 

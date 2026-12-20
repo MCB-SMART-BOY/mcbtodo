@@ -44,4 +44,4 @@ The application, CLI and Daemon enable `meros-graph` by default. The
 [third-party notices](third-party-notices.md) record the Meros packages and
 the Apache-2.0 license option used by mcbtodo.
 
-The workspace and GUI resolve their Meros dependencies from crates.io. Check the versions and registry checksums in both lockfiles before release. Verify each extracted crate and its license metadata before publishing.
+This workspace resolves Meros from crates.io. Verify the versions and registry checksums in Cargo.lock before release. The [desktop repository](https://github.com/MCB-SMART-BOY/mcbtodo-desktop) maintains its own lockfile and third-party notices for its release. Verify each extracted crate and its license metadata before publishing.

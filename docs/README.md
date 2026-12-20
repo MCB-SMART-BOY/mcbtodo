@@ -2,13 +2,15 @@
 
 [0.7.0 安装、升级与回退](release-0.7.md)
 
-[安装程序](../distro/README.md) → [桌面首次使用](gui-daily.md)或[命令行入门](../README.md#开始使用) → [检查服务](../deploy/systemd/README.md)。已有数据时先看[发行说明](release-0.7.md)和[升级与恢复](migration.md)。
+[安装程序](../distro/README.md) → [桌面首次使用](https://github.com/MCB-SMART-BOY/mcbtodo-desktop/blob/main/docs/gui-daily.md)或[命令行入门](../README.md#开始使用) → [检查服务](../deploy/systemd/README.md)。已有数据时先看[发行说明](release-0.7.md)和[升级与恢复](migration.md)。
+
+桌面在 [mcbtodo-desktop](https://github.com/MCB-SMART-BOY/mcbtodo-desktop) 独立开发和发行，通过 [crates.io 的 mcbtodo-client](https://crates.io/crates/mcbtodo-client) 连接本仓库提供的工作区服务。参见 [SDK 手册](client-sdk.md) 和[各端操作对照表](sdk-consumers.md)。
 
 **从[统一产品蓝图](blueprint-review.md)看全貌。** 这里按用户场景选择手册。计时、提醒、工作流与原日历视图在独立的 Markdown 入口。单根的业务和恢复请优先使用下一节。
 
 ## 运行单根工作区
 
-按[示例](../examples/README.md)从空目录生成默认 Vault，再看[工作区请求、撤回和文档修订](workspace-root.md)与[常驻日常命令、游标和实测](workspace-resident.md)。单根 CLI、TUI、GUI 和 MCP 的共同入口见[今日工作台与各范围会话](workspace-desk.md)。[Scope Shell 操作手册](scope-shell.md)说明怎样为独立 User 签发会话、委托、切换输入程序和撤权。主体、接入方式和验收责任的区别见[设计检验清单](mcbtodo-design-principles.md)。桌面支持[范围目录与集合](gui-daily.md#工作环境和集合)、[本机多会话](scope-shell.md#本机对话和流式回复)、[新建依赖图草稿](workspace-desk.md#从一份草稿创建依赖图)、[项目活动期](workspace-root.md#按日期找项目)和[单根离线换机](migration.md)。0.3.1 的 SQLite 工作区请先按升级说明转换到新目录。
+按[示例](../examples/README.md)从空目录生成默认 Vault，再看[工作区请求、撤回和文档修订](workspace-root.md)与[常驻日常命令、游标和实测](workspace-resident.md)。单根 CLI、TUI、GUI 和 MCP 的共同入口见[今日工作台与各范围会话](workspace-desk.md)。[Scope Shell 操作手册](scope-shell.md)说明怎样为独立 User 签发会话、委托、切换输入程序和撤权。主体、接入方式和验收责任的区别见[设计检验清单](mcbtodo-design-principles.md)。桌面支持[范围目录与集合](https://github.com/MCB-SMART-BOY/mcbtodo-desktop/blob/main/docs/gui-daily.md#工作环境和集合)、[本机多会话](scope-shell.md#本机对话和流式回复)、[新建依赖图草稿](workspace-desk.md#从一份草稿创建依赖图)、[项目活动期](workspace-root.md#按日期找项目)和[单根离线换机](migration.md)。0.3.1 的 SQLite 工作区请先按升级说明转换到新目录。
 
 ## Markdown 路径的日常操作
 
@@ -17,8 +19,8 @@
 | 收集想法、添加依赖、设置截止日和时间块 | [从空库到第一次解锁](daily-loop.md) · [可运行的示例库](../examples/README.md) |
 | 过了一晚，昨天的工作怎么办 | [跨日整理、调整依赖、重开与撤回](resume.md) |
 | 人和 Agent 一起排一天 | [MCP 配置与权限](mcp-daily.md) → [看差异、调整、部分采纳、提交与撤回](day-plans.md) |
-| 管理 OpenCode、Codex、服务与权限 | [桌面设置](gui-daily.md#打开桌面设置) · [成员授权](scope-shell.md#在桌面核对成员授权) · [本机限制](scope-shell.md#限制本机-agent) |
-| 换成终端或桌面操作 | [TUI](tui-daily.md) · [Linux 桌面](gui-daily.md) · [路径、时区、主题与键位](settings.md) |
+| 管理 OpenCode、Codex、服务与权限 | [桌面设置](https://github.com/MCB-SMART-BOY/mcbtodo-desktop/blob/main/docs/gui-daily.md#打开桌面设置) · [成员授权](scope-shell.md#在桌面核对成员授权) · [本机限制](scope-shell.md#限制本机-agent) |
+| 换成终端或桌面操作 | [TUI](tui-daily.md) · [Linux 桌面](https://github.com/MCB-SMART-BOY/mcbtodo-desktop/blob/main/docs/gui-daily.md) · [路径、时区、主题与键位](settings.md) |
 | 找空闲、移动时间块、重复任务和提醒 | [日历与可用时间](calendar.md) · [专注计时与日报](focus-reports.md) |
 | 查看大纲、依赖、工作项和常用筛选 | [工作区与原生 WorkItem](workitems.md) · [查询、编辑和保存视图](workitem-query.md) |
 | 脚本一次处理多件事 | [标准输入与解锁管道](complete-pipelines.md) · [批次顺序和发布规则](done-batch.md) |

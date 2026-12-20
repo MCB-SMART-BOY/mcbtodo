@@ -24,4 +24,4 @@
 
 [日常工作台](daily-loop.md)支持捕获、排期、查阻塞、完成与解锁。[共享计划](day-plans.md)让 Agent 提交草案，用户按差异调整和采纳。外部编辑会使过期批准失效。[日历](calendar.md)支持工作时段、空闲窗口与独立时间块。[工作流](workflows.md)包含调度、审批、Worker 监督和效果回执。图服务使用 [Meros 0.3 Runtime](meros-runtime.md)。
 
-Linux 归档含四个命令、用户服务和许可。17 个公开 crate 使用 0.2.3。[桌面预览](gui-daily.md)与完整测试样例从仓库源码运行。
+Linux 归档含四个命令、用户服务和许可。17 个公开 crate 使用 0.2.3。[桌面预览](https://github.com/MCB-SMART-BOY/mcbtodo/blob/v0.2.3/docs/gui-daily.md)与完整测试样例从仓库源码运行。

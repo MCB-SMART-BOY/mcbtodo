@@ -86,7 +86,7 @@ mcbtodo-client = { path = "../mcbtodo/crates/client" }
 
 工作区准备失败时，通过 `desk::workspace::setup_error` 取得提示。核心升级命令无法打开旧数据库或配套 WAL 时返回 `66`。建库、恢复、升级或启动服务时确认资源占用返回 `69`。只有附着进程报告状态锁竞争 `75` 时，客户端才在原期限内等待另一个服务就绪。根或世代变化由协议中的 `RootChanged` 表达，需重新选择并连接。
 
-[窗口适配器](../desktop/src/workspace_client.rs)把工作 ID 和观察到的游标交给 `Desk::complete`。Desk 基于发起操作的身份、会话和范围准备请求，按钮、键盘与文本命令共享备妥请求的提交和历史记录逻辑。服务拒绝过期操作时，桌面不会用最新游标代替用户当时看到的版本。
+[窗口适配器](https://github.com/MCB-SMART-BOY/mcbtodo-desktop/blob/main/src/workspace_client.rs)把工作 ID 和观察到的游标交给 `Desk::complete`。Desk 基于发起操作的身份、会话和范围准备请求，按钮、键盘与文本命令共享备妥请求的提交和历史记录逻辑。服务拒绝过期操作时，桌面不会用最新游标代替用户当时看到的版本。
 
 如果 `completion_needs_refresh()` 返回真，写入结果已经确定，只刷新视图。如果 `pending_completion()` 返回标识，桌面继续核对原回执。[本机记录](../crates/client/src/desk/recovery.rs)只保存可解析的 `Pending`，按根、世代、用户、会话和范围隔离。每次更新检查旧值，避免两个窗口清掉彼此的待核对记录。新进程查到回执后更新看板，不从标识重建撤销步骤。
 
@@ -107,7 +107,7 @@ mcbtodo-client = { path = "../mcbtodo/crates/client" }
 
 `LocalMarkdown` 不提供 `commands()` 或 `queries()`。完成事件通过 `completion_page` 分页导出，通过 `import_completion` 逐条导入。逻辑同步依次使用 `export_logical_sync`、`preview_logical_sync` 和 `apply_logical_sync`，确认时使用预览给出的摘要。Unix 上执行或恢复工作项迁移还需传入设备的 `WorkspacePaths`，由 SDK 取得状态锁和提案锁并检查相关历史。
 
-默认 SDK 的正常依赖仍通过协议间接包含 `mcbtodo-workflow`、`mcbtodo-ports` 和 Linux 平台适配。它不含应用层、Vault、工作区 SQLite 存储、执行器、终端或 GUI。桌面当前依赖 `host,interactive,native-agent,markdown`。开发树采用本地路径联调，[独立工程](../desktop/README.md)使用精确版本及随附的 SDK 源码，不需要核心仓库源码。
+默认 SDK 的正常依赖仍通过协议间接包含 `mcbtodo-workflow`、`mcbtodo-ports` 和 Linux 平台适配。它不含应用层、Vault、工作区 SQLite 存储、执行器、终端或 GUI。桌面当前依赖 `host,interactive,native-agent,markdown`。[桌面仓库](https://github.com/MCB-SMART-BOY/mcbtodo-desktop) 在 [Cargo.toml](https://github.com/MCB-SMART-BOY/mcbtodo-desktop/blob/main/Cargo.toml) 中精确锁定 crates.io 发布的 `mcbtodo-client`，从自己的 `Cargo.lock` 独立构建。变更 SDK 时先在本仓库验证并发布，再更新桌面的依赖和锁文件。运行时通过 SDK 连接配套的核心服务。
 
 ## 验证与切换
 

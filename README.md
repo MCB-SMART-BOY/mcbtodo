@@ -6,7 +6,7 @@
 
 **[下载 mcbtodo 0.7.0](https://github.com/MCB-SMART-BOY/mcbtodo/releases/tag/v0.7.0)** · [安装、升级与回退](docs/release-0.7.md) · [English quick start](#english-quick-start)
 
-在 Linux 上，`mcbtodo` 运行终端命令，`mcbtodo serve` 启动后台服务，`mcbtodo-desktop` 打开独立桌面。新装桌面和核心请选择 **`mcbtodo-suite`** 组合包。升级时请先停止旧服务，成套更新核心、桌面和 SDK 消费程序。
+在 Linux 上，`mcbtodo` 运行终端命令，`mcbtodo serve` 启动后台服务，[`mcbtodo-desktop`](https://github.com/MCB-SMART-BOY/mcbtodo-desktop) 打开独立桌面。新装桌面和核心请选择 **`mcbtodo-suite`** 组合包。升级时请先停止旧服务，成套更新核心、桌面和 SDK 消费程序。
 
 ## 试用单根工作区
 
@@ -14,13 +14,13 @@ Linux CLI、TUI、GUI 和 MCP 共用一个 SQLite 工作区。可以在工作台
 
 根 Scope 管理工作、关系和文档。说明可以关联多项工作，工作也可以没有说明。旧库不会自动转换。当前 SQLite 契约与前一轮实验库不通用。启动 Daemon 后，用 `mcbtodo tui --chat` 或 `mcbtodo-desktop --chat` 进入会话。按 `Ctrl+S` 切换范围，`Ctrl+P` 打开共享计划。查看[从空库到跨客户端交接](docs/workspace-desk.md)和 [MCP 接入方式](docs/mcp-daily.md)。`mcbtodo shell` 打开同一个范围的命令会话。`/whoami` 显示当前 User，`/agent` 选择本机输入程序，`/ask` 显式提问。独立行动的 Agent 可用自己的 User 经 CLI 或 MCP 参与。见[连接 OpenCode 和 Codex](docs/scope-shell.md#连接-opencode-和-codex)与[会话、授权和撤权演练](docs/scope-shell.md)。工作流、专注和提醒仍在独立的 Markdown 入口。
 
-[工作环境和集合](docs/gui-daily.md#工作环境和集合) · [工作台实拍](docs/gui-daily.md#工作台实拍)展示日程、依赖图和整体改期。按[桌面入门](docs/gui-daily.md#在隔离目录试用)在隔离目录运行同一次构建的程序。打开后确认建库，按 `A` 新建，`T` 安排，`X` 完成，`U` 撤回。无冲突的单项操作直接保存，多选排期和时间重叠先预览再确认。现有 0.3.1 SQLite 库需要先停止旧服务，再[升级到新目录](docs/migration.md#升级旧-sqlite-工作区)。另见[项目日期](docs/workspace-root.md#按日期找项目)、[依赖图草稿](docs/workspace-desk.md#从一份草稿创建依赖图)、[离线恢复](docs/migration.md)和[统一蓝图](docs/blueprint-review.md)。
+[工作环境和集合](https://github.com/MCB-SMART-BOY/mcbtodo-desktop/blob/main/docs/gui-daily.md#工作环境和集合) · [工作台实拍](https://github.com/MCB-SMART-BOY/mcbtodo-desktop/blob/main/docs/gui-daily.md#工作台实拍)展示日程、依赖图和整体改期。按[桌面入门](https://github.com/MCB-SMART-BOY/mcbtodo-desktop/blob/main/docs/gui-daily.md#在隔离目录试用)在隔离目录运行配套的核心和桌面程序。打开后确认建库，按 `A` 新建，`T` 安排，`X` 完成，`U` 撤回。无冲突的单项操作直接保存，多选排期和时间重叠先预览再确认。现有 0.3.1 SQLite 库需要先停止旧服务，再[升级到新目录](docs/migration.md#升级旧-sqlite-工作区)。另见[项目日期](docs/workspace-root.md#按日期找项目)、[依赖图草稿](docs/workspace-desk.md#从一份草稿创建依赖图)、[离线恢复](docs/migration.md)和[统一蓝图](docs/blueprint-review.md)。
 
 ## 从开发树构建
 
 Rust 工具可以只依赖 [mcbtodo-client 默认 SDK](docs/client-sdk.md)。CLI、Shell、TUI、MCP、Agent 和 GUI 的可选入口见[各端操作对照表](docs/sdk-consumers.md)。[独立示例](examples/sdk-daily/src/main.rs)使用自己的 Cargo 工作区和锁文件。0.7.0 使用 IPC v3，需同步更新后台服务和客户端。
 
-终端、后台服务和 Workflow Worker 共用一个可执行文件。运行 `cargo xtask desktop-checkout ../mcbtodo-desktop` 可导出[独立桌面工程](desktop/README.md)，在新目录执行 `cargo build --locked` 即可构建。桌面运行时通过 SDK 连接同版服务，分开安装时用绝对路径 `MCB_RUNTIME_DIR` 指定核心程序所在目录。在 Linux 上从源码启动核心时，请先确认已有工作区。
+终端、后台服务和 Workflow Worker 共用一个可执行文件。[桌面仓库](https://github.com/MCB-SMART-BOY/mcbtodo-desktop) 独立开发、构建、测试和发行，从 [crates.io](https://crates.io/crates/mcbtodo-client) 获取精确版本的 SDK。克隆该仓库后在其根目录执行 `cargo build --locked`，无需检出核心源码。运行时桌面通过 SDK 连接服务，分开安装时用绝对路径 `MCB_RUNTIME_DIR` 指定核心程序所在目录。在 Linux 上从源码启动核心时，请先确认已有工作区。
 
 ```sh
 cargo build --locked -p mcbtodo
@@ -71,14 +71,14 @@ mcbtodo done "$draft" --ids | mcbtodo show --stdin
 | 让 Agent 起草，自己调整和采纳 | [MCP 接入](docs/mcp-daily.md) · [共享计划](docs/workspace-desk.md) |
 | 使用独立 Markdown 库的月历、大纲和筛选 | [原日历](docs/calendar.md) · [工作项视图](docs/workitems.md) |
 
-[查看 Markdown 工作台和部分采纳的存档截图](docs/gui-daily.md#和-agent-一起审阅计划)。Arch 用户从应用菜单打开 [mcbtodo 桌面工作台](docs/gui-daily.md)。独立桌面归档只含桌面端。组合包同时提供核心与桌面端。macOS 和 Windows 的前台验证范围见[平台矩阵](docs/architecture.md#平台验证范围)。
+[查看 Markdown 工作台和部分采纳的存档截图](https://github.com/MCB-SMART-BOY/mcbtodo-desktop/blob/main/docs/gui-daily.md#和-agent-一起审阅计划)。Arch 用户从应用菜单打开 [mcbtodo 桌面工作台](https://github.com/MCB-SMART-BOY/mcbtodo-desktop/blob/main/docs/gui-daily.md)。独立桌面归档只含桌面端。组合包同时提供核心与桌面端。macOS 和 Windows 的前台验证范围见[平台矩阵](docs/architecture.md#平台验证范围)。
 
 ## 数据位置与设置
 
 默认库在 `~/.mcbtodo/vault/`。支持停写后备份单根，隔离校验并恢复到新目录。换机后重新签发会话与授权。已发布的 0.3.1 只有 Markdown 备份命令，该路径还使用 `~/.mcbtodo/state/`。请先按[对应格式的换机手册](docs/migration.md)保留原件。
 
 - 单根用 `--timezone Asia/Shanghai` 等明确选择显示时区，`mcbtodo workspace head` 查看根和版本，正文修订由 `mcbtodo workspace resource put` 显式接纳。
-- 桌面按 `Ctrl+,` 打开[设置](docs/gui-daily.md#打开桌面设置)，用 `Ctrl+F` 查找模型、服务与[范围授权](docs/scope-shell.md#在桌面核对成员授权)。
+- 桌面按 `Ctrl+,` 打开[设置](https://github.com/MCB-SMART-BOY/mcbtodo-desktop/blob/main/docs/gui-daily.md#打开桌面设置)，用 `Ctrl+F` 查找模型、服务与[范围授权](docs/scope-shell.md#在桌面核对成员授权)。
 - Markdown 入口的 `:settings`、`:reload`、`mcbtodo doctor --json` 见[设置](docs/settings.md)和[服务排查](deploy/systemd/README.md)。
 
 ## 工作流
@@ -87,7 +87,7 @@ mcbtodo done "$draft" --ids | mcbtodo show --stdin
 
 ## English quick start
 
-[Download 0.7.0](https://github.com/MCB-SMART-BOY/mcbtodo/releases/tag/v0.7.0) for x86_64 or AArch64. Check the matching `.sha256` file before extracting. On Linux, choose `mcbtodo-suite` for the desktop and core together. The `mcbtodo-desktop` archive contains only the desktop client. On Arch Linux, install [mcbtodo-bin](https://aur.archlinux.org/packages/mcbtodo-bin) or build [mcbtodo](https://aur.archlinux.org/packages/mcbtodo) from source. A [Nix recipe](distro/nix/README.md) builds the Linux core from the tagged release archive. The macOS and Windows downloads provide an offline CLI and a sample Markdown workspace.
+[Download 0.7.0](https://github.com/MCB-SMART-BOY/mcbtodo/releases/tag/v0.7.0) for x86_64 or AArch64. Check the matching `.sha256` file before extracting. On Linux, choose `mcbtodo-suite` for the desktop and core together. The [desktop project](https://github.com/MCB-SMART-BOY/mcbtodo-desktop) builds and releases the client independently against the published [Rust SDK](https://crates.io/crates/mcbtodo-client). On Arch Linux, install [mcbtodo-bin](https://aur.archlinux.org/packages/mcbtodo-bin) or build [mcbtodo](https://aur.archlinux.org/packages/mcbtodo) from source. A [Nix recipe](distro/nix/README.md) builds the Linux core from the tagged release archive. The macOS and Windows downloads provide an offline CLI and a sample Markdown workspace.
 
 To install just the Linux core, run `cargo install --locked --version '=0.7.0' mcbtodo`. Run `mcbtodo tui` to review the proposed workspace location before creating it. Rust applications can use the [client SDK](crates/client/README.md).
 

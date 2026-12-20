@@ -152,7 +152,7 @@ bin="$(cargo metadata --no-deps --format-version 1 | jq -er .target_directory)/r
 
 **每个模型在这条对话里可能记得以前分享的内容。** 按 Ctrl+N 新建对话可隔开上下文。切换模型或程序不会把先前对话转交给新模型。重启后保留历史回复和已确认的模型 ID，默认回到本机记录。选择的连接方式只保存在本机，按工作区世代、User 和程序区分。原程序的模型或服务改变后，需要重新选择。
 
-每个 User 在当前设备、工作区世代、每个原生程序下可保存最多 8 个具名本机服务。不同 Scope 可复用。服务只记录名称、标识、回环地址、模型和默认选择。目录在 `~/.mcbtodo/state/services-*.json`。旧的单连接文件不自动导入。删除服务或改地址后，旧连接需要重新选择。改默认项不重定向正在使用的会话。参阅[桌面设置](gui-daily.md#打开桌面设置)。
+每个 User 在当前设备、工作区世代、每个原生程序下可保存最多 8 个具名本机服务。不同 Scope 可复用。服务只记录名称、标识、回环地址、模型和默认选择。目录在 `~/.mcbtodo/state/services-*.json`。旧的单连接文件不自动导入。删除服务或改地址后，旧连接需要重新选择。改默认项不重定向正在使用的会话。参阅[桌面设置](https://github.com/MCB-SMART-BOY/mcbtodo-desktop/blob/main/docs/gui-daily.md#打开桌面设置)。
 
 #### 找不到程序或模型时
 
@@ -250,7 +250,7 @@ cargo run --locked --release -p mcbtodo-xtask -- bench scope-shell --samples 32
 
 `smoke native` 在临时 HOME 启动真实的 Codex、OpenCode 和工作区服务，模型端由 Rust 程序在本机回放固定响应。合成配置覆盖跨用户拒绝、重启恢复、服务变更拦截和测试密钥落盘检查，不使用个人登录。独立本机模式覆盖工具批准、拒绝、撤权、中断、强制退出、换程序、恢复对话、委托起草、采纳和撤回。实际模型的质量和服务兼容性需要另验。
 
-可用 `TMPDIR` 选择一个可写的短路径，便于在不同卷上复验。使用 Unix 域套接字，过长路径会失败。`smoke shell` 创建一次性 HOME，启动真实 CLI、Daemon 和 MCP 进程，用 Rust 测试程序检查输入与撤权。TUI 和 GUI 单独用 `cargo xtask smoke tui`、`cargo xtask smoke gui` 验证。SQLite 测试另行在撤权 COMMIT 前后终止子进程，检查重启后的授权链。
+可用 `TMPDIR` 选择一个可写的短路径，便于在不同卷上复验。使用 Unix 域套接字，过长路径会失败。`smoke shell` 创建一次性 HOME，启动真实 CLI、Daemon 和 MCP 进程，用 Rust 测试程序检查输入与撤权。TUI 和 GUI 单独用 `cargo xtask smoke tui`、`cargo xtask smoke gui --gui-binary /path/to/mcbtodo-desktop` 验证。SQLite 测试另行在撤权 COMMIT 前后终止子进程，检查重启后的授权链。
 
 当前开发树以 Linux 为目标，依赖本机文件锁、私有权限、Unix 域套接字、SQLite WAL 和同步写入。Vault 与基准都不要求 Btrfs。2026-12-19 在 Linux aarch64 本地卷、临时 ext4 虚拟磁盘及内核 `ntfs3` 挂载的 NTFS 虚拟磁盘上，`smoke shell` 均通过。虚拟机里以普通用户运行，NTFS 测了指定 uid、gid 以及另加 `dmask=0077,fmask=0177` 两种挂载。这里只验证功能，未模拟硬件掉电，未验证 NTFS-3G、网络盘或 Windows 原生运行。
 

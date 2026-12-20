@@ -1,6 +1,6 @@
 # 产品 Agent 与外部调用
 
-[Scope Shell](../../docs/scope-shell.md) 使用 `cargo xtask smoke shell`，终端与桌面分别用 `cargo xtask smoke tui` 和 `cargo xtask smoke gui`。区分同一 User 更换输入程序和独立 User 凭会话接手。检查默认不共享焦点、外部更改、在途撤权、旧凭据、换库、重启及跨主体重放。更改原生会话时加跑 `cargo xtask smoke native`，在临时 HOME 驱动真实 Codex 和 OpenCode，用 Rust 服务回放模型响应。另行注明真实推理的模型和环境。不要将真实票据或私人配置纳入回归样例。检查权限须沿同一授权路径回溯到所有者，工具清单和预览证明都不授予权限。
+[Scope Shell](../../docs/scope-shell.md) 使用 `cargo xtask smoke shell`，终端与桌面分别用 `cargo xtask smoke tui` 和 `cargo xtask smoke gui --gui-binary /path/to/mcbtodo-desktop`。区分同一 User 更换输入程序和独立 User 凭会话接手。检查默认不共享焦点、外部更改、在途撤权、旧凭据、换库、重启及跨主体重放。更改原生会话时加跑 `cargo xtask smoke native`，在临时 HOME 驱动真实 Codex 和 OpenCode，用 Rust 服务回放模型响应。另行注明真实推理的模型和环境。不要将真实票据或私人配置纳入回归样例。检查权限须沿同一授权路径回溯到所有者，工具清单和预览证明都不授予权限。
 
 入站 [MCP](../../docs/mcp-daily.md) 使用 `cargo xtask smoke mcp`。默认连接只能使用已开放的工具。分别测试禁用和授权连接的工具发现、按名称直调、部分采纳、过期证明及外部修改。确认默认草案没有直接发布效果。
 

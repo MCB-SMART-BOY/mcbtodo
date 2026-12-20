@@ -2,7 +2,7 @@
 
 ## 安装 0.7.0
 
-[下载发行包](https://github.com/MCB-SMART-BOY/mcbtodo/releases/tag/v0.7.0) · [版本检查、升级与回退](../docs/release-0.7.md) · [English quick start](../README.md#english-quick-start)
+[核心和组合包](https://github.com/MCB-SMART-BOY/mcbtodo/releases/tag/v0.7.0) · [独立桌面发行](https://github.com/MCB-SMART-BOY/mcbtodo-desktop/releases) · [版本检查、升级与回退](../docs/release-0.7.md) · [English quick start](../README.md#english-quick-start)
 
 在仓库根目录运行 `cargo build --locked --release -p mcbtodo --bin mcbtodo`，或用 `cargo install --locked --version '=0.7.0' mcbtodo` 从 crates.io 安装核心。Linux 的 CLI、TUI、MCP、后台服务和按需启动的 Worker 共享同一份 `mcbtodo`。用 `mcbtodo serve` 启动前台服务。对固定路径的用户安装，可用 `mcbtodo service install` 生成 systemd 用户单元。单元名仍为 `mcbtodo-daemon.service`。升级前先停止旧服务，检查并保留自定义单元，核对[用户服务与终端路径](../deploy/systemd/README.md)。
 
@@ -16,11 +16,19 @@ Linux 终端归档和 Nix 配方只安装一个核心程序 `mcbtodo`。独立�
 | --- | --- |
 | 只安装终端和服务 | `mcbtodo-linux-<架构>.tar.gz` 带有核心、用户服务单元和许可文件。 |
 | 开发自有客户端 | `mcbtodo-client-<版本>.tar.gz` 提供 Rust SDK 源码，按[客户端说明](../crates/client/README.md)接入服务。 |
-| 独立构建桌面端 | 解压 `mcbtodo-desktop-<版本>-source.tar.gz`，在新目录按[桌面说明](../desktop/README.md)构建。 |
-| 单独安装桌面端 | `mcbtodo-desktop-linux-<架构>.tar.gz` 可连接正在运行的同版服务。首次建库或自行启动服务时另备核心程序。 |
+| 独立构建桌面端 | 解压[桌面仓库](https://github.com/MCB-SMART-BOY/mcbtodo-desktop) 发布的 `mcbtodo-desktop-<桌面版本>-source.tar.gz`，在其根目录运行 `cargo build --locked`，由 crates.io 提供 `mcbtodo-client`。 |
+| 单独安装桌面端 | `mcbtodo-desktop-linux-<架构>.tar.gz` 可连接与包内 `usr/share/doc/mcbtodo-desktop/requires.json` 匹配的服务。首次建库或自行启动服务时另备核心程序。 |
 | 一次安装桌面和核心 | `mcbtodo-suite-linux-<架构>.tar.gz`、DEB、RPM 与 Arch 包带有桌面入口、系统用户单元和两份可执行文件。 |
 
-正式构建生成 `provenance-<系统>-<架构>.json`，记录标签、提交、构建配置、程序和发行文件的 SHA-256。用可信发布记录核对这份文件和对应的提交，再用 `compatibility-linux-<架构>.json` 核对组件版本、协议版本与摘要。系统包在 `/usr/share/doc/mcbtodo/version` 记录整套版本。不同宿主构建的 glibc 下限可能不同。用 `dpkg-deb -f 文件.deb Depends` 或 `rpm -qpR 文件.rpm` 核对实际依赖，交给目标系统的包管理器解析。需要支持旧发行版时在相应的基线系统重新构建。
+**区分发行来源。** 核心仓库的[原始 v0.7.0 资产](#v070)保持不变。下载该批文件时使用其 `provenance-linux-<架构>.json` 和 `compatibility-linux-<架构>.json`。桌面拆分后，从各自的发布页核对仓库、标签、提交、平台、协议、构建配置以及程序和归档的 SHA-256。同名、同版本的文件也要核对来源。
+
+| 拆分后的发行件 | 来源清单 |
+| --- | --- |
+| 核心和 SDK | `provenance-<系统>-<架构>.json`，Linux 包含 SDK 版本和 IPC 信息 |
+| 桌面 | `provenance-desktop-linux-<架构>.json`，声明所用 SDK 和 IPC |
+| Linux 组合归档、DEB、RPM | `provenance-suite-linux-<架构>.json`，保留两份输入清单和组合包摘要 |
+
+组合包在 `/usr/share/doc/mcbtodo/version` 记录核心版本。不同宿主构建的 glibc 下限可能不同。用 `dpkg-deb -f 文件.deb Depends` 或 `rpm -qpR 文件.rpm` 核对实际依赖，交给目标系统的包管理器解析。需要支持旧发行版时在相应的基线系统重新构建。
 
 从 0.6.0 升级前，退出旧桌面和旧服务，备份工作区，保留旧包、摘要和用户自定义单元。升级后核对终端脚本和菜单分别调用 `mcbtodo` 和 `mcbtodo-desktop`，旧的 `mcbtodo-daemon`、`mcbtodo-worker` 已退出并从旧安装目录移除。确认生效单元调用新核心。仅在没有新增写入时成套恢复切换前的快照和程序。已有新提交时禁止降级，保留数据并用当前版本恢复。手动解压时为每个版本使用空目录。
 
@@ -50,7 +58,7 @@ tar -xzf "$archive" -C "$prefix" || exit 1
 
 ## Release source
 
-正式发行要求干净的检出和准确的版本标签。确认 GitHub 上的提交与本地 HEAD 一致。在 Linux 的 x86_64 和 AArch64 主机上分别执行[发布准备](../.github/workflows/release-preparation.yml)和 [CI](../.github/workflows/ci.yml)。以下命令只验证并生成文件，不会上传。请为每次正式发行指定尚不存在的输出目录。
+以下是拆分后的流程。核心和桌面各自从干净的版本标签独立构建。确认 GitHub 上的提交与本地 HEAD 一致。在 Linux 的 x86_64 和 AArch64 主机上分别执行[发布准备](../.github/workflows/release-preparation.yml)和 [CI](../.github/workflows/ci.yml)。以下命令只验证并生成文件，不会上传。请为每次正式发行指定尚不存在的输出目录。
 
 ```sh
 cargo xtask publish-plan
@@ -63,10 +71,22 @@ cargo xtask linux-dist --out-dir target/dist
 ```
 
 - `verify-crate-packages` 核对上一步 Cargo 生成的实际归档，检查来源提交与许可文件。打包与检查使用同一个 Cargo 目标目录。
-- `source-archive` 从标签提交导出核心、桌面、SDK 示例、构建输入、两套工作区锁文件、桌面菜单、许可与第三方声明。GitHub 自动生成的源码包还包含回归输入等材料，二者的校验值不能混用。
-- `linux-dist` 从源码构建核心和独立桌面，验证沙箱、窗口和 SDK 消费程序，生成归档、DEB、RPM 与校验文件。安装依赖见[发行工作流](../.github/workflows/release-preparation.yml)。标签创建前可用 `cargo xtask linux-dist --check` 在干净提交上完成同样的演练，结束时丢弃临时包。开发中可运行 `cargo xtask release-check --sandbox --out-dir target/rehearsal` 单独复测核心。用 `cargo xtask smoke --bin-dir DIR` 可以演练已有程序。正式打包不接收外部程序目录。
+- `source-archive` 从核心标签提交导出核心、SDK 示例、构建输入、锁文件、服务单元、许可与第三方声明。GitHub 自动生成的源码包还包含回归输入等材料，二者的校验值不能混用。
+- `linux-dist` 从源码构建核心，验证沙箱和解包后的 SDK 消费程序，生成核心归档、SDK 归档、来源清单与校验文件。安装依赖见[发行工作流](../.github/workflows/release-preparation.yml)。标签创建前可用 `cargo xtask linux-dist --check` 在干净提交上完成同样的演练，结束时丢弃临时包。开发中可运行 `cargo xtask release-check --sandbox --out-dir target/rehearsal` 单独复测核心。用 `cargo xtask smoke --bin-dir DIR` 可以演练已有程序。核心正式打包不接收外部程序目录。
 - [Nix 检查](nix/README.md)单独验证核心与隔离工作流。在 macOS 和 Windows 上分别用 `cargo xtask portable-dist --out-dir target/dist` 构建并验证离线终端。标签创建前可用 `cargo xtask portable-dist --check` 演练。归档名和真实二进制的架构必须一致。
-- 收齐同一标签的源码、两份 Linux 组合归档、两份 `provenance-linux-<架构>.json` 和各自的摘要后，用 `cargo xtask aur --pin /path/to/assets` 生成[两份 AUR 配方](aur/README.md)。检查其他架构的归档时不会运行其中的程序。
+
+### Linux 组合包
+
+核心和桌面仓库各自发布后，可在核心版本标签上手动运行 [Linux suite 工作流](../.github/workflows/suite.yml)，将 `desktop_tag` 设为已发布的桌面标签。工作流为两种架构分别下载发行件，核对桌面标签对应的提交，检查真实窗口和 DEB、RPM 的安装卸载，再将产物保存在 Actions 中。它不会更新已有发行页。
+
+本地复验时，从[桌面发行页](https://github.com/MCB-SMART-BOY/mcbtodo-desktop/releases)取得同架构的桌面包。将桌面归档、桌面来源清单和各自 `.sha256` 放在 `/tmp/desktop-dist`。也可在桌面仓库的干净版本标签上运行 `scripts/package.sh /tmp/desktop-dist` 生成这些输入。回到核心仓库的正式标签检出中运行以下命令。
+
+```sh
+cargo xtask suite-dist --core-dir target/dist --desktop-dir /tmp/desktop-dist --out-dir target/suite
+(cd target/suite && sha256sum -c ./*.sha256)
+```
+
+`suite-dist` 读取两份已有发行件，检查核心和 SDK 版本、IPC、架构、文件归属、程序和归档摘要，再生成组合归档、DEB 和 RPM。真实窗口与升级验证见[复验入口](../docs/release-0.7.md#复验入口)。收齐两份源码、两种架构的组合归档和[配方所需的全部清单](aur/README.md#local-checks)后，用 `cargo xtask aur --pin /path/to/assets` 生成两份 AUR 配方。检查其他架构的归档时不会运行其中的程序。
 
 [发布流程](../.agents/workflows/release.md)要求检查内容、授权和依赖顺序。`publish-plan` 仅打印顺序，允许在开发目录预查。实际上传前核对版本、标签和 registry 状态，取得授权后逐包执行 `cargo publish --locked -p NAME`。结果不明时先核实线上版本，确认依赖已经可解析，再用 `cargo xtask publish-plan --from NAME` 检查剩余顺序。`mcbtodo-xtask` 留在仓库内。
 

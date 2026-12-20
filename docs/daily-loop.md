@@ -76,7 +76,7 @@ mcbtodo inbox --ids
 | 转入收件箱笔记时中断 | 先查来源与目标。工作和来源链接分两步发布。仅当内容仍匹配时，用来源 UUID 重试转入以补齐关联。有分歧时保留两边原文 |
 | 没有收到提交结果 | 先用 `show`、`inbox` 或 `plan show` 核实。详见[错误码与恢复](recovery-daily.md) |
 
-接下来可以[处理昨天留下的工作](resume.md)、[和 Agent 一起排期](day-plans.md)，或切换到[终端](tui-daily.md)和[桌面](gui-daily.md)。
+接下来可以[处理昨天留下的工作](resume.md)、[和 Agent 一起排期](day-plans.md)，或切换到[终端](tui-daily.md)和[桌面](https://github.com/MCB-SMART-BOY/mcbtodo-desktop/blob/main/docs/gui-daily.md)。
 
 ## 验收记录
 

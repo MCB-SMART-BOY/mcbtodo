@@ -52,7 +52,7 @@ mcbtodo why 发送报告
 | --- | --- | --- |
 | CLI | `mcbtodo review --json` 看原因，`mcbtodo review --ids \| mcbtodo show --stdin` 看详情 | `move` 移动、`schedule` 追加、`due` 调整截止 |
 | [终端](tui-daily.md) | `mcbtodo tui --review` 或 `:review` | `m` 移动昨日末段，`s` 追加，`d` 改截止 |
-| [桌面](gui-daily.md) | `mcbtodo-desktop --review` 或 V | M 移动、S 追加、D 改截止 |
+| [桌面](https://github.com/MCB-SMART-BOY/mcbtodo-desktop/blob/main/docs/gui-daily.md) | `mcbtodo-desktop --review` 或 V | M 移动、S 追加、D 改截止 |
 | [Agent](mcp-daily.md) | `daily_review` 和 `daily_why` | 用 `daily_plan_draft` 留一份待审草稿 |
 
 终端和桌面默认跟随今天，打开的编辑草稿会等到关闭后再跨日。`--date` 固定观察日。恢复跟随时，终端按 Esc 后输入 `:today`，桌面按 T。
@@ -77,7 +77,7 @@ mcbtodo undo 整理决议 --preview
 ```sh
 cargo test --locked -p mcbtodo-tui --lib midnight
 cargo xtask smoke tui
-cargo xtask smoke gui
+cargo xtask smoke gui --gui-binary "$(command -v mcbtodo-desktop)"
 cargo xtask smoke mcp
 ```
 

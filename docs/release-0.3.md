@@ -12,7 +12,7 @@
 
 ## 开始一次协作
 
-在 Linux 上保持 CLI、Daemon、Worker 为 0.3.1。首次试用请跟随[隔离演练](scope-shell.md)，在新建的空 HOME 运行 `mcb workspace init 工作室`，启动 `mcbtodo-daemon` 再打开 `mcb shell`。用 `/whoami` 确认主体和范围，`/scopes` 查看目录。终端界面用 `mcb tui --chat`，桌面用 [GUI 工作台](gui-daily.md)。
+在 Linux 上保持 CLI、Daemon、Worker 为 0.3.1。首次试用请跟随[隔离演练](scope-shell.md)，在新建的空 HOME 运行 `mcb workspace init 工作室`，启动 `mcbtodo-daemon` 再打开 `mcb shell`。用 `/whoami` 确认主体和范围，`/scopes` 查看目录。终端界面用 `mcb tui --chat`，桌面用 [GUI 工作台](https://github.com/MCB-SMART-BOY/mcbtodo/blob/v0.3.1/docs/gui-daily.md)。
 
 - 单根 SQLite 管理工作、Scope、文档修订和连续提交。通过 Meros Runtime 共享已提交的变化，[工作台与计划](workspace-desk.md)可跨客户端交接。
 - 人与独立 Agent 都可用各自的 User。切换 `/agent` 只改变输入程序。独立身份使用专属会话和授权，可用 [MCP](mcp-daily.md) 接手。授权只覆盖指定范围，可以委托和撤销。当前信任本机程序，不提供不受信任代码的设备级隔离。

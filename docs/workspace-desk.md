@@ -4,7 +4,7 @@
 
 ## 从空库开始
 
-可直接[安装 0.7.0](release-0.7.md)，也可使用同一份源码构建[核心程序](../examples/README.md) 及可选的 [GPUI 桌面](gui-daily.md)。命令示例假定程序都在 PATH 内。练习请选新的空目录。前一个开发契约和已发布的 Markdown 库都不会自动转换。保留原件，不要把试验库覆盖到现有目录。
+可直接[安装 0.7.0](release-0.7.md)，也可分别从各自仓库构建[核心程序](../examples/README.md) 及可选的 [GPUI 桌面](https://github.com/MCB-SMART-BOY/mcbtodo-desktop/blob/main/docs/gui-daily.md)。命令示例假定程序都在 PATH 内。练习请选新的空目录。前一个开发契约和已发布的 Markdown 库都不会自动转换。保留原件，不要把试验库覆盖到现有目录。
 
 在第一个终端准备一个隔离的 HOME，把第一行输出的路径也用于第二个终端。Daemon 保持运行。
 
@@ -181,7 +181,7 @@ mcbtodo --scope "$os" plan show "$id"
 
 ## 如何复验
 
-从仓库根目录运行 `cargo xtask verify` 和 `cargo xtask smoke resident`。`cargo xtask smoke shell` 另验项目创建、说明、权限、跨端审阅、完成、恢复和重新授权。`cargo xtask smoke tui` 驱动伪终端，`cargo xtask smoke gui` 在隔离的 X 显示中操作真实窗口。`cargo xtask smoke mcp --codex /usr/bin/codex` 额外用本机 Codex 的 app-server 验证工具接口，不发模型请求。仅检查 stdio 可以省略 `--codex`。性能对照见[工作台测量](#工作台测量)。
+从仓库根目录运行 `cargo xtask verify` 和 `cargo xtask smoke resident`。`cargo xtask smoke shell` 另验项目创建、说明、权限、跨端审阅、完成、恢复和重新授权。`cargo xtask smoke tui` 驱动伪终端，`cargo xtask smoke gui --gui-binary /path/to/mcbtodo-desktop` 在隔离的 X 显示中操作真实窗口。`cargo xtask smoke mcp --codex /usr/bin/codex` 额外用本机 Codex 的 app-server 验证工具接口，不发模型请求。仅检查 stdio 可以省略 `--codex`。性能对照见[工作台测量](#工作台测量)。
 
 ## 工作台测量
 

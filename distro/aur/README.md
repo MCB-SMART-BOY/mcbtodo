@@ -6,7 +6,9 @@
 - 希望自行编译，可以选 `paru -S mcbtodo`。查看[源码配方](PKGBUILD)和[元数据](.SRCINFO)。
 - 两个包安装相同路径，二选一。预编译包提供带版本的 `mcbtodo`，并声明与 `mcbtodo` 冲突。切换前退出旧窗口，停止仍在运行的旧服务，备份完整工作区。由包管理器在同一次安装中处理冲突。不要用强制覆盖混装不同来源的程序。
 
-在 Arch 桌面会话里安装后，从应用菜单打开 mcbtodo。首次确认后建库，详见[桌面入门](../../docs/gui-daily.md)。安装不会自动启用[登录自启](../../deploy/systemd/README.md)。
+在 Arch 桌面会话里安装后，从应用菜单打开 mcbtodo。首次确认后建库，详见[桌面入门](https://github.com/MCB-SMART-BOY/mcbtodo-desktop/blob/main/docs/gui-daily.md)。安装不会自动启用[登录自启](../../deploy/systemd/README.md)。
+
+**当前开发树的配方。** [源码配方](PKGBUILD)分别固定[核心源码](https://github.com/MCB-SMART-BOY/mcbtodo/releases)和[桌面源码](https://github.com/MCB-SMART-BOY/mcbtodo-desktop/releases)的版本与 SHA-256，分别运行 `cargo build --locked`。桌面从 crates.io 获取精确版本的 `mcbtodo-client`，不使用核心源码目录中的副本。预编译配方使用组合归档。原始核心 `v0.7.0` 的发行文件和线上 AUR 配方保持原样。下面的版本记录对应当时发布的包。
 
 ## v0.7.0
 
@@ -70,15 +72,17 @@ cargo xtask aur --build
 
 可用 `SRCDEST` 指向已核对的本地归档目录。预编译包在该目录内使用的缓存文件名为 `mcbtodo-suite-<version>-linux-<arch>.tar.gz`，可用同名软链接指向原归档。`PKGDEST` 和 `BUILDDIR` 分别指向检出之外的包输出与临时构建目录。这样可以在公开上传之前用完全相同的源码包演练构建。使用新标签与新归档，不能覆盖旧资产。
 
-先用 `cargo xtask smoke gui` 在临时 HOME 和独立 X 服务中验证开发树的首次确认、建库、新建工作、安排、断线重连、完成、重开和恢复。它直接启动窗口程序。再在隔离的 Arch 环境用 `pacman` 安装成品，从实际菜单打开，分别核对 X11 和 Wayland。覆盖全新安装、带旧数据升级和保留原 Markdown 目录，确认重新打开后工作、时间块和提交记录仍在。
+在本机解包后将 `BIN` 设为包内 `usr/bin` 的绝对路径。先用 `cargo xtask smoke gui --bin-dir "$BIN" --gui-binary "$BIN/mcbtodo-desktop"` 在临时 HOME 和独立 X 服务中验证包内程序的首次确认、建库、新建工作、安排、断线重连、完成、重开和恢复。它直接启动窗口程序。再在隔离的 Arch 环境用 `pacman` 安装成品，从实际菜单打开，分别核对 X11 和 Wayland。覆盖全新安装、带旧数据升级和保留原 Markdown 目录，确认重新打开后工作、时间块和提交记录仍在。
 
-更新时先核对[发布记录](../README.md#release-status)。从干净的对应版本标签执行。收齐同一发行版本的以下三个归档、两份来源清单和各自同名的 `.sha256` 文件，放在同一目录。使用 GitHub Release 原始文件名。
+更新时先核对[发布记录](../README.md#release-status)，从干净的核心版本标签执行。拆分后需收齐两份源码、两种架构的组合归档、六份来源清单和每份文件的同名 `.sha256`，用 GitHub Release 原始文件名放在同一目录。下表中的 `<arch>` 分别取 `x86_64` 和 `aarch64`。
 
-- `mcbtodo-<version>-source.tar.gz`
-- `mcbtodo-suite-linux-x86_64.tar.gz`
-- `mcbtodo-suite-linux-aarch64.tar.gz`
-- `provenance-linux-x86_64.json`
-- `provenance-linux-aarch64.json`
+| 来源 | 文件 |
+| --- | --- |
+| 核心 | `mcbtodo-<核心版本>-source.tar.gz`、`provenance-linux-<arch>.json` |
+| 桌面 | `mcbtodo-desktop-<桌面版本>-source.tar.gz`、`provenance-desktop-linux-<arch>.json` |
+| [组合包](../README.md#linux-组合包) | `mcbtodo-suite-linux-<arch>.tar.gz`、`provenance-suite-linux-<arch>.json` |
+
+原始核心 `v0.7.0` 早于拆分，不能用旧清单替代这些输入。
 
 ```sh
 cargo xtask aur --pin /path/to/release-assets
@@ -87,7 +91,7 @@ cargo xtask aur
 
 检查[源码模板](PKGBUILD.in)与[预编译模板](../aur-bin/PKGBUILD.in)。服务单元保留原名，启动 `/usr/bin/mcbtodo serve`。
 
-`--pin` 重新生成标签源码并比对解压后的 tar 字节，核对两份清单的提交、平台、构建类型、归档和程序摘要，检查源码中两份锁文件记录的核心、SDK 和桌面版本。两种架构的组合归档都要带有匹配当前版本的 `usr/share/doc/mcbtodo/version`，并通过 ELF 头、符号链接、服务、桌面入口和许可文件检查。检查其他架构时只读文件。源码与预编译配方的 `check()` 会在本机运行两个程序的版本查询及 `mcbtodo serve --help`。
+`--pin` 重新生成核心标签源码并比对解压后的 tar 字节。检查两种架构的桌面来源清单是否记录相同的提交和源码摘要，并核对两份锁文件与桌面清单中的 SDK 来源和版本。再逐架构核对组合包的两份输入、平台、构建类型、归档和程序摘要。两种架构的组合归档都要带有匹配当前版本的 `usr/share/doc/mcbtodo/version`，并通过 ELF 头、符号链接、服务、桌面入口和许可文件检查。检查其他架构时只读文件。源码与预编译配方的 `check()` 会在本机运行两个程序的版本查询及 `mcbtodo serve --help`。
 
 收齐两个架构的真实发行文件后，才用 `--pin` 生成两个目录的 `PKGBUILD` 与 `.SRCINFO`。此命令仅修改本地配方。单架构试包可在临时目录复制模板，只保留当前架构的下载项，填入本次归档的真实 SHA-256，放入对应版本的本地 `SRCDEST` 缓存，用 `makepkg --cleanbuild` 验证。提交前检查两个实际软件包的安装路径、SPDX 标识与声明文件，分别向对应 AUR 仓库提交配方及元数据。
 

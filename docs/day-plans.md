@@ -24,7 +24,7 @@
 
 | 入口 | 看差异、勾选或调整 | 提交和撤回 |
 | --- | --- | --- |
-| [桌面](gui-daily.md) | W 到工作台，P 打开计划，左右键切换，空格勾选，E 编辑。Z 新起草，计划中 A 追加 | Enter 复核选中行，Ctrl+Enter 提交。P、U 看反向差异，Ctrl+Enter 撤回 |
+| [桌面](https://github.com/MCB-SMART-BOY/mcbtodo-desktop/blob/main/docs/gui-daily.md) | W 到工作台，P 打开计划，左右键切换，空格勾选，E 编辑。Z 新起草，计划中 A 追加 | Enter 复核选中行，Ctrl+Enter 提交。P、U 看反向差异，Ctrl+Enter 撤回 |
 | [终端](tui-daily.md) | 工作台按 p 选计划，Enter 查看，空格勾选，e 调整，+ 追加。r 刷新 | Enter 复核后按 y 提交，u 复核后按 y 撤回 |
 | 命令行 | `mcbtodo plan list`、`show`、`revise` | `apply` 或 `undo`，带刚核对过的 `--proof` |
 
@@ -92,7 +92,7 @@ mcbtodo plan undo "$id" --proof "$(printf '%s\n' "$applied" | jq -er .proof)"
 cargo xtask smoke daily
 cargo xtask smoke mcp
 cargo xtask smoke tui
-cargo xtask smoke gui
+cargo xtask smoke gui --gui-binary "$(command -v mcbtodo-desktop)"
 cargo test --locked -p mcbtodo-vault reviewed::
 cargo test --locked -p mcbtodo-vault publication::tests::
 ```

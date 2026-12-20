@@ -65,9 +65,9 @@ Linux Daemon 启动时先建立[工作区监听](../crates/vault/src/watch.rs)�
 
 ## Cargo 工作区
 
-[根清单](../Cargo.toml)列出 18 个成员。目录名省略 `mcbtodo-` 前缀的 crate 使用同一套[命名规则](naming.md)。[桌面客户端](../desktop/README.md)有独立的 Cargo 工作区和锁文件。桌面只直接依赖一个业务包 [mcbtodo-client](../crates/client/src/lib.rs)。客户端导出[前端使用的类型](../crates/client/src/model.rs)，负责[识别与打开工作区](../crates/client/src/desk/workspace.rs)、连接和统一提交。底层类型仍来自领域和协议包，修改这些类型时要联合验证。
+[根清单](../Cargo.toml)列出 18 个成员。目录名省略 `mcbtodo-` 前缀的 crate 使用同一套[命名规则](naming.md)。[桌面客户端](https://github.com/MCB-SMART-BOY/mcbtodo-desktop)在独立仓库维护 Cargo 清单、锁文件、测试及发行流水线。其唯一直接依赖的 mcbtodo 业务包是从 crates.io 获取的 [mcbtodo-client](https://crates.io/crates/mcbtodo-client)，[源码](../crates/client/src/lib.rs)随核心维护。客户端导出[前端使用的类型](../crates/client/src/model.rs)，负责[识别与打开工作区](../crates/client/src/desk/workspace.rs)、连接和统一提交。底层类型仍来自领域和协议包，修改这些类型时要联合验证。
 
-[桌面窗口](../desktop/src/windows.rs)共享事件循环，工作台窗口可以单独关闭。同一个工作区的各窗口共用后台服务，分别从游标刷新。窗口间只传递浏览位置。新窗口不复制正在编辑的表单、Agent 的运行或授权决定。[浏览历史](../desktop/src/desk/travel.rs)可以重放选区和视图，不会重放提交。各窗口提交仍需经过服务的版本校验。用 `cargo xtask desktop-checkout ../mcbtodo-desktop` 导出独立源码、锁文件和 SDK 源码后，GUI 可脱离主仓库构建。运行时先连接已有的 IPC v3 服务，需要启动或维护时才查找核心程序。
+[桌面窗口](https://github.com/MCB-SMART-BOY/mcbtodo-desktop/blob/main/src/windows.rs)共享事件循环，工作台窗口可以单独关闭。同一个工作区的各窗口共用后台服务，分别从游标刷新。窗口间只传递浏览位置。新窗口不复制正在编辑的表单、Agent 的运行或授权决定。[浏览历史](https://github.com/MCB-SMART-BOY/mcbtodo-desktop/blob/main/src/desk/travel.rs)可以重放选区和视图，不会重放提交。各窗口提交仍需经过服务的版本校验。独立构建只需桌面仓库和注册表依赖。运行时先连接已有的 IPC v3 服务，需要启动或维护时才查找核心程序。
 
 | 想修改什么 | 先定位到哪里 | 约束或对应测试 |
 | --- | --- | --- |
@@ -75,13 +75,13 @@ Linux Daemon 启动时先建立[工作区监听](../crates/vault/src/watch.rs)�
 | Markdown、版本、外部变化、发布 | [vault](../crates/vault/src/lib.rs) 与 [storage-sqlite](../crates/storage-sqlite/src/lib.rs) | [存储与恢复](storage-and-sync.md)区分当前文档、历史事件和可重建状态 |
 | 用例、日常查询、物化边 | [application](../crates/application/src/lib.rs) 与 [meros-adapter](../crates/meros-adapter/src/lib.rs) | [Meros 集成](meros-integration.md)和[分阶段测量](vault-stages.md) |
 | 进程间消息和客户端 | [protocol](../crates/protocol/src/lib.rs)、[client](../crates/client/src/lib.rs)、[platform](../crates/platform/src/lib.rs) | [客户端测试](../crates/client/tests/views_ipc.rs)覆盖分帧和基线 |
-| 交互、显示、快捷键 | [CLI 和 MCP](../apps/mcbtodo/src/lib.rs)、[TUI](../crates/tui/src/lib.rs)、[GUI](../desktop/src/lib.rs) | 客户端保留焦点和未提交表单，提交时带上用户看过的版本 |
+| 交互、显示、快捷键 | [CLI 和 MCP](../apps/mcbtodo/src/lib.rs)、[TUI](../crates/tui/src/lib.rs)、[GUI](https://github.com/MCB-SMART-BOY/mcbtodo-desktop/blob/main/src/lib.rs) | 客户端保留焦点和未提交表单，提交时带上用户看过的版本 |
 | Workflow、扩展与隔离 | [workflow](../crates/workflow/src/lib.rs)、[ports](../crates/ports/src/lib.rs)、[execution](../crates/execution/src/lib.rs)、[plugin](../crates/plugin/src/lib.rs)、[agent-codex](../crates/agent-codex/src/lib.rs) | 测授权失败、已发送但无回执及重启 |
 | 检查、打包、冒烟测试 | [xtask](../xtask/src/main.rs) | [依赖维护](dependency-maintenance.md)与[发布流程](../.agents/workflows/release.md) |
 
 ## 平台验证范围
 
-[持续集成](../.github/workflows/ci.yml)在 Linux AArch64 与 x86-64 构建核心程序并对解包结果做沙箱冒烟测试。桌面任务另行导出 GUI 和 SDK，在独立工程中构建并连接核心。macOS ARM64 和 Windows x86-64 覆盖前台、配置、部分 TUI 和工作区诊断。Daemon、Worker、桌面通知适配器和 systemd 的运行目标是 Linux。Windows 上的备份、恢复与私有提案操作会明确拒绝。[发行流程](../.github/workflows/release-preparation.yml)另在 macOS 和 Windows 的 x86_64、ARM64 机器上构建并解包运行离线终端。GPUI 具备各系统后端，当前单根服务通信和客户端启动依赖 Linux。systemd 是常驻服务的一种选择，窗口可以自行启动配套进程。移植工作见 [#27](https://github.com/MCB-SMART-BOY/mcbtodo/issues/27)。
+[持续集成](../.github/workflows/ci.yml)在 Linux AArch64 与 x86-64 构建核心程序并对解包结果做沙箱冒烟测试。[桌面 CI](https://github.com/MCB-SMART-BOY/mcbtodo-desktop/actions)独立构建并使用已安装的核心运行窗口测试。核心仓库可对外部桌面程序运行跨端演练。macOS ARM64 和 Windows x86-64 覆盖前台、配置、部分 TUI 和工作区诊断。Daemon、Worker、桌面通知适配器和 systemd 的运行目标是 Linux。Windows 上的备份、恢复与私有提案操作会明确拒绝。[发行流程](../.github/workflows/release-preparation.yml)另在 macOS 和 Windows 的 x86_64、ARM64 机器上构建并解包运行离线终端。GPUI 具备各系统后端，当前单根服务通信和客户端启动依赖 Linux。systemd 是常驻服务的一种选择，窗口可以自行启动配套进程。移植工作见 [#27](https://github.com/MCB-SMART-BOY/mcbtodo/issues/27)。
 
 ## 执行与部署
 

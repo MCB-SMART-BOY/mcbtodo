@@ -2,11 +2,13 @@
 
 **只支持当前契约。** 核心、SDK 消费程序和 GUI 一起切换。拒绝旧协议，不协商降级，不维护两套实现。从 [0.6.0](release-0.6.md) 升级时，先停掉旧服务，备份完整工作区，再替换程序和服务单元。
 
-[GitHub 下载](https://github.com/MCB-SMART-BOY/mcbtodo/releases/tag/v0.7.0) · [Cargo 核心](https://crates.io/crates/mcbtodo/0.7.0) · [Rust SDK](https://crates.io/crates/mcbtodo-client/0.7.0) · [Arch Linux](../distro/aur/README.md) · [Nix 配方](../distro/nix/README.md)
+[核心与组合包](https://github.com/MCB-SMART-BOY/mcbtodo/releases/tag/v0.7.0) · [桌面独立发行](https://github.com/MCB-SMART-BOY/mcbtodo-desktop/releases) · [Cargo 核心](https://crates.io/crates/mcbtodo/0.7.0) · [Rust SDK](https://crates.io/crates/mcbtodo-client/0.7.0) · [Arch Linux](../distro/aur/README.md) · [Nix 配方](../distro/nix/README.md)
 
 ## 选择安装件
 
 Linux、macOS 和 Windows 均提供 64 位 Intel/AMD（`x86_64`）和 ARM（`aarch64`）版本。Linux 组合包包含工作区服务、按需执行的 Worker 和独立桌面。
+
+**下载前先核对仓库。** 核心仓库原始 `v0.7.0` 标签在拆分前发布，那次的核心源码包也带有桌面源码，桌面源码包附 SDK 源码。拆分后的 [mcbtodo-desktop](https://github.com/MCB-SMART-BOY/mcbtodo-desktop) 有自己的标签、发行文件和锁文件，直接使用 crates.io 上的 `mcbtodo-client = "=0.7.0"`。同名文件可能来自不同提交，请分别按所属仓库的发布记录验证。
 
 | 需要 | 发行文件 | 文件归属 |
 | --- | --- | --- |
@@ -15,13 +17,13 @@ Linux、macOS 和 Windows 均提供 64 位 Intel/AMD（`x86_64`）和 ARM（`aar
 | 一次安装桌面和核心 | `mcbtodo-suite-linux-<arch>.tar.gz`、DEB、RPM 或 Arch 包 | 组合包管理两份程序、桌面入口和用户服务。避免与拆分包覆盖安装 |
 | macOS 离线终端 | `mcbtodo-cli-macos-<arch>.tar.gz` | `mcbtodo`、示例 Markdown 库和说明 |
 | Windows 离线终端 | `mcbtodo-cli-windows-<arch>.zip` | `mcbtodo.exe`、示例 Markdown 库和说明 |
-| 自行编译 GUI | `mcbtodo-desktop-0.7.0-source.tar.gz` | 独立工作区，附精确锁定的 SDK、Cargo.lock 和桌面 CI |
+| 自行编译 GUI | `mcbtodo-desktop-0.7.0-source.tar.gz` | 桌面仓库的源码、Cargo.lock 和独立 CI，按锁文件从 crates.io 解析 SDK |
 | 开发 Rust 应用 | `mcbtodo-client-0.7.0.tar.gz` | 自带一个可构建的消费程序和六个归一化 Rust 包。默认 SDK 通过服务访问数据 |
-| 从核心源码构建 | `mcbtodo-0.7.0-source.tar.gz` | Cargo 工作区、独立桌面源码、打包工具和构建所需输入。完整测试夹具在仓库中 |
+| 从核心源码构建 | `mcbtodo-0.7.0-source.tar.gz` | 拆分后的源码包仅含核心工作区、SDK、打包工具和相关构建输入。完整测试夹具在仓库中 |
 
 **从 0.6.0 切换时请更新启动命令和下载脚本。** 桌面程序从 `mcbtodo-gui` 改名为 `mcbtodo-desktop`，不提供旧命令别名。`mcbtodo-desktop-linux-<arch>.tar.gz` 从本版起只含桌面端。需要同时安装核心时请改用 `mcbtodo-suite-linux-<arch>.tar.gz`。
 
-用可信渠道的校验和核对下载件。每份 `.sha256` 需要放在相应包旁边。先核对 `provenance-linux-<arch>.json` 中的 Git 标签、提交、构建配置和归档 SHA-256，再检查 `compatibility-linux-<arch>.json` 中的平台、三项版本、协议和程序 SHA-256。摘要用于发现文件损坏或拿错包，发行来源仍需单独确认。不要把不同构建的摘要互相套用。
+把对应的 `.sha256` 放在每份下载件旁边。原始 `v0.7.0` 下载件使用该次发行的 `provenance-linux-<arch>.json` 和 `compatibility-linux-<arch>.json`。拆分后，核心与 SDK 共用 `provenance-linux-<arch>.json`，桌面使用 `provenance-desktop-linux-<arch>.json`。组合包的 `provenance-suite-linux-<arch>.json` 记录两份输入清单。分别核对来源仓库、提交、版本标签、平台、构建配置、SDK、协议和摘要。校验和能发现损坏或拿错文件，仍需从可信渠道核实发行来源。
 
 ### macOS 与 Windows
 
@@ -46,7 +48,7 @@ env -u MCB_SESSION -u MCB_VAULT HOME="$trial/home" XDG_CONFIG_HOME="$trial/home/
     MCB_RUNTIME_DIR="$bin" "$bin/mcbtodo-desktop" --setup
 ```
 
-**分开安装**。使用同一批 Linux 核心和桌面归档。仅需终端时可直接[试用核心](../distro/README.md#按平台安装)。
+**分开安装**。按桌面包的 `requires.json` 选择匹配的 Linux 核心，确认两份归档架构一致。仅需终端时可直接[试用核心](../distro/README.md#按平台安装)。
 
 ```sh
 arch=$(uname -m)
@@ -71,7 +73,7 @@ env -u MCB_SESSION -u MCB_VAULT HOME="$trial/home" XDG_CONFIG_HOME="$trial/home/
 
 在 Linux 执行 `cargo install --locked --version '=0.7.0' mcbtodo` 只安装核心程序。原来的 Daemon、Worker 包已改为库。独立桌面和 SDK 示例分别在各自源码包的顶层运行 `cargo build --locked`。第三方依赖需要网络或已填充的 Cargo 缓存。
 
-SDK 以库的形式随消费程序编译。0.7.0 已删除通用的 `exchange`、`workflow`、`fetch_views` 和 `fetch_views_cancellable`，在线 Markdown 操作使用 `daemon_client::markdown` 和 `runtime`，本地操作使用 `LocalMarkdown`。升级要同时保留旧应用、依赖清单和锁文件。在 Cargo 清单中声明 `mcbtodo-client = "=0.7.0"`，或按 [SDK 接入说明](client-sdk.md) 使用独立归档中的相对路径。先在隔离工作区执行一次读取、提交和回执核对，再切换应用。可选 `markdown-local` 会额外引入应用层和存储依赖。桌面使用 [SDK 的桌面特性](../desktop/README.md)，默认 SDK 保持最小依赖。
+SDK 以库的形式随消费程序编译。0.7.0 已删除通用的 `exchange`、`workflow`、`fetch_views` 和 `fetch_views_cancellable`，在线 Markdown 操作使用 `daemon_client::markdown` 和 `runtime`，本地操作使用 `LocalMarkdown`。升级要同时保留旧应用、依赖清单和锁文件。在 Cargo 清单中声明 `mcbtodo-client = "=0.7.0"`，或按 [SDK 接入说明](client-sdk.md) 使用独立归档中的相对路径。先在隔离工作区执行一次读取、提交和回执核对，再切换应用。可选 `markdown-local` 会额外引入应用层和存储依赖。桌面使用 [SDK 的桌面特性](https://github.com/MCB-SMART-BOY/mcbtodo-desktop)，默认 SDK 保持最小依赖。
 
 ## 切换前检查脚本和配置
 
@@ -102,9 +104,9 @@ SDK 以库的形式随消费程序编译。0.7.0 已删除通用的 `exchange`�
 
 ## 复验入口
 
-开发时用 `cargo xtask release-check --sandbox --out-dir target/rehearsal` 验证核心归档。`cargo xtask smoke` 可通过 `--bin-dir` 演练已有程序。正式打包不接受外部程序目录。打标签前可在干净提交上执行 `cargo xtask linux-dist --check` 或 `cargo xtask portable-dist --check`，验证本平台的构建与运行流程，演练结束即丢弃临时产物。
+开发时用 `cargo xtask release-check --sandbox --out-dir target/rehearsal` 验证核心归档。`cargo xtask smoke` 可通过 `--bin-dir` 演练已有程序。正式核心打包不接受外部程序目录。打标签前可在干净提交上执行 `cargo xtask linux-dist --check` 或 `cargo xtask portable-dist --check`，验证本平台的构建与运行流程，演练结束即丢弃临时产物。
 
-在 Linux 的完整检出上按以下顺序验证。确保 HEAD 为审核通过的 `v0.7.0` 标签所指提交，工作树和暂存区干净，输出目录尚不存在。先用 Cargo 逐包解压编译，再核对每份归档的来源。`linux-dist` 从源码构建核心和独立桌面，包含沙箱、SDK 消费程序与真实窗口演练。
+以下步骤适用于拆分后的 Linux 发行流程。复现原始 0.7.0 时请使用[该标签的工具](https://github.com/MCB-SMART-BOY/mcbtodo/tree/v0.7.0/xtask)。核心和桌面分别在与各自版本号一致的已审核标签上打包，工作树和暂存区干净，目标目录尚不存在。先在完整核心检出中验证 Cargo 包和来源。`linux-dist` 构建核心，运行沙箱和解包后的 SDK 消费程序。
 
 ```sh
 cargo xtask quick
@@ -119,13 +121,21 @@ cargo xtask linux-dist --out-dir target/dist
 (cd target/dist && sha256sum -c ./*.sha256)
 ```
 
+[组合包工作流](../.github/workflows/suite.yml)使用两份已发布的归档。要在本机验证，可在桌面仓库执行 `scripts/package.sh /tmp/desktop-dist`，或从可信的[桌面发行页](https://github.com/MCB-SMART-BOY/mcbtodo-desktop/releases)下载本机架构的桌面包、来源清单和各自的 `.sha256` 到该目录。回到核心仓库，用 `suite-dist` 核验并组合两个仓库的发行件，再演练实际窗口。
+
+```sh
+cargo xtask suite-dist --core-dir target/dist --desktop-dir /tmp/desktop-dist --out-dir target/suite
+(cd target/suite && sha256sum -c ./*.sha256)
+```
+
 下面的 `OLD` 指向已验证的 0.6.0 组合归档解包后的 `usr` 目录。两个版本须匹配本机架构。基准使用 Xvfb、xdotool、ImageMagick、图形驱动、readelf、fincore、Bash 和 Bubblewrap，冷启动目录需支持磁盘文件页面清退。
 
 ```sh
 arch=$(uname -m)
 trial=$(mktemp -d "$HOME/mcbtodo-bench.XXXXXXXX") || exit 1
-tar -xzf "target/dist/mcbtodo-suite-linux-$arch.tar.gz" -C "$trial" || exit 1
+tar -xzf "target/suite/mcbtodo-suite-linux-$arch.tar.gz" -C "$trial" || exit 1
 BIN="$trial/mcbtodo-suite-linux-$arch/usr/bin"
+cargo xtask smoke gui --bin-dir "$BIN" --gui-binary "$BIN/mcbtodo-desktop"
 cargo xtask upgrade-rehearsal --old-bin-dir "$OLD/bin" \
     --old-unit "$OLD/lib/systemd/user/mcbtodo-daemon.service" \
     --archive "target/dist/mcbtodo-linux-$arch.tar.gz"
@@ -134,4 +144,4 @@ cargo xtask bench release-comparison --legacy "$OLD/bin" --current "$BIN" \
 cargo xtask desktop-comparison --legacy "$OLD/bin" --current "$BIN" --samples 20
 ```
 
-复验原生包时请使用对应平台。macOS 和 Windows 分别在 x86_64 与 ARM64 主机上运行 `cargo xtask portable-dist --out-dir target/dist`，只提供离线终端。AUR 固定校验和前需取得受信任的源码、两种 Linux 架构的 `mcbtodo-suite` 组合包、对应的来源清单及每份文件的校验和。见[发行流程](../.agents/workflows/release.md)。
+复验原生包时请使用对应平台。macOS 和 Windows 分别在 x86_64 与 ARM64 主机上运行 `cargo xtask portable-dist --out-dir target/dist`，只提供离线终端。AUR 固定校验和前需取得两仓的发行源码、两种 Linux 架构的 `mcbtodo-suite` 组合包，以及核心、桌面和组合包各自的来源清单与每份文件的校验和。见[发行流程](../.agents/workflows/release.md)。

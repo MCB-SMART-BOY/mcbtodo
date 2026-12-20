@@ -949,7 +949,7 @@ crates/
 xtask/                     # mcbtodo-xtask，入口含 verify、smoke、linux-dist 和 agent
 ```
 
-以上是当前源码树的角色概览。目标依赖方向见[架构提案](vault-architecture.md)。独立的 `desktop/` 工作区构建 `mcbtodo-desktop`。workspace 还包含根 `Cargo.toml`/`Cargo.lock`、`.cargo/config.toml`、`.agents/`、`docs/`、`examples/`、`deploy/` 与 `.github/`。`.agents/` 保存项目 AI harness/workflow 注册表及来源文档；`cargo xtask agent` 可按注册表准备上下文并校验缓存。workspace package 名与 binary 名见[命名规范](naming.md)。
+以上是当前源码树的角色概览。目标依赖方向见[架构提案](vault-architecture.md)。[mcbtodo-desktop](https://github.com/MCB-SMART-BOY/mcbtodo-desktop) 在独立仓库构建和发行，通过 crates.io 上的 `mcbtodo-client` 访问服务。workspace 还包含根 `Cargo.toml`/`Cargo.lock`、`.cargo/config.toml`、`.agents/`、`docs/`、`examples/`、`deploy/` 与 `.github/`。`.agents/` 保存项目 AI harness/workflow 注册表及来源文档；`cargo xtask agent` 可按注册表准备上下文并校验缓存。workspace package 名与 binary 名见[命名规范](naming.md)。
 
 依赖方向以领域职责为界：应用入口依赖共享 application 用例及较低层库；`application` 仍未覆盖所有适配器读取与编排，不能描述为已完成的唯一业务入口。不要为设计图中的每个逻辑模块额外拆 crate；只有形成稳定边界后再拆分。实际 crate 均以 `mcbtodo-` 为 package 前缀，目录名保持短角色名。
 
