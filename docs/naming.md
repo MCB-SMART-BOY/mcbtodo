@@ -35,4 +35,4 @@
 
 工作区内部依赖同时声明 `path` 和 `version`。本地用相对路径，发布后从 registry 解析。0.7.0 从根工作区向 crates.io 发布了 17 个包。`mcbtodo-xtask` 留在仓库内，`mcbtodo-desktop` 在独立仓库按精确版本从 crates.io 依赖 `mcbtodo-client`。
 
-更新包名或新增包时同步检查工作区成员、描述、仓库 URL、docs.rs 目标、[许可证](licensing.md)和[发行包清单](../distro/README.md)。从干净检出运行 `cargo package --workspace --locked --exclude mcbtodo-xtask`，再执行 `cargo xtask verify-crate-packages`，检查每份归档的来源与许可文件。发布准备会从归档构建并执行发布预演。上传顺序见[发布工作流](../.agents/workflows/release.md)。
+更新包名或新增包时同步检查工作区成员、描述、仓库 URL、docs.rs 目标、[许可证](licensing.md)和[发行包清单](../distro/README.md)。从干净检出运行 `cargo xtask crate-check`，解包编译并检查每份归档的来源与许可文件。发布准备会额外执行发布预演。上传顺序见[发布工作流](../.agents/workflows/release.md)。

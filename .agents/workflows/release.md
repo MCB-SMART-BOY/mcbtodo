@@ -4,7 +4,7 @@
 
 发行说明列出破坏性变更、实际可读输入、切换条件、恢复与尚未覆盖的场景。试验结果与设计目标另列。若新增持久格式，须用发行产物验证一次性转换与拒绝路径。
 
-1. 从干净、准确的发行检出运行 `cargo xtask ci`。依据[发行说明](../../distro/README.md)检查包清单、必要输入、元数据、LICENSE 与通知。先用 `cargo package --workspace --locked --exclude mcbtodo-xtask` 生成并解包编译，再用 `cargo xtask verify-crate-packages` 核对每份归档的提交、路径、干净状态、清单和许可。
+1. 从干净、准确的发行检出运行 `cargo xtask ci`。依据[发行说明](../../distro/README.md)检查包清单、必要输入、元数据、LICENSE 与通知。用 `cargo xtask crate-check --publish-dry-run` 打包并解包编译，核对每份归档的提交、路径、干净状态、清单和许可，再预演发布。普通 CI 用 `cargo xtask crate-check`，省去发布预演。
 2. Linux 上运行 `cargo xtask release-check --sandbox`，核对解包后的核心程序、架构、systemd 单元、校验和及实际运行结果。按需执行 `cargo xtask source-archive`。记录源码包所用的准确标签。
 3. 用 `cargo xtask publish-plan` 查看 Cargo 依赖顺序。中途核对可用 `cargo xtask publish-plan --from NAME`。排除仓库自用的 xtask。预演时注明哪些依赖尚未公开。
 4. 在 Linux 的 x86_64 和 aarch64 上分别运行 `cargo xtask linux-dist --out-dir target/dist`。检查核心与 SDK 的来源清单、解包后的沙箱、独立消费程序的真实提交与回执。Windows 和 macOS 的两种架构另验 `cargo xtask portable-dist --out-dir target/dist`。在每个已有正式标签的干净检出上执行，目标目录须尚不存在。打标签前可将 `--out-dir target/dist` 改成 `--check` 预演，临时文件会在检查结束后丢弃。
@@ -13,7 +13,7 @@
 
 [Arch 核心配方](../../distro/aur/README.md)只使用核心源码和两个架构的核心发行归档、来源清单与校验和。桌面配方由桌面仓库独立生成。另核 Nix 使用的核心源码及摘要。
 
-使用可信旧包运行 `cargo xtask upgrade-rehearsal`，分别验证切换后零写入与已有新写入的回退。参数与操作顺序见[0.7.0 切换指南](../../docs/release-0.7.md)。
+使用可信的单程序旧版运行 `cargo xtask replay --baseline /path/to/old/mcbtodo`，[对照日常响应、重启和投影](../../docs/engineering.md#重构期间必须保住的行为)。另用可信旧包运行 `cargo xtask upgrade-rehearsal`，分别验证切换后零写入与已有新写入的回退。参数与操作顺序见[0.7.0 切换指南](../../docs/release-0.7.md)。
 
 各项检查均不授予上传权限。已有明确授权时才用 `cargo publish --locked -p NAME` 发布对应包。GitHub Release、资产上传、AUR 与上游各自核对授权和最终可见结果，报告已公开版本与失败项。
 

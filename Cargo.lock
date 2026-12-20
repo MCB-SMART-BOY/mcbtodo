@@ -747,9 +747,9 @@ checksum = "b6d2cec3eae94f9f509c767b45932f1ada8350c4bdb85af2fcab4a3c14807981"
 
 [[package]]
 name = "libmeros"
-version = "0.1.0"
+version = "0.1.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "bba08b54e6e3cec9ed2fbbe6592f47c310f2ff8be62a98bcb7018f2c9cc36e17"
+checksum = "b11d3f878c2fdee598571baafae441b734f647f42abbeeecf0dc46ee079d9f7d"
 
 [[package]]
 name = "libsqlite3-sys"
@@ -810,7 +810,7 @@ dependencies = [
 
 [[package]]
 name = "mcbtodo"
-version = "0.7.3"
+version = "0.7.4"
 dependencies = [
  "anyhow",
  "base64",
@@ -844,7 +844,7 @@ dependencies = [
 
 [[package]]
 name = "mcbtodo-agent-codex"
-version = "0.7.3"
+version = "0.7.4"
 dependencies = [
  "anyhow",
  "mcbtodo-ports",
@@ -854,7 +854,7 @@ dependencies = [
 
 [[package]]
 name = "mcbtodo-application"
-version = "0.7.3"
+version = "0.7.4"
 dependencies = [
  "anyhow",
  "chrono",
@@ -876,7 +876,7 @@ dependencies = [
 
 [[package]]
 name = "mcbtodo-client"
-version = "0.8.2"
+version = "0.8.3"
 dependencies = [
  "anyhow",
  "chrono",
@@ -897,7 +897,7 @@ dependencies = [
 
 [[package]]
 name = "mcbtodo-daemon"
-version = "0.7.3"
+version = "0.7.4"
 dependencies = [
  "anyhow",
  "chrono",
@@ -924,7 +924,7 @@ dependencies = [
 
 [[package]]
 name = "mcbtodo-domain"
-version = "0.7.3"
+version = "0.7.4"
 dependencies = [
  "chrono",
  "chrono-tz",
@@ -937,7 +937,7 @@ dependencies = [
 
 [[package]]
 name = "mcbtodo-execution"
-version = "0.7.3"
+version = "0.7.4"
 dependencies = [
  "anyhow",
  "mcbtodo-agent-codex",
@@ -954,7 +954,7 @@ dependencies = [
 
 [[package]]
 name = "mcbtodo-local"
-version = "0.7.3"
+version = "0.7.4"
 dependencies = [
  "anyhow",
  "chrono",
@@ -973,7 +973,7 @@ dependencies = [
 
 [[package]]
 name = "mcbtodo-meros-adapter"
-version = "0.7.3"
+version = "0.7.4"
 dependencies = [
  "chrono-tz",
  "hex",
@@ -989,7 +989,7 @@ dependencies = [
 
 [[package]]
 name = "mcbtodo-platform"
-version = "0.7.3"
+version = "0.7.4"
 dependencies = [
  "anyhow",
  "chrono-tz",
@@ -1004,7 +1004,7 @@ dependencies = [
 
 [[package]]
 name = "mcbtodo-plugin"
-version = "0.7.3"
+version = "0.7.4"
 dependencies = [
  "mcbtodo-ports",
  "serde",
@@ -1013,7 +1013,7 @@ dependencies = [
 
 [[package]]
 name = "mcbtodo-ports"
-version = "0.7.3"
+version = "0.7.4"
 dependencies = [
  "anyhow",
  "chrono",
@@ -1028,7 +1028,7 @@ dependencies = [
 
 [[package]]
 name = "mcbtodo-protocol"
-version = "0.7.3"
+version = "0.7.4"
 dependencies = [
  "chrono",
  "hex",
@@ -1047,7 +1047,7 @@ dependencies = [
 
 [[package]]
 name = "mcbtodo-storage-sqlite"
-version = "0.7.3"
+version = "0.7.4"
 dependencies = [
  "anyhow",
  "chrono",
@@ -1068,7 +1068,7 @@ dependencies = [
 
 [[package]]
 name = "mcbtodo-tui"
-version = "0.7.3"
+version = "0.7.4"
 dependencies = [
  "anyhow",
  "chrono",
@@ -1093,7 +1093,7 @@ dependencies = [
 
 [[package]]
 name = "mcbtodo-vault"
-version = "0.7.3"
+version = "0.7.4"
 dependencies = [
  "anyhow",
  "blake3",
@@ -1115,7 +1115,7 @@ dependencies = [
 
 [[package]]
 name = "mcbtodo-worker"
-version = "0.7.3"
+version = "0.7.4"
 dependencies = [
  "anyhow",
  "mcbtodo-execution",
@@ -1130,7 +1130,7 @@ dependencies = [
 
 [[package]]
 name = "mcbtodo-workflow"
-version = "0.7.3"
+version = "0.7.4"
 dependencies = [
  "chrono",
  "chrono-tz",
@@ -1145,7 +1145,7 @@ dependencies = [
 
 [[package]]
 name = "mcbtodo-xtask"
-version = "0.7.3"
+version = "0.7.4"
 dependencies = [
  "anyhow",
  "base64",
@@ -1175,9 +1175,9 @@ checksum = "4566d79b1fa17cb1520b5ec00f8d8865b2121b8e2e27a6ebbac504f45d86eb36"
 
 [[package]]
 name = "meros"
-version = "0.4.3"
+version = "0.4.4"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "3e071dcf204398aaf7a5928b6920ce06b8d9999a4dca0e2944809b4bdaf76a8b"
+checksum = "67b1eabed836b68b9a9f1739f6f21621343a525f771896734dda75815d0e2609"
 dependencies = [
  "libmeros",
  "meros-dag",

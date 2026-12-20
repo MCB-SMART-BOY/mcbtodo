@@ -68,8 +68,7 @@ cargo xtask ci
 cargo xtask smoke-effect-receipts
 cargo xtask release-check --sandbox
 cargo xtask publish-plan
-cargo package --workspace --locked --exclude mcbtodo-xtask
-cargo xtask verify-crate-packages
+cargo xtask crate-check
 ```
 
 额外验证仅有一个真实文件的安装。请在满足安装路径保护条件的目录下运行。Codex 演练要求真实、受信任的原生 Codex 程序和支持 `--ro-bind-fd` 的 Bubblewrap。模型使用本地固定响应，不调用外部模型服务。

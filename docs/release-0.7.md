@@ -113,8 +113,7 @@ cargo xtask quick
 cargo xtask verify
 cargo xtask ci
 cargo xtask publish-plan
-cargo package --workspace --locked --exclude mcbtodo-xtask
-cargo xtask verify-crate-packages
+cargo xtask crate-check --publish-dry-run
 cargo xtask source-archive --out-dir target/source
 cargo xtask linux-dist --out-dir target/dist
 (cd target/source && sha256sum -c ./*.sha256)

@@ -24,15 +24,26 @@ cargo xtask bench --list
 | 不同构建会不会相互覆盖 | `cargo xtask ci` | Linux 要求隔离执行能力。在独立目标目录编译精简核心并测试关闭默认特性的服务库。再次核对默认核心摘要，直接运行原程序的 daily 与 MCP |
 | 开发树的核心归档能否使用 | `cargo xtask release-check --sandbox` | 在本机 Linux 核对程序、服务定义、许可和摘要，运行解包程序走完换机、工作流、失败恢复及沙箱演练 |
 | 生成 Linux 核心和 SDK | `cargo xtask linux-dist --out-dir target/dist` | 在干净的核心版本标签上构建，核对包内服务、沙箱、SDK 源码与解包后的独立消费者，生成来源清单和摘要 |
-| 核心系统包 | `cargo xtask core-packages --core-tag v0.7.3 --core-dir target/dist --out-dir target/system` | 只使用正式核心。验证、生成并解包 DEB 和 RPM |
+| 核心系统包 | `cargo xtask core-packages --core-tag v0.7.4 --core-dir target/dist --out-dir target/system` | 只使用正式核心。验证、生成并解包 DEB 和 RPM |
 | 生成 Linux 组合归档 | [双标签命令](../distro/README.md#linux-组合包) | 核对标签提交、架构、SDK、IPC、程序摘要与文件归属 |
-| 准备 Cargo 包 | `cargo package --workspace --locked --exclude mcbtodo-xtask`、`cargo xtask verify-crate-packages` | 按[发布工作流](../.github/workflows/release-preparation.yml)先解包编译，再检查归档的来源、元数据和许可。`cargo xtask publish-plan` 列出依赖顺序 |
+| 准备 Cargo 包 | `cargo xtask crate-check` | 在干净检出中打包、解包编译，检查来源、元数据与许可。[发布工作流](../.github/workflows/release-preparation.yml)加 `--publish-dry-run` 预演，不会上传。单独复查已有归档用 `cargo xtask verify-crate-packages` |
 
 macOS 和 Windows 上的 `verify` 与 `ci` 运行各自支持的客户端、设置、离线读取与能力诊断检查，Linux 专属验收另行执行。
 
 在完整源码检出中运行。发布用精简源码包仅承诺构建。Linux 烟测默认使用 Cargo 报告的同版发行程序，支持自定义 `CARGO_TARGET_DIR`。显式指定 `--bin-dir DIR` 时记录摘要并跳过重新构建，当前核心演练只要求目录内有 `mcbtodo`。[桌面仓库的窗口回归](https://github.com/MCB-SMART-BOY/mcbtodo-desktop#集成测试与发行)使用 `MCB_RUNTIME_DIR` 选择核心。来源需要另行核实。套接字可连接仍不足以证明服务能处理日常请求，启动后还会执行一次 `next`。
 
 ## 重构期间必须保住的行为
+
+在 Linux 上用[固定输入回放](../xtask/src/journeys/replay.rs)检查一次核心升级。只传可信的本机程序。相对路径从仓库根解析，旧程序应保存在本次 Cargo 构建的输出路径以外。
+
+```sh
+cargo xtask replay --baseline /path/to/old/mcbtodo
+cargo xtask replay --baseline /path/to/old/mcbtodo --candidate /path/to/new/mcbtodo
+```
+
+默认用 `--locked` 构建本次检出。指定候选程序时跳过核心构建，核对其版本与工作区一致。命令打印两个程序的 SHA-256，拒绝相同文件内容。两次演练分别在私有临时 HOME 里初始化，从 [Markdown 夹具](../tests/fixtures/vault/) 复制数据。先检查 `next`、`why` 与 `show`，再用过期修订完成任务，要求退出码 4、标准输出为空、诊断与阻塞关系正确。随后正常完成，检查下游解锁及服务重启后的状态。
+
+投影使用[单独的夹具](../tests/fixtures/projection-vault/)和固定时刻 `2026-11-20T00:00:00Z`。两次导出的记录都必须逐字节匹配[完整样例](contracts/vectors/valid/complete-snapshot/)。当前清单必须完全一致。旧版只允许导出器版本和按[投影契约](contracts/mcbtodo-projection-v1.md)重算的快照 ID 变化。Linux 的 `ci` 与 `release-check` 自动对当前构建、解包程序分别执行这组检查，无需旧版。跨版本回放只比较相同输入，实际旧库切换与回退另用[升级演练](release-0.7.md#复验入口)。
 
 1. [日常闭环](../xtask/src/journeys/daily.rs)用空工作区创建 A → B → C，提案只预览，采纳后安排 A 并给 B 设截止日期。提交 B、A、B，回执按首次输入顺序列出 B、A，历史事件按依赖顺序写入 A、B，只有 C 解锁。通过真实 Bash 管道重复完成，再重启、备份校验、恢复到另一个 HOME。事件、修订、计划、排期与就绪集合必须一致，自动化保持暂停。
 2. [小图对照](../crates/application/tests/completion.rs)核对汇合、分叉和批外未满足的前置。独立预期、冷加载、分页事件、投影版本分别检查。用[固定输入](../crates/application/tests/workspace_contracts.rs)区分项目过滤、路径冲突、周期规则与无效依赖。

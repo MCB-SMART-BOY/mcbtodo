@@ -54,6 +54,8 @@ cargo xtask smoke daily
 | 改动 | 追加检查 |
 | --- | --- |
 | 工作流、Worker、审批与恢复 | `cargo xtask smoke --sandbox`，在 Linux 环境准备 Bubblewrap 和 Nushell |
+| 核心升级与重构 | Linux 上用 `cargo xtask replay --baseline /path/to/old/mcbtodo` 对照可信旧版。用 `--candidate FILE` 复验已有候选程序。两次运行各用独立临时 HOME 和样例副本 |
+| Cargo 包 | 在干净检出中用 `cargo xtask crate-check` 解包编译、核对来源与许可。发布准备加 `--publish-dry-run` 预演，不上传 |
 | systemd、计时或服务恢复 | [`cargo xtask smoke-systemd`](deploy/systemd/README.md)，需要可访问的用户管理器 |
 | 交付归档 | 开发时用 `cargo xtask release-check --sandbox` 验证核心。正式核心标签上运行 `cargo xtask linux-dist --out-dir target/dist` 生成核心和 SDK。核心系统包和组合归档见[双标签打包](distro/README.md#linux-组合包)。用 `cargo xtask upgrade-rehearsal` 复验，见[切换指南](docs/release-0.7.md)与[发布工作流](.agents/workflows/release.md)，核实目标架构及归档中的命令 |
 | 文档和示例 | [文档维护流程](.agents/workflows/documentation.md)，检查页面、标题链接和实际命令 |

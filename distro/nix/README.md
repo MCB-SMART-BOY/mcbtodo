@@ -4,19 +4,19 @@
 
 [NUR](nur/default.nix) 与 [nixpkgs](nixpkgs/default.nix) 是本地入口。使用与配方同一次检出的源码，切换前退出旧服务并保留用户自定义单元。安装后核对 `systemctl --user show mcbtodo-daemon.service -p FragmentPath -p ExecStart`，确认生效配置使用本次输出。
 
-## 从 0.7.3 发行源码构建
+## 从 0.7.4 发行源码构建
 
-将 [0.7.3 源码归档](https://github.com/MCB-SMART-BOY/mcbtodo/releases/download/v0.7.3/mcbtodo-0.7.3-source.tar.gz)和[校验文件](https://github.com/MCB-SMART-BOY/mcbtodo/releases/download/v0.7.3/mcbtodo-0.7.3-source.tar.gz.sha256)下载到同一个空目录。需要多用户 Nix 和提供 Rust 1.100 或更新版本的 `<nixpkgs>`。在下载目录中执行下列命令。
+将 [0.7.4 源码归档](https://github.com/MCB-SMART-BOY/mcbtodo/releases/download/v0.7.4/mcbtodo-0.7.4-source.tar.gz)和[校验文件](https://github.com/MCB-SMART-BOY/mcbtodo/releases/download/v0.7.4/mcbtodo-0.7.4-source.tar.gz.sha256)下载到同一个空目录。需要多用户 Nix 和提供 Rust 1.100 或更新版本的 `<nixpkgs>`。在下载目录中执行下列命令。
 
 ```sh
-sha256sum -c mcbtodo-0.7.3-source.tar.gz.sha256 || exit 1
-tar -xzf mcbtodo-0.7.3-source.tar.gz || exit 1
-cd mcbtodo-0.7.3 || exit 1
+sha256sum -c mcbtodo-0.7.4-source.tar.gz.sha256 || exit 1
+tar -xzf mcbtodo-0.7.4-source.tar.gz || exit 1
+cd mcbtodo-0.7.4 || exit 1
 nix-build distro/nix/nixpkgs || exit 1
 ./result/bin/mcbtodo --version
 ```
 
-版本应为 `mcbtodo 0.7.3`。切换运行中的服务见[升级说明](https://github.com/MCB-SMART-BOY/mcbtodo/blob/v0.7.3/docs/release-0.7.3.md)。下文的 0.7.0 固定哈希只适用于旧版示例。
+版本应为 `mcbtodo 0.7.4`。切换运行中的服务见[升级说明](https://github.com/MCB-SMART-BOY/mcbtodo/blob/v0.7.4/docs/release-0.7.4.md)。下文的 0.7.0 固定哈希只适用于旧版示例。
 
 ## 从 0.7.0 正式源码构建
 
