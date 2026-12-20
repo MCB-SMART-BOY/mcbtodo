@@ -149,8 +149,8 @@ impl Cli<'_> {
 }
 
 fn create_home(home: &Path) -> Result<()> {
-    fs::create_dir_all(home.join("run"))?;
-    fs::set_permissions(home.join("run"), fs::Permissions::from_mode(0o700))?;
+    fs::create_dir_all(home)?;
+    fs::set_permissions(home, fs::Permissions::from_mode(0o700))?;
     Ok(())
 }
 

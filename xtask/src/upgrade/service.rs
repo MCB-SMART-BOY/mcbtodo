@@ -23,7 +23,9 @@ pub(super) fn user_unit(home: &Path) -> PathBuf {
 // location while keeping host paths read-only and other user homes hidden.
 fn offline(home: &Path, usr: &Path) -> std::process::Command {
     let mut cmd = command(home, Path::new("bwrap"));
-    cmd.env("XDG_RUNTIME_DIR", home.join("run"))
+    // systemd-analyze can leave systemd/private behind. Give each offline
+    // invocation a fresh runtime so the next check never sees a stale socket.
+    cmd.env("XDG_RUNTIME_DIR", "/run/rehearsal")
         .args([
             "--unshare-net",
             "--ro-bind",
@@ -37,6 +39,10 @@ fn offline(home: &Path, usr: &Path) -> std::process::Command {
             "/home",
             "--tmpfs",
             "/run",
+            "--perms",
+            "0700",
+            "--dir",
+            "/run/rehearsal",
             "--tmpfs",
             "/tmp",
             "--ro-bind",
