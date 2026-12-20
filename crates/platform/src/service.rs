@@ -3,7 +3,7 @@
 use std::{
     env, fs,
     io::{ErrorKind, Read},
-    os::unix::ffi::OsStrExt,
+    os::unix::{ffi::OsStrExt, fs::MetadataExt},
     path::{Path, PathBuf},
     process::Command,
 };
@@ -133,6 +133,20 @@ fn check_drop_ins(dir: &Path, include_global: bool) -> Result<()> {
         }
     }
     Ok(())
+}
+
+// NixOS systemd.packages installs a system link, while the manager reports
+// the /etc fragment. Keep that identity for check_loaded and inspect the
+// immutable file in the same store output as the running core.
+fn nixos_target(core: &Path, link: &Path) -> Option<PathBuf> {
+    let output = core.parent()?.parent()?;
+    if output.parent()? != Path::new("/nix/store")
+        || core != output.join("bin/mcbtodo")
+        || link != output.join("lib/systemd/user").join(UNIT)
+    {
+        return None;
+    }
+    Some(output.join("share/systemd/user").join(UNIT))
 }
 
 fn check_file(path: &Path, core: &Path) -> Result<()> {
@@ -307,14 +321,32 @@ pub fn inspect(home: &Path, core: &Path, purpose: Purpose<'_>) -> Inspection {
             check_drop_ins(dir, found || installing)?;
         }
         if found {
-            check_file(&path, core)?;
+            let packaged = Path::new(SYSTEM_DIR).join(UNIT);
+            let nixos = Path::new("/etc/systemd/user").join(UNIT);
+            if path == nixos
+                && let Ok(link) = fs::read_link(&path)
+                && link != Path::new("/dev/null")
+            {
+                let target = nixos_target(core, &link).context("unexpected NixOS service link")?;
+                let meta = fs::symlink_metadata(&target)?;
+                ensure!(
+                    fs::symlink_metadata(&path)?.uid() == 0
+                        && meta.uid() == 0
+                        && meta.mode() & 0o022 == 0
+                        && path.canonicalize()? == target,
+                    "unexpected NixOS service source"
+                );
+                check_file(&target, core)?;
+            } else {
+                check_file(&path, core)?;
+                ensure!(
+                    path == user || path == packaged,
+                    "unexpected systemd unit source {}",
+                    path.display()
+                );
+            }
             ensure!(
-                path == user || path == Path::new(SYSTEM_DIR).join(UNIT),
-                "unexpected systemd unit source {}",
-                path.display()
-            );
-            ensure!(
-                path != user || !Path::new(SYSTEM_DIR).join(UNIT).exists(),
+                path != user || (!packaged.try_exists()? && !nixos.try_exists()?),
                 "user unit takes precedence over the packaged unit"
             );
         }
@@ -368,6 +400,26 @@ pub fn start_managed(paths: &crate::WorkspacePaths, root: &Path, core: &Path) ->
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn only_the_matching_store_output_may_supply_the_nixos_unit() {
+        let core = Path::new("/nix/store/one/bin/mcbtodo");
+        let link = Path::new("/nix/store/one/lib/systemd/user").join(UNIT);
+        assert_eq!(
+            nixos_target(core, &link),
+            Some(Path::new("/nix/store/one/share/systemd/user").join(UNIT))
+        );
+        assert_eq!(
+            nixos_target(Path::new("/nix/store/two/bin/mcbtodo"), &link),
+            None
+        );
+        assert_eq!(nixos_target(Path::new(SYSTEM_CORE), &link), None);
+        assert_eq!(nixos_target(core, Path::new("/dev/null")), None);
+        assert_eq!(
+            nixos_target(core, &Path::new("/home/user/lib/systemd/user").join(UNIT)),
+            None
+        );
+    }
 
     #[test]
     fn manager_must_confirm_the_exact_disk_unit_and_command() -> Result<()> {
