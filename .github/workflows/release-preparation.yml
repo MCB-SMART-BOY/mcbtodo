@@ -117,18 +117,55 @@ jobs:
             libxcb1-dev libvulkan-dev libx11-dev \
             xvfb x11-xserver-utils x11-xkb-utils xdotool xclip imagemagick \
             fonts-noto-core fonts-noto-cjk libgl1-mesa-dri mesa-vulkan-drivers
-      - name: Build and exercise the terminal suite
-        run: cargo xtask release-check --sandbox --out-dir "$RUNNER_TEMP/dist"
-      - name: Build independent clients and verify Linux archives
+      - name: Rehearse the full pipeline without exporting files
+        if: "!startsWith(github.ref, 'refs/tags/v')"
+        run: cargo xtask linux-dist --check
+      - name: Build and exercise tagged releases
+        if: startsWith(github.ref, 'refs/tags/v')
         run: |
-          cargo xtask desktop-checkout "$RUNNER_TEMP/mcbtodo-desktop"
-          cargo build --locked --manifest-path "$RUNNER_TEMP/mcbtodo-desktop/Cargo.toml" --release --bin mcbtodo-desktop --target-dir "$PWD/target"
-          cargo xtask client-dist --bin-dir target/release --out-dir "$RUNNER_TEMP/dist"
-          cargo xtask smoke gui --bin-dir target/release --gui-binary target/release/mcbtodo-desktop
-          cargo xtask linux-dist --bin-dir target/release --out-dir "$RUNNER_TEMP/dist"
+          cargo xtask linux-dist --out-dir "$RUNNER_TEMP/dist"
           cd "$RUNNER_TEMP/dist"
           sha256sum -c ./*.sha256
+          test "$(jq -r .commit "provenance-linux-$ARCH.json")" = "$GITHUB_SHA"
+      - name: Upgrade from the pinned split release and verify rollback
+        if: startsWith(github.ref, 'refs/tags/v')
+        run: |
+          case "$ARCH" in
+            aarch64) expected=ce78b017c6d290d76b0034eb9220ecb907d33817d327e12d31358cd5961fbdf9 ;;
+            x86_64)  expected=36a078275dca3298d0216087186a33ef69a5bb97ac58a688adaa6753f22c2506 ;;
+          esac
+          archive="mcbtodo-desktop-linux-$ARCH.tar.gz"
+          curl -fsSL --retry 3 "https://github.com/MCB-SMART-BOY/mcbtodo/releases/download/v0.6.0/$archive" -o "$RUNNER_TEMP/$archive"
+          echo "$expected  $RUNNER_TEMP/$archive" | sha256sum -c -
+          tar -xzf "$RUNNER_TEMP/$archive" -C "$RUNNER_TEMP"
+          old="$RUNNER_TEMP/mcbtodo-desktop-linux-$ARCH/usr"
+          cargo xtask upgrade-rehearsal --old-bin-dir "$old/bin" \
+            --old-unit "$old/lib/systemd/user/mcbtodo-daemon.service" \
+            --archive "$RUNNER_TEMP/dist/mcbtodo-linux-$ARCH.tar.gz"
+      - name: Verify the installed DEB and remove it
+        if: startsWith(github.ref, 'refs/tags/v')
+        run: |
+          sudo apt-get install -y "$RUNNER_TEMP"/dist/*.deb
+          /usr/bin/mcbtodo-desktop --version
+          desktop-file-validate /usr/share/applications/mcbtodo.desktop
+          XDG_RUNTIME_DIR=$(mktemp -d) systemd-analyze --user verify /usr/lib/systemd/user/mcbtodo-daemon.service
+          cargo xtask smoke --bin-dir /usr/bin daily
+          sudo apt-get purge -y mcbtodo
+          test ! -e /usr/bin/mcbtodo && test ! -e /usr/bin/mcbtodo-desktop
+      - name: Verify the installed RPM and remove it
+        if: startsWith(github.ref, 'refs/tags/v')
+        run: |
+          docker run --rm -v "$RUNNER_TEMP/dist:/packages:ro" registry.fedoraproject.org/fedora:44 bash -eu -c '
+            dnf -y install /packages/*.rpm
+            rpm -V mcbtodo
+            mcbtodo --version
+            mcbtodo serve --help
+            mcbtodo-desktop --version
+            dnf -y remove mcbtodo
+            test ! -e /usr/bin/mcbtodo && test ! -e /usr/bin/mcbtodo-desktop
+          '
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: startsWith(github.ref, 'refs/tags/v')
         with:
           name: mcbtodo-linux-${{ matrix.arch }}
           path: ${{ runner.temp }}/dist/
@@ -145,16 +182,12 @@ jobs:
         include:
           - runner: windows-2025
             target: x86_64-pc-windows-msvc
-            archive: mcbtodo-cli-windows-x86_64.zip
           - runner: windows-11-arm
             target: aarch64-pc-windows-msvc
-            archive: mcbtodo-cli-windows-aarch64.zip
           - runner: macos-15
             target: aarch64-apple-darwin
-            archive: mcbtodo-cli-macos-aarch64.tar.gz
           - runner: macos-15-intel
             target: x86_64-apple-darwin
-            archive: mcbtodo-cli-macos-x86_64.tar.gz
     env:
       RUSTUP_TOOLCHAIN: stable-${{ matrix.target }}
     steps:
@@ -164,13 +197,60 @@ jobs:
           persist-credentials: false
       - name: Install native stable toolchain
         run: rustup toolchain install stable-${{ matrix.target }} --profile minimal
-      - name: Build and exercise the extracted offline clients and sample
-        run: cargo xtask portable-dist --out-dir dist
+      - name: Rehearse the native offline client
+        if: "!startsWith(github.ref, 'refs/tags/v')"
+        run: cargo xtask portable-dist --check
+      - name: Build and exercise the tagged offline client and sample
+        if: startsWith(github.ref, 'refs/tags/v')
+        run: cargo xtask portable-dist --out-dir target/dist
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: startsWith(github.ref, 'refs/tags/v')
         with:
           name: mcbtodo-${{ matrix.target }}
-          path: |
-            mcbtodo/dist/${{ matrix.archive }}
-            mcbtodo/dist/${{ matrix.archive }}.sha256
+          path: mcbtodo/target/dist/
           if-no-files-found: error
           compression-level: 0
+
+  nix:
+    name: Nix runtime · ${{ matrix.arch }}
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - arch: aarch64
+            runner: ubuntu-24.04-arm
+          - arch: x86_64
+            runner: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          path: mcbtodo
+          persist-credentials: false
+      - uses: cachix/install-nix-action@f0447bf06aa65bf41cbcb8dc59be1676534b620c # v32.1.1
+        with:
+          enable_kvm: false
+          set_as_trusted_user: false
+          nix_path: nixpkgs=https://github.com/NixOS/nixpkgs/archive/1e69be93f90631933f1b6cb823bc985c152d2575.tar.gz
+      - name: Build the native Nix package and exercise its own sandbox
+        run: |
+          test "$(uname -m)" = "${{ matrix.arch }}"
+          rustup toolchain install stable --profile minimal
+          cargo xtask setup-runner
+          out=$(nix-build --no-out-link --expr '
+            let pkgs = import <nixpkgs> {};
+                package = import ./distro/nix/nixpkgs { inherit pkgs; };
+                nur = (import ./distro/nix/nur { inherit pkgs; }).mcbtodo;
+            in assert package.drvPath == nur.drvPath; package')
+          nix-store --verify-path "$out"
+          test -s "$out/share/mcbtodo/sandbox-libraries"
+          # Ubuntu restricts user namespaces by executable. Grant the pinned
+          # Bubblewrap image the same permission as setup-runner grants /usr/bin/bwrap.
+          if [ "$(cat /proc/sys/kernel/apparmor_restrict_unprivileged_userns 2>/dev/null || true)" = 1 ]; then
+            bwrap=$(nix-build --no-out-link '<nixpkgs>' -A bubblewrap)/bin/bwrap
+            printf 'abi <abi/4.0>,\nprofile mcbtodo-ci-nix-bwrap %s flags=(unconfined) {\n  userns,\n}\n' "$bwrap" > "$RUNNER_TEMP/nix-bwrap"
+            sudo apparmor_parser --add "$RUNNER_TEMP/nix-bwrap"
+          fi
+          cargo xtask smoke --bin-dir "$out/bin" daily
+          cargo xtask smoke --bin-dir "$out/bin" --sandbox workspace
