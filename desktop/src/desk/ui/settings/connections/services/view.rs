@@ -194,7 +194,7 @@ impl Workbench {
                     ),
             );
         }
-        let ready = !self.sending && self.offline.is_none() && form.command(cx).is_some();
+        let ready = !self.sending && self.offline.is_none() && form.selection(cx).is_some();
         let saved = form.personal || (form.editor.original.is_some() && !form.editor.dirty(cx));
         let (text, ink) = if let Some(message) = &form.problem {
             (message.as_str(), colors().red)

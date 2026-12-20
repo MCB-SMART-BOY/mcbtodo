@@ -358,18 +358,30 @@ impl Session {
         else {
             return Err(ClientError::InvalidResponse);
         };
+        let target =
+            self.check_board(&update, date, zone, prior.map(|b| (&b.cursor.raw, b.date)))?;
+        Ok((*update, target))
+    }
+
+    pub(crate) fn check_board(
+        &self,
+        update: &service::BoardUpdate,
+        date: Option<Date>,
+        zone: TimeZone,
+        prior: Option<(&mcbtodo_domain::workspace::Cursor, Date)>,
+    ) -> Result<Cursor, ClientError> {
         let target = self.cursor(update.view.cursor.clone(), Some(zone))?;
         if date.is_some_and(|day| day != update.view.date)
             || update.view.timezone != zone.name()
-            || prior.is_some_and(|base| {
-                base.cursor.sequence() > target.sequence()
-                    || (base.cursor.sequence() == target.sequence() && base.cursor != target)
-                    || (base.date != update.view.date && !update.reset)
+            || prior.is_some_and(|(cursor, day)| {
+                cursor.seq > target.sequence()
+                    || (cursor.seq == target.sequence() && cursor != &target.raw)
+                    || (day != update.view.date && !update.reset)
             })
         {
             return Err(ClientError::InvalidResponse);
         }
-        Ok((*update, target))
+        Ok(target)
     }
     /// Pass None to use the service's current civil day in this zone.
     pub fn board(&self, date: Option<Date>, zone: TimeZone) -> Result<BoardSnapshot, ClientError> {

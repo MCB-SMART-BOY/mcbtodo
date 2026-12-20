@@ -8,7 +8,7 @@ use mcbtodo_vault::Vault;
 
 /// Resolve a typed selector once before presenting a confirmation.
 pub fn resolve_work(paths: &WorkspacePaths, target: &str) -> Result<WorkSummary> {
-    let Response::Daily(page) = super::exchange(
+    let Response::Daily(page) = super::send_command(
         paths,
         Request::Daily {
             query: DailyQuery::Summary {
@@ -43,7 +43,7 @@ pub fn review(
     let mut observed = None;
     loop {
         let offset = u32::try_from(result.len())?;
-        let Response::Daily(page) = super::exchange(
+        let Response::Daily(page) = super::send_command(
             paths,
             Request::Daily {
                 query: DailyQuery::Review { date: Some(date) },
@@ -129,7 +129,7 @@ pub fn edit_target(
     paths: &WorkspacePaths,
     id: Id,
 ) -> Result<(WorkSummary, String, Vec<mcbtodo_domain::TimeBlock>)> {
-    let Response::Daily(page) = super::exchange(
+    let Response::Daily(page) = super::send_command(
         paths,
         Request::Daily {
             query: DailyQuery::Show {
@@ -165,7 +165,7 @@ pub fn dependency_details(paths: &WorkspacePaths, id: Id) -> Result<DependencyDe
     let mut cursor = None;
     let mut offset = 0;
     loop {
-        let Response::Daily(page) = super::exchange(
+        let Response::Daily(page) = super::send_command(
             paths,
             Request::Daily {
                 query: DailyQuery::Show {

@@ -326,11 +326,13 @@ fn local_deadline_refresh_uses_current_revision_without_discarding_the_draft() -
     let new_deadline = Deadline::Date {
         value: "2026-12-09".parse()?,
     };
-    VaultCommands::new(root, vault.timezone()).set_deadline(
-        id,
-        Some(new_deadline),
-        vault.local().revision(id).unwrap().clone(),
-    )?;
+    LocalMarkdown::new(root, vault.timezone())
+        .commands()
+        .set_deadline(
+            id,
+            Some(new_deadline),
+            vault.local().revision(id).unwrap().clone(),
+        )?;
     let Action::SetDeadline(submission) = press(&mut state, &vault, "2026-12-10\n") else {
         panic!("expected deadline submission");
     };

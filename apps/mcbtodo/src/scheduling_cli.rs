@@ -4,8 +4,8 @@ use anyhow::{Context, Result, ensure};
 use chrono::{DateTime, FixedOffset, NaiveDate};
 use chrono_tz::Tz;
 use clap::{Args, Subcommand};
-use mcbtodo_application::{
-    VaultCommands, VaultQueries,
+use mcbtodo_client::markdown_local::{
+    LocalMarkdown,
     scheduling::{ScheduleDraft, ScheduleReview, WorkScheduleRecord},
 };
 use mcbtodo_domain::{
@@ -97,8 +97,9 @@ fn date_query(from: NaiveDate, through: NaiveDate, timezone: Tz) -> Result<Avail
 }
 
 pub fn run(command: Command, root: &Path, timezone: Tz) -> Result<()> {
-    let queries = VaultQueries::new(root, timezone);
-    let commands = VaultCommands::new(root, timezone);
+    let local = LocalMarkdown::new(root, timezone);
+    let queries = local.queries();
+    let commands = local.commands();
     match command {
         Command::Show => print_json(&queries.work_schedule()?),
         Command::Set { id, revision, file } => {

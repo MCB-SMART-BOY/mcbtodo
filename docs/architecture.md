@@ -6,7 +6,7 @@
 
 ## 一个核心程序，多个进程
 
-P2 引入[按需选择能力的 Rust SDK](client-sdk.md)。默认客户端使用共享 IPC v3 连接现有服务，Worker 私有协议保持 v2。工作区服务与客户端需一起切换。原有桌面和终端暂时通过可选的交互适配层运行。
+P2 引入[按需选择能力的 Rust SDK](client-sdk.md)。默认客户端使用共享 IPC v3 连接现有服务，Worker 私有协议保持 v2。工作区服务与客户端需一起切换。P4 将 CLI、Shell、TUI、MCP、交互式 Agent 和桌面接入同一 SDK。[各端操作对照表](sdk-consumers.md)说明权限、回执、设备设置和 Markdown 兼容接口的归属。
 
 开发树只构建一个非图形产品程序 [mcbtodo](../apps/mcbtodo/src/main.rs)。Linux 上 `mcbtodo serve` 运行[工作区服务](../apps/mcbtodo-daemon/src/lib.rs)，`mcbtodo service install` 安装用户单元。`mcbtodo mcp serve` 继续使用独立的标准输入输出协议。单根、Markdown 和一次性离线命令仍按原有规则选定根与写入者。GUI 使用独立的 `mcbtodo-gui`，没有把图形依赖链接进核心。
 

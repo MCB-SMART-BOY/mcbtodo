@@ -6,17 +6,14 @@ use super::{
 };
 use crate::planning::{self, Caller};
 use anyhow::{Context, Result, bail, ensure};
+use mcbtodo_client::workspace::ToolSession;
 use mcbtodo_domain::{
     Id,
     planning::{MAX_PLAN_ROWS, PlanChoice, PlanRequest, PlanResponse},
     time::parse_date,
-    workspace::{
-        Cursor, Request,
-        service::{Command, Query, Reply},
-    },
+    workspace::{Cursor, Request, service::Query},
 };
 use mcbtodo_platform::WorkspacePaths;
-use mcbtodo_protocol::workspace::{Access as Credential, request_as};
 use serde_json::{Map, Value, json};
 use std::{num::NonZeroUsize, path::Path};
 
@@ -170,7 +167,7 @@ fn field(key: &str) -> Value {
     }
 }
 
-// The domain decodes Request and the owner restricts Command::Work. This
+// The domain decodes Request and the owner restricts work submissions. This
 // schema describes precisely those actions to the calling client.
 fn work_schema() -> Value {
     let id = daily::field("id");
@@ -210,22 +207,10 @@ fn work_schema() -> Value {
 }
 
 pub(super) struct Access {
-    credential: Credential,
-    base: Cursor,
+    session: Box<ToolSession>,
     decisions: bool,
-    scope: Option<Id>,
     work_changes: bool,
     notes: bool,
-}
-
-fn scoped(scope: Option<Id>, command: Command) -> Command {
-    match scope {
-        None => command,
-        Some(scope) => Command::Scoped {
-            scope,
-            operation: Box::new(command),
-        },
-    }
 }
 
 impl Access {
@@ -237,23 +222,9 @@ impl Access {
         work_changes: bool,
         notes: bool,
     ) -> Result<Self> {
-        let credential = Credential::load("mcp")?;
-        let scope = scope.or(credential.scope());
-        let Reply::Head(base) = request_as(
-            &paths.socket_path(),
-            root,
-            None,
-            &credential,
-            scoped(scope, Command::Head),
-        )?
-        else {
-            bail!("Expected a workspace cursor")
-        };
         Ok(Self {
-            credential,
-            base,
+            session: Box::new(ToolSession::connect(paths, root, scope)?),
             decisions,
-            scope,
             work_changes,
             notes,
         })
@@ -261,7 +232,7 @@ impl Access {
 
     fn tools(&self) -> impl Iterator<Item = &'static Tool> {
         available(TOOLS, self.decisions)
-            .filter(|tool| self.scope.is_none() || !tool.name.starts_with("workspace_"))
+            .filter(|tool| self.session.scope().is_none() || !tool.name.starts_with("workspace_"))
             .chain(self.work_changes.then_some(&SUBMIT))
             .chain(self.notes.then_some(&NOTES))
     }
@@ -285,16 +256,8 @@ impl Access {
     }
 
     fn execute(&self, server: &Server<'_>, name: &str, args: &Map<String, Value>) -> Result<Value> {
-        let run = |command| {
-            request_as(
-                &server.paths.socket_path(),
-                server.root,
-                Some(&self.base),
-                &self.credential,
-                scoped(self.scope, command),
-            )
-        };
-        let timezone = server.timezone.name();
+        let mut workspace = self.session.workspace();
+        let timezone = server.timezone;
         let text = |key: &str| {
             args.get(key)
                 .and_then(Value::as_str)
@@ -318,16 +281,10 @@ impl Access {
         ensure!((1..=100).contains(&limit), "Expected limit in 1..=100");
         match name {
             "scope_notes" => {
-                let Reply::ScopeNotes(notes) = run(Command::ScopeNotes)? else {
-                    bail!("Expected scope notes")
-                };
-                return Ok(serde_json::to_value(notes)?);
+                return Ok(serde_json::to_value(workspace.notes()?)?);
             }
             "daily_whoami" => {
-                let Reply::Identity(info) = run(Command::Whoami)? else {
-                    bail!("Expected identity")
-                };
-                return Ok(serde_json::to_value(info)?);
+                return Ok(serde_json::to_value(workspace.whoami()?)?);
             }
             "workspace_submit" => {
                 let req = serde_json::from_value::<Request>(args["request"].clone())
@@ -338,16 +295,11 @@ impl Access {
                         .any(|a| matches!(a, mcbtodo_domain::workspace::Action::Undo { .. })),
                     "completion undo is outside the MCP work scope"
                 );
-                let key = req.request_id;
-                let Reply::Receipt(receipt) = run(Command::Work(req))? else {
-                    bail!("Work outcome unknown. Retry request {key} with identical input.")
-                };
+                let receipt = workspace.work(req)?;
                 return Ok(serde_json::to_value(receipt)?);
             }
             "workspace_scopes" => {
-                let Reply::Scopes(scopes) = run(Command::Scopes { on: date("date")? })? else {
-                    bail!("Expected workspace scopes")
-                };
+                let scopes = workspace.scopes(date("date")?)?;
                 return Ok(json!({"scopes":scopes}));
             }
             "daily_workbench" => {
@@ -358,30 +310,16 @@ impl Access {
                 let since = date("previous_date")?
                     .map(|d| cursor().map(|base| (base, d)))
                     .transpose()?;
-                let Reply::Board(mut update) = run(Command::Board {
-                    calendar: false,
-                    timezone: timezone.into(),
-                    date: date("date")?,
-                    since,
-                })?
-                else {
-                    bail!("Expected a workbench update")
-                };
-                if self.scope.is_some() {
+                let mut update = workspace.board(timezone, date("date")?, since)?;
+                if self.session.scope().is_some() {
                     update.scopes = None;
                 }
                 let mut response = serde_json::to_value(update)?;
-                response["scope"] = json!(self.scope.unwrap_or(self.base.root));
+                response["scope"] = json!(self.session.home());
                 return Ok(response);
             }
             "workspace_changes" => {
-                let Reply::Changes(page) = run(Command::Changes {
-                    base: cursor()?,
-                    limit,
-                })?
-                else {
-                    bail!("Expected a change page")
-                };
+                let page = workspace.changes(cursor()?, limit)?;
                 return Ok(serde_json::to_value(page)?);
             }
             _ => {}
@@ -399,27 +337,10 @@ impl Access {
                 targets: targets()?,
             },
             _ => {
-                return proposal(name, args, |request| {
-                    let Reply::Plan(response) = run(Command::Plan {
-                        timezone: timezone.into(),
-                        request,
-                    })?
-                    else {
-                        bail!("Expected a plan response. Check daily_plan_list before retrying.")
-                    };
-                    Ok(response)
-                });
+                return proposal(name, args, |request| workspace.plan(timezone, request));
             }
         };
-        let Reply::View(view) = run(Command::Query {
-            query,
-            timezone: timezone.into(),
-            date: date("date")?,
-            limit: Some(limit),
-        })?
-        else {
-            bail!("Expected a workspace view")
-        };
+        let view = workspace.query(timezone, query, date("date")?, Some(limit))?;
         Ok(serde_json::to_value(view)?)
     }
 }
@@ -427,7 +348,7 @@ impl Access {
 fn proposal(
     name: &str,
     args: &Map<String, Value>,
-    plan: impl Fn(PlanRequest) -> Result<PlanResponse>,
+    mut plan: impl FnMut(PlanRequest) -> Result<PlanResponse>,
 ) -> Result<Value> {
     let id = || serde_json::from_value::<Id>(args["id"].clone()).context("Expected a plan UUID");
     let proof = || {
@@ -504,22 +425,6 @@ fn missing_work_reply_reports_the_request_key_and_replays_after_reopen() -> Resu
     paths.prepare_state()?;
     let root = paths.vault_root();
     let base = Workspace::create(&root, "Lost reply")?.head().clone();
-    let actor = Access {
-        credential: Credential::local("mcp"),
-        scope: Some(base.root),
-        base: base.clone(),
-        decisions: false,
-        work_changes: true,
-        notes: false,
-    };
-    let server = Server {
-        session: super::Session::Fresh,
-        access: super::Access::Workspace(actor),
-        paths: &paths,
-        root: &root,
-        timezone: chrono_tz::UTC,
-        last_tool_call: None,
-    };
     let key = Id::new_v4();
     let work = Id::new_v4();
     let input = json!({"request":{"base":base,"request_id":key,"actions":[{"op":"add","id":work,"home":base.root,"title":"once"}]}});
@@ -530,6 +435,45 @@ fn missing_work_reply_reports_the_request_key_and_replays_after_reopen() -> Resu
     )?;
     let listener = UnixListener::bind(paths.socket_path())?;
     listener.set_nonblocking(true)?;
+    let serve = |owner: &mut Resident, drop_reply: bool| -> Result<()> {
+        let deadline = Instant::now() + Duration::from_secs(5);
+        let mut stream = loop {
+            match listener.accept() {
+                Ok((peer, _)) => break peer,
+                Err(e) if e.kind() == io::ErrorKind::WouldBlock && Instant::now() < deadline => {
+                    thread::sleep(Duration::from_millis(2))
+                }
+                Err(e) => return Err(e.into()),
+            }
+        };
+        let (principal, operation) = read_authorized(
+            &mut stream,
+            &root.canonicalize()?,
+            (base.root, base.epoch),
+            &cookie,
+        )?;
+        let reply = owner.handle_as(principal, operation)?;
+        if !drop_reply {
+            write_result(&mut stream, Ok(reply))?;
+        }
+        Ok(())
+    };
+    let actor = thread::scope(|threads| -> Result<_> {
+        let caller =
+            threads.spawn(|| Access::connect(&root, &paths, false, Some(base.root), true, false));
+        let mut owner = Resident::new(Workspace::open(&root)?, 4)?;
+        serve(&mut owner, false)?; // capabilities
+        serve(&mut owner, false)?; // read permission
+        caller.join().expect("MCP connection")
+    })?;
+    let server = Server {
+        session: super::Session::Fresh,
+        access: super::Access::Workspace(actor),
+        paths: &paths,
+        root: &root,
+        timezone: chrono_tz::UTC,
+        last_tool_call: None,
+    };
     for drop_reply in [true, false] {
         let mut owner = Resident::new(Workspace::open(&root)?, 4)?;
         let result = thread::scope(|threads| -> Result<_> {
@@ -541,29 +485,7 @@ fn missing_work_reply_reports_the_request_key_and_replays_after_reopen() -> Resu
                     .call(&server, "workspace_submit", input.as_object().unwrap())
                     .unwrap()
             });
-            let deadline = Instant::now() + Duration::from_secs(5);
-            let mut stream = loop {
-                match listener.accept() {
-                    Ok((peer, _)) => break peer,
-                    Err(e)
-                        if e.kind() == io::ErrorKind::WouldBlock && Instant::now() < deadline =>
-                    {
-                        thread::sleep(Duration::from_millis(2))
-                    }
-                    Err(e) => return Err(e.into()),
-                }
-            };
-            let (principal, operation) = read_authorized(
-                &mut stream,
-                &root.canonicalize()?,
-                (base.root, base.epoch),
-                &cookie,
-            )?;
-            let reply = owner.handle_as(principal, operation)?;
-            if !drop_reply {
-                write_result(&mut stream, Ok(reply))?;
-            }
-            drop(stream);
+            serve(&mut owner, drop_reply)?;
             Ok(caller.join().expect("MCP client"))
         })?;
         if drop_reply {

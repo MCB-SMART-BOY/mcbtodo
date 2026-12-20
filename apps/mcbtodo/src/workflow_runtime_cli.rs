@@ -1,11 +1,13 @@
 use std::io::{self, Write};
 
-use anyhow::{Result, bail};
+use anyhow::Result;
 use chrono::{DateTime, Utc};
 use clap::{Args, Subcommand, ValueEnum};
+use mcbtodo_client::daemon_client::runtime::{self, Schedule};
 use mcbtodo_platform::WorkspacePaths;
-use mcbtodo_protocol::workflow::{
-    Fold, Missed, ObservedOutcome, Overlap, Trigger, WorkflowRequest, WorkflowResponse,
+use mcbtodo_workflow::{
+    run::{ObservedOutcome, RunSummary},
+    schedule::{Fold, Missed, Overlap, Trigger},
 };
 use uuid::Uuid;
 
@@ -154,8 +156,8 @@ enum OverlapArg {
 }
 
 impl ScheduleOptions {
-    fn create(self, revision: String, trigger: Trigger) -> WorkflowRequest {
-        WorkflowRequest::AddSchedule {
+    fn create(self, revision: String, trigger: Trigger) -> Schedule {
+        Schedule {
             id: self.id.unwrap_or_else(Uuid::new_v4),
             revision,
             trigger,
@@ -175,16 +177,17 @@ impl ScheduleOptions {
 }
 
 pub fn run(command: Command, paths: &WorkspacePaths) -> Result<()> {
-    let command = match command {
+    match command {
         Command::Run {
             revision,
             at,
             run_id,
-        } => WorkflowRequest::Enqueue {
-            run_id: run_id.unwrap_or_else(Uuid::new_v4),
+        } => print_json(&runtime::enqueue(
+            paths,
+            run_id.unwrap_or_else(Uuid::new_v4),
             revision,
-            due_at: at,
-        },
+            at,
+        )?),
         Command::Inspect { run_id } => {
             let run = daemon_client::workflow_run(paths, run_id)?;
             if let Some(review) = run.approval_review() {
@@ -192,128 +195,143 @@ pub fn run(command: Command, paths: &WorkspacePaths) -> Result<()> {
                 output["approval_review"] = review.into();
                 return print_json(&output);
             }
-            return print_json(&run);
+            print_json(&run)
         }
         Command::Resolve {
             run_id,
             outcome,
             note,
-        } => WorkflowRequest::ResolveUnknown {
+        } => print_json(&runtime::resolve(
+            paths,
             run_id,
-            outcome: match outcome {
+            match outcome {
                 ResolutionOutcome::Completed => ObservedOutcome::Completed,
                 ResolutionOutcome::Failed => ObservedOutcome::Failed,
                 ResolutionOutcome::NotStarted => ObservedOutcome::NotStarted,
             },
             note,
-        },
+        )?),
         Command::Runs { before } => {
             let page = daemon_client::workflow_runs(paths, before)?;
-            return print_json(&WorkflowResponse::Runs {
+            print_json(&Report::Runs {
                 runs: page.runs,
                 next_before: page.next_before,
-            });
+            })
         }
         Command::Trace { run_id, index } => {
-            return print_json(&daemon_client::workflow_step(paths, run_id, index)?);
+            print_json(&daemon_client::workflow_step(paths, run_id, index)?)
         }
-        Command::Artifact { run_id, index } => return read_artifact(paths, run_id, index),
+        Command::Artifact { run_id, index } => {
+            runtime::artifact(paths, run_id, index, &mut io::stdout().lock())
+        }
         Command::Approve {
             run_id,
             node,
             review,
-        } => {
-            return print_json(&daemon_client::decide_workflow(
-                paths,
-                run_id,
-                node,
-                true,
-                Some(review),
-            )?);
-        }
-        Command::Reject { run_id, node } => {
-            return print_json(&daemon_client::decide_workflow(
-                paths, run_id, node, false, None,
-            )?);
-        }
-        Command::Cancel { run_id } => WorkflowRequest::Cancel { run_id },
-        Command::AuthorizeScript { revision, node } => WorkflowRequest::AuthorizeScript {
-            revision,
+        } => print_json(&daemon_client::decide_workflow(
+            paths,
+            run_id,
             node,
-            granted: true,
-        },
-        Command::RevokeScript { revision, node } => WorkflowRequest::AuthorizeScript {
-            revision,
-            node,
-            granted: false,
-        },
-        Command::Schedule { command } => match command {
-            ScheduleCommand::Cron {
-                revision,
-                expression,
-                zone,
-                fold,
-                policy,
-            } => {
-                let fold = match fold {
-                    FoldArg::Earlier => Fold::Earlier,
-                    FoldArg::Later => Fold::Later,
-                    FoldArg::Both => Fold::Both,
-                };
-                policy.create(
+            true,
+            Some(review),
+        )?),
+        Command::Reject { run_id, node } => print_json(&daemon_client::decide_workflow(
+            paths, run_id, node, false, None,
+        )?),
+        Command::Cancel { run_id } => print_json(&runtime::cancel(paths, run_id)?),
+        Command::AuthorizeScript { revision, node } => script(paths, revision, node, true),
+        Command::RevokeScript { revision, node } => script(paths, revision, node, false),
+        Command::Schedule { command } => {
+            let schedule = match command {
+                ScheduleCommand::Cron {
                     revision,
-                    Trigger::Cron {
-                        expression,
-                        timezone: zone,
-                        fold,
-                    },
-                )
-            }
-            ScheduleCommand::Interval {
-                revision,
-                from,
-                seconds,
-                policy,
-            } => policy.create(
-                revision,
-                Trigger::Interval {
-                    anchor: from,
+                    expression,
+                    zone,
+                    fold,
+                    policy,
+                } => {
+                    let fold = match fold {
+                        FoldArg::Earlier => Fold::Earlier,
+                        FoldArg::Later => Fold::Later,
+                        FoldArg::Both => Fold::Both,
+                    };
+                    policy.create(
+                        revision,
+                        Trigger::Cron {
+                            expression,
+                            timezone: zone,
+                            fold,
+                        },
+                    )
+                }
+                ScheduleCommand::Interval {
+                    revision,
+                    from,
                     seconds,
+                    policy,
+                } => policy.create(
+                    revision,
+                    Trigger::Interval {
+                        anchor: from,
+                        seconds,
+                    },
+                ),
+                ScheduleCommand::Dependency {
+                    revision,
+                    upstream_revision,
+                    id,
+                } => Schedule {
+                    id: id.unwrap_or_else(Uuid::new_v4),
+                    revision,
+                    trigger: Trigger::Dependency { upstream_revision },
+                    missed: Missed::Skip,
+                    overlap: Overlap::Queue,
                 },
-            ),
-            ScheduleCommand::Dependency {
-                revision,
-                upstream_revision,
-                id,
-            } => WorkflowRequest::AddSchedule {
-                id: id.unwrap_or_else(Uuid::new_v4),
-                revision,
-                trigger: Trigger::Dependency { upstream_revision },
-                missed: Missed::Skip,
-                overlap: Overlap::Queue,
-            },
-            ScheduleCommand::WorkUnitCompleted {
-                revision,
-                work_unit_id,
-                id,
-            } => WorkflowRequest::AddSchedule {
-                id: id.unwrap_or_else(Uuid::new_v4),
-                revision,
-                trigger: Trigger::WorkUnitCompleted { work_unit_id },
-                missed: Missed::Skip,
-                overlap: Overlap::Queue,
-            },
-            ScheduleCommand::Inspect { id } => WorkflowRequest::InspectSchedule { id },
-            ScheduleCommand::Disable { id } => WorkflowRequest::DisableSchedule { id },
-        },
-    };
-    match daemon_client::workflow(paths, command)? {
-        WorkflowResponse::Run(run) => print_json(&run),
-        WorkflowResponse::Schedule(schedule) => print_json(&schedule),
-        WorkflowResponse::Resolution(resolution) => print_json(&resolution),
-        summary @ WorkflowResponse::ScriptAuthorization { .. } => print_json(&summary),
-        _ => bail!("unexpected workflow response"),
+                ScheduleCommand::WorkUnitCompleted {
+                    revision,
+                    work_unit_id,
+                    id,
+                } => Schedule {
+                    id: id.unwrap_or_else(Uuid::new_v4),
+                    revision,
+                    trigger: Trigger::WorkUnitCompleted { work_unit_id },
+                    missed: Missed::Skip,
+                    overlap: Overlap::Queue,
+                },
+                ScheduleCommand::Inspect { id } => {
+                    return print_json(&runtime::inspect_schedule(paths, id)?);
+                }
+                ScheduleCommand::Disable { id } => {
+                    return print_json(&runtime::disable_schedule(paths, id)?);
+                }
+            };
+            print_json(&runtime::add_schedule(paths, schedule)?)
+        }
     }
+}
+
+// These two commands have historically included a type tag in CLI JSON.
+#[derive(serde::Serialize)]
+#[serde(tag = "type", rename_all = "snake_case")]
+enum Report {
+    Runs {
+        runs: Vec<RunSummary>,
+        next_before: Option<Uuid>,
+    },
+    ScriptAuthorization {
+        revision: String,
+        node: String,
+        granted: bool,
+    },
+}
+
+fn script(paths: &WorkspacePaths, revision: String, node: String, granted: bool) -> Result<()> {
+    runtime::authorize_script(paths, &revision, &node, granted)?;
+    print_json(&Report::ScriptAuthorization {
+        revision,
+        node,
+        granted,
+    })
 }
 
 fn print_json(value: &impl serde::Serialize) -> Result<()> {
@@ -321,28 +339,4 @@ fn print_json(value: &impl serde::Serialize) -> Result<()> {
     serde_json::to_writer_pretty(&mut stdout, value)?;
     writeln!(stdout)?;
     Ok(())
-}
-
-fn read_artifact(paths: &WorkspacePaths, run_id: Uuid, index: u32) -> Result<()> {
-    let mut stdout = io::stdout().lock();
-    let mut offset = 0;
-    loop {
-        let WorkflowResponse::Artifact { bytes, next_offset } = daemon_client::workflow(
-            paths,
-            WorkflowRequest::Artifact {
-                run_id,
-                index,
-                offset,
-            },
-        )?
-        else {
-            bail!("unexpected response to artifact request");
-        };
-        stdout.write_all(&bytes)?;
-        match next_offset {
-            Some(next) if next > offset => offset = next,
-            Some(_) => bail!("daemon returned an invalid artifact offset"),
-            None => return Ok(stdout.flush()?),
-        }
-    }
 }

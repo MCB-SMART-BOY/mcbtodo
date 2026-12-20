@@ -38,14 +38,23 @@ impl Choice {
             || self.heading().to_lowercase().contains(query)
             || self.subtitle(endpoint).to_lowercase().contains(query)
     }
-    fn command(&self, agent: &str, endpoint: Option<&str>) -> Option<String> {
+    fn selection(&self, agent: &str, endpoint: Option<&str>) -> Option<AgentSelection> {
         Some(match self {
-            Self::Existing(label) => format!("/agent {agent} --existing {label}"),
-            Self::Active(model) => format!("/agent {agent} --model {} {model}", endpoint?),
-            Self::Saved(service) => format!(
-                "/agent {agent} --service {} {} {}",
-                service.id, service.endpoint, service.model
-            ),
+            Self::Existing(label) => AgentSelection::Existing {
+                agent: agent.into(),
+                label: label.clone(),
+            },
+            Self::Active(model) => AgentSelection::Model {
+                agent: agent.into(),
+                endpoint: endpoint?.into(),
+                model: model.clone(),
+            },
+            Self::Saved(service) => AgentSelection::Service {
+                agent: agent.into(),
+                service: service.id,
+                endpoint: service.endpoint.clone(),
+                model: service.model.clone(),
+            },
         })
     }
 }
@@ -254,11 +263,11 @@ impl Workbench {
         let command = if p.current(&model) {
             None
         } else {
-            model.command(&p.agent, p.endpoint.as_deref())
+            model.selection(&p.agent, p.endpoint.as_deref())
         };
         self.dismiss_chat_controls(w, cx);
         if let Some(command) = command {
-            self.submit(command, Source::Button, w, cx);
+            self.submit(Source::Button(DeskAction::Agent(command)), w, cx);
         }
     }
 
@@ -486,8 +495,11 @@ mod tests {
         assert!(row.matches("example.test", None));
         assert!(!row.matches("other", None));
         assert_eq!(
-            row.command("opencode", None),
-            Some(format!("/agent opencode --existing {label}"))
+            row.selection("opencode", None),
+            Some(AgentSelection::Existing {
+                agent: "opencode".into(),
+                label: label.into()
+            })
         );
         assert_eq!(row.heading(), "OpenAI/GPT-5");
         assert_eq!(
@@ -512,16 +524,22 @@ mod tests {
         assert!(!first.matches("桌面", Some(endpoint)));
         assert!(other.matches("桌面", Some(endpoint)));
         assert_eq!(
-            first.command("codex", Some(endpoint)),
-            Some(format!("/agent codex --model {endpoint} same"))
+            first.selection("codex", Some(endpoint)),
+            Some(AgentSelection::Model {
+                agent: "codex".into(),
+                endpoint: endpoint.into(),
+                model: "same".into()
+            })
         );
         assert_eq!(
-            other.command("codex", Some(endpoint)),
-            Some(format!(
-                "/agent codex --service {} {} same",
-                service.id, service.endpoint
-            ))
+            other.selection("codex", Some(endpoint)),
+            Some(AgentSelection::Service {
+                agent: "codex".into(),
+                service: service.id,
+                endpoint: service.endpoint,
+                model: "same".into()
+            })
         );
-        assert_eq!(first.command("codex", None), None);
+        assert_eq!(first.selection("codex", None), None);
     }
 }

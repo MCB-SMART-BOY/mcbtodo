@@ -8,11 +8,11 @@ use anyhow::{Context, Result, ensure};
 use chrono::Utc;
 use chrono::{DateTime, FixedOffset, NaiveDate};
 use clap::{Args, Subcommand, ValueEnum};
-use mcbtodo_application::{
-    CompletionExportEntry, VaultCommands, VaultQueries, WorkflowUseCases,
-    document_revision_in_snapshot, project_inbox, work_unit_completion_context,
+use mcbtodo_client::markdown_local::{
+    CompletionExportEntry, LocalMarkdown, WorkflowUseCases, document_revision_in_snapshot,
+    project_inbox, work_unit_completion_context,
 };
-use mcbtodo_application::{
+use mcbtodo_client::markdown_local::{
     work_item_batch::{MAX_CHANGE_BYTES, MAX_TARGETS, Preview, Selection},
     work_query::QueryResult,
 };
@@ -408,18 +408,23 @@ pub(crate) fn run_without_snapshot(
 ) -> Result<()> {
     match command {
         Command::SetDeadline { id, date } => {
-            let doc = VaultCommands::new(root, timezone)
+            let doc = LocalMarkdown::new(root, timezone)
+                .commands()
                 .set_current_deadline(id, Some(date_deadline(date)))?;
             println!("{} {}", doc.id, doc.path.display());
         }
         Command::ClearDeadline { id } => {
-            let doc = VaultCommands::new(root, timezone).set_current_deadline(id, None)?;
+            let doc = LocalMarkdown::new(root, timezone)
+                .commands()
+                .set_current_deadline(id, None)?;
             println!("{} {}", doc.id, doc.path.display());
         }
         Command::ApplyPlan => {
             let edits =
                 serde_json::from_reader(io::stdin().lock()).context("reading plan edits")?;
-            let result = VaultCommands::new(root, timezone).apply_plan(edits)?;
+            let result = LocalMarkdown::new(root, timezone)
+                .commands()
+                .apply_plan(edits)?;
             let revisions = result
                 .documents
                 .iter()
@@ -482,8 +487,9 @@ pub(crate) fn run_without_snapshot(
         Command::WorkItem {
             command: WorkItemCommand::Preview { json },
         } => {
-            let preview =
-                VaultQueries::new(root, timezone).preview_reviewed_work_item_migration()?;
+            let preview = LocalMarkdown::new(root, timezone)
+                .queries()
+                .preview_reviewed_work_item_migration()?;
             let mut output = io::stdout().lock();
             if json {
                 serde_json::to_writer_pretty(&mut output, &preview)?;
@@ -519,7 +525,9 @@ pub(crate) fn run_without_snapshot(
             let preview = if daemon_client::owns_vault(paths, root)? {
                 daemon_client::preview_work_item_batch(paths, selection)?
             } else {
-                VaultCommands::new(root, timezone).review_work_item_batch(selection)?
+                LocalMarkdown::new(root, timezone)
+                    .commands()
+                    .review_work_item_batch(selection)?
             };
             println!("{}", serde_json::to_string_pretty(&preview)?);
             ensure!(
@@ -535,7 +543,9 @@ pub(crate) fn run_without_snapshot(
             let receipt = if daemon_client::owns_vault(paths, root)? {
                 daemon_client::commit_work_item_batch(paths, confirmation)?
             } else {
-                VaultCommands::new(root, timezone).commit_work_item_batch(confirmation, false)?
+                LocalMarkdown::new(root, timezone)
+                    .commands()
+                    .commit_work_item_batch(confirmation, false)?
             };
             println!("{}", serde_json::to_string_pretty(&receipt)?);
             ensure!(
@@ -547,17 +557,19 @@ pub(crate) fn run_without_snapshot(
             crate::migration_cli::run(command, root, timezone, paths)?;
         }
         Command::CaptureInbox { document } => {
-            let written = VaultCommands::new(root, timezone).capture_inbox_entry(
-                InboxEntry {
-                    id: document.id.unwrap_or_else(Id::new_v4),
-                    filed_work_id: None,
-                    captured_at: Utc::now(),
-                    project_id: None,
-                    tags: document.tags,
-                },
-                document.title,
-                document.body,
-            )?;
+            let written = LocalMarkdown::new(root, timezone)
+                .commands()
+                .capture_inbox_entry(
+                    InboxEntry {
+                        id: document.id.unwrap_or_else(Id::new_v4),
+                        filed_work_id: None,
+                        captured_at: Utc::now(),
+                        project_id: None,
+                        tags: document.tags,
+                    },
+                    document.title,
+                    document.body,
+                )?;
             println!("{} {}", written.id, written.path.display());
         }
         Command::CreateWorkItem {
@@ -579,7 +591,7 @@ pub(crate) fn run_without_snapshot(
             if parent == Some(id) {
                 anyhow::bail!("WorkItem {id} cannot parent itself");
             }
-            let commands = VaultCommands::new(root, timezone);
+            let commands = LocalMarkdown::new(root, timezone).commands();
             match (daemon_client::owns_vault(paths, root)?, placement) {
                 (true, placement) => {
                     let synced = match placement {
@@ -592,7 +604,8 @@ pub(crate) fn run_without_snapshot(
                             item.tags,
                         ),
                         Some(placement) => {
-                            let revision = VaultQueries::new(root, timezone)
+                            let revision = LocalMarkdown::new(root, timezone)
+                                .queries()
                                 .work_item_placement_revision(placement)?;
                             daemon_client::create_scoped_work_item(
                                 paths,
@@ -612,7 +625,8 @@ pub(crate) fn run_without_snapshot(
                     }
                 }
                 (false, Some(placement)) => {
-                    let revision = VaultQueries::new(root, timezone)
+                    let revision = LocalMarkdown::new(root, timezone)
+                        .queries()
                         .work_item_placement_revision(placement)?;
                     commands.create_work_item_at(
                         item,
@@ -629,7 +643,7 @@ pub(crate) fn run_without_snapshot(
             println!("{id}");
         }
         Command::ListWorkItems { all_schemas, id } => {
-            let queries = VaultQueries::new(root, timezone);
+            let queries = LocalMarkdown::new(root, timezone).queries();
             let mut output = io::stdout().lock();
             if let Some(id) = id {
                 let row = queries
@@ -658,7 +672,8 @@ pub(crate) fn run_without_snapshot(
             let (revision, synced) = if daemon_client::owns_vault(paths, root)? {
                 daemon_client::set_work_item_status(paths, id, revision, status)?
             } else {
-                let result = VaultCommands::new(root, timezone)
+                let result = LocalMarkdown::new(root, timezone)
+                    .commands()
                     .set_work_item_status(id, &revision, status, false);
                 match result {
                     Ok(document) => (document.revision.digest(), true),
@@ -682,7 +697,8 @@ pub(crate) fn run_without_snapshot(
             let (revision, synced) = if daemon_client::owns_vault(paths, root)? {
                 daemon_client::patch_work_item(paths, id, revision, patch)?
             } else {
-                match VaultCommands::new(root, timezone)
+                match LocalMarkdown::new(root, timezone)
+                    .commands()
                     .patch_work_item(id, &revision, patch, false)
                 {
                     Ok(document) => (document.revision.digest(), true),
@@ -743,7 +759,8 @@ pub(crate) fn run_without_snapshot(
             let evidence = if daemon_client::owns_vault(paths, root)? {
                 daemon_client::work_item_evidence(paths, id)?
             } else {
-                VaultQueries::new(root, timezone)
+                LocalMarkdown::new(root, timezone)
+                    .queries()
                     .work_item_evidence(id)?
                     .with_context(|| format!("WorkItem {id} was not found"))?
             };
@@ -835,45 +852,46 @@ pub(crate) fn run(
             output.flush()?;
             return Ok(());
         }
-        Command::TriageInbox { id, project } => VaultCommands::new(root, vault.timezone())
+        Command::TriageInbox { id, project } => LocalMarkdown::new(root, vault.timezone())
+            .commands()
             .triage_inbox_entry(id, project, revision(vault, id)?)?,
         Command::Capture {
             project,
             document,
             priority,
             recurrence,
-        } => VaultCommands::new(root, vault.timezone()).capture_task(
-            Task {
-                id: document.id.unwrap_or_else(Id::new_v4),
-                project_id: project,
-                status: Default::default(),
-                priority: priority.into(),
-                active_period: None,
-                deadline: document.deadline.map(date_deadline),
-                recurrence: recurrence
-                    .map(|value| {
-                        serde_json::from_str::<CalendarRecurrence>(&value)
-                            .context("invalid task recurrence JSON")
-                    })
-                    .transpose()?,
-                occurrence: None,
-                tags: document.tags,
-            },
-            document.title,
-            document.body,
-            revision(vault, project)?,
-        )?,
+        } => LocalMarkdown::new(root, vault.timezone())
+            .commands()
+            .capture_task(
+                Task {
+                    id: document.id.unwrap_or_else(Id::new_v4),
+                    project_id: project,
+                    status: Default::default(),
+                    priority: priority.into(),
+                    active_period: None,
+                    deadline: document.deadline.map(date_deadline),
+                    recurrence: recurrence
+                        .map(|value| {
+                            serde_json::from_str::<CalendarRecurrence>(&value)
+                                .context("invalid task recurrence JSON")
+                        })
+                        .transpose()?,
+                    occurrence: None,
+                    tags: document.tags,
+                },
+                document.title,
+                document.body,
+                revision(vault, project)?,
+            )?,
         Command::MaterializeTaskOccurrences {
             template,
             from,
             through,
         } => {
             let window = DateSpan::new(from, through)?;
-            let ids = VaultCommands::new(root, vault.timezone()).materialize_task_occurrences(
-                template,
-                window,
-                revision(vault, template)?,
-            )?;
+            let ids = LocalMarkdown::new(root, vault.timezone())
+                .commands()
+                .materialize_task_occurrences(template, window, revision(vault, template)?)?;
             println!(
                 "{}",
                 ids.iter()
@@ -887,7 +905,8 @@ pub(crate) fn run(
             let context = work_unit_completion_context(vault, unit)
                 .with_context(|| format!("no work unit with ID {unit} in the vault"))?;
             let origin = paths.load_or_create_device_identity()?;
-            VaultCommands::new(root, vault.timezone())
+            LocalMarkdown::new(root, vault.timezone())
+                .commands()
                 .with_completion_origin(origin)
                 .complete_work_unit(context, &evidence, |binding, evidence| {
                     validate_evidence(paths, binding, evidence)
@@ -903,27 +922,27 @@ pub(crate) fn run(
                 .with_context(|| {
                     format!("loading published workflow revision {workflow_revision}")
                 })?;
-            VaultCommands::new(root, vault.timezone()).bind_workflow(
-                unit,
-                workflow_revision,
-                expected_revision,
-            )?
+            LocalMarkdown::new(root, vault.timezone())
+                .commands()
+                .bind_workflow(unit, workflow_revision, expected_revision)?
         }
         Command::CreateTimeBlock {
             unit,
             start,
             end,
             availability,
-        } => VaultCommands::new(root, vault.timezone()).create_time_block(
-            unit,
-            start,
-            end,
-            match availability {
-                AvailabilityArg::Busy => Availability::Busy,
-                AvailabilityArg::Free => Availability::Free,
-            },
-            revision(vault, unit)?,
-        )?,
+        } => LocalMarkdown::new(root, vault.timezone())
+            .commands()
+            .create_time_block(
+                unit,
+                start,
+                end,
+                match availability {
+                    AvailabilityArg::Busy => Availability::Busy,
+                    AvailabilityArg::Free => Availability::Free,
+                },
+                revision(vault, unit)?,
+            )?,
         Command::CreateProject {
             slug,
             document,
@@ -934,18 +953,20 @@ pub(crate) fn run(
                 .zip(active_through)
                 .map(|(start, end)| DateSpan::new(start, end).map(Span::DateSpan))
                 .transpose()?;
-            VaultCommands::new(root, vault.timezone()).create_project(
-                Project {
-                    id: document.id.unwrap_or_else(Id::new_v4),
-                    status: Default::default(),
-                    active_period,
-                    deadline: document.deadline.map(date_deadline),
-                    tags: document.tags,
-                },
-                slug,
-                document.title,
-                document.body,
-            )?
+            LocalMarkdown::new(root, vault.timezone())
+                .commands()
+                .create_project(
+                    Project {
+                        id: document.id.unwrap_or_else(Id::new_v4),
+                        status: Default::default(),
+                        active_period,
+                        deadline: document.deadline.map(date_deadline),
+                        tags: document.tags,
+                    },
+                    slug,
+                    document.title,
+                    document.body,
+                )?
         }
         Command::CreateWorkUnit {
             project,
@@ -954,25 +975,27 @@ pub(crate) fn run(
             priority,
             estimated_minutes,
             depends_on,
-        } => VaultCommands::new(root, vault.timezone()).create_work_unit(
-            WorkUnit {
-                id: document.id.unwrap_or_else(Id::new_v4),
-                project_id: project,
-                parent_task_id: task,
-                status: Default::default(),
-                priority: priority.into(),
-                depends_on,
-                estimated_minutes,
-                deadline: document.deadline.map(date_deadline),
-                time_blocks: Vec::new(),
-                workflow_revision: None,
-                evidence: Vec::new(),
-                tags: document.tags,
-            },
-            document.title,
-            document.body,
-            revision(vault, task)?,
-        )?,
+        } => LocalMarkdown::new(root, vault.timezone())
+            .commands()
+            .create_work_unit(
+                WorkUnit {
+                    id: document.id.unwrap_or_else(Id::new_v4),
+                    project_id: project,
+                    parent_task_id: task,
+                    status: Default::default(),
+                    priority: priority.into(),
+                    depends_on,
+                    estimated_minutes,
+                    deadline: document.deadline.map(date_deadline),
+                    time_blocks: Vec::new(),
+                    workflow_revision: None,
+                    evidence: Vec::new(),
+                    tags: document.tags,
+                },
+                document.title,
+                document.body,
+                revision(vault, task)?,
+            )?,
         Command::CreateReminder {
             id,
             target,
@@ -987,13 +1010,9 @@ pub(crate) fn run(
                 "background reminders are only supported for the default Vault ({})",
                 paths.vault_root().display()
             );
-            VaultCommands::new(root, vault.timezone()).create_reminder(
-                id.unwrap_or_else(Id::new_v4),
-                target,
-                schedule,
-                title,
-                body,
-            )?
+            LocalMarkdown::new(root, vault.timezone())
+                .commands()
+                .create_reminder(id.unwrap_or_else(Id::new_v4), target, schedule, title, body)?
         }
     };
     println!("{} {}", written.id, written.path.display());
@@ -1010,7 +1029,9 @@ fn edit_planning(
     let (revision, synced) = if daemon_client::owns_vault(paths, root)? {
         daemon_client::edit_work_item_planning(paths, id, revision, edit)?
     } else {
-        match VaultCommands::new(root, timezone).edit_work_item_planning(id, &revision, edit, false)
+        match LocalMarkdown::new(root, timezone)
+            .commands()
+            .edit_work_item_planning(id, &revision, edit, false)
         {
             Ok(document) => (document.revision.digest(), true),
             Err(mcbtodo_vault::WriteError::PublishedButNotSynced { document, .. }) => {
@@ -1041,7 +1062,8 @@ fn edit_dependency(
     let (revision, synced) = if daemon_client::owns_vault(paths, root)? {
         daemon_client::edit_work_item_dependency(paths, id, revision, edit)?
     } else {
-        match VaultCommands::new(root, timezone)
+        match LocalMarkdown::new(root, timezone)
+            .commands()
             .edit_work_item_dependency(id, &revision, edit, false)
         {
             Ok(document) => (document.revision.digest(), true),

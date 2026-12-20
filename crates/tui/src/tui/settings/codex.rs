@@ -2,6 +2,7 @@ use std::{borrow::Cow, collections::BTreeMap};
 
 use anyhow::{Result, bail, ensure};
 use crossterm::event::KeyCode;
+use mcbtodo_client::preferences::terminal;
 use mcbtodo_platform::{
     ConfigSnapshot, WorkspacePaths,
     codex_config::{CodexConfig, ScalarType},
@@ -23,9 +24,7 @@ pub(in crate::tui) struct CodexForm {
 
 impl CodexForm {
     pub(in crate::tui) fn load(paths: &WorkspacePaths) -> Result<Self> {
-        let original = paths.read_config_snapshot(paths.codex_provider_path(), |text, _| {
-            CodexConfig::parse(text).map(Some)
-        })?;
+        let original = terminal::codex(paths)?;
         let values = original.value().ok().and_then(Option::as_ref).map_or_else(
             Default::default,
             |config| {
@@ -95,9 +94,7 @@ impl CodexForm {
             instructions: instructions.clone(),
             outputs,
         };
-        self.original.save(paths, &Some(config), |config| {
-            config.as_ref().expect("save supplies a draft").encode()
-        })
+        terminal::save_codex(paths, &self.original, config)
     }
 
     pub(super) fn handle(&mut self, key: KeyCode) {

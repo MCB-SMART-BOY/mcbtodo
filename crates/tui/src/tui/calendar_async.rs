@@ -441,8 +441,10 @@ impl CalendarLoader {
                         .spawn(move || {
                             let reply = match request {
                                 Some(request) => Reply::Shared(
-                                    daemon_client::fetch_views_cancellable(&paths, request, &flag)
-                                        .map(Box::new),
+                                    daemon_client::fetch_view_update_cancellable(
+                                        &paths, request, &flag,
+                                    )
+                                    .map(Box::new),
                                 ),
                                 None => {
                                     Reply::Calendar(fetcher(&paths, key.dates, key.timezone, &flag))

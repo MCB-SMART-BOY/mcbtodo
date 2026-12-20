@@ -59,12 +59,7 @@ impl Workbench {
             return;
         }
         self.nav.shift = None;
-        self.submit(
-            "整体改期".into(),
-            Source::Shift(self.nav.marked.clone(), delta),
-            w,
-            cx,
-        );
+        self.submit(Source::Shift(self.nav.marked.clone(), delta), w, cx);
     }
     pub(super) fn shift_key(&mut self, key: &str, w: &mut Window, cx: &mut Context<Self>) {
         match key {

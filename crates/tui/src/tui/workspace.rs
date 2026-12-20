@@ -1,10 +1,11 @@
+use mcbtodo_client::markdown_local::LocalMarkdown;
 use std::{path::Path, sync::Arc};
 
 use anyhow::Result;
 use chrono_tz::Tz;
-use mcbtodo_application::{OutlineItem, project_outline};
+use mcbtodo_client::markdown_local::Vault;
+use mcbtodo_client::markdown_local::{OutlineItem, project_outline};
 use mcbtodo_platform::WorkspacePaths;
-use mcbtodo_vault::Vault;
 
 use super::daemon_views::DaemonViews;
 
@@ -18,7 +19,9 @@ pub(super) enum Workspace {
 
 impl Workspace {
     pub(super) fn load(root: &Path, timezone: Tz) -> Result<Self> {
-        Vault::load(root, timezone).map(|vault| Self::Local(Arc::new(vault)))
+        LocalMarkdown::new(root, timezone)
+            .snapshot()
+            .map(|vault| Self::Local(Arc::new(vault)))
     }
 
     pub(super) fn daemon(timezone: Tz, paths: WorkspacePaths) -> Self {

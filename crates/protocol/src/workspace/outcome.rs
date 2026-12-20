@@ -135,7 +135,8 @@ pub(super) fn validate(
 }
 
 impl ExchangeError {
-    pub(super) fn legacy(self, command: &Command) -> ProtocolError {
+    /// For terminal and tool adapters preserving existing output contracts.
+    pub fn legacy(self, command: &Command) -> ProtocolError {
         let error = match self {
             Self::NotSent(error) => return error,
             Self::Rejected(failure) => return ProtocolError::Workspace(failure.detail),

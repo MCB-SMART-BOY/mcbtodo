@@ -1,7 +1,33 @@
 //! Shared by a foreground window and its single in-flight background turn.
 use super::Desk;
 use anyhow::{Result, ensure};
+use mcbtodo_domain::Id;
 use std::sync::{Arc, Mutex};
+
+// A cloned foreground view can only answer the turn from the same chat.
+// Actual rights and the live workspace cursor are checked again before use.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+struct Origin {
+    root: Id,
+    epoch: Id,
+    user: Id,
+    session: Option<Id>,
+    scope: Id,
+    chat: Id,
+}
+
+impl Origin {
+    fn capture(desk: &Desk) -> Self {
+        Self {
+            root: desk.view.cursor.root,
+            epoch: desk.view.cursor.epoch,
+            user: desk.user_id(),
+            session: desk.session_id(),
+            scope: desk.scope,
+            chat: desk.conversation_id(),
+        }
+    }
+}
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct AgentApproval {
@@ -12,7 +38,7 @@ pub struct AgentApproval {
 
 #[derive(Default, Debug)]
 struct State {
-    active: bool,
+    origin: Option<Origin>,
     stopped: bool,
     request: Option<AgentApproval>,
     answer: Option<bool>,
@@ -30,10 +56,10 @@ impl Drop for Turn {
 }
 
 impl Control {
-    pub(super) fn start(&self) -> Result<Turn> {
+    fn start(&self, origin: Origin) -> Result<Turn> {
         let mut state = self.0.lock().expect("turn");
-        ensure!(!state.active, "当前对话正在回复");
-        state.active = true;
+        ensure!(state.origin.is_none(), "当前对话正在回复");
+        state.origin = Some(origin);
         Ok(Turn(self.clone()))
     }
     pub(super) fn check(&self) -> Result<()> {
@@ -49,7 +75,10 @@ impl Control {
         static NEXT: AtomicU64 = AtomicU64::new(1);
         let mut state = self.0.lock().expect("turn");
         ensure!(
-            state.active && !state.stopped && state.request.is_none() && state.answer.is_none(),
+            state.origin.is_some()
+                && !state.stopped
+                && state.request.is_none()
+                && state.answer.is_none(),
             "工具请求已失效"
         );
         state.request = Some(AgentApproval {
@@ -66,15 +95,30 @@ impl Control {
 }
 
 impl Desk {
+    pub(super) fn start_turn(&self) -> Result<Turn> {
+        self.turn.start(Origin::capture(self))
+    }
+
+    pub(in crate::desk) fn current_turn(&self) -> bool {
+        let state = self.turn.0.lock().expect("turn");
+        !state.stopped && state.origin == Some(Origin::capture(self))
+    }
     pub fn agent_running(&self) -> bool {
-        self.turn.0.lock().expect("turn").active
+        self.turn.0.lock().expect("turn").origin.is_some()
     }
     pub fn agent_approval(&self) -> Option<AgentApproval> {
-        self.turn.0.lock().expect("turn").request.clone()
+        let state = self.turn.0.lock().expect("turn");
+        if state.origin != Some(Origin::capture(self)) {
+            return None;
+        }
+        state.request.clone()
     }
     pub fn answer_agent(&self, id: u64, allow: bool) -> bool {
         let mut state = self.turn.0.lock().expect("turn");
-        if state.stopped || state.request.as_ref().is_none_or(|r| r.id != id) {
+        if state.origin != Some(Origin::capture(self))
+            || state.stopped
+            || state.request.as_ref().is_none_or(|r| r.id != id)
+        {
             return false;
         }
         state.request = None;
@@ -83,7 +127,7 @@ impl Desk {
     }
     pub fn cancel_agent(&self) -> bool {
         let mut state = self.turn.0.lock().expect("turn");
-        if !state.active || state.stopped {
+        if state.origin != Some(Origin::capture(self)) || state.stopped {
             return false;
         }
         state.stopped = true;
@@ -116,12 +160,20 @@ impl Desk {
 #[cfg(all(target_os = "linux", feature = "native-agent"))]
 fn replies_are_single_use_and_never_cross_turns() -> Result<()> {
     let control = Control::default();
-    let turn = control.start()?;
-    assert!(control.start().is_err());
+    let origin = Origin {
+        root: Id::new_v4(),
+        epoch: Id::new_v4(),
+        user: Id::new_v4(),
+        session: None,
+        scope: Id::new_v4(),
+        chat: Id::new_v4(),
+    };
+    let turn = control.start(origin)?;
+    assert!(control.start(origin).is_err());
     control.ask("read", "file")?;
     let id = control.0.lock().unwrap().request.as_ref().unwrap().id;
     drop(turn);
-    let _turn = control.start()?;
+    let _turn = control.start(origin)?;
     assert!(control.decision().is_none());
     control.ask("read", "file")?;
     assert_ne!(id, control.0.lock().unwrap().request.as_ref().unwrap().id);

@@ -212,7 +212,7 @@ impl Workbench {
             }
             _ => self.edit(
                 "连续排期",
-                "/slots",
+                FormKind::Slots,
                 &FormValue::schedule(&self.shown, None),
                 w,
                 cx,

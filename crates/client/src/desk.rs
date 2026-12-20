@@ -1,4 +1,5 @@
 //! Shared interactive workbench. Conversation history stays on this device.
+use crate::workspace::{Submission, Workspace};
 use anyhow::{Context, Result, bail, ensure};
 use chrono::NaiveDate;
 use chrono_tz::Tz;
@@ -13,7 +14,7 @@ use mcbtodo_domain::{
     },
 };
 use mcbtodo_platform::WorkspacePaths;
-use mcbtodo_protocol::workspace::{Access, request_as};
+use mcbtodo_protocol::workspace::Access;
 use std::path::PathBuf;
 use std::sync::Arc;
 
@@ -74,6 +75,8 @@ mod completion;
 #[cfg(all(test, target_os = "linux", feature = "host"))]
 mod completion_tests;
 mod history;
+mod operations;
+pub use operations::*;
 #[cfg(feature = "host")]
 mod recovery;
 use completion::Completion;
@@ -243,40 +246,18 @@ impl Desk {
     ) -> Result<Self> {
         let socket = paths.socket_path();
         let access = Access::load("shell")?;
-        let Reply::Capabilities(caps) =
-            request_as(&socket, &root, None, &access, Command::Capabilities)?
-        else {
-            bail!(crate::ClientError::Incompatible)
-        };
-        let info = caps.identity.clone();
-        let sdk = crate::Client::from_capabilities(
-            crate::Endpoint::new(&socket, &root),
-            access.clone(),
+        let (sdk, info) = crate::Client::open_workbench(
+            &socket,
+            &root,
+            &access,
             match frontend {
                 Frontend::Desktop => "sdk",
                 Frontend::Shell => "shell",
             },
-            *caps,
         )?;
         let scope = scope.unwrap_or(info.scope);
         let binding = sdk.bound_session(Some(crate::ScopeId(scope)))?;
-        let operation = Box::new(Command::Board {
-            calendar: frontend == Frontend::Desktop,
-            timezone: zone.name().into(),
-            date,
-            since: None,
-        });
-        let Reply::Board(update) = request_as(
-            &socket,
-            &root,
-            Some(&info.cursor),
-            &access,
-            Command::Scoped { scope, operation },
-        )?
-        else {
-            bail!("expected board")
-        };
-        binding.cursor(update.view.cursor.clone(), Some(zone))?;
+        let update = binding.workbench_board(zone, date, frontend == Frontend::Desktop, None)?;
         let mut desk = Self::from_view(socket, root, zone, date, update.view);
         desk.sdk = Some(sdk);
         desk.paths = Some(paths.clone());
@@ -353,38 +334,23 @@ impl Desk {
         Ok(session)
     }
 
-    fn read_projection(&self, command: Command) -> Result<Reply> {
-        use mcbtodo_protocol::workspace::ExchangeError;
-        match self.sdk_session()?.exchange(command) {
-            Ok(reply) => Ok(reply),
-            // Reconnect must distinguish no listener from an installed
-            // service that could not authenticate this particular caller.
-            Err(ExchangeError::NotSent(mcbtodo_protocol::ProtocolError::Io(e)))
-                if e.kind() == std::io::ErrorKind::NotConnected =>
-            {
-                Err(mcbtodo_protocol::ProtocolError::Io(e).into())
-            }
-            Err(e) => Err(crate::ClientError::exchange(e).into()),
-        }
+    fn scope_notes(&self) -> Result<Box<ScopeNotes>> {
+        self.sdk_session()?.notes()
+    }
+
+    fn resolve_items(
+        &self,
+        targets: Vec<String>,
+    ) -> Result<(
+        Vec<mcbtodo_domain::workspace::WorkItem>,
+        mcbtodo_domain::workspace::Cursor,
+    )> {
+        let (cursor, items) = Workspace::bound(self.sdk_session()?).resolve(targets)?;
+        Ok((items, cursor))
     }
 
     fn identity(&self) -> Result<Identity> {
-        let Reply::Identity(info) = self.read_projection(Command::Whoami)? else {
-            bail!(crate::ClientError::InvalidResponse)
-        };
-        ensure!(
-            info.scope == self.scope
-                && info.session == self.session_id()
-                && info.user.id == self.user_id()
-                && info.cursor.root == self.view.cursor.root
-                && info.cursor.epoch == self.view.cursor.epoch,
-            crate::ClientError::ContextMismatch
-        );
-        ensure!(
-            info.rights.contains(&Right::Read),
-            crate::ClientError::PermissionDenied
-        );
-        Ok(info)
+        self.sdk_session()?.workbench_identity()
     }
     pub fn scope_label(&self) -> String {
         format!(
@@ -431,35 +397,20 @@ impl Desk {
         let saved = self.sessions.get(&id);
         let first_visit = saved.is_none();
         let date = saved.map_or(self.date, |s| s.date);
-        let Reply::Board(update) = self.in_scope(
-            id,
-            Command::Board {
-                calendar: self.frontend == Frontend::Desktop,
-                timezone: self.zone.name().into(),
-                date,
-                since: None,
-            },
-        )?
-        else {
-            bail!("expected board")
-        };
+        ensure!(!self.agent_running(), "请先停止当前助手，再切换工作范围");
+        let session = self
+            .sdk_session()?
+            .client
+            .bound_session(Some(crate::ScopeId(id)))?;
+        let update =
+            session.workbench_board(self.zone, date, self.frontend == Frontend::Desktop, None)?;
         let plans = update.plans.unwrap_or_default();
         let plan_id = match saved {
             Some(s) => s.plan.filter(|id| plans.iter().any(|p| p.id == *id)),
             None => plans.first().map(|p| p.id),
         };
         let plan = if let Some(plan_id) = plan_id {
-            let Reply::Plan(PlanResponse::Plan(p)) = self.in_scope(
-                id,
-                Command::Plan {
-                    timezone: self.zone.name().into(),
-                    request: PlanRequest::Show { id: plan_id },
-                },
-            )?
-            else {
-                bail!("expected plan")
-            };
-            Some(*p)
+            Some(session.plan_detail(self.zone, PlanRequest::Show { id: plan_id }, "shell")?)
         } else {
             None
         };
@@ -502,41 +453,8 @@ impl Desk {
     pub fn group_indices(&self) -> [Vec<usize>; 3] {
         self.view.group_indices(self.zone)
     }
-    fn call(&self, cmd: Command) -> Result<Reply> {
-        self.in_scope(self.scope, cmd)
-    }
-    fn in_scope(&self, scope: Id, cmd: Command) -> Result<Reply> {
-        self.call_as(scope, cmd, &self.access)
-    }
-    fn call_as(&self, scope: Id, cmd: Command, access: &Access) -> Result<Reply> {
-        let cmd = Command::Scoped {
-            scope,
-            operation: Box::new(cmd),
-        };
-        Ok(request_as(
-            &self.socket,
-            &self.root,
-            Some(&self.view.cursor),
-            access,
-            cmd,
-        )?)
-    }
     fn ask(&self, request: PlanRequest) -> Result<DayPlan> {
-        self.ask_as(request, &self.access)
-    }
-    fn ask_as(&self, request: PlanRequest, access: &Access) -> Result<DayPlan> {
-        let Reply::Plan(PlanResponse::Plan(p)) = self.call_as(
-            self.scope,
-            Command::Plan {
-                timezone: self.zone.name().into(),
-                request,
-            },
-            access,
-        )?
-        else {
-            bail!("expected plan")
-        };
-        Ok(*p)
+        self.sdk_session()?.plan_detail(self.zone, request, "shell")
     }
     fn cancel(&mut self) {
         self.confirm = false;
@@ -563,19 +481,16 @@ impl Desk {
         Ok(())
     }
     pub fn refresh(&mut self) -> Result<bool> {
-        let Reply::Board(update) = self.read_projection(Command::Board {
-            calendar: self.frontend == Frontend::Desktop,
-            timezone: self.zone.name().into(),
-            date: self.date,
-            since: Some((self.view.cursor.clone(), self.view.date)),
-        })?
-        else {
-            bail!("expected board")
-        };
+        let update = self.sdk_session()?.workbench_board(
+            self.zone,
+            self.date,
+            self.frontend == Frontend::Desktop,
+            Some((&self.view.cursor, self.view.date)),
+        )?;
         if update.view.cursor != self.view.cursor {
             self.refresh_rights()?;
         }
-        let board = self.apply_board(*update)?;
+        let board = self.apply_board(update)?;
         Ok(self.finish_completion_refresh() || board)
     }
     /// Poll between commands. Never replace a partially assembled response.
@@ -692,16 +607,7 @@ impl Desk {
         self.message(false, text.into())
     }
     fn query(&self, query: Query, limit: Option<usize>) -> Result<View> {
-        let Reply::View(view) = self.call(Command::Query {
-            query,
-            timezone: self.zone.name().into(),
-            date: Some(self.view.date),
-            limit,
-        })?
-        else {
-            bail!("expected workspace view")
-        };
-        Ok(view)
+        Workspace::bound(self.sdk_session()?).query(self.zone, query, Some(self.view.date), limit)
     }
     fn day_summary(&mut self, query: Query) -> Result<()> {
         let today = matches!(query, Query::Today);
@@ -771,22 +677,25 @@ impl Desk {
         self.chosen().ok().map(|r| r.item.title.as_str())
     }
     fn change(&mut self, request: PlanRequest) -> Result<()> {
-        self.change_as(request, self.access.clone(), None)
+        self.change_as(request, "shell", None)
     }
     fn change_as(
         &mut self,
         request: PlanRequest,
-        access: Access,
+        input: &str,
         replay: Option<Direction>,
     ) -> Result<()> {
         let proposal = matches!(request, PlanRequest::Draft { .. });
-        let result = self.ask_as(request, &access).map_err(|err| {
-            if let Some((_, zone)) = err.to_string().split_once("revise this plan in ") {
-                anyhow::anyhow!("请在草稿原时区 {zone} 调整时间或选择。")
-            } else {
-                err
-            }
-        })?;
+        let result = self
+            .sdk_session()?
+            .plan_detail(self.zone, request, input)
+            .map_err(|err| {
+                if let Some((_, zone)) = err.to_string().split_once("revise this plan in ") {
+                    anyhow::anyhow!("请在草稿原时区 {zone} 调整时间或选择。")
+                } else {
+                    err
+                }
+            })?;
         if result.status != PlanStatus::Draft {
             self.drafting = false;
             self.record_decision(&result);
@@ -854,14 +763,9 @@ impl Desk {
             request_id: Id::new_v4(),
             actions: vec![action.clone()],
         };
-        let r = match self.call(Command::Daily {
-            request: req,
-            timezone: self.zone.name().into(),
-            preview: false,
-            confirm: None,
-        })? {
-            Reply::Receipt(r) => r,
-            Reply::Review(review) => {
+        let r = match self.sdk_session()?.edit_work(self.zone, req)? {
+            Submission::Receipt(r) => *r,
+            Submission::Review(review) => {
                 if self.user.as_ref().is_some_and(|u| !u.owner) {
                     let identity = self.identity()?;
                     ensure!(
@@ -878,9 +782,8 @@ impl Desk {
                     edits: vec![edit],
                 })?;
                 self.drafting = false;
-                return self.send_ephemeral("/review");
+                return self.execute(DeskAction::Review);
             }
-            _ => bail!("expected receipt or review"),
         };
         if let Some(commit) = r.commit {
             self.record_direct(action, commit, &r, direction);
@@ -1017,7 +920,7 @@ impl Desk {
         Ok(())
     }
 
-    /// Chat is a local transcript. Only explicit commands can persist a change.
+    /// Interpret ephemeral text entered by the user. UI widgets use execute.
     pub fn send_ephemeral(&mut self, input: &str) -> Result<()> {
         let input = input.trim();
         ensure!(
@@ -1058,328 +961,92 @@ impl Desk {
         } else {
             input.to_owned()
         };
-        self.message(true, shown);
-        let reviewed = self.reviewed.take();
-        self.confirm = false;
-        // These answers otherwise use only local data. A named session may
-        // have lost access since the previous background refresh.
-        let mut can_decide = true;
-        if self.user.as_ref().is_some_and(|u| !u.owner)
-            && matches!(
-                cmd,
-                "/scopes" | "/scope" | "/focus" | "/review" | "/confirm"
-            )
-        {
-            can_decide = self.identity()?.rights.contains(&Right::Decide);
-        }
-        match cmd {
-            "/notes" => {
-                let Reply::ScopeNotes(notes) = self.call(Command::ScopeNotes)? else {
-                    bail!("expected scope notes");
-                };
-                let mut message = format!("{} · 范围说明 {} 份", notes.name, notes.notes.len());
-                for note in notes.notes {
-                    message.push_str(&format!("\n\n修订 {}\n", note.revision));
-                    if let Some(text) = note.text {
-                        message.extend(text.chars().filter(|c| !c.is_control() || *c == '\n'));
-                    } else {
-                        message
-                            .push_str(&format!("已省略正文（{} 字节，超出本次预算）", note.bytes));
-                    }
+        let reviewed = self.begin_action(shown);
+        use DeskAction as Op;
+        let operation = match cmd {
+            "/notes" => Op::Notes,
+            "/whoami" => Op::Whoami,
+            "/agent" => return self.select_chat_agent(arg),
+            "/agent-access" => return self.agent_access_command(arg),
+            "/ask" => {
+                let (flag, text) = split(arg);
+                let focus = flag == "--focus";
+                Op::Ask {
+                    prompt: if focus { text } else { arg }.to_owned(),
+                    focus,
                 }
-                if notes.omitted > 0 {
-                    message.push_str(&format!("\n另有 {} 份未列出", notes.omitted));
-                }
-                self.say(message);
             }
-            "/whoami" => {
-                let identity = self.identity()?;
-                self.rights.clone_from(&identity.rights);
-                let session = identity
-                    .session
-                    .map_or_else(|| "本机".into(), |id| id.to_string());
-                let rights = identity
-                    .rights
-                    .iter()
-                    .map(ToString::to_string)
-                    .collect::<Vec<_>>()
-                    .join(", ");
-                self.say(format!(
-                    "{} ({}) · 会话 {} · 范围 {} ({}) · 权限 {} · 输入 {}",
-                    identity.user.name,
-                    identity.user.id,
-                    session,
-                    self.scope_label(),
-                    self.scope,
-                    rights,
-                    self.agent_name()
-                ));
-            }
-            "/agent" => self.select_chat_agent(arg)?,
-            "/agent-access" => self.agent_access_command(arg)?,
-            "/ask" => self.ask_agent(arg)?,
             "/focus" => {
-                if !arg.is_empty() {
-                    let id = arg.parse::<Id>().ok();
-                    let mut found = self
-                        .view
-                        .rows
-                        .iter()
-                        .filter(|r| id.map_or(r.item.title == arg, |id| r.item.id == id));
+                // A name lookup consults local data. Check the current grant
+                // before disclosing whether the target is visible or ambiguous.
+                if self.user.as_ref().is_some_and(|u| !u.owner) {
+                    self.identity()?;
+                }
+                let id = if arg.is_empty() {
+                    self.chosen()?.item.id
+                } else if let Ok(id) = arg.parse::<Id>() {
+                    id
+                } else {
+                    let mut found = self.view.rows.iter().filter(|r| r.item.title == arg);
                     let row = found.next().context("当前工作台未找到这项工作")?;
                     ensure!(found.next().is_none(), "有同名工作，请用 UUID 选择");
-                    self.focus = Some(row.item.id);
-                }
-                let row = self.chosen()?;
-                self.say(format!("当前工作 {} · {}", row.item.title, row.item.id));
-            }
-            "/scopes" | "/scope" => self.say(
-                self.scopes
-                    .iter()
-                    .enumerate()
-                    .map(|(i, s)| {
-                        format!(
-                            "{} · {}{}  {}",
-                            i + 1,
-                            self.scope_path(s.id),
-                            self.project_dates(s.id),
-                            s.id
-                        )
-                    })
-                    .collect::<Vec<_>>()
-                    .join("\n"),
-            ),
-            "/help" => self.say(HELP),
-            "/day" => {
-                let date = match arg {
-                    "" | "today" => None,
-                    _ => Some(arg.parse()?),
+                    row.item.id
                 };
-                self.set_day(date)?;
-                self.say(format!("工作台日期 {} · {}", self.view.date, self.zone));
+                Op::Focus(id)
             }
-            "/today" | "今天" | "今天做什么" | "今天做什么？" => {
-                self.day_summary(Query::Today)?
-            }
-            "/next" | "下一步" => self.day_summary(Query::Next)?,
-            "/why" | "为什么" => {
-                let id = self.chosen()?.item.id;
-                let v = self.query(
-                    Query::Why {
-                        targets: vec![id.to_string()],
-                    },
-                    None,
-                )?;
-                let row = v.rows.first().context("工作已变化")?;
-                if row.ready {
-                    self.say(format!("{} 已可执行。", row.item.title))
-                } else if row.blocked_by.is_empty() {
-                    self.say(match row.outside_blockers {
-                        Some(n) => format!("等待范围外的 {n} 项前置工作。"),
-                        None => "当前状态不可执行，请查看工作详情。".into(),
-                    })
-                } else {
-                    let Reply::Resolved { items, .. } = self.call(Command::Resolve {
-                        targets: row.blocked_by.iter().take(8).map(Id::to_string).collect(),
-                    })?
-                    else {
-                        bail!("expected prerequisites")
-                    };
-                    let outside = row
-                        .outside_blockers
-                        .map(|n| format!("，另有 {n} 项在范围外"))
-                        .unwrap_or_default();
-                    self.say(format!(
-                        "范围内等待 {} 项{outside} · {}",
-                        row.blocked_by.len(),
-                        items
-                            .iter()
-                            .map(|w| w.title.as_str())
-                            .collect::<Vec<_>>()
-                            .join("、")
-                    ));
-                }
-            }
-            "/add" => self.write(Action::Add {
-                id: Id::new_v4(),
-                home: self.scope,
-                title: arg.into(),
-                requires: vec![],
-            })?,
+            "/scopes" | "/scope" => Op::Scopes,
+            "/help" => Op::Help,
+            "/day" => Op::Day(match arg {
+                "" | "today" => None,
+                _ => Some(arg.parse()?),
+            }),
+            "/today" | "今天" | "今天做什么" | "今天做什么？" => Op::Today,
+            "/next" | "下一步" => Op::Next,
+            "/why" | "为什么" => Op::Why,
+            "/add" => Op::Add(arg.into()),
             "/done" => {
                 ensure!(arg.is_empty(), "请直接用 /done 完成当前工作");
-                self.complete(self.chosen()?.item.id, &self.view.cursor.clone())?
+                Op::Done
             }
             "/undo" | "/redo" => {
                 ensure!(arg.is_empty(), "请使用 /undo 或 /redo，不需要参数");
-                return self.replay(if cmd == "/redo" {
-                    Direction::Redo
-                } else {
-                    Direction::Undo
-                });
+                if cmd == "/redo" { Op::Redo } else { Op::Undo }
             }
-            "/cancel" => {
-                self.history.cancel();
-                self.drafting = false;
-                self.say("已取消确认，未提交。")
-            }
-            "/new" => {
-                self.drafting = true;
-                self.plan = None;
-                self.say("下一条编辑将新建草稿，已有计划保留在 /plan。")
-            }
-            "/plan" => {
-                if let Ok(id) = arg.parse::<Id>() {
-                    self.select_plan(id)?;
-                    self.say("已打开指定计划。");
-                    return Ok(());
-                }
-                let index = if arg.is_empty() { 0 } else { number(arg)? };
-                let id = self.plans.get(index).context("没有这份计划")?.id;
-                self.select_plan(id)?;
-                let list = self
-                    .plans
-                    .iter()
-                    .enumerate()
-                    .skip(index)
-                    .take(5)
-                    .map(|(i, p)| format!("{} · {} ({}/{})", i + 1, p.source, p.selected, p.total))
-                    .collect::<Vec<_>>();
-                self.say(format!(
-                    "查看第 {} 份，共 {} 份。{}",
-                    index + 1,
-                    self.plans.len(),
-                    list.join("  ")
-                ));
-            }
-            "/review" => {
-                let p = self.current()?;
-                ensure!(p.status != PlanStatus::Undone, "这份计划已撤回");
-                ensure!(p.issues.is_empty(), "{}", p.issues.join(" · "));
-                if !can_decide {
-                    self.say(format!("只读预览 · 已选 {} 项，{} 处时间冲突。当前缺少 decide 权限，请由有权的 User 复核。",p.summary().selected,p.conflicts.len()));
-                    return Ok(());
-                }
-                let verb = if p.status == PlanStatus::Draft {
-                    "提交"
-                } else {
-                    "撤回"
-                };
-                let text = format!(
-                    "将{verb} {} 项，{} 处时间冲突。请核对差异后 /confirm 或 /cancel。",
-                    p.summary().selected,
-                    p.conflicts.len()
-                );
-                self.reviewed = Some((p.id, p.proof.clone(), p.status));
-                self.confirm = true;
-                self.say(text);
-            }
+            "/cancel" => Op::Cancel,
+            "/new" => Op::NewPlan,
+            "/plan" => match arg.parse::<Id>() {
+                Ok(id) => Op::Plan(id),
+                Err(_) => Op::PlanAt(if arg.is_empty() { 0 } else { number(arg)? }),
+            },
+            "/review" => Op::Review,
             "/confirm" => {
                 ensure!(arg.is_empty(), "请只输入 /confirm");
-                ensure!(can_decide, "当前缺少 decide 权限，请由有权的 User 复核。");
-                let (id, proof, status) = reviewed.context("请先 /review 核对新差异")?;
-                self.change(if status == PlanStatus::Draft {
-                    PlanRequest::Apply { id, proof }
-                } else {
-                    PlanRequest::Undo { id, proof }
-                })?;
+                Op::Confirm
             }
-            "/set" | "/toggle" => {
+            "/toggle" => Op::Toggle(number(split(arg).0)?),
+            "/set" => {
                 let (n, value) = split(arg);
-                let p = self.current()?;
-                ensure!(p.status == PlanStatus::Draft, "仅草稿可调整");
-                let mut rows = p.choices();
-                let row = rows.get_mut(number(n)?).context("行号超出计划范围")?;
-                if cmd == "/toggle" {
-                    row.selected = !row.selected
-                } else {
-                    match &mut row.edit {
-                        Edit::Schedule { start, end, .. } => {
-                            (*start, *end) = on_date(value, self.view.date)?;
-                        }
-                        Edit::Due { date, .. } => {
-                            *date = if value == "-" {
-                                None
-                            } else {
-                                Some(value.parse()?)
-                            }
-                        }
-                        Edit::Create { title, .. } | Edit::Rename { title, .. } => {
-                            *title = value.into()
-                        }
-                        _ => bail!("仅可调整标题、日期或时段"),
-                    }
-                }
-                self.change(PlanRequest::Revise {
-                    id: p.id,
-                    proof: p.proof.clone(),
-                    rows,
-                })?
+                let row = number(n)?;
+                Op::plan_row(self.current()?, row, value)?
             }
-            "/time" | "/due" | "/clear" | "/edit" | "/unschedule" => {
-                let edit = match cmd {
-                    "/time" => {
-                        let (start, end) = on_date(arg, self.view.date)?;
-                        FocusEdit::Schedule { start, end }
-                    }
-                    "/edit" => FocusEdit::Edit { title: arg.into() },
-                    "/clear" | "/unschedule" => {
-                        ensure!(arg.is_empty(), "请直接输入 {cmd}");
-                        if cmd == "/clear" {
-                            FocusEdit::Clear {}
-                        } else {
-                            FocusEdit::Unschedule {}
-                        }
-                    }
-                    _ => FocusEdit::Due { date: arg.parse()? },
-                }
-                .bind(self)?;
-                if quick || (!self.drafting && self.can_write_work()) {
-                    let id = self.chosen()?.item.id;
-                    let action = match edit {
-                        Edit::Rename { title, .. } => Action::Edit { id, title },
-                        Edit::Due { date, .. } => Action::Due { id, due: date },
-                        Edit::Unschedule { .. } => Action::Schedule { id, block: None },
-                        Edit::Schedule { start, end, .. } => {
-                            let span = mcbtodo_domain::edit::parse_block(&start, &end, self.zone)
-                                .map_err(anyhow::Error::msg)?;
-                            Action::Schedule {
-                                id,
-                                block: Some(mcbtodo_domain::workspace::TimeBlock {
-                                    start: span.start_utc(),
-                                    end: span.end_utc(),
-                                }),
-                            }
-                        }
-                        _ => unreachable!("only focused edits can be submitted directly"),
-                    };
-                    self.write(action)?
-                } else if let Some(p) = self
-                    .plan
-                    .as_ref()
-                    .filter(|p| self.drafting && p.status == PlanStatus::Draft)
-                {
-                    let mut rows = p.choices();
-                    rows.push(PlanChoice {
-                        selected: true,
-                        edit,
-                    });
-                    self.change(PlanRequest::Revise {
-                        id: p.id,
-                        proof: p.proof.clone(),
-                        rows,
-                    })?
+            "/time" => Op::schedule(arg)?,
+            "/due" => Op::Due(Some(arg.parse()?)),
+            "/edit" => Op::Rename(arg.into()),
+            "/clear" | "/unschedule" => {
+                ensure!(arg.is_empty(), "请直接输入 {cmd}");
+                if cmd == "/clear" {
+                    Op::Due(None)
                 } else {
-                    self.change(PlanRequest::Draft {
-                        source: "工作台".into(),
-                        edits: vec![edit],
-                    })?
+                    Op::Unschedule
                 }
             }
             _ if cmd.starts_with('/') => bail!("未知指令，请输入 /help"),
-            _ => self.say(NOTE_RECEIPT),
-        }
-        Ok(())
+            _ => {
+                self.say(NOTE_RECEIPT);
+                return Ok(());
+            }
+        };
+        self.dispatch_action(operation, quick, reviewed)
     }
 }
 

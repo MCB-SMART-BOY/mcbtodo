@@ -1,0 +1,148 @@
+//! Device-local preferences. The desktop owns display formats and
+//! inheritance. The terminal adapter also handles explicit configuration
+//! edits, separately from the presentation-only keys below.
+use anyhow::Result;
+use mcbtodo_domain::Id;
+use mcbtodo_platform::WorkspacePaths;
+use std::{io, path::PathBuf};
+pub mod terminal;
+
+/// User defaults follow the user across restores of the same root. Narrower
+/// layers are specific to an epoch, and never keyed by a display name.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Preference {
+    Desktop,
+    Sidebar,
+    User {
+        root: Id,
+        user: Id,
+    },
+    Vault {
+        root: Id,
+        epoch: Id,
+        user: Id,
+    },
+    Scope {
+        root: Id,
+        epoch: Id,
+        user: Id,
+        scope: Id,
+    },
+    Chat {
+        root: Id,
+        epoch: Id,
+        user: Id,
+        scope: Id,
+        chat: Id,
+    },
+}
+
+impl Preference {
+    fn file(self, paths: &WorkspacePaths) -> PathBuf {
+        let name = match self {
+            Self::Desktop => "desktop-preferences".to_owned(),
+            Self::Sidebar => "desktop-sidebar".to_owned(),
+            Self::User { root, user } => format!("prefs-user-{root}-{user}.json"),
+            Self::Vault { root, epoch, user } => format!("prefs-vault-{root}-{epoch}-{user}.json"),
+            Self::Scope {
+                root,
+                epoch,
+                user,
+                scope,
+            } => format!("prefs-scope-{root}-{epoch}-{user}-{scope}.json"),
+            Self::Chat {
+                root,
+                epoch,
+                user,
+                scope,
+                chat,
+            } => format!("prefs-chat-{root}-{epoch}-{user}-{scope}-{chat}.json"),
+        };
+        paths.state_dir().join(name)
+    }
+
+    /// Only a missing file selects the default. Preserve all other errors.
+    pub fn read(self, paths: &WorkspacePaths) -> Result<Option<String>> {
+        match paths.read_state_file(&self.file(paths)) {
+            Ok(text) => Ok(Some(text)),
+            Err(error)
+                if error
+                    .downcast_ref::<io::Error>()
+                    .is_some_and(|e| e.kind() == io::ErrorKind::NotFound) =>
+            {
+                Ok(None)
+            }
+            Err(error) => Err(error),
+        }
+    }
+
+    /// Supply the exact value previously read. On conflict reload before
+    /// choosing whether to apply the edit to the new value.
+    #[cfg(unix)]
+    pub fn save(self, paths: &WorkspacePaths, observed: Option<&str>, value: &str) -> Result<()> {
+        paths.compare_write_state(&self.file(paths), observed, value.as_bytes())
+    }
+}
+
+#[cfg(all(test, unix))]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn two_windows_cannot_overwrite_a_newer_preference() -> Result<()> {
+        let home = tempfile::tempdir()?;
+        let paths = WorkspacePaths::from_home(home.path().to_owned());
+        let root = Id::new_v4();
+        let user = Id::new_v4();
+        let epoch = Id::new_v4();
+        let scope = Id::new_v4();
+        let chat = Id::new_v4();
+        let key = Preference::Chat {
+            root,
+            epoch,
+            user,
+            scope,
+            chat,
+        };
+        assert_eq!(
+            key.file(&paths),
+            paths.state_dir().join(format!(
+                "prefs-chat-{root}-{epoch}-{user}-{scope}-{chat}.json"
+            ))
+        );
+        for key in [
+            Preference::Desktop,
+            Preference::Sidebar,
+            Preference::User { root, user },
+            Preference::Vault { root, epoch, user },
+            Preference::Scope {
+                root,
+                epoch,
+                user,
+                scope,
+            },
+            key,
+        ] {
+            assert_eq!(key.read(&paths)?, None);
+            key.save(&paths, None, "a")?;
+            let first = key.read(&paths)?;
+            let second = key.read(&paths)?;
+            key.save(&paths, first.as_deref(), "b")?;
+            assert!(key.save(&paths, second.as_deref(), "c").is_err());
+            assert_eq!(key.read(&paths)?.as_deref(), Some("b"));
+        }
+        assert_eq!(
+            (Preference::Chat {
+                root,
+                epoch: Id::new_v4(),
+                user,
+                scope,
+                chat
+            })
+            .read(&paths)?,
+            None
+        );
+        assert!(!paths.vault_root().exists());
+        Ok(())
+    }
+}

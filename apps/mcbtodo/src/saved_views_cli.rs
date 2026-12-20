@@ -1,6 +1,6 @@
 use anyhow::{Result, ensure};
 use clap::Subcommand;
-use mcbtodo_application::work_query::{self, Preset};
+use mcbtodo_client::markdown_local::work_query::{self, Preset};
 use mcbtodo_client::saved_views::{Catalog, Layout};
 use mcbtodo_platform::WorkspacePaths;
 

@@ -2,8 +2,8 @@ use std::{num::NonZeroU32, path::Path};
 
 use chrono::DateTime;
 use crossterm::event::KeyCode;
-use mcbtodo_application::work_query::QueryRow;
 use mcbtodo_client::daemon_client::WriteFailure;
+use mcbtodo_client::markdown_local::work_query::QueryRow;
 use mcbtodo_domain::{
     Id, WorkItemFieldEdit, WorkItemPatch, WorkItemPlan, WorkItemSource, WorkItemStatus,
     time::{Deadline, ZonedMoment},
@@ -15,7 +15,7 @@ use super::{
     undo::{Mutation, UndoEntry},
 };
 
-const MAX_VALUE_BYTES: usize = mcbtodo_application::work_query::MAX_RESULT_BYTES;
+const MAX_VALUE_BYTES: usize = mcbtodo_client::markdown_local::work_query::MAX_RESULT_BYTES;
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Field {

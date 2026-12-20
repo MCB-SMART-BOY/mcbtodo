@@ -1,7 +1,7 @@
 //! Bounded requests against one observation. Stage output until every
 //! target and cursor has succeeded, spilling large pipelines to disk.
 use super::{DailyBatchKind, DailyQuery, DailyResult, Failure, Output, emit, fetch};
-use mcbtodo_protocol::wire::MAX_FRAME_BYTES;
+use mcbtodo_client::daemon_client::MAX_REQUEST_BYTES;
 use std::{
     io::{self, BufRead, BufWriter, Read, Seek, Write},
     path::Path,
@@ -9,7 +9,7 @@ use std::{
 
 const MAX_TARGETS: usize = 100;
 // Reserve space for the envelope, action, both cursors and version.
-const TARGET_BYTES: usize = MAX_FRAME_BYTES as usize - 512;
+const TARGET_BYTES: usize = MAX_REQUEST_BYTES as usize - 512;
 
 pub(super) fn execute(
     socket: &Path,
@@ -89,13 +89,13 @@ pub(super) fn read_targets(
         let mut target = String::new();
         let size = input
             .by_ref()
-            .take(u64::from(MAX_FRAME_BYTES))
+            .take(u64::from(MAX_REQUEST_BYTES))
             .read_line(&mut target)
             .map_err(|error| Failure(2, format!("stdin line {line}: {error}")))?;
         if size == 0 {
             break;
         }
-        if size == MAX_FRAME_BYTES as usize {
+        if size == MAX_REQUEST_BYTES as usize {
             return Err(Failure(
                 2,
                 format!("stdin line {line} exceeds the IPC size limit"),

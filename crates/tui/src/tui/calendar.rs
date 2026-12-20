@@ -1,6 +1,6 @@
 use chrono::{DateTime, Datelike, Days, LocalResult, NaiveDate, TimeZone, Timelike};
 use chrono_tz::Tz;
-use mcbtodo_application::CalendarItem;
+use mcbtodo_client::markdown_local::CalendarItem;
 use mcbtodo_domain::{
     CalendarKind, Occurrence,
     time::{DateSpan, Span},

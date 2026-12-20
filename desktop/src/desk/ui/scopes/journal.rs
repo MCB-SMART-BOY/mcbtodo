@@ -153,8 +153,7 @@ impl Workbench {
             self.set_mode(Mode::Day, w, cx);
         } else {
             self.submit(
-                format!("/day {}", period.start),
-                Source::Switch(Page::Board),
+                Source::Switch(Page::Board, DeskAction::Day(Some(period.start))),
                 w,
                 cx,
             );
@@ -350,7 +349,7 @@ impl Workbench {
                 }
             }
             "4" | "5" | "6" | "7" => book.scale = SCALES[(key.as_bytes()[0] - b'4') as usize],
-            "t" => self.submit("/day today".into(), Source::Button, w, cx),
+            "t" => self.submit(Source::Button(DeskAction::Day(None)), w, cx),
             "[" | "]" => {
                 if let Some(period) = book
                     .period(self.shown.view.date)

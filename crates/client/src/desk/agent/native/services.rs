@@ -2,8 +2,11 @@
 //! The catalogue selects a default for an explicit connection. Open conversations
 //! retain the reviewed address and never look up a replacement by name.
 use super::{Adapter, Desk, Id, Profile, validate};
-use crate::desk::{agent::Model, split};
-use anyhow::{Context, Result, bail, ensure};
+use crate::desk::agent::{
+    Model,
+    selection::{Choice, Route},
+};
+use anyhow::{Context, Result, ensure};
 use serde::{Deserialize, Serialize};
 use std::{collections::BTreeSet, path::PathBuf};
 
@@ -312,11 +315,10 @@ impl Desk {
     pub(in crate::desk::agent) fn choose_model(
         &self,
         agent: &str,
-        options: &str,
+        choice: Choice<'_>,
         profile: &Profile,
     ) -> Result<Option<Model>> {
-        let (flag, value) = split(options);
-        if options.is_empty() {
+        if matches!(choice, Choice::Default) {
             let list = self.catalogue(agent)?;
             if let Some(label) = list.existing {
                 self.check_existing(agent, &label)?;
@@ -330,8 +332,8 @@ impl Desk {
                 }));
             }
         }
-        match (flag, value) {
-            ("", "") | ("--local", "") => {
+        match choice {
+            Choice::Default | Choice::Local => {
                 if let Some(model) = &profile.model {
                     validate(
                         profile
@@ -341,37 +343,38 @@ impl Desk {
                         model,
                     )?;
                 }
-                if flag == "--local" {
+                if matches!(choice, Choice::Local) {
                     self.clear_model_default(agent)?;
                 }
                 Ok(None)
             }
-            ("--existing", "") => {
+            Choice::Existing {
+                label: "",
+                save: true,
+            } => {
                 let label = self.existing_model(agent)?;
                 self.set_default_existing(agent, &label)?;
                 Ok(Some(Model::Existing(label)))
             }
-            ("--existing" | "--save-existing", label) => {
-                if flag == "--save-existing" {
+            Choice::Existing { label, save } => {
+                if save {
                     self.set_default_existing(agent, label)?;
                 } else {
                     self.check_existing(agent, label)?;
                 }
                 Ok(Some(Model::Existing(label.into())))
             }
-            ("--model" | "--service" | "--once" | "--save-model", args) => {
-                let (key, args) = if flag == "--service" {
-                    split(args)
-                } else {
-                    ("", args)
-                };
-                let (url, model) = split(args);
-                let endpoint = url.trim_end_matches('/');
+            Choice::Model {
+                endpoint,
+                model,
+                route,
+            } => {
+                let endpoint = endpoint.trim_end_matches('/');
                 self.native_program(agent)?;
                 validate(endpoint, model)?;
-                let service = match flag {
-                    "--once" => None,
-                    "--save-model" => {
+                let service = match route {
+                    Route::Once => None,
+                    Route::Save => {
                         let prior = self
                             .services(agent)?
                             .into_iter()
@@ -383,9 +386,8 @@ impl Desk {
                                 .id,
                         )
                     }
-                    "--model" => self.quick_service(agent, endpoint, profile)?,
-                    _ => {
-                        let id: Id = key.parse().context("服务标识无效")?;
+                    Route::Quick => self.quick_service(agent, endpoint, profile)?,
+                    Route::Service(id) => {
                         ensure!(
                             self.services(agent)?
                                 .iter()
@@ -401,7 +403,6 @@ impl Desk {
                     service,
                 }))
             }
-            _ => bail!("无法识别模型选项"),
         }
     }
 }

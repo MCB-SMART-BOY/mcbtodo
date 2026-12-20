@@ -346,14 +346,14 @@ impl WorkspaceApp {
         let paths = self.paths.clone();
         let start = self.grid_start();
         let window = DateSpan::new(start, start + chrono::Duration::days(41)).unwrap();
-        let request = self.cache.request(self.timezone.name(), window);
+        let request = daemon_client::view_request(&self.cache, self.timezone.name(), window);
         self.views_task = Some(cx.spawn(async move |this, cx| {
             // Sample before fetching. An edit during the read must still
             // invalidate it on the next probe.
             let (watch, result) = cx
                 .background_spawn(async move {
                     let watch = daemon_client::vault_watch_status(&paths).ok();
-                    (watch, daemon_client::fetch_views(&paths, request))
+                    (watch, daemon_client::fetch_view_update(&paths, request))
                 })
                 .await;
             let _ = this.update(cx, |app, cx| {

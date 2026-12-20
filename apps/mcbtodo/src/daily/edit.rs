@@ -4,18 +4,19 @@ use std::io::{self, Write};
 
 use chrono::NaiveDate;
 use clap::{Args, Subcommand, builder::NonEmptyStringValueParser};
+use mcbtodo_client::daemon_client::{ErrorCode, TransportFailure, transport_failure};
 use mcbtodo_client::{
     calendar_format,
     daemon_client::{self, Edit, EditReceipt, RemoteError},
     parse_day,
 };
+use mcbtodo_domain::{DailyQuery, DailyResult};
 use mcbtodo_domain::{
     Id,
     edit::{parse_block, parse_start},
     time::DateTimeSpan,
 };
 use mcbtodo_platform::WorkspacePaths;
-use mcbtodo_protocol::{DailyQuery, DailyResult, ErrorCode, ProtocolError};
 use serde::Serialize;
 
 use super::{Failure, Format, JsonReceipt, clean, fetch, revision};
@@ -229,15 +230,15 @@ pub(super) fn client_error(error: anyhow::Error, may_write: bool) -> Failure {
         Ok(remote) => return Failure::remote(remote.code, remote.message),
         Err(error) => error,
     };
-    match error.downcast::<ProtocolError>() {
-        Ok(ProtocolError::FrameSize(_)) => Failure::remote(
+    match transport_failure(&error) {
+        Some(TransportFailure::TooLarge(_)) => Failure::remote(
             ErrorCode::InvalidRequest,
             "Edit exceeds the 64 KiB request limit.".into(),
         ),
-        Ok(ProtocolError::OutcomeUnknown(_)) if !may_write => interrupted_read(),
-        Ok(protocol) => Failure::transport(protocol),
-        Err(_) if !may_write => interrupted_read(),
-        Err(error) => Failure::unknown(&error.to_string()),
+        Some(TransportFailure::OutcomeUnknown(_)) if !may_write => interrupted_read(),
+        Some(kind) => Failure::transport(kind),
+        None if !may_write => interrupted_read(),
+        None => Failure::unknown(&error.to_string()),
     }
 }
 

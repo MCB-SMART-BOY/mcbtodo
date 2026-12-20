@@ -13,14 +13,14 @@ impl Workbench {
     pub(super) fn edit(
         &mut self,
         caption: &str,
-        command: &str,
+        kind: FormKind,
         value: &FormValue,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
         if self.sending
             || self.form.is_some()
-            || (self.page == Page::Review && !command.starts_with("/set"))
+            || (self.page == Page::Review && kind.plan_row().is_none())
         {
             return;
         }
@@ -30,17 +30,15 @@ impl Workbench {
         self.panels.fold_form = false;
         self.form = Some(Form {
             page: self.page,
-            slots: if command == "/slots" {
+            slots: if kind == FormKind::Slots {
                 self.nav.marked.clone()
             } else {
                 vec![]
             },
             caption: caption.into(),
-            command: command.into(),
+            kind,
             context: DraftContext::new(&self.shown),
             day: value.anchor(&self.shown),
-            schedule: matches!(value, FormValue::Time(..)),
-            due: matches!(value, FormValue::Due(_)),
         });
         let (value, end) = match value {
             FormValue::Text(value) => (value.clone(), String::new()),
@@ -53,9 +51,11 @@ impl Workbench {
         self.end.update(cx, |s, cx| s.set_value(end, window, cx));
         self.field.update(cx, |s, cx| {
             s.set_placeholder(
-                match command {
-                    "/add" | "/quick edit" => "例如，准备周会提纲",
-                    "/quick due" => "年-月-日",
+                match kind {
+                    FormKind::Add | FormKind::Rename | FormKind::SetTitle(_) => {
+                        "例如，准备周会提纲"
+                    }
+                    FormKind::Due | FormKind::SetDue(_) => "年-月-日",
                     _ => "09:00",
                 },
                 window,
@@ -79,7 +79,7 @@ impl Workbench {
     pub(super) fn new_work(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.edit(
             "新工作",
-            "/add",
+            FormKind::Add,
             &FormValue::Text(String::new()),
             window,
             cx,
@@ -108,7 +108,7 @@ impl Workbench {
             let Some(moved) = ui::place_block(start, block, self.shown.zone) else {
                 self.edit(
                     "指定新时段",
-                    "/quick time",
+                    FormKind::Schedule,
                     &FormValue::Time(start.format("%F %T").to_string(), String::new()),
                     window,
                     cx,
@@ -133,7 +133,7 @@ impl Workbench {
             } else {
                 "安排时间"
             },
-            "/quick time",
+            FormKind::Schedule,
             &value,
             window,
             cx,
@@ -150,47 +150,80 @@ impl Workbench {
             return;
         }
         let field = self.field.read(cx).value();
-        let value = if form.schedule {
-            match schedule_value(
-                field.trim(),
-                self.end.read(cx).value().trim(),
-                form.day,
-                self.shown.zone,
-            ) {
-                Ok(value) => value,
-                Err(msg) => {
-                    self.error = Some(msg);
-                    cx.notify();
-                    return;
-                }
-            }
-        } else if field.trim().is_empty() {
-            self.error = Some(
-                if form.due {
-                    "请点选日期，或输入年-月-日。"
-                } else {
-                    "先写下工作名称。"
-                }
-                .into(),
-            );
-            cx.notify();
-            return;
-        } else {
-            if form.due
-                && !(form.page == Page::Review && field.trim() == "-")
-                && field.trim().parse::<chrono::NaiveDate>().is_err()
-            {
-                self.error = Some("请点选日期，或按年-月-日填写，例如 2026-12-21。".into());
+        match form.submission(&field, &self.end.read(cx).value(), self.shown.zone) {
+            Ok(source) => self.submit(source, window, cx),
+            Err(msg) => {
+                self.error = Some(msg);
                 cx.notify();
-                return;
             }
-            field.trim().to_owned()
-        };
-        if form.command == "/slots" {
-            self.submit(value, Source::Slots(form.slots.clone()), window, cx);
-            return;
         }
-        let text = format!("{} {value}", form.command);
-        self.submit(text, Source::Form, window, cx);
+    }
+}
+
+impl FormKind {
+    pub(super) fn plan_row(self) -> Option<usize> {
+        match self {
+            Self::SetTitle(row) | Self::SetDue(row) | Self::SetSchedule(row) => Some(row),
+            _ => None,
+        }
+    }
+
+    pub(super) fn schedule(self) -> bool {
+        matches!(self, Self::Schedule | Self::Slots | Self::SetSchedule(_))
+    }
+
+    pub(super) fn due(self) -> bool {
+        matches!(self, Self::Due | Self::SetDue(_))
+    }
+}
+
+impl Form {
+    pub(super) fn submission(
+        &self,
+        field: &str,
+        end: &str,
+        zone: chrono_tz::Tz,
+    ) -> Result<Source, String> {
+        let field = field.trim();
+        let action = match self.kind {
+            FormKind::Slots => {
+                let first = schedule_value(field, end.trim(), self.day, zone)?;
+                return Ok(Source::Slots(self.slots.clone(), first));
+            }
+            FormKind::Schedule | FormKind::SetSchedule(_) => {
+                let block = schedule_value(field, end.trim(), self.day, zone)?;
+                let start = block.start.with_timezone(&zone).to_rfc3339();
+                let end = block.end.with_timezone(&zone).to_rfc3339();
+                match self.kind.plan_row() {
+                    Some(row) => DeskAction::SetSchedule { row, start, end },
+                    None => DeskAction::Schedule { start, end },
+                }
+            }
+            FormKind::Due | FormKind::SetDue(_) => {
+                let date = if field.is_empty() {
+                    return Err("请点选日期，或输入年-月-日。".into());
+                } else if self.kind.plan_row().is_some() && field == "-" {
+                    None
+                } else {
+                    Some(
+                        field
+                            .parse()
+                            .map_err(|_| "请点选日期，或按年-月-日填写，例如 2026-12-21。")?,
+                    )
+                };
+                match self.kind.plan_row() {
+                    Some(row) => DeskAction::SetDue { row, date },
+                    None => DeskAction::Due(date),
+                }
+            }
+            _ if field.is_empty() => return Err("先写下工作名称。".into()),
+            FormKind::Add => DeskAction::Add(field.to_owned()),
+            FormKind::Rename => DeskAction::Rename(field.to_owned()),
+            FormKind::SetTitle(row) => DeskAction::Set {
+                row,
+                value: field.to_owned(),
+            },
+        };
+        Ok(Source::Form(action))
     }
 }

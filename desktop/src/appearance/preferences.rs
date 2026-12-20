@@ -3,7 +3,8 @@ use super::Appearance;
 use anyhow::{Result, ensure};
 use clap::ValueEnum as _;
 use mcbtodo_client::model::WorkspacePaths;
-use std::{cell::RefCell, io};
+use mcbtodo_client::preferences::Preference;
+use std::cell::RefCell;
 pub(crate) mod layers;
 
 const FILE: &str = "desktop-preferences";
@@ -38,20 +39,6 @@ impl Preferences {
         };
         lines.next().is_none().then_some(value)
     }
-
-    fn read(paths: &WorkspacePaths) -> Result<Option<String>> {
-        match paths.read_state_file(&paths.state_dir().join(FILE)) {
-            Ok(text) => Ok(Some(text)),
-            Err(error)
-                if error
-                    .downcast_ref::<io::Error>()
-                    .is_some_and(|e| e.kind() == io::ErrorKind::NotFound) =>
-            {
-                Ok(None)
-            }
-            Err(error) => Err(error),
-        }
-    }
 }
 
 // GPUI renders every window on the same thread. Update the shared snapshot
@@ -72,11 +59,7 @@ impl Settings {
                 .is_none_or(|s| Preferences::decode(s).is_some()),
             "桌面设置格式不正确"
         );
-        self.paths.compare_write_state(
-            &self.paths.state_dir().join(FILE),
-            self.raw.as_deref(),
-            encoded.as_bytes(),
-        )?;
+        Preference::Desktop.save(&self.paths, self.raw.as_deref(), &encoded)?;
         self.raw = Some(encoded);
         self.value = value;
         Ok(())
@@ -88,7 +71,7 @@ thread_local! {
 }
 
 pub(super) fn load(paths: &WorkspacePaths) {
-    let (raw, value, error) = match Preferences::read(paths) {
+    let (raw, value, error) = match Preference::Desktop.read(paths) {
         Ok(None) => (None, Preferences::default(), None),
         Ok(Some(text)) => match Preferences::decode(&text) {
             Some(value) => (Some(text), value, None),

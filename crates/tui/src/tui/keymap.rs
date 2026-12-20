@@ -2,7 +2,8 @@ use std::{collections::BTreeMap, path::Path};
 
 use anyhow::{Context, Result, bail};
 use crossterm::event::{KeyCode, KeyEvent};
-use mcbtodo_platform::{ConfigSnapshot, WorkspacePaths};
+use mcbtodo_client::preferences::terminal::KeymapSnapshot;
+use mcbtodo_platform::WorkspacePaths;
 use serde::{Deserialize, Serialize};
 
 mod modal;
@@ -152,8 +153,8 @@ impl Keymap {
         Self::read_snapshot(paths)?.into_value()
     }
 
-    pub(super) fn read_snapshot(paths: &WorkspacePaths) -> Result<ConfigSnapshot<Self>> {
-        paths.read_config_snapshot(paths.keymap_path(), Self::parse)
+    pub(super) fn read_snapshot(paths: &WorkspacePaths) -> Result<KeymapSnapshot<Self>> {
+        KeymapSnapshot::read(paths, Self::parse)
     }
 
     #[cfg(test)]

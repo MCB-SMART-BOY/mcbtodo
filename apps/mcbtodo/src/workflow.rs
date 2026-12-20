@@ -6,7 +6,7 @@ use std::{
 
 use anyhow::{Context, Result, ensure};
 use clap::Subcommand;
-use mcbtodo_application::WorkflowUseCases;
+use mcbtodo_client::markdown_local::WorkflowUseCases;
 use mcbtodo_platform::WorkspacePaths;
 
 const MAX_FIXTURE_BYTES: u64 = 1024 * 1024;

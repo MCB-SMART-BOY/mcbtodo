@@ -66,9 +66,18 @@ A grant ID or plan ID cannot be used as a daily request ID.
 ## Optional features
 
 * `host` provides device discovery and read-only manifest checks on Unix.
-* `interactive` includes the existing Desk and presentation types.
+* `interactive` includes the Unix workbench, rich terminal and tool operations
+  and device preferences. Use `Desk::execute` for a typed control,
+  `Desk::execute_recorded` for an archived turn, and the text entry points for
+  actual user input. The host supplies any permitted offline owner to
+  `workspace::Workspace::cli`. MCP uses `workspace::ToolSession` and cannot
+  fall back to local execution. The compatibility snapshot and change page
+  leave session verifier strings empty.
 * `native-agent` enables optional interactive model adapters.
-* `markdown` adds the Markdown service client and calendar formatting.
+* `markdown` adds the Markdown service client, workflow runtime and calendar
+  formatting. Create asynchronous calendar requests with `view_request` and
+  use `fetch_view_update` or its cancellable variant. Older generic transport
+  functions are deprecated and retained for source compatibility.
 * `markdown-local` adds local Markdown operations, proposals and saved views,
   including application and storage dependencies. It is intended for the core.
 

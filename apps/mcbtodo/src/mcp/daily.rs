@@ -1,7 +1,7 @@
 //! The daemon is the only authority for daily queries and mutations.
 //! Granting write access is a local launch decision, never a tool parameter.
 use crate::planning::{self, Caller};
-use anyhow::{Context, Result, bail, ensure};
+use anyhow::{Context, Result, ensure};
 use mcbtodo_client::daemon_client::{self, Edit, RemoteError};
 use mcbtodo_domain::{
     DailyQuery, Id,
@@ -9,7 +9,6 @@ use mcbtodo_domain::{
     time::parse_date,
 };
 use mcbtodo_platform::WorkspacePaths;
-use mcbtodo_protocol::{Request, Response};
 use serde_json::{Map, Value, json};
 
 #[derive(Clone, Copy)]
@@ -272,7 +271,7 @@ pub(super) fn field(key: &str) -> Value {
             json!({"type":"string","pattern":"^[a-fA-F0-9]{64}$","description":"Current SHA-256 document revision from daily_show, daily_review or list_inbox. Refresh on stale revision."})
         }
         "title" => {
-            json!({"type":"string","minLength":1,"maxLength":mcbtodo_application::MAX_TITLE_CHARS})
+            json!({"type":"string","minLength":1,"maxLength":mcbtodo_client::markdown_local::MAX_TITLE_CHARS})
         }
         "after" => {
             json!({"type":"array","items":{"type":"string","format":"uuid"},"description":"Prerequisite work UUIDs."})
@@ -351,10 +350,7 @@ impl Tool {
                 if !remote.outcome_unknown() {
                     return remote.to_string();
                 }
-            } else if e
-                .downcast_ref::<mcbtodo_protocol::ProtocolError>()
-                .is_none()
-            {
+            } else if daemon_client::transport_failure(&e).is_none() {
                 return format!("{e:#}");
             }
             match self.effect {
@@ -455,23 +451,8 @@ impl Tool {
                 "Repeat the date for pagination"
             );
             let offset = offset.unwrap_or_default();
-            let Response::Daily(page) = daemon_client::exchange(
-                paths,
-                Request::Daily {
-                    query: query.clone(),
-                    limit,
-                    offset,
-                    version,
-                },
-            )?
-            else {
-                bail!("Unexpected query response");
-            };
-            ensure!(
-                version.is_none_or(|v| v == page.version)
-                    && crate::daily::matches_query(&query, &page, offset, limit),
-                "Inconsistent daily page. Refresh the observation."
-            );
+            let page =
+                daemon_client::legacy::daily(&paths.socket_path(), query, limit, offset, version)?;
             return Ok(json!(page));
         }
 

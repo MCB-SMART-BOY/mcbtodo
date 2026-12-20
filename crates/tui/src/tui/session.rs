@@ -445,9 +445,9 @@ pub fn run(
                     eprintln!("mcbtodo: {}", workflow::unknown_decision(run_id));
                 }
                 if state.home_view == HomeViewPolicy::RestoreLastView
-                    && let Err(error) = paths.write_state_file(
-                        &paths.last_view_path(),
-                        state.view.saved_name().as_bytes(),
+                    && let Err(error) = mcbtodo_client::preferences::terminal::save_last_view(
+                        paths,
+                        state.view.saved_name(),
                     )
                 {
                     eprintln!("mcbtodo: could not save the last view: {error:#}");

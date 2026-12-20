@@ -56,10 +56,9 @@ pub(super) fn scope_caption(desk: &Desk, id: Id) -> String {
     }
 }
 
-fn command(label: &str, text: impl Into<String>, cx: &mut Context<Workbench>) -> Stateful<Div> {
-    let text = text.into();
-    button(text.clone(), label).on_click(cx.listener(move |app, _, window, cx| {
-        app.submit(text.clone(), Source::Button, window, cx);
+fn command(label: &str, action: DeskAction, cx: &mut Context<Workbench>) -> Stateful<Div> {
+    button(action.label(), label).on_click(cx.listener(move |app, _, window, cx| {
+        app.submit(Source::Button(action.clone()), window, cx);
     }))
 }
 
@@ -557,12 +556,12 @@ impl Render for Workbench {
                         .as_ref()
                         .is_some_and(|p| p.issues.is_empty() && p.status != PlanStatus::Undone)
                 {
-                    app.submit("/review".into(), Source::Button, w, cx);
+                    app.submit(Source::Button(DeskAction::Review), w, cx);
                 }
             }))
             .on_action(cx.listener(|app, _: &ConfirmPlan, w, cx| {
                 if !app.review_picker && app.shown.confirm && app.shown.can_decide() {
-                    app.submit("/confirm".into(), Source::Button, w, cx);
+                    app.submit(Source::Button(DeskAction::Confirm), w, cx);
                 }
             }))
             .capture_action(cx.listener(|app, _: &NewConversation, w, cx| {
@@ -623,7 +622,7 @@ impl Render for Workbench {
                     app.review_picker = false;
                     cx.notify();
                 } else if app.shown.confirm && matches!(app.page, Page::Review | Page::Chat) {
-                    app.submit("/cancel".into(), Source::Button, w, cx);
+                    app.submit(Source::Button(DeskAction::Cancel), w, cx);
                 } else if app.page == Page::Board && app.nav.finding {
                     app.nav.finding = false;
                     app.nav.query.clear();

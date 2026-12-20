@@ -49,18 +49,17 @@ fn draft_edit(line: &str) -> bool {
 }
 
 // Never allow pasting a bare piece of text to turn into a disclosure flag.
-fn routed(line: &str, local: bool, attached: bool) -> Result<String, String> {
+fn routed(line: &str, local: bool, attached: bool) -> Result<ComposerInput, String> {
     let text = line.trim();
     if local || text.starts_with('/') || text.is_empty() {
-        return Ok(line.into());
+        return Ok(ComposerInput::Text(line.into()));
     }
     if !attached && text.split_whitespace().next() == Some("--focus") {
         return Err("开头的 --focus 会附带工作。请点「附上工作」，或换一种问法。".into());
     }
-    Ok(if attached {
-        format!("/ask --focus {text}")
-    } else {
-        format!("/ask {text}")
+    Ok(ComposerInput::Question {
+        entered: line.into(),
+        focus: attached,
     })
 }
 
@@ -162,7 +161,7 @@ impl Workbench {
         })
     }
 
-    pub(in crate::desk) fn chat_submission(&self, line: &str) -> Result<String, String> {
+    pub(in crate::desk) fn chat_submission(&self, line: &str) -> Result<ComposerInput, String> {
         let local = self.shown.agent_name() == "local";
         if local && line.split_whitespace().next() == Some("/ask") {
             return Err("请点输入框下方的「本机记录」，选择接收提问的 Agent。".into());
@@ -171,12 +170,8 @@ impl Workbench {
             return Err("工作或日期已变化。请取消附件并重新选择，核对后再发送。".into());
         }
         let routed = routed(line, local, self.chat_share.is_some())?;
-        if routed.split_whitespace().next() == Some("/ask") {
-            if let Some(reason) = self
-                .shown
-                .agent_access()
-                .blocked(Desk::shares_focus(&routed))
-            {
+        if routed.asks() {
+            if let Some(reason) = self.shown.agent_access().blocked(routed.shares_focus()) {
                 return Err(reason.into());
             }
             self.shown
@@ -191,7 +186,11 @@ impl Workbench {
             return;
         }
         if self.shown.agent_name() != name {
-            self.submit(format!("/agent {name}"), Source::Button, w, cx);
+            self.submit(
+                Source::Button(DeskAction::Agent(AgentSelection::Select(name.into()))),
+                w,
+                cx,
+            );
         }
         self.input.update(cx, |s, cx| s.focus(w, cx));
         cx.notify();
@@ -206,8 +205,11 @@ impl Workbench {
             && let Some((url, id)) = self.shown.local_model(name)
         {
             self.submit(
-                format!("/agent {name} --model {url} {id}"),
-                Source::Button,
+                Source::Button(DeskAction::Agent(AgentSelection::Model {
+                    agent: name.into(),
+                    endpoint: url.to_owned(),
+                    model: id.to_owned(),
+                })),
                 w,
                 cx,
             );
@@ -541,7 +543,7 @@ impl Workbench {
                 .cursor_pointer()
                 .on_click(cx.listener(|app, _, w, cx| {
                     let text = app.input.read(cx).value().to_string();
-                    app.submit(text, Source::Chat, w, cx)
+                    app.submit_chat(text, w, cx)
                 }))
         } else {
             send.bg(rgb(colors().card)).text_color(rgb(colors().muted))
@@ -706,14 +708,29 @@ mod tests {
     #[test]
     fn switching_between_notes_and_agents_never_changes_slash_commands() {
         let text = "明天准备什么？";
-        assert_eq!(routed(text, true, false).unwrap(), text);
-        assert_eq!(routed(text, false, false).unwrap(), "/ask 明天准备什么？");
         assert_eq!(
-            routed(text, false, true).unwrap(),
-            "/ask --focus 明天准备什么？"
+            routed(text, true, false).unwrap(),
+            ComposerInput::Text(text.into())
+        );
+        assert_eq!(
+            routed(text, false, false).unwrap().question(),
+            Some(DeskAction::Ask {
+                prompt: "明天准备什么？".into(),
+                focus: false
+            })
+        );
+        assert_eq!(
+            routed(text, false, true).unwrap().question(),
+            Some(DeskAction::Ask {
+                prompt: "明天准备什么？".into(),
+                focus: true
+            })
         );
         for cmd in ["/done", " /review", "/ask test", "/ask --focus 核对"] {
-            assert_eq!(routed(cmd, false, true).unwrap(), cmd);
+            assert_eq!(
+                routed(cmd, false, true).unwrap(),
+                ComposerInput::Text(cmd.into())
+            );
         }
         for line in ["--focus", " --focus test", "--focus\n说明", "--focus\t"] {
             assert!(routed(line, false, false).is_err());

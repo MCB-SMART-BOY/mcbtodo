@@ -3,7 +3,7 @@
 use std::{rc::Rc, sync::Arc};
 
 use anyhow::Result;
-use mcbtodo_application::{CalendarItem, InboxSummary, OutlineItem};
+use mcbtodo_client::markdown_local::{CalendarItem, InboxSummary, OutlineItem};
 use mcbtodo_domain::Id;
 
 use super::{

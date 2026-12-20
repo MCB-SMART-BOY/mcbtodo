@@ -12,7 +12,7 @@ use std::{
 use anyhow::Result;
 use chrono::{DateTime, Utc};
 use crossterm::event::KeyCode;
-use mcbtodo_application::work_query::{
+use mcbtodo_client::markdown_local::work_query::{
     self, GroupKey, QueryContext, QueryResult, QueryRow, ValidatedQuery,
 };
 use mcbtodo_client::saved_views::{Catalog, Layout};
@@ -243,7 +243,7 @@ pub(super) struct Panel {
     timezone: Option<chrono_tz::Tz>,
     pub(super) edit: Option<super::work_item_edit::Form>,
     pub(super) batch: Option<Box<super::work_item_batch::Review>>,
-    marks: Vec<mcbtodo_application::work_item_batch::MarkedTarget>,
+    marks: Vec<mcbtodo_client::markdown_local::work_item_batch::MarkedTarget>,
 }
 
 impl Panel {
@@ -332,13 +332,14 @@ impl Panel {
         if let Some(index) = self.marks.iter().position(|mark| mark.id() == id) {
             self.marks.remove(index);
         } else {
-            if self.marks.len() == mcbtodo_application::work_item_batch::MAX_TARGETS {
+            if self.marks.len() == mcbtodo_client::markdown_local::work_item_batch::MAX_TARGETS {
                 return "At most 16 WorkItems can be marked".into();
             }
             let Some(Ok(page)) = &self.page else {
                 return "Select a confirmed query row".into();
             };
-            match mcbtodo_application::work_item_batch::MarkedTarget::from_page(page, id) {
+            match mcbtodo_client::markdown_local::work_item_batch::MarkedTarget::from_page(page, id)
+            {
                 Ok(mark) => self.marks.push(mark),
                 Err(error) => return error.to_string(),
             }
@@ -357,11 +358,11 @@ impl Panel {
     pub(super) fn batch_selection(
         &self,
         change: mcbtodo_domain::WorkItemBatchChange,
-    ) -> Result<mcbtodo_application::work_item_batch::Selection> {
+    ) -> Result<mcbtodo_client::markdown_local::work_item_batch::Selection> {
         if self.marks.is_empty() {
             anyhow::bail!("Mark 1–16 WorkItems in a query first");
         }
-        mcbtodo_application::work_item_batch::Selection::from_marked(&self.marks, change)
+        mcbtodo_client::markdown_local::work_item_batch::Selection::from_marked(&self.marks, change)
     }
 
     pub(super) fn poll(

@@ -46,7 +46,6 @@ pub fn validate_keymap(paths: &mcbtodo_platform::WorkspacePaths) -> anyhow::Resu
 use std::{
     cell::RefCell,
     collections::BTreeSet,
-    io,
     path::{Path, PathBuf},
     rc::Rc,
     sync::Arc,
@@ -55,10 +54,11 @@ use std::{
 use anyhow::{Context, Result};
 use chrono::{Datelike, Days, NaiveDate};
 use crossterm::event::{KeyCode, KeyEvent, KeyEventKind, KeyModifiers};
-use mcbtodo_application::{
-    CalendarItem, InboxSummary, OutlineItem, VaultCommands, project_calendar, project_inbox,
+use mcbtodo_client::markdown_local::{
+    CalendarItem, InboxSummary, LocalMarkdown, OutlineItem, project_calendar, project_inbox,
     project_revision_in_snapshot, work_item_evidence_in_snapshot,
 };
+use mcbtodo_client::markdown_local::{Revision, Vault, WriteError};
 use mcbtodo_client::{daemon_client::TimerOperation, proposal::Proposal};
 use mcbtodo_domain::{
     CalendarKind, DependencyOperation, Id, Occurrence, WorkItemCompletionKind,
@@ -67,7 +67,6 @@ use mcbtodo_domain::{
 #[cfg(test)]
 use mcbtodo_platform::AppConfig;
 use mcbtodo_platform::{HomeViewPolicy, TuiTheme, WorkspacePaths};
-use mcbtodo_vault::{Revision, Vault, WriteError};
 #[cfg(test)]
 use ratatui::Terminal;
 
@@ -210,17 +209,12 @@ fn initial_view(paths: &WorkspacePaths, policy: HomeViewPolicy) -> Result<View> 
     if policy == HomeViewPolicy::Month {
         return Ok(View::Month);
     }
-    match paths.read_state_file(&paths.last_view_path()) {
-        Ok(saved) => Ok(View::from_name(&saved).unwrap_or(View::Month)),
-        Err(error)
-            if error
-                .downcast_ref::<io::Error>()
-                .is_some_and(|error| error.kind() == io::ErrorKind::NotFound) =>
-        {
-            Ok(View::Month)
-        }
-        Err(error) => Err(error).context("loading the saved home view"),
-    }
+    let saved = mcbtodo_client::preferences::terminal::last_view(paths)
+        .context("loading the saved home view")?;
+    Ok(saved
+        .as_deref()
+        .and_then(View::from_name)
+        .unwrap_or(View::Month))
 }
 
 #[derive(Default)]
@@ -340,8 +334,8 @@ enum Action {
         revision: String,
         edit: WorkItemDependencyEdit,
     },
-    PreviewWorkItemBatch(mcbtodo_application::work_item_batch::Selection),
-    CommitWorkItemBatch(mcbtodo_application::work_item_batch::Confirmation),
+    PreviewWorkItemBatch(mcbtodo_client::markdown_local::work_item_batch::Selection),
+    CommitWorkItemBatch(mcbtodo_client::markdown_local::work_item_batch::Confirmation),
     WorkItemEvidence(Id),
     WorkItemHistory(Id),
     SavedView(saved_views::Command),
@@ -1160,7 +1154,7 @@ impl State {
                         views.preview_dependency_change(target, sources, operation, *timezone)
                     }
                     Workspace::Local(vault) => {
-                        mcbtodo_application::preview_work_unit_dependency_change(
+                        mcbtodo_client::markdown_local::preview_work_unit_dependency_change(
                             vault, target, sources, operation,
                         )
                     }
@@ -1935,7 +1929,8 @@ impl State {
             InboxRevision::Daemon(inbox_revision) => {
                 triage_inbox(paths, inbox_id, project_id, inbox_revision)
             }
-            InboxRevision::Local(revision) => match VaultCommands::new(root, vault.timezone())
+            InboxRevision::Local(revision) => match LocalMarkdown::new(root, vault.timezone())
+                .commands()
                 .triage_inbox_entry(inbox_id, project_id, revision)
             {
                 Ok(_) => Ok(true),
@@ -2071,7 +2066,8 @@ impl State {
         let mut cached = self.graph_nodes.borrow_mut();
         Ok(cached
             .get_or_insert_with(|| {
-                graph::nodes(&mcbtodo_application::project_work_unit_graph(vault).nodes).into()
+                graph::nodes(&mcbtodo_client::markdown_local::project_work_unit_graph(vault).nodes)
+                    .into()
             })
             .clone())
     }
@@ -2168,7 +2164,7 @@ impl State {
             self.message = "Vault reloaded".into();
             return;
         }
-        match Vault::load(root, vault.timezone()) {
+        match LocalMarkdown::new(root, vault.timezone()).snapshot() {
             Ok(next) => {
                 self.install_vault(vault, next);
                 self.vault_warning = None;
@@ -2274,7 +2270,8 @@ impl State {
                     .map(|(_, synced)| synced)
                     .map_err(anyhow::Error::from)
             }
-            Workspace::Local(local) => match VaultCommands::new(root, local.timezone())
+            Workspace::Local(local) => match LocalMarkdown::new(root, local.timezone())
+                .commands()
                 .edit_work_item_planning(id, &revision, edit, true)
             {
                 Ok(_) => Ok(true),
@@ -2306,7 +2303,8 @@ impl State {
                     .map(|(_, synced)| synced)
                     .map_err(anyhow::Error::from)
             }
-            Workspace::Local(local) => match VaultCommands::new(root, local.timezone())
+            Workspace::Local(local) => match LocalMarkdown::new(root, local.timezone())
+                .commands()
                 .edit_work_item_dependency(id, &revision, edit, true)
             {
                 Ok(_) => Ok(true),
@@ -2424,7 +2422,7 @@ impl State {
             self.refresh_daemon_views(vault);
             return true;
         };
-        match Vault::load(root, local.timezone()) {
+        match LocalMarkdown::new(root, local.timezone()).snapshot() {
             Ok(next) => {
                 let recovered = self.vault_warning.take().is_some();
                 if local.has_same_documents(&next) {
@@ -2718,11 +2716,10 @@ impl State {
             self.message = "WorkUnit changed · r to reload, then retry".into();
             return;
         };
-        match VaultCommands::new(root, local.timezone()).set_work_unit_dependencies(
-            target,
-            edit.prerequisites,
-            revision.clone(),
-        ) {
+        match LocalMarkdown::new(root, local.timezone())
+            .commands()
+            .set_work_unit_dependencies(target, edit.prerequisites, revision.clone())
+        {
             Ok(_) => {
                 self.graph_selection = None;
                 self.reload(root, vault);

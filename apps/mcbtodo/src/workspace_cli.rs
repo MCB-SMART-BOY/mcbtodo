@@ -1,14 +1,15 @@
 //! Both CLI entry points submit typed commands to the same owner. Consume
 //! stdin before opening a local owner and close it before writing a pipeline.
-use anyhow::{Context, Result, bail, ensure};
+use anyhow::{Context, Result, ensure};
 use chrono::NaiveDate;
 use clap::{Args, Subcommand};
-use mcbtodo_application::workspace::{Resident, Workspace};
-use mcbtodo_domain::workspace::service::{Command as Call, Reply};
+mod local;
+use mcbtodo_application::workspace::Workspace;
+pub(super) use mcbtodo_client::workspace::Workspace as Client;
 use mcbtodo_domain::{
     Id,
     time::{DateSpan, parse_date},
-    workspace::{Action, Cursor, Project, Receipt, Request},
+    workspace::{Action, Cursor, Project, Request},
 };
 use mcbtodo_platform::WorkspacePaths;
 use serde::Serialize;
@@ -198,117 +199,13 @@ pub(super) fn timezone(
     }
 }
 
-/// A pipeline can use one-shot local execution without racing the daemon.
-/// Only a failure to connect before the first command permits claiming the
-/// owner lock. A lost response must never trigger a second submission.
-pub(super) struct Client {
-    pub(super) scope: Option<Id>,
-    access: Result<mcbtodo_protocol::workspace::Access, mcbtodo_protocol::ProtocolError>,
+pub(super) fn client(
+    paths: &WorkspacePaths,
     root: PathBuf,
-    socket: PathBuf,
     require_daemon: bool,
-    local: Option<Box<Resident>>,
-}
-
-impl Client {
-    pub(super) fn new(paths: &WorkspacePaths, root: PathBuf, require_daemon: bool) -> Self {
-        let access = mcbtodo_protocol::workspace::Access::load("cli");
-        let scope = access.as_ref().ok().and_then(|a| a.scope());
-        Self {
-            root,
-            scope,
-            access,
-            socket: paths.socket_path(),
-            require_daemon: require_daemon || scope.is_some(),
-            local: None,
-        }
-    }
-
-    pub(super) fn in_scope(mut self, scope: Option<Id>) -> Self {
-        self.scope = scope.or(self.scope);
-        self
-    }
-    pub(super) fn call(&mut self, call: Call) -> Result<Reply> {
-        let access = self.access.as_ref().map_err(|e| anyhow::anyhow!("{e}"))?;
-        let call = if let Some(scope) = self.scope {
-            Call::Scoped {
-                scope,
-                operation: Box::new(call),
-            }
-        } else {
-            call
-        };
-        if let Some(local) = &mut self.local {
-            return local.handle(call);
-        }
-        if let Some(reply) = mcbtodo_protocol::workspace::request_if_running_as(
-            &self.socket,
-            &self.root,
-            access,
-            &call,
-        )? {
-            self.require_daemon = true;
-            return Ok(reply);
-        }
-        ensure!(!self.require_daemon, "workspace daemon unavailable");
-        let mut owner = Box::new(Resident::new(Workspace::open(&self.root)?, 1)?);
-        let result = owner.handle(call);
-        self.local = Some(owner);
-        result
-    }
-
-    pub(super) fn head(&mut self) -> Result<Cursor> {
-        let Reply::Head(cursor) = self.call(Call::Head)? else {
-            bail!("expected workspace cursor")
-        };
-        Ok(cursor)
-    }
-
-    pub(super) fn apply(self, request: Request) -> Result<Receipt> {
-        let Reply::Receipt(receipt) = self.submit(request, None)? else {
-            bail!("unexpected review response")
-        };
-        Ok(receipt)
-    }
-
-    pub(super) fn submit(
-        mut self,
-        request: Request,
-        daily: Option<(chrono_tz::Tz, bool, Option<String>)>,
-    ) -> Result<Reply> {
-        let key = request.request_id;
-        let result = self.call(if let Some((zone, preview, confirm)) = daily {
-            Call::Daily {
-                request,
-                timezone: zone.name().into(),
-                preview,
-                confirm,
-            }
-        } else if self.scope.is_some() {
-            Call::Work(request)
-        } else {
-            Call::Apply(request)
-        });
-        if self.local.as_ref().is_some_and(|owner| owner.uncertain()) {
-            return Err(mcbtodo_protocol::ProtocolError::OutcomeUnknown(format!(
-                "request {key} has an unknown outcome. Check workspace receipt {key} or retry the identical request"
-            )).into());
-        }
-        let reply = result.with_context(|| {
-            format!("request {key}. If the outcome is uncertain, check workspace receipt {key}")
-        })?;
-        if matches!(&reply, Reply::Review(review) if review.request_id == key) {
-            return Ok(reply);
-        }
-        let Reply::Receipt(receipt) = &reply else {
-            bail!("missing submission result. Check workspace receipt {key}")
-        };
-        ensure!(
-            receipt.request_id == key,
-            "unexpected submission result. Check workspace receipt {key}"
-        );
-        Ok(reply)
-    }
+    scope: Option<Id>,
+) -> Result<Client> {
+    Client::cli(paths, root, scope, (!require_daemon).then_some(local::open))
 }
 
 pub(super) fn run(
@@ -355,25 +252,32 @@ pub(super) fn run(
         drop(lock);
         return emit(cursor);
     }
-    let mut client = Client::new(paths, root, false);
+    let mut client = client(paths, root, false, None)?;
     let request = match command {
         Command::Apply => serde_json::from_slice::<Request>(&input(64 * 1024 * 1024)?)?,
-        Command::Head => return read(client, Call::Head),
-        Command::Show => return read(client, Call::Show),
-        Command::Scopes { on } => return read(client, Call::Scopes { on }),
-        Command::Status => return read(client, Call::Status),
+        Command::Head => return read(client, Client::head),
+        Command::Show => return read(client, Client::show),
+        Command::Scopes { on } => return read(client, |c| c.scopes(on)),
+        Command::Status => return read(client, Client::status),
         Command::Changes { after, limit } => {
             let base = if after == "-" {
                 serde_json::from_slice(&input(4096)?)?
             } else {
                 serde_json::from_str(&after)?
             };
-            return read(client, Call::Changes { base, limit });
+            return read(client, |c| c.changes(base, limit));
         }
-        Command::Receipt { request_id } => return read(client, Call::Receipt { request_id }),
+        Command::Receipt { request_id } => return read(client, |c| c.receipt(request_id)),
         Command::Resource {
             command: Resource::Read { id, revision },
-        } => return read(client, Call::Read { id, revision }),
+        } => {
+            let text = client.read(id, revision)?;
+            drop(client);
+            let mut out = io::stdout().lock();
+            out.write_all(text.as_bytes())?;
+            out.flush()?;
+            return Ok(());
+        }
         command => {
             let (base, action) = change(&mut client, command)?;
             Request {
@@ -397,24 +301,13 @@ pub(super) fn delivery_error(key: Id) -> String {
     )
 }
 
-fn read(mut client: Client, call: Call) -> Result<()> {
-    let result = client.call(call)?;
+fn read<T: Serialize>(
+    mut client: Client,
+    operation: impl FnOnce(&mut Client) -> Result<T>,
+) -> Result<()> {
+    let result = operation(&mut client)?;
     drop(client);
-    match result {
-        Reply::Head(row) => emit(row),
-        Reply::Show(row) => emit(row),
-        Reply::Scopes(rows) => emit(rows),
-        Reply::Receipt(row) => emit(row),
-        Reply::Status(row) => emit(row),
-        Reply::Changes(row) => emit(row),
-        Reply::Read(text) => {
-            let mut out = io::stdout().lock();
-            out.write_all(text.as_bytes())?;
-            out.flush()?;
-            Ok(())
-        }
-        _ => bail!("unexpected workspace response"),
-    }
+    emit(result)
 }
 
 fn change(client: &mut Client, command: Command) -> Result<(Cursor, Action)> {
@@ -429,13 +322,7 @@ fn change(client: &mut Client, command: Command) -> Result<(Cursor, Action)> {
         } => {
             let text = String::from_utf8(input(8 * 1024 * 1024)?)?;
             let id = placement.id.unwrap_or_else(Id::new_v4);
-            let Reply::Resource {
-                cursor,
-                resource: prior,
-            } = client.call(Call::Resource { id })?
-            else {
-                bail!("expected resource metadata")
-            };
+            let (cursor, prior) = client.resource(id)?;
             ensure!(
                 prior.as_ref().map(|r| r.revision) == revision,
                 "resource revision mismatch. Check workspace show and supply --id and --revision to update"
@@ -477,7 +364,7 @@ fn change(client: &mut Client, command: Command) -> Result<(Cursor, Action)> {
             );
             Action::Scope {
                 id: placement.id.unwrap_or_else(Id::new_v4),
-                home: placement.home.or(client.scope).unwrap_or(base.root),
+                home: placement.home.or(client.scope()).unwrap_or(base.root),
                 name,
                 project: project.then_some(Project {
                     active: dates.active()?,
@@ -503,7 +390,7 @@ fn change(client: &mut Client, command: Command) -> Result<(Cursor, Action)> {
             requires,
         } => Action::Add {
             id: placement.id.unwrap_or_else(Id::new_v4),
-            home: placement.home.or(client.scope).unwrap_or(base.root),
+            home: placement.home.or(client.scope()).unwrap_or(base.root),
             title,
             requires,
         },

@@ -182,8 +182,10 @@ fn bundle(client: &Path, output: &Path) -> Result<String> {
             .path()
             .join("package")
             .join(format!("{name}-{version}.crate"));
+        // Cargo normalizes candidate mtimes to 2006. An existing target
+        // directory would then reuse an older SDK of the same version.
         run(Command::new("tar")
-            .arg("-xzf")
+            .arg("-xzmf")
             .arg(archive)
             .arg("-C")
             .arg(&sdk))?;

@@ -1,9 +1,9 @@
 use std::path::Path;
 
 use anyhow::Context;
-use mcbtodo_application::{VaultCommands, VaultQueries, deadline_edit_context};
+use mcbtodo_client::markdown_local::WriteError;
+use mcbtodo_client::markdown_local::{LocalMarkdown, deadline_edit_context};
 use mcbtodo_domain::Id;
-use mcbtodo_vault::WriteError;
 
 use super::{Overlay, State, Workspace, deadline};
 
@@ -47,7 +47,8 @@ impl State {
                     context.deadline,
                 )
             }),
-            Workspace::Local(_) => VaultQueries::new(root, timezone)
+            Workspace::Local(_) => LocalMarkdown::new(root, timezone)
+                .queries()
                 .deadline_edit_context(form.id)
                 .and_then(|context| context.context("Selected document is no longer available"))
                 .map(|context| {
@@ -116,7 +117,10 @@ impl State {
                 return;
             }
         };
-        match VaultCommands::new(root, vault.timezone()).set_deadline(id, deadline, revision) {
+        match LocalMarkdown::new(root, vault.timezone())
+            .commands()
+            .set_deadline(id, deadline, revision)
+        {
             Ok(_) => {
                 self.overlay = Overlay::None;
                 self.reload(root, vault);

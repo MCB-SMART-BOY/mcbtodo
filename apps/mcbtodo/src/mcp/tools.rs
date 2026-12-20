@@ -1,8 +1,8 @@
 use base64::{Engine as _, engine::general_purpose::STANDARD};
 use chrono::{DateTime, NaiveDate, Utc};
 use chrono_tz::Tz;
-use mcbtodo_application::work_query::{self, QueryContext, ResultTooLarge};
-use mcbtodo_application::{MAX_BODY_BYTES, MAX_TITLE_CHARS, VaultQueries, graph_diff};
+use mcbtodo_client::markdown_local::work_query::{self, QueryContext, ResultTooLarge};
+use mcbtodo_client::markdown_local::{LocalMarkdown, MAX_BODY_BYTES, MAX_TITLE_CHARS, graph_diff};
 use mcbtodo_domain::{
     Id,
     time::{DateSpan, parse_date},
@@ -397,7 +397,7 @@ impl Tool {
         }
         let project = optional_id(arguments, "project_id").ok_or("project_id must be a UUID")?;
         let task = optional_id(arguments, "task_id").ok_or("task_id must be a UUID")?;
-        let queries = VaultQueries::new(root, timezone);
+        let queries = LocalMarkdown::new(root, timezone).queries();
         if matches!(self, Self::PreviewGraphDiff) {
             let draft: graph_diff::Draft = serde_json::from_value(Value::Object(arguments.clone()))
                 .map_err(|_| "Invalid graph draft. See the tool's input schema.")?;
@@ -447,7 +447,7 @@ impl Tool {
 }
 
 fn query_work_items(
-    queries: &VaultQueries,
+    queries: &mcbtodo_client::markdown_local::Queries,
     arguments: &Map<String, Value>,
     timezone: Tz,
 ) -> Result<Value, String> {

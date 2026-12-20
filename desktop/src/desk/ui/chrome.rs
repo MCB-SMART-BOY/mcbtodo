@@ -488,7 +488,7 @@ impl Workbench {
                     control("go-today")
                         .child(caption("今天"))
                         .on_click(cx.listener(|app, _, w, cx| {
-                            app.submit("/day today".into(), Source::Button, w, cx)
+                            app.submit(Source::Button(DeskAction::Day(None)), w, cx)
                         })),
                 );
             }

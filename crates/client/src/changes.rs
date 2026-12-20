@@ -2,8 +2,8 @@
 //! Never export raw journal entries (they can include session verifiers).
 use crate::{Capability, ClientError, Cursor, ItemId, Session};
 use mcbtodo_domain::workspace::{
-    Change,
-    service::{Command, Reply},
+    Change, Cursor as Position,
+    service::{Command, Page, Reply},
 };
 
 pub struct ChangeBatch {
@@ -49,6 +49,31 @@ impl ChangePage {
     }
 }
 
+// Both the compact invalidation feed and the CLI/MCP history projection
+// must reject a missing batch before a consumer advances its cursor.
+pub(crate) fn validate_page(
+    base: &Position,
+    limit: usize,
+    page: &Page,
+) -> Result<bool, ClientError> {
+    let same_history = |c: &Position| c.root == base.root && c.epoch == base.epoch;
+    if page.base != *base || page.batches.len() > limit || !same_history(&page.head) {
+        return Err(ClientError::InvalidResponse);
+    }
+    let mut previous = base;
+    for batch in &page.batches {
+        if !same_history(&batch.cursor) || previous.seq.checked_add(1) != Some(batch.cursor.seq) {
+            return Err(ClientError::InvalidResponse);
+        }
+        previous = &batch.cursor;
+    }
+    let more = previous.seq < page.head.seq;
+    if (more && page.batches.is_empty()) || (!more && previous != &page.head) {
+        return Err(ClientError::InvalidResponse);
+    }
+    Ok(more)
+}
+
 impl Session {
     /// Full history is available only in the local owner's root session.
     pub fn changes(&self, base: &Cursor, limit: usize) -> Result<ChangePage, ClientError> {
@@ -72,17 +97,10 @@ impl Session {
         else {
             return Err(ClientError::InvalidResponse);
         };
-        let head = self.cursor(page.head, None)?;
-        if page.base != base.raw || page.batches.len() > limit {
-            return Err(ClientError::InvalidResponse);
-        }
-        let mut batches = Vec::new();
-        let mut previous = base;
+        let more = validate_page(&base.raw, limit, &page)?;
+        let mut batches = Vec::with_capacity(page.batches.len());
         for batch in page.batches {
             let cursor = self.cursor(batch.cursor, None)?;
-            if previous.sequence().checked_add(1) != Some(cursor.sequence()) {
-                return Err(ClientError::InvalidResponse);
-            }
             let items = batch
                 .changes
                 .iter()
@@ -96,11 +114,6 @@ impl Session {
                 items,
                 count: batch.changes.len(),
             });
-            previous = batches.last().expect("pushed batch").cursor();
-        }
-        let more = previous.sequence() < head.sequence();
-        if (more && batches.is_empty()) || (!more && previous.raw != head.raw) {
-            return Err(ClientError::InvalidResponse);
         }
         Ok(ChangePage {
             base: base.clone(),
@@ -108,4 +121,39 @@ impl Session {
             more,
         })
     }
+}
+
+#[test]
+fn both_history_projections_reject_gaps_and_swapped_epochs() {
+    use mcbtodo_domain::{Id, workspace::service::Batch};
+    let base = Position {
+        root: Id::new_v4(),
+        epoch: Id::new_v4(),
+        seq: 7,
+        digest: "a".into(),
+    };
+    let head = Position {
+        seq: 9,
+        digest: "c".into(),
+        ..base.clone()
+    };
+    let next = Position {
+        seq: 8,
+        digest: "b".into(),
+        ..base.clone()
+    };
+    let mut page = Page {
+        base: base.clone(),
+        head: head.clone(),
+        batches: vec![Batch {
+            cursor: next,
+            changes: vec![],
+        }],
+    };
+    assert!(validate_page(&base, 1, &page).unwrap());
+    page.batches[0].cursor = head;
+    assert!(validate_page(&base, 1, &page).is_err());
+    page.batches[0].cursor.seq = 8;
+    page.batches[0].cursor.epoch = Id::new_v4();
+    assert!(validate_page(&base, 1, &page).is_err());
 }

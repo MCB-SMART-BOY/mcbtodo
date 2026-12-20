@@ -2,14 +2,17 @@ use std::borrow::Cow;
 
 use crossterm::event::KeyCode;
 use mcbtodo_platform::{
-    AppConfig, AppConfigSnapshot, ConfigConflict, ConfigSnapshot, HomeViewPolicy, TuiTheme,
-    WorkerSlots, WorkspacePaths,
+    AppConfig, AppConfigSnapshot, ConfigConflict, HomeViewPolicy, TuiTheme, WorkerSlots,
+    WorkspacePaths,
 };
 
 use super::{keymap::Keymap, move_row};
-use mcbtodo_client::agent_discovery::Discovery;
+use mcbtodo_client::{
+    agent_discovery::Discovery,
+    preferences::terminal::{self, KeymapSnapshot},
+};
 #[cfg(target_os = "linux")]
-use mcbtodo_platform::agent_policy::{AgentBackend, AgentPolicyEdit, AgentPolicySnapshot};
+use mcbtodo_platform::agent_policy::{AgentBackend, AgentPolicySnapshot};
 
 #[cfg(target_os = "linux")]
 mod codex;
@@ -204,7 +207,7 @@ impl Form {
 
 impl Preferences {
     fn load(paths: &WorkspacePaths) -> anyhow::Result<Self> {
-        Ok(Self::from_snapshot(paths.read_app_config_snapshot()?))
+        Ok(Self::from_snapshot(terminal::app_config(paths, false)?))
     }
 
     pub(super) fn from_snapshot(original: AppConfigSnapshot) -> Self {
@@ -263,7 +266,7 @@ impl Preferences {
             tui_theme: self.theme,
             worker_slots: self.worker_slots,
         };
-        let written = paths.save_config(&self.original, config)?;
+        let written = terminal::save_app_config(paths, &self.original, config)?;
         Ok((config, written))
     }
 
@@ -334,10 +337,7 @@ impl Preferences {
 impl AgentPage {
     pub(super) fn load(paths: &WorkspacePaths) -> Self {
         #[cfg(target_os = "linux")]
-        let original = paths.read_agent_policy_snapshot();
-        #[cfg(target_os = "linux")]
-        let discovery =
-            Discovery::from_policy(original.as_ref().and_then(AgentPolicySnapshot::policy));
+        let (original, discovery) = terminal::agents(paths);
         #[cfg(not(target_os = "linux"))]
         let discovery = Discovery::inspect(paths);
         Self {
@@ -433,19 +433,18 @@ impl AgentPage {
             .as_ref()
             .expect("the Agents page has configured providers");
         let backend = self.discovery.providers[self.row].backend;
-        let (edit, saved, unchanged) = match self.endpoint.as_deref() {
-            Some(path) => (
-                AgentPolicyEdit::Endpoint { backend, path },
+        let (saved, unchanged) = match self.endpoint.as_deref() {
+            Some(_) => (
                 "Agent endpoint saved · Used on the next attempt",
                 "Agent endpoint unchanged",
             ),
             None => (
-                AgentPolicyEdit::Default(backend),
                 "Default provider saved · Used on the next attempt",
                 "Default provider unchanged",
             ),
         };
-        let written = paths.save_agent_policy(snapshot, edit)?;
+        let written =
+            terminal::save_agent_policy(paths, snapshot, backend, self.endpoint.as_deref())?;
         self.endpoint = None;
         if written {
             *self = Self::load(paths);
@@ -484,7 +483,7 @@ impl AgentPage {
 }
 
 pub(super) struct ShortcutForm {
-    original: ConfigSnapshot<Keymap>,
+    original: KeymapSnapshot<Keymap>,
     pub(super) row: usize,
     pub(super) draft: Keymap,
 }

@@ -2,12 +2,13 @@
 //! that field. No credential, authority or route is a presentation choice.
 use super::{Preferences, SETTINGS};
 use anyhow::{Context as _, Result, ensure};
+use mcbtodo_client::preferences::Preference;
 use mcbtodo_client::{
     desk::Desk,
     model::{Id, WorkspacePaths},
 };
 use serde::{Deserialize, Serialize};
-use std::{cell::Cell, io, path::PathBuf};
+use std::cell::Cell;
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub(crate) enum Level {
@@ -86,42 +87,50 @@ impl Identity {
             chat: desk.conversation_id(),
         }
     }
-    // A User is minted by a root. Its presentation preferences can follow
-    // that User across a restore, never a display name or another root.
-    fn path(&self, paths: &WorkspacePaths, level: Level, scope: Id) -> PathBuf {
-        let name = match level {
+    fn preference(self, level: Level, scope: Id) -> Preference {
+        let Self {
+            root,
+            epoch,
+            user,
+            chat,
+            ..
+        } = self;
+        match level {
             Level::Device => unreachable!("device defaults are stored with the theme"),
-            Level::User => format!("user-{}-{}", self.root, self.user),
-            Level::Vault => format!("vault-{}-{}-{}", self.root, self.epoch, self.user),
-            Level::Scope => format!("scope-{}-{}-{}-{scope}", self.root, self.epoch, self.user),
-            Level::Conversation => format!(
-                "chat-{}-{}-{}-{scope}-{}",
-                self.root, self.epoch, self.user, self.chat
-            ),
-        };
-        paths.state_dir().join(format!("prefs-{name}.json"))
+            Level::User => Preference::User { root, user },
+            Level::Vault => Preference::Vault { root, epoch, user },
+            Level::Scope => Preference::Scope {
+                root,
+                epoch,
+                user,
+                scope,
+            },
+            Level::Conversation => Preference::Chat {
+                root,
+                epoch,
+                user,
+                scope,
+                chat,
+            },
+        }
     }
 }
 
 struct Layer {
     level: Level,
-    path: PathBuf,
+    preference: Preference,
     label: String,
     raw: Option<String>,
     patch: Overrides,
 }
 impl Layer {
-    fn read(paths: &WorkspacePaths, level: Level, path: PathBuf, label: String) -> Result<Self> {
-        let raw = match paths.read_state_file(&path) {
-            Ok(s) => Some(s),
-            Err(e)
-                if e.downcast_ref::<io::Error>()
-                    .is_some_and(|e| e.kind() == io::ErrorKind::NotFound) =>
-            {
-                None
-            }
-            Err(e) => return Err(e),
-        };
+    fn read(
+        paths: &WorkspacePaths,
+        level: Level,
+        preference: Preference,
+        label: String,
+    ) -> Result<Self> {
+        let raw = preference.read(paths)?;
         let patch = raw
             .as_deref()
             .map(serde_json::from_str)
@@ -130,7 +139,7 @@ impl Layer {
             .unwrap_or_default();
         Ok(Self {
             level,
-            path,
+            preference,
             label,
             raw,
             patch,
@@ -143,7 +152,7 @@ impl Layer {
             return Ok(());
         }
         let raw = serde_json::to_string(&patch)?;
-        paths.compare_write_state(&self.path, self.raw.as_deref(), raw.as_bytes())?;
+        self.preference.save(paths, self.raw.as_deref(), &raw)?;
         self.raw = Some(raw);
         self.patch = patch;
         Ok(())
@@ -167,7 +176,7 @@ impl ChatPreferences {
             layers.push(Layer::read(
                 paths,
                 level,
-                id.path(paths, level, scope),
+                id.preference(level, scope),
                 name,
             )?);
             Ok(())
@@ -435,7 +444,9 @@ mod tests {
         let (paths, desk, id) = fixture();
         let mut a = snapshot(&paths, &desk, id);
         let mut b = snapshot(&paths, &desk, id);
-        let file = &a.layers[0].path.clone();
+        let file = &paths
+            .state_dir()
+            .join(format!("prefs-user-{}-{}.json", id.root, id.user));
         a.layers[0]
             .write(&paths, OptionKey::Tools, Some(true))
             .unwrap();

@@ -1,18 +1,150 @@
 //! Route user intent and reconcile the result with the current location.
 use super::*;
 
-impl Submission {
-    fn action(source: Source) -> Self {
-        Self {
-            source,
-            text: String::new(),
-            entered: None,
-            transcript: false,
+impl ComposerInput {
+    pub(super) fn entered(&self) -> &str {
+        match self {
+            Self::Text(line) => line,
+            Self::Question { entered, .. } => entered,
         }
     }
 
+    pub(super) fn asks(&self) -> bool {
+        match self {
+            Self::Text(line) => line.split_whitespace().next() == Some("/ask"),
+            Self::Question { .. } => true,
+        }
+    }
+
+    pub(super) fn shares_focus(&self) -> bool {
+        match self {
+            Self::Text(line) => Desk::shares_focus(line),
+            Self::Question { focus, .. } => *focus,
+        }
+    }
+
+    pub(super) fn question(&self) -> Option<DeskAction> {
+        match self {
+            Self::Text(_) => None,
+            Self::Question { entered, focus } => Some(DeskAction::Ask {
+                prompt: entered.trim().to_owned(),
+                focus: *focus,
+            }),
+        }
+    }
+
+    // The live reply and recovery preview use the same display label as
+    // the SDK transcript. It never goes back into the command parser.
+    pub(super) fn prompt_label(&self) -> Option<String> {
+        if !self.asks() {
+            return None;
+        }
+        Some(
+            self.question()
+                .map_or_else(|| self.entered().to_owned(), |q| q.label()),
+        )
+    }
+}
+
+impl Source {
+    fn navigate(&self) -> bool {
+        match self {
+            Self::Switch(..) | Self::Slots(..) | Self::Shift(..) | Self::OpenPlan(_) => true,
+            Self::Button(
+                DeskAction::Switch(_)
+                | DeskAction::NewChat(_)
+                | DeskAction::Day(_)
+                | DeskAction::Plan(_)
+                | DeskAction::Scope(_)
+                | DeskAction::Focus(_),
+            ) => true,
+            Self::Chat(ComposerInput::Text(text)) => {
+                matches!(
+                    text.split_whitespace().next(),
+                    Some("/switch" | "/chat-new")
+                ) || ["/day ", "/plan ", "/scope ", "/focus "]
+                    .iter()
+                    .any(|prefix| text.starts_with(prefix))
+            }
+            _ => false,
+        }
+    }
+
+    pub(super) fn chat(&self) -> Option<&ComposerInput> {
+        if let Self::Chat(input) = self {
+            Some(input)
+        } else {
+            None
+        }
+    }
+
+    pub(super) fn is_edit(&self) -> bool {
+        match self {
+            Self::Complete(_) => true,
+            Self::Button(action) | Self::Form(action) => matches!(
+                action,
+                DeskAction::Rename(_)
+                    | DeskAction::Due(_)
+                    | DeskAction::Schedule { .. }
+                    | DeskAction::Unschedule
+                    | DeskAction::Add(_)
+                    | DeskAction::Undo
+                    | DeskAction::Redo
+                    | DeskAction::Confirm
+            ),
+            _ => false,
+        }
+    }
+}
+
+impl Submission {
+    fn new(source: Source, page: Page) -> Self {
+        let transcript = match &source {
+            Source::Chat(_) => true,
+            Source::Button(
+                DeskAction::Agent(_) | DeskAction::Undo | DeskAction::Redo | DeskAction::Day(_),
+            ) => false,
+            Source::Button(_) => page == Page::Chat,
+            _ => false,
+        };
+        Self { source, transcript }
+    }
+
     pub(super) fn completion(desk: &Desk) -> Option<Self> {
-        Some(Self::action(Source::Complete(Completion::capture(desk)?)))
+        Some(Self {
+            source: Source::Complete(Completion::capture(desk)?),
+            transcript: false,
+        })
+    }
+
+    pub(super) fn apply(&self, desk: &mut Desk) -> anyhow::Result<bool> {
+        match &self.source {
+            Source::Complete(action) => action.apply(desk)?,
+            Source::DismissReceipt(pending) => desk.dismiss_completion(*pending)?,
+            Source::Home => {
+                let mut home = desk.clone();
+                home.enter_scope(home.view.cursor.root)?;
+                home.set_day(None)?;
+                *desk = home;
+            }
+            Source::Slots(ids, first) => desk.propose_slot_block(ids, *first)?,
+            Source::Shift(ids, days) => desk.propose_shift(ids, *days)?,
+            Source::Travel(_, to) => return to.load(desk),
+            Source::OpenPlan(id) => desk.select_plan(*id)?,
+            // Calendar navigation is silent, including a jump from a journal page.
+            Source::Button(DeskAction::Day(day)) | Source::Switch(_, DeskAction::Day(day)) => {
+                desk.set_day(*day)?
+            }
+            Source::Chat(input) => match input.question() {
+                Some(action) => desk.execute_recorded(action)?,
+                None => desk.send(input.entered())?,
+            },
+            Source::Button(action) if self.transcript => desk.execute_recorded(action.clone())?,
+            Source::Button(action) | Source::Switch(_, action) | Source::Form(action) => {
+                desk.execute(action.clone())?
+            }
+        }
+        Ok(true)
     }
 }
 
@@ -35,7 +167,7 @@ impl Workbench {
             return;
         }
         self.dispatch(
-            Submission::action(Source::DismissReceipt(pending)),
+            Submission::new(Source::DismissReceipt(pending), self.page),
             window,
             cx,
         );
@@ -61,59 +193,38 @@ impl Workbench {
 
     pub(super) fn open_plan(&mut self, id: Id, w: &mut Window, cx: &mut Context<Self>) {
         if self.form.is_none() && !self.sending && !self.shown.confirm {
-            self.submit("浏览计划".into(), Source::OpenPlan(id), w, cx);
+            self.submit(Source::OpenPlan(id), w, cx);
         }
     }
 
-    pub(super) fn submit(
+    pub(super) fn submit_chat(
         &mut self,
         text: String,
-        source: Source,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        if self.page == Page::Review
-            && source == Source::Button
-            && matches!(
-                text.split_whitespace().next(),
-                Some("/quick" | "/day" | "/add")
-            )
+        if self.sending
+            || text.trim().is_empty()
+            || self.page != Page::Chat
+            || self.settings.is_some()
+            || self.offline.is_some()
         {
-            self.notice = Some("关闭审阅后可以修改工作。".into());
-            cx.notify();
             return;
         }
-        if self.form.is_some() && source == Source::Button {
-            self.error = Some("请先保存当前编辑，或按 Esc 取消。".into());
-            cx.notify();
-            return;
-        }
-        if self.sending || text.trim().is_empty() {
-            return;
-        }
-        let (text, entered) = if source == Source::Chat {
-            if self.page != Page::Chat || self.settings.is_some() || self.offline.is_some() {
+        let input = match self.chat_submission(&text) {
+            Ok(input) => input,
+            Err(error) => {
+                self.error = Some(error);
+                cx.notify();
                 return;
             }
-            let routed = match self.chat_submission(&text) {
-                Ok(line) => line,
-                Err(error) => {
-                    self.error = Some(error);
-                    cx.notify();
-                    return;
-                }
-            };
-            (routed, Some(text))
-        } else {
-            (text, None)
         };
-        if source == Source::Chat
-            && self
-                .draft
-                .as_ref()
-                .is_some_and(|d| d.stale(&self.shown, &text))
+        if self
+            .draft
+            .as_ref()
+            .is_some_and(|draft| draft.stale(&self.shown, &input))
         {
-            if Desk::shares_focus(&text)
+            if input.shares_focus()
                 && self.draft.as_ref().is_some_and(|d| {
                     d.focus != self.shown.focus || d.agent != self.shown.agent_name()
                 })
@@ -122,7 +233,7 @@ impl Workbench {
             } else {
                 self.draft = Some(DraftContext::new(&self.shown));
                 self.error = Some(
-                    if text.split_whitespace().next() == Some("/ask") {
+                    if input.asks() {
                         "草稿尚未发出。请核对当前 Agent 和附件，再次发送。"
                     } else {
                         "输入期间工作区或选择已变化。请核对当前工作与计划，再次发送。"
@@ -133,34 +244,39 @@ impl Workbench {
             cx.notify();
             return;
         }
-        if matches!(
-            source,
-            Source::Slots(_) | Source::Shift(..) | Source::Switch(_) | Source::OpenPlan(_)
-        ) || matches!(
-            text.split_whitespace().next(),
-            Some("/switch" | "/chat-new")
-        ) || text.starts_with("/day ")
-            || text.starts_with("/plan ")
-            || text.starts_with("/scope ")
-            || text.starts_with("/focus ")
+        self.submit(Source::Chat(input), window, cx);
+    }
+
+    pub(super) fn submit(&mut self, source: Source, window: &mut Window, cx: &mut Context<Self>) {
+        if self.page == Page::Review
+            && matches!(
+                source,
+                Source::Button(
+                    DeskAction::Add(_)
+                        | DeskAction::Day(_)
+                        | DeskAction::Rename(_)
+                        | DeskAction::Due(_)
+                        | DeskAction::Schedule { .. }
+                        | DeskAction::Unschedule
+                )
+            )
         {
+            self.notice = Some("关闭审阅后可以修改工作。".into());
+            cx.notify();
+            return;
+        }
+        if self.form.is_some() && matches!(source, Source::Button(_)) {
+            self.error = Some("请先保存当前编辑，或按 Esc 取消。".into());
+            cx.notify();
+            return;
+        }
+        if self.sending {
+            return;
+        }
+        if source.navigate() {
             self.remember();
         }
-        let transcript = source == Source::Chat
-            || (self.page == Page::Chat
-                && source == Source::Button
-                && !text.starts_with("/agent ")
-                && !matches!(text.as_str(), "/undo" | "/redo"));
-        self.dispatch(
-            Submission {
-                text,
-                entered,
-                source,
-                transcript,
-            },
-            window,
-            cx,
-        );
+        self.dispatch(Submission::new(source, self.page), window, cx);
     }
 
     fn dispatch(&mut self, submission: Submission, window: &mut Window, cx: &mut Context<Self>) {
@@ -183,38 +299,39 @@ impl Workbench {
             }
             return None;
         }
-        if sent.text.starts_with("/agent ") {
-            self.notice = None;
-            return None;
-        }
-        if sent.source == Source::Home {
-            self.room.show_home();
-            self.panels.journal_work = None;
-            return Some(Page::Scopes);
-        }
-        if matches!(sent.source, Source::Slots(_) | Source::Shift(..)) {
-            self.nav.clear_marks();
-            self.notice = Some("请核对顺序与时间，可逐项调整或取消选择。".into());
-            return Some(Page::Review);
-        }
-        if matches!(sent.source, Source::OpenPlan(_)) {
-            return Some(Page::Review);
-        }
-        if let Source::Switch(page) = sent.source {
-            return Some(page);
-        }
+        let action = match &sent.source {
+            Source::Button(DeskAction::Agent(_)) => {
+                self.notice = None;
+                return None;
+            }
+            Source::Home => {
+                self.room.show_home();
+                self.panels.journal_work = None;
+                return Some(Page::Scopes);
+            }
+            Source::Slots(..) | Source::Shift(..) => {
+                self.nav.clear_marks();
+                self.notice = Some("请核对顺序与时间，可逐项调整或取消选择。".into());
+                return Some(Page::Review);
+            }
+            Source::OpenPlan(_) => return Some(Page::Review),
+            Source::Switch(page, _) => return Some(*page),
+            Source::Button(action) | Source::Form(action) => action,
+            _ => return None,
+        };
         self.notice = desk
             .messages
             .last()
             .filter(|m| !m.user)
             .map(|m| m.text.clone());
         if !matches!(self.page, Page::Board | Page::Review | Page::Scopes)
-            && !matches!(sent.text.as_str(), "/undo" | "/redo")
+            && !matches!(action, DeskAction::Undo | DeskAction::Redo)
         {
             return None;
         }
-        match sent.text.split_whitespace().next()? {
-            "/add" => {
+        use DeskAction::*;
+        match action {
+            Add(_) => {
                 self.nav.calendar_details = navigation::CalendarDetails::Work;
                 self.nav.clear_marks();
                 self.nav.filter = Filter::All;
@@ -230,7 +347,7 @@ impl Workbench {
                     .into(),
                 );
             }
-            "/confirm" => {
+            Confirm => {
                 // Recover the accepted rows in plan order. Never select skipped,
                 // vanished or off-screen items just because their row numbers match.
                 self.nav.clear_marks();
@@ -277,23 +394,22 @@ impl Workbench {
                 });
                 return Some(Page::Board);
             }
-            "/review" if desk.confirm => {
+            Review if desk.confirm => {
                 self.notice = None;
                 return Some(Page::Review);
             }
-            "/day" => self.notice = None,
-            "/undo"
-                if desk.confirm
-                    && desk
-                        .plan
-                        .as_ref()
-                        .is_some_and(|p| p.status == PlanStatus::Applied) =>
+            Day(_) => self.notice = None,
+            Undo if desk.confirm
+                && desk
+                    .plan
+                    .as_ref()
+                    .is_some_and(|p| p.status == PlanStatus::Applied) =>
             {
                 self.notice = Some("请核对整批撤回后的安排。".into());
                 return Some(Page::Review);
             }
-            "/undo" | "/redo" if !desk.confirm => {
-                let is_redo = sent.text == "/redo";
+            Undo | Redo if !desk.confirm => {
+                let is_redo = *action == Redo;
                 let name = if is_redo {
                     self.shown.redo_label()
                 } else {
@@ -306,16 +422,16 @@ impl Workbench {
                     ));
                 }
             }
-            "/new" if self.page == Page::Review => {
+            NewPlan if self.page == Page::Review => {
                 self.notice = None;
                 return Some(Page::Chat);
             }
-            "/plan" | "/toggle" if self.page == Page::Review => self.notice = None,
-            "/redo" if desk.confirm => {
+            Plan(_) | Toggle(_) if self.page == Page::Review => self.notice = None,
+            Redo if desk.confirm => {
                 self.notice = Some("请核对重做后的安排。".into());
                 return Some(Page::Review);
             }
-            "/quick" | "/undo" if desk.confirm => {
+            Rename(_) | Due(_) | Schedule { .. } | Unschedule | Undo if desk.confirm => {
                 self.notice = desk
                     .plan
                     .as_ref()
@@ -323,7 +439,7 @@ impl Workbench {
                     .then(|| "请核对撤销后的变化。".into());
                 return Some(Page::Review);
             }
-            "/quick"
+            Rename(_) | Due(_) | Schedule { .. } | Unschedule
                 if desk.plan.as_ref().is_some_and(|p| {
                     p.status == PlanStatus::Draft
                         && self.shown.plan.as_ref().map(|x| x.id) != Some(p.id)
@@ -331,10 +447,12 @@ impl Workbench {
             {
                 return Some(Page::Review);
             }
-            "/quick" if desk.view.cursor == self.shown.view.cursor => {
+            Rename(_) | Due(_) | Schedule { .. } | Unschedule
+                if desk.view.cursor == self.shown.view.cursor =>
+            {
                 self.notice = Some("内容没有变化".into());
             }
-            "/quick" if sent.text.starts_with("/quick time ") => {
+            Schedule { .. } => {
                 if let Some(block) = desk
                     .view
                     .rows
@@ -346,24 +464,53 @@ impl Workbench {
                     self.notice = Some(format!("已安排在 {}", start.format("%m 月 %d 日 %H:%M")));
                 }
             }
-            "/quick" => {
+            Rename(_) | Due(_) | Unschedule => {
                 self.notice = Some(
-                    match sent.text.split_whitespace().nth(1) {
-                        Some("edit") => "已更新标题",
-                        Some("due") => "已设置截止日期",
-                        Some("clear") => "已清除截止日期",
-                        Some("unschedule") => "已取消排期",
+                    match action {
+                        Rename(_) => "已更新标题",
+                        Due(Some(_)) => "已设置截止日期",
+                        Due(None) => "已清除截止日期",
+                        Unschedule => "已取消排期",
                         _ => "已保存",
                     }
                     .into(),
                 );
             }
-            "/set" => {
+            Set { .. } | SetSchedule { .. } | SetDue { .. } => {
                 self.notice = Some("草案已保存。确认提交后工作台才会更新。".into());
                 return Some(Page::Review);
             }
             _ => {}
         }
         None
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn control_transcripts_depend_on_the_action_and_page_never_the_display_label() {
+        let recorded = |page, action| Submission::new(Source::Button(action), page).transcript;
+        assert!(recorded(Page::Chat, DeskAction::Today));
+        assert!(recorded(
+            Page::Chat,
+            DeskAction::ChatTitle("/agent local".into())
+        ));
+        assert!(!recorded(Page::Board, DeskAction::Review));
+        assert!(!recorded(Page::Chat, DeskAction::Undo));
+        assert!(!recorded(Page::Chat, DeskAction::Day(None)));
+        assert!(!recorded(
+            Page::Chat,
+            DeskAction::Agent(AgentSelection::Select("local".into()))
+        ));
+        assert!(
+            !Submission::new(
+                Source::Form(DeskAction::Rename("/ask why".into())),
+                Page::Chat
+            )
+            .transcript
+        );
     }
 }

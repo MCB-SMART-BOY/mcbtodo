@@ -25,14 +25,27 @@ pub fn shift_block(block: TimeBlock, days: i64, zone: Tz) -> Option<TimeBlock> {
 }
 
 impl Desk {
-    /// Book equal durations in selection order.
+    /// Text entry for callers with local clocks. Typed controls pass the
+    /// validated first block to [Self::propose_slot_block] directly.
     pub fn propose_slots(&mut self, ids: &[Id], first: &str) -> Result<()> {
         ensure!(!ids.is_empty(), "请先选择工作");
         let (a, b) = on_date(first, self.view.date)?;
         let slot =
             mcbtodo_domain::edit::parse_block(&a, &b, self.zone).map_err(anyhow::Error::msg)?;
-        let step = slot.end_utc() - slot.start_utc();
-        let mut start = slot.start_utc();
+        self.propose_slot_block(
+            ids,
+            TimeBlock {
+                start: slot.start_utc(),
+                end: slot.end_utc(),
+            },
+        )
+    }
+
+    /// Draft equal elapsed durations in selection order, even over a clock change.
+    pub fn propose_slot_block(&mut self, ids: &[Id], first: TimeBlock) -> Result<()> {
+        ensure!(first.end > first.start, "结束应晚于开始");
+        let step = first.end - first.start;
+        let mut start = first.start;
         self.draft_times(ids, "连续排期", |_| {
             let end = start.checked_add_signed(step).context("时间超出范围")?;
             let block = TimeBlock { start, end };
@@ -90,6 +103,59 @@ impl Desk {
             edits,
         })?;
         self.drafting = false;
+        Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use mcbtodo_domain::workspace::Cursor;
+
+    #[test]
+    fn invalid_slot_or_stale_selection_never_cancels_the_review() -> Result<()> {
+        let mut desk = Desk::from_view(
+            "socket".into(),
+            "vault".into(),
+            chrono_tz::UTC,
+            None,
+            View {
+                cursor: Cursor {
+                    root: Id::new_v4(),
+                    epoch: Id::new_v4(),
+                    seq: 1,
+                    digest: "head".into(),
+                },
+                date: "2026-12-19".parse()?,
+                timezone: "UTC".into(),
+                rows: vec![],
+            },
+        );
+        desk.confirm = true;
+        let ids = [Id::new_v4()];
+        let start = "2026-12-19T13:00:00Z".parse()?;
+        for end in [start, start - TimeDelta::hours(1)] {
+            let error = desk
+                .propose_slot_block(&ids, TimeBlock { start, end })
+                .unwrap_err();
+            assert_eq!(error.to_string(), "结束应晚于开始");
+            assert!(desk.confirm);
+        }
+        let block = TimeBlock {
+            start,
+            end: start + TimeDelta::hours(1),
+        };
+        assert!(desk.propose_slot_block(&[], block).is_err());
+        assert_eq!(
+            desk.propose_slot_block(&ids, block)
+                .unwrap_err()
+                .to_string(),
+            desk.propose_slots(&ids, "13:00 14:00")
+                .unwrap_err()
+                .to_string(),
+        );
+        assert!(desk.confirm);
+        assert!(desk.messages.is_empty());
         Ok(())
     }
 }

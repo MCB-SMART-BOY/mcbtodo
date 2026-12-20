@@ -1,6 +1,6 @@
 //! A transcript never queues commands for replay. Persist the question and an
 //! unknown outcome before native dispatch. Replace only that turn on success.
-use super::{Desk, Id, Message, agent::Adapter, number, split};
+use super::{AgentSelection, Desk, DeskAction, Id, Message, agent::Adapter, number, split};
 use anyhow::{Context, Result, ensure};
 use serde::{Deserialize, Serialize};
 use std::{
@@ -258,6 +258,7 @@ impl Desk {
     }
 
     pub fn streaming(&self) -> Option<Message> {
+        self.current_turn().then_some(())?;
         self.stream.lock().ok()?.clone()
     }
 
@@ -428,11 +429,11 @@ impl Desk {
         self.install(entries);
     }
 
-    fn manage_chat(&mut self, cmd: &str, arg: &str) -> Result<()> {
+    pub(super) fn manage_chat(&mut self, action: DeskAction) -> Result<()> {
         if self.user.as_ref().is_some_and(|user| !user.owner) {
             self.identity()?;
         }
-        if cmd == "/sessions" {
+        if action == DeskAction::Sessions {
             let list = self
                 .conversations()
                 .iter()
@@ -451,28 +452,34 @@ impl Desk {
             self.say(list);
             return Ok(());
         }
+        // Keep the active chat reachable for approval and cancellation until
+        // its worker has exited, including the period after a stop request.
+        ensure!(!self.agent_running(), "请先停止当前回复再修改或切换对话");
         let mut title = None;
-        let target = if cmd == "/switch" {
-            let entries = &self.chats.entries;
-            if let Ok(id) = arg.parse::<Id>() {
-                entries.iter().find(|c| c.id == id)
-            } else {
-                entries.get(number(arg)?)
+        let target = match action {
+            DeskAction::Switch(id) => self
+                .chats
+                .entries
+                .iter()
+                .find(|c| c.id == id)
+                .context("当前范围没有该对话")?
+                .clone(),
+            DeskAction::NewChat(ref value) | DeskAction::ChatTitle(ref value) => {
+                let new = matches!(action, DeskAction::NewChat(_));
+                let value = value.trim();
+                ensure!(new || !value.is_empty(), "请输入对话标题");
+                ensure!(
+                    value.chars().count() <= 80 && !value.chars().any(char::is_control),
+                    "标题过长或包含控制字符"
+                );
+                title = (!value.is_empty()).then(|| value.to_owned());
+                if new {
+                    Chat::new()
+                } else {
+                    self.chats.entries[0].clone()
+                }
             }
-            .context("当前范围没有该对话")?
-            .clone()
-        } else {
-            ensure!(cmd != "/chat-title" || !arg.is_empty(), "请输入对话标题");
-            ensure!(
-                arg.chars().count() <= 80 && !arg.chars().any(char::is_control),
-                "标题过长或包含控制字符"
-            );
-            title = (!arg.is_empty()).then(|| arg.to_owned());
-            if cmd == "/chat-new" {
-                Chat::new()
-            } else {
-                self.chats.entries[0].clone()
-            }
+            _ => unreachable!("only chat controls reach this path"),
         };
         self.cancel();
         let old = self.conversation_id();
@@ -505,10 +512,55 @@ impl Desk {
         self.select_agent(arg)
     }
 
+    pub(super) fn change_agent(&mut self, selection: AgentSelection) -> Result<()> {
+        let _lock = self.chat_lock()?;
+        self.select_agent_choice(selection)
+    }
+
+    /// Submit a control with the same local history and recovery rules as chat.
+    pub fn execute_recorded(&mut self, action: DeskAction) -> Result<()> {
+        let shared = match &action {
+            DeskAction::NewChat(_)
+            | DeskAction::ChatTitle(_)
+            | DeskAction::Sessions
+            | DeskAction::Switch(_)
+            | DeskAction::Scope(_)
+            | DeskAction::Agent(_) => return self.execute(action),
+            DeskAction::Notes if self.user.as_ref().is_some_and(|u| !u.owner) => {
+                return self.execute(action);
+            }
+            DeskAction::Ask { prompt, focus } if !prompt.trim().is_empty() => Some(*focus),
+            _ => None,
+        };
+        let label = action.checked_label()?;
+        self.record_turn(&label, shared, |desk| desk.execute_control(action, &label))
+    }
+
+    /// Interpret text entered by a user. Programmatic actions use execute or
+    /// execute_recorded and never go through this command parser.
     pub fn send(&mut self, input: &str) -> Result<()> {
         let (cmd, arg) = split(input.trim());
-        if matches!(cmd, "/chat-new" | "/chat-title" | "/switch" | "/sessions") {
-            return self.manage_chat(cmd, arg);
+        match cmd {
+            "/chat-new" => return self.manage_chat(DeskAction::NewChat(arg.to_owned())),
+            "/chat-title" => return self.manage_chat(DeskAction::ChatTitle(arg.to_owned())),
+            "/sessions" => return self.manage_chat(DeskAction::Sessions),
+            "/switch" => {
+                let id = match arg.parse::<Id>() {
+                    Ok(id) => id,
+                    Err(_) => {
+                        if self.user.as_ref().is_some_and(|user| !user.owner) {
+                            self.identity()?;
+                        }
+                        self.chats
+                            .entries
+                            .get(number(arg)?)
+                            .context("当前范围没有该对话")?
+                            .id
+                    }
+                };
+                return self.manage_chat(DeskAction::Switch(id));
+            }
+            _ => {}
         }
         if cmd == "/recover" {
             self.identity()?;
@@ -524,16 +576,25 @@ impl Desk {
         {
             return self.send_ephemeral(input);
         }
+        let shared = (cmd == "/ask" && !arg.is_empty()).then(|| Self::shares_focus(input));
+        self.record_turn(input, shared, |desk| desk.send_ephemeral(input))
+    }
+
+    fn record_turn(
+        &mut self,
+        input: &str,
+        ask: Option<bool>,
+        dispatch: impl FnOnce(&mut Self) -> Result<()>,
+    ) -> Result<()> {
         // Hold the per-chat lock through dispatch, draft publication and the
         // final transcript update. Unrelated conversations remain independent.
         let _lock = self.chat_lock()?;
         let mut pending = None;
-        if cmd == "/ask"
+        if let Some(focus) = ask
             && matches!(self.agent_name(), "codex" | "opencode")
             && input.trim().len() <= 4096
-            && !arg.is_empty()
         {
-            self.authorize_agent(Self::shares_focus(input))?;
+            self.authorize_agent(focus)?;
             let id = Id::new_v4();
             let actor = self.agent_name().to_owned();
             let question = Message {
@@ -562,10 +623,10 @@ impl Desk {
             pending = Some((id, false));
         }
         let prior = std::mem::take(&mut self.messages);
-        let result = self.send_ephemeral(input);
+        let result = dispatch(self);
         let additions = std::mem::replace(&mut self.messages, prior);
         if result.is_ok()
-            || (cmd == "/ask"
+            || (ask.is_some()
                 && additions
                     .last()
                     .is_some_and(|m| !m.user && m.actor.is_some()))
@@ -908,6 +969,84 @@ mod tests {
         assert!(stale.conversation_warning().is_some());
         assert_eq!(fs::read(&secret)?, b"private");
         assert!(file.is_symlink());
+        Ok(())
+    }
+}
+
+#[cfg(test)]
+mod control_tests {
+    use super::*;
+    use crate::desk::{AgentSelection, DeskAction};
+    use mcbtodo_domain::workspace::{Cursor, service::View};
+    fn workbench() -> Result<Desk> {
+        Ok(Desk::from_view(
+            "socket".into(),
+            "root".into(),
+            chrono_tz::UTC,
+            None,
+            View {
+                cursor: Cursor {
+                    root: Id::new_v4(),
+                    epoch: Id::new_v4(),
+                    seq: 0,
+                    digest: String::new(),
+                },
+                rows: vec![],
+                date: "2026-12-19".parse()?,
+                timezone: "UTC".into(),
+            },
+        ))
+    }
+
+    #[test]
+    fn a_literal_prompt_cannot_turn_into_a_focus_disclosure_on_recovery() -> Result<()> {
+        let mut desk = workbench()?;
+        for prompt in ["--focus", " --focus test", "--focus\n说明", "--focus\t"] {
+            let ask = DeskAction::Ask {
+                prompt: prompt.into(),
+                focus: false,
+            };
+            assert!(
+                desk.execute_recorded(ask.clone())
+                    .unwrap_err()
+                    .to_string()
+                    .contains("--focus")
+            );
+            assert!(
+                desk.execute(ask)
+                    .unwrap_err()
+                    .to_string()
+                    .contains("--focus")
+            );
+            assert!(desk.messages.is_empty());
+            assert!(desk.retry_prompt().is_none());
+            assert_eq!(desk.conversations()[0].count, 0);
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn control_and_typed_chat_commands_share_semantics_and_history_rules() -> Result<()> {
+        let mut desk = workbench()?;
+        let first = desk.conversation_id();
+        desk.execute_recorded(DeskAction::ChatTitle("/done".into()))?;
+        assert_eq!(desk.conversations()[0].title, "/done");
+        desk.execute_recorded(DeskAction::NewChat("另一个".into()))?;
+        assert_ne!(desk.conversation_id(), first);
+        desk.execute_recorded(DeskAction::Switch(first))?;
+        assert_eq!(desk.conversation_id(), first);
+        desk.execute(DeskAction::NewPlan)?;
+        assert!(desk.drafting());
+        assert_eq!(desk.conversations()[0].count, 0);
+        desk.execute_recorded(DeskAction::Cancel)?;
+        assert!(!desk.drafting());
+        assert_eq!(desk.conversations()[0].count, 2);
+        let archived = desk.chats.entries[0].messages.clone();
+        desk.execute_recorded(DeskAction::Agent(AgentSelection::Select("local".into())))?;
+        assert_eq!(archived, desk.chats.entries[0].messages);
+        let mut text = workbench()?;
+        text.send("/cancel")?;
+        assert_eq!(text.chats.entries[0].messages, archived);
         Ok(())
     }
 }

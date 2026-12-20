@@ -1,7 +1,7 @@
 //! A journal page is a Markdown resource. Its address depends on the scope,
 //! civil interval and purpose, never the displayed title, body or time zone.
 use super::{Desk, Environment, environment::new_id};
-use anyhow::{Result, bail, ensure};
+use anyhow::{Result, ensure};
 use chrono::{Datelike, Duration, Months, NaiveDate};
 use chrono_tz::Tz;
 use mcbtodo_domain::{
@@ -9,7 +9,7 @@ use mcbtodo_domain::{
     time::{DateSpan, date_window},
     workspace::{
         Action, Cursor, WorkItem,
-        service::{Activity, Command, Management, Reply},
+        service::{Activity, Management},
     },
 };
 use std::collections::{HashMap, HashSet};
@@ -258,19 +258,14 @@ impl Desk {
     /// Transitions that actually occurred in this period. An active board
     /// and its activity must refer to the same point in workspace history.
     pub fn activity(&self, period: Period) -> Result<Activity> {
-        let Reply::Activity(view) = self.call(Command::Activity {
-            timezone: self.zone.name().to_owned(),
-            start: period.start,
-            through: period.through,
-        })?
-        else {
-            bail!("无法读取工作动态");
-        };
+        let view = self
+            .sdk_session()?
+            .activity(self.zone, period.start, period.through)?;
         ensure!(
             view.scope == self.scope && view.cursor == self.view.cursor,
             "工作区已更新，请刷新后重试"
         );
-        Ok(*view)
+        Ok(view)
     }
 
     /// Explicitly turn an idea into work. Keep the source intact and create

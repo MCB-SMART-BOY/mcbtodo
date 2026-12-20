@@ -114,16 +114,7 @@ impl Session {
         id: RequestId,
         receipt: workspace::Receipt,
     ) -> Result<Receipt, ClientError> {
-        let cursor = self.cursor(receipt.cursor, None)?;
-        let actor = receipt.actor.ok_or(ClientError::InvalidResponse)?;
-        if receipt.request_id != id.0
-            || actor.user != self.context.user.0
-            || actor.session != self.context.session.map(|s| s.0)
-            || actor.scope != self.context.scope.0
-            || actor.input != self.client.input
-        {
-            return Err(ClientError::InvalidResponse);
-        }
+        let cursor = self.check_receipt(id, &receipt, self.client.input)?;
         Ok(Receipt {
             id,
             cursor,
@@ -137,6 +128,24 @@ impl Session {
                 _ => None,
             },
         })
+    }
+    pub(crate) fn check_receipt(
+        &self,
+        id: RequestId,
+        receipt: &workspace::Receipt,
+        input: &str,
+    ) -> Result<Cursor, ClientError> {
+        let cursor = self.cursor(receipt.cursor.clone(), None)?;
+        let actor = receipt.actor.as_ref().ok_or(ClientError::InvalidResponse)?;
+        if receipt.request_id != id.0
+            || actor.user != self.context.user.0
+            || actor.session != self.context.session.map(|s| s.0)
+            || actor.scope != self.context.scope.0
+            || actor.input != input
+        {
+            return Err(ClientError::InvalidResponse);
+        }
+        Ok(cursor)
     }
     /// Query a visible SDK receipt. ReceiptUnavailable does not imply that
     /// the request failed. In particular a write can still be in flight.

@@ -1,4 +1,6 @@
 //! IPC used by the CLI and terminal client. The protocol crate owns framing and peer checks.
+pub mod legacy;
+pub mod runtime;
 
 use std::{
     collections::BTreeSet,
@@ -26,17 +28,43 @@ use mcbtodo_platform::WorkspacePaths;
 #[cfg(feature = "markdown-local")]
 use mcbtodo_protocol::ProjectDates;
 use mcbtodo_protocol::{
-    ErrorCode, ProtocolError, Request, Response, TimerStatus, request, request_cancellable,
+    ProtocolError, Request, Response, TimerStatus, request, request_cancellable,
     workflow::{WorkflowRequest, WorkflowResponse},
 };
 use mcbtodo_workflow::run::RunSummary;
 
-pub use mcbtodo_protocol::{Edit, EditReceipt, VaultWatchStatus, ViewCache};
+pub use mcbtodo_protocol::{
+    Edit, EditReceipt, ErrorCode, VaultWatchStatus, ViewCache, focus::DailyFocusReport,
+};
+
+/// Maximum size for a single encoded daemon request, including its envelope.
+pub const MAX_REQUEST_BYTES: u32 = mcbtodo_protocol::wire::MAX_FRAME_BYTES;
+
+/// Categories needed by terminal clients to distinguish a failed submission
+/// from a lost receipt without inspecting IPC frames or diagnostic text.
+pub enum TransportFailure {
+    OutcomeUnknown(String),
+    PermissionDenied(String),
+    TooLarge(String),
+    Unavailable(String),
+}
+
+pub fn transport_failure(error: &anyhow::Error) -> Option<TransportFailure> {
+    use TransportFailure::*;
+    Some(match error.downcast_ref::<ProtocolError>()? {
+        ProtocolError::OutcomeUnknown(message) => OutcomeUnknown(message.clone()),
+        ProtocolError::Io(e) if e.kind() == io::ErrorKind::PermissionDenied => {
+            PermissionDenied(e.to_string())
+        }
+        e @ ProtocolError::FrameSize(_) => TooLarge(e.to_string()),
+        e => Unavailable(e.to_string()),
+    })
+}
 
 use mcbtodo_domain::planning::{DayPlan, PlanRequest, PlanResponse, PlanSummary, Workbench};
 
 fn planning(paths: &WorkspacePaths, action: PlanRequest) -> Result<PlanResponse> {
-    match exchange(paths, Request::Planning { action })? {
+    match send_command(paths, Request::Planning { action })? {
         Response::Planning(reply) => Ok(reply),
         _ => bail!("Unexpected planning response. Check the plan before retrying."),
     }
@@ -117,7 +145,7 @@ pub fn edit(paths: &WorkspacePaths, edit: Edit) -> Result<EditReceipt> {
         ),
         _ => (None, None, None),
     };
-    let Response::Edited(receipt) = exchange(paths, Request::Edit { edit })? else {
+    let Response::Edited(receipt) = send_command(paths, Request::Edit { edit })? else {
         bail!("Unexpected edit response. Inspect before retrying.")
     };
     let valid = target.is_none_or(|id| id == receipt.id)
@@ -168,16 +196,7 @@ pub fn complete(
     id: Id,
     revision: String,
 ) -> Result<mcbtodo_domain::DoneReceipt> {
-    match exchange(
-        paths,
-        Request::Done {
-            target: id.to_string(),
-            revision: Some(revision),
-        },
-    )? {
-        Response::Done(receipt) if receipt.id == id => Ok(*receipt),
-        _ => bail!("Unexpected completion response. Inspect before retrying."),
-    }
+    legacy::complete(&paths.socket_path(), id.to_string(), Some(revision))
 }
 
 mod dependencies;
@@ -198,7 +217,7 @@ pub fn timer(paths: &WorkspacePaths, operation: TimerOperation) -> Result<TimerS
         TimerOperation::Pause => Request::Pause,
         TimerOperation::Stop => Request::Stop,
     };
-    match exchange(paths, request)? {
+    match send_command(paths, request)? {
         Response::Status(status) => Ok(status),
         _ => bail!("unexpected response to timer request"),
     }
@@ -212,7 +231,7 @@ pub fn query_work_items(
     preset: Option<&str>,
     query_json: Option<&str>,
 ) -> Result<QueryResult> {
-    match exchange(
+    match send_command(
         paths,
         Request::QueryWorkItems {
             timezone: timezone.name().into(),
@@ -237,8 +256,14 @@ pub fn query_work_items(
     }
 }
 
+/// Compatibility with pre-migration workflow callers.
+#[deprecated(note = "use daemon_client::runtime or the typed workflow helpers instead")]
 pub fn workflow(paths: &WorkspacePaths, operation: WorkflowRequest) -> Result<WorkflowResponse> {
-    match exchange(paths, Request::Workflow(operation))? {
+    send_workflow(paths, operation)
+}
+
+fn send_workflow(paths: &WorkspacePaths, operation: WorkflowRequest) -> Result<WorkflowResponse> {
+    match send_command(paths, Request::Workflow(operation))? {
         Response::Workflow(response) => Ok(response),
         _ => bail!("unexpected response to workflow request"),
     }
@@ -251,7 +276,7 @@ pub struct WorkflowRunPage {
 
 pub fn workflow_runs(paths: &WorkspacePaths, before: Option<Id>) -> Result<WorkflowRunPage> {
     let WorkflowResponse::Runs { runs, next_before } =
-        workflow(paths, WorkflowRequest::List { before })?
+        send_workflow(paths, WorkflowRequest::List { before })?
     else {
         bail!("unexpected response to workflow list request");
     };
@@ -262,12 +287,13 @@ pub fn workflow_runs(paths: &WorkspacePaths, before: Option<Id>) -> Result<Workf
 }
 
 pub fn workflow_run(paths: &WorkspacePaths, run_id: Id) -> Result<RunSummary> {
-    let response = workflow(paths, WorkflowRequest::Inspect { run_id })?;
+    let response = send_workflow(paths, WorkflowRequest::Inspect { run_id })?;
     checked_workflow_run(run_id, response)
 }
 
 pub fn workflow_step(paths: &WorkspacePaths, run_id: Id, index: u32) -> Result<serde_json::Value> {
-    let WorkflowResponse::Step { step } = workflow(paths, WorkflowRequest::Step { run_id, index })?
+    let WorkflowResponse::Step { step } =
+        send_workflow(paths, WorkflowRequest::Step { run_id, index })?
     else {
         bail!("unexpected response to workflow step request");
     };
@@ -568,7 +594,7 @@ pub fn edit_work_item_dependency(
 #[cfg(feature = "markdown-local")]
 pub fn preview_work_item_batch(paths: &WorkspacePaths, selection: Selection) -> Result<Preview> {
     let expected: Vec<_> = selection.ids().collect();
-    match exchange(
+    match send_command(
         paths,
         Request::PreviewWorkItemBatch {
             selection: serde_json::to_value(&selection)?,
@@ -629,14 +655,14 @@ pub fn commit_work_item_batch(
 }
 
 pub fn work_item_evidence(paths: &WorkspacePaths, id: Id) -> Result<WorkItemEvidence> {
-    match exchange(paths, Request::WorkItemEvidence { item_id: id })? {
+    match send_command(paths, Request::WorkItemEvidence { item_id: id })? {
         Response::WorkItemEvidence(item) if item.id == id => Ok(item),
         _ => bail!("unexpected response to WorkItem Evidence request"),
     }
 }
 
 pub fn work_item_history(paths: &WorkspacePaths, id: Id) -> Result<Vec<WorkItemCompletion>> {
-    match exchange(paths, Request::WorkItemHistory { item_id: id })? {
+    match send_command(paths, Request::WorkItemHistory { item_id: id })? {
         Response::WorkItemHistory {
             item_id,
             items,
@@ -658,7 +684,7 @@ fn submit_work_item(
 }
 
 pub fn vault_watch_status(paths: &WorkspacePaths) -> Result<VaultWatchStatus> {
-    match exchange(paths, Request::VaultWatch)? {
+    match send_command(paths, Request::VaultWatch)? {
         Response::VaultWatch(status) => Ok(status),
         _ => bail!("unexpected response to Vault watch request"),
     }
@@ -673,12 +699,28 @@ impl ViewUpdate {
     }
 }
 
-pub fn fetch_views(paths: &WorkspacePaths, request: Request) -> Result<ViewUpdate> {
-    fetch_views_cancellable(paths, request, &AtomicBool::new(false))
+/// A snapshot of one cache's base, timezone and window. Only the SDK can
+/// construct a request accepted by the asynchronous view transport.
+#[derive(Clone)]
+pub struct ViewRequest(Request);
+
+pub fn view_request(cache: &ViewCache, timezone: &str, window: DateSpan) -> ViewRequest {
+    ViewRequest(cache.request(timezone, window))
 }
 
-/// Cancel a superseded calendar window without installing a partial view.
+#[deprecated(note = "use view_request and fetch_view_update")]
+pub fn fetch_views(paths: &WorkspacePaths, request: Request) -> Result<ViewUpdate> {
+    legacy_views(paths, request, &AtomicBool::new(false))
+}
+#[deprecated(note = "use view_request and fetch_view_update_cancellable")]
 pub fn fetch_views_cancellable(
+    paths: &WorkspacePaths,
+    request: Request,
+    cancelled: &AtomicBool,
+) -> Result<ViewUpdate> {
+    legacy_views(paths, request, cancelled)
+}
+fn legacy_views(
     paths: &WorkspacePaths,
     request: Request,
     cancelled: &AtomicBool,
@@ -686,6 +728,19 @@ pub fn fetch_views_cancellable(
     if !matches!(request, Request::Views { .. }) {
         bail!("expected a views request");
     }
+    fetch_view_update_cancellable(paths, ViewRequest(request), cancelled)
+}
+
+pub fn fetch_view_update(paths: &WorkspacePaths, request: ViewRequest) -> Result<ViewUpdate> {
+    fetch_view_update_cancellable(paths, request, &AtomicBool::new(false))
+}
+
+/// Cancel a superseded calendar window without installing a partial view.
+pub fn fetch_view_update_cancellable(
+    paths: &WorkspacePaths,
+    ViewRequest(request): ViewRequest,
+    cancelled: &AtomicBool,
+) -> Result<ViewUpdate> {
     let response = exchange_cancellable(paths, request.clone(), cancelled)?;
     Ok(ViewUpdate(request, response))
 }
@@ -697,8 +752,8 @@ pub fn views(
     timezone: Tz,
     cache: &mut ViewCache,
 ) -> Result<()> {
-    let request = cache.request(timezone.name(), window);
-    fetch_views(paths, request)?.apply(cache)
+    let request = view_request(cache, timezone.name(), window);
+    fetch_view_update(paths, request)?.apply(cache)
 }
 
 pub fn calendar(
@@ -732,7 +787,7 @@ pub fn calendar_cancellable(
 
 /// Read the complete outline projection for a display timezone.
 pub fn outline(paths: &WorkspacePaths, timezone: Tz) -> Result<Vec<OutlineItem>> {
-    match exchange(
+    match send_command(
         paths,
         Request::Outline {
             timezone: timezone.name().into(),
@@ -751,7 +806,7 @@ pub struct DeadlineContext {
 }
 
 pub fn deadline_context(paths: &WorkspacePaths, id: Id) -> Result<DeadlineContext> {
-    match exchange(paths, Request::DeadlineContext { id })? {
+    match send_command(paths, Request::DeadlineContext { id })? {
         Response::DeadlineContext { revision, deadline } => {
             Ok(DeadlineContext { revision, deadline })
         }
@@ -782,7 +837,7 @@ pub fn set_deadline(
 }
 
 pub fn inbox(paths: &WorkspacePaths) -> Result<Vec<InboxSummary>> {
-    match exchange(paths, Request::Inbox)? {
+    match send_command(paths, Request::Inbox)? {
         Response::Inbox { items, more: false } => Ok(items),
         _ => bail!("unexpected response to Inbox request"),
     }
@@ -809,7 +864,7 @@ pub fn triage_inbox(
 }
 
 pub fn work_unit_graph(paths: &WorkspacePaths, timezone: Tz) -> Result<Vec<WorkUnitGraphNode>> {
-    match exchange(
+    match send_command(
         paths,
         Request::WorkUnitGraph {
             timezone: timezone.name().into(),
@@ -827,7 +882,7 @@ pub fn preview_work_unit_dependencies(
     operation: DependencyOperation,
     timezone: Tz,
 ) -> Result<WorkUnitDependencyPreview> {
-    match exchange(
+    match send_command(
         paths,
         Request::PreviewWorkUnitDependencyChange {
             target,
@@ -866,7 +921,7 @@ pub fn document_source(paths: &WorkspacePaths, id: Id) -> Result<PathBuf> {
     {
         use std::{ffi::OsString, os::unix::ffi::OsStringExt};
 
-        match exchange(paths, Request::DocumentSource { id })? {
+        match send_command(paths, Request::DocumentSource { id })? {
             Response::DocumentSource { unix_path } => Ok(OsString::from_vec(unix_path).into()),
             _ => bail!("unexpected response to document source request"),
         }
@@ -878,7 +933,13 @@ pub fn document_source(paths: &WorkspacePaths, id: Id) -> Result<PathBuf> {
     }
 }
 
+/// Compatibility with clients that already own a protocol request.
+#[deprecated(note = "use typed daemon_client operations instead")]
 pub fn exchange(paths: &WorkspacePaths, operation: Request) -> Result<Response> {
+    send_command(paths, operation)
+}
+
+fn send_command(paths: &WorkspacePaths, operation: Request) -> Result<Response> {
     let cancelled = AtomicBool::new(false);
     exchange_cancellable(paths, operation, &cancelled)
 }
@@ -888,8 +949,11 @@ fn exchange_cancellable(
     operation: Request,
     cancelled: &AtomicBool,
 ) -> Result<Response> {
-    let socket = paths.socket_path();
-    let exchange = request_cancellable(&socket, operation, cancelled);
+    exchange_at(&paths.socket_path(), operation, cancelled)
+}
+
+fn exchange_at(socket: &Path, operation: Request, cancelled: &AtomicBool) -> Result<Response> {
+    let exchange = request_cancellable(socket, operation, cancelled);
     if let Err(ProtocolError::Io(error)) = &exchange
         && matches!(
             error.kind(),

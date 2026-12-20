@@ -17,12 +17,9 @@ anyhow.workspace = true
 chrono.workspace = true
 chrono-tz.workspace = true
 crossterm.workspace = true
-mcbtodo-application = { workspace = true, default-features = false }
 mcbtodo-client = { workspace = true, features = ["host", "interactive", "native-agent", "markdown-local"] }
 mcbtodo-domain.workspace = true
 mcbtodo-platform.workspace = true
-mcbtodo-protocol.workspace = true
-mcbtodo-vault.workspace = true
 mcbtodo-workflow.workspace = true
 ratatui.workspace = true
 serde.workspace = true
@@ -32,4 +29,7 @@ toml.workspace = true
 uuid.workspace = true
 
 [dev-dependencies]
+mcbtodo-application = { workspace = true, default-features = false }
+mcbtodo-vault.workspace = true
+mcbtodo-protocol.workspace = true
 tempfile.workspace = true

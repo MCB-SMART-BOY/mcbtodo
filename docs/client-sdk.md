@@ -2,7 +2,7 @@
 
 `mcbtodo-client` 默认提供 Linux 本机单根工作区的阻塞式 Rust API。它只连接正在运行的服务，读取身份和可见数据，通过服务提交或核对变更。默认不启动后台进程、不打开 SQLite、不读取模型配置，也不要求异步运行时。耗时调用应放在界面的后台任务里。
 
-本页对应开发树 P2、P3。**核心、桌面和 SDK 必须使用共享 IPC v3。** 已发布的 0.6.0 使用 v2，不能通过相同的版本字符串断定兼容。当前开发树沿用包版本，尚未发布新 SDK。Worker 的私有协议仍为 v2，持久化格式未变。
+本页对应开发树 P2 至 P4。**核心、桌面和 SDK 必须使用共享 IPC v3。** 已发布的 0.6.0 使用 v2，不能通过相同的版本字符串断定兼容。当前开发树沿用包版本，尚未发布新 SDK。Worker 的私有协议仍为 v2，持久化格式未变。
 
 ## 运行独立示例
 
@@ -51,7 +51,7 @@ mcbtodo-client = { path = "../mcbtodo/crates/client" }
 | `confirm_grant` | 用完整基线提交授权或撤销 | 所有者或有相应 Delegate 的主体。未知时重读授权快照并核对实际权限 |
 | `changes` | 按提交分页读取变化数量和直接修改的工作项 ID | 仅本地所有者根会话。每页 1 至 128 笔，不向 SDK 公开含验证信息的原始日志 |
 
-日常操作支持完成、重新打开、截止日、设置或清空时间段、撤销。批量完成或重新打开分别接受最多 1,024 个同类动作。混合编辑走原有计划入口。第一版 SDK 能读取、采纳和撤销已有计划，创建与修订复杂草稿仍由原有调用者处理。
+日常操作支持完成、重新打开、截止日、设置或清空时间段、撤销。批量完成或重新打开分别接受最多 1,024 个同类动作。混合编辑通过计划完成。默认 SDK 可读取、采纳和撤销已有计划。需要创建与修订复杂草稿的终端和图形界面使用 `interactive` 的 `Workspace::plan` 和 `DeskAction`。
 
 ### 五种日常写入结果
 
@@ -77,15 +77,19 @@ mcbtodo-client = { path = "../mcbtodo/crates/client" }
 
 如果 `completion_needs_refresh()` 返回真，写入结果已经确定，只刷新视图。如果 `pending_completion()` 返回标识，桌面继续核对原回执。[本机记录](../crates/client/src/desk/recovery.rs)只保存可解析的 `Pending`，按根、世代、用户、会话和范围隔离。每次更新检查旧值，避免两个窗口清掉彼此的待核对记录。新进程查到回执后更新看板，不从标识重建撤销步骤。
 
+## 终端、工具和桌面的操作入口
+
+[各端操作对照表](sdk-consumers.md)列出工作区查询、日常提交、计划、授权、历史、Agent、设备偏好与 Markdown 的调用方和可选特性。按钮和快捷键使用 `DeskAction`，真实文本输入继续使用原有解析器。单根 CLI 和 MCP 通过 `workspace` 适配器保留完整业务记录。为避免泄露会话验证值，`workspace show` 和历史页保留 `verifier` 字段并将值置为空字符串。
+
 ## 旧接口如何过渡
 
 | 现有入口 | 新代码优先使用 | 过渡期保留方式 |
 |---|---|---|
 | `model::WorkspacePaths`、`desk::location` | 显式 `Endpoint`、`Credentials` 或 `host::connect` | `host` 提供设备目录、安装路径、清单和当前选择检查 |
 | `Desk::open_in`、可变 Scope | `Client::session`、`Session::identity`、`in_scope` | `interactive` 保留 Desk、会话历史与文本命令。临时服务的生命周期还需要 `host` |
-| `model::workspace::{View, Row, WorkItem, Cursor}` | `BoardSnapshot`、`BoardDelta`、`Row`、`Item`、`Cursor` | 桌面旧绘制路径继续使用 `interactive` 的展示类型 |
+| `model::workspace::{View, Row, WorkItem, Cursor}` | `BoardSnapshot`、`BoardDelta`、`Row`、`Item`、`Cursor` | 桌面渲染使用 `interactive` 的展示类型 |
 | 文本完成命令、`model::workspace::Action` | `DailyAction`、`PreparedDaily`、`DailyReview`、`SubmitOutcome` | 桌面按钮、键盘和文本完成共用 `Desk::complete`，回执与视图刷新分开处理 |
-| `model::planning`、权限命令 | `PlanReview`、`PlanOutcome`、`AccessSnapshot`、`GrantReview`、`GrantOutcome` | 保留现有文本计划与草稿编辑 |
+| `model::planning`、权限命令 | `PlanReview`、`PlanOutcome`、`AccessSnapshot`、`GrantReview`、`GrantOutcome` | 工作台控件使用 `DeskAction`，授权确认绑定所见的授权快照，文本命令继续可用 |
 | 本机模型、OpenCode 配置 | `native-agent` | 启用 `interactive` 及 Linux 原生适配器。其 SQLite 依赖用于读取设备配置 |
 | `daemon_client`、`calendar_format` | `markdown` | 只连接旧 Markdown 服务与格式化。桌面启用这一层 |
 | `proposal`、`saved_views`、需要直接打开旧库的操作 | `markdown-local` | 仅核心 CLI、TUI 等显式启用这组应用和存储依赖 |

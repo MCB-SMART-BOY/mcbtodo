@@ -355,7 +355,7 @@ impl Workbench {
     }
     pub(super) fn set_date(&mut self, date: NaiveDate, w: &mut Window, cx: &mut Context<Self>) {
         if self.form.is_none() && !self.sending {
-            self.submit(format!("/day {date}"), Source::Button, w, cx);
+            self.submit(Source::Button(DeskAction::Day(Some(date))), w, cx);
         }
     }
     pub(super) fn go_day(&mut self, date: NaiveDate, w: &mut Window, cx: &mut Context<Self>) {
@@ -396,13 +396,13 @@ impl Workbench {
         self.select(id, cx);
         let start = block.start.to_rfc3339();
         let end = block.end.to_rfc3339();
-        self.submit(format!("/quick time {start} {end}"), Source::Button, w, cx)
+        self.submit(Source::Button(DeskAction::Schedule { start, end }), w, cx)
     }
     pub(super) fn rename(&mut self, w: &mut Window, cx: &mut Context<Self>) {
         if let Some(r) = self.selected() {
             self.edit(
                 "编辑标题",
-                "/quick edit",
+                FormKind::Rename,
                 &FormValue::Text(r.item.title.clone()),
                 w,
                 cx,
@@ -414,7 +414,13 @@ impl Workbench {
             .selected()
             .and_then(|r| r.item.due)
             .unwrap_or(self.shown.view.date);
-        self.edit("截止日期", "/quick due", &FormValue::Due(Some(date)), w, cx);
+        self.edit(
+            "截止日期",
+            FormKind::Due,
+            &FormValue::Due(Some(date)),
+            w,
+            cx,
+        );
     }
     pub(super) fn toggle_selection(&mut self, cx: &mut Context<Self>) {
         if self.sending || self.form.is_some() || !self.shown.can_write_work() {

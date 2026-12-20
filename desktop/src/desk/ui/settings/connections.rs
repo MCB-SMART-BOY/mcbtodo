@@ -447,11 +447,11 @@ impl Workbench {
         let Some(settings) = self.connection_mut() else {
             return;
         };
-        let Some(command) = settings.command(cx) else {
+        let Some(command) = settings.selection(cx) else {
             return;
         };
         settings.problem = None;
-        self.submit(command, Source::Button, w, cx);
+        self.submit(Source::Button(DeskAction::Agent(command)), w, cx);
     }
 
     pub(in crate::desk) fn finish_model_setup(&mut self, w: &mut Window, cx: &mut Context<Self>) {
@@ -785,7 +785,13 @@ impl Workbench {
                         .child(icon(Icon::Right, colors().muted))
                         .on_click(cx.listener(move |app, _, w, cx| {
                             if app.offline.is_none() {
-                                app.submit(format!("/agent {name}"), Source::Button, w, cx);
+                                app.submit(
+                                    Source::Button(DeskAction::Agent(AgentSelection::Select(
+                                        name.clone(),
+                                    ))),
+                                    w,
+                                    cx,
+                                );
                             }
                         })),
                 );

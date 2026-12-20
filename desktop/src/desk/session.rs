@@ -96,20 +96,20 @@ impl Workbench {
         };
         let focus = self.shown.focus;
         desk.focus = focus;
-        if let Some(sent) = &submission
-            && sent.transcript
-            && sent.text.split_whitespace().next() == Some("/ask")
+        if let Some(prompt) = submission
+            .as_ref()
+            .and_then(|s| s.source.chat()?.prompt_label())
         {
             // The input is replaced by progress and approval controls. Keep
             // Escape, paging and quit bound to the visible conversation.
             window.focus(&self.focus, cx);
-            self.follow_reply(sent.text.clone(), cx);
+            self.follow_reply(prompt, cx);
         }
         let follow_move = self.page == Page::Board
             && self.nav.mode == Mode::Day
             && submission
                 .as_ref()
-                .is_some_and(|s| s.source == Source::Form && s.text.starts_with("/quick time "));
+                .is_some_and(|s| matches!(s.source, Source::Form(DeskAction::Schedule { .. })));
         let reconnect = submission.is_none() && std::mem::take(&mut self.reconnect);
         cx.spawn_in(window, async move |this, cx| {
             let (mut desk, submission, result, transcript, move_error) = cx
@@ -122,10 +122,10 @@ impl Workbench {
                             !s.transcript
                                 && matches!(
                                     s.source,
-                                    Source::Button
+                                    Source::Button(_)
                                         | Source::Complete(_)
-                                        | Source::Form
-                                        | Source::Slots(_)
+                                        | Source::Form(_)
+                                        | Source::Slots(..)
                                         | Source::Shift(..)
                                 )
                         })
@@ -133,62 +133,7 @@ impl Workbench {
                     let result = match &submission {
                         None if reconnect => desk.reconnect(),
                         None => desk.poll_workspace(),
-                        Some(Submission {
-                            source: Source::Complete(action),
-                            ..
-                        }) => action.apply(&mut desk).map(|_| true),
-                        Some(Submission {
-                            source: Source::DismissReceipt(pending),
-                            ..
-                        }) => desk.dismiss_completion(*pending).map(|_| true),
-                        Some(Submission {
-                            source: Source::Home,
-                            ..
-                        }) => {
-                            let mut home = desk.clone();
-                            home.enter_scope(home.view.cursor.root)
-                                .and_then(|()| home.set_day(None))
-                                .map(|()| {
-                                    desk = home;
-                                    true
-                                })
-                        }
-                        Some(Submission {
-                            source: Source::Slots(ids),
-                            text,
-                            ..
-                        }) => desk.propose_slots(ids, text).map(|_| true),
-                        Some(Submission {
-                            source: Source::Shift(ids, days),
-                            ..
-                        }) => desk.propose_shift(ids, *days).map(|_| true),
-                        Some(Submission {
-                            source: Source::Travel(_, to),
-                            ..
-                        }) => to.load(&mut desk),
-                        Some(Submission {
-                            source: Source::OpenPlan(id),
-                            ..
-                        }) => desk.select_plan(*id).map(|_| true),
-                        Some(Submission {
-                            source: Source::Button | Source::Switch(Page::Board),
-                            text,
-                            ..
-                        }) if text.starts_with("/day ") => {
-                            let d = text.trim_start_matches("/day ");
-                            if d == "today" {
-                                desk.set_day(None).map(|_| true)
-                            } else {
-                                d.parse()
-                                    .map_err(anyhow::Error::from)
-                                    .and_then(|d| desk.set_day(Some(d)))
-                                    .map(|_| true)
-                            }
-                        }
-                        Some(cmd) if !cmd.transcript => {
-                            desk.send_ephemeral(&cmd.text).map(|_| true)
-                        }
-                        Some(cmd) => desk.send(&cmd.text).map(|_| true),
+                        Some(cmd) => cmd.apply(&mut desk),
                     };
                     // Follow the date of the acknowledged block only. A failed
                     // read must never turn a successful save into a retry.
@@ -241,31 +186,37 @@ impl Workbench {
                 if let Some(sent) = submission {
                     app.sending = false;
                     app.error = result.err().map(|e| format!("{e:#}")).or(move_error);
-                    if sent.source == Source::Button && sent.text.starts_with("/agent ") {
+                    let selecting_agent =
+                        matches!(sent.source, Source::Button(DeskAction::Agent(_)));
+                    if selecting_agent {
                         app.finish_model_setup(window, cx);
                     }
                     let interrupted = live.is_some()
-                        && desk.retry_prompt().as_deref() == Some(sent.text.trim())
+                        && desk.retry_prompt().as_deref()
+                            == sent
+                                .source
+                                .chat()
+                                .and_then(ComposerInput::prompt_label)
+                                .as_deref()
+                                .map(str::trim)
                         && desk.messages != app.shown.messages;
                     if interrupted {
                         // The persisted reply already shows the failure and the
                         // composer offers recovery. Avoid a second error banner.
                         app.error = None;
                     }
-                    if let Some(entered) = &sent.entered
+                    if let Some(entered) = sent.source.chat().map(ComposerInput::entered)
                         && (changed || interrupted)
                         && app.input.read(cx).value().as_str() == entered
                     {
                         app.input.update(cx, |s, cx| s.set_value("", window, cx));
                         app.draft = None;
                     }
-                    if sent.source == Source::Chat || (changed && sent.text.starts_with("/agent "))
-                    {
+                    if matches!(sent.source, Source::Chat(_)) || (changed && selecting_agent) {
                         app.chat_share = None;
                     }
-                    if sent.source == Source::Button
+                    if selecting_agent
                         && changed
-                        && sent.text.starts_with("/agent ")
                         && !Desk::shares_focus(&app.input.read(cx).value())
                         && let Some(draft) = &mut app.draft
                     {
@@ -281,7 +232,7 @@ impl Workbench {
                     if live.is_some() && app.page == Page::Chat {
                         app.input.update(cx, |s, cx| s.focus(window, cx));
                     }
-                    if matches!(sent.source, Source::Form | Source::Slots(_)) && changed {
+                    if matches!(sent.source, Source::Form(_) | Source::Slots(..)) && changed {
                         app.form = None;
                         if app.page != Page::Chat {
                             window.focus(&app.focus, cx);
@@ -290,8 +241,10 @@ impl Workbench {
                     if !changed {
                         app.trail.origin = None;
                     }
-                    if sent.source != Source::Chat && changed {
-                        if sent.text.starts_with("/add ") && app.page == Page::Board {
+                    if !matches!(sent.source, Source::Chat(_)) && changed {
+                        if matches!(sent.source, Source::Form(DeskAction::Add(_)))
+                            && app.page == Page::Board
+                        {
                             app.nav.compact_details =
                                 window.viewport_size().width < gpui_kit::px(layout::SPLIT);
                         }
@@ -305,17 +258,7 @@ impl Workbench {
                                 .clone()
                                 .filter(|_| {
                                     desk.view.cursor != app.shown.view.cursor
-                                        && (matches!(sent.source, Source::Complete(_))
-                                            || matches!(
-                                                sent.text.split_whitespace().next(),
-                                                Some(
-                                                    "/quick"
-                                                        | "/add"
-                                                        | "/undo"
-                                                        | "/redo"
-                                                        | "/confirm"
-                                                )
-                                            ))
+                                        && sent.source.is_edit()
                                 })
                                 .map(|text| {
                                     (text, desk.view.cursor.seq, std::time::Instant::now())
@@ -323,11 +266,12 @@ impl Workbench {
                             // Keep the previous journal page intact until the
                             // selected date has been accepted by the resident.
                             if app.page == Page::Scopes && app.room.is_journal() {
-                                if sent.source == Source::Button && sent.text == "/day today" {
+                                if matches!(sent.source, Source::Button(DeskAction::Day(None))) {
                                     app.follow_today();
-                                } else if sent.source == Source::Switch(Page::Board)
-                                    && sent.text.starts_with("/day ")
-                                {
+                                } else if matches!(
+                                    sent.source,
+                                    Source::Switch(Page::Board, DeskAction::Day(_))
+                                ) {
                                     app.nav.weekly_load = false;
                                     app.notice = app.nav.switch_view(Mode::Day, &mut desk);
                                 }
@@ -386,7 +330,7 @@ impl Workbench {
                         app.sending = false;
                         app.trail.origin = None;
                         app.error = Some("工作区已变化或离线，请核对后重新发送。".into());
-                        if queued.source == Source::Button && queued.text.starts_with("/agent ") {
+                        if matches!(queued.source, Source::Button(DeskAction::Agent(_))) {
                             app.finish_model_setup(window, cx);
                         }
                     }

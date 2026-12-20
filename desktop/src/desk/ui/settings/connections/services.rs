@@ -193,7 +193,7 @@ impl Connection {
             self.editor.original.as_ref().is_some_and(|s| s.default)
         }
     }
-    pub(super) fn command(&self, cx: &App) -> Option<String> {
+    pub(super) fn selection(&self, cx: &App) -> Option<AgentSelection> {
         if self.provider.program_error.is_some()
             || self.lookup.is_some()
             || self.editor.confirmation.is_some()
@@ -207,7 +207,10 @@ impl Connection {
             if !query.is_empty() && !label.to_lowercase().contains(&query) {
                 return None;
             }
-            return Some(format!("/agent {name} --existing {label}"));
+            return Some(AgentSelection::Existing {
+                agent: name.into(),
+                label: label.into(),
+            });
         }
         let (_, url, model) = self.editor.values(cx);
         if [url.as_str(), model.as_str()]
@@ -217,11 +220,17 @@ impl Connection {
             return None;
         }
         match &self.editor.original {
-            Some(saved) if saved.endpoint == url => Some(format!(
-                "/agent {name} --service {} {url} {model}",
-                saved.id
-            )),
-            _ => Some(format!("/agent {name} --once {url} {model}")),
+            Some(saved) if saved.endpoint == url => Some(AgentSelection::Service {
+                agent: name.into(),
+                service: saved.id,
+                endpoint: url,
+                model,
+            }),
+            _ => Some(AgentSelection::Once {
+                agent: name.into(),
+                url,
+                model,
+            }),
         }
     }
 
@@ -320,7 +329,7 @@ impl Workbench {
         let Some(form) = self.connection_mut() else {
             return;
         };
-        if form.command(cx).is_none() {
+        if form.selection(cx).is_none() {
             return;
         }
         let name = form.provider.name;

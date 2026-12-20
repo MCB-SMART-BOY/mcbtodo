@@ -228,3 +228,42 @@ fn lost_output_after_publication_keeps_one_restored_root() -> Result<()> {
     assert_ne!(head["epoch"], initial["epoch"]);
     Ok(())
 }
+
+#[test]
+fn cli_snapshot_and_history_keep_public_session_details_only() -> Result<()> {
+    let temp = tempfile::tempdir()?;
+    let home = temp.path();
+    let base = read(home, &["init", "Example"])?;
+    let user = json(home, &["--vault", "data", "user", "add", "Member"])?;
+    let user_id = user["id"].as_str().unwrap();
+    json(
+        home,
+        &["--vault", "data", "grant", user_id, "--rights", "read"],
+    )?;
+    let opened = json(
+        home,
+        &[
+            "--vault", "data", "session", "open", user_id, "--out", "ticket",
+        ],
+    )?;
+    let snapshot = read(home, &["show"])?;
+    let page: Value = serde_json::from_slice(&output(
+        home,
+        &["changes", "--after", "-"],
+        &serde_json::to_vec(&base)?,
+    )?)?;
+    let event = page["batches"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .flat_map(|batch| batch["changes"].as_array().unwrap())
+        .find_map(|change| change.get("session"))
+        .expect("ticket event");
+    for row in [&snapshot["sessions"][0], event] {
+        assert_eq!(row["id"], opened["id"]);
+        assert_eq!(row["user"], user["id"]);
+        assert_eq!(row["verifier"], "");
+    }
+    assert_eq!(snapshot["cursor"], page["head"]);
+    Ok(())
+}

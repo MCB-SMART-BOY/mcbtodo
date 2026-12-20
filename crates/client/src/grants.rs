@@ -221,12 +221,23 @@ impl Session {
     /// Observe active grants in this scope. Named callers see only grants
     /// received or issued by them. The service requires current read access.
     pub fn scope_access(&self) -> Result<AccessSnapshot, ClientError> {
+        self.decode_scope_access(self.fetch_scope_access()?)
+    }
+
+    pub(crate) fn fetch_scope_access(&self) -> Result<access::ScopeAccess, ClientError> {
         if !self.client.capabilities().supports(Capability::Access) {
             return Err(ClientError::Incompatible);
         }
         let Reply::ScopeAccess(s) = self.read(Command::Admin(Admin::ScopeAccess))? else {
             return Err(ClientError::InvalidResponse);
         };
+        Ok(*s)
+    }
+
+    pub(crate) fn decode_scope_access(
+        &self,
+        s: access::ScopeAccess,
+    ) -> Result<AccessSnapshot, ClientError> {
         let cursor = self.cursor(s.cursor, None)?;
         let named = self.context.session.is_some();
         let caller = self.context.user.0;

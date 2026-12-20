@@ -8,10 +8,10 @@ use anyhow::{Context, Result, bail, ensure};
 use chrono::{Datelike, Days, NaiveDate, Utc};
 use chrono_tz::Tz;
 use clap::Args;
-use mcbtodo_application::{ProjectSummary, VaultQueries, WorkUnitSummary};
+use mcbtodo_client::daemon_client::DailyFocusReport;
+use mcbtodo_client::markdown_local::{LocalMarkdown, ProjectSummary, WorkUnitSummary};
 use mcbtodo_domain::Id;
 use mcbtodo_platform::WorkspacePaths;
-use mcbtodo_protocol::{Request, Response, focus::DailyFocusReport};
 use serde::Serialize;
 
 // The daemon exposes one snapshot per day and scans the history for each request.
@@ -129,7 +129,7 @@ pub(crate) fn run(
 ) -> Result<()> {
     let today = Utc::now().with_timezone(&timezone).date_naive();
     let dates = args.dates(today)?;
-    let queries = VaultQueries::new(root, timezone);
+    let queries = LocalMarkdown::new(root, timezone).queries();
     let context = queries.focus_report_context(args.project)?;
     let report = collect(
         &context.projects,
@@ -137,7 +137,7 @@ pub(crate) fn run(
         timezone,
         dates,
         args.project,
-        |request| crate::daemon_client::exchange(paths, request),
+        |date, zone| crate::daemon_client::legacy::focus_report(paths, date, zone),
     )?;
 
     let mut output = io::stdout().lock();
@@ -158,7 +158,7 @@ fn collect(
     timezone: Tz,
     (first, last): (NaiveDate, NaiveDate),
     project: Option<Id>,
-    mut request: impl FnMut(Request) -> Result<Response>,
+    mut request: impl FnMut(NaiveDate, Tz) -> Result<DailyFocusReport>,
 ) -> Result<Report> {
     if let Some(id) = project {
         ensure!(
@@ -171,21 +171,15 @@ fn collect(
     let mut total = Totals::default();
     let mut units = BTreeMap::<Option<Id>, UnitReport>::new();
     for date in first.iter_days().take_while(|date| *date <= last) {
-        let Response::FocusReport(DailyFocusReport {
+        let DailyFocusReport {
             date: received_date,
             timezone: received_zone,
             total_elapsed_seconds,
             session_count,
             needs_review_count,
             by_work_unit,
-        }) = request(Request::FocusReport {
-            date,
-            timezone: zone.clone(),
-        })
-        .with_context(|| format!("querying focus time for {date} ({timezone})"))?
-        else {
-            bail!("unexpected response to focus report request for {date}");
-        };
+        } = request(date, timezone)
+            .with_context(|| format!("querying focus time for {date} ({timezone})"))?;
         ensure!(
             received_date == date && received_zone == zone,
             "mismatched focus report response for {date} ({timezone})"
@@ -464,7 +458,7 @@ mod tests {
                 )?;
             }
         }
-        let queries = VaultQueries::new(root, chrono_tz::Asia::Shanghai);
+        let queries = LocalMarkdown::new(root, chrono_tz::Asia::Shanghai).queries();
         Ok((
             queries.list_projects()?,
             queries.list_work_units(None, None)?,
@@ -491,15 +485,9 @@ mod tests {
             chrono_tz::Asia::Shanghai,
             (first, last),
             project,
-            |request| {
-                let date = days.next().expect("unexpected additional request");
-                assert_eq!(
-                    request,
-                    Request::FocusReport {
-                        date,
-                        timezone: "Asia/Shanghai".into()
-                    }
-                );
+            |date, zone| {
+                assert_eq!(date, days.next().expect("unexpected additional request"));
+                assert_eq!(zone, chrono_tz::Asia::Shanghai);
                 let (total, rows) = if date == first {
                     (
                         50,
@@ -519,14 +507,14 @@ mod tests {
                         ],
                     )
                 };
-                Ok(Response::FocusReport(DailyFocusReport {
+                Ok(DailyFocusReport {
                     date,
                     timezone: "Asia/Shanghai".into(),
                     total_elapsed_seconds: total,
                     session_count: 3,
                     needs_review_count: u64::from(date == first),
                     by_work_unit: rows,
-                }))
+                })
             },
         )?;
         assert!(days.next().is_none(), "missing inclusive end-date query");
@@ -581,7 +569,7 @@ mod tests {
                 chrono_tz::Asia::Shanghai,
                 (report.date, report.end_date),
                 Some(UNIT),
-                |_| panic!("requested daemon report for invalid project"),
+                |_, _| panic!("requested daemon report for invalid project"),
             )
             .is_err()
         );
@@ -628,15 +616,15 @@ mod tests {
             chrono_tz::Asia::Shanghai,
             (first, first),
             None,
-            |_| {
-                Ok(Response::FocusReport(DailyFocusReport {
+            |_, _| {
+                Ok(DailyFocusReport {
                     date: "2026-01-05".parse()?,
                     timezone: "Asia/Shanghai".into(),
                     total_elapsed_seconds: 0,
                     session_count: 0,
                     needs_review_count: 0,
                     by_work_unit: Vec::new(),
-                }))
+                })
             },
         );
         assert!(result.is_err());

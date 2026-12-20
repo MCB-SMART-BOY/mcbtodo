@@ -16,12 +16,16 @@ use std::{
 use chrono::NaiveDate;
 use chrono_tz::Tz;
 use clap::{Args, Subcommand};
-use mcbtodo_client::{calendar_format, parse_day};
-use mcbtodo_domain::{Availability, DailyBatchKind, Id, WorkUnitStatus, time::Deadline};
-use mcbtodo_platform::WorkspacePaths;
-use mcbtodo_protocol::{
-    DailyPage, DailyQuery, DailyResult, ErrorCode, ProtocolError, Request, Response, WorkSummary,
+use mcbtodo_client::{
+    calendar_format,
+    daemon_client::{ErrorCode, RemoteError, TransportFailure, legacy, transport_failure},
+    parse_day,
 };
+use mcbtodo_domain::{
+    Availability, DailyBatchKind, DailyPage, DailyQuery, DailyResult, Id, WorkSummary,
+    WorkUnitStatus, time::Deadline,
+};
+use mcbtodo_platform::WorkspacePaths;
 use serde::Serialize;
 
 #[derive(Subcommand)]
@@ -202,21 +206,31 @@ impl Failure {
         )
     }
 
-    fn transport(error: ProtocolError) -> Self {
-        if let ProtocolError::OutcomeUnknown(message) = error {
-            return Self::unknown(&message);
+    fn legacy(error: anyhow::Error, write: bool) -> Self {
+        let error = match error.downcast::<RemoteError>() {
+            Ok(remote) => return Self::remote(remote.code, remote.message),
+            Err(error) => error,
+        };
+        match transport_failure(&error) {
+            Some(kind) => Self::transport(kind),
+            None if write => Self::unknown(&error.to_string()),
+            None => Self(6, error.to_string()),
         }
-        if let ProtocolError::Io(ref error) = error
-            && error.kind() == io::ErrorKind::PermissionDenied
-        {
-            return Self(5, format!("permission_denied: {error}"));
-        }
-        Self(
-            6,
-            format!(
-                "service_unavailable: {error}. Check that mcbtodo serve is running on Linux with Meros support."
+    }
+
+    fn transport(error: TransportFailure) -> Self {
+        match error {
+            TransportFailure::OutcomeUnknown(message) => Self::unknown(&message),
+            TransportFailure::PermissionDenied(message) => {
+                Self(5, format!("permission_denied: {message}"))
+            }
+            TransportFailure::TooLarge(error) | TransportFailure::Unavailable(error) => Self(
+                6,
+                format!(
+                    "service_unavailable: {error}. Check that mcbtodo serve is running on Linux with Meros support."
+                ),
             ),
-        )
+        }
     }
 }
 
@@ -228,7 +242,7 @@ impl From<io::Error> for Failure {
 
 #[cfg(unix)]
 fn workspace_failure(err: anyhow::Error) -> Failure {
-    if let Some(ProtocolError::OutcomeUnknown(_)) = err.downcast_ref::<ProtocolError>() {
+    if let Some(TransportFailure::OutcomeUnknown(_)) = transport_failure(&err) {
         return Failure::unknown(&err.to_string());
     }
     let msg = clean(&format!("{err:#}"));
@@ -275,21 +289,11 @@ fn execute(
             if !prepare && let Action::Plan { command, format } = action {
                 let zone = crate::workspace_cli::timezone(&paths, timezone)
                     .map_err(|e| Failure(1, e.to_string()))?;
-                let mut client =
-                    crate::workspace_cli::Client::new(&paths, path, false).in_scope(scope);
+                let mut client = crate::workspace_cli::client(&paths, path, false, scope)
+                    .map_err(workspace_failure)?;
                 let invocation = plan::invocation(root.as_deref(), timezone, scope);
                 return plan::run(command, format, out, &invocation, |request| {
-                    use mcbtodo_domain::workspace::service::{Command, Reply};
-                    let Reply::Plan(answer) = client
-                        .call(Command::Plan {
-                            timezone: zone.name().to_owned(),
-                            request,
-                        })
-                        .map_err(workspace_failure)?
-                    else {
-                        return Err(Failure(1, "unexpected plan response".into()));
-                    };
-                    Ok(answer)
+                    client.plan(zone, request).map_err(workspace_failure)
                 });
             }
             return workspace::execute(&paths, path, timezone, scope, action, prepare, out)
@@ -471,85 +475,8 @@ fn fetch(
     offset: u32,
     version: Option<Id>,
 ) -> Result<DailyPage, Failure> {
-    let request = Request::Daily {
-        query: query.clone(),
-        limit,
-        offset,
-        version,
-    };
-    let page = match mcbtodo_protocol::request(socket, request).map_err(Failure::transport)? {
-        Response::Daily(page) => *page,
-        Response::Error { code, message } => return Err(Failure::remote(code, message)),
-        _ => return Err(Failure(6, "unexpected response from mcbtodo serve".into())),
-    };
-    if version.is_some_and(|base| base != page.version)
-        || !matches_query(query, &page, offset, limit)
-    {
-        return Err(Failure(
-            6,
-            "inconsistent query page from mcbtodo serve".into(),
-        ));
-    }
-    Ok(page)
-}
-
-pub(super) fn matches_query(query: &DailyQuery, page: &DailyPage, offset: u32, limit: u16) -> bool {
-    let valid = match (query, &page.data) {
-        (DailyQuery::Today { date }, DailyResult::Today { date: actual, .. })
-        | (DailyQuery::Review { date }, DailyResult::Review { date: actual, .. }) => {
-            date.is_none_or(|expected| expected == *actual)
-        }
-        (DailyQuery::Next, DailyResult::Next { .. })
-        | (DailyQuery::NextIds, DailyResult::NextIds { .. })
-        | (DailyQuery::Show { .. }, DailyResult::Show { .. })
-        | (DailyQuery::Why { .. }, DailyResult::Why { .. }) => true,
-        (DailyQuery::Summary { .. }, DailyResult::Summary { .. }) => page.total == 1,
-        (DailyQuery::WhyIds { target }, DailyResult::WhyIds { target: actual, .. }) => {
-            target.parse::<Id>().ok().is_none_or(|id| id == *actual)
-        }
-        (
-            DailyQuery::Batch {
-                kind,
-                targets,
-                offset: inner,
-                limit: size,
-            },
-            DailyResult::Batch { pages },
-        ) => {
-            targets.len() == page.total as usize
-                && pages
-                    .iter()
-                    .zip(targets.iter().skip(offset as usize))
-                    .all(|(entry, target)| {
-                        let item = match (kind, &entry.data) {
-                            (DailyBatchKind::Show, DailyResult::Show { item, .. })
-                            | (DailyBatchKind::Why, DailyResult::Why { item, .. }) => item,
-                            (DailyBatchKind::Summary, DailyResult::Summary { item })
-                                if entry.total == 1 =>
-                            {
-                                item
-                            }
-                            _ => return false,
-                        };
-                        entry.version == page.version
-                            && entry.timezone == page.timezone
-                            && valid_cursor(entry, *inner, *size)
-                            && target
-                                .parse::<Id>()
-                                .map_or_else(|_| *target == item.title, |id| id == item.id)
-                    })
-        }
-        _ => false,
-    };
-    valid && valid_cursor(page, offset, limit)
-}
-
-fn valid_cursor(page: &DailyPage, offset: u32, limit: u16) -> bool {
-    let rows = page.data.rows();
-    page.next_offset
-        .is_none_or(|next| next > offset && next < page.total)
-        && rows <= usize::from(limit)
-        && offset.checked_add(rows as u32) == Some(page.next_offset.unwrap_or(page.total))
+    legacy::daily(socket, query.clone(), limit, offset, version)
+        .map_err(|error| Failure::legacy(error, false))
 }
 
 fn clean(text: &str) -> String {

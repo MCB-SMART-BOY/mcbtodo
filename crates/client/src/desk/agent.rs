@@ -11,8 +11,14 @@ mod native;
 pub use native::ModelService;
 #[cfg(all(target_os = "linux", feature = "native-agent"))]
 mod opencode;
-use super::{Desk, FocusEdit, Message, PlanRequest, Tool, split};
+use super::{AgentSelection, Desk, FocusEdit, Message, PlanRequest, Tool, split};
+#[cfg_attr(
+    not(all(target_os = "linux", feature = "native-agent")),
+    allow(dead_code)
+)]
+mod selection;
 use anyhow::{Context, Result, ensure};
+use selection::Choice;
 use serde::Deserialize;
 use serde_json::json;
 use std::{collections::BTreeMap, fmt, path::PathBuf, sync::Arc};
@@ -221,10 +227,20 @@ impl Desk {
     }
 
     pub(super) fn select_agent(&mut self, name: &str) -> Result<()> {
-        ensure!(!self.agent_running(), "请先停止当前回复再切换模型");
         let (name, options) = split(name);
+        self.select_profile(name, Choice::text(options)?)
+    }
+
+    pub(super) fn select_agent_choice(&mut self, selection: AgentSelection) -> Result<()> {
+        let (agent, choice) = Choice::typed(&selection)?;
+        self.select_profile(agent, choice)
+    }
+
+    fn select_profile(&mut self, name: &str, choice: Choice<'_>) -> Result<()> {
+        ensure!(!self.agent_running(), "请先停止当前回复再切换模型");
+        ensure!(!name.contains(char::is_whitespace), "程序名称无效");
         ensure!(
-            options.is_empty() || matches!(name, "opencode" | "codex"),
+            matches!(choice, Choice::Default) || matches!(name, "opencode" | "codex"),
             "只有 OpenCode 和 Codex 支持选择模型"
         );
         if name == "local" {
@@ -250,13 +266,13 @@ impl Desk {
             )?;
             #[cfg(all(target_os = "linux", feature = "native-agent"))]
             let picked = if matches!(name, "opencode" | "codex") {
-                self.choose_model(name, options, &profile)?
+                self.choose_model(name, choice, &profile)?
             } else {
                 None
             };
             #[cfg(not(all(target_os = "linux", feature = "native-agent")))]
             ensure!(
-                options.is_empty(),
+                matches!(choice, Choice::Default),
                 "原生 Agent 需要在 Linux 上启用 native-agent"
             );
             self.agent = Some(Adapter {
@@ -276,11 +292,8 @@ impl Desk {
         Ok(())
     }
 
-    fn payload(&self, arg: &str) -> Result<(Vec<u8>, bool)> {
-        let (flag, text) = split(arg);
-        let focus = flag == "--focus";
-        let prompt = if focus { text } else { arg };
-        ensure!(!prompt.is_empty(), "请输入 /ask [--focus] 问题");
+    fn payload(&self, prompt: &str, focus: bool) -> Result<Vec<u8>> {
+        ensure!(!prompt.trim().is_empty(), "请输入 /ask [--focus] 问题");
         let data = if focus {
             let row = self.chosen()?;
             json!({
@@ -296,10 +309,10 @@ impl Desk {
         let mut encoded = serde_json::to_vec(&data)?;
         encoded.push(b'\n');
         ensure!(encoded.len() <= LIMIT, "发送内容超过 64 KiB");
-        Ok((encoded, focus))
+        Ok(encoded)
     }
 
-    pub(super) fn ask_agent(&mut self, arg: &str) -> Result<()> {
+    pub(super) fn ask_question(&mut self, prompt: &str, focus: bool) -> Result<()> {
         let adapter = self
             .agent
             .as_ref()
@@ -309,12 +322,19 @@ impl Desk {
             self.profiles()?.get(&name) == Some(&*adapter.profile),
             "Agent 配置已变化，请重新选择"
         );
-        let (payload, focus) = self.payload(arg)?;
+        let payload = self.payload(prompt, focus)?;
         let policy = self.authorize_agent(focus)?;
         let check = || -> Result<()> {
             self.validate_active_service()?;
             self.check_agent_rules(policy)?;
             let info = self.identity()?;
+            ensure!(
+                !policy.tools
+                    || info
+                        .rights
+                        .contains(&mcbtodo_domain::workspace::access::Right::Tool),
+                "当前范围的 tool 权限已撤销"
+            );
             ensure!(
                 !focus || info.cursor == self.view.cursor,
                 "工作区已更新，请核对所选工作后重试"
@@ -322,7 +342,7 @@ impl Desk {
             Ok(())
         };
         self.validate_active_service()?;
-        let _turn = self.turn.start()?;
+        let _turn = self.start_turn()?;
         let execute = || -> Result<(Response, Vec<Tool>)> {
             #[cfg(all(target_os = "linux", feature = "native-agent"))]
             if matches!(name.as_str(), "codex" | "opencode") {
@@ -393,9 +413,15 @@ impl Desk {
                 .map(|e| e.bind(self))
                 .collect::<Result<_>>()?;
             let source = format!("agent:{name}");
-            let access = self.access.with_input(&source);
             self.check_agent_rules(policy)?;
-            self.change_as(PlanRequest::Draft { source, edits }, access, None)?;
+            self.change_as(
+                PlanRequest::Draft {
+                    source: source.clone(),
+                    edits,
+                },
+                &source,
+                None,
+            )?;
         }
         if let Some(reply) = self.messages.last_mut() {
             reply.actor = Some(name);

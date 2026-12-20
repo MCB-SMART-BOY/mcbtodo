@@ -4,7 +4,7 @@ use anyhow::{Context, Result, bail, ensure};
 use chrono::{DateTime, LocalResult, NaiveDate, NaiveDateTime, TimeZone, Utc};
 use chrono_tz::Tz;
 use icalendar::parser::{Component, Property, read_calendar};
-use mcbtodo_application::CalendarEventDraft;
+use mcbtodo_client::markdown_local::CalendarEventDraft;
 use mcbtodo_domain::{
     Availability, CalendarEvent, Id,
     time::{DateSpan, DateTimeSpan, Span},

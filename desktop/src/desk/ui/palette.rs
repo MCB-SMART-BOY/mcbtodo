@@ -452,7 +452,7 @@ impl Workbench {
                     self.select(id, cx);
                     self.nav.clear_marks();
                 }
-                self.edit("安排时段", "/quick time", &value, w, cx);
+                self.edit("安排时段", FormKind::Schedule, &value, w, cx);
             }
             return;
         }
@@ -468,11 +468,11 @@ impl Workbench {
                 cx.notify();
             }
             Add if !arg.is_empty() => {
-                self.edit("新工作", "/add", &FormValue::Text(arg.into()), w, cx)
+                self.edit("新工作", FormKind::Add, &FormValue::Text(arg.into()), w, cx)
             }
             Rename if !arg.is_empty() => self.edit(
                 "编辑标题",
-                "/quick edit",
+                FormKind::Rename,
                 &FormValue::Text(arg.into()),
                 w,
                 cx,
@@ -507,13 +507,16 @@ impl Workbench {
                 if self.page != Page::Board {
                     self.set_mode(Mode::Day, w, cx);
                 }
-                self.submit("/day today".into(), Source::Button, w, cx);
+                self.submit(Source::Button(DeskAction::Day(None)), w, cx);
             }
             Done => self.complete_selection(w, cx),
-            Unschedule => self.submit("/quick unschedule".into(), Source::Button, w, cx),
+            Unschedule => self.submit(Source::Button(DeskAction::Unschedule), w, cx),
             Undo | Redo => self.submit(
-                if t == Undo { "/undo" } else { "/redo" }.into(),
-                Source::Button,
+                Source::Button(if t == Undo {
+                    DeskAction::Undo
+                } else {
+                    DeskAction::Redo
+                }),
                 w,
                 cx,
             ),

@@ -26,7 +26,7 @@ use mcbtodo_client::model::{
 };
 use mcbtodo_client::{
     Pending,
-    desk::{Desk, Message},
+    desk::{AgentSelection, Desk, DeskAction, Message},
 };
 use std::{collections::HashMap, time::Duration};
 
@@ -152,25 +152,29 @@ pub fn bind_keys(cx: &mut App) {
 
 struct Submission {
     transcript: bool,
-    text: String,
-    // Composer text may have been routed to /ask. Never clear a newer draft.
-    entered: Option<String>,
     source: Source,
 }
 
-#[derive(PartialEq)]
 enum Source {
     Complete(Completion),
     DismissReceipt(Pending),
     Home,
     Travel(bool, Box<travel::Location>),
     OpenPlan(Id),
-    Switch(Page),
-    Slots(Vec<Id>),
+    Switch(Page, DeskAction),
+    Slots(Vec<Id>, TimeBlock),
     Shift(Vec<Id>, i64),
-    Chat,
-    Form,
-    Button,
+    Chat(ComposerInput),
+    Form(DeskAction),
+    Button(DeskAction),
+}
+
+// Only explicit user text goes through the text parser. An implicit question
+// carries the attachment decision separately from its body.
+#[derive(Debug, PartialEq)]
+enum ComposerInput {
+    Text(String),
+    Question { entered: String, focus: bool },
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -181,15 +185,25 @@ enum Page {
     Scopes,
 }
 
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+enum FormKind {
+    Add,
+    Rename,
+    Due,
+    Schedule,
+    Slots,
+    SetTitle(usize),
+    SetDue(usize),
+    SetSchedule(usize),
+}
+
 struct Form {
     page: Page,
     slots: Vec<Id>,
     caption: String,
-    command: String,
+    kind: FormKind,
     context: DraftContext,
     day: chrono::NaiveDate,
-    schedule: bool,
-    due: bool,
 }
 
 enum FormValue {
@@ -247,17 +261,20 @@ fn schedule_value(
     end: &str,
     day: chrono::NaiveDate,
     zone: chrono_tz::Tz,
-) -> Result<String, String> {
+) -> Result<TimeBlock, String> {
     let start = if start.contains(['T', ' ']) {
         start.replace(' ', "T")
     } else {
         format!("{day}T{start}")
     };
     let end = end.replace(' ', "T");
-    parse_block(&start, &end, zone).map_err(|_| format!(
+    let span = parse_block(&start, &end, zone).map_err(|_| format!(
         "请填写有效的 {zone} 时间，如 09:30。结束应晚于开始，跨天请补全日期，夏令时重叠时需指定偏移。"
     ))?;
-    Ok(format!("{start} {end}"))
+    Ok(TimeBlock {
+        start: span.start_utc(),
+        end: span.end_utc(),
+    })
 }
 
 #[derive(Default)]
@@ -333,8 +350,8 @@ impl DraftContext {
         }
     }
 
-    fn stale(&self, desk: &Desk, text: &str) -> bool {
-        if text.split_whitespace().next() == Some("/ask") && !Desk::shares_focus(text) {
+    fn stale(&self, desk: &Desk, input: &ComposerInput) -> bool {
+        if input.asks() && !input.shares_focus() {
             return self.agent != desk.agent_name()
                 || self.endpoint.as_deref() != desk.active_endpoint()
                 || self.service != desk.active_service_id()
@@ -345,7 +362,7 @@ impl DraftContext {
                     .map(|(id, personal)| (id.as_str(), *personal))
                     != desk.active_model();
         }
-        text.trim_start().starts_with('/') && self != &Self::new(desk)
+        (input.asks() || input.entered().trim_start().starts_with('/')) && self != &Self::new(desk)
     }
 }
 
@@ -476,7 +493,9 @@ impl Workbench {
                     InputEvent::Change if app.form.is_some() => {
                         cx.notify();
                     }
-                    InputEvent::Focus if app.form.as_ref().is_some_and(|form| form.schedule) => {
+                    InputEvent::Focus
+                        if app.form.as_ref().is_some_and(|form| form.kind.schedule()) =>
+                    {
                         input.update(cx, |s, cx| s.select_all(window, cx));
                     }
                     _ => {}
@@ -492,7 +511,7 @@ impl Workbench {
                     shift: false,
                     secondary,
                 } if *secondary || !app.chat_options.ctrl_enter => {
-                    app.submit(input.read(cx).value().to_string(), Source::Chat, window, cx)
+                    app.submit_chat(input.read(cx).value().to_string(), window, cx)
                 }
                 InputEvent::Change => {
                     if input.read(cx).value().is_empty() {
@@ -602,7 +621,7 @@ impl Workbench {
             return;
         }
         if self.shown.confirm && matches!(page, Page::Board | Page::Scopes) {
-            self.submit("/cancel".into(), Source::Switch(page), window, cx);
+            self.submit(Source::Switch(page, DeskAction::Cancel), window, cx);
             return;
         }
         if self.page != page {
@@ -683,7 +702,7 @@ impl Workbench {
         if id == self.shown.scope {
             self.navigate(page, window, cx);
         } else {
-            self.submit(format!("/scope {id}"), Source::Switch(page), window, cx);
+            self.submit(Source::Switch(page, DeskAction::Scope(id)), window, cx);
         }
     }
 
@@ -775,9 +794,86 @@ mod tests {
         desk.focus = Some(Id::from_u128(5));
         let request = Submission::completion(&desk).unwrap();
         assert!(matches!(request.source, Source::Complete(_)));
-        assert!(request.text.is_empty());
-        assert!(request.entered.is_none());
         assert!(!request.transcript);
+    }
+
+    #[test]
+    fn form_targets_keep_literal_titles_plan_offsets_and_calendar_dates() {
+        let desk = desk();
+        let mut form = Form {
+            page: Page::Board,
+            slots: vec![],
+            caption: String::new(),
+            kind: FormKind::Add,
+            context: DraftContext::new(&desk),
+            day: desk.view.date,
+        };
+        let action = |form: &Form, field: &str, end: &str| {
+            let Source::Form(action) = form.submission(field, end, desk.zone).unwrap() else {
+                panic!("expected an editor action")
+            };
+            action
+        };
+        let title = "/confirm  /toggle 3";
+        assert_eq!(action(&form, title, ""), DeskAction::Add(title.into()));
+        form.kind = FormKind::Rename;
+        assert_eq!(action(&form, title, ""), DeskAction::Rename(title.into()));
+        form.kind = FormKind::Due;
+        assert!(form.submission("-", "", desk.zone).is_err());
+        assert_eq!(
+            action(&form, "2026-12-19", ""),
+            DeskAction::Due(Some(desk.view.date))
+        );
+        form.page = Page::Review;
+        form.kind = FormKind::SetTitle(0);
+        assert_eq!(
+            action(&form, title, ""),
+            DeskAction::Set {
+                row: 0,
+                value: title.into()
+            }
+        );
+        form.kind = FormKind::SetDue(1);
+        assert_eq!(
+            action(&form, "-", ""),
+            DeskAction::SetDue { row: 1, date: None }
+        );
+        form.kind = FormKind::SetSchedule(2);
+        assert_eq!(
+            action(&form, "23:45", "2026-12-20 00:30"),
+            DeskAction::SetSchedule {
+                row: 2,
+                start: "2026-12-19T23:45:00+00:00".into(),
+                end: "2026-12-20T00:30:00+00:00".into(),
+            }
+        );
+    }
+
+    #[test]
+    fn slot_form_retains_the_selection_order_and_repeated_local_hour() {
+        let desk = desk();
+        let form = Form {
+            page: Page::Board,
+            slots: vec![Id::from_u128(8), Id::from_u128(2)],
+            caption: String::new(),
+            kind: FormKind::Slots,
+            context: DraftContext::new(&desk),
+            day: "2026-11-01".parse().unwrap(),
+        };
+        let zone = chrono_tz::America::New_York;
+        assert!(form.submission("01:30", "02:30", zone).is_err());
+        let Source::Slots(ids, block) = form
+            .submission(
+                "2026-11-01T01:30:00-04:00",
+                "2026-11-01T01:30:00-05:00",
+                zone,
+            )
+            .unwrap()
+        else {
+            panic!("expected a batch schedule")
+        };
+        assert_eq!(ids, form.slots);
+        assert_eq!(block.end - block.start, chrono::TimeDelta::hours(1));
     }
 
     #[test]
@@ -803,7 +899,11 @@ mod tests {
         desk.focus = Some(Id::from_u128(999));
         let (text, original) = drafts.exchange(c, a, "".into(), None);
         assert_eq!(text, "/done");
-        assert!(original.unwrap().stale(&desk, &text));
+        assert!(
+            original
+                .unwrap()
+                .stale(&desk, &ComposerInput::Text(text.clone()))
+        );
         assert_eq!(drafts.exchange(a, b, "".into(), None).0, "第二条");
         assert!(drafts.0.is_empty());
     }
@@ -814,12 +914,18 @@ mod tests {
         let zone = chrono_tz::Asia::Shanghai;
         assert_eq!(
             schedule_value("09:30", "11:15", day, zone).unwrap(),
-            "2026-12-19T09:30 11:15"
+            TimeBlock {
+                start: "2026-12-19T01:30:00Z".parse().unwrap(),
+                end: "2026-12-19T03:15:00Z".parse().unwrap()
+            }
         );
         assert!(schedule_value("09:30", "08:00", day, zone).is_err());
         assert_eq!(
             schedule_value("23:30", "2026-12-20 00:15", day, zone).unwrap(),
-            "2026-12-19T23:30 2026-12-20T00:15"
+            TimeBlock {
+                start: "2026-12-19T15:30:00Z".parse().unwrap(),
+                end: "2026-12-19T16:15:00Z".parse().unwrap()
+            }
         );
     }
 
@@ -875,34 +981,43 @@ mod tests {
             issues: vec![],
         });
         let draft = DraftContext::new(&desk);
-        assert!(!draft.stale(&desk, "/done"));
+        assert!(!draft.stale(&desk, &ComposerInput::Text("/done".into())));
         let mut other_mode = DraftContext::new(&desk);
         other_mode.drafting = !desk.drafting();
-        assert!(other_mode.stale(&desk, "/time 10:00 11:00"));
+        assert!(other_mode.stale(&desk, &ComposerInput::Text("/time 10:00 11:00".into())));
         let mut changed = desk.clone();
         changed.focus = Some(Id::from_u128(6));
-        assert!(draft.stale(&changed, "  /done"));
-        assert!(!draft.stale(&changed, "记录今天的进度"));
-        assert!(!draft.stale(&changed, "/ask 无附件"));
-        assert!(draft.stale(&changed, "/ask --focus 分享"));
+        assert!(draft.stale(&changed, &ComposerInput::Text("  /done".into())));
+        assert!(!draft.stale(&changed, &ComposerInput::Text("记录今天的进度".into())));
+        assert!(!draft.stale(&changed, &ComposerInput::Text("/ask 无附件".into())));
+        assert!(draft.stale(&changed, &ComposerInput::Text("/ask --focus 分享".into())));
+        let question = |focus| ComposerInput::Question {
+            entered: "分享".into(),
+            focus,
+        };
+        assert!(draft.stale(&changed, &question(true)));
+        assert!(!draft.stale(&changed, &question(false)));
         let mut recipient = DraftContext::new(&desk);
         recipient.agent = "opencode".to_owned();
-        assert!(recipient.stale(&desk, "/ask 未发送的草稿"));
+        assert!(recipient.stale(&desk, &ComposerInput::Text("/ask 未发送的草稿".into())));
         let mut previous = DraftContext::new(&desk);
         previous.model = Some(("former-model".into(), false));
-        assert!(previous.stale(&desk, "/ask draft"));
-        assert!(previous.stale(&desk, "/ask --focus draft"));
+        assert!(previous.stale(&desk, &ComposerInput::Text("/ask draft".into())));
+        assert!(previous.stale(&desk, &ComposerInput::Text("/ask --focus draft".into())));
         let mut rebound = DraftContext::new(&desk);
         rebound.service = Some(Id::new_v4());
-        assert!(rebound.stale(&desk, "/ask 旧服务"));
+        assert!(rebound.stale(&desk, &ComposerInput::Text("/ask 旧服务".into())));
         let mut moved = DraftContext::new(&desk);
         moved.endpoint = Some("http://127.0.0.1:1234/v1".into());
-        assert!(moved.stale(&desk, "/ask draft"));
+        assert!(moved.stale(&desk, &ComposerInput::Text("/ask draft".into())));
         changed = desk.clone();
         changed.plan.as_mut().unwrap().proof = "new revision".into();
-        assert!(draft.stale(&changed, "/toggle 1"));
+        assert!(draft.stale(&changed, &ComposerInput::Text("/toggle 1".into())));
         changed = desk.clone();
         std::sync::Arc::make_mut(&mut changed.view).date = desk.view.date.succ_opt().unwrap();
-        assert!(draft.stale(&changed, "/time 2026-12-19T15:00 16:00"));
+        assert!(draft.stale(
+            &changed,
+            &ComposerInput::Text("/time 2026-12-19T15:00 16:00".into())
+        ));
     }
 }

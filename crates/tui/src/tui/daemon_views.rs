@@ -92,11 +92,11 @@ impl Views {
         request_id: super::calendar_async::RequestId,
         dates: DateSpan,
         timezone: Tz,
-    ) -> mcbtodo_protocol::Request {
+    ) -> daemon_client::ViewRequest {
         self.invalidate();
         self.window = dates;
         self.calendar_request = Some(request_id);
-        self.cache.request(timezone.name(), dates)
+        daemon_client::view_request(&self.cache, timezone.name(), dates)
     }
 
     pub(super) fn cancel_calendar(&mut self, id: super::calendar_async::RequestId) {
@@ -238,11 +238,11 @@ impl DaemonViews {
         if views.pending.is_none() && views.calendar_request.is_none() {
             let (send, reply) = mpsc::channel();
             let paths = self.paths.clone();
-            let request = views.cache.request(timezone.name(), views.window);
+            let request = daemon_client::view_request(&views.cache, timezone.name(), views.window);
             let worker = thread::Builder::new()
                 .name("mcbtodo-views".into())
                 .spawn(move || {
-                    let _ = send.send(daemon_client::fetch_views(&paths, request));
+                    let _ = send.send(daemon_client::fetch_view_update(&paths, request));
                 });
             if let Err(error) = worker {
                 views.finished(timezone, Err(error.into()))?;

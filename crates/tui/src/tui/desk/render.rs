@@ -832,6 +832,7 @@ fn footer(frame: &mut Frame<'_>, input: Rect, hint: Rect, ui: &Ui, theme: Theme)
             Some(Field::Due) => "YYYY-MM-DD · - 清除 · Enter 保存 · Esc 取消",
             Some(Field::Rename) => "Enter 改名 · Esc 取消",
             Some(Field::Add) => "Enter 添加 · Esc 取消",
+            Some(Field::Plan(_)) => "Enter 保存共享草稿 · Esc 返回",
             None => match command {
                 Some("/add" | "/done" | "/quick" | "/undo") if !ui.desk.can_write_work() => {
                     "缺少 write 权限 · /whoami 查看权限"
@@ -931,6 +932,7 @@ fn footer(frame: &mut Frame<'_>, input: Rect, hint: Rect, ui: &Ui, theme: Theme)
             let target = editor.target.as_deref().unwrap_or("未选中工作");
             let title = match editor.field {
                 Some(Field::Add) => " 新工作 ".into(),
+                Some(Field::Plan(_)) => " 编辑 ".into(),
                 Some(Field::Rename) => format!(" 改名 · {target} "),
                 Some(Field::Due) => format!(" 截止日期 · {target} "),
                 Some(Field::Time) => format!(" 安排时间 · {} · {target} ", editor.date),
@@ -951,8 +953,11 @@ fn footer(frame: &mut Frame<'_>, input: Rect, hint: Rect, ui: &Ui, theme: Theme)
         } else {
             input
         };
-        let prefix = Line::raw(&editor.text[..editor.cursor])
-            .width()
+        let label = match editor.field {
+            Some(Field::Plan(row)) => format!("/set {} ", row + 1),
+            _ => String::new(),
+        };
+        let prefix = (label.len() + Line::raw(&editor.text[..editor.cursor]).width())
             .min(u16::MAX as usize) as u16;
         let start = prefix.saturating_sub(area.width.saturating_sub(1));
         if ui.chat && editor.text.is_empty() {
@@ -969,13 +974,16 @@ fn footer(frame: &mut Frame<'_>, input: Rect, hint: Rect, ui: &Ui, theme: Theme)
             );
         } else {
             frame.render_widget(
-                Paragraph::new(editor.text.as_str())
-                    .style(if editor.replace {
-                        theme.selected()
-                    } else {
-                        Default::default()
-                    })
-                    .scroll((0, start)),
+                Paragraph::new(Line::from(vec![
+                    Span::raw(label),
+                    Span::raw(editor.text.as_str()),
+                ]))
+                .style(if editor.replace {
+                    theme.selected()
+                } else {
+                    Default::default()
+                })
+                .scroll((0, start)),
                 area,
             );
         }

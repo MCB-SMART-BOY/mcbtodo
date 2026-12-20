@@ -8,7 +8,7 @@ use mcbtodo_platform::WorkspacePaths;
 use sha2::{Digest, Sha256};
 
 use super::{Action, move_row, review::PannableReview};
-use mcbtodo_application::graph_diff::GraphDiff;
+use mcbtodo_client::markdown_local::graph_diff::GraphDiff;
 
 use mcbtodo_client::proposal::{Operation, Proposal, Queue, ReviewConflict, Status};
 
@@ -307,8 +307,8 @@ mod tests {
     use super::*;
     use crate::tui::{Overlay, State, Workspace, calendar_tests::screen, tests::fixture};
     use crossterm::event::KeyModifiers;
+    use mcbtodo_client::markdown_local::LocalMarkdown;
     use mcbtodo_client::proposal::submit;
-    use mcbtodo_vault::Vault;
     use serde_json::json;
 
     const ROOT: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/../../tests/fixtures/vault");
@@ -1000,7 +1000,8 @@ bindings:
         assert!(matches!(state.overlay, Overlay::None));
         assert_eq!(state.day.to_string(), "2026-11-20");
         assert_eq!(
-            Vault::load(Path::new(ROOT), ZONE)
+            LocalMarkdown::new(Path::new(ROOT), ZONE)
+                .snapshot()
                 .unwrap()
                 .revision(unit)
                 .unwrap()

@@ -192,7 +192,7 @@ impl Desk {
                 source: source.into(),
                 edits,
             },
-            self.access.clone(),
+            "shell",
             Some(d),
         )?;
         self.drafting = false;
@@ -200,7 +200,7 @@ impl Desk {
             self.history.pending.is_some(),
             "草稿或相关工作已变化，请重新核对"
         );
-        self.send_ephemeral("/review")
+        self.execute(DeskAction::Review)
     }
 
     pub(super) fn replay(&mut self, d: Direction) -> Result<()> {
@@ -302,7 +302,7 @@ impl Desk {
             },
         }
         self.bind_replay(d)?;
-        self.send_ephemeral("/review")
+        self.execute(DeskAction::Review)
     }
 
     fn check_revisions(&self, step: &Step) -> Result<()> {
@@ -310,9 +310,7 @@ impl Desk {
             return Ok(());
         }
         let targets = step.revisions.keys().map(Id::to_string).collect();
-        let Reply::Resolved { items, cursor } = self.call(Command::Resolve { targets })? else {
-            bail!("expected resolved items")
-        };
+        let (items, cursor) = self.resolve_items(targets)?;
         ensure!(
             cursor == self.view.cursor
                 && items.len() == step.revisions.len()

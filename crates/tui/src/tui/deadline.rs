@@ -1,8 +1,8 @@
 use chrono::NaiveDate;
 use chrono_tz::Tz;
 use crossterm::event::KeyCode;
+use mcbtodo_client::markdown_local::Revision;
 use mcbtodo_domain::{Id, time::Deadline};
-use mcbtodo_vault::Revision;
 
 use super::Action;
 

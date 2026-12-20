@@ -1,22 +1,15 @@
 //! Device tickets remain separate from the portable workspace.
-use crate::workspace_cli::{Client, emit, timezone};
-use anyhow::{Context, Result, bail, ensure};
+use crate::workspace_cli::{client, emit, timezone};
+use anyhow::{Context, Result};
 use clap::Subcommand;
 use mcbtodo_client::desk::Desk;
-use mcbtodo_domain::{
-    Id,
-    workspace::{
-        access::{Admin, Right},
-        service::{Command, Reply},
-    },
-};
+use mcbtodo_domain::{Id, workspace::access::Right};
 use mcbtodo_platform::WorkspacePaths;
-use mcbtodo_protocol::workspace::Access;
 use serde_json::json;
 use std::{
     collections::BTreeSet,
     io::{self, IsTerminal, Write},
-    path::{Path, PathBuf},
+    path::PathBuf,
 };
 
 mod stream;
@@ -85,38 +78,6 @@ pub(super) enum Sessions {
     },
 }
 
-fn open(client: &mut Client, root: &Path, user: Id, out: &Path) -> Result<Reply> {
-    let Reply::Identity(info) = client.call(Command::Whoami)? else {
-        bail!("expected identity")
-    };
-    ensure!(info.user.owner, "workspace owner required");
-    let dir = out
-        .parent()
-        .filter(|d| !d.as_os_str().is_empty())
-        .unwrap_or(Path::new("."))
-        .canonicalize()?;
-    ensure!(
-        !dir.starts_with(root.canonicalize()?),
-        "keep session files outside the workspace"
-    );
-    let id = Id::new_v4();
-    let (bytes, verifier) = Access::issue(&info.cursor, id, info.scope);
-    let mut file = tempfile::NamedTempFile::new_in(&dir)?;
-    file.write_all(&bytes)?;
-    file.as_file().sync_all()?;
-    // Publish first. Even if the answer is lost, the owner knows which
-    // credential to verify or close. Never overwrite another session.
-    file.persist_noclobber(dir.join(out.file_name().context("expected ticket file")?))?;
-    std::fs::File::open(&dir)?.sync_all()?;
-    client
-        .call(Command::Admin(Admin::Open { id, user, verifier }))
-        .with_context(|| {
-            format!(
-                "check session {id} before discarding the ticket at {}",
-                out.display()
-            )
-        })
-}
 fn rights(s: &str) -> Result<BTreeSet<Right>> {
     s.split(',')
         .map(|s| {
@@ -147,52 +108,34 @@ pub(super) fn run(
             events,
         );
     }
-    let mut client = Client::new(paths, root.clone(), false).in_scope(scope);
-    let answer = match cmd {
-        Commands::Whoami => client.call(Command::Whoami)?,
-        Commands::Notes => client.call(Command::ScopeNotes)?,
+    let mut client = client(paths, root, false, scope)?;
+    match cmd {
+        Commands::Whoami => emit(client.whoami()?),
+        Commands::Notes => emit(client.notes()?),
         Commands::Session {
             command: Sessions::Open { user, out },
-        } => open(&mut client, &root, user, &out)?,
-        _ => client.call(Command::Admin(match cmd {
-            Commands::User {
-                command: Users::Add { name },
-            } => Admin::AddUser { name },
-            Commands::User {
-                command: Users::List,
-            } => Admin::Users,
-            Commands::Session {
-                command: Sessions::Close { id },
-            } => Admin::Close { id },
-            Commands::Session {
-                command: Sessions::List,
-            } => Admin::Sessions,
-            Commands::Grant {
-                user,
-                rights: spec,
-                via,
-            } => Admin::Grant {
-                user,
-                rights: rights(&spec)?,
-                via,
-            },
-            Commands::Grants => Admin::Grants,
-            Commands::Revoke { id } => Admin::Revoke { id },
-            Commands::Audit { after, limit } => Admin::Audit { after, limit },
-            _ => unreachable!(),
-        }))?,
-    };
-    match answer {
-        Reply::Identity(i) => emit(i),
-        Reply::ScopeNotes(n) => emit(n),
-        Reply::User(u) => emit(u),
-        Reply::Users(u) => emit(u),
-        Reply::Grant(g) => emit(g),
-        Reply::Grants(g) => emit(g),
-        Reply::Audit(rows) => emit(rows),
-        Reply::Session(s) => emit(s),
-        Reply::Sessions(rows) => emit(rows),
-        _ => bail!("unexpected identity response"),
+        } => emit(client.open_session(user, &out)?),
+        Commands::User {
+            command: Users::Add { name },
+        } => emit(client.add_user(name)?),
+        Commands::User {
+            command: Users::List,
+        } => emit(client.users()?),
+        Commands::Session {
+            command: Sessions::Close { id },
+        } => emit(client.close_session(id)?),
+        Commands::Session {
+            command: Sessions::List,
+        } => emit(client.sessions()?),
+        Commands::Grant {
+            user,
+            rights: spec,
+            via,
+        } => emit(client.grant(user, rights(&spec)?, via)?),
+        Commands::Grants => emit(client.grants()?),
+        Commands::Revoke { id } => emit(client.revoke(id)?),
+        Commands::Audit { after, limit } => emit(client.audit(after, limit)?),
+        Commands::Shell { .. } => unreachable!(),
     }
 }
 

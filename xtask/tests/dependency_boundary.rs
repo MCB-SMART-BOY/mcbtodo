@@ -279,3 +279,47 @@ fn one_product_executable() {
     }
     assert_eq!(programs, [(json!("mcbtodo"), json!("mcbtodo"))]);
 }
+
+#[test]
+fn client_frontends_use_the_sdk_for_transport() -> Result<()> {
+    let packages = packages();
+    for name in ["mcbtodo", "mcbtodo-tui"] {
+        let package = packages
+            .iter()
+            .find(|p| p["name"] == name)
+            .context("frontend package missing")?;
+        let normal = package["dependencies"]
+            .as_array()
+            .context("dependencies")?
+            .iter()
+            .filter(|dep| dep["kind"].is_null())
+            .filter_map(|dep| dep["name"].as_str())
+            .collect::<BTreeSet<_>>();
+        assert!(normal.contains("mcbtodo-client"));
+        assert!(
+            !normal.contains("mcbtodo-protocol"),
+            "{name} bypasses SDK transport"
+        );
+        if name == "mcbtodo-tui" {
+            for dep in [
+                "mcbtodo-application",
+                "mcbtodo-vault",
+                "mcbtodo-storage-sqlite",
+            ] {
+                assert!(!normal.contains(dep), "{name} bypasses SDK via {dep}");
+            }
+        }
+    }
+    let manifest: TomlValue =
+        toml::from_str(&fs::read_to_string(root().join("desktop/Cargo.toml"))?)?;
+    let desktop = manifest["dependencies"]
+        .as_table()
+        .context("desktop dependencies")?;
+    let business = desktop
+        .keys()
+        .filter(|name| name.starts_with("mcbtodo-"))
+        .map(String::as_str)
+        .collect::<Vec<_>>();
+    assert_eq!(business, ["mcbtodo-client"]);
+    Ok(())
+}

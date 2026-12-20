@@ -2976,7 +2976,7 @@ fn verify_rapid_navigation(shared: bool) -> Result<()> {
         while !done_server.load(Ordering::Acquire) && Instant::now() < deadline {
             let mut stream = match listener.accept() {
                 Ok((stream, _)) => stream,
-                Err(err) if err.kind() == io::ErrorKind::WouldBlock => {
+                Err(err) if err.kind() == std::io::ErrorKind::WouldBlock => {
                     thread::sleep(Duration::from_millis(5));
                     continue;
                 }

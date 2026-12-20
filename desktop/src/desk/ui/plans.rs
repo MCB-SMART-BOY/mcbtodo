@@ -167,24 +167,25 @@ enum Intent {
     Toggle(usize),
     Edit(usize),
     Inspect(Id),
-    Submit(&'static str),
+    Submit(DeskAction),
 }
 
 fn plan_action(
     desk: &Desk,
     p: &DayPlan,
     label: &str,
-    cmd: &'static str,
+    cmd: DeskAction,
     cx: &mut Context<Workbench>,
 ) -> Stateful<Div> {
     let observed = Observed::new(desk, p);
-    button(cmd, label)
-        .on_click(cx.listener(move |app, _, w, cx| observed.apply(app, Intent::Submit(cmd), w, cx)))
+    button(cmd.label(), label).on_click(
+        cx.listener(move |app, _, w, cx| observed.apply(app, Intent::Submit(cmd.clone()), w, cx)),
+    )
 }
 
 /// An old mouse event must not decide a newer revision or a new selection.
 struct Observed {
-    scope: Id,
+    seen: Observation,
     id: Id,
     proof: String,
     confirm: bool,
@@ -193,7 +194,7 @@ struct Observed {
 impl Observed {
     fn new(desk: &Desk, plan: &DayPlan) -> Self {
         Self {
-            scope: desk.scope,
+            seen: Observation::capture(desk),
             id: plan.id,
             proof: plan.proof.clone(),
             confirm: desk.confirm,
@@ -213,7 +214,7 @@ impl Observed {
         let Some(plan) = app.shown.plan.as_ref() else {
             return;
         };
-        if app.shown.scope != self.scope
+        if Observation::capture(&app.shown) != self.seen
             || plan.id != self.id
             || plan.proof != self.proof
             || app.shown.confirm != self.confirm
@@ -224,13 +225,13 @@ impl Observed {
             return;
         }
         match intent {
-            Intent::Submit("/redo")
+            Intent::Submit(DeskAction::Redo)
                 if plan.status != PlanStatus::Undone
                     || self.confirm
                     || !app.shown.can_redo()
                     || !next_redo(&app.shown.history(), plan.id) => {}
-            Intent::Submit(cmd) if cmd == "/cancel" || app.shown.can_decide() => {
-                app.submit(cmd.into(), Source::Button, w, cx)
+            Intent::Submit(cmd) if cmd == DeskAction::Cancel || app.shown.can_decide() => {
+                app.submit(Source::Button(cmd), w, cx)
             }
             Intent::Inspect(id) => {
                 app.reveal_plan_item(id, w, cx);
@@ -241,7 +242,7 @@ impl Observed {
             }
             _ if self.confirm || plan.status != PlanStatus::Draft || !app.shown.can_decide() => {}
             Intent::Toggle(i) if i < plan.rows.len() => {
-                app.submit(format!("/toggle {}", i + 1), Source::Button, w, cx)
+                app.submit(Source::Button(DeskAction::Toggle(i)), w, cx)
             }
             Intent::Edit(i) => {
                 let Some(row) = plan.rows.get(i) else {
@@ -254,7 +255,11 @@ impl Observed {
                 app.reveal_plan_item(row.id, w, cx);
                 app.edit(
                     &format!("调整第 {} 项的{name}", i + 1),
-                    &format!("/set {}", i + 1),
+                    match &v {
+                        FormValue::Text(_) => FormKind::SetTitle(i),
+                        FormValue::Due(_) => FormKind::SetDue(i),
+                        FormValue::Time(..) => FormKind::SetSchedule(i),
+                    },
                     &v,
                     w,
                     cx,
@@ -443,10 +448,12 @@ impl Workbench {
         }
         let mut panel = column().flex_1().child(body);
         if self.plan_available() && !desk.confirm && desk.can_draft() {
-            panel =
-                panel.child(column().p_3().flex_none().child(
-                    command("在会话中起草", "/new", cx).child(icon(Icon::Plus, colors().sky)),
-                ));
+            panel = panel.child(
+                column().p_3().flex_none().child(
+                    command("在会话中起草", DeskAction::NewPlan, cx)
+                        .child(icon(Icon::Plus, colors().sky)),
+                ),
+            );
         }
         panel
     }
@@ -766,25 +773,33 @@ impl Workbench {
             };
             let label = review_labels(desk).1;
             bar = bar
-                .child(plan_action(desk, p, back, "/cancel", cx))
+                .child(plan_action(desk, p, back, DeskAction::Cancel, cx))
                 .child(div().flex_1());
             if desk.can_decide() && p.issues.is_empty() {
                 return bar.child(
-                    primary(plan_action(desk, p, &label, "/confirm", cx)).tooltip(|w, cx| {
-                        gpui_kit::component::tooltip::Tooltip::new("确认本批改动    Ctrl Enter")
-                            .build(w, cx)
-                    }),
+                    primary(plan_action(desk, p, &label, DeskAction::Confirm, cx)).tooltip(
+                        |w, cx| {
+                            gpui_kit::component::tooltip::Tooltip::new("确认本批改动    Ctrl Enter")
+                                .build(w, cx)
+                        },
+                    ),
                 );
             }
             return bar.child(caption("计划或权限变化，请重新核对。"));
         }
         if desk.can_draft() {
-            bar = bar.child(command("在会话中起草", "/new", cx));
+            bar = bar.child(command("在会话中起草", DeskAction::NewPlan, cx));
         }
         bar = bar.child(div().flex_1());
         if p.status == PlanStatus::Undone {
             if desk.can_redo() && next_redo(&desk.history(), p.id) {
-                return bar.child(primary(plan_action(desk, p, "预览重做", "/redo", cx)));
+                return bar.child(primary(plan_action(
+                    desk,
+                    p,
+                    "预览重做",
+                    DeskAction::Redo,
+                    cx,
+                )));
             }
             return bar.child(caption("已保留撤回记录"));
         }
@@ -803,7 +818,7 @@ impl Workbench {
         }
         let label = if undo { "预览撤回" } else { "核对差异" };
         bar.child(
-            primary(plan_action(desk, p, label, "/review", cx)).tooltip(|w, cx| {
+            primary(plan_action(desk, p, label, DeskAction::Review, cx)).tooltip(|w, cx| {
                 gpui_kit::component::tooltip::Tooltip::new("查看整批改动    Enter").build(w, cx)
             }),
         )
@@ -828,7 +843,7 @@ impl Workbench {
         let desk = &self.shown;
         if let Some(form) = &self.form
             && form.page == Page::Review
-            && let Some(index) = form.command.strip_prefix("/set ")
+            && let Some(index) = form.kind.plan_row()
         {
             let mut editor = column()
                 .id("edit-plan")
@@ -840,7 +855,7 @@ impl Workbench {
             // an unsaved editor with a different work item's current title.
             if form.context != DraftContext::new(desk) {
                 let field = self.field.read(cx).value();
-                let content = if form.schedule {
+                let content = if form.kind.schedule() {
                     format!("{field} – {}", self.end.read(cx).value())
                 } else {
                     field.to_string()
@@ -869,11 +884,7 @@ impl Workbench {
                         .child(row().mt_2().child(copy).child(primary(back))),
                 );
             }
-            if let Some(r) = index
-                .parse::<usize>()
-                .ok()
-                .and_then(|n| desk.plan.as_ref()?.rows.get(n.checked_sub(1)?))
-            {
+            if let Some(r) = desk.plan.as_ref().and_then(|p| p.rows.get(index)) {
                 editor = editor.child(title(r.title.clone()).text_size(px(16.)).flex_none());
             }
             return panel

@@ -2,9 +2,9 @@
 //! plan revisions, confirmation, day and all requests to the workspace.
 use std::{cell::Cell, collections::HashMap, sync::mpsc, time::Duration};
 
-use anyhow::{Result, bail};
+use anyhow::{Context, Result, bail};
 use crossterm::event::{self, Event, KeyCode, KeyEvent, KeyEventKind, KeyModifiers};
-use mcbtodo_client::desk::{AgentApproval, Desk, Message};
+use mcbtodo_client::desk::{AgentApproval, AgentSelection, Desk, DeskAction, Message};
 use mcbtodo_domain::{Edit, Id, planning::PlanStatus, workspace::service::Row};
 use mcbtodo_platform::TuiTheme;
 
@@ -66,22 +66,7 @@ pub fn run_workspace(desk: Desk, chat: bool) -> Result<()> {
                     commands.send(Request {
                         version: ui.version,
                         focus: ui.focus(),
-                        transcript: ui.agents.is_none()
-                            && (ui.chat
-                                || matches!(
-                                    body.split_whitespace().next(),
-                                    Some(
-                                        "/chat-new"
-                                            | "/switch"
-                                            | "/chat-title"
-                                            | "/sessions"
-                                            | "/help"
-                                            | "/scopes"
-                                            | "/new"
-                                            | "/ask"
-                                            | "/agent"
-                                    )
-                                )),
+                        transcript: ui.agents.is_none() && (ui.chat || body.uses_transcript()),
                         body,
                     })?;
                     ui.busy = true;
@@ -98,14 +83,14 @@ struct Request {
     version: u64,
     transcript: bool,
     focus: Option<Id>,
-    body: String,
+    body: Submission,
 }
 
 struct Update {
     feedback: Option<String>,
     version: u64,
     desk: Desk,
-    reply: Option<String>,
+    reply: Option<Submission>,
     error: Option<String>,
 }
 
@@ -118,7 +103,7 @@ fn serve(mut desk: Desk, input: mpsc::Receiver<Request>, output: mpsc::Sender<Up
         let mut feedback = None;
         let (reply, result) = match input.recv_timeout(Duration::from_millis(750)) {
             Ok(request) => {
-                let result = if request.body.is_empty() {
+                let result = if request.body == Submission::Reconnect {
                     #[cfg(target_os = "linux")]
                     let result = desk.reconnect();
                     #[cfg(not(target_os = "linux"))]
@@ -129,12 +114,12 @@ fn serve(mut desk: Desk, input: mpsc::Receiver<Request>, output: mpsc::Sender<Up
                     Err(anyhow::anyhow!("工作区已更新，请核对后重试"))
                 } else {
                     desk.focus = request.focus;
-                    if request.transcript || request.body.starts_with("/scope ") {
-                        desk.send(&request.body)
+                    if request.transcript || request.body.changes_scope() {
+                        request.body.dispatch(&mut desk, true)
                     } else {
                         // Keep board-only actions out of the local conversation.
                         let history = std::mem::take(&mut desk.messages);
-                        let result = desk.send_ephemeral(&request.body);
+                        let result = request.body.dispatch(&mut desk, false);
                         feedback = desk.messages.pop().filter(|m| !m.user).map(|m| m.text);
                         desk.messages = history;
                         result
@@ -172,15 +157,79 @@ fn serve(mut desk: Desk, input: mpsc::Receiver<Request>, output: mpsc::Sender<Up
 #[derive(Debug, PartialEq, Eq)]
 enum Action {
     Quit,
-    Send(String),
+    Send(Submission),
     Answer { id: u64, allow: bool },
     Stop,
     Draw,
 }
 
 impl Action {
-    fn send(command: &str) -> Self {
-        Self::Send(command.to_owned())
+    fn control(action: DeskAction) -> Self {
+        Self::Send(Submission::Control(action))
+    }
+
+    fn text(text: &str) -> Self {
+        Self::Send(Submission::Text(text.to_owned()))
+    }
+}
+
+#[derive(Debug, PartialEq, Eq)]
+enum Submission {
+    Text(String),
+    Control(DeskAction),
+    Reconnect,
+}
+
+impl Submission {
+    fn uses_transcript(&self) -> bool {
+        use DeskAction::*;
+        match self {
+            Self::Control(action) => matches!(
+                action,
+                NewChat(_)
+                    | Switch(_)
+                    | ChatTitle(_)
+                    | Sessions
+                    | Help
+                    | Scopes
+                    | NewPlan
+                    | Ask { .. }
+                    | Agent(_)
+            ),
+            Self::Text(text) => matches!(
+                text.split_whitespace().next(),
+                Some(
+                    "/chat-new"
+                        | "/switch"
+                        | "/chat-title"
+                        | "/sessions"
+                        | "/help"
+                        | "/scopes"
+                        | "/new"
+                        | "/ask"
+                        | "/agent"
+                )
+            ),
+            Self::Reconnect => false,
+        }
+    }
+
+    fn changes_scope(&self) -> bool {
+        match self {
+            Self::Control(DeskAction::Scope(_)) => true,
+            Self::Text(text) => text.starts_with("/scope "),
+            _ => false,
+        }
+    }
+
+    fn dispatch(&self, desk: &mut Desk, recorded: bool) -> Result<()> {
+        match self {
+            Self::Text(text) if recorded => desk.send(text),
+            Self::Text(text) => desk.send_ephemeral(text),
+            Self::Control(action) if recorded => desk.execute_recorded(action.clone()),
+            Self::Control(action) => desk.execute(action.clone()),
+            Self::Reconnect => unreachable!("connection handled before dispatch"),
+        }
     }
 }
 
@@ -289,6 +338,12 @@ impl Ui {
         let previous = self.focus();
         let old_plan = self.desk.plan.as_ref().map(|p| p.id);
         let finished = update.reply.is_some();
+        let (control, text) = match &update.reply {
+            Some(Submission::Control(action)) => (Some(action), None),
+            Some(Submission::Text(text)) => (None, Some(text.as_str())),
+            _ => (None, None),
+        };
+        let reconnect = matches!(update.reply, Some(Submission::Reconnect));
         let choosing = finished && self.agents.take().is_some();
         let previous_version = self.version;
         self.version = update.version;
@@ -298,7 +353,7 @@ impl Ui {
             if self
                 .composer
                 .as_ref()
-                .is_some_and(|c| c.text.trim() != update.reply.as_deref().unwrap_or(""))
+                .is_some_and(|c| c.text.trim() != text.unwrap_or(""))
             {
                 self.leave_chat(false);
             }
@@ -320,7 +375,7 @@ impl Ui {
             self.lane = 0;
             self.selected = [0; 4];
         }
-        if update.reply.as_deref() != Some("")
+        if !reconnect
             && (finished
                 || update.desk.messages.last().map(|m| &m.text)
                     != self.desk.messages.last().map(|m| &m.text))
@@ -335,7 +390,7 @@ impl Ui {
                     .filter(|m| !m.user)
                     .map(|m| m.text.clone())
             });
-            if update.reply.as_deref() == Some("/done")
+            if (control == Some(&DeskAction::Done) || text == Some("/done"))
                 && let (Some(row), Some(text)) = (self.row(), &self.feedback)
             {
                 self.feedback = Some(format!("{} · {text}", row.item.title));
@@ -345,7 +400,6 @@ impl Ui {
         if board_changed {
             self.groups = self.desk.group_indices();
         }
-        let reconnect = update.reply.as_deref() == Some("");
         if reconnect {
             self.busy = false;
             self.offline = update.error;
@@ -360,11 +414,7 @@ impl Ui {
                 // generation, not the work. Keep any earlier stale draft stale.
                 if !board_changed
                     && !thread_changed
-                    && (choosing
-                        || update
-                            .reply
-                            .as_deref()
-                            .is_some_and(|s| s.trim_start().starts_with("/ask ")))
+                    && (choosing || text.is_some_and(|s| s.trim_start().starts_with("/ask ")))
                     && let Some(input) = &mut self.composer
                     && input.version == previous_version
                 {
@@ -373,32 +423,34 @@ impl Ui {
             } else {
                 self.composer = None;
                 self.viewport = Default::default();
-                let command = update
-                    .reply
-                    .as_deref()
-                    .and_then(|msg| msg.split_whitespace().next());
+                let command = text.and_then(|msg| msg.split_whitespace().next());
                 if self.desk.confirm {
                     self.chat = false;
                     self.inspect = false;
                     self.lane = PLAN;
                 }
-                match command {
-                    Some("/plan" | "/review" | "/confirm" | "/cancel") => self.lane = PLAN,
-                    Some("/toggle" | "/set") if !self.chat => self.lane = PLAN,
-                    Some("/quick")
-                        if update
-                            .reply
-                            .as_deref()
-                            .is_some_and(|s| s.starts_with("/quick time "))
+                use DeskAction::*;
+                match (control, command) {
+                    (Some(Plan(_) | PlanAt(_) | Review | Confirm | Cancel), _)
+                    | (_, Some("/plan" | "/review" | "/confirm" | "/cancel")) => self.lane = PLAN,
+                    (Some(Toggle(_) | Set { .. } | SetSchedule { .. } | SetDue { .. }), _)
+                    | (_, Some("/toggle" | "/set"))
+                        if !self.chat =>
+                    {
+                        self.lane = PLAN
+                    }
+                    (Some(Schedule { .. }), _) if !self.desk.confirm => self.lane = TIMELINE,
+                    (_, Some("/quick"))
+                        if text.is_some_and(|s| s.starts_with("/quick time "))
                             && !self.desk.confirm =>
                     {
-                        self.lane = TIMELINE;
+                        self.lane = TIMELINE
                     }
-                    Some("/quick") if update.reply.as_deref() == Some("/quick unschedule") => {
-                        self.lane = PENDING
-                    }
-                    Some("/day" | "/add" | "/unschedule" | "/focus") => self.lane = PENDING,
-                    Some("/new" | "/help" | "/scopes") => self.open_chat(),
+                    (_, Some("/quick")) if text == Some("/quick unschedule") => self.lane = PENDING,
+                    (Some(Day(_) | Add(_) | Unschedule | Focus(_)), _)
+                    | (_, Some("/day" | "/add" | "/unschedule" | "/focus")) => self.lane = PENDING,
+                    (Some(NewPlan | Help | Scopes), _)
+                    | (_, Some("/new" | "/help" | "/scopes")) => self.open_chat(),
                     _ => {}
                 }
                 self.chat_scroll = 0;
@@ -536,6 +588,22 @@ impl Ui {
     fn edit(&mut self, field: Field) -> Action {
         let initial = match (field, self.row()) {
             (Field::Add, _) => String::new(),
+            (Field::Plan(row), _) => {
+                match self
+                    .desk
+                    .plan
+                    .as_ref()
+                    .and_then(|plan| plan.rows.get(row))
+                    .map(|r| &r.edit)
+                {
+                    Some(Edit::Schedule { start, .. }) => {
+                        let date = mcbtodo_domain::edit::parse_start(start, self.desk.zone)
+                            .map_or(self.desk.view.date, |t| t.date_naive());
+                        format!("{date}T")
+                    }
+                    _ => String::new(),
+                }
+            }
             (_, None) => {
                 self.error = Some("请先选择工作".into());
                 return Action::Draw;
@@ -571,14 +639,16 @@ impl Ui {
         self.compose(initial);
         if let Some(input) = &mut self.composer {
             input.field = Some(field);
-            input.replace = !input.text.is_empty();
+            input.replace = !input.text.is_empty() && !matches!(field, Field::Plan(_));
         }
         Action::Draw
     }
 
     fn handle(&mut self, event: Event) -> Action {
         match self.action(event) {
-            Action::Send(body) if self.offline.is_some() && !body.is_empty() => Action::Draw,
+            Action::Send(body) if self.offline.is_some() && body != Submission::Reconnect => {
+                Action::Draw
+            }
             action => action,
         }
     }
@@ -637,14 +707,16 @@ impl Ui {
             match code {
                 Esc | F(2) => self.agents = None,
                 Enter if self.offline.is_none() && key.kind == KeyEventKind::Press => {
-                    return Action::Send(format!("/agent {}", choices[*current]));
+                    return Action::control(DeskAction::Agent(AgentSelection::Select(
+                        choices[*current].clone(),
+                    )));
                 }
                 _ => super::workbench::move_cursor(current, choices.len(), code),
             }
             return Action::Draw;
         }
         if code == F(5) {
-            return Action::send("");
+            return Action::Send(Submission::Reconnect);
         }
         if let Some(scope) = self.picker {
             let mut index = self.scope_index(scope);
@@ -654,7 +726,7 @@ impl Ui {
                     self.picker = None;
                     self.open_chat();
                 }
-                Enter => return Action::Send(format!("/scope {scope}")),
+                Enter => return Action::control(DeskAction::Scope(scope)),
                 _ => {
                     super::workbench::move_cursor(&mut index, self.desk.scopes.len(), code);
                     self.picker = self.desk.scopes.get(index).map(|s| s.id);
@@ -675,7 +747,7 @@ impl Ui {
                 }
                 Esc => self.leave_chat(false),
                 Char('b' | 'p') if control => self.leave_chat(code == Char('p')),
-                Char('n') if control => return Action::send("/chat-new"),
+                Char('n') if control => return Action::control(DeskAction::NewChat(String::new())),
                 Char('r')
                     if control && self.composer.as_ref().is_some_and(|c| c.text.is_empty()) =>
                 {
@@ -721,8 +793,10 @@ impl Ui {
         }
         if self.desk.confirm {
             return match code {
-                Char('y') if key.kind == KeyEventKind::Press => Action::send("/confirm"),
-                Esc | Char('n') => Action::send("/cancel"),
+                Char('y') if key.kind == KeyEventKind::Press => {
+                    Action::control(DeskAction::Confirm)
+                }
+                Esc | Char('n') => Action::control(DeskAction::Cancel),
                 _ => {
                     self.viewport.scroll(code);
                     Action::Draw
@@ -782,7 +856,7 @@ impl Ui {
                 Enter
                     if contextual
                         && (focus != input.focus
-                            || input.field.is_none()
+                            || matches!(input.field, None | Some(Field::Plan(_)))
                                 && self.desk.plan.as_ref().map(|p| (&p.id, &p.proof))
                                     != input.plan.as_ref().map(|(id, proof)| (id, proof))) =>
                 {
@@ -792,7 +866,10 @@ impl Ui {
                     input.version = self.version;
                     self.error = Some("输入期间工作区有更新，请核对目标后再按 Enter".into());
                 }
-                Enter => return input.send(),
+                Enter => match input.send(&self.desk) {
+                    Ok(action) => return action,
+                    Err(error) => self.error = Some(error.to_string()),
+                },
                 Tab if input.field == Some(Field::Time) => self.error = input.insert(" "),
                 _ => self.error = input.edit(key),
             }
@@ -806,7 +883,6 @@ impl Ui {
         let focus = self.focus();
         let code = key.code;
         let plan = self.lane == PLAN;
-        let n = self.selected[PLAN] + 1;
         match code {
             Char('p') if key.modifiers.contains(KeyModifiers::CONTROL) => self.lane = PLAN,
             Char('s') if key.modifiers.contains(KeyModifiers::CONTROL) => {
@@ -820,10 +896,10 @@ impl Ui {
                 } else {
                     date.succ_opt()
                 } {
-                    return Action::Send(format!("/day {date}"));
+                    return Action::control(DeskAction::Day(Some(date)));
                 }
             }
-            Char('g') if !plan => return Action::send("/day today"),
+            Char('g') if !plan => return Action::control(DeskAction::Day(None)),
             Char('/') => return self.compose("/"),
             Char('i' | 'c') => self.open_chat(),
             Char('s') => self.picker = Some(self.desk.scope),
@@ -842,34 +918,23 @@ impl Ui {
                 self.error = Some("所选工作没有可取消的安排。".into());
             }
             Char('x') if !plan && self.row().is_some_and(|r| !r.ready) => {
-                return Action::send("/why");
+                return Action::control(DeskAction::Why);
             }
             Char('x' | 'n') if !plan && key.kind == KeyEventKind::Press && focus.is_some() => {
-                return Action::send(if code == Char('x') {
-                    "/done"
+                return Action::control(if code == Char('x') {
+                    DeskAction::Done
                 } else {
-                    "/quick unschedule"
+                    DeskAction::Unschedule
                 });
             }
             Char('t' | 'm' | '+') if !plan => return self.edit(Field::Time),
             Char('d') if !plan => return self.edit(Field::Due),
-            Char('e') if plan => {
-                let mut prompt = format!("/set {n} ");
-                if let Some(p) = &self.desk.plan
-                    && let Some(row) = p.rows.get(n - 1)
-                    && let Edit::Schedule { start, .. } = &row.edit
-                {
-                    let date = mcbtodo_domain::edit::parse_start(start, self.desk.zone)
-                        .map_or(self.desk.view.date, |t| t.date_naive());
-                    prompt.push_str(&format!("{date}T"));
-                }
-                return self.compose(prompt);
-            }
+            Char('e') if plan => return self.edit(Field::Plan(self.selected[PLAN])),
             Char('e') => return self.edit(Field::Rename),
-            Char(' ') if plan => return Action::Send(format!("/toggle {n}")),
+            Char(' ') if plan => return Action::control(DeskAction::Toggle(self.selected[PLAN])),
             Char('u') if !plan && key.kind == KeyEventKind::Press => {
                 if self.desk.can_undo() {
-                    return Action::send("/undo");
+                    return Action::control(DeskAction::Undo);
                 }
                 self.error = Some("此范围没有可撤回的单项操作。按 p 查看共享计划。".into());
             }
@@ -882,12 +947,12 @@ impl Ui {
                         .as_ref()
                         .is_some_and(|p| p.status == PlanStatus::Applied) =>
             {
-                return Action::send("/review");
+                return Action::control(DeskAction::Review);
             }
-            Enter if plan => return Action::send("/review"),
-            Enter if self.lane < PLAN => return Action::send("/why"),
-            Char('z') => return Action::send("/new"),
-            Char('r') => return Action::send(""),
+            Enter if plan => return Action::control(DeskAction::Review),
+            Enter if self.lane < PLAN => return Action::control(DeskAction::Why),
+            Char('z') => return Action::control(DeskAction::NewPlan),
+            Char('r') => return Action::Send(Submission::Reconnect),
             Char('[' | ']') if !self.desk.plans.is_empty() => {
                 let plans = &self.desk.plans;
                 let pos = plans.iter().position(|summary| {
@@ -900,7 +965,7 @@ impl Ui {
                         (i + plans.len() - 1) % plans.len()
                     }
                 });
-                return Action::Send(format!("/plan {}", target + 1));
+                return Action::control(DeskAction::PlanAt(target));
             }
             Char('?') => {
                 self.help = true;
@@ -963,6 +1028,7 @@ enum Field {
     Rename,
     Due,
     Time,
+    Plan(usize),
 }
 
 struct Composer {
@@ -978,16 +1044,19 @@ struct Composer {
 }
 
 impl Composer {
-    fn send(&self) -> Action {
+    fn send(&self, desk: &Desk) -> Result<Action> {
         let value = self.text.trim();
-        Action::Send(match self.field {
-            None => self.text.clone(),
-            Some(Field::Add) => format!("/add {value}"),
-            Some(Field::Rename) => format!("/quick edit {value}"),
-            Some(Field::Due) if value == "-" => "/quick clear".into(),
-            Some(Field::Due) => format!("/quick due {value}"),
-            Some(Field::Time) => format!("/quick time {value}"),
-        })
+        Ok(Action::control(match self.field {
+            None => return Ok(Action::text(&self.text)),
+            Some(Field::Add) => DeskAction::Add(value.into()),
+            Some(Field::Rename) => DeskAction::Rename(value.into()),
+            Some(Field::Due) if value == "-" => DeskAction::Due(None),
+            Some(Field::Due) => DeskAction::Due(Some(value.parse()?)),
+            Some(Field::Time) => DeskAction::schedule(value)?,
+            Some(Field::Plan(row)) => {
+                DeskAction::plan_row(desk.plan.as_ref().context("没有这份计划")?, row, value)?
+            }
+        }))
     }
 
     fn contextual(&self) -> bool {

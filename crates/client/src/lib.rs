@@ -36,12 +36,20 @@ pub mod daemon_client;
 pub mod desk;
 #[cfg(all(unix, feature = "host"))]
 pub mod host;
+#[cfg(all(unix, feature = "interactive"))]
+mod interactive;
+#[cfg(feature = "markdown-local")]
+pub mod markdown_local;
 #[cfg(feature = "interactive")]
 pub mod model;
+#[cfg(feature = "interactive")]
+pub mod preferences;
 #[cfg(feature = "markdown-local")]
 pub mod proposal;
 #[cfg(feature = "markdown-local")]
 pub mod saved_views;
+#[cfg(all(unix, feature = "interactive"))]
+pub mod workspace;
 
 #[cfg(any(feature = "interactive", feature = "markdown"))]
 use chrono::NaiveDate;

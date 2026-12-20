@@ -31,8 +31,8 @@ use chrono::{DateTime, FixedOffset, NaiveDate, Utc};
 use chrono_tz::Tz;
 use clap::{CommandFactory, FromArgMatches, Parser, Subcommand};
 use icalendar::{Calendar as IcalCalendar, Component, Event as IcalEvent, EventLike, Todo};
-use mcbtodo_application::{
-    CalendarItem, VaultCommands, VaultQueries,
+use mcbtodo_client::markdown_local::{
+    CalendarItem, LocalMarkdown,
     work_query::{self, QueryContext, QueryResult},
 };
 use mcbtodo_client::{
@@ -43,9 +43,7 @@ use mcbtodo_domain::{
     time::{DateSpan, Deadline},
 };
 use mcbtodo_platform::{AppConfig, WorkspacePaths};
-use mcbtodo_protocol::{Request, Response};
 use mcbtodo_tui as tui;
-use mcbtodo_vault::Vault;
 
 #[derive(Parser)]
 #[command(version, about = "Local calendar and task workspace")]
@@ -426,8 +424,8 @@ pub fn main() -> ExitCode {
         Err(error) => {
             eprintln!("{name}: {error:#}");
             if matches!(
-                error.downcast_ref::<mcbtodo_protocol::ProtocolError>(),
-                Some(mcbtodo_protocol::ProtocolError::OutcomeUnknown(_))
+                daemon_client::transport_failure(&error),
+                Some(daemon_client::TransportFailure::OutcomeUnknown(_))
             ) {
                 ExitCode::from(7)
             } else {
@@ -620,7 +618,7 @@ fn run(cli: Cli) -> Result<()> {
             let timezone = workspace_cli::timezone(&paths, cli.timezone)?;
             let start = date.unwrap_or_else(|| Utc::now().with_timezone(&timezone).date_naive());
             return daily::workspace::calendar(
-                workspace_cli::Client::new(&paths, root, daemon).in_scope(cli.work_scope),
+                workspace_cli::client(&paths, root, daemon, cli.work_scope)?,
                 timezone,
                 start,
                 through.unwrap_or(start),
@@ -749,7 +747,7 @@ fn run(cli: Cli) -> Result<()> {
                     if let Some(id) = unit {
                         let (root, zone) = location.resolve(&paths)?;
                         require_default_focus_vault(&paths, &root)?;
-                        let queries = VaultQueries::new(&root, zone);
+                        let queries = LocalMarkdown::new(&root, zone).queries();
                         ensure!(
                             queries.contains_work_unit(id)?,
                             "no work unit with ID {id} in the vault"
@@ -786,19 +784,12 @@ fn run(cli: Cli) -> Result<()> {
             mcp::serve(&root, timezone, &paths, allow_daily_writes)?;
         }
         Command::Notifications { before, reminders } => {
-            let request = if reminders {
-                Request::ListReminderNotifications { before }
+            if reminders {
+                let page = daemon_client::legacy::reminder_notifications(&paths, before)?;
+                serde_json::to_writer_pretty(io::stdout().lock(), &page)?;
             } else {
-                Request::ListNotifications { before }
-            };
-            match daemon_client::exchange(&paths, request)? {
-                Response::Notifications(page) if !reminders => {
-                    serde_json::to_writer_pretty(io::stdout().lock(), &page)?;
-                }
-                Response::ReminderNotifications(page) if reminders => {
-                    serde_json::to_writer_pretty(io::stdout().lock(), &page)?;
-                }
-                _ => bail!("unexpected response to notifications request"),
+                let page = daemon_client::legacy::notifications(&paths, before)?;
+                serde_json::to_writer_pretty(io::stdout().lock(), &page)?;
             }
             println!();
         }
@@ -819,7 +810,7 @@ fn run(cli: Cli) -> Result<()> {
         } => {
             let (root, timezone) = location.resolve(&paths)?;
             if vault_cli::requires_snapshot(&command) {
-                let vault = Vault::load(&root, timezone)?;
+                let vault = LocalMarkdown::new(&root, timezone).snapshot()?;
                 vault_cli::run(command, &root, &vault, &paths)?;
             } else {
                 vault_cli::run_without_snapshot(command, &root, timezone, &paths)?;
@@ -871,7 +862,8 @@ fn run(cli: Cli) -> Result<()> {
             let result = if daemon {
                 daemon_client::query_work_items(&paths, timezone, as_of, preset, query_json)?
             } else {
-                VaultQueries::new(root, timezone)
+                LocalMarkdown::new(&root, timezone)
+                    .queries()
                     .query_work_items(query, context)?
                     .into_result()?
             };
@@ -886,7 +878,7 @@ fn run(cli: Cli) -> Result<()> {
             let rows = if daemon {
                 daemon_client::outline(&paths, timezone)?
             } else {
-                VaultQueries::new(root, timezone).outline()?
+                LocalMarkdown::new(&root, timezone).queries().outline()?
             };
             for row in rows {
                 let blocked = if row.blocked { " [blocked]" } else { "" };
@@ -901,12 +893,14 @@ fn run(cli: Cli) -> Result<()> {
             let (root, timezone) = location.resolve(&paths)?;
             print!(
                 "{}",
-                VaultQueries::new(root, timezone).work_unit_graph_mermaid()?
+                LocalMarkdown::new(&root, timezone)
+                    .queries()
+                    .work_unit_graph_mermaid()?
             );
         }
         Command::Validate => {
             let (root, timezone) = location.resolve(&paths)?;
-            VaultQueries::new(root, timezone).validate()?;
+            LocalMarkdown::new(&root, timezone).queries().validate()?;
             println!("Vault is valid ({timezone})");
         }
         Command::Schedule { command } => {
@@ -962,8 +956,9 @@ fn run(cli: Cli) -> Result<()> {
                         "calendar import-ical writes directly to the selected Vault"
                     );
                     let imported = ical_import::parse_file(&input)?;
-                    let count =
-                        VaultCommands::new(&root, timezone).create_events_atomic(imported)?;
+                    let count = LocalMarkdown::new(&root, timezone)
+                        .commands()
+                        .create_events_atomic(imported)?;
                     println!("Imported {count} calendar events");
                 }
             }
@@ -993,11 +988,8 @@ struct VaultLocation {
 
 impl VaultLocation {
     fn resolve_tui(self, paths: &WorkspacePaths) -> Result<Option<(PathBuf, Tz, AppConfig)>> {
-        let snapshot = if self.root_override.is_some() {
-            paths.read_app_config_snapshot()?
-        } else {
-            paths.initialize_config_snapshot()?
-        };
+        let snapshot =
+            mcbtodo_client::preferences::terminal::app_config(paths, self.root_override.is_none())?;
         let config = match snapshot.preferences() {
             Some(config) => config,
             None => match tui::repair_config(paths, snapshot)? {
@@ -1067,7 +1059,9 @@ impl CalendarSource<'_> {
     fn read(self, window: DateSpan, timezone: Tz) -> Result<Vec<CalendarItem>> {
         match self {
             Self::Daemon(paths) => daemon_client::calendar(paths, window, timezone),
-            Self::Local(root) => VaultQueries::new(root, timezone).calendar(window),
+            Self::Local(root) => LocalMarkdown::new(root, timezone)
+                .queries()
+                .calendar(window),
         }
     }
 }

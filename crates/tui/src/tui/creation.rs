@@ -3,14 +3,14 @@ use std::path::Path;
 use chrono::{DateTime, NaiveDate};
 use chrono_tz::Tz;
 use crossterm::event::KeyCode;
-use mcbtodo_application::{ProjectPlan, VaultCommands};
+use mcbtodo_client::markdown_local::{LocalMarkdown, ProjectPlan};
+use mcbtodo_client::markdown_local::{Revision, WriteError};
 use mcbtodo_domain::{
     Availability, Id, Occurrence, Task, WorkItem, WorkItemPlacement,
     recurrence::ReminderSchedule,
     time::{DateSpan, Span, ZonedMoment},
 };
 use mcbtodo_platform::WorkspacePaths;
-use mcbtodo_vault::{Revision, WriteError};
 
 use mcbtodo_client::daemon_client::{self, WriteFailure, owns_vault};
 
@@ -326,7 +326,7 @@ impl State {
             }
             .map(|synced| publication_message(label, id, synced)),
             Ok(false) => {
-                let commands = VaultCommands::new(root, vault.timezone());
+                let commands = LocalMarkdown::new(root, vault.timezone()).commands();
                 let result = match capture.destination {
                     Some(destination) => commands.create_work_item_at(
                         WorkItem::new(id).with_placement(Some(destination.placement)),
@@ -387,7 +387,7 @@ impl State {
                 return;
             }
         };
-        let commands = VaultCommands::new(root, vault.timezone());
+        let commands = LocalMarkdown::new(root, vault.timezone()).commands();
         let saved = if use_daemon {
             match request.schedule {
                 Schedule::Project(span) => daemon_client::create_planned_project(
@@ -481,13 +481,15 @@ impl State {
         } else {
             local_publication(
                 "Reminder",
-                VaultCommands::new(root, vault.timezone()).create_reminder(
-                    id,
-                    target_id,
-                    ReminderSchedule::Once { at },
-                    request.title,
-                    String::new(),
-                ),
+                LocalMarkdown::new(root, vault.timezone())
+                    .commands()
+                    .create_reminder(
+                        id,
+                        target_id,
+                        ReminderSchedule::Once { at },
+                        request.title,
+                        String::new(),
+                    ),
             )
         };
         let saved = match saved {
@@ -536,16 +538,13 @@ impl State {
             daemon_client::create_time_block(paths, unit, block.revision, when)
                 .map(|synced| publication_message("Time block", unit, synced))
         } else if let Workspace::Local(local) = vault
-            && let Some(revision) = mcbtodo_application::document_revision_in_snapshot(local, unit)
-                .filter(|revision| revision.digest() == block.revision)
+            && let Some(revision) =
+                mcbtodo_client::markdown_local::document_revision_in_snapshot(local, unit)
+                    .filter(|revision| revision.digest() == block.revision)
         {
-            let result = VaultCommands::new(root, vault.timezone()).create_time_block(
-                unit,
-                when.start(),
-                when.end(),
-                Availability::Busy,
-                revision,
-            );
+            let result = LocalMarkdown::new(root, vault.timezone())
+                .commands()
+                .create_time_block(unit, when.start(), when.end(), Availability::Busy, revision);
             match result {
                 Err(WriteError::StaleRevision { .. } | WriteError::WorkUnitNotFound { .. }) => {
                     Err(WriteFailure::StaleRevision)
@@ -626,12 +625,14 @@ impl State {
             )
             .map(|synced| publication_message("Task", id, synced))
         } else if let ProjectRevision::Local(expected_revision) = expected_revision {
-            match VaultCommands::new(root, vault.timezone()).capture_task(
-                Task::new(id, project_id),
-                request.title,
-                String::new(),
-                expected_revision,
-            ) {
+            match LocalMarkdown::new(root, vault.timezone())
+                .commands()
+                .capture_task(
+                    Task::new(id, project_id),
+                    request.title,
+                    String::new(),
+                    expected_revision,
+                ) {
                 Ok(_) => Ok("Task saved".to_owned()),
                 Err(WriteError::StaleRevision { .. } | WriteError::ProjectNotFound { .. }) => {
                     Err(WriteFailure::StaleRevision)
@@ -687,7 +688,7 @@ fn publication_message(label: &str, id: Id, synced: bool) -> String {
 
 fn local_publication(
     label: &str,
-    result: Result<mcbtodo_vault::PersistedDocument, WriteError>,
+    result: Result<mcbtodo_client::markdown_local::PersistedDocument, WriteError>,
 ) -> Result<String, WriteFailure> {
     match result {
         Ok(_) => Ok(format!("{label} saved")),

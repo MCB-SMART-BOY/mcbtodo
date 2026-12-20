@@ -17,13 +17,7 @@ impl Desk {
     /// A concurrent commit can reach the inventory before the board poll.
     /// Return no inventory in that case. Never suppress a failed request.
     pub fn environment_if_current(&self) -> Result<Option<Environment>> {
-        let Reply::Environment(view) = self.call(Command::Environment {
-            timezone: self.zone.name().to_owned(),
-            date: self.view.date,
-        })?
-        else {
-            bail!("expected scope environment")
-        };
+        let view = self.sdk_session()?.inventory(self.zone, self.view.date)?;
         let shown = &self.view.cursor;
         if view.cursor.seq > shown.seq
             && view.cursor.root == shown.root
@@ -35,16 +29,14 @@ impl Desk {
             view.cursor == *shown && view.date == self.view.date,
             "工作区版本或日期不一致，请重新打开"
         );
-        Ok(Some(*view))
+        Ok(Some(view))
     }
 
     pub fn read_resource(&self, id: Id, revision: Id) -> Result<String> {
         if self.access.scope().is_some() {
             // A grant for scope notes is not authority to read arbitrary
             // resources or older revisions. Retain the shared byte budget.
-            let Reply::ScopeNotes(notes) = self.call(Command::ScopeNotes)? else {
-                bail!("expected scope notes")
-            };
+            let notes = self.scope_notes()?;
             return notes
                 .notes
                 .into_iter()
@@ -53,20 +45,7 @@ impl Desk {
                 .text
                 .context("文档超过范围笔记的读取上限");
         }
-        let Reply::Read(text) = request_as(
-            &self.socket,
-            &self.root,
-            Some(&self.view.cursor),
-            &self.access,
-            Command::Read {
-                id,
-                revision: Some(revision),
-            },
-        )?
-        else {
-            bail!("expected resource revision")
-        };
-        Ok(text)
+        self.sdk_session()?.owner_revision(id, revision)
     }
 
     pub fn manage(&mut self, actions: Vec<Action>) -> Result<()> {
@@ -90,14 +69,7 @@ impl Desk {
 
     pub(super) fn manage_edit(&mut self, base: Cursor, edit: Management) -> Result<()> {
         ensure!(base == self.view.cursor, "工作区已更新，请重新核对改动");
-        let Reply::Receipt(_) = self.call(Command::Manage {
-            request_id: new_id(),
-            base,
-            edit,
-        })?
-        else {
-            bail!("expected management receipt")
-        };
+        self.sdk_session()?.manage_edit(base, edit)?;
         self.cancel();
         self.refresh()
             .context("变更已保存，刷新失败，请重新打开工作区")?;

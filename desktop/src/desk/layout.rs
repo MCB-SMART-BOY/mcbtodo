@@ -1,15 +1,15 @@
 //! Window geometry is independent of business selection and navigation history.
 //! A narrow drawer never changes the user's regular-width layout.
 use super::*;
-use mcbtodo_client::model::WorkspacePaths;
+use mcbtodo_client::{model::WorkspacePaths, preferences::Preference};
 
 pub(super) const SPLIT: f32 = 780.;
 const REVIEW_SPLIT: f32 = 900.;
 const SIDEBAR: f32 = 1100.;
-const PREF: &str = "desktop-sidebar";
 
 pub(super) struct Panels {
     pub sidebar: bool,
+    sidebar_setting: Option<String>,
     pub drawer: bool,
     pub fold_form: bool,
     pub journal_work: Option<Id>,
@@ -18,12 +18,15 @@ pub(super) struct Panels {
 
 impl Default for Panels {
     fn default() -> Self {
-        let sidebar = WorkspacePaths::discover()
+        let sidebar_setting = WorkspacePaths::discover()
             .ok()
-            .and_then(|p| p.read_state_file(&p.state_dir().join(PREF)).ok())
+            .and_then(|p| Preference::Sidebar.read(&p).ok().flatten());
+        let sidebar = sidebar_setting
+            .as_deref()
             .is_none_or(|s| s.trim() != "hidden");
         Self {
             sidebar,
+            sidebar_setting,
             drawer: false,
             fold_form: false,
             journal_work: None,
@@ -37,12 +40,19 @@ impl Panels {
             self.drawer = !self.drawer;
             return Ok(());
         }
+        let paths = WorkspacePaths::discover()?;
+        let value = if self.sidebar { "hidden" } else { "shown" };
+        if let Err(err) = Preference::Sidebar.save(&paths, self.sidebar_setting.as_deref(), value) {
+            self.sidebar_setting = Preference::Sidebar.read(&paths)?;
+            self.sidebar = self
+                .sidebar_setting
+                .as_deref()
+                .is_none_or(|s| s.trim() != "hidden");
+            return Err(err);
+        }
+        self.sidebar_setting = Some(value.to_owned());
         self.sidebar = !self.sidebar;
-        let p = WorkspacePaths::discover()?;
-        p.write_state_file(
-            &p.state_dir().join(PREF),
-            if self.sidebar { b"shown" } else { b"hidden" },
-        )
+        Ok(())
     }
 }
 

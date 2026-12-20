@@ -3,7 +3,7 @@
 use anyhow::{Result, anyhow, ensure};
 use chrono::{DateTime, Utc};
 use crossterm::event::KeyCode;
-use mcbtodo_application::work_query::Preset;
+use mcbtodo_client::markdown_local::work_query::Preset;
 use mcbtodo_client::saved_views::{self, Catalog};
 use mcbtodo_platform::{ConfigConflict, WorkspacePaths};
 

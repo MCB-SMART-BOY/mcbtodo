@@ -2,11 +2,11 @@
 
 use std::path::Path;
 
-use mcbtodo_application::VaultCommands;
 use mcbtodo_client::daemon_client::{self, WriteFailure};
+use mcbtodo_client::markdown_local::LocalMarkdown;
+use mcbtodo_client::markdown_local::{PersistedDocument, WriteError};
 use mcbtodo_domain::{Id, WorkItemPatch, WorkItemStatus};
 use mcbtodo_platform::WorkspacePaths;
-use mcbtodo_vault::{PersistedDocument, WriteError};
 
 use super::{
     Overlay, State, Workspace,
@@ -38,7 +38,7 @@ impl Mutation {
                 }
             },
             Workspace::Local(local) => {
-                let commands = VaultCommands::new(root, local.timezone());
+                let commands = LocalMarkdown::new(root, local.timezone()).commands();
                 local_result(match self {
                     Self::Patch(patch) => commands.patch_work_item(id, revision, patch, true),
                     Self::Status(status) => {

@@ -163,7 +163,7 @@ impl Workbench {
             return panel;
         }
         let panel = inspector_panel(
-            if self.form.as_ref().is_some_and(|f| f.command == "/add") {
+            if self.form.as_ref().is_some_and(|f| f.kind == FormKind::Add) {
                 "新建工作"
             } else {
                 "工作项"
@@ -179,9 +179,9 @@ impl Workbench {
                 .px_5()
                 .pb_5()
                 .gap_3();
-            if form.command != "/add"
-                && form.command != "/slots"
-                && form.command != "/quick edit"
+            if form.kind != FormKind::Add
+                && form.kind != FormKind::Slots
+                && form.kind != FormKind::Rename
                 && let Some(r) = self
                     .shown
                     .view
@@ -199,7 +199,7 @@ impl Workbench {
                             .child(r.item.title.clone()),
                     );
             }
-            if form.command == "/slots" {
+            if form.kind == FormKind::Slots {
                 for (n, id) in form.slots.iter().enumerate() {
                     if let Some(r) = self.shown.view.rows.iter().find(|r| r.item.id == *id) {
                         editor = editor.child(
@@ -212,9 +212,13 @@ impl Workbench {
                 }
             }
             editor = editor.child(self.edit_form(form, width, cx));
-            let remove = self.selected().and_then(|r| match form.command.as_str() {
-                "/quick time" if r.item.block.is_some() => Some(("取消排期", "/quick unschedule")),
-                "/quick due" if r.item.due.is_some() => Some(("清除截止日期", "/quick clear")),
+            let remove = self.selected().and_then(|r| match form.kind {
+                FormKind::Schedule if r.item.block.is_some() => {
+                    Some(("取消排期", DeskAction::Unschedule))
+                }
+                FormKind::Due if r.item.due.is_some() => {
+                    Some(("清除截止日期", DeskAction::Due(None)))
+                }
                 _ => None,
             });
             if let Some((label, cmd)) = remove {
@@ -236,7 +240,7 @@ impl Workbench {
                                 return;
                             }
                             app.cancel_form(w, cx);
-                            app.submit(cmd.into(), Source::Button, w, cx);
+                            app.submit(Source::Button(cmd.clone()), w, cx);
                         })),
                 );
             }

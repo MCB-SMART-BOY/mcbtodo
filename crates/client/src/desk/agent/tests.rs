@@ -7,6 +7,37 @@ use mcbtodo_platform::WorkspacePaths;
 use std::fs;
 
 #[test]
+fn an_active_reply_stays_cancellable_across_chat_change_attempts() -> Result<()> {
+    use crate::desk::DeskAction;
+
+    let home = tempfile::tempdir()?;
+    let (mut desk, _) = configured_desk(&home)?;
+    desk.send("第一段")?;
+    let first = desk.conversation_id();
+    desk.execute_recorded(DeskAction::NewChat("第二段".into()))?;
+    let active = desk.conversation_id();
+    desk.send_ephemeral("/help")?;
+    let turn = desk.start_turn()?;
+    *desk.stream.lock().unwrap() = desk.messages.last().cloned();
+    assert!(desk.streaming().is_some());
+    let mut stale = desk.clone();
+    stale.scope = Id::new_v4();
+    assert!(stale.streaming().is_none());
+    assert!(desk.execute_recorded(DeskAction::Switch(first)).is_err());
+    assert!(desk.send("/chat-new 新对话").is_err());
+    assert!(desk.send("/chat-title 新标题").is_err());
+    assert_eq!(desk.conversation_id(), active);
+    assert_eq!(desk.conversations().len(), 2);
+    assert!(desk.cancel_agent());
+    assert!(desk.streaming().is_none());
+    assert!(desk.send("/switch 2").is_err());
+    drop(turn);
+    desk.execute_recorded(DeskAction::Switch(first))?;
+    assert_eq!(desk.conversation_id(), first);
+    Ok(())
+}
+
+#[test]
 fn output_is_data_and_cannot_supply_authority_or_choose_targets() {
     let text = Response::decode(br#"{"message":"/confirm"}"#, false).unwrap();
     assert_eq!(text.message, "/confirm");
@@ -95,22 +126,34 @@ fn local_only_until_explicit_selection_and_profile_changes_invalidate_dispatch()
     assert!(!desk.confirm);
     #[cfg(all(target_os = "linux", feature = "native-agent"))]
     {
-        let _turn = desk.turn.start()?;
+        let _turn = desk.start_turn()?;
         assert!(desk.select_agent("local").is_err());
         assert_eq!(desk.agent_name(), "helper");
         desk.turn.ask("read", "file")?;
         let request = desk.agent_approval().unwrap();
+        let mut stale = desk.clone();
+        stale.scope = Id::new_v4();
+        assert!(stale.agent_approval().is_none());
+        assert!(!stale.answer_agent(request.id, true));
+        assert!(!stale.cancel_agent());
         let window = desk.independent_view();
         assert_eq!(window.agent_name(), "local");
         assert!(!window.agent_running() && window.agent_approval().is_none());
         assert!(!window.answer_agent(request.id, true) && !window.cancel_agent());
         assert!(desk.answer_agent(request.id, false));
     }
+    assert_eq!(desk.payload("hello", false)?, b"{\"prompt\":\"hello\"}\n");
+    assert!(desk.payload("hello", true).is_err());
+    // A typed plain prompt never grants access to the selected work.
     assert_eq!(
-        desk.payload("hello")?,
-        (b"{\"prompt\":\"hello\"}\n".to_vec(), false)
+        desk.payload("--focus hello", false)?,
+        b"{\"prompt\":\"--focus hello\"}\n"
     );
-    assert!(desk.payload("--focus hello").is_err());
+    assert!(
+        desk.select_agent_choice(AgentSelection::Select("helper --local".into()))
+            .is_err()
+    );
+    assert_eq!(desk.agent_name(), "helper");
     fs::write(&config, "[agents.helper]\nprogram='/changed'")?;
     assert!(
         desk.send("/ask hello")

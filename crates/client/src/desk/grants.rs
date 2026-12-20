@@ -1,8 +1,8 @@
 //! One observed grant set, reviewed and committed against the same cursor.
 //! Local agent preferences are never an input to this shared authority.
-use super::{Command, Desk, Id, Reply, Right};
+use super::{Desk, Id, Right};
+use crate::{GrantId, GrantOutcome, UserId};
 use anyhow::{Result, bail, ensure};
-use mcbtodo_domain::workspace::access::Admin;
 pub use mcbtodo_domain::workspace::access::ScopeAccess;
 use std::collections::BTreeSet;
 
@@ -14,16 +14,10 @@ pub enum GrantEdit {
 
 impl Desk {
     pub fn scope_access(&self) -> Result<ScopeAccess> {
-        let Reply::ScopeAccess(snapshot) = self.call(Command::Admin(Admin::ScopeAccess))? else {
-            bail!("未取得工作区授权");
-        };
-        ensure!(
-            snapshot.scope == self.scope
-                && snapshot.cursor.root == self.view.cursor.root
-                && snapshot.cursor.epoch == self.view.cursor.epoch,
-            "当前范围已变化，请重新打开"
-        );
-        Ok(*snapshot)
+        let session = self.sdk_session()?;
+        let snapshot = session.fetch_scope_access()?;
+        session.decode_scope_access(snapshot.clone())?;
+        Ok(snapshot)
     }
 
     pub fn update_scope_access(&self, observed: &ScopeAccess, edit: GrantEdit) -> Result<()> {
@@ -31,7 +25,9 @@ impl Desk {
             self.is_owner() && observed.scope == self.scope,
             "需要本范围的所有者确认"
         );
-        let operation = match edit {
+        let session = self.sdk_session()?;
+        let snapshot = session.decode_scope_access(observed.clone())?;
+        let review = match edit {
             GrantEdit::Give { user, rights } => {
                 ensure!(
                     observed.users.iter().any(|u| !u.owner && u.id == user),
@@ -44,24 +40,22 @@ impl Desk {
                         && rights.is_subset(&g.rights)),
                     "已有直接授权覆盖这些权限"
                 );
-                Admin::Grant {
-                    user,
-                    rights,
-                    via: None,
-                }
+                session.review_grant(
+                    &snapshot,
+                    UserId(user),
+                    rights.into_iter().map(crate::Right::from_domain),
+                    None,
+                )?
             }
             GrantEdit::Revoke(id) => {
                 ensure!(observed.grants.iter().any(|g| g.id == id), "授权已失效");
-                Admin::Revoke { id }
+                session.review_revoke(&snapshot, GrantId(id))?
             }
         };
-        let Reply::Grant(_) = self.call(Command::AdminAt {
-            base: observed.cursor.clone(),
-            operation,
-        })?
-        else {
-            bail!("未收到授权回执，请刷新后核实");
-        };
-        Ok(())
+        match session.confirm_grant(&review) {
+            GrantOutcome::Acknowledged(_) => Ok(()),
+            GrantOutcome::NotSent(err) | GrantOutcome::Rejected(err) => Err(err.into()),
+            GrantOutcome::OutcomeUnknown(_) => bail!("未收到授权回执，请刷新后核实"),
+        }
     }
 }

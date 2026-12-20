@@ -31,7 +31,7 @@
 
 ## 理解当前实现
 
-使用 Rust 客户端接入运行中的单根工作区，见 [SDK 入门、写入结果与迁移](client-sdk.md) 和 [独立消费示例](../examples/sdk-daily/src/main.rs)。
+使用 Rust 客户端接入运行中的单根工作区，见 [SDK 入门、写入结果与迁移](client-sdk.md) 和 [独立消费示例](../examples/sdk-daily/src/main.rs)。各端的调用边界与兼容入口见 [SDK 操作对照表](sdk-consumers.md)。
 
 | 从一个问题出发 | 追踪路径 |
 | --- | --- |

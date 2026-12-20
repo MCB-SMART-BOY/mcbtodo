@@ -32,7 +32,6 @@ mcbtodo-application = { workspace = true, default-features = false }
 mcbtodo-client = { workspace = true, features = ["host", "interactive", "native-agent", "markdown-local"] }
 mcbtodo-domain.workspace = true
 mcbtodo-platform.workspace = true
-mcbtodo-protocol.workspace = true
 mcbtodo-workflow.workspace = true
 chrono-tz.workspace = true
 icalendar = { workspace = true, features = ["parser"] }
@@ -53,6 +52,9 @@ mcbtodo-execution.workspace = true
 [target.'cfg(unix)'.dependencies]
 mcbtodo-storage-sqlite.workspace = true
 rustix = { workspace = true, features = ["fs", "process"] }
+
+[dev-dependencies]
+mcbtodo-protocol.workspace = true
 
 [target.'cfg(unix)'.dev-dependencies]
 mcbtodo-ports.workspace = true

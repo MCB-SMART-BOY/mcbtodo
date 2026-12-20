@@ -341,6 +341,17 @@ impl Client {
             capabilities,
         })
     }
+    #[cfg(all(unix, feature = "interactive"))]
+    pub(crate) fn root_path(&self) -> &Path {
+        &self.endpoint.root
+    }
+
+    #[cfg(all(unix, feature = "interactive"))]
+    pub(crate) fn with_input(mut self, input: &str) -> Self {
+        self.access = self.access.with_input(input);
+        self
+    }
+
     pub fn capabilities(&self) -> &Capabilities {
         &self.capabilities
     }

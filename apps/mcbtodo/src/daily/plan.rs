@@ -3,6 +3,7 @@ use super::{Failure, Format, JsonReceipt, clean, edit::client_error, headline, r
 use crate::planning::{self, Caller};
 use chrono::NaiveDate;
 use clap::{Args, Subcommand};
+use mcbtodo_client::daemon_client::{ErrorCode, MAX_REQUEST_BYTES};
 use mcbtodo_client::{calendar_format, daemon_client, parse_day};
 use mcbtodo_domain::{
     Edit, Id,
@@ -11,7 +12,6 @@ use mcbtodo_domain::{
     },
 };
 use mcbtodo_platform::WorkspacePaths;
-use mcbtodo_protocol::{ErrorCode, wire::MAX_FRAME_BYTES};
 use serde::Serialize;
 use std::{
     collections::HashSet,
@@ -130,9 +130,9 @@ fn read_edits() -> Result<Vec<Edit>, Failure> {
     let mut data = Vec::new();
     io::stdin()
         .lock()
-        .take(u64::from(MAX_FRAME_BYTES) + 1)
+        .take(u64::from(MAX_REQUEST_BYTES) + 1)
         .read_to_end(&mut data)?;
-    if data.len() > MAX_FRAME_BYTES as usize {
+    if data.len() > MAX_REQUEST_BYTES as usize {
         return Err(invalid("Plan input exceeds 64 KiB."));
     }
     let raw = serde_json::from_slice(&data)

@@ -5,12 +5,13 @@ use crate::workspace_cli::{Client, delivery_error, timezone};
 use anyhow::{Context, Result, bail, ensure};
 use chrono::NaiveDate;
 use chrono_tz::Tz;
+use mcbtodo_client::workspace::Submission;
 use mcbtodo_domain::{
     Id,
     edit::{parse_block, parse_start},
     workspace::{
         Action as Change, Cursor, Request, TimeBlock, WorkItem,
-        service::{Command, Query, Reply, Row, View},
+        service::{Query, Row, View},
     },
 };
 use mcbtodo_platform::WorkspacePaths;
@@ -46,7 +47,7 @@ pub(crate) fn execute(
         prepare,
         preview: false,
         confirm: None,
-        client: Client::new(paths, root, false).in_scope(scope),
+        client: crate::workspace_cli::client(paths, root, false, scope)?,
         zone: timezone(paths, zone)?,
     };
     let (query, date, options) = match action {
@@ -134,7 +135,7 @@ impl Session {
     // ID-only requests need the cursor, never the full objects. Apply
     // validates existence and prerequisites under the same commit decision.
     fn ids(&mut self, targets: Vec<String>, revision: Option<&str>) -> Result<(Cursor, Vec<Id>)> {
-        if self.client.scope.is_none()
+        if self.client.scope().is_none()
             && let Ok(ids) = targets
                 .iter()
                 .map(|s| s.parse())
@@ -152,18 +153,7 @@ impl Session {
         targets: Vec<String>,
         revision: Option<&str>,
     ) -> Result<(Cursor, Vec<WorkItem>)> {
-        let count = targets.len();
-        let (base, items) = if targets.is_empty() {
-            (self.client.head()?, vec![])
-        } else {
-            let Reply::Resolved { cursor, items } =
-                self.client.call(Command::Resolve { targets })?
-            else {
-                bail!("expected resolved work")
-            };
-            ensure!(items.len() == count, "incomplete work selection");
-            (cursor, items)
-        };
+        let (base, items) = self.client.resolve(targets)?;
         ensure!(
             revision.is_none_or(|s| s.eq_ignore_ascii_case(&base.digest)),
             "workspace changed. Check cursor.digest in show --json"
@@ -172,16 +162,8 @@ impl Session {
     }
 
     fn view(&mut self, query: Query, date: Option<NaiveDate>, limit: Option<u16>) -> Result<View> {
-        let Reply::View(view) = self.client.call(Command::Query {
-            query,
-            date,
-            timezone: self.zone.to_string(),
-            limit: limit.map(usize::from),
-        })?
-        else {
-            bail!("expected workspace view")
-        };
-        Ok(view)
+        self.client
+            .query(self.zone, query, date, limit.map(usize::from))
     }
 
     fn targets(
@@ -320,10 +302,10 @@ impl Session {
         }
         let receipt = match self
             .client
-            .submit(request, Some((self.zone, self.preview, self.confirm)))?
+            .daily(request, self.zone, self.preview, self.confirm)?
         {
-            Reply::Receipt(receipt) => receipt,
-            Reply::Review(review) => {
+            Submission::Receipt(receipt) => *receipt,
+            Submission::Review(review) => {
                 if format.json {
                     json(out, &review)?;
                 } else if !format.ids {
@@ -351,7 +333,6 @@ impl Session {
                 );
                 return Ok(());
             }
-            _ => bail!("expected receipt or review"),
         };
         let key = receipt.request_id;
         let deliver = || -> Result<()> {
@@ -467,7 +448,7 @@ impl Session {
                     .map(|s| s.parse::<Id>())
                     .transpose()
                     .context("expected --to SCOPE_UUID")?
-                    .unwrap_or(self.client.scope.unwrap_or(base.root));
+                    .unwrap_or(self.client.scope().unwrap_or(base.root));
                 let id = Id::new_v4();
                 let action = Change::Add {
                     id,
@@ -497,7 +478,7 @@ impl Session {
                         let id = Id::new_v4();
                         let add = Change::Add {
                             id,
-                            home: self.client.scope.unwrap_or(base.root),
+                            home: self.client.scope().unwrap_or(base.root),
                             title,
                             requires: vec![],
                         };

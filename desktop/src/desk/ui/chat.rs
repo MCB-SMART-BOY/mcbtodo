@@ -233,7 +233,7 @@ impl Workbench {
     pub(in crate::desk) fn new_conversation(&mut self, w: &mut Window, cx: &mut Context<Self>) {
         if self.page == Page::Chat && !self.sending {
             self.dismiss_chat_controls(w, cx);
-            self.submit("/chat-new".into(), Source::Button, w, cx);
+            self.submit(Source::Button(DeskAction::NewChat(String::new())), w, cx);
             self.input.update(cx, |s, cx| s.focus(w, cx));
         }
     }
@@ -271,7 +271,11 @@ impl Workbench {
             return;
         }
         self.dismiss_chat_controls(window, cx);
-        self.submit(format!("/chat-title {text}"), Source::Button, window, cx);
+        self.submit(
+            Source::Button(DeskAction::ChatTitle(text.to_string())),
+            window,
+            cx,
+        );
     }
 
     fn conversation_title(&self, name: &str, compact: bool, cx: &mut Context<Self>) -> Div {
@@ -423,7 +427,7 @@ impl Workbench {
                         }
                     } else {
                         app.dismiss_chat_controls(w, cx);
-                        app.submit(format!("/switch {id}"), Source::Button, w, cx);
+                        app.submit(Source::Button(DeskAction::Switch(id)), w, cx);
                         app.input.update(cx, |s, cx| s.focus(w, cx));
                     }
                 }));
@@ -474,7 +478,7 @@ impl Workbench {
                             .child(icon(Icon::Right, colors().muted))
                             .on_click(cx.listener(|app, _, w, cx| {
                                 app.dismiss_chat_controls(w, cx);
-                                app.submit("/whoami".into(), Source::Button, w, cx)
+                                app.submit(Source::Button(DeskAction::Whoami), w, cx)
                             })),
                     ),
             )
@@ -552,7 +556,7 @@ impl Workbench {
                             .text_color(rgb(colors().sky))
                             .on_click(cx.listener(|app, _, w, cx| {
                                 app.dismiss_chat_controls(w, cx);
-                                app.submit("/why".into(), Source::Button, w, cx)
+                                app.submit(Source::Button(DeskAction::Why), w, cx)
                             })),
                     )
                     .child(
@@ -655,7 +659,7 @@ impl Workbench {
                     .child("开始草拟")
                     .on_click(cx.listener(|app, _, w, cx| {
                         app.dismiss_chat_controls(w, cx);
-                        app.submit("/new".into(), Source::Button, w, cx)
+                        app.submit(Source::Button(DeskAction::NewPlan), w, cx)
                     })),
             );
         }
@@ -760,7 +764,7 @@ impl Workbench {
                                 && !app.shown.confirm
                                 && app.input.read(cx).value().is_empty()
                             {
-                                app.submit("/cancel".into(), Source::Button, w, cx);
+                                app.submit(Source::Button(DeskAction::Cancel), w, cx);
                             }
                         })),
                 ),
@@ -1100,9 +1104,9 @@ impl Workbench {
             if local && !desk.drafting() {
                 let mut choices = row().justify_center().flex_wrap();
                 for (label, cmd, glyph) in [
-                    ("当日安排", "/today", Icon::Calendar),
-                    ("下一步", "/next", Icon::List),
-                    ("范围说明", "/notes", Icon::Scope),
+                    ("当日安排", DeskAction::Today, Icon::Calendar),
+                    ("下一步", DeskAction::Next, Icon::List),
+                    ("范围说明", DeskAction::Notes, Icon::Scope),
                 ] {
                     choices = choices.child(
                         control(label)
@@ -1110,7 +1114,7 @@ impl Workbench {
                             .child(icon(glyph, colors().muted))
                             .child(label)
                             .on_click(cx.listener(move |app, _, w, cx| {
-                                app.submit(cmd.into(), Source::Button, w, cx)
+                                app.submit(Source::Button(cmd.clone()), w, cx)
                             })),
                     );
                 }

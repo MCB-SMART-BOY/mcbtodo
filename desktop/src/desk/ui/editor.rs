@@ -100,12 +100,12 @@ fn alternatives(
 
 impl Workbench {
     fn time_options(&self, form: &Form, cx: &mut Context<Self>) -> Option<Div> {
-        if !form.schedule || form.context != DraftContext::new(&self.shown) {
+        if !form.kind.schedule() || form.context != DraftContext::new(&self.shown) {
             return None;
         }
-        let work = match form.command.as_str() {
-            "/quick time" => form.context.focus?,
-            "/set 1" => {
+        let work = match form.kind {
+            FormKind::Schedule => form.context.focus?,
+            FormKind::SetSchedule(0) => {
                 let [line] = self.shown.plan.as_ref()?.rows.as_slice() else {
                     return None;
                 };
@@ -165,12 +165,12 @@ impl Workbench {
         }
         let Some(form) = &mut self.form else { return };
         self.error = None;
-        if form.due
+        if form.kind.due()
             && let Choice::Date(day) = choice
         {
             self.field
                 .update(cx, |s, cx| s.set_value(day.to_string(), w, cx));
-        } else if form.schedule {
+        } else if form.kind.schedule() {
             let Some(block) = adjusted(
                 form.day,
                 self.field.read(cx).value().trim(),
@@ -200,7 +200,7 @@ impl Workbench {
     fn date_choices(&self, form: &Form, cx: &mut Context<Self>) -> Div {
         let text = self.field.read(cx).value();
         let zone = self.shown.zone;
-        let day = if form.schedule {
+        let day = if form.kind.schedule() {
             parse_start(&clock_on(form.day, text.trim()), zone)
                 .ok()
                 .map(|t| t.date_naive())
@@ -302,8 +302,8 @@ impl Workbench {
     }
 
     pub(super) fn edit_form(&self, form: &Form, width: f32, cx: &mut Context<Self>) -> Div {
-        let add = form.command == "/add";
-        let quick = form.schedule || form.due;
+        let add = form.kind == FormKind::Add;
+        let quick = form.kind.schedule() || form.kind.due();
         let entry = |state: &Entity<InputState>, label: String, i| {
             div().flex_1().min_w_0().child(
                 Input::new(state)
@@ -317,7 +317,7 @@ impl Workbench {
         };
         let mut panel = column().flex_none().gap_3();
         let wide = width >= 520.;
-        if !quick && !add && form.command != "/quick edit" {
+        if !quick && !add && form.kind != FormKind::Rename {
             panel = panel.p_3().bg(rgb(colors().card)).rounded_lg();
         }
         let mut heading = row().child(
@@ -328,17 +328,17 @@ impl Workbench {
             })
             .text_size(px(15.)),
         );
-        if form.schedule {
+        if form.kind.schedule() {
             heading = heading.child(caption(self.shown.zone.to_string()).truncate());
         }
         panel = panel.child(heading);
         if quick {
             panel = panel.child(self.date_choices(form, cx));
         }
-        if form.command == "/slots" {
+        if form.kind == FormKind::Slots {
             panel = panel.child(caption("给第一项安排时间，其余工作按选择顺序等长排列。"));
         }
-        let inputs = if form.schedule && !wide {
+        let inputs = if form.kind.schedule() && !wide {
             column()
                 .gap_1()
                 .flex_none()
@@ -352,7 +352,7 @@ impl Workbench {
                         .child(caption("结束"))
                         .child(entry(&self.end, "结束".into(), 1)),
                 )
-        } else if form.schedule {
+        } else if form.kind.schedule() {
             row()
                 .child(caption("开始"))
                 .child(entry(&self.field, "开始".into(), 0))
@@ -372,9 +372,9 @@ impl Workbench {
                     "save-edit",
                     if add {
                         "创建"
-                    } else if form.command.starts_with("/set") {
+                    } else if form.kind.plan_row().is_some() {
                         "保存草案"
-                    } else if form.command == "/slots" || alternatives.is_some() {
+                    } else if form.kind == FormKind::Slots || alternatives.is_some() {
                         "预览"
                     } else {
                         "保存"
@@ -386,7 +386,7 @@ impl Workbench {
             return panel.child(inputs.child(buttons));
         }
         panel = panel.child(inputs);
-        if quick && form.schedule {
+        if quick && form.kind.schedule() {
             panel = panel.child(self.clock_choices(form, cx));
         }
         panel

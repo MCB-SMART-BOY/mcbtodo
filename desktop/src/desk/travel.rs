@@ -135,7 +135,7 @@ impl Location {
         }
         if dismiss && next.confirm {
             let messages = std::mem::take(&mut next.messages);
-            next.send_ephemeral("/cancel")?;
+            next.execute(DeskAction::Cancel)?;
             next.messages = messages;
         }
         // Changing the last active thread updates device-local state. Resolve
@@ -143,7 +143,7 @@ impl Location {
         if let Some(id) = self.conversation
             && id != next.conversation_id()
         {
-            next.send(&format!("/switch {id}"))?;
+            next.execute_recorded(DeskAction::Switch(id))?;
         }
         *desk = next;
         Ok(true)
@@ -306,7 +306,7 @@ impl Workbench {
             cx.notify();
             return;
         }
-        self.submit("浏览".into(), Source::Travel(back, Box::new(target)), w, cx);
+        self.submit(Source::Travel(back, Box::new(target)), w, cx);
     }
 
     pub(super) fn arrive(

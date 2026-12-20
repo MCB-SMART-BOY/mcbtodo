@@ -1,7 +1,7 @@
 //! Multi-pane Task & Project Workspace (`View::Tasks`).
 //!
 //! Backed strictly by the shared V1 WorkItem query / Saved Views contract
-//! (`mcbtodo_application::work_query` and `mcbtodo_client::saved_views`) plus
+//! (`mcbtodo_client::markdown_local::work_query` and `mcbtodo_client::saved_views`) plus
 //! non-blocking Project metadata from `Workspace::cached_outline`.
 //!
 //! Each pane (List, Tree, Board, Inspector) retains its own stable UUID
@@ -19,7 +19,7 @@ use std::{
 use anyhow::Result;
 use chrono::DateTime;
 use crossterm::event::KeyCode;
-use mcbtodo_application::{
+use mcbtodo_client::markdown_local::{
     OutlineItem,
     work_query::{GroupKey, Preset, QueryResult, QueryRow},
 };

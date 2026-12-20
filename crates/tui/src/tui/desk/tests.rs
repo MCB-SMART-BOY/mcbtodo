@@ -119,7 +119,10 @@ fn board_edits_only_submit_the_selected_field_and_do_not_invoke_chat() {
     let mut ui = board();
     key(&mut ui, Char('a'));
     ui.handle(Event::Paste("/done".into()));
-    assert_eq!(key(&mut ui, Enter), Action::send("/add /done"));
+    assert_eq!(
+        key(&mut ui, Enter),
+        Action::control(DeskAction::Add("/done".into()))
+    );
     key(&mut ui, Esc);
     key(&mut ui, Char('e'));
     assert!(ui.composer.as_ref().unwrap().replace);
@@ -127,23 +130,32 @@ fn board_edits_only_submit_the_selected_field_and_do_not_invoke_chat() {
     ui.handle(Event::Paste("初稿".into()));
     assert_eq!(
         key(&mut ui, Enter),
-        Action::send("/quick edit 整理资料初稿")
+        Action::control(DeskAction::Rename("整理资料初稿".into()))
     );
     key(&mut ui, Esc);
     key(&mut ui, Char('d'));
     key(&mut ui, Char('-'));
-    assert_eq!(key(&mut ui, Enter), Action::send("/quick clear"));
+    assert_eq!(key(&mut ui, Enter), Action::control(DeskAction::Due(None)));
     key(&mut ui, Esc);
     let mut x = KeyEvent::new(Char('x'), KeyModifiers::CONTROL);
     assert_eq!(ui.handle(Event::Key(x)), Action::Draw);
     x.kind = KeyEventKind::Repeat;
     x.modifiers = KeyModifiers::NONE;
     assert_eq!(ui.handle(Event::Key(x)), Action::Draw);
-    assert_eq!(key(&mut ui, Char('x')), Action::send("/done"));
+    assert_eq!(key(&mut ui, Char('x')), Action::control(DeskAction::Done));
     assert_eq!(key(&mut ui, Char('u')), Action::Draw);
-    assert_eq!(key(&mut ui, PageUp), Action::send("/day 2026-12-18"));
-    assert_eq!(key(&mut ui, PageDown), Action::send("/day 2026-12-20"));
-    assert_eq!(key(&mut ui, Char('g')), Action::send("/day today"));
+    assert_eq!(
+        key(&mut ui, PageUp),
+        Action::control(DeskAction::Day(Some("2026-12-18".parse().unwrap())))
+    );
+    assert_eq!(
+        key(&mut ui, PageDown),
+        Action::control(DeskAction::Day(Some("2026-12-20".parse().unwrap())))
+    );
+    assert_eq!(
+        key(&mut ui, Char('g')),
+        Action::control(DeskAction::Day(None))
+    );
 }
 
 #[test]
@@ -161,7 +173,13 @@ fn moving_prefills_only_times_that_round_trip_on_the_visible_day() {
     key(&mut ui, Char('m'));
     assert_eq!(ui.composer.as_ref().unwrap().text, "09:00 10:00");
     ui.handle(Event::Paste("11:00 12:00".into()));
-    assert_eq!(key(&mut ui, Enter), Action::send("/quick time 11:00 12:00"));
+    assert_eq!(
+        key(&mut ui, Enter),
+        Action::control(DeskAction::Schedule {
+            start: "11:00".into(),
+            end: "12:00".into()
+        })
+    );
     key(&mut ui, Esc);
     std::sync::Arc::make_mut(&mut ui.desk.view).rows[0]
         .item
@@ -192,13 +210,22 @@ fn compact_workbench_shows_carryover_and_rejects_a_day_change_during_scheduling(
     key(&mut ui, F(4));
     assert!(screen(&ui, 36, 13).contains("n 取消安排"));
     key(&mut ui, Esc);
-    assert_eq!(key(&mut ui, Char('n')), Action::send("/quick unschedule"));
+    assert_eq!(
+        key(&mut ui, Char('n')),
+        Action::control(DeskAction::Unschedule)
+    );
     key(&mut ui, Char('m'));
     assert!(ui.composer.as_ref().unwrap().text.is_empty());
     ui.handle(Event::Paste("10:00".into()));
     key(&mut ui, Tab);
     ui.handle(Event::Paste("11:00".into()));
-    assert_eq!(key(&mut ui, Enter), Action::send("/quick time 10:00 11:00"));
+    assert_eq!(
+        key(&mut ui, Enter),
+        Action::control(DeskAction::Schedule {
+            start: "10:00".into(),
+            end: "11:00".into()
+        })
+    );
     let mut desk = ui.desk.clone();
     std::sync::Arc::make_mut(&mut desk.view).date = "2026-12-20".parse().unwrap();
     ui.receive(Update {
@@ -228,16 +255,19 @@ fn offline_board_preserves_unsubmitted_input_and_never_replays_it() {
     ui.handle(Event::Paste("周报".into()));
     assert_eq!(key(&mut ui, Enter), Action::Draw);
     assert!(screen(&ui, 40, 10).contains("F5 重连"));
-    assert_eq!(key(&mut ui, F(5)), Action::send(""));
+    assert_eq!(key(&mut ui, F(5)), Action::Send(Submission::Reconnect));
     ui.receive(Update {
         feedback: None,
         version: 2,
         desk: ui.desk.clone(),
-        reply: Some(String::new()),
+        reply: Some(Submission::Reconnect),
         error: None,
     });
     assert!(screen(&ui, 34, 9).contains("周报"));
-    assert_eq!(key(&mut ui, Enter), Action::send("/add 周报"));
+    assert_eq!(
+        key(&mut ui, Enter),
+        Action::control(DeskAction::Add("周报".into()))
+    );
 }
 
 #[test]
@@ -263,7 +293,10 @@ fn refresh_keeps_work_identity_and_does_not_send_a_stale_edit() {
     assert_eq!(ui.lane, 1);
     assert_eq!(key(&mut ui, Enter), Action::Draw);
     assert!(screen(&ui, 96, 26).contains("请核对目标"));
-    assert_eq!(key(&mut ui, Enter), Action::send("/quick edit 整理报告"));
+    assert_eq!(
+        key(&mut ui, Enter),
+        Action::control(DeskAction::Rename("整理报告".into()))
+    );
 }
 
 #[test]
@@ -330,17 +363,57 @@ fn external_changes_never_retarget_a_work_or_plan_edit() {
 }
 
 #[test]
+fn draft_form_treats_slash_titles_as_data_and_keeps_the_schedule_day() {
+    let mut ui = board();
+    key(&mut ui, Char('p'));
+    let item = ui.desk.view.rows[0].item.id.to_string();
+    ui.desk.plan.as_mut().unwrap().rows[0].edit = Edit::Rename {
+        target: item.clone(),
+        revision: None,
+        title: "旧标题".into(),
+    };
+    key(&mut ui, Char('e'));
+    ui.handle(Event::Paste("/confirm".into()));
+    assert_eq!(
+        key(&mut ui, Enter),
+        Action::control(DeskAction::Set {
+            row: 0,
+            value: "/confirm".into()
+        })
+    );
+    key(&mut ui, Esc);
+    ui.desk.plan.as_mut().unwrap().rows[0].edit = Edit::Schedule {
+        target: item,
+        revision: None,
+        start: "2026-12-21T09:00".into(),
+        end: "10:00".into(),
+        replace: None,
+        preview: false,
+    };
+    key(&mut ui, Char('e'));
+    ui.handle(Event::Paste("14:00 15:00".into()));
+    assert_eq!(
+        key(&mut ui, Enter),
+        Action::control(DeskAction::SetSchedule {
+            row: 0,
+            start: "2026-12-21T14:00".into(),
+            end: "15:00".into(),
+        })
+    );
+}
+
+#[test]
 fn old_ui_generation_cannot_confirm_an_intervening_preview() {
     let desk = board().desk;
     let (send, input) = mpsc::channel();
     let (output, receive) = mpsc::channel();
     let worker = std::thread::spawn(move || serve(desk, input, output));
-    for body in ["/review", "/confirm"] {
+    for body in [DeskAction::Review, DeskAction::Confirm] {
         send.send(Request {
             version: 0,
             transcript: true,
             focus: None,
-            body: body.into(),
+            body: Submission::Control(body),
         })
         .unwrap();
     }
@@ -406,28 +479,40 @@ fn keyboard_review_only_confirms_after_preparing_the_selected_rows() {
     }
     key(&mut ui, Char('p'));
     key(&mut ui, Down);
-    assert_eq!(key(&mut ui, Char(' ')), Action::send("/toggle 2"));
+    assert_eq!(
+        key(&mut ui, Char(' ')),
+        Action::control(DeskAction::Toggle(1))
+    );
     key(&mut ui, Char('e'));
     ui.handle(Event::Paste("2026-12-21".into()));
-    assert_eq!(key(&mut ui, Enter), Action::send("/set 2 2026-12-21"));
+    assert_eq!(
+        key(&mut ui, Enter),
+        Action::control(DeskAction::SetDue {
+            row: 1,
+            date: Some("2026-12-21".parse().unwrap())
+        })
+    );
     key(&mut ui, Esc);
     assert_eq!(key(&mut ui, Char('y')), Action::Draw);
-    assert_eq!(key(&mut ui, Enter), Action::send("/review"));
+    assert_eq!(key(&mut ui, Enter), Action::control(DeskAction::Review));
     let mut desk = ui.desk.clone();
     desk.confirm = true;
     ui.receive(Update {
         feedback: None,
         version: 1,
         desk,
-        reply: Some("/review".into()),
+        reply: Some(Submission::Control(DeskAction::Review)),
         error: None,
     });
     let preview = screen(&ui, 90, 19);
     assert!(preview.contains("提交 1 项") && preview.contains("整理资料"));
     assert!(!preview.contains("提交报告"));
-    assert_eq!(key(&mut ui, Esc), Action::send("/cancel"));
+    assert_eq!(key(&mut ui, Esc), Action::control(DeskAction::Cancel));
     assert_eq!(key(&mut ui, Enter), Action::Draw);
-    assert_eq!(key(&mut ui, Char('y')), Action::send("/confirm"));
+    assert_eq!(
+        key(&mut ui, Char('y')),
+        Action::control(DeskAction::Confirm)
+    );
     ui.desk.plan.as_mut().unwrap().status = PlanStatus::Applied;
     let undo = screen(&ui, 90, 19);
     assert!(
@@ -456,13 +541,13 @@ fn resize_keeps_a_unicode_composer_and_paste_cannot_trigger_commands() {
     assert!(screen(&ui, 24, 5).contains("晚些递交"));
     assert_eq!(
         key(&mut ui, Enter),
-        Action::send("晚些递交，还要处理几份文件。下一步")
+        Action::text("晚些递交，还要处理几份文件。下一步")
     );
     ui.receive(Update {
         feedback: None,
         version: 1,
         desk: ui.desk.clone(),
-        reply: Some("输入".into()),
+        reply: Some(Submission::Text("输入".into())),
         error: Some("断开".into()),
     });
     let display = screen(&ui, 112, 30);
@@ -490,14 +575,14 @@ fn conversation_is_a_separate_page_with_a_retained_draft_and_plan_navigation() {
     assert!(!screen(&ui, 90, 24).contains("尚未发送"));
     control(&mut ui, 'l');
     assert!(screen(&ui, 90, 24).contains("尚未发送"));
-    assert_eq!(key(&mut ui, Enter), Action::send("尚未发送"));
+    assert_eq!(key(&mut ui, Enter), Action::text("尚未发送"));
     let mut desk = ui.desk.clone();
     desk.send("尚未发送").unwrap();
     ui.receive(Update {
         feedback: None,
         version: 1,
         desk,
-        reply: Some("尚未发送".into()),
+        reply: Some(Submission::Text("尚未发送".into())),
         error: None,
     });
     assert!(ui.chat && ui.composer.as_ref().unwrap().text.is_empty());
@@ -508,17 +593,17 @@ fn conversation_is_a_separate_page_with_a_retained_draft_and_plan_navigation() {
     assert_eq!(screen(&ui, 60, 11), tail);
     control(&mut ui, 'p');
     assert!(!ui.chat && ui.lane == PLAN);
-    assert_eq!(key(&mut ui, Enter), Action::send("/review"));
+    assert_eq!(key(&mut ui, Enter), Action::control(DeskAction::Review));
     key(&mut ui, Char('c'));
     ui.handle(Event::Paste("/review".into()));
-    assert_eq!(key(&mut ui, Enter), Action::send("/review"));
+    assert_eq!(key(&mut ui, Enter), Action::text("/review"));
     let mut desk = ui.desk.clone();
     desk.send("/review").unwrap();
     ui.receive(Update {
         feedback: None,
         version: 2,
         desk,
-        reply: Some("/review".into()),
+        reply: Some(Submission::Text("/review".into())),
         error: None,
     });
     assert!(!ui.chat && ui.desk.confirm);
@@ -554,8 +639,10 @@ fn switching_scope_in_the_picker_preserves_separate_unsent_drafts() {
     let picker = screen(&ui, 93, 16);
     assert!(picker.contains("选择范围") && picker.contains("会议") && picker.contains("未发送"));
     assert!(!picker.contains(&child.to_string()));
-    let cmd = format!("/scope {child}");
-    assert_eq!(key(&mut ui, Enter), Action::send(&cmd));
+    assert_eq!(
+        key(&mut ui, Enter),
+        Action::control(DeskAction::Scope(child))
+    );
     let mut child_view = ui.desk.clone();
     child_view.scope = child;
     child_view.messages.clear();
@@ -566,7 +653,7 @@ fn switching_scope_in_the_picker_preserves_separate_unsent_drafts() {
         feedback: None,
         version: 1,
         desk: child_view,
-        reply: Some(cmd),
+        reply: Some(Submission::Control(DeskAction::Scope(child))),
         error: None,
     });
     let separate = screen(&ui, 93, 16);
@@ -581,13 +668,16 @@ fn switching_scope_in_the_picker_preserves_separate_unsent_drafts() {
     key(&mut ui, Esc);
     key(&mut ui, Char('s'));
     key(&mut ui, Home);
-    assert_eq!(key(&mut ui, Enter), Action::send(&format!("/scope {root}")));
+    assert_eq!(
+        key(&mut ui, Enter),
+        Action::control(DeskAction::Scope(root))
+    );
     root_view.scope = root;
     ui.receive(Update {
         feedback: None,
         version: 2,
         desk: root_view,
-        reply: Some(format!("/scope {root}")),
+        reply: Some(Submission::Control(DeskAction::Scope(root))),
         error: None,
     });
     let restored = screen(&ui, 93, 16);
@@ -610,16 +700,21 @@ fn selecting_an_input_never_sends_the_question_or_hides_a_changed_target() {
     key(&mut ui, Esc);
     assert_eq!(ui.composer.as_ref().unwrap().text, question);
     key(&mut ui, F(2));
-    assert_eq!(key(&mut ui, Enter), Action::send("/agent local"));
+    assert_eq!(
+        key(&mut ui, Enter),
+        Action::control(DeskAction::Agent(AgentSelection::Select("local".into())))
+    );
     let mut desk = ui.desk.clone();
     ui.receive(Update {
         feedback: None,
         version: 1,
         desk: desk.clone(),
-        reply: Some("/agent local".into()),
+        reply: Some(Submission::Control(DeskAction::Agent(
+            AgentSelection::Select("local".into()),
+        ))),
         error: None,
     });
-    assert_eq!(key(&mut ui, Enter), Action::send(question));
+    assert_eq!(key(&mut ui, Enter), Action::text(question));
     key(&mut ui, F(2));
     let view = std::sync::Arc::make_mut(&mut desk.view);
     view.cursor.seq += 1;
@@ -628,7 +723,9 @@ fn selecting_an_input_never_sends_the_question_or_hides_a_changed_target() {
         feedback: None,
         version: 2,
         desk,
-        reply: Some("/agent local".into()),
+        reply: Some(Submission::Control(DeskAction::Agent(
+            AgentSelection::Select("local".into()),
+        ))),
         error: None,
     });
     assert_eq!(key(&mut ui, Enter), Action::Draw);
@@ -716,10 +813,10 @@ fn recovering_an_interrupted_prompt_requires_explicit_send_and_preserves_new_inp
     let recall = Event::Key(KeyEvent::new(Char('r'), KeyModifiers::CONTROL));
     assert!(screen(&ui, 60, 15).contains("Ctrl+R 取回问题"));
     assert_eq!(ui.handle(recall.clone()), Action::Draw);
-    assert_eq!(key(&mut ui, Enter), Action::send("/ask 核对计划"));
+    assert_eq!(key(&mut ui, Enter), Action::text("/ask 核对计划"));
     ui.compose("另一个问题");
     assert_eq!(ui.handle(recall), Action::Draw);
-    assert_eq!(key(&mut ui, Enter), Action::send("另一个问题"));
+    assert_eq!(key(&mut ui, Enter), Action::text("另一个问题"));
 }
 
 #[test]
@@ -773,7 +870,7 @@ fn new_conversation_does_not_move_an_unsent_draft() {
     let first = ui.desk.conversation_id();
     assert_eq!(
         ui.handle(Event::Key(KeyEvent::new(Char('n'), KeyModifiers::CONTROL))),
-        Action::send("/chat-new")
+        Action::control(DeskAction::NewChat(String::new()))
     );
     let mut desk = ui.desk.clone();
     for (i, body) in ["/chat-new".to_owned(), format!("/switch {first}")]
@@ -785,7 +882,7 @@ fn new_conversation_does_not_move_an_unsent_draft() {
             feedback: None,
             version: i as u64 + 1,
             desk: desk.clone(),
-            reply: Some(body),
+            reply: Some(Submission::Text(body)),
             error: None,
         });
         assert!(ui.chat);

@@ -303,7 +303,7 @@ impl Workbench {
                 } else {
                     "安排时间"
                 },
-                "/quick time",
+                FormKind::Schedule,
                 &FormValue::schedule(&self.shown, Some(block)),
                 window,
                 cx,

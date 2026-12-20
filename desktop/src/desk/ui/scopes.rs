@@ -163,7 +163,7 @@ impl Workbench {
         }
         self.remember();
         self.scope_picker = false;
-        self.submit("主页".into(), Source::Home, w, cx);
+        self.submit(Source::Home, w, cx);
     }
     pub(in crate::desk) fn open_room_tab(
         &mut self,
