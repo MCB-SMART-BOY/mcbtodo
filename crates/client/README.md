@@ -6,6 +6,8 @@ creates a workspace, opens SQLite, launches an agent or retries a write.
 Run calls on a background thread in an interactive application.
 
 Use mcbtodo-client 0.7.3 with the matching 0.7.3 service (workspace IPC v3).
+If you already use SDK 0.8.1, keep core 0.7.2. SDK 0.8.0 requires core 0.7.1.
+Both SDKs check the exact service version before connecting.
 The 0.6.0 release uses IPC v2 and does not provide this API.
 
 ## Install

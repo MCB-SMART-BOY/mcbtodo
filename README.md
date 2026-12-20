@@ -8,7 +8,7 @@
 
 **0.7.3 统一了任务依赖图的创建和重建规则。** 从 0.7.0 至 0.7.2 升级无需转换工作区。接入多个投影副本时，按库身份、种类和业务 UUID 匹配任务。两个副本可能把相同内部编号分给不同任务。见[操作对照和升级说明](docs/release-0.7.3.md)与 [Meros 集成](docs/meros-integration.md)。
 
-**使用 SDK 0.8.0 的客户端请保留核心 0.7.1。** 这个 SDK 要求服务精确匹配 0.7.1。升级前核对客户端要求的核心版本，见[版本配对表](docs/release-0.7.3.md#版本配对)。
+**使用 SDK 0.8.1 的桌面客户端请保留核心 0.7.2，使用 SDK 0.8.0 时请保留核心 0.7.1。** 这两个版本都会核对完整的核心版本号。升级前核对客户端要求的核心版本，见[版本配对表](docs/release-0.7.3.md#版本配对)。
 
 在 Linux 上，`mcbtodo` 运行终端命令，`mcbtodo serve` 启动后台服务，[`mcbtodo-desktop`](https://github.com/MCB-SMART-BOY/mcbtodo-desktop) 打开独立桌面。本次发布提供核心程序和 SDK。需要桌面和核心一起安装时，可选择[配套的 0.7.0 组合包](https://github.com/MCB-SMART-BOY/mcbtodo/releases/tag/v0.7.0)。升级时请先停止旧服务，成套更新核心、桌面和 SDK 消费程序。
 
@@ -93,7 +93,7 @@ mcbtodo done "$draft" --ids | mcbtodo show --stdin
 
 [Download 0.7.3](https://github.com/MCB-SMART-BOY/mcbtodo/releases/tag/v0.7.3) for x86_64 or AArch64. Check the matching `.sha256` file before extracting. This release reuses the same declarations for live dependency graphs and rebuilt projections. Workspaces from 0.7.0 through 0.7.2 need no data conversion. For the desktop and core together, use the [0.7.0 suite](https://github.com/MCB-SMART-BOY/mcbtodo/releases/tag/v0.7.0). The [desktop project](https://github.com/MCB-SMART-BOY/mcbtodo-desktop) builds and releases the client independently against the published [Rust SDK](https://crates.io/crates/mcbtodo-client). For independently versioned Arch packages, check the [AUR recipes](distro/aur/README.md). A [Nix recipe](distro/nix/README.md) builds the Linux core from the tagged release archive. The macOS and Windows downloads provide an offline CLI and a sample Markdown workspace.
 
-Clients built against SDK 0.8.0 require core 0.7.1. Check this before replacing a running service.
+SDK 0.8.1 requires core 0.7.2. SDK 0.8.0 requires core 0.7.1. Check this before replacing a running service.
 
 To install just the Linux core, run `cargo install --locked --version '=0.7.3' mcbtodo`. Run `mcbtodo tui` to review the proposed workspace location before creating it. Rust applications can use the [client SDK](crates/client/README.md).
 

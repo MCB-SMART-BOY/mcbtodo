@@ -4,7 +4,7 @@
 
 [0.7.3 核心和 SDK](https://github.com/MCB-SMART-BOY/mcbtodo/releases/tag/v0.7.3) · [0.7.0 组合包](https://github.com/MCB-SMART-BOY/mcbtodo/releases/tag/v0.7.0) · [独立桌面发行](https://github.com/MCB-SMART-BOY/mcbtodo-desktop/releases) · [版本检查、升级与回退](../docs/release-0.7.3.md) · [English quick start](../README.md#english-quick-start)
 
-**客户端使用 SDK 0.8.0 时请继续搭配核心 0.7.1。** 该版本会核对完整的核心版本号。见[版本配对](../docs/release-0.7.3.md#版本配对)。
+**SDK 0.8.1 要求核心 0.7.2，SDK 0.8.0 要求核心 0.7.1。** 两个版本都会核对完整的核心版本号。见[版本配对](../docs/release-0.7.3.md#版本配对)。
 
 在仓库根目录运行 `cargo build --locked --release -p mcbtodo --bin mcbtodo`，或用 `cargo install --locked --version '=0.7.3' mcbtodo` 从 crates.io 安装核心。Linux 的 CLI、TUI、MCP、后台服务和按需启动的 Worker 共享同一份 `mcbtodo`。用 `mcbtodo serve` 启动前台服务。对固定路径的用户安装，可用 `mcbtodo service install` 生成 systemd 用户单元。单元名仍为 `mcbtodo-daemon.service`。升级前先停止旧服务，检查并保留自定义单元，核对[用户服务与终端路径](../deploy/systemd/README.md)。
 
@@ -102,7 +102,7 @@ cargo xtask suite-dist --core-dir target/dist --desktop-dir /tmp/desktop-dist --
 
 ### v0.7.3
 
-[发行说明](../docs/release-0.7.3.md)介绍外部任务图的严格检查、事务回滚和工作区升级。核心源码归档名为 `mcbtodo-0.7.3-source.tar.gz`，对应 [0.7.3 核心](https://crates.io/crates/mcbtodo/0.7.3)和 [0.7.3 SDK](https://crates.io/crates/mcbtodo-client/0.7.3)。独立发布的 SDK 0.8.0 采用另外的 Rust 接口。
+[发行说明](../docs/release-0.7.3.md)介绍任务身份、投影重建和工作区升级。核心源码归档名为 `mcbtodo-0.7.3-source.tar.gz`，对应 [0.7.3 核心](https://crates.io/crates/mcbtodo/0.7.3)和 [0.7.3 SDK](https://crates.io/crates/mcbtodo-client/0.7.3)。独立发布的 SDK 0.8.0 采用另外的 Rust 接口。
 
 ### v0.7.1
 
