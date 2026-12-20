@@ -26,7 +26,7 @@ use std::{
     process::ExitCode,
 };
 
-use anyhow::{Context, Result, bail, ensure};
+use anyhow::{Context, Result, ensure};
 use chrono::{DateTime, FixedOffset, NaiveDate, Utc};
 use chrono_tz::Tz;
 use clap::{CommandFactory, FromArgMatches, Parser, Subcommand};
@@ -612,7 +612,7 @@ fn run(cli: Cli) -> Result<()> {
                 export,
             } = command
             else {
-                bail!(
+                anyhow::bail!(
                     "this command is unavailable for a SQLite workspace. Use workbench or workspace status"
                 )
             };

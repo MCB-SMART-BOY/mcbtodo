@@ -7,7 +7,7 @@
 ## Workflow 的隔离要求
 
 - 在多用户 Nix 环境中以普通用户运行，需要内核允许用户命名空间。配方在构建时固定 Bubblewrap、非交互 Bash、Nushell 和 glibc 加载器的具体 store 路径。修改运行时的 PATH 或环境变量不会改变它们。
-- 构建阶段检查 Bash、Nushell 和核心的 ELF 解释器，由对应的加载器解析最终依赖，按库名和规范路径写入 `$out/share/mcbtodo/sandbox-libraries`。Worker 启动时重新解析本次使用的程序，只读挂载清单中与本次依赖匹配的文件到 `/runtime`。来宾的 `/nix/store` 仅含加载器文件及其父目录。脚本中的 `/usr/bin/bash` 和 `/usr/bin/nu` 是来宾路径。
+- 构建阶段检查 Bash、Nushell 和核心的 ELF 解释器，由对应的加载器解析最终依赖，按库名和规范路径写入 `$out/share/mcbtodo/sandbox-libraries`。Worker 启动时重新解析本次使用的程序，只读挂载清单中与本次依赖匹配的文件到 `/runtime`。沙箱内的 `/nix/store` 仅含加载器文件及其父目录。脚本中的 `/usr/bin/bash` 和 `/usr/bin/nu` 均指向沙箱内的对应程序。
 - store 中被使用的文件及各级目录必须属于 root，禁止组和其他用户写入。仅 `/nix/store` 目录本身允许组可写且带 sticky 位。未映射的文件属主、清单不符或命名空间不可用都会阻止执行。不要把个人可写目录映射为系统 store。
 - Codex 工作流中继只从本次安装的核心镜像启动。独立插件和 Codex 仍需受保护的安装路径与自包含的可执行文件。SDK 原生 Agent 会话单独要求 `/usr` 下的系统安装及 `/usr/bin/bwrap`。Nix 终端包不提供这些外部客户端或桌面程序。
 

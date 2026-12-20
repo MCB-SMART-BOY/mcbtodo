@@ -149,7 +149,7 @@ fn linux_tasks_report_unsupported_before_creating_outputs() {
             &["smoke-systemd"],
             "smoke-systemd requires a Linux user manager",
         ),
-        (&["package"], "packaging requires Linux"),
+        (&["linux-dist", "--check"], "unrecognized subcommand"),
         (
             &["workflow-example"],
             "the sandbox workflow example requires Linux",
