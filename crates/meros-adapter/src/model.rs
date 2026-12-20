@@ -3,7 +3,7 @@
 //! Payloads carry raw validated contract attributes and contain no Meros
 //! `ObjectId`s. Business UUIDs live in the adapter's external identity map.
 
-use meros::{Links, MerosError, Objects, RoleTarget, StoreWrite};
+use meros::{Links, MerosError, Model, Objects, RoleTarget, StoreWrite};
 
 pub const KIND_PROJECT: &str = "mcbtodo.project/v1";
 pub const KIND_TASK: &str = "mcbtodo.task/v1";
@@ -34,13 +34,16 @@ pub const TYPE_KEYS: [&str; 6] = [
     KIND_INBOX_ENTRY,
 ];
 
-pub const SCHEMA_KEYS: [&str; 5] = [
-    SCHEMA_REF_PROJECT,
-    SCHEMA_REF_PARENT_TASK,
-    SCHEMA_REF_DEPENDS_ON,
-    SCHEMA_REF_TEMPLATE,
-    SCHEMA_REF_TARGET,
-];
+pub const SCHEMA_KEYS: [&str; 5] = {
+    let [project, parent, dependency, template, target] = RefRel::ALL;
+    [
+        project.schema_key(),
+        parent.schema_key(),
+        dependency.schema_key(),
+        template.schema_key(),
+        target.schema_key(),
+    ]
+};
 
 /// One of the six projection v1 entity kinds.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
@@ -89,15 +92,28 @@ pub enum RefRel {
 }
 
 impl RefRel {
-    pub fn from_contract(rel: &str) -> Option<Self> {
-        match rel {
-            "project" => Some(Self::Project),
-            "parent_task" => Some(Self::ParentTask),
-            "depends_on" => Some(Self::DependsOn),
-            "template" => Some(Self::Template),
-            "target" => Some(Self::Target),
-            _ => None,
+    pub(crate) const ALL: [Self; 5] = [
+        Self::Project,
+        Self::ParentTask,
+        Self::DependsOn,
+        Self::Template,
+        Self::Target,
+    ];
+
+    fn roles(self) -> (RoleTarget, RoleTarget) {
+        match self {
+            Self::Project => (RoleTarget::Any, PROJECTS.role()),
+            Self::ParentTask => (WORK_UNITS.role(), TASKS.role()),
+            Self::DependsOn => (WORK_UNITS.role(), WORK_UNITS.role()),
+            Self::Template => (TASKS.role(), TASKS.role()),
+            Self::Target => (REMINDERS.role(), RoleTarget::Any),
         }
+    }
+
+    pub fn from_contract(rel: &str) -> Option<Self> {
+        Self::ALL
+            .into_iter()
+            .find(|candidate| candidate.as_str() == rel)
     }
 
     pub fn as_str(self) -> &'static str {
@@ -156,39 +172,31 @@ pub struct InboxEntryPayload {
     pub attributes: serde_json::Value,
 }
 
-/// Register the six adapter payload types and five relation schemas.
-///
-/// `project` and `target` use `RoleTarget::Any` for the source/target because
-/// `RoleTarget` cannot express a union of allowed data types. The projection
-/// contract validator checks the exact source/target kind pair.
-pub fn register_adapter<S: StoreWrite>(store: &mut S) -> Result<(), MerosError> {
-    PROJECTS.register(store)?;
-    TASKS.register(store)?;
-    WORK_UNITS.register(store)?;
-    CALENDAR_EVENTS.register(store)?;
-    REMINDERS.register(store)?;
-    INBOX_ENTRIES.register(store)?;
-
-    for (relation, source, target) in [
-        (RefRel::Project, RoleTarget::Any, PROJECTS.role()),
-        (RefRel::ParentTask, WORK_UNITS.role(), TASKS.role()),
-        (RefRel::DependsOn, WORK_UNITS.role(), WORK_UNITS.role()),
-        (RefRel::Template, TASKS.role(), TASKS.role()),
-        (RefRel::Target, REMINDERS.role(), RoleTarget::Any),
-    ] {
-        relation.links().register_roles(store, source, target)?;
+/// Use the same declarations for disposable graphs and bound generations.
+/// For the two union roles the projection validator narrows RoleTarget::Any.
+pub(crate) fn adapter_model<S: StoreWrite>() -> Model<S> {
+    let mut model = Model::new()
+        .objects(PROJECTS)
+        .objects(TASKS)
+        .objects(WORK_UNITS)
+        .objects(CALENDAR_EVENTS)
+        .objects(REMINDERS)
+        .objects(INBOX_ENTRIES);
+    for relation in RefRel::ALL {
+        let (source, target) = relation.roles();
+        model = model.links(relation.links(), source, target);
     }
-    Ok(())
+    model
+}
+
+/// Register the six adapter payload types and five relation schemas.
+pub fn register_adapter<S: StoreWrite>(store: &mut S) -> Result<(), MerosError> {
+    adapter_model().register(store)
 }
 
 /// Map one stored relation schema key back to its contract relation.
 pub fn rel_from_schema(schema_key: &str) -> Option<RefRel> {
-    match schema_key {
-        SCHEMA_REF_PROJECT => Some(RefRel::Project),
-        SCHEMA_REF_PARENT_TASK => Some(RefRel::ParentTask),
-        SCHEMA_REF_DEPENDS_ON => Some(RefRel::DependsOn),
-        SCHEMA_REF_TEMPLATE => Some(RefRel::Template),
-        SCHEMA_REF_TARGET => Some(RefRel::Target),
-        _ => None,
-    }
+    RefRel::ALL
+        .into_iter()
+        .find(|rel| rel.schema_key() == schema_key)
 }

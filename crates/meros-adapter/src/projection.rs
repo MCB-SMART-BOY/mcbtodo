@@ -14,7 +14,7 @@ use crate::{
     identity::{DirectoryEntry, ExternalKey, ExternalRef, Tombstone},
     model::{
         self, CalendarEventPayload, EntityKind, InboxEntryPayload, ProjectPayload, RefRel,
-        ReminderPayload, SCHEMA_KEYS, TaskPayload, WorkUnitPayload,
+        ReminderPayload, TaskPayload, WorkUnitPayload,
     },
     snapshot::{
         Manifest, Snapshot, SnapshotDigests, SnapshotRecord, SnapshotRef, ValidatedSnapshot,
@@ -63,8 +63,7 @@ impl ProjectionIndex {
     }
 
     fn stage_snapshot(snapshot: &Snapshot) -> Result<Self> {
-        let mut store = Store::new();
-        model::register_adapter(&mut store)?;
+        let mut store = model::adapter_model().store()?;
         let (directory, reverse, relation_count) =
             meros::commit(&mut store, |tx| stage_records(tx, &snapshot.records, None))?.value;
         Ok(Self {
@@ -112,8 +111,7 @@ fn references(
     source: ObjectId,
 ) -> Result<Vec<(RefRel, EntityKind, String)>> {
     let mut refs = Vec::new();
-    for schema in SCHEMA_KEYS {
-        let rel = model::rel_from_schema(schema).expect("registered adapter schema");
+    for rel in RefRel::ALL {
         for (_, target) in rel.links().targets(store, source)? {
             let (kind, id) = reverse.get(&target).ok_or(MerosError::NotFound(target))?;
             refs.push((rel, *kind, id.clone()));
@@ -344,8 +342,7 @@ impl ProjectionConsumer {
         })?;
 
         // Staging stays local until commit; no published state changes early.
-        let mut store = BoundStore::new(store_id.clone());
-        model::register_adapter(&mut store)?;
+        let mut store = model::adapter_model().bound(store_id.clone())?;
         let inject_failure = options
             .inject_failure_after_inserts
             .map(|limit| (generation, limit));

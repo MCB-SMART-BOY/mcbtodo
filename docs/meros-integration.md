@@ -54,17 +54,31 @@ mcbtodo 把 **可重建的 WorkUnit 依赖图** 交给 Meros。用户编辑的 M
 | 新快照字段或种类 | 先改[交换契约](contracts/mcbtodo-projection-v1.md)，同步导出、拒绝路径与[固定向量](../crates/meros-adapter/tests/snapshot_vectors.rs) |
 | 线程分区、排队、结果交付 | 参阅 [Runtime](meros-runtime.md)。业务排序、合并条件、过期版本处理由应用和 Daemon 决定 |
 
-## Meros 0.4.2 的对象与关系
+## Meros 0.4.3 的模型与业务身份
 
-[适配器](../crates/meros-adapter/Cargo.toml)使用 crates.io 的 `meros 0.4.2`，启用 `runtime`，Store 和编号来自同一份 `libmeros 0.1.0`。[领域层](../crates/domain/Cargo.toml)直接使用 `meros-dag 0.1.1`，关闭 `meros-graph` 后仍能独立校验 DAG。无需安装额外服务、转换 Markdown 或重写投影文件。
+[适配器](../crates/meros-adapter/Cargo.toml)使用 crates.io 的 `meros 0.4.3`，启用 `runtime`，Store 和编号来自同一份 `libmeros 0.1.0`。[领域层](../crates/domain/Cargo.toml)直接使用 `meros-dag 0.1.1`，关闭 `meros-graph` 后仍能独立校验 DAG。无需安装额外服务、转换 Markdown 或重写投影文件。
 
-[适配器模型](../crates/meros-adapter/src/model.rs)用 `Objects<T>` 声明六类对象。以 `WORK_UNITS` 为例，同一份声明负责注册 `WorkUnitPayload`、限定 `depends_on` 的两个角色和读取工作状态。五种引用用 `RefRel::links()` 描述。任务和工作单元都可以指向项目，`project` 的来源使用 `RoleTarget::Any`，目标仍限于项目。哪些来源可以引用项目由[投影契约](contracts/mcbtodo-projection-v1.md)校验。
+[适配器模型](../crates/meros-adapter/src/model.rs)把六类对象和五种引用声明在同一个 `adapter_model()` 中。实时图、单次快照和候选检查用 `.store()?` 创建普通 Store。投影消费者用 `.bound(store_id)?` 创建带代次标识的 Store。已有调用方仍可通过 `register_adapter` 向自己的 Store 注册同一组声明。
+
+以 `WORK_UNITS` 为例，同一份 `Objects<T>` 负责注册 `WorkUnitPayload`、限定 `depends_on` 的两个角色和读取工作状态。登记引用和读回引用都遍历 `RefRel::ALL`。任务和工作单元都可以指向项目，`project` 的来源使用 `RoleTarget::Any`，目标仍限于项目。哪些来源可以引用项目由[投影契约](contracts/mcbtodo-projection-v1.md)校验。
 
 ### 何时能使用本地编号
 
 [实时图](../crates/meros-adapter/src/live.rs)为每个 Store 建一个 `ObjectMap<Uuid>`。在同一次 `commit` 中，`keys.put` 分配或更新对象，随后解析前向引用并调整依赖。删除 A 时，事务内仍可用 `keys.key` 将已删除的边翻译成业务 UUID。提交成功后，图和映射一起生效。若 C 仍依赖 A，删除失败，连同批次中已写入的工作状态、新端点和其他边一起回滚。
 
 [快照消费者](../crates/meros-adapter/src/projection.rs)还需要库身份、种类、摘要、代次和删除记录，由应用维护这些信息。写入时 `meros::put` 接收可选的现有编号。同类对象增量更新沿用编号，同一 UUID 换种类时先分配新对象，再改引用、删除旧对象。全量重建会换 Store，编号可能与旧对象重合。[代次测试](../crates/meros-adapter/tests/lifecycle.rs)验证构建失败时旧目录可用，成功后所有引用按新目录解释。
+
+### 两份独立编辑怎样得到相同的依赖图
+
+在 Linux ARM64 上，用 [0.7.3 的合并测试](../crates/meros-adapter/tests/constraints.rs)复制两份[同一 Markdown 库](../tests/fixtures/projection-vault)，分别运行正式导出器。第一份新增一个项目，给实现任务的文件改名并将任务标记为完成。第二份新增一项依赖该实现的复核工作，此时复核仍受阻。
+
+测试将复核文件复制到第一份库，再导出合并后的完整快照。由应用在源文件层决定采纳哪些修改。投影消费者每次读取同一库的一份完整快照，缺少的旧记录会被视为删除。它不会自动合并两个库，也不会为同一 UUID 的两个冲突版本选择胜者。
+
+- 从两个旧快照分别增量更新，再与直接从磁盘导入合并结果的新消费者比较。三条路径都得到 10 个实体和 13 条引用。逐条记录摘要、按业务键查询的引用和工作图一致，复核任务已解除阻塞。两个旧消费者各自保留原有对象的编号，重复提交合并结果只回放。
+- 在合并快照中再加入旧版实现任务，收到 `duplicate_external_id`。另在首次修改后注入失败，旧代次、目录与依赖图保持原样，移除注入后提交成功。
+- 第二份库中复核任务的 `StoreId` 和 `ObjectId`，恰好与新消费者中实现任务的两个编号都相同。**跨消费者传递引用必须用外部键重新查询。** 当前投影 v1 的外部键由库身份、对象种类和业务 UUID 组成。不同库即使使用相同的任务 UUID，查找对方的完整外部键也不会命中。
+
+恢复材料是 `manifest.json` 和 `records.ndjson`。新消费者从中重建当前对象与引用。旧消费者的删除记录和本地代次不会随快照迁移。单独重跑该场景用 `cargo test --locked -p mcbtodo-meros-adapter --test constraints independently_exported_edits`。
 
 ### 读取依赖时怎样发现不完整的关系
 
@@ -84,7 +98,7 @@ mcbtodo 把 **可重建的 WorkUnit 依赖图** 交给 Meros。用户编辑的 M
 | 尝试 `depend A B` 形成环 | 拒绝写入，`next` 仍只列 A |
 | `done A --ids` | 只解锁 B，`why B --ids` 为空，A 已完成，B 仍是待办 |
 
-两版返回的编号和拒绝诊断逐字节一致。停止服务后，让新旧程序分别打开对方更新过的样例库，`next --ids` 仍只列 B。这项检查覆盖上述 Markdown 样例。切换实际工作区与核对投影导出见[0.7.2 发行说明](release-0.7.2.md)。
+两版返回的编号和拒绝诊断逐字节一致。停止服务后，让新旧程序分别打开对方更新过的样例库，`next --ids` 仍只列 B。这项检查覆盖上述 Markdown 样例。切换实际工作区与核对投影导出见[0.7.3 发行说明](release-0.7.3.md)。
 
 将两版在同一时刻生成的投影交替导入[快照消费者](../crates/meros-adapter/src/projection.rs)，两种导入顺序下都得到 8 个实体、10 条关系和相同的依赖图。只改变导出器版本就会产生新的快照身份。消费者的发布代次从 1 变为 2，Store 修订号保持 12，再次提交同一份快照仅回放。见[版本切换回归测试](../crates/meros-adapter/tests/lifecycle.rs)。
 
