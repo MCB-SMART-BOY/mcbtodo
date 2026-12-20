@@ -11,7 +11,7 @@
 | `mcbtodo-daemon install-service` | `mcbtodo service install` | 只安装用户单元，保留自定义文件和屏蔽设置。具名会话无权安装或启动所有者服务 |
 | `mcbtodo-worker` | 由服务启动独立 Worker | 每个 Worker 进程只执行一次受监督的尝试，并发数仍由槽位限制。无需同目录辅助程序 |
 | `mcb mcp serve` | `mcbtodo mcp serve` | 继续使用 stdio 和原工具授权，不启动工作区服务 |
-| `mcbtodo-gui` | `mcbtodo-gui` | 独立桌面。需要启动服务或维护工作区时只定位 `mcbtodo`，异目录用绝对 `MCB_RUNTIME_DIR` |
+| `mcbtodo-gui` | `mcbtodo-desktop` | 独立桌面。需要启动服务或维护工作区时只定位 `mcbtodo`，异目录用绝对 `MCB_RUNTIME_DIR` |
 
 在 Linux 上运行以下命令，目录里即使没有旧助手也可完成日常查询和服务启动。下面的 HOME 只用于演练。服务在前台运行，结束后临时目录保留供检查。
 
@@ -59,7 +59,7 @@ env -i HOME="$demo" PATH=/usr/bin:/bin "$core" serve
 
 ## 如何复验
 
-从仓库根目录执行。仅测试服务库时先 `cargo build --locked -p mcbtodo`，使库单测能启动相同 Cargo 配置下的真实核心。非图形产物数量由 [Cargo 元数据测试](../xtask/tests/dependency_boundary.rs)约束。单独构建主程序、精简构建和崩溃注入构建使用不同的目标目录。
+从仓库根目录执行。仅测试服务库时先 `cargo build --locked -p mcbtodo`，使库单测能启动相同 Cargo 配置下的真实核心。非图形产物数量由 [Cargo 元数据测试](../xtask/tests/dependency_boundary.rs)约束。单独构建主程序、精简构建和崩溃注入构建使用不同的目标目录。Cargo 包检查要求干净检出。`release-check` 只演练核心，正式包按[切换指南](release-0.7.md#复验入口)从对应版本标签重新构建。
 
 ```sh
 cargo xtask quick
@@ -68,8 +68,8 @@ cargo xtask ci
 cargo xtask smoke-effect-receipts
 cargo xtask release-check --sandbox
 cargo xtask publish-plan
+cargo package --workspace --locked --exclude mcbtodo-xtask
 cargo xtask verify-crate-packages
-cargo package --offline --locked --workspace --allow-dirty --exclude mcbtodo-xtask
 ```
 
 额外验证仅有一个真实文件的安装。请在满足安装路径保护条件的目录下运行。Codex 演练要求真实、受信任的原生 Codex 程序和支持 `--ro-bind-fd` 的 Bubblewrap。模型使用本地固定响应，不调用外部模型服务。

@@ -7,13 +7,15 @@
 | 需要 | Linux 交付物 | 文件归属 |
 | --- | --- | --- |
 | 终端、后台服务、自动化 | `mcbtodo-linux-<arch>.tar.gz` | `usr/bin/mcbtodo`、用户服务单元和许可文件 |
-| 只更新独立 GUI | `mcbtodo-gui-linux-<arch>.tar.gz` | `usr/bin/mcbtodo-gui`、桌面入口、许可证、说明和 `requires.json`。核心和服务单元由核心安装件管理 |
-| 一次安装桌面和核心 | `mcbtodo-desktop-linux-<arch>.tar.gz`、DEB、RPM 或 Arch 包 | 组合包管理两份程序、桌面入口和用户服务。避免与拆分包覆盖安装 |
-| 自行编译 GUI | `mcbtodo-gui-0.7.0-source.tar.gz` | 独立工作区，附精确锁定的 SDK、Cargo.lock 和桌面 CI |
+| 只更新独立 GUI | `mcbtodo-desktop-linux-<arch>.tar.gz` | `usr/bin/mcbtodo-desktop`、桌面入口、许可证、说明和 `requires.json`。核心和服务单元由核心安装件管理 |
+| 一次安装桌面和核心 | `mcbtodo-suite-linux-<arch>.tar.gz`、DEB、RPM 或 Arch 包 | 组合包管理两份程序、桌面入口和用户服务。避免与拆分包覆盖安装 |
+| 自行编译 GUI | `mcbtodo-desktop-0.7.0-source.tar.gz` | 独立工作区，附精确锁定的 SDK、Cargo.lock 和桌面 CI |
 | 开发 Rust 应用 | `mcbtodo-client-0.7.0.tar.gz` | 自带一个可构建的消费程序和六个归一化 Rust 包。默认 SDK 通过服务访问数据 |
 | 从核心源码构建 | `mcbtodo-0.7.0-source.tar.gz` | Cargo 工作区、独立桌面源码、打包工具和构建所需输入。完整测试夹具在仓库中 |
 
-用可信渠道的校验和核对下载件。每份 `.sha256` 需要放在相应包旁边。检查 `compatibility-linux-<arch>.json` 中的平台、三项版本、协议和程序 SHA-256。摘要用于发现文件损坏或拿错包，发行来源仍需单独确认。不要把不同构建的摘要互相套用。
+**从 0.6.0 切换时请更新启动命令和下载脚本。** 桌面程序从 `mcbtodo-gui` 改名为 `mcbtodo-desktop`，不提供旧命令别名。`mcbtodo-desktop-linux-<arch>.tar.gz` 从本版起只含桌面端。需要同时安装核心时请改用 `mcbtodo-suite-linux-<arch>.tar.gz`。
+
+用可信渠道的校验和核对下载件。每份 `.sha256` 需要放在相应包旁边。先核对 `provenance-linux-<arch>.json` 中的 Git 标签、提交、构建配置和归档 SHA-256，再检查 `compatibility-linux-<arch>.json` 中的平台、三项版本、协议和程序 SHA-256。摘要用于发现文件损坏或拿错包，发行来源仍需单独确认。不要把不同构建的摘要互相套用。
 
 ### 在独立目录试用
 
@@ -22,21 +24,21 @@
 ```sh
 arch=$(uname -m)
 core="mcbtodo-linux-$arch.tar.gz"
-gui="mcbtodo-gui-linux-$arch.tar.gz"
+gui="mcbtodo-desktop-linux-$arch.tar.gz"
 sha256sum -c "$core.sha256" "$gui.sha256" || exit 1
 trial=$(mktemp -d "$HOME/mcbtodo-trial.XXXXXXXX") || exit 1
 mkdir "$trial/core" "$trial/gui" "$trial/home"
 tar -xf "$core" -C "$trial/core"
 tar -xf "$gui" -C "$trial/gui"
 "$trial/core/usr/bin/mcbtodo" --version
-"$trial/gui/usr/bin/mcbtodo-gui" --version
+"$trial/gui/usr/bin/mcbtodo-desktop" --version
 env -u MCB_SESSION HOME="$trial/home" MCB_RUNTIME_DIR="$trial/core/usr/bin" \
-    "$trial/gui/usr/bin/mcbtodo-gui" --setup
+    "$trial/gui/usr/bin/mcbtodo-desktop" --setup
 ```
 
 两行版本输出应分别为 `mcbtodo 0.7.0` 和 `mcbtodo-desktop 0.7.0`。桌面菜单使用系统安装的绝对路径，手动解压时请直接运行二进制文件。已有当前版本的服务时 GUI 可以单独连接。首次建库、维护或按需启动服务时需要可用的核心。独立 GUI 的升级或卸载只切换其自身目录。不要在全局可写的目录树下部署需要受信任安装路径的 Codex 工作流。
 
-系统包通过原包管理器安装，先检查架构、动态库依赖和签名。桌面需要图形环境、Vulkan 和字体。本次 Arch Linux ARM64 本地构建中，核心要求 glibc 2.39 或以上，GUI 要求 2.43 或以上。面向更旧系统需在合适的基线上重建并重新测试。Nix 目前提供核心包，在目标系统核实 `/usr/bin/bwrap` 等运行时及沙箱能力后再启用相应工作流。详见[发行格式](../distro/README.md)。
+系统包通过原包管理器安装，先检查架构、动态库依赖和签名。桌面需要图形环境、Vulkan 和字体。glibc 版本要求取决于实际构建环境，请检查本次安装包声明的依赖。Nix 目前提供核心包，隔离工作流需要由 root 拥有的多用户 Nix store 和普通用户可用的用户命名空间。先按 [Nix 说明](../distro/nix/README.md)在目标系统复测。详见[发行格式](../distro/README.md)。
 
 ### Cargo 和 SDK
 
@@ -73,23 +75,36 @@ SDK 以库的形式随消费程序编译。0.7.0 已删除通用的 `exchange`�
 
 ## 复验入口
 
-在完整工作区运行。下面的 `OLD` 是已验证的 0.6.0 桌面归档解包后的 `usr` 目录，`BIN` 包含匹配的两个新程序。旧、新目录都需来自可信来源。使用本机架构的 release 构建。桌面基准需要 Xvfb、xdotool、ImageMagick 和可用的图形驱动。核心基准使用 readelf、fincore、Bash 和 Bubblewrap，冷启动目录需支持磁盘文件页面清退。
+开发时用 `cargo xtask release-check --sandbox --out-dir target/rehearsal` 验证核心归档。`cargo xtask smoke` 可通过 `--bin-dir` 演练已有程序。正式打包不接受外部程序目录。打标签前可在干净提交上执行 `cargo xtask linux-dist --check` 或 `cargo xtask portable-dist --check`，验证本平台的构建与运行流程，演练结束即丢弃临时产物。
+
+在 Linux 的完整检出上按以下顺序验证。确保 HEAD 为审核通过的 `v0.7.0` 标签所指提交，工作树和暂存区干净，输出目录尚不存在。先用 Cargo 逐包解压编译，再核对每份归档的来源。`linux-dist` 从源码构建核心和独立桌面，包含沙箱、SDK 消费程序与真实窗口演练。
 
 ```sh
 cargo xtask quick
 cargo xtask verify
 cargo xtask ci
 cargo xtask publish-plan
+cargo package --workspace --locked --exclude mcbtodo-xtask
 cargo xtask verify-crate-packages
-cargo xtask release-check --sandbox --out-dir dist
-cargo xtask client-dist --bin-dir "$BIN" --out-dir dist
-cargo xtask linux-dist --bin-dir "$BIN" --out-dir dist
+cargo xtask source-archive --out-dir target/source
+cargo xtask linux-dist --out-dir target/dist
+(cd target/source && sha256sum -c ./*.sha256)
+(cd target/dist && sha256sum -c ./*.sha256)
+```
+
+下面的 `OLD` 指向已验证的 0.6.0 组合归档解包后的 `usr` 目录。两个版本须匹配本机架构。基准使用 Xvfb、xdotool、ImageMagick、图形驱动、readelf、fincore、Bash 和 Bubblewrap，冷启动目录需支持磁盘文件页面清退。
+
+```sh
+arch=$(uname -m)
+trial=$(mktemp -d "$HOME/mcbtodo-bench.XXXXXXXX") || exit 1
+tar -xzf "target/dist/mcbtodo-suite-linux-$arch.tar.gz" -C "$trial" || exit 1
+BIN="$trial/mcbtodo-suite-linux-$arch/usr/bin"
 cargo xtask upgrade-rehearsal --old-bin-dir "$OLD/bin" \
     --old-unit "$OLD/lib/systemd/user/mcbtodo-daemon.service" \
-    --archive "dist/mcbtodo-linux-$(uname -m).tar.gz"
+    --archive "target/dist/mcbtodo-linux-$arch.tar.gz"
 cargo xtask bench release-comparison --legacy "$OLD/bin" --current "$BIN" \
     --cold-dir target --samples 20
 cargo xtask desktop-comparison --legacy "$OLD/bin" --current "$BIN" --samples 20
 ```
 
-发布前还需在对应平台验证原生包。macOS 和 Windows 只提供各自的离线终端能力。正式源码归档要求准确的干净标签。AUR 固定校验和前需取得受信任的源码和两种架构的桌面包。见[发行流程](../.agents/workflows/release.md)。
+发布前还需在对应平台验证原生包。macOS 和 Windows 分别在 x86_64 与 ARM64 主机上运行 `cargo xtask portable-dist --out-dir target/dist`，只提供离线终端。AUR 固定校验和前需取得受信任的源码和两种 Linux 架构的 `mcbtodo-suite` 组合包。见[发行流程](../.agents/workflows/release.md)。

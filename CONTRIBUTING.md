@@ -4,9 +4,9 @@
 
 ## 单独开发桌面
 
-在 Linux 运行 `cargo xtask gui-check` 验证开发路径。用 `cargo xtask desktop-checkout ../mcbtodo-gui` 导出到新的同级目录。导出工具使用 Cargo 与 tar 打包客户端及必要依赖，保留第三方锁定版本，再由 Cargo 在独立清单上重新解析项目依赖。替换 SDK 开发树用 `--client PATH`，验证已发布版本用 `--registry-version X.Y.Z`，两者互斥。
+在 Linux 运行 `cargo xtask gui-check` 验证开发路径。用 `cargo xtask desktop-checkout ../mcbtodo-desktop` 导出到新的同级目录。导出工具使用 Cargo 与 tar 打包客户端及必要依赖，保留第三方锁定版本，再由 Cargo 在独立清单上重新解析项目依赖。替换 SDK 开发树用 `--client PATH`，验证已发布版本用 `--registry-version X.Y.Z`，两者互斥。
 
-在导出目录运行 `cargo build --locked`、`cargo test --locked` 和 `cargo tree --locked -e normal`。无需同时检出核心程序。回到主仓库可用 `cargo xtask smoke gui --bin-dir target/debug --gui-binary ../mcbtodo-gui/target/debug/mcbtodo-gui` 验证真实窗口和服务，核心需要提前构建。参见[桌面说明](desktop/README.md)。
+在导出目录运行 `cargo build --locked`、`cargo test --locked` 和 `cargo tree --locked -e normal`。无需同时检出核心程序。回到主仓库可用 `cargo xtask smoke gui --bin-dir target/debug --gui-binary ../mcbtodo-desktop/target/debug/mcbtodo-desktop` 验证真实窗口和服务，核心需要提前构建。参见[桌面说明](desktop/README.md)。
 
 ## 在本地运行
 
@@ -33,7 +33,7 @@ Linux 上只需构建一个核心程序。要运行真实服务，请使用独�
 cargo build --locked -p mcbtodo --bin mcbtodo
 ```
 
-使用构建目录中的 `mcbtodo` 按[示例](examples/README.md)运行，后台服务使用 `mcbtodo serve`。桌面预览另有 [GUI 工程](docs/gui-daily.md)。
+使用构建目录中的 `mcbtodo` 按[示例](examples/README.md)运行，后台服务使用 `mcbtodo serve`。独立桌面 `mcbtodo-desktop` 的用法见[桌面指南](docs/gui-daily.md)。
 
 ## 怎样修改契约
 
@@ -49,13 +49,13 @@ cargo xtask verify
 cargo xtask smoke daily
 ```
 
-入口、平台要求和基准选择见[工程手册](docs/engineering.md)。日常验证自动构建同版程序。验收已解包的程序时显式传 `--bin-dir DIR`。
+入口、平台要求和基准选择见[工程手册](docs/engineering.md)。日常验证自动构建同版程序。用 `cargo xtask smoke` 演练已解包的程序时可传 `--bin-dir DIR`。正式发行工具只从源码构建。
 
 | 改动 | 追加检查 |
 | --- | --- |
 | 工作流、Worker、审批与恢复 | `cargo xtask smoke --sandbox`，在 Linux 环境准备 Bubblewrap 和 Nushell |
 | systemd、计时或服务恢复 | [`cargo xtask smoke-systemd`](deploy/systemd/README.md)，需要可访问的用户管理器 |
-| 交付归档 | `cargo xtask release-check --sandbox`、`cargo xtask client-dist`、`cargo xtask upgrade-rehearsal`，见[切换指南](docs/release-0.7.md)与[发布工作流](.agents/workflows/release.md)，核实目标架构及归档中的命令 |
+| 交付归档 | 开发时用 `cargo xtask release-check --sandbox` 验证核心。正式标签上运行 `cargo xtask linux-dist --out-dir target/dist`，再用 `cargo xtask upgrade-rehearsal` 复验，见[切换指南](docs/release-0.7.md)与[发布工作流](.agents/workflows/release.md)，核实目标架构及归档中的命令 |
 | 文档和示例 | [文档维护流程](.agents/workflows/documentation.md)，检查页面、标题链接和实际命令 |
 | Vault 设计、写入与换机 | [语义评审](.agents/workflows/vault-design.md)、[事务与恢复](.agents/workflows/storage.md)、[跨库操作](.agents/workflows/sync.md) |
 | 开发助手与路由 | `cargo xtask agent validate` 和 `cargo test --locked -p mcbtodo-xtask --test agents`，检查实际加载范围 |

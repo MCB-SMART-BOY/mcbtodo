@@ -1,16 +1,19 @@
 #[cfg(target_os = "linux")]
 use std::{env::consts::ARCH, os::unix::fs::PermissionsExt, path::PathBuf};
-use std::{
-    fs,
-    path::Path,
-    process::{Command, Output},
-};
+use std::{fs, path::Path, process::Command};
 
 use anyhow::{Context, Result, ensure};
 use serde_json::Value;
 
 pub fn verify_crate_packages(root: &Path) -> Result<()> {
+    let head = crate::release::checkout(root, false)?;
     let metadata = crate::engineering::metadata(root)?;
+    let archives = Path::new(
+        metadata["target_directory"]
+            .as_str()
+            .context("missing target directory")?,
+    )
+    .join("package");
     let packages = metadata["packages"]
         .as_array()
         .context("cargo metadata has no packages array")?;
@@ -45,47 +48,47 @@ pub fn verify_crate_packages(root: &Path) -> Result<()> {
                 == workspace_license,
             "publishable package {name} LICENSE differs from the workspace license"
         );
-        let output = cargo_output(
-            root,
-            &[
-                "package",
-                "--list",
-                "--package",
-                name,
-                "--locked",
-                "--no-verify",
-                "--allow-dirty",
-            ],
-        )
-        .with_context(|| format!("listing packaged files for {name}"))?;
-        let files = String::from_utf8(output.stdout)
-            .with_context(|| format!("Cargo emitted non-UTF-8 package listing for {name}"))?;
+        let version = package["version"]
+            .as_str()
+            .context("missing package version")?;
         ensure!(
-            files.lines().any(|line| line == "LICENSE"),
-            "publishable package {name} does not include LICENSE in its archive"
+            version == env!("CARGO_PKG_VERSION"),
+            "wrong version for {name}"
         );
-        println!("verified {name}: Apache-2.0 metadata and LICENSE archive entry");
+        let stem = format!("{name}-{version}");
+        let archive = archives.join(format!("{stem}.crate"));
+        let read = |file: &str| -> Result<Vec<u8>> {
+            let output = Command::new("tar")
+                .arg("-xOf")
+                .arg(&archive)
+                .arg(format!("{stem}/{file}"))
+                .output()?;
+            ensure!(
+                output.status.success(),
+                "cannot read {file} from {}. Run cargo package first",
+                archive.display()
+            );
+            Ok(output.stdout)
+        };
+        ensure!(
+            read("LICENSE")? == workspace_license,
+            "wrong packaged LICENSE for {name}"
+        );
+        ensure!(
+            read("Cargo.toml.orig")? == fs::read(manifest_path)?,
+            "wrong manifest for {name}"
+        );
+        let path = Path::new(manifest_path)
+            .parent()
+            .unwrap()
+            .strip_prefix(root)?;
+        crate::release::check_vcs(&read(".cargo_vcs_info.json")?, &head, path)?;
+        println!("verified {name} {version} from {head} with Apache-2.0 LICENSE");
         verified += 1;
     }
 
     ensure!(verified > 0, "workspace contains no publishable packages");
     Ok(())
-}
-
-fn cargo_output(root: &Path, args: &[&str]) -> Result<Output> {
-    let cargo = std::env::var_os("CARGO").unwrap_or_else(|| "cargo".into());
-    let output = Command::new(cargo)
-        .current_dir(root)
-        .args(args)
-        .output()
-        .with_context(|| format!("starting cargo {}", args[0]))?;
-    ensure!(
-        output.status.success(),
-        "cargo {} failed: {}",
-        args[0],
-        String::from_utf8_lossy(&output.stderr).trim()
-    );
-    Ok(output)
 }
 
 #[cfg(target_os = "linux")]
@@ -316,12 +319,23 @@ pub(crate) fn write_checksum(path: &Path) -> Result<()> {
 
 #[cfg(target_os = "linux")]
 pub(crate) fn release_check(root: &Path, out: &Path, sandbox: bool) -> Result<()> {
-    use crate::engineering::{build as compile, fingerprints, report, run};
+    use crate::engineering::{build as compile, report};
     let fixtures = crate::engineering::sources(root)?;
     report(root);
     let bin = compile(root, true)?;
-    let hashes = fingerprints(&bin)?;
-    let archive = build(root, &bin, out)?;
+    exercise(root, &bin, out, sandbox)?;
+    ensure!(
+        fixtures == crate::engineering::sources(root)?,
+        "release check changed source fixtures"
+    );
+    Ok(())
+}
+
+#[cfg(target_os = "linux")]
+pub(crate) fn exercise(root: &Path, bin: &Path, out: &Path, sandbox: bool) -> Result<()> {
+    use crate::engineering::{fingerprints, run};
+    let hashes = fingerprints(bin)?;
+    let archive = build(root, bin, out)?;
     write_checksum(&archive)?;
     let staging = tempfile::tempdir()?;
     run(Command::new("tar")
@@ -354,10 +368,6 @@ pub(crate) fn release_check(root: &Path, out: &Path, sandbox: bool) -> Result<()
     crate::journeys::daily(&installed)?;
     crate::journeys::shell::run(&installed)?;
     crate::smoke::run(root, &installed, sandbox)?;
-    ensure!(
-        fixtures == crate::engineering::sources(root)?,
-        "release check changed source fixtures"
-    );
     println!("Verified {}", archive.display());
     Ok(())
 }
@@ -368,21 +378,7 @@ pub(crate) fn source_archive(root: &Path, out: &Path) -> Result<()> {
     use std::process::Stdio;
     check_launchers(root)?;
     let version = env!("CARGO_PKG_VERSION");
-    let tag = format!("refs/tags/v{version}");
-    let git = |args: &[&str]| -> Result<Vec<u8>> {
-        let output = Command::new("git").current_dir(root).args(args).output()?;
-        ensure!(output.status.success(), "git {args:?} failed");
-        Ok(output.stdout)
-    };
-    ensure!(
-        git(&["rev-parse", "HEAD"])?
-            == git(&["rev-parse", "--verify", &format!("{tag}^{{commit}}")])?,
-        "HEAD must be exactly v{version}"
-    );
-    ensure!(
-        git(&["status", "--porcelain", "--untracked-files=all"])?.is_empty(),
-        "release checkout must be clean"
-    );
+    let commit = crate::release::checkout(root, true)?;
     fs::create_dir_all(out)?;
     let tar = tempfile::NamedTempFile::new_in(out)?;
     run(Command::new("git")
@@ -391,7 +387,7 @@ pub(crate) fn source_archive(root: &Path, out: &Path) -> Result<()> {
         .arg(format!("--prefix=mcbtodo-{version}/"))
         .args([
             "--format=tar",
-            "HEAD",
+            &commit,
             "Cargo.toml",
             "Cargo.lock",
             "LICENSE",
@@ -404,6 +400,7 @@ pub(crate) fn source_archive(root: &Path, out: &Path) -> Result<()> {
             "desktop",
             "examples/sdk-daily",
             "distro/desktop/mcbtodo.desktop",
+            "distro/nix",
         ])
         .stdout(Stdio::from(tar.reopen()?)))?;
     let pending = tempfile::NamedTempFile::new_in(out)?;

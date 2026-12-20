@@ -1,5 +1,5 @@
 //! Native, offline terminal distributions.
-use crate::engineering::{build_named, cargo, digest, run};
+use crate::engineering::{digest, run};
 use anyhow::{Context, Result, ensure};
 use std::{
     env::consts::{ARCH, EXE_SUFFIX, OS},
@@ -140,14 +140,11 @@ fn exercise(dir: &Path) -> Result<()> {
     Ok(())
 }
 
-pub(crate) fn build(root: &Path, out: &Path) -> Result<()> {
+pub(crate) fn build(root: &Path, bin: &Path, out: &Path) -> Result<()> {
     ensure!(
         matches!(ARCH, "aarch64" | "x86_64"),
         "unsupported architecture {ARCH}"
     );
-    let mut cmd = cargo(root);
-    cmd.args(["build", "--release", "-p", "mcbtodo"]);
-    let bin = build_named(cmd, &[CLIENT])?;
     let stem = format!("mcbtodo-cli-{OS}-{ARCH}");
     let suffix = if cfg!(windows) { "zip" } else { "tar.gz" };
     let name = format!("{stem}.{suffix}");

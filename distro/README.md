@@ -4,30 +4,22 @@
 
 在仓库根目录运行 `cargo build --locked --release -p mcbtodo --bin mcbtodo`，或用 `cargo install --locked --path apps/mcbtodo` 安装。Linux 的 CLI、TUI、MCP、后台服务和按需启动的 Worker 共享同一份 `mcbtodo`。用 `mcbtodo serve` 启动前台服务。对固定路径的用户安装，可用 `mcbtodo service install` 生成 systemd 用户单元。单元名仍为 `mcbtodo-daemon.service`。升级前先停止旧服务，检查并保留自定义单元，核对[用户服务与终端路径](../deploy/systemd/README.md)。
 
-Linux 终端归档和 Nix 配方只安装一个核心程序 `mcbtodo`。桌面归档、DEB 与 RPM 还包含独立的 `mcbtodo-gui`。系统包的服务启动命令为 `/usr/bin/mcbtodo serve`，Nix 使用该次构建的 store 路径。macOS 和 Windows 的离线包分别只提供 `mcbtodo` 和 `mcbtodo.exe`，不含 Linux 后台服务。
+Linux 终端归档和 Nix 配方只安装一个核心程序 `mcbtodo`。独立桌面归档只安装 `mcbtodo-desktop`。组合归档、DEB 与 RPM 同时提供这两个程序。系统包的服务启动命令为 `/usr/bin/mcbtodo serve`，Nix 使用该次构建的 store 路径。macOS 和 Windows 的离线包分别只提供 `mcbtodo` 和 `mcbtodo.exe`，不含 Linux 后台服务。
 
 ### 0.7.0 候选包
 
-在 Linux 本机为同一版本构建核心和桌面程序，将两者放入同一个受信任的目录。下例把产物写入 `dist`。
-
-```sh
-cargo build --locked --release --target-dir target -p mcbtodo --bin mcbtodo
-cargo build --locked --release --manifest-path desktop/Cargo.toml --target-dir "$PWD/target" --bin mcbtodo-gui
-cargo xtask client-dist --bin-dir target/release --out-dir dist
-cargo xtask linux-dist --bin-dir target/release --out-dir dist
-(cd dist && sha256sum -c ./*.sha256)
-```
+从 0.6.0 升级时请注意，桌面命令改为 `mcbtodo-desktop`。下载脚本中需要同时安装核心与桌面时，选择 `mcbtodo-suite` 组合归档。旧包名 `mcbtodo-desktop-linux-<架构>.tar.gz` 从本版起只包含桌面端。分开部署方式与[升级步骤](../docs/release-0.7.md)见切换指南。
 
 | 需求 | 发行文件与使用方式 |
 | --- | --- |
 | 开发自有客户端 | `mcbtodo-client-<版本>.tar.gz` 提供 Rust SDK 源码，按[客户端说明](../crates/client/README.md)接入服务。 |
-| 独立构建桌面端 | 解压 `mcbtodo-gui-<版本>-source.tar.gz`，在新目录按[桌面说明](../desktop/README.md)构建。 |
-| 单独安装桌面端 | `mcbtodo-gui-linux-<架构>.tar.gz` 可连接兼容的运行中服务。首次建库或自行启动服务时另备核心程序。 |
-| 一次安装桌面和核心 | `mcbtodo-desktop-linux-<架构>.tar.gz`、DEB、RPM 与 Arch 包带有桌面入口、系统用户单元和两份可执行文件。 |
+| 独立构建桌面端 | 解压 `mcbtodo-desktop-<版本>-source.tar.gz`，在新目录按[桌面说明](../desktop/README.md)构建。 |
+| 单独安装桌面端 | `mcbtodo-desktop-linux-<架构>.tar.gz` 可连接正在运行的同版服务。首次建库或自行启动服务时另备核心程序。 |
+| 一次安装桌面和核心 | `mcbtodo-suite-linux-<架构>.tar.gz`、DEB、RPM 与 Arch 包带有桌面入口、系统用户单元和两份可执行文件。 |
 
-用 `compatibility-linux-<架构>.json` 核对组件版本、协议版本与摘要。系统包在 `/usr/share/doc/mcbtodo/version` 记录整套版本。不同宿主构建的 glibc 下限可能不同。用 `dpkg-deb -f 文件.deb Depends` 或 `rpm -qpR 文件.rpm` 核对实际依赖，交给目标系统的包管理器解析。需要支持旧发行版时在相应的基线系统重新构建。
+正式构建生成 `provenance-<系统>-<架构>.json`，记录标签、提交、构建配置、程序和发行文件的 SHA-256。用可信发布记录核对这份文件和对应的提交，再用 `compatibility-linux-<架构>.json` 核对组件版本、协议版本与摘要。系统包在 `/usr/share/doc/mcbtodo/version` 记录整套版本。不同宿主构建的 glibc 下限可能不同。用 `dpkg-deb -f 文件.deb Depends` 或 `rpm -qpR 文件.rpm` 核对实际依赖，交给目标系统的包管理器解析。需要支持旧发行版时在相应的基线系统重新构建。
 
-从 0.6.0 升级前，退出旧桌面和旧服务，备份工作区，保留旧包、摘要和用户自定义单元。升级后核对脚本都在调用 `mcbtodo`，旧的 `mcbtodo-daemon`、`mcbtodo-worker` 已退出并从旧安装目录移除。确认生效单元调用新核心。仅在没有新增写入时成套恢复切换前的快照和程序。已有新提交时禁止降级，保留数据并用当前版本恢复。手动解压时为每个版本使用空目录。
+从 0.6.0 升级前，退出旧桌面和旧服务，备份工作区，保留旧包、摘要和用户自定义单元。升级后核对终端脚本和菜单分别调用 `mcbtodo` 和 `mcbtodo-desktop`，旧的 `mcbtodo-daemon`、`mcbtodo-worker` 已退出并从旧安装目录移除。确认生效单元调用新核心。仅在没有新增写入时成套恢复切换前的快照和程序。已有新提交时禁止降级，保留数据并用当前版本恢复。手动解压时为每个版本使用空目录。
 
 ## 已发布的 0.6.0
 
@@ -68,20 +60,25 @@ cargo install --locked mcbtodo@0.6.0 mcbtodo-daemon@0.6.0 mcbtodo-worker@0.6.0
 
 ## Release source
 
-给 `cargo xtask package` 或 `cargo xtask linux-dist` 指定 `--bin-dir` 时，只使用受信任的本机构建目录。打包会在临时 HOME 运行暂存程序的 `serve --help` 和 `service install --help`，避免把版本号相同的旧 CLI 当作独立核心。检查其他架构的 AUR 归档时不会运行其中的程序。
-
-维护者在干净的对应标签上核对[发布准备](../.github/workflows/release-preparation.yml)和 [CI](../.github/workflows/ci.yml)。它们验证源码、包和发行材料。创建公开 Release、上传 crate 与更新 AUR 各自有单独的发布动作。
+正式发行要求干净的检出和准确的版本标签。确认 GitHub 上的提交与本地 HEAD 一致。在 Linux 的 x86_64 和 AArch64 主机上分别执行[发布准备](../.github/workflows/release-preparation.yml)和 [CI](../.github/workflows/ci.yml)。以下命令只验证并生成文件，不会上传。请为每次正式发行指定尚不存在的输出目录。
 
 ```sh
-cargo xtask source-archive
 cargo xtask publish-plan
+cargo package --workspace --locked --exclude mcbtodo-xtask
+cargo xtask verify-crate-packages
+cargo xtask source-archive --out-dir target/source
+cargo xtask linux-dist --out-dir target/dist
+(cd target/source && sha256sum -c ./*.sha256)
+(cd target/dist && sha256sum -c ./*.sha256)
 ```
 
-自制源码归档包含构建所需的 Cargo 清单、锁文件、`LICENSE`、`README.md`、`docs/third-party-notices.md`、`.cargo/`、`apps/`、`crates/` 与 `xtask/`。新生成的归档另含独立工作区 `desktop/` 及其锁文件，以及 AUR 所用的桌面入口。Cargo 目标目录下的 `dist/` 保存归档及其摘要。GitHub 自动生成的标签归档还包含 GUI、示例与回归输入，二者的校验值不能混用。
+- `verify-crate-packages` 核对上一步 Cargo 生成的实际归档，检查来源提交与许可文件。打包与检查使用同一个 Cargo 目标目录。
+- `source-archive` 从标签提交导出核心、桌面、SDK 示例、构建输入、两套工作区锁文件、桌面菜单、许可与第三方声明。GitHub 自动生成的源码包还包含回归输入等材料，二者的校验值不能混用。
+- `linux-dist` 从源码构建核心和独立桌面，验证沙箱、窗口和 SDK 消费程序，生成归档、DEB、RPM 与校验文件。安装依赖见[发行工作流](../.github/workflows/release-preparation.yml)。标签创建前可用 `cargo xtask linux-dist --check` 在干净提交上完成同样的演练，结束时丢弃临时包。开发中可运行 `cargo xtask release-check --sandbox --out-dir target/rehearsal` 单独复测核心。用 `cargo xtask smoke --bin-dir DIR` 可以演练已有程序。正式打包不接收外部程序目录。
+- [Nix 检查](nix/README.md)单独验证核心与隔离工作流。在 macOS 和 Windows 上分别用 `cargo xtask portable-dist --out-dir target/dist` 构建并验证离线终端。标签创建前可用 `cargo xtask portable-dist --check` 演练。归档名和真实二进制的架构必须一致。
+- 收齐同一标签的源码、两份 Linux 组合归档和各自的摘要后，用 `cargo xtask aur --pin /path/to/assets` 生成[两份 AUR 配方](aur/README.md)。检查其他架构的归档时不会运行其中的程序。
 
-[发布流程](../.agents/workflows/release.md)要求检查内容、授权和依赖顺序。源码归档要求工作树干净且 HEAD 指向对应版本标签。`publish-plan` 仅打印顺序，允许在开发目录预查。实际上传前核对版本、标签和 registry 状态，取得授权后逐包执行 `cargo publish --locked -p NAME`。结果不明时先核实线上版本，确认依赖已经可解析，再用 `cargo xtask publish-plan --from NAME` 检查剩余顺序。`mcbtodo-xtask` 留在仓库内。
-
-在 Linux 上运行 `cargo xtask release-check --sandbox`，再用 `cargo build --locked --manifest-path desktop/Cargo.toml --release --bin mcbtodo-gui --target-dir target` 将桌面程序构建到同一目录。`cargo xtask linux-dist --bin-dir target/release --out-dir dist` 对核心和桌面程序打包，在 Ubuntu 24.04 安装依赖的步骤见[发行工作流](../.github/workflows/release-preparation.yml)。[Nix 本地检查](nix/README.md)单独验证终端安装。在 macOS 和 Windows 上用 `cargo xtask portable-dist --out-dir dist` 构建并验证离线终端。归档名和真实二进制的架构必须一致。拿到新标签的源码和两种架构的桌面归档及各自的摘要后，使用 `cargo xtask aur --pin /path/to/assets` 生成[两份 AUR 配方](aur/README.md)。
+[发布流程](../.agents/workflows/release.md)要求检查内容、授权和依赖顺序。`publish-plan` 仅打印顺序，允许在开发目录预查。实际上传前核对版本、标签和 registry 状态，取得授权后逐包执行 `cargo publish --locked -p NAME`。结果不明时先核实线上版本，确认依赖已经可解析，再用 `cargo xtask publish-plan --from NAME` 检查剩余顺序。`mcbtodo-xtask` 留在仓库内。
 
 ## 如何看下方记录
 

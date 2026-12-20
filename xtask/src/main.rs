@@ -3,6 +3,7 @@ mod engineering;
 mod package;
 #[cfg(any(target_os = "macos", windows))]
 mod portable_dist;
+mod release;
 #[cfg(target_os = "linux")]
 mod runner;
 
@@ -41,6 +42,18 @@ use std::{env, path::PathBuf};
 struct Cli {
     #[command(subcommand)]
     command: Task,
+}
+
+#[cfg(any(target_os = "linux", target_os = "macos", windows))]
+#[derive(clap::Args)]
+#[group(required = true, multiple = false)]
+struct Distribution {
+    /// Verify a clean commit without retaining any release files.
+    #[arg(long)]
+    check: bool,
+    /// Write a new directory of release files. Requires the exact version tag.
+    #[arg(long)]
+    out_dir: Option<PathBuf>,
 }
 
 #[derive(Subcommand)]
@@ -96,22 +109,9 @@ enum Task {
         #[arg(long)]
         sandbox: bool,
     },
-    /// Package matching native release binaries as desktop tar, DEB and RPM.
+    /// Build and verify the tagged core, SDK, standalone desktop and system packages.
     #[cfg(target_os = "linux")]
-    LinuxDist {
-        #[arg(long)]
-        bin_dir: PathBuf,
-        #[arg(long)]
-        out_dir: PathBuf,
-    },
-    /// Build standalone SDK and GUI archives and exercise the extracted consumer.
-    #[cfg(target_os = "linux")]
-    ClientDist {
-        #[arg(long)]
-        bin_dir: PathBuf,
-        #[arg(long)]
-        out_dir: PathBuf,
-    },
+    LinuxDist(Distribution),
     /// Rehearse a clean install, upgrade and rollback in temporary homes.
     #[cfg(target_os = "linux")]
     UpgradeRehearsal {
@@ -124,10 +124,7 @@ enum Task {
     },
     /// Build, extract and exercise the native offline client distribution.
     #[cfg(any(target_os = "macos", windows))]
-    PortableDist {
-        #[arg(long)]
-        out_dir: PathBuf,
-    },
+    PortableDist(Distribution),
     /// Check both Arch recipes or pin them to verified release files.
     #[cfg(target_os = "linux")]
     Aur {
@@ -211,15 +208,6 @@ enum Task {
         /// Directory relative to the workspace root, or an absolute path.
         #[arg(long)]
         bin_dir: Option<PathBuf>,
-    },
-    /// Package the native Linux release binaries and systemd user unit.
-    Package {
-        /// Directory containing the native Linux release binaries.
-        #[arg(long)]
-        bin_dir: Option<PathBuf>,
-        /// Destination directory relative to the workspace root, or an absolute path.
-        #[arg(long)]
-        out_dir: Option<PathBuf>,
     },
     /// Verify Apache-2.0 metadata and license inclusion for publishable crates.
     VerifyCratePackages,
@@ -366,15 +354,9 @@ fn main() -> Result<()> {
             package::release_check(root, &output(out_dir, "dist")?, sandbox)
         }
         #[cfg(target_os = "linux")]
-        Task::LinuxDist { bin_dir, out_dir } => {
-            linux_dist::build(root, &root.join(bin_dir), &root.join(out_dir))
-        }
-        #[cfg(target_os = "linux")]
-        Task::ClientDist { bin_dir, out_dir } => {
-            client_dist::build(root, &root.join(bin_dir), &root.join(out_dir))
-        }
+        Task::LinuxDist(options) => release::distribute(root, options.out_dir.as_deref()),
         #[cfg(any(target_os = "macos", windows))]
-        Task::PortableDist { out_dir } => portable_dist::build(root, &root.join(out_dir)),
+        Task::PortableDist(options) => release::distribute(root, options.out_dir.as_deref()),
         #[cfg(target_os = "linux")]
         Task::Aur { build, pin } => package::aur(root, build, pin.as_deref()),
         #[cfg(target_os = "linux")]
@@ -466,14 +448,6 @@ fn main() -> Result<()> {
         Task::SmokeSystemd { bin_dir } => systemd_smoke::run(root, &bins(bin_dir, true)?),
         #[cfg(not(target_os = "linux"))]
         Task::SmokeSystemd { .. } => anyhow::bail!("smoke-systemd requires a Linux user manager"),
-        #[cfg(target_os = "linux")]
-        Task::Package { bin_dir, out_dir } => {
-            let archive = package::build(root, &bins(bin_dir, true)?, &output(out_dir, "dist")?)?;
-            println!("{}", archive.display());
-            Ok(())
-        }
-        #[cfg(not(target_os = "linux"))]
-        Task::Package { .. } => anyhow::bail!("packaging requires Linux"),
         Task::VerifyCratePackages => package::verify_crate_packages(root),
         #[cfg(target_os = "linux")]
         Task::CodexProbe { codex, bin_dir } => {

@@ -22,8 +22,9 @@ cargo xtask bench --list
 | 修改是否破坏边界 | `cargo xtask quick` | 格式、[依赖边界](../xtask/tests/dependency_boundary.rs)、工程驱动、助手路由、编辑、映射与小图回归通过 |
 | 是否可以评审 | `cargo xtask verify` | 工作区全目标 Clippy、测试及固定 Markdown 输入通过。Linux 另跑单根跨日和重启演练，检查独立 GUI 工作区格式和测试 |
 | 不同构建会不会相互覆盖 | `cargo xtask ci` | Linux 要求隔离执行能力。在独立目标目录编译精简核心并测试关闭默认特性的服务库。再次核对默认核心摘要，直接运行原程序的 daily 与 MCP。CI 单独运行 `cargo xtask gui-check` |
-| 交付物能否使用 | `cargo xtask release-check --sandbox` | 本机 Linux 发行包的校验文件、核心程序、服务定义和许可一致，运行解包程序走完换机、工作流、失败恢复及沙箱演练。不会上传 |
-| 准备提交包 | `cargo xtask publish-plan`、`cargo xtask verify-crate-packages` | 前者计算依赖顺序，后者核对元数据和包文件清单。编译解包后的源码还要运行 [Cargo 打包检查](../.github/workflows/release-preparation.yml)。Arch 平台可另跑 `cargo xtask aur` |
+| 开发树的核心归档能否使用 | `cargo xtask release-check --sandbox` | 在本机 Linux 核对程序、服务定义、许可和摘要，运行解包程序走完换机、工作流、失败恢复及沙箱演练 |
+| 生成 Linux 发行包 | `cargo xtask linux-dist --out-dir target/dist` | 从准确版本标签的干净检出构建核心、SDK 与桌面，完成沙箱和独立桌面复测，核对[发行文件](release-0.7.md#选择安装件)及其摘要。不会上传 |
+| 准备 Cargo 包 | `cargo package --workspace --locked --exclude mcbtodo-xtask`、`cargo xtask verify-crate-packages` | 按[发布工作流](../.github/workflows/release-preparation.yml)先解包编译，再检查归档的来源、元数据和许可。`cargo xtask publish-plan` 列出依赖顺序 |
 
 macOS 和 Windows 上的 `verify` 与 `ci` 运行各自支持的客户端、设置、离线读取与能力诊断检查，Linux 专属验收另行执行。
 

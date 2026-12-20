@@ -240,3 +240,12 @@ fn ordinary_xtask_rejects_private_supervisor_roles() -> Result<()> {
     }
     Ok(())
 }
+#[cfg(target_os = "linux")]
+#[test]
+fn release_commands_never_accept_explicit_binaries() -> Result<()> {
+    for name in ["package", "client-dist", "linux-dist", "release-check"] {
+        let result = dispatch(&[name, "--bin-dir", "effect-crash/debug", "--out-dir", "dist"])?;
+        assert_eq!(result.status.code(), Some(2), "{name}");
+    }
+    Ok(())
+}

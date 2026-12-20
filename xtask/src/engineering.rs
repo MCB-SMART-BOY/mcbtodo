@@ -317,8 +317,17 @@ fn build_programs(mut cmd: Command) -> Result<PathBuf> {
 
 /// Require the programs requested from Cargo in a single output directory.
 /// Use Cargo's executable paths even with build.target or a custom target-dir.
+#[cfg(target_os = "linux")]
+pub(crate) fn build_named(cmd: Command, names: &[&str]) -> Result<PathBuf> {
+    artifacts(cmd, names, |_| Ok(()))
+}
+
 #[cfg(any(target_os = "linux", target_os = "macos", windows))]
-pub(crate) fn build_named(mut cmd: Command, names: &[&str]) -> Result<PathBuf> {
+pub(crate) fn artifacts(
+    mut cmd: Command,
+    names: &[&str],
+    check: impl Fn(&Value) -> Result<()>,
+) -> Result<PathBuf> {
     cmd.args(["--locked", "--message-format=json-render-diagnostics"]);
     for program in names {
         cmd.args(["--bin", program]);
@@ -329,6 +338,7 @@ pub(crate) fn build_named(mut cmd: Command, names: &[&str]) -> Result<PathBuf> {
     let mut programs = std::collections::BTreeMap::new();
     for line in out.stdout.split(|b| *b == b'\n').filter(|s| !s.is_empty()) {
         let msg: Value = serde_json::from_slice(line)?;
+        check(&msg)?;
         if let (Some(name), Some(path)) =
             (msg["target"]["name"].as_str(), msg["executable"].as_str())
             && names.contains(&name)

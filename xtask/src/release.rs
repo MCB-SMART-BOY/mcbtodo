@@ -1,0 +1,295 @@
+//! Only a clean, tagged build may persist publishable distributions.
+//! Rehearsals exercise the same pipeline, then discard the staging directory.
+use anyhow::{Context, Result, ensure};
+use serde_json::Value;
+#[cfg(any(target_os = "linux", target_os = "macos", windows, test))]
+use serde_json::json;
+use std::{path::Path, process::Command};
+
+const VERSION: &str = env!("CARGO_PKG_VERSION");
+
+pub(crate) fn checkout(root: &Path, tagged: bool) -> Result<String> {
+    let git = |args: &[&str]| -> Result<String> {
+        let output = Command::new("git").current_dir(root).args(args).output()?;
+        ensure!(output.status.success(), "git {args:?} failed");
+        Ok(String::from_utf8(output.stdout)?.trim().to_owned())
+    };
+    let head = git(&["rev-parse", "--verify", "HEAD"])?;
+    if tagged {
+        let tag = format!("refs/tags/v{VERSION}^{{commit}}");
+        ensure!(
+            git(&["rev-parse", "--verify", &tag])? == head,
+            "expected HEAD at v{VERSION}"
+        );
+    }
+    ensure!(
+        git(&["status", "--porcelain", "--untracked-files=all"])?.is_empty(),
+        "release checkout must be clean"
+    );
+    Ok(head)
+}
+
+pub(crate) fn check_vcs(bytes: &[u8], head: &str, path: &Path) -> Result<()> {
+    let info: Value = serde_json::from_slice(bytes)?;
+    let git = &info["git"];
+    ensure!(
+        git["sha1"] == head
+            && git.get("dirty").is_none_or(|v| v == false)
+            && info["path_in_vcs"].as_str().map(Path::new) == Some(path),
+        "wrong or dirty Cargo source for {} (expected {head})",
+        path.display()
+    );
+    Ok(())
+}
+
+#[cfg(any(target_os = "linux", target_os = "macos", windows))]
+mod native {
+    use super::*;
+    use crate::engineering::{artifacts, cargo, digest};
+    use std::{
+        collections::BTreeMap,
+        env::{
+            self,
+            consts::{ARCH, EXE_SUFFIX, OS},
+        },
+        fs,
+        path::PathBuf,
+    };
+
+    fn validate(msg: &Value) -> Result<()> {
+        if msg["reason"] != "compiler-artifact" {
+            return Ok(());
+        }
+        let name = msg["target"]["name"]
+            .as_str()
+            .context("missing target name")?;
+        let features = msg["features"].as_array().context("missing features")?;
+        ensure!(
+            !features.iter().any(|v| v == "effect-crash-test"),
+            "fault injection in {name}"
+        );
+        if name == "mcbtodo" || name.starts_with("mcbtodo_") || name == "mcbtodo-desktop" {
+            let profile = &msg["profile"];
+            ensure!(
+                profile["opt_level"] == "3"
+                    && profile["debug_assertions"] == false
+                    && profile["test"] == false,
+                "unexpected release profile for {name}: {profile}"
+            );
+            if msg["executable"].is_string() {
+                let expected = if name == "mcbtodo" {
+                    json!(["default", "meros-graph"])
+                } else {
+                    json!([])
+                };
+                ensure!(
+                    msg["features"] == expected && msg["fresh"] == false,
+                    "wrong features or reused {name} binary"
+                );
+            }
+        }
+        Ok(())
+    }
+
+    pub(crate) fn compile(source: &Path, target: &Path, name: &str) -> Result<PathBuf> {
+        let mut cmd = cargo(source);
+        cmd.args(["build", "--release", "-p", name, "--target-dir"])
+            .arg(target);
+        for (key, _) in env::vars_os() {
+            let key = key.to_string_lossy();
+            if key.starts_with("MCBTODO_NIX_")
+                || key.starts_with("CARGO_PROFILE_RELEASE_")
+                || key.ends_with("RUSTFLAGS")
+                || matches!(
+                    key.as_ref(),
+                    "RUSTC_WRAPPER"
+                        | "RUSTC_WORKSPACE_WRAPPER"
+                        | "CARGO_BUILD_RUSTC_WRAPPER"
+                        | "CARGO_BUILD_RUSTC_WORKSPACE_WRAPPER"
+                        | "CARGO_BUILD_TARGET"
+                        | "CARGO_BUILD_BUILD_DIR"
+                        | "CARGO_INCREMENTAL"
+                )
+            {
+                cmd.env_remove(key.as_ref());
+            }
+        }
+        let bin = artifacts(cmd, &[name], validate)?;
+        ensure!(
+            bin.canonicalize()? == target.join("release").canonicalize()?,
+            "unexpected release output {}",
+            bin.display()
+        );
+        let file = bin.join(format!("{name}{EXE_SUFFIX}"));
+        ensure!(
+            file.symlink_metadata()?.is_file(),
+            "expected regular release executable"
+        );
+        Ok(bin)
+    }
+
+    pub(crate) fn distribute(root: &Path, destination: Option<&Path>) -> Result<()> {
+        let head = checkout(root, destination.is_some())?;
+        let out = destination.map(|dir| root.join(dir));
+        let stage = if let Some(dir) = &out {
+            ensure!(!dir.try_exists()?, "choose a new output directory");
+            let parent = dir.parent().context("missing output parent")?;
+            let staging = if parent.starts_with(root) {
+                root.join("target")
+            } else {
+                parent.to_owned()
+            };
+            fs::create_dir_all(&staging)?;
+            tempfile::tempdir_in(staging)?
+        } else {
+            tempfile::tempdir()?
+        };
+        let output = stage.path().join("dist");
+        let scratch = tempfile::tempdir()?;
+        let target = scratch.path().join("artifacts");
+        let bin = compile(root, &target, "mcbtodo")?;
+        let core = format!("mcbtodo{EXE_SUFFIX}");
+        let binaries = BTreeMap::from([(core.clone(), digest(&bin.join(&core))?)]);
+        #[cfg(target_os = "linux")]
+        let binaries = {
+            let mut binaries = binaries;
+            crate::package::exercise(root, &bin, &output, true)?;
+            let desktop = crate::client_dist::build(root, &bin, &output, &target, &head)?;
+            binaries.insert(crate::engineering::DESKTOP.to_owned(), desktop);
+            crate::linux_dist::build(root, &bin, &output)?;
+            binaries
+        };
+        #[cfg(any(windows, target_os = "macos"))]
+        crate::portable_dist::build(root, &bin, &output)?;
+        for (name, expected) in &binaries {
+            ensure!(
+                digest(&bin.join(name))? == *expected,
+                "changed release binary {name}"
+            );
+        }
+        ensure!(
+            checkout(root, out.is_some())? == head,
+            "source changed during build"
+        );
+        let Some(out) = out else {
+            println!("Verified {head} on {OS}-{ARCH}. Rehearsal files discarded.");
+            return Ok(());
+        };
+        let mut assets = BTreeMap::new();
+        for entry in fs::read_dir(&output)? {
+            let file = entry?.path();
+            let name = file
+                .file_name()
+                .unwrap()
+                .to_str()
+                .context("non-UTF8 asset")?;
+            if !name.ends_with(".sha256") {
+                let hash = digest(&file)?;
+                ensure!(
+                    fs::read_to_string(output.join(format!("{name}.sha256")))?
+                        == format!("{hash}  {name}\n"),
+                    "checksum mismatch for {name}"
+                );
+                assets.insert(name.to_owned(), hash);
+            }
+        }
+        let record = json!({
+            "commit": head, "tag": format!("v{VERSION}"), "platform": format!("{OS}-{ARCH}"),
+            "profile": "release", "core_features": ["default", "meros-graph"],
+            "binary_sha256": binaries, "asset_sha256": assets
+        });
+        let name = format!("provenance-{OS}-{ARCH}.json");
+        let path = output.join(&name);
+        fs::write(&path, serde_json::to_vec_pretty(&record)?)?;
+        fs::write(
+            output.join(format!("{name}.sha256")),
+            format!("{}  {name}\n", digest(&path)?),
+        )?;
+        fs::create_dir_all(out.parent().context("missing output parent")?)?;
+        ensure!(!out.try_exists()?, "output directory appeared during build");
+        fs::rename(output, out)?;
+        Ok(())
+    }
+
+    #[test]
+    fn reject_debug_reused_minimal_and_fault_injected_builds() {
+        let valid = json!({"reason":"compiler-artifact","target":{"name":"mcbtodo"},
+            "profile":{"debug_assertions":false,"test":false,"opt_level":"3"},
+            "executable":"mcbtodo","features":["default","meros-graph"],"fresh":false});
+        assert!(validate(&valid).is_ok());
+        for (key, value) in [
+            (
+                "profile",
+                json!({"debug_assertions":true,"test":false,"opt_level":"3"}),
+            ),
+            ("features", json!([])),
+            ("fresh", json!(true)),
+        ] {
+            let mut msg = valid.clone();
+            msg[key] = value;
+            assert!(validate(&msg).is_err());
+        }
+        let mut dependency = valid;
+        dependency["target"]["name"] = json!("mcbtodo_application");
+        dependency["features"] = json!(["effect-crash-test"]);
+        dependency["executable"] = Value::Null;
+        assert!(validate(&dependency).is_err());
+    }
+}
+#[cfg(target_os = "linux")]
+pub(crate) use native::compile;
+#[cfg(any(target_os = "linux", target_os = "macos", windows))]
+pub(crate) use native::distribute;
+
+#[test]
+fn require_clean_cargo_source_at_expected_commit_and_path() {
+    let path = Path::new("apps/mcbtodo");
+    let mut info = json!({"git":{"sha1":"abc"},"path_in_vcs":"apps/mcbtodo"});
+    let check = |info: &Value| check_vcs(info.to_string().as_bytes(), "abc", path);
+    assert!(check(&info).is_ok());
+    info["git"]["dirty"] = json!(true);
+    assert!(check(&info).is_err());
+    info["git"] = json!({"sha1":"stale"});
+    assert!(check(&info).is_err());
+    info["git"]["sha1"] = json!("abc");
+    info["path_in_vcs"] = json!("crates/client");
+    assert!(check(&info).is_err());
+}
+
+#[test]
+fn releases_require_exact_tags_and_clean_tracked_and_untracked_files() -> Result<()> {
+    let dir = tempfile::tempdir()?;
+    let repo = dir.path();
+    let git = |args: &[&str]| -> Result<()> {
+        let result = Command::new("git")
+            .current_dir(repo)
+            .args([
+                "-c",
+                "user.name=fixture",
+                "-c",
+                "user.email=test@example.invalid",
+                "-c",
+                "commit.gpgSign=false",
+            ])
+            .args(args)
+            .output()?;
+        ensure!(result.status.success(), "git {args:?} failed");
+        Ok(())
+    };
+    git(&["init"])?;
+    git(&["commit", "--allow-empty", "-m", "base"])?;
+    assert!(checkout(repo, false).is_ok());
+    assert!(checkout(repo, true).is_err());
+    git(&["tag", &format!("v{VERSION}")])?;
+    let original = checkout(repo, true)?;
+    std::fs::write(repo.join("input"), "edited")?;
+    assert!(checkout(repo, true).is_err());
+    git(&["add", "input"])?;
+    assert!(checkout(repo, true).is_err());
+    git(&["commit", "-m", "new"])?;
+    assert!(checkout(repo, true).is_err());
+    assert_ne!(original, checkout(repo, false)?);
+    std::fs::write(repo.join("input"), "unstaged")?;
+    assert!(checkout(repo, false).is_err());
+    Ok(())
+}

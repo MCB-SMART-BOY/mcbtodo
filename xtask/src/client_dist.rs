@@ -2,7 +2,7 @@
 //! in both the GUI and the minimal, locked consumer.
 use crate::{
     desktop,
-    engineering::{digest, run},
+    engineering::{DESKTOP, digest, run},
     journeys::sdk,
     package::{check_elf, check_version, write_checksum},
 };
@@ -82,14 +82,19 @@ fn check_manifest(text: &str) -> Result<()> {
     Ok(())
 }
 
-pub(crate) fn build(root: &Path, bin: &Path, out: &Path) -> Result<()> {
+pub(crate) fn build(
+    root: &Path,
+    bin: &Path,
+    out: &Path,
+    target: &Path,
+    head: &str,
+) -> Result<String> {
     check_manifest(&fs::read_to_string(root.join("desktop/Cargo.toml"))?)?;
     let core = bin.join("mcbtodo");
-    let gui = bin.join("mcbtodo-desktop");
+
     check_elf(&core, ARCH)?;
-    check_elf(&gui, ARCH)?;
+
     check_version(&core, "mcbtodo")?;
-    check_version(&gui, "mcbtodo-desktop")?;
 
     fs::create_dir_all(out)?;
     let scratch = tempfile::tempdir_in(out)?;
@@ -103,6 +108,19 @@ pub(crate) fn build(root: &Path, bin: &Path, out: &Path) -> Result<()> {
     let sdk_src = format!("{sdk_name}.tar.gz");
     let gui_pkg = format!("mcbtodo-desktop-linux-{ARCH}.tar.gz");
     archive(&stage, &gui_name, &stage.join(&gui_src))?;
+    // Build the published source archive, not the path-linked workspace.
+    let standalone = stage.join("standalone");
+    extract(&stage.join(&gui_src), &standalone)?;
+    let source = standalone.join(&gui_name);
+    for name in desktop::SDK {
+        let dir = source.join("sdk").join(format!("{name}-{VERSION}"));
+        let path = Path::new("crates").join(name.trim_start_matches("mcbtodo-"));
+        crate::release::check_vcs(&fs::read(dir.join(".cargo_vcs_info.json"))?, head, &path)?;
+    }
+    let gui = crate::release::compile(&source, target, DESKTOP)?.join(DESKTOP);
+    let gui_hash = digest(&gui)?;
+    check_elf(&gui, ARCH)?;
+    check_version(&gui, DESKTOP)?;
     sdk_source(root, &sources, &stage.join(&sdk_name))?;
     archive(&stage, &sdk_name, &stage.join(&sdk_src))?;
     let unpacked = stage.join("consumer");
@@ -116,7 +134,10 @@ pub(crate) fn build(root: &Path, bin: &Path, out: &Path) -> Result<()> {
             &root.join("distro/desktop/mcbtodo.desktop"),
             "share/applications/mcbtodo.desktop",
         ),
-        (&root.join("LICENSE"), "share/licenses/mcbtodo-desktop/LICENSE"),
+        (
+            &root.join("LICENSE"),
+            "share/licenses/mcbtodo-desktop/LICENSE",
+        ),
         (
             &root.join("docs/third-party-notices.md"),
             "share/licenses/mcbtodo-desktop/third-party-notices.md",
@@ -142,7 +163,8 @@ pub(crate) fn build(root: &Path, bin: &Path, out: &Path) -> Result<()> {
     ensure!(
         fs::read_dir(extracted.join("usr/bin"))?.count() == 1 && digest(&exe)? == digest(&gui)?
     );
-    check_version(&exe, "mcbtodo-desktop")?;
+    check_version(&exe, DESKTOP)?;
+    crate::journeys::gui(bin, &exe)?;
 
     let mut assets = BTreeMap::new();
     for name in [&sdk_src, &gui_src, &gui_pkg] {
@@ -161,7 +183,7 @@ pub(crate) fn build(root: &Path, bin: &Path, out: &Path) -> Result<()> {
         fs::rename(stage.join(&name), out.join(&name))?;
         write_checksum(&out.join(name))?;
     }
-    Ok(())
+    Ok(gui_hash)
 }
 
 #[cfg(test)]

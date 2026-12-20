@@ -4,7 +4,7 @@
 
 开发与 CI 跟随 Rust stable。根工作区在 [Cargo.toml](../Cargo.toml) 声明当前 Rust 版本要求，[Cargo.lock](../Cargo.lock) 固定注册表依赖。根和 GUI 工作区分别维护锁文件。Meros 从 crates.io 解析。发布前核对所有内部依赖的版本，避免解包构建选中旧包。
 
-CI 用 `cargo package --workspace --locked --exclude mcbtodo-xtask` 逐包解开编译。按[发布检查](../.agents/workflows/release.md)复查依赖、许可证和发布顺序。
+CI 从干净检出运行 `cargo package --workspace --locked --exclude mcbtodo-xtask` 逐包解开编译，再用 `cargo xtask verify-crate-packages` 核对实际归档中的提交和许可。按[发布检查](../.agents/workflows/release.md)复查依赖、许可证和发布顺序。
 
 [Dependabot 配置](../.github/dependabot.yml)每周检查根 Cargo 工作区和 GitHub Actions，每类最多 10 个开放更新请求。它不会代替审查，也不能证明远端仓库已配置分支保护。[GUI](../desktop/Cargo.toml)有独立的工作区和锁文件，桌面清单由单独的 `/desktop` 更新任务检查。
 

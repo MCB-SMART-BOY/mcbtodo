@@ -14,7 +14,7 @@ use std::{
 
 // The desk may consume these SDK implementation crates transitively. Keep the
 // allowlist explicit so a new feature cannot quietly pull in the core.
-const SDK: [&str; 6] = [
+pub(crate) const SDK: [&str; 6] = [
     "mcbtodo-client",
     "mcbtodo-domain",
     "mcbtodo-platform",
