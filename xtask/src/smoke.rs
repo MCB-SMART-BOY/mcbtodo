@@ -1153,8 +1153,16 @@ fn wait_for_terminal_marker(
     })
 }
 
-pub(crate) fn poll(label: &str, mut predicate: impl FnMut() -> Result<bool>) -> Result<()> {
-    let end = Instant::now() + Duration::from_secs(5);
+pub(crate) fn poll(label: &str, predicate: impl FnMut() -> Result<bool>) -> Result<()> {
+    poll_for(label, Duration::from_secs(5), predicate)
+}
+
+pub(crate) fn poll_for(
+    label: &str,
+    timeout: Duration,
+    mut predicate: impl FnMut() -> Result<bool>,
+) -> Result<()> {
+    let end = Instant::now() + timeout;
     loop {
         if predicate()? {
             return Ok(());

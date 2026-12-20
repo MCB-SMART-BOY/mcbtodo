@@ -115,7 +115,9 @@ impl<'a> Window<'a> {
                 .with_context(|| format!("starting {}", binary.display()))?,
         );
         let mut window = String::new();
-        poll("GUI window", || {
+        // A fresh Xvfb session can spend more than five seconds initializing
+        // software rendering. A failed process must still fail immediately.
+        crate::smoke::poll_for("GUI window", Duration::from_secs(30), || {
             ensure!(client.0.try_wait()?.is_none(), "GUI exited during startup");
             if let Some(id) = visible_windows(ws, &display, client.0.id())?
                 .into_iter()
