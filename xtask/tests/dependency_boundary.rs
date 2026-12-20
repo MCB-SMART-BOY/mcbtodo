@@ -358,3 +358,27 @@ fn markdown_cli_cannot_reach_around_the_local_adapter() -> Result<()> {
     }
     Ok(())
 }
+
+#[test]
+fn no_sdk_feature_can_link_a_workspace_store_or_offline_owner() -> Result<()> {
+    let packages = packages();
+    let client = packages
+        .iter()
+        .find(|p| p["name"] == "mcbtodo-client")
+        .context("SDK missing")?;
+    for dep in client["dependencies"].as_array().context("dependencies")? {
+        let name = dep["name"].as_str().context("dependency name")?;
+        if name.starts_with("mcbtodo") {
+            assert!(
+                matches!(
+                    name,
+                    "mcbtodo-domain" | "mcbtodo-platform" | "mcbtodo-protocol" | "mcbtodo-workflow"
+                ),
+                "unexpected SDK dependency {name}"
+            );
+            assert_eq!(dep["req"], format!("={}", mcbtodo_client::CORE_VERSION));
+        }
+    }
+    assert!(client["features"].get("markdown-local").is_none());
+    Ok(())
+}

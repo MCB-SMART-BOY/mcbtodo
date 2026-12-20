@@ -1056,7 +1056,7 @@ mod tests {
 
     #[test]
     fn outline_projects_hierarchy_and_empty_state_without_a_vault() {
-        use mcbtodo_client::markdown_local::OutlineItem;
+        use mcbtodo_local::markdown_local::OutlineItem;
         use uuid::Uuid;
 
         let mut state = State::new("2026-11-25".parse().unwrap());
@@ -1192,11 +1192,11 @@ mod tests {
 
     #[test]
     fn short_monochrome_timeline_keeps_mixed_width_title_and_focus_inside_panel() {
-        use mcbtodo_client::markdown_local::CalendarItem;
         use mcbtodo_domain::{
             CalendarKind, Occurrence,
             time::{DateSpan, Span},
         };
+        use mcbtodo_local::markdown_local::CalendarItem;
 
         let day = "2026-11-25".parse().unwrap();
         let mut state = State::new(day);

@@ -419,11 +419,11 @@ impl Desk {
                     source: source.clone(),
                     edits,
                 },
-                &source,
+                Some(&source),
                 None,
             )?;
         }
-        if let Some(reply) = self.messages.last_mut() {
+        if let Some(reply) = self.last_reply_mut() {
             reply.actor = Some(name);
             reply.model = last.and_then(|preview| preview.model);
             reply.tools = tools;

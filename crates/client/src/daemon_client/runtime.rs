@@ -5,7 +5,7 @@ use chrono::{DateTime, Utc};
 use mcbtodo_domain::Id;
 use mcbtodo_platform::WorkspacePaths;
 use mcbtodo_protocol::workflow::{WorkflowRequest, WorkflowResponse};
-use mcbtodo_workflow::{
+pub use mcbtodo_workflow::{
     run::{ObservedOutcome, RunResolution, RunSummary},
     schedule::{Missed, Overlap, ScheduleSummary, Trigger},
 };

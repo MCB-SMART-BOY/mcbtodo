@@ -8,7 +8,7 @@ use std::{
 use mcbtodo_client::daemon_client::{self, VaultWatchStatus};
 use mcbtodo_platform::WorkspacePaths;
 
-pub(super) use mcbtodo_client::markdown_local::VaultWatcher as Watcher;
+pub(super) use mcbtodo_local::markdown_local::VaultWatcher as Watcher;
 
 const PROBE_INTERVAL: Duration = Duration::from_secs(1);
 

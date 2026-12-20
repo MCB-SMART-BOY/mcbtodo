@@ -100,7 +100,7 @@ where
                 (0, Command::Capabilities) => Some(Reply::Capabilities(Box::new(Capabilities {
                     identity: identity(),
                     workspace: WorkspaceKind::SingleRoot,
-                    build: "fixture".into(),
+                    build: mcbtodo_client::CORE_VERSION.into(),
                     operations: vec![Capability::Daily, Capability::Board, Capability::Receipt],
                 }))),
                 (
@@ -192,6 +192,14 @@ fn lost_reply_uses_original_request() {
         panic!("expected uncertainty")
     };
     assert_eq!(pending, marker.parse().unwrap());
+    let shell = marker.replace("/sdk/", "/shell/").parse().unwrap();
+    assert_eq!(s.reconcile(&shell), Err(ClientError::ContextMismatch));
+    assert!(
+        marker
+            .replace("/sdk/", "/other/")
+            .parse::<mcbtodo_client::Pending>()
+            .is_err()
+    );
     assert_eq!(s.reconcile(&pending).unwrap().id(), write.id());
     peer.join().unwrap();
 }
@@ -257,4 +265,163 @@ fn missing_optional_capabilities_prevent_requests() {
         session.scope_access(),
         Err(ClientError::Incompatible)
     ));
+}
+
+#[test]
+fn creation_and_rename_are_available_without_a_workbench() {
+    use mcbtodo_domain::workspace::Action;
+    let mut created = None;
+    let (_dir, session, peer) = fixture(4, move |command| match command {
+        Command::Daily { request, .. } => {
+            let mut saved = receipt(request.request_id, true);
+            saved.completed.clear();
+            match &request.actions[..] {
+                [
+                    Action::Add {
+                        id,
+                        home,
+                        title,
+                        requires,
+                    },
+                ] => {
+                    assert_eq!(*home, ROOT);
+                    assert_eq!(title.len(), 4096);
+                    assert!(requires.is_empty());
+                    saved.created.push(*id);
+                    created = Some(saved.clone());
+                }
+                [Action::Edit { id, title }] => {
+                    assert_eq!(*id, created.as_ref().unwrap().created[0]);
+                    assert_eq!(title, "edited");
+                    saved.cursor.seq = request.base.seq + 1;
+                }
+                _ => panic!("expected one ordinary edit"),
+            }
+            Some(Reply::Receipt(saved))
+        }
+        Command::Receipt { request_id } => {
+            let original = created.as_ref().unwrap();
+            assert_eq!(original.request_id, request_id);
+            Some(Reply::Receipt(original.clone()))
+        }
+        _ => panic!("unexpected exchange"),
+    });
+    let identity = session.identity().unwrap();
+    for invalid in ["".into(), "  ".into(), "a\0b".into(), "z".repeat(4097)] {
+        assert!(matches!(
+            session.prepare_daily(
+                identity.cursor(),
+                TimeZone::UTC,
+                [DailyAction::Add { title: invalid }]
+            ),
+            Err(ClientError::InvalidRequest)
+        ));
+    }
+    let op = session
+        .prepare_daily(
+            identity.cursor(),
+            TimeZone::UTC,
+            [DailyAction::Add {
+                title: format!("中{}", "x".repeat(4093)),
+            }],
+        )
+        .unwrap();
+    let SubmitOutcome::Acknowledged(saved) = session.submit(&op) else {
+        panic!("expected created item")
+    };
+    assert_eq!(saved.created().len(), 1);
+    assert_eq!(session.reconcile(&op.pending()).unwrap(), saved);
+    let rename = session
+        .prepare_daily(
+            saved.cursor(),
+            TimeZone::UTC,
+            [DailyAction::Rename {
+                item: saved.created()[0],
+                title: "edited".into(),
+            }],
+        )
+        .unwrap();
+    assert!(matches!(
+        session.submit(&rename),
+        SubmitOutcome::Acknowledged(_)
+    ));
+    peer.join().unwrap();
+}
+
+#[test]
+fn mismatched_service_build_is_rejected_before_any_work() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().canonicalize().unwrap();
+    let socket = path.join("daemon.sock");
+    let ticket = path.join("private");
+    let (bytes, _) = Access::issue(&identity().cursor, SESSION, ROOT);
+    fs::write(&ticket, bytes).unwrap();
+    fs::set_permissions(&ticket, fs::Permissions::from_mode(0o600)).unwrap();
+    let listener = UnixListener::bind(&socket).unwrap();
+    let endpoint = Endpoint::new(socket, &path).with_timeout(Duration::from_secs(2));
+    let peer = thread::spawn(move || {
+        let (mut stream, _) = listener.accept().unwrap();
+        let (_, command) =
+            read_authorized(&mut stream, &path, (ROOT, identity().cursor.epoch), "").unwrap();
+        assert!(matches!(command, Command::Capabilities));
+        write_result(
+            &mut stream,
+            Ok(Reply::Capabilities(Box::new(Capabilities {
+                identity: identity(),
+                workspace: WorkspaceKind::SingleRoot,
+                build: "different".into(),
+                operations: vec![Capability::Daily, Capability::Board, Capability::Receipt],
+            }))),
+        )
+        .unwrap();
+    });
+    assert!(matches!(
+        Client::connect(endpoint, Credentials::from_file(ticket).unwrap()),
+        Err(ClientError::Incompatible)
+    ));
+    peer.join().unwrap();
+}
+
+#[test]
+fn creation_and_prerequisite_previews_need_a_visible_decision() {
+    let (_temp, session, peer) = fixture(3, |command| {
+        let Command::Daily {
+            request,
+            preview: true,
+            ..
+        } = command
+        else {
+            panic!("an unreviewed action must never be sent")
+        };
+        Some(Reply::Review(Box::new(
+            mcbtodo_domain::workspace::service::DailyReview {
+                request_id: request.request_id,
+                base: request.base,
+                changes: vec![],
+                conflicts: vec![],
+                schedule: None,
+                proof: format!("{}.{}", request.request_id, "a".repeat(64)),
+            },
+        )))
+    });
+    let identity = session.identity().unwrap();
+    for action in [
+        DailyAction::Add {
+            title: "new".into(),
+        },
+        DailyAction::Require {
+            item: ITEM.to_string().parse().unwrap(),
+            prerequisite: Id::new_v4().to_string().parse().unwrap(),
+            present: true,
+        },
+    ] {
+        let prepared = session
+            .prepare_daily(identity.cursor(), TimeZone::UTC, [action])
+            .unwrap();
+        assert!(matches!(
+            session.preview(&prepared),
+            Err(ClientError::InvalidResponse)
+        ));
+    }
+    peer.join().unwrap();
 }

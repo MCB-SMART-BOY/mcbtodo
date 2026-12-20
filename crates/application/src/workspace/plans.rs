@@ -113,10 +113,10 @@ impl Resident {
             [Action::Schedule { id, block }] => block.map(|b| (*id, b)),
             [Action::Undo { commit }] => {
                 undo = self.workspace.by_commit(*commit)?;
-                ensure!(
-                    undo.as_ref().is_some_and(|r| self.owns_receipt(r)),
-                    "expected a commit by this user in the selected scope"
-                );
+                if !undo.as_ref().is_some_and(|r| self.owns_receipt(r)) {
+                    return Err(FailureCode::PermissionDenied)
+                        .context("expected a commit by this user in the selected scope");
+                }
                 match undo.as_ref().and_then(|r| r.effect.as_ref()) {
                     Some(Effect::Direct {
                         item,
@@ -168,10 +168,10 @@ impl Resident {
                     strict,
                 )
                 .0;
-                ensure!(
-                    collisions.len() <= 64,
-                    "more than 64 conflicts. Narrow the selection"
-                );
+                if collisions.len() > 64 {
+                    return Err(FailureCode::InvalidRequest)
+                        .context("more than 64 conflicts. Narrow the selection");
+                }
                 if preview_only || confirm.is_some() || !collisions.is_empty() {
                     changes.push(format!(
                         "{} ({id}): {} → {}",
@@ -206,6 +206,20 @@ impl Resident {
                 for change in preview.changes() {
                     use mcbtodo_domain::workspace::Change;
                     match change {
+                        Change::Relation(r) | Change::RemovedRelation(r)
+                            if r.kind == RelationKind::Requires =>
+                        {
+                            let verb = if matches!(change, Change::Relation(_)) {
+                                "requires"
+                            } else {
+                                "no longer requires"
+                            };
+                            changes.push(format!("{} {verb} {}", r.source, r.target));
+                        }
+                        Change::Item(w) if preview.receipt().created.contains(&w.id) => {
+                            let kind = if w.inbox { "create in inbox" } else { "create" };
+                            changes.push(format!("{} ({}): {kind}", w.title, w.id));
+                        }
                         Change::Item(w) if preview.receipt().events.is_empty() => {
                             let old = state.item(w.id).context("expected visible work")?;
                             let diff = if old.title != w.title {
@@ -221,8 +235,10 @@ impl Resident {
                                     interval(old.block, zone),
                                     interval(w.block, zone)
                                 )
-                            } else {
+                            } else if old.inbox != w.inbox {
                                 format!("inbox {} → {}", old.inbox, w.inbox)
+                            } else {
+                                continue;
                             };
                             changes.push(format!("{} ({}): {diff}", old.title, w.id));
                         }
@@ -239,6 +255,22 @@ impl Resident {
                     "{} ({}): {:?} → {:?}",
                     w.title, w.id, event.before_status, event.status
                 ));
+            }
+            if changes.is_empty()
+                && let [
+                    Action::Require {
+                        id,
+                        prerequisite,
+                        present,
+                    },
+                ] = actions
+            {
+                let verb = if *present {
+                    "requires"
+                } else {
+                    "does not require"
+                };
+                changes.push(format!("{id} {verb} {prerequisite} (unchanged)"));
             }
             let digest = hex::encode(Sha256::digest(serde_json::to_vec(&(
                 request.request_id,

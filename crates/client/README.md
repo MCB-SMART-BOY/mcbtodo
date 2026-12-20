@@ -5,22 +5,25 @@ The default build connects to an explicit endpoint. It never starts the service,
 creates a workspace, opens SQLite, launches an agent or retries a write.
 Run calls on a background thread in an interactive application.
 
-Use mcbtodo-client 0.7.0 with the matching 0.7.0 service (workspace IPC v3).
-The 0.6.0 release uses IPC v2 and does not provide this API.
+SDK 0.8.0 targets core 0.7.0 and workspace IPC v3. The linked build exports
+`SDK_VERSION`, `CORE_VERSION` and `WORKSPACE_IPC`. Connections and local host
+commands require that core build and validate the workspace identity.
 
 ## Install
 
-Add the [published SDK](https://crates.io/crates/mcbtodo-client/0.7.0) to your Cargo manifest.
+Add the [published SDK](https://crates.io/crates/mcbtodo-client/0.8.0) to your Cargo manifest.
 
 ```toml
 [dependencies]
-mcbtodo-client = "=0.7.0"
+mcbtodo-client = "=0.8.0"
 ```
 
 Install the matching Linux service with `cargo install --locked --version '=0.7.0' mcbtodo`.
-The [standalone sample](https://github.com/MCB-SMART-BOY/mcbtodo/releases/download/v0.7.0/mcbtodo-client-0.7.0.tar.gz)
-includes the SDK sources, workspace dependencies and a lockfile. Extract it and run
-`cargo build --locked`. Third-party crates need a populated cache or registry access.
+Run `mcbtodo serve` on an initialized workspace before connecting. The originally
+published 0.7.0 server accepts direct creation and prerequisite edits. For
+accurate previews of these two actions, use the service from the updated core
+source tree. An empty review for either is rejected. A preview failure
+never authorizes a direct submission.
 
 ## Connect and read
 
@@ -44,6 +47,26 @@ Supply absolute socket and root paths. To require a named session, use
 `MCB_SESSION` when set and the local owner cookie otherwise. A bad named
 credential fails closed. Capabilities describe the service. Rights are checked
 again on the owner's queue for each operation.
+
+## Create and edit without a workbench
+
+```no_run
+use mcbtodo_client::{BoardSnapshot, ClientError, DailyAction, Session, SubmitOutcome};
+
+fn create(session: &Session, board: &BoardSnapshot, title: String)
+    -> Result<SubmitOutcome, ClientError>
+{
+    let request = session.prepare_daily(
+        board.cursor(), board.timezone(), [DailyAction::Add { title }],
+    )?;
+    Ok(session.submit(&request))
+}
+```
+
+Creation uses the current scope. Read the new ID from `receipt.created()`.
+Use `DailyAction::Rename { item, title }`, `Inbox` or `Require` to change a title,
+inbox membership or a prerequisite. Titles are nonempty, contain no NUL and
+are limited to 4096 UTF-8 bytes. Prepare the next edit from a fresh cursor.
 
 ## Submit one intention
 
@@ -81,14 +104,14 @@ A grant ID or plan ID cannot be used as a daily request ID.
 * `host` provides device discovery and read-only manifest checks on Unix.
   `host::connect` connects to a running service without a local executable.
   For local operations, `host::installed()` runs `mcbtodo --version` and
-  requires the exact SDK version. It returns an `InstalledCore` whose
+  requires the exact `CORE_VERSION`. It returns an `InstalledCore` whose
   `path()` identifies the selected program. An absolute `MCB_RUNTIME_DIR`
   overrides the application directory. Discovery never searches PATH.
 * `interactive` includes the Unix workbench, rich terminal and tool operations
   and device preferences. Use `Desk::execute` for a typed control,
   `Desk::execute_recorded` for an archived turn, and the text entry points for
-  actual user input. The host supplies any permitted offline owner to
-  `workspace::Workspace::cli`. MCP uses `workspace::ToolSession` and cannot
+  actual user input. Use `session.workspace()` for full query results.
+  MCP uses `workspace::ToolSession` and cannot
   fall back to local execution. The service projects sessions into public
   `SessionInfo` records before returning snapshots or change pages. Neither
   response contains a `verifier` field.
@@ -97,16 +120,25 @@ A grant ID or plan ID cannot be used as a daily request ID.
   formatting. Create asynchronous calendar requests with `view_request` and
   use `fetch_view_update` or its cancellable variant. Use typed operations and the workflow
   runtime. The SDK accepts only the current IPC version.
-* `markdown-local` adds local Markdown operations, proposals and saved views,
-  including application and storage dependencies. Use `LocalMarkdown::new`
-  with the selected root and time zone. Named operations cover queries,
-  revision-checked edits, logical sync, completion events and offline migration.
-  The default SDK and desktop do not enable this feature.
+* `terminal` adds the CLI host callback in `workspace::terminal`. Only the
+  first probe of an owner connection may select an exclusive local executor.
+  Offline Markdown, proposals and saved views live in the core project.
+  No SDK feature links the application, Vault or workspace storage.
+
+With `markdown`, import `daily`, `DailyQuery`, `DailyResult` and `WorkspacePaths`
+from `mcbtodo_client::daemon_client::markdown`. No domain crate is needed.
+
+For interactive writes, check `desk.write_status()` after each action.
+`SavedAwaitingRefresh` needs a read only. `Pending` holds the original lookup
+marker. Poll with `Desk::poll_snapshot` on a shared snapshot or
+`desk.poll_workspace()` on a mutable workbench. `desk.write_notice()` is
+display text. Always use the typed outcome for control flow. Use
+`desk.edit_resource(cursor, edit)` for document and scope operations.
 
 With `interactive` and `host` on Linux, inspect a workspace using
 `desk::workspace::Target::discover`. Ask the owner before creating, upgrading
-or restoring a workspace. Then call `target.connect(&paths, timezone, date)`
-with optional view overrides. The SDK checks the local core before those
+or restoring a workspace. Then call `target.connect(&paths, timezone, date, initial_name)`
+with optional view overrides and a name for new workspaces. The SDK checks the local core before those
 writes and uses the same open executable for the check and the operation.
 Keep the returned target even on a connection failure so a retry can open
 an already prepared workspace without repeating the import.

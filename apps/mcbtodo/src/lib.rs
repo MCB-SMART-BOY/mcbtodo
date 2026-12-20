@@ -31,17 +31,16 @@ use chrono::{DateTime, FixedOffset, NaiveDate, Utc};
 use chrono_tz::Tz;
 use clap::{CommandFactory, FromArgMatches, Parser, Subcommand};
 use icalendar::{Calendar as IcalCalendar, Component, Event as IcalEvent, EventLike, Todo};
-use mcbtodo_client::markdown_local::{
-    CalendarItem, LocalMarkdown,
-    work_query::{self, QueryContext, QueryResult},
-};
-use mcbtodo_client::{
-    agent_discovery, calendar_format, daemon_client, parse_day, proposal, timer_label,
-};
+use mcbtodo_client::{agent_discovery, calendar_format, daemon_client, parse_day, timer_label};
 use mcbtodo_domain::{
     Id, Occurrence,
     time::{DateSpan, Deadline},
 };
+use mcbtodo_local::markdown_local::{
+    CalendarItem, LocalMarkdown,
+    work_query::{self, QueryContext, QueryResult},
+};
+use mcbtodo_local::proposal;
 use mcbtodo_platform::{AppConfig, WorkspacePaths, workspace::SetupFailure};
 use mcbtodo_tui as tui;
 
@@ -839,8 +838,8 @@ fn run(cli: Cli) -> Result<()> {
             let (preset, query_json, saved) = match view.as_deref() {
                 Some(id) if work_query::Preset::NAMES.contains(&id) => (Some(id), None, None),
                 Some(id) => {
-                    mcbtodo_client::saved_views::check_id(id)?;
-                    catalog = mcbtodo_client::saved_views::Catalog::read(&paths)?;
+                    mcbtodo_local::saved_views::check_id(id)?;
+                    catalog = mcbtodo_local::saved_views::Catalog::read(&paths)?;
                     let definition = catalog.get(id)?;
                     (None, Some(definition.query_json()), Some(definition))
                 }
@@ -865,7 +864,9 @@ fn run(cli: Cli) -> Result<()> {
             let (root, timezone) = location.resolve(&paths)?;
             let context = QueryContext::new(timezone, as_of)?;
             let result = if daemon {
-                daemon_client::query_work_items(&paths, timezone, as_of, preset, query_json)?
+                mcbtodo_local::work_items::query_work_items(
+                    &paths, timezone, as_of, preset, query_json,
+                )?
             } else {
                 LocalMarkdown::new(&root, timezone)
                     .query_work_items(query, context)?

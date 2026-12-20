@@ -11,7 +11,7 @@ fn owner_context(base: &Cursor) -> crate::session::Context {
     }
 }
 
-fn fixture(root: &Path, open: Option<OpenOwner>) -> Workspace {
+fn fixture(root: &Path, open: Option<terminal::Open>) -> Workspace {
     Workspace {
         root: root.to_owned(),
         scope: None,
@@ -60,40 +60,34 @@ fn only_an_explicit_local_owner_can_handle_a_missing_listener() -> Result<()> {
 #[test]
 fn preview_never_displays_a_receipt_as_a_save() -> Result<()> {
     use mcbtodo_domain::workspace::access::Attribution;
-    struct Owner;
-    impl LocalOwner for Owner {
-        fn handle(&mut self, command: Command) -> Result<Reply> {
-            let Command::Daily {
-                request,
-                preview: true,
-                ..
-            } = command
-            else {
-                unreachable!()
-            };
-            Ok(Reply::Receipt(Receipt {
-                actor: Some(Attribution {
-                    user: Id::from_u128(42),
-                    session: None,
-                    scope: request.base.root,
-                    grant: None,
-                    input: "cli".into(),
-                }),
-                request_id: request.request_id,
-                cursor: request.base,
-                commit: None,
-                effect: None,
-                completed: vec![],
-                created: vec![],
-                reopened: vec![],
-                unlocked: vec![],
-                events: vec![],
-            }))
-        }
-        fn uncertain(&self) -> bool {
-            false
-        }
-    }
+    let execute = |command: Command| -> Option<Result<Reply>> {
+        let Command::Daily {
+            request,
+            preview: true,
+            ..
+        } = command
+        else {
+            unreachable!()
+        };
+        Some(Ok(Reply::Receipt(Receipt {
+            actor: Some(Attribution {
+                user: Id::from_u128(42),
+                session: None,
+                scope: request.base.root,
+                grant: None,
+                input: "cli".into(),
+            }),
+            request_id: request.request_id,
+            cursor: request.base,
+            commit: None,
+            effect: None,
+            completed: vec![],
+            created: vec![],
+            reopened: vec![],
+            unlocked: vec![],
+            events: vec![],
+        })))
+    };
     let request = Request {
         request_id: Id::new_v4(),
         base: Cursor {
@@ -107,7 +101,7 @@ fn preview_never_displays_a_receipt_as_a_save() -> Result<()> {
     let workspace = Workspace {
         root: PathBuf::new(),
         scope: None,
-        route: Route::Local(Box::new(Owner), owner_context(&request.base)),
+        route: Route::Local(Box::new(execute), owner_context(&request.base)),
     };
     assert!(
         workspace
@@ -115,4 +109,25 @@ fn preview_never_displays_a_receipt_as_a_save() -> Result<()> {
             .is_err()
     );
     Ok(())
+}
+
+#[test]
+fn uncertain_local_commit_preserves_the_exact_request_id() {
+    let request = Request {
+        request_id: Id::new_v4(),
+        base: Cursor {
+            root: Id::new_v4(),
+            epoch: Id::new_v4(),
+            seq: 1,
+            digest: "original".into(),
+        },
+        actions: vec![],
+    };
+    let id = request.request_id.to_string();
+    let mut execute: terminal::Execute = Box::new(|_| None);
+    let error = terminal::local(&mut execute, Command::Apply(request)).unwrap_err();
+    assert!(matches!(
+        error.downcast_ref::<ProtocolError>(),
+        Some(ProtocolError::OutcomeUnknown(message)) if message.contains(&id)
+    ));
 }

@@ -21,7 +21,7 @@ use crossterm::{
     execute,
     terminal::{EnterAlternateScreen, LeaveAlternateScreen, disable_raw_mode, enable_raw_mode},
 };
-use mcbtodo_client::proposal::Proposal;
+use mcbtodo_local::proposal::Proposal;
 use mcbtodo_platform::{AppConfig, AppConfigSnapshot, HomeViewPolicy, TuiTheme, WorkspacePaths};
 use ratatui::{DefaultTerminal, Terminal, backend::CrosstermBackend};
 

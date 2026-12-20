@@ -8,8 +8,8 @@ use std::{
 use anyhow::{Context, Result, ensure};
 use chrono_tz::Tz;
 use clap::Subcommand;
-use mcbtodo_client::markdown_local::{LocalMarkdown, MAX_PACKAGE_BYTES};
 use mcbtodo_domain::Id;
+use mcbtodo_local::markdown_local::{LocalMarkdown, MAX_PACKAGE_BYTES};
 use serde::Serialize;
 
 #[derive(Subcommand)]

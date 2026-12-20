@@ -14,7 +14,8 @@
 | `mcbtodo-plugin` | `crates/plugin` | 库 |
 | `mcbtodo-meros-adapter` | `crates/meros-adapter` | Meros 投影与图服务适配器 |
 | `mcbtodo-application` | `crates/application` | 库 |
-| `mcbtodo-client` | `crates/client` | 库 |
+| `mcbtodo-client` | `crates/client` | 独立 Rust SDK |
+| `mcbtodo-local` | `crates/local` | 核心 CLI 和 TUI 共用的离线适配库 |
 | `mcbtodo-domain` | `crates/domain` | 库 |
 | `mcbtodo-execution` | `crates/execution` | 库 |
 | `mcbtodo-platform` | `crates/platform` | 库 |

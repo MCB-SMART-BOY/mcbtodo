@@ -8,8 +8,8 @@
 use std::rc::Rc;
 
 use crossterm::event::KeyCode;
-use mcbtodo_client::proposal::{Proposal, Status};
 use mcbtodo_domain::{Id, WorkItemSource, WorkItemStatus};
+use mcbtodo_local::proposal::{Proposal, Status};
 use ratatui::text::Line;
 
 use super::{
@@ -1349,8 +1349,8 @@ mod tests {
 
     use chrono_tz::Tz;
     use crossterm::event::{KeyCode, KeyEvent, KeyEventKind, KeyModifiers};
-    use mcbtodo_client::proposal::{Operation, ReviewConflict, Status, submit};
     use mcbtodo_domain::Id;
+    use mcbtodo_local::proposal::{Operation, ReviewConflict, Status, submit};
     use mcbtodo_platform::{TuiTheme, WorkspacePaths};
     use mcbtodo_vault::Vault;
     use ratatui::{Terminal, backend::TestBackend};

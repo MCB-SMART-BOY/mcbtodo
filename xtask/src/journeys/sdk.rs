@@ -95,7 +95,8 @@ pub(crate) fn exercise(root: &Path, bin: &Path, outside: &Path) -> Result<()> {
             ensure!(
                 !matches!(
                     name,
-                    "mcbtodo-application"
+                    "mcbtodo-local"
+                        | "mcbtodo-application"
                         | "mcbtodo-vault"
                         | "mcbtodo-storage-sqlite"
                         | "mcbtodo-execution"

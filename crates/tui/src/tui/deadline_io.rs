@@ -1,9 +1,9 @@
 use std::path::Path;
 
 use anyhow::Context;
-use mcbtodo_client::markdown_local::WriteError;
-use mcbtodo_client::markdown_local::{LocalMarkdown, deadline_edit_context};
 use mcbtodo_domain::Id;
+use mcbtodo_local::markdown_local::WriteError;
+use mcbtodo_local::markdown_local::{LocalMarkdown, deadline_edit_context};
 
 use super::{Overlay, State, Workspace, deadline};
 

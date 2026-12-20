@@ -1,6 +1,6 @@
 [workspace]
 resolver = "3"
-members = ["apps/mcbtodo", "apps/mcbtodo-daemon", "apps/mcbtodo-worker", "crates/agent-codex", "crates/application", "crates/client", "crates/domain", "crates/execution", "crates/meros-adapter", "crates/platform", "crates/plugin", "crates/ports", "crates/protocol", "crates/storage-sqlite", "crates/tui", "crates/vault", "crates/workflow", "xtask"]
+members = ["apps/mcbtodo", "apps/mcbtodo-daemon", "apps/mcbtodo-worker", "crates/agent-codex", "crates/application", "crates/client", "crates/local", "crates/domain", "crates/execution", "crates/meros-adapter", "crates/platform", "crates/plugin", "crates/ports", "crates/protocol", "crates/storage-sqlite", "crates/tui", "crates/vault", "crates/workflow", "xtask"]
 default-members = ["apps/mcbtodo"]
 
 [workspace.package]
@@ -26,17 +26,18 @@ meros-dag = "0.1.0"
 mcbtodo-agent-codex = { path = "crates/agent-codex", version = "0.7.0" }
 mcbtodo-daemon = { path = "apps/mcbtodo-daemon", version = "0.7.0", default-features = false }
 mcbtodo-worker = { path = "apps/mcbtodo-worker", version = "0.7.0" }
-mcbtodo-client = { path = "crates/client", version = "0.7.0" }
-mcbtodo-domain = { path = "crates/domain", version = "0.7.0" }
+mcbtodo-client = { path = "crates/client", version = "=0.8.0" }
+mcbtodo-local = { path = "crates/local", version = "0.7.0" }
+mcbtodo-domain = { path = "crates/domain", version = "=0.7.0" }
 mcbtodo-execution = { path = "crates/execution", version = "0.7.0" }
 mcbtodo-meros-adapter = { path = "crates/meros-adapter", version = "0.7.0" }
 mcbtodo-application = { path = "crates/application", version = "0.7.0" }
-mcbtodo-platform = { path = "crates/platform", version = "0.7.0" }
+mcbtodo-platform = { path = "crates/platform", version = "=0.7.0" }
 mcbtodo-plugin = { path = "crates/plugin", version = "0.7.0" }
-mcbtodo-ports = { path = "crates/ports", version = "0.7.0" }
-mcbtodo-protocol = { path = "crates/protocol", version = "0.7.0" }
+mcbtodo-ports = { path = "crates/ports", version = "=0.7.0" }
+mcbtodo-protocol = { path = "crates/protocol", version = "=0.7.0" }
 mcbtodo-storage-sqlite = { path = "crates/storage-sqlite", version = "0.7.0" }
-mcbtodo-workflow = { path = "crates/workflow", version = "0.7.0" }
+mcbtodo-workflow = { path = "crates/workflow", version = "=0.7.0" }
 mcbtodo-vault = { path = "crates/vault", version = "0.7.0" }
 ratatui = { version = "0.30.2", default-features = false, features = ["crossterm"] }
 mcbtodo-tui = { path = "crates/tui", version = "0.7.0" }

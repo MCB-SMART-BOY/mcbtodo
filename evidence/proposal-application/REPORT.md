@@ -23,7 +23,7 @@ Application 的 `ProposalCore` 负责提交、审阅、决定、Apply 和回执�
 同步及备份接口。Apply 和备份使用同一锁顺序，先提案队列，再 Vault。Vault 写入仍检查
 审阅所得 revision。CLI 提供人工确认、按 ID 拒绝和回执重放，TUI 提交人眼所见的完整
 审阅记录，MCP 可查询和排队并返回原提交回执。
-[Application](../../crates/application/src/proposal.rs) · [Client](../../crates/client/src/proposal.rs) · [存储规则](../../docs/storage-and-sync.md)
+[Application](../../crates/application/src/proposal.rs) · [Client](../../crates/local/src/proposal.rs) · [存储规则](../../docs/storage-and-sync.md)
 
 ## 场景与证据
 

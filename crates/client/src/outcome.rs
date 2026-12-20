@@ -12,10 +12,19 @@ use std::{fmt, str::FromStr};
 /// Parsing it grants no authority and cannot reconstruct a write.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Pending {
+    pub(crate) input: &'static str,
     pub(crate) context: Context,
     pub(crate) id: RequestId,
 }
 impl Pending {
+    // Only direct work and management submissions have request receipts.
+    // Agent plan decisions use plan proofs and never become pending writes.
+    pub(crate) fn source(input: &str) -> Result<&'static str, ClientError> {
+        ["sdk", "shell", "cli", "mcp"]
+            .into_iter()
+            .find(|&s| s == input)
+            .ok_or(ClientError::InvalidRequest)
+    }
     pub fn id(&self) -> RequestId {
         self.id
     }
@@ -25,7 +34,8 @@ impl fmt::Display for Pending {
         let c = &self.context;
         write!(
             f,
-            "daily-v1/{}/{}/{}/{}/{}/{}",
+            "write/{}/{}/{}/{}/{}/{}/{}",
+            self.input,
             c.root,
             c.epoch,
             c.user,
@@ -40,9 +50,10 @@ impl FromStr for Pending {
     fn from_str(value: &str) -> Result<Self, Self::Err> {
         let mut fields = value.split('/');
         let mut next = || fields.next().ok_or(ClientError::InvalidRequest);
-        if next()? != "daily-v1" {
+        if next()? != "write" {
             return Err(ClientError::InvalidRequest);
         }
+        let input = Self::source(next()?)?;
         let context = Context {
             root: next()?.parse()?,
             epoch: next()?.parse()?,
@@ -57,7 +68,7 @@ impl FromStr for Pending {
         if fields.next().is_some() {
             return Err(ClientError::InvalidRequest);
         }
-        Ok(Self { context, id })
+        Ok(Self { context, id, input })
     }
 }
 
@@ -66,12 +77,13 @@ pub struct Receipt {
     cursor: Cursor,
     id: RequestId,
     commit: Option<CommitId>,
+    created: Vec<ItemId>,
     completed: Vec<ItemId>,
     reopened: Vec<ItemId>,
     unlocked: Vec<ItemId>,
-    // Only the acknowledged event can advance a window's undo history.
+    // The interactive history needs the exact decision and event revisions.
     #[cfg(all(unix, feature = "interactive"))]
-    pub(crate) event: Option<(ItemId, u64)>,
+    pub(crate) raw: Box<workspace::Receipt>,
 }
 impl Receipt {
     pub fn id(&self) -> RequestId {
@@ -83,6 +95,10 @@ impl Receipt {
     }
     pub fn cursor(&self) -> &Cursor {
         &self.cursor
+    }
+    /// IDs allocated by an acknowledged creation, including a recovered one.
+    pub fn created(&self) -> &[ItemId] {
+        &self.created
     }
     pub fn completed(&self) -> &[ItemId] {
         &self.completed
@@ -154,7 +170,7 @@ impl Session {
         self.context
             .check_receipt(id, &receipt, Some(self.client.input()))?;
         let cursor = Cursor {
-            raw: receipt.cursor,
+            raw: receipt.cursor.clone(),
             context: self.context,
             zone: None,
         };
@@ -162,14 +178,12 @@ impl Session {
             id,
             cursor,
             commit: receipt.commit.map(CommitId),
-            completed: receipt.completed.into_iter().map(ItemId).collect(),
-            reopened: receipt.reopened.into_iter().map(ItemId).collect(),
-            unlocked: receipt.unlocked.into_iter().map(ItemId).collect(),
+            created: receipt.created.iter().copied().map(ItemId).collect(),
+            completed: receipt.completed.iter().copied().map(ItemId).collect(),
+            reopened: receipt.reopened.iter().copied().map(ItemId).collect(),
+            unlocked: receipt.unlocked.iter().copied().map(ItemId).collect(),
             #[cfg(all(unix, feature = "interactive"))]
-            event: match receipt.events.as_slice() {
-                [e] if e.rev > 0 => Some((ItemId(e.item), e.rev)),
-                _ => None,
-            },
+            raw: Box::new(receipt),
         })
     }
     /// Query a visible SDK receipt. ReceiptUnavailable does not imply that
@@ -182,7 +196,7 @@ impl Session {
     }
     /// Safe across process restarts. Check the original binding before I/O.
     pub fn reconcile(&self, pending: &Pending) -> Result<Receipt, ClientError> {
-        if pending.context != self.context {
+        if pending.context != self.context || pending.input != self.client.input() {
             return Err(ClientError::ContextMismatch);
         }
         self.receipt(pending.id)

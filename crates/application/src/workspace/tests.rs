@@ -163,6 +163,78 @@ fn setup(capacity: usize) -> Result<(TempDir, Resident)> {
 }
 
 #[test]
+fn daily_preview_and_confirmation_cover_creation_and_dependency_changes() -> Result<()> {
+    let (_dir, mut service) = setup(8)?;
+    let home = service.workspace.head().root;
+    let item = Id::new_v4();
+    for (actions, expected, changed) in [
+        (
+            vec![Action::Add {
+                id: item,
+                home,
+                title: "Publish".into(),
+                requires: vec![A],
+            }],
+            vec![
+                format!("{item} requires {A}"),
+                format!("Publish ({item}): create"),
+            ],
+            true,
+        ),
+        (
+            vec![Action::Require {
+                id: item,
+                prerequisite: A,
+                present: false,
+            }],
+            vec![format!("{item} no longer requires {A}")],
+            true,
+        ),
+        (
+            vec![Action::Require {
+                id: item,
+                prerequisite: B,
+                present: true,
+            }],
+            vec![format!("{item} requires {B}")],
+            true,
+        ),
+        (
+            vec![Action::Require {
+                id: item,
+                prerequisite: B,
+                present: true,
+            }],
+            vec![format!("{item} requires {B} (unchanged)")],
+            false,
+        ),
+    ] {
+        let req = request(&service, actions);
+        let command = |preview, confirm| Command::Scoped {
+            scope: home,
+            operation: Box::new(Command::Daily {
+                request: req.clone(),
+                timezone: "UTC".into(),
+                preview,
+                confirm,
+            }),
+        };
+        let Reply::Review(review) = service.handle(command(true, None))? else {
+            panic!("expected preview")
+        };
+        assert_eq!(review.changes, expected);
+        assert_eq!(service.workspace.head(), &req.base);
+        let Reply::Receipt(receipt) = service.handle(command(false, Some(review.proof)))? else {
+            panic!("expected receipt")
+        };
+        assert_eq!(receipt.request_id, req.request_id);
+        assert_eq!(receipt.commit.is_some(), changed);
+        assert_eq!(receipt.cursor.seq, req.base.seq + u64::from(changed));
+    }
+    Ok(())
+}
+
+#[test]
 fn direct_edits_can_only_undo_the_same_unchanged_revision() -> Result<()> {
     let (dir, mut s) = setup(8)?;
     let change = submit(

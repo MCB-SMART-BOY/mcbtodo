@@ -2,8 +2,8 @@ use std::borrow::Cow;
 
 use chrono::{Datelike, Days, NaiveDate};
 use chrono_tz::Tz;
-use mcbtodo_client::markdown_local::{CalendarItem, InboxSummary, OutlineItem};
 use mcbtodo_domain::CalendarKind;
+use mcbtodo_local::markdown_local::{CalendarItem, InboxSummary, OutlineItem};
 use ratatui::text::Line;
 
 use super::{

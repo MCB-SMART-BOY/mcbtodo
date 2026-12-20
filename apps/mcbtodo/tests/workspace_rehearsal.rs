@@ -1,8 +1,8 @@
 #![cfg(unix)]
 
 use anyhow::Result;
-use mcbtodo_client::proposal::{self, Operation, Queue};
 use mcbtodo_domain::Id;
+use mcbtodo_local::proposal::{self, Operation, Queue};
 use mcbtodo_platform::WorkspacePaths;
 use mcbtodo_storage_sqlite::focus::FocusStore;
 use mcbtodo_vault::{CompleteWorkUnit, Vault, VaultStore};

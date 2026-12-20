@@ -2,7 +2,7 @@
 //! Local agent preferences are never an input to this shared authority.
 use super::{Desk, Id, Right};
 use crate::{GrantId, GrantOutcome, UserId};
-use anyhow::{Result, bail, ensure};
+use anyhow::{Result, ensure};
 pub use mcbtodo_domain::workspace::access::ScopeAccess;
 use std::collections::BTreeSet;
 
@@ -20,7 +20,14 @@ impl Desk {
         Ok(snapshot)
     }
 
-    pub fn update_scope_access(&self, observed: &ScopeAccess, edit: GrantEdit) -> Result<()> {
+    /// Confirm the reviewed grant exactly once. Acknowledge independently of
+    /// any subsequent access-list read. On uncertainty reload and check the
+    /// new grant set before making another decision.
+    pub fn update_scope_access(
+        &self,
+        observed: &ScopeAccess,
+        edit: GrantEdit,
+    ) -> Result<GrantOutcome> {
         ensure!(
             self.is_owner() && observed.scope == self.scope,
             "需要本范围的所有者确认"
@@ -52,10 +59,6 @@ impl Desk {
                 session.review_revoke(&snapshot, GrantId(id))?
             }
         };
-        match session.confirm_grant(&review) {
-            GrantOutcome::Acknowledged(_) => Ok(()),
-            GrantOutcome::NotSent(err) | GrantOutcome::Rejected(err) => Err(err.into()),
-            GrantOutcome::OutcomeUnknown(_) => bail!("未收到授权回执，请刷新后核实"),
-        }
+        Ok(session.confirm_grant(&review))
     }
 }

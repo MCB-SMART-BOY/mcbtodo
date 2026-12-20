@@ -818,6 +818,7 @@ dependencies = [
  "mcbtodo-daemon",
  "mcbtodo-domain",
  "mcbtodo-execution",
+ "mcbtodo-local",
  "mcbtodo-platform",
  "mcbtodo-ports",
  "mcbtodo-protocol",
@@ -869,16 +870,14 @@ dependencies = [
 
 [[package]]
 name = "mcbtodo-client"
-version = "0.7.0"
+version = "0.8.0"
 dependencies = [
  "anyhow",
  "chrono",
  "chrono-tz",
- "mcbtodo-application",
  "mcbtodo-domain",
  "mcbtodo-platform",
  "mcbtodo-protocol",
- "mcbtodo-vault",
  "mcbtodo-workflow",
  "rusqlite",
  "rustix",
@@ -945,6 +944,25 @@ dependencies = [
  "serde_json",
  "tempfile",
  "thiserror",
+]
+
+[[package]]
+name = "mcbtodo-local"
+version = "0.7.0"
+dependencies = [
+ "anyhow",
+ "chrono",
+ "chrono-tz",
+ "mcbtodo-application",
+ "mcbtodo-client",
+ "mcbtodo-domain",
+ "mcbtodo-platform",
+ "mcbtodo-vault",
+ "mcbtodo-workflow",
+ "serde",
+ "serde_json",
+ "tempfile",
+ "toml",
 ]
 
 [[package]]
@@ -1053,6 +1071,7 @@ dependencies = [
  "mcbtodo-application",
  "mcbtodo-client",
  "mcbtodo-domain",
+ "mcbtodo-local",
  "mcbtodo-platform",
  "mcbtodo-protocol",
  "mcbtodo-vault",
@@ -1128,6 +1147,7 @@ dependencies = [
  "clap",
  "hex",
  "mcbtodo-agent-codex",
+ "mcbtodo-client",
  "mcbtodo-daemon",
  "mcbtodo-platform",
  "mcbtodo-ports",

@@ -8,9 +8,9 @@ use mcbtodo_platform::WorkspacePaths;
 use sha2::{Digest, Sha256};
 
 use super::{Action, move_row, review::PannableReview};
-use mcbtodo_client::markdown_local::graph_diff::GraphDiff;
+use mcbtodo_local::markdown_local::graph_diff::GraphDiff;
 
-use mcbtodo_client::proposal::{Operation, Proposal, Queue, ReviewConflict, Status};
+use mcbtodo_local::proposal::{Operation, Proposal, Queue, ReviewConflict, Status};
 
 #[derive(Debug, PartialEq, Eq)]
 pub(super) enum Request {
@@ -307,8 +307,8 @@ mod tests {
     use super::*;
     use crate::tui::{Overlay, State, Workspace, calendar_tests::screen, tests::fixture};
     use crossterm::event::KeyModifiers;
-    use mcbtodo_client::markdown_local::LocalMarkdown;
-    use mcbtodo_client::proposal::submit;
+    use mcbtodo_local::markdown_local::LocalMarkdown;
+    use mcbtodo_local::proposal::submit;
     use serde_json::json;
 
     const ROOT: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/../../tests/fixtures/vault");

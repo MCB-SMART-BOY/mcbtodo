@@ -124,7 +124,7 @@ mcbtodo --vault "$backup/data/.mcbtodo/vault" --timezone Asia/Shanghai \
 
 设备审计只读打开独立 SQLite 快照。拒绝 WAL 格式以及携带 WAL、SHM 或回滚日志的设备数据库。提案目录只接受绑定默认库的私有快照记录，直接复制原始状态目录时遗留的 `proposals/.lock` 会导致校验失败。默认库按规范路径判定，指向同一根的符号链接别名仍属于默认库。备份不含外部 Vault 和绑定外部库的提案。演练不核验备份总清单，也无法从两个目录自动证明它们来自同一时刻或同一库。
 
-| 范围 | [设备审计](../crates/storage-sqlite/src/workspace_references/offline.rs)和[提案审计](../crates/client/src/proposal.rs)的判定 |
+| 范围 | [设备审计](../crates/storage-sqlite/src/workspace_references/offline.rs)和[提案审计](../crates/local/src/proposal.rs)的判定 |
 | --- | --- |
 | 计时和提醒 | 逐条解码计时记录并核对 WorkUnit，统计非停止状态。对照已发提醒及其历史目标，允许当前提醒已改指其他项。不会启动计时器、恢复任务或发送通知 |
 | 完成触发器 | 核对规则的目标、版本和启用状态。游标必须为零或已提交日志中的序号。检查回执、对应运行、触发资格与游标，停用规则仍保留历史回执。仅凭游标无法追溯注册之前的每次投递 |

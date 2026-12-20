@@ -12,29 +12,24 @@ use std::{
 use anyhow::{Context, Result, bail};
 use chrono::{DateTime, FixedOffset};
 use chrono_tz::Tz;
-#[cfg(feature = "markdown-local")]
-use mcbtodo_application::ProjectPlan;
-#[cfg(feature = "markdown-local")]
-use mcbtodo_application::work_item_batch::{BatchCommit, Confirmation, Preview, Selection};
-#[cfg(feature = "markdown-local")]
-use mcbtodo_application::work_query::{MAX_RESULT_BYTES, QueryResult};
-use mcbtodo_domain::{
-    CalendarItem, DependencyOperation, Id, InboxSummary, OutlineItem, Priority, WorkItem,
-    WorkItemCompletion, WorkItemDependencyEdit, WorkItemEvidence, WorkItemPatch, WorkItemPlacement,
-    WorkItemPlanningEdit, WorkItemStatus, WorkUnitDependencyPreview, WorkUnitGraphNode,
+pub use mcbtodo_domain::{
+    CalendarItem, DependencyOperation, Id, InboxSummary, OutlineItem, Priority, ReviewItem,
+    TimeBlock, WorkItem, WorkItemCompletion, WorkItemDependencyEdit, WorkItemEvidence,
+    WorkItemPatch, WorkItemPlacement, WorkItemPlanningEdit, WorkItemStatus, WorkSummary,
+    WorkUnitDependencyPreview, WorkUnitGraphNode,
     time::{DateSpan, DateTimeSpan, Deadline},
 };
-use mcbtodo_platform::WorkspacePaths;
-#[cfg(feature = "markdown-local")]
-use mcbtodo_protocol::ProjectDates;
+pub use mcbtodo_platform::WorkspacePaths;
+pub use mcbtodo_protocol::ProjectDates;
 use mcbtodo_protocol::{
-    ProtocolError, Request, Response, TimerStatus, request, request_cancellable,
+    ProtocolError, Request, Response, request, request_cancellable,
     workflow::{WorkflowRequest, WorkflowResponse},
 };
-use mcbtodo_workflow::run::RunSummary;
+pub use mcbtodo_workflow::run::RunSummary;
 
 pub use mcbtodo_protocol::{
-    Edit, EditReceipt, ErrorCode, VaultWatchStatus, ViewCache, focus::DailyFocusReport,
+    Edit, EditReceipt, ErrorCode, TimerState, TimerStatus, VaultWatchStatus, ViewCache,
+    focus::DailyFocusReport,
 };
 
 /// Maximum size for a single encoded daemon request, including its envelope.
@@ -61,7 +56,9 @@ pub fn transport_failure(error: &anyhow::Error) -> Option<TransportFailure> {
     })
 }
 
-use mcbtodo_domain::planning::{DayPlan, PlanRequest, PlanResponse, PlanSummary, Workbench};
+pub use mcbtodo_domain::planning::{
+    DayPlan, PlanChoice, PlanRequest, PlanResponse, PlanSummary, Workbench,
+};
 
 fn planning(paths: &WorkspacePaths, action: PlanRequest) -> Result<PlanResponse> {
     match send_command(paths, Request::Planning { action })? {
@@ -223,14 +220,13 @@ pub fn timer(paths: &WorkspacePaths, operation: TimerOperation) -> Result<TimerS
     }
 }
 
-#[cfg(feature = "markdown-local")]
 pub fn query_work_items(
     paths: &WorkspacePaths,
     timezone: Tz,
     as_of: chrono::DateTime<chrono::Utc>,
     preset: Option<&str>,
     query_json: Option<&str>,
-) -> Result<QueryResult> {
+) -> Result<serde_json::Value> {
     match send_command(
         paths,
         Request::QueryWorkItems {
@@ -242,16 +238,7 @@ pub fn query_work_items(
     )
     .context("WorkItem query requires a running daemon with query support")?
     {
-        Response::WorkItemQuery { page } => {
-            if serde_json::to_vec(&page)?.len() > MAX_RESULT_BYTES {
-                bail!("daemon WorkItem query response exceeds the size limit");
-            }
-            let result: QueryResult = serde_json::from_value(page)?;
-            if result.timezone != timezone || result.as_of != as_of {
-                bail!("daemon WorkItem query response does not match the requested clock");
-            }
-            Ok(result)
-        }
+        Response::WorkItemQuery { page } => Ok(page),
         _ => bail!("unexpected daemon WorkItem query response"),
     }
 }
@@ -323,20 +310,12 @@ fn checked_workflow_run(run_id: Id, response: WorkflowResponse) -> Result<RunSum
     }
 }
 
-#[cfg(feature = "markdown-local")]
 pub fn create_planned_project(
     paths: &WorkspacePaths,
     id: Id,
     title: String,
-    plan: ProjectPlan,
+    dates: ProjectDates,
 ) -> Result<bool, WriteFailure> {
-    let dates = match plan {
-        ProjectPlan::ActivePeriod(span) => ProjectDates::ActivePeriod {
-            start: span.start(),
-            through: span.through(),
-        },
-        ProjectPlan::Deadline(due) => ProjectDates::Deadline { due },
-    };
     submit_write(
         paths,
         Request::CreatePlannedProject {
@@ -585,67 +564,33 @@ pub fn edit_work_item_dependency(
     )
 }
 
-#[cfg(feature = "markdown-local")]
-pub fn preview_work_item_batch(paths: &WorkspacePaths, selection: Selection) -> Result<Preview> {
-    let expected: Vec<_> = selection.ids().collect();
-    match send_command(
-        paths,
-        Request::PreviewWorkItemBatch {
-            selection: serde_json::to_value(&selection)?,
-        },
-    )? {
-        Response::WorkItemBatchPreview { preview } => {
-            let preview: Preview = serde_json::from_value(preview)?;
-            anyhow::ensure!(
-                preview.selection == selection
-                    && preview.review.rows.iter().map(|row| row.id).eq(expected),
-                "Batch preview did not match the selection"
-            );
-            Ok(preview)
-        }
+/// Work item batch selections are versioned JSON documents. The caller
+/// must match the preview to the selection before asking for confirmation.
+pub fn preview_work_item_batch(
+    paths: &WorkspacePaths,
+    selection: serde_json::Value,
+) -> Result<serde_json::Value> {
+    match send_command(paths, Request::PreviewWorkItemBatch { selection })? {
+        Response::WorkItemBatchPreview { preview } => Ok(preview),
         _ => bail!("unexpected daemon WorkItem batch preview"),
     }
 }
 
-#[cfg(feature = "markdown-local")]
-pub fn commit_work_item_batch(
+/// Decode and check the receipt against the selection. Returning None
+/// leaves the write outcome unknown and never triggers a retry.
+pub fn commit_work_item_batch<T>(
     paths: &WorkspacePaths,
-    approval: Confirmation,
-) -> Result<BatchCommit> {
-    let expected: Vec<_> = approval.selection.ids().collect();
-    let confirmation = serde_json::to_value(approval)?;
+    confirmation: serde_json::Value,
+    verify: impl FnOnce(serde_json::Value) -> Option<T>,
+) -> Result<T, WriteFailure> {
     submit_write(
         paths,
         Request::CommitWorkItemBatch { confirmation },
-        |response| {
-            let Response::WorkItemBatchCommitted { receipt } = response else {
-                return None;
-            };
-            let receipt: BatchCommit = serde_json::from_value(receipt).ok()?;
-            let matched = match &receipt {
-                BatchCommit::Rejected { review, .. } => review
-                    .rows
-                    .iter()
-                    .map(|row| row.id)
-                    .eq(expected.iter().copied()),
-                BatchCommit::Finished { outcomes } => outcomes
-                    .iter()
-                    .map(|(id, _)| *id)
-                    .eq(expected.iter().copied()),
-            };
-            matched.then_some(receipt)
+        |response| match response {
+            Response::WorkItemBatchCommitted { receipt } => verify(receipt),
+            _ => None,
         },
     )
-    .with_context(|| {
-        format!(
-            "Confirming WorkItems {}",
-            expected
-                .iter()
-                .map(Id::to_string)
-                .collect::<Vec<_>>()
-                .join(", ")
-        )
-    })
 }
 
 pub fn work_item_evidence(paths: &WorkspacePaths, id: Id) -> Result<WorkItemEvidence> {

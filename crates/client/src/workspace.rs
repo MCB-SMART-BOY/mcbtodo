@@ -3,50 +3,68 @@
 //! verifiers are private to the owner, including on local fallback.
 mod access;
 mod plans;
-#[cfg(all(test, target_os = "linux"))]
+#[cfg(feature = "terminal")]
+pub mod terminal;
+#[cfg(all(test, target_os = "linux", feature = "terminal"))]
 mod tests;
 
 use crate::{Client, Endpoint, RequestId, ScopeId, Session, outcome};
 use anyhow::{Context, Result, bail, ensure};
 use chrono::NaiveDate;
 use chrono_tz::Tz;
-use mcbtodo_domain::{
+use mcbtodo_domain::workspace::service::{Command, Reply};
+pub use mcbtodo_domain::{
     Id,
-    planning::PlanRequest,
+    planning::{PlanRequest, PlanResponse},
     workspace::{
-        Cursor, Receipt, Request, Resource, Scope, WorkItem,
+        Action, Cursor, Project, Receipt, Request, Resource, Scope, TimeBlock, WorkItem,
+        access::{Grant, Identity, Right, SessionInfo, User},
         service::{
-            BoardUpdate, Command, DailyReview, Page, PublicSnapshot, Query, Reply, Status, View,
+            BoardUpdate, DailyReview, Page, PublicSnapshot, Query, ScopeNotes, Status, View,
         },
     },
 };
-use mcbtodo_platform::WorkspacePaths;
+pub use mcbtodo_platform::WorkspacePaths;
 use mcbtodo_protocol::{
     ProtocolError,
-    workspace::{Access, request_as, request_if_running_as},
+    workspace::{Access, request_as},
 };
 use std::{
     path::{Path, PathBuf},
     time::Duration,
 };
 
-/// Host-owned local execution. The SDK itself never opens a database.
-pub trait LocalOwner {
-    fn handle(&mut self, operation: Command) -> Result<Reply>;
-    fn uncertain(&self) -> bool;
-}
-
-type OpenOwner = fn(&Path) -> Result<Box<dyn LocalOwner>>;
-
 enum Route {
+    Online(Box<Session>),
+    #[cfg(feature = "terminal")]
     Pending {
         socket: PathBuf,
         access: Access,
-        open: Option<OpenOwner>,
+        open: Option<terminal::Open>,
     },
-    Local(Box<dyn LocalOwner>, crate::session::Context),
-    Online(Box<Session>),
+    #[cfg(feature = "terminal")]
+    Local(terminal::Execute, crate::session::Context),
+    #[cfg(feature = "terminal")]
     Closed,
+}
+
+impl Route {
+    fn online(&self) -> Option<&Session> {
+        match self {
+            Self::Online(session) => Some(session),
+            #[cfg(feature = "terminal")]
+            _ => None,
+        }
+    }
+}
+
+impl Session {
+    /// Full-fidelity operations under this session's exact identity and scope.
+    /// The route stays pinned to the online service. It cannot become a local
+    /// owner or acquire the unscoped CLI's root-wide Apply authority.
+    pub fn workspace(&self) -> Workspace {
+        Workspace::bound(self.clone())
+    }
 }
 
 pub struct Workspace {
@@ -153,82 +171,30 @@ impl Workspace {
         }
     }
 
-    /// The callback runs only on a confirmed missing listener before the
-    /// first operation. Named tickets and daemon-only calls cannot use it.
-    pub fn cli(
-        paths: &WorkspacePaths,
-        root: PathBuf,
-        scope: Option<Id>,
-        open: Option<OpenOwner>,
-    ) -> Result<Self> {
-        let access = Access::load("cli")?;
-        Ok(Self {
-            root,
-            scope: scope.or(access.scope()),
-            route: Route::Pending {
-                socket: paths.socket_path(),
-                open: if access.session_id().is_some() {
-                    None
-                } else {
-                    open
-                },
-                access,
-            },
-        })
-    }
-
     pub fn scope(&self) -> Option<Id> {
         self.scope
     }
 
     fn call(&mut self, command: Command) -> Result<Reply> {
         let command = scoped(self.scope, command);
-        if matches!(self.route, Route::Pending { .. }) {
-            let Route::Pending {
-                socket,
-                access,
-                open,
-            } = std::mem::replace(&mut self.route, Route::Closed)
-            else {
-                unreachable!()
-            };
-            let probe = scoped(self.scope, Command::Capabilities);
-            // Bind even prepared transactions before the single submission.
-            // A request's base names a workspace, but never a user.
-            self.route = match request_if_running_as(&socket, &self.root, &access, &probe)? {
-                Some(reply) => Route::Online(Box::new(bind(
-                    &socket, &self.root, access, "cli", self.scope, reply,
-                )?)),
-                None => {
-                    let mut owner = open.context("workspace daemon unavailable")?(&self.root)?;
-                    let Reply::Identity(identity) =
-                        owner.handle(scoped(self.scope, Command::Whoami))?
-                    else {
-                        bail!("expected local workspace identity")
-                    };
-                    ensure!(
-                        identity.user.owner
-                            && identity.session.is_none()
-                            && identity.scope == self.scope.unwrap_or(identity.cursor.root),
-                        "unexpected local workspace owner"
-                    );
-                    Route::Local(owner, (&identity).into())
-                }
-            };
-        }
+        #[cfg(feature = "terminal")]
+        self.connect_once()?;
         match &mut self.route {
             Route::Online(session) => Ok(session
                 .client
                 .request(&command)
                 .map_err(|error| error.into_protocol_error(&command))?),
-            Route::Local(owner, _) => owner.handle(command),
+            #[cfg(feature = "terminal")]
+            Route::Local(execute, _) => terminal::local(execute, command),
+            #[cfg(feature = "terminal")]
             Route::Closed => bail!("workspace connection closed"),
+            #[cfg(feature = "terminal")]
             Route::Pending { .. } => unreachable!(),
         }
     }
 
     fn check_cursor(&self, cursor: &Cursor) -> Result<()> {
-        if let Route::Online(session) = &self.route {
+        if let Some(session) = self.route.online() {
             session.cursor(cursor.clone(), None)?;
         }
         Ok(())
@@ -301,7 +267,7 @@ impl Workspace {
         let Reply::Receipt(receipt) = self.call(Command::Receipt { request_id })? else {
             bail!("expected receipt")
         };
-        if let Route::Online(session) = &self.route
+        if let Some(session) = self.route.online()
             && session.context.session.is_some()
         {
             session
@@ -361,7 +327,7 @@ impl Workspace {
         else {
             bail!("expected a workbench update")
         };
-        if let Route::Online(session) = &self.route {
+        if let Some(session) = self.route.online() {
             // A reset explicitly replaces the old observation, including a
             // cursor from an earlier epoch. Only deltas extend that cursor.
             let prior = since
@@ -389,7 +355,7 @@ impl Workspace {
         self.commit(key, Command::Work(request))
     }
 
-    pub(crate) fn commit(self, key: Id, command: Command) -> Result<Receipt> {
+    fn commit(self, key: Id, command: Command) -> Result<Receipt> {
         let Submission::Receipt(receipt) = self.submit(key, command)? else {
             bail!("unexpected review response")
         };
@@ -422,18 +388,16 @@ impl Workspace {
             _ => bail!("expected a workspace submission"),
         };
         let preview = matches!(command, Command::Daily { preview: true, .. });
+        let descriptive = matches!(&command, Command::Daily { request, .. } if crate::daily::needs_description(request));
         let result = self.call(command);
-        if matches!(&self.route, Route::Local(owner, _) if owner.uncertain()) {
-            return Err(ProtocolError::OutcomeUnknown(format!(
-                "request {key} has an unknown outcome. Check workspace receipt {key} or retry the identical request"
-            )).into());
-        }
         let reply = result.with_context(|| {
             format!("request {key}. If the outcome is uncertain, check workspace receipt {key}")
         })?;
         let (subject, input) = match &self.route {
             Route::Online(session) => (&session.context, session.client.input()),
+            #[cfg(feature = "terminal")]
             Route::Local(_, owner) => (owner, "cli"),
+            #[cfg(feature = "terminal")]
             Route::Pending { .. } | Route::Closed => unreachable!("call succeeded without a route"),
         };
         match reply {
@@ -448,12 +412,14 @@ impl Workspace {
             }
             Reply::Review(review)
                 if review_allowed
+                    && (!descriptive || !review.changes.is_empty())
                     && review.base == base
                     && review.request_id == key
                     && DailyReview::request_id_from_proof(&review.proof) == Some(key) =>
             {
                 Ok(Submission::Review(review))
             }
+            _ if preview => Err(crate::ClientError::InvalidResponse.into()),
             _ => Err(ProtocolError::OutcomeUnknown(format!(
                 "unexpected submission result. Check workspace receipt {key}"
             ))

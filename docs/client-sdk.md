@@ -2,16 +2,16 @@
 
 `mcbtodo-client` 默认提供 Linux 本机单根工作区的阻塞式 Rust API。它只连接正在运行的服务，读取身份和可见数据，通过服务提交或核对变更。默认不启动后台进程、不打开 SQLite、不读取模型配置，也不要求异步运行时。耗时调用应放在界面的后台任务里。
 
-本页对应 [0.7.0](release-0.7.md)。**核心、桌面和 SDK 必须使用共享 IPC v3。** 0.6.0 使用 IPC v2。切换发行包后请核实服务进程也已更新。Worker 的私有协议仍为 v2，持久化格式未变。
+本页对应 SDK 0.8.0 和核心 0.7.0。**核心、桌面和 SDK 必须使用共享 IPC v3。** 0.6.0 使用 IPC v2。切换发行包后请核实服务进程也已更新。Worker 的私有协议仍为 v2，持久化格式未变。
 
-新应用可直接引用 [crates.io 上的 SDK](https://crates.io/crates/mcbtodo-client/0.7.0)。在项目的 `Cargo.toml` 中添加依赖，随应用保留 `Cargo.lock`。
+新应用可直接引用 [crates.io 上的 SDK](https://crates.io/crates/mcbtodo-client/0.8.0)。在项目的 `Cargo.toml` 中添加依赖，随应用保留 `Cargo.lock`。
 
 ```toml
 [dependencies]
-mcbtodo-client = "=0.7.0"
+mcbtodo-client = "=0.8.0"
 ```
 
-[独立示例归档](https://github.com/MCB-SMART-BOY/mcbtodo/releases/download/v0.7.0/mcbtodo-client-0.7.0.tar.gz) 在顶层提供示例清单、源码和锁文件。解包进入目录后运行 `cargo build --locked` 和 `cargo tree --locked -e normal`。如需使用包内源码，把清单中精确版本的依赖和完整 `[patch.crates-io]` 一起带到新工作区根目录，保留相对路径下的 `sdk/`。SDK 及其五个传递依赖都取自 Cargo 归一化源码，第三方依赖仍需本地缓存或联网下载。可选的 `markdown-local` 需要额外的应用和 Vault 包，请使用完整源码或具备全部依赖的注册表。
+SDK 公开 `SDK_VERSION`、`CORE_VERSION` 和 `WORKSPACE_IPC`。安装清单应从链接的 SDK 读取这些值。运行中的服务与本地启动程序均核对核心版本。握手还需校验能力、票据、根与世代。独立示例只依赖一个 SDK，源码归档测试使用 Cargo 归一化的候选包。
 
 ## 运行独立示例
 
@@ -60,7 +60,9 @@ mcbtodo-client = { path = "../mcbtodo/crates/client" }
 | `confirm_grant` | 用完整基线提交授权或撤销 | 所有者或有相应 Delegate 的主体。未知时重读授权快照并核对实际权限 |
 | `changes` | 按提交分页读取变化数量和直接修改的工作项 ID | 仅本地所有者根会话。每页 1 至 128 笔，不向 SDK 公开含验证信息的原始日志 |
 
-日常操作支持完成、重新打开、截止日、设置或清空时间段、撤销。批量完成或重新打开分别接受最多 1,024 个同类动作。混合编辑通过计划完成。默认 SDK 可读取、采纳和撤销已有计划。需要创建与修订复杂草稿的终端和图形界面使用 `interactive` 的 `Workspace::plan` 和 `DeskAction`。
+新建工作使用 `DailyAction::Add { title }`，归属当前范围。通过 `Receipt::created()` 取得新 ID，`DailyAction::Rename { item, title }` 修改标题。标题按自身的 UTF-8 字节数限制到 4096，不包含命令前缀。`Inbox` 和 `Require` 分别调整收件箱和前置依赖。首发的 0.7.0 核心支持直接提交新增和前置依赖，预览这两种操作需使用包含修复的当前核心源码。SDK 拒绝这两种动作的空白预览。即使依赖未改变，服务也必须明确告知原关系。预览错误不可转换成自动提交。
+
+日常操作还支持完成、重新打开、截止日、设置或清空时间段、撤销。批量完成或重新打开分别接受最多 1,024 个同类动作。混合编辑通过计划完成。默认 SDK 可读取、采纳和撤销已有计划。需要创建与修订复杂草稿的终端和图形界面使用 `interactive` 的 `Workspace::plan` 和 `DeskAction`。
 
 ### 五种日常写入结果
 
@@ -72,7 +74,7 @@ mcbtodo-client = { path = "../mcbtodo/crates/client" }
 | `Rejected(reason)` | 服务明确拒绝这次尝试。权限或基线已变化时先获取新观察 |
 | `OutcomeUnknown { pending, reason }` | 请求可能已执行。只按原身份和请求核对，禁止自动换 ID 重试或改走本地写入 |
 
-需要跨进程恢复时，可在发送前将 `prepared.pending().to_string()` 保存在宿主私有状态目录。它只记录操作种类、原请求 ID、根、世代、用户、会话及范围。它不含密钥、正文、动作或确认凭据。重启后解析为 `Pending`，在相同上下文里执行 `session.reconcile(&pending)`。这个标记不能恢复写请求。保留完整 `PreparedDaily` 的进程可在明确核对后选择原样重交。计划和授权各有独立的结果类型，不能用其对象 ID 查询日常回执。
+需要跨进程恢复时，可在发送前将 `prepared.pending().to_string()` 保存在宿主私有状态目录。它只记录来源、原请求 ID、根、世代、用户、会话及范围。它不含密钥、正文、动作或确认凭据。重启后解析为 `Pending`，在相同上下文里执行 `session.reconcile(&pending)`。这个标记不能恢复写请求。保留完整 `PreparedDaily` 的进程可在明确核对后选择原样重交。计划和授权各有独立的结果类型，不能用其对象 ID 查询日常回执。
 
 ### 多窗口与历史页
 
@@ -84,11 +86,15 @@ mcbtodo-client = { path = "../mcbtodo/crates/client" }
 
 `host::connect` 连接正在运行的服务，不要求本机另有核心程序。需要创建、恢复、升级或按需启动服务时，先调用 `host::installed()`。它会验证所选程序的版本，返回 `InstalledCore`，用 `path()` 读取实际路径。Linux 上 SDK 在探测和调用本地命令时使用同一个打开的程序文件。版本错误会在创建目标和准备状态目录前返回。
 
-工作区准备失败时，通过 `desk::workspace::setup_error` 取得提示。核心升级命令无法打开旧数据库或配套 WAL 时返回 `66`。建库、恢复、升级或启动服务时确认资源占用返回 `69`。只有附着进程报告状态锁竞争 `75` 时，客户端才在原期限内等待另一个服务就绪。根或世代变化由协议中的 `RootChanged` 表达，需重新选择并连接。
+工作区准备失败时，通过 `desk::workspace::SetupIssue::classify` 取得错误类别并由客户端生成提示。`Target::connect(&paths, timezone, date, initial_name)` 接收建库名称，启动命令和服务使用同一个显式 HOME。核心升级命令无法打开旧数据库或配套 WAL 时返回 `66`。建库、恢复、升级或启动服务时确认资源占用返回 `69`。只有附着进程报告状态锁竞争 `75` 时，客户端才在原期限内等待另一个服务就绪。根或世代变化由协议中的 `RootChanged` 表达，需重新选择并连接。
 
 [窗口适配器](https://github.com/MCB-SMART-BOY/mcbtodo-desktop/blob/main/src/workspace_client.rs)把工作 ID 和观察到的游标交给 `Desk::complete`。Desk 基于发起操作的身份、会话和范围准备请求，按钮、键盘与文本命令共享备妥请求的提交和历史记录逻辑。服务拒绝过期操作时，桌面不会用最新游标代替用户当时看到的版本。
 
-如果 `completion_needs_refresh()` 返回真，写入结果已经确定，只刷新视图。如果 `pending_completion()` 返回标识，桌面继续核对原回执。[本机记录](../crates/client/src/desk/recovery.rs)只保存可解析的 `Pending`，按根、世代、用户、会话和范围隔离。每次更新检查旧值，避免两个窗口清掉彼此的待核对记录。新进程查到回执后更新看板，不从标识重建撤销步骤。
+普通编辑和资源管理共用 [写入流程](../crates/client/src/desk/writes.rs)。桌面来源固定为 `sdk`，Shell 为 `shell`，代理操作保留独立来源。窗口通过 `Desk::write_status()` 识别 `Ready`、`SavedAwaitingRefresh` 和 `Pending`。如果 `write_needs_refresh()` 返回真，收起已保存表单，只刷新视图。如果 `pending_write()` 返回标识，桌面继续核对原回执。仅在明确人工检查后可用 `dismiss_write` 结束跟踪。提示取自 `write_notice()`，不从对话文本判断成功与否。
+
+[本机记录](../crates/client/src/desk/recovery.rs)只保存可解析的 `Pending`，按来源、根、世代、用户、会话和范围隔离。每次更新检查旧值，避免两个窗口清掉彼此的待核对记录。新进程查到回执后更新看板，不从标识重建撤销步骤。
+
+计划没有日常回执。交互界面可以通过 `error.downcast_ref::<desk::UnconfirmedPlan>()` 识别未确认的计划变更。已有计划按返回的 ID 重新读取，新草稿需要核对计划列表。确认凭据在发出后失效，再次操作前需要重新审阅。Shell 管道对未确认的回执和计划都输出 `ok: null`，分别标为 `pending` 和 `plan_unconfirmed`。
 
 ## 终端、工具和桌面的操作入口
 
@@ -100,12 +106,14 @@ mcbtodo-client = { path = "../mcbtodo/crates/client" }
 |---|---|---|
 | 连接已有服务，读取看板、提交日常操作、查询计划和授权 | 默认 | `Client::session` 创建会话，`Session::in_scope` 选择范围。写入使用准备好的请求与对应回执 |
 | 在本机查找工作区和核心程序 | `host` | `host::connect` 只连接已有服务。`host::installed` 核对本地核心。桌面准备目录和按需启动还需 `interactive` |
-| 交互终端、桌面或工具 | `interactive` | `DeskAction` 驱动控件，`Desk::complete` 提交完成操作。`model` 提供展示类型。CLI 使用 `Workspace`，MCP 使用 `ToolSession` |
+| 交互终端、桌面或工具 | `interactive` | `DeskAction` 驱动控件，`Desk::complete` 提交完成操作。`model` 提供展示类型。通过 `Session::workspace()` 使用完整工作区接口，MCP 使用 `ToolSession` |
 | 本机模型与 OpenCode 配置 | `native-agent` | 启用 `interactive` 和 Linux 原生适配器。SQLite 依赖用于读取设备配置 |
 | 连接 Markdown 服务 | `markdown` | `daemon_client::markdown` 与 `runtime` 提供具名操作，`calendar_format` 负责显示 |
-| 本地 Markdown 编辑、迁移、投影和交换 | `markdown-local` | `LocalMarkdown::new(root, zone)` 选定根和时区。调用具名方法，保留修订冲突和发布回执。按需启用应用层与存储依赖 |
+| 核心 CLI 的独占本地执行 | `terminal` | 仅 CLI 可以在首次确认无监听者时选择宿主回调。具名票据、在线失败和未知结果均不会切换执行器 |
 
-`LocalMarkdown` 不提供 `commands()` 或 `queries()`。完成事件通过 `completion_page` 分页导出，通过 `import_completion` 逐条导入。逻辑同步依次使用 `export_logical_sync`、`preview_logical_sync` 和 `apply_logical_sync`，确认时使用预览给出的摘要。Unix 上执行或恢复工作项迁移还需传入设备的 `WorkspacePaths`，由 SDK 取得状态锁和提案锁并检查相关历史。
+在线 Markdown 的 `daily`、`WorkspacePaths`、`DailyQuery` 和 `DailyResult` 可以从 `mcbtodo_client::daemon_client::markdown` 一起导入。所有 SDK 特性都排除核心存储。
+
+核心内部的 [mcbtodo-local](../crates/local/src/lib.rs) 负责离线操作，其 `LocalMarkdown` 不提供 `commands()` 或 `queries()`。完成事件通过 `completion_page` 分页导出，通过 `import_completion` 逐条导入。逻辑同步依次使用 `export_logical_sync`、`preview_logical_sync` 和 `apply_logical_sync`，确认时使用预览给出的摘要。Unix 上执行或恢复工作项迁移还需传入设备的 `WorkspacePaths`，由核心取得状态锁和提案锁并检查相关历史。
 
 默认 SDK 的正常依赖仍通过协议间接包含 `mcbtodo-workflow`、`mcbtodo-ports` 和 Linux 平台适配。它不含应用层、Vault、工作区 SQLite 存储、执行器、终端或 GUI。桌面当前依赖 `host,interactive,native-agent,markdown`。[桌面仓库](https://github.com/MCB-SMART-BOY/mcbtodo-desktop) 在 [Cargo.toml](https://github.com/MCB-SMART-BOY/mcbtodo-desktop/blob/main/Cargo.toml) 中精确锁定 crates.io 发布的 `mcbtodo-client`，从自己的 `Cargo.lock` 独立构建。变更 SDK 时先在本仓库验证并发布，再更新桌面的依赖和锁文件。运行时通过 SDK 连接配套的核心服务。
 

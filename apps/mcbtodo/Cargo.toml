@@ -29,7 +29,8 @@ base64.workspace = true
 chrono.workspace = true
 clap.workspace = true
 mcbtodo-application = { workspace = true, default-features = false }
-mcbtodo-client = { workspace = true, features = ["host", "interactive", "native-agent", "markdown-local"] }
+mcbtodo-local.workspace = true
+mcbtodo-client = { workspace = true, features = ["host", "interactive", "native-agent", "markdown", "terminal"] }
 mcbtodo-domain.workspace = true
 mcbtodo-platform.workspace = true
 mcbtodo-workflow.workspace = true

@@ -74,7 +74,7 @@ impl InstalledCore {
             .current_dir("/")
             .output()
             .with_context(|| format!("无法检查核心程序版本 {}", core.path.display()))?;
-        let expected = concat!("mcbtodo ", env!("CARGO_PKG_VERSION"));
+        let expected = format!("mcbtodo {}", crate::CORE_VERSION);
         let actual = output.stdout.trim_ascii();
         ensure!(
             output.status.success() && actual == expected.as_bytes(),
@@ -93,9 +93,18 @@ impl InstalledCore {
         &self.path
     }
 
+    // The root argument selects the database. HOME independently selects
+    // the device state, including the socket, owner record and service lock.
+    #[cfg(all(target_os = "linux", feature = "interactive"))]
+    pub(crate) fn workspace_command(&self, paths: &WorkspacePaths) -> Command {
+        let mut command = self.command();
+        command.env("HOME", paths.home_dir());
+        command
+    }
+
     // Keep this handle alive until spawn. CLOEXEC closes the descriptor
     // after the kernel resolves it. Preserve argv[0] for CLI diagnostics.
-    pub(crate) fn command(&self) -> Command {
+    fn command(&self) -> Command {
         #[cfg(target_os = "linux")]
         {
             use std::os::{fd::AsRawFd, unix::process::CommandExt};
@@ -233,7 +242,7 @@ mod tests {
                         scope: cursor.root,
                         rights: [Right::Read].into(),
                     },
-                    build: "test".into(),
+                    build: crate::CORE_VERSION.into(),
                     workspace: WorkspaceKind::SingleRoot,
                     operations: vec![Capability::Board, Capability::Daily, Capability::Receipt],
                 };

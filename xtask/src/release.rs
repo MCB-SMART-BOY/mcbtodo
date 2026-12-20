@@ -197,7 +197,7 @@ mod native {
         let record = {
             use mcbtodo_protocol::{wire::PROTOCOL_VERSION, worker::WORKER_PROTOCOL_VERSION};
             let mut record = record;
-            record["versions"]["mcbtodo-client"] = json!(VERSION);
+            record["versions"]["mcbtodo-client"] = json!(mcbtodo_client::SDK_VERSION);
             record["workspace_ipc"] = json!(PROTOCOL_VERSION);
             record["worker_ipc"] = json!(WORKER_PROTOCOL_VERSION);
             record

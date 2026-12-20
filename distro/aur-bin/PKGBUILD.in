@@ -9,6 +9,7 @@ license=('Apache-2.0')
 depends=('glibc' 'gcc-libs' 'systemd' 'libxkbcommon' 'libxkbcommon-x11' 'fontconfig'
          'freetype2' 'noto-fonts' 'noto-fonts-cjk' 'wayland' 'libxcb' 'libx11'
          'vulkan-icd-loader' 'vulkan-driver')
+checkdepends=('jq')
 provides=("mcbtodo=$pkgver")
 conflicts=('mcbtodo')
 options=('!strip' '!debug')
@@ -23,6 +24,7 @@ check() {
   cd "$srcdir/mcbtodo-suite-linux-$CARCH/usr/bin"
   [[ $(./mcbtodo --version) == "mcbtodo $pkgver" ]]
   [[ $(./mcbtodo-desktop --version) == "mcbtodo-desktop $_desktopver" ]]
+  ./mcbtodo-desktop --build-info | jq -e '. == @DESKTOP_CONTRACT@' >/dev/null
   ./mcbtodo serve --help >/dev/null
 }
 

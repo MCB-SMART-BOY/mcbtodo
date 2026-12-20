@@ -2,7 +2,7 @@
 
 [统一蓝图](blueprint-review.md)登记当前交付范围、仍在旧库的功能、原十二步场景和下一个用户目标。修改业务前先确定谁持有根、由谁裁决、哪些窗口需要刷新。完成一个前置时，用户要能核对完成事件、新解锁的工作和其他窗口看到的同一次决定。
 
-本文描述 [0.7.0](release-0.7.md)。[单根指南](workspace-desk.md)演示实际操作，[架构验收记录](architecture-assessment.md)记录 0.2.3 的历史环境。[产品设计](design.md)和[早期边界讨论](archive/architecture.md)保留设计目标与历史取舍。
+本文描述当前核心与 SDK 0.8.0。历史版本见 [0.7.0](release-0.7.md)。[单根指南](workspace-desk.md)演示实际操作，[架构验收记录](architecture-assessment.md)记录 0.2.3 的历史环境。[产品设计](design.md)和[早期边界讨论](archive/architecture.md)保留设计目标与历史取舍。
 
 ## 一个核心程序，多个进程
 
@@ -41,7 +41,7 @@ Linux Daemon 启动时先建立[工作区监听](../crates/vault/src/watch.rs)�
 | TUI 和 GUI 的组合视图 | [Views](../apps/mcbtodo-daemon/src/runtime/views.rs) | 一个活动窗口。图、大纲、日历、提醒共用观察，搜索复用大纲 |
 | `calendar`、`calendar export-ical` 与绑定默认库的 MCP `calendar_day` | [日历投影](../crates/application/src/meros_graph/calendar.rs) | 同时区优先复用覆盖请求区间的窗口。不同显示时区从当前观察重新投影 |
 | 经 Daemon 查询原生 WorkItem、证据、历史、大纲、收件箱、截止日上下文、文档定位和依赖预览 | [只读请求](../apps/mcbtodo-daemon/src/server/projection.rs)经 [`submit_read`](../crates/application/src/meros_graph.rs) 执行 | 服务先检查参数，随后从本次观察取所需结果。查询也能推进活动视图和提醒 |
-| CLI 显式 `--vault PATH calendar`、独立校验、iCalendar 导入、逻辑同步与完成事件交换 | [LocalMarkdown](../crates/client/src/markdown_local.rs) | SDK 按指定路径和时区访问所选库，CLI 处理参数与流式输入输出。外部库不会切换后台提醒或触发器的工作区 |
+| CLI 显式 `--vault PATH calendar`、独立校验、iCalendar 导入、逻辑同步与完成事件交换 | [LocalMarkdown](../crates/local/src/markdown_local.rs) | 核心的 `mcbtodo-local` 按指定路径和时区访问所选库，CLI 处理参数与流式输入输出。外部库不会切换后台提醒或触发器的工作区 |
 
 命令行大纲需显式使用 `mcbtodo outline --daemon` 才经过后台服务。[提交与在途查询](daemon-submission.md)解释哪些请求可以合并。[变化捕获](vault-capture.md)说明外部编辑、受管理写入和重启后各自需要的核对。默认 Vault 按规范路径识别。指向默认根的符号链接仍绑定默认提案、备份和 [MCP 日常工具](mcp-daily.md)，内容树内的符号链接会被拒绝。
 
@@ -65,7 +65,7 @@ Linux Daemon 启动时先建立[工作区监听](../crates/vault/src/watch.rs)�
 
 ## Cargo 工作区
 
-[根清单](../Cargo.toml)列出 18 个成员。目录名省略 `mcbtodo-` 前缀的 crate 使用同一套[命名规则](naming.md)。[桌面客户端](https://github.com/MCB-SMART-BOY/mcbtodo-desktop)在独立仓库维护 Cargo 清单、锁文件、测试及发行流水线。其唯一直接依赖的 mcbtodo 业务包是从 crates.io 获取的 [mcbtodo-client](https://crates.io/crates/mcbtodo-client)，[源码](../crates/client/src/lib.rs)随核心维护。客户端导出[前端使用的类型](../crates/client/src/model.rs)，负责[识别与打开工作区](../crates/client/src/desk/workspace.rs)、连接和统一提交。底层类型仍来自领域和协议包，修改这些类型时要联合验证。
+[根清单](../Cargo.toml)列出 19 个成员。目录名省略 `mcbtodo-` 前缀的 crate 使用同一套[命名规则](naming.md)。[桌面客户端](https://github.com/MCB-SMART-BOY/mcbtodo-desktop)在独立仓库维护 Cargo 清单、锁文件、测试及发行流水线。其唯一直接依赖的 mcbtodo 业务包是从 crates.io 获取的 [mcbtodo-client](https://crates.io/crates/mcbtodo-client)，[源码](../crates/client/src/lib.rs)随核心维护。客户端导出[前端使用的类型](../crates/client/src/model.rs)，负责[识别与打开工作区](../crates/client/src/desk/workspace.rs)、连接和统一提交。底层类型仍来自领域和协议包，修改这些类型时要联合验证。
 
 [桌面窗口](https://github.com/MCB-SMART-BOY/mcbtodo-desktop/blob/main/src/windows.rs)共享事件循环，工作台窗口可以单独关闭。同一个工作区的各窗口共用后台服务，分别从游标刷新。窗口间只传递浏览位置。新窗口不复制正在编辑的表单、Agent 的运行或授权决定。[浏览历史](https://github.com/MCB-SMART-BOY/mcbtodo-desktop/blob/main/src/desk/travel.rs)可以重放选区和视图，不会重放提交。各窗口提交仍需经过服务的版本校验。独立构建只需桌面仓库和注册表依赖。运行时先连接已有的 IPC v3 服务，需要启动或维护时才查找核心程序。
 

@@ -271,7 +271,7 @@ pub(super) fn field(key: &str) -> Value {
             json!({"type":"string","pattern":"^[a-fA-F0-9]{64}$","description":"Current SHA-256 document revision from daily_show, daily_review or list_inbox. Refresh on stale revision."})
         }
         "title" => {
-            json!({"type":"string","minLength":1,"maxLength":mcbtodo_client::markdown_local::MAX_TITLE_CHARS})
+            json!({"type":"string","minLength":1,"maxLength":mcbtodo_local::markdown_local::MAX_TITLE_CHARS})
         }
         "after" => {
             json!({"type":"array","items":{"type":"string","format":"uuid"},"description":"Prerequisite work UUIDs."})

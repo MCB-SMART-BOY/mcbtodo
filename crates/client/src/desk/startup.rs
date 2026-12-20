@@ -96,6 +96,10 @@ impl Desk {
         scope: Option<Id>,
         frontend: Frontend,
     ) -> Result<Self> {
+        ensure!(
+            paths.home_dir().is_absolute(),
+            crate::ClientError::InvalidRequest
+        );
         let connect = || Self::open_projection(paths, root.clone(), zone, date, scope, frontend);
         match connect() {
             Err(e) if absent(&e) && std::env::var_os("MCB_SESSION").is_none() => {}
@@ -107,7 +111,7 @@ impl Desk {
             None
         } else {
             Some(SessionService(
-                core.command()
+                core.workspace_command(paths)
                     .args(["serve", "--vault"])
                     .arg(&root)
                     .arg("--attached")

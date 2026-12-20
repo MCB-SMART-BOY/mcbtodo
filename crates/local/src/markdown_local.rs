@@ -1,14 +1,13 @@
-//! Explicitly selected local Markdown operations. The default client and the
-//! desktop do not enable this feature. No operation retries an IPC write.
+//! Explicitly selected local Markdown operations. Only core frontends depend on this crate. No operation retries an IPC write.
 //!
 //! A local binding never gives out the application's unrestricted reader or
 //! writer. The exposed operations retain typed revisions and publication errors.
 //! ```compile_fail
-//! use mcbtodo_client::markdown_local::LocalMarkdown;
+//! use mcbtodo_local::markdown_local::LocalMarkdown;
 //! fn writer(local: LocalMarkdown<'_>) { let _ = local.commands(); }
 //! ```
 //! ```compile_fail
-//! use mcbtodo_client::markdown_local::LocalMarkdown;
+//! use mcbtodo_local::markdown_local::LocalMarkdown;
 //! fn reader(local: LocalMarkdown<'_>) { let _ = local.queries(); }
 //! ```
 mod exchange;
@@ -77,7 +76,7 @@ pub struct LocalMarkdown<'a> {
 }
 
 // Deliberately enumerate the application operations used as-is. Adding an
-// operation to VaultCommands/VaultQueries must not extend the public SDK.
+// operation to VaultCommands/VaultQueries must not extend this adapter.
 macro_rules! local_operations {
     ($service:ident { $(fn $name:ident($($arg:ident: $ty:ty),*) -> $result:ty;)* }) => {
         $(pub fn $name(self, $($arg: $ty),*) -> $result {

@@ -396,6 +396,9 @@ impl Ui {
                 self.feedback = Some(format!("{} · {text}", row.item.title));
             }
         }
+        if !finished && self.desk.write_status() != update.desk.write_status() {
+            self.feedback = update.desk.write_notice().map(str::to_owned);
+        }
         self.desk = update.desk;
         if board_changed {
             self.groups = self.desk.group_indices();

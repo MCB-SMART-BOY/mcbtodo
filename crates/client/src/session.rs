@@ -321,7 +321,8 @@ impl Client {
         {
             return Err(ClientError::Authentication);
         }
-        if caps.workspace != service::WorkspaceKind::SingleRoot || caps.build.is_empty() {
+        if caps.workspace != service::WorkspaceKind::SingleRoot || caps.build != crate::CORE_VERSION
+        {
             return Err(ClientError::Incompatible);
         }
         let capabilities = Capabilities {

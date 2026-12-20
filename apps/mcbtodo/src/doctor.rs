@@ -10,9 +10,9 @@ use std::{
 
 use anyhow::{Result, ensure};
 use chrono_tz::Tz;
-use mcbtodo_client::markdown_local::LocalMarkdown;
 #[cfg(target_os = "linux")]
 use mcbtodo_execution::{codex_host, notification::NotifySend, sandbox::SandboxExecutable};
+use mcbtodo_local::markdown_local::LocalMarkdown;
 #[cfg(target_os = "linux")]
 use mcbtodo_platform::agent_policy::AgentBackend;
 use mcbtodo_platform::{AppConfig, WorkspacePaths};

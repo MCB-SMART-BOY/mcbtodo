@@ -9,7 +9,7 @@ use mcbtodo_platform::WorkspacePaths;
 use mcbtodo_workflow::{SimulationTrace, WorkflowRevision};
 
 use super::{LocalMarkdown, PersistedDocument, Revision, Vault};
-use crate::daemon_client;
+use mcbtodo_client::daemon_client;
 
 pub fn validate_draft(paths: &WorkspacePaths, graph: impl AsRef<Path>) -> Result<WorkflowRevision> {
     WorkflowUseCases::new(paths.state_dir()).validate_draft(graph)

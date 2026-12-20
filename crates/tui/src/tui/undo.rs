@@ -3,8 +3,8 @@
 use std::path::Path;
 
 use mcbtodo_client::daemon_client::{self, WriteFailure};
-use mcbtodo_client::markdown_local::{LocalMarkdown, WriteError};
 use mcbtodo_domain::{Id, WorkItemPatch, WorkItemStatus};
+use mcbtodo_local::markdown_local::{LocalMarkdown, WriteError};
 use mcbtodo_platform::WorkspacePaths;
 
 use super::{

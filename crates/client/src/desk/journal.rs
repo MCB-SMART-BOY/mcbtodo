@@ -1,6 +1,9 @@
 //! A journal page is a Markdown resource. Its address depends on the scope,
 //! civil interval and purpose, never the displayed title, body or time zone.
-use super::{Desk, Environment, environment::new_id};
+use super::{
+    Desk, Environment,
+    environment::{ResourceEdit, new_id},
+};
 use anyhow::{Result, ensure};
 use chrono::{Datelike, Duration, Months, NaiveDate};
 use chrono_tz::Tz;
@@ -8,7 +11,7 @@ use mcbtodo_domain::{
     Id, WorkItemStatus,
     time::{DateSpan, date_window},
     workspace::{
-        Action, Cursor, WorkItem,
+        Cursor, WorkItem,
         service::{Activity, Management},
     },
 };
@@ -236,16 +239,22 @@ impl Period {
         Ok(Some(doc.revision))
     }
 
-    /// Submit via Desk::manage_at with this environment's original cursor.
+    /// Submit via Desk::edit_resource with this environment's original cursor.
     /// No implicit description, work item, front matter or generated checklist.
-    pub fn put(self, env: &Environment, scope: Id, page: Page, text: String) -> Result<Action> {
+    pub fn put(
+        self,
+        env: &Environment,
+        scope: Id,
+        page: Page,
+        text: String,
+    ) -> Result<ResourceEdit> {
         ensure!(env.editable, "当前身份不能编辑手账");
         let existing = self.revision(env, scope, page)?;
         ensure!(
             existing.is_some() || !text.trim().is_empty(),
             "请先写下内容"
         );
-        Ok(Action::Put {
+        Ok(ResourceEdit::Revise {
             id: self.id(scope, page),
             home: scope,
             media: "text/markdown".into(),
@@ -270,30 +279,29 @@ impl Desk {
 
     /// Explicitly turn an idea into work. Keep the source intact and create
     /// its link in the same commit as the new work, without choosing a time.
-    pub fn work_from_note(
+    pub(super) fn work_from_note(
         &mut self,
         base: Cursor,
         resource: Id,
         revision: Id,
         title: String,
-    ) -> Result<Id> {
+    ) -> Result<()> {
         let title = title.trim();
         ensure!(!title.is_empty(), "请填写工作标题");
         ensure!(
             !title.contains(['\r', '\n']),
             "请用一行写下要做的事。原文会保留。"
         );
-        let item = new_id();
+
         self.manage_edit(
             base,
             Management::FromResource {
                 resource,
                 revision,
                 title: title.to_owned(),
-                item,
+                item: new_id(),
             },
-        )?;
-        Ok(item)
+        )
     }
 }
 
@@ -378,7 +386,7 @@ mod tests {
         assert_ne!(id, period.id(root, Page::Plan));
         assert_ne!(id, period.id(root, Page::Review));
         let body = "# 灵感\n\n- [ ] 只记在这里  \n";
-        let write = || Action::Put {
+        let write = || ResourceEdit::Revise {
             id,
             home: root,
             media: "text/markdown".into(),

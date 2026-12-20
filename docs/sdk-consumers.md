@@ -2,22 +2,36 @@
 
 写新客户端时，先看[默认 SDK 的连接、提交和恢复](client-sdk.md)。以下各端需要更多信息，例如终端要输出完整回执，桌面要对照原计划逐行展示修改。它们按需启用适配器。核心程序仍负责运行服务和 Worker，单根存储的事务、权限与沙箱规则继续由核心执行。
 
+桌面使用 `Arc<Desk>` 持有当前观察，通过 `poll_snapshot` 刷新。界面操作取结构化反馈，资源和范围使用 `ResourceEdit`。键盘和按钮不依赖命令标签长度。
+
 ## 操作与调用方
 
 | 操作 | 调用方 | SDK 入口 | 必须保持的行为 |
 |---|---|---|---|
 | 连接服务、选范围、验证身份 | CLI、MCP、Shell、TUI、GUI | [Workspace 与 ToolSession](../crates/client/src/workspace.rs)、[Client 与 Session](../crates/client/src/session.rs)、Desk | 绑定根、世代和身份。每次操作由服务重新鉴权。已发出的写入不能因断线改走本地 |
 | 看板、日期、依赖、按输入顺序解析工作 | CLI、MCP、Shell、TUI、GUI | Workspace 的 query、board、resolve 和 [Session 的工作台投影](../crates/client/src/interactive.rs) | 日期和时区与请求一致。窗口独立消费增量。CLI 保持 JSON、文本和标准输入输出 |
-| 新增、标题、到期日、时间块、依赖、完成、重开、批量、撤销 | CLI、MCP、Shell、TUI、GUI 各自原有的子集 | Workspace 的 daily、work、apply、receipt，[DeskAction](../crates/client/src/desk/operations.rs)，[Desk 的完成与重开](../crates/client/src/desk/completion.rs) | 识别原请求和回执。保留预览、确认和冲突处理。刷新失败不会重新提交 |
+| 新增、标题、到期日、时间块、依赖、完成、重开、批量、撤销 | CLI、MCP、Shell、TUI、GUI 各自原有的子集 | Workspace 的 daily、work、apply、receipt，[DeskAction](../crates/client/src/desk/operations.rs)，[Desk 的写入与恢复](../crates/client/src/desk/writes.rs) | 识别原请求和回执。保留预览、确认和冲突处理。刷新失败不会重新提交 |
 | 草案、逐行调整、审阅、决定、撤回 | CLI、MCP、Shell、TUI、GUI、Agent 起草 | [Workspace::plan](../crates/client/src/workspace/plans.rs)，DeskAction 的 Review、Toggle、Set、Confirm 等，[批量排期](../crates/client/src/desk/batch.rs) | 核对计划 ID 和返回状态。依据审阅当时的证明提交。模型建议只能按权限起草 |
 | 资源版本、范围目录、关系和手账 | CLI、工作台及原有只读调用方 | Workspace 的 resource 和 read，[Desk 的环境与管理编辑](../crates/client/src/desk/environment.rs)、[手账](../crates/client/src/desk/journal.rs) | 保留编辑时游标，受限票据只读取可见范围中允许的笔记版本 |
 | 用户、会话、授权、撤权、审计 | CLI、Shell、GUI 及工作台身份查询 | [Workspace 的管理操作](../crates/client/src/workspace/access.rs)、[授权快照与确认](../crates/client/src/grants.rs) | GUI 用观察到的授权集合和原游标确认。私有票据文件不可覆盖，设备选项不能增加权限 |
 | 全局历史、当前快照、变化通知 | CLI、获准的 MCP 工具、外部 SDK 使用者 | Workspace 的 show 和 changes，[Session::changes](../crates/client/src/changes.rs) | 分页必须连续，消费后才推进游标。默认 SDK 只返回失效信息，工作区快照和历史页只返回公开会话信息，均不含 `verifier` |
 | 本机模型、工具审批、取消、恢复、聊天记录 | Shell、TUI、GUI | [AgentSelection 与 DeskAction::Ask](../crates/client/src/desk/operations.rs)、[审批](../crates/client/src/desk/agent/control.rs)、[会话](../crates/client/src/desk/conversations.rs) | 明确决定是否附带工作。审批绑定本轮对话和身份，批准后重新核对设备策略、游标和授权。取消后隐藏旧流式内容 |
-| 外观、侧栏、分层偏好、快捷键、Agent 策略 | GUI、TUI 和终端启动 | [Preference](../crates/client/src/preferences.rs)、[terminal](../crates/client/src/preferences/terminal.rs) | 窗口维护展示状态。保存时核对已读版本，避免覆盖另一个编辑者。用户偏好以根和用户为键，更窄的层级还区分世代 |
+| 外观、侧栏、分层偏好、快捷键、Agent 策略 | GUI、TUI 和终端启动 | [Preference](../crates/client/src/preferences.rs)、[terminal](../crates/client/src/preferences/terminal.rs) | 窗口维护设备偏好键名和展示状态。SDK 负责版本比较和原子写入。保存时核对已读版本，避免覆盖另一个编辑者。用户偏好以根和用户为键，更窄的层级还区分世代 |
 | Markdown 日历、完成、提醒、专注、工作流 | CLI、MCP、TUI、GUI 各自原有的子集 | [daemon_client](../crates/client/src/daemon_client.rs)、[markdown](../crates/client/src/daemon_client/markdown.rs)、[runtime](../crates/client/src/daemon_client/runtime.rs) | 保留原服务的资源限制、分页与回执。异步视图使用 ViewRequest 并按缓存基线应用 |
-| 本地 Markdown 查询与写入 | CLI、TUI、获准的 MCP 只读工具 | [LocalMarkdown](../crates/client/src/markdown_local.rs)、proposal、saved_views | 单独启用 `markdown-local`，保留修订检查和发布结果。GUI 不启用 |
-| Markdown 完成事件、逻辑同步、投影、工作项迁移与离线日志升级 | CLI | `LocalMarkdown` 的具名方法 | CLI 解析参数、控制输入输出流和退出码。SDK 负责打开所选库和校验修订。执行和恢复工作项迁移时按设备、提案和 Vault 的次序加锁，检查专注记录、绑定和证据 |
+| 本地 Markdown 查询与写入 | CLI、TUI、获准的 MCP 只读工具 | [LocalMarkdown](../crates/local/src/markdown_local.rs)、proposal、saved_views | 核心使用独立的 `mcbtodo-local`，保留修订检查和发布结果。GUI 不启用 |
+| Markdown 完成事件、逻辑同步、投影、工作项迁移与离线日志升级 | CLI | `LocalMarkdown` 的具名方法 | CLI 解析参数、控制输入输出流和退出码。核心适配器负责打开所选库和校验修订。执行和恢复工作项迁移时按设备、提案和 Vault 的次序加锁，检查专注记录、绑定和证据 |
+
+## 操作来源
+
+| 服务看到的来源 | 发起入口 |
+|---|---|
+| `sdk` | Desktop、默认 SDK 会话 |
+| `shell` | Shell、工作区 TUI |
+| `cli` | CLI，含独占本地执行 |
+| `mcp` | MCP 工具 |
+| `agent:{适配器名称}` | 用户批准后由内置 Agent 创建的计划草稿 |
+
+新增、编辑、完成、撤回和资源管理都沿用发起会话的来源。人工修订、采纳或撤回代理草稿时记录实际执行者的入口。来源参与回执核对，授权仍取决于用户、票据和范围。
 
 ## 如何确认提交结果
 

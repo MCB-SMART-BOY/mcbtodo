@@ -1,8 +1,8 @@
 //! The git tag is an input to the archive, so pin AUR recipes after building the tag.
 use crate::engineering::run;
-use crate::linux_dist::{Inputs, asset, check_entry_file, desktop_version};
+use crate::linux_dist::{Inputs, asset, check_entry_file, desktop_contract, desktop_version};
 use anyhow::{Context, Result, ensure};
-use mcbtodo_protocol::wire::PROTOCOL_VERSION;
+use mcbtodo_client::SDK_VERSION;
 use std::{fs, path::Path, process::Command};
 
 const VERSION: &str = env!("CARGO_PKG_VERSION");
@@ -142,7 +142,7 @@ fn check_lock(text: &str, app: &str, version: &str) -> Result<()> {
         .get("package")
         .and_then(toml::Value::as_array)
         .context("missing packages in Cargo.lock")?;
-    for (name, expected) in [(app, version), ("mcbtodo-client", VERSION)] {
+    for (name, expected) in [(app, version), ("mcbtodo-client", SDK_VERSION)] {
         let mut matches = packages
             .iter()
             .filter(|pkg| pkg.get("name").and_then(toml::Value::as_str) == Some(name));
@@ -172,7 +172,11 @@ fn check_desktop_source(archive: &Path, version: &str) -> Result<()> {
     let read = |file| source_text(archive, &stem, file);
     check_lock(&read("Cargo.lock")?, "mcbtodo-desktop", version)?;
     check_entry_file(&read("distro/mcbtodo.desktop")?)?;
-    let manifest: toml::Table = read("Cargo.toml")?.parse()?;
+    check_desktop_manifest(&read("Cargo.toml")?, version)
+}
+
+fn check_desktop_manifest(text: &str, version: &str) -> Result<()> {
+    let manifest: toml::Table = text.parse()?;
     let package = manifest.get("package").context("missing desktop package")?;
     ensure!(
         package.get("name").and_then(toml::Value::as_str) == Some("mcbtodo-desktop")
@@ -181,23 +185,36 @@ fn check_desktop_source(archive: &Path, version: &str) -> Result<()> {
                 .get("metadata")
                 .and_then(|m| m.get("mcbtodo"))
                 .and_then(|m| m.get("workspace-ipc"))
-                .and_then(toml::Value::as_integer)
-                == Some(i64::from(PROTOCOL_VERSION)),
-        "wrong desktop source version or IPC"
+                .is_none(),
+        "wrong desktop source version or manual IPC override"
     );
     let client = manifest
         .get("dependencies")
         .and_then(|d| d.get("mcbtodo-client"))
         .and_then(toml::Value::as_table)
         .context("missing desktop SDK dependency")?;
+    let mut features = client
+        .get("features")
+        .and_then(toml::Value::as_array)
+        .context("missing SDK features")?
+        .iter()
+        .map(|v| v.as_str().context("invalid SDK feature"))
+        .collect::<Result<Vec<_>>>()?;
+    features.sort_unstable();
     ensure!(
-        client.get("version").and_then(toml::Value::as_str) == Some(format!("={VERSION}").as_str())
+        client.get("version").and_then(toml::Value::as_str)
+            == Some(format!("={SDK_VERSION}").as_str())
+            && client
+                .get("default-features")
+                .and_then(toml::Value::as_bool)
+                == Some(false)
+            && features == ["host", "interactive", "markdown", "native-agent"]
             && ["path", "git", "registry", "package"]
                 .iter()
                 .all(|&key| !client.contains_key(key))
             && !manifest.contains_key("patch")
             && !manifest.contains_key("replace"),
-        "expected unpatched crates.io dependency on mcbtodo-client ={VERSION}"
+        "expected exact crates.io desktop features for mcbtodo-client ={SDK_VERSION}"
     );
     Ok(())
 }
@@ -250,7 +267,7 @@ fn pin(root: &Path, source: &Path, binary: &Path, assets: &Path) -> Result<()> {
             .replace("@SOURCE_SHA256@", &source_hash)
             .replace("@DESKTOP_VERSION@", desktop)
             .replace("@DESKTOP_SOURCE_SHA256@", &desktop_hash)
-            .replace("@WORKSPACE_IPC@", &PROTOCOL_VERSION.to_string())
+            .replace("@DESKTOP_CONTRACT@", &desktop_contract(desktop).to_string())
             .replace("@X86_64_SHA256@", &x86)
             .replace("@AARCH64_SHA256@", &arm);
         let tmp = tempfile::tempdir()?;
@@ -335,7 +352,7 @@ name = "mcbtodo-desktop"
 version = "3.2.1"
 [[package]]
 name = "mcbtodo-client"
-version = "{VERSION}"
+version = "{SDK_VERSION}"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "{}"
 "#,
@@ -344,11 +361,37 @@ checksum = "{}"
         let check = |lock: &str| check_lock(lock, "mcbtodo-desktop", "3.2.1");
         check(&lock)?;
         for bad in [
-            lock.replace(VERSION, "0.0.0"),
+            lock.replace(SDK_VERSION, "0.0.0"),
             lock.replace("3.2.1", "0.0.0"),
             lock.replace("mcbtodo-client", "other"),
             lock.replace("registry+", "git+"),
             lock.replace("checksum", "missing"),
+        ] {
+            assert!(check(&bad).is_err());
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn desktop_source_pins_the_sdk_without_local_markdown_or_a_second_ipc_version() -> Result<()> {
+        let valid = format!(
+            r#"[package]
+name = "mcbtodo-desktop"
+version = "1.2.3"
+[dependencies.mcbtodo-client]
+version = "={SDK_VERSION}"
+default-features = false
+features = ["host", "interactive", "native-agent", "markdown"]
+"#
+        );
+        let check = |text: &str| check_desktop_manifest(text, "1.2.3");
+        check(&valid)?;
+        for bad in [
+            valid.replace("markdown", "markdown-local"),
+            valid.replace("false", "true"),
+            valid.replace(SDK_VERSION, "0.0.0"),
+            format!("{valid}[package.metadata.mcbtodo]\nworkspace-ipc = 999"),
+            format!("{valid}[package.metadata.mcbtodo]\nworkspace-ipc = -3.5"),
         ] {
             assert!(check(&bad).is_err());
         }

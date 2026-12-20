@@ -4,14 +4,14 @@ use anyhow::{Context, Result, ensure};
 use chrono::{DateTime, FixedOffset, NaiveDate};
 use chrono_tz::Tz;
 use clap::{Args, Subcommand};
-use mcbtodo_client::markdown_local::{
-    LocalMarkdown,
-    scheduling::{ScheduleDraft, ScheduleReview, WorkScheduleRecord},
-};
 use mcbtodo_domain::{
     Id,
     scheduling::{AvailabilityQuery, WorkSchedule},
     time::{DateSpan, DateTimeSpan},
+};
+use mcbtodo_local::markdown_local::{
+    LocalMarkdown,
+    scheduling::{ScheduleDraft, ScheduleReview, WorkScheduleRecord},
 };
 use serde::{Serialize, de::DeserializeOwned};
 

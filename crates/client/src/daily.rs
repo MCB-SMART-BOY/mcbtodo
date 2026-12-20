@@ -11,9 +11,26 @@ use mcbtodo_domain::{
 };
 use mcbtodo_protocol::workspace::ExchangeError;
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 #[non_exhaustive]
 pub enum DailyAction {
+    /// Creates an item in the session's selected scope.
+    Add {
+        title: String,
+    },
+    Rename {
+        item: ItemId,
+        title: String,
+    },
+    Inbox {
+        item: ItemId,
+        present: bool,
+    },
+    Require {
+        item: ItemId,
+        prerequisite: ItemId,
+        present: bool,
+    },
     Complete(ItemId),
     Reopen(ItemId),
     Due {
@@ -33,6 +50,7 @@ pub enum DailyAction {
 /// Reusing a clone retains the same request ID.
 #[derive(Clone)]
 pub struct PreparedDaily {
+    input: &'static str,
     base: Cursor,
     zone: TimeZone,
     request: Request,
@@ -49,6 +67,7 @@ impl PreparedDaily {
     }
     pub fn pending(&self) -> Pending {
         Pending {
+            input: self.input,
             context: self.base.context,
             id: self.id(),
         }
@@ -62,7 +81,8 @@ impl PreparedDaily {
         }
     }
     fn review(&self, review: service::DailyReview) -> Result<DailyReview, ClientError> {
-        if review.base != self.request.base
+        if (needs_description(&self.request) && review.changes.is_empty())
+            || review.base != self.request.base
             || review.request_id != self.request.request_id
             || service::DailyReview::request_id_from_proof(&review.proof) != Some(review.request_id)
         {
@@ -70,7 +90,7 @@ impl PreparedDaily {
         }
         Ok(DailyReview {
             prepared: self.clone(),
-            review: Box::new(review),
+            raw: Box::new(review),
         })
     }
 }
@@ -79,7 +99,7 @@ impl PreparedDaily {
 #[derive(Clone)]
 pub struct DailyReview {
     prepared: PreparedDaily,
-    review: Box<service::DailyReview>,
+    pub(crate) raw: Box<service::DailyReview>,
 }
 impl DailyReview {
     pub fn id(&self) -> RequestId {
@@ -89,14 +109,30 @@ impl DailyReview {
         self.prepared.base()
     }
     pub fn changes(&self) -> &[String] {
-        &self.review.changes
+        &self.raw.changes
     }
     pub fn conflicts(&self) -> &[String] {
-        &self.review.conflicts
+        &self.raw.conflicts
     }
     pub fn pending(&self) -> Pending {
         self.prepared.pending()
     }
+}
+
+// A new item must be visible in the preview. A prerequisite decision
+// must explicitly describe even an unchanged edge before confirmation.
+pub(crate) fn needs_description(request: &Request) -> bool {
+    matches!(
+        &request.actions[..],
+        [Action::Add { .. } | Action::Require { .. }]
+    )
+}
+
+pub(crate) fn validate_title(title: &str) -> Result<(), ClientError> {
+    if title.trim().is_empty() || title.len() > 4096 || title.contains('\0') {
+        return Err(ClientError::InvalidRequest);
+    }
+    Ok(())
 }
 
 impl Session {
@@ -108,10 +144,6 @@ impl Session {
         zone: TimeZone,
         actions: impl IntoIterator<Item = DailyAction>,
     ) -> Result<PreparedDaily, ClientError> {
-        self.check(base)?;
-        if base.zone.is_some_and(|z| z != zone) {
-            return Err(ClientError::ContextMismatch);
-        }
         let actions: Vec<_> = actions
             .into_iter()
             .take(mcbtodo_domain::MAX_DONE_TARGETS + 1)
@@ -137,6 +169,31 @@ impl Session {
                     Action::Reopen { items }
                 }
             }
+            [Add { title }] => Action::Add {
+                id: Id::new_v4(),
+                home: self.scope().0,
+                title: title.clone(),
+                requires: Vec::new(),
+            },
+            [Rename { item, title }] => Action::Edit {
+                id: item.0,
+                title: title.clone(),
+            },
+            [Inbox { item, present }] => Action::Inbox {
+                id: item.0,
+                present: *present,
+            },
+            [
+                Require {
+                    item,
+                    prerequisite,
+                    present,
+                },
+            ] => Action::Require {
+                id: item.0,
+                prerequisite: prerequisite.0,
+                present: *present,
+            },
             [Due { item, date }] => Action::Due {
                 id: item.0,
                 due: *date,
@@ -155,12 +212,29 @@ impl Session {
             [Undo(commit)] => Action::Undo { commit: commit.0 },
             _ => return Err(ClientError::InvalidRequest),
         };
+        self.prepare_action(base, zone, action)
+    }
+
+    pub(crate) fn prepare_action(
+        &self,
+        base: &Cursor,
+        zone: TimeZone,
+        action: Action,
+    ) -> Result<PreparedDaily, ClientError> {
+        self.check(base)?;
+        if base.zone.is_some_and(|z| z != zone) {
+            return Err(ClientError::ContextMismatch);
+        }
+        if let Action::Add { title, .. } | Action::Edit { title, .. } = &action {
+            validate_title(title)?;
+        }
         let request = Request {
             request_id: Id::new_v4(),
             base: base.raw.clone(),
             actions: vec![action],
         };
         Ok(PreparedDaily {
+            input: Pending::source(self.client.input())?,
             base: base.clone(),
             zone,
             request,
@@ -170,6 +244,9 @@ impl Session {
     /// Request the service's preview without committing anything.
     pub fn preview(&self, prepared: &PreparedDaily) -> Result<DailyReview, ClientError> {
         self.check(prepared.base())?;
+        if prepared.input != self.client.input() {
+            return Err(ClientError::ContextMismatch);
+        }
         let Reply::Review(review) = self.read(prepared.command(true, None))? else {
             return Err(ClientError::InvalidResponse);
         };
@@ -183,27 +260,52 @@ impl Session {
     }
 
     pub fn confirm(&self, review: &DailyReview) -> SubmitOutcome {
-        self.send_daily(&review.prepared, Some(review.review.proof.clone()))
+        self.send_daily(&review.prepared, Some(review.raw.proof.clone()))
     }
     fn send_daily(&self, prepared: &PreparedDaily, proof: Option<String>) -> SubmitOutcome {
         use SubmitOutcome::*;
         if let Err(e) = self.check(prepared.base()) {
             return NotSent(e);
         }
-        let unknown = |reason| OutcomeUnknown {
-            pending: prepared.pending(),
-            reason,
-        };
-        match self.exchange(prepared.command(false, proof)) {
+        self.send_write(
+            &prepared.request.base,
+            prepared.pending(),
+            prepared.command(false, proof),
+            Some(prepared),
+        )
+    }
+
+    /// All write exchanges validate the request binding before I/O. A response
+    /// that cannot be tied to the original decision must be reconciled.
+    pub(crate) fn send_write(
+        &self,
+        base: &mcbtodo_domain::workspace::Cursor,
+        pending: Pending,
+        command: Command,
+        review: Option<&PreparedDaily>,
+    ) -> SubmitOutcome {
+        use SubmitOutcome::*;
+        if pending.context != self.context
+            || pending.input != self.client.input()
+            || base.root != self.context.root.0
+            || base.epoch != self.context.epoch.0
+        {
+            return NotSent(ClientError::ContextMismatch);
+        }
+        let unknown = |reason| OutcomeUnknown { pending, reason };
+        match self.exchange(command) {
             Err(ExchangeError::NotSent(e)) => NotSent(ClientError::protocol(e)),
             Err(ExchangeError::Rejected(failure)) => Rejected(ClientError::code(failure.code)),
             Err(ExchangeError::Unknown(e)) => unknown(ClientError::protocol(e)),
-            Ok(Reply::Review(r)) => prepared.review(*r).map_or_else(unknown, Review),
+            Ok(Reply::Review(r)) => review
+                .ok_or(ClientError::InvalidResponse)
+                .and_then(|p| p.review(*r))
+                .map_or_else(unknown, Review),
             Ok(Reply::Receipt(r)) => {
-                if !crate::outcome::matches_decision(&prepared.request.base, &r) {
+                if !crate::outcome::matches_decision(base, &r) {
                     return unknown(ClientError::InvalidResponse);
                 }
-                self.validate_receipt(prepared.id(), r)
+                self.validate_receipt(pending.id(), r)
                     .map_or_else(unknown, Acknowledged)
             }
             _ => unknown(ClientError::InvalidResponse),

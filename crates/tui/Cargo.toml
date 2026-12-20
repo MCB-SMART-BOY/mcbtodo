@@ -17,7 +17,8 @@ anyhow.workspace = true
 chrono.workspace = true
 chrono-tz.workspace = true
 crossterm.workspace = true
-mcbtodo-client = { workspace = true, features = ["host", "interactive", "native-agent", "markdown-local"] }
+mcbtodo-local.workspace = true
+mcbtodo-client = { workspace = true, features = ["host", "interactive", "native-agent", "markdown"] }
 mcbtodo-domain.workspace = true
 mcbtodo-platform.workspace = true
 mcbtodo-workflow.workspace = true

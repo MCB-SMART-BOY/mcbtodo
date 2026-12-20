@@ -3,20 +3,29 @@ use super::{exchange_at, send_command};
 use anyhow::{Result, bail, ensure};
 use chrono::NaiveDate;
 use chrono_tz::Tz;
-use mcbtodo_domain::{
+pub use mcbtodo_domain::{
     DailyBatchKind, DailyPage, DailyQuery, DailyResult, DoneBatchReceipt, DoneReceipt, Id,
 };
-use mcbtodo_platform::WorkspacePaths;
-use mcbtodo_protocol::{
-    Request, Response,
+pub use mcbtodo_platform::WorkspacePaths;
+use mcbtodo_protocol::{Request, Response, wire};
+pub use mcbtodo_protocol::{
     focus::DailyFocusReport,
     notifications::{NotificationPage, ReminderNotificationPage},
-    wire,
 };
 use std::{collections::HashSet, path::Path, sync::atomic::AtomicBool};
 
 /// A page belongs to one query, position and observation. Batch entries
 /// also have independent cursors, checked before any page is displayed.
+///
+/// ```no_run
+/// use mcbtodo_client::daemon_client::markdown::{daily, DailyQuery, WorkspacePaths};
+/// # fn main() -> Result<(), Box<dyn std::error::Error>> {
+/// let paths = WorkspacePaths::discover()?;
+/// let page = daily(&paths.socket_path(), DailyQuery::Next, 20, 0, None)?;
+/// println!("{}", page.total);
+/// # Ok(())
+/// # }
+/// ```
 pub fn daily(
     socket: &Path,
     query: DailyQuery,

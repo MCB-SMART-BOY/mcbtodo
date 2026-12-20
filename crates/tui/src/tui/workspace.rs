@@ -1,10 +1,10 @@
-use mcbtodo_client::markdown_local::LocalMarkdown;
+use mcbtodo_local::markdown_local::LocalMarkdown;
 use std::{path::Path, sync::Arc};
 
 use anyhow::Result;
 use chrono_tz::Tz;
-use mcbtodo_client::markdown_local::Vault;
-use mcbtodo_client::markdown_local::{OutlineItem, project_outline};
+use mcbtodo_local::markdown_local::Vault;
+use mcbtodo_local::markdown_local::{OutlineItem, project_outline};
 use mcbtodo_platform::WorkspacePaths;
 
 use super::daemon_views::DaemonViews;

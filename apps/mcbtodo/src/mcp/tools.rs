@@ -1,12 +1,12 @@
 use base64::{Engine as _, engine::general_purpose::STANDARD};
 use chrono::{DateTime, NaiveDate, Utc};
 use chrono_tz::Tz;
-use mcbtodo_client::markdown_local::work_query::{self, QueryContext, ResultTooLarge};
-use mcbtodo_client::markdown_local::{LocalMarkdown, MAX_BODY_BYTES, MAX_TITLE_CHARS, graph_diff};
 use mcbtodo_domain::{
     Id,
     time::{DateSpan, parse_date},
 };
+use mcbtodo_local::markdown_local::work_query::{self, QueryContext, ResultTooLarge};
+use mcbtodo_local::markdown_local::{LocalMarkdown, MAX_BODY_BYTES, MAX_TITLE_CHARS, graph_diff};
 use mcbtodo_workflow::{ScriptSources, WorkflowDraft};
 use serde_json::{Map, Value, json};
 

@@ -110,7 +110,7 @@ impl Inspector {
         let id = self.id;
         let result = match &self.page {
             Page::Requested => match vault {
-                Workspace::Local(local) => DependencyDetails::local(local, id),
+                Workspace::Local(local) => mcbtodo_local::work_items::dependency_details(local, id),
                 Workspace::Daemon { .. } => {
                     let paths = paths.clone();
                     let (tx, rx) = mpsc::channel();

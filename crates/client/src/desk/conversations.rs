@@ -286,6 +286,12 @@ impl Desk {
         let m = self.storage().ok()??.file.symlink_metadata().ok()?;
         Some(fingerprint(&m))
     }
+    pub(super) fn chats_changed(&self) -> bool {
+        self.chats.warning.is_none()
+            && !self.agent_running()
+            && self.chat_stamp() != self.chats.stamp
+    }
+
     pub(super) fn refresh_chats(&mut self) -> bool {
         if self.chats.warning.is_some() || self.agent_running() {
             return false;
@@ -539,6 +545,7 @@ impl Desk {
     /// Interpret text entered by a user. Programmatic actions use execute or
     /// execute_recorded and never go through this command parser.
     pub fn send(&mut self, input: &str) -> Result<()> {
+        ensure!(input.trim().len() <= 4096, "请输入 1 至 4096 字节的内容");
         let (cmd, arg) = split(input.trim());
         match cmd {
             "/chat-new" => return self.manage_chat(DeskAction::NewChat(arg.to_owned())),
@@ -592,7 +599,6 @@ impl Desk {
         let mut pending = None;
         if let Some(focus) = ask
             && matches!(self.agent_name(), "codex" | "opencode")
-            && input.trim().len() <= 4096
         {
             self.authorize_agent(focus)?;
             let id = Id::new_v4();
@@ -623,7 +629,11 @@ impl Desk {
             pending = Some((id, false));
         }
         let prior = std::mem::take(&mut self.messages);
+        // Explicitly recorded actions own their replies even inside a control
+        // turn. Restore the caller's feedback destination on either outcome.
+        let capture = std::mem::take(&mut self.capture_feedback);
         let result = dispatch(self);
+        self.capture_feedback = capture;
         let additions = std::mem::replace(&mut self.messages, prior);
         if result.is_ok()
             || (ask.is_some()
@@ -677,6 +687,36 @@ mod tests {
             seq: 2,
             digest: "head".into(),
         }
+    }
+
+    #[test]
+    fn control_notifications_do_not_age_a_full_transcript_or_consume_recorded_turns() -> Result<()>
+    {
+        let home = tempfile::tempdir()?;
+        let head = cursor();
+        let who = Id::new_v4();
+        let mut desk = open(home.path(), head.clone(), who, head.root);
+        for i in 0..100 {
+            desk.say(format!("row {i}"));
+        }
+        let transcript = desk.messages.clone();
+        desk.with_feedback(|d| d.say("saved"));
+        assert_eq!(desk.take_feedback().as_deref(), Some("saved"));
+        assert_eq!(desk.take_feedback(), None);
+        assert_eq!(desk.messages, transcript);
+        desk.with_feedback(|d| {
+            d.send("record this")?;
+            d.say("outside the transcript");
+            Ok::<_, anyhow::Error>(())
+        })?;
+        assert_eq!(
+            desk.take_feedback().as_deref(),
+            Some("outside the transcript")
+        );
+        let restored = open(home.path(), head.clone(), who, head.root);
+        assert_eq!(restored.messages.len(), 2);
+        assert_eq!(restored.messages[0].text, "record this");
+        Ok(())
     }
 
     #[test]

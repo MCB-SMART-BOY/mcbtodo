@@ -5,6 +5,16 @@ use std::{fs, path::Path, process::Command};
 use anyhow::{Context, Result, ensure};
 use serde_json::Value;
 
+use mcbtodo_client::{CORE_VERSION, SDK_VERSION};
+
+pub(crate) fn expected_version(package: &str) -> &'static str {
+    if package == "mcbtodo-client" {
+        SDK_VERSION
+    } else {
+        CORE_VERSION
+    }
+}
+
 pub fn verify_crate_packages(root: &Path) -> Result<()> {
     let head = crate::release::checkout(root, false)?;
     let metadata = crate::engineering::metadata(root)?;
@@ -52,7 +62,7 @@ pub fn verify_crate_packages(root: &Path) -> Result<()> {
             .as_str()
             .context("missing package version")?;
         ensure!(
-            version == env!("CARGO_PKG_VERSION"),
+            version == expected_version(name),
             "wrong version for {name}"
         );
         let stem = format!("{name}-{version}");

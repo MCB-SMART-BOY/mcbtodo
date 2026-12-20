@@ -229,6 +229,50 @@ fn two_windows_and_a_named_user() -> Result<(), Box<dyn std::error::Error>> {
     assert!(
         matches!(first.confirm(&review), SubmitOutcome::Acknowledged(r) if r.id() == review.id())
     );
+    // No interactive adapter or domain dependency is needed for the basic
+    // create/edit/read cycle. Reopening retrieves exactly the created ID.
+    let baseline = first.board(Some(day), zone)?;
+    let create = first.prepare_daily(
+        baseline.cursor(),
+        zone,
+        [DailyAction::Add {
+            title: "初稿".into(),
+        }],
+    )?;
+    let marker = create.pending().to_string();
+    let SubmitOutcome::Acknowledged(created) = first.submit(&create) else {
+        panic!("missing creation receipt")
+    };
+    assert_eq!(created.created().len(), 1);
+    let item = created.created()[0];
+    assert_eq!(second.reconcile(&marker.parse()?)?, created);
+    assert!(matches!(first.submit(&create), SubmitOutcome::Acknowledged(r) if r==created));
+    let title = format!("中{}", "z".repeat(4093));
+    let rename = first.prepare_daily(
+        created.cursor(),
+        zone,
+        [DailyAction::Rename {
+            item,
+            title: title.clone(),
+        }],
+    )?;
+    let review = first.preview(&rename)?;
+    assert!(matches!(
+        first.confirm(&review),
+        SubmitOutcome::Acknowledged(_)
+    ));
+    let fresh = second.board(Some(day), zone)?;
+    assert_eq!(fresh.get(item).unwrap().title(), title);
+    assert!(matches!(
+        first.prepare_daily(
+            fresh.cursor(),
+            zone,
+            [DailyAction::Add {
+                title: format!("{title}x"),
+            }]
+        ),
+        Err(ClientError::InvalidRequest)
+    ));
     println!(
         "verified request {} with commit {}, recovered lost reply {}",
         saved.id(),

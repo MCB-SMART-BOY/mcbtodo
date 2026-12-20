@@ -1,5 +1,5 @@
 //! Shared interactive workbench. Conversation history stays on this device.
-use crate::workspace::{Submission, Workspace};
+use crate::workspace::Workspace;
 use anyhow::{Context, Result, bail, ensure};
 use chrono::NaiveDate;
 use chrono_tz::Tz;
@@ -8,7 +8,7 @@ use mcbtodo_domain::{
     planning::*,
     time::DateTimeSpan,
     workspace::{
-        Action, Request, Scope,
+        Action, Scope,
         access::{Identity, Right, User},
         service::*,
     },
@@ -71,28 +71,47 @@ impl Message {
     }
 }
 
-mod completion;
-#[cfg(all(test, target_os = "linux", feature = "host"))]
-mod completion_tests;
 mod history;
 mod operations;
+mod snapshot;
+#[cfg(all(test, target_os = "linux", feature = "host"))]
+mod write_tests;
+mod writes;
 pub use operations::*;
 #[cfg(feature = "host")]
 mod recovery;
-use completion::Completion;
 pub use history::HistoryEntry;
 use history::{Direction, History};
+pub use writes::WriteStatus;
+
+/// The service may have changed a plan. Read its state before another
+/// decision. A new draft has no service-assigned ID until it is observed.
+#[derive(Clone, Copy, Debug, thiserror::Error)]
+#[error("计划变更结果尚未确认，请核对计划列表和最新差异，切勿重复提交。")]
+pub struct UnconfirmedPlan {
+    pub id: Option<Id>,
+}
+
+use writes::Writes;
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 enum Frontend {
     Shell,
     Desktop,
 }
+impl Frontend {
+    fn input(self) -> &'static str {
+        match self {
+            Self::Desktop => "sdk",
+            Self::Shell => "shell",
+        }
+    }
+}
 
 #[derive(Clone, Debug)]
 pub struct Desk {
     sdk: Option<crate::Client>,
-    completion: Completion,
+    writes: Writes,
     #[cfg(all(target_os = "linux", feature = "host"))]
     service: Option<Arc<startup::SessionService>>,
     pub scope: Id,
@@ -116,6 +135,8 @@ pub struct Desk {
     pub plans: Vec<PlanSummary>,
     pub plan: Option<DayPlan>,
     pub messages: Vec<Message>,
+    capture_feedback: bool,
+    feedback: Option<Message>,
     chats: Chats,
     stream: Arc<std::sync::Mutex<Option<Message>>>,
     turn: agent::Control,
@@ -125,7 +146,7 @@ pub struct Desk {
 
 #[derive(Clone, Debug, Default)]
 struct LocalSession {
-    completion: Completion,
+    writes: Writes,
     drafting: bool,
     history: History,
     agent: Option<agent::Adapter>,
@@ -143,7 +164,7 @@ impl Desk {
     pub fn independent_view(&self) -> Self {
         let mut window = Self {
             sdk: self.sdk.clone(),
-            completion: Completion::default(),
+            writes: Writes::default(),
             #[cfg(all(target_os = "linux", feature = "host"))]
             service: self.service.clone(),
             paths: self.paths.clone(),
@@ -169,6 +190,8 @@ impl Desk {
             reviewed: None,
             agent: None,
             messages: vec![],
+            capture_feedback: false,
+            feedback: None,
             chats: Chats::default(),
             stream: Default::default(),
             turn: Default::default(),
@@ -188,7 +211,7 @@ impl Desk {
     ) -> Self {
         Self {
             sdk: None,
-            completion: Completion::default(),
+            writes: Writes::default(),
             #[cfg(all(target_os = "linux", feature = "host"))]
             service: None,
             scope: view.cursor.root,
@@ -213,6 +236,8 @@ impl Desk {
             plans: Vec::new(),
             plan: None,
             messages: vec![],
+            capture_feedback: false,
+            feedback: None,
             chats: Chats::default(),
             stream: Default::default(),
             turn: Default::default(),
@@ -244,17 +269,14 @@ impl Desk {
         scope: Option<Id>,
         frontend: Frontend,
     ) -> Result<Self> {
+        ensure!(
+            paths.home_dir().is_absolute(),
+            crate::ClientError::InvalidRequest
+        );
         let socket = paths.socket_path();
-        let access = Access::load("shell")?;
-        let (sdk, info) = crate::Client::open_workbench(
-            &socket,
-            &root,
-            &access,
-            match frontend {
-                Frontend::Desktop => "sdk",
-                Frontend::Shell => "shell",
-            },
-        )?;
+        let input = frontend.input();
+        let access = Access::load(input)?;
+        let (sdk, info) = crate::Client::open_workbench(&socket, &root, &access, input)?;
         let scope = scope.unwrap_or(info.scope);
         let binding = sdk.bound_session(Some(crate::ScopeId(scope)))?;
         let update = binding.workbench_board(zone, date, frontend == Frontend::Desktop, None)?;
@@ -276,7 +298,7 @@ impl Desk {
             desk.plan = Some(desk.ask(PlanRequest::Show { id: p.id })?);
         }
         desk.load_chats();
-        desk.restore_completions();
+        desk.restore_writes();
         Ok(desk)
     }
     pub fn user_id(&self) -> Id {
@@ -410,7 +432,7 @@ impl Desk {
             None => plans.first().map(|p| p.id),
         };
         let plan = if let Some(plan_id) = plan_id {
-            Some(session.plan_detail(self.zone, PlanRequest::Show { id: plan_id }, "shell")?)
+            Some(session.plan_detail(self.zone, PlanRequest::Show { id: plan_id }, None)?)
         } else {
             None
         };
@@ -424,7 +446,7 @@ impl Desk {
         std::mem::swap(&mut self.chats, &mut prior.chats);
         std::mem::swap(&mut self.agent, &mut prior.agent);
         std::mem::swap(&mut self.history, &mut prior.history);
-        std::mem::swap(&mut self.completion, &mut prior.completion);
+        std::mem::swap(&mut self.writes, &mut prior.writes);
         std::mem::swap(&mut self.drafting, &mut prior.drafting);
         prior.focus = self.focus;
         prior.plan = self.plan.as_ref().map(|p| p.id);
@@ -438,7 +460,7 @@ impl Desk {
         self.refresh_agent_access();
         if first_visit {
             self.load_chats();
-            self.restore_completions();
+            self.restore_writes();
         }
         self.date = date;
         if let Some(scopes) = update.scopes {
@@ -454,7 +476,7 @@ impl Desk {
         self.view.group_indices(self.zone)
     }
     fn ask(&self, request: PlanRequest) -> Result<DayPlan> {
-        self.sdk_session()?.plan_detail(self.zone, request, "shell")
+        self.sdk_session()?.plan_detail(self.zone, request, None)
     }
     fn cancel(&mut self) {
         self.confirm = false;
@@ -481,21 +503,28 @@ impl Desk {
         Ok(())
     }
     pub fn refresh(&mut self) -> Result<bool> {
-        let update = self.sdk_session()?.workbench_board(
+        self.refresh_update(self.board_update()?)
+    }
+
+    fn board_update(&self) -> Result<BoardUpdate> {
+        self.sdk_session()?.workbench_board(
             self.zone,
             self.date,
             self.frontend == Frontend::Desktop,
             Some((&self.view.cursor, self.view.date)),
-        )?;
+        )
+    }
+
+    fn refresh_update(&mut self, update: BoardUpdate) -> Result<bool> {
         if update.view.cursor != self.view.cursor {
             self.refresh_rights()?;
         }
         let board = self.apply_board(update)?;
-        Ok(self.finish_completion_refresh() || board)
+        Ok(self.finish_write_refresh() || board)
     }
     /// Poll between commands. Never replace a partially assembled response.
     pub fn poll_workspace(&mut self) -> Result<bool> {
-        let reconciled = self.reconcile_completion()?;
+        let reconciled = self.reconcile_write()?;
         let board = self.refresh()?;
         let permissions = self.refresh_agent_access();
         Ok(self.refresh_chats() || board || permissions || reconciled)
@@ -554,7 +583,7 @@ impl Desk {
                 s => s.strip_prefix("agent:").unwrap_or(s),
             };
             self.say(format!("收到来自 {source} 的新计划。"));
-            self.messages.last_mut().expect("posted").plan = Some(p.id);
+            self.last_reply_mut().expect("posted").plan = Some(p.id);
         }
         self.plan = fresh;
         if let Some(scopes) = scopes {
@@ -590,18 +619,48 @@ impl Desk {
         }
         Ok(true)
     }
-    fn message(&mut self, user: bool, text: String) {
-        if self.messages.len() >= 100 {
-            self.messages.remove(0);
+    /// Route transient control and polling feedback outside the conversation.
+    /// Recorded chat turns own their archive separately.
+    pub fn with_feedback<T>(&mut self, op: impl FnOnce(&mut Self) -> T) -> T {
+        let prior = std::mem::replace(&mut self.capture_feedback, true);
+        self.feedback = None;
+        let result = op(self);
+        self.capture_feedback = prior;
+        result
+    }
+
+    /// Consume the last transient reply, never a prompt or a previous chat item.
+    pub fn take_feedback(&mut self) -> Option<String> {
+        self.feedback.take().map(|message| message.text)
+    }
+
+    fn last_reply_mut(&mut self) -> Option<&mut Message> {
+        if self.capture_feedback {
+            self.feedback.as_mut()
+        } else {
+            self.messages.last_mut()
         }
-        self.messages.push(Message {
+    }
+
+    fn message(&mut self, user: bool, text: String) {
+        let message = Message {
             plan: None,
             user,
             text,
             tools: Vec::new(),
             actor: None,
             model: None,
-        });
+        };
+        if self.capture_feedback {
+            if !user {
+                self.feedback = Some(message);
+            }
+            return;
+        }
+        if self.messages.len() >= 100 {
+            self.messages.remove(0);
+        }
+        self.messages.push(message);
     }
     fn say(&mut self, text: impl Into<String>) {
         self.message(false, text.into())
@@ -677,19 +736,33 @@ impl Desk {
         self.chosen().ok().map(|r| r.item.title.as_str())
     }
     fn change(&mut self, request: PlanRequest) -> Result<()> {
-        self.change_as(request, "shell", None)
+        self.change_as(request, None, None)
     }
     fn change_as(
         &mut self,
         request: PlanRequest,
-        input: &str,
+        agent: Option<&str>,
         replay: Option<Direction>,
     ) -> Result<()> {
+        self.check_write_ready()?;
         let proposal = matches!(request, PlanRequest::Draft { .. });
+        let plan_id = match &request {
+            PlanRequest::Apply { id, .. }
+            | PlanRequest::Undo { id, .. }
+            | PlanRequest::Revise { id, .. } => Some(*id),
+            _ => None,
+        };
         let result = self
             .sdk_session()?
-            .plan_detail(self.zone, request, input)
+            .plan_detail(self.zone, request, agent)
             .map_err(|err| {
+                if matches!(
+                    err.downcast_ref::<mcbtodo_protocol::ProtocolError>(),
+                    Some(mcbtodo_protocol::ProtocolError::OutcomeUnknown(_))
+                ) {
+                    self.cancel();
+                    return UnconfirmedPlan { id: plan_id }.into();
+                }
                 if let Some((_, zone)) = err.to_string().split_once("revise this plan in ") {
                     anyhow::anyhow!("请在草稿原时区 {zone} 调整时间或选择。")
                 } else {
@@ -731,84 +804,19 @@ impl Desk {
         if let Some(d) = replay {
             self.bind_replay(d)?;
         }
-        self.refresh()
-            .context("已保存，但刷新失败。请重新查看工作台")?;
+        self.refresh_after_plan(&feedback);
         if let Some((id, diff)) = proposal {
             let source = self.agent_name().to_owned();
             self.say(format!("{source} · {diff}"));
-            self.messages.last_mut().expect("posted").plan = Some(id);
+            self.last_reply_mut().expect("posted").plan = Some(id);
             return Ok(());
         }
-        self.say(feedback);
+        self.say(self.write_notice().unwrap_or(&feedback).to_owned());
         Ok(())
     }
     fn write(&mut self, action: Action) -> Result<()> {
         self.perform(action, None)
     }
-    fn perform(&mut self, action: Action, direction: Option<Direction>) -> Result<()> {
-        if matches!(action, Action::Done { .. } | Action::Reopen { .. }) {
-            return self.submit_completion(action, direction);
-        }
-        let feedback = match &action {
-            Action::Edit { .. } => "已更新标题。",
-            Action::Due { due: Some(_), .. } => "已设置截止日期。",
-            Action::Due { due: None, .. } => "已取消截止日期。",
-            Action::Schedule { block: Some(_), .. } => "已更新安排。",
-            Action::Schedule { block: None, .. } => "已取消排期。",
-            Action::Undo { .. } => "已撤回。",
-            _ => "已完成。",
-        };
-        let req = Request {
-            base: self.view.cursor.clone(),
-            request_id: Id::new_v4(),
-            actions: vec![action.clone()],
-        };
-        let r = match self.sdk_session()?.edit_work(self.zone, req)? {
-            Submission::Receipt(r) => *r,
-            Submission::Review(review) => {
-                if self.user.as_ref().is_some_and(|u| !u.owner) {
-                    let identity = self.identity()?;
-                    ensure!(
-                        identity.rights.contains(&Right::Draft),
-                        "时段已被占用，未提交。请调整时间或由有 draft 权限的 User 创建计划。"
-                    );
-                }
-                let edit = review.schedule.context("请通过计划复核多项变更")?;
-                if let Some(direction) = direction {
-                    return self.review_replay("时间冲突", vec![edit], direction);
-                }
-                self.change(PlanRequest::Draft {
-                    source: "时间冲突".into(),
-                    edits: vec![edit],
-                })?;
-                self.drafting = false;
-                return self.execute(DeskAction::Review);
-            }
-        };
-        if let Some(commit) = r.commit {
-            self.record_direct(action, commit, &r, direction);
-        }
-        self.focus = r
-            .created
-            .first()
-            .or(r.reopened.first())
-            .or(r.unlocked.first())
-            .copied()
-            .or(self.focus);
-        self.refresh()
-            .context("变更已提交，刷新失败。请重新查看工作台")?;
-        self.say(if r.commit.is_none() {
-            "未发生变化。".into()
-        } else if let Some(direction) = direction {
-            direction.message().into()
-        } else if !r.created.is_empty() {
-            "已添加工作。".into()
-        } else {
-            self.completion_feedback(r.unlocked.into_iter(), feedback)
-        });
-        Ok(())
-    }
-
     fn completion_feedback(&self, ids: impl Iterator<Item = Id>, feedback: &str) -> String {
         let ids = ids.collect::<std::collections::HashSet<_>>();
         let visible = self.view.rows.iter().filter(|w| ids.contains(&w.item.id));
@@ -863,7 +871,14 @@ impl Desk {
             _ => None,
         };
         let item = position(self);
-        if self.poll_workspace()?
+        let pending = self.pending_write();
+        let changed = self.poll_workspace()?;
+        if pending.is_some() && pending != self.pending_write() && cmd != "/write-status" {
+            bail!(
+                "上次操作的核对状态已更新，本次输入没有执行。请使用 /write-status 查看后再操作。"
+            );
+        }
+        if changed
             && (prior.is_some_and(|seen| seen != target(self))
                 || plan.is_some_and(|p| p != selected(self))
                 || item != position(self))
@@ -913,7 +928,7 @@ impl Desk {
                 diff.push_str(conflict);
                 diff.push('\n');
             }
-            if let Some(summary) = self.messages.last_mut() {
+            if let Some(summary) = self.last_reply_mut() {
                 summary.text.insert_str(0, &diff);
             }
         }
@@ -964,6 +979,22 @@ impl Desk {
         let reviewed = self.begin_action(shown);
         use DeskAction as Op;
         let operation = match cmd {
+            "/write-status" | "/dismiss-write" => {
+                if cmd == "/dismiss-write" {
+                    let pending = self.pending_write().context("没有待核对的请求")?;
+                    ensure!(arg == pending.id().to_string(), "请指定当前待核对请求的 ID");
+                    self.dismiss_write(pending)?;
+                }
+                let notice = if let Some(pending) = self.pending_write() {
+                    format!("正在核对请求 {}，请勿重复提交。", pending.id())
+                } else {
+                    self.write_notice()
+                        .unwrap_or("没有待核对的请求。")
+                        .to_owned()
+                };
+                self.say(notice);
+                return Ok(());
+            }
             "/notes" => Op::Notes,
             "/whoami" => Op::Whoami,
             "/agent" => return self.select_chat_agent(arg),
@@ -1114,6 +1145,7 @@ const HELP: &str = concat!(
     "/sessions 列出对话 · /switch 序号 · /chat-new [标题] · /chat-title 标题。\n",
     "/day 日期或 today 切换日期。/scopes 查看范围，/scope 编号 切换会话，/notes 阅读说明。\n",
     "/whoami 查看主体与权限 · /focus [标题或 UUID] 查看或选择工作。\n",
+    "/write-status 查看最近一次写入状态。手动核实后 /dismiss-write 请求ID 停止核对，原请求仍可能生效。\n",
     "/recover 查看上次未完成的提问，不自动重发。\n",
     "/agent [名称|local] 选择输入。/ask 问题 仅发送问题。\n",
     "/agent-access [send|focus|draft|tools on|off] 查看或限制本机当前范围的 Agent 能力。\n",

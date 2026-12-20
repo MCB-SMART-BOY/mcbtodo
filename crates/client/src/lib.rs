@@ -1,5 +1,11 @@
 #![doc = include_str!("../README.md")]
 
+/// Exact core build required by the running service and local host tools.
+pub const CORE_VERSION: &str = "0.7.0";
+/// Version of the SDK actually linked by the consumer.
+pub const SDK_VERSION: &str = env!("CARGO_PKG_VERSION");
+pub use mcbtodo_protocol::wire::PROTOCOL_VERSION as WORKSPACE_IPC;
+
 mod changes;
 mod daily;
 mod error;
@@ -38,16 +44,10 @@ pub mod desk;
 pub mod host;
 #[cfg(all(unix, feature = "interactive"))]
 mod interactive;
-#[cfg(feature = "markdown-local")]
-pub mod markdown_local;
 #[cfg(feature = "interactive")]
 pub mod model;
 #[cfg(feature = "interactive")]
 pub mod preferences;
-#[cfg(feature = "markdown-local")]
-pub mod proposal;
-#[cfg(feature = "markdown-local")]
-pub mod saved_views;
 #[cfg(all(unix, feature = "interactive"))]
 pub mod workspace;
 

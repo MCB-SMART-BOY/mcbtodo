@@ -7,7 +7,122 @@ pub fn new_id() -> Id {
     Id::new_v4()
 }
 
+/// One change to the inventory observed at the specified cursor. Creation
+/// of a Markdown description and its link is a single transaction.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum ResourceEdit {
+    Child {
+        home: Id,
+        name: String,
+    },
+    Rename {
+        id: Id,
+        name: String,
+    },
+    Create {
+        home: Id,
+        markdown: bool,
+        text: String,
+    },
+    Revise {
+        home: Id,
+        id: Id,
+        media: String,
+        text: String,
+    },
+    Link {
+        item: Id,
+        resource: Id,
+    },
+    Unlink {
+        id: Id,
+    },
+    Extract {
+        id: Id,
+        revision: Id,
+        title: String,
+    },
+    Collect {
+        scope: Id,
+        item: Id,
+    },
+    Remove {
+        scope: Id,
+        item: Id,
+    },
+    Move {
+        id: Id,
+        home: Id,
+    },
+}
+
 impl Desk {
+    pub fn edit_resource(&mut self, base: Cursor, edit: ResourceEdit) -> Result<()> {
+        use ResourceEdit::*;
+        let action = match edit {
+            Child { home, name } => Action::Scope {
+                id: new_id(),
+                home,
+                name,
+                project: None,
+            },
+            Rename { id, name } => return self.rename_scope(base, id, name),
+            Create {
+                home,
+                markdown,
+                text,
+            } => {
+                let id = new_id();
+                let media = if markdown {
+                    "text/markdown"
+                } else {
+                    "text/plain"
+                }
+                .into();
+                let mut actions = vec![Action::Put {
+                    id,
+                    home,
+                    media,
+                    text,
+                }];
+                if markdown {
+                    actions.push(Action::Link {
+                        id: new_id(),
+                        item: home,
+                        resource: id,
+                    });
+                }
+                return self.manage_at(base, actions);
+            }
+            Revise {
+                id,
+                home,
+                media,
+                text,
+            } => Action::Put {
+                id,
+                home,
+                media,
+                text,
+            },
+            Link { item, resource } => Action::Link {
+                id: new_id(),
+                item,
+                resource,
+            },
+            Unlink { id } => return self.unlink(base, id),
+            Extract {
+                id,
+                revision,
+                title,
+            } => return self.work_from_note(base, id, revision, title),
+            Collect { scope, item } => Action::Collect { scope, item },
+            Remove { scope, item } => Action::Remove { scope, item },
+            Move { id, home } => Action::Move { id, home },
+        };
+        self.manage_at(base, vec![action])
+    }
+
     /// One self-consistent metadata view. Bodies are read by exact revision.
     pub fn environment(&self) -> Result<Environment> {
         self.environment_if_current()?
@@ -65,14 +180,5 @@ impl Desk {
     /// Only remove the description link itself. Neither endpoint is deleted.
     pub fn unlink(&mut self, base: Cursor, id: Id) -> Result<()> {
         self.manage_edit(base, Management::Unlink { id })
-    }
-
-    pub(super) fn manage_edit(&mut self, base: Cursor, edit: Management) -> Result<()> {
-        ensure!(base == self.view.cursor, "工作区已更新，请重新核对改动");
-        self.sdk_session()?.manage_edit(base, edit)?;
-        self.cancel();
-        self.refresh()
-            .context("变更已保存，刷新失败，请重新打开工作区")?;
-        Ok(())
     }
 }

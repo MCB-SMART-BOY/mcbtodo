@@ -2,7 +2,7 @@
 use crate::engineering::{PROGRAMS, digest, run};
 use crate::package::{check_elf, check_entry, check_unit, check_version, write_checksum};
 use anyhow::{Context, Result, ensure};
-use mcbtodo_protocol::wire::PROTOCOL_VERSION;
+use mcbtodo_client::{CORE_VERSION, SDK_VERSION, WORKSPACE_IPC};
 use serde_json::{Value, json};
 use std::{
     env::consts::ARCH,
@@ -73,6 +73,13 @@ pub(crate) fn desktop_version(tag: &str) -> Result<&str> {
     Ok(version)
 }
 
+pub(crate) fn desktop_contract(version: &str) -> Value {
+    json!({
+        "version": version, "core": CORE_VERSION,
+        "sdk": SDK_VERSION, "workspace_ipc": WORKSPACE_IPC,
+    })
+}
+
 pub(crate) struct Inputs {
     core: Value,
     desktop: Value,
@@ -108,15 +115,17 @@ impl Inputs {
             );
         }
         ensure!(
-            self.core["commit"] == head
+            VERSION == CORE_VERSION
+                && self.core["commit"] == head
                 && self.core["tag"] == format!("v{VERSION}")
                 && self.core["versions"][CORE] == VERSION
-                && self.core["versions"]["mcbtodo-client"] == VERSION
+                && self.core["versions"]["mcbtodo-client"] == SDK_VERSION
                 && self.core["core_features"] == json!(["default", "meros-graph"])
-                && self.core["workspace_ipc"] == PROTOCOL_VERSION
-                && self.desktop["sdk"] == VERSION
-                && self.desktop["workspace_ipc"] == PROTOCOL_VERSION,
-            "suite requires core {head} and mcbtodo-client {VERSION}"
+                && self.core["workspace_ipc"] == WORKSPACE_IPC
+                && self.desktop["core"] == CORE_VERSION
+                && self.desktop["sdk"] == SDK_VERSION
+                && self.desktop["workspace_ipc"] == WORKSPACE_IPC,
+            "suite requires core {CORE_VERSION} at {head} and mcbtodo-client {SDK_VERSION}"
         );
         self.version()?;
         Ok(())
@@ -197,7 +206,7 @@ impl Inputs {
         )?)?;
         ensure!(
             requires["mcbtodo"] == format!("={VERSION}")
-                && requires["workspace_ipc"] == PROTOCOL_VERSION
+                && requires["workspace_ipc"] == WORKSPACE_IPC
                 && fs::read_to_string(tree.join(VERSION_FILE))? == format!("{VERSION}\n"),
             "wrong core version or IPC in suite"
         );
@@ -231,16 +240,21 @@ impl Inputs {
         run(Command::new("desktop-file-validate").arg(tree.join(ENTRY)))?;
         check_version(&tree.join("usr/bin/mcbtodo"), CORE)?;
         let home = tempfile::tempdir()?;
-        let version = stdout(
-            Command::new(tree.join("usr/bin/mcbtodo-desktop"))
-                .arg("--version")
-                .env_clear()
-                .env("HOME", home.path())
-                .current_dir(home.path()),
-        )?;
+        let desktop = |flag| {
+            stdout(
+                Command::new(tree.join("usr/bin/mcbtodo-desktop"))
+                    .arg(flag)
+                    .env_clear()
+                    .env("HOME", home.path())
+                    .current_dir(home.path()),
+            )
+        };
+        let version = self.version()?;
         ensure!(
-            version == format!("{DESKTOP} {}", self.version()?),
-            "wrong desktop binary version"
+            desktop("--version")? == format!("{DESKTOP} {version}")
+                && serde_json::from_str::<Value>(&desktop("--build-info")?)?
+                    == desktop_contract(version),
+            "desktop binary does not match its version, SDK, core or IPC contract"
         );
         Ok(())
     }
@@ -567,15 +581,15 @@ mod tests {
         let core = json!({
             "commit": head, "repository": "MCB-SMART-BOY/mcbtodo",
             "tag": format!("v{VERSION}"), "platform": "linux-aarch64", "profile": "release",
-            "versions": {"mcbtodo": VERSION, "mcbtodo-client": VERSION},
-            "core_features": ["default", "meros-graph"], "workspace_ipc": PROTOCOL_VERSION,
+            "versions": {"mcbtodo": VERSION, "mcbtodo-client": SDK_VERSION},
+            "core_features": ["default", "meros-graph"], "workspace_ipc": WORKSPACE_IPC,
             "binary_sha256": {"mcbtodo": "a".repeat(64)},
             "asset_sha256": {"mcbtodo-linux-aarch64.tar.gz": "b".repeat(64)}
         });
         let desktop = json!({
             "commit": "b".repeat(40), "repository": "MCB-SMART-BOY/mcbtodo-desktop",
             "tag": "v1.2.3", "platform": "linux-aarch64", "profile": "release",
-            "sdk": VERSION, "workspace_ipc": PROTOCOL_VERSION, "binary_sha256": {"mcbtodo-desktop": "c".repeat(64)},
+            "sdk": SDK_VERSION, "core": CORE_VERSION, "workspace_ipc": WORKSPACE_IPC, "binary_sha256": {"mcbtodo-desktop": "c".repeat(64)},
             "asset_sha256": {
                 "mcbtodo-desktop-linux-aarch64.tar.gz": "d".repeat(64),
                 "mcbtodo-desktop-1.2.3-source.tar.gz": "e".repeat(64)
@@ -594,6 +608,7 @@ mod tests {
         for (key, bad) in [
             ("profile", "debug"),
             ("sdk", "0.0.0"),
+            ("core", "0.0.0"),
             ("platform", "linux-x86_64"),
             ("repository", "MCB-SMART-BOY/mcbtodo"),
             ("commit", "dirty"),
@@ -604,9 +619,15 @@ mod tests {
             assert!(pair.verify("aarch64", &head).is_err(), "{key}");
             pair.desktop[key] = original;
         }
-        pair.desktop["workspace_ipc"] = json!(0);
+        pair.core["versions"]["mcbtodo-client"] = json!("0.0.0");
         assert!(pair.verify("aarch64", &head).is_err());
-        pair.desktop["workspace_ipc"] = json!(PROTOCOL_VERSION);
+        pair.core["versions"]["mcbtodo-client"] = json!(SDK_VERSION);
+        for invalid in [json!(0), json!(-3.5), json!(999), Value::Null] {
+            pair.desktop["workspace_ipc"] = invalid;
+            assert!(pair.verify("aarch64", &head).is_err());
+        }
+        pair.desktop["workspace_ipc"] = json!(WORKSPACE_IPC);
+        pair.verify("aarch64", &head)?;
         pair.desktop["binary_sha256"][CORE] = json!("b".repeat(64));
         assert!(pair.verify("aarch64", &head).is_err());
         Ok(())

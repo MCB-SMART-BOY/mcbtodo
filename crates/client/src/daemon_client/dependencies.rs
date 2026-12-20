@@ -3,8 +3,6 @@ use anyhow::{Result, bail, ensure};
 use mcbtodo_domain::{DailyQuery, DailyResult, Id, WorkSummary, WorkUnitStatus};
 use mcbtodo_platform::WorkspacePaths;
 use mcbtodo_protocol::{Request, Response};
-#[cfg(feature = "markdown-local")]
-use mcbtodo_vault::Vault;
 
 /// Resolve a typed selector once before presenting a confirmation.
 pub fn resolve_work(paths: &WorkspacePaths, target: &str) -> Result<WorkSummary> {
@@ -90,24 +88,7 @@ pub struct DependencyDetails {
 }
 
 impl DependencyDetails {
-    #[cfg(feature = "markdown-local")]
-    pub fn local(vault: &Vault, id: Id) -> Result<Self> {
-        let graph = vault.task_graph();
-        let Some(incoming) = graph.prerequisites(id) else {
-            bail!("Select a work unit to inspect dependencies");
-        };
-        let summary = |id: &Id| mcbtodo_application::work_summary(vault, *id);
-        Self {
-            item: summary(&id),
-            revision: vault.revision(id).unwrap().digest(),
-            blocks: vault.work_unit(id).unwrap().data.time_blocks.clone(),
-            prerequisites: incoming.iter().map(summary).collect(),
-            dependents: graph.dependents(id).iter().map(summary).collect(),
-        }
-        .finish()
-    }
-
-    fn finish(mut self) -> Result<Self> {
+    pub fn finish(mut self) -> Result<Self> {
         self.prerequisites
             .sort_by_key(|p| p.status == WorkUnitStatus::Completed);
         ensure!(

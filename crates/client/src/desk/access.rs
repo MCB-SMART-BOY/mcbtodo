@@ -121,8 +121,12 @@ impl Desk {
         }
     }
 
+    pub(super) fn device_rules(&self) -> Option<Rules> {
+        self.read_agent_rules().ok().map(|(rules, _)| rules)
+    }
+
     pub fn refresh_agent_access(&mut self) -> bool {
-        let next = self.read_agent_rules().ok().map(|(rules, _)| rules);
+        let next = self.device_rules();
         let changed = self.agent_rules != next;
         self.agent_rules = next;
         changed

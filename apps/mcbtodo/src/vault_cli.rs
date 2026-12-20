@@ -8,17 +8,17 @@ use anyhow::{Context, Result, ensure};
 use chrono::Utc;
 use chrono::{DateTime, FixedOffset, NaiveDate};
 use clap::{Args, Subcommand, ValueEnum};
-use mcbtodo_client::markdown_local::{
-    CompletionEntry, LocalMarkdown, Revision, Vault, document_revision_in_snapshot, project_inbox,
-    work_item_batch::{MAX_CHANGE_BYTES, MAX_TARGETS, Preview, Selection},
-    work_query::QueryResult,
-};
 use mcbtodo_domain::{
     Availability, DependencyOperation, EvidenceRef, Id, InboxEntry, Priority, Project, Task,
     WorkItem, WorkItemDependencyEdit, WorkItemPatch, WorkItemPlacement, WorkItemPlanningEdit,
     WorkItemSource, WorkItemStatus, WorkUnit, WorkflowRevisionHash,
     recurrence::{CalendarRecurrence, ReminderSchedule},
     time::{DateSpan, Deadline, Span},
+};
+use mcbtodo_local::markdown_local::{
+    CompletionEntry, LocalMarkdown, Revision, Vault, document_revision_in_snapshot, project_inbox,
+    work_item_batch::{MAX_CHANGE_BYTES, MAX_TARGETS, Preview, Selection},
+    work_query::QueryResult,
 };
 use mcbtodo_platform::WorkspacePaths;
 
@@ -498,7 +498,7 @@ pub(crate) fn run_without_snapshot(
             let selection =
                 Selection::from_pages(&page_refs, &select, serde_json::from_str(&change_json)?)?;
             let preview = if daemon_client::owns_vault(paths, root)? {
-                daemon_client::preview_work_item_batch(paths, selection)?
+                mcbtodo_local::work_items::preview_work_item_batch(paths, selection)?
             } else {
                 local.review_work_item_batch(selection)?
             };
@@ -514,7 +514,7 @@ pub(crate) fn run_without_snapshot(
             let preview: Preview = read_batch_file(&preview)?;
             let confirmation = preview.confirm()?;
             let receipt = if daemon_client::owns_vault(paths, root)? {
-                daemon_client::commit_work_item_batch(paths, confirmation)?
+                mcbtodo_local::work_items::commit_work_item_batch(paths, confirmation)?
             } else {
                 local.commit_work_item_batch(confirmation, false)?
             };

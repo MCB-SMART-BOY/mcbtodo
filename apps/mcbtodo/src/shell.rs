@@ -2,7 +2,7 @@
 use crate::workspace_cli::{client, emit, timezone};
 use anyhow::{Context, Result};
 use clap::Subcommand;
-use mcbtodo_client::desk::Desk;
+use mcbtodo_client::desk::{Desk, UnconfirmedPlan, WriteStatus};
 use mcbtodo_domain::{Id, workspace::access::Right};
 use mcbtodo_platform::WorkspacePaths;
 use serde_json::json;
@@ -147,6 +147,9 @@ fn interact(mut desk: Desk, events: bool) -> Result<()> {
     }
     loop {
         if tty {
+            if let Some(pending) = desk.pending_write() {
+                println!("正在核对请求 {} · /write-status 查看状态", pending.id());
+            }
             print!(
                 "{} · {} · {} · {} > ",
                 desk.user_name().escape_debug(),
@@ -167,6 +170,11 @@ fn interact(mut desk: Desk, events: bool) -> Result<()> {
         } else {
             desk.send_line(&line)
         };
+        let (status, pending) = match desk.write_status() {
+            WriteStatus::Ready => ("ready", None),
+            WriteStatus::SavedAwaitingRefresh => ("saved_awaiting_refresh", None),
+            WriteStatus::Pending(p) => ("pending", Some(p.id().to_string())),
+        };
         match result {
             Ok(()) => {
                 let message = desk
@@ -178,12 +186,26 @@ fn interact(mut desk: Desk, events: bool) -> Result<()> {
                     output.finish(message);
                 } else {
                     emit(
-                        json!({"ok":true,"message":message,"agent":desk.agent_name(),"scope":desk.scope,"user":desk.user_id(),"cursor":desk.view.cursor,"plan":desk.plan.as_ref().map(|p|p.id)}),
+                        json!({"ok":pending.is_none().then_some(true),"write_status":status,"pending_request":pending,"message":message,"agent":desk.agent_name(),"scope":desk.scope,"user":desk.user_id(),"cursor":desk.view.cursor,"plan":desk.plan.as_ref().map(|p|p.id)}),
                     )?
                 }
             }
+            Err(e) if e.is::<UnconfirmedPlan>() => {
+                if tty {
+                    output.finish(&e.to_string());
+                } else {
+                    let plan = e
+                        .downcast_ref::<UnconfirmedPlan>()
+                        .and_then(|unknown| unknown.id);
+                    emit(
+                        json!({"ok":null,"write_status":"plan_unconfirmed","plan":plan,"message":e.to_string()}),
+                    )?;
+                }
+            }
             Err(e) if tty => output.error(&format!("{e:#}")),
-            Err(e) => emit(json!({"ok":false,"error":format!("{e:#}")}))?,
+            Err(e) => emit(
+                json!({"ok":false,"write_status":status,"pending_request":pending,"error":format!("{e:#}")}),
+            )?,
         }
     }
     Ok(())

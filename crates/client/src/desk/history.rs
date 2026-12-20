@@ -192,10 +192,13 @@ impl Desk {
                 source: source.into(),
                 edits,
             },
-            "shell",
+            None,
             Some(d),
         )?;
         self.drafting = false;
+        if self.write_needs_refresh() {
+            return Ok(());
+        }
         ensure!(
             self.history.pending.is_some(),
             "草稿或相关工作已变化，请重新核对"
@@ -357,7 +360,9 @@ impl Desk {
             _ if r.events.len() == 1 => (r.events[0].item, r.events[0].rev, None),
             _ => return,
         };
-        self.record_step(action, commit, (id, revision), inverse, d);
+        if revision > 0 {
+            self.record_step(action, commit, (id, revision), inverse, d);
+        }
     }
 
     pub(super) fn record_step(

@@ -5,7 +5,10 @@ use crate::host::installed;
 use anyhow::{Context as _, Result, bail, ensure};
 use chrono::NaiveDate;
 use chrono_tz::Tz;
-use mcbtodo_platform::workspace::SetupFailure;
+use mcbtodo_platform::{
+    service::{Purpose, inspect},
+    workspace::SetupFailure as LocalFailure,
+};
 use mcbtodo_protocol::{ProtocolError, workspace::FailureCode};
 use std::{
     fs, io,
@@ -70,6 +73,10 @@ pub struct Target {
 
 impl Target {
     pub fn discover(paths: &WorkspacePaths, path: Option<&Path>) -> Result<Self> {
+        ensure!(
+            paths.home_dir().is_absolute(),
+            crate::ClientError::InvalidRequest
+        );
         let root = location::resolve(paths, path)?;
         let kind = classify(&root)?;
         if path.is_none() && kind == Kind::Other && root == paths.vault_root() {
@@ -95,7 +102,11 @@ impl Target {
         }
     }
 
-    fn prepare(&self, paths: &WorkspacePaths) -> Result<Self> {
+    fn prepare(&self, paths: &WorkspacePaths, initial_name: &str) -> Result<Self> {
+        ensure!(
+            paths.home_dir().is_absolute(),
+            crate::ClientError::InvalidRequest
+        );
         ensure!(classify(&self.root)? == self.kind, "目录已变化，请重新选择");
         if self.kind == Kind::Current {
             return Ok(self.clone());
@@ -105,20 +116,26 @@ impl Target {
             "请由设备所有者创建或恢复工作区"
         );
         let core = installed()?;
-        let mut cli = core.command();
+        let mut cli = core.workspace_command(paths);
         let root = self.destination(paths);
+        // A user manager may be associated with the process HOME. Reject
+        // mismatched managed services before creating or restoring anything.
+        // Startup repeats this check before it may start the unit.
+        inspect(
+            paths.home_dir(),
+            core.path(),
+            Purpose::Workspace(Some(&root)),
+        )
+        .state?;
         match self.kind {
             Kind::Empty => {
                 cli.arg("--vault")
                     .arg(&root)
-                    .args(["workspace", "init", "我的工作"]);
+                    .args(["workspace", "init", "--", initial_name]);
             }
             Kind::Upgrade | Kind::Backup => {
                 paths.prepare_state()?;
-                ensure!(
-                    !root.try_exists()?,
-                    "目标已存在，已保留两份数据。请点「选择目录」检查已有副本，或用命令行指定另一个新目录。"
-                );
+                ensure!(!root.try_exists()?, SetupIssue::DestinationExists);
                 cli.arg(if self.kind == Kind::Backup {
                     "restore"
                 } else {
@@ -146,43 +163,71 @@ fn check_preparation(kind: Kind, result: std::process::Output) -> Result<()> {
     if result.status.success() {
         return Ok(());
     }
-    match SetupFailure::from_status(result.status) {
-        Some(SetupFailure::OwnerBusy) => bail!(SetupFailure::OwnerBusy),
-        Some(SetupFailure::SourceUnavailable) if kind == Kind::Upgrade => {
-            bail!(SetupFailure::SourceUnavailable)
+    match LocalFailure::from_status(result.status) {
+        Some(LocalFailure::OwnerBusy) => bail!(LocalFailure::OwnerBusy),
+        Some(LocalFailure::SourceUnavailable) if kind == Kind::Upgrade => {
+            bail!(LocalFailure::SourceUnavailable)
         }
         _ => bail!("{}", String::from_utf8_lossy(&result.stderr).trim()),
     }
 }
 
-pub fn setup_error(error: &anyhow::Error) -> String {
-    let protocol = error.downcast_ref::<ProtocolError>();
-    if matches!(protocol, Some(ProtocolError::MissingDaemonCredential)) {
-        return "已连接到后台服务，但缺少工作区凭据。请用 mcbtodo doctor 核对安装来源。AUR 的服务应运行 /usr/bin/mcbtodo serve。".into();
-    }
-    if matches!(protocol, Some(ProtocolError::WorkspaceFailure(failure)) if failure.code == FailureCode::RootChanged)
-        || matches!(
-            error.downcast_ref::<crate::ClientError>(),
-            Some(crate::ClientError::RootChanged)
-        )
-    {
-        return "后台服务的工作区或数据版本已变化。请用 mcbtodo doctor 确认服务正在使用的目录，再重新打开目标工作区。".into();
-    }
-    match error.downcast_ref::<SetupFailure>() {
-        Some(SetupFailure::SourceUnavailable) => "无法读取旧库的数据库或配套 WAL。请保留现场，从同一次备份找回整份原库后重试。".into(),
-        Some(SetupFailure::OwnerBusy) => "请先退出使用原库的客户端。用 mcbtodo doctor 确认服务来源。若由用户服务管理，请运行 systemctl --user stop mcbtodo-daemon.service 后重试。".into(),
-        None => format!("{error:#}"),
+/// Actionable host failures. Callers decide how to present these using their
+/// own installation and workspace-selection controls.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, thiserror::Error)]
+#[non_exhaustive]
+pub enum SetupIssue {
+    #[error("missing local service credential")]
+    MissingCredential,
+    #[error("workspace root or epoch changed")]
+    RootChanged,
+    #[error("upgrade source unavailable")]
+    SourceUnavailable,
+    #[error("another workspace owner is active")]
+    OwnerBusy,
+    #[error("destination already exists")]
+    DestinationExists,
+}
+
+impl SetupIssue {
+    pub fn classify(error: &anyhow::Error) -> Option<Self> {
+        if let Some(issue) = error.downcast_ref::<Self>() {
+            return Some(*issue);
+        }
+        if let Some(local) = error.downcast_ref::<LocalFailure>() {
+            return Some(match local {
+                LocalFailure::SourceUnavailable => Self::SourceUnavailable,
+                LocalFailure::OwnerBusy => Self::OwnerBusy,
+            });
+        }
+        match error.downcast_ref::<ProtocolError>() {
+            Some(ProtocolError::MissingDaemonCredential) => Some(Self::MissingCredential),
+            Some(ProtocolError::WorkspaceFailure(failure))
+                if failure.code == FailureCode::RootChanged =>
+            {
+                Some(Self::RootChanged)
+            }
+            _ if error.downcast_ref::<crate::ClientError>()
+                == Some(&crate::ClientError::RootChanged) =>
+            {
+                Some(Self::RootChanged)
+            }
+            _ => None,
+        }
     }
 }
 
 impl Target {
+    /// Create, restore or connect using one device home. The caller supplies
+    /// the initial workspace name, used only when creating an empty target.
     pub fn connect(
         self,
         paths: &WorkspacePaths,
         zone: Option<Tz>,
         date: Option<NaiveDate>,
+        initial_name: &str,
     ) -> (Self, Result<Desk>) {
-        let ready = match self.prepare(paths) {
+        let ready = match self.prepare(paths, initial_name) {
             Ok(ready) => ready,
             Err(e) => return (self, Err(e)),
         };
@@ -209,6 +254,28 @@ mod tests {
     use super::*;
 
     #[test]
+    fn setup_rejects_relative_home_before_discovery_or_preparation() -> Result<()> {
+        let paths = WorkspacePaths::from_home("relative".into());
+        let temp = tempfile::tempdir()?;
+        let target = Target {
+            root: temp.path().join("empty"),
+            kind: Kind::Empty,
+            preserved: None,
+        };
+        assert!(Target::discover(&paths, Some(&target.root)).is_err());
+        let (_, connected) = target.connect(&paths, Some(Tz::UTC), None, "New workspace");
+        assert_eq!(
+            connected
+                .err()
+                .unwrap()
+                .downcast_ref::<crate::ClientError>(),
+            Some(&crate::ClientError::InvalidRequest)
+        );
+        assert_eq!(fs::read_dir(temp.path())?.count(), 0);
+        Ok(())
+    }
+
+    #[test]
     fn shortcuts_only_recognize_an_existing_private_markdown_home() -> Result<()> {
         let home = tempfile::tempdir()?;
         let paths = WorkspacePaths::from_home(home.path().to_owned());
@@ -227,12 +294,15 @@ mod tests {
     }
 
     #[test]
-    fn setup_explains_a_missing_service_credential_without_masking_other_failures() {
+    fn setup_recognizes_a_missing_credential_without_masking_other_failures() {
         let missing = anyhow::Error::new(ProtocolError::MissingDaemonCredential).context("重试");
-        assert!(setup_error(&missing).contains("/usr/bin/mcbtodo serve"));
         assert_eq!(
-            setup_error(&anyhow::anyhow!("different root")),
-            "different root"
+            SetupIssue::classify(&missing),
+            Some(SetupIssue::MissingCredential)
+        );
+        assert_eq!(
+            SetupIssue::classify(&anyhow::anyhow!("different root")),
+            None
         );
     }
 
@@ -248,9 +318,10 @@ mod tests {
             assert!(diagnostic.contains("reconnect"));
             assert!(!diagnostic.contains("private server detail"));
             assert_eq!(diagnostic.matches("root or epoch changed").count(), 1);
-            let message = setup_error(&error.context("打开失败"));
-            assert!(message.contains("工作区"));
-            assert!(!message.contains("private server detail"));
+            assert_eq!(
+                SetupIssue::classify(&error.context("打开失败")),
+                Some(SetupIssue::RootChanged)
+            );
         }
         for diagnostic in [
             "serving a different root",
@@ -258,31 +329,31 @@ mod tests {
             "upgrade needs the original SQLite database and its WAL",
         ] {
             let error = anyhow::anyhow!(diagnostic).context("无关命令");
-            assert_eq!(setup_error(&error), format!("无关命令: {diagnostic}"));
+            assert_eq!(SetupIssue::classify(&error), None);
         }
     }
 
     #[test]
     fn preparation_only_interprets_statuses_for_the_relevant_operation() {
         use std::{os::unix::process::ExitStatusExt, process::Output};
-        let message = |kind, code| {
+        let issue = |kind, code| {
             let output = Output {
                 status: std::process::ExitStatus::from_raw(code << 8),
                 stderr: b"unrelated: another workspace owner".to_vec(),
                 stdout: vec![],
             };
-            setup_error(&check_preparation(kind, output).unwrap_err())
+            SetupIssue::classify(&check_preparation(kind, output).unwrap_err())
         };
-        assert!(message(Kind::Upgrade, 66).contains("配套 WAL"));
-        for kind in [Kind::Empty, Kind::Backup, Kind::Upgrade] {
-            assert!(message(kind, 69).contains("请先退出"));
-            assert_eq!(message(kind, 75), "unrelated: another workspace owner");
-            assert_eq!(message(kind, 1), "unrelated: another workspace owner");
-        }
         assert_eq!(
-            message(Kind::Backup, 66),
-            "unrelated: another workspace owner"
+            issue(Kind::Upgrade, 66),
+            Some(SetupIssue::SourceUnavailable)
         );
+        for kind in [Kind::Empty, Kind::Backup, Kind::Upgrade] {
+            assert_eq!(issue(kind, 69), Some(SetupIssue::OwnerBusy));
+            assert_eq!(issue(kind, 75), None);
+            assert_eq!(issue(kind, 1), None);
+        }
+        assert_eq!(issue(Kind::Backup, 66), None);
     }
 
     #[test]

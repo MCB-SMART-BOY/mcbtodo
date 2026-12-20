@@ -1,13 +1,12 @@
 use std::{fmt::Write as _, path::Path};
 
-use mcbtodo_client::daemon_client;
-use mcbtodo_client::markdown_local::{
+use mcbtodo_domain::{Id, WorkItemBatchChange, WorkItemDestination, WorkItemStatus};
+use mcbtodo_local::markdown_local::{
     LocalMarkdown,
     work_item_batch::{
         BatchCommit, BatchDisposition, BatchReview, Confirmation, Preview, Selection,
     },
 };
-use mcbtodo_domain::{Id, WorkItemBatchChange, WorkItemDestination, WorkItemStatus};
 use mcbtodo_platform::WorkspacePaths;
 
 use super::{State, Workspace, review::ReviewViewport, work_query::split};
@@ -211,7 +210,9 @@ impl State {
     ) {
         let targets: Vec<_> = selection.ids().map(|id| id.to_string()).collect();
         let result = match vault {
-            Workspace::Daemon { .. } => daemon_client::preview_work_item_batch(paths, selection),
+            Workspace::Daemon { .. } => {
+                mcbtodo_local::work_items::preview_work_item_batch(paths, selection)
+            }
             Workspace::Local(local) => {
                 LocalMarkdown::new(root, local.timezone()).review_work_item_batch(selection)
             }
@@ -242,7 +243,9 @@ impl State {
             .map(|id| id.to_string())
             .collect();
         let result = match vault {
-            Workspace::Daemon { .. } => daemon_client::commit_work_item_batch(paths, confirmation),
+            Workspace::Daemon { .. } => {
+                mcbtodo_local::work_items::commit_work_item_batch(paths, confirmation)
+            }
             Workspace::Local(local) => LocalMarkdown::new(root, local.timezone())
                 .commit_work_item_batch(confirmation, true),
         };
@@ -267,10 +270,10 @@ impl State {
 mod tests {
     use super::*;
     use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
-    use mcbtodo_client::markdown_local::work_query::{
+    use mcbtodo_domain::Priority;
+    use mcbtodo_local::markdown_local::work_query::{
         QueryContext, ValidatedQuery, query_work_items,
     };
-    use mcbtodo_domain::Priority;
     use mcbtodo_vault::{BatchRow, BatchValues};
     use ratatui::{Terminal, backend::TestBackend};
 
@@ -432,7 +435,7 @@ mod tests {
         assert!(state.message.contains("1 marked"));
 
         // Preview through shared Application path without touching disk.
-        let page: mcbtodo_client::markdown_local::work_query::QueryResult =
+        let page: mcbtodo_local::markdown_local::work_query::QueryResult =
             serde_json::from_slice(&page_bytes).unwrap();
         let selection = Selection::from_page(
             &page,

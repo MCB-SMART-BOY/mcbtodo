@@ -130,9 +130,19 @@ impl DeskAction {
                 "开头的 --focus 会附带工作，请明确选择是否分享当前工作或换一种问法。"
             );
         }
-        let label = self.label();
-        ensure!(label.len() <= 4096, "请输入 1 至 4096 字节的内容");
-        Ok(label)
+        // The rendered label is for the conversation only. Text input has
+        // its own line budget. Controls must not pay for a command prefix.
+        match self {
+            Self::Add(title) | Self::Rename(title) | Self::Set { value: title, .. } => {
+                crate::daily::validate_title(title)?;
+            }
+            Self::Ask { prompt, .. } => ensure!(
+                !prompt.trim().is_empty() && prompt.len() <= 4096 && !prompt.contains('\0'),
+                "请输入 1 至 4096 字节的内容"
+            ),
+            _ => {}
+        }
+        Ok(self.label())
     }
 
     /// Presentation only. No input routing or target binding depends on this text.
@@ -569,5 +579,36 @@ impl Desk {
             })?
         }
         Ok(())
+    }
+}
+
+#[cfg(test)]
+mod input_tests {
+    use super::*;
+
+    #[test]
+    fn title_limit_is_independent_of_translated_or_shell_labels() {
+        for bytes in [4095, 4096, 4097] {
+            for value in ["x".repeat(bytes), format!("中{}", "a".repeat(bytes - 3))] {
+                for op in [
+                    DeskAction::Add(value.clone()),
+                    DeskAction::Rename(value.clone()),
+                    DeskAction::Set {
+                        row: 1234,
+                        value: value.clone(),
+                    },
+                ] {
+                    assert_eq!(op.checked_label().is_ok(), bytes <= 4096);
+                }
+            }
+        }
+        assert!(
+            DeskAction::Ask {
+                prompt: "--focus secret".into(),
+                focus: false
+            }
+            .checked_label()
+            .is_err()
+        );
     }
 }

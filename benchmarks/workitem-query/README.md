@@ -44,7 +44,7 @@ the release binaries and run `section18_driver.mjs`:
 
 ```sh
 cargo build --locked --release -p mcbtodo -p mcbtodo-daemon -p mcbtodo-worker
-cargo build --locked --release -p mcbtodo-client --example bench_work_query_section18
+cargo build --locked --release -p mcbtodo-local --example bench_work_query_section18
 scratch=$(mktemp -d)
 uv run --no-project benchmarks/native-workitems/generate.py "$scratch/data"
 bun benchmarks/workitem-query/section18_driver.mjs \

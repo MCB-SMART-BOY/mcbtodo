@@ -3,8 +3,8 @@
 use std::{rc::Rc, sync::Arc};
 
 use anyhow::Result;
-use mcbtodo_client::markdown_local::{CalendarItem, InboxSummary, OutlineItem};
 use mcbtodo_domain::Id;
+use mcbtodo_local::markdown_local::{CalendarItem, InboxSummary, OutlineItem};
 
 use super::{
     Overlay, State, View, Workspace, creation, deadline, graph, picker, registry,

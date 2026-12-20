@@ -902,6 +902,16 @@ fn footer(frame: &mut Frame<'_>, input: Rect, hint: Rect, ui: &Ui, theme: Theme)
             Span::styled(format!("{prefix}{}", escaped(error)), theme.warning()),
             hint,
         );
+    } else if let Some(pending) = ui.desk.pending_write() {
+        frame.render_widget(
+            Span::styled(
+                format!("核对中 · {} · /write-status 查看", pending.id()),
+                theme.warning(),
+            ),
+            hint,
+        );
+    } else if ui.desk.write_needs_refresh() {
+        frame.render_widget(Span::styled("已保存 · 视图待更新", theme.warning()), hint);
     } else if let Some(editor) = share.filter(|_| !ui.busy && ui.desk.agent_name() != "local") {
         frame.render_widget(
             Span::styled(

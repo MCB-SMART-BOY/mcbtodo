@@ -9,7 +9,9 @@ use crate::{
 use anyhow::{Context, Result, ensure};
 use std::{collections::BTreeSet, fs, path::Path, process::Command};
 
-const VERSION: &str = env!("CARGO_PKG_VERSION");
+use crate::package::expected_version;
+use mcbtodo_client::SDK_VERSION;
+
 const SDK: [&str; 6] = [
     "mcbtodo-client",
     "mcbtodo-domain",
@@ -34,13 +36,14 @@ fn manifest(text: &str) -> Result<String> {
         client.remove("path") == Some("../../crates/client".into()),
         "unexpected SDK path"
     );
-    client.insert("version".into(), format!("={VERSION}").into());
+    client.insert("version".into(), format!("={SDK_VERSION}").into());
     check_portable(&doc)?;
     let mut exported = toml::to_string(&doc)?;
     exported.push_str("\n[patch.crates-io]\n");
     for name in SDK {
+        let version = expected_version(name);
         use std::fmt::Write;
-        writeln!(exported, "{name} = {{ path = \"sdk/{name}-{VERSION}\" }}")?;
+        writeln!(exported, "{name} = {{ path = \"sdk/{name}-{version}\" }}")?;
     }
     Ok(exported)
 }
@@ -104,10 +107,11 @@ fn stage(root: &Path, dest: &Path) -> Result<()> {
     }
     run(&mut package)?;
     for name in SDK {
+        let version = expected_version(name);
         let archive = target
             .path()
             .join("package")
-            .join(format!("{name}-{VERSION}.crate"));
+            .join(format!("{name}-{version}.crate"));
         extract(&archive, &dest.join("sdk"))?;
     }
     Ok(())
@@ -130,7 +134,8 @@ fn check_lock(text: &str) -> Result<()> {
         if name.starts_with("mcbtodo") {
             ensure!(
                 package.get("source").is_none()
-                    && package.get("version").and_then(toml::Value::as_str) == Some(VERSION)
+                    && package.get("version").and_then(toml::Value::as_str)
+                        == Some(expected_version(name))
                     && local.insert(name),
                 "unexpected SDK source or version for {name}"
             );
@@ -147,7 +152,7 @@ pub(crate) fn build(root: &Path, bin: &Path, out: &Path, head: &str) -> Result<(
     fs::create_dir_all(out)?;
     let scratch = tempfile::tempdir_in(out)?;
     let dir = scratch.path().canonicalize()?;
-    let name = format!("mcbtodo-client-{VERSION}");
+    let name = format!("mcbtodo-client-{SDK_VERSION}");
     stage(root, &dir.join(&name))?;
     let archive = format!("{name}.tar.gz");
     run(Command::new("tar")
@@ -168,8 +173,9 @@ pub(crate) fn build(root: &Path, bin: &Path, out: &Path, head: &str) -> Result<(
     let source = unpacked.join(name);
     check_lock(&fs::read_to_string(source.join("Cargo.lock"))?)?;
     for name in SDK {
+        let version = expected_version(name);
         let path = Path::new("crates").join(name.trim_start_matches("mcbtodo-"));
-        let candidate = source.join("sdk").join(format!("{name}-{VERSION}"));
+        let candidate = source.join("sdk").join(format!("{name}-{version}"));
         check_vcs(
             &fs::read(candidate.join(".cargo_vcs_info.json"))?,
             head,
@@ -194,13 +200,14 @@ mod tests {
         let client = &doc["dependencies"]["mcbtodo-client"];
         assert_eq!(
             client["version"].as_str(),
-            Some(format!("={VERSION}").as_str())
+            Some(format!("={SDK_VERSION}").as_str())
         );
         assert!(client.get("path").is_none());
         for name in SDK {
+            let version = expected_version(name);
             assert_eq!(
                 doc["patch"]["crates-io"][name]["path"].as_str(),
-                Some(format!("sdk/{name}-{VERSION}").as_str())
+                Some(format!("sdk/{name}-{version}").as_str())
             );
         }
         assert!(manifest(&CONSUMER.replace("../../crates/client", "/tmp/client")).is_err());
@@ -225,7 +232,7 @@ mod tests {
         );
         assert!(check_lock(&registry).is_err());
         assert!(check_lock(&LOCK.replace("mcbtodo-client", "mcbtodo-daemon")).is_err());
-        assert!(check_lock(&LOCK.replace(VERSION, "0.0.0")).is_err());
+        assert!(check_lock(&LOCK.replace(SDK_VERSION, "0.0.0")).is_err());
         Ok(())
     }
 }

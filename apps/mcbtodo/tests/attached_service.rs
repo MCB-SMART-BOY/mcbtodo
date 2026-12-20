@@ -15,7 +15,7 @@ use anyhow::{Result, ensure};
 use mcbtodo_application::workspace::Workspace;
 use mcbtodo_client::desk::{
     Desk,
-    workspace::{Target, setup_error},
+    workspace::{SetupIssue, Target},
 };
 use mcbtodo_platform::{WorkspacePaths, private_file::open_private_file};
 use rustix::fs::{Mode, OFlags, fcntl_setfl, inotify};
@@ -103,11 +103,14 @@ fn an_offline_owner_is_reported_by_the_desktop_without_waiting_for_a_listener() 
     if env::var_os(FIXTURE).is_some() {
         let paths = WorkspacePaths::discover()?;
         let target = Target::discover(&paths, Some(&paths.vault_root()))?;
-        let (_, result) = target.connect(&paths, Some(chrono_tz::UTC), None);
+        let (_, result) = target.connect(&paths, Some(chrono_tz::UTC), None, "New workspace");
         let error = result
             .err()
             .ok_or_else(|| anyhow::anyhow!("unexpected connection"))?;
-        ensure!(setup_error(&error).contains("请先退出"), "{error:#}");
+        ensure!(
+            SetupIssue::classify(&error) == Some(SetupIssue::OwnerBusy),
+            "{error:#}"
+        );
         return Ok(());
     }
 
@@ -126,6 +129,53 @@ fn an_offline_owner_is_reported_by_the_desktop_without_waiting_for_a_listener() 
         .output()?;
     ensure!(out.status.success(), "{out:?}");
     ensure!(!paths.socket_path().exists());
+    Ok(())
+}
+
+#[test]
+fn selected_home_owns_initialization_and_attached_service() -> Result<()> {
+    const FIXTURE: &str = "MCBTODO_TEST_EXPLICIT_HOME";
+    if let Some(selected) = env::var_os(FIXTURE) {
+        let parent = WorkspacePaths::discover()?;
+        let paths = WorkspacePaths::from_home(selected.into());
+        let unit = paths
+            .home_dir()
+            .join(".config/systemd/user/mcbtodo-daemon.service");
+        std::fs::create_dir_all(unit.parent().unwrap())?;
+        std::os::unix::fs::symlink("/dev/null", &unit)?;
+        let target = Target::discover(&paths, None)?;
+        let (target, blocked) = target.connect(&paths, Some(chrono_tz::UTC), None, "New workspace");
+        ensure!(blocked.is_err() && !paths.data_dir().exists() && !parent.data_dir().exists());
+        std::fs::remove_file(unit)?;
+        let (ready, desk) = target.connect(&paths, Some(chrono_tz::UTC), None, "New workspace");
+        let desk = desk?;
+        ensure!(ready.root == paths.vault_root());
+        ensure!(paths.socket_path().exists() && paths.daemon_lock_path().exists());
+        ensure!(mcbtodo_platform::workspace::location::has_selection(
+            &paths
+        )?);
+        ensure!(!parent.data_dir().exists());
+        drop(desk);
+        ensure!(!paths.socket_path().exists());
+        return Ok(());
+    }
+
+    let parent = tempfile::tempdir()?;
+    let selected = tempfile::tempdir()?;
+    // A different HOME must not redirect either initialization or service
+    // startup into the caller's runtime directory.
+    let out = Command::new(env::current_exe()?)
+        .args([
+            "--exact",
+            "selected_home_owns_initialization_and_attached_service",
+        ])
+        .env_clear()
+        .env("HOME", parent.path())
+        .env("MCB_RUNTIME_DIR", Path::new(CORE).parent().unwrap())
+        .env(FIXTURE, selected.path())
+        .output()?;
+    ensure!(out.status.success(), "{out:?}");
+    ensure!(parent.path().read_dir()?.next().is_none());
     Ok(())
 }
 

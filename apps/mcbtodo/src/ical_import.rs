@@ -4,11 +4,11 @@ use anyhow::{Context, Result, bail, ensure};
 use chrono::{DateTime, LocalResult, NaiveDate, NaiveDateTime, TimeZone, Utc};
 use chrono_tz::Tz;
 use icalendar::parser::{Component, Property, read_calendar};
-use mcbtodo_client::markdown_local::CalendarEventDraft;
 use mcbtodo_domain::{
     Availability, CalendarEvent, Id,
     time::{DateSpan, DateTimeSpan, Span},
 };
+use mcbtodo_local::markdown_local::CalendarEventDraft;
 
 const MAX_ICAL_BYTES: u64 = 16 * 1024 * 1024;
 

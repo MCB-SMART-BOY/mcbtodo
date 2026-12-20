@@ -9,8 +9,8 @@ use chrono::{Datelike, Days, NaiveDate, Utc};
 use chrono_tz::Tz;
 use clap::Args;
 use mcbtodo_client::daemon_client::DailyFocusReport;
-use mcbtodo_client::markdown_local::{LocalMarkdown, ProjectSummary, WorkUnitSummary};
 use mcbtodo_domain::Id;
+use mcbtodo_local::markdown_local::{LocalMarkdown, ProjectSummary, WorkUnitSummary};
 use mcbtodo_platform::WorkspacePaths;
 use serde::Serialize;
 

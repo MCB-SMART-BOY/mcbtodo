@@ -3,8 +3,8 @@
 use std::io::{self, BufRead, IsTerminal, Write};
 
 use anyhow::{Result, ensure};
-use mcbtodo_client::proposal::{Proposal, Queue};
 use mcbtodo_domain::Id;
+use mcbtodo_local::proposal::{Proposal, Queue};
 use serde::Serialize;
 
 pub fn apply_interactively(queue: &Queue, id: Id) -> Result<()> {

@@ -519,7 +519,7 @@ fn validate(paths: &WorkspacePaths) -> Result<()> {
     }
     let config = paths.load_config().context("validating backup config")?;
     mcbtodo_tui::validate_keymap(paths).context("validating backup keymap")?;
-    mcbtodo_client::saved_views::Catalog::read(paths).context("validating backup saved views")?;
+    mcbtodo_local::saved_views::Catalog::read(paths).context("validating backup saved views")?;
     let policy = paths.agent_policy_path();
     if let Some(metadata) = metadata_if_present(&policy)? {
         check_private_file(&metadata, &policy)?;

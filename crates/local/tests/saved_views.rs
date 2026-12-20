@@ -2,7 +2,7 @@ use std::{fs, sync::Barrier, thread};
 
 use anyhow::Result;
 use mcbtodo_application::work_query::{Preset, ValidatedQuery};
-use mcbtodo_client::saved_views::{Catalog, Layout};
+use mcbtodo_local::saved_views::{Catalog, Layout};
 use mcbtodo_platform::{ConfigConflict, WorkspacePaths};
 
 const ALL: &str = r#"{"version":1}"#;

@@ -11,8 +11,9 @@ pub mod terminal;
 /// layers are specific to an epoch, and never keyed by a display name.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Preference {
-    Desktop,
-    Sidebar,
+    /// Application-owned device preferences. Only single-component names
+    /// within the device preference namespace are accepted.
+    Device(&'static str),
     User {
         root: Id,
         user: Id,
@@ -38,10 +39,25 @@ pub enum Preference {
 }
 
 impl Preference {
-    fn file(self, paths: &WorkspacePaths) -> PathBuf {
+    fn file(self, paths: &WorkspacePaths) -> Result<PathBuf> {
         let name = match self {
-            Self::Desktop => "desktop-preferences".to_owned(),
-            Self::Sidebar => "desktop-sidebar".to_owned(),
+            Self::Device(key) => {
+                // Keep the state directory's credentials, locks, and ledgers
+                // out of the presentation API.
+                anyhow::ensure!(
+                    key.len() <= 96
+                        && key
+                            .bytes()
+                            .all(|c| c.is_ascii_lowercase() || c == b'-' || c.is_ascii_digit())
+                        && key.split_once('-').is_some_and(|(app, setting)| {
+                            !app.is_empty()
+                                && !setting.is_empty()
+                                && !matches!(app, "mcbtodo" | "prefs" | "workspace")
+                        }),
+                    "invalid device preference name"
+                );
+                key.to_owned()
+            }
             Self::User { root, user } => format!("prefs-user-{root}-{user}.json"),
             Self::Vault { root, epoch, user } => format!("prefs-vault-{root}-{epoch}-{user}.json"),
             Self::Scope {
@@ -58,12 +74,12 @@ impl Preference {
                 chat,
             } => format!("prefs-chat-{root}-{epoch}-{user}-{scope}-{chat}.json"),
         };
-        paths.state_dir().join(name)
+        Ok(paths.state_dir().join(name))
     }
 
     /// Only a missing file selects the default. Preserve all other errors.
     pub fn read(self, paths: &WorkspacePaths) -> Result<Option<String>> {
-        match paths.read_state_file(&self.file(paths)) {
+        match paths.read_state_file(&self.file(paths)?) {
             Ok(text) => Ok(Some(text)),
             Err(error)
                 if error
@@ -80,7 +96,7 @@ impl Preference {
     /// choosing whether to apply the edit to the new value.
     #[cfg(unix)]
     pub fn save(self, paths: &WorkspacePaths, observed: Option<&str>, value: &str) -> Result<()> {
-        paths.compare_write_state(&self.file(paths), observed, value.as_bytes())
+        paths.compare_write_state(&self.file(paths)?, observed, value.as_bytes())
     }
 }
 
@@ -92,6 +108,17 @@ mod tests {
     fn two_windows_cannot_overwrite_a_newer_preference() -> Result<()> {
         let home = tempfile::tempdir()?;
         let paths = WorkspacePaths::from_home(home.path().to_owned());
+        for key in [
+            "../session",
+            "/etc/config",
+            "mcbtodo-daemon",
+            "workspace.json",
+            "a/b",
+            "",
+        ] {
+            assert!(Preference::Device(key).read(&paths).is_err());
+            assert!(Preference::Device(key).save(&paths, None, "bad").is_err());
+        }
         let root = Id::new_v4();
         let user = Id::new_v4();
         let epoch = Id::new_v4();
@@ -105,14 +132,13 @@ mod tests {
             chat,
         };
         assert_eq!(
-            key.file(&paths),
+            key.file(&paths)?,
             paths.state_dir().join(format!(
                 "prefs-chat-{root}-{epoch}-{user}-{scope}-{chat}.json"
             ))
         );
         for key in [
-            Preference::Desktop,
-            Preference::Sidebar,
+            Preference::Device("example-preferences"),
             Preference::User { root, user },
             Preference::Vault { root, epoch, user },
             Preference::Scope {

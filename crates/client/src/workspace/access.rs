@@ -14,7 +14,7 @@ impl Workspace {
             bail!("unexpected identity response")
         };
         self.check_cursor(&result.cursor)?;
-        if let super::Route::Online(session) = &self.route {
+        if let Some(session) = self.route.online() {
             ensure!(
                 result.scope == session.scope().0
                     && result.user.id == session.context.user.0

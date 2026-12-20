@@ -108,5 +108,5 @@ bash evidence/workflow-application/run-checks.sh \
 Application 继续提供精确 Workflow Revision 发布。后继应复跑 Client 测试中的
 过期 Inbox 审查、`applying_workflow_proposal_can_retry_after_publication_before_receipt`
 及 `interruption_after_a_vault_write_fences_retries`，并复用独立 Vault 旅程。
-[Client 实现](../../crates/client/src/proposal.rs) · [workspace](https://github.com/MCB-SMART-BOY/mcbtodo/blob/a839eff68a6ab2be8ecad1d21e32675549d347a5/evidence/workflow-application/logs/workspace.log) ·
+[Client 实现](../../crates/local/src/proposal.rs) · [workspace](https://github.com/MCB-SMART-BOY/mcbtodo/blob/a839eff68a6ab2be8ecad1d21e32675549d347a5/evidence/workflow-application/logs/workspace.log) ·
 [Vault 旅程](https://github.com/MCB-SMART-BOY/mcbtodo/blob/a839eff68a6ab2be8ecad1d21e32675549d347a5/evidence/workflow-application/logs/vault.log)

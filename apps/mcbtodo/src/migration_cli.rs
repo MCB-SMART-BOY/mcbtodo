@@ -16,7 +16,7 @@ pub(crate) fn run(
     use std::{collections::BTreeSet, fs::File, io::BufReader};
 
     use anyhow::{Context, ensure};
-    use mcbtodo_client::markdown_local::LocalMarkdown;
+    use mcbtodo_local::markdown_local::LocalMarkdown;
 
     let commands = LocalMarkdown::new(root, timezone);
     let report = match command {

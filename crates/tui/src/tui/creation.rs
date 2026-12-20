@@ -3,13 +3,13 @@ use std::path::Path;
 use chrono::{DateTime, NaiveDate};
 use chrono_tz::Tz;
 use crossterm::event::KeyCode;
-use mcbtodo_client::markdown_local::{LocalMarkdown, ProjectPlan};
-use mcbtodo_client::markdown_local::{Revision, WriteError};
 use mcbtodo_domain::{
     Availability, Id, Occurrence, Task, WorkItem, WorkItemPlacement,
     recurrence::ReminderSchedule,
     time::{DateSpan, Span, ZonedMoment},
 };
+use mcbtodo_local::markdown_local::{LocalMarkdown, ProjectPlan};
+use mcbtodo_local::markdown_local::{Revision, WriteError};
 use mcbtodo_platform::WorkspacePaths;
 
 use mcbtodo_client::daemon_client::{self, WriteFailure, owns_vault};
@@ -389,13 +389,13 @@ impl State {
         let commands = LocalMarkdown::new(root, vault.timezone());
         let saved = if use_daemon {
             match request.schedule {
-                Schedule::Project(span) => daemon_client::create_planned_project(
+                Schedule::Project(span) => mcbtodo_local::work_items::create_planned_project(
                     paths,
                     id,
                     title,
                     ProjectPlan::ActivePeriod(span),
                 ),
-                Schedule::Deadline(due) => daemon_client::create_planned_project(
+                Schedule::Deadline(due) => mcbtodo_local::work_items::create_planned_project(
                     paths,
                     id,
                     title,
@@ -536,7 +536,7 @@ impl State {
                 .map(|synced| publication_message("Time block", unit, synced))
         } else if let Workspace::Local(local) = vault
             && let Some(revision) =
-                mcbtodo_client::markdown_local::document_revision_in_snapshot(local, unit)
+                mcbtodo_local::markdown_local::document_revision_in_snapshot(local, unit)
                     .filter(|revision| revision.digest() == block.revision)
         {
             let result = LocalMarkdown::new(root, vault.timezone()).create_time_block(
@@ -687,7 +687,7 @@ fn publication_message(label: &str, id: Id, synced: bool) -> String {
 
 fn local_publication(
     label: &str,
-    result: Result<mcbtodo_client::markdown_local::PersistedDocument, WriteError>,
+    result: Result<mcbtodo_local::markdown_local::PersistedDocument, WriteError>,
 ) -> Result<String, WriteFailure> {
     match result {
         Ok(_) => Ok(format!("{label} saved")),

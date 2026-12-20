@@ -1,10 +1,7 @@
 //! Full workbench projections share the same authenticated session and
 //! validators as the small SDK. Keep raw board deltas, edit effects and
 //! proposal proofs here so windows never reconstruct them from display text.
-use crate::{
-    Client, ClientError, Endpoint, Session,
-    workspace::{Submission, Workspace},
-};
+use crate::{Client, ClientError, Endpoint, Session, workspace::Workspace};
 use anyhow::{Result, bail, ensure};
 use chrono::NaiveDate;
 use chrono_tz::Tz;
@@ -12,9 +9,9 @@ use mcbtodo_domain::{
     Id,
     planning::{DayPlan, PlanRequest, PlanResponse},
     workspace::{
-        Cursor, Request,
+        Cursor,
         access::{Identity, Right},
-        service::{Activity, BoardUpdate, Command, Environment, Management, Reply, ScopeNotes},
+        service::{Activity, BoardUpdate, Command, Environment, Reply, ScopeNotes},
     },
 };
 use mcbtodo_protocol::{
@@ -47,14 +44,6 @@ impl Client {
 }
 
 impl Session {
-    // Keep the original 'shell' attribution of desk edits even when a
-    // desktop window uses 'sdk' for recoverable completion requests.
-    fn workbench(&self, input: &str) -> Workspace {
-        let mut session = self.clone();
-        session.client = session.client.with_input(input);
-        Workspace::bound(session)
-    }
-
     fn projection(&self, command: Command) -> Result<Reply> {
         match self.exchange(command) {
             Ok(reply) => Ok(reply),
@@ -110,17 +99,16 @@ impl Session {
         &self,
         zone: Tz,
         request: PlanRequest,
-        input: &str,
+        agent: Option<&str>,
     ) -> Result<DayPlan> {
-        let PlanResponse::Plan(plan) = self.workbench(input).plan(zone, request)? else {
+        let mut session = self.clone();
+        if let Some(source) = agent {
+            session.client = session.client.with_input(source);
+        }
+        let PlanResponse::Plan(plan) = Workspace::bound(session).plan(zone, request)? else {
             bail!(ClientError::InvalidResponse)
         };
         Ok(*plan)
-    }
-
-    pub(crate) fn edit_work(&self, zone: Tz, request: Request) -> Result<Submission> {
-        self.cursor(request.base.clone(), Some(zone))?;
-        self.workbench("shell").daily(request, zone, false, None)
     }
 
     pub(crate) fn inventory(&self, zone: Tz, date: NaiveDate) -> Result<Environment> {
@@ -179,17 +167,5 @@ impl Session {
             bail!(ClientError::InvalidResponse)
         };
         Ok(text)
-    }
-
-    pub(crate) fn manage_edit(&self, base: Cursor, edit: Management) -> Result<()> {
-        self.cursor(base.clone(), None)?;
-        let key = Id::new_v4();
-        let operation = Command::Manage {
-            request_id: key,
-            base,
-            edit,
-        };
-        self.workbench("shell").commit(key, operation)?;
-        Ok(())
     }
 }

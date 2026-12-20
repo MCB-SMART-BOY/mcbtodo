@@ -273,8 +273,8 @@ impl Resident {
                 use mcbtodo_domain::workspace::Action::*;
                 let actions = match edit {
                     Management::Batch(actions) => {
-                        ensure!(
-                            actions.iter().all(|a| matches!(
+                        if !actions.iter().all(|a| {
+                            matches!(
                                 a,
                                 Scope { .. }
                                     | Project { .. }
@@ -283,9 +283,11 @@ impl Resident {
                                     | Move { .. }
                                     | Put { .. }
                                     | Link { .. }
-                            )),
-                            "expected structural scope edits"
-                        );
+                            )
+                        }) {
+                            return Err(FailureCode::InvalidRequest)
+                                .context("expected structural scope edits");
+                        }
                         actions
                     }
                     Management::RenameScope { id, name } => vec![RenameScope { id, name }],
@@ -300,18 +302,19 @@ impl Resident {
                         // A stale base can only replay an identical durable receipt.
                         // Check current facts only for a fresh request, and include
                         // the selected revision in the deterministic request identity.
-                        if &base == self.workspace.head() {
-                            ensure!(
-                                self.workspace
-                                    .current()?
-                                    .resource(resource)
-                                    .is_some_and(|doc| {
-                                        doc.home == home
-                                            && doc.media == "text/markdown"
-                                            && doc.revision == revision
-                                    }),
-                                "expected the current Markdown revision in this scope"
-                            );
+                        if &base == self.workspace.head()
+                            && !self
+                                .workspace
+                                .current()?
+                                .resource(resource)
+                                .is_some_and(|doc| {
+                                    doc.home == home
+                                        && doc.media == "text/markdown"
+                                        && doc.revision == revision
+                                })
+                        {
+                            return Err(FailureCode::Conflict)
+                                .context("expected the current Markdown revision in this scope");
                         }
                         vec![
                             Add {

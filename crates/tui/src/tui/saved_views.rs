@@ -3,8 +3,8 @@
 use anyhow::{Result, anyhow, ensure};
 use chrono::{DateTime, Utc};
 use crossterm::event::KeyCode;
-use mcbtodo_client::markdown_local::work_query::Preset;
-use mcbtodo_client::saved_views::{self, Catalog};
+use mcbtodo_local::markdown_local::work_query::Preset;
+use mcbtodo_local::saved_views::{self, Catalog};
 use mcbtodo_platform::{ConfigConflict, WorkspacePaths};
 
 use super::{Overlay, State, work_query};

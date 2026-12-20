@@ -7,7 +7,6 @@ use anyhow::{Context, Result, ensure};
 use chrono::{DateTime, Utc};
 use chrono_tz::UTC;
 use mcbtodo_application::work_query::{self, QueryContext, query_work_items};
-use mcbtodo_client::daemon_client;
 use mcbtodo_platform::WorkspacePaths;
 use mcbtodo_vault::Vault;
 use serde_json::{Value, json};
@@ -96,7 +95,8 @@ fn main() -> Result<()> {
             let (expected, rows) = &references[slot];
             ensure!(&actual == expected, "snapshot mismatch for {name}");
             let started = Instant::now();
-            let reply = daemon_client::query_work_items(&paths, UTC, as_of, *preset, *spec)?;
+            let reply =
+                mcbtodo_local::work_items::query_work_items(&paths, UTC, as_of, *preset, *spec)?;
             let ipc = started.elapsed().as_nanos();
             ensure!(
                 &serde_json::to_value(reply)? == expected,

@@ -54,16 +54,17 @@ use std::{
 use anyhow::{Context, Result};
 use chrono::{Datelike, Days, NaiveDate};
 use crossterm::event::{KeyCode, KeyEvent, KeyEventKind, KeyModifiers};
-use mcbtodo_client::markdown_local::{
-    CalendarItem, InboxSummary, LocalMarkdown, OutlineItem, project_calendar, project_inbox,
-    project_revision_in_snapshot, work_item_evidence_in_snapshot,
-};
-use mcbtodo_client::markdown_local::{Revision, Vault, WriteError};
-use mcbtodo_client::{daemon_client::TimerOperation, proposal::Proposal};
+use mcbtodo_client::daemon_client::TimerOperation;
 use mcbtodo_domain::{
     CalendarKind, DependencyOperation, Id, Occurrence, WorkItemCompletionKind,
     WorkItemDependencyEdit, WorkItemPlanningEdit, WorkItemSource, WorkItemStatus, time::Span,
 };
+use mcbtodo_local::markdown_local::{
+    CalendarItem, InboxSummary, LocalMarkdown, OutlineItem, project_calendar, project_inbox,
+    project_revision_in_snapshot, work_item_evidence_in_snapshot,
+};
+use mcbtodo_local::markdown_local::{Revision, Vault, WriteError};
+use mcbtodo_local::proposal::Proposal;
 #[cfg(test)]
 use mcbtodo_platform::AppConfig;
 use mcbtodo_platform::{HomeViewPolicy, TuiTheme, WorkspacePaths};
@@ -334,8 +335,8 @@ enum Action {
         revision: String,
         edit: WorkItemDependencyEdit,
     },
-    PreviewWorkItemBatch(mcbtodo_client::markdown_local::work_item_batch::Selection),
-    CommitWorkItemBatch(mcbtodo_client::markdown_local::work_item_batch::Confirmation),
+    PreviewWorkItemBatch(mcbtodo_local::markdown_local::work_item_batch::Selection),
+    CommitWorkItemBatch(mcbtodo_local::markdown_local::work_item_batch::Confirmation),
     WorkItemEvidence(Id),
     WorkItemHistory(Id),
     SavedView(saved_views::Command),
@@ -1157,7 +1158,7 @@ impl State {
                         views.preview_dependency_change(target, sources, operation, *timezone)
                     }
                     Workspace::Local(vault) => {
-                        mcbtodo_client::markdown_local::preview_work_unit_dependency_change(
+                        mcbtodo_local::markdown_local::preview_work_unit_dependency_change(
                             vault, target, sources, operation,
                         )
                     }
@@ -2081,7 +2082,7 @@ impl State {
         let mut cached = self.graph_nodes.borrow_mut();
         Ok(cached
             .get_or_insert_with(|| {
-                graph::nodes(&mcbtodo_client::markdown_local::project_work_unit_graph(vault).nodes)
+                graph::nodes(&mcbtodo_local::markdown_local::project_work_unit_graph(vault).nodes)
                     .into()
             })
             .clone())
@@ -2653,7 +2654,7 @@ impl State {
     ) {
         let id = reviewed.id;
         let zone = vault.timezone();
-        let apply = mcbtodo_client::proposal::Queue::open(root, zone, paths)
+        let apply = mcbtodo_local::proposal::Queue::open(root, zone, paths)
             .and_then(|queue| crate::proposal::apply_reviewed_interactively(&queue, reviewed));
         if let Err(error) = apply {
             self.message = self.proposals.failure_message("apply", &error);

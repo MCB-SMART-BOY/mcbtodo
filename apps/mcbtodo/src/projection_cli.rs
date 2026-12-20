@@ -4,7 +4,7 @@ use anyhow::{Context, Result};
 use chrono::{DateTime, Utc};
 use chrono_tz::Tz;
 use clap::Subcommand;
-use mcbtodo_client::markdown_local::LocalMarkdown;
+use mcbtodo_local::markdown_local::LocalMarkdown;
 
 #[derive(Subcommand)]
 pub(crate) enum Command {
