@@ -90,7 +90,7 @@ fn validate_metadata(packages: &[Value]) -> Result<()> {
                 );
                 ensure!(
                     dep["source"] == REGISTRY
-                        && dep["req"] == "^0.4.2"
+                        && dep["req"] == "^0.4.3"
                         && dep["optional"] == false
                         && dep["features"].as_array().is_some_and(|features| features
                             .iter()

@@ -473,6 +473,16 @@ fn invalid_update_access_and_injected_failure_leave_generation_untouched_and_can
         .import_snapshot(&other_vault, &ImportOptions::default())
         .unwrap();
     assert_eq!(other_consumer.generation(), Some(1));
+    let here = consumer
+        .entry_by_business_id(EntityKind::WorkUnit, UNIT_TWO)
+        .unwrap();
+    let there = other_consumer
+        .entry_by_business_id(EntityKind::WorkUnit, UNIT_TWO)
+        .unwrap();
+    assert_eq!(here.key.business_id, there.key.business_id);
+    assert_ne!(here.key.vault_id, there.key.vault_id);
+    assert!(consumer.entry(&there.key).is_none());
+    assert!(other_consumer.entry(&here.key).is_none());
     assert_eq!(
         other_consumer.vault_id(),
         Some("22222222-2222-4222-8222-222222222222")

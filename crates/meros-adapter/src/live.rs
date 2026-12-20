@@ -40,10 +40,10 @@ pub struct LiveGraph {
 
 impl Default for LiveGraph {
     fn default() -> Self {
-        let mut store = Store::new();
-        model::register_adapter(&mut store).expect("static schemas on an empty store");
         Self {
-            store,
+            store: model::adapter_model()
+                .store()
+                .expect("static schemas on an empty store"),
             directory: ObjectMap::new(),
         }
     }

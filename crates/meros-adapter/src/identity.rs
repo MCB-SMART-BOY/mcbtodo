@@ -31,7 +31,9 @@ impl ExternalKey {
 }
 
 /// Consumer-owned identity directory entry for one external key in one
-/// generation.
+/// generation. Independent consumers can allocate the same store label and
+/// object ID for different records. Resolve the external key in the receiving
+/// directory before following a reference.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct DirectoryEntry {
     pub key: ExternalKey,

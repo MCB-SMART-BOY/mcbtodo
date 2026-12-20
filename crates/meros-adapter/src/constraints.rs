@@ -119,8 +119,7 @@ pub struct ConstraintReport {
 /// This intentionally omits cross-object ownership and acyclicity checks so
 /// tests can prove what Meros enforces by itself.
 pub fn stage_with_meros_schema_only(snapshot: &Snapshot) -> Result<Store, AdapterError> {
-    let mut store = Store::new();
-    model::register_adapter(&mut store)?;
+    let mut store = model::adapter_model().store()?;
     meros::commit(&mut store, |tx| stage_records(tx, &snapshot.records, None))?;
     Ok(store)
 }
@@ -129,8 +128,7 @@ pub fn stage_with_meros_schema_only(snapshot: &Snapshot) -> Result<Store, Adapte
 /// ownership and DAG constraints through public reads, commit on success and
 /// roll back on any failure.
 pub fn validate_candidate(snapshot: &Snapshot) -> Result<ValidatedCandidate, ConstraintError> {
-    let mut store = Store::new();
-    model::register_adapter(&mut store)?;
+    let mut store = model::adapter_model().store()?;
     let report = meros::commit(&mut store, |tx| -> Result<_, ConstraintError> {
         let (directory, reverse, relations) = stage_records(tx, &snapshot.records, None)?;
         let work_units = validate_ownership(tx, &directory, &reverse, &snapshot.records)?;

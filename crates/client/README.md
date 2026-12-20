@@ -5,17 +5,17 @@ The default build connects to an explicit endpoint. It never starts the service,
 creates a workspace, opens SQLite, launches an agent or retries a write.
 Run calls on a background thread in an interactive application.
 
-SDK 0.8.1 targets core 0.7.2 and workspace IPC v3. The linked build exports
+SDK 0.8.2 targets core 0.7.3 and workspace IPC v3. The linked build exports
 `SDK_VERSION`, `CORE_VERSION` and `WORKSPACE_IPC`. Connections and local host
 commands require that core build and validate the workspace identity.
 
 ## Install
 
-Add the [published SDK](https://crates.io/crates/mcbtodo-client/0.8.1) to your Cargo manifest.
+Add the [published SDK](https://crates.io/crates/mcbtodo-client/0.8.2) to your Cargo manifest.
 
 ```toml
 [dependencies]
-mcbtodo-client = "=0.8.1"
+mcbtodo-client = "=0.8.2"
 ```
 
 Install the matching Linux service with `cargo install --locked --version '=0.7.2' mcbtodo`.

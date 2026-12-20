@@ -24,7 +24,7 @@ cargo xtask bench --list
 | 不同构建会不会相互覆盖 | `cargo xtask ci` | Linux 要求隔离执行能力。在独立目标目录编译精简核心并测试关闭默认特性的服务库。再次核对默认核心摘要，直接运行原程序的 daily 与 MCP |
 | 开发树的核心归档能否使用 | `cargo xtask release-check --sandbox` | 在本机 Linux 核对程序、服务定义、许可和摘要，运行解包程序走完换机、工作流、失败恢复及沙箱演练 |
 | 生成 Linux 核心和 SDK | `cargo xtask linux-dist --out-dir target/dist` | 在干净的核心版本标签上构建，核对包内服务、沙箱、SDK 源码与解包后的独立消费者，生成来源清单和摘要 |
-| 核心系统包 | `cargo xtask core-packages --core-tag v0.7.2 --core-dir target/dist --out-dir target/system` | 只使用正式核心。验证、生成并解包 DEB 和 RPM |
+| 核心系统包 | `cargo xtask core-packages --core-tag v0.7.3 --core-dir target/dist --out-dir target/system` | 只使用正式核心。验证、生成并解包 DEB 和 RPM |
 | 生成 Linux 组合归档 | [双标签命令](../distro/README.md#linux-组合包) | 核对标签提交、架构、SDK、IPC、程序摘要与文件归属 |
 | 准备 Cargo 包 | `cargo package --workspace --locked --exclude mcbtodo-xtask`、`cargo xtask verify-crate-packages` | 按[发布工作流](../.github/workflows/release-preparation.yml)先解包编译，再检查归档的来源、元数据和许可。`cargo xtask publish-plan` 列出依赖顺序 |
 

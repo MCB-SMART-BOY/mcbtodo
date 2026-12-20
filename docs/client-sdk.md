@@ -2,13 +2,13 @@
 
 `mcbtodo-client` 默认提供 Linux 本机单根工作区的阻塞式 Rust API。它只连接正在运行的服务，读取身份和可见数据，通过服务提交或核对变更。默认不启动后台进程、不打开 SQLite、不读取模型配置，也不要求异步运行时。耗时调用应放在界面的后台任务里。
 
-本页对应 SDK 0.8.1 和核心 0.7.2。**核心、桌面和 SDK 必须使用共享 IPC v3。** 0.6.0 使用 IPC v2。切换发行包后请核实服务进程也已更新。Worker 的私有协议仍为 v2，持久化格式未变。
+本页对应 SDK 0.8.2 和核心 0.7.3。使用 SDK 0.8.1 的应用请保留核心 0.7.2，详见[版本配对](release-0.7.3.md#版本配对)。**核心、桌面和 SDK 必须使用共享 IPC v3。** 0.6.0 使用 IPC v2。切换发行包后请核实服务进程也已更新。Worker 的私有协议仍为 v2，持久化格式未变。
 
-新应用可直接引用 [crates.io 上的 SDK](https://crates.io/crates/mcbtodo-client/0.8.1)。在项目的 `Cargo.toml` 中添加依赖，随应用保留 `Cargo.lock`。
+新应用可直接引用 [crates.io 上的 SDK](https://crates.io/crates/mcbtodo-client/0.8.2)。在项目的 `Cargo.toml` 中添加依赖，随应用保留 `Cargo.lock`。
 
 ```toml
 [dependencies]
-mcbtodo-client = "=0.8.1"
+mcbtodo-client = "=0.8.2"
 ```
 
 SDK 公开 `SDK_VERSION`、`CORE_VERSION` 和 `WORKSPACE_IPC`。安装清单应从链接的 SDK 读取这些值。运行中的服务与本地启动程序均核对核心版本。握手还需校验能力、票据、根与世代。独立示例只依赖一个 SDK，源码归档测试使用 Cargo 归一化的候选包。

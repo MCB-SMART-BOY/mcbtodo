@@ -1,7 +1,7 @@
 #![doc = include_str!("../README.md")]
 
 /// Exact core build required by the running service and local host tools.
-pub const CORE_VERSION: &str = "0.7.2";
+pub const CORE_VERSION: &str = "0.7.3";
 /// Version of the SDK actually linked by the consumer.
 pub const SDK_VERSION: &str = env!("CARGO_PKG_VERSION");
 pub use mcbtodo_protocol::wire::PROTOCOL_VERSION as WORKSPACE_IPC;

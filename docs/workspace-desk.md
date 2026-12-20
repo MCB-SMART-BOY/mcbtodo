@@ -4,7 +4,7 @@
 
 ## 从空库开始
 
-可直接[安装 0.7.2](release-0.7.2.md)，也可分别从各自仓库构建[核心程序](../examples/README.md) 及可选的 [GPUI 桌面](https://github.com/MCB-SMART-BOY/mcbtodo-desktop/blob/main/docs/gui-daily.md)。命令示例假定程序都在 PATH 内。练习请选新的空目录。前一个开发契约和已发布的 Markdown 库都不会自动转换。保留原件，不要把试验库覆盖到现有目录。
+可直接[安装 0.7.3](release-0.7.3.md)（使用 Desktop 0.7.1 时保留核心 0.7.2），也可分别从各自仓库构建[核心程序](../examples/README.md) 及可选的 [GPUI 桌面](https://github.com/MCB-SMART-BOY/mcbtodo-desktop/blob/main/docs/gui-daily.md)。命令示例假定程序都在 PATH 内。练习请选新的空目录。前一个开发契约和已发布的 Markdown 库都不会自动转换。保留原件，不要把试验库覆盖到现有目录。
 
 在第一个终端准备一个隔离的 HOME，把第一行输出的路径也用于第二个终端。Daemon 保持运行。
 
