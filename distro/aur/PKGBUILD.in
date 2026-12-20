@@ -20,13 +20,13 @@ build() {
   cargo build --locked --release --target-dir target -p mcbtodo --bin mcbtodo
 
   cargo build --locked --release --manifest-path desktop/Cargo.toml \
-    --target-dir "$PWD/target" --bin mcbtodo-gui
+    --target-dir "$PWD/target" --bin mcbtodo-desktop
 }
 
 check() {
   cd "$srcdir/mcbtodo-$pkgver/target/release"
   [[ $(./mcbtodo --version) == "mcbtodo $pkgver" ]]
-  [[ $(./mcbtodo-gui --version) == "mcbtodo-desktop $pkgver" ]]
+  [[ $(./mcbtodo-desktop --version) == "mcbtodo-desktop $pkgver" ]]
   ./mcbtodo serve --help >/dev/null
 }
 
@@ -35,7 +35,7 @@ package() {
 
   install -Dm755 target/release/mcbtodo "$pkgdir/usr/bin/mcbtodo"
 
-  install -Dm755 target/release/mcbtodo-gui "$pkgdir/usr/bin/mcbtodo-gui"
+  install -Dm755 target/release/mcbtodo-desktop "$pkgdir/usr/bin/mcbtodo-desktop"
   install -Dm644 distro/desktop/mcbtodo.desktop \
     "$pkgdir/usr/share/applications/mcbtodo.desktop"
   install -Dm644 crates/platform/assets/mcbtodo-daemon.service \

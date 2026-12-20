@@ -135,7 +135,7 @@ fn inspect(paths: &WorkspacePaths, location: VaultLocation) -> Report {
             Status::Error,
             &paths.state_dir(),
             format!(
-                "{error}. Choose a root with `mcbtodo-gui --choose` or `mcbtodo --vault PATH workspace use`."
+                "{error}. Choose a root with `mcbtodo-desktop --choose` or `mcbtodo --vault PATH workspace use`."
             ),
         ),
     };

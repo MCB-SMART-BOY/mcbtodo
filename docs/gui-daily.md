@@ -190,7 +190,7 @@
 
 ## 打开已有工作区
 
-支持桌面快捷操作的启动器可选「选择工作区或恢复备份」，也可运行 `mcbtodo-gui --choose`。在连接页按 `Ctrl+O` 选目录。没有系统文件选择器时用 `mcbtodo-gui --choose --vault 路径`。请先保存工作、退出原窗口并停止正在使用原库的服务。
+支持桌面快捷操作的启动器可选「选择工作区或恢复备份」，也可运行 `mcbtodo-desktop --choose`。在连接页按 `Ctrl+O` 选目录。没有系统文件选择器时用 `mcbtodo-desktop --choose --vault 路径`。请先保存工作、退出原窗口并停止正在使用原库的服务。
 
 | 选中目录 | 确认后会发生什么 |
 |---|---|
@@ -203,7 +203,7 @@
 
 如果已创建工作区却又回到连接页，先[核对当前服务与安装来源](../deploy/systemd/README.md#从-cargo-切换到-aur)。用户目录中以前通过 Cargo 安装的服务可能优先于随包服务。请保留原库。
 
-用 `mcbtodo-gui --chat` 进入独立会话。`Ctrl+Shift+S` 切换范围，`Ctrl+P` 打开审阅。跨日、部分采纳和撤回见[工作台手册](workspace-desk.md)。设置 `MCB_SESSION` 可按独立 User 进入，输入 `/whoami` 核对范围。见 [Scope Shell](scope-shell.md)。
+用 `mcbtodo-desktop --chat` 进入独立会话。`Ctrl+Shift+S` 切换范围，`Ctrl+P` 打开审阅。跨日、部分采纳和撤回见[工作台手册](workspace-desk.md)。设置 `MCB_SESSION` 可按独立 User 进入，输入 `/whoami` 核对范围。见 [Scope Shell](scope-shell.md)。
 
 完成工作时，按钮、快捷键和 `/done` 使用同一个操作。显示「已保存」时只需等待重读。显示「正在核对」时，桌面会查找原请求回执，重启后请用原身份返回同一范围。若服务一直无法确认，先核对实际工作和历史，再确认结束本次核对。结束核对不会重新提交。
 
@@ -214,17 +214,17 @@
 ```sh
 export CARGO_TARGET_DIR="${CARGO_TARGET_DIR:-$PWD/target}"
 cargo build --locked -p mcbtodo --bin mcbtodo
-cargo build --locked --manifest-path desktop/Cargo.toml --bin mcbtodo-gui
+cargo build --locked --manifest-path desktop/Cargo.toml --bin mcbtodo-desktop
 demo=$(mktemp -d)
 printf '试用目录 %s\n' "$demo"
-env -u MCB_SESSION HOME="$demo" "$CARGO_TARGET_DIR/debug/mcbtodo-gui"
+env -u MCB_SESSION HOME="$demo" "$CARGO_TARGET_DIR/debug/mcbtodo-desktop"
 ```
 
 再次试用时沿用同一个 `demo`。源码目录的工作台会按需启动同目录服务。需要多个客户端长期共用时，见[服务生命周期](../deploy/systemd/README.md)。
 
 ## 单独打开 Markdown 工作台
 
-下文操作针对 Markdown 工作区。使用独立账户或 HOME，按[默认工作区说明](daily-loop.md#准备默认工作区)初始化并启动同一版服务后，运行 `mcbtodo-gui --markdown`。追加 `--review` 直接看昨日未完成工作，`--date 2026-12-18` 固定观察日，`--agenda --timezone Asia/Shanghai` 以指定时区查看六周日历。
+下文操作针对 Markdown 工作区。使用独立账户或 HOME，按[默认工作区说明](daily-loop.md#准备默认工作区)初始化并启动同一版服务后，运行 `mcbtodo-desktop --markdown`。追加 `--review` 直接看昨日未完成工作，`--date 2026-12-18` 固定观察日，`--agenda --timezone Asia/Shanghai` 以指定时区查看六周日历。
 
 界面使用中文，优先用 Noto Sans CJK SC 和 Maple Mono NF CN，缺少时回退到系统字体。强调色沿用终端的设置。
 
@@ -316,7 +316,7 @@ env -u MCB_SESSION HOME="$demo" "$CARGO_TARGET_DIR/debug/mcbtodo-gui"
 export CARGO_TARGET_DIR="${CARGO_TARGET_DIR:-$PWD/target}"
 cargo xtask gui-check
 cargo xtask smoke gui
-cargo xtask smoke native --gui-binary "$CARGO_TARGET_DIR/debug/mcbtodo-gui"
+cargo xtask smoke native --gui-binary "$CARGO_TARGET_DIR/debug/mcbtodo-desktop"
 ```
 
 [窗口驱动](../xtask/src/journeys/gui.rs)启动独立 X 服务、临时 HOME 和 Daemon，操作真实窗口。[双窗口演练](../xtask/src/journeys/gui/windows.rs)验证 CLI 草案、两窗同时追赶、单窗确认和关闭后继续工作。[桌面演练](../xtask/src/journeys/gui/desktop.rs)回读每次保存的工作，覆盖范围切换与后退、四视图选区、审阅中定位、跨日、选择顺序、取消改期、重叠复核、整批提交与撤回、服务退出和恢复。可用 `--gui-binary PATH` 指定已构建窗口程序，用 `--bin-dir DIR` 指定仅含配套 `mcbtodo` 的目录。[安装演练](../xtask/src/journeys/gui/install.rs)覆盖同目录、分目录、仅有服务、缺核心、受限身份、协议不匹配以及完成后另一窗口和 CLI 的可见性。[拖放演练](../xtask/src/journeys/gui/drag.rs)复查预览、取消和重叠。[连接演练](../xtask/src/journeys/gui/connect.rs)需安装 OpenCode 和 Codex，使用临时配置和本机回放的模型响应，验证从空日程连接到首条回复。窗口演练不覆盖原生 Wayland、真实输入法和连续多日使用。旧版逐项鼠标和截图记录见[原演练](https://github.com/MCB-SMART-BOY/mcbtodo/tree/a839eff68a6ab2be8ecad1d21e32675549d347a5/gui)。

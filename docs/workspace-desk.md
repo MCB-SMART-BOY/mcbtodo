@@ -30,9 +30,9 @@ mcbtodo --scope "$design" why 发布规范
 mcbtodo --scope "$design" tui --chat
 ```
 
-也可以运行 `mcbtodo-gui --scope "$design" --chat`，或省略 `--chat` 从工作台开始。所有者的日常 CLI 允许服务离线时独占打开根。终端交互和桌面可[按需启动服务](../deploy/systemd/README.md)，MCP 和具名会话使用已有服务。已连接后写入中断，客户端不会改走离线路径重交。
+也可以运行 `mcbtodo-desktop --scope "$design" --chat`，或省略 `--chat` 从工作台开始。所有者的日常 CLI 允许服务离线时独占打开根。终端交互和桌面可[按需启动服务](../deploy/systemd/README.md)，MCP 和具名会话使用已有服务。已连接后写入中断，客户端不会改走离线路径重交。
 
-`--vault PATH` 只指定本次目标。要切换后续启动的工作区，退出使用旧库的客户端并停止原服务，再用 `mcbtodo --vault PATH workspace use`。也可打开 `mcbtodo-gui --choose`，选择并确认现有工作区。设备在 `~/.mcbtodo/state/workspace.json` 记录路径和根身份。选中的库不可用时请重新选择，程序不会改用另一个库。显示时区依次取显式参数、本机配置、`TZ`、可识别的系统时区和 UTC。
+`--vault PATH` 只指定本次目标。要切换后续启动的工作区，退出使用旧库的客户端并停止原服务，再用 `mcbtodo --vault PATH workspace use`。也可打开 `mcbtodo-desktop --choose`，选择并确认现有工作区。设备在 `~/.mcbtodo/state/workspace.json` 记录路径和根身份。选中的库不可用时请重新选择，程序不会改用另一个库。显示时区依次取显式参数、本机配置、`TZ`、可识别的系统时区和 UTC。
 
 ## 三个页面和一个操作环境
 

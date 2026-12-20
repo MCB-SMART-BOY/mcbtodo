@@ -15,7 +15,7 @@ pub(super) fn run(scratch: &Path, bin_dir: &Path, gui: &Path) -> Result<PathBuf>
         fs::create_dir(dir)?;
     }
     for (name, source, dir) in [
-        ("mcbtodo-gui", gui.to_owned(), &desktop),
+        (DESKTOP, gui.to_owned(), &desktop),
         ("mcbtodo", bin_dir.join("mcbtodo"), &core),
     ] {
         let source = source.canonicalize()?;
@@ -25,8 +25,8 @@ pub(super) fn run(scratch: &Path, bin_dir: &Path, gui: &Path) -> Result<PathBuf>
         }
         fs::hard_link(target, portable.join(name))?;
     }
-    let standalone = desktop.join("mcbtodo-gui");
-    let sibling = portable.join("mcbtodo-gui");
+    let standalone = desktop.join(DESKTOP);
+    let sibling = portable.join(DESKTOP);
     let ws = Workspace::new(&core, &scratch.join("split"))?;
     let untouched = || -> Result<()> {
         let root = ws.paths.vault_root();

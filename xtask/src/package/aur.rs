@@ -49,7 +49,7 @@ fn validate(info: &str, binary: bool) -> Result<()> {
             (
                 format!("_{arch}"),
                 format!(
-                    "mcbtodo-desktop-{v}-linux-{arch}.tar.gz::{release}/mcbtodo-desktop-linux-{arch}.tar.gz"
+                    "mcbtodo-suite-{v}-linux-{arch}.tar.gz::{release}/mcbtodo-suite-linux-{arch}.tar.gz"
                 ),
             )
         };
@@ -104,7 +104,7 @@ fn asset(dir: &Path, file: &str) -> Result<String> {
 }
 
 fn desktop_asset(dir: &Path, arch: &str) -> Result<String> {
-    let stem = format!("mcbtodo-desktop-linux-{arch}");
+    let stem = format!("mcbtodo-suite-linux-{arch}");
     let file = format!("{stem}.tar.gz");
     let sum = asset(dir, &file)?;
     let temp = tempfile::tempdir()?;
@@ -281,7 +281,7 @@ mod tests {
         );
         for (arch, byte) in ARCHES.into_iter().zip(["a", "b"]) {
             valid += &format!(
-                "source_{arch} = mcbtodo-desktop-1.0.0-linux-{arch}.tar.gz::{}/releases/download/v1.0.0/mcbtodo-desktop-linux-{arch}.tar.gz\nsha256sums_{arch} = {}\n",
+                "source_{arch} = mcbtodo-suite-1.0.0-linux-{arch}.tar.gz::{}/releases/download/v1.0.0/mcbtodo-suite-linux-{arch}.tar.gz\nsha256sums_{arch} = {}\n",
                 env!("CARGO_PKG_REPOSITORY"),
                 byte.repeat(64)
             );

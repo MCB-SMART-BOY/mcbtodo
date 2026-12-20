@@ -238,7 +238,7 @@ fn check_portable(value: &toml::Value) -> Result<()> {
     if let Some(table) = value.as_table() {
         for (key, value) in table {
             ensure!(
-                key != "git" && (key != "path" || value.as_str() == Some("src/main.rs")),
+                key != "git" && key != "path",
                 "unexpected source override in desktop manifest"
             );
             check_portable(value)?;

@@ -121,10 +121,10 @@ jobs:
         run: cargo xtask release-check --sandbox --out-dir "$RUNNER_TEMP/dist"
       - name: Build independent clients and verify Linux archives
         run: |
-          cargo xtask desktop-checkout "$RUNNER_TEMP/mcbtodo-gui"
-          cargo build --locked --manifest-path "$RUNNER_TEMP/mcbtodo-gui/Cargo.toml" --release --bin mcbtodo-gui --target-dir "$PWD/target"
+          cargo xtask desktop-checkout "$RUNNER_TEMP/mcbtodo-desktop"
+          cargo build --locked --manifest-path "$RUNNER_TEMP/mcbtodo-desktop/Cargo.toml" --release --bin mcbtodo-desktop --target-dir "$PWD/target"
           cargo xtask client-dist --bin-dir target/release --out-dir "$RUNNER_TEMP/dist"
-          cargo xtask smoke gui --bin-dir target/release --gui-binary target/release/mcbtodo-gui
+          cargo xtask smoke gui --bin-dir target/release --gui-binary target/release/mcbtodo-desktop
           cargo xtask linux-dist --bin-dir target/release --out-dir "$RUNNER_TEMP/dist"
           cd "$RUNNER_TEMP/dist"
           sha256sum -c ./*.sha256

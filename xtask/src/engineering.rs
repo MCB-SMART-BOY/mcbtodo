@@ -370,29 +370,13 @@ pub(crate) fn binaries(root: &Path, path: Option<PathBuf>, release: bool) -> Res
 }
 
 #[cfg(target_os = "linux")]
+pub(crate) const DESKTOP: &str = "mcbtodo-desktop";
+
+#[cfg(target_os = "linux")]
 pub(crate) fn gui_program(root: &Path) -> Result<PathBuf> {
-    let out = cargo(root)
-        .args([
-            "build",
-            "--locked",
-            "--manifest-path",
-            "desktop/Cargo.toml",
-            "--bin",
-            "mcbtodo-gui",
-            "--message-format=json-render-diagnostics",
-        ])
-        .stderr(std::process::Stdio::inherit())
-        .output()?;
-    ensure!(out.status.success(), "building GUI failed");
-    for line in out.stdout.split(|b| *b == b'\n').filter(|s| !s.is_empty()) {
-        let msg: Value = serde_json::from_slice(line)?;
-        if msg["target"]["name"] == "mcbtodo-gui"
-            && let Some(path) = msg["executable"].as_str()
-        {
-            return Ok(PathBuf::from(path));
-        }
-    }
-    anyhow::bail!("Cargo did not report the GUI executable")
+    let mut cmd = cargo(root);
+    cmd.args(["build", "--manifest-path", "desktop/Cargo.toml"]);
+    Ok(build_named(cmd, &[DESKTOP])?.join(DESKTOP))
 }
 
 const EXAMPLE: [&str; 5] = [

@@ -3,7 +3,7 @@ use super::*;
 
 pub(super) fn run(scratch: &Path, bin: &Path) -> Result<()> {
     let ws = Workspace::new(bin, &scratch.join("desktop"))?;
-    let binary = bin.join("mcbtodo-gui");
+    let binary = bin.join(DESKTOP);
     let open = || Window::launch(&ws, &binary, &["--setup"]);
     let head = || -> Result<Value> { Ok(serde_json::from_str(&ws.cli(&["workspace", "head"])?)?) };
     let stopped = || {

@@ -9,6 +9,7 @@ mod journal;
 mod windows;
 
 use super::*;
+use crate::engineering::DESKTOP;
 use crate::smoke::poll;
 use std::io::{BufRead, BufReader};
 
@@ -111,7 +112,7 @@ impl<'a> Window<'a> {
                 .env("XDG_RUNTIME_DIR", runtime)
                 .args(args)
                 .spawn()
-                .context("starting mcbtodo-gui")?,
+                .with_context(|| format!("starting {}", binary.display()))?,
         );
         let mut window = String::new();
         poll("GUI window", || {
@@ -352,7 +353,7 @@ impl<'a> Window<'a> {
             let Some(status) = self.client.0.try_wait()? else {
                 return Ok(false);
             };
-            ensure!(status.success(), "mcbtodo-gui {status}");
+            ensure!(status.success(), "desktop process {status}");
             Ok(true)
         })
     }
@@ -403,14 +404,17 @@ pub(crate) fn compare(legacy: &Path, current: &Path, samples: usize) -> Result<(
             let home = private_dir(&std::env::temp_dir())?;
             let ws = Workspace::new(dir, home.path())?;
             ws.cli(&["workspace", "init", "Demo"])?;
-            let mut daemon = if release == "legacy" {
-                ws.start_service(&mut ws.command("mcbtodo-daemon"))?
+            let (mut daemon, desktop) = if release == "legacy" {
+                (
+                    ws.start_service(&mut ws.command("mcbtodo-daemon"))?,
+                    "mcbtodo-gui",
+                )
             } else {
-                ws.start()?
+                (ws.start()?, DESKTOP)
             };
             let a = ws.cli(&["add", "Draft", "--ids"])?;
             let b = ws.cli(&["add", "Check", "--after", a.trim(), "--ids"])?;
-            let win = Window::open(&ws, Path::new("mcbtodo-gui"), &["--timezone", "UTC"])?;
+            let win = Window::open(&ws, Path::new(desktop), &["--timezone", "UTC"])?;
             win.title("工作台")?;
             win.key("x")?;
             let before = win.frame()?;

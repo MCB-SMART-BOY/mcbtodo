@@ -26,7 +26,7 @@ mod palette;
 use palette::Palette;
 
 actions!(
-    mcbtodo_gui,
+    mcbtodo_desktop,
     [
         Quit,
         PrevDay,

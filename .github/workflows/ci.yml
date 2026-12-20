@@ -86,9 +86,9 @@ jobs:
       - name: Check the development workspace and export the GUI with its SDK
         run: |
           cargo xtask gui-check
-          cargo xtask desktop-checkout ../mcbtodo-gui
+          cargo xtask desktop-checkout ../mcbtodo-desktop
       - name: Build and test the exported desktop
-        working-directory: mcbtodo-gui
+        working-directory: mcbtodo-desktop
         run: |
           cargo tree --locked -e normal --depth 1
           cargo build --locked
@@ -96,7 +96,7 @@ jobs:
       - name: Exercise desktop first launch, daily work and recovery
         run: |
           cargo build --locked -p mcbtodo --bin mcbtodo
-          cargo xtask smoke gui --bin-dir target/debug --gui-binary ../mcbtodo-gui/target/debug/mcbtodo-gui
+          cargo xtask smoke gui --bin-dir target/debug --gui-binary ../mcbtodo-desktop/target/debug/mcbtodo-desktop
 
   macos-cli:
     name: macOS ARM64 CLI and Vault

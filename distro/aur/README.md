@@ -1,12 +1,18 @@
 # Arch Linux 的 mcbtodo 包
 
-源码包 [mcbtodo](https://aur.archlinux.org/packages/mcbtodo) 用 Cargo 在本机编译。预编译包 [mcbtodo-bin](https://aur.archlinux.org/packages/mcbtodo-bin) 直接安装同一版本的 Linux 桌面发行文件。两个包都面向 `x86_64` 和 `aarch64`，不包含 32 位 x86 或 ARM。以 AUR 条目中的实际版本为准。
+源码包 [mcbtodo](https://aur.archlinux.org/packages/mcbtodo) 用 Cargo 在本机编译。预编译包 [mcbtodo-bin](https://aur.archlinux.org/packages/mcbtodo-bin) 直接安装同一版本的 Linux 组合归档。两个包都面向 `x86_64` 和 `aarch64`，不包含 32 位 x86 或 ARM。以 AUR 条目中的实际版本为准。
 
-- 希望省去 Rust 工具链和编译时间，可以选 `paru -S mcbtodo-bin`。查看[二进制配方](../aur-bin/)。`makepkg` 只下载当前架构的桌面归档并核对独立的 SHA-256。下载缓存的文件名带发行版本，升级时不会复用旧包。
+- 希望省去 Rust 工具链和编译时间，可以选 `paru -S mcbtodo-bin`。查看[二进制配方](../aur-bin/)。`makepkg` 只下载当前架构的组合归档并核对独立的 SHA-256。下载缓存的文件名带发行版本，升级时不会复用旧包。
 - 希望自行编译，可以选 `paru -S mcbtodo`。查看[源码配方](PKGBUILD)和[元数据](.SRCINFO)。
 - 两个包安装相同路径，二选一。预编译包提供带版本的 `mcbtodo`，并声明与 `mcbtodo` 冲突。切换前退出旧窗口，停止仍在运行的旧服务，备份完整工作区。由包管理器在同一次安装中处理冲突。不要用强制覆盖混装不同来源的程序。
 
-先核对 `/usr/bin/mcb` 是否已被其他包占用。在 Arch 桌面会话里安装后，从应用菜单打开 mcbtodo。首次确认后建库，详见[桌面入门](../../docs/gui-daily.md)。安装不会自动启用[登录自启](../../deploy/systemd/README.md)。
+在 Arch 桌面会话里安装后，从应用菜单打开 mcbtodo。首次确认后建库，详见[桌面入门](../../docs/gui-daily.md)。安装不会自动启用[登录自启](../../deploy/systemd/README.md)。
+
+0.7.0 的两份模板都安装 `/usr/bin/mcbtodo` 和 `/usr/bin/mcbtodo-desktop`。菜单使用后者的绝对路径。升级前先看[版本切换步骤](../../docs/release-0.7.md)。预编译模板使用 `mcbtodo-suite` 组合归档，单独的桌面归档不含核心与服务单元。
+
+## v0.6.0
+
+安装旧版前先核对 `/usr/bin/mcb` 是否已被其他包占用。
 
 | 路径 | 已发布的 0.6.0 内容 |
 | --- | --- |
@@ -15,8 +21,6 @@
 | `/usr/share/applications/mcbtodo.desktop` | 应用菜单入口 |
 | `/usr/lib/systemd/user/` | `mcbtodo-daemon.service` |
 | `/usr/share/licenses/mcbtodo/` | Apache-2.0 许可，0.3.0 起同时提供第三方声明 |
-
-## v0.6.0
 
 从 0.5.0 升级前先退出窗口，停用仍在运行的旧服务，备份工作区和本机对话。升级后按 `Ctrl+,` 进入「模型与连接」重新选择服务与模型。旧版单连接选择不会自动导入。间歇使用可由窗口启动临时服务。若 CLI 和桌面使用的版本不一致，先用 `mcb doctor --json` 核对服务路径。详见[升级与回退](../../docs/release-0.6.md#升级与回退)。
 
@@ -40,31 +44,31 @@
 
 精简桌面须同时具备通用界面字体与中文字形。配方指定 `noto-fonts` 和 `noto-fonts-cjk`。缺少前者时，即使已有中文字体，GPUI 也可能在首个窗口显示前报 `failed to resolve font '.SystemUIFont'`。已经安装的旧包可用 `pacman -Q noto-fonts noto-fonts-cjk` 检查。
 
-从仓库根目录运行。静态检查需要 Arch 的 `makepkg`，核对两份配方与各自的 `.SRCINFO`、架构、依赖、下载地址、校验值格式、冲突关系和安装入口。`--build` 会在本机架构上分别验证下载内容和打包，两者均保留依赖检查。
+收齐归档并完成下方的 `--pin` 后，从仓库根目录运行。静态检查需要 Arch 的 `makepkg`，核对两份配方与各自的 `.SRCINFO`、架构、依赖、下载地址、校验值格式、冲突关系和安装入口。`--build` 会在本机架构上分别验证下载内容和打包，两者均保留依赖检查。
 
 ```sh
 cargo xtask aur
 cargo xtask aur --build
 ```
 
-可用 `SRCDEST` 指向已核对的本地归档目录。预编译包在该目录内使用的缓存文件名为 `mcbtodo-desktop-<version>-linux-<arch>.tar.gz`，可用同名软链接指向原归档。`PKGDEST` 和 `BUILDDIR` 分别指向检出之外的包输出与临时构建目录。这样可以在公开上传之前用完全相同的源码包演练构建。使用新标签与新归档，不能覆盖旧资产。
+可用 `SRCDEST` 指向已核对的本地归档目录。预编译包在该目录内使用的缓存文件名为 `mcbtodo-suite-<version>-linux-<arch>.tar.gz`，可用同名软链接指向原归档。`PKGDEST` 和 `BUILDDIR` 分别指向检出之外的包输出与临时构建目录。这样可以在公开上传之前用完全相同的源码包演练构建。使用新标签与新归档，不能覆盖旧资产。
 
 先用 `cargo xtask smoke gui` 在临时 HOME 和独立 X 服务中验证开发树的首次确认、建库、新建工作、安排、断线重连、完成、重开和恢复。它直接启动窗口程序。再在隔离的 Arch 环境用 `pacman` 安装成品，从实际菜单打开，分别核对 X11 和 Wayland。覆盖全新安装、带旧数据升级和保留原 Markdown 目录，确认重新打开后工作、时间块和提交记录仍在。
 
 更新时先核对[发布记录](../README.md#release-status)。收齐同一发行版本的以下三个归档和各自同名的 `.sha256` 文件，放在同一目录。使用 GitHub Release 原始文件名。
 
 - `mcbtodo-<version>-source.tar.gz`
-- `mcbtodo-desktop-linux-x86_64.tar.gz`
-- `mcbtodo-desktop-linux-aarch64.tar.gz`
+- `mcbtodo-suite-linux-x86_64.tar.gz`
+- `mcbtodo-suite-linux-aarch64.tar.gz`
 
 ```sh
 cargo xtask aur --pin /path/to/release-assets
 cargo xtask aur
 ```
 
-当前的 `PKGBUILD` 和 `.SRCINFO` 仍固定在已发布的 0.6.0。准备下一次发行时修改[源码模板](PKGBUILD.in)与[预编译模板](../aur-bin/PKGBUILD.in)。新包安装 `mcbtodo` 和 `mcbtodo-gui`。服务单元保留原名，启动 `/usr/bin/mcbtodo serve`。
+检查[源码模板](PKGBUILD.in)与[预编译模板](../aur-bin/PKGBUILD.in)。服务单元保留原名，启动 `/usr/bin/mcbtodo serve`。
 
-`--pin` 核对三个归档的摘要，检查源码中两份锁文件记录的核心、SDK 和桌面版本。两种架构的桌面归档都要带有匹配当前版本的 `usr/share/doc/mcbtodo/version`，并通过 ELF 头、符号链接、服务、桌面入口和许可文件检查。检查其他架构时只读文件。源码与预编译配方的 `check()` 会在本机运行两个程序的版本查询及 `mcbtodo serve --help`。
+`--pin` 核对三个归档的摘要，检查源码中两份锁文件记录的核心、SDK 和桌面版本。两种架构的组合归档都要带有匹配当前版本的 `usr/share/doc/mcbtodo/version`，并通过 ELF 头、符号链接、服务、桌面入口和许可文件检查。检查其他架构时只读文件。源码与预编译配方的 `check()` 会在本机运行两个程序的版本查询及 `mcbtodo serve --help`。
 
 收齐两个架构的真实发行文件后，才用 `--pin` 生成两个目录的 `PKGBUILD` 与 `.SRCINFO`。此命令仅修改本地配方。单架构试包可在临时目录复制模板，只保留当前架构的下载项，填入本次归档的真实 SHA-256，放入对应版本的本地 `SRCDEST` 缓存，用 `makepkg --cleanbuild` 验证。提交前检查两个实际软件包的安装路径、SPDX 标识与声明文件，分别向对应 AUR 仓库提交配方及元数据。
 

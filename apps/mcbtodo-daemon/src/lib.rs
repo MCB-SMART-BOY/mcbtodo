@@ -115,7 +115,9 @@ impl Serve {
         }
         let paths = mcbtodo_platform::WorkspacePaths::discover()?;
         let selected = selected_root(&paths, vault).unwrap_or_else(|error| {
-            eprintln!("mcbtodo serve: {error:#}. Check mcbtodo doctor or mcbtodo-gui --choose.");
+            eprintln!(
+                "mcbtodo serve: {error:#}. Check mcbtodo doctor or mcbtodo-desktop --choose."
+            );
             std::process::exit(78);
         });
         if let Some(root) = selected {
@@ -145,7 +147,7 @@ impl Serve {
         }
         if !paths.vault_root().try_exists()? && !paths.config_path().try_exists()? {
             eprintln!(
-                "No workspace yet. Open mcbtodo-gui or run mcbtodo workspace init NAME before starting the service."
+                "No workspace yet. Open mcbtodo-desktop or run mcbtodo workspace init NAME before starting the service."
             );
             return Ok(());
         }

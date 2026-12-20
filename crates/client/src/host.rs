@@ -254,7 +254,7 @@ mod tests {
     #[test]
     fn runtime_dir_is_authoritative_and_legacy_binaries_are_ignored() -> Result<()> {
         let dir = tempfile::tempdir()?;
-        let gui = dir.path().join("mcbtodo-gui");
+        let gui = dir.path().join("mcbtodo-desktop");
         for name in ["mcb", "mcbtodo-daemon", "mcbtodo-worker"] {
             std::fs::write(dir.path().join(name), "")?;
         }

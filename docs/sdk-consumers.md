@@ -45,7 +45,7 @@ cargo xtask ci
 cargo xtask gui-check
 cargo build --locked --release -p mcbtodo
 cargo build --locked --manifest-path desktop/Cargo.toml
-GUI="$PWD/desktop/target/debug/mcbtodo-gui"
+GUI="$PWD/desktop/target/debug/mcbtodo-desktop"
 for check in daily shell mcp tui sdk; do
     cargo xtask smoke "$check" --bin-dir "$PWD/target/release"
 done

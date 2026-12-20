@@ -2,7 +2,7 @@
 
 用 `mcbtodo workspace` 管理默认 SQLite 根，或加 `--vault 路径` 指定另一处。Linux 上的[日常命令和 Daemon](workspace-resident.md)使用相同请求、回执和游标。未运行服务时，所有者命令可独占打开本地根。[具名会话](scope-shell.md)要求 Daemon 在线。工作区完整快照与日志属于管理数据，包含用户、授权及会话校验值，请勿用作公开导出。除 `resource read` 输出原文外，`workspace` 的正常结果均为 JSON。
 
-**已有工作区先核对路径。** 显式指定 `--vault` 优先。省略时沿用桌面记住的本机选择，选中的目录缺失或根身份变化时请重新选择。尚无选择时先检查 `~/.mcbtodo/vault`。若该处没有单根工作区，还会查找原桌面入口建立的 `~/.mcbtodo/desktop-workspace`。用 `mcbtodo-gui --choose` 查看或切换目录。
+**已有工作区先核对路径。** 显式指定 `--vault` 优先。省略时沿用桌面记住的本机选择，选中的目录缺失或根身份变化时请重新选择。尚无选择时先检查 `~/.mcbtodo/vault`。若该处没有单根工作区，还会查找原桌面入口建立的 `~/.mcbtodo/desktop-workspace`。用 `mcbtodo-desktop --choose` 查看或切换目录。
 
 **从 0.3.1 升级。** 停掉旧服务，保留完整旧根、配套 WAL 和原程序。新版桌面识别可转换的清单后，选择「升级到新目录」，由核验过的同版 `mcbtodo` 转换并打开新根。命令行可用 `mcbtodo upgrade 源根 新根`，再用 `mcbtodo --vault 新根 workspace head` 核对。源目录保持不变，旧会话与授权在新根失效。切换、验证和中断处理见[升级旧 SQLite 工作区](migration.md#升级旧-sqlite-工作区)。Markdown 库不会自动导入。
 

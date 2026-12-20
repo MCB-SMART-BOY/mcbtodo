@@ -2,8 +2,8 @@
 Type=Application
 Name=mcbtodo
 Comment=Task and workflow workspace
-Exec=/usr/bin/mcbtodo-gui --setup
-TryExec=/usr/bin/mcbtodo-gui
+Exec=/usr/bin/mcbtodo-desktop --setup
+TryExec=/usr/bin/mcbtodo-desktop
 Terminal=false
 Categories=Office;ProjectManagement;
 Actions=Choose;
@@ -11,4 +11,4 @@ Actions=Choose;
 [Desktop Action Choose]
 Name=Select workspace or restore backup
 Name[zh_CN]=选择工作区或恢复备份
-Exec=/usr/bin/mcbtodo-gui --choose
+Exec=/usr/bin/mcbtodo-desktop --choose

@@ -12,7 +12,7 @@ use std::{
 
 const VERSION: &str = env!("CARGO_PKG_VERSION");
 const URL: &str = env!("CARGO_PKG_REPOSITORY");
-const GUI: &str = "mcbtodo-gui";
+const GUI: &str = "mcbtodo-desktop";
 const ENTRY: &str = "usr/share/applications/mcbtodo.desktop";
 pub(crate) const VERSION_FILE: &str = "share/doc/mcbtodo/version";
 const SUMMARY: &str = "Local-first work planner with desktop and terminal clients";
@@ -162,7 +162,7 @@ Release: 1
 Summary: {SUMMARY}
 License: Apache-2.0
 URL: {URL}
-Source0: mcbtodo-desktop-linux-{ARCH}.tar.gz
+Source0: mcbtodo-suite-linux-{ARCH}.tar.gz
 Requires: libfontconfig.so.1()(64bit), libwayland-client.so.0()(64bit), libX11.so.6()(64bit), libvulkan.so.1()(64bit)
 Requires: font(notosans), font(notosanscjksc)
 
@@ -176,7 +176,7 @@ tar -xzf "%{{SOURCE0}}" -C "%{{buildroot}}" --strip-components=1
 %files
 %defattr(-,root,root,-)
 /usr/bin/mcbtodo
-/usr/bin/mcbtodo-gui
+/usr/bin/mcbtodo-desktop
 /usr/lib/systemd/user/mcbtodo-daemon.service
 /{ENTRY}
 /usr/{VERSION_FILE}
@@ -235,7 +235,7 @@ pub(crate) fn build(root: &Path, bin_dir: &Path, out_dir: &Path) -> Result<()> {
     let out = out_dir.canonicalize()?;
     let stage_dir = tempfile::tempdir_in(&out)?;
     let scratch = stage_dir.path();
-    let stem = format!("mcbtodo-desktop-linux-{ARCH}");
+    let stem = format!("mcbtodo-suite-linux-{ARCH}");
     let tree = scratch.join(&stem);
     stage_desktop(root, bin_dir, &tree)?;
     let archive = scratch.join(format!("{stem}.tar.gz"));

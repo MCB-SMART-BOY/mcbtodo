@@ -113,7 +113,8 @@ impl Setup {
                     Ok(Ok(_)) => {}
                     _ => {
                         app.error = Some(
-                            "无法打开文件选择器。可运行 mcbtodo-gui --choose --vault 目录".into(),
+                            "无法打开文件选择器。可运行 mcbtodo-desktop --choose --vault 目录"
+                                .into(),
                         )
                     }
                 }

@@ -134,7 +134,7 @@ fn stage(root: &Path, bin_dir: &Path, staging: &Path) -> Result<()> {
 pub(crate) fn check_payload(usr: &Path, arch: &str, desktop: bool) -> Result<()> {
     let bin = usr.join("bin");
     let programs: &[&str] = if desktop {
-        &["mcbtodo", "mcbtodo-gui"]
+        &["mcbtodo", "mcbtodo-desktop"]
     } else {
         &["mcbtodo"]
     };
@@ -467,10 +467,10 @@ fn check_launchers(root: &Path) -> Result<()> {
         .context("missing workspace picker action")?;
     // A bare name can resolve to an older Cargo installation in the desktop session.
     for (source, key, target) in [
-        (entry, "Exec", "/usr/bin/mcbtodo-gui --setup"),
-        (entry, "TryExec", "/usr/bin/mcbtodo-gui"),
+        (entry, "Exec", "/usr/bin/mcbtodo-desktop --setup"),
+        (entry, "TryExec", "/usr/bin/mcbtodo-desktop"),
         (entry, "Actions", "Choose;"),
-        (choose, "Exec", "/usr/bin/mcbtodo-gui --choose"),
+        (choose, "Exec", "/usr/bin/mcbtodo-desktop --choose"),
     ] {
         check_entry(source, key, target)?;
     }
@@ -539,7 +539,7 @@ mod tests {
         assert!(!bin.join("mcbtodo-daemon").exists());
         assert!(!bin.join("mcbtodo-worker").exists());
 
-        fs::copy(bin.join("mcbtodo"), bin.join("mcbtodo-gui"))?;
+        fs::copy(bin.join("mcbtodo"), bin.join("mcbtodo-desktop"))?;
         check_payload(&usr, ARCH, true)?;
         assert!(check_payload(&usr, ARCH, false).is_err());
         symlink("mcbtodo", bin.join("mcb"))?;
