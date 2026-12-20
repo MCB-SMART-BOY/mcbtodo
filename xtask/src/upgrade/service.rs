@@ -82,7 +82,13 @@ pub(super) fn doctor(home: &Path, usr: &Path, shadow: bool) -> Result<()> {
     let (status, path) = if shadow {
         ("warning", user_unit(home))
     } else {
-        ("ok", Path::new("/usr").join(UNIT))
+        ensure!(
+            check["message"]
+                .as_str()
+                .is_some_and(|m| m.contains("offline")),
+            "effective command cannot be confirmed without a running manager: {check}"
+        );
+        ("warning", Path::new("/usr").join(UNIT))
     };
     ensure!(
         check["status"] == status && check["path"] == path.to_string_lossy().as_ref(),

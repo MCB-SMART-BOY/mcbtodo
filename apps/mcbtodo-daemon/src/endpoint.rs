@@ -21,6 +21,10 @@ pub struct Endpoint {
 
 struct StateLock(File);
 
+#[derive(Debug, thiserror::Error)]
+#[error("the state directory lock is held by another mcbtodo service or backup")]
+pub(crate) struct StateLockBusy;
+
 impl StateLock {
     fn acquire(file: File) -> Result<Self> {
         const STARTUP_GRACE: Duration = Duration::from_millis(250);
@@ -33,10 +37,7 @@ impl StateLock {
                     // After a forced stop, a concurrent fork may still hold a
                     // copy until exec closes it. Keep using the same inode.
                     let remaining = deadline.saturating_duration_since(Instant::now());
-                    ensure!(
-                        !remaining.is_zero(),
-                        "the state directory lock is held by another mcbtodo service or backup"
-                    );
+                    ensure!(!remaining.is_zero(), StateLockBusy);
                     thread::sleep(RETRY_INTERVAL.min(remaining));
                 }
                 Err(TryLockError::Error(error)) => {

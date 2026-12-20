@@ -2,16 +2,14 @@
 //! Queries, delegated clients and ambiguous write outcomes never start one.
 use super::*;
 use crate::host::{installed, workspace_id};
+use mcbtodo_platform::service::{ATTACHED_LOCK_BUSY, start_managed};
 use mcbtodo_protocol::ProtocolError;
-use std::path::Path;
 use std::{
     io,
-    process::{Child, Command as Process, Stdio},
+    process::{Child, Stdio},
     thread,
     time::{Duration, Instant},
 };
-
-const UNIT: &str = "mcbtodo-daemon.service";
 
 #[derive(Debug)]
 pub(super) struct SessionService(Child);
@@ -28,93 +26,6 @@ impl Drop for SessionService {
 fn absent(e: &anyhow::Error) -> bool {
     matches!(e.downcast_ref::<ProtocolError>(),
         Some(ProtocolError::Io(e)) if e.kind() == io::ErrorKind::NotConnected)
-}
-
-// A local mask is still an explicit opt-out when the user manager is offline.
-fn check_mask(base: &Path) -> Result<()> {
-    let unit = base.join("systemd/user").join(UNIT);
-    let empty = std::fs::symlink_metadata(&unit).is_ok_and(|m| m.is_file() && m.len() == 0);
-    let masked = std::fs::read_link(&unit).is_ok_and(|target| target == Path::new("/dev/null"));
-    ensure!(!empty && !masked, "{UNIT} is masked");
-    Ok(())
-}
-
-fn packaged_unit(state: &str) -> Result<bool> {
-    ensure!(
-        !state.lines().any(|l| matches!(
-            l,
-            "LoadState=masked" | "UnitFileState=masked" | "UnitFileState=masked-runtime"
-        )),
-        "{UNIT} is masked"
-    );
-    let mut commands = state.lines().filter(|l| l.starts_with("ExecStart="));
-    Ok(state.lines().any(|l| l == "LoadState=loaded")
-        && state
-            .lines()
-            .any(|l| l == "FragmentPath=/usr/lib/systemd/user/mcbtodo-daemon.service")
-        && state.lines().any(|l| l == "DropInPaths=")
-        && commands.next().is_some_and(|line| {
-            line.starts_with("ExecStart={ path=/usr/bin/mcbtodo ; argv[]=/usr/bin/mcbtodo serve ;")
-                && line.matches("argv[]=").count() == 1
-        })
-        && commands.next().is_none())
-}
-
-// Only delegate to a packaged unit with the matching executable and home.
-// Never launch a stale Cargo unit or silently unmask an administrator's unit.
-fn system_start(paths: &WorkspacePaths, root: &Path, core: &Path) -> Result<bool> {
-    let xdg = |key| {
-        std::env::var_os(key)
-            .map(PathBuf::from)
-            .filter(|dir| dir.is_absolute())
-    };
-    let config = xdg("XDG_CONFIG_HOME").unwrap_or_else(|| paths.home_dir().join(".config"));
-    check_mask(&config)?;
-    let Some(runtime) = xdg("XDG_RUNTIME_DIR") else {
-        return Ok(false);
-    };
-    check_mask(&runtime)?;
-    let Some(out) = Process::new("/usr/bin/systemctl")
-        .args([
-            "--user",
-            "show",
-            "--all",
-            "-p",
-            "LoadState,UnitFileState,FragmentPath,DropInPaths,ExecStart",
-            UNIT,
-        ])
-        .output()
-        .ok()
-    else {
-        return Ok(false);
-    };
-    if !packaged_unit(&String::from_utf8_lossy(&out.stdout))?
-        || !out.status.success()
-        || core != Path::new("/usr/bin/mcbtodo")
-        || location::resolve(paths, None).ok().as_deref() != Some(root)
-    {
-        return Ok(false);
-    }
-    let home = Process::new("/usr/bin/systemctl")
-        .args(["--user", "show-environment"])
-        .output()?;
-    let expected = format!("HOME={}", paths.home_dir().display());
-    if !home.status.success()
-        || !String::from_utf8_lossy(&home.stdout)
-            .lines()
-            .any(|l| l == expected)
-    {
-        return Ok(false);
-    }
-    let out = Process::new("/usr/bin/systemctl")
-        .args(["--user", "start", UNIT])
-        .output()?;
-    ensure!(
-        out.status.success(),
-        "启动用户服务失败，运行 mcbtodo doctor 检查。{}",
-        String::from_utf8_lossy(&out.stderr).trim()
-    );
-    Ok(true)
 }
 
 impl Desk {
@@ -189,11 +100,11 @@ impl Desk {
         }
         let core = installed()?;
         let mut log = tempfile::tempfile()?;
-        let mut child = if system_start(paths, &root, &core)? {
+        let mut child = if start_managed(paths, &root, core.path())? {
             None
         } else {
             Some(SessionService(
-                Process::new(&core)
+                core.command()
                     .args(["serve", "--vault"])
                     .arg(&root)
                     .arg("--attached")
@@ -201,7 +112,7 @@ impl Desk {
                     .stdout(Stdio::null())
                     .stderr(log.try_clone()?)
                     .spawn()
-                    .with_context(|| format!("starting {} serve", core.display()))?,
+                    .with_context(|| format!("starting {} serve", core.path().display()))?,
             ))
         };
         let deadline = Instant::now() + Duration::from_secs(8);
@@ -209,13 +120,16 @@ impl Desk {
             if let Some(service) = &mut child
                 && let Some(status) = service.0.try_wait()?
             {
-                use std::io::{Read, Seek};
-                let mut reason = String::new();
-                log.rewind()?;
-                let _ = log.take(4096).read_to_string(&mut reason);
-                // A simultaneous launch can win the owner lock.
-                return connect()
-                    .with_context(|| format!("后台服务退出 ({status})。{}", reason.trim()));
+                // Only a confirmed lock contender may wait for another owner.
+                // Keep the original deadline and never start a second child.
+                if status.code() != Some(ATTACHED_LOCK_BUSY) {
+                    use std::io::{Read, Seek};
+                    let mut reason = String::new();
+                    log.rewind()?;
+                    let _ = log.take(4096).read_to_string(&mut reason);
+                    bail!("后台服务退出 ({status})。{}", reason.trim());
+                }
+                child = None;
             }
             match connect() {
                 Ok(mut desk) => {
@@ -228,49 +142,5 @@ impl Desk {
                 Err(e) => return Err(e).context("工作区连接失败，请运行 mcbtodo doctor 检查"),
             }
         }
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn packaged_service_must_run_only_the_canonical_serve_command() -> Result<()> {
-        let state = "LoadState=loaded\nFragmentPath=/usr/lib/systemd/user/mcbtodo-daemon.service\nDropInPaths=\nExecStart={ path=/usr/bin/mcbtodo ; argv[]=/usr/bin/mcbtodo serve ; ignore_errors=no ; }\n";
-        assert!(packaged_unit(state)?);
-        for mismatch in [
-            state.replace(" serve", ""),
-            state.replace(" serve", " serve --attached"),
-            state.replace(" serve", " service install"),
-            state.replace("/usr/bin/mcbtodo", "/usr/bin/mcbtodo-daemon"),
-            state.replace("path=/usr/bin", "path=/old/bin"),
-            state.replace("argv[]=/usr/bin", "argv[]=/old/bin"),
-            state.replace("DropInPaths=", "DropInPaths=/tmp/custom.conf"),
-            state.replace("FragmentPath=/usr/lib", "FragmentPath=/etc"),
-            state.replace("loaded", "not-found"),
-            format!("{state}ExecStart={{ path=/other ; argv[]=/other ; }}"),
-        ] {
-            assert!(!packaged_unit(&mismatch)?, "{mismatch}");
-        }
-        assert!(packaged_unit(&state.replace("loaded", "masked")).is_err());
-        assert!(packaged_unit("UnitFileState=masked-runtime\n").is_err());
-        Ok(())
-    }
-
-    #[test]
-    fn attached_fallback_respects_a_local_mask_without_a_running_manager() -> Result<()> {
-        let tmp = tempfile::tempdir()?;
-        let unit = tmp.path().join("systemd/user").join(UNIT);
-        std::fs::create_dir_all(unit.parent().unwrap())?;
-        check_mask(tmp.path())?;
-        std::fs::write(&unit, "")?;
-        assert!(check_mask(tmp.path()).is_err());
-        std::fs::write(&unit, "[Service]\nExecStart=/other\n")?;
-        check_mask(tmp.path())?;
-        std::fs::remove_file(&unit)?;
-        std::os::unix::fs::symlink("/dev/null", &unit)?;
-        assert!(check_mask(tmp.path()).is_err());
-        Ok(())
     }
 }

@@ -65,11 +65,26 @@ fn exercise(service: &Path, foreign: &Path) -> Result<()> {
             .write_all(&serde_json::to_vec(&request)?)?;
         Ok(child.wait_with_output()?)
     };
-    // Submit the prepared request directly so the foreign CLI's first frame
-    // is the write itself, not a preliminary query that could fail instead.
+    // Exercise the actual CLI and, separately, a raw v3 submission so a
+    // rejected capabilities probe cannot hide a service accepting old writes.
     let rejected = apply(foreign)?;
     ensure!(!rejected.status.success() && rejected.stdout.is_empty());
     ensure!(String::from_utf8(rejected.stderr)?.contains(key));
+    if foreign == Path::new(env!("CARGO_BIN_EXE_mcbtodo")) {
+        use mcbtodo_domain::workspace::service::Command as Operation;
+        use mcbtodo_protocol::workspace::{Access, request_as};
+        let root = WorkspacePaths::from_home(home.path().into())
+            .vault_root()
+            .canonicalize()?;
+        let submitted = request_as(
+            &socket,
+            &root,
+            None,
+            &Access::local("cli"),
+            Operation::Apply(serde_json::from_value(request.clone())?),
+        );
+        ensure!(submitted.is_err());
+    }
     ensure!(owner.0.try_wait()?.is_none());
     let status = query(&["status"])?;
     assert_eq!(status["head"], before);

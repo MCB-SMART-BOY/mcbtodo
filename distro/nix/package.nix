@@ -73,7 +73,7 @@ platform.buildRustPackage {
     install -Dm644 "${source}/docs/third-party-notices.md" \
       "$out/share/licenses/mcbtodo/third-party-notices.md"
     install -Dm644 \
-      "${source}/apps/mcbtodo-daemon/assets/mcbtodo-daemon.service" \
+      "${source}/crates/platform/assets/mcbtodo-daemon.service" \
       "$out/lib/systemd/user/mcbtodo-daemon.service"
     substituteInPlace "$out/lib/systemd/user/mcbtodo-daemon.service" \
       --replace-fail '/usr/bin/mcbtodo serve' "$out/bin/mcbtodo serve"

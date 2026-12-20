@@ -65,6 +65,11 @@ A grant ID or plan ID cannot be used as a daily request ID.
 ## Optional features
 
 * `host` provides device discovery and read-only manifest checks on Unix.
+  `host::connect` connects to a running service without a local executable.
+  For local operations, `host::installed()` runs `mcbtodo --version` and
+  requires the exact SDK version. It returns an `InstalledCore` whose
+  `path()` identifies the selected program. An absolute `MCB_RUNTIME_DIR`
+  overrides the application directory. Discovery never searches PATH.
 * `interactive` includes the Unix workbench, rich terminal and tool operations
   and device preferences. Use `Desk::execute` for a typed control,
   `Desk::execute_recorded` for an archived turn, and the text entry points for
@@ -79,6 +84,14 @@ A grant ID or plan ID cannot be used as a daily request ID.
   runtime. The SDK accepts only the current IPC version.
 * `markdown-local` adds local Markdown operations, proposals and saved views,
   including application and storage dependencies. It is intended for the core.
+
+With `interactive` and `host` on Linux, inspect a workspace using
+`desk::workspace::Target::discover`. Ask the owner before creating, upgrading
+or restoring a workspace. Then call `target.connect(&paths, timezone, date)`
+with optional view overrides. The SDK checks the local core before those
+writes and uses the same open executable for the check and the operation.
+Keep the returned target even on a connection failure so a retry can open
+an already prepared workspace without repeating the import.
 
 The standalone consumer in `examples/sdk-daily` uses only the default SDK.
 Run `cargo xtask smoke sdk` from the source checkout to exercise it against

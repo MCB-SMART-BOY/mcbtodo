@@ -6,7 +6,7 @@ mod plans;
 #[cfg(all(test, target_os = "linux"))]
 mod tests;
 
-use crate::{Client, Endpoint, ScopeId, Session};
+use crate::{Client, Endpoint, RequestId, ScopeId, Session, outcome};
 use anyhow::{Context, Result, bail, ensure};
 use chrono::NaiveDate;
 use chrono_tz::Tz;
@@ -42,7 +42,7 @@ enum Route {
         access: Access,
         open: Option<OpenOwner>,
     },
-    Local(Box<dyn LocalOwner>),
+    Local(Box<dyn LocalOwner>, crate::session::Context),
     Online(Box<Session>),
     Closed,
 }
@@ -180,9 +180,6 @@ impl Workspace {
     }
 
     fn call(&mut self, command: Command) -> Result<Reply> {
-        // An already prepared transaction carries its own root and epoch.
-        // Preserve its single exchange, including lost-response semantics.
-        let prepared = matches!(command, Command::Apply(_) | Command::Work(_));
         let command = scoped(self.scope, command);
         if matches!(self.route, Route::Pending { .. }) {
             let Route::Pending {
@@ -194,13 +191,27 @@ impl Workspace {
                 unreachable!()
             };
             let probe = scoped(self.scope, Command::Capabilities);
-            let first = if prepared { &command } else { &probe };
-            self.route = match request_if_running_as(&socket, &self.root, &access, first)? {
-                Some(reply) if prepared => return Ok(reply),
+            // Bind even prepared transactions before the single submission.
+            // A request's base names a workspace, but never a user.
+            self.route = match request_if_running_as(&socket, &self.root, &access, &probe)? {
                 Some(reply) => Route::Online(Box::new(bind(
                     &socket, &self.root, access, "cli", self.scope, reply,
                 )?)),
-                None => Route::Local(open.context("workspace daemon unavailable")?(&self.root)?),
+                None => {
+                    let mut owner = open.context("workspace daemon unavailable")?(&self.root)?;
+                    let Reply::Identity(identity) =
+                        owner.handle(scoped(self.scope, Command::Whoami))?
+                    else {
+                        bail!("expected local workspace identity")
+                    };
+                    ensure!(
+                        identity.user.owner
+                            && identity.session.is_none()
+                            && identity.scope == self.scope.unwrap_or(identity.cursor.root),
+                        "unexpected local workspace owner"
+                    );
+                    Route::Local(owner, (&identity).into())
+                }
             };
         }
         match &mut self.route {
@@ -208,7 +219,7 @@ impl Workspace {
                 .client
                 .request(&command)
                 .map_err(|error| error.into_protocol_error(&command))?),
-            Route::Local(owner) => owner.handle(command),
+            Route::Local(owner, _) => owner.handle(command),
             Route::Closed => bail!("workspace connection closed"),
             Route::Pending { .. } => unreachable!(),
         }
@@ -301,8 +312,17 @@ impl Workspace {
         let Reply::Receipt(receipt) = self.call(Command::Receipt { request_id })? else {
             bail!("expected receipt")
         };
-        ensure!(receipt.request_id == request_id, "unexpected receipt");
-        self.check_cursor(&receipt.cursor)?;
+        if let Route::Online(session) = &self.route
+            && session.context.session.is_some()
+        {
+            session
+                .context
+                .check_receipt(RequestId(request_id), &receipt, None)?;
+        } else {
+            // The owner also audits other users' receipts.
+            ensure!(receipt.request_id == request_id, "unexpected receipt");
+            self.check_cursor(&receipt.cursor)?;
+        }
         Ok(receipt)
     }
 
@@ -380,7 +400,7 @@ impl Workspace {
         self.commit(key, Command::Work(request))
     }
 
-    fn commit(self, key: Id, command: Command) -> Result<Receipt> {
+    pub(crate) fn commit(self, key: Id, command: Command) -> Result<Receipt> {
         let Submission::Receipt(receipt) = self.submit(key, command)? else {
             bail!("unexpected review response")
         };
@@ -406,8 +426,15 @@ impl Workspace {
     }
 
     fn submit(mut self, key: Id, command: Command) -> Result<Submission> {
+        let (base, review_allowed) = match &command {
+            Command::Work(req) | Command::Apply(req) => (req.base.clone(), false),
+            Command::Daily { request, .. } => (request.base.clone(), true),
+            Command::Manage { base, .. } => (base.clone(), false),
+            _ => bail!("expected a workspace submission"),
+        };
+        let preview = matches!(command, Command::Daily { preview: true, .. });
         let result = self.call(command);
-        if matches!(&self.route, Route::Local(owner) if owner.uncertain()) {
+        if matches!(&self.route, Route::Local(owner, _) if owner.uncertain()) {
             return Err(ProtocolError::OutcomeUnknown(format!(
                 "request {key} has an unknown outcome. Check workspace receipt {key} or retry the identical request"
             )).into());
@@ -415,12 +442,25 @@ impl Workspace {
         let reply = result.with_context(|| {
             format!("request {key}. If the outcome is uncertain, check workspace receipt {key}")
         })?;
+        let (subject, input) = match &self.route {
+            Route::Online(session) => (&session.context, session.client.input()),
+            Route::Local(_, owner) => (owner, "cli"),
+            Route::Pending { .. } | Route::Closed => unreachable!("call succeeded without a route"),
+        };
         match reply {
-            Reply::Receipt(receipt) if receipt.request_id == key => {
+            Reply::Receipt(receipt)
+                if !preview
+                    && outcome::matches_decision(&base, &receipt)
+                    && subject
+                        .check_receipt(RequestId(key), &receipt, Some(input))
+                        .is_ok() =>
+            {
                 Ok(Submission::Receipt(Box::new(receipt)))
             }
             Reply::Review(review)
-                if review.request_id == key
+                if review_allowed
+                    && review.base == base
+                    && review.request_id == key
                     && DailyReview::request_id_from_proof(&review.proof) == Some(key) =>
             {
                 Ok(Submission::Review(review))

@@ -108,13 +108,56 @@ pub enum SubmitOutcome {
     },
 }
 
+/// Verify the decision relative to the submitted base, not today's head.
+/// A durable retry can be older than the client's current observation.
+pub(crate) fn matches_decision(base: &workspace::Cursor, receipt: &workspace::Receipt) -> bool {
+    let cursor = &receipt.cursor;
+    if receipt.commit.is_none() {
+        return cursor == base;
+    }
+    cursor.root == base.root
+        && cursor.epoch == base.epoch
+        && base.seq.checked_add(1) == Some(cursor.seq)
+}
+
+impl Context {
+    /// A historical lookup may cross frontends. A submission must also
+    /// match the original input, including on durable replays.
+    pub(crate) fn check_receipt(
+        &self,
+        id: RequestId,
+        receipt: &workspace::Receipt,
+        input: Option<&str>,
+    ) -> Result<(), ClientError> {
+        if receipt.cursor.root != self.root.0 || receipt.cursor.epoch != self.epoch.0 {
+            return Err(ClientError::RootChanged);
+        }
+        let actor = receipt.actor.as_ref().ok_or(ClientError::InvalidResponse)?;
+        if receipt.request_id != id.0
+            || actor.user != self.user.0
+            || actor.session != self.session.map(|s| s.0)
+            || actor.scope != self.scope.0
+            || input.is_some_and(|expected| actor.input != expected)
+        {
+            return Err(ClientError::InvalidResponse);
+        }
+        Ok(())
+    }
+}
+
 impl Session {
     pub(crate) fn validate_receipt(
         &self,
         id: RequestId,
         receipt: workspace::Receipt,
     ) -> Result<Receipt, ClientError> {
-        let cursor = self.check_receipt(id, &receipt, self.client.input)?;
+        self.context
+            .check_receipt(id, &receipt, Some(self.client.input()))?;
+        let cursor = Cursor {
+            raw: receipt.cursor,
+            context: self.context,
+            zone: None,
+        };
         Ok(Receipt {
             id,
             cursor,
@@ -128,24 +171,6 @@ impl Session {
                 _ => None,
             },
         })
-    }
-    pub(crate) fn check_receipt(
-        &self,
-        id: RequestId,
-        receipt: &workspace::Receipt,
-        input: &str,
-    ) -> Result<Cursor, ClientError> {
-        let cursor = self.cursor(receipt.cursor.clone(), None)?;
-        let actor = receipt.actor.as_ref().ok_or(ClientError::InvalidResponse)?;
-        if receipt.request_id != id.0
-            || actor.user != self.context.user.0
-            || actor.session != self.context.session.map(|s| s.0)
-            || actor.scope != self.context.scope.0
-            || actor.input != input
-        {
-            return Err(ClientError::InvalidResponse);
-        }
-        Ok(cursor)
     }
     /// Query a visible SDK receipt. ReceiptUnavailable does not imply that
     /// the request failed. In particular a write can still be in flight.

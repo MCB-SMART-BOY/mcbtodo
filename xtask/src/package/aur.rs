@@ -167,7 +167,7 @@ fn pin(source: &Path, binary: &Path, assets: &Path) -> Result<()> {
     let archive = assets.join(file);
     super::check_unit(&source_text(
         &archive,
-        "apps/mcbtodo-daemon/assets/mcbtodo-daemon.service",
+        "crates/platform/assets/mcbtodo-daemon.service",
     )?)?;
     check_lock(
         &source_text(&archive, "Cargo.lock")?,

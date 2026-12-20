@@ -107,7 +107,7 @@ fn stage(root: &Path, bin_dir: &Path, staging: &Path) -> Result<()> {
     for (source, destination, mode) in [
         (bin_dir.join("mcbtodo"), "usr/bin/mcbtodo", 0o755),
         (
-            root.join("apps/mcbtodo-daemon/assets/mcbtodo-daemon.service"),
+            root.join("crates/platform/assets/mcbtodo-daemon.service"),
             "usr/lib/systemd/user/mcbtodo-daemon.service",
             0o644,
         ),
@@ -338,7 +338,7 @@ pub(crate) fn release_check(root: &Path, out: &Path, sandbox: bool) -> Result<()
         .arg(staging.path()))?;
     for (from, to) in [
         (
-            "apps/mcbtodo-daemon/assets/mcbtodo-daemon.service",
+            "crates/platform/assets/mcbtodo-daemon.service",
             "usr/lib/systemd/user/mcbtodo-daemon.service",
         ),
         ("LICENSE", "usr/share/licenses/mcbtodo/LICENSE"),
@@ -467,7 +467,7 @@ fn check_unit(unit: &str) -> Result<()> {
 fn check_launchers(root: &Path) -> Result<()> {
     let desktop = fs::read_to_string(root.join("distro/desktop/mcbtodo.desktop"))?;
     check_unit(&fs::read_to_string(
-        root.join("apps/mcbtodo-daemon/assets/mcbtodo-daemon.service"),
+        root.join("crates/platform/assets/mcbtodo-daemon.service"),
     )?)?;
     let (entry, choose) = desktop
         .split_once("[Desktop Action Choose]")

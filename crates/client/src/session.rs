@@ -46,6 +46,18 @@ pub(crate) struct Context {
     pub scope: ScopeId,
 }
 
+impl From<&auth::Identity> for Context {
+    fn from(identity: &auth::Identity) -> Self {
+        Self {
+            root: RootId(identity.cursor.root),
+            epoch: EpochId(identity.cursor.epoch),
+            scope: ScopeId(identity.scope),
+            session: identity.session.map(SessionId),
+            user: UserId(identity.user.id),
+        }
+    }
+}
+
 /// A complete observation bound to one principal and one scope.
 /// Equality compares durable position and authority. The projection's
 /// timezone constrains a new edit but does not change journal position.
@@ -115,13 +127,7 @@ pub struct Identity {
 }
 impl Identity {
     fn new(identity: auth::Identity) -> Self {
-        let context = Context {
-            root: RootId(identity.cursor.root),
-            epoch: EpochId(identity.cursor.epoch),
-            scope: ScopeId(identity.scope),
-            session: identity.session.map(SessionId),
-            user: UserId(identity.user.id),
-        };
+        let context = Context::from(&identity);
         Self {
             cursor: Cursor {
                 raw: identity.cursor,
@@ -260,7 +266,6 @@ impl Credentials {
 pub struct Client {
     endpoint: Endpoint,
     access: Access,
-    pub(crate) input: &'static str,
     capabilities: Capabilities,
 }
 impl fmt::Debug for Client {
@@ -337,7 +342,6 @@ impl Client {
         Ok(Self {
             endpoint,
             access: access.with_input(input),
-            input,
             capabilities,
         })
     }
@@ -350,6 +354,10 @@ impl Client {
     pub(crate) fn with_input(mut self, input: &str) -> Self {
         self.access = self.access.with_input(input);
         self
+    }
+
+    pub(crate) fn input(&self) -> &str {
+        self.access.input()
     }
 
     pub fn capabilities(&self) -> &Capabilities {

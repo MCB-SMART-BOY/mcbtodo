@@ -194,7 +194,7 @@ fn inspect(paths: &WorkspacePaths, location: VaultLocation) -> Report {
         }
     }
     #[cfg(target_os = "linux")]
-    checks.push(inspect_service(paths));
+    checks.push(inspect_service(paths, location.root_override.as_deref()));
     let hold = paths.automation_hold_path();
     if !matches!(fs::symlink_metadata(&hold), Err(e) if e.kind() == io::ErrorKind::NotFound) {
         checks.push(Check::new("automation", Status::Warning, &hold,
@@ -486,48 +486,46 @@ fn owned_by_us(metadata: &fs::Metadata) -> bool {
 }
 
 #[cfg(target_os = "linux")]
-fn inspect_service(paths: &WorkspacePaths) -> Check {
-    let user = std::env::var_os("XDG_CONFIG_HOME")
-        .map(std::path::PathBuf::from)
-        .filter(|path| path.is_absolute())
-        .unwrap_or_else(|| paths.home_dir().join(".config"))
-        .join("systemd/user/mcbtodo-daemon.service");
-    let system = Path::new("/usr/lib/systemd/user/mcbtodo-daemon.service");
-    inspect_unit(&user, system, std::env::current_exe().ok().as_deref())
-}
-
-#[cfg(target_os = "linux")]
-fn inspect_unit(user: &Path, system: &Path, core: Option<&Path>) -> Check {
-    let inspect = "Check the effective command with `systemctl --user show mcbtodo-daemon.service -p FragmentPath -p DropInPaths -p ExecStart`.";
-    let unit = match fs::symlink_metadata(user) {
-        Ok(_) => user,
-        Err(e) if e.kind() != io::ErrorKind::NotFound => {
-            return Check::new("systemd_unit", Status::Warning, user, e.to_string());
-        }
-        Err(_) if system.is_file() => system,
-        Err(_) => {
-            return Check::new(
-                "systemd_unit",
-                Status::Skipped,
-                user,
-                "No standard unit found. Run `mcbtodo serve` directly or use `mcbtodo service install`.",
-            );
-        }
+fn inspect_service(paths: &WorkspacePaths, requested: Option<&Path>) -> Check {
+    use mcbtodo_platform::service::{self, State};
+    let Ok(core) = std::env::current_exe() else {
+        return Check::new(
+            "systemd_unit",
+            Status::Warning,
+            &service::user_unit(paths.home_dir()),
+            "Cannot determine the installed mcbtodo path",
+        );
     };
-    let mut warnings = Vec::new();
-    if unit == user && system.exists() {
-        warnings.push("User unit takes precedence over the packaged unit.");
-    }
-    if !core.is_some_and(|exe| mcbtodo_daemon::matches_unit(unit, exe)) {
-        warnings.push("Unit differs from the standard `mcbtodo serve` unit for this installation.");
-    }
-    let status = if warnings.is_empty() {
-        Status::Ok
-    } else {
-        Status::Warning
+    let check = service::inspect(
+        paths.home_dir(),
+        &core,
+        service::Purpose::Workspace(requested),
+    );
+    let (status, message) = match check.state {
+        Ok(State::Missing) => (
+            Status::Skipped,
+            "No unit found. Run `mcbtodo serve` directly or use `mcbtodo service install`.".into(),
+        ),
+        Ok(State::Offline) => (
+            Status::Warning,
+            "Matching unit file. User manager offline, effective command unverified.".into(),
+        ),
+        Ok(State::OtherRoot) => (
+            Status::Warning,
+            "The user service would open a different workspace from the requested root.".into(),
+        ),
+        Ok(State::Managed) => (
+            Status::Ok,
+            "The effective user service matches this installation and home.".into(),
+        ),
+        Err(error) => (
+            Status::Warning,
+            format!(
+                "{error}. Check `systemctl --user show mcbtodo-daemon.service -p FragmentPath -p DropInPaths -p ExecStart`."
+            ),
+        ),
     };
-    warnings.push(inspect);
-    Check::new("systemd_unit", status, unit, warnings.join(" "))
+    Check::new("systemd_unit", status, &check.path, message)
 }
 
 #[cfg(target_os = "linux")]
@@ -757,31 +755,4 @@ fn inspect_executable(id: &'static str, path: &Path) -> Check {
         ),
     };
     Check::new(id, status, path, message)
-}
-
-#[cfg(all(test, target_os = "linux"))]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn stale_or_masked_user_units_warn_without_exposing_custom_arguments() -> Result<()> {
-        let tmp = tempfile::tempdir()?;
-        let user = tmp.path().join("user");
-        let system = tmp.path().join("system");
-        let inspect = || inspect_unit(&user, &system, Some(Path::new("/usr/bin/mcbtodo")));
-        assert_eq!(inspect().status, Status::Skipped);
-        fs::write(&user, "ExecStart=/usr/bin/mcbtodo --token secret\n")?;
-        let check = inspect();
-        assert_eq!(check.status, Status::Warning);
-        assert!(check.message.contains("mcbtodo serve"));
-        assert!(!check.message.contains("secret"));
-        fs::remove_file(&user)?;
-        std::os::unix::fs::symlink("/dev/null", &user)?;
-        fs::write(&system, "ExecStart=/usr/bin/mcbtodo serve\n")?;
-        let check = inspect();
-        assert_eq!(check.status, Status::Warning);
-        assert!(check.message.contains("precedence"));
-        assert_eq!(fs::read_link(user)?, Path::new("/dev/null"));
-        Ok(())
-    }
 }

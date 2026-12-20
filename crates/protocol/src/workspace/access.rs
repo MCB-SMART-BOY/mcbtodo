@@ -86,6 +86,9 @@ impl Access {
             ..Self::local(input)
         })
     }
+    pub fn input(&self) -> &str {
+        &self.input
+    }
     pub fn with_input(&self, input: &str) -> Self {
         Self {
             input: input.into(),

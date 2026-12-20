@@ -21,7 +21,6 @@ use clap::Parser;
 use std::path::Path;
 
 use mcbtodo_platform::WorkerSlots;
-pub use service::matches_unit;
 
 #[cfg(test)]
 const TEST_OPTIONS: runtime::RuntimeOptions = runtime::RuntimeOptions {
@@ -91,13 +90,29 @@ pub fn install_service() -> Result<()> {
     service::install(mcbtodo_platform::WorkspacePaths::discover()?.home_dir())
 }
 
+fn require_control_pipe() -> Result<()> {
+    use rustix::fs::{FsWord, OFlags, fcntl_getfl, fstatfs};
+
+    // An anonymous pipe has exactly the lifetime of its writers. A named FIFO
+    // can be reopened by an unrelated process and keep the owner alive.
+    const PIPEFS_MAGIC: FsWord = 0x5049_5045; // linux/magic.h
+    let input = std::io::stdin();
+    let flags = fcntl_getfl(&input)?;
+    anyhow::ensure!(
+        fstatfs(&input)?.f_type == PIPEFS_MAGIC
+            && flags & (OFlags::ACCMODE | OFlags::NONBLOCK | OFlags::PATH) == OFlags::RDONLY,
+        "--attached requires a blocking, read-only control pipe on stdin"
+    );
+    Ok(())
+}
+
 impl Serve {
     /// The service owns this process. Exit 78 prevents login restart loops on invalid roots.
     pub fn run(self, vault: Option<&Path>) -> Result<()> {
-        anyhow::ensure!(
-            !self.attached || vault.is_some(),
-            "--attached requires --vault PATH"
-        );
+        if self.attached {
+            anyhow::ensure!(vault.is_some(), "--attached requires --vault PATH");
+            require_control_pipe()?;
+        }
         let paths = mcbtodo_platform::WorkspacePaths::discover()?;
         let selected = selected_root(&paths, vault).unwrap_or_else(|error| {
             eprintln!("mcbtodo serve: {error:#}. Check mcbtodo doctor or mcbtodo-gui --choose.");
@@ -110,7 +125,17 @@ impl Serve {
                     self.worker_slots.is_none() && !self.managed_writes,
                     "worker and Markdown audit flags do not apply to SQLite workspaces"
                 );
-                return workspace::run(&paths, &root, self.attached);
+                let result = workspace::run(&paths, &root, self.attached);
+                if self.attached
+                    && let Err(error) = &result
+                    && error.is::<endpoint::StateLockBusy>()
+                {
+                    // The launcher may wait for the lock holder to start
+                    // listening. All other startup failures are definitive.
+                    eprintln!("mcbtodo serve: {error:#}");
+                    std::process::exit(mcbtodo_platform::service::ATTACHED_LOCK_BUSY);
+                }
+                return result;
             }
             #[cfg(not(feature = "meros-graph"))]
             anyhow::bail!(

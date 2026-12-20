@@ -75,6 +75,8 @@ mcbtodo-client = { path = "../mcbtodo/crates/client" }
 
 ## 独立桌面的写入和核对
 
+`host::connect` 连接正在运行的服务，不要求本机另有核心程序。需要创建、恢复、升级或按需启动服务时，先调用 `host::installed()`。它会验证所选程序的版本，返回 `InstalledCore`，用 `path()` 读取实际路径。Linux 上 SDK 在探测和调用本地命令时使用同一个打开的程序文件。版本错误会在创建目标和准备状态目录前返回。
+
 [窗口适配器](../desktop/src/workspace_client.rs)把工作 ID 和观察到的游标交给 `Desk::complete`。Desk 基于发起操作的身份、会话和范围准备请求，按钮、键盘与文本命令共享备妥请求的提交和历史记录逻辑。服务拒绝过期操作时，桌面不会用最新游标代替用户当时看到的版本。
 
 如果 `completion_needs_refresh()` 返回真，写入结果已经确定，只刷新视图。如果 `pending_completion()` 返回标识，桌面继续核对原回执。[本机记录](../crates/client/src/desk/recovery.rs)只保存可解析的 `Pending`，按根、世代、用户、会话和范围隔离。每次更新检查旧值，避免两个窗口清掉彼此的待核对记录。新进程查到回执后更新看板，不从标识重建撤销步骤。

@@ -3,11 +3,12 @@
 use super::{BACKUP_MANIFEST, Desk, WorkspacePaths, is_workspace, location, requires_upgrade};
 use crate::host::installed;
 use anyhow::{Context as _, Result, bail, ensure};
+use chrono::NaiveDate;
+use chrono_tz::Tz;
 use mcbtodo_protocol::ProtocolError;
 use std::{
     fs, io,
     path::{Path, PathBuf},
-    process::Command,
 };
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -102,7 +103,8 @@ impl Target {
             std::env::var_os("MCB_SESSION").is_none(),
             "请由设备所有者创建或恢复工作区"
         );
-        let mut cli = Command::new(installed()?);
+        let core = installed()?;
+        let mut cli = core.command();
         let root = self.destination(paths);
         match self.kind {
             Kind::Empty => {
@@ -166,14 +168,22 @@ pub fn setup_error(error: &anyhow::Error) -> String {
 }
 
 impl Target {
-    pub fn connect(self, paths: &WorkspacePaths) -> (Self, Result<Desk>) {
+    pub fn connect(
+        self,
+        paths: &WorkspacePaths,
+        zone: Option<Tz>,
+        date: Option<NaiveDate>,
+    ) -> (Self, Result<Desk>) {
         let ready = match self.prepare(paths) {
             Ok(ready) => ready,
             Err(e) => return (self, Err(e)),
         };
         let result = (|| {
-            let zone = paths.workspace_timezone()?;
-            let desk = Desk::calendar(paths, ready.root.clone(), zone, None, None)?;
+            let zone = match zone {
+                Some(zone) => zone,
+                None => paths.workspace_timezone()?,
+            };
+            let desk = Desk::calendar(paths, ready.root.clone(), zone, date, None)?;
             if std::env::var_os("MCB_SESSION").is_none()
                 && (location::resolve(paths, None).ok().as_deref() != Some(&ready.root)
                     || !location::has_selection(paths)?)
@@ -189,6 +199,24 @@ impl Target {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn shortcuts_only_recognize_an_existing_private_markdown_home() -> Result<()> {
+        let home = tempfile::tempdir()?;
+        let paths = WorkspacePaths::from_home(home.path().to_owned());
+        assert!(paths.existing_markdown_config()?.is_none());
+        assert_eq!(fs::read_dir(home.path())?.count(), 0);
+        paths.initialize()?;
+        assert!(paths.existing_markdown_config()?.is_some());
+        fs::create_dir(paths.vault_root().join(".mcb-init"))?;
+        assert!(paths.existing_markdown_config()?.is_none());
+        fs::remove_dir_all(paths.vault_root())?;
+        assert!(paths.existing_markdown_config()?.is_none());
+        assert!(!paths.vault_root().try_exists()?);
+        std::os::unix::fs::symlink(paths.state_dir(), paths.vault_root())?;
+        assert!(paths.existing_markdown_config().is_err());
+        Ok(())
+    }
 
     #[test]
     fn setup_explains_a_missing_service_credential_without_masking_other_failures() {

@@ -1,6 +1,16 @@
 use super::*;
 use std::{fs, os::unix::net::UnixListener};
 
+fn owner_context(base: &Cursor) -> crate::session::Context {
+    crate::session::Context {
+        root: crate::RootId(base.root),
+        epoch: crate::EpochId(base.epoch),
+        user: crate::UserId(Id::from_u128(42)),
+        session: None,
+        scope: ScopeId(base.root),
+    }
+}
+
 fn fixture(root: &Path, open: Option<OpenOwner>) -> Workspace {
     Workspace {
         root: root.to_owned(),
@@ -108,10 +118,13 @@ fn snapshot_and_history_keep_session_metadata_without_verifiers() -> Result<()> 
     let mut workspace = Workspace {
         root: PathBuf::new(),
         scope: None,
-        route: Route::Local(Box::new(Owner {
-            ticket,
-            base: base.clone(),
-        })),
+        route: Route::Local(
+            Box::new(Owner {
+                ticket,
+                base: base.clone(),
+            }),
+            owner_context(&base),
+        ),
     };
     let snapshot = workspace.show()?;
     let page = workspace.changes(base, 1)?;
@@ -122,5 +135,65 @@ fn snapshot_and_history_keep_session_metadata_without_verifiers() -> Result<()> 
         assert_eq!(row.info(), expected);
         assert!(row.verifier.is_empty());
     }
+    Ok(())
+}
+
+#[test]
+fn preview_never_displays_a_receipt_as_a_save() -> Result<()> {
+    use mcbtodo_domain::workspace::access::Attribution;
+    struct Owner;
+    impl LocalOwner for Owner {
+        fn handle(&mut self, command: Command) -> Result<Reply> {
+            let Command::Daily {
+                request,
+                preview: true,
+                ..
+            } = command
+            else {
+                unreachable!()
+            };
+            Ok(Reply::Receipt(Receipt {
+                actor: Some(Attribution {
+                    user: Id::from_u128(42),
+                    session: None,
+                    scope: request.base.root,
+                    grant: None,
+                    input: "cli".into(),
+                }),
+                request_id: request.request_id,
+                cursor: request.base,
+                commit: None,
+                effect: None,
+                completed: vec![],
+                created: vec![],
+                reopened: vec![],
+                unlocked: vec![],
+                events: vec![],
+            }))
+        }
+        fn uncertain(&self) -> bool {
+            false
+        }
+    }
+    let request = Request {
+        request_id: Id::new_v4(),
+        base: Cursor {
+            root: Id::new_v4(),
+            epoch: Id::new_v4(),
+            seq: 1,
+            digest: "original".into(),
+        },
+        actions: vec![],
+    };
+    let workspace = Workspace {
+        root: PathBuf::new(),
+        scope: None,
+        route: Route::Local(Box::new(Owner), owner_context(&request.base)),
+    };
+    assert!(
+        workspace
+            .daily(request, chrono_tz::UTC, true, None)
+            .is_err()
+    );
     Ok(())
 }

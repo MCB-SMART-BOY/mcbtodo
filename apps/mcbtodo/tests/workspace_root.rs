@@ -689,28 +689,41 @@ fn accepted_connection_without_reply_must_not_fall_back_to_local_apply() -> Resu
         .spawn()?;
     child.stdin.take().unwrap().write_all(&body)?;
     let deadline = Instant::now() + Duration::from_secs(10);
-    let mut stream = loop {
-        match listener.accept() {
-            Ok((stream, _)) => break stream,
-            Err(e) if e.kind() == io::ErrorKind::WouldBlock && Instant::now() < deadline => {
-                thread::sleep(Duration::from_millis(5));
+    let root = home.join("data").canonicalize()?;
+    let cursor: mcbtodo_domain::workspace::Cursor = serde_json::from_value(initial.clone())?;
+    let mut receive = || -> Result<_> {
+        let mut stream = loop {
+            match listener.accept() {
+                Ok((stream, _)) => break stream,
+                Err(e) if e.kind() == io::ErrorKind::WouldBlock && Instant::now() < deadline => {
+                    thread::sleep(Duration::from_millis(5));
+                }
+                Err(error) => {
+                    child.kill().ok();
+                    child.wait()?;
+                    return Err(error.into());
+                }
             }
-            Err(error) => {
-                child.kill().ok();
-                child.wait()?;
-                return Err(error.into());
-            }
-        }
+        };
+        stream.set_read_timeout(Some(Duration::from_secs(5)))?;
+        let (caller, command) = mcbtodo_protocol::workspace::read_authorized(
+            &mut stream,
+            &root,
+            (cursor.root, cursor.epoch),
+            &key,
+        )?;
+        Ok((stream, caller, command))
     };
-    stream.set_read_timeout(Some(Duration::from_secs(5)))?;
-    let (_, Call::Apply(request)) = mcbtodo_protocol::workspace::read_authorized(
-        &mut stream,
-        &home.join("data").canonicalize()?,
-        (mcbtodo_domain::Id::nil(), mcbtodo_domain::Id::nil()),
-        &key,
-    )?
-    else {
-        panic!("expected apply")
+    {
+        use mcbtodo_application::workspace::{Resident, Workspace};
+        let (mut stream, caller, probe) = receive()?;
+        assert!(matches!(probe, Call::Capabilities));
+        let mut owner = Resident::new(Workspace::open(&root)?, 1)?;
+        let caps = owner.handle_as(caller, probe)?;
+        mcbtodo_protocol::workspace::write_result(&mut stream, Ok(caps))?;
+    }
+    let (stream, _, Call::Apply(request)) = receive()? else {
+        panic!("expected exactly one apply after binding the owner")
     };
     drop(listener);
     drop(stream);

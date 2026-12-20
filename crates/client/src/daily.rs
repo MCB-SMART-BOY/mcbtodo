@@ -200,10 +200,7 @@ impl Session {
             Err(ExchangeError::Unknown(e)) => unknown(ClientError::protocol(e)),
             Ok(Reply::Review(r)) => prepared.review(*r).map_or_else(unknown, Review),
             Ok(Reply::Receipt(r)) => {
-                let base = &prepared.request.base;
-                if (r.commit.is_none() && r.cursor != *base)
-                    || (r.commit.is_some() && base.seq.checked_add(1) != Some(r.cursor.seq))
-                {
+                if !crate::outcome::matches_decision(&prepared.request.base, &r) {
                     return unknown(ClientError::InvalidResponse);
                 }
                 self.validate_receipt(prepared.id(), r)

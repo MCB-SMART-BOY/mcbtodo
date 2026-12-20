@@ -18,9 +18,15 @@
 | Markdown 日历、完成、提醒、专注、工作流 | CLI、MCP、TUI、GUI 各自原有的子集 | [daemon_client](../crates/client/src/daemon_client.rs)、[markdown](../crates/client/src/daemon_client/markdown.rs)、[runtime](../crates/client/src/daemon_client/runtime.rs) | 保留原服务的资源限制、分页与回执。异步视图使用 ViewRequest 并按缓存基线应用 |
 | 本地 Markdown 查询与写入 | CLI、TUI、获准的 MCP 只读工具 | [LocalMarkdown](../crates/client/src/markdown_local.rs)、proposal、saved_views | 单独启用 markdown-local，沿用应用层的修订检查、发布结果和旧文件格式。GUI 不启用 |
 
+## 如何确认提交结果
+
+日常操作、工作事务和管理编辑共用[回执核验](../crates/client/src/outcome.rs)。核对原请求 ID、根、世代、用户、会话、Scope 和输入来源。产生提交时，序号只比原请求基线增加一。无净变化时，完整游标必须与基线一致。历史重试以原请求为准，允许服务已有更新的提交。预览只接受对应请求的审阅结果。
+
+不匹配的写入回执意味着结果未知。保留原请求号并查询，禁止自动重发。具名用户能用同一票据执行 `mcbtodo workspace receipt 请求ID` 核对自己的 MCP 回执。此时输入来源可不同，用户、会话和范围仍须一致。所有者保留跨用户审计能力。
+
 ## 各端还负责什么
 
-- CLI 解析参数、选择根、渲染结果。建库、选择、备份、迁移、修复和服务生命周期保留在宿主。允许离线操作时，CLI 提供[本地独占执行器](../apps/mcbtodo/src/workspace_cli/local.rs)。SDK 仅在首次探测确认没有监听者时选用。具名票据和要求在线的请求没有这个分支。携带原游标的准备请求保持一次提交。
+- CLI 解析参数、选择根、渲染结果。建库、选择、备份、迁移、修复和服务生命周期保留在宿主。允许离线操作时，CLI 提供[本地独占执行器](../apps/mcbtodo/src/workspace_cli/local.rs)。SDK 仅在首次探测确认没有监听者时选用。具名票据和要求在线的请求没有这个分支。所有准备请求（含所有者的 `workspace apply`）都先只读核对身份，只发送一次写入。已接入服务后即使连接中断，也不会改走本地执行。
 - MCP 继续处理 JSON-RPC、工具目录、可见性、参数上限和结果大小。单根工具会话先核对读权限，始终使用原服务身份。工具不能通过参数扩大启动时给定的权限。
 - Shell 处理行输入、终端和管道交互。TUI 和 GUI 管理焦点、表单、窗口和异步任务。控件调用 Desk::execute，需写入会话历史时调用 Desk::execute_recorded。命令输入框使用 send、send_line 或 send_ephemeral。显示标签不用于重新解析控件动作。
 - native-agent 处理可选的模型进程和专用消息格式。工具授权只使用一次。等待回复的窗口要先结束或取消该轮，再切换范围和聊天。另开的独立窗口可继续操作。

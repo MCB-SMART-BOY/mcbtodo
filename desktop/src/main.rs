@@ -63,6 +63,12 @@ fn main() -> ExitCode {
 fn run(cli: Cli) -> Result<()> {
     let paths = WorkspacePaths::discover().context("resolving workspace paths")?;
     mcbtodo_desktop::Appearance::initialize(&paths, cli.appearance);
+    let opening = mcbtodo_desktop::Opening {
+        date: cli.date,
+        chat: cli.chat,
+        review: cli.review,
+        agenda: cli.agenda,
+    };
     if cli.setup
         || cli.choose
         || (!cli.markdown
@@ -74,14 +80,8 @@ fn run(cli: Cli) -> Result<()> {
             && cli.date.is_none()
             && cli.timezone.is_none())
     {
-        return mcbtodo_desktop::run_setup(paths, cli.vault, cli.choose);
+        return mcbtodo_desktop::run_setup(paths, cli.vault, cli.choose, opening, cli.timezone);
     }
-    let opening = mcbtodo_desktop::Opening {
-        date: cli.date,
-        chat: cli.chat,
-        review: cli.review,
-        agenda: cli.agenda,
-    };
     let root = if cli.markdown {
         paths.vault_root()
     } else {
@@ -107,8 +107,13 @@ fn run(cli: Cli) -> Result<()> {
         std::env::var_os("MCB_SESSION").is_none(),
         "MCB_SESSION requires a SQLite workspace"
     );
-    paths.initialize()?;
-    let config = paths.load_config()?;
+    let config = if cli.markdown {
+        paths.initialize_config()?
+    } else if let Some(config) = paths.existing_markdown_config()? {
+        config
+    } else {
+        return mcbtodo_desktop::run_setup(paths, None, false, opening, cli.timezone);
+    };
     mcbtodo_desktop::run(
         paths,
         cli.timezone.unwrap_or(config.timezone),

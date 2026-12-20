@@ -12,6 +12,8 @@ pub mod owner_lock;
 pub mod private_file;
 #[cfg(target_os = "linux")]
 pub mod process;
+#[cfg(target_os = "linux")]
+pub mod service;
 pub mod workspace;
 
 use std::{
@@ -326,6 +328,21 @@ impl WorkspacePaths {
             .as_deref()
             .map(|contents| Self::parse_config(contents, &path))
             .transpose()
+    }
+
+    /// A shortcut may reopen an initialized Markdown workspace, but must
+    /// never install missing directories or a config to infer that intent.
+    pub fn existing_markdown_config(&self) -> Result<Option<AppConfig>> {
+        for path in [self.data_dir(), self.state_dir(), self.vault_root()] {
+            match validate_private_dir(&path) {
+                Err(error) if is_not_found(&error) => return Ok(None),
+                result => result?,
+            }
+        }
+        if workspace::is_workspace(&self.vault_root())? {
+            return Ok(None);
+        }
+        self.load_optional_config()
     }
 
     /// New SQLite roots have no config file. Respect the device's civil day

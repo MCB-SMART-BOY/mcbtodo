@@ -39,7 +39,7 @@ package() {
   install -Dm755 target/release/mcbtodo-gui "$pkgdir/usr/bin/mcbtodo-gui"
   install -Dm644 distro/desktop/mcbtodo.desktop \
     "$pkgdir/usr/share/applications/mcbtodo.desktop"
-  install -Dm644 apps/mcbtodo-daemon/assets/mcbtodo-daemon.service \
+  install -Dm644 crates/platform/assets/mcbtodo-daemon.service \
     "$pkgdir/usr/lib/systemd/user/mcbtodo-daemon.service"
   install -d "$pkgdir/usr/share/doc/mcbtodo"
   printf '%s\n' "$pkgver" > "$pkgdir/usr/share/doc/mcbtodo/version"

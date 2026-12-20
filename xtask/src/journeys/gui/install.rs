@@ -1,5 +1,9 @@
 //! The GUI may be installed alone, alongside the core, or in a different prefix.
 use super::*;
+use mcbtodo_platform::workspace::{
+    BACKUP_MANIFEST,
+    manifest::{UPGRADE_SOURCE, manifest_for},
+};
 use std::{io::Read, os::unix::net::UnixListener};
 
 pub(super) fn run(scratch: &Path, bin_dir: &Path, gui: &Path) -> Result<PathBuf> {
@@ -34,7 +38,11 @@ pub(super) fn run(scratch: &Path, bin_dir: &Path, gui: &Path) -> Result<PathBuf>
         );
         Ok(())
     };
-    let win = Window::launch(&ws, &standalone, &["--setup"])?;
+    let win = Window::launch(&ws, &standalone, &["--agenda"])?;
+    ensure!(
+        !ws.paths.config_path().try_exists()? && !ws.paths.vault_root().try_exists()?,
+        "shortcut initialized an empty home without consent"
+    );
     win.title("首次启动")?;
     untouched()?;
     win.key("Return")?;
@@ -42,7 +50,94 @@ pub(super) fn run(scratch: &Path, bin_dir: &Path, gui: &Path) -> Result<PathBuf>
     win.quit_with("ctrl+q")?;
     untouched()?;
 
-    let win = Window::launch_with_runtime(&ws, &standalone, &["--setup"], Some(&core))?;
+    // No service exists. The GUI must reject an old local executable before
+    // it can create a root, even when a matching sibling is available.
+    let obsolete = scratch.join("obsolete");
+    fs::create_dir(&obsolete)?;
+    let probe = obsolete.join("probe.rs");
+    fs::write(
+        &probe,
+        r#"fn main() {
+    let exe = std::env::current_exe().unwrap();
+    let invocation = std::env::args().skip(1).collect::<Vec<_>>();
+    if invocation == ["--version"] {
+        std::fs::write(exe.with_file_name("probed"), "").unwrap();
+        println!("mcbtodo 0.0.0");
+    } else {
+        std::fs::write(exe.with_file_name("unexpected"), invocation.join(" ")).unwrap();
+    }
+}"#,
+    )?;
+    ensure!(
+        Command::new(std::env::var_os("RUSTC").unwrap_or_else(|| "rustc".into()))
+            .arg(&probe)
+            .arg("-o")
+            .arg(obsolete.join("mcbtodo"))
+            .status()?
+            .success(),
+        "building the obsolete core probe"
+    );
+    // Directory markers suffice for discovery. A rejected core must never
+    // receive the source path or even prepare state for a restore or upgrade.
+    let backup = obsolete.join("backup");
+    let old = obsolete.join("old");
+    fs::create_dir(&backup)?;
+    fs::write(backup.join(BACKUP_MANIFEST), "{}")?;
+    fs::create_dir_all(old.join(".mcb"))?;
+    fs::write(
+        old.join(".mcb/manifest.toml"),
+        manifest_for(
+            "00000000-0000-4000-9000-000000000001".parse()?,
+            UPGRADE_SOURCE,
+        ),
+    )?;
+    for (args, title) in [
+        (&["--setup"][..], "首次启动"),
+        (
+            &[
+                "--choose",
+                "--vault",
+                backup.to_str().context("backup path")?,
+            ],
+            "恢复工作区",
+        ),
+        (
+            &["--choose", "--vault", old.to_str().context("upgrade path")?],
+            "升级工作区",
+        ),
+    ] {
+        let win = Window::launch_with_runtime(&ws, &sibling, args, Some(&obsolete))?;
+        win.title(title)?;
+        win.key("Return")?;
+        poll("local core version check", || {
+            ensure!(
+                !obsolete.join("unexpected").try_exists()?,
+                "GUI invoked the incompatible core before checking its version"
+            );
+            Ok(obsolete.join("probed").try_exists()?)
+        })?;
+        win.title(title)?;
+        win.quit_with("ctrl+q")?;
+        fs::remove_file(obsolete.join("probed"))?;
+        ensure!(
+            !obsolete.join("unexpected").try_exists()?
+                && !ws.paths.state_dir().try_exists()?
+                && !ws.paths.vault_root().try_exists()?,
+            "incompatible core was used for {title}"
+        );
+    }
+
+    // A shortcut cannot implicitly initialize an empty Markdown home.
+    let win = Window::launch_with_runtime(
+        &ws,
+        &standalone,
+        &["--agenda", "--date", mcp::DATE, "--timezone", "UTC"],
+        Some(&core),
+    )?;
+    ensure!(
+        !ws.paths.config_path().try_exists()? && !ws.paths.vault_root().try_exists()?,
+        "shortcut initialized an empty home without consent"
+    );
     win.title("首次启动")?;
     untouched()?;
     win.key("Return")?;

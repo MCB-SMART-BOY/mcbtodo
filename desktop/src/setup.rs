@@ -7,6 +7,7 @@ use crate::{
     launch,
 };
 use anyhow::Result;
+use chrono_tz::Tz;
 use gpui_kit::{
     AppContext as _, Context, Entity, FocusHandle, InteractiveElement as _, IntoElement,
     KeyBinding, ParentElement as _, PathPromptOptions, Render, StatefulInteractiveElement as _,
@@ -20,7 +21,13 @@ use std::path::{Path, PathBuf};
 
 actions!(onboarding, [Continue, Browse, Quit]);
 
-pub fn run_setup(paths: WorkspacePaths, requested: Option<PathBuf>, choose: bool) -> Result<()> {
+pub fn run_setup(
+    paths: WorkspacePaths,
+    requested: Option<PathBuf>,
+    choose: bool,
+    opening: Opening,
+    timezone: Option<Tz>,
+) -> Result<()> {
     launch(
         |cx| {
             desk::bind_keys(cx);
@@ -40,6 +47,8 @@ pub fn run_setup(paths: WorkspacePaths, requested: Option<PathBuf>, choose: bool
                     preserved: None,
                 },
                 paths,
+                opening,
+                timezone,
                 focus,
                 error: None,
                 busy: false,
@@ -56,6 +65,8 @@ pub fn run_setup(paths: WorkspacePaths, requested: Option<PathBuf>, choose: bool
 
 struct Setup {
     paths: WorkspacePaths,
+    opening: Opening,
+    timezone: Option<Tz>,
     target: Target,
     focus: FocusHandle,
     error: Option<String>,
@@ -128,6 +139,8 @@ impl Setup {
         }
         let target = self.target.clone();
         let paths = self.paths.clone();
+        let opening = self.opening;
+        let timezone = self.timezone;
         self.busy = true;
         self.error = None;
         cx.notify();
@@ -135,15 +148,14 @@ impl Setup {
             // Retain the published target even if the subsequent service launch
             // fails. Retrying must never repeat an import or initialize again.
             let (ready, result) = cx
-                .background_spawn(async move { target.connect(&paths) })
+                .background_spawn(async move { target.connect(&paths, timezone, opening.date) })
                 .await;
             let _ = this.update_in(cx, |app, window, cx| {
                 app.busy = false;
                 app.target = ready;
                 match result {
                     Ok(desk) => {
-                        app.board =
-                            Some(cx.new(|cx| Workbench::new(desk, Opening::default(), window, cx)))
+                        app.board = Some(cx.new(|cx| Workbench::new(desk, opening, window, cx)))
                     }
                     Err(e) => app.error = Some(setup_error(&e)),
                 }

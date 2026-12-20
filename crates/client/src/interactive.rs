@@ -2,7 +2,7 @@
 //! validators as the small SDK. Keep raw board deltas, edit effects and
 //! proposal proofs here so windows never reconstruct them from display text.
 use crate::{
-    Client, ClientError, Endpoint, RequestId, Session,
+    Client, ClientError, Endpoint, Session,
     workspace::{Submission, Workspace},
 };
 use anyhow::{Result, bail, ensure};
@@ -119,21 +119,8 @@ impl Session {
     }
 
     pub(crate) fn edit_work(&self, zone: Tz, request: Request) -> Result<Submission> {
-        let key = request.request_id;
-        let base = request.base.clone();
-        self.cursor(base.clone(), Some(zone))?;
-        let result = self.workbench("shell").daily(request, zone, false, None)?;
-        let valid = match &result {
-            Submission::Receipt(r) => self.check_receipt(RequestId(key), r, "shell").is_ok(),
-            Submission::Review(review) => review.base == base,
-        };
-        ensure!(
-            valid,
-            ProtocolError::OutcomeUnknown(format!(
-                "工作回执不符，请先核实 workspace receipt {key}"
-            ))
-        );
-        Ok(result)
+        self.cursor(request.base.clone(), Some(zone))?;
+        self.workbench("shell").daily(request, zone, false, None)
     }
 
     pub(crate) fn inventory(&self, zone: Tz, date: NaiveDate) -> Result<Environment> {
@@ -202,22 +189,7 @@ impl Session {
             base,
             edit,
         };
-        let command = Command::Scoped {
-            scope: self.scope().0,
-            operation: Box::new(operation),
-        };
-        let reply = self
-            .client
-            .clone()
-            .with_input("shell")
-            .request(&command)
-            .map_err(|e| e.into_protocol_error(&command))?;
-        ensure!(
-            matches!(reply,Reply::Receipt(ref r) if self.check_receipt(RequestId(key),r,"shell").is_ok()),
-            ProtocolError::OutcomeUnknown(format!(
-                "管理回执不符，请先核实 workspace receipt {key}"
-            ))
-        );
+        self.workbench("shell").commit(key, operation)?;
         Ok(())
     }
 }

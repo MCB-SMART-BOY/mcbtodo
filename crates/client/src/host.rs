@@ -1,11 +1,12 @@
 //! Explicit local device operations for applications that manage a workspace.
-//! Discovery reads directory markers, the manifest and device preferences.
-//! No database, lock, or program launch is needed. The running service must
-//! still authenticate each connection and verify its root and epoch.
+//! Workspace discovery reads directory markers, the manifest and device
+//! preferences. Only explicit local core discovery runs `mcbtodo --version`.
+//! The service must authenticate each connection and verify root and epoch.
 //! Choosing a default via [`location::select`] writes device state.
 use crate::{Client, ClientError, Credentials, Endpoint};
-use anyhow::{Result, ensure};
+use anyhow::{Context as _, Result, ensure};
 use std::path::{Path, PathBuf};
+use std::process::Command;
 
 pub use mcbtodo_platform::{
     WorkspacePaths,
@@ -39,13 +40,72 @@ pub fn connect(
     Ok(client)
 }
 
-/// Locate the installed core. An explicit MCB_RUNTIME_DIR is authoritative.
-/// This returns a candidate path. No program is executed or started from PATH.
-pub fn installed() -> Result<PathBuf> {
-    runtime_path(
+/// Locate and probe the local core before a host operation. An explicit
+/// MCB_RUNTIME_DIR is authoritative. Connecting to a service needs no probe.
+pub fn installed() -> Result<InstalledCore> {
+    let path = runtime_path(
         &std::env::current_exe()?,
         std::env::var_os("MCB_RUNTIME_DIR").map(PathBuf::from),
-    )
+    )?;
+    InstalledCore::verify(path)
+}
+
+/// On Linux the version check and local commands use the same open executable,
+/// even when a package manager replaces the directory entry in between.
+#[derive(Debug)]
+pub struct InstalledCore {
+    path: PathBuf,
+    #[cfg(target_os = "linux")]
+    image: std::fs::File,
+}
+
+impl InstalledCore {
+    fn verify(path: PathBuf) -> Result<Self> {
+        let core = Self {
+            #[cfg(target_os = "linux")]
+            image: std::fs::File::open(&path)
+                .with_context(|| format!("无法打开核心程序 {}", path.display()))?,
+            path,
+        };
+        let output = core
+            .command()
+            .arg("--version")
+            .env_clear()
+            .current_dir("/")
+            .output()
+            .with_context(|| format!("无法检查核心程序版本 {}", core.path.display()))?;
+        let expected = concat!("mcbtodo ", env!("CARGO_PKG_VERSION"));
+        let actual = output.stdout.trim_ascii();
+        ensure!(
+            output.status.success() && actual == expected.as_bytes(),
+            "核心程序 {} 版本不匹配。需要 {expected}，实际为 {}。请安装同版本核心。",
+            core.path.display(),
+            if actual.is_empty() {
+                format!("无法识别 ({})", output.status)
+            } else {
+                String::from_utf8_lossy(actual).chars().take(80).collect()
+            }
+        );
+        Ok(core)
+    }
+
+    pub fn path(&self) -> &Path {
+        &self.path
+    }
+
+    // Keep this handle alive until spawn. CLOEXEC closes the descriptor
+    // after the kernel resolves it. Preserve argv[0] for CLI diagnostics.
+    pub(crate) fn command(&self) -> Command {
+        #[cfg(target_os = "linux")]
+        {
+            use std::os::{fd::AsRawFd, unix::process::CommandExt};
+            let mut command = Command::new(format!("/proc/self/fd/{}", self.image.as_raw_fd()));
+            command.arg0(&self.path);
+            command
+        }
+        #[cfg(not(target_os = "linux"))]
+        Command::new(&self.path)
+    }
 }
 
 fn runtime_path(executable: &Path, configured: Option<PathBuf>) -> Result<PathBuf> {
@@ -210,6 +270,24 @@ mod tests {
         let explicit = external.join("mcbtodo");
         std::fs::write(&explicit, "")?;
         assert_eq!(runtime_path(&gui, Some(external))?, explicit);
+        Ok(())
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn a_replaced_path_cannot_switch_the_executable_between_probe_and_launch() -> Result<()> {
+        let dir = tempfile::tempdir()?;
+        let path = dir.path().join("mcbtodo");
+        std::os::unix::fs::symlink("/usr/bin/true", &path)?;
+        // A successful process exit with no version is not a valid probe.
+        assert!(InstalledCore::verify(path.clone()).is_err());
+        let core = InstalledCore {
+            image: std::fs::File::open(&path)?,
+            path,
+        };
+        std::fs::remove_file(core.path())?;
+        std::os::unix::fs::symlink("/usr/bin/false", core.path())?;
+        assert!(core.command().status()?.success());
         Ok(())
     }
 }
