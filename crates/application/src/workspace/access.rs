@@ -27,10 +27,9 @@ impl Resident {
     pub fn handle_as(&mut self, caller: Caller, command: Command) -> Result<Reply> {
         let state = self.workspace.current()?;
         let input = caller.input;
-        ensure!(
-            !input.is_empty() && input.len() <= 128 && !input.chars().any(char::is_control),
-            "invalid input label"
-        );
+        if input.is_empty() || input.len() > 128 || input.chars().any(char::is_control) {
+            return Err(FailureCode::InvalidRequest).context("invalid input label");
+        }
         let (mut scope, mut command) = match command {
             Command::Scoped { scope, operation } => (Some(scope), *operation),
             operation => (None, operation),
@@ -39,8 +38,11 @@ impl Resident {
             let s = state
                 .session(id)
                 .filter(|s| !s.closed && s.verifier == verifier)
+                .context(FailureCode::Authentication)
                 .context("invalid or closed session")?;
-            ensure!(scope.is_none_or(|k| k == s.scope), "outside session scope");
+            if scope.is_some_and(|k| k != s.scope) {
+                return Err(FailureCode::PermissionDenied).context("outside session scope");
+            }
             scope = Some(s.scope);
             (
                 state.user(s.user).context("unknown session user")?,
@@ -50,33 +52,54 @@ impl Resident {
             (state.owner().context("missing workspace owner")?, None)
         };
         let home = scope.unwrap_or(self.workspace.head().root);
-        ensure!(state.scope(home).is_some(), "unknown scope");
+        state
+            .scope(home)
+            .context(FailureCode::InvalidRequest)
+            .context("unknown scope")?;
         // Normalize before checking *all* existing scope and lineage rules.
         // The same resident processes the cursor check and the mutation.
         let approved = if let Command::AdminAt { base, operation } = command {
-            ensure!(
-                matches!(operation, Admin::Grant { .. } | Admin::Revoke { .. }),
-                "expected a grant or revocation"
-            );
+            if !matches!(operation, Admin::Grant { .. } | Admin::Revoke { .. }) {
+                return Err(FailureCode::InvalidRequest).context("expected a grant or revocation");
+            }
             command = Command::Admin(operation);
             Some(base)
         } else {
             None
         };
         let available = || state.available_grants(user.id, home);
-        if matches!(command, Command::Whoami) {
+        if matches!(command, Command::Whoami | Command::Capabilities) {
             let rights = if user.owner {
                 Right::ALL.into_iter().collect()
             } else {
                 available().flat_map(|g| g.rights.iter().copied()).collect()
             };
-            return Ok(Reply::Identity(Identity {
+            let identity = Identity {
                 cursor: self.workspace.head().clone(),
                 user: user.clone(),
                 session,
                 scope: home,
                 rights,
-            }));
+            };
+            return Ok(if matches!(command, Command::Capabilities) {
+                Reply::Capabilities(Box::new(Capabilities {
+                    identity,
+                    build: env!("CARGO_PKG_VERSION").into(),
+                    workspace: WorkspaceKind::SingleRoot,
+                    operations: vec![
+                        Capability::Board,
+                        Capability::Query,
+                        Capability::Resolve,
+                        Capability::Daily,
+                        Capability::Receipt,
+                        Capability::Changes,
+                        Capability::Plans,
+                        Capability::Access,
+                    ],
+                }))
+            } else {
+                Reply::Identity(identity)
+            });
         }
         if session.is_some()
             && let Command::Apply(req) = command
@@ -84,7 +107,9 @@ impl Resident {
             command = Command::Work(req);
         }
         let required = match &command {
-            Command::Scoped { .. } => anyhow::bail!("cannot nest scope operations"),
+            Command::Scoped { .. } => {
+                return Err(FailureCode::InvalidRequest).context("cannot nest scope operations");
+            }
             Command::Work(_) | Command::Daily { .. } => Right::Write,
             Command::ScopeNotes => Right::Notes,
             Command::Plan {
@@ -115,12 +140,18 @@ impl Resident {
                 | Admin::AddUser { .. }
                 | Admin::Audit { .. },
             ) => {
-                ensure!(user.owner, "workspace owner required");
+                if !user.owner {
+                    return Err(FailureCode::PermissionDenied).context("workspace owner required");
+                }
                 Right::Read
             }
-            Command::Whoami | Command::AdminAt { .. } => unreachable!("already handled"),
+            Command::Capabilities | Command::Whoami | Command::AdminAt { .. } => {
+                unreachable!("already handled")
+            }
             Command::Manage { .. } => {
-                ensure!(user.owner && session.is_none(), "workspace owner required");
+                if !user.owner || session.is_some() {
+                    return Err(FailureCode::PermissionDenied).context("workspace owner required");
+                }
                 Right::Write
             }
             Command::Show
@@ -129,7 +160,9 @@ impl Resident {
             | Command::Read { .. }
             | Command::Status
             | Command::Changes { .. } => {
-                ensure!(user.owner && scope.is_none(), "not a scope operation");
+                if !user.owner || scope.is_some() {
+                    return Err(FailureCode::PermissionDenied).context("not a scope operation");
+                }
                 Right::Read
             }
         };
@@ -137,13 +170,15 @@ impl Resident {
             None
         } else {
             let via = match &command {
-                Command::Admin(Admin::Grant { via, .. }) => {
-                    Some(via.context("delegation requires --via")?)
-                }
+                Command::Admin(Admin::Grant { via, .. }) => Some(
+                    via.context(FailureCode::PermissionDenied)
+                        .context("delegation requires --via")?,
+                ),
                 Command::Admin(Admin::Revoke { id }) => {
                     state
                         .grant(*id)
                         .filter(|g| g.issuer == user.id && g.scope == home)
+                        .context(FailureCode::PermissionDenied)
                         .context("not the issuer")?
                         .parent
                 }
@@ -152,25 +187,33 @@ impl Resident {
             Some(
                 available()
                     .find(|g| via.is_none_or(|id| id == g.id) && g.rights.contains(&required))
+                    .context(FailureCode::PermissionDenied)
                     .with_context(|| format!("permission denied: {required} in scope {home}"))?
                     .id,
             )
         };
         let home = match &command {
             Command::Admin(Admin::Close { id }) => {
-                state.session(*id).context("unknown session")?.scope
+                state
+                    .session(*id)
+                    .context(FailureCode::InvalidRequest)
+                    .context("unknown session")?
+                    .scope
             }
             Command::Admin(Admin::Revoke { id }) => {
-                state.grant(*id).context("unknown grant")?.scope
+                state
+                    .grant(*id)
+                    .context(FailureCode::InvalidRequest)
+                    .context("unknown grant")?
+                    .scope
             }
             _ => home,
         };
-        ensure!(scope.is_none_or(|s| s == home), "outside selected scope");
-        if let Some(base) = approved {
-            ensure!(
-                &base == self.workspace.head(),
-                "工作区已更新，请重新核对授权"
-            );
+        if scope.is_some_and(|s| s != home) {
+            return Err(FailureCode::PermissionDenied).context("outside selected scope");
+        }
+        if approved.is_some_and(|base| &base != self.workspace.head()) {
+            return Err(FailureCode::Conflict).context("工作区已更新，请重新核对授权");
         }
         let uid = user.id;
         self.actor = Some(Attribution {
@@ -186,12 +229,8 @@ impl Resident {
         if session.is_some()
             && let Reply::Receipt(r) = &mut reply
         {
-            ensure!(
-                r.actor
-                    .as_ref()
-                    .is_some_and(|a| a.user == uid && a.scope == home),
-                "request has no local receipt"
-            );
+            // Lookup and replay both verified ownership before reaching here.
+            // Never perform a fallible check after a fresh commit.
             self.workspace.restrict_unlocks(r, home);
         }
         Ok(reply)

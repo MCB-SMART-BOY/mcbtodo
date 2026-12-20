@@ -386,11 +386,14 @@ impl Resident {
         let day = Day::new(date, zone)?;
         let (start, end) = (day.start, day.end);
         let (through, window_end) = if let Query::Calendar { through } = query {
-            ensure!(
-                (through - date).num_days() < 366,
-                "calendar window exceeds 366 days"
-            );
-            let (_, last) = date_window(DateSpan::new(date, through)?, zone)
+            if (through - date).num_days() >= 366 {
+                return Err(FailureCode::InvalidRequest)
+                    .context("calendar window exceeds 366 days");
+            }
+            let span = DateSpan::new(date, through)
+                .map_err(|e| anyhow::Error::new(FailureCode::InvalidRequest).context(e))?;
+            let (_, last) = date_window(span, zone)
+                .context(FailureCode::InvalidRequest)
                 .context("invalid calendar range")?;
             (through, last)
         } else {

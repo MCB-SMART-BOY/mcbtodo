@@ -67,8 +67,15 @@ pub struct Recovered {
 
 pub type Changes = Vec<(Cursor, Vec<Change>)>;
 
-/// Exact manifest fingerprint of the single supported one-way import.
-pub const UPGRADE_SOURCE: &str = "e708a6fb8d19814a7e5a74ce4accb310a10a16c017b25f41183a181a80d5480b";
+pub use mcbtodo_platform::workspace::manifest::UPGRADE_SOURCE;
+
+#[test]
+fn host_manifest_recognition_matches_the_exact_storage_contract() {
+    assert_eq!(
+        mcbtodo_platform::workspace::manifest::CURRENT_CONTRACT,
+        contract()
+    );
+}
 
 const AUDIT_SQL: &str = "SELECT c.seq,c.commit_id,c.digest,r.request_id,r.result
     FROM commits c LEFT JOIN receipts r ON r.commit_id=c.commit_id AND r.seq=c.seq

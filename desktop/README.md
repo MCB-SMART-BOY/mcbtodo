@@ -4,6 +4,8 @@
 
 ## 独立构建与启动
 
+开发树使用 [Rust SDK](../docs/client-sdk.md) 的 `host`、`interactive`、`native-agent` 和 `markdown` 特性。桌面仍通过 Desk 处理交互，运行时需使用共享 IPC v3 的核心。桌面锁文件不再引入工作区存储、Vault 和应用层。当前构建仍引用同一源码树的 SDK，独立发布留待下一阶段。
+
 使用最新 stable Rust。运行图形界面需要可用的 Linux 桌面、Vulkan 驱动和中文字体，推荐 Noto Sans CJK SC。已有同版核心程序 `mcbtodo` 时，可跳过第一条构建命令，把 `runtime` 设为它所在目录的绝对路径。
 
 在 **mcbtodo 主仓库根目录** 执行下列命令。示例把桌面源码导出到主仓库旁边的新目录，并分别构建核心和桌面。

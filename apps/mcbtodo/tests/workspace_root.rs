@@ -544,6 +544,7 @@ fn default_root_daily_round_trip_and_cursor_replay() -> Result<()> {
         preview["proof"].as_str().unwrap(),
         "--json",
     ])?;
+    assert_eq!(undo["request_id"], preview["request_id"]);
     assert_eq!(undo["reopened"], json!([id(&b), id(&a)]));
     run(&["done", "写稿", "--json"])?;
     let reopened = run(&["reopen", "写稿", "--json"])?;

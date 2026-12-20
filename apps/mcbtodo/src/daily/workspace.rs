@@ -298,7 +298,11 @@ impl Session {
     ) -> Result<()> {
         let done = matches!(actions.as_slice(), [Change::Done { .. }]);
         let request = Request {
-            request_id: Id::new_v4(),
+            request_id: self
+                .confirm
+                .as_deref()
+                .and_then(mcbtodo_domain::workspace::service::DailyReview::request_id_from_proof)
+                .unwrap_or_else(Id::new_v4),
             base,
             actions,
         };

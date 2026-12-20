@@ -1,0 +1,12 @@
+[package]
+name = "sdk-daily"
+version = "0.1.0"
+edition = "2024"
+publish = false
+
+# Its own resolver and lockfile keep application/desktop features out of the sample.
+[workspace]
+resolver = "3"
+
+[dependencies]
+mcbtodo-client = { path = "../../crates/client" }

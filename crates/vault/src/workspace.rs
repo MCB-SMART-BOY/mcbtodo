@@ -7,10 +7,14 @@ pub use portable::{BackupInfo, Restored, Upgraded};
 #[cfg(test)]
 mod tests;
 
-use crate::{WORKSPACE_DIR, WORKSPACE_INIT};
 use anyhow::{Context, Result, ensure};
 use mcbtodo_domain::{Id, workspace::*};
 use mcbtodo_platform::owner_lock::OwnerLock;
+use mcbtodo_platform::workspace::manifest::{
+    ensure_published, manifest_for, manifest_text, read_manifest,
+};
+pub use mcbtodo_platform::workspace::manifest::{requires_upgrade, workspace_id};
+use mcbtodo_platform::workspace::{WORKSPACE_DIR, WORKSPACE_INIT};
 use mcbtodo_storage_sqlite::workspace::{
     Changes, OpenTimings, Recovered, Store, WriteTimings, contract,
 };
@@ -63,69 +67,6 @@ fn manifest(id: Id) -> String {
     manifest_for(id, contract())
 }
 
-fn manifest_for(id: Id, format: &str) -> String {
-    format!(
-        "format = \"mcbtodo.vault\"\nroot = \"{id}\"\nstore = \"sqlite\"\ncontract = \"sha256:{format}\"\n"
-    )
-}
-
-fn manifest_text(control: &Path) -> Result<(Id, String)> {
-    use rustix::fs::{Mode, OFlags, open, openat};
-    let flags = OFlags::RDONLY | OFlags::NOFOLLOW | OFlags::CLOEXEC | OFlags::NONBLOCK;
-    let dir = open(control, flags | OFlags::DIRECTORY, Mode::empty())?;
-    let file = File::from(openat(&dir, "manifest.toml", flags, Mode::empty())?);
-    let meta = file.metadata()?;
-    ensure!(
-        meta.is_file() && meta.nlink() == 1 && meta.len() < 512,
-        "invalid workspace manifest"
-    );
-    let mut text = String::new();
-    file.take(512).read_to_string(&mut text)?;
-    let id = text
-        .lines()
-        .nth(1)
-        .and_then(|s| s.strip_prefix("root = \""))
-        .and_then(|s| s.strip_suffix('"'))
-        .context("missing workspace root")?
-        .parse()?;
-    Ok((id, text))
-}
-
-fn read_manifest(control: &Path) -> Result<Id> {
-    let (id, text) = manifest_text(control)?;
-    if text != manifest(id) {
-        ensure!(
-            text == manifest_for(id, mcbtodo_storage_sqlite::workspace::UPGRADE_SOURCE),
-            "unknown workspace format or contract"
-        );
-        anyhow::bail!(
-            "earlier SQLite format. Stop the old service and run `mcbtodo upgrade SOURCE NEW_ROOT` with a new directory"
-        );
-    }
-    Ok(id)
-}
-
-/// Discover an existing current root without opening SQLite or acquiring the owner lock.
-pub fn workspace_id(root: &Path) -> Result<Id> {
-    ensure_published(root)?;
-    read_manifest(&root.join(WORKSPACE_DIR))
-}
-
-/// Only a known convertible manifest warrants offering a separate upgrade.
-/// The upgrade itself must still verify the entire locked source.
-pub fn requires_upgrade(root: &Path) -> Result<bool> {
-    ensure_published(root)?;
-    let (id, text) = manifest_text(&root.join(WORKSPACE_DIR))?;
-    if text == manifest(id) {
-        return Ok(false);
-    }
-    ensure!(
-        text == manifest_for(id, mcbtodo_storage_sqlite::workspace::UPGRADE_SOURCE),
-        "unknown workspace format or contract"
-    );
-    Ok(true)
-}
-
 #[cfg(any(target_os = "linux", target_os = "android", target_vendor = "apple"))]
 fn publish(root: &File) -> Result<()> {
     rustix::fs::renameat_with(
@@ -150,17 +91,6 @@ fn only_entry(root: &Path, allowed: &str) -> Result<()> {
             "expected a new or empty workspace directory"
         );
     }
-    Ok(())
-}
-
-fn ensure_published(root: &Path) -> Result<()> {
-    ensure!(
-        matches!(
-            fs::symlink_metadata(root.join(WORKSPACE_INIT)),
-            Err(e) if e.kind() == std::io::ErrorKind::NotFound
-        ),
-        "unfinished workspace initialization"
-    );
     Ok(())
 }
 
@@ -396,19 +326,21 @@ impl Workspace {
         req: &Request,
         actor: Option<mcbtodo_domain::workspace::access::Attribution>,
     ) -> Result<(Receipt, Option<Publication>, Timings)> {
+        use service::FailureCode;
+
         let mut times = Timings::default();
         let start = Instant::now();
         self.check()?;
-        ensure!(
-            req.base.root == self.head().root && req.base.epoch == self.head().epoch,
-            "foreign workspace or epoch"
-        );
-        ensure!(
-            (1..=4096).contains(&req.actions.len()),
-            "invalid action count"
-        );
+        if req.base.root != self.head().root || req.base.epoch != self.head().epoch {
+            return Err(FailureCode::RootChanged).context("foreign workspace or epoch");
+        }
+        if !(1..=4096).contains(&req.actions.len()) {
+            return Err(FailureCode::InvalidRequest).context("invalid action count");
+        }
         let bytes = serde_json::to_vec(req)?;
-        ensure!(bytes.len() <= 64 * 1024 * 1024, "request exceeds 64 MiB");
+        if bytes.len() > 64 * 1024 * 1024 {
+            return Err(FailureCode::InvalidRequest).context("request exceeds 64 MiB");
+        }
         let hash = hex::encode(
             Sha256::new()
                 .chain_update(b"workspace.request\0")
@@ -416,19 +348,20 @@ impl Workspace {
                 .finalize(),
         );
         if let Some((original, reply)) = self.store.receipt(req.request_id)? {
-            ensure!(
-                hash == original,
-                "request identity reused with different content"
-            );
-            if let Some(a) = &actor {
-                ensure!(
-                    reply
-                        .actor
-                        .as_ref()
-                        .map_or(a.session.is_none(), |p| p.user == a.user
-                            && p.scope == a.scope),
-                    "request belongs to a different user or scope"
-                );
+            // Reopening a session for the same user is not authority to replay
+            // the prior session's writes. Check ownership before content.
+            if let Some(a) = &actor
+                && !reply
+                    .actor
+                    .as_ref()
+                    .map_or(a.session.is_none(), |p| p.same_session(a))
+            {
+                return Err(FailureCode::PermissionDenied)
+                    .context("request belongs to a different user, scope or session");
+            }
+            if hash != original {
+                return Err(FailureCode::Conflict)
+                    .context("request identity reused with different content");
             }
             times.lookup_ns = start.elapsed().as_nanos();
             return Ok((reply, None, times));
@@ -437,7 +370,9 @@ impl Workspace {
             !self.content_fault.get(),
             "resource integrity failure, repair and reopen before writing"
         );
-        ensure!(&req.base == self.head(), "stale workspace cursor");
+        if &req.base != self.head() {
+            return Err(FailureCode::Conflict).context("stale workspace cursor");
+        }
         let undo = match req.actions.as_slice() {
             [Action::Undo { commit }] => self.store.by_commit(*commit)?,
             _ => None,
@@ -458,12 +393,15 @@ impl Workspace {
         }
         times.address_ns = start.elapsed().as_nanos();
         let start = Instant::now();
-        let mut plan = self.state.plan(
-            req,
-            &hashes,
-            undo.as_ref(),
-            chrono::Utc::now().timestamp_micros(),
-        )?;
+        let mut plan = self
+            .state
+            .plan(
+                req,
+                &hashes,
+                undo.as_ref(),
+                chrono::Utc::now().timestamp_micros(),
+            )
+            .map_err(|e| anyhow::Error::new(FailureCode::InvalidRequest).context(e))?;
         if let Some(actor) = actor {
             plan.attribute(actor);
         }

@@ -19,6 +19,8 @@
 
 ## 从开发树构建
 
+Rust 工具可以只依赖 [mcbtodo-client 默认 SDK](docs/client-sdk.md)。[独立示例](examples/sdk-daily/src/main.rs)使用自己的 Cargo 工作区和锁文件。当前开发树的共享 IPC 版本已升至 3，需同步更新后台服务和客户端。
+
 当前源码的终端、后台服务和 Workflow Worker 共用一个可执行文件。桌面仍独立构建。下方 0.6.0 发布件使用旧的多程序布局，请勿混装。新源码用以下命令在 Linux 构建和启动。
 
 ```sh

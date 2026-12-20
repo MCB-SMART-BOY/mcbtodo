@@ -8,7 +8,11 @@
 
 ```sh
 cargo test --locked -p mcbtodo --test workspace_root
+cargo test --locked -p mcbtodo-client --test sdk_daily
+cargo xtask smoke sdk
 ```
+
+修改 [Rust SDK](docs/client-sdk.md) 时，单独检查 [外部消费者](examples/sdk-daily/Cargo.toml) 的锁文件和默认依赖。Linux 上的 `verify` 和 `ci` 会在独立 Cargo 工作区内运行它，验证两窗提交、丢失回复、计划、授权和撤权。额外的双向混版演练需要显式指定可信的 P1 核心程序，详见 SDK 手册。
 
 按[操作示例](examples/README.md)在临时 HOME 用 `mcb workspace init` 生成新根。要检查旧 Markdown 数据，用[固定回归输入](tests/fixtures/vault/)只读运行以下命令。涉及写入时仅操作临时副本。个人库、配置、凭据、备份和运行状态留在仓库之外。
 

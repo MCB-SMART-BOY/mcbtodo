@@ -1,0 +1,92 @@
+//! Read only the published manifest. SQLite and the full contract are owned
+//! by the core. Matching this fingerprint alone never authorizes a write.
+use super::{WORKSPACE_DIR, WORKSPACE_INIT};
+use anyhow::{Context, Result, ensure};
+use std::{
+    fs::{self, File},
+    io::Read,
+    os::unix::fs::MetadataExt,
+    path::Path,
+};
+use uuid::Uuid as Id;
+
+/// Checked against the actual contract.json bytes by the storage crate.
+pub const CURRENT_CONTRACT: &str =
+    "8f189817acc4842e074919a4caeb2eca8b7884f1d6fcfbb00964c658a5affdee";
+
+/// Exact manifest fingerprint of the single supported one-way import.
+pub const UPGRADE_SOURCE: &str = "e708a6fb8d19814a7e5a74ce4accb310a10a16c017b25f41183a181a80d5480b";
+
+pub fn manifest_for(id: Id, format: &str) -> String {
+    format!(
+        "format = \"mcbtodo.vault\"\nroot = \"{id}\"\nstore = \"sqlite\"\ncontract = \"sha256:{format}\"\n"
+    )
+}
+
+pub fn manifest_text(control: &Path) -> Result<(Id, String)> {
+    use rustix::fs::{Mode, OFlags, open, openat};
+    let flags = OFlags::RDONLY | OFlags::NOFOLLOW | OFlags::CLOEXEC | OFlags::NONBLOCK;
+    let dir = open(control, flags | OFlags::DIRECTORY, Mode::empty())?;
+    let file = File::from(openat(&dir, "manifest.toml", flags, Mode::empty())?);
+    let meta = file.metadata()?;
+    ensure!(
+        meta.is_file() && meta.nlink() == 1 && meta.len() < 512,
+        "invalid workspace manifest"
+    );
+    let mut text = String::new();
+    file.take(512).read_to_string(&mut text)?;
+    let id = text
+        .lines()
+        .nth(1)
+        .and_then(|s| s.strip_prefix("root = \""))
+        .and_then(|s| s.strip_suffix('"'))
+        .context("missing workspace root")?
+        .parse()?;
+    Ok((id, text))
+}
+
+pub fn read_manifest(control: &Path) -> Result<Id> {
+    let (id, text) = manifest_text(control)?;
+    if text != manifest_for(id, CURRENT_CONTRACT) {
+        ensure!(
+            text == manifest_for(id, UPGRADE_SOURCE),
+            "unknown workspace format or contract"
+        );
+        anyhow::bail!(
+            "earlier SQLite format. Stop the old service and run `mcbtodo upgrade SOURCE NEW_ROOT` with a new directory"
+        );
+    }
+    Ok(id)
+}
+
+/// Discover an existing current root without opening SQLite or acquiring the owner lock.
+pub fn workspace_id(root: &Path) -> Result<Id> {
+    ensure_published(root)?;
+    read_manifest(&root.join(WORKSPACE_DIR))
+}
+
+/// Only a known convertible manifest warrants offering a separate upgrade.
+/// The upgrade itself must still verify the entire locked source.
+pub fn requires_upgrade(root: &Path) -> Result<bool> {
+    ensure_published(root)?;
+    let (id, text) = manifest_text(&root.join(WORKSPACE_DIR))?;
+    if text == manifest_for(id, CURRENT_CONTRACT) {
+        return Ok(false);
+    }
+    ensure!(
+        text == manifest_for(id, UPGRADE_SOURCE),
+        "unknown workspace format or contract"
+    );
+    Ok(true)
+}
+
+pub fn ensure_published(root: &Path) -> Result<()> {
+    ensure!(
+        matches!(
+            fs::symlink_metadata(root.join(WORKSPACE_INIT)),
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound
+        ),
+        "unfinished workspace initialization"
+    );
+    Ok(())
+}

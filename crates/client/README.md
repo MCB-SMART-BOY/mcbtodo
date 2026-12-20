@@ -1,0 +1,77 @@
+# mcbtodo-client
+
+Blocking Rust SDK for a running mcbtodo single-root workspace on Linux.
+The default build connects to an explicit endpoint. It never starts the service,
+creates a workspace, opens SQLite, launches an agent or retries a write.
+Run calls on a background thread in an interactive application.
+
+Use a matching build of the service (workspace IPC v3). This source tree still
+has the 0.6.0 package version. The previously published 0.6.0 release uses
+IPC v2 and does not provide this API.
+
+## Connect and read
+
+```no_run
+use mcbtodo_client::{Client, ClientError, Credentials, Endpoint, TimeZone};
+use std::{path::Path, time::Duration};
+
+fn read_board(socket: &Path, root: &Path) -> Result<usize, ClientError> {
+    let endpoint = Endpoint::new(socket, root).with_timeout(Duration::from_secs(5));
+    let client = Client::connect(endpoint, Credentials::from_env()?)?;
+    let session = client.session(None)?;
+    let identity = session.identity()?;
+    let board = session.board(None, TimeZone::UTC)?;
+    assert_eq!(identity.scope(), board.cursor().scope());
+    Ok(board.rows().len())
+}
+```
+
+Supply absolute socket and root paths. To require a named session, use
+`Credentials::from_file` with a private ticket. `Credentials::from_env` uses
+`MCB_SESSION` when set and the local owner cookie otherwise. A bad named
+credential fails closed. Capabilities describe the service. Rights are checked
+again on the owner's queue for each operation.
+
+## Submit one intention
+
+```no_run
+use mcbtodo_client::{BoardSnapshot, ClientError, DailyAction, ItemId, Session, SubmitOutcome};
+
+fn complete(session: &Session, board: &BoardSnapshot, item: ItemId)
+    -> Result<SubmitOutcome, ClientError>
+{
+    let operation = session.prepare_daily(
+        board.cursor(), board.timezone(), [DailyAction::Complete(item)],
+    )?;
+    // A host can save operation.pending().to_string() privately before sending.
+    Ok(session.submit(&operation))
+}
+```
+
+* `Acknowledged` is final, including a receipt with no net change. Refresh the
+  board separately. A failed refresh does not change the decision.
+* `Review` holds a private proof. Show its changes and conflicts and use
+  `session.confirm(&review)` only after explicit user confirmation.
+* `NotSent` indicates the service did not receive this attempt.
+  `Rejected` records a definite service rejection.
+* `OutcomeUnknown` carries a `Pending` marker. Use `session.reconcile(&pending)`
+  with the original scope and credentials. No visible receipt is inconclusive.
+  Do not invent another request or switch to a local writer.
+
+Keep a separate board per window. Apply a delta only to the exact observation
+used to request it. Clear cached data on lost access. Plans and grants have
+their own review objects and outcomes. Re-read them after uncertainty.
+A grant ID or plan ID cannot be used as a daily request ID.
+
+## Optional features
+
+* `host` provides device discovery and read-only manifest checks on Unix.
+* `interactive` includes the existing Desk and presentation types.
+* `native-agent` enables optional interactive model adapters.
+* `markdown` adds the Markdown service client and calendar formatting.
+* `markdown-local` adds local Markdown operations, proposals and saved views,
+  including application and storage dependencies. It is intended for the core.
+
+The standalone consumer in `examples/sdk-daily` uses only the default SDK.
+Run `cargo xtask smoke sdk` from the source checkout to exercise it against
+an isolated service, including a deliberately lost write reply.

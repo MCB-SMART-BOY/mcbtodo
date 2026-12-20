@@ -230,6 +230,8 @@ enum Scenario {
     },
     /// SQLite root, two civil days, retry after a killed daemon, replay and undo.
     Resident,
+    /// Test a standalone Rust consumer against a live service and a lost reply.
+    Sdk,
     /// Workspace, clients, workflows and recovery.
     Workspace,
     /// Empty workspace to planning, completion, restart and transfer.
@@ -350,6 +352,7 @@ fn main() -> Result<()> {
             match case {
                 Scenario::Workspace => smoke::run(root, &bin, sandbox),
                 Scenario::Resident => journeys::resident(&bin),
+                Scenario::Sdk => journeys::sdk(root, &bin),
                 Scenario::Shell => journeys::shell::run(&bin),
                 Scenario::Native { gui_binary } => {
                     if let Some(gui) = gui_binary {

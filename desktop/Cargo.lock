@@ -738,19 +738,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "blake3"
-version = "1.8.9"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "68fe79e887dd9b3d00ffb29973ff39df3d99b81e6fefbde49636989bd56264d6"
-dependencies = [
- "arrayvec",
- "cc",
- "cfg-if",
- "constant_time_eq",
- "cpufeatures",
-]
-
-[[package]]
 name = "block-buffer"
 version = "0.12.3"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -1113,15 +1100,6 @@ checksum = "d66bb491e9fc48cb3fed9d57df886880a751d540d645ebc86b6d9d35b8fa8457"
 dependencies = [
  "getrandom 0.4.4",
  "tiny-keccak",
-]
-
-[[package]]
-name = "constant_time_eq"
-version = "0.6.2"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "144e7f1de087984240b7816d47f698b414979faa6f40839c5b86d6bd47db57b7"
-dependencies = [
- "rustversion",
 ]
 
 [[package]]
@@ -4184,43 +4162,22 @@ dependencies = [
 ]
 
 [[package]]
-name = "mcbtodo-application"
-version = "0.6.0"
-dependencies = [
- "anyhow",
- "chrono",
- "chrono-tz",
- "hex",
- "mcbtodo-domain",
- "mcbtodo-platform",
- "mcbtodo-ports",
- "mcbtodo-vault",
- "mcbtodo-workflow",
- "serde",
- "serde_json",
- "sha2",
- "thiserror 2.0.21",
- "uuid",
-]
-
-[[package]]
 name = "mcbtodo-client"
 version = "0.6.0"
 dependencies = [
  "anyhow",
  "chrono",
  "chrono-tz",
- "mcbtodo-application",
  "mcbtodo-domain",
  "mcbtodo-platform",
  "mcbtodo-protocol",
- "mcbtodo-vault",
  "mcbtodo-workflow",
  "rusqlite",
  "rustix",
  "serde",
  "serde_json",
  "tempfile",
+ "thiserror 2.0.21",
  "toml 1.2.3+spec-1.1.0",
  "ureq",
 ]
@@ -4260,6 +4217,7 @@ dependencies = [
  "mcbtodo-ports",
  "rustix",
  "serde",
+ "serde_json",
  "tempfile",
  "toml 1.2.3+spec-1.1.0",
  "uuid",
@@ -4295,48 +4253,6 @@ dependencies = [
  "serde_json",
  "sha2",
  "thiserror 2.0.21",
- "uuid",
-]
-
-[[package]]
-name = "mcbtodo-storage-sqlite"
-version = "0.6.0"
-dependencies = [
- "anyhow",
- "chrono",
- "chrono-tz",
- "hex",
- "mcbtodo-domain",
- "mcbtodo-platform",
- "mcbtodo-ports",
- "mcbtodo-workflow",
- "rusqlite",
- "serde",
- "serde_json",
- "sha2",
- "tempfile",
- "thiserror 2.0.21",
- "uuid",
-]
-
-[[package]]
-name = "mcbtodo-vault"
-version = "0.6.0"
-dependencies = [
- "anyhow",
- "blake3",
- "chrono",
- "chrono-tz",
- "hex",
- "mcbtodo-domain",
- "mcbtodo-platform",
- "mcbtodo-storage-sqlite",
- "rustix",
- "serde",
- "serde-saphyr 3.1.0",
- "serde_json",
- "sha2",
- "tempfile",
  "uuid",
 ]
 

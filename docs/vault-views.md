@@ -47,7 +47,7 @@
 
 ```sh
 cargo test --locked -p mcbtodo-protocol --test views
-cargo test --locked -p mcbtodo-client --test views_ipc
+cargo test --locked -p mcbtodo-client --features markdown --test views_ipc
 cargo test --locked -p mcbtodo-application --lib meros_graph::projections
 cargo test --locked -p mcbtodo-application --test concurrent_views --test vault_stages
 cargo test --locked -p mcbtodo-tui --lib watch_tests

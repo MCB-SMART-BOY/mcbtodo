@@ -19,7 +19,7 @@ use mcbtodo_domain::{
 use crate::{DailyPage, ErrorCode, Response, ViewRow};
 
 // A wire identifier for the current contract. Mixed deployments are rejected.
-pub const PROTOCOL_VERSION: u16 = 2;
+pub const PROTOCOL_VERSION: u16 = 3;
 pub const MAX_FRAME_BYTES: u32 = 64 * 1024;
 // Multi-view frames carry two UUIDs in addition to the usual envelope.
 const VIEW_ROW_BUDGET: usize = MAX_FRAME_BYTES as usize - 192;
@@ -44,9 +44,12 @@ pub enum ProtocolError {
     InvalidViews(&'static str),
     #[error("workspace: {0}")]
     Workspace(String),
+    #[error("workspace: {0}")]
+    WorkspaceFailure(#[from] crate::workspace::Failure),
 }
 
 #[derive(Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
 struct Envelope<T> {
     protocol_version: u16,
     body: T,
@@ -175,11 +178,12 @@ pub(crate) fn read_parts<T: DeserializeOwned>(
             break;
         }
     }
-    let envelope: Envelope<T> = serde_json::from_slice(&data)?;
+    // Inspect the version before interpreting an older peer's result type.
+    let envelope: Envelope<&RawValue> = serde_json::from_slice(&data)?;
     if envelope.protocol_version != PROTOCOL_VERSION {
         return Err(ProtocolError::UnsupportedVersion(envelope.protocol_version));
     }
-    Ok(envelope.body)
+    Ok(serde_json::from_str(envelope.body.get())?)
 }
 
 /// Transport fragmentation never changes a business cursor.

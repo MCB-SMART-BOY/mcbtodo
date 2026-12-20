@@ -24,7 +24,7 @@ pub(crate) struct Completion {
     #[arg(long)]
     pub(super) preview: bool,
     /// Confirm the exact SQLite batch shown by --preview.
-    #[arg(long, conflicts_with="preview", value_name="SHA256",value_parser=revision)]
+    #[arg(long, conflicts_with="preview", value_name="PROOF",value_parser=super::confirmation)]
     pub(super) confirm: Option<String>,
     /// Require cursor.digest in SQLite or the Markdown revision from mcbtodo show --json.
     #[arg(long, value_name = "SHA256", value_parser = revision)]

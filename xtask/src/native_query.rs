@@ -93,6 +93,8 @@ pub(crate) fn run(root: &Path, units: usize, samples: usize) -> Result<()> {
             "--locked",
             "-p",
             "mcbtodo-client",
+            "--features",
+            "markdown-local",
             "--example",
             "bench_work_query_section18",
             "--",

@@ -72,7 +72,12 @@ impl Access {
         let Some(path) = std::env::var_os("MCB_SESSION") else {
             return Ok(Self::local(input));
         };
-        let bytes = private(Path::new(&path))
+        Self::from_file(Path::new(&path), input)
+    }
+
+    /// Load one private session file. An invalid or missing ticket is fatal.
+    pub fn from_file(path: &Path, input: &str) -> Result<Self, ProtocolError> {
+        let bytes = private(path)
             .map_err(|e| ProtocolError::Workspace(format!("opening MCB_SESSION: {e}")))?;
         let ticket: Ticket = serde_json::from_slice(&bytes)
             .map_err(|_| ProtocolError::Workspace("invalid MCB_SESSION".into()))?;
@@ -89,6 +94,9 @@ impl Access {
     }
     pub fn scope(&self) -> Option<Id> {
         self.ticket.as_ref().map(|t| t.scope)
+    }
+    pub fn session_id(&self) -> Option<Id> {
+        self.ticket.as_ref().map(|t| t.id)
     }
     pub fn issue(cursor: &Cursor, id: Id, scope: Id) -> (Vec<u8>, String) {
         let ticket = Ticket {

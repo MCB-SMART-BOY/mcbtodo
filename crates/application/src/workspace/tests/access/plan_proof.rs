@@ -182,9 +182,10 @@ impl Desk {
         Ok(p)
     }
 
-    fn reject(&mut self, p: &DayPlan, reason: &str) -> Result<()> {
+    fn reject(&mut self, p: &DayPlan, code: FailureCode, reason: &str) -> Result<()> {
         let base = self.app.workspace.snapshot()?;
         let error = self.call(apply(p)).unwrap_err();
+        assert_eq!(error.downcast_ref::<FailureCode>(), Some(&code));
         assert!(error.to_string().starts_with(reason), "{error:#}");
         assert_eq!(base, self.app.workspace.snapshot()?);
         assert!(self.app.workspace.audit(base.cursor.seq, 1)?.is_empty());
@@ -193,7 +194,7 @@ impl Desk {
 
     fn stale(&mut self, p: &DayPlan) -> Result<()> {
         self.rights(true)?;
-        self.reject(p, "stale plan proof")
+        self.reject(p, FailureCode::Conflict, "stale plan proof")
     }
 
     fn accept(&mut self, p: &DayPlan, via: Id) -> Result<()> {
@@ -377,7 +378,11 @@ fn current_decide_grant_can_change_with_or_without_a_gap() -> Result<()> {
                 d.app.handle(revoke)?;
                 d.rights(false)?;
                 assert_eq!(d.show(old.id)?, old);
-                d.reject(&old, "permission denied: decide")?;
+                d.reject(
+                    &old,
+                    FailureCode::PermissionDenied,
+                    "permission denied: decide",
+                )?;
                 let b = issue(&mut d)?;
                 (b, vec![Revoked(a), Granted(b)])
             }

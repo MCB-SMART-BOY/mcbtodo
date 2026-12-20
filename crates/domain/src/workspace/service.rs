@@ -6,9 +6,67 @@ use super::{Change, Cursor, Id, Receipt, Request, Resource, Snapshot, WorkItem};
 use chrono::NaiveDate;
 use serde::{Deserialize, Serialize};
 
+/// A service operation can be available even when this caller cannot perform it.
+/// Always authorize the actual request again on the resident's queue.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Capability {
+    Board,
+    Query,
+    Resolve,
+    Daily,
+    Receipt,
+    Changes,
+    Plans,
+    Access,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum WorkspaceKind {
+    SingleRoot,
+}
+
+/// The wire envelope carries the negotiated protocol version.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Capabilities {
+    pub identity: Identity,
+    pub build: String,
+    pub workspace: WorkspaceKind,
+    pub operations: Vec<Capability>,
+}
+
+/// Stable error categories. A code alone never proves whether a write landed.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, thiserror::Error)]
+#[serde(rename_all = "snake_case")]
+pub enum FailureCode {
+    #[error("workspace authentication failed")]
+    Authentication,
+    #[error("workspace permission denied")]
+    PermissionDenied,
+    #[error("workspace root or epoch changed")]
+    RootChanged,
+    #[error("workspace facts changed")]
+    Conflict,
+    #[error("invalid workspace request")]
+    InvalidRequest,
+    #[error("unsupported protocol version")]
+    UnsupportedVersion,
+    #[error("workspace unavailable")]
+    Unavailable,
+    #[error("workspace reply too large")]
+    ReplyTooLarge,
+    #[error("workspace request rejected")]
+    Rejected,
+    #[error("no visible receipt")]
+    ReceiptUnavailable,
+}
+
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case", deny_unknown_fields)]
 pub enum Command {
+    Capabilities,
     Whoami,
     ScopeNotes,
     /// Current inventory and civil-day membership under one cursor.
@@ -107,6 +165,7 @@ pub enum Query {
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case", deny_unknown_fields)]
 pub enum Reply {
+    Capabilities(Box<Capabilities>),
     ScopeAccess(Box<super::access::ScopeAccess>),
     Identity(Identity),
     ScopeNotes(Box<ScopeNotes>),
@@ -149,6 +208,18 @@ pub struct DailyReview {
     pub proof: String,
     /// Reuse the ordinary shared draft if the user needs to adjust this slot.
     pub schedule: Option<crate::Edit>,
+}
+
+impl DailyReview {
+    /// A one-shot client can reconstruct the reviewed request ID on confirmation.
+    /// The resident still recomputes the entire proof and checks current rights.
+    pub fn request_id_from_proof(proof: &str) -> Option<Id> {
+        let (id, digest) = proof.split_once('.')?;
+        if digest.len() != 64 || !digest.bytes().all(|b| b.is_ascii_hexdigit()) {
+            return None;
+        }
+        id.parse().ok()
+    }
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -364,5 +435,22 @@ impl View {
             (r.item.block.map(|b| b.start), r.item.id)
         });
         groups
+    }
+}
+
+#[test]
+fn confirmation_needs_a_well_formed_request_and_fingerprint() {
+    let id = Id::new_v4();
+    let digest = "a".repeat(64);
+    let token = format!("{id}.{digest}");
+    assert_eq!(DailyReview::request_id_from_proof(&token), Some(id));
+    for invalid in [
+        digest,
+        format!("{id}."),
+        format!("{id}.{}", "f".repeat(65)),
+        format!("{id}.{}", "x".repeat(64)),
+        format!("{token}.1"),
+    ] {
+        assert_eq!(DailyReview::request_id_from_proof(&invalid), None);
     }
 }

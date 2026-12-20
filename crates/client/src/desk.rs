@@ -14,7 +14,7 @@ use mcbtodo_domain::{
 };
 use mcbtodo_platform::WorkspacePaths;
 use mcbtodo_protocol::workspace::{Access, request_as};
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 use std::sync::Arc;
 
 mod access;
@@ -24,7 +24,7 @@ pub use grants::{GrantEdit, ScopeAccess};
 pub use mcbtodo_domain::workspace::access::Right as ScopeRight;
 mod agent;
 pub use agent::AgentApproval;
-#[cfg(target_os = "linux")]
+#[cfg(all(target_os = "linux", feature = "native-agent"))]
 pub use agent::ModelService;
 mod batch;
 mod conversations;
@@ -34,16 +34,13 @@ pub mod environment;
 pub mod journal;
 pub use batch::{place_block, shift_block};
 pub use environment::Environment;
-#[cfg(target_os = "linux")]
+#[cfg(all(target_os = "linux", feature = "host"))]
 mod startup;
-#[cfg(target_os = "linux")]
+#[cfg(all(target_os = "linux", feature = "host"))]
 pub mod workspace;
 
-pub fn is_workspace(root: &Path) -> Result<bool> {
-    mcbtodo_vault::is_workspace(root)
-}
-
-pub use mcbtodo_vault::{BACKUP_MANIFEST, location, workspace::requires_upgrade};
+#[cfg(feature = "host")]
+pub use crate::host::{BACKUP_MANIFEST, is_workspace, location, requires_upgrade};
 
 #[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -79,7 +76,7 @@ use history::{Direction, History};
 
 #[derive(Clone, Debug)]
 pub struct Desk {
-    #[cfg(target_os = "linux")]
+    #[cfg(all(target_os = "linux", feature = "host"))]
     service: Option<Arc<startup::SessionService>>,
     pub scope: Id,
     pub scopes: Vec<Scope>,
@@ -122,6 +119,46 @@ struct LocalSession {
 }
 
 impl Desk {
+    /// Open another window on this projection. Unlike a background worker
+    /// clone, it must never answer, cancel or replay the original window's work.
+    /// Each window polls from its own cursor after the first copy-on-write.
+    pub fn independent_view(&self) -> Self {
+        let mut window = Self {
+            #[cfg(all(target_os = "linux", feature = "host"))]
+            service: self.service.clone(),
+            paths: self.paths.clone(),
+            socket: self.socket.clone(),
+            root: self.root.clone(),
+            access: self.access.clone(),
+            user: self.user.clone(),
+            rights: self.rights.clone(),
+            agent_rules: self.agent_rules,
+            scope: self.scope,
+            scopes: self.scopes.clone(),
+            calendar: self.calendar,
+            zone: self.zone,
+            date: self.date,
+            view: Arc::clone(&self.view),
+            focus: self.focus,
+            plans: self.plans.clone(),
+            plan: None,
+            sessions: Default::default(),
+            history: History::default(),
+            drafting: false,
+            confirm: false,
+            reviewed: None,
+            agent: None,
+            messages: vec![],
+            chats: Chats::default(),
+            stream: Default::default(),
+            turn: Default::default(),
+        };
+        // Polling keeps the new, unsaved tab selected while listing archived
+        // conversations. Opening a window must not write to the archive.
+        window.refresh_chats();
+        window
+    }
+
     pub fn from_view(
         socket: PathBuf,
         root: PathBuf,
@@ -130,7 +167,7 @@ impl Desk {
         view: View,
     ) -> Self {
         Self {
-            #[cfg(target_os = "linux")]
+            #[cfg(all(target_os = "linux", feature = "host"))]
             service: None,
             scope: view.cursor.root,
             scopes: vec![],

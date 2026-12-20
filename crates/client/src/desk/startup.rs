@@ -1,7 +1,9 @@
 //! Start services only for an interactive owner opening the workbench.
 //! Queries, delegated clients and ambiguous write outcomes never start one.
 use super::*;
+use crate::host::{installed, workspace_id};
 use mcbtodo_protocol::ProtocolError;
+use std::path::Path;
 use std::{
     io,
     process::{Child, Command as Process, Stdio},
@@ -10,24 +12,6 @@ use std::{
 };
 
 const UNIT: &str = "mcbtodo-daemon.service";
-
-pub(super) fn installed() -> Result<PathBuf> {
-    runtime_path(
-        &std::env::current_exe()?,
-        std::env::var_os("MCB_RUNTIME_DIR").map(PathBuf::from),
-    )
-}
-
-fn runtime_path(executable: &Path, configured: Option<PathBuf>) -> Result<PathBuf> {
-    let program = if let Some(dir) = configured {
-        ensure!(dir.is_absolute(), "MCB_RUNTIME_DIR 需要指定绝对路径");
-        dir.join("mcbtodo")
-    } else {
-        executable.with_file_name("mcbtodo")
-    };
-    ensure!(program.is_file(), "找不到核心程序 {}", program.display());
-    Ok(program)
-}
 
 #[derive(Debug)]
 pub(super) struct SessionService(Child);
@@ -134,45 +118,6 @@ fn system_start(paths: &WorkspacePaths, root: &Path, core: &Path) -> Result<bool
 }
 
 impl Desk {
-    /// Open another window on this projection. Unlike a background worker
-    /// clone, it must never answer, cancel or replay the original window's work.
-    /// Each window polls from its own cursor after the first copy-on-write.
-    pub fn independent_view(&self) -> Self {
-        let mut window = Self {
-            service: self.service.clone(),
-            paths: self.paths.clone(),
-            socket: self.socket.clone(),
-            root: self.root.clone(),
-            access: self.access.clone(),
-            user: self.user.clone(),
-            rights: self.rights.clone(),
-            agent_rules: self.agent_rules,
-            scope: self.scope,
-            scopes: self.scopes.clone(),
-            calendar: self.calendar,
-            zone: self.zone,
-            date: self.date,
-            view: Arc::clone(&self.view),
-            focus: self.focus,
-            plans: self.plans.clone(),
-            plan: None,
-            sessions: Default::default(),
-            history: History::default(),
-            drafting: false,
-            confirm: false,
-            reviewed: None,
-            agent: None,
-            messages: vec![],
-            chats: Chats::default(),
-            stream: Default::default(),
-            turn: Default::default(),
-        };
-        // Polling keeps the new, unsaved tab selected while listing archived
-        // conversations. Opening a window must not write to the archive.
-        window.refresh_chats();
-        window
-    }
-
     /// Reattach only after an explicit request. Reuse the original cursor,
     /// scope and credential so reconnection never changes the caller or
     /// silently accepts a restored generation. Never replay a write.
@@ -183,7 +128,7 @@ impl Desk {
         }
         let paths = self.paths.as_ref().context("no interactive workspace")?;
         ensure!(
-            mcbtodo_vault::workspace::workspace_id(&self.root)? == self.view.cursor.root,
+            workspace_id(&self.root)? == self.view.cursor.root,
             "工作区已被替换，请重新打开"
         );
         let desk = Self::connect_interactive(
@@ -195,7 +140,10 @@ impl Desk {
             self.calendar,
         )?;
         ensure!(
-            desk.view.cursor.epoch == self.view.cursor.epoch && desk.user_id() == self.user_id(),
+            desk.view.cursor.root == self.view.cursor.root
+                && desk.view.cursor.epoch == self.view.cursor.epoch
+                && desk.user_id() == self.user_id()
+                && desk.scope == self.scope,
             "工作区或用户已变化，请重新打开"
         );
         if desk.service.is_some() {
@@ -321,28 +269,6 @@ mod tests {
         std::fs::remove_file(&unit)?;
         std::os::unix::fs::symlink("/dev/null", &unit)?;
         assert!(check_mask(tmp.path()).is_err());
-        Ok(())
-    }
-
-    #[test]
-    fn runtime_dir_is_authoritative_and_legacy_binaries_are_ignored() -> Result<()> {
-        let dir = tempfile::tempdir()?;
-        let gui = dir.path().join("mcbtodo-gui");
-        for name in ["mcb", "mcbtodo-daemon", "mcbtodo-worker"] {
-            std::fs::write(dir.path().join(name), "")?;
-        }
-        assert!(runtime_path(&gui, None).is_err());
-        let core = dir.path().join("mcbtodo");
-        std::fs::write(&core, "")?;
-        assert_eq!(runtime_path(&gui, None)?, core);
-        assert_eq!(runtime_path(&core, None)?, core);
-        assert!(runtime_path(&gui, Some("relative".into())).is_err());
-        let external = dir.path().join("elsewhere");
-        assert!(runtime_path(&gui, Some(external.clone())).is_err());
-        std::fs::create_dir(&external)?;
-        let explicit = external.join("mcbtodo");
-        std::fs::write(&explicit, "")?;
-        assert_eq!(runtime_path(&gui, Some(external))?, explicit);
         Ok(())
     }
 }

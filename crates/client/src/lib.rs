@@ -1,20 +1,58 @@
-//! Shared workspace access for the mcbtodo clients.
+#![doc = include_str!("../README.md")]
 
+mod changes;
+mod daily;
+mod error;
+mod grants;
+mod outcome;
+mod plans;
+mod session;
+mod view;
+
+pub use changes::{ChangeBatch, ChangePage};
+pub use chrono::{DateTime, NaiveDate as Date, Utc};
+pub use chrono_tz::Tz as TimeZone;
+pub use daily::{DailyAction, DailyReview, PreparedDaily};
+pub use error::ClientError;
+pub use grants::{AccessSnapshot, AccessUser, Grant, GrantOutcome, GrantReview};
+pub use outcome::{Pending, Receipt, SubmitOutcome};
+pub use plans::{PlanOutcome, PlanReview, PlanRow};
+pub use session::{
+    Capabilities, Capability, Client, CommitId, Credentials, Cursor, Endpoint, EpochId, GrantId,
+    Identity, ItemId, PlanId, RequestId, Right, RootId, ScopeId, Session, SessionId, UserId,
+};
+pub use view::{
+    BoardDelta, BoardSnapshot, Item, PlanStatus, PlanSummary, Query, QueryResult, Resolved, Row,
+    Scope, Status,
+};
+
+#[cfg(feature = "native-agent")]
 pub mod agent_discovery;
+#[cfg(feature = "markdown")]
 pub mod calendar_format;
+#[cfg(feature = "markdown")]
 pub mod daemon_client;
-#[cfg(unix)]
+#[cfg(all(unix, feature = "interactive"))]
 pub mod desk;
+#[cfg(all(unix, feature = "host"))]
+pub mod host;
+#[cfg(feature = "interactive")]
 pub mod model;
+#[cfg(feature = "markdown-local")]
 pub mod proposal;
+#[cfg(feature = "markdown-local")]
 pub mod saved_views;
 
+#[cfg(any(feature = "interactive", feature = "markdown"))]
 use chrono::NaiveDate;
+#[cfg(any(feature = "interactive", feature = "markdown"))]
 use mcbtodo_domain::time::parse_date;
+#[cfg(any(feature = "interactive", feature = "markdown"))]
 use mcbtodo_protocol::{TimerState, TimerStatus};
 
 /// Only selected, draft-local edges, oriented from prerequisite to successor.
 /// A fork says nothing about resource availability or external blockers.
+#[cfg(any(feature = "interactive", feature = "markdown"))]
 pub fn creation_graph(plan: &mcbtodo_domain::planning::DayPlan) -> Vec<String> {
     use mcbtodo_domain::{Edit, planning::PlanStatus};
     if plan.status != PlanStatus::Draft || !plan.issues.is_empty() {
@@ -36,10 +74,12 @@ pub fn creation_graph(plan: &mcbtodo_domain::planning::DayPlan) -> Vec<String> {
         .collect()
 }
 
+#[cfg(any(feature = "interactive", feature = "markdown"))]
 pub fn parse_day(value: &str) -> Result<NaiveDate, String> {
     parse_date(value).map_err(|error| error.to_string())
 }
 
+#[cfg(any(feature = "interactive", feature = "markdown"))]
 pub fn timer_label(status: &TimerStatus) -> String {
     let state = match status.state {
         TimerState::Idle => "idle",

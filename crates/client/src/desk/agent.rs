@@ -3,13 +3,13 @@
 mod control;
 pub use control::AgentApproval;
 pub(super) use control::Control;
-#[cfg(target_os = "linux")]
+#[cfg(all(target_os = "linux", feature = "native-agent"))]
 mod codex;
-#[cfg(target_os = "linux")]
+#[cfg(all(target_os = "linux", feature = "native-agent"))]
 mod native;
-#[cfg(target_os = "linux")]
+#[cfg(all(target_os = "linux", feature = "native-agent"))]
 pub use native::ModelService;
-#[cfg(target_os = "linux")]
+#[cfg(all(target_os = "linux", feature = "native-agent"))]
 mod opencode;
 use super::{Desk, FocusEdit, Message, PlanRequest, Tool, split};
 use anyhow::{Context, Result, ensure};
@@ -17,7 +17,7 @@ use serde::Deserialize;
 use serde_json::json;
 use std::{collections::BTreeMap, fmt, path::PathBuf, sync::Arc};
 
-#[cfg(target_os = "linux")]
+#[cfg(all(target_os = "linux", feature = "native-agent"))]
 mod process;
 mod stream;
 #[cfg(test)]
@@ -32,11 +32,11 @@ pub(super) struct Adapter {
     profile: Arc<Profile>,
     // Bind each conversation to the reviewed destination. Editing a default
     // in another window must never redirect a question already being typed.
-    #[cfg(target_os = "linux")]
+    #[cfg(all(target_os = "linux", feature = "native-agent"))]
     picked: Option<Model>,
 }
 
-#[cfg(target_os = "linux")]
+#[cfg(all(target_os = "linux", feature = "native-agent"))]
 #[derive(Clone)]
 enum Model {
     Local {
@@ -49,7 +49,7 @@ enum Model {
 
 impl Adapter {
     fn model(&self) -> Option<(&str, bool)> {
-        #[cfg(target_os = "linux")]
+        #[cfg(all(target_os = "linux", feature = "native-agent"))]
         if let Some(picked) = &self.picked {
             return Some(match picked {
                 Model::Existing(label) => (label, true),
@@ -60,7 +60,7 @@ impl Adapter {
     }
 
     fn endpoint(&self) -> Option<&str> {
-        #[cfg(target_os = "linux")]
+        #[cfg(all(target_os = "linux", feature = "native-agent"))]
         if let Some(picked) = &self.picked {
             return match picked {
                 Model::Local { endpoint, .. } => Some(endpoint),
@@ -151,7 +151,7 @@ impl Desk {
     /// No network, login, provider startup or workspace changes. An open chat
     /// keeps its own model, but cannot use a removed or redirected service.
     pub fn validate_active_service(&self) -> Result<()> {
-        #[cfg(target_os = "linux")]
+        #[cfg(all(target_os = "linux", feature = "native-agent"))]
         if let Some(adapter) = &self.agent {
             self.check_service(adapter)?;
         }
@@ -167,12 +167,15 @@ impl Desk {
             return None;
         }
         let endpoint = adapter.endpoint()?;
-        #[cfg(target_os = "linux")]
+        #[cfg(all(target_os = "linux", feature = "native-agent"))]
         native::validate_endpoint(endpoint).ok()?;
         Some(endpoint)
     }
 
     fn profiles(&self) -> Result<BTreeMap<String, Profile>> {
+        if !cfg!(feature = "native-agent") {
+            return Ok(BTreeMap::new());
+        }
         let paths = self.paths.as_ref().context("请先打开工作区")?;
         let path = paths.config_path().with_file_name(FILE);
         let data = paths
@@ -201,11 +204,11 @@ impl Desk {
                 "{name} 的 timeout_ms 需在 1 至 600000 之间"
             );
         }
-        #[cfg(target_os = "linux")]
+        #[cfg(all(target_os = "linux", feature = "native-agent"))]
         {
             Ok(native::discover(profiles.agents))
         }
-        #[cfg(not(target_os = "linux"))]
+        #[cfg(not(all(target_os = "linux", feature = "native-agent")))]
         {
             Ok(profiles.agents)
         }
@@ -245,18 +248,21 @@ impl Desk {
             let profile = self.profiles()?.remove(name).context(
                 "未找到程序。请安装到 /usr/bin 或在 shell-agents.toml 配置，再重新选择。",
             )?;
-            #[cfg(target_os = "linux")]
+            #[cfg(all(target_os = "linux", feature = "native-agent"))]
             let picked = if matches!(name, "opencode" | "codex") {
                 self.choose_model(name, options, &profile)?
             } else {
                 None
             };
-            #[cfg(not(target_os = "linux"))]
-            ensure!(options.is_empty(), "原生 Agent 目前仅支持 Linux");
+            #[cfg(not(all(target_os = "linux", feature = "native-agent")))]
+            ensure!(
+                options.is_empty(),
+                "原生 Agent 需要在 Linux 上启用 native-agent"
+            );
             self.agent = Some(Adapter {
                 name: name.into(),
                 profile: Arc::new(profile),
-                #[cfg(target_os = "linux")]
+                #[cfg(all(target_os = "linux", feature = "native-agent"))]
                 picked,
             });
             let memory = match self.active_model() {
@@ -318,7 +324,7 @@ impl Desk {
         self.validate_active_service()?;
         let _turn = self.turn.start()?;
         let execute = || -> Result<(Response, Vec<Tool>)> {
-            #[cfg(target_os = "linux")]
+            #[cfg(all(target_os = "linux", feature = "native-agent"))]
             if matches!(name.as_str(), "codex" | "opencode") {
                 return native::run(self, adapter, &payload, focus, policy);
             }
@@ -400,29 +406,29 @@ impl Desk {
     }
 }
 
-#[cfg(not(target_os = "linux"))]
+#[cfg(not(all(target_os = "linux", feature = "native-agent")))]
 impl Profile {
     fn run(&self, _: &[u8], _: impl FnMut(&[u8]) -> Result<()>, _: &Control) -> Result<()> {
-        anyhow::bail!("本机 Agent 输入目前仅支持 Linux")
+        anyhow::bail!("本机 Agent 输入需要在 Linux 上启用 native-agent")
     }
 }
 
-#[cfg(not(target_os = "linux"))]
+#[cfg(not(all(target_os = "linux", feature = "native-agent")))]
 impl Desk {
     pub fn native_program(&self, _: &str) -> Result<()> {
-        anyhow::bail!("原生 Agent 目前仅支持 Linux")
+        anyhow::bail!("原生 Agent 需要在 Linux 上启用 native-agent")
     }
     pub fn existing_model(&self, _: &str) -> Result<String> {
-        anyhow::bail!("原生 Agent 目前仅支持 Linux")
+        anyhow::bail!("原生 Agent 需要在 Linux 上启用 native-agent")
     }
     pub fn existing_models(&self, _: &str) -> Result<Vec<String>> {
-        anyhow::bail!("原生 Agent 目前仅支持 Linux")
+        anyhow::bail!("原生 Agent 需要在 Linux 上启用 native-agent")
     }
     pub fn uses_existing(&self, _: &str) -> bool {
         false
     }
     pub fn available_models(_: &str) -> Result<Vec<String>> {
-        anyhow::bail!("本机 Agent 输入目前仅支持 Linux")
+        anyhow::bail!("本机 Agent 输入需要在 Linux 上启用 native-agent")
     }
     pub fn local_model(&self, _: &str) -> Option<(String, String)> {
         None

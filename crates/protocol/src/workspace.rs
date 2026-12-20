@@ -1,6 +1,7 @@
 //! One root-bound exchange. Only an absent listener permits offline opening.
 //! Apply uses the durable request identity when the client loses its reply.
 mod access;
+mod outcome;
 use crate::{ProtocolError, wire};
 pub use access::{Access, secret};
 use mcbtodo_domain::workspace::access::Caller;
@@ -11,10 +12,12 @@ use mcbtodo_domain::{
         service::{Command, Reply},
     },
 };
+pub use outcome::{ExchangeError, Failure, FailureCode, request_id};
 use serde::{Deserialize, Serialize};
 use std::{
     io::{self, Read, Write},
     path::Path,
+    time::Duration,
 };
 
 // A 64 MiB encoded business request plus root path and transport envelope.
@@ -70,35 +73,59 @@ pub fn read_authorized(
     identity: (Id, Id),
     key: &str,
 ) -> Result<(Caller, Command), ProtocolError> {
-    let call = read_call(reader, root, identity)?;
-    Ok((call.access.authenticate(key, identity)?, call.operation))
-}
-fn read_call(
-    reader: &mut impl Read,
-    root: &Path,
-    identity: (Id, Id),
-) -> Result<Call<Command>, ProtocolError> {
     let call: Call<Command> = wire::read_parts(reader, LIMIT)?;
+    let id = request_id(&call.operation);
     if call.root != root.as_os_str().as_encoded_bytes() {
-        return Err(ProtocolError::Workspace(
-            "daemon is serving a different root".into(),
-        ));
+        return Err(Failure::rejected(
+            FailureCode::RootChanged,
+            id,
+            "daemon is serving a different root",
+        )
+        .into());
     }
     if call.identity.is_some_and(|expected| expected != identity) {
-        return Err(ProtocolError::Workspace(
-            "workspace root or epoch changed. Reconnect explicitly".into(),
-        ));
+        return Err(Failure::rejected(
+            FailureCode::RootChanged,
+            id,
+            "workspace root or epoch changed. Reconnect explicitly",
+        )
+        .into());
     }
-    Ok(call)
+    let caller = call
+        .access
+        .authenticate(key, identity)
+        .map_err(|e| Failure::rejected(FailureCode::Authentication, id, e.to_string()))?;
+    Ok((caller, call.operation))
 }
 
 pub fn write_result(
     writer: &mut impl Write,
-    result: Result<Reply, String>,
+    result: Result<Reply, Failure>,
 ) -> Result<(), ProtocolError> {
-    match wire::write_parts(writer, &result, LIMIT) {
+    write_limited_result(writer, result, LIMIT)
+}
+
+fn write_limited_result(
+    writer: &mut impl Write,
+    result: Result<Reply, Failure>,
+    limit: usize,
+) -> Result<(), ProtocolError> {
+    match wire::write_parts(writer, &result, limit) {
         Err(ProtocolError::FrameSize(_)) => {
-            wire::write(writer, &Err::<Reply, _>("workspace reply exceeds 65 MiB"))
+            // Encoding failed before any response bytes were sent. The owner's
+            // decision may already be durable, even for a no-change receipt.
+            let id = match result {
+                Ok(Reply::Receipt(r)) => Some(r.request_id),
+                Ok(Reply::Review(r)) => Some(r.request_id),
+                Err(f) => f.request_id,
+                _ => None,
+            };
+            let failure = Failure::unknown(
+                FailureCode::ReplyTooLarge,
+                id,
+                "workspace reply exceeds 65 MiB",
+            );
+            wire::write(writer, &Err::<Reply, _>(failure))
         }
         other => other,
     }
@@ -125,7 +152,8 @@ pub fn request_if_running_as(
     access: &Access,
     command: &Command,
 ) -> Result<Option<Reply>, ProtocolError> {
-    exchange(socket, root, None, access, command)
+    exchange(socket, root, None, access, command, Duration::from_secs(60))
+        .map_err(|e| e.legacy(command))
 }
 
 /// Pin an interactive session across reconnects. Sequence changes are allowed,
@@ -137,36 +165,60 @@ pub fn request_as(
     access: &Access,
     command: Command,
 ) -> Result<Reply, ProtocolError> {
+    request_typed(
+        socket,
+        root,
+        base,
+        access,
+        &command,
+        Duration::from_secs(60),
+    )
+    .map_err(|e| e.legacy(&command))
+}
+
+/// Make one bounded exchange. No listener is a transport error. In particular,
+/// a named session must never acquire local ownership after a disconnect.
+pub fn request_typed(
+    socket: &Path,
+    root: &Path,
+    base: Option<&Cursor>,
+    access: &Access,
+    command: &Command,
+    timeout: Duration,
+) -> Result<Reply, ExchangeError> {
     exchange(
         socket,
         root,
         base.map(|c| (c.root, c.epoch)),
         access,
-        &command,
+        command,
+        timeout,
     )?
     .ok_or_else(|| {
-        io::Error::new(io::ErrorKind::NotConnected, "workspace daemon not running").into()
+        ExchangeError::NotSent(
+            io::Error::new(io::ErrorKind::NotConnected, "workspace daemon not running").into(),
+        )
     })
 }
+
 fn exchange(
     socket: &Path,
     root: &Path,
     identity: Option<(Id, Id)>,
     access: &Access,
     command: &Command,
-) -> Result<Option<Reply>, ProtocolError> {
+    timeout: Duration,
+) -> Result<Option<Reply>, ExchangeError> {
     #[cfg(not(target_os = "linux"))]
     {
-        let _ = (socket, root, identity, access, command);
+        let _ = (socket, root, identity, access, command, timeout);
         Ok(None)
     }
     #[cfg(target_os = "linux")]
     {
+        use ExchangeError::{NotSent, Unknown};
         use mcbtodo_platform::local_transport::UnixSocketTransport;
-        use std::{
-            sync::atomic::AtomicBool,
-            time::{Duration, Instant},
-        };
+        use std::{sync::atomic::AtomicBool, time::Instant};
 
         // A long home may exceed sockaddr_un even when the endpoint does
         // not exist. Distinguish that from an unusable live endpoint.
@@ -174,16 +226,17 @@ fn exchange(
         match socket.symlink_metadata() {
             Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(None),
             Ok(meta) if !meta.file_type().is_socket() => {
-                return Err(ProtocolError::Workspace(
+                return Err(NotSent(ProtocolError::Workspace(
                     "expected a local daemon socket".into(),
-                ));
+                )));
             }
-            other => {
-                other?;
-            }
+            Err(e) => return Err(NotSent(e.into())),
+            Ok(_) => {}
         }
         let cancelled = AtomicBool::new(false);
-        let deadline = Instant::now() + Duration::from_secs(60);
+        let deadline = Instant::now()
+            .checked_add(timeout)
+            .ok_or_else(|| NotSent(io::Error::from(io::ErrorKind::InvalidInput).into()))?;
         let mut stream =
             match crate::client::connect(&UnixSocketTransport, socket, deadline, &cancelled) {
                 Err(e)
@@ -194,65 +247,18 @@ fn exchange(
                 {
                     return Ok(None);
                 }
-                other => other?,
+                Err(e) => return Err(NotSent(e.into())),
+                Ok(stream) => stream,
             };
-        let inner = match command {
-            Command::Scoped { operation, .. } => operation.as_ref(),
-            _ => command,
-        };
-        let expected = match inner {
-            Command::Work(req) | Command::Apply(req) | Command::Daily { request: req, .. } => {
-                Some((req.request_id, &req.base))
-            }
-            Command::Manage {
-                request_id, base, ..
-            } => Some((*request_id, base)),
-            _ => None,
-        };
-        let unknown = |e: ProtocolError| match (expected, inner) {
-            (Some((id, _)), _) => ProtocolError::OutcomeUnknown(format!(
-                "{e}. Check receipt {id} or retry the identical request"
-            )),
-            (_, Command::Plan { request, .. })
-                if !matches!(
-                    request,
-                    mcbtodo_domain::planning::PlanRequest::Show { .. }
-                        | mcbtodo_domain::planning::PlanRequest::List
-                        | mcbtodo_domain::planning::PlanRequest::Workbench { .. }
-                ) =>
-            {
-                ProtocolError::OutcomeUnknown(format!(
-                    "{e}. Check plan list and show before retrying"
-                ))
-            }
-            (_, Command::Admin(_) | Command::AdminAt { .. }) => ProtocolError::OutcomeUnknown(
-                format!("{e}. Inspect grants, users or audit before retrying"),
-            ),
-            _ => e,
-        };
-        write_call(&mut stream, root, identity, access.wire(socket)?, command).map_err(
-            |e| match e {
-                ProtocolError::Io(_) => unknown(e),
-                other => other,
-            },
-        )?;
-        let response: Result<Reply, String> =
-            wire::read_parts(&mut stream, LIMIT).map_err(unknown)?;
-        let reply = response.map_err(ProtocolError::Workspace)?;
-        if let Command::Daily { request, .. } = inner
-            && matches!(&reply, Reply::Review(r) if r.request_id == request.request_id && r.base == request.base)
-        {
-            return Ok(Some(reply));
-        }
-        if let Some((id, base)) = expected
-            && !matches!(&reply, Reply::Receipt(r) if r.request_id == id
-                && r.cursor.root == base.root && r.cursor.epoch == base.epoch)
-        {
-            return Err(unknown(ProtocolError::Workspace(
-                "unexpected receipt".into(),
-            )));
-        }
-        Ok(Some(reply))
+        let credentials = access.wire(socket).map_err(NotSent)?;
+        // write_parts encodes the entire body before the first socket
+        // operation. Only the write phase can return a transport I/O error.
+        write_call(&mut stream, root, identity, credentials, command).map_err(|e| match e {
+            ProtocolError::Io(_) => Unknown(e),
+            other => NotSent(other),
+        })?;
+        let response = wire::read_parts(&mut stream, LIMIT).map_err(Unknown)?;
+        outcome::validate(command, identity, response).map(Some)
     }
 }
 
@@ -359,3 +365,6 @@ mod tests {
         ));
     }
 }
+
+#[cfg(all(test, target_os = "linux"))]
+mod typed_tests;

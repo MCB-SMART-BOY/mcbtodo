@@ -22,6 +22,7 @@ chrono.workspace = true
 chrono-tz.workspace = true
 hex.workspace = true
 mcbtodo-domain.workspace = true
+mcbtodo-platform.workspace = true
 mcbtodo-storage-sqlite.workspace = true
 serde.workspace = true
 serde_json.workspace = true
@@ -37,7 +38,6 @@ blake3.workspace = true
 blake3 = { workspace = true, features = ["pure"] }
 
 [target.'cfg(unix)'.dependencies]
-mcbtodo-platform.workspace = true
 rustix = { workspace = true, features = ["fs", "process"] }
 
 [dev-dependencies]

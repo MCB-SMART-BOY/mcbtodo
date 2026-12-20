@@ -10,8 +10,11 @@ use std::{
 use anyhow::{Context, Result, bail};
 use chrono::{DateTime, FixedOffset};
 use chrono_tz::Tz;
+#[cfg(feature = "markdown-local")]
 use mcbtodo_application::ProjectPlan;
+#[cfg(feature = "markdown-local")]
 use mcbtodo_application::work_item_batch::{BatchCommit, Confirmation, Preview, Selection};
+#[cfg(feature = "markdown-local")]
 use mcbtodo_application::work_query::{MAX_RESULT_BYTES, QueryResult};
 use mcbtodo_domain::{
     CalendarItem, DependencyOperation, Id, InboxSummary, OutlineItem, Priority, WorkItem,
@@ -20,9 +23,10 @@ use mcbtodo_domain::{
     time::{DateSpan, DateTimeSpan, Deadline},
 };
 use mcbtodo_platform::WorkspacePaths;
+#[cfg(feature = "markdown-local")]
+use mcbtodo_protocol::ProjectDates;
 use mcbtodo_protocol::{
-    ErrorCode, ProjectDates, ProtocolError, Request, Response, TimerStatus, request,
-    request_cancellable,
+    ErrorCode, ProtocolError, Request, Response, TimerStatus, request, request_cancellable,
     workflow::{WorkflowRequest, WorkflowResponse},
 };
 use mcbtodo_workflow::run::RunSummary;
@@ -200,6 +204,7 @@ pub fn timer(paths: &WorkspacePaths, operation: TimerOperation) -> Result<TimerS
     }
 }
 
+#[cfg(feature = "markdown-local")]
 pub fn query_work_items(
     paths: &WorkspacePaths,
     timezone: Tz,
@@ -298,6 +303,7 @@ fn checked_workflow_run(run_id: Id, response: WorkflowResponse) -> Result<RunSum
     }
 }
 
+#[cfg(feature = "markdown-local")]
 pub fn create_planned_project(
     paths: &WorkspacePaths,
     id: Id,
@@ -559,6 +565,7 @@ pub fn edit_work_item_dependency(
     )
 }
 
+#[cfg(feature = "markdown-local")]
 pub fn preview_work_item_batch(paths: &WorkspacePaths, selection: Selection) -> Result<Preview> {
     let expected: Vec<_> = selection.ids().collect();
     match exchange(
@@ -580,6 +587,7 @@ pub fn preview_work_item_batch(paths: &WorkspacePaths, selection: Selection) -> 
     }
 }
 
+#[cfg(feature = "markdown-local")]
 pub fn commit_work_item_batch(
     paths: &WorkspacePaths,
     approval: Confirmation,

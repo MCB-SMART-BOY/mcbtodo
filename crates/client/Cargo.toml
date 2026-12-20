@@ -6,28 +6,72 @@ edition.workspace = true
 rust-version.workspace = true
 publish.workspace = true
 license.workspace = true
-description = "Workspace client operations shared by the mcbtodo CLI and TUI."
+description = "Typed SDK for a running mcbtodo workspace with optional host and interactive adapters."
 documentation = "https://docs.rs/mcbtodo-client"
 
 [lints]
 workspace = true
 
+[features]
+# The default SDK only connects to an existing workspace service.
+default = []
+host = ["dep:anyhow", "dep:mcbtodo-platform"]
+interactive = [
+    "dep:anyhow", "dep:mcbtodo-platform", "dep:rustix", "dep:serde",
+    "dep:serde_json", "dep:tempfile", "dep:toml",
+]
+native-agent = ["interactive", "dep:rusqlite", "dep:ureq"]
+# IPC access to a Markdown daemon is sufficient for the desktop.
+markdown = ["dep:anyhow", "dep:mcbtodo-platform", "dep:mcbtodo-workflow", "dep:serde_json"]
+# These CLI/TUI operations still require the local Markdown implementation.
+markdown-local = [
+    "markdown", "dep:mcbtodo-application", "dep:mcbtodo-vault",
+    "dep:serde", "dep:tempfile", "dep:toml",
+]
+
 [dependencies]
-anyhow.workspace = true
+anyhow = { workspace = true, optional = true }
 chrono.workspace = true
 chrono-tz.workspace = true
-mcbtodo-application = { workspace = true, default-features = false }
+mcbtodo-application = { workspace = true, default-features = false, optional = true }
 mcbtodo-domain.workspace = true
-mcbtodo-platform.workspace = true
+mcbtodo-platform = { workspace = true, optional = true }
 mcbtodo-protocol.workspace = true
-mcbtodo-vault.workspace = true
-mcbtodo-workflow.workspace = true
+mcbtodo-vault = { workspace = true, optional = true }
+mcbtodo-workflow = { workspace = true, optional = true }
+serde = { workspace = true, optional = true }
+serde_json = { workspace = true, optional = true }
+tempfile = { workspace = true, optional = true }
+thiserror.workspace = true
+toml = { workspace = true, optional = true }
+
+[target.'cfg(target_os = "linux")'.dependencies]
+rustix = { workspace = true, features = ["fs", "process", "event"], optional = true }
+rusqlite = { workspace = true, optional = true }
+ureq = { workspace = true, optional = true }
+
+[dev-dependencies]
+anyhow.workspace = true
 serde.workspace = true
 serde_json.workspace = true
 tempfile.workspace = true
-toml.workspace = true
 
-[target.'cfg(target_os = "linux")'.dependencies]
-rustix = { workspace = true, features = ["fs", "process", "event"] }
-rusqlite.workspace = true
-ureq.workspace = true
+[[test]]
+name = "dependencies"
+required-features = ["markdown"]
+
+[[test]]
+name = "saved_views"
+required-features = ["markdown-local"]
+
+[[test]]
+name = "views_ipc"
+required-features = ["markdown"]
+
+[[test]]
+name = "workflow_ipc"
+required-features = ["markdown"]
+
+[[example]]
+name = "bench_work_query_section18"
+required-features = ["markdown-local"]

@@ -12,6 +12,7 @@ pub mod owner_lock;
 pub mod private_file;
 #[cfg(target_os = "linux")]
 pub mod process;
+pub mod workspace;
 
 use std::{
     env, fs,

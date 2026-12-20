@@ -1,9 +1,7 @@
 //! Prepare exactly the location inspected by the owner. A failed connection
 //! after creation or restore must be retried on the new directory.
-use super::{
-    BACKUP_MANIFEST, Desk, WorkspacePaths, is_workspace, location, requires_upgrade,
-    startup::installed,
-};
+use super::{BACKUP_MANIFEST, Desk, WorkspacePaths, is_workspace, location, requires_upgrade};
+use crate::host::installed;
 use anyhow::{Context as _, Result, bail, ensure};
 use mcbtodo_protocol::ProtocolError;
 use std::{

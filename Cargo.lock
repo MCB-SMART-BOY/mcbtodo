@@ -885,6 +885,7 @@ dependencies = [
  "serde",
  "serde_json",
  "tempfile",
+ "thiserror",
  "toml",
  "ureq",
 ]
@@ -898,7 +899,6 @@ dependencies = [
  "chrono-tz",
  "clap",
  "mcbtodo-application",
- "mcbtodo-client",
  "mcbtodo-domain",
  "mcbtodo-execution",
  "mcbtodo-platform",
@@ -972,6 +972,7 @@ dependencies = [
  "mcbtodo-ports",
  "rustix",
  "serde",
+ "serde_json",
  "tempfile",
  "toml",
  "uuid",

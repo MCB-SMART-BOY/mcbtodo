@@ -5,6 +5,7 @@ use mcbtodo_domain::{
     workspace::access::{Admin, Caller, Right},
 };
 
+mod admission;
 mod plan_proof;
 
 #[test]
@@ -81,7 +82,11 @@ fn reviewed_grants_still_require_the_current_version_and_issuer() -> Result<()> 
     let updated = app.workspace.head().clone();
     assert!(app.handle(give).is_err());
     let revoke = Admin::Revoke { id: g.id };
-    assert!(app.handle(scoped(&base, revoke.clone())).is_err());
+    let stale = app.handle(scoped(&base, revoke.clone())).unwrap_err();
+    assert_eq!(
+        stale.downcast_ref::<FailureCode>(),
+        Some(&FailureCode::Conflict)
+    );
     assert!(
         app.handle_as(named(ticket), scoped(&updated, revoke.clone()))
             .is_err()
@@ -513,33 +518,41 @@ fn daily_confirm_is_bound_to_user_authority_and_exact_inputs() -> Result<()> {
     let (_dir, mut app) = setup(8)?;
     let (u, t) = user(&mut app, "writer")?;
     grant(&mut app, u, &[Right::Read, Right::Write])?;
-    let daily = |app: &Resident, action, confirm| Command::Daily {
-        request: request(app, vec![action]),
+    let daily = |request: &Request, confirm| Command::Daily {
+        request: request.clone(),
         timezone: "UTC".into(),
         preview: false,
         confirm,
     };
     let apply =
-        |app: &mut Resident, action, confirm| app.handle_as(named(t), daily(app, action, confirm));
-    let done = Action::Done { items: vec![B, A] };
-    let Reply::Review(review) = apply(&mut app, done.clone(), None)? else {
+        |app: &mut Resident, req: &Request, confirm| app.handle_as(named(t), daily(req, confirm));
+    let done = request(&app, vec![Action::Done { items: vec![B, A] }]);
+    let Reply::Review(review) = apply(&mut app, &done, None)? else {
         panic!("batch was not reviewed")
     };
-    let err = apply(&mut app, done.clone(), Some(review.proof.clone())).unwrap_err();
+    let err = apply(&mut app, &done, Some(review.proof.clone())).unwrap_err();
     assert!(err.to_string().contains("decide"));
+    assert_eq!(
+        err.downcast_ref::<FailureCode>(),
+        Some(&FailureCode::PermissionDenied)
+    );
     assert_eq!(&review.base, app.workspace.head());
     grant(&mut app, u, &[Right::Read, Right::Decide])?;
-    let Reply::Review(current) = apply(&mut app, done.clone(), Some(review.proof))? else {
+    let fresh = request(&app, done.actions);
+    let Reply::Review(current) = apply(&mut app, &fresh, Some(review.proof))? else {
         panic!("accepted stale proof")
     };
-    let Reply::Receipt(receipt) = apply(&mut app, done, Some(current.proof))? else {
+    let Reply::Receipt(receipt) = apply(&mut app, &fresh, Some(current.proof))? else {
         panic!("missing receipt")
     };
     assert_eq!(receipt.completed, [A, B]);
     let undo = Action::Undo {
         commit: receipt.commit.unwrap(),
     };
-    assert!(app.handle(daily(&app, undo, None)).is_err(), "foreign undo");
+    assert!(
+        app.handle(daily(&request(&app, vec![undo]), None)).is_err(),
+        "foreign undo"
+    );
     Ok(())
 }
 

@@ -145,10 +145,9 @@ impl Subscriber<Titles> {
         head: &Cursor,
         strict: bool,
     ) -> Result<Vec<&'a WorkItem>> {
-        ensure!(
-            (1..=MAX_DONE_TARGETS).contains(&targets.len()),
-            "expected 1 to 1024 targets"
-        );
+        if !(1..=MAX_DONE_TARGETS).contains(&targets.len()) {
+            return Err(FailureCode::InvalidRequest).context("expected 1 to 1024 targets");
+        }
         targets
             .iter()
             .map(|target| {
@@ -156,22 +155,26 @@ impl Subscriber<Titles> {
                     Ok(id) => id,
                     Err(_) => {
                         let index = self.catch_up(state, head)?;
-                        let matches = index.names.get(target).context("unknown title in scope")?;
-                        let mut visible = matches
-                            .iter()
+                        let mut visible = index
+                            .names
+                            .get(target)
+                            .into_iter()
+                            .flatten()
                             .filter(|&&id| state.visible(scope, id, strict));
-                        let found = *visible.next().context("unknown title in scope")?;
-                        ensure!(
-                            visible.next().is_none(),
-                            "ambiguous title in scope, use the work UUID"
-                        );
+                        let found = *visible
+                            .next()
+                            .context(FailureCode::InvalidRequest)
+                            .context("unknown title in scope")?;
+                        if visible.next().is_some() {
+                            return Err(FailureCode::InvalidRequest)
+                                .context("ambiguous title in scope, use the work UUID");
+                        }
                         found
                     }
                 };
-                ensure!(
-                    state.visible(scope, id, strict),
-                    "unknown work item in scope"
-                );
+                if !state.visible(scope, id, strict) {
+                    return Err(FailureCode::InvalidRequest).context("unknown work item in scope");
+                }
                 state.item(id).context("unknown work item")
             })
             .collect()

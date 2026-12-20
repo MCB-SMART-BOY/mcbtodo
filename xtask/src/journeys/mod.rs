@@ -7,6 +7,7 @@ mod mcp;
 pub(crate) mod native;
 mod plan;
 mod resident;
+mod sdk;
 mod session;
 pub(crate) mod shell;
 mod tui;
@@ -16,6 +17,7 @@ pub(crate) use daily::daily;
 pub(crate) use gui::{connect, gui};
 pub(crate) use mcp::{mcp, mcp_board};
 pub(crate) use resident::{resident, resident_cli};
+pub(crate) use sdk::sdk;
 pub(crate) use tui::{first_tui, tui};
 
 use std::{

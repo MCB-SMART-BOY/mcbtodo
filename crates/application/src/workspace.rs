@@ -248,7 +248,9 @@ impl Resident {
     fn dispatch(&mut self, scope: Option<Id>, command: Command) -> Result<Reply> {
         Ok(match command {
             Command::Admin(cmd) => self.admin(cmd)?,
-            Command::Whoami | Command::AdminAt { .. } => unreachable!("already handled"),
+            Command::Capabilities | Command::Whoami | Command::AdminAt { .. } => {
+                unreachable!("already handled")
+            }
             Command::Environment { timezone, date } => {
                 let id = scope.unwrap_or(self.workspace.head().root);
                 Reply::Environment(Box::new(self.environment(id, timezone.parse()?, date)?))
@@ -357,7 +359,16 @@ impl Resident {
                 timezone,
                 preview,
                 confirm,
-            } => self.daily(scope, request, timezone.parse()?, preview, confirm)?,
+            } => self.daily(
+                scope,
+                request,
+                timezone
+                    .parse()
+                    .map_err(|_| FailureCode::InvalidRequest)
+                    .context("invalid timezone")?,
+                preview,
+                confirm,
+            )?,
             Command::Apply(req) => {
                 ensure!(
                     !req.actions.iter().any(|a| matches!(
@@ -391,6 +402,14 @@ impl Resident {
             Command::Receipt { request_id } => Reply::Receipt(
                 self.workspace
                     .receipt(request_id)?
+                    .filter(|r| {
+                        !self.restricted()
+                            || r.actor
+                                .as_ref()
+                                .zip(self.actor.as_ref())
+                                .is_some_and(|(old, current)| old.same_session(current))
+                    })
+                    .context(FailureCode::ReceiptUnavailable)
                     .context("request has no local receipt")?,
             ),
             Command::Resource { id } => Reply::Resource {
@@ -486,7 +505,10 @@ impl Resident {
                 }
                 _ => false,
             };
-            ensure!(allowed, "operation or target outside scope")
+            if !allowed {
+                return Err(FailureCode::PermissionDenied)
+                    .context("operation or target outside scope");
+            }
         }
         Ok(())
     }

@@ -151,6 +151,12 @@ struct JsonReceipt<'a, T> {
     receipt: &'a T,
 }
 
+fn confirmation(value: &str) -> Result<String, &'static str> {
+    mcbtodo_domain::workspace::service::DailyReview::request_id_from_proof(value)
+        .map(|_| value.to_owned())
+        .ok_or("expected a daily review proof from --preview")
+}
+
 fn revision(value: &str) -> Result<String, &'static str> {
     if value.len() == 64 && value.bytes().all(|b| b.is_ascii_hexdigit()) {
         Ok(value.to_owned())

@@ -96,11 +96,13 @@ impl Resident {
         let actions = request.actions.as_slice();
         // A delivery retry after an accepted change must still find its
         // original receipt, including a creation that has since been withdrawn.
+        if (request.base.root, request.base.epoch) != (head.root, head.epoch) {
+            return Err(FailureCode::RootChanged).context("foreign workspace or epoch");
+        }
         if &request.base != head {
-            ensure!(
-                !preview_only && self.workspace.receipt(request.request_id)?.is_some(),
-                "stale workspace cursor"
-            );
+            if preview_only || self.workspace.receipt(request.request_id)?.is_none() {
+                return Err(FailureCode::Conflict).context("stale workspace cursor");
+            }
             return self.submit(&request).map(Reply::Receipt);
         }
         if scoped {
@@ -140,7 +142,10 @@ impl Resident {
                 | Action::Done { .. }
                 | Action::Reopen { .. },
             ] => None,
-            _ => bail!("use a shared plan for multiple edits"),
+            _ => {
+                return Err(FailureCode::InvalidRequest)
+                    .context("use a shared plan for multiple edits");
+            }
         };
         let state = self.workspace.current()?;
         let mut changes = vec![];
@@ -194,7 +199,9 @@ impl Resident {
             _ => false,
         };
         if preview_only || confirm.is_some() || batch || !collisions.is_empty() {
-            let preview = state.plan(&request, &BTreeMap::new(), undo.as_ref(), 0)?;
+            let preview = state
+                .plan(&request, &BTreeMap::new(), undo.as_ref(), 0)
+                .map_err(|e| anyhow::Error::new(FailureCode::InvalidRequest).context(e))?;
             if changes.is_empty() {
                 for change in preview.changes() {
                     use mcbtodo_domain::workspace::Change;
@@ -233,7 +240,8 @@ impl Resident {
                     w.title, w.id, event.before_status, event.status
                 ));
             }
-            let proof = hex::encode(Sha256::digest(serde_json::to_vec(&(
+            let digest = hex::encode(Sha256::digest(serde_json::to_vec(&(
+                request.request_id,
                 head,
                 scope,
                 &self.actor,
@@ -242,6 +250,7 @@ impl Resident {
                 &changes,
                 &collisions,
             ))?));
+            let proof = format!("{}.{digest}", request.request_id);
             if preview_only || confirm.as_deref() != Some(&proof) {
                 return Ok(Reply::Review(Box::new(DailyReview {
                     request_id: request.request_id,
@@ -257,12 +266,14 @@ impl Resident {
                 && (batch || !collisions.is_empty())
             {
                 use mcbtodo_domain::workspace::access::Right;
-                ensure!(
-                    state
-                        .available_grants(actor.user, scope)
-                        .any(|g| g.rights.contains(&Right::Decide)),
-                    "permission denied: confirming a batch or time conflict requires decide in scope {scope}. Ask a User with decide to review the change"
-                );
+                if !state
+                    .available_grants(actor.user, scope)
+                    .any(|g| g.rights.contains(&Right::Decide))
+                {
+                    return Err(FailureCode::PermissionDenied).with_context(|| format!(
+                        "permission denied: confirming a batch or time conflict requires decide in scope {scope}. Ask a User with decide to review the change"
+                    ));
+                }
             }
         }
         self.submit(&request).map(Reply::Receipt)
@@ -298,9 +309,9 @@ impl Resident {
         let state = self.workspace.current()?;
         let record = state
             .proposal(id)
-            .filter(|p| p.scope == scope)
+            .filter(|p| p.scope == scope && self.can_view_plan(state, p))
+            .context(FailureCode::InvalidRequest)
             .context("unknown plan in scope")?;
-        ensure!(self.can_view_plan(state, record), "unknown plan in scope");
         for row in &record.plan.rows {
             if record.plan.status != PlanStatus::Draft && !row.selected {
                 continue;
@@ -356,12 +367,12 @@ impl Resident {
             PlanRequest::Workbench { .. } => bail!("use the workspace board"),
             PlanRequest::Show { id } => self.inspect(scope, id)?.1.plan,
             PlanRequest::Draft { source, edits } => {
-                ensure!(
-                    !source.trim().is_empty()
-                        && source.len() <= 128
-                        && !source.chars().any(char::is_control),
-                    "invalid plan source"
-                );
+                if source.trim().is_empty()
+                    || source.len() > 128
+                    || source.chars().any(char::is_control)
+                {
+                    return Err(FailureCode::InvalidRequest).context("invalid plan source");
+                }
                 self.draft(
                     scope,
                     zone,
@@ -378,19 +389,17 @@ impl Resident {
             }
             PlanRequest::Revise { id, proof, rows } => {
                 let (record, preview) = self.inspect(scope, id)?;
-                ensure!(
-                    record.plan.status == PlanStatus::Draft,
-                    "only drafts can be revised"
-                );
-                ensure!(
-                    record.timezone == zone.name(),
-                    "revise this plan in {}",
-                    record.timezone
-                );
-                ensure!(
-                    preview.plan.proof == proof,
-                    "stale plan proof. Review the new differences"
-                );
+                if record.plan.status != PlanStatus::Draft {
+                    return Err(FailureCode::Conflict).context("only drafts can be revised");
+                }
+                if record.timezone != zone.name() {
+                    return Err(FailureCode::InvalidRequest)
+                        .with_context(|| format!("revise this plan in {}", record.timezone));
+                }
+                if preview.plan.proof != proof {
+                    return Err(FailureCode::Conflict)
+                        .context("stale plan proof. Review the new differences");
+                }
                 let source = record.plan.source.clone();
                 self.draft(scope, zone, id, source, rows)?
             }
@@ -433,14 +442,13 @@ impl Resident {
         source: String,
         choices: Vec<PlanChoice>,
     ) -> Result<DayPlan> {
-        ensure!(
-            (1..=MAX_PLAN_ROWS).contains(&choices.len()),
-            "expected 1 to {MAX_PLAN_ROWS} edits"
-        );
-        ensure!(
-            serde_json::to_vec(&choices)?.len() <= 65536,
-            "plan exceeds 64 KiB"
-        );
+        if !(1..=MAX_PLAN_ROWS).contains(&choices.len()) {
+            return Err(FailureCode::InvalidRequest)
+                .with_context(|| format!("expected 1 to {MAX_PLAN_ROWS} edits"));
+        }
+        if serde_json::to_vec(&choices)?.len() > 65536 {
+            return Err(FailureCode::InvalidRequest).context("plan exceeds 64 KiB");
+        }
         let state = self.workspace.current()?;
         let head = self.workspace.head();
         let strict = self.restricted();
@@ -493,10 +501,10 @@ impl Resident {
                     .unwrap_or_else(Id::new_v4)
             } else {
                 let (key, rev) = target(&mut edit)?;
-                ensure!(
-                    rev.take().is_none_or(|v| v == head.digest),
-                    "stale expected_revision. Refresh workspace"
-                );
+                if rev.take().is_some_and(|v| v != head.digest) {
+                    return Err(FailureCode::Conflict)
+                        .context("stale expected_revision. Refresh workspace");
+                }
                 let id = resolve(key)?;
                 if let Edit::Dependency { prerequisite, .. } = &mut edit {
                     resolve(prerequisite)?;
@@ -541,29 +549,26 @@ impl Resident {
         if record.plan.status == status && record.approved.as_deref() == Some(&proof) {
             return Ok(preview.plan);
         }
-        ensure!(
-            matches!(
-                (record.plan.status, status),
-                (PlanStatus::Draft, PlanStatus::Applied)
-                    | (PlanStatus::Applied, PlanStatus::Undone)
-            ),
-            "plan already decided"
-        );
+        if !matches!(
+            (record.plan.status, status),
+            (PlanStatus::Draft, PlanStatus::Applied) | (PlanStatus::Applied, PlanStatus::Undone)
+        ) {
+            return Err(FailureCode::Conflict).context("plan already decided");
+        }
         let Preview {
             mut plan,
             actions,
             inverse,
         } = preview;
         let mut record = record.clone();
-        ensure!(
-            plan.proof == proof,
-            "stale plan proof. Review the new differences"
-        );
-        ensure!(
-            plan.issues.is_empty(),
-            "cannot decide plan: {}",
-            plan.issues.join(", ")
-        );
+        if plan.proof != proof {
+            return Err(FailureCode::Conflict)
+                .context("stale plan proof. Review the new differences");
+        }
+        if !plan.issues.is_empty() {
+            return Err(FailureCode::Conflict)
+                .with_context(|| format!("cannot decide plan: {}", plan.issues.join(", ")));
+        }
         plan.proof.clear();
         plan.conflicts.clear();
         plan.status = status;

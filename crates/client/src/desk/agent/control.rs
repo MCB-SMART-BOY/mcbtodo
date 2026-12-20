@@ -43,7 +43,7 @@ impl Control {
         );
         Ok(())
     }
-    #[cfg(target_os = "linux")]
+    #[cfg(all(target_os = "linux", feature = "native-agent"))]
     pub(super) fn ask(&self, name: &str, detail: &str) -> Result<()> {
         use std::sync::atomic::{AtomicU64, Ordering};
         static NEXT: AtomicU64 = AtomicU64::new(1);
@@ -59,7 +59,7 @@ impl Control {
         });
         Ok(())
     }
-    #[cfg(target_os = "linux")]
+    #[cfg(all(target_os = "linux", feature = "native-agent"))]
     pub(super) fn decision(&self) -> Option<bool> {
         self.0.lock().expect("turn").answer.take()
     }
@@ -113,7 +113,7 @@ impl Desk {
 }
 
 #[test]
-#[cfg(target_os = "linux")]
+#[cfg(all(target_os = "linux", feature = "native-agent"))]
 fn replies_are_single_use_and_never_cross_turns() -> Result<()> {
     let control = Control::default();
     let turn = control.start()?;

@@ -114,6 +114,13 @@ pub struct Attribution {
     pub grant: Option<Id>,
     pub input: String,
 }
+impl Attribution {
+    /// A current grant can replace an earlier one and input labels describe
+    /// channels. Neither permits changing the subject of a durable request.
+    pub fn same_session(&self, other: &Self) -> bool {
+        self.user == other.user && self.scope == other.scope && self.session == other.session
+    }
+}
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)]
 pub struct Identity {
     pub cursor: Cursor,

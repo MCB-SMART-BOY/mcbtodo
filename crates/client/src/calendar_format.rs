@@ -1,5 +1,5 @@
 use chrono_tz::Tz;
-use mcbtodo_application::CalendarItem;
+use mcbtodo_domain::CalendarItem;
 use mcbtodo_domain::{Occurrence, time::Span};
 
 pub fn item_label(entry: &CalendarItem, timezone: Tz) -> String {
@@ -41,7 +41,7 @@ mod tests {
     };
 
     use super::item_label;
-    use mcbtodo_application::CalendarItem;
+    use mcbtodo_domain::CalendarItem;
 
     fn item(occurrence: Occurrence, busy: bool) -> CalendarItem {
         CalendarItem {

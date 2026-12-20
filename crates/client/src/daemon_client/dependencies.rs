@@ -3,6 +3,7 @@ use anyhow::{Result, bail, ensure};
 use mcbtodo_domain::{DailyQuery, DailyResult, Id, WorkSummary, WorkUnitStatus};
 use mcbtodo_platform::WorkspacePaths;
 use mcbtodo_protocol::{Request, Response};
+#[cfg(feature = "markdown-local")]
 use mcbtodo_vault::Vault;
 
 /// Resolve a typed selector once before presenting a confirmation.
@@ -89,6 +90,7 @@ pub struct DependencyDetails {
 }
 
 impl DependencyDetails {
+    #[cfg(feature = "markdown-local")]
     pub fn local(vault: &Vault, id: Id) -> Result<Self> {
         let graph = vault.task_graph();
         let Some(incoming) = graph.prerequisites(id) else {

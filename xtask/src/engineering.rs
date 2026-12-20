@@ -160,6 +160,7 @@ pub(crate) fn verify(root: &Path, profile: Profile) -> Result<()> {
             .current_dir(root)
             .args(EXAMPLE))?;
         crate::journeys::resident(&bin)?;
+        crate::journeys::sdk(root, &bin)?;
         if matches!(profile, Profile::Ci) {
             let minimal = target(root)?.join("minimal");
             run(cargo(root)

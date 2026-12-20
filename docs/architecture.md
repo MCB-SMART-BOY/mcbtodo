@@ -6,6 +6,8 @@
 
 ## 一个核心程序，多个进程
 
+P2 引入[按需选择能力的 Rust SDK](client-sdk.md)。默认客户端使用共享 IPC v3 连接现有服务，Worker 私有协议保持 v2。工作区服务与客户端需一起切换。原有桌面和终端暂时通过可选的交互适配层运行。
+
 开发树只构建一个非图形产品程序 [mcbtodo](../apps/mcbtodo/src/main.rs)。Linux 上 `mcbtodo serve` 运行[工作区服务](../apps/mcbtodo-daemon/src/lib.rs)，`mcbtodo service install` 安装用户单元。`mcbtodo mcp serve` 继续使用独立的标准输入输出协议。单根、Markdown 和一次性离线命令仍按原有规则选定根与写入者。GUI 使用独立的 `mcbtodo-gui`，没有把图形依赖链接进核心。
 
 Markdown 工作流每次尝试都由服务重新执行自身，子进程使用私有管道和独立进程组。执行前交换 Prepare、Ready 和 Start。服务核对自身镜像，安装被替换时拒绝用其他版本派发。升级应先等待在途工作收尾并重启服务。只有需要 Codex 中继的路径把已校验的核心挂载到隔离环境。中继在普通参数解析之前进入，避免把日志写到私有模型流。角色参数只做分派，隔离仍由实际挂载、描述符、进程和授权检查实现。

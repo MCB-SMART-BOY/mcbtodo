@@ -33,10 +33,8 @@ fn output_is_data_and_cannot_supply_authority_or_choose_targets() {
     assert!(Response::decode(b"{\"message\":\"\xff\"}", true).is_err());
 }
 
-#[test]
-fn local_only_until_explicit_selection_and_profile_changes_invalidate_dispatch() -> Result<()> {
-    use std::os::unix::fs::{DirBuilderExt, symlink};
-    let home = tempfile::tempdir()?;
+fn configured_desk(home: &tempfile::TempDir) -> Result<(Desk, PathBuf)> {
+    use std::os::unix::fs::DirBuilderExt;
     let paths = WorkspacePaths::from_home(home.path().to_owned());
     let config = paths.config_path().with_file_name(FILE);
     fs::DirBuilder::new()
@@ -61,6 +59,29 @@ fn local_only_until_explicit_selection_and_profile_changes_invalidate_dispatch()
         },
     );
     desk.paths = Some(paths);
+    Ok((desk, config))
+}
+
+#[cfg(not(feature = "native-agent"))]
+#[test]
+fn interactive_alone_never_selects_an_installed_adapter() -> Result<()> {
+    let home = tempfile::tempdir()?;
+    let (mut desk, config) = configured_desk(&home)?;
+    fs::write(config, "[agents.helper]\nprogram='/usr/bin/cat'")?;
+    assert!(desk.profiles()?.is_empty());
+    assert_eq!(desk.agent_choices(), ["local"]);
+    assert!(desk.send("/agent helper").is_err());
+    assert_eq!(desk.agent_name(), "local");
+    assert!(desk.send("/ask hello").is_err());
+    Ok(())
+}
+
+#[cfg(feature = "native-agent")]
+#[test]
+fn local_only_until_explicit_selection_and_profile_changes_invalidate_dispatch() -> Result<()> {
+    use std::os::unix::fs::symlink;
+    let home = tempfile::tempdir()?;
+    let (mut desk, config) = configured_desk(&home)?;
     desk.send("never pass this to any agent")?;
     assert!(desk.send("/ask hello").is_err());
     desk.send("/agent")?;
@@ -72,7 +93,7 @@ fn local_only_until_explicit_selection_and_profile_changes_invalidate_dispatch()
     desk.send("/agent helper")?;
     assert_eq!(desk.agent_name(), "helper");
     assert!(!desk.confirm);
-    #[cfg(target_os = "linux")]
+    #[cfg(all(target_os = "linux", feature = "native-agent"))]
     {
         let _turn = desk.turn.start()?;
         assert!(desk.select_agent("local").is_err());
@@ -105,7 +126,7 @@ fn local_only_until_explicit_selection_and_profile_changes_invalidate_dispatch()
     Ok(())
 }
 
-#[cfg(target_os = "linux")]
+#[cfg(all(target_os = "linux", feature = "native-agent"))]
 #[test]
 fn process_bounds_cover_both_output_and_waiting_for_exit() -> Result<()> {
     use std::{io::Write, time::Duration};

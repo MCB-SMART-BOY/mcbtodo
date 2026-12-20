@@ -661,6 +661,7 @@ mod tests {
         Ok(())
     }
 
+    #[cfg(feature = "native-agent")]
     #[test]
     fn last_model_is_a_per_chat_hint_and_never_reconnects_on_restart() -> Result<()> {
         let home = tempfile::tempdir()?;

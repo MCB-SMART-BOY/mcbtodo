@@ -102,7 +102,7 @@ pub(crate) enum Command {
         #[arg(long,requires="revision",conflicts_with="preview",value_parser=revision)]
         proof: Option<String>,
         /// Confirm the exact SQLite review shown by --preview.
-        #[arg(long, conflicts_with_all=["preview","proof"], value_name="SHA256",value_parser=revision)]
+        #[arg(long, conflicts_with_all=["preview","proof"], value_name="PROOF",value_parser=super::confirmation)]
         confirm: Option<String>,
         #[command(flatten)]
         format: Format,
@@ -192,7 +192,7 @@ pub(crate) struct Block {
     #[arg(long)]
     pub(super) preview: bool,
     /// Confirm the exact SQLite review shown by --preview.
-    #[arg(long, conflicts_with="preview", value_name="SHA256",value_parser=revision)]
+    #[arg(long, conflicts_with="preview", value_name="PROOF",value_parser=super::confirmation)]
     pub(super) confirm: Option<String>,
     #[command(flatten)]
     pub(super) format: Format,

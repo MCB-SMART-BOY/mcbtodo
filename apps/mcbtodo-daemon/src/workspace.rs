@@ -9,7 +9,7 @@ use mcbtodo_platform::{WorkspacePaths, local_transport::UnixSocketConnection};
 use mcbtodo_ports::transport::{LocalConnection, LocalPeer};
 use mcbtodo_protocol::{
     ProtocolError,
-    workspace::{read_authorized, secret, write_result},
+    workspace::{Failure, FailureCode, read_authorized, request_id, secret, write_result},
 };
 use rustix::net::{Shutdown, shutdown};
 use std::{
@@ -62,6 +62,7 @@ pub fn run(paths: &WorkspacePaths, root: &Path, attached: bool) -> Result<()> {
             })?;
     }
     let dispatch = |caller, command| -> Result<_> {
+        let id = request_id(&command);
         // A lost owner's response must close the connection, never send a
         // false rejection. No replacement owner is started in this process.
         let (reply, uncertain) = owner
@@ -73,22 +74,29 @@ pub fn run(paths: &WorkspacePaths, root: &Path, attached: bool) -> Result<()> {
                 Ok((reply, resident.uncertain()))
             })?
             .wait()??;
-        decision(reply, uncertain)
+        decision(reply, uncertain, id)
     };
     let run = serve_clients(listener, &root, identity, &key, &cancel, dispatch);
     owner.shutdown()?;
     run
 }
 
-// An inner error is a known rejection. An outer error stops all clients
-// without producing a rejection frame or trying the command a second time.
-fn decision(reply: Result<Reply>, uncertain: bool) -> Result<Result<Reply, String>> {
+// A failed owner stops all clients without returning a rejection frame.
+// Only typed business checks are evidence of a definitive rejection.
+fn decision(
+    reply: Result<Reply>,
+    uncertain: bool,
+    id: Option<mcbtodo_domain::Id>,
+) -> Result<Result<Reply, Failure>> {
     if uncertain {
         return Err(reply
             .err()
             .unwrap_or_else(|| anyhow::anyhow!("unknown commit outcome")));
     }
-    Ok(reply.map_err(|e| format!("{e:#}")))
+    Ok(reply.map_err(|e| match e.downcast_ref::<FailureCode>() {
+        Some(&code) => Failure::rejected(code, id, e.to_string()),
+        None => Failure::unknown(FailureCode::Unavailable, id, format!("{e:#}")),
+    }))
 }
 
 fn serve_clients(
@@ -97,7 +105,7 @@ fn serve_clients(
     identity: (mcbtodo_domain::Id, mcbtodo_domain::Id),
     key: &str,
     cancel: &AtomicBool,
-    dispatch: impl Fn(Caller, Command) -> Result<Result<Reply, String>> + Sync,
+    dispatch: impl Fn(Caller, Command) -> Result<Result<Reply, Failure>> + Sync,
 ) -> Result<()> {
     thread::scope(|scope| -> Result<()> {
         let _startup = Stop(listener, cancel);
@@ -149,7 +157,7 @@ fn exchange(
     root: &Path,
     identity: (mcbtodo_domain::Id, mcbtodo_domain::Id),
     key: &str,
-    dispatch: &impl Fn(Caller, Command) -> Result<Result<Reply, String>>,
+    dispatch: &impl Fn(Caller, Command) -> Result<Result<Reply, Failure>>,
     cancel: &AtomicBool,
 ) -> Result<()> {
     let Ok(mut stream) =
@@ -163,7 +171,7 @@ fn exchange(
     let result = match read_authorized(&mut stream, root, identity, key) {
         Ok((caller, command)) => dispatch(caller, command)?,
         Err(ProtocolError::Io(_)) => return Ok(()),
-        Err(error) => Err(error.to_string()),
+        Err(error) => Err(Failure::admission(error)),
     };
     stream.set_deadline(Instant::now() + TRANSFER);
     if let Err(e) = write_result(&mut stream, result) {
@@ -216,7 +224,7 @@ fn uncertain_write_closes_the_whole_service_and_returns_no_rejection_frame() -> 
                 // Exercise the ambiguous side of a real durable decision, after
                 // SQLite accepts it but before sending any acknowledgment.
                 let reply = owner.execute(move |r| r.handle(command))?;
-                decision(reply, true)
+                decision(reply, true, Some(request_id))
             },
         );
         assert!(
