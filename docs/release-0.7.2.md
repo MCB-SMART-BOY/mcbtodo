@@ -2,6 +2,18 @@
 
 **从 0.7.0 或 0.7.1 升级无需转换工作区。** 日常命令、投影 v1、工作区 IPC v3、Worker 协议 v2 和 SQLite 格式保持兼容。[核心发行页](https://github.com/MCB-SMART-BOY/mcbtodo/releases/tag/v0.7.2)提供 Linux 核心程序、两种架构的 Windows 和 macOS 离线终端、源码及这一版的 SDK。
 
+## 版本配对
+
+在 Linux ARM64 的隔离工作区中，分别让独立 SDK 示例连接以下服务，检查双窗口修改和回执恢复。
+
+| SDK | 核心 | 结果 |
+| --- | --- | --- |
+| 0.7.2 | 0.7.2 | 示例通过 |
+| 0.8.0 | 0.7.1 | 示例通过 |
+| 0.8.0 | 0.7.2 | 连接阶段返回 `Incompatible`，没有提交写入 |
+
+**使用 [SDK 0.8.0](https://crates.io/crates/mcbtodo-client/0.8.0) 的客户端请保留 [核心 0.7.1](https://github.com/MCB-SMART-BOY/mcbtodo/releases/tag/v0.7.1)。** 该 SDK 除了检查 IPC v3，还要求核心构建版本精确匹配。若客户端仍要求 0.7.1，请先保留原服务。工作区格式兼容和客户端版本要求需要分别核对。
+
 ## 升级核心或 SDK
 
 1. 先停止写入，退出客户端与旧服务，备份工作区、服务单元、配置和程序。沿用原安装方式。使用 Cargo 时运行 `cargo install --locked --version '=0.7.2' mcbtodo`。核对[服务路径](../deploy/systemd/README.md)、`mcbtodo --version` 和 `mcbtodo doctor`，再启动服务。

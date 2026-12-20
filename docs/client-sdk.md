@@ -4,6 +4,8 @@
 
 本页对应 [0.7.2](release-0.7.2.md)。**核心、桌面和 SDK 必须使用共享 IPC v3。** 0.6.0 使用 IPC v2。切换发行包后请核实服务进程也已更新。Worker 的私有协议仍为 v2，持久化格式未变。
 
+**客户端使用 SDK 0.8.0 时请继续搭配核心 0.7.1。** 该版本会核对完整的核心版本号。见[版本配对](release-0.7.2.md#版本配对)。
+
 新应用可直接引用 [crates.io 上的 SDK](https://crates.io/crates/mcbtodo-client/0.7.2)。在项目的 `Cargo.toml` 中添加依赖，随应用保留 `Cargo.lock`。
 
 ```toml
