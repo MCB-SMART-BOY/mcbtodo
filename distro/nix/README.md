@@ -1,24 +1,15 @@
-# 在本地验证 Nix 配方
+# 验证 Nix 终端包
 
-[共享表达式](package.nix)使用仓库的 `Cargo.lock`，构建 `mcbtodo` ，安装 systemd 用户单元与许可。服务启动命令为 `$out/bin/mcbtodo serve`。输入过滤掉示例和个人 Vault。目标为 `x86_64-linux`、`aarch64-linux`。运行脚本工作流还需要宿主支持 Bubblewrap 和所选解释器。
+[共享配方](package.nix)面向 `x86_64-linux` 和 `aarch64-linux`，在目标架构原生构建。包内有一份 `$out/bin/mcbtodo`、systemd 用户单元、许可和沙箱依赖清单。服务启动命令为 `$out/bin/mcbtodo serve`。配方从工作区读取版本、Rust 要求和 Cargo 锁文件，使用同一份 nixpkgs 的稳定 Rust 工具链、pkg-config 和 SQLite。缺少所需 Rust 版本时请更新 nixpkgs。
 
-[NUR](nur/default.nix) 与 [nixpkgs](nixpkgs/default.nix) 是本地入口，默认从根 Cargo 清单读取版本。以下示例在源码根目录运行，需要已配置的 `<nixpkgs>`。求值只验证元数据，能否安装还要实际完成构建。
+[NUR](nur/default.nix) 与 [nixpkgs](nixpkgs/default.nix) 是本地入口。使用与配方同一次检出的源码，切换前退出旧服务并保留用户自定义单元。安装后核对 `systemctl --user show mcbtodo-daemon.service -p FragmentPath -p ExecStart`，确认生效配置使用本次输出。
 
-配方应与源码来自同一次检出。0.5.0 标签内的服务文件假定程序安装在 `/usr/bin`，自 0.6.0 起配方会在安装时写入该次构建的 Nix store 路径。切换前停掉旧服务，确认用户目录中的自定义单元和覆盖配置，更新后核对 `systemctl --user show mcbtodo-daemon.service -p FragmentPath -p ExecStart`。
+## Workflow 的隔离要求
 
-配方读取工作区的 `rust-version`，默认工具链满足要求时直接使用，否则从同一份 nixpkgs 选择对应的稳定版。若该版本也不可用，请更新 nixpkgs。Nix 的 Cargo 构建钩子会选用系统 SQLite，配方显式提供 pkg-config 和 SQLite。
-
-使用 [nixpkgs 1e69be9](https://github.com/NixOS/nixpkgs/tree/1e69be93f90631933f1b6cb823bc985c152d2575) 的 Rust 1.100.0 和 SQLite 3.54.1 验证 0.5.0。AArch64 Linux 上两个本地入口使用同一构建结果，已验证日常工作、Scope 授权、跨日恢复、MCP 和 TUI。已用 `systemd-analyze --user verify` 检查修正后的单元，按其中的 `ExecStart` 运行守护进程，核对完成工作后下游解锁，重启后状态保留且提交没有重复。x86_64 Linux 只验证了求值和实例化。当前配方不含桌面程序，也未提交到 NUR 或 nixpkgs 上游。
-
-0.6.0 使用同一份 nixpkgs 在 `aarch64-linux` 和 `x86_64-linux` 上完成求值与构建计划实例化，均生成 `mcbtodo-0.6.0.drv`。当时未执行 Nix 构建或向上游提交。
-
-0.7.0 配方在能运行目标程序的构建机上检查 `mcbtodo --version`，验证服务单元使用本次输出目录，运行 `serve --help` 和 `service install --help`。旧的独立服务程序和 Worker 不得出现在 `$out/bin`。
-
-### 0.7.0 候选验证范围
-
-NUR 和 nixpkgs 入口在 `aarch64-linux`、`x86_64-linux` 上都已求值，每个架构的两个入口生成相同的构建计划。AArch64 在私有 Nix store 中完成构建、安装检查、`nix-store --verify-path`、用户单元静态校验和日常工作区演练，包括重启、备份与恢复。将程序和运行依赖导入另一个空 store 后，在临时 profile 中安装、卸载并回退到已安装的一代，两个命令均可用。该演练只回退了安装状态。x86_64 尚未构建。
-
-该宿主没有系统级 `/nix/store`，验证时在外层用户命名空间挂载了私有 store。宿主的 `/usr/bin/bwrap` 在该命名空间内显示为 UID 65534。Worker 按既有规则拒绝了这个无法确认属于 root 的运行时，沙箱工作流验收尚未通过。使用 Nix 运行脚本工作流前，在目标系统以普通用户核对系统工具的安装位置、所有权和隔离能力，并用下面的 `--sandbox` 演练验证。不要放宽文件所有权检查或扩大沙箱挂载。
+- 在多用户 Nix 环境中以普通用户运行，需要内核允许用户命名空间。配方在构建时固定 Bubblewrap、非交互 Bash、Nushell 和 glibc 加载器的具体 store 路径。修改运行时的 PATH 或环境变量不会改变它们。
+- 构建阶段检查 Bash、Nushell 和核心的 ELF 解释器，由对应的加载器解析最终依赖，按库名和规范路径写入 `$out/share/mcbtodo/sandbox-libraries`。Worker 启动时重新解析本次使用的程序，只读挂载清单中与本次依赖匹配的文件到 `/runtime`。来宾的 `/nix/store` 仅含加载器文件及其父目录。脚本中的 `/usr/bin/bash` 和 `/usr/bin/nu` 是来宾路径。
+- store 中被使用的文件及各级目录必须属于 root，禁止组和其他用户写入。仅 `/nix/store` 目录本身允许组可写且带 sticky 位。未映射的文件属主、清单不符或命名空间不可用都会阻止执行。不要把个人可写目录映射为系统 store。
+- Codex 工作流中继只从本次安装的核心镜像启动。独立插件和 Codex 仍需受保护的安装路径与自包含的可执行文件。SDK 原生 Agent 会话单独要求 `/usr` 下的系统安装及 `/usr/bin/bwrap`。Nix 终端包不提供这些外部客户端或桌面程序。
 
 ## Local Evaluation
 
@@ -59,7 +50,7 @@ cargo xtask smoke --bin-dir "$PWD/result/bin" daily
 cargo xtask smoke --bin-dir "$PWD/result/bin" --sandbox workspace
 ```
 
-当前锁文件由 crates.io 解析 Meros，独立构建无需相邻检出。发布源见[对应版本记录](../README.md#v050)。以下保留上游提交方案与 0.1.0 时点验证，其中的工具链和摘要只适用于当时的输入。
+`--sandbox` 实测 Bash 的文件可见范围、Nushell 执行已授权的固定工作流和独立插件请求，并核对失败记录和工作区回执。要验证 Codex 中继，还需单独运行离线探针。当前锁文件由 crates.io 解析 Meros，独立构建无需相邻检出。以下历史摘要只对应当时的输入。
 
 ## NUR Entry
 

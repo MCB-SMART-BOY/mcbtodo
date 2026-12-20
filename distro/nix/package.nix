@@ -1,5 +1,9 @@
 {
   lib,
+  bashNonInteractive,
+  bubblewrap,
+  nushell,
+  patchelf,
   pkgs,
   pkg-config,
   rustPlatform,
@@ -51,13 +55,22 @@ platform.buildRustPackage {
 
   cargoLock.lockFile = "${source}/Cargo.lock";
   # The nixpkgs Cargo hook selects system SQLite even with rusqlite's bundled feature.
-  nativeBuildInputs = [ pkg-config ];
+  nativeBuildInputs = [ pkg-config patchelf ];
   buildInputs = [ sqlite ];
   cargoBuildFlags = [
     "--locked"
     "--package=mcbtodo"
     "--bin=mcbtodo"
   ];
+
+  # The Worker starts with a clean environment. Pin these at compile time.
+  env = {
+    MCBTODO_NIX_BASH = "${bashNonInteractive}/bin/bash";
+    MCBTODO_NIX_NU = "${nushell}/bin/nu";
+    MCBTODO_NIX_BWRAP = "${bubblewrap}/bin/bwrap";
+    MCBTODO_NIX_LOADER = stdenv.cc.bintools.dynamicLinker;
+    MCBTODO_NIX_OUTPUT = placeholder "out";
+  };
 
   # The full acceptance suite is run by cargo xtask ci. Several tests
   # exercise host-installed Linux sandbox and script-runner tools.
@@ -78,6 +91,24 @@ platform.buildRustPackage {
       "$out/lib/systemd/user/mcbtodo-daemon.service"
     substituteInPlace "$out/lib/systemd/user/mcbtodo-daemon.service" \
       --replace-fail '/usr/bin/mcbtodo serve' "$out/bin/mcbtodo serve"
+  '';
+
+  # Use the installed images after RPATH fixups. Record canonical files,
+  # not whole outputs or the ambient store. No loader addresses in the result.
+  postFixup = ''
+    mkdir -p "$out/share/mcbtodo"
+    list="$out/share/mcbtodo/sandbox-libraries"
+    for image in "$MCBTODO_NIX_BASH" "$MCBTODO_NIX_NU" "$out/bin/mcbtodo"; do
+      test "$(patchelf --print-interpreter "$image")" = "$MCBTODO_NIX_LOADER"
+      env -i LC_ALL=C "$MCBTODO_NIX_LOADER" --list "$image" > loader-list
+      awk '$2 == "=>" {print $1, $3}' loader-list | while read -r name path; do
+        real=$(realpath -e "$path")
+        [[ "$real" == /nix/store/* ]] || exit 1
+        printf '%s %s\n' "$name" "$real"
+      done >> "$list"
+    done
+    test -s "$list"
+    LC_ALL=C sort -u -o "$list" "$list"
   '';
 
   # Exercise the installed entry points, including the one referenced by

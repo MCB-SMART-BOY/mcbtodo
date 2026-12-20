@@ -23,6 +23,9 @@ use rustix::{
 };
 use serde_json::Value;
 
+mod nix;
+
+// Guest paths are stable even when the host binaries live in the Nix store.
 const BASH: &str = "/usr/bin/bash";
 const NU: &str = "/usr/bin/nu";
 const BWRAP: &str = "/usr/bin/bwrap";
@@ -43,10 +46,13 @@ pub enum SandboxExecutable {
 
 impl SandboxExecutable {
     pub fn path(self) -> &'static Path {
-        Path::new(match self {
-            Self::Bubblewrap => BWRAP,
-            Self::Bash => BASH,
-            Self::Nushell => NU,
+        Path::new(match (self, nix::RUNTIME) {
+            (Self::Bubblewrap, Some(nix)) => nix.bwrap,
+            (Self::Bash, Some(nix)) => nix.bash,
+            (Self::Nushell, Some(nix)) => nix.nu,
+            (Self::Bubblewrap, None) => BWRAP,
+            (Self::Bash, None) => BASH,
+            (Self::Nushell, None) => NU,
         })
     }
 
@@ -108,7 +114,12 @@ pub(crate) fn codex_command(
     // The same core image runs the relay in a fresh namespace. Validate
     // both its identity and its installation before mounting it read-only.
     // The model broker is represented solely by the connected stream.
-    protected_executable(&crate::verified_current_exe()?)?;
+    let installed = crate::verified_current_exe()?;
+    if let Some(nix) = nix::RUNTIME {
+        nix.verify_core(&installed)?;
+    } else {
+        protected_executable(&installed)?;
+    }
     // Inspect and bind the running image, never the pathname of a potential
     // replacement. The host shim opens this before entering the namespace.
     // Bubblewrap consumes fd 5, leaving only the original relay channel.
@@ -333,7 +344,7 @@ impl Sandbox for Bubblewrap<'_> {
             timeout_seconds,
             inputs,
             cancelled,
-            BWRAP,
+            SandboxExecutable::Bubblewrap.path(),
         )
     }
 }
@@ -344,7 +355,7 @@ fn execute_with_bwrap(
     timeout_seconds: u32,
     inputs: &BTreeMap<String, Value>,
     cancelled: &dyn Cancellation,
-    bwrap: &str,
+    bwrap: &Path,
 ) -> Result<SandboxOutput, SandboxError> {
     let timeout = Duration::from_secs(u64::from(timeout_seconds));
     let start = Instant::now();
@@ -431,7 +442,7 @@ fn check_deadline(
 
 fn prepare(
     state_dir: &Path,
-    bwrap: &str,
+    bwrap: &Path,
     runner: &str,
     script: Script<'_>,
     inputs: &BTreeMap<String, Value>,
@@ -440,9 +451,8 @@ fn prepare(
         geteuid() == getuid() && !geteuid().is_root(),
         "sandbox requires an unprivileged daemon"
     );
-    for executable in [bwrap, BASH, runner] {
-        trusted_runtime_executable(executable.as_ref())?;
-    }
+    let bwrap = trusted_runtime_executable(bwrap)?;
+    let bash = trusted_runtime_executable(SandboxExecutable::Bash.path())?;
     let state_dir = state_dir
         .canonicalize()
         .context("resolve daemon state directory")?;
@@ -459,7 +469,7 @@ fn prepare(
     fs::write(path.join("seccomp.bpf"), seccomp_filter(false)?)
         .context("stage sandbox syscall filter")?;
 
-    let mut command = Command::new(BASH);
+    let mut command = Command::new(&bash);
     command
         .env_clear()
         .current_dir("/")
@@ -474,8 +484,8 @@ fn prepare(
             "mcbtodo-launcher",
         ])
         .arg(path.join("seccomp.bpf"))
+        .arg(bwrap)
         .args([
-            bwrap,
             "--unshare-user",
             "--disable-userns",
             "--unshare-pid",
@@ -523,7 +533,12 @@ fn prepare(
         // supplies that path without exposing kernel or host state via procfs.
         command.args(["--symlink", NU, "/proc/self/exe"]);
     }
-    mount_runtime(&mut command, runner)?;
+    let nu = (runner == NU)
+        .then(|| trusted_runtime_executable(SandboxExecutable::Nushell.path()))
+        .transpose()?;
+    let shells = std::iter::once((bash.as_path(), BASH.as_ref()))
+        .chain(nu.as_deref().map(|path| (path, NU.as_ref())));
+    mount_runtime_files(&mut command, shells)?;
     if let Some(executable) = script.executable {
         let native = path.join("executable");
         fs::write(&native, executable).context("stage pinned executable")?;
@@ -594,7 +609,10 @@ fn trusted_runtime_file(path: &Path) -> anyhow::Result<PathBuf> {
 }
 
 fn trusted_runtime_executable(path: &Path) -> anyhow::Result<PathBuf> {
-    let real = trusted_runtime_file(path)?;
+    let real = match nix::RUNTIME {
+        Some(nix) => nix.executable(path)?,
+        None => trusted_runtime_file(path)?,
+    };
     access(&real, Access::EXEC_OK)
         .with_context(|| format!("sandbox runtime file {} is not executable", real.display()))?;
     Ok(real)
@@ -633,18 +651,6 @@ pub(crate) fn protected_executable(path: &Path) -> anyhow::Result<PathBuf> {
 
 // Only mount the trusted shells, their ELF loader, and their resolved shared-library closure.
 // The loader resolves dependencies of the installed executables before any user script is read.
-fn mount_runtime(command: &mut Command, runner: &str) -> anyhow::Result<()> {
-    let files = [BASH, runner]
-        .into_iter()
-        .take(if runner == BASH { 1 } else { 2 })
-        .map(|dest| Ok((trusted_runtime_file(dest.as_ref())?, Path::new(dest))))
-        .collect::<anyhow::Result<Vec<_>>>()?;
-    mount_runtime_files(
-        command,
-        files.iter().map(|(src, dest)| (src.as_path(), *dest)),
-    )
-}
-
 fn mount_runtime_files<'a>(
     command: &mut Command,
     executables: impl IntoIterator<Item = (&'a Path, &'a Path)>,
@@ -661,15 +667,20 @@ fn mount_runtime_libraries<'a>(
     command: &mut Command,
     executables: impl IntoIterator<Item = (&'a Path, &'a Path)>,
 ) -> anyhow::Result<()> {
-    let loader = match std::env::consts::ARCH {
+    let fhs_loader = match std::env::consts::ARCH {
         "aarch64" => "/lib/ld-linux-aarch64.so.1",
         "x86_64" => "/lib64/ld-linux-x86-64.so.2",
         arch => bail!("sandbox runtime is unavailable on {arch}"),
     };
-    command
-        .arg("--ro-bind")
-        .arg(trusted_runtime_file(loader.as_ref())?)
-        .arg(loader);
+    let loader = nix::RUNTIME.map_or(fhs_loader, |nix| nix.loader);
+    let pinned = nix::RUNTIME.map(|nix| nix.libraries()).transpose()?;
+    let loader_file = trusted_runtime_executable(loader.as_ref())?;
+    command.arg("--ro-bind").arg(&loader_file).arg(loader);
+    if loader != fhs_loader {
+        // A pinned payload built on a conventional distribution can still
+        // request the architecture's standard ELF interpreter inside the guest.
+        command.args(["--symlink", loader, fhs_loader]);
+    }
     let mut libraries = BTreeMap::new();
     for (source, dest) in executables {
         let executable = dest.display();
@@ -700,7 +711,10 @@ fn mount_runtime_libraries<'a>(
                 Path::new(name).file_name().is_some_and(|base| base == name),
                 "invalid runtime library name"
             );
-            let real = trusted_runtime_file(resolved.as_ref())?;
+            let real = match &pinned {
+                Some(libraries) => libraries.resolve(name, resolved.as_ref())?,
+                None => trusted_runtime_file(resolved.as_ref())?,
+            };
             if let Some(previous) = libraries.insert(name.to_owned(), real.clone()) {
                 ensure!(
                     previous == real,
@@ -1026,7 +1040,7 @@ mod tests {
             2,
             &BTreeMap::new(),
             &AtomicBool::new(false),
-            "/usr/bin/nonexistent-mcbtodo-bwrap",
+            Path::new("/usr/bin/nonexistent-mcbtodo-bwrap"),
         )
         .unwrap_err();
         assert!(matches!(err, SandboxError::NotStarted(_)));

@@ -40,7 +40,25 @@ pub(super) fn exercise_packaged_worker_rejects_malformed_prepare(bin_dir: &Path)
 pub(super) fn exercise_worker_failure(temp: &Path, smoke: &Smoke<'_>) -> Result<()> {
     let graph_dir = temp.join("worker-failure");
     fs::create_dir_all(&graph_dir)?;
-    fs::write(graph_dir.join("fail.sh"), b"exit 23\n")?;
+    // The expected status is only reached inside the minimal Bash namespace.
+    // A Nix interpreter must not expose the store (or even its glibc output).
+    fs::write(
+        graph_dir.join("fail.sh"),
+        br#"
+        [[ ! -e /home && ! -e /run && ! -e /etc && ! -e /proc && ! -e /usr/bin/env ]] || exit 24
+        [[ ! -e /runtime/libsqlite3.so && ! -e /bin/mcbtodo ]] || exit 25
+        if [[ -d /nix/store ]]; then
+            shopt -s nullglob dotglob
+            outputs=(/nix/store/*)
+            (( ${#outputs[@]} == 1 )) || exit 26
+            children=("${outputs[0]}"/*)
+            [[ ${#children[@]} == 1 && ${children[0]} == "${outputs[0]}/lib" ]] || exit 27
+            files=("${children[0]}"/*)
+            [[ ${#files[@]} == 1 && ${files[0]##*/} == ld-linux-*.so.* && -x ${files[0]} ]] || exit 28
+        fi
+        exit 23
+        "#,
+    )?;
     let graph = graph_dir.join("workflow.yaml");
     fs::write(
         &graph,
