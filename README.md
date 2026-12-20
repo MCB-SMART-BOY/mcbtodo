@@ -4,9 +4,11 @@
 
 [文档目录](docs/README.md) · [安装与升级](distro/README.md) · [日常操作](docs/daily-loop.md) · [数据恢复](docs/recovery-daily.md) · [设计书](docs/design.md)
 
-**[下载 mcbtodo 0.7.0](https://github.com/MCB-SMART-BOY/mcbtodo/releases/tag/v0.7.0)** · [安装、升级与回退](docs/release-0.7.md) · [English quick start](#english-quick-start)
+**[下载 mcbtodo 0.7.1](https://github.com/MCB-SMART-BOY/mcbtodo/releases/tag/v0.7.1)** · [本次变化与升级](docs/release-0.7.1.md) · [English quick start](#english-quick-start)
 
-在 Linux 上，`mcbtodo` 运行终端命令，`mcbtodo serve` 启动后台服务，[`mcbtodo-desktop`](https://github.com/MCB-SMART-BOY/mcbtodo-desktop) 打开独立桌面。新装桌面和核心请选择 **`mcbtodo-suite`** 组合包。升级时请先停止旧服务，成套更新核心、桌面和 SDK 消费程序。
+**0.7.1 更新了任务依赖查询使用的 [Meros](docs/meros-integration.md) 库。** 从 0.7.0 升级无需转换工作区。过期的修改会被拒绝，完成前置任务后仍只解锁已就绪的工作。见[新旧版本的操作对照](docs/release-0.7.1.md#完成一项工作后下一项能否开始)。
+
+在 Linux 上，`mcbtodo` 运行终端命令，`mcbtodo serve` 启动后台服务，[`mcbtodo-desktop`](https://github.com/MCB-SMART-BOY/mcbtodo-desktop) 打开独立桌面。本次发布提供核心程序和 SDK。需要桌面和核心一起安装时，可选择[配套的 0.7.0 组合包](https://github.com/MCB-SMART-BOY/mcbtodo/releases/tag/v0.7.0)。升级时请先停止旧服务，成套更新核心、桌面和 SDK 消费程序。
 
 ## 试用单根工作区
 
@@ -18,7 +20,7 @@ Linux CLI、TUI、GUI 和 MCP 共用一个 SQLite 工作区。可以在工作台
 
 ## 从开发树构建
 
-Rust 工具可以只依赖 [mcbtodo-client 默认 SDK](docs/client-sdk.md)。CLI、Shell、TUI、MCP、Agent 和 GUI 的可选入口见[各端操作对照表](docs/sdk-consumers.md)。[独立示例](examples/sdk-daily/src/main.rs)使用自己的 Cargo 工作区和锁文件。0.7.0 使用 IPC v3，需同步更新后台服务和客户端。
+Rust 工具可以只依赖 [mcbtodo-client 默认 SDK](docs/client-sdk.md)。CLI、Shell、TUI、MCP、Agent 和 GUI 的可选入口见[各端操作对照表](docs/sdk-consumers.md)。[独立示例](examples/sdk-daily/src/main.rs)使用自己的 Cargo 工作区和锁文件。0.7.1 使用 IPC v3，需同步更新后台服务和客户端。
 
 终端、后台服务和 Workflow Worker 共用一个可执行文件。[桌面仓库](https://github.com/MCB-SMART-BOY/mcbtodo-desktop) 独立开发、构建、测试和发行，从 [crates.io](https://crates.io/crates/mcbtodo-client) 获取精确版本的 SDK。克隆该仓库后在其根目录执行 `cargo build --locked`，无需检出核心源码。运行时桌面通过 SDK 连接服务，分开安装时用绝对路径 `MCB_RUNTIME_DIR` 指定核心程序所在目录。在 Linux 上从源码启动核心时，请先确认已有工作区。
 
@@ -34,13 +36,13 @@ target/debug/mcbtodo serve
 
 ## 安装当前版本
 
-Linux 可用 [AUR](distro/aur/README.md)、DEB、RPM 或[预编译归档](docs/release-0.7.md#选择安装件)。只需要核心也可用 [Nix 配方](distro/nix/README.md)或从 [crates.io](https://crates.io/crates/mcbtodo/0.7.0) 安装。
+Linux 的 0.7.1 核心可用[预编译归档](distro/README.md#选择安装包)、[Nix 配方](distro/nix/README.md)或从 [crates.io](https://crates.io/crates/mcbtodo/0.7.1) 安装。
 
 ```sh
-cargo install --locked --version '=0.7.0' mcbtodo
+cargo install --locked --version '=0.7.1' mcbtodo
 ```
 
-桌面通过 `mcbtodo-client` 访问运行中的服务。切换版本前先阅读[停写与恢复说明](docs/release-0.7.md#版本检查与切换)。原 0.6.0 资料保存在[历史发行说明](docs/release-0.6.md)。macOS 和 Windows 仍提供各自的离线终端能力。
+桌面通过 `mcbtodo-client` 访问运行中的服务。切换版本前先阅读[停写与恢复说明](docs/release-0.7.1.md#升级核心或-sdk)。原 0.6.0 资料保存在[历史发行说明](docs/release-0.6.md)。macOS 和 Windows 仍提供各自的离线终端能力。
 
 在 Linux 新账户或[隔离 HOME](docs/workspace-desk.md#从空库开始) 中，打开一个终端建立单根工作区，保持服务在前台运行。已有单根的用户跳过建库。已启用 [systemd 用户服务](deploy/systemd/README.md)时不要再启动第二个服务。
 
@@ -87,9 +89,9 @@ mcbtodo done "$draft" --ids | mcbtodo show --stdin
 
 ## English quick start
 
-[Download 0.7.0](https://github.com/MCB-SMART-BOY/mcbtodo/releases/tag/v0.7.0) for x86_64 or AArch64. Check the matching `.sha256` file before extracting. On Linux, choose `mcbtodo-suite` for the desktop and core together. The [desktop project](https://github.com/MCB-SMART-BOY/mcbtodo-desktop) builds and releases the client independently against the published [Rust SDK](https://crates.io/crates/mcbtodo-client). On Arch Linux, install [mcbtodo-bin](https://aur.archlinux.org/packages/mcbtodo-bin) or build [mcbtodo](https://aur.archlinux.org/packages/mcbtodo) from source. A [Nix recipe](distro/nix/README.md) builds the Linux core from the tagged release archive. The macOS and Windows downloads provide an offline CLI and a sample Markdown workspace.
+[Download 0.7.1](https://github.com/MCB-SMART-BOY/mcbtodo/releases/tag/v0.7.1) for x86_64 or AArch64. Check the matching `.sha256` file before extracting. This release updates the core and SDK. For the desktop and core together, use the [0.7.0 suite](https://github.com/MCB-SMART-BOY/mcbtodo/releases/tag/v0.7.0). The [desktop project](https://github.com/MCB-SMART-BOY/mcbtodo-desktop) builds and releases the client independently against the published [Rust SDK](https://crates.io/crates/mcbtodo-client). For independently versioned Arch packages, check the [AUR recipes](distro/aur/README.md). A [Nix recipe](distro/nix/README.md) builds the Linux core from the tagged release archive. The macOS and Windows downloads provide an offline CLI and a sample Markdown workspace.
 
-To install just the Linux core, run `cargo install --locked --version '=0.7.0' mcbtodo`. Run `mcbtodo tui` to review the proposed workspace location before creating it. Rust applications can use the [client SDK](crates/client/README.md).
+To install just the Linux core, run `cargo install --locked --version '=0.7.1' mcbtodo`. Run `mcbtodo tui` to review the proposed workspace location before creating it. Rust applications can use the [client SDK](crates/client/README.md).
 
 Before upgrading, stop the previous service and back up the entire workspace. Update scripts to call `mcbtodo` and `mcbtodo-desktop`. Restart the service with `mcbtodo serve` or the updated systemd user unit. All clients and the service must speak IPC v3. After a new write, keep the new workspace and recover using the current version.
 

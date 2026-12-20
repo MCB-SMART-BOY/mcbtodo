@@ -6,10 +6,7 @@
 
 use std::collections::{BTreeMap, HashMap};
 
-use meros::{
-    BoundStore, MerosError, ObjectId, Provenance, Store, StoreId, Transaction,
-    relations::BinaryRelation,
-};
+use meros::{BoundStore, MerosError, ObjectId, Provenance, Store, StoreId, Transaction};
 use serde_json::Value;
 
 use crate::{
@@ -129,8 +126,7 @@ fn references(
     let mut refs = Vec::new();
     for schema in SCHEMA_KEYS {
         let rel = model::rel_from_schema(schema).expect("registered adapter schema");
-        for relation in store.involving_role(schema, "source", source)? {
-            let target = model::relation_target(store, schema, relation)?;
+        for (_, target) in rel.links().targets(store, source)? {
             let (kind, id) = reverse.get(&target).ok_or(MerosError::NotFound(target))?;
             refs.push((rel, *kind, id.clone()));
         }
@@ -259,11 +255,10 @@ pub(crate) fn insert_relations(
                     ),
                 )
             })?;
-            tx.insert_relation(
-                reference.rel.schema_key(),
-                &[("source", source), ("target", target)],
-                Provenance::Observed,
-            )?;
+            reference
+                .rel
+                .links()
+                .insert_in(tx, source, target, Provenance::Observed)?;
             count += 1;
         }
     }
@@ -661,9 +656,10 @@ impl ProjectionConsumer {
                 let (group, rest) = refs.split_at(len);
                 refs = rest;
                 let targets = group.iter().map(|r| resolve(&r.target_id));
-                let delta =
-                    BinaryRelation::new(rel.schema_key(), "source", "target", Provenance::Observed)
-                        .reconcile(&mut tx, source, targets)?;
+                let delta = rel
+                    .links()
+                    .managed(Provenance::Observed)
+                    .reconcile(&mut tx, source, targets)?;
                 if !delta.is_empty() {
                     let (removed, added) = changed.entry(rel).or_default();
                     *removed += delta.removed.len();

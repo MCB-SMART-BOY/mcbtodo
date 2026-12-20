@@ -54,18 +54,45 @@ mcbtodo 把 **可重建的 WorkUnit 依赖图** 交给 Meros。用户编辑的 M
 | 新快照字段或种类 | 先改[交换契约](contracts/mcbtodo-projection-v1.md)，同步导出、拒绝路径与[固定向量](../crates/meros-adapter/tests/snapshot_vectors.rs) |
 | 线程分区、排队、结果交付 | 参阅 [Runtime](meros-runtime.md)。业务排序、合并条件、过期版本处理由应用和 Daemon 决定 |
 
+## 从 Meros 0.3 升级到 0.4
+
+[适配器](../crates/meros-adapter/Cargo.toml)使用 crates.io 的 `meros 0.4.1`，启用 `runtime`，Store 和编号来自同一份 `libmeros 0.1.0`。[领域层](../crates/domain/Cargo.toml)直接使用 `meros-dag 0.1.1`，关闭 `meros-graph` 后仍能独立校验 DAG。应用用户无需额外安装服务或转换 Markdown。若其他 Rust 库直接接收适配器的 Store 或编号，须一起升级，以免混用旧版的 Rust 类型。
+
+五种引用在[适配器模型](../crates/meros-adapter/src/model.rs)中都用 `RefRel::links()` 描述。注册时通过 `Links::register_roles` 为两个位置分别指定允许的对象。例如，任务和工作单元都可以指向项目，`project` 的来源使用 `RoleTarget::Any`，目标仍限于项目。哪些来源确实允许引用项目，仍由[投影契约](contracts/mcbtodo-projection-v1.md)校验。
+
+- **已校验的快照。** 每次引用都有一个来源和一个目标。用 `insert_in` 在事务内写入，`targets` 读回，按实例统计数量。两个实例即使指向同一项目也要计两次。应用确认每对端点唯一且由自己维护后，才用 `managed` 更新引用集合。
+- **调用方提供的 Store。** [依赖图读取](../crates/meros-adapter/src/graph.rs)先按来源取出关系实例，再用 `endpoints` 确认两端。如果调用方允许缺少目标，直接枚举 `targets` 会跳过这条记录，可能误判工作已就绪。[回归测试](../crates/meros-adapter/tests/graph_parity.rs)确认这种输入依然报错。
+
+### 在样例库中核对就绪状态
+
+旧版 mcbtodo 0.7.0 和新版 0.7.1 各用独立临时 HOME，复制[投影样例](../tests/fixtures/projection-vault)到默认 Markdown 库。启动 `mcbtodo serve` 前，将两个工作单元的 `status` 都改为 `todo`。下表中 A 是 `Read Specification`，B 是 `Implement Projection`。命令中的 A、B 代表完整标题或 UUID。
+
+| 操作 | 两个版本的观察结果 |
+| --- | --- |
+| `next --ids`，再查 `why B --ids` | 两次都只返回 A |
+| 先尝试 `done B` | 拒绝提前完成，B 仍等 A |
+| `undepend B A`，再用 `depend B A` 恢复 | 移除后 A、B 都就绪，恢复后 B 再次等待 A |
+| 尝试 `depend A B` 形成环 | 拒绝写入，`next` 仍只列 A |
+| `done A --ids` | 只解锁 B，`why B --ids` 为空，A 已完成，B 仍是待办 |
+
+两版返回的编号和拒绝诊断逐字节一致。停止服务后，让新旧程序分别打开对方更新过的样例库，`next --ids` 仍只列 B。这项检查覆盖上述 Markdown 样例。切换实际工作区与核对投影导出见[0.7.1 发行说明](release-0.7.1.md)。
+
+将两版在同一时刻生成的投影交替导入[快照消费者](../crates/meros-adapter/src/projection.rs)，两种导入顺序下都得到 8 个实体、10 条关系和相同的依赖图。只改变导出器版本就会产生新的快照身份。消费者的发布代次从 1 变为 2，Store 修订号保持 12，再次提交同一份快照仅回放。见[版本切换回归测试](../crates/meros-adapter/tests/lifecycle.rs)。
+
 ## 如何验证
 
-从 crates.io 引入启用 `runtime` 的 `meros 0.3.1`。只有 [mcbtodo-meros-adapter](../crates/meros-adapter/Cargo.toml)直接依赖该 facade。[领域层](../crates/domain/Cargo.toml)直接使用 `meros-dag 0.1.0`，关闭 `meros-graph` 后仍可独立校验 DAG。移除了 `TaskGraph::build_with_dependencies` 和只供测试构造候选图的 `MerosTaskGraph`、`CandidateUnit`。已有基线用 `plan_dependency_changes` 或 `plan_dependencies`，冷启动用 `build`。调整依赖时同时运行[依赖边界测试](../xtask/tests/dependency_boundary.rs)。发布时核对注册表解析、锁文件校验和和独立解包构建。
+先用[依赖边界测试](../xtask/tests/dependency_boundary.rs)核对注册表来源和工作区依赖，再验证实时图、投影和回退。应用层测试明确检查查询实际选用了 Meros 路径。
 
 ```sh
 cargo test --locked -p mcbtodo-xtask --test dependency_boundary
 cargo test --locked -p mcbtodo-meros-adapter
-cargo test --locked -p mcbtodo-application --test meros_graph
+cargo test --locked -p mcbtodo-application --features meros-graph --test meros_graph --test concurrent_views
+cargo test --locked -p mcbtodo-application --features meros-graph --lib meros_graph::
+cargo test --locked -p mcbtodo --features meros-graph --test projection
 cargo test --locked -p mcbtodo-vault --test projection_contract
-cargo xtask bench dependencies
-cargo xtask bench live-graph
 ```
+
+若要测量更新成本，可另跑 `cargo xtask bench dependencies` 和 `cargo xtask bench live-graph`。
 
 <a name="7-production-workunit-graph-integration-2026-12-17"></a>
 

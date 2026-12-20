@@ -11,15 +11,10 @@ use uuid::Uuid;
 
 use crate::{
     AdapterError, Result, codes,
-    model::{self, SCHEMA_REF_DEPENDS_ON, WorkUnitPayload},
+    model::{self, RefRel, WorkUnitPayload},
 };
 
-const LINKS: BinaryRelation<'static> = BinaryRelation::new(
-    SCHEMA_REF_DEPENDS_ON,
-    "source",
-    "target",
-    Provenance::Observed,
-);
+const LINKS: BinaryRelation<'static> = RefRel::DependsOn.links().managed(Provenance::Observed);
 
 /// A borrowed after-image. Omit dependencies only for an existing unit whose
 /// edges are known to be unchanged. An explicit empty slice clears the edges.
@@ -210,7 +205,7 @@ fn unknown(key: Uuid) -> AdapterError {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::runtime::Runtime;
+    use crate::{model::SCHEMA_REF_DEPENDS_ON, runtime::Runtime};
     use std::sync::Arc;
 
     const A: Uuid = Uuid::from_u128(1);

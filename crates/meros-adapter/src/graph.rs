@@ -10,7 +10,7 @@ use std::{
 use meros::{MerosError, ObjectId, Store};
 
 use crate::{
-    model::{self, EntityKind, KIND_WORK_UNIT, SCHEMA_REF_DEPENDS_ON, WorkUnitPayload},
+    model::{EntityKind, KIND_WORK_UNIT, RefRel, WorkUnitPayload},
     projection::ReverseDirectory,
 };
 
@@ -92,14 +92,24 @@ impl GraphData {
         }
 
         let mut incoming: BTreeMap<String, BTreeSet<String>> = BTreeMap::new();
+        let depends_on = RefRel::DependsOn.links();
         for (business_id, object_id) in objects {
             let mut prerequisites = BTreeSet::new();
+            // A caller-supplied schema may allow an unbound target. Enumerate
+            // instances first so such a dependency cannot silently disappear.
             for relation in store
-                .involving_role(SCHEMA_REF_DEPENDS_ON, "source", object_id)
+                .involving_role(depends_on.schema(), "source", object_id)
                 .map_err(store_error)?
             {
-                let target = model::relation_target(store, SCHEMA_REF_DEPENDS_ON, relation)
-                    .map_err(store_error)?;
+                let (_, target) = depends_on
+                    .endpoints(store, relation)
+                    .map_err(store_error)?
+                    .ok_or_else(|| {
+                        store_error(MerosError::MissingRole {
+                            schema: depends_on.schema().into(),
+                            role: "target".into(),
+                        })
+                    })?;
                 let (target_kind, target_id) = reverse.get(&target).ok_or_else(|| {
                     GraphError::Store(
                         "depends_on target is missing from the external directory".to_owned(),

@@ -17,7 +17,7 @@ use meros::{MerosError, ObjectId, Store};
 use crate::{
     error::AdapterError,
     graph::{GraphData, GraphError},
-    model::{self, EntityKind, SCHEMA_REF_PARENT_TASK, SCHEMA_REF_PROJECT},
+    model::{self, EntityKind, RefRel},
     projection::{
         Directory, ReverseDirectory, insert_record, insert_relations, validate_staging_identities,
     },
@@ -196,36 +196,17 @@ fn validate_ownership(
                 "work unit {work_unit} missing from staging directory"
             ))
         })?;
-        let project = single_target(
-            store,
-            SCHEMA_REF_PROJECT,
-            "project",
-            "WorkUnit",
-            work_unit,
-            object_id,
-        )?;
-        let parent_task = single_target(
-            store,
-            SCHEMA_REF_PARENT_TASK,
-            "parent_task",
-            "WorkUnit",
-            work_unit,
-            object_id,
-        )?;
+        let project = single_target(store, RefRel::Project, "WorkUnit", work_unit, object_id)?;
+        let parent_task =
+            single_target(store, RefRel::ParentTask, "WorkUnit", work_unit, object_id)?;
         let parent_task_id = reverse
             .get(&parent_task)
             .map(|(_, id)| id.clone())
             .ok_or_else(|| {
                 ConstraintError::GraphStore("parent task missing from directory".into())
             })?;
-        let parent_project = single_target(
-            store,
-            SCHEMA_REF_PROJECT,
-            "project",
-            "Task",
-            &parent_task_id,
-            parent_task,
-        )?;
+        let parent_project =
+            single_target(store, RefRel::Project, "Task", &parent_task_id, parent_task)?;
         if project != parent_project {
             let project_id = reverse
                 .get(&project)
@@ -248,25 +229,26 @@ fn validate_ownership(
 
 fn single_target(
     store: &Store,
-    schema_key: &'static str,
-    relation_name: &'static str,
+    relation: RefRel,
     entity_kind: &str,
     entity_id: &str,
     object_id: ObjectId,
 ) -> Result<ObjectId, ConstraintError> {
-    let mut relations = store
-        .involving_role(schema_key, "source", object_id)
+    // Every schema registered by this adapter requires one target per instance.
+    let mut targets = relation
+        .links()
+        .targets(store, object_id)
         .map_err(ConstraintError::Meros)?;
-    let first = relations.next();
-    let actual = usize::from(first.is_some()) + relations.count();
-    if let Some(relation) = first
+    let first = targets.next();
+    let actual = usize::from(first.is_some()) + targets.count();
+    if let Some((_, target)) = first
         && actual == 1
     {
-        return model::relation_target(store, schema_key, relation).map_err(ConstraintError::Meros);
+        return Ok(target);
     }
     Err(ConstraintError::RelationCardinality {
         entity: format!("{entity_kind} {entity_id}"),
-        relation: relation_name,
+        relation: relation.as_str(),
         expected: 1,
         actual,
     })

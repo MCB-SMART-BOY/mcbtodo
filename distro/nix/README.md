@@ -4,6 +4,20 @@
 
 [NUR](nur/default.nix) 与 [nixpkgs](nixpkgs/default.nix) 是本地入口。使用与配方同一次检出的源码，切换前退出旧服务并保留用户自定义单元。安装后核对 `systemctl --user show mcbtodo-daemon.service -p FragmentPath -p ExecStart`，确认生效配置使用本次输出。
 
+## 从 0.7.1 发行源码构建
+
+将 [0.7.1 源码归档](https://github.com/MCB-SMART-BOY/mcbtodo/releases/download/v0.7.1/mcbtodo-0.7.1-source.tar.gz)和[校验文件](https://github.com/MCB-SMART-BOY/mcbtodo/releases/download/v0.7.1/mcbtodo-0.7.1-source.tar.gz.sha256)下载到同一个空目录。需要多用户 Nix 和提供 Rust 1.100 或更新版本的 `<nixpkgs>`。在下载目录中执行下列命令。
+
+```sh
+sha256sum -c mcbtodo-0.7.1-source.tar.gz.sha256 || exit 1
+tar -xzf mcbtodo-0.7.1-source.tar.gz || exit 1
+cd mcbtodo-0.7.1 || exit 1
+nix-build distro/nix/nixpkgs || exit 1
+./result/bin/mcbtodo --version
+```
+
+版本应为 `mcbtodo 0.7.1`。切换运行中的服务见[升级说明](https://github.com/MCB-SMART-BOY/mcbtodo/blob/v0.7.1/docs/release-0.7.1.md)。下文的 0.7.0 固定哈希只适用于旧版示例。
+
 ## 从 0.7.0 正式源码构建
 
 使用多用户 Nix 和能提供 Rust 1.100 或更新版本的 `<nixpkgs>`。以下命令从 [GitHub Release](https://github.com/MCB-SMART-BOY/mcbtodo/releases/tag/v0.7.0) 获取本项目的发行源码，按固定哈希验证解包内容。两套入口均随源码提供，尚未在 NUR 或 nixpkgs 上游收录。

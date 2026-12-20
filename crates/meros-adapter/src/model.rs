@@ -3,10 +3,7 @@
 //! Payloads carry raw validated contract attributes and contain no Meros
 //! `ObjectId`s. Business UUIDs live in the adapter's external identity map.
 
-use meros::{
-    MerosError, Multiplicity::ExactlyOne, ObjectId, RoleTarget, StoreRead, StoreWrite, TypeKey,
-    query::Query,
-};
+use meros::{Links, MerosError, RoleTarget, StoreWrite};
 
 pub const KIND_PROJECT: &str = "mcbtodo.project/v1";
 pub const KIND_TASK: &str = "mcbtodo.task/v1";
@@ -106,7 +103,11 @@ impl RefRel {
         }
     }
 
-    pub fn schema_key(self) -> &'static str {
+    pub(crate) const fn links(self) -> Links<'static> {
+        Links::new(self.schema_key(), "source", "target")
+    }
+
+    pub const fn schema_key(self) -> &'static str {
         match self {
             Self::Project => SCHEMA_REF_PROJECT,
             Self::ParentTask => SCHEMA_REF_PARENT_TASK,
@@ -161,46 +162,21 @@ pub fn register_adapter<S: StoreWrite>(store: &mut S) -> Result<(), MerosError> 
     store.register_type::<ReminderPayload>(KIND_REMINDER)?;
     store.register_type::<InboxEntryPayload>(KIND_INBOX_ENTRY)?;
 
-    let data = |kind: &str| RoleTarget::Data(TypeKey::from(kind));
-    for (schema, source, target) in [
-        (SCHEMA_REF_PROJECT, RoleTarget::Any, data(KIND_PROJECT)),
+    let data = |kind: &str| RoleTarget::Data(kind.into());
+    for (relation, source, target) in [
+        (RefRel::Project, RoleTarget::Any, data(KIND_PROJECT)),
+        (RefRel::ParentTask, data(KIND_WORK_UNIT), data(KIND_TASK)),
         (
-            SCHEMA_REF_PARENT_TASK,
-            data(KIND_WORK_UNIT),
-            data(KIND_TASK),
-        ),
-        (
-            SCHEMA_REF_DEPENDS_ON,
+            RefRel::DependsOn,
             data(KIND_WORK_UNIT),
             data(KIND_WORK_UNIT),
         ),
-        (SCHEMA_REF_TEMPLATE, data(KIND_TASK), data(KIND_TASK)),
-        (SCHEMA_REF_TARGET, data(KIND_REMINDER), RoleTarget::Any),
+        (RefRel::Template, data(KIND_TASK), data(KIND_TASK)),
+        (RefRel::Target, data(KIND_REMINDER), RoleTarget::Any),
     ] {
-        store.register_schema(
-            schema,
-            [
-                ("source", source, ExactlyOne),
-                ("target", target, ExactlyOne),
-            ],
-        )?;
+        relation.links().register_roles(store, source, target)?;
     }
     Ok(())
-}
-
-/// Decode a binary reference returned by the source-role index, regardless of binding order.
-pub(crate) fn relation_target<S: StoreRead>(
-    store: &S,
-    schema: &str,
-    relation: ObjectId,
-) -> Result<ObjectId, MerosError> {
-    Query::new(store)
-        .binding_pair(relation, "source", "target")?
-        .map(|(_, target)| target)
-        .ok_or_else(|| MerosError::MissingRole {
-            schema: schema.to_owned(),
-            role: "target".to_owned(),
-        })
 }
 
 /// Map one stored relation schema key back to its contract relation.

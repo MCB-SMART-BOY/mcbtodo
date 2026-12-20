@@ -27,7 +27,7 @@ fn packages() -> Vec<Value> {
 }
 
 fn is_meros(name: &str) -> bool {
-    name == "meros" || name.starts_with("meros-")
+    matches!(name, "meros" | "libmeros") || name.starts_with("meros-")
 }
 
 fn validate_metadata(packages: &[Value]) -> Result<()> {
@@ -78,7 +78,7 @@ fn validate_metadata(packages: &[Value]) -> Result<()> {
                     owner == "mcbtodo-domain"
                         && dep["kind"].is_null()
                         && dep["source"] == REGISTRY
-                        && dep["req"] == "^0.1.0"
+                        && dep["req"] == "^0.1.1"
                         && dep["optional"] == false
                         && dep["path"].is_null(),
                     "only the domain may use the standalone DAG utility"
@@ -90,7 +90,7 @@ fn validate_metadata(packages: &[Value]) -> Result<()> {
                 );
                 ensure!(
                     dep["source"] == REGISTRY
-                        && dep["req"] == "^0.3.1"
+                        && dep["req"] == "^0.4.1"
                         && dep["optional"] == false
                         && dep["features"].as_array().is_some_and(|features| features
                             .iter()
@@ -145,8 +145,10 @@ fn validate_metadata(packages: &[Value]) -> Result<()> {
 }
 
 // A second registry or git copy can introduce an incompatible second set of
-// ObjectId/Store types. Keep the module count and versions free to evolve.
-fn validate_lock(packages: &[TomlValue]) -> Result<()> {
+// ObjectId/Store types. The standalone SDK only needs the DAG utility.
+const GRAPH_PACKAGES: [&str; 3] = ["meros", "libmeros", "meros-dag"];
+
+fn validate_lock(packages: &[TomlValue], expected: &[&str]) -> Result<()> {
     let mut seen = BTreeSet::new();
     for package in packages {
         let name = package["name"].as_str().context("missing package name")?;
@@ -163,8 +165,8 @@ fn validate_lock(packages: &[TomlValue]) -> Result<()> {
         }
     }
     ensure!(
-        seen.contains("meros") && seen.contains("meros-dag"),
-        "missing Meros facade or DAG"
+        seen == expected.iter().copied().collect(),
+        "unexpected Meros package set {seen:?}, expected {expected:?}"
     );
     Ok(())
 }
@@ -172,8 +174,18 @@ fn validate_lock(packages: &[TomlValue]) -> Result<()> {
 #[test]
 fn meros_adapter_dependency_boundary_baseline_passes() -> Result<()> {
     validate_metadata(&packages())?;
-    let lock: TomlValue = toml::from_str(&fs::read_to_string(root().join("Cargo.lock"))?)?;
-    validate_lock(lock["package"].as_array().context("missing packages")?)
+    for (path, required) in [
+        ("Cargo.lock", GRAPH_PACKAGES.as_slice()),
+        ("examples/sdk-daily/Cargo.lock", ["meros-dag"].as_slice()),
+    ] {
+        let lock: TomlValue = toml::from_str(&fs::read_to_string(root().join(path))?)?;
+        validate_lock(
+            lock["package"].as_array().context("missing packages")?,
+            required,
+        )
+        .with_context(|| format!("checking {path}"))?;
+    }
+    Ok(())
 }
 
 #[test]
@@ -195,6 +207,9 @@ fn dependency_guard_rejects_bypasses() {
         deps.push(json!({"name":"mcbtodo-storage-sqlite"}))
     });
     rejects("mcbtodo-domain", |deps| deps.push(json!({"name":"meros"})));
+    rejects("mcbtodo-application", |deps| {
+        deps.push(json!({"name":"libmeros"}))
+    });
     rejects("mcbtodo-domain", |deps| {
         deps.iter_mut().find(|d| d["name"] == "meros-dag").unwrap()["path"] = json!(root());
     });
@@ -212,7 +227,7 @@ fn dependency_guard_rejects_bypasses() {
     });
     rejects(ADAPTER, |deps| {
         let dep = deps.iter_mut().find(|d| d["name"] == "meros").unwrap();
-        dep["req"] = json!("^0.3.0");
+        dep["req"] = json!("^0.4.0");
     });
     rejects(ADAPTER, |deps| {
         let dep = deps.iter_mut().find(|d| d["name"] == "meros").unwrap();
@@ -241,7 +256,10 @@ fn dependency_guard_rejects_bypasses() {
 fn lock_guard_rejects_path_git_unchecked_and_duplicate_meros_packages() -> Result<()> {
     let lock: TomlValue = toml::from_str(&fs::read_to_string(root().join("Cargo.lock"))?)?;
     let baseline = lock["package"].as_array().context("missing packages")?;
-    validate_lock(baseline)?;
+    validate_lock(baseline, &GRAPH_PACKAGES)?;
+    let mut without_store = baseline.clone();
+    without_store.retain(|p| p["name"].as_str() != Some("libmeros"));
+    assert!(validate_lock(&without_store, &GRAPH_PACKAGES).is_err());
     for field in ["source", "checksum"] {
         let mut packages = baseline.clone();
         let dag = packages
@@ -249,18 +267,20 @@ fn lock_guard_rejects_path_git_unchecked_and_duplicate_meros_packages() -> Resul
             .find(|p| p["name"].as_str() == Some("meros-dag"))
             .unwrap();
         dag.as_table_mut().unwrap().remove(field);
-        assert!(validate_lock(&packages).is_err());
+        assert!(validate_lock(&packages, &GRAPH_PACKAGES).is_err());
     }
-    let mut packages = baseline.clone();
-    let idx = packages
-        .iter()
-        .position(|p| p["name"].as_str() == Some("meros"))
-        .unwrap();
-    packages.push(packages[idx].clone());
-    assert!(validate_lock(&packages).is_err());
-    packages.pop();
-    packages[idx]["source"] = "git+https://github.com/MCB-SMART-BOY/meros".into();
-    assert!(validate_lock(&packages).is_err());
+    for name in ["meros", "libmeros"] {
+        let mut packages = baseline.clone();
+        let idx = packages
+            .iter()
+            .position(|p| p["name"].as_str() == Some(name))
+            .unwrap();
+        packages.push(packages[idx].clone());
+        assert!(validate_lock(&packages, &GRAPH_PACKAGES).is_err());
+        packages.pop();
+        packages[idx]["source"] = format!("git+https://github.com/MCB-SMART-BOY/{name}").into();
+        assert!(validate_lock(&packages, &GRAPH_PACKAGES).is_err());
+    }
     Ok(())
 }
 

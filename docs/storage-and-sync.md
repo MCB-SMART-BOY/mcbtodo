@@ -2,7 +2,7 @@
 
 <a name="storage-recovery-and-sync-model"></a>
 
-先判断要恢复的对象。误改文档、批次中断、换设备和给另一份 Vault 传几条记录需要不同的工具。使用步骤见[迁移与恢复](migration.md)和[导出与交换](exchange.md)。本文按 [0.7.0](release-0.7.md) 说明， [0.3.1](release-0.3.md) 有不同的 SQLite 契约和恢复边界。
+先判断要恢复的对象。误改文档、批次中断、换设备和给另一份 Vault 传几条记录需要不同的工具。使用步骤见[迁移与恢复](migration.md)和[导出与交换](exchange.md)。本文按 [0.7.1](release-0.7.1.md) 说明， [0.3.1](release-0.3.md) 有不同的 SQLite 契约和恢复边界。
 
 ## 数据放在哪里
 
