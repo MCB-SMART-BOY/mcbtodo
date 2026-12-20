@@ -16,8 +16,9 @@ pub use mcbtodo_platform::{
     },
 };
 
-/// Connect to a running Linux service for an explicit absolute path or the
+/// Connect to a running service for an explicit absolute path or the
 /// current device selection. This requires read access to the manifest.
+/// On macOS and Windows this requires a live attached desktop in this process.
 /// Check that the path still identifies the same root after the handshake.
 /// The returned client pins that root and the service's epoch for later IPC.
 /// This function never initializes a store, starts a service or saves a choice.
@@ -67,11 +68,13 @@ impl InstalledCore {
                 .with_context(|| format!("无法打开核心程序 {}", path.display()))?,
             path,
         };
-        let output = core
-            .command()
-            .arg("--version")
-            .env_clear()
-            .current_dir("/")
+        let mut probe = core.command();
+        probe.arg("--version").env_clear();
+        #[cfg(unix)]
+        probe.current_dir("/");
+        #[cfg(windows)]
+        probe.current_dir(core.path.parent().context("核心程序路径无效")?);
+        let output = probe
             .output()
             .with_context(|| format!("无法检查核心程序版本 {}", core.path.display()))?;
         let expected = format!("mcbtodo {}", crate::CORE_VERSION);
@@ -95,10 +98,15 @@ impl InstalledCore {
 
     // The root argument selects the database. HOME independently selects
     // the device state, including the socket, owner record and service lock.
-    #[cfg(all(target_os = "linux", feature = "interactive"))]
+    #[cfg(all(
+        any(target_os = "linux", target_os = "macos", windows),
+        feature = "interactive"
+    ))]
     pub(crate) fn workspace_command(&self, paths: &WorkspacePaths) -> Command {
         let mut command = self.command();
         command.env("HOME", paths.home_dir());
+        #[cfg(windows)]
+        command.env("USERPROFILE", paths.home_dir());
         command
     }
 
@@ -112,17 +120,49 @@ impl InstalledCore {
             command.arg0(&self.path);
             command
         }
-        #[cfg(not(target_os = "linux"))]
+        #[cfg(windows)]
+        {
+            use std::os::windows::process::CommandExt;
+            const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+            let mut command = Command::new(&self.path);
+            command.creation_flags(CREATE_NO_WINDOW);
+            command
+        }
+        #[cfg(not(any(target_os = "linux", windows)))]
         Command::new(&self.path)
     }
+}
+
+const CORE: &str = if cfg!(windows) {
+    "mcbtodo.exe"
+} else {
+    "mcbtodo"
+};
+
+#[cfg(any(test, target_os = "macos"))]
+fn app_sibling(executable: &Path) -> Option<PathBuf> {
+    let bin = executable.parent()?;
+    let contents = bin.parent()?;
+    let app = contents.parent()?;
+    if bin.ends_with("MacOS") && contents.ends_with("Contents") && app.extension()? == "app" {
+        return Some(app.with_file_name(CORE));
+    }
+    None
 }
 
 fn runtime_path(executable: &Path, configured: Option<PathBuf>) -> Result<PathBuf> {
     let program = if let Some(dir) = configured {
         ensure!(dir.is_absolute(), "MCB_RUNTIME_DIR 需要指定绝对路径");
-        dir.join("mcbtodo")
+        dir.join(CORE)
     } else {
-        executable.with_file_name("mcbtodo")
+        let sibling = executable.with_file_name(CORE);
+        #[cfg(target_os = "macos")]
+        let sibling = if !sibling.try_exists()? {
+            app_sibling(executable).unwrap_or(sibling)
+        } else {
+            sibling
+        };
+        sibling
     };
     ensure!(program.is_file(), "找不到核心程序 {}", program.display());
     Ok(program)
@@ -132,6 +172,7 @@ fn runtime_path(executable: &Path, configured: Option<PathBuf>) -> Result<PathBu
 mod tests {
     use super::*;
 
+    #[cfg(unix)]
     #[test]
     fn manifest_probe_does_not_open_or_initialize_the_store() -> Result<()> {
         use mcbtodo_domain::Id;
@@ -268,7 +309,7 @@ mod tests {
             std::fs::write(dir.path().join(name), "")?;
         }
         assert!(runtime_path(&gui, None).is_err());
-        let core = dir.path().join("mcbtodo");
+        let core = dir.path().join(CORE);
         std::fs::write(&core, "")?;
         assert_eq!(runtime_path(&gui, None)?, core);
         assert_eq!(runtime_path(&core, None)?, core);
@@ -276,10 +317,18 @@ mod tests {
         let external = dir.path().join("elsewhere");
         assert!(runtime_path(&gui, Some(external.clone())).is_err());
         std::fs::create_dir(&external)?;
-        let explicit = external.join("mcbtodo");
+        let explicit = external.join(CORE);
         std::fs::write(&explicit, "")?;
         assert_eq!(runtime_path(&gui, Some(external))?, explicit);
         Ok(())
+    }
+
+    #[test]
+    fn only_an_application_bundle_has_a_second_sibling_location() {
+        let app = Path::new("应用 程序/mcbtodo Desktop.app/Contents/MacOS/mcbtodo-desktop");
+        assert_eq!(app_sibling(app), Some(Path::new("应用 程序").join(CORE)));
+        assert!(app_sibling(Path::new("bin/Contents/MacOS/mcbtodo-desktop")).is_none());
+        assert!(app_sibling(Path::new("bin/mcbtodo-desktop")).is_none());
     }
 
     #[cfg(target_os = "linux")]

@@ -24,6 +24,12 @@ uuid = { workspace = true, features = ["v4"] }
 [target.'cfg(unix)'.dependencies]
 rustix = { workspace = true, features = ["fs", "process"] }
 
+[target.'cfg(windows)'.dependencies]
+winapi-util.workspace = true
+win-security-identifier.workspace = true
+windows-permissions.workspace = true
+winsafe.workspace = true
+
 [target.'cfg(target_os = "linux")'.dependencies]
 mcbtodo-ports.workspace = true
 rustix = { workspace = true, features = ["event", "net"] }

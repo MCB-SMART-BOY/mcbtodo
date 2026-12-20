@@ -25,7 +25,6 @@ pub use grants::{GrantEdit, ScopeAccess};
 pub use mcbtodo_domain::workspace::access::Right as ScopeRight;
 mod agent;
 pub use agent::AgentApproval;
-#[cfg(all(target_os = "linux", feature = "native-agent"))]
 pub use agent::ModelService;
 mod batch;
 mod conversations;
@@ -35,9 +34,15 @@ pub mod environment;
 pub mod journal;
 pub use batch::{place_block, shift_block};
 pub use environment::Environment;
-#[cfg(all(target_os = "linux", feature = "host"))]
+#[cfg(all(
+    any(target_os = "linux", target_os = "macos", windows),
+    feature = "host"
+))]
 mod startup;
-#[cfg(all(target_os = "linux", feature = "host"))]
+#[cfg(all(
+    any(target_os = "linux", target_os = "macos", windows),
+    feature = "host"
+))]
 pub mod workspace;
 
 #[cfg(feature = "host")]
@@ -112,7 +117,10 @@ impl Frontend {
 pub struct Desk {
     sdk: Option<crate::Client>,
     writes: Writes,
-    #[cfg(all(target_os = "linux", feature = "host"))]
+    #[cfg(all(
+        any(target_os = "linux", target_os = "macos", windows),
+        feature = "host"
+    ))]
     service: Option<Arc<startup::SessionService>>,
     pub scope: Id,
     pub scopes: Vec<Scope>,
@@ -165,7 +173,10 @@ impl Desk {
         let mut window = Self {
             sdk: self.sdk.clone(),
             writes: Writes::default(),
-            #[cfg(all(target_os = "linux", feature = "host"))]
+            #[cfg(all(
+                any(target_os = "linux", target_os = "macos", windows),
+                feature = "host"
+            ))]
             service: self.service.clone(),
             paths: self.paths.clone(),
             socket: self.socket.clone(),
@@ -212,7 +223,10 @@ impl Desk {
         Self {
             sdk: None,
             writes: Writes::default(),
-            #[cfg(all(target_os = "linux", feature = "host"))]
+            #[cfg(all(
+                any(target_os = "linux", target_os = "macos", windows),
+                feature = "host"
+            ))]
             service: None,
             scope: view.cursor.root,
             scopes: vec![],

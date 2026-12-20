@@ -1,6 +1,10 @@
 //! One root-bound exchange. Only an absent listener permits offline opening.
 //! Apply uses the durable request identity when the client loses its reply.
 mod access;
+#[cfg(any(windows, target_os = "macos", test))]
+mod attached;
+#[cfg(any(windows, target_os = "macos", test))]
+pub use attached::{Attached, serve_attached};
 mod outcome;
 use crate::{ProtocolError, wire};
 pub use access::{Access, secret};
@@ -209,7 +213,11 @@ fn exchange(
     command: &Command,
     timeout: Duration,
 ) -> Result<Option<Reply>, ExchangeError> {
-    #[cfg(not(target_os = "linux"))]
+    #[cfg(any(windows, target_os = "macos"))]
+    {
+        attached::exchange(socket, root, identity, access, command, timeout)
+    }
+    #[cfg(not(any(windows, target_os = "macos", target_os = "linux")))]
     {
         let _ = (socket, root, identity, access, command, timeout);
         Ok(None)

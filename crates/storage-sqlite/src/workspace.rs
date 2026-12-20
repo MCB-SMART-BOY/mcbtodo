@@ -13,10 +13,13 @@ use rusqlite::{
 };
 use serde::Serialize;
 use sha2::{Digest, Sha256};
+#[cfg(unix)]
+use std::os::unix::fs::{MetadataExt, OpenOptionsExt};
+#[cfg(windows)]
+use std::os::windows::fs::OpenOptionsExt;
 use std::{
     collections::BTreeMap,
-    fs::{self, OpenOptions},
-    os::unix::fs::{MetadataExt, OpenOptionsExt},
+    fs::{self, File, OpenOptions},
     path::{Path, PathBuf},
     sync::OnceLock,
     time::Instant,
@@ -90,17 +93,60 @@ pub fn contract() -> &'static str {
     ID.get_or_init(|| digest(include_bytes!("workspace/contract.json")))
 }
 
-fn identity(path: &Path) -> Result<(u64, u64)> {
-    file_id(path, &fs::symlink_metadata(path)?)
+// Sample length and identity from the same object. In particular, opening
+// an extra file descriptor on Unix would interfere with SQLite's locks.
+struct FileStamp {
+    id: (u64, u64),
+    len: u64,
 }
 
-fn file_id(path: &Path, m: &fs::Metadata) -> Result<(u64, u64)> {
-    ensure!(
-        m.is_file() && m.nlink() == 1,
-        "expected unaliased file at {}",
-        path.display()
-    );
-    Ok((m.dev(), m.ino()))
+impl FileStamp {
+    #[cfg(unix)]
+    fn metadata(path: &Path, m: fs::Metadata) -> Result<Self> {
+        ensure!(
+            m.is_file() && m.nlink() == 1,
+            "expected unaliased file at {}",
+            path.display()
+        );
+        Ok(Self {
+            id: (m.dev(), m.ino()),
+            len: m.len(),
+        })
+    }
+
+    fn path(path: &Path) -> Result<Self> {
+        #[cfg(unix)]
+        return Self::metadata(path, fs::symlink_metadata(path)?);
+        #[cfg(windows)]
+        return Self::opened(path, &private_options().access_mode(0).open(path)?);
+    }
+
+    fn opened(path: &Path, file: &File) -> Result<Self> {
+        #[cfg(unix)]
+        return Self::metadata(path, file.metadata()?);
+        #[cfg(windows)]
+        Ok(Self {
+            id: mcbtodo_platform::private_file::handle_id(file)
+                .with_context(|| format!("expected unaliased file at {}", path.display()))?,
+            len: file.metadata()?.len(),
+        })
+    }
+}
+
+fn identity(path: &Path) -> Result<(u64, u64)> {
+    Ok(FileStamp::path(path)?.id)
+}
+
+fn private_options() -> OpenOptions {
+    let mut options = OpenOptions::new();
+    #[cfg(unix)]
+    options.mode(0o600);
+    #[cfg(windows)]
+    {
+        const FILE_FLAG_OPEN_REPARSE_POINT: u32 = 0x0020_0000;
+        options.custom_flags(FILE_FLAG_OPEN_REPARSE_POINT);
+    }
+    options
 }
 
 fn files(path: &Path) -> Result<([(u64, u64); 3], u64)> {
@@ -108,15 +154,14 @@ fn files(path: &Path) -> Result<([(u64, u64); 3], u64)> {
         matches!(fs::symlink_metadata(path.with_extension("sqlite3-journal")), Err(e) if e.kind() == std::io::ErrorKind::NotFound),
         "unexpected SQLite sidecar"
     );
-    let wal = path.with_extension("sqlite3-wal");
-    let meta = fs::symlink_metadata(&wal)?;
+    let wal = FileStamp::path(&path.with_extension("sqlite3-wal"))?;
     Ok((
         [
             identity(path)?,
-            file_id(&wal, &meta)?,
+            wal.id,
             identity(&path.with_extension("sqlite3-shm"))?,
         ],
-        meta.len(),
+        wal.len,
     ))
 }
 
@@ -127,19 +172,15 @@ fn connect(control: &Path, create: bool) -> Result<(Connection, PathBuf, (u64, u
         match fs::symlink_metadata(&side) {
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
             Err(e) => return Err(e.into()),
-            Ok(meta) => {
+            Ok(_) => {
                 // Presence is optional at rest. Never follow aliases through SQLite.
                 ensure!(!create && suffix != "-journal", "unexpected SQLite sidecar");
-                file_id(&side, &meta)?;
+                identity(&side)?;
             }
         }
     }
     if create {
-        OpenOptions::new()
-            .write(true)
-            .create_new(true)
-            .mode(0o600)
-            .open(&path)?;
+        private_options().write(true).create_new(true).open(&path)?;
     }
     let inode = identity(&path)?;
     let db = Connection::open_with_flags(

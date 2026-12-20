@@ -1,4 +1,4 @@
-//! Native, offline terminal distributions.
+//! Native CLI and attached desktop owner.
 use crate::engineering::{digest, run};
 use anyhow::{Context, Result, ensure};
 use std::{
@@ -46,7 +46,7 @@ fn guide() -> String {
 
 要查看自己的 Markdown 工作区，请将 example 替换为工作区路径。用 `{cli} help all` 查看命令。
 这里提供终端程序。图形界面、Daemon、Worker 和后台自动化不包含在内。
-依赖 Linux 服务的命令不能在此包中使用。Windows 也不提供 SQLite 工作区、备份、恢复和私有提案。
+本包也提供原版 Desktop 的 SQLite 核心。将核心程序放在同架构的桌面程序或 .app 旁边。桌面按需启动私有子进程，同一进程中的窗口共用一个工作区写锁。常驻后台服务、原生 Agent 适配器仍限 Linux。Windows 不提供备份、恢复和私有提案。
 "#,
         env!("CARGO_PKG_VERSION")
     )
@@ -189,6 +189,7 @@ pub(crate) fn build(root: &Path, bin: &Path, out: &Path) -> Result<()> {
         }
     }
     exercise(&extracted)?;
+    crate::engineering::desktop_host(root, &extracted)?;
     let sum = digest(&archive)?;
     let check = format!("{name}.sha256");
     fs::write(stage.join(&check), format!("{sum}  {name}\n"))?;

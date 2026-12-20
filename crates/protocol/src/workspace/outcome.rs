@@ -1,6 +1,5 @@
 //! Operation-specific response validation shared by the SDK and workspace transports.
 use super::{Command, Id, ProtocolError};
-#[cfg(target_os = "linux")]
 use super::{Cursor, Reply};
 pub use mcbtodo_domain::workspace::service::FailureCode;
 use serde::{Deserialize, Serialize};
@@ -92,7 +91,6 @@ pub fn request_id(command: &Command) -> Option<Id> {
     }
 }
 
-#[cfg(target_os = "linux")]
 pub(super) fn validate(
     command: &Command,
     identity: Option<(Id, Id)>,

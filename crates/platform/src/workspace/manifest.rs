@@ -5,7 +5,6 @@ use anyhow::{Context, Result, ensure};
 use std::{
     fs::{self, File},
     io::Read,
-    os::unix::fs::MetadataExt,
     path::Path,
 };
 use uuid::Uuid as Id;
@@ -23,16 +22,30 @@ pub fn manifest_for(id: Id, format: &str) -> String {
     )
 }
 
-pub fn manifest_text(control: &Path) -> Result<(Id, String)> {
+#[cfg(unix)]
+fn open_manifest(control: &Path) -> Result<File> {
     use rustix::fs::{Mode, OFlags, open, openat};
+    use std::os::unix::fs::MetadataExt;
     let flags = OFlags::RDONLY | OFlags::NOFOLLOW | OFlags::CLOEXEC | OFlags::NONBLOCK;
     let dir = open(control, flags | OFlags::DIRECTORY, Mode::empty())?;
     let file = File::from(openat(&dir, "manifest.toml", flags, Mode::empty())?);
     let meta = file.metadata()?;
     ensure!(
-        meta.is_file() && meta.nlink() == 1 && meta.len() < 512,
+        meta.is_file() && meta.nlink() == 1,
         "invalid workspace manifest"
     );
+    Ok(file)
+}
+
+#[cfg(windows)]
+fn open_manifest(control: &Path) -> Result<File> {
+    let _directory = crate::private_file::private_directory(control)?;
+    crate::private_file::read_private_file(&control.join("manifest.toml"))
+}
+
+pub fn manifest_text(control: &Path) -> Result<(Id, String)> {
+    let file = open_manifest(control)?;
+    ensure!(file.metadata()?.len() < 512, "invalid workspace manifest");
     let mut text = String::new();
     file.take(512).read_to_string(&mut text)?;
     let id = text

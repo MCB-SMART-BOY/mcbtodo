@@ -10,7 +10,6 @@ use mcbtodo_domain::{Id, workspace::access::Right};
 use mcbtodo_platform::WorkspacePaths;
 use rustix::fs::{OFlags, fcntl_setfl};
 use serde_json::Value;
-pub use services::ModelService;
 use std::{
     collections::BTreeMap,
     io::{ErrorKind, Read, Write},

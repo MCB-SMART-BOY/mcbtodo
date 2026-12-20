@@ -3,23 +3,12 @@
 //! retain the reviewed address and never look up a replacement by name.
 use super::{Adapter, Desk, Id, Profile, validate};
 use crate::desk::agent::{
-    Model,
+    Model, ModelService,
     selection::{Choice, Route},
 };
 use anyhow::{Context, Result, ensure};
 use serde::{Deserialize, Serialize};
 use std::{collections::BTreeSet, path::PathBuf};
-
-#[derive(Clone, Debug, Deserialize, Serialize, PartialEq, Eq)]
-#[serde(deny_unknown_fields)]
-pub struct ModelService {
-    pub id: Id,
-    pub name: String,
-    pub endpoint: String,
-    pub model: String,
-    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
-    pub default: bool,
-}
 
 #[derive(Default, Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]

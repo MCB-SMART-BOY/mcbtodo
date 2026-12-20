@@ -216,7 +216,7 @@ fn state_file_reader_rejects_symlinks_and_unsafe_permissions() -> anyhow::Result
     Ok(())
 }
 
-#[cfg(unix)]
+#[cfg(any(unix, windows))]
 #[test]
 fn config_and_state_readers_reject_hard_linked_files() -> anyhow::Result<()> {
     let home = TempDir::new()?;
@@ -751,7 +751,7 @@ fn cache_file_helpers_reject_final_symlink_and_non_normal_paths() -> anyhow::Res
     Ok(())
 }
 
-#[cfg(unix)]
+#[cfg(any(unix, windows))]
 #[test]
 fn state_edits_only_replace_the_snapshot_observed_under_the_device_lock() -> anyhow::Result<()> {
     let home = TempDir::new()?;

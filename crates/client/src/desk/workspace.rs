@@ -5,10 +5,9 @@ use crate::host::installed;
 use anyhow::{Context as _, Result, bail, ensure};
 use chrono::NaiveDate;
 use chrono_tz::Tz;
-use mcbtodo_platform::{
-    service::{Purpose, inspect},
-    workspace::SetupFailure as LocalFailure,
-};
+#[cfg(target_os = "linux")]
+use mcbtodo_platform::service::{Purpose, inspect};
+use mcbtodo_platform::workspace::SetupFailure as LocalFailure;
 use mcbtodo_protocol::{ProtocolError, workspace::FailureCode};
 use std::{
     fs, io,
@@ -121,6 +120,7 @@ impl Target {
         // A user manager may be associated with the process HOME. Reject
         // mismatched managed services before creating or restoring anything.
         // Startup repeats this check before it may start the unit.
+        #[cfg(target_os = "linux")]
         inspect(
             paths.home_dir(),
             core.path(),
@@ -133,6 +133,11 @@ impl Target {
                     .arg(&root)
                     .args(["workspace", "init", "--", initial_name]);
             }
+            #[cfg(not(target_os = "linux"))]
+            Kind::Upgrade | Kind::Backup => {
+                bail!("请在 Linux 上完成升级或恢复后再选择生成的工作区")
+            }
+            #[cfg(target_os = "linux")]
             Kind::Upgrade | Kind::Backup => {
                 paths.prepare_state()?;
                 ensure!(!root.try_exists()?, SetupIssue::DestinationExists);
@@ -288,8 +293,11 @@ mod tests {
         fs::remove_dir_all(paths.vault_root())?;
         assert!(paths.existing_markdown_config()?.is_none());
         assert!(!paths.vault_root().try_exists()?);
-        std::os::unix::fs::symlink(paths.state_dir(), paths.vault_root())?;
-        assert!(paths.existing_markdown_config().is_err());
+        #[cfg(unix)]
+        {
+            std::os::unix::fs::symlink(paths.state_dir(), paths.vault_root())?;
+            assert!(paths.existing_markdown_config().is_err());
+        }
         Ok(())
     }
 
@@ -335,10 +343,16 @@ mod tests {
 
     #[test]
     fn preparation_only_interprets_statuses_for_the_relevant_operation() {
-        use std::{os::unix::process::ExitStatusExt, process::Output};
+        #[cfg(unix)]
+        use std::os::unix::process::ExitStatusExt;
+        #[cfg(windows)]
+        use std::os::windows::process::ExitStatusExt;
         let issue = |kind, code| {
-            let output = Output {
+            let output = std::process::Output {
+                #[cfg(unix)]
                 status: std::process::ExitStatus::from_raw(code << 8),
+                #[cfg(windows)]
+                status: std::process::ExitStatus::from_raw(code),
                 stderr: b"unrelated: another workspace owner".to_vec(),
                 stdout: vec![],
             };

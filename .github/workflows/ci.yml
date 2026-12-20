@@ -65,12 +65,27 @@ jobs:
           if-no-files-found: error
           compression-level: 0
 
-  macos-cli:
-    name: macOS ARM64 CLI and Vault
-    runs-on: macos-15
-    timeout-minutes: 20
+  native-client:
+    name: Native workspace · ${{ matrix.target }}
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - runner: macos-15
+            target: aarch64-apple-darwin
+          - runner: macos-15-intel
+            target: x86_64-apple-darwin
+          - runner: windows-2025
+            target: x86_64-pc-windows-msvc
+          - runner: windows-11-arm
+            target: aarch64-pc-windows-msvc
     env:
+      RUSTUP_TOOLCHAIN: stable-${{ matrix.target }}
       RUSTFLAGS: -D warnings
+      CARGO_PROFILE_DEV_DEBUG: 0
+      CARGO_PROFILE_TEST_DEBUG: 0
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -78,29 +93,9 @@ jobs:
           persist-credentials: false
 
       - name: Set up native Rust
-        run: |
-          test "$(uname -m)" = arm64
-          rustup toolchain install "$RUSTUP_TOOLCHAIN" --profile minimal
+        run: rustup toolchain install stable-${{ matrix.target }} --profile minimal
 
-      - name: Check native clients, settings and offline workspace
-        run: cargo xtask ci
-
-  windows-cli:
-    name: Windows x86_64 CLI and Vault
-    runs-on: windows-2025
-    timeout-minutes: 20
-    env:
-      RUSTFLAGS: -D warnings
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          path: mcbtodo
-          persist-credentials: false
-
-      - name: Set up native Rust
-        run: rustup toolchain install "$env:RUSTUP_TOOLCHAIN" --profile minimal
-
-      - name: Check native clients, settings and offline workspace
+      - name: Test CLI, workspace storage and the Desktop SDK with an attached owner
         run: cargo xtask ci
 
   cross-check:

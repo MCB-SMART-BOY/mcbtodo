@@ -2,7 +2,7 @@
 //! fixed-size lower bound outside SQLite so loss of a WAL tail is detectable.
 //! Neither slot contains user data or an independently replayable transaction.
 use super::*;
-use std::{fs::File, os::unix::fs::FileExt};
+use std::io::{Read, Seek, SeekFrom, Write};
 
 const CONFIRMED: &str = "confirmed";
 const STRIDE: u64 = 4096;
@@ -37,9 +37,10 @@ impl Point {
         record
     }
 
-    fn read(file: &File, offset: u64) -> Result<Option<Self>> {
+    fn read(file: &mut File, offset: u64) -> Result<Option<Self>> {
         let mut bytes = [0; SIZE];
-        file.read_exact_at(&mut bytes, offset)?;
+        file.seek(SeekFrom::Start(offset))?;
+        file.read_exact(&mut bytes)?;
         let value = Self {
             position: u64::from_le_bytes(bytes[..8].try_into()?),
             seal: bytes[8..40].try_into()?,
@@ -63,14 +64,14 @@ impl Confirmation {
         let path = control.join(CONFIRMED);
         let inode = identity(&path)
             .context("missing or invalid workspace confirmation, restore a verified backup")?;
-        let file = OpenOptions::new().read(true).write(true).open(&path)?;
-        let meta = file.metadata()?;
+        let mut file = private_options().read(true).write(true).open(&path)?;
+        let opened = FileStamp::opened(&path, &file)?;
         ensure!(
-            file_id(&path, &meta)? == inode && meta.len() == STRIDE * 2,
+            opened.id == inode && opened.len == STRIDE * 2,
             "invalid workspace confirmation"
         );
-        let a = Point::read(&file, 0)?;
-        let b = Point::read(&file, STRIDE)?;
+        let a = Point::read(&mut file, 0)?;
+        let b = Point::read(&mut file, STRIDE)?;
         let (latest, other) = match (a, b) {
             (Some(a), Some(b)) if a.position > b.position => (a, Some(b)),
             (Some(a), None) => (a, None),
@@ -87,9 +88,9 @@ impl Confirmation {
 
     pub fn check(&self, control: &Path) -> Result<()> {
         let path = control.join(CONFIRMED);
-        let m = fs::symlink_metadata(&path)?;
+        let stamp = FileStamp::path(&path)?;
         ensure!(
-            file_id(&path, &m)? == self.inode && m.len() == STRIDE * 2,
+            stamp.id == self.inode && stamp.len == STRIDE * 2,
             "workspace confirmation replaced"
         );
         Ok(())
@@ -97,11 +98,7 @@ impl Confirmation {
 
     pub fn install(control: &Path, owner: &OwnerLock, position: u64, seal: &str) -> Result<()> {
         let path = control.join(CONFIRMED);
-        let file = OpenOptions::new()
-            .create_new(true)
-            .mode(0o600)
-            .write(true)
-            .open(&path)?;
+        let mut file = private_options().create_new(true).write(true).open(&path)?;
         file.set_len(STRIDE * 2)?;
         let point = Point::new(position, seal)?;
         // Both records are valid from installation, including on imported
@@ -110,8 +107,10 @@ impl Confirmation {
             position: 0,
             seal: [0; 32],
         };
-        file.write_all_at(&spare.encode(), STRIDE - point.offset())?;
-        file.write_all_at(&point.encode(), point.offset())?;
+        file.seek(SeekFrom::Start(STRIDE - point.offset()))?;
+        file.write_all(&spare.encode())?;
+        file.seek(SeekFrom::Start(point.offset()))?;
+        file.write_all(&point.encode())?;
         file.sync_all()?;
         owner.sync_all()?;
         Ok(())
@@ -121,11 +120,12 @@ impl Confirmation {
         owner.check(control)?;
         self.check(control)?;
         ensure!(
-            Point::read(&self.file, self.latest.offset())? == Some(self.latest),
+            Point::read(&mut self.file, self.latest.offset())? == Some(self.latest),
             "workspace confirmation changed"
         );
         let next = Point::new(self.latest.position + 1, seal)?;
-        self.file.write_all_at(&next.encode(), next.offset())?;
+        self.file.seek(SeekFrom::Start(next.offset()))?;
+        self.file.write_all(&next.encode())?;
         #[cfg(test)]
         tests::stop("written");
         self.file.sync_data()?;
@@ -166,6 +166,7 @@ impl Store {
     }
 
     /// Capture via the resident connection so committed WAL frames are included.
+    #[cfg(unix)]
     pub fn snapshot(&self, destination: &Path) -> Result<()> {
         self.check()?;
         OpenOptions::new()
@@ -191,6 +192,7 @@ impl Store {
 
     /// On an unpublished copy only. A live root must never regenerate a
     /// missing confirmation from a possibly rolled-back database.
+    #[cfg(unix)]
     pub fn install_snapshot(
         control: &Path,
         owner: &OwnerLock,

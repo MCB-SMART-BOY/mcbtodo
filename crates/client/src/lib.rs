@@ -1,10 +1,12 @@
 #![doc = include_str!("../README.md")]
 
 /// Exact core build required by the running service and local host tools.
-pub const CORE_VERSION: &str = "0.7.4";
+pub const CORE_VERSION: &str = "0.7.5";
 /// Version of the SDK actually linked by the consumer.
 pub const SDK_VERSION: &str = env!("CARGO_PKG_VERSION");
 pub use mcbtodo_protocol::wire::PROTOCOL_VERSION as WORKSPACE_IPC;
+#[cfg(any(windows, target_os = "macos"))]
+pub use mcbtodo_protocol::workspace::serve_attached;
 
 mod changes;
 mod daily;
@@ -38,17 +40,17 @@ pub mod agent_discovery;
 pub mod calendar_format;
 #[cfg(feature = "markdown")]
 pub mod daemon_client;
-#[cfg(all(unix, feature = "interactive"))]
+#[cfg(all(any(unix, windows), feature = "interactive"))]
 pub mod desk;
-#[cfg(all(unix, feature = "host"))]
+#[cfg(all(any(unix, windows), feature = "host"))]
 pub mod host;
-#[cfg(all(unix, feature = "interactive"))]
+#[cfg(all(any(unix, windows), feature = "interactive"))]
 mod interactive;
 #[cfg(feature = "interactive")]
 pub mod model;
 #[cfg(feature = "interactive")]
 pub mod preferences;
-#[cfg(all(unix, feature = "interactive"))]
+#[cfg(all(any(unix, windows), feature = "interactive"))]
 pub mod workspace;
 
 #[cfg(any(feature = "interactive", feature = "markdown"))]

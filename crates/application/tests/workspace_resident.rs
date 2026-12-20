@@ -1,6 +1,6 @@
 //! Real SQLite files and one Meros owner. Durations include a round trip
 //! through the queue unless a finer-grained internal stage is named.
-#![cfg(all(unix, feature = "meros-graph"))]
+#![cfg(all(any(unix, windows), feature = "meros-graph"))]
 use anyhow::{Result, ensure};
 use chrono::NaiveDate;
 use mcbtodo_application::workspace::{Workspace, serve};

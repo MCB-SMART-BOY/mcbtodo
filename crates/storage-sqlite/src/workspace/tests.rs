@@ -58,10 +58,33 @@ fn open(path: &Path) -> Result<Recovered> {
     Store::open(path, OwnerLock::acquire(path)?)
 }
 
-fn seeded() -> Result<tempfile::TempDir> {
-    let tmp = tempfile::Builder::new()
-        .permissions(std::os::unix::fs::PermissionsExt::from_mode(0o700))
-        .tempdir()?;
+struct Fixture {
+    _sandbox: tempfile::TempDir,
+    control: PathBuf,
+}
+
+impl Fixture {
+    fn path(&self) -> &Path {
+        &self.control
+    }
+}
+
+fn seeded() -> Result<Fixture> {
+    // macOS often points TMPDIR through /var -> /private/var. As in
+    // Workspace::create, provide a physical path to SQLITE_OPEN_NOFOLLOW.
+    let sandbox = tempfile::tempdir()?;
+    let control = sandbox.path().canonicalize()?.join("工作区 .mcb");
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::DirBuilderExt;
+        fs::DirBuilder::new().mode(0o700).create(&control)?;
+    }
+    #[cfg(windows)]
+    mcbtodo_platform::private_file::create_private_dir(&control)?;
+    let tmp = Fixture {
+        _sandbox: sandbox,
+        control,
+    };
     let home = Id::new_v4();
     Store::create(
         tmp.path(),
@@ -80,6 +103,23 @@ fn seeded() -> Result<tempfile::TempDir> {
         Id::new_v4(),
     )?;
     Ok(tmp)
+}
+
+#[test]
+fn a_second_owner_or_an_aliased_file_cannot_receive_writes() -> Result<()> {
+    let tmp = seeded()?;
+    let active = open(tmp.path())?;
+    assert!(open(tmp.path()).is_err());
+    active.store.check()?;
+    drop(active);
+    for name in ["confirmed", "workspace.sqlite3"] {
+        let alias = tmp.path().join("extra-link");
+        fs::hard_link(tmp.path().join(name), &alias)?;
+        assert!(open(tmp.path()).is_err());
+        fs::remove_file(alias)?;
+    }
+    open(tmp.path())?.store.check()?;
+    Ok(())
 }
 
 #[test]
@@ -516,7 +556,16 @@ fn a_detached_wal_or_shm_must_never_receive_an_acknowledged_decision() -> Result
         let mut owner = open(tmp.path())?;
         let path = tmp.path().join(format!("workspace.sqlite3-{suffix}"));
         let other = tmp.path().join("detached");
+        #[cfg(unix)]
         fs::rename(&path, &other)?;
+        #[cfg(windows)]
+        if let Err(err) = fs::rename(&path, &other) {
+            // SQLite on Windows opens live sidecars without FILE_SHARE_DELETE.
+            // An OS-level refusal also leaves the original files pinned.
+            assert!(matches!(err.raw_os_error(), Some(5 | 32)));
+            owner.store.check()?;
+            continue;
+        }
         fs::write(&path, [])?;
         let result = accept(&mut owner, Action::Done { items: vec![WORK] }, REQUEST);
         fs::remove_file(&path)?;

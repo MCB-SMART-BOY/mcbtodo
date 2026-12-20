@@ -8,8 +8,6 @@ mod codex;
 #[cfg(all(target_os = "linux", feature = "native-agent"))]
 mod native;
 #[cfg(all(target_os = "linux", feature = "native-agent"))]
-pub use native::ModelService;
-#[cfg(all(target_os = "linux", feature = "native-agent"))]
 mod opencode;
 use super::{AgentSelection, Desk, FocusEdit, Message, PlanRequest, Tool, split};
 #[cfg_attr(
@@ -31,6 +29,19 @@ mod tests;
 
 const LIMIT: usize = 64 * 1024;
 const FILE: &str = "shell-agents.toml";
+
+/// Shared settings model. On hosts without the native sandbox, local
+/// conversation and workspace commands remain available but services do not.
+#[derive(Clone, Debug, Deserialize, serde::Serialize, PartialEq, Eq)]
+#[serde(deny_unknown_fields)]
+pub struct ModelService {
+    pub id: mcbtodo_domain::Id,
+    pub name: String,
+    pub endpoint: String,
+    pub model: String,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub default: bool,
+}
 
 #[derive(Clone)]
 pub(super) struct Adapter {
@@ -179,7 +190,7 @@ impl Desk {
     }
 
     fn profiles(&self) -> Result<BTreeMap<String, Profile>> {
-        if !cfg!(feature = "native-agent") {
+        if !cfg!(all(target_os = "linux", feature = "native-agent")) {
             return Ok(BTreeMap::new());
         }
         let paths = self.paths.as_ref().context("请先打开工作区")?;
@@ -261,6 +272,10 @@ impl Desk {
                 self.agent_name()
             ));
         } else {
+            ensure!(
+                cfg!(all(target_os = "linux", feature = "native-agent")),
+                "原生 Agent 需要在 Linux 上启用 native-agent"
+            );
             let profile = self.profiles()?.remove(name).context(
                 "未找到程序。请安装到 /usr/bin 或在 shell-agents.toml 配置，再重新选择。",
             )?;
@@ -441,22 +456,57 @@ impl Profile {
 
 #[cfg(not(all(target_os = "linux", feature = "native-agent")))]
 impl Desk {
-    pub fn native_program(&self, _: &str) -> Result<()> {
+    fn unsupported_agent<T>() -> Result<T> {
         anyhow::bail!("原生 Agent 需要在 Linux 上启用 native-agent")
+    }
+    pub fn native_program(&self, _: &str) -> Result<()> {
+        Self::unsupported_agent()
     }
     pub fn existing_model(&self, _: &str) -> Result<String> {
-        anyhow::bail!("原生 Agent 需要在 Linux 上启用 native-agent")
+        Self::unsupported_agent()
     }
     pub fn existing_models(&self, _: &str) -> Result<Vec<String>> {
-        anyhow::bail!("原生 Agent 需要在 Linux 上启用 native-agent")
+        Self::unsupported_agent()
     }
     pub fn uses_existing(&self, _: &str) -> bool {
         false
     }
     pub fn available_models(_: &str) -> Result<Vec<String>> {
-        anyhow::bail!("本机 Agent 输入需要在 Linux 上启用 native-agent")
+        Self::unsupported_agent()
     }
     pub fn local_model(&self, _: &str) -> Option<(String, String)> {
+        None
+    }
+    pub fn services(&self, _: &str) -> Result<Vec<ModelService>> {
+        Self::unsupported_agent()
+    }
+    pub fn save_service(
+        &self,
+        _: &str,
+        _: Option<&ModelService>,
+        _: &str,
+        _: &str,
+        _: &str,
+        _: bool,
+    ) -> Result<ModelService> {
+        Self::unsupported_agent()
+    }
+    pub fn delete_service(&self, _: &str, _: &ModelService) -> Result<()> {
+        Self::unsupported_agent()
+    }
+    pub fn clear_model_default(&self, _: &str) -> Result<()> {
+        Self::unsupported_agent()
+    }
+    pub fn clear_existing_default(&self, _: &str, _: &str) -> Result<()> {
+        Self::unsupported_agent()
+    }
+    pub fn default_existing(&self, _: &str) -> Option<String> {
+        None
+    }
+    pub fn set_default_existing(&self, _: &str, _: &str) -> Result<()> {
+        Self::unsupported_agent()
+    }
+    pub fn active_service_id(&self) -> Option<mcbtodo_domain::Id> {
         None
     }
 }

@@ -379,6 +379,25 @@ fn validate_example(root: &Path) -> Result<()> {
 // Keep native client checks identical between CI and a developer checkout. The
 // supported command surface is smaller on Windows than on macOS.
 #[cfg(any(windows, target_os = "macos"))]
+pub(crate) fn desktop_host(root: &Path, dir: &Path) -> Result<()> {
+    run(cargo(root)
+        .args([
+            "test",
+            "--locked",
+            "-p",
+            "mcbtodo-client",
+            "--all-features",
+            "--test",
+            "desktop_host",
+            "--",
+            "--ignored",
+        ])
+        .env("MCB_RUNTIME_DIR", dir.canonicalize()?)
+        .env_remove("MCB_VAULT")
+        .env_remove("MCB_SESSION"))
+}
+
+#[cfg(any(windows, target_os = "macos"))]
 fn portable_clients(root: &Path) -> Result<()> {
     run(cargo(root).args([
         "check",
@@ -397,6 +416,23 @@ fn portable_clients(root: &Path) -> Result<()> {
             .args(args))
     };
     test("mcbtodo-xtask", &[])?;
+    test("mcbtodo-platform", &["--lib"])?;
+    test("mcbtodo-storage-sqlite", &["--lib", "workspace::"])?;
+    test("mcbtodo-application", &["--lib", "workspace::"])?;
+    test(
+        "mcbtodo-application",
+        &[
+            "--test",
+            "concurrent_views",
+            "dropped_runtime_reply_can_be_retried_across_owner_restart",
+            "--",
+            "--exact",
+        ],
+    )?;
+    let mut build = cargo(root);
+    build.args(["build", "-p", "mcbtodo"]);
+    let bin = artifacts(build, &["mcbtodo"], |_| Ok(()))?;
+    desktop_host(root, &bin)?;
     test(
         "mcbtodo-tui",
         &[

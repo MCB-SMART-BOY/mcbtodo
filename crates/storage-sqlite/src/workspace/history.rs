@@ -1,6 +1,7 @@
 //! History is inside the same transaction as the typed tables. The decision
 //! chain also covers no-ops, whose absence would otherwise go undetected.
 use super::*;
+#[cfg(unix)]
 mod upgrade;
 
 const JOURNAL: &str = "

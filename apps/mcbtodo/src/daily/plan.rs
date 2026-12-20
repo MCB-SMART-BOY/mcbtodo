@@ -94,7 +94,6 @@ fn invalid(message: impl Into<String>) -> Failure {
 
 /// Keep a printed follow-up in the same workspace and scope, including
 /// shell-quoted paths selected explicitly by the caller.
-#[cfg(unix)]
 pub(super) fn invocation(
     root: Option<&std::path::Path>,
     zone: Option<chrono_tz::Tz>,

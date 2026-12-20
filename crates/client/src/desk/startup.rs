@@ -2,21 +2,28 @@
 //! Queries, delegated clients and ambiguous write outcomes never start one.
 use super::*;
 use crate::host::{installed, workspace_id};
+#[cfg(target_os = "linux")]
 use mcbtodo_platform::{
     service::{ATTACHED_LOCK_BUSY, start_managed},
     workspace::SetupFailure,
 };
 use mcbtodo_protocol::ProtocolError;
+use std::io;
+#[cfg(target_os = "linux")]
 use std::{
-    io,
     process::{Child, Stdio},
     thread,
     time::{Duration, Instant},
 };
 
+#[cfg(any(target_os = "macos", windows))]
+pub(super) use mcbtodo_protocol::workspace::Attached as SessionService;
+
+#[cfg(target_os = "linux")]
 #[derive(Debug)]
 pub(super) struct SessionService(Child);
 
+#[cfg(target_os = "linux")]
 impl Drop for SessionService {
     fn drop(&mut self) {
         drop(self.0.stdin.take());
@@ -101,19 +108,47 @@ impl Desk {
             crate::ClientError::InvalidRequest
         );
         let connect = || Self::open_projection(paths, root.clone(), zone, date, scope, frontend);
+        #[cfg(any(target_os = "macos", windows))]
+        {
+            // Every owner window needs its own handle, including when a
+            // sibling window already holds the attached process. Delegated
+            // sessions must never launch a service with owner privileges.
+            if std::env::var_os("MCB_SESSION").is_some() {
+                return connect();
+            }
+            let core = installed()?;
+            let service = SessionService::start(
+                &paths.socket_path(),
+                &root,
+                &mut core.workspace_command(paths),
+            )?;
+            let mut desk = connect()?;
+            desk.service = Some(Arc::new(service));
+            Ok(desk)
+        }
+        #[cfg(target_os = "linux")]
+        Self::connect_linux(paths, &root, connect)
+    }
+
+    #[cfg(target_os = "linux")]
+    fn connect_linux(
+        paths: &WorkspacePaths,
+        root: &std::path::Path,
+        connect: impl Fn() -> Result<Self>,
+    ) -> Result<Self> {
         match connect() {
             Err(e) if absent(&e) && std::env::var_os("MCB_SESSION").is_none() => {}
             result => return result,
         }
         let core = installed()?;
         let mut log = tempfile::tempfile()?;
-        let mut child = if start_managed(paths, &root, core.path())? {
+        let mut child = if start_managed(paths, root, core.path())? {
             None
         } else {
             Some(SessionService(
                 core.workspace_command(paths)
                     .args(["serve", "--vault"])
-                    .arg(&root)
+                    .arg(root)
                     .arg("--attached")
                     .stdin(Stdio::piped())
                     .stdout(Stdio::null())

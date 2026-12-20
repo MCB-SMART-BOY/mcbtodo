@@ -38,6 +38,18 @@ pub fn open_private_file(path: &Path) -> Result<File> {
     open_private_at(CWD, path)
 }
 
+/// Open an existing private file for a bounded read. Never create it.
+pub fn read_private_file(path: &Path) -> Result<File> {
+    let flags = OFlags::RDONLY | OFlags::CLOEXEC | OFlags::NOFOLLOW | OFlags::NONBLOCK;
+    let file = File::from(
+        open(path, flags, Mode::empty())
+            .map_err(io::Error::from)
+            .with_context(|| format!("opening {}", path.display()))?,
+    );
+    check_private_file(&file.metadata()?, path)?;
+    Ok(file)
+}
+
 fn open_private_at(directory: impl AsFd, path: &Path) -> Result<File> {
     let file = File::from(
         openat(

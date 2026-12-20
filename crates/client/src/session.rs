@@ -275,7 +275,7 @@ impl fmt::Debug for Client {
 }
 impl Client {
     pub fn connect(mut endpoint: Endpoint, credentials: Credentials) -> Result<Self, ClientError> {
-        if !cfg!(target_os = "linux") {
+        if !cfg!(any(target_os = "linux", target_os = "macos", windows)) {
             return Err(ClientError::Incompatible);
         }
         if !endpoint.socket.is_absolute()
@@ -346,12 +346,12 @@ impl Client {
             capabilities,
         })
     }
-    #[cfg(all(unix, feature = "interactive"))]
+    #[cfg(all(any(unix, windows), feature = "interactive"))]
     pub(crate) fn root_path(&self) -> &Path {
         &self.endpoint.root
     }
 
-    #[cfg(all(unix, feature = "interactive"))]
+    #[cfg(all(any(unix, windows), feature = "interactive"))]
     pub(crate) fn with_input(mut self, input: &str) -> Self {
         self.access = self.access.with_input(input);
         self

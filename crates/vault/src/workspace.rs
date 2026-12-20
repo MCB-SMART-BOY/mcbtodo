@@ -1,18 +1,23 @@
 //! Exclusive, local workspace. SQLite decides which pre-published immutable
 //! objects exist logically. A directory entry alone never changes a work item.
+#[cfg_attr(windows, path = "workspace/content_windows.rs")]
 mod content;
+#[cfg(unix)]
 mod portable;
 pub use crate::BACKUP_MANIFEST;
+#[cfg(unix)]
 pub use portable::{BackupInfo, Restored, Upgraded};
-#[cfg(test)]
+#[cfg(all(test, unix))]
 mod tests;
 
 use anyhow::{Context, Result, ensure};
 use mcbtodo_domain::{Id, workspace::*};
 use mcbtodo_platform::owner_lock::OwnerLock;
-use mcbtodo_platform::workspace::manifest::{
-    ensure_published, manifest_for, manifest_text, read_manifest,
-};
+#[cfg(windows)]
+use mcbtodo_platform::private_file;
+#[cfg(unix)]
+use mcbtodo_platform::workspace::manifest::manifest_text;
+use mcbtodo_platform::workspace::manifest::{ensure_published, manifest_for, read_manifest};
 pub use mcbtodo_platform::workspace::manifest::{requires_upgrade, workspace_id};
 use mcbtodo_platform::workspace::{WORKSPACE_DIR, WORKSPACE_INIT};
 use mcbtodo_storage_sqlite::workspace::{
@@ -22,11 +27,16 @@ use serde::Serialize;
 use sha2::{Digest, Sha256};
 use std::{
     collections::{BTreeMap, BTreeSet},
-    fs::{self, DirBuilder, File, OpenOptions},
-    io::{Read, Write},
-    os::unix::fs::{DirBuilderExt, MetadataExt, OpenOptionsExt},
+    fs::{self, OpenOptions},
+    io::Write,
     path::{Path, PathBuf},
     time::Instant,
+};
+#[cfg(unix)]
+use std::{
+    fs::{DirBuilder, File},
+    io::Read,
+    os::unix::fs::{DirBuilderExt, MetadataExt, OpenOptionsExt},
 };
 
 #[derive(Default, Serialize)]
@@ -79,7 +89,10 @@ fn publish(root: &File) -> Result<()> {
     root.sync_all()?;
     Ok(())
 }
-#[cfg(not(any(target_os = "linux", target_os = "android", target_vendor = "apple")))]
+#[cfg(all(
+    unix,
+    not(any(target_os = "linux", target_os = "android", target_vendor = "apple"))
+))]
 fn publish(_: &File) -> Result<()> {
     anyhow::bail!("atomic no-replace workspace initialization unsupported on this platform")
 }
@@ -119,37 +132,71 @@ impl Workspace {
             cfg!(any(
                 target_os = "linux",
                 target_os = "android",
-                target_vendor = "apple"
+                target_vendor = "apple",
+                windows
             )),
             "atomic workspace publication unsupported on this platform"
         );
         let scope = Facts::root(Id::new_v4(), name)?;
         let id = scope.id;
         check_destination(root)?;
+        #[cfg(unix)]
         if !root.try_exists()? {
             DirBuilder::new().recursive(true).mode(0o700).create(root)?;
             let path = root.canonicalize()?;
             File::open(path.parent().context("expected a workspace parent")?)?.sync_all()?;
         }
+        #[cfg(windows)]
+        if !root.try_exists()? {
+            if let Some(parent) = root.parent() {
+                fs::create_dir_all(parent)?;
+            }
+            private_file::create_private_dir(root)?;
+        }
         let root = root.canonicalize()?;
         only_entry(&root, "")?;
+        #[cfg(unix)]
         let dir = File::open(&root)?;
         let stage = root.join(WORKSPACE_INIT);
+        #[cfg(unix)]
         DirBuilder::new().mode(0o700).create(&stage)?;
+        #[cfg(windows)]
+        private_file::create_private_dir(&stage)?;
         let owner = OwnerLock::acquire(&stage)?;
         only_entry(&root, WORKSPACE_INIT)?;
         content::initialize(&stage)?;
         Store::create(&stage, &owner, scope)?;
-        let mut file = OpenOptions::new()
+        let mut options = OpenOptions::new();
+        #[cfg(unix)]
+        options.mode(0o600);
+        let mut file = options
             .create_new(true)
             .write(true)
-            .mode(0o600)
             .open(stage.join("manifest.toml"))?;
         file.write_all(manifest(id).as_bytes())?;
         file.sync_all()?;
         owner.sync_all()?;
         only_entry(&root, WORKSPACE_INIT)?;
+        #[cfg(unix)]
         publish(&dir)?;
+        #[cfg(windows)]
+        let owner = {
+            // Windows cannot rename a directory while its children are open.
+            // Keep the reservation until every file is flushed, then check
+            // the directory identity again before admitting a single write.
+            drop(file);
+            owner.check(&stage)?;
+            let identity = private_file::directory_id(&stage)?;
+            let control = root.join(WORKSPACE_DIR);
+            drop(owner);
+            private_file::publish(&stage, &control)?;
+            let owner = OwnerLock::acquire(&control)?;
+            ensure!(
+                private_file::directory_id(&control)? == identity && read_manifest(&control)? == id,
+                "workspace replaced during publication"
+            );
+            owner
+        };
         only_entry(&root, WORKSPACE_DIR)?;
         Self::load(root.join(WORKSPACE_DIR), owner, Instant::now()).map(|r| r.0)
     }
@@ -229,6 +276,7 @@ impl Workspace {
 
     // Called only inside the unpublished restore. Never expose a copy with
     // the old epoch or live bearer sessions, even for an empty workspace.
+    #[cfg(unix)]
     fn begin_restored_epoch(&mut self) -> Result<()> {
         self.check()?;
         let base = self.head().clone();
@@ -410,7 +458,7 @@ impl Workspace {
             let start = Instant::now();
             content::stage(&self.control, objects.iter().map(|(k, v)| (k.as_str(), *v)))
                 .inspect_err(|_| self.content_fault.set(true))?;
-            #[cfg(test)]
+            #[cfg(all(test, unix))]
             tests::interrupt("directory");
             times.stage_ns = start.elapsed().as_nanos();
             self.check()?;

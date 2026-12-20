@@ -1,6 +1,27 @@
+#[cfg(any(windows, target_os = "macos"))]
+mod attached;
 use std::process::ExitCode;
 
 fn main() -> ExitCode {
+    #[cfg(any(windows, target_os = "macos"))]
+    {
+        let mut args = std::env::args_os().skip(1);
+        if args
+            .next()
+            .is_some_and(|arg| arg == "--internal-workspace-owner")
+        {
+            let (Some(root), None) = (args.next(), args.next()) else {
+                return ExitCode::FAILURE;
+            };
+            return match attached::run(std::path::Path::new(&root)) {
+                Ok(()) => ExitCode::SUCCESS,
+                Err(err) => {
+                    eprintln!("workspace owner: {err:#}");
+                    ExitCode::FAILURE
+                }
+            };
+        }
+    }
     // Dispatch before CLI setup. In the sandbox even an error printed to
     // stderr would write into the private binary model stream.
     #[cfg(target_os = "linux")]

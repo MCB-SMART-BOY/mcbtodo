@@ -8,8 +8,13 @@ use std::{
 };
 
 /// Keep this guard alive until the last writable handle has been closed.
+#[cfg(unix)]
 pub struct OwnerLock(File);
 
+#[cfg(windows)]
+pub struct OwnerLock(File, File);
+
+#[cfg(unix)]
 impl OwnerLock {
     pub fn acquire(path: &Path) -> Result<Self> {
         use rustix::fs::{Mode, OFlags, open};
@@ -55,6 +60,40 @@ impl OwnerLock {
     }
 }
 
+#[cfg(windows)]
+impl OwnerLock {
+    pub fn acquire(path: &Path) -> Result<Self> {
+        use crate::private_file::{open_private_file, private_directory};
+
+        // LockFileEx requires a regular file. Keep a handle denying deletion
+        // on both the parent and the lock file for the entire ownership.
+        let dir = private_directory(path)?;
+        let lock = open_private_file(&path.join("owner.lock"))?;
+        match lock.try_lock() {
+            Ok(()) => Ok(Self(lock, dir)),
+            Err(error @ TryLockError::WouldBlock) => Err(error).context(SetupFailure::OwnerBusy),
+            Err(TryLockError::Error(error)) => Err(error).context("locking workspace owner"),
+        }
+    }
+
+    pub fn check(&self, path: &Path) -> Result<()> {
+        use crate::private_file::{directory_id, file_id, handle_id, private_directory_id};
+
+        ensure!(
+            directory_id(path)? == private_directory_id(&self.1)?
+                && file_id(&path.join("owner.lock"))? == handle_id(&self.0)?,
+            "workspace owner directory replaced"
+        );
+        Ok(())
+    }
+
+    pub fn sync_all(&self) -> std::io::Result<()> {
+        // The owner lock is the only writable guard. New content and the
+        // initial directory are published separately with WRITE_THROUGH.
+        self.0.sync_all()
+    }
+}
+
 impl Drop for OwnerLock {
     fn drop(&mut self) {
         // A concurrent fork can retain this open file description until exec.
@@ -63,6 +102,7 @@ impl Drop for OwnerLock {
     }
 }
 
+#[cfg(unix)]
 impl std::os::fd::AsFd for OwnerLock {
     fn as_fd(&self) -> std::os::fd::BorrowedFd<'_> {
         self.0.as_fd()

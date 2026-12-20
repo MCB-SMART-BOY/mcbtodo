@@ -97,7 +97,7 @@ mod tests {
     use super::*;
     use crate::{EpochId, RequestId, RootId, ScopeId, SessionId, UserId};
     use mcbtodo_domain::Id;
-    use std::{fs, os::unix::fs::PermissionsExt};
+    use std::fs;
 
     fn sample() -> Pending {
         Pending {
@@ -159,7 +159,7 @@ mod tests {
         Frontend::Desktop.forget(&reopened, &a)?;
         Frontend::Desktop.forget(&paths, &a)?;
         let file = Frontend::Desktop.path(&paths, c);
-        assert_eq!(fs::metadata(&file)?.permissions().mode() & 0o077, 0);
+        mcbtodo_platform::private_file::check_private_file(&fs::metadata(&file)?, &file)?;
         assert_eq!(fs::read_to_string(&file)?, format!("{b}\n"));
         Frontend::Desktop.forget(&paths, &b)?;
         assert!(Frontend::Desktop.load(&reopened, c)?.is_empty());

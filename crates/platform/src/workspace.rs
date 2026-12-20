@@ -1,8 +1,8 @@
 //! Device-local workspace discovery without opening a store or acquiring its lock.
 //! A reserved marker still excludes the Markdown reader if it is damaged.
-#[cfg(unix)]
+#[cfg(any(unix, windows))]
 pub mod location;
-#[cfg(unix)]
+#[cfg(any(unix, windows))]
 pub mod manifest;
 
 use anyhow::{Context, Result};

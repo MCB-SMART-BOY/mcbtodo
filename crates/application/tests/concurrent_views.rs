@@ -1063,13 +1063,14 @@ fn shared_blockers_withdraw_only_after_the_last_edge_and_cancel_between_reads() 
     Ok(())
 }
 
-#[cfg(unix)]
+#[cfg(any(unix, windows))]
 #[test]
 fn dropped_runtime_reply_can_be_retried_across_owner_restart() -> Result<()> {
     use mcbtodo_application::workspace::Workspace;
     use mcbtodo_domain::workspace::{Action, Request};
     let tmp = tempfile::tempdir()?;
-    let mut db = Workspace::create(tmp.path(), "Research")?;
+    let root = tmp.path().join("项目 Research");
+    let mut db = Workspace::create(&root, "Research")?;
     let home = db.head().root;
     let ids = [Id::from_u128(42), Id::from_u128(43), Id::from_u128(44)];
     db.submit(&Request {
@@ -1092,10 +1093,11 @@ fn dropped_runtime_reply_can_be_retried_across_owner_restart() -> Result<()> {
         }],
     };
     let owner = mcbtodo_application::workspace::serve(db, 2)?;
+    assert!(Workspace::open(&root).is_err());
     let lost = request.clone();
     drop(owner.submit(move |db| db.submit(&lost))?);
     owner.shutdown()?;
-    let db = Workspace::open(tmp.path())?;
+    let db = Workspace::open(&root)?;
     let expected = db.receipt(request.request_id)?.unwrap();
     assert_eq!(expected.completed, ids[..2]);
     assert_eq!(expected.unlocked, ids[2..]);
@@ -1118,7 +1120,7 @@ fn dropped_runtime_reply_can_be_retried_across_owner_restart() -> Result<()> {
         [ids[1], ids[0]]
     );
     owner.shutdown()?;
-    let image = Workspace::open(tmp.path())?.snapshot()?;
+    let image = Workspace::open(&root)?.snapshot()?;
     assert_eq!(image.cursor.seq, 3);
     assert_eq!(image.events.len(), 4);
     Ok(())

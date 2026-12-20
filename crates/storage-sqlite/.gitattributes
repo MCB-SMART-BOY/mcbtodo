@@ -1,0 +1,2 @@
+# The host and the storage layer compare the exact contract fingerprint.
+src/workspace/contract.json text eol=lf

@@ -3,7 +3,6 @@ mod batch;
 mod done;
 mod edit;
 mod plan;
-#[cfg(unix)]
 pub(crate) mod workspace;
 
 use std::{
@@ -240,7 +239,6 @@ impl From<io::Error> for Failure {
     }
 }
 
-#[cfg(unix)]
 fn workspace_failure(err: anyhow::Error) -> Failure {
     if let Some(TransportFailure::OutcomeUnknown(_)) = transport_failure(&err) {
         return Failure::unknown(&err.to_string());
@@ -280,7 +278,6 @@ fn execute(
     prepare: bool,
 ) -> Result<(), Failure> {
     let paths = WorkspacePaths::discover().map_err(|err| Failure(1, err.to_string()))?;
-    #[cfg(unix)]
     {
         let path =
             mcbtodo_vault::location::resolve(&paths, root.as_deref()).map_err(workspace_failure)?;

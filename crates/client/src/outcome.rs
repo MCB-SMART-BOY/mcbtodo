@@ -82,7 +82,7 @@ pub struct Receipt {
     reopened: Vec<ItemId>,
     unlocked: Vec<ItemId>,
     // The interactive history needs the exact decision and event revisions.
-    #[cfg(all(unix, feature = "interactive"))]
+    #[cfg(all(any(unix, windows), feature = "interactive"))]
     pub(crate) raw: Box<workspace::Receipt>,
 }
 impl Receipt {
@@ -182,7 +182,7 @@ impl Session {
             completed: receipt.completed.iter().copied().map(ItemId).collect(),
             reopened: receipt.reopened.iter().copied().map(ItemId).collect(),
             unlocked: receipt.unlocked.iter().copied().map(ItemId).collect(),
-            #[cfg(all(unix, feature = "interactive"))]
+            #[cfg(all(any(unix, windows), feature = "interactive"))]
             raw: Box::new(receipt),
         })
     }

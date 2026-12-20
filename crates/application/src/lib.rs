@@ -12,7 +12,7 @@ mod workflow;
 pub mod workflow_execution;
 pub mod workflow_runtime;
 pub mod workflow_v2;
-#[cfg(unix)]
+#[cfg(any(unix, windows))]
 pub mod workspace;
 
 pub use completion_export::CompletionExportEntry;

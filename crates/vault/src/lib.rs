@@ -2,9 +2,7 @@
 mod authority;
 mod cache;
 mod coverage;
-#[cfg(unix)]
 pub mod location;
-#[cfg(unix)]
 pub mod workspace;
 pub use cache::CacheTimings;
 mod session;

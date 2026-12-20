@@ -1,27 +1,36 @@
 # mcbtodo-client
 
-Blocking Rust SDK for a running mcbtodo single-root workspace on Linux.
+Blocking Rust SDK for mcbtodo single-root workspaces on Linux, macOS and Windows.
 The default build connects to an explicit endpoint. It never starts the service,
 creates a workspace, opens SQLite, launches an agent or retries a write.
 Run calls on a background thread in an interactive application.
 
-SDK 0.8.3 targets core 0.7.4 and workspace IPC v3. The linked build exports
+SDK 0.8.4 targets core 0.7.5 and workspace IPC v3. The linked build exports
 `SDK_VERSION`, `CORE_VERSION` and `WORKSPACE_IPC`. Connections and local host
 commands require that core build and validate the workspace identity.
 
 ## Install
 
-Add the [published SDK](https://crates.io/crates/mcbtodo-client/0.8.3) to your Cargo manifest.
+Add the [published SDK](https://crates.io/crates/mcbtodo-client/0.8.4) to your Cargo manifest.
 
 ```toml
 [dependencies]
-mcbtodo-client = "=0.8.3"
+mcbtodo-client = "=0.8.4"
 ```
 
-Install the matching Linux service with `cargo install --locked --version '=0.7.4' mcbtodo`.
+Install the matching Linux service with `cargo install --locked --version '=0.7.5' mcbtodo`.
 Run `mcbtodo serve` on an initialized workspace before connecting. The SDK rejects
 empty previews of task creation and prerequisite edits. A preview failure
 never authorizes a direct submission.
+
+On macOS and Windows, install the matching [core](https://github.com/MCB-SMART-BOY/mcbtodo/releases/tag/v0.7.5)
+separately. An interactive owner opens a single-root SQLite workspace with
+`desk::Desk::calendar` or `desk::workspace::Target::connect` using the `host`
+and `interactive` features. The SDK starts the installed core over private
+anonymous pipes. All workbench windows in the same process and device home
+share the owner for that root. Closing the last workbench releases it.
+Other processes cannot connect to these pipes. The endpoint example below
+uses Linux's shared service.
 
 ## Connect and read
 
@@ -99,13 +108,15 @@ A grant ID or plan ID cannot be used as a daily request ID.
 
 ## Optional features
 
-* `host` provides device discovery and read-only manifest checks on Unix.
+* `host` provides device discovery and read-only manifest checks.
   `host::connect` connects to a running service without a local executable.
   For local operations, `host::installed()` runs `mcbtodo --version` and
   requires the exact `CORE_VERSION`. It returns an `InstalledCore` whose
   `path()` identifies the selected program. An absolute `MCB_RUNTIME_DIR`
-  overrides the application directory. Discovery never searches PATH.
-* `interactive` includes the Unix workbench, rich terminal and tool operations
+  overrides the application directory. On Windows place `mcbtodo.exe` next
+  to the desktop executable. On macOS place `mcbtodo` next to the `.app`.
+  Discovery never searches PATH.
+* `interactive` includes the workbench, rich terminal and tool operations
   and device preferences. Use `Desk::execute` for a typed control,
   `Desk::execute_recorded` for an archived turn, and the text entry points for
   actual user input. Use `session.workspace()` for full query results.
@@ -113,8 +124,9 @@ A grant ID or plan ID cannot be used as a daily request ID.
   fall back to local execution. The service projects sessions into public
   `SessionInfo` records before returning snapshots or change pages. Neither
   response contains a `verifier` field.
-* `native-agent` enables optional interactive model adapters.
-* `markdown` adds the Markdown service client, workflow runtime and calendar
+* `native-agent` enables optional Linux model adapters. Other systems retain
+  local conversations and reject native program dispatch.
+* `markdown` adds the Linux Markdown service client, workflow runtime and calendar
   formatting. Create asynchronous calendar requests with `view_request` and
   use `fetch_view_update` or its cancellable variant. Use typed operations and the workflow
   runtime. The SDK accepts only the current IPC version.
@@ -133,11 +145,12 @@ marker. Poll with `Desk::poll_snapshot` on a shared snapshot or
 display text. Always use the typed outcome for control flow. Use
 `desk.edit_resource(cursor, edit)` for document and scope operations.
 
-With `interactive` and `host` on Linux, inspect a workspace using
+With `interactive` and `host`, inspect a workspace using
 `desk::workspace::Target::discover`. Ask the owner before creating, upgrading
 or restoring a workspace. Then call `target.connect(&paths, timezone, date, initial_name)`
-with optional view overrides and a name for new workspaces. The SDK checks the local core before those
-writes and uses the same open executable for the check and the operation.
+with optional view overrides and a name for new workspaces. Upgrades and
+backup restoration require Linux. The SDK checks the local core before these
+writes. On Linux it uses the same open executable for the check and the operation.
 Keep the returned target even on a connection failure so a retry can open
 an already prepared workspace without repeating the import.
 

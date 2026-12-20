@@ -65,13 +65,14 @@ fn output_is_data_and_cannot_supply_authority_or_choose_targets() {
 }
 
 fn configured_desk(home: &tempfile::TempDir) -> Result<(Desk, PathBuf)> {
+    #[cfg(unix)]
     use std::os::unix::fs::DirBuilderExt;
     let paths = WorkspacePaths::from_home(home.path().to_owned());
     let config = paths.config_path().with_file_name(FILE);
-    fs::DirBuilder::new()
-        .recursive(true)
-        .mode(0o700)
-        .create(config.parent().unwrap())?;
+    let mut builder = fs::DirBuilder::new();
+    #[cfg(unix)]
+    builder.mode(0o700);
+    builder.recursive(true).create(config.parent().unwrap())?;
     let mut desk = Desk::from_view(
         paths.socket_path(),
         paths.data_dir(),
@@ -93,7 +94,7 @@ fn configured_desk(home: &tempfile::TempDir) -> Result<(Desk, PathBuf)> {
     Ok((desk, config))
 }
 
-#[cfg(not(feature = "native-agent"))]
+#[cfg(not(all(target_os = "linux", feature = "native-agent")))]
 #[test]
 fn interactive_alone_never_selects_an_installed_adapter() -> Result<()> {
     let home = tempfile::tempdir()?;
@@ -102,12 +103,14 @@ fn interactive_alone_never_selects_an_installed_adapter() -> Result<()> {
     assert!(desk.profiles()?.is_empty());
     assert_eq!(desk.agent_choices(), ["local"]);
     assert!(desk.send("/agent helper").is_err());
+    assert!(desk.services("codex").is_err());
+    assert!(desk.native_program("opencode").is_err());
     assert_eq!(desk.agent_name(), "local");
     assert!(desk.send("/ask hello").is_err());
     Ok(())
 }
 
-#[cfg(feature = "native-agent")]
+#[cfg(all(target_os = "linux", feature = "native-agent"))]
 #[test]
 fn local_only_until_explicit_selection_and_profile_changes_invalidate_dispatch() -> Result<()> {
     use std::os::unix::fs::symlink;

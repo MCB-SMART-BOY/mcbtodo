@@ -2,13 +2,15 @@
 //! unknown outcome before native dispatch. Replace only that turn on success.
 use super::{AgentSelection, Desk, DeskAction, Id, Message, agent::Adapter, number, split};
 use anyhow::{Context, Result, ensure};
+use mcbtodo_platform::private_file;
 use serde::{Deserialize, Serialize};
+#[cfg(unix)]
+use std::os::unix::fs::MetadataExt;
 use std::{
     collections::{BTreeMap, BTreeSet},
-    fs::{File, OpenOptions},
+    fs::File,
     io::{ErrorKind, Read, Write},
-    os::unix::fs::{MetadataExt, OpenOptionsExt},
-    path::{Path, PathBuf},
+    path::PathBuf,
     sync::Arc,
 };
 
@@ -134,7 +136,11 @@ struct Archive {
     entries: Vec<Chat>,
 }
 
+#[cfg(windows)]
+type Stamp = (u64, u64);
+#[cfg(unix)]
 type Stamp = (u64, i64, i64);
+#[cfg(unix)]
 fn fingerprint(m: &std::fs::Metadata) -> Stamp {
     (m.ino(), m.ctime(), m.ctime_nsec())
 }
@@ -164,7 +170,7 @@ struct Storage {
 
 impl Storage {
     fn read(&self) -> Result<Vec<Chat>> {
-        let file = match private(&self.file, false) {
+        let file = match private_file::read_private_file(&self.file) {
             Ok(f) => f,
             Err(e)
                 if e.downcast_ref::<std::io::Error>()
@@ -193,7 +199,9 @@ impl Storage {
     fn update(self, op: impl FnOnce(&mut Vec<Chat>) -> Result<()>) -> Result<(Vec<Chat>, Stamp)> {
         let directory = self.file.parent().context("缺少状态目录")?;
         // Lock the stable sidecar: atomic replacement changes the data inode.
-        let lock = private(&directory.join("chats.lock"), true)?;
+        #[cfg(windows)]
+        let _directory = private_file::private_directory(directory)?;
+        let lock = private_file::open_private_file(&directory.join("chats.lock"))?;
         lock.lock()?;
         let _archive_lock = ChatLock(lock);
         let mut entries = self.read()?;
@@ -207,34 +215,22 @@ impl Storage {
         let mut temp = tempfile::NamedTempFile::new_in(directory)?;
         temp.write_all(&bytes)?;
         temp.as_file().sync_all()?;
-        let saved = temp.persist(&self.file)?;
-        File::open(directory)?.sync_all()?;
-        Ok((data.entries, fingerprint(&saved.metadata()?)))
+        #[cfg(unix)]
+        let stamp = {
+            let saved = temp.persist(&self.file)?;
+            File::open(directory)?.sync_all()?;
+            fingerprint(&saved.metadata()?)
+        };
+        #[cfg(windows)]
+        let stamp = {
+            // Remember the file we wrote, never a later replacement selected
+            // through the same path by a concurrent window.
+            let stamp = private_file::handle_id(temp.as_file())?;
+            private_file::persist(temp, &self.file)?;
+            stamp
+        };
+        Ok((data.entries, stamp))
     }
-}
-
-fn private(path: &Path, write: bool) -> Result<File> {
-    let mut options = OpenOptions::new();
-    options.read(true).write(write).create(write).mode(0o600);
-    #[cfg(target_os = "linux")]
-    options
-        .custom_flags((rustix::fs::OFlags::NOFOLLOW | rustix::fs::OFlags::NONBLOCK).bits() as i32);
-    #[cfg(not(target_os = "linux"))]
-    if let Ok(meta) = path.symlink_metadata() {
-        ensure!(meta.is_file(), "对话记录必须是普通文件");
-    }
-    let file = options.open(path)?;
-    let meta = file.metadata()?;
-    ensure!(
-        meta.is_file() && meta.mode() & 0o077 == 0 && meta.nlink() == 1,
-        "对话记录必须为私有文件"
-    );
-    #[cfg(target_os = "linux")]
-    ensure!(
-        meta.uid() == rustix::process::geteuid().as_raw(),
-        "对话记录所有者错误"
-    );
-    Ok(file)
 }
 
 impl Desk {
@@ -280,11 +276,16 @@ impl Desk {
         Ok(Some(Storage { file, key }))
     }
 
-    // Atomic transcript replacement changes the inode even when message count
+    // Atomic transcript replacement changes the file ID even when message count
     // and wall clock second are unchanged. Never select another window's tab.
     fn chat_stamp(&self) -> Option<Stamp> {
-        let m = self.storage().ok()??.file.symlink_metadata().ok()?;
-        Some(fingerprint(&m))
+        let path = self.storage().ok()??.file;
+        #[cfg(unix)]
+        {
+            Some(fingerprint(&path.symlink_metadata().ok()?))
+        }
+        #[cfg(windows)]
+        private_file::file_id(&path).ok()
     }
     pub(super) fn chats_changed(&self) -> bool {
         self.chats.warning.is_none()
@@ -338,11 +339,10 @@ impl Desk {
         self.messages = entries[0].messages.clone();
         if entries[0].pending.is_some()
             && let Some(paths) = &self.paths
-            && let Ok(file) = private(
+            && let Ok(file) = private_file::read_private_file(
                 &paths
                     .state_dir()
                     .join(format!("chat-{}.lock", entries[0].id)),
-                false,
             )
             && ChatLock::acquire(file).is_err()
             && let Some(msg) = self.messages.last_mut()
@@ -508,7 +508,9 @@ impl Desk {
         let path = paths
             .state_dir()
             .join(format!("chat-{}.lock", self.conversation_id()));
-        Ok(Some(ChatLock::acquire(private(&path, true)?)?))
+        Ok(Some(ChatLock::acquire(private_file::open_private_file(
+            &path,
+        )?)?))
     }
 
     // The desktop also invokes connection changes outside the transcript.
@@ -654,7 +656,7 @@ mod tests {
     use super::*;
     use mcbtodo_domain::workspace::{Cursor, access::User, service::View};
     use mcbtodo_platform::WorkspacePaths;
-    use std::fs;
+    use std::{fs, path::Path};
 
     fn open(home: &Path, cursor: Cursor, user: Id, scope: Id) -> Desk {
         let paths = WorkspacePaths::from_home(home.to_owned());
@@ -737,7 +739,7 @@ mod tests {
         assert!(!desk.confirm && desk.messages.is_empty());
         desk.send("初稿")?;
         let path = desk.storage()?.unwrap().file;
-        assert_eq!(path.metadata()?.mode() & 0o077, 0);
+        private_file::check_private_file(&path.metadata()?, &path)?;
         let mut new = open(home.path(), head.clone(), who, head.root);
         assert_eq!(new.conversation_id(), first);
         assert_eq!(new.messages, desk.messages);
@@ -762,9 +764,10 @@ mod tests {
         Ok(())
     }
 
-    #[cfg(feature = "native-agent")]
+    #[cfg(all(target_os = "linux", feature = "native-agent"))]
     #[test]
     fn last_model_is_a_per_chat_hint_and_never_reconnects_on_restart() -> Result<()> {
+        use std::os::unix::fs::OpenOptionsExt;
         let home = tempfile::tempdir()?;
         let head = cursor();
         let who = Id::new_v4();
@@ -858,12 +861,14 @@ mod tests {
     #[test]
     fn finished_turn_unlocks_even_while_a_duplicate_handle_exists() -> Result<()> {
         let dir = tempfile::tempdir()?;
-        let path = dir.path().join("chat.lock");
-        let turn = ChatLock::acquire(private(&path, true)?)?;
+        let paths = WorkspacePaths::from_home(dir.path().to_owned());
+        paths.prepare_state()?;
+        let path = paths.state_dir().join("chat.lock");
+        let turn = ChatLock::acquire(private_file::open_private_file(&path)?)?;
         let duplicate = turn.0.try_clone()?;
-        assert!(ChatLock::acquire(private(&path, true)?).is_err());
+        assert!(ChatLock::acquire(private_file::open_private_file(&path)?).is_err());
         drop(turn);
-        let _next = ChatLock::acquire(private(&path, true)?)?;
+        let _next = ChatLock::acquire(private_file::open_private_file(&path)?)?;
         drop(duplicate);
         Ok(())
     }
@@ -1004,11 +1009,17 @@ mod tests {
         fs::remove_file(&file)?;
         let secret = home.path().join("unrelated");
         fs::write(&secret, "private")?;
+        #[cfg(unix)]
         std::os::unix::fs::symlink(&secret, &file)?;
+        #[cfg(windows)]
+        fs::hard_link(&secret, &file)?;
         stale.send("must not follow links")?;
         assert!(stale.conversation_warning().is_some());
         assert_eq!(fs::read(&secret)?, b"private");
+        #[cfg(unix)]
         assert!(file.is_symlink());
+        #[cfg(windows)]
+        assert!(private_file::read_private_file(&file).is_err());
         Ok(())
     }
 }

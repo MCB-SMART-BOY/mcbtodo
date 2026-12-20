@@ -4,7 +4,7 @@ members = ["apps/mcbtodo", "apps/mcbtodo-daemon", "apps/mcbtodo-worker", "crates
 default-members = ["apps/mcbtodo"]
 
 [workspace.package]
-version = "0.7.4"
+version = "0.7.5"
 edition = "2024"
 rust-version = "1.100"
 publish = true
@@ -23,24 +23,24 @@ hex = "0.4"
 icalendar = { version = "0.17.17", default-features = false }
 meros = { version = "0.4.4", features = ["runtime"] }
 meros-dag = "0.1.1"
-mcbtodo-agent-codex = { path = "crates/agent-codex", version = "0.7.4" }
-mcbtodo-daemon = { path = "apps/mcbtodo-daemon", version = "0.7.4", default-features = false }
-mcbtodo-worker = { path = "apps/mcbtodo-worker", version = "0.7.4" }
-mcbtodo-client = { path = "crates/client", version = "=0.8.3" }
-mcbtodo-local = { path = "crates/local", version = "0.7.4" }
-mcbtodo-domain = { path = "crates/domain", version = "=0.7.4" }
-mcbtodo-execution = { path = "crates/execution", version = "0.7.4" }
-mcbtodo-meros-adapter = { path = "crates/meros-adapter", version = "0.7.4" }
-mcbtodo-application = { path = "crates/application", version = "0.7.4" }
-mcbtodo-platform = { path = "crates/platform", version = "=0.7.4" }
-mcbtodo-plugin = { path = "crates/plugin", version = "0.7.4" }
-mcbtodo-ports = { path = "crates/ports", version = "=0.7.4" }
-mcbtodo-protocol = { path = "crates/protocol", version = "=0.7.4" }
-mcbtodo-storage-sqlite = { path = "crates/storage-sqlite", version = "0.7.4" }
-mcbtodo-workflow = { path = "crates/workflow", version = "=0.7.4" }
-mcbtodo-vault = { path = "crates/vault", version = "0.7.4" }
+mcbtodo-agent-codex = { path = "crates/agent-codex", version = "0.7.5" }
+mcbtodo-daemon = { path = "apps/mcbtodo-daemon", version = "0.7.5", default-features = false }
+mcbtodo-worker = { path = "apps/mcbtodo-worker", version = "0.7.5" }
+mcbtodo-client = { path = "crates/client", version = "=0.8.4" }
+mcbtodo-local = { path = "crates/local", version = "0.7.5" }
+mcbtodo-domain = { path = "crates/domain", version = "=0.7.5" }
+mcbtodo-execution = { path = "crates/execution", version = "0.7.5" }
+mcbtodo-meros-adapter = { path = "crates/meros-adapter", version = "0.7.5" }
+mcbtodo-application = { path = "crates/application", version = "0.7.5" }
+mcbtodo-platform = { path = "crates/platform", version = "=0.7.5" }
+mcbtodo-plugin = { path = "crates/plugin", version = "0.7.5" }
+mcbtodo-ports = { path = "crates/ports", version = "=0.7.5" }
+mcbtodo-protocol = { path = "crates/protocol", version = "=0.7.5" }
+mcbtodo-storage-sqlite = { path = "crates/storage-sqlite", version = "0.7.5" }
+mcbtodo-workflow = { path = "crates/workflow", version = "=0.7.5" }
+mcbtodo-vault = { path = "crates/vault", version = "0.7.5" }
 ratatui = { version = "0.30.2", default-features = false, features = ["crossterm"] }
-mcbtodo-tui = { path = "crates/tui", version = "0.7.4" }
+mcbtodo-tui = { path = "crates/tui", version = "0.7.5" }
 rusqlite = { version = "0.44", features = ["bundled"] }
 rustix = "1"
 serde = { version = "1.0.230", features = ["derive"] }
@@ -52,6 +52,10 @@ thiserror = "2"
 toml = "1"
 ureq = { version = "3.5", default-features = false }
 uuid = { version = "1", features = ["serde", "v5"] }
+winapi-util = "0.1.11"
+winsafe = {version = "0.0.29", features = ["kernel"]}
+win-security-identifier = "0.2.0"
+windows-permissions = "0.2.4"
 
 [workspace.lints.rust]
 unsafe_code = "forbid"

@@ -114,6 +114,12 @@ impl Access {
             hash(&ticket.secret),
         )
     }
+    #[cfg(any(windows, target_os = "macos", test))]
+    pub(super) fn for_pipe(&self, key: &str) -> Self {
+        let mut access = self.clone();
+        access.owner = access.ticket.is_none().then(|| key.to_owned());
+        access
+    }
     pub(super) fn wire(&self, socket: &Path) -> Result<Self, ProtocolError> {
         let mut access = self.clone();
         if self.ticket.is_none() {

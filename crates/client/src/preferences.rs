@@ -94,13 +94,13 @@ impl Preference {
 
     /// Supply the exact value previously read. On conflict reload before
     /// choosing whether to apply the edit to the new value.
-    #[cfg(unix)]
+    #[cfg(any(unix, windows))]
     pub fn save(self, paths: &WorkspacePaths, observed: Option<&str>, value: &str) -> Result<()> {
         paths.compare_write_state(&self.file(paths)?, observed, value.as_bytes())
     }
 }
 
-#[cfg(all(test, unix))]
+#[cfg(all(test, any(unix, windows)))]
 mod tests {
     use super::*;
 

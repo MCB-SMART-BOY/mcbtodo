@@ -14,5 +14,5 @@ pub mod workspace_references;
 #[cfg(unix)]
 pub mod workspace_snapshot;
 
-#[cfg(unix)]
+#[cfg(any(unix, windows))]
 pub mod workspace;

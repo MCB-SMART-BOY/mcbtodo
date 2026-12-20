@@ -17,7 +17,6 @@ mod shell;
 mod vault_cli;
 mod workflow;
 mod workflow_runtime_cli;
-#[cfg(unix)]
 mod workspace_cli;
 
 use std::{
@@ -150,7 +149,6 @@ enum Command {
         command: Deferred<vault_cli::Command>,
     },
     /// Manage the SQLite root at the default path or --vault PATH. JSON output.
-    #[cfg(unix)]
     #[command(
         after_help = "Use --prepare on a write to save the exact JSON request. Inspect it before workspace apply < request.json. This low-level submission does not prompt or review calendar overlaps. For daily edits use --preview and --confirm. The running daemon must own the selected root. Without a daemon, the command takes the exclusive owner lock."
     )]
@@ -412,7 +410,6 @@ pub fn main() -> ExitCode {
     // operations keep their existing exit convention, including unknown writes.
     let setup = match &cli.command {
         Some(Command::Upgrade { .. } | Command::Restore { .. }) => true,
-        #[cfg(unix)]
         Some(Command::Workspace {
             command: Deferred(workspace_cli::Command::Init { .. }),
         }) => true,
@@ -440,7 +437,6 @@ pub fn main() -> ExitCode {
 }
 
 fn run(cli: Cli) -> Result<()> {
-    #[cfg(unix)]
     let implicit_output =
         cli.command.is_none() && !(io::stdin().is_terminal() && io::stdout().is_terminal());
     let command = cli.command.unwrap_or(Command::Tui {
@@ -483,7 +479,6 @@ fn run(cli: Cli) -> Result<()> {
         let root = mcbtodo_vault::location::resolve(&paths, cli.vault.as_deref())?;
         return shell::run(&paths, root, cli.timezone, cli.work_scope, action);
     }
-    #[cfg(unix)]
     if let Command::Workspace {
         command: Deferred(action),
     } = command
@@ -504,7 +499,6 @@ fn run(cli: Cli) -> Result<()> {
             "init configures the default home. To create a workspace use --vault PATH workspace init NAME"
         );
     }
-    #[cfg(unix)]
     if !matches!(
         command,
         Command::Init
@@ -562,6 +556,7 @@ fn run(cli: Cli) -> Result<()> {
                     &mut io::stdout().lock(),
                 );
             }
+            #[cfg(unix)]
             if let Command::Mcp {
                 command:
                     McpCommand::Serve {
@@ -586,6 +581,7 @@ fn run(cli: Cli) -> Result<()> {
                     allow_scope_notes,
                 );
             }
+            #[cfg(unix)]
             if let Command::Tui { date, chat, .. } = command {
                 let open = mcbtodo_client::desk::Desk::open_in;
                 #[cfg(target_os = "linux")]
@@ -969,7 +965,6 @@ fn run(cli: Cli) -> Result<()> {
         Command::Shell(_) => unreachable!("handled above"),
         #[cfg(target_os = "linux")]
         Command::Serve(_) | Command::Service { .. } => unreachable!("handled above"),
-        #[cfg(unix)]
         Command::Workspace { .. } => unreachable!("handled above"),
         Command::Daily(_)
         | Command::Doctor { .. }

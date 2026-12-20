@@ -6,9 +6,12 @@ pub mod codex_config;
 mod device_identity;
 #[cfg(target_os = "linux")]
 pub mod local_transport;
-#[cfg(unix)]
+#[cfg(any(unix, windows))]
 pub mod owner_lock;
 #[cfg(unix)]
+pub mod private_file;
+#[cfg(windows)]
+#[path = "windows_private_file.rs"]
 pub mod private_file;
 #[cfg(target_os = "linux")]
 pub mod process;
@@ -33,6 +36,8 @@ use std::os::unix::fs::{DirBuilderExt, MetadataExt, PermissionsExt};
 
 use anyhow::{Context, Result, ensure};
 use chrono_tz::Tz;
+#[cfg(windows)]
+use private_file::{ensure_private_dir, ensure_private_dir as ensure_user_config_parent};
 #[cfg(unix)]
 use rustix::process::geteuid;
 use serde::{Deserialize, Serialize};
@@ -420,9 +425,9 @@ impl WorkspacePaths {
             );
             self.prepare_config_dir()?;
             let lock_path = path.with_extension("lock");
-            #[cfg(unix)]
+            #[cfg(any(unix, windows))]
             let lock = private_file::open_private_file(&lock_path)?;
-            #[cfg(not(unix))]
+            #[cfg(not(any(unix, windows)))]
             let lock = fs::OpenOptions::new()
                 .read(true)
                 .write(true)
@@ -444,11 +449,14 @@ impl WorkspacePaths {
         };
         let temporary = stage_private_file(path, contents.as_bytes())?;
         if current.is_some() {
+            #[cfg(windows)]
+            private_file::persist(temporary, path)?;
+            #[cfg(not(windows))]
             temporary
                 .persist(path)
                 .with_context(|| format!("publishing {}", path.display()))?;
         } else {
-            publish_new_config(&temporary, path)
+            publish_new_config(temporary, path)
                 .with_context(|| format!("publishing {}", path.display()))?;
         }
         Ok(true)
@@ -468,10 +476,17 @@ impl WorkspacePaths {
         #[cfg(not(unix))]
         {
             self.validate_config_path(path)?;
+            #[cfg(windows)]
+            let _parent = private_file::private_directory(&self.home.join(".config"))
+                .with_context(|| format!("reading {}", path.display()))?;
+            #[cfg(windows)]
+            let _config = private_file::private_directory(&self.config_dir())
+                .with_context(|| format!("reading {}", path.display()))?;
+            #[cfg(not(windows))]
             validate_user_config_parent(&self.home.join(".config"))
                 .and_then(|()| validate_private_dir(&self.config_dir()))
                 .with_context(|| format!("reading {}", path.display()))?;
-            read_regular_file(path)
+            read_regular_file_checked(path, true)
         }
     }
 
@@ -568,42 +583,34 @@ impl WorkspacePaths {
             "{} is not a direct child of the mcbtodo state directory",
             path.display()
         );
+        #[cfg(windows)]
+        let _guards = self.state_guards()?;
+        #[cfg(not(windows))]
         validate_private_dir(&self.state_dir())?;
-        read_regular_file_checked(path, |metadata| {
-            ensure!(
-                owned_by_current_user(metadata),
-                "{} must be owned by the current user",
-                path.display()
-            );
-            #[cfg(unix)]
-            ensure!(
-                metadata.permissions().mode() & 0o077 == 0,
-                "{} must deny group and other access",
-                path.display()
-            );
-            Ok(())
-        })
-        .with_context(|| format!("reading {}", path.display()))
-        .and_then(|contents| {
-            ensure!(
-                contents.len() <= MAX_USER_STATE_BYTES,
-                "{} exceeds the {} byte state limit",
-                path.display(),
-                MAX_USER_STATE_BYTES
-            );
-            Ok(contents)
-        })
+        read_regular_file_checked(path, true)
+            .with_context(|| format!("reading {}", path.display()))
+            .and_then(|contents| {
+                ensure!(
+                    contents.len() <= MAX_USER_STATE_BYTES,
+                    "{} exceeds the {} byte state limit",
+                    path.display(),
+                    MAX_USER_STATE_BYTES
+                );
+                Ok(contents)
+            })
     }
 
     /// Prepare local daemon state separately from the configured default Vault.
     pub fn prepare_state(&self) -> Result<()> {
         ensure_private_dir(&self.data_dir())?;
+        #[cfg(windows)]
+        let _data = private_file::private_directory(&self.data_dir())?;
         ensure_private_dir(&self.state_dir())
     }
 
     /// Publish a read-modify-write only if the same device-local snapshot
     /// is still current. All writers of that file must use this entry point.
-    #[cfg(unix)]
+    #[cfg(any(unix, windows))]
     pub fn compare_write_state(
         &self,
         path: &Path,
@@ -615,6 +622,8 @@ impl WorkspacePaths {
             "invalid device state path"
         );
         self.prepare_state()?;
+        #[cfg(windows)]
+        let _guards = self.state_guards()?;
         let guard = private_file::open_private_file(&self.state_dir().join(".settings.lock"))?;
         // A concurrent fork can inherit the file description until exec.
         // Release the lock explicitly even on comparison / I/O failure.
@@ -666,6 +675,12 @@ impl WorkspacePaths {
             MAX_USER_STATE_BYTES
         );
         self.prepare_state()?;
+        #[cfg(windows)]
+        {
+            let _guards = self.state_guards()?;
+            private_file::persist(stage_private_file(path, contents)?, path)?;
+        }
+        #[cfg(not(windows))]
         stage_private_file(path, contents)?
             .persist(path)
             .with_context(|| format!("publishing {}", path.display()))?;
@@ -708,7 +723,7 @@ impl WorkspacePaths {
         }
         let contents = toml::to_string(&AppConfig::default()).context("serializing app config")?;
         let temporary = stage_private_file(&path, contents.as_bytes())?;
-        match publish_new_config(&temporary, &path) {
+        match publish_new_config(temporary, &path) {
             Ok(()) => Ok(contents),
             Err(error) if error.kind() == io::ErrorKind::AlreadyExists => {
                 self.read_config_file(&path)
@@ -820,22 +835,9 @@ impl WorkspacePaths {
             let parent = relative.parent().unwrap_or_else(|| Path::new(""));
             let directory = self.prepare_cache_directory(parent)?;
             let path = directory.join(name);
-            read_regular_file_checked(&path, |metadata| {
-                ensure!(
-                    owned_by_current_user(metadata),
-                    "{} must be owned by the current user",
-                    path.display()
-                );
-                #[cfg(unix)]
-                ensure!(
-                    metadata.permissions().mode() & 0o077 == 0,
-                    "{} must deny group and other access",
-                    path.display()
-                );
-                Ok(())
-            })
-            .with_context(|| format!("reading cache file {}", path.display()))
-            .map(String::into_bytes)
+            read_regular_file_checked(&path, true)
+                .with_context(|| format!("reading cache file {}", path.display()))
+                .map(String::into_bytes)
         }
     }
 
@@ -875,7 +877,15 @@ impl WorkspacePaths {
             }
             result
         }
-        #[cfg(not(unix))]
+        #[cfg(windows)]
+        {
+            let parent = relative.parent().unwrap_or_else(|| Path::new(""));
+            let directory = self.prepare_cache_directory(parent)?;
+            let _guard = private_file::private_directory(&directory)?;
+            let destination = directory.join(relative.file_name().context("missing file name")?);
+            private_file::persist(stage_private_file(&destination, contents)?, &destination)
+        }
+        #[cfg(not(any(unix, windows)))]
         {
             let parent = relative.parent().unwrap_or_else(|| Path::new(""));
             let directory = self.prepare_cache_directory(parent)?;
@@ -1154,7 +1164,7 @@ fn stage_private_file(path: &Path, contents: &[u8]) -> Result<NamedTempFile> {
     Ok(temporary)
 }
 
-fn publish_new_config(temporary: &NamedTempFile, path: &Path) -> io::Result<()> {
+fn publish_new_config(temporary: NamedTempFile, path: &Path) -> io::Result<()> {
     #[cfg(unix)]
     {
         use rustix::fs::{Mode, OFlags, RenameFlags, open, renameat_with};
@@ -1175,19 +1185,23 @@ fn publish_new_config(temporary: &NamedTempFile, path: &Path) -> io::Result<()> 
         )?;
         Ok(())
     }
-    #[cfg(not(unix))]
+    #[cfg(windows)]
+    {
+        temporary
+            .persist_noclobber(path)
+            .map(|_| ())
+            .map_err(|e| e.error)
+    }
+    #[cfg(not(any(unix, windows)))]
     fs::hard_link(temporary.path(), path)
 }
 
-/// Read a bounded regular file without following a final-component symlink on Unix.
+/// Read a bounded regular file without following the final symlink or reparse point.
 pub fn read_regular_file(path: &Path) -> Result<String> {
-    read_regular_file_checked(path, |_| Ok(()))
+    read_regular_file_checked(path, false)
 }
 
-fn read_regular_file_checked(
-    path: &Path,
-    validate_metadata: impl FnOnce(&fs::Metadata) -> Result<()>,
-) -> Result<String> {
+fn read_regular_file_checked(path: &Path, private: bool) -> Result<String> {
     #[cfg(unix)]
     let file = {
         let descriptor = rustix::fs::open(
@@ -1202,7 +1216,14 @@ fn read_regular_file_checked(
         .with_context(|| format!("opening {}", path.display()))?;
         fs::File::from(descriptor)
     };
-    #[cfg(not(unix))]
+    #[cfg(windows)]
+    let file = if private {
+        private_file::read_private_file(path)
+    } else {
+        private_file::read_regular_file(path)
+    }
+    .with_context(|| format!("opening {}", path.display()))?;
+    #[cfg(not(any(unix, windows)))]
     let file = fs::File::open(path).with_context(|| format!("opening {}", path.display()))?;
 
     let metadata = file
@@ -1219,7 +1240,10 @@ fn read_regular_file_checked(
         "{} must not have additional hard links",
         path.display()
     );
-    validate_metadata(&metadata)?;
+    #[cfg(unix)]
+    if private {
+        private_file::check_private_file(&metadata, path)?;
+    }
     let mut contents = String::new();
     file.take((MAX_USER_CONFIG_BYTES + 1) as u64)
         .read_to_string(&mut contents)
@@ -1233,6 +1257,7 @@ fn read_regular_file_checked(
     Ok(contents)
 }
 
+#[cfg(not(windows))]
 fn ensure_private_dir(path: &Path) -> Result<()> {
     #[cfg(unix)]
     let created = fs::DirBuilder::new().mode(0o700).create(path);
@@ -1261,6 +1286,7 @@ fn ensure_private_dir(path: &Path) -> Result<()> {
     Ok(())
 }
 
+#[cfg(not(windows))]
 fn ensure_user_config_parent(path: &Path) -> Result<()> {
     match fs::create_dir(path) {
         Ok(()) => {}
@@ -1270,6 +1296,7 @@ fn ensure_user_config_parent(path: &Path) -> Result<()> {
     validate_user_config_parent(path)
 }
 
+#[cfg(not(windows))]
 fn validate_user_config_parent(path: &Path) -> Result<()> {
     let metadata =
         fs::symlink_metadata(path).with_context(|| format!("checking {}", path.display()))?;
@@ -1287,6 +1314,12 @@ fn validate_user_config_parent(path: &Path) -> Result<()> {
     Ok(())
 }
 
+#[cfg(windows)]
+fn validate_private_dir(path: &Path) -> Result<()> {
+    private_file::private_directory(path).map(drop)
+}
+
+#[cfg(not(windows))]
 fn validate_private_dir(path: &Path) -> Result<()> {
     let metadata =
         fs::symlink_metadata(path).with_context(|| format!("checking {}", path.display()))?;
@@ -1309,7 +1342,7 @@ fn owned_by_current_user(metadata: &fs::Metadata) -> bool {
     metadata.uid() == geteuid().as_raw()
 }
 
-#[cfg(not(unix))]
+#[cfg(not(any(unix, windows)))]
 fn owned_by_current_user(_: &fs::Metadata) -> bool {
     true
 }
