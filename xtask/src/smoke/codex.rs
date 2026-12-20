@@ -192,7 +192,21 @@ literals:
 
     // An executable that exits before answering initialize must fail without
     // sending a model request or reaching the Unix Agent endpoint.
-    fs::write(&provider_path, codex_config(Path::new("/usr/bin/true"))?)?;
+    // On NixOS /run/current-system points through a group-writable store.
+    // Stage only this negative fixture in a protected directory like a plugin.
+    let negative_dir;
+    let negative = Path::new("/usr/bin/true");
+    let negative = if negative.is_file() {
+        negative.to_owned()
+    } else {
+        negative_dir = crate::journeys::private_dir(
+            &std::env::home_dir().context("missing private home for Codex probe")?,
+        )?;
+        let copy = negative_dir.path().join("true");
+        fs::copy("/run/current-system/sw/bin/true", &copy)?;
+        copy
+    };
+    fs::write(&provider_path, codex_config(&negative)?)?;
     let no_handshake = queue(revision)?;
     let mut model_stream = accept()?;
     ensure!(

@@ -209,7 +209,10 @@ fn inspect(paths: &WorkspacePaths, location: VaultLocation) -> Report {
         inspect_sandbox_executable("sandbox_bash", SandboxExecutable::Bash),
         inspect_sandbox_executable("sandbox_nushell", SandboxExecutable::Nushell),
         inspect_desktop_notification(),
-        inspect_executable("systemd_systemctl", Path::new("/usr/bin/systemctl")),
+        inspect_executable(
+            "systemd_systemctl",
+            mcbtodo_platform::service::systemctl_path(),
+        ),
     ]);
     #[cfg(not(target_os = "linux"))]
     checks.extend(

@@ -61,7 +61,8 @@ fn fixture_provider<'a>(codex: &'a Path, scratch: &'a Path) -> impl AgentProvide
             let mut command = sandbox(codex, scratch);
             command.arg("--ro-bind").arg(env::current_exe()?).args([
                 "/bin/xtask",
-                "--ro-bind",
+                // On NixOS the probe is statically linked and /lib can be absent.
+                "--ro-bind-try",
                 "/lib",
                 "/lib",
                 "--ro-bind-try",
@@ -150,7 +151,11 @@ fn command(codex: &Path, scratch: &Path) -> Command {
 }
 
 fn sandbox(codex: &Path, scratch: &Path) -> Command {
-    let mut cmd = Command::new("/usr/bin/bwrap");
+    let mut cmd = Command::new(if Path::new("/usr/bin/bwrap").is_file() {
+        "/usr/bin/bwrap"
+    } else {
+        "/run/current-system/sw/bin/bwrap"
+    });
     cmd.env_clear()
         .current_dir("/")
         .stderr(Stdio::null())

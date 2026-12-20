@@ -75,7 +75,12 @@ pub(crate) fn daily(bin_dir: &Path) -> Result<()> {
         );
     }
     // The timed benchmark uses OS pipes. Exercise an actual user shell here as well.
-    let piped = source.command("/bin/bash")
+    let bash = if Path::new("/bin/bash").is_file() {
+        "/bin/bash"
+    } else {
+        "/run/current-system/sw/bin/bash"
+    };
+    let piped = source.command(bash)
         .args(["--noprofile", "--norc", "-o", "pipefail", "-c",
             r#"printf '%s\n' "$2" "$3" | "$1" show --stdin --summary --ids | "$1" done --stdin --json"#,
             "mcb-pipeline"])

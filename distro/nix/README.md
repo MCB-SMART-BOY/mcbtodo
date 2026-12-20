@@ -41,7 +41,7 @@ nix-build --expr '
 '
 ```
 
-在构建结果所在的同一系统运行。下列检查在临时工作区中执行，不启动个人的 systemd 用户服务。
+在构建结果所在的同一系统、完整源码检出中运行。下列检查在临时工作区中执行，不启动个人的 systemd 用户服务。测试工具会调用 Rust 编译器和 C 链接器，生成静态 ELF 工作流样例，需准备 glibc 的静态库。
 
 ```sh
 nix-store --verify-path "$(readlink -f result)"
@@ -50,7 +50,17 @@ cargo xtask smoke --bin-dir "$PWD/result/bin" daily
 cargo xtask smoke --bin-dir "$PWD/result/bin" --sandbox workspace
 ```
 
-`--sandbox` 实测 Bash 的文件可见范围、Nushell 执行已授权的固定工作流和独立插件请求，并核对失败记录和工作区回执。要验证 Codex 中继，还需单独运行离线探针。当前锁文件由 crates.io 解析 Meros，独立构建无需相邻检出。以下历史摘要只对应当时的输入。
+`--sandbox` 实测 Bash 的文件可见范围、Nushell 执行已授权的固定工作流和独立插件请求，并核对失败记录和工作区回执。要验证 Codex 中继，还需单独运行离线探针。NixOS 上把 Bubblewrap 加入系统包，确保测试驱动能从 `/run/current-system/sw/bin` 找到它。生产 Worker 一直使用配方固定的 Bubblewrap。
+
+下例的 `CODEX` 指向受保护的自包含 Codex，测试使用回放应答。没有通用 `/lib` 的系统需要静态链接测试驱动，以便在隔离环境运行本地模拟服务。可用 `nix-shell -p rustc cargo gcc glibc.static` 准备工具和静态库。
+
+```sh
+host=$(rustc -vV | sed -n 's/^host: //p')
+RUSTFLAGS="-C target-feature=+crt-static" cargo build --locked --target "$host" -p mcbtodo-xtask
+"target/$host/debug/xtask" codex-probe --bin-dir "$PWD/result/bin" --codex "$CODEX"
+```
+
+当前锁文件由 crates.io 解析 Meros，独立构建无需相邻检出。以下历史摘要只对应当时的输入。
 
 ## NUR Entry
 

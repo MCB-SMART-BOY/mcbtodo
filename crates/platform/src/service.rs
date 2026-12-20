@@ -234,8 +234,19 @@ fn check_loaded(state: &str, unit: Option<&Path>, core: &Path) -> Result<State> 
     Ok(State::Managed)
 }
 
+/// Use only system-controlled locations, even if a client overrides PATH.
+pub fn systemctl_path() -> &'static Path {
+    let system = Path::new("/usr/bin/systemctl");
+    let nixos = Path::new("/run/current-system/sw/bin/systemctl");
+    if !system.exists() && nixos.is_file() {
+        nixos
+    } else {
+        system
+    }
+}
+
 fn systemctl(args: &[&str]) -> Result<String> {
-    let output = Command::new("/usr/bin/systemctl")
+    let output = Command::new(systemctl_path())
         .args(["--user", "--no-pager"])
         .args(args)
         .env("LC_ALL", "C")

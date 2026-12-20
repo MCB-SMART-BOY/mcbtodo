@@ -90,7 +90,7 @@ platform.buildRustPackage {
       "${source}/crates/platform/assets/mcbtodo-daemon.service" \
       "$out/lib/systemd/user/mcbtodo-daemon.service"
     substituteInPlace "$out/lib/systemd/user/mcbtodo-daemon.service" \
-      --replace-fail '/usr/bin/mcbtodo serve' "$out/bin/mcbtodo serve"
+      --replace-fail '/usr/bin/mcbtodo serve' "\"$out/bin/mcbtodo\" serve"
   '';
 
   # Use the installed images after RPATH fixups. Record canonical files,
@@ -117,9 +117,13 @@ platform.buildRustPackage {
   installCheckPhase = ''
     runHook preInstallCheck
     test "$("$out/bin/mcbtodo" --version)" = "mcbtodo $version"
-    grep -Fx "ExecStart=$out/bin/mcbtodo serve" "$out/lib/systemd/user/mcbtodo-daemon.service"
+    grep -Fx "ExecStart=\"$out/bin/mcbtodo\" serve" "$out/lib/systemd/user/mcbtodo-daemon.service"
     "$out/bin/mcbtodo" serve --help >/dev/null
-    "$out/bin/mcbtodo" service install --help >/dev/null
+    # Compare the final package file against the actual installer template.
+    home=$(mktemp -d)
+    env -i HOME="$home" "$out/bin/mcbtodo" service install
+    cmp "$home/.config/systemd/user/mcbtodo-daemon.service" \
+      "$out/lib/systemd/user/mcbtodo-daemon.service"
     runHook postInstallCheck
   '';
 
