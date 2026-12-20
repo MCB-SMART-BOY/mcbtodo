@@ -8,7 +8,7 @@
 
 **0.7.3 统一了实时任务图和导出投影的模型。** 两份独立编辑的工作区可能给不同任务分配相同的内部编号。合并 Markdown 后按原库、对象种类和业务 UUID 重建，依赖查询与全量导入一致。0.7.0 至 0.7.2 工作区无需转换数据。见 [Meros 集成与合并验证](docs/meros-integration.md)。
 
-**核心 0.7.3 配套 [SDK 0.8.2](https://crates.io/crates/mcbtodo-client/0.8.2)。** **[SDK 0.8.1](https://crates.io/crates/mcbtodo-client/0.8.1) 和 [Desktop 0.7.1](https://github.com/MCB-SMART-BOY/mcbtodo-desktop/releases/tag/v0.7.1) 要求核心 0.7.2。** 升级前核对[版本配对表](docs/release-0.7.3.md#版本配对)。
+**核心 0.7.3 配套 [SDK 0.8.2](https://crates.io/crates/mcbtodo-client/0.8.2)。** **[SDK 0.8.1](https://crates.io/crates/mcbtodo-client/0.8.1) 和 [Desktop 0.8.0](https://github.com/MCB-SMART-BOY/mcbtodo-desktop/releases/tag/v0.8.0) 要求核心 0.7.2。** 升级前核对[版本配对表](docs/release-0.7.3.md#版本配对)。
 
 在 Linux 上，`mcbtodo` 运行终端命令，`mcbtodo serve` 启动后台服务，[`mcbtodo-desktop`](https://github.com/MCB-SMART-BOY/mcbtodo-desktop) 打开独立桌面。[系统包](distro/README.md)分开安装。只升级或移除桌面会保留核心和用户服务。切换核心版本前先确认匹配的桌面与 SDK。
 
@@ -93,7 +93,7 @@ mcbtodo done "$draft" --ids | mcbtodo show --stdin
 
 [Download 0.7.3](https://github.com/MCB-SMART-BOY/mcbtodo/releases/tag/v0.7.3) for x86_64 or AArch64. Check the matching `.sha256` file before extracting. Live dependency queries and exported projections now share one model. Merge Markdown edits by business identity before rebuilding projections. Workspaces from 0.7.0 through 0.7.2 need no data conversion. Install the [core and desktop packages](distro/README.md) separately. The [desktop project](https://github.com/MCB-SMART-BOY/mcbtodo-desktop) builds and releases the client independently against the published [Rust SDK](https://crates.io/crates/mcbtodo-client). For independently versioned Arch packages, check the [AUR recipes](distro/aur/README.md). A [Nix recipe](distro/nix/README.md) builds the Linux core from the tagged release archive. The macOS and Windows downloads provide an offline CLI and a sample Markdown workspace.
 
-Core 0.7.3 pairs with SDK 0.8.2. Desktop 0.7.1 and SDK 0.8.1 require core 0.7.2. Check this before replacing a running service.
+Core 0.7.3 pairs with SDK 0.8.2. Desktop 0.8.0 and SDK 0.8.1 require core 0.7.2. Check this before replacing a running service.
 
 To install just the Linux core, run `cargo install --locked --version '=0.7.3' mcbtodo`. Run `mcbtodo tui` to review the proposed workspace location before creating it. Rust applications can use the [client SDK](crates/client/README.md).
 

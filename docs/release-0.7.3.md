@@ -22,7 +22,7 @@
 | 0.8.0 | 0.7.1 | 独立示例通过 |
 | 0.8.0 | 0.7.3 | 连接返回 `Incompatible`，没有写入 |
 
-**使用 [SDK 0.8.1](https://crates.io/crates/mcbtodo-client/0.8.1) 的 Desktop 0.7.1 应保留 [核心 0.7.2](https://github.com/MCB-SMART-BOY/mcbtodo/releases/tag/v0.7.2)。**
+**使用 [SDK 0.8.1](https://crates.io/crates/mcbtodo-client/0.8.1) 的 Desktop 0.8.0 应保留 [核心 0.7.2](https://github.com/MCB-SMART-BOY/mcbtodo/releases/tag/v0.7.2)。**
 
 **使用 [SDK 0.8.0](https://crates.io/crates/mcbtodo-client/0.8.0) 的客户端应保留 [核心 0.7.1](https://github.com/MCB-SMART-BOY/mcbtodo/releases/tag/v0.7.1)。** 这些 SDK 均会精确核对核心版本号。桌面客户端与组合包独立发行。
 

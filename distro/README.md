@@ -4,7 +4,7 @@
 
 [0.7.3 核心和 SDK 0.8.2](https://github.com/MCB-SMART-BOY/mcbtodo/releases/tag/v0.7.3) · [系统包工作流](https://github.com/MCB-SMART-BOY/mcbtodo/actions/workflows/suite.yml) · [独立桌面发行](https://github.com/MCB-SMART-BOY/mcbtodo-desktop/releases) · [版本检查、升级与回退](../docs/release-0.7.3.md) · [English quick start](../README.md#english-quick-start)
 
-**桌面 0.7.1 使用 SDK 0.8.1，要求核心 0.7.2。** 该版本会核对完整的核心版本号。见[版本配对](../docs/release-0.7.3.md#版本配对)。
+**桌面 0.8.0 使用 SDK 0.8.1，要求核心 0.7.2。** 该版本会核对完整的核心版本号。见[版本配对](../docs/release-0.7.3.md#版本配对)。
 
 在仓库根目录运行 `cargo build --locked --release -p mcbtodo --bin mcbtodo`，或用 `cargo install --locked --version '=0.7.3' mcbtodo` 从 crates.io 安装核心。Linux 的 CLI、TUI、MCP、后台服务和按需启动的 Worker 共享同一份 `mcbtodo`。用 `mcbtodo serve` 启动前台服务。对固定路径的用户安装，可用 `mcbtodo service install` 生成 systemd 用户单元。单元名仍为 `mcbtodo-daemon.service`。升级前先停止旧服务，检查并保留自定义单元，核对[用户服务与终端路径](../deploy/systemd/README.md)。
 
@@ -12,7 +12,7 @@ Linux 终端归档和 Nix 配方只安装一个核心程序 `mcbtodo`。独立�
 
 ### 选择安装包
 
-在 [0.7.3 发行页](https://github.com/MCB-SMART-BOY/mcbtodo/releases/tag/v0.7.3)下载对应架构的核心归档、DEB 或 RPM。桌面 0.7.1 仍使用 0.7.2 的核心系统包，可从[系统包工作流](https://github.com/MCB-SMART-BOY/mcbtodo/actions/workflows/suite.yml)下载。桌面包直接从[桌面发行页](https://github.com/MCB-SMART-BOY/mcbtodo-desktop/releases)下载。核对校验和及对应的版本记录。旧的整套安装占用双方路径，请先备份工作区，退出旧程序并卸载旧包。
+在 [0.7.3 发行页](https://github.com/MCB-SMART-BOY/mcbtodo/releases/tag/v0.7.3)下载对应架构的核心归档、DEB 或 RPM。桌面 0.8.0 仍使用 0.7.2 的核心系统包，可从[核心 0.7.2 的独立打包记录](https://github.com/MCB-SMART-BOY/mcbtodo/actions/runs/50685572304)下载。桌面包直接从[桌面发行页](https://github.com/MCB-SMART-BOY/mcbtodo-desktop/releases)下载。核对校验和及对应的版本记录。旧的整套安装占用双方路径，请先备份工作区，退出旧程序并卸载旧包。
 
 | 需求 | 发行文件与使用方式 |
 | --- | --- |
@@ -21,7 +21,7 @@ Linux 终端归档和 Nix 配方只安装一个核心程序 `mcbtodo`。独立�
 | 独立构建桌面端 | 解压[桌面仓库](https://github.com/MCB-SMART-BOY/mcbtodo-desktop) 发布的 `mcbtodo-desktop-<桌面版本>-source.tar.gz`，在其根目录运行 `cargo build --locked`，由 crates.io 提供 `mcbtodo-client`。 |
 | 单独安装桌面端 | `mcbtodo-desktop-linux-<架构>.tar.gz` 可连接与包内 `usr/share/doc/mcbtodo-desktop/requires.json` 匹配的服务。首次建库或自行启动服务时另备核心程序。 |
 | 单独管理系统包 | 核心拥有命令行和用户服务。桌面拥有图形程序、入口和图标。桌面依赖精确的核心版本，核心不依赖桌面 |
-| 解压同一套程序 | `mcbtodo-suite-core-0.7.2-desktop-0.7.1-linux-<架构>.tar.gz`，仅供独立目录使用 |
+| 解压同一套程序 | `mcbtodo-suite-core-0.7.2-desktop-0.8.0-linux-<架构>.tar.gz`，仅供独立目录使用 |
 
 **区分发行来源。** 核心仓库的[原始 v0.7.0 资产](#v070)保持不变。下载该批文件时使用其 `provenance-linux-<架构>.json` 和 `compatibility-linux-<架构>.json`。桌面拆分后，从各自的发布页核对仓库、标签、提交、平台、协议、构建配置以及程序和归档的 SHA-256。同名、同版本的文件也要核对来源。
 
@@ -37,7 +37,7 @@ Linux 终端归档和 Nix 配方只安装一个核心程序 `mcbtodo`。独立�
 从 0.6.0 升级前，退出旧桌面和旧服务，备份工作区，保留旧包、摘要和用户自定义单元。升级后核对终端脚本和菜单分别调用 `mcbtodo` 和 `mcbtodo-desktop`，旧的 `mcbtodo-daemon`、`mcbtodo-worker` 已退出并从旧安装目录移除。确认生效单元调用新核心。仅在没有新增写入时成套恢复切换前的快照和程序。已有新提交时禁止降级，保留数据并用当前版本恢复。手动解压时为每个版本使用空目录。
 
 ### 按平台安装
-只安装 0.7.3 核心时选用下表的命令。搭配 Desktop 0.7.1 时请改用 0.7.2 核心和对应架构的桌面包。
+只安装 0.7.3 核心时选用下表的命令。搭配 Desktop 0.8.0 时请改用 0.7.2 核心和对应架构的桌面包。
 
 
 | 平台 | 下载或安装 |
@@ -85,9 +85,9 @@ cargo xtask linux-dist --out-dir target/dist
 
 ### Linux 组合包
 
-在主分支运行 [Linux system packages](../.github/workflows/suite.yml)，`core_tag` 选工作区对应的正式核心标签。只填核心标签即可生成核心系统包。可选的 `desktop_tag` 指定已发布桌面。工作流读取两仓的正式资产，核对仓库、标签提交、架构、构建配置、归档和二进制摘要、IPC 与运行要求。核心内置 SDK 版本从该标签的锁文件读取。桌面 SDK 按独立桌面发行源码的 crates.io 锁文件、清单和程序自报信息核对。两者独立演进。
+在主分支运行 [Linux system packages](../.github/workflows/suite.yml)，`core_tag` 选含完整来源清单的正式核心标签。只填核心标签即可生成核心系统包。可选的 `desktop_tag` 指定已发布桌面。工作流读取两仓的正式资产，核对仓库、标签提交、架构、构建配置、归档和二进制摘要、IPC 与运行要求。核心内置 SDK 版本从该标签的锁文件读取。桌面 SDK 按独立桌面发行源码的 crates.io 锁文件、清单和程序自报信息核对。桌面和 SDK 保持相同的主版本与中版本，补丁版本各自推进。实际核心要求由桌面锁定的 SDK 决定。
 
-下方以 Desktop 0.7.1 配套的核心 0.7.2 为例。单独复验核心 0.7.3 时将前两处核心标签改为 v0.7.3，校验 target/system 后即可停止。
+下方以 Desktop 0.8.0 配套的核心 0.7.2 为例。单独复验核心 0.7.3 时将前两处核心标签改为 v0.7.3，校验 target/system 后即可停止。
 
 本地复验请使用本机架构的 Linux 环境，安装 dpkg-dev、rpm、rpm2cpio、cpio、libarchive-tools 和 desktop-file-utils。核心仓库需有对应标签，以下输出目录应尚不存在。
 
@@ -98,11 +98,11 @@ gh release download v0.7.2 -R MCB-SMART-BOY/mcbtodo -D target/core \
   -p "mcbtodo-linux-$arch.tar.gz*" -p "provenance-linux-$arch.json*"
 cargo xtask core-packages --core-tag v0.7.2 --core-dir target/core --out-dir target/system
 (cd target/system && sha256sum -c ./*.sha256)
-gh release download v0.7.1 -R "$desktop" -D target/desktop \
-  -p "mcbtodo-desktop-0.7.1-source.tar.gz*" -p "mcbtodo-desktop-linux-$arch.tar.gz*" -p "provenance-desktop-linux-$arch.json*"
-commit=$(gh api "repos/$desktop/commits/refs/tags/v0.7.1" --jq .sha)
+gh release download v0.8.0 -R "$desktop" -D target/desktop \
+  -p "mcbtodo-desktop-0.8.0-source.tar.gz*" -p "mcbtodo-desktop-linux-$arch.tar.gz*" -p "provenance-desktop-linux-$arch.json*"
+commit=$(gh api "repos/$desktop/commits/refs/tags/v0.8.0" --jq .sha)
 cargo xtask suite-dist --core-tag v0.7.2 --core-dir target/core \
-  --desktop-tag v0.7.1 --desktop-commit "$commit" --desktop-dir target/desktop --out-dir target/suite
+  --desktop-tag v0.8.0 --desktop-commit "$commit" --desktop-dir target/desktop --out-dir target/suite
 (cd target/suite && sha256sum -c ./*.sha256)
 ```
 
