@@ -1,6 +1,64 @@
 //! Route user intent and reconcile the result with the current location.
 use super::*;
+
+impl Submission {
+    fn action(source: Source) -> Self {
+        Self {
+            source,
+            text: String::new(),
+            entered: None,
+            transcript: false,
+        }
+    }
+
+    pub(super) fn completion(desk: &Desk) -> Option<Self> {
+        Some(Self::action(Source::Complete(Completion::capture(desk)?)))
+    }
+}
+
 impl Workbench {
+    pub(super) fn check_receipt(
+        &mut self,
+        pending: Pending,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if self.sending
+            || self.offline.is_some()
+            || self.shown.pending_completion() != Some(pending)
+        {
+            return;
+        }
+        if self.checking != Some(pending) {
+            self.checking = Some(pending);
+            cx.notify();
+            return;
+        }
+        self.dispatch(
+            Submission::action(Source::DismissReceipt(pending)),
+            window,
+            cx,
+        );
+    }
+
+    pub(super) fn complete_selection(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.page == Page::Review {
+            self.notice = Some("关闭审阅后可以修改工作。".into());
+            cx.notify();
+            return;
+        }
+        if self.form.is_some()
+            || self.shown.confirm
+            || self.offline.is_some()
+            || !CompletionState::read(&self.shown).can_submit(self.sending)
+        {
+            return;
+        }
+        if let Some(intent) = Submission::completion(&self.shown) {
+            self.dispatch(intent, window, cx);
+        }
+    }
+
     pub(super) fn open_plan(&mut self, id: Id, w: &mut Window, cx: &mut Context<Self>) {
         if self.form.is_none() && !self.sending && !self.shown.confirm {
             self.submit("浏览计划".into(), Source::OpenPlan(id), w, cx);
@@ -18,7 +76,7 @@ impl Workbench {
             && source == Source::Button
             && matches!(
                 text.split_whitespace().next(),
-                Some("/done" | "/quick" | "/day" | "/add")
+                Some("/quick" | "/day" | "/add")
             )
         {
             self.notice = Some("关闭审阅后可以修改工作。".into());
@@ -88,28 +146,43 @@ impl Workbench {
         {
             self.remember();
         }
-        self.sending = true;
-        self.error = None;
-        self.notice = None;
         let transcript = source == Source::Chat
             || (self.page == Page::Chat
                 && source == Source::Button
                 && !text.starts_with("/agent ")
                 && !matches!(text.as_str(), "/undo" | "/redo"));
-        self.request(
-            Some(Submission {
+        self.dispatch(
+            Submission {
                 text,
                 entered,
                 source,
                 transcript,
-            }),
+            },
             window,
             cx,
         );
+    }
+
+    fn dispatch(&mut self, submission: Submission, window: &mut Window, cx: &mut Context<Self>) {
+        self.sending = true;
+        self.checking = None;
+        self.error = None;
+        self.notice = None;
+        self.request(Some(submission), window, cx);
         cx.notify();
     }
 
     pub(super) fn after_submit(&mut self, sent: &Submission, desk: &Desk) -> Option<Page> {
+        if matches!(sent.source, Source::DismissReceipt(_) | Source::Complete(_)) {
+            self.notice = desk.completion_notice().map(str::to_owned);
+            if matches!(sent.source, Source::Complete(_))
+                && let Some(title) = self.shown.focus_title()
+                && let Some(message) = self.notice.as_deref()
+            {
+                self.notice = Some(format!("{title}  ·  {message}"));
+            }
+            return None;
+        }
         if sent.text.starts_with("/agent ") {
             self.notice = None;
             return None;
@@ -156,14 +229,6 @@ impl Workbench {
                     }
                     .into(),
                 );
-            }
-            "/done" => {
-                if let Some(title) = self.shown.focus_title() {
-                    self.notice = Some(format!(
-                        "{title}  ·  {}",
-                        self.notice.as_deref().unwrap_or("已完成")
-                    ));
-                }
             }
             "/confirm" => {
                 // Recover the accepted rows in plan order. Never select skipped,

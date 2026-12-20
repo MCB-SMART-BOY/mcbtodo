@@ -1,22 +1,8 @@
 //! Exercise the installed desktop entry without a user bus or a prepared Vault.
 use super::*;
 
-pub(super) fn run(scratch: &Path, bin_dir: &Path, gui: &Path) -> Result<()> {
-    // The GUI locates its siblings via current_exe. Symlinks would resolve
-    // back to the build tree, or potentially to the host's installation.
-    let bin = scratch.join("bin");
-    fs::create_dir(&bin)?;
-    for (name, source) in [
-        ("mcbtodo-gui", gui.to_owned()),
-        ("mcbtodo", bin_dir.join("mcbtodo")),
-    ] {
-        let source = source.canonicalize()?;
-        let target = bin.join(name);
-        if fs::hard_link(&source, &target).is_err() {
-            fs::copy(source, target)?;
-        }
-    }
-    let ws = Workspace::new(&bin, &scratch.join("desktop"))?;
+pub(super) fn run(scratch: &Path, bin: &Path) -> Result<()> {
+    let ws = Workspace::new(bin, &scratch.join("desktop"))?;
     let binary = bin.join("mcbtodo-gui");
     let open = || Window::launch(&ws, &binary, &["--setup"]);
     let head = || -> Result<Value> { Ok(serde_json::from_str(&ws.cli(&["workspace", "head"])?)?) };

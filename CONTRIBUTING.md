@@ -2,6 +2,12 @@
 
 从一个能复现的用户场景开始。先读[使用说明](README.md)和[当前架构](docs/architecture.md)，再对照[设计目标](docs/design.md)。改动范围、验证方法、未覆盖风险应当能在一次评审里说明清楚。
 
+## 单独开发桌面
+
+在 Linux 运行 `cargo xtask gui-check` 验证开发路径。用 `cargo xtask desktop-checkout ../mcbtodo-gui` 导出到新的同级目录。导出工具使用 Cargo 与 tar 打包客户端及必要依赖，保留第三方锁定版本，再由 Cargo 在独立清单上重新解析项目依赖。替换 SDK 开发树用 `--client PATH`，验证已发布版本用 `--registry-version X.Y.Z`，两者互斥。
+
+在导出目录运行 `cargo build --locked`、`cargo test --locked` 和 `cargo tree --locked -e normal`。无需同时检出核心程序。回到主仓库可用 `cargo xtask smoke gui --bin-dir target/debug --gui-binary ../mcbtodo-gui/target/debug/mcbtodo-gui` 验证真实窗口和服务，核心需要提前构建。参见[桌面说明](desktop/README.md)。
+
 ## 在本地运行
 
 使用最新 stable Rust、Cargo 与 C 编译工具链。工程工具、测试替身和基准使用 Rust，通过 `cargo xtask` 统一调用。构建使用 crates.io 发布的 [Meros](https://github.com/MCB-SMART-BOY/meros)，按 [Cargo.toml](Cargo.toml) 与 [Cargo.lock](Cargo.lock) 核对 facade、DAG 和特性。从仓库根目录运行单根 SQLite 工作区的进程测试。

@@ -57,14 +57,17 @@ enum Task {
     /// Check the standalone GUI workspace.
     #[cfg(target_os = "linux")]
     GuiCheck,
-    /// Copy the standalone desktop sources into a new directory without building.
+    /// Export relocatable desktop sources, SDK packages and a resolved lockfile.
     #[cfg(target_os = "linux")]
     DesktopCheckout {
         /// New directory under an existing parent. Relative paths start at the repository root.
         dest: PathBuf,
-        /// Source directory of mcbtodo-client (defaults to crates/client).
+        /// Package the SDK from this mcbtodo-client workspace member instead.
         #[arg(long, value_name = "PATH")]
         client: Option<PathBuf>,
+        /// Use this exact published SDK instead of bundling workspace candidates.
+        #[arg(long, conflicts_with = "client", value_name = "VERSION")]
+        registry_version: Option<String>,
     },
     /// Run an explicit release workload.
     #[cfg(target_os = "linux")]
@@ -308,7 +311,11 @@ fn main() -> Result<()> {
         #[cfg(target_os = "linux")]
         Task::GuiCheck => engineering::gui_tests(root),
         #[cfg(target_os = "linux")]
-        Task::DesktopCheckout { dest, client } => desktop::checkout(root, &dest, client.as_deref()),
+        Task::DesktopCheckout {
+            dest,
+            client,
+            registry_version,
+        } => desktop::checkout(root, &dest, client.as_deref(), registry_version.as_deref()),
         #[cfg(target_os = "linux")]
         Task::Bench { case } => bench::measure(root, case),
         #[cfg(target_os = "linux")]

@@ -109,3 +109,145 @@ pub(super) fn run(ws: &Workspace, binary: &Path) -> Result<()> {
     );
     win.quit_with("ctrl+q")
 }
+
+// Both windows start at the same cursor. The second observes the new state
+// using its own GUI query, independently of the first window's receipt.
+pub(super) fn completion(
+    ws: &Workspace,
+    viewer: &Workspace,
+    binary: &Path,
+    runtime: Option<&Path>,
+    grant: Option<&str>,
+) -> Result<()> {
+    let query = |args: &[&str]| -> Result<Value> { Ok(serde_json::from_str(&ws.cli(args)?)?) };
+    let identity: Value = serde_json::from_str(&viewer.cli(&["whoami"])?)?;
+    let a = ws.cli(&["add", "撰写报告", "--ids"])?;
+    let a = a.trim();
+    let restricted = grant.is_some();
+    let b = if restricted {
+        let child = query(&["workspace", "scope", "私有"])?;
+        ws.cli(&[
+            "add",
+            "内部复核",
+            "--after",
+            a,
+            "--to",
+            text(&child["created"][0])?,
+            "--ids",
+        ])?
+    } else {
+        ws.cli(&["add", "内部复核", "--after", a, "--ids"])?
+    };
+    let b = b.trim();
+    let before = query(&["workspace", "head"])?;
+    let win = Window::launch_with_runtime(viewer, binary, &["--date", mcp::DATE], runtime)?;
+    win.title("工作台")?;
+    win.viewport("1360", "860")?;
+    ensure!(
+        viewer.cli(&["next", "--ids"])?.trim() == a,
+        "wrong initial work"
+    );
+    win.xdo(&["key", "ctrl+shift+n"])?;
+    let mut second = String::new();
+    let windows = || visible_windows(viewer, &win.display, win.client.0.id());
+    poll("second workbench", || {
+        let ids = windows()?;
+        if let Some(id) = ids.into_iter().find(|id| id != &win.window) {
+            second = id;
+            return Ok(true);
+        }
+        Ok(false)
+    })?;
+    win.window_title(&second, "工作台", None)?;
+    // The tray is anchored to the bottom. A is the first of two rows
+    // for the owner, and the only visible row for the restricted user.
+    win.xdo(&[
+        "windowraise",
+        &win.window,
+        "windowfocus",
+        &win.window,
+        "mousemove",
+        "--window",
+        &win.window,
+        "262",
+        if restricted { "837" } else { "791" },
+        "click",
+        "--repeat",
+        "2",
+        "--delay",
+        "25",
+        "1",
+    ])?;
+    poll("owner CLI saw the newly eligible work", || {
+        Ok(ws.cli(&["next", "--ids"])?.trim() == b)
+    })?;
+    win.title("工作台")?;
+    win.xdo(&["key", "ctrl+w"])?;
+    poll(
+        "first window closed",
+        || Ok(windows()? == [second.as_str()]),
+    )?;
+    ensure!(
+        ws.paths.socket_path().try_exists()?,
+        "closing the first window stopped the service"
+    );
+    let mut win = win;
+    win.window = second;
+    win.xdo(&["windowfocus", &win.window])?;
+    win.title("工作台")?;
+    win.key("ctrl+l")?;
+    win.title("会话")?;
+    win.paste("/next")?;
+    win.key("Return")?;
+    poll("second window answered /next", || {
+        let chat = connect::chat(viewer)?;
+        Ok(chat["messages"][1]["user"] == false)
+    })?;
+    win.title("会话")?;
+    let chat = connect::chat(viewer)?;
+    let messages = list(&chat["messages"])?;
+    ensure!(
+        messages.len() == 2 && messages[0]["text"] == "/next",
+        "button polluted the conversation"
+    );
+    let reply = text(&messages[1]["text"])?;
+    let visible = viewer.cli(&["next", "--ids"])?;
+    if restricted {
+        ensure!(
+            visible.is_empty()
+                && reply.contains("暂无")
+                && !chat.to_string().contains("内部复核")
+                && !chat.to_string().contains(b),
+            "restricted GUI exposed private work"
+        );
+    } else {
+        ensure!(
+            visible.trim() == b && reply.contains("内部复核") && !reply.contains("撰写报告"),
+            "second window missed the newly eligible work: {reply}"
+        );
+    }
+    let audit = query(&["audit"])?;
+    let receipt = list(&audit)?.last().context("completion receipt")?;
+    ensure!(
+        receipt["cursor"]["seq"].as_u64() == before["seq"].as_u64().map(|seq| seq + 1)
+            && receipt["completed"] == serde_json::json!([a])
+            && receipt["unlocked"] == serde_json::json!([b])
+            && receipt["actor"]["user"] == identity["user"]["id"]
+            && receipt["actor"]["session"] == identity["session"]
+            && receipt["actor"]["scope"] == identity["scope"]
+            && receipt["actor"]["grant"] == serde_json::json!(grant)
+            && receipt["actor"]["input"] == "sdk",
+        "expected one SDK completion with the original identity, got {receipt}"
+    );
+    if let Some(grant) = grant {
+        ws.cli(&["revoke", grant])?;
+        poll("revoked GUI no longer shows the scope", || {
+            Ok(win.window_name(&win.window)?.trim() == "mcbtodo · 会话 · 无访问权限")
+        })?;
+        ensure!(
+            connect::chat(viewer)? == chat,
+            "revocation changed the local conversation"
+        );
+    }
+    win.quit_with("ctrl+q")
+}

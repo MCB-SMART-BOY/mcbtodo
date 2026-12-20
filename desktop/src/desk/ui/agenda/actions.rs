@@ -195,6 +195,11 @@ impl Workbench {
                         return;
                     }
                     cx.stop_propagation();
+                    // A fast first receipt can place a different item under
+                    // the pointer before GPUI dispatches the second click.
+                    if action == Task::Done && event.click_count() > 1 {
+                        return;
+                    }
                     target.apply(app, action, w, cx);
                 }),
             )

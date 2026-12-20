@@ -29,6 +29,11 @@ impl Workbench {
             self.stop_reply(cx);
             return false;
         }
+        if self.sending {
+            self.error = Some("操作尚未结束，请稍后关闭窗口。".into());
+            cx.notify();
+            return false;
+        }
         true
     }
 
@@ -81,10 +86,10 @@ impl Workbench {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let Some(mut desk) = self.session.take() else {
+        let Some((mut desk, ticket)) = self.session.begin() else {
             // Never let an idle poll swallow Enter. A changed observation
             // invalidates this queued intent before it can be interpreted.
-            if submission.is_some() {
+            if submission.is_some() && self.queued.is_none() {
                 self.queued = submission;
             }
             return;
@@ -118,6 +123,7 @@ impl Workbench {
                                 && matches!(
                                     s.source,
                                     Source::Button
+                                        | Source::Complete(_)
                                         | Source::Form
                                         | Source::Slots(_)
                                         | Source::Shift(..)
@@ -127,6 +133,14 @@ impl Workbench {
                     let result = match &submission {
                         None if reconnect => desk.reconnect(),
                         None => desk.poll_workspace(),
+                        Some(Submission {
+                            source: Source::Complete(action),
+                            ..
+                        }) => action.apply(&mut desk).map(|_| true),
+                        Some(Submission {
+                            source: Source::DismissReceipt(pending),
+                            ..
+                        }) => desk.dismiss_completion(*pending).map(|_| true),
                         Some(Submission {
                             source: Source::Home,
                             ..
@@ -200,6 +214,20 @@ impl Workbench {
                 })
                 .await;
             let _ = this.update_in(cx, |app, window, cx| {
+                if !app.session.expects(&ticket) {
+                    return;
+                }
+                if !ticket.valid(&app.shown, &desk) {
+                    app.session.restore(app.shown.clone());
+                    app.sending = false;
+                    app.queued = None;
+                    app.live = None;
+                    app.read_denied = true;
+                    window.focus(&app.focus, cx);
+                    app.offline = Some("工作区或身份已变化，请重新打开并核对操作结果。".into());
+                    cx.notify();
+                    return;
+                }
                 let changed = matches!(result, Ok(true));
                 let live = app.live.take();
                 if live.as_ref().is_some_and(|reply| reply.quit_when_done) {
@@ -277,17 +305,17 @@ impl Workbench {
                                 .clone()
                                 .filter(|_| {
                                     desk.view.cursor != app.shown.view.cursor
-                                        && matches!(
-                                            sent.text.split_whitespace().next(),
-                                            Some(
-                                                "/quick"
-                                                    | "/add"
-                                                    | "/done"
-                                                    | "/undo"
-                                                    | "/redo"
-                                                    | "/confirm"
-                                            )
-                                        )
+                                        && (matches!(sent.source, Source::Complete(_))
+                                            || matches!(
+                                                sent.text.split_whitespace().next(),
+                                                Some(
+                                                    "/quick"
+                                                        | "/add"
+                                                        | "/undo"
+                                                        | "/redo"
+                                                        | "/confirm"
+                                                )
+                                            ))
                                 })
                                 .map(|text| {
                                     (text, desk.view.cursor.seq, std::time::Instant::now())
@@ -319,15 +347,39 @@ impl Workbench {
                         app.follow_latest = true;
                     }
                 } else {
+                    let hide = crate::workspace_client::hide_after_read(app.read_denied, &result);
+                    if hide && !app.read_denied {
+                        app.notice = None;
+                        app.recent_edit = None;
+                        app.checking = None;
+                        window.focus(&app.focus, cx);
+                    }
+                    app.read_denied = hide;
                     let offline = result.err().map(|e| format!("{e:#}"));
-                    if !reconnect && !changed && offline == app.offline && app.queued.is_none() {
-                        app.session = Some(desk);
+                    let reconciled = app.shown.pending_completion() != desk.pending_completion()
+                        || app.shown.completion_needs_refresh() != desk.completion_needs_refresh();
+                    if !reconnect
+                        && !changed
+                        && !reconciled
+                        && offline == app.offline
+                        && app.queued.is_none()
+                    {
+                        app.session.restore(desk);
                         return;
                     }
                     app.offline = offline;
+                    if reconciled {
+                        app.checking = None;
+                        app.notice = desk.completion_notice().map(str::to_owned);
+                        app.recent_edit = app
+                            .notice
+                            .clone()
+                            .filter(|_| CompletionState::read(&desk) == CompletionState::Ready)
+                            .map(|text| (text, desk.view.cursor.seq, std::time::Instant::now()));
+                    }
                     if let Some(queued) = app.queued.take() {
-                        if !changed && app.offline.is_none() {
-                            app.session = Some(desk);
+                        if !changed && !reconciled && app.offline.is_none() {
+                            app.session.restore(desk);
                             app.request(Some(queued), window, cx);
                             return;
                         }
@@ -419,7 +471,7 @@ impl Workbench {
                     app.preference_layers.reload();
                 }
                 app.shown = desk.clone();
-                app.session = Some(desk);
+                app.session.restore(desk);
                 if was_offline && app.offline.is_none() {
                     app.load_connections_if_needed(window, cx);
                 }

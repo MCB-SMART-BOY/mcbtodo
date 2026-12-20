@@ -86,6 +86,7 @@ impl Workbench {
         panel.pending = Some(token);
         panel.error = None;
         let mut desk = self.shown.clone();
+        let seen = Observation::capture(&desk);
         cx.spawn_in(w, async move |this, cx| {
             let error = cx
                 .background_spawn(async move {
@@ -95,8 +96,11 @@ impl Workbench {
                 })
                 .await;
             let _ = this.update_in(cx, |app, _, cx| {
+                if !seen.same_scope(&app.shown) {
+                    return;
+                }
                 app.shown.refresh_agent_access();
-                if let Some(live) = &mut app.session {
+                if let Some(live) = app.session.as_mut() {
                     live.refresh_agent_access();
                 }
                 if let Some(s) = &mut app.settings

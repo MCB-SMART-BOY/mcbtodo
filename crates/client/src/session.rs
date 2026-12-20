@@ -260,7 +260,13 @@ impl Credentials {
 pub struct Client {
     endpoint: Endpoint,
     access: Access,
+    pub(crate) input: &'static str,
     capabilities: Capabilities,
+}
+impl fmt::Debug for Client {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("Client").finish_non_exhaustive()
+    }
 }
 impl Client {
     pub fn connect(mut endpoint: Endpoint, credentials: Credentials) -> Result<Self, ClientError> {
@@ -291,6 +297,18 @@ impl Client {
         else {
             return Err(ClientError::Incompatible);
         };
+        Self::from_capabilities(endpoint, access, "sdk", *caps)
+    }
+
+    // Interactive startup must distinguish an absent listener from a failed
+    // handshake before considering an attached service. Reuse the verified
+    // handshake here without reloading a ticket or opening another connection.
+    pub(crate) fn from_capabilities(
+        endpoint: Endpoint,
+        access: Access,
+        input: &'static str,
+        caps: service::Capabilities,
+    ) -> Result<Self, ClientError> {
         let identity = Identity::new(caps.identity);
         if identity.session() != access.session_id().map(SessionId)
             || access.scope().is_some_and(|id| id != identity.scope().0)
@@ -318,7 +336,8 @@ impl Client {
         }
         Ok(Self {
             endpoint,
-            access,
+            access: access.with_input(input),
+            input,
             capabilities,
         })
     }
@@ -327,6 +346,13 @@ impl Client {
     }
     /// None selects the authenticated home, including the ticket's scope.
     pub fn session(&self, scope: Option<ScopeId>) -> Result<Session, ClientError> {
+        let session = self.bound_session(scope)?;
+        session.identity()?;
+        Ok(session)
+    }
+    // Desk already holds a scoped board from this endpoint. Deriving the
+    // same binding does not grant rights: each request is admitted anew.
+    pub(crate) fn bound_session(&self, scope: Option<ScopeId>) -> Result<Session, ClientError> {
         let original = &self.capabilities.identity;
         let scope = scope.unwrap_or(original.scope());
         if original.session().is_some() && scope != original.scope() {
@@ -336,12 +362,10 @@ impl Client {
             scope,
             ..original.cursor.context
         };
-        let session = Session {
+        Ok(Session {
             client: self.clone(),
             context,
-        };
-        session.identity()?;
-        Ok(session)
+        })
     }
     pub(crate) fn request(&self, command: &Command) -> Result<Reply, ExchangeError> {
         request_typed(

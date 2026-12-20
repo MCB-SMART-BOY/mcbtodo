@@ -10,6 +10,7 @@ pub use setup::run_setup;
 mod appearance;
 mod components;
 mod windows;
+mod workspace_client;
 pub use appearance::Appearance;
 use windows::launch;
 

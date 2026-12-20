@@ -1,27 +1,41 @@
-# mcbtodo 桌面客户端
+# mcbtodo-gui
 
-`mcbtodo-desktop` 是独立的 Rust 工作区，生成 Linux 桌面程序 `mcbtodo-gui`。在同一个工作范围（Scope）里，用手账记下想法，在日程和工作项里安排、完成工作，用关系图和画布查看依赖与集合。根范围和子范围使用同一套导航。
+Linux 桌面程序 `mcbtodo-gui` 有独立的 Cargo 工作区、锁文件和 CI。桌面只直接依赖一个业务包 `mcbtodo-client`，通过它访问工作区、刷新视图、管理会话和提交操作。保留日程、工作项、关系图、画布、手账、计划、权限、Agent 和 Markdown 工作台。
 
 ## 独立构建与启动
 
-开发树使用 [Rust SDK](../docs/client-sdk.md) 的 `host`、`interactive`、`native-agent` 和 `markdown` 特性。桌面仍通过 Desk 处理交互，运行时需使用共享 IPC v3 的核心。桌面锁文件不再引入工作区存储、Vault 和应用层。当前构建仍引用同一源码树的 SDK，独立发布留待下一阶段。
-
-使用最新 stable Rust。运行图形界面需要可用的 Linux 桌面、Vulkan 驱动和中文字体，推荐 Noto Sans CJK SC。已有同版核心程序 `mcbtodo` 时，可跳过第一条构建命令，把 `runtime` 设为它所在目录的绝对路径。
-
-在 **mcbtodo 主仓库根目录** 执行下列命令。示例把桌面源码导出到主仓库旁边的新目录，并分别构建核心和桌面。
+在本目录使用 stable Rust 1.100 或更新版本、C 编译工具链及 Linux 桌面开发库。Ubuntu 的依赖列表见[桌面 CI](.github/workflows/ci.yml)。运行需要可用的图形会话、Vulkan 驱动和中文字体，推荐 Noto Sans CJK SC。
 
 ```sh
-cargo build --locked --bin mcbtodo --target-dir target -p mcbtodo
-runtime="$PWD/target/debug"
-cargo xtask desktop-checkout ../mcbtodo-desktop
-cd ../mcbtodo-desktop
-cargo build --locked --target-dir target
-MCB_RUNTIME_DIR="$runtime" ./target/debug/mcbtodo-gui --setup
+cargo build --locked
+cargo test --locked
+cargo tree --locked -e normal --depth 1
+./target/debug/mcbtodo-gui --help
 ```
 
-- 导出命令要求目标父目录已存在，目标本身尚不存在且位于 `desktop/` 之外。相对路径从主仓库根目录算起。导出包含源码、清单、锁文件、README、`.gitignore` 和许可证，遇到源码符号链接会停止。
-- 桌面只直接依赖一个 mcbtodo 库。导出时，[Cargo.toml](Cargo.toml) 中的 `mcbtodo-client` 路径会指向原仓库的 `crates/client` 绝对路径，**编译时仍需要这份源码及其工作区依赖**。也可在导出命令后加 `--client /path/to/mcbtodo/crates/client` 选择另一份源码。换机后重新导出或更新这一路径。
-- 安装时将同版 `mcbtodo-gui` 和 `mcbtodo` 放在同一目录即可。分开安装时，像示例一样用 `MCB_RUNTIME_DIR` 指定核心程序所在的绝对目录。桌面在建库、升级、恢复或启动服务时使用这份核心。指定路径有误时会报错，不会改用 `PATH` 中的其他程序。此运行时设置与编译时的 `--client` 各自独立。
+独立源码包可整体移动。当前开发版使用共享 IPC v3。源码包的 `sdk/` 目录包含 Cargo 打包的 SDK 候选版本及其五个内部依赖，由相对路径补丁绑定。请连同清单和锁文件一起保留。首次构建仍需从 crates.io 下载第三方依赖或使用已填充的 Cargo 缓存。已发布的 0.6.0 使用旧协议，不能按同一版本号替换这些候选包。
+
+**连接服务。** 已有工作区和兼容的运行中服务时，直接启动 `./target/debug/mcbtodo-gui`。受限用户可通过 `MCB_SESSION` 指定私有会话票据。桌面不直接打开工作区数据库。
+
+**首次建库或启动服务。** 准备兼容的核心可执行文件 `mcbtodo`，可以放在桌面程序旁边。分目录安装时，把下面的示例目录换成实际的绝对路径。
+
+```sh
+MCB_RUNTIME_DIR=/opt/mcbtodo/bin ./target/debug/mcbtodo-gui --setup
+```
+
+选择位置并确认后才会建库。升级或恢复也需要核心。显式目录有误时会报告错误，桌面不会去 PATH 搜索另一份程序。桌面无需安装独立的 Daemon 或 Worker 程序。
+
+## 从核心开发树导出
+
+已有独立源码包可跳过这一步。在核心开发树中，`desktop/` 使用开发路径联调。以下命令在核心仓库根目录运行一次，目标目录必须尚不存在。
+
+```sh
+cargo xtask desktop-checkout ../mcbtodo-gui
+cd ../mcbtodo-gui
+cargo build --locked
+```
+
+默认从同一棵开发树打包 SDK。可用 `--client PATH` 从另一份完整工作区的 `crates/client` 打包。兼容版本发布后，`--registry-version X.Y.Z` 可改用精确的 crates.io 版本，届时无需 `sdk/`。两个选项互斥。导出失败时不会覆盖已有项目。
 
 ## 从第一项工作开始
 
@@ -44,11 +58,11 @@ MCB_RUNTIME_DIR="$runtime" ./target/debug/mcbtodo-gui --setup
 
 ## 桌面设置
 
-按 `Ctrl+,` 打开，`Ctrl+F` 搜索功能、快捷键、服务与模型。Esc 返回原处。分工和操作见[设置手册](../docs/gui-daily.md#打开桌面设置)。
+按 `Ctrl+,` 打开，`Ctrl+F` 搜索功能、快捷键、服务与模型。Esc 返回原处。
 
 - 「外观」是本机主题。「会话」逐项解析设备、用户、工作区世代、父子范围和当前对话的偏好。覆盖可单独清除。
 - 「模型与连接」检测已有配置，管理具名本机服务。保存、设为默认、切换会话连接和发送分别执行。
-- 「能力与权限」区分本机限制和工作区授权。工作区所有者在核对成员、范围和权限后另行确认变更。[授权与工具边界](../docs/scope-shell.md#在桌面核对成员授权)也适用于终端。
+- 「能力与权限」区分本机限制和工作区授权。工作区所有者在核对成员、范围和权限后另行确认变更。终端沿用同一套授权规则。
 
 ## 窗口、历史与外观
 
@@ -61,8 +75,11 @@ MCB_RUNTIME_DIR="$runtime" ./target/debug/mcbtodo-gui --setup
 
 按 `Ctrl+Shift+P` 搜索命令，`F1` 查看指南。若连接中断，按 `F5` 尝试重连，检查工作状态后再决定是否重试。
 
+勾选工作、按 `X` 和输入 `/done` 使用同一条 SDK 提交路径。如果显示「已保存」，只需等待视图更新。若显示「正在核对」，桌面会用原请求标识查询回执。退出重开后，同一身份进入原范围可继续核对。待核对记录仅保存在设备私有目录，不含会话密钥、工作正文或可重新提交的动作。
+
 ## 开发入口
 
+- [窗口请求](src/workspace_client.rs)绑定选择、会话和所见版本。[后台调度](src/desk/session.rs)区分写入、刷新和断线核对。
 - [窗口](src/windows.rs)管理事件循环和窗口生命周期。[外观](src/appearance.rs)和[组件](src/components.rs)统一颜色、排版和控件。
 - [工作台](src/desk.rs)协调界面和客户端请求。[窗口布局](src/desk/ui/shell.rs)负责范围树和面板开关，[顶栏](src/desk/ui/chrome.rs)负责视图切换。[导航](src/desk/navigation.rs)记录选区和视图，[浏览记录](src/desk/travel.rs)负责位置恢复。[设置](src/desk/ui/settings.rs)管理窗口内的设置页。[会话](src/desk/ui/chat.rs)与[计划审阅](src/desk/ui/plans.rs)通过 `mcbtodo-client` 访问业务能力。
 - [启动页](src/setup.rs)处理工作区选择。[Markdown 工作区](src/markdown.rs)通过 `--markdown` 独立打开，使用自己的视图和快捷键。

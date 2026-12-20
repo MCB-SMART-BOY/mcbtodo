@@ -359,6 +359,17 @@ impl Desk {
             _ if r.events.len() == 1 => (r.events[0].item, r.events[0].rev, None),
             _ => return,
         };
+        self.record_step(action, commit, (id, revision), inverse, d);
+    }
+
+    pub(super) fn record_step(
+        &mut self,
+        action: Action,
+        commit: Id,
+        (id, revision): (Id, u64),
+        inverse: Option<Action>,
+        d: Option<Direction>,
+    ) {
         if let Some(d) = d {
             let mut step = (**self.history.stack(d).last().unwrap()).clone();
             step.revisions = BTreeMap::from([(id, revision)]);
@@ -386,6 +397,7 @@ impl Desk {
             Action::Schedule { block: None, .. } => format!("取消排期 · {name}"),
             Action::Schedule { .. } => format!("安排时间 · {name}"),
             Action::Due { .. } => format!("调整截止日 · {name}"),
+            Action::Reopen { .. } => format!("重新打开 · {name}"),
             _ => format!("完成 · {name}"),
         };
         self.history.append(Step {

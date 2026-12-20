@@ -205,6 +205,8 @@
 
 用 `mcbtodo-gui --chat` 进入独立会话。`Ctrl+Shift+S` 切换范围，`Ctrl+P` 打开审阅。跨日、部分采纳和撤回见[工作台手册](workspace-desk.md)。设置 `MCB_SESSION` 可按独立 User 进入，输入 `/whoami` 核对范围。见 [Scope Shell](scope-shell.md)。
 
+完成工作时，按钮、快捷键和 `/done` 使用同一个操作。显示「已保存」时只需等待重读。显示「正在核对」时，桌面会查找原请求回执，重启后请用原身份返回同一范围。若服务一直无法确认，先核对实际工作和历史，再确认结束本次核对。结束核对不会重新提交。
+
 ## 在隔离目录试用开发版
 
 在 Linux 上使用最新 stable Rust。桌面有自己的 Cargo 工作区。可[独立导出](../desktop/README.md)，用 `MCB_RUNTIME_DIR` 指定运行程序的绝对目录。以下同仓示例将所有程序放在一起。请准备通用界面字体和中文字体，例如 Noto Sans 和 Noto Sans CJK SC。
@@ -317,4 +319,4 @@ cargo xtask smoke gui
 cargo xtask smoke native --gui-binary "$CARGO_TARGET_DIR/debug/mcbtodo-gui"
 ```
 
-[窗口驱动](../xtask/src/journeys/gui.rs)启动独立 X 服务、临时 HOME 和 Daemon，操作真实窗口。[双窗口演练](../xtask/src/journeys/gui/windows.rs)验证 CLI 草案、两窗同时追赶、单窗确认和关闭后继续工作。[桌面演练](../xtask/src/journeys/gui/desktop.rs)回读每次保存的工作，覆盖范围切换与后退、四视图选区、审阅中定位、跨日、选择顺序、取消改期、重叠复核、整批提交与撤回、服务退出和恢复。可用 `--gui-binary PATH` 指定已构建窗口程序，用 `--bin-dir DIR` 指定同版的四个工作区程序。[拖放演练](../xtask/src/journeys/gui/drag.rs)复查预览、取消和重叠。[连接演练](../xtask/src/journeys/gui/connect.rs)需安装 OpenCode 和 Codex，使用临时配置和本机回放的模型响应，验证从空日程连接到首条回复。窗口演练不覆盖原生 Wayland、真实输入法和连续多日使用。旧版逐项鼠标和截图记录见[原演练](https://github.com/MCB-SMART-BOY/mcbtodo/tree/a839eff68a6ab2be8ecad1d21e32675549d347a5/gui)。
+[窗口驱动](../xtask/src/journeys/gui.rs)启动独立 X 服务、临时 HOME 和 Daemon，操作真实窗口。[双窗口演练](../xtask/src/journeys/gui/windows.rs)验证 CLI 草案、两窗同时追赶、单窗确认和关闭后继续工作。[桌面演练](../xtask/src/journeys/gui/desktop.rs)回读每次保存的工作，覆盖范围切换与后退、四视图选区、审阅中定位、跨日、选择顺序、取消改期、重叠复核、整批提交与撤回、服务退出和恢复。可用 `--gui-binary PATH` 指定已构建窗口程序，用 `--bin-dir DIR` 指定仅含配套 `mcbtodo` 的目录。[安装演练](../xtask/src/journeys/gui/install.rs)覆盖同目录、分目录、仅有服务、缺核心、受限身份、协议不匹配以及完成后另一窗口和 CLI 的可见性。[拖放演练](../xtask/src/journeys/gui/drag.rs)复查预览、取消和重叠。[连接演练](../xtask/src/journeys/gui/connect.rs)需安装 OpenCode 和 Codex，使用临时配置和本机回放的模型响应，验证从空日程连接到首条回复。窗口演练不覆盖原生 Wayland、真实输入法和连续多日使用。旧版逐项鼠标和截图记录见[原演练](https://github.com/MCB-SMART-BOY/mcbtodo/tree/a839eff68a6ab2be8ecad1d21e32675549d347a5/gui)。

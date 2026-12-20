@@ -257,6 +257,7 @@ impl Workbench {
         let mut name = row().flex_none().items_start();
         if self.enabled(Task::Done) && !self.shown.confirm {
             let id = item.id;
+            let seen = Observation::capture(&self.shown);
             name = name.child(
                 row()
                     .id("complete")
@@ -270,11 +271,17 @@ impl Workbench {
                         gpui_kit::component::tooltip::Tooltip::new("标为完成").build(w, cx)
                     })
                     .child(state(r))
-                    .on_click(cx.listener(move |app, _, w, cx| {
-                        if app.shown.focus == Some(id) && !app.shown.confirm {
-                            app.perform(Task::Done, w, cx);
-                        }
-                    })),
+                    .on_click(
+                        cx.listener(move |app, event: &gpui_kit::ClickEvent, w, cx| {
+                            if event.click_count() <= 1
+                                && app.shown.focus == Some(id)
+                                && seen == Observation::capture(&app.shown)
+                                && !app.shown.confirm
+                            {
+                                app.perform(Task::Done, w, cx);
+                            }
+                        }),
+                    ),
             );
         } else {
             name = name.child(

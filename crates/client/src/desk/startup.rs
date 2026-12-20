@@ -137,12 +137,13 @@ impl Desk {
             self.zone,
             self.date,
             Some(self.scope),
-            self.calendar,
+            self.frontend,
         )?;
         ensure!(
             desk.view.cursor.root == self.view.cursor.root
                 && desk.view.cursor.epoch == self.view.cursor.epoch
                 && desk.user_id() == self.user_id()
+                && desk.session_id() == self.session_id()
                 && desk.scope == self.scope,
             "工作区或用户已变化，请重新打开"
         );
@@ -159,9 +160,10 @@ impl Desk {
         date: Option<NaiveDate>,
         scope: Option<Id>,
     ) -> Result<Self> {
-        Self::connect_interactive(paths, root, zone, date, scope, false)
+        Self::connect_interactive(paths, root, zone, date, scope, Frontend::Shell)
     }
 
+    /// Desktop projection with calendar data and device-local receipt recovery.
     pub fn calendar(
         paths: &WorkspacePaths,
         root: PathBuf,
@@ -169,7 +171,7 @@ impl Desk {
         date: Option<NaiveDate>,
         scope: Option<Id>,
     ) -> Result<Self> {
-        Self::connect_interactive(paths, root, zone, date, scope, true)
+        Self::connect_interactive(paths, root, zone, date, scope, Frontend::Desktop)
     }
 
     fn connect_interactive(
@@ -178,9 +180,9 @@ impl Desk {
         zone: Tz,
         date: Option<NaiveDate>,
         scope: Option<Id>,
-        calendar: bool,
+        frontend: Frontend,
     ) -> Result<Self> {
-        let connect = || Self::open_projection(paths, root.clone(), zone, date, scope, calendar);
+        let connect = || Self::open_projection(paths, root.clone(), zone, date, scope, frontend);
         match connect() {
             Err(e) if absent(&e) && std::env::var_os("MCB_SESSION").is_none() => {}
             result => return result,

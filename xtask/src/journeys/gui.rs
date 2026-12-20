@@ -4,6 +4,7 @@ mod connect;
 pub(crate) use connect::connect;
 mod desktop;
 mod drag;
+mod install;
 mod journal;
 mod windows;
 
@@ -25,6 +26,15 @@ impl<'a> Window<'a> {
     }
 
     fn launch(ws: &'a Workspace, binary: &Path, args: &[&str]) -> Result<Self> {
+        Self::launch_with_runtime(ws, binary, args, None)
+    }
+
+    fn launch_with_runtime(
+        ws: &'a Workspace,
+        binary: &Path,
+        args: &[&str],
+        core_dir: Option<&Path>,
+    ) -> Result<Self> {
         let runtime = ws.paths.home_dir().join("run");
         fs::create_dir_all(&runtime)?;
         fs::set_permissions(&runtime, fs::Permissions::from_mode(0o700))?;
@@ -87,8 +97,12 @@ impl<'a> Window<'a> {
                 ensure!(status.success(), "cannot set Xvfb output: {args:?}");
             }
         }
+        let mut command = ws.command(binary.to_str().context("GUI executable path")?);
+        if let Some(dir) = core_dir {
+            command.env("MCB_RUNTIME_DIR", dir);
+        }
         let mut client = Daemon(
-            ws.command(binary.to_str().context("GUI executable path")?)
+            command
                 .env("DISPLAY", &display)
                 .env("XDG_SESSION_TYPE", "x11")
                 .env("XDG_CACHE_HOME", ws.paths.cache_dir())
@@ -232,16 +246,20 @@ impl<'a> Window<'a> {
         self.window_title(&self.window, state, None)
     }
 
+    fn window_name(&self, window: &str) -> Result<String> {
+        let out = self
+            .tool("/usr/bin/xdotool")
+            .args(["getwindowname", window])
+            .output()?;
+        ensure!(out.status.success(), "GUI window {window} disappeared");
+        Ok(String::from_utf8(out.stdout)?)
+    }
+
     fn window_title(&self, window: &str, state: &str, scope: Option<&str>) -> Result<()> {
         let mut actual = String::new();
         let expected = format!("mcbtodo · {state}");
         poll(&format!("window title {expected}"), || {
-            let out = self
-                .tool("/usr/bin/xdotool")
-                .args(["getwindowname", window])
-                .output()?;
-            ensure!(out.status.success(), "GUI window {window} disappeared");
-            actual = String::from_utf8(out.stdout)?;
+            actual = self.window_name(window)?;
             // Setup screens have no Scope. Never use a prefix match here:
             // a draft, busy or disconnected title must not pass as ready.
             Ok(match actual.trim().split_once(" — ") {
@@ -478,6 +496,14 @@ fn single_root(ws: &Workspace, gui_binary: &Path) -> Result<()> {
     poll("GUI completion unlocked the dependent", || {
         Ok(ws.cli(&["next", "--ids"])?.trim() == next)
     })?;
+    let audit: Value = serde_json::from_str(&ws.cli(&["audit"])?)?;
+    let receipt = list(&audit)?.last().context("chat completion receipt")?;
+    ensure!(
+        receipt["actor"]["input"] == "sdk"
+            && receipt["completed"] == serde_json::json!([work])
+            && receipt["unlocked"] == serde_json::json!([next]),
+        "chat and button did not use the same SDK completion"
+    );
     let current = agent.call("daily_workbench", serde_json::json!({"date":mcp::DATE}))?;
     ensure!(
         current["view"] == ws.json(&["workbench", "--date", mcp::DATE])?,
@@ -835,6 +861,11 @@ fn environment(ws: &Workspace, binary: &Path) -> Result<()> {
 
 pub(crate) fn gui(bin_dir: &Path, gui_binary: &Path) -> Result<()> {
     let scratch = private_dir(Path::new("/tmp"))?;
+    let portable =
+        install::run(scratch.path(), bin_dir, gui_binary).context("standalone desktop")?;
+    println!(
+        "GUI split install, missing core, service-only, IPC mismatch and SDK completion in owner and restricted windows passed"
+    );
     windows::run(
         &Workspace::new(bin_dir, &scratch.path().join("windows"))?,
         gui_binary,
@@ -869,8 +900,7 @@ pub(crate) fn gui(bin_dir: &Path, gui_binary: &Path) -> Result<()> {
     )
     .context("desktop multi-select and conflicting schedule")?;
     println!("GUI selection order, batch preview, atomic undo and explicit overlap passed");
-    desktop::run(scratch.path(), bin_dir, gui_binary)
-        .context("desktop first launch and recovery")?;
+    desktop::run(scratch.path(), &portable).context("desktop first launch and recovery")?;
     println!(
         "GUI first launch, scheduling, service interruption, completion, restore and reopening passed"
     );

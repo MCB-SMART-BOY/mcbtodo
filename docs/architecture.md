@@ -67,7 +67,7 @@ Linux Daemon 启动时先建立[工作区监听](../crates/vault/src/watch.rs)�
 
 [根清单](../Cargo.toml)列出 18 个成员。目录名省略 `mcbtodo-` 前缀的 crate 使用同一套[命名规则](naming.md)。[桌面客户端](../desktop/README.md)有独立的 Cargo 工作区和锁文件。桌面只直接依赖一个业务包 [mcbtodo-client](../crates/client/src/lib.rs)。客户端导出[前端使用的类型](../crates/client/src/model.rs)，负责[识别与打开工作区](../crates/client/src/desk/workspace.rs)、连接和统一提交。底层类型仍来自领域和协议包，修改这些类型时要联合验证。
 
-[桌面窗口](../desktop/src/windows.rs)共享事件循环，工作台窗口可以单独关闭。同一个工作区的各窗口共用后台服务，分别从游标刷新。窗口间只传递浏览位置。新窗口不复制正在编辑的表单、Agent 的运行或授权决定。[浏览历史](../desktop/src/desk/travel.rs)可以重放选区和视图，不会重放提交。各窗口提交仍需经过服务的版本校验。可用 `cargo xtask desktop-checkout ../mcbtodo-desktop` 导出源码并单独构建，仍需配套的客户端源码与运行程序。
+[桌面窗口](../desktop/src/windows.rs)共享事件循环，工作台窗口可以单独关闭。同一个工作区的各窗口共用后台服务，分别从游标刷新。窗口间只传递浏览位置。新窗口不复制正在编辑的表单、Agent 的运行或授权决定。[浏览历史](../desktop/src/desk/travel.rs)可以重放选区和视图，不会重放提交。各窗口提交仍需经过服务的版本校验。用 `cargo xtask desktop-checkout ../mcbtodo-gui` 导出独立源码、锁文件和 SDK 候选包后，GUI 可脱离主仓库构建。运行时先连接已有的 IPC v3 服务，需要启动或维护时才查找核心程序。
 
 | 想修改什么 | 先定位到哪里 | 约束或对应测试 |
 | --- | --- | --- |

@@ -9,18 +9,24 @@ mod travel;
 mod ui;
 use navigation::{Filter, Mode, Navigation};
 
-use crate::Opening;
+use crate::{
+    Opening,
+    workspace_client::{Completion, CompletionState, Observation, WindowSession},
+};
 use gpui_kit::{
     App, AppContext as _, Context, Entity, FocusHandle, KeyBinding, ScrollHandle, ScrollStrategy,
     UniformListScrollHandle, Window, actions,
     component::input::{InputEvent, InputState, Position, TextareaState},
 };
-use mcbtodo_client::desk::{Desk, Message};
 use mcbtodo_client::model::{
     Edit, Id,
     edit::parse_block,
     planning::PlanStatus,
     workspace::{Row, TimeBlock},
+};
+use mcbtodo_client::{
+    Pending,
+    desk::{Desk, Message},
 };
 use std::{collections::HashMap, time::Duration};
 
@@ -154,6 +160,8 @@ struct Submission {
 
 #[derive(PartialEq)]
 enum Source {
+    Complete(Completion),
+    DismissReceipt(Pending),
     Home,
     Travel(bool, Box<travel::Location>),
     OpenPlan(Id),
@@ -299,10 +307,8 @@ fn end_of_input(text: &str) -> Position {
 /// position. Never let a refresh retarget an unfinished line silently.
 #[derive(Debug, PartialEq, Eq)]
 struct DraftContext {
-    scope: Id,
+    seen: Observation,
     focus: Option<Id>,
-    date: chrono::NaiveDate,
-    seq: u64,
     agent: String,
     model: Option<(String, bool)>,
     endpoint: Option<String>,
@@ -314,10 +320,8 @@ struct DraftContext {
 impl DraftContext {
     fn new(desk: &Desk) -> Self {
         Self {
-            scope: desk.scope,
+            seen: Observation::capture(desk),
             focus: desk.focus,
-            date: desk.view.date,
-            seq: desk.view.cursor.seq,
             agent: desk.agent_name().into(),
             model: desk
                 .active_model()
@@ -334,7 +338,7 @@ impl DraftContext {
             return self.agent != desk.agent_name()
                 || self.endpoint.as_deref() != desk.active_endpoint()
                 || self.service != desk.active_service_id()
-                || self.scope != desk.scope
+                || !self.seen.same_scope(desk)
                 || self
                     .model
                     .as_ref()
@@ -349,7 +353,7 @@ pub struct Workbench {
     trail: travel::Trail,
     palette: Option<ui::Palette>,
     command_input: Entity<InputState>,
-    session: Option<Desk>,
+    session: WindowSession,
     shown: Desk,
     nav: Navigation,
     week_scroll: ScrollHandle,
@@ -386,6 +390,8 @@ pub struct Workbench {
     drafts: ComposerDrafts,
     live: Option<LiveReply>,
     sending: bool,
+    checking: Option<Pending>,
+    read_denied: bool,
     queued: Option<Submission>,
     error: Option<String>,
     offline: Option<String>,
@@ -535,7 +541,8 @@ impl Workbench {
             review_picker: false,
             room: Default::default(),
             scope_scroll: Default::default(),
-            session: Some(desk.clone()),
+            session: WindowSession::new(desk.clone()),
+            notice: desk.completion_notice().map(str::to_owned),
             shown: desk,
             nav,
             week_scroll: Default::default(),
@@ -551,7 +558,6 @@ impl Workbench {
             focus,
             completing: None,
             form: None,
-            notice: None,
             recent_edit: None,
             draft: None,
             input,
@@ -574,6 +580,8 @@ impl Workbench {
             command_input,
             queued: None,
             sending: false,
+            checking: None,
+            read_denied: false,
             error: None,
             offline: None,
             reconnect: false,
@@ -758,6 +766,18 @@ mod tests {
             rows: vec![],
         };
         Desk::from_view("socket".into(), "vault".into(), chrono_tz::UTC, None, view)
+    }
+
+    #[test]
+    fn selected_completion_needs_no_command_or_transcript() {
+        let mut desk = desk();
+        assert!(Submission::completion(&desk).is_none());
+        desk.focus = Some(Id::from_u128(5));
+        let request = Submission::completion(&desk).unwrap();
+        assert!(matches!(request.source, Source::Complete(_)));
+        assert!(request.text.is_empty());
+        assert!(request.entered.is_none());
+        assert!(!request.transcript);
     }
 
     #[test]

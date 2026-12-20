@@ -69,6 +69,9 @@ pub struct Receipt {
     completed: Vec<ItemId>,
     reopened: Vec<ItemId>,
     unlocked: Vec<ItemId>,
+    // Only the acknowledged event can advance a window's undo history.
+    #[cfg(all(unix, feature = "interactive"))]
+    pub(crate) event: Option<(ItemId, u64)>,
 }
 impl Receipt {
     pub fn id(&self) -> RequestId {
@@ -117,7 +120,7 @@ impl Session {
             || actor.user != self.context.user.0
             || actor.session != self.context.session.map(|s| s.0)
             || actor.scope != self.context.scope.0
-            || actor.input != "sdk"
+            || actor.input != self.client.input
         {
             return Err(ClientError::InvalidResponse);
         }
@@ -128,6 +131,11 @@ impl Session {
             completed: receipt.completed.into_iter().map(ItemId).collect(),
             reopened: receipt.reopened.into_iter().map(ItemId).collect(),
             unlocked: receipt.unlocked.into_iter().map(ItemId).collect(),
+            #[cfg(all(unix, feature = "interactive"))]
+            event: match receipt.events.as_slice() {
+                [e] if e.rev > 0 => Some((ItemId(e.item), e.rev)),
+                _ => None,
+            },
         })
     }
     /// Query a visible SDK receipt. ReceiptUnavailable does not imply that

@@ -21,7 +21,7 @@
 
 Rust 工具可以只依赖 [mcbtodo-client 默认 SDK](docs/client-sdk.md)。[独立示例](examples/sdk-daily/src/main.rs)使用自己的 Cargo 工作区和锁文件。当前开发树的共享 IPC 版本已升至 3，需同步更新后台服务和客户端。
 
-当前源码的终端、后台服务和 Workflow Worker 共用一个可执行文件。桌面仍独立构建。下方 0.6.0 发布件使用旧的多程序布局，请勿混装。新源码用以下命令在 Linux 构建和启动。
+当前源码的终端、后台服务和 Workflow Worker 共用一个可执行文件。运行 `cargo xtask desktop-checkout ../mcbtodo-gui` 可导出[独立桌面工程](desktop/README.md)，在新目录执行 `cargo build --locked` 即可构建。桌面运行时通过 SDK 连接兼容的服务，分开安装时用绝对路径 `MCB_RUNTIME_DIR` 指定核心程序所在目录。下方 0.6.0 发布件使用旧的多程序布局，请勿混装。新源码用以下命令在 Linux 构建和启动。
 
 ```sh
 cargo build --locked -p mcbtodo

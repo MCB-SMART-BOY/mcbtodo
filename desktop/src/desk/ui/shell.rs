@@ -4,14 +4,8 @@ use gpui_kit::component::tooltip::Tooltip;
 use gpui_kit::prelude::FluentBuilder;
 
 impl Workbench {
-    // The server currently returns a text diagnostic. Only classify the
-    // workspace's own read/session failures, never unrelated transport errors.
     pub(super) fn lost_access(&self) -> bool {
-        self.offline.as_deref().is_some_and(|message| {
-            message.starts_with("workspace: permission denied: read in scope ")
-                || message == "workspace: invalid or closed session"
-                || message == "当前范围的读取权限已撤销"
-        })
+        self.read_denied
     }
 
     pub(super) fn connection_banner(&self, cx: &mut Context<Self>) -> Div {
@@ -35,6 +29,47 @@ impl Workbench {
             )
     }
 
+    fn receipt_banner(&self, cx: &mut Context<Self>) -> Div {
+        let hint = "正在核对上次操作的回执，请勿重复提交。";
+        let panel = row().px_4().py_1().flex_wrap().flex_none();
+        let Some(pending) = self
+            .shown
+            .pending_completion()
+            .filter(|_| !self.sending && self.offline.is_none())
+        else {
+            return panel.child(caption(hint));
+        };
+        let checking = self.checking == Some(pending);
+        let mut panel = panel.child(caption(if checking {
+            "原请求仍可能生效。请先核对工作状态，停止查询不会撤回操作。"
+        } else {
+            hint
+        }));
+        if checking {
+            panel = panel.child(button("keep-checking", "继续查询").on_click(cx.listener(
+                |app, _, _, cx| {
+                    app.checking = None;
+                    cx.notify();
+                },
+            )));
+        }
+        panel.child(
+            button(
+                "check-receipt",
+                if checking {
+                    "已核对，停止查询"
+                } else {
+                    "手动核对"
+                },
+            )
+            .on_click(cx.listener(move |app, e: &gpui_kit::ClickEvent, w, cx| {
+                if e.click_count() <= 1 && (app.checking == Some(pending)) == checking {
+                    app.check_receipt(pending, w, cx);
+                }
+            })),
+        )
+    }
+
     pub(super) fn surface(
         &mut self,
         width: f32,
@@ -46,6 +81,20 @@ impl Workbench {
         let mut surface = column().flex_1().overflow_hidden();
         if self.offline.is_some() {
             surface = surface.child(self.connection_banner(cx));
+        }
+        if self.shown.completion_needs_refresh() {
+            let note = self
+                .shown
+                .completion_notice()
+                .unwrap_or("正在重新读取工作台。");
+            surface = surface.child(row().px_4().py_1().flex_none().child(caption(note)));
+        } else if self.shown.pending_completion().is_some() {
+            surface = surface.child(self.receipt_banner(cx));
+        } else if self.page == Page::Chat
+            && let Some(note) = self.notice.as_deref()
+            && Some(note) == self.shown.completion_notice()
+        {
+            surface = surface.child(row().px_4().py_1().flex_none().child(caption(note)));
         }
         if self.page == Page::Chat {
             return surface.child(self.dialogue(width, height, cx));

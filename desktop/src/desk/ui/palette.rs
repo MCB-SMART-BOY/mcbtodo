@@ -238,7 +238,13 @@ impl Workbench {
             Redo => self.shown.can_redo() && !self.shown.confirm,
             Multi => board && write && matches!(self.nav.mode, Mode::Items | Mode::Day),
             Add => write && board && !self.nav.multi,
-            Done => single && write && target.is_some_and(|r| r.ready),
+            Done => {
+                single
+                    && write
+                    && !self.shown.confirm
+                    && target.is_some_and(|r| r.ready)
+                    && CompletionState::read(&self.shown).can_submit(self.sending)
+            }
             Rename | Due => single && write && target.is_some_and(|r| r.item.status.is_active()),
             Schedule if self.nav.multi => board && write && !self.nav.marked.is_empty(),
             Schedule => self.enabled_for(Rename, target),
@@ -503,7 +509,7 @@ impl Workbench {
                 }
                 self.submit("/day today".into(), Source::Button, w, cx);
             }
-            Done => self.submit("/done".into(), Source::Button, w, cx),
+            Done => self.complete_selection(w, cx),
             Unschedule => self.submit("/quick unschedule".into(), Source::Button, w, cx),
             Undo | Redo => self.submit(
                 if t == Undo { "/undo" } else { "/redo" }.into(),

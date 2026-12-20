@@ -318,7 +318,9 @@ impl Workbench {
             .gap_1()
             .border_b_1()
             .border_color(rgb(colors().rule));
-        let available = writable && row_data.is_some_and(|r| r.ready);
+        let available = writable
+            && row_data.is_some_and(|r| r.ready)
+            && CompletionState::read(&self.shown).can_submit(self.sending);
         let mut name = div()
             .truncate()
             .text_size(px(15.))
@@ -330,7 +332,7 @@ impl Workbench {
             let state = agenda::state(data);
             if available {
                 let help = "标为完成";
-                let cursor = self.shown.view.cursor.clone();
+                let seen = Observation::capture(&self.shown);
                 line = line.child(
                     control(format!("state-{id}"))
                         .px_1()
@@ -340,8 +342,11 @@ impl Workbench {
                         .tooltip(move |w, cx| {
                             gpui_kit::component::tooltip::Tooltip::new(help).build(w, cx)
                         })
-                        .on_click(cx.listener(move |a, _, w, cx| {
-                            if a.shown.view.cursor == cursor {
+                        .on_click(cx.listener(move |a, event: &gpui_kit::ClickEvent, w, cx| {
+                            if event.click_count() > 1 {
+                                return;
+                            }
+                            if Observation::capture(&a.shown) == seen {
                                 a.toggle_journal_work(id, w, cx)
                             } else {
                                 a.notice = Some("工作已变化，请核对当前状态。".into());

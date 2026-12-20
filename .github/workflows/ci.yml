@@ -83,12 +83,20 @@ jobs:
           sudo apt-get update
           sudo apt-get install --yes libxkbcommon-dev libxkbcommon-x11-dev libfontconfig1-dev libwayland-dev libxcb1-dev libvulkan-dev libx11-dev \
             xvfb x11-xserver-utils x11-xkb-utils xdotool xclip imagemagick fonts-noto-core fonts-noto-cjk libgl1-mesa-dri mesa-vulkan-drivers
-      - name: Test the independent GUI workspace
-        run: cargo xtask gui-check
+      - name: Check the development workspace and export the GUI with its SDK
+        run: |
+          cargo xtask gui-check
+          cargo xtask desktop-checkout ../mcbtodo-gui
+      - name: Build and test the exported desktop
+        working-directory: mcbtodo-gui
+        run: |
+          cargo tree --locked -e normal --depth 1
+          cargo build --locked
+          cargo test --locked
       - name: Exercise desktop first launch, daily work and recovery
         run: |
           cargo build --locked -p mcbtodo --bin mcbtodo
-          cargo xtask smoke gui --bin-dir target/debug
+          cargo xtask smoke gui --bin-dir target/debug --gui-binary ../mcbtodo-gui/target/debug/mcbtodo-gui
 
   macos-cli:
     name: macOS ARM64 CLI and Vault

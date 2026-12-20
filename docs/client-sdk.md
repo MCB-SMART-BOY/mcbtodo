@@ -2,7 +2,7 @@
 
 `mcbtodo-client` 默认提供 Linux 本机单根工作区的阻塞式 Rust API。它只连接正在运行的服务，读取身份和可见数据，通过服务提交或核对变更。默认不启动后台进程、不打开 SQLite、不读取模型配置，也不要求异步运行时。耗时调用应放在界面的后台任务里。
 
-本页对应开发树 P2。**核心、桌面和 SDK 必须使用共享 IPC v3。** 已发布的 0.6.0 使用 v2，不能通过相同的版本字符串断定兼容。当前开发树沿用包版本，尚未发布新 SDK。Worker 的私有协议仍为 v2，持久化格式未变。
+本页对应开发树 P2、P3。**核心、桌面和 SDK 必须使用共享 IPC v3。** 已发布的 0.6.0 使用 v2，不能通过相同的版本字符串断定兼容。当前开发树沿用包版本，尚未发布新 SDK。Worker 的私有协议仍为 v2，持久化格式未变。
 
 ## 运行独立示例
 
@@ -71,6 +71,12 @@ mcbtodo-client = { path = "../mcbtodo/crates/client" }
 
 `Cursor` 的相等性衡量同一主体与范围下的持久化位置。视图日期与时区另行检查。只有处理完整一页后才能采用 `ChangePage::next_cursor()`。发生中断只保存最后一笔成功处理的 `ChangeBatch::cursor()`。历史进度与界面刷新进度分别维护。
 
+## 独立桌面的写入和核对
+
+[窗口适配器](../desktop/src/workspace_client.rs)把工作 ID 和观察到的游标交给 `Desk::complete`。Desk 基于发起操作的身份、会话和范围准备请求，按钮、键盘与文本命令共享备妥请求的提交和历史记录逻辑。服务拒绝过期操作时，桌面不会用最新游标代替用户当时看到的版本。
+
+如果 `completion_needs_refresh()` 返回真，写入结果已经确定，只刷新视图。如果 `pending_completion()` 返回标识，桌面继续核对原回执。[本机记录](../crates/client/src/desk/recovery.rs)只保存可解析的 `Pending`，按根、世代、用户、会话和范围隔离。每次更新检查旧值，避免两个窗口清掉彼此的待核对记录。新进程查到回执后更新看板，不从标识重建撤销步骤。
+
 ## 旧接口如何过渡
 
 | 现有入口 | 新代码优先使用 | 过渡期保留方式 |
@@ -78,13 +84,13 @@ mcbtodo-client = { path = "../mcbtodo/crates/client" }
 | `model::WorkspacePaths`、`desk::location` | 显式 `Endpoint`、`Credentials` 或 `host::connect` | `host` 提供设备目录、安装路径、清单和当前选择检查 |
 | `Desk::open_in`、可变 Scope | `Client::session`、`Session::identity`、`in_scope` | `interactive` 保留 Desk、会话历史与文本命令。临时服务的生命周期还需要 `host` |
 | `model::workspace::{View, Row, WorkItem, Cursor}` | `BoardSnapshot`、`BoardDelta`、`Row`、`Item`、`Cursor` | 桌面旧绘制路径继续使用 `interactive` 的展示类型 |
-| 文本完成命令、`model::workspace::Action` | `DailyAction`、`PreparedDaily`、`DailyReview`、`SubmitOutcome` | 后续迁移桌面按钮时，将提交完成和刷新分别传回窗口 |
+| 文本完成命令、`model::workspace::Action` | `DailyAction`、`PreparedDaily`、`DailyReview`、`SubmitOutcome` | 桌面按钮、键盘和文本完成共用 `Desk::complete`，回执与视图刷新分开处理 |
 | `model::planning`、权限命令 | `PlanReview`、`PlanOutcome`、`AccessSnapshot`、`GrantReview`、`GrantOutcome` | 保留现有文本计划与草稿编辑 |
 | 本机模型、OpenCode 配置 | `native-agent` | 启用 `interactive` 及 Linux 原生适配器。其 SQLite 依赖用于读取设备配置 |
 | `daemon_client`、`calendar_format` | `markdown` | 只连接旧 Markdown 服务与格式化。桌面启用这一层 |
 | `proposal`、`saved_views`、需要直接打开旧库的操作 | `markdown-local` | 仅核心 CLI、TUI 等显式启用这组应用和存储依赖 |
 
-默认 SDK 的正常依赖仍通过协议间接包含 `mcbtodo-workflow`、`mcbtodo-ports` 和 Linux 平台适配。它不含应用层、Vault、工作区 SQLite 存储、执行器、终端或 GUI。桌面当前依赖 `host,interactive,native-agent,markdown`，仍使用开发路径，并未完成 P3 的仓库与发行拆分。
+默认 SDK 的正常依赖仍通过协议间接包含 `mcbtodo-workflow`、`mcbtodo-ports` 和 Linux 平台适配。它不含应用层、Vault、工作区 SQLite 存储、执行器、终端或 GUI。桌面当前依赖 `host,interactive,native-agent,markdown`。开发树采用本地路径联调，[独立工程](../desktop/README.md)使用精确版本及随附的 SDK 候选包，不需要核心仓库源码。
 
 ## 验证与切换
 

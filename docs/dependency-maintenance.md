@@ -28,7 +28,7 @@ cargo run --locked --bin mcbtodo -- --vault tests/fixtures/vault --timezone Asia
 
 ## 桌面 GUI 依赖
 
-桌面工作区当前使用 `gpui-kit 0.11`。升级时审查 [desktop/Cargo.lock](../desktop/Cargo.lock) 的实际变动，独立运行以下检查。
+桌面工作区当前使用 `gpui-kit 1.0`。升级时审查 [desktop/Cargo.lock](../desktop/Cargo.lock) 的实际变动，独立运行以下检查。
 
 ```sh
 cargo build --locked --manifest-path desktop/Cargo.toml

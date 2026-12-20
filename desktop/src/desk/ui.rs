@@ -187,6 +187,10 @@ impl Render for Workbench {
             Some("无访问权限")
         } else if self.offline.is_some() {
             Some("重连中")
+        } else if self.shown.pending_completion().is_some() {
+            Some("待核对")
+        } else if self.shown.completion_needs_refresh() {
+            Some("刷新中")
         } else if self.error.is_some() {
             Some("需处理")
         } else if let Some(redo) = self.shown.pending_redo()
@@ -214,11 +218,34 @@ impl Render for Workbench {
             title.push_str(" · ");
             title.push_str(state);
         }
-        title.push_str(" — ");
-        title.push_str(&scope_caption(&self.shown, self.shown.scope));
+        if !self.lost_access() {
+            title.push_str(" — ");
+            title.push_str(&scope_caption(&self.shown, self.shown.scope));
+        }
         if self.window_title != title {
             window.set_window_title(&title);
             self.window_title = title;
+        }
+        if self.lost_access() {
+            // Keep drafts in this window while the reader reauthenticates,
+            // without showing work, settings, the scope name or cached chat.
+            let mut cover = window_content()
+                .key_context(CONTEXT)
+                .track_focus(&self.focus)
+                .on_action(cx.listener(|app, _: &Reconnect, w, cx| app.reconnect(w, cx)))
+                .on_action(cx.listener(|app, _: &Exit, w, cx| {
+                    if app.can_close(cx) {
+                        w.remove_window();
+                    }
+                }))
+                .child(self.connection_banner(cx));
+            if self.room.unsaved(cx) && !self.sending {
+                cover = cover.child(
+                    button("discard-and-quit", "放弃当前未保存的修改并退出")
+                        .on_click(cx.listener(|_, _, w, _| w.remove_window())),
+                );
+            }
+            return cover;
         }
         let width = window.viewport_size().width.to_f64() as f32;
         let height = window.viewport_size().height.to_f64() as f32;
@@ -517,7 +544,7 @@ impl Render for Workbench {
                     && app.shown.can_write_work()
                     && app.selected().is_some_and(|r| r.ready)
                 {
-                    app.submit("/done".into(), Source::Button, w, cx);
+                    app.complete_selection(w, cx);
                 }
             }))
             .on_action(cx.listener(|app, _: &ReviewPlan, w, cx| {

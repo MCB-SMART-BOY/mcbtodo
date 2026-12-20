@@ -70,12 +70,26 @@ impl Message {
     }
 }
 
+mod completion;
+#[cfg(all(test, target_os = "linux", feature = "host"))]
+mod completion_tests;
 mod history;
+#[cfg(feature = "host")]
+mod recovery;
+use completion::Completion;
 pub use history::HistoryEntry;
 use history::{Direction, History};
 
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+enum Frontend {
+    Shell,
+    Desktop,
+}
+
 #[derive(Clone, Debug)]
 pub struct Desk {
+    sdk: Option<crate::Client>,
+    completion: Completion,
     #[cfg(all(target_os = "linux", feature = "host"))]
     service: Option<Arc<startup::SessionService>>,
     pub scope: Id,
@@ -91,7 +105,7 @@ pub struct Desk {
     agent_rules: Option<access::Rules>,
     agent: Option<agent::Adapter>,
     socket: PathBuf,
-    calendar: bool,
+    frontend: Frontend,
     root: PathBuf,
     date: Option<NaiveDate>,
     pub view: Arc<View>,
@@ -108,6 +122,7 @@ pub struct Desk {
 
 #[derive(Clone, Debug, Default)]
 struct LocalSession {
+    completion: Completion,
     drafting: bool,
     history: History,
     agent: Option<agent::Adapter>,
@@ -124,6 +139,8 @@ impl Desk {
     /// Each window polls from its own cursor after the first copy-on-write.
     pub fn independent_view(&self) -> Self {
         let mut window = Self {
+            sdk: self.sdk.clone(),
+            completion: Completion::default(),
             #[cfg(all(target_os = "linux", feature = "host"))]
             service: self.service.clone(),
             paths: self.paths.clone(),
@@ -135,7 +152,7 @@ impl Desk {
             agent_rules: self.agent_rules,
             scope: self.scope,
             scopes: self.scopes.clone(),
-            calendar: self.calendar,
+            frontend: self.frontend,
             zone: self.zone,
             date: self.date,
             view: Arc::clone(&self.view),
@@ -167,6 +184,8 @@ impl Desk {
         view: View,
     ) -> Self {
         Self {
+            sdk: None,
+            completion: Completion::default(),
             #[cfg(all(target_os = "linux", feature = "host"))]
             service: None,
             scope: view.cursor.root,
@@ -182,7 +201,7 @@ impl Desk {
             agent_rules: Some(access::Rules::default()),
             agent: None,
             socket,
-            calendar: false,
+            frontend: Frontend::Shell,
             root,
             date,
             zone,
@@ -212,7 +231,7 @@ impl Desk {
         date: Option<NaiveDate>,
         scope: Option<Id>,
     ) -> Result<Self> {
-        Self::open_projection(paths, root, zone, date, scope, false)
+        Self::open_projection(paths, root, zone, date, scope, Frontend::Shell)
     }
     fn open_projection(
         paths: &WorkspacePaths,
@@ -220,17 +239,29 @@ impl Desk {
         zone: Tz,
         date: Option<NaiveDate>,
         scope: Option<Id>,
-        calendar: bool,
+        frontend: Frontend,
     ) -> Result<Self> {
         let socket = paths.socket_path();
         let access = Access::load("shell")?;
-        let Reply::Identity(info) = request_as(&socket, &root, None, &access, Command::Whoami)?
+        let Reply::Capabilities(caps) =
+            request_as(&socket, &root, None, &access, Command::Capabilities)?
         else {
-            bail!("expected shell identity")
+            bail!(crate::ClientError::Incompatible)
         };
+        let info = caps.identity.clone();
+        let sdk = crate::Client::from_capabilities(
+            crate::Endpoint::new(&socket, &root),
+            access.clone(),
+            match frontend {
+                Frontend::Desktop => "sdk",
+                Frontend::Shell => "shell",
+            },
+            *caps,
+        )?;
         let scope = scope.unwrap_or(info.scope);
+        let binding = sdk.bound_session(Some(crate::ScopeId(scope)))?;
         let operation = Box::new(Command::Board {
-            calendar,
+            calendar: frontend == Frontend::Desktop,
             timezone: zone.name().into(),
             date,
             since: None,
@@ -245,9 +276,11 @@ impl Desk {
         else {
             bail!("expected board")
         };
+        binding.cursor(update.view.cursor.clone(), Some(zone))?;
         let mut desk = Self::from_view(socket, root, zone, date, update.view);
+        desk.sdk = Some(sdk);
         desk.paths = Some(paths.clone());
-        desk.calendar = calendar;
+        desk.frontend = frontend;
         desk.access = access;
         desk.rights = info.rights;
         desk.user = Some(info.user);
@@ -262,10 +295,15 @@ impl Desk {
             desk.plan = Some(desk.ask(PlanRequest::Show { id: p.id })?);
         }
         desk.load_chats();
+        desk.restore_completions();
         Ok(desk)
     }
     pub fn user_id(&self) -> Id {
         self.user.as_ref().map_or(Id::nil(), |user| user.id)
+    }
+    /// Distinguish independent credentials belonging to the same user.
+    pub fn session_id(&self) -> Option<Id> {
+        self.access.session_id()
     }
     pub fn user_name(&self) -> &str {
         self.user.as_ref().map_or("本地", |user| &user.name)
@@ -299,20 +337,52 @@ impl Desk {
         }
         Ok(())
     }
+    fn sdk_session(&self) -> Result<crate::Session> {
+        let session = self
+            .sdk
+            .as_ref()
+            .context("未连接工作区")?
+            .bound_session(Some(crate::ScopeId(self.scope)))?;
+        ensure!(
+            session.context.user.0 == self.user_id()
+                && session.context.session.map(|s| s.0) == self.session_id()
+                && session.context.root.0 == self.view.cursor.root
+                && session.context.epoch.0 == self.view.cursor.epoch,
+            crate::ClientError::ContextMismatch
+        );
+        Ok(session)
+    }
+
+    fn read_projection(&self, command: Command) -> Result<Reply> {
+        use mcbtodo_protocol::workspace::ExchangeError;
+        match self.sdk_session()?.exchange(command) {
+            Ok(reply) => Ok(reply),
+            // Reconnect must distinguish no listener from an installed
+            // service that could not authenticate this particular caller.
+            Err(ExchangeError::NotSent(mcbtodo_protocol::ProtocolError::Io(e)))
+                if e.kind() == std::io::ErrorKind::NotConnected =>
+            {
+                Err(mcbtodo_protocol::ProtocolError::Io(e).into())
+            }
+            Err(e) => Err(crate::ClientError::exchange(e).into()),
+        }
+    }
+
     fn identity(&self) -> Result<Identity> {
-        let Reply::Identity(info) = self.call(Command::Whoami)? else {
-            bail!("expected shell identity")
+        let Reply::Identity(info) = self.read_projection(Command::Whoami)? else {
+            bail!(crate::ClientError::InvalidResponse)
         };
         ensure!(
             info.scope == self.scope
+                && info.session == self.session_id()
                 && info.user.id == self.user_id()
                 && info.cursor.root == self.view.cursor.root
                 && info.cursor.epoch == self.view.cursor.epoch,
-            "会话身份已变更，请重新打开"
+            crate::ClientError::ContextMismatch
         );
         ensure!(
             info.rights.contains(&Right::Read),
-            "当前范围的读取权限已撤销"
+            crate::ClientError::PermissionDenied
         );
         Ok(info)
     }
@@ -364,7 +434,7 @@ impl Desk {
         let Reply::Board(update) = self.in_scope(
             id,
             Command::Board {
-                calendar: self.calendar,
+                calendar: self.frontend == Frontend::Desktop,
                 timezone: self.zone.name().into(),
                 date,
                 since: None,
@@ -403,6 +473,7 @@ impl Desk {
         std::mem::swap(&mut self.chats, &mut prior.chats);
         std::mem::swap(&mut self.agent, &mut prior.agent);
         std::mem::swap(&mut self.history, &mut prior.history);
+        std::mem::swap(&mut self.completion, &mut prior.completion);
         std::mem::swap(&mut self.drafting, &mut prior.drafting);
         prior.focus = self.focus;
         prior.plan = self.plan.as_ref().map(|p| p.id);
@@ -416,6 +487,7 @@ impl Desk {
         self.refresh_agent_access();
         if first_visit {
             self.load_chats();
+            self.restore_completions();
         }
         self.date = date;
         if let Some(scopes) = update.scopes {
@@ -491,8 +563,8 @@ impl Desk {
         Ok(())
     }
     pub fn refresh(&mut self) -> Result<bool> {
-        let Reply::Board(update) = self.call(Command::Board {
-            calendar: self.calendar,
+        let Reply::Board(update) = self.read_projection(Command::Board {
+            calendar: self.frontend == Frontend::Desktop,
             timezone: self.zone.name().into(),
             date: self.date,
             since: Some((self.view.cursor.clone(), self.view.date)),
@@ -503,13 +575,15 @@ impl Desk {
         if update.view.cursor != self.view.cursor {
             self.refresh_rights()?;
         }
-        self.apply_board(*update)
+        let board = self.apply_board(*update)?;
+        Ok(self.finish_completion_refresh() || board)
     }
     /// Poll between commands. Never replace a partially assembled response.
     pub fn poll_workspace(&mut self) -> Result<bool> {
+        let reconciled = self.reconcile_completion()?;
         let board = self.refresh()?;
         let permissions = self.refresh_agent_access();
-        Ok(self.refresh_chats() || board || permissions)
+        Ok(self.refresh_chats() || board || permissions || reconciled)
     }
 
     fn apply_board(&mut self, update: BoardUpdate) -> Result<bool> {
@@ -763,6 +837,9 @@ impl Desk {
         self.perform(action, None)
     }
     fn perform(&mut self, action: Action, direction: Option<Direction>) -> Result<()> {
+        if matches!(action, Action::Done { .. } | Action::Reopen { .. }) {
+            return self.submit_completion(action, direction);
+        }
         let feedback = match &action {
             Action::Edit { .. } => "已更新标题。",
             Action::Due { due: Some(_), .. } => "已设置截止日期。",
@@ -817,11 +894,20 @@ impl Desk {
             .or(self.focus);
         self.refresh()
             .context("变更已提交，刷新失败。请重新查看工作台")?;
-        let ids = r
-            .unlocked
-            .iter()
-            .copied()
-            .collect::<std::collections::HashSet<_>>();
+        self.say(if r.commit.is_none() {
+            "未发生变化。".into()
+        } else if let Some(direction) = direction {
+            direction.message().into()
+        } else if !r.created.is_empty() {
+            "已添加工作。".into()
+        } else {
+            self.completion_feedback(r.unlocked.into_iter(), feedback)
+        });
+        Ok(())
+    }
+
+    fn completion_feedback(&self, ids: impl Iterator<Item = Id>, feedback: &str) -> String {
+        let ids = ids.collect::<std::collections::HashSet<_>>();
         let visible = self.view.rows.iter().filter(|w| ids.contains(&w.item.id));
         let count = visible.clone().count();
         let unlocked = visible
@@ -829,18 +915,11 @@ impl Desk {
             .map(|w| w.item.title.as_str())
             .collect::<Vec<_>>()
             .join("、");
-        self.say(if r.commit.is_none() {
-            "未发生变化。".into()
-        } else if let Some(direction) = direction {
-            direction.message().into()
-        } else if !r.created.is_empty() {
-            "已添加工作。".into()
-        } else if unlocked.is_empty() {
+        if unlocked.is_empty() {
             feedback.into()
         } else {
             format!("已完成，解锁 {count} 项工作 · {unlocked}")
-        });
-        Ok(())
+        }
     }
 
     /// Terminals that read one line at a time have no separate UI version.
@@ -1129,9 +1208,7 @@ impl Desk {
             })?,
             "/done" => {
                 ensure!(arg.is_empty(), "请直接用 /done 完成当前工作");
-                self.write(Action::Done {
-                    items: vec![self.chosen()?.item.id],
-                })?
+                self.complete(self.chosen()?.item.id, &self.view.cursor.clone())?
             }
             "/undo" | "/redo" => {
                 ensure!(arg.is_empty(), "请使用 /undo 或 /redo，不需要参数");
