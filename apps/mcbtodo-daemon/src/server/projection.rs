@@ -187,7 +187,7 @@ pub(super) fn calendar_response(result: Result<Vec<CalendarItem>>) -> Response {
 }
 
 fn failed(label: &str, error: anyhow::Error) -> Response {
-    eprintln!("mcbtodo-daemon: {label}: {error:#}");
+    eprintln!("mcbtodo serve: {label}: {error:#}");
     Response::Error {
         code: ErrorCode::Internal,
         message: format!("could not load {label} from the default Vault; check the daemon log"),

@@ -24,7 +24,7 @@ use super::{Failure, Format, JsonReceipt, clean, fetch, revision};
 pub(crate) enum Command {
     /// Create work, including in an empty workspace.
     #[command(
-        after_help = "Examples: mcb add \"Draft\"\n          mcb add \"Review\" --after Draft --ids | mcb show --stdin"
+        after_help = "Examples: mcbtodo add \"Draft\"\n          mcbtodo add \"Review\" --after Draft --ids | mcbtodo show --stdin"
     )]
     Add {
         /// Work title. Quote multi-word titles.
@@ -42,7 +42,7 @@ pub(crate) enum Command {
     /// List unfiled notes, capture one by title or file it as work.
     #[command(
         subcommand_precedence_over_arg = true,
-        after_help = "Examples: mcb inbox \"Check references\"\n          mcb inbox --ids\n          mcb inbox file \"Check references\"\nUse mcb inbox -- file to capture a note titled file."
+        after_help = "Examples: mcbtodo inbox \"Check references\"\n          mcbtodo inbox --ids\n          mcbtodo inbox file \"Check references\"\nUse mcbtodo inbox -- file to capture a note titled file."
     )]
     Inbox {
         #[command(subcommand)]
@@ -54,7 +54,9 @@ pub(crate) enum Command {
         format: Format,
     },
     /// Set or clear a deadline without moving scheduled work.
-    #[command(after_help = "Examples: mcb due Review 2026-12-21\n          mcb due Review --clear")]
+    #[command(
+        after_help = "Examples: mcbtodo due Review 2026-12-21\n          mcbtodo due Review --clear"
+    )]
     Due {
         #[command(flatten)]
         work: Existing,
@@ -111,12 +113,12 @@ pub(crate) enum Command {
     Undepend(Edge),
     /// Add a time block without changing the deadline.
     #[command(
-        after_help = "Example: mcb schedule Review 2026-12-18T09:00 10:00 --preview\nSQLite checks overlaps before saving. After review repeat with --confirm PROOF."
+        after_help = "Example: mcbtodo schedule Review 2026-12-18T09:00 10:00 --preview\nSQLite checks overlaps before saving. After review repeat with --confirm PROOF."
     )]
     Schedule(Block),
     /// Move one time block without changing the deadline or other blocks.
     #[command(
-        after_help = "Example: mcb move Review 2026-12-18T14:00 15:00 --from 2026-12-18T09:00 --until 10:30\nUse mcb show TARGET to find the original times. Include the offset for ambiguous hours.\nSQLite checks overlaps before saving. After review repeat with --confirm PROOF."
+        after_help = "Example: mcbtodo move Review 2026-12-18T14:00 15:00 --from 2026-12-18T09:00 --until 10:30\nUse mcbtodo show TARGET to find the original times. Include the offset for ambiguous hours.\nSQLite checks overlaps before saving. After review repeat with --confirm PROOF."
     )]
     Move {
         #[command(flatten)]
@@ -276,7 +278,7 @@ pub(super) fn execute(
         } => {
             return Err(Failure::remote(
                 ErrorCode::InvalidRequest,
-                "Use mcb inbox TITLE or mcb inbox file TARGET.".into(),
+                "Use mcbtodo inbox TITLE or mcbtodo inbox file TARGET.".into(),
             ));
         }
         Command::Inbox {
@@ -460,7 +462,10 @@ fn list_inbox(
         return Ok(());
     }
     if !format.ids && items.is_empty() {
-        writeln!(out, "Inbox empty. Capture a note with mcb inbox \"Title\".")?;
+        writeln!(
+            out,
+            "Inbox empty. Capture a note with mcbtodo inbox \"Title\"."
+        )?;
     }
     for item in items {
         if !format.ids {
@@ -526,7 +531,7 @@ fn select_block(
         {
             return Err(Failure(
                 6,
-                "inconsistent move target from mcbtodo-daemon".into(),
+                "inconsistent move target from mcbtodo serve".into(),
             ));
         }
         if work
@@ -536,7 +541,7 @@ fn select_block(
         {
             return Err(Failure::remote(
                 ErrorCode::StaleRevision,
-                "Work changed. Check mcb show before moving.".into(),
+                "Work changed. Check mcbtodo show before moving.".into(),
             ));
         }
         work.target = item.id.to_string();
@@ -555,7 +560,7 @@ fn select_block(
                     } else if from.is_some() {
                         "Several blocks share this start. Also specify --until OLDEND.".into()
                     } else {
-                        "Several blocks. Use mcb show and specify --from OLDSTART.".into()
+                        "Several blocks. Use mcbtodo show and specify --from OLDSTART.".into()
                     },
                 ));
             }
@@ -577,7 +582,7 @@ fn select_block(
     selected.ok_or_else(|| {
         Failure::remote(
             ErrorCode::NotFound,
-            "No matching time block. Check mcb show or add one with mcb schedule.".into(),
+            "No matching time block. Check mcbtodo show or add one with mcbtodo schedule.".into(),
         )
     })
 }

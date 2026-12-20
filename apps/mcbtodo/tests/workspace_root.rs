@@ -1,4 +1,4 @@
-//! Real mcb processes, real SQLite files. No daemon or in-process test hooks.
+//! Real mcbtodo processes, real SQLite files. No daemon or in-process test hooks.
 #![cfg(any(target_os = "linux", target_os = "android", target_vendor = "apple"))]
 
 use anyhow::Result;
@@ -16,7 +16,7 @@ mod transfer;
 mod upgrade;
 
 fn mcb(home: &Path) -> Command {
-    let mut cmd = Command::new(env!("CARGO_BIN_EXE_mcb"));
+    let mut cmd = Command::new(env!("CARGO_BIN_EXE_mcbtodo"));
     cmd.current_dir(home)
         .env("HOME", home)
         .env_remove("MCB_SESSION")

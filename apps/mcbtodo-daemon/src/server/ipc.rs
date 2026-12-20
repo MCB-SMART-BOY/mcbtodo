@@ -232,7 +232,7 @@ impl Ipc {
                     Ok((stream, _)) => match Connection::start(stream) {
                         Ok(connection) => self.lanes.push(connection),
                         Err(error) => {
-                            eprintln!("mcbtodo-daemon: starting local connection: {error}");
+                            eprintln!("mcbtodo serve: starting local connection: {error}");
                             break;
                         }
                     },
@@ -487,7 +487,7 @@ impl Server {
                 if self.runtime.work_unit_graph.is_none() {
                     return Dispatch::one(Response::Error {
                         code: ErrorCode::ServiceUnavailable,
-                        message: "Meros Runtime unavailable in mcbtodo-daemon".into(),
+                        message: "Meros Runtime unavailable in mcbtodo serve".into(),
                     });
                 }
                 let mut request = DailyRequest {
@@ -513,7 +513,7 @@ impl Server {
             | Request::Done { .. }
             | Request::DoneBatch { .. } => Dispatch::one(Response::Error {
                 code: ErrorCode::ServiceUnavailable,
-                message: "Daily queries require a Meros-enabled mcbtodo-daemon".into(),
+                message: "Daily queries require a Meros-enabled mcbtodo service".into(),
             }),
             request @ (Request::Calendar { .. }
             | Request::CalendarStream { .. }
@@ -887,7 +887,7 @@ impl Server {
             Ok(config) => config.timezone,
             Err(error) => {
                 eprintln!(
-                    "mcbtodo-daemon: loading workspace configuration for {label} creation: {error:#}"
+                    "mcbtodo serve: loading workspace configuration for {label} creation: {error:#}"
                 );
                 return Dispatch::one(Response::Error {
                     code: ErrorCode::Internal,
@@ -917,7 +917,7 @@ fn write_reply(
     let error = match result {
         Ok(document) => return written(document, true),
         Err(WriteError::BatchUncertain(err)) => {
-            eprintln!("mcbtodo-daemon: result of {label} {id} is unknown: {err:#}");
+            eprintln!("mcbtodo serve: result of {label} {id} is unknown: {err:#}");
             return Response::Error {
                 code: ErrorCode::Internal,
                 message: "Vault write may have completed. Check the Vault before retrying.".into(),
@@ -926,7 +926,7 @@ fn write_reply(
         Err(WriteError::PublishedButNotSynced { document, source }) => {
             if document.id != id {
                 eprintln!(
-                    "mcbtodo-daemon: syncing related document {}: {source}",
+                    "mcbtodo serve: syncing related document {}: {source}",
                     document.id
                 );
                 return Response::Error {
@@ -937,7 +937,7 @@ fn write_reply(
                     ),
                 };
             }
-            eprintln!("mcbtodo-daemon: syncing published {label} {id}: {source}");
+            eprintln!("mcbtodo serve: syncing published {label} {id}: {source}");
             return written(document, false);
         }
         Err(error) => error,
@@ -969,7 +969,7 @@ fn write_reply(
             (ErrorCode::NotFound, error.to_string())
         }
         _ => {
-            eprintln!("mcbtodo-daemon: creating {label} {id}: {error:#}");
+            eprintln!("mcbtodo serve: creating {label} {id}: {error:#}");
             (
                 ErrorCode::Internal,
                 format!("could not save {label} to the Vault"),

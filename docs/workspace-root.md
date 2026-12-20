@@ -13,11 +13,11 @@
 从仓库根目录开始。以下代码块按顺序在同一个 Bash 里运行，需要 jq。先编译本次检出的 CLI。请求文件保存在临时目录里，和演示库分开。
 
 ```bash
-cargo build --locked -p mcbtodo --bin mcb
+cargo build --locked -p mcbtodo --bin mcbtodo
 demo=$(mktemp -d)
 vault="$demo/library"
 mcb_workspace() {
-    HOME="$demo" XDG_CONFIG_HOME="$demo/config" "${CARGO_TARGET_DIR:-target}/debug/mcb" --vault "$vault" workspace "$@"
+    HOME="$demo" XDG_CONFIG_HOME="$demo/config" "${CARGO_TARGET_DIR:-target}/debug/mcbtodo" --vault "$vault" workspace "$@"
 }
 printf '演示目录 %s\n' "$demo"
 mcb_workspace init 研发

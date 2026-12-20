@@ -1,6 +1,6 @@
 //! A single native desktop payload for the AUR binary recipe, Debian and RPM.
 use crate::engineering::{PROGRAMS, run};
-use crate::package::{check_elf, stage, write_checksum};
+use crate::package::{check_payload, stage_native, write_checksum};
 use anyhow::{Context, Result, ensure};
 use std::{
     env::consts::ARCH,
@@ -28,7 +28,7 @@ fn stdout(cmd: &mut Command) -> Result<String> {
 
 fn stage_desktop(root: &Path, bin: &Path, tree: &Path) -> Result<()> {
     fs::create_dir(tree)?;
-    stage(root, bin, tree)?;
+    stage_native(root, bin, tree)?;
     fs::create_dir(tree.join("usr/share/applications"))?;
     fs::set_permissions(
         tree.join("usr/share/applications"),
@@ -43,25 +43,23 @@ fn stage_desktop(root: &Path, bin: &Path, tree: &Path) -> Result<()> {
     let gui = tree.join("usr/bin").join(GUI);
     fs::copy(bin.join(GUI), &gui)?;
     fs::set_permissions(gui, fs::Permissions::from_mode(0o755))?;
+    check_payload(&tree.join("usr"), ARCH, true)?;
     for program in PROGRAMS.into_iter().chain([GUI]) {
         let file = tree.join("usr/bin").join(program);
-        check_elf(&file, ARCH)?;
-        // The worker only accepts framed IPC on stdin.
-        if program != "mcbtodo-worker" {
-            let version = stdout(Command::new(&file).arg("--version"))?;
-            ensure!(
-                version.split_whitespace().last() == Some(VERSION),
-                "{} reports {version}, expected {VERSION}",
-                file.display()
-            );
-        }
+        let version = stdout(Command::new(&file).arg("--version"))?;
+        ensure!(
+            version.split_whitespace().last() == Some(VERSION),
+            "{} reports {version}, expected {VERSION}",
+            file.display()
+        );
     }
     Ok(())
 }
 
 fn compare(tree: &Path, extracted: &Path) -> Result<()> {
+    check_payload(&extracted.join("usr"), ARCH, true)?;
     run(Command::new("diff")
-        .arg("-qr")
+        .args(["-qr", "--no-dereference"])
         .arg(tree.join("usr"))
         .arg(extracted.join("usr")))
 }
@@ -119,7 +117,7 @@ Installed-Size: {kib}
 Depends: {requires}, libfontconfig1, libwayland-client0, libx11-6, libvulkan1, fonts-noto-core, fonts-noto-cjk
 Recommends: mesa-vulkan-drivers | vulkan-icd
 Description: {SUMMARY}
- Includes the workspace daemon, worker and user service definition.
+ Includes the mcbtodo runtime, desktop client and user service definition.
 "))?;
     let file = scratch.join(format!("mcbtodo_{VERSION}-1_{arch}.deb"));
     run(Command::new("dpkg-deb")
@@ -157,7 +155,7 @@ Requires: libfontconfig.so.1()(64bit), libwayland-client.so.0()(64bit), libX11.s
 Requires: font(notosans), font(notosanscjksc)
 
 %description
-Desktop and terminal clients with a workspace daemon, worker and user service.
+Desktop client, unified mcbtodo runtime and user service.
 
 %install
 mkdir -p "%{{buildroot}}"
@@ -167,8 +165,6 @@ tar -xzf "%{{SOURCE0}}" -C "%{{buildroot}}" --strip-components=1
 %defattr(-,root,root,-)
 /usr/bin/mcb
 /usr/bin/mcbtodo
-/usr/bin/mcbtodo-daemon
-/usr/bin/mcbtodo-worker
 /usr/bin/mcbtodo-gui
 /usr/lib/systemd/user/mcbtodo-daemon.service
 /{ENTRY}

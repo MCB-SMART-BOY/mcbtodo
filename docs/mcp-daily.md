@@ -1,6 +1,6 @@
 # 让 Agent 拟定日程
 
-如果希望自己决定采用哪些安排，用默认的 `mcb mcp serve`。Agent 可以查看工作、保存新的共享草稿。**默认连接无权直接改工作、修改已有草稿、批准或撤回计划**。看到计划编号和预览证明也无法取得这些权限。
+如果希望自己决定采用哪些安排，用默认的 `mcbtodo mcp serve`。Agent 可以查看工作、保存新的共享草稿。**默认连接无权直接改工作、修改已有草稿、批准或撤回计划**。看到计划编号和预览证明也无法取得这些权限。
 
 ## 连接默认工作区
 
@@ -8,7 +8,7 @@
 
 ```toml
 [mcp_servers.mcbtodo]
-command = "/absolute/path/to/mcb"
+command = "/absolute/path/to/mcbtodo"
 args = ["mcp", "serve"]
 ```
 
@@ -16,7 +16,7 @@ args = ["mcp", "serve"]
 
 ### 以自己的 User 接入
 
-将 [Scope Shell 手册](scope-shell.md)签发的票据路径作为 `MCB_SESSION` 传给 `mcb mcp serve` 进程。先用 `daily_whoami` 核对 User、会话、Scope 和当前授权。设置票据后强制绑定该 Scope，仅开放直接归属工作，不能查看全局变化。工作区检查每次操作的有效授权。启动参数另设工具上限，两者都满足才能执行。已连接的服务也会收到撤权或关闭后的拒绝。新建连接才能更换 User。
+将 [Scope Shell 手册](scope-shell.md)签发的票据路径作为 `MCB_SESSION` 传给 `mcbtodo mcp serve` 进程。先用 `daily_whoami` 核对 User、会话、Scope 和当前授权。设置票据后强制绑定该 Scope，仅开放直接归属工作，不能查看全局变化。工作区检查每次操作的有效授权。启动参数另设工具上限，两者都满足才能执行。已连接的服务也会收到撤权或关闭后的拒绝。新建连接才能更换 User。
 
 ### 所有者选择 Scope
 
@@ -32,9 +32,9 @@ args = ["mcp", "serve"]
 
 1. 调用 `daily_workbench`。可传 `date` 指定日期，默认取所选时区的今天。在 `view.rows` 里查看 `yesterday`、`overdue`、`unscheduled`、`ready` 和 `item.block`。按 `item.id` 识别工作。`daily_show` 和 `daily_why` 用 `target` 指定 UUID 或唯一标题，返回详情或未完成的前置。需要短列表时用 `daily_review`、`daily_next`、`daily_today` 和 `daily_inbox`，每次最多返回前 `limit` 条，默认 25，最大 100。
 2. 调用 `daily_plan_draft`，传 `{"edits":[…]}`。修改已有工作时每行填 `action`、工作 `id` 和同一次观察的 `expected_revision`，一次 1 至 24 行。新建行使用局部 `key` 和 `requires`，无需预先分配工作 UUID 或工作修订。修订取自工作台的 `view.cursor.digest` 或详情的 `cursor.digest`。保存草稿会推进工作区游标，工作和日程保持原样。没有收到应答时先查计划列表。
-3. 把计划 `id`、每行 `before`、`after`、`conflicts` 和 `issues` 交给用户。时间重叠会提醒，存在 `issues` 则无法提交。用户可在[工作台或命令行](workspace-desk.md)调整、采纳和撤回。指定范围的命令行示例为 `mcb --scope 范围UUID plan show 计划UUID`。
+3. 把计划 `id`、每行 `before`、`after`、`conflicts` 和 `issues` 交给用户。时间重叠会提醒，存在 `issues` 则无法提交。用户可在[工作台或命令行](workspace-desk.md)调整、采纳和撤回。指定范围的命令行示例为 `mcbtodo --scope 范围UUID plan show 计划UUID`。
 
-`daily_plan_show` 接受计划 `id`。状态为 `draft`、`applied` 或 `undone`。JSON 保留正向差异，`selected` 标记勾选行。下表也适用于 `mcb plan draft --stdin` 的数组元素。CLI 直接传数组，允许用 `target` 指定唯一标题或 UUID，省略 `expected_revision` 时以起草时的工作区状态为准。
+`daily_plan_show` 接受计划 `id`。状态为 `draft`、`applied` 或 `undone`。JSON 保留正向差异，`selected` 标记勾选行。下表也适用于 `mcbtodo plan draft --stdin` 的数组元素。CLI 直接传数组，允许用 `target` 指定唯一标题或 UUID，省略 `expected_revision` 时以起草时的工作区状态为准。
 
 | action | 每行额外字段 |
 | --- | --- |
@@ -63,7 +63,7 @@ args = ["mcp", "serve"]
 
 ### 委托读取范围说明
 
-默认连接不提供 `scope_notes`。如需先读项目说明再拆分工作，所有者可用 `mcb --scope 范围UUID grant 用户UUID --rights read,notes` 给具名 User 单独授权。用它的 `MCB_SESSION` 启动 `mcb mcp serve --allow-scope-notes`，再调用 `scope_notes`，参数为 `{}`。工具只查票据绑定或显式选择的 Scope。所有者未选范围时只查根。草拟计划另需 `draft`。撤销说明授权后，即使连接仍开放工具，后续读取也会被拒绝。
+默认连接不提供 `scope_notes`。如需先读项目说明再拆分工作，所有者可用 `mcbtodo --scope 范围UUID grant 用户UUID --rights read,notes` 给具名 User 单独授权。用它的 `MCB_SESSION` 启动 `mcbtodo mcp serve --allow-scope-notes`，再调用 `scope_notes`，参数为 `{}`。工具只查票据绑定或显式选择的 Scope。所有者未选范围时只查根。草拟计划另需 `draft`。撤销说明授权后，即使连接仍开放工具，后续读取也会被拒绝。
 
 结果含 `cursor`、`scope`、`name`、`project` 和 `notes`。只列本范围直接关联且归本范围的 Markdown 说明。每份有 `link`、`resource`、`revision`、`bytes` 和 `text`。最多列 16 份，正文合计最多 16 KiB。`text: null` 表示该份正文整篇超出剩余预算，空字符串表示正文确实为空。`omitted` 是未列出的额外份数。任一正文省略或 `omitted > 0` 时，向用户说明材料不全。
 
@@ -97,7 +97,7 @@ args = ["mcp", "serve"]
 | `inbox` | `id`、`present`。以布尔值指定是否放入收件箱 |
 | `done`、`reopen` | `items` 为工作 UUID 数组。完成或重开各自独占一次请求 |
 
-同一请求中的变更整批提交。结果含决议游标、事件与解锁项。丢失应答时保留原始 `request` 并原样重试，也可用 `mcb workspace receipt 请求UUID` 查原始回执。不要用同一个请求编号替换内容。新请求遇到过期游标时，要先取最新事实再做决定。此工具拒绝跨范围目标、管理范围、资源写入、原始撤回和直接写计划记录。
+同一请求中的变更整批提交。结果含决议游标、事件与解锁项。丢失应答时保留原始 `request` 并原样重试，也可用 `mcbtodo workspace receipt 请求UUID` 查原始回执。不要用同一个请求编号替换内容。新请求遇到过期游标时，要先取最新事实再做决定。此工具拒绝跨范围目标、管理范围、资源写入、原始撤回和直接写计划记录。
 
 ## 独立的 Markdown Vault
 

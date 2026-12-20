@@ -99,7 +99,7 @@ fn read_manifest(control: &Path) -> Result<Id> {
             "unknown workspace format or contract"
         );
         anyhow::bail!(
-            "earlier SQLite format. Stop the old service and run `mcb upgrade SOURCE NEW_ROOT` with a new directory"
+            "earlier SQLite format. Stop the old service and run `mcbtodo upgrade SOURCE NEW_ROOT` with a new directory"
         );
     }
     Ok(id)

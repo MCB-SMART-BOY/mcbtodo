@@ -254,10 +254,17 @@ enum Scenario {
 fn main() -> Result<()> {
     let mut args = std::env::args_os().collect::<Vec<_>>();
     #[cfg(target_os = "linux")]
-    if std::env::var_os("MCBTODO_PARENT_PID").is_some()
-        && std::env::current_exe()?.file_name() == Some(std::ffi::OsStr::new("mcbtodo-worker"))
-    {
-        return smoke::worker_fixture();
+    if args.len() == 2 {
+        // The fault fixture runs the same supervisor with a deliberately
+        // malformed peer, without any production executable override.
+        if args[1] == "--fixture-daemon" {
+            smoke::ensure_fixture_home()?;
+            return mcbtodo_daemon::Serve::default().run(None);
+        }
+        if args[1] == "--internal-worker" && std::env::var_os("MCBTODO_PARENT_PID").is_some() {
+            smoke::ensure_fixture_home()?;
+            return smoke::worker_fixture();
+        }
     }
     if (args.len() == 2 && args[1] == "list")
         || (args.len() == 3 && (args[1] == "bench" || args[1] == "smoke") && args[2] == "--list")

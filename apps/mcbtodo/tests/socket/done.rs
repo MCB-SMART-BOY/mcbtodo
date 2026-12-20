@@ -321,7 +321,7 @@ fn failed_or_interrupted_submissions_never_retry_or_emit_partial_ids() {
         assert!(!output.stderr.contains(&0x1b));
         if exit == 7 {
             let message = String::from_utf8(output.stderr).unwrap();
-            assert!(message.contains("outcome_unknown") && message.contains("mcb show"));
+            assert!(message.contains("outcome_unknown") && message.contains("mcbtodo show"));
         }
     }
 }

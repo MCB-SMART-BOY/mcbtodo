@@ -73,11 +73,11 @@ fn configure(ws: &Workspace) -> Result<()> {
 }
 
 fn cli(ws: &Workspace, args: &[&str]) -> Result<Value> {
-    serde_json::from_str(&ws.cli(args)?).with_context(|| format!("mcb {args:?} JSON"))
+    serde_json::from_str(&ws.cli(args)?).with_context(|| format!("mcbtodo {args:?} JSON"))
 }
 
 fn denied(ws: &Workspace, args: &[&str], reason: &str) -> Result<()> {
-    let output = ws.command("mcb").args(args).output()?;
+    let output = ws.command("mcbtodo").args(args).output()?;
     let error = String::from_utf8_lossy(&output.stderr);
     ensure!(
         !output.status.success() && output.stdout.is_empty() && error.contains(reason),
@@ -226,7 +226,7 @@ impl Team {
 }
 
 fn shell(ws: &Workspace) -> Result<Lines> {
-    let mut cmd = ws.command("mcb");
+    let mut cmd = ws.command("mcbtodo");
     cmd.args(["shell", "--date", DATE]);
     Lines::spawn(cmd)
 }
@@ -697,7 +697,7 @@ fn daily_questions(
     scoped(&["add", "预订会议室"])?;
     scoped(&["due", "预订会议室", "2026-12-21"])?;
     scoped(&["schedule", "预订会议室", "2026-12-21T12:00", "13:00"])?;
-    let mut cmd = peer.command("mcb");
+    let mut cmd = peer.command("mcbtodo");
     cmd.args(["--timezone", "Asia/Shanghai", "shell", "--date", DATE]);
     let mut console = Lines::spawn(cmd)?;
     let message = |console: &mut Lines, input| -> Result<String> {

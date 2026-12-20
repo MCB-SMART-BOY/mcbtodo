@@ -1,13 +1,13 @@
 # 在 Scope Shell 里协作
 
-从根开始用 `mcb shell`。在会话中用 `/whoami` 核对 User、Scope、权限和输入方式。用 `/scopes` 看目录，`/scope 编辑部` 进入子范围，`/next` 找到下一步。`/exit` 或输入结束即可离开。TUI 与 GUI 也有独立的会话页面，工作台按 `Ctrl+L` 进入，终端按 `Ctrl+S` 选择范围，桌面按 `Ctrl+Shift+S` 切换范围。完整的计划编辑、时间轴和跨日操作见[今日工作台](workspace-desk.md)。
+从根开始用 `mcbtodo shell`。在会话中用 `/whoami` 核对 User、Scope、权限和输入方式。用 `/scopes` 看目录，`/scope 编辑部` 进入子范围，`/next` 找到下一步。`/exit` 或输入结束即可离开。TUI 与 GUI 也有独立的会话页面，工作台按 `Ctrl+L` 进入，终端按 `Ctrl+S` 选择范围，桌面按 `Ctrl+Shift+S` 切换范围。完整的计划编辑、时间轴和跨日操作见[今日工作台](workspace-desk.md)。
 
 ## 今天排了什么，下一步能做什么
 
-在 `mcb shell`、TUI 和 GUI 的本机记录模式里，可以直接输入下面两个问题。在 GUI 选用 Agent 后，普通文字将发给它，查询工作区请用 `/today` 和 `/next`。
+在 `mcbtodo shell`、TUI 和 GUI 的本机记录模式里，可以直接输入下面两个问题。在 GUI 选用 Agent 后，普通文字将发给它，查询工作区请用 `/today` 和 `/next`。
 
 - 输入“今天”或 `/today`，按工作台当前日期和时区查看占用当天的时段及当天截止的工作。已排期但前置未完成的工作会标出“受阻”。用 `/day 2026-12-20` 查看指定日期，`/day today` 恢复跟随本地日期。
-- 输入“下一步”或 `/next`，按 `mcb next` 的顺序查看前置已满足的工作。未排期和安排在未来的工作也可能入选。会话分别显示前 25 项日程和前 5 项可执行工作，有更多结果时会提示。
+- 输入“下一步”或 `/next`，按 `mcbtodo next` 的顺序查看前置已满足的工作。未排期和安排在未来的工作也可能入选。会话分别显示前 25 项日程和前 5 项可执行工作，有更多结果时会提示。
 
 比如“发送报告”今天截止，仍在等待没有排期的“校对报告”。问“今天”能找到受阻的发送工作，问“下一步”能找到校对工作。两次查询都不会提交变更，也不会把问题发给外部程序。
 
@@ -31,7 +31,7 @@ User 只有一套身份。是否由人操作、当前用了哪个模型、通过
 在 Linux 源码目录使用当前 stable Rust 和 jq。以下示例在子 Shell 内创建隔离的 HOME，退出时只停止本次启动的 Daemon。使用新的空库，旧实验库与当前 SQLite 契约不通用。示例无需网络模型或模型密钥。
 
 ```sh
-cargo build --locked --release -p mcbtodo -p mcbtodo-daemon
+cargo build --locked --release -p mcbtodo
 cargo build --locked --release -p mcbtodo-client --example scope_due
 bin="$(cargo metadata --no-deps --format-version 1 | jq -er .target_directory)/release"
 (
@@ -44,37 +44,37 @@ bin="$(cargo metadata --no-deps --format-version 1 | jq -er .target_directory)/r
   umask 077
   mkdir -p "$HOME/.config/mcbtodo"
   printf '[agents.due]\nprogram = "%s/examples/scope_due"\n' "$bin" > "$HOME/.config/mcbtodo/shell-agents.toml"
-  mcb workspace init 工作室
-  mcbtodo-daemon >"$HOME/daemon.log" 2>&1 &
+  mcbtodo workspace init 工作室
+  mcbtodo serve >"$HOME/daemon.log" 2>&1 &
   pid=$!
   trap 'kill "$pid" 2>/dev/null || true; wait "$pid" 2>/dev/null || true' EXIT
   for i in {1..100}; do
-    if printf '/exit\n' | mcb shell >/dev/null 2>&1; then break; fi
+    if printf '/exit\n' | mcbtodo shell >/dev/null 2>&1; then break; fi
     sleep 0.05
   done
-  mcb add 检查日历同步 --ids
-  s=$(mcb workspace scope 编辑部 | jq -er '.created[0]')
-  mcb --scope "$s" add 校对报告 --ids
-  mcb --scope "$s" add 发送报告 --after 校对报告 --ids
-  lead=$(mcb user add 夏 | jq -er .id)
-  peer=$(mcb user add 岚 | jq -er .id)
-  g=$(mcb --scope "$s" grant "$lead" --rights read,draft,delegate | jq -er .id)
-  a=$(mcb --scope "$s" session open "$lead" --out "$HOME/lead" | jq -er .id)
-  b=$(mcb --scope "$s" session open "$peer" --out "$HOME/peer" | jq -er .id)
-  MCB_SESSION="$HOME/lead" mcb grant "$peer" --via "$g" --rights read,draft
+  mcbtodo add 检查日历同步 --ids
+  s=$(mcbtodo workspace scope 编辑部 | jq -er '.created[0]')
+  mcbtodo --scope "$s" add 校对报告 --ids
+  mcbtodo --scope "$s" add 发送报告 --after 校对报告 --ids
+  lead=$(mcbtodo user add 夏 | jq -er .id)
+  peer=$(mcbtodo user add 岚 | jq -er .id)
+  g=$(mcbtodo --scope "$s" grant "$lead" --rights read,draft,delegate | jq -er .id)
+  a=$(mcbtodo --scope "$s" session open "$lead" --out "$HOME/lead" | jq -er .id)
+  b=$(mcbtodo --scope "$s" session open "$peer" --out "$HOME/peer" | jq -er .id)
+  MCB_SESSION="$HOME/lead" mcbtodo grant "$peer" --via "$g" --rights read,draft
   note=$(printf '# 编辑部\n\n发布前先校对。\n' |
-    mcb workspace resource put --home "$s" | jq -er '.created[0]')
-  mcb workspace link "$s" "$note"
-  consent=$(mcb --scope "$s" grant "$peer" --rights read,notes | jq -er .id)
-  MCB_SESSION="$HOME/peer" mcb notes
-  mcb revoke "$consent"
+    mcbtodo workspace resource put --home "$s" | jq -er '.created[0]')
+  mcbtodo workspace link "$s" "$note"
+  consent=$(mcbtodo --scope "$s" grant "$peer" --rights read,notes | jq -er .id)
+  MCB_SESSION="$HOME/peer" mcbtodo notes
+  mcbtodo revoke "$consent"
   printf '/whoami\n/agent due\n/focus 校对报告\n/ask --focus 明天截止\n/review\n/agent local\n/exit\n' |
-    MCB_SESSION="$HOME/peer" mcb shell --date 2026-12-19 | jq -r '.message // .error'
-  mcb revoke "$g"
-  MCB_SESSION="$HOME/peer" mcb whoami
-  mcb session close "$a"
-  mcb session close "$b"
-  mcb --scope "$s" shell --date 2026-12-19
+    MCB_SESSION="$HOME/peer" mcbtodo shell --date 2026-12-19 | jq -r '.message // .error'
+  mcbtodo revoke "$g"
+  MCB_SESSION="$HOME/peer" mcbtodo whoami
+  mcbtodo session close "$a"
+  mcbtodo session close "$b"
+  mcbtodo --scope "$s" shell --date 2026-12-19
 )
 ```
 
@@ -84,7 +84,7 @@ bin="$(cargo metadata --no-deps --format-version 1 | jq -er .target_directory)/r
 
 ## 读取范围说明
 
-在 Shell、TUI 或桌面的会话页输入 `/notes`。脚本用 `mcb --scope 范围UUID notes` 取得 JSON。具名会话省略 `--scope` 时沿用票据绑定的范围，所有者省略时读根 Scope。`/scopes` 另列项目活动期与截止日，按日期找项目见[项目日期](workspace-root.md#按日期找项目)。
+在 Shell、TUI 或桌面的会话页输入 `/notes`。脚本用 `mcbtodo --scope 范围UUID notes` 取得 JSON。具名会话省略 `--scope` 时沿用票据绑定的范围，所有者省略时读根 Scope。`/scopes` 另列项目活动期与截止日，按日期找项目见[项目日期](workspace-root.md#按日期找项目)。
 
 只读当前范围直接关联、也归它管理的 `text/markdown` 资源的最新修订。只关联到工作、属于其他范围、没有关联或仅被收录的文档均不进入结果。每次最多列 16 份，正文合计最多 16 KiB。超出剩余预算时保留该份修订信息并省略整篇正文，后续较短的正文仍可能读到。`text: null` 表示正文省略，`omitted` 只统计未列出的份数。
 
@@ -104,25 +104,25 @@ bin="$(cargo metadata --no-deps --format-version 1 | jq -er .target_directory)/r
 | `write` | 直接提交范围内的日常变更，包括完成工作。直接修改与计划决策分别授权 |
 | `delegate` | 以一个有效的父授权为依据再授权，或撤销自己签发的子授权 |
 
-- 所有者用 `mcb user list`、`mcb session list`、`mcb grants` 查看事实。省略 `--scope` 签发时默认根。`mcb session close ID` 只关闭那个会话。`mcb revoke ID` 切断一条授权路径。其他独立路径仍可用。检查后代的有效性须沿父链回溯，不能只看该行的 `revoked`。
+- 所有者用 `mcbtodo user list`、`mcbtodo session list`、`mcbtodo grants` 查看事实。省略 `--scope` 签发时默认根。`mcbtodo session close ID` 只关闭那个会话。`mcbtodo revoke ID` 切断一条授权路径。其他独立路径仍可用。检查后代的有效性须沿父链回溯，不能只看该行的 `revoked`。
 - `--via` 必须指向一份包含全部拟委托权利且具备再委托权的同范围授权。两份权限不能拼起来转授。拒绝重复主体和超过 32 份授权的路径。已经失效的父链不会因另行签发相似授权而恢复。
 - 具名会话固定到一个范围，只读写直接归属的工作。父子关系、收录、跨范围引用均不授予权限。范围外前置依然阻塞工作。所有者在明确选择的范围内也可使用直接收录的工作。所有者未限定范围的 CLI 和 MCP 可查全库，Shell、TUI、GUI 默认进入根。根范围与全库概览的集合可能不同。
 - 预览证明约束本次决定对应的差异。每次执行仍要有当前权限。即使旧请求已经成功，重试也要通过身份、范围和权限检查。授权提交进入与工作提交相同的 Meros Runtime 分区，按处理顺序生效。撤权无法追回已读信息或自动撤销先前合法的提交。
-- `mcb audit --after 0 --limit 100` 按提交序号读取回执。`actor` 记录 User、会话、范围、授权依据和输入标签。`effect` 标明相关管理或计划变更。输入标签和计划来源用于解释，不能证明实际由哪个模型操作。审计不收录普通对话、读取和失败尝试。
+- `mcbtodo audit --after 0 --limit 100` 按提交序号读取回执。`actor` 记录 User、会话、范围、授权依据和输入标签。`effect` 标明相关管理或计划变更。输入标签和计划来源用于解释，不能证明实际由哪个模型操作。审计不收录普通对话、读取和失败尝试。
 
 ### 在桌面核对成员授权
 
 先进入目标范围，再按 `Ctrl+,` 打开「能力与权限」。顶部显示当前 User 和范围。「查看我的范围权限」列出实际可用的操作。具名会话可在「查看授权来源」核对自己收到或签发的有效授权，看不到其他成员的完整名单。
 
-所有者在「管理本范围授权」中选择已有成员，点「授权…」。默认只选必需的查看权限。按需加选，再点「核对权限」。确认范围、成员和权限后点「确认授权」。另行授权会保留其他授权。若要收回某一份，点对应的「撤销…」，核对后点「确认撤销」。需要创建成员或签发会话时，仍使用 `mcb user add` 和 `mcb session open`。
+所有者在「管理本范围授权」中选择已有成员，点「授权…」。默认只选必需的查看权限。按需加选，再点「核对权限」。确认范围、成员和权限后点「确认授权」。另行授权会保留其他授权。若要收回某一份，点对应的「撤销…」，核对后点「确认撤销」。需要创建成员或签发会话时，仍使用 `mcbtodo user add` 和 `mcbtodo session open`。
 
-**确认前不会写入工作区。** 审阅期间如果工作区有其他提交，请刷新授权列表，重新核对。提交后没有收到回执时先刷新，或通过 `mcb grants` 和 `mcb audit` 查看实际结果。失去读取权限的会话不再接收更新。所有者恢复授权后可按 F5 重新核对。已关闭的会话需重新签发。
+**确认前不会写入工作区。** 审阅期间如果工作区有其他提交，请刷新授权列表，重新核对。提交后没有收到回执时先刷新，或通过 `mcbtodo grants` 和 `mcbtodo audit` 查看实际结果。失去读取权限的会话不再接收更新。所有者恢复授权后可按 F5 重新核对。已关闭的会话需重新签发。
 
 ### 限制本机 Agent
 
 「能力与权限」中的四个开关只限制当前 User 在这台设备、这个工作区世代、这个范围内的所有 Scope Shell 对话。CLI、TUI 和桌面共用，重启后保留。其他范围独立。恢复工作区产生新世代时，重新核对本机限制。开关默认不额外设限，使用时仍需具备范围权限并满足对应接入条件。打开开关不会获得新的工作区授权。
 
-在 `mcb shell` 输入 `/agent-access` 查看本机开关。下表中的 `off` 改为 `on` 可解除这项本机限制。
+在 `mcbtodo shell` 输入 `/agent-access` 查看本机开关。下表中的 `off` 改为 `on` 可解除这项本机限制。
 
 | 输入 | 关闭后的效果 |
 |---|---|
@@ -135,7 +135,7 @@ bin="$(cargo metadata --no-deps --format-version 1 | jq -er .target_directory)/r
 
 ## 两种 Agent 接入方式
 
-**独立行动**。给 Agent 分配独立 User，并将 `MCB_SESSION` 指向为它签发的票据。验证 `mcb whoami` 或 MCP 的 `daily_whoami`。可以从 `MCB_SESSION="$HOME/peer" mcb mcp serve` 开始，开放读取和创建草稿。`--allow-plan-decisions` 额外开放决策工具，`--allow-work-changes` 开放直接工作提交。工具范围与工作区的有效授权需要同时满足。举例来说，只持有 `read,decide` 的 Agent 可以采纳他人计划，不能自行直接修改工作。具体工具见 [MCP 手册](mcp-daily.md)。
+**独立行动**。给 Agent 分配独立 User，并将 `MCB_SESSION` 指向为它签发的票据。验证 `mcbtodo whoami` 或 MCP 的 `daily_whoami`。可以从 `MCB_SESSION="$HOME/peer" mcbtodo mcp serve` 开始，开放读取和创建草稿。`--allow-plan-decisions` 额外开放决策工具，`--allow-work-changes` 开放直接工作提交。工具范围与工作区的有效授权需要同时满足。举例来说，只持有 `read,decide` 的 Agent 可以采纳他人计划，不能自行直接修改工作。具体工具见 [MCP 手册](mcp-daily.md)。
 
 ### 连接 OpenCode 和 Codex
 
@@ -163,7 +163,7 @@ bin="$(cargo metadata --no-deps --format-version 1 | jq -er .target_directory)/r
 
 #### 在终端切换
 
-在 `mcb shell` 中，`/agent opencode` 或 `/agent codex` 使用这台设备上该用户保存的默认项，未设置时读取下方配置。`/agent local` 回到本机记录。以下命令中的 opencode 也可换为 codex。
+在 `mcbtodo shell` 中，`/agent opencode` 或 `/agent codex` 使用这台设备上该用户保存的默认项，未设置时读取下方配置。`/agent local` 回到本机记录。以下命令中的 opencode 也可换为 codex。
 
 | 选择 | 效果 |
 | --- | --- |
@@ -187,13 +187,13 @@ model = "qwen-local"
 endpoint = "http://127.0.0.1:1234/v1"
 ```
 
-在 `mcb shell` 里依次输入 `/agent opencode`、`/focus 整理周会纪要` 和 `/ask --focus 请把截止日改到明天`。用 `/plan UUID` 选取指定计划，`/review` 核对，`/confirm` 确认。TUI 会话按 F2 切换程序。两个终端入口都用 `/ask` 明确发送。
+在 `mcbtodo shell` 里依次输入 `/agent opencode`、`/focus 整理周会纪要` 和 `/ask --focus 请把截止日改到明天`。用 `/plan UUID` 选取指定计划，`/review` 核对，`/confirm` 确认。TUI 会话按 F2 切换程序。两个终端入口都用 `/ask` 明确发送。
 
 ### 工具审批与中断
 
 ![OpenCode 请求执行命令，等待一次性批准](images/sqlite-approval.png)
 
-- GUI 显示工具、参数和执行位置。核对后点「仅允许这次」或「拒绝」。TUI 按 y 或 n。CLI 用 `/allow 编号` 或 `/deny 编号`。脚本用 `mcb shell --events` 读取进度快照和本次审批编号，再写回答复。普通管道遇到审批会拒绝。
+- GUI 显示工具、参数和执行位置。核对后点「仅允许这次」或「拒绝」。TUI 按 y 或 n。CLI 用 `/allow 编号` 或 `/deny 编号`。脚本用 `mcbtodo shell --events` 读取进度快照和本次审批编号，再写回答复。普通管道遇到审批会拒绝。
 - 使用已有配置时禁止命令工具。使用独立本机模型时，OpenCode 只开放需询问的 shell。Codex 采用只读环境和受限审批策略，内部只读操作可能自动进行。mcbtodo 逐次处理客户端实际发来的审批请求。审批前再次核对当前 User 的 `tool` 权限。拒绝、撤权或工具失败时不采用本轮建议。**已执行的工具可能产生外部影响，撤回计划无法回滚这些影响。**
 - 点击「停止」、按 Esc 或在 CLI 输入 `/stop`。需要继续时用 GUI 的「恢复提问」、TUI 的 Ctrl+R 或 CLI 的 `/recover` 取回问题。重新核对结果和附件后自行发送。强制退出时最后一次调用结果可能未知，先查共享计划和工具实际状态。系统不会自动重发问题、沿用批准或从半个词接着生成。
 - 每个原生会话有自己的 `/home` 和 `/work`，只读挂载 `/usr`，不挂载 Vault。**仍共享主机网络。** 仅运行受信任的程序和服务，注意命令可联网。本机地址也可能由其他服务继续转发请求。
@@ -233,7 +233,7 @@ GUI 和 TUI 在当前范围按 `Ctrl+N` 新建对话。也可用 `/chat-new 评�
 
 ## 设备、恢复与信任范围
 
-具名票据保存在 Vault 外的私有文件，工作区只保留校验值和会话状态。票据先写盘再登记，已有文件不会被覆盖。若登记出错或答复丢失，文件可能已经存在。先用 `mcb session list` 核对，必要时按会话 ID 关闭。授权命令丢失答复时查 `mcb grants` 与审计，重新运行命令可能签发第二条独立路径。
+具名票据保存在 Vault 外的私有文件，工作区只保留校验值和会话状态。票据先写盘再登记，已有文件不会被覆盖。若登记出错或答复丢失，文件可能已经存在。先用 `mcbtodo session list` 核对，必要时按会话 ID 关闭。授权命令丢失答复时查 `mcbtodo grants` 与审计，重新运行命令可能签发第二条独立路径。
 
 票据绑定根、世代、会话和范围。保留原票据可以在同根同世代重启后继续。替换文件不会改变已连接客户端的身份，换 User 请重连。无效票据、服务离线或会话关闭会导致具名请求失败。所有者使用本机 Daemon 每次启动更新的凭据，具名客户端不走所有者的离线写入路径。
 

@@ -284,13 +284,13 @@ impl WorkerSupervisor {
             Err(error) => {
                 return LaunchOutcome::Failed {
                     attempt,
-                    detail: format!("Could not start mcbtodo-worker: {error}"),
+                    detail: format!("Could not start Worker: {error}"),
                 };
             }
         };
         let (sender, receiver) = mpsc::sync_channel(2);
         if let Err(error) = thread::Builder::new()
-            .name("mcbtodo-worker-reader".into())
+            .name("mcb-worker-reader".into())
             .spawn(move || read_worker_messages(stdout, sender))
         {
             return LaunchOutcome::Failed {
@@ -301,7 +301,7 @@ impl WorkerSupervisor {
         let startup_deadline = self.clock.now() + WORKER_START_TIMEOUT;
         let (ready_sender, handshake) = mpsc::sync_channel(1);
         if let Err(error) = thread::Builder::new()
-            .name("mcbtodo-worker-prepare".into())
+            .name("mcb-worker-prepare".into())
             .spawn(move || {
                 let _ = ready_sender.send(prepare_worker(
                     stdin,
@@ -752,7 +752,7 @@ fn prepare_worker(
         Err(WorkerProtocolError::Io(error)) if error.kind() == std::io::ErrorKind::TimedOut => {
             anyhow::bail!("Worker startup deadline elapsed while delivering Prepare");
         }
-        Err(error) => anyhow::bail!("Could not prepare mcbtodo-worker: {error}"),
+        Err(error) => anyhow::bail!("Could not prepare Worker: {error}"),
     }
     match receiver.recv_timeout(deadline.saturating_duration_since(Instant::now())) {
         Ok(Ok(WorkerMessage::Ready { identity: ready })) if ready == identity => Ok(ReadyWorker {

@@ -104,7 +104,7 @@ impl Target {
             std::env::var_os("MCB_SESSION").is_none(),
             "请由设备所有者创建或恢复工作区"
         );
-        let mut cli = Command::new(installed("mcb")?);
+        let mut cli = Command::new(installed()?);
         let root = self.destination(paths);
         match self.kind {
             Kind::Empty => {
@@ -130,7 +130,7 @@ impl Target {
         }
         let result = cli
             .output()
-            .context("无法运行同目录的 mcb，请检查安装是否完整")?;
+            .context("无法运行 mcbtodo，请检查安装是否完整")?;
         ensure!(
             result.status.success(),
             "{}",
@@ -150,7 +150,7 @@ pub fn setup_error(error: &anyhow::Error) -> String {
         error.downcast_ref::<ProtocolError>(),
         Some(ProtocolError::MissingDaemonCredential)
     ) {
-        return "已连接到后台服务，但缺少工作区凭据。请用 mcb doctor 核对安装来源。AUR 的服务应指向 /usr/bin/mcbtodo-daemon。".into();
+        return "已连接到后台服务，但缺少工作区凭据。请用 mcbtodo doctor 核对安装来源。AUR 的服务应运行 /usr/bin/mcbtodo serve。".into();
     }
     let detail = format!("{error:#}");
     if detail.contains("upgrade needs the original SQLite database and its WAL") {
@@ -162,7 +162,7 @@ pub fn setup_error(error: &anyhow::Error) -> String {
         || detail.contains("another workspace owner")
         || detail.contains("stop the source daemon")
     {
-        return "请先退出使用原库的客户端。用 mcb doctor 确认服务来源。若由用户服务管理，请运行 systemctl --user stop mcbtodo-daemon.service 后重试。".into();
+        return "请先退出使用原库的客户端。用 mcbtodo doctor 确认服务来源。若由用户服务管理，请运行 systemctl --user stop mcbtodo-daemon.service 后重试。".into();
     }
     detail
 }
@@ -195,7 +195,7 @@ mod tests {
     #[test]
     fn setup_explains_a_missing_service_credential_without_masking_other_failures() {
         let missing = anyhow::Error::new(ProtocolError::MissingDaemonCredential).context("重试");
-        assert!(setup_error(&missing).contains("/usr/bin/mcbtodo-daemon"));
+        assert!(setup_error(&missing).contains("/usr/bin/mcbtodo serve"));
         assert_eq!(
             setup_error(&anyhow::anyhow!("different root")),
             "different root"

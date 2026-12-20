@@ -135,7 +135,7 @@ fn inspect(paths: &WorkspacePaths, location: VaultLocation) -> Report {
             Status::Error,
             &paths.state_dir(),
             format!(
-                "{error}. Choose a root with `mcbtodo-gui --choose` or `mcb --vault PATH workspace use`."
+                "{error}. Choose a root with `mcbtodo-gui --choose` or `mcbtodo --vault PATH workspace use`."
             ),
         ),
     };
@@ -163,22 +163,33 @@ fn inspect(paths: &WorkspacePaths, location: VaultLocation) -> Report {
             concat!("mcbtodo ", env!("CARGO_PKG_VERSION")),
         ));
         #[cfg(target_os = "linux")]
-        if let (Some(directory), Some(path)) = (cli.parent(), std::env::var_os("PATH")) {
-            for (id, name) in [
-                ("mcb_path", "mcb"),
-                ("mcbtodo_path", "mcbtodo"),
-                ("daemon_path", "mcbtodo-daemon"),
-                ("worker_path", "mcbtodo-worker"),
+        if let (Ok(core), Some(path)) = (fs::metadata(&cli), std::env::var_os("PATH")) {
+            for (id, name, legacy) in [
+                ("mcb_path", "mcb", false),
+                ("mcbtodo_path", "mcbtodo", false),
+                ("daemon_path", "mcbtodo-daemon", true),
+                ("worker_path", "mcbtodo-worker", true),
             ] {
                 let first = std::env::split_paths(&path)
                     .map(|dir| dir.join(name))
-                    .find(|p| fs::metadata(p).is_ok_and(|m| m.is_file() && m.mode() & 0o111 != 0));
-                if let Some(exe) = first.and_then(|p| p.canonicalize().ok())
-                    && exe.parent() != Some(directory)
-                {
-                    checks.push(Check::new(id, Status::Warning, &exe,
-                        format!("PATH resolves {name} outside the CLI directory. Check `type -a {name}` before switching installations.")));
-                }
+                    .filter_map(|p| fs::metadata(&p).ok().map(|metadata| (p, metadata)))
+                    .find(|(_, m)| m.is_file() && m.mode() & 0o111 != 0);
+                let Some((exe, meta)) = first else { continue };
+                let reason = if legacy {
+                    format!(
+                        "Found legacy executable {name}. The current mcbtodo runs all core roles."
+                    )
+                } else if (meta.dev(), meta.ino()) != (core.dev(), core.ino()) {
+                    format!("PATH resolves {name} to a different executable.")
+                } else {
+                    continue;
+                };
+                checks.push(Check::new(
+                    id,
+                    Status::Warning,
+                    &exe,
+                    format!("{reason} Check `type -a {name}` before switching installations."),
+                ));
             }
         }
     }
@@ -187,7 +198,7 @@ fn inspect(paths: &WorkspacePaths, location: VaultLocation) -> Report {
     let hold = paths.automation_hold_path();
     if !matches!(fs::symlink_metadata(&hold), Err(e) if e.kind() == io::ErrorKind::NotFound) {
         checks.push(Check::new("automation", Status::Warning, &hold,
-            "Automation paused after restore. Review pending work and permissions, then stop the daemon and run mcb resume-automation --confirm."));
+            "Automation paused after restore. Review pending work and permissions, then stop the daemon and run mcbtodo resume-automation --confirm."));
     }
     let agents = agent_discovery::Discovery::inspect(paths);
     #[cfg(target_os = "linux")]
@@ -367,7 +378,7 @@ fn inspect_config(paths: &WorkspacePaths, allow_missing: bool) -> (Check, Option
         Ok(None) => (
             check(
                 Status::Error,
-                "Config is missing. Create a new SQLite workspace with `mcb workspace init NAME` or initialize Markdown settings with `mcb init`.".into(),
+                "Config is missing. Create a new SQLite workspace with `mcbtodo workspace init NAME` or initialize Markdown settings with `mcbtodo init`.".into(),
             ),
             None,
         ),
@@ -384,12 +395,12 @@ fn inspect_workspace(root: &Path) -> Check {
     let inspect = || -> Result<String> {
         ensure!(
             !root.join(BACKUP_MANIFEST).try_exists()?,
-            "Backup archive. Verify with `mcb backup --verify PATH` before restoring to a new root."
+            "Backup archive. Verify with `mcbtodo backup --verify PATH` before restoring to a new root."
         );
         let id = match workspace_id(root) {
             Ok(id) => id,
             Err(_) if requires_upgrade(root)? => anyhow::bail!(
-                "Earlier SQLite format. Stop the old service and run `mcb upgrade SOURCE NEW_ROOT`."
+                "Earlier SQLite format. Stop the old service and run `mcbtodo upgrade SOURCE NEW_ROOT`."
             ),
             Err(error) => return Err(error),
         };
@@ -482,26 +493,41 @@ fn inspect_service(paths: &WorkspacePaths) -> Check {
         .unwrap_or_else(|| paths.home_dir().join(".config"))
         .join("systemd/user/mcbtodo-daemon.service");
     let system = Path::new("/usr/lib/systemd/user/mcbtodo-daemon.service");
-    let inspect = "Check the effective executable with `systemctl --user show mcbtodo-daemon.service -p FragmentPath -p ExecStart`.";
-    match fs::symlink_metadata(&user) {
-        Ok(_) if system.exists() => Check::new(
-            "systemd_unit",
-            Status::Warning,
-            &user,
-            format!("User unit takes precedence over the packaged unit. {inspect}"),
-        ),
-        Ok(_) => Check::new("systemd_unit", Status::Ok, &user, inspect),
+    inspect_unit(&user, system, std::env::current_exe().ok().as_deref())
+}
+
+#[cfg(target_os = "linux")]
+fn inspect_unit(user: &Path, system: &Path, core: Option<&Path>) -> Check {
+    let inspect = "Check the effective command with `systemctl --user show mcbtodo-daemon.service -p FragmentPath -p DropInPaths -p ExecStart`.";
+    let unit = match fs::symlink_metadata(user) {
+        Ok(_) => user,
         Err(e) if e.kind() != io::ErrorKind::NotFound => {
-            Check::new("systemd_unit", Status::Warning, &user, e.to_string())
+            return Check::new("systemd_unit", Status::Warning, user, e.to_string());
         }
-        Err(_) if system.is_file() => Check::new("systemd_unit", Status::Ok, system, inspect),
-        Err(_) => Check::new(
-            "systemd_unit",
-            Status::Skipped,
-            &user,
-            "No standard unit found. Run `mcbtodo-daemon` directly or use `mcbtodo-daemon install-service`.",
-        ),
+        Err(_) if system.is_file() => system,
+        Err(_) => {
+            return Check::new(
+                "systemd_unit",
+                Status::Skipped,
+                user,
+                "No standard unit found. Run `mcbtodo serve` directly or use `mcbtodo service install`.",
+            );
+        }
+    };
+    let mut warnings = Vec::new();
+    if unit == user && system.exists() {
+        warnings.push("User unit takes precedence over the packaged unit.");
     }
+    if !core.is_some_and(|exe| mcbtodo_daemon::matches_unit(unit, exe)) {
+        warnings.push("Unit differs from the standard `mcbtodo serve` unit for this installation.");
+    }
+    let status = if warnings.is_empty() {
+        Status::Ok
+    } else {
+        Status::Warning
+    };
+    warnings.push(inspect);
+    Check::new("systemd_unit", status, unit, warnings.join(" "))
 }
 
 #[cfg(target_os = "linux")]
@@ -516,7 +542,7 @@ fn inspect_workspace_listener(paths: &WorkspacePaths, root: &Path, mut check: Ch
         match running_workspace(paths, root) {
             Some((exe, true)) => {
                 check.message = format!(
-                    "{} holds this workspace (passive check). Use `mcb workspace status` to test the connection.",
+                    "{} holds this workspace (passive check). Use `mcbtodo workspace status` to test the connection.",
                     exe.display()
                 )
             }
@@ -529,7 +555,7 @@ fn inspect_workspace_listener(paths: &WorkspacePaths, root: &Path, mut check: Ch
             }
             None => {
                 check.status = Status::Warning;
-                check.message = "Listener found, workspace ownership not verified. Check `mcb workspace status`.".into();
+                check.message = "Listener found, workspace ownership not verified. Check `mcbtodo workspace status`.".into();
             }
         }
     }
@@ -731,4 +757,31 @@ fn inspect_executable(id: &'static str, path: &Path) -> Check {
         ),
     };
     Check::new(id, status, path, message)
+}
+
+#[cfg(all(test, target_os = "linux"))]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn stale_or_masked_user_units_warn_without_exposing_custom_arguments() -> Result<()> {
+        let tmp = tempfile::tempdir()?;
+        let user = tmp.path().join("user");
+        let system = tmp.path().join("system");
+        let inspect = || inspect_unit(&user, &system, Some(Path::new("/usr/bin/mcbtodo")));
+        assert_eq!(inspect().status, Status::Skipped);
+        fs::write(&user, "ExecStart=/usr/bin/mcbtodo --token secret\n")?;
+        let check = inspect();
+        assert_eq!(check.status, Status::Warning);
+        assert!(check.message.contains("mcbtodo serve"));
+        assert!(!check.message.contains("secret"));
+        fs::remove_file(&user)?;
+        std::os::unix::fs::symlink("/dev/null", &user)?;
+        fs::write(&system, "ExecStart=/usr/bin/mcbtodo serve\n")?;
+        let check = inspect();
+        assert_eq!(check.status, Status::Warning);
+        assert!(check.message.contains("precedence"));
+        assert_eq!(fs::read_link(user)?, Path::new("/dev/null"));
+        Ok(())
+    }
 }

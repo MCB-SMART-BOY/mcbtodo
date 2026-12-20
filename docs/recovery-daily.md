@@ -8,7 +8,7 @@
 
 | 现象 | 下一步 |
 | --- | --- |
-| 窗口或命令没响应 | 确认是原账户、原 Vault 和同一版本的 `mcbtodo-daemon`。服务离线时重新启动，留意启动报错 |
+| 窗口或命令没响应 | 确认是原账户、原 Vault 和同一版本的 `mcbtodo serve`。服务离线时重新启动，留意启动报错 |
 | 新建或转入收件箱笔记后中断 | 查 `mcb inbox` 和 `mcb show 标题`。对照来源 UUID、正文和已有工作，再决定要不要[补齐关联](daily-loop.md#编辑的承诺和边界) |
 | 移动、完成或撤回后没收到结果 | 用 `mcb show 工作UUID` 查状态和时段，`mcb today --date YYYY-MM-DD` 查日程。批量完成还要[核对事件](done-batch.md#持久化与恢复) |
 | 计划提交或撤回时断开 | `mcb plan list` 找编号，`mcb plan show 计划UUID` 核对状态、已选行及差异，再看工作台。见[共享计划](day-plans.md#中断与边界) |
@@ -153,8 +153,8 @@ MCB_RECOVERY_SIZES=128,1024,10000 MCB_RECOVERY_ROUNDS=6 taskset -c 15-19 cargo x
 MCB_RECOVERY_SIZES=100000 MCB_RECOVERY_ROUNDS=2 taskset -c 15-19 cargo xtask bench recovery
 taskset -c 16,17 cargo xtask bench daily
 taskset -c 16,17 cargo xtask bench fan-in
-cargo build --release --locked -p mcbtodo-daemon --bin mcbtodo-daemon --example daily_queries -p mcbtodo --bin mcb
-taskset -c 15-19 target/release/examples/daily_queries target/release/mcbtodo-daemon target/release/mcb 128,1024,10000 16
+cargo build --release --locked -p mcbtodo --bin mcbtodo -p mcbtodo-daemon --example daily_queries
+taskset -c 15-19 target/release/examples/daily_queries target/release/mcbtodo 128,1024,10000 16
 ```
 
 </details>

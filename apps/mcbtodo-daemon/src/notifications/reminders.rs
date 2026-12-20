@@ -109,7 +109,7 @@ impl ReminderPoller {
                             Err(error) => {
                                 let message = format!("{error:#}");
                                 if self.last_scan_error.as_ref() != Some(&message) {
-                                    eprintln!("mcbtodo-daemon: reading reminders: {message}");
+                                    eprintln!("mcbtodo serve: reading reminders: {message}");
                                     self.last_scan_error = Some(message);
                                 }
                             }

@@ -5,7 +5,7 @@ StartLimitBurst=5
 
 [Service]
 Type=exec
-ExecStart=/usr/bin/mcbtodo-daemon
+ExecStart=/usr/bin/mcbtodo serve
 Restart=on-failure
 RestartPreventExitStatus=78
 RestartSec=3s

@@ -12,7 +12,7 @@
 | [0.4.1](release-0.4.md) 的单根 SQLite | 产品主线。从[首次启动](gui-daily.md)到项目日期、新建依赖图草稿、授权与查询、撤回和[离线换机](migration.md)。0.3.1 的 SQLite 库经[一次性转换](migration.md#升级旧-sqlite-工作区)切换到新目录。旧库保留原件和原程序 |
 | Markdown 库与事件库 | 计时、提醒、原有视图、工作流、报表和外部编辑的实现与对照样本。两套入口独立启动，不会共同提交。不能把两个库各跑通一半当成一次端到端成功 |
 
-核对入口为 [CLI 分流](../apps/mcbtodo/src/lib.rs)、[Daemon 分流](../apps/mcbtodo-daemon/src/main.rs)和[单根请求](../crates/domain/src/workspace/service.rs)。每条验收都要标清根、主体、操作、可观察结果及失败后的状态。模拟器通过只证明模拟器覆盖的语义。
+核对入口为 [CLI 分流](../apps/mcbtodo/src/lib.rs)、[Daemon 分流](../apps/mcbtodo-daemon/src/lib.rs)和[单根请求](../crates/domain/src/workspace/service.rs)。每条验收都要标清根、主体、操作、可观察结果及失败后的状态。模拟器通过只证明模拟器覆盖的语义。
 
 ## 一份工作怎样流转
 

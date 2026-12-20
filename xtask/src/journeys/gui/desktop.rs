@@ -8,8 +8,7 @@ pub(super) fn run(scratch: &Path, bin_dir: &Path, gui: &Path) -> Result<()> {
     fs::create_dir(&bin)?;
     for (name, source) in [
         ("mcbtodo-gui", gui.to_owned()),
-        ("mcbtodo-daemon", bin_dir.join("mcbtodo-daemon")),
-        ("mcb", bin_dir.join("mcb")),
+        ("mcbtodo", bin_dir.join("mcbtodo")),
     ] {
         let source = source.canonicalize()?;
         let target = bin.join(name);

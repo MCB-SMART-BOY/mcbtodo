@@ -12,7 +12,7 @@ cargo run --locked -- workflow simulate target/examples/workflow/graph.yaml --fi
 
 编译器检查图结构、输入输出类型和权限声明。发布摘要固定图文件、脚本和声明的可执行文件字节。`cargo xtask workflow-example` 构建本机静态 ELF，供示例中的 Nushell 脚本检查 Rust 页表模型。
 
-启动 `mcbtodo-daemon` 后可运行发布版本。实际运行失败分支前，在生成的图中将 `followup` 的 `project_id` 改为默认 Vault 中用于接收后续任务的项目 UUID。完整的隔离验证见[工作流示例](../examples/workflow/README.md)。
+启动 `mcbtodo serve` 后可运行发布版本。实际运行失败分支前，在生成的图中将 `followup` 的 `project_id` 改为默认 Vault 中用于接收后续任务的项目 UUID。完整的隔离验证见[工作流示例](../examples/workflow/README.md)。
 
 ## 选择动作版本
 
@@ -79,7 +79,7 @@ Daemon 默认使用一个 Worker 槽。在 TUI 设置的 Daemon 分组中可以�
 1 到 4 个槽，重启 Daemon 后生效。启动参数 `--worker-slots` 优先于保存的设置。
 
 ```sh
-mcbtodo-daemon --worker-slots 2
+mcbtodo serve --worker-slots 2
 ```
 
 槽位已占满时，后续 Script 和 Agent 工作保持 `pending`，不会提前领取 Attempt
@@ -93,7 +93,7 @@ mcbtodo-daemon --worker-slots 2
 
 工作流快照、Inbox 分流和图变更各有独立的版本检查。接入细节见 [Agent 适配器](agent-adapter.md)。
 
-将 `mcb mcp serve` 配置为本机 stdio 服务。支持 `2026-07-28` 的逐请求元数据，以及 `2025-11-25`、`2025-06-18` 的初始化握手。默认可读取、预览与提交提案。仅在受信任的 Linux 默认工作区连接上按需加 `--allow-daily-writes`，这会开放无需逐项审批的直接日常写入。见[配置与边界](mcp-daily.md)。
+将 `mcbtodo mcp serve` 配置为本机 stdio 服务。支持 `2026-07-28` 的逐请求元数据，以及 `2025-11-25`、`2025-06-18` 的初始化握手。默认可读取、预览与提交提案。仅在受信任的 Linux 默认工作区连接上按需加 `--allow-daily-writes`，这会开放无需逐项审批的直接日常写入。见[配置与边界](mcp-daily.md)。
 
 用 TUI 或 `mcbtodo proposal show <UUID>` 查看提案，CLI 用 `mcbtodo proposal apply <UUID>` 交互批准，或用 `mcbtodo proposal reject <UUID>` 拒绝。
 

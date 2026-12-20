@@ -1,15 +1,24 @@
 # 安装、打包与发行
 
-完整工作台支持 Linux x86_64 和 AArch64。先检查 `command -v mcb`，避免覆盖其他程序。已有安装先看[0.6.0 文件选择和切换条件](../docs/release-0.6.md)。安装后按[首次使用](../README.md#试用单根工作区)启动前台服务，或[设为登录自启](../deploy/systemd/README.md)。
+## 当前开发树
+
+在仓库根目录运行 `cargo build --locked --release -p mcbtodo --bin mcbtodo`，或用 `cargo install --locked --path apps/mcbtodo` 安装。Linux 的 CLI、TUI、MCP、后台服务和按需启动的 Worker 共享同一份 `mcbtodo`。用 `mcbtodo serve` 启动前台服务。对固定路径的用户安装，可用 `mcbtodo service install` 生成 systemd 用户单元。单元名仍为 `mcbtodo-daemon.service`。升级前先停止旧服务，检查并保留自定义单元，核对[用户服务与终端路径](../deploy/systemd/README.md)。
+
+Linux 终端归档和 Nix 配方另提供相对符号链接 `mcb → mcbtodo`。桌面归档、DEB 与 RPM 还包含独立的 `mcbtodo-gui`。系统包的服务启动命令为 `/usr/bin/mcbtodo serve`，Nix 使用该次构建的 store 路径。macOS 和 Windows 的离线包分别只提供 `mcbtodo` 和 `mcbtodo.exe`，不含 Linux 后台服务。
+
+## 已发布的 0.6.0
+
+以下下载、Cargo 安装、AUR 配方和校验值对应已发布的多程序版本。开发树的新布局要等下一次发行生成独立归档和摘要。请勿用旧摘要验证自行编译的文件，或将两套程序解压到同一目录。
+
+完整工作台支持 Linux x86_64 和 AArch64。先检查 `command -v mcb`，避免覆盖其他程序。已有安装先看[0.6.0 文件选择和切换条件](../docs/release-0.6.md)。
 
 | 安装来源 | 谁提供服务单元 | 适用情况 |
 | --- | --- | --- |
 | [AUR 预编译](https://aur.archlinux.org/packages/mcbtodo-bin) 或 [源码](https://aur.archlinux.org/packages/mcbtodo) | Arch 包安装到系统目录 | 从应用菜单打开桌面工作台，也可使用全部终端命令 |
 | [GitHub Release](https://github.com/MCB-SMART-BOY/mcbtodo/releases/tag/v0.6.0) | Linux 归档和系统包自带 | Linux 桌面或终端，macOS 与 Windows 离线终端 |
 | [crates.io](https://crates.io/crates/mcbtodo/0.6.0) | 安装后运行 `mcbtodo-daemon install-service` | 使用最新 stable Rust 和 C 工具链编译 |
-| [Nix 表达式](nix/README.md) | 本仓库的本地构建入口 | 评估配方。NUR 和 nixpkgs 上游状态单独记录 |
 
-## Linux distributions
+### Linux distributions
 
 Linux 桌面可选 DEB、RPM 或 `mcbtodo-desktop-linux-` 归档。请先核对 [CPU 与平台对照](../docs/release-0.6.md)。用本机包管理器安装下载的 DEB 或 RPM，或把桌面归档解压到空目录，再进入解压出的文件夹运行 `./usr/bin/mcbtodo-gui --setup`。下例为仅含终端和服务的归档。
 
@@ -26,7 +35,7 @@ mcb help today
 
 临时目录适合试用。长期使用时，选择固定路径或用系统包安装。归档的服务单元引用 `/usr/bin/mcbtodo-daemon`，直接解到别处时先核对路径。[AUR 构建与校验](aur/README.md) · [Linux 安装回放](../evidence/phase8-linux-install/report.md)
 
-## crates.io
+### crates.io
 
 ```sh
 cargo install --locked mcbtodo@0.6.0 mcbtodo-daemon@0.6.0 mcbtodo-worker@0.6.0
@@ -35,6 +44,8 @@ cargo install --locked mcbtodo@0.6.0 mcbtodo-daemon@0.6.0 mcbtodo-worker@0.6.0
 三个包提供四个程序。`mcb` 和 `mcbtodo` 共用 CLI，Daemon 在同目录查找 Worker。GUI 使用[独立工作区](../docs/gui-daily.md)，从完整标签源码构建。需要桌面时可安装 AUR 包，或下载 GitHub 上含五个程序的 Linux 桌面归档、DEB 或 RPM。
 
 ## Release source
+
+给 `cargo xtask package` 或 `cargo xtask linux-dist` 指定 `--bin-dir` 时，只使用受信任的本机构建目录。打包会在临时 HOME 运行暂存程序的 `serve --help` 和 `service install --help`，避免把版本号相同的旧 CLI 当作独立核心。检查其他架构的 AUR 归档时不会运行其中的程序。
 
 维护者在干净的对应标签上核对[发布准备](../.github/workflows/release-preparation.yml)和 [CI](../.github/workflows/ci.yml)。它们验证源码、包和发行材料。创建公开 Release、上传 crate 与更新 AUR 各自有单独的发布动作。
 
@@ -47,7 +58,7 @@ cargo xtask publish-plan
 
 [发布流程](../.agents/workflows/release.md)要求检查内容、授权和依赖顺序。源码归档要求工作树干净且 HEAD 指向对应版本标签。`publish-plan` 仅打印顺序，允许在开发目录预查。实际上传前核对版本、标签和 registry 状态，取得授权后逐包执行 `cargo publish --locked -p NAME`。结果不明时先核实线上版本，确认依赖已经可解析，再用 `cargo xtask publish-plan --from NAME` 检查剩余顺序。`mcbtodo-xtask` 留在仓库内。
 
-`cargo xtask linux-dist --bin-dir target/release --out-dir dist` 对同次构建的五个原生程序打包，在 Ubuntu 24.04 安装构建和打包依赖的步骤见[发行工作流](../.github/workflows/release-preparation.yml)。在 macOS 和 Windows 上用 `cargo xtask portable-dist --out-dir dist` 构建并验证两项终端程序。归档名和真实二进制的架构必须一致。拿到同一标签的源码和两种架构的桌面归档及各自的摘要后，使用 `cargo xtask aur --pin /path/to/assets` 同步[两份 AUR 配方](aur/README.md)。
+在 Linux 上运行 `cargo xtask release-check --sandbox`，再用 `cargo build --locked --manifest-path desktop/Cargo.toml --release --bin mcbtodo-gui --target-dir target` 将桌面程序构建到同一目录。`cargo xtask linux-dist --bin-dir target/release --out-dir dist` 对核心和桌面程序打包，在 Ubuntu 24.04 安装依赖的步骤见[发行工作流](../.github/workflows/release-preparation.yml)。[Nix 本地检查](nix/README.md)单独验证终端安装。在 macOS 和 Windows 上用 `cargo xtask portable-dist --out-dir dist` 构建并验证离线终端。归档名和真实二进制的架构必须一致。拿到新标签的源码和两种架构的桌面归档及各自的摘要后，使用 `cargo xtask aur --pin /path/to/assets` 生成[两份 AUR 配方](aur/README.md)。
 
 ## 如何看下方记录
 

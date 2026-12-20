@@ -26,7 +26,7 @@ pub(crate) struct Completion {
     /// Confirm the exact SQLite batch shown by --preview.
     #[arg(long, conflicts_with="preview", value_name="SHA256",value_parser=revision)]
     pub(super) confirm: Option<String>,
-    /// Require cursor.digest in SQLite or the Markdown revision from mcb show --json.
+    /// Require cursor.digest in SQLite or the Markdown revision from mcbtodo show --json.
     #[arg(long, value_name = "SHA256", value_parser = revision)]
     pub(super) revision: Option<String>,
     #[command(flatten)]
@@ -67,7 +67,7 @@ pub(super) fn execute(
     }
     if !receipt.projection_updated {
         eprintln!(
-            "warning: {} is complete, but the daemon could not refresh its views. Check mcb show {}.",
+            "warning: {} is complete, but the daemon could not refresh its views. Check mcbtodo show {}.",
             receipt.id, receipt.id
         );
     }
@@ -138,7 +138,7 @@ fn complete_batch(socket: &Path, format: &Format, out: &mut impl Write) -> Resul
     }
     if !batch.projection_updated {
         eprintln!(
-            "warning: batch complete, but the daemon could not refresh its views. Check mcb show --stdin."
+            "warning: batch complete, but the daemon could not refresh its views. Check mcbtodo show --stdin."
         );
     }
     render(

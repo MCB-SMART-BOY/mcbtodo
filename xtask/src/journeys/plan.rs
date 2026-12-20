@@ -72,13 +72,13 @@ pub(super) fn draft(ws: &Workspace, [a, b, c]: [&str; 3], codex: Option<&Path>) 
 
 fn denied(ws: &Workspace, action: &str, id: &str, proof: &str) -> Result<()> {
     let result = ws
-        .command("mcb")
+        .command("mcbtodo")
         .args(["plan", action, id, "--proof", proof])
         .output()?;
     ensure!(
         result.status.code() == Some(4)
             && result.stdout.is_empty()
-            && String::from_utf8_lossy(&result.stderr).contains(&format!("mcb plan show {id}")),
+            && String::from_utf8_lossy(&result.stderr).contains(&format!("mcbtodo plan show {id}")),
         "expected stale {action} and recovery hint"
     );
     Ok(())
@@ -88,7 +88,7 @@ fn race(ws: &Workspace, id: &str, proof: &str) -> Result<()> {
     let mut clients = Vec::new();
     for only in ["1,2", "2,3"] {
         clients.push(Daemon(
-            ws.command("mcb")
+            ws.command("mcbtodo")
                 .args(["plan", "revise", id, "--proof", proof, "--only", only])
                 .stdout(Stdio::null())
                 .stderr(Stdio::null())
@@ -157,7 +157,7 @@ fn concurrent_edits(ws: &Workspace, a: &str, b: &str, file: &Path, original: &Va
     let agenda = ws.cli(&["workbench", "--date", DATE])?;
     ensure!(
         agenda.contains(&format!("due {DATE}"))
-            && agenda.contains("mcb plan list")
+            && agenda.contains("mcbtodo plan list")
             && ws.show(b)?["item"]["deadline"]["value"] == DATE,
         "workbench deadline or plan missing"
     );
@@ -219,7 +219,8 @@ fn large_board(ws: &Workspace, file: &Path, b: &str) -> Result<()> {
 pub(super) fn verify(ws: &Workspace, codex: Option<&Path>) -> Result<()> {
     let mut daemon = ws.start()?;
     ensure!(
-        ws.cli(&["workbench", "--date", DATE])?.contains("mcb add"),
+        ws.cli(&["workbench", "--date", DATE])?
+            .contains("mcbtodo add"),
         "missing empty-state hint"
     );
     let a = ws.cli(&["add", "整理评审结论", "--ids"])?;
@@ -314,7 +315,7 @@ pub(super) fn verify(ws: &Workspace, codex: Option<&Path>) -> Result<()> {
         preview.contains("Time block")
             && preview.contains("Deadline")
             && preview.contains(&format!(
-                "mcb plan apply {id} --proof {}",
+                "mcbtodo plan apply {id} --proof {}",
                 text(&quick["proof"])?
             ))
             && snapshot()? == before,

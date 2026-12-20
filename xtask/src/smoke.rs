@@ -58,8 +58,8 @@ use planning::*;
 use proposals::*;
 use sandbox::*;
 pub(crate) use work_items::{DEEP_WORK_ITEM, exercise_work_item_capture, work_item_rows};
-pub(crate) use worker_checks::worker_fixture;
 use worker_checks::*;
+pub(crate) use worker_checks::{ensure_fixture_home, worker_fixture};
 
 const GRAPH: &str = r##"
 schema: mcbtodo.workflow/v1
@@ -144,7 +144,7 @@ pub(crate) fn run(root: &Path, bin_dir: &Path, sandbox: bool) -> Result<()> {
     drive_default_tui(
         first_run,
         &[
-            ("Start mcbtodo-daemon", " t"),
+            ("Start mcbtodo serve", " t"),
             ("i status", "i"),
             ("Timer failed", "q"),
         ],
@@ -165,7 +165,7 @@ pub(crate) fn run(root: &Path, bin_dir: &Path, sandbox: bool) -> Result<()> {
             .success(),
         "the malformed document must fail local Vault validation"
     );
-    drive_default_tui(smoke.command("mcbtodo"), &[("Start mcbtodo-daemon", "q")])?;
+    drive_default_tui(smoke.command("mcbtodo"), &[("Start mcbtodo serve", "q")])?;
     fs::remove_dir_all(invalid_project)?;
     fs::remove_dir(projects)?;
     let settings_home = temp.path().join("settings-home");
@@ -221,9 +221,9 @@ pub(crate) fn run(root: &Path, bin_dir: &Path, sandbox: bool) -> Result<()> {
     fs::remove_dir_all(rust_os.join("units"))
         .with_context(|| format!("resetting units in {}", rust_os.display()))?;
     smoke.cli(&["validate"])?;
-    exercise_packaged_supervisor_rejects_malformed_worker(temp.path(), bin_dir, root)
+    exercise_supervisor_rejects_malformed_worker(temp.path(), bin_dir, root)
         .context("rejecting a malformed worker readiness frame")?;
-    exercise_packaged_supervisor_rejects_malformed_result(temp.path(), bin_dir, root)
+    exercise_supervisor_rejects_malformed_result(temp.path(), bin_dir, root)
         .context("rejecting a malformed worker result")?;
     let (applied_proposal, mcp_workflow_revision) = exercise_planning(&smoke, &rust_os)
         .with_context(|| format!("planning in {}", rust_os.display()))?;
@@ -980,7 +980,7 @@ impl Smoke<'_> {
         fs::write(&source, document("Watch repaired project"))?;
         wait("Watch repaired project")?;
         daemon.stop()?;
-        wait("Start mcbtodo-daemon")?;
+        wait("Start mcbtodo serve")?;
         fs::write(&source, document("Watch project after restart"))?;
         *daemon = self.start_daemon()?;
         wait("Watch project after restart")?;
@@ -1053,20 +1053,20 @@ impl Smoke<'_> {
     }
 
     fn start_daemon(&self) -> Result<Daemon> {
-        self.start_daemon_command(&mut self.command("mcbtodo-daemon"))
+        self.start_daemon_command(self.command("mcbtodo").arg("serve"))
     }
 
     fn start_daemon_command(&self, command: &mut Command) -> Result<Daemon> {
-        let mut daemon = Daemon(command.spawn().context("starting mcbtodo-daemon")?);
+        let mut daemon = Daemon(command.spawn().context("starting mcbtodo serve")?);
         poll("daemon socket", || {
             if let Some(status) = daemon.0.try_wait()? {
-                bail!("mcbtodo-daemon quit with {status}");
+                bail!("mcbtodo serve quit with {status}");
             }
             if self.cli(&["timer", "status"]).is_err() {
                 return Ok(false);
             }
             if let Some(status) = daemon.0.try_wait()? {
-                bail!("mcbtodo-daemon exited during its readiness handshake with {status}");
+                bail!("mcbtodo serve exited during its readiness handshake with {status}");
             }
             Ok(true)
         })?;

@@ -4,6 +4,8 @@
 
 [文档目录](docs/README.md) · [安装与升级](distro/README.md) · [日常操作](docs/daily-loop.md) · [数据恢复](docs/recovery-daily.md) · [设计书](docs/design.md)
 
+从当前源码构建时，使用 `mcbtodo` 运行命令，用 `mcbtodo serve` 启动后台服务。下方 0.6.0 示例对应已发布版本。见[开发树构建步骤](#从开发树构建)和[单文件运行与验证](docs/single-binary.md)。
+
 ## 试用单根工作区
 
 0.6.0 的 Linux CLI、TUI、GUI 和 MCP 共用一个 SQLite 工作区。可以在工作台安排一天，从根或任一子范围进入独立会话，还可以跨客户端拟定、调整、部分采纳和撤回计划。用 `cargo xtask smoke resident` 运行隔离的两日演练，或跟着[建库示例](examples/README.md)亲自试用。首次创建空的默认库用 `mcb workspace init 我的工作`。在该账户下启动同一次构建的 `mcbtodo-daemon`，之后 `mcb today`、`mcb next` 和 `mcb calendar` 就会共享同一份状态。
@@ -14,6 +16,18 @@
 
 
 <a id="开始使用"></a>
+
+## 从开发树构建
+
+当前源码的终端、后台服务和 Workflow Worker 共用一个可执行文件。桌面仍独立构建。下方 0.6.0 发布件使用旧的多程序布局，请勿混装。新源码用以下命令在 Linux 构建和启动。
+
+```sh
+cargo build --locked -p mcbtodo
+target/debug/mcbtodo --help
+target/debug/mcbtodo serve
+```
+
+首次建库见[独立 HOME 演练](examples/README.md)。Cargo 只生成 `mcbtodo`，Linux 发行包另提供短名链接 `mcb`。开发时将手册里的 `mcb` 换成 `mcbtodo`。使用 systemd 时按[服务迁移说明](deploy/systemd/README.md)核对启动路径。服务自己启动工作进程。详见[入口与进程边界](docs/architecture.md#一个核心程序多个进程)。
 
 ## 安装 0.6.0
 

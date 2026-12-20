@@ -700,7 +700,7 @@ Daemon 仅在持久化领取成功后启动 Worker。每个领取产生单调递
 
 Worker 仅通过受限本机 IPC 接收信封并返回一个有界的类型化结果。它必须先发送 `Ready`；Daemon 将该尝试身份和 epoch 持久化后才回 `Start`，Worker 在收到 `Start` 前不得启动任何可能产生副作用的操作。结果必须原样绑定并回显尝试 ID、run/revision/node/epoch 和预期步骤数；Daemon 在同一个结果事务中再次验证这些字段及当前运行代次，并原子提交步骤轨迹、产物引用和运行状态。缺字段、超限、revision 不符、epoch 过期或运行已取消的结果均拒绝，不能写轨迹、产物或触发下游节点。Worker 不直接写 `workflow.sqlite3`，也不能自行推进队列。需要修改 Vault 的内建 Action 由 Daemon 在重新验证 revision 后执行；脚本和 Agent 的外部副作用则由 Worker 管理的受限执行器承担。
 
-协议在 `mcbtodo-protocol::worker` 中定义为版本化有界 JSON 帧、attempt 身份、Prepare/Ready/Start/Cancel 消息，以及身份绑定的脚本/Agent 结果。Daemon 生产路径已从发布的 revision 读取脚本/可执行文件字节，创建并监督 `mcbtodo-worker` 子进程；收到匹配的 Ready 后先持久化 Started，再发送 Start。结果在进程成功退出后由 Daemon 校验并提交，启动前失败会原子失败运行并使 attempt 失效。Linux 进程组终止 helper 有真实父子进程覆盖，并且非 `ESRCH` 的进程组终止错误会向上传递。Daemon 将自身 PID 传给 Worker；Worker 在协议处理和执行前通过 `mcbtodo-platform` 安装父进程死亡信号，并复核父 PID，以覆盖信号安装前 Daemon 已退出的竞态。Linux 端到端回归测试通过生产 Daemon 取消正在运行的 sandbox 脚本，验证运行进入 `outcome_unknown`、不提交新步骤、Worker 被回收且已观察到的后代不再运行；sandbox smoke 在副作用出现后强制终止 Daemon，验证采样到的 Worker 后代退出、重启后运行进入 `outcome_unknown` 且不重放。另有畸形 readiness 帧的生产进程监督测试，以及错身份 Result 回归测试：fixture 子进程将合法编码的错身份帧写入 stdout pipe，再由生产 `read_worker_messages` 解码并交给 Started 后的 `poll_worker` 路径，验证失败关闭、进程回收和 no-replay。fixture 并非打包 Worker 二进制。Linux 发行归档 smoke 已从解压目录启动 Daemon，并验证归档内 Worker 执行 `exit 23` 脚本后，将单个失败步骤和包含退出状态的 trace 原因持久化；这不覆盖打包 Worker 的畸形协议帧或多故障组合。进程退出不能撤销已发生的外部副作用，也不能证明外部 Agent 服务的状态。M5 仍需完成打包归档上的协议故障组合与外部副作用结果核对；结果提交失败另有事务回滚和重启不重放测试。不得将 Daemon RunStore 内的 epoch 校验描述为独立租约服务或分布式 fencing。
+协议在 `mcbtodo-protocol::worker` 中定义为版本化有界 JSON 帧、attempt 身份、Prepare/Ready/Start/Cancel 消息，以及身份绑定的脚本/Agent 结果。Daemon 生产路径已从发布的 revision 读取脚本/可执行文件字节，创建并监督同一核心的 Worker 子进程；收到匹配的 Ready 后先持久化 Started，再发送 Start。结果在进程成功退出后由 Daemon 校验并提交，启动前失败会原子失败运行并使 attempt 失效。Linux 进程组终止 helper 有真实父子进程覆盖，并且非 `ESRCH` 的进程组终止错误会向上传递。Daemon 将自身 PID 传给 Worker；Worker 在协议处理和执行前通过 `mcbtodo-platform` 安装父进程死亡信号，并复核父 PID，以覆盖信号安装前 Daemon 已退出的竞态。Linux 端到端回归测试通过生产 Daemon 取消正在运行的 sandbox 脚本，验证运行进入 `outcome_unknown`、不提交新步骤、Worker 被回收且已观察到的后代不再运行；sandbox smoke 在副作用出现后强制终止 Daemon，验证采样到的 Worker 后代退出、重启后运行进入 `outcome_unknown` 且不重放。另有畸形 readiness 帧的生产进程监督测试，以及错身份 Result 回归测试：fixture 子进程将合法编码的错身份帧写入 stdout pipe，再由生产 `read_worker_messages` 解码并交给 Started 后的 `poll_worker` 路径，验证失败关闭、进程回收和 no-replay。fixture 并非打包 Worker 二进制。Linux 发行归档 smoke 已从解压目录启动 Daemon，并验证归档内 Worker 执行 `exit 23` 脚本后，将单个失败步骤和包含退出状态的 trace 原因持久化；这不覆盖打包 Worker 的畸形协议帧或多故障组合。进程退出不能撤销已发生的外部副作用，也不能证明外部 Agent 服务的状态。M5 仍需完成打包归档上的协议故障组合与外部副作用结果核对；结果提交失败另有事务回滚和重启不重放测试。不得将 Daemon RunStore 内的 epoch 校验描述为独立租约服务或分布式 fencing。
 
 取消时 Daemon 先持久化取消状态，再向该尝试发送取消请求；超时后终止 Worker 及其整个进程组，并等待回收。只有确认进程树停止后才可清除当前尝试。已开始执行但没有可验证结果、Daemon 与 Worker 通信中断、Worker 异常退出，或结果事务未提交时，一律转入 `outcome_unknown`；不自动重放该节点，也不调度依赖节点。Worker 仅在已持久化领取且可证明尚未开始副作用时退出，才可按明确状态安全释放领取。
 
@@ -810,7 +810,7 @@ Linux 优先研究 Bubblewrap + namespace + cgroup/进程限制；不能假定 B
 
 `Trigger Calculator -> Durable Queue (SQLite) -> Daemon Coordinator -> Supervised Local Worker -> Restricted Child Process -> Persist Result -> Activate Successors`
 
-当前生产实现由 Daemon 协调器启动独立 `mcbtodo-worker` 子进程，再由 Worker 启动受限执行子进程；其进程接线已存在，但故障注入、进程树回收和归档验收尚不完整。
+当前生产实现由 Daemon 协调器启动独立 Worker 子进程，再由 Worker 启动受限执行子进程；其进程接线已存在，但故障注入、进程树回收和归档验收尚不完整。
 
 首发拓扑及 Worker 信封、fencing、取消与恢复契约见[第 11.3 节](#113-首发-worker-协议与故障边界)。受限脚本子进程仍运行在 Worker 管理之下，不能将它本身描述为 Worker。分布式 Worker 集群、远程 Worker 和跨设备执行是未来可选项，不属于首发验收范围。
 
@@ -883,7 +883,7 @@ Markdown、外部网页、GitHub Issue、测试日志、AI 输出均可包含不
 
 ### 15.1 进程划分
 
-- `mcbtodo-daemon`：常驻 Daemon，持有业务协调、文件监听、运行时 DB、计时与调度。
+- `mcbtodo serve`：常驻 Daemon，持有业务协调、文件监听、运行时 DB、计时与调度。
 - `mcbtodo`：按需运行的 TUI/CLI，可有 `mcbtodo mcp` 子命令作为独立 stdio MCP Adapter。
 
 执行边界：首发 Daemon 是队列、调度、审批和运行状态的唯一权威；Daemon 在自身事件循环中运行会写 Vault 的内建 Action，并为脚本/Agent 尝试启动独立 Worker，由 Worker 以受限子进程/沙箱执行脚本。Worker 不拥有业务状态，也不能绕过 Daemon 的授权和审计边界。不同进程本身不等于沙箱。
@@ -902,7 +902,7 @@ Markdown、外部网页、GitHub Issue、测试日志、AI 输出均可包含不
 
 ### 15.3 systemd
 
-Daemon 以用户身份运行，通过服务日志提供诊断信息。发行归档和 `mcbtodo-daemon install-service` 共用一份 [systemd 用户服务模板](../apps/mcbtodo-daemon/assets/mcbtodo-daemon.service)。Cargo 安装后，`install-service` 将当前可执行文件的路径写入用户单元，保留已有用户单元。服务由用户通过 systemd 启用。[部署指南](../deploy/systemd/README.md)
+Daemon 以用户身份运行，通过服务日志提供诊断信息。发行归档和 `mcbtodo service install` 共用一份 [systemd 用户服务模板](../apps/mcbtodo-daemon/assets/mcbtodo-daemon.service)。Cargo 安装后，`service install` 将当前可执行文件的路径写入用户单元，保留已有用户单元。服务由用户通过 systemd 启用。[部署指南](../deploy/systemd/README.md)
 
 ### 15.4 CLI 示例
 
@@ -927,8 +927,8 @@ mcbtodo workflow simulate examples/workflow/graph.yaml --fixture examples/workfl
 ```text
 apps/
 ├── mcbtodo/                 # mcbtodo：CLI、TUI 启动入口、MCP、提案、备份/诊断
-├── mcbtodo-daemon/          # mcbtodo-daemon：IPC 服务、计时、调度和执行协调
-└── mcbtodo-worker/          # mcbtodo-worker：执行已授权的单个节点 Attempt
+├── mcbtodo-daemon/          # 服务库，IPC 服务、计时、调度和执行协调
+└── mcbtodo-worker/          # 执行库，执行已授权的单个节点 Attempt
 
 crates/
 ├── agent-codex/           # Codex app-server adapter

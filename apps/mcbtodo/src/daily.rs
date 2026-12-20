@@ -30,7 +30,7 @@ pub(super) enum Action {
     Edit(edit::Command),
     /// See pending work, ready work and the timeline together.
     #[command(
-        after_help = "A ready item may also need attention. --ids lists each work UUID once across all three sections. Use mcb plan draft to review a group of edits. SQLite business requests also support --prepare."
+        after_help = "A ready item may also need attention. --ids lists each work UUID once across all three sections. Use mcbtodo plan draft to review a group of edits. SQLite business requests also support --prepare."
     )]
     Workbench {
         /// Workspace date. Defaults to today.
@@ -41,7 +41,7 @@ pub(super) enum Action {
     },
     /// Review a shared draft, apply selected changes or undo a decision.
     #[command(
-        after_help = "Start with mcb plan draft --help or mcb plan list. Use mcb plan show ID to inspect the differences and copy the proof for the next action."
+        after_help = "Start with mcbtodo plan draft --help or mcbtodo plan list. Use mcbtodo plan show ID to inspect the differences and copy the proof for the next action."
     )]
     Plan {
         #[command(subcommand)]
@@ -51,7 +51,7 @@ pub(super) enum Action {
     },
     /// List today's calendar in the selected workspace timezone.
     #[command(
-        after_help = "Example: mcb today --date 2026-11-20 --json\n--ids lists each calendar source only once."
+        after_help = "Example: mcbtodo today --date 2026-11-20 --json\n--ids lists each calendar source only once."
     )]
     Today {
         /// Choose a local day. Repeat that date when continuing with --offset.
@@ -69,12 +69,12 @@ pub(super) enum Action {
     },
     /// List unfinished work ready to start or continue.
     #[command(
-        after_help = "Example: mcb next --ids\nWaiting for review, completed and cancelled work is excluded."
+        after_help = "Example: mcbtodo next --ids\nWaiting for review, completed and cancelled work is excluded."
     )]
     Next(Output),
     /// Show work units, their schedules and direct relationships.
     #[command(
-        after_help = "Examples: mcb show \"Review notes\"\n          mcb next --ids | mcb show --stdin --summary --json\nUse the UUID if the title is ambiguous. --ids returns the selected UUIDs.\nSQLite --limit counts work items. Markdown pages count blocks, prerequisites and dependents per target."
+        after_help = "Examples: mcbtodo show \"Review notes\"\n          mcbtodo next --ids | mcbtodo show --stdin --summary --json\nUse the UUID if the title is ambiguous. --ids returns the selected UUIDs.\nSQLite --limit counts work items. Markdown pages count blocks, prerequisites and dependents per target."
     )]
     Show {
         /// Skip relationship details. In SQLite, return the cursor and selected work items.
@@ -85,12 +85,12 @@ pub(super) enum Action {
     },
     /// Explain readiness and list unmet direct prerequisites.
     #[command(
-        after_help = "Examples: mcb why \"Review notes\"\n          mcb why \"Review notes\" --ids | mcb why --stdin\n--ids lists unmet direct prerequisites in target order. SQLite --limit counts targets. Markdown paging applies per target."
+        after_help = "Examples: mcbtodo why \"Review notes\"\n          mcbtodo why \"Review notes\" --ids | mcbtodo why --stdin\n--ids lists unmet direct prerequisites in target order. SQLite --limit counts targets. Markdown paging applies per target."
     )]
     Why(Target),
     /// Complete one work unit or a batch and list the newly unlocked work.
     #[command(
-        after_help = "Examples: mcb done \"Review notes\" --ids | mcb show --stdin\n          mcb done --stdin --preview --json < ids.txt\n          mcb done --stdin --confirm PROOF < ids.txt\nSQLite batches require confirmation and complete prerequisites first. --ids lists only newly unlocked work outside the batch.\nFor SQLite, --revision is cursor.digest from show --json."
+        after_help = "Examples: mcbtodo done \"Review notes\" --ids | mcbtodo show --stdin\n          mcbtodo done --stdin --preview --json < ids.txt\n          mcbtodo done --stdin --confirm PROOF < ids.txt\nSQLite batches require confirmation and complete prerequisites first. --ids lists only newly unlocked work outside the batch.\nFor SQLite, --revision is cursor.digest from show --json."
     )]
     Done(done::Completion),
 }
@@ -155,7 +155,7 @@ fn revision(value: &str) -> Result<String, &'static str> {
     if value.len() == 64 && value.bytes().all(|b| b.is_ascii_hexdigit()) {
         Ok(value.to_owned())
     } else {
-        Err("expected a SHA-256 digest from mcb show --json or mcb inbox --json")
+        Err("expected a SHA-256 digest from mcbtodo show --json or mcbtodo inbox --json")
     }
 }
 
@@ -166,7 +166,7 @@ impl Failure {
         if code == ErrorCode::InvalidRequest && message.contains("unknown variant `") {
             return Self(
                 6,
-                "unsupported_version: update and restart mcbtodo-daemon to use daily commands."
+                "unsupported_version: update and restart mcbtodo serve to use daily commands."
                     .into(),
             );
         }
@@ -190,7 +190,7 @@ impl Failure {
         Self(
             7,
             format!(
-                "outcome_unknown: {}. Check `mcb show <target>` or `mcb inbox` before retrying.",
+                "outcome_unknown: {}. Check `mcbtodo show <target>` or `mcbtodo inbox` before retrying.",
                 clean(message.trim_end_matches('.'))
             ),
         )
@@ -208,7 +208,7 @@ impl Failure {
         Self(
             6,
             format!(
-                "service_unavailable: {error}. Check that mcbtodo-daemon is running on Linux with Meros support."
+                "service_unavailable: {error}. Check that mcbtodo serve is running on Linux with Meros support."
             ),
         )
     }
@@ -474,14 +474,14 @@ fn fetch(
     let page = match mcbtodo_protocol::request(socket, request).map_err(Failure::transport)? {
         Response::Daily(page) => *page,
         Response::Error { code, message } => return Err(Failure::remote(code, message)),
-        _ => return Err(Failure(6, "unexpected response from mcbtodo-daemon".into())),
+        _ => return Err(Failure(6, "unexpected response from mcbtodo serve".into())),
     };
     if version.is_some_and(|base| base != page.version)
         || !matches_query(query, &page, offset, limit)
     {
         return Err(Failure(
             6,
-            "inconsistent query page from mcbtodo-daemon".into(),
+            "inconsistent query page from mcbtodo serve".into(),
         ));
     }
     Ok(page)
@@ -610,7 +610,7 @@ fn render(out: &mut impl Write, page: &DailyPage) -> io::Result<()> {
         DailyResult::Today { date, items } => {
             writeln!(out, "{date}  {zone}")?;
             if page.total == 0 {
-                writeln!(out, "No calendar entries. Try mcb next.")?;
+                writeln!(out, "No calendar entries. Try mcbtodo next.")?;
             }
             for item in items {
                 writeln!(
@@ -626,7 +626,7 @@ fn render(out: &mut impl Write, page: &DailyPage) -> io::Result<()> {
             if page.total == 0 {
                 writeln!(
                     out,
-                    "Nothing to carry forward. Try mcb today --date {date}."
+                    "Nothing to carry forward. Try mcbtodo today --date {date}."
                 )?;
             }
             for row in items {
@@ -646,7 +646,7 @@ fn render(out: &mut impl Write, page: &DailyPage) -> io::Result<()> {
             if page.total == 0 {
                 writeln!(
                     out,
-                    "No work is ready. Try mcb add \"First step\" or mcb inbox."
+                    "No work is ready. Try mcbtodo add \"First step\" or mcbtodo inbox."
                 )?;
             }
             for item in items {

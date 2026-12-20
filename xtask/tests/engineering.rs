@@ -221,3 +221,22 @@ fn invalid_query_sizes_do_not_attempt_a_build() -> Result<()> {
     }
     Ok(())
 }
+
+#[cfg(target_os = "linux")]
+#[test]
+fn ordinary_xtask_rejects_private_supervisor_roles() -> Result<()> {
+    let home = tempfile::tempdir()?;
+    for role in ["--fixture-daemon", "--internal-worker"] {
+        let out = Command::new(env!("CARGO_BIN_EXE_xtask"))
+            .arg(role)
+            .env_clear()
+            .env("HOME", home.path())
+            .env("MCBTODO_PARENT_PID", std::process::id().to_string())
+            .output()?;
+        ensure!(
+            !out.status.success() && home.path().read_dir()?.next().is_none(),
+            "ordinary xtask entered {role}"
+        );
+    }
+    Ok(())
+}

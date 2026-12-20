@@ -40,7 +40,7 @@ cargo run --locked -- workflow simulate target/examples/workflow/graph.yaml --fi
 ## 十二步验收对照
 
 ```sh
-cargo build --release --locked --workspace --bin mcb --bin mcbtodo --bin mcbtodo-daemon --bin mcbtodo-worker
+cargo build --release --locked -p mcbtodo --bin mcbtodo
 cargo xtask smoke
 cargo xtask smoke --sandbox
 ```

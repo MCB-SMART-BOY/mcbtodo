@@ -94,7 +94,7 @@ fn released_upgrade_preserves_source_and_never_opens_it_for_sqlite_writes() -> R
     let before = physical()?;
     let err = invoke(home, &["head"], b"", Stdio::piped())?;
     assert!(!err.status.success());
-    assert!(String::from_utf8_lossy(&err.stderr).contains("mcb upgrade SOURCE NEW_ROOT"));
+    assert!(String::from_utf8_lossy(&err.stderr).contains("mcbtodo upgrade SOURCE NEW_ROOT"));
     let args = ["upgrade", "data", "new"];
     let refused = |command: &mut Command| -> Result<()> {
         assert!(!command.output()?.status.success());

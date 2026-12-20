@@ -79,7 +79,7 @@ pub(crate) fn daily(bin_dir: &Path) -> Result<()> {
         .args(["--noprofile", "--norc", "-o", "pipefail", "-c",
             r#"printf '%s\n' "$2" "$3" | "$1" show --stdin --summary --ids | "$1" done --stdin --json"#,
             "mcb-pipeline"])
-        .arg(bin_dir.join("mcb")).args([&b, &a])
+        .arg(bin_dir.join("mcbtodo")).args([&b, &a])
         .output()?;
     ensure!(
         piped.status.success(),

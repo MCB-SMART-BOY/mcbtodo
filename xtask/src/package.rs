@@ -89,7 +89,7 @@ fn cargo_output(root: &Path, args: &[&str]) -> Result<Output> {
 }
 
 #[cfg(target_os = "linux")]
-pub(crate) fn stage(root: &Path, bin_dir: &Path, staging: &Path) -> Result<()> {
+fn stage(root: &Path, bin_dir: &Path, staging: &Path) -> Result<()> {
     for dir in [
         "usr",
         "usr/bin",
@@ -105,18 +105,7 @@ pub(crate) fn stage(root: &Path, bin_dir: &Path, staging: &Path) -> Result<()> {
         fs::set_permissions(path, fs::Permissions::from_mode(0o755))?;
     }
     for (source, destination, mode) in [
-        (bin_dir.join("mcb"), "usr/bin/mcb", 0o755),
         (bin_dir.join("mcbtodo"), "usr/bin/mcbtodo", 0o755),
-        (
-            bin_dir.join("mcbtodo-daemon"),
-            "usr/bin/mcbtodo-daemon",
-            0o755,
-        ),
-        (
-            bin_dir.join("mcbtodo-worker"),
-            "usr/bin/mcbtodo-worker",
-            0o755,
-        ),
         (
             root.join("apps/mcbtodo-daemon/assets/mcbtodo-daemon.service"),
             "usr/lib/systemd/user/mcbtodo-daemon.service",
@@ -138,6 +127,76 @@ pub(crate) fn stage(root: &Path, bin_dir: &Path, staging: &Path) -> Result<()> {
         fs::set_permissions(destination, fs::Permissions::from_mode(mode))?;
     }
 
+    // Always create a relative alias, even when the build directory still
+    // contains a standalone mcb left over from an earlier checkout.
+    std::os::unix::fs::symlink("mcbtodo", staging.join("usr/bin/mcb"))?;
+    check_payload(&staging.join("usr"), ARCH, false)
+}
+
+#[cfg(target_os = "linux")]
+pub(crate) fn check_payload(usr: &Path, arch: &str, desktop: bool) -> Result<()> {
+    let bin = usr.join("bin");
+    let programs: &[&str] = if desktop {
+        &["mcbtodo", "mcbtodo-gui"]
+    } else {
+        &["mcbtodo"]
+    };
+    for name in programs {
+        let path = bin.join(name);
+        let meta = fs::symlink_metadata(&path)?;
+        ensure!(
+            meta.is_file() && meta.permissions().mode() & 0o111 != 0,
+            "expected a regular executable at {}",
+            path.display()
+        );
+        check_elf(&path, arch)?;
+    }
+    ensure!(
+        fs::read_link(bin.join("mcb"))? == Path::new("mcbtodo"),
+        "mcb must be a relative symlink to mcbtodo"
+    );
+    ensure!(
+        fs::read_dir(&bin)?.count() == programs.len() + 1,
+        "unexpected programs in {}",
+        bin.display()
+    );
+    check_unit(&fs::read_to_string(
+        usr.join("lib/systemd/user/mcbtodo-daemon.service"),
+    )?)
+}
+
+// Only probe trusted native inputs. check_payload also inspects foreign
+// architectures when pinning releases and must never execute their contents.
+#[cfg(target_os = "linux")]
+pub(crate) fn stage_native(root: &Path, bin_dir: &Path, staging: &Path) -> Result<()> {
+    stage(root, bin_dir, staging)?;
+    let core = staging.join("usr/bin/mcbtodo").canonicalize()?;
+    let home = tempfile::tempdir()?;
+    // Split and unified builds can report the same version. Require the
+    // public commands referenced by the packaged unit and installer.
+    for role in ["serve", "service install"] {
+        let output = Command::new(&core)
+            .args(role.split_ascii_whitespace())
+            .arg("--help")
+            .env_clear()
+            .env("HOME", home.path())
+            .current_dir(home.path())
+            .output()
+            .with_context(|| format!("checking mcbtodo {role} --help"))?;
+        let usage = format!("Usage: mcbtodo {role} [OPTIONS]");
+        ensure!(
+            output.status.success()
+                && String::from_utf8_lossy(&output.stdout)
+                    .lines()
+                    .any(|line| line == usage),
+            "{} is not a unified runtime: expected `mcbtodo {role} --help` to print `{usage}`",
+            bin_dir.join("mcbtodo").display()
+        );
+    }
+    ensure!(
+        fs::read_dir(home.path())?.next().is_none(),
+        "help wrote to the temporary HOME"
+    );
     Ok(())
 }
 
@@ -148,7 +207,7 @@ pub fn build(root: &Path, bin_dir: &Path, out_dir: &Path) -> Result<PathBuf> {
         "packaging requires a native Linux aarch64 or x86_64 build"
     );
     let staging = tempfile::tempdir().context("creating package staging directory")?;
-    stage(root, bin_dir, staging.path())?;
+    stage_native(root, bin_dir, staging.path())?;
     fs::create_dir_all(out_dir).with_context(|| format!("creating {}", out_dir.display()))?;
     let archive = out_dir.join(format!("mcbtodo-linux-{ARCH}.tar.gz"));
     let pending = tempfile::NamedTempFile::new_in(out_dir)?;
@@ -274,6 +333,7 @@ pub(crate) fn release_check(root: &Path, out: &Path, sandbox: bool) -> Result<()
         );
     }
     let installed = staging.path().join("usr/bin");
+    check_payload(&staging.path().join("usr"), ARCH, false)?;
     ensure!(
         hashes == fingerprints(&installed)?,
         "packaged executable mismatch"
@@ -367,9 +427,26 @@ pub(crate) fn source_archive(root: &Path, out: &Path) -> Result<()> {
 }
 
 #[cfg(target_os = "linux")]
+fn check_entry(source: &str, key: &str, target: &str) -> Result<()> {
+    let values = source.lines().filter_map(|line| {
+        let (field, value) = line.split_once('=')?;
+        (field.trim() == key).then_some(value.trim())
+    });
+    ensure!(values.eq([target]), "expected exactly one {key}={target}");
+    Ok(())
+}
+
+#[cfg(target_os = "linux")]
+fn check_unit(unit: &str) -> Result<()> {
+    check_entry(unit, "ExecStart", "/usr/bin/mcbtodo serve")
+}
+
+#[cfg(target_os = "linux")]
 fn check_launchers(root: &Path) -> Result<()> {
     let desktop = fs::read_to_string(root.join("distro/desktop/mcbtodo.desktop"))?;
-    let unit = fs::read_to_string(root.join("apps/mcbtodo-daemon/assets/mcbtodo-daemon.service"))?;
+    check_unit(&fs::read_to_string(
+        root.join("apps/mcbtodo-daemon/assets/mcbtodo-daemon.service"),
+    )?)?;
     let (entry, choose) = desktop
         .split_once("[Desktop Action Choose]")
         .context("missing workspace picker action")?;
@@ -379,13 +456,8 @@ fn check_launchers(root: &Path) -> Result<()> {
         (entry, "TryExec", "/usr/bin/mcbtodo-gui"),
         (entry, "Actions", "Choose;"),
         (choose, "Exec", "/usr/bin/mcbtodo-gui --choose"),
-        (unit.as_str(), "ExecStart", "/usr/bin/mcbtodo-daemon"),
     ] {
-        let values = source.lines().filter_map(|line| {
-            let (field, value) = line.split_once('=')?;
-            (field.trim() == key).then_some(value.trim())
-        });
-        ensure!(values.eq([target]), "expected exactly one {key}={target}");
+        check_entry(source, key, target)?;
     }
     Ok(())
 }
@@ -396,7 +468,7 @@ mod aur;
 pub(crate) use aur::aur;
 
 #[cfg(target_os = "linux")]
-pub(crate) fn check_elf(path: &Path, arch: &str) -> Result<()> {
+fn check_elf(path: &Path, arch: &str) -> Result<()> {
     use std::io::Read;
     let machine = match arch {
         "x86_64" => 62_u16, // EM_X86_64
@@ -423,6 +495,45 @@ mod tests {
     fn packaged_launchers_use_the_installed_executables() -> Result<()> {
         let root = Path::new(env!("CARGO_MANIFEST_DIR")).parent().unwrap();
         check_launchers(root)
+    }
+
+    #[cfg(all(
+        target_os = "linux",
+        any(target_arch = "aarch64", target_arch = "x86_64")
+    ))]
+    #[test]
+    fn packaging_ignores_obsolete_binaries_and_preserves_a_relocatable_alias() -> Result<()> {
+        use std::os::unix::fs::symlink;
+
+        let root = Path::new(env!("CARGO_MANIFEST_DIR")).parent().unwrap();
+        let build = tempfile::tempdir()?;
+        let staged = tempfile::tempdir()?;
+        symlink(std::env::current_exe()?, build.path().join("mcbtodo"))?;
+        for stale in ["mcb", "mcbtodo-daemon", "mcbtodo-worker"] {
+            fs::write(build.path().join(stale), b"obsolete")?;
+        }
+        // This native ELF is a test harness with generic --help. It passes
+        // static inspection but cannot serve as the packaged runtime.
+        let rejected = tempfile::tempdir()?;
+        let err = stage_native(root, build.path(), rejected.path()).unwrap_err();
+        assert!(err.to_string().contains("mcbtodo serve --help"), "{err:#}");
+        stage(root, build.path(), staged.path())?;
+        let usr = staged.path().join("usr");
+        let bin = usr.join("bin");
+        assert_eq!(fs::read_link(bin.join("mcb"))?, Path::new("mcbtodo"));
+        assert!(!bin.join("mcbtodo-daemon").exists());
+        assert!(!bin.join("mcbtodo-worker").exists());
+
+        fs::copy(bin.join("mcbtodo"), bin.join("mcbtodo-gui"))?;
+        check_payload(&usr, ARCH, true)?;
+        assert!(check_payload(&usr, ARCH, false).is_err());
+        fs::remove_file(bin.join("mcb"))?;
+        symlink(bin.join("mcbtodo"), bin.join("mcb"))?;
+        assert!(check_payload(&usr, ARCH, true).is_err());
+        fs::remove_file(bin.join("mcb"))?;
+        fs::hard_link(bin.join("mcbtodo"), bin.join("mcb"))?;
+        assert!(check_payload(&usr, ARCH, true).is_err());
+        Ok(())
     }
 
     #[test]

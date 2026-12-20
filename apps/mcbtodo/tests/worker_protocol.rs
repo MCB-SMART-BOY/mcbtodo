@@ -36,7 +36,9 @@ fn worker_waits_for_start_and_cancels_before_execution() {
         expected_step: 1,
     };
     let mut child = WorkerChild(
-        Command::new(env!("CARGO_BIN_EXE_mcbtodo-worker"))
+        Command::new(env!("CARGO_BIN_EXE_mcbtodo"))
+            .arg("--internal-worker")
+            .env("MCBTODO_PARENT_PID", std::process::id().to_string())
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
             .stderr(Stdio::null())
@@ -83,7 +85,9 @@ fn worker_waits_for_start_and_cancels_before_execution() {
 
 #[test]
 fn worker_rejects_a_malformed_prepare_frame_before_readiness() {
-    let mut child = Command::new(env!("CARGO_BIN_EXE_mcbtodo-worker"))
+    let mut child = Command::new(env!("CARGO_BIN_EXE_mcbtodo"))
+        .arg("--internal-worker")
+        .env("MCBTODO_PARENT_PID", std::process::id().to_string())
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
@@ -137,8 +141,10 @@ fn worker_reports_only_uncertainty_after_cancelling_a_dispatched_agent() -> anyh
     )?;
 
     let mut child = WorkerChild(
-        Command::new(env!("CARGO_BIN_EXE_mcbtodo-worker"))
+        Command::new(env!("CARGO_BIN_EXE_mcbtodo"))
             .env_clear()
+            .arg("--internal-worker")
+            .env("MCBTODO_PARENT_PID", std::process::id().to_string())
             .env("HOME", home.path())
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())

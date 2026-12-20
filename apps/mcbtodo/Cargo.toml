@@ -1,4 +1,5 @@
 [package]
+autobins = false
 name = "mcbtodo"
 default-run = "mcbtodo"
 repository.workspace = true
@@ -10,12 +11,17 @@ license.workspace = true
 description = "A local-first task manager with a calendar TUI and workflow automation."
 documentation = "https://docs.rs/mcbtodo"
 
+[[bin]]
+name = "mcbtodo"
+path = "src/main.rs"
+
 [lints]
 workspace = true
 
 [features]
 default = ["meros-graph"]
-meros-graph = ["mcbtodo-application/meros-graph"]
+meros-graph = ["mcbtodo-application/meros-graph", "mcbtodo-daemon/meros-graph"]
+effect-crash-test = ["mcbtodo-daemon/effect-crash-test"]
 
 [dependencies]
 anyhow.workspace = true
@@ -40,6 +46,8 @@ tempfile.workspace = true
 uuid = { workspace = true, features = ["v4"] }
 
 [target.'cfg(target_os = "linux")'.dependencies]
+mcbtodo-daemon.workspace = true
+mcbtodo-worker.workspace = true
 mcbtodo-execution.workspace = true
 
 [target.'cfg(unix)'.dependencies]

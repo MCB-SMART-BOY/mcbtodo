@@ -41,7 +41,7 @@
 - **23 · 依赖图箭头能原样当作存储方向？** B 依赖 A，执行顺序画 A → B，Markdown 实时图适配器记录的声明却是 B 引用 A。直接边和经中间点可达不是同一事实，删除直接边后仍可能存在路径。[图映射](../../docs/meros-integration.md) · [适配器](../../crates/meros-adapter/src/live.rs)
 - **24 · `blocked` 没变就能复用 `why`？** B 等 A 和 X，完成 A 后 B 仍受阻，原因却只剩 X。只对比图上的布尔值会漏掉错误；要同时核对直接前置清单和就绪列表。[多视图更新](../../docs/vault-views.md) · [仍受阻的回归](../../crates/application/tests/concurrent_views.rs)
 - **25 · Runtime 或投影报错就表示写入失败？** 队满拒收与接纳后丢答复不同。Markdown 已发布而 `projection_updated=false` 时应重建视图，不能重写原文。单根也由 SQLite 决议确认结果，Meros 票据不承担持久恢复。[Runtime 故障语义](../../docs/meros-runtime.md) · [Daemon](../../docs/daemon-submission.md) · [单根读者失败回归](../../crates/application/src/workspace/tests.rs)
-- **26 · 变化页的 `head` 就是读者进度？** 单根同一项改名 65 次，当前视图可合并成一次最终值，审计却要逐笔保留。内存窗口未命中会查持久历史。分页时把读者结果和最后处理成功的 `batches[i].cursor` 一起保存，直接存 `head` 会跳过未读页。[两种追赶](../../docs/workspace-resident.md) · [滞后与中断测试](../../apps/mcbtodo-daemon/tests/workspace_root.rs)
+- **26 · 变化页的 `head` 就是读者进度？** 单根同一项改名 65 次，当前视图可合并成一次最终值，审计却要逐笔保留。内存窗口未命中会查持久历史。分页时把读者结果和最后处理成功的 `batches[i].cursor` 一起保存，直接存 `head` 会跳过未读页。[两种追赶](../../docs/workspace-resident.md) · [滞后与中断测试](../../apps/mcbtodo/tests/daemon_workspace_root.rs)
 - **27 · 响应里少了一行就能当删除？** 仅在比较同一库的两份已验证完整投影 v1 快照时，消失的外部键才据此生成墓碑。合法空快照与捕获失败不同；分页、局部补丁、越权不可见均不能据此删除原件。不同观察时间也能改变 `snapshot_id`。[投影契约](../../docs/contracts/mcbtodo-projection-v1.md) · [正反样例](../../docs/contracts/vectors/README.md) · [消费者](../../crates/meros-adapter/src/projection.rs)
 - **28 · CLI、TUI、GUI 和 MCP 都需要，就该把规则放进 Meros？** 四个入口复用一条 mcbtodo 业务规则仍只算一个领域。提取新通用原语前，找另一个独立领域，例如证据索引，对比最后一份支持被撤回、重复投递、游标缺口的语义与成本。[设计检验](../../docs/mcbtodo-design-principles.md) · [集成边界](../../docs/meros-integration.md) · [依赖检查](../../xtask/tests/dependency_boundary.rs)
 

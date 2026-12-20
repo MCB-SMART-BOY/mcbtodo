@@ -888,9 +888,9 @@ fn exchange_cancellable(
             io::ErrorKind::NotFound | io::ErrorKind::ConnectionRefused
         )
     {
-        return exchange.context("Start mcbtodo-daemon and try again");
+        return exchange.context("Start mcbtodo serve and try again");
     }
-    match exchange.with_context(|| format!("contacting mcbtodo-daemon at {}", socket.display()))? {
+    match exchange.with_context(|| format!("contacting mcbtodo service at {}", socket.display()))? {
         Response::Error { code, message } => Err(RemoteError { code, message }.into()),
         response => Ok(response),
     }
@@ -947,7 +947,7 @@ fn submit_write<T>(
             ) =>
         {
             Err(WriteFailure::Rejected(
-                "Start mcbtodo-daemon and try again".into(),
+                "Start mcbtodo serve and try again".into(),
             ))
         }
         Err(ProtocolError::Io(error)) if error.kind() == io::ErrorKind::Unsupported => {

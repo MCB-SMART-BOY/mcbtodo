@@ -1,6 +1,6 @@
 # 我实际花了多少时间
 
-本地 `mcbtodo-daemon` 保存计时记录。先在[默认工作区](daily-loop.md#准备默认工作区)查 `mcb timer status`。已有计时在进行时，先决定是否结束它。
+本地 `mcbtodo serve` 保存计时记录。先在[默认工作区](daily-loop.md#准备默认工作区)查 `mcb timer status`。已有计时在进行时，先决定是否结束它。
 
 ## 给一项工作计时
 

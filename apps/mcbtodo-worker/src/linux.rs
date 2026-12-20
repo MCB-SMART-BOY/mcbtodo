@@ -20,15 +20,12 @@ use mcbtodo_workflow::{NodeOutcome, Scalar};
 use serde_json::Value;
 
 pub(super) fn run() -> Result<()> {
-    if let Some(parent_pid) = std::env::var_os("MCBTODO_PARENT_PID") {
-        let parent_pid = parent_pid
-            .to_str()
-            .context("invalid daemon parent PID")?
-            .parse()
-            .context("invalid daemon parent PID")?;
-        mcbtodo_platform::process::arm_parent_death_signal(parent_pid)
-            .context("arming daemon parent death signal")?;
-    }
+    let parent_pid = std::env::var("MCBTODO_PARENT_PID")
+        .context("missing daemon parent PID")?
+        .parse()
+        .context("invalid daemon parent PID")?;
+    mcbtodo_platform::process::arm_parent_death_signal(parent_pid)
+        .context("arming daemon parent death signal")?;
     let mut reader = BufReader::new(io::stdin());
     let mut writer = BufWriter::new(io::stdout());
     let (identity, job) = match mcbtodo_protocol::worker::read::<DaemonMessage>(&mut reader)

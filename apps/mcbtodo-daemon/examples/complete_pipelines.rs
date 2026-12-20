@@ -63,7 +63,7 @@ struct Sample<'a> {
 fn checked(output: Output) -> Result<Vec<u8>> {
     ensure!(
         output.status.success(),
-        "mcb {}: {}",
+        "mcbtodo {}: {}",
         output.status,
         String::from_utf8_lossy(&output.stderr)
     );
@@ -160,7 +160,7 @@ impl<'a> Sample<'a> {
     }
 
     fn start(&self, bin: &Path) -> Result<Daemon> {
-        let mut daemon = Daemon(self.command(bin).spawn()?);
+        let mut daemon = Daemon(self.command(bin).arg("serve").spawn()?);
         let started = Instant::now();
         loop {
             if let Some(status) = daemon.0.try_wait()? {
@@ -194,7 +194,7 @@ impl<'a> Sample<'a> {
 
     fn cli(&self, args: &[&str]) -> Result<Vec<u8>> {
         checked(self.command(self.mcb).args(args).output()?)
-            .with_context(|| format!("mcb {args:?}"))
+            .with_context(|| format!("mcbtodo {args:?}"))
     }
 
     fn done(&self, case: &str, id: Uuid, expected: &[Uuid]) -> Result<DoneReceipt> {
@@ -268,7 +268,7 @@ impl<'a> Sample<'a> {
         let result = self.command(self.mcb).args(to).stdin(input).output();
         let status = producer.wait()?;
         let out = checked(result?)?;
-        ensure!(status.success(), "mcb {from:?} failed: {status}");
+        ensure!(status.success(), "mcbtodo {from:?} failed: {status}");
         Ok(out)
     }
 
@@ -557,8 +557,7 @@ fn verify(bytes: &[u8], expected: &[Uuid], vault: &Vault, action: &str) -> Resul
 
 fn main() -> Result<()> {
     let mut args = env::args().skip(1);
-    let daemon = args.next().context("expected path to mcbtodo-daemon")?;
-    let mcb = args.next().context("expected path to mcb")?;
+    let mcb = args.next().context("expected path to mcbtodo")?;
     let widths = args.next().unwrap_or_else(|| "32,256,1024,2048".into());
     let samples: usize = args.next().as_deref().unwrap_or("5").parse()?;
     ensure!(samples > 0 && args.next().is_none());
@@ -567,7 +566,7 @@ fn main() -> Result<()> {
         for sample in 0..samples {
             let home = tempfile::tempdir()?;
             Sample::new(home.path(), Path::new(&mcb), width, sample)?
-                .run(Path::new(&daemon))
+                .run(Path::new(&mcb))
                 .with_context(|| format!("width {width}, sample {sample}"))?;
         }
     }

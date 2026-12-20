@@ -125,7 +125,7 @@ TUI 用 `:saved-view` 选择，或用 `:saved-view open review-next` 直接打�
 
 ## 项目模板和 Inbox 分流
 
-Linux 上，TUI 将默认 Vault 的 Task 捕获以及 Project、Deadline 和全天事件创建交给 `mcbtodo-daemon` 保存。服务未启动时表单会保留，启动服务后可以提交。若请求发出后连接中断，TUI 会提示核对对应的 UUID，再决定是否重试。显式选择其他 Vault 时，这些操作由前台直接保存。macOS 和 Windows 也走前台保存路径。
+Linux 上，TUI 将默认 Vault 的 Task 捕获以及 Project、Deadline 和全天事件创建交给 `mcbtodo serve` 保存。服务未启动时表单会保留，启动服务后可以提交。若请求发出后连接中断，TUI 会提示核对对应的 UUID，再决定是否重试。显式选择其他 Vault 时，这些操作由前台直接保存。macOS 和 Windows 也走前台保存路径。
 
 以 [Rust OS 回归输入](../tests/fixtures/vault/projects/rust-os/project.md)为参考。每个对象分配唯一 UUID，正文第一条非空行写 `# 标题`。常用文档路径如下。
 

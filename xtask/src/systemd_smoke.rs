@@ -30,10 +30,8 @@ pub(crate) fn run(root: &Path, bin_dir: &Path) -> Result<()> {
     let directory = staging.path();
     let workspace = directory.join("workspace");
     fs::create_dir(&workspace)?;
-    for binary in ["mcbtodo", "mcbtodo-daemon"] {
-        fs::copy(bin_dir.join(binary), directory.join(binary))
-            .with_context(|| format!("staging {binary} from {}", bin_dir.display()))?;
-    }
+    fs::copy(bin_dir.join("mcbtodo"), directory.join("mcbtodo"))
+        .with_context(|| format!("staging mcbtodo from {}", bin_dir.display()))?;
     let smoke = SystemdSmoke {
         bwrap,
         home,
@@ -369,7 +367,7 @@ pub(crate) fn run(root: &Path, bin_dir: &Path) -> Result<()> {
         ])
         .expect_err("default CLI WorkItem capture must require the daemon");
     ensure!(
-        format!("{offline_capture:#}").contains("Start mcbtodo-daemon")
+        format!("{offline_capture:#}").contains("Start mcbtodo serve")
             && !vault.join(format!("work-items/{offline_id}.md")).exists(),
         "default CLI did not fail closed: {offline_capture:#}"
     );
@@ -377,7 +375,7 @@ pub(crate) fn run(root: &Path, bin_dir: &Path) -> Result<()> {
         smoke.tui_on("2026-12-01"),
         &[
             ("Outline  2026-12-01", ""),
-            ("Start mcbtodo-daemon", ":view day\r"),
+            ("Start mcbtodo serve", ":view day\r"),
             ("Day  2026-12-01", "q"),
         ],
     )?;
@@ -386,7 +384,7 @@ pub(crate) fn run(root: &Path, bin_dir: &Path) -> Result<()> {
         .cli(&["timer", "status", "--json"])
         .expect_err("the daemon must remain unavailable after reopening and quitting the TUI");
     ensure!(
-        format!("{unavailable:#}").contains("Start mcbtodo-daemon"),
+        format!("{unavailable:#}").contains("Start mcbtodo serve"),
         "unexpected error while checking that the daemon stayed stopped: {unavailable:#}"
     );
     println!("Stopped-service reopen restored Outline and saved Day while offline");
@@ -526,7 +524,8 @@ impl UserService {
                 .arg(&smoke.bwrap)
                 .args(["--unsetenv", "DBUS_SESSION_BUS_ADDRESS"])
                 .args(smoke.sandbox_args())
-                .arg(smoke.directory.join("mcbtodo-daemon")),
+                .arg(smoke.directory.join("mcbtodo"))
+                .arg("serve"),
             "starting the transient user service",
         )?;
         Ok(service)

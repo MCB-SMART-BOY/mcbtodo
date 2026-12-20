@@ -63,7 +63,8 @@ pub(crate) fn run(root: &Path, units: usize, samples: usize) -> Result<()> {
     let paths = WorkspacePaths::from_home(home.clone());
     generate(&paths, units)?;
     let mut daemon = Daemon(
-        Command::new(bin.join("mcbtodo-daemon"))
+        Command::new(bin.join("mcbtodo"))
+            .arg("serve")
             .current_dir(&home)
             .env_clear()
             .env("HOME", &home)
@@ -96,7 +97,7 @@ pub(crate) fn run(root: &Path, units: usize, samples: usize) -> Result<()> {
             "bench_work_query_section18",
             "--",
         ])
-        .arg(bin.join("mcb"))
+        .arg(bin.join("mcbtodo"))
         .arg(&home)
         .arg(units.to_string())
         .arg(samples.to_string())

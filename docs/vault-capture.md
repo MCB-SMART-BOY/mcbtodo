@@ -12,7 +12,7 @@
 | --- | --- | --- |
 | 独立程序、离线核对、未持有连续观察 | `VaultSession::default()`，独立读用 `CaptureMode::Verify` | 完整检查目录与正文，可复用相同字节的解析结果 |
 | 编辑器、独立 CLI 与 Daemon 共用库 | Linux Daemon 默认 `local_incremental()`，允许开放编辑 | 共享监听加目录清单和已知文件元数据核对，重新读取可能变化的路径 |
-| 所有写入经同一 Daemon | 显式 `mcbtodo-daemon --managed-writes` 使用 `managed()` | 连续监听可靠时可免去每次全库元数据遍历。外部写入若没有发出可见事件，下一次完整核对前可能看不到 |
+| 所有写入经同一 Daemon | 显式 `mcbtodo serve --managed-writes` 使用 `managed()` | 连续监听可靠时可免去每次全库元数据遍历。外部写入若没有发出可见事件，下一次完整核对前可能看不到 |
 
 需要用文本编辑器、同步软件或绕开服务的本地写命令时，保持默认配置。受管理模式不阻止其他进程写入。[本地预检](../crates/vault/src/watch.rs)只信任受支持的 Linux 本地文件系统，包括 tmpfs、ext、Btrfs 和 XFS。证据不充分时回退到完整检查。
 

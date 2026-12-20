@@ -109,7 +109,7 @@ fn sqlite_diagnosis_reads_the_selected_manifest_without_opening_the_database() -
         check(&read_report(&old), "vault")["message"]
             .as_str()
             .unwrap()
-            .contains("mcb upgrade")
+            .contains("mcbtodo upgrade")
     );
     assert_eq!(fs::read_to_string(&manifest)?, previous);
     fs::write(&manifest, "unrecognized")?;

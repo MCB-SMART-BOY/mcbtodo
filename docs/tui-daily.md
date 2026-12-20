@@ -1,10 +1,10 @@
 # 用终端安排一天
 
-当前 Linux 开发树在全新账户的交互终端运行 `mcb` 或 `mcb tui` 时，先显示将要创建的目录。输入 `y` 才建库，直接回车退出。已经有 SQLite 库时会直接打开，所有者可按需[启动后台服务](../deploy/systemd/README.md)。已有 0.3.1 库请先[离线升级](migration.md#升级旧-sqlite-工作区)。
+当前 Linux 开发树在全新账户的交互终端运行 `mcb` 或 `mcbtodo tui` 时，先显示将要创建的目录。输入 `y` 才建库，直接回车退出。已经有 SQLite 库时会直接打开，所有者可按需[启动后台服务](../deploy/systemd/README.md)。已有 0.3.1 库请先[离线升级](migration.md#升级旧-sqlite-工作区)。
 
 ## 单根 SQLite 工作区（开发版）
 
-运行 `mcb tui` 打开今日工作台。先看顶端的日期和范围。按 `1` 看待处理，`2` 看可执行，`3` 看时间轴。工作可以同时出现在清单和时间轴，`↔` 标出同一项。上下键或 `j`、`k` 选行，Tab 切换视图。宽窗口右侧显示详情，窄窗口只显示当前视图，按 F4 查看详情，Esc 返回。按 `?` 查键位，`q` 退出。
+运行 `mcbtodo tui` 打开今日工作台。先看顶端的日期和范围。按 `1` 看待处理，`2` 看可执行，`3` 看时间轴。工作可以同时出现在清单和时间轴，`↔` 标出同一项。上下键或 `j`、`k` 选行，Tab 切换视图。宽窗口右侧显示详情，窄窗口只显示当前视图，按 F4 查看详情，Esc 返回。按 `?` 查键位，`q` 退出。
 
 ### 从新建到第二天继续
 
@@ -18,7 +18,7 @@
 
 ### 共同安排一天
 
-按 `c` 进入独立会话，或直接运行 `mcb tui --chat`。按 Ctrl+S 选择范围，Esc 返回。设置 `MCB_SESSION` 可按独立 User 进入，输入 `/whoami` 核对范围和权限。详见 [Scope Shell](scope-shell.md)。
+按 `c` 进入独立会话，或直接运行 `mcbtodo tui --chat`。按 Ctrl+S 选择范围，Esc 返回。设置 `MCB_SESSION` 可按独立 User 进入，输入 `/whoami` 核对范围和权限。详见 [Scope Shell](scope-shell.md)。
 
 - 按 `z` 或在会话发送 `/new` 开始起草。用 `/time 09:00 10:00`、`/due 2026-12-20` 等追加变更，`/cancel` 退出起草。工作台的单项快捷键始终直接操作当前工作。
 - 在工作台按 `p`，或在会话按 Ctrl+P，打开[共享计划](workspace-desk.md)。用 `[` 和 `]` 换计划，空格勾选或跳过，`e` 修订选中行，`v` 查看全部差异。
@@ -32,9 +32,9 @@
 
 | 现在想做什么 | 启动命令 | 窗口已打开时 |
 | --- | --- | --- |
-| 对照待处理、可执行和时间轴 | `mcb tui --workbench` | `:workbench` 或空格再按 w |
-| 找昨天留下的事 | `mcb tui --review` | `:review` 或空格再按 b |
-| 看依赖或记下新工作 | `mcb tui` | `:graph` 或 `:add 标题` |
+| 对照待处理、可执行和时间轴 | `mcbtodo tui --workbench` | `:workbench` 或空格再按 w |
+| 找昨天留下的事 | `mcbtodo tui --review` | `:review` 或空格再按 b |
+| 看依赖或记下新工作 | `mcbtodo tui` | `:graph` 或 `:add 标题` |
 
 <a id="arrange-a-day-with-an-agent"></a>
 
@@ -114,17 +114,17 @@ Tab 和 Shift+Tab 换栏，方向键或 j/k 选行，`[` 和 `]` 换日。↔ �
   export HOME="$home"
   export XDG_CONFIG_HOME="$HOME/.config" XDG_DATA_HOME="$HOME/.local/share" XDG_CACHE_HOME="$HOME/.cache" XDG_STATE_HOME="$HOME/.local/state"
   echo "Use this HOME in the other terminal  $HOME"
-  mcb init
+  mcbtodo init
   cp -R tests/fixtures/vault/projects "$HOME/.mcbtodo/vault/"
-  mcbtodo-daemon &
+  mcbtodo serve &
   daemon=$!
   trap 'kill "$daemon" 2>/dev/null || true' EXIT
   for attempt in 1 2 3 4 5; do
-    if mcb next >/dev/null 2>&1; then break; fi
+    if mcbtodo next >/dev/null 2>&1; then break; fi
     sleep 1
   done
-  mcb next >/dev/null
-  mcb tui --date 2026-11-25
+  mcbtodo next >/dev/null
+  mcbtodo tui --date 2026-11-25
 )
 ```
 
@@ -134,7 +134,7 @@ Tab 和 Shift+Tab 换栏，方向键或 j/k 选行，`[` 和 `]` 换日。↔ �
 home=/path/to/temporary/home
 printf '%s\n' '实现地址转换' '实现 Sv39 页表映射' | \
     HOME="$home" XDG_CONFIG_HOME="$home/.config" XDG_DATA_HOME="$home/.local/share" \
-    XDG_CACHE_HOME="$home/.cache" XDG_STATE_HOME="$home/.local/state" mcb done --stdin
+    XDG_CACHE_HOME="$home/.cache" XDG_STATE_HOME="$home/.local/state" mcbtodo done --stdin
 ```
 
 面板仍选中“实现地址转换”，显示 Done 和 No blockers，前置也为已完成。两项都在批内，不会作为新解锁结果返回。演练结束后退出 TUI，临时目录保留供检查。

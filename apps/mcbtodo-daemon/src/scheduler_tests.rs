@@ -346,7 +346,7 @@ fn automation_hold_freezes_clock_and_queue_but_allows_review_and_cleanup() -> Re
         assert!(matches!(
             held.handle(request),
             Response::Error { code: ErrorCode::Conflict, message }
-                if message.contains("mcb resume-automation --confirm")
+                if message.contains("mcbtodo resume-automation --confirm")
         ));
     }
     assert!(matches!(

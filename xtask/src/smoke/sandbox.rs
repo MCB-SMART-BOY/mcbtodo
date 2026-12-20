@@ -64,7 +64,7 @@ pub(super) fn exercise_sandbox(root: &Path, temp: &Path, smoke: &Smoke<'_>) -> R
         "worker did not save the Rust test output: {logs}"
     );
     let mut command = smoke
-        .command("mcb")
+        .command("mcbtodo")
         .args(["done", "--stdin", "--json"])
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
@@ -91,7 +91,7 @@ pub(super) fn exercise_sandbox(root: &Path, temp: &Path, smoke: &Smoke<'_>) -> R
     );
     ensure!(
         smoke
-            .run_cli("mcb", &["done", TRANSLATION_UNIT, "--ids"])?
+            .run_cli("mcbtodo", &["done", TRANSLATION_UNIT, "--ids"])?
             .is_empty(),
         "retry repeated unlocks"
     );

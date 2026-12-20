@@ -244,7 +244,7 @@ fn independent_rights(ws: &Workspace, scope: &str, agent: &str) -> Result<()> {
 }
 
 fn open(ws: &Workspace, scope: &str, agent: &str) -> Result<Lines> {
-    let mut command = ws.command("mcb");
+    let mut command = ws.command("mcbtodo");
     command.args([
         "--scope",
         scope,

@@ -45,6 +45,7 @@ impl Drop for Daemon {
 fn start(bin: &Path, paths: &WorkspacePaths) -> Result<Daemon> {
     let mut daemon = Daemon(
         Command::new(bin)
+            .arg("serve")
             .env("HOME", paths.home_dir())
             .env_remove("DBUS_SESSION_BUS_ADDRESS")
             .spawn()?,
@@ -287,7 +288,7 @@ impl Fixture {
         let elapsed = start.elapsed();
         ensure!(
             out.status.success(),
-            "mcb {action}: {}",
+            "mcbtodo {action}: {}",
             String::from_utf8_lossy(&out.stderr)
         );
         let value: serde_json::Value = serde_json::from_slice(&out.stdout)?;
@@ -442,10 +443,7 @@ impl Fixture {
 
 fn main() -> Result<()> {
     let mut args = env::args().skip(1);
-    let daemon = args
-        .next()
-        .context("expected path to release mcbtodo-daemon")?;
-    let mcb = args.next().context("expected path to release mcb")?;
+    let mcb = args.next().context("expected path to mcbtodo")?;
     let sizes = args.next().unwrap_or_else(|| "128,1024,10000".into());
     let samples: usize = args.next().as_deref().unwrap_or("12").parse()?;
     let allow_uncached = match args.next().as_deref() {
@@ -458,7 +456,7 @@ fn main() -> Result<()> {
         let home = tempfile::tempdir()?;
         let mut fixture = Fixture::create(home.path(), Path::new(&mcb), size.parse()?)?;
         fixture
-            .probe(Path::new(&daemon), samples, allow_uncached)
+            .probe(Path::new(&mcb), samples, allow_uncached)
             .with_context(|| format!("daily queries for {size} nodes"))?;
     }
     Ok(())

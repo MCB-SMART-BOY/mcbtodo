@@ -107,7 +107,7 @@ pub(super) fn restore_or_verify(source: &Path, destination: Option<&Path>) -> Re
             restore(source, home)?;
             println!("Restored Markdown workspace to {}", home.display());
             eprintln!(
-                "Automation paused. Review pending work, schedules and any .mcbtodo/state/restore-review/ settings. Reauthorize scripts locally. With the restored daemon stopped, run mcb resume-automation --confirm."
+                "Automation paused. Review pending work, schedules and any .mcbtodo/state/restore-review/ settings. Reauthorize scripts locally. With the restored daemon stopped, run mcbtodo resume-automation --confirm."
             );
             Ok(())
         }
@@ -468,7 +468,7 @@ pub(crate) fn lock_daemon_state(state: &Path) -> Result<File> {
     match lock.try_lock() {
         Ok(()) => Ok(lock),
         Err(TryLockError::WouldBlock) => {
-            bail!("mcbtodo-daemon holds the daemon state lock; stop it before continuing")
+            bail!("mcbtodo serve holds the daemon state lock; stop it before continuing")
         }
         Err(TryLockError::Error(error)) => Err(error).context("taking the daemon state lock"),
     }

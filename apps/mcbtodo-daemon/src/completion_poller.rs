@@ -104,7 +104,7 @@ impl CompletionPoller {
     fn retry_later(&mut self, error: anyhow::Error) {
         let message = format!("{error:#}");
         if self.last_error.as_ref() != Some(&message) {
-            eprintln!("mcbtodo-daemon: WorkUnit completion trigger will retry: {message}");
+            eprintln!("mcbtodo serve: WorkUnit completion trigger will retry: {message}");
             self.last_error = Some(message);
         }
         self.next_poll = Instant::now() + IDLE_POLL;

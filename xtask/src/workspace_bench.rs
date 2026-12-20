@@ -56,7 +56,8 @@ pub(crate) fn run(bin: &Path, units: usize, samples: usize, managed: bool) -> Re
             ),
         )?;
     }
-    let mut cmd = Command::new(bin.join("mcbtodo-daemon"));
+    let mut cmd = Command::new(bin.join("mcbtodo"));
+    cmd.arg("serve");
     if managed {
         cmd.arg("--managed-writes");
     }

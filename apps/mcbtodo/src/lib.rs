@@ -100,8 +100,24 @@ impl<C: Subcommand> Subcommand for Deferred<C> {
     }
 }
 
+#[cfg(target_os = "linux")]
+#[derive(Subcommand)]
+enum Service {
+    /// Install a systemd user unit for this executable without starting it.
+    Install,
+}
+
 #[derive(Subcommand)]
 enum Command {
+    /// Run the local workspace service. Use --vault PATH to serve a specific SQLite root.
+    #[cfg(target_os = "linux")]
+    Serve(mcbtodo_daemon::Serve),
+    /// Manage the systemd user service.
+    #[cfg(target_os = "linux")]
+    Service {
+        #[command(subcommand)]
+        command: Service,
+    },
     #[cfg(unix)]
     #[command(flatten)]
     Shell(Deferred<shell::Commands>),
@@ -363,7 +379,7 @@ pub fn main() -> ExitCode {
             .mut_arg("vault", |arg| arg.hide(true))
             .mut_arg("timezone", |arg| arg.hide(true));
         #[cfg(target_os = "linux")]
-        let tip = format!("Create a SQLite root with {name} workspace init NAME. Daily commands use the default root unless you select another SQLite root. Markdown requires mcbtodo-daemon.\n\nScope shell: {name} shell    Identity: {name} whoami    ");
+        let tip = format!("Create a SQLite root with {name} workspace init NAME. Daily commands use the default root unless you select another SQLite root. Markdown requires {name} serve.\n\nScope shell: {name} shell    Identity: {name} whoami    ");
         #[cfg(not(target_os = "linux"))]
         let tip = "";
         #[cfg(not(target_os = "linux"))]
@@ -431,6 +447,33 @@ fn run(cli: Cli) -> Result<()> {
         review: false,
         workbench: false,
     });
+    #[cfg(target_os = "linux")]
+    if matches!(command, Command::Serve(_) | Command::Service { .. }) {
+        ensure!(
+            std::env::var_os("MCB_SESSION").is_none() && cli.work_scope.is_none(),
+            "workspace owner required to run or install the service"
+        );
+    }
+    #[cfg(target_os = "linux")]
+    match command {
+        Command::Serve(options) => {
+            ensure!(
+                cli.timezone.is_none() && !cli.prepare,
+                "serve does not accept --timezone, --scope or --prepare"
+            );
+            return options.run(cli.vault.as_deref());
+        }
+        Command::Service {
+            command: Service::Install,
+        } => {
+            ensure!(
+                cli.vault.is_none() && cli.timezone.is_none() && !cli.prepare,
+                "service install does not accept workspace options"
+            );
+            return mcbtodo_daemon::install_service();
+        }
+        _ => {}
+    }
     #[cfg(unix)]
     if let Command::Shell(Deferred(action)) = command {
         ensure!(!cli.prepare, "--prepare requires a business change");
@@ -927,6 +970,8 @@ fn run(cli: Cli) -> Result<()> {
         }
         #[cfg(unix)]
         Command::Shell(_) => unreachable!("handled above"),
+        #[cfg(target_os = "linux")]
+        Command::Serve(_) | Command::Service { .. } => unreachable!("handled above"),
         #[cfg(unix)]
         Command::Workspace { .. } => unreachable!("handled above"),
         Command::Daily(_)

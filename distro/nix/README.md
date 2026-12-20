@@ -1,10 +1,10 @@
 # 在本地验证 Nix 配方
 
-[共享表达式](package.nix)使用仓库的 `Cargo.lock`，构建两个 CLI 入口、Daemon 和 Worker，并安装 systemd 用户单元与许可。输入过滤掉示例和个人 Vault。目标为 `x86_64-linux`、`aarch64-linux`。运行脚本工作流还需要宿主支持 Bubblewrap 和所选解释器。
+[共享表达式](package.nix)使用仓库的 `Cargo.lock`，构建 `mcbtodo` 并建立相对符号链接 `mcb → mcbtodo`，安装 systemd 用户单元与许可。服务启动命令为 `$out/bin/mcbtodo serve`。输入过滤掉示例和个人 Vault。目标为 `x86_64-linux`、`aarch64-linux`。运行脚本工作流还需要宿主支持 Bubblewrap 和所选解释器。
 
 [NUR](nur/default.nix) 与 [nixpkgs](nixpkgs/default.nix) 是本地入口，默认从根 Cargo 清单读取版本。以下示例在源码根目录运行，需要已配置的 `<nixpkgs>`。求值只验证元数据，能否安装还要实际完成构建。
 
-请使用[当前配方](package.nix)。0.5.0 标签内的服务文件假定程序安装在 `/usr/bin`，自 0.6.0 起配方会在安装时写入该次构建的 Nix store 路径。若使用标签构建的旧服务，可以从对应程序目录运行 `mcbtodo-daemon install-service`，再核对用户服务的可执行文件位置。
+配方应与源码来自同一次检出。0.5.0 标签内的服务文件假定程序安装在 `/usr/bin`，自 0.6.0 起配方会在安装时写入该次构建的 Nix store 路径。切换前停掉旧服务，确认用户目录中的自定义单元和覆盖配置，更新后核对 `systemctl --user show mcbtodo-daemon.service -p FragmentPath -p ExecStart`。
 
 配方读取工作区的 `rust-version`，默认工具链满足要求时直接使用，否则从同一份 nixpkgs 选择对应的稳定版。若该版本也不可用，请更新 nixpkgs。Nix 的 Cargo 构建钩子会选用系统 SQLite，配方显式提供 pkg-config 和 SQLite。
 

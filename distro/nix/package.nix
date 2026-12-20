@@ -54,11 +54,8 @@ platform.buildRustPackage {
   buildInputs = [ sqlite ];
   cargoBuildFlags = [
     "--locked"
-    "--workspace"
-    "--bin=mcb"
+    "--package=mcbtodo"
     "--bin=mcbtodo"
-    "--bin=mcbtodo-daemon"
-    "--bin=mcbtodo-worker"
   ];
 
   # The full acceptance suite is run by cargo xtask ci. Several tests
@@ -66,7 +63,8 @@ platform.buildRustPackage {
   doCheck = false;
 
   postInstall = ''
-    test -x "$out/bin/mcb"
+    test -x "$out/bin/mcbtodo"
+    ln -s mcbtodo "$out/bin/mcb"
     install -Dm644 "${source}/LICENSE" \
       "$out/share/licenses/mcbtodo/LICENSE"
     install -Dm644 "${source}/docs/third-party-notices.md" \
@@ -75,7 +73,7 @@ platform.buildRustPackage {
       "${source}/apps/mcbtodo-daemon/assets/mcbtodo-daemon.service" \
       "$out/lib/systemd/user/mcbtodo-daemon.service"
     substituteInPlace "$out/lib/systemd/user/mcbtodo-daemon.service" \
-      --replace-fail '/usr/bin/mcbtodo-daemon' "$out/bin/mcbtodo-daemon"
+      --replace-fail '/usr/bin/mcbtodo serve' "$out/bin/mcbtodo serve"
   '';
 
   meta = {

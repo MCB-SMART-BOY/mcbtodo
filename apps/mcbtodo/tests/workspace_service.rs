@@ -16,7 +16,7 @@ use mcbtodo_platform::WorkspacePaths;
 use mcbtodo_protocol::{ErrorCode, Request, Response, request};
 use uuid::Uuid;
 
-#[path = "support/fixture.rs"]
+#[path = "../../mcbtodo-daemon/tests/support/fixture.rs"]
 mod fixture;
 
 struct TempDaemon(Child);
@@ -51,11 +51,12 @@ fn daemon_reloads_moved_vault_documents_and_delivers_reminders_after_repair() ->
     static IMAGE: OnceLock<Vec<u8>> = OnceLock::new();
     fixture::install(
         &helpers.join("notify-send"),
-        include_str!("support/notify.rs"),
+        include_str!("../../mcbtodo-daemon/tests/support/notify.rs"),
         &IMAGE,
     )?;
     let _daemon = TempDaemon(
-        Command::new(env!("CARGO_BIN_EXE_mcbtodo-daemon"))
+        Command::new(env!("CARGO_BIN_EXE_mcbtodo"))
+            .arg("serve")
             .env_clear()
             .env("HOME", home.path())
             .env("PATH", &helpers)

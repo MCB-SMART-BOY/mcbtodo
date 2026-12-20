@@ -151,7 +151,7 @@ impl Runtime {
                 change
             }
             Err(error) => {
-                eprintln!("mcbtodo-daemon: Vault watcher stopped: {error:#}");
+                eprintln!("mcbtodo serve: Vault watcher stopped: {error:#}");
                 self.vault_watcher = None;
                 Some(WatchChange::Rescan)
             }
@@ -318,7 +318,7 @@ impl Runtime {
         let message = format!("{error:#}");
         if self.last_vault_error.as_ref() != Some(&message) {
             self.vault_watch_version = Uuid::new_v4();
-            eprintln!("mcbtodo-daemon: refreshing Vault views: {message}");
+            eprintln!("mcbtodo serve: refreshing Vault views: {message}");
             self.last_vault_error = Some(message);
         }
         Response::Error {

@@ -117,7 +117,7 @@ fn daemon_calendar_uses_the_same_rows_for_render_selection_and_refresh() -> Resu
 
     state.reload(&root, &mut vault);
     wait_for_calendar(&mut state, &mut vault);
-    assert!(screen(&state, &vault, 80, 16).contains("Start mcbtodo-daemon"));
+    assert!(screen(&state, &vault, 80, 16).contains("Start mcbtodo serve"));
     assert_eq!(state.selected_focus(&vault), None);
     press(&mut state, &vault, "hl");
     assert_eq!(state.day, through);
@@ -1524,7 +1524,7 @@ fn default_time_block_leaves_the_work_unit_unchanged_when_the_daemon_is_absent()
 
     state.create_time_block(&root, &mut vault, &paths, block);
 
-    assert!(state.message.contains("Start mcbtodo-daemon"));
+    assert!(state.message.contains("Start mcbtodo serve"));
     assert!(matches!(state.overlay, Overlay::TimeBlock(_)));
     assert_eq!(std::fs::read(path).unwrap(), original);
 }
@@ -1542,7 +1542,7 @@ fn offline_time_block_picker_does_not_offer_locally_loaded_work_units() {
 
     assert!(matches!(state.overlay, Overlay::None));
     assert!(state.message.contains("Cannot load WorkUnits"));
-    assert!(state.message.contains("Start mcbtodo-daemon"));
+    assert!(state.message.contains("Start mcbtodo serve"));
     let text = screen(&state, &vault, 100, 20);
     assert!(text.contains("Cannot load WorkUnits"), "{text}");
 }
@@ -3187,7 +3187,7 @@ fn async_calendar_recovers_from_connection_error_and_reconciles_focus_after_inva
     wait_for_calendar(&mut state, &mut vault);
     let err_screen = screen(&state, &vault, 84, 16);
     assert!(err_screen.contains("Calendar error"), "{err_screen}");
-    assert!(err_screen.contains("mcbtodo-daemon"), "{err_screen}");
+    assert!(err_screen.contains("mcbtodo serve"), "{err_screen}");
 
     // 2. Start daemon socket, press reload (`r`), verify recovery and focus reconciliation across reorder.
     let listener = UnixListener::bind(paths.socket_path())?;

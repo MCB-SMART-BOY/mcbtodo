@@ -4,7 +4,7 @@ Linux 开发树。使用所有者运行下方演练。具名 User 的授权和�
 
 ## 从空库开始
 
-使用同一份源码构建 [CLI 和 Daemon](../examples/README.md) 及可选的 [GPUI 桌面](gui-daily.md)。命令示例假定程序都在 PATH 内。练习请选新的空目录。前一个开发契约和已发布的 Markdown 库都不会自动转换。保留原件，不要把试验库覆盖到现有目录。
+使用同一份源码构建 [核心程序](../examples/README.md) 及可选的 [GPUI 桌面](gui-daily.md)。命令示例假定程序都在 PATH 内。练习请选新的空目录。前一个开发契约和已发布的 Markdown 库都不会自动转换。保留原件，不要把试验库覆盖到现有目录。
 
 在第一个终端准备一个隔离的 HOME，把第一行输出的路径也用于第二个终端。Daemon 保持运行。
 
@@ -12,8 +12,8 @@ Linux 开发树。使用所有者运行下方演练。具名 User 的授权和�
 demo=$(mktemp -d)
 printf '%s\n' "$demo"
 export HOME="$demo" XDG_CONFIG_HOME="$demo/config"
-mcb workspace init 工作室
-mcbtodo-daemon
+mcbtodo workspace init 工作室
+mcbtodo serve
 ```
 
 在第二个终端将第一行的示例路径换成上一步的输出。这里用 jq 从回执里读出 Scope 身份。
@@ -21,22 +21,22 @@ mcbtodo-daemon
 ```sh
 demo=/tmp/示例目录
 export HOME="$demo" XDG_CONFIG_HOME="$demo/config"
-mcb add 回顾本周
-design=$(mcb workspace scope 产品设计 | jq -er '.created[0]')
-mcb workspace scopes
-mcb --scope "$design" add 评审原型
-mcb --scope "$design" add 发布规范 --after 评审原型
-mcb --scope "$design" why 发布规范
-mcb --scope "$design" tui --chat
+mcbtodo add 回顾本周
+design=$(mcbtodo workspace scope 产品设计 | jq -er '.created[0]')
+mcbtodo workspace scopes
+mcbtodo --scope "$design" add 评审原型
+mcbtodo --scope "$design" add 发布规范 --after 评审原型
+mcbtodo --scope "$design" why 发布规范
+mcbtodo --scope "$design" tui --chat
 ```
 
 也可以运行 `mcbtodo-gui --scope "$design" --chat`，或省略 `--chat` 从工作台开始。所有者的日常 CLI 允许服务离线时独占打开根。终端交互和桌面可[按需启动服务](../deploy/systemd/README.md)，MCP 和具名会话使用已有服务。已连接后写入中断，客户端不会改走离线路径重交。
 
-`--vault PATH` 只指定本次目标。要切换后续启动的工作区，退出使用旧库的客户端并停止原服务，再用 `mcb --vault PATH workspace use`。也可打开 `mcbtodo-gui --choose`，选择并确认现有工作区。设备在 `~/.mcbtodo/state/workspace.json` 记录路径和根身份。选中的库不可用时请重新选择，程序不会改用另一个库。显示时区依次取显式参数、本机配置、`TZ`、可识别的系统时区和 UTC。
+`--vault PATH` 只指定本次目标。要切换后续启动的工作区，退出使用旧库的客户端并停止原服务，再用 `mcbtodo --vault PATH workspace use`。也可打开 `mcbtodo-gui --choose`，选择并确认现有工作区。设备在 `~/.mcbtodo/state/workspace.json` 记录路径和根身份。选中的库不可用时请重新选择，程序不会改用另一个库。显示时区依次取显式参数、本机配置、`TZ`、可识别的系统时区和 UTC。
 
 ## 三个页面和一个操作环境
 
-- **工作台**把待处理、可执行和时间轴放在一起。过期、昨天遗留、未排期和受阻的工作可能重合，日清单只列一次。桌面和终端都能在清单与时间轴上定位同一项，桌面选中后可在日程、工作项、关系图和画布间继续查看同一项。只有实际占用当天时段的工作才上时间轴。截止日不占时长。收件项先用 `mcb inbox` 整理归档。
+- **工作台**把待处理、可执行和时间轴放在一起。过期、昨天遗留、未排期和受阻的工作可能重合，日清单只列一次。桌面和终端都能在清单与时间轴上定位同一项，桌面选中后可在日程、工作项、关系图和画布间继续查看同一项。只有实际占用当天时段的工作才上时间轴。截止日不占时长。收件项先用 `mcbtodo inbox` 整理归档。
 - **桌面排期**时，把工作项拖到日或周时间轴。新时段默认一小时，改期保留原时长。按 Esc 可中止拖动。需要精确到分钟时，选中工作并点空白时段，在详情栏修改后保存。重叠预览只提示当前范围可见的安排，最终由工作区核对，存在冲突时先打开共享计划确认。
 - **会话**是独立页面。工作台按 `c` 进入，`Ctrl+L` 直达，`Esc` 或 `Ctrl+B` 返回。输入“下一步”查看至多五项可做的工作。`/why` 解释焦点项的前置。本机保留每个对话最近 100 条消息。CLI 和 TUI 用 `/ask` 提问，GUI 选用 Agent 后直接输入文字。输入 `/agent local` 回到本机记录。详见[连接 OpenCode 和 Codex](scope-shell.md#连接-opencode-和-codex)。
 - **共享计划**可用 `Ctrl+P` 打开。桌面在当前工作台侧栏审阅，点差异标题回到对应工作。草稿、选择、修改、采纳和撤回按计划身份共享。机器换了接入方式也能继续审阅。计划来源只说明从哪个入口起草。
@@ -44,7 +44,7 @@ mcb --scope "$design" tui --chat
 
 根 Scope 也能打开自己的会话。以下介绍所有者的视图。具名会话只看到直接归属绑定范围的工作。所有者的范围工作台只包含直接归属或被显式收录的工作，子范围需单独进入。`workspace collect` 增加可见成员，修改会作用到同一份工作。`workspace move` 改变唯一归属。范围外的前置仍会阻塞工作。范围外的占用只提示时段，省略标题和 ID。一个 Scope 可以有多个同时打开的会话，彼此不共用输入框，也无需为每个 Scope 启动服务。
 
-**区分全库概览与根范围。** 未指定 `--scope` 的所有者 CLI 和 MCP 查询可查看全库工作，计划默认属于根。TUI 和 GUI 默认打开根的范围工作台。要在四端看到同一集合，用 `mcb workspace head` 中的 `root` 或目录里的子范围 UUID 显式指定 `--scope`。从全库概览看到的子范围工作，须进入相应范围或先收录，才能加入根计划。没有指定范围的 MCP 还能读取完整提交日志。
+**区分全库概览与根范围。** 未指定 `--scope` 的所有者 CLI 和 MCP 查询可查看全库工作，计划默认属于根。TUI 和 GUI 默认打开根的范围工作台。要在四端看到同一集合，用 `mcbtodo workspace head` 中的 `root` 或目录里的子范围 UUID 显式指定 `--scope`。从全库概览看到的子范围工作，须进入相应范围或先收录，才能加入根计划。没有指定范围的 MCP 还能读取完整提交日志。
 
 ## 先操作，再决定哪些事需要计划
 
@@ -73,39 +73,39 @@ mcb --scope "$design" tui --chat
 从前面的设计范围起草一份计划。下面使用固定日期，方便分别在 19 日和 20 日核对。
 
 ```sh
-id=$(mcb --scope "$design" plan draft --schedule 评审原型 2026-12-19T09:00 10:00 \
+id=$(mcbtodo --scope "$design" plan draft --schedule 评审原型 2026-12-19T09:00 10:00 \
     --due 发布规范 2026-12-20 --ids)
-draft=$(mcb --scope "$design" plan show "$id" --json)
+draft=$(mcbtodo --scope "$design" plan show "$id" --json)
 printf '%s\n' "$draft" | jq .
 ```
 
 在任一工作台勾掉第二行并把第一行改到 09:30，或者在看过上面的差异后执行下列调整。两种操作任选一次，原预览会随修改失效。
 
 ```sh
-mcb --scope "$design" plan revise "$id" --only 1 --time 1 2026-12-19T09:30 10:30 \
+mcbtodo --scope "$design" plan revise "$id" --only 1 --time 1 2026-12-19T09:30 10:30 \
     --proof "$(printf '%s\n' "$draft" | jq -er .proof)"
-reviewed=$(mcb --scope "$design" plan show "$id" --json)
+reviewed=$(mcbtodo --scope "$design" plan show "$id" --json)
 printf '%s\n' "$reviewed" | jq .
 ```
 
 确认调整后的差异，再提交刚刚审阅的版本。不要在提交时临时取一个未读过的最新证明。
 
 ```sh
-mcb --scope "$design" plan apply "$id" --proof "$(printf '%s\n' "$reviewed" | jq -er .proof)"
-mcb --scope "$design" workbench --date 2026-12-20
-applied=$(mcb --scope "$design" plan show "$id" --json)
+mcbtodo --scope "$design" plan apply "$id" --proof "$(printf '%s\n' "$reviewed" | jq -er .proof)"
+mcbtodo --scope "$design" workbench --date 2026-12-20
+applied=$(mcbtodo --scope "$design" plan show "$id" --json)
 printf '%s\n' "$applied" | jq .
 ```
 
 第二天应能找到昨日未完成的评审，发布仍受阻且没有被补上截止日。复核后撤回整份安排，然后完成评审，查看发布是否解锁。
 
 ```sh
-mcb --scope "$design" plan undo "$id" --proof "$(printf '%s\n' "$applied" | jq -er .proof)"
-mcb --scope "$design" done 评审原型
-mcb --scope "$design" next
+mcbtodo --scope "$design" plan undo "$id" --proof "$(printf '%s\n' "$applied" | jq -er .proof)"
+mcbtodo --scope "$design" done 评审原型
+mcbtodo --scope "$design" next
 ```
 
-[接入 MCP](mcp-daily.md) 时可用 `mcb --scope "$design" mcp serve`。默认可以查询和保存新草稿。`--allow-plan-decisions` 允许修订、提交和撤回，包括连接自己起草的计划。`--allow-work-changes` 允许用 `workspace_submit` 直接增改工作、收件状态、日期、时段、前置、完成和重开，有权直接写时可以绕开计划流程。两个选项可单独或同时使用。工具参数不能扩大已授予的能力。需要独立复核的场合，不应把这些能力一起交给提案方。
+[接入 MCP](mcp-daily.md) 时可用 `mcbtodo --scope "$design" mcp serve`。默认可以查询和保存新草稿。`--allow-plan-decisions` 允许修订、提交和撤回，包括连接自己起草的计划。`--allow-work-changes` 允许用 `workspace_submit` 直接增改工作、收件状态、日期、时段、前置、完成和重开，有权直接写时可以绕开计划流程。两个选项可单独或同时使用。工具参数不能扩大已授予的能力。需要独立复核的场合，不应把这些能力一起交给提案方。
 
 **当前能力边界**见[本机会话和委托](scope-shell.md)。具名 User 还须在工作区持有相应的权限。只把受信程序接入同一操作系统账户。按对象授权、自动调度和外部结果验收仍待验证。
 
@@ -115,19 +115,19 @@ mcb --scope "$design" next
 本段适用于当前开发树。沿用上面两个终端的临时 HOME。在一个新项目中让阅读先行，映射和地址转换可以分别推进，测试等两项都完成后再做。[项目活动期和截止日](workspace-root.md#按日期找项目)独立设置，不占用日历时间。在 TUI、GUI 范围选择或 Shell 的 `/scopes` 可查看项目日期。
 
 ```sh
-os=$(mcb workspace scope 'Rust OS' --project --from 2026-11-20 \
+os=$(mcbtodo workspace scope 'Rust OS' --project --from 2026-11-20 \
   --through 2027-03-01 --due 2027-03-01 | jq -er '.created[0]')
-mcb workspace scopes --on 2026-11-20
+mcbtodo workspace scopes --on 2026-11-20
 doc=$(printf '# Rust OS\n\n页表管理\n' |
-  mcb workspace resource put --home "$os" | jq -er '.created[0]')
-mcb workspace link "$os" "$doc"
-mcb --scope "$os" notes
+  mcbtodo workspace resource put --home "$os" | jq -er '.created[0]')
+mcbtodo workspace link "$os" "$doc"
+mcbtodo --scope "$os" notes
 ```
 
 先核对说明和修订。若需独立 Agent 阅读，按[说明授权](mcp-daily.md#委托读取范围说明)单独开放 `scope_notes`。下方是预先写好的拆分示例。保存草稿不会自动记录它参考了哪一份说明。
 
 ```sh
-id=$(mcb --scope "$os" plan draft --stdin --ids <<'JSON'
+id=$(mcbtodo --scope "$os" plan draft --stdin --ids <<'JSON'
 [
   {"action":"create","key":"test","title":"运行测试","requires":["@map","@translate"]},
   {"action":"create","key":"map","title":"实现映射","requires":["@read"]},
@@ -136,8 +136,8 @@ id=$(mcb --scope "$os" plan draft --stdin --ids <<'JSON'
 ]
 JSON
 )
-mcb --scope "$os" plan show "$id"
-mcb --scope "$os" next
+mcbtodo --scope "$os" plan show "$id"
+mcbtodo --scope "$os" next
 ```
 
 最后一行应没有工作。若由独立 User 草拟，先给它这个范围的 `read,draft`，再让它用自己的票据调用 `daily_plan_draft`，把同一数组作为 `edits`。已保存的草稿只需按编号打开，避免重复创建。`key` 是草稿内 1 至 48 个英文字母、数字、下划线或连字符，`@key` 可以引用后面的行。已有前置用本范围可见的工作 UUID。新工作归属当前范围。新建行内只填标题和前置，排期、截止等在采纳后再设。
@@ -149,12 +149,12 @@ mcb --scope "$os" next
 下面以 CLI 只保留第 2、4 行为例。先读差异，确认愿意采纳，再执行下一段。若已在工作台提交，跳过这两段。
 
 ```sh
-draft=$(mcb --scope "$os" plan show "$id" --json)
+draft=$(mcbtodo --scope "$os" plan show "$id" --json)
 printf '%s\n' "$draft" | jq .
 ```
 
 ```sh
-part=$(mcb --scope "$os" plan revise "$id" --only 2,4 \
+part=$(mcbtodo --scope "$os" plan revise "$id" --only 2,4 \
   --proof "$(printf '%s\n' "$draft" | jq -er .proof)" --json)
 printf '%s\n' "$part" | jq .
 ```
@@ -162,13 +162,13 @@ printf '%s\n' "$part" | jq .
 确认刚刚看到的两项和依赖关系后提交。阅读是唯一就绪项。此时可先选择撤回，或继续完成阅读。
 
 ```sh
-mcb --scope "$os" plan apply "$id" --proof "$(printf '%s\n' "$part" | jq -er .proof)"
-mcb --scope "$os" next
-mcb --scope "$os" plan show "$id"
+mcbtodo --scope "$os" plan apply "$id" --proof "$(printf '%s\n' "$part" | jq -er .proof)"
+mcbtodo --scope "$os" next
+mcbtodo --scope "$os" plan show "$id"
 ```
 
 - 想撤回时，使用最后一次 `plan show` 给出的撤回命令。撤回会同时移除未被使用的新工作和本批依赖，保留历史，原编号不可复用。工作已修改、已完成、被收录或有新关联时，须重新检查实际使用情况。另一个人仅保存草稿不能锁住工作。原工作撤回后，引用它的草稿必须修订才能采纳。
-- 想继续时，运行 `mcb --scope "$os" done '阅读 Sv39' --ids | mcb --scope "$os" show --stdin`。只保留第 2、4 行会解锁映射。若采纳全部四项，会同时解锁映射和地址转换。仅完成其中一项仍不能解锁测试。
+- 想继续时，运行 `mcbtodo --scope "$os" done '阅读 Sv39' --ids | mcbtodo --scope "$os" show --stdin`。只保留第 2、4 行会解锁映射。若采纳全部四项，会同时解锁映射和地址转换。仅完成其中一项仍不能解锁测试。
 
 ## 冲突、断线和恢复
 

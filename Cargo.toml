@@ -24,6 +24,8 @@ icalendar = { version = "0.17.17", default-features = false }
 meros = { version = "0.3.1", features = ["runtime"] }
 meros-dag = "0.1.0"
 mcbtodo-agent-codex = { path = "crates/agent-codex", version = "0.6.0" }
+mcbtodo-daemon = { path = "apps/mcbtodo-daemon", version = "0.6.0", default-features = false }
+mcbtodo-worker = { path = "apps/mcbtodo-worker", version = "0.6.0" }
 mcbtodo-client = { path = "crates/client", version = "0.6.0" }
 mcbtodo-domain = { path = "crates/domain", version = "0.6.0" }
 mcbtodo-execution = { path = "crates/execution", version = "0.6.0" }

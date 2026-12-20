@@ -176,10 +176,10 @@ W 为 2,048 时拆开看，单位仍为微秒。写入包含写前核对、日�
 set -eo pipefail
 export CARGO_TARGET_DIR="$(mktemp -d)"
 cargo xtask bench completion > stages.jsonl
-cargo build --locked --release -p mcbtodo-daemon --bin mcbtodo-daemon -p mcbtodo --bin mcb --example complete_pipelines
+cargo build --locked --release -p mcbtodo --bin mcbtodo -p mcbtodo-daemon --example complete_pipelines
 bin="$CARGO_TARGET_DIR/release"
-"$bin/examples/complete_pipelines" "$bin/mcbtodo-daemon" "$bin/mcb" 32,256,1024,2048 5 > pipelines.jsonl
-MCB_BENCH_WIDE_VIEWS=1 "$bin/examples/complete_pipelines" "$bin/mcbtodo-daemon" "$bin/mcb" 2048 5 > wide.jsonl
+"$bin/examples/complete_pipelines" "$bin/mcbtodo" 32,256,1024,2048 5 > pipelines.jsonl
+MCB_BENCH_WIDE_VIEWS=1 "$bin/examples/complete_pipelines" "$bin/mcbtodo" 2048 5 > wide.jsonl
 ```
 
 相关回归入口包括[提交顺序与外部编辑](../apps/mcbtodo-daemon/src/server/ipc/tests.rs)、[写入回执](../apps/mcbtodo/tests/socket/done.rs)、[批量游标](../apps/mcbtodo/tests/socket/batch.rs)、[视图补丁](../crates/protocol/tests/views.rs)和[安装包验证](../xtask/src/smoke.rs)。

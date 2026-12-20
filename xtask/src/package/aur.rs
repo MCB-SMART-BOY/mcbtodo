@@ -114,17 +114,8 @@ fn desktop_asset(dir: &Path, arch: &str) -> Result<String> {
         .arg("-C")
         .arg(temp.path()))?;
     let usr = temp.path().join(stem).join("usr");
-    for program in [
-        "mcb",
-        "mcbtodo",
-        "mcbtodo-daemon",
-        "mcbtodo-worker",
-        "mcbtodo-gui",
-    ] {
-        super::check_elf(&usr.join("bin").join(program), arch)?;
-    }
+    super::check_payload(&usr, arch, true)?;
     for path in [
-        "lib/systemd/user/mcbtodo-daemon.service",
         "share/applications/mcbtodo.desktop",
         "share/licenses/mcbtodo/LICENSE",
         "share/licenses/mcbtodo/third-party-notices.md",
@@ -135,25 +126,29 @@ fn desktop_asset(dir: &Path, arch: &str) -> Result<String> {
 }
 
 fn pin(source: &Path, binary: &Path, assets: &Path) -> Result<()> {
-    let source_hash = asset(assets, &format!("mcbtodo-{VERSION}-source.tar.gz"))?;
+    let file = format!("mcbtodo-{VERSION}-source.tar.gz");
+    let source_hash = asset(assets, &file)?;
+    // A source recipe for the unified runtime cannot install older split binaries.
+    let unit = Command::new("bsdtar")
+        .arg("-xOf")
+        .arg(assets.join(file))
+        .arg(format!(
+            "mcbtodo-{VERSION}/apps/mcbtodo-daemon/assets/mcbtodo-daemon.service"
+        ))
+        .output()?;
+    ensure!(unit.status.success(), "missing service in source archive");
+    super::check_unit(std::str::from_utf8(&unit.stdout)?)?;
     let x86 = desktop_asset(assets, ARCHES[0])?;
     let arm = desktop_asset(assets, ARCHES[1])?;
     let mut recipes = Vec::new();
     for dir in [source, binary] {
-        let recipe = fs::read_to_string(dir.join("PKGBUILD"))?;
-        let mut updated = String::new();
-        for line in recipe.lines() {
-            let line = match line.split_once('=').map(|(k, _)| k) {
-                Some("pkgver") => format!("pkgver={VERSION}"),
-                Some("pkgrel") => "pkgrel=1".to_owned(),
-                Some("sha256sums") => format!("sha256sums=('{source_hash}')"),
-                Some("sha256sums_x86_64") => format!("sha256sums_x86_64=('{x86}')"),
-                Some("sha256sums_aarch64") => format!("sha256sums_aarch64=('{arm}')"),
-                _ => line.to_owned(),
-            };
-            updated.push_str(&line);
-            updated.push('\n');
-        }
+        // Keep the last published PKGBUILD usable with its original artifacts.
+        // Only switch the build and install steps when pinning matching assets.
+        let updated = fs::read_to_string(dir.join("PKGBUILD.in"))?
+            .replace("@VERSION@", VERSION)
+            .replace("@SOURCE_SHA256@", &source_hash)
+            .replace("@X86_64_SHA256@", &x86)
+            .replace("@AARCH64_SHA256@", &arm);
         let tmp = tempfile::tempdir()?;
         fs::write(tmp.path().join("PKGBUILD"), &updated)?;
         recipes.push((dir, updated, srcinfo(tmp.path(), dir == binary)?));

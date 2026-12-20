@@ -3,8 +3,7 @@ use std::{
     process::{Command, Output},
 };
 
-const SHORT: &str = env!("CARGO_BIN_EXE_mcb");
-const LONG: &str = env!("CARGO_BIN_EXE_mcbtodo");
+const CORE: &str = env!("CARGO_BIN_EXE_mcbtodo");
 
 fn command(bin: &str, home: &Path, args: &[&str]) -> Command {
     let mut cmd = Command::new(bin);
@@ -30,7 +29,18 @@ fn text(result: Output) -> String {
 #[test]
 fn both_names_offer_the_same_progressive_help_without_opening_a_workspace() {
     let tmp = tempfile::tempdir().unwrap();
-    for bin in [SHORT, LONG] {
+    #[cfg(not(unix))]
+    let names = [CORE];
+    #[cfg(unix)]
+    let aliases = tempfile::tempdir().unwrap();
+    #[cfg(unix)]
+    let alias = aliases.path().join("mcb");
+    #[cfg(unix)]
+    let names = {
+        std::os::unix::fs::symlink(CORE, &alias).unwrap();
+        [CORE, alias.to_str().unwrap()]
+    };
+    for bin in names {
         let brief = text(invoke(bin, tmp.path(), &[]));
         assert_eq!(text(invoke(bin, tmp.path(), &["--help"])), brief);
         assert!(brief.contains("help all"));
@@ -121,7 +131,7 @@ fn invalid_queries_are_rejected_before_connecting() {
             "short",
         ],
     ] {
-        let output = invoke(SHORT, tmp.path(), args);
+        let output = invoke(CORE, tmp.path(), args);
         assert_eq!(output.status.code(), Some(2), "{args:?}");
         assert!(output.stdout.is_empty());
     }
@@ -145,7 +155,7 @@ fn done_rejects_invalid_revisions_paging_and_workspace_overrides_locally() {
         &["done", "Title", "--vault", "elsewhere"],
         &["--timezone", "UTC", "done", "Title"],
     ] {
-        let output = invoke(SHORT, tmp.path(), args);
+        let output = invoke(CORE, tmp.path(), args);
         assert_eq!(output.status.code(), Some(2), "{args:?}");
         assert!(output.stdout.is_empty());
     }
@@ -156,7 +166,7 @@ fn done_rejects_invalid_revisions_paging_and_workspace_overrides_locally() {
 #[test]
 fn daily_commands_never_fall_back_to_a_local_vault() {
     let tmp = tempfile::tempdir().unwrap();
-    text(invoke(LONG, tmp.path(), &["init"]));
+    text(invoke(CORE, tmp.path(), &["init"]));
     for args in [
         &["next"][..],
         &["plan", "list"],
@@ -173,10 +183,10 @@ fn daily_commands_never_fall_back_to_a_local_vault() {
         &["schedule", "title", "2026-12-18T11:00", "12:00"],
         &["move", "title", "2026-12-18T11:00", "12:00"],
     ] {
-        let output = invoke(SHORT, tmp.path(), args);
+        let output = invoke(CORE, tmp.path(), args);
         assert_eq!(output.status.code(), Some(6), "{args:?}");
         assert!(output.stdout.is_empty());
-        assert!(String::from_utf8_lossy(&output.stderr).contains("mcbtodo-daemon"));
+        assert!(String::from_utf8_lossy(&output.stderr).contains("mcbtodo serve"));
     }
 }
 
@@ -252,7 +262,7 @@ mod socket {
                 .collect();
             (listener, requests)
         });
-        let mut child = command(SHORT, tmp.path(), args)
+        let mut child = command(CORE, tmp.path(), args)
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
             .stderr(Stdio::piped())

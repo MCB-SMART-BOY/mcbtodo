@@ -258,14 +258,14 @@ pub(super) fn exercise(bin_dir: &Path, fixture: &Path) -> Result<()> {
         &mut process,
         &mut master,
         &mut screen,
-        "Start mcbtodo-daemon",
+        "Start mcbtodo serve",
     )?;
     ensure!(screen.screen().contents().contains("Offline draft"));
     finish_pty(&mut process, &mut master)?;
     expect_error(
         &smoke,
         &patch_args(None, PLAN, revision, r#"{"title":"Offline CLI"}"#)?,
-        "Start mcbtodo-daemon",
+        "Start mcbtodo serve",
     )?;
     ensure!(fs::read(plan_file(&default_vault))? == prior);
     println!("Disconnected daemon PTY=0 with retained draft, CLI=1, original bytes intact");

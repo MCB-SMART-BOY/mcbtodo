@@ -96,7 +96,7 @@ const VAULT_AUDIT: Duration = Duration::from_secs(30);
 
 const VAULT_WATCH_POLL: Duration = Duration::from_secs(1);
 
-const AUTOMATION_PAUSED: &str = "Automation is paused after restore. Review schedules and permissions, stop the daemon, run `mcb resume-automation --confirm`, then restart the daemon.";
+const AUTOMATION_PAUSED: &str = "Automation is paused after restore. Review schedules and permissions, stop the daemon, run `mcbtodo resume-automation --confirm`, then restart the daemon.";
 
 // The daemon lock serializes this startup check with offline recovery and resume.
 // A dangling symlink is still a hold. Only an absent marker permits execution.
@@ -106,7 +106,7 @@ fn automation_held(paths: &WorkspacePaths) -> bool {
         Ok(_) => true,
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => false,
         Err(error) => {
-            eprintln!("mcbtodo-daemon: checking {}: {error}", marker.display());
+            eprintln!("mcbtodo serve: checking {}: {error}", marker.display());
             true
         }
     }
@@ -137,14 +137,14 @@ impl RuntimeOptions {
         let session = match parse_checkpoint(paths) {
             Ok((directory, key)) => session.with_parse_cache(directory, key),
             Err(error) => {
-                eprintln!("mcbtodo-daemon: parse cache unavailable: {error:#}");
+                eprintln!("mcbtodo serve: parse cache unavailable: {error:#}");
                 session
             }
         };
         let service = MerosWorkUnitGraph::start_live(session.with_history(paths.state_dir()));
         service
             .inspect_err(|error| {
-                eprintln!("mcbtodo-daemon: starting Meros WorkUnit graph service: {error}");
+                eprintln!("mcbtodo serve: starting Meros WorkUnit graph service: {error}");
             })
             .ok()
     }
@@ -247,7 +247,7 @@ impl Runtime {
         require_workflow_storage(store.capabilities())?;
         let automation_held = automation_held(&paths);
         if automation_held {
-            eprintln!("mcbtodo-daemon: {AUTOMATION_PAUSED}");
+            eprintln!("mcbtodo serve: {AUTOMATION_PAUSED}");
         }
         #[cfg(feature = "meros-graph")]
         if paths.vault_root().is_dir() {
@@ -258,14 +258,14 @@ impl Runtime {
                     );
             if let Err(error) = recovery.recover_day_plan() {
                 eprintln!(
-                    "mcbtodo-daemon: unfinished day plan, check the conflicting files before recovery: {error:#}"
+                    "mcbtodo serve: unfinished day plan, check the conflicting files before recovery: {error:#}"
                 );
             }
         }
         let vault_watcher = match VaultWatcher::new(&paths.vault_root()) {
             Ok(watcher) => Some(watcher),
             Err(error) => {
-                eprintln!("mcbtodo-daemon: Vault auto-validation unavailable: {error:#}");
+                eprintln!("mcbtodo serve: Vault auto-validation unavailable: {error:#}");
                 None
             }
         };
@@ -293,7 +293,7 @@ impl Runtime {
             paths,
         };
         if let Err(error) = runtime.refresh_reminders(mcbtodo_vault::CaptureMode::Verify) {
-            eprintln!("mcbtodo-daemon: validating Vault: {error:#}");
+            eprintln!("mcbtodo serve: validating Vault: {error:#}");
             if runtime.paths.vault_root().exists() {
                 runtime.last_vault_error = Some(format!("{error:#}"));
             }
@@ -614,9 +614,10 @@ impl Runtime {
         let binary = match worker_binary_path() {
             Ok(binary) => binary,
             Err(error) => {
-                return self
-                    .execution()
-                    .fail(run, &format!("Could not locate mcbtodo-worker: {error}"));
+                return self.execution().fail(
+                    run,
+                    &format!("Could not locate the Worker executable: {error}"),
+                );
             }
         };
         self.spawn_worker_at(run, job, worker_job, binary)
@@ -650,7 +651,7 @@ impl Runtime {
             Err(error) => {
                 self.store.fail_attempt(
                     &attempt,
-                    &format!("Could not locate mcbtodo-worker: {error}"),
+                    &format!("Could not locate the Worker executable: {error}"),
                 )?;
                 return Ok(());
             }
@@ -754,7 +755,7 @@ impl Runtime {
             agent_unused,
         )? {
             eprintln!(
-                "mcbtodo-daemon: run_id={} attempt_id={} provider_id={provider_id} outcome=outcome_unknown",
+                "mcbtodo serve: run_id={} attempt_id={} provider_id={provider_id} outcome=outcome_unknown",
                 worker.run_id, worker.attempt.id
             );
         }
@@ -777,48 +778,35 @@ fn worker_inputs(job: &NodeJob) -> Result<serde_json::Map<String, serde_json::Va
         .collect()
 }
 
+#[cfg(not(test))]
 fn worker_binary_path() -> Result<PathBuf> {
-    let current = std::env::current_exe().context("locating daemon executable")?;
-    let parent = current
-        .parent()
-        .context("daemon executable has no parent")?;
-    #[cfg(test)]
-    let parent = {
-        // Unit tests live under the Cargo profile's deps/ or build/.../out/.
-        // Never search arbitrary ancestors of an installed executable.
-        parent
-            .ancestors()
-            .find_map(|dir| {
-                matches!(dir.file_name()?.to_str()?, "deps" | "build")
-                    .then(|| dir.parent())
-                    .flatten()
-            })
-            .unwrap_or(parent)
-    };
-    worker_in(parent)
+    // Fail closed after a package replacement. Exec the running image so a
+    // rename between this check and spawn cannot switch the child binary.
+    mcbtodo_execution::verified_current_exe()?;
+    Ok(PathBuf::from("/proc/self/exe"))
 }
 
-fn worker_in(directory: &Path) -> Result<PathBuf> {
-    let worker = directory.join("mcbtodo-worker");
+// The Rust test harness does not dispatch internal roles. Integration tests
+// and installed services always use the running core image above.
+#[cfg(test)]
+fn worker_binary_path() -> Result<PathBuf> {
+    let harness = std::env::current_exe()?;
+    let profile = harness
+        .ancestors()
+        .find(|path| {
+            matches!(
+                path.file_name().and_then(|name| name.to_str()),
+                Some("deps" | "build")
+            )
+        })
+        .and_then(Path::parent)
+        .context("locating the Cargo test profile")?;
+    let core = profile.join("mcbtodo");
     ensure!(
-        worker.is_file(),
-        "mcbtodo-worker is missing in {}",
-        directory.display()
+        core.is_file(),
+        "build the mcbtodo binary before running service tests"
     );
-    Ok(worker)
-}
-
-#[test]
-fn installed_daemon_never_uses_a_worker_from_an_ancestor() -> Result<()> {
-    let temp = tempfile::tempdir()?;
-    let bin = temp.path().join("bin");
-    std::fs::create_dir(&bin)?;
-    std::fs::write(temp.path().join("mcbtodo-worker"), [])?;
-    assert!(worker_in(&bin).is_err());
-    let sibling = bin.join("mcbtodo-worker");
-    std::fs::write(&sibling, [])?;
-    assert_eq!(worker_in(&bin)?, sibling);
-    Ok(())
+    Ok(core)
 }
 
 fn decode_worker_result(

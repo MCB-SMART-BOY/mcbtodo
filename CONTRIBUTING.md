@@ -13,17 +13,17 @@ cargo test --locked -p mcbtodo --test workspace_root
 按[操作示例](examples/README.md)在临时 HOME 用 `mcb workspace init` 生成新根。要检查旧 Markdown 数据，用[固定回归输入](tests/fixtures/vault/)只读运行以下命令。涉及写入时仅操作临时副本。个人库、配置、凭据、备份和运行状态留在仓库之外。
 
 ```sh
-cargo run --locked --bin mcb -- --vault tests/fixtures/vault --timezone Asia/Shanghai validate
-cargo run --locked --bin mcb -- --vault tests/fixtures/vault --timezone Asia/Shanghai outline
+cargo run --locked --bin mcbtodo -- --vault tests/fixtures/vault --timezone Asia/Shanghai validate
+cargo run --locked --bin mcbtodo -- --vault tests/fixtures/vault --timezone Asia/Shanghai outline
 ```
 
-Linux 上构建四个同版程序。要运行真实服务，请使用独立测试账户或临时 HOME，先停掉同一工作区内其他版本的服务。
+Linux 上只需构建一个核心程序。要运行真实服务，请使用独立测试账户或临时 HOME，先停掉同一工作区内其他版本的服务。
 
 ```sh
-cargo build --locked --workspace --bin mcb --bin mcbtodo --bin mcbtodo-daemon --bin mcbtodo-worker
+cargo build --locked -p mcbtodo --bin mcbtodo
 ```
 
-使用构建目录中的程序按[首次使用](README.md#开始使用)运行。桌面预览另有 [GUI 工程](docs/gui-daily.md)。
+使用构建目录中的 `mcbtodo` 按[示例](examples/README.md)运行，后台服务使用 `mcbtodo serve`。桌面预览另有 [GUI 工程](docs/gui-daily.md)。
 
 ## 怎样修改契约
 

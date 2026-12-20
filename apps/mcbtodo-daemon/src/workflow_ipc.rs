@@ -153,7 +153,7 @@ pub(super) fn error_response(error: WorkflowCommandError) -> Response {
         | InvalidRevision(_)
         | InvalidDependency(_) => ErrorCode::InvalidRequest,
         Internal(source) => {
-            eprintln!("mcbtodo-daemon: workflow request: {source:#}");
+            eprintln!("mcbtodo serve: workflow request: {source:#}");
             ErrorCode::Internal
         }
     };

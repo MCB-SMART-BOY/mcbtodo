@@ -11,15 +11,22 @@ use std::{
 
 const UNIT: &str = "mcbtodo-daemon.service";
 
-pub(super) fn installed(name: &str) -> Result<PathBuf> {
-    if let Some(dir) = std::env::var_os("MCB_RUNTIME_DIR") {
-        let dir = PathBuf::from(dir);
+pub(super) fn installed() -> Result<PathBuf> {
+    runtime_path(
+        &std::env::current_exe()?,
+        std::env::var_os("MCB_RUNTIME_DIR").map(PathBuf::from),
+    )
+}
+
+fn runtime_path(executable: &Path, configured: Option<PathBuf>) -> Result<PathBuf> {
+    let program = if let Some(dir) = configured {
         ensure!(dir.is_absolute(), "MCB_RUNTIME_DIR 需要指定绝对路径");
-        let program = dir.join(name);
-        ensure!(program.is_file(), "找不到配套程序 {}", program.display());
-        return Ok(program);
-    }
-    Ok(std::env::current_exe()?.with_file_name(name))
+        dir.join("mcbtodo")
+    } else {
+        executable.with_file_name("mcbtodo")
+    };
+    ensure!(program.is_file(), "找不到核心程序 {}", program.display());
+    Ok(program)
 }
 
 #[derive(Debug)]
@@ -39,43 +46,68 @@ fn absent(e: &anyhow::Error) -> bool {
         Some(ProtocolError::Io(e)) if e.kind() == io::ErrorKind::NotConnected)
 }
 
+// A local mask is still an explicit opt-out when the user manager is offline.
+fn check_mask(base: &Path) -> Result<()> {
+    let unit = base.join("systemd/user").join(UNIT);
+    let empty = std::fs::symlink_metadata(&unit).is_ok_and(|m| m.is_file() && m.len() == 0);
+    let masked = std::fs::read_link(&unit).is_ok_and(|target| target == Path::new("/dev/null"));
+    ensure!(!empty && !masked, "{UNIT} is masked");
+    Ok(())
+}
+
+fn packaged_unit(state: &str) -> Result<bool> {
+    ensure!(
+        !state.lines().any(|l| matches!(
+            l,
+            "LoadState=masked" | "UnitFileState=masked" | "UnitFileState=masked-runtime"
+        )),
+        "{UNIT} is masked"
+    );
+    let mut commands = state.lines().filter(|l| l.starts_with("ExecStart="));
+    Ok(state.lines().any(|l| l == "LoadState=loaded")
+        && state
+            .lines()
+            .any(|l| l == "FragmentPath=/usr/lib/systemd/user/mcbtodo-daemon.service")
+        && state.lines().any(|l| l == "DropInPaths=")
+        && commands.next().is_some_and(|line| {
+            line.starts_with("ExecStart={ path=/usr/bin/mcbtodo ; argv[]=/usr/bin/mcbtodo serve ;")
+                && line.matches("argv[]=").count() == 1
+        })
+        && commands.next().is_none())
+}
+
 // Only delegate to a packaged unit with the matching executable and home.
 // Never launch a stale Cargo unit or silently unmask an administrator's unit.
-fn system_start(paths: &WorkspacePaths, root: &Path, daemon: &Path) -> Result<bool> {
-    if daemon != Path::new("/usr/bin/mcbtodo-daemon")
-        || location::resolve(paths, None).ok().as_deref() != Some(root)
-        || std::env::var_os("XDG_RUNTIME_DIR").is_none()
-    {
+fn system_start(paths: &WorkspacePaths, root: &Path, core: &Path) -> Result<bool> {
+    let xdg = |key| {
+        std::env::var_os(key)
+            .map(PathBuf::from)
+            .filter(|dir| dir.is_absolute())
+    };
+    let config = xdg("XDG_CONFIG_HOME").unwrap_or_else(|| paths.home_dir().join(".config"));
+    check_mask(&config)?;
+    let Some(runtime) = xdg("XDG_RUNTIME_DIR") else {
         return Ok(false);
-    }
+    };
+    check_mask(&runtime)?;
     let Some(out) = Process::new("/usr/bin/systemctl")
         .args([
             "--user",
             "show",
+            "--all",
             "-p",
-            "LoadState,FragmentPath,DropInPaths,ExecStart",
+            "LoadState,UnitFileState,FragmentPath,DropInPaths,ExecStart",
             UNIT,
         ])
         .output()
         .ok()
-        .filter(|o| o.status.success())
     else {
         return Ok(false);
     };
-    let state = String::from_utf8_lossy(&out.stdout);
-    ensure!(
-        !state.lines().any(|l| l == "LoadState=masked"),
-        "mcbtodo-daemon.service is masked"
-    );
-    if !state
-        .lines()
-        .any(|l| l == "FragmentPath=/usr/lib/systemd/user/mcbtodo-daemon.service")
-        || !state.lines().any(|l| l == "DropInPaths=")
-        || !state.lines().any(|l| {
-            l.starts_with(
-                "ExecStart={ path=/usr/bin/mcbtodo-daemon ; argv[]=/usr/bin/mcbtodo-daemon ;",
-            )
-        })
+    if !packaged_unit(&String::from_utf8_lossy(&out.stdout))?
+        || !out.status.success()
+        || core != Path::new("/usr/bin/mcbtodo")
+        || location::resolve(paths, None).ok().as_deref() != Some(root)
     {
         return Ok(false);
     }
@@ -95,7 +127,7 @@ fn system_start(paths: &WorkspacePaths, root: &Path, daemon: &Path) -> Result<bo
         .output()?;
     ensure!(
         out.status.success(),
-        "启动用户服务失败，运行 mcb doctor 检查。{}",
+        "启动用户服务失败，运行 mcbtodo doctor 检查。{}",
         String::from_utf8_lossy(&out.stderr).trim()
     );
     Ok(true)
@@ -205,26 +237,21 @@ impl Desk {
             Err(e) if absent(&e) && std::env::var_os("MCB_SESSION").is_none() => {}
             result => return result,
         }
-        let daemon = installed("mcbtodo-daemon")?;
-        ensure!(
-            daemon.is_file(),
-            "请将同一版 mcbtodo-daemon 安装到 {}",
-            daemon.display()
-        );
+        let core = installed()?;
         let mut log = tempfile::tempfile()?;
-        let mut child = if system_start(paths, &root, &daemon)? {
+        let mut child = if system_start(paths, &root, &core)? {
             None
         } else {
             Some(SessionService(
-                Process::new(&daemon)
-                    .arg("--vault")
+                Process::new(&core)
+                    .args(["serve", "--vault"])
                     .arg(&root)
                     .arg("--attached")
                     .stdin(Stdio::piped())
                     .stdout(Stdio::null())
                     .stderr(log.try_clone()?)
                     .spawn()
-                    .with_context(|| format!("starting {}", daemon.display()))?,
+                    .with_context(|| format!("starting {} serve", core.display()))?,
             ))
         };
         let deadline = Instant::now() + Duration::from_secs(8);
@@ -248,8 +275,74 @@ impl Desk {
                 Err(e) if absent(&e) && Instant::now() < deadline => {
                     thread::sleep(Duration::from_millis(60))
                 }
-                Err(e) => return Err(e).context("工作区连接失败，请运行 mcb doctor 检查"),
+                Err(e) => return Err(e).context("工作区连接失败，请运行 mcbtodo doctor 检查"),
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn packaged_service_must_run_only_the_canonical_serve_command() -> Result<()> {
+        let state = "LoadState=loaded\nFragmentPath=/usr/lib/systemd/user/mcbtodo-daemon.service\nDropInPaths=\nExecStart={ path=/usr/bin/mcbtodo ; argv[]=/usr/bin/mcbtodo serve ; ignore_errors=no ; }\n";
+        assert!(packaged_unit(state)?);
+        for mismatch in [
+            state.replace(" serve", ""),
+            state.replace(" serve", " serve --attached"),
+            state.replace(" serve", " service install"),
+            state.replace("/usr/bin/mcbtodo", "/usr/bin/mcbtodo-daemon"),
+            state.replace("path=/usr/bin", "path=/old/bin"),
+            state.replace("argv[]=/usr/bin", "argv[]=/old/bin"),
+            state.replace("DropInPaths=", "DropInPaths=/tmp/custom.conf"),
+            state.replace("FragmentPath=/usr/lib", "FragmentPath=/etc"),
+            state.replace("loaded", "not-found"),
+            format!("{state}ExecStart={{ path=/other ; argv[]=/other ; }}"),
+        ] {
+            assert!(!packaged_unit(&mismatch)?, "{mismatch}");
+        }
+        assert!(packaged_unit(&state.replace("loaded", "masked")).is_err());
+        assert!(packaged_unit("UnitFileState=masked-runtime\n").is_err());
+        Ok(())
+    }
+
+    #[test]
+    fn attached_fallback_respects_a_local_mask_without_a_running_manager() -> Result<()> {
+        let tmp = tempfile::tempdir()?;
+        let unit = tmp.path().join("systemd/user").join(UNIT);
+        std::fs::create_dir_all(unit.parent().unwrap())?;
+        check_mask(tmp.path())?;
+        std::fs::write(&unit, "")?;
+        assert!(check_mask(tmp.path()).is_err());
+        std::fs::write(&unit, "[Service]\nExecStart=/other\n")?;
+        check_mask(tmp.path())?;
+        std::fs::remove_file(&unit)?;
+        std::os::unix::fs::symlink("/dev/null", &unit)?;
+        assert!(check_mask(tmp.path()).is_err());
+        Ok(())
+    }
+
+    #[test]
+    fn runtime_dir_is_authoritative_and_legacy_binaries_are_ignored() -> Result<()> {
+        let dir = tempfile::tempdir()?;
+        let gui = dir.path().join("mcbtodo-gui");
+        for name in ["mcb", "mcbtodo-daemon", "mcbtodo-worker"] {
+            std::fs::write(dir.path().join(name), "")?;
+        }
+        assert!(runtime_path(&gui, None).is_err());
+        let core = dir.path().join("mcbtodo");
+        std::fs::write(&core, "")?;
+        assert_eq!(runtime_path(&gui, None)?, core);
+        assert_eq!(runtime_path(&core, None)?, core);
+        assert!(runtime_path(&gui, Some("relative".into())).is_err());
+        let external = dir.path().join("elsewhere");
+        assert!(runtime_path(&gui, Some(external.clone())).is_err());
+        std::fs::create_dir(&external)?;
+        let explicit = external.join("mcbtodo");
+        std::fs::write(&explicit, "")?;
+        assert_eq!(runtime_path(&gui, Some(external))?, explicit);
+        Ok(())
     }
 }

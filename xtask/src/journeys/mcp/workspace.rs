@@ -68,7 +68,7 @@ pub(super) fn single_root(ws: &Workspace, codex: Option<&Path>) -> Result<()> {
     let b = next.trim();
     ws.cli(&["schedule", a, "2026-12-18T09:00", "10:00"])?;
     ensure!(
-        !ws.command("mcb")
+        !ws.command("mcbtodo")
             .args(["mcp", "serve", "--allow-daily-writes"])
             .output()?
             .status
@@ -284,7 +284,7 @@ fn scoped_session(
     let scopes = root.call("workspace_scopes", json!({}))?;
     ensure!(ids(&scopes["scopes"])?.contains(&scope), "scope discovery");
     ensure!(
-        !ws.command("mcb")
+        !ws.command("mcbtodo")
             .args(["mcp", "serve", "--scope", outside])
             .output()?
             .status

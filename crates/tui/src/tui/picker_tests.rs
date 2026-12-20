@@ -122,7 +122,7 @@ fn default_picker_reports_an_offline_daemon_and_can_be_closed() -> Result<()> {
 
     press(&mut state, &vault, ":search rust\n");
     let picker = screen(&state, &vault, 80, 20);
-    assert!(picker.contains("Start mcbtodo-daemon"), "{picker}");
+    assert!(picker.contains("Start mcbtodo serve"), "{picker}");
     assert!(picker.contains("Esc cancel"), "{picker}");
     press(&mut state, &vault, "\n");
     assert!(matches!(state.overlay, Overlay::Picker { .. }));

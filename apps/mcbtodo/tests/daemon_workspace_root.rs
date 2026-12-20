@@ -35,8 +35,8 @@ impl Drop for Daemon {
 }
 
 fn process(paths: &WorkspacePaths) -> Process {
-    let mut cmd = Process::new(env!("CARGO_BIN_EXE_mcbtodo-daemon"));
-    cmd.env_clear().env("HOME", paths.home_dir());
+    let mut cmd = Process::new(env!("CARGO_BIN_EXE_mcbtodo"));
+    cmd.arg("serve").env_clear().env("HOME", paths.home_dir());
     cmd
 }
 
@@ -947,5 +947,5 @@ fn two_live_boards_review_concurrently_then_reconnect_without_reapplying() -> Re
     Ok(())
 }
 
-#[path = "workspace_root/environment.rs"]
+#[path = "daemon_workspace_root/environment.rs"]
 mod environment;

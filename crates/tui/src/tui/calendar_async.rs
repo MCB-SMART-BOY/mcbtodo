@@ -745,7 +745,7 @@ mod tests {
         let (upd, _) = proj.update(CalendarMessage::Response {
             request_id: id2,
             key: k2,
-            result: Err("Start mcbtodo-daemon and try again".into()),
+            result: Err("Start mcbtodo serve and try again".into()),
         });
         assert_eq!(upd, CalendarUpdate::Redraw);
         assert!(proj.cached(day, utc).unwrap().is_err());

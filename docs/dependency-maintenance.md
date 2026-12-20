@@ -21,7 +21,7 @@ CI 用 `cargo package --workspace --locked --exclude mcbtodo-xtask` 逐包解开
 cargo xtask verify
 cargo test --locked -p mcbtodo-xtask --test dependency_boundary
 cargo test --locked -p mcbtodo --test workspace_root
-cargo run --locked --bin mcb -- --vault tests/fixtures/vault --timezone Asia/Shanghai validate
+cargo run --locked --bin mcbtodo -- --vault tests/fixtures/vault --timezone Asia/Shanghai validate
 ```
 
 <a name="desktop-gui-dependencies"></a>

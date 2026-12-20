@@ -53,7 +53,7 @@ fn seed(ws: &Workspace) -> Result<Vec<String>> {
 // Direct OS pipes. Check the producer's status as well as every consumer's.
 fn pipeline(ws: &Workspace, batch: bool, input: &str) -> Result<String> {
     let mut show = Daemon(
-        ws.command("mcb")
+        ws.command("mcbtodo")
             .args(SHOW)
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
@@ -68,7 +68,7 @@ fn pipeline(ws: &Workspace, batch: bool, input: &str) -> Result<String> {
         .write_all(input.as_bytes())?;
     let output = if batch {
         let done = ws
-            .command("mcb")
+            .command("mcbtodo")
             .args(["done", "--stdin", "--json"])
             .stdin(stdout)
             .output()?;
@@ -85,7 +85,7 @@ fn pipeline(ws: &Workspace, batch: bool, input: &str) -> Result<String> {
         }
         lines
     };
-    ensure!(show.0.wait()?.success(), "upstream mcb show failed");
+    ensure!(show.0.wait()?.success(), "upstream mcbtodo show failed");
     Ok(output)
 }
 

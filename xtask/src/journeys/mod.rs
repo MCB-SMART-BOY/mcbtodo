@@ -89,20 +89,20 @@ impl Workspace {
     }
 
     fn input(&self, args: &[&str], data: Option<&str>) -> Result<String> {
-        let mut cmd = self.command("mcb");
+        let mut cmd = self.command("mcbtodo");
         cmd.args(args).stdout(Stdio::piped()).stderr(Stdio::piped());
         if data.is_some() {
             cmd.stdin(Stdio::piped());
         }
         let mut process = cmd
             .spawn()
-            .with_context(|| format!("starting mcb {args:?}"))?;
+            .with_context(|| format!("starting mcbtodo {args:?}"))?;
         // Only small, bounded fixture inputs are used here.
         let written = if let Some(data) = data {
             process
                 .stdin
                 .take()
-                .context("mcb stdin")?
+                .context("mcbtodo stdin")?
                 .write_all(data.as_bytes())
         } else {
             Ok(())
@@ -110,7 +110,7 @@ impl Workspace {
         let result = process.wait_with_output()?;
         ensure!(
             result.status.success(),
-            "mcb {args:?} exited with {}: {}",
+            "mcbtodo {args:?} exited with {}: {}",
             result.status,
             String::from_utf8_lossy(&result.stderr)
         );
@@ -121,7 +121,7 @@ impl Workspace {
     fn json(&self, args: &[&str]) -> Result<Value> {
         let mut argv = args.to_vec();
         argv.push("--json");
-        serde_json::from_str(&self.cli(&argv)?).with_context(|| format!("mcb {argv:?} JSON"))
+        serde_json::from_str(&self.cli(&argv)?).with_context(|| format!("mcbtodo {argv:?} JSON"))
     }
 
     fn show(&self, id: &str) -> Result<Value> {
@@ -136,14 +136,15 @@ impl Workspace {
 
     fn start(&self) -> Result<Daemon> {
         let mut service = Daemon(
-            self.command("mcbtodo-daemon")
+            self.command("mcbtodo")
+                .arg("serve")
                 .stdout(Stdio::null())
                 .spawn()?,
         );
         let deadline = Instant::now() + Duration::from_secs(15);
         loop {
             if let Some(status) = service.0.try_wait()? {
-                bail!("mcbtodo-daemon exited during startup ({status})");
+                bail!("mcbtodo serve exited during startup ({status})");
             }
             // A listening socket is insufficient for a daemon built without daily queries.
             if self.paths.socket_path().exists() {

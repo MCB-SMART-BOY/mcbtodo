@@ -117,7 +117,7 @@ pub(super) fn verify_day_plan(smoke: &Smoke<'_>, before: &Value) -> Result<()> {
 pub(super) fn verify_daily_edits(bin_dir: &Path, home: PathBuf) -> Result<()> {
     fs::create_dir(&home)?;
     let smoke = Smoke { bin_dir, home };
-    let mcb = |args: &[&str]| smoke.run_cli("mcb", args);
+    let mcb = |args: &[&str]| smoke.run_cli("mcbtodo", args);
     mcb(&["init"])?;
     let mut daemon = smoke.start_daemon()?;
     ensure!(
@@ -184,7 +184,7 @@ pub(super) fn verify_daily_edits(bin_dir: &Path, home: PathBuf) -> Result<()> {
 }
 
 pub(super) fn verify_daily_queries(smoke: &Smoke<'_>, planned: &Value) -> Result<()> {
-    let short = |args: &[&str]| smoke.run_cli("mcb", args);
+    let short = |args: &[&str]| smoke.run_cli("mcbtodo", args);
     let expected = format!("{MAPPING_UNIT}\n{TRANSLATION_UNIT}\n");
     ensure!(
         short(&["next", "--ids"])? == expected
@@ -193,7 +193,7 @@ pub(super) fn verify_daily_queries(smoke: &Smoke<'_>, planned: &Value) -> Result
     );
 
     let mut batch = smoke
-        .command("mcb")
+        .command("mcbtodo")
         .args(["show", "--stdin", "--summary", "--ids"])
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())

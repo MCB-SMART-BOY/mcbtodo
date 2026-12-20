@@ -54,7 +54,7 @@
 
 ## 4. 从当前关系发现可行行为
 
-参考方向为 Multica 与 Symphony。检查[就绪索引](../crates/application/src/workspace/indexes.rs)和[多客户端回归](../apps/mcbtodo-daemon/tests/workspace_root.rs)。
+参考方向为 Multica 与 Symphony。检查[就绪索引](../crates/application/src/workspace/indexes.rs)和[多客户端回归](../apps/mcbtodo/tests/daemon_workspace_root.rs)。
 
 - [x] 依赖满足时出现候选，重开前置会让候选失效。可执行工作和已经排进日历的工作能分别查询。
 - [ ] 在同一时点、同一状态和同一操作粒度上计算 `Possible ∩ Permitted`。主体选择后，在提交前重新核对所依赖的许可、事实和资源。

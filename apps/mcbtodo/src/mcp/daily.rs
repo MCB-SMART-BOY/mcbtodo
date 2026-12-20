@@ -362,9 +362,7 @@ impl Tool {
                 Effect::Publish => {
                     "Write result unknown. Inspect the work and Vault before retrying."
                 }
-                Effect::Read => {
-                    "Query failed. Check mcbtodo-daemon and reload the current version."
-                }
+                Effect::Read => "Query failed. Check mcbtodo serve and reload the current version.",
             }
             .to_owned()
         })

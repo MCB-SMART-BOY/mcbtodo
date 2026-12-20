@@ -149,10 +149,11 @@ fn applied_plan_reverses_preview_and_never_suggests_stale_undo() {
     let (out, _) = query(args, [response(plan.clone())]);
     let preview = text(out);
     assert!(
-        preview.contains("Time block  09:00 → Unscheduled") && preview.contains("mcb plan undo")
+        preview.contains("Time block  09:00 → Unscheduled")
+            && preview.contains("mcbtodo plan undo")
     );
     assert!(!preview.contains("Block 1"));
     plan.issues.push("Work changed".into());
     let (out, _) = query(args, [response(plan)]);
-    assert!(!text(out).contains("mcb plan undo"));
+    assert!(!text(out).contains("mcbtodo plan undo"));
 }

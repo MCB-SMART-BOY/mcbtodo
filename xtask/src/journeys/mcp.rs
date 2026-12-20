@@ -18,7 +18,7 @@ pub(super) fn append(path: &Path, note: &str) -> Result<()> {
 
 fn check_permissions(ws: &Workspace) -> Result<()> {
     ensure!(
-        !ws.command("mcb")
+        !ws.command("mcbtodo")
             .args(["mcp", "serve", "--allow-plan-decisions"])
             .output()?
             .status
@@ -28,7 +28,7 @@ fn check_permissions(ws: &Workspace) -> Result<()> {
     let other = ws.paths.home_dir().join("other");
     fs::create_dir(&other)?;
     let external = ws
-        .command("mcb")
+        .command("mcbtodo")
         .arg("--vault")
         .arg(other)
         .args(["mcp", "serve", "--allow-daily-writes"])

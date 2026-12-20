@@ -141,7 +141,8 @@ fn crash<'a>(
     let publish = ["workflow", "publish", path_arg(&draft)?];
     let revision = smoke.cli(&publish)?.trim().to_owned();
     ensure!(smoke.cli(&publish)?.trim() == revision);
-    let mut command = smoke.command("mcbtodo-daemon");
+    let mut command = smoke.command("mcbtodo");
+    command.arg("serve");
     command.env("MCBTODO_TEST_EFFECT_CRASH", phase);
     let mut daemon = smoke.start_daemon_command(&mut command)?;
     smoke.cli(&["workflow", "run", &revision, "--run-id", RUN])?;

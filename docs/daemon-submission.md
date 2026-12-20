@@ -40,7 +40,7 @@
 ## 验证
 
 ```sh
-cargo build --locked -p mcbtodo-worker
+cargo build --locked -p mcbtodo --bin mcbtodo
 cargo test --locked -p mcbtodo-daemon server::ipc::tests
 cargo test --locked -p mcbtodo-daemon query_work_items_
 cargo test --locked -p mcbtodo-daemon --no-default-features

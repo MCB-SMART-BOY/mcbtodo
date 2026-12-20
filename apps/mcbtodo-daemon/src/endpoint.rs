@@ -35,7 +35,7 @@ impl StateLock {
                     let remaining = deadline.saturating_duration_since(Instant::now());
                     ensure!(
                         !remaining.is_zero(),
-                        "the state directory lock is held by another mcbtodo-daemon or backup"
+                        "the state directory lock is held by another mcbtodo service or backup"
                     );
                     thread::sleep(RETRY_INTERVAL.min(remaining));
                 }
@@ -52,7 +52,7 @@ impl Drop for StateLock {
         // A concurrent fork can retain the open file description until exec.
         // Release ownership explicitly rather than waiting for every copy to close.
         if let Err(error) = self.0.unlock() {
-            eprintln!("mcbtodo-daemon: releasing the state directory lock: {error}");
+            eprintln!("mcbtodo serve: releasing the state directory lock: {error}");
         }
     }
 }
@@ -151,7 +151,7 @@ impl Drop for BoundSocket {
             .is_ok_and(|meta| meta.file_type().is_socket() && identity(&meta) == self.identity)
             && let Err(error) = fs::remove_file(&self.path)
         {
-            eprintln!("mcbtodo-daemon: removing {}: {error}", self.path.display());
+            eprintln!("mcbtodo serve: removing {}: {error}", self.path.display());
         }
     }
 }

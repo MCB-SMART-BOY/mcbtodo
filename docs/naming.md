@@ -2,13 +2,13 @@
 
 ## Cargo packages
 
-在终端用 `mcb` 或 `mcbtodo` 调用同一套命令。仓库根目录的 `cargo run` 默认启动 `mcbtodo`。传给 `cargo -p` 的是包名，Rust 导入时把连字符换为下划线，例如 `mcbtodo_domain`。
+开发版的核心程序名为 `mcbtodo`。Linux 发行包提供 `mcb` 短名链接。仓库根目录的 `cargo run` 默认启动 `mcbtodo`。传给 `cargo -p` 的是包名，Rust 导入时把连字符换为下划线，例如 `mcbtodo_domain`。
 
 | Cargo 包名 | 源码目录 | 程序或用途 |
 | --- | --- | --- |
-| `mcbtodo` | `apps/mcbtodo` | `mcbtodo` (默认), `mcb` |
-| `mcbtodo-daemon` | `apps/mcbtodo-daemon` | `mcbtodo-daemon` |
-| `mcbtodo-worker` | `apps/mcbtodo-worker` | `mcbtodo-worker` |
+| `mcbtodo` | `apps/mcbtodo` | 唯一的非 GUI 产品程序 `mcbtodo` |
+| `mcbtodo-daemon` | `apps/mcbtodo-daemon` | Linux 服务库，由 `mcbtodo serve` 启动 |
+| `mcbtodo-worker` | `apps/mcbtodo-worker` | Linux 执行库，由服务启动独立子进程 |
 | `mcbtodo-desktop` | `desktop` (独立工作区) | `mcbtodo-gui` (桌面预览) |
 | `mcbtodo-agent-codex` | `crates/agent-codex` | 库 |
 | `mcbtodo-plugin` | `crates/plugin` | 库 |
@@ -28,7 +28,7 @@
 
 ## Runtime names
 
-`mcbtodo-daemon.service` 启动 `mcbtodo-daemon`，在用户状态目录使用 `mcbtodo-daemon.sock` 和 `mcbtodo-daemon.lock`。连接问题见[用户服务排查](../deploy/systemd/README.md)。`mcbtodo-worker` 由服务按需启动。
+`mcbtodo-daemon.service` 启动 `mcbtodo serve`，在用户状态目录使用 `mcbtodo-daemon.sock` 和 `mcbtodo-daemon.lock`。连接问题见[用户服务排查](../deploy/systemd/README.md)。服务按需重新执行自身启动 Worker，宿主无需同名辅助程序。
 
 ## crates.io package rules
 

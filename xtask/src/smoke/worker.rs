@@ -1,13 +1,19 @@
 use super::*;
+use std::os::unix::fs::MetadataExt;
 
 pub(super) fn exercise_packaged_worker_rejects_malformed_prepare(bin_dir: &Path) -> Result<()> {
-    let worker = bin_dir.join("mcbtodo-worker");
-    let mut child = Command::new(&worker)
+    let home = tempfile::tempdir()?;
+    let core = bin_dir.join("mcbtodo");
+    let mut child = Command::new(&core)
+        .arg("--internal-worker")
+        .env_clear()
+        .env("HOME", home.path())
+        .env("MCBTODO_PARENT_PID", std::process::id().to_string())
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
         .spawn()
-        .with_context(|| format!("starting packaged Worker at {}", worker.display()))?;
+        .with_context(|| format!("starting packaged Worker at {}", core.display()))?;
     child
         .stdin
         .as_mut()
@@ -75,29 +81,16 @@ pub(super) fn packaged_worker_failure_reason_is_valid(reason: &str) -> bool {
     reason.lines().next() == Some("script exited with exit status: 23")
 }
 
-pub(super) fn exercise_packaged_supervisor_rejects_malformed_worker(
+pub(super) fn exercise_supervisor_rejects_malformed_worker(
     temp: &Path,
     bin_dir: &Path,
     root: &Path,
 ) -> Result<()> {
     let fixture_dir = temp.join("malformed-worker-fixture");
     let home = fixture_dir.join("home");
-    let fault_bin = fixture_dir.join("bin");
     fs::create_dir_all(&home)?;
-    fs::create_dir(&fault_bin)?;
-    for binary in ["mcbtodo", "mcbtodo-daemon"] {
-        let source = bin_dir.join(binary);
-        let target = fault_bin.join(binary);
-        fs::copy(&source, &target).with_context(|| format!("copying {}", source.display()))?;
-        fs::set_permissions(&target, fs::Permissions::from_mode(0o755))?;
-    }
-
     let pid_file = home.join("worker.pid");
-    install_worker(&fault_bin, true)?;
-    let smoke = Smoke {
-        bin_dir: &fault_bin,
-        home,
-    };
+    let smoke = Smoke { bin_dir, home };
     smoke.cli(&["init"])?;
     copy_fixture(
         &root.join("tests/fixtures/vault"),
@@ -120,7 +113,8 @@ nodes:
     )?;
     let revision = smoke.cli(&["workflow", "publish", path_arg(&graph)?])?;
     let revision = revision.trim();
-    let mut daemon = smoke.start_daemon()?;
+    fs::write(smoke.home.join("delay-ready"), b"")?;
+    let mut daemon = start_fixture_daemon(&fixture_dir, &smoke)?;
     smoke.cli(&["workflow", "authorize-script", revision, "run"])?;
     let queued = smoke.json(&["workflow", "run", revision])?;
     let id = queued["id"]
@@ -144,15 +138,42 @@ nodes:
             && failed["detail"]
                 .as_str()
                 .is_some_and(|detail| detail.contains("Worker failed readiness handshake")),
-        "packaged Daemon accepted a malformed Worker readiness frame: {failed}"
+        "supervisor accepted a malformed Worker readiness frame: {failed}"
     );
     let proc_entry = Path::new("/proc").join(pid.to_string());
     ensure!(
         !proc_entry.exists(),
-        "packaged Daemon did not terminate and reap malformed Worker {pid}"
+        "supervisor did not terminate and reap malformed Worker {pid}"
     );
     daemon.stop()?;
-    Ok(())
+    exercise_replaced_core(&fixture_dir, &smoke, revision)
+}
+
+// Run an isolated copy of the shipped service. A package upgrade while it
+// owns the workspace must fail the next attempt before executing any script.
+fn exercise_replaced_core(dir: &Path, smoke: &Smoke<'_>, revision: &str) -> Result<()> {
+    let core = dir.join("mcbtodo");
+    fs::copy(smoke.bin_dir.join("mcbtodo"), &core)?;
+    let mut service = smoke.start_daemon_command(
+        Command::new(&core)
+            .env_clear()
+            .env("HOME", &smoke.home)
+            .arg("serve"),
+    )?;
+    let replacement = dir.join("upgrade");
+    fs::copy(&core, &replacement)?;
+    fs::rename(replacement, &core)?;
+    let queued = smoke.json(&["workflow", "run", revision])?;
+    let id = queued["id"].as_str().context("upgrade run has no ID")?;
+    let failed = smoke.await_run(id, "failed")?;
+    ensure!(
+        failed["step_count"] == 0
+            && failed["detail"]
+                .as_str()
+                .is_some_and(|s| s.contains("cannot verify the running mcbtodo executable")),
+        "replaced core should require service restart before a new attempt: {failed}"
+    );
+    service.stop()
 }
 
 pub(super) fn wait_for_worker_pid(pid_file: &Path) -> Result<u32> {
@@ -171,30 +192,16 @@ pub(super) fn wait_for_worker_pid(pid_file: &Path) -> Result<u32> {
     }
 }
 
-pub(super) fn exercise_packaged_supervisor_rejects_malformed_result(
+pub(super) fn exercise_supervisor_rejects_malformed_result(
     temp: &Path,
     bin_dir: &Path,
     root: &Path,
 ) -> Result<()> {
     let fixture_dir = temp.join("malformed-result-fixture");
     let home = fixture_dir.join("home");
-    let fault_bin = fixture_dir.join("bin");
     fs::create_dir_all(&home)?;
-    fs::create_dir(&fault_bin)?;
-    for binary in ["mcbtodo", "mcbtodo-daemon"] {
-        let source = bin_dir.join(binary);
-        let target = fault_bin.join(binary);
-        fs::copy(&source, &target).with_context(|| format!("copying {}", source.display()))?;
-        fs::set_permissions(&target, fs::Permissions::from_mode(0o755))?;
-    }
-
     let pid_file = home.join("worker.pid");
-    install_worker(&fault_bin, false)?;
-
-    let smoke = Smoke {
-        bin_dir: &fault_bin,
-        home,
-    };
+    let smoke = Smoke { bin_dir, home };
     smoke.cli(&["init"])?;
     copy_fixture(
         &root.join("tests/fixtures/vault"),
@@ -217,7 +224,7 @@ nodes:
     )?;
     let revision = smoke.cli(&["workflow", "publish", path_arg(&graph)?])?;
     let revision = revision.trim();
-    let mut daemon = smoke.start_daemon()?;
+    let mut daemon = start_fixture_daemon(&fixture_dir, &smoke)?;
     smoke.cli(&["workflow", "authorize-script", revision, "run"])?;
     let queued = smoke.json(&["workflow", "run", revision])?;
     let id = queued["id"]
@@ -229,7 +236,7 @@ nodes:
             && uncertain["detail"]
                 .as_str()
                 .is_some_and(|detail| detail.contains("Worker protocol failed")),
-        "packaged Daemon accepted a malformed post-start Worker Result: {uncertain}"
+        "supervisor accepted a malformed post-start Worker Result: {uncertain}"
     );
     let trace = smoke
         .command("mcbtodo")
@@ -246,34 +253,51 @@ nodes:
     let pid: u32 = wait_for_worker_pid(&pid_file)?;
     ensure!(
         !Path::new("/proc").join(pid.to_string()).exists(),
-        "packaged Daemon did not terminate and reap malformed Result Worker {pid}"
+        "supervisor did not terminate and reap malformed Result Worker {pid}"
     );
     daemon.stop()?;
     Ok(())
 }
 
-// The supervisor launches a sibling executable without arguments in a clean HOME.
-// A private copy of xtask performs the protocol itself, with no shell wrapper.
-fn install_worker(fault_bin: &Path, malformed_ready: bool) -> Result<()> {
-    let worker = fault_bin.join("mcbtodo-worker");
-    // Another Cargo invocation may replace the executable during a long smoke run.
-    // Copy the running Linux image, even if the original pathname was unlinked.
-    fs::copy("/proc/self/exe", &worker)
-        .with_context(|| format!("installing the test worker at {}", worker.display()))?;
-    fs::set_permissions(&worker, fs::Permissions::from_mode(0o700))?;
-    if malformed_ready {
-        fs::write(fault_bin.join("delay-ready"), b"")?;
-    }
+// A private xtask image hosts the production supervisor and re-execs itself
+// into a faulty protocol peer. The shipped core has no fixture switches.
+const FIXTURE: &str = "supervisor-fixture";
+
+// Only the private copy made below can act as a fault-injection service.
+// Never consult a developer's workspace or process configuration.
+pub(crate) fn ensure_fixture_home() -> Result<()> {
+    let exe = std::env::current_exe()?;
+    let dir = exe.parent().context("missing fixture directory")?;
+    let home = dir.join("home");
+    ensure!(
+        exe.file_name().is_some_and(|name| name == FIXTURE)
+            && std::env::var_os("HOME").as_deref() == Some(home.as_os_str())
+            && home.canonicalize()? == home
+            && dir.join("fixture-only").is_file(),
+        "private worker fixture requires its isolated test directory"
+    );
     Ok(())
 }
 
+fn start_fixture_daemon(dir: &Path, smoke: &Smoke<'_>) -> Result<Daemon> {
+    let service = dir.join(FIXTURE);
+    fs::File::create_new(dir.join("fixture-only"))?;
+    fs::copy("/proc/self/exe", &service)?;
+    fs::set_permissions(&service, fs::Permissions::from_mode(0o700))?;
+    smoke.start_daemon_command(
+        Command::new(service)
+            .env_clear()
+            .env("HOME", &smoke.home)
+            .arg("--fixture-daemon"),
+    )
+}
+
 pub(crate) fn worker_fixture() -> Result<()> {
+    let parent = std::env::var("MCBTODO_PARENT_PID")?.parse()?;
+    mcbtodo_platform::process::arm_parent_death_signal(parent)?;
     let home = PathBuf::from(std::env::var_os("HOME").context("missing worker HOME")?);
     fs::write(home.join("worker.pid"), format!("{}\n", std::process::id()))?;
-    if std::env::current_exe()?
-        .with_file_name("delay-ready")
-        .exists()
-    {
+    if home.join("delay-ready").exists() {
         poll("test supervisor to release readiness", || {
             Ok(home.join("send-readiness").exists())
         })?;
@@ -438,13 +462,18 @@ nodes:
         Ok(marker_paths.len() == 1)
     })?;
 
+    let service = fs::metadata(format!("/proc/{}/exe", daemon.0.id()))?;
     let worker_pid = process_tree(daemon.0.id())?
         .into_iter()
         .find(|pid| {
-            fs::read_link(Path::new("/proc").join(pid.to_string()).join("exe"))
-                .ok()
-                .and_then(|path| path.file_name().map(|name| name == "mcbtodo-worker"))
-                .unwrap_or(false)
+            let dir = Path::new("/proc").join(pid.to_string());
+            fs::metadata(dir.join("exe"))
+                .is_ok_and(|image| image.dev() == service.dev() && image.ino() == service.ino())
+                && fs::read(dir.join("cmdline")).is_ok_and(|args| {
+                    args.split(|b| *b == 0)
+                        .skip(1)
+                        .eq([&b"--internal-worker"[..], &b""[..]])
+                })
         })
         .context("could not identify the packaged Worker in the Daemon process tree")?;
     let worker_pid_number = worker_pid;

@@ -4,12 +4,12 @@
 
 ## 独立构建与启动
 
-使用最新 stable Rust。运行图形界面需要可用的 Linux 桌面、Vulkan 驱动和中文字体，推荐 Noto Sans CJK SC。已有同版 mcbtodo 运行程序时，可跳过第一条构建命令，把 `runtime` 设为它们所在目录的绝对路径。
+使用最新 stable Rust。运行图形界面需要可用的 Linux 桌面、Vulkan 驱动和中文字体，推荐 Noto Sans CJK SC。已有同版核心程序 `mcbtodo` 时，可跳过第一条构建命令，把 `runtime` 设为它所在目录的绝对路径。
 
-在 **mcbtodo 主仓库根目录** 执行下列命令。示例把桌面源码导出到主仓库旁边的新目录，并分别构建后台程序和桌面。
+在 **mcbtodo 主仓库根目录** 执行下列命令。示例把桌面源码导出到主仓库旁边的新目录，并分别构建核心和桌面。
 
 ```sh
-cargo build --locked --bins --target-dir target -p mcbtodo -p mcbtodo-daemon -p mcbtodo-worker
+cargo build --locked --bin mcbtodo --target-dir target -p mcbtodo
 runtime="$PWD/target/debug"
 cargo xtask desktop-checkout ../mcbtodo-desktop
 cd ../mcbtodo-desktop
@@ -19,7 +19,7 @@ MCB_RUNTIME_DIR="$runtime" ./target/debug/mcbtodo-gui --setup
 
 - 导出命令要求目标父目录已存在，目标本身尚不存在且位于 `desktop/` 之外。相对路径从主仓库根目录算起。导出包含源码、清单、锁文件、README、`.gitignore` 和许可证，遇到源码符号链接会停止。
 - 桌面只直接依赖一个 mcbtodo 库。导出时，[Cargo.toml](Cargo.toml) 中的 `mcbtodo-client` 路径会指向原仓库的 `crates/client` 绝对路径，**编译时仍需要这份源码及其工作区依赖**。也可在导出命令后加 `--client /path/to/mcbtodo/crates/client` 选择另一份源码。换机后重新导出或更新这一路径。
-- 安装时将同版 `mcbtodo-gui`、`mcb`、`mcbtodo-daemon` 和 `mcbtodo-worker` 放在同一目录即可。分开安装时，像示例一样用 `MCB_RUNTIME_DIR` 指定后三个程序所在的绝对目录。它与编译时的 `--client` 各自独立。
+- 安装时将同版 `mcbtodo-gui` 和 `mcbtodo` 放在同一目录即可。分开安装时，像示例一样用 `MCB_RUNTIME_DIR` 指定核心程序所在的绝对目录。桌面在建库、升级、恢复或启动服务时使用这份核心。指定路径有误时会报错，不会改用 `PATH` 中的其他程序。此运行时设置与编译时的 `--client` 各自独立。
 
 ## 从第一项工作开始
 

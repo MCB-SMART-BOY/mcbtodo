@@ -232,4 +232,4 @@ Meros Scope 可互为成员甚至自包含。只有指定的业务边进入 DAG�
 - 日期变化更新受影响的时间窗口。移动 Scope 优先改一条归属并失效相应祖先与后代视图。若需要重新验证大量继承权限、边界和外部引用，成本必须计入操作。
 - 把持久决定、可见文件、投影追上、外部效果完成分别计时。不得把模拟日志吞吐、进程退出或旧库备份结果写成目标切换成功。复测入口见[工程手册](engineering.md)。
 
-[单根闭环](workspace-commit.md)已可通过 CLI 和应用层运行。[常驻服务](workspace-resident.md)已验证依赖、日历和标题的独立追赶。[进程测试](../apps/mcbtodo-daemon/tests/workspace_root.rs)已覆盖外部读者在保存游标前中断，以及多个客户端采纳同一份计划时的并发变化。[Scope Shell](scope-shell.md)已区分本机身份、会话和输入方式。[恢复演练](../apps/mcbtodo/tests/workspace_root/transfer.rs)检查原会话、授权和审批失效。外部效果验收、跨设备信任和写入权移交仍待验证。本文列出的远期表先作为职责说明，随对应场景落地，不预建空框架。
+[单根闭环](workspace-commit.md)已可通过 CLI 和应用层运行。[常驻服务](workspace-resident.md)已验证依赖、日历和标题的独立追赶。[进程测试](../apps/mcbtodo/tests/daemon_workspace_root.rs)已覆盖外部读者在保存游标前中断，以及多个客户端采纳同一份计划时的并发变化。[Scope Shell](scope-shell.md)已区分本机身份、会话和输入方式。[恢复演练](../apps/mcbtodo/tests/workspace_root/transfer.rs)检查原会话、授权和审批失效。外部效果验收、跨设备信任和写入权移交仍待验证。本文列出的远期表先作为职责说明，随对应场景落地，不预建空框架。

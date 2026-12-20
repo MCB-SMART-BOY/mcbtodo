@@ -30,6 +30,7 @@ toml.workspace = true
 base64.workspace = true
 chrono.workspace = true
 mcbtodo-agent-codex.workspace = true
+mcbtodo-daemon = { workspace = true, features = ["meros-graph"] }
 mcbtodo-ports.workspace = true
 mcbtodo-protocol.workspace = true
 rustix = { workspace = true, features = ["event", "fs", "pty", "termios"] }

@@ -1,4 +1,5 @@
 [package]
+autobins = false
 name = "mcbtodo-daemon"
 repository.workspace = true
 version.workspace = true

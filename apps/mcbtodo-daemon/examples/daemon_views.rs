@@ -66,6 +66,7 @@ fn start(bin: &Path, paths: &WorkspacePaths, nodes: usize) -> Result<Daemon> {
     }
     let mut daemon = Daemon(
         Command::new(bin)
+            .arg("serve")
             .env("HOME", paths.home_dir())
             .env_remove("DBUS_SESSION_BUS_ADDRESS")
             .spawn()?,
@@ -294,7 +295,7 @@ impl Stats {
 
 fn main() -> Result<()> {
     let mut args = std::env::args().skip(1);
-    let binary = args.next().context("expected path to mcbtodo-daemon")?;
+    let binary = args.next().context("expected path to mcbtodo")?;
     let bursts = args.next().as_deref().unwrap_or("32").parse()?;
     let nodes = args.next().as_deref().unwrap_or("128").parse()?;
     let rounds = args.next().as_deref().unwrap_or("1").parse()?;

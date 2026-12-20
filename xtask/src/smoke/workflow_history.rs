@@ -87,7 +87,12 @@ pub(crate) fn run(root: &Path, bin_dir: &Path, baseline_bin_dir: Option<&Path>) 
         home: smoke.home.clone(),
     };
     let enqueue = ["workflow", "run", revision, "--run-id", run_id];
-    let first = before_restart.start_daemon()?;
+    // Only explicit historical inputs may use the pre-unification service.
+    let first = if baseline_bin_dir.is_some_and(|dir| dir.join("mcbtodo-daemon").is_file()) {
+        before_restart.start_daemon_command(&mut before_restart.command("mcbtodo-daemon"))?
+    } else {
+        before_restart.start_daemon()?
+    };
     before_restart.cli(&enqueue)?;
     let waiting = before_restart.await_run(run_id, "waiting")?;
     ensure!(

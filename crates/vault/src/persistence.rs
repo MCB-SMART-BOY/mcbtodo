@@ -1171,7 +1171,7 @@ impl fmt::Display for WriteError {
                 source,
             } => write!(
                 f,
-                "Work {work} exists. Check the inbox. If entry {entry} remains unfiled, fix the cause and retry mcb inbox file {entry} with the original documents intact. {source:#}"
+                "Work {work} exists. Check the inbox. If entry {entry} remains unfiled, fix the cause and retry mcbtodo inbox file {entry} with the original documents intact. {source:#}"
             ),
             Self::BatchUncertain(error) => write!(
                 f,

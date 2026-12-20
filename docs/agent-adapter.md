@@ -73,7 +73,7 @@ instructions = "Summarize the supplied failure as a short actionable title."
 title = "string"
 ```
 
-使用 `cargo xtask codex-probe --codex "$codex"` 验证指定二进制的协议和取消行为。再传 `--bin-dir` 指向同一构建的 CLI、Daemon 与 Worker 目录，可以运行[离线测试程序](../xtask/src/codex_probe.rs)。该程序使用本地固定响应，实际模型可用性仍需独立确认。
+使用 `cargo xtask codex-probe --codex "$codex"` 验证指定二进制的协议和取消行为。再传 `--bin-dir` 指向只含 `mcbtodo` 的受保护目录，可以运行[离线测试程序](../xtask/src/codex_probe.rs)。该程序使用本地固定响应，实际模型可用性仍需独立确认。Codex 中继要求 Bubblewrap 支持 `--ro-bind-fd`。核心与 Codex 的路径及其祖先目录必须受保护，不能从全局可写的 `/tmp` 启动这项演练。
 
 <a name="stdio-agent-plugin"></a>
 
@@ -86,7 +86,7 @@ title = "string"
 ## 验证适配器
 
 ```sh
-cargo build --locked -p mcbtodo-worker
+cargo build --locked -p mcbtodo --bin mcbtodo
 cargo test --locked -p mcbtodo-plugin -p mcbtodo-agent-codex
 cargo test --locked -p mcbtodo-execution agent
 cargo test --locked -p mcbtodo-daemon agent_budget

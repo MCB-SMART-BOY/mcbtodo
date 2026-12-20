@@ -21,15 +21,15 @@ use std::{
 
 #[derive(Args)]
 pub(crate) struct Reviewed {
-    /// UUID from mcb plan list.
+    /// UUID from mcbtodo plan list.
     id: Id,
-    /// Copy the proof printed by mcb plan show after reviewing the selected rows.
+    /// Copy the proof printed by mcbtodo plan show after reviewing the selected rows.
     #[arg(long, value_parser = proof)]
     proof: String,
 }
 
 fn proof(s: &str) -> Result<String, &'static str> {
-    super::revision(s).map_err(|_| "expected the SHA-256 proof from mcb plan show")
+    super::revision(s).map_err(|_| "expected the SHA-256 proof from mcbtodo plan show")
 }
 
 #[derive(Subcommand)]
@@ -40,15 +40,15 @@ pub(crate) enum Command {
     Show { id: Id },
     /// Save 1–24 changes for review. Drafts are saved without changing work.
     #[command(after_help = r#"Examples:
-  mcb plan draft --schedule Draft 2026-12-19T09:00 10:00 --due Send 2026-12-20
-  echo '[{"action":"schedule","target":"Draft","start":"2026-12-19T09:00","end":"10:00"},{"action":"due","target":"Send","date":"2026-12-20"}]' | mcb plan draft --stdin
+  mcbtodo plan draft --schedule Draft 2026-12-19T09:00 10:00 --due Send 2026-12-20
+  echo '[{"action":"schedule","target":"Draft","start":"2026-12-19T09:00","end":"10:00"},{"action":"due","target":"Send","date":"2026-12-20"}]' | mcbtodo plan draft --stdin
 
 Use an exact title or UUID in target. Scripts may pass id and expected_revision
-from mcb workbench --json (item.id and cursor.digest on SQLite). Actions and extra fields:
+from mcbtodo workbench --json (item.id and cursor.digest on SQLite). Actions and extra fields:
   create       key, title, requires (SQLite only, e.g. ["@design"] or [] for no prerequisites)
   schedule     start, end
   move         original, start, end
-  unschedule   original (exact item.block or blocks[].when from mcb show --json)
+  unschedule   original (exact item.block or blocks[].when from mcbtodo show --json)
   due          date (YYYY-MM-DD)
   clear_due
   edit         title
@@ -67,7 +67,7 @@ from mcb workbench --json (item.id and cursor.digest on SQLite). Actions and ext
     },
     /// Change a draft, preview again and receive its new proof.
     #[command(
-        after_help = "Example: mcb plan revise ID --proof HASH --only 1,3 --time 1 2026-12-19T10:00 11:00"
+        after_help = "Example: mcbtodo plan revise ID --proof HASH --only 1,3 --time 1 2026-12-19T10:00 11:00"
     )]
     Revise {
         #[command(flatten)]
@@ -100,7 +100,7 @@ pub(super) fn invocation(
     zone: Option<chrono_tz::Tz>,
     scope: Option<Id>,
 ) -> String {
-    let mut command = String::from("mcb");
+    let mut command = String::from("mcbtodo");
     if let Some(root) = root {
         let path = root.to_str().filter(|s| !s.chars().any(char::is_control));
         match path {
@@ -194,7 +194,7 @@ pub(super) fn execute(
     format: Format,
     out: &mut impl Write,
 ) -> Result<(), Failure> {
-    run(command, format, out, "mcb", |request| {
+    run(command, format, out, "mcbtodo", |request| {
         let write = !matches!(request, PlanRequest::List | PlanRequest::Show { .. });
         match request {
             PlanRequest::List => daemon_client::plans(paths).map(PlanResponse::Plans),
@@ -455,9 +455,9 @@ pub(super) fn workbench(
             writeln!(out, "  {}", clean(&calendar_format::item_label(item, zone)))?;
         }
         if board.revisions.is_empty() {
-            writeln!(out, "\nTry mcb add \"First step\" or mcb inbox.")?;
+            writeln!(out, "\nTry mcbtodo add \"First step\" or mcbtodo inbox.")?;
         } else {
-            writeln!(out, "\nSee suggestions with mcb plan list.")?;
+            writeln!(out, "\nSee suggestions with mcbtodo plan list.")?;
         }
     }
     Ok(())

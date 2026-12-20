@@ -410,7 +410,7 @@ fn move_until_requires_from_and_matches_both_original_endpoints() {
     missing_start.push("17:00");
     let tmp = tempfile::tempdir().unwrap();
     assert_eq!(
-        invoke(SHORT, tmp.path(), &missing_start).status.code(),
+        invoke(CORE, tmp.path(), &missing_start).status.code(),
         Some(2)
     );
 

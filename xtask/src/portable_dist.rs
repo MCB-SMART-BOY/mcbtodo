@@ -1,4 +1,4 @@
-//! Native, offline terminal distributions. Both binaries come from one Cargo invocation.
+//! Native, offline terminal distributions.
 use crate::engineering::{build_named, cargo, digest, run};
 use anyhow::{Context, Result, ensure};
 use std::{
@@ -8,7 +8,7 @@ use std::{
     process::Command,
 };
 
-const CLIENTS: [&str; 2] = ["mcb", "mcbtodo"];
+const CLIENT: &str = "mcbtodo";
 
 fn tar() -> Result<Command> {
     // A runner may have Git's GNU tar first in PATH. We need the system
@@ -25,11 +25,15 @@ fn tar() -> Result<Command> {
 }
 
 fn guide() -> String {
-    let cli = if cfg!(windows) { r".\mcb.exe" } else { "./mcb" };
+    let cli = if cfg!(windows) {
+        r".\mcbtodo.exe"
+    } else {
+        "./mcbtodo"
+    };
     format!(
         r#"# mcbtodo {} · {OS} {ARCH}
 
-解压后在此目录打开终端。Windows 使用 PowerShell。两个程序 mcb 与 mcbtodo 提供相同命令。
+解压后在此目录打开终端。Windows 使用 PowerShell。
 下面的命令只读随包附带的示例 Markdown 工作区，不需要后台服务或在线账号。
 
 ```text
@@ -85,8 +89,10 @@ fn check_machine(exe: &Path) -> Result<()> {
 
 fn exercise(dir: &Path) -> Result<()> {
     let home = tempfile::tempdir()?;
-    let invoke = |name: &str, args: &[&str]| -> Result<Vec<u8>> {
-        let output = Command::new(dir.join(format!("{name}{EXE_SUFFIX}")))
+    let exe = dir.join(format!("{CLIENT}{EXE_SUFFIX}"));
+    check_machine(&exe)?;
+    let invoke = |args: &[&str]| -> Result<Vec<u8>> {
+        let output = Command::new(&exe)
             .current_dir(dir)
             .env("HOME", home.path())
             .env("USERPROFILE", home.path())
@@ -94,26 +100,22 @@ fn exercise(dir: &Path) -> Result<()> {
             .env_remove("MCB_VAULT")
             .args(args)
             .output()
-            .with_context(|| format!("starting extracted {name}"))?;
+            .with_context(|| format!("starting extracted {CLIENT}"))?;
         ensure!(
             output.status.success(),
-            "{name} {args:?} failed: {}",
+            "{CLIENT} {args:?} failed: {}",
             String::from_utf8_lossy(&output.stderr)
         );
         Ok(output.stdout)
     };
-    for client in CLIENTS {
-        check_machine(&dir.join(format!("{client}{EXE_SUFFIX}")))?;
-        let version = String::from_utf8(invoke(client, &["--version"])?)?;
-        ensure!(
-            version.trim() == format!("{client} {}", env!("CARGO_PKG_VERSION")),
-            "unexpected executable version {version}"
-        );
-    }
+    let version = String::from_utf8(invoke(&["--version"])?)?;
+    ensure!(
+        version.trim() == format!("{CLIENT} {}", env!("CARGO_PKG_VERSION")),
+        "unexpected executable version {version}"
+    );
     let example = ["--vault", "example", "--timezone", "Asia/Shanghai"];
-    invoke("mcb", &[&example[..], &["validate"]].concat())?;
+    invoke(&[&example[..], &["validate"]].concat())?;
     let calendar = invoke(
-        "mcbtodo",
         &[
             &example[..],
             &["calendar", "--date", "2026-11-20", "--json"],
@@ -137,7 +139,7 @@ pub(crate) fn build(root: &Path, out: &Path) -> Result<()> {
     );
     let mut cmd = cargo(root);
     cmd.args(["build", "--release", "-p", "mcbtodo"]);
-    let bin = build_named(cmd, &CLIENTS)?;
+    let bin = build_named(cmd, &[CLIENT])?;
     let stem = format!("mcbtodo-cli-{OS}-{ARCH}");
     let suffix = if cfg!(windows) { "zip" } else { "tar.gz" };
     let name = format!("{stem}.{suffix}");
@@ -146,10 +148,8 @@ pub(crate) fn build(root: &Path, out: &Path) -> Result<()> {
     let stage = staging.path();
     let bundle = stage.join(&stem);
     fs::create_dir(&bundle)?;
-    for client in CLIENTS {
-        let exe = format!("{client}{EXE_SUFFIX}");
-        fs::copy(bin.join(&exe), bundle.join(&exe))?;
-    }
+    let exe = format!("{CLIENT}{EXE_SUFFIX}");
+    fs::copy(bin.join(&exe), bundle.join(&exe))?;
     fs::copy(root.join("LICENSE"), bundle.join("LICENSE"))?;
     fs::copy(
         root.join("docs/third-party-notices.md"),

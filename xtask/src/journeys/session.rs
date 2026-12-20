@@ -128,18 +128,18 @@ impl Session {
     }
 
     pub(super) fn reader(ws: &Workspace) -> Result<Self> {
-        let mut cmd = ws.command("mcb");
+        let mut cmd = ws.command("mcbtodo");
         cmd.args(["mcp", "serve"]);
         Self::spawn(cmd, Protocol::Metadata)
     }
 
     pub(super) fn planner(ws: &Workspace) -> Result<Self> {
-        let mut cmd = ws.command("mcb");
+        let mut cmd = ws.command("mcbtodo");
         cmd.args(["mcp", "serve", "--allow-plan-decisions"]);
         Self::spawn(cmd, Protocol::Metadata)
     }
     pub(super) fn project_planner(ws: &Workspace) -> Result<Self> {
-        let mut cmd = ws.command("mcb");
+        let mut cmd = ws.command("mcbtodo");
         cmd.args([
             "mcp",
             "serve",
@@ -150,7 +150,7 @@ impl Session {
     }
 
     pub(super) fn scoped(ws: &Workspace, scope: &str, work_changes: bool) -> Result<Self> {
-        let mut cmd = ws.command("mcb");
+        let mut cmd = ws.command("mcbtodo");
         cmd.args(["mcp", "serve", "--scope", scope]);
         if work_changes {
             cmd.arg("--allow-work-changes");
@@ -159,7 +159,7 @@ impl Session {
     }
 
     pub(super) fn handshake(ws: &Workspace, edits: bool) -> Result<Self> {
-        let mut cmd = ws.command("mcb");
+        let mut cmd = ws.command("mcbtodo");
         cmd.args(["mcp", "serve"]);
         if edits {
             cmd.arg("--allow-daily-writes");
@@ -255,7 +255,7 @@ impl Session {
         let mut server = |name: &str, args: &str| {
             config.push_str(&format!(
                 "[mcp_servers.{name}]\ncommand = {}\nargs = {args}\nenv = {{ HOME = {} }}\n",
-                json!(ws.bin.join("mcb")),
+                json!(ws.bin.join("mcbtodo")),
                 json!(home)
             ));
         };

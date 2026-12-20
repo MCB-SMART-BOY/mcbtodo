@@ -101,7 +101,7 @@ impl Server {
                     Some(desktop)
                 }
                 Err(error) => {
-                    eprintln!("mcbtodo-daemon: starting desktop notifications: {error:#}");
+                    eprintln!("mcbtodo serve: starting desktop notifications: {error:#}");
                     None
                 }
             }
@@ -159,17 +159,17 @@ impl Server {
                     if let Some(desktop) = &mut self.desktop
                         && let Err(error) = desktop.dispatch_reminders(self.runtime.notifications())
                     {
-                        eprintln!("mcbtodo-daemon: dispatching reminder deliveries: {error:#}");
+                        eprintln!("mcbtodo serve: dispatching reminder deliveries: {error:#}");
                     }
                 }
-                Err(error) => eprintln!("mcbtodo-daemon: publishing reminders: {error:#}"),
+                Err(error) => eprintln!("mcbtodo serve: publishing reminders: {error:#}"),
             }
         }
         self.dispatch();
         if let Some(desktop) = &mut self.desktop
             && let Err(error) = desktop.dispatch(self.runtime.notifications())
         {
-            eprintln!("mcbtodo-daemon: dispatching desktop notifications: {error:#}");
+            eprintln!("mcbtodo serve: dispatching desktop notifications: {error:#}");
         }
         Ok(())
     }
@@ -192,7 +192,7 @@ impl Server {
                 more: false,
             },
             Err(error) => {
-                eprintln!("mcbtodo-daemon: loading WorkUnit graph: {error}");
+                eprintln!("mcbtodo serve: loading WorkUnit graph: {error}");
                 Response::Error {
                     code: ErrorCode::Internal,
                     message:
@@ -249,7 +249,7 @@ impl Server {
                 match self.runtime.notifications().workflow_page(before) {
                     Ok(page) => Response::Notifications(page),
                     Err(error) => {
-                        eprintln!("mcbtodo-daemon: loading notifications: {error:#}");
+                        eprintln!("mcbtodo serve: loading notifications: {error:#}");
                         Response::Error {
                             code: ErrorCode::Internal,
                             message: "could not load notifications".into(),
@@ -261,7 +261,7 @@ impl Server {
                 match self.runtime.notifications().reminder_page(before) {
                     Ok(page) => Response::ReminderNotifications(page),
                     Err(error) => {
-                        eprintln!("mcbtodo-daemon: loading reminder notifications: {error:#}");
+                        eprintln!("mcbtodo serve: loading reminder notifications: {error:#}");
                         Response::Error {
                             code: ErrorCode::Internal,
                             message: "could not load reminder notifications".into(),
@@ -274,7 +274,7 @@ impl Server {
                     match self.timer.daily_report(date, zone, Instant::now()) {
                         Ok(report) => Response::FocusReport(report),
                         Err(error) => {
-                            eprintln!("mcbtodo-daemon: focus report: {error:#}");
+                            eprintln!("mcbtodo serve: focus report: {error:#}");
                             Response::Error {
                                 code: ErrorCode::Internal,
                                 message: "could not load focus history".into(),
@@ -295,7 +295,7 @@ impl Server {
                     message: message.into(),
                 },
                 Err(error) => {
-                    eprintln!("mcbtodo-daemon: focus timer: {error:#}");
+                    eprintln!("mcbtodo serve: focus timer: {error:#}");
                     Response::Error {
                         code: ErrorCode::Internal,
                         message: "could not persist focus timer".into(),
@@ -355,7 +355,7 @@ fn query_work_unit_graph(paths: &WorkspacePaths, timezone: &str) -> Response {
             more: false,
         },
         Err(error) => {
-            eprintln!("mcbtodo-daemon: loading WorkUnit graph: {error:#}");
+            eprintln!("mcbtodo serve: loading WorkUnit graph: {error:#}");
             Response::Error {
                 code: ErrorCode::Internal,
                 message: "could not load the default Vault WorkUnit graph; check the daemon log"

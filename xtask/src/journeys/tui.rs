@@ -7,7 +7,7 @@ fn open(ws: &Workspace, args: &[&str], cols: u16, rows: u16) -> Result<Terminal>
         columns: NonZeroU16::new(cols).context("columns")?,
         rows: NonZeroU16::new(rows).context("rows")?,
     };
-    let mut command = ws.command("mcb");
+    let mut command = ws.command("mcbtodo");
     command.arg("tui").args(args).env("NO_COLOR", "1");
     Terminal::start(command, size)
 }

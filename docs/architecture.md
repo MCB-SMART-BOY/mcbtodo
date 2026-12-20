@@ -4,6 +4,14 @@
 
 本文描述当前开发树。[单根指南](workspace-desk.md)演示实际操作，[架构验收记录](architecture-assessment.md)记录 0.2.3 的历史环境。[产品设计](design.md)和[早期边界讨论](archive/architecture.md)保留设计目标与历史取舍。
 
+## 一个核心程序，多个进程
+
+开发树只构建一个非图形产品程序 [mcbtodo](../apps/mcbtodo/src/main.rs)。Linux 上 `mcbtodo serve` 运行[工作区服务](../apps/mcbtodo-daemon/src/lib.rs)，`mcbtodo service install` 安装用户单元。`mcbtodo mcp serve` 继续使用独立的标准输入输出协议。单根、Markdown 和一次性离线命令仍按原有规则选定根与写入者。GUI 使用独立的 `mcbtodo-gui`，没有把图形依赖链接进核心。
+
+Markdown 工作流每次尝试都由服务重新执行自身，子进程使用私有管道和独立进程组。执行前交换 Prepare、Ready 和 Start。服务核对自身镜像，安装被替换时拒绝用其他版本派发。升级应先等待在途工作收尾并重启服务。只有需要 Codex 中继的路径把已校验的核心挂载到隔离环境。中继在普通参数解析之前进入，避免把日志写到私有模型流。角色参数只做分派，隔离仍由实际挂载、描述符、进程和授权检查实现。
+
+见[单文件运行验证](single-binary.md)和[用户服务切换说明](../deploy/systemd/README.md)。旧版发布件的安装步骤保留在对应版本说明中。
+
 ## 哪些边界已经改变
 
 [根 Scope 与 Vault 格式](vault-standard.md)和[工程架构](vault-architecture.md)已批准。开发树用 `mcb workspace init NAME` 建库。遇到单根标记时，Daemon 把独占工作区交给 Meros Runtime。CLI 的日常动作、工作区请求、日历和游标追赶进入同一个 [Resident](workspace-resident.md)。提交决定来自 SQLite。Runtime 负责串行执行和短期变化共享。标题、可执行顺序、日历各自追赶。
@@ -47,7 +55,7 @@ Linux Daemon 启动时先建立[工作区监听](../crates/vault/src/watch.rs)�
 
 - [Daemon 主循环](../apps/mcbtodo-daemon/src/server.rs)维护计时器，处理请求、触发器、提醒及运行状态。[调度器](../apps/mcbtodo-daemon/src/scheduler.rs)和 [Worker 监督器](../apps/mcbtodo-daemon/src/worker_supervisor.rs)在同一进程中。退出终端后，已独立启动的服务继续运行。
 - Meros Runtime 的所有者是进程内线程。它按分区串行访问图和查询索引。独立分区可以并行，跨进程的文件写入仍遵守 Vault 锁。
-- [mcbtodo-worker](../apps/mcbtodo-worker/src/linux.rs)是本机子进程，每次运行一个受监督的脚本或 Agent 尝试。默认一个槽，可配置到四个。子进程通过[执行协议](../crates/protocol/src/worker.rs)返回结果，Daemon 核对尝试身份后提交。取消或重启使旧尝试失去提交资格。
+- [Worker](../apps/mcbtodo-worker/src/linux.rs)是同一核心程序启动的本机子进程，每次运行一个受监督的脚本或 Agent 尝试。默认一个槽，可配置到四个。子进程通过[执行协议](../crates/protocol/src/worker.rs)返回结果，Daemon 核对尝试身份后提交。取消或重启使旧尝试失去提交资格。
 - [Scope Shell](scope-shell.md) 的客户端按轮启动 OpenCode 或 Codex，按工作区世代、User、Scope、对话和所选连接隔开历史。工作区所有者明确选择[已有配置](../crates/client/src/desk/agent/native/existing.rs)后，可借助原程序登录对话和起草计划。独立本机模型保留工具审批。两种连接都由当前 User 提交建议，Daemon 分别检查起草与采纳资格。
 - [Workflow Agent](agent-adapter.md)由 Worker 发起调用。[日常 MCP](mcp-daily.md)由外部客户端向 mcbtodo 发出工具请求。两条路径的授权和故障处理各自独立。
 
@@ -75,7 +83,7 @@ Linux Daemon 启动时先建立[工作区监听](../crates/vault/src/watch.rs)�
 
 ## 执行与部署
 
-用 `mcb doctor --json` 排查本机能力，按[部署说明](../deploy/systemd/README.md)配置 Linux 用户服务。更新时让 CLI、Daemon、Worker 来自同一版本。先停服务并[备份](storage-and-sync.md#backup-versus-multi-device-exchange)。常见检查和复现实验从[验收记录](architecture-assessment.md)进入。
+用 `mcb doctor --json` 排查本机能力，按[部署说明](../deploy/systemd/README.md)配置 Linux 用户服务。更新核心后重启服务，使 CLI 与服务使用同一版程序。先停服务并[备份](storage-and-sync.md#backup-versus-multi-device-exchange)。常见检查和复现实验从[验收记录](architecture-assessment.md)进入。
 
 <a name="适配器边界"></a><a name="应用边界的演进"></a><a name="命令与事件"></a><a name="插件扩展"></a>
 <a name="稳定端口与适配器契约"></a><a name="provider-路由"></a><a name="sqlite-仓储能力"></a><a name="数据权威与恢复"></a>

@@ -66,13 +66,13 @@ cargo xtask smoke overflow
 cargo test --locked -p mcbtodo-vault --test session --test watch
 cargo test --locked -p mcbtodo-application --test vault_stages --test concurrent_views
 cargo build --locked --release -p mcbtodo --example vault_stages --example vault_views
-cargo build --locked --release -p mcbtodo-daemon --bin mcbtodo-daemon --example daemon_views
+cargo build --locked --release -p mcbtodo --bin mcbtodo -p mcbtodo-daemon --example daemon_views
 bin="${CARGO_TARGET_DIR:-target}/release"
 out=$(mktemp -d)
 "$bin/examples/vault_stages" 1 snapshot > "$out/snapshot.jsonl"
 "$bin/examples/vault_stages" 1 live > "$out/live.jsonl"
 "$bin/examples/vault_views" 1 all synthetic-128 > "$out/views.jsonl"
-"$bin/examples/daemon_views" "$bin/mcbtodo-daemon" 2 128 1 > "$out/daemon.jsonl"
+"$bin/examples/daemon_views" "$bin/mcbtodo" 2 128 1 > "$out/daemon.jsonl"
 ```
 
 2026-12-18 在 Linux AArch64、Rust 1.100.1、tmpfs 上以 0.2.3 实跑上述命令。两种单图模式各返回 78 条，逐条核对夹具、操作、响应 SHA-256、节点数、边数和帧数，全部一致。多视图与 Daemon 示例分别输出 140、15 条。

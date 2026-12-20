@@ -21,6 +21,8 @@ pub(crate) struct LinuxWorkerLauncher;
 impl ProcessLauncher for LinuxWorkerLauncher {
     fn launch_worker(&self, executable: &Path, home: &Path) -> io::Result<LaunchedWorker> {
         let child = Command::new(executable)
+            .arg0("mcbtodo")
+            .arg("--internal-worker")
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
             .stderr(Stdio::null())
@@ -180,7 +182,7 @@ impl ProcessController for LinuxWorkerProcess {
 impl Drop for LinuxWorkerProcess {
     fn drop(&mut self) {
         if let Err(error) = self.terminate() {
-            eprintln!("mcbtodo-daemon: reaping Worker {}: {error}", self.id());
+            eprintln!("mcbtodo serve: reaping Worker {}: {error}", self.id());
         }
     }
 }

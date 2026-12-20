@@ -263,3 +263,19 @@ fn lock_guard_rejects_path_git_unchecked_and_duplicate_meros_packages() -> Resul
     assert!(validate_lock(&packages).is_err());
     Ok(())
 }
+
+#[test]
+fn one_product_executable() {
+    let mut programs = Vec::new();
+    for package in packages() {
+        if package["name"] == "mcbtodo-xtask" {
+            continue;
+        }
+        for target in package["targets"].as_array().unwrap() {
+            if target["kind"] == json!(["bin"]) {
+                programs.push((package["name"].clone(), target["name"].clone()));
+            }
+        }
+    }
+    assert_eq!(programs, [(json!("mcbtodo"), json!("mcbtodo"))]);
+}

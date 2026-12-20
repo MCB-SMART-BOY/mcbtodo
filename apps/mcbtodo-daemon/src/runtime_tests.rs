@@ -649,7 +649,7 @@ fn worker_spawn_failure_fails_the_claimed_run_and_invalidates_its_attempt() -> R
         failed
             .detail
             .as_deref()
-            .is_some_and(|detail| detail.contains("Could not start mcbtodo-worker"))
+            .is_some_and(|detail| detail.contains("Could not start Worker"))
     );
     assert!(runtime.store.history(id)?.is_empty());
     assert!(runtime.workers.is_empty());

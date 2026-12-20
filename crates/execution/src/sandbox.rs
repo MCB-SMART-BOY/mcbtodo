@@ -83,13 +83,14 @@ const CODEX_HOST_LAUNCHER: &str = r#"
         if (( fd == 3 || fd > 4 )); then exec {fd}>&- || exit 125; fi
     done
     exec 3<"$1" || exit 125
-    shift
+    exec 5<"$2" || exit 125
+    shift 2
     exec "$@"
 "#;
 const CODEX_SANDBOX_LAUNCHER: &str = r#"
     umask 077
     ulimit -c 0 && ulimit -n 128 && ulimit -f 16384 || exit 125
-    exec /bin/mcbtodo-worker --internal-codex-session "$1" 2>&4 4>&-
+    exec /bin/mcbtodo --internal-codex-session "$1" 2>&4 4>&-
 "#;
 
 pub(crate) fn codex_command(
@@ -104,9 +105,14 @@ pub(crate) fn codex_command(
     let bash = trusted_runtime_executable(SandboxExecutable::Bash.path())?;
     let bwrap = trusted_runtime_executable(SandboxExecutable::Bubblewrap.path())?;
     fs::write(filter, seccomp_filter(true)?)?;
-    // Resolve the installed Worker before entering the user namespace.
+    // The same core image runs the relay in a fresh namespace. Validate
+    // both its identity and its installation before mounting it read-only.
     // The model broker is represented solely by the connected stream.
-    let worker = protected_executable(&std::env::current_exe()?)?;
+    protected_executable(&crate::verified_current_exe()?)?;
+    // Inspect and bind the running image, never the pathname of a potential
+    // replacement. The host shim opens this before entering the namespace.
+    // Bubblewrap consumes fd 5, leaving only the original relay channel.
+    let image = PathBuf::from(format!("/proc/{}/exe", std::process::id()));
     let mut command = Command::new(&bash);
     command
         .env_clear()
@@ -119,6 +125,7 @@ pub(crate) fn codex_command(
             "mcbtodo-launcher",
         ])
         .arg(filter)
+        .arg(&image)
         .arg(bwrap)
         .args([
             "--unshare-user",
@@ -160,13 +167,15 @@ pub(crate) fn codex_command(
         ])
         .arg(codex)
         .args(["/bin/codex"]);
-    mount_runtime_files(
+    mount_runtime_libraries(
         &mut command,
-        [
-            (&*bash, BASH.as_ref()),
-            (&*worker, "/bin/mcbtodo-worker".as_ref()),
-        ],
+        [(&*bash, BASH.as_ref()), (&*image, "/bin/mcbtodo".as_ref())],
     )?;
+    command
+        .arg("--ro-bind")
+        .arg(&bash)
+        .arg(BASH)
+        .args(["--ro-bind-fd", "5", "/bin/mcbtodo"]);
     command
         .args([
             "--remount-ro",
@@ -640,6 +649,18 @@ fn mount_runtime_files<'a>(
     command: &mut Command,
     executables: impl IntoIterator<Item = (&'a Path, &'a Path)>,
 ) -> anyhow::Result<()> {
+    let files = executables.into_iter().collect::<Vec<_>>();
+    mount_runtime_libraries(command, files.iter().copied())?;
+    for (source, dest) in files {
+        command.arg("--ro-bind").arg(source).arg(dest);
+    }
+    Ok(())
+}
+
+fn mount_runtime_libraries<'a>(
+    command: &mut Command,
+    executables: impl IntoIterator<Item = (&'a Path, &'a Path)>,
+) -> anyhow::Result<()> {
     let loader = match std::env::consts::ARCH {
         "aarch64" => "/lib/ld-linux-aarch64.so.1",
         "x86_64" => "/lib64/ld-linux-x86-64.so.2",
@@ -687,7 +708,6 @@ fn mount_runtime_files<'a>(
                 );
             }
         }
-        command.arg("--ro-bind").arg(source).arg(dest);
     }
     for (name, real) in libraries {
         command
@@ -916,6 +936,31 @@ mod tests {
         (printf '{}' > "$PROD_OUTPUT_JSON"; kill -STOP "$BASHPID") &
         wait
     "#;
+
+    #[test]
+    fn codex_launcher_pins_the_running_worker_image_for_bubblewrap() -> anyhow::Result<()> {
+        let image = format!("/proc/{}/exe", std::process::id());
+        let out = Command::new(BASH)
+            .env_clear()
+            .args([
+                "--noprofile",
+                "--norc",
+                "-c",
+                CODEX_HOST_LAUNCHER,
+                "shim",
+                "/dev/null",
+                &image,
+                BASH,
+                "-c",
+                "test /proc/self/fd/5 -ef \"$1\"",
+                "probe",
+                &image,
+            ])
+            .output()?;
+        assert!(out.status.success());
+        assert!(out.stderr.is_empty());
+        Ok(())
+    }
 
     #[test]
     fn loader_recognizes_nameless_vdso_without_ignoring_unknown_files() {

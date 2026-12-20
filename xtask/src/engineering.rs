@@ -144,7 +144,7 @@ pub(crate) fn verify(root: &Path, profile: Profile) -> Result<()> {
         "warnings",
     ]))?;
     #[cfg(target_os = "linux")]
-    run(cargo(root).args(["build", "--locked", "-p", "mcbtodo-worker"]))?;
+    run(cargo(root).args(["build", "--locked", "-p", "mcbtodo"]))?;
     let mut tests = cargo(root);
     if matches!(profile, Profile::Ci) && cfg!(target_os = "linux") {
         tests.env("MCBTODO_REQUIRE_SANDBOX", "1");
@@ -156,14 +156,21 @@ pub(crate) fn verify(root: &Path, profile: Profile) -> Result<()> {
     {
         let bin = build(root, false)?;
         let before = fingerprints(&bin)?;
-        run(Command::new(bin.join("mcb"))
+        run(Command::new(bin.join("mcbtodo"))
             .current_dir(root)
             .args(EXAMPLE))?;
         crate::journeys::resident(&bin)?;
         if matches!(profile, Profile::Ci) {
             let minimal = target(root)?.join("minimal");
             run(cargo(root)
-                .args(["build", "--locked", "-p", "mcbtodo-worker", "--target-dir"])
+                .args([
+                    "build",
+                    "--locked",
+                    "-p",
+                    "mcbtodo",
+                    "--no-default-features",
+                    "--target-dir",
+                ])
                 .arg(&minimal))?;
             run(cargo(root)
                 .args([
@@ -213,7 +220,7 @@ pub(crate) fn gui_tests(root: &Path) -> Result<()> {
 }
 
 #[cfg(target_os = "linux")]
-pub(crate) const PROGRAMS: [&str; 4] = ["mcb", "mcbtodo", "mcbtodo-daemon", "mcbtodo-worker"];
+pub(crate) const PROGRAMS: [&str; 1] = ["mcbtodo"];
 
 #[cfg(any(target_os = "linux", target_os = "macos", windows))]
 pub(crate) fn digest(file: &Path) -> Result<String> {
@@ -292,7 +299,7 @@ pub(crate) fn effect_programs(root: &Path, explicit: Option<PathBuf>) -> Result<
     cmd.args([
         "build",
         "--features",
-        "mcbtodo-daemon/effect-crash-test",
+        "mcbtodo/effect-crash-test",
         "--target-dir",
     ])
     .arg(target(root)?.join("effect-crash"));
@@ -303,7 +310,7 @@ pub(crate) fn effect_programs(root: &Path, explicit: Option<PathBuf>) -> Result<
 
 #[cfg(target_os = "linux")]
 fn build_programs(mut cmd: Command) -> Result<PathBuf> {
-    cmd.arg("--workspace");
+    cmd.args(["-p", "mcbtodo"]);
     build_named(cmd, &PROGRAMS)
 }
 
@@ -398,7 +405,7 @@ const EXAMPLE: [&str; 5] = [
 #[cfg(not(target_os = "linux"))]
 fn validate_example(root: &Path) -> Result<()> {
     run(cargo(root)
-        .args(["run", "--locked", "--bin", "mcb", "--"])
+        .args(["run", "--locked", "--bin", "mcbtodo", "--"])
         .args(EXAMPLE))
 }
 

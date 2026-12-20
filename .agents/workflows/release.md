@@ -5,7 +5,7 @@
 发行说明列出破坏性变更、实际可读输入、切换条件、恢复与尚未覆盖的场景。试验结果与设计目标另列。若新增持久格式，须用发行产物验证一次性转换与拒绝路径。
 
 1. 从干净、准确的发行检出运行 `cargo xtask ci`。依据[发行说明](../../distro/README.md)检查包清单、必要输入、元数据、LICENSE 与通知。`cargo xtask verify-crate-packages` 验证待发布 crate 的发布约束。
-2. Linux 上运行 `cargo xtask release-check --sandbox`，核对解包后的四个程序、架构、systemd 单元、校验和及实际运行结果。按需执行 `cargo xtask source-archive`。记录源码包所用的准确标签。
+2. Linux 上运行 `cargo xtask release-check --sandbox`，核对解包后的核心程序和短名链接、架构、systemd 单元、校验和及实际运行结果。按需执行 `cargo xtask source-archive`。记录源码包所用的准确标签。
 3. 用 `cargo xtask publish-plan` 查看 Cargo 依赖顺序。中途核对可用 `cargo xtask publish-plan --from NAME`。排除仓库自用的 xtask。预演时注明哪些依赖尚未公开。
 4. 在两种 Linux 架构验证桌面归档、DEB 与 RPM，在两种 Windows 和 macOS 架构验证离线终端归档。核对归档内的真实机器类型、程序版本和示例。用 `cargo xtask aur --pin /path/to/assets` 从发行源码、两份桌面归档和各自摘要生成两套配方，运行 `cargo xtask aur` 检查，具备环境时用 `cargo xtask aur --build` 构建。核对 AUR 与 Nix 使用的准确源码资产和摘要。
 5. Linux 桌面发行先运行 `cargo xtask smoke gui`。再对[实际安装包](../../distro/aur/README.md#local-checks)用独立用户环境演练全新安装、旧包升级和 Cargo 切换。确认菜单、CLI、Daemon、Worker 来自同一次构建。分别核对常驻和随界面启动的服务，先退出旧服务再切换根。验证诊断能识别旧服务占用和路径冲突。核对创建、排期、完成、重启和恢复后的工作记录。区分直接启动程序、菜单启动、服务重启和整机重启的证据。

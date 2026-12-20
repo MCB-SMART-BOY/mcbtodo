@@ -14,8 +14,8 @@ fn installed_daemon_writes_user_unit_without_a_checkout() -> Result<()> {
     let installation = tempfile::tempdir()?;
     let bin = installation.path().join("cargo bin %n");
     fs::create_dir(&bin)?;
-    let executable = bin.join("mcbtodo-daemon");
-    fs::copy(env!("CARGO_BIN_EXE_mcbtodo-daemon"), &executable)?;
+    let executable = bin.join("mcbtodo");
+    fs::copy(env!("CARGO_BIN_EXE_mcbtodo"), &executable)?;
 
     let home = installation.path().join("user-home");
     let config = installation.path().join("user-config");
@@ -23,7 +23,7 @@ fn installed_daemon_writes_user_unit_without_a_checkout() -> Result<()> {
     let install = |config_home: Option<&Path>| {
         let mut command = Command::new(&executable);
         command
-            .arg("install-service")
+            .args(["service", "install"])
             .current_dir(&home)
             .env("HOME", &home)
             .env_remove("XDG_CONFIG_HOME")
@@ -43,7 +43,7 @@ fn installed_daemon_writes_user_unit_without_a_checkout() -> Result<()> {
     let unit = config.join("systemd/user/mcbtodo-daemon.service");
     let contents = fs::read_to_string(&unit)?;
     assert!(contents.contains(&format!(
-        "ExecStart=\"{}/cargo bin %%n/mcbtodo-daemon\"\n",
+        "ExecStart=\"{}/cargo bin %%n/mcbtodo\" serve\n",
         installation.path().display()
     )));
     assert!(contents.contains("WantedBy=default.target"));

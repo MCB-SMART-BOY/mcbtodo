@@ -87,7 +87,7 @@ jobs:
         run: cargo xtask gui-check
       - name: Exercise desktop first launch, daily work and recovery
         run: |
-          cargo build --locked --bins -p mcbtodo -p mcbtodo-daemon -p mcbtodo-worker
+          cargo build --locked -p mcbtodo --bin mcbtodo
           cargo xtask smoke gui --bin-dir target/debug
 
   macos-cli:

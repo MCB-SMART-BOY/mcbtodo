@@ -119,7 +119,7 @@ fn exchange(
         Ok(stream) if stream.peer() == LocalPeer::SameUser => stream,
         Ok(_) => return,
         Err(error) => {
-            eprintln!("mcbtodo-daemon: preparing local connection: {error}");
+            eprintln!("mcbtodo serve: preparing local connection: {error}");
             return;
         }
     };
@@ -149,7 +149,7 @@ fn exchange(
                     };
                     stream.set_deadline(Instant::now() + TRANSFER_TIMEOUT);
                     if let Err(err) = stream.write_all(bytes) {
-                        eprintln!("mcbtodo-daemon: sending shared response: {err}");
+                        eprintln!("mcbtodo serve: sending shared response: {err}");
                     }
                     return;
                 }
@@ -197,7 +197,7 @@ fn exchange(
         response => wire::write(&mut stream, &response),
     };
     if let Err(error) = result {
-        eprintln!("mcbtodo-daemon: sending response: {error}");
+        eprintln!("mcbtodo serve: sending response: {error}");
     }
 }
 

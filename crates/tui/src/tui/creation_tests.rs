@@ -296,7 +296,7 @@ fn default_reminder_keeps_the_form_and_does_not_write_when_the_daemon_is_absent(
 
     state.create_reminder(&vault_root, &mut vault, &paths, request);
 
-    assert!(state.message.contains("Start mcbtodo-daemon"));
+    assert!(state.message.contains("Start mcbtodo serve"));
     assert!(matches!(state.overlay, Overlay::CreateForm(_)));
     assert_eq!(
         Vault::load(&vault_root, ZONE).unwrap().reminders().count(),
@@ -533,7 +533,7 @@ fn default_task_capture_keeps_the_form_when_the_daemon_is_absent() {
     };
     state.create_task(&root, &mut vault, &paths, request);
     assert!(matches!(state.overlay, Overlay::CreateForm(_)));
-    assert!(state.message.contains("Start mcbtodo-daemon"));
+    assert!(state.message.contains("Start mcbtodo serve"));
     assert_eq!(Vault::load(&root, ZONE).unwrap().outline().len(), 1);
 }
 
@@ -1104,7 +1104,7 @@ fn default_calendar_creation_keeps_its_draft_without_a_daemon() {
         state.create_calendar(&root, &mut vault, &paths, request);
 
         assert!(matches!(state.overlay, Overlay::CreateForm(_)));
-        assert!(state.message.contains("Start mcbtodo-daemon"));
+        assert!(state.message.contains("Start mcbtodo serve"));
         assert!(screen(&state, &vault, 80, 24).contains(title));
     }
     let saved = Vault::load(&root, ZONE).unwrap();

@@ -79,7 +79,7 @@ mcb upgrade "$src" "$dst" &&
 
 **检查结果。** `--verify` 在临时区试恢复，核验 SQLite、历史决议、资源和工作文件，不安装可写根，输出源快照。`restore` 返回 `snapshot` 和 `head`。根和业务 ID 保留，恢复在原历史后追加一次决定，开启新世代。无变化请求也有原始回执，可用 `workspace receipt` 核对。旧请求不可重交，旧订阅需从新基线开始，旧计划重新预览。工作文件仍是草稿，不会修改任务或执行脚本。[备份清单与设备边界](storage-and-sync.md#工作区备份的范围)列出收录和排除项。
 
-**实际接管。** 保留源机只读副本，确保原写入服务已停且不会随登录重新启动。新世代只能使旧请求在目标端失效，无法隔离另一台仍在运行的机器。核对备份时间之后的新增事实和外部效果，禁止旧端与新端同时工作。在新机运行 `mcbtodo-daemon --vault 目标根`，客户端选择同一路径。用 `mcb --vault 目标根 session list` 和 `mcb --vault 目标根 grants` 核对旧会话已关闭、旧授权已撤销，按需[重新签发](scope-shell.md)。完成一项新工作后停服，再备份并试恢复一次。
+**实际接管。** 保留源机只读副本，确保原写入服务已停且不会随登录重新启动。新世代只能使旧请求在目标端失效，无法隔离另一台仍在运行的机器。核对备份时间之后的新增事实和外部效果，禁止旧端与新端同时工作。在新机运行 `mcbtodo serve --vault 目标根`，客户端选择同一路径。用 `mcb --vault 目标根 session list` 和 `mcb --vault 目标根 grants` 核对旧会话已关闭、旧授权已撤销，按需[重新签发](scope-shell.md)。完成一项新工作后停服，再备份并试恢复一次。
 
 **中断后。** 备份和恢复先写同级私有暂存区，再一次发布目录。目标不存在时可以原路径重试。若输出断开、同步报错或目标已出现，先对备份执行 `backup --verify`，或对恢复的根核对 `workspace head`、`audit` 和已知回执。禁止覆盖已有目标。保留原件，核实进程退出和正式副本有效后再处理遗留的 `.mcb-transfer-*` 目录。运行中 WAL 故障见[提交与重启](workspace-commit.md#怎样判断是否丢失提交)。
 
@@ -105,7 +105,7 @@ HOME="$trial/restored" mcb doctor
 
 ### 恢复后核对什么
 
-1. 查看 [迁移范围](storage-and-sync.md#工作区备份的范围)。`doctor` 应提示自动化暂停。Linux 上在独立终端用恢复后的 HOME 启动新版 `mcbtodo-daemon`，其他终端也使用同一 HOME。检查 `mcb today`、`mcb plan list`、`mcb workflow runs` 和 `mcb workflow revisions`。日常操作可用，重新查看计划才能获取新的确认凭据。
+1. 查看 [迁移范围](storage-and-sync.md#工作区备份的范围)。`doctor` 应提示自动化暂停。Linux 上在独立终端用恢复后的 HOME 启动新版 `mcbtodo serve`，其他终端也使用同一 HOME。检查 `mcb today`、`mcb plan list`、`mcb workflow runs` 和 `mcb workflow revisions`。日常操作可用，重新查看计划才能获取新的确认凭据。
 2. 核实旧机器已停止执行。按已知调度 ID 用 `mcb workflow schedule inspect ID` 核对错过的运行和触发条件。需要时停用规则、取消排队的运行，查清结果未知的外部操作。启动自动化后，积压的事件和到期工作可能立即执行。检查 `worker_slots`、时区和端点。需要脚本时按[工作流说明](workflows.md)逐项重新授权。按[提供方设置](agent-adapter.md)审阅旧配置后再配置本机。
 3. 确认接管时，停止恢复副本的 Daemon，在该 HOME 内运行 `mcb resume-automation --confirm`，再启动服务。做演练可以一直保持暂停。旧版 Daemon 不识别暂停标记，请勿用它启动恢复后的目录。
 

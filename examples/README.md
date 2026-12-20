@@ -9,11 +9,11 @@
 从仓库根目录依次运行。若只想检查整个流程，直接执行 `cargo xtask smoke resident`。它还会启动并重启真实 Daemon，核对回执、变化页、撤回和重新打开的结果。
 
 ```bash
-cargo build --locked -p mcbtodo --bin mcb -p mcbtodo-daemon --bin mcbtodo-daemon
+cargo build --locked -p mcbtodo --bin mcbtodo
 bin=$(cd "${CARGO_TARGET_DIR:-target}/debug" && pwd)
 demo=$(mktemp -d)
 demo_mcb() {
-    HOME="$demo" XDG_CONFIG_HOME="$demo/config" "$bin/mcb" "$@"
+    HOME="$demo" XDG_CONFIG_HOME="$demo/config" "$bin/mcbtodo" "$@"
 }
 demo_day() {
     demo_mcb --timezone Asia/Shanghai "$@"
@@ -52,7 +52,7 @@ demo_mcb next --ids
 printf '演示库 %s\n' "$demo/.mcbtodo/vault"
 ```
 
-第一次 `next` 只列发送通知，变化页含一笔提交。撤回后按原请求重试，回执相同，最后一次 `next` 只列编写说明。以上命令可以独立执行。要在此库上保留常驻索引，在这个终端前台运行 `HOME="$demo" XDG_CONFIG_HOME="$demo/config" "$bin/mcbtodo-daemon"`，另一个终端使用相同的 HOME 和配置目录。
+第一次 `next` 只列发送通知，变化页含一笔提交。撤回后按原请求重试，回执相同，最后一次 `next` 只列编写说明。以上命令可以独立执行。要在此库上保留常驻索引，在这个终端前台运行 `HOME="$demo" XDG_CONFIG_HOME="$demo/config" "$bin/mcbtodo" serve`，另一个终端使用相同的 HOME 和配置目录。
 
 <a id="用-workflow-路由测试结果"></a>
 

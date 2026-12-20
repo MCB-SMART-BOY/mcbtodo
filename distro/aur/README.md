@@ -8,7 +8,7 @@
 
 先核对 `/usr/bin/mcb` 是否已被其他包占用。在 Arch 桌面会话里安装后，从应用菜单打开 mcbtodo。首次确认后建库，详见[桌面入门](../../docs/gui-daily.md)。安装不会自动启用[登录自启](../../deploy/systemd/README.md)。
 
-| 路径 | 内容 |
+| 路径 | 已发布的 0.6.0 内容 |
 | --- | --- |
 | `/usr/bin/` | `mcb`、`mcbtodo`、`mcbtodo-daemon`、`mcbtodo-worker` |
 | `/usr/bin/mcbtodo-gui` | 桌面程序 |
@@ -62,7 +62,9 @@ cargo xtask aur --pin /path/to/release-assets
 cargo xtask aur
 ```
 
-`--pin` 依据当前工作区版本核对三个文件的摘要、两种架构下五个程序的 ELF 头、服务、桌面入口和许可文件，然后更新两个目录的 `PKGBUILD` 与 `.SRCINFO`。此命令仅修改本地配方。提交前检查两个实际软件包的安装路径、SPDX 标识与声明文件，分别向对应 AUR 仓库提交配方及元数据。
+当前的 `PKGBUILD` 和 `.SRCINFO` 仍固定在已发布的 0.6.0。准备下一次发行时修改[源码模板](PKGBUILD.in)与[预编译模板](../aur-bin/PKGBUILD.in)。新包安装 `mcbtodo`、相对符号链接 `mcb → mcbtodo` 和 `mcbtodo-gui`。服务单元保留原名，启动 `/usr/bin/mcbtodo serve`。
+
+`--pin` 依据当前工作区版本核对三个文件的摘要、两种架构下核心和桌面程序的 ELF 头、符号链接、服务、桌面入口和许可文件，再从模板生成两个目录的 `PKGBUILD` 与 `.SRCINFO`。此命令仅修改本地配方。提交前检查两个实际软件包的安装路径、SPDX 标识与声明文件，分别向对应 AUR 仓库提交配方及元数据。
 
 另用隔离账户复测换安装渠道。让 PATH 优先命中旧桌面程序，验证菜单仍打开随包程序。让旧用户服务占用通信地址，确认桌面说明如何检查服务，保留运行中的进程和原库。退出旧服务、切回随包单元，从菜单冷启动，核对根身份和提交序号不变。
 

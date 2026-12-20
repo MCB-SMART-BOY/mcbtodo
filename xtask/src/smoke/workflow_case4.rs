@@ -319,7 +319,8 @@ impl Case<'_> {
     }
 
     fn start(&self, name: &str) -> Result<Daemon> {
-        let mut command = self.smoke.command("mcbtodo-daemon");
+        let mut command = self.smoke.command("mcbtodo");
+        command.arg("serve");
         Self::isolated(&mut command)
             .stdout(Stdio::from(File::create(
                 self.out.join(format!("{name}.stdout")),
@@ -333,7 +334,7 @@ impl Case<'_> {
     fn stop(&self, mut daemon: Daemon, name: &str) -> Result<()> {
         daemon.stop()?;
         let status = daemon.0.wait()?;
-        self.log(json!({"program":"mcbtodo-daemon", "phase":name, "exit":status.code(), "signal":status.signal()}))?;
+        self.log(json!({"program":"mcbtodo serve", "phase":name, "exit":status.code(), "signal":status.signal()}))?;
         ensure!(
             status.signal() == Some(9),
             "unexpected Daemon exit {status}"

@@ -167,7 +167,7 @@ fn exchange(
     };
     stream.set_deadline(Instant::now() + TRANSFER);
     if let Err(e) = write_result(&mut stream, result) {
-        eprintln!("mcbtodo-daemon: sending workspace result: {e}");
+        eprintln!("mcbtodo serve: sending workspace result: {e}");
     }
     Ok(())
 }

@@ -196,7 +196,7 @@
 |---|---|
 | 已有 SQLite 工作区 | 核对身份，连接成功后记住选择。后续桌面、CLI 和服务使用同一目录 |
 | 0.3.1 的旧格式 | [核对原库及 WAL](migration.md#升级旧-sqlite-工作区)，升级到单独目录，原库不动 |
-| 当前格式的备份 | 校验后恢复到新目录。若目标已存在，先检查那份副本。需要其他路径时用 `mcb restore 备份目录 新目录` |
+| 当前格式的备份 | 校验后恢复到新目录。若目标已存在，先检查那份副本。需要其他路径时用 `mcbtodo restore 备份目录 新目录` |
 | 原库已移走或建库中断 | 保留现场，恢复原路径后重新检查，或明确选择其他目录。不会新建空库顶替 |
 
 工作台断线后保留最后一次显示的内容和输入。按 `F5` 重新连接。若提交时丢失应答，请核对工作和计划后再决定，重连不会自动重发。
@@ -211,7 +211,7 @@
 
 ```sh
 export CARGO_TARGET_DIR="${CARGO_TARGET_DIR:-$PWD/target}"
-cargo build --locked --bins -p mcbtodo -p mcbtodo-daemon -p mcbtodo-worker
+cargo build --locked -p mcbtodo --bin mcbtodo
 cargo build --locked --manifest-path desktop/Cargo.toml --bin mcbtodo-gui
 demo=$(mktemp -d)
 printf '试用目录 %s\n' "$demo"

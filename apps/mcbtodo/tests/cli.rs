@@ -644,7 +644,7 @@ fn work_item_planning_and_evidence_do_not_fall_back_when_daemon_is_absent() {
         let result = cli_in_home(home.path()).args(args).output().unwrap();
         assert!(!result.status.success());
         assert!(result.stdout.is_empty());
-        assert!(String::from_utf8_lossy(&result.stderr).contains("Start mcbtodo-daemon"));
+        assert!(String::from_utf8_lossy(&result.stderr).contains("Start mcbtodo serve"));
         assert_eq!(fs::read_to_string(&path).unwrap(), source);
     }
 }
@@ -669,7 +669,7 @@ fn calendar_reads_require_the_service_unless_a_vault_was_selected() {
         let result = cli_in_home(home.path()).args(args).output().unwrap();
         assert!(!result.status.success());
         assert!(result.stdout.is_empty());
-        assert!(String::from_utf8_lossy(&result.stderr).contains("Start mcbtodo-daemon"));
+        assert!(String::from_utf8_lossy(&result.stderr).contains("Start mcbtodo serve"));
     }
     let direct = |args: &[&str]| {
         cli_in_home(home.path())
@@ -711,7 +711,7 @@ fn outline_explicit_daemon_route_does_not_silently_read_the_local_vault() {
         .unwrap();
     assert!(!result.status.success());
     assert!(result.stdout.is_empty());
-    assert!(String::from_utf8_lossy(&result.stderr).contains("Start mcbtodo-daemon"));
+    assert!(String::from_utf8_lossy(&result.stderr).contains("Start mcbtodo serve"));
 }
 
 #[test]
@@ -755,7 +755,7 @@ fn timer_start_rejects_unknown_work_unit_before_contacting_the_daemon() {
     assert!(!result.status.success());
     let error = String::from_utf8_lossy(&result.stderr);
     assert!(error.contains("no work unit with ID"), "{error}");
-    assert!(!error.contains("contacting mcbtodo-daemon"), "{error}");
+    assert!(!error.contains("contacting mcbtodo serve"), "{error}");
 }
 
 #[test]

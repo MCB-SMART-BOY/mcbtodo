@@ -6,14 +6,14 @@
 
 ## 开始使用
 
-从当前源码构建同一份 `mcb` 和 `mcbtodo-daemon`。首次练习建议用[临时 HOME 示例](../examples/README.md)。在自己的默认路径 `~/.mcbtodo/vault` 建库时，先停止该账户下的服务，确认目标目录为空或不存在。在第一个终端执行以下命令。
+从当前源码构建 `mcbtodo`，命令行和服务使用同一文件。首次练习建议用[临时 HOME 示例](../examples/README.md)。在自己的默认路径 `~/.mcbtodo/vault` 建库时，先停止该账户下的服务，确认目标目录为空或不存在。在第一个终端执行以下命令。
 
 ```sh
-mcb workspace init 我的工作
-mcbtodo-daemon
+mcbtodo workspace init 我的工作
+mcbtodo serve
 ```
 
-如果已使用当前契约建库，直接启动服务。另一终端运行 `mcb workspace status`、`mcb workbench`。指定路径时前后保持一致，如 `mcb --vault "$root" workspace init 研发`、`mcbtodo-daemon --vault "$root"`、`mcb --vault "$root" next`。一个 HOME 的端点只服务一个根。`mcb init` 仅初始化默认配置和目录。单根模式不使用 Worker 参数、Markdown 核对参数或外部文件监听。
+如果已使用当前契约建库，直接启动服务。另一终端运行 `mcbtodo workspace status`、`mcbtodo workbench`。指定路径时前后保持一致，如 `mcbtodo --vault "$root" workspace init 研发`、`mcbtodo serve --vault "$root"`、`mcbtodo --vault "$root" next`。一个 HOME 的端点只服务一个根。`mcbtodo init` 仅初始化默认配置和目录。单根模式不使用 Worker 参数、Markdown 核对参数或外部文件监听。
 
 | 场景 | 入口与行为 |
 |---|---|
@@ -29,7 +29,7 @@ mcbtodo-daemon
 
 **服务边界。** P4.4 已接入[多客户端工作台、范围会话和共享计划](workspace-desk.md)。SQLite 根尚未接入重复规则、提醒、专注和工作流。遇到 `.mcb`、未发布的 `.mcb-init` 或单根备份标记时拒绝沿用普通 Markdown 写入。当前开发树不接受 [0.3.0 和 0.3.1](release-0.3.md) 的 SQLite 根。
 
-**停服换机。** 退出客户端并停掉源服务，暂停编辑。用 `mcb --vault 源根 backup 备份目录` 创建独立快照。`mcb backup --verify 备份目录` 通过后，运行 `mcb restore 备份目录 新根`。旧服务保持停用，目标端才启动 `mcbtodo-daemon --vault 新根`。恢复会关闭原会话、撤销授权并创建新世代。各个消费者丢弃旧游标，从已授权的基线重建，重新审阅计划。历史回执可以按原请求 ID 核对。详见[离线恢复](migration.md#单根-sqlite-换机演练)。
+**停服换机。** 退出客户端并停掉源服务，暂停编辑。用 `mcbtodo --vault 源根 backup 备份目录` 创建独立快照。`mcbtodo backup --verify 备份目录` 通过后，运行 `mcbtodo restore 备份目录 新根`。旧服务保持停用，目标端才启动 `mcbtodo serve --vault 新根`。恢复会关闭原会话、撤销授权并创建新世代。各个消费者丢弃旧游标，从已授权的基线重建，重新审阅计划。历史回执可以按原请求 ID 核对。详见[离线恢复](migration.md#单根-sqlite-换机演练)。
 
 ## 一次写入经过哪些地方
 
@@ -60,7 +60,7 @@ cargo xtask bench workspace-resident --cli --samples 10
 cargo xtask bench workspace-commit --samples 1
 ```
 
-[两日演练](../xtask/src/journeys/resident.rs)在隔离 HOME 从空库生成 12 次提交，核对共享正文、午夜边界、批次、重启、重试、撤回和独立重读。[进程测试](../apps/mcbtodo-daemon/tests/workspace_root.rs)检查并发写者、断开的客户端、跨根拒绝、滞后 65 笔和外部消费事务中途退出。[视图回归](../crates/application/src/workspace/tests.rs)在一次更新内部破坏第二个标题的旧索引，核对其他读者、下一次重建及原回执。另在临时工作区限制服务文件大小，触发 SQLite 错误 778，服务退出，CLI 返回 7。重开游标未动，原请求再提交两次和查回执的结果一致，只有一条完成事件。
+[两日演练](../xtask/src/journeys/resident.rs)在隔离 HOME 从空库生成 12 次提交，核对共享正文、午夜边界、批次、重启、重试、撤回和独立重读。[进程测试](../apps/mcbtodo/tests/daemon_workspace_root.rs)检查并发写者、断开的客户端、跨根拒绝、滞后 65 笔和外部消费事务中途退出。[视图回归](../crates/application/src/workspace/tests.rs)在一次更新内部破坏第二个标题的旧索引，核对其他读者、下一次重建及原回执。另在临时工作区限制服务文件大小，触发 SQLite 错误 778，服务退出，CLI 返回 7。重开游标未动，原请求再提交两次和查回执的结果一致，只有一条完成事件。
 
 以下为 P4.3 当时在 Linux aarch64、Rust stable 1.100.1、Btrfs、release 的合成数据。源码基线为 `a839eff` 加本地未提交更改。各组十次取中位数。该实现要求保留 WAL，尚未引入独立的决议确认记录。测试没有模拟断电、存储硬件失效、长期历史裁剪或跨机复制，不能证明识别任意原地篡改或同一份历史整体回滚。
 

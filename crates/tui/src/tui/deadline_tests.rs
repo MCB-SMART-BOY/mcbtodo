@@ -266,7 +266,7 @@ fn default_deadline_editor_never_falls_back_to_a_local_document() -> Result<()> 
     state.set_deadline(&root, &mut vault, submission);
     assert!(matches!(state.overlay, Overlay::Deadline(_)));
     assert!(
-        state.message.contains("Start mcbtodo-daemon"),
+        state.message.contains("Start mcbtodo serve"),
         "{}",
         state.message
     );
@@ -275,7 +275,7 @@ fn default_deadline_editor_never_falls_back_to_a_local_document() -> Result<()> 
     open_deadline(&mut state, &vault, "\x1b d");
     assert!(matches!(state.overlay, Overlay::Space(_)));
     assert!(
-        state.message.contains("Start mcbtodo-daemon"),
+        state.message.contains("Start mcbtodo serve"),
         "{}",
         state.message
     );
