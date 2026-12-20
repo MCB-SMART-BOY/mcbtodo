@@ -5,6 +5,7 @@ mod daily;
 mod mcp;
 pub(crate) mod native;
 mod plan;
+pub(crate) mod replay;
 mod resident;
 pub(crate) mod sdk;
 mod session;

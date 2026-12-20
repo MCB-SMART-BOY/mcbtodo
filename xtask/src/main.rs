@@ -124,6 +124,16 @@ enum Task {
         #[arg(long)]
         from: Option<String>,
     },
+    /// Compare daily CLI, restart and projection results in disposable homes.
+    #[cfg(target_os = "linux")]
+    Replay {
+        /// Trusted baseline mcbtodo executable, relative to the workspace or absolute.
+        #[arg(long)]
+        baseline: PathBuf,
+        /// Trusted current executable. By default build this checkout with --locked.
+        #[arg(long)]
+        candidate: Option<PathBuf>,
+    },
     /// Exercise isolated Linux workspaces with matching binaries.
     Smoke {
         #[command(subcommand)]
@@ -188,7 +198,13 @@ enum Task {
         #[arg(long)]
         bin_dir: Option<PathBuf>,
     },
-    /// Verify Apache-2.0 metadata and license inclusion for publishable crates.
+    /// Package and compile all publishable crates, then verify the archives. No upload.
+    CrateCheck {
+        /// Also run Cargo's workspace publish dry-run after archive verification.
+        #[arg(long)]
+        publish_dry_run: bool,
+    },
+    /// Recheck existing crate archives, including sources and Apache-2.0 metadata.
     VerifyCratePackages,
     /// Probe a trusted system Codex executable in an offline Linux namespace.
     #[cfg(target_os = "linux")]
@@ -297,6 +313,11 @@ fn main() -> Result<()> {
         Task::Ci => engineering::verify(root, Profile::Ci),
         Task::PublishPlan { from } => package::publish_plan(root, from.as_deref()),
         #[cfg(target_os = "linux")]
+        Task::Replay {
+            baseline,
+            candidate,
+        } => journeys::replay::compare(root, &baseline, candidate.as_deref()),
+        #[cfg(target_os = "linux")]
         Task::UpgradeRehearsal {
             old_bin_dir,
             old_unit,
@@ -394,6 +415,7 @@ fn main() -> Result<()> {
         Task::SmokeSystemd { bin_dir } => systemd_smoke::run(root, &bins(bin_dir, true)?),
         #[cfg(not(target_os = "linux"))]
         Task::SmokeSystemd { .. } => anyhow::bail!("smoke-systemd requires a Linux user manager"),
+        Task::CrateCheck { publish_dry_run } => package::crate_check(root, publish_dry_run),
         Task::VerifyCratePackages => package::verify_crate_packages(root),
         #[cfg(target_os = "linux")]
         Task::CodexProbe { codex, bin_dir } => {

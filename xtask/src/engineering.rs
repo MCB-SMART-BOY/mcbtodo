@@ -49,6 +49,8 @@ pub(crate) fn sources(root: &Path) -> Result<Vec<u8>> {
             "--ignored",
             "--",
             "tests/fixtures/vault",
+            "tests/fixtures/projection-vault",
+            "docs/contracts/vectors/valid/complete-snapshot",
         ])
         .output()?;
     ensure!(out.status.success(), "cannot inspect Vault fixture sources");
@@ -188,6 +190,7 @@ pub(crate) fn verify(root: &Path, profile: Profile) -> Result<()> {
                 "minimal tests changed the standard binaries"
             );
             crate::journeys::daily(&bin)?;
+            crate::journeys::replay::current(root, &bin)?;
             crate::journeys::mcp(&bin, None)?;
         }
     }

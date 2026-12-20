@@ -41,14 +41,8 @@ jobs:
       - name: Check contracts and feature isolation
         run: cargo xtask ci
 
-      - name: Build all publishable crate archives after extraction
-        run: cargo package --workspace --exclude mcbtodo-xtask --locked
-
-      - name: Verify crate license metadata and archive contents
-        run: cargo xtask verify-crate-packages
-
-      - name: Dry-run crates.io publication
-        run: cargo publish --dry-run --workspace --exclude mcbtodo-xtask --locked --no-verify
+      - name: Build extracted crates, verify archives and dry-run publication
+        run: cargo xtask crate-check --publish-dry-run
 
   source:
     name: Prepare the AUR release source

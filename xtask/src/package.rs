@@ -15,8 +15,32 @@ pub(crate) fn expected_version(package: &str) -> &'static str {
     }
 }
 
-pub fn verify_crate_packages(root: &Path) -> Result<()> {
+pub(crate) fn crate_check(root: &Path, publish_dry_run: bool) -> Result<()> {
+    use crate::engineering::{cargo, run};
+
     let head = crate::release::checkout(root, false)?;
+    let packages = ["--workspace", "--locked", "--exclude", "mcbtodo-xtask"];
+    run(cargo(root).arg("package").args(packages))?;
+    ensure!(
+        crate::release::checkout(root, false)? == head,
+        "checkout changed during cargo package"
+    );
+    verify_archives(root, &head)?;
+    if publish_dry_run {
+        // The package step has already compiled the extracted archives.
+        run(cargo(root)
+            .args(["publish", "--dry-run", "--no-verify"])
+            .args(packages))?;
+    }
+    Ok(())
+}
+
+pub(crate) fn verify_crate_packages(root: &Path) -> Result<()> {
+    let head = crate::release::checkout(root, false)?;
+    verify_archives(root, &head)
+}
+
+fn verify_archives(root: &Path, head: &str) -> Result<()> {
     let metadata = crate::engineering::metadata(root)?;
     let archives = Path::new(
         metadata["target_directory"]
@@ -92,7 +116,7 @@ pub fn verify_crate_packages(root: &Path) -> Result<()> {
             .parent()
             .unwrap()
             .strip_prefix(root)?;
-        crate::release::check_vcs(&read(".cargo_vcs_info.json")?, &head, path)?;
+        crate::release::check_vcs(&read(".cargo_vcs_info.json")?, head, path)?;
         println!("verified {name} {version} from {head} with Apache-2.0 LICENSE");
         verified += 1;
     }
@@ -369,6 +393,7 @@ pub(crate) fn exercise(root: &Path, bin: &Path, out: &Path, sandbox: bool) -> Re
         "packaged executable mismatch"
     );
     crate::journeys::daily(&installed)?;
+    crate::journeys::replay::current(root, &installed)?;
     crate::journeys::shell::run(&installed)?;
     crate::smoke::run(root, &installed, sandbox)?;
     println!("Verified {}", archive.display());

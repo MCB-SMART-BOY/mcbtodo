@@ -144,7 +144,10 @@ fn dispatch(args: &[&str]) -> Result<Output> {
 #[test]
 fn discovery_and_unknown_names_are_handled_before_build_or_workspace_access() -> Result<()> {
     for (args, expected) in [
-        (&["list"][..], &["quick", "verify", "ci", "smoke"][..]),
+        (
+            &["list"][..],
+            &["quick", "verify", "ci", "smoke", "crate-check"][..],
+        ),
         (&["smoke", "--list"], &["workspace", "daily", "mcp"]),
         #[cfg(target_os = "linux")]
         (
@@ -188,6 +191,21 @@ fn discovery_and_unknown_names_are_handled_before_build_or_workspace_access() ->
         let result = dispatch(&invalid)?;
         assert_eq!(result.status.code(), Some(2), "{invalid:?}");
         assert!(String::from_utf8_lossy(&result.stderr).contains("mistyped"));
+    }
+    Ok(())
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+fn replay_requires_an_explicit_baseline_before_building() -> Result<()> {
+    let help = dispatch(&["replay", "--help"])?;
+    assert!(help.status.success());
+    let help = String::from_utf8(help.stdout)?;
+    assert!(help.contains("--baseline") && help.contains("--candidate"));
+    for args in [&["replay"][..], &["replay", "--candidate", "candidate"]] {
+        let out = dispatch(args)?;
+        assert_eq!(out.status.code(), Some(2));
+        assert!(String::from_utf8_lossy(&out.stderr).contains("--baseline"));
     }
     Ok(())
 }
@@ -240,6 +258,17 @@ fn ordinary_xtask_rejects_private_supervisor_roles() -> Result<()> {
     }
     Ok(())
 }
+#[test]
+fn crate_checks_never_accept_uploads_or_verification_bypasses() -> Result<()> {
+    let help = dispatch(&["crate-check", "--help"])?;
+    assert!(help.status.success());
+    assert!(String::from_utf8(help.stdout)?.contains("--publish-dry-run"));
+    for flag in ["--publish", "--allow-dirty", "--no-verify", "--bin-dir"] {
+        assert_eq!(dispatch(&["crate-check", flag])?.status.code(), Some(2));
+    }
+    Ok(())
+}
+
 #[test]
 fn release_commands_never_accept_explicit_binaries() -> Result<()> {
     for name in [

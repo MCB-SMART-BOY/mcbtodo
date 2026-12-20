@@ -51,9 +51,7 @@ jobs:
         run: cargo xtask ci
 
       - name: Check extracted packages against crates.io dependencies
-        run: |
-          cargo package --workspace --locked --exclude mcbtodo-xtask
-          cargo xtask verify-crate-packages
+        run: cargo xtask crate-check
 
       - name: Build, extract and exercise the native archive
         run: cargo xtask release-check --sandbox --out-dir "$RUNNER_TEMP"
