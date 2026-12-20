@@ -2,16 +2,16 @@
 
 `mcbtodo-client` 默认提供 Linux 本机单根工作区的阻塞式 Rust API。它只连接正在运行的服务，读取身份和可见数据，通过服务提交或核对变更。默认不启动后台进程、不打开 SQLite、不读取模型配置，也不要求异步运行时。耗时调用应放在界面的后台任务里。
 
-本页对应 [0.7.1](release-0.7.1.md)。**核心、桌面和 SDK 必须使用共享 IPC v3。** 0.6.0 使用 IPC v2。切换发行包后请核实服务进程也已更新。Worker 的私有协议仍为 v2，持久化格式未变。
+本页对应 [0.7.2](release-0.7.2.md)。**核心、桌面和 SDK 必须使用共享 IPC v3。** 0.6.0 使用 IPC v2。切换发行包后请核实服务进程也已更新。Worker 的私有协议仍为 v2，持久化格式未变。
 
-新应用可直接引用 [crates.io 上的 SDK](https://crates.io/crates/mcbtodo-client/0.7.1)。在项目的 `Cargo.toml` 中添加依赖，随应用保留 `Cargo.lock`。
+新应用可直接引用 [crates.io 上的 SDK](https://crates.io/crates/mcbtodo-client/0.7.2)。在项目的 `Cargo.toml` 中添加依赖，随应用保留 `Cargo.lock`。
 
 ```toml
 [dependencies]
-mcbtodo-client = "=0.7.1"
+mcbtodo-client = "=0.7.2"
 ```
 
-[独立示例归档](https://github.com/MCB-SMART-BOY/mcbtodo/releases/download/v0.7.1/mcbtodo-client-0.7.1.tar.gz) 在顶层提供示例清单、源码和锁文件。解包进入目录后运行 `cargo build --locked` 和 `cargo tree --locked -e normal`。如需使用包内源码，把清单中精确版本的依赖和完整 `[patch.crates-io]` 一起带到新工作区根目录，保留相对路径下的 `sdk/`。SDK 及其五个传递依赖都取自 Cargo 归一化源码，第三方依赖仍需本地缓存或联网下载。可选的 `markdown-local` 需要额外的应用和 Vault 包，请使用完整源码或具备全部依赖的注册表。
+[独立示例归档](https://github.com/MCB-SMART-BOY/mcbtodo/releases/download/v0.7.2/mcbtodo-client-0.7.2.tar.gz) 在顶层提供示例清单、源码和锁文件。解包进入目录后运行 `cargo build --locked` 和 `cargo tree --locked -e normal`。如需使用包内源码，把清单中精确版本的依赖和完整 `[patch.crates-io]` 一起带到新工作区根目录，保留相对路径下的 `sdk/`。SDK 及其五个传递依赖都取自 Cargo 归一化源码，第三方依赖仍需本地缓存或联网下载。可选的 `markdown-local` 需要额外的应用和 Vault 包，请使用完整源码或具备全部依赖的注册表。
 
 ## 运行独立示例
 

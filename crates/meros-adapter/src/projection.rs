@@ -7,7 +7,6 @@
 use std::collections::{BTreeMap, HashMap};
 
 use meros::{BoundStore, MerosError, ObjectId, Provenance, Store, StoreId, Transaction};
-use serde_json::Value;
 
 use crate::{
     error::{AdapterError, Result, codes},
@@ -66,19 +65,8 @@ impl ProjectionIndex {
     fn stage_snapshot(snapshot: &Snapshot) -> Result<Self> {
         let mut store = Store::new();
         model::register_adapter(&mut store)?;
-        let mut directory = Directory::new();
-        let mut reverse = ReverseDirectory::new();
-        let relation_count;
-        {
-            let mut tx = store.begin_transaction();
-            for record in &snapshot.records {
-                let object_id = insert_record(&mut tx, record)?;
-                directory.insert(record.id.clone(), object_id);
-                reverse.insert(object_id, (record.kind, record.id.clone()));
-            }
-            relation_count = insert_relations(&mut tx, &snapshot.records, &directory)?;
-            tx.commit()?;
-        }
+        let (directory, reverse, relation_count) =
+            meros::commit(&mut store, |tx| stage_records(tx, &snapshot.records, None))?.value;
         Ok(Self {
             manifest: snapshot.manifest.clone(),
             store,
@@ -135,116 +123,76 @@ fn references(
     Ok(refs)
 }
 
-pub(crate) fn insert_record(
+fn put_record(
     tx: &mut Transaction<'_>,
+    existing: Option<ObjectId>,
     record: &SnapshotRecord,
 ) -> std::result::Result<ObjectId, MerosError> {
+    use meros::{Provenance::Observed, put};
+
+    let attributes = record.attributes.clone();
     match record.kind {
-        EntityKind::Project => tx.insert(
-            ProjectPayload {
-                attributes: record.attributes.clone(),
-            },
-            Provenance::Observed,
-        ),
-        EntityKind::Task => tx.insert(
-            TaskPayload {
-                attributes: record.attributes.clone(),
-            },
-            Provenance::Observed,
-        ),
-        EntityKind::WorkUnit => tx.insert(
-            WorkUnitPayload {
-                status: work_unit_status(&record.attributes),
-                attributes: record.attributes.clone(),
-            },
-            Provenance::Observed,
-        ),
-        EntityKind::CalendarEvent => tx.insert(
-            CalendarEventPayload {
-                attributes: record.attributes.clone(),
-            },
-            Provenance::Observed,
-        ),
-        EntityKind::Reminder => tx.insert(
-            ReminderPayload {
-                attributes: record.attributes.clone(),
-            },
-            Provenance::Observed,
-        ),
-        EntityKind::InboxEntry => tx.insert(
-            InboxEntryPayload {
-                attributes: record.attributes.clone(),
-            },
-            Provenance::Observed,
-        ),
+        EntityKind::Project => put(tx, existing, ProjectPayload { attributes }, Observed),
+        EntityKind::Task => put(tx, existing, TaskPayload { attributes }, Observed),
+        EntityKind::WorkUnit => {
+            let status = attributes
+                .get("status")
+                .and_then(|v| v.as_str())
+                .unwrap_or_default()
+                .to_owned();
+            put(
+                tx,
+                existing,
+                WorkUnitPayload { status, attributes },
+                Observed,
+            )
+        }
+        EntityKind::CalendarEvent => {
+            put(tx, existing, CalendarEventPayload { attributes }, Observed)
+        }
+        EntityKind::Reminder => put(tx, existing, ReminderPayload { attributes }, Observed),
+        EntityKind::InboxEntry => put(tx, existing, InboxEntryPayload { attributes }, Observed),
     }
 }
 
-pub(crate) fn update_record(
-    tx: &mut Transaction<'_>,
-    object_id: ObjectId,
-    record: &SnapshotRecord,
-) -> std::result::Result<(), MerosError> {
-    match record.kind {
-        EntityKind::Project => tx.update_payload(
-            object_id,
-            ProjectPayload {
-                attributes: record.attributes.clone(),
-            },
-            Provenance::Observed,
-        ),
-        EntityKind::Task => tx.update_payload(
-            object_id,
-            TaskPayload {
-                attributes: record.attributes.clone(),
-            },
-            Provenance::Observed,
-        ),
-        EntityKind::WorkUnit => tx.update_payload(
-            object_id,
-            WorkUnitPayload {
-                status: work_unit_status(&record.attributes),
-                attributes: record.attributes.clone(),
-            },
-            Provenance::Observed,
-        ),
-        EntityKind::CalendarEvent => tx.update_payload(
-            object_id,
-            CalendarEventPayload {
-                attributes: record.attributes.clone(),
-            },
-            Provenance::Observed,
-        ),
-        EntityKind::Reminder => tx.update_payload(
-            object_id,
-            ReminderPayload {
-                attributes: record.attributes.clone(),
-            },
-            Provenance::Observed,
-        ),
-        EntityKind::InboxEntry => tx.update_payload(
-            object_id,
-            InboxEntryPayload {
-                attributes: record.attributes.clone(),
-            },
-            Provenance::Observed,
-        ),
-    }
-}
-
-pub(crate) fn insert_relations(
+/// Populate a fresh store. Resolve forward references only after all UUIDs
+/// have been checked and assigned to this store's typed objects.
+pub(crate) fn stage_records(
     tx: &mut Transaction<'_>,
     records: &[SnapshotRecord],
-    directory: &Directory,
-) -> Result<usize> {
+    inject_failure: Option<(u64, usize)>,
+) -> Result<(Directory, ReverseDirectory, usize)> {
+    let mut directory = Directory::new();
+    let mut reverse = ReverseDirectory::new();
+    let check_failure = |inserted| {
+        if let Some((generation, limit)) = inject_failure
+            && inserted == limit
+        {
+            return Err(AdapterError::contract(
+                codes::INJECTED_BUILD_FAILURE,
+                format!(
+                    "injected failure after {inserted} entity insert(s) in staging generation {generation}"
+                ),
+            ));
+        }
+        Ok(())
+    };
+    check_failure(0)?;
+    for record in records {
+        let object = put_record(tx, None, record)?;
+        if directory.insert(record.id.clone(), object).is_some() {
+            return Err(AdapterError::contract(
+                codes::DUPLICATE_EXTERNAL_ID,
+                format!("duplicate external UUID {}", record.id),
+            ));
+        }
+        reverse.insert(object, (record.kind, record.id.clone()));
+        check_failure(directory.len())?;
+    }
+
     let mut count = 0;
     for record in records {
-        let source = *directory.get(&record.id).ok_or_else(|| {
-            AdapterError::contract(
-                crate::error::codes::INVALID_RECORD,
-                format!("record {} is missing from the staging directory", record.id),
-            )
-        })?;
+        let source = directory[&record.id];
         for reference in &record.refs {
             let target = *directory.get(&reference.target_id).ok_or_else(|| {
                 AdapterError::contract(
@@ -262,28 +210,7 @@ pub(crate) fn insert_relations(
             count += 1;
         }
     }
-    Ok(count)
-}
-
-pub(crate) fn validate_staging_identities(snapshot: &Snapshot) -> Result<()> {
-    let mut seen = std::collections::BTreeSet::new();
-    for record in &snapshot.records {
-        if !seen.insert(record.id.as_str()) {
-            return Err(AdapterError::contract(
-                crate::error::codes::DUPLICATE_EXTERNAL_ID,
-                format!("duplicate external UUID {}", record.id),
-            ));
-        }
-    }
-    Ok(())
-}
-
-pub(crate) fn work_unit_status(attributes: &Value) -> String {
-    attributes
-        .get("status")
-        .and_then(Value::as_str)
-        .unwrap_or_default()
-        .to_owned()
+    Ok((directory, reverse, count))
 }
 
 /// Inputs controlling one consumer import or update. Default performs no
@@ -419,52 +346,32 @@ impl ProjectionConsumer {
         // Staging stays local until commit; no published state changes early.
         let mut store = BoundStore::new(store_id.clone());
         model::register_adapter(&mut store)?;
-        let mut directory: BTreeMap<ExternalKey, DirectoryEntry> = BTreeMap::new();
-        let mut reverse_directory: ReverseDirectory = BTreeMap::new();
+        let inject_failure = options
+            .inject_failure_after_inserts
+            .map(|limit| (generation, limit));
+        let (object_by_id, reverse_directory, _) = meros::commit(&mut store, |tx| {
+            stage_records(tx, &snapshot.records, inject_failure)
+        })?
+        .value;
+        let mut directory = BTreeMap::new();
         let mut relation_counts: BTreeMap<&str, usize> = BTreeMap::new();
-        let mut object_by_id: Directory = BTreeMap::new();
-
-        let mut tx = store.begin_transaction();
-        for (inserted, record) in snapshot.records.iter().enumerate() {
-            if options
-                .inject_failure_after_inserts
-                .is_some_and(|limit| inserted >= limit)
-            {
-                tx.rollback();
-                return Err(AdapterError::contract(
-                    codes::INJECTED_BUILD_FAILURE,
-                    format!(
-                        "injected failure after {inserted} entity insert(s) in staging generation {generation}"
-                    ),
-                ));
-            }
-            let object_id = insert_record(&mut tx, record)?;
-            let record_digest = digests.records[inserted].clone();
-            object_by_id.insert(record.id.clone(), object_id);
-            let key = ExternalKey::new(manifest.vault_id.clone(), record.kind, record.id.clone());
+        for (record, digest) in snapshot.records.iter().zip(&digests.records) {
+            let key = ExternalKey::new(&manifest.vault_id, record.kind, &record.id);
             directory.insert(
                 key.clone(),
                 DirectoryEntry {
                     key,
                     store_id: store_id.clone(),
-                    object_id,
+                    object_id: object_by_id[&record.id],
                     generation,
                     snapshot_id: manifest.snapshot_id.clone(),
-                    record_digest,
+                    record_digest: digest.clone(),
                 },
             );
-            reverse_directory.insert(object_id, (record.kind, record.id.clone()));
-        }
-        if let Err(error) = insert_relations(&mut tx, &snapshot.records, &object_by_id) {
-            tx.rollback();
-            return Err(error);
-        }
-        for record in &snapshot.records {
             for reference in &record.refs {
                 *relation_counts.entry(reference.rel.as_str()).or_default() += 1;
             }
         }
-        tx.commit()?;
 
         let counts_by_kind: BTreeMap<String, usize> = snapshot
             .counts_by_kind()
@@ -628,13 +535,9 @@ impl ProjectionConsumer {
         let mut inserted = BTreeMap::new();
         let mut tx = current.store.begin_transaction();
         for (index, edit) in edits.iter().enumerate() {
-            if let Some(id) = edit.existing {
-                update_record(&mut tx, id, edit.record)?;
-            } else {
-                inserted.insert(
-                    edit.record.id.as_str(),
-                    insert_record(&mut tx, edit.record)?,
-                );
+            let id = put_record(&mut tx, edit.existing, edit.record)?;
+            if edit.existing.is_none() {
+                inserted.insert(edit.record.id.as_str(), id);
             }
             check_failure(index + 1)?;
         }

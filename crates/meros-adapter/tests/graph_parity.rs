@@ -286,16 +286,14 @@ fn raw_store_and_domain_report_the_same_invalid_topology() {
     }
 }
 
-#[test]
-fn an_unbound_dependency_in_a_foreign_store_is_not_a_ready_unit() {
+fn read_foreign_dependency(roles: &[&str]) -> Result<GraphData, AdapterGraphError> {
     use mcbtodo_meros_adapter::{
         model::{EntityKind, WorkUnitPayload},
         projection::ReverseDirectory,
     };
-    use meros::{MerosError, Multiplicity, Provenance, RoleTarget, Store};
+    use meros::{Multiplicity, Provenance, RoleTarget, Store};
 
-    // The public reader can receive a Store whose schema allows an absent target.
-    // A query that only enumerates fully bound pairs would hide this instance.
+    // A caller can supply a schema that allows missing or additional bindings.
     let mut store = Store::new();
     store
         .register_type::<WorkUnitPayload>(KIND_WORK_UNIT)
@@ -304,36 +302,87 @@ fn an_unbound_dependency_in_a_foreign_store_is_not_a_ready_unit() {
         .register_schema(
             SCHEMA_REF_DEPENDS_ON,
             [
-                ("source", RoleTarget::Any, Multiplicity::ExactlyOne),
-                ("target", RoleTarget::Any, Multiplicity::AtMostOne),
+                ("source", RoleTarget::Any, Multiplicity::AtMostOne),
+                ("target", RoleTarget::Any, Multiplicity::ZeroOrMore),
+                ("witness", RoleTarget::Any, Multiplicity::AtMostOne),
             ],
         )
         .unwrap();
-    let source = store
-        .insert(
-            WorkUnitPayload {
-                status: "todo".into(),
-                attributes: serde_json::Value::Null,
-            },
-            Provenance::Observed,
-        )
-        .unwrap();
-    let reverse = ReverseDirectory::from([(source, (EntityKind::WorkUnit, id(1).to_string()))]);
+    let mut reverse = ReverseDirectory::new();
+    let mut bindings = Vec::new();
+    for (n, &role) in roles.iter().enumerate() {
+        let object = store
+            .insert(
+                WorkUnitPayload {
+                    status: "todo".into(),
+                    attributes: serde_json::Value::Null,
+                },
+                Provenance::Observed,
+            )
+            .unwrap();
+        reverse.insert(
+            object,
+            (EntityKind::WorkUnit, id(n as u128 + 1).to_string()),
+        );
+        bindings.push((role, object));
+    }
     store
-        .insert_relation(
-            SCHEMA_REF_DEPENDS_ON,
-            &[("source", source)],
-            Provenance::Observed,
-        )
+        .insert_relation(SCHEMA_REF_DEPENDS_ON, &bindings, Provenance::Observed)
         .unwrap();
-    let expected = MerosError::MissingRole {
-        schema: SCHEMA_REF_DEPENDS_ON.into(),
-        role: "target".into(),
-    };
+    GraphData::from_store(&store, &reverse)
+}
+
+#[test]
+fn an_unbound_dependency_in_a_foreign_store_is_not_a_ready_unit() {
+    for (present, missing) in [("source", "target"), ("target", "source")] {
+        let expected = meros::MerosError::MissingRole {
+            schema: SCHEMA_REF_DEPENDS_ON.into(),
+            role: missing.into(),
+        };
+        assert_eq!(
+            read_foreign_dependency(&[present]),
+            Err(AdapterGraphError::Store(expected.to_string()))
+        );
+    }
+}
+
+#[test]
+fn foreign_dependencies_require_exactly_one_binding_per_endpoint() {
+    for (extra, expected) in [
+        (
+            "target",
+            meros::MerosError::MultiplicityViolation {
+                schema: SCHEMA_REF_DEPENDS_ON.into(),
+                role: "target".into(),
+                expected: "exactly one",
+                actual: 2,
+            },
+        ),
+        (
+            "witness",
+            meros::MerosError::UnknownRole {
+                schema: SCHEMA_REF_DEPENDS_ON.into(),
+                role: "witness".into(),
+            },
+        ),
+    ] {
+        assert_eq!(
+            read_foreign_dependency(&["source", "target", extra]),
+            Err(AdapterGraphError::Store(expected.to_string()))
+        );
+    }
+    let graph = read_foreign_dependency(&["target", "source"]).unwrap();
+    assert!(graph.blocked(&id(2).to_string()));
+}
+
+#[test]
+fn an_unregistered_dependency_schema_is_distinct_from_an_empty_graph() {
+    let missing = meros::MerosError::SchemaNotFound(SCHEMA_REF_DEPENDS_ON.into());
     assert_eq!(
-        GraphData::from_store(&store, &reverse),
-        Err(AdapterGraphError::Store(expected.to_string()))
+        GraphData::from_store(&meros::Store::new(), &Default::default()),
+        Err(AdapterGraphError::Store(missing.to_string()))
     );
+    assert!(stored(&[]).unwrap().order.is_empty());
 }
 
 #[test]

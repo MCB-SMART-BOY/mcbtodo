@@ -487,6 +487,112 @@ fn invalid_update_access_and_injected_failure_leave_generation_untouched_and_can
 }
 
 #[test]
+fn full_import_can_fail_after_the_last_insert_before_publishing() {
+    let snapshot = example_snapshot();
+    let mut consumer = ProjectionConsumer::new();
+    let fail = ImportOptions {
+        inject_failure_after_inserts: Some(snapshot.records.len()),
+    };
+    let error = consumer.import_snapshot(&snapshot, &fail).unwrap_err();
+    assert_eq!(error.code(), codes::INJECTED_BUILD_FAILURE);
+    assert_eq!(consumer.generation(), None);
+    assert!(consumer.store().is_none());
+    assert!(consumer.directory().is_none());
+
+    let beyond = ImportOptions {
+        inject_failure_after_inserts: Some(snapshot.records.len() + 1),
+    };
+    consumer.import_snapshot(&snapshot, &beyond).unwrap();
+    assert_eq!(consumer.generation(), Some(1));
+    vault_parity(&consumer);
+}
+
+#[test]
+fn full_import_can_fail_at_zero_without_publishing_an_empty_generation() {
+    let mut consumer = ProjectionConsumer::new();
+    let options = ImportOptions::default();
+    consumer
+        .import_snapshot(&example_snapshot(), &options)
+        .unwrap();
+    let before = consumer.summary();
+    let directory = consumer.directory().unwrap().clone();
+    let empty = repo_root().join("docs/contracts/vectors/valid/empty-snapshot");
+    let fail = ImportOptions {
+        inject_failure_after_inserts: Some(0),
+    };
+    let error = consumer
+        .import_snapshot_dir_with_options(&empty, &fail)
+        .unwrap_err();
+    assert_eq!(error.code(), codes::INJECTED_BUILD_FAILURE);
+    assert_eq!(consumer.summary(), before);
+    assert_eq!(consumer.directory().unwrap(), &directory);
+    assert!(consumer.tombstones().is_empty());
+    vault_parity(&consumer);
+
+    consumer.import_snapshot_dir(&empty).unwrap();
+    assert_eq!(consumer.generation(), Some(2));
+    assert!(consumer.directory().unwrap().is_empty());
+    assert_eq!(consumer.tombstones().len(), directory.len());
+}
+
+#[test]
+fn full_rebuild_publishes_its_own_directory_even_when_local_ids_repeat() {
+    let initial = example_snapshot();
+    let options = ImportOptions::default();
+    let mut consumer = ProjectionConsumer::new();
+    consumer.import_snapshot(&initial, &options).unwrap();
+    let before = consumer.directory().unwrap().clone();
+    let old = consumer
+        .entry_by_business_id(EntityKind::WorkUnit, UNIT_TWO)
+        .unwrap()
+        .clone();
+    let mut next = modified_snapshot();
+    next.records.reverse();
+    let failed = ImportOptions {
+        inject_failure_after_inserts: Some(2),
+    };
+    assert_eq!(
+        consumer.import_snapshot(&next, &failed).unwrap_err().code(),
+        codes::INJECTED_BUILD_FAILURE
+    );
+    assert_eq!(consumer.directory().unwrap(), &before);
+    assert!(consumer.tombstones().is_empty());
+    vault_parity(&consumer);
+
+    consumer.import_snapshot(&next, &options).unwrap();
+    let reused = consumer
+        .directory()
+        .unwrap()
+        .values()
+        .find(|entry| entry.object_id == old.object_id)
+        .unwrap();
+    assert_ne!(reused.key, old.key);
+    assert_ne!(reused.store_id, old.store_id);
+    assert_eq!(reused.generation, old.generation + 1);
+    let expected = ProjectionIndex::from_snapshot(&next).unwrap();
+    assert_eq!(
+        consumer.work_unit_graph().unwrap(),
+        expected.work_unit_graph().unwrap()
+    );
+    for record in &next.records {
+        let mut refs: Vec<_> = record
+            .refs
+            .iter()
+            .map(|r| mcbtodo_meros_adapter::ExternalRef {
+                rel: r.rel,
+                target_kind: r.target_kind,
+                target_business_id: r.target_id.clone(),
+            })
+            .collect();
+        refs.sort_unstable();
+        assert_eq!(
+            consumer.references_of(record.kind, &record.id).unwrap(),
+            refs
+        );
+    }
+}
+
+#[test]
 fn verified_bytes_share_digests_with_unsorted_structured_input_and_keep_unmodified_edges() {
     let mut initial = example_snapshot();
     let options = ImportOptions::default();

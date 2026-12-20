@@ -1,11 +1,11 @@
 //! One disposable graph per Vault. Its owner supplies domain-validated,
 //! coalesced changes and starts a new graph on a source or revision gap.
 
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeSet;
 
 use meros::{
-    Commit, ObjectId, Provenance, Store,
-    relations::{BinaryRelation, RelationChanges},
+    Commit, MerosError, ObjectMap, Provenance, Store,
+    relations::{BinaryRelation, Edge, RelationChanges},
 };
 use uuid::Uuid;
 
@@ -27,7 +27,7 @@ pub struct LiveUnit<'a> {
 
 /// Direct (dependent, prerequisite) changes. Removed UUIDs remain available
 /// even when either endpoint was deleted by this transaction.
-#[derive(Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct DependencyChanges {
     pub removed: Vec<(Uuid, Uuid)>,
     pub added: Vec<(Uuid, Uuid)>,
@@ -35,8 +35,7 @@ pub struct DependencyChanges {
 
 pub struct LiveGraph {
     store: Store,
-    directory: BTreeMap<Uuid, ObjectId>,
-    reverse: BTreeMap<ObjectId, Uuid>,
+    directory: ObjectMap<Uuid>,
 }
 
 impl Default for LiveGraph {
@@ -45,8 +44,7 @@ impl Default for LiveGraph {
         model::register_adapter(&mut store).expect("static schemas on an empty store");
         Self {
             store,
-            directory: BTreeMap::new(),
-            reverse: BTreeMap::new(),
+            directory: ObjectMap::new(),
         }
     }
 }
@@ -85,101 +83,82 @@ impl LiveGraph {
         deleted: &[Uuid],
         known: Option<&DependencyChanges>,
     ) -> Result<Commit<DependencyChanges>> {
-        let mut inserted = BTreeMap::new();
-        let commit = meros::commit(&mut self.store, |tx| -> Result<_> {
-            let mut touched = BTreeSet::new();
-            for unit in upserts {
-                if upserts.len() + deleted.len() > 1 && !touched.insert(unit.id) {
-                    return Err(duplicate(unit.id));
-                }
-                if let Some(&id) = self.directory.get(&unit.id) {
-                    if tx.get::<WorkUnitPayload>(id)?.status != unit.status {
-                        tx.update_payload(id, payload(unit.status), Provenance::Observed)?;
+        self.directory
+            .commit(&mut self.store, |tx, keys| -> Result<_> {
+                let mut touched = BTreeSet::new();
+                for unit in upserts {
+                    if upserts.len() + deleted.len() > 1 && !touched.insert(unit.id) {
+                        return Err(duplicate(unit.id));
                     }
-                } else if unit.depends_on.is_some() {
-                    let id = tx.insert(payload(unit.status), Provenance::Observed)?;
-                    inserted.insert(unit.id, id);
-                } else {
-                    return Err(unknown(unit.id));
-                }
-            }
-            // Resolve forward references after allocating every new endpoint.
-            let resolve = |key: &Uuid| {
-                inserted
-                    .get(key)
-                    .or_else(|| self.directory.get(key))
-                    .copied()
-            };
-            let mut edges = RelationChanges::default();
-            if let Some(delta) = known {
-                for (adding, pairs) in [(false, &delta.removed), (true, &delta.added)] {
-                    for (a, b) in pairs {
-                        let source = resolve(a).ok_or_else(|| unknown(*a))?;
-                        let target = resolve(b).ok_or_else(|| unknown(*b))?;
-                        if adding {
-                            edges.added.push(LINKS.insert_edge(tx, source, target)?);
-                        } else {
-                            edges.removed.push(LINKS.remove_edge(tx, source, target)?);
+                    if let Some(id) = keys.id(&unit.id) {
+                        if tx.get::<WorkUnitPayload>(id)?.status == unit.status {
+                            continue;
                         }
+                    } else if unit.depends_on.is_none() {
+                        return Err(unknown(unit.id));
                     }
+                    keys.put(tx, unit.id, payload(unit.status), Provenance::Observed)?;
                 }
-                return Ok(edges);
-            }
-            for unit in upserts {
-                let Some(dependencies) = unit.depends_on else {
-                    continue;
-                };
-                let source = resolve(&unit.id).expect("allocated above");
-                let mut targets = Vec::with_capacity(dependencies.len());
-                for key in dependencies {
-                    targets.push(resolve(key).ok_or_else(|| {
-                        AdapterError::contract(
-                            codes::DANGLING_REF,
-                            format!("WorkUnit {} depends on missing {key}", unit.id),
-                        )
-                    })?);
+                // Resolve forward references after allocating every new endpoint.
+                let resolve = |key: &Uuid| keys.id(key).ok_or_else(|| unknown(*key));
+                if let Some(delta) = known {
+                    for (a, b) in &delta.removed {
+                        LINKS.remove_edge(tx, resolve(a)?, resolve(b)?)?;
+                    }
+                    for (a, b) in &delta.added {
+                        LINKS.insert_edge(tx, resolve(a)?, resolve(b)?)?;
+                    }
+                    return Ok(delta.clone());
                 }
-                edges.extend(LINKS.reconcile(tx, source, targets)?);
-            }
-            // Release all outgoing references first. Surviving references to
-            // deleted units fail the transaction, including every status edit.
-            for &key in deleted {
-                if !touched.insert(key) {
-                    return Err(duplicate(key));
+                let mut edges = RelationChanges::default();
+                for unit in upserts {
+                    let Some(dependencies) = unit.depends_on else {
+                        continue;
+                    };
+                    let source = resolve(&unit.id)?;
+                    let mut targets = Vec::with_capacity(dependencies.len());
+                    for key in dependencies {
+                        targets.push(keys.id(key).ok_or_else(|| {
+                            AdapterError::contract(
+                                codes::DANGLING_REF,
+                                format!("WorkUnit {} depends on missing {key}", unit.id),
+                            )
+                        })?);
+                    }
+                    edges.extend(LINKS.reconcile(tx, source, targets)?);
                 }
-                let &source = self.directory.get(&key).ok_or_else(|| unknown(key))?;
-                edges.extend(LINKS.reconcile(tx, source, [])?);
-            }
-            for key in deleted {
-                tx.remove(self.directory[key])?;
-            }
-            Ok(edges)
-        })?;
-        // Both generations of the directory coexist exactly until translation.
-        for (key, id) in inserted {
-            self.reverse.insert(id, key);
-            self.directory.insert(key, id);
-        }
-        let translate =
-            |edge: meros::relations::Edge| (self.reverse[&edge.source], self.reverse[&edge.target]);
-        let value = DependencyChanges {
-            removed: commit.value.removed.into_iter().map(translate).collect(),
-            added: commit.value.added.into_iter().map(translate).collect(),
-        };
-        for key in deleted {
-            let id = self.directory.remove(key).expect("deleted above");
-            self.reverse.remove(&id);
-        }
-        Ok(Commit {
-            base_revision: commit.base_revision,
-            revision: commit.revision,
-            value,
-        })
+                // Release all outgoing references first. Surviving references to
+                // deleted units fail the transaction, including every status edit.
+                for &key in deleted {
+                    if !touched.insert(key) {
+                        return Err(duplicate(key));
+                    }
+                    edges.extend(LINKS.reconcile(tx, resolve(&key)?, [])?);
+                }
+                for key in deleted {
+                    keys.remove(tx, key)?.ok_or_else(|| unknown(*key))?;
+                }
+                // Removed IDs still resolve inside this transaction's receipt.
+                let uuid = |id| keys.key(id).copied().ok_or(MerosError::NotFound(id));
+                let translate = |edge: Edge| Ok((uuid(edge.source)?, uuid(edge.target)?));
+                Ok(DependencyChanges {
+                    removed: edges
+                        .removed
+                        .into_iter()
+                        .map(translate)
+                        .collect::<Result<_>>()?,
+                    added: edges
+                        .added
+                        .into_iter()
+                        .map(translate)
+                        .collect::<Result<_>>()?,
+                })
+            })
     }
 
     /// Query one committed payload without walking the adjacency.
     pub fn status(&self, id: Uuid) -> Result<&str> {
-        let &object = self.directory.get(&id).ok_or_else(|| unknown(id))?;
+        let object = self.directory.id(&id).ok_or_else(|| unknown(id))?;
         Ok(&self.store.get::<WorkUnitPayload>(object)?.status)
     }
 }
@@ -206,7 +185,8 @@ fn unknown(key: Uuid) -> AdapterError {
 mod tests {
     use super::*;
     use crate::{model::SCHEMA_REF_DEPENDS_ON, runtime::Runtime};
-    use std::sync::Arc;
+    use meros::ObjectId;
+    use std::{collections::BTreeMap, sync::Arc};
 
     const A: Uuid = Uuid::from_u128(1);
     const B: Uuid = Uuid::from_u128(2);
@@ -240,7 +220,13 @@ mod tests {
                 .unwrap();
             assert!(
                 actual
-                    .insert((graph.reverse[&from], graph.reverse[&to]), id)
+                    .insert(
+                        (
+                            *graph.directory.key(from).unwrap(),
+                            *graph.directory.key(to).unwrap()
+                        ),
+                        id
+                    )
                     .is_none()
             );
         }
@@ -249,11 +235,13 @@ mod tests {
 
     fn assert_matches(graph: &LiveGraph, expected: &[LiveUnit<'_>]) {
         assert_eq!(graph.directory.len(), expected.len());
-        assert_eq!(graph.reverse.len(), expected.len());
         let mut wanted = BTreeSet::new();
         for unit in expected {
             assert_eq!(graph.status(unit.id).unwrap(), unit.status);
-            assert_eq!(graph.reverse[&graph.directory[&unit.id]], unit.id);
+            assert_eq!(
+                graph.directory.key(graph.directory.id(&unit.id).unwrap()),
+                Some(&unit.id)
+            );
             for &target in unit.depends_on.unwrap() {
                 wanted.insert((unit.id, target));
             }
@@ -340,7 +328,7 @@ mod tests {
         assert_eq!(rewire.value.added, [(D, A)]);
         assert_eq!(rewire.base_revision, status.revision);
         assert_eq!(edges(&graph)[&(D, B)], before[&(D, B)]);
-        let a = graph.directory[&A];
+        let a = graph.directory.id(&A).unwrap();
         let edit = graph.apply(&[unit(B, &[]), unit(D, &[B])], &[A, C])?;
         assert_eq!(
             edit.value.removed.into_iter().collect::<BTreeSet<_>>(),
@@ -350,7 +338,8 @@ mod tests {
         assert_matches(&graph, &[unit(B, &[]), unit(D, &[B])]);
         assert_eq!(graph.status(A).unwrap_err().code(), codes::UNKNOWN_ENTITY);
         graph.apply(&units, &[])?;
-        assert_ne!(graph.directory[&A], a);
+        assert_ne!(graph.directory.id(&A).unwrap(), a);
+        assert_eq!(graph.directory.key(a), None);
         assert_matches(&graph, &units);
         graph.apply(&[], &[B, C, A, D])?;
         assert_matches(&graph, &[]);
@@ -363,7 +352,6 @@ mod tests {
         let units = [unit(A, &[]), unit(B, &[A]), unit(C, &[A]), unit(D, &[A])];
         let revision = graph.apply(&units, &[])?.revision;
         let directory = graph.directory.clone();
-        let reverse = graph.reverse.clone();
         let original = edges(&graph);
         let changes = [
             LiveUnit {
@@ -380,7 +368,6 @@ mod tests {
         ));
         assert_eq!(graph.store.revision(), revision);
         assert_eq!(graph.directory, directory);
-        assert_eq!(graph.reverse, reverse);
         assert_eq!(edges(&graph), original);
         assert_matches(&graph, &units);
         let retry = graph.apply(&changes, &[B, A, C])?;

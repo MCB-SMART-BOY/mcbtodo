@@ -5,20 +5,20 @@ The default build connects to an explicit endpoint. It never starts the service,
 creates a workspace, opens SQLite, launches an agent or retries a write.
 Run calls on a background thread in an interactive application.
 
-Use mcbtodo-client 0.7.1 with the matching 0.7.1 service (workspace IPC v3).
+Use mcbtodo-client 0.7.2 with the matching 0.7.2 service (workspace IPC v3).
 The 0.6.0 release uses IPC v2 and does not provide this API.
 
 ## Install
 
-Add the [published SDK](https://crates.io/crates/mcbtodo-client/0.7.1) to your Cargo manifest.
+Add the [published SDK](https://crates.io/crates/mcbtodo-client/0.7.2) to your Cargo manifest.
 
 ```toml
 [dependencies]
-mcbtodo-client = "=0.7.1"
+mcbtodo-client = "=0.7.2"
 ```
 
-Install the matching Linux service with `cargo install --locked --version '=0.7.1' mcbtodo`.
-The [standalone sample](https://github.com/MCB-SMART-BOY/mcbtodo/releases/download/v0.7.1/mcbtodo-client-0.7.1.tar.gz)
+Install the matching Linux service with `cargo install --locked --version '=0.7.2' mcbtodo`.
+The [standalone sample](https://github.com/MCB-SMART-BOY/mcbtodo/releases/download/v0.7.2/mcbtodo-client-0.7.2.tar.gz)
 includes the SDK sources, workspace dependencies and a lockfile. Extract it and run
 `cargo build --locked`. Third-party crates need a populated cache or registry access.
 

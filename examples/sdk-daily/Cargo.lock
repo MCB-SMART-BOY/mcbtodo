@@ -342,7 +342,7 @@ checksum = "5d15f86d12da44cd8d4ec3c73984537eb7f4cadcb9776a575a0a8a05ca11005c"
 
 [[package]]
 name = "mcbtodo-client"
-version = "0.7.1"
+version = "0.7.2"
 dependencies = [
  "chrono",
  "chrono-tz",
@@ -353,7 +353,7 @@ dependencies = [
 
 [[package]]
 name = "mcbtodo-domain"
-version = "0.7.1"
+version = "0.7.2"
 dependencies = [
  "chrono",
  "chrono-tz",
@@ -365,7 +365,7 @@ dependencies = [
 
 [[package]]
 name = "mcbtodo-platform"
-version = "0.7.1"
+version = "0.7.2"
 dependencies = [
  "anyhow",
  "chrono-tz",
@@ -380,7 +380,7 @@ dependencies = [
 
 [[package]]
 name = "mcbtodo-ports"
-version = "0.7.1"
+version = "0.7.2"
 dependencies = [
  "anyhow",
  "chrono",
@@ -395,7 +395,7 @@ dependencies = [
 
 [[package]]
 name = "mcbtodo-protocol"
-version = "0.7.1"
+version = "0.7.2"
 dependencies = [
  "chrono",
  "hex",
@@ -413,7 +413,7 @@ dependencies = [
 
 [[package]]
 name = "mcbtodo-workflow"
-version = "0.7.1"
+version = "0.7.2"
 dependencies = [
  "chrono",
  "chrono-tz",
