@@ -55,11 +55,13 @@ cargo xtask aur --build
 
 先用 `cargo xtask smoke gui` 在临时 HOME 和独立 X 服务中验证开发树的首次确认、建库、新建工作、安排、断线重连、完成、重开和恢复。它直接启动窗口程序。再在隔离的 Arch 环境用 `pacman` 安装成品，从实际菜单打开，分别核对 X11 和 Wayland。覆盖全新安装、带旧数据升级和保留原 Markdown 目录，确认重新打开后工作、时间块和提交记录仍在。
 
-更新时先核对[发布记录](../README.md#release-status)。收齐同一发行版本的以下三个归档和各自同名的 `.sha256` 文件，放在同一目录。使用 GitHub Release 原始文件名。
+更新时先核对[发布记录](../README.md#release-status)。从干净的对应版本标签执行。收齐同一发行版本的以下三个归档、两份来源清单和各自同名的 `.sha256` 文件，放在同一目录。使用 GitHub Release 原始文件名。
 
 - `mcbtodo-<version>-source.tar.gz`
 - `mcbtodo-suite-linux-x86_64.tar.gz`
 - `mcbtodo-suite-linux-aarch64.tar.gz`
+- `provenance-linux-x86_64.json`
+- `provenance-linux-aarch64.json`
 
 ```sh
 cargo xtask aur --pin /path/to/release-assets
@@ -68,7 +70,7 @@ cargo xtask aur
 
 检查[源码模板](PKGBUILD.in)与[预编译模板](../aur-bin/PKGBUILD.in)。服务单元保留原名，启动 `/usr/bin/mcbtodo serve`。
 
-`--pin` 核对三个归档的摘要，检查源码中两份锁文件记录的核心、SDK 和桌面版本。两种架构的组合归档都要带有匹配当前版本的 `usr/share/doc/mcbtodo/version`，并通过 ELF 头、符号链接、服务、桌面入口和许可文件检查。检查其他架构时只读文件。源码与预编译配方的 `check()` 会在本机运行两个程序的版本查询及 `mcbtodo serve --help`。
+`--pin` 重新生成标签源码并比对解压后的 tar 字节，核对两份清单的提交、平台、构建类型、归档和程序摘要，检查源码中两份锁文件记录的核心、SDK 和桌面版本。两种架构的组合归档都要带有匹配当前版本的 `usr/share/doc/mcbtodo/version`，并通过 ELF 头、符号链接、服务、桌面入口和许可文件检查。检查其他架构时只读文件。源码与预编译配方的 `check()` 会在本机运行两个程序的版本查询及 `mcbtodo serve --help`。
 
 收齐两个架构的真实发行文件后，才用 `--pin` 生成两个目录的 `PKGBUILD` 与 `.SRCINFO`。此命令仅修改本地配方。单架构试包可在临时目录复制模板，只保留当前架构的下载项，填入本次归档的真实 SHA-256，放入对应版本的本地 `SRCDEST` 缓存，用 `makepkg --cleanbuild` 验证。提交前检查两个实际软件包的安装路径、SPDX 标识与声明文件，分别向对应 AUR 仓库提交配方及元数据。
 

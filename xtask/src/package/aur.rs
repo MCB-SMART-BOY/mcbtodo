@@ -103,18 +103,35 @@ fn asset(dir: &Path, file: &str) -> Result<String> {
     Ok(sum)
 }
 
-fn desktop_asset(dir: &Path, arch: &str) -> Result<String> {
+fn desktop_asset(dir: &Path, arch: &str, head: &str) -> Result<String> {
     let stem = format!("mcbtodo-suite-linux-{arch}");
     let file = format!("{stem}.tar.gz");
     let sum = asset(dir, &file)?;
+    let record = format!("provenance-linux-{arch}.json");
+    asset(dir, &record)?;
+    let provenance: serde_json::Value = serde_json::from_slice(&fs::read(dir.join(record))?)?;
+    ensure!(
+        provenance["commit"] == head
+            && provenance["tag"] == format!("v{VERSION}")
+            && provenance["platform"] == format!("linux-{arch}")
+            && provenance["profile"] == "release"
+            && provenance["asset_sha256"][&file] == sum,
+        "wrong release provenance for {file}"
+    );
     let temp = tempfile::tempdir()?;
     run(Command::new("bsdtar")
         .arg("-xf")
-        .arg(dir.join(file))
+        .arg(dir.join(&file))
         .arg("-C")
         .arg(temp.path()))?;
     let usr = temp.path().join(stem).join("usr");
     super::check_payload(&usr, arch, true)?;
+    for name in ["mcbtodo", crate::engineering::DESKTOP] {
+        ensure!(
+            provenance["binary_sha256"][name] == digest(&usr.join("bin").join(name))?,
+            "wrong {name} digest for {file}"
+        );
+    }
     ensure!(
         fs::read_to_string(usr.join(crate::linux_dist::VERSION_FILE))? == format!("{VERSION}\n"),
         "desktop archive for {arch} is not version {VERSION}"
@@ -161,10 +178,23 @@ fn check_lock(text: &str, names: &[&str]) -> Result<()> {
     Ok(())
 }
 
-fn pin(source: &Path, binary: &Path, assets: &Path) -> Result<()> {
+fn pin(root: &Path, source: &Path, binary: &Path, assets: &Path) -> Result<()> {
+    let head = crate::release::checkout(root, true)?;
     let file = format!("mcbtodo-{VERSION}-source.tar.gz");
     let source_hash = asset(assets, &file)?;
-    let archive = assets.join(file);
+    // Compare the uncompressed Git archive, independent of gzip version.
+    let trusted = tempfile::tempdir()?;
+    super::source_archive(root, trusted.path())?;
+    let archive = assets.join(&file);
+    let unpack = |path: &Path| -> Result<Vec<u8>> {
+        let out = Command::new("gzip").arg("-dc").arg(path).output()?;
+        ensure!(out.status.success(), "invalid source gzip");
+        Ok(out.stdout)
+    };
+    ensure!(
+        unpack(&archive)? == unpack(&trusted.path().join(file))?,
+        "source archive differs from the release tag"
+    );
     super::check_unit(&source_text(
         &archive,
         "crates/platform/assets/mcbtodo-daemon.service",
@@ -177,8 +207,8 @@ fn pin(source: &Path, binary: &Path, assets: &Path) -> Result<()> {
         &source_text(&archive, "desktop/Cargo.lock")?,
         &["mcbtodo-desktop", "mcbtodo-client"],
     )?;
-    let x86 = desktop_asset(assets, ARCHES[0])?;
-    let arm = desktop_asset(assets, ARCHES[1])?;
+    let x86 = desktop_asset(assets, ARCHES[0], &head)?;
+    let arm = desktop_asset(assets, ARCHES[1], &head)?;
     let mut recipes = Vec::new();
     for dir in [source, binary] {
         // Keep the last published PKGBUILD usable with its original artifacts.
@@ -205,7 +235,7 @@ pub(crate) fn aur(root: &Path, build: bool, assets: Option<&Path>) -> Result<()>
     let source = root.join("distro/aur");
     let binary = root.join("distro/aur-bin");
     if let Some(assets) = assets {
-        pin(&source, &binary, assets)?;
+        pin(root, &source, &binary, assets)?;
     }
     let mut infos = Vec::new();
     for dir in [&source, &binary] {
