@@ -310,17 +310,19 @@ fn client_frontends_use_the_sdk_for_transport() -> Result<()> {
             }
         }
     }
-    let manifest: TomlValue =
-        toml::from_str(&fs::read_to_string(root().join("desktop/Cargo.toml"))?)?;
-    let desktop = manifest["dependencies"]
-        .as_table()
-        .context("desktop dependencies")?;
-    let business = desktop
-        .keys()
-        .filter(|name| name.starts_with("mcbtodo-"))
-        .map(String::as_str)
-        .collect::<Vec<_>>();
-    assert_eq!(business, ["mcbtodo-client"]);
+    Ok(())
+}
+
+#[test]
+fn core_is_independent_of_the_desktop() -> Result<()> {
+    let lock: TomlValue = toml::from_str(&fs::read_to_string(root().join("Cargo.lock"))?)?;
+    for package in lock["package"].as_array().context("lockfile packages")? {
+        let name = package["name"].as_str().context("package name")?;
+        assert!(
+            name != "mcbtodo-desktop" && !name.starts_with("gpui"),
+            "unexpected desktop dependency {name}"
+        );
+    }
     Ok(())
 }
 

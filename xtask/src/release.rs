@@ -56,6 +56,8 @@ mod native {
         path::PathBuf,
     };
 
+    const CORE_FEATURES: [&str; 2] = ["default", "meros-graph"];
+
     fn validate(msg: &Value) -> Result<()> {
         if msg["reason"] != "compiler-artifact" {
             return Ok(());
@@ -68,7 +70,7 @@ mod native {
             !features.iter().any(|v| v == "effect-crash-test"),
             "fault injection in {name}"
         );
-        if name == "mcbtodo" || name.starts_with("mcbtodo_") || name == "mcbtodo-desktop" {
+        if name == "mcbtodo" || name.starts_with("mcbtodo_") {
             let profile = &msg["profile"];
             ensure!(
                 profile["opt_level"] == "3"
@@ -77,13 +79,10 @@ mod native {
                 "unexpected release profile for {name}: {profile}"
             );
             if msg["executable"].is_string() {
-                let expected = if name == "mcbtodo" {
-                    json!(["default", "meros-graph"])
-                } else {
-                    json!([])
-                };
                 ensure!(
-                    msg["features"] == expected && msg["fresh"] == false,
+                    name == "mcbtodo"
+                        && msg["features"] == json!(CORE_FEATURES)
+                        && msg["fresh"] == false,
                     "wrong features or reused {name} binary"
                 );
             }
@@ -91,9 +90,9 @@ mod native {
         Ok(())
     }
 
-    pub(crate) fn compile(source: &Path, target: &Path, name: &str) -> Result<PathBuf> {
+    fn compile(source: &Path, target: &Path) -> Result<PathBuf> {
         let mut cmd = cargo(source);
-        cmd.args(["build", "--release", "-p", name, "--target-dir"])
+        cmd.args(["build", "--release", "-p", "mcbtodo", "--target-dir"])
             .arg(target);
         for (key, _) in env::vars_os() {
             let key = key.to_string_lossy();
@@ -114,13 +113,13 @@ mod native {
                 cmd.env_remove(key.as_ref());
             }
         }
-        let bin = artifacts(cmd, &[name], validate)?;
+        let bin = artifacts(cmd, &["mcbtodo"], validate)?;
         ensure!(
             bin.canonicalize()? == target.join("release").canonicalize()?,
             "unexpected release output {}",
             bin.display()
         );
-        let file = bin.join(format!("{name}{EXE_SUFFIX}"));
+        let file = bin.join(format!("mcbtodo{EXE_SUFFIX}"));
         ensure!(
             file.symlink_metadata()?.is_file(),
             "expected regular release executable"
@@ -147,26 +146,20 @@ mod native {
         let output = stage.path().join("dist");
         let scratch = tempfile::tempdir()?;
         let target = scratch.path().join("artifacts");
-        let bin = compile(root, &target, "mcbtodo")?;
+        let bin = compile(root, &target)?;
         let core = format!("mcbtodo{EXE_SUFFIX}");
-        let binaries = BTreeMap::from([(core.clone(), digest(&bin.join(&core))?)]);
+        let core_hash = digest(&bin.join(&core))?;
         #[cfg(target_os = "linux")]
-        let binaries = {
-            let mut binaries = binaries;
+        {
             crate::package::exercise(root, &bin, &output, true)?;
-            let desktop = crate::client_dist::build(root, &bin, &output, &target, &head)?;
-            binaries.insert(crate::engineering::DESKTOP.to_owned(), desktop);
-            crate::linux_dist::build(root, &bin, &output)?;
-            binaries
-        };
+            crate::client_dist::build(root, &bin, &output, &head)?;
+        }
         #[cfg(any(windows, target_os = "macos"))]
         crate::portable_dist::build(root, &bin, &output)?;
-        for (name, expected) in &binaries {
-            ensure!(
-                digest(&bin.join(name))? == *expected,
-                "changed release binary {name}"
-            );
-        }
+        ensure!(
+            digest(&bin.join(&core))? == core_hash,
+            "changed release binary {core}"
+        );
         ensure!(
             checkout(root, out.is_some())? == head,
             "source changed during build"
@@ -194,10 +187,21 @@ mod native {
             }
         }
         let record = json!({
+            "repository": env!("CARGO_PKG_REPOSITORY").trim_start_matches("https://github.com/"),
             "commit": head, "tag": format!("v{VERSION}"), "platform": format!("{OS}-{ARCH}"),
-            "profile": "release", "core_features": ["default", "meros-graph"],
-            "binary_sha256": binaries, "asset_sha256": assets
+            "profile": "release", "core_features": CORE_FEATURES,
+            "versions": {"mcbtodo": VERSION},
+            "binary_sha256": {(core): core_hash}, "asset_sha256": assets
         });
+        #[cfg(target_os = "linux")]
+        let record = {
+            use mcbtodo_protocol::{wire::PROTOCOL_VERSION, worker::WORKER_PROTOCOL_VERSION};
+            let mut record = record;
+            record["versions"]["mcbtodo-client"] = json!(VERSION);
+            record["workspace_ipc"] = json!(PROTOCOL_VERSION);
+            record["worker_ipc"] = json!(WORKER_PROTOCOL_VERSION);
+            record
+        };
         let name = format!("provenance-{OS}-{ARCH}.json");
         let path = output.join(&name);
         fs::write(&path, serde_json::to_vec_pretty(&record)?)?;
@@ -236,8 +240,6 @@ mod native {
         assert!(validate(&dependency).is_err());
     }
 }
-#[cfg(target_os = "linux")]
-pub(crate) use native::compile;
 #[cfg(any(target_os = "linux", target_os = "macos", windows))]
 pub(crate) use native::distribute;
 

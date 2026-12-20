@@ -12,6 +12,7 @@ depends=('glibc' 'gcc-libs' 'systemd' 'libxkbcommon' 'libxkbcommon-x11' 'fontcon
 provides=("mcbtodo=$pkgver")
 conflicts=('mcbtodo')
 options=('!strip' '!debug')
+_desktopver=@DESKTOP_VERSION@
 _release="$url/releases/download/v$pkgver"
 source_x86_64=("mcbtodo-suite-$pkgver-linux-x86_64.tar.gz::$_release/mcbtodo-suite-linux-x86_64.tar.gz")
 source_aarch64=("mcbtodo-suite-$pkgver-linux-aarch64.tar.gz::$_release/mcbtodo-suite-linux-aarch64.tar.gz")
@@ -21,7 +22,7 @@ sha256sums_aarch64=('@AARCH64_SHA256@')
 check() {
   cd "$srcdir/mcbtodo-suite-linux-$CARCH/usr/bin"
   [[ $(./mcbtodo --version) == "mcbtodo $pkgver" ]]
-  [[ $(./mcbtodo-desktop --version) == "mcbtodo-desktop $pkgver" ]]
+  [[ $(./mcbtodo-desktop --version) == "mcbtodo-desktop $_desktopver" ]]
   ./mcbtodo serve --help >/dev/null
 }
 
@@ -33,6 +34,8 @@ package() {
   done
   for file in usr/share/applications/mcbtodo.desktop usr/lib/systemd/user/mcbtodo-daemon.service \
               usr/share/doc/mcbtodo/version \
+              usr/share/doc/mcbtodo-desktop/{README.md,requires.json} \
+              usr/share/licenses/mcbtodo-desktop/{LICENSE,third-party-notices.md} \
               usr/share/licenses/mcbtodo/{LICENSE,third-party-notices.md}; do
     install -Dm644 "$file" "$pkgdir/$file"
   done

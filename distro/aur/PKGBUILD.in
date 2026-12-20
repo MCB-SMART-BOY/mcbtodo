@@ -12,38 +12,44 @@ depends=('glibc' 'gcc-libs' 'systemd' 'libxkbcommon' 'libxkbcommon-x11' 'fontcon
 makedepends=('cargo')
 # GCC LTO objects from bundled SQLite cannot be linked by Rust's LLD.
 options=('!lto')
-source=("$pkgname-$pkgver-source.tar.gz::$url/releases/download/v$pkgver/mcbtodo-$pkgver-source.tar.gz")
-sha256sums=('@SOURCE_SHA256@')
+_desktopver=@DESKTOP_VERSION@
+_desktop=mcbtodo-desktop-$_desktopver
+source=("$pkgname-$pkgver-source.tar.gz::$url/releases/download/v$pkgver/$pkgname-$pkgver-source.tar.gz"
+        "$_desktop-source.tar.gz::${url}-desktop/releases/download/v$_desktopver/$_desktop-source.tar.gz")
+sha256sums=('@SOURCE_SHA256@' '@DESKTOP_SOURCE_SHA256@')
 
 build() {
+  export RUSTFLAGS="${RUSTFLAGS:-} --remap-path-prefix=$srcdir=/usr/src"
   cd "$srcdir/mcbtodo-$pkgver"
-
-  export RUSTFLAGS="${RUSTFLAGS:-} --remap-path-prefix=$srcdir/mcbtodo-$pkgver=/usr/src/mcbtodo-$pkgver"
   cargo build --locked --release --target-dir target -p mcbtodo --bin mcbtodo
-
-  cargo build --locked --release --manifest-path desktop/Cargo.toml \
-    --target-dir "$PWD/target" --bin mcbtodo-desktop
+  cd "$srcdir/$_desktop"
+  cargo build --locked --release --target-dir target --bin mcbtodo-desktop
 }
 
 check() {
   cd "$srcdir/mcbtodo-$pkgver/target/release"
   [[ $(./mcbtodo --version) == "mcbtodo $pkgver" ]]
-  [[ $(./mcbtodo-desktop --version) == "mcbtodo-desktop $pkgver" ]]
   ./mcbtodo serve --help >/dev/null
+  cd "$srcdir/$_desktop/target/release"
+  [[ $(./mcbtodo-desktop --version) == "mcbtodo-desktop $_desktopver" ]]
 }
 
 package() {
   cd "$srcdir/mcbtodo-$pkgver"
-
   install -Dm755 target/release/mcbtodo "$pkgdir/usr/bin/mcbtodo"
-
-  install -Dm755 target/release/mcbtodo-desktop "$pkgdir/usr/bin/mcbtodo-desktop"
-  install -Dm644 distro/desktop/mcbtodo.desktop \
-    "$pkgdir/usr/share/applications/mcbtodo.desktop"
   install -Dm644 crates/platform/assets/mcbtodo-daemon.service \
     "$pkgdir/usr/lib/systemd/user/mcbtodo-daemon.service"
   install -d "$pkgdir/usr/share/doc/mcbtodo"
   printf '%s\n' "$pkgver" > "$pkgdir/usr/share/doc/mcbtodo/version"
   install -Dm644 LICENSE "$pkgdir/usr/share/licenses/$pkgname/LICENSE"
   install -Dm644 docs/third-party-notices.md "$pkgdir/usr/share/licenses/$pkgname/third-party-notices.md"
+
+  cd "$srcdir/$_desktop"
+  install -Dm755 target/release/mcbtodo-desktop "$pkgdir/usr/bin/mcbtodo-desktop"
+  install -Dm644 distro/mcbtodo.desktop "$pkgdir/usr/share/applications/mcbtodo.desktop"
+  install -Dm644 LICENSE "$pkgdir/usr/share/licenses/mcbtodo-desktop/LICENSE"
+  install -Dm644 THIRD-PARTY-NOTICES.md "$pkgdir/usr/share/licenses/mcbtodo-desktop/third-party-notices.md"
+  install -Dm644 README.md "$pkgdir/usr/share/doc/mcbtodo-desktop/README.md"
+  printf '{"mcbtodo":"=%s","workspace_ipc":@WORKSPACE_IPC@}\n' "$pkgver" \
+    > "$pkgdir/usr/share/doc/mcbtodo-desktop/requires.json"
 }

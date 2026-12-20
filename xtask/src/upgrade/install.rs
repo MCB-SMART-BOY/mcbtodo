@@ -77,7 +77,7 @@ impl Payload {
             "extracting {name}"
         );
         let usr = unpacked.join("usr");
-        check_payload(&usr, ARCH, false)?;
+        check_payload(&usr, ARCH)?;
         Ok(Self {
             usr,
             files: CURRENT,

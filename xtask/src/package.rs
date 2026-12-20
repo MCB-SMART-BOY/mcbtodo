@@ -130,29 +130,22 @@ fn stage(root: &Path, bin_dir: &Path, staging: &Path) -> Result<()> {
         fs::set_permissions(destination, fs::Permissions::from_mode(mode))?;
     }
 
-    check_payload(&staging.join("usr"), ARCH, false)
+    check_payload(&staging.join("usr"), ARCH)
 }
 
 #[cfg(target_os = "linux")]
-pub(crate) fn check_payload(usr: &Path, arch: &str, desktop: bool) -> Result<()> {
+pub(crate) fn check_payload(usr: &Path, arch: &str) -> Result<()> {
     let bin = usr.join("bin");
-    let programs: &[&str] = if desktop {
-        &["mcbtodo", "mcbtodo-desktop"]
-    } else {
-        &["mcbtodo"]
-    };
-    for name in programs {
-        let path = bin.join(name);
-        let meta = fs::symlink_metadata(&path)?;
-        ensure!(
-            meta.is_file() && meta.permissions().mode() & 0o111 != 0,
-            "expected a regular executable at {}",
-            path.display()
-        );
-        check_elf(&path, arch)?;
-    }
+    let path = bin.join("mcbtodo");
+    let meta = fs::symlink_metadata(&path)?;
     ensure!(
-        fs::read_dir(&bin)?.count() == programs.len(),
+        meta.is_file() && meta.permissions().mode() & 0o111 != 0,
+        "expected a regular executable at {}",
+        path.display()
+    );
+    check_elf(&path, arch)?;
+    ensure!(
+        fs::read_dir(&bin)?.count() == 1,
         "unexpected programs in {}",
         bin.display()
     );
@@ -360,7 +353,7 @@ pub(crate) fn exercise(root: &Path, bin: &Path, out: &Path, sandbox: bool) -> Re
         );
     }
     let installed = staging.path().join("usr/bin");
-    check_payload(&staging.path().join("usr"), ARCH, false)?;
+    check_payload(&staging.path().join("usr"), ARCH)?;
     ensure!(
         hashes == fingerprints(&installed)?,
         "packaged executable mismatch"
@@ -397,9 +390,7 @@ pub(crate) fn source_archive(root: &Path, out: &Path) -> Result<()> {
             "apps",
             "crates",
             "xtask",
-            "desktop",
             "examples/sdk-daily",
-            "distro/desktop/mcbtodo.desktop",
             "distro/nix",
         ])
         .stdout(Stdio::from(tar.reopen()?)))?;
@@ -421,11 +412,12 @@ pub(crate) fn source_archive(root: &Path, out: &Path) -> Result<()> {
     let entries = std::str::from_utf8(&listed.stdout)?;
     for path in [
         "Cargo.lock",
-        "desktop/Cargo.toml",
-        "desktop/Cargo.lock",
-        "desktop/src/setup.rs",
+        "apps/mcbtodo/src/main.rs",
+        "crates/client/src/lib.rs",
+        "crates/platform/assets/mcbtodo-daemon.service",
+        "examples/sdk-daily/Cargo.toml",
         "examples/sdk-daily/Cargo.lock",
-        "distro/desktop/mcbtodo.desktop",
+        "examples/sdk-daily/tests/roundtrip.rs",
     ] {
         let expected = format!("mcbtodo-{version}/{path}");
         ensure!(
@@ -439,7 +431,7 @@ pub(crate) fn source_archive(root: &Path, out: &Path) -> Result<()> {
 }
 
 #[cfg(target_os = "linux")]
-fn check_entry(source: &str, key: &str, target: &str) -> Result<()> {
+pub(crate) fn check_entry(source: &str, key: &str, target: &str) -> Result<()> {
     let values = source.lines().filter_map(|line| {
         let (field, value) = line.split_once('=')?;
         (field.trim() == key).then_some(value.trim())
@@ -449,29 +441,15 @@ fn check_entry(source: &str, key: &str, target: &str) -> Result<()> {
 }
 
 #[cfg(target_os = "linux")]
-fn check_unit(unit: &str) -> Result<()> {
+pub(crate) fn check_unit(unit: &str) -> Result<()> {
     check_entry(unit, "ExecStart", "/usr/bin/mcbtodo serve")
 }
 
 #[cfg(target_os = "linux")]
 fn check_launchers(root: &Path) -> Result<()> {
-    let desktop = fs::read_to_string(root.join("distro/desktop/mcbtodo.desktop"))?;
     check_unit(&fs::read_to_string(
         root.join("crates/platform/assets/mcbtodo-daemon.service"),
-    )?)?;
-    let (entry, choose) = desktop
-        .split_once("[Desktop Action Choose]")
-        .context("missing workspace picker action")?;
-    // A bare name can resolve to an older Cargo installation in the desktop session.
-    for (source, key, target) in [
-        (entry, "Exec", "/usr/bin/mcbtodo-desktop --setup"),
-        (entry, "TryExec", "/usr/bin/mcbtodo-desktop"),
-        (entry, "Actions", "Choose;"),
-        (choose, "Exec", "/usr/bin/mcbtodo-desktop --choose"),
-    ] {
-        check_entry(source, key, target)?;
-    }
-    Ok(())
+    )?)
 }
 
 #[cfg(target_os = "linux")]
@@ -504,9 +482,12 @@ mod tests {
 
     #[cfg(target_os = "linux")]
     #[test]
-    fn packaged_launchers_use_the_installed_executables() -> Result<()> {
+    fn user_service_starts_the_installed_core() -> Result<()> {
         let root = Path::new(env!("CARGO_MANIFEST_DIR")).parent().unwrap();
-        check_launchers(root)
+        check_launchers(root)?;
+        assert!(check_unit("ExecStart=mcbtodo serve").is_err());
+        assert!(check_unit("ExecStart=/usr/bin/mcbtodo serve\nExecStart=other").is_err());
+        Ok(())
     }
 
     #[cfg(all(
@@ -514,7 +495,7 @@ mod tests {
         any(target_arch = "aarch64", target_arch = "x86_64")
     ))]
     #[test]
-    fn package_exposes_only_the_core_and_optional_gui() -> Result<()> {
+    fn package_exposes_only_the_core() -> Result<()> {
         use std::os::unix::fs::symlink;
 
         let root = Path::new(env!("CARGO_MANIFEST_DIR")).parent().unwrap();
@@ -536,14 +517,15 @@ mod tests {
         assert!(!bin.join("mcbtodo-daemon").exists());
         assert!(!bin.join("mcbtodo-worker").exists());
 
-        fs::copy(bin.join("mcbtodo"), bin.join("mcbtodo-desktop"))?;
-        check_payload(&usr, ARCH, true)?;
-        assert!(check_payload(&usr, ARCH, false).is_err());
+        check_payload(&usr, ARCH)?;
+        fs::copy(bin.join("mcbtodo"), bin.join("extra"))?;
+        assert!(check_payload(&usr, ARCH).is_err());
+        fs::remove_file(bin.join("extra"))?;
         symlink("mcbtodo", bin.join("mcb"))?;
-        assert!(check_payload(&usr, ARCH, true).is_err());
+        assert!(check_payload(&usr, ARCH).is_err());
         fs::remove_file(bin.join("mcb"))?;
         fs::hard_link(bin.join("mcbtodo"), bin.join("mcb"))?;
-        assert!(check_payload(&usr, ARCH, true).is_err());
+        assert!(check_payload(&usr, ARCH).is_err());
         Ok(())
     }
 

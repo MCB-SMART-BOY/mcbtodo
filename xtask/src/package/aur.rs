@@ -1,6 +1,8 @@
 //! The git tag is an input to the archive, so pin AUR recipes after building the tag.
-use crate::engineering::{digest, run};
+use crate::engineering::run;
+use crate::linux_dist::{Inputs, asset, check_entry_file, desktop_version};
 use anyhow::{Context, Result, ensure};
+use mcbtodo_protocol::wire::PROTOCOL_VERSION;
 use std::{fs, path::Path, process::Command};
 
 const VERSION: &str = env!("CARGO_PKG_VERSION");
@@ -42,16 +44,10 @@ fn validate(info: &str, binary: bool) -> Result<()> {
     }
     let mut hashes = Vec::new();
     for arch in ["", "x86_64", "aarch64"] {
-        let (key, expected) = if arch.is_empty() {
-            let file = format!("mcbtodo-{v}-source.tar.gz");
-            (String::new(), format!("{file}::{release}/{file}"))
+        let key = if arch.is_empty() {
+            String::new()
         } else {
-            (
-                format!("_{arch}"),
-                format!(
-                    "mcbtodo-suite-{v}-linux-{arch}.tar.gz::{release}/mcbtodo-suite-linux-{arch}.tar.gz"
-                ),
-            )
+            format!("_{arch}")
         };
         let sources = field(info, &format!("source{key}"));
         let sums = field(info, &format!("sha256sums{key}"));
@@ -62,15 +58,51 @@ fn validate(info: &str, binary: bool) -> Result<()> {
             );
             continue;
         }
-        ensure!(sources == [expected], "wrong {name} release source{key}");
-        ensure!(
-            sums.len() == 1
-                && sums[0].len() == 64
-                && sums[0].bytes().all(|b| b.is_ascii_hexdigit())
-                && !hashes.contains(&sums[0]),
-            "expected a distinct SHA-256 for {name} source{key}"
-        );
-        hashes.push(sums[0]);
+        if binary {
+            ensure!(
+                sources
+                    == [format!(
+                        "mcbtodo-suite-{v}-linux-{arch}.tar.gz::{release}/mcbtodo-suite-linux-{arch}.tar.gz"
+                    )],
+                "wrong {name} release source{key}"
+            );
+        } else {
+            let [core, desktop] = sources.as_slice() else {
+                anyhow::bail!(
+                    "source package requires exactly the core and desktop release archives"
+                );
+            };
+            let file = format!("mcbtodo-{v}-source.tar.gz");
+            ensure!(
+                *core == format!("{file}::{release}/{file}"),
+                "wrong core source"
+            );
+            let version = desktop
+                .strip_prefix("mcbtodo-desktop-")
+                .and_then(|s| s.split_once("-source.tar.gz::"))
+                .context("wrong desktop source name")?
+                .0;
+            desktop_version(&format!("v{version}"))?;
+            let file = format!("mcbtodo-desktop-{version}-source.tar.gz");
+            ensure!(
+                *desktop
+                    == format!(
+                        "{file}::{}-desktop/releases/download/v{version}/{file}",
+                        env!("CARGO_PKG_REPOSITORY")
+                    ),
+                "wrong desktop release source"
+            );
+        }
+        ensure!(sums.len() == sources.len(), "missing {name} checksums");
+        for sum in sums {
+            ensure!(
+                sum.len() == 64
+                    && sum.bytes().all(|b| b.is_ascii_hexdigit())
+                    && !hashes.contains(&sum),
+                "expected a distinct SHA-256 for {name} source{key}"
+            );
+            hashes.push(sum);
+        }
     }
     Ok(())
 }
@@ -93,88 +125,80 @@ fn srcinfo(dir: &Path, binary: bool) -> Result<String> {
     Ok(info)
 }
 
-fn asset(dir: &Path, file: &str) -> Result<String> {
-    let sum = digest(&dir.join(file))?;
-    let sidecar = fs::read_to_string(dir.join(format!("{file}.sha256")))?;
-    ensure!(
-        sidecar.trim_end() == format!("{sum}  {file}"),
-        "checksum or name mismatch for {file}"
-    );
-    Ok(sum)
-}
-
-fn desktop_asset(dir: &Path, arch: &str, head: &str) -> Result<String> {
-    let stem = format!("mcbtodo-suite-linux-{arch}");
-    let file = format!("{stem}.tar.gz");
-    let sum = asset(dir, &file)?;
-    let record = format!("provenance-linux-{arch}.json");
-    asset(dir, &record)?;
-    let provenance: serde_json::Value = serde_json::from_slice(&fs::read(dir.join(record))?)?;
-    ensure!(
-        provenance["commit"] == head
-            && provenance["tag"] == format!("v{VERSION}")
-            && provenance["platform"] == format!("linux-{arch}")
-            && provenance["profile"] == "release"
-            && provenance["asset_sha256"][&file] == sum,
-        "wrong release provenance for {file}"
-    );
-    let temp = tempfile::tempdir()?;
-    run(Command::new("bsdtar")
-        .arg("-xf")
-        .arg(dir.join(&file))
-        .arg("-C")
-        .arg(temp.path()))?;
-    let usr = temp.path().join(stem).join("usr");
-    super::check_payload(&usr, arch, true)?;
-    for name in ["mcbtodo", crate::engineering::DESKTOP] {
-        ensure!(
-            provenance["binary_sha256"][name] == digest(&usr.join("bin").join(name))?,
-            "wrong {name} digest for {file}"
-        );
-    }
-    ensure!(
-        fs::read_to_string(usr.join(crate::linux_dist::VERSION_FILE))? == format!("{VERSION}\n"),
-        "desktop archive for {arch} is not version {VERSION}"
-    );
-    for path in [
-        "share/applications/mcbtodo.desktop",
-        "share/licenses/mcbtodo/LICENSE",
-        "share/licenses/mcbtodo/third-party-notices.md",
-    ] {
-        ensure!(usr.join(path).is_file(), "missing {path} for {arch}");
-    }
-    Ok(sum)
-}
-
-fn source_text(archive: &Path, path: &str) -> Result<String> {
+fn source_text(archive: &Path, stem: &str, path: &str) -> Result<String> {
     let output = Command::new("bsdtar")
         .arg("-xOf")
         .arg(archive)
-        .arg(format!("mcbtodo-{VERSION}/{path}"))
+        .arg(format!("{stem}/{path}"))
         .output()?;
     ensure!(output.status.success(), "missing {path} in source archive");
     Ok(String::from_utf8(output.stdout)?)
 }
 
-// Both Cargo invocations in the source recipe use --locked. Guard against an
-// archive assembled with a stale independent GUI or SDK lockfile.
-fn check_lock(text: &str, names: &[&str]) -> Result<()> {
+// The core uses its own workspace client, Desktop must lock the published SDK.
+fn check_lock(text: &str, app: &str, version: &str) -> Result<()> {
     let lock = text.parse::<toml::Table>()?;
     let packages = lock
         .get("package")
         .and_then(toml::Value::as_array)
         .context("missing packages in Cargo.lock")?;
-    for name in names {
-        let versions: Vec<_> = packages
+    for (name, expected) in [(app, version), ("mcbtodo-client", VERSION)] {
+        let mut matches = packages
             .iter()
-            .filter(|pkg| pkg.get("name").and_then(toml::Value::as_str) == Some(name))
-            .filter_map(|pkg| pkg.get("version")?.as_str())
-            .collect();
+            .filter(|pkg| pkg.get("name").and_then(toml::Value::as_str) == Some(name));
+        let pkg = matches.next().with_context(|| format!("missing {name}"))?;
         ensure!(
-            versions == [VERSION],
-            "expected exactly {name} {VERSION} in source lockfile, got {versions:?}"
+            matches.next().is_none()
+                && pkg.get("version").and_then(toml::Value::as_str) == Some(expected),
+            "expected exactly {name} {expected} in source lockfile"
         );
+        if app == "mcbtodo-desktop" && name == "mcbtodo-client" {
+            ensure!(
+                pkg.get("source").and_then(toml::Value::as_str)
+                    == Some("registry+https://github.com/rust-lang/crates.io-index")
+                    && pkg
+                        .get("checksum")
+                        .and_then(toml::Value::as_str)
+                        .is_some_and(|s| s.len() == 64 && s.bytes().all(|b| b.is_ascii_hexdigit())),
+                "desktop must lock mcbtodo-client from crates.io"
+            );
+        }
     }
+    Ok(())
+}
+
+fn check_desktop_source(archive: &Path, version: &str) -> Result<()> {
+    let stem = format!("mcbtodo-desktop-{version}");
+    let read = |file| source_text(archive, &stem, file);
+    check_lock(&read("Cargo.lock")?, "mcbtodo-desktop", version)?;
+    check_entry_file(&read("distro/mcbtodo.desktop")?)?;
+    let manifest: toml::Table = read("Cargo.toml")?.parse()?;
+    let package = manifest.get("package").context("missing desktop package")?;
+    ensure!(
+        package.get("name").and_then(toml::Value::as_str) == Some("mcbtodo-desktop")
+            && package.get("version").and_then(toml::Value::as_str) == Some(version)
+            && package
+                .get("metadata")
+                .and_then(|m| m.get("mcbtodo"))
+                .and_then(|m| m.get("workspace-ipc"))
+                .and_then(toml::Value::as_integer)
+                == Some(i64::from(PROTOCOL_VERSION)),
+        "wrong desktop source version or IPC"
+    );
+    let client = manifest
+        .get("dependencies")
+        .and_then(|d| d.get("mcbtodo-client"))
+        .and_then(toml::Value::as_table)
+        .context("missing desktop SDK dependency")?;
+    ensure!(
+        client.get("version").and_then(toml::Value::as_str) == Some(format!("={VERSION}").as_str())
+            && ["path", "git", "registry", "package"]
+                .iter()
+                .all(|&key| !client.contains_key(key))
+            && !manifest.contains_key("patch")
+            && !manifest.contains_key("replace"),
+        "expected unpatched crates.io dependency on mcbtodo-client ={VERSION}"
+    );
     Ok(())
 }
 
@@ -195,34 +219,53 @@ fn pin(root: &Path, source: &Path, binary: &Path, assets: &Path) -> Result<()> {
         unpack(&archive)? == unpack(&trusted.path().join(file))?,
         "source archive differs from the release tag"
     );
+    let stem = format!("mcbtodo-{VERSION}");
     super::check_unit(&source_text(
         &archive,
+        &stem,
         "crates/platform/assets/mcbtodo-daemon.service",
     )?)?;
     check_lock(
-        &source_text(&archive, "Cargo.lock")?,
-        &["mcbtodo", "mcbtodo-client"],
+        &source_text(&archive, &stem, "Cargo.lock")?,
+        "mcbtodo",
+        VERSION,
     )?;
-    check_lock(
-        &source_text(&archive, "desktop/Cargo.lock")?,
-        &["mcbtodo-desktop", "mcbtodo-client"],
-    )?;
-    let x86 = desktop_asset(assets, ARCHES[0], &head)?;
-    let arm = desktop_asset(assets, ARCHES[1], &head)?;
+    let x86 = Inputs::load(assets, assets, ARCHES[0], &head)?;
+    let arm = Inputs::load(assets, assets, ARCHES[1], &head)?;
+    let desktop = x86.version()?;
+    let file = format!("mcbtodo-desktop-{desktop}-source.tar.gz");
+    let desktop_hash = asset(assets, &file)?;
+    ensure!(
+        arm.version()? == desktop
+            && x86.desktop_source(&desktop_hash)? == arm.desktop_source(&desktop_hash)?,
+        "different desktop sources across platforms"
+    );
+    check_desktop_source(&assets.join(file), desktop)?;
+    let x86 = x86.suite_asset(assets, ARCHES[0])?;
+    let arm = arm.suite_asset(assets, ARCHES[1])?;
     let mut recipes = Vec::new();
     for dir in [source, binary] {
-        // Keep the last published PKGBUILD usable with its original artifacts.
-        // Only switch the build and install steps when pinning matching assets.
         let updated = fs::read_to_string(dir.join("PKGBUILD.in"))?
             .replace("@VERSION@", VERSION)
             .replace("@SOURCE_SHA256@", &source_hash)
+            .replace("@DESKTOP_VERSION@", desktop)
+            .replace("@DESKTOP_SOURCE_SHA256@", &desktop_hash)
+            .replace("@WORKSPACE_IPC@", &PROTOCOL_VERSION.to_string())
             .replace("@X86_64_SHA256@", &x86)
             .replace("@AARCH64_SHA256@", &arm);
         let tmp = tempfile::tempdir()?;
         fs::write(tmp.path().join("PKGBUILD"), &updated)?;
-        recipes.push((dir, updated, srcinfo(tmp.path(), dir == binary)?));
+        let info = srcinfo(tmp.path(), dir == binary)?;
+        if dir == source {
+            ensure!(
+                field(&info, "source")[1].starts_with(&format!("mcbtodo-desktop-{desktop}-source"))
+                    && field(&info, "sha256sums") == [&source_hash, &desktop_hash],
+                "source recipe must pin both releases"
+            );
+        }
+        recipes.push((dir, updated, info));
     }
-    // Check both recipes and all three release assets before changing tracked files.
+    // Validate both recipes and all release inputs before modifying tracked files.
     for (dir, updated, info) in recipes {
         fs::write(dir.join("PKGBUILD"), updated)?;
         fs::write(dir.join(".SRCINFO"), info)?;
@@ -255,12 +298,19 @@ pub(crate) fn aur(root: &Path, build: bool, assets: Option<&Path>) -> Result<()>
     }
     if build {
         for dir in [binary, source] {
-            run(Command::new("makepkg")
-                .current_dir(&dir)
-                .arg("--verifysource"))?;
-            run(Command::new("makepkg")
-                .current_dir(dir)
-                .args(["--cleanbuild", "--noconfirm"]))?;
+            // Build as an AUR checkout: Cargo must not discover the parent
+            // core workspace when resolving the independent Desktop package.
+            let checkout = tempfile::tempdir()?;
+            for file in ["PKGBUILD", ".SRCINFO"] {
+                fs::copy(dir.join(file), checkout.path().join(file))?;
+            }
+            let makepkg = || {
+                let mut cmd = Command::new("makepkg");
+                cmd.current_dir(checkout.path()).env("PKGDEST", &dir);
+                cmd
+            };
+            run(makepkg().arg("--verifysource"))?;
+            run(makepkg().args(["--cleanbuild", "--noconfirm"]))?;
         }
     }
     Ok(())
@@ -272,13 +322,31 @@ mod tests {
 
     #[test]
     fn independent_locks_must_agree_on_release_and_sdk() -> Result<()> {
-        let core = ["mcbtodo", "mcbtodo-client"];
-        let gui = ["mcbtodo-desktop", "mcbtodo-client"];
-        check_lock(include_str!("../../../Cargo.lock"), &core)?;
-        let lock = include_str!("../../../desktop/Cargo.lock");
-        check_lock(lock, &gui)?;
-        assert!(check_lock(&lock.replace(VERSION, "0.0.0"), &gui).is_err());
-        assert!(check_lock(&lock.replace("mcbtodo-client", "other"), &gui).is_err());
+        check_lock(include_str!("../../../Cargo.lock"), "mcbtodo", VERSION)?;
+        let lock = format!(
+            r#"
+[[package]]
+name = "mcbtodo-desktop"
+version = "3.2.1"
+[[package]]
+name = "mcbtodo-client"
+version = "{VERSION}"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "{}"
+"#,
+            "a".repeat(64)
+        );
+        let check = |lock: &str| check_lock(lock, "mcbtodo-desktop", "3.2.1");
+        check(&lock)?;
+        for bad in [
+            lock.replace(VERSION, "0.0.0"),
+            lock.replace("3.2.1", "0.0.0"),
+            lock.replace("mcbtodo-client", "other"),
+            lock.replace("registry+", "git+"),
+            lock.replace("checksum", "missing"),
+        ] {
+            assert!(check(&bad).is_err());
+        }
         Ok(())
     }
 
@@ -291,8 +359,18 @@ mod tests {
             env!("CARGO_PKG_REPOSITORY"),
             "a".repeat(64)
         );
+        assert!(validate(&valid, false).is_err(), "missing Desktop release");
+        let desktop = "mcbtodo-desktop-3.2.1-source.tar.gz";
+        let valid = format!(
+            "{valid}\nsource = {desktop}::{}-desktop/releases/download/v3.2.1/{desktop}\nsha256sums = {}",
+            env!("CARGO_PKG_REPOSITORY"),
+            "b".repeat(64)
+        );
         validate(&valid, false)?;
         for bad in [
+            "-desktop/releases",
+            "v3.2.1/",
+            &"b".repeat(64),
             "depends = noto-fonts\n",
             "download/v",
             "arch = aarch64",

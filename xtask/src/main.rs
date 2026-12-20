@@ -14,8 +14,6 @@ mod client_dist;
 #[cfg(target_os = "linux")]
 mod codex_probe;
 #[cfg(target_os = "linux")]
-mod desktop;
-#[cfg(target_os = "linux")]
 mod example;
 #[cfg(target_os = "linux")]
 mod journeys;
@@ -66,25 +64,10 @@ enum Task {
     /// Provision sandbox dependencies on disposable GitHub-hosted runners only.
     #[cfg(target_os = "linux")]
     SetupRunner,
-    /// Local workspace verification, including the independent Linux GUI.
+    /// Verify core and SDK contracts locally.
     Verify,
     /// Native CI with separate minimal build, daily and MCP journeys on Linux.
     Ci,
-    /// Check the standalone GUI workspace.
-    #[cfg(target_os = "linux")]
-    GuiCheck,
-    /// Export relocatable desktop sources, SDK packages and a resolved lockfile.
-    #[cfg(target_os = "linux")]
-    DesktopCheckout {
-        /// New directory under an existing parent. Relative paths start at the repository root.
-        dest: PathBuf,
-        /// Package the SDK from this mcbtodo-client workspace member instead.
-        #[arg(long, value_name = "PATH")]
-        client: Option<PathBuf>,
-        /// Use this exact published SDK instead of bundling workspace candidates.
-        #[arg(long, conflicts_with = "client", value_name = "VERSION")]
-        registry_version: Option<String>,
-    },
     /// Run an explicit release workload.
     #[cfg(target_os = "linux")]
     Bench {
@@ -109,9 +92,19 @@ enum Task {
         #[arg(long)]
         sandbox: bool,
     },
-    /// Build and verify the tagged core, SDK, standalone desktop and system packages.
+    /// Build and verify the native core and SDK release.
     #[cfg(target_os = "linux")]
     LinuxDist(Distribution),
+    /// Assemble suite, DEB and RPM packages from independent tagged releases.
+    #[cfg(target_os = "linux")]
+    SuiteDist {
+        #[arg(long)]
+        core_dir: PathBuf,
+        #[arg(long)]
+        desktop_dir: PathBuf,
+        #[arg(long)]
+        out_dir: PathBuf,
+    },
     /// Rehearse a clean install, upgrade and rollback in temporary homes.
     #[cfg(target_os = "linux")]
     UpgradeRehearsal {
@@ -128,7 +121,7 @@ enum Task {
     /// Check both Arch recipes or pin them to verified release files.
     #[cfg(target_os = "linux")]
     Aur {
-        /// Directory containing the source and both desktop assets with their checksums.
+        /// Directory with both source archives, suite files, provenance records and checksums.
         #[arg(long)]
         pin: Option<PathBuf>,
         #[arg(long)]
@@ -267,9 +260,9 @@ enum Scenario {
     Tui,
     /// Drive a real window on an isolated X display.
     Gui {
-        /// Use this exact GUI executable instead of building the standalone GUI.
+        /// Path to the independently built mcbtodo-desktop executable.
         #[arg(long)]
-        gui_binary: Option<PathBuf>,
+        gui_binary: PathBuf,
     },
     /// Exercise a real overflowing Linux watcher queue.
     Overflow,
@@ -334,25 +327,28 @@ fn main() -> Result<()> {
             archive,
         } => upgrade::run(&old_bin_dir, &old_unit, &archive),
         #[cfg(target_os = "linux")]
-        Task::GuiCheck => engineering::gui_tests(root),
-        #[cfg(target_os = "linux")]
         Task::DesktopComparison {
             legacy,
             current,
             samples,
         } => journeys::gui::compare(&legacy, &current, samples),
         #[cfg(target_os = "linux")]
-        Task::DesktopCheckout {
-            dest,
-            client,
-            registry_version,
-        } => desktop::checkout(root, &dest, client.as_deref(), registry_version.as_deref()),
-        #[cfg(target_os = "linux")]
         Task::Bench { case } => bench::measure(root, case),
         #[cfg(target_os = "linux")]
         Task::ReleaseCheck { out_dir, sandbox } => {
             package::release_check(root, &output(out_dir, "dist")?, sandbox)
         }
+        #[cfg(target_os = "linux")]
+        Task::SuiteDist {
+            core_dir,
+            desktop_dir,
+            out_dir,
+        } => linux_dist::build(
+            root,
+            &root.join(core_dir),
+            &root.join(desktop_dir),
+            &out_dir,
+        ),
         #[cfg(target_os = "linux")]
         Task::LinuxDist(options) => release::distribute(root, options.out_dir.as_deref()),
         #[cfg(any(target_os = "macos", windows))]
@@ -399,10 +395,7 @@ fn main() -> Result<()> {
                 Scenario::Daily => journeys::daily(&bin),
                 Scenario::Tui => journeys::tui(&bin),
                 Scenario::Gui { gui_binary } => {
-                    let gui = match gui_binary {
-                        Some(path) => root.join(path).canonicalize()?,
-                        None => engineering::gui_program(root)?,
-                    };
+                    let gui = root.join(gui_binary).canonicalize()?;
                     eprintln!("sha256 {}  {}", engineering::digest(&gui)?, gui.display());
                     journeys::gui(&bin, &gui)
                 }

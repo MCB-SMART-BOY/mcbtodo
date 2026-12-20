@@ -190,34 +190,13 @@ pub(crate) fn verify(root: &Path, profile: Profile) -> Result<()> {
             crate::journeys::daily(&bin)?;
             crate::journeys::mcp(&bin, None)?;
         }
-        if matches!(profile, Profile::Verify) {
-            gui_tests(root)?;
-            ensure!(
-                before == fingerprints(&bin)?,
-                "GUI checks changed the standard binaries"
-            );
-        } else {
-            eprintln!("GUI checked by the separate CI job: cargo xtask gui-check");
-        }
     }
     #[cfg(not(target_os = "linux"))]
-    eprintln!("Skipping Linux GUI and daemon scenarios on this platform");
+    eprintln!("Skipping Linux daemon scenarios on this platform");
     if matches!(profile, Profile::Ci) {
         ensure!(sources(root)?.is_empty(), "CI modified source fixtures");
     }
     Ok(())
-}
-
-#[cfg(target_os = "linux")]
-pub(crate) fn gui_tests(root: &Path) -> Result<()> {
-    run(cargo(root).args([
-        "fmt",
-        "--manifest-path",
-        "desktop/Cargo.toml",
-        "--",
-        "--check",
-    ]))?;
-    run(cargo(root).args(["test", "--locked", "--manifest-path", "desktop/Cargo.toml"]))
 }
 
 #[cfg(target_os = "linux")]
@@ -382,13 +361,6 @@ pub(crate) fn binaries(root: &Path, path: Option<PathBuf>, release: bool) -> Res
 #[cfg(target_os = "linux")]
 pub(crate) const DESKTOP: &str = "mcbtodo-desktop";
 
-#[cfg(target_os = "linux")]
-pub(crate) fn gui_program(root: &Path) -> Result<PathBuf> {
-    let mut cmd = cargo(root);
-    cmd.args(["build", "--manifest-path", "desktop/Cargo.toml"]);
-    Ok(build_named(cmd, &[DESKTOP])?.join(DESKTOP))
-}
-
 const EXAMPLE: [&str; 5] = [
     "--vault",
     "tests/fixtures/vault",
@@ -473,6 +445,6 @@ fn portable_clients(root: &Path) -> Result<()> {
         sources(root)?.is_empty(),
         "native checks modified source fixtures"
     );
-    eprintln!("Linux sandbox, daemon and desktop scenarios are validated on Linux");
+    eprintln!("Linux sandbox and daemon scenarios are validated on Linux");
     Ok(())
 }

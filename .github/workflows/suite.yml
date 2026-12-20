@@ -1,0 +1,89 @@
+name: Linux suite
+
+on:
+  workflow_dispatch:
+    inputs:
+      desktop_tag:
+        description: Released mcbtodo-desktop tag to pair with the selected core tag
+        required: true
+        type: string
+
+permissions:
+  contents: read
+
+jobs:
+  suite:
+    if: startsWith(github.ref, 'refs/tags/v')
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - arch: aarch64
+            runner: ubuntu-24.04-arm
+          - arch: x86_64
+            runner: ubuntu-24.04
+    env:
+      ARCH: ${{ matrix.arch }}
+      RUSTUP_TOOLCHAIN: stable
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Prepare the sandbox, packaging tools and window test dependencies
+        run: |
+          test "$(uname -m)" = "$ARCH"
+          rustup toolchain install stable --profile minimal
+          cargo xtask setup-runner
+          sudo apt-get install --yes dpkg-dev rpm rpm2cpio cpio binutils desktop-file-utils libarchive-tools \
+            libxkbcommon-x11-0 libfontconfig1 libwayland-client0 libxcb1 libvulkan1 libx11-6 \
+            xvfb x11-xserver-utils x11-xkb-utils xdotool xclip imagemagick \
+            fonts-noto-core fonts-noto-cjk libgl1-mesa-dri mesa-vulkan-drivers
+      - name: Fetch both releases and bind the desktop to the requested tag
+        env:
+          GH_TOKEN: ${{ github.token }}
+          DESKTOP_TAG: ${{ inputs.desktop_tag }}
+        run: |
+          [[ "$DESKTOP_TAG" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]
+          repo=MCB-SMART-BOY/mcbtodo-desktop
+          gh release download "$GITHUB_REF_NAME" -R "$GITHUB_REPOSITORY" -D "$RUNNER_TEMP/core" \
+            -p "mcbtodo-linux-$ARCH.tar.gz*" -p "provenance-linux-$ARCH.json*"
+          gh release download "$DESKTOP_TAG" -R "$repo" -D "$RUNNER_TEMP/desktop" \
+            -p "mcbtodo-desktop-linux-$ARCH.tar.gz*" -p "provenance-desktop-linux-$ARCH.json*"
+          commit=$(gh api "repos/$repo/commits/$DESKTOP_TAG" --jq .sha)
+          jq -e --arg tag "$DESKTOP_TAG" --arg commit "$commit" '.tag == $tag and .commit == $commit' \
+            "$RUNNER_TEMP/desktop/provenance-desktop-linux-$ARCH.json"
+      - name: Check provenance and assemble the suite from both archives
+        run: |
+          cargo xtask suite-dist --core-dir "$RUNNER_TEMP/core" --desktop-dir "$RUNNER_TEMP/desktop" --out-dir "$RUNNER_TEMP/dist"
+          (cd "$RUNNER_TEMP/dist" && sha256sum -c ./*.sha256)
+          tar -xzf "$RUNNER_TEMP/dist/mcbtodo-suite-linux-$ARCH.tar.gz" -C "$RUNNER_TEMP"
+          bin="$RUNNER_TEMP/mcbtodo-suite-linux-$ARCH/usr/bin"
+          cargo xtask smoke --bin-dir "$bin" gui --gui-binary "$bin/mcbtodo-desktop"
+      - name: Verify the installed DEB and remove it
+        run: |
+          sudo apt-get install -y "$RUNNER_TEMP"/dist/*.deb
+          /usr/bin/mcbtodo-desktop --version
+          desktop-file-validate /usr/share/applications/mcbtodo.desktop
+          XDG_RUNTIME_DIR=$(mktemp -d) systemd-analyze --user verify /usr/lib/systemd/user/mcbtodo-daemon.service
+          cargo xtask smoke --bin-dir /usr/bin daily
+          sudo apt-get purge -y mcbtodo
+          test ! -e /usr/bin/mcbtodo && test ! -e /usr/bin/mcbtodo-desktop
+      - name: Verify the installed RPM and remove it
+        run: |
+          docker run --rm -v "$RUNNER_TEMP/dist:/packages:ro" registry.fedoraproject.org/fedora:44 bash -eu -c '
+            dnf -y install /packages/*.rpm
+            rpm -V mcbtodo
+            mcbtodo --version
+            mcbtodo serve --help
+            mcbtodo-desktop --version
+            dnf -y remove mcbtodo
+            test ! -e /usr/bin/mcbtodo && test ! -e /usr/bin/mcbtodo-desktop
+          '
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: mcbtodo-suite-linux-${{ matrix.arch }}
+          path: ${{ runner.temp }}/dist/
+          if-no-files-found: error
+          compression-level: 0
