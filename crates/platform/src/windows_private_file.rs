@@ -9,10 +9,10 @@ use std::{
     path::Path,
 };
 use tempfile::NamedTempFile;
-use win_security_identifier::{GetCurrentSid, StackSid};
 use windows_permissions::{
     LocalBox, SecurityDescriptor,
     constants::{AceType, SeObjectType::SE_FILE_OBJECT, SecurityInformation as Info},
+    utilities::current_process_sid,
     wrappers::{
         ConvertSecurityDescriptorToStringSecurityDescriptor, GetSecurityInfo, SetSecurityInfo,
     },
@@ -25,6 +25,7 @@ const DIRECTORY: u64 = 0x10;
 const READ_CONTROL: u32 = 0x0002_0000;
 const WRITE_DAC: u32 = 0x0004_0000;
 const READ_ATTRIBUTES: u32 = 0x80;
+const LIST_DIRECTORY: u32 = 1;
 const SHARE_READ_WRITE: u32 = 3;
 
 pub fn metadata_if_present(path: &Path) -> Result<Option<Metadata>> {
@@ -69,8 +70,44 @@ pub fn directory_id(path: &Path) -> Result<(u64, u64)> {
     identity(&file, true)
 }
 
+/// SQLite WAL needs local shared memory. The 64-bit NTFS file reference
+/// used to detect replacements is not sufficient for ReFS identities.
+pub(crate) fn require_local_ntfs(path: &Path, directory: &File) -> Result<()> {
+    use winsafe::{GetDriveType, GetVolumeInformation, GetVolumePathName, co::DRIVE};
+
+    let path = path.canonicalize()?;
+    ensure!(drive_path(&path), "UNC workspaces are not supported");
+    let volume = GetVolumePathName(path.to_str().context("invalid Windows workspace path")?)?;
+    ensure!(
+        matches!(GetDriveType(Some(&volume)), DRIVE::FIXED | DRIVE::REMOVABLE),
+        "expected a local workspace drive"
+    );
+    let mut fs = String::new();
+    let mut serial = 0;
+    GetVolumeInformation(
+        Some(&volume),
+        None,
+        Some(&mut serial),
+        None,
+        None,
+        Some(&mut fs),
+    )?;
+    ensure!(
+        fs == "NTFS" && u64::from(serial) == identity(directory, true)?.0,
+        "Windows workspaces require local NTFS"
+    );
+    Ok(())
+}
+
+fn drive_path(path: &Path) -> bool {
+    use std::path::{Component, Prefix};
+    matches!(path.components().next(), Some(Component::Prefix(prefix))
+        if matches!(prefix.kind(), Prefix::Disk(_) | Prefix::VerbatimDisk(_)))
+        && path.is_absolute()
+}
+
 fn user() -> Result<String> {
-    Ok(StackSid::get_current_user_sid()?.to_string())
+    Ok(current_process_sid()?.to_string())
 }
 
 fn check_owner(descriptor: &SecurityDescriptor, user: &str) -> Result<()> {
@@ -123,7 +160,8 @@ fn check_acl(file: &File) -> Result<()> {
 
 fn directory(path: &Path, access: u32) -> Result<File> {
     let file = OpenOptions::new()
-        .access_mode(READ_ATTRIBUTES | READ_CONTROL | access)
+        // Metadata-only handles are exempt from sharing checks.
+        .access_mode(LIST_DIRECTORY | READ_ATTRIBUTES | READ_CONTROL | access)
         .share_mode(SHARE_READ_WRITE)
         .custom_flags(OPEN_REPARSE_POINT | BACKUP_SEMANTICS)
         .open(path)?;
@@ -191,6 +229,7 @@ pub fn ensure_private_dir(path: &Path) -> Result<()> {
 /// Read only an ordinary, single-link file. A caller requiring a private
 /// credential or state file should use read_private_file instead.
 pub fn read_regular_file(path: &Path) -> Result<File> {
+    check_leaf(path)?;
     let file = OpenOptions::new()
         .read(true)
         .custom_flags(OPEN_REPARSE_POINT)
@@ -211,9 +250,22 @@ pub fn check_private_file(meta: &Metadata, path: &Path) -> Result<()> {
     Ok(())
 }
 
+fn check_leaf(path: &Path) -> Result<()> {
+    let name = path
+        .file_name()
+        .context("missing Windows filename")?
+        .to_string_lossy();
+    ensure!(
+        !name.contains(':') && !name.ends_with(['.', ' ']),
+        "alternate streams and ambiguous Windows filenames are not supported"
+    );
+    Ok(())
+}
+
 /// The caller pins the parent. Lock files cannot be removed or replaced
 /// while any holder has the file open, including between open and try_lock.
 pub fn open_private_file(path: &Path) -> Result<File> {
+    check_leaf(path)?;
     let file = OpenOptions::new()
         .read(true)
         .write(true)
@@ -247,6 +299,7 @@ pub fn publish(source: &Path, destination: &Path) -> Result<()> {
 /// Flush both the complete staged bytes and the published handle. A
 /// directory handle cannot be flushed like a Unix directory descriptor.
 pub fn persist(temporary: NamedTempFile, path: &Path) -> Result<()> {
+    check_leaf(path)?;
     let _parent = private_directory(path.parent().context("missing state parent")?)?;
     ensure!(
         temporary.path().parent() == path.parent(),
@@ -282,5 +335,103 @@ impl WorkspacePaths {
             Err(TryLockError::WouldBlock) => Err(anyhow::Error::msg(SetupFailure::OwnerBusy)),
             Err(TryLockError::Error(error)) => Err(error).context("taking the daemon state lock"),
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::{owner_lock::OwnerLock, workspace::manifest};
+    use uuid::Uuid;
+
+    #[test]
+    fn windows_volume_checks_accept_canonical_drive_paths_and_reject_unc() {
+        assert!(drive_path(Path::new(r"C:\Users\用户\.mcb")));
+        assert!(drive_path(Path::new(r"\\?\D:\用户\.mcb")));
+        assert!(!drive_path(Path::new(r"\\server\share\.mcb")));
+        assert!(!drive_path(Path::new(r"\\?\UNC\server\share\.mcb")));
+        assert!(!drive_path(Path::new(r"D:relative")));
+    }
+
+    #[test]
+    fn workspace_lock_and_manifest_survive_publication() -> Result<()> {
+        let home = tempfile::tempdir()?;
+        let stage = home.path().join(".mcb-init");
+        let target = home.path().join(".mcb");
+        create_private_dir(&stage)?;
+        let id = directory_id(&stage)?;
+        let owner = OwnerLock::acquire(&stage)?;
+        assert!(matches!(
+            OwnerLock::acquire(&stage)
+                .err()
+                .and_then(|e| e.downcast::<SetupFailure>().ok()),
+            Some(SetupFailure::OwnerBusy)
+        ));
+        assert!(fs::remove_file(stage.join("owner.lock")).is_err());
+        owner.check(&stage)?;
+        let root_id = Uuid::new_v4();
+        fs::write(
+            stage.join("manifest.toml"),
+            manifest::manifest_for(root_id, manifest::CURRENT_CONTRACT),
+        )?;
+        owner.sync_all()?;
+        drop(owner);
+        publish(&stage, &target)?;
+        assert_eq!(directory_id(&target)?, id);
+        let owner = OwnerLock::acquire(&target)?;
+        owner.check(&target)?;
+        assert_eq!(manifest::workspace_id(home.path())?, root_id);
+        fs::hard_link(target.join("manifest.toml"), home.path().join("alias"))?;
+        assert!(manifest::workspace_id(home.path()).is_err());
+        Ok(())
+    }
+
+    #[test]
+    fn broad_acl_is_rejected_without_changing_it() -> Result<()> {
+        let home = tempfile::tempdir()?;
+        let path = home.path().join("test");
+        create_private_dir(&path)?;
+        let mut file = directory(&path, WRITE_DAC)?;
+        let acl: LocalBox<SecurityDescriptor> =
+            format!("D:P(A;;FA;;;{})(A;;GR;;;WD)", user()?).parse()?;
+        SetSecurityInfo(
+            &mut file,
+            SE_FILE_OBJECT,
+            Info::Dacl | Info::ProtectedDacl,
+            None,
+            None,
+            acl.dacl(),
+            None,
+        )?;
+        assert!(ensure_private_dir(&path).is_err());
+        assert!(check_acl(&file).is_err());
+        Ok(())
+    }
+
+    #[test]
+    fn published_file_cannot_be_clobbered_or_aliased() -> Result<()> {
+        let home = tempfile::tempdir()?;
+        let paths = WorkspacePaths::from_home(home.path().into());
+        paths.prepare_state()?;
+        let lock = paths.lock_daemon_state()?;
+        assert!(paths.lock_daemon_state().is_err());
+        drop(lock);
+        paths.lock_daemon_state()?;
+        let source = paths.state_dir().join("new");
+        let target = paths.last_view_path();
+        fs::write(&source, b"replacement")?;
+        paths.write_state_file(&target, b"original")?;
+        for leaf in ["last-view:alternate", "last-view.", "last-view "] {
+            let alias = paths.state_dir().join(leaf);
+            assert!(paths.write_state_file(&alias, b"unexpected").is_err());
+            assert!(paths.read_state_file(&alias).is_err());
+        }
+        assert!(publish(&source, &target).is_err());
+        let alias = paths.state_dir().join("alias");
+        fs::hard_link(&target, &alias)?;
+        assert!(paths.write_state_file(&target, b"unexpected").is_err());
+        assert_eq!(fs::read(target)?, b"original");
+        assert_eq!(fs::read(source)?, b"replacement");
+        Ok(())
     }
 }

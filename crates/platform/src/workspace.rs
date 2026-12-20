@@ -41,7 +41,35 @@ impl std::fmt::Display for SetupFailure {
 
 /// Entry names a Markdown scanner must reject before inspecting or copying it.
 pub fn workspace_marker(name: &OsStr) -> bool {
+    // Windows also accepts an alternate stream following a colon and may
+    // normalize trailing dots or spaces. Apple volumes often ignore case.
+    #[cfg(any(windows, target_os = "macos"))]
+    if let Some(value) = name.to_str() {
+        #[cfg(windows)]
+        let value = value
+            .split(':')
+            .next()
+            .unwrap_or("")
+            .trim_end_matches([' ', '.']);
+        return [WORKSPACE_INIT, WORKSPACE_DIR, BACKUP_MANIFEST]
+            .iter()
+            .any(|marker| value.eq_ignore_ascii_case(marker));
+    }
     name == WORKSPACE_INIT || name == WORKSPACE_DIR || name == BACKUP_MANIFEST
+}
+
+#[cfg(any(windows, target_os = "macos"))]
+#[test]
+fn case_aliases_do_not_bypass_workspace_markers() {
+    assert!(workspace_marker(OsStr::new(".MCB")));
+    assert!(workspace_marker(OsStr::new(".Mcb-Init")));
+    assert!(workspace_marker(OsStr::new("MCBtodo-workspace.json")));
+    assert!(!workspace_marker(OsStr::new("mcbtodo")));
+    #[cfg(windows)]
+    {
+        assert!(workspace_marker(OsStr::new(".mcb. ")));
+        assert!(workspace_marker(OsStr::new(".MCB:stream")));
+    }
 }
 
 /// A pending or damaged root belongs to the single-root reader as well.

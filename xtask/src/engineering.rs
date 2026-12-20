@@ -416,7 +416,7 @@ fn portable_clients(root: &Path) -> Result<()> {
             .args(args))
     };
     test("mcbtodo-xtask", &[])?;
-    test("mcbtodo-platform", &["--lib"])?;
+    test("mcbtodo-platform", &["--lib", "--test", "workspace_paths"])?;
     test("mcbtodo-storage-sqlite", &["--lib", "workspace::"])?;
     test("mcbtodo-application", &["--lib", "workspace::"])?;
     test(
@@ -443,19 +443,6 @@ fn portable_clients(root: &Path) -> Result<()> {
             "tui::keymap::tests::",
             "settings",
             "session_palette_override",
-        ],
-    )?;
-    test(
-        "mcbtodo-platform",
-        &[
-            "--test",
-            "workspace_paths",
-            "--",
-            "config_defaults_only_omitted_preferences",
-            "config_rejects_invalid_and_unknown_fields",
-            "saving_config",
-            "saving_unchanged_config",
-            "concurrent_config_saves",
         ],
     )?;
     #[cfg(windows)]

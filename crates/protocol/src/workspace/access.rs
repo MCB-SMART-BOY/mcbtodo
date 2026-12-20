@@ -35,6 +35,10 @@ fn hash(token: &str) -> String {
     hex::encode(Sha256::digest(token.as_bytes()))
 }
 fn private(path: &Path) -> Result<Vec<u8>, ProtocolError> {
+    #[cfg(windows)]
+    let file = mcbtodo_platform::private_file::read_private_file(path)
+        .map_err(|_| ProtocolError::Workspace("invalid private session file".into()))?;
+    #[cfg(not(windows))]
     let mut opts = std::fs::OpenOptions::new();
     #[cfg(unix)]
     {
@@ -42,6 +46,7 @@ fn private(path: &Path) -> Result<Vec<u8>, ProtocolError> {
         use std::os::unix::fs::OpenOptionsExt;
         opts.custom_flags((OFlags::NOFOLLOW | OFlags::NONBLOCK).bits() as i32);
     }
+    #[cfg(not(windows))]
     let file = opts.read(true).open(path)?;
     let meta = file.metadata()?;
     #[cfg(unix)]

@@ -63,11 +63,12 @@ impl OwnerLock {
 #[cfg(windows)]
 impl OwnerLock {
     pub fn acquire(path: &Path) -> Result<Self> {
-        use crate::private_file::{open_private_file, private_directory};
+        use crate::private_file::{open_private_file, private_directory, require_local_ntfs};
 
         // LockFileEx requires a regular file. Keep a handle denying deletion
         // on both the parent and the lock file for the entire ownership.
         let dir = private_directory(path)?;
+        require_local_ntfs(path, &dir)?;
         let lock = open_private_file(&path.join("owner.lock"))?;
         match lock.try_lock() {
             Ok(()) => Ok(Self(lock, dir)),

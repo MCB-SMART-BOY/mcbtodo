@@ -8,11 +8,12 @@
 
 use anyhow::{Context, Result, ensure};
 use mcbtodo_client::{
+    ClientError, Credentials,
     desk::{
         Desk, DeskAction, WriteStatus,
         workspace::{Kind, Target},
     },
-    host::WorkspacePaths,
+    host::{self, WorkspacePaths},
     model::WorkItemStatus,
     preferences::Preference,
 };
@@ -34,6 +35,11 @@ fn original_desktop_owns_one_store_across_windows_and_restarts() -> Result<()> {
     assert_eq!(ready.kind, Kind::Current);
     assert!(desk.is_owner() && desk.can_write_work());
     assert!(desk.view.rows.is_empty());
+    let connect = |device| host::connect(device, Some(&root), Credentials::from_env()?);
+    assert!(connect(&paths)?.capabilities().identity().is_owner());
+    let other = tempfile::tempdir()?;
+    let unrelated = WorkspacePaths::from_home(other.path().canonicalize()?);
+    assert_eq!(connect(&unrelated).unwrap_err(), ClientError::Unavailable);
     let mut second = desk.independent_view();
     #[cfg(any(target_os = "macos", windows))]
     let mut attached = Desk::calendar(&paths, root.clone(), zone, date, None)?;
@@ -70,6 +76,7 @@ fn original_desktop_owns_one_store_across_windows_and_restarts() -> Result<()> {
         assert!(attached.poll_workspace()?);
         assert_eq!(attached.view.cursor, cursor);
         drop(attached);
+        assert_eq!(connect(&paths).unwrap_err(), ClientError::Unavailable);
     }
 
     let selected = Target::discover(&paths, None)?;
