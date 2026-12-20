@@ -92,9 +92,10 @@ mcbtodo plan undo "$id" --proof "$(printf '%s\n' "$applied" | jq -er .proof)"
 cargo xtask smoke daily
 cargo xtask smoke mcp
 cargo xtask smoke tui
-cargo xtask smoke gui --gui-binary "$(command -v mcbtodo-desktop)"
 cargo test --locked -p mcbtodo-vault reviewed::
 cargo test --locked -p mcbtodo-vault publication::tests::
 ```
 
 [中断试验](../crates/vault/src/persistence/plan/publication/tests.rs)在发布或撤回期间退出子进程，检验恢复、暂存件丢失和第三方修改。原先的[系统调用拦截实验](https://github.com/MCB-SMART-BOY/mcbtodo/blob/a839eff68a6ab2be8ecad1d21e32675549d347a5/scripts/smoke-plan-recovery.sh)另有 CLI 退出码检查。两组覆盖范围有差异。文件决议和订阅更新见[批次发布](vault-plans.md)。
+
+真实窗口操作见[桌面仓库的窗口回归](https://github.com/MCB-SMART-BOY/mcbtodo-desktop#集成测试与发行)。

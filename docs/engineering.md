@@ -24,12 +24,13 @@ cargo xtask bench --list
 | 不同构建会不会相互覆盖 | `cargo xtask ci` | Linux 要求隔离执行能力。在独立目标目录编译精简核心并测试关闭默认特性的服务库。再次核对默认核心摘要，直接运行原程序的 daily 与 MCP |
 | 开发树的核心归档能否使用 | `cargo xtask release-check --sandbox` | 在本机 Linux 核对程序、服务定义、许可和摘要，运行解包程序走完换机、工作流、失败恢复及沙箱演练 |
 | 生成 Linux 核心和 SDK | `cargo xtask linux-dist --out-dir target/dist` | 在干净的核心版本标签上构建，核对包内服务、沙箱、SDK 源码与解包后的独立消费者，生成来源清单和摘要 |
-| 生成 Linux 组合包 | `cargo xtask suite-dist --core-dir target/dist --desktop-dir /path/to/desktop-dist --out-dir target/suite` | 使用两仓同架构发行件和各自来源清单，核对 SDK、IPC、程序摘要与文件归属，复验组合归档、DEB 和 RPM |
+| 核心系统包 | `cargo xtask core-packages --core-tag v0.7.2 --core-dir target/dist --out-dir target/system` | 只使用正式核心。验证、生成并解包 DEB 和 RPM |
+| 生成 Linux 组合归档 | [双标签命令](../distro/README.md#linux-组合包) | 核对标签提交、架构、SDK、IPC、程序摘要与文件归属 |
 | 准备 Cargo 包 | `cargo package --workspace --locked --exclude mcbtodo-xtask`、`cargo xtask verify-crate-packages` | 按[发布工作流](../.github/workflows/release-preparation.yml)先解包编译，再检查归档的来源、元数据和许可。`cargo xtask publish-plan` 列出依赖顺序 |
 
 macOS 和 Windows 上的 `verify` 与 `ci` 运行各自支持的客户端、设置、离线读取与能力诊断检查，Linux 专属验收另行执行。
 
-在完整源码检出中运行。发布用精简源码包仅承诺构建。Linux 烟测默认使用 Cargo 报告的同版发行程序，支持自定义 `CARGO_TARGET_DIR`。显式指定 `--bin-dir DIR` 时记录摘要并跳过重新构建，当前核心演练只要求目录内有 `mcbtodo`，GUI 演练须用 `--gui-binary` 传入[桌面仓库](https://github.com/MCB-SMART-BOY/mcbtodo-desktop) 构建或发行的程序。来源需要另行核实。套接字可连接仍不足以证明服务能处理日常请求，启动后还会执行一次 `next`。
+在完整源码检出中运行。发布用精简源码包仅承诺构建。Linux 烟测默认使用 Cargo 报告的同版发行程序，支持自定义 `CARGO_TARGET_DIR`。显式指定 `--bin-dir DIR` 时记录摘要并跳过重新构建，当前核心演练只要求目录内有 `mcbtodo`。[桌面仓库的窗口回归](https://github.com/MCB-SMART-BOY/mcbtodo-desktop#集成测试与发行)使用 `MCB_RUNTIME_DIR` 选择核心。来源需要另行核实。套接字可连接仍不足以证明服务能处理日常请求，启动后还会执行一次 `next`。
 
 ## 重构期间必须保住的行为
 
@@ -43,7 +44,7 @@ macOS 和 Windows 上的 `verify` 与 `ci` 运行各自支持的客户端、设�
 | `cargo xtask smoke resident` | 由 CLI 建空根，启动 Daemon，跨日、批量完成、重启、逐笔追赶、同键重试、撤回及独立重读。另用 `cargo xtask bench workspace-resident --samples 5` 测[分段成本](workspace-resident.md) |
 | `cargo xtask smoke daily` | 上述跨进程闭环，临时 HOME，含真实 Bash 管道 |
 | `cargo xtask smoke mcp` | [协议](../xtask/src/journeys/mcp.rs)与[共享计划](../xtask/src/journeys/plan.rs)，默认不调用其他客户端。可加 `--codex /usr/bin/codex` 实测工具发现与调用，无模型回合 |
-| `cargo xtask smoke tui`、`cargo xtask smoke gui --gui-binary /path/to/mcbtodo-desktop` | 真实伪终端或 [Xvfb 窗口](https://github.com/MCB-SMART-BOY/mcbtodo-desktop/blob/main/docs/gui-daily.md#linux-窗口复测)。核对持久业务结果，不以截图变化代替业务断言 |
+| `cargo xtask smoke tui`、[桌面仓库的窗口回归](https://github.com/MCB-SMART-BOY/mcbtodo-desktop#集成测试与发行) | 真实伪终端或 [Xvfb 窗口](https://github.com/MCB-SMART-BOY/mcbtodo-desktop/blob/main/docs/gui-daily.md#linux-窗口复测)。核对持久业务结果，不以截图变化代替业务断言 |
 | `cargo xtask smoke overflow` | 使用独立 inotify 描述符证明真实队列溢出，开放与受管理两种模式都必须放弃不完整证据 |
 | `cargo xtask smoke-effect-receipts` | 在单独的 `effect-crash` 构建目录启用进程中断，逐点检查意图、工作项可见性和回执。与开发用程序隔离 |
 | `cargo xtask smoke workspace --sandbox` | 需要 Bubblewrap、用户命名空间及工作流样例使用的 Bash、Nushell。systemd 用户会话另用 [smoke-systemd](../deploy/systemd/README.md) |

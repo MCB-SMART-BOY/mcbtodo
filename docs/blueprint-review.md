@@ -85,9 +85,9 @@
 | 命令 | 观察结果 |
 |---|---|
 | `cargo xtask smoke native` | [原生会话](../xtask/src/journeys/native.rs)用真实 Codex、OpenCode 和本机模型响应回放，核对委托、工具审批、在途撤权、强制中断、历史恢复和计划撤回 |
-| `cargo xtask smoke gui --gui-binary /path/to/mcbtodo-desktop` | [桌面首次使用](../xtask/src/journeys/gui/desktop.rs)在确认前不建库。核对单项直提、跨日移动、撤回、按选择顺序连续排期、重叠确认、断线重连、完成及恢复副本的重开。另按[发行清单](../distro/aur/README.md#local-checks)检查安装包和用户服务 |
+| [桌面仓库的窗口回归](https://github.com/MCB-SMART-BOY/mcbtodo-desktop#集成测试与发行) | [桌面首次使用](https://github.com/MCB-SMART-BOY/mcbtodo-desktop/blob/main/tests/journeys/window/desktop.rs)在确认前不建库。核对单项直提、跨日移动、撤回、按选择顺序连续排期、重叠确认、断线重连、完成及恢复副本的重开。另按[发行清单](../distro/aur/README.md#local-checks)检查安装包和用户服务 |
 | `cargo xtask smoke resident` | [日常业务](../xtask/src/journeys/resident.rs)从空根到关联说明、跨日、重试、解锁与重启 |
 | `cargo xtask smoke shell` | [协作与交接](../xtask/src/journeys/shell.rs)核对项目日期，分别验证说明工具开关、授权与撤权。独立 User 经 MCP 草拟依赖图，CLI 部分采纳、撤回、完整采纳、逆序完成，检查换机及新世代 |
 | `cargo xtask verify` | 工程与工作区回归，含[计划反例](../crates/application/src/workspace/tests.rs)、[中断恢复](../crates/storage-sqlite/src/workspace/tests.rs)和[备份完整性](../crates/vault/tests/portable.rs) |
 
-交互另跑 `cargo xtask smoke tui`、`cargo xtask smoke gui --gui-binary /path/to/mcbtodo-desktop` 和 `cargo xtask smoke mcp`。发布版本、安装方式与设备验收各有边界。每次交付更新上面的场景、反例和证据，未经过真实路径的能力仍留在待办。
+交互另跑 `cargo xtask smoke tui`、[桌面仓库的窗口回归](https://github.com/MCB-SMART-BOY/mcbtodo-desktop#集成测试与发行) 和 `cargo xtask smoke mcp`。发布版本、安装方式与设备验收各有边界。每次交付更新上面的场景、反例和证据，未经过真实路径的能力仍留在待办。

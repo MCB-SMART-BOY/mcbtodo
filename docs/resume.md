@@ -77,8 +77,9 @@ mcbtodo undo 整理决议 --preview
 ```sh
 cargo test --locked -p mcbtodo-tui --lib midnight
 cargo xtask smoke tui
-cargo xtask smoke gui --gui-binary "$(command -v mcbtodo-desktop)"
 cargo xtask smoke mcp
 ```
 
 TUI 测试用指定日期检查跟随今天、固定日期和编辑中的状态。交互演练另测重排、重开和重启后的撤回。这里没有改变存活进程的系统时钟，旧的[跨午夜时钟实验](https://github.com/MCB-SMART-BOY/mcbtodo/blob/a839eff68a6ab2be8ecad1d21e32675549d347a5/scripts/smoke-midnight.sh)保留在对应提交。最后一条可加 `--codex /usr/bin/codex` 验证客户端的工具发现和调用。
+
+真实窗口操作见[桌面仓库的窗口回归](https://github.com/MCB-SMART-BOY/mcbtodo-desktop#集成测试与发行)。

@@ -4,7 +4,7 @@
 
 | 决策 | 实验 | 主要对照 |
 | --- | --- | --- |
-| 合并程序对安装和启动的影响 | `cargo xtask bench release-comparison`、`cargo xtask desktop-comparison` | [发行对照](../../docs/release-0.7.md#复验入口)。保留每轮 JSONL、构建身份和测试条件。分别测程序体积、冷暖启动、服务内存、Worker 就绪、沙箱结果、首屏和提交后的可见更新 |
+| 合并程序对安装和启动的影响 | `cargo xtask bench release-comparison`、[桌面帧测量](https://github.com/MCB-SMART-BOY/mcbtodo-desktop#集成测试与发行) | [发行对照](../../docs/release-0.7.md#复验入口)。保留每轮 JSONL、构建身份和测试条件。分别测程序体积、冷暖启动、服务内存、Worker 就绪、沙箱结果、首屏和提交后的可见更新 |
 | 委托改变了多少成本 | `cargo xtask bench scope-shell --samples 24`，加 `--authority` 测无关授权规模 | [Scope Shell](../../docs/scope-shell.md)。单列查询、提交、拒绝、切换、进程和撤销，注明临时目录所在文件系统与构建配置 |
 | 调整一项工作需要重读多少内容 | `cargo xtask bench workspace-board --samples 12`，加 `--mcp` 检查真实协议 | [工作台](../../docs/workspace-desk.md#工作台测量)。分开报告持久写、预览、增量、全量、跨日、编码与传输。比较多次草稿后每次返回的摘要数量 |
 | 常驻后工作量与什么相关 | `cargo xtask bench workspace-resident --samples 5` | [单根多读者](../../docs/workspace-resident.md)。控制无关工作和扇入扇出，分开测量持久化、变化发布、视图追赶、跨日与重启。加 `--cli` 对照每次打开与常驻服务 |

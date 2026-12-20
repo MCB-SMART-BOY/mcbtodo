@@ -9,6 +9,7 @@
 | SDK | 核心 | 结果 |
 | --- | --- | --- |
 | 0.7.2 | 0.7.2 | 示例通过 |
+| [0.8.1](https://crates.io/crates/mcbtodo-client/0.8.1) | 0.7.2 | 独立注册表工程通过创建、重试、回执查询和改名。正式服务返回空依赖预览时 SDK 拒绝提交，游标不变 |
 | 0.8.0 | 0.7.1 | 示例通过 |
 | 0.8.0 | 0.7.2 | 连接阶段返回 `Incompatible`，没有提交写入 |
 
@@ -17,7 +18,7 @@
 ## 升级核心或 SDK
 
 1. 先停止写入，退出客户端与旧服务，备份工作区、服务单元、配置和程序。沿用原安装方式。使用 Cargo 时运行 `cargo install --locked --version '=0.7.2' mcbtodo`。核对[服务路径](../deploy/systemd/README.md)、`mcbtodo --version` 和 `mcbtodo doctor`，再启动服务。
-2. 本标签的[客户端示例](../examples/sdk-daily)使用 `mcbtodo-client 0.7.2`。已有独立的 [SDK 0.8.0](https://crates.io/crates/mcbtodo-client/0.8.0) 也使用 IPC v3，客户端请按所用版本的 API 构建。[桌面与组合包](../distro/README.md)按各自的发行记录选择。
+2. 本标签的[客户端示例](https://github.com/MCB-SMART-BOY/mcbtodo/tree/v0.7.2/examples/sdk-daily)使用 `mcbtodo-client 0.7.2`。已有独立的 [SDK 0.8.0](https://crates.io/crates/mcbtodo-client/0.8.0) 也使用 IPC v3，客户端请按所用版本的 API 构建。[桌面与组合包](../distro/README.md)按各自的发行记录选择。
 3. 如需回退，先停写。升级后没有新提交时可以成套恢复先前备份。已有新提交时保留当前库，按[恢复指南](migration.md)处理。0.6 或更早版本请先核对[跨版本切换指南](release-0.7.md)。
 
 ## 哪些输入会被拒绝

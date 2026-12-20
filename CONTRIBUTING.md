@@ -6,7 +6,7 @@
 
 在 Linux 克隆 [mcbtodo-desktop](https://github.com/MCB-SMART-BOY/mcbtodo-desktop)，在该仓库运行 `cargo build --locked`、`cargo test --locked` 和 `cargo tree --locked -e normal`。桌面从 crates.io 精确锁定 `mcbtodo-client`。独立构建与单元测试无需核心仓库。更新 SDK 时先发布对应版本，再在桌面仓库更新依赖和锁文件。
 
-真实窗口需要 Xvfb、图形依赖和已安装的核心程序。在桌面仓库运行 `MCB_RUNTIME_DIR=/absolute/path/to/bin cargo test --locked --test gui -- --ignored --nocapture`。在本仓库联调核心时，使用 `cargo xtask smoke gui --gui-binary /absolute/path/to/mcbtodo-desktop`。传入已构建的桌面程序，核心由 Cargo 构建或通过 `--bin-dir` 指定。
+真实窗口需要 Xvfb、图形依赖和配套核心程序。在[桌面仓库](https://github.com/MCB-SMART-BOY/mcbtodo-desktop#集成测试与发行)运行 `MCB_RUNTIME_DIR=/absolute/path/to/bin cargo test --locked --test gui -- --ignored --nocapture --test-threads=1 --skip native_models --skip measure_frames`。验收解包产物时另设 `MCB_TEST_DESKTOP_BINARY` 指向桌面程序。
 
 ## 在本地运行
 
@@ -55,7 +55,7 @@ cargo xtask smoke daily
 | --- | --- |
 | 工作流、Worker、审批与恢复 | `cargo xtask smoke --sandbox`，在 Linux 环境准备 Bubblewrap 和 Nushell |
 | systemd、计时或服务恢复 | [`cargo xtask smoke-systemd`](deploy/systemd/README.md)，需要可访问的用户管理器 |
-| 交付归档 | 开发时用 `cargo xtask release-check --sandbox` 验证核心。正式核心标签上运行 `cargo xtask linux-dist --out-dir target/dist` 生成核心和 SDK。需要 Linux 组合包时另运行 `cargo xtask suite-dist --core-dir target/dist --desktop-dir /path/to/desktop-dist --out-dir target/suite`。用 `cargo xtask upgrade-rehearsal` 复验，见[切换指南](docs/release-0.7.md)与[发布工作流](.agents/workflows/release.md)，核实目标架构及归档中的命令 |
+| 交付归档 | 开发时用 `cargo xtask release-check --sandbox` 验证核心。正式核心标签上运行 `cargo xtask linux-dist --out-dir target/dist` 生成核心和 SDK。核心系统包和组合归档见[双标签打包](distro/README.md#linux-组合包)。用 `cargo xtask upgrade-rehearsal` 复验，见[切换指南](docs/release-0.7.md)与[发布工作流](.agents/workflows/release.md)，核实目标架构及归档中的命令 |
 | 文档和示例 | [文档维护流程](.agents/workflows/documentation.md)，检查页面、标题链接和实际命令 |
 | Vault 设计、写入与换机 | [语义评审](.agents/workflows/vault-design.md)、[事务与恢复](.agents/workflows/storage.md)、[跨库操作](.agents/workflows/sync.md) |
 | 开发助手与路由 | `cargo xtask agent validate` 和 `cargo test --locked -p mcbtodo-xtask --test agents`，检查实际加载范围 |

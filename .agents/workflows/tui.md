@@ -11,6 +11,6 @@
 - 延迟或重排服务响应。验证选择与候选身份，丢弃过期分页，确认只使用用户看过的版本。断开后核对已提交结果，避免绕过服务再写入。
 - 重放[跨日](../../docs/resume.md)、[提案部分采纳](../../docs/day-plans.md)和撤回。分别说明内存渲染、伪终端与真实显示环境的证据。[桌面仓库](https://github.com/MCB-SMART-BOY/mcbtodo-desktop) 在 Linux 独立运行 `cargo test --locked`。
 
-单根[会话](../../docs/workspace-desk.md)从根、两个同名范围分别进入。检查未发输入保留、跨范围前置和移出后的焦点。对话与计划分屏。核验确认前目标变化、切换日期、丢失应答和重启。用 `cargo xtask smoke tui` 和 `cargo xtask smoke gui --gui-binary /path/to/mcbtodo-desktop` 回读 SQLite 业务结果，以确认状态和回执判定动作完成。
+单根[会话](../../docs/workspace-desk.md)从根、两个同名范围分别进入。检查未发输入保留、跨范围前置和移出后的焦点。对话与计划分屏。核验确认前目标变化、切换日期、丢失应答和重启。用 `cargo xtask smoke tui` 和 [桌面仓库的窗口回归](https://github.com/MCB-SMART-BOY/mcbtodo-desktop#集成测试与发行) 回读 SQLite 业务结果，以确认状态和回执判定动作完成。
 
 设计 Scope 工作台时按[标准](../../docs/vault-standard.md)核对移入、收录、引用与挂载。将同一卡片分别拖至集合和日历，核对动作、来源提示和落盘意图。跨域操作须预览实际移走的对象与留下的引用。用没有说明的工作和共用一份说明的两项工作检查打开、编辑与焦点恢复。

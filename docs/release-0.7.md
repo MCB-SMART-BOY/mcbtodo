@@ -121,27 +121,17 @@ cargo xtask linux-dist --out-dir target/dist
 (cd target/dist && sha256sum -c ./*.sha256)
 ```
 
-[组合包工作流](../.github/workflows/suite.yml)使用两份已发布的归档。要在本机验证，可在桌面仓库执行 `scripts/package.sh /tmp/desktop-dist`，或从可信的[桌面发行页](https://github.com/MCB-SMART-BOY/mcbtodo-desktop/releases)下载本机架构的桌面包、来源清单和各自的 `.sha256` 到该目录。回到核心仓库，用 `suite-dist` 核验并组合两个仓库的发行件，再演练实际窗口。
+上面的发行记录对应历史标签。当前核心和桌面分别生成系统包。双版本归档、核心 DEB/RPM 和配方复验见[打包说明](../distro/README.md#linux-组合包)，窗口回归和双版本交替测量见[桌面仓库的窗口回归](https://github.com/MCB-SMART-BOY/mcbtodo-desktop#集成测试与发行)。工作流不改写历史标签或重新解释旧来源清单。
 
-```sh
-cargo xtask suite-dist --core-dir target/dist --desktop-dir /tmp/desktop-dist --out-dir target/suite
-(cd target/suite && sha256sum -c ./*.sha256)
-```
-
-下面的 `OLD` 指向已验证的 0.6.0 组合归档解包后的 `usr` 目录。两个版本须匹配本机架构。基准使用 Xvfb、xdotool、ImageMagick、图形驱动、readelf、fincore、Bash 和 Bubblewrap，冷启动目录需支持磁盘文件页面清退。
+下面的 `OLD` 指向已验证的 0.6.0 组合归档解包后的 `usr` 目录，`BIN` 指向本机架构的核心程序目录。
 
 ```sh
 arch=$(uname -m)
-trial=$(mktemp -d "$HOME/mcbtodo-bench.XXXXXXXX") || exit 1
-tar -xzf "target/suite/mcbtodo-suite-linux-$arch.tar.gz" -C "$trial" || exit 1
-BIN="$trial/mcbtodo-suite-linux-$arch/usr/bin"
-cargo xtask smoke gui --bin-dir "$BIN" --gui-binary "$BIN/mcbtodo-desktop"
 cargo xtask upgrade-rehearsal --old-bin-dir "$OLD/bin" \
     --old-unit "$OLD/lib/systemd/user/mcbtodo-daemon.service" \
     --archive "target/dist/mcbtodo-linux-$arch.tar.gz"
 cargo xtask bench release-comparison --legacy "$OLD/bin" --current "$BIN" \
     --cold-dir target --samples 20
-cargo xtask desktop-comparison --legacy "$OLD/bin" --current "$BIN" --samples 20
 ```
 
-复验原生包时请使用对应平台。macOS 和 Windows 分别在 x86_64 与 ARM64 主机上运行 `cargo xtask portable-dist --out-dir target/dist`，只提供离线终端。AUR 固定校验和前需取得两仓的发行源码、两种 Linux 架构的 `mcbtodo-suite` 组合包，以及核心、桌面和组合包各自的来源清单与每份文件的校验和。见[发行流程](../.agents/workflows/release.md)。
+复验原生包时请使用对应平台。macOS 和 Windows 分别在 x86_64 与 ARM64 主机上运行 `cargo xtask portable-dist --out-dir target/dist`，只提供离线终端。Arch 配方见[核心仓库](../distro/aur/README.md)与[桌面仓库](https://github.com/MCB-SMART-BOY/mcbtodo-desktop/tree/main/distro/aur)。

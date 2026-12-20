@@ -181,7 +181,7 @@ mcbtodo --scope "$os" plan show "$id"
 
 ## 如何复验
 
-从仓库根目录运行 `cargo xtask verify` 和 `cargo xtask smoke resident`。`cargo xtask smoke shell` 另验项目创建、说明、权限、跨端审阅、完成、恢复和重新授权。`cargo xtask smoke tui` 驱动伪终端，`cargo xtask smoke gui --gui-binary /path/to/mcbtodo-desktop` 在隔离的 X 显示中操作真实窗口。`cargo xtask smoke mcp --codex /usr/bin/codex` 额外用本机 Codex 的 app-server 验证工具接口，不发模型请求。仅检查 stdio 可以省略 `--codex`。性能对照见[工作台测量](#工作台测量)。
+从仓库根目录运行 `cargo xtask verify` 和 `cargo xtask smoke resident`。`cargo xtask smoke shell` 另验项目创建、说明、权限、跨端审阅、完成、恢复和重新授权。`cargo xtask smoke tui` 驱动伪终端，[桌面仓库的窗口回归](https://github.com/MCB-SMART-BOY/mcbtodo-desktop#集成测试与发行) 在隔离的 X 显示中操作真实窗口。`cargo xtask smoke mcp --codex /usr/bin/codex` 额外用本机 Codex 的 app-server 验证工具接口，不发模型请求。仅检查 stdio 可以省略 `--codex`。性能对照见[工作台测量](#工作台测量)。
 
 ## 工作台测量
 

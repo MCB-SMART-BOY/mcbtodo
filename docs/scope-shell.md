@@ -250,7 +250,7 @@ cargo run --locked --release -p mcbtodo-xtask -- bench scope-shell --samples 32
 
 `smoke native` 在临时 HOME 启动真实的 Codex、OpenCode 和工作区服务，模型端由 Rust 程序在本机回放固定响应。合成配置覆盖跨用户拒绝、重启恢复、服务变更拦截和测试密钥落盘检查，不使用个人登录。独立本机模式覆盖工具批准、拒绝、撤权、中断、强制退出、换程序、恢复对话、委托起草、采纳和撤回。实际模型的质量和服务兼容性需要另验。
 
-可用 `TMPDIR` 选择一个可写的短路径，便于在不同卷上复验。使用 Unix 域套接字，过长路径会失败。`smoke shell` 创建一次性 HOME，启动真实 CLI、Daemon 和 MCP 进程，用 Rust 测试程序检查输入与撤权。TUI 和 GUI 单独用 `cargo xtask smoke tui`、`cargo xtask smoke gui --gui-binary /path/to/mcbtodo-desktop` 验证。SQLite 测试另行在撤权 COMMIT 前后终止子进程，检查重启后的授权链。
+可用 `TMPDIR` 选择一个可写的短路径，便于在不同卷上复验。使用 Unix 域套接字，过长路径会失败。`smoke shell` 创建一次性 HOME，启动真实 CLI、Daemon 和 MCP 进程，用 Rust 测试程序检查输入与撤权。TUI 和 GUI 单独用 `cargo xtask smoke tui`、[桌面仓库的窗口回归](https://github.com/MCB-SMART-BOY/mcbtodo-desktop#集成测试与发行) 验证。SQLite 测试另行在撤权 COMMIT 前后终止子进程，检查重启后的授权链。
 
 当前开发树以 Linux 为目标，依赖本机文件锁、私有权限、Unix 域套接字、SQLite WAL 和同步写入。Vault 与基准都不要求 Btrfs。2026-12-19 在 Linux aarch64 本地卷、临时 ext4 虚拟磁盘及内核 `ntfs3` 挂载的 NTFS 虚拟磁盘上，`smoke shell` 均通过。虚拟机里以普通用户运行，NTFS 测了指定 uid、gid 以及另加 `dmask=0077,fmask=0177` 两种挂载。这里只验证功能，未模拟硬件掉电，未验证 NTFS-3G、网络盘或 Windows 原生运行。
 

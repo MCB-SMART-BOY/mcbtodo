@@ -85,10 +85,9 @@ cargo xtask smoke tui --bin-dir "$bin"
 cargo xtask smoke shell --bin-dir "$bin"
 cargo xtask smoke-systemd --bin-dir "$bin"
 cargo xtask codex-probe --codex "$CODEX" --bin-dir "$bin"
-cargo xtask smoke gui --bin-dir "$bin" --gui-binary "$GUI"
 ```
 
-`CODEX` 和 `GUI` 分别指向可信 Codex 可执行文件与本次构建的独立 GUI。systemd 演练使用临时用户单元，GUI 演练使用隔离 X 显示。切勿把真实工作区作为故障测试夹具。
+`CODEX` 指向可信 Codex 可执行文件。systemd 演练使用临时用户单元，[桌面仓库的窗口回归](https://github.com/MCB-SMART-BOY/mcbtodo-desktop#集成测试与发行)使用隔离 X 显示。切勿把真实工作区作为故障测试夹具。
 
 本机 `quick` 通过 148 项，`verify` 通过 1,602 项，`ci` 通过 1,655 项。后两组各有 13 项忽略。各组存在重复用例，应分开看。17 个 crate 通过离线打包与编译检查。隔离 Cargo 安装仅产生 `mcbtodo`，与沙箱演练使用的发行构建逐字节一致。
 

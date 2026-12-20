@@ -60,9 +60,7 @@ cargo build --locked --release -p mcbtodo
 for check in daily shell mcp tui sdk; do
     cargo xtask smoke "$check" --bin-dir "$PWD/target/release"
 done
-GUI=$(command -v mcbtodo-desktop) || exit 1
-cargo xtask smoke gui --bin-dir "$PWD/target/release" --gui-binary "$GUI"
-cargo xtask smoke native --bin-dir "$PWD/target/release" --gui-binary "$GUI"
+cargo xtask smoke native --bin-dir "$PWD/target/release"
 ```
 
-最后两项演练从 PATH 选取独立安装的 `mcbtodo-desktop`，也可以直接把 `GUI` 设为[桌面仓库](https://github.com/MCB-SMART-BOY/mcbtodo-desktop) 构建的程序绝对路径。核心路径示例使用默认 `target` 目录。桌面仓库还可用 `MCB_RUNTIME_DIR=/absolute/path/to/bin cargo test --locked --test gui -- --ignored --nocapture` 验证安装的核心。版本核对、安装、升级和回退见[0.7.2 切换指南](release-0.7.2.md)。
+核心路径示例使用默认 `target` 目录。[桌面仓库的窗口回归](https://github.com/MCB-SMART-BOY/mcbtodo-desktop#集成测试与发行)通过 `MCB_RUNTIME_DIR` 指定发行核心所在目录。可通过 `MCB_TEST_DESKTOP_BINARY` 指定桌面发行程序，原生模型演练另用 `native_models`。版本核对和升级见[安装与发行](../distro/README.md)。

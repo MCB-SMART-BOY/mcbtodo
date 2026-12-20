@@ -8,10 +8,10 @@
 2. Linux 上运行 `cargo xtask release-check --sandbox`，核对解包后的核心程序、架构、systemd 单元、校验和及实际运行结果。按需执行 `cargo xtask source-archive`。记录源码包所用的准确标签。
 3. 用 `cargo xtask publish-plan` 查看 Cargo 依赖顺序。中途核对可用 `cargo xtask publish-plan --from NAME`。排除仓库自用的 xtask。预演时注明哪些依赖尚未公开。
 4. 在 Linux 的 x86_64 和 aarch64 上分别运行 `cargo xtask linux-dist --out-dir target/dist`。检查核心与 SDK 的来源清单、解包后的沙箱、独立消费程序的真实提交与回执。Windows 和 macOS 的两种架构另验 `cargo xtask portable-dist --out-dir target/dist`。在每个已有正式标签的干净检出上执行，目标目录须尚不存在。打标签前可将 `--out-dir target/dist` 改成 `--check` 预演，临时文件会在检查结束后丢弃。
-5. [桌面仓库](https://github.com/MCB-SMART-BOY/mcbtodo-desktop) 从 crates.io 精确锁定 `mcbtodo-client`，独立运行构建、测试和标签发行。按架构准备来自可信桌面发行的归档、来源清单和校验和。[组合包工作流](../../.github/workflows/suite.yml)在核心标签上接收已发布的 `desktop_tag`。本机用相同输入运行 `cargo xtask suite-dist --core-dir target/dist --desktop-dir /path/to/desktop-dist --out-dir target/suite`。检查两仓提交和标签、架构、SDK、IPC、文件清单及摘要，复验组合包、DEB 与 RPM。
-6. 在解包的组合程序目录设置 `BIN`，用 `cargo xtask smoke gui --bin-dir "$BIN" --gui-binary "$BIN/mcbtodo-desktop"` 验证真实窗口。对[实际安装包](../../distro/aur/README.md#local-checks)用独立用户环境演练全新安装、旧包升级和 Cargo 切换。确认菜单指向所选桌面，CLI、Daemon、Worker 来自同一核心程序。分别核对常驻和随界面启动的服务，先退出旧服务再切换根。验证诊断能识别旧服务占用和路径冲突。核对创建、排期、完成、重启和恢复后的工作记录。区分直接启动程序、菜单启动、服务重启和整机重启的证据。
+5. 桌面仓库从 crates.io 精确锁定 `mcbtodo-client`，独立运行构建、测试和标签发行。核心仓库从已发布的标签重组核心 DEB、RPM，可选配对一个桌面版本。按[打包说明](../../distro/README.md#linux-组合包)从主分支运行工作流，核对两仓提交、版本、归档、程序摘要、架构及 IPC。
+6. 由[桌面仓库的窗口回归](https://github.com/MCB-SMART-BOY/mcbtodo-desktop#集成测试与发行)验证真实窗口、跨客户端观测、断线恢复和桌面发行归档。包管理器在隔离环境中验证缺失核心、精确版本约束、只升级桌面、卸载、重装及数据保留。检查服务单元、菜单、图标的文件归属，区分安装验证和真实登录、重启验证。
 
-AUR 更新用 `cargo xtask aur --pin /path/to/assets`。准备两份发行源码、两种架构的组合归档、对应的核心、桌面和组合来源清单以及各自校验和。用 `cargo xtask aur` 核对两套配方，具备环境时用 `cargo xtask aur --build` 构建。另核 Nix 使用的核心源码及摘要。
+[Arch 核心配方](../../distro/aur/README.md)只使用核心源码和两个架构的核心发行归档、来源清单与校验和。桌面配方由桌面仓库独立生成。另核 Nix 使用的核心源码及摘要。
 
 使用可信旧包运行 `cargo xtask upgrade-rehearsal`，分别验证切换后零写入与已有新写入的回退。参数与操作顺序见[0.7.0 切换指南](../../docs/release-0.7.md)。
 
