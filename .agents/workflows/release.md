@@ -7,7 +7,7 @@
 1. 从干净、准确的发行检出运行 `cargo xtask ci`。依据[发行说明](../../distro/README.md)检查包清单、必要输入、元数据、LICENSE 与通知。用 `cargo xtask crate-check --publish-dry-run` 打包并解包编译，核对每份归档的提交、路径、干净状态、清单和许可，再预演发布。普通 CI 用 `cargo xtask crate-check`，省去发布预演。
 2. Linux 上运行 `cargo xtask release-check --sandbox`，核对解包后的核心程序、架构、systemd 单元、校验和及实际运行结果。按需执行 `cargo xtask source-archive`。记录源码包所用的准确标签。
 3. 用 `cargo xtask publish-plan` 查看 Cargo 依赖顺序。中途核对可用 `cargo xtask publish-plan --from NAME`。排除仓库自用的 xtask。预演时注明哪些依赖尚未公开。
-4. 在 Linux 的 x86_64 和 aarch64 上分别运行 `cargo xtask linux-dist --out-dir target/dist`。检查核心与 SDK 的来源清单、解包后的沙箱、独立消费程序的真实提交与回执。Windows 和 macOS 的两种架构另验 `cargo xtask portable-dist --out-dir target/dist`。在每个已有正式标签的干净检出上执行，目标目录须尚不存在。打标签前可将 `--out-dir target/dist` 改成 `--check` 预演，临时文件会在检查结束后丢弃。
+4. 在 Linux 的 x86_64 和 aarch64 上分别运行 `cargo xtask linux-dist --out-dir target/dist`。检查核心与 SDK 的来源清单、解包后的沙箱、独立消费程序的真实提交与回执。Windows 和 macOS 的两种架构另验 `cargo xtask portable-dist --out-dir target/dist`。用 SDK 启动解包后的核心子进程，在临时目录验证 SQLite 建库、跨窗口更新与重启。Windows 样本使用本地 NTFS 卷。分别记录 SDK 行为与实际窗口验证结果。在每个已有正式标签的干净检出上执行，目标目录须尚不存在。打标签前可将 `--out-dir target/dist` 改成 `--check` 预演，临时文件会在检查结束后丢弃。
 5. 桌面仓库从 crates.io 精确锁定 `mcbtodo-client`，独立运行构建、测试和标签发行。核心仓库从已发布的标签重组核心 DEB、RPM，可选配对一个桌面版本。按[打包说明](../../distro/README.md#linux-组合包)从主分支运行工作流，核对两仓提交、版本、归档、程序摘要、架构及 IPC。
 6. 由[桌面仓库的窗口回归](https://github.com/MCB-SMART-BOY/mcbtodo-desktop#集成测试与发行)验证真实窗口、跨客户端观测、断线恢复和桌面发行归档。包管理器在隔离环境中验证缺失核心、精确版本约束、只升级桌面、卸载、重装及数据保留。检查服务单元、菜单、图标的文件归属，区分安装验证和真实登录、重启验证。
 

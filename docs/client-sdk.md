@@ -2,18 +2,20 @@
 
 `mcbtodo-client` 默认提供 Linux 本机单根工作区的阻塞式 Rust API。它只连接正在运行的服务，读取身份和可见数据，通过服务提交或核对变更。默认不启动后台进程、不打开 SQLite、不读取模型配置，也不要求异步运行时。耗时调用应放在界面的后台任务里。
 
-本页对应 SDK 0.8.3 和核心 0.7.4。SDK 0.8.2 要求核心 0.7.3，SDK 0.8.1 要求核心 0.7.2，详见[版本配对](release-0.7.4.md#版本配对)。**核心、桌面和 SDK 必须使用共享 IPC v3。** 0.6.0 使用 IPC v2。切换发行包后请核实服务进程也已更新。Worker 的私有协议仍为 v2，持久化格式未变。
+本页对应 SDK 0.8.4、核心 0.7.5 和 Desktop 0.8.1。SDK 0.8.3 要求核心 0.7.4，SDK 0.8.2 要求核心 0.7.3，SDK 0.8.1 要求核心 0.7.2，详见[版本配对](release-0.7.5.md#版本配对)。**核心、桌面和 SDK 必须使用共享 IPC v3。** 0.6.0 使用 IPC v2。切换发行包后请核实服务进程也已更新。Worker 的私有协议仍为 v2，持久化格式未变。
 
-新应用可直接引用 [crates.io 上的 SDK](https://crates.io/crates/mcbtodo-client/0.8.3)。在项目的 `Cargo.toml` 中添加依赖，随应用保留 `Cargo.lock`。
+请在 [crates.io](https://crates.io/crates/mcbtodo-client) 核对可用的 SDK 版本。在项目的 `Cargo.toml` 中添加依赖，随应用保留 `Cargo.lock`。
 
 ```toml
 [dependencies]
-mcbtodo-client = "=0.8.3"
+mcbtodo-client = "=0.8.4"
 ```
 
 SDK 公开 `SDK_VERSION`、`CORE_VERSION` 和 `WORKSPACE_IPC`。安装清单应从链接的 SDK 读取这些值。运行中的服务与本地启动程序均核对核心版本。握手还需校验能力、票据、根与世代。独立示例只依赖一个 SDK，源码归档测试使用 Cargo 归一化的候选包。
 
 ## 运行独立示例
+
+本节示例连接 Linux 本机服务。macOS 和 Windows 的桌面连接方式见[独立桌面的写入和核对](#独立桌面的写入和核对)。
 
 [示例清单](../examples/sdk-daily/Cargo.toml)只有一个直接依赖，使用独立工作区和锁文件。[示例程序](../examples/sdk-daily/src/main.rs)默认只读。加上一个可见任务的稳定 ID 才会申请完成该任务。可以从本仓库根目录运行下面的隔离演练。
 
@@ -84,9 +86,11 @@ mcbtodo-client = { path = "../mcbtodo/crates/client" }
 
 ## 独立桌面的写入和核对
 
-`host::connect` 连接正在运行的服务，不要求本机另有核心程序。需要创建、恢复、升级或按需启动服务时，先调用 `host::installed()`。它会验证所选程序的版本，返回 `InstalledCore`，用 `path()` 读取实际路径。Linux 上 SDK 在探测和调用本地命令时使用同一个打开的程序文件。版本错误会在创建目标和准备状态目录前返回。
+Linux 上，`host::connect` 连接正在运行的服务，不要求本机另有核心程序。需要创建、恢复、升级或按需启动服务时，先调用 `host::installed()`。它会验证所选程序的版本，返回 `InstalledCore`，用 `path()` 读取实际路径。Linux 上 SDK 在探测和调用本地命令时使用同一个打开的程序文件。版本错误会在创建目标和准备状态目录前返回。
 
-工作区准备失败时，通过 `desk::workspace::SetupIssue::classify` 取得错误类别并由客户端生成提示。`Target::connect(&paths, timezone, date, initial_name)` 接收建库名称，启动命令和服务使用同一个显式 HOME。核心升级命令无法打开旧数据库或配套 WAL 时返回 `66`。建库、恢复、升级或启动服务时确认资源占用返回 `69`。只有附着进程报告状态锁竞争 `75` 时，客户端才在原期限内等待另一个服务就绪。根或世代变化由协议中的 `RootChanged` 表达，需重新选择并连接。
+macOS 和 Windows 的桌面启用 `host` 和 `interactive`，通过 `Target::connect` 或 `Desk::calendar` 让 SDK 查找匹配的核心并启动[工作区子进程](../apps/mcbtodo/src/attached.rs)。`MCB_RUNTIME_DIR` 可指向核心程序所在目录的绝对路径。窗口分别持有状态和游标，同一进程内同一设备与工作区的窗口共用[私有管道](../crates/protocol/src/workspace/attached.rs)。`host::connect` 只能复用本进程中已建立的连接。具名会话不能代替所有者启动进程。最后一个连接释放后，子进程退出。
+
+工作区准备失败时，通过 `desk::workspace::SetupIssue::classify` 取得错误类别并由客户端生成提示。`Target::connect(&paths, timezone, date, initial_name)` 接收建库名称，启动命令和服务使用同一个显式 HOME。Linux 核心升级命令无法打开旧数据库或配套 WAL 时返回 `66`。建库、恢复、升级或启动服务时确认资源占用返回 `69`。只有附着进程报告状态锁竞争 `75` 时，客户端才在原期限内等待另一个服务就绪。根或世代变化由协议中的 `RootChanged` 表达，需重新选择并连接。
 
 [窗口适配器](https://github.com/MCB-SMART-BOY/mcbtodo-desktop/blob/main/src/workspace_client.rs)把工作 ID 和观察到的游标交给 `Desk::complete`。Desk 基于发起操作的身份、会话和范围准备请求，按钮、键盘与文本命令共享备妥请求的提交和历史记录逻辑。服务拒绝过期操作时，桌面不会用最新游标代替用户当时看到的版本。
 
@@ -108,7 +112,7 @@ mcbtodo-client = { path = "../mcbtodo/crates/client" }
 | 在本机查找工作区和核心程序 | `host` | `host::connect` 只连接已有服务。`host::installed` 核对本地核心。桌面准备目录和按需启动还需 `interactive` |
 | 交互终端、桌面或工具 | `interactive` | `DeskAction` 驱动控件，`Desk::complete` 提交完成操作。`model` 提供展示类型。通过 `Session::workspace()` 使用完整工作区接口，MCP 使用 `ToolSession` |
 | 本机模型与 OpenCode 配置 | `native-agent` | 启用 `interactive` 和 Linux 原生适配器。SQLite 依赖用于读取设备配置 |
-| 连接 Markdown 服务 | `markdown` | `daemon_client::markdown` 与 `runtime` 提供具名操作，`calendar_format` 负责显示 |
+| 连接 Linux Markdown 服务 | `markdown` | `daemon_client::markdown` 与 `runtime` 提供具名操作，`calendar_format` 负责显示 |
 | 核心 CLI 的独占本地执行 | `terminal` | 仅 CLI 可以在首次确认无监听者时选择宿主回调。具名票据、在线失败和未知结果均不会切换执行器 |
 
 在线 Markdown 的 `daily`、`WorkspacePaths`、`DailyQuery` 和 `DailyResult` 可以从 `mcbtodo_client::daemon_client::markdown` 一起导入。所有 SDK 特性都排除核心存储。
@@ -127,6 +131,8 @@ cargo xtask smoke sdk
 cargo xtask verify
 cargo xtask ci
 ```
+
+在已安装匹配核心的环境，设置 `MCB_RUNTIME_DIR` 为其程序目录的绝对路径，取消设置 `MCB_SESSION` 和 `MCB_VAULT` 后运行 `cargo test --locked -p mcbtodo-client --all-features --test desktop_host -- --ignored`。该[测试](../crates/client/tests/desktop_host.rs)只使用临时工作区，覆盖窗口间读取、排期、完成、撤回和重开，不启动 GPUI 窗口。
 
 设置 `MCB_P1_BINARY` 为可信的 P1 程序绝对路径后，可运行 `cargo test --locked -p mcbtodo --test sdk_mixed -- --ignored`。该测试检查新旧两个方向的实际提交均被拒绝，核对游标、回执和状态，再用相同协议的客户端做成功对照。各项演练只使用临时数据。
 

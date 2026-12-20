@@ -4,15 +4,17 @@
 
 [文档目录](docs/README.md) · [安装与升级](distro/README.md) · [日常操作](docs/daily-loop.md) · [数据恢复](docs/recovery-daily.md) · [设计书](docs/design.md)
 
-**[下载 mcbtodo 0.7.4](https://github.com/MCB-SMART-BOY/mcbtodo/releases/tag/v0.7.4)** · [本次变化与升级](docs/release-0.7.4.md) · [English quick start](#english-quick-start)
+**[mcbtodo 核心发行](https://github.com/MCB-SMART-BOY/mcbtodo/releases)** · [桌面发行](https://github.com/MCB-SMART-BOY/mcbtodo-desktop/releases) · [0.7.5 的变化与升级](docs/release-0.7.5.md) · [English quick start](#english-quick-start)
 
-**从 0.7.0 至 0.7.3 升级无需转换工作区。** 0.7.4 更新了 [Meros 图计算依赖](docs/meros-integration.md)。维护者可用[固定样例回放](docs/engineering.md#重构期间必须保住的行为)核对两个版本的任务查询、过期写入拒绝、重启与投影结果。
+**核心 0.7.5 配套 SDK 0.8.4 和 Desktop 0.8.1。** 0.7.0 至 0.7.4 的 SQLite 工作区无需转换格式。Desktop 0.8.0 仍需 SDK 0.8.1 和核心 0.7.2。升级前请核对[版本配对表](docs/release-0.7.5.md#版本配对)。
 
-**核心 0.7.4 配套 [SDK 0.8.3](https://crates.io/crates/mcbtodo-client/0.8.3)。** SDK 0.8.2 要求核心 0.7.3。**[SDK 0.8.1](https://crates.io/crates/mcbtodo-client/0.8.1) 和 [Desktop 0.8.0](https://github.com/MCB-SMART-BOY/mcbtodo-desktop/releases/tag/v0.8.0) 要求核心 0.7.2。** 升级前核对[版本配对表](docs/release-0.7.4.md#版本配对)。
+在 Linux、macOS 和 Windows 上，选择对应架构的[核心和桌面包](distro/README.md#按平台安装)，使用同一套 SQLite 工作台。macOS 和 Windows 上，桌面通过私有管道访问配套核心，同一进程内的窗口可共享工作区。其他进程无法接入，也不提供 Linux 后台服务、外部 Agent 或桌面旧库升级与恢复。
 
 在 Linux 上，`mcbtodo` 运行终端命令，`mcbtodo serve` 启动后台服务，[`mcbtodo-desktop`](https://github.com/MCB-SMART-BOY/mcbtodo-desktop) 打开独立桌面。[系统包](distro/README.md)分开安装。只升级或移除桌面会保留核心和用户服务。切换核心版本前先确认匹配的桌面与 SDK。
 
 ## 试用单根工作区
+
+macOS 和 Windows 的用户先按[启动说明](docs/release-0.7.5.md#启动与退出)把核心程序放在桌面程序旁边。打开桌面，选择空目录并确认建库。以下多客户端操作适用于 Linux。
 
 Linux CLI、TUI、GUI 和 MCP 共用一个 SQLite 工作区。可以在工作台安排一天，从根或任一子范围进入独立会话，还可以跨客户端拟定、调整、部分采纳和撤回计划。用 `cargo xtask smoke resident` 运行隔离的两日演练，或跟着[建库示例](examples/README.md)亲自试用。首次创建空的默认库用 `mcbtodo workspace init 我的工作`。在该账户下启动同一次构建的 `mcbtodo serve`，之后 `mcbtodo today`、`mcbtodo next` 和 `mcbtodo calendar` 就会共享同一份状态。
 
@@ -22,9 +24,9 @@ Linux CLI、TUI、GUI 和 MCP 共用一个 SQLite 工作区。可以在工作台
 
 ## 从开发树构建
 
-Rust 工具可以只依赖 [mcbtodo-client 默认 SDK](docs/client-sdk.md)。CLI、Shell、TUI、MCP、Agent 和 GUI 的可选入口见[各端操作对照表](docs/sdk-consumers.md)。[独立示例](examples/sdk-daily/src/main.rs)使用自己的 Cargo 工作区和锁文件。0.7.4 使用 IPC v3，需同步更新后台服务和客户端。
+Rust 工具可以只依赖 [mcbtodo-client 默认 SDK](docs/client-sdk.md)。CLI、Shell、TUI、MCP、Agent 和 GUI 的可选入口见[各端操作对照表](docs/sdk-consumers.md)。[独立示例](examples/sdk-daily/src/main.rs)使用自己的 Cargo 工作区和锁文件。0.7.5 使用 IPC v3，需同步更新后台服务和客户端。
 
-终端、后台服务和 Workflow Worker 共用一个可执行文件。[桌面仓库](https://github.com/MCB-SMART-BOY/mcbtodo-desktop) 独立开发、构建、测试和发行，从 [crates.io](https://crates.io/crates/mcbtodo-client) 获取精确版本的 SDK。克隆该仓库后在其根目录执行 `cargo build --locked`，无需检出核心源码。运行时桌面通过 SDK 连接服务，分开安装时用绝对路径 `MCB_RUNTIME_DIR` 指定核心程序所在目录。在 Linux 上从源码启动核心时，请先确认已有工作区。
+Linux 终端、后台服务和 Workflow Worker 共用一个可执行文件。[桌面仓库](https://github.com/MCB-SMART-BOY/mcbtodo-desktop) 独立开发、构建、测试和发行，从 [crates.io](https://crates.io/crates/mcbtodo-client) 获取精确版本的 SDK。克隆该仓库后在其根目录执行 `cargo build --locked`，无需检出核心源码。运行时桌面通过 SDK 连接服务，分开安装时用绝对路径 `MCB_RUNTIME_DIR` 指定核心程序所在目录。在 Linux 上从源码启动核心时，请先确认已有工作区。
 
 ```sh
 cargo build --locked -p mcbtodo
@@ -38,13 +40,13 @@ target/debug/mcbtodo serve
 
 ## 安装当前版本
 
-Linux 的 0.7.4 核心可用[预编译归档](distro/README.md#选择安装包)、[Nix 配方](distro/nix/README.md)或从 [crates.io](https://crates.io/crates/mcbtodo/0.7.4) 安装。
+Linux 的核心安装方式包括[预编译归档](distro/README.md#选择安装包)、[Nix 配方](distro/nix/README.md)和 [crates.io](https://crates.io/crates/mcbtodo)。确认所选渠道提供目标版本后再安装。
 
 ```sh
-cargo install --locked --version '=0.7.4' mcbtodo
+cargo install --locked --version '=0.7.5' mcbtodo
 ```
 
-桌面通过 `mcbtodo-client` 访问运行中的服务。切换版本前先阅读[停写与恢复说明](docs/release-0.7.4.md#升级核心或-sdk)。原 0.6.0 资料保存在[历史发行说明](docs/release-0.6.md)。macOS 和 Windows 仍提供各自的离线终端能力。
+桌面通过 `mcbtodo-client` 访问工作区。切换版本前先阅读[停写与恢复说明](docs/release-0.7.5.md#升级核心或-sdk)。原 0.6.0 资料保存在[历史发行说明](docs/release-0.6.md)。
 
 在 Linux 新账户或[隔离 HOME](docs/workspace-desk.md#从空库开始) 中，打开一个终端建立单根工作区，保持服务在前台运行。已有单根的用户跳过建库。已启用 [systemd 用户服务](deploy/systemd/README.md)时不要再启动第二个服务。
 
@@ -75,11 +77,11 @@ mcbtodo done "$draft" --ids | mcbtodo show --stdin
 | 让 Agent 起草，自己调整和采纳 | [MCP 接入](docs/mcp-daily.md) · [共享计划](docs/workspace-desk.md) |
 | 使用独立 Markdown 库的月历、大纲和筛选 | [原日历](docs/calendar.md) · [工作项视图](docs/workitems.md) |
 
-[查看 Markdown 工作台和部分采纳的存档截图](https://github.com/MCB-SMART-BOY/mcbtodo-desktop/blob/main/docs/gui-daily.md#和-agent-一起审阅计划)。Arch 用户从应用菜单打开 [mcbtodo 桌面工作台](https://github.com/MCB-SMART-BOY/mcbtodo-desktop/blob/main/docs/gui-daily.md)。独立桌面归档只含桌面端。组合包同时提供核心与桌面端。macOS 和 Windows 的前台验证范围见[平台矩阵](docs/architecture.md#平台验证范围)。
+[查看 Markdown 工作台和部分采纳的存档截图](https://github.com/MCB-SMART-BOY/mcbtodo-desktop/blob/main/docs/gui-daily.md#和-agent-一起审阅计划)。Arch 用户从应用菜单打开 [mcbtodo 桌面工作台](https://github.com/MCB-SMART-BOY/mcbtodo-desktop/blob/main/docs/gui-daily.md)。独立桌面归档只含桌面端。组合包同时提供核心与桌面端。macOS 和 Windows 的功能与验证范围见[平台矩阵](docs/architecture.md#平台验证范围)。
 
 ## 数据位置与设置
 
-默认库在 `~/.mcbtodo/vault/`。支持停写后备份单根，隔离校验并恢复到新目录。换机后重新签发会话与授权。已发布的 0.3.1 只有 Markdown 备份命令，该路径还使用 `~/.mcbtodo/state/`。请先按[对应格式的换机手册](docs/migration.md)保留原件。
+默认库在 `~/.mcbtodo/vault/`。Linux 支持停写后备份单根，隔离校验并恢复到新目录。Windows 核心不提供备份和恢复。工作区副本不能替代已验证的备份。换机后重新签发会话与授权。已发布的 0.3.1 只有 Markdown 备份命令，该路径还使用 `~/.mcbtodo/state/`。请先按[对应格式的换机手册](docs/migration.md)保留原件。
 
 - 单根用 `--timezone Asia/Shanghai` 等明确选择显示时区，`mcbtodo workspace head` 查看根和版本，正文修订由 `mcbtodo workspace resource put` 显式接纳。
 - 桌面按 `Ctrl+,` 打开[设置](https://github.com/MCB-SMART-BOY/mcbtodo-desktop/blob/main/docs/gui-daily.md#打开桌面设置)，用 `Ctrl+F` 查找模型、服务与[范围授权](docs/scope-shell.md#在桌面核对成员授权)。
@@ -91,13 +93,13 @@ mcbtodo done "$draft" --ids | mcbtodo show --stdin
 
 ## English quick start
 
-[Download 0.7.4](https://github.com/MCB-SMART-BOY/mcbtodo/releases/tag/v0.7.4) for x86_64 or AArch64. Check the matching `.sha256` file before extracting. This release updates the Meros graph dependencies. Workspaces from 0.7.0 through 0.7.3 need no data conversion. Install the [core and desktop packages](distro/README.md) separately. The [desktop project](https://github.com/MCB-SMART-BOY/mcbtodo-desktop) builds and releases the client independently against the published [Rust SDK](https://crates.io/crates/mcbtodo-client). For independently versioned Arch packages, check the [AUR recipes](distro/aur/README.md). A [Nix recipe](distro/nix/README.md) builds the Linux core from the tagged release archive. The macOS and Windows downloads provide an offline CLI and a sample Markdown workspace.
+Choose matching [core and desktop packages](distro/README.md#按平台安装) for Linux, macOS or Windows on x86_64 or ARM64. Check each archive against its `.sha256` file before extracting. Desktop 0.8.1 uses SDK 0.8.4 and requires core 0.7.5. Desktop 0.8.0 requires core 0.7.2. See the [version table](docs/release-0.7.5.md#版本配对). SQLite workspaces from 0.7.0 through 0.7.4 need no format conversion.
 
-Core 0.7.4 pairs with SDK 0.8.3. SDK 0.8.2 requires core 0.7.3. Desktop 0.8.0 and SDK 0.8.1 require core 0.7.2. Check this before replacing a running service.
+On macOS, place `mcbtodo` next to `mcbtodo-desktop.app`. On Windows, put `mcbtodo.exe` beside `mcbtodo-desktop.exe`. Launch Desktop and select an empty directory for a new SQLite workspace. All windows for that workspace in one Desktop process share a private connection to the core. Other processes cannot join. Linux services, external agents and in-app upgrade or restore are unavailable on both systems. The Windows core also lacks backup and restore commands.
 
-To install just the Linux core, run `cargo install --locked --version '=0.7.4' mcbtodo`. Run `mcbtodo tui` to review the proposed workspace location before creating it. Rust applications can use the [client SDK](crates/client/README.md).
+To install just the Linux core, run `cargo install --locked --version '=0.7.5' mcbtodo`. Run `mcbtodo tui` to review the proposed workspace location before creating it. Also see [Arch packages](distro/aur/README.md), the [Nix recipe](distro/nix/README.md) and the [client SDK](crates/client/README.md).
 
-Before upgrading, stop the previous service and back up the entire workspace. Update scripts to call `mcbtodo` and `mcbtodo-desktop`. Restart the service with `mcbtodo serve` or the updated systemd user unit. All clients and the service must speak IPC v3. After a new write, keep the new workspace and recover using the current version.
+Before upgrading, resolve pending writes and close all clients and services. Keep your full workspace and verify a backup where supported. Avoid writing to separate copies. On Linux, restart the service with `mcbtodo serve` or the updated systemd user unit. On macOS and Windows, relaunch Desktop. All clients and the service must speak IPC v3. After a new write, preserve the current workspace and use the current version for recovery.
 
 ## 开发
 
