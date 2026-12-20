@@ -192,7 +192,7 @@ pub(crate) fn stage_native(root: &Path, bin_dir: &Path, staging: &Path) -> Resul
             bin_dir.join("mcbtodo").display()
         );
     }
-    check_version(&core, "mcbtodo")?;
+    check_version(&core, "mcbtodo", env!("CARGO_PKG_VERSION"))?;
     ensure!(
         fs::read_dir(home.path())?.next().is_none(),
         "help wrote to the temporary HOME"
@@ -201,7 +201,7 @@ pub(crate) fn stage_native(root: &Path, bin_dir: &Path, staging: &Path) -> Resul
 }
 
 #[cfg(target_os = "linux")]
-pub(crate) fn check_version(path: &Path, name: &str) -> Result<()> {
+pub(crate) fn check_version(path: &Path, name: &str, version: &str) -> Result<()> {
     let home = tempfile::tempdir()?;
     let output = Command::new(path.canonicalize()?)
         .arg("--version")
@@ -209,7 +209,7 @@ pub(crate) fn check_version(path: &Path, name: &str) -> Result<()> {
         .env("HOME", home.path())
         .current_dir(home.path())
         .output()?;
-    let expected = format!("{name} {}", env!("CARGO_PKG_VERSION"));
+    let expected = format!("{name} {version}");
     ensure!(
         output.status.success() && output.stdout.trim_ascii() == expected.as_bytes(),
         "{} expected {expected}, got {}",

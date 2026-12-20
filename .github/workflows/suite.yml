@@ -4,7 +4,7 @@ on:
   workflow_dispatch:
     inputs:
       core_tag:
-        description: Released core tag matching the packaging workspace
+        description: Released core tag with full Linux provenance
         required: true
         type: string
       desktop_tag:
