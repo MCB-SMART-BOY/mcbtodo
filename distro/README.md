@@ -32,7 +32,7 @@ mcb help today
 cargo install --locked mcbtodo@0.6.0 mcbtodo-daemon@0.6.0 mcbtodo-worker@0.6.0
 ```
 
-三个包提供四个程序。`mcb` 和 `mcbtodo` 共用 CLI，Daemon 在同目录查找 Worker。GUI 使用[独立工作区](../docs/gui-daily.md)，从完整标签源码构建。v0.3.0 的 Linux 二进制、AUR 和 crates.io 包不含桌面程序。从 0.3.1 起，AUR 使用带 GUI 的源码归档构建桌面入口。0.6.0 起，GitHub 另提供含五个程序的 Linux 桌面归档、DEB 和 RPM。
+三个包提供四个程序。`mcb` 和 `mcbtodo` 共用 CLI，Daemon 在同目录查找 Worker。GUI 使用[独立工作区](../docs/gui-daily.md)，从完整标签源码构建。需要桌面时可安装 AUR 包，或下载 GitHub 上含五个程序的 Linux 桌面归档、DEB 或 RPM。
 
 ## Release source
 
@@ -54,6 +54,14 @@ cargo xtask publish-plan
 历史标签和摘要只对应同版本资产。0.2.0 和 0.2.2 是候选标签。
 
 ## Release status
+
+### v0.6.0
+
+[下载和升级说明](../docs/release-0.6.md)列出平台、备份范围和模型连接的变化。[发行源码](https://github.com/MCB-SMART-BOY/mcbtodo/releases/download/v0.6.0/mcbtodo-0.6.0-source.tar.gz)来自 [`e171c42`](https://github.com/MCB-SMART-BOY/mcbtodo/commit/e171c42f5909d81f232d94d6e2127bf6dbf4e484)，SHA-256 为 `9a50aab724bd864e3a9a4a55d3fd16ef04775f00ec0cd4c595c001ec10778150`。可下载[完整校验表](https://github.com/MCB-SMART-BOY/mcbtodo/releases/download/v0.6.0/SHA256SUMS)核对 13 个发行文件。
+
+[标签构建](https://github.com/MCB-SMART-BOY/mcbtodo/actions/runs/50625054239)和[同一提交的 CI](https://github.com/MCB-SMART-BOY/mcbtodo/actions/runs/50625054110)通过。Linux 两种架构均逐项比对桌面归档、DEB 和 RPM 内的五个程序、菜单、服务与许可文件。macOS 和 Windows 分别在 Intel/AMD 和 ARM64 环境验证离线终端。Arch 的安装与升级见 [AUR 验证记录](aur/README.md#v060)。
+
+17 个公开包的 crates.io 索引摘要和归档内的提交号均已核对。从 crates.io 安装三个程序包后，使用四个程序验证日常工作、跨日、重启、重试、撤销、备份恢复、TUI、MCP、Scope 授权与撤权。
 
 ### v0.5.0
 

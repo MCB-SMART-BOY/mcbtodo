@@ -10,6 +10,8 @@
 
 使用 [nixpkgs 1e69be9](https://github.com/NixOS/nixpkgs/tree/1e69be93f90631933f1b6cb823bc985c152d2575) 的 Rust 1.100.0 和 SQLite 3.54.1 验证 0.5.0。AArch64 Linux 上两个本地入口使用同一构建结果，已验证日常工作、Scope 授权、跨日恢复、MCP 和 TUI。已用 `systemd-analyze --user verify` 检查修正后的单元，按其中的 `ExecStart` 运行守护进程，核对完成工作后下游解锁，重启后状态保留且提交没有重复。x86_64 Linux 只验证了求值和实例化。当前配方不含桌面程序，也未提交到 NUR 或 nixpkgs 上游。
 
+0.6.0 使用同一份 nixpkgs 在 `aarch64-linux` 和 `x86_64-linux` 上完成求值与构建计划实例化，均生成 `mcbtodo-0.6.0.drv`。本次未执行 Nix 构建或向上游提交。
+
 ## Local Evaluation
 
 检查包名、主程序和平台。
