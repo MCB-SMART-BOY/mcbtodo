@@ -69,9 +69,14 @@ pub(crate) fn sdk(root: &Path, bin: &Path) -> Result<()> {
     deps["mcbtodo-client"]["path"] =
         toml::Value::String(path.to_str().context("client path")?.into());
     fs::write(outside.join("Cargo.toml"), toml::to_string(&manifest)?)?;
+    exercise(root, bin, &outside)
+}
+
+pub(crate) fn exercise(root: &Path, bin: &Path, outside: &Path) -> Result<()> {
+    let scratch = private_dir(&std::env::temp_dir())?;
     let artifacts = target(root)?.join("sdk-consumer");
     let run_cargo = || {
-        let mut cmd = cargo(&outside);
+        let mut cmd = cargo(outside);
         cmd.env("CARGO_TARGET_DIR", &artifacts)
             .env_remove("MCB_SESSION");
         cmd

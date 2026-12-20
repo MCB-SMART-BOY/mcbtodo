@@ -1,6 +1,6 @@
 //! A single native desktop payload for the AUR binary recipe, Debian and RPM.
 use crate::engineering::{PROGRAMS, run};
-use crate::package::{check_payload, stage_native, write_checksum};
+use crate::package::{check_payload, check_version, stage_native, write_checksum};
 use anyhow::{Context, Result, ensure};
 use std::{
     env::consts::ARCH,
@@ -14,6 +14,7 @@ const VERSION: &str = env!("CARGO_PKG_VERSION");
 const URL: &str = env!("CARGO_PKG_REPOSITORY");
 const GUI: &str = "mcbtodo-gui";
 const ENTRY: &str = "usr/share/applications/mcbtodo.desktop";
+pub(crate) const VERSION_FILE: &str = "share/doc/mcbtodo/version";
 const SUMMARY: &str = "Local-first work planner with desktop and terminal clients";
 
 fn stdout(cmd: &mut Command) -> Result<String> {
@@ -42,17 +43,15 @@ fn stage_desktop(root: &Path, bin: &Path, tree: &Path) -> Result<()> {
     run(Command::new("desktop-file-validate").arg(tree.join(ENTRY)))?;
     let gui = tree.join("usr/bin").join(GUI);
     fs::copy(bin.join(GUI), &gui)?;
-    fs::set_permissions(gui, fs::Permissions::from_mode(0o755))?;
+    fs::set_permissions(&gui, fs::Permissions::from_mode(0o755))?;
     check_payload(&tree.join("usr"), ARCH, true)?;
-    for program in PROGRAMS.into_iter().chain([GUI]) {
-        let file = tree.join("usr/bin").join(program);
-        let version = stdout(Command::new(&file).arg("--version"))?;
-        ensure!(
-            version.split_whitespace().last() == Some(VERSION),
-            "{} reports {version}, expected {VERSION}",
-            file.display()
-        );
-    }
+    check_version(&gui, "mcbtodo-desktop")?;
+    // Desktop archive names do not include a version. AUR pinning must be able
+    // to identify another architecture's release without running its binaries.
+    let stamp = tree.join("usr").join(VERSION_FILE);
+    fs::create_dir_all(stamp.parent().unwrap())?;
+    fs::write(&stamp, format!("{VERSION}\n"))?;
+    fs::set_permissions(stamp, fs::Permissions::from_mode(0o644))?;
     Ok(())
 }
 
@@ -94,6 +93,10 @@ fn deb(tree: &Path, archive: &Path, scratch: &Path, arch: &str) -> Result<PathBu
     let requires = deps
         .strip_prefix("shlibs:Depends=")
         .context("missing Debian dependencies")?;
+    ensure!(
+        requires.split(", ").any(|d| d.starts_with("libc6 (>= ")),
+        "no glibc version requirement in Debian package"
+    );
     let doc = package.join("usr/share/doc/mcbtodo");
     fs::create_dir_all(&doc)?;
     fs::copy(
@@ -124,6 +127,15 @@ Description: {SUMMARY}
         .args(["--root-owner-group", "-Zzstd", "-z8", "--build"])
         .arg(&package)
         .arg(&file))?;
+    let metadata = stdout(Command::new("dpkg-deb").arg("--field").arg(&file).args([
+        "Package",
+        "Version",
+        "Architecture",
+    ]))?;
+    ensure!(
+        metadata == format!("Package: mcbtodo\nVersion: {VERSION}-1\nArchitecture: {arch}"),
+        "unexpected Debian package metadata: {metadata}"
+    );
     let extracted = scratch.join("deb-check");
     run(Command::new("dpkg-deb")
         .arg("-x")
@@ -168,6 +180,7 @@ tar -xzf "%{{SOURCE0}}" -C "%{{buildroot}}" --strip-components=1
 /usr/bin/mcbtodo-gui
 /usr/lib/systemd/user/mcbtodo-daemon.service
 /{ENTRY}
+/usr/{VERSION_FILE}
 %license /usr/share/licenses/mcbtodo
 "#
         ),
@@ -183,6 +196,15 @@ tar -xzf "%{{SOURCE0}}" -C "%{{buildroot}}" --strip-components=1
         .join("RPMS")
         .join(ARCH)
         .join(format!("mcbtodo-{VERSION}-1.{ARCH}.rpm"));
+    let metadata = stdout(
+        Command::new("rpm")
+            .args(["-qp", "--qf", "%{NAME} %{VERSION}-%{RELEASE} %{ARCH}"])
+            .arg(&file),
+    )?;
+    ensure!(
+        metadata == format!("mcbtodo {VERSION}-1 {ARCH}"),
+        "unexpected RPM metadata: {metadata}"
+    );
     let deps = stdout(Command::new("rpm").arg("-qpR").arg(&file))?;
     ensure!(
         deps.contains("libc.so.6(GLIBC_"),

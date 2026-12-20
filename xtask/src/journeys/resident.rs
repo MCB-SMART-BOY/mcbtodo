@@ -116,6 +116,21 @@ pub(crate) fn resident(bin: &Path) -> Result<()> {
     Ok(())
 }
 
+/// Return the prerequisite and its blocked successor.
+pub(crate) fn seed_resident(ws: &Workspace, items: usize) -> Result<(String, String)> {
+    use serde_json::json;
+    let root: Value = serde_json::from_str(&ws.cli(&["workspace", "init", "Check"])?)?;
+    let id = |n| format!("60000000-0000-4000-9000-{n:012}");
+    let mut actions: Vec<_> = (0..items).map(|n| {
+        let deps = if n == 1 { vec![id(0)] } else { vec![] };
+        json!({"op":"add","home":root["root"],"id":id(n),"title":format!("work-{n:04}"),"requires":deps})
+    }).collect();
+    actions.push(json!({"op":"due","id":id(1),"due":"2026-12-19"}));
+    let seed = json!({"request_id":id(items),"base":root,"actions":actions});
+    ws.input(&["workspace", "apply"], Some(&seed.to_string()))?;
+    Ok((id(0), id(1)))
+}
+
 // Keep process startup, request preparation, IPC and stdout in this clock.
 // Data generation and owner startup are outside it. Every CLI invocation is
 // a fresh process, including the warm reads. Compare the same answers.
@@ -128,15 +143,7 @@ pub(crate) fn resident_cli(bin: &Path, samples: usize) -> Result<()> {
             let items = if case < 2 { 3 } else { 3073 };
             let scratch = private_dir(&std::env::temp_dir())?;
             let ws = Workspace::new(bin, scratch.path())?;
-            let root: Value = serde_json::from_str(&ws.cli(&["workspace", "init", "Check"])?)?;
-            let id = |n| format!("60000000-0000-4000-9000-{n:012}");
-            let mut actions: Vec<_> = (0..items).map(|n| {
-                let deps = if n == 1 { vec![id(0)] } else { vec![] };
-                json!({"op":"add","home":root["root"],"id":id(n),"title":format!("work-{n:04}"),"requires":deps})
-            }).collect();
-            actions.push(json!({"op":"due","id":id(1),"due":"2026-12-19"}));
-            let seed = json!({"request_id":id(items),"base":root,"actions":actions});
-            ws.input(&["workspace", "apply"], Some(&seed.to_string()))?;
+            let (prerequisite, successor) = seed_resident(&ws, items)?;
             let _owner = live.then(|| ws.start()).transpose()?;
             let measure = |args: &[&str]| -> Result<(Value, u128)> {
                 let start = Instant::now();
@@ -151,18 +158,18 @@ pub(crate) fn resident_cli(bin: &Path, samples: usize) -> Result<()> {
                 hot == prior && hot["rows"][0]["ready"] == false,
                 "expected blocked work"
             );
-            let (receipt, done_ns) = measure(&["done", &id(0), "--json"])?;
+            let (receipt, done_ns) = measure(&["done", &prerequisite, "--json"])?;
             let (today, today_ns) = measure(&query)?;
             let (next, next_ns) = measure(&["next", "--limit", "1", "--json"])?;
             let (status, _) = measure(&["workspace", "status"])?;
             ensure!(
-                receipt["unlocked"] == json!([id(1)])
+                receipt["unlocked"] == json!([successor])
                     && receipt["cursor"]["seq"] == 2
                     && today["cursor"] == receipt["cursor"]
                     && next["cursor"] == today["cursor"]
                     && list(&today["rows"])?.len() == 1
                     && today["rows"][0]["ready"] == true
-                    && today["rows"][0]["item"]["id"] == id(1)
+                    && today["rows"][0]["item"]["id"] == successor
                     // Next is current-day, Today has a fixed civil date.
                     && list(&next["rows"])?.len() == 1
                     && next["rows"][0]["ready"] == true

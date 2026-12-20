@@ -55,7 +55,7 @@ cargo xtask smoke daily
 | --- | --- |
 | 工作流、Worker、审批与恢复 | `cargo xtask smoke --sandbox`，在 Linux 环境准备 Bubblewrap 和 Nushell |
 | systemd、计时或服务恢复 | [`cargo xtask smoke-systemd`](deploy/systemd/README.md)，需要可访问的用户管理器 |
-| 交付归档 | `cargo xtask package` 和 [发布工作流](.agents/workflows/release.md)，核实目标架构及归档中的命令 |
+| 交付归档 | `cargo xtask release-check --sandbox`、`cargo xtask client-dist`、`cargo xtask upgrade-rehearsal`，见[切换指南](docs/release-0.7.md)与[发布工作流](.agents/workflows/release.md)，核实目标架构及归档中的命令 |
 | 文档和示例 | [文档维护流程](.agents/workflows/documentation.md)，检查页面、标题链接和实际命令 |
 | Vault 设计、写入与换机 | [语义评审](.agents/workflows/vault-design.md)、[事务与恢复](.agents/workflows/storage.md)、[跨库操作](.agents/workflows/sync.md) |
 | 开发助手与路由 | `cargo xtask agent validate` 和 `cargo test --locked -p mcbtodo-xtask --test agents`，检查实际加载范围 |

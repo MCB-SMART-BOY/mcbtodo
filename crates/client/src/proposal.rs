@@ -1,4 +1,4 @@
-//! Client compatibility surface and private file adapter for proposals.
+//! Typed proposal operations and private file storage.
 
 use std::{
     fs::{self, File, OpenOptions},

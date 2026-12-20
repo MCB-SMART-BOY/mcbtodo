@@ -1,5 +1,7 @@
 //! Public application workloads are stable-Rust bench targets. Vault hooks stay
 //! private: select one exact instrumented lib test and require a nonempty run.
+mod p5;
+
 use crate::engineering::{binaries, cargo, report, run};
 use anyhow::{Result, ensure};
 use clap::Subcommand;
@@ -10,6 +12,20 @@ use std::{
 
 #[derive(Subcommand, Debug)]
 pub(crate) enum Case {
+    /// Compare trusted Linux builds (readelf, fincore, Bubblewrap). Emit raw JSONL.
+    ReleaseComparison {
+        /// Directory containing the four historical executables.
+        #[arg(long)]
+        legacy: PathBuf,
+        /// Directory containing the unified mcbtodo executable.
+        #[arg(long)]
+        current: PathBuf,
+        /// Existing disk-backed directory for disposable cold-start copies.
+        #[arg(long, default_value = "target")]
+        cold_dir: PathBuf,
+        #[arg(long, default_value_t = 20)]
+        samples: usize,
+    },
     /// Measure capture, projection and delivery for Today and Calendar per change.
     WorkspaceStages,
     /// Compare the same live MCP read and edit as owner, grantee and delegate, then revoke.
@@ -187,6 +203,14 @@ pub(crate) fn measure(root: &Path, case: Case) -> Result<()> {
         std::env::consts::ARCH
     );
     let name = match case {
+        Case::ReleaseComparison {
+            legacy,
+            current,
+            cold_dir,
+            samples,
+        } => {
+            return p5::run(&legacy, &current, &cold_dir, samples);
+        }
         Case::Workspace {
             bin_dir,
             units,

@@ -5,9 +5,8 @@ The default build connects to an explicit endpoint. It never starts the service,
 creates a workspace, opens SQLite, launches an agent or retries a write.
 Run calls on a background thread in an interactive application.
 
-Use a matching build of the service (workspace IPC v3). This source tree still
-has the 0.6.0 package version. The previously published 0.6.0 release uses
-IPC v2 and does not provide this API.
+Use mcbtodo-client 0.7.0 with the matching 0.7.0 service (workspace IPC v3).
+The 0.6.0 release uses IPC v2 and does not provide this API.
 
 ## Connect and read
 
@@ -71,13 +70,13 @@ A grant ID or plan ID cannot be used as a daily request ID.
   `Desk::execute_recorded` for an archived turn, and the text entry points for
   actual user input. The host supplies any permitted offline owner to
   `workspace::Workspace::cli`. MCP uses `workspace::ToolSession` and cannot
-  fall back to local execution. The compatibility snapshot and change page
+  fall back to local execution. The workspace snapshot and change page
   leave session verifier strings empty.
 * `native-agent` enables optional interactive model adapters.
 * `markdown` adds the Markdown service client, workflow runtime and calendar
   formatting. Create asynchronous calendar requests with `view_request` and
-  use `fetch_view_update` or its cancellable variant. Older generic transport
-  functions are deprecated and retained for source compatibility.
+  use `fetch_view_update` or its cancellable variant. Use typed operations and the workflow
+  runtime. The SDK accepts only the current IPC version.
 * `markdown-local` adds local Markdown operations, proposals and saved views,
   including application and storage dependencies. It is intended for the core.
 

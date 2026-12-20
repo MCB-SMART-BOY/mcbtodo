@@ -115,6 +115,8 @@ fn exercise(dir: &Path) -> Result<()> {
     );
     let example = ["--vault", "example", "--timezone", "Asia/Shanghai"];
     invoke(&[&example[..], &["validate"]].concat())?;
+    let outline = invoke(&[&example[..], &["outline"]].concat())?;
+    ensure!(!outline.trim_ascii().is_empty(), "empty example outline");
     let calendar = invoke(
         &[
             &example[..],
@@ -128,6 +130,12 @@ fn exercise(dir: &Path) -> Result<()> {
             .iter()
             .any(|e| e["kind"] == "time_block" && e["busy"] == true),
         "calendar missed the scheduled example"
+    );
+    let doctor = invoke(&[&example[..], &["doctor", "--json"]].concat())?;
+    let report: serde_json::Value = serde_json::from_slice(&doctor)?;
+    ensure!(
+        report["ok"] == true && report["timezone"] == "Asia/Shanghai",
+        "unexpected doctor report for the portable example"
     );
     Ok(())
 }

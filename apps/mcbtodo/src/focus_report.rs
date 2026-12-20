@@ -137,7 +137,7 @@ pub(crate) fn run(
         timezone,
         dates,
         args.project,
-        |date, zone| crate::daemon_client::legacy::focus_report(paths, date, zone),
+        |date, zone| crate::daemon_client::markdown::focus_report(paths, date, zone),
     )?;
 
     let mut output = io::stdout().lock();

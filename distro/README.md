@@ -6,6 +6,29 @@
 
 Linux 终端归档和 Nix 配方另提供相对符号链接 `mcb → mcbtodo`。桌面归档、DEB 与 RPM 还包含独立的 `mcbtodo-gui`。系统包的服务启动命令为 `/usr/bin/mcbtodo serve`，Nix 使用该次构建的 store 路径。macOS 和 Windows 的离线包分别只提供 `mcbtodo` 和 `mcbtodo.exe`，不含 Linux 后台服务。
 
+### 0.7.0 候选包
+
+在 Linux 本机为同一版本构建核心和桌面程序，将两者放入同一个受信任的目录。下例把产物写入 `dist`。
+
+```sh
+cargo build --locked --release --target-dir target -p mcbtodo --bin mcbtodo
+cargo build --locked --release --manifest-path desktop/Cargo.toml --target-dir "$PWD/target" --bin mcbtodo-gui
+cargo xtask client-dist --bin-dir target/release --out-dir dist
+cargo xtask linux-dist --bin-dir target/release --out-dir dist
+(cd dist && sha256sum -c ./*.sha256)
+```
+
+| 需求 | 发行文件与使用方式 |
+| --- | --- |
+| 开发自有客户端 | `mcbtodo-client-<版本>.tar.gz` 提供 Rust SDK 源码，按[客户端说明](../crates/client/README.md)接入服务。 |
+| 独立构建桌面端 | 解压 `mcbtodo-gui-<版本>-source.tar.gz`，在新目录按[桌面说明](../desktop/README.md)构建。 |
+| 单独安装桌面端 | `mcbtodo-gui-linux-<架构>.tar.gz` 可连接兼容的运行中服务。首次建库或自行启动服务时另备核心程序。 |
+| 一次安装桌面和核心 | `mcbtodo-desktop-linux-<架构>.tar.gz`、DEB、RPM 与 Arch 包带有桌面入口、系统用户单元和两份可执行文件。 |
+
+用 `compatibility-linux-<架构>.json` 核对组件版本、协议版本与摘要。系统包在 `/usr/share/doc/mcbtodo/version` 记录整套版本。不同宿主构建的 glibc 下限可能不同。用 `dpkg-deb -f 文件.deb Depends` 或 `rpm -qpR 文件.rpm` 核对实际依赖，交给目标系统的包管理器解析。需要支持旧发行版时在相应的基线系统重新构建。
+
+从 0.6.0 升级前，退出旧桌面和旧服务，备份工作区，保留旧包、摘要和用户自定义单元。升级后核对 `mcb` 指向 `mcbtodo`，旧的 `mcbtodo-daemon`、`mcbtodo-worker` 已退出并从旧安装目录移除。确认生效单元调用新核心。仅在没有新增写入时成套恢复切换前的快照和程序。已有新提交时禁止降级，保留数据并用当前版本恢复。手动解压时为每个版本使用空目录。
+
 ## 已发布的 0.6.0
 
 以下下载、Cargo 安装、AUR 配方和校验值对应已发布的多程序版本。开发树的新布局要等下一次发行生成独立归档和摘要。请勿用旧摘要验证自行编译的文件，或将两套程序解压到同一目录。

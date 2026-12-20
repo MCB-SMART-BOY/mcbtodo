@@ -114,12 +114,17 @@ jobs:
         run: |
           sudo apt-get install --yes dpkg-dev rpm rpm2cpio cpio binutils desktop-file-utils \
             libxkbcommon-dev libxkbcommon-x11-dev libfontconfig1-dev libwayland-dev \
-            libxcb1-dev libvulkan-dev libx11-dev
+            libxcb1-dev libvulkan-dev libx11-dev \
+            xvfb x11-xserver-utils x11-xkb-utils xdotool xclip imagemagick \
+            fonts-noto-core fonts-noto-cjk libgl1-mesa-dri mesa-vulkan-drivers
       - name: Build and exercise the terminal suite
         run: cargo xtask release-check --sandbox --out-dir "$RUNNER_TEMP/dist"
-      - name: Build the matching native desktop and verify all three formats
+      - name: Build independent clients and verify Linux archives
         run: |
-          cargo build --locked --manifest-path desktop/Cargo.toml --release --bin mcbtodo-gui --target-dir "$PWD/target"
+          cargo xtask desktop-checkout "$RUNNER_TEMP/mcbtodo-gui"
+          cargo build --locked --manifest-path "$RUNNER_TEMP/mcbtodo-gui/Cargo.toml" --release --bin mcbtodo-gui --target-dir "$PWD/target"
+          cargo xtask client-dist --bin-dir target/release --out-dir "$RUNNER_TEMP/dist"
+          cargo xtask smoke gui --bin-dir target/release --gui-binary target/release/mcbtodo-gui
           cargo xtask linux-dist --bin-dir target/release --out-dir "$RUNNER_TEMP/dist"
           cd "$RUNNER_TEMP/dist"
           sha256sum -c ./*.sha256

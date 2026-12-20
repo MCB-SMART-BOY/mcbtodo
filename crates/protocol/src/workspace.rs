@@ -153,7 +153,7 @@ pub fn request_if_running_as(
     command: &Command,
 ) -> Result<Option<Reply>, ProtocolError> {
     exchange(socket, root, None, access, command, Duration::from_secs(60))
-        .map_err(|e| e.legacy(command))
+        .map_err(|e| e.into_protocol_error(command))
 }
 
 /// Pin an interactive session across reconnects. Sequence changes are allowed,
@@ -173,7 +173,7 @@ pub fn request_as(
         &command,
         Duration::from_secs(60),
     )
-    .map_err(|e| e.legacy(&command))
+    .map_err(|e| e.into_protocol_error(&command))
 }
 
 /// Make one bounded exchange. No listener is a transport error. In particular,

@@ -194,6 +194,15 @@ fn bundle(client: &Path, output: &Path) -> Result<String> {
 }
 
 fn relocate(text: &str, version: &str, bundled: bool) -> Result<String> {
+    relocate_client(text, version, bundled, "../crates/client")
+}
+
+pub(super) fn relocate_client(
+    text: &str,
+    version: &str,
+    bundled: bool,
+    expected_path: &str,
+) -> Result<String> {
     #[derive(Deserialize)]
     struct Manifest {
         dependencies: Dependencies,
@@ -207,8 +216,8 @@ fn relocate(text: &str, version: &str, bundled: bool) -> Result<String> {
     let span = manifest.dependencies.client.span();
     let mut client = manifest.dependencies.client.into_inner();
     ensure!(
-        client.remove("path") == Some("../crates/client".into()),
-        "unexpected desktop client dependency"
+        client.remove("path") == Some(expected_path.into()),
+        "unexpected client dependency"
     );
     client.insert("version".into(), format!("={version}").into());
     let mut exported = text.to_owned();

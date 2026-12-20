@@ -12,10 +12,10 @@
 | 草案、逐行调整、审阅、决定、撤回 | CLI、MCP、Shell、TUI、GUI、Agent 起草 | [Workspace::plan](../crates/client/src/workspace/plans.rs)，DeskAction 的 Review、Toggle、Set、Confirm 等，[批量排期](../crates/client/src/desk/batch.rs) | 核对计划 ID 和返回状态。依据审阅当时的证明提交。模型建议只能按权限起草 |
 | 资源版本、范围目录、关系和手账 | CLI、工作台及原有只读调用方 | Workspace 的 resource 和 read，[Desk 的环境与管理编辑](../crates/client/src/desk/environment.rs)、[手账](../crates/client/src/desk/journal.rs) | 保留编辑时游标，受限票据只读取可见范围中允许的笔记版本 |
 | 用户、会话、授权、撤权、审计 | CLI、Shell、GUI 及工作台身份查询 | [Workspace 的管理操作](../crates/client/src/workspace/access.rs)、[授权快照与确认](../crates/client/src/grants.rs) | GUI 用观察到的授权集合和原游标确认。私有票据文件不可覆盖，设备选项不能增加权限 |
-| 全局历史、当前快照、变化通知 | CLI、获准的 MCP 工具、外部 SDK 使用者 | Workspace 的 show 和 changes，[Session::changes](../crates/client/src/changes.rs) | 分页必须连续，消费后才推进游标。默认 SDK 只返回失效信息，兼容 JSON 中的会话 verifier 固定为空串 |
+| 全局历史、当前快照、变化通知 | CLI、获准的 MCP 工具、外部 SDK 使用者 | Workspace 的 show 和 changes，[Session::changes](../crates/client/src/changes.rs) | 分页必须连续，消费后才推进游标。默认 SDK 只返回失效信息，工作区 JSON 中的会话 verifier 固定为空串 |
 | 本机模型、工具审批、取消、恢复、聊天记录 | Shell、TUI、GUI | [AgentSelection 与 DeskAction::Ask](../crates/client/src/desk/operations.rs)、[审批](../crates/client/src/desk/agent/control.rs)、[会话](../crates/client/src/desk/conversations.rs) | 明确决定是否附带工作。审批绑定本轮对话和身份，批准后重新核对设备策略、游标和授权。取消后隐藏旧流式内容 |
 | 外观、侧栏、分层偏好、快捷键、Agent 策略 | GUI、TUI 和终端启动 | [Preference](../crates/client/src/preferences.rs)、[terminal](../crates/client/src/preferences/terminal.rs) | 窗口维护展示状态。保存时核对已读版本，避免覆盖另一个编辑者。用户偏好以根和用户为键，更窄的层级还区分世代 |
-| Markdown 日历、完成、提醒、专注、工作流 | CLI、MCP、TUI、GUI 各自原有的子集 | [daemon_client](../crates/client/src/daemon_client.rs)、[legacy](../crates/client/src/daemon_client/legacy.rs)、[runtime](../crates/client/src/daemon_client/runtime.rs) | 保留原服务的资源限制、分页与回执。异步视图使用 ViewRequest 并按缓存基线应用 |
+| Markdown 日历、完成、提醒、专注、工作流 | CLI、MCP、TUI、GUI 各自原有的子集 | [daemon_client](../crates/client/src/daemon_client.rs)、[markdown](../crates/client/src/daemon_client/markdown.rs)、[runtime](../crates/client/src/daemon_client/runtime.rs) | 保留原服务的资源限制、分页与回执。异步视图使用 ViewRequest 并按缓存基线应用 |
 | 本地 Markdown 查询与写入 | CLI、TUI、获准的 MCP 只读工具 | [LocalMarkdown](../crates/client/src/markdown_local.rs)、proposal、saved_views | 单独启用 markdown-local，沿用应用层的修订检查、发布结果和旧文件格式。GUI 不启用 |
 
 ## 各端还负责什么
@@ -24,7 +24,7 @@
 - MCP 继续处理 JSON-RPC、工具目录、可见性、参数上限和结果大小。单根工具会话先核对读权限，始终使用原服务身份。工具不能通过参数扩大启动时给定的权限。
 - Shell 处理行输入、终端和管道交互。TUI 和 GUI 管理焦点、表单、窗口和异步任务。控件调用 Desk::execute，需写入会话历史时调用 Desk::execute_recorded。命令输入框使用 send、send_line 或 send_ephemeral。显示标签不用于重新解析控件动作。
 - native-agent 处理可选的模型进程和专用消息格式。工具授权只使用一次。等待回复的窗口要先结束或取消该轮，再切换范围和聊天。另开的独立窗口可继续操作。
-- 原 Markdown 服务的 exchange、workflow、fetch_views 和 fetch_views_cancellable 保留为已弃用的兼容入口。内部生产调用已改用具名操作或 view_request 配合 fetch_view_update。删除旧签名需要等允许破坏性变更的 SDK 版本。
+- 0.7.0 删除了通用 exchange、workflow、fetch_views 和 fetch_views_cancellable。Markdown 使用 daemon_client::markdown 和 runtime 的具名操作，视图通过 view_request 和 fetch_view_update 读取。
 
 ## 如何复核
 

@@ -225,8 +225,9 @@ fn request_timeout_after_the_frame_is_written_preserves_uncertainty() {
 #[test]
 fn missing_admin_or_preview_replies_do_not_misreport_reads_as_writes() {
     use mcbtodo_domain::workspace::access::Admin;
-    let attempt =
-        |cmd: &Command| ExchangeError::Unknown(ProtocolError::Workspace("lost".into())).legacy(cmd);
+    let attempt = |cmd: &Command| {
+        ExchangeError::Unknown(ProtocolError::Workspace("lost".into())).into_protocol_error(cmd)
+    };
     assert!(matches!(
         attempt(&Command::Admin(Admin::ScopeAccess)),
         ProtocolError::Workspace(_)

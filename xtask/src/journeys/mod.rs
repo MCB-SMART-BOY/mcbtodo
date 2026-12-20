@@ -2,12 +2,12 @@
 //! Output expectations are independent of the application and its serializers.
 mod batch;
 mod daily;
-mod gui;
+pub(crate) mod gui;
 mod mcp;
 pub(crate) mod native;
 mod plan;
 mod resident;
-mod sdk;
+pub(crate) mod sdk;
 mod session;
 pub(crate) mod shell;
 mod tui;
@@ -16,7 +16,7 @@ pub(crate) use batch::done_batch;
 pub(crate) use daily::daily;
 pub(crate) use gui::{connect, gui};
 pub(crate) use mcp::{mcp, mcp_board};
-pub(crate) use resident::{resident, resident_cli};
+pub(crate) use resident::{resident, resident_cli, seed_resident};
 pub(crate) use sdk::sdk;
 pub(crate) use tui::{first_tui, tui};
 
@@ -37,13 +37,13 @@ use serde_json::Value;
 use crate::smoke::Daemon;
 
 #[derive(Clone)]
-struct Workspace {
+pub(crate) struct Workspace {
     bin: PathBuf,
-    paths: WorkspacePaths,
+    pub(crate) paths: WorkspacePaths,
     session: Option<PathBuf>,
 }
 
-fn private_dir(parent: &Path) -> Result<tempfile::TempDir> {
+pub(crate) fn private_dir(parent: &Path) -> Result<tempfile::TempDir> {
     Ok(tempfile::Builder::new()
         .prefix(".mcb-")
         .permissions(fs::Permissions::from_mode(0o700))
@@ -51,7 +51,7 @@ fn private_dir(parent: &Path) -> Result<tempfile::TempDir> {
 }
 
 impl Workspace {
-    fn new(bin: &Path, home: &Path) -> Result<Self> {
+    pub(crate) fn new(bin: &Path, home: &Path) -> Result<Self> {
         fs::create_dir_all(home)?;
         Ok(Self {
             bin: bin.canonicalize()?,
@@ -67,7 +67,7 @@ impl Workspace {
         }
     }
 
-    fn command(&self, program: &str) -> Command {
+    pub(crate) fn command(&self, program: &str) -> Command {
         let home = self.paths.home_dir();
         let mut command = Command::new(self.bin.join(program));
         command
@@ -86,7 +86,7 @@ impl Workspace {
         command
     }
 
-    fn cli(&self, args: &[&str]) -> Result<String> {
+    pub(crate) fn cli(&self, args: &[&str]) -> Result<String> {
         self.input(args, None)
     }
 
@@ -137,16 +137,15 @@ impl Workspace {
     }
 
     fn start(&self) -> Result<Daemon> {
-        let mut service = Daemon(
-            self.command("mcbtodo")
-                .arg("serve")
-                .stdout(Stdio::null())
-                .spawn()?,
-        );
+        self.start_service(self.command("mcbtodo").arg("serve"))
+    }
+
+    fn start_service(&self, command: &mut Command) -> Result<Daemon> {
+        let mut service = Daemon(command.stdout(Stdio::null()).spawn()?);
         let deadline = Instant::now() + Duration::from_secs(15);
         loop {
             if let Some(status) = service.0.try_wait()? {
-                bail!("mcbtodo serve exited during startup ({status})");
+                bail!("{command:?} exited during startup ({status})");
             }
             // A listening socket is insufficient for a daemon built without daily queries.
             if self.paths.socket_path().exists() {

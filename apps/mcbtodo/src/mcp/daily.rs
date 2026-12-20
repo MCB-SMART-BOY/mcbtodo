@@ -451,8 +451,13 @@ impl Tool {
                 "Repeat the date for pagination"
             );
             let offset = offset.unwrap_or_default();
-            let page =
-                daemon_client::legacy::daily(&paths.socket_path(), query, limit, offset, version)?;
+            let page = daemon_client::markdown::daily(
+                &paths.socket_path(),
+                query,
+                limit,
+                offset,
+                version,
+            )?;
             return Ok(json!(page));
         }
 

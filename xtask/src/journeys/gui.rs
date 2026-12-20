@@ -13,6 +13,7 @@ use crate::smoke::poll;
 use std::io::{BufRead, BufReader};
 
 struct Window<'a> {
+    first_paint: Duration,
     ws: &'a Workspace,
     display: String,
     window: String,
@@ -101,6 +102,7 @@ impl<'a> Window<'a> {
         if let Some(dir) = core_dir {
             command.env("MCB_RUNTIME_DIR", dir);
         }
+        let start = Instant::now();
         let mut client = Daemon(
             command
                 .env("DISPLAY", &display)
@@ -123,7 +125,8 @@ impl<'a> Window<'a> {
             }
             Ok(false)
         })?;
-        let gui = Self {
+        let mut gui = Self {
+            first_paint: Duration::ZERO,
             ws,
             display,
             window,
@@ -141,6 +144,7 @@ impl<'a> Window<'a> {
                 .saturating_sub(pixels.iter().copied().min().unwrap_or_default())
                 > 40)
         })?;
+        gui.first_paint = start.elapsed();
         Ok(gui)
     }
 
@@ -387,6 +391,55 @@ fn visible_windows(ws: &Workspace, display: &str, pid: u32) -> Result<Vec<String
         .lines()
         .map(str::to_owned)
         .collect())
+}
+
+/// Use the same frame detector for both versions. Measurements include input
+/// and capture overhead, excluding display startup and the final CLI checks.
+pub(crate) fn compare(legacy: &Path, current: &Path, samples: usize) -> Result<()> {
+    ensure!(samples > 0, "provide at least one pair");
+    let mut pairs = [("legacy", legacy), ("current", current)];
+    for sample in 1..=samples {
+        for (release, dir) in pairs {
+            let home = private_dir(&std::env::temp_dir())?;
+            let ws = Workspace::new(dir, home.path())?;
+            ws.cli(&["workspace", "init", "Demo"])?;
+            let mut daemon = if release == "legacy" {
+                ws.start_service(&mut ws.command("mcbtodo-daemon"))?
+            } else {
+                ws.start()?
+            };
+            let a = ws.cli(&["add", "Draft", "--ids"])?;
+            let b = ws.cli(&["add", "Check", "--after", a.trim(), "--ids"])?;
+            let win = Window::open(&ws, Path::new("mcbtodo-gui"), &["--timezone", "UTC"])?;
+            win.title("工作台")?;
+            win.key("x")?;
+            let before = win.frame()?;
+            let start = Instant::now();
+            win.xdo(&["key", "--delay", "30", "Return"])?;
+            win.transition(&before, "confirm completion")?;
+            let update = start.elapsed();
+            let done = ws.json(&["show", a.trim()])?;
+            let next = ws.cli(&["next", "--ids"])?;
+            ensure!(
+                done["rows"][0]["item"]["id"] == a.trim()
+                    && done["rows"][0]["item"]["status"] == "completed"
+                    && next.trim() == b.trim(),
+                "completion was not visible to the CLI: {done} / {next}"
+            );
+            let paint = win.first_paint;
+            win.quit_with("ctrl+q")?;
+            daemon.stop()?;
+            println!(
+                "{}",
+                serde_json::json!({
+                    "sample": sample, "release": release,
+                    "first_paint_us": paint.as_micros(), "confirm_to_stable_frame_us": update.as_micros(),
+                })
+            );
+        }
+        pairs.reverse();
+    }
+    Ok(())
 }
 
 fn single_root(ws: &Workspace, gui_binary: &Path) -> Result<()> {

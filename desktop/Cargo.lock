@@ -4163,7 +4163,7 @@ dependencies = [
 
 [[package]]
 name = "mcbtodo-client"
-version = "0.6.0"
+version = "0.7.0"
 dependencies = [
  "anyhow",
  "chrono",
@@ -4184,7 +4184,7 @@ dependencies = [
 
 [[package]]
 name = "mcbtodo-desktop"
-version = "0.6.0"
+version = "0.7.0"
 dependencies = [
  "anyhow",
  "chrono",
@@ -4198,7 +4198,7 @@ dependencies = [
 
 [[package]]
 name = "mcbtodo-domain"
-version = "0.6.0"
+version = "0.7.0"
 dependencies = [
  "chrono",
  "chrono-tz",
@@ -4210,7 +4210,7 @@ dependencies = [
 
 [[package]]
 name = "mcbtodo-platform"
-version = "0.6.0"
+version = "0.7.0"
 dependencies = [
  "anyhow",
  "chrono-tz",
@@ -4225,7 +4225,7 @@ dependencies = [
 
 [[package]]
 name = "mcbtodo-ports"
-version = "0.6.0"
+version = "0.7.0"
 dependencies = [
  "anyhow",
  "chrono",
@@ -4240,7 +4240,7 @@ dependencies = [
 
 [[package]]
 name = "mcbtodo-protocol"
-version = "0.6.0"
+version = "0.7.0"
 dependencies = [
  "chrono",
  "hex",
@@ -4258,7 +4258,7 @@ dependencies = [
 
 [[package]]
 name = "mcbtodo-workflow"
-version = "0.6.0"
+version = "0.7.0"
 dependencies = [
  "chrono",
  "chrono-tz",

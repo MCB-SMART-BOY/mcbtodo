@@ -10,6 +10,8 @@
 4. 在两种 Linux 架构验证桌面归档、DEB 与 RPM，在两种 Windows 和 macOS 架构验证离线终端归档。核对归档内的真实机器类型、程序版本和示例。用 `cargo xtask aur --pin /path/to/assets` 从发行源码、两份桌面归档和各自摘要生成两套配方，运行 `cargo xtask aur` 检查，具备环境时用 `cargo xtask aur --build` 构建。核对 AUR 与 Nix 使用的准确源码资产和摘要。
 5. Linux 桌面发行先运行 `cargo xtask smoke gui`。再对[实际安装包](../../distro/aur/README.md#local-checks)用独立用户环境演练全新安装、旧包升级和 Cargo 切换。确认菜单、CLI、Daemon、Worker 来自同一次构建。分别核对常驻和随界面启动的服务，先退出旧服务再切换根。验证诊断能识别旧服务占用和路径冲突。核对创建、排期、完成、重启和恢复后的工作记录。区分直接启动程序、菜单启动、服务重启和整机重启的证据。
 
+在 Linux 使用 `cargo xtask desktop-checkout` 导出独立工程，锁定构建后与同版核心一起运行 `cargo xtask client-dist`。复核解包后 SDK 消费者的真实提交与回执，核对独立 GUI 文件归属和兼容清单。使用可信旧包运行 `cargo xtask upgrade-rehearsal`，分别验证切换后零写入与已有新写入的回退。参数与操作顺序见[0.7.0 切换指南](../../docs/release-0.7.md)。
+
 各项检查均不授予上传权限。已有明确授权时才用 `cargo publish --locked -p NAME` 发布对应包。GitHub Release、资产上传、AUR 与上游各自核对授权和最终可见结果，报告已公开版本与失败项。
 
 版本更新后，用新构建的 CLI 向临时目录导出本仓库的固定输入，时间固定为 `2026-11-20T00:00:00Z`，时区为 UTC。命令见[投影契约](../../docs/contracts/mcbtodo-projection-v1.md)。核对字段变化，仅更新 `docs/contracts/vectors/valid/complete-snapshot/` 这一份完整样例。运行 `cargo test --locked -p mcbtodo-vault --test projection --test projection_contract`，再运行 `cargo test --locked -p mcbtodo --test projection`。禁止只替换版本字符串，快照身份包含导出器版本。

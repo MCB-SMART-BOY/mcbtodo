@@ -1,5 +1,7 @@
 # mcbtodo 使用与开发手册
 
+[0.7.0 候选版安装、升级与回退](release-0.7.md)
+
 [安装程序](../distro/README.md) → [桌面首次使用](gui-daily.md)或[命令行入门](../README.md#开始使用) → [检查服务](../deploy/systemd/README.md)。已有数据时先看[发行说明](release-0.6.md)和[升级与恢复](migration.md)。
 
 **从[统一产品蓝图](blueprint-review.md)看全貌。** 这里按用户场景选择手册。计时、提醒、工作流与原日历视图在独立的 Markdown 入口。单根的业务和恢复请优先使用下一节。

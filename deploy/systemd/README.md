@@ -34,19 +34,43 @@ mcbtodo service install
 
 ## 从旧版或其他渠道迁移
 
-旧版服务可能占着同一个通信地址，却没有提供 SQLite 工作区所需的凭据。无需重建库、删除锁文件或手工创建 `.owner`。先检查终端和服务分别使用哪份安装。
+0.6.0 服务使用 IPC 2，0.7.0 使用 IPC 3。替换磁盘文件不会切换正在运行的服务。旧客户端连接新服务时可能只能看到 IPC JSON 错误，新客户端连接旧服务会报告协议版本不符。先检查终端和服务分别使用哪份安装，保留请求 ID。无需重建库、删除锁文件或手工创建 `.owner`。单元内容可能含私人配置，仅在本机检查。
 
 ```sh
-type -a mcbtodo
+type -a mcbtodo mcb
 readlink -f "$(command -v mcbtodo)"
+mcbtodo --version
 systemctl --user show mcbtodo-daemon.service -p FragmentPath -p DropInPaths -p ExecStart -p MainPID
 systemctl --user cat mcbtodo-daemon.service
+pid=$(systemctl --user show mcbtodo-daemon.service -p MainPID --value)
+if [ "${pid:-0}" -gt 0 ]; then
+  readlink "/proc/$pid/exe"
+  tr '\0' '\n' < "/proc/$pid/cmdline"
+fi
 ```
 
-1. 结束正在进行的计时和工作流，退出临时服务所属客户端，停止手动服务或运行 `systemctl --user stop mcbtodo-daemon.service`。将整个数据目录（含 WAL）、旧单元和自定义设置另存到私有目录。
-2. 切换到新核心。若旧用户单元仅指定了旧版程序路径，将它移出用户单元目录。使用系统包时确认随包单元存在，使用 Cargo 安装时运行 `mcbtodo service install`。若有自定义参数、环境变量、屏蔽设置或覆盖文件，逐项核对后决定如何保留。将旧命令 `mcbtodo-daemon` 改为 `mcbtodo serve`，保留仍需的参数。
-3. 运行 `systemctl --user daemon-reload`，重新核对上方输出中的 `FragmentPath` 和 `ExecStart`。确认路径正确且有 `serve` 参数后运行 `systemctl --user start mcbtodo-daemon.service`，用 `mcbtodo workspace status` 核对工作区。
-4. 确认新服务正常后，再清理能确认归属的旧程序。若需要回退，先停服，再配套恢复旧版程序和旧单元，重新加载并核对路径。
+1. 结束计时和工作流，确认没有待核对的写入。对 SQLite 工作区，用匹配的旧客户端运行 `mcbtodo workspace head`，记录根、epoch、序号和摘要。退出临时服务所属客户端，停止手动服务或运行 `systemctl --user stop mcbtodo-daemon.service`。将完整工作区（含隐藏目录和 WAL）、配置、单元、覆盖文件及旧安装包另存到私有目录。
+2. 切换前检查目标目录中 `mcb` 和 `mcbtodo` 的归属。遇到同名文件或悬空链接时先停下核对。用原包管理器升级，手动安装可换到新的固定目录。不要向旧目录直接覆盖解包。新核心、桌面和使用 SDK 的应用应一起核对 IPC 版本。
+3. 用 `mcbtodo doctor --json` 检查 `systemd_unit`。旧用户单元优先于随包单元。若它只指定旧程序路径，将它备份到单元搜索路径以外。系统包使用随包单元，Cargo 或独立目录安装运行 `mcbtodo service install`。有自定义参数、环境变量、屏蔽设置或覆盖文件时逐项保留和复核。路径含空格时仅给程序路径加引号，`serve` 是独立参数。建议让安装命令处理路径转义。
+4. 运行 `systemctl --user daemon-reload`，重新核对上方的 `FragmentPath`、`DropInPaths` 和 `ExecStart`。确认路径和参数后执行 `systemctl --user start mcbtodo-daemon.service`，再核对 PID、实际程序和参数。若程序路径末尾出现 `(deleted)`，先停止旧进程。用 `mcbtodo workspace status` 核对 `head`。没有服务时 CLI 也能独占打开工作区，单次查询成功不能证明服务已切换。
+5. 确认新服务正常后，用原安装渠道清理归属明确的旧版 `mcbtodo-daemon` 和 `mcbtodo-worker`。保留工作区、个人配置、回执和回退所需的安装包。
+
+### 切换后只向前写入
+
+先停写、停服，保留最新完整工作区和所有请求 ID。只有当新版 `workspace head` 与切换前记录完全一致，且确认没有其他新写入或未决操作时，才可以放弃这次切换。将已升级的目录另存，在独立目录恢复切换前的完整快照和配套旧程序、单元及设置。旧程序只打开原来的快照。
+
+**已有新写入或无法确认进度时，禁止原地降级。** 保留最新数据，用当前版本在离线副本和服务重启后分别核对 `workspace head` 的全部字段、`workspace receipt 请求ID` 返回的完整回执和 `next --ids` 给出的就绪项。需要修复时向前修复，禁止用旧备份覆盖当前工作区。外部执行结果不明时先核实回执，避免重复执行。
+
+维护者可在支持 Bubblewrap 的 Linux 上运行以下演练。使用可信的本机 0.6.0 解包目录和待验核心归档，旁边保留同名 `.sha256` 文件。
+
+```sh
+cargo xtask upgrade-rehearsal \
+  --old-bin-dir "$old/usr/bin" \
+  --old-unit "$old/usr/lib/systemd/user/mcbtodo-daemon.service" \
+  --archive "$assets/mcbtodo-linux-$(uname -m).tar.gz"
+```
+
+演练使用临时 HOME 和安装目录，用 `systemd-analyze --user verify` 离线解析单元，直接启动服务并核对进程。它测试干净安装、冲突、遮蔽、混版拒绝、零写入时恢复切换前快照、新写入后阻止降级和卸载。它不操作登录会话中的服务管理器，也不覆盖发行版包管理器的安装测试。
 
 ### 从 Cargo 切换到 AUR
 
@@ -67,7 +91,7 @@ mcbtodo today
 
 ## 切换工作区或升级
 
-先退出原库的客户端，结束前台服务。若运行的是 systemd 单元，用 `systemctl --user stop mcbtodo-daemon.service` 停止。升级前按[升级说明](../../docs/release-0.3.md)保留完整原库。用 `mcbtodo-gui --choose` 选择根或备份目录，也可用 `mcbtodo --vault PATH workspace use` 选定已有根。遇到可升级的旧格式，先在新目录生成副本并核对，禁止两份库并行写入。详见[迁移与恢复](../../docs/migration.md)。
+先退出原库的客户端，结束前台服务。若运行的是 systemd 单元，用 `systemctl --user stop mcbtodo-daemon.service` 停止。升级前按[0.7.0 切换指南](../../docs/release-0.7.md)保留完整原库。用 `mcbtodo-gui --choose` 选择根或备份目录，也可用 `mcbtodo --vault PATH workspace use` 选定已有根。遇到可升级的旧格式，先在新目录生成副本并核对，禁止两份库并行写入。详见[迁移与恢复](../../docs/migration.md)。
 
 修改单元后先执行 `systemctl --user daemon-reload`。重新打开工作台，或用 `systemctl --user start mcbtodo-daemon.service` 恢复常驻。Markdown 工作流的 Worker 槽位变动在服务重启后生效，默认 1 个，范围 1–4。重启时已启动但无法确认的工作需要[核对执行结果](../../docs/workflows.md)。
 

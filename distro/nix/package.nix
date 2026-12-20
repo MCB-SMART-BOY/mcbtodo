@@ -4,6 +4,7 @@
   pkg-config,
   rustPlatform,
   sqlite,
+  stdenv,
   src,
   version ? (builtins.fromTOML (builtins.readFile (src + "/Cargo.toml"))).workspace.package.version,
 }:
@@ -65,6 +66,8 @@ platform.buildRustPackage {
   postInstall = ''
     test -x "$out/bin/mcbtodo"
     ln -s mcbtodo "$out/bin/mcb"
+    test ! -e "$out/bin/mcbtodo-daemon"
+    test ! -e "$out/bin/mcbtodo-worker"
     install -Dm644 "${source}/LICENSE" \
       "$out/share/licenses/mcbtodo/LICENSE"
     install -Dm644 "${source}/docs/third-party-notices.md" \
@@ -74,6 +77,19 @@ platform.buildRustPackage {
       "$out/lib/systemd/user/mcbtodo-daemon.service"
     substituteInPlace "$out/lib/systemd/user/mcbtodo-daemon.service" \
       --replace-fail '/usr/bin/mcbtodo serve' "$out/bin/mcbtodo serve"
+  '';
+
+  # Exercise the installed entry points, including the one referenced by
+  # the user service. No session bus, writable vault or running daemon needed.
+  doInstallCheck = stdenv.buildPlatform.canExecute stdenv.hostPlatform;
+  installCheckPhase = ''
+    runHook preInstallCheck
+    test "$("$out/bin/mcbtodo" --version)" = "mcbtodo $version"
+    test "$("$out/bin/mcb" --version)" = "mcb $version"
+    grep -Fx "ExecStart=$out/bin/mcbtodo serve" "$out/lib/systemd/user/mcbtodo-daemon.service"
+    "$out/bin/mcbtodo" serve --help >/dev/null
+    "$out/bin/mcbtodo" service install --help >/dev/null
+    runHook postInstallCheck
   '';
 
   meta = {

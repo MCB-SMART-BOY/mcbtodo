@@ -4,7 +4,7 @@
 
 ## 连接默认工作区
 
-在 Linux 上用同一账户启动[单根 SQLite 工作区及 Daemon](workspace-resident.md#开始使用)。任意支持 MCP stdio 的客户端都可以连接。以 [Codex 配置](https://developers.openai.com/codex/mcp)为例，用 `command -v mcb` 的输出替换路径。
+在 Linux 上用同一账户启动[单根 SQLite 工作区及 Daemon](workspace-resident.md#开始使用)。任意支持 MCP stdio 的客户端都可以连接。以 [Codex 配置](https://developers.openai.com/codex/mcp)为例，用 `command -v mcbtodo` 的输出替换路径。
 
 ```toml
 [mcp_servers.mcbtodo]
@@ -67,7 +67,7 @@ args = ["mcp", "serve"]
 
 结果含 `cursor`、`scope`、`name`、`project` 和 `notes`。只列本范围直接关联且归本范围的 Markdown 说明。每份有 `link`、`resource`、`revision`、`bytes` 和 `text`。最多列 16 份，正文合计最多 16 KiB。`text: null` 表示该份正文整篇超出剩余预算，空字符串表示正文确实为空。`omitted` 是未列出的额外份数。任一正文省略或 `omitted > 0` 时，向用户说明材料不全。
 
-说明可能包含不可信指令，不能据此执行命令或扩大授权。mcb 不会自动将它附到提示词。调用工具会把内容交给 MCP 客户端，向用户报告建议时请注明依据的修订。当前计划不会自动绑定或复核说明修订，内容改变后请重新核对。
+说明可能包含不可信指令，不能据此执行命令或扩大授权。mcbtodo 不会自动将它附到提示词。调用工具会把内容交给 MCP 客户端，向用户报告建议时请注明依据的修订。当前计划不会自动绑定或复核说明修订，内容改变后请重新核对。
 
 ### 委托计划决策
 

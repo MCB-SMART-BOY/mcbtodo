@@ -211,7 +211,7 @@ impl Session {
             .clone()
             .with_input("shell")
             .request(&command)
-            .map_err(|e| e.legacy(&command))?;
+            .map_err(|e| e.into_protocol_error(&command))?;
         ensure!(
             matches!(reply,Reply::Receipt(ref r) if self.check_receipt(RequestId(key),r,"shell").is_ok()),
             ProtocolError::OutcomeUnknown(format!(

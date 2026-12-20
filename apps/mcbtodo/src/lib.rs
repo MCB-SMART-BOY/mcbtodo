@@ -785,10 +785,10 @@ fn run(cli: Cli) -> Result<()> {
         }
         Command::Notifications { before, reminders } => {
             if reminders {
-                let page = daemon_client::legacy::reminder_notifications(&paths, before)?;
+                let page = daemon_client::markdown::reminder_notifications(&paths, before)?;
                 serde_json::to_writer_pretty(io::stdout().lock(), &page)?;
             } else {
-                let page = daemon_client::legacy::notifications(&paths, before)?;
+                let page = daemon_client::markdown::notifications(&paths, before)?;
                 serde_json::to_writer_pretty(io::stdout().lock(), &page)?;
             }
             println!();

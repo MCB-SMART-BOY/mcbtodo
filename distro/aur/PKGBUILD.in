@@ -23,6 +23,13 @@ build() {
     --target-dir "$PWD/target" --bin mcbtodo-gui
 }
 
+check() {
+  cd "$srcdir/mcbtodo-$pkgver/target/release"
+  [[ $(./mcbtodo --version) == "mcbtodo $pkgver" ]]
+  [[ $(./mcbtodo-gui --version) == "mcbtodo-desktop $pkgver" ]]
+  ./mcbtodo serve --help >/dev/null
+}
+
 package() {
   cd "$srcdir/mcbtodo-$pkgver"
 
@@ -34,6 +41,8 @@ package() {
     "$pkgdir/usr/share/applications/mcbtodo.desktop"
   install -Dm644 apps/mcbtodo-daemon/assets/mcbtodo-daemon.service \
     "$pkgdir/usr/lib/systemd/user/mcbtodo-daemon.service"
+  install -d "$pkgdir/usr/share/doc/mcbtodo"
+  printf '%s\n' "$pkgver" > "$pkgdir/usr/share/doc/mcbtodo/version"
   install -Dm644 LICENSE "$pkgdir/usr/share/licenses/$pkgname/LICENSE"
   install -Dm644 docs/third-party-notices.md "$pkgdir/usr/share/licenses/$pkgname/third-party-notices.md"
 }

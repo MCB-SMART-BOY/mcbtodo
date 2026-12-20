@@ -1,5 +1,5 @@
 //! IPC used by the CLI and terminal client. The protocol crate owns framing and peer checks.
-pub mod legacy;
+pub mod markdown;
 pub mod runtime;
 
 use std::{
@@ -196,7 +196,7 @@ pub fn complete(
     id: Id,
     revision: String,
 ) -> Result<mcbtodo_domain::DoneReceipt> {
-    legacy::complete(&paths.socket_path(), id.to_string(), Some(revision))
+    markdown::complete(&paths.socket_path(), id.to_string(), Some(revision))
 }
 
 mod dependencies;
@@ -254,12 +254,6 @@ pub fn query_work_items(
         }
         _ => bail!("unexpected daemon WorkItem query response"),
     }
-}
-
-/// Compatibility with pre-migration workflow callers.
-#[deprecated(note = "use daemon_client::runtime or the typed workflow helpers instead")]
-pub fn workflow(paths: &WorkspacePaths, operation: WorkflowRequest) -> Result<WorkflowResponse> {
-    send_workflow(paths, operation)
 }
 
 fn send_workflow(paths: &WorkspacePaths, operation: WorkflowRequest) -> Result<WorkflowResponse> {
@@ -708,29 +702,6 @@ pub fn view_request(cache: &ViewCache, timezone: &str, window: DateSpan) -> View
     ViewRequest(cache.request(timezone, window))
 }
 
-#[deprecated(note = "use view_request and fetch_view_update")]
-pub fn fetch_views(paths: &WorkspacePaths, request: Request) -> Result<ViewUpdate> {
-    legacy_views(paths, request, &AtomicBool::new(false))
-}
-#[deprecated(note = "use view_request and fetch_view_update_cancellable")]
-pub fn fetch_views_cancellable(
-    paths: &WorkspacePaths,
-    request: Request,
-    cancelled: &AtomicBool,
-) -> Result<ViewUpdate> {
-    legacy_views(paths, request, cancelled)
-}
-fn legacy_views(
-    paths: &WorkspacePaths,
-    request: Request,
-    cancelled: &AtomicBool,
-) -> Result<ViewUpdate> {
-    if !matches!(request, Request::Views { .. }) {
-        bail!("expected a views request");
-    }
-    fetch_view_update_cancellable(paths, ViewRequest(request), cancelled)
-}
-
 pub fn fetch_view_update(paths: &WorkspacePaths, request: ViewRequest) -> Result<ViewUpdate> {
     fetch_view_update_cancellable(paths, request, &AtomicBool::new(false))
 }
@@ -931,12 +902,6 @@ pub fn document_source(paths: &WorkspacePaths, id: Id) -> Result<PathBuf> {
         let _ = (paths, id);
         bail!("local daemon document lookup is unavailable on this platform")
     }
-}
-
-/// Compatibility with clients that already own a protocol request.
-#[deprecated(note = "use typed daemon_client operations instead")]
-pub fn exchange(paths: &WorkspacePaths, operation: Request) -> Result<Response> {
-    send_command(paths, operation)
 }
 
 fn send_command(paths: &WorkspacePaths, operation: Request) -> Result<Response> {

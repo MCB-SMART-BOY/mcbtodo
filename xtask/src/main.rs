@@ -9,6 +9,8 @@ mod runner;
 #[cfg(target_os = "linux")]
 mod bench;
 #[cfg(target_os = "linux")]
+mod client_dist;
+#[cfg(target_os = "linux")]
 mod codex_probe;
 #[cfg(target_os = "linux")]
 mod desktop;
@@ -24,6 +26,8 @@ mod native_query;
 mod smoke;
 #[cfg(target_os = "linux")]
 mod systemd_smoke;
+#[cfg(target_os = "linux")]
+mod upgrade;
 #[cfg(target_os = "linux")]
 mod workspace_bench;
 
@@ -75,6 +79,16 @@ enum Task {
         #[command(subcommand)]
         case: bench::Case,
     },
+    /// Measure real desktop windows against their respective running services.
+    #[cfg(target_os = "linux")]
+    DesktopComparison {
+        #[arg(long)]
+        legacy: PathBuf,
+        #[arg(long)]
+        current: PathBuf,
+        #[arg(long, default_value_t = 10)]
+        samples: usize,
+    },
     /// Build, package, extract and test the actual native archive. No upload.
     #[cfg(target_os = "linux")]
     ReleaseCheck {
@@ -90,6 +104,24 @@ enum Task {
         bin_dir: PathBuf,
         #[arg(long)]
         out_dir: PathBuf,
+    },
+    /// Build standalone SDK and GUI archives and exercise the extracted consumer.
+    #[cfg(target_os = "linux")]
+    ClientDist {
+        #[arg(long)]
+        bin_dir: PathBuf,
+        #[arg(long)]
+        out_dir: PathBuf,
+    },
+    /// Rehearse a clean install, upgrade and rollback in temporary homes.
+    #[cfg(target_os = "linux")]
+    UpgradeRehearsal {
+        #[arg(long)]
+        old_bin_dir: PathBuf,
+        #[arg(long)]
+        old_unit: PathBuf,
+        #[arg(long)]
+        archive: PathBuf,
     },
     /// Build, extract and exercise the native offline client distribution.
     #[cfg(any(target_os = "macos", windows))]
@@ -309,7 +341,19 @@ fn main() -> Result<()> {
         Task::Ci => engineering::verify(root, Profile::Ci),
         Task::PublishPlan { from } => package::publish_plan(root, from.as_deref()),
         #[cfg(target_os = "linux")]
+        Task::UpgradeRehearsal {
+            old_bin_dir,
+            old_unit,
+            archive,
+        } => upgrade::run(&old_bin_dir, &old_unit, &archive),
+        #[cfg(target_os = "linux")]
         Task::GuiCheck => engineering::gui_tests(root),
+        #[cfg(target_os = "linux")]
+        Task::DesktopComparison {
+            legacy,
+            current,
+            samples,
+        } => journeys::gui::compare(&legacy, &current, samples),
         #[cfg(target_os = "linux")]
         Task::DesktopCheckout {
             dest,
@@ -325,6 +369,10 @@ fn main() -> Result<()> {
         #[cfg(target_os = "linux")]
         Task::LinuxDist { bin_dir, out_dir } => {
             linux_dist::build(root, &root.join(bin_dir), &root.join(out_dir))
+        }
+        #[cfg(target_os = "linux")]
+        Task::ClientDist { bin_dir, out_dir } => {
+            client_dist::build(root, &root.join(bin_dir), &root.join(out_dir))
         }
         #[cfg(any(target_os = "macos", windows))]
         Task::PortableDist { out_dir } => portable_dist::build(root, &root.join(out_dir)),

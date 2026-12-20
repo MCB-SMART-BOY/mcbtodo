@@ -10,7 +10,15 @@
 
 使用 [nixpkgs 1e69be9](https://github.com/NixOS/nixpkgs/tree/1e69be93f90631933f1b6cb823bc985c152d2575) 的 Rust 1.100.0 和 SQLite 3.54.1 验证 0.5.0。AArch64 Linux 上两个本地入口使用同一构建结果，已验证日常工作、Scope 授权、跨日恢复、MCP 和 TUI。已用 `systemd-analyze --user verify` 检查修正后的单元，按其中的 `ExecStart` 运行守护进程，核对完成工作后下游解锁，重启后状态保留且提交没有重复。x86_64 Linux 只验证了求值和实例化。当前配方不含桌面程序，也未提交到 NUR 或 nixpkgs 上游。
 
-0.6.0 使用同一份 nixpkgs 在 `aarch64-linux` 和 `x86_64-linux` 上完成求值与构建计划实例化，均生成 `mcbtodo-0.6.0.drv`。本次未执行 Nix 构建或向上游提交。
+0.6.0 使用同一份 nixpkgs 在 `aarch64-linux` 和 `x86_64-linux` 上完成求值与构建计划实例化，均生成 `mcbtodo-0.6.0.drv`。当时未执行 Nix 构建或向上游提交。
+
+0.7.0 配方在能运行目标程序的构建机上检查 `mcbtodo --version` 与短名 `mcb --version`，验证服务单元使用本次输出目录，运行 `serve --help` 和 `service install --help`。两个版本输出的命令名分别为 `mcbtodo` 和 `mcb`。旧的独立服务程序和 Worker 不得出现在 `$out/bin`。
+
+### 0.7.0 候选验证范围
+
+NUR 和 nixpkgs 入口在 `aarch64-linux`、`x86_64-linux` 上都已求值，每个架构的两个入口生成相同的构建计划。AArch64 在私有 Nix store 中完成构建、安装检查、`nix-store --verify-path`、用户单元静态校验和日常工作区演练，包括重启、备份与恢复。将程序和运行依赖导入另一个空 store 后，在临时 profile 中安装、卸载并回退到已安装的一代，两个命令均可用。该演练只回退了安装状态。x86_64 尚未构建。
+
+该宿主没有系统级 `/nix/store`，验证时在外层用户命名空间挂载了私有 store。宿主的 `/usr/bin/bwrap` 在该命名空间内显示为 UID 65534。Worker 按既有规则拒绝了这个无法确认属于 root 的运行时，沙箱工作流验收尚未通过。使用 Nix 运行脚本工作流前，在目标系统以普通用户核对系统工具的安装位置、所有权和隔离能力，并用下面的 `--sandbox` 演练验证。不要放宽文件所有权检查或扩大沙箱挂载。
 
 ## Local Evaluation
 
@@ -40,6 +48,15 @@ nix-build --expr '
     src = ./.;
   }
 '
+```
+
+在构建结果所在的同一系统运行。下列检查在临时工作区中执行，不启动个人的 systemd 用户服务。
+
+```sh
+nix-store --verify-path "$(readlink -f result)"
+systemd-analyze --user verify result/lib/systemd/user/mcbtodo-daemon.service
+cargo xtask smoke --bin-dir "$PWD/result/bin" daily
+cargo xtask smoke --bin-dir "$PWD/result/bin" --sandbox workspace
 ```
 
 当前锁文件由 crates.io 解析 Meros，独立构建无需相邻检出。发布源见[对应版本记录](../README.md#v050)。以下保留上游提交方案与 0.1.0 时点验证，其中的工具链和摘要只适用于当时的输入。

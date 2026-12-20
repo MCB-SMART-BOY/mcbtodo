@@ -193,9 +193,29 @@ pub(crate) fn stage_native(root: &Path, bin_dir: &Path, staging: &Path) -> Resul
             bin_dir.join("mcbtodo").display()
         );
     }
+    check_version(&core, "mcbtodo")?;
     ensure!(
         fs::read_dir(home.path())?.next().is_none(),
         "help wrote to the temporary HOME"
+    );
+    Ok(())
+}
+
+#[cfg(target_os = "linux")]
+pub(crate) fn check_version(path: &Path, name: &str) -> Result<()> {
+    let home = tempfile::tempdir()?;
+    let output = Command::new(path.canonicalize()?)
+        .arg("--version")
+        .env_clear()
+        .env("HOME", home.path())
+        .current_dir(home.path())
+        .output()?;
+    let expected = format!("{name} {}", env!("CARGO_PKG_VERSION"));
+    ensure!(
+        output.status.success() && output.stdout.trim_ascii() == expected.as_bytes(),
+        "{} expected {expected}, got {}",
+        path.display(),
+        String::from_utf8_lossy(&output.stdout).trim()
     );
     Ok(())
 }
@@ -389,6 +409,7 @@ pub(crate) fn source_archive(root: &Path, out: &Path) -> Result<()> {
             "crates",
             "xtask",
             "desktop",
+            "examples/sdk-daily",
             "distro/desktop/mcbtodo.desktop",
         ])
         .stdout(Stdio::from(tar.reopen()?)))?;
@@ -413,6 +434,7 @@ pub(crate) fn source_archive(root: &Path, out: &Path) -> Result<()> {
         "desktop/Cargo.toml",
         "desktop/Cargo.lock",
         "desktop/src/setup.rs",
+        "examples/sdk-daily/Cargo.lock",
         "distro/desktop/mcbtodo.desktop",
     ] {
         let expected = format!("mcbtodo-{version}/{path}");
@@ -468,7 +490,7 @@ mod aur;
 pub(crate) use aur::aur;
 
 #[cfg(target_os = "linux")]
-fn check_elf(path: &Path, arch: &str) -> Result<()> {
+pub(crate) fn check_elf(path: &Path, arch: &str) -> Result<()> {
     use std::io::Read;
     let machine = match arch {
         "x86_64" => 62_u16, // EM_X86_64

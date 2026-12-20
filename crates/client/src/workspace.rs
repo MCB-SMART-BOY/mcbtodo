@@ -207,7 +207,7 @@ impl Workspace {
             Route::Online(session) => Ok(session
                 .client
                 .request(&command)
-                .map_err(|error| error.legacy(&command))?),
+                .map_err(|error| error.into_protocol_error(&command))?),
             Route::Local(owner) => owner.handle(command),
             Route::Closed => bail!("workspace connection closed"),
             Route::Pending { .. } => unreachable!(),

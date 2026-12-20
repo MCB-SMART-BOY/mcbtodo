@@ -18,7 +18,7 @@ use chrono_tz::Tz;
 use clap::{Args, Subcommand};
 use mcbtodo_client::{
     calendar_format,
-    daemon_client::{ErrorCode, RemoteError, TransportFailure, legacy, transport_failure},
+    daemon_client::{ErrorCode, RemoteError, TransportFailure, markdown, transport_failure},
     parse_day,
 };
 use mcbtodo_domain::{
@@ -206,7 +206,7 @@ impl Failure {
         )
     }
 
-    fn legacy(error: anyhow::Error, write: bool) -> Self {
+    fn markdown(error: anyhow::Error, write: bool) -> Self {
         let error = match error.downcast::<RemoteError>() {
             Ok(remote) => return Self::remote(remote.code, remote.message),
             Err(error) => error,
@@ -475,8 +475,8 @@ fn fetch(
     offset: u32,
     version: Option<Id>,
 ) -> Result<DailyPage, Failure> {
-    legacy::daily(socket, query.clone(), limit, offset, version)
-        .map_err(|error| Failure::legacy(error, false))
+    markdown::daily(socket, query.clone(), limit, offset, version)
+        .map_err(|error| Failure::markdown(error, false))
 }
 
 fn clean(text: &str) -> String {

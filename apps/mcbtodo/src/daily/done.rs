@@ -4,7 +4,7 @@ use std::{
 };
 
 use clap::Args;
-use mcbtodo_client::daemon_client::legacy;
+use mcbtodo_client::daemon_client::markdown;
 use mcbtodo_client::daemon_client::{MAX_REQUEST_BYTES, TransportFailure, transport_failure};
 use mcbtodo_domain::{Id, MAX_DONE_TARGETS, Unlocked};
 use serde::Serialize;
@@ -47,8 +47,8 @@ pub(super) fn execute(
     let Some(target) = args.target else {
         return complete_batch(socket, &args.format, out);
     };
-    let receipt = legacy::complete(socket, target, args.revision)
-        .map_err(|error| Failure::legacy(error, true))?;
+    let receipt = markdown::complete(socket, target, args.revision)
+        .map_err(|error| Failure::markdown(error, true))?;
     if !receipt.projection_updated {
         eprintln!(
             "warning: {} is complete, but the daemon could not refresh its views. Check mcbtodo show {}.",
@@ -105,14 +105,14 @@ fn complete_batch(socket: &Path, format: &Format, out: &mut impl Write) -> Resul
     if targets.is_empty() {
         return Ok(());
     }
-    let batch = legacy::complete_batch(socket, targets).map_err(|error| {
+    let batch = markdown::complete_batch(socket, targets).map_err(|error| {
         if matches!(
             transport_failure(&error),
             Some(TransportFailure::TooLarge(_))
         ) {
             oversized()
         } else {
-            Failure::legacy(error, true)
+            Failure::markdown(error, true)
         }
     })?;
     if !batch.projection_updated {

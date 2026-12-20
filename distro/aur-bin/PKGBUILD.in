@@ -18,6 +18,13 @@ source_aarch64=("mcbtodo-desktop-$pkgver-linux-aarch64.tar.gz::$_release/mcbtodo
 sha256sums_x86_64=('@X86_64_SHA256@')
 sha256sums_aarch64=('@AARCH64_SHA256@')
 
+check() {
+  cd "$srcdir/mcbtodo-desktop-linux-$CARCH/usr/bin"
+  [[ $(./mcbtodo --version) == "mcbtodo $pkgver" ]]
+  [[ $(./mcbtodo-gui --version) == "mcbtodo-desktop $pkgver" ]]
+  ./mcbtodo serve --help >/dev/null
+}
+
 package() {
   cd "$srcdir/mcbtodo-desktop-linux-$CARCH"
   local program file
@@ -26,6 +33,7 @@ package() {
   done
   ln -s mcbtodo "$pkgdir/usr/bin/mcb"
   for file in usr/share/applications/mcbtodo.desktop usr/lib/systemd/user/mcbtodo-daemon.service \
+              usr/share/doc/mcbtodo/version \
               usr/share/licenses/mcbtodo/{LICENSE,third-party-notices.md}; do
     install -Dm644 "$file" "$pkgdir/$file"
   done

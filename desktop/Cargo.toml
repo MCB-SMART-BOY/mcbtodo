@@ -4,7 +4,7 @@
 name = "mcbtodo-desktop"
 
 description = "Linux desktop for mcbtodo workspaces using the mcbtodo-client SDK"
-version = "0.6.0"
+version = "0.7.0"
 edition = "2024"
 license = "Apache-2.0"
 publish = false
@@ -21,7 +21,7 @@ chrono-tz = "0.10"
 gpui-kit = "1.0"
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
-mcbtodo-client = { path = "../crates/client", default-features = false, features = ["host", "interactive", "native-agent", "markdown"] }
+mcbtodo-client = { version = "=0.7.0", path = "../crates/client", default-features = false, features = ["host", "interactive", "native-agent", "markdown"] }
 
 [lints.rust]
 unsafe_code = "forbid"

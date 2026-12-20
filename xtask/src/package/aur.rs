@@ -1,6 +1,6 @@
 //! The git tag is an input to the archive, so pin AUR recipes after building the tag.
 use crate::engineering::{digest, run};
-use anyhow::{Result, ensure};
+use anyhow::{Context, Result, ensure};
 use std::{fs, path::Path, process::Command};
 
 const VERSION: &str = env!("CARGO_PKG_VERSION");
@@ -115,6 +115,10 @@ fn desktop_asset(dir: &Path, arch: &str) -> Result<String> {
         .arg(temp.path()))?;
     let usr = temp.path().join(stem).join("usr");
     super::check_payload(&usr, arch, true)?;
+    ensure!(
+        fs::read_to_string(usr.join(crate::linux_dist::VERSION_FILE))? == format!("{VERSION}\n"),
+        "desktop archive for {arch} is not version {VERSION}"
+    );
     for path in [
         "share/applications/mcbtodo.desktop",
         "share/licenses/mcbtodo/LICENSE",
@@ -125,19 +129,54 @@ fn desktop_asset(dir: &Path, arch: &str) -> Result<String> {
     Ok(sum)
 }
 
+fn source_text(archive: &Path, path: &str) -> Result<String> {
+    let output = Command::new("bsdtar")
+        .arg("-xOf")
+        .arg(archive)
+        .arg(format!("mcbtodo-{VERSION}/{path}"))
+        .output()?;
+    ensure!(output.status.success(), "missing {path} in source archive");
+    Ok(String::from_utf8(output.stdout)?)
+}
+
+// Both Cargo invocations in the source recipe use --locked. Guard against an
+// archive assembled with a stale independent GUI or SDK lockfile.
+fn check_lock(text: &str, names: &[&str]) -> Result<()> {
+    let lock = text.parse::<toml::Table>()?;
+    let packages = lock
+        .get("package")
+        .and_then(toml::Value::as_array)
+        .context("missing packages in Cargo.lock")?;
+    for name in names {
+        let versions: Vec<_> = packages
+            .iter()
+            .filter(|pkg| pkg.get("name").and_then(toml::Value::as_str) == Some(name))
+            .filter_map(|pkg| pkg.get("version")?.as_str())
+            .collect();
+        ensure!(
+            versions == [VERSION],
+            "expected exactly {name} {VERSION} in source lockfile, got {versions:?}"
+        );
+    }
+    Ok(())
+}
+
 fn pin(source: &Path, binary: &Path, assets: &Path) -> Result<()> {
     let file = format!("mcbtodo-{VERSION}-source.tar.gz");
     let source_hash = asset(assets, &file)?;
-    // A source recipe for the unified runtime cannot install older split binaries.
-    let unit = Command::new("bsdtar")
-        .arg("-xOf")
-        .arg(assets.join(file))
-        .arg(format!(
-            "mcbtodo-{VERSION}/apps/mcbtodo-daemon/assets/mcbtodo-daemon.service"
-        ))
-        .output()?;
-    ensure!(unit.status.success(), "missing service in source archive");
-    super::check_unit(std::str::from_utf8(&unit.stdout)?)?;
+    let archive = assets.join(file);
+    super::check_unit(&source_text(
+        &archive,
+        "apps/mcbtodo-daemon/assets/mcbtodo-daemon.service",
+    )?)?;
+    check_lock(
+        &source_text(&archive, "Cargo.lock")?,
+        &["mcbtodo", "mcbtodo-client"],
+    )?;
+    check_lock(
+        &source_text(&archive, "desktop/Cargo.lock")?,
+        &["mcbtodo-desktop", "mcbtodo-client"],
+    )?;
     let x86 = desktop_asset(assets, ARCHES[0])?;
     let arm = desktop_asset(assets, ARCHES[1])?;
     let mut recipes = Vec::new();
@@ -200,6 +239,18 @@ pub(crate) fn aur(root: &Path, build: bool, assets: Option<&Path>) -> Result<()>
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn independent_locks_must_agree_on_release_and_sdk() -> Result<()> {
+        let core = ["mcbtodo", "mcbtodo-client"];
+        let gui = ["mcbtodo-desktop", "mcbtodo-client"];
+        check_lock(include_str!("../../../Cargo.lock"), &core)?;
+        let lock = include_str!("../../../desktop/Cargo.lock");
+        check_lock(lock, &gui)?;
+        assert!(check_lock(&lock.replace(VERSION, "0.0.0"), &gui).is_err());
+        assert!(check_lock(&lock.replace("mcbtodo-client", "other"), &gui).is_err());
+        Ok(())
+    }
 
     #[test]
     fn source_requires_matching_release_and_desktop_fonts() -> Result<()> {
