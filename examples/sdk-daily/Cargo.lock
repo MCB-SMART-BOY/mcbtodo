@@ -342,7 +342,7 @@ checksum = "5d15f86d12da44cd8d4ec3c73984537eb7f4cadcb9776a575a0a8a05ca11005c"
 
 [[package]]
 name = "mcbtodo-client"
-version = "0.7.0"
+version = "0.7.1"
 dependencies = [
  "chrono",
  "chrono-tz",
@@ -353,7 +353,7 @@ dependencies = [
 
 [[package]]
 name = "mcbtodo-domain"
-version = "0.7.0"
+version = "0.7.1"
 dependencies = [
  "chrono",
  "chrono-tz",
@@ -365,7 +365,7 @@ dependencies = [
 
 [[package]]
 name = "mcbtodo-platform"
-version = "0.7.0"
+version = "0.7.1"
 dependencies = [
  "anyhow",
  "chrono-tz",
@@ -380,7 +380,7 @@ dependencies = [
 
 [[package]]
 name = "mcbtodo-ports"
-version = "0.7.0"
+version = "0.7.1"
 dependencies = [
  "anyhow",
  "chrono",
@@ -395,7 +395,7 @@ dependencies = [
 
 [[package]]
 name = "mcbtodo-protocol"
-version = "0.7.0"
+version = "0.7.1"
 dependencies = [
  "chrono",
  "hex",
@@ -413,7 +413,7 @@ dependencies = [
 
 [[package]]
 name = "mcbtodo-workflow"
-version = "0.7.0"
+version = "0.7.1"
 dependencies = [
  "chrono",
  "chrono-tz",
@@ -434,9 +434,9 @@ checksum = "4566d79b1fa17cb1520b5ec00f8d8865b2121b8e2e27a6ebbac504f45d86eb36"
 
 [[package]]
 name = "meros-dag"
-version = "0.1.0"
+version = "0.1.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "9821e3ef0649541b2223c7b90eaf483c91b8281c2eb53a2e0cfb5091be651e69"
+checksum = "8c5964c2a3081b3db994bdcacfff4964078147fb44fa5c7e34ef919e6aabdb03"
 
 [[package]]
 name = "multiversion_no_op"

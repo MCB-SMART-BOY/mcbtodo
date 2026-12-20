@@ -61,27 +61,17 @@ The following packages are resolved from crates.io by Cargo.lock. All declare
 
 | Package | Version |
 | --- | --- |
-| `meros` | 0.3.1 |
-| `meros-dag` | 0.1.0 |
-| `meros-core` | 0.4.1 |
-| `meros-codec` | 0.3.1 |
-| `meros-codec-csr` | 0.2.0 |
-| `meros-derivation` | 0.3.0 |
-| `meros-derivation-transitive` | 0.3.0 |
-| `meros-object` | 0.2.0 |
-| `meros-provenance` | 0.1.0 |
-| `meros-query` | 0.3.0 |
-| `meros-query-indexed` | 0.3.0 |
-| `meros-relation` | 0.3.1 |
-| `meros-schema` | 0.2.1 |
-| `meros-scope` | 0.4.1 |
-| `meros-store` | 0.4.0 |
-| `meros-store-memory` | 0.4.1 |
-| `meros-transaction` | 0.3.0 |
-| `meros-types` | 0.2.1 |
+| `meros` | 0.4.1 |
+| `libmeros` | 0.1.0 |
+| `meros-dag` | 0.1.1 |
 
-The Meros checkout contains `LICENSE-APACHE` and `LICENSE-MIT`. Its tracked
-files included no separate `NOTICE` on the review date. The Linux binary
-archive carries the Apache-2.0 text at `usr/share/licenses/mcbtodo/LICENSE`.
+The facade depends on [libmeros](https://github.com/MCB-SMART-BOY/libmeros)
+for its storage, types and transaction implementation. The standalone SDK
+sample uses only `meros-dag` from this list.
+
+The Meros and libmeros repositories both include `LICENSE-APACHE` and
+`LICENSE-MIT`. Their tracked files included no separate `NOTICE` on the
+review date. The Linux binary archive carries the Apache-2.0 text at
+`usr/share/licenses/mcbtodo/LICENSE`.
 Review the exact Meros revision and any updated notices when preparing a
 release. See [Meros release inputs](licensing.md#meros-release-inputs).

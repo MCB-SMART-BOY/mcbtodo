@@ -249,6 +249,34 @@ fn initial_import_replay_and_external_identity_directory() {
 }
 
 #[test]
+fn changing_only_the_exporter_version_publishes_without_rewriting_dependencies() {
+    let mut snapshot = example_snapshot();
+    let options = ImportOptions::default();
+    let mut consumer = ProjectionConsumer::new();
+    let first = consumer.import_snapshot(&snapshot, &options).unwrap();
+    let links = unit_two_links(&consumer);
+    let graph = consumer.work_unit_graph().unwrap();
+
+    // Keep the source inventory and records exactly as exported.
+    snapshot.manifest.exporter.version.push_str("-next");
+    snapshot.manifest.snapshot_id = snapshot
+        .manifest
+        .compute_snapshot_id(&records_bytes(&snapshot))
+        .unwrap();
+    let updated = verified(&snapshot);
+    let second = consumer.update_validated(&updated, &options).unwrap();
+    assert_ne!(second.summary().snapshot_id, first.summary().snapshot_id);
+    assert_eq!(second.summary().generation, first.summary().generation + 1);
+    assert_eq!(second.summary().revision, first.summary().revision);
+    assert_eq!(unit_two_links(&consumer), links);
+    assert_eq!(consumer.work_unit_graph().unwrap(), graph);
+    assert_eq!(
+        consumer.update_validated(&updated, &options).unwrap(),
+        ImportOutcome::Replayed(second.summary().clone()),
+    );
+}
+
+#[test]
 fn incremental_update_preserves_unchanged_object_ids_and_records_tombstones() {
     let initial = example_snapshot();
     let modified = modified_snapshot();

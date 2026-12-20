@@ -1,16 +1,18 @@
 # 安装、打包与发行
 
-## 安装 0.7.0
+## 安装 0.7.1 核心
 
-[核心和组合包](https://github.com/MCB-SMART-BOY/mcbtodo/releases/tag/v0.7.0) · [独立桌面发行](https://github.com/MCB-SMART-BOY/mcbtodo-desktop/releases) · [版本检查、升级与回退](../docs/release-0.7.md) · [English quick start](../README.md#english-quick-start)
+[0.7.1 核心和 SDK](https://github.com/MCB-SMART-BOY/mcbtodo/releases/tag/v0.7.1) · [0.7.0 组合包](https://github.com/MCB-SMART-BOY/mcbtodo/releases/tag/v0.7.0) · [独立桌面发行](https://github.com/MCB-SMART-BOY/mcbtodo-desktop/releases) · [版本检查、升级与回退](../docs/release-0.7.1.md) · [English quick start](../README.md#english-quick-start)
 
-在仓库根目录运行 `cargo build --locked --release -p mcbtodo --bin mcbtodo`，或用 `cargo install --locked --version '=0.7.0' mcbtodo` 从 crates.io 安装核心。Linux 的 CLI、TUI、MCP、后台服务和按需启动的 Worker 共享同一份 `mcbtodo`。用 `mcbtodo serve` 启动前台服务。对固定路径的用户安装，可用 `mcbtodo service install` 生成 systemd 用户单元。单元名仍为 `mcbtodo-daemon.service`。升级前先停止旧服务，检查并保留自定义单元，核对[用户服务与终端路径](../deploy/systemd/README.md)。
+在仓库根目录运行 `cargo build --locked --release -p mcbtodo --bin mcbtodo`，或用 `cargo install --locked --version '=0.7.1' mcbtodo` 从 crates.io 安装核心。Linux 的 CLI、TUI、MCP、后台服务和按需启动的 Worker 共享同一份 `mcbtodo`。用 `mcbtodo serve` 启动前台服务。对固定路径的用户安装，可用 `mcbtodo service install` 生成 systemd 用户单元。单元名仍为 `mcbtodo-daemon.service`。升级前先停止旧服务，检查并保留自定义单元，核对[用户服务与终端路径](../deploy/systemd/README.md)。
 
 Linux 终端归档和 Nix 配方只安装一个核心程序 `mcbtodo`。独立桌面归档只安装 `mcbtodo-desktop`。组合归档、DEB 与 RPM 同时提供这两个程序。系统包的服务启动命令为 `/usr/bin/mcbtodo serve`，Nix 使用该次构建的 store 路径。macOS 和 Windows 的离线包分别只提供 `mcbtodo` 和 `mcbtodo.exe`，不含 Linux 后台服务。
 
 ### 选择安装包
 
-从 0.6.0 升级时请注意，桌面命令改为 `mcbtodo-desktop`。下载脚本中需要同时安装核心与桌面时，选择 `mcbtodo-suite` 组合归档。旧包名 `mcbtodo-desktop-linux-<架构>.tar.gz` 从本版起只包含桌面端。分开部署方式与[升级步骤](../docs/release-0.7.md)见切换指南。
+0.7.1 更新了核心工作区和客户端 SDK。以下列出各类包的用途。桌面、组合包和系统包各自发行，安装时请核对实际版本。需要同时安装核心与桌面时，可按 [0.7.0 组合发行说明](../docs/release-0.7.md) 获取配套文件。
+
+从 0.6.0 升级时请注意，桌面命令改为 `mcbtodo-desktop`。下载脚本中需要同时安装核心与桌面时，选择 `mcbtodo-suite` 组合归档。`mcbtodo-desktop-linux-<架构>.tar.gz` 从 0.7.0 起只包含桌面端。分开部署方式与[升级步骤](../docs/release-0.7.md)见切换指南。
 
 | 需求 | 发行文件与使用方式 |
 | --- | --- |
@@ -43,7 +45,7 @@ Linux 终端归档和 Nix 配方只安装一个核心程序 `mcbtodo`。独立�
 | 其他 Linux | 按 `uname -m` 选择 `x86_64` 或 `aarch64`，参见[独立目录试用](../docs/release-0.7.md#在独立目录试用) |
 | macOS、Windows | `mcbtodo-cli-macos-<架构>.tar.gz` 或 `mcbtodo-cli-windows-<架构>.zip`。在解压目录按包内 README 运行离线 [Markdown 示例](../docs/release-0.7.md#macos-与-windows) |
 
-试用 Linux 核心时，从[发行页](https://github.com/MCB-SMART-BOY/mcbtodo/releases/tag/v0.7.0)下载对应归档和同名 `.sha256` 文件，核对来源后在下载目录运行。以下命令将程序解压到临时目录，仅查看版本和帮助。
+试用 Linux 核心时，从[发行页](https://github.com/MCB-SMART-BOY/mcbtodo/releases/tag/v0.7.1)下载对应归档和同名 `.sha256` 文件，核对来源后在下载目录运行。以下命令将程序解压到临时目录，仅查看版本和帮助。
 
 ```sh
 archive="mcbtodo-linux-$(uname -m).tar.gz"
@@ -95,6 +97,10 @@ cargo xtask suite-dist --core-dir target/dist --desktop-dir /tmp/desktop-dist --
 历史标签和摘要只对应同版本资产。0.2.0 和 0.2.2 是候选标签。
 
 ## Release status
+
+### v0.7.1
+
+[发行说明](../docs/release-0.7.1.md)记录了图查询、完成前置任务、拒绝过期写入与服务重启的对照。发布到 crates.io 的[核心](https://crates.io/crates/mcbtodo/0.7.1)和[客户端 SDK](https://crates.io/crates/mcbtodo-client/0.7.1)使用同一组工作区版本。核心源码归档名为 `mcbtodo-0.7.1-source.tar.gz`。
 
 ### v0.7.0
 

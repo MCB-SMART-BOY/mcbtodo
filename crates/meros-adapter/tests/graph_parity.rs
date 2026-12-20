@@ -287,6 +287,56 @@ fn raw_store_and_domain_report_the_same_invalid_topology() {
 }
 
 #[test]
+fn an_unbound_dependency_in_a_foreign_store_is_not_a_ready_unit() {
+    use mcbtodo_meros_adapter::{
+        model::{EntityKind, WorkUnitPayload},
+        projection::ReverseDirectory,
+    };
+    use meros::{MerosError, Multiplicity, Provenance, RoleTarget, Store};
+
+    // The public reader can receive a Store whose schema allows an absent target.
+    // A query that only enumerates fully bound pairs would hide this instance.
+    let mut store = Store::new();
+    store
+        .register_type::<WorkUnitPayload>(KIND_WORK_UNIT)
+        .unwrap();
+    store
+        .register_schema(
+            SCHEMA_REF_DEPENDS_ON,
+            [
+                ("source", RoleTarget::Any, Multiplicity::ExactlyOne),
+                ("target", RoleTarget::Any, Multiplicity::AtMostOne),
+            ],
+        )
+        .unwrap();
+    let source = store
+        .insert(
+            WorkUnitPayload {
+                status: "todo".into(),
+                attributes: serde_json::Value::Null,
+            },
+            Provenance::Observed,
+        )
+        .unwrap();
+    let reverse = ReverseDirectory::from([(source, (EntityKind::WorkUnit, id(1).to_string()))]);
+    store
+        .insert_relation(
+            SCHEMA_REF_DEPENDS_ON,
+            &[("source", source)],
+            Provenance::Observed,
+        )
+        .unwrap();
+    let expected = MerosError::MissingRole {
+        schema: SCHEMA_REF_DEPENDS_ON.into(),
+        role: "target".into(),
+    };
+    assert_eq!(
+        GraphData::from_store(&store, &reverse),
+        Err(AdapterGraphError::Store(expected.to_string()))
+    );
+}
+
+#[test]
 fn missing_endpoints_cannot_enter_the_store_or_a_live_plan() {
     use WorkUnitStatus::Todo;
     let initial = [unit(1, Todo, &[]), unit(2, Todo, &[1])];
