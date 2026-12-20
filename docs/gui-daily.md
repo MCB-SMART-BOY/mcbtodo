@@ -1,6 +1,6 @@
 # 在桌面上安排和完成工作
 
-本页说明当前源码中的 Linux 桌面版。已发布版本的功能见 [0.6.0 说明](release-0.6.md)。从旧单根升级先[转换到新目录](migration.md#升级旧-sqlite-工作区)。
+本页适用于 Linux 的 `mcbtodo-desktop` 0.7.0。首次安装可选[桌面与核心组合包](release-0.7.md#选择安装件)。已有 0.3.0 或 0.3.1 单根请先[转换到新目录](migration.md#升级旧-sqlite-工作区)。
 
 ## 工作台实拍
 
@@ -179,7 +179,7 @@
 
 上图取自当前源码的桌面测试，模型回复由本机服务回放。0.5.0 尚无独立设置页和输入框旁的模型菜单。
 
-首次试用建议使用[隔离目录](#在隔离目录试用开发版)。新版在本机 `~/.mcbtodo/state/chats-*.json` 中记录回复使用的模型和上次连接提示。旧客户端可能无法读取更新过的记录。若需要回退，请在试用前退出客户端并备份这些文件。
+首次试用建议使用[隔离目录](#在隔离目录试用)。新版在本机 `~/.mcbtodo/state/chats-*.json` 中记录回复使用的模型和上次连接提示。旧客户端可能无法读取更新过的记录。若需要回退，请在试用前退出客户端并备份这些文件。
 
 - **在本机记下想法。** 选择「本机记录」时，普通文字只保存在本机。输入 `/to` 后按 Tab 补全为 `/today`，回车查询。重启后可重新打开已保存的记录，未发送草稿只留在当前窗口。
 - **连接 Agent。** 点「连接 OpenCode 或 Codex」，或从输入框下方的接收方菜单选择程序。工作区所有者可选「已有配置」，核对默认模型和服务地址。可以沿用默认项或另选模型。没有默认项且候选不唯一时，先明确选中一项。再点「使用 Codex」或「使用 OpenCode」。没有找到时，先在原程序登录或选择模型，再点「重新检测」。连接本身不会发送问题。
@@ -207,17 +207,18 @@
 
 完成工作时，按钮、快捷键和 `/done` 使用同一个操作。显示「已保存」时只需等待重读。显示「正在核对」时，桌面会查找原请求回执，重启后请用原身份返回同一范围。若服务一直无法确认，先核对实际工作和历史，再确认结束本次核对。结束核对不会重新提交。
 
-## 在隔离目录试用开发版
+## 在隔离目录试用
 
-在 Linux 上使用最新 stable Rust。桌面有自己的 Cargo 工作区。可[独立导出](../desktop/README.md)，用 `MCB_RUNTIME_DIR` 指定运行程序的绝对目录。以下同仓示例将所有程序放在一起。请准备通用界面字体和中文字体，例如 Noto Sans 和 Noto Sans CJK SC。
+使用发行包可直接按[隔离试用步骤](release-0.7.md#在独立目录试用)解包运行。从源码试用时，在 Linux 上使用最新 stable Rust。桌面有自己的 Cargo 工作区。可[独立导出](../desktop/README.md)，用 `MCB_RUNTIME_DIR` 指定运行程序的绝对目录。以下同仓示例将所有程序放在一起。若已设置 `CARGO_TARGET_DIR`，请使用绝对路径。请准备通用界面字体和中文字体，例如 Noto Sans 和 Noto Sans CJK SC。
 
 ```sh
 export CARGO_TARGET_DIR="${CARGO_TARGET_DIR:-$PWD/target}"
 cargo build --locked -p mcbtodo --bin mcbtodo
 cargo build --locked --manifest-path desktop/Cargo.toml --bin mcbtodo-desktop
-demo=$(mktemp -d)
+demo=$(mktemp -d "$HOME/mcbtodo-trial.XXXXXXXX") || exit 1
 printf '试用目录 %s\n' "$demo"
-env -u MCB_SESSION HOME="$demo" "$CARGO_TARGET_DIR/debug/mcbtodo-desktop"
+env -u MCB_SESSION -u MCB_VAULT HOME="$demo" XDG_CONFIG_HOME="$demo/.config" \
+    MCB_RUNTIME_DIR="$CARGO_TARGET_DIR/debug" "$CARGO_TARGET_DIR/debug/mcbtodo-desktop"
 ```
 
 再次试用时沿用同一个 `demo`。源码目录的工作台会按需启动同目录服务。需要多个客户端长期共用时，见[服务生命周期](../deploy/systemd/README.md)。

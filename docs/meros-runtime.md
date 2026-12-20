@@ -1,6 +1,6 @@
 # 使用 Meros Runtime 执行图服务
 
-本页说明 Markdown 路径的图服务。开发树的单根 SQLite 工作区见[常驻服务与日常命令](workspace-resident.md)和[空库示例](../examples/README.md)。
+本页说明 Markdown 路径的图服务。Linux 上的单根 SQLite 工作区见[常驻服务与日常命令](workspace-resident.md)和[空库示例](../examples/README.md)。
 
 <a name="mcbtodo-图服务迁移到-meros-runtime"></a>
 

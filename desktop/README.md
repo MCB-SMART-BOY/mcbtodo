@@ -4,6 +4,10 @@ Linux 桌面程序 `mcbtodo-desktop` 有独立的 Cargo 工作区、锁文件和
 
 按钮、快捷键、拖放排期和计划审阅通过 SDK 的类型化操作执行。输入框仍接受原有斜杠命令。界面状态由各窗口独立维护，设备偏好按读取时的内容保存，遇到其他窗口先行修改时请重新读取再决定。助手在等待工具确认时仍可取消，结束本轮后可以切换对话或范围。
 
+## 下载与安装
+
+[Linux 发行页](https://github.com/MCB-SMART-BOY/mcbtodo/releases/tag/v0.7.0)提供独立桌面 `mcbtodo-desktop-linux-<arch>.tar.gz` 和带核心的组合包 `mcbtodo-suite-linux-<arch>.tar.gz`。请选 `aarch64` 或 `x86_64`，核对同名 `.sha256` 后解压。自行编译可下载[独立桌面源码](https://github.com/MCB-SMART-BOY/mcbtodo/releases/download/v0.7.0/mcbtodo-desktop-0.7.0-source.tar.gz)。
+
 ## 独立构建与启动
 
 在本目录使用 stable Rust 1.100 或更新版本、C 编译工具链及 Linux 桌面开发库。Ubuntu 的依赖列表见[桌面 CI](.github/workflows/ci.yml)。运行需要可用的图形会话、Vulkan 驱动和中文字体，推荐 Noto Sans CJK SC。
@@ -39,7 +43,7 @@ cd ../mcbtodo-desktop
 cargo build --locked
 ```
 
-默认从同一棵开发树打包 SDK。可用 `--client PATH` 从另一份完整工作区的 `crates/client` 打包。同版 SDK 发布后，`--registry-version X.Y.Z` 可改用精确的 crates.io 版本，届时无需 `sdk/`。两个选项互斥。导出失败时不会覆盖已有项目。
+默认从同一棵开发树打包 SDK。可用 `--client PATH` 从另一份完整工作区的 `crates/client` 打包。使用 `--registry-version 0.7.0` 可直接从 [crates.io](https://crates.io/crates/mcbtodo-client/0.7.0) 解析 SDK，无需随附 `sdk/`。两个选项互斥。导出失败时不会覆盖已有项目。
 
 ## 从第一项工作开始
 

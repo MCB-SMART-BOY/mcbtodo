@@ -1,8 +1,36 @@
-# 验证 Nix 终端包
+# 使用 Nix 安装 mcbtodo 核心
 
 [共享配方](package.nix)面向 `x86_64-linux` 和 `aarch64-linux`，在目标架构原生构建。包内有一份 `$out/bin/mcbtodo`、systemd 用户单元、许可和沙箱依赖清单。服务启动命令为 `$out/bin/mcbtodo serve`。配方从工作区读取版本、Rust 要求和 Cargo 锁文件，使用同一份 nixpkgs 的稳定 Rust 工具链、pkg-config 和 SQLite。缺少所需 Rust 版本时请更新 nixpkgs。
 
 [NUR](nur/default.nix) 与 [nixpkgs](nixpkgs/default.nix) 是本地入口。使用与配方同一次检出的源码，切换前退出旧服务并保留用户自定义单元。安装后核对 `systemctl --user show mcbtodo-daemon.service -p FragmentPath -p ExecStart`，确认生效配置使用本次输出。
+
+## 从 0.7.0 正式源码构建
+
+使用多用户 Nix 和能提供 Rust 1.100 或更新版本的 `<nixpkgs>`。以下命令从 [GitHub Release](https://github.com/MCB-SMART-BOY/mcbtodo/releases/tag/v0.7.0) 获取本项目的发行源码，按固定哈希验证解包内容。两套入口均随源码提供，尚未在 NUR 或 nixpkgs 上游收录。
+
+```sh
+nix-build --expr '
+  let
+    src = builtins.fetchTarball {
+      url = "https://github.com/MCB-SMART-BOY/mcbtodo/releases/download/v0.7.0/mcbtodo-0.7.0-source.tar.gz";
+      sha256 = "14hvl76r6zyq1zfyng7nsk78knazj11w8q9983sqar88h25b3qsb";
+    };
+  in import (src + "/distro/nix/nixpkgs") {}
+'
+./result/bin/mcbtodo --version
+```
+
+`fetchTarball` 使用去掉顶层目录后解包树的 NAR 哈希。若已下载[源码归档](https://github.com/MCB-SMART-BOY/mcbtodo/releases/download/v0.7.0/mcbtodo-0.7.0-source.tar.gz)和[同名校验文件](https://github.com/MCB-SMART-BOY/mcbtodo/releases/download/v0.7.0/mcbtodo-0.7.0-source.tar.gz.sha256)，则在空目录中核对压缩文件的 SHA-256 后解包构建。
+
+```sh
+sha256sum -c mcbtodo-0.7.0-source.tar.gz.sha256 || exit 1
+tar -xzf mcbtodo-0.7.0-source.tar.gz || exit 1
+cd mcbtodo-0.7.0 || exit 1
+nix-build distro/nix/nixpkgs
+./result/bin/mcbtodo --version
+```
+
+任一方式应显示 `mcbtodo 0.7.0`。需要长期使用时将构建结果加入自己的 profile 或系统配置。切换版本后按[服务指南](../../deploy/systemd/README.md)检查用户单元并重启服务。profile 回退不会恢复工作区数据，须遵守[停写和回退条件](../../docs/release-0.7.md#回退仅限未写入的切换)。
 
 ## Workflow 的隔离要求
 
@@ -41,7 +69,7 @@ nix-build --expr '
 '
 ```
 
-在构建结果所在的同一系统、完整源码检出中运行。下列检查在临时工作区中执行，不启动个人的 systemd 用户服务。测试工具会调用 Rust 编译器和 C 链接器，生成静态 ELF 工作流样例，需准备 glibc 的静态库。
+以下复验需要在构建结果所在的同一系统使用完整的 `v0.7.0` 标签检出。精简发行源码不包含全部测试夹具。将 `result` 指向待测构建结果。下列检查在临时工作区中执行，不启动个人的 systemd 用户服务。测试工具会调用 Rust 编译器和 C 链接器，生成静态 ELF 工作流样例，需准备 glibc 的静态库。
 
 ```sh
 nix-store --verify-path "$(readlink -f result)"
@@ -52,7 +80,7 @@ cargo xtask smoke --bin-dir "$PWD/result/bin" --sandbox workspace
 
 `--sandbox` 实测 Bash 的文件可见范围、Nushell 执行已授权的固定工作流和独立插件请求，并核对失败记录和工作区回执。要验证 Codex 中继，还需单独运行离线探针。NixOS 上把 Bubblewrap 加入系统包，确保测试驱动能从 `/run/current-system/sw/bin` 找到它。生产 Worker 一直使用配方固定的 Bubblewrap。
 
-下例的 `CODEX` 指向受保护的自包含 Codex，测试使用回放应答。没有通用 `/lib` 的系统需要静态链接测试驱动，以便在隔离环境运行本地模拟服务。可用 `nix-shell -p rustc cargo gcc glibc.static` 准备工具和静态库。
+下例的 `CODEX` 指向受保护的自包含 Codex，测试使用回放应答。没有通用 `/lib` 的系统需要静态链接测试驱动，以便在隔离环境运行本地模拟服务。例如 nixpkgs `1e69be9` 可用 `nix-shell -p rustPackages_1_100.rustc rustPackages_1_100.cargo gcc glibc.static` 准备工具和静态库。
 
 ```sh
 host=$(rustc -vV | sed -n 's/^host: //p')
@@ -88,17 +116,26 @@ their own directory, so do not make the upstream package depend on this
 repository's relative `../package.nix`. Follow nixpkgs' current package layout
 and review requirements at submission time.
 
-Do not merge a made-up fixed-output hash into either channel. The v0.1.0
-release archive has verified SHA-256
-`fb15e9fae29a69b8b6852bb2c05926e718ac01195833ee65be52e8e2fc2ef037`;
-use that hash when pinning this exact archive. `cargoLock.lockFile` imports
-the committed Cargo lockfile without requiring a guessed aggregate Cargo
-vendor hash; this repository has no Git-sourced Cargo dependencies.
+The [0.7.0 source archive](https://github.com/MCB-SMART-BOY/mcbtodo/releases/download/v0.7.0/mcbtodo-0.7.0-source.tar.gz) unpacks to the
+NAR hash `sha256-S+OxioAIZYX1QClhxEOQX9mJztT2POvdD9h/k82hG5I=`.
+Use this value with `fetchzip` or the equivalent base32 value in the
+`builtins.fetchTarball` example above. Use the [archive checksum](https://github.com/MCB-SMART-BOY/mcbtodo/releases/download/v0.7.0/mcbtodo-0.7.0-source.tar.gz.sha256)
+when verifying the compressed file itself. `cargoLock.lockFile` imports
+the committed Cargo lockfile.
 
 NUR and nixpkgs are separate upstream contribution paths. A NUR package
 repository is registered through a `repos.json` pull request to
 `nix-community/NUR`; a nixpkgs package is proposed as a pull request to
 `NixOS/nixpkgs`.
+
+## v0.7.0 verification
+
+The [release jobs](https://github.com/MCB-SMART-BOY/mcbtodo/actions/runs/50662394146)
+built the Nix core on x86_64 and AArch64 Linux, checked that both entry points
+resolve to the same derivation on each platform, and exercised daily work and
+the sandbox. A separate AArch64 NixOS guest also tested profile rollback,
+user and system-provided service units, and rejection of a missing runtime
+dependency list.
 
 ## v0.1.0 Status
 

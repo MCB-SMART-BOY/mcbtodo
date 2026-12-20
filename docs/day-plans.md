@@ -82,7 +82,7 @@ mcbtodo plan undo "$id" --proof "$(printf '%s\n' "$applied" | jq -er .proof)"
 
 退出码 7 表示结果未知。先查 `mcbtodo plan list`、`mcbtodo plan show` 和时间轴，再按[恢复指南](recovery-daily.md)处理。列表按修改时间显示最近 50 份，知道 UUID 仍可查看更早的计划。
 
-本机 `~/.mcbtodo/state/day-plans/` 按路径和 Vault 身份保存计划和用于撤回的文档原文。历史不会自动清理。换机使用[开发版工作区备份](migration.md)，恢复后重新预览。单独复制 Vault 会遗漏计划。
+本机 `~/.mcbtodo/state/day-plans/` 按路径和 Vault 身份保存计划和用于撤回的文档原文。历史不会自动清理。换机使用[工作区备份](migration.md)，恢复后重新预览。单独复制 Vault 会遗漏计划。
 
 服务把同一工作的多行合成一份文档。提交和撤回各有一次持久化决定。决定前中断没有业务改动，决定后重启会继续原决定，前提是本机私有记录匹配。恢复前协作读取会拒绝半批内容，外部编辑器仍能看到文件逐一替换。详见[批次发布](vault-plans.md)。
 

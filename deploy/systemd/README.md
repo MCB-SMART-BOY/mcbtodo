@@ -1,6 +1,6 @@
 # 在 Linux 上启动和切换 mcbtodo
 
-以下命令适用于当前开发树。已发布的 [0.6.0 安装包](../../distro/README.md#已发布的-060) 仍提供单独的服务程序和 Worker。升级时先核对下方的[服务迁移步骤](#从旧版或其他渠道迁移)。
+以下命令适用于 [0.7.0](../../docs/release-0.7.md)。升级时先核对下方的[服务迁移步骤](#从旧版或其他渠道迁移)。
 
 **首次使用。** 从菜单打开桌面程序，核对目录再确认创建 SQLite 工作区，或运行 `mcbtodo workspace init 我的工作`。已有库跳过这一步。同一账户一次运行一个后台服务。终端、后台服务和 Worker 都由核心程序 `mcbtodo` 启动。可选的桌面程序 `mcbtodo-desktop` 可与核心放在同一目录，分开安装时按[桌面说明](../../desktop/README.md#独立构建与启动)配置 `MCB_RUNTIME_DIR`。
 
@@ -22,7 +22,7 @@
 
 ## 通过 Cargo 安装到当前用户
 
-按[开发树安装指南](../../distro/README.md#当前开发树)安装。新版使用 `mcbtodo service install` 替代旧版 `mcbtodo-daemon install-service`。需要 systemd 托管时，检查路径并生成用户单元。
+用 `cargo install --locked --version '=0.7.0' mcbtodo` 安装核心。需要 systemd 托管时，检查路径并生成用户单元。
 
 ```sh
 command -v mcbtodo
@@ -34,6 +34,8 @@ mcbtodo service install
 ## 从发行包安装到系统目录
 
 系统包的用户单元位于 `/usr/lib/systemd/user/mcbtodo-daemon.service`，启动命令为 `/usr/bin/mcbtodo serve`。随包安装时无需另行生成用户单元。若只把归档解压到了本地目录，可从核心程序所在目录运行 `./mcbtodo serve`，或在确认该目录长期可用后运行 `./mcbtodo service install`。
+
+[Nix 配方](../../distro/nix/README.md)使用本次构建的 store 绝对路径。换代后先核对 `FragmentPath` 和 `ExecStart`。若用户单元还指向旧程序，先备份并检查自定义内容，再切换到新单元。仅更新 profile 无法替换已运行的进程。
 
 ## 从旧版或其他渠道迁移
 

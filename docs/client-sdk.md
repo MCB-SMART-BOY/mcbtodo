@@ -2,9 +2,16 @@
 
 `mcbtodo-client` 默认提供 Linux 本机单根工作区的阻塞式 Rust API。它只连接正在运行的服务，读取身份和可见数据，通过服务提交或核对变更。默认不启动后台进程、不打开 SQLite、不读取模型配置，也不要求异步运行时。耗时调用应放在界面的后台任务里。
 
-本页对应 [0.7.0 候选版](release-0.7.md)。**核心、桌面和 SDK 必须使用共享 IPC v3。** 0.6.0 使用 IPC v2。切换发行包后请核实服务进程也已更新。Worker 的私有协议仍为 v2，持久化格式未变。
+本页对应 [0.7.0](release-0.7.md)。**核心、桌面和 SDK 必须使用共享 IPC v3。** 0.6.0 使用 IPC v2。切换发行包后请核实服务进程也已更新。Worker 的私有协议仍为 v2，持久化格式未变。
 
-独立的 `mcbtodo-client-0.7.0.tar.gz` 在顶层提供示例清单、源码和锁文件。解包进入目录后运行 `cargo build --locked` 和 `cargo tree --locked -e normal`。另建消费者时把清单中精确版本的依赖和完整 `[patch.crates-io]` 一起带到新工作区根目录，保留相对路径下的 `sdk/`。SDK 及其五个传递依赖都取自 Cargo 归一化源码，第三方依赖仍需本地缓存或联网下载。可选的 `markdown-local` 需要额外的应用和 Vault 包，请使用完整源码或具备全部依赖的注册表。
+新应用可直接引用 [crates.io 上的 SDK](https://crates.io/crates/mcbtodo-client/0.7.0)。在项目的 `Cargo.toml` 中添加依赖，随应用保留 `Cargo.lock`。
+
+```toml
+[dependencies]
+mcbtodo-client = "=0.7.0"
+```
+
+[独立示例归档](https://github.com/MCB-SMART-BOY/mcbtodo/releases/download/v0.7.0/mcbtodo-client-0.7.0.tar.gz) 在顶层提供示例清单、源码和锁文件。解包进入目录后运行 `cargo build --locked` 和 `cargo tree --locked -e normal`。如需使用包内源码，把清单中精确版本的依赖和完整 `[patch.crates-io]` 一起带到新工作区根目录，保留相对路径下的 `sdk/`。SDK 及其五个传递依赖都取自 Cargo 归一化源码，第三方依赖仍需本地缓存或联网下载。可选的 `markdown-local` 需要额外的应用和 Vault 包，请使用完整源码或具备全部依赖的注册表。
 
 ## 运行独立示例
 
@@ -100,7 +107,7 @@ mcbtodo-client = { path = "../mcbtodo/crates/client" }
 
 `LocalMarkdown` 不提供 `commands()` 或 `queries()`。完成事件通过 `completion_page` 分页导出，通过 `import_completion` 逐条导入。逻辑同步依次使用 `export_logical_sync`、`preview_logical_sync` 和 `apply_logical_sync`，确认时使用预览给出的摘要。Unix 上执行或恢复工作项迁移还需传入设备的 `WorkspacePaths`，由 SDK 取得状态锁和提案锁并检查相关历史。
 
-默认 SDK 的正常依赖仍通过协议间接包含 `mcbtodo-workflow`、`mcbtodo-ports` 和 Linux 平台适配。它不含应用层、Vault、工作区 SQLite 存储、执行器、终端或 GUI。桌面当前依赖 `host,interactive,native-agent,markdown`。开发树采用本地路径联调，[独立工程](../desktop/README.md)使用精确版本及随附的 SDK 候选包，不需要核心仓库源码。
+默认 SDK 的正常依赖仍通过协议间接包含 `mcbtodo-workflow`、`mcbtodo-ports` 和 Linux 平台适配。它不含应用层、Vault、工作区 SQLite 存储、执行器、终端或 GUI。桌面当前依赖 `host,interactive,native-agent,markdown`。开发树采用本地路径联调，[独立工程](../desktop/README.md)使用精确版本及随附的 SDK 源码，不需要核心仓库源码。
 
 ## 验证与切换
 

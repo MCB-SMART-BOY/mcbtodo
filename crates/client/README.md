@@ -8,6 +8,20 @@ Run calls on a background thread in an interactive application.
 Use mcbtodo-client 0.7.0 with the matching 0.7.0 service (workspace IPC v3).
 The 0.6.0 release uses IPC v2 and does not provide this API.
 
+## Install
+
+Add the [published SDK](https://crates.io/crates/mcbtodo-client/0.7.0) to your Cargo manifest.
+
+```toml
+[dependencies]
+mcbtodo-client = "=0.7.0"
+```
+
+Install the matching Linux service with `cargo install --locked --version '=0.7.0' mcbtodo`.
+The [standalone sample](https://github.com/MCB-SMART-BOY/mcbtodo/releases/download/v0.7.0/mcbtodo-client-0.7.0.tar.gz)
+includes the SDK sources, workspace dependencies and a lockfile. Extract it and run
+`cargo build --locked`. Third-party crates need a populated cache or registry access.
+
 ## Connect and read
 
 ```no_run

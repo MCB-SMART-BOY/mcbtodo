@@ -38,7 +38,7 @@ args = ["mcp", "serve"]
 
 | action | 每行额外字段 |
 | --- | --- |
-| `create` | `key`、`title`、`requires`。仅当前开发树的单根计划支持，详见[完整示例](workspace-desk.md#从一份草稿创建依赖图) |
+| `create` | `key`、`title`、`requires`。仅单根计划支持，详见[完整示例](workspace-desk.md#从一份草稿创建依赖图) |
 | `schedule` | `start`、`end` |
 | `move` | `start`、`end`、`original` |
 | `unschedule` | `original` |

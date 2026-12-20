@@ -1,6 +1,6 @@
 # Meros 集成边界
 
-本页说明 Markdown 路径的图与投影。开发树的单根 SQLite 工作区见[常驻服务与日常命令](workspace-resident.md)和[空库示例](../examples/README.md)。
+本页说明 Markdown 路径的图与投影。Linux 上的单根 SQLite 工作区见[常驻服务与日常命令](workspace-resident.md)和[空库示例](../examples/README.md)。
 
 <a name="meros-integration"></a>
 

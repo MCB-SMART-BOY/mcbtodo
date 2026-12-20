@@ -53,4 +53,4 @@ cargo xtask smoke gui --bin-dir "$PWD/target/release" --gui-binary "$GUI"
 cargo xtask smoke native --bin-dir "$PWD/target/release" --gui-binary "$GUI"
 ```
 
-上面的 GUI 路径适用于未设置 CARGO_TARGET_DIR 的独立 Cargo 工作区。也可以直接指向[独立构建](../desktop/README.md)得到的程序。发布前还需单独检查版本、安装、升级和回退。
+上面的 GUI 路径适用于未设置 CARGO_TARGET_DIR 的独立 Cargo 工作区。也可以直接指向[独立构建](../desktop/README.md)得到的程序。版本核对、安装、升级和回退见[0.7.0 切换指南](release-0.7.md)。

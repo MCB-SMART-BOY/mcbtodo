@@ -2,7 +2,7 @@
 
 ## Cargo packages
 
-开发版的核心程序名为 `mcbtodo`。服务、MCP 和交互终端共用这个入口。仓库根目录的 `cargo run` 默认启动 `mcbtodo`。传给 `cargo -p` 的是包名，Rust 导入时把连字符换为下划线，例如 `mcbtodo_domain`。
+核心程序名为 `mcbtodo`。服务、MCP 和交互终端共用这个入口。仓库根目录的 `cargo run` 默认启动 `mcbtodo`。传给 `cargo -p` 的是包名，Rust 导入时把连字符换为下划线，例如 `mcbtodo_domain`。
 
 | Cargo 包名 | 源码目录 | 程序或用途 |
 | --- | --- | --- |
@@ -32,6 +32,6 @@
 
 ## crates.io package rules
 
-工作区内部依赖同时声明 `path` 和 `version`。本地用相对路径，发布后从 registry 解析。根工作区可发布 17 个包。`mcbtodo-xtask` 留在仓库内，`desktop/` 有独立清单。
+工作区内部依赖同时声明 `path` 和 `version`。本地用相对路径，发布后从 registry 解析。0.7.0 从根工作区向 crates.io 发布了 17 个包。`mcbtodo-xtask` 留在仓库内，`desktop/` 有独立清单。
 
 更新包名或新增包时同步检查工作区成员、描述、仓库 URL、docs.rs 目标、[许可证](licensing.md)和[发行包清单](../distro/README.md)。从干净检出运行 `cargo package --workspace --locked --exclude mcbtodo-xtask`，再执行 `cargo xtask verify-crate-packages`，检查每份归档的来源与许可文件。发布准备会从归档构建并执行发布预演。上传顺序见[发布工作流](../.agents/workflows/release.md)。

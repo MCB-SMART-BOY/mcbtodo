@@ -1,6 +1,6 @@
 # 从空库到下一项可执行工作
 
-本页说明 Markdown 路径的日常工作台。开发树的单根 SQLite 工作区见[常驻服务与日常命令](workspace-resident.md)和[空库示例](../examples/README.md)。
+本页说明 Markdown 路径的日常工作台。Linux 上的单根 SQLite 工作区见[常驻服务与日常命令](workspace-resident.md)和[空库示例](../examples/README.md)。
 
 用两项工作试一次完整流程。先写交付说明，写完才能提交复核。你会看到安排时间、设置截止日和解除阻塞分别改变了什么。
 

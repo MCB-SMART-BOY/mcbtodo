@@ -8,7 +8,24 @@
 
 在 Arch 桌面会话里安装后，从应用菜单打开 mcbtodo。首次确认后建库，详见[桌面入门](../../docs/gui-daily.md)。安装不会自动启用[登录自启](../../deploy/systemd/README.md)。
 
-0.7.0 的两份模板都安装 `/usr/bin/mcbtodo` 和 `/usr/bin/mcbtodo-desktop`。菜单使用后者的绝对路径。升级前先看[版本切换步骤](../../docs/release-0.7.md)。预编译模板使用 `mcbtodo-suite` 组合归档，单独的桌面归档不含核心与服务单元。
+## v0.7.0
+
+`mcbtodo` 和 `mcbtodo-bin` 的 `0.7.0-1` 都安装核心和桌面。预编译包使用 `mcbtodo-suite` 组合归档。单独的桌面归档不含核心与服务单元。
+
+| 路径 | 内容 |
+| --- | --- |
+| `/usr/bin/mcbtodo` | 终端、后台服务和按需启动的 Worker |
+| `/usr/bin/mcbtodo-desktop` | 通过 SDK 连接服务的桌面程序 |
+| `/usr/share/applications/mcbtodo.desktop` | 启动 `/usr/bin/mcbtodo-desktop --setup`，另有 `--choose` 动作 |
+| `/usr/lib/systemd/user/mcbtodo-daemon.service` | 启动 `/usr/bin/mcbtodo serve` |
+| `/usr/share/doc/mcbtodo/version` | 整套程序版本 |
+| `/usr/share/licenses/mcbtodo/` | 许可和第三方声明 |
+
+从旧版升级前先看[版本切换步骤](../../docs/release-0.7.md)。更新脚本中的旧命令，检查本机用户单元是否仍指向旧程序。启动服务后运行 `mcbtodo doctor --json` 核对版本与实际路径。要选其他工作区或恢复备份，退出窗口、停止原服务，再运行 `mcbtodo-desktop --choose`。
+
+[x86_64 源码构建](https://github.com/MCB-SMART-BOY/mcbtodo/actions/runs/50662609445)与[预编译包验收](https://github.com/MCB-SMART-BOY/mcbtodo/actions/runs/50666387576)均在独立 Arch 容器中执行。源码配方关闭 GCC LTO，以便 Rust 的链接器处理内置 SQLite。精简镜像的 `NoExtract` 可能跳过 `/usr/share/doc`，排查版本标记时可用 `pacman -Q` 和 `pacman -Qlp 文件名` 区分已安装内容与包内文件。
+
+AArch64 使用独立的 pacman 根目录和用户数据验证安装、从 0.6.0 升级、同版双向切换、无新写入回退，以及 X11 和 Wayland 菜单启动。验证过程中只重启隔离环境内的服务，未重启宿主系统。
 
 ## v0.6.0
 
