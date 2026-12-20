@@ -18,10 +18,8 @@ use crate::{
     error::AdapterError,
     graph::{GraphData, GraphError},
     model::{self, EntityKind, RefRel},
-    projection::{
-        Directory, ReverseDirectory, insert_record, insert_relations, validate_staging_identities,
-    },
-    snapshot::Snapshot,
+    projection::{Directory, ReverseDirectory, stage_records},
+    snapshot::{Snapshot, SnapshotRecord},
 };
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -88,6 +86,12 @@ impl fmt::Display for ConstraintError {
 
 impl std::error::Error for ConstraintError {}
 
+impl From<MerosError> for ConstraintError {
+    fn from(error: MerosError) -> Self {
+        Self::Meros(error)
+    }
+}
+
 impl From<AdapterError> for ConstraintError {
     fn from(error: AdapterError) -> Self {
         match error {
@@ -115,19 +119,9 @@ pub struct ConstraintReport {
 /// This intentionally omits cross-object ownership and acyclicity checks so
 /// tests can prove what Meros enforces by itself.
 pub fn stage_with_meros_schema_only(snapshot: &Snapshot) -> Result<Store, AdapterError> {
-    validate_staging_identities(snapshot)?;
     let mut store = Store::new();
     model::register_adapter(&mut store)?;
-    let mut directory = Directory::new();
-    {
-        let mut tx = store.begin_transaction();
-        for record in &snapshot.records {
-            let object_id = insert_record(&mut tx, record)?;
-            directory.insert(record.id.clone(), object_id);
-        }
-        insert_relations(&mut tx, &snapshot.records, &directory)?;
-        tx.commit()?;
-    }
+    meros::commit(&mut store, |tx| stage_records(tx, &snapshot.records, None))?;
     Ok(store)
 }
 
@@ -135,62 +129,32 @@ pub fn stage_with_meros_schema_only(snapshot: &Snapshot) -> Result<Store, Adapte
 /// ownership and DAG constraints through public reads, commit on success and
 /// roll back on any failure.
 pub fn validate_candidate(snapshot: &Snapshot) -> Result<ValidatedCandidate, ConstraintError> {
-    validate_staging_identities(snapshot).map_err(ConstraintError::from)?;
     let mut store = Store::new();
-    model::register_adapter(&mut store).map_err(ConstraintError::Meros)?;
-    let mut directory = Directory::new();
-    let mut reverse = ReverseDirectory::new();
-    let work_unit_ids: Vec<String> = snapshot
-        .records
-        .iter()
-        .filter(|record| record.kind == EntityKind::WorkUnit)
-        .map(|record| record.id.clone())
-        .collect();
-
-    let mut tx = store.begin_transaction();
-    for record in &snapshot.records {
-        let object_id = insert_record(&mut tx, record).map_err(|error| {
-            tx.rollback();
-            ConstraintError::Meros(error)
-        })?;
-        directory.insert(record.id.clone(), object_id);
-        reverse.insert(object_id, (record.kind, record.id.clone()));
-    }
-    let relation_count = match insert_relations(&mut tx, &snapshot.records, &directory) {
-        Ok(count) => count,
-        Err(error) => {
-            tx.rollback();
-            return Err(ConstraintError::from(error));
-        }
-    };
-
-    let validation = validate_ownership(&tx, &directory, &reverse, &work_unit_ids).and_then(|()| {
-        validate_acyclic(&tx, &reverse)?;
-        Ok(())
-    });
-    if let Err(error) = validation {
-        tx.rollback();
-        return Err(error);
-    }
-    tx.commit().map_err(ConstraintError::Meros)?;
-
-    Ok(ValidatedCandidate {
-        store,
-        report: ConstraintReport {
-            entities: snapshot.records.len(),
-            relations: relation_count,
-            work_units: work_unit_ids.len(),
-        },
-    })
+    model::register_adapter(&mut store)?;
+    let report = meros::commit(&mut store, |tx| -> Result<_, ConstraintError> {
+        let (directory, reverse, relations) = stage_records(tx, &snapshot.records, None)?;
+        let work_units = validate_ownership(tx, &directory, &reverse, &snapshot.records)?;
+        validate_acyclic(tx, &reverse)?;
+        Ok(ConstraintReport {
+            entities: directory.len(),
+            relations,
+            work_units,
+        })
+    })?
+    .value;
+    Ok(ValidatedCandidate { store, report })
 }
 
 fn validate_ownership(
     store: &Store,
     directory: &Directory,
     reverse: &ReverseDirectory,
-    work_unit_ids: &[String],
-) -> Result<(), ConstraintError> {
-    for work_unit in work_unit_ids {
+    records: &[SnapshotRecord],
+) -> Result<usize, ConstraintError> {
+    let mut count = 0;
+    for record in records.iter().filter(|r| r.kind == EntityKind::WorkUnit) {
+        count += 1;
+        let work_unit = &record.id;
         let object_id = *directory.get(work_unit).ok_or_else(|| {
             ConstraintError::GraphStore(format!(
                 "work unit {work_unit} missing from staging directory"
@@ -224,7 +188,7 @@ fn validate_ownership(
             });
         }
     }
-    Ok(())
+    Ok(count)
 }
 
 fn single_target(
@@ -235,10 +199,7 @@ fn single_target(
     object_id: ObjectId,
 ) -> Result<ObjectId, ConstraintError> {
     // Every schema registered by this adapter requires one target per instance.
-    let mut targets = relation
-        .links()
-        .targets(store, object_id)
-        .map_err(ConstraintError::Meros)?;
+    let mut targets = relation.links().targets(store, object_id)?;
     let first = targets.next();
     let actual = usize::from(first.is_some()) + targets.count();
     if let Some((_, target)) = first

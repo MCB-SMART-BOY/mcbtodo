@@ -3,7 +3,7 @@
 //! Payloads carry raw validated contract attributes and contain no Meros
 //! `ObjectId`s. Business UUIDs live in the adapter's external identity map.
 
-use meros::{Links, MerosError, RoleTarget, StoreWrite};
+use meros::{Links, MerosError, Objects, RoleTarget, StoreWrite};
 
 pub const KIND_PROJECT: &str = "mcbtodo.project/v1";
 pub const KIND_TASK: &str = "mcbtodo.task/v1";
@@ -11,6 +11,13 @@ pub const KIND_WORK_UNIT: &str = "mcbtodo.work-unit/v1";
 pub const KIND_CALENDAR_EVENT: &str = "mcbtodo.calendar-event/v1";
 pub const KIND_REMINDER: &str = "mcbtodo.reminder/v1";
 pub const KIND_INBOX_ENTRY: &str = "mcbtodo.inbox-entry/v1";
+
+const PROJECTS: Objects<ProjectPayload> = Objects::new(KIND_PROJECT);
+const TASKS: Objects<TaskPayload> = Objects::new(KIND_TASK);
+pub(crate) const WORK_UNITS: Objects<WorkUnitPayload> = Objects::new(KIND_WORK_UNIT);
+const CALENDAR_EVENTS: Objects<CalendarEventPayload> = Objects::new(KIND_CALENDAR_EVENT);
+const REMINDERS: Objects<ReminderPayload> = Objects::new(KIND_REMINDER);
+const INBOX_ENTRIES: Objects<InboxEntryPayload> = Objects::new(KIND_INBOX_ENTRY);
 
 pub const SCHEMA_REF_PROJECT: &str = "mcbtodo.projection.ref.project";
 pub const SCHEMA_REF_PARENT_TASK: &str = "mcbtodo.projection.ref.parent_task";
@@ -155,24 +162,19 @@ pub struct InboxEntryPayload {
 /// `RoleTarget` cannot express a union of allowed data types. The projection
 /// contract validator checks the exact source/target kind pair.
 pub fn register_adapter<S: StoreWrite>(store: &mut S) -> Result<(), MerosError> {
-    store.register_type::<ProjectPayload>(KIND_PROJECT)?;
-    store.register_type::<TaskPayload>(KIND_TASK)?;
-    store.register_type::<WorkUnitPayload>(KIND_WORK_UNIT)?;
-    store.register_type::<CalendarEventPayload>(KIND_CALENDAR_EVENT)?;
-    store.register_type::<ReminderPayload>(KIND_REMINDER)?;
-    store.register_type::<InboxEntryPayload>(KIND_INBOX_ENTRY)?;
+    PROJECTS.register(store)?;
+    TASKS.register(store)?;
+    WORK_UNITS.register(store)?;
+    CALENDAR_EVENTS.register(store)?;
+    REMINDERS.register(store)?;
+    INBOX_ENTRIES.register(store)?;
 
-    let data = |kind: &str| RoleTarget::Data(kind.into());
     for (relation, source, target) in [
-        (RefRel::Project, RoleTarget::Any, data(KIND_PROJECT)),
-        (RefRel::ParentTask, data(KIND_WORK_UNIT), data(KIND_TASK)),
-        (
-            RefRel::DependsOn,
-            data(KIND_WORK_UNIT),
-            data(KIND_WORK_UNIT),
-        ),
-        (RefRel::Template, data(KIND_TASK), data(KIND_TASK)),
-        (RefRel::Target, data(KIND_REMINDER), RoleTarget::Any),
+        (RefRel::Project, RoleTarget::Any, PROJECTS.role()),
+        (RefRel::ParentTask, WORK_UNITS.role(), TASKS.role()),
+        (RefRel::DependsOn, WORK_UNITS.role(), WORK_UNITS.role()),
+        (RefRel::Template, TASKS.role(), TASKS.role()),
+        (RefRel::Target, REMINDERS.role(), RoleTarget::Any),
     ] {
         relation.links().register_roles(store, source, target)?;
     }

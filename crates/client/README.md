@@ -5,11 +5,17 @@ The default build connects to an explicit endpoint. It never starts the service,
 creates a workspace, opens SQLite, launches an agent or retries a write.
 Run calls on a background thread in an interactive application.
 
-SDK 0.8.0 targets core 0.7.1 and workspace IPC v3. The linked build exports
+This local SDK 0.8.1 candidate targets core 0.7.2 and workspace IPC v3. The linked build exports
 `SDK_VERSION`, `CORE_VERSION` and `WORKSPACE_IPC`. Connections and local host
 commands require that core build and validate the workspace identity.
 
-## Install
+## Choose a matching service
+
+Build this candidate and its service from the same checkout. For the published
+0.7.2 core, use [SDK 0.7.2](https://crates.io/crates/mcbtodo-client/0.7.2).
+The published SDK 0.8.0 checks the exact core version and requires core 0.7.1.
+
+## Install SDK 0.8.0 with core 0.7.1
 
 Add the [published SDK](https://crates.io/crates/mcbtodo-client/0.8.0) to your Cargo manifest.
 
@@ -21,7 +27,7 @@ mcbtodo-client = "=0.8.0"
 Install the matching Linux service with `cargo install --locked --version '=0.7.1' mcbtodo`.
 Run `mcbtodo serve` on an initialized workspace before connecting. The originally
 published 0.7.1 server accepts direct creation and prerequisite edits. For
-accurate previews of these two actions, use the service from the updated core
+accurate previews of these two actions, build both the SDK candidate and service from this
 source tree. An empty review for either is rejected. A preview failure
 never authorizes a direct submission.
 
