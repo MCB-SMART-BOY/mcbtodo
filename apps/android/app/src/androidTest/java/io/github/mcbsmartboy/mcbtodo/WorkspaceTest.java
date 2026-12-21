@@ -12,6 +12,8 @@ import android.view.View;
 import android.widget.CheckBox;
 import android.widget.EditText;
 import android.widget.ListView;
+import android.widget.RadioButton;
+import android.widget.RadioGroup;
 import android.widget.TextView;
 
 import androidx.test.ext.junit.runners.AndroidJUnit4;
@@ -65,7 +67,16 @@ public final class WorkspaceTest {
         onUi(() -> {
             View target = activity.findViewById(id);
             assertTrue(target != null && target.isShown() && target.isEnabled());
-            assertTrue(target.performClick());
+            // RadioGroup listens for checked-state changes. A RadioButton
+            // can switch the active filter without a View.OnClickListener.
+            boolean handled = target.performClick();
+            if (target instanceof RadioButton) {
+                RadioGroup filters = activity.findViewById(R.id.filters);
+                assertEquals(id, filters.getCheckedRadioButtonId());
+                assertTrue(((RadioButton) target).isChecked());
+            } else {
+                assertTrue(handled);
+            }
             return null;
         });
     }
