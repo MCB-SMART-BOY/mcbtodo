@@ -114,9 +114,12 @@ platform.buildRustPackage {
   # Exercise the installed entry points, including the one referenced by
   # the user service. No session bus, writable vault or running daemon needed.
   doInstallCheck = stdenv.buildPlatform.canExecute stdenv.hostPlatform;
+  nativeInstallCheckInputs = [ pkgs.jq ];
   installCheckPhase = ''
     runHook preInstallCheck
     test "$("$out/bin/mcbtodo" --version)" = "mcbtodo $version"
+    "$out/bin/mcbtodo" --build-info | jq -e --arg version "$version" \
+      '.program == "mcbtodo" and .version == $version and (.workspace_ipc | type == "number" and . > 0)'
     grep -Fx "ExecStart=\"$out/bin/mcbtodo\" serve" "$out/lib/systemd/user/mcbtodo-daemon.service"
     "$out/bin/mcbtodo" serve --help >/dev/null
     # Compare the final package file against the actual installer template.

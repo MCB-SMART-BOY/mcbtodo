@@ -73,9 +73,13 @@ fn release_version(tag: &str) -> Result<&str> {
     Ok(version)
 }
 
-fn desktop_contract(version: &str, sdk: &str, core: &str) -> Value {
+pub(crate) fn ipc_package() -> String {
+    format!("mcbtodo-workspace-ipc-{WORKSPACE_IPC}")
+}
+
+fn desktop_contract(version: &str, sdk: &str) -> Value {
     json!({
-        "version": version, "core": core,
+        "version": version,
         "sdk": sdk, "workspace_ipc": WORKSPACE_IPC,
     })
 }
@@ -103,7 +107,7 @@ fn tagged_versions(root: &Path, head: &str) -> Result<(String, String)> {
     ))
 }
 
-fn desktop_sdk(dir: &Path, version: &str, core: &str, record: &Value) -> Result<String> {
+fn desktop_sdk(dir: &Path, version: &str, record: &Value) -> Result<String> {
     let source = format!("{DESKTOP}-{version}-source.tar.gz");
     ensure!(
         asset(dir, &source)? == record["asset_sha256"][&source],
@@ -116,13 +120,24 @@ fn desktop_sdk(dir: &Path, version: &str, core: &str, record: &Value) -> Result<
             .arg(format!("{DESKTOP}-{version}/Cargo.lock")),
     )?;
     let lock: toml::Value = toml::from_str(&lock)?;
+    desktop_lock_sdk(&lock, version)
+}
+
+fn desktop_lock_sdk(lock: &toml::Value, version: &str) -> Result<String> {
     let registry = Some("registry+https://github.com/rust-lang/crates.io-index");
     ensure!(
-        locked_version(&lock, DESKTOP, None)? == version
-            && locked_version(&lock, "mcbtodo-protocol", registry)? == core,
-        "desktop lock does not match the selected desktop and core releases"
+        locked_version(lock, DESKTOP, None)? == version,
+        "desktop lock does not match the selected desktop release"
     );
-    Ok(locked_version(&lock, "mcbtodo-client", registry)?.to_owned())
+    // Check the source of the wire crate, never compare its package version
+    // with the release selected for the other side of the connection.
+    locked_version(lock, "mcbtodo-protocol", registry)?;
+    let sdk = locked_version(lock, "mcbtodo-client", registry)?;
+    ensure!(
+        version.rsplit_once('.').map(|p| p.0) == sdk.rsplit_once('.').map(|p| p.0),
+        "Desktop and SDK must share major and minor versions"
+    );
+    Ok(sdk.to_owned())
 }
 
 fn locked_version<'a>(lock: &'a toml::Value, name: &str, source: Option<&str>) -> Result<&'a str> {
@@ -180,19 +195,14 @@ fn verify_core(record: &Value, arch: &str, head: &str, version: &str, sdk: &str)
     Ok(())
 }
 
-fn verify_desktop(
-    record: &Value,
-    arch: &str,
-    tag: &str,
-    commit: &str,
-    sdk: &str,
-    core: &str,
-) -> Result<()> {
+fn verify_desktop(record: &Value, arch: &str, tag: &str, commit: &str, sdk: &str) -> Result<()> {
     release_version(tag)?;
     verify_record(record, DESKTOP, arch, tag, commit)?;
     ensure!(
-        record["core"] == core && record["sdk"] == sdk && record["workspace_ipc"] == WORKSPACE_IPC,
-        "expected core {core} and SDK {sdk}"
+        record.get("core").is_none()
+            && record["sdk"] == sdk
+            && record["workspace_ipc"] == WORKSPACE_IPC,
+        "expected SDK {sdk} and workspace IPC {WORKSPACE_IPC} without a core version pin"
     );
     Ok(())
 }
@@ -238,8 +248,15 @@ fn stage_core(root: &Path, dir: &Path, arch: &str, head: &str, tree: &Path) -> R
         "core release tag does not match its lock"
     );
     stage(dir, &core, arch, CORE, CORE_FILES, tree)?;
+    check_runtime(tree, arch, &version)?;
+    Ok(core)
+}
+
+fn check_runtime(tree: &Path, arch: &str, version: &str) -> Result<()> {
     if arch == ARCH {
-        check_version(&tree.join("usr/bin/mcbtodo"), CORE, &version)?;
+        let bin = tree.join("usr/bin/mcbtodo");
+        check_version(&bin, CORE, version)?;
+        crate::release::check_core_contract(&bin, version)?;
     }
     check_unit(&fs::read_to_string(
         tree.join("usr/lib/systemd/user/mcbtodo-daemon.service"),
@@ -248,7 +265,7 @@ fn stage_core(root: &Path, dir: &Path, arch: &str, head: &str, tree: &Path) -> R
     fs::create_dir_all(stamp.parent().unwrap())?;
     fs::write(&stamp, format!("{version}\n"))?;
     fs::set_permissions(stamp, fs::Permissions::from_mode(0o644))?;
-    Ok(core)
+    Ok(())
 }
 
 // Arch pinning can inspect both releases, but never run a foreign binary.
@@ -263,13 +280,13 @@ pub(crate) fn core_asset(root: &Path, dir: &Path, arch: &str, head: &str) -> Res
     )
 }
 
-fn check_desktop(tree: &Path, version: &str, sdk: &str, core: &str) -> Result<()> {
+fn check_desktop(tree: &Path, version: &str, sdk: &str) -> Result<()> {
     check_entry_file(&fs::read_to_string(tree.join(ENTRY))?)?;
     let requires: Value = serde_json::from_slice(&fs::read(
         tree.join("usr/share/doc/mcbtodo-desktop/requires.json"),
     )?)?;
     ensure!(
-        requires == json!({"mcbtodo":format!("={core}"),"workspace_ipc":WORKSPACE_IPC}),
+        requires == json!({"workspace_ipc":WORKSPACE_IPC}),
         "wrong desktop runtime requirements"
     );
     run(Command::new("desktop-file-validate").arg(tree.join(ENTRY)))?;
@@ -286,8 +303,8 @@ fn check_desktop(tree: &Path, version: &str, sdk: &str, core: &str) -> Result<()
     ensure!(
         desktop("--version")? == format!("{DESKTOP} {version}")
             && serde_json::from_str::<Value>(&desktop("--build-info")?)?
-                == desktop_contract(version, sdk, core),
-        "desktop binary does not match its version, SDK, core or IPC contract"
+                == desktop_contract(version, sdk),
+        "desktop binary does not match its version, SDK or IPC contract"
     );
     Ok(())
 }
@@ -365,6 +382,7 @@ fn compare(tree: &Path, extracted: &Path) -> Result<()> {
 }
 
 fn deb(tree: &Path, scratch: &Path, arch: &str, version: &str) -> Result<PathBuf> {
+    let ipc = ipc_package();
     let dir = scratch.join("debian");
     fs::create_dir(&dir)?;
     let package = dir.join("mcbtodo");
@@ -417,6 +435,7 @@ Priority: optional
 Maintainer: MCB-SMART-BOY <2720838051@qq.com>
 Homepage: {URL}
 Installed-Size: {kib}
+Provides: {ipc}
 Depends: {requires}
 Description: {SUMMARY}
  Includes the mcbtodo runtime and user service definition.
@@ -432,9 +451,13 @@ Description: {SUMMARY}
         "Package",
         "Version",
         "Architecture",
+        "Provides",
     ]))?;
     ensure!(
-        metadata == format!("Package: mcbtodo\nVersion: {version}-1\nArchitecture: {arch}"),
+        metadata
+            == format!(
+                "Package: mcbtodo\nVersion: {version}-1\nArchitecture: {arch}\nProvides: {ipc}"
+            ),
         "unexpected Debian package metadata: {metadata}"
     );
     let extracted = scratch.join("deb-check");
@@ -447,6 +470,7 @@ Description: {SUMMARY}
 }
 
 fn rpm(tree: &Path, scratch: &Path, version: &str) -> Result<PathBuf> {
+    let ipc = ipc_package();
     let spec = scratch.join("mcbtodo.spec");
     // Leave the compiled files byte-identical across formats. RPM still runs
     // ELF dependency generation independently of the packaging host's distro.
@@ -462,6 +486,7 @@ Version: {version}
 Release: 1
 Summary: {SUMMARY}
 License: Apache-2.0
+Provides: {ipc}
 URL: {URL}
 Source0: mcbtodo-linux-{ARCH}.tar.gz
 
@@ -502,6 +527,14 @@ tar -xzf "%{{SOURCE0}}" -C "%{{buildroot}}"
         "unexpected RPM metadata: {metadata}"
     );
     let deps = stdout(Command::new("rpm").arg("-qpR").arg(&file))?;
+    let provides = stdout(Command::new("rpm").args(["-qp", "--provides"]).arg(&file))?;
+    ensure!(
+        provides
+            .lines()
+            .filter(|name| name.starts_with("mcbtodo-workspace-ipc-"))
+            .eq([ipc.as_str()]),
+        "unexpected RPM workspace IPC capabilities: {provides}"
+    );
     ensure!(
         deps.contains("libc.so.6(GLIBC_"),
         "no glibc requirements in RPM"
@@ -608,20 +641,114 @@ impl CorePackages {
     pub(crate) fn build(&self, root: &Path) -> Result<()> {
         let (stage, core) = self.prepare(root)?;
         let scratch = stage.path();
-        let tree = scratch.join("tree");
-        let arch = if ARCH == "aarch64" { "arm64" } else { "amd64" };
         let version = release_version(&self.core_tag)?;
-        let deb = deb(&tree, scratch, arch, version)?;
-        archive(scratch, "tree", "usr", &format!("mcbtodo-linux-{ARCH}"))?;
-        let rpm = rpm(&tree, scratch, version)?;
+        let packages = system_packages(scratch, version)?;
         self.finish(
             root,
             scratch,
             json!({"inputs":{CORE:core},"binary_sha256":core["binary_sha256"]}),
             "core-packages",
-            &[deb, rpm],
+            &packages,
         )
     }
+
+    // Keep rehearsals out of finish(): they may never acquire release provenance.
+    pub(crate) fn upgrade_fixture(&self, root: &Path) -> Result<()> {
+        let (stage, core) = self.prepare(root)?;
+        let scratch = stage.path();
+        let source = scratch.join("source");
+        fs::create_dir(&source)?;
+        let tar = scratch.join("fixture.tar");
+        run(Command::new("git")
+            .current_dir(root)
+            .args(["archive", "--format=tar", "-o"])
+            .arg(&tar)
+            .arg(core["commit"].as_str().context("missing core commit")?))?;
+        extract(&tar, &source)?;
+        let version = release_version(&self.core_tag)?;
+        let next = patch_workspace(&source, version)?;
+        let build = scratch.join("target");
+        run(crate::engineering::cargo(&source)
+            .args([
+                "build",
+                "--locked",
+                "-p",
+                CORE,
+                "--bin",
+                CORE,
+                "--target-dir",
+            ])
+            .arg(&build))?;
+        let tree = scratch.join("tree");
+        fs::copy(build.join("debug/mcbtodo"), tree.join("usr/bin/mcbtodo"))?;
+        check_runtime(&tree, ARCH, &next)?;
+        let output = scratch.join("fixture");
+        fs::create_dir(&output)?;
+        for file in system_packages(scratch, &next)? {
+            fs::rename(&file, output.join(file.file_name().unwrap()))?;
+        }
+        let out = root.join(&self.out_dir);
+        ensure!(!out.try_exists()?, "fixture output already exists");
+        fs::rename(output, out)?;
+        println!("Test-only core {version} -> {next}, workspace IPC {WORKSPACE_IPC}");
+        Ok(())
+    }
+}
+
+fn system_packages(scratch: &Path, version: &str) -> Result<[PathBuf; 2]> {
+    let tree = scratch.join("tree");
+    let arch = if ARCH == "aarch64" { "arm64" } else { "amd64" };
+    let deb = deb(&tree, scratch, arch, version)?;
+    archive(scratch, "tree", "usr", &format!("mcbtodo-linux-{ARCH}"))?;
+    let rpm = rpm(&tree, scratch, version)?;
+    Ok([deb, rpm])
+}
+
+// Only members inheriting the runtime's workspace version change. Keep the
+// SDK, the wire crates and all registry checksums at the original resolution.
+fn patch_workspace(root: &Path, version: &str) -> Result<String> {
+    let (series, patch) = version.rsplit_once('.').context("missing patch")?;
+    let patch = patch
+        .parse::<u64>()?
+        .checked_add(1)
+        .context("patch overflow")?;
+    let next = format!("{series}.{patch}");
+    let path = root.join("Cargo.toml");
+    let mut manifest: toml::Table = toml::from_str(&fs::read_to_string(&path)?)?;
+    let current = &mut manifest["workspace"]["package"]["version"];
+    ensure!(
+        current.as_str() == Some(version),
+        "unexpected workspace version"
+    );
+    *current = next.clone().into();
+    fs::write(path, toml::to_string(&manifest)?)?;
+    let path = root.join("Cargo.lock");
+    let mut lock: toml::Table = toml::from_str(&fs::read_to_string(&path)?)?;
+    let metadata = crate::engineering::metadata(root)?;
+    let members = metadata["packages"]
+        .as_array()
+        .context("missing workspace packages")?;
+    for package in lock["package"]
+        .as_array_mut()
+        .context("missing lock packages")?
+    {
+        if package.get("source").is_some() || package["version"].as_str() != Some(version) {
+            continue;
+        }
+        let name = package["name"].as_str().context("missing package name")?;
+        if members
+            .iter()
+            .any(|p| p["name"] == name && p["version"] == next)
+        {
+            ensure!(
+                name != "mcbtodo-client",
+                "SDK must not follow the core version"
+            );
+            package["version"] = next.clone().into();
+        }
+    }
+    fs::write(path, toml::to_string(&lock)?)?;
+    Ok(next)
 }
 
 fn archive(scratch: &Path, dir: &str, member: &str, stem: &str) -> Result<PathBuf> {
@@ -655,17 +782,16 @@ impl Suite {
         let desktop = manifest(&dir, &format!("provenance-desktop-linux-{ARCH}.json"))?;
         let version = release_version(&self.desktop_tag)?;
         let runtime = release_version(&self.core.core_tag)?;
-        let sdk = desktop_sdk(&dir, version, runtime, &desktop)?;
+        let sdk = desktop_sdk(&dir, version, &desktop)?;
         verify_desktop(
             &desktop,
             ARCH,
             &self.desktop_tag,
             &self.desktop_commit,
             &sdk,
-            runtime,
         )?;
         stage(&dir, &desktop, ARCH, DESKTOP, DESKTOP_FILES, &tree)?;
-        check_desktop(&tree, version, &sdk, runtime)?;
+        check_desktop(&tree, version, &sdk)?;
         let label = suite_label(runtime, version);
         let stem = format!("mcbtodo-{label}-linux-{ARCH}");
         fs::rename(&tree, scratch.join(&stem))?;
@@ -718,6 +844,35 @@ version = "1.2.3"
     }
 
     #[test]
+    fn desktop_lock_pins_its_own_registry_inputs_not_the_selected_core() -> Result<()> {
+        let lock = r#"[[package]]
+name = "mcbtodo-desktop"
+version = "1.5.3"
+[[package]]
+name = "mcbtodo-client"
+version = "1.5.9"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+[[package]]
+name = "mcbtodo-protocol"
+version = "2.0.1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+"#;
+        let check = |text: &str| desktop_lock_sdk(&toml::from_str(text)?, "1.5.3");
+        assert_eq!(check(lock)?, "1.5.9");
+        assert_eq!(check(&lock.replace("2.0.1", "3.4.5"))?, "1.5.9");
+        for bad in [
+            lock.replace("1.5.3", "1.5.4"),
+            lock.replace("1.5.9", "1.6.0"),
+            lock.replace("1.5.9", "2.5.0"),
+            lock.replace("registry+", "git+"),
+            lock.replace("mcbtodo-protocol", "mcbtodo-else"),
+        ] {
+            assert!(check(&bad).is_err());
+        }
+        Ok(())
+    }
+
+    #[test]
     fn independent_sdk_and_release_versions_are_bound_to_their_own_inputs() -> Result<()> {
         let head = "a".repeat(40);
         let version = "2.3.4";
@@ -732,16 +887,26 @@ version = "1.2.3"
         assert!(verify_core(&core, "aarch64", &head, version, "0.0.0").is_err());
         let mut desktop = json!({
             "commit":head, "repository":"MCB-SMART-BOY/mcbtodo-desktop","tag":"v1.2.3","platform":"linux-aarch64","profile":"release",
-            "sdk":"1.4.5","core":version,"workspace_ipc":WORKSPACE_IPC,
+            "sdk":"1.2.5","workspace_ipc":WORKSPACE_IPC,
             "binary_sha256":{DESKTOP:"c".repeat(64)},"asset_sha256":{"mcbtodo-desktop-linux-aarch64.tar.gz":"d".repeat(64)}
         });
-        let verify =
-            |record: &Value| verify_desktop(record, "aarch64", "v1.2.3", &head, "1.4.5", version);
+        let verify = |record: &Value| verify_desktop(record, "aarch64", "v1.2.3", &head, "1.2.5");
         verify(&desktop)?;
+        let mut upgraded = core.clone();
+        upgraded["tag"] = json!("v2.3.5");
+        upgraded["versions"][CORE] = json!("2.3.5");
+        verify_core(&upgraded, "aarch64", &head, "2.3.5", "0.7.2")?;
+        upgraded["workspace_ipc"] = json!(WORKSPACE_IPC + 1);
+        assert!(verify_core(&upgraded, "aarch64", &head, "2.3.5", "0.7.2").is_err());
+        let mut pinned = desktop.clone();
+        pinned["core"] = json!(version);
+        assert!(verify(&pinned).is_err());
+        let mut wrong_ipc = desktop.clone();
+        wrong_ipc["workspace_ipc"] = json!(WORKSPACE_IPC + 1);
+        assert!(verify(&wrong_ipc).is_err());
         for (key, bad) in [
             ("profile", "debug"),
             ("sdk", "0.0.0"),
-            ("core", "0.0.0"),
             ("platform", "linux-x86_64"),
             ("repository", "MCB-SMART-BOY/mcbtodo"),
             ("commit", &"b".repeat(40)),

@@ -1,6 +1,6 @@
 //! The git tag is an input to the archive, so pin AUR recipes after building the tag.
 use crate::engineering::run;
-use crate::linux_dist::{asset, core_asset, core_commit};
+use crate::linux_dist::{asset, core_asset, core_commit, ipc_package};
 use anyhow::{Result, ensure};
 use std::{fs, path::Path, process::Command};
 
@@ -28,21 +28,22 @@ fn validate(info: &str, binary: bool) -> Result<()> {
     );
     ensure!(
         field(info, "depends") == ["glibc", "gcc-libs", "systemd"]
+            && field(info, "checkdepends") == ["jq"]
             && field(info, "url") == [env!("CARGO_PKG_REPOSITORY")]
             && field(info, "license") == ["Apache-2.0"],
         "unexpected {name} runtime dependencies or metadata"
     );
     if binary {
         ensure!(
-            field(info, "provides") == [format!("mcbtodo={v}")]
+            field(info, "provides") == [format!("mcbtodo={v}"), ipc_package()]
                 && field(info, "conflicts") == ["mcbtodo"]
                 && field(info, "makedepends").is_empty(),
-            "binary package must provide and conflict with mcbtodo without build dependencies"
+            "binary package must provide the core and its IPC contract and conflict with mcbtodo"
         );
     } else {
         ensure!(
             field(info, "makedepends") == ["cargo"]
-                && field(info, "provides").is_empty()
+                && field(info, "provides") == [ipc_package()]
                 && field(info, "conflicts").is_empty(),
             "unexpected source package dependencies or conflicts"
         );
@@ -122,6 +123,8 @@ fn pin(root: &Path, source: &Path, binary: &Path, assets: &Path) -> Result<()> {
     for dir in [source, binary] {
         let updated = fs::read_to_string(dir.join("PKGBUILD.in"))?
             .replace("@VERSION@", VERSION)
+            .replace("@IPC_PACKAGE@", &ipc_package())
+            .replace("@IPC@", &mcbtodo_client::WORKSPACE_IPC.to_string())
             .replace("@SOURCE_SHA256@", &source_hash)
             .replace("@X86_64_SHA256@", &x86)
             .replace("@AARCH64_SHA256@", &arm);
@@ -166,7 +169,14 @@ pub(crate) fn aur(root: &Path, build: bool, assets: Option<&Path>) -> Result<()>
         );
         infos.push(info);
     }
-    for key in ["pkgver", "pkgrel", "depends", "license", "url"] {
+    for key in [
+        "pkgver",
+        "pkgrel",
+        "depends",
+        "checkdepends",
+        "license",
+        "url",
+    ] {
         ensure!(
             field(&infos[0], key) == field(&infos[1], key),
             "AUR packages disagree on {key}"
@@ -208,13 +218,16 @@ mod tests {
             "pkgbase = mcbtodo\npkgname = mcbtodo\npkgver = 1.0.0\narch = x86_64\narch = aarch64\n\
              url = {url}\nlicense = Apache-2.0\nmakedepends = cargo\n\
              depends = glibc\ndepends = gcc-libs\ndepends = systemd\n\
-             source = {file}::{url}/releases/download/v1.0.0/{file}\nsha256sums = {}",
+             checkdepends = jq\nprovides = {}\nsource = {file}::{url}/releases/download/v1.0.0/{file}\nsha256sums = {}",
+            ipc_package(),
             "a".repeat(64)
         );
         validate(&valid, false)?;
         for bad in [
             format!("{valid}\nsource = other"),
             format!("{valid}\ndepends = noto-fonts"),
+            valid.replace(&ipc_package(), "mcbtodo-workspace-ipc-0"),
+            valid.replace("checkdepends = jq", ""),
             valid.replace("download/v", "download/"),
             valid.replace("arch = aarch64", ""),
             valid.replace(&"a".repeat(64), "SKIP"),
@@ -229,7 +242,8 @@ mod tests {
         let url = env!("CARGO_PKG_REPOSITORY");
         let mut valid = format!(
             "pkgbase = mcbtodo-bin\npkgname = mcbtodo-bin\npkgver = 1.0.0\narch = x86_64\narch = aarch64\n\
-            url = {url}\nlicense = Apache-2.0\ndepends = glibc\ndepends = gcc-libs\ndepends = systemd\nprovides = mcbtodo=1.0.0\nconflicts = mcbtodo\n",
+            url = {url}\nlicense = Apache-2.0\ndepends = glibc\ndepends = gcc-libs\ndepends = systemd\ncheckdepends = jq\nprovides = mcbtodo=1.0.0\nprovides = {}\nconflicts = mcbtodo\n",
+            ipc_package(),
         );
         for (arch, byte) in ARCHES.into_iter().zip(["a", "b"]) {
             valid += &format!(
@@ -242,6 +256,7 @@ mod tests {
         for bad in [
             "conflicts = mcbtodo",
             "provides = mcbtodo=1.0.0",
+            "mcbtodo-workspace-ipc-",
             "source_aarch64",
             "1.0.0-linux",
             "sha256sums_x86_64",

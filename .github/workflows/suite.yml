@@ -100,7 +100,12 @@ jobs:
         if: inputs.desktop_tag != ''
         working-directory: ${{ runner.temp }}/source
         run: cargo test --locked --test gui -- --ignored --exact creates_completes_and_reopens_work --nocapture
-      - name: Test both package managers against a desktop-only patch build
+      - name: Build a test-only core patch keeping the SDK and wire crates fixed
+        if: inputs.desktop_tag != ''
+        run: |
+          cargo xtask core-upgrade-fixture --core-tag "$CORE_TAG" --core-dir "$RUNNER_TEMP/core" \
+            --out-dir "$RUNNER_TEMP/next-core"
+      - name: Exercise independent core and desktop upgrades in private package databases
         if: inputs.desktop_tag != ''
         working-directory: ${{ runner.temp }}/source
         run: |
@@ -108,7 +113,9 @@ jobs:
           next="${version%.*}.$((${version##*.}+1))"
           sed -i "/^name = \"mcbtodo-desktop\"$/,/^version =/ s/^version = \"$version\"/version = \"$next\"/" Cargo.toml Cargo.lock
           cargo build --locked --bin mcbtodo-desktop
-          sudo scripts/test-upgrade.sh "$RUNNER_TEMP/system" "$RUNNER_TEMP/desktop" "$PWD/target/debug/mcbtodo-desktop"
+          cargo build --locked --manifest-path xtask/Cargo.toml --target-dir "$RUNNER_TEMP/desktop-tools"
+          sudo "$RUNNER_TEMP/desktop-tools/debug/mcbtodo-desktop-xtask" test-upgrade \
+            "$RUNNER_TEMP/system" "$RUNNER_TEMP/desktop" "$PWD/target/debug/mcbtodo-desktop" "$RUNNER_TEMP/next-core"
       - name: Resolve and remove actual packages on Ubuntu and Fedora
         if: inputs.desktop_tag != ''
         run: |
@@ -117,17 +124,25 @@ jobs:
           /usr/bin/mcbtodo-desktop --version
           desktop-file-validate /usr/share/applications/mcbtodo.desktop
           XDG_RUNTIME_DIR=$(mktemp -d) systemd-analyze --user verify /usr/lib/systemd/user/mcbtodo-daemon.service
+          sha256sum /usr/bin/mcbtodo-desktop > "$RUNNER_TEMP/original-desktop.sha256"
+          sudo apt-get install --yes "$RUNNER_TEMP"/next-core/*.deb
+          sha256sum -c "$RUNNER_TEMP/original-desktop.sha256"
+          (cd "$RUNNER_TEMP/source" && MCB_RUNTIME_DIR=/usr/bin MCB_TEST_DESKTOP_BINARY=/usr/bin/mcbtodo-desktop \
+            cargo test --locked --test gui -- --ignored --exact creates_completes_and_reopens_work --nocapture)
           sudo apt-get purge --yes mcbtodo-desktop
           test ! -e /usr/bin/mcbtodo-desktop
           cargo xtask smoke --bin-dir /usr/bin daily
           sudo apt-get purge --yes mcbtodo
           test ! -e /usr/bin/mcbtodo
           docker run --rm -v "$RUNNER_TEMP/system:/core:ro" -v "$RUNNER_TEMP/desktop:/desktop:ro" \
+            -v "$RUNNER_TEMP/next-core:/next-core:ro" \
             registry.fedoraproject.org/fedora:44 bash -eu -c '
             dnf -y install /core/*.rpm
             dnf -y install /desktop/*.rpm
             rpm -V mcbtodo mcbtodo-desktop
             mcbtodo-desktop --version
+            dnf -y upgrade /next-core/*.rpm
+            rpm -V mcbtodo mcbtodo-desktop
             dnf -y remove mcbtodo-desktop
             test ! -e /usr/bin/mcbtodo-desktop
             mcbtodo serve --help

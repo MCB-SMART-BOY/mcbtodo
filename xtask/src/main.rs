@@ -88,6 +88,9 @@ enum Task {
     /// Package only the tagged core as native DEB and RPM files.
     #[cfg(target_os = "linux")]
     CorePackages(linux_dist::CorePackages),
+    /// Rebuild the tagged runtime at the next patch for private upgrade tests only.
+    #[cfg(target_os = "linux")]
+    CoreUpgradeFixture(linux_dist::CorePackages),
     /// Combine two verified releases into one versioned, portable tar archive.
     #[cfg(target_os = "linux")]
     SuiteDist(linux_dist::Suite),
@@ -333,6 +336,8 @@ fn main() -> Result<()> {
         Task::SuiteDist(options) => options.build(root),
         #[cfg(target_os = "linux")]
         Task::CorePackages(options) => options.build(root),
+        #[cfg(target_os = "linux")]
+        Task::CoreUpgradeFixture(options) => options.upgrade_fixture(root),
         #[cfg(target_os = "linux")]
         Task::LinuxDist(options) => release::distribute(root, options.out_dir.as_deref()),
         #[cfg(any(target_os = "macos", windows))]

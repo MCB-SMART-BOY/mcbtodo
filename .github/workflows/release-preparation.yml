@@ -195,7 +195,7 @@ jobs:
         with:
           enable_kvm: false
           set_as_trusted_user: false
-          nix_path: nixpkgs=https://github.com/NixOS/nixpkgs/archive/1e69be93f90631933f1b6cb823bc985c152d2575.tar.gz
+          nix_path: nixpkgs=https://github.com/NixOS/nixpkgs/archive/23bf3288d87fd6d46b0f2ef6e7050b770839f5d6.tar.gz
       - name: Build the native Nix package and exercise its own sandbox
         run: |
           test "$(uname -m)" = "${{ matrix.arch }}"

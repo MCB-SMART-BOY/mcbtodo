@@ -8,6 +8,8 @@ url='https://github.com/MCB-SMART-BOY/mcbtodo'
 license=('Apache-2.0')
 depends=('glibc' 'gcc-libs' 'systemd')
 makedepends=('cargo')
+checkdepends=('jq')
+provides=('@IPC_PACKAGE@')
 # GCC LTO objects from bundled SQLite cannot be linked by Rust's LLD.
 options=('!lto')
 source=("$pkgname-$pkgver-source.tar.gz::$url/releases/download/v$pkgver/$pkgname-$pkgver-source.tar.gz")
@@ -22,6 +24,8 @@ build() {
 check() {
   cd "$srcdir/mcbtodo-$pkgver/target/release"
   [[ $(./mcbtodo --version) == "mcbtodo $pkgver" ]]
+  ./mcbtodo --build-info | jq -e --arg version "$pkgver" \
+    '. == {program:"mcbtodo",version:$version,workspace_ipc:@IPC@}' >/dev/null
   ./mcbtodo serve --help >/dev/null
 }
 

@@ -7,7 +7,8 @@ arch=('x86_64' 'aarch64')
 url='https://github.com/MCB-SMART-BOY/mcbtodo'
 license=('Apache-2.0')
 depends=('glibc' 'gcc-libs' 'systemd')
-provides=("mcbtodo=$pkgver")
+checkdepends=('jq')
+provides=("mcbtodo=$pkgver" '@IPC_PACKAGE@')
 conflicts=('mcbtodo')
 options=('!strip' '!debug')
 _release="$url/releases/download/v$pkgver"
@@ -19,6 +20,8 @@ sha256sums_aarch64=('@AARCH64_SHA256@')
 check() {
   cd "$srcdir/usr/bin"
   [[ $(./mcbtodo --version) == "mcbtodo $pkgver" ]]
+  ./mcbtodo --build-info | jq -e --arg version "$pkgver" \
+    '. == {program:"mcbtodo",version:$version,workspace_ipc:@IPC@}' >/dev/null
   ./mcbtodo serve --help >/dev/null
 }
 
