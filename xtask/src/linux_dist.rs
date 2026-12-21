@@ -721,9 +721,9 @@ fn patch_workspace(root: &Path, version: &str) -> Result<String> {
         "unexpected workspace version"
     );
     *current = next.clone().into();
-    fs::write(path, toml::to_string(&manifest)?)?;
-    let path = root.join("Cargo.lock");
-    let mut lock: toml::Table = toml::from_str(&fs::read_to_string(&path)?)?;
+    fs::write(&path, toml::to_string(&manifest)?)?;
+    let lock_path = root.join("Cargo.lock");
+    let mut lock: toml::Table = toml::from_str(&fs::read_to_string(&lock_path)?)?;
     let metadata = crate::engineering::metadata(root)?;
     let members = metadata["packages"]
         .as_array()
@@ -744,10 +744,19 @@ fn patch_workspace(root: &Path, version: &str) -> Result<String> {
                 name != "mcbtodo-client",
                 "SDK must not follow the core version"
             );
+            // Cargo resolves exact constraints even for path dependencies. Only
+            // advance pins for members that inherited the new workspace version.
+            if let Some(dep) = manifest["workspace"]["dependencies"].get_mut(name)
+                && dep.get("path").is_some()
+                && dep.get("version").and_then(toml::Value::as_str) == Some(&format!("={version}"))
+            {
+                dep["version"] = format!("={next}").into();
+            }
             package["version"] = next.clone().into();
         }
     }
-    fs::write(path, toml::to_string(&lock)?)?;
+    fs::write(path, toml::to_string(&manifest)?)?;
+    fs::write(lock_path, toml::to_string(&lock)?)?;
     Ok(next)
 }
 
@@ -805,6 +814,62 @@ impl Suite {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn upgrade_keeps_exact_runtime_pins_resolvable_and_preserves_wire_versions() -> Result<()> {
+        let temp = tempfile::tempdir()?;
+        let root = temp.path();
+        fs::write(
+            root.join("Cargo.toml"),
+            r#"[workspace]
+members = ["app", "runtime", "wire", "client"]
+resolver = "3"
+[workspace.package]
+version = "0.9.0"
+[workspace.dependencies]
+runtime = { path = "runtime", version = "=0.9.0" }
+wire = { path = "wire", version = "=0.9.0" }
+mcbtodo-client = { path = "client", version = "=0.10.0" }
+"#,
+        )?;
+        for (folder, name, version) in [
+            ("app", "app", "version.workspace = true"),
+            ("runtime", "runtime", "version.workspace = true"),
+            ("wire", "wire", "version = \"0.9.0\""),
+            ("client", "mcbtodo-client", "version = \"0.10.0\""),
+        ] {
+            let dir = root.join(folder);
+            fs::create_dir_all(dir.join("src"))?;
+            fs::write(dir.join("src/lib.rs"), "")?;
+            let deps = if folder == "app" {
+                "[dependencies]\nruntime.workspace=true\nwire.workspace=true\nmcbtodo-client.workspace=true"
+            } else {
+                ""
+            };
+            fs::write(
+                dir.join("Cargo.toml"),
+                format!("[package]\nname='{name}'\nedition='2024'\n{version}\n{deps}\n"),
+            )?;
+        }
+        run(crate::engineering::cargo(root).args(["generate-lockfile", "--offline"]))?;
+        assert_eq!(patch_workspace(root, "0.9.0")?, "0.9.1");
+        run(crate::engineering::cargo(root).args([
+            "tree",
+            "--locked",
+            "--offline",
+            "--workspace",
+        ]))?;
+        let manifest: toml::Table = toml::from_str(&fs::read_to_string(root.join("Cargo.toml"))?)?;
+        let deps = &manifest["workspace"]["dependencies"];
+        for (name, expected) in [
+            ("runtime", "=0.9.1"),
+            ("wire", "=0.9.0"),
+            ("mcbtodo-client", "=0.10.0"),
+        ] {
+            assert_eq!(deps[name]["version"].as_str(), Some(expected));
+        }
+        Ok(())
+    }
 
     #[test]
     fn lock_requires_one_sdk_of_the_expected_origin() -> Result<()> {
