@@ -1,0 +1,268 @@
+package io.github.mcbsmartboy.mcbtodo;
+
+import android.app.Activity;
+import android.graphics.Canvas;
+import android.graphics.ColorFilter;
+import android.graphics.Insets;
+import android.graphics.Paint;
+import android.graphics.PixelFormat;
+import android.graphics.drawable.Drawable;
+import android.os.Build;
+import android.os.Bundle;
+import android.view.View;
+import android.view.WindowInsets;
+import android.view.inputmethod.EditorInfo;
+import android.view.inputmethod.InputMethodManager;
+import android.widget.Button;
+import android.widget.EditText;
+import android.widget.ListView;
+import android.widget.RadioGroup;
+import android.widget.TextView;
+import android.widget.Toast;
+
+import java.time.LocalDate;
+import java.time.format.DateTimeFormatter;
+import java.util.Locale;
+
+public final class MainActivity extends Activity {
+    private Workspace workspace;
+    private Workspace.State board = new Workspace.State();
+    private TaskList tasks;
+    private RadioGroup filters;
+    private EditText title;
+    private Button submit;
+    private Button retry;
+    private String editing;
+    private String editCursor;
+    private String draftId;
+    private boolean busy;
+
+    @Override protected void onCreate(Bundle saved) {
+        super.onCreate(saved);
+        setContentView(R.layout.board);
+        fitWindow();
+        workspace = new Workspace(this);
+        title = findViewById(R.id.title);
+        submit = findViewById(R.id.submit);
+        retry = findViewById(R.id.retry);
+        tasks = new TaskList(this);
+        ListView list = findViewById(R.id.tasks);
+        list.setAdapter(tasks);
+        filters = findViewById(R.id.filters);
+        filters.setOnCheckedChangeListener((group, id) -> {
+            filter();
+            list.setSelection(0);
+        });
+        if (saved != null) {
+            editing = saved.getString("editing");
+            editCursor = saved.getString("base");
+            draftId = saved.getString("submitted");
+            title.setText(saved.getString("draft", ""));
+            setEditing();
+        }
+        title.setOnEditorActionListener((view, action, event) -> {
+            if (action != EditorInfo.IME_ACTION_DONE) return false;
+            save();
+            return true;
+        });
+        findViewById(R.id.refresh).setOnClickListener(view -> run(null, false));
+        findViewById(R.id.cancel).setOnClickListener(view -> reset());
+        submit.setOnClickListener(view -> save());
+        retry.setOnClickListener(view -> run(board.pending, board.pending != null));
+        run(null, false);
+    }
+
+    @Override protected void onResume() {
+        super.onResume();
+        TextView date = findViewById(R.id.date);
+        date.setText(LocalDate.now().format(DateTimeFormatter.ofPattern("M月d日  EEEE", Locale.CHINA)));
+    }
+
+    @Override protected void onSaveInstanceState(Bundle saved) {
+        super.onSaveInstanceState(saved);
+        saved.putString("editing", editing);
+        saved.putString("base", editCursor);
+        saved.putString("submitted", draftId);
+        saved.putString("draft", title.getText().toString());
+    }
+
+    @SuppressWarnings("deprecation") // Native inset handling on API 30–34.
+    private void fitWindow() {
+        View root = findViewById(R.id.board);
+        float density = getResources().getDisplayMetrics().density;
+        if (Build.VERSION.SDK_INT >= 30) {
+            if (Build.VERSION.SDK_INT < 35) getWindow().setDecorFitsSystemWindows(false);
+            int bottom = root.getPaddingBottom();
+            int side = root.getPaddingLeft();
+            root.setOnApplyWindowInsetsListener((view, insets) -> {
+                Insets safe = insets.getInsets(WindowInsets.Type.systemBars()
+                        | WindowInsets.Type.displayCutout() | WindowInsets.Type.ime());
+                int margin = Math.max(0, Math.round((view.getWidth() - 720 * density) / 2));
+                view.setPadding(side + margin + safe.left, safe.top,
+                        side + margin + safe.right, bottom + safe.bottom);
+                return insets;
+            });
+        }
+        root.addOnLayoutChangeListener((view, left, top, right, bottom, l, t, r, b) -> {
+            float height = (bottom - top - view.getPaddingBottom() - view.getPaddingTop()) / density;
+            visible(R.id.summary, height >= 510);
+            visible(R.id.header, height >= 340);
+            visible(R.id.empty_icon, height >= 410);
+        });
+    }
+
+    private void visible(int id, boolean show) {
+        findViewById(id).setVisibility(show ? View.VISIBLE : View.GONE);
+    }
+
+    private void setEditing() {
+        visible(R.id.cancel, editing != null);
+        submit.setText(editing == null ? R.string.add : R.string.save);
+    }
+
+    private void reset() {
+        editing = null;
+        editCursor = null;
+        draftId = null;
+        setEditing();
+        title.setText("");
+        title.clearFocus();
+        getSystemService(InputMethodManager.class).hideSoftInputFromWindow(title.getWindowToken(), 0);
+    }
+
+    void edit(Workspace.Item item) {
+        if (busy || !board.writable() || !board.items.contains(item)) return;
+        if (editing != null || title.length() != 0) {
+            Toast.makeText(this, R.string.draft, Toast.LENGTH_SHORT).show();
+            return;
+        }
+        editing = item.id;
+        editCursor = board.cursor;
+        setEditing();
+        title.setText(item.title);
+        title.requestFocus();
+        title.selectAll();
+        getSystemService(InputMethodManager.class).showSoftInput(title, InputMethodManager.SHOW_IMPLICIT);
+    }
+
+    void toggle(Workspace.Item item) {
+        if (busy || !board.writable() || !board.items.contains(item)) return;
+        if (editing != null) {
+            Toast.makeText(this, R.string.draft, Toast.LENGTH_SHORT).show();
+            return;
+        }
+        run(Workspace.change(item.done ? "reopen" : "complete", board.cursor, item.id, null), false);
+    }
+
+    private void save() {
+        if (busy || !board.writable()) return;
+        String value = title.getText().toString().trim();
+        if (value.isEmpty()) {
+            title.setError(getString(R.string.invalid));
+            return;
+        }
+        String change = Workspace.change(editing == null ? "add" : "edit", board.cursor, editing, value);
+        draftId = Workspace.requestId(change);
+        run(change, false);
+    }
+
+    private void run(String change, boolean replay) {
+        if (busy) return;
+        busy = true;
+        controls();
+        workspace.run(change, replay, state -> {
+            if (isFinishing() || isDestroyed()) return;
+            busy = false;
+            board = state;
+            if (draftId != null && draftId.equals(state.acknowledged)) {
+                if (editing == null && filters.getCheckedRadioButtonId() == R.id.completed) {
+                    filters.check(R.id.all);
+                }
+                reset();
+            } else if (editing != null && state.writable() && !state.cursor.equals(editCursor)) {
+                // Require a fresh, explicit save if a reload changed the edit base.
+                editCursor = state.cursor;
+                state.error = R.string.conflict;
+            }
+            controls();
+            showSummary();
+            filter();
+        });
+    }
+
+    private void controls() {
+        boolean live = !busy && board.writable();
+        visible(R.id.busy, busy);
+        title.setEnabled(live);
+        submit.setEnabled(live);
+        submit.setAlpha(live ? 1f : 0.45f);
+        findViewById(R.id.cancel).setEnabled(live);
+        findViewById(R.id.refresh).setEnabled(!busy);
+        visible(R.id.notice, board.error != 0);
+        if (board.error != 0) {
+            TextView message = findViewById(R.id.message);
+            message.setText(board.error);
+            visible(R.id.retry, !board.writable());
+            retry.setEnabled(!busy);
+            retry.setText(board.pending == null ? R.string.retry : R.string.check_result);
+        }
+    }
+
+    private void filter() {
+        int selection = filters.getCheckedRadioButtonId();
+        tasks.show(board.items, selection);
+        visible(R.id.empty, board.cursor != null && tasks.isEmpty());
+        if (tasks.isEmpty()) {
+            TextView empty = findViewById(R.id.empty_title);
+            empty.setText(board.items.isEmpty() ? R.string.empty
+                    : selection == R.id.open ? R.string.empty_open : R.string.empty_done);
+            visible(R.id.empty_hint, board.items.isEmpty());
+        }
+    }
+
+    private void showSummary() {
+        int done = 0;
+        for (Workspace.Item item : board.items) if (item.done) done++;
+        int count = board.items.size();
+        TextView summary = findViewById(R.id.progress);
+        TextView ring = findViewById(R.id.ring);
+        visible(R.id.ring, board.cursor != null);
+        if (board.cursor == null) {
+            summary.setText(R.string.local);
+            return;
+        }
+        summary.setText(count == 0 ? getString(R.string.progress_empty)
+                : getString(R.string.progress, done, count));
+        float ratio = count == 0 ? 0 : (float) done / count;
+        ring.setText(Math.round(ratio * 100) + "%");
+        ring.setBackground(new Ring(ratio, getColor(R.color.mint)));
+    }
+
+    private static final class Ring extends Drawable {
+        private final Paint paint = new Paint(Paint.ANTI_ALIAS_FLAG);
+        private final float ratio;
+        private final int color;
+
+        Ring(float ratio, int color) {
+            this.ratio = ratio;
+            this.color = color;
+            paint.setStyle(Paint.Style.STROKE);
+            paint.setStrokeCap(Paint.Cap.ROUND);
+        }
+
+        @Override public void draw(Canvas canvas) {
+            int size = getBounds().width();
+            float pad = size / 20f;
+            paint.setStrokeWidth(2 * pad);
+            paint.setColor(0xff385b68);
+            canvas.drawCircle(size / 2f, size / 2f, size / 2f - pad, paint);
+            paint.setColor(color);
+            canvas.drawArc(pad, pad, size - pad, size - pad, -90, ratio * 360, false, paint);
+        }
+
+        @Override public void setAlpha(int alpha) { paint.setAlpha(alpha); }
+        @Override public void setColorFilter(ColorFilter filter) { paint.setColorFilter(filter); }
+        @SuppressWarnings("deprecation")
+        @Override public int getOpacity() { return PixelFormat.TRANSLUCENT; }
+    }
+}
