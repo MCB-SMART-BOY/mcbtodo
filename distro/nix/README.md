@@ -4,47 +4,19 @@
 
 [NUR](nur/default.nix) 与 [nixpkgs](nixpkgs/default.nix) 是本地入口。使用与配方同一次检出的源码，切换前退出旧服务并保留用户自定义单元。安装后核对 `systemctl --user show mcbtodo-daemon.service -p FragmentPath -p ExecStart`，确认生效配置使用本次输出。
 
-## 从 0.7.4 发行源码构建
+## 从 0.8.0 发行源码构建
 
-将 [0.7.4 源码归档](https://github.com/MCB-SMART-BOY/mcbtodo/releases/download/v0.7.4/mcbtodo-0.7.4-source.tar.gz)和[校验文件](https://github.com/MCB-SMART-BOY/mcbtodo/releases/download/v0.7.4/mcbtodo-0.7.4-source.tar.gz.sha256)下载到同一个空目录。需要多用户 Nix 和提供 Rust 1.100 或更新版本的 `<nixpkgs>`。在下载目录中执行下列命令。
+将 [0.8.0 源码归档](https://github.com/MCB-SMART-BOY/mcbtodo/releases/download/v0.8.0/mcbtodo-0.8.0-source.tar.gz)和[校验文件](https://github.com/MCB-SMART-BOY/mcbtodo/releases/download/v0.8.0/mcbtodo-0.8.0-source.tar.gz.sha256)下载到同一个空目录。需要多用户 Nix 和提供 Rust 1.100 或更新版本的 `<nixpkgs>`。在下载目录中执行下列命令。
 
 ```sh
-sha256sum -c mcbtodo-0.7.4-source.tar.gz.sha256 || exit 1
-tar -xzf mcbtodo-0.7.4-source.tar.gz || exit 1
-cd mcbtodo-0.7.4 || exit 1
+sha256sum -c mcbtodo-0.8.0-source.tar.gz.sha256 || exit 1
+tar -xzf mcbtodo-0.8.0-source.tar.gz || exit 1
+cd mcbtodo-0.8.0 || exit 1
 nix-build distro/nix/nixpkgs || exit 1
 ./result/bin/mcbtodo --version
 ```
 
-版本应为 `mcbtodo 0.7.4`。切换运行中的服务见[升级说明](https://github.com/MCB-SMART-BOY/mcbtodo/blob/v0.7.4/docs/release-0.7.4.md)。下文的 0.7.0 固定哈希只适用于旧版示例。
-
-## 从 0.7.0 正式源码构建
-
-使用多用户 Nix 和能提供 Rust 1.100 或更新版本的 `<nixpkgs>`。以下命令从 [GitHub Release](https://github.com/MCB-SMART-BOY/mcbtodo/releases/tag/v0.7.0) 获取本项目的发行源码，按固定哈希验证解包内容。两套入口均随源码提供，尚未在 NUR 或 nixpkgs 上游收录。
-
-```sh
-nix-build --expr '
-  let
-    src = builtins.fetchTarball {
-      url = "https://github.com/MCB-SMART-BOY/mcbtodo/releases/download/v0.7.0/mcbtodo-0.7.0-source.tar.gz";
-      sha256 = "14hvl76r6zyq1zfyng7nsk78knazj11w8q9983sqar88h25b3qsb";
-    };
-  in import (src + "/distro/nix/nixpkgs") {}
-'
-./result/bin/mcbtodo --version
-```
-
-`fetchTarball` 使用去掉顶层目录后解包树的 NAR 哈希。若已下载[源码归档](https://github.com/MCB-SMART-BOY/mcbtodo/releases/download/v0.7.0/mcbtodo-0.7.0-source.tar.gz)和[同名校验文件](https://github.com/MCB-SMART-BOY/mcbtodo/releases/download/v0.7.0/mcbtodo-0.7.0-source.tar.gz.sha256)，则在空目录中核对压缩文件的 SHA-256 后解包构建。
-
-```sh
-sha256sum -c mcbtodo-0.7.0-source.tar.gz.sha256 || exit 1
-tar -xzf mcbtodo-0.7.0-source.tar.gz || exit 1
-cd mcbtodo-0.7.0 || exit 1
-nix-build distro/nix/nixpkgs
-./result/bin/mcbtodo --version
-```
-
-任一方式应显示 `mcbtodo 0.7.0`。需要长期使用时将构建结果加入自己的 profile 或系统配置。切换版本后按[服务指南](../../deploy/systemd/README.md)检查用户单元并重启服务。profile 回退不会恢复工作区数据，须遵守[停写和回退条件](../../docs/release-0.7.md#回退仅限未写入的切换)。
+版本应为 `mcbtodo 0.8.0`。切换运行中的服务见[升级说明](https://github.com/MCB-SMART-BOY/mcbtodo/blob/v0.8.0/docs/release-0.8.0.md)。NUR 与 nixpkgs 目录均为本仓库的构建入口。
 
 ## Workflow 的隔离要求
 
@@ -83,7 +55,7 @@ nix-build --expr '
 '
 ```
 
-以下复验需要在构建结果所在的同一系统使用完整的 `v0.7.0` 标签检出。精简发行源码不包含全部测试夹具。将 `result` 指向待测构建结果。下列检查在临时工作区中执行，不启动个人的 systemd 用户服务。测试工具会调用 Rust 编译器和 C 链接器，生成静态 ELF 工作流样例，需准备 glibc 的静态库。
+以下复验需要在构建结果所在的同一系统使用完整的 `v0.8.0` 标签检出。精简发行源码不包含全部测试夹具。将 `result` 指向待测构建结果。下列检查在临时工作区中执行，不启动个人的 systemd 用户服务。测试工具会调用 Rust 编译器和 C 链接器，生成静态 ELF 工作流样例，需准备 glibc 的静态库。
 
 ```sh
 nix-store --verify-path "$(readlink -f result)"
@@ -94,7 +66,7 @@ cargo xtask smoke --bin-dir "$PWD/result/bin" --sandbox workspace
 
 `--sandbox` 实测 Bash 的文件可见范围、Nushell 执行已授权的固定工作流和独立插件请求，并核对失败记录和工作区回执。要验证 Codex 中继，还需单独运行离线探针。NixOS 上把 Bubblewrap 加入系统包，确保测试驱动能从 `/run/current-system/sw/bin` 找到它。生产 Worker 一直使用配方固定的 Bubblewrap。
 
-下例的 `CODEX` 指向受保护的自包含 Codex，测试使用回放应答。没有通用 `/lib` 的系统需要静态链接测试驱动，以便在隔离环境运行本地模拟服务。例如 nixpkgs `1e69be9` 可用 `nix-shell -p rustPackages_1_100.rustc rustPackages_1_100.cargo gcc glibc.static` 准备工具和静态库。
+下例的 `CODEX` 指向受保护的自包含 Codex，测试使用回放应答。没有通用 `/lib` 的系统需要静态链接测试驱动，以便在隔离环境运行本地模拟服务。例如 nixpkgs `23bf328` 可用 `nix-shell -p rustPackages_1_100.rustc rustPackages_1_100.cargo gcc glibc.static` 准备工具和静态库。
 
 ```sh
 host=$(rustc -vV | sed -n 's/^host: //p')
@@ -130,12 +102,7 @@ their own directory, so do not make the upstream package depend on this
 repository's relative `../package.nix`. Follow nixpkgs' current package layout
 and review requirements at submission time.
 
-The [0.7.0 source archive](https://github.com/MCB-SMART-BOY/mcbtodo/releases/download/v0.7.0/mcbtodo-0.7.0-source.tar.gz) unpacks to the
-NAR hash `sha256-S+OxioAIZYX1QClhxEOQX9mJztT2POvdD9h/k82hG5I=`.
-Use this value with `fetchzip` or the equivalent base32 value in the
-`builtins.fetchTarball` example above. Use the [archive checksum](https://github.com/MCB-SMART-BOY/mcbtodo/releases/download/v0.7.0/mcbtodo-0.7.0-source.tar.gz.sha256)
-when verifying the compressed file itself. `cargoLock.lockFile` imports
-the committed Cargo lockfile.
+Use the release SHA-256 sidecar to check the compressed file. Compute the NAR hash for that same release when using a content-addressed fetcher.
 
 NUR and nixpkgs are separate upstream contribution paths. A NUR package
 repository is registered through a `repos.json` pull request to

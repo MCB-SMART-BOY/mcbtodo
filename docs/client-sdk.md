@@ -2,16 +2,16 @@
 
 `mcbtodo-client` 默认提供 Linux 本机单根工作区的阻塞式 Rust API。它只连接正在运行的服务，读取身份和可见数据，通过服务提交或核对变更。默认不启动后台进程、不打开 SQLite、不读取模型配置，也不要求异步运行时。耗时调用应放在界面的后台任务里。
 
-本页对应 SDK 0.8.4、核心 0.7.5 和 Desktop 0.8.1。SDK 0.8.3 要求核心 0.7.4，SDK 0.8.2 要求核心 0.7.3，SDK 0.8.1 要求核心 0.7.2，详见[版本配对](release-0.7.5.md#版本配对)。**核心、桌面和 SDK 必须使用共享 IPC v3。** 0.6.0 使用 IPC v2。切换发行包后请核实服务进程也已更新。Worker 的私有协议仍为 v2，持久化格式未变。
+SDK 0.9.0 与 Desktop 0.9.0 使用 [工作区契约 4](release-0.8.0.md#版本规则)。核心 0.8.0 首次实现该契约。后续只要接口和 IPC 不变，即可更换核心，无需更新客户端。
 
 请在 [crates.io](https://crates.io/crates/mcbtodo-client) 核对可用的 SDK 版本。在项目的 `Cargo.toml` 中添加依赖，随应用保留 `Cargo.lock`。
 
 ```toml
 [dependencies]
-mcbtodo-client = "=0.8.4"
+mcbtodo-client = "=0.9.0"
 ```
 
-SDK 公开 `SDK_VERSION`、`CORE_VERSION` 和 `WORKSPACE_IPC`。安装清单应从链接的 SDK 读取这些值。运行中的服务与本地启动程序均核对核心版本。握手还需校验能力、票据、根与世代。独立示例只依赖一个 SDK，源码归档测试使用 Cargo 归一化的候选包。
+SDK 公开 `SDK_VERSION` 和 `WORKSPACE_IPC`。本地命令探测和服务连接都使用同一契约。服务的构建号只供诊断，握手仍校验能力、票据、工作区类型与身份。每次操作继续约束根和世代。独立示例只依赖一个 SDK，源码归档测试使用 Cargo 归一化的候选包。
 
 ## 运行独立示例
 
@@ -86,7 +86,7 @@ mcbtodo-client = { path = "../mcbtodo/crates/client" }
 
 ## 独立桌面的写入和核对
 
-Linux 上，`host::connect` 连接正在运行的服务，不要求本机另有核心程序。需要创建、恢复、升级或按需启动服务时，先调用 `host::installed()`。它会验证所选程序的版本，返回 `InstalledCore`，用 `path()` 读取实际路径。Linux 上 SDK 在探测和调用本地命令时使用同一个打开的程序文件。版本错误会在创建目标和准备状态目录前返回。
+Linux 上，`host::connect` 连接正在运行的服务，不要求本机另有核心程序。需要创建、恢复、升级或按需启动服务时，先调用 `host::installed()`。它会通过 `--build-info` 验证所选程序的身份和工作区契约，返回 `InstalledCore`，用 `path()` 读取实际路径。Linux 上 SDK 在探测和调用本地命令时使用同一个打开的程序文件。契约错误会在创建目标和准备状态目录前返回。
 
 macOS 和 Windows 的桌面启用 `host` 和 `interactive`，通过 `Target::connect` 或 `Desk::calendar` 让 SDK 查找匹配的核心并启动[工作区子进程](../apps/mcbtodo/src/attached.rs)。`MCB_RUNTIME_DIR` 可指向核心程序所在目录的绝对路径。窗口分别持有状态和游标，同一进程内同一设备与工作区的窗口共用[私有管道](../crates/protocol/src/workspace/attached.rs)。`host::connect` 只能复用本进程中已建立的连接。具名会话不能代替所有者启动进程。最后一个连接释放后，子进程退出。
 
@@ -134,6 +134,6 @@ cargo xtask ci
 
 在已安装匹配核心的环境，设置 `MCB_RUNTIME_DIR` 为其程序目录的绝对路径，取消设置 `MCB_SESSION` 和 `MCB_VAULT` 后运行 `cargo test --locked -p mcbtodo-client --all-features --test desktop_host -- --ignored`。该[测试](../crates/client/tests/desktop_host.rs)只使用临时工作区，覆盖窗口间读取、排期、完成、撤回和重开，不启动 GPUI 窗口。
 
-设置 `MCB_P1_BINARY` 为可信的 P1 程序绝对路径后，可运行 `cargo test --locked -p mcbtodo --test sdk_mixed -- --ignored`。该测试检查新旧两个方向的实际提交均被拒绝，核对游标、回执和状态，再用相同协议的客户端做成功对照。各项演练只使用临时数据。
+用两份可信的外部程序复验。指定 `MCB_INCOMPATIBLE_CORE` 为其他 IPC 的核心路径，`MCB_COMPATIBLE_CORE` 为同一 IPC 但不同发行版本的核心路径，执行 `cargo test --locked -p mcbtodo --test sdk_mixed -- --ignored`。前者验证双向拒绝写入且游标不动，后者在替换服务后继续使用同一会话核对原回执、去重并写入。只使用临时数据。
 
-切换前让在途操作收尾，保留待核对记录，关闭旧客户端并停止旧服务。按[服务切换步骤](../deploy/systemd/README.md)一起替换核心和客户端。回退也要配套切换。不要还原旧数据库覆盖新提交。旧预览和凭据不能跨版本沿用，先核对原回执和实际状态。
+切换前先核对未决写入，备份并退出旧服务。按[服务切换步骤](../deploy/systemd/README.md)重启服务。IPC 改变时必须同时更新使用旧协议的客户端。保留新提交，不要用旧数据库覆盖。

@@ -1,18 +1,18 @@
 # 安装、打包与发行
 
-## 安装 0.7.5 核心
+## 安装 0.8.0 核心
 
-[0.7.5 核心和 SDK 0.8.4](https://github.com/MCB-SMART-BOY/mcbtodo/releases) · [系统包工作流](https://github.com/MCB-SMART-BOY/mcbtodo/actions/workflows/suite.yml) · [独立桌面发行](https://github.com/MCB-SMART-BOY/mcbtodo-desktop/releases) · [版本检查、升级与回退](../docs/release-0.7.5.md) · [English quick start](../README.md#english-quick-start)
+[0.8.0 核心和 SDK 0.9.0](https://github.com/MCB-SMART-BOY/mcbtodo/releases) · [系统包工作流](https://github.com/MCB-SMART-BOY/mcbtodo/actions/workflows/suite.yml) · [独立桌面发行](https://github.com/MCB-SMART-BOY/mcbtodo-desktop/releases) · [版本检查、升级与回退](../docs/release-0.8.0.md) · [English quick start](../README.md#english-quick-start)
 
-**Desktop 0.8.1 配套 SDK 0.8.4 和核心 0.7.5。** Desktop 0.8.0 仍使用 SDK 0.8.1 和核心 0.7.2。核对[版本配对](../docs/release-0.7.5.md#版本配对)和两个发行页的实际资产后再安装。
+**Desktop 0.9.0 使用 SDK 0.9.0，要求工作区 IPC 4。** 核心可独立升级。通过 `mcbtodo --build-info` 和 `mcbtodo-desktop --build-info` 核对 `workspace_ipc`，见[版本规则](../docs/release-0.8.0.md#版本规则)。
 
-在仓库根目录运行 `cargo build --locked --release -p mcbtodo --bin mcbtodo`，或用 `cargo install --locked --version '=0.7.5' mcbtodo` 从 crates.io 安装核心。Linux 的 CLI、TUI、MCP、后台服务和按需启动的 Worker 共享同一份 `mcbtodo`。用 `mcbtodo serve` 启动前台服务。对固定路径的用户安装，可用 `mcbtodo service install` 生成 systemd 用户单元。单元名仍为 `mcbtodo-daemon.service`。升级前先停止旧服务，检查并保留自定义单元，核对[用户服务与终端路径](../deploy/systemd/README.md)。
+在仓库根目录运行 `cargo build --locked --release -p mcbtodo --bin mcbtodo`，或用 `cargo install --locked --version '=0.8.0' mcbtodo` 从 crates.io 安装核心。Linux 的 CLI、TUI、MCP、后台服务和按需启动的 Worker 共享同一份 `mcbtodo`。用 `mcbtodo serve` 启动前台服务。对固定路径的用户安装，可用 `mcbtodo service install` 生成 systemd 用户单元。单元名仍为 `mcbtodo-daemon.service`。升级前先停止旧服务，检查并保留自定义单元，核对[用户服务与终端路径](../deploy/systemd/README.md)。
 
 Linux 终端归档和 Nix 配方只安装一个核心程序 `mcbtodo`。独立桌面归档只安装 `mcbtodo-desktop`。组合归档提供两个程序。DEB、RPM 与 Arch 分别管理核心和桌面。系统包的服务启动命令为 `/usr/bin/mcbtodo serve`，Nix 使用该次构建的 store 路径。macOS 和 Windows 核心包中的 `mcbtodo` 和 `mcbtodo.exe` 同时提供离线终端与桌面所需的 SQLite 子进程。
 
 ### 选择安装包
 
-在[核心发行页](https://github.com/MCB-SMART-BOY/mcbtodo/releases)选择与桌面匹配的版本，下载对应架构的核心归档、DEB 或 RPM。桌面 0.8.0 仍使用 0.7.2 的核心系统包，可从[核心 0.7.2 的独立打包记录](https://github.com/MCB-SMART-BOY/mcbtodo/actions/runs/50685572304)下载。桌面包直接从[桌面发行页](https://github.com/MCB-SMART-BOY/mcbtodo-desktop/releases)下载。核对校验和及对应的版本记录。旧的整套安装占用双方路径，请先备份工作区，退出旧程序并卸载旧包。
+在[核心发行页](https://github.com/MCB-SMART-BOY/mcbtodo/releases)和[桌面发行页](https://github.com/MCB-SMART-BOY/mcbtodo-desktop/releases)选择同一平台、架构和契约的文件。两份包分别校验 SHA-256 和来源。
 
 | 需求 | 发行文件与使用方式 |
 | --- | --- |
@@ -20,8 +20,8 @@ Linux 终端归档和 Nix 配方只安装一个核心程序 `mcbtodo`。独立�
 | 开发自有客户端 | `mcbtodo-client-<版本>.tar.gz` 提供 Rust SDK 源码，按[客户端说明](../crates/client/README.md)接入服务。 |
 | 独立构建桌面端 | 解压[桌面仓库](https://github.com/MCB-SMART-BOY/mcbtodo-desktop) 发布的 `mcbtodo-desktop-<桌面版本>-source.tar.gz`，在其根目录运行 `cargo build --locked`，由 crates.io 提供 `mcbtodo-client`。 |
 | 单独安装桌面端 | `mcbtodo-desktop-linux-<架构>.tar.gz` 可连接与包内 `usr/share/doc/mcbtodo-desktop/requires.json` 匹配的服务。首次建库或自行启动服务时另备核心程序。 |
-| 单独管理系统包 | 核心拥有命令行和用户服务。桌面拥有图形程序、入口和图标。桌面依赖精确的核心版本，核心不依赖桌面 |
-| 解压同一套程序（历史配对示例） | `mcbtodo-suite-core-0.7.2-desktop-0.8.0-linux-<架构>.tar.gz`，仅供独立目录使用 |
+| 单独管理系统包 | 核心拥有命令行和用户服务。桌面拥有图形程序、入口和图标。桌面依赖核心提供的 `mcbtodo-workspace-ipc-4`，核心不依赖桌面 |
+| 解压同一套程序 | `mcbtodo-suite-core-0.8.0-desktop-0.9.0-linux-<架构>.tar.gz`，仅供独立目录使用 |
 
 **区分发行来源。** 核心仓库的[原始 v0.7.0 资产](#v070)保持不变。下载该批文件时使用其 `provenance-linux-<架构>.json` 和 `compatibility-linux-<架构>.json`。桌面拆分后，从各自的发布页核对仓库、标签、提交、平台、协议、构建配置以及程序和归档的 SHA-256。同名、同版本的文件也要核对来源。
 
@@ -37,22 +37,22 @@ Linux 终端归档和 Nix 配方只安装一个核心程序 `mcbtodo`。独立�
 从 0.6.0 升级前，退出旧桌面和旧服务，备份工作区，保留旧包、摘要和用户自定义单元。升级后核对终端脚本和菜单分别调用 `mcbtodo` 和 `mcbtodo-desktop`，旧的 `mcbtodo-daemon`、`mcbtodo-worker` 已退出并从旧安装目录移除。确认生效单元调用新核心。仅在没有新增写入时成套恢复切换前的快照和程序。已有新提交时禁止降级，保留数据并用当前版本恢复。手动解压时为每个版本使用空目录。
 
 ### 按平台安装
-下表以核心 0.7.5 和 Desktop 0.8.1 为例。搭配 Desktop 0.8.0 时请改用 0.7.2 核心和对应架构的桌面包。
+下表以核心 0.8.0 和 Desktop 0.9.0 为例。
 
 
 | 平台 | 下载或安装 |
 | --- | --- |
 | Arch Linux | [核心源码或预编译配方](aur/README.md)与[桌面配方](https://github.com/MCB-SMART-BOY/mcbtodo-desktop/tree/main/distro/aur)独立生成，安装前核对实际包版本 |
-| Debian、Ubuntu | `sudo apt install ./mcbtodo_0.7.5-1_amd64.deb`。AArch64 改用 `arm64` |
-| RPM 发行版 | `sudo dnf install ./mcbtodo-0.7.5-1.x86_64.rpm`。ARM64 使用 `aarch64` |
+| Debian、Ubuntu | `sudo apt install ./mcbtodo_0.8.0-1_amd64.deb`。AArch64 改用 `arm64` |
+| RPM 发行版 | `sudo dnf install ./mcbtodo-0.8.0-1.x86_64.rpm`。ARM64 使用 `aarch64` |
 | 多用户 Nix | 用 [Nix 配方](nix/README.md)从本次发行源码构建核心 |
 | 其他 Linux | 按 `uname -m` 选择 `x86_64` 或 `aarch64`，参见[独立目录试用](../docs/release-0.7.md#在独立目录试用) |
 | macOS | `mcbtodo-cli-macos-<架构>.tar.gz` 和 `mcbtodo-desktop-macos-<架构>.tar.gz` |
 | Windows | `mcbtodo-cli-windows-<架构>.zip` 和 `mcbtodo-desktop-windows-<架构>.zip` |
 
-macOS 和 Windows 请按处理器选择 `aarch64` 或 `x86_64`，再按[启动与退出](../docs/release-0.7.5.md#启动与退出)放置两个程序。Windows 的 SQLite 工作区必须使用本地 NTFS 卷。
+macOS 和 Windows 请按处理器选择 `aarch64` 或 `x86_64`，再按[启动与退出](../docs/release-0.8.0.md#启动与退出)放置两个程序。Windows 的 SQLite 工作区必须使用本地 NTFS 卷。
 
-仅升级桌面时安装要求同一核心的新桌面包。仅卸载桌面使用 `sudo apt remove mcbtodo-desktop` 或 `sudo dnf remove mcbtodo-desktop`，核对事务清单保留核心。桌面仍在使用时，包管理器会阻止破坏依赖的事务或要求一并移除桌面。若更换核心需要配套桌面，请同时安装两份匹配的包。移除核心前退出服务。用户工作区始终由用户管理。
+只要工作区契约不变，核心与桌面都可单独升级。仅卸载桌面使用 `sudo apt remove mcbtodo-desktop` 或 `sudo dnf remove mcbtodo-desktop`，核对事务清单保留核心。桌面仍在使用时，包管理器会阻止破坏依赖的事务或要求一并移除桌面。若切换到新协议，请同时安装两份匹配的包。移除核心前退出服务。用户工作区始终由用户管理。
 
 试用 Linux 核心时，从[发行页](https://github.com/MCB-SMART-BOY/mcbtodo/releases)下载对应归档和同名 `.sha256` 文件，核对来源后在下载目录运行。以下命令将程序解压到临时目录，仅查看版本和帮助。
 
@@ -87,28 +87,28 @@ cargo xtask linux-dist --out-dir target/dist
 
 ### Linux 组合包
 
-在主分支运行 [Linux system packages](../.github/workflows/suite.yml)，`core_tag` 选含完整来源清单的正式核心标签。只填核心标签即可生成核心系统包。可选的 `desktop_tag` 指定已发布桌面。工作流读取两仓的正式资产，核对仓库、标签提交、架构、构建配置、归档和二进制摘要、IPC 与运行要求。核心内置 SDK 版本从该标签的锁文件读取。桌面 SDK 按独立桌面发行源码的 crates.io 锁文件、清单和程序自报信息核对。桌面和 SDK 保持相同的主版本与中版本，补丁版本各自推进。实际核心要求由桌面锁定的 SDK 决定。
+在主分支运行 [Linux system packages](../.github/workflows/suite.yml)，`core_tag` 选含完整来源清单的正式核心标签。只填核心标签即可生成核心系统包。可选的 `desktop_tag` 指定已发布桌面。工作流读取两仓的正式资产，核对仓库、标签提交、架构、构建配置、归档和二进制摘要、IPC 与运行要求。核心内置 SDK 版本从该标签的锁文件读取。桌面 SDK 按独立桌面发行源码的 crates.io 锁文件、清单和程序自报信息核对。桌面和 SDK 保持相同的主版本与中版本，补丁版本各自推进。连接时只比较工作区契约，核心及其内置 SDK 允许与桌面所用构建不同。
 
-下方以 Desktop 0.8.0 配套的核心 0.7.2 为例。单独复验核心 0.7.5 时将前两处核心标签改为 v0.7.5，校验 target/system 后即可停止。
+下方使用首次实现 IPC 4 的两份发行件。仅复验核心时，在检查 target/system 后即可停止。
 
 本地复验请使用本机架构的 Linux 环境，安装 dpkg-dev、rpm、rpm2cpio、cpio、libarchive-tools 和 desktop-file-utils。核心仓库需有对应标签，以下输出目录应尚不存在。
 
 ```sh
 arch=$(uname -m)
 desktop=MCB-SMART-BOY/mcbtodo-desktop
-gh release download v0.7.2 -R MCB-SMART-BOY/mcbtodo -D target/core \
+gh release download v0.8.0 -R MCB-SMART-BOY/mcbtodo -D target/core \
   -p "mcbtodo-linux-$arch.tar.gz*" -p "provenance-linux-$arch.json*"
-cargo xtask core-packages --core-tag v0.7.2 --core-dir target/core --out-dir target/system
+cargo xtask core-packages --core-tag v0.8.0 --core-dir target/core --out-dir target/system
 (cd target/system && sha256sum -c ./*.sha256)
-gh release download v0.8.0 -R "$desktop" -D target/desktop \
-  -p "mcbtodo-desktop-0.8.0-source.tar.gz*" -p "mcbtodo-desktop-linux-$arch.tar.gz*" -p "provenance-desktop-linux-$arch.json*"
-commit=$(gh api "repos/$desktop/commits/refs/tags/v0.8.0" --jq .sha)
-cargo xtask suite-dist --core-tag v0.7.2 --core-dir target/core \
-  --desktop-tag v0.8.0 --desktop-commit "$commit" --desktop-dir target/desktop --out-dir target/suite
+gh release download v0.9.0 -R "$desktop" -D target/desktop \
+  -p "mcbtodo-desktop-0.9.0-source.tar.gz*" -p "mcbtodo-desktop-linux-$arch.tar.gz*" -p "provenance-desktop-linux-$arch.json*"
+commit=$(gh api "repos/$desktop/commits/refs/tags/v0.9.0" --jq .sha)
+cargo xtask suite-dist --core-tag v0.8.0 --core-dir target/core \
+  --desktop-tag v0.9.0 --desktop-commit "$commit" --desktop-dir target/desktop --out-dir target/suite
 (cd target/suite && sha256sum -c ./*.sha256)
 ```
 
-配对验收额外下载桌面系统包和源码，核对来源清单，运行该桌面版本自己的跨客户端窗口测试。用相同 SDK 和更高的桌面补丁版本在临时包数据库中检验升级、重装、拒绝不匹配的核心以及工作区数据保留。测试构建不发布。两架构的正式归档和独立核心系统包输出为 Actions 产物。完整图形回归和桌面系统包由[桌面仓库](https://github.com/MCB-SMART-BOY/mcbtodo-desktop#集成测试与发行)发布和维护。核心 [Arch 配方](aur/README.md)直接固定核心来源。
+配对验收额外下载桌面系统包和源码，核对来源清单，运行该桌面版本自己的跨客户端窗口测试。用 `cargo xtask core-upgrade-fixture` 在隔离目录构建高一个补丁版本的核心，使用未更换的 SDK 和单独构建的新桌面在临时包数据库中检验双方独立升级、重装、拒绝不匹配的核心以及工作区数据保留。测试构建不发布。两架构的正式归档和独立核心系统包输出为 Actions 产物。完整图形回归和桌面系统包由[桌面仓库](https://github.com/MCB-SMART-BOY/mcbtodo-desktop#集成测试与发行)发布和维护。核心 [Arch 配方](aur/README.md)直接固定核心来源。
 
 [发布流程](../.agents/workflows/release.md)要求检查内容、授权和依赖顺序。`publish-plan` 仅打印顺序，允许在开发目录预查。实际上传前核对版本、标签和 registry 状态，取得授权后逐包执行 `cargo publish --locked -p NAME`。结果不明时先核实线上版本，确认依赖已经可解析，再用 `cargo xtask publish-plan --from NAME` 检查剩余顺序。`mcbtodo-xtask` 留在仓库内。
 
@@ -117,6 +117,10 @@ cargo xtask suite-dist --core-tag v0.7.2 --core-dir target/core \
 历史标签和摘要只对应同版本资产。0.2.0 和 0.2.2 是候选标签。
 
 ## Release status
+
+### v0.8.0
+
+[单独升级核心与工作区 IPC 4](../docs/release-0.8.0.md)。
 
 ### v0.7.5
 

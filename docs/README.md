@@ -1,12 +1,12 @@
 # mcbtodo 使用与开发手册
 
-[0.7.5 跨平台桌面与版本配对](release-0.7.5.md) · [0.7.4 核心与 SDK 配对](release-0.7.4.md) · [0.7.3 投影重建与升级](release-0.7.3.md) · [0.7.2 依赖与回滚](release-0.7.2.md) · [0.7.1 依赖查询和投影](release-0.7.1.md) · [0.7.0 组合安装与旧版本切换](release-0.7.md)
+[0.8.0 核心独立升级与 IPC 4](release-0.8.0.md) · [0.7.5 跨平台桌面与版本配对](release-0.7.5.md) · [0.7.4 核心与 SDK 配对](release-0.7.4.md) · [0.7.3 投影重建与升级](release-0.7.3.md) · [0.7.2 依赖与回滚](release-0.7.2.md) · [0.7.1 依赖查询和投影](release-0.7.1.md) · [0.7.0 组合安装与旧版本切换](release-0.7.md)
 
-[安装程序](../distro/README.md) → [桌面首次使用](https://github.com/MCB-SMART-BOY/mcbtodo-desktop/blob/main/docs/gui-daily.md)或[命令行入门](../README.md#开始使用) → [检查 Linux 服务](../deploy/systemd/README.md)。已有数据时先看[发行说明](release-0.7.5.md)和[升级与恢复](migration.md)。
+[安装程序](../distro/README.md) → [桌面首次使用](https://github.com/MCB-SMART-BOY/mcbtodo-desktop/blob/main/docs/gui-daily.md)或[命令行入门](../README.md#开始使用) → [检查 Linux 服务](../deploy/systemd/README.md)。已有数据时先看[发行说明](release-0.8.0.md)和[升级与恢复](migration.md)。
 
 桌面在 [mcbtodo-desktop](https://github.com/MCB-SMART-BOY/mcbtodo-desktop) 独立开发和发行，通过 [crates.io 的 mcbtodo-client](https://crates.io/crates/mcbtodo-client) 连接本仓库提供的工作区服务。参见 [SDK 手册](client-sdk.md) 和[各端操作对照表](sdk-consumers.md)。
 
-Linux 上的工作区服务可供多个客户端进程连接。macOS 和 Windows 也使用同一套 SQLite 工作台，同一桌面进程内的窗口通过私有管道共享核心。安装、退出和平台限制见[启动与退出](release-0.7.5.md#启动与退出)。
+Linux 上的工作区服务可供多个客户端进程连接。macOS 和 Windows 也使用同一套 SQLite 工作台，同一桌面进程内的窗口通过私有管道共享核心。安装、退出和平台限制见[启动与退出](release-0.8.0.md#启动与退出)。
 
 **从[统一产品蓝图](blueprint-review.md)看全貌。** 这里按用户场景选择手册。计时、提醒、工作流与原日历视图在独立的 Markdown 入口。单根的业务和恢复请优先使用下一节。
 

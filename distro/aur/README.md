@@ -1,10 +1,10 @@
 # Arch Linux 核心包
 
-`mcbtodo` 从锁定的核心源码构建，`mcbtodo-bin` 使用同一版本的预编译归档。二选一，均支持 x86_64 与 aarch64。预编译包声明 `provides=("mcbtodo=$pkgver")` 和 `conflicts=('mcbtodo')`，可以满足桌面指定的核心版本。
+`mcbtodo` 从锁定的核心源码构建，`mcbtodo-bin` 使用同一版本的预编译归档。二选一，均支持 x86_64 与 aarch64。二者均提供 `mcbtodo-workspace-ipc-4`。预编译包还提供带版本的 `mcbtodo` 并与同名源码包互斥。
 
 两个包均安装 `/usr/bin/mcbtodo`、`/usr/lib/systemd/user/mcbtodo-daemon.service`、版本记录和许可文件。用户服务执行 `/usr/bin/mcbtodo serve`。核心可单独安装和升级，不拉取图形栈、字体或任何桌面归档。
 
-图形客户端由 [mcbtodo-desktop 仓库](https://github.com/MCB-SMART-BOY/mcbtodo-desktop/tree/main/distro/aur) 维护。先安装满足版本约束的核心，再安装桌面。卸载桌面会保留核心和用户服务。若要升级到桌面尚不支持的核心，请先移除桌面，或在同一次 pacman 事务中升级到匹配的两个包。
+图形客户端由 [mcbtodo-desktop 仓库](https://github.com/MCB-SMART-BOY/mcbtodo-desktop/tree/main/distro/aur) 维护。先安装提供对应工作区协议的核心，再安装桌面。卸载桌面会保留核心和用户服务。相同协议下可单独升级核心。若要更换协议，请先移除桌面，或在同一次 pacman 事务中升级到匹配的两个包。
 
 ## Local checks
 
