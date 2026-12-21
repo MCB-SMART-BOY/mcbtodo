@@ -1,6 +1,6 @@
 # Arch Linux 核心包
 
-`mcbtodo` 从锁定的核心源码构建，`mcbtodo-bin` 使用同一版本的预编译归档。二选一，均支持 x86_64 与 aarch64。二者均提供 `mcbtodo-workspace-ipc-4`。预编译包还提供带版本的 `mcbtodo` 并与同名源码包互斥。
+`mcbtodo` 从锁定的核心源码构建，`mcbtodo-bin` 使用同一版本的预编译归档。二选一，均支持 x86_64 与 aarch64。二者均提供 `mcbtodo-workspace-ipc-5`。预编译包还提供带版本的 `mcbtodo` 并与同名源码包互斥。
 
 两个包均安装 `/usr/bin/mcbtodo`、`/usr/lib/systemd/user/mcbtodo-daemon.service`、版本记录和许可文件。用户服务执行 `/usr/bin/mcbtodo serve`。核心可单独安装和升级，不拉取图形栈、字体或任何桌面归档。
 
@@ -26,7 +26,7 @@ cargo xtask aur --build
 - `provenance-linux-<架构>.json`
 
 ```sh
-cargo xtask aur --pin /path/to/core-assets
+(umask 022 && cargo xtask aur --pin /path/to/core-assets)
 cargo xtask aur
 ```
 
