@@ -1,6 +1,6 @@
 //! Explicit local device operations for applications that manage a workspace.
 //! Workspace discovery reads directory markers, the manifest and device
-//! preferences. Only explicit local core discovery runs `mcbtodo --version`.
+//! preferences. Only explicit local core discovery runs `mcbtodo --build-info`.
 //! The service must authenticate each connection and verify root and epoch.
 //! Choosing a default via [`location::select`] writes device state.
 use crate::{Client, ClientError, Credentials, Endpoint};
@@ -51,13 +51,40 @@ pub fn installed() -> Result<InstalledCore> {
     InstalledCore::verify(path)
 }
 
-/// On Linux the version check and local commands use the same open executable,
+/// On Linux the contract check and local commands use the same open executable,
 /// even when a package manager replaces the directory entry in between.
 #[derive(Debug)]
 pub struct InstalledCore {
     path: PathBuf,
     #[cfg(target_os = "linux")]
     image: std::fs::File,
+}
+
+fn check_contract(path: &Path, data: &[u8]) -> Result<()> {
+    #[derive(serde::Deserialize)]
+    #[serde(tag = "program", deny_unknown_fields)]
+    enum BuildInfo {
+        #[serde(rename = "mcbtodo")]
+        Core { version: String, workspace_ipc: u16 },
+    }
+
+    let BuildInfo::Core {
+        version,
+        workspace_ipc,
+    } = serde_json::from_slice(data)
+        .with_context(|| format!("无法核对核心程序 {} 的工作区协议", path.display()))?;
+    ensure!(
+        !version.trim().is_empty(),
+        "核心程序 {} 缺少构建版本",
+        path.display()
+    );
+    ensure!(
+        workspace_ipc == crate::WORKSPACE_IPC,
+        "核心程序 {} 工作区协议不匹配。需要 IPC {}，实际为 IPC {workspace_ipc}。",
+        path.display(),
+        crate::WORKSPACE_IPC,
+    );
+    Ok(())
 }
 
 impl InstalledCore {
@@ -69,26 +96,21 @@ impl InstalledCore {
             path,
         };
         let mut probe = core.command();
-        probe.arg("--version").env_clear();
+        probe.arg("--build-info").env_clear();
         #[cfg(unix)]
         probe.current_dir("/");
         #[cfg(windows)]
         probe.current_dir(core.path.parent().context("核心程序路径无效")?);
         let output = probe
             .output()
-            .with_context(|| format!("无法检查核心程序版本 {}", core.path.display()))?;
-        let expected = format!("mcbtodo {}", crate::CORE_VERSION);
-        let actual = output.stdout.trim_ascii();
+            .with_context(|| format!("无法运行核心程序 {}", core.path.display()))?;
         ensure!(
-            output.status.success() && actual == expected.as_bytes(),
-            "核心程序 {} 版本不匹配。需要 {expected}，实际为 {}。请安装同版本核心。",
+            output.status.success(),
+            "无法核对核心程序 {} 的工作区协议 ({})",
             core.path.display(),
-            if actual.is_empty() {
-                format!("无法识别 ({})", output.status)
-            } else {
-                String::from_utf8_lossy(actual).chars().take(80).collect()
-            }
+            output.status,
         );
+        check_contract(&core.path, &output.stdout)?;
         Ok(core)
     }
 
@@ -171,6 +193,40 @@ fn runtime_path(executable: &Path, configured: Option<PathBuf>) -> Result<PathBu
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn host_requires_an_explicit_contract_and_ignores_release_numbers() {
+        use serde_json::json;
+        let probe = |info: serde_json::Value| {
+            check_contract(Path::new(CORE), &serde_json::to_vec(&info).unwrap())
+        };
+        let ipc = crate::WORKSPACE_IPC;
+        let mut info = json!({"program": "mcbtodo", "version": "12.3.45", "workspace_ipc": ipc});
+        probe(info.clone()).unwrap();
+        info["version"] = json!("13.0.0");
+        probe(info.clone()).unwrap();
+        for wrong in [
+            json!(ipc - 1),
+            json!(ipc + 1),
+            json!(ipc.to_string()),
+            json!(null),
+        ] {
+            let mut other = info.clone();
+            other["workspace_ipc"] = wrong;
+            assert!(probe(other).is_err());
+        }
+        for field in ["program", "version", "workspace_ipc"] {
+            let mut missing = info.clone();
+            missing.as_object_mut().unwrap().remove(field);
+            assert!(probe(missing).is_err());
+        }
+        let mut extra = info.clone();
+        extra["core"] = json!("13.0.0");
+        assert!(probe(extra).is_err());
+        info["program"] = json!("mcbtodo-desktop");
+        assert!(probe(info).is_err());
+        assert!(check_contract(Path::new(CORE), b"mcbtodo 12.3.45").is_err());
+    }
 
     #[cfg(unix)]
     #[test]
@@ -283,7 +339,7 @@ mod tests {
                         scope: cursor.root,
                         rights: [Right::Read].into(),
                     },
-                    build: crate::CORE_VERSION.into(),
+                    build: "42.1.0".into(),
                     workspace: WorkspaceKind::SingleRoot,
                     operations: vec![Capability::Board, Capability::Daily, Capability::Receipt],
                 };
@@ -337,7 +393,7 @@ mod tests {
         let dir = tempfile::tempdir()?;
         let path = dir.path().join("mcbtodo");
         std::os::unix::fs::symlink("/usr/bin/true", &path)?;
-        // A successful process exit with no version is not a valid probe.
+        // A successful process exit with no contract is not a valid probe.
         assert!(InstalledCore::verify(path.clone()).is_err());
         let core = InstalledCore {
             image: std::fs::File::open(&path)?,

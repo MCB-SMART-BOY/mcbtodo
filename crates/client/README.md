@@ -5,25 +5,27 @@ The default build connects to an explicit endpoint. It never starts the service,
 creates a workspace, opens SQLite, launches an agent or retries a write.
 Run calls on a background thread in an interactive application.
 
-SDK 0.8.4 targets core 0.7.5 and workspace IPC v3. The linked build exports
-`SDK_VERSION`, `CORE_VERSION` and `WORKSPACE_IPC`. Connections and local host
-commands require that core build and validate the workspace identity.
+SDK 0.9.0 exports `SDK_VERSION` and `WORKSPACE_IPC`. Contract 4 covers the
+service, wire format and SDK-facing host commands. The core may upgrade independently
+while that contract remains unchanged. Its build string is diagnostic. Sessions still
+verify workspace identity, authentication and required operations. Unsupported
+contracts fail before any write. Desktop and the SDK share a major and minor version.
 
 ## Install
 
-Add the [published SDK](https://crates.io/crates/mcbtodo-client/0.8.4) to your Cargo manifest.
+Add the [published SDK](https://crates.io/crates/mcbtodo-client/0.9.0) to your Cargo manifest.
 
 ```toml
 [dependencies]
-mcbtodo-client = "=0.8.4"
+mcbtodo-client = "=0.9.0"
 ```
 
-Install the matching Linux service with `cargo install --locked --version '=0.7.5' mcbtodo`.
+Install a Linux service implementing that contract, for example with `cargo install --locked --version '=0.8.0' mcbtodo`.
 Run `mcbtodo serve` on an initialized workspace before connecting. The SDK rejects
 empty previews of task creation and prerequisite edits. A preview failure
 never authorizes a direct submission.
 
-On macOS and Windows, install the matching [core](https://github.com/MCB-SMART-BOY/mcbtodo/releases/tag/v0.7.5)
+On macOS and Windows, install a compatible [core](https://github.com/MCB-SMART-BOY/mcbtodo/releases/tag/v0.8.0)
 separately. An interactive owner opens a single-root SQLite workspace with
 `desk::Desk::calendar` or `desk::workspace::Target::connect` using the `host`
 and `interactive` features. The SDK starts the installed core over private
@@ -110,8 +112,8 @@ A grant ID or plan ID cannot be used as a daily request ID.
 
 * `host` provides device discovery and read-only manifest checks.
   `host::connect` connects to a running service without a local executable.
-  For local operations, `host::installed()` runs `mcbtodo --version` and
-  requires the exact `CORE_VERSION`. It returns an `InstalledCore` whose
+  For local operations, `host::installed()` checks `mcbtodo --build-info` for program
+  identity and the current workspace contract. It returns an `InstalledCore` whose
   `path()` identifies the selected program. An absolute `MCB_RUNTIME_DIR`
   overrides the application directory. On Windows place `mcbtodo.exe` next
   to the desktop executable. On macOS place `mcbtodo` next to the `.app`.

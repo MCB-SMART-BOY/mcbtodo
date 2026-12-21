@@ -6,10 +6,7 @@ use mcbtodo_domain::{
         service::{self, Command, Reply},
     },
 };
-use mcbtodo_protocol::{
-    wire::PROTOCOL_VERSION,
-    workspace::{Access, ExchangeError, request_typed},
-};
+use mcbtodo_protocol::workspace::{Access, ExchangeError, request_typed};
 use std::{
     fmt,
     path::{Path, PathBuf},
@@ -206,8 +203,10 @@ pub struct Capabilities {
 }
 impl Capabilities {
     pub fn protocol(&self) -> u16 {
-        PROTOCOL_VERSION
+        crate::WORKSPACE_IPC
     }
+    /// The service's build label for diagnostics. Every frame is checked against
+    /// [`crate::WORKSPACE_IPC`] independently of this label.
     pub fn build(&self) -> &str {
         &self.build
     }
@@ -321,8 +320,7 @@ impl Client {
         {
             return Err(ClientError::Authentication);
         }
-        if caps.workspace != service::WorkspaceKind::SingleRoot || caps.build != crate::CORE_VERSION
-        {
+        if caps.workspace != service::WorkspaceKind::SingleRoot {
             return Err(ClientError::Incompatible);
         }
         let capabilities = Capabilities {

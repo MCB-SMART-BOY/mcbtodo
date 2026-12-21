@@ -136,7 +136,18 @@ fn rejects_an_oversized_frame_before_reading_its_body() {
 }
 
 #[test]
-fn reject_pre_patch_clients_before_dispatching_a_valid_request() {
+fn reject_missing_contract_before_dispatching_a_valid_request() {
+    let json = br#"{"body":{"command":"status"}}"#;
+    let mut contents = u32::try_from(json.len()).unwrap().to_be_bytes().to_vec();
+    contents.extend_from_slice(json);
+    assert!(matches!(
+        wire::read::<Request>(&mut Cursor::new(contents)),
+        Err(ProtocolError::Json(_))
+    ));
+}
+
+#[test]
+fn reject_obsolete_protocol_before_dispatching_a_valid_request() {
     let json = br#"{"protocol_version":1,"body":{"command":"status"}}"#;
     let mut contents = u32::try_from(json.len()).unwrap().to_be_bytes().to_vec();
     contents.extend_from_slice(json);

@@ -27,6 +27,32 @@ fn text(result: Output) -> String {
 }
 
 #[test]
+fn build_info_reports_the_contract_without_opening_a_workspace() {
+    let tmp = tempfile::tempdir().unwrap();
+    let banner = text(invoke(tmp.path(), &["--version"]));
+    assert_eq!(
+        banner.trim(),
+        format!("mcbtodo {}", env!("CARGO_PKG_VERSION"))
+    );
+    let info = text(invoke(tmp.path(), &["--build-info"]));
+    assert_eq!(
+        serde_json::from_str::<serde_json::Value>(&info).unwrap(),
+        serde_json::json!({
+            "program": "mcbtodo",
+            "version": env!("CARGO_PKG_VERSION"),
+            "workspace_ipc": mcbtodo_protocol::wire::PROTOCOL_VERSION
+        })
+    );
+    for args in [
+        &["--build-info", "init"][..],
+        &["--build-info", "--vault", "other"],
+    ] {
+        assert!(!invoke(tmp.path(), args).status.success());
+    }
+    assert!(tmp.path().read_dir().unwrap().next().is_none());
+}
+
+#[test]
 fn progressive_help_never_opens_a_workspace() {
     let tmp = tempfile::tempdir().unwrap();
     let brief = text(invoke(tmp.path(), &[]));
@@ -70,6 +96,7 @@ fn argv_zero_cannot_select_a_different_cli() {
     let tmp = tempfile::tempdir().unwrap();
     for args in [
         &["--version"][..],
+        &["--build-info"],
         &["--help"],
         &["help", "all"],
         &["help", "today"],

@@ -5,16 +5,6 @@ use std::{fs, path::Path, process::Command};
 use anyhow::{Context, Result, ensure};
 use serde_json::Value;
 
-use mcbtodo_client::{CORE_VERSION, SDK_VERSION};
-
-pub(crate) fn expected_version(package: &str) -> &'static str {
-    if package == "mcbtodo-client" {
-        SDK_VERSION
-    } else {
-        CORE_VERSION
-    }
-}
-
 pub(crate) fn crate_check(root: &Path, publish_dry_run: bool) -> Result<()> {
     use crate::engineering::{cargo, run};
 
@@ -85,10 +75,6 @@ fn verify_archives(root: &Path, head: &str) -> Result<()> {
         let version = package["version"]
             .as_str()
             .context("missing package version")?;
-        ensure!(
-            version == expected_version(name),
-            "wrong version for {name}"
-        );
         let stem = format!("{name}-{version}");
         let archive = archives.join(format!("{stem}.crate"));
         let read = |file: &str| -> Result<Vec<u8>> {
@@ -111,6 +97,12 @@ fn verify_archives(root: &Path, head: &str) -> Result<()> {
         ensure!(
             read("Cargo.toml.orig")? == fs::read(manifest_path)?,
             "wrong manifest for {name}"
+        );
+        let normalized: toml::Table = toml::from_str(&String::from_utf8(read("Cargo.toml")?)?)?;
+        ensure!(
+            normalized["package"]["name"].as_str() == Some(name)
+                && normalized["package"]["version"].as_str() == Some(version),
+            "normalized package identity differs from Cargo metadata for {name}"
         );
         let path = Path::new(manifest_path)
             .parent()
@@ -217,6 +209,7 @@ pub(crate) fn stage_native(root: &Path, bin_dir: &Path, staging: &Path) -> Resul
         );
     }
     check_version(&core, "mcbtodo", env!("CARGO_PKG_VERSION"))?;
+    crate::release::check_core_contract(&core, env!("CARGO_PKG_VERSION"))?;
     ensure!(
         fs::read_dir(home.path())?.next().is_none(),
         "help wrote to the temporary HOME"

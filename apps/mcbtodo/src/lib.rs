@@ -50,6 +50,9 @@ use mcbtodo_tui as tui;
     about = "Local calendar and task workspace"
 )]
 struct Options<C: Subcommand> {
+    /// Print this core's release and workspace contract as JSON without opening a workspace.
+    #[arg(long, exclusive = true)]
+    build_info: bool,
     /// Select a Vault path. Defaults to the selected workspace or ~/.mcbtodo/vault.
     #[arg(long, global = true, value_name = "PATH")]
     vault: Option<PathBuf>,
@@ -399,6 +402,21 @@ pub fn main() -> ExitCode {
     }
     let matches = parser.get_matches_from(argv);
     let cli = Cli::from_arg_matches(&matches).unwrap_or_else(|error| error.exit());
+    if cli.build_info {
+        if cli.command.is_some() {
+            eprintln!("mcbtodo: --build-info must be used alone");
+            return ExitCode::from(2);
+        }
+        println!(
+            "{}",
+            serde_json::json!({
+                "program": env!("CARGO_PKG_NAME"),
+                "version": env!("CARGO_PKG_VERSION"),
+                "workspace_ipc": mcbtodo_client::WORKSPACE_IPC,
+            })
+        );
+        return ExitCode::SUCCESS;
+    }
     if let Some(Command::Daily(action)) = cli.command {
         return daily::run(action, cli.vault, cli.timezone, cli.work_scope, cli.prepare);
     }

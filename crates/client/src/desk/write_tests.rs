@@ -127,7 +127,7 @@ fn desk(paths: &WorkspacePaths) -> Result<Desk> {
         "sdk",
         Capabilities {
             identity: identity(1),
-            build: crate::CORE_VERSION.into(),
+            build: "42.1.0".into(),
             workspace: WorkspaceKind::SingleRoot,
             operations: vec![Capability::Board, Capability::Daily, Capability::Receipt],
         },
@@ -428,7 +428,7 @@ fn two_tickets_for_one_user_never_share_pending_lookups() -> Result<()> {
             "sdk",
             Capabilities {
                 identity,
-                build: crate::CORE_VERSION.into(),
+                build: "42.1.0".into(),
                 workspace: WorkspaceKind::SingleRoot,
                 operations: vec![Capability::Board, Capability::Daily, Capability::Receipt],
             },

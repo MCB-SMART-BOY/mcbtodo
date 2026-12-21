@@ -396,7 +396,12 @@ fn no_sdk_feature_can_link_a_workspace_store_or_offline_owner() -> Result<()> {
                 ),
                 "unexpected SDK dependency {name}"
             );
-            assert_eq!(dep["req"], format!("={}", mcbtodo_client::CORE_VERSION));
+            let library = packages
+                .iter()
+                .find(|p| p["name"] == name)
+                .context("SDK library missing")?;
+            let version = library["version"].as_str().context("library version")?;
+            assert_eq!(dep["req"], format!("={version}"));
         }
     }
     assert!(client["features"].get("markdown-local").is_none());

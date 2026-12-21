@@ -1,9 +1,8 @@
 #![doc = include_str!("../README.md")]
 
-/// Exact core build required by the running service and local host tools.
-pub const CORE_VERSION: &str = "0.7.5";
 /// Version of the SDK actually linked by the consumer.
 pub const SDK_VERSION: &str = env!("CARGO_PKG_VERSION");
+/// Contract required by workspace exchanges and the optional local host adapter.
 pub use mcbtodo_protocol::wire::PROTOCOL_VERSION as WORKSPACE_IPC;
 #[cfg(any(windows, target_os = "macos"))]
 pub use mcbtodo_protocol::workspace::serve_attached;

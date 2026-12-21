@@ -1,4 +1,4 @@
-//! Opt-in exercise of the public workbench API against the matching installed
+//! Opt-in exercise of the public workbench API against a compatible installed
 //! core. Only a fresh temporary home is passed to setup and its attached owner.
 #![cfg(all(
     feature = "host",
@@ -19,7 +19,7 @@ use mcbtodo_client::{
 };
 
 #[test]
-#[ignore = "requires MCB_RUNTIME_DIR pointing at the matching released or locally built core"]
+#[ignore = "requires MCB_RUNTIME_DIR pointing at a core implementing the current workspace contract"]
 fn original_desktop_owns_one_store_across_windows_and_restarts() -> Result<()> {
     ensure!(std::env::var_os("MCB_RUNTIME_DIR").is_some());
     ensure!(std::env::var_os("MCB_SESSION").is_none() && std::env::var_os("MCB_VAULT").is_none());

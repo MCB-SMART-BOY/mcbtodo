@@ -8,6 +8,38 @@ use std::{path::Path, process::Command};
 
 const VERSION: &str = env!("CARGO_PKG_VERSION");
 
+// Provenance identifies the exact executable. Its package version is not an
+// input to Desktop's runtime requirements.
+#[cfg(any(target_os = "linux", target_os = "macos", windows))]
+pub(crate) fn check_core_contract(exe: &Path, version: &str) -> Result<()> {
+    let home = tempfile::tempdir()?;
+    let output = Command::new(exe.canonicalize()?)
+        .arg("--build-info")
+        .env_clear()
+        .env("HOME", home.path())
+        .env("USERPROFILE", home.path())
+        .current_dir(home.path())
+        .output()
+        .with_context(|| format!("probing {}", exe.display()))?;
+    ensure!(output.status.success(), "core contract probe failed");
+    validate_contract(&serde_json::from_slice(&output.stdout)?, version)?;
+    ensure!(
+        std::fs::read_dir(home.path())?.next().is_none(),
+        "core contract probe wrote to its temporary home"
+    );
+    Ok(())
+}
+
+#[cfg(any(target_os = "linux", target_os = "macos", windows, test))]
+fn validate_contract(info: &Value, version: &str) -> Result<()> {
+    ensure!(
+        *info
+            == json!({"program":"mcbtodo", "version": version, "workspace_ipc": mcbtodo_client::WORKSPACE_IPC}),
+        "core build info disagrees with the selected version or workspace contract: {info}"
+    );
+    Ok(())
+}
+
 pub(crate) fn checkout(root: &Path, tagged: bool) -> Result<String> {
     let git = |args: &[&str]| -> Result<String> {
         let output = Command::new("git").current_dir(root).args(args).output()?;
@@ -190,16 +222,14 @@ mod native {
             "repository": env!("CARGO_PKG_REPOSITORY").trim_start_matches("https://github.com/"),
             "commit": head, "tag": format!("v{VERSION}"), "platform": format!("{OS}-{ARCH}"),
             "profile": "release", "core_features": CORE_FEATURES,
-            "versions": {"mcbtodo": VERSION},
+            "versions": {"mcbtodo": VERSION, "mcbtodo-client": mcbtodo_client::SDK_VERSION},
+            "workspace_ipc": mcbtodo_client::WORKSPACE_IPC,
             "binary_sha256": {(core): core_hash}, "asset_sha256": assets
         });
         #[cfg(target_os = "linux")]
         let record = {
-            use mcbtodo_protocol::{wire::PROTOCOL_VERSION, worker::WORKER_PROTOCOL_VERSION};
             let mut record = record;
-            record["versions"]["mcbtodo-client"] = json!(mcbtodo_client::SDK_VERSION);
-            record["workspace_ipc"] = json!(PROTOCOL_VERSION);
-            record["worker_ipc"] = json!(WORKER_PROTOCOL_VERSION);
+            record["worker_ipc"] = json!(mcbtodo_protocol::worker::WORKER_PROTOCOL_VERSION);
             record
         };
         let name = format!("provenance-{OS}-{ARCH}.json");
@@ -242,6 +272,20 @@ mod native {
 }
 #[cfg(any(target_os = "linux", target_os = "macos", windows))]
 pub(crate) use native::distribute;
+
+#[test]
+fn verify_the_actual_contract_and_artifact_identity_separately() -> Result<()> {
+    for version in ["0.8.0", "2.4.7"] {
+        let mut info = json!({"program":"mcbtodo", "version":version, "workspace_ipc":mcbtodo_client::WORKSPACE_IPC});
+        validate_contract(&info, version)?;
+        assert!(validate_contract(&info, "1.0.0").is_err());
+        info["workspace_ipc"] = json!(mcbtodo_client::WORKSPACE_IPC + 1);
+        assert!(validate_contract(&info, version).is_err());
+        info.as_object_mut().unwrap().remove("workspace_ipc");
+        assert!(validate_contract(&info, version).is_err());
+    }
+    Ok(())
+}
 
 #[test]
 fn require_clean_cargo_source_at_expected_commit_and_path() {

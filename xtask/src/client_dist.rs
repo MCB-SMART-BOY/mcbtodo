@@ -7,9 +7,13 @@ use crate::{
     release::check_vcs,
 };
 use anyhow::{Context, Result, ensure};
-use std::{collections::BTreeSet, fs, path::Path, process::Command};
+use std::{
+    collections::{BTreeMap, BTreeSet},
+    fs,
+    path::Path,
+    process::Command,
+};
 
-use crate::package::expected_version;
 use mcbtodo_client::SDK_VERSION;
 
 const SDK: [&str; 6] = [
@@ -21,7 +25,31 @@ const SDK: [&str; 6] = [
     "mcbtodo-workflow",
 ];
 
-fn manifest(text: &str) -> Result<String> {
+// A core-only release leaves the SDK and its support crates untouched.
+// Resolve their exact build inputs from the workspace, never the executable.
+type Versions = BTreeMap<&'static str, String>;
+
+fn sdk_versions() -> Result<Versions> {
+    let root: toml::Table = toml::from_str(include_str!("../../Cargo.toml"))?;
+    let deps = &root["workspace"]["dependencies"];
+    let versions = SDK
+        .into_iter()
+        .map(|name| {
+            let version = deps[name]["version"]
+                .as_str()
+                .and_then(|v| v.strip_prefix('='))
+                .with_context(|| format!("expected exact registry requirement for {name}"))?;
+            Ok((name, version.to_owned()))
+        })
+        .collect::<Result<Versions>>()?;
+    ensure!(
+        versions["mcbtodo-client"] == SDK_VERSION,
+        "linked SDK does not match its manifest"
+    );
+    Ok(versions)
+}
+
+fn manifest(text: &str, versions: &Versions) -> Result<String> {
     let mut doc: toml::Value = toml::from_str(text)?;
     let deps = doc
         .get_mut("dependencies")
@@ -41,7 +69,7 @@ fn manifest(text: &str) -> Result<String> {
     let mut exported = toml::to_string(&doc)?;
     exported.push_str("\n[patch.crates-io]\n");
     for name in SDK {
-        let version = expected_version(name);
+        let version = &versions[name];
         use std::fmt::Write;
         writeln!(exported, "{name} = {{ path = \"sdk/{name}-{version}\" }}")?;
     }
@@ -75,7 +103,7 @@ fn extract(archive: &Path, to: &Path) -> Result<()> {
         .arg(to))
 }
 
-fn stage(root: &Path, dest: &Path) -> Result<()> {
+fn stage(root: &Path, dest: &Path, versions: &Versions) -> Result<()> {
     let example = root.join("examples/sdk-daily");
     for file in ["src/main.rs", "tests/roundtrip.rs", "Cargo.lock"] {
         let file_dest = dest.join(file);
@@ -83,7 +111,7 @@ fn stage(root: &Path, dest: &Path) -> Result<()> {
         fs::copy(example.join(file), file_dest)?;
     }
     let text = fs::read_to_string(example.join("Cargo.toml"))?;
-    fs::write(dest.join("Cargo.toml"), manifest(&text)?)?;
+    fs::write(dest.join("Cargo.toml"), manifest(&text, versions)?)?;
     fs::copy(root.join("crates/client/README.md"), dest.join("README.md"))?;
     fs::copy(root.join("LICENSE"), dest.join("LICENSE"))?;
     fs::copy(
@@ -107,7 +135,7 @@ fn stage(root: &Path, dest: &Path) -> Result<()> {
     }
     run(&mut package)?;
     for name in SDK {
-        let version = expected_version(name);
+        let version = &versions[name];
         let archive = target
             .path()
             .join("package")
@@ -119,7 +147,7 @@ fn stage(root: &Path, dest: &Path) -> Result<()> {
 
 // --locked must exercise the bundled candidates, even when this exact version
 // is already available in the registry.
-fn check_lock(text: &str) -> Result<()> {
+fn check_lock(text: &str, versions: &Versions) -> Result<()> {
     let lock: toml::Table = toml::from_str(text)?;
     let packages = lock
         .get("package")
@@ -135,7 +163,8 @@ fn check_lock(text: &str) -> Result<()> {
             ensure!(
                 package.get("source").is_none()
                     && package.get("version").and_then(toml::Value::as_str)
-                        == Some(expected_version(name))
+                        == versions.get(name).map(String::as_str)
+                    && versions.contains_key(name)
                     && local.insert(name),
                 "unexpected SDK source or version for {name}"
             );
@@ -153,7 +182,8 @@ pub(crate) fn build(root: &Path, bin: &Path, out: &Path, head: &str) -> Result<(
     let scratch = tempfile::tempdir_in(out)?;
     let dir = scratch.path().canonicalize()?;
     let name = format!("mcbtodo-client-{SDK_VERSION}");
-    stage(root, &dir.join(&name))?;
+    let versions = sdk_versions()?;
+    stage(root, &dir.join(&name), &versions)?;
     let archive = format!("{name}.tar.gz");
     run(Command::new("tar")
         .args([
@@ -171,9 +201,9 @@ pub(crate) fn build(root: &Path, bin: &Path, out: &Path, head: &str) -> Result<(
     let unpacked = dir.join("consumer");
     extract(&dir.join(&archive), &unpacked)?;
     let source = unpacked.join(name);
-    check_lock(&fs::read_to_string(source.join("Cargo.lock"))?)?;
+    check_lock(&fs::read_to_string(source.join("Cargo.lock"))?, &versions)?;
     for name in SDK {
-        let version = expected_version(name);
+        let version = &versions[name];
         let path = Path::new("crates").join(name.trim_start_matches("mcbtodo-"));
         let candidate = source.join("sdk").join(format!("{name}-{version}"));
         check_vcs(
@@ -196,7 +226,8 @@ mod tests {
 
     #[test]
     fn consumer_pins_only_the_bundled_sdk() -> Result<()> {
-        let doc: toml::Table = toml::from_str(&manifest(CONSUMER)?)?;
+        let versions = sdk_versions()?;
+        let doc: toml::Table = toml::from_str(&manifest(CONSUMER, &versions)?)?;
         let client = &doc["dependencies"]["mcbtodo-client"];
         assert_eq!(
             client["version"].as_str(),
@@ -204,13 +235,19 @@ mod tests {
         );
         assert!(client.get("path").is_none());
         for name in SDK {
-            let version = expected_version(name);
+            let version = &versions[name];
             assert_eq!(
                 doc["patch"]["crates-io"][name]["path"].as_str(),
                 Some(format!("sdk/{name}-{version}").as_str())
             );
         }
-        assert!(manifest(&CONSUMER.replace("../../crates/client", "/tmp/client")).is_err());
+        assert!(
+            manifest(
+                &CONSUMER.replace("../../crates/client", "/tmp/client"),
+                &versions
+            )
+            .is_err()
+        );
         for dependency in [
             "path = '/tmp/client'",
             "git = 'https://example.org/private'",
@@ -218,21 +255,35 @@ mod tests {
             let extra = format!(
                 "{CONSUMER}\n[target.'cfg(unix)'.dependencies]\nother = {{ {dependency} }}"
             );
-            assert!(manifest(&extra).is_err());
+            assert!(manifest(&extra, &versions).is_err());
         }
         Ok(())
     }
 
     #[test]
+    fn independent_library_versions_do_not_follow_the_executable() -> Result<()> {
+        let mut versions = sdk_versions()?;
+        versions.insert("mcbtodo-platform", "2.3.4".into());
+        let doc: toml::Table = toml::from_str(&manifest(CONSUMER, &versions)?)?;
+        assert_eq!(
+            doc["patch"]["crates-io"]["mcbtodo-platform"]["path"].as_str(),
+            Some("sdk/mcbtodo-platform-2.3.4")
+        );
+        assert!(check_lock(LOCK, &versions).is_err());
+        Ok(())
+    }
+
+    #[test]
     fn reject_registry_substitution_or_extra_runtime_crates() -> Result<()> {
-        check_lock(LOCK)?;
+        let versions = sdk_versions()?;
+        check_lock(LOCK, &versions)?;
         let registry = LOCK.replace(
             "name = \"mcbtodo-client\"",
             "name = \"mcbtodo-client\"\nsource = 'registry'",
         );
-        assert!(check_lock(&registry).is_err());
-        assert!(check_lock(&LOCK.replace("mcbtodo-client", "mcbtodo-daemon")).is_err());
-        assert!(check_lock(&LOCK.replace(SDK_VERSION, "0.0.0")).is_err());
+        assert!(check_lock(&registry, &versions).is_err());
+        assert!(check_lock(&LOCK.replace("mcbtodo-client", "mcbtodo-daemon"), &versions).is_err());
+        assert!(check_lock(&LOCK.replace(SDK_VERSION, "0.0.0"), &versions).is_err());
         Ok(())
     }
 }

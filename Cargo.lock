@@ -741,9 +741,9 @@ dependencies = [
 
 [[package]]
 name = "libc"
-version = "0.2.191"
+version = "0.2.192"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "65cd87c9a6d60536580b316ad985726104730a5151c99845f2490428ef91240a"
+checksum = "8cccbe505377e09edd634cc071be482879f2a2c6e8503a71693da34dba924308"
 
 [[package]]
 name = "libm"
@@ -816,7 +816,7 @@ dependencies = [
 
 [[package]]
 name = "mcbtodo"
-version = "0.7.5"
+version = "0.8.0"
 dependencies = [
  "anyhow",
  "base64",
@@ -850,7 +850,7 @@ dependencies = [
 
 [[package]]
 name = "mcbtodo-agent-codex"
-version = "0.7.5"
+version = "0.8.0"
 dependencies = [
  "anyhow",
  "mcbtodo-ports",
@@ -860,7 +860,7 @@ dependencies = [
 
 [[package]]
 name = "mcbtodo-application"
-version = "0.7.5"
+version = "0.8.0"
 dependencies = [
  "anyhow",
  "chrono",
@@ -882,7 +882,7 @@ dependencies = [
 
 [[package]]
 name = "mcbtodo-client"
-version = "0.8.4"
+version = "0.9.0"
 dependencies = [
  "anyhow",
  "chrono",
@@ -903,7 +903,7 @@ dependencies = [
 
 [[package]]
 name = "mcbtodo-daemon"
-version = "0.7.5"
+version = "0.8.0"
 dependencies = [
  "anyhow",
  "chrono",
@@ -930,7 +930,7 @@ dependencies = [
 
 [[package]]
 name = "mcbtodo-domain"
-version = "0.7.5"
+version = "0.8.0"
 dependencies = [
  "chrono",
  "chrono-tz",
@@ -943,7 +943,7 @@ dependencies = [
 
 [[package]]
 name = "mcbtodo-execution"
-version = "0.7.5"
+version = "0.8.0"
 dependencies = [
  "anyhow",
  "mcbtodo-agent-codex",
@@ -960,7 +960,7 @@ dependencies = [
 
 [[package]]
 name = "mcbtodo-local"
-version = "0.7.5"
+version = "0.8.0"
 dependencies = [
  "anyhow",
  "chrono",
@@ -979,7 +979,7 @@ dependencies = [
 
 [[package]]
 name = "mcbtodo-meros-adapter"
-version = "0.7.5"
+version = "0.8.0"
 dependencies = [
  "chrono-tz",
  "hex",
@@ -995,7 +995,7 @@ dependencies = [
 
 [[package]]
 name = "mcbtodo-platform"
-version = "0.7.5"
+version = "0.8.0"
 dependencies = [
  "anyhow",
  "chrono-tz",
@@ -1013,7 +1013,7 @@ dependencies = [
 
 [[package]]
 name = "mcbtodo-plugin"
-version = "0.7.5"
+version = "0.8.0"
 dependencies = [
  "mcbtodo-ports",
  "serde",
@@ -1022,7 +1022,7 @@ dependencies = [
 
 [[package]]
 name = "mcbtodo-ports"
-version = "0.7.5"
+version = "0.8.0"
 dependencies = [
  "anyhow",
  "chrono",
@@ -1037,7 +1037,7 @@ dependencies = [
 
 [[package]]
 name = "mcbtodo-protocol"
-version = "0.7.5"
+version = "0.8.0"
 dependencies = [
  "chrono",
  "hex",
@@ -1056,7 +1056,7 @@ dependencies = [
 
 [[package]]
 name = "mcbtodo-storage-sqlite"
-version = "0.7.5"
+version = "0.8.0"
 dependencies = [
  "anyhow",
  "chrono",
@@ -1077,7 +1077,7 @@ dependencies = [
 
 [[package]]
 name = "mcbtodo-tui"
-version = "0.7.5"
+version = "0.8.0"
 dependencies = [
  "anyhow",
  "chrono",
@@ -1102,7 +1102,7 @@ dependencies = [
 
 [[package]]
 name = "mcbtodo-vault"
-version = "0.7.5"
+version = "0.8.0"
 dependencies = [
  "anyhow",
  "blake3",
@@ -1124,7 +1124,7 @@ dependencies = [
 
 [[package]]
 name = "mcbtodo-worker"
-version = "0.7.5"
+version = "0.8.0"
 dependencies = [
  "anyhow",
  "mcbtodo-execution",
@@ -1139,7 +1139,7 @@ dependencies = [
 
 [[package]]
 name = "mcbtodo-workflow"
-version = "0.7.5"
+version = "0.8.0"
 dependencies = [
  "chrono",
  "chrono-tz",
@@ -1154,7 +1154,7 @@ dependencies = [
 
 [[package]]
 name = "mcbtodo-xtask"
-version = "0.7.5"
+version = "0.8.0"
 dependencies = [
  "anyhow",
  "base64",

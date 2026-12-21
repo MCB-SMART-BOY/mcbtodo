@@ -100,7 +100,7 @@ where
                 (0, Command::Capabilities) => Some(Reply::Capabilities(Box::new(Capabilities {
                     identity: identity(),
                     workspace: WorkspaceKind::SingleRoot,
-                    build: mcbtodo_client::CORE_VERSION.into(),
+                    build: "27.1.5".into(),
                     operations: vec![Capability::Daily, Capability::Board, Capability::Receipt],
                 }))),
                 (
@@ -348,8 +348,13 @@ fn creation_and_rename_are_available_without_a_workbench() {
     peer.join().unwrap();
 }
 
-#[test]
-fn mismatched_service_build_is_rejected_before_any_work() {
+fn handshake(
+    build: &'static str,
+    protocol: u16,
+    operations: Vec<Capability>,
+) -> Result<Client, ClientError> {
+    use std::io::Write;
+
     let dir = tempfile::tempdir().unwrap();
     let path = dir.path().canonicalize().unwrap();
     let socket = path.join("daemon.sock");
@@ -364,22 +369,51 @@ fn mismatched_service_build_is_rejected_before_any_work() {
         let (_, command) =
             read_authorized(&mut stream, &path, (ROOT, identity().cursor.epoch), "").unwrap();
         assert!(matches!(command, Command::Capabilities));
-        write_result(
-            &mut stream,
-            Ok(Reply::Capabilities(Box::new(Capabilities {
-                identity: identity(),
-                workspace: WorkspaceKind::SingleRoot,
-                build: "different".into(),
-                operations: vec![Capability::Daily, Capability::Board, Capability::Receipt],
-            }))),
-        )
+        let reply = Reply::Capabilities(Box::new(Capabilities {
+            identity: identity(),
+            workspace: WorkspaceKind::SingleRoot,
+            build: build.into(),
+            operations,
+        }));
+        let body = serde_json::to_vec(&serde_json::json!({
+            "protocol_version": protocol,
+            "body": { "Ok": reply },
+        }))
         .unwrap();
+        stream
+            .write_all(&(body.len() as u32).to_be_bytes())
+            .unwrap();
+        stream.write_all(&body).unwrap();
     });
-    assert!(matches!(
-        Client::connect(endpoint, Credentials::from_file(ticket).unwrap()),
-        Err(ClientError::Incompatible)
-    ));
+    let client = Client::connect(endpoint, Credentials::from_file(ticket).unwrap());
     peer.join().unwrap();
+    client
+}
+
+#[test]
+fn service_build_is_diagnostic_and_cannot_override_the_contract() {
+    let ipc = mcbtodo_client::WORKSPACE_IPC;
+    let required = vec![Capability::Daily, Capability::Board, Capability::Receipt];
+    let service = handshake("43.2.10", ipc, required.clone()).unwrap();
+    assert_eq!(service.capabilities().build(), "43.2.10");
+    assert_eq!(service.capabilities().protocol(), ipc);
+    for wrong in [ipc - 1, ipc + 1] {
+        assert!(matches!(
+            handshake("43.2.10", wrong, required.clone()),
+            Err(ClientError::Incompatible)
+        ));
+    }
+    for missing in &required {
+        let partial = required
+            .iter()
+            .copied()
+            .filter(|op| op != missing)
+            .collect();
+        assert!(matches!(
+            handshake("43.2.10", ipc, partial),
+            Err(ClientError::Incompatible)
+        ));
+    }
 }
 
 #[test]
