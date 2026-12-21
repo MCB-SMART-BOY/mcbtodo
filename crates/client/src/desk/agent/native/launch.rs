@@ -1,5 +1,8 @@
 //! Native programs keep a private home. Personal connections project only
-//! the chosen provider. No Vault, tickets, personal home, plugins or hooks.
+//! the chosen provider. Vault control files and host settings stay outside.
+mod projection;
+#[cfg(test)]
+mod tests;
 use super::{Adapter, existing::Selection};
 use anyhow::{Context, Result, ensure};
 use serde_json::json;
@@ -28,13 +31,17 @@ pub(super) fn private(path: &Path) -> Result<()> {
     }
 }
 
-pub(super) struct Running(pub(super) Child);
+pub(super) struct Running {
+    pub(super) child: Child,
+    // Keep the source directory alive until bwrap and its descendants exit.
+    _projection: Option<tempfile::TempDir>,
+}
 
 impl Drop for Running {
     fn drop(&mut self) {
         // bwrap's pid namespace and die-with-parent cover its descendants.
-        let _ = self.0.kill();
-        let _ = self.0.wait();
+        let _ = self.child.kill();
+        let _ = self.child.wait();
     }
 }
 
@@ -43,6 +50,9 @@ pub(super) fn start(
     adapter: &Adapter,
     selection: &Selection,
     tools: bool,
+    trusted_root: Option<&fs::File>,
+    cli: Option<&super::cli::Channel>,
+    before_spawn: impl FnOnce() -> Result<()>,
 ) -> Result<Running> {
     let endpoint = &selection.endpoint;
     let model = &selection.model;
@@ -62,9 +72,7 @@ pub(super) fn start(
         "原生 Agent 必须安装到 /usr 下，启动参数由 mcbtodo 管理"
     );
     let home = base.join("home");
-    let work = base.join("work");
     private(&home)?;
-    private(&work)?;
     let mut command = Command::new("/usr/bin/bwrap");
     command
         .env_clear()
@@ -91,28 +99,31 @@ pub(super) fn start(
             "--bind",
         ])
         .arg(&home)
-        .args(["/home", "--bind"])
-        .arg(work)
-        .args([
-            "/work",
-            "--dev",
-            "/dev",
-            "--proc",
-            "/proc",
-            "--tmpfs",
-            "/tmp",
-            "--chdir",
-            "/work",
-            "--setenv",
-            "HOME",
-            "/home",
-            "--setenv",
-            "PATH",
-            "/usr/bin:/bin",
-            "--setenv",
-            "LANG",
-            "C.UTF-8",
-        ]);
+        .arg("/home");
+    let projection = mount_work(&mut command, base, trusted_root)?;
+    command.args([
+        "--dev",
+        "/dev",
+        "--proc",
+        "/proc",
+        "--tmpfs",
+        "/tmp",
+        "--chdir",
+        "/work",
+        "--setenv",
+        "HOME",
+        "/home",
+        "--setenv",
+        "PATH",
+        "/usr/bin:/bin",
+        "--setenv",
+        "LANG",
+        "C.UTF-8",
+    ]);
+    if let Some(cli) = cli {
+        cli.mount(&mut command)?;
+        command.args(["--setenv", "SHELLOPTS", "pipefail"]);
+    }
     command.stderr(Stdio::null());
     if personal && (endpoint.is_empty() || endpoint.starts_with("https://")) {
         for path in [
@@ -156,19 +167,22 @@ stream_max_retries=0"#
             .arg(program)
             .arg("app-server");
     } else {
+        let mut permissions = vec![json!({"action":"*","resource":"*","effect":"deny"})];
+        if tools {
+            permissions.push(json!({"action":"shell","resource":"*","effect":"ask"}));
+            if trusted_root.is_some() {
+                permissions.push(json!({"action":"skill","resource":"*","effect":"ask"}));
+            }
+        }
         let mut config = json!({
             "model":format!("local/{model}"),
             "providers":{"local":{"package":"@opencode/ai/providers/openai-compatible",
                 "settings":{"baseURL":endpoint},"models":{(model):{"modelID":model}}}},
             "default_agent":"mcbtodo","agents":{"mcbtodo":{"mode":"primary",
                 "system":"You are a concise planning assistant. Only use a tool when explicitly requested. Keep user decisions separate from suggestions.",
-                "permissions":[{"action":"*","resource":"*","effect":"deny"},{"action":"shell","resource":"*","effect":"ask"}]
+                "permissions":permissions
             }}
         });
-        if !tools {
-            config["agents"]["mcbtodo"]["permissions"] =
-                json!([{"action":"*","resource":"*","effect":"deny"}]);
-        }
         if let Some(key) = &selection.auth {
             config["providers"]["local"]["settings"]["apiKey"] = json!(key);
             ephemeral(&mut command, "/tmp/opencode.json", &config.to_string())?;
@@ -189,13 +203,32 @@ stream_max_retries=0"#
             .arg(program)
             .args(["acp", "--log-level", "error"]);
     }
-    Ok(Running(
-        command
+    before_spawn()?;
+    Ok(Running {
+        child: command
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
             .spawn()
             .context("请安装 bubblewrap 以启动独立的会话环境")?,
-    ))
+        _projection: projection,
+    })
+}
+
+fn mount_work(
+    command: &mut Command,
+    base: &Path,
+    trusted_root: Option<&fs::File>,
+) -> Result<Option<tempfile::TempDir>> {
+    if let Some(root) = trusted_root {
+        let snapshot = projection::snapshot(base, root)?;
+        command.arg("--ro-bind").arg(snapshot.path()).arg("/work");
+        Ok(Some(snapshot))
+    } else {
+        let work = base.join("work");
+        private(&work)?;
+        command.arg("--bind").arg(work).arg("/work");
+        Ok(None)
+    }
 }
 
 // Keep secrets out of argv, the environment and disk. Stdio fd 2 carries

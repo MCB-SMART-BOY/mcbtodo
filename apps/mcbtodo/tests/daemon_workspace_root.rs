@@ -551,7 +551,7 @@ fn external_reader_crash_before_checkpoint_replays_without_duplicate_events() ->
 }
 
 #[test]
-fn single_edits_are_local_to_their_desk_and_conflicts_need_a_fresh_decision() -> Result<()> {
+fn single_edits_and_parallel_schedules_leave_shared_drafts_untouched() -> Result<()> {
     use mcbtodo_client::desk::Desk;
     let home = tempfile::tempdir()?;
     let paths = WorkspacePaths::from_home(home.path().into());
@@ -598,28 +598,14 @@ fn single_edits_are_local_to_their_desk_and_conflicts_need_a_fresh_decision() ->
     right.send("/edit 待定标题")?;
     let existing = right.plan.as_ref().unwrap().id;
     right.send_line("/quick time 09:30 10:30")?;
-    assert!(right.confirm);
-    assert!(right.messages.last().unwrap().text.contains("修改稿"));
-    assert_ne!(right.plan.as_ref().unwrap().id, existing);
-    assert_eq!(right.plan.as_ref().unwrap().rows.len(), 1);
-    assert!(
-        right
-            .view
-            .rows
-            .iter()
-            .find(|r| r.item.id == publish)
-            .unwrap()
-            .item
-            .block
-            .is_none()
-    );
+    assert!(!right.confirm);
+    assert_eq!(right.plans.len(), 1);
+    assert_eq!(right.plans[0].id, existing);
     left.refresh()?;
     left.focus = Some(draft);
     left.send("/time 09:15 10:15")?;
-    assert!(right.send("/confirm").is_err());
+    assert!(!left.confirm);
     right.refresh()?;
-    right.send("/review")?;
-    right.send("/confirm")?;
     let row = right
         .view
         .rows
@@ -634,13 +620,31 @@ fn single_edits_are_local_to_their_desk_and_conflicts_need_a_fresh_decision() ->
     left.refresh()?;
     left.send("/unschedule")?;
     left.send("/undo")?;
-    assert!(left.confirm, "restoring a now occupied slot must also ask");
-    left.send("/cancel")?;
+    assert!(!left.confirm);
+    assert_eq!(
+        left.view
+            .rows
+            .iter()
+            .find(|r| r.item.id == draft)
+            .unwrap()
+            .item
+            .block
+            .unwrap()
+            .start
+            .to_rfc3339(),
+        "2026-12-19T01:15:00+00:00"
+    );
     left.send("/time 2026-12-20T09:00 10:00")?;
     right.refresh()?;
     right.focus = Some(draft);
-    right.send("/edit 已同步")?;
+    right.send_line("/quick edit 已同步")?;
     left.refresh()?;
+    assert!(
+        left.view
+            .rows
+            .iter()
+            .any(|row| row.item.id == draft && row.item.title == "已同步")
+    );
     assert!(
         left.send("/undo").is_err(),
         "another desk edited the same work"
@@ -949,3 +953,221 @@ fn two_live_boards_review_concurrently_then_reconnect_without_reapplying() -> Re
 
 #[path = "daemon_workspace_root/environment.rs"]
 mod environment;
+
+#[test]
+fn parallel_execution_does_not_move_focus_or_send_conversation_messages() -> Result<()> {
+    use mcbtodo_client::desk::{Assignment, Desk, Performer, RunStatus, RunUpdate, WriteStatus};
+    let home = tempfile::tempdir()?;
+    let paths = WorkspacePaths::from_home(home.path().into());
+    let root = paths.vault_root();
+    Workspace::create(&root, "execution")?;
+    let _daemon = start(&paths, &root, false)?;
+    let open = || {
+        Desk::open(
+            &paths,
+            root.clone(),
+            chrono_tz::UTC,
+            Some("2026-12-19".parse()?),
+        )
+    };
+    let mut desk = open()?;
+    let mut items = vec![];
+    for name in ["Codex", "OpenCode"] {
+        desk.send(&format!("/add {name}"))?;
+        let item = desk.focus.unwrap();
+        let executor = Performer::Agent(name.into());
+        desk.assign_work(
+            item,
+            Assignment {
+                executor: Some(executor.clone()),
+                reviewer: Some(Performer::Me),
+                observers: vec![Performer::Person("Pat".into())],
+            },
+        )?;
+        assert_eq!(desk.write_status(), WriteStatus::Ready);
+        items.push((item, Id::new_v4(), executor));
+    }
+    let mut other = open()?;
+    let before = (desk.conversation_id(), desk.focus, desk.messages.clone());
+    let seq = desk.view.cursor.seq;
+    let at = chrono::Utc::now();
+    let starts: Vec<_> = items
+        .iter()
+        .map(|(item, run, executor)| RunUpdate::Start {
+            item: *item,
+            run: *run,
+            executor: executor.clone(),
+            at,
+        })
+        .collect();
+    desk.update_runs(starts.clone())?;
+    assert_eq!(desk.write_status(), WriteStatus::Ready);
+    assert_eq!(desk.view.cursor.seq, seq + 1);
+    assert!(other.update_runs(starts).is_err());
+    other.refresh()?;
+    assert!(
+        other
+            .view
+            .rows
+            .iter()
+            .all(|r| r.item.execution.runs[0].status == RunStatus::Running)
+    );
+    let at = chrono::Utc::now();
+    desk.update_runs(
+        items
+            .iter()
+            .map(|(item, run, _)| RunUpdate::Finish {
+                item: *item,
+                run: *run,
+                at,
+                success: true,
+                result: "ready for review".into(),
+            })
+            .collect(),
+    )?;
+    assert_eq!(desk.view.cursor.seq, seq + 2);
+    assert_eq!(desk.write_status(), WriteStatus::Ready);
+    assert_eq!(
+        (desk.conversation_id(), desk.focus, desk.messages.clone()),
+        before
+    );
+    assert!(
+        desk.view
+            .rows
+            .iter()
+            .all(|r| r.item.execution.runs[0].status == RunStatus::PendingReview)
+    );
+    Ok(())
+}
+
+#[test]
+fn member_directory_and_native_recording_follow_live_home_scope_access() -> Result<()> {
+    use mcbtodo_application::workspace::Resident;
+    use mcbtodo_client::{
+        Client, Credentials, Endpoint,
+        desk::{Assignment, Desk, Performer, RunStatus, RunUpdate},
+    };
+    use mcbtodo_domain::workspace::access::{Admin, Right};
+    use mcbtodo_protocol::workspace::{Access, request_as};
+    let home = tempfile::tempdir()?;
+    let paths = WorkspacePaths::from_home(home.path().into());
+    paths.prepare_state()?;
+    let root = paths.vault_root();
+    let mut ws = Resident::new(Workspace::create(&root, "members")?, 8)?;
+    let head = ws.status()?.head;
+    let session = Id::new_v4();
+    let (ticket, verifier) = Access::issue(&head, session, head.root);
+    let private = paths.state_dir().join("member.ticket");
+    paths.write_state_file(&private, &ticket)?;
+    let Reply::User(worker) = ws.handle(Command::Admin(Admin::AddUser {
+        name: "Alice".into(),
+    }))?
+    else {
+        unreachable!()
+    };
+    ws.handle(Command::Admin(Admin::AddUser {
+        name: "not a reader".into(),
+    }))?;
+    let Reply::Grant(grant) = ws.handle(Command::Admin(Admin::Grant {
+        user: worker.id,
+        rights: [Right::Read, Right::Write].into(),
+        via: None,
+    }))?
+    else {
+        unreachable!()
+    };
+    ws.handle(Command::Admin(Admin::Open {
+        id: session,
+        user: worker.id,
+        verifier,
+    }))?;
+    drop(ws);
+    let _daemon = start(&paths, &root, false)?;
+    let mut owner = Desk::open(&paths, root.clone(), chrono_tz::UTC, None)?;
+    let client = Client::connect(
+        Endpoint::new(paths.socket_path(), &root),
+        Credentials::from_file(&private)?,
+    )?;
+    let alice = client.session(None)?;
+    let members = owner.scope_members()?;
+    assert_eq!(members.len(), 2);
+    assert_eq!(alice.scope_members()?, members);
+    assert!(
+        members
+            .iter()
+            .any(|m| m.id == worker.id && m.name == "Alice" && m.can_execute && m.can_review)
+    );
+    assert!(alice.scope_access()?.users().is_empty());
+    owner.send("/add release")?;
+    let item = owner.focus.unwrap();
+    let executor = Performer::Member(worker.id);
+    owner.assign_work(
+        item,
+        Assignment {
+            executor: Some(executor.clone()),
+            reviewer: Some(Performer::Me),
+            observers: vec![],
+        },
+    )?;
+    let run = Id::new_v4();
+    let at = chrono::Utc::now();
+    let begin = RunUpdate::Start {
+        item,
+        run,
+        executor,
+        at,
+    };
+    assert!(owner.update_runs(vec![begin.clone()]).is_err());
+    let access = Access::from_file(&private, "sdk")?;
+    let record = |base: &mcbtodo_domain::workspace::Cursor, update| {
+        request_as(
+            &paths.socket_path(),
+            &root,
+            Some(base),
+            &access,
+            Command::Work(Request {
+                actions: vec![Action::Run { update }],
+                request_id: Id::new_v4(),
+                base: base.clone(),
+            }),
+        )
+    };
+    let Reply::Receipt(begun) = record(&owner.view.cursor, begin)? else {
+        unreachable!()
+    };
+    let Reply::Receipt(result) = record(
+        &begun.cursor,
+        RunUpdate::Finish {
+            item,
+            run,
+            success: true,
+            at,
+            result: "ready".into(),
+        },
+    )?
+    else {
+        unreachable!()
+    };
+    let approve = RunUpdate::Review {
+        item,
+        run,
+        approve: true,
+        feedback: String::new(),
+    };
+    assert!(record(&result.cursor, approve.clone()).is_err());
+    owner.refresh()?;
+    owner.update_runs(vec![approve])?;
+    let attempt = &owner.view.rows[0].item.execution.runs[0];
+    assert_eq!(attempt.status, RunStatus::Approved);
+    assert_eq!(attempt.started_by, worker.id);
+    assert_eq!(attempt.ended_by, Some(worker.id));
+    assert_eq!(attempt.reviewed_by, Some(owner.user_id()));
+    request(
+        &paths.socket_path(),
+        &root,
+        Command::Admin(Admin::Revoke { id: grant.id }),
+    )?;
+    assert!(alice.scope_members().is_err());
+    assert_eq!(owner.scope_members()?.len(), 1);
+    Ok(())
+}

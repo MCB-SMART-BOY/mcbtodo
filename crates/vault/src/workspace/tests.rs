@@ -61,3 +61,55 @@ fn unpublished_content_does_not_create_a_partial_decision() -> Result<()> {
     }
     Ok(())
 }
+
+#[test]
+fn execution_capacity_uses_encoded_history_including_escaped_outcomes() -> Result<()> {
+    let dir = tempfile::tempdir()?;
+    let mut ws = Workspace::create(dir.path(), "capacity")?;
+    let home = ws.head().root;
+    let id = Id::new_v4();
+    let mut perform = |action| {
+        ws.submit(&Request {
+            request_id: Id::new_v4(),
+            base: ws.head().clone(),
+            actions: vec![action],
+        })
+    };
+    perform(Action::Add {
+        id,
+        home,
+        title: "record".into(),
+        requires: vec![],
+    })?;
+    perform(Action::Assign {
+        id,
+        assignment: Assignment {
+            executor: Some(Performer::Me),
+            ..Default::default()
+        },
+    })?;
+    let at = chrono::Utc::now();
+    let run = Id::new_v4();
+    perform(Action::Run {
+        update: RunUpdate::Start {
+            item: id,
+            run,
+            executor: Performer::Me,
+            at,
+        },
+    })?;
+    perform(Action::Run {
+        update: RunUpdate::Finish {
+            item: id,
+            run,
+            at,
+            success: false,
+            result: "\u{1}".repeat(8192),
+        },
+    })?;
+    let mut history = ws.current()?.item(id).unwrap().execution.clone();
+    check_execution_capacity(&history)?;
+    history.runs.resize(24, history.runs[0].clone());
+    assert!(check_execution_capacity(&history).is_err());
+    Ok(())
+}

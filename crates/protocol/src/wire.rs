@@ -20,7 +20,7 @@ use crate::{DailyPage, ErrorCode, Response, ViewRow};
 
 /// Workspace contract shared by local host commands and IPC on every platform.
 /// Bump for incompatible changes to either interface, independently of package releases.
-pub const PROTOCOL_VERSION: u16 = 4;
+pub const PROTOCOL_VERSION: u16 = 5;
 pub const MAX_FRAME_BYTES: u32 = 64 * 1024;
 // Multi-view frames carry two UUIDs in addition to the usual envelope.
 const VIEW_ROW_BUDGET: usize = MAX_FRAME_BYTES as usize - 192;

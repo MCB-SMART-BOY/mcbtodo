@@ -7,10 +7,14 @@ on:
       - ".github/workflows/android.yml"
       - "crates/application/**"
       - "crates/domain/**"
+      - "crates/ports/**"
       - "crates/storage-sqlite/**"
       - "crates/vault/**"
       - "crates/platform/**"
+      - "crates/workflow/**"
       - "Cargo.toml"
+      - "LICENSE"
+      - "docs/third-party-notices.md"
 permissions:
   contents: read
 jobs:
@@ -75,7 +79,9 @@ jobs:
             readelf --dyn-syms --wide "$RUNNER_TEMP/$abi.so" | grep Java_io_github_mcbsmartboy_mcbtodo_NativeBridge_dispatch
             readelf -lW "$RUNNER_TEMP/$abi.so" | awk '$1=="LOAD"{n++;if($NF!="0x4000" && $NF!="0x10000") exit 1} END{if(!n) exit 1}'
           done
-          sha256sum "$apk" > app/build/outputs/apk/release/unsigned.sha256
+          # Keep names relative to the extracted artifact directory.
+          cd app/build/outputs/apk/release
+          sha256sum app-release-unsigned.apk output-metadata.json > unsigned.sha256
       - name: Exercise a clean virtual phone
         timeout-minutes: 10
         run: |
@@ -151,6 +157,7 @@ jobs:
         with:
           name: android-unsigned
           path: |
-            apps/android/app/build/outputs/apk/release/*.apk
+            apps/android/app/build/outputs/apk/release/app-release-unsigned.apk
+            apps/android/app/build/outputs/apk/release/output-metadata.json
             apps/android/app/build/outputs/apk/release/unsigned.sha256
           if-no-files-found: error

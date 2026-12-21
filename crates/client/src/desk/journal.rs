@@ -506,6 +506,7 @@ mod tests {
             })
         };
         let due = WorkItem {
+            execution: Default::default(),
             id: new_id(),
             home: root,
             rev: 1,

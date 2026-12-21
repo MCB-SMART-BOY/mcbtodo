@@ -111,6 +111,7 @@ impl DailyReview {
     pub fn changes(&self) -> &[String] {
         &self.raw.changes
     }
+    /// Advisory overlaps from an explicit preview. Parallel schedules are allowed.
     pub fn conflicts(&self) -> &[String] {
         &self.raw.conflicts
     }
@@ -125,6 +126,10 @@ pub(crate) fn needs_description(request: &Request) -> bool {
     matches!(
         &request.actions[..],
         [Action::Add { .. } | Action::Require { .. }]
+            | [
+                Action::Inbox { present: false, .. },
+                Action::Schedule { .. }
+            ]
     )
 }
 
@@ -136,8 +141,8 @@ pub(crate) fn validate_title(title: &str) -> Result<(), ClientError> {
 }
 
 impl Session {
-    /// Prepare locally. The service supports one direct edit or an ordered,
-    /// homogeneous completion/reopen batch. Mixed edits require a plan.
+    /// Prepare locally. The service supports one direct edit, filing and
+    /// scheduling one inbox item, or a homogeneous completion/reopen batch.
     pub fn prepare_daily(
         &self,
         base: &Cursor,
@@ -183,6 +188,34 @@ impl Session {
                 id: item.0,
                 present: *present,
             },
+            [
+                Inbox {
+                    item,
+                    present: false,
+                },
+                Schedule {
+                    item: other,
+                    start,
+                    end,
+                },
+            ] if item == other && start < end => {
+                let mut prepared = self.prepare_action(
+                    base,
+                    zone,
+                    Action::Inbox {
+                        id: item.0,
+                        present: false,
+                    },
+                )?;
+                prepared.request.actions.push(Action::Schedule {
+                    id: item.0,
+                    block: Some(TimeBlock {
+                        start: *start,
+                        end: *end,
+                    }),
+                });
+                return Ok(prepared);
+            }
             [
                 Require {
                     item,

@@ -36,7 +36,7 @@ fn proof(s: &str) -> Result<String, &'static str> {
 pub(crate) enum Command {
     /// List recent shared drafts, applied and undone plans.
     List,
-    /// Inspect differences and conflicts. An applied plan shows an undo preview.
+    /// Inspect differences and overlapping times. An applied plan shows an undo preview.
     Show { id: Id },
     /// Save 1–24 changes for review. Drafts are saved without changing work.
     #[command(after_help = r#"Examples:
@@ -82,7 +82,7 @@ from mcbtodo workbench --json (item.id and cursor.digest on SQLite). Actions and
         #[arg(long)]
         stdin: bool,
     },
-    /// Publish all selected rows as one batch. Recheck issues and conflicts first.
+    /// Publish all selected rows as one batch. Recheck issues and overlapping times first.
     Apply(Reviewed),
     /// Restore an applied batch. Use the proof from its undo preview.
     Undo(Reviewed),
@@ -375,7 +375,7 @@ fn render(out: &mut impl Write, plan: &DayPlan, show: bool, invocation: &str) ->
         }
     }
     for conflict in &plan.conflicts {
-        writeln!(out, "  ! Conflict · {}", clean(conflict))?;
+        writeln!(out, "  Overlap · {}", clean(conflict))?;
     }
     for issue in &plan.issues {
         writeln!(out, "  ! Blocked · {}", clean(issue))?;

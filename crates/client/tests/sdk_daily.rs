@@ -459,3 +459,52 @@ fn creation_and_prerequisite_previews_need_a_visible_decision() {
     }
     peer.join().unwrap();
 }
+
+#[test]
+fn member_list_is_bound_to_the_current_scope_epoch_and_account() {
+    use mcbtodo_client::ScopeMember;
+    let mut i = 0;
+    let (_temp, session, peer) = fixture(6, move |command| {
+        assert_eq!(command, Command::ScopeMembers);
+        let mut cursor = identity().cursor;
+        let mut scope = ROOT;
+        let mut members = vec![
+            ScopeMember {
+                id: USER,
+                name: "member".into(),
+                owner: false,
+                can_execute: true,
+                can_review: true,
+            },
+            ScopeMember {
+                id: Id::from_u128(50),
+                name: "owner".into(),
+                owner: true,
+                can_execute: true,
+                can_review: true,
+            },
+        ];
+        match i {
+            0 => scope = Id::new_v4(),
+            1 => cursor.epoch = Id::new_v4(),
+            2 => members[0].id = Id::new_v4(),
+            3 => members.push(members[1].clone()),
+            4 => {
+                members[0].owner = true;
+                members[1].owner = false;
+            }
+            _ => {}
+        }
+        i += 1;
+        Some(Reply::ScopeMembers {
+            cursor,
+            scope,
+            members,
+        })
+    });
+    for _ in 0..5 {
+        assert!(session.scope_members().is_err());
+    }
+    assert_eq!(session.scope_members().unwrap().len(), 2);
+    peer.join().unwrap();
+}

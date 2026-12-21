@@ -94,6 +94,23 @@ impl State {
     }
 }
 
+impl TimeBlock {
+    pub(super) fn validate(self) -> Valid<()> {
+        let years = 1..=9999;
+        check(
+            years.contains(&self.start.year())
+                && years.contains(&self.end.year())
+                && self.start.timestamp_subsec_nanos() < 1_000_000_000
+                && self.end.timestamp_subsec_nanos() < 1_000_000_000,
+            "expected UTC instants in years 1..9999 without leap seconds",
+        )?;
+        check(
+            self.start < self.end && self.end - self.start <= Duration::days(366),
+            "expected a positive work interval of at most 366 days",
+        )
+    }
+}
+
 impl WorkItem {
     pub(super) fn executable(&self) -> bool {
         !self.inbox
@@ -113,6 +130,7 @@ impl WorkItem {
             inbox: false,
             due: None,
             block: None,
+            execution: Execution::default(),
         }
     }
 
@@ -123,18 +141,9 @@ impl WorkItem {
             check(years.contains(&date.year()), "due date out of range")?;
         }
         if let Some(block) = self.block {
-            check(
-                years.contains(&block.start.year())
-                    && years.contains(&block.end.year())
-                    && block.start.timestamp_subsec_nanos() < 1_000_000_000
-                    && block.end.timestamp_subsec_nanos() < 1_000_000_000,
-                "expected UTC instants in years 1..9999 without leap seconds",
-            )?;
-            check(
-                block.start < block.end && block.end - block.start <= Duration::days(366),
-                "expected a positive work interval of at most 366 days",
-            )?;
+            block.validate()?;
         }
+        self.execution.validate()?;
         check(
             !self.inbox
                 || (self.status == WorkItemStatus::Todo

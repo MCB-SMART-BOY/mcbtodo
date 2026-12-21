@@ -21,10 +21,18 @@ use std::sync::Arc;
 mod access;
 pub use access::{AgentAccess, AgentCapability};
 mod grants;
+#[cfg(target_os = "linux")]
+mod task_center;
+pub use crate::ScopeMember;
+#[cfg(target_os = "linux")]
+pub use grants::WindowOwner;
 pub use grants::{GrantEdit, ScopeAccess};
 pub use mcbtodo_domain::workspace::access::Right as ScopeRight;
+pub use mcbtodo_domain::workspace::{Assignment, Execution, Performer, Run, RunStatus, RunUpdate};
 mod agent;
-pub use agent::{AgentApproval, ModelService};
+#[cfg(all(target_os = "linux", feature = "native-agent", feature = "host"))]
+pub use agent::background::{BackgroundJob, BackgroundState};
+pub use agent::{AgentApproval, AgentProgram, ModelService, VaultSkill};
 mod batch;
 mod conversations;
 use conversations::Chats;
@@ -116,6 +124,8 @@ impl Frontend {
 pub struct Desk {
     sdk: Option<crate::Client>,
     writes: Writes,
+    #[cfg(target_os = "linux")]
+    login: grants::WindowLogin,
     #[cfg(all(
         any(target_os = "linux", target_os = "macos", windows),
         feature = "host"
@@ -132,6 +142,10 @@ pub struct Desk {
     user: Option<User>,
     rights: std::collections::BTreeSet<Right>,
     agent_rules: Option<access::Rules>,
+    // Polling a device preference must not opt an already-open window into
+    // sharing local files. Only a fresh open or explicit trust can do that.
+    #[cfg(all(target_os = "linux", feature = "native-agent"))]
+    accepted_root: Option<Id>,
     agent: Option<agent::Adapter>,
     socket: PathBuf,
     frontend: Frontend,
@@ -172,6 +186,8 @@ impl Desk {
         let mut window = Self {
             sdk: self.sdk.clone(),
             writes: Writes::default(),
+            #[cfg(target_os = "linux")]
+            login: self.login.independent(),
             #[cfg(all(
                 any(target_os = "linux", target_os = "macos", windows),
                 feature = "host"
@@ -183,7 +199,9 @@ impl Desk {
             access: self.access.clone(),
             user: self.user.clone(),
             rights: self.rights.clone(),
-            agent_rules: self.agent_rules,
+            agent_rules: self.agent_rules.clone(),
+            #[cfg(all(target_os = "linux", feature = "native-agent"))]
+            accepted_root: self.accepted_root,
             scope: self.scope,
             scopes: self.scopes.clone(),
             frontend: self.frontend,
@@ -222,6 +240,8 @@ impl Desk {
         Self {
             sdk: None,
             writes: Writes::default(),
+            #[cfg(target_os = "linux")]
+            login: Default::default(),
             #[cfg(all(
                 any(target_os = "linux", target_os = "macos", windows),
                 feature = "host"
@@ -238,6 +258,8 @@ impl Desk {
             user: None,
             rights: Right::ALL.into(),
             agent_rules: Some(access::Rules::default()),
+            #[cfg(all(target_os = "linux", feature = "native-agent"))]
+            accepted_root: None,
             agent: None,
             socket,
             frontend: Frontend::Shell,
@@ -289,7 +311,34 @@ impl Desk {
         let socket = paths.socket_path();
         let input = frontend.input();
         let access = Access::load(input)?;
-        let (sdk, info) = crate::Client::open_workbench(&socket, &root, &access, input)?;
+        let connection = crate::Client::open_workbench(&socket, &root, &access, input)?;
+        let desk = Self::load_projection(paths, zone, date, scope, frontend, access, connection)?;
+        #[cfg(target_os = "linux")]
+        let desk = {
+            let mut initial = desk;
+            if initial.session_id().is_some() {
+                initial.login.ticket = std::env::var_os("MCB_SESSION")
+                    .map(std::path::absolute)
+                    .transpose()?;
+            }
+            initial
+        };
+        Ok(desk)
+    }
+
+    // The SDK and the scoped projection come from one authenticated
+    // connection. A window switch never reloads process-wide credentials.
+    fn load_projection(
+        paths: &WorkspacePaths,
+        zone: Tz,
+        date: Option<NaiveDate>,
+        scope: Option<Id>,
+        frontend: Frontend,
+        access: Access,
+        (sdk, info): (crate::Client, Identity),
+    ) -> Result<Self> {
+        let socket = paths.socket_path();
+        let root = sdk.root_path().to_owned();
         let scope = scope.unwrap_or(info.scope);
         let binding = sdk.bound_session(Some(crate::ScopeId(scope)))?;
         let update = binding.workbench_board(zone, date, frontend == Frontend::Desktop, None)?;
@@ -305,6 +354,8 @@ impl Desk {
             desk.refresh_rights()?;
         }
         desk.refresh_agent_access();
+        #[cfg(all(target_os = "linux", feature = "native-agent"))]
+        desk.load_root_preference();
         desk.scopes = update.scopes.unwrap_or_default();
         desk.plans = update.plans.unwrap_or_default();
         if let Some(p) = desk.plans.first() {
@@ -938,6 +989,7 @@ impl Desk {
                 ));
             }
             for conflict in &plan.conflicts {
+                diff.push_str("同时段 · ");
                 diff.push_str(conflict);
                 diff.push('\n');
             }
@@ -1012,6 +1064,12 @@ impl Desk {
             "/whoami" => Op::Whoami,
             "/agent" => return self.select_chat_agent(arg),
             "/agent-access" => return self.agent_access_command(arg),
+            #[cfg(all(target_os = "linux", feature = "native-agent"))]
+            "/agent-cli" => return self.agent_cli_command(arg),
+            #[cfg(all(target_os = "linux", feature = "native-agent"))]
+            "/agent-root" => return self.agent_root_command(arg),
+            #[cfg(not(all(target_os = "linux", feature = "native-agent")))]
+            "/agent-root" | "/agent-cli" => bail!("本客户端没有启用 Linux 原生 Agent"),
             "/ask" => {
                 let (flag, text) = split(arg);
                 let focus = flag == "--focus";
@@ -1152,7 +1210,7 @@ impl FocusEdit {
 }
 
 const HELP: &str = concat!(
-    "/undo 撤回、/redo 重做。单项 /add 标题、/done、/edit 标题、/due 日期、/clear、/time 09:00 10:00、/unschedule。计划与时间冲突需先复核。",
+    "/undo 撤回、/redo 重做。单项 /add 标题、/done、/edit 标题、/due 日期、/clear、/time 09:00 10:00、/unschedule。同一时段可并行安排。共享计划需先复核。",
     "/new 新草稿 · /plan 序号 · /toggle 行 · /set 行 新值 · /review · /confirm · /cancel。",
     "查询 /today 所选日安排和截止 · /next 可执行工作 · /why 前置。\n",
     "/sessions 列出对话 · /switch 序号 · /chat-new [标题] · /chat-title 标题。\n",
@@ -1160,8 +1218,10 @@ const HELP: &str = concat!(
     "/whoami 查看主体与权限 · /focus [标题或 UUID] 查看或选择工作。\n",
     "/write-status 查看最近一次写入状态。手动核实后 /dismiss-write 请求ID 停止核对，原请求仍可能生效。\n",
     "/recover 查看上次未完成的提问，不自动重发。\n",
-    "/agent [名称|local] 选择输入。/ask 问题 仅发送问题。\n",
+    "/agent [名称|local] 选择输入。/ask 问题 不附加当前工作。\n",
     "/agent-access [send|focus|draft|tools on|off] 查看或限制本机当前范围的 Agent 能力。\n",
+    "/agent-cli [read|write|off] 在可信根范围启用原生 CLI，写入逐次审批，附上工作时只读。\n",
+    "/agent-root [trust|off] 查看、信任或关闭本机原生 Agent 的 Vault 根目录只读访问（Linux，根范围所有者）。\n",
     "/ask --focus 问题 附上当前工作和日期，可生成共享草稿。终端普通文字留在本地，图形会话普通文字发给已选程序。"
 );
 

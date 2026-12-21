@@ -11,7 +11,7 @@ use mcbtodo_domain::{
     Id,
     planning::{MAX_PLAN_ROWS, PlanChoice, PlanRequest, PlanResponse},
     time::parse_date,
-    workspace::{Cursor, Request, service::Query},
+    workspace::{Action, Change, Cursor, Request, service::Query},
 };
 use mcbtodo_platform::WorkspacePaths;
 use serde_json::{Map, Value, json};
@@ -295,6 +295,12 @@ impl Access {
                         .any(|a| matches!(a, mcbtodo_domain::workspace::Action::Undo { .. })),
                     "completion undo is outside the MCP work scope"
                 );
+                ensure!(
+                    !req.actions
+                        .iter()
+                        .any(|a| matches!(a, Action::Assign { .. } | Action::Run { .. })),
+                    "assignments and execution records are outside the MCP work scope"
+                );
                 let receipt = workspace.work(req)?;
                 return Ok(serde_json::to_value(receipt)?);
             }
@@ -314,12 +320,18 @@ impl Access {
                 if self.session.scope().is_some() {
                     update.scopes = None;
                 }
+                update.view.omit_execution();
                 let mut response = serde_json::to_value(update)?;
                 response["scope"] = json!(self.session.home());
                 return Ok(response);
             }
             "workspace_changes" => {
-                let page = workspace.changes(cursor()?, limit)?;
+                let mut page = workspace.changes(cursor()?, limit)?;
+                for change in page.batches.iter_mut().flat_map(|b| &mut b.changes) {
+                    if let Change::Item(item) | Change::RemovedItem(item) = change {
+                        item.execution = Default::default();
+                    }
+                }
                 return Ok(serde_json::to_value(page)?);
             }
             _ => {}
@@ -340,7 +352,8 @@ impl Access {
                 return proposal(name, args, |request| workspace.plan(timezone, request));
             }
         };
-        let view = workspace.query(timezone, query, date("date")?, Some(limit))?;
+        let mut view = workspace.query(timezone, query, date("date")?, Some(limit))?;
+        view.omit_execution();
         Ok(serde_json::to_value(view)?)
     }
 }

@@ -248,6 +248,14 @@ impl Resident {
             Command::Capabilities | Command::Whoami | Command::AdminAt { .. } => {
                 unreachable!("already handled")
             }
+            Command::ScopeMembers => {
+                let scope = scope.unwrap_or(self.workspace.head().root);
+                Reply::ScopeMembers {
+                    cursor: self.workspace.head().clone(),
+                    scope,
+                    members: self.workspace.current()?.scope_members(scope),
+                }
+            }
             Command::Environment { timezone, date } => {
                 let id = scope.unwrap_or(self.workspace.head().root);
                 Reply::Environment(Box::new(self.environment(id, timezone.parse()?, date)?))
@@ -473,6 +481,9 @@ impl Resident {
         for action in &request.actions {
             let allowed = match action {
                 Add { home, requires, .. } => *home == scope && requires.iter().all(included),
+                // A collection is not a user directory or an assignment boundary.
+                Assign { id, .. } => state.visible(Some(scope), *id, true),
+                Run { update } => state.visible(Some(scope), update.item(), true),
                 Edit { id, .. } | Due { id, .. } | Schedule { id, .. } | Inbox { id, .. } => {
                     included(id)
                 }
@@ -512,6 +523,17 @@ impl Resident {
             if !allowed {
                 return Err(FailureCode::PermissionDenied)
                     .context("operation or target outside scope");
+            }
+            // Replay keeps the original decision and still checks identity,
+            // scope and current write rights. Only a fresh request makes a
+            // new role decision (the original assignment may have changed).
+            if matches!(action, Assign { .. } | Run { .. })
+                && &request.base == self.workspace.head()
+                && let Some(actor) = &self.actor
+                && !state.may_record_execution(actor.user, action)
+            {
+                return Err(FailureCode::PermissionDenied)
+                    .context("execution role or permission denied");
             }
         }
         Ok(())

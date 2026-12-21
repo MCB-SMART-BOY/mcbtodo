@@ -2,7 +2,7 @@
 //! buttons, history and chat. Receipt recovery can only issue reads.
 use super::*;
 use crate::{ClientError, Pending, Receipt, RequestId, SubmitOutcome};
-use mcbtodo_domain::workspace::Cursor;
+use mcbtodo_domain::workspace::{Cursor, Request};
 use std::collections::VecDeque;
 
 #[derive(Clone, Debug)]
@@ -50,6 +50,34 @@ impl Desk {
     pub fn reopen(&mut self, id: Id, seen: &Cursor) -> Result<()> {
         self.check_selected(id, seen)?;
         self.write(Action::Reopen { items: vec![id] })
+    }
+
+    /// Update labels for one visible item. This never issues account grants.
+    pub fn assign_work(&mut self, id: Id, assignment: Assignment) -> Result<()> {
+        self.execution_write(vec![Action::Assign { id, assignment }])
+    }
+
+    /// Submit all updates at one board revision. Check write_status() before
+    /// dispatching any corresponding external work or retrying a lost reply.
+    pub fn update_runs(&mut self, updates: Vec<RunUpdate>) -> Result<()> {
+        self.execution_write(
+            updates
+                .into_iter()
+                .map(|update| Action::Run { update })
+                .collect(),
+        )
+    }
+
+    fn execution_write(&mut self, actions: Vec<Action>) -> Result<()> {
+        ensure!(self.can_write_work(), ClientError::PermissionDenied);
+        let base = self.view.cursor.clone();
+        self.submit_scoped(&base, |request_id| {
+            Command::Work(Request {
+                request_id,
+                base: base.clone(),
+                actions,
+            })
+        })
     }
 
     fn check_selected(&self, id: Id, seen: &Cursor) -> Result<()> {
@@ -135,6 +163,111 @@ impl Desk {
         })
     }
 
+    /// Capture a pending thought in this scope. Add and mark-inbox are one
+    /// daily request, so a failed capture cannot leave an ordinary work item.
+    pub fn capture_inbox(&mut self, scope: Id, seen: &Cursor, title: &str) -> Result<()> {
+        let title = title.trim();
+        crate::daily::validate_title(title)?;
+        let id = Id::new_v4();
+        self.change_inbox(scope, seen, id, Some(title))
+    }
+
+    /// File the existing item in place without assigning a time.
+    pub fn file_inbox(&mut self, scope: Id, seen: &Cursor, id: Id) -> Result<()> {
+        self.change_inbox(scope, seen, id, None)?;
+        self.focus_filed_work(id);
+        Ok(())
+    }
+
+    /// The two actions share one cursor, request ID and durable receipt.
+    /// A scheduling collision leaves the entry in the inbox for another try.
+    pub fn schedule_inbox(
+        &mut self,
+        scope: Id,
+        seen: &Cursor,
+        id: Id,
+        block: mcbtodo_domain::workspace::TimeBlock,
+    ) -> Result<()> {
+        use crate::{DailyAction, ItemId};
+        self.check_inbox(scope, seen)?;
+        let session = self.sdk_session()?;
+        let base = session.cursor(seen.clone(), Some(self.zone))?;
+        let item = ItemId(id);
+        let prepared = session.prepare_daily(
+            &base,
+            self.zone,
+            [
+                DailyAction::Inbox {
+                    item,
+                    present: false,
+                },
+                DailyAction::Schedule {
+                    item,
+                    start: block.start,
+                    end: block.end,
+                },
+            ],
+        )?;
+        self.dispatch_write(prepared.pending(), None, || session.submit(&prepared))?;
+        self.focus_filed_work(id);
+        Ok(())
+    }
+
+    fn focus_filed_work(&mut self, id: Id) {
+        if self.write_status() == WriteStatus::Ready
+            && self
+                .view
+                .rows
+                .iter()
+                .any(|r| r.item.id == id && !r.item.inbox)
+        {
+            self.focus = Some(id);
+        }
+    }
+
+    fn check_inbox(&self, scope: Id, seen: &Cursor) -> Result<()> {
+        ensure!(
+            scope == self.scope && seen == &self.view.cursor,
+            "范围或收件箱已变化，请刷新后重试"
+        );
+        ensure!(self.can_write_work(), ClientError::PermissionDenied);
+        Ok(())
+    }
+
+    fn change_inbox(
+        &mut self,
+        scope: Id,
+        seen: &Cursor,
+        id: Id,
+        title: Option<&str>,
+    ) -> Result<()> {
+        self.check_inbox(scope, seen)?;
+        let mut actions = Vec::with_capacity(2);
+        if let Some(title) = title {
+            actions.push(Action::Add {
+                id,
+                home: scope,
+                title: title.into(),
+                requires: vec![],
+            });
+        }
+        actions.push(Action::Inbox {
+            id,
+            present: title.is_some(),
+        });
+        let timezone = self.zone.name().into();
+        self.submit_scoped(seen, |request_id| Command::Daily {
+            request: Request {
+                request_id,
+                base: seen.clone(),
+                actions,
+            },
+            timezone,
+            preview: false,
+            confirm: None,
+        })
+    }
+
     pub(super) fn manage_edit(&mut self, base: Cursor, edit: Management) -> Result<()> {
         ensure!(base == self.view.cursor, "工作区已更新，请重新核对改动");
         if let Management::Batch(actions) = &edit {
@@ -153,6 +286,14 @@ impl Desk {
                 ClientError::InvalidRequest
             );
         }
+        self.submit_scoped(&base, |request_id| Command::Manage {
+            request_id,
+            base: base.clone(),
+            edit,
+        })
+    }
+
+    fn submit_scoped(&mut self, base: &Cursor, command: impl FnOnce(Id) -> Command) -> Result<()> {
         let session = self.sdk_session()?;
         let request_id = Id::new_v4();
         let pending = Pending {
@@ -160,13 +301,9 @@ impl Desk {
             id: RequestId(request_id),
             context: session.context,
         };
-        let command = Command::Manage {
-            request_id,
-            base: base.clone(),
-            edit,
-        };
+        let command = command(request_id);
         self.dispatch_write(pending, None, || {
-            session.send_write(&base, pending, command, None)
+            session.send_write(base, pending, command, None)
         })
     }
 
@@ -203,27 +340,13 @@ impl Desk {
                 self.writes.pending.push_back(pending);
                 self.writes.notice = Some(format!("正在核对请求 {}，请勿重复提交。", pending.id()));
             }
-            SubmitOutcome::Review(review) => {
-                if self.user.as_ref().is_some_and(|u| !u.owner) {
-                    let identity = self.identity()?;
-                    ensure!(
-                        identity.rights.contains(&Right::Draft),
-                        "时段已被占用，未提交。请调整时间或由有 draft 权限的 User 创建计划。"
-                    );
+            SubmitOutcome::Review(_) => {
+                // A previous service may still require a review. Never
+                // turn a direct edit into a shared draft or retry it.
+                if original.is_none() {
+                    bail!("当前服务要求复核，收件未转换。请核对服务版本。");
                 }
-                let edit = review.raw.schedule.context("请通过计划复核多项变更")?;
-                if let Some((_, Some(direction))) = original {
-                    return self.review_replay("时间冲突", vec![edit], direction);
-                }
-                self.change(PlanRequest::Draft {
-                    source: "时间冲突".into(),
-                    edits: vec![edit],
-                })?;
-                self.drafting = false;
-                if self.write_needs_refresh() {
-                    return Ok(());
-                }
-                return self.execute(DeskAction::Review);
+                bail!("当前服务要求复核，本次未提交。请核对服务版本。");
             }
             SubmitOutcome::Rejected(ClientError::PermissionDenied)
                 if self.frontend == Frontend::Shell =>

@@ -8,6 +8,8 @@ use std::collections::{BTreeMap, BTreeSet};
 pub mod access;
 use access::{Attribution, Grant, Session, User};
 mod daily;
+mod execution;
+pub use execution::{Assignment, Execution, Performer, Run, RunStatus, RunUpdate};
 mod plans;
 pub mod service;
 pub use daily::Previous;
@@ -98,6 +100,13 @@ pub enum Action {
         id: Id,
         #[serde(deserialize_with = "explicit_option")]
         due: Option<NaiveDate>,
+    },
+    Assign {
+        id: Id,
+        assignment: Assignment,
+    },
+    Run {
+        update: RunUpdate,
     },
     Schedule {
         id: Id,
@@ -191,6 +200,8 @@ pub struct WorkItem {
     pub inbox: bool,
     pub due: Option<NaiveDate>,
     pub block: Option<TimeBlock>,
+    #[serde(default, skip_serializing_if = "Execution::is_empty")]
+    pub execution: Execution,
 }
 
 /// An appointment is an absolute, half-open interval. A due date is civil.
@@ -502,6 +513,7 @@ impl Facts {
             self.items.keys().map(|&id| (id, vec![])).collect();
         for item in self.items.values() {
             item.validate()?;
+            item.execution.check_accounts(&self.users)?;
             check(self.scopes.contains_key(&item.home), "missing work home")?;
         }
         for resource in self.resources.values() {
@@ -802,6 +814,19 @@ impl State {
         undo: Option<&Receipt>,
         at_micros: i64,
     ) -> Valid<Plan> {
+        self.plan_as(req, hashes, undo, at_micros, None)
+    }
+
+    /// Attribution comes from the authenticated request context, never from
+    /// the serialized action. Local, non-session calls act as the owner.
+    pub fn plan_as(
+        &self,
+        req: &Request,
+        hashes: &BTreeMap<Id, String>,
+        undo: Option<&Receipt>,
+        at_micros: i64,
+        actor: Option<&Attribution>,
+    ) -> Valid<Plan> {
         check(!req.request_id.is_nil(), "nil request identity")?;
         check(
             (1..=4096).contains(&req.actions.len()),
@@ -824,6 +849,14 @@ impl State {
             }
             [actions @ .., Action::RecordPlan { record }] => {
                 self.plan_decision(&mut plan, actions, record)?;
+            }
+            [Action::Assign { .. } | Action::Run { .. }, ..] => {
+                let user = actor
+                    .map(|a| a.user)
+                    .or_else(|| self.owner().map(|u| u.id))
+                    .filter(|id| self.user(*id).is_some())
+                    .ok_or(Invalid("unknown recording user"))?;
+                self.plan_execution(&mut plan, &req.actions, user, at_micros)?;
             }
             [Action::Done { items }] => self.complete(&mut plan, items, at_micros)?,
             [Action::Reopen { items }] => self.reopen(&mut plan, items, at_micros)?,
@@ -1075,7 +1108,7 @@ impl State {
     ) -> Valid<()> {
         let old = &self.facts;
         if removals.is_empty() && self.plan_daily(plan, actions)? {
-            return Ok(());
+            return self.check_execution_locations(&plan.changes);
         }
         // A document-only batch cannot change membership, work or topology.
         // No candidate copies or walks of unrelated objects are required.
@@ -1283,6 +1316,9 @@ impl State {
                         next.resources.insert(*id, r);
                     }
                 }
+                Action::Assign { .. } | Action::Run { .. } => {
+                    return Err(Invalid("execution updates require a separate batch"));
+                }
                 Action::Access { .. } => return Err(Invalid("access change must stand alone")),
                 Action::RecordPlan { .. } => return Err(Invalid("plan decision must be last")),
                 Action::Done { .. } | Action::Undo { .. } | Action::Reopen { .. } => {
@@ -1350,6 +1386,7 @@ impl State {
             };
         }
         diff!(items, Item);
+        self.check_execution_locations(&plan.changes)?;
         diff!(resources, Resource);
         diff!(relations, Relation);
         plan.graph = Some(GraphChange::Rebuild(Box::new(

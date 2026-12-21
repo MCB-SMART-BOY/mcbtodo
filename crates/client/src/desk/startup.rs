@@ -11,6 +11,8 @@ use mcbtodo_protocol::ProtocolError;
 use std::io;
 #[cfg(target_os = "linux")]
 use std::{
+    fs::{File, TryLockError},
+    os::unix::fs::MetadataExt,
     process::{Child, Stdio},
     thread,
     time::{Duration, Instant},
@@ -20,16 +22,86 @@ use std::{
 pub(super) use mcbtodo_protocol::workspace::Attached as SessionService;
 
 #[cfg(target_os = "linux")]
-#[derive(Debug)]
-pub(super) struct SessionService(Child);
+#[derive(Debug, Default)]
+pub(super) struct SessionService {
+    lease: Option<File>,
+    child: Option<Child>,
+}
+
+#[cfg(target_os = "linux")]
+impl SessionService {
+    // The server publishes a fresh private owner file before binding the
+    // socket. A shared flock holds this exact generation open after the
+    // launching process closes its control pipe. No PID or persistent
+    // client count needs cleanup after a crash.
+    fn connect(
+        paths: &WorkspacePaths,
+        connect: &impl Fn() -> Result<Desk>,
+    ) -> Result<(Desk, File)> {
+        use mcbtodo_platform::private_file::read_private_file;
+        let path = paths.socket_path().with_extension("owner");
+        let claim = |file: &File| -> Result<()> {
+            let deadline = Instant::now() + Duration::from_secs(1);
+            loop {
+                match file.try_lock_shared() {
+                    Ok(()) => return Ok(()),
+                    // Last-owner shutdown may be removing the listener.
+                    Err(TryLockError::WouldBlock) if Instant::now() < deadline => {
+                        thread::sleep(Duration::from_millis(5));
+                    }
+                    Err(e) => return Err(e).context("claiming the interactive service"),
+                }
+            }
+        };
+        let current = |file: &File| -> Result<bool> {
+            let opened = file.metadata()?;
+            let named = path.symlink_metadata()?;
+            Ok(opened.nlink() == 1 && opened.dev() == named.dev() && opened.ino() == named.ino())
+        };
+        let lease = read_private_file(&path);
+        if let Ok(file) = &lease {
+            claim(file)?;
+        }
+        // Only a real connection attempt may establish that the service
+        // is absent. A missing or stale credential alone cannot do that.
+        let mut desk = connect()?;
+        if let Ok(file) = lease
+            && current(&file)?
+        {
+            return Ok((desk, file));
+        }
+        // A concurrent launcher published the credential during the open.
+        // Recheck the original bound, read-only view under the new lease.
+        let file = read_private_file(&path)?;
+        claim(&file)?;
+        desk.refresh()?;
+        ensure!(current(&file)?, "工作区服务已变化，请重新打开");
+        Ok((desk, file))
+    }
+}
 
 #[cfg(target_os = "linux")]
 impl Drop for SessionService {
     fn drop(&mut self) {
-        drop(self.0.stdin.take());
-        if self.0.try_wait().ok().flatten().is_none() {
-            let _ = self.0.wait();
+        let Some(mut child) = self.child.take() else {
+            return;
+        };
+        drop(child.stdin.take());
+        drop(self.lease.take());
+        // Preserve synchronous cleanup for a lone window. Never block a
+        // closing window on a sibling process that can stay open all day.
+        let deadline = Instant::now() + Duration::from_millis(150);
+        while Instant::now() < deadline {
+            if child.try_wait().ok().flatten().is_some() {
+                return;
+            }
+            thread::sleep(Duration::from_millis(5));
         }
+        let _ = thread::Builder::new()
+            .name("mcbtodo-reap".into())
+            .spawn(move || {
+                let _ = child.wait();
+            });
     }
 }
 
@@ -136,31 +208,65 @@ impl Desk {
         root: &std::path::Path,
         connect: impl Fn() -> Result<Self>,
     ) -> Result<Self> {
-        match connect() {
-            Err(e) if absent(&e) && std::env::var_os("MCB_SESSION").is_none() => {}
+        if std::env::var_os("MCB_SESSION").is_some() {
+            return connect();
+        }
+        let open = |child: &mut Option<SessionService>| -> Result<Self> {
+            let (mut desk, file) = SessionService::connect(paths, &connect)?;
+            let mut service = child.take().unwrap_or_default();
+            service.lease = Some(file);
+            desk.service = Some(Arc::new(service));
+            Ok(desk)
+        };
+        match open(&mut None) {
+            Err(e) if absent(&e) => {}
             result => return result,
         }
         let core = installed()?;
         let mut log = tempfile::tempfile()?;
+        let deadline = Instant::now() + Duration::from_secs(8);
+        let launch;
         let mut child = if start_managed(paths, root, core.path())? {
             None
         } else {
-            Some(SessionService(
-                core.workspace_command(paths)
-                    .args(["serve", "--vault"])
-                    .arg(root)
-                    .arg("--attached")
-                    .stdin(Stdio::piped())
-                    .stdout(Stdio::null())
-                    .stderr(log.try_clone()?)
-                    .spawn()
-                    .with_context(|| format!("starting {} serve", core.path().display()))?,
-            ))
+            // Serialize only cold starts on this device endpoint. A second
+            // child waiting for the daemon lock could otherwise bind after
+            // the first owner and all of its clients have already exited.
+            paths.prepare_state()?;
+            launch = mcbtodo_platform::private_file::open_private_file(
+                &paths.state_dir().join("interactive-start.lock"),
+            )?;
+            loop {
+                match launch.try_lock() {
+                    Ok(()) => break,
+                    Err(TryLockError::WouldBlock) if Instant::now() < deadline => {
+                        thread::sleep(Duration::from_millis(10));
+                    }
+                    Err(e) => return Err(e).context("waiting for another workbench to start"),
+                }
+            }
+            match open(&mut None) {
+                Err(e) if absent(&e) => {}
+                result => return result,
+            }
+            Some(SessionService {
+                lease: None,
+                child: Some(
+                    core.workspace_command(paths)
+                        .args(["serve", "--vault"])
+                        .arg(root)
+                        .arg("--attached")
+                        .stdin(Stdio::piped())
+                        .stdout(Stdio::null())
+                        .stderr(log.try_clone()?)
+                        .spawn()
+                        .with_context(|| format!("starting {} serve", core.path().display()))?,
+                ),
+            })
         };
-        let deadline = Instant::now() + Duration::from_secs(8);
         loop {
-            if let Some(service) = &mut child
-                && let Some(status) = service.0.try_wait()?
+            if let Some(process) = child.as_mut().and_then(|s| s.child.as_mut())
+                && let Some(status) = process.try_wait()?
             {
                 // Only a confirmed lock contender may wait for another owner.
                 // Keep the original deadline and never start a second child.
@@ -176,11 +282,8 @@ impl Desk {
                 }
                 child = None;
             }
-            match connect() {
-                Ok(mut desk) => {
-                    desk.service = child.map(Arc::new);
-                    return Ok(desk);
-                }
+            match open(&mut child) {
+                Ok(desk) => return Ok(desk),
                 Err(e) if absent(&e) && Instant::now() < deadline => {
                     thread::sleep(Duration::from_millis(60))
                 }

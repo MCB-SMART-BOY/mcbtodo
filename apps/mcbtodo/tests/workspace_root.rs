@@ -626,8 +626,8 @@ fn explicit_root_daily_preview_requires_the_same_cursor() -> Result<()> {
     assert!(run(&["add", "Another"])?.status.success());
     let conflict = ["schedule", "Another", "2026-12-19T00:00", "01:00", "--json"];
     let before = read(home, &["head"])?;
-    let review = run(&conflict)?;
-    assert!(!review.status.success());
+    let review = run(&[&conflict[..], &["--preview"]].concat())?;
+    assert!(review.status.success(), "{review:?}");
     assert_eq!(read(home, &["head"])?, before);
     let review: Value = serde_json::from_slice(&review.stdout)?;
     assert!(
@@ -649,7 +649,7 @@ fn explicit_root_daily_preview_requires_the_same_cursor() -> Result<()> {
             .success()
     );
     assert!(
-        run(&["schedule", "Another", "2026-12-19T00:30", "01:30"])?
+        run(&["schedule", "Another", "2026-12-19T00:05", "01:05"])?
             .status
             .success()
     );
@@ -658,7 +658,23 @@ fn explicit_root_daily_preview_requires_the_same_cursor() -> Result<()> {
             .status
             .success()
     );
+    // Both the old and new slots overlap Review. The original slot
+    // must still match exactly, even when no calendar review is needed.
+    let move_from = |from| {
+        run(&[
+            "move",
+            "Another",
+            "2026-12-19T00:15",
+            "01:15",
+            "--from",
+            from,
+        ])
+    };
+    assert!(!move_from("2026-12-19T00:00")?.status.success());
     assert_eq!(read(home, &["head"])?["seq"], 7);
+    let moved = move_from("2026-12-19T00:05")?;
+    assert!(moved.status.success(), "{moved:?}");
+    assert_eq!(read(home, &["head"])?["seq"], 8);
     assert!(!home.join(".mcbtodo/vault").exists());
     Ok(())
 }
@@ -760,5 +776,49 @@ fn workspace_publication_excludes_a_live_daemon_or_backup() -> Result<()> {
     assert!(!dir.path().join("data").exists());
     file.unlock()?;
     read(dir.path(), &["init", "Ready"])?;
+    Ok(())
+}
+
+#[test]
+fn execution_actions_round_trip_through_the_native_cli() -> Result<()> {
+    let home = tempfile::tempdir()?;
+    let root = home.path();
+    read(root, &["init", "Records"])?;
+    let added = read(root, &["add", "Report"])?;
+    let item = id(&added);
+    let apply = |action: Value| -> Result<()> {
+        let body = serde_json::to_vec(&json!({
+            "request_id":mcbtodo_domain::Id::new_v4(),
+            "base": read(root,&["head"])?,
+            "actions":[action],
+        }))?;
+        let saved = output(root, &["apply"], &body)?;
+        assert_eq!(output(root, &["apply"], &body)?, saved);
+        Ok(())
+    };
+    let run = mcbtodo_domain::Id::new_v4();
+    apply(json!({"op":"assign","id":item,"assignment":{
+        "executor":{"agent":"Codex"},"reviewer":"me","observers":[{"person":"Pat"}]
+    }}))?;
+    let at = chrono::Utc::now();
+    apply(json!({"op":"run","update":{
+        "operation":"start","item":item,"run":run,"executor":{"agent":"Codex"},"at":at
+    }}))?;
+    apply(json!({"op":"run","update":{
+        "operation":"finish","item":item,"run":run,"success":true,"result":"result","at":at
+    }}))?;
+    apply(json!({"op":"run","update":{
+        "operation":"review","item":item,"run":run,"approve":true,"feedback":""
+    }}))?;
+    let out = mcb(root)
+        .args(["--vault", "data", "show", item, "--json"])
+        .output()?;
+    assert!(out.status.success(), "{out:?}");
+    let view: Value = serde_json::from_slice(&out.stdout)?;
+    let work = &view["rows"][0]["item"];
+    assert_eq!(work["status"], "todo");
+    assert_eq!(work["execution"]["runs"][0]["status"], "approved");
+    assert_eq!(work["execution"]["runs"][0]["result"], "result");
+    assert_eq!(work["execution"]["runs"].as_array().unwrap().len(), 1);
     Ok(())
 }

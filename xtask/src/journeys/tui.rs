@@ -281,18 +281,13 @@ fn single_items(ws: &Workspace) -> Result<()> {
     t.step("a回访\r", "已添加工作")?;
     let second = ws.cli(&["show", "回访", "--ids"])?;
     let second = second.trim();
-    t.step("t09:30 10:30\r", "y 确认提交")?;
+    t.step("t09:30 10:30\r", "已更新安排")?;
     ensure!(
-        show(second)?["rows"][0]["item"]["block"].is_null(),
-        "conflict bypassed review"
-    );
-    t.step("y", "共享计划 · 已提交")?;
-    ensure!(
-        show(second)?["rows"][0]["item"]["block"]["start"] == "2026-12-20T09:30:00Z",
-        "review applied a different time"
+        show(first)?["rows"][0]["item"]["block"]["start"] == "2026-12-20T09:00:00Z"
+            && show(second)?["rows"][0]["item"]["block"]["start"] == "2026-12-20T09:30:00Z",
+        "parallel schedules should both be saved"
     );
 
-    t.step("\x1b", "时间轴")?;
     t.step("a记录反馈", "记录反馈")?;
     service.stop()?;
     t.step("", "离线")?;
@@ -409,7 +404,7 @@ pub(crate) fn tui(bin_dir: &Path) -> Result<()> {
     first_tui(bin_dir)?;
     let scratch = private_dir(Path::new("/tmp"))?;
     single_items(&Workspace::new(bin_dir, &scratch.path().join("single"))?)
-        .context("SQLite TUI direct edits, conflicts and reconnect")?;
+        .context("SQLite TUI direct edits, parallel schedules and reconnect")?;
     println!("SQLite TUI single-item day and restart passed");
     shell::interactive(
         &Workspace::new(bin_dir, &scratch.path().join("user"))?,

@@ -45,6 +45,37 @@ use tempfile::NamedTempFile;
 
 const MAX_USER_CONFIG_BYTES: usize = 1024 * 1024;
 const MAX_USER_STATE_BYTES: usize = 4096;
+
+// Keep the small limit for credentials, receipts and preferences. A private
+// profile may also hold one re-encoded 144 px thumbnail as a JSON byte array.
+fn state_byte_limit(path: &std::path::Path) -> usize {
+    if path
+        .file_name()
+        .and_then(|name| name.to_str())
+        .is_some_and(|name| name.starts_with("desktop-profile-") && name.ends_with(".json"))
+    {
+        512 * 1024
+    } else {
+        MAX_USER_STATE_BYTES
+    }
+}
+
+#[test]
+fn only_avatar_profiles_get_thumbnail_capacity() {
+    use std::path::Path;
+    assert_eq!(
+        state_byte_limit(Path::new("desktop-profile-abc.json")),
+        512 * 1024
+    );
+    for name in [
+        "prefs-user-a.json",
+        "desktop-profile-abc.lock",
+        ".member-session-123",
+        "receipt.json",
+    ] {
+        assert_eq!(state_byte_limit(Path::new(name)), 4096);
+    }
+}
 #[cfg(unix)]
 static CACHE_TEMP_SEQUENCE: AtomicU64 = AtomicU64::new(0);
 
@@ -621,10 +652,10 @@ impl WorkspacePaths {
             .with_context(|| format!("reading {}", path.display()))
             .and_then(|contents| {
                 ensure!(
-                    contents.len() <= MAX_USER_STATE_BYTES,
+                    contents.len() <= state_byte_limit(path),
                     "{} exceeds the {} byte state limit",
                     path.display(),
-                    MAX_USER_STATE_BYTES
+                    state_byte_limit(path)
                 );
                 Ok(contents)
             })
@@ -691,10 +722,10 @@ impl WorkspacePaths {
             path.display()
         );
         ensure!(
-            contents.len() <= MAX_USER_STATE_BYTES,
+            contents.len() <= state_byte_limit(path),
             "{} exceeds the {} byte state limit",
             path.display(),
-            MAX_USER_STATE_BYTES
+            state_byte_limit(path)
         );
         self.prepare_state()?;
         #[cfg(windows)]

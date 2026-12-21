@@ -314,7 +314,7 @@ impl Session {
                         writeln!(out, "  {change}")?;
                     }
                     for conflict in &review.conflicts {
-                        writeln!(out, "  Conflict: {conflict}")?;
+                        writeln!(out, "  Overlap: {conflict}")?;
                     }
                     writeln!(
                         out,

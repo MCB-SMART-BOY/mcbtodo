@@ -1,6 +1,7 @@
 //! A single turn on a durable Codex app-server thread. Thread history stays with
 //! Codex. Never retry dispatch or implicitly replace a missing thread.
-use super::native::Bridge;
+mod dynamic;
+use super::native::{APPROVAL_LIMIT, Bridge};
 use anyhow::{Context, Result, bail, ensure};
 use serde_json::{Value, json};
 use std::{
@@ -50,6 +51,9 @@ pub(super) fn run(
         "thread/resume"
     } else {
         params["ephemeral"] = json!(false);
+        if io.has_cli() && io.access.tools && !io.personal {
+            params["dynamicTools"] = json!([dynamic::specification()]);
+        }
         "thread/start"
     };
     io.send(json!({"id":2,"method":method,"params":params}))?;
@@ -129,12 +133,39 @@ fn reply(io: &mut Bridge<'_>, id: u64, pending: &mut Vec<Value>) -> Result<Value
     }
 }
 
+#[derive(Default)]
+struct Approvals {
+    requests: BTreeSet<String>,
+    reviewed: BTreeSet<String>,
+}
+
+impl Approvals {
+    fn bind<'a>(&mut self, frame: &'a Value, thread: &str, turn: &str) -> Result<&'a str> {
+        let p = &frame["params"];
+        let id = &frame["id"];
+        let item_id = if frame["method"] == "item/tool/call" {
+            string(&p["callId"])?
+        } else {
+            string(&p["itemId"])?
+        };
+        ensure!(
+            p["threadId"] == thread
+                && p["turnId"] == turn
+                && (id.is_i64() || id.is_string())
+                && self.requests.insert(id.to_string())
+                && self.reviewed.insert(item_id.to_owned()),
+            "Codex 审批不属于本轮或重复"
+        );
+        Ok(item_id)
+    }
+}
+
 fn stream(io: &mut Bridge<'_>, thread: &str, turn: &str, pending: Vec<Value>) -> Result<()> {
     let mut early = pending.into_iter();
     let mut tools = BTreeMap::<String, Value>::new();
     let mut messages = BTreeMap::<String, String>::new();
-    let mut requests = BTreeSet::new();
-    let mut reviewed = BTreeSet::new();
+    let mut approvals = Approvals::default();
+    let mut outcomes = BTreeMap::new();
     loop {
         let frame = early.next().map_or_else(|| io.recv(), Ok)?;
         let method = string(&frame["method"])?;
@@ -142,16 +173,16 @@ fn stream(io: &mut Bridge<'_>, thread: &str, turn: &str, pending: Vec<Value>) ->
         if let Some(id) = frame.get("id") {
             // All server-initiated requests are denied unless they identify this
             // exact thread, turn, and already announced tool.
-            let item_id = string(&p["itemId"])?;
+            let item_id = approvals.bind(&frame, thread, turn)?;
             let item = tools.get(item_id).context("Codex 审批缺少工具记录")?;
-            ensure!(
-                p["threadId"] == thread
-                    && p["turnId"] == turn
-                    && (id.is_i64() || id.is_string())
-                    && requests.insert(id.to_string())
-                    && reviewed.insert(item_id.to_owned()),
-                "Codex 审批不属于本轮或重复"
-            );
+            if method == "item/tool/call" {
+                let (success, text) = dynamic::call(io, item, p)?;
+                outcomes.insert(item_id.to_owned(), success);
+                io.send(json!({"id":id,"result":{
+                    "success":success,"contentItems":[{"type":"inputText","text":text}]
+                }}))?;
+                continue;
+            }
             let (name, detail) = approval(method, p, item, io.cwd())?;
             let decision = if io.approve(item_id, name, &detail)? {
                 "accept"
@@ -207,17 +238,35 @@ fn stream(io: &mut Bridge<'_>, thread: &str, turn: &str, pending: Vec<Value>) ->
             }
             "item/started" | "item/completed" => {
                 let kind = string(&item["type"])?;
+                if kind == "dynamicToolCall" {
+                    let id = string(&item["id"])?;
+                    if method == "item/started" {
+                        ensure!(
+                            io.has_cli()
+                                && !io.personal
+                                && !approvals.reviewed.contains(id)
+                                && tools.insert(id.into(), item.clone()).is_none(),
+                            "Codex CLI 未启用或重复启动"
+                        );
+                        io.tool(id, dynamic::LABEL, "running", &dynamic::preview(item)?)?;
+                    } else {
+                        let started = tools.remove(id).context("Codex CLI 缺少启动记录")?;
+                        dynamic::completed(&started, item, outcomes.remove(id))?;
+                    }
+                    continue;
+                }
                 let detail = match kind {
                     "commandExecution" => string(&item["command"])?,
                     "fileChange" => "文件变更",
-                    "mcpToolCall" | "dynamicToolCall" => string(&item["tool"])?,
+                    "mcpToolCall" => string(&item["tool"])?,
                     "webSearch" => item["query"].as_str().unwrap_or("搜索"),
                     _ => continue,
                 };
                 let id = string(&item["id"])?;
                 let status = if method == "item/started" {
                     ensure!(
-                        tools.insert(id.into(), item.clone()).is_none(),
+                        !approvals.reviewed.contains(id)
+                            && tools.insert(id.into(), item.clone()).is_none(),
                         "Codex 重复启动工具"
                     );
                     "running"
@@ -225,6 +274,12 @@ fn stream(io: &mut Bridge<'_>, thread: &str, turn: &str, pending: Vec<Value>) ->
                     let started = tools.remove(id).context("Codex 工具结束前没有启动记录")?;
                     ensure!(started["type"] == kind, "Codex 工具身份改变");
                     match item["status"].as_str() {
+                        Some("completed")
+                            if kind == "commandExecution"
+                                && item["exitCode"].as_i64().is_some_and(|v| v != 0) =>
+                        {
+                            "failed"
+                        }
                         Some("completed") => "completed",
                         Some("declined" | "failed") => "failed",
                         None if kind == "webSearch" => "completed",
@@ -290,7 +345,10 @@ fn approval(method: &str, p: &Value, item: &Value, cwd: &str) -> Result<(&'stati
         }
         _ => bail!("Codex 请求了尚未支持的工具权限，已中止"),
     };
-    ensure!(detail.len() <= 512, "Codex 操作过长，无法完整展示，已中止");
+    ensure!(
+        detail.len() <= APPROVAL_LIMIT,
+        "Codex 操作过长，无法完整展示，已中止"
+    );
     Ok((name, detail))
 }
 
@@ -342,7 +400,7 @@ mod tests {
         }
         let mut long = p;
         let mut tool = item;
-        long["command"] = json!("x".repeat(512));
+        long["command"] = json!("x".repeat(APPROVAL_LIMIT));
         tool["command"] = long["command"].clone();
         assert!(review(&long, &tool).is_err());
         assert!(approval("item/permissions/requestApproval", &long, &tool, "/work").is_err());

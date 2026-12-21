@@ -1,6 +1,6 @@
 //! OpenCode ACP over stdio. One process serves one prompt. Only OpenCode
 //! owns the remote transcript. Never replay a prompt when resume fails.
-use super::native::Bridge;
+use super::native::{APPROVAL_LIMIT, Bridge};
 use anyhow::{Context, Result, bail, ensure};
 use serde_json::{Value, json};
 use std::collections::{BTreeMap, BTreeSet};
@@ -194,12 +194,29 @@ fn stream(io: &mut Bridge<'_>, session: &str) -> Result<()> {
     }
 }
 
+fn shell_failed(output: &Value) -> bool {
+    [
+        &output["exitCode"],
+        &output["exit"],
+        &output["metadata"]["exit"],
+    ]
+    .into_iter()
+    .any(|value| value.as_i64().is_some_and(|code| code != 0))
+        || output["error"]
+            .as_str()
+            .is_some_and(|message| !message.is_empty())
+}
+
 fn tool(io: &mut Bridge<'_>, calls: &mut BTreeMap<String, Call>, u: &Value) -> Result<()> {
     let id = string(&u["toolCallId"])?;
     if u["sessionUpdate"] == "tool_call" {
         ensure!(
             calls.len() < 64 && !calls.contains_key(id),
             "OpenCode 工具重复启动或超过上限"
+        );
+        ensure!(
+            !id.starts_with("cli-") && !string(&u["name"])?.starts_with("mcbtodo · "),
+            "OpenCode 不能代替本机出具回执"
         );
         calls.insert(
             id.into(),
@@ -239,7 +256,15 @@ fn tool(io: &mut Bridge<'_>, calls: &mut BTreeMap<String, Call>, u: &Value) -> R
         .or_else(|| u["rawOutput"]["error"].as_str())
         .or_else(|| u["title"].as_str())
         .unwrap_or("");
-    io.tool(id, &call.name, status, detail)?;
+    let shell = call.name == "shell" && status != "running";
+    if shell && io.cli_failed()? {
+        let failure = format!("本轮原生 CLI 有命令失败，请核对写入回执。\n{detail}");
+        io.tool(id, &call.name, "failed", &failure)?;
+    } else if shell && shell_failed(&u["rawOutput"]) {
+        io.tool(id, &call.name, "failed", detail)?;
+    } else {
+        io.tool(id, &call.name, status, detail)?;
+    }
     if status != "running" {
         calls.remove(id);
     }
@@ -310,7 +335,7 @@ fn preview(tool: &Value) -> Result<String> {
     }
     let detail = lines.join("\n");
     ensure!(
-        detail.len() <= 512,
+        detail.len() <= APPROVAL_LIMIT,
         "OpenCode 工具请求过长，无法完整预览，已中止"
     );
     Ok(detail)
@@ -344,7 +369,8 @@ mod tests {
         assert_eq!((once, reject), ("yes-one", "no-one"));
         assert!(detail.contains("printf hello") && detail.contains("/work"));
         assert!(!detail.contains("misleading"));
-        request["toolCall"]["content"] = json!([{"type":"diff","newText":"x".repeat(513)}]);
+        request["toolCall"]["content"] =
+            json!([{"type":"diff","newText":"x".repeat(APPROVAL_LIMIT + 1)}]);
         assert!(permission(&request, &call).is_err());
         request["toolCall"]["content"] = json!([]);
         request["toolCall"]["rawInput"]["command"] = json!("echo different");
@@ -373,4 +399,13 @@ mod tests {
         assert!(response(json!({"id":2,"result":{"sessionId":"old"}}), 4).is_err());
         assert!(response(json!({"id":2,"error":{"code":-32602}}), 2).is_err());
     }
+}
+
+#[test]
+fn shell_exit_and_error_override_a_completed_acp_status() {
+    assert!(!shell_failed(&json!({"exitCode":0})));
+    assert!(!shell_failed(&Value::Null));
+    assert!(shell_failed(&json!({"metadata":{"exit":1}})));
+    assert!(shell_failed(&json!({"exitCode":127})));
+    assert!(shell_failed(&json!({"error":"operation not permitted"})));
 }

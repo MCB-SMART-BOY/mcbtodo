@@ -75,6 +75,7 @@ pub struct DayPlan {
     pub status: PlanStatus,
     pub proof: String,
     pub rows: Vec<PlanRow>,
+    /// Advisory overlap notices. Only issues block a decision.
     pub conflicts: Vec<String>,
     pub issues: Vec<String>,
 }

@@ -21,7 +21,7 @@ PgUp / PgDn 前一天、后一天 · g 回到今天 · F4 查看工作
 a 添加 · e 改名 · x 完成 · u 撤回本次会话最近操作，整批先复核
 t 安排 · m 移动 · n 取消安排 · d 截止日（输入 - 清除）
 输入 09:00 10:30 安排在所选日期，也可输入 2026-12-19T09:00 10:30
-单项直接保存，有时间冲突先复核。Enter 查看依赖
+单项直接保存，同一时段可并行。Enter 查看依赖
 z 新起草 · [ ] 切换计划 · 空格 勾选 · e 调整 · v 完整差异
 计划内 Enter 复核 · y 确认 · Esc 取消 · u 复核整批撤回
 c / Ctrl+L 进入独立会话 · Esc / Ctrl+B 返回 · Ctrl+P 共享计划
@@ -156,7 +156,7 @@ fn workbench(frame: &mut Frame<'_>, ui: &Ui, theme: Theme) {
             escaped(&p.source),
             p.id
         )];
-        for warning in p.issues.iter().chain(&p.conflicts) {
+        for warning in &p.issues {
             rows.push(format!("! {}", escaped(warning)));
         }
         for edge in mcbtodo_client::creation_graph(p) {
@@ -182,6 +182,9 @@ fn workbench(frame: &mut Frame<'_>, ui: &Ui, theme: Theme) {
                 escaped(from),
                 escaped(to)
             ));
+        }
+        for notice in &p.conflicts {
+            rows.push(format!("同时段  {}", escaped(notice)));
         }
         ui.viewport.draw(
             frame,
@@ -485,7 +488,7 @@ fn plan(frame: &mut Frame<'_>, area: Rect, ui: &Ui, theme: Theme) {
         return;
     };
     let state = plan_status(plan.status);
-    let warning = plan.issues.len() + plan.conflicts.len();
+    let warning = plan.issues.len();
     let title = format!(
         " 共享计划 · {state} {}/{}{} · {} ",
         plan.summary().selected,
@@ -531,10 +534,16 @@ fn plan(frame: &mut Frame<'_>, area: Rect, ui: &Ui, theme: Theme) {
             },
         ));
     }
-    for text in plan.issues.iter().chain(&plan.conflicts) {
+    for text in &plan.issues {
         lines.push(Line::styled(
             format!(" ! {}", escaped(text)),
             theme.warning(),
+        ));
+    }
+    for notice in &plan.conflicts {
+        lines.push(Line::styled(
+            format!(" 同时段  {}", escaped(notice)),
+            theme.secondary(),
         ));
     }
     let start = anchor
@@ -828,7 +837,7 @@ fn footer(frame: &mut Frame<'_>, input: Rect, hint: Rect, ui: &Ui, theme: Theme)
     } else if let Some(input) = &ui.composer {
         let command = input.text.split_whitespace().next();
         match input.field {
-            Some(Field::Time) => "HH:MM HH:MM · Enter 安排 · 冲突时复核 · Esc 取消",
+            Some(Field::Time) => "HH:MM HH:MM · Enter 安排 · 可并行安排 · Esc 取消",
             Some(Field::Due) => "YYYY-MM-DD · - 清除 · Enter 保存 · Esc 取消",
             Some(Field::Rename) => "Enter 改名 · Esc 取消",
             Some(Field::Add) => "Enter 添加 · Esc 取消",
@@ -846,7 +855,7 @@ fn footer(frame: &mut Frame<'_>, input: Rect, hint: Rect, ui: &Ui, theme: Theme)
                 Some(
                     "/time" | "/due" | "/edit" | "/clear" | "/unschedule" | "/add" | "/done"
                     | "/quick" | "/undo",
-                ) => "Enter 立即写入 · 冲突时复核 · Esc 返回",
+                ) => "Enter 立即写入 · 可并行安排 · Esc 返回",
                 None if ui.chat && ui.desk.retry_prompt().is_some() => {
                     "Ctrl+R 取回问题 · F2 选择 Agent"
                 }

@@ -14,7 +14,7 @@ use std::{
 use anyhow::{Result, ensure};
 use mcbtodo_application::workspace::Workspace;
 use mcbtodo_client::desk::{
-    Desk,
+    Desk, DeskAction,
     workspace::{SetupIssue, Target},
 };
 use mcbtodo_platform::{WorkspacePaths, private_file::open_private_file};
@@ -29,6 +29,176 @@ fn serve(paths: &WorkspacePaths) -> Command {
         .args(["serve", "--vault"])
         .arg(paths.vault_root());
     cmd
+}
+
+// Each window owns its own Desk, Rust runtime and process. The parent never
+// holds a Desk or a control pipe for the automatically started resident.
+struct Window(std::process::Child);
+impl Drop for Window {
+    fn drop(&mut self) {
+        let _ = self.0.kill();
+        let _ = self.0.wait();
+    }
+}
+
+impl Window {
+    fn open(paths: &WorkspacePaths, name: &str) -> Result<Self> {
+        let ready = paths.home_dir().join(name);
+        let mut window = Self(
+            Command::new(env::current_exe()?)
+                .args([
+                    "--exact",
+                    "independent_desktops_keep_one_resident_until_the_last_closes",
+                ])
+                .env_clear()
+                .env("HOME", paths.home_dir())
+                .env("MCB_RUNTIME_DIR", Path::new(CORE).parent().unwrap())
+                .env("MCBTODO_TEST_DESKTOP", name)
+                .stdin(Stdio::piped())
+                .spawn()?,
+        );
+        let deadline = Instant::now() + Duration::from_secs(10);
+        while !ready.exists() {
+            ensure!(
+                window.0.try_wait()?.is_none() && Instant::now() < deadline,
+                "desktop did not open"
+            );
+            thread::sleep(Duration::from_millis(10));
+        }
+        Ok(window)
+    }
+
+    fn close(mut self, action: u8) -> Result<()> {
+        use io::Write;
+        self.0.stdin.take().unwrap().write_all(&[action])?;
+        let deadline = Instant::now() + Duration::from_secs(5);
+        loop {
+            if let Some(status) = self.0.try_wait()? {
+                ensure!(status.success(), "desktop failed: {status}");
+                return Ok(());
+            }
+            ensure!(
+                Instant::now() < deadline,
+                "one desktop waited for another to quit"
+            );
+            thread::sleep(Duration::from_millis(10));
+        }
+    }
+}
+
+fn wait_for_socket(paths: &WorkspacePaths, present: bool) -> Result<()> {
+    let deadline = Instant::now() + Duration::from_secs(5);
+    while paths.socket_path().exists() != present {
+        ensure!(
+            Instant::now() < deadline,
+            "expected socket presence: {present}"
+        );
+        thread::sleep(Duration::from_millis(10));
+    }
+    Ok(())
+}
+
+#[test]
+fn independent_desktops_keep_one_resident_until_the_last_closes() -> Result<()> {
+    if let Ok(name) = env::var("MCBTODO_TEST_DESKTOP") {
+        use io::Read;
+        let paths = WorkspacePaths::discover()?;
+        let mut desk = Desk::calendar(&paths, paths.vault_root(), chrono_tz::UTC, None, None)?;
+        std::fs::write(paths.home_dir().join(&name), "ready")?;
+        let mut action = [0];
+        io::stdin().read_exact(&mut action)?;
+        desk.poll_workspace()?;
+        if action[0] == b'w' {
+            desk.execute(DeskAction::Add(name))?;
+        }
+        Ok(())
+    } else {
+        use std::os::unix::fs::MetadataExt;
+        let home = tempfile::tempdir()?;
+        let paths = WorkspacePaths::from_home(home.path().into());
+        let original = Workspace::create(&paths.vault_root(), "sample")?
+            .head()
+            .clone();
+        let first = Window::open(&paths, "first")?;
+        let endpoint = paths.socket_path().metadata()?.ino();
+        let second = Window::open(&paths, "second")?;
+        first.close(b'q')?;
+        ensure!(
+            paths.socket_path().metadata()?.ino() == endpoint,
+            "launching desktop stopped the resident"
+        );
+        // An additional owner must be able to join after the launcher exits.
+        let third = Window::open(&paths, "third")?;
+        second.close(b'w')?;
+        ensure!(paths.socket_path().metadata()?.ino() == endpoint);
+        third.close(b'w')?;
+        wait_for_socket(&paths, false)?;
+        let reopened = Workspace::open(&paths.vault_root())?;
+        ensure!(reopened.head().root == original.root && reopened.head().epoch == original.epoch);
+        ensure!(reopened.head().seq == original.seq + 2);
+        Ok(())
+    }
+}
+
+#[test]
+fn concurrent_launchers_share_the_winning_resident() -> Result<()> {
+    let home = tempfile::tempdir()?;
+    let paths = WorkspacePaths::from_home(home.path().into());
+    let start = Workspace::create(&paths.vault_root(), "sample")?.head().seq;
+    let (first, second) = thread::scope(|scope| {
+        let first = scope.spawn(|| Window::open(&paths, "a"));
+        let second = Window::open(&paths, "b");
+        (first.join().unwrap(), second)
+    });
+    let first = first?;
+    let second = second?;
+    first.close(b'w')?;
+    second.close(b'w')?;
+    wait_for_socket(&paths, false)?;
+    ensure!(Workspace::open(&paths.vault_root())?.head().seq == start + 2);
+    Ok(())
+}
+
+#[test]
+fn crashing_the_launcher_and_last_client_releases_the_resident() -> Result<()> {
+    use std::os::unix::fs::MetadataExt;
+    let home = tempfile::tempdir()?;
+    let paths = WorkspacePaths::from_home(home.path().into());
+    Workspace::create(&paths.vault_root(), "sample")?;
+    let first = Window::open(&paths, "launcher")?;
+    let second = Window::open(&paths, "survivor")?;
+    let key = paths.socket_path().with_extension("owner");
+    let owner = key.metadata()?.ino();
+    drop(first); // SIGKILL instead of closing the launcher normally
+    let last = Window::open(&paths, "last")?;
+    second.close(b'w')?;
+    ensure!(key.metadata()?.ino() == owner);
+    drop(last); // no SDK cleanup is available in this process either
+    wait_for_socket(&paths, false)
+}
+
+#[test]
+fn standalone_owner_is_not_stopped_and_a_stale_lease_cannot_pin_its_replacement() -> Result<()> {
+    use std::os::unix::fs::MetadataExt;
+    let home = tempfile::tempdir()?;
+    let paths = WorkspacePaths::from_home(home.path().into());
+    Workspace::create(&paths.vault_root(), "sample")?;
+    let mut server = Window(serve(&paths).spawn()?);
+    wait_for_socket(&paths, true)?;
+    let key = paths.socket_path().with_extension("owner");
+    let old = mcbtodo_platform::private_file::read_private_file(&key)?;
+    old.try_lock_shared()?;
+    Window::open(&paths, "standalone")?.close(b'w')?;
+    ensure!(server.0.try_wait()?.is_none());
+    ensure!(old.metadata()?.ino() == key.metadata()?.ino());
+    drop(server);
+    // A replacement resident publishes a new inode even for the same Vault.
+    let replacement = Window::open(&paths, "new")?;
+    ensure!(old.metadata()?.ino() != key.metadata()?.ino());
+    replacement.close(b'q')?;
+    wait_for_socket(&paths, false)?;
+    ensure!(old.metadata()?.nlink() == 0);
+    Ok(())
 }
 
 #[test]

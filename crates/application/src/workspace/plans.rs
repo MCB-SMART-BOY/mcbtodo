@@ -109,8 +109,28 @@ impl Resident {
             self.check_scope(scope, &request)?;
         }
         let mut undo = None;
+        let mut filing = false;
         let slot = match actions {
             [Action::Schedule { id, block }] => block.map(|b| (*id, b)),
+            // The two edits target a single inbox entry. The domain validates
+            // the resulting work as one revision, after both fields change.
+            [
+                Action::Inbox { id, present: false },
+                Action::Schedule {
+                    id: other,
+                    block: Some(block),
+                },
+            ] if scoped
+                && id == other
+                && self
+                    .workspace
+                    .current()?
+                    .item(*id)
+                    .is_some_and(|item| item.inbox) =>
+            {
+                filing = true;
+                Some((*id, *block))
+            }
             [Action::Undo { commit }] => {
                 undo = self.workspace.by_commit(*commit)?;
                 if !undo.as_ref().is_some_and(|r| self.owns_receipt(r)) {
@@ -153,7 +173,9 @@ impl Resident {
         let mut schedule = None;
         if let Some((id, block)) = slot {
             let item = state.item(id).context("expected visible work")?;
-            if item.block != Some(block) {
+            // The calendar is advisory. A direct write still goes through
+            // submit's authorization, revision and domain checks.
+            if item.block != Some(block) && (preview_only || confirm.is_some()) {
                 let strict = self.restricted();
                 let calendar = self.calendar.catch_up(state, head)?;
                 collisions = conflicts(
@@ -168,17 +190,17 @@ impl Resident {
                     strict,
                 )
                 .0;
-                if collisions.len() > 64 {
-                    return Err(FailureCode::InvalidRequest)
-                        .context("more than 64 conflicts. Narrow the selection");
+                if filing {
+                    changes.push(format!("{} ({id}): inbox true → false", item.title));
                 }
-                if preview_only || confirm.is_some() || !collisions.is_empty() {
-                    changes.push(format!(
-                        "{} ({id}): {} → {}",
-                        item.title,
-                        interval(item.block, zone),
-                        interval(Some(block), zone)
-                    ));
+                changes.push(format!(
+                    "{} ({id}): {} → {}",
+                    item.title,
+                    interval(item.block, zone),
+                    interval(Some(block), zone)
+                ));
+                // A single shared schedule draft cannot represent filing.
+                if !filing {
                     schedule = Some(Edit::Schedule {
                         target: id.to_string(),
                         revision: Some(head.digest.clone()),
@@ -198,7 +220,7 @@ impl Resident {
             [Action::Undo { .. }] => undo.as_ref().is_some_and(|r| r.completed.len() > 1),
             _ => false,
         };
-        if preview_only || confirm.is_some() || batch || !collisions.is_empty() {
+        if preview_only || confirm.is_some() || batch {
             let preview = state
                 .plan(&request, &BTreeMap::new(), undo.as_ref(), 0)
                 .map_err(|e| anyhow::Error::new(FailureCode::InvalidRequest).context(e))?;
@@ -295,7 +317,7 @@ impl Resident {
             }
             if let Some(actor) = &self.actor
                 && !state.user(actor.user).is_some_and(|u| u.owner)
-                && (batch || !collisions.is_empty())
+                && batch
             {
                 use mcbtodo_domain::workspace::access::Right;
                 if !state
@@ -303,7 +325,7 @@ impl Resident {
                     .any(|g| g.rights.contains(&Right::Decide))
                 {
                     return Err(FailureCode::PermissionDenied).with_context(|| format!(
-                        "permission denied: confirming a batch or time conflict requires decide in scope {scope}. Ask a User with decide to review the change"
+                        "permission denied: confirming a batch requires decide in scope {scope}. Ask a User with decide to review the change"
                     ));
                 }
             }
@@ -869,11 +891,6 @@ impl Resident {
                 let calendar = calendar.catch_up(state, head)?;
                 (plan.conflicts, overlaps) =
                     conflicts(state, calendar, &actions, zone, record.scope, strict);
-                if plan.conflicts.len() > 64 {
-                    plan.conflicts.truncate(64);
-                    plan.issues
-                        .push("more than 64 conflicts. Narrow the selection".into())
-                }
             }
         }
         let payload = serde_json::to_vec(&(
@@ -913,7 +930,13 @@ fn conflicts(
             _ => None,
         })
         .collect();
+    // Cap only the display. The selected final slots plus every other
+    // overlapping item and its slot are still bound by the plan proof.
+    // Keep the original ordered inputs for ordinary previews. In dense
+    // calendars each subsequent slot need only be recorded once.
+    const NOTICE_LIMIT: usize = 64;
     let mut pairs = BTreeSet::new();
+    let mut remaining = BTreeMap::new();
     let mut result = Vec::new();
     let mut overlaps = Vec::new();
     for (&id, &b) in &moves {
@@ -929,9 +952,20 @@ fn conflicts(
             if let Some(slot) = moves.get(&other).copied().unwrap_or(w.block)
                 && slot.start < b.end
                 && slot.end > b.start
-                && pairs.insert((id.min(other), id.max(other)))
             {
+                if pairs.len() > NOTICE_LIMIT {
+                    remaining.insert(other, slot);
+                    continue;
+                }
+                if !pairs.insert((id.min(other), id.max(other))) {
+                    continue;
+                }
                 overlaps.push((other, slot));
+                if pairs.len() > NOTICE_LIMIT {
+                    result.truncate(NOTICE_LIMIT - 1);
+                    result.push("还有同时段工作，已省略其余提示。可并行安排。".into());
+                    continue;
+                }
                 if strict && !state.visible(Some(scope), other, true) {
                     result.push(format!("{id} · 其他范围已占用"));
                 } else {
@@ -942,11 +976,9 @@ fn conflicts(
                     };
                     result.push(format!("{id} · {label} {}", interval(Some(slot), zone)));
                 }
-                if result.len() > 64 {
-                    return (result, overlaps);
-                }
             }
         }
     }
+    overlaps.extend(remaining);
     (result, overlaps)
 }

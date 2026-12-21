@@ -173,6 +173,82 @@ fn domain_controls_readiness_and_rejects_out_of_order_completion() -> anyhow::Re
 }
 
 #[test]
+fn mobile_projection_and_daily_writes_keep_execution_records_private_and_intact()
+-> anyhow::Result<()> {
+    use mcbtodo_domain::workspace::{Assignment, Performer, RunUpdate};
+
+    let temp = tempfile::tempdir()?;
+    let root = temp.path().join("workspace");
+    let add = write(&list(&root), json!({"op":"add","title":"核对行程"}));
+    let first = success(&root, &add);
+    let id: Id = serde_json::from_value(first["items"][0]["id"].clone())?;
+    let run = Id::new_v4();
+    let at = chrono::Utc::now() - chrono::Duration::minutes(1);
+    let execution = {
+        let mut db = Workspace::open(&root)?;
+        let executor = Performer::Agent("private-agent".into());
+        for action in [
+            Action::Assign {
+                id,
+                assignment: Assignment {
+                    executor: Some(executor.clone()),
+                    reviewer: Some(Performer::Me),
+                    observers: vec![Performer::Person("private-observer".into())],
+                },
+            },
+            Action::Run {
+                update: RunUpdate::Start {
+                    item: id,
+                    run,
+                    executor,
+                    at,
+                },
+            },
+            Action::Run {
+                update: RunUpdate::Finish {
+                    item: id,
+                    run,
+                    at,
+                    success: true,
+                    result: "private-result".into(),
+                },
+            },
+        ] {
+            db.submit(&Request {
+                request_id: Id::new_v4(),
+                base: db.head().clone(),
+                actions: vec![action],
+            })?;
+        }
+        db.current()?.item(id).unwrap().execution.clone()
+    };
+    let board = list(&root);
+    assert_eq!(board["items"], first["items"]);
+    assert_eq!(board.as_object().unwrap().len(), 3);
+    for input in [
+        json!({"op":"assign","id":id}),
+        json!({"op":"run","id":id,"run":run}),
+        json!({"op":"edit","id":id,"title":"替换","execution":{}}),
+    ] {
+        reject(&root, &write(&board, input), "invalid");
+    }
+    assert_eq!(list(&root), board);
+    let edit = write(&board, json!({"op":"edit","id":id,"title":"确认行程"}));
+    let edited = success(&root, &edit);
+    let done = success(&root, &write(&edited, json!({"op":"complete","id":id})));
+    assert_eq!(
+        done["items"],
+        json!([{
+            "id":id, "title":"确认行程", "done":true, "ready":false
+        }])
+    );
+    assert_eq!(success(&root, &edit), done);
+    let db = Workspace::open(&root)?;
+    assert_eq!(db.current()?.item(id).unwrap().execution, execution);
+    Ok(())
+}
+
+#[test]
 fn invalid_inputs_never_change_the_root() -> anyhow::Result<()> {
     let temp = tempfile::tempdir()?;
     let root = temp.path().join("workspace");

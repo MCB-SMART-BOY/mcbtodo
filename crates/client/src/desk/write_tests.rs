@@ -47,6 +47,7 @@ fn board(seq: u64) -> View {
     let rows = [A, B]
         .map(|id| Row {
             item: WorkItem {
+                execution: Default::default(),
                 id,
                 title: if id == A { "A" } else { "B" }.into(),
                 home: ROOT,
@@ -552,6 +553,226 @@ fn uncertain_management_edit_recovers_on_restart_by_reading_only() -> Result<()>
     assert_eq!(reopened.last_acknowledged_write(), Some(pending.id()));
     assert_eq!(reopened.write_notice(), Some("已保存。"));
     assert!(!reopened.can_undo());
+    peer.join().unwrap()?;
+    Ok(())
+}
+
+#[test]
+fn inbox_capture_is_atomic_and_recovery_only_checks_the_original_receipt() -> Result<()> {
+    let temp = tempfile::tempdir()?;
+    let paths = WorkspacePaths::from_home(temp.path().to_owned());
+    let check = service(&paths)?;
+    let peer = thread::spawn(move || -> Result<()> {
+        let (stream, _, operation) = check()?;
+        let Command::Daily {
+            request,
+            preview: false,
+            confirm: None,
+            ..
+        } = operation
+        else {
+            panic!("expected a single daily request")
+        };
+        assert_eq!(request.base, cursor(1));
+        assert!(matches!(request.actions.as_slice(),
+            [Action::Add { id, home: ROOT, title, requires },
+             Action::Inbox { id: captured, present: true }]
+            if id == captured && title == "现场笔记" && requires.is_empty()
+        ));
+        drop(stream);
+        let (mut stream, _, operation) = check()?;
+        assert_eq!(
+            operation,
+            Command::Receipt {
+                request_id: request.request_id
+            }
+        );
+        let Reply::Receipt(mut receipt) = ack(request.request_id) else {
+            unreachable!()
+        };
+        receipt.completed.clear();
+        receipt.unlocked.clear();
+        receipt.events.clear();
+        write_result(&mut stream, Ok(Reply::Receipt(receipt)))?;
+        refreshed(check()?)
+    });
+    let mut window = desk(&paths)?;
+    assert!(window.capture_inbox(ROOT, &cursor(1), "  ").is_err());
+    assert!(window.capture_inbox(A, &cursor(1), "wrong scope").is_err());
+    window.capture_inbox(ROOT, &cursor(1), " 现场笔记 ")?;
+    let pending = window.pending_write().unwrap();
+    assert!(window.capture_inbox(ROOT, &cursor(1), "again").is_err());
+    let mut reopened = desk(&paths)?;
+    assert_eq!(reopened.pending_write(), Some(pending));
+    assert!(reopened.poll_workspace()?);
+    assert_eq!(reopened.last_acknowledged_write(), Some(pending.id()));
+    peer.join().unwrap()?;
+    Ok(())
+}
+
+#[test]
+fn filing_preserves_the_item_id_and_checks_scope_cursor_and_write_right() -> Result<()> {
+    let temp = tempfile::tempdir()?;
+    let paths = WorkspacePaths::from_home(temp.path().to_owned());
+    let check = service(&paths)?;
+    let peer = thread::spawn(move || -> Result<()> {
+        let (mut stream, _, operation) = check()?;
+        let Command::Daily {
+            request,
+            preview: false,
+            confirm: None,
+            ..
+        } = operation
+        else {
+            panic!("expected filing to use the daily route")
+        };
+        assert_eq!(request.base, cursor(1));
+        assert_eq!(
+            request.actions,
+            [Action::Inbox {
+                id: B,
+                present: false
+            }]
+        );
+        let Reply::Receipt(mut receipt) = ack(request.request_id) else {
+            unreachable!()
+        };
+        receipt.completed.clear();
+        receipt.unlocked.clear();
+        receipt.events.clear();
+        write_result(&mut stream, Ok(Reply::Receipt(receipt)))?;
+        refreshed(check()?)
+    });
+    let mut window = desk(&paths)?;
+    assert!(window.file_inbox(ROOT, &cursor(2), B).is_err());
+    assert!(window.file_inbox(A, &cursor(1), B).is_err());
+    window.rights.remove(&Right::Write);
+    assert!(window.file_inbox(ROOT, &cursor(1), B).is_err());
+    window.rights.insert(Right::Write);
+    window.file_inbox(ROOT, &cursor(1), B)?;
+    assert_eq!(window.write_status(), WriteStatus::Ready);
+    assert_eq!(window.focus, Some(B));
+    peer.join().unwrap()?;
+    Ok(())
+}
+
+#[test]
+fn scheduling_an_inbox_entry_never_submits_a_partial_or_duplicate_write() -> Result<()> {
+    use mcbtodo_domain::workspace::TimeBlock;
+
+    let temp = tempfile::tempdir()?;
+    let paths = WorkspacePaths::from_home(temp.path().to_owned());
+    let check = service(&paths)?;
+    let conflict = TimeBlock {
+        start: "2026-12-21T08:00:00Z".parse()?,
+        end: "2026-12-21T09:00:00Z".parse()?,
+    };
+    let free = TimeBlock {
+        start: conflict.end,
+        end: "2026-12-21T10:00:00Z".parse()?,
+    };
+    let peer = thread::spawn(move || -> Result<()> {
+        let read = |block| -> Result<_> {
+            let (stream, _, operation) = check()?;
+            let Command::Daily {
+                request,
+                preview: false,
+                confirm: None,
+                ..
+            } = operation
+            else {
+                panic!("expected one scoped inbox-and-time request")
+            };
+            assert_eq!(request.base, cursor(1));
+            assert_eq!(
+                request.actions,
+                [
+                    Action::Inbox {
+                        id: B,
+                        present: false
+                    },
+                    Action::Schedule {
+                        id: B,
+                        block: Some(block)
+                    },
+                ]
+            );
+            Ok((stream, request.request_id))
+        };
+        let (mut stream, first) = read(conflict)?;
+        write_result(
+            &mut stream,
+            Ok(Reply::Review(Box::new(DailyReview {
+                request_id: first,
+                base: cursor(1),
+                changes: vec!["inbox true → false".into(), "schedule".into()],
+                conflicts: vec!["其他范围已占用".into()],
+                proof: format!("{first}.{}", "a".repeat(64)),
+                schedule: None,
+            }))),
+        )?;
+        let (stream, request_id) = read(free)?;
+        assert_ne!(first, request_id);
+        drop(stream);
+        let (mut stream, _, operation) = check()?;
+        assert_eq!(operation, Command::Receipt { request_id });
+        let Reply::Receipt(mut receipt) = ack(request_id) else {
+            unreachable!()
+        };
+        receipt.completed.clear();
+        receipt.unlocked.clear();
+        receipt.events.clear();
+        write_result(&mut stream, Ok(Reply::Receipt(receipt)))?;
+        let (mut stream, _, operation) = check()?;
+        assert!(matches!(operation, Command::Board { .. }));
+        let mut view = board(2);
+        view.rows
+            .iter_mut()
+            .find(|r| r.item.id == B)
+            .unwrap()
+            .item
+            .block = Some(free);
+        write_result(
+            &mut stream,
+            Ok(Reply::Board(Box::new(BoardUpdate {
+                view,
+                reset: true,
+                scopes: None,
+                plans: None,
+                removed: vec![],
+            }))),
+        )?;
+        Ok(())
+    });
+    let mut window = desk(&paths)?;
+    Arc::make_mut(&mut window.view)
+        .rows
+        .retain(|r| r.item.id != B);
+    assert!(window.schedule_inbox(ROOT, &cursor(2), B, free).is_err());
+    let collision = window
+        .schedule_inbox(ROOT, &cursor(1), B, conflict)
+        .unwrap_err();
+    assert!(collision.to_string().contains("收件未转换"));
+    assert_eq!(window.write_status(), WriteStatus::Ready);
+    assert_eq!(window.view.cursor, cursor(1));
+    assert!(window.plan.is_none());
+    window.schedule_inbox(ROOT, &cursor(1), B, free)?;
+    let pending = window.pending_write().unwrap();
+    assert!(window.schedule_inbox(ROOT, &cursor(1), B, free).is_err());
+    window.poll_workspace()?;
+    assert_eq!(window.last_acknowledged_write(), Some(pending.id()));
+    assert_eq!(window.write_status(), WriteStatus::Ready);
+    assert_eq!(
+        window
+            .view
+            .rows
+            .iter()
+            .find(|r| r.item.id == B)
+            .unwrap()
+            .item
+            .block,
+        Some(free)
+    );
     peer.join().unwrap()?;
     Ok(())
 }

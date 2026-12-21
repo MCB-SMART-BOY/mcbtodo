@@ -59,6 +59,9 @@ impl Item {
     pub fn scheduled(&self) -> Option<(DateTime<Utc>, DateTime<Utc>)> {
         self.0.block.map(|b| (b.start, b.end))
     }
+    pub fn execution(&self) -> &workspace::Execution {
+        &self.0.execution
+    }
     pub fn in_inbox(&self) -> bool {
         self.0.inbox
     }

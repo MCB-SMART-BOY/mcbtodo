@@ -1,15 +1,21 @@
 //! Scope Shell inputs. Native programs own their threads. Only Desk can bind
 //! suggestions to the observed work and ask the resident to publish a draft.
 mod control;
+mod skills;
 pub use control::AgentApproval;
 pub(super) use control::Control;
+pub use skills::{AgentProgram, VaultSkill};
+#[cfg(all(target_os = "linux", feature = "native-agent"))]
+pub(super) mod background;
 #[cfg(all(target_os = "linux", feature = "native-agent"))]
 mod codex;
 #[cfg(all(target_os = "linux", feature = "native-agent"))]
 mod native;
 #[cfg(all(target_os = "linux", feature = "native-agent"))]
 mod opencode;
-use super::{AgentSelection, Desk, FocusEdit, Message, PlanRequest, Tool, split};
+#[cfg(any(test, all(target_os = "linux", feature = "native-agent")))]
+use super::Message;
+use super::{AgentSelection, Desk, FocusEdit, PlanRequest, Tool, split};
 #[cfg_attr(
     not(all(target_os = "linux", feature = "native-agent")),
     allow(dead_code)
@@ -23,6 +29,7 @@ use std::{collections::BTreeMap, fmt, path::PathBuf, sync::Arc};
 
 #[cfg(all(target_os = "linux", feature = "native-agent"))]
 mod process;
+#[cfg(any(test, all(target_os = "linux", feature = "native-agent")))]
 mod stream;
 #[cfg(test)]
 mod tests;
@@ -47,6 +54,7 @@ pub struct ModelService {
 pub(super) struct Adapter {
     name: String,
     profile: Arc<Profile>,
+    skills: Vec<VaultSkill>,
     // Bind each conversation to the reviewed destination. Editing a default
     // in another window must never redirect a question already being typed.
     #[cfg(all(target_os = "linux", feature = "native-agent"))]
@@ -101,10 +109,21 @@ struct Profiles {
     agents: BTreeMap<String, Profile>,
 }
 
-#[derive(Deserialize, PartialEq)]
+#[derive(Clone, Copy, Default, Deserialize, serde::Serialize, PartialEq, Eq)]
+#[serde(rename_all = "lowercase")]
+enum Protocol {
+    #[default]
+    Json,
+    Text,
+    Pi,
+}
+
+#[derive(Deserialize, serde::Serialize, PartialEq)]
 #[serde(deny_unknown_fields)]
 struct Profile {
     program: PathBuf,
+    #[serde(default)]
+    protocol: Protocol,
     #[serde(default)]
     args: Vec<String>,
     timeout_ms: Option<u64>,
@@ -121,6 +140,7 @@ struct Response {
     edits: Vec<FocusEdit>,
 }
 
+#[cfg(any(test, all(target_os = "linux", feature = "native-agent")))]
 impl Response {
     #[cfg(test)]
     fn decode(bytes: &[u8], focus: bool) -> Result<Self> {
@@ -180,7 +200,10 @@ impl Desk {
     pub fn active_endpoint(&self) -> Option<&str> {
         let adapter = self.agent.as_ref()?;
         let (_, personal) = adapter.model()?;
-        if personal || !matches!(adapter.name.as_str(), "codex" | "opencode") {
+        if personal
+            || (!matches!(adapter.name.as_str(), "codex" | "opencode")
+                && adapter.profile.protocol != Protocol::Pi)
+        {
             return None;
         }
         let endpoint = adapter.endpoint()?;
@@ -209,6 +232,11 @@ impl Desk {
                         .bytes()
                         .all(|c| c.is_ascii_alphanumeric() || matches!(c, b'-' | b'_')),
                 "{FILE} 名称须为 1 至 32 个字母、数字、- 或 _，local 保留"
+            );
+            ensure!(
+                !matches!(name.as_str(), "codex" | "opencode")
+                    || profile.protocol == Protocol::Json,
+                "Codex 和 OpenCode 使用各自的原生协议"
             );
             ensure!(
                 profile.program.is_absolute(),
@@ -283,6 +311,9 @@ impl Desk {
             let picked = if matches!(name, "opencode" | "codex") {
                 self.choose_model(name, choice, &profile)?
             } else {
+                if profile.protocol == Protocol::Pi {
+                    profile.pi_settings()?;
+                }
                 None
             };
             #[cfg(not(all(target_os = "linux", feature = "native-agent")))]
@@ -290,19 +321,39 @@ impl Desk {
                 matches!(choice, Choice::Default),
                 "原生 Agent 需要在 Linux 上启用 native-agent"
             );
+            let plain = profile.protocol != Protocol::Json;
             self.agent = Some(Adapter {
                 name: name.into(),
                 profile: Arc::new(profile),
+                skills: vec![],
                 #[cfg(all(target_os = "linux", feature = "native-agent"))]
                 picked,
             });
             let memory = match self.active_model() {
                 Some((label, true)) => format!("已有设置 {label}，可能联网计费，仅对话与草稿。"),
-                Some((id, false)) => format!("本机模型 {id}。切回原模型可继续之前的对话。"),
+                Some((id, false)) if matches!(name, "codex" | "opencode") => {
+                    format!("本机模型 {id}。切回原模型可继续之前的对话。")
+                }
+                Some((id, false)) if plain => format!("本机模型 {id}。仅发送本轮内容。"),
                 _ if matches!(name, "codex" | "opencode") => "该程序会保留本对话的前文。".into(),
                 _ => String::new(),
             };
-            self.say(format!("已选择 {name} · 主体 {}。{memory}/ask 提问，/ask --focus 附上工作和日期，可生成草稿。", self.user_name()));
+            let mode = if plain {
+                "只接收文字回答。"
+            } else {
+                "可生成草稿。"
+            };
+            let notice = format!(
+                "已选择 {name} · 主体 {}。{memory}/ask 提问，/ask --focus 附上工作和日期。{mode}",
+                self.user_name()
+            );
+            #[cfg(all(target_os = "linux", feature = "native-agent"))]
+            let notice = if matches!(name, "codex" | "opencode") {
+                notice + self.root_hint()
+            } else {
+                notice
+            };
+            self.say(notice);
         }
         Ok(())
     }
@@ -337,8 +388,8 @@ impl Desk {
             self.profiles()?.get(&name) == Some(&*adapter.profile),
             "Agent 配置已变化，请重新选择"
         );
-        let payload = self.payload(prompt, focus)?;
         let policy = self.authorize_agent(focus)?;
+        let payload = self.skill_payload(self.payload(prompt, focus)?, &adapter.skills)?;
         let check = || -> Result<()> {
             self.validate_active_service()?;
             self.check_agent_rules(policy)?;
@@ -361,25 +412,17 @@ impl Desk {
         let execute = || -> Result<(Response, Vec<Tool>)> {
             #[cfg(all(target_os = "linux", feature = "native-agent"))]
             if matches!(name.as_str(), "codex" | "opencode") {
-                return native::run(self, adapter, &payload, focus, policy);
+                return native::run(self, adapter, &payload, focus, policy, None);
             }
-            let mut decoder = stream::Decoder::default();
-            adapter.profile.run(
-                &payload,
-                |bytes| {
-                    if decoder.feed(bytes)? {
-                        if self.user.as_ref().is_some_and(|user| !user.owner) {
-                            check()?;
-                        } else {
-                            self.check_agent_rules(policy)?;
-                        }
-                        *self.stream.lock().expect("stream") = Some(decoder.preview(&name));
-                    }
-                    Ok(())
-                },
-                &self.turn,
-            )?;
-            decoder.finish(focus)
+            #[cfg(all(target_os = "linux", feature = "native-agent"))]
+            {
+                adapter.custom(self, &payload, focus, false, check)
+            }
+            #[cfg(not(all(target_os = "linux", feature = "native-agent")))]
+            {
+                let _ = payload;
+                Self::unsupported_agent()
+            }
         };
         let result = execute();
         let last = self.stream.lock().expect("stream").take();
@@ -444,13 +487,6 @@ impl Desk {
             reply.tools = tools;
         }
         Ok(())
-    }
-}
-
-#[cfg(not(all(target_os = "linux", feature = "native-agent")))]
-impl Profile {
-    fn run(&self, _: &[u8], _: impl FnMut(&[u8]) -> Result<()>, _: &Control) -> Result<()> {
-        anyhow::bail!("本机 Agent 输入需要在 Linux 上启用 native-agent")
     }
 }
 

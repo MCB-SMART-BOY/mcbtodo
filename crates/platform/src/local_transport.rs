@@ -80,7 +80,11 @@ impl<'a> UnixSocketConnection<'a> {
     }
 
     fn authenticate(socket: UnixStream, deadline: Deadline<'a>) -> io::Result<Self> {
-        let peer = if sockopt::socket_peercred(&socket)?.uid == geteuid() {
+        // A parent listener has pid 0 as seen inside a child PID namespace.
+        // Keep the raw pid representable even though only the uid is used.
+        use nix::sys::socket::{getsockopt, sockopt::PeerCredentials};
+        let cred = getsockopt(&socket, PeerCredentials).map_err(io::Error::from)?;
+        let peer = if cred.uid() == geteuid().as_raw() {
             LocalPeer::SameUser
         } else {
             LocalPeer::DifferentUser
@@ -206,6 +210,63 @@ mod tests {
         assert_eq!(
             stream.write_all(b"x").unwrap_err().to_string(),
             "local transport cancelled",
+        );
+        Ok(())
+    }
+    #[test]
+    #[ignore = "requires bubblewrap and unprivileged user namespaces"]
+    fn parent_listener_in_pid_namespace() -> io::Result<()> {
+        const FLAG: &str = "MCB_TEST_PID_NAMESPACE_SOCKET";
+        if std::env::var_os(FLAG).is_some() {
+            let socket = UnixStream::connect("/fixture/listener")?;
+            let cancel = AtomicBool::new(false);
+            let conn = UnixSocketConnection::from_accepted(
+                socket,
+                Instant::now() + Duration::from_secs(2),
+                &cancel,
+            )?;
+            assert_eq!(conn.peer(), LocalPeer::SameUser);
+            return Ok(());
+        }
+        let tmp = tempfile::tempdir()?;
+        let _server = std::os::unix::net::UnixListener::bind(tmp.path().join("listener"))?;
+        let run = std::process::Command::new("/usr/bin/bwrap")
+            .env_clear()
+            .env(FLAG, "1")
+            .args([
+                "--unshare-all",
+                "--die-with-parent",
+                "--ro-bind",
+                "/usr",
+                "/usr",
+                "--symlink",
+                "usr/lib",
+                "/lib",
+                "--symlink",
+                "usr/lib64",
+                "/lib64",
+                "--dev",
+                "/dev",
+                "--proc",
+                "/proc",
+                "--ro-bind",
+            ])
+            .arg(tmp.path())
+            .args(["/fixture", "--ro-bind"])
+            .arg(std::env::current_exe()?)
+            .args([
+                "/probe",
+                "--",
+                "/probe",
+                "--ignored",
+                "parent_listener_in_pid_namespace",
+            ])
+            .output()?;
+        assert!(
+            run.status.success(),
+            "{} {}",
+            String::from_utf8_lossy(&run.stdout),
+            String::from_utf8_lossy(&run.stderr)
         );
         Ok(())
     }

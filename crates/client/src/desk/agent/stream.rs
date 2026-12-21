@@ -21,6 +21,32 @@ pub(super) struct Decoder {
 }
 
 impl Decoder {
+    #[cfg(all(target_os = "linux", feature = "native-agent"))]
+    pub fn feed_text(&mut self, bytes: &[u8]) -> Result<bool> {
+        self.pending.extend_from_slice(bytes);
+        let consumed = match std::str::from_utf8(&self.pending) {
+            Ok(text) => text.len(),
+            Err(e) if e.error_len().is_none() => e.valid_up_to(),
+            Err(_) => anyhow::bail!("纯文本 Agent 必须输出 UTF-8"),
+        };
+        let text = std::str::from_utf8(&self.pending[..consumed])?;
+        let text = text.replace('\r', "").replace('\t', "    ");
+        ensure!(readable(&text), "Agent 回复包含控制字符");
+        self.text.push_str(&text);
+        self.pending.drain(..consumed);
+        Ok(consumed != 0)
+    }
+
+    #[cfg(all(target_os = "linux", feature = "native-agent"))]
+    pub fn finish_text(self) -> Result<(Response, Vec<Tool>)> {
+        ensure!(self.pending.is_empty(), "Agent 回复包含不完整的 UTF-8");
+        let reply = Response {
+            message: self.text.trim().to_owned(),
+            edits: vec![],
+        };
+        Ok((reply.validate(false)?, vec![]))
+    }
+
     /// Read arbitrary pipe chunks, including partial multi-byte characters.
     pub fn feed(&mut self, chunk: &[u8]) -> Result<bool> {
         let mut changed = false;

@@ -6,6 +6,7 @@ use mcbtodo_domain::{
 };
 
 mod admission;
+mod execution;
 mod plan_proof;
 
 #[test]
@@ -148,6 +149,170 @@ fn plan(request: PlanRequest) -> Command {
         timezone: "UTC".into(),
         request,
     }
+}
+
+#[test]
+fn inbox_schedule_is_one_scoped_decision_with_no_partial_filing() -> Result<()> {
+    let (_dir, mut app) = setup(16)?;
+    let root = app.workspace.head().root;
+    let (u, ticket) = user(&mut app, "inbox-writer")?;
+    grant(&mut app, u, &[Right::Read])?;
+    let id = Id::new_v4();
+    let other = Id::new_v4();
+    let hidden = Id::new_v4();
+    let occupied = TimeBlock {
+        start: "2026-12-21T08:00:00Z".parse()?,
+        end: "2026-12-21T09:00:00Z".parse()?,
+    };
+    let free = TimeBlock {
+        start: occupied.end,
+        end: "2026-12-21T10:00:00Z".parse()?,
+    };
+    submit(
+        &mut app,
+        vec![
+            Action::Scope {
+                id: other,
+                home: root,
+                name: "other".into(),
+                project: None,
+            },
+            Action::Add {
+                id: hidden,
+                home: other,
+                title: "private-reservation".into(),
+                requires: vec![],
+            },
+            Action::Schedule {
+                id: hidden,
+                block: Some(occupied),
+            },
+            Action::Add {
+                id,
+                home: root,
+                title: "Inbox".into(),
+                requires: vec![],
+            },
+            Action::Inbox { id, present: true },
+        ],
+    )?;
+    let initial = app.workspace.current()?.item(id).unwrap().clone();
+    let pair = |one, two, block| {
+        vec![
+            Action::Inbox {
+                id: one,
+                present: false,
+            },
+            Action::Schedule {
+                id: two,
+                block: Some(block),
+            },
+        ]
+    };
+    let daily = |request, preview, confirm| Command::Scoped {
+        scope: root,
+        operation: Box::new(Command::Daily {
+            request,
+            timezone: "UTC".into(),
+            preview,
+            confirm,
+        }),
+    };
+    let stale = request(&app, pair(id, id, free));
+    for preview in [false, true] {
+        let err = app
+            .handle_as(named(ticket), daily(stale.clone(), preview, None))
+            .unwrap_err();
+        assert_eq!(
+            err.downcast_ref::<FailureCode>(),
+            Some(&FailureCode::PermissionDenied)
+        );
+    }
+    grant(&mut app, u, &[Right::Read, Right::Write])?;
+    let head = app.workspace.head().clone();
+    let err = app
+        .handle_as(named(ticket), daily(stale, false, None))
+        .unwrap_err();
+    assert_eq!(
+        err.downcast_ref::<FailureCode>(),
+        Some(&FailureCode::Conflict)
+    );
+    for actions in [pair(id, A, free), pair(A, A, free), pair(id, hidden, free)] {
+        let req = request(&app, actions);
+        assert!(
+            app.handle_as(named(ticket), daily(req, false, None))
+                .is_err()
+        );
+    }
+    let req = request(&app, pair(id, id, occupied));
+    let Reply::Review(conflict) = app.handle_as(named(ticket), daily(req.clone(), true, None))?
+    else {
+        panic!("expected overlap review");
+    };
+    assert_eq!(conflict.conflicts.len(), 1);
+    assert!(conflict.conflicts[0].contains("其他范围已占用"));
+    assert!(!conflict.conflicts[0].contains("private-reservation"));
+    assert!(matches!(
+        app.handle_as(named(ticket), daily(req, false, Some("obsolete".into())))?,
+        Reply::Review(_)
+    ));
+    let req = request(&app, pair(id, id, free));
+    let Reply::Review(review) = app.handle_as(named(ticket), daily(req.clone(), true, None))?
+    else {
+        panic!("expected read-only review");
+    };
+    assert!(review.conflicts.is_empty());
+    assert!(
+        review
+            .changes
+            .iter()
+            .any(|msg| msg.contains("inbox true → false"))
+    );
+    assert_eq!(app.workspace.head(), &head);
+    assert_eq!(app.workspace.current()?.item(id), Some(&initial));
+    let save = daily(request(&app, pair(id, id, occupied)), false, None);
+    let Reply::Receipt(receipt) = app.handle_as(named(ticket), save.clone())? else {
+        panic!("expected a single accepted decision");
+    };
+    assert_eq!(receipt.cursor.seq, head.seq + 1);
+    assert!(receipt.created.is_empty());
+    let work = app.workspace.current()?.item(id).unwrap();
+    assert_eq!(work.id, id);
+    assert_eq!(work.rev, initial.rev + 1);
+    assert_eq!(work.block, Some(occupied));
+    assert!(!work.inbox);
+    let Reply::Receipt(retry) = app.handle_as(named(ticket), save)? else {
+        unreachable!()
+    };
+    assert_eq!(retry.commit, receipt.commit);
+    assert_eq!(app.workspace.head(), &receipt.cursor);
+
+    // Read + write is sufficient even for an explicit overlap review.
+    // The user cannot see or change the work in the other Scope.
+    let req = request(
+        &app,
+        vec![Action::Schedule {
+            id,
+            block: Some(TimeBlock {
+                start: occupied.start,
+                end: free.end,
+            }),
+        }],
+    );
+    let Reply::Review(review) = app.handle_as(named(ticket), daily(req.clone(), true, None))?
+    else {
+        panic!("expected an explicit preview");
+    };
+    assert_eq!(review.conflicts, [format!("{id} · 其他范围已占用")]);
+    assert!(matches!(
+        app.handle_as(named(ticket), daily(req, false, Some(review.proof)))?,
+        Reply::Receipt(_)
+    ));
+    assert_eq!(
+        app.workspace.current()?.item(hidden).unwrap().block,
+        Some(occupied)
+    );
+    Ok(())
 }
 
 #[test]

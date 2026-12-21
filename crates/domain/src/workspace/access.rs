@@ -131,6 +131,18 @@ pub struct Identity {
     pub rights: BTreeSet<Right>,
 }
 
+/// The only account information visible in a scope's assignment picker.
+/// No other scopes, sessions, grants or delegation details are included.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ScopeMember {
+    pub id: Id,
+    pub name: String,
+    pub owner: bool,
+    pub can_execute: bool,
+    pub can_review: bool,
+}
+
 /// A single read for authorization review, scoped to what the caller can see.
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)]
 pub struct ScopeAccess {
@@ -297,6 +309,33 @@ impl State {
     pub fn user(&self, id: Id) -> Option<&User> {
         self.facts.users.get(&id)
     }
+    /// Effective access includes the owner and live delegation chains only.
+    pub(super) fn allowed(&self, id: Id, scope: Id, right: Right) -> bool {
+        self.user(id).is_some_and(|user| user.owner)
+            || self
+                .available_grants(id, scope)
+                .any(|g| g.rights.contains(&right))
+    }
+
+    pub fn scope_members(&self, scope: Id) -> Vec<ScopeMember> {
+        let mut members: Vec<_> = self
+            .users()
+            .filter(|u| self.allowed(u.id, scope, Right::Read))
+            .map(|u| {
+                let write = self.allowed(u.id, scope, Right::Write);
+                ScopeMember {
+                    id: u.id,
+                    name: u.name.clone(),
+                    owner: u.owner,
+                    can_execute: write,
+                    can_review: write,
+                }
+            })
+            .collect();
+        members.sort_unstable_by(|a, b| a.name.cmp(&b.name).then(a.id.cmp(&b.id)));
+        members
+    }
+
     pub fn sessions(&self) -> impl Iterator<Item = &Session> {
         self.facts.sessions.values()
     }

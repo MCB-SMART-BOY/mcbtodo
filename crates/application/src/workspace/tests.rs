@@ -802,6 +802,81 @@ mod scoped_plans {
     }
 
     #[test]
+    fn dense_calendar_bounds_advice_but_keeps_every_change_and_review_guard() -> Result<()> {
+        let (_dir, mut s) = setup(16)?;
+        let root = s.workspace.head().root;
+        let block = slot()?;
+        for i in 0..70 {
+            let id = Id::from_u128(i + 100);
+            submit(
+                &mut s,
+                vec![
+                    Action::Add {
+                        id,
+                        home: root,
+                        title: format!("Meeting {i}"),
+                        requires: vec![],
+                    },
+                    Action::Schedule {
+                        id,
+                        block: Some(block),
+                    },
+                ],
+            )?;
+        }
+        let req = request(
+            &s,
+            vec![Action::Schedule {
+                id: A,
+                block: Some(block),
+            }],
+        );
+        let daily = |preview| Command::Daily {
+            request: req.clone(),
+            timezone: "UTC".into(),
+            preview,
+            confirm: None,
+        };
+        let Reply::Review(reviewed) = s.handle(daily(true))? else {
+            panic!("explicit preview should still show parallel work");
+        };
+        assert_eq!(reviewed.conflicts.len(), 64);
+        assert!(reviewed.conflicts.last().unwrap().contains("省略"));
+        assert!(matches!(s.handle(daily(false))?, Reply::Receipt(_)));
+        let schedule = |id: Id| Edit::Schedule {
+            target: id.to_string(),
+            revision: None,
+            start: block.start.to_rfc3339(),
+            end: block.end.to_rfc3339(),
+            replace: None,
+            preview: false,
+        };
+        let plan = review(&mut s, root, draft(vec![schedule(B), schedule(C)]))?;
+        assert!(plan.issues.is_empty(), "{:?}", plan.issues);
+        assert_eq!(plan.conflicts.len(), 64);
+        assert_eq!(plan.rows.len(), 2);
+        assert!(s.workspace.current()?.item(B).unwrap().block.is_none());
+        // Change only a slot omitted from the notice list. The existing
+        // review must expire despite identical visible advice.
+        submit(
+            &mut s,
+            vec![Action::Schedule {
+                id: Id::from_u128(169),
+                block: None,
+            }],
+        )?;
+        assert!(review(&mut s, root, apply(&plan)).is_err());
+        let refreshed = review(&mut s, root, PlanRequest::Show { id: plan.id })?;
+        assert_eq!(refreshed.conflicts, plan.conflicts);
+        assert_ne!(refreshed.proof, plan.proof);
+        review(&mut s, root, apply(&refreshed))?;
+        for id in [B, C] {
+            assert_eq!(s.workspace.current()?.item(id).unwrap().block, Some(block));
+        }
+        Ok(())
+    }
+
+    #[test]
     fn batch_moves_check_only_the_selected_final_intervals() -> Result<()> {
         let (_dir, mut s) = setup(16)?;
         let root = s.workspace.head().root;

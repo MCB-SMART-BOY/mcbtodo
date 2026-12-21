@@ -394,7 +394,7 @@ impl Desk {
                 ensure!(p.status != PlanStatus::Undone, "这份计划已撤回");
                 ensure!(p.issues.is_empty(), "{}", p.issues.join(" · "));
                 if !can_decide {
-                    self.say(format!("只读预览 · 已选 {} 项，{} 处时间冲突。当前缺少 decide 权限，请由有权的 User 复核。",p.summary().selected,p.conflicts.len()));
+                    self.say(format!("只读预览 · 已选 {} 项，{} 条同时段提示。当前缺少 decide 权限，请由有权的 User 复核。",p.summary().selected,p.conflicts.len()));
                     return Ok(());
                 }
                 let verb = if p.status == PlanStatus::Draft {
@@ -403,7 +403,7 @@ impl Desk {
                     "撤回"
                 };
                 let text = format!(
-                    "将{verb} {} 项，{} 处时间冲突。请核对差异后 /confirm 或 /cancel。",
+                    "将{verb} {} 项，{} 条同时段提示。请核对差异后 /confirm 或 /cancel。",
                     p.summary().selected,
                     p.conflicts.len()
                 );

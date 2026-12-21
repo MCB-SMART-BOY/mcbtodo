@@ -34,13 +34,24 @@ pub fn run(paths: &WorkspacePaths, root: &Path, attached: bool) -> Result<()> {
     paths.prepare_state()?;
     let key = secret();
     let mut workspace = None;
+    // The owner credential is atomically replaced at every bind. Its inode
+    // identifies this resident, even after a crash and a restart of the same
+    // root. Keep the shutdown lock until the listener and socket are gone.
+    let mut lifetime = None;
     let endpoint = Endpoint::bind_after(
         &paths.state_dir(),
         &paths.socket_path(),
         &paths.daemon_lock_path(),
         || {
             workspace = Some(Workspace::open(&root)?);
-            paths.write_state_file(&paths.socket_path().with_extension("owner"), key.as_bytes())
+            let path = paths.socket_path().with_extension("owner");
+            paths.write_state_file(&path, key.as_bytes())?;
+            if attached {
+                lifetime = Some(Arc::new(mcbtodo_platform::private_file::read_private_file(
+                    &path,
+                )?));
+            }
+            Ok(())
         },
     )?;
     let listener = &endpoint.listener;
@@ -48,16 +59,27 @@ pub fn run(paths: &WorkspacePaths, root: &Path, attached: bool) -> Result<()> {
     let workspace = workspace.context("missing workspace owner")?;
     let identity = (workspace.head().root, workspace.head().epoch);
     let owner = serve(workspace, 64)?;
-    // The pipe also closes if the launching UI crashes. Stop accepting new
-    // clients; a commit already handed to the owner still reaches a decision.
+    // The pipe also closes if the launching UI crashes. Other local
+    // interactive owners can still hold this generation open. Standalone
+    // and systemd services never enter this shutdown path.
     let cancel = Arc::new(AtomicBool::new(false));
-    if attached {
+    if let Some(leases) = lifetime.clone() {
         let wake = listener.try_clone()?;
         let stopping = Arc::clone(&cancel);
         thread::Builder::new()
             .name("mcbtodo-session".into())
             .spawn(move || {
                 let _ = std::io::copy(&mut io::stdin().lock(), &mut io::sink());
+                loop {
+                    match leases.lock() {
+                        Ok(()) => break,
+                        Err(e) if e.kind() == io::ErrorKind::Interrupted => continue,
+                        Err(e) => {
+                            eprintln!("mcbtodo serve: waiting for interactive clients: {e}");
+                            break;
+                        }
+                    }
+                }
                 drop(Stop(&wake, &stopping));
             })?;
     }

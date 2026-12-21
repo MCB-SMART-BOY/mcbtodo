@@ -78,6 +78,62 @@ impl Fixture {
 }
 
 #[test]
+fn replay_keeps_legacy_unfinished_inbox_work_recoverable() -> Valid<()> {
+    for pending_review in [false, true] {
+        let mut f = Fixture::new();
+        f.state.facts.apply(&Change::User(User {
+            id: id(3),
+            name: "owner".into(),
+            owner: true,
+        }));
+        let (item, run, at) = (id(2), id(4), DateTime::<Utc>::UNIX_EPOCH);
+        f.edit(vec![add(2, &[])])?;
+        f.edit(vec![Assign {
+            id: item,
+            assignment: Assignment {
+                executor: Some(Performer::Me),
+                ..Default::default()
+            },
+        }])?;
+        f.edit(vec![Action::Run {
+            update: RunUpdate::Start {
+                item,
+                run,
+                executor: Performer::Me,
+                at,
+            },
+        }])?;
+        if pending_review {
+            f.edit(vec![Action::Run {
+                update: RunUpdate::Finish {
+                    item,
+                    run,
+                    at,
+                    success: true,
+                    result: "draft".into(),
+                },
+            }])?;
+        }
+        // Replay a previously accepted change instead of validating a fresh edit.
+        let mut legacy = f.state.item(item).unwrap().clone();
+        legacy.inbox = true;
+        legacy.rev += 1;
+        f.state.facts.apply(&Change::Item(legacy.clone()));
+        f.state = f.state.facts.into_state(ROOT)?;
+        f.edit(vec![scope(5, ROOT)])?;
+        let filed = f.edit(vec![Inbox {
+            id: item,
+            present: false,
+        }])?;
+        assert!(f.undo(&filed).is_err());
+        let current = f.state.item(item).unwrap();
+        assert!(!current.inbox);
+        assert_eq!(current.execution, legacy.execution);
+    }
+    Ok(())
+}
+
+#[test]
 fn removing_an_absent_membership_still_requires_two_known_endpoints() -> Valid<()> {
     let mut f = Fixture::new();
     f.edit(vec![add(2, &[])])?;

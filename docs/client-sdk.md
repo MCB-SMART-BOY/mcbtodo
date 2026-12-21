@@ -2,13 +2,13 @@
 
 `mcbtodo-client` 默认提供 Linux 本机单根工作区的阻塞式 Rust API。它只连接正在运行的服务，读取身份和可见数据，通过服务提交或核对变更。默认不启动后台进程、不打开 SQLite、不读取模型配置，也不要求异步运行时。耗时调用应放在界面的后台任务里。
 
-SDK 0.9.0 与 Desktop 0.9.0 使用 [工作区契约 4](release-0.8.0.md#版本规则)。核心 0.8.0 首次实现该契约。后续只要接口和 IPC 不变，即可更换核心，无需更新客户端。
+SDK 0.10.0 与 Desktop 0.10.0 使用 [工作区契约 5](release-0.9.0.md#版本规则)。核心 0.9.0 首次实现该契约。后续只要接口和 IPC 不变，即可更换核心，无需更新客户端。
 
 请在 [crates.io](https://crates.io/crates/mcbtodo-client) 核对可用的 SDK 版本。在项目的 `Cargo.toml` 中添加依赖，随应用保留 `Cargo.lock`。
 
 ```toml
 [dependencies]
-mcbtodo-client = "=0.9.0"
+mcbtodo-client = "=0.10.0"
 ```
 
 SDK 公开 `SDK_VERSION` 和 `WORKSPACE_IPC`。本地命令探测和服务连接都使用同一契约。服务的构建号只供诊断，握手仍校验能力、票据、工作区类型与身份。每次操作继续约束根和世代。独立示例只依赖一个 SDK，源码归档测试使用 Cargo 归一化的候选包。
@@ -54,7 +54,7 @@ mcbtodo-client = { path = "../mcbtodo/crates/client" }
 | `board`、`refresh`、`query`、`resolve` | 只读。看板包括已完成项目，收件箱由单独查询提供 | 需 Read。权限撤回、会话关闭或工作区变化时应立即清空受影响的缓存 |
 | `prepare_daily` | 本地生成不可变请求及请求 ID | 校验身份、Scope、时区和动作形状。保留完整根、世代、序号和摘要 |
 | `preview` | 请求服务生成审阅内容，不提交 | 需 Write。凭据绑定请求 ID、动作顺序、时间、身份、范围与基线 |
-| `submit`、`confirm` | 每次至多发送一个写请求，不自动读取看板 | 需 Write。确认批量或时间冲突还需 Decide。保留原始结果 |
+| `submit`、`confirm` | 每次至多发送一个写请求，不自动读取看板 | 需 Write。单项允许并行排期，确认批量还需 Decide。保留原始结果 |
 | `receipt`、`reconcile` | 只读。核对原 ID、根、世代、用户、会话、来源和 Scope | 需 Read。无可见回执仍可能有在途请求 |
 | `plans`、`review_plan`、`recheck_plan` | 只读列表及详情 | 需 Read。计划相关事实变化后应重新审阅 |
 | `apply_plan`、`undo_plan` | 用相应状态的凭据执行计划决定 | 需 Decide。采纳后先重取详情取得新的撤销凭据。结果未知时核对计划状态及实际工作项 |
@@ -71,7 +71,7 @@ mcbtodo-client = { path = "../mcbtodo/crates/client" }
 | `SubmitOutcome` | 调用者下一步 |
 |---|---|
 | `Acknowledged(receipt)` | 可以显示已保存。`commit() == None` 也是有效的无净变化决定。之后单独刷新，刷新失败时只重试读取 |
-| `Review(review)` | 展示变化与冲突，明确确认后才调用 `session.confirm(&review)`。改动内容要重新准备 |
+| `Review(review)` | 展示变化和同时段提示，明确确认后才调用 `session.confirm(&review)`。改动内容要重新准备 |
 | `NotSent(reason)` | 本地检查失败或还没开始发送，修正条件后再决定是否提交 |
 | `Rejected(reason)` | 服务明确拒绝这次尝试。权限或基线已变化时先获取新观察 |
 | `OutcomeUnknown { pending, reason }` | 请求可能已执行。只按原身份和请求核对，禁止自动换 ID 重试或改走本地写入 |
@@ -100,9 +100,17 @@ macOS 和 Windows 的桌面启用 `host` 和 `interactive`，通过 `Target::con
 
 计划没有日常回执。交互界面可以通过 `error.downcast_ref::<desk::UnconfirmedPlan>()` 识别未确认的计划变更。已有计划按返回的 ID 重新读取，新草稿需要核对计划列表。确认凭据在发出后失效，再次操作前需要重新审阅。Shell 管道对未确认的回执和计划都输出 `ok: null`，分别标为 `pending` 和 `plan_unconfirmed`。
 
+### 指派与运行
+
+`Session::scope_members()` 和 `Desk::scope_members()` 返回当前范围的库主及有效读者，仅提供账号 UUID、名称、是否库主和 `can_execute`、`can_review`。按账号 ID 选择 `Performer::Member(id)`，按两项资格筛选执行者与复核人。范围切换、授权变化或读取失败时清空旧名单。历史身份不再可见时可显示编号，不能按同名账号重新关联。仅被当前范围收录的工作需要回到它的归属范围操作。
+
+`Item::execution()` 与 `desk.view.rows[i].item.execution` 读取同一份[指派和运行记录](workspace-root.md#指派与实际执行)。用 `Desk::assign_work(id, assignment)` 设置角色，用 `Desk::update_runs(updates)` 一次提交多个不同工作项的 `RunUpdate::Start`、`Finish`、`Stop` 或 `Review`。开始前核对所选工作、账号和版本。只有写入状态恢复 `Ready` 且确认对应记录已经开始后，才能派发实际任务。服务端记录运行不会替用户启动 Agent，也不会自动完成工作。
+
+用 `RunUpdate::Stop { item, run, at, reason }` 记录已停止的运行。先停止实际进程或人工确认中断，再提交这条记录。启动者仍有写入权限时只能由本人提交，失去全部有效写入权限后库主可代记。非空的 `reason` 最多 8192 个 UTF-8 字节，保存到 `Run::result`。终态 `RunStatus::Stopped` 无需复核。
+
 ## 终端、工具和桌面的操作入口
 
-[各端操作对照表](sdk-consumers.md)列出工作区查询、日常提交、计划、授权、历史、Agent、设备偏好与 Markdown 的调用方和可选特性。按钮和快捷键使用 `DeskAction`，真实文本输入继续使用原有解析器。单根 CLI 和 MCP 通过 `workspace` 适配器保留完整业务记录。服务端为 `workspace show` 和历史页生成同一份公开会话投影 `SessionInfo`，不发送 `verifier`。
+[各端操作对照表](sdk-consumers.md)列出工作区查询、日常提交、计划、授权、历史、Agent、设备偏好与 Markdown 的调用方和可选特性。按钮和快捷键使用 `DeskAction`，真实文本输入继续使用原有解析器。单根 CLI 和 MCP 通过 `workspace` 适配器读写。MCP 隐去指派和执行记录，不接受这些动作。服务端为 `workspace show` 和历史页生成同一份公开会话投影 `SessionInfo`，不发送 `verifier`。
 
 ## 按使用场景启用特性
 

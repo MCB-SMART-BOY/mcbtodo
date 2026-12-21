@@ -15,6 +15,8 @@ mod outcome;
 mod plans;
 mod session;
 mod view;
+pub use mcbtodo_domain::workspace::access::ScopeMember;
+pub use mcbtodo_domain::workspace::{Assignment, Execution, Performer, Run, RunStatus, RunUpdate};
 
 pub use changes::{ChangeBatch, ChangePage};
 pub use chrono::{DateTime, NaiveDate as Date, Utc};

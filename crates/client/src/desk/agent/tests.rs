@@ -190,6 +190,7 @@ fn process_bounds_cover_both_output_and_waiting_for_exit() -> Result<()> {
     }
     let mut agent = Profile {
         program: std::env::current_exe()?,
+        protocol: Protocol::Json,
         args: [
             "--exact",
             "desk::agent::tests::process_bounds_cover_both_output_and_waiting_for_exit",
@@ -203,12 +204,12 @@ fn process_bounds_cover_both_output_and_waiting_for_exit() -> Result<()> {
         endpoint: None,
     };
     let oversized = agent
-        .run(b"large", |_| Ok(()), &Control::default())
+        .run(b"large", |_| Ok(()), &Control::default(), false, || Ok(()))
         .unwrap_err();
     assert!(oversized.to_string().contains("64 KiB"), "{oversized}");
     agent.timeout_ms = Some(100);
     let expired = agent
-        .run(b"slow", |_| Ok(()), &Control::default())
+        .run(b"slow", |_| Ok(()), &Control::default(), false, || Ok(()))
         .unwrap_err();
     assert!(expired.to_string().contains("超时"), "{expired}");
     Ok(())

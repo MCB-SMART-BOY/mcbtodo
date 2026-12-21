@@ -39,6 +39,18 @@ use std::{
     os::unix::fs::{DirBuilderExt, MetadataExt, OpenOptionsExt},
 };
 
+// Every execution change journals the complete item. Reserve room before
+// starting for 24 full outcomes, feedback, reassignment and JSON escaping
+// under the 32 MiB commit limit. Never trim history, or refuse to close an
+// existing attempt merely because it crossed this admission threshold.
+fn check_execution_capacity(execution: &Execution) -> Result<()> {
+    if serde_json::to_vec(execution)?.len() > 1024 * 1024 {
+        return Err(service::FailureCode::InvalidRequest)
+            .context("execution history exceeds 1 MiB. Start a new work item");
+    }
+    Ok(())
+}
+
 #[derive(Default, Serialize)]
 pub struct Timings {
     pub lookup_ns: u128,
@@ -430,6 +442,13 @@ impl Workspace {
         let mut hashes = BTreeMap::new();
         let mut objects = BTreeMap::new();
         for action in &req.actions {
+            if let Action::Run {
+                update: RunUpdate::Start { item, .. },
+            } = action
+                && let Some(work) = self.state.item(*item)
+            {
+                check_execution_capacity(&work.execution)?;
+            }
             if let Action::Put { id, text, .. } = action {
                 ensure!(text.len() <= 8 * 1024 * 1024, "resource exceeds 8 MiB");
                 ensure!(!hashes.contains_key(id), "duplicate resource revision");
@@ -443,11 +462,12 @@ impl Workspace {
         let start = Instant::now();
         let mut plan = self
             .state
-            .plan(
+            .plan_as(
                 req,
                 &hashes,
                 undo.as_ref(),
                 chrono::Utc::now().timestamp_micros(),
+                actor.as_ref(),
             )
             .map_err(|e| anyhow::Error::new(FailureCode::InvalidRequest).context(e))?;
         if let Some(actor) = actor {

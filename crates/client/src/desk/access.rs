@@ -4,6 +4,9 @@ use super::{Desk, Id, Right, split};
 use anyhow::{Context, Result, bail, ensure};
 use serde::{Deserialize, Serialize};
 
+#[cfg(all(target_os = "linux", feature = "native-agent"))]
+mod root;
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum AgentCapability {
     Send,
@@ -25,7 +28,7 @@ impl AgentCapability {
     }
 }
 
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub(super) struct Rules {
     // A disable followed by re-enable must not revive an old approval.
@@ -34,9 +37,40 @@ pub(super) struct Rules {
     block_focus: bool,
     block_draft: bool,
     block_tools: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    trusted_root: Option<RootTrust>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    cli: Option<CliMode>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+enum CliMode {
+    Read,
+    Write,
+}
+
+// Keep the binding opaque to other platforms and SDKs without native agents.
+// Updating a different switch must preserve it but never activate it.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct RootTrust {
+    id: Id,
+    path: std::path::PathBuf,
+    device: u64,
+    inode: u64,
 }
 
 impl Rules {
+    fn switches(&self) -> [bool; 4] {
+        [
+            !self.block_send,
+            !self.block_focus,
+            !self.block_draft,
+            !self.block_tools,
+        ]
+    }
+
     fn denied(&mut self, cap: AgentCapability) -> &mut bool {
         match cap {
             AgentCapability::Send => &mut self.block_send,
@@ -55,21 +89,22 @@ pub struct AgentAccess {
     pub focus: bool,
     pub draft: bool,
     pub tools: bool,
-    rules: Option<Rules>,
+    switches: Option<[bool; 4]>,
+    pub(in crate::desk) revision: Id,
 }
 
 impl AgentAccess {
     /// A switch reflects only the device setting. Its parent or the resident
     /// may still deny the action.
     pub fn enabled(self, cap: AgentCapability) -> Option<bool> {
-        self.rules.map(|mut rules| !*rules.denied(cap))
+        self.switches.map(|flags| flags[cap as usize])
     }
 
     pub fn blocked(self, focus: bool) -> Option<&'static str> {
-        let Some(rules) = self.rules else {
+        let Some(send) = self.enabled(AgentCapability::Send) else {
             return Some("无法核实本机 Agent 权限，已停止外发。");
         };
-        if rules.block_send {
+        if !send {
             Some("此范围已关闭向 Agent 发送消息，请检查「能力与权限」。")
         } else if !self.send {
             Some("没有当前范围的读取权限，未发送。")
@@ -134,7 +169,7 @@ impl Desk {
 
     fn effective(
         &self,
-        rules: Option<Rules>,
+        rules: Option<&Rules>,
         rights: &std::collections::BTreeSet<Right>,
     ) -> AgentAccess {
         let send = rights.contains(&Right::Read) && rules.is_some_and(|r| !r.block_send);
@@ -151,28 +186,34 @@ impl Desk {
             focus,
             draft,
             tools,
-            rules,
+            switches: rules.map(Rules::switches),
+            revision: rules.map_or(Id::nil(), |r| r.revision),
         }
     }
 
     pub fn agent_access(&self) -> AgentAccess {
-        self.effective(self.agent_rules, &self.rights)
+        self.effective(self.agent_rules.as_ref(), &self.rights)
     }
 
     /// A local preference never mutates the Vault. Compare with the exact
     /// snapshot shown before changing even one switch.
     pub fn set_agent_capability(&mut self, cap: AgentCapability, enabled: bool) -> Result<()> {
         self.identity()?;
+        self.update_agent_rules(|rules| {
+            *rules.denied(cap) = !enabled;
+        })
+    }
+
+    fn update_agent_rules(&mut self, edit: impl FnOnce(&mut Rules)) -> Result<()> {
         let (mut rules, source) = self.read_agent_rules()?;
         ensure!(
-            Some(rules) == self.agent_rules,
+            Some(&rules) == self.agent_rules.as_ref(),
             "权限已在其他会话更改，请重新核对"
         );
-        let blocked = !enabled;
-        if *rules.denied(cap) == blocked {
+        edit(&mut rules);
+        if Some(&rules) == self.agent_rules.as_ref() {
             return Ok(());
         }
-        *rules.denied(cap) = blocked;
         rules.revision = Id::new_v4();
         self.paths
             .as_ref()
@@ -202,7 +243,7 @@ impl Desk {
         }
         let info = self.identity()?;
         self.refresh_agent_access();
-        let access = self.effective(self.agent_rules, &info.rights);
+        let access = self.effective(self.agent_rules.as_ref(), &info.rights);
         let mut message = format!(
             "{} · {} · 本机 Agent 设置",
             self.user_name(),
@@ -241,7 +282,7 @@ impl Desk {
             "工作区已更新，请核对所选工作后重试"
         );
         let (rules, _) = self.read_agent_rules()?;
-        let access = self.effective(Some(rules), &identity.rights);
+        let access = self.effective(Some(&rules), &identity.rights);
         if let Some(reason) = access.blocked(focus) {
             bail!(reason);
         }
@@ -249,8 +290,16 @@ impl Desk {
     }
 
     pub(super) fn check_agent_rules(&self, started: AgentAccess) -> Result<()> {
+        let (rules, _) = self.read_agent_rules()?;
         ensure!(
-            Some(self.read_agent_rules()?.0) == started.rules,
+            started.revision == rules.revision
+                && self.agent_rules.as_ref().and_then(|r| r.cli) == rules.cli
+                && started.switches == Some(rules.switches())
+                && self
+                    .agent_rules
+                    .as_ref()
+                    .and_then(|r| r.trusted_root.as_ref())
+                    == rules.trusted_root.as_ref(),
             "本机 Agent 权限已变化，本轮已停止。已发出的内容和已运行的工具无法撤回。"
         );
         Ok(())

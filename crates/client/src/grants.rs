@@ -218,6 +218,37 @@ pub enum GrantOutcome {
 }
 
 impl Session {
+    /// Return only current readers in this exact scope. Execution roles do
+    /// not grant access, and the server checks grants again for every write.
+    pub fn scope_members(&self) -> Result<Vec<access::ScopeMember>, ClientError> {
+        let Reply::ScopeMembers {
+            cursor,
+            scope,
+            members,
+        } = self.read(Command::ScopeMembers)?
+        else {
+            return Err(ClientError::InvalidResponse);
+        };
+        self.cursor(cursor, None)?;
+        let mut ids = BTreeSet::new();
+        if scope != self.scope().0
+            || members.iter().any(|m| {
+                m.id.is_nil()
+                    || (m.id == self.context.user.0 && m.owner != self.context.session.is_none())
+                    || !ids.insert(m.id)
+                    || m.name.trim().is_empty()
+                    || m.name.chars().any(char::is_control)
+                    || m.name.len() > 4096
+                    || m.owner && !(m.can_execute && m.can_review)
+            })
+            || members.iter().filter(|m| m.owner).count() != 1
+            || !ids.contains(&self.context.user.0)
+        {
+            return Err(ClientError::InvalidResponse);
+        }
+        Ok(members)
+    }
+
     /// Observe active grants in this scope. Named callers see only grants
     /// received or issued by them. The service requires current read access.
     pub fn scope_access(&self) -> Result<AccessSnapshot, ClientError> {

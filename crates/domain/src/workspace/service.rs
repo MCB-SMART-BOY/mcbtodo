@@ -68,6 +68,7 @@ pub enum FailureCode {
 pub enum Command {
     Capabilities,
     Whoami,
+    ScopeMembers,
     ScopeNotes,
     /// Current inventory and civil-day membership under one cursor.
     Environment {
@@ -114,7 +115,7 @@ pub enum Command {
     Apply(Request),
     /// Only daily actions, checked against the selected scope.
     Work(Request),
-    /// Interactive writes review only a batch or a conflicting time slot.
+    /// Single edits allow overlapping schedules. Review on request or for a batch.
     Daily {
         request: Request,
         timezone: String,
@@ -167,6 +168,11 @@ pub enum Query {
 pub enum Reply {
     Capabilities(Box<Capabilities>),
     ScopeAccess(Box<super::access::ScopeAccess>),
+    ScopeMembers {
+        cursor: Cursor,
+        scope: Id,
+        members: Vec<super::access::ScopeMember>,
+    },
     Identity(Identity),
     ScopeNotes(Box<ScopeNotes>),
     Environment(Box<Environment>),
@@ -204,6 +210,7 @@ pub struct DailyReview {
     pub request_id: Id,
     pub base: Cursor,
     pub changes: Vec<String>,
+    /// Advisory overlap notices. A final summary may replace excess notices.
     pub conflicts: Vec<String>,
     pub proof: String,
     /// Reuse the ordinary shared draft if the user needs to adjust this slot.
@@ -341,6 +348,15 @@ pub struct View {
     pub timezone: String,
     pub date: NaiveDate,
     pub rows: Vec<Row>,
+}
+
+impl View {
+    /// Drop execution details before sending a read result to a tool.
+    pub fn omit_execution(&mut self) {
+        for row in &mut self.rows {
+            row.item.execution = Default::default();
+        }
+    }
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]

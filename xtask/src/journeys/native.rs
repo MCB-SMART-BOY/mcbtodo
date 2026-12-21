@@ -31,6 +31,7 @@ pub(crate) fn run(bin_dir: &Path) -> Result<()> {
         "opencode":{"program":"/usr/bin/opencode","model":PRIMARY,"endpoint":endpoint}
     }});
     fs::write(path, toml::to_string(&config)?)?;
+    vault_root(&ws, &team).context("native Vault root access")?;
     for agent in ["codex", "opencode"] {
         existing(&ws, &team, agent, &endpoint).with_context(|| format!("{agent} existing"))?;
         conversation(&ws, &team.scope, agent).with_context(|| format!("{agent} conversation"))?;
@@ -73,6 +74,98 @@ pub(crate) fn run(bin_dir: &Path) -> Result<()> {
 }
 
 const TEST_KEY: &str = "MCB_PRIVATE_TEST_TOKEN";
+
+// Only the files contain these markers. Never send them in a prompt or echo
+// them in a reply, so a previous turn cannot simulate file discovery.
+const VAULT_RULE: &str = "mcb-vault-rule-7f2ae0";
+const SKILL_NAME: &str = "check-agenda-b28034";
+const SKILL_DESCRIPTION: &str = "mcb-vault-skill-b28034";
+
+fn vault_root(ws: &Workspace, team: &Team) -> Result<()> {
+    let vault = ws.paths.vault_root();
+    let skill = vault.join(".agents/skills").join(SKILL_NAME);
+    fs::create_dir_all(&skill)?;
+    fs::write(
+        vault.join("AGENTS.md"),
+        format!("# Agenda\n\n{VAULT_RULE}\n"),
+    )?;
+    fs::write(
+        skill.join("SKILL.md"),
+        format!(
+            "---\nname: {SKILL_NAME}\ndescription: {SKILL_DESCRIPTION}\n---\n\nReview the day's agenda.\n"
+        ),
+    )?;
+    let owner: Value = serde_json::from_str(&ws.cli(&["whoami"])?)?;
+    let root = text(&owner["scope"])?;
+    let (guest, identity) = shell::account(ws, root, "root-reviewer")?;
+    ws.cli(&[
+        "grant",
+        text(&identity["user"]["id"])?,
+        "--rights",
+        "read,tool",
+    ])?;
+    let before = ws.cli(&["workspace", "head"])?;
+    let status = |io: &mut Lines, cmd: &str, expected: &str| -> Result<()> {
+        let reply = io.turn(cmd)?;
+        ensure!(
+            reply["ok"] == true
+                && text(&reply["message"])?.contains("/work")
+                && text(&reply["message"])?.contains(expected),
+            "{cmd}: {reply}"
+        );
+        Ok(())
+    };
+    let isolated = |io: &mut Lines| -> Result<()> {
+        let answer = ask(io, "vault-probe-isolated", Action::Read)?;
+        ensure!(
+            text(&answer["message"])?.contains("无规则，无技能"),
+            "Vault contents or trusted history visible in isolation: {answer}"
+        );
+        Ok(())
+    };
+    let mut io = open(ws, root, "codex")?;
+    status(&mut io, "/agent-root", "关闭")?;
+    isolated(&mut io)?;
+    status(&mut io, "/agent-root trust", "开启")?;
+    io.finish()?;
+
+    // Distinguish a named reader of the root from the owner in a child
+    // scope. Neither may inherit the owner's trust or enable it themselves.
+    for (client, scope) in [(&guest, root), (ws, team.scope.as_str())] {
+        let mut io = open(client, scope, "codex")?;
+        status(&mut io, "/agent-root", "关闭")?;
+        let denied = io.turn("/agent-root trust")?;
+        ensure!(denied["ok"] == false, "unexpected Vault access: {denied}");
+        isolated(&mut io)?;
+        io.finish()?;
+    }
+
+    let mut io = open(ws, root, "codex")?;
+    status(&mut io, "/agent-root", "开启")?;
+    for agent in ["codex", "opencode"] {
+        ensure!(io.turn(&format!("/agent {agent}"))?["ok"] == true);
+        let answer = ask(&mut io, "vault-probe-trusted", Action::Read)?;
+        ensure!(
+            text(&answer["message"])?.contains("有规则，有技能"),
+            "expected fresh {agent} history with Vault guidance and skill metadata: {answer}"
+        );
+    }
+    status(&mut io, "/agent-root off", "关闭")?;
+    isolated(&mut io)?;
+    io.finish()?;
+    let mut io = open(ws, root, "codex")?;
+    status(&mut io, "/agent-root", "关闭")?;
+    isolated(&mut io)?;
+    io.finish()?;
+    ensure!(
+        ws.cli(&["workspace", "head"])? == before,
+        "Vault head changed"
+    );
+    println!(
+        "codex and opencode: owner-only Vault guidance and skill discovery, isolated after off"
+    );
+    Ok(())
+}
 
 pub(super) fn fixture(ws: &Workspace, agent: &str, endpoint: &str) -> Result<(PathBuf, String)> {
     let home = ws.paths.home_dir();
@@ -630,7 +723,27 @@ fn serve(io: &mut TcpStream, id: usize) -> Result<()> {
     let ask = has_shell && prompt.contains("ask-tool") && result.is_none();
     let slow = has_shell && prompt.contains("slow");
     let model = text(&req["model"])?;
-    let chunks = if prompt.contains("check-focus-history") {
+    let chunks = if prompt.contains("vault-probe-") {
+        let payload = std::str::from_utf8(&body)?;
+        if payload.contains("vault-probe-isolated") && payload.contains("vault-probe-trusted") {
+            ["跨模式", "历史混用"]
+        } else {
+            [
+                if payload.contains(VAULT_RULE) {
+                    "有规则"
+                } else {
+                    "无规则"
+                },
+                // Codex lists skill paths. OpenCode advertises descriptions
+                // when its permission-gated skill tool is available.
+                if payload.contains(SKILL_NAME) || payload.contains(SKILL_DESCRIPTION) {
+                    "，有技能"
+                } else {
+                    "，无技能"
+                },
+            ]
+        }
+    } else if prompt.contains("check-focus-history") {
         let attachment = messages
             .iter()
             .any(|m| m["role"] == "user" && m["content"].to_string().contains("plan-due"));

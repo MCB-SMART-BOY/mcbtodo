@@ -124,6 +124,7 @@ impl Resident {
             Command::Admin(Admin::Grant { .. } | Admin::Revoke { .. }) => Right::Delegate,
             Command::Admin(Admin::Grants | Admin::ScopeAccess)
             | Command::Head
+            | Command::ScopeMembers
             | Command::Query { .. }
             | Command::Resolve { .. }
             | Command::Board { .. }

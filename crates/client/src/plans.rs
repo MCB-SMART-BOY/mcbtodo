@@ -61,6 +61,7 @@ impl PlanReview {
     pub fn rows(&self) -> &[PlanRow] {
         &self.rows
     }
+    /// Advisory overlap notices, possibly summarized. See issues for blockers.
     pub fn conflicts(&self) -> &[String] {
         &self.conflicts
     }

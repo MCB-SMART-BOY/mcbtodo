@@ -580,7 +580,10 @@ impl Desk {
         // Connection controls may show endpoint details. Keep them, navigation,
         // and restricted notes out of the durable conversation.
         if (cmd == "/scope" && !arg.is_empty())
-            || matches!(cmd, "/agent" | "/agent-access")
+            || matches!(
+                cmd,
+                "/agent" | "/agent-access" | "/agent-root" | "/agent-cli"
+            )
             || (cmd == "/notes" && self.user.as_ref().is_some_and(|u| !u.owner))
         {
             return self.send_ephemeral(input);
