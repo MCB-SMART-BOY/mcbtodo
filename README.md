@@ -12,6 +12,10 @@
 
 在 Linux 上，`mcbtodo` 运行终端命令，`mcbtodo serve` 启动后台服务，[`mcbtodo-desktop`](https://github.com/MCB-SMART-BOY/mcbtodo-desktop) 打开独立桌面。[系统包](distro/README.md)分开安装。只升级或移除桌面会保留核心和用户服务。只升级核心时核对工作区协议，升级后重启服务。
 
+**Windows** 可从[桌面发行页](https://github.com/MCB-SMART-BOY/mcbtodo-desktop/releases)选择对应架构的 Desktop MSI。默认安装私有核心，已有核心时可以在安装界面取消该组件。[安装选项与 WinGet](https://github.com/MCB-SMART-BOY/mcbtodo-desktop/tree/main/distro/windows)
+
+**Android** 提供[原生离线预览](apps/android/README.md)，一个 APK 包含 ARM64 和 x86_64 核心。支持增改任务、完成、重开和筛选。工作区保存在手机上，暂不支持跨设备同步与导出。卸载应用会移除数据。
+
 ## 试用单根工作区
 
 macOS 和 Windows 的用户先按[启动说明](docs/release-0.8.0.md#启动与退出)把核心程序放在桌面程序旁边。打开桌面，选择空目录并确认建库。Windows 工作区必须位于本地 NTFS 卷。以下多客户端操作适用于 Linux。
