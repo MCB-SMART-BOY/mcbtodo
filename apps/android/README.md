@@ -12,7 +12,7 @@ Android UI 使用原生控件。Rust 库在进程内持有工作区，调用与�
 
 ## 构建和检查
 
-[Android 工作流](../../.github/workflows/android.yml) 在 Linux x86_64 主机上使用 JDK 21、Gradle 9.9.4、Android SDK 36、Build Tools 37.0.0、NDK r30 和稳定版 Rust。配置 `ANDROID_HOME`，在此目录执行以下命令。
+[Android 工作流](../../.github/workflows/android.yml) 在 Linux x86_64 主机上使用 JDK 21、Gradle 9.9.4、Android SDK 37、Build Tools 37.0.0、NDK r30 和稳定版 Rust。配置 `ANDROID_HOME`，在此目录执行以下命令。
 
 ```sh
 rustup target add aarch64-linux-android x86_64-linux-android

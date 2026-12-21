@@ -4,6 +4,7 @@
     <string name="refresh">刷新任务</string>
     <string name="heading">我的任务</string>
     <string name="progress">已完成 %1$d / %2$d 项</string>
+    <string name="progress_percent">%1$d%%</string>
     <string name="progress_empty">从一个小目标开始</string>
     <string name="filter_all">全部</string>
     <string name="filter_open">待办</string>
@@ -16,6 +17,7 @@
     <string name="add">添加</string>
     <string name="save">保存</string>
     <string name="cancel">取消</string>
+    <string name="edit_task">编辑任务</string>
     <string name="edit">编辑任务「%s」</string>
     <string name="complete">完成任务「%s」</string>
     <string name="reopen">重新打开「%s」</string>

@@ -11,14 +11,14 @@ def api = 26
 
 android {
     namespace = 'io.github.mcbsmartboy.mcbtodo'
-    compileSdk = 36
+    compileSdk = 37
     buildToolsVersion = '37.0.0'
     ndkVersion = ndkRevision
 
     defaultConfig {
         applicationId = 'io.github.mcbsmartboy.mcbtodo'
         minSdk = api
-        targetSdk = 36
+        targetSdk = 37
         versionCode = 1
         versionName = '0.1.0'
         testInstrumentationRunner = 'androidx.test.runner.AndroidJUnitRunner'

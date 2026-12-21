@@ -234,7 +234,7 @@ public final class MainActivity extends Activity {
         summary.setText(count == 0 ? getString(R.string.progress_empty)
                 : getString(R.string.progress, done, count));
         float ratio = count == 0 ? 0 : (float) done / count;
-        ring.setText(Math.round(ratio * 100) + "%");
+        ring.setText(getString(R.string.progress_percent, Math.round(ratio * 100)));
         ring.setBackground(new Ring(ratio, getColor(R.color.mint)));
     }
 

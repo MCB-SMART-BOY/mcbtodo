@@ -41,7 +41,11 @@ jobs:
           unzip -q "$RUNNER_TEMP/gradle.zip" -d "$RUNNER_TEMP"
           echo "$RUNNER_TEMP/gradle-$GRADLE_VERSION/bin" >> "$GITHUB_PATH"
           rustup toolchain install stable --profile minimal --component clippy,rustfmt --target aarch64-linux-android,x86_64-linux-android
-          sdkmanager "platforms;android-36" "build-tools;37.0.0" "ndk;30.0.16248370" "emulator" "$IMAGE" > "$RUNNER_TEMP/sdk.log" || { tail -c 1500 "$RUNNER_TEMP/sdk.log"; exit 1; }
+          tools=$(find "$ANDROID_HOME/cmdline-tools" -name sdkmanager -type f | sort -V | tail -n 1)
+          test -x "$tools"
+          export PATH="$(dirname "$tools"):$ANDROID_HOME/platform-tools:$PATH"
+          echo "$ANDROID_HOME/platform-tools" >> "$GITHUB_PATH"
+          sdkmanager "platforms;android-37.0" "build-tools;37.0.0" "ndk;30.0.16248370" "emulator" "$IMAGE" > "$RUNNER_TEMP/sdk.log" || { tail -c 1500 "$RUNNER_TEMP/sdk.log"; exit 1; }
           sudo chown "$USER" /dev/kvm
           echo no | avdmanager create avd --force -n mcbtest -k "$IMAGE" --device pixel_6
       - name: Check workspace decisions and receipt recovery
@@ -52,7 +56,7 @@ jobs:
           cargo test --locked
       - name: Package APKs and check 16 KiB alignment
         run: |
-          gradle --no-daemon :app:assembleDebug :app:assembleDebugAndroidTest :app:assembleRelease
+          gradle --no-daemon :app:assembleDebug :app:assembleDebugAndroidTest :app:assembleRelease :app:lint
           apk=app/build/outputs/apk/release/app-release-unsigned.apk
           "$ANDROID_HOME/build-tools/37.0.0/zipalign" -c -P 16 -v 4 "$apk"
           for abi in arm64-v8a x86_64; do

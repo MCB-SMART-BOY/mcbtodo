@@ -130,3 +130,13 @@ LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
 OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 ```
+
+## Android native bridge
+
+The Android application uses the Apache-2.0 option for
+[jni 0.22.5](https://crates.io/crates/jni/0.22.5),
+[jni-macros 0.22.5](https://crates.io/crates/jni-macros/0.22.5),
+[jni-sys 0.4.1](https://crates.io/crates/jni-sys/0.4.1),
+[jni-sys-macros 0.4.1](https://crates.io/crates/jni-sys-macros/0.4.1)
+and [simd_cesu8 1.2.1](https://crates.io/crates/simd_cesu8/1.2.1).
+The APK includes the Apache-2.0 license and this notice in its assets.
