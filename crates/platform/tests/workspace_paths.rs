@@ -71,6 +71,15 @@ fn concurrent_identity_creation_preserves_one_private_identity() -> anyhow::Resu
     Ok(())
 }
 
+#[cfg(windows)]
+#[test]
+fn concurrent_windows_first_launch_repeats_across_fresh_homes() -> anyhow::Result<()> {
+    for _ in 0..32 {
+        concurrent_identity_creation_preserves_one_private_identity()?;
+    }
+    Ok(())
+}
+
 #[test]
 fn invalid_installation_identity_is_reported_and_preserved() -> anyhow::Result<()> {
     let home = TempDir::new()?;

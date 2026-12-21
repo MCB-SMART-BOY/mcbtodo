@@ -158,13 +158,31 @@ fn check_acl(file: &File) -> Result<()> {
     Ok(())
 }
 
+// MoveFileEx can expose the destination name before closing its DELETE
+// handle. Wait for that handle without allowing replacement of our own
+// directory pin. Retry only opening the directory, never a write or rename.
+fn open_during_publication(mut open: impl FnMut() -> io::Result<File>) -> io::Result<File> {
+    let sharing = winsafe::co::ERROR::SHARING_VIOLATION.raw() as i32;
+    for delay in [1, 2, 4, 8, 16, 32] {
+        match open() {
+            Err(e) if e.raw_os_error() == Some(sharing) => {
+                std::thread::sleep(std::time::Duration::from_millis(delay));
+            }
+            result => return result,
+        }
+    }
+    open()
+}
+
 fn directory(path: &Path, access: u32) -> Result<File> {
-    let file = OpenOptions::new()
+    let mut options = OpenOptions::new();
+    options
         // Metadata-only handles are exempt from sharing checks.
         .access_mode(LIST_DIRECTORY | READ_ATTRIBUTES | READ_CONTROL | access)
         .share_mode(SHARE_READ_WRITE)
-        .custom_flags(OPEN_REPARSE_POINT | BACKUP_SEMANTICS)
-        .open(path)?;
+        .custom_flags(OPEN_REPARSE_POINT | BACKUP_SEMANTICS);
+    let file = open_during_publication(|| options.open(path))
+        .with_context(|| format!("pinning Windows directory {}", path.display()))?;
     identity(&file, true)?;
     Ok(file)
 }
@@ -343,6 +361,45 @@ mod tests {
     use super::*;
     use crate::{owner_lock::OwnerLock, workspace::manifest};
     use uuid::Uuid;
+
+    #[test]
+    fn publication_waits_only_for_transient_sharing_violations() -> Result<()> {
+        let home = tempfile::tempdir()?;
+        // Model MoveFileEx retaining DELETE access after publishing the
+        // name. Release the handle after the first failed open, without
+        // depending on thread scheduling.
+        let mut publisher = Some(
+            OpenOptions::new()
+                .access_mode(0x0001_0000) // DELETE
+                .share_mode(7)
+                .custom_flags(OPEN_REPARSE_POINT | BACKUP_SEMANTICS)
+                .open(home.path())?,
+        );
+        let mut attempts = 0;
+        let file = open_during_publication(|| {
+            attempts += 1;
+            let opened = OpenOptions::new()
+                .access_mode(LIST_DIRECTORY)
+                .share_mode(SHARE_READ_WRITE)
+                .custom_flags(OPEN_REPARSE_POINT | BACKUP_SEMANTICS)
+                .open(home.path());
+            drop(publisher.take());
+            opened
+        })?;
+        assert_eq!(attempts, 2);
+        assert_eq!(identity(&file, true)?, directory_id(home.path())?);
+        for (code, limit) in [(5, 1), (32, 7)] {
+            let mut count = 0;
+            let error = open_during_publication(|| {
+                count += 1;
+                Err(io::Error::from_raw_os_error(code))
+            })
+            .unwrap_err();
+            assert_eq!(error.raw_os_error(), Some(code));
+            assert_eq!(count, limit);
+        }
+        Ok(())
+    }
 
     #[test]
     fn windows_volume_checks_accept_canonical_drive_paths_and_reject_unc() {
