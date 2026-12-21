@@ -129,18 +129,65 @@ jobs:
           timeout -k 5 150 adb shell am instrument -w "$id.test/androidx.test.runner.AndroidJUnitRunner" | tee "$RUNNER_TEMP/instrument.log"
           grep -Eq '^OK \([1-9][0-9]* tests?\)' "$RUNNER_TEMP/instrument.log"
           adb shell am force-stop "$id"
-          adb shell am start -W "$id/.MainActivity"
-          sleep 3
-          adb shell pidof "$id"
-          adb exec-out screencap -p > "$RUNNER_TEMP/workspace.png"
-          # Verify durable rows in a fresh process, independent of the test JVM.
-          adb shell uiautomator dump /data/local/tmp/workspace.xml
-          adb exec-out cat /data/local/tmp/workspace.xml > "$RUNNER_TEMP/workspace.xml"
-          python3 - "$RUNNER_TEMP/workspace.xml" <<'PYTHON'
-          import sys
+          timeout -k 3 30 adb shell am start -W "$id/.MainActivity"
+          # Verify durable rows in one fresh process. Never restart a failed app.
+          timeout -k 3 60 python3 -u - "$id" "$RUNNER_TEMP" <<'PYTHON'
+          import re, subprocess, sys, time
+          from pathlib import Path
           from xml.etree import ElementTree
-          rows = [n.get("text") for n in ElementTree.parse(sys.argv[1]).iter("node")
-                  if n.get("resource-id", "").endswith(":id/item_title")]
+
+          app, out = sys.argv[1], Path(sys.argv[2])
+
+          def adb(*args):
+              return subprocess.check_output(["adb", *args], timeout=8)
+
+          def inspect(root):
+              system = [n for n in root.iter("node") if n.get("package") == "android"]
+              text = {n.get("text", "").replace("’", "'") for n in system}
+              if any(t.casefold().startswith("mcbtodo ") for t in text):
+                  raise SystemExit(f"Android reported a problem with mcbtodo: {text}")
+              if "Pixel Launcher isn't responding" in text:
+                  # Only the system's Wait action for this specific launcher ANR.
+                  waits = [n for n in system if n.get("resource-id") == "android:id/aerr_wait"
+                           and n.get("text") == "Wait" and n.get("enabled") == "true"
+                           and n.get("clickable") == "true"]
+                  if len(waits) != 1:
+                      raise SystemExit("Missing or ambiguous Pixel Launcher Wait action")
+                  rect = re.fullmatch(r"\[(\d+),(\d+)\]\[(\d+),(\d+)\]", waits[0].get("bounds", ""))
+                  if rect:
+                      x, y, right, bottom = map(int, rect.groups())
+                      if right > x and bottom > y:
+                          return [], (str((x + right) // 2), str((y + bottom) // 2))
+                  raise SystemExit("Invalid Pixel Launcher Wait bounds")
+              if any(n.get("resource-id", "").startswith("android:id/aerr_") for n in system):
+                  raise SystemExit(f"Unexpected Android application error: {text}")
+              return [n.get("text", "") for n in root.iter("node")
+                      if n.get("package") == app and n.get("resource-id") == app + ":id/item_title"], None
+
+          pid = adb("shell", "pidof", app).strip()
+          rows = []
+          for attempt in range(1, 11):
+              remote = f"/data/local/tmp/workspace-{attempt}.xml"
+              try:
+                  image = adb("exec-out", "screencap", "-p")
+                  (out / "workspace.png").write_bytes(image)
+                  adb("shell", "uiautomator", "dump", remote)
+                  xml = adb("exec-out", "cat", remote)
+                  (out / "workspace.xml").write_bytes(xml)
+                  root = ElementTree.fromstring(xml)
+              except (subprocess.SubprocessError, ElementTree.ParseError) as error:
+                  print(f"Capture {attempt} failed: {error}")
+              else:
+                  rows, wait = inspect(root)
+                  if wait:
+                      print("Pixel Launcher ANR obscured the workspace, choosing Wait")
+                      (out / f"workspace-launcher-{attempt}.png").write_bytes(image)
+                      (out / f"workspace-launcher-{attempt}.xml").write_bytes(xml)
+                      adb("shell", "input", "tap", *wait)
+                  elif len(rows) >= 2:
+                      break
+              time.sleep(1)
+          assert pid and adb("shell", "pidof", app).strip() == pid, "mcbtodo process changed"
           assert len(rows) == 2 and sorted(t[:4] for t in rows) == sorted(["核对行程", "整理车票"]), rows
           PYTHON
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
@@ -151,7 +198,8 @@ jobs:
             ${{ runner.temp }}/emulator.log
             ${{ runner.temp }}/logcat.log
             ${{ runner.temp }}/instrument.log
-            ${{ runner.temp }}/workspace.png
+            ${{ runner.temp }}/workspace*.png
+            ${{ runner.temp }}/workspace*.xml
           if-no-files-found: ignore
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
