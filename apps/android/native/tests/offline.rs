@@ -204,6 +204,21 @@ fn invalid_inputs_never_change_the_root() -> anyhow::Result<()> {
 }
 
 #[test]
+fn interrupted_first_open_does_not_block_the_live_workspace() -> anyhow::Result<()> {
+    let temp = tempfile::tempdir()?;
+    let interrupted = temp.path().join(".mcb-first-open-interrupted/.mcb-init");
+    std::fs::create_dir_all(&interrupted)?;
+    let root = temp.path().join("workspace");
+    std::fs::create_dir(&root)?;
+    let first = list(&root);
+    assert_eq!(cursor(&first).seq, 0);
+    assert_eq!(list(&root), first);
+    assert!(interrupted.is_dir());
+    assert!(root.join(".mcb").is_dir());
+    Ok(())
+}
+
+#[test]
 fn failed_open_does_not_replace_data_or_discard_pending_write() -> anyhow::Result<()> {
     let temp = tempfile::tempdir()?;
     let root = temp.path().join("workspace");

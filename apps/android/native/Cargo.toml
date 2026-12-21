@@ -23,8 +23,6 @@ mcbtodo-application = { path = "../../../crates/application", default-features =
 mcbtodo-domain = { path = "../../../crates/domain" }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
-
-[dev-dependencies]
 tempfile = "3"
 
 [profile.release]

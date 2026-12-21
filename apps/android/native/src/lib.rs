@@ -123,12 +123,22 @@ fn open(root: &Path, initialize: bool) -> anyhow::Result<Resident> {
     // Never turn a failed open, a staged creation or an interrupted write into
     // a new workspace. Only the first list may initialize an absent/empty root.
     let empty = initialize && (!root.try_exists()? || fs::read_dir(root)?.next().is_none());
-    let workspace = if empty {
-        Workspace::create(root, "我的工作")?
-    } else {
-        Workspace::open(root)?
-    };
-    Resident::new(workspace, 1)
+    if empty {
+        // A process kill during creation must not strand .mcb-init at the
+        // live path. Build the empty store next to it and publish in one
+        // rename. The app never accepts user writes in a staging directory.
+        let parent = root
+            .parent()
+            .ok_or_else(|| anyhow::anyhow!("missing app files directory"))?;
+        let stage = tempfile::Builder::new()
+            .prefix(".mcb-first-open-")
+            .tempdir_in(parent)?;
+        drop(Workspace::create(stage.path(), "我的工作")?);
+        fs::rename(stage.path(), root)?;
+        let _ = stage.keep();
+        fs::File::open(parent)?.sync_all()?;
+    }
+    Resident::new(Workspace::open(root)?, 1)
 }
 
 fn submit(owner: &mut Resident, request: Request, zone: Tz) -> Result<(), Failure> {

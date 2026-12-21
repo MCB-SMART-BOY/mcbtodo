@@ -127,6 +127,16 @@ jobs:
           sleep 3
           adb shell pidof "$id"
           adb exec-out screencap -p > "$RUNNER_TEMP/workspace.png"
+          # Verify durable rows in a fresh process, independent of the test JVM.
+          adb shell uiautomator dump /data/local/tmp/workspace.xml
+          adb exec-out cat /data/local/tmp/workspace.xml > "$RUNNER_TEMP/workspace.xml"
+          python3 - "$RUNNER_TEMP/workspace.xml" <<'PYTHON'
+          import sys
+          from xml.etree import ElementTree
+          rows = [n.get("text") for n in ElementTree.parse(sys.argv[1]).iter("node")
+                  if n.get("resource-id", "").endswith(":id/item_title")]
+          assert len(rows) == 2 and sorted(t[:4] for t in rows) == sorted(["核对行程", "整理车票"]), rows
+          PYTHON
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: always()
         with:
