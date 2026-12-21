@@ -1,0 +1,12 @@
+<resources>
+    <color name="paper">#0D1B22</color>
+    <color name="surface">#182B34</color>
+    <color name="ink">#F0F7F5</color>
+    <color name="muted">#A8C0C9</color>
+    <color name="accent">#75E2B4</color>
+    <color name="on_accent">#0C352C</color>
+    <color name="accent_soft">#1C443E</color>
+    <color name="notice">#FFCBAB</color>
+    <color name="notice_bg">#45291E</color>
+    <bool name="light_bars">false</bool>
+</resources>

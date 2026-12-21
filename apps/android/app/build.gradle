@@ -1,0 +1,71 @@
+plugins {
+    id 'com.android.application' version '9.5.3'
+}
+
+def nativeRoot = rootProject.file('native')
+def cargoTarget = layout.buildDirectory.dir('cargo')
+def jniOutput = layout.buildDirectory.dir('jniLibs')
+def abis = ['arm64-v8a': 'aarch64', 'x86_64': 'x86_64']
+def ndkRevision = '30.0.16248370'
+def api = 26
+
+android {
+    namespace = 'io.github.mcbsmartboy.mcbtodo'
+    compileSdk = 36
+    buildToolsVersion = '37.0.0'
+    ndkVersion = ndkRevision
+
+    defaultConfig {
+        applicationId = 'io.github.mcbsmartboy.mcbtodo'
+        minSdk = api
+        targetSdk = 36
+        versionCode = 1
+        versionName = '0.1.0'
+        testInstrumentationRunner = 'androidx.test.runner.AndroidJUnitRunner'
+    }
+    compileOptions {
+        sourceCompatibility = JavaVersion.VERSION_17
+        targetCompatibility = JavaVersion.VERSION_17
+    }
+    sourceSets.main.jniLibs.srcDir(jniOutput.get().asFile)
+}
+
+dependencies {
+    androidTestImplementation 'androidx.test:runner:1.7.0'
+    androidTestImplementation 'androidx.test.ext:junit:1.3.0'
+}
+
+// One APK with both native owners. Cargo controls incremental Rust rebuilds.
+def sdkDir = androidComponents.sdkComponents.sdkDirectory
+def rust = abis.collect { abi, arch ->
+    def triple = arch + '-linux-android'
+    def envName = triple.replace('-', '_')
+    def library = 'libmcbtodo_mobile.so'
+    def compile = tasks.register("compileRust_${arch}", Exec) {
+        workingDir nativeRoot
+        commandLine 'cargo', 'build', '--locked', '--release', '--target', triple
+        doFirst {
+            def ndk = sdkDir.get().file("ndk/${ndkRevision}/toolchains/llvm/prebuilt/linux-x86_64/bin").asFile
+            def compiler = new File(ndk, "${triple}${api}-clang").absolutePath
+            environment 'CARGO_TARGET_DIR', cargoTarget.get().asFile.absolutePath
+            environment "CC_${envName}", compiler
+            environment "AR_${envName}", new File(ndk, 'llvm-ar').absolutePath
+            environment "CARGO_TARGET_${envName.toUpperCase(Locale.ROOT)}_LINKER", compiler
+            environment 'RUSTFLAGS', '-C link-arg=-Wl,-z,max-page-size=16384'
+        }
+    }
+    tasks.register("copyRust_${arch}", Sync) {
+        dependsOn compile
+        from cargoTarget.map { it.file("${triple}/release/${library}") }
+        into jniOutput.map { it.dir(abi) }
+    }
+}
+tasks.named('preBuild').configure { dependsOn rust }
+
+def licenseDir = layout.buildDirectory.dir('notices')
+def notices = tasks.register('copyNotices', Sync) {
+    from rootProject.file('../../LICENSE'), rootProject.file('../../docs/third-party-notices.md')
+    into licenseDir
+}
+android.sourceSets.main.assets.srcDir(licenseDir.get().asFile)
+tasks.named('preBuild').configure { dependsOn notices }

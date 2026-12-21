@@ -1,0 +1,14 @@
+<resources>
+    <color name="navy">#183849</color>
+    <color name="mint">#75E2B4</color>
+    <color name="paper">#F4F7F6</color>
+    <color name="surface">#FFFFFF</color>
+    <color name="ink">#183849</color>
+    <color name="muted">#546B76</color>
+    <color name="accent">#086C55</color>
+    <color name="on_accent">#FFFFFF</color>
+    <color name="accent_soft">#D5F2E5</color>
+    <color name="notice">#8A3D13</color>
+    <color name="notice_bg">#FFE9D9</color>
+    <bool name="light_bars">true</bool>
+</resources>

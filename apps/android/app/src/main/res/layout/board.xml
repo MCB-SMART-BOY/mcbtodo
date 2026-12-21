@@ -1,0 +1,115 @@
+<?xml version="1.0" encoding="utf-8"?>
+<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    android:id="@+id/board" android:orientation="vertical"
+    android:layout_width="match_parent" android:layout_height="match_parent"
+    android:paddingHorizontal="16dp" android:paddingBottom="10dp"
+    android:focusableInTouchMode="true">
+
+    <LinearLayout android:id="@+id/header"
+        android:layout_width="match_parent" android:layout_height="wrap_content"
+        android:minHeight="64dp" android:gravity="center_vertical">
+        <ImageView android:layout_width="30dp" android:layout_height="30dp"
+            android:src="@drawable/brand" android:importantForAccessibility="no"/>
+        <TextView android:layout_width="0dp" android:layout_weight="1" android:layout_height="wrap_content"
+            android:layout_marginStart="10dp" android:text="@string/app_name"
+            android:textSize="19sp" android:textStyle="bold" android:textColor="@color/ink"/>
+        <TextView android:layout_width="wrap_content" android:layout_height="wrap_content"
+            android:text="@string/local" android:textColor="@color/muted" android:textSize="13sp"/>
+        <ImageButton android:id="@+id/refresh"
+            android:layout_width="48dp" android:layout_height="48dp"
+            android:src="@drawable/refresh" android:contentDescription="@string/refresh"
+            android:background="?android:attr/selectableItemBackgroundBorderless"/>
+    </LinearLayout>
+
+    <LinearLayout android:id="@+id/summary"
+        android:layout_width="match_parent" android:layout_height="wrap_content"
+        android:background="@drawable/summary" android:paddingHorizontal="20dp"
+        android:paddingVertical="18dp" android:layout_marginBottom="12dp"
+        android:gravity="center_vertical">
+        <LinearLayout android:layout_width="0dp" android:layout_weight="1"
+            android:layout_height="wrap_content" android:orientation="vertical">
+            <TextView android:id="@+id/date"
+                android:layout_width="wrap_content" android:layout_height="wrap_content"
+                android:textColor="@color/mint" android:textSize="13sp" android:textStyle="bold"/>
+            <TextView android:layout_width="wrap_content" android:layout_height="wrap_content"
+                android:text="@string/heading" android:textSize="26sp" android:textStyle="bold"
+                android:textColor="#FFFFFF" android:layout_marginTop="4dp"/>
+            <TextView android:id="@+id/progress"
+                android:layout_width="wrap_content" android:layout_height="wrap_content"
+                android:layout_marginTop="4dp" android:textSize="14sp" android:textColor="#D8E6ED"
+                android:accessibilityLiveRegion="polite" android:text="@string/loading"/>
+        </LinearLayout>
+        <TextView android:id="@+id/ring"
+            android:layout_width="78dp" android:layout_height="78dp" android:gravity="center"
+            android:textColor="#FFFFFF" android:importantForAccessibility="no"
+            android:textSize="19sp" android:textStyle="bold" android:autoSizeTextType="uniform"
+            android:autoSizeMinTextSize="12sp" android:autoSizeMaxTextSize="20sp" android:padding="10dp"/>
+    </LinearLayout>
+
+    <RadioGroup android:id="@+id/filters"
+        android:layout_width="match_parent" android:layout_height="wrap_content"
+        android:orientation="horizontal" android:layout_marginBottom="10dp">
+        <RadioButton android:id="@+id/all" style="@style/Filter"
+            android:checked="true" android:text="@string/filter_all"/>
+        <RadioButton android:id="@+id/open" style="@style/Filter" android:text="@string/filter_open"/>
+        <RadioButton android:id="@+id/completed" style="@style/Filter" android:text="@string/filter_finished"/>
+    </RadioGroup>
+
+    <FrameLayout android:layout_width="match_parent" android:layout_height="0dp"
+        android:layout_weight="1">
+        <ListView android:id="@+id/tasks"
+            android:layout_width="match_parent" android:layout_height="match_parent"
+            android:divider="@android:color/transparent" android:dividerHeight="8dp"
+            android:listSelector="@android:color/transparent" android:clipToPadding="false"
+            android:paddingBottom="8dp"/>
+        <LinearLayout android:id="@+id/empty"
+            android:layout_width="wrap_content" android:layout_height="wrap_content"
+            android:layout_gravity="center" android:orientation="vertical" android:gravity="center"
+            android:visibility="gone">
+            <ImageView android:id="@+id/empty_icon" android:importantForAccessibility="no"
+                android:layout_width="50dp" android:layout_height="50dp" android:src="@drawable/brand"
+                android:layout_marginBottom="16dp"/>
+            <TextView android:id="@+id/empty_title"
+                android:layout_width="wrap_content" android:layout_height="wrap_content"
+                android:textSize="19sp" android:textStyle="bold" android:textColor="@color/ink"/>
+            <TextView android:id="@+id/empty_hint"
+                android:layout_width="wrap_content" android:layout_height="wrap_content"
+                android:layout_marginTop="6dp" android:text="@string/empty_detail"
+                android:textColor="@color/muted" android:textSize="14sp"/>
+        </LinearLayout>
+        <ProgressBar android:id="@+id/busy"
+            android:layout_width="36dp" android:layout_height="36dp" android:layout_gravity="center"/>
+    </FrameLayout>
+
+    <LinearLayout android:id="@+id/notice"
+        android:layout_width="match_parent" android:layout_height="wrap_content"
+        android:visibility="gone" android:gravity="center_vertical"
+        android:layout_marginTop="6dp" android:background="@drawable/warning">
+        <TextView android:id="@+id/message" android:accessibilityLiveRegion="assertive"
+            android:layout_width="0dp" android:layout_weight="1" android:layout_height="wrap_content"
+            android:padding="12dp" android:textColor="@color/notice"/>
+        <Button android:id="@+id/retry" style="@style/Action"
+            android:layout_width="wrap_content" android:layout_height="wrap_content"
+            android:text="@string/retry" android:textColor="@color/notice"/>
+    </LinearLayout>
+
+    <LinearLayout android:id="@+id/composer"
+        android:layout_width="match_parent" android:layout_height="wrap_content"
+        android:gravity="center_vertical" android:layout_marginTop="10dp"
+        android:padding="6dp" android:background="@drawable/card">
+        <EditText android:id="@+id/title"
+            android:layout_width="0dp" android:layout_weight="1" android:layout_height="wrap_content"
+            android:minHeight="48dp" android:paddingHorizontal="12dp"
+            android:textSize="16sp" android:hint="@string/hint" android:textColorHint="@color/muted"
+            android:textColor="@color/ink" android:inputType="textCapSentences" android:singleLine="true"
+            android:background="@null" android:importantForAutofill="no" android:saveEnabled="false"
+            android:imeOptions="actionDone|flagNoExtractUi|flagNoPersonalizedLearning"/>
+        <Button android:id="@+id/cancel" style="@style/Action"
+            android:layout_width="wrap_content" android:layout_height="wrap_content"
+            android:text="@string/cancel" android:textColor="@color/muted" android:visibility="gone"/>
+        <Button android:id="@+id/submit" style="@style/Action"
+            android:layout_width="wrap_content" android:layout_height="wrap_content"
+            android:text="@string/add" android:textColor="@color/on_accent"
+            android:background="@drawable/send"/>
+    </LinearLayout>
+</LinearLayout>
