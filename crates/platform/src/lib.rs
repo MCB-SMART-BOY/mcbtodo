@@ -202,6 +202,36 @@ impl std::fmt::Display for ConfigConflict {
 
 impl std::error::Error for ConfigConflict {}
 
+// Closing one descriptor does not release flock while a concurrently spawned
+// process still holds a duplicate. End the critical section on every return.
+struct SettingsLock(std::fs::File);
+
+impl Drop for SettingsLock {
+    fn drop(&mut self) {
+        let _ = self.0.unlock();
+    }
+}
+
+#[cfg(all(test, unix))]
+#[test]
+fn settings_lock_ends_even_if_a_child_holds_the_open_file() -> Result<()> {
+    let dir = tempfile::tempdir()?;
+    let path = dir.path().join("config.lock");
+    let file = std::fs::File::create(&path)?;
+    file.try_lock()?;
+    let lock = SettingsLock(file);
+    let inherited = lock.0.try_clone()?;
+    let next = std::fs::File::open(path)?;
+    assert!(matches!(
+        next.try_lock(),
+        Err(std::fs::TryLockError::WouldBlock)
+    ));
+    drop(lock);
+    next.try_lock()?;
+    drop(inherited);
+    Ok(())
+}
+
 impl AppConfigSnapshot {
     /// Returns defaults for an absent file and `None` for a readable but invalid file.
     pub fn preferences(&self) -> Option<AppConfig> {
@@ -436,7 +466,7 @@ impl WorkspacePaths {
                 .open(&lock_path)
                 .with_context(|| format!("opening {}", lock_path.display()))?;
             lock.try_lock().context("Config save busy or unavailable")?;
-            Some(lock)
+            Some(SettingsLock(lock))
         } else {
             None
         };
@@ -625,14 +655,6 @@ impl WorkspacePaths {
         #[cfg(windows)]
         let _guards = self.state_guards()?;
         let guard = private_file::open_private_file(&self.state_dir().join(".settings.lock"))?;
-        // A concurrent fork can inherit the file description until exec.
-        // Release the lock explicitly even on comparison / I/O failure.
-        struct Unlock(std::fs::File);
-        impl Drop for Unlock {
-            fn drop(&mut self) {
-                let _ = self.0.unlock();
-            }
-        }
         for attempt in 0.. {
             match guard.try_lock() {
                 Ok(()) => break,
@@ -642,7 +664,7 @@ impl WorkspacePaths {
                 Err(e) => return Err(e).context("其他窗口正在保存设置，请稍后重试"),
             }
         }
-        let _unlock = Unlock(guard);
+        let _unlock = SettingsLock(guard);
         let current = match self.read_state_file(path) {
             Ok(value) => Some(value),
             Err(err)

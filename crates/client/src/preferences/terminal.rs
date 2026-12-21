@@ -148,7 +148,7 @@ mod tests {
         assert!(save_app_config(&paths, &first, config)?);
         config.tui_theme = TuiTheme::HighContrast;
         let conflict = save_app_config(&paths, &second, config).unwrap_err();
-        assert!(conflict.is::<ConfigConflict>());
+        assert!(conflict.is::<ConfigConflict>(), "{conflict:#}");
         assert_eq!(
             app_config(&paths, false)?.preferences().unwrap().tui_theme,
             TuiTheme::Monochrome
