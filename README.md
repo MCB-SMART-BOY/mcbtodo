@@ -18,7 +18,7 @@
 
 ## 试用单根工作区
 
-macOS 和 Windows 的用户先按[启动说明](docs/release-0.8.0.md#启动与退出)把核心程序放在桌面程序旁边。打开桌面，选择空目录并确认建库。Windows 工作区必须位于本地 NTFS 卷。以下多客户端操作适用于 Linux。
+Windows 默认使用 Desktop MSI 自带的私有核心，可直接打开桌面。macOS 和 Windows 便携版用户先按[启动说明](docs/release-0.8.0.md#启动与退出)把核心程序放在桌面程序旁边。打开桌面，选择空目录并确认建库。Windows 工作区必须位于本地 NTFS 卷。以下多客户端操作适用于 Linux。
 
 Linux CLI、TUI、GUI 和 MCP 共用一个 SQLite 工作区。可以在工作台安排一天，从根或任一子范围进入独立会话，还可以跨客户端拟定、调整、部分采纳和撤回计划。用 `cargo xtask smoke resident` 运行隔离的两日演练，或跟着[建库示例](examples/README.md)亲自试用。首次创建空的默认库用 `mcbtodo workspace init 我的工作`。在该账户下启动同一次构建的 `mcbtodo serve`，之后 `mcbtodo today`、`mcbtodo next` 和 `mcbtodo calendar` 就会共享同一份状态。
 
@@ -97,9 +97,9 @@ mcbtodo done "$draft" --ids | mcbtodo show --stdin
 
 ## English quick start
 
-Choose [core and desktop packages](distro/README.md#按平台安装) for Linux, macOS or Windows on x86_64 or ARM64. Verify each archive against its `.sha256` file. Desktop 0.9.0 and SDK 0.9.0 require workspace IPC 4. Any core implementing this contract can be upgraded independently. Compare `mcbtodo --build-info` and `mcbtodo-desktop --build-info`. Existing 0.7.x SQLite workspaces need no format conversion.
+Choose [core and desktop packages](distro/README.md#按平台安装) for Linux, macOS or Windows on x86_64 or ARM64. Use the SHA-256 listed in the release notes for MSI files or the corresponding `.sha256` file for archives. Desktop 0.9.0 and SDK 0.9.0 require workspace IPC 4. Any core implementing this contract can be upgraded independently. Compare `mcbtodo --build-info` and `mcbtodo-desktop --build-info`. Existing 0.7.x SQLite workspaces need no format conversion.
 
-On macOS, place `mcbtodo` next to `mcbtodo-desktop.app`. On Windows, put `mcbtodo.exe` beside `mcbtodo-desktop.exe` and keep the workspace on a local NTFS volume. Launch Desktop and select an empty directory for a new SQLite workspace. All windows for that workspace in one Desktop process share a private connection to the core. Other processes cannot join. Linux services, external agents and in-app upgrade or restore are unavailable on both systems. The Windows core also lacks backup and restore commands.
+On macOS, place `mcbtodo` next to `mcbtodo-desktop.app`. On Windows, the [Desktop MSI](https://github.com/MCB-SMART-BOY/mcbtodo-desktop/releases) includes a private core by default. Only the portable ZIP requires placing `mcbtodo.exe` beside `mcbtodo-desktop.exe` or setting `MCB_RUNTIME_DIR`. Keep Windows workspaces on a local NTFS volume. Launch Desktop and select an empty directory for a new SQLite workspace. All windows for that workspace in one Desktop process share a private connection to the core. Other processes cannot join. Linux services, external agents and in-app upgrade or restore are unavailable on both systems. The Windows core also lacks backup and restore commands.
 
 To install just the Linux core, run `cargo install --locked --version '=0.8.0' mcbtodo`. Run `mcbtodo tui` to review the proposed workspace location before creating it. Also see [Arch packages](distro/aur/README.md), the [Nix recipe](distro/nix/README.md) and the [client SDK](crates/client/README.md).
 

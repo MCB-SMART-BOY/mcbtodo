@@ -12,7 +12,7 @@ Linux 终端归档和 Nix 配方只安装一个核心程序 `mcbtodo`。独立�
 
 ### 选择安装包
 
-在[核心发行页](https://github.com/MCB-SMART-BOY/mcbtodo/releases)和[桌面发行页](https://github.com/MCB-SMART-BOY/mcbtodo-desktop/releases)选择同一平台、架构和契约的文件。两份包分别校验 SHA-256 和来源。
+在[核心发行页](https://github.com/MCB-SMART-BOY/mcbtodo/releases)和[桌面发行页](https://github.com/MCB-SMART-BOY/mcbtodo-desktop/releases)选择同一平台、架构和契约的文件。按发行说明中的 SHA-256 核对安装器，按同名的 `.sha256` 核对归档。使用 Windows 默认安装或 Android 预览时只需下载一个文件。
 
 | 需求 | 发行文件与使用方式 |
 | --- | --- |
@@ -48,9 +48,11 @@ Linux 终端归档和 Nix 配方只安装一个核心程序 `mcbtodo`。独立�
 | 多用户 Nix | 用 [Nix 配方](nix/README.md)从本次发行源码构建核心 |
 | 其他 Linux | 按 `uname -m` 选择 `x86_64` 或 `aarch64`，参见[独立目录试用](../docs/release-0.7.md#在独立目录试用) |
 | macOS | `mcbtodo-cli-macos-<架构>.tar.gz` 和 `mcbtodo-desktop-macos-<架构>.tar.gz` |
-| Windows | `mcbtodo-cli-windows-<架构>.zip` 和 `mcbtodo-desktop-windows-<架构>.zip` |
+| Windows | [Desktop MSI](https://github.com/MCB-SMART-BOY/mcbtodo-desktop/releases) 默认包含私有核心。[独立核心安装选项与 WinGet 本地清单](https://github.com/MCB-SMART-BOY/mcbtodo-desktop/tree/main/distro/windows) |
+| Android 预览 | [离线客户端](../apps/android/README.md) 的一个 APK 同时支持 ARM64 与 x86_64。仅限试用，卸载将删除应用数据 |
+| Windows 便携版 | `mcbtodo-cli-windows-<架构>.zip` 和 `mcbtodo-desktop-windows-<架构>.zip` |
 
-macOS 和 Windows 请按处理器选择 `aarch64` 或 `x86_64`，再按[启动与退出](../docs/release-0.8.0.md#启动与退出)放置两个程序。Windows 的 SQLite 工作区必须使用本地 NTFS 卷。
+macOS 和 Windows 便携版请按处理器选择 `aarch64` 或 `x86_64`，再按[启动与退出](../docs/release-0.8.0.md#启动与退出)放置两个程序。Windows 的 SQLite 工作区必须使用本地 NTFS 卷。
 
 只要工作区契约不变，核心与桌面都可单独升级。仅卸载桌面使用 `sudo apt remove mcbtodo-desktop` 或 `sudo dnf remove mcbtodo-desktop`，核对事务清单保留核心。桌面仍在使用时，包管理器会阻止破坏依赖的事务或要求一并移除桌面。若切换到新协议，请同时安装两份匹配的包。移除核心前退出服务。用户工作区始终由用户管理。
 

@@ -19,7 +19,8 @@ SDK 不再导出 `CORE_VERSION`。外部程序使用 `WORKSPACE_IPC`、`SDK_VERS
 ## 启动与退出
 
 - Linux 可仅安装核心。使用 `mcbtodo serve` 或 [systemd 用户服务](../deploy/systemd/README.md)。桌面可连接现有服务，也能在需要时启动本地核心。
-- macOS 把 `mcbtodo` 放在 `mcbtodo-desktop.app` 旁，Windows 把 `mcbtodo.exe` 放在 `mcbtodo-desktop.exe` 旁。也可将 `MCB_RUNTIME_DIR` 设为核心所在目录的绝对路径。同一进程内的窗口共享私有管道，最后一个窗口关闭时释放工作区。Windows SQLite 工作区要求本机 NTFS。
+- Windows 的 [Desktop MSI](https://github.com/MCB-SMART-BOY/mcbtodo-desktop/releases) 默认安装私有核心，直接从开始菜单启动。要单独更新核心时，在安装界面取消 Private core，按[独立核心说明](https://github.com/MCB-SMART-BOY/mcbtodo-desktop/tree/main/distro/windows)选择核心目录。
+- macOS 把 `mcbtodo` 放在 `mcbtodo-desktop.app` 旁，Windows 便携版把 `mcbtodo.exe` 放在 `mcbtodo-desktop.exe` 旁。也可将 `MCB_RUNTIME_DIR` 设为核心所在目录的绝对路径。同一进程内的窗口共享私有管道，最后一个窗口关闭时释放工作区。Windows SQLite 工作区要求本机 NTFS。
 - macOS 和 Windows 不提供 Linux 的常驻服务、Markdown 服务、外部 Agent 或桌面内旧库升级与恢复。Windows 核心无备份和恢复命令。完整平台说明见[安装指南](../distro/README.md)。
 
 ## 升级核心或 SDK
