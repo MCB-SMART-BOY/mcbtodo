@@ -1,24 +1,27 @@
 # Maintainer: MCB-SMART-BOY <2720838051@qq.com>
 pkgname=mcbtodo-bin
-pkgver=0.7.2
+pkgver=0.8.0
 pkgrel=1
 pkgdesc='Local-first task and workflow manager with command-line and terminal interfaces (prebuilt)'
 arch=('x86_64' 'aarch64')
 url='https://github.com/MCB-SMART-BOY/mcbtodo'
 license=('Apache-2.0')
 depends=('glibc' 'gcc-libs' 'systemd')
-provides=("mcbtodo=$pkgver")
+checkdepends=('jq')
+provides=("mcbtodo=$pkgver" 'mcbtodo-workspace-ipc-4')
 conflicts=('mcbtodo')
 options=('!strip' '!debug')
 _release="$url/releases/download/v$pkgver"
 source_x86_64=("mcbtodo-$pkgver-linux-x86_64.tar.gz::$_release/mcbtodo-linux-x86_64.tar.gz")
 source_aarch64=("mcbtodo-$pkgver-linux-aarch64.tar.gz::$_release/mcbtodo-linux-aarch64.tar.gz")
-sha256sums_x86_64=('20dd0c829c8937263b93a71894e1e2998daa14eac045a3c5e4126dd43e03d3d7')
-sha256sums_aarch64=('ae3fb29c5a2f135b5dd51f280475a213c2bf88728ce3c5dc73bb202a061ffee7')
+sha256sums_x86_64=('900be55f9fe7f16b88ab0acd046f21d06295e4ca178ad9e088be817dbc457218')
+sha256sums_aarch64=('a12568a2b50f72528ac1e32e803a4d93f6dfae04bc318943db166758d58b6a0c')
 
 check() {
   cd "$srcdir/usr/bin"
   [[ $(./mcbtodo --version) == "mcbtodo $pkgver" ]]
+  ./mcbtodo --build-info | jq -e --arg version "$pkgver" \
+    '. == {program:"mcbtodo",version:$version,workspace_ipc:4}' >/dev/null
   ./mcbtodo serve --help >/dev/null
 }
 
