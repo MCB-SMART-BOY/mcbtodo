@@ -66,12 +66,29 @@ jobs:
           done
           sha256sum "$apk" > app/build/outputs/apk/release/unsigned.sha256
       - name: Exercise a clean virtual phone
+        timeout-minutes: 10
         run: |
           adb start-server
-          "$ANDROID_HOME/emulator/emulator" -avd mcbtest -port 5554 -no-snapshot -no-window -noaudio -no-boot-anim -gpu swiftshader_indirect -accel on > "$RUNNER_TEMP/emulator.log" 2>&1 &
-          trap 'adb logcat -d -t 600 > "$RUNNER_TEMP/logcat.log" || true; adb emu kill || true' EXIT
-          timeout 180 adb wait-for-device
-          timeout 300 bash -c 'until adb shell getprop sys.boot_completed | grep -q "^1"; do sleep 3; done'
+          emulator="$ANDROID_HOME/emulator/emulator"
+          "$emulator" -accel-check
+          "$emulator" -avd mcbtest -port 5554 -no-snapshot -no-window -no-audio -no-boot-anim \
+            -gpu swiftshader -no-metrics -accel on -camera-back none -camera-front none \
+            > "$RUNNER_TEMP/emulator.log" 2>&1 &
+          pid=$!
+          stop_phone() {
+            timeout -k 3 12 adb logcat -d -t 600 > "$RUNNER_TEMP/logcat.log" || true
+            timeout -k 3 10 adb emu kill || true
+            kill "$pid" 2>/dev/null || true
+          }
+          trap stop_phone EXIT
+          deadline=$((SECONDS + 300))
+          until timeout -k 2 6 adb shell getprop sys.boot_completed | grep -q "^1"; do
+            if ! kill -0 "$pid" 2>/dev/null || (( SECONDS > deadline )); then
+              tail -100 "$RUNNER_TEMP/emulator.log"
+              exit 1
+            fi
+            sleep 3
+          done
           adb shell input keyevent 82
           for setting in window_animation_scale transition_animation_scale animator_duration_scale; do
             adb shell settings put global "$setting" 0
@@ -85,7 +102,7 @@ jobs:
           adb install "$RUNNER_TEMP/smoke.apk"
           adb install -t app/build/outputs/apk/androidTest/debug/app-debug-androidTest.apk
           id=io.github.mcbsmartboy.mcbtodo
-          adb shell am instrument -w "$id.test/androidx.test.runner.AndroidJUnitRunner" | tee "$RUNNER_TEMP/instrument.log"
+          timeout -k 5 150 adb shell am instrument -w "$id.test/androidx.test.runner.AndroidJUnitRunner" | tee "$RUNNER_TEMP/instrument.log"
           grep -Eq '^OK \([1-9][0-9]* tests?\)' "$RUNNER_TEMP/instrument.log"
           adb shell am force-stop "$id"
           adb shell am start -W "$id/.MainActivity"
