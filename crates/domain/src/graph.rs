@@ -148,7 +148,8 @@ impl TaskGraph {
             .map_err(graph_error)
     }
 
-    /// A stale plan leaves both the order and the business counts unchanged.
+    /// Report a dependent once if its final blocked bit differs from the
+    /// original. A stale plan changes nothing and calls no callbacks.
     #[must_use]
     pub fn apply_dependencies(
         &mut self,
@@ -158,6 +159,11 @@ impl TaskGraph {
         if self.dag.apply(plan).is_err() {
             return false;
         }
+        // With removals first, replacing an open prerequisite can cross zero
+        // twice. Keep the first crossing in edge order and compare only after
+        // both passes have installed their final counts.
+        let mut seen = BTreeSet::new();
+        let mut candidates = Vec::new();
         for (edges, add) in [(plan.removed(), false), (plan.added(), true)] {
             for &(prerequisite, unit) in edges {
                 if !self.statuses[&prerequisite].completed() {
@@ -168,10 +174,15 @@ impl TaskGraph {
                     } else {
                         state.unmet -= 1;
                     }
-                    if was != (state.unmet != 0) {
-                        flipped(unit);
+                    if was != (state.unmet != 0) && seen.insert(unit) {
+                        candidates.push((unit, was));
                     }
                 }
+            }
+        }
+        for (unit, was) in candidates {
+            if self.blocked(unit) != was {
+                flipped(unit);
             }
         }
         true
@@ -283,11 +294,15 @@ impl TaskGraph {
         })
     }
 
-    /// Evaluate only outgoing edges of the transitions. A successor that
-    /// also completes in this decision must never escape as intermediate work.
+    /// Evaluate only outgoing edges of actual transitions to completed.
+    /// Already completed inputs are no-ops. A successor that also completes
+    /// in this decision must never escape as intermediate work.
     pub fn batch_unlocks(&self, changed: &BTreeSet<Id>) -> BTreeSet<Id> {
         let mut removed = BTreeMap::<Id, usize>::new();
         for &from in changed {
+            if self.statuses.get(&from).is_none_or(State::completed) {
+                continue;
+            }
             for &to in self.dependents(from) {
                 if !changed.contains(&to) && self.statuses[&to].active() {
                     *removed.entry(to).or_default() += 1;
@@ -343,6 +358,55 @@ mod tests {
     fn same(actual: &TaskGraph, expected: &TaskGraph) {
         assert_eq!(actual.dag, expected.dag);
         assert_eq!(actual.statuses, expected.statuses);
+    }
+
+    #[test]
+    fn replacing_blockers_reports_only_net_flips_in_transition_order() {
+        let [a, b, ready, done, swapped, released] = [1, 2, 3, 4, 5, 6].map(Id::from_u128);
+        let mut units = [
+            unit(1, vec![]),
+            unit(2, vec![]),
+            unit(3, vec![done]),
+            unit(4, vec![]),
+            unit(5, vec![a]),
+            unit(6, vec![a, b]),
+        ];
+        let mut graph = TaskGraph::build(&units).unwrap();
+        units[2].depends_on = vec![a, b];
+        units[4].depends_on = vec![b];
+        units[5].depends_on = vec![done];
+        let plan = graph
+            .plan_dependencies(units.iter().map(|u| (u.id, u.depends_on.as_slice())))
+            .unwrap();
+        let mut flips = Vec::new();
+        assert!(graph.apply_dependencies(&plan, |id| flips.push(id)));
+        assert_eq!(flips, [released, ready]);
+        assert!(graph.blocked(swapped));
+        assert!(!graph.apply_dependencies(&plan, |_| panic!("stale plan")));
+        same(&graph, &TaskGraph::build(&units).unwrap());
+        assert_eq!(
+            graph.set_status(b, WorkUnitStatus::Completed).unwrap(),
+            [swapped]
+        );
+    }
+
+    #[test]
+    fn batch_unlocks_ignores_completed_inputs_without_hiding_real_unlocks() {
+        let [first, other, done, last] = [1, 2, 4, 6].map(Id::from_u128);
+        let units = [
+            unit(1, vec![]),
+            unit(2, vec![]),
+            unit(3, vec![done, other]),
+            unit(4, vec![]),
+            unit(5, vec![first]),
+            unit(6, vec![first, Id::from_u128(5), done]),
+        ];
+        let graph = TaskGraph::build(&units).unwrap();
+        // The completed input neither satisfies the missing "other" nor
+        // counts twice towards the final successor of the selected chain.
+        let selected = [first, Id::from_u128(5), done].into();
+        assert_eq!(graph.batch_unlocks(&selected), [last].into());
+        assert!(graph.batch_unlocks(&[done].into()).is_empty());
     }
 
     #[test]

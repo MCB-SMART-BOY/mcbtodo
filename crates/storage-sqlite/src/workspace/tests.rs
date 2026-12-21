@@ -69,7 +69,7 @@ impl Fixture {
     }
 }
 
-fn seeded() -> Result<Fixture> {
+fn empty_control() -> Result<Fixture> {
     // macOS often points TMPDIR through /var -> /private/var. As in
     // Workspace::create, provide a physical path to SQLITE_OPEN_NOFOLLOW.
     let sandbox = tempfile::tempdir()?;
@@ -81,10 +81,83 @@ fn seeded() -> Result<Fixture> {
     }
     #[cfg(windows)]
     mcbtodo_platform::private_file::create_private_dir(&control)?;
-    let tmp = Fixture {
+    Ok(Fixture {
         _sandbox: sandbox,
         control,
-    };
+    })
+}
+
+#[cfg(unix)]
+#[test]
+fn rejected_sqlite_open_leaves_no_workspace_shell() -> Result<()> {
+    let dir = empty_control()?;
+    let control = dir.path();
+    let parent = control.parent().unwrap();
+    let alias = parent.join("alias");
+    std::os::unix::fs::symlink(parent, &alias)?;
+    let owner = OwnerLock::acquire(control)?;
+    let root = Facts::root(Id::new_v4(), "Workspace")?;
+    let indirect = alias.join(control.file_name().unwrap());
+    owner.check(&indirect)?;
+    assert!(Store::create(&indirect, &owner, root.clone()).is_err());
+    assert!(!control.join("workspace.sqlite3").try_exists()?);
+    Store::create(control, &owner, root)?;
+    drop(owner);
+    open(control)?;
+    Ok(())
+}
+
+#[test]
+fn workspace_creation_does_not_pair_a_new_database_with_orphaned_files() -> Result<()> {
+    for name in [
+        "workspace.sqlite3-wal",
+        "workspace.sqlite3-shm",
+        "workspace.sqlite3-journal",
+        "confirmed",
+    ] {
+        let dir = empty_control()?;
+        let control = dir.path();
+        let owner = OwnerLock::acquire(control)?;
+        let file = control.join(name);
+        fs::write(&file, b"recovery material")?;
+        let root = Facts::root(Id::new_v4(), "Workspace")?;
+        assert!(Store::create(control, &owner, root).is_err());
+        assert_eq!(fs::read(&file)?, b"recovery material");
+        assert!(!control.join("workspace.sqlite3").try_exists()?, "{name}");
+    }
+    Ok(())
+}
+
+#[test]
+fn failed_initialization_does_not_publish_a_workspace_or_overwrite_an_existing_one() -> Result<()> {
+    let dir = empty_control()?;
+    let control = dir.path();
+    let owner = OwnerLock::acquire(control)?;
+    let root = Facts::root(Id::new_v4(), "Workspace")?;
+    let mut invalid = root.clone();
+    invalid.home = Some(Id::new_v4()); // deferred foreign key fails on COMMIT
+    assert!(Store::create(control, &owner, invalid).is_err());
+    for name in [
+        "workspace.sqlite3",
+        "workspace.sqlite3-wal",
+        "workspace.sqlite3-shm",
+        "confirmed",
+    ] {
+        assert!(!control.join(name).try_exists()?, "{name}");
+    }
+    Store::create(control, &owner, root.clone())?;
+    let data = fs::read(control.join("workspace.sqlite3"))?;
+    let confirmed = fs::read(control.join("confirmed"))?;
+    assert!(Store::create(control, &owner, root).is_err());
+    assert_eq!(fs::read(control.join("workspace.sqlite3"))?, data);
+    assert_eq!(fs::read(control.join("confirmed"))?, confirmed);
+    drop(owner);
+    open(control)?;
+    Ok(())
+}
+
+fn seeded() -> Result<Fixture> {
+    let tmp = empty_control()?;
     let home = Id::new_v4();
     Store::create(
         tmp.path(),

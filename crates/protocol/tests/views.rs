@@ -598,3 +598,36 @@ fn calendar_replacements_are_atomic_and_require_the_matching_slot_and_base() {
         &prior.shared_outline()
     ));
 }
+
+#[test]
+fn view_page_uses_the_actual_envelope_with_or_without_a_base() {
+    for base in [None, Some(FIRST)] {
+        let mut bytes = vec![];
+        wire::write(
+            &mut bytes,
+            &reply(base, NEXT, vec![calendar(String::new())]),
+        )
+        .unwrap();
+        let available = wire::MAX_FRAME_BYTES as usize + 4 - bytes.len();
+        let rows = vec![calendar("a".repeat(available))];
+        bytes.clear();
+        wire::write_views(&mut bytes, base, NEXT, rows.clone()).unwrap();
+        assert_eq!(bytes.len(), wire::MAX_FRAME_BYTES as usize + 4);
+        assert_eq!(
+            wire::read_views(&mut bytes.as_slice()).unwrap(),
+            reply(base, NEXT, rows)
+        );
+        bytes.clear();
+        wire::write_views(
+            &mut bytes,
+            base,
+            NEXT,
+            vec![calendar("a".repeat(available + 1))],
+        )
+        .unwrap();
+        assert!(matches!(
+            wire::read_views(&mut bytes.as_slice()),
+            Ok(Response::Error { .. })
+        ));
+    }
+}

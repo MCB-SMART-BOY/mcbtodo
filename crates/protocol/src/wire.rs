@@ -22,8 +22,8 @@ use crate::{DailyPage, ErrorCode, Response, ViewRow};
 /// Bump for incompatible changes to either interface, independently of package releases.
 pub const PROTOCOL_VERSION: u16 = 5;
 pub const MAX_FRAME_BYTES: u32 = 64 * 1024;
-// Multi-view frames carry two UUIDs in addition to the usual envelope.
-const VIEW_ROW_BUDGET: usize = MAX_FRAME_BYTES as usize - 192;
+/// Encoded Markdown reply limit. SQLite exchanges have their own bounded contract.
+pub const MAX_REPLY_BYTES: usize = 64 * 1024 * 1024;
 
 #[derive(Debug, Error)]
 pub enum ProtocolError {
@@ -73,22 +73,7 @@ pub fn read<T: DeserializeOwned>(reader: &mut impl Read) -> Result<T, ProtocolEr
 }
 
 pub fn write<T: Serialize>(writer: &mut impl Write, body: &T) -> Result<(), ProtocolError> {
-    let data = serde_json::to_vec(&Envelope {
-        protocol_version: PROTOCOL_VERSION,
-        body,
-    })?;
-    write_frame(writer, &data)
-}
-
-fn write_frame(writer: &mut impl Write, data: &[u8]) -> Result<(), ProtocolError> {
-    let size = data.len() as u64;
-    if size == 0 || size > u64::from(MAX_FRAME_BYTES) {
-        return Err(ProtocolError::FrameSize(size));
-    }
-    writer.write_all(&(size as u32).to_be_bytes())?;
-    writer.write_all(data)?;
-    writer.flush()?;
-    Ok(())
+    write_parts(writer, body, MAX_FRAME_BYTES as usize)
 }
 
 // High bit means another piece of this exact JSON envelope follows.
@@ -97,14 +82,23 @@ fn write_frame(writer: &mut impl Write, data: &[u8]) -> Result<(), ProtocolError
 const MORE: u32 = 1 << 31;
 
 pub fn write_reply(writer: &mut impl Write, body: Response) -> Result<(), ProtocolError> {
-    write_parts(writer, &body, usize::MAX)
+    write_parts(writer, &body, MAX_REPLY_BYTES)
 }
 
 // Reject a large snapshot during encoding. No partial envelope may reach
 // the socket before deciding whether the response fits.
-struct Buffer {
-    bytes: Vec<u8>,
+pub(crate) struct Buffer {
+    pub(crate) bytes: Vec<u8>,
     limit: usize,
+}
+
+impl Buffer {
+    pub(crate) fn new(limit: usize) -> Self {
+        Self {
+            bytes: Vec::with_capacity(128.min(limit)),
+            limit,
+        }
+    }
 }
 
 impl Write for Buffer {
@@ -126,10 +120,12 @@ pub(crate) fn write_parts(
     body: &impl Serialize,
     limit: usize,
 ) -> Result<(), ProtocolError> {
-    let mut out = Buffer {
-        bytes: Vec::with_capacity(128),
-        limit,
-    };
+    let data = encode(body, limit)?;
+    send_parts(writer, &data)
+}
+
+fn encode(body: &impl Serialize, limit: usize) -> Result<Vec<u8>, ProtocolError> {
+    let mut out = Buffer::new(limit);
     let envelope = Envelope {
         protocol_version: PROTOCOL_VERSION,
         body,
@@ -140,7 +136,11 @@ pub(crate) fn write_parts(
         }
         other => other?,
     }
-    let mut pieces = out.bytes.chunks(MAX_FRAME_BYTES as usize).peekable();
+    Ok(out.bytes)
+}
+
+fn send_parts(writer: &mut impl Write, data: &[u8]) -> Result<(), ProtocolError> {
+    let mut pieces = data.chunks(MAX_FRAME_BYTES as usize).peekable();
     while let Some(piece) = pieces.next() {
         let header = piece.len() as u32 | if pieces.peek().is_some() { MORE } else { 0 };
         writer.write_all(&header.to_be_bytes())?;
@@ -153,7 +153,7 @@ pub(crate) fn write_parts(
 /// Decode only complete envelopes. A short read, invalid continuation or
 /// wrong version invalidates the entire response.
 pub fn read_reply(reader: &mut impl Read) -> Result<Response, ProtocolError> {
-    read_parts(reader, usize::MAX)
+    read_parts(reader, MAX_REPLY_BYTES)
 }
 
 pub(crate) fn read_parts<T: DeserializeOwned>(
@@ -170,8 +170,10 @@ pub(crate) fn read_parts<T: DeserializeOwned>(
             return Err(ProtocolError::FrameSize(size.into()));
         }
         let start = data.len();
-        if size as usize > limit - start {
-            return Err(ProtocolError::FrameSize(start as u64 + u64::from(size)));
+        // A continuation promises at least one more payload byte.
+        let needed = size as usize + usize::from(word & MORE != 0);
+        if needed > limit - start {
+            return Err(ProtocolError::FrameSize(start as u64 + needed as u64));
         }
         data.resize(start + size as usize, 0);
         reader.read_exact(&mut data[start..])?;
@@ -238,37 +240,39 @@ pub fn write_views(
         rows,
         more,
     };
-    // An adjacency list may exceed a frame even when every title is small.
-    // Keep ordinary rows together and fragment only exceptional graph rows.
-    let mut pending = Vec::new();
-    let mut size = 0;
-    let count = rows.len();
-    for (i, row) in rows.into_iter().enumerate() {
-        let encoded = serde_json::to_string(&row)?;
-        let len = encoded.len() + 1;
-        if size + len > VIEW_ROW_BUDGET && !pending.is_empty() {
-            write(writer, &frame(std::mem::take(&mut pending), true))?;
-            size = 0;
-        }
-        if len > VIEW_ROW_BUDGET {
-            if !matches!(row, ViewRow::Graph { .. } | ViewRow::GraphInsert { .. }) {
-                return oversized(writer);
-            }
-            let more = i + 1 < count;
-            write_reply(writer, frame(vec![row], more))?;
-            if !more {
-                return Ok(());
-            }
-        } else {
-            pending.push(row);
-            size += len;
-        }
-    }
-    write(writer, &frame(pending, false))
+    write_pages(
+        writer,
+        rows,
+        frame,
+        |row| matches!(row, ViewRow::Graph { .. } | ViewRow::GraphInsert { .. }),
+        MAX_REPLY_BYTES,
+    )
 }
 
 /// Assemble one reply. An error frame supersedes all preceding pages.
 pub fn read_views(reader: &mut impl Read) -> Result<Response, ProtocolError> {
+    read_pages(reader, MAX_REPLY_BYTES, assemble_views)
+}
+
+// Count headers as well as payloads across the entire exchange. Distinguish
+// an exhausted byte allowance from a peer that disconnected mid-transfer.
+pub(crate) fn read_pages<'a, T, R: Read>(
+    reader: &'a mut R,
+    limit: usize,
+    parse: impl FnOnce(&mut io::Take<&'a mut R>) -> Result<T, ProtocolError>,
+) -> Result<T, ProtocolError> {
+    let mut input = reader.take(limit as u64);
+    match parse(&mut input) {
+        Err(ProtocolError::Io(e))
+            if e.kind() == io::ErrorKind::UnexpectedEof && input.limit() == 0 =>
+        {
+            Err(ProtocolError::FrameSize((limit as u64).saturating_add(1)))
+        }
+        other => other,
+    }
+}
+
+fn assemble_views(reader: &mut impl Read) -> Result<Response, ProtocolError> {
     let mut expected = None;
     let mut rows = Vec::new();
     loop {
@@ -337,27 +341,132 @@ fn write_rows<T: Serialize>(
     items: Vec<T>,
     make_response: impl Fn(Vec<T>, bool) -> Response,
 ) -> Result<(), ProtocolError> {
-    // The empty envelope gives the exact fixed overhead. Each row reserves an
-    // extra byte for its possible array separator.
-    let overhead = serde_json::to_vec(&Envelope {
-        protocol_version: PROTOCOL_VERSION,
-        body: make_response(Vec::new(), false),
-    })?
-    .len();
-    let row_budget = MAX_FRAME_BYTES as usize - overhead;
+    write_pages(writer, items, make_response, |_| false, MAX_REPLY_BYTES)
+}
+
+fn write_pages<T: Serialize>(
+    writer: &mut impl Write,
+    items: Vec<T>,
+    frame: impl Fn(Vec<T>, bool) -> Response,
+    can_fragment: impl Fn(&T) -> bool,
+    mut remaining: usize,
+) -> Result<(), ProtocolError> {
+    let max = MAX_FRAME_BYTES as usize;
+    // The final page (more=false) has the longer envelope. Measure the
+    // actual variant including its optional base, version or item ID.
+    let budget = max - encode(&frame(Vec::new(), false), max)?.len();
+    let mut send = |rows, more, fragmented| -> Result<(), ProtocolError> {
+        let limit = if fragmented {
+            remaining
+        } else {
+            remaining.min(max)
+        };
+        let data = encode(&frame(rows, more), limit)?;
+        let size = data.len() + data.len().div_ceil(max) * size_of::<u32>();
+        remaining = remaining
+            .checked_sub(size)
+            .ok_or(ProtocolError::FrameSize(size as u64))?;
+        send_parts(writer, &data)
+    };
+    let mut pending = Vec::new();
     let mut bytes = 0;
-    let mut frame = Vec::new();
-    for item in items {
-        let size = serde_json::to_vec(&item)?.len() + 1;
-        if size > row_budget {
-            return oversized(writer);
-        }
-        if bytes + size > row_budget {
-            write(writer, &make_response(std::mem::take(&mut frame), true))?;
+    let count = items.len();
+    for (i, item) in items.into_iter().enumerate() {
+        // Only measure up to a single frame, even for large adjacency lists.
+        let mut row = Buffer::new(budget);
+        let len = match serde_json::to_writer(&mut row, &item) {
+            Ok(()) => row.bytes.len(),
+            Err(e) if e.io_error_kind() == Some(io::ErrorKind::FileTooLarge) => budget + 1,
+            Err(e) => return Err(e.into()),
+        };
+        if !pending.is_empty() && bytes + 1 + len > budget {
+            send(std::mem::take(&mut pending), true, false)?;
             bytes = 0;
         }
-        frame.push(item);
-        bytes += size;
+        if len > budget {
+            if !can_fragment(&item) {
+                return oversized(writer);
+            }
+            let more = i + 1 < count;
+            send(vec![item], more, true)?;
+            if !more {
+                return Ok(());
+            }
+        } else {
+            bytes += usize::from(!pending.is_empty()) + len;
+            pending.push(item);
+        }
     }
-    write(writer, &make_response(frame, false))
+    send(pending, false, false)
+}
+
+#[cfg(test)]
+mod reply_limits {
+    use super::*;
+
+    #[test]
+    fn budget_cannot_end_on_a_continuation() {
+        let mut input = (MAX_FRAME_BYTES | MORE).to_be_bytes().to_vec();
+        input.extend(vec![b' '; MAX_FRAME_BYTES as usize]);
+        let mut src = input.as_slice();
+        assert!(matches!(
+            read_parts::<Response>(&mut src, MAX_FRAME_BYTES as usize),
+            Err(ProtocolError::FrameSize(_))
+        ));
+        assert_eq!(src.len(), MAX_FRAME_BYTES as usize);
+    }
+
+    #[test]
+    fn ordinary_writes_stop_during_encoding_before_touching_the_stream() {
+        let mut bytes = Vec::new();
+        let body = "x".repeat(MAX_FRAME_BYTES as usize * 2);
+        assert!(
+            matches!(write(&mut bytes, &body), Err(ProtocolError::FrameSize(n)) if n == u64::from(MAX_FRAME_BYTES)+1)
+        );
+        assert!(bytes.is_empty());
+    }
+
+    #[test]
+    fn a_single_budget_covers_the_entire_view_including_each_header() -> Result<(), ProtocolError> {
+        let frame = |rows, more| Response::Views {
+            base: Some(Uuid::nil()),
+            version: Uuid::max(),
+            rows,
+            more,
+        };
+        let mut bytes = vec![];
+        for more in [true, false] {
+            write(&mut bytes, &frame(vec![ViewRow::CalendarClear], more))?;
+        }
+        let total = bytes.len();
+        assert_eq!(
+            read_pages(&mut bytes.as_slice(), total, assemble_views)?,
+            frame(vec![ViewRow::CalendarClear; 2], false)
+        );
+        assert!(matches!(
+            read_pages(&mut bytes.as_slice(), total - 1, assemble_views),
+            Err(ProtocolError::FrameSize(_))
+        ));
+        assert!(matches!(
+            read_pages(&mut &bytes[..total - 1], total, assemble_views),
+            Err(ProtocolError::Io(_))
+        ));
+        let mut out = vec![];
+        let first = frame(vec![ViewRow::CalendarClear], false);
+        write(&mut out, &first)?;
+        let len = out.len();
+        out.clear();
+        assert!(matches!(
+            write_pages(
+                &mut out,
+                vec![ViewRow::CalendarClear],
+                frame,
+                |_| false,
+                len - 1
+            ),
+            Err(ProtocolError::FrameSize(_))
+        ));
+        assert!(out.is_empty());
+        Ok(())
+    }
 }

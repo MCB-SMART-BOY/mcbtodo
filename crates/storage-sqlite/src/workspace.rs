@@ -165,8 +165,7 @@ fn files(path: &Path) -> Result<([(u64, u64); 3], u64)> {
     ))
 }
 
-fn connect(control: &Path, create: bool) -> Result<(Connection, PathBuf, (u64, u64))> {
-    let path = control.join("workspace.sqlite3");
+fn check_sidecars(path: &Path, create: bool) -> Result<()> {
     for suffix in ["-wal", "-shm", "-journal"] {
         let side = path.with_extension(format!("sqlite3{suffix}"));
         match fs::symlink_metadata(&side) {
@@ -179,9 +178,12 @@ fn connect(control: &Path, create: bool) -> Result<(Connection, PathBuf, (u64, u
             }
         }
     }
-    if create {
-        private_options().write(true).create_new(true).open(&path)?;
-    }
+    Ok(())
+}
+
+fn connect(control: &Path, create: bool) -> Result<(Connection, PathBuf, (u64, u64))> {
+    let path = control.join("workspace.sqlite3");
+    check_sidecars(&path, create)?;
     let inode = identity(&path)?;
     let db = Connection::open_with_flags(
         &path,
@@ -212,17 +214,27 @@ fn version(db: &Connection) -> Result<i64> {
 impl Store {
     /// Create only inside an unpublished, locked staging directory.
     pub fn create(control: &Path, owner: &OwnerLock, root: Scope) -> Result<()> {
-        owner.check(control)?;
-        let (mut db, _, _) = connect(control, true)?;
-        let tx = db.transaction_with_behavior(TransactionBehavior::Immediate)?;
-        history::initialize(&tx, root)?;
-        tx.commit()?;
-        let busy: i64 = db.query_row("PRAGMA wal_checkpoint(FULL)", [], |r| r.get(0))?;
-        ensure!(busy == 0, "initial checkpoint busy");
-        let seal: String = db.query_row("SELECT seal FROM vault", [], |r| r.get(0))?;
-        Confirmation::install(control, owner, 1, &seal)?;
-        db.set_db_config(DbConfig::SQLITE_DBCONFIG_NO_CKPT_ON_CLOSE, false)?;
-        Ok(())
+        let check_destination = || {
+            owner.check(control)?;
+            check_sidecars(&control.join("workspace.sqlite3"), true)?;
+            crate::new_database::require_absent(&control.join("confirmed"))
+        };
+        check_destination()?;
+        let seal = crate::new_database::create(control, "workspace.sqlite3", |stage| {
+            let (mut db, staged, _) = connect(stage, true)?;
+            let tx = db.transaction_with_behavior(TransactionBehavior::Immediate)?;
+            history::initialize(&tx, root)?;
+            tx.commit()?;
+            let busy: i64 = db.query_row("PRAGMA wal_checkpoint(FULL)", [], |r| r.get(0))?;
+            ensure!(busy == 0, "initial checkpoint busy");
+            let seal: String = db.query_row("SELECT seal FROM vault", [], |r| r.get(0))?;
+            db.set_db_config(DbConfig::SQLITE_DBCONFIG_NO_CKPT_ON_CLOSE, false)?;
+            db.close().map_err(|(_, error)| error)?;
+            check_sidecars(&staged, true)?;
+            check_destination()?;
+            Ok(seal)
+        })?;
+        Confirmation::install(control, owner, 1, &seal)
     }
 
     /// Consume exclusive ownership so no connection outlives its lock.

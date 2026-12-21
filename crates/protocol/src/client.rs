@@ -40,6 +40,8 @@ pub fn request(socket_path: impl AsRef<Path>, command: Request) -> Result<Respon
 }
 
 /// Sends one request to `socket_path`, aborting I/O when `cancelled` becomes true.
+/// This socket transport is Linux-only. On other platforms it returns
+/// [`std::io::ErrorKind::Unsupported`]. SQLite workspaces use [`crate::workspace`].
 pub fn request_cancellable(
     socket_path: impl AsRef<Path>,
     command: Request,
@@ -66,85 +68,175 @@ pub fn request_cancellable(
 }
 
 #[cfg(target_os = "linux")]
+const REQUEST_TIMEOUT: Duration = Duration::from_secs(3);
+#[cfg(target_os = "linux")]
+const BATCH_TIMEOUT: Duration = Duration::from_secs(60);
+
+/// Receipt writes must report a lost reply as an unknown outcome. Other
+/// requests use the framing selected by the daemon for their response.
+#[cfg(target_os = "linux")]
+#[derive(Debug, PartialEq, Eq)]
+enum Exchange {
+    Receipt,
+    Reply,
+    Views,
+    Frames(Frames),
+}
+
+#[cfg(target_os = "linux")]
+#[derive(Debug, PartialEq, Eq)]
+enum Frames {
+    Single,
+    Calendar,
+    Outline,
+    History(uuid::Uuid),
+    Inbox,
+    WorkUnitGraph,
+}
+
+#[cfg(target_os = "linux")]
+fn route(command: &Request) -> (Duration, Exchange) {
+    use crate::Edit;
+    use mcbtodo_domain::planning::PlanRequest;
+
+    // Keep request deadlines and framing together. Adding an operation
+    // requires an explicit choice here, including inside Planning and Edit.
+    let frames = match command {
+        Request::Planning { action } => {
+            let exchange = match action {
+                PlanRequest::Show { .. } | PlanRequest::List | PlanRequest::Workbench { .. } => {
+                    Exchange::Reply
+                }
+                PlanRequest::Draft { .. }
+                | PlanRequest::Revise { .. }
+                | PlanRequest::Apply { .. }
+                | PlanRequest::Undo { .. } => Exchange::Receipt,
+            };
+            return (BATCH_TIMEOUT, exchange);
+        }
+        Request::Edit { edit } => {
+            let exchange = match edit {
+                Edit::Schedule { preview: true, .. } | Edit::PreviewUndo { .. } => Exchange::Reply,
+                Edit::Schedule { preview: false, .. }
+                | Edit::Create { .. }
+                | Edit::Add { .. }
+                | Edit::Capture { .. }
+                | Edit::File { .. }
+                | Edit::Rename { .. }
+                | Edit::Unschedule { .. }
+                | Edit::Reopen { .. }
+                | Edit::Undo { .. }
+                | Edit::Dependency { .. }
+                | Edit::Due { .. } => Exchange::Receipt,
+            };
+            return (REQUEST_TIMEOUT, exchange);
+        }
+        Request::DoneBatch { .. } => return (BATCH_TIMEOUT, Exchange::Receipt),
+        Request::Done { .. } => return (REQUEST_TIMEOUT, Exchange::Receipt),
+        Request::Daily { .. } | Request::WorkItemEvidence { .. } => {
+            return (REQUEST_TIMEOUT, Exchange::Reply);
+        }
+        Request::Views { .. } => return (REQUEST_TIMEOUT, Exchange::Views),
+        Request::CalendarStream { .. } => Frames::Calendar,
+        Request::Outline { .. } => Frames::Outline,
+        Request::WorkItemHistory { item_id } => Frames::History(*item_id),
+        Request::Inbox => Frames::Inbox,
+        Request::WorkUnitGraph { .. } => Frames::WorkUnitGraph,
+        Request::Status
+        | Request::VaultWatch
+        | Request::Start { .. }
+        | Request::Pause
+        | Request::Stop
+        | Request::FocusReport { .. }
+        | Request::Calendar { .. }
+        | Request::QueryWorkItems { .. }
+        | Request::DocumentSource { .. }
+        | Request::DeadlineContext { .. }
+        | Request::SetDeadline { .. }
+        | Request::PreviewWorkUnitDependencyChange { .. }
+        | Request::SetWorkUnitDependencies { .. }
+        | Request::TriageInbox { .. }
+        | Request::ListNotifications { .. }
+        | Request::ListReminderNotifications { .. }
+        | Request::CaptureTask { .. }
+        | Request::CreateWorkItem { .. }
+        | Request::CreateScopedWorkItem { .. }
+        | Request::SetWorkItemStatus { .. }
+        | Request::EditWorkItemPlanning { .. }
+        | Request::PatchWorkItem { .. }
+        | Request::EditWorkItemDependency { .. }
+        | Request::PreviewWorkItemBatch { .. }
+        | Request::CommitWorkItemBatch { .. }
+        | Request::CreateAllDayEvent { .. }
+        | Request::CreatePlannedProject { .. }
+        | Request::CreateReminder { .. }
+        | Request::CreateTimeBlock { .. }
+        | Request::Workflow(_) => Frames::Single,
+    };
+    (REQUEST_TIMEOUT, Exchange::Frames(frames))
+}
+
+#[cfg(target_os = "linux")]
 fn request_with(
     transport: &dyn LocalTransport,
     socket_path: &Path,
     command: Request,
     cancelled: &dyn Cancellation,
 ) -> Result<Response, ProtocolError> {
-    let timeout = if matches!(
-        command,
-        Request::DoneBatch { .. } | Request::Planning { .. }
-    ) {
-        60
-    } else {
-        3
-    };
-    let deadline = Instant::now() + Duration::from_secs(timeout);
+    let (timeout, exchange) = route(&command);
+    let deadline = Instant::now() + timeout;
     let mut stream = connect(transport, socket_path, deadline, cancelled)?;
-    if let Request::Planning { action } = &command {
-        use mcbtodo_domain::planning::PlanRequest;
-        if matches!(
-            action,
-            PlanRequest::Show { .. } | PlanRequest::List | PlanRequest::Workbench { .. }
-        ) {
+    match exchange {
+        Exchange::Receipt => crate::wire::request_write(&mut stream, &command),
+        Exchange::Reply => {
             crate::wire::write(&mut stream, &command)?;
-            return crate::wire::read_reply(&mut stream);
+            crate::wire::read_reply(&mut stream)
         }
-        return crate::wire::request_write(&mut stream, &command);
-    }
-    if matches!(
-        command,
-        Request::Edit {
-            edit: crate::Edit::Schedule { preview: true, .. } | crate::Edit::PreviewUndo { .. }
+        Exchange::Views => {
+            crate::wire::write(&mut stream, &command)?;
+            crate::wire::read_views(&mut stream)
         }
-    ) {
-        crate::wire::write(&mut stream, &command)?;
-        return crate::wire::read_reply(&mut stream);
-    }
-    if matches!(
-        command,
-        Request::Edit { .. } | Request::Done { .. } | Request::DoneBatch { .. }
-    ) {
-        return crate::wire::request_write(&mut stream, &command);
-    }
-    crate::wire::write(&mut stream, &command)?;
-    if matches!(
-        command,
-        Request::Daily { .. } | Request::WorkItemEvidence { .. }
-    ) {
-        return crate::wire::read_reply(&mut stream);
-    }
-    if matches!(command, Request::Views { .. }) {
-        return crate::wire::read_views(&mut stream);
-    }
-    let response = crate::wire::read(&mut stream)?;
-    match command {
-        Request::CalendarStream { .. } => read_calendar(response, &mut stream),
-        Request::Outline { .. } => read_outline(response, &mut stream),
-        Request::WorkItemHistory { item_id } => {
-            read_work_item_history(response, &mut stream, item_id)
+        Exchange::Frames(frames) => {
+            crate::wire::write(&mut stream, &command)?;
+            read_frames(frames, &mut stream, crate::wire::MAX_REPLY_BYTES)
         }
-        Request::Inbox => read_rows(
-            response,
-            &mut stream,
-            |response| match response {
-                Response::Inbox { items, more } => Some((std::mem::take(items), *more)),
-                _ => None,
-            },
-            |items| Response::Inbox { items, more: false },
-        ),
-        Request::WorkUnitGraph { .. } => read_rows(
-            response,
-            &mut stream,
-            |response| match response {
-                Response::WorkUnitGraph { items, more } => Some((std::mem::take(items), *more)),
-                _ => None,
-            },
-            |items| Response::WorkUnitGraph { items, more: false },
-        ),
-        _ => Ok(response),
     }
+}
+
+#[cfg(target_os = "linux")]
+fn read_frames(
+    frames: Frames,
+    stream: &mut impl Read,
+    limit: usize,
+) -> Result<Response, ProtocolError> {
+    // Every page, including the first four-byte header, spends the same budget.
+    crate::wire::read_pages(stream, limit, |stream| {
+        let response = crate::wire::read(stream)?;
+        match frames {
+            Frames::Single => Ok(response),
+            Frames::Calendar => read_calendar(response, stream),
+            Frames::Outline => read_outline(response, stream),
+            Frames::History(item_id) => read_work_item_history(response, stream, item_id),
+            Frames::Inbox => read_rows(
+                response,
+                stream,
+                |response| match response {
+                    Response::Inbox { items, more } => Some((std::mem::take(items), *more)),
+                    _ => None,
+                },
+                |items| Response::Inbox { items, more: false },
+            ),
+            Frames::WorkUnitGraph => read_rows(
+                response,
+                stream,
+                |response| match response {
+                    Response::WorkUnitGraph { items, more } => Some((std::mem::take(items), *more)),
+                    _ => None,
+                },
+                |items| Response::WorkUnitGraph { items, more: false },
+            ),
+        }
+    })
 }
 
 #[cfg(target_os = "linux")]
@@ -229,6 +321,9 @@ fn read_rows<T>(
         }
         let (rows, more) = page(&mut response)
             .ok_or_else(|| Error::new(ErrorKind::InvalidData, "unexpected result page"))?;
+        if more && rows.is_empty() {
+            return Err(Error::new(ErrorKind::InvalidData, "empty continuation page").into());
+        }
         items.extend(rows);
         if !more {
             return Ok(complete(items));
@@ -244,6 +339,199 @@ mod tests {
     use mcbtodo_ports::{Cancellation, transport::LocalConnection};
 
     use super::*;
+
+    #[test]
+    fn routes_distinguish_previews_receipts_and_extended_deadlines() {
+        use crate::Edit;
+        use mcbtodo_domain::planning::PlanRequest;
+        let short = Duration::from_secs(3);
+        let long = Duration::from_secs(60);
+        let id = uuid::Uuid::nil();
+        let date = chrono::NaiveDate::from_ymd_opt(2026, 12, 21).unwrap();
+        for action in [
+            PlanRequest::Show { id },
+            PlanRequest::List,
+            PlanRequest::Workbench { date },
+        ] {
+            assert_eq!(
+                route(&Request::Planning { action }),
+                (long, Exchange::Reply)
+            );
+        }
+        for action in [
+            PlanRequest::Draft {
+                source: "test".into(),
+                edits: vec![],
+            },
+            PlanRequest::Revise {
+                id,
+                proof: "a".into(),
+                rows: vec![],
+            },
+            PlanRequest::Apply {
+                id,
+                proof: "b".into(),
+            },
+            PlanRequest::Undo {
+                id,
+                proof: "c".into(),
+            },
+        ] {
+            assert_eq!(
+                route(&Request::Planning { action }),
+                (long, Exchange::Receipt)
+            );
+        }
+        let schedule = |preview| Request::Edit {
+            edit: Edit::Schedule {
+                target: "task".into(),
+                revision: None,
+                start: "09:00".into(),
+                end: "10:00".into(),
+                replace: None,
+                preview,
+            },
+        };
+        let undo = Request::Edit {
+            edit: Edit::PreviewUndo {
+                target: "task".into(),
+                revision: None,
+            },
+        };
+        assert_eq!(route(&schedule(true)), (short, Exchange::Reply));
+        assert_eq!(route(&undo), (short, Exchange::Reply));
+        assert_eq!(route(&schedule(false)), (short, Exchange::Receipt));
+        let done = Request::Done {
+            target: "task".into(),
+            revision: None,
+        };
+        let batch = Request::DoneBatch {
+            targets: vec!["task".into()],
+        };
+        assert_eq!(route(&done), (short, Exchange::Receipt));
+        assert_eq!(route(&batch), (long, Exchange::Receipt));
+    }
+
+    #[test]
+    fn stream_routes_keep_the_wire_format_and_history_identity() {
+        let id = uuid::Uuid::from_u128(3);
+        let start = chrono::NaiveDate::from_ymd_opt(2026, 12, 21).unwrap();
+        let tz = || "Asia/Shanghai".to_owned();
+        for (request, frames) in [
+            (
+                Request::Calendar {
+                    start,
+                    through: start,
+                    timezone: tz(),
+                },
+                Frames::Single,
+            ),
+            (
+                Request::CalendarStream {
+                    start,
+                    through: start,
+                    timezone: tz(),
+                },
+                Frames::Calendar,
+            ),
+            (Request::Outline { timezone: tz() }, Frames::Outline),
+            (
+                Request::WorkItemHistory { item_id: id },
+                Frames::History(id),
+            ),
+            (Request::Inbox, Frames::Inbox),
+            (
+                Request::WorkUnitGraph { timezone: tz() },
+                Frames::WorkUnitGraph,
+            ),
+            (
+                Request::FocusReport {
+                    date: start,
+                    timezone: tz(),
+                },
+                Frames::Single,
+            ),
+        ] {
+            assert_eq!(route(&request), (REQUEST_TIMEOUT, Exchange::Frames(frames)));
+        }
+        let views = Request::Views {
+            timezone: tz(),
+            start,
+            through: start,
+            base: None,
+        };
+        assert_eq!(route(&views), (REQUEST_TIMEOUT, Exchange::Views));
+        let daily = Request::Daily {
+            query: crate::DailyQuery::Next,
+            limit: 1,
+            offset: 0,
+            version: None,
+        };
+        for request in [daily, Request::WorkItemEvidence { item_id: id }] {
+            assert_eq!(route(&request), (REQUEST_TIMEOUT, Exchange::Reply));
+        }
+    }
+
+    #[test]
+    fn page_budget_includes_first_header_and_all_following_frames() {
+        let id = uuid::Uuid::nil();
+        let entry = mcbtodo_domain::WorkItemCompletion {
+            kind: mcbtodo_domain::WorkItemCompletionKind::Completed,
+            recorded_at: chrono::DateTime::UNIX_EPOCH,
+        };
+        let mut bytes = Vec::new();
+        for more in [true, false] {
+            crate::wire::write(
+                &mut bytes,
+                &Response::WorkItemHistory {
+                    item_id: id,
+                    items: vec![entry],
+                    more,
+                },
+            )
+            .unwrap();
+        }
+        let size = bytes.len();
+        let mut stream = bytes.as_slice();
+        assert!(matches!(
+            read_frames(Frames::History(id), &mut stream, size - 1),
+            Err(ProtocolError::FrameSize(n)) if n == size as u64
+        ));
+        assert_eq!(stream.len(), 1);
+        // A disconnected peer below the byte limit is a transport failure.
+        assert!(matches!(
+            read_frames(Frames::History(id), &mut &bytes[..size - 1], size),
+            Err(ProtocolError::Io(e)) if e.kind() == ErrorKind::UnexpectedEof
+        ));
+        assert_eq!(
+            read_frames(Frames::History(id), &mut bytes.as_slice(), size).unwrap(),
+            Response::WorkItemHistory {
+                item_id: id,
+                items: vec![entry; 2],
+                more: false
+            }
+        );
+    }
+
+    #[test]
+    fn an_empty_page_can_only_terminate_a_stream() {
+        for more in [false, true] {
+            let page = Response::Inbox {
+                items: vec![],
+                more,
+            };
+            let mut bytes = Vec::new();
+            crate::wire::write(&mut bytes, &page).unwrap();
+            let got = read_frames(Frames::Inbox, &mut bytes.as_slice(), bytes.len());
+            if more {
+                assert!(
+                    matches!(got, Err(ProtocolError::Io(e)) if e.kind()==ErrorKind::InvalidData)
+                );
+            } else {
+                assert_eq!(got.unwrap(), page);
+            }
+        }
+    }
 
     #[test]
     fn calendar_discards_partial_rows_on_disconnect_or_error() {

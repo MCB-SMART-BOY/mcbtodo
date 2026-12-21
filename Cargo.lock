@@ -822,7 +822,7 @@ dependencies = [
 
 [[package]]
 name = "mcbtodo"
-version = "0.9.0"
+version = "0.9.1"
 dependencies = [
  "anyhow",
  "base64",
@@ -856,7 +856,7 @@ dependencies = [
 
 [[package]]
 name = "mcbtodo-agent-codex"
-version = "0.9.0"
+version = "0.9.1"
 dependencies = [
  "anyhow",
  "mcbtodo-ports",
@@ -866,7 +866,7 @@ dependencies = [
 
 [[package]]
 name = "mcbtodo-application"
-version = "0.9.0"
+version = "0.9.1"
 dependencies = [
  "anyhow",
  "chrono",
@@ -888,7 +888,7 @@ dependencies = [
 
 [[package]]
 name = "mcbtodo-client"
-version = "0.10.0"
+version = "0.10.1"
 dependencies = [
  "anyhow",
  "chrono",
@@ -909,7 +909,7 @@ dependencies = [
 
 [[package]]
 name = "mcbtodo-daemon"
-version = "0.9.0"
+version = "0.9.1"
 dependencies = [
  "anyhow",
  "chrono",
@@ -936,7 +936,7 @@ dependencies = [
 
 [[package]]
 name = "mcbtodo-domain"
-version = "0.9.0"
+version = "0.9.1"
 dependencies = [
  "chrono",
  "chrono-tz",
@@ -949,7 +949,7 @@ dependencies = [
 
 [[package]]
 name = "mcbtodo-execution"
-version = "0.9.0"
+version = "0.9.1"
 dependencies = [
  "anyhow",
  "mcbtodo-agent-codex",
@@ -966,7 +966,7 @@ dependencies = [
 
 [[package]]
 name = "mcbtodo-local"
-version = "0.9.0"
+version = "0.9.1"
 dependencies = [
  "anyhow",
  "chrono",
@@ -985,7 +985,7 @@ dependencies = [
 
 [[package]]
 name = "mcbtodo-meros-adapter"
-version = "0.9.0"
+version = "0.9.1"
 dependencies = [
  "chrono-tz",
  "hex",
@@ -1001,7 +1001,7 @@ dependencies = [
 
 [[package]]
 name = "mcbtodo-platform"
-version = "0.9.0"
+version = "0.9.1"
 dependencies = [
  "anyhow",
  "chrono-tz",
@@ -1020,7 +1020,7 @@ dependencies = [
 
 [[package]]
 name = "mcbtodo-plugin"
-version = "0.9.0"
+version = "0.9.1"
 dependencies = [
  "mcbtodo-ports",
  "serde",
@@ -1029,7 +1029,7 @@ dependencies = [
 
 [[package]]
 name = "mcbtodo-ports"
-version = "0.9.0"
+version = "0.9.1"
 dependencies = [
  "anyhow",
  "chrono",
@@ -1044,7 +1044,7 @@ dependencies = [
 
 [[package]]
 name = "mcbtodo-protocol"
-version = "0.9.0"
+version = "0.9.1"
 dependencies = [
  "chrono",
  "hex",
@@ -1063,7 +1063,7 @@ dependencies = [
 
 [[package]]
 name = "mcbtodo-storage-sqlite"
-version = "0.9.0"
+version = "0.9.1"
 dependencies = [
  "anyhow",
  "chrono",
@@ -1084,7 +1084,7 @@ dependencies = [
 
 [[package]]
 name = "mcbtodo-tui"
-version = "0.9.0"
+version = "0.9.1"
 dependencies = [
  "anyhow",
  "chrono",
@@ -1109,7 +1109,7 @@ dependencies = [
 
 [[package]]
 name = "mcbtodo-vault"
-version = "0.9.0"
+version = "0.9.1"
 dependencies = [
  "anyhow",
  "blake3",
@@ -1131,7 +1131,7 @@ dependencies = [
 
 [[package]]
 name = "mcbtodo-worker"
-version = "0.9.0"
+version = "0.9.1"
 dependencies = [
  "anyhow",
  "mcbtodo-execution",
@@ -1146,7 +1146,7 @@ dependencies = [
 
 [[package]]
 name = "mcbtodo-workflow"
-version = "0.9.0"
+version = "0.9.1"
 dependencies = [
  "chrono",
  "chrono-tz",
@@ -1161,7 +1161,7 @@ dependencies = [
 
 [[package]]
 name = "mcbtodo-xtask"
-version = "0.9.0"
+version = "0.9.1"
 dependencies = [
  "anyhow",
  "base64",

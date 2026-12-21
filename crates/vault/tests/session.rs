@@ -486,6 +486,45 @@ fn only_a_complete_exact_publication_can_supply_the_validated_graph() -> Result<
 }
 
 #[test]
+fn replacing_an_open_blocker_and_completing_a_mixed_selection_report_net_changes() -> Result<()> {
+    let dir = fixture()?;
+    let root = dir.path();
+    let [a, b, waiting] = [111, 112, 113].map(Id::from_u128);
+    let open = fs::read_to_string(root.join(READ))?.replace("completed", "todo");
+    let joined = format!("depends_on: [{READ_ID}, {a}]");
+    for (id, file) in [(a, "a.md"), (b, "b.md"), (waiting, "waiting.md")] {
+        let mut doc = open.replace(&READ_ID.to_string(), &id.to_string());
+        if id == waiting {
+            doc = doc.replace("depends_on: []", &joined);
+        }
+        fs::write(root.join("projects/demo/units").join(file), doc)?;
+    }
+    let path = root.join(IMPLEMENT);
+    let before = fs::read_to_string(&path)?.replace(&format!("depends_on: [{READ_ID}]"), &joined);
+    fs::write(&path, &before)?;
+    let session = VaultSession::default();
+    session.observe(root, UTC)?;
+    fs::write(&path, before.replace(&a.to_string(), &b.to_string()))?;
+    let swapped = session.observe(root, UTC)?;
+    assert_eq!(swapped.changes.blocked_changes, Some(Default::default()));
+    assert!(swapped.vault.task_graph().blocked(UNIT));
+    assert_eq!(swapped.timings.edge_edits, 2);
+    drop(swapped);
+
+    // READ_ID is already complete. Only B changes, so waiting still needs A.
+    let (receipt, after) =
+        session.publish_completions(root, UTC, Id::new_v4(), |_| Ok(vec![READ_ID, b]))?;
+    assert!(receipt.items[0].event_id.is_none());
+    assert!(receipt.items[1].event_id.is_some());
+    assert_eq!(receipt.unlocked.len(), 1);
+    assert_eq!(receipt.unlocked[0].id, UNIT);
+    let after = after?;
+    assert!(after.vault.task_graph().actionable(UNIT));
+    assert!(after.vault.task_graph().blocked(waiting));
+    assert_fresh(root, &after)
+}
+
+#[test]
 fn overwritten_receipt_reconciles_final_edges_status_and_renamed_errors() -> Result<()> {
     let dir = fixture()?;
     let root = dir.path();

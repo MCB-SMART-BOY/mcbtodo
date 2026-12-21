@@ -157,7 +157,7 @@ pub fn write<T: Serialize + body::Message>(
         protocol_version: WORKER_PROTOCOL_VERSION,
         body,
     };
-    let mut buffer = LimitedBuffer::new(MAX_WORKER_FRAME_BYTES as usize);
+    let mut buffer = crate::wire::Buffer::new(MAX_WORKER_FRAME_BYTES as usize);
     if let Err(error) = serde_json::to_writer(&mut buffer, &envelope) {
         if error.is_io() {
             return Err(WorkerProtocolError::FrameSize(
@@ -170,34 +170,6 @@ pub fn write<T: Serialize + body::Message>(
     writer.write_all(&buffer.bytes)?;
     writer.flush()?;
     Ok(())
-}
-
-struct LimitedBuffer {
-    bytes: Vec<u8>,
-    limit: usize,
-}
-
-impl LimitedBuffer {
-    fn new(limit: usize) -> Self {
-        Self {
-            bytes: Vec::new(),
-            limit,
-        }
-    }
-}
-
-impl Write for LimitedBuffer {
-    fn write(&mut self, bytes: &[u8]) -> io::Result<usize> {
-        if bytes.len() > self.limit.saturating_sub(self.bytes.len()) {
-            return Err(io::Error::other("worker frame size limit exceeded"));
-        }
-        self.bytes.extend_from_slice(bytes);
-        Ok(bytes.len())
-    }
-
-    fn flush(&mut self) -> io::Result<()> {
-        Ok(())
-    }
 }
 
 impl body::Message for DaemonMessage {

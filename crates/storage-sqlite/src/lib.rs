@@ -6,6 +6,7 @@
 pub mod completion_journal;
 #[cfg(unix)]
 pub mod focus;
+mod new_database;
 #[cfg(unix)]
 pub mod run_store;
 #[cfg(unix)]

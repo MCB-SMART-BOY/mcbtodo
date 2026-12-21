@@ -1,5 +1,5 @@
 use std::{
-    fs::{self, File, OpenOptions},
+    fs::{self, File},
     io::{self, Read, Seek, SeekFrom},
     path::{Path, PathBuf},
 };
@@ -7,6 +7,9 @@ use std::{
 use anyhow::{Context, Result, ensure};
 use mcbtodo_domain::{Id, WorkUnitCompleted};
 use rusqlite::{Connection, OpenFlags, OptionalExtension, params};
+
+#[cfg(test)]
+mod tests;
 
 // Keep the rollback-mode database beside the Markdown so backup captures both
 // under the Vault writer lock, including a hot rollback journal after a crash.
@@ -89,32 +92,39 @@ pub struct CompletionSnapshotEntry {
 impl CompletionJournal {
     /// The caller holds the Vault writer lock for the lifetime of the connection.
     pub fn open(root: &Path, create: bool) -> Result<Option<Self>> {
-        Self::open_inner(root, create, true)
+        let existing = Self::open_inner(root, true)?;
+        if existing.is_some() || !create {
+            return Ok(existing);
+        }
+        crate::new_database::create(root, DATABASE, |stage| {
+            let db =
+                Self::open_inner(stage, true)?.context("missing staged completion database")?;
+            db.0.close().map_err(|(_, error)| error)?;
+            ensure!(
+                check_sidecars(root)?.is_none(),
+                "rollback journal has no completion database"
+            );
+            Ok(())
+        })?;
+        Self::open_for_recovery(root).map(Some)
     }
 
     /// A durable decision always names an already initialized database.
     pub fn open_for_recovery(root: &Path) -> Result<Self> {
-        Self::open_inner(root, false, false)?.context("missing completion database")
+        Self::open_inner(root, false)?.context("missing completion database")
     }
 
-    fn connect(root: &Path, create: bool) -> Result<Option<Connection>> {
+    fn connect(root: &Path) -> Result<Option<Connection>> {
         let path = root.join(DATABASE);
-        match fs::symlink_metadata(&path) {
-            Ok(metadata) => check_database_file(&path, &metadata)?,
-            Err(err) if err.kind() == io::ErrorKind::NotFound && !create => return Ok(None),
-            Err(err) if err.kind() == io::ErrorKind::NotFound => {
-                let mut options = OpenOptions::new();
-                options.write(true).create_new(true);
-                #[cfg(unix)]
-                {
-                    use std::os::unix::fs::OpenOptionsExt;
-                    options.mode(0o600);
-                }
-                options.open(&path)?;
-            }
-            Err(err) => return Err(err.into()),
+        let rollback = check_sidecars(root)?;
+        if !database_file_exists(&path)? {
+            ensure!(
+                rollback.is_none(),
+                "rollback journal has no completion database"
+            );
+            return Ok(None);
         }
-        if let Some(rollback) = check_sidecars(root)? {
+        if let Some(rollback) = rollback {
             reject_super_journal_footer(&rollback)?;
         }
         let db = Connection::open_with_flags(
@@ -145,8 +155,8 @@ impl CompletionJournal {
         ))
     }
 
-    fn open_inner(root: &Path, create: bool, initialize: bool) -> Result<Option<Self>> {
-        let Some(mut db) = Self::connect(root, create)? else {
+    fn open_inner(root: &Path, initialize: bool) -> Result<Option<Self>> {
+        let Some(mut db) = Self::connect(root)? else {
             return Ok(None);
         };
         match Self::format(&db)? {
@@ -194,7 +204,7 @@ impl CompletionJournal {
             Some(Self::snapshot_copy(root)?.context("missing completion database")?)
         };
         let path = copy.as_ref().map_or(root, |dir| dir.path());
-        let mut db = Self::connect(path, false)?.context("missing completion database")?;
+        let mut db = Self::connect(path)?.context("missing completion database")?;
         let tx = db.transaction()?;
         let (APPLICATION_ID, version @ (1..=FORMAT)) = Self::format(&tx)? else {
             anyhow::bail!("unsupported completion store format");
@@ -210,6 +220,8 @@ impl CompletionJournal {
         if let Some(pending) = Self::validate_rows(&tx)? {
             validate_pending(pending)?;
         }
+        // Rehearse COMMIT too. For a preview this transaction belongs solely
+        // to the disposable copy, which stays alive until the connection closes.
         tx.commit()?;
         let requires_upgrade = version < FORMAT || missing_identity;
         Ok(CompletionUpgrade {
