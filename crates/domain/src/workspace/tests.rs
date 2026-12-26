@@ -299,6 +299,31 @@ fn moves_preserve_bindings_and_content_while_relation_homes_follow_the_source() 
 }
 
 #[test]
+fn batch_completion_orders_new_events_by_the_whole_graph() -> Valid<()> {
+    for inputs in [[2, 3], [3, 2]] {
+        let mut f = Fixture::new();
+        f.edit(vec![add(2, &[4]), add(3, &[]), add(4, &[])])?;
+        let before = f.head.clone();
+        assert!(f.done(&inputs).is_err());
+        assert!(f.done(&[3, 99]).is_err());
+        assert_eq!(f.head, before);
+        f.done(&[4])?;
+        let receipt = f.done(&inputs)?;
+        assert_eq!(receipt.completed, [3, 2].map(id));
+        assert_eq!(
+            receipt.events.iter().map(|e| e.item).collect::<Vec<_>>(),
+            receipt.completed
+        );
+        assert!(f.done(&inputs)?.events.is_empty());
+        assert_eq!(f.state.facts.events.len(), 3);
+    }
+    let mut f = Fixture::new();
+    f.edit(vec![add(2, &[4]), add(3, &[]), add(4, &[])])?;
+    assert_eq!(f.done(&[2, 3, 4])?.completed, [3, 4, 2].map(id));
+    Ok(())
+}
+
+#[test]
 fn completion_emits_one_event_per_transition_and_only_final_unlocks() -> Valid<()> {
     let mut f = Fixture::new();
     f.edit(vec![

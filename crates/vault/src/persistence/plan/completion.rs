@@ -70,14 +70,16 @@ impl crate::VaultSession {
                 "invalid completion batch size"
             )));
         }
-        let mut order = vec![];
+        // Receipt rows follow first input occurrence, independently of the
+        // workspace-wide order used to publish the completion events.
+        let mut input_order = vec![];
         let mut guards = BTreeSet::new();
         let mut changed = BTreeSet::new();
         for id in ids {
             if !guards.insert(id) {
                 continue;
             }
-            order.push(id);
+            input_order.push(id);
             match vault
                 .units
                 .get(&id)
@@ -160,7 +162,7 @@ impl crate::VaultSession {
             &mut stats,
         )?;
         let t = Instant::now();
-        let items = order
+        let items = input_order
             .into_iter()
             .map(|id| {
                 let fact = item_facts.get(&id).map(|&i| &facts[i]);

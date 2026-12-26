@@ -188,20 +188,19 @@ impl TaskGraph {
         true
     }
 
-    /// The selected set induces its own minimum-ready order. Filtering the
-    /// global order can give a different order of completion events.
+    /// Keep the workspace's topological order even when a prerequisite has
+    /// already completed. Look up each rank so unknown targets cannot vanish.
     pub fn selected_order(&self, selected: &BTreeSet<Id>) -> Result<Vec<Id>, GraphError> {
-        let rows = selected
-            .iter()
-            .map(|&id| {
-                let deps = self
-                    .dag
-                    .prerequisites(id)
-                    .ok_or(GraphError::MissingOverride(id))?;
-                Ok((id, deps.intersection(selected).copied()))
-            })
-            .collect::<Result<Vec<_>, GraphError>>()?;
-        Ok(Dag::build(rows).map_err(graph_error)?.order().to_vec())
+        let mut ranked = Vec::with_capacity(selected.len());
+        for &id in selected {
+            let rank = self
+                .dag
+                .position(id)
+                .ok_or(GraphError::MissingOverride(id))?;
+            ranked.push((rank, id));
+        }
+        ranked.sort_unstable();
+        Ok(ranked.into_iter().map(|(_, id)| id).collect())
     }
 
     #[must_use]
@@ -387,6 +386,24 @@ mod tests {
         assert_eq!(
             graph.set_status(b, WorkUnitStatus::Completed).unwrap(),
             [swapped]
+        );
+    }
+
+    #[test]
+    fn completion_order_keeps_global_positions_and_rejects_unknown_targets() {
+        let [dependent, independent, done, missing] = [2, 3, 4, 5].map(Id::from_u128);
+        let units = [unit(2, vec![done]), unit(3, vec![]), unit(4, vec![])];
+        let graph = TaskGraph::build(&units).unwrap();
+        assert_eq!(graph.order(), [independent, done, dependent]);
+        assert_eq!(
+            graph
+                .selected_order(&[dependent, independent].into())
+                .unwrap(),
+            [independent, dependent]
+        );
+        assert_eq!(
+            graph.selected_order(&[dependent, missing].into()),
+            Err(GraphError::MissingOverride(missing))
         );
     }
 

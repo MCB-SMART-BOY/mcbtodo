@@ -262,6 +262,123 @@ fn completion_intent(root: &Path) -> Result<Intent> {
     Ok(serde_json::from_str(journal.split_once('\n').unwrap().1)?)
 }
 
+const THIRD: Id = Id::from_u128(0x30000000_0000_4000_8000_000000000003);
+const FOURTH: Id = Id::from_u128(0x30000000_0000_4000_8000_000000000004);
+
+// Relabel the fixture's prerequisite so 4 precedes 2 in the graph, while
+// independent work 3 wins the first ready-node comparison with 4.
+fn completion_trio(done: bool) -> Result<tempfile::TempDir> {
+    let dir = if done { fixture()? } else { incomplete_pair()? };
+    let units = dir.path().join(UNITS);
+    let spec = fs::read_to_string(units.join("read-spec.md"))?;
+    fs::write(
+        units.join("independent.md"),
+        spec.replace(&FIRST.to_string(), &THIRD.to_string())
+            .replace("status: completed", "status: todo")
+            .replace("Read Specification", "Independent"),
+    )?;
+    for filename in ["read-spec.md", "implement.md"] {
+        let path = units.join(filename);
+        fs::write(
+            &path,
+            fs::read_to_string(&path)?.replace(&FIRST.to_string(), &FOURTH.to_string()),
+        )?;
+    }
+    Ok(dir)
+}
+
+#[test]
+fn batch_completion_orders_events_globally_and_receipt_rows_by_input() -> Result<()> {
+    for (done, input, expected) in [
+        (true, vec![SECOND, THIRD], vec![THIRD, SECOND]),
+        (true, vec![THIRD, SECOND], vec![THIRD, SECOND]),
+        (
+            false,
+            vec![SECOND, THIRD, FOURTH],
+            vec![THIRD, FOURTH, SECOND],
+        ),
+    ] {
+        let dir = completion_trio(done)?;
+        let root = dir.path();
+        let session = VaultSession::default();
+        let store = VaultStore::new(root, UTC);
+        let submit = |ids| session.publish_completions(root, UTC, Id::max(), |_| Ok(ids));
+        let before = Vault::load(root, UTC)?;
+        assert!(matches!(
+            submit(vec![THIRD, FIRST]),
+            Err(WriteError::WorkUnitNotFound { id: FIRST })
+        ));
+        if !done {
+            assert!(matches!(
+                submit(vec![SECOND, THIRD]),
+                Err(WriteError::Blocked { id: SECOND })
+            ));
+        }
+        assert!(!pending(root)?);
+        assert!(store.work_unit_completed_events()?.is_empty());
+        assert_eq!(Vault::load(root, UTC)?.revisions, before.revisions);
+
+        let (receipt, observation) = submit(input.clone())?;
+        let changes = observation?.changes;
+        assert_eq!(changes.publications, 1);
+        assert_eq!(
+            receipt.items.iter().map(|row| row.id).collect::<Vec<_>>(),
+            input
+        );
+        let events = store.work_unit_completed_events()?;
+        assert_eq!(
+            events.iter().map(|e| e.work_unit_id).collect::<Vec<_>>(),
+            expected
+        );
+        assert_eq!(
+            changes.receipt.unwrap().events,
+            events.iter().map(|e| e.event_id).collect::<Vec<_>>()
+        );
+        for row in receipt.items {
+            let event = events.iter().find(|e| e.work_unit_id == row.id).unwrap();
+            assert_eq!(row.event_id, Some(event.event_id));
+        }
+        let (retry, observation) =
+            VaultSession::default().publish_completions(root, UTC, Id::max(), |_| Ok(input))?;
+        assert!(retry.items.iter().all(|row| row.event_id.is_none()));
+        assert_eq!(observation?.changes.publications, 0);
+        assert_eq!(store.work_unit_completed_events()?, events);
+    }
+    Ok(())
+}
+
+#[test]
+fn batch_completion_recovery_preserves_a_legacy_subset_order() -> Result<()> {
+    let dir = completion_trio(true)?;
+    let root = dir.path();
+    interrupt_writer(root, "decided", "completion", "open")?;
+    let mut intent = completion_intent(root)?;
+    assert_eq!(intent.completions[0].event.work_unit_id, THIRD);
+    // Model a decision from the previous writer. The pending event list is
+    // authoritative on recovery, including when the journal reappears.
+    intent.completions.reverse();
+    let json = serde_json::to_string(&intent)?;
+    let hash = hex::encode(Sha256::digest(json.as_bytes()));
+    let journal = format!("{hash}\n{json}");
+    let store = VaultStore::new(root, UTC);
+    let expected = intent.receipt(&hash);
+    for _ in 0..2 {
+        fs::write(root.join(PENDING), &journal)?;
+        assert_eq!(store.recover_plan_receipt()?.unwrap(), expected);
+        let events = store.work_unit_completed_events()?;
+        assert_eq!(
+            events.iter().map(|e| e.work_unit_id).collect::<Vec<_>>(),
+            [SECOND, THIRD]
+        );
+        assert_eq!(
+            events.iter().map(|e| e.event_id).collect::<Vec<_>>(),
+            expected.events
+        );
+        assert!(!store.recover_plan()?);
+    }
+    Ok(())
+}
+
 fn remove_first_stage(root: &Path, intent: &Intent) -> Result<()> {
     let entry = &intent.entries[0];
     fs::remove_file(
