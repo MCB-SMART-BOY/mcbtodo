@@ -36,7 +36,7 @@
 
 ### 按平台安装
 
-下表使用核心 0.11.0 的文件名。macOS 和 Windows 核心提供离线终端和 SQLite 子进程，Windows 工作区必须位于本地 NTFS 卷。
+下表使用核心 0.11.0 的文件名。macOS 和 Windows 核心提供离线终端和 SQLite 子进程，都支持[离线升级、备份和恢复单根 SQLite 工作区](../docs/migration.md)。Windows 仅支持本机 NTFS 卷。
 
 | 平台 | 下载或安装 |
 | --- | --- |
@@ -154,7 +154,7 @@ cargo xtask core-packages --core-tag v0.11.0 --core-dir target/core --out-dir ta
 
 [发行源码](https://github.com/MCB-SMART-BOY/mcbtodo/releases/download/v0.7.0/mcbtodo-0.7.0-source.tar.gz)来自 [`2904b26`](https://github.com/MCB-SMART-BOY/mcbtodo/commit/2904b2628d29ace5b6f160ba21410afcb08aed07)，下载后核对[源码 SHA-256](https://github.com/MCB-SMART-BOY/mcbtodo/releases/download/v0.7.0/mcbtodo-0.7.0-source.tar.gz.sha256)。[发行页](https://github.com/MCB-SMART-BOY/mcbtodo/releases/tag/v0.7.0)提供双架构 Linux 核心、独立桌面、组合包、DEB 和 RPM，macOS 和 Windows 离线终端，以及独立桌面和 SDK 示例源码。
 
-[crates.io 核心](https://crates.io/crates/mcbtodo/0.7.0)和[客户端 SDK](https://crates.io/crates/mcbtodo-client/0.7.0)与其余 15 个公开包同版。[Arch 两份配方](aur/README.md#v070)提供完整工作台。[Nix 配方](nix/README.md)从固定发行源码构建核心。
+[crates.io 核心](https://crates.io/crates/mcbtodo/0.7.0)和[客户端 SDK](https://crates.io/crates/mcbtodo-client/0.7.0)与其余 15 个公开包同版。[Arch 两份配方](https://github.com/MCB-SMART-BOY/mcbtodo/blob/v0.7.2/distro/aur/README.md#v070)提供完整工作台。[Nix 配方](nix/README.md)从固定发行源码构建核心。
 
 源码包 SHA-256 为 `1f292d6f21e6c4e41f13f0a9c1708c02fabc580a3e2eef1ac88358a3ff2f8f05`。[完整校验表](https://github.com/MCB-SMART-BOY/mcbtodo/releases/download/v0.7.0/SHA256SUMS)覆盖发行页手工上传的安装件和清单，GitHub 自动生成的仓库快照另计。
 
@@ -166,7 +166,7 @@ cargo xtask core-packages --core-tag v0.11.0 --core-dir target/core --out-dir ta
 
 [下载和升级说明](../docs/release-0.6.md)列出平台、备份范围和模型连接的变化。[发行源码](https://github.com/MCB-SMART-BOY/mcbtodo/releases/download/v0.6.0/mcbtodo-0.6.0-source.tar.gz)来自 [`e171c42`](https://github.com/MCB-SMART-BOY/mcbtodo/commit/e171c42f5909d81f232d94d6e2127bf6dbf4e484)，SHA-256 为 `9a50aab724bd864e3a9a4a55d3fd16ef04775f00ec0cd4c595c001ec10778150`。可下载[完整校验表](https://github.com/MCB-SMART-BOY/mcbtodo/releases/download/v0.6.0/SHA256SUMS)核对 13 个发行文件。
 
-[标签构建](https://github.com/MCB-SMART-BOY/mcbtodo/actions/runs/50625054239)和[同一提交的 CI](https://github.com/MCB-SMART-BOY/mcbtodo/actions/runs/50625054110)通过。Linux 两种架构均逐项比对桌面归档、DEB 和 RPM 内的五个程序、菜单、服务与许可文件。macOS 和 Windows 分别在 Intel/AMD 和 ARM64 环境验证离线终端。Arch 的安装与升级见 [AUR 验证记录](aur/README.md#v060)。
+[标签构建](https://github.com/MCB-SMART-BOY/mcbtodo/actions/runs/50625054239)和[同一提交的 CI](https://github.com/MCB-SMART-BOY/mcbtodo/actions/runs/50625054110)通过。Linux 两种架构均逐项比对桌面归档、DEB 和 RPM 内的五个程序、菜单、服务与许可文件。macOS 和 Windows 分别在 Intel/AMD 和 ARM64 环境验证离线终端。Arch 的安装与升级见 [AUR 验证记录](https://github.com/MCB-SMART-BOY/mcbtodo/blob/v0.7.2/distro/aur/README.md#v060)。
 
 17 个公开包的 crates.io 索引摘要和归档内的提交号均已核对。从 crates.io 安装三个程序包后，使用四个程序验证日常工作、跨日、重启、重试、撤销、备份恢复、TUI、MCP、Scope 授权与撤权。
 
@@ -184,13 +184,13 @@ ARM64 在 Ubuntu 24.04.5、Debian 13 和 Fedora 44 容器中分别安装正式 D
 
 ### v0.3.1
 
-自制源码对应 [`45dad0e`](https://github.com/MCB-SMART-BOY/mcbtodo/commit/45dad0e838d375777a3901528c33c8388d99f5f0)，SHA-256 为 `f34757880cce325b67904d4a7b333c15e62475f2d0fbe4f570bfbbb1fb662f46`。参见[桌面包实测](aur/README.md#v031)。
+自制源码对应 [`45dad0e`](https://github.com/MCB-SMART-BOY/mcbtodo/commit/45dad0e838d375777a3901528c33c8388d99f5f0)，SHA-256 为 `f34757880cce325b67904d4a7b333c15e62475f2d0fbe4f570bfbbb1fb662f46`。参见[桌面包实测](https://github.com/MCB-SMART-BOY/mcbtodo/blob/v0.7.2/distro/aur/README.md#v031)。
 
 [0.3.1 发布说明](../docs/release-0.3.md)包含各渠道的安装范围。Arch 桌面版可从应用菜单连接已有 SQLite 工作区，或确认后在空目录建库。升级前停止旧服务并另存完整数据，保留配套 WAL。
 
 ### v0.3.0
 
-[源码提交](https://github.com/MCB-SMART-BOY/mcbtodo/tree/v0.3.0) 为 `78695e5`。自制源码 SHA-256 为 `00b14d0b2907b4be61b2906ceb83c261d1d1032a6868b7b8a36d3d52222dc396`。从 crates.io 安装三个程序包并用隔离的 HOME 验证了日常工作与多主体协作。[Arch 构建说明](aur/README.md#v030)给出配方与实测范围。
+[源码提交](https://github.com/MCB-SMART-BOY/mcbtodo/tree/v0.3.0) 为 `78695e5`。自制源码 SHA-256 为 `00b14d0b2907b4be61b2906ceb83c261d1d1032a6868b7b8a36d3d52222dc396`。从 crates.io 安装三个程序包并用隔离的 HOME 验证了日常工作与多主体协作。[Arch 构建说明](https://github.com/MCB-SMART-BOY/mcbtodo/blob/v0.7.2/distro/aur/README.md#v030)给出配方与实测范围。
 
 本次包含[单根 SQLite 工作区](../docs/workspace-root.md)、[多客户端共享计划](../docs/workspace-desk.md)和 [Scope Shell](../docs/scope-shell.md)。用同一版本的 CLI、Daemon 和 Worker。构建使用 crates.io 的 Meros，无需相邻检出。
 
@@ -213,7 +213,7 @@ during migration and recovery.
   archives with individual checksums. The source SHA-256 is
   `61b4d3473e0cb7ac04ed9eb37457f2bb516643f3a9efc53c79fa290af76ead74`.
 - [mcbtodo](https://crates.io/crates/mcbtodo/0.2.3) and the other 16
-  publishable crates use 0.2.3. The [AUR recipe](aur/README.md#v023-status)
+  publishable crates use 0.2.3. The [AUR recipe](https://github.com/MCB-SMART-BOY/mcbtodo/blob/v0.7.2/distro/aur/README.md#v023-status)
   pins the same source. See the [release notes](../docs/release-0.2.md).
 
 ### v0.2.1
@@ -233,7 +233,7 @@ The 0.2.1 release fixed that Windows issue.
   and Meros adapter. Builds resolve the Meros 0.3 facade with the runtime
   feature from crates.io. See [release inputs](../docs/licensing.md).
 - The [AUR package](https://aur.archlinux.org/packages/mcbtodo) was
-  `0.2.1-1`. See the [build record](aur/README.md#v021-status).
+  `0.2.1-1`. See the [build record](https://github.com/MCB-SMART-BOY/mcbtodo/blob/v0.7.2/distro/aur/README.md#v021-status).
 - The desktop preview remains in a separate workspace in the full checkout.
   See the [release notes](../docs/release-0.2.md) for upgrade precautions.
 
@@ -249,7 +249,7 @@ Distribution channel checks for `v0.1.0` are dated 2026-11-23.
 
 - The AUR package record lists `mcbtodo 0.1.0-1`. The recorded build
   verification covers AArch64. See the [AUR package](https://aur.archlinux.org/packages/mcbtodo)
-  and [build record](aur/README.md#v010-status).
+  and [build record](https://github.com/MCB-SMART-BOY/mcbtodo/blob/v0.7.2/distro/aur/README.md#v010-status).
 - The recorded crates.io publication covers the 13 publishable packages
   in the `v0.1.0` tag, including `mcbtodo` and `mcbtodo-daemon`.
 - The recorded Nix evaluation passed and the build failed Cargo's

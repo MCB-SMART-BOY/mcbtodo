@@ -14,7 +14,7 @@
 
 **核心 0.11.0、SDK 0.12.0 和 Desktop 0.12.0 使用工作区 IPC 12。** 核对两端 `--build-info` 中的 `workspace_contract` 均为 `segments-v2.plan-set-v1.vault-v1`。从 0.10 系列或任一 IPC 11 预览升级前，请停写、备份并[将旧 SQLite 工作区转换到新目录](docs/release-0.11.md)。保留原目录和配套旧程序。
 
-在 Linux、macOS 和 Windows 上，选择对应架构的[核心和桌面包](distro/README.md#按平台安装)，使用同一套 SQLite 工作台。macOS 和 Windows 上，桌面通过私有管道访问配套核心，同一进程内的窗口可共享工作区。其他进程无法接入，也不提供 Linux 后台服务、外部 Agent 或桌面旧库升级与恢复。
+在 Linux、macOS 和 Windows 上，选择对应架构的[核心和桌面包](distro/README.md#按平台安装)，使用同一套 SQLite 工作台。macOS 和 Windows 上，桌面通过私有管道访问配套核心，同一进程内的窗口可共享工作区。其他进程无法接入。三平台均可[离线升级、备份和恢复 SQLite 工作区](docs/migration.md)，Windows 仅支持本机 NTFS 卷。常驻服务和外部 Agent 限 Linux。
 
 在 Linux 上，`mcbtodo` 运行终端命令，`mcbtodo serve` 启动后台服务，[`mcbtodo-desktop`](https://github.com/MCB-SMART-BOY/mcbtodo-desktop) 打开独立桌面。[系统包](distro/README.md)分开安装。只升级或移除桌面会保留核心和用户服务。只升级核心时核对工作区协议，升级后重启服务。
 
@@ -24,7 +24,7 @@
 
 ## 试用单根工作区
 
-使用旧版桌面时，Windows 默认使用 Desktop MSI 自带的私有核心，可直接打开桌面。macOS 和 Windows 便携版用户先按[启动说明](docs/release-0.9.0.md#启动与退出)把核心程序放在桌面程序旁边。打开桌面，选择空目录并确认建库。Windows 工作区必须位于本地 NTFS 卷。以下多客户端操作适用于 Linux。
+Windows 默认使用 Desktop MSI 自带的私有核心。macOS 和 Windows 便携版用户请把同架构的核心程序放在桌面程序或 .app 旁边。打开桌面，选择空目录并确认建库。Windows 工作区必须位于本地 NTFS 卷。以下多客户端操作适用于 Linux。
 
 Linux CLI、TUI、GUI 和 MCP 共用一个 SQLite 工作区。可以在工作台安排一天，从根或任一子范围进入独立会话，还可以跨客户端拟定、调整、部分采纳和撤回计划。用 `cargo xtask smoke resident` 运行隔离的两日演练，或跟着[建库示例](examples/README.md)亲自试用。首次创建空的默认库用 `mcbtodo workspace init 我的工作`。在该账户下启动同一次构建的 `mcbtodo serve`，之后 `mcbtodo today`、`mcbtodo next` 和 `mcbtodo calendar` 就会共享同一份状态。
 
@@ -95,7 +95,7 @@ mcbtodo done "$draft" --ids | mcbtodo show --stdin
 
 ## 数据位置与设置
 
-默认库在 `~/.mcbtodo/vault/`。Linux 支持停写后备份单根，隔离校验并恢复到新目录。工作区副本不能替代已验证的备份。换机后重新签发会话与授权。已发布的 0.3.1 只有 Markdown 备份命令，该路径还使用 `~/.mcbtodo/state/`。请先按[对应格式的换机手册](docs/migration.md)保留原件。
+默认库在 `~/.mcbtodo/vault/`。Linux、macOS 和 Windows 支持停写后备份单根 SQLite 工作区、隔离校验并恢复到新目录。Markdown 备份和私有提案仅在 Unix 上可用。工作区副本不能替代已验证的备份。换机后重新签发会话与授权。已发布的 0.3.1 只有 Markdown 备份命令，该路径还使用 `~/.mcbtodo/state/`。请先按[对应格式的换机手册](docs/migration.md)保留原件。
 
 - 单根用 `--timezone Asia/Shanghai` 等明确选择显示时区，`mcbtodo workspace head` 查看根和版本，正文修订由 `mcbtodo workspace resource put` 显式接纳。
 - 在当前 Linux 源码构建的根范围会话输入 `/agent-root` 可核对原生 Agent 的工作目录。默认使用独立目录，可为[可信 Vault 的规则与技能](docs/scope-shell.md#让原生-agent-读取可信-vault-的规则和技能)开启只读访问。配套桌面版可在「会话 → Vault 权限」中另行开启[原生 CLI 查询和逐次审批写入](docs/scope-shell.md#通过原生会话访问本库)。
@@ -110,7 +110,7 @@ mcbtodo done "$draft" --ids | mcbtodo show --stdin
 
 Choose [core and desktop packages](distro/README.md#按平台安装) for Linux, macOS or Windows on x86_64 or ARM64. Use the SHA-256 listed in the release notes for MSI files or the corresponding `.sha256` file for archives. Core 0.11.0, SDK 0.12.0 and Desktop 0.12.0 require workspace IPC 12 and the `segments-v2.plan-set-v1.vault-v1` profile. Both IPC 11 previews are incompatible. Keep the original workspace and programs together for rollback. Compare `mcbtodo --build-info` and `mcbtodo-desktop --build-info`. Back up the workspace before upgrading. Older readers cannot open new execution records.
 
-With a matching Desktop release on macOS, place `mcbtodo` next to `mcbtodo-desktop.app`. On Windows, the [Desktop MSI](https://github.com/MCB-SMART-BOY/mcbtodo-desktop/releases) includes a private core by default. Only the portable ZIP requires placing `mcbtodo.exe` beside `mcbtodo-desktop.exe` or setting `MCB_RUNTIME_DIR`. Keep Windows workspaces on a local NTFS volume. Launch Desktop and select an empty directory for a new SQLite workspace. All windows for that workspace in one Desktop process share a private connection to the core. Other processes cannot join. Linux services, external agents and in-app upgrade or restore are unavailable on both systems. Consult the [offline migration guide](docs/migration.md) before moving an existing workspace.
+With a matching Desktop release on macOS, place `mcbtodo` next to `mcbtodo-desktop.app`. On Windows, the [Desktop MSI](https://github.com/MCB-SMART-BOY/mcbtodo-desktop/releases) includes a private core by default. Only the portable ZIP requires placing `mcbtodo.exe` beside `mcbtodo-desktop.exe` or setting `MCB_RUNTIME_DIR`. Keep Windows workspaces on a local NTFS volume. Launch Desktop and select an empty directory for a new SQLite workspace. All windows for that workspace in one Desktop process share a private connection to the core. Other processes cannot join. Desktop and the matching core support [offline SQLite upgrades, backups and restores](docs/migration.md) on all three platforms. Stop every writer before copying the workspace. Markdown backups and private proposals require Unix. Resident services and external agents require Linux.
 
 To install just the Linux core, run `cargo install --locked --version '=0.11.0' mcbtodo`. Run `mcbtodo tui` to review the proposed workspace location before creating it. Also see [Arch packages](distro/aur/README.md), the [Nix recipe](distro/nix/README.md) and the [client SDK](crates/client/README.md).
 

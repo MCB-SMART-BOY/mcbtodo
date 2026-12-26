@@ -29,11 +29,11 @@ IPC 9、10 和两种 IPC 11 预览都无法与本版混用。排期预览版的�
 ## 升级和回退
 
 1. 用旧程序核对未决请求和已知回执。退出所有客户端，停止服务和同步。保留完整旧根、确认记录、数据库及附属文件、资源、草稿、设备配置和原程序。
-2. 在支持离线转换的平台，按[迁移步骤](migration.md#升级旧-sqlite-工作区)运行 `mcbtodo upgrade 源根 新根`。只有受支持的备份时，先执行 `mcbtodo backup --verify 备份目录`，再用 `mcbtodo restore 备份目录 新根`。目标目录必须尚不存在。没有本机绑定且有多名管理者时，显式提供 `--manager USER_ID`。
+2. 在 Linux、macOS 或 Windows 上用配套桌面升级，也可以按[迁移步骤](migration.md#升级旧-sqlite-工作区)运行 `mcbtodo upgrade 源根 新根`。只有受支持的备份时，先执行 `mcbtodo backup --verify 备份目录`，再用 `mcbtodo restore 备份目录 新根`。目标目录必须尚不存在。没有本机绑定且有多名管理者时，显式提供 `--manager USER_ID`。
 3. 核对原根 UUID、新世代、工作及各段起止时间、计划、历史回执和附件。用 `mcbtodo --vault 新根 workspace receipt 请求ID` 查证旧决定。不要把旧请求当作新提交重发。升级或恢复会关闭旧会话并撤销普通授权。核对团队、管理者与外部来源后再重新授权。
-4. 核对通过后，执行 `mcbtodo --vault 新根 workspace use`，检查服务启动参数并重启。保留原件。新根无后续写入时可以停用新版，恢复旧程序和原根的配对。已有新写入时须先保全两份，逐笔核对事件和外部效果。没有自动反向转换。
+4. 核对通过后，在桌面选择新根。Linux 上执行 `mcbtodo --vault 新根 workspace use`，检查服务启动参数并重启。保留原件。新根无后续写入时可以停用新版，恢复旧程序和原根的配对。已有新写入时须先保全两份，逐笔核对事件和外部效果。没有自动反向转换。
 
-Markdown Vault 保持独立，参见[完成日志升级](exchange.md#离线升级-markdown-完成日志)。上述命令以 Linux 为例。Android 按[应用迁移说明](../apps/android/README.md)保留应用数据，切勿先卸载旧应用。
+Markdown Vault 保持独立，参见[完成日志升级](exchange.md#离线升级-markdown-完成日志)。上述命令以 Linux 为例。Windows 仅支持本机 NTFS 卷。[PowerShell 示例](migration.md#升级旧-sqlite-工作区)列出了升级和恢复两种路径。Markdown 备份和私有提案限 Unix。Android 按[应用迁移说明](../apps/android/README.md)保留应用数据，切勿先卸载旧应用。
 
 ## 操作变化
 

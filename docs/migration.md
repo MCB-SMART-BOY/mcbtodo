@@ -1,6 +1,8 @@
 # 备份、迁移和恢复 Vault
 
-**先核对程序和工作区格式。** 下文使用 Linux 版 [mcbtodo 0.11.0](release-0.11.md)。从 0.10 系列、两种 IPC 11 预览或更早的 SQLite 工作区升级时，先离线转换到新目录。客户端和服务都须支持 IPC 12 及 `segments-v2.plan-set-v1.vault-v1`。旧客户端需保留配套旧核心和原库。下文的备份与恢复命令以 Linux 为例。
+**先核对程序和工作区格式。** 下文使用 [mcbtodo 0.11.0](release-0.11.md)。从 0.10 系列、两种 IPC 11 预览或更早的 SQLite 工作区升级时，先离线转换到新目录。客户端和服务都须支持 IPC 12 及 `segments-v2.plan-set-v1.vault-v1`。旧客户端需保留配套旧核心和原库。下文的 Bash 演练以 Linux 为例。
+
+Linux、macOS、Windows 均支持通过桌面和配套核心离线升级、备份及恢复单根 SQLite 工作区。先关闭所有使用该根的窗口，等私有核心子进程退出。Linux 上另停常驻服务。Windows 仅支持本机 NTFS 卷，源根、备份和新根都要选用本地路径。Markdown 备份和私有提案限 Unix。
 
 | 目标 | 使用什么 | 能恢复什么 |
 | --- | --- | --- |
@@ -32,9 +34,22 @@ mcbtodo upgrade "$src" "$dst" &&
   mcbtodo --vault "$dst" session list
 ```
 
+在 Windows PowerShell 中，进入存放配套核心的目录。以下命令假设源根在当前账户下的 `work-old`，执行前按实际情况替换。已有备份时直接使用第二组命令，核验成功才恢复。两个示例的目标都必须尚不存在。
+
+```powershell
+.\mcbtodo.exe upgrade "$HOME\work-old" "$HOME\work-upgraded"
+```
+
+```powershell
+.\mcbtodo.exe backup --verify "$HOME\work-backup"
+if ($LASTEXITCODE -eq 0) {
+    .\mcbtodo.exe restore "$HOME\work-backup" "$HOME\work-restored"
+}
+```
+
 **接管前核对。** 升级报告中的 `source` 是旧游标，`head` 是新游标，`revisions` 是已核对的资源修订数。根 UUID 不变，世代改变，序号增加一。原请求、提交、对象和事件的 UUID 保留。用已知 ID 核对工作、依赖、附件、事件和回执，尤其是最后一次完成和撤回。历史摘要会重新计算，旧回执中的游标摘要可能变化。
 
-**权限和切换。** 原计划需要重新预览。旧会话关闭，普通授权撤销，根管理资格由转换后的[个人或团队授权](scope-authorization.md#旧工作区转换)推导。核对本机绑定与管理者名单后，运行 `mcbtodo --vault "$dst" workspace use` 选中新根。检查显式指定的服务路径，再启动新服务。按需重新授权、按设备签发票据，票据文件放到工作区外。切换后做一次[新格式的可验证备份](#单根-sqlite-换机演练)。
+**权限和切换。** 原计划需要重新预览。旧会话关闭，普通授权撤销，根管理资格由转换后的[个人或团队授权](scope-authorization.md#旧工作区转换)推导。核对本机绑定与管理者名单后，可在桌面选择新根。Linux 上运行 `mcbtodo --vault "$dst" workspace use` 选中新根。检查显式指定的服务路径，再启动新服务。按需重新授权、按设备签发票据，票据文件放到工作区外。切换后做一次[新格式的可验证备份](#单根-sqlite-换机演练)。
 
 **遇到错误时。**
 
