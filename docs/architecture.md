@@ -12,6 +12,8 @@ CLI、Shell、TUI、MCP 和交互式 Agent 使用[按需选择能力的 Rust SDK
 
 macOS 和 Windows 上，SDK [为同一进程内的窗口启动并共享核心子进程](../crates/client/src/desk/startup.rs)。[私有管道](../crates/protocol/src/workspace/attached.rs)两端只在父子进程间传递。[子进程](../apps/mcbtodo/src/attached.rs)独占打开工作区，串行调用同一个 `Resident::handle_as`。退出最后一个使用该工作区的窗口并释放连接后，子进程结束。其他进程不能附加到该管道。
 
+Android 正式工作台的[应用内宿主](../apps/android-owner/src/desk.rs)独占打开应用私有目录中的工作区。窗口通过 SDK 共享进程内的 `Attached` 连接，把身份和请求交给同一个 `Resident::handle_as`。提交结果不明确时，宿主停止响应并保留未决请求，待重开后按原请求核对。[本机持有者的快照方法](../crates/application/src/workspace.rs)只能在请求之间使用，工作区 IPC 不接受客户端提供的备份路径。首次打开和迁移发布共用设置锁，旧应用数据与待核对记录的去向见[Android 迁移说明](../apps/android/README.md)。
+
 Linux 上，Markdown 工作流每次尝试都由服务重新执行自身，子进程使用私有管道和独立进程组。执行前交换 Prepare、Ready 和 Start。服务核对自身镜像，安装被替换时拒绝用其他版本派发。升级应先等待在途工作收尾并重启服务。只有需要 Codex 中继的路径把已校验的核心挂载到隔离环境。中继在普通参数解析之前进入，避免把日志写到私有模型流。角色参数只做分派，隔离仍由实际挂载、描述符、进程和授权检查实现。
 
 见[单文件运行验证](single-binary.md)和[用户服务切换说明](../deploy/systemd/README.md)。旧版发布件的安装步骤保留在对应版本说明中。

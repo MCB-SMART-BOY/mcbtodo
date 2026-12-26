@@ -20,7 +20,7 @@ cargo xtask bench --list
 | 问题 | 命令 | 成功条件 |
 | --- | --- | --- |
 | 修改是否破坏边界 | `cargo xtask quick` | 格式、[依赖边界](../xtask/tests/dependency_boundary.rs)、工程驱动、助手路由、编辑、映射与小图回归通过 |
-| 独立客户端如何检查 | Linux 上运行 `cargo xtask check-clients` | 独立 SDK 示例、Android 原生桥接及 GPUI 宿主各按自己的清单和锁文件检查。真服务联调用 `cargo xtask smoke sdk`，Android 设备验收另行执行 |
+| 独立客户端如何检查 | Linux 上运行 `cargo xtask check-clients` | 独立 SDK 示例、Android 原生桥接及 GPUI 宿主各按自己的清单和锁文件检查。真服务联调用 `cargo xtask smoke sdk`。签名覆盖、离线写入、前后台、旋转和冷启动见[Android 独立设备验收](android-device.md) |
 | 是否可以评审 | `cargo xtask verify` | 工作区全目标 Clippy、测试及固定 Markdown 输入通过。Linux 另跑单根跨日和重启演练 |
 | 不同构建会不会相互覆盖 | `cargo xtask ci` | Linux 要求隔离执行能力。在独立目标目录编译精简核心并测试关闭默认特性的服务库。再次核对默认核心摘要，直接运行原程序的 daily 与 MCP |
 | 开发树的核心归档能否使用 | `cargo xtask release-check --sandbox` | 在本机 Linux 核对程序、服务定义、许可和摘要，运行解包程序走完换机、工作流、失败恢复及沙箱演练 |
