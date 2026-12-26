@@ -9,7 +9,7 @@ SDK 0.11.1 exports `SDK_VERSION` and `WORKSPACE_IPC`. Contract 9 covers the
 service, wire format and SDK-facing host commands. The core may upgrade independently
 while that contract remains unchanged. Its build string is diagnostic. Sessions still
 verify workspace identity, authentication and required operations. Unsupported
-contracts fail before any write. Core 0.10.1 and Desktop 0.11.2 implement IPC 9. Desktop 0.10.1 requires IPC 5 and should stay
+contracts fail before any write. Core 0.10.1 and Desktop 0.11.3 implement IPC 9. Desktop 0.10.1 requires IPC 5 and should stay
 with core 0.9.1 and its original workspace.
 
 When upgrading from SDK 0.10, update callers of `Grant` and `GrantReview`

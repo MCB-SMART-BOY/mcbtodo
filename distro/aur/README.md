@@ -6,7 +6,15 @@
 
 两个包均安装 `/usr/bin/mcbtodo`、`/usr/lib/systemd/user/mcbtodo-daemon.service`、版本记录和许可文件。用户服务执行 `/usr/bin/mcbtodo serve`。核心可单独安装和升级，不拉取图形栈、字体或任何桌面归档。
 
-图形客户端由 [mcbtodo-desktop 仓库](https://github.com/MCB-SMART-BOY/mcbtodo-desktop/tree/main/distro/aur) 维护。Desktop 0.11.2 要求 IPC 9。Desktop 0.10.1 要求 IPC 5，使用该版桌面时请保留核心 0.9.1 和原工作区。若包管理器报告契约冲突，请先核对所需版本。
+图形客户端由 [mcbtodo-desktop 仓库](https://github.com/MCB-SMART-BOY/mcbtodo-desktop/tree/main/distro/aur) 维护。Desktop 0.11.3 要求 IPC 9。Desktop 0.10.1 要求 IPC 5，使用该版桌面时请保留核心 0.9.1 和原工作区。若包管理器报告契约冲突，请先核对所需版本。
+
+## 从 IPC 5 升级到 IPC 9
+
+如果本机已安装 IPC 5 的核心和桌面，单独升级其中一个会导致依赖冲突。只安装了核心的用户可以单独升级核心。
+
+1. 在与目标机器架构相同的干净 chroot 或独立构建环境中，按原有包名各选一份核心和桌面配方。核对核心的 `provides` 与桌面的 `depends` 都包含 `mcbtodo-workspace-ipc-9`。用普通账户构建核心包，先把它安装到构建环境，再构建桌面包。将两个成品包复制到目标机器。
+2. 按[停服与备份步骤](../../docs/release-0.10.md#停服核对与切换)保存旧程序、原工作区和回执。将 `CORE_PKG` 和 `DESKTOP_PKG` 分别设为两个本地包文件的完整路径，用 `sudo pacman -U "$CORE_PKG" "$DESKTOP_PKG"` 在一次事务中升级。出现依赖错误时先核对配方和缺失的依赖，勿用 `--nodeps` 或 `-d` 跳过检查。
+3. 运行 `/usr/bin/mcbtodo --build-info` 和 `/usr/bin/mcbtodo-desktop --build-info`，确认两端的 `workspace_ipc` 都是 `9`。安装软件包不会转换旧库。按[旧库升级与回退](../../docs/release-0.10.1.md#旧库升级与回退)在新目录转换，核对后再启用新服务。
 
 ## Local checks
 

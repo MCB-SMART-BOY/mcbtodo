@@ -1,19 +1,27 @@
 # mcbtodo 0.10.1 · 团队交接、后台交付和桌面升级
 
-核心 0.10.1、Rust SDK 0.11.1 和 [Desktop 0.11.2](https://github.com/MCB-SMART-BOY/mcbtodo-desktop/releases/tag/v0.11.2) 使用工作区 IPC 9。已用核心 0.10.0 打开的工作区无需转换。安装后用 `mcbtodo --build-info` 和 `mcbtodo-desktop --build-info` 核对两端。仍用 Desktop 0.10.1 时请配合核心 0.9.1 和原来的工作区。
+核心 0.10.1、Rust SDK 0.11.1 和 [Desktop 0.11.3](https://github.com/MCB-SMART-BOY/mcbtodo-desktop/releases/tag/v0.11.3) 使用工作区 IPC 9。已用核心 0.10.0 打开的工作区无需转换。安装后用 `mcbtodo --build-info` 和 `mcbtodo-desktop --build-info` 核对两端。仍用 Desktop 0.10.1 时请配合核心 0.9.1 和原来的工作区。
 
 ## 管理员如何交接
 
-在根范围区分个人、团队和管理凭据。普通票据不会因加入管理团队而自动升权。确需管理访问时，核对管理授权，另行使用 `mcbtodo session open USER_ID --management --out FILE` 签发专用票据。请先确认接任者可以实际登录，再移除原管理者。
+普通票据不会因加入管理团队而自动升权。在根范围用管理身份运行 `mcbtodo grants` 和 `mcbtodo session list`。结果中也有已撤销的授权和已关闭的会话，请检查 `revoked` 和 `closed`。沿 `parent` 核对每条管理授权的父链，涉及团队时用 `mcbtodo team list TEAM_ID` 核对成员。详见[撤权规则](scope-authorization.md#撤权规则)。
 
-本次新增核对工作区版本后再提交团队名册的操作。若读到名册后发生了其他写入，请重新核对受影响的范围和授权。核心 0.10.0 会拒绝该操作，升级核心后再试。若提交时断线，请用 `team list TEAM_ID`、`grants` 和 `audit` 核对状态，避免重复操作。
+确认接任者的管理授权有效后，用 `mcbtodo session open USER_ID --management --out FILE` 签发专用票据，私下交给接任者。服务运行时，接任者在自己的终端用新票据运行 `MCB_SESSION=FILE mcbtodo whoami`，核对 `cursor.root`、`cursor.epoch` 和 `user.id`，确认 `scope` 为目标根、`user.owner` 为 `true`。确认接任者能够登录后再移除原管理者。
+
+本次新增核对工作区版本后再提交团队名册的操作。若读到名册后发生了其他写入，请重新核对受影响的范围和授权。核心 0.10.0 会拒绝该操作，升级核心后再试。
+
+**提交名册时断线，先核对再决定是否重试。**
+
+1. 用仍有效的管理身份运行 `mcbtodo team list TEAM_ID` 和 `mcbtodo grants`，检查当前名册和授权。
+2. 用 `mcbtodo audit --after N` 查回执。将 `N` 换成操作前已知的提交序号，未知时从 `0` 开始。直接运行 `mcbtodo audit` 只返回第一页，按提交序号从小到大排列，默认最多 100 条。单页还受大小限制，即使不足 100 条也要用末条的 `cursor.seq` 作为下一页的 `N`，直到返回空数组。
+3. 核对操作者 `actor` 和成员变更 `effect.roster`，有请求 ID 时一并比对 `request_id`。已提交或结果仍不明确时不要重复操作。
 
 ## 旧库升级与回退
 
 1. 从 0.9.1 等旧格式升级时，先解决待核对的写入，退出客户端并停止旧服务及外部同步。保存原程序、配置、原工作区和历史回执。若使用用户服务，按[服务迁移说明](../deploy/systemd/README.md)核对启动路径。
 2. Linux 上用本机管理身份打开 Desktop，检查向导列出的原目录、冷备份路径和新目录。首次确认允许创建副本和离线转换。已有目录不会被覆盖。冷备份及恢复目录可能含私人数据，未加密。
 3. 在「核对新工作区」比较根 ID、世代、历史序号、资源修订和管理身份。根不变，世代更新，序号加一。取消时保留副本和原选择。再次确认后检查任务、依赖和已知回执。当前版本的备份同样需要核验后再选择。旧格式备份先用原程序单独恢复，再转换该目录。
-4. 重新分配普通授权、为每台设备签发新票据。用 `whoami`、`grants`、`session list` 检查。原会话和普通授权在新库中已失效。恢复旧备份后还须核对备份之后发生的撤权。
+4. 旧会话和普通授权在新库中已失效。[恢复备份](scope-authorization.md#备份恢复)会保留备份时的管理授权、父链和团队名册。先用本机管理身份在新库运行 `mcbtodo whoami`、`mcbtodo team list TEAM_ID`、`mcbtodo grants` 和 `mcbtodo session list`，对照原库记录补做备份之后的撤权和成员变更。核对名册和授权链无误后，再按需分配普通授权，为每台设备签发新票据，分别验证登录身份和权限。
 5. 尚无新写入时，可停用新服务，用配套旧程序重新选择原库。若已经有新写入，包括授权或签发票据，先保留两份完整数据和回执再逐项核对。不能自动反向转换或合并。切勿同时启用两个副本。
 
 适用契约、命令行离线转换及风险见[升级指南](release-0.10.md#可转换的-sqlite-工作区)。macOS 和 Windows 不提供该 Linux 桌面向导。Windows 不提供离线升级命令。Markdown 工作区按[单独的迁移流程](migration.md)处理。

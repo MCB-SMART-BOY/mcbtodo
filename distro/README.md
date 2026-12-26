@@ -4,7 +4,7 @@
 
 [核心 0.10.1 和 SDK 0.11.1](https://github.com/MCB-SMART-BOY/mcbtodo/releases/tag/v0.10.1) · [版本检查、升级与回退](../docs/release-0.10.md) · [系统包工作流](https://github.com/MCB-SMART-BOY/mcbtodo/actions/workflows/suite.yml) · [English quick start](../README.md#english-quick-start)
 
-**核心 0.10.1 和 SDK 0.11.1 要求工作区 IPC 9。** 用 `mcbtodo --build-info` 核对 `workspace_ipc`。配套桌面为 [Desktop 0.11.2](https://github.com/MCB-SMART-BOY/mcbtodo-desktop/releases/tag/v0.11.2)。仍需 Desktop 0.10.1 的用户请保留核心 0.9.1 和原工作区，参见[历史组合](../docs/release-0.9.1.md)。这套组合使用 IPC 5，不能连接新服务。
+**核心 0.10.1 和 SDK 0.11.1 要求工作区 IPC 9。** 用 `mcbtodo --build-info` 核对 `workspace_ipc`。配套桌面为 [Desktop 0.11.3](https://github.com/MCB-SMART-BOY/mcbtodo-desktop/releases/tag/v0.11.3)。仍需 Desktop 0.10.1 的用户请保留核心 0.9.1 和原工作区，参见[历史组合](../docs/release-0.9.1.md)。这套组合使用 IPC 5，不能连接新服务。
 
 在仓库根目录运行 `cargo build --locked --release -p mcbtodo --bin mcbtodo`，或用 `cargo install --locked --version '=0.10.1' mcbtodo` 从 crates.io 安装核心。Linux 的 CLI、TUI、MCP、后台服务和按需启动的 Worker 共享同一份 `mcbtodo`。已有 SQLite 工作区请先停服、备份并核对[旧工作区转换](../docs/scope-authorization.md#旧工作区转换)要求。
 
@@ -40,7 +40,7 @@
 
 | 平台 | 下载或安装 |
 | --- | --- |
-| Arch Linux | [源码或预编译配方](aur/README.md)在发行后单独更新。检查 `.SRCINFO` 的版本和 IPC |
+| Arch Linux | [源码或预编译配方](aur/README.md)在发行后单独更新。检查 `.SRCINFO` 的版本和 IPC。已安装 IPC 5 桌面时，请[同时升级核心和桌面](aur/README.md#从-ipc-5-升级到-ipc-9) |
 | Debian、Ubuntu | `sudo apt install ./mcbtodo_0.10.1-1_amd64.deb`。AArch64 改用 `arm64` |
 | RPM 发行版 | `sudo dnf install ./mcbtodo-0.10.1-1.x86_64.rpm`。ARM64 使用 `aarch64` |
 | 多用户 Nix | 用 [Nix 配方](nix/README.md)从本次发行源码构建核心 |
@@ -84,7 +84,7 @@ cargo xtask linux-dist --out-dir target/dist
 
 在主分支运行 [Linux system packages](../.github/workflows/suite.yml)，`core_tag` 选含完整来源清单的正式核心标签。只填核心标签即可生成核心系统包。可选的 `desktop_tag` 指定已发布桌面。工作流读取两仓的正式资产，核对仓库、标签提交、架构、构建配置、归档和二进制摘要、IPC 与运行要求。核心内置 SDK 版本从该标签的锁文件读取。桌面 SDK 按独立桌面发行源码的 crates.io 锁文件、清单和程序自报信息核对。桌面和 SDK 保持相同的主版本与中版本，补丁版本各自推进。连接时只比较工作区契约，核心及其内置 SDK 允许与桌面所用构建不同。
 
-配对验收使用 `core_tag=v0.10.1` 和 `desktop_tag=v0.11.2`。历史组合的复验应使用[对应版本的工具和输入](https://github.com/MCB-SMART-BOY/mcbtodo/blob/v0.9.1/distro/README.md#linux-组合包)。
+配对验收使用 `core_tag=v0.10.1` 和 `desktop_tag=v0.11.3`。历史组合的复验应使用[对应版本的工具和输入](https://github.com/MCB-SMART-BOY/mcbtodo/blob/v0.9.1/distro/README.md#linux-组合包)。
 
 本地复验请使用本机架构的 Linux 环境，安装 dpkg-dev、rpm、rpm2cpio、cpio 和 libarchive-tools。核心仓库需有对应标签，以下输出目录应尚不存在。
 
