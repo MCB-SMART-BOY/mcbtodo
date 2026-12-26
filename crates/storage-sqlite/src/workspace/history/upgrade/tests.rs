@@ -228,3 +228,5 @@ fn conversion_rejects_a_missing_or_invalid_original_confirmation() -> Result<()>
     assert!(!db.table_exists(None, "citations")?);
     Ok(())
 }
+
+mod previews;
