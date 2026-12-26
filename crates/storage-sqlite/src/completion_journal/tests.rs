@@ -57,3 +57,93 @@ fn completion_preview_commits_only_on_the_disposable_copy() -> Result<()> {
     CompletionJournal::open_for_recovery(&root)?;
     Ok(())
 }
+
+#[test]
+fn upgrading_a_native_v2_database_preserves_its_cursor_and_unknown_origin() -> Result<()> {
+    // Create the old six-column table directly. Removing columns from a current
+    // database would leave a ledger, which did not exist at the time.
+    let dir = tempfile::tempdir()?;
+    let root = dir.path().canonicalize()?;
+    let path = root.join(DATABASE);
+    let old = Connection::open(&path)?;
+    old.execute_batch(
+        "CREATE TABLE work_unit_completions (
+            sequence INTEGER PRIMARY KEY,
+            event TEXT NOT NULL,
+            before_digest TEXT NOT NULL,
+            after_digest TEXT NOT NULL,
+            pending INTEGER NOT NULL CHECK (pending IN (0, 1)),
+            origin_device_id TEXT
+         ) STRICT;
+         CREATE UNIQUE INDEX one_pending_completion
+             ON work_unit_completions(pending) WHERE pending = 1;
+         PRAGMA user_version = 2;",
+    )?;
+    old.pragma_update(None, "application_id", APPLICATION_ID)?;
+    let before = "a".repeat(64);
+    let after = "b".repeat(64);
+    let device = Id::from_u128(12);
+    let event = |id| WorkUnitCompleted {
+        event_id: Id::from_u128(id),
+        project_id: Id::from_u128(1),
+        parent_task_id: Id::from_u128(2),
+        work_unit_id: Id::from_u128(id + 10),
+        occurred_at: chrono::DateTime::UNIX_EPOCH,
+        previous_status: mcbtodo_domain::WorkUnitStatus::Todo,
+        evidence: Vec::new(),
+    };
+    for (seq, pending, origin) in [(7, false, Some(device.to_string())), (9, true, None)] {
+        old.execute(
+            "INSERT INTO work_unit_completions VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
+            params![
+                seq,
+                serde_json::to_string(&event(seq as u128))?,
+                before,
+                after,
+                pending,
+                origin
+            ],
+        )?;
+    }
+    drop(old);
+    let original = fs::read(&path)?;
+    let validate = |p: PendingCompletion| {
+        assert_eq!(p.event, event(9));
+        assert_eq!(p.before, before);
+        assert_eq!(p.after, after);
+        Ok(())
+    };
+    let preview = CompletionJournal::upgrade(&root, false, validate)?;
+    assert_eq!((preview.source_version, preview.target_version), (2, 3));
+    assert!(preview.requires_upgrade && !preview.applied);
+    assert_eq!(fs::read(&path)?, original);
+    assert!(
+        CompletionJournal::upgrade(&root, true, |_| anyhow::bail!("changed document")).is_err()
+    );
+    assert_eq!(fs::read(&path)?, original);
+
+    assert!(CompletionJournal::upgrade(&root, true, validate)?.applied);
+    let journal = CompletionJournal::open_for_recovery(&root)?;
+    let ledger = journal.ledger_id()?;
+    assert_eq!(journal.watermark()?, 7);
+    let rows = journal.page(0, true)?;
+    assert_eq!(rows.len(), 1);
+    assert_eq!(rows[0].sequence, 7);
+    assert_eq!(rows[0].event, event(7));
+    assert_eq!(rows[0].observed_revision, before);
+    assert_eq!(rows[0].origin_device_id, Some(device));
+    journal.commit()?;
+    drop(journal);
+
+    assert!(!CompletionJournal::upgrade(&root, true, |_| unreachable!())?.applied);
+    let reopened = CompletionJournal::open_for_recovery(&root)?;
+    assert_eq!(reopened.ledger_id()?, ledger);
+    assert_eq!(reopened.watermark()?, 9);
+    let tail = reopened.page(7, true)?;
+    assert_eq!(tail.len(), 1);
+    assert_eq!(tail[0].sequence, 9);
+    assert_eq!(tail[0].event, event(9));
+    assert_eq!(tail[0].origin_device_id, None);
+    assert!(reopened.page(9, false)?.is_empty());
+    Ok(())
+}
