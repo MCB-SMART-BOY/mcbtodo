@@ -85,8 +85,12 @@ impl Resident {
         // Normalize before checking *all* existing scope and lineage rules.
         // The same resident processes the cursor check and the mutation.
         let approved = if let Command::AdminAt { base, operation } = command {
-            if !matches!(operation, Admin::Grant { .. } | Admin::Revoke { .. }) {
-                return Err(FailureCode::InvalidRequest).context("expected a grant or revocation");
+            if !matches!(
+                operation,
+                Admin::Grant { .. } | Admin::Revoke { .. } | Admin::EditRoster(_)
+            ) {
+                return Err(FailureCode::InvalidRequest)
+                    .context("expected a grant, revocation or roster change");
             }
             command = Command::Admin(operation);
             Some(base)

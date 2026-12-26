@@ -2,6 +2,8 @@
 //! after creation or restore must be retried on the new directory.
 use super::{BACKUP_MANIFEST, Desk, WorkspacePaths, is_workspace, location, requires_upgrade};
 use crate::host::installed;
+#[cfg(target_os = "linux")]
+mod migration;
 use anyhow::{Context as _, Result, bail, ensure};
 use chrono::NaiveDate;
 use chrono_tz::Tz;
@@ -9,6 +11,8 @@ use chrono_tz::Tz;
 use mcbtodo_platform::service::{Purpose, inspect};
 use mcbtodo_platform::workspace::SetupFailure as LocalFailure;
 use mcbtodo_protocol::{ProtocolError, workspace::FailureCode};
+#[cfg(target_os = "linux")]
+pub use migration::{Migration, Prepared, Review};
 use std::{
     fs, io,
     path::{Path, PathBuf},
@@ -63,6 +67,40 @@ fn classify(root: &Path) -> Result<Kind> {
     )
 }
 
+// Normal service discovery rejects a selection from an older contract. Only
+// onboarding may offer it for offline conversion. Recheck the persisted UUID
+// as well as the exact supported manifest before showing the location.
+fn setup_root(paths: &WorkspacePaths, path: Option<&Path>) -> Result<PathBuf> {
+    match location::resolve(paths, path) {
+        Err(error) if path.is_none() => {
+            if let Ok(root) = selected_upgrade(paths) {
+                return Ok(root);
+            }
+            Err(error)
+        }
+        result => result,
+    }
+}
+
+fn selected_upgrade(paths: &WorkspacePaths) -> Result<PathBuf> {
+    #[derive(serde::Deserialize)]
+    #[serde(deny_unknown_fields)]
+    struct Selection {
+        path: PathBuf,
+        root: mcbtodo_domain::Id,
+    }
+    let selection: Selection =
+        serde_json::from_str(&paths.read_state_file(&paths.state_dir().join("workspace.json"))?)?;
+    ensure!(
+        selection.path.is_absolute() && classify(&selection.path)? == Kind::Upgrade,
+        "请选择已知的旧工作区"
+    );
+    let (id, _) =
+        mcbtodo_platform::workspace::manifest::manifest_text(&selection.path.join(".mcb"))?;
+    ensure!(id == selection.root, SetupIssue::RootChanged);
+    Ok(selection.path)
+}
+
 #[derive(Clone)]
 pub struct Target {
     pub root: PathBuf,
@@ -76,7 +114,7 @@ impl Target {
             paths.home_dir().is_absolute(),
             crate::ClientError::InvalidRequest
         );
-        let root = location::resolve(paths, path)?;
+        let root = setup_root(paths, path)?;
         let kind = classify(&root)?;
         if path.is_none() && kind == Kind::Other && root == paths.vault_root() {
             let other = location::alternate(paths);
@@ -164,9 +202,9 @@ impl Target {
     }
 }
 
-fn check_preparation(kind: Kind, result: std::process::Output) -> Result<()> {
+fn check_preparation(kind: Kind, result: std::process::Output) -> Result<Vec<u8>> {
     if result.status.success() {
-        return Ok(());
+        return Ok(result.stdout);
     }
     match LocalFailure::from_status(result.status) {
         Some(LocalFailure::OwnerBusy) => bail!(LocalFailure::OwnerBusy),
@@ -257,6 +295,36 @@ impl Target {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn selected_previous_contract_opens_the_upgrade_wizard_without_changing_the_selection()
+    -> Result<()> {
+        use mcbtodo_domain::Id;
+        use mcbtodo_platform::workspace::manifest::{
+            CURRENT_CONTRACT, PERSONAL_SOURCE, manifest_for,
+        };
+        let temp = tempfile::tempdir()?;
+        let paths = WorkspacePaths::from_home(temp.path().canonicalize()?);
+        let source = paths.home_dir().join("prior");
+        let manifest = source.join(".mcb/manifest.toml");
+        fs::create_dir_all(source.join(".mcb"))?;
+        let id = Id::new_v4();
+        fs::write(&manifest, manifest_for(id, CURRENT_CONTRACT))?;
+        location::select(&paths, &source, id)?;
+        let selection = paths.state_dir().join("workspace.json");
+        let before = fs::read(&selection)?;
+        fs::write(&manifest, manifest_for(id, PERSONAL_SOURCE))?;
+        let target = Target::discover(&paths, None)?;
+        assert_eq!(target.kind, Kind::Upgrade);
+        assert_eq!(target.root, source);
+        assert!(location::resolve(&paths, None).is_err());
+        fs::write(&manifest, manifest_for(Id::new_v4(), PERSONAL_SOURCE))?;
+        assert!(Target::discover(&paths, None).is_err());
+        fs::write(&manifest, manifest_for(id, "unknown"))?;
+        assert!(Target::discover(&paths, None).is_err());
+        assert_eq!(fs::read(selection)?, before);
+        Ok(())
+    }
 
     #[test]
     fn setup_rejects_relative_home_before_discovery_or_preparation() -> Result<()> {

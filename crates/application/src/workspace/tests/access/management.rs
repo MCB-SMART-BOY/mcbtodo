@@ -545,3 +545,65 @@ fn only_root_management_grants_count_and_scoped_tickets_stay_scoped() -> Result<
     assert!(app.handle(roster(team, Some(local), None)).is_err());
     Ok(())
 }
+
+#[test]
+fn reviewed_roster_changes_require_a_manager_and_the_unchanged_access_snapshot() -> Result<()> {
+    let (_dir, mut app) = setup(16)?;
+    let (alice, ordinary) = user(&mut app, "Alice")?;
+    let bob = add(&mut app, "Bob")?;
+    let root = app.workspace.head().root;
+    app.handle(roster(root, None, Some(alice)))?;
+    let before = app.workspace.head().clone();
+    let replace = |base| Command::Scoped {
+        scope: root,
+        operation: Box::new(Command::AdminAt {
+            base,
+            operation: Admin::EditRoster(RosterEdit {
+                team: root,
+                remove: Some(alice),
+                add: Some(bob),
+                session: None,
+            }),
+        }),
+    };
+    app.handle(issue(Subject::Team(root), &[Read, Write], None))?;
+    let current = app.workspace.head().clone();
+    let denied = app
+        .handle_as(named(ordinary), replace(current.clone()))
+        .unwrap_err();
+    assert_eq!(
+        denied.downcast_ref::<FailureCode>(),
+        Some(&FailureCode::PermissionDenied)
+    );
+    let stale = app.handle(replace(before)).unwrap_err();
+    assert_eq!(
+        stale.downcast_ref::<FailureCode>(),
+        Some(&FailureCode::Conflict)
+    );
+    assert_eq!(app.workspace.head(), &current);
+    assert_eq!(
+        app.workspace.current()?.roster(root).collect::<Vec<_>>(),
+        [alice]
+    );
+    let Reply::Receipt(receipt) = app.handle(replace(current.clone()))? else {
+        unreachable!()
+    };
+    assert_eq!(receipt.cursor.seq, current.seq + 1);
+    assert_eq!(
+        app.workspace.current()?.roster(root).collect::<Vec<_>>(),
+        [bob]
+    );
+    assert!(
+        !app.workspace
+            .current()?
+            .available_grants(alice, root)
+            .any(|g| g.rights.contains(&Write))
+    );
+    assert!(
+        app.workspace
+            .current()?
+            .available_grants(bob, root)
+            .any(|g| g.rights.contains(&Write))
+    );
+    Ok(())
+}

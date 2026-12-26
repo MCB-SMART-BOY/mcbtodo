@@ -18,7 +18,7 @@ pub use mcbtodo_domain::{
     planning::{PlanRequest, PlanResponse},
     workspace::{
         Action, Cursor, Project, Receipt, Request, Resource, Scope, TimeBlock, WorkItem,
-        access::{Grant, Identity, Right, SessionInfo, UserView as User},
+        access::{Grant, Identity, Right, SessionInfo, Subject, UserView as User},
         service::{
             BoardUpdate, DailyReview, Page, PublicSnapshot, Query, ScopeNotes, Status, View,
         },

@@ -1,5 +1,6 @@
 //! Linux process lifetime follows a kernel-held file lock. Never guess from a
 //! PID, and never redispatch on restart. Results are journaled before commit.
+mod journal;
 use super::*;
 use crate::desk::{RunUpdate, WriteStatus};
 use chrono::Utc;
@@ -14,6 +15,7 @@ use std::{
     time::Duration,
 };
 
+const MAX_RESULT: usize = 8192;
 const WORKER: &str = "--background-worker";
 
 fn state(path: &Path) -> Result<Option<BackgroundState>> {
@@ -60,12 +62,28 @@ fn cleanup(path: &Path) {
     }
 }
 
-fn bounded(mut text: String) -> String {
-    if text.len() > 8192 {
-        text.truncate(text.floor_char_boundary(8128));
-        text.push_str("…（超长回复，已截取）");
+fn bounded(mut text: String, limit: usize) -> String {
+    const MARKER: &str = "…（超长回复，已截取）";
+    if text.len() > limit {
+        text.truncate(text.floor_char_boundary(limit - MARKER.len()));
+        text.push_str(MARKER);
     }
     text
+}
+
+fn delivery(agent: &str, target: &str, text: String) -> String {
+    let model = target
+        .split(" · ")
+        .find(|t| *t != "已有设置")
+        .unwrap_or("原生模型");
+    // The run already records the executor. Keep the optional display
+    // label only when it fits without discarding any part of the reply.
+    let mut label = format!("{agent} · {model}\n");
+    if label.len() + text.len() > MAX_RESULT {
+        return bounded(text, MAX_RESULT);
+    }
+    label.push_str(&text);
+    label
 }
 
 impl BackgroundJob {
@@ -105,11 +123,16 @@ impl BackgroundJob {
         Ok(())
     }
 
-    fn result(&self, desk: &mut Desk, path: &Path) -> Result<RunUpdate> {
-        let output = self.execute(desk);
+    // Once the provider has returned, do not require another round trip
+    // until the outcome is durable. Publication refreshes and reauthorizes.
+    fn settle(
+        &self,
+        paths: &WorkspacePaths,
+        path: &Path,
+        output: Result<String>,
+    ) -> Result<RunUpdate> {
         // Stop and publication must never both win, even if the response
         // races a click or we spend time rebasing a rejected result.
-        let paths = desk.paths.as_ref().context("缺少设备目录")?;
         let phase = path.with_extension("phase");
         let cancelled = match paths.compare_write_state(&phase, Some("running"), b"finishing") {
             Ok(()) => false,
@@ -125,27 +148,14 @@ impl BackgroundJob {
             });
         }
         let (success, text) = match output {
-            Ok(text) => (
-                true,
-                bounded(format!(
-                    "{} · {}\n{}",
-                    self.agent,
-                    self.target
-                        .split(" · ")
-                        .find(|t| *t != "已有设置")
-                        .unwrap_or("原生模型"),
-                    text.trim()
-                )),
-            ),
+            Ok(text) => (true, delivery(&self.agent, &self.target, text)),
             Err(error) => {
                 // Never publish a raw provider/network error to other members.
                 // Keep only a bounded diagnostic on the initiating device.
-                if let Some(paths) = &desk.paths {
-                    let _ = paths.write_state_file(
-                        &path.with_extension("error"),
-                        bounded(format!("{error:#}")).as_bytes(),
-                    );
-                }
+                let _ = paths.write_state_file(
+                    &path.with_extension("error"),
+                    bounded(format!("{error:#}"), 4096).as_bytes(),
+                );
                 (
                     false,
                     format!(
@@ -291,11 +301,9 @@ impl Desk {
             "缺少任务锁"
         );
         paths.compare_write_state(&path.with_extension("sent"), None, b"1")?;
-        let update = job.result(&mut desk, &path)?;
-        paths.write_state_file(
-            &path.with_extension("result"),
-            &serde_json::to_vec(&update)?,
-        )?;
+        let output = job.execute(&mut desk);
+        let update = job.settle(&paths, &path, output)?;
+        journal::stage(&paths, &path, &update)?;
         desk.publish_background(job.item, job.run, update)?;
         cleanup(&path);
         Ok(())
@@ -391,13 +399,7 @@ impl Desk {
             anyhow::bail!("请先核对后台写入回执，尚未补记");
         }
         let update = match expected {
-            BackgroundState::ResultSaved => serde_json::from_str(
-                &self
-                    .paths
-                    .as_ref()
-                    .context("缺少设备目录")?
-                    .read_state_file(&path.with_extension("result"))?,
-            )?,
+            BackgroundState::ResultSaved => journal::load(paths, &path)?,
             BackgroundState::Interrupted => RunUpdate::Stop {
                 item,
                 run,
@@ -442,8 +444,19 @@ mod tests {
     }
 
     #[test]
+    fn a_model_label_cannot_truncate_an_in_budget_reply() {
+        let body = "汉字\n\"".repeat(1024);
+        assert_eq!(body.len(), MAX_RESULT);
+        assert!(delivery("agent", "已有设置 · model", body.clone()) == body);
+        assert_eq!(
+            delivery("agent", "已有设置 · model", "短回复".into()),
+            "agent · model\n短回复"
+        );
+    }
+
+    #[test]
     fn shared_summary_is_utf8_and_bounded() {
-        let output = bounded("并行".repeat(5000));
+        let output = bounded("并行".repeat(5000), MAX_RESULT);
         assert!(output.ends_with("已截取）") && output.len() <= 8192);
     }
 
@@ -584,11 +597,12 @@ args = ["-c", "{message: (.focus.title + .prompt)}"]
             fs::write(&config, setup.replace(".focus.title", ".prompt"))?;
             assert!(job.execute(desk).is_err());
             fs::write(&config, setup)?;
+            let output = job.execute(desk);
             let RunUpdate::Finish {
                 success: true,
                 result,
                 ..
-            } = job.result(desk, &path)?
+            } = job.settle(&paths, &path, output)?
             else {
                 anyhow::bail!("expected a successful reply")
             };
@@ -605,10 +619,29 @@ args = ["-c", "{message: (.focus.title + .prompt)}"]
             }
             assert_eq!(state(&path)?, Some(BackgroundState::Finishing));
             assert!(desk.stop_background(item, job.run).is_err());
+            // Lose the resident after a complete response. Local settlement
+            // must preserve the delivery, publication still needs authority.
+            paths.compare_write_state(&phase, Some("finishing"), b"running")?;
+            let socket = paths.socket_path();
+            let offline = socket.with_extension("offline");
+            fs::rename(&socket, &offline)?;
+            let body = "汉字\n\"".repeat(1024);
+            let update = job.settle(&paths, &path, Ok(body.clone()))?;
+            journal::stage(&paths, &path, &update)?;
+            let published = desk.publish_background(item, job.run, update.clone());
+            fs::rename(offline, socket)?;
+            assert!(published.is_err());
+            assert_eq!(journal::load(&paths, &path)?, update);
+            assert!(
+                matches!(update, RunUpdate::Finish { success: true, result, .. } if result == body)
+            );
             // Recreate the opposite order of the same race on this test fixture.
             paths.compare_write_state(&phase, Some("finishing"), b"running")?;
             desk.stop_background(item, job.run)?;
-            assert!(matches!(job.result(desk, &path)?, RunUpdate::Stop { .. }));
+            assert!(matches!(
+                job.settle(&paths, &path, Ok(body))?,
+                RunUpdate::Stop { .. }
+            ));
             Ok(())
         })
     }

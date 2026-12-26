@@ -322,7 +322,6 @@ impl BackgroundJob {
             })?
         };
         desk.check_agent_rules(access)?;
-        self.check(desk, false)?;
         ensure!(
             reply.edits.is_empty() && tools.is_empty(),
             "后台执行只接受文字成果"

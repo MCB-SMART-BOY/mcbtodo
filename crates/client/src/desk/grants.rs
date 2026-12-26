@@ -1,7 +1,7 @@
 //! One observed grant set, reviewed and committed against the same cursor.
 //! Local agent preferences are never an input to this shared authority.
 use super::{Desk, Id, Right};
-use crate::{GrantId, GrantOutcome, UserId};
+use crate::{GrantId, GrantOutcome, UserId, workspace::Subject};
 use anyhow::{Result, ensure};
 pub use mcbtodo_domain::workspace::access::ScopeAccess;
 use std::collections::BTreeSet;
@@ -35,7 +35,7 @@ impl Desk {
     ) -> Result<GrantOutcome> {
         ensure!(
             self.is_owner() && observed.scope == self.scope,
-            "需要本范围的所有者确认"
+            "需要本范围的管理凭据"
         );
         let session = self.sdk_session()?;
         let snapshot = session.decode_scope_access(observed.clone())?;
@@ -50,11 +50,13 @@ impl Desk {
                     "普通授权须包含查看工作。管理授权仅限根范围，可另加委托权"
                 );
                 ensure!(
-                    !observed.grants.iter().any(|g| g.subject
-                        == mcbtodo_domain::workspace::access::Subject::User(user)
-                        && g.issuer == self.user_id()
-                        && g.parent.is_none()
-                        && rights.is_subset(&g.rights)),
+                    !observed
+                        .grants
+                        .iter()
+                        .any(|g| g.subject == Subject::User(user)
+                            && g.issuer == self.user_id()
+                            && g.parent.is_none()
+                            && rights.is_subset(&g.rights)),
                     "已有直接授权覆盖这些权限"
                 );
                 session.review_grant(
@@ -70,6 +72,148 @@ impl Desk {
             }
         };
         Ok(session.confirm_grant(&review))
+    }
+}
+
+fn check_roster(observed: &ScopeAccess, team: Id, members: &[Id]) -> Result<()> {
+    let users: BTreeSet<_> = observed.users.iter().map(|u| u.id).collect();
+    let roster: BTreeSet<_> = members.iter().copied().collect();
+    ensure!(
+        members.len() == roster.len()
+            && roster.is_subset(&users)
+            && observed.rosters.get(&team).is_none_or(|ids| ids == &roster),
+        "团队名册与授权列表不一致，请刷新后重新核对"
+    );
+    Ok(())
+}
+
+impl Desk {
+    fn team_session(&self, observed: &ScopeAccess, team: Id) -> Result<crate::Session> {
+        ensure!(
+            self.is_owner() && observed.scope == self.scope && !team.is_nil(),
+            "需要当前范围的管理凭据和有效团队"
+        );
+        self.sdk_session()
+    }
+
+    /// Read direct members and every active grant to this team across scopes.
+    /// The final identity read pins both results to the original review.
+    pub fn team_access_at(
+        &self,
+        observed: &ScopeAccess,
+        team: Id,
+    ) -> Result<(Vec<Id>, Vec<crate::workspace::Grant>)> {
+        let session = self.team_session(observed, team)?;
+        session.decode_scope_access(observed.clone())?;
+        let mut workspace = session.workspace();
+        let members = workspace.roster(team)?;
+        let grants: Vec<_> = workspace
+            .grants()?
+            .into_iter()
+            .filter(|g| !g.revoked && g.subject == Subject::Team(team))
+            .collect();
+        let identity = workspace.whoami()?;
+        ensure!(
+            identity.user.owner && identity.cursor == observed.cursor,
+            "工作区已更新，请刷新后重新核对团队授权"
+        );
+        check_roster(observed, team, &members)?;
+        // Team grants are always direct. A delegated path can be inactive
+        // without a revoked flag and must never be shown as a team grant.
+        ensure!(
+            grants.iter().all(|g| g.parent.is_none()
+                && Right::valid_set(&g.rights, g.scope == observed.cursor.root)),
+            crate::ClientError::InvalidResponse
+        );
+        Ok((members, grants))
+    }
+
+    /// Grant the selected scope to all present and future direct members.
+    pub fn grant_team_at(
+        &self,
+        observed: &ScopeAccess,
+        team: Id,
+        rights: BTreeSet<Right>,
+    ) -> Result<GrantOutcome> {
+        let session = self.team_session(observed, team)?;
+        let snapshot = session.decode_scope_access(observed.clone())?;
+        ensure!(
+            !observed
+                .grants
+                .iter()
+                .any(|g| g.subject == Subject::Team(team)
+                    && g.issuer == self.user_id()
+                    && rights.is_subset(&g.rights)),
+            "已有团队授权覆盖这些权限"
+        );
+        let review = session.review_team_grant(
+            &snapshot,
+            crate::ScopeId(team),
+            rights.into_iter().map(crate::Right::from_domain),
+        )?;
+        Ok(session.confirm_grant(&review))
+    }
+
+    /// Add, remove or replace a direct member atomically. Never retry with
+    /// an unbound Admin command, including on IPC 9 services predating this
+    /// operation. A lost reply must be reconciled against a new review.
+    pub fn edit_team_at(
+        &self,
+        observed: &ScopeAccess,
+        team: Id,
+        remove: Option<Id>,
+        add: Option<Id>,
+    ) -> Result<()> {
+        use crate::ClientError;
+        use mcbtodo_domain::workspace::{
+            access::{Admin, Effect, RosterEdit},
+            service::{Command, Reply},
+        };
+        use mcbtodo_protocol::workspace::ExchangeError;
+        let session = self.team_session(observed, team)?;
+        session.decode_scope_access(observed.clone())?;
+        ensure!(
+            remove != add
+                && remove
+                    .into_iter()
+                    .chain(add)
+                    .all(|id| observed.users.iter().any(|u| u.id == id)),
+            "请选择不同的已有账号"
+        );
+        let edit = RosterEdit {
+            team,
+            remove,
+            add,
+            session: None,
+        };
+        let base = &observed.cursor;
+        match session.exchange(Command::AdminAt {
+            base: base.clone(),
+            operation: Admin::EditRoster(edit),
+        }) {
+            Ok(Reply::Receipt(r))
+                if r.effect == Some(Effect::Roster(edit))
+                    && r.actor.as_ref().is_some_and(|a| {
+                        a.user == self.user_id()
+                            && a.session == self.session_id()
+                            && a.scope == self.scope
+                    })
+                    && r.cursor.root == base.root
+                    && r.cursor.epoch == base.epoch
+                    && Some(r.cursor.seq) == base.seq.checked_add(1) =>
+            {
+                Ok(())
+            }
+            Err(ExchangeError::NotSent(e)) => Err(ClientError::protocol(e).into()),
+            Err(ExchangeError::Rejected(failure)) => match ClientError::code(failure.code) {
+                ClientError::InvalidRequest => anyhow::bail!(
+                    "核心拒绝名册变更。核心 0.10.0 不支持核对版本后变更名册，请升级核心或核对名单后使用 mcbtodo team 命令"
+                ),
+                ClientError::Conflict => anyhow::bail!("工作区已更新，请重新核对团队授权"),
+                e => Err(e.into()),
+            },
+            _ => anyhow::bail!("名册变更结果未知，未重新提交，请核对名册和审计记录"),
+        }
     }
 }
 
@@ -912,7 +1056,7 @@ mod member_windows {
                 grants: vec![Grant {
                     id: Id::from_u128(7),
                     issuer: owner.id,
-                    subject: mcbtodo_domain::workspace::access::Subject::User(user),
+                    subject: Subject::User(user),
                     scope,
                     rights: [Right::Read].into(),
                     parent: None,
@@ -1234,7 +1378,7 @@ mod member_windows {
                 grants: vec![Grant {
                     id: Id::from_u128(5),
                     issuer: caller,
-                    subject: mcbtodo_domain::workspace::access::Subject::User(user),
+                    subject: Subject::User(user),
                     scope,
                     rights: [Right::Read].into(),
                     parent: None,
@@ -1258,5 +1402,39 @@ mod member_windows {
             list.grants[0].rights = [Right::Write].into();
             assert!(!authorized(&list, user));
         }
+    }
+}
+
+#[cfg(test)]
+mod team_tests {
+    use super::*;
+    use crate::workspace::{Cursor, User};
+
+    #[test]
+    fn roster_review_rejects_duplicates_and_unknown_or_missing_users() {
+        let team = Id::new_v4();
+        let user = Id::new_v4();
+        let mut observed = ScopeAccess {
+            cursor: Cursor {
+                root: team,
+                epoch: Id::new_v4(),
+                seq: 1,
+                digest: "current".into(),
+            },
+            scope: team,
+            users: vec![User {
+                id: user,
+                name: "Manager".into(),
+                owner: true,
+            }],
+            grants: vec![],
+            rosters: [(team, [user].into())].into(),
+        };
+        assert!(check_roster(&observed, team, &[user]).is_ok());
+        assert!(check_roster(&observed, team, &[user, user]).is_err());
+        assert!(check_roster(&observed, team, &[]).is_err());
+        observed.rosters.clear();
+        assert!(check_roster(&observed, team, &[user]).is_ok());
+        assert!(check_roster(&observed, team, &[Id::new_v4()]).is_err());
     }
 }

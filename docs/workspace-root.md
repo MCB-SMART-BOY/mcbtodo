@@ -4,7 +4,7 @@
 
 **已有工作区先核对路径。** 显式指定 `--vault` 优先。省略时沿用已保存的本机选择，选中的目录缺失或根身份变化时请重新选择。尚无选择时先检查 `~/.mcbtodo/vault`。若该处没有单根工作区，还会查找原桌面入口建立的 `~/.mcbtodo/desktop-workspace`。用 `mcbtodo --vault 路径 workspace head` 核对目标根，用 `mcbtodo --vault 路径 workspace use` 保存选择。
 
-**从 0.9.1 等旧版升级。** [核心 0.10.0](release-0.10.md) 使用 IPC 9，不能直接打开旧契约的 SQLite 工作区。若仍需 Desktop 0.10.1，请保留核心 0.9.1 和原库。切换前先停服，保留完整旧根、配套文件和旧程序。按[升级旧 SQLite 工作区](migration.md#升级旧-sqlite-工作区)核对来源，在新目录运行 `mcbtodo upgrade 源根 新根`。没有本机绑定且有多位管理者时，追加 `--manager USER_ID`。核对新根、回执及[管理授权](scope-authorization.md#旧工作区转换)后再选择新根。转换保留源目录，新根关闭旧会话并撤销普通授权。Markdown 库不会自动导入。
+**从 0.9.1 等旧版升级。** [核心 0.10.1](release-0.10.1.md) 使用 IPC 9，不能直接打开旧契约的 SQLite 工作区。若仍需 Desktop 0.10.1，请保留核心 0.9.1 和原库。切换前先停服，保留完整旧根、配套文件和旧程序。按[升级旧 SQLite 工作区](migration.md#升级旧-sqlite-工作区)核对来源，在新目录运行 `mcbtodo upgrade 源根 新根`。没有本机绑定且有多位管理者时，追加 `--manager USER_ID`。核对新根、回执及[管理授权](scope-authorization.md#旧工作区转换)后再选择新根。转换保留源目录，新根关闭旧会话并撤销普通授权。Markdown 库不会自动导入。
 
 **从空目录试用。** 以下演练隔离 HOME 和配置，保留原库。建库前停用同一 HOME 下的 Daemon。TUI 和 MCP 共用[范围会话和计划](workspace-desk.md)。现已支持[离线备份与换机恢复](migration.md#单根-sqlite-换机演练)。跨设备成员可通过 [TLS 会话](scope-authorization.md#同机跨账号与跨设备)直接访问共享 Scope。工作区仍由服务端独占，客户端不复制数据库。
 

@@ -1,23 +1,23 @@
 # 安装、打包与发行
 
-## 安装 0.10.0 核心
+## 安装 0.10.1 核心
 
-[核心 0.10.0 和 SDK 0.11.0](https://github.com/MCB-SMART-BOY/mcbtodo/releases/tag/v0.10.0) · [版本检查、升级与回退](../docs/release-0.10.md) · [系统包工作流](https://github.com/MCB-SMART-BOY/mcbtodo/actions/workflows/suite.yml) · [English quick start](../README.md#english-quick-start)
+[核心 0.10.1 和 SDK 0.11.1](https://github.com/MCB-SMART-BOY/mcbtodo/releases/tag/v0.10.1) · [版本检查、升级与回退](../docs/release-0.10.md) · [系统包工作流](https://github.com/MCB-SMART-BOY/mcbtodo/actions/workflows/suite.yml) · [English quick start](../README.md#english-quick-start)
 
-**核心 0.10.0 和 SDK 0.11.0 要求工作区 IPC 9。** 用 `mcbtodo --build-info` 核对 `workspace_ipc`。本次发行没有配套的桌面版。仍需 Desktop 0.10.1 的用户请保留核心 0.9.1 和原工作区，参见[历史组合](../docs/release-0.9.1.md)。这套组合使用 IPC 5，不能连接新服务。
+**核心 0.10.1 和 SDK 0.11.1 要求工作区 IPC 9。** 用 `mcbtodo --build-info` 核对 `workspace_ipc`。配套桌面为 [Desktop 0.11.1](https://github.com/MCB-SMART-BOY/mcbtodo-desktop/releases/tag/v0.11.1)。仍需 Desktop 0.10.1 的用户请保留核心 0.9.1 和原工作区，参见[历史组合](../docs/release-0.9.1.md)。这套组合使用 IPC 5，不能连接新服务。
 
-在仓库根目录运行 `cargo build --locked --release -p mcbtodo --bin mcbtodo`，或用 `cargo install --locked --version '=0.10.0' mcbtodo` 从 crates.io 安装核心。Linux 的 CLI、TUI、MCP、后台服务和按需启动的 Worker 共享同一份 `mcbtodo`。已有 SQLite 工作区请先停服、备份并核对[旧工作区转换](../docs/scope-authorization.md#旧工作区转换)要求。
+在仓库根目录运行 `cargo build --locked --release -p mcbtodo --bin mcbtodo`，或用 `cargo install --locked --version '=0.10.1' mcbtodo` 从 crates.io 安装核心。Linux 的 CLI、TUI、MCP、后台服务和按需启动的 Worker 共享同一份 `mcbtodo`。已有 SQLite 工作区请先停服、备份并核对[旧工作区转换](../docs/scope-authorization.md#旧工作区转换)要求。
 
 用 `mcbtodo serve` 启动前台服务。默认只开放同一系统账号的本地套接字。要向其他账号或设备共享 Scope，请按[会话与 TLS 设置](../docs/scope-authorization.md#同机跨账号与跨设备)显式启用监听。系统包的用户单元 `mcbtodo-daemon.service` 调用 `/usr/bin/mcbtodo serve`，Nix 使用该次构建的 store 路径。对固定路径的用户安装，可用 `mcbtodo service install` 生成用户单元。详见[用户服务与终端路径](../deploy/systemd/README.md)。
 
 ### 选择安装包
 
-从[核心发行页](https://github.com/MCB-SMART-BOY/mcbtodo/releases/tag/v0.10.0)选择与目标系统和架构匹配的归档，下载同名 `.sha256` 并核对。桌面和 Android 应用独立发版。
+从[核心发行页](https://github.com/MCB-SMART-BOY/mcbtodo/releases/tag/v0.10.1)选择与目标系统和架构匹配的归档，下载同名 `.sha256` 并核对。桌面和 Android 应用独立发版。
 
 | 需求 | 发行文件与使用方式 |
 | --- | --- |
 | Linux 终端和服务 | `mcbtodo-linux-<架构>.tar.gz` 包含核心、用户服务单元和许可文件 |
-| 开发自有客户端 | `mcbtodo-client-0.11.0.tar.gz` 提供 Rust SDK 源码，按[客户端说明](../crates/client/README.md)接入服务 |
+| 开发自有客户端 | `mcbtodo-client-0.11.1.tar.gz` 提供 Rust SDK 源码，按[客户端说明](../crates/client/README.md)接入服务 |
 | 单独管理系统包 | 核心提供 `mcbtodo-workspace-ipc-9`，可独立安装。安装前检查现有客户端是否仍依赖旧版契约 |
 | 复验历史桌面组合 | 核心 0.9.1 和 Desktop 0.10.1 的安装与组合包见[当时的配对说明](https://github.com/MCB-SMART-BOY/mcbtodo/blob/v0.9.1/distro/README.md#按平台安装) |
 
@@ -36,20 +36,20 @@
 
 ### 按平台安装
 
-下表使用核心 0.10.0 的文件名。macOS 和 Windows 核心提供离线终端和 SQLite 子进程，Windows 工作区必须位于本地 NTFS 卷。
+下表使用核心 0.10.1 的文件名。macOS 和 Windows 核心提供离线终端和 SQLite 子进程，Windows 工作区必须位于本地 NTFS 卷。
 
 | 平台 | 下载或安装 |
 | --- | --- |
 | Arch Linux | [源码或预编译配方](aur/README.md)在发行后单独更新。检查 `.SRCINFO` 的版本和 IPC |
-| Debian、Ubuntu | `sudo apt install ./mcbtodo_0.10.0-1_amd64.deb`。AArch64 改用 `arm64` |
-| RPM 发行版 | `sudo dnf install ./mcbtodo-0.10.0-1.x86_64.rpm`。ARM64 使用 `aarch64` |
+| Debian、Ubuntu | `sudo apt install ./mcbtodo_0.10.1-1_amd64.deb`。AArch64 改用 `arm64` |
+| RPM 发行版 | `sudo dnf install ./mcbtodo-0.10.1-1.x86_64.rpm`。ARM64 使用 `aarch64` |
 | 多用户 Nix | 用 [Nix 配方](nix/README.md)从本次发行源码构建核心 |
 | 其他 Linux | 按 `uname -m` 选择 `x86_64` 或 `aarch64`，可在独立目录试用 |
 | macOS | `mcbtodo-cli-macos-<架构>.tar.gz` |
 | Windows | `mcbtodo-cli-windows-<架构>.zip` |
 | Android 预览 | [离线应用](../apps/android/README.md)自带本地核心，单独发布 APK，卸载将删除应用数据 |
 
-试用 Linux 核心时，从[发行页](https://github.com/MCB-SMART-BOY/mcbtodo/releases/tag/v0.10.0)下载对应归档和同名 `.sha256` 文件，核对来源后在下载目录运行。以下命令将程序解压到临时目录，仅查看版本和帮助。
+试用 Linux 核心时，从[发行页](https://github.com/MCB-SMART-BOY/mcbtodo/releases/tag/v0.10.1)下载对应归档和同名 `.sha256` 文件，核对来源后在下载目录运行。以下命令将程序解压到临时目录，仅查看版本和帮助。
 
 ```sh
 archive="mcbtodo-linux-$(uname -m).tar.gz"
@@ -84,15 +84,15 @@ cargo xtask linux-dist --out-dir target/dist
 
 在主分支运行 [Linux system packages](../.github/workflows/suite.yml)，`core_tag` 选含完整来源清单的正式核心标签。只填核心标签即可生成核心系统包。可选的 `desktop_tag` 指定已发布桌面。工作流读取两仓的正式资产，核对仓库、标签提交、架构、构建配置、归档和二进制摘要、IPC 与运行要求。核心内置 SDK 版本从该标签的锁文件读取。桌面 SDK 按独立桌面发行源码的 crates.io 锁文件、清单和程序自报信息核对。桌面和 SDK 保持相同的主版本与中版本，补丁版本各自推进。连接时只比较工作区契约，核心及其内置 SDK 允许与桌面所用构建不同。
 
-**本次只生成核心系统包。** 使用 `core_tag=v0.10.0` 并留空 `desktop_tag`。历史组合的复验应使用[对应版本的工具和输入](https://github.com/MCB-SMART-BOY/mcbtodo/blob/v0.9.1/distro/README.md#linux-组合包)。
+配对验收使用 `core_tag=v0.10.1` 和 `desktop_tag=v0.11.1`。历史组合的复验应使用[对应版本的工具和输入](https://github.com/MCB-SMART-BOY/mcbtodo/blob/v0.9.1/distro/README.md#linux-组合包)。
 
 本地复验请使用本机架构的 Linux 环境，安装 dpkg-dev、rpm、rpm2cpio、cpio 和 libarchive-tools。核心仓库需有对应标签，以下输出目录应尚不存在。
 
 ```sh
 arch=$(uname -m)
-gh release download v0.10.0 -R MCB-SMART-BOY/mcbtodo -D target/core \
+gh release download v0.10.1 -R MCB-SMART-BOY/mcbtodo -D target/core \
   -p "mcbtodo-linux-$arch.tar.gz*" -p "provenance-linux-$arch.json*"
-cargo xtask core-packages --core-tag v0.10.0 --core-dir target/core --out-dir target/system
+cargo xtask core-packages --core-tag v0.10.1 --core-dir target/core --out-dir target/system
 (cd target/system && sha256sum -c ./*.sha256)
 ```
 
@@ -105,6 +105,10 @@ cargo xtask core-packages --core-tag v0.10.0 --core-dir target/core --out-dir ta
 历史标签和摘要只对应同版本资产。0.2.0 和 0.2.2 是候选标签。
 
 ## Release status
+
+### v0.10.1
+
+[核对团队名册、后台交付和桌面升级](../docs/release-0.10.1.md)。
 
 ### v0.10.0
 

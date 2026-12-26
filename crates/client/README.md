@@ -5,12 +5,11 @@ The default build connects to an explicit endpoint. It never starts the service,
 creates a workspace, opens SQLite, launches an agent or retries a write.
 Run calls on a background thread in an interactive application.
 
-SDK 0.11.0 exports `SDK_VERSION` and `WORKSPACE_IPC`. Contract 9 covers the
+SDK 0.11.1 exports `SDK_VERSION` and `WORKSPACE_IPC`. Contract 9 covers the
 service, wire format and SDK-facing host commands. The core may upgrade independently
 while that contract remains unchanged. Its build string is diagnostic. Sessions still
 verify workspace identity, authentication and required operations. Unsupported
-contracts fail before any write. Core 0.10.0 implements IPC 9. This release has
-no matching Desktop build. Desktop 0.10.1 requires IPC 5 and should stay
+contracts fail before any write. Core 0.10.1 and Desktop 0.11.1 implement IPC 9. Desktop 0.10.1 requires IPC 5 and should stay
 with core 0.9.1 and its original workspace.
 
 When upgrading from SDK 0.10, update callers of `Grant` and `GrantReview`
@@ -21,21 +20,21 @@ when checking administrative privileges.
 
 ## Install
 
-Pin the [SDK](https://crates.io/crates/mcbtodo-client/0.11.0) in your Cargo manifest.
+Pin the [SDK](https://crates.io/crates/mcbtodo-client/0.11.1) in your Cargo manifest.
 
 ```toml
 [dependencies]
-mcbtodo-client = "=0.11.0"
+mcbtodo-client = "=0.11.1"
 ```
 
-Install a Linux service implementing that contract, for example with `cargo install --locked --version '=0.10.0' mcbtodo`.
+Install a Linux service implementing that contract, for example with `cargo install --locked --version '=0.10.1' mcbtodo`.
 Check `workspace_ipc` with `mcbtodo --build-info` and review the
-[upgrade instructions](https://github.com/MCB-SMART-BOY/mcbtodo/blob/v0.10.0/docs/release-0.10.md)
+[upgrade instructions](https://github.com/MCB-SMART-BOY/mcbtodo/blob/v0.10.1/docs/release-0.10.md)
 before switching an existing workspace. An older SQLite root from core 0.9.1
 requires an offline conversion into a new directory. Run `mcbtodo serve`
 on an initialized workspace before connecting.
 
-On macOS and Windows, install a compatible [core](https://github.com/MCB-SMART-BOY/mcbtodo/releases/tag/v0.10.0)
+On macOS and Windows, install a compatible [core](https://github.com/MCB-SMART-BOY/mcbtodo/releases/tag/v0.10.1)
 separately. An interactive owner opens a single-root SQLite workspace with
 `desk::Desk::calendar` or `desk::workspace::Target::connect` using the `host`
 and `interactive` features. The SDK starts the installed core over private
@@ -64,7 +63,7 @@ fn read_board(socket: &Path, root: &Path) -> Result<usize, ClientError> {
 Local sockets require the same operating system account as the Linux service.
 Supply absolute socket and root paths. To share a scope across accounts on
 the same machine or across devices, explicitly enable the
-[Linux TLS listener](https://github.com/MCB-SMART-BOY/mcbtodo/blob/v0.10.0/docs/scope-authorization.md#同机跨账号与跨设备).
+[Linux TLS listener](https://github.com/MCB-SMART-BOY/mcbtodo/blob/v0.10.1/docs/scope-authorization.md#同机跨账号与跨设备).
 For a TLS workspace ticket issued with `session open --connect ... --ca ...`, use
 `Client::connect(Endpoint::remote(), Credentials::from_file(ticket)?)`.
 The service address and trust anchor travel with the private ticket.
@@ -175,6 +174,13 @@ backup restoration require Linux. The SDK checks the local core before these
 writes. On Linux it uses the same open executable for the check and the operation.
 Keep the returned target even on a connection failure so a retry can open
 an already prepared workspace without repeating the import.
+
+For reviewed Linux migrations, use `Migration::plan` on an upgrade or backup target.
+After owner approval call `prepare`, present `Prepared::review` and obtain a second
+confirmation before calling `Prepared::connect`. Keep the original workspace offline.
+Ordinary grants and sessions need to be issued again. Use `Desk::edit_team_at`
+to apply a roster change against the reviewed access snapshot. Core 0.10.0
+rejects that operation. Refresh and request approval again with core 0.10.1.
 
 The standalone consumer in `examples/sdk-daily` uses only the default SDK.
 Run `cargo xtask smoke sdk` from the source checkout to exercise it against

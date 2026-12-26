@@ -1,6 +1,6 @@
 # 在 Linux 上启动和切换 mcbtodo
 
-以下命令适用于[核心 0.10.0](../../docs/release-0.10.md)。服务和客户端使用工作区 IPC 9。尚无配套的桌面发行版。仍需 Desktop 0.10.1 时，请保留[核心 0.9.1 和原工作区](../../docs/release-0.9.1.md)。升级时先核对下方的[服务迁移步骤](#从旧版或其他渠道迁移)。
+以下命令适用于[核心 0.10.1](../../docs/release-0.10.1.md)。服务和客户端使用工作区 IPC 9。配套桌面为 Desktop 0.11.1。仍需 Desktop 0.10.1 时，请保留[核心 0.9.1 和原工作区](../../docs/release-0.9.1.md)。升级时先核对下方的[服务迁移步骤](#从旧版或其他渠道迁移)。
 
 **首次使用。** 运行 `mcbtodo tui` 核对目录并确认创建 SQLite 工作区，或运行 `mcbtodo workspace init 我的工作`。已有库跳过这一步。同一账户一次运行一个后台服务。终端、后台服务和 Worker 都由核心程序 `mcbtodo` 启动。
 
@@ -24,7 +24,7 @@
 
 ## 通过 Cargo 安装到当前用户
 
-用 `cargo install --locked --version '=0.10.0' mcbtodo` 安装核心。需要 systemd 托管时，检查路径并生成用户单元。
+用 `cargo install --locked --version '=0.10.1' mcbtodo` 安装核心。需要 systemd 托管时，检查路径并生成用户单元。
 
 ```sh
 command -v mcbtodo
@@ -98,7 +98,7 @@ mcbtodo today
 
 ## 切换工作区或升级
 
-先退出原库的客户端，结束前台服务。若运行的是 systemd 单元，用 `systemctl --user stop mcbtodo-daemon.service` 停止。升级前按[切换指南](../../docs/release-0.10.md)保留完整原库。用 `mcbtodo --vault PATH workspace use` 选定已有根。遇到可升级的旧格式，先在新目录生成副本并核对，禁止两份库并行写入。详见[迁移与恢复](../../docs/migration.md)。
+先退出原库的客户端，结束前台服务。若运行的是 systemd 单元，用 `systemctl --user stop mcbtodo-daemon.service` 停止。升级前按[切换指南](../../docs/release-0.10.1.md)保留完整原库。用 `mcbtodo --vault PATH workspace use` 选定已有根。遇到可升级的旧格式，先在新目录生成副本并核对，禁止两份库并行写入。详见[迁移与恢复](../../docs/migration.md)。
 
 修改单元后先执行 `systemctl --user daemon-reload`。重新打开工作台，或用 `systemctl --user start mcbtodo-daemon.service` 恢复常驻。Markdown 工作流的 Worker 槽位变动在服务重启后生效，默认 1 个，范围 1–4。重启时已启动但无法确认的工作需要[核对执行结果](../../docs/workflows.md)。
 

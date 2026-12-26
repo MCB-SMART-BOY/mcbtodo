@@ -164,6 +164,23 @@ pub(crate) fn verify(root: &Path, profile: Profile) -> Result<()> {
         crate::journeys::resident(&bin)?;
         crate::journeys::sdk(root, &bin)?;
         if matches!(profile, Profile::Ci) {
+            run(cargo(root)
+                .args([
+                    "test",
+                    "--locked",
+                    "-p",
+                    "mcbtodo-client",
+                    "--all-features",
+                    "--test",
+                    "team_access",
+                    "--test",
+                    "background_recovery",
+                    "--",
+                    "--ignored",
+                ])
+                .env("MCB_RUNTIME_DIR", bin.canonicalize()?)
+                .env_remove("MCB_VAULT")
+                .env_remove("MCB_SESSION"))?;
             let minimal = target(root)?.join("minimal");
             run(cargo(root)
                 .args([

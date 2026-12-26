@@ -2,13 +2,17 @@
 
 `mcbtodo-client` 默认提供 Linux 本机单根工作区的阻塞式 Rust API。它只连接正在运行的服务，读取身份和可见数据，通过服务提交或核对变更。默认不启动后台进程、不打开 SQLite、不读取模型配置，也不要求异步运行时。耗时调用应放在界面的后台任务里。
 
-SDK 0.11.0 与核心 0.10.0 使用[工作区 IPC 9](release-0.10.md)。自建客户端需要重新编译，并在 `Grant::subject()` 和 `GrantReview::subject()` 中处理个人与团队两种授权主体。旧 SQLite 工作区需先停服、备份并离线转换到新目录。仍使用 Desktop 0.10.1 的用户请保留核心 0.9.1 和原工作区。
+SDK 0.11.1 与核心 0.10.1 使用[工作区 IPC 9](release-0.10.md)。自建客户端需要重新编译，并在 `Grant::subject()` 和 `GrantReview::subject()` 中处理个人与团队两种授权主体。旧 SQLite 工作区需先停服、备份并离线转换到新目录。仍使用 Desktop 0.10.1 的用户请保留核心 0.9.1 和原工作区。
+
+本版新增 `Desk::team_access_at`、`grant_team_at` 和 `edit_team_at`。界面应保留用户看到的 `ScopeAccess`，确认时按原版本提交。核心 0.10.0 无法原子核对名册版本，会拒绝该换人请求。请升级核心后重新读取并确认，不要自动改发无版本条件的请求。
+
+在 Linux 上使用 `desk::workspace::Migration::plan` 预览路径，确认后调用 `prepare`，向用户显示 `Prepared::review`。用户再次确认后才调用 `Prepared::connect`。保留原目录和旧程序，详见[升级与恢复](release-0.10.1.md)。
 
 请在 [crates.io](https://crates.io/crates/mcbtodo-client) 核对可用的 SDK 版本。在项目的 `Cargo.toml` 中添加依赖，随应用保留 `Cargo.lock`。
 
 ```toml
 [dependencies]
-mcbtodo-client = "=0.11.0"
+mcbtodo-client = "=0.11.1"
 ```
 
 SDK 公开 `SDK_VERSION` 和 `WORKSPACE_IPC`。本地命令探测和服务连接都使用同一契约。服务的构建号只供诊断，握手仍校验能力、票据、工作区类型与身份。每次操作继续约束根和世代。独立示例只依赖一个 SDK，源码归档测试使用 Cargo 归一化的候选包。
