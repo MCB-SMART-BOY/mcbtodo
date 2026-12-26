@@ -20,6 +20,7 @@ use std::{
     path::{Path, PathBuf},
 };
 
+const RECORD_LIMIT: u64 = 8 * 1024 * 1024;
 const JOURNAL: &str = "android-handoff.json";
 const INPUT: &str = "workspace.in.tar";
 
@@ -335,10 +336,7 @@ impl Install {
             "bad handoff directory"
         );
         let file = read_private_file(&self.review.join(JOURNAL))?;
-        ensure!(
-            file.metadata()?.len() <= 8 * 1024 * 1024,
-            "handoff too large"
-        );
+        ensure!(file.metadata()?.len() <= RECORD_LIMIT, "handoff too large");
         let record: Record = serde_json::from_reader(file)?;
         ensure!(
             !record.token.is_nil()
@@ -393,7 +391,12 @@ impl Install {
             target_seal: confirmation(&staged)?,
         };
         drop(db);
-        write_record(&temp.path().join(JOURNAL), &record)?;
+        let journal = temp.path().join(JOURNAL);
+        write_record(&journal, &record)?;
+        ensure!(
+            journal.metadata()?.len() <= RECORD_LIMIT,
+            "handoff too large"
+        );
         // Never expose half of an import: publish the record with its copy.
         if mode == Stage::Refresh {
             // Exchange only our own superseded, unapproved same-package copy.

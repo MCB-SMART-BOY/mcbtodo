@@ -419,3 +419,19 @@ fn no_space_during_review_leaves_the_original_retryable() {
     assert_eq!(ok(h, request)["status"], "ready");
     assert_eq!(list(&root), original);
 }
+
+#[test]
+fn oversized_journal_is_never_published_as_an_unreadable_review() {
+    let dir = tempfile::tempdir().unwrap();
+    let h = dir.path();
+    let root = h.join("workspace");
+    let old = list(&root);
+    let pending = "x".repeat(8 * 1024 * 1024);
+    assert_eq!(
+        run(h, json!({"op":"prepare","pending":pending}))["ok"],
+        false
+    );
+    assert!(!h.join(".mcbtodo/android-handoff").exists());
+    assert_eq!(list(&root), old);
+    assert_eq!(ok(h, prepare())["status"], "review");
+}
