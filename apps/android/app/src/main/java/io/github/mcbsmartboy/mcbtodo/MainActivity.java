@@ -25,6 +25,7 @@ import java.time.format.DateTimeFormatter;
 import java.util.Locale;
 
 public final class MainActivity extends Activity {
+    private PreviewExport export;
     private Workspace workspace;
     private LocalData data;
     private Workspace.State board = new Workspace.State();
@@ -41,6 +42,15 @@ public final class MainActivity extends Activity {
 
     @Override protected void onCreate(Bundle saved) {
         super.onCreate(saved);
+        // The migration package must never open, initialize or upgrade the board.
+        if (PreviewExport.enabled(this)) {
+            setContentView(R.layout.handoff);
+            export = (PreviewExport) getLastNonConfigurationInstance();
+            if (export == null) export = new PreviewExport(saved);
+            fitWindow();
+            export.attach(this);
+            return;
+        }
         setContentView(R.layout.board);
         fitWindow();
         workspace = new Workspace(this);
@@ -82,17 +92,31 @@ public final class MainActivity extends Activity {
 
     @Override protected void onResume() {
         super.onResume();
+        if (export != null) return;
         TextView date = findViewById(R.id.date);
         date.setText(LocalDate.now().format(DateTimeFormatter.ofPattern("M月d日  EEEE", Locale.CHINA)));
     }
 
     @Override protected void onSaveInstanceState(Bundle saved) {
         super.onSaveInstanceState(saved);
+        if (export != null) {
+            export.save(saved);
+            return;
+        }
         data.save(saved);
         saved.putString("editing", editing);
         saved.putString("base", editCursor);
         saved.putString("submitted", draftId);
         saved.putString("draft", title.getText().toString());
+    }
+
+    @Override public Object onRetainNonConfigurationInstance() {
+        return export;
+    }
+
+    @Override protected void onDestroy() {
+        if (export != null) export.detach(this);
+        super.onDestroy();
     }
 
     @SuppressWarnings("deprecation") // Native inset handling on API 30–34.
@@ -112,6 +136,7 @@ public final class MainActivity extends Activity {
                 return insets;
             });
         }
+        if (export != null) return;
         root.addOnLayoutChangeListener((view, left, top, right, bottom, l, t, r, b) -> {
             float height = (bottom - top - view.getPaddingBottom() - view.getPaddingTop()) / density;
             visible(R.id.summary, height >= 510);
@@ -202,14 +227,15 @@ public final class MainActivity extends Activity {
     @SuppressWarnings("deprecation")
     @Override protected void onActivityResult(int request, int result, android.content.Intent intent) {
         super.onActivityResult(request, result, intent);
-        data.onResult(request, result, intent);
+        if (export != null) export.onResult(request, result, intent);
+        else data.onResult(request, result, intent);
     }
 
     Workspace.State observed() { return board; }
 
     boolean dataReady() {
         if (busy) return false;
-        // Recovery (including preview export) must stay accessible even
+        // Recovery must stay accessible even
         // when an unresolved operation has left a disabled draft.
         if (!board.writable()) return true;
         if (editing != null || title.length() != 0) {

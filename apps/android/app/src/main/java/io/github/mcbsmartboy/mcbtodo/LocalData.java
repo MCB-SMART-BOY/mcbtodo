@@ -31,7 +31,6 @@ import java.util.Objects;
 final class LocalData {
     private static final int EXPORT = 4101;
     private static final int IMPORT = 4102;
-    private static final int EXPORT_PREVIEW = 4103;
     private static final String PICKER = "picker_observation";
     private static final String PICKER_REQUEST = "picker_request";
     private static final long LIMIT = 256L * 1024 * 1024;
@@ -56,10 +55,6 @@ final class LocalData {
         saved.putInt(PICKER_REQUEST, picker);
     }
 
-    private boolean isPreview() {
-        return activity.getPackageName().equals("io.github.mcbsmartboy.mcbtodo.preview");
-    }
-
     private AlertDialog.Builder dialog() {
         return new AlertDialog.Builder(activity).setTitle(R.string.local)
                 .setNegativeButton(android.R.string.cancel, null);
@@ -74,7 +69,6 @@ final class LocalData {
         if (!activity.dataReady()) return;
         Workspace.State state = activity.observed();
         List<Integer> actions = new ArrayList<>();
-        if (isPreview()) actions.add(R.string.handoff_choice);
         if (state.upgrade) {
             actions.add(R.string.upgrade_choice);
             actions.add(R.string.resume_choice);
@@ -96,11 +90,7 @@ final class LocalData {
         for (int i = 0; i < choices.length; i++) choices[i] = activity.getString(actions.get(i));
         dialog().setItems(choices, (d, i) -> {
             int action = actions.get(i);
-            if (action == R.string.handoff_choice) {
-                dialog().setMessage(R.string.handoff_warning)
-                        .setPositiveButton(R.string.choose_file,
-                                (confirm, which) -> choose(EXPORT_PREVIEW, null)).show();
-            } else if (action == R.string.upgrade_choice) {
+            if (action == R.string.upgrade_choice) {
                 dialog().setMessage(R.string.location).setPositiveButton(R.string.upgrade_choice,
                         (confirm, which) -> run("upgrade", null, null, null)).show();
             } else if (action == R.string.check_result) {
@@ -170,8 +160,7 @@ final class LocalData {
         boolean write = request != IMPORT;
         Intent intent = new Intent(write ? Intent.ACTION_CREATE_DOCUMENT : Intent.ACTION_OPEN_DOCUMENT)
                 .addCategory(Intent.CATEGORY_OPENABLE).setType(write ? "application/x-tar" : "*/*");
-        if (write) intent.putExtra(Intent.EXTRA_TITLE,
-                request == EXPORT_PREVIEW ? "mcbtodo-preview.tar" : "mcbtodo-android.tar");
+        if (write) intent.putExtra(Intent.EXTRA_TITLE, "mcbtodo-android.tar");
         try {
             activity.startActivityForResult(intent, request);
         } catch (ActivityNotFoundException e) {
@@ -182,7 +171,7 @@ final class LocalData {
     }
 
     void onResult(int request, int result, Intent data) {
-        if (request != EXPORT && request != IMPORT && request != EXPORT_PREVIEW) return;
+        if (request != EXPORT && request != IMPORT) return;
         if (request != picker) return;
         picker = 0;
         String cursor = observation;
@@ -190,13 +179,13 @@ final class LocalData {
         if (result != Activity.RESULT_OK) return;
         if (data == null || data.getData() == null
                 || !ContentResolver.SCHEME_CONTENT.equals(data.getData().getScheme())
-                || (request == EXPORT_PREVIEW ? !isPreview() : cursor == null)) {
+                || cursor == null) {
             message(activity.getString(R.string.transfer_failed));
             return;
         }
         // Android can return a document to a fresh Activity while the initial
         // list is still queued. The selected cursor is checked in Rust.
-        run(request == IMPORT ? "restore" : request == EXPORT_PREVIEW ? "export_preview" : "export",
+        run(request == IMPORT ? "restore" : "export",
                 cursor, null, data.getData());
     }
 
@@ -220,20 +209,20 @@ final class LocalData {
     private JSONObject execute(String op, String cursor, String token, Uri uri, String pending)
             throws IOException, JSONException, NoSuchAlgorithmException {
         Decisions.verify(activity.getDataDir(), journal);
-        JSONObject command;
-        if (op.equals("export_preview")) {
-            if (!isPreview()) throw new IOException();
-            // The picker can return to a recreated Activity before it has
-            // loaded the board. Always take the latest complete journal.
-            command = Decisions.exportPreview(journal);
-        } else {
-            if (!Objects.equals(pending, journal.getString("pending", null))) throw new IOException();
-            if (pending != null && !op.equals("upgrade") && !op.equals("resume") && !op.equals("activate")) {
-                throw new IOException();
-            }
-            command = new JSONObject().put("op", op).put("cursor", cursor).put("token", token);
+        if (!Objects.equals(pending, journal.getString("pending", null))) throw new IOException();
+        if (pending != null && !op.equals("upgrade") && !op.equals("resume") && !op.equals("activate")) {
+            throw new IOException();
         }
-        ContentResolver provider = activity.getContentResolver();
+        JSONObject command = new JSONObject().put("op", op).put("cursor", cursor).put("token", token);
+        return transfer(activity, root, command, uri);
+    }
+
+    // All writes go to the system picker destination and must pass a read-back check.
+    static JSONObject transfer(Context context, File root, JSONObject command, Uri uri)
+            throws IOException, JSONException, NoSuchAlgorithmException {
+        String op = command.getString("op");
+        if (PreviewExport.enabled(context) != op.equals("export_preview")) throw new IOException();
+        ContentResolver provider = context.getContentResolver();
         boolean exporting = op.equals("export") || op.equals("export_preview");
         File temp = new File(root.getParentFile(), exporting ? "workspace.out.tar" : "workspace.in.tar");
         try {
@@ -279,7 +268,7 @@ final class LocalData {
                     if (response == null) {
                         message(activity.getString(op.equals("resume") ? R.string.preview_missing
                                 : op.equals("previous") ? R.string.previous_missing : R.string.transfer_failed));
-                    } else if (op.equals("export") || op.equals("export_preview")) {
+                    } else if (op.equals("export")) {
                         message(activity.getString(R.string.exported, response.getInt("count"),
                                 response.getString("sha256")));
                     } else if (op.equals("activate")) {

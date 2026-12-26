@@ -21,12 +21,14 @@
 
 **请在正式版新建工作区之前导入。** 各包的私有目录相互隔离。已有正式工作区时不能覆盖或合并。若设备上还有公开旧版，先保留它的同包升级路径。请分别保管不同工作区的导出文件。
 
-1. 在 `.preview` 的“本机数据”选择“迁出到正式版（含待核对请求）”。即使旧库尚未升级或有未决请求，也可以迁出。在可信的私有位置新建文件。系统文件提供器可能会同步到云端。迁出文件是明文。
-2. 应用按 `workspace.selected` 选择当前副本，保存切换记录、当前工作区的完整备份和单列的原始偏好 `pending`、`acknowledged`、`retired`。切换记录仅供追溯，其他副本的数据留在原应用中。导出程序先试恢复，再读回系统文件并比对 SHA-256。保存成功后记下摘要。
+1. 打开更新后的 `.preview`，在“迁出到正式版”首页点“选择位置并迁出”。即使旧库尚未升级或有待处理请求，也可以直接迁出。应用不会启用升级副本、归档或重新提交请求。迁出文件是明文，请在可信的私有位置新建文件，留意文件提供器的云端同步设置。
+2. 应用按 `workspace.selected` 选择当前副本，保存切换记录、当前工作区的完整备份和单列的原始偏好 `pending`、`acknowledged`、`retired`。切换记录仅供追溯，其他副本的数据留在原应用中。导出程序先试恢复，再读回系统文件并比对 SHA-256。看到“迁出成功”后记下工作数量和 SHA-256。取消或失败时原数据留在应用内。请勿导入未验证的文件，检查空间和权限后点“重新选择位置并迁出”。
 3. 在正式工作台首次启动时选择“导入工作区”，使用系统文件选择器选取原文件。逐项比对来源、摘要、任务数量和原请求。取消导入仅移除未启用的本机预览。确认后请复查清单并重启，验证离线修改仍然存在。
 4. Lab 迁出使用同样的正式版导入入口。保留原 Lab 数据，等待新工作台核对成功后再决定后续处理。
 
 ### 原生界面与普通备份
+
+版本号 5 的 `.preview` 只提供迁出。以下操作供原生 debug 和历史回归包使用。
 
 原生界面仍支持新增、改名、完成、重开和筛选。写入结果不确定时点“核对回执”。即使原游标仍有效，也只读查询。可取消并继续保留未决状态，或明确选择“已核对并保留原请求”。归档前会再次核对，未查到回执的请求不会记作成功。历史原文可从“查看已核对的请求”打开。
 
@@ -79,7 +81,7 @@ cargo xtask check-apk "$ANDROID_HOME/build-tools/37.0.0" ../app/build/outputs/ap
 cargo xtask check-apk "$ANDROID_HOME/build-tools/37.0.0" ../app/build/outputs/apk/release/app-release-unsigned.apk
 ```
 
-`verify` 运行格式、Clippy、工作区测试并关闭旧 JNI 重测迁移。Gradle 负责 Android 打包，调用 `cargo xtask build-jni` 传入 NDK 目录、最低 API 和输出目录。两种架构均按 16 KiB 页面对齐。`check-apk` 使用 aapt 对照包名、版本和元数据，使用 zipalign、unzip 和 readelf 校验对齐、JNI 和 ELF 架构，再把 APK 与 AGP 元数据的 SHA-256 写入同目录的 `unsigned.sha256`。CI 在隔离的 `mcbtest` 模拟器执行仪器测试后，用 `cargo xtask emulator` 检查重启后的任务与进程。
+`verify` 运行格式、Clippy、工作区测试并关闭旧 JNI 重测迁移。Gradle 负责 Android 打包，调用 `cargo xtask build-jni` 传入 NDK 目录、最低 API 和输出目录。两种架构均按 16 KiB 页面对齐。`check-apk` 使用 aapt 对照包名、版本和元数据，使用 zipalign、unzip 和 readelf 校验对齐、JNI 和 ELF 架构，再把 APK 与 AGP 元数据的 SHA-256 写入同目录的 `unsigned.sha256`。CI 在隔离的 `mcbtest` 模拟器执行仪器测试后，用 `cargo xtask emulator` 核验重启后的任务与进程，再检查独立 `.preview` 的迁出按钮、待处理请求和保留原应用提示。
 
 `assemblePreview` 生成待签名的独立迁出更新。原生 `assembleRelease` 只保留用于旧界面回归。正式同包更新由 Desktop 的 Android 工程构建。使用 `apksigner verify --verbose --print-certs` 分别核对原包和签名后更新，再在专用设备验证覆盖安装。仅在两种架构上完成升级、回执、离线操作和恢复验收之后，才可退役原生界面。
 
