@@ -409,34 +409,61 @@ fn missing_receipt_requires_manual_review_and_the_other_window_observes_retireme
     Ok(())
 }
 
+fn ordinary_desk(paths: &WorkspacePaths, session: Id) -> Result<Desk> {
+    let mut desk = desk(paths)?;
+    let ticket = tempfile::NamedTempFile::new()?;
+    let (bytes, _) = Access::issue(&cursor(1), session, ROOT);
+    fs::write(ticket.path(), bytes)?;
+    desk.access = Access::from_file(ticket.path(), "sdk")?;
+    let mut identity = identity(1);
+    identity.user.owner = false;
+    identity.rights = Right::ORDINARY.into();
+    identity.session = Some(session);
+    desk.user = Some(identity.user.clone());
+    desk.sdk = Some(Client::from_capabilities(
+        Endpoint::new(paths.socket_path(), paths.data_dir()),
+        desk.access.clone(),
+        "sdk",
+        Capabilities {
+            identity,
+            build: "42.1.0".into(),
+            workspace: WorkspaceKind::SingleRoot,
+            operations: vec![Capability::Board, Capability::Daily, Capability::Receipt],
+        },
+    )?);
+    desk.restore_writes();
+    Ok(desk)
+}
+
+#[test]
+fn identity_refresh_cannot_promote_an_ordinary_ticket() -> Result<()> {
+    let temp = tempfile::tempdir()?;
+    let paths = WorkspacePaths::from_home(temp.path().to_owned());
+    let id = Id::new_v4();
+    let session = ordinary_desk(&paths, id)?.sdk_session()?;
+    let mut refreshed = identity(2);
+    refreshed.session = Some(id);
+    refreshed.user.owner = false;
+    refreshed.rights = [Right::Read].into();
+    session.check_identity(&refreshed)?;
+    refreshed.rights.insert(Right::Manage);
+    assert_eq!(
+        session.check_identity(&refreshed),
+        Err(crate::ClientError::ContextMismatch)
+    );
+    refreshed.user.owner = true;
+    assert_eq!(
+        session.check_identity(&refreshed),
+        Err(crate::ClientError::ContextMismatch)
+    );
+    Ok(())
+}
+
 #[test]
 fn two_tickets_for_one_user_never_share_pending_lookups() -> Result<()> {
     let temp = tempfile::tempdir()?;
     let paths = WorkspacePaths::from_home(temp.path().to_owned());
-    let open = |session| -> Result<Desk> {
-        let mut desk = desk(&paths)?;
-        let ticket = tempfile::NamedTempFile::new()?;
-        let (bytes, _) = Access::issue(&cursor(1), session, ROOT);
-        fs::write(ticket.path(), bytes)?;
-        desk.access = Access::from_file(ticket.path(), "sdk")?;
-        let mut identity = identity(1);
-        identity.user.owner = false;
-        identity.session = Some(session);
-        desk.user = Some(identity.user.clone());
-        desk.sdk = Some(Client::from_capabilities(
-            Endpoint::new(paths.socket_path(), paths.data_dir()),
-            desk.access.clone(),
-            "sdk",
-            Capabilities {
-                identity,
-                build: "42.1.0".into(),
-                workspace: WorkspaceKind::SingleRoot,
-                operations: vec![Capability::Board, Capability::Daily, Capability::Receipt],
-            },
-        )?);
-        desk.restore_writes();
-        Ok(desk)
-    };
+    let open = |session| ordinary_desk(&paths, session);
     let alpha = open(Id::new_v4())?;
     let pending = crate::Pending {
         input: "sdk",

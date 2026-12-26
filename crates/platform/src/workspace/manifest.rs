@@ -11,14 +11,23 @@ use uuid::Uuid as Id;
 
 /// Checked against the actual contract.json bytes by the storage crate.
 pub const CURRENT_CONTRACT: &str =
-    "f952ce07274b80194605dff79101ee9510ad7ccaaa6d46f9cf288cd865bac881";
+    "85e24a9e771f0e1c21cc7158097dd2372143e3e63a9946b367c2dc97c1104fdb";
+pub const ROSTER_SOURCE: &str = "f952ce07274b80194605dff79101ee9510ad7ccaaa6d46f9cf288cd865bac881";
 pub const SINGLE_SOURCE: &str = "e2111ff3b6a27db18bef52f315856ec7e78a9ee9b238406d01300af17ed34ea9";
 pub const TEAM_SOURCE: &str = "58ab9b91d6cbbae7a1dee7af7f093ec0741a27eed5113b02f1d170a60d93186a";
 
-/// Direct offline imports only. Neither format is accepted by a live writer.
+/// Direct offline imports only. A live writer requires CURRENT_CONTRACT.
 pub const PERSONAL_SOURCE: &str =
     "8f189817acc4842e074919a4caeb2eca8b7884f1d6fcfbb00964c658a5affdee";
 pub const UPGRADE_SOURCE: &str = "e708a6fb8d19814a7e5a74ce4accb310a10a16c017b25f41183a181a80d5480b";
+
+pub const UPGRADE_SOURCES: [&str; 5] = [
+    ROSTER_SOURCE,
+    SINGLE_SOURCE,
+    TEAM_SOURCE,
+    PERSONAL_SOURCE,
+    UPGRADE_SOURCE,
+];
 
 pub fn manifest_for(id: Id, format: &str) -> String {
     format!(
@@ -66,10 +75,9 @@ pub fn read_manifest(control: &Path) -> Result<Id> {
     let (id, text) = manifest_text(control)?;
     if text != manifest_for(id, CURRENT_CONTRACT) {
         ensure!(
-            text == manifest_for(id, UPGRADE_SOURCE)
-                || text == manifest_for(id, PERSONAL_SOURCE)
-                || text == manifest_for(id, SINGLE_SOURCE)
-                || text == manifest_for(id, TEAM_SOURCE),
+            UPGRADE_SOURCES
+                .iter()
+                .any(|source| text == manifest_for(id, source)),
             "unknown workspace format or contract"
         );
         anyhow::bail!(
@@ -94,10 +102,9 @@ pub fn requires_upgrade(root: &Path) -> Result<bool> {
         return Ok(false);
     }
     ensure!(
-        text == manifest_for(id, UPGRADE_SOURCE)
-            || text == manifest_for(id, PERSONAL_SOURCE)
-            || text == manifest_for(id, SINGLE_SOURCE)
-            || text == manifest_for(id, TEAM_SOURCE),
+        UPGRADE_SOURCES
+            .iter()
+            .any(|source| text == manifest_for(id, source)),
         "unknown workspace format or contract"
     );
     Ok(true)

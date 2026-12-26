@@ -42,14 +42,18 @@ impl Desk {
         let review = match edit {
             GrantEdit::Give { user, rights } => {
                 ensure!(
-                    observed.users.iter().any(|u| !u.owner && u.id == user),
+                    user != self.user_id() && observed.users.iter().any(|u| u.id == user),
                     "请选择已存在的其他成员"
                 );
-                ensure!(rights.contains(&Right::Read), "授权必须包括查看工作");
+                ensure!(
+                    Right::valid_set(&rights, observed.scope == observed.cursor.root),
+                    "普通授权须包含查看工作。管理授权仅限根范围，可另加委托权"
+                );
                 ensure!(
                     !observed.grants.iter().any(|g| g.subject
                         == mcbtodo_domain::workspace::access::Subject::User(user)
                         && g.issuer == self.user_id()
+                        && g.parent.is_none()
                         && rights.is_subset(&g.rights)),
                     "已有直接授权覆盖这些权限"
                 );
@@ -203,7 +207,7 @@ mod member_windows {
     }
 
     fn authorized(observed: &ScopeAccess, user: Id) -> bool {
-        observed.users.iter().any(|u| u.id == user && !u.owner)
+        observed.users.iter().any(|u| u.id == user)
             && observed.grants.iter().any(|g| {
                 g.scope == observed.scope
                     && observed.covers_user(g, user)
@@ -619,7 +623,7 @@ mod member_windows {
             Ok(owner
                 .sessions()?
                 .into_iter()
-                .filter(|s| s.scope == self.scope && !s.closed)
+                .filter(|s| s.scope == self.scope && !s.closed && !s.management)
                 .collect())
         }
 
@@ -631,10 +635,11 @@ mod member_windows {
         ) -> Result<()> {
             let mut owner = self.reviewed_owner(observed)?.workspace();
             ensure!(
-                owner
-                    .sessions()?
-                    .iter()
-                    .any(|s| s.id == id && s.scope == self.scope && s.user == user && !s.closed),
+                owner.sessions()?.iter().any(|s| s.id == id
+                    && s.scope == self.scope
+                    && s.user == user
+                    && !s.closed
+                    && !s.management),
                 "会话已不可用，请刷新"
             );
             let closed = owner.close_session(id)?;
@@ -700,13 +705,14 @@ mod member_windows {
             let reviewed_rights: BTreeSet<_> = observed
                 .grants
                 .iter()
-                .filter(|g| observed.covers_user(g, user))
+                .filter(|g| observed.covers_user(g, user) && g.rights.contains(&Right::Read))
                 .flat_map(|g| g.rights.iter().copied())
                 .collect();
             ensure!(
                 info.user == user
                     && info.scope == self.scope
                     && !info.closed
+                    && !info.management
                     && identity.cursor.root == observed.cursor.root
                     && identity.cursor.epoch == observed.cursor.epoch
                     && identity.scope == observed.scope
@@ -1063,6 +1069,7 @@ mod member_windows {
                                         id,
                                         user,
                                         scope,
+                                        management: false,
                                         closed: false,
                                     };
                                     session = Some(issued.clone());
@@ -1237,7 +1244,10 @@ mod member_windows {
             assert!(authorized(&list, user));
             assert!(!authorized(&list, caller));
             list.users[0].owner = true;
+            assert!(authorized(&list, user));
+            list.grants[0].rights = [Right::Manage].into();
             assert!(!authorized(&list, user));
+            list.grants[0].rights = [Right::Read].into();
             list.users[0].owner = false;
             list.grants[0].revoked = true;
             assert!(!authorized(&list, user));

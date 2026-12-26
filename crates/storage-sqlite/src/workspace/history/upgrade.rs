@@ -5,8 +5,15 @@ use serde::Deserialize;
 use std::{fs::File, os::unix::fs::FileExt};
 
 // SHA-256 of the released sqlite_schema.sql entries in lexical order, joined by LF.
-use mcbtodo_platform::workspace::manifest::{SINGLE_SOURCE, TEAM_SOURCE};
+use mcbtodo_platform::workspace::manifest::{
+    ROSTER_SOURCE, SINGLE_SOURCE, TEAM_SOURCE, UPGRADE_SOURCES,
+};
+const ROSTER_DDL: &str = "edec4bf13390965ee3b124a580af7a64334f2954d4bfcf03d06096799460a039";
 const SINGLE_DDL: &str = "5c375139a07affd41ad31828709d460e0fef419b2f0a269ed336b6a835548dd0";
+
+fn legacy_team(root: Id) -> Id {
+    Id::new_v5(&root, b"mcbtodo/root-managers")
+}
 
 // These two spellings exist only while verifying the former singleton
 // format. Authenticate the original receipt and bytes before translating.
@@ -59,7 +66,7 @@ fn convert_handoff(
     old.body.cursor.digest = actual;
     let t = old.effect.transferred;
     let edit = access::RosterEdit {
-        team: access::manager_scope(root),
+        team: legacy_team(root),
         remove: Some(t.from),
         add: Some(t.to),
         session: Some(t.session),
@@ -110,7 +117,10 @@ fn convert(bytes: &[u8], source: &str, genesis: bool) -> Result<Vec<Change>> {
         .map(|change| {
             Ok(match change {
                 Input::User { user: u } => {
-                    ensure!(u.owner == genesis, "invalid original manager");
+                    ensure!(
+                        !matches!(source, SINGLE_SOURCE | ROSTER_SOURCE) && u.owner == genesis,
+                        "invalid original manager"
+                    );
                     Change::User(access::User {
                         id: u.id,
                         name: u.name,
@@ -126,30 +136,125 @@ fn convert(bytes: &[u8], source: &str, genesis: bool) -> Result<Vec<Change>> {
                     name: s.name,
                     project: s.project.then(Project::default),
                 }),
-                Input::Other(Change::User(_)) if source != SINGLE_SOURCE => {
+                Input::Other(Change::User(_))
+                    if !matches!(source, SINGLE_SOURCE | ROSTER_SOURCE) =>
+                {
                     anyhow::bail!("unexpected access change")
                 }
                 Input::Other(
                     Change::Scope(_) | Change::RemovedItem(_) | Change::Restored { .. },
                 ) if source == UPGRADE_SOURCE => anyhow::bail!("unexpected change in source"),
                 Input::Other(Change::Roster(e))
-                    if e.session.is_some()
-                        || (source != TEAM_SOURCE && source != SINGLE_SOURCE) =>
+                    if source != ROSTER_SOURCE
+                        && (e.session.is_some()
+                            || !matches!(source, TEAM_SOURCE | SINGLE_SOURCE)) =>
                 {
                     anyhow::bail!("unexpected roster")
                 }
+                Input::Other(Change::Session(ref s)) if s.management => {
+                    anyhow::bail!("unexpected source management ticket")
+                }
                 Input::Other(Change::Grant(ref g))
-                    if source != SINGLE_SOURCE
-                        && matches!(g.subject, access::Subject::Team(_))
-                        && (source != TEAM_SOURCE
-                            || g.rights.contains(&access::Right::Delegate)) =>
+                    if g.rights.contains(&access::Right::Manage)
+                        || (!matches!(source, SINGLE_SOURCE | ROSTER_SOURCE)
+                            && matches!(g.subject, access::Subject::Team(_))
+                            && (source != TEAM_SOURCE
+                                || g.rights.contains(&access::Right::Delegate))) =>
                 {
-                    anyhow::bail!("unexpected team grant")
+                    anyhow::bail!("unexpected source grant")
                 }
                 Input::Other(c) => c,
             })
         })
         .collect()
+}
+
+#[derive(Default)]
+struct Authority {
+    facts: Facts,
+    founder: Option<Id>,
+    tickets: std::collections::BTreeSet<Id>,
+}
+
+impl Authority {
+    // Reconstruct each ticket's original mode and the actor's actual grant
+    // at the time of the old decision. Looking at the final roster would
+    // silently promote unrelated tickets or rewrite attribution on departure.
+    fn translate(
+        &mut self,
+        source: &str,
+        root: Id,
+        actor: Option<&mut access::Attribution>,
+        changes: &mut Vec<Change>,
+        genesis: bool,
+    ) -> Result<()> {
+        if genesis {
+            let [Change::Scope(_), Change::User(user)] = changes.as_slice() else {
+                anyhow::bail!("invalid source genesis");
+            };
+            self.founder = Some(user.id);
+            if matches!(source, ROSTER_SOURCE | SINGLE_SOURCE) {
+                changes.extend(initial_team(root, user.id, legacy_team(root)));
+            }
+        }
+        if let Some(actor) = actor
+            && actor.grant.is_none()
+        {
+            let grant = self
+                .facts
+                .management_grant(actor.user)
+                .context("unknown source manager")?;
+            actor.grant = Some(grant.id);
+        }
+        // Only management facts are needed for this translation. Full
+        // verification, including ordinary grants, follows on independent reopen.
+        for change in changes {
+            match change {
+                Change::Session(s) => {
+                    // Previously a ticket opened for a current manager had
+                    // to be an explicit management ticket at the root.
+                    if !s.closed && self.facts.management_grant(s.user).is_some() {
+                        ensure!(
+                            source == ROSTER_SOURCE && s.scope == root,
+                            "invalid source manager session"
+                        );
+                        self.tickets.insert(s.id);
+                    }
+                    s.management = self.tickets.contains(&s.id);
+                }
+                Change::Roster(e) if !genesis => {
+                    if !matches!(source, SINGLE_SOURCE | ROSTER_SOURCE)
+                        || e.team != legacy_team(root)
+                    {
+                        ensure!(e.session.is_none(), "unexpected roster ticket");
+                        continue;
+                    }
+                    ensure!(
+                        e.session.is_some() == e.add.is_some(),
+                        "invalid source ticket selection"
+                    );
+                    if let Some(id) = e.session {
+                        self.tickets.insert(id);
+                    }
+                }
+                Change::Restored { local, .. } => {
+                    *local = Some(self.facts.recovery_user(*local)?);
+                }
+                Change::User(_) => (),
+                Change::Scope(_) | Change::Roster(_) | Change::Grant(_) if genesis => (),
+                _ => continue,
+            }
+            self.facts.apply(change);
+        }
+        Ok(())
+    }
+}
+
+struct Rebound {
+    position: u64,
+    hash: String,
+    seal: String,
+    authority: Authority,
 }
 
 // Verify every old digest against the original bytes before re-encoding.
@@ -163,7 +268,8 @@ fn rebind(
     mut confirmed: Option<Confirmation>,
     control: &Path,
     owner: &OwnerLock,
-) -> Result<(u64, String, String)> {
+) -> Result<Rebound> {
+    let mut authority = Authority::default();
     let mut prior_seal = String::new();
     let mut bound = None;
     let mut read = db.prepare(
@@ -206,7 +312,7 @@ fn rebind(
         if source == UPGRADE_SOURCE {
             ensure!(receipt.cursor.epoch == old.epoch, "unexpected source epoch");
         }
-        let changes = if let Some(bytes) = bytes {
+        let mut changes = if let Some(bytes) = bytes {
             ensure!(
                 before.as_ref() == Some(&prev) && after.as_ref() == Some(&receipt.cursor.digest),
                 "source commit mismatch at {pos}"
@@ -216,15 +322,19 @@ fn rebind(
             } else {
                 let converted = convert(&bytes, source, pos == 1)?;
                 ensure!(
-                    !converted.iter().any(
-                        |c| matches!(c,Change::Roster(e) if e.team==access::manager_scope(old.root))
-                    ),
+                    source != SINGLE_SOURCE
+                        || !converted.iter().any(
+                            |c| matches!(c,Change::Roster(e) if e.team==legacy_team(old.root))
+                        ),
                     "unexpected reserved roster"
                 );
                 converted
             };
             if let [Change::Restored { from, local }] = changes.as_slice() {
-                ensure!(local.is_none(), "unexpected recovery binding");
+                ensure!(
+                    source == ROSTER_SOURCE || local.is_none(),
+                    "unexpected recovery binding"
+                );
                 bound = None;
                 let mut base = receipt.cursor.clone();
                 base.seq = base.seq.checked_sub(1).context("restore at genesis")?;
@@ -256,6 +366,13 @@ fn rebind(
         prior_seal = seal;
         seal = decision_seal(&prior_seal, &hash, &result)?;
         let hash = new_hash.unwrap_or(hash);
+        authority.translate(
+            source,
+            old.root,
+            receipt.actor.as_mut(),
+            &mut changes,
+            pos == 1,
+        )?;
         receipt.cursor.digest.clone_from(&parent);
         let new = Decision::encode(&digest, &parent, &hash, &mut receipt, &changes)?;
         if let Some(id) = receipt.commit {
@@ -291,12 +408,16 @@ fn rebind(
             Ok((r.get::<_, [u8; 16]>(0)?, r.get::<_, Option<[u8; 16]>>(1)?))
         })?;
         ensure!(
-            scope == *access::manager_scope(old.root).as_bytes()
-                && ticket.map(Id::from_bytes) == bound,
+            scope == *legacy_team(old.root).as_bytes() && ticket.map(Id::from_bytes) == bound,
             "source manager binding mismatch"
         );
     }
-    Ok((u64::try_from(n)?, parent, digest))
+    Ok(Rebound {
+        position: u64::try_from(n)?,
+        hash: parent,
+        seal: digest,
+        authority,
+    })
 }
 
 // SQLite can discard a damaged frame and open an internally consistent
@@ -325,9 +446,14 @@ impl Store {
         index: Option<&File>,
         source: &str,
     ) -> Result<Cursor> {
+        ensure!(
+            UPGRADE_SOURCES.contains(&source),
+            "unsupported source contract"
+        );
         let personal = source != UPGRADE_SOURCE;
+        let roster = source == ROSTER_SOURCE;
         let single = source == SINGLE_SOURCE;
-        let team = source == TEAM_SOURCE || single;
+        let team = source == TEAM_SOURCE || single || roster;
         owner.check(control)?;
         ensure!(
             !control.join("manifest.toml").try_exists()?
@@ -368,7 +494,9 @@ impl Store {
         let tx = db.transaction_with_behavior(TransactionBehavior::Immediate)?;
         ensure!(
             digest(schema(&tx)?.join("\n").as_bytes())
-                == if single {
+                == if roster {
+                    ROSTER_DDL
+                } else if single {
                     SINGLE_DDL
                 } else if team {
                     TEAM_DDL
@@ -381,7 +509,13 @@ impl Store {
         );
 
         let (old, seal) = inspect_head(&tx, source)?;
-        let (position, hash, converted) = rebind(&tx, &old, &seal, source, guard, control, owner)?;
+        let Rebound {
+            position,
+            hash,
+            seal: converted,
+            authority,
+        } = rebind(&tx, &old, &seal, source, guard, control, owner)?;
+        let founder = authority.founder.context("missing source genesis")?;
         if !personal {
             tx.execute_batch(
                 "CREATE TEMP TABLE original AS SELECT * FROM scopes; DROP TABLE scopes;",
@@ -405,16 +539,29 @@ impl Store {
         };
         if team {
             tx.execute_batch(
-                "CREATE TEMP TABLE old_roster AS SELECT scope,user FROM roster; DROP TABLE roster;",
+                "CREATE TEMP TABLE old_roster AS SELECT * FROM roster; DROP TABLE roster;",
             )?;
         }
         create("CREATE TABLE roster(")?;
-        create("CREATE UNIQUE INDEX local_binding ")?;
-        if team {
-            tx.execute_batch("INSERT INTO roster(scope,user) SELECT scope,user FROM old_roster; DROP TABLE old_roster;")?;
-        }
-        if single {
-            tx.execute_batch("INSERT INTO roster(scope,user,local) SELECT scope,member,session IS NULL FROM root_managers; DROP TABLE root_managers;")?;
+        create("CREATE TABLE local_binding(")?;
+        if roster {
+            ensure!(
+                !tx.query_row(
+                    "SELECT EXISTS(SELECT 1 FROM old_roster WHERE local=1 AND scope<>?1)",
+                    [legacy_team(old.root).as_bytes()],
+                    |r| r.get::<_, bool>(0),
+                )?,
+                "invalid source local binding"
+            );
+            tx.execute_batch(
+                "INSERT INTO local_binding SELECT 1,user FROM old_roster WHERE local=1;",
+            )?;
+        } else if single {
+            tx.execute_batch(
+                "INSERT INTO roster SELECT scope,member FROM root_managers;
+                 INSERT INTO local_binding SELECT 1,member FROM root_managers WHERE session IS NULL;
+                 DROP TABLE root_managers;",
+            )?;
         } else {
             tx.execute_batch(
                 "CREATE TEMP TABLE old_grants AS SELECT * FROM grants; DROP TABLE grants;
@@ -423,8 +570,10 @@ impl Store {
             create("CREATE TABLE users(")?;
             create("CREATE TABLE grants(")?;
             tx.execute_batch("INSERT INTO users SELECT id,name FROM prior_users;")?;
-            let inserted=tx.execute("INSERT INTO roster(scope,user,local) SELECT ?1,id,1 FROM prior_users WHERE owner=1",
-                [access::manager_scope(old.root).as_bytes()])?;
+            let inserted = tx.execute(
+                "INSERT INTO local_binding SELECT 1,id FROM prior_users WHERE owner=1",
+                [],
+            )?;
             ensure!(inserted == 1, "missing manager");
             if team {
                 tx.execute_batch("INSERT INTO grants SELECT * FROM old_grants;")?;
@@ -435,6 +584,35 @@ impl Store {
                 )?;
             }
             tx.execute_batch("DROP TABLE old_grants; DROP TABLE prior_users;")?;
+        }
+        if team {
+            tx.execute_batch(
+                "INSERT INTO roster SELECT scope,user FROM old_roster; DROP TABLE old_roster;",
+            )?;
+        }
+        tx.execute_batch(
+            "CREATE TEMP TABLE old_sessions AS SELECT * FROM sessions; DROP TABLE sessions;",
+        )?;
+        create("CREATE TABLE sessions(")?;
+        tx.execute_batch(
+            "INSERT INTO sessions SELECT *,0 FROM old_sessions; DROP TABLE old_sessions;",
+        )?;
+        for id in authority.tickets {
+            ensure!(
+                tx.prepare_cached("UPDATE sessions SET management=1 WHERE id=?1")?
+                    .execute([id.as_bytes()])?
+                    == 1,
+                "missing source management session"
+            );
+        }
+        rows::write(&tx, &Change::Grant(access::bootstrap(old.root, founder)))?;
+        if roster || single {
+            let [scope, _, team_grant, retirement] =
+                initial_team(old.root, founder, legacy_team(old.root));
+            // Current roster rows came from the original head, not genesis.
+            for change in [scope, team_grant, retirement] {
+                rows::write(&tx, &change)?;
+            }
         }
         tx.execute(
             "UPDATE vault SET contract=?1, head_hash=?2, seal=?3",
@@ -449,4 +627,82 @@ impl Store {
         Confirmation::install(control, owner, position, &converted)?;
         Ok(old)
     }
+}
+
+#[test]
+fn converted_admission_preserves_exact_selected_ticket_and_actor_at_each_decision() -> Result<()> {
+    use access::{Attribution, RosterEdit, Session, Subject, User};
+    let [root, founder, next, ordinary, selected, extra] = [1, 2, 3, 4, 5, 6].map(Id::from_u128);
+    let team = legacy_team(root);
+    let user = |id| {
+        Change::User(User {
+            id,
+            name: format!("User {id}"),
+        })
+    };
+    let ticket = |id: Id| {
+        Change::Session(Session {
+            id,
+            user: next,
+            scope: root,
+            verifier: digest(id.as_bytes()),
+            management: false,
+            closed: false,
+        })
+    };
+    let mut source = Authority::default();
+    let mut genesis = vec![Change::Scope(Facts::root(root, "Test")?), user(founder)];
+    source.translate(ROSTER_SOURCE, root, None, &mut genesis, true)?;
+    let mut replay = Facts::default();
+    for change in &genesis {
+        replay.apply(change);
+    }
+    let grant = replay.management_grant(founder).unwrap();
+    assert_eq!(grant.subject, Subject::Team(team));
+    let grant = grant.id;
+    let changes = [
+        user(next),
+        ticket(ordinary),
+        ticket(selected),
+        Change::Roster(RosterEdit {
+            team,
+            remove: None,
+            add: Some(next),
+            session: Some(selected),
+        }),
+        ticket(extra),
+        Change::Roster(RosterEdit {
+            team,
+            remove: Some(founder),
+            add: None,
+            session: None,
+        }),
+    ];
+    for change in changes {
+        let successor = replay.management_grant(next).is_some();
+        let mut actor = Attribution {
+            user: if successor { next } else { founder },
+            session: successor.then_some(selected),
+            scope: root,
+            grant: None,
+            input: "cli".into(),
+        };
+        let mut batch = vec![change];
+        source.translate(ROSTER_SOURCE, root, Some(&mut actor), &mut batch, false)?;
+        assert_eq!(actor.grant, Some(grant));
+        replay.access_effect(&batch[0], Some(&actor))?;
+        replay.apply(&batch[0]);
+    }
+    let state = replay.into_state(root)?;
+    assert!(state.local_user().is_none());
+    assert!(state.is_manager(next));
+    assert!(!state.is_manager(founder));
+    assert!(state.session(ordinary).unwrap().closed);
+    assert!(!state.session(ordinary).unwrap().management);
+    for id in [selected, extra] {
+        let s = state.session(id).unwrap();
+        assert!(s.management && !s.closed);
+    }
+    assert_eq!(source.tickets, [selected, extra].into());
+    Ok(())
 }

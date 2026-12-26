@@ -7,13 +7,16 @@ use mcbtodo_domain::{
 };
 
 impl Resident {
+    pub(super) fn actor(&self) -> Option<&Attribution> {
+        self.admission.as_ref().map(|a| &a.actor)
+    }
     pub(super) fn restricted(&self) -> bool {
-        self.actor.as_ref().is_some_and(|a| a.grant.is_some())
+        self.admission.as_ref().is_some_and(|a| !a.management)
     }
     pub(super) fn directory(&self) -> Result<Vec<Scope>> {
         let state = self.workspace.current()?;
-        if let Some(a) = &self.actor
-            && a.grant.is_some()
+        if let Some(a) = self.actor()
+            && self.restricted()
         {
             let mut one = state
                 .scope(a.scope)
@@ -34,13 +37,13 @@ impl Resident {
             Command::Scoped { scope, operation } => (Some(scope), *operation),
             operation => (None, operation),
         };
-        let (user, session) = if let Some((id, verifier)) = caller.session {
+        let (user, session, manager) = if let Some((id, verifier)) = caller.session {
             let s = state
                 .session(id)
                 .filter(|s| !s.closed && s.verifier == verifier)
                 .context(FailureCode::Authentication)
                 .context("invalid or closed session")?;
-            if !state.is_manager(s.user) {
+            if !s.management {
                 if scope.is_some_and(|k| k != s.scope) {
                     return Err(FailureCode::PermissionDenied).context("outside session scope");
                 }
@@ -49,6 +52,7 @@ impl Resident {
             (
                 state.user(s.user).context("unknown session user")?,
                 Some(id),
+                s.management,
             )
         } else {
             (
@@ -57,9 +61,22 @@ impl Resident {
                     .context(FailureCode::Authentication)
                     .context("no local manager binding")?,
                 None,
+                true,
             )
         };
-        let manager = state.is_manager(user.id);
+        // Admission is evaluated anew for every queued command, including
+        // identity queries and retries. A stale manager credential fails closed.
+        let authority = if manager {
+            Some(
+                state
+                    .management_grant(user.id)
+                    .context(FailureCode::Authentication)
+                    .context("missing active management grant")?
+                    .id,
+            )
+        } else {
+            None
+        };
         let home = scope.unwrap_or(self.workspace.head().root);
         state
             .scope(home)
@@ -76,7 +93,11 @@ impl Resident {
         } else {
             None
         };
-        let available = || state.available_grants(user.id, home);
+        let available = || {
+            state
+                .available_grants(user.id, home)
+                .filter(|g| manager || !g.rights.contains(&Right::Manage))
+        };
         if matches!(command, Command::Whoami | Command::Capabilities) {
             let rights = if manager {
                 Right::ALL.into_iter().collect()
@@ -85,7 +106,11 @@ impl Resident {
             };
             let identity = Identity {
                 cursor: self.workspace.head().clone(),
-                user: state.view_user(user),
+                user: UserView {
+                    id: user.id,
+                    name: user.name.clone(),
+                    owner: manager,
+                },
                 session,
                 scope: home,
                 rights,
@@ -152,7 +177,8 @@ impl Resident {
                 | Admin::Audit { .. },
             ) => {
                 if !manager {
-                    return Err(FailureCode::PermissionDenied).context("workspace owner required");
+                    return Err(FailureCode::PermissionDenied)
+                        .context("management credential required");
                 }
                 Right::Read
             }
@@ -161,7 +187,8 @@ impl Resident {
             }
             Command::Manage { .. } => {
                 if !manager {
-                    return Err(FailureCode::PermissionDenied).context("workspace owner required");
+                    return Err(FailureCode::PermissionDenied)
+                        .context("management credential required");
                 }
                 Right::Write
             }
@@ -177,34 +204,53 @@ impl Resident {
                 Right::Read
             }
         };
-        let grant = if manager {
-            if matches!(&command, Command::Admin(Admin::Grant { via: Some(_), .. })) {
-                return Err(FailureCode::PermissionDenied).context("manager issues direct grants");
+        let grant = match (&command, authority) {
+            // Explicit delegation names one complete path. A manager can
+            // choose this instead of issuing an independent organization grant.
+            (
+                Command::Admin(Admin::Grant {
+                    via: Some(id),
+                    rights,
+                    ..
+                }),
+                _,
+            ) => {
+                available()
+                    .find(|g| {
+                        g.id == *id
+                            && g.rights.contains(&Right::Delegate)
+                            && rights.is_subset(&g.rights)
+                    })
+                    .context(FailureCode::PermissionDenied)
+                    .context("delegation exceeds current parent grant")?
+                    .id
             }
-            None
-        } else {
-            let via = match &command {
-                Command::Admin(Admin::Grant { via, .. }) => Some(
-                    via.context(FailureCode::PermissionDenied)
-                        .context("delegation requires --via")?,
-                ),
-                Command::Admin(Admin::Revoke { id }) => {
+            (_, Some(grant)) => grant,
+            (Command::Admin(Admin::Grant { .. }), None) => {
+                return Err(FailureCode::PermissionDenied).context("delegation requires --via");
+            }
+            _ => {
+                let via = if let Command::Admin(Admin::Revoke { id }) = &command {
                     state
                         .grant(*id)
-                        .filter(|g| g.parent.is_some() && g.issuer == user.id && g.scope == home)
+                        .filter(|g| {
+                            g.parent.is_some()
+                                && g.issuer == user.id
+                                && g.scope == home
+                                && !g.rights.contains(&Right::Manage)
+                        })
                         .context(FailureCode::PermissionDenied)
                         .context("only the manager or the issuing delegate may revoke")?
                         .parent
-                }
-                _ => None,
-            };
-            Some(
+                } else {
+                    None
+                };
                 available()
                     .find(|g| via.is_none_or(|id| id == g.id) && g.rights.contains(&required))
                     .context(FailureCode::PermissionDenied)
                     .with_context(|| format!("permission denied: {required} in scope {home}"))?
-                    .id,
-            )
+                    .id
+            }
         };
         let home = match &command {
             Command::Admin(Admin::Close { id }) => {
@@ -229,16 +275,18 @@ impl Resident {
         if approved.is_some_and(|base| &base != self.workspace.head()) {
             return Err(FailureCode::Conflict).context("工作区已更新，请重新核对授权");
         }
-        let uid = user.id;
-        self.actor = Some(Attribution {
-            user: uid,
-            session,
-            scope: home,
-            grant,
-            input,
+        self.admission = Some(Admission {
+            actor: Attribution {
+                user: user.id,
+                session,
+                scope: home,
+                grant: Some(grant),
+                input,
+            },
+            management: manager,
         });
         let result = self.dispatch(scope, command);
-        self.actor = None;
+        self.admission = None;
         let mut reply = result?;
         if !manager && let Reply::Receipt(r) = &mut reply {
             // Lookup and replay both verified ownership before reaching here.
@@ -249,28 +297,28 @@ impl Resident {
     }
 
     pub(super) fn admin(&mut self, op: Admin) -> Result<Reply> {
-        let a = self.actor.as_ref().context("required caller")?;
+        let a = self.actor().context("required caller")?;
+        let manager = !self.restricted();
         let state = self.workspace.current()?;
+        let visible = |g: &Grant| {
+            g.scope == a.scope
+                && !g.rights.contains(&Right::Manage)
+                && (state.holds(a.user, g) || (g.parent.is_some() && g.issuer == a.user))
+        };
         let change = match op {
             Admin::ScopeAccess => {
-                let users = if a.grant.is_none() {
+                let users = if manager {
                     state.users().map(|u| state.view_user(u)).collect()
                 } else {
                     vec![]
                 };
                 let grants: Vec<_> = state
                     .grants()
-                    .filter(|g| {
-                        g.scope == a.scope
-                            && (a.grant.is_none()
-                                || state.holds(a.user, g)
-                                || (g.parent.is_some() && g.issuer == a.user))
-                            && state.active(g)
-                    })
+                    .filter(|g| g.scope == a.scope && (manager || visible(g)) && state.active(g))
                     .cloned()
                     .collect();
                 let mut rosters = std::collections::BTreeMap::new();
-                if a.grant.is_none() {
+                if manager {
                     for g in &grants {
                         if let Subject::Team(team) = g.subject {
                             rosters
@@ -305,13 +353,7 @@ impl Resident {
                 return Ok(Reply::Grants(
                     state
                         .grants()
-                        .filter(|g| {
-                            a.grant.is_none()
-                                || (g.scope == a.scope
-                                    && (state.holds(a.user, g)
-                                        || (g.parent.is_some() && g.issuer == a.user))
-                                    && state.active(g))
-                        })
+                        .filter(|g| manager || (visible(g) && state.active(g)))
                         .cloned()
                         .collect(),
                 ));
@@ -319,19 +361,14 @@ impl Resident {
             Admin::Audit { after, limit } => {
                 return Ok(Reply::Audit(self.workspace.audit(after, limit)?));
             }
-            Admin::Open { id, user, verifier } => {
-                ensure!(
-                    !state.is_manager(user),
-                    "use session open --management for a manager"
-                );
-                Change::Session(Session {
-                    id,
-                    user,
-                    verifier,
-                    scope: a.scope,
-                    closed: false,
-                })
-            }
+            Admin::Open { id, user, verifier } => Change::Session(Session {
+                id,
+                user,
+                verifier,
+                scope: a.scope,
+                closed: false,
+                management: false,
+            }),
             Admin::OpenManagement { id, user, verifier } => {
                 ensure!(
                     state.is_manager(user) && a.scope == self.workspace.head().root,
@@ -343,6 +380,7 @@ impl Resident {
                     verifier,
                     scope: a.scope,
                     closed: false,
+                    management: true,
                 })
             }
             Admin::Close { id } => {
@@ -354,14 +392,14 @@ impl Resident {
                 Change::Session(s)
             }
             Admin::Roster { team } => {
-                ensure!(
-                    state.manager_scope() == Some(team) || state.scope(team).is_some(),
-                    "unknown team scope"
-                );
+                ensure!(state.scope(team).is_some(), "unknown team scope");
                 return Ok(Reply::Roster(state.roster(team).collect()));
             }
 
-            Admin::EditRoster(edit) => Change::Roster(edit),
+            Admin::EditRoster(edit) => {
+                ensure!(edit.session.is_none(), "issue a separate management ticket");
+                Change::Roster(edit)
+            }
             Admin::Grant {
                 subject,
                 rights,

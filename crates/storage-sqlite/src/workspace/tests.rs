@@ -16,6 +16,25 @@ fn accept(r: &mut Recovered, action: Action, key: Id) -> Result<Receipt> {
     accept_as(r, action, key, None)
 }
 
+fn accept_admin(r: &mut Recovered, change: Change, key: Id) -> Result<Receipt> {
+    let user = r.state.local_user().unwrap().id;
+    let actor = access::Attribution {
+        user,
+        session: None,
+        grant: Some(r.state.management_grant(user).unwrap().id),
+        scope: r.store.head().root,
+        input: "cli".into(),
+    };
+    accept_as(
+        r,
+        Action::Access {
+            change: Box::new(change),
+        },
+        key,
+        Some(actor),
+    )
+}
+
 fn accept_as(
     r: &mut Recovered,
     action: Action,
@@ -227,23 +246,9 @@ fn closed_sessions_and_revoked_grants_keep_their_original_attribution() -> Resul
         scope: base.root,
         verifier: digest(b"fixture credential"),
         closed: false,
+        management: false,
     };
-    let admin = |r: &mut Recovered, change| {
-        accept_as(
-            r,
-            Action::Access {
-                change: Box::new(change),
-            },
-            Id::new_v4(),
-            Some(Attribution {
-                user: owner.id,
-                scope: base.root,
-                session: None,
-                grant: None,
-                input: "cli".into(),
-            }),
-        )
-    };
+    let admin = |r: &mut Recovered, change| accept_admin(r, change, Id::new_v4());
     admin(&mut r, Change::User(user.clone()))?;
     admin(&mut r, Change::Grant(grant.clone()))?;
     admin(&mut r, Change::Session(session.clone()))?;
@@ -267,7 +272,13 @@ fn closed_sessions_and_revoked_grants_keep_their_original_attribution() -> Resul
     let mut r = open(tmp.path())?;
     let snapshot = r.state.snapshot(r.store.head().clone());
     assert_eq!(snapshot.sessions, [session]);
-    assert_eq!(snapshot.grants, [grant]);
+    assert_eq!(snapshot.grants.len(), 2);
+    assert!(snapshot.grants.contains(&grant));
+    assert!(
+        snapshot
+            .grants
+            .contains(&access::bootstrap(base.root, owner.id))
+    );
     assert_eq!(r.store.receipt(REQUEST)?.unwrap().1, done);
     assert_eq!(r.store.receipt(noop.request_id)?.unwrap().1, noop);
     assert_eq!(
@@ -284,13 +295,14 @@ fn closed_sessions_and_revoked_grants_keep_their_original_attribution() -> Resul
     let changes = r.store.changes_since(&base, usize::MAX)?.unwrap();
     assert_eq!(changes.len(), 6);
     for (table, mutation) in [
+        ("sessions", "UPDATE sessions SET management=1"),
         ("sessions", "UPDATE sessions SET closed=0"),
         ("sessions", "UPDATE sessions SET verifier=zeroblob(32)"),
         ("grants", "UPDATE grants SET revoked=0"),
         ("grants", "UPDATE grants SET rights='[\"read\"]'"),
         (
             "users",
-            "UPDATE users SET name='Shadow' WHERE id NOT IN (SELECT user FROM roster WHERE local=1)",
+            "UPDATE users SET name='Shadow' WHERE id NOT IN (SELECT user FROM local_binding)",
         ),
         (
             "digest",
@@ -359,7 +371,7 @@ fn interrupted_revocation_invalidates_a_delegation_only_after_commit() -> Result
         let mut r = open(Path::new(&path))?;
         let mut grant = r.state.grant(PARENT).unwrap().clone();
         grant.revoked = true;
-        accept(&mut r, access(Change::Grant(grant)), REQUEST)?;
+        accept_admin(&mut r, Change::Grant(grant), REQUEST)?;
         anyhow::bail!("did not reach interruption point");
     }
     for phase in ["before", "after"] {
@@ -372,8 +384,17 @@ fn interrupted_revocation_invalidates_a_delegation_only_after_commit() -> Result
                 id,
                 name: name.into(),
             };
-            accept(&mut r, access(Change::User(user)), Id::new_v4())?;
+            accept_admin(&mut r, Change::User(user), Id::new_v4())?;
         }
+        let session = access::Session {
+            id: Id::new_v4(),
+            user: pat,
+            scope: r.store.head().root,
+            verifier: digest(b"issuer"),
+            closed: false,
+            management: false,
+        };
+        accept_admin(&mut r, Change::Session(session.clone()), Id::new_v4())?;
         for (id, issuer, user, parent) in
             [(PARENT, owner, pat, None), (CHILD, pat, lee, Some(PARENT))]
         {
@@ -386,7 +407,23 @@ fn interrupted_revocation_invalidates_a_delegation_only_after_commit() -> Result
                 rights: [Right::Read, Right::Delegate].into(),
                 revoked: false,
             };
-            accept(&mut r, access(Change::Grant(grant)), Id::new_v4())?;
+            if parent.is_some() {
+                let actor = access::Attribution {
+                    user: pat,
+                    session: Some(session.id),
+                    scope: grant.scope,
+                    grant: parent,
+                    input: "cli".into(),
+                };
+                accept_as(
+                    &mut r,
+                    access(Change::Grant(grant)),
+                    Id::new_v4(),
+                    Some(actor),
+                )?;
+            } else {
+                accept_admin(&mut r, Change::Grant(grant), Id::new_v4())?;
+            }
         }
         let base = r.store.head().clone();
         drop(r);
@@ -560,7 +597,11 @@ fn reject_tampering_including_missing_no_op() -> Result<()> {
             "decision chain",
         ),
         ("UPDATE work_items SET title='Forged'", "work"),
-        ("DELETE FROM roster", "roster"),
+        ("DELETE FROM local_binding", "local_binding"),
+        (
+            "INSERT INTO roster SELECT root,user FROM vault,local_binding",
+            "roster",
+        ),
         ("CREATE INDEX unauthorized ON members(item)", "schema"),
     ] {
         let tmp = seeded()?;
@@ -1037,35 +1078,15 @@ fn mixed_creation_and_undo_recover_the_proposal_graph_and_retired_ids() -> Resul
 }
 
 #[test]
-fn interrupted_handoff_always_recovers_one_manager_with_the_matching_credential() -> Result<()> {
-    use access::{Attribution, RosterEdit, Session, User};
-    let to = Id::from_u128(88);
-    let session = Id::from_u128(89);
-    let access = |change| Action::Access {
-        change: Box::new(change),
-    };
+fn interrupted_handoff_retires_only_the_departing_manager_credentials() -> Result<()> {
+    use access::{Grant, Right, Session, Subject, User};
+    let [to, outgoing, incoming, ordinary] = [88, 89, 90, 91].map(Id::from_u128);
     if let Some(path) = std::env::var_os(TARGET) {
         let mut r = open(Path::new(&path))?;
         let from = r.state.local_user().unwrap().id;
-        let actor = Attribution {
-            user: from,
-            session: None,
-            grant: None,
-            scope: r.store.head().root,
-            input: "cli".into(),
-        };
-        let team = r.state.manager_scope().unwrap();
-        accept_as(
-            &mut r,
-            access(Change::Roster(RosterEdit {
-                team,
-                remove: Some(from),
-                add: Some(to),
-                session: Some(session),
-            })),
-            REQUEST,
-            Some(actor),
-        )?;
+        let mut grant = r.state.management_grant(from).unwrap().clone();
+        grant.revoked = true;
+        accept_admin(&mut r, Change::Grant(grant), REQUEST)?;
         anyhow::bail!("did not reach interruption point");
     }
     for phase in ["before", "after", "written", "synced", "confirmed"] {
@@ -1073,44 +1094,64 @@ fn interrupted_handoff_always_recovers_one_manager_with_the_matching_credential(
         let mut r = open(tmp.path())?;
         let from = r.state.local_user().unwrap().id;
         let scope = r.store.head().root;
-        let managers = r.state.manager_scope().unwrap();
-        accept(
+        accept_admin(
             &mut r,
-            access(Change::User(User {
+            Change::User(User {
                 id: to,
                 name: "next".into(),
-            })),
+            }),
             Id::new_v4(),
         )?;
-        accept(
+        accept_admin(
             &mut r,
-            access(Change::Session(Session {
-                id: session,
-                user: to,
+            Change::Grant(Grant {
+                id: Id::new_v4(),
+                issuer: from,
                 scope,
-                verifier: digest(b"fixture"),
-                closed: false,
-            })),
+                subject: Subject::User(to),
+                rights: [Right::Manage].into(),
+                parent: None,
+                revoked: false,
+            }),
             Id::new_v4(),
         )?;
+        for (id, user, management) in [
+            (outgoing, from, true),
+            (incoming, to, true),
+            (ordinary, from, false),
+        ] {
+            accept_admin(
+                &mut r,
+                Change::Session(Session {
+                    id,
+                    user,
+                    scope,
+                    management,
+                    closed: false,
+                    verifier: digest(id.as_bytes()),
+                }),
+                Id::new_v4(),
+            )?;
+        }
         drop(r);
         interrupt(
             tmp.path(),
-            "interrupted_handoff_always_recovers_one_manager_with_the_matching_credential",
+            "interrupted_handoff_retires_only_the_departing_manager_credentials",
             phase,
         )?;
         let r = open(tmp.path())?;
         let committed = phase != "before";
         assert_eq!(r.store.receipt(REQUEST)?.is_some(), committed);
-        assert_eq!(
-            r.state.roster(managers).collect::<Vec<_>>(),
-            [if committed { to } else { from }]
-        );
+        assert_eq!(r.state.is_manager(from), !committed);
+        assert!(r.state.is_manager(to));
         assert_eq!(
             r.state.local_user().map(|u| u.id),
             (!committed).then_some(from)
         );
-        assert!(!r.state.session(session).unwrap().closed);
+        assert_eq!(r.state.session(outgoing).unwrap().closed, committed);
+        assert!(!r.state.session(incoming).unwrap().closed);
+        assert!(!r.state.session(ordinary).unwrap().closed);
+        assert!(!r.state.session(ordinary).unwrap().management);
     }
     Ok(())
 }

@@ -28,7 +28,15 @@ fn released(home: &Path, corrupt: &str) -> Result<()> {
     db.execute_batch(
         "PRAGMA foreign_keys=OFF; BEGIN;
         DROP TABLE roster;
-
+        DROP TABLE local_binding;
+        DROP TABLE sessions;
+        CREATE TABLE sessions(
+    id BLOB PRIMARY KEY CHECK(length(id)=16),
+    user BLOB NOT NULL REFERENCES users(id) DEFERRABLE INITIALLY DEFERRED,
+    scope BLOB NOT NULL REFERENCES scopes(id) DEFERRABLE INITIALLY DEFERRED,
+    verifier BLOB UNIQUE NOT NULL CHECK(length(verifier)=32),
+    closed INTEGER NOT NULL CHECK(closed IN (0,1))
+) STRICT, WITHOUT ROWID;
         DROP TABLE users;
         CREATE TABLE users(
     id BLOB PRIMARY KEY CHECK(length(id)=16),

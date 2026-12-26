@@ -298,7 +298,7 @@ impl Resident {
                 request.request_id,
                 head,
                 scope,
-                &self.actor,
+                self.actor(),
                 actions,
                 zone.name(),
                 &changes,
@@ -315,8 +315,8 @@ impl Resident {
                     schedule,
                 })));
             }
-            if let Some(actor) = &self.actor
-                && !state.is_manager(actor.user)
+            if let Some(actor) = self.actor()
+                && self.restricted()
                 && batch
             {
                 use mcbtodo_domain::workspace::access::Right;

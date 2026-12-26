@@ -226,8 +226,9 @@ fn restore(source: &Path, destination: Option<&Path>, manager: Option<Id>) -> Re
         // Trial verification never publishes a binding.
         let selected = if destination.is_none() {
             ws.state
-                .manager_scope()
-                .and_then(|team| ws.state.roster(team).next())
+                .users()
+                .find(|user| ws.state.is_manager(user.id))
+                .map(|user| user.id)
         } else {
             manager
         };

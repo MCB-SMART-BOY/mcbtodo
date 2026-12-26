@@ -541,6 +541,7 @@ impl Store {
         for change in plan.changes() {
             rows::write(&tx, change)?;
         }
+        rows::retire(&tx, plan)?;
         times.rows_ns = start.elapsed().as_nanos();
         let start = Instant::now();
         decision.append(&tx, &base.digest, request_hash, &receipt)?;

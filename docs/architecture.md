@@ -6,7 +6,7 @@
 
 ## 一个核心程序，多个进程
 
-P2 引入[按需选择能力的 Rust SDK](client-sdk.md)。本分支的[Scope 鉴权](scope-authorization.md)使用工作区 IPC 8 连接现有服务，Worker 私有协议保持 v2。服务和宿主命令共用对外契约。仅改变核心实现不要求客户端跟随发版。P4 将 CLI、Shell、TUI、MCP、交互式 Agent 和桌面接入同一 SDK。[各端操作对照表](sdk-consumers.md)说明权限、回执、设备设置和 Markdown 本地与服务接口的归属。
+P2 引入[按需选择能力的 Rust SDK](client-sdk.md)。本分支的[Scope 鉴权](scope-authorization.md)使用工作区 IPC 9 连接现有服务，Worker 私有协议保持 v2。服务和宿主命令共用对外契约。仅改变核心实现不要求客户端跟随发版。P4 将 CLI、Shell、TUI、MCP、交互式 Agent 和桌面接入同一 SDK。[各端操作对照表](sdk-consumers.md)说明权限、回执、设备设置和 Markdown 本地与服务接口的归属。
 
 核心只构建一个可执行程序 [mcbtodo](../apps/mcbtodo/src/main.rs)。Linux 上 `mcbtodo serve` 运行[工作区服务](../apps/mcbtodo-daemon/src/lib.rs)，`mcbtodo service install` 安装用户单元。`mcbtodo mcp serve` 继续使用独立的标准输入输出协议。单根、Markdown 和一次性离线命令仍按原有规则选定根与写入者。GUI 使用独立的 `mcbtodo-desktop`，没有把图形依赖链接进核心。
 
@@ -20,7 +20,7 @@ Linux 上，Markdown 工作流每次尝试都由服务重新执行自身，子�
 
 [根 Scope 与 Vault 格式](vault-standard.md)和[工程架构](vault-architecture.md)已批准。用 `mcbtodo workspace init NAME` 建库。Linux 上遇到单根标记时，Daemon 把独占工作区交给 Meros Runtime。CLI 的日常动作、工作区请求、日历和游标追赶进入同一个 [Resident](workspace-resident.md)。提交决定来自 SQLite。Runtime 负责串行执行和短期变化共享。标题、可执行顺序、日历各自追赶。
 
-[单根工作台](workspace-desk.md)由 [Resident](../crates/application/src/workspace.rs) 统一裁决工作变更和计划。CLI 与 MCP 共享结构化编辑输入。TUI 与 GUI 共享[会话状态和命令](../crates/client/src/desk.rs)，各自处理绘制、输入、焦点和后台请求。根范围与子范围使用同一协议。Scope 决定操作上下文，连接能力和操作者身份分开考虑。[会话凭据](../crates/protocol/src/workspace/access.rs)绑定根和世代。[权限检查](../crates/application/src/workspace/access.rs)由 Resident 在处理请求时执行，每次重新验证当前 User、会话、Scope 和授权路径。SQLite 保存授权事实，设备保存凭据和输入程序配置。[受信边界](scope-shell.md)仍局限于同一操作系统账户。
+[单根工作台](workspace-desk.md)由 [Resident](../crates/application/src/workspace.rs) 统一裁决工作变更和计划。CLI 与 MCP 共享结构化编辑输入。TUI 与 GUI 共享[会话状态和命令](../crates/client/src/desk.rs)，各自处理绘制、输入、焦点和后台请求。根范围与子范围使用同一协议。Scope 决定操作上下文，连接能力和操作者身份分开考虑。[会话凭据](../crates/protocol/src/workspace/access.rs)绑定根和世代。[权限检查](../crates/application/src/workspace/access.rs)由 Resident 在处理请求时执行，每次重新验证当前 User、会话、Scope 和授权路径。管理资格取决于根 Scope 上有效的个人或团队管理授权，使用管理权还需本机绑定或专用管理票据。SQLite 保存授权事实，设备保存凭据和输入程序配置。[受信边界](scope-shell.md)仍局限于同一操作系统账户。
 
 工作区计划的创建、采纳和撤回使用[相同的领域裁决](../crates/domain/src/workspace/plans.rs)和持久提交。工作区离线备份和恢复见[换机手册](migration.md)。下文的多客户端架构说明适用于 [Markdown 与事件库](storage-and-sync.md)，两种根分别启动，各自使用自己的备份格式。[双引擎实验](vault-authority.md)仅保留在测试中。
 

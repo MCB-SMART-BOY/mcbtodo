@@ -742,3 +742,21 @@ fn stopping_binds_the_starter_or_recovery_owner_and_preserves_failed_history() -
     assert_eq!(runs[2].ended_by, Some(owner));
     Ok(())
 }
+
+#[test]
+fn ordinary_writer_cannot_take_over_an_assignment_after_getting_a_management_grant() -> Result<()> {
+    let (_dir, mut app) = setup(8)?;
+    let (writer, ordinary) = member_account(&mut app, "assistant")?;
+    grant(&mut app, writer, &[Right::Read, Right::Write])?;
+    let assign_to = |name: &str| assign(A, Performer::Person(name.into()));
+    app.handle(Command::Work(request(&app, vec![assign_to("initial")])))?;
+    grant(&mut app, writer, &[Right::Manage])?;
+    let before = app.workspace.head().clone();
+    let error = as_user(&mut app, ordinary, assign_to("replacement")).unwrap_err();
+    assert_eq!(
+        error.downcast_ref::<FailureCode>(),
+        Some(&FailureCode::PermissionDenied)
+    );
+    assert_eq!(app.workspace.head(), &before);
+    Ok(())
+}

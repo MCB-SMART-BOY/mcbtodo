@@ -98,6 +98,7 @@ pub enum Right {
     Notes,
     Delegate,
     Tool,
+    Manage,
 }
 impl Right {
     pub(crate) fn from_domain(value: auth::Right) -> Self {
@@ -110,6 +111,7 @@ impl Right {
             Notes => Self::Notes,
             Delegate => Self::Delegate,
             Tool => Self::Tool,
+            Manage => Self::Manage,
         }
     }
 }
@@ -155,6 +157,7 @@ impl Identity {
     pub fn scope(&self) -> ScopeId {
         self.cursor.context.scope
     }
+    /// Whether this credential currently authorizes workspace management.
     pub fn is_owner(&self) -> bool {
         self.owner
     }
@@ -315,6 +318,7 @@ impl Client {
     ) -> Result<Self, ClientError> {
         let identity = Identity::new(caps.identity);
         if identity.session() != access.session_id().map(SessionId)
+            || identity.is_owner() != identity.has(Right::Manage)
             || access.scope().is_some_and(|id| {
                 if identity.is_owner() {
                     id != identity.cursor.context.root.0
@@ -421,9 +425,20 @@ impl Session {
         let Reply::Identity(value) = self.read(Command::Whoami)? else {
             return Err(ClientError::InvalidResponse);
         };
-        let identity = Identity::new(value);
-        self.check(identity.cursor())?;
-        Ok(identity)
+        self.check_identity(&value)?;
+        Ok(Identity::new(value))
+    }
+
+    // Refresh ordinary permissions freely. A change of credential mode
+    // requires a new session and a new handshake.
+    pub(crate) fn check_identity(&self, value: &auth::Identity) -> Result<(), ClientError> {
+        self.check_context(Context::from(value))?;
+        if value.user.owner != self.client.capabilities().identity().is_owner()
+            || value.user.owner != value.rights.contains(&auth::Right::Manage)
+        {
+            return Err(ClientError::ContextMismatch);
+        }
+        Ok(())
     }
     pub(crate) fn read(&self, operation: Command) -> Result<Reply, ClientError> {
         self.exchange(operation).map_err(ClientError::exchange)
@@ -435,10 +450,13 @@ impl Session {
         })
     }
     pub(crate) fn check(&self, cursor: &Cursor) -> Result<(), ClientError> {
-        if cursor.context.root != self.context.root || cursor.context.epoch != self.context.epoch {
+        self.check_context(cursor.context)
+    }
+    fn check_context(&self, context: Context) -> Result<(), ClientError> {
+        if context.root != self.context.root || context.epoch != self.context.epoch {
             return Err(ClientError::RootChanged);
         }
-        if cursor.context != self.context {
+        if context != self.context {
             return Err(ClientError::ContextMismatch);
         }
         Ok(())

@@ -194,11 +194,12 @@ pub(super) fn initialize(db: &Connection, root: Scope) -> Result<()> {
         rows::write(db, change)?;
     }
     db.execute(
-        "INSERT INTO roster(scope,user,local) VALUES(?1,?2,1)",
-        params![
-            access::manager_scope(id).as_bytes(),
-            receipt.created[1].as_bytes()
-        ],
+        "INSERT INTO local_binding VALUES(1,?1)",
+        [receipt.created[1].as_bytes()],
+    )?;
+    rows::write(
+        db,
+        &Change::Grant(access::bootstrap(id, receipt.created[1])),
     )?;
     decision.append(db, "", &hash, &receipt)?;
     db.execute(
@@ -212,6 +213,37 @@ pub(super) fn initialize(db: &Connection, root: Scope) -> Result<()> {
         ],
     )?;
     Ok(())
+}
+
+// A converted genesis may include an ordinary scope and grant so that
+// every historical edit still addresses the same team. It has no special
+// standing in later decisions. Only this exact initial handoff is accepted.
+fn initial_team(root: Id, user: Id, team: Id) -> [Change; 4] {
+    let grant = access::bootstrap(root, user);
+    [
+        Change::Scope(Scope {
+            id: team,
+            home: Some(root),
+            rev: 1,
+            name: "Imported managers".into(),
+            project: None,
+        }),
+        Change::Roster(access::RosterEdit {
+            team,
+            add: Some(user),
+            remove: None,
+            session: None,
+        }),
+        Change::Grant(access::Grant {
+            id: Id::new_v5(&team, b"mcbtodo/initial-team-manage"),
+            subject: access::Subject::Team(team),
+            ..grant.clone()
+        }),
+        Change::Grant(access::Grant {
+            revoked: true,
+            ..grant
+        }),
+    ]
 }
 
 pub(super) struct Recovery {
@@ -471,8 +503,10 @@ pub(super) fn recover(db: &Connection, times: &mut OpenTimings) -> Result<Recove
         );
         if next == 0 {
             ensure!(
-                matches!(&changes[..], [Change::Scope(root), Change::User(user)]
-                    if root.id == head.root && receipt.created == [root.id, user.id])
+                matches!(&changes[..], [Change::Scope(root), Change::User(user), rest @ ..]
+                    if root.id == head.root && receipt.created == [root.id, user.id]
+                        && (rest.is_empty() || matches!(rest, [Change::Scope(team), ..]
+                            if rest == initial_team(root.id, user.id, team.id))))
                     && receipt.actor.is_none()
                     && hash == digest(b"workspace.genesis"),
                 "invalid workspace genesis"
@@ -528,10 +562,8 @@ pub(super) fn recover(db: &Connection, times: &mut OpenTimings) -> Result<Recove
                         "invalid access receipt"
                     );
                 }
-                Change::Membership { member, .. }
-                    if member.scope == access::manager_scope(head.root) =>
-                {
-                    anyhow::bail!("reserved management roster")
+                Change::Membership { member, .. } if facts.is_user(member.item) => {
+                    anyhow::bail!("user membership requires a roster decision")
                 }
                 Change::Event(e) => {
                     ensure!(

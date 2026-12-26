@@ -20,7 +20,7 @@ use crate::{DailyPage, ErrorCode, Response, ViewRow};
 
 /// Workspace contract shared by local host commands and IPC on every platform.
 /// Bump for incompatible changes to either interface, independently of package releases.
-pub const PROTOCOL_VERSION: u16 = 8;
+pub const PROTOCOL_VERSION: u16 = 9;
 pub const MAX_FRAME_BYTES: u32 = 64 * 1024;
 /// Encoded Markdown reply limit. SQLite exchanges have their own bounded contract.
 pub const MAX_REPLY_BYTES: usize = 64 * 1024 * 1024;

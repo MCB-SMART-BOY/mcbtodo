@@ -42,15 +42,18 @@ CREATE TABLE sessions(
     user BLOB NOT NULL REFERENCES users(id) DEFERRABLE INITIALLY DEFERRED,
     scope BLOB NOT NULL REFERENCES scopes(id) DEFERRABLE INITIALLY DEFERRED,
     verifier BLOB UNIQUE NOT NULL CHECK(length(verifier)=32),
-    closed INTEGER NOT NULL CHECK(closed IN (0,1))
+    closed INTEGER NOT NULL CHECK(closed IN (0,1)),
+    management INTEGER NOT NULL CHECK(management IN (0,1))
 ) STRICT, WITHOUT ROWID;
 CREATE TABLE roster(
-    scope BLOB NOT NULL CHECK(length(scope)=16),
+    scope BLOB NOT NULL REFERENCES scopes(id),
     user BLOB NOT NULL REFERENCES users(id),
-    local INTEGER NOT NULL DEFAULT 0 CHECK(local IN (0,1)),
     PRIMARY KEY(scope,user)
 ) STRICT, WITHOUT ROWID;
-CREATE UNIQUE INDEX local_binding ON roster(local) WHERE local=1;
+CREATE TABLE local_binding(
+    singleton INTEGER PRIMARY KEY CHECK(singleton=1),
+    user BLOB NOT NULL REFERENCES users(id)
+) STRICT;
 CREATE TABLE grants(
     id BLOB PRIMARY KEY CHECK(length(id)=16),
     issuer BLOB NOT NULL REFERENCES users(id) DEFERRABLE INITIALLY DEFERRED,
@@ -168,33 +171,42 @@ fn calendar(item: &WorkItem) -> (Option<String>, Option<String>, Option<String>)
     )
 }
 
-// The reserved roster has no content-tree row. Recovery compares every
-// roster edge against replay, which validates the ordinary scope references.
-fn management_scope(db: &Connection) -> Result<Id> {
-    Ok(access::manager_scope(db.query_row(
-        "SELECT root FROM vault",
-        [],
-        |row| uuid(row, 0),
-    )?))
+// These are effects of the same grant/roster decision, not separate requests.
+// The domain derives them from the post-change graph on both commit and replay.
+pub(super) fn retire(db: &Connection, plan: &Plan) -> Result<()> {
+    if plan.retire_local() {
+        ensure!(
+            db.execute("DELETE FROM local_binding", [])? == 1,
+            "missing local binding"
+        );
+    }
+    for id in plan.retired_sessions() {
+        ensure!(
+            db.prepare_cached(
+                "UPDATE sessions SET closed=1 WHERE id=?1 AND management=1 AND closed=0"
+            )?
+            .execute([id.as_bytes()])?
+                == 1,
+            "missing management session"
+        );
+    }
+    Ok(())
 }
 
 pub(super) fn write(db: &Connection, change: &Change) -> Result<()> {
     match change {
         Change::Restored { local, .. } => {
-            let scope = management_scope(db)?;
-            db.execute("UPDATE roster SET local=0 WHERE local=1", [])?;
-            ensure!(
-                db.execute(
-                    "UPDATE roster SET local=1 WHERE scope=?1 AND user=?2",
-                    params![
-                        scope.as_bytes(),
-                        local.context("missing local recovery user")?.as_bytes()
-                    ]
-                )? == 1,
-                "unknown recovery member"
-            );
+            db.execute(
+                "INSERT INTO local_binding VALUES(1,?1)
+                 ON CONFLICT(singleton) DO UPDATE SET user=excluded.user",
+                [local.context("missing local recovery user")?.as_bytes()],
+            )?;
             db.execute("UPDATE sessions SET closed=1 WHERE closed=0", [])?;
-            db.execute("UPDATE grants SET revoked=1 WHERE revoked=0", [])?;
+            db.execute(
+                "UPDATE grants SET revoked=1 WHERE revoked=0 AND NOT EXISTS
+                    (SELECT 1 FROM json_each(grants.rights) WHERE value='manage')",
+                [],
+            )?;
         }
         Change::User(u) => {
             db.prepare_cached("INSERT INTO users(id,name) VALUES(?1,?2)")?
@@ -205,9 +217,9 @@ pub(super) fn write(db: &Connection, change: &Change) -> Result<()> {
             // identity, scope or verifier, including after a process restart.
             let sql = if s.closed {
                 "UPDATE sessions SET closed=1 WHERE id=?1 AND user=?2 AND scope=?3
-                 AND verifier=?4 AND closed=0"
+                 AND verifier=?4 AND closed=0 AND management=?5"
             } else {
-                "INSERT INTO sessions(id,user,scope,verifier,closed) VALUES(?1,?2,?3,?4,0)"
+                "INSERT INTO sessions(id,user,scope,verifier,closed,management) VALUES(?1,?2,?3,?4,0,?5)"
             };
             let verifier = hex::decode(&s.verifier)?;
             ensure!(
@@ -218,22 +230,13 @@ pub(super) fn write(db: &Connection, change: &Change) -> Result<()> {
                 s.id.as_bytes(),
                 s.user.as_bytes(),
                 s.scope.as_bytes(),
-                verifier
+                verifier,
+                s.management
             ])?;
             ensure!(changed == 1, "missing or changed session");
         }
         Change::Roster(edit) => {
-            if edit.team == management_scope(db)? {
-                db.execute(
-                    "UPDATE sessions SET closed=1 WHERE closed=0 AND
-                     (user=?1 OR (user=?2 AND id IS NOT ?3))",
-                    params![
-                        edit.remove.as_ref().map(Id::as_bytes),
-                        edit.add.as_ref().map(Id::as_bytes),
-                        edit.session.as_ref().map(Id::as_bytes)
-                    ],
-                )?;
-            }
+            ensure!(edit.session.is_none(), "cannot promote an existing ticket");
             if let Some(user) = edit.remove {
                 db.execute(
                     "UPDATE grants SET revoked=1 WHERE revoked=0 AND issuer=?1
@@ -508,14 +511,15 @@ pub(super) fn verify(
     matches_rows(
         db,
         "sessions",
-        "SELECT id,user,scope,verifier,closed FROM sessions ORDER BY id",
+        "SELECT id,user,scope,verifier,closed,management FROM sessions ORDER BY id",
         &snapshot.sessions,
         |row, s| {
             Ok(uuid(row, 0)? == s.id
                 && uuid(row, 1)? == s.user
                 && uuid(row, 2)? == s.scope
                 && hex::encode(row.get::<_, [u8; 32]>(3)?) == s.verifier
-                && row.get::<_, i64>(4)? == i64::from(s.closed))
+                && row.get::<_, i64>(4)? == i64::from(s.closed)
+                && row.get::<_, bool>(5)? == s.management)
         },
     )?;
     matches_rows(
@@ -599,16 +603,17 @@ pub(super) fn verify(
     let users: std::collections::BTreeSet<_> = snapshot.users.iter().map(|u| u.id).collect();
     matches_rows(
         db,
+        "local_binding",
+        "SELECT user FROM local_binding",
+        snapshot.local_user.iter(),
+        |row, id| Ok(uuid(row, 0)? == *id),
+    )?;
+    matches_rows(
+        db,
         "roster",
-        "SELECT scope,user,local FROM roster ORDER BY scope,user",
+        "SELECT scope,user FROM roster ORDER BY scope,user",
         snapshot.members.iter().filter(|m| users.contains(&m.item)),
-        |row, m| {
-            Ok(uuid(row, 0)? == m.scope
-                && uuid(row, 1)? == m.item
-                && row.get::<_, bool>(2)?
-                    == (Some(m.scope) == snapshot.manager_scope
-                        && Some(m.item) == snapshot.local_user))
-        },
+        |row, m| Ok(uuid(row, 0)? == m.scope && uuid(row, 1)? == m.item),
     )?;
     matches_rows(
         db,
@@ -909,7 +914,6 @@ mod tests {
         tx.commit()?;
 
         let snapshot = Snapshot {
-            manager_scope: None,
             local_user: None,
             users: vec![],
             sessions: vec![],

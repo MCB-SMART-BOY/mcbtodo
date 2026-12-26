@@ -30,13 +30,6 @@ pub(super) enum Commands {
         #[command(subcommand)]
         command: Sessions,
     },
-    /// Replace one root manager. Supply the recipient's live root session ID.
-    Transfer {
-        from: Id,
-        to: Id,
-        #[arg(long)]
-        session: Id,
-    },
     /// Manage the direct User members of an existing subject Scope.
     Team {
         #[command(subcommand)]
@@ -45,13 +38,14 @@ pub(super) enum Commands {
     /// Issue one grant. Delegation requires one covering --via grant.
     Grant {
         user: Id,
-        /// Comma-separated. "tool" permits one-off approvals, "decide" permits shared plan decisions.
-        #[arg(long, value_name = "read,notes,draft,decide,tool,write,delegate")]
+        /// Use read plus optional notes,draft,decide,tool,write,delegate.
+        /// For root management use manage or manage,delegate separately.
+        #[arg(long, value_name = "RIGHTS")]
         rights: String,
         #[arg(long)]
         via: Option<Id>,
     },
-    /// List my active grants and delegations. The owner sees all grants.
+    /// List my active grants and delegations. Management credentials see all grants.
     Grants,
     /// Revoke this path and all grants delegated through it.
     Revoke { id: Id },
@@ -79,9 +73,6 @@ pub(super) enum Teams {
     Add {
         team: Id,
         user: Id,
-        /// Required only for admission to the management roster.
-        #[arg(long)]
-        session: Option<Id>,
     },
     Remove {
         team: Id,
@@ -92,10 +83,8 @@ pub(super) enum Teams {
         team: Id,
         from: Id,
         to: Id,
-        #[arg(long)]
-        session: Option<Id>,
     },
-    /// Grant to the roster in the selected target Scope.
+    /// Grant to the roster. Use manage or manage,delegate only at the root.
     Grant {
         team: Id,
         #[arg(long)]
@@ -115,7 +104,7 @@ pub(super) enum Sessions {
         user: Id,
         #[arg(long)]
         out: PathBuf,
-        /// Issue an additional root credential to a current manager.
+        /// Issue a root management ticket. Ordinary tickets never gain management rights.
         #[arg(long)]
         management: bool,
     },
@@ -183,21 +172,13 @@ pub(super) fn run(
             rights: spec,
             via,
         } => emit(client.grant(user, rights(&spec)?, via)?),
-        Commands::Transfer { from, to, session } => emit(client.transfer(from, to, session)?),
         Commands::Team { command } => match command {
             Teams::List { team } => emit(client.roster(team)?),
-            Teams::Add {
-                team,
-                user,
-                session,
-            } => emit(client.edit_roster_with_ticket(team, None, Some(user), session)?),
+            Teams::Add { team, user } => emit(client.edit_roster(team, None, Some(user))?),
             Teams::Remove { team, user } => emit(client.edit_roster(team, Some(user), None)?),
-            Teams::Replace {
-                team,
-                from,
-                to,
-                session,
-            } => emit(client.edit_roster_with_ticket(team, Some(from), Some(to), session)?),
+            Teams::Replace { team, from, to } => {
+                emit(client.edit_roster(team, Some(from), Some(to))?)
+            }
             Teams::Grant { team, rights: spec } => emit(client.grant_team(team, rights(&spec)?)?),
         },
         Commands::Grants => emit(client.grants()?),

@@ -87,10 +87,10 @@ fn external_checkpoint_then_change_device_keep_history_and_fence_old_requests() 
     };
     let user = at_source(&["user", "add", "Peer"])?;
     let who = user["id"].as_str().unwrap();
-    at_source(&["grant", who, "--rights", "read"])?;
+    let read_grant = at_source(&["grant", who, "--rights", "read"])?;
     let session = at_source(&["session", "open", who, "--out", "ticket"])?;
     let mut grants = at_source(&["grants"])?;
-    assert_eq!(grants[0]["revoked"], false);
+    assert!(grants.as_array().unwrap().contains(&read_grant));
     let request = output(&source, &["done", "--prepare", id(&a)], &[])?;
     let done = output(&source, &["apply"], &request)?;
     let receipt: Value = serde_json::from_slice(&done)?;
@@ -136,7 +136,13 @@ fn external_checkpoint_then_change_device_keep_history_and_fence_old_requests() 
     let sessions = json(&target, &["--vault", "data", "session", "list"])?;
     assert_eq!(sessions[0]["id"], session["id"]);
     assert_eq!(sessions[0]["closed"], true);
-    grants[0]["revoked"] = json!(true);
+    let ordinary = grants
+        .as_array_mut()
+        .unwrap()
+        .iter_mut()
+        .find(|g| g["id"] == read_grant["id"])
+        .unwrap();
+    ordinary["revoked"] = json!(true);
     assert_eq!(json(&target, &["--vault", "data", "grants"])?, grants);
     for previous in [&receipt, &noop] {
         let key = previous["request_id"].as_str().unwrap();
@@ -270,72 +276,146 @@ fn cli_snapshot_and_history_keep_public_session_details_only() -> Result<()> {
 }
 
 #[test]
-fn manager_roster_cli_shares_replaces_and_restores_with_a_selected_local_member() -> Result<()> {
+fn root_grants_retire_only_uncovered_tickets_and_restore_a_selected_manager() -> Result<()> {
     let tmp = tempfile::tempdir()?;
     let home = tmp.path();
     json(home, &["workspace", "init", "lab"])?;
-    let show = json(home, &["workspace", "show"])?;
-    let local = show["local_user"].as_str().unwrap();
-    let team = show["manager_scope"].as_str().unwrap();
-    let open = |name: &str| -> Result<(String, String)> {
-        let user = json(home, &["user", "add", name])?["id"]
-            .as_str()
-            .unwrap()
-            .to_owned();
-        let ticket = json(
-            home,
-            &["session", "open", &user, "--out", &format!("{name}.ticket")],
-        )?;
-        Ok((user, ticket["id"].as_str().unwrap().to_owned()))
-    };
-    let (a, t1) = open("alice")?;
-    let (b, t2) = open("bob")?;
-    json(home, &["team", "add", team, &a, "--session", &t1])?;
-    let members = json(home, &["team", "list", team])?;
-    assert_eq!(members.as_array().unwrap().len(), 2);
-    json(home, &["team", "remove", team, &a])?;
-    refused(mcb(home).args(["team", "add", team, &a, "--session", &t1]))?;
-    refused(mcb(home).args(["team", "remove", team, local]))?;
-    let fresh = json(home, &["session", "open", &a, "--out", "fresh.ticket"])?;
-    json(
+    let grants = json(home, &["grants"])?;
+    let local = grants[0]["id"].as_str().unwrap();
+    let team = json(home, &["workspace", "scope", "Supervisors"])?;
+    let team = id(&team);
+    let a = json(home, &["user", "add", "alice"])?;
+    let b = json(home, &["user", "add", "bob"])?;
+    let a = a["id"].as_str().unwrap();
+    let b = b["id"].as_str().unwrap();
+    let ordinary = json(home, &["session", "open", a, "--out", "ordinary.ticket"])?;
+    json(home, &["team", "add", team, a])?;
+    json(home, &["team", "grant", team, "--rights", "manage"])?;
+    let personal = json(home, &["grant", a, "--rights", "manage"])?;
+    let admin = json(
         home,
         &[
-            "team",
-            "add",
-            team,
-            &a,
-            "--session",
-            fresh["id"].as_str().unwrap(),
+            "session",
+            "open",
+            a,
+            "--management",
+            "--out",
+            "admin.ticket",
         ],
     )?;
+    json(home, &["revoke", personal["id"].as_str().unwrap()])?;
+    let sessions = json(home, &["session", "list"])?;
+    assert!(sessions.as_array().unwrap().contains(&admin));
+
+    // Alice leaves the team. Her old management ticket stays closed even
+    // after readmission. Her ordinary ticket stays open and unprivileged.
+    json(home, &["team", "replace", team, a, b])?;
+    json(home, &["team", "add", team, a])?;
+    let sessions = json(home, &["session", "list"])?;
+    let sessions = sessions.as_array().unwrap();
+    assert!(sessions.contains(&ordinary));
+    let mut retired = admin;
+    retired["closed"] = json!(true);
+    assert!(sessions.contains(&retired));
+    refused(mcb(home).args(["revoke", local]))?;
     json(
         home,
         &[
             "session",
             "open",
-            &a,
+            a,
             "--management",
             "--out",
-            "extra.ticket",
+            "fresh.ticket",
         ],
     )?;
-    json(
-        home,
-        &["team", "replace", team, local, &b, "--session", &t2],
-    )?;
+    json(home, &["revoke", local])?;
     refused(mcb(home).arg("whoami"))?;
+
     json(home, &["backup", "save"])?;
     refused(mcb(home).args(["restore", "save", "new"]))?;
-    json(home, &["restore", "save", "new", "--manager", &a])?;
+    json(home, &["restore", "save", "new", "--manager", a])?;
     let restored = json(home, &["--vault", "new", "workspace", "show"])?;
     assert_eq!(restored["local_user"], a);
-    assert_eq!(restored["manager_scope"], team);
+    assert!(restored.get("manager_scope").is_none());
     assert!(
         restored["sessions"]
             .as_array()
             .unwrap()
             .iter()
             .all(|s| s["closed"] == true)
+    );
+    let managers = json(home, &["--vault", "new", "user", "list"])?;
+    for member in [a, b] {
+        assert!(
+            managers
+                .as_array()
+                .unwrap()
+                .iter()
+                .any(|m| m["id"] == member && m["owner"] == true)
+        );
+    }
+    Ok(())
+}
+
+#[test]
+fn atomic_replacement_keeps_a_delegates_already_issued_management_ticket() -> Result<()> {
+    let tmp = tempfile::tempdir()?;
+    let home = tmp.path();
+    json(home, &["workspace", "init", "Lab"])?;
+    let grants = json(home, &["grants"])?;
+    let bootstrap = grants[0]["id"].as_str().unwrap();
+    let alice = grants[0]["user"].as_str().unwrap();
+    let bob = json(home, &["user", "add", "Bob"])?;
+    let bob = bob["id"].as_str().unwrap();
+    let team = json(home, &["workspace", "scope", "Supervisors"])?;
+    let team = id(&team);
+    json(home, &["team", "add", team, alice])?;
+    let parent = json(
+        home,
+        &["team", "grant", team, "--rights", "manage,delegate"],
+    )?;
+    let parent = parent["id"].as_str().unwrap();
+    let child = json(home, &["grant", bob, "--rights", "manage", "--via", parent])?;
+    assert_eq!(child["parent"], parent);
+    let audit = json(home, &["audit"])?;
+    let decision = audit.as_array().unwrap().last().unwrap();
+    assert_eq!(decision["actor"]["grant"], parent);
+    assert_eq!(decision["actor"]["user"], alice);
+    json(
+        home,
+        &[
+            "session",
+            "open",
+            bob,
+            "--management",
+            "--out",
+            "bob.ticket",
+        ],
+    )?;
+    json(home, &["revoke", bootstrap])?;
+
+    // Both credentials now depend on the same parent. Neither cut alone
+    // leaves a usable management path.
+    let before = json(home, &["workspace", "head"])?;
+    refused(mcb(home).args(["revoke", parent]))?;
+    refused(mcb(home).args(["team", "remove", team, alice]))?;
+    assert_eq!(json(home, &["workspace", "head"])?, before);
+
+    // A single replacement ends the delegation and directly covers Bob.
+    json(home, &["team", "replace", team, alice, bob])?;
+    refused(mcb(home).arg("whoami"))?;
+    json(home, &["backup", "save"])?;
+    json(home, &["restore", "save", "new"])?;
+    let restored = json(home, &["--vault", "new", "workspace", "show"])?;
+    assert_eq!(restored["local_user"], bob);
+    let grants = json(home, &["--vault", "new", "grants"])?;
+    assert!(
+        grants
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|g| g["id"] == child["id"] && g["revoked"] == true)
     );
     Ok(())
 }

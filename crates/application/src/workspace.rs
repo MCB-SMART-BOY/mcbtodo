@@ -173,8 +173,15 @@ impl Window {
     }
 }
 
+// A management credential and a current root grant are both required.
+// The exact supporting grant in the receipt can also be a delegation parent.
+struct Admission {
+    actor: Attribution,
+    management: bool,
+}
+
 pub struct Resident {
-    actor: Option<Attribution>,
+    admission: Option<Admission>,
     workspace: Workspace,
     window: Window,
     published: u64,
@@ -189,7 +196,7 @@ impl Resident {
     pub fn new(workspace: Workspace, capacity: usize) -> Result<Self> {
         ensure!(capacity <= 4096, "workspace change window too large");
         Ok(Self {
-            actor: None,
+            admission: None,
             window: Window::new(workspace.head().seq, capacity),
             workspace,
             published: 0,
@@ -212,7 +219,7 @@ impl Resident {
 
     /// Time publication separately from the durable decision and the readers.
     pub fn profile(&mut self, req: &Request) -> Result<(Receipt, Timings, u128)> {
-        let (receipt, fresh, timings) = self.workspace.decide_as(req, self.actor.clone())?;
+        let (receipt, fresh, timings) = self.workspace.decide_as(req, self.actor().cloned())?;
         let start = Instant::now();
         if let Some(mut fresh) = fresh {
             let visibility = receipt
@@ -418,7 +425,7 @@ impl Resident {
                         !self.restricted()
                             || r.actor
                                 .as_ref()
-                                .zip(self.actor.as_ref())
+                                .zip(self.actor())
                                 .is_some_and(|(old, current)| old.same_session(current))
                     })
                     .context(FailureCode::ReceiptUnavailable)
@@ -461,8 +468,14 @@ impl Resident {
         receipt
             .actor
             .as_ref()
-            .zip(self.actor.as_ref())
-            .is_some_and(|(old, current)| old.user == current.user && old.scope == current.scope)
+            .zip(self.actor())
+            .is_some_and(|(old, current)| {
+                if self.restricted() {
+                    old.same_session(current)
+                } else {
+                    old.user == current.user && old.scope == current.scope
+                }
+            })
     }
 
     fn check_scope(&self, scope: Id, request: &Request) -> Result<()> {
@@ -529,8 +542,8 @@ impl Resident {
             // new role decision (the original assignment may have changed).
             if matches!(action, Assign { .. } | Run { .. })
                 && &request.base == self.workspace.head()
-                && let Some(actor) = &self.actor
-                && !state.may_record_execution(actor.user, action)
+                && let Some(actor) = self.actor()
+                && !state.may_record_execution(actor.user, !self.restricted(), action)
             {
                 return Err(FailureCode::PermissionDenied)
                     .context("execution role or permission denied");

@@ -1,6 +1,8 @@
 use super::*;
 use Action::*;
 
+mod management;
+
 const ROOT: Id = id(1);
 const fn id(n: u128) -> Id {
     Id::from_u128(n)
@@ -85,6 +87,7 @@ fn replay_keeps_legacy_unfinished_inbox_work_recoverable() -> Valid<()> {
             id: id(3),
             name: "owner".into(),
         }));
+        f.state = f.state.facts.into_state(ROOT)?;
         let (item, run, at) = (id(2), id(4), DateTime::<Utc>::UNIX_EPOCH);
         f.edit(vec![add(2, &[])])?;
         f.edit(vec![Assign {

@@ -81,13 +81,7 @@ impl Session {
         let Reply::Identity(info) = self.projection(Command::Whoami)? else {
             bail!(ClientError::InvalidResponse)
         };
-        self.cursor(info.cursor.clone(), None)?;
-        ensure!(
-            info.scope == self.scope().0
-                && info.session == self.context.session.map(|id| id.0)
-                && info.user.id == self.context.user.0,
-            ClientError::ContextMismatch
-        );
+        self.check_identity(&info)?;
         ensure!(
             info.rights.contains(&Right::Read),
             ClientError::PermissionDenied

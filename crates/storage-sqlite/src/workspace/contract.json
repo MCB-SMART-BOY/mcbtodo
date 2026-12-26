@@ -1,7 +1,7 @@
 {
   "format": "mcbtodo.vault",
   "representation": "typed compact JSON, declaration order, UTF-8, UUID lowercase hyphenated, SHA-256 lowercase hex",
-  "owner": "protected multi-member roster (UUIDv5 root, mcbtodo/root-managers), explicit local user at genesis and offline restore, exclusive directory lock, one active epoch",
+  "management": "live root Manage grants to users or direct team members. Local credential bound at genesis and offline restore. Exclusive directory lock, one active epoch",
   "cursor": ["root","epoch","seq","digest"],
   "request": ["request_id","base","actions"],
   "limits": {
@@ -22,11 +22,11 @@
   "effect": ["user_added","roster(team,remove?,add?,session?)","session_opened","session_closed","granted","revoked","plan(id,status)","restored(from)","direct(item,revision,previous)","withdrawn(item,home,dependencies)"],
   "previous": ["absent(home,dependencies[(target,relation)])","title","due?","block?","inbox"],
   "actor": ["user","session?","scope","grant?","input"],
-  "rights": ["read","notes","draft","decide","write","delegate","tool"],
+  "rights": ["read","notes","draft","decide","write","delegate","tool","manage"],
   "changes": {
     "restored":["from","local?"],
     "user":["id","name"],
-    "session":["id","user","scope","verifier","closed"],
+    "session":["id","user","scope","verifier","closed","management?"],
     "roster":["team","remove?","add?","session?"],
     "grant":["id","issuer","user|team","scope","rights","parent?","revoked"],
     "proposal":["scope","seq","timezone","plan","undo","revisions","edges","approved?"],
@@ -40,10 +40,10 @@
     "event":["id","item","home","rev","before_status","status","seq","ordinal","at_micros"]
   },
   "invariants": [
-    "an offline restore starts a new epoch at the next sequence, closes sessions and revokes grants. Earlier receipts remain immutable.",
-    "genesis enrolls its user in the root manager scope. Manager admission retains only the selected live root session. Exit retires all credentials of the removed member and preserves direct grants. At least one bound local member or live root ticket of a manager must remain. Actor attribution belongs to the receipt bound by the decision chain.",
-    "session: one user and scope, immutable SHA-256 verifier, no bearer token, closure irreversible",
-    "grant: one issuer, immutable singleton user or direct roster of a team scope, target scope and ordered set of rights. Team grants are direct. Removing a member irrevocably revokes every immediate delegation they issued through that team. Delegation references a parent held by its issuer within the same scope. Revocation irreversible",
+    "an offline restore starts a new epoch at the next sequence, closes sessions and revokes ordinary grants, preserving management grants. Earlier receipts remain immutable.",
+    "genesis issues the first user a personal Manage grant (UUIDv5 root, mcbtodo/bootstrap-manage). An imported roster can receive an ordinary team grant in the same decision and retire this bootstrap grant. A roster ticket selection is historical evidence of explicit admission only. A loss of all management grants permanently retires management credentials. At least one current manager with a local binding or live management ticket must remain. Actor attribution records the supporting grant.",
+    "session: one user and scope, explicit management mode (default false), immutable SHA-256 verifier, no bearer token, closure irreversible",
+    "grant: one issuer, immutable singleton user or direct roster of a team scope, target scope and ordered set of rights. Manage is restricted to the root, optionally paired with Delegate. Ordinary grants require Read. Team grants are direct. Removing a member irrevocably revokes every immediate delegation they issued through that team. Delegation references a parent held by its issuer within the same scope. Revocation irreversible",
     "day plan drafts are inert. An approval publishes its selected changes and records their inverse at the same sequence. Undo checks item revisions and exact dependency identities.",
     "selected create(key,title,requires) rows bind work IDs before approval. Only undo of the same approval can withdraw untouched creations and their original dependencies. Withdrawn IDs are retired.",
     "one root scope with no home, acyclic ownership, independent overlapping memberships",

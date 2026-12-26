@@ -69,10 +69,14 @@ pub(super) fn create(
     }
 }
 
-pub(super) fn upgrade(source: &Path, destination: &Path) -> Result<()> {
-    let report = Workspace::upgrade(source, destination)?;
+pub(super) fn upgrade(
+    source: &Path,
+    destination: &Path,
+    manager: Option<uuid::Uuid>,
+) -> Result<()> {
+    let report = Workspace::upgrade_as(source, destination, manager)?;
     eprintln!(
-        "Converted to {}. Keep the source offline. Sessions and grants are inactive in the new epoch.",
+        "Converted to {}. Keep the source offline. Previous sessions and ordinary grants are inactive in the new epoch. Review root management grants.",
         destination.display()
     );
     emit(report).with_context(|| format!("workspace installed at {}", destination.display()))
@@ -106,7 +110,7 @@ pub(super) fn restore_with_manager(
                 None => Workspace::restore(source, root)?,
             };
             eprintln!(
-                "Restored a new SQLite epoch at {}. Retire the old writer before switching. All previous sessions and grants are inactive. Review access before issuing new ones.",
+                "Restored a new SQLite epoch at {}. Retire the old writer before switching. All previous sessions and ordinary grants are inactive. Root management grants remain in effect. Review access before issuing new ones.",
                 root.display()
             );
             emit(installed).with_context(|| format!("workspace restored at {}", root.display()))

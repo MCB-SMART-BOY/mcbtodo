@@ -287,9 +287,10 @@ enum Command {
     },
     /// Restore a backup into a new SQLite root or a new Markdown home.
     #[command(
-        after_help = "For SQLite, DESTINATION is a new root directory. Retire the old writer before switching. Restore keeps the workspace identity, starts a new epoch, closes sessions and revokes grants. It prints the original snapshot and the restored head as JSON. For Markdown, DESTINATION is a new HOME directory."
+        after_help = "For SQLite, DESTINATION is a new root directory. Retire the old writer before switching. Restore keeps the workspace identity, starts a new epoch, closes sessions and revokes ordinary grants. Root management grants remain in effect. It prints the original snapshot and the restored head as JSON. For Markdown, DESTINATION is a new HOME directory."
     )]
     Restore {
+        /// Choose the local root manager when several are eligible.
         #[arg(long)]
         manager: Option<uuid::Uuid>,
         source: PathBuf,
@@ -297,9 +298,15 @@ enum Command {
     },
     /// Convert a stopped, released SQLite workspace into a new root directory.
     #[command(
-        after_help = "Stop the source daemon and external writers first. Keep the original SQLite database and matching WAL together. The source is preserved. Use a new directory outside it. Upgrade keeps object and event IDs, rebinds history to the new contract, starts a new epoch, closes sessions and revokes grants. Inspect the new root before switching writers."
+        after_help = "Stop the source daemon and external writers first. Keep the original SQLite database and matching WAL together. The source is preserved. Use a new directory outside it. Upgrade keeps object and event IDs, rebinds history to the new contract, starts a new epoch, closes sessions and revokes ordinary grants. Root management grants remain in effect. Inspect the new root before switching writers."
     )]
-    Upgrade { source: PathBuf, new_root: PathBuf },
+    Upgrade {
+        /// Choose the local root manager when several are eligible.
+        #[arg(long)]
+        manager: Option<uuid::Uuid>,
+        source: PathBuf,
+        new_root: PathBuf,
+    },
 }
 
 #[derive(Subcommand)]
@@ -685,8 +692,12 @@ fn run(cli: Cli) -> Result<()> {
             } => {
                 backup::restore_with_manager(&source, Some(&destination), manager)?;
             }
-            Command::Upgrade { source, new_root } => {
-                backup::upgrade(&source, &new_root)?;
+            Command::Upgrade {
+                source,
+                new_root,
+                manager,
+            } => {
+                backup::upgrade(&source, &new_root, manager)?;
             }
             Command::ResumeAutomation { confirm: true } => {
                 backup::resume_automation(&WorkspacePaths::discover()?)?;

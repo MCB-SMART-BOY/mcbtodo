@@ -1,0 +1,135 @@
+use super::*;
+use access::{Right, RosterEdit, Subject};
+
+const FOUNDER: Id = id(2);
+const USERS: [Id; 3] = [id(3), id(4), id(5)];
+const TICKETS: [Id; 3] = [id(6), id(7), id(8)];
+
+fn grant(n: u128, issuer: Id, subject: Subject, parent: Option<Id>) -> Grant {
+    Grant {
+        id: id(n),
+        issuer,
+        subject,
+        scope: ROOT,
+        rights: [Right::Manage, Right::Delegate].into(),
+        parent,
+        revoked: false,
+    }
+}
+
+fn roster(remove: Option<Id>, add: Option<Id>) -> Change {
+    Change::Roster(RosterEdit {
+        team: ROOT,
+        remove,
+        add,
+        session: None,
+    })
+}
+
+fn revoke(mut g: Grant) -> Change {
+    g.revoked = true;
+    Change::Grant(g)
+}
+
+/// The team gives Alice a path. Alice delegates to Bob, Bob to Carol.
+/// Each may also have an independent grant and a live management ticket.
+/// Compare admission, the planned SQLite effects and the replayed graph
+/// against the expected surviving users for every combination.
+#[test]
+fn management_paths_require_both_coverage_and_a_usable_credential() -> Valid<()> {
+    let [alice, bob, carol] = USERS;
+    let team = grant(10, FOUNDER, Subject::Team(ROOT), None);
+    let middle = grant(11, alice, Subject::User(bob), Some(team.id));
+    let leaf = grant(12, bob, Subject::User(carol), Some(middle.id));
+    let mut base = Fixture::new().state.facts;
+    for user in [FOUNDER, alice, bob, carol] {
+        base.apply(&Change::User(User {
+            id: user,
+            name: user.to_string(),
+        }));
+    }
+    base.apply(&roster(None, Some(alice)));
+    for g in [&team, &middle, &leaf] {
+        base.apply(&Change::Grant(g.clone()));
+    }
+    let cuts = [
+        (revoke(team), 0),
+        (revoke(middle), 0b001),
+        (revoke(leaf), 0b011),
+        (roster(Some(alice), None), 0),
+        (roster(Some(alice), Some(bob)), 0b010),
+        (roster(Some(alice), Some(carol)), 0b100),
+    ];
+    let head = Fixture::new().head;
+    for independent in 0..8 {
+        for tickets in 1u8..8 {
+            let mut before = base.clone();
+            for (i, user) in USERS.into_iter().enumerate() {
+                if independent & (1 << i) != 0 {
+                    before.apply(&Change::Grant(grant(
+                        20 + i as u128,
+                        FOUNDER,
+                        Subject::User(user),
+                        None,
+                    )));
+                }
+                before.apply(&Change::Session(Session {
+                    id: TICKETS[i],
+                    user,
+                    scope: ROOT,
+                    closed: false,
+                    management: tickets & (1 << i) != 0,
+                    verifier: "ab".repeat(32),
+                }));
+            }
+            before.apply(&revoke(access::bootstrap(ROOT, FOUNDER)));
+            let caller = tickets.trailing_zeros() as usize;
+            let actor = Attribution {
+                user: USERS[caller],
+                session: Some(TICKETS[caller]),
+                scope: ROOT,
+                grant: Some(before.management_grant(USERS[caller]).unwrap().id),
+                input: "test".into(),
+            };
+            for (cut, survivors) in &cuts {
+                let mut state = before.clone().into_state(ROOT)?;
+                let req = Request {
+                    request_id: Id::new_v4(),
+                    base: head.clone(),
+                    actions: vec![Access {
+                        change: Box::new(cut.clone()),
+                    }],
+                };
+                let candidate = state.plan_as(&req, &BTreeMap::new(), None, 0, Some(&actor));
+                let expected = independent | survivors;
+                assert_eq!(
+                    candidate.is_ok(),
+                    expected & tickets != 0,
+                    "{cut:?}, {tickets:b}, {independent:b}"
+                );
+                if let Ok(plan) = candidate {
+                    let mut replay = before.clone();
+                    assert_eq!(
+                        plan.receipt().effect,
+                        Some(replay.access_effect(cut, Some(&actor))?)
+                    );
+                    let retired = plan.retired_sessions().to_vec();
+                    state.apply(plan);
+                    replay.apply(cut);
+                    for (i, user) in USERS.into_iter().enumerate() {
+                        let lost = expected & (1 << i) == 0;
+                        let closed = tickets & (1 << i) != 0 && lost;
+                        assert_eq!(state.is_manager(user), !lost);
+                        assert_eq!(retired.contains(&TICKETS[i]), closed);
+                        assert_eq!(state.session(TICKETS[i]).unwrap().closed, closed);
+                    }
+                    assert_eq!(
+                        state.snapshot(head.clone()),
+                        replay.into_state(ROOT)?.snapshot(head.clone())
+                    );
+                }
+            }
+        }
+    }
+    Ok(())
+}

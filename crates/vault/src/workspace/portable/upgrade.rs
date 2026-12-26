@@ -1,10 +1,7 @@
 //! Offline, one-way import. Never open the released files through SQLite:
 //! even a reader could create a shared-memory index or checkpoint the WAL.
 use super::*;
-use mcbtodo_platform::workspace::{
-    SetupFailure,
-    manifest::{PERSONAL_SOURCE, SINGLE_SOURCE, TEAM_SOURCE},
-};
+use mcbtodo_platform::workspace::{SetupFailure, manifest::UPGRADE_SOURCES};
 use mcbtodo_storage_sqlite::workspace::UPGRADE_SOURCE;
 
 #[derive(Debug, Serialize)]
@@ -16,28 +13,25 @@ pub struct Upgraded {
 
 impl Workspace {
     pub fn upgrade(source: &Path, destination: &Path) -> Result<Upgraded> {
+        Self::upgrade_as(source, destination, None)
+    }
+
+    pub fn upgrade_as(source: &Path, destination: &Path, manager: Option<Id>) -> Result<Upgraded> {
         let source = source.canonicalize()?;
         check_destination(&source)?;
         ensure_published(&source)?;
         let old = source.join(WORKSPACE_DIR);
         let lock = OwnerLock::acquire(&old).context("locking the upgrade source")?;
         let (id, text) = manifest_text(&old)?;
-        let format = if text == manifest_for(id, SINGLE_SOURCE) {
-            SINGLE_SOURCE
-        } else if text == manifest_for(id, TEAM_SOURCE) {
-            TEAM_SOURCE
-        } else {
-            PERSONAL_SOURCE
-        };
-        let personal = text == manifest_for(id, format);
-        ensure!(
-            personal || text == manifest_for(id, UPGRADE_SOURCE),
-            "not a supported upgrade source"
-        );
+        let format = UPGRADE_SOURCES
+            .into_iter()
+            .find(|candidate| text == manifest_for(id, candidate))
+            .context("not a supported upgrade source")?;
+        let confirmed = format != UPGRADE_SOURCE;
         let input = Directory::private(&old)?;
         input.check_control()?;
         ensure!(
-            personal
+            confirmed
                 || matches!(old.join("confirmed").symlink_metadata(), Err(e) if e.kind()==io::ErrorKind::NotFound),
             "unexpected source confirmation"
         );
@@ -47,10 +41,10 @@ impl Workspace {
             let owner = OwnerLock::acquire(&control)?;
             let mut copied = Vec::new();
             let mut names = vec![DATABASE];
-            if personal {
+            if confirmed {
                 names.push("confirmed");
             }
-            if !personal || old.join("workspace.sqlite3-wal").try_exists()? {
+            if !confirmed || old.join("workspace.sqlite3-wal").try_exists()? {
                 names.push("workspace.sqlite3-wal");
             }
             for name in names {
@@ -64,12 +58,7 @@ impl Workspace {
                 Err(e) if e.kind() == io::ErrorKind::NotFound => None,
                 Err(e) => return Err(e.into()),
             };
-            let cursor = Store::upgrade_copy(
-                &control,
-                &owner,
-                index.as_ref(),
-                if personal { format } else { UPGRADE_SOURCE },
-            )?;
+            let cursor = Store::upgrade_copy(&control, &owner, index.as_ref(), format)?;
             ensure!(
                 cursor.root == id,
                 "source manifest and database root differ"
@@ -82,7 +71,7 @@ impl Workspace {
                 })?;
             File::open(control.join("objects/sha256"))?.sync_all()?;
             let revisions = ws.revisions.len();
-            ws.begin_restored_epoch(None)?;
+            ws.begin_restored_epoch(manager)?;
             let head = ws.head().clone();
             drop(ws);
             let working = Directory::workspace(&source)?;

@@ -18,9 +18,18 @@ pub struct UserView {
     pub name: String,
     pub owner: bool,
 }
-/// Reserved subject scope, outside the content tree.
-pub fn manager_scope(root: Id) -> Id {
-    Id::new_v5(&root, b"mcbtodo/root-managers")
+/// The first User decision creates a normal, revocable root grant. Its ID
+/// is reproducible during replay and has no special meaning after genesis.
+pub fn bootstrap(root: Id, user: Id) -> Grant {
+    Grant {
+        id: Id::new_v5(&root, b"mcbtodo/bootstrap-manage"),
+        issuer: user,
+        subject: Subject::User(user),
+        scope: root,
+        rights: [Right::Manage].into(),
+        parent: None,
+        revoked: false,
+    }
 }
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)]
 pub struct Session {
@@ -29,6 +38,9 @@ pub struct Session {
     pub scope: Id,
     pub verifier: String,
     pub closed: bool,
+    /// Fixed at issuance. Ordinary sessions never acquire management authority.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub management: bool,
 }
 /// Public session handle. The verifier stays inside the root.
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)]
@@ -38,6 +50,8 @@ pub struct SessionInfo {
     pub user: Id,
     pub scope: Id,
     pub closed: bool,
+    /// Fixed at issuance. Ordinary sessions never acquire management authority.
+    pub management: bool,
 }
 impl Session {
     pub fn info(&self) -> SessionInfo {
@@ -46,6 +60,7 @@ impl Session {
             user: self.user,
             scope: self.scope,
             closed: self.closed,
+            management: self.management,
         }
     }
 }
@@ -59,9 +74,10 @@ pub enum Right {
     Write,
     Delegate,
     Tool,
+    Manage,
 }
 impl Right {
-    pub const ALL: [Self; 7] = [
+    pub const ORDINARY: [Self; 7] = [
         Self::Read,
         Self::Notes,
         Self::Draft,
@@ -70,6 +86,28 @@ impl Right {
         Self::Delegate,
         Self::Tool,
     ];
+    pub const ALL: [Self; 8] = [
+        Self::Read,
+        Self::Notes,
+        Self::Draft,
+        Self::Decide,
+        Self::Write,
+        Self::Delegate,
+        Self::Tool,
+        Self::Manage,
+    ];
+
+    /// Keep the authority to administer the workspace separate from
+    /// the ordinary grants consumed by scoped clients.
+    pub fn valid_set(rights: &BTreeSet<Self>, root: bool) -> bool {
+        if rights.contains(&Self::Manage) {
+            root && rights
+                .iter()
+                .all(|r| matches!(r, Self::Manage | Self::Delegate))
+        } else {
+            rights.contains(&Self::Read)
+        }
+    }
 }
 impl std::fmt::Display for Right {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
@@ -81,6 +119,7 @@ impl std::fmt::Display for Right {
             Self::Write => "write",
             Self::Delegate => "delegate",
             Self::Tool => "tool",
+            Self::Manage => "manage",
         })
     }
 }
@@ -92,7 +131,7 @@ pub struct RosterEdit {
     pub team: Id,
     pub remove: Option<Id>,
     pub add: Option<Id>,
-    /// Select the sole preexisting root ticket to retain on admission.
+    /// Only for replaying a converted admission from the old roster contract.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub session: Option<Id>,
 }
@@ -290,10 +329,14 @@ impl Facts {
     }
     // Every delegated right must be justified by one complete live path.
     // Validate the whole lineage on restore as well, allowing revoked paths there.
-    fn lineage<'a>(&'a self, mut g: &'a Grant, live: bool) -> Valid<()> {
+    fn lineage<'a>(&'a self, mut g: &'a Grant, live: bool, pending: Option<&Change>) -> Valid<()> {
         let mut seen = BTreeSet::new();
         loop {
-            check(!live || !g.revoked, "grant revoked")?;
+            if live {
+                let cut =
+                    matches!(pending, Some(Change::Grant(row)) if row.revoked && row.id == g.id);
+                check(!g.revoked && !cut, "grant revoked")?;
+            }
             check(
                 seen.len() < 32
                     && seen.insert(g.subject)
@@ -301,9 +344,11 @@ impl Facts {
                         Subject::User(id) => self.users.contains_key(&id),
                         Subject::Team(id) => self.scopes.contains_key(&id) && g.parent.is_none(),
                     }
-                    && self.scopes.contains_key(&g.scope)
-                    && g.rights.contains(&Right::Read),
-                "invalid grant, missing read, delegation cycle or depth exceeded",
+                    && self
+                        .scopes
+                        .get(&g.scope)
+                        .is_some_and(|s| Right::valid_set(&g.rights, s.home.is_none())),
+                "invalid grant, rights, delegation cycle or depth exceeded",
             )?;
             let Some(parent) = g.parent else {
                 return check(
@@ -321,11 +366,7 @@ impl Facts {
                         Subject::User(id) => id == g.issuer,
                         Subject::Team(scope) => {
                             !seen.contains(&Subject::User(g.issuer))
-                                && (!live
-                                    || self.members.contains(&super::Member {
-                                        scope,
-                                        item: g.issuer,
-                                    }))
+                                && (!live || self.member_after(scope, g.issuer, pending))
                         }
                     }
                     && g.scope == p.scope
@@ -336,17 +377,64 @@ impl Facts {
             g = p;
         }
     }
+    pub fn is_user(&self, id: Id) -> bool {
+        self.users.contains_key(&id)
+    }
+
+    fn member_after(&self, scope: Id, item: Id, pending: Option<&Change>) -> bool {
+        if let Some(Change::Roster(edit)) = pending
+            && edit.team == scope
+        {
+            if edit.add == Some(item) {
+                return true;
+            }
+            if edit.remove == Some(item) {
+                return false;
+            }
+        }
+        self.members.contains(&super::Member { scope, item })
+    }
+
+    fn holds(&self, user: Id, grant: &Grant) -> bool {
+        match grant.subject {
+            Subject::User(id) => id == user,
+            Subject::Team(scope) => self.member_after(scope, user, None),
+        }
+    }
+
+    /// Replay has no reverse index. Live requests use State's indexed
+    /// lookup with the same lineage rules and deterministic tie-break.
+    pub fn management_grant(&self, user: Id) -> Option<&Grant> {
+        self.grants.values().find(|g| {
+            g.rights.contains(&Right::Manage)
+                && self.holds(user, g)
+                && self.lineage(g, true, None).is_ok()
+        })
+    }
+
+    fn is_manager(&self, user: Id) -> bool {
+        self.management_grant(user).is_some()
+    }
+
+    fn manages_team(&self, team: Id) -> bool {
+        self.grants.values().any(|g| {
+            g.subject == Subject::Team(team)
+                && g.rights.contains(&Right::Manage)
+                && self.lineage(g, true, None).is_ok()
+        })
+    }
+
+    fn root_scope(&self, id: Id) -> bool {
+        self.scopes.get(&id).is_some_and(|s| s.home.is_none())
+    }
+
     pub(super) fn validate_access(&self) -> Valid<()> {
         if !self.users.is_empty() {
             check(
-                self.local_user.is_none_or(|u| self.is_manager(u)) && self.has_path(None, None),
+                self.local_user.is_none_or(|u| self.is_manager(u))
+                    && (self.local_user.is_some()
+                        || self.sessions.values().any(|s| s.management && !s.closed)),
                 "missing management path",
-            )?;
-            check(
-                self.sessions.values().all(|s| {
-                    s.closed || !self.is_manager(s.user) || self.valid_manager_session(s.id, s.user)
-                }),
-                "invalid manager ticket",
             )?;
         }
         for u in self.users.values() {
@@ -354,144 +442,159 @@ impl Facts {
         }
         for s in self.sessions.values() {
             self.check_session(s)?;
+            check(
+                !s.management || self.root_scope(s.scope) && (s.closed || self.is_manager(s.user)),
+                "invalid manager ticket",
+            )?;
         }
         for g in self.grants.values() {
-            self.lineage(g, false)?;
+            self.lineage(g, false, None)?;
         }
         Ok(())
     }
-    fn valid_manager_session(&self, id: Id, user: Id) -> bool {
-        self.sessions.get(&id).is_some_and(|s| {
-            !s.closed
-                && s.user == user
-                && self
-                    .scopes
-                    .get(&s.scope)
-                    .is_some_and(|scope| scope.home.is_none())
-        })
-    }
+
     pub fn recovery_user(&self, requested: Option<Id>) -> Valid<Id> {
         if let Some(id) = requested.or(self.local_user) {
             check(self.is_manager(id), "recovery user must be a root manager")?;
             return Ok(id);
         }
-        let mut managers = self
-            .members
-            .iter()
-            .filter(|m| Some(m.scope) == self.manager_scope);
-        let user = managers.next().ok_or(Invalid("no root manager"))?.item;
+        let mut managers = self.users.keys().copied().filter(|u| self.is_manager(*u));
+        let user = managers.next().ok_or(Invalid("no root manager"))?;
         check(
             managers.next().is_none(),
             "multiple managers without local binding: choose --manager USER",
         )?;
         Ok(user)
     }
-    fn is_manager(&self, user: Id) -> bool {
-        self.manager_scope
-            .is_some_and(|scope| self.members.contains(&super::Member { scope, item: user }))
-    }
 
-    // Check the post-decision set of usable credentials, not just member count.
-    fn has_path(&self, removed: Option<Id>, closed: Option<Id>) -> bool {
-        self.local_user
-            .is_some_and(|u| Some(u) != removed && self.is_manager(u))
-            || self.sessions.values().any(|s| {
-                !s.closed
-                    && Some(s.user) != removed
-                    && Some(s.id) != closed
-                    && self.is_manager(s.user)
-                    && self.valid_manager_session(s.id, s.user)
+    /// Losing one membership can invalidate another user's delegated path,
+    /// even several levels down. Only inspect credentials after the cut.
+    pub(super) fn retiring(&self, change: &Change) -> Retired {
+        let mut retired = Retired::default();
+        let cut = match change {
+            Change::Grant(g) => g.revoked && g.rights.contains(&Right::Manage),
+            Change::Roster(e) => e.remove.is_some() && self.manages_team(e.team),
+            _ => false,
+        };
+        if !cut {
+            return retired;
+        }
+        let subjects: BTreeSet<_> = self
+            .grants
+            .values()
+            .filter(|g| {
+                g.rights.contains(&Right::Manage) && self.lineage(g, true, Some(change)).is_ok()
             })
+            .map(|g| g.subject)
+            .collect();
+        let loses = |user| {
+            !subjects.contains(&Subject::User(user))
+                && !subjects.iter().any(|s| match s {
+                    Subject::Team(team) => self.member_after(*team, user, Some(change)),
+                    Subject::User(_) => false,
+                })
+        };
+        retired.local = self.local_user.is_some_and(loses);
+        retired.sessions.extend(
+            self.sessions
+                .values()
+                .filter(|s| s.management && !s.closed && loses(s.user))
+                .map(|s| s.id),
+        );
+        retired
     }
 
-    fn check_manager_actor(&self, actor: Option<&Attribution>) -> Valid<()> {
-        check(
-            actor.is_some_and(|a| {
-                a.grant.is_none()
-                    && self.is_manager(a.user)
-                    && match a.session {
-                        None => self.local_user == Some(a.user),
-                        Some(id) => self.valid_manager_session(id, a.user),
-                    }
+    pub(super) fn retire_credentials(&mut self, retired: &Retired) {
+        if retired.local {
+            self.local_user = None;
+        }
+        for id in &retired.sessions {
+            self.sessions.get_mut(id).unwrap().closed = true;
+        }
+    }
+
+    fn management_credential(&self, a: &Attribution) -> bool {
+        match a.session {
+            None => self.local_user == Some(a.user),
+            Some(id) => self.sessions.get(&id).is_some_and(|s| {
+                s.management && !s.closed && s.user == a.user && self.root_scope(s.scope)
             }),
-            "authenticated root manager required",
-        )
+        }
     }
-    /// Derive the same receipt under the pre-decision state for planning
-    /// and recovery. In particular, a team issuer must hold the parent now.
+
+    pub(super) fn manager_actor(&self, a: &Attribution) -> bool {
+        self.management_credential(a)
+            && a.grant
+                .and_then(|id| self.grants.get(&id))
+                .is_some_and(|g| {
+                    g.rights.contains(&Right::Manage)
+                        && self.holds(a.user, g)
+                        && self.lineage(g, true, None).is_ok()
+                })
+    }
+
+    fn delegated_by(&self, a: &Attribution, g: &Grant) -> bool {
+        let Some(p) = g.parent.and_then(|id| self.grants.get(&id)) else {
+            return false;
+        };
+        a.user == g.issuer
+            && a.scope == g.scope
+            && a.grant == Some(p.id)
+            && self.holds(a.user, p)
+            && self.lineage(p, true, None).is_ok()
+            && (self.management_credential(a) && self.is_manager(a.user)
+                || !p.rights.contains(&Right::Manage)
+                    && a.session
+                        .and_then(|id| self.sessions.get(&id))
+                        .is_some_and(|s| {
+                            !s.management && !s.closed && s.user == a.user && s.scope == a.scope
+                        }))
+    }
+
+    /// Live planning and replay share both authority checks and postconditions.
     pub fn access_effect(&self, c: &Change, actor: Option<&Attribution>) -> Valid<Effect> {
-        self.check_change(c)?;
-        Ok(match c {
-            Change::Roster(edit) => {
-                self.check_manager_actor(actor)?;
-                if Some(edit.team) == self.manager_scope {
-                    check(
-                        actor.is_some_and(|a| {
-                            self.scopes.get(&a.scope).is_some_and(|s| s.home.is_none())
-                        }),
-                        "select root to manage its roster",
-                    )?;
-                }
-                Effect::Roster(*edit)
-            }
-            Change::User(u) => Effect::UserAdded(u.id),
-            Change::Session(s) => {
-                if self.is_manager(s.user) {
-                    self.check_manager_actor(actor)?;
-                }
-                if s.closed {
-                    Effect::SessionClosed(s.id)
-                } else {
-                    Effect::SessionOpened(s.id)
-                }
-            }
-            Change::Grant(g) if g.revoked => Effect::Revoked(g.id),
-            Change::Grant(g) => {
-                if g.parent
-                    .and_then(|p| self.grants.get(&p))
-                    .is_some_and(|p| matches!(p.subject, Subject::Team(_)))
-                {
-                    check(
-                        actor.is_some_and(|a| {
-                            a.user == g.issuer
-                                && a.scope == g.scope
-                                && a.grant == g.parent
-                                && a.session.and_then(|id| self.sessions.get(&id)).is_some_and(
-                                    |s| !s.closed && s.user == a.user && s.scope == a.scope,
-                                )
-                        }),
-                        "team delegation requires the issuing member's live session",
-                    )?;
-                }
-                Effect::Granted(g.id)
-            }
-            _ => return Err(Invalid("invalid access change")),
-        })
+        self.access_decision(c, actor).map(|(effect, _)| effect)
     }
-    fn check_change(&self, c: &Change) -> Valid<()> {
-        match c {
+
+    pub(super) fn access_decision(
+        &self,
+        c: &Change,
+        actor: Option<&Attribution>,
+    ) -> Valid<(Effect, Retired)> {
+        let a = actor.ok_or(Invalid("authenticated access decision required"))?;
+        let manager = self.manager_actor(a);
+        check(
+            manager || matches!(c, Change::Grant(g) if self.delegated_by(a, g)),
+            "authenticated root manager or issuing delegate required",
+        )?;
+        let effect = match c {
             Change::Roster(edit) => {
-                let managers = self.manager_scope == Some(edit.team);
+                let governs = self.manages_team(edit.team);
+                check(
+                    !governs || self.root_scope(a.scope),
+                    "select root to manage this roster",
+                )?;
                 check(
                     edit.remove != edit.add
-                        && (managers || self.scopes.contains_key(&edit.team))
+                        && self.scopes.contains_key(&edit.team)
                         && edit.changes().all(|(m, present)| {
                             self.users.contains_key(&m.item) && self.members.contains(&m) != present
                         }),
                     "invalid or unchanged subject membership",
                 )?;
-                if managers && let Some(user) = edit.add {
-                    return check(
-                        edit.session
-                            .is_some_and(|id| self.valid_manager_session(id, user)),
-                        "select the incoming manager's live root ticket with --session",
-                    );
+                if let Some(id) = edit.session {
+                    check(
+                        governs
+                            && self.sessions.get(&id).is_some_and(|s| {
+                                Some(s.user) == edit.add
+                                    && !s.closed
+                                    && !s.management
+                                    && self.root_scope(s.scope)
+                            }),
+                        "invalid converted admission",
+                    )?;
                 }
-                check(edit.session.is_none(), "unexpected ticket for roster edit")?;
-                check(
-                    !managers || self.has_path(edit.remove, None),
-                    "cannot remove last management path",
-                )
+                Effect::Roster(*edit)
             }
             Change::User(u) => {
                 label(&u.name)?;
@@ -500,54 +603,97 @@ impl Facts {
                         && !u.name.chars().any(char::is_control)
                         && !self.users.values().any(|p| p.name == u.name),
                     "duplicate or invalid user",
-                )
+                )?;
+                Effect::UserAdded(u.id)
             }
-            Change::Session(s) if s.closed => check(
-                (!self.is_manager(s.user) || self.has_path(None, Some(s.id)))
-                    && self.sessions.get(&s.id)
+            Change::Session(s) if s.closed => {
+                check(
+                    self.sessions.get(&s.id)
                         == Some(&Session {
                             closed: false,
                             ..s.clone()
                         }),
-                "invalid session close or last management path",
-            ),
-            Change::Session(s) => {
-                check(
-                    (!self.is_manager(s.user)
-                        || self
-                            .scopes
-                            .get(&s.scope)
-                            .is_some_and(|scope| scope.home.is_none()))
-                        && self.available(s.id),
-                    "session id unavailable",
+                    "invalid session close",
                 )?;
-                self.check_session(s)
+                Effect::SessionClosed(s.id)
             }
-            Change::Grant(g) if g.revoked => check(
-                self.grants.get(&g.id)
-                    == Some(&Grant {
-                        revoked: false,
-                        ..g.clone()
-                    }),
-                "invalid revocation",
-            ),
+            Change::Session(s) => {
+                check(self.available(s.id), "session id unavailable")?;
+                self.check_session(s)?;
+                check(
+                    !s.management
+                        || self.root_scope(a.scope)
+                            && self.root_scope(s.scope)
+                            && self.is_manager(s.user),
+                    "management tickets require a root manager and root scope",
+                )?;
+                Effect::SessionOpened(s.id)
+            }
+            Change::Grant(g) if g.revoked => {
+                check(
+                    self.grants.get(&g.id)
+                        == Some(&Grant {
+                            revoked: false,
+                            ..g.clone()
+                        }),
+                    "invalid revocation",
+                )?;
+                check(
+                    !g.rights.contains(&Right::Manage) || self.root_scope(a.scope),
+                    "select root to revoke management",
+                )?;
+                Effect::Revoked(g.id)
+            }
             Change::Grant(g) => {
                 check(
-                    g.subject != Subject::User(g.issuer)
-                        && (g.parent.is_some() || self.is_manager(g.issuer)),
+                    g.issuer == a.user
+                        && g.scope == a.scope
+                        && (g.parent.is_none() || self.delegated_by(a, g))
+                        && g.subject != Subject::User(g.issuer),
                     "invalid issuer or self delegation",
                 )?;
                 check(self.available(g.id), "grant id unavailable")?;
-                self.lineage(g, true)
+                self.lineage(g, true, None)?;
+                Effect::Granted(g.id)
             }
-            _ => Err(Invalid("invalid access change")),
-        }
+            _ => return Err(Invalid("invalid access change")),
+        };
+
+        let retired = self.retiring(c);
+        let closing = match c {
+            Change::Session(s) if s.closed => Some(s.id),
+            _ => None,
+        };
+        let promoted = matches!(c, Change::Roster(e) if e.session.is_some());
+        check(
+            promoted
+                || self.local_user.is_some() && !retired.local
+                || self.sessions.values().any(|s| {
+                    s.management
+                        && !s.closed
+                        && Some(s.id) != closing
+                        && retired.sessions.binary_search(&s.id).is_err()
+                }),
+            "cannot remove last management path",
+        )?;
+        Ok((effect, retired))
     }
 }
+
+/// Sorted by session ID, like Facts.sessions. Not part of the journal.
+#[derive(Default)]
+pub(super) struct Retired {
+    pub local: bool,
+    pub sessions: Vec<Id>,
+}
+
 impl State {
-    pub fn manager_scope(&self) -> Option<Id> {
-        self.facts.manager_scope
+    pub fn management_grant(&self, user: Id) -> Option<&Grant> {
+        self.available_grants(user, self.root)
+            .filter(|g| g.rights.contains(&Right::Manage))
+            .min_by_key(|g| g.id)
     }
+
     pub fn local_user(&self) -> Option<&User> {
         self.user(self.facts.local_user?)
     }
@@ -559,7 +705,7 @@ impl State {
         }
     }
     pub fn is_manager(&self, user: Id) -> bool {
-        self.facts.is_manager(user)
+        self.management_grant(user).is_some()
     }
     pub fn users(&self) -> impl Iterator<Item = &User> {
         self.facts.users.values()
@@ -646,6 +792,6 @@ impl State {
             .filter(|g| self.active(g))
     }
     pub fn active(&self, g: &Grant) -> bool {
-        self.grant(g.id) == Some(g) && self.facts.lineage(g, true).is_ok()
+        self.grant(g.id) == Some(g) && self.facts.lineage(g, true, None).is_ok()
     }
 }

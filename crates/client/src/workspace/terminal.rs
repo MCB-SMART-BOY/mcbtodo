@@ -55,8 +55,8 @@ impl Workspace {
                 access,
             },
         };
-        // Only the service knows whether this root ticket has been selected
-        // for management. A regular ticket remains pinned to its exact scope.
+        // Only the service knows the mode chosen at ticket issuance.
+        // A regular ticket remains pinned to its exact scope.
         if scope.is_none() && ticket.is_some() {
             workspace.connect_once()?;
             if !workspace

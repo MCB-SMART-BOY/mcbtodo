@@ -25,7 +25,11 @@ pub(super) fn restore_with_manager(
     bail!("workspace backup is unavailable on this platform")
 }
 
-pub(super) fn upgrade(_source: &Path, _destination: &Path) -> Result<()> {
+pub(super) fn upgrade(
+    _source: &Path,
+    _destination: &Path,
+    _manager: Option<uuid::Uuid>,
+) -> Result<()> {
     bail!("workspace upgrade is unavailable on this platform")
 }
 

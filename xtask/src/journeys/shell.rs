@@ -76,6 +76,22 @@ fn cli(ws: &Workspace, args: &[&str]) -> Result<Value> {
     serde_json::from_str(&ws.cli(args)?).with_context(|| format!("mcbtodo {args:?} JSON"))
 }
 
+// These fixtures start with one personal grant at the root. Subscope
+// management decisions must still cite that exact source in their receipts.
+fn bootstrap_grant(ws: &Workspace) -> Result<Value> {
+    let grants = cli(ws, &["grants"])?;
+    let user = cli(ws, &["whoami"])?;
+    let mut roots = list(&grants)?.iter().filter(|g| {
+        g["user"] == user["user"]["id"]
+            && g["scope"] == user["cursor"]["root"]
+            && g["rights"] == json!(["manage"])
+            && g["revoked"] == false
+    });
+    let id = &roots.next().context("missing personal management grant")?["id"];
+    ensure!(id.is_string() && roots.next().is_none());
+    Ok(id.clone())
+}
+
 fn denied(ws: &Workspace, args: &[&str], reason: &str) -> Result<()> {
     let output = ws.command("mcbtodo").args(args).output()?;
     let error = String::from_utf8_lossy(&output.stderr);
@@ -292,7 +308,7 @@ pub(crate) fn run(bin: &Path) -> Result<()> {
             && board["view"]["rows"][0]["item"]["id"] == t.item
     );
     mcp.rejected("daily_show", json!({"target":outside.trim()}), "scope")?;
-    denied(&t.peer, &["audit"], "owner")?;
+    denied(&t.peer, &["audit"], "management credential")?;
     denied(&t.peer, &["--scope", root, "next", "--ids"], "scope")?;
     turn(&mut console, &format!("/scope {root}"), false)?;
     turn(&mut console, "/agent reader", true)?;
@@ -371,7 +387,7 @@ pub(crate) fn run(bin: &Path) -> Result<()> {
     let commits = list(&audit)?;
     let owner = cli(&ws, &["whoami"])?;
     let approval = json!({"user":owner["user"]["id"],"scope":t.scope,"session":null,
-        "grant":null,"input":"cli"});
+        "grant":bootstrap_grant(&ws)?,"input":"cli"});
     ensure!(
         commits.iter().filter(|r| **r == receipt).count() == 1,
         "duplicate or missing receipt"
@@ -631,7 +647,7 @@ fn change_device(
     );
 
     // The original ticket was still open at capture. Even substituting the
-    // new public epoch cannot revive its secret or any of the old grants.
+    // new public epoch cannot revive its secret or any of its ordinary grants.
     let old = team.lead.session.as_ref().context("lead ticket")?;
     denied(
         &target.authenticated(old.clone()),
@@ -807,7 +823,7 @@ pub(crate) fn bench(bin: &Path, samples: usize) -> Result<()> {
             json!({"sample":sample+1,"fixture_debug_assertions":cfg!(debug_assertions)});
         shell_cost(&team, &mut report["shell"])?;
         let mut clients = [
-            ("owner", &ws, Value::Null),
+            ("owner", &ws, bootstrap_grant(&ws)?),
             ("direct", &team.lead, json!(team.parent)),
             ("delegated", &team.peer, json!(team.grant)),
         ];

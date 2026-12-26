@@ -9,7 +9,7 @@ use mcbtodo_domain::workspace::{
 use mcbtodo_protocol::workspace::ExchangeError;
 use std::collections::BTreeSet;
 
-/// Owner-visible directory entry. Named sessions have no user directory.
+/// Directory entry visible to authenticated managers.
 #[derive(Clone)]
 pub struct AccessUser(access::UserView);
 impl AccessUser {
@@ -19,6 +19,7 @@ impl AccessUser {
     pub fn name(&self) -> &str {
         &self.0.name
     }
+    /// Root management entitlement, independent of any particular ticket.
     pub fn is_owner(&self) -> bool {
         self.0.owner
     }
@@ -83,6 +84,7 @@ impl Grant {
 #[derive(Clone)]
 pub struct AccessSnapshot {
     manager: bool,
+    held_teams: BTreeSet<ScopeId>,
     cursor: Cursor,
     users: Vec<AccessUser>,
     grants: Vec<Grant>,
@@ -98,6 +100,21 @@ impl AccessSnapshot {
         &self.grants
     }
 
+    fn reviewed_rights(&self, rights: &[Right]) -> Result<Vec<Right>, ClientError> {
+        let root = self.cursor.scope().0 == self.cursor.root().0;
+        let set = access::Right::ALL
+            .into_iter()
+            .filter(|r| rights.contains(&Right::from_domain(*r)))
+            .collect();
+        if !access::Right::valid_set(&set, root) {
+            return Err(ClientError::InvalidRequest);
+        }
+        if !self.manager && set.contains(&access::Right::Manage) {
+            return Err(ClientError::PermissionDenied);
+        }
+        Ok(set.into_iter().map(Right::from_domain).collect())
+    }
+
     fn give(
         &self,
         user: UserId,
@@ -105,20 +122,21 @@ impl AccessSnapshot {
         via: Option<GrantId>,
     ) -> Result<GrantReview, ClientError> {
         let ctx = self.cursor.context;
-        if user == ctx.user || !rights.contains(&Right::Read) {
+        if user == ctx.user || (self.manager && !self.users.iter().any(|u| u.id() == user)) {
             return Err(ClientError::InvalidRequest);
         }
-        if self.manager {
-            if via.is_some() || !self.users.iter().any(|u| u.id() == user && !u.is_owner()) {
-                return Err(ClientError::InvalidRequest);
-            }
-        } else if !self.grants.iter().any(|g| {
-            Some(g.id) == via
-                && (g.subject == GrantSubject::User(ctx.user)
-                    || matches!(g.subject, GrantSubject::Team(_)))
-                && g.rights.contains(&Right::Delegate)
-                && rights.iter().all(|r| g.rights.contains(r))
-        }) {
+        let rights = self.reviewed_rights(rights)?;
+        if (!self.manager || via.is_some())
+            && !self.grants.iter().any(|g| {
+                Some(g.id) == via
+                    && match g.subject {
+                        GrantSubject::User(id) => id == ctx.user,
+                        GrantSubject::Team(id) => !self.manager || self.held_teams.contains(&id),
+                    }
+                    && g.rights.contains(&Right::Delegate)
+                    && rights.iter().all(|r| g.rights.contains(r))
+            })
+        {
             // Never combine partial authorizations from separate parents.
             return Err(ClientError::PermissionDenied);
         }
@@ -126,11 +144,7 @@ impl AccessSnapshot {
             cursor: self.cursor.clone(),
             issuer: ctx.user,
             subject: GrantSubject::User(user),
-            rights: access::Right::ALL
-                .into_iter()
-                .map(Right::from_domain)
-                .filter(|right| rights.contains(right))
-                .collect(),
+            rights,
             via,
             revoking: None,
         })
@@ -248,8 +262,10 @@ impl Session {
         if scope != self.scope().0
             || members.iter().any(|m| {
                 m.id.is_nil()
+                    // A directory reports eligibility. An ordinary ticket remains
+                    // ordinary when its user acquires root management rights.
                     || (m.id == self.context.user.0
-                        && m.owner != self.client.capabilities().identity().is_owner())
+                        && self.client.capabilities().identity().is_owner() && !m.owner)
                     || !ids.insert(m.id)
                     || m.name.trim().is_empty()
                     || m.name.chars().any(char::is_control)
@@ -264,7 +280,7 @@ impl Session {
         Ok(members)
     }
 
-    /// Observe active grants in this scope. Named callers see only grants
+    /// Observe active grants in this scope. Ordinary callers see only grants
     /// received or issued by them. The service requires current read access.
     pub fn scope_access(&self) -> Result<AccessSnapshot, ClientError> {
         self.decode_scope_access(self.fetch_scope_access()?)
@@ -285,24 +301,25 @@ impl Session {
         s: access::ScopeAccess,
     ) -> Result<AccessSnapshot, ClientError> {
         let cursor = self.cursor(s.cursor, None)?;
-        let named = !self.client.capabilities().identity().is_owner();
+        let ordinary = !self.client.capabilities().identity().is_owner();
         let caller = self.context.user.0;
         let mut ids = BTreeSet::new();
         if s.scope != self.scope().0
-            || (named && (!s.users.is_empty() || !s.rosters.is_empty()))
+            || (ordinary && (!s.users.is_empty() || !s.rosters.is_empty()))
             || s.grants.iter().any(|g| {
                 g.scope != s.scope
                     || g.revoked
                     || g.id.is_nil()
                     || !ids.insert(g.id)
-                    || !g.rights.contains(&access::Right::Read)
+                    || !access::Right::valid_set(&g.rights, g.scope == cursor.root().0)
+                    || (ordinary && g.rights.contains(&access::Right::Manage))
                     || match g.subject {
                         access::Subject::User(user) => {
-                            named && user != caller && (g.parent.is_none() || g.issuer != caller)
+                            ordinary && user != caller && (g.parent.is_none() || g.issuer != caller)
                         }
                         access::Subject::Team(team) => {
                             team.is_nil()
-                                || (!named && !s.rosters.contains_key(&team))
+                                || (!ordinary && !s.rosters.contains_key(&team))
                                 || g.parent.is_some()
                         }
                     }
@@ -311,15 +328,20 @@ impl Session {
             return Err(ClientError::InvalidResponse);
         }
         Ok(AccessSnapshot {
-            manager: !named,
+            manager: !ordinary,
+            held_teams: s
+                .rosters
+                .into_iter()
+                .filter_map(|(id, members)| members.contains(&caller).then_some(ScopeId(id)))
+                .collect(),
             cursor,
             users: s.users.into_iter().map(AccessUser).collect(),
             grants: s.grants.into_iter().map(Grant::from_reply).collect(),
         })
     }
 
-    /// Prepare without sending. Named callers supply one observed parent grant
-    /// authorizing every requested right, including the required Read right.
+    /// Prepare without sending. Delegation requires one held parent covering
+    /// every requested right. Manage also requires a management credential.
     pub fn review_grant(
         &self,
         observed: &AccessSnapshot,
@@ -342,19 +364,14 @@ impl Session {
         if !self.client.capabilities().identity().is_owner() {
             return Err(ClientError::PermissionDenied);
         }
-        let rights: Vec<_> = rights.into_iter().collect();
-        if team.0.is_nil() || !rights.contains(&Right::Read) {
+        if team.0.is_nil() {
             return Err(ClientError::InvalidRequest);
         }
         Ok(GrantReview {
             cursor: observed.cursor.clone(),
             issuer: self.context.user,
             subject: GrantSubject::Team(team),
-            rights: access::Right::ALL
-                .into_iter()
-                .map(Right::from_domain)
-                .filter(|r| rights.contains(r))
-                .collect(),
+            rights: observed.reviewed_rights(&rights.into_iter().collect::<Vec<_>>())?,
             via: None,
             revoking: None,
         })
@@ -427,6 +444,7 @@ mod tests {
         };
         AccessSnapshot {
             manager: false,
+            held_teams: BTreeSet::new(),
             cursor: Cursor {
                 raw,
                 context,
@@ -435,6 +453,45 @@ mod tests {
             users: vec![],
             grants: vec![grant(Right::Delegate), grant(Right::Write)],
         }
+    }
+
+    #[test]
+    fn management_review_requires_root_mode_and_one_held_parent() {
+        let mut access = snapshot();
+        let target = UserId(Id::new_v4());
+        access.manager = true;
+        access.users.push(AccessUser(access::UserView {
+            id: target.0,
+            name: "peer".into(),
+            owner: true,
+        }));
+        assert!(access.give(target, &[Right::Manage], None).is_err());
+        access.cursor.context.scope = ScopeId(access.cursor.root().0);
+        assert!(
+            access
+                .give(target, &[Right::Read, Right::Manage], None)
+                .is_err()
+        );
+        assert!(access.give(target, &[Right::Read], None).is_ok());
+        let direct = access.give(target, &[Right::Manage], None).unwrap();
+        assert!(direct.via().is_none());
+
+        let team = ScopeId(Id::new_v4());
+        let via = Some(access.grants[0].id);
+        access.grants[0].scope = access.cursor.scope();
+        access.grants[0].subject = GrantSubject::Team(team);
+        access.grants[0].rights = vec![Right::Manage, Right::Delegate];
+        assert!(access.give(target, &[Right::Manage], via).is_err());
+        access.held_teams.insert(team);
+        assert_eq!(
+            access.give(target, &[Right::Manage], via).unwrap().via(),
+            via
+        );
+        access.manager = false;
+        assert!(matches!(
+            access.give(target, &[Right::Manage], via),
+            Err(ClientError::PermissionDenied)
+        ));
     }
 
     #[test]

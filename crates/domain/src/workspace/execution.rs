@@ -163,7 +163,7 @@ impl State {
 
     /// Check the authenticated user, not a subject supplied in the request.
     /// The enclosing service separately checks session and selected scope.
-    pub fn may_record_execution(&self, user: Id, action: &Action) -> bool {
+    pub fn may_record_execution(&self, user: Id, management: bool, action: &Action) -> bool {
         let item = match action {
             Action::Assign { id, .. } => *id,
             Action::Run { update } => update.item(),
@@ -173,10 +173,14 @@ impl State {
             return false;
         };
         let allowed = |id, right| self.allowed(id, work.home, right);
-        if !allowed(user, Right::Write) {
+        let owner = management && self.is_manager(user);
+        if !owner
+            && !self
+                .available_grants(user, work.home)
+                .any(|g| g.rights.contains(&Right::Write))
+        {
             return false;
         }
-        let owner = self.is_manager(user);
         let execution = &work.execution;
         match action {
             Action::Assign { assignment, .. } => {
@@ -222,6 +226,7 @@ impl State {
         plan: &mut Plan,
         actions: &[Action],
         user: Id,
+        management: bool,
         now: i64,
     ) -> Valid<()> {
         check(
@@ -240,7 +245,7 @@ impl State {
                 "only one execution update per work in a batch",
             )?;
             check(
-                self.may_record_execution(user, action),
+                self.may_record_execution(user, management, action),
                 "execution role or permission denied",
             )?;
             let old = self.item(id).ok_or(Invalid("unknown work item"))?;

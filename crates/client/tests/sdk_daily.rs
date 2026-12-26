@@ -502,9 +502,11 @@ fn member_list_is_bound_to_the_current_scope_epoch_and_account() {
             members,
         })
     });
-    for _ in 0..5 {
+    for _ in 0..4 {
         assert!(session.scope_members().is_err());
     }
+    // An ordinary session can see the user's new directory entitlement.
+    assert!(session.scope_members().unwrap()[0].owner);
     assert_eq!(session.scope_members().unwrap().len(), 2);
     peer.join().unwrap();
 }

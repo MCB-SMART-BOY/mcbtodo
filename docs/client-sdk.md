@@ -41,9 +41,9 @@ mcbtodo-client = { path = "../mcbtodo/crates/client" }
 ### 创建会话
 
 1. `Endpoint::new(socket, root)` 接受绝对路径。默认每次 IPC 交换预算为 30 秒，`with_timeout` 可指定大于零、不超过 300 秒的期限。超时不会自动重试。
-2. 需要指定身份时使用 `Credentials::from_file(ticket)`。文件应为私有普通文件。桌面或 CLI 主动选择继承设备环境时可以用 `Credentials::from_env()`。设置了 `MCB_SESSION` 时必须成功读取该票据，未设置时尝试本机管理凭据。[在线交接](scope-authorization.md)移除本机成员后，须用有效管理票据重新连接。管理者可以有多位。凭据不会写入 SDK 的错误消息。
+2. 需要指定身份时使用 `Credentials::from_file(ticket)`。文件应为私有普通文件。桌面或 CLI 主动选择继承设备环境时可以用 `Credentials::from_env()`。设置了 `MCB_SESSION` 时必须成功读取该票据，未设置时尝试本机管理凭据。[在线交接](scope-authorization.md)撤销本机用户的全部管理路径后，须用有效管理票据重新连接。凭据不会写入 SDK 的错误消息。
 3. `Client::connect` 通过认证握手读取服务构建版本、工作区类型、能力和身份。后续请求固定根 ID 与世代。相同路径上换了工作区也不能沿用旧会话。需要同时核对设备清单时启用 `host` 并使用 `host::connect`。
-4. `client.session(None)` 选择当前身份的默认 Scope。`session.in_scope(id)` 在服务核对后返回新对象。具名会话不能跳出其 Scope。`session.identity()` 读取当前授权，`client.capabilities()` 属于初始握手快照。服务仍会在实际执行时重新核对权限。
+4. `client.session(None)` 选择当前身份的默认 Scope。`session.in_scope(id)` 在服务核对后返回新对象。普通票据不能跳出其 Scope。`session.identity()` 读取当前授权，`client.capabilities()` 属于初始握手快照。服务仍会在实际执行时重新核对权限。
 
 ## 读写与恢复
 
@@ -58,9 +58,13 @@ mcbtodo-client = { path = "../mcbtodo/crates/client" }
 | `receipt`、`reconcile` | 只读。核对原 ID、根、世代、用户、会话、来源和 Scope | 需 Read。无可见回执仍可能有在途请求 |
 | `plans`、`review_plan`、`recheck_plan` | 只读列表及详情 | 需 Read。计划相关事实变化后应重新审阅 |
 | `apply_plan`、`undo_plan` | 用相应状态的凭据执行计划决定 | 需 Decide。采纳后先重取详情取得新的撤销凭据。结果未知时核对计划状态及实际工作项 |
-| `scope_access`、`review_grant`、`review_revoke` | 读取授权快照，然后在本地形成审阅对象 | 快照需 Read。委派须由同一条有效个人或团队父授权完整覆盖 |
-| `confirm_grant` | 用完整基线提交授权或撤销 | 所有者或有相应 Delegate 的主体。未知时重读授权快照并核对实际权限 |
-| `changes` | 按提交分页读取变化数量和直接修改的工作项 ID | 仅根管理者在根范围的会话。每页 1 至 128 笔，不向 SDK 公开含验证信息的原始日志 |
+| `scope_access`、`review_grant`、`review_team_grant`、`review_revoke` | 读取授权快照，然后在本地形成审阅对象 | 快照需 Read。委派须由同一条有效个人或团队父授权完整覆盖 |
+| `confirm_grant` | 用完整基线提交授权或撤销 | 管理会话或具备相应 Delegate 的普通会话。未知时重读授权快照并核对实际权限 |
+| `changes` | 按提交分页读取变化数量和直接修改的工作项 ID | 仅使用管理凭据的根范围会话。每页 1 至 128 笔，不向 SDK 公开含验证信息的原始日志 |
+
+工作区 IPC 9 中，`Identity::is_owner()` 表示当前连接已获管理权。目录条目 `AccessUser::is_owner()` 和 `ScopeMember::owner` 表示用户持有有效的根管理授权，可能来自多条个人或团队路径。普通票据始终保持普通权限，即使目录中同一用户已经具有管理资格。客户端应按当前连接检查操作权限。
+
+在根 Scope 上，用 `Right::Manage` 单独授权，或与 `Right::Delegate` 一起授权。管理凭据可以通过 `review_grant` 的 `via` 参数选择本人持有、可委托且完整覆盖所需权限的父授权。省略 `via` 时生成独立授权。签发管理票据使用 `Workspace::issue_ticket(user, path, true)`，普通票据使用 `Workspace::open_session(user, path)`。管理权限变更后，重新读取会话和授权列表。
 
 新建工作使用 `DailyAction::Add { title }`，归属当前范围。通过 `Receipt::created()` 取得新 ID，`DailyAction::Rename { item, title }` 修改标题。标题按自身的 UTF-8 字节数限制到 4096，不包含命令前缀。`Inbox` 和 `Require` 分别调整收件箱和前置依赖。SDK 拒绝新增任务和调整前置依赖的空白预览。即使依赖未改变，服务也必须明确告知原关系。预览错误不可转换成自动提交。
 
@@ -102,7 +106,7 @@ macOS 和 Windows 的桌面启用 `host` 和 `interactive`，通过 `Target::con
 
 ### 指派与运行
 
-`Session::scope_members()` 和 `Desk::scope_members()` 返回当前范围的库主及有效读者，仅提供账号 UUID、名称、是否库主和 `can_execute`、`can_review`。按账号 ID 选择 `Performer::Member(id)`，按两项资格筛选执行者与复核人。范围切换、授权变化或读取失败时清空旧名单。历史身份不再可见时可显示编号，不能按同名账号重新关联。仅被当前范围收录的工作需要回到它的归属范围操作。
+`Session::scope_members()` 和 `Desk::scope_members()` 返回工作区管理者及当前范围的有效读者，仅提供账号 UUID、名称、是否有管理资格和 `can_execute`、`can_review`。按账号 ID 选择 `Performer::Member(id)`，按两项资格筛选执行者与复核人。范围切换、授权变化或读取失败时清空旧名单。历史身份不再可见时可显示编号，不能按同名账号重新关联。仅被当前范围收录的工作需要回到它的归属范围操作。
 
 `Item::execution()` 与 `desk.view.rows[i].item.execution` 读取同一份[指派和运行记录](workspace-root.md#指派与实际执行)。用 `Desk::assign_work(id, assignment)` 设置角色，用 `Desk::update_runs(updates)` 一次提交多个不同工作项的 `RunUpdate::Start`、`Finish`、`Stop` 或 `Review`。开始前核对所选工作、账号和版本。只有写入状态恢复 `Ready` 且确认对应记录已经开始后，才能派发实际任务。服务端记录运行不会替用户启动 Agent，也不会自动完成工作。
 
@@ -110,7 +114,7 @@ macOS 和 Windows 的桌面启用 `host` 和 `interactive`，通过 `Target::con
 
 ## 终端、工具和桌面的操作入口
 
-[各端操作对照表](sdk-consumers.md)列出工作区查询、日常提交、计划、授权、历史、Agent、设备偏好与 Markdown 的调用方和可选特性。按钮和快捷键使用 `DeskAction`，真实文本输入继续使用原有解析器。单根 CLI 和 MCP 通过 `workspace` 适配器读写。MCP 隐去指派和执行记录，不接受这些动作。服务端为 `workspace show` 和历史页生成同一份公开会话投影 `SessionInfo`，不发送 `verifier`。
+[各端操作对照表](sdk-consumers.md)列出工作区查询、日常提交、计划、授权、历史、Agent、设备偏好与 Markdown 的调用方和可选特性。按钮和快捷键使用 `DeskAction`，真实文本输入继续使用原有解析器。单根 CLI 和 MCP 通过 `workspace` 适配器读写。MCP 隐去指派和执行记录，不接受这些动作。服务端为 `workspace show` 和历史页生成同一份公开会话投影 `SessionInfo`，包含 `management` 和 `closed`，不发送 `verifier`。
 
 ## 按使用场景启用特性
 

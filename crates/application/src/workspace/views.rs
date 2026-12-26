@@ -166,7 +166,7 @@ impl Resident {
         let (members, resources, relations) = if restricted {
             // A scoped session can see the same direct descriptions as
             // ScopeNotes only with its own Notes grant, never via membership.
-            let user = self.actor.as_ref().context("required caller")?.user;
+            let user = self.actor().context("required caller")?.user;
             let notes = state.available_grants(user, scope).any(|g| {
                 g.rights
                     .contains(&mcbtodo_domain::workspace::access::Right::Notes)

@@ -13,14 +13,8 @@ impl Workspace {
         let Reply::Identity(result) = self.call(Command::Whoami)? else {
             bail!("unexpected identity response")
         };
-        self.check_cursor(&result.cursor)?;
         if let Some(session) = self.route.online() {
-            ensure!(
-                result.scope == session.scope().0
-                    && result.user.id == session.context.user.0
-                    && result.session == session.context.session.map(|id| id.0),
-                "unexpected workspace identity"
-            );
+            session.check_identity(&result)?;
         }
         Ok(result)
     }
@@ -101,33 +95,17 @@ impl Workspace {
         Ok(users)
     }
 
-    /// Compatibility shorthand for replacing a root roster member.
-    pub fn transfer(&mut self, from: Id, to: Id, session: Id) -> Result<Receipt> {
-        let team = mcbtodo_domain::workspace::access::manager_scope(self.head()?.root);
-        self.edit_roster_with_ticket(team, Some(from), Some(to), Some(session))
-    }
-
     pub fn edit_roster(
         &mut self,
         team: Id,
         remove: Option<Id>,
         add: Option<Id>,
     ) -> Result<Receipt> {
-        self.edit_roster_with_ticket(team, remove, add, None)
-    }
-
-    pub fn edit_roster_with_ticket(
-        &mut self,
-        team: Id,
-        remove: Option<Id>,
-        add: Option<Id>,
-        session: Option<Id>,
-    ) -> Result<Receipt> {
         let edit = RosterEdit {
             team,
             remove,
             add,
-            session,
+            session: None,
         };
         let Reply::Receipt(receipt) = self.call(Command::Admin(Admin::EditRoster(edit)))? else {
             bail!("unexpected roster response")
@@ -207,7 +185,14 @@ impl Workspace {
                 out.display()
             )
         };
-        ensure!(session.id == id, "unexpected session. Check session {id}");
+        ensure!(
+            session.id == id
+                && session.user == user
+                && session.scope == info.scope
+                && !session.closed
+                && session.management == management,
+            "unexpected session. Check session {id}"
+        );
         Ok(session)
     }
 }

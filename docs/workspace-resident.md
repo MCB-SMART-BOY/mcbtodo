@@ -29,7 +29,7 @@ mcbtodo serve
 
 **服务边界。** P4.4 已接入[多客户端工作台、范围会话和共享计划](workspace-desk.md)。SQLite 根尚未接入重复规则、提醒、专注和工作流。遇到 `.mcb`、未发布的 `.mcb-init` 或单根备份标记时拒绝沿用普通 Markdown 写入。当前开发树不接受 [0.3.0 和 0.3.1](release-0.3.md) 的 SQLite 根。
 
-**停服换机。** 退出客户端并停掉源服务，暂停编辑。用 `mcbtodo --vault 源根 backup 备份目录` 创建独立快照。`mcbtodo backup --verify 备份目录` 通过后，运行 `mcbtodo restore 备份目录 新根`。旧服务保持停用，目标端才启动 `mcbtodo serve --vault 新根`。恢复会关闭原会话、撤销授权并创建新世代。各个消费者丢弃旧游标，从已授权的基线重建，重新审阅计划。历史回执可以按原请求 ID 核对。详见[离线恢复](migration.md#单根-sqlite-换机演练)。
+**停服换机。** 退出客户端并停掉源服务，暂停编辑。用 `mcbtodo --vault 源根 backup 备份目录` 创建独立快照。`mcbtodo backup --verify 备份目录` 通过后，运行 `mcbtodo restore 备份目录 新根`。旧服务保持停用，目标端才启动 `mcbtodo serve --vault 新根`。恢复会关闭原会话、撤销普通授权、保留根管理授权并创建新世代。各个消费者丢弃旧游标，从已授权的基线重建，重新审阅计划。历史回执可以按原请求 ID 核对。详见[离线恢复](migration.md#单根-sqlite-换机演练)。
 
 ## 一次写入经过哪些地方
 

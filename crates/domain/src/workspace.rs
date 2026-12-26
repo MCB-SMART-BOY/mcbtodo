@@ -288,7 +288,6 @@ pub struct Proposal {
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Snapshot<S = Session> {
-    pub manager_scope: Option<Id>,
     pub local_user: Option<Id>,
     pub users: Vec<User>,
     pub sessions: Vec<S>,
@@ -306,8 +305,8 @@ pub struct Snapshot<S = Session> {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum Change<S = Session> {
-    /// Disaster recovery severs all ambient access, including grants that
-    /// might have been revoked after this backup was made.
+    /// Disaster recovery closes all tickets and revokes ordinary grants.
+    /// Management grants survive, with a new explicit local credential.
     Restored {
         from: Id,
         #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -335,7 +334,6 @@ pub enum Change<S = Session> {
 /// Rebuildable, keyed current facts. Raw resource content stays outside this index.
 #[derive(Default, Clone)]
 pub struct Facts {
-    manager_scope: Option<Id>,
     local_user: Option<Id>,
     users: BTreeMap<Id, User>,
     grants: BTreeMap<Id, Grant>,
@@ -351,6 +349,7 @@ pub struct Facts {
 }
 
 pub struct State {
+    root: Id,
     facts: Facts,
     // Only the matching subject's grants participate in an admission decision.
     by_subject: BTreeMap<(access::Subject, Id), BTreeSet<Id>>,
@@ -384,6 +383,7 @@ fn label(s: &str) -> Valid<()> {
 
 pub struct Plan {
     changes: Vec<Change>,
+    retired: access::Retired,
     receipt: Receipt,
     graph: Option<GraphChange>,
     // Final counts for affected dependents, also used to compute unlocks.
@@ -411,8 +411,7 @@ impl Facts {
     }
 
     fn contains(&self, id: Id) -> bool {
-        self.manager_scope == Some(id)
-            || self.users.contains_key(&id)
+        self.users.contains_key(&id)
             || self.grants.contains_key(&id)
             || self.sessions.contains_key(&id)
             || self.scopes.contains_key(&id)
@@ -426,6 +425,7 @@ impl Facts {
     }
 
     pub fn apply(&mut self, change: &Change) {
+        self.retire_credentials(&self.retiring(change));
         self.replace(change);
     }
 
@@ -437,20 +437,18 @@ impl Facts {
                     session.closed = true;
                 }
                 for grant in self.grants.values_mut() {
-                    grant.revoked = true;
+                    if !grant.rights.contains(&access::Right::Manage) {
+                        grant.revoked = true;
+                    }
                 }
             }
             Change::User(row) => {
                 if self.users.is_empty()
                     && let Some(root) = self.scopes.values().find(|s| s.home.is_none())
                 {
-                    let scope = access::manager_scope(root.id);
-                    self.manager_scope = Some(scope);
+                    let grant = access::bootstrap(root.id, row.id);
                     self.local_user = Some(row.id);
-                    self.members.insert(Member {
-                        scope,
-                        item: row.id,
-                    });
+                    self.grants.insert(grant.id, grant);
                 }
                 self.users.insert(row.id, row.clone());
             }
@@ -484,14 +482,17 @@ impl Facts {
                 self.retired.insert(row.id);
             }
             Change::Roster(edit) => {
-                if self.manager_scope == Some(edit.team) {
-                    if edit.remove == self.local_user {
-                        self.local_user = None;
-                    }
-                    for s in self.sessions.values_mut() {
-                        if Some(s.user) == edit.remove
-                            || (Some(s.user) == edit.add && Some(s.id) != edit.session)
-                        {
+                // Converted histories explicitly selected a single old ticket.
+                // New requests cannot select or promote an existing ticket.
+                if let Some(selected) = edit.session {
+                    for s in self
+                        .sessions
+                        .values_mut()
+                        .filter(|s| Some(s.user) == edit.add)
+                    {
+                        if s.id == selected {
+                            s.management = true;
+                        } else {
                             s.closed = true;
                         }
                     }
@@ -537,7 +538,6 @@ impl Facts {
     fn snapshot_with<S>(&self, cursor: Cursor, session: impl Fn(&Session) -> S) -> Snapshot<S> {
         Snapshot {
             cursor,
-            manager_scope: self.manager_scope,
             local_user: self.local_user,
             users: self.users.values().cloned().collect(),
             sessions: self.sessions.values().map(session).collect(),
@@ -557,7 +557,6 @@ impl Facts {
         for &id in self
             .scopes
             .keys()
-            .chain(self.manager_scope.iter())
             .chain(self.users.keys())
             .chain(self.grants.keys())
             .chain(self.sessions.keys())
@@ -624,10 +623,7 @@ impl Facts {
         let mut collected = BTreeSet::new();
         for m in &self.members {
             if self.users.contains_key(&m.item) {
-                check(
-                    self.scopes.contains_key(&m.scope) || self.manager_scope == Some(m.scope),
-                    "invalid team member",
-                )?;
+                check(self.scopes.contains_key(&m.scope), "invalid team member")?;
                 continue;
             }
             self.validate_member(m.scope, m.item)?;
@@ -653,6 +649,7 @@ impl Facts {
                 .insert(g.id);
         }
         Ok(State {
+            root,
             by_subject,
             teams,
             facts: self,
@@ -711,11 +708,7 @@ impl State {
     }
     /// Project directly from the facts so a verifier never enters a reply.
     pub fn public_snapshot(&self, head: Cursor) -> service::PublicSnapshot {
-        let mut snapshot = self.facts.snapshot_with(head, Session::info);
-        snapshot
-            .members
-            .retain(|m| Some(m.scope) != snapshot.manager_scope);
-        snapshot
+        self.facts.snapshot_with(head, Session::info)
     }
     pub fn resource(&self, id: Id) -> Option<&Resource> {
         self.facts.resources.get(&id)
@@ -738,10 +731,7 @@ impl State {
         self.facts.events.iter()
     }
     pub fn members(&self) -> impl Iterator<Item = &Member> {
-        self.facts
-            .members
-            .iter()
-            .filter(|m| Some(m.scope) != self.facts.manager_scope)
+        self.facts.members.iter()
     }
     pub fn relations(&self) -> impl Iterator<Item = &Relation> {
         self.facts.relations.values()
@@ -845,9 +835,19 @@ impl State {
                 self.blocked.insert(item, count);
             }
         }
+        self.facts.retire_credentials(&plan.retired);
         for change in &plan.changes {
             match change {
-                Change::Restored { .. } => self.by_subject.clear(),
+                Change::Restored { .. } => {
+                    self.by_subject.retain(|_, ids| {
+                        ids.retain(|id| {
+                            self.facts.grants[id]
+                                .rights
+                                .contains(&access::Right::Manage)
+                        });
+                        !ids.is_empty()
+                    });
+                }
                 Change::Roster(edit) => {
                     for (m, present) in edit.changes() {
                         if present {
@@ -930,7 +930,13 @@ impl State {
         let mut plan = Plan::new(&req.base, req.request_id);
         match req.actions.as_slice() {
             [Action::Access { change }] => {
-                plan.receipt.effect = Some(self.facts.access_effect(change, actor)?);
+                check(
+                    !matches!(&**change, Change::Roster(edit) if edit.session.is_some()),
+                    "management requires a newly issued credential",
+                )?;
+                let (effect, retired) = self.facts.access_decision(change, actor)?;
+                plan.receipt.effect = Some(effect);
+                plan.retired = retired;
                 plan.changes.push((**change).clone());
             }
             [actions @ .., Action::RecordPlan { record }] => {
@@ -942,7 +948,11 @@ impl State {
                     .or_else(|| self.local_user().map(|u| u.id))
                     .filter(|id| self.user(*id).is_some())
                     .ok_or(Invalid("unknown recording user"))?;
-                self.plan_execution(&mut plan, &req.actions, user, at_micros)?;
+                let management = actor.map_or_else(
+                    || self.facts.local_user == Some(user),
+                    |a| self.facts.manager_actor(a),
+                );
+                self.plan_execution(&mut plan, &req.actions, user, management, at_micros)?;
             }
             [Action::Done { items }] => self.complete(&mut plan, items, at_micros)?,
             [Action::Reopen { items }] => self.reopen(&mut plan, items, at_micros)?,
@@ -1088,6 +1098,7 @@ impl Plan {
     fn new(base: &Cursor, request_id: Id) -> Self {
         Self {
             changes: Vec::new(),
+            retired: access::Retired::default(),
             graph: None,
             blocked: BTreeMap::new(),
             reblocked: Vec::new(),
@@ -1113,6 +1124,14 @@ impl Plan {
     /// its row or its incoming edges. This impact is independent of history.
     pub fn take_reblocked(&mut self) -> Vec<Id> {
         std::mem::take(&mut self.reblocked)
+    }
+
+    /// Deterministic effects of the same decision, for transactional row updates.
+    pub fn retire_local(&self) -> bool {
+        self.retired.local
+    }
+    pub fn retired_sessions(&self) -> &[Id] {
+        &self.retired.sessions
     }
 
     pub fn changes(&self) -> &[Change] {
@@ -1226,7 +1245,6 @@ impl State {
             return Ok(());
         }
         let mut next = Facts {
-            manager_scope: self.facts.manager_scope,
             local_user: self.facts.local_user,
             users: self.facts.users.clone(),
             grants: self.facts.grants.clone(),
