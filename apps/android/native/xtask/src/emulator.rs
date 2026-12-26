@@ -1,4 +1,4 @@
-//! Verify the two instrumented rows after the CI emulator's cold start.
+//! Check the cold-started board and the export-only preview on the CI emulator.
 //! Never restart the application or dismiss an application error.
 use anyhow::{Context, Result, ensure};
 use roxmltree::Document;
@@ -12,13 +12,17 @@ use std::{
 
 const SERIAL: &str = "emulator-5554";
 const APP: &str = "io.github.mcbsmartboy.mcbtodo";
+const PREVIEW: &str = "io.github.mcbsmartboy.mcbtodo.preview";
 const TITLE: &str = "io.github.mcbsmartboy.mcbtodo:id/item_title";
 
 pub fn check(out: &Path) -> Result<()> {
     let serial = env::var("ANDROID_SERIAL").ok();
-    verify(out, serial.as_deref(), adb, || {
-        thread::sleep(Duration::from_secs(1))
-    })
+    for app in [APP, PREVIEW] {
+        verify(out, serial.as_deref(), app, adb, || {
+            thread::sleep(Duration::from_secs(1))
+        })?;
+    }
+    Ok(())
 }
 
 fn adb(args: &[&str]) -> Result<Vec<u8>> {
@@ -42,6 +46,7 @@ fn pid(bytes: &[u8]) -> Result<u32> {
 fn verify(
     out: &Path,
     serial: Option<&str>,
+    app: &str,
     mut invoke: impl FnMut(&[&str]) -> Result<Vec<u8>>,
     mut pause: impl FnMut(),
 ) -> Result<()> {
@@ -52,20 +57,34 @@ fn verify(
         std::str::from_utf8(&name)?.lines().next() == Some("mcbtest"),
         "expected the mcbtest virtual phone"
     );
-    let query = ["shell", "pidof", APP];
+    let mut export_ready = false;
+    let prefix = if app == PREVIEW {
+        invoke(&[
+            "shell",
+            "am",
+            "start",
+            "-W",
+            "-n",
+            &format!("{PREVIEW}/{APP}.MainActivity"),
+        ])?;
+        "workspace-preview"
+    } else {
+        "workspace"
+    };
+    let query = ["shell", "pidof", app];
     let original = pid(&invoke(&query)?)?;
     let mut rows = Vec::new();
     for attempt in 1..=10 {
         if attempt > 1 {
             pause();
         }
-        let remote = format!("/data/local/tmp/workspace-{attempt}.xml");
+        let remote = format!("/data/local/tmp/{prefix}-{attempt}.xml");
         let capture = (|| -> Result<_> {
             let image = invoke(&["exec-out", "screencap", "-p"])?;
-            fs::write(out.join("workspace.png"), &image)?;
+            fs::write(out.join(format!("{prefix}.png")), &image)?;
             invoke(&["shell", "uiautomator", "dump", &remote])?;
             let xml = invoke(&["exec-out", "cat", &remote])?;
-            fs::write(out.join("workspace.xml"), &xml)?;
+            fs::write(out.join(format!("{prefix}.xml")), &xml)?;
             Ok((image, String::from_utf8(xml)?))
         })();
         let (image, xml) = match capture {
@@ -87,10 +106,16 @@ fn verify(
         match inspect(&tree)? {
             Screen::Wait(x, y) => {
                 eprintln!("Pixel Launcher ANR obscured the workspace, choosing Wait");
-                let base = out.join(format!("workspace-launcher-{attempt}"));
+                let base = out.join(format!("{prefix}-launcher-{attempt}"));
                 fs::write(base.with_extension("png"), image)?;
                 fs::write(base.with_extension("xml"), xml)?;
                 invoke(&["shell", "input", "tap", &x.to_string(), &y.to_string()])?;
+            }
+            Screen::Rows(_) if app == PREVIEW => {
+                export_ready = preview_ready(&tree)?;
+                if export_ready {
+                    break;
+                }
             }
             Screen::Rows(titles) => {
                 rows = titles;
@@ -104,12 +129,42 @@ fn verify(
         pid(&invoke(&query)?)? == original,
         "mcbtodo process changed"
     );
+    if app == PREVIEW {
+        ensure!(export_ready, "preview did not open the migration screen");
+        return Ok(());
+    }
     rows.sort_unstable();
     ensure!(
         rows == ["整理车票", "核对行程"],
         "unexpected task rows {rows:?}"
     );
     Ok(())
+}
+
+fn preview_ready(tree: &Document<'_>) -> Result<bool> {
+    let (mut title, mut export, mut pending, mut keep) = (false, false, false, false);
+    for node in tree
+        .descendants()
+        .filter(|node| node.attribute("package") == Some(PREVIEW))
+    {
+        let text = node.attribute("text").unwrap_or_default();
+        let id = node.attribute("resource-id").unwrap_or_default();
+        match id.rsplit('/').next() {
+            Some("handoff_title") => title = text == "迁出到正式版",
+            Some("handoff_export") => {
+                export = text == "选择位置并迁出"
+                    && node.attribute("enabled") == Some("true")
+                    && node.attribute("clickable") == Some("true");
+            }
+            Some("tasks" | "submit" | "retry" | "data") => {
+                anyhow::bail!("preview opened the old board")
+            }
+            _ => {}
+        }
+        pending |= text.contains("待处理请求");
+        keep |= text.contains("请勿卸载");
+    }
+    Ok(title && export && pending && keep)
 }
 
 #[derive(Debug, PartialEq, Eq)]
@@ -193,6 +248,25 @@ mod tests {
     }
 
     #[test]
+    fn preview_requires_direct_export_and_data_retention_notice() {
+        let nodes = format!(
+            r#"
+            <node package="{PREVIEW}" resource-id="{PREVIEW}:id/handoff_title" text="迁出到正式版"/>
+            <node package="{PREVIEW}" text="包含待处理请求"/>
+            <node package="{PREVIEW}" text="请勿卸载本应用"/>
+            <node package="{PREVIEW}" resource-id="{PREVIEW}:id/handoff_export"
+                  text="选择位置并迁出" enabled="true" clickable="true"/>"#
+        );
+        let ready = |input: &str| preview_ready(&Document::parse(&hierarchy(input))?);
+        assert!(ready(&nodes).unwrap());
+        for missing in ["待处理请求", "请勿卸载", "true", "选择位置并迁出", PREVIEW]
+        {
+            assert!(!ready(&nodes.replace(missing, "")).unwrap());
+        }
+        assert!(ready(&nodes.replace("handoff_export", "retry")).is_err());
+    }
+
+    #[test]
     fn only_the_specific_launcher_wait_action_is_allowed() {
         let valid = format!("{LAUNCHER}{WAIT}");
         let read = |nodes: &str| inspect(&Document::parse(&hierarchy(nodes))?);
@@ -216,13 +290,13 @@ mod tests {
     fn refuses_other_devices_before_capture() -> Result<()> {
         let out = tempfile::tempdir()?;
         for serial in [None, Some("emulator-5556"), Some("physical")] {
-            assert!(verify(out.path(), serial, |_| panic!("adb invoked"), || {}).is_err());
+            assert!(verify(out.path(), serial, APP, |_| panic!("adb invoked"), || {}).is_err());
         }
         let wrong_avd = |args: &[&str]| {
             assert_eq!(args, ["emu", "avd", "name"]);
             Ok(b"unrelated\nOK\n".to_vec())
         };
-        assert!(verify(out.path(), Some(SERIAL), wrong_avd, || {}).is_err());
+        assert!(verify(out.path(), Some(SERIAL), APP, wrong_avd, || {}).is_err());
         Ok(())
     }
 
@@ -243,6 +317,7 @@ mod tests {
         verify(
             out.path(),
             Some(SERIAL),
+            APP,
             |args| match args {
                 ["emu", "avd", "name"] => Ok(b"mcbtest\r\nOK\r\n".to_vec()),
                 ["shell", "pidof", APP] => Ok(b"714\n".to_vec()),
@@ -290,6 +365,7 @@ mod tests {
             let result = verify(
                 out.path(),
                 Some(SERIAL),
+                APP,
                 |args| match args {
                     ["emu", "avd", "name"] => Ok(b"mcbtest\n".to_vec()),
                     ["shell", "pidof", APP] => Ok(if restart && count > 0 {

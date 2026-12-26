@@ -130,7 +130,7 @@ jobs:
           for setting in window_animation_scale transition_animation_scale animator_duration_scale; do
             adb shell settings put global "$setting" 0
           done
-          # Sign both copies with one disposable key. The release input stays
+          # Sign all test copies with one disposable key. The release input stays
           # unsigned. AGP's debug keystore location varies across installations.
           signer="$ANDROID_HOME/build-tools/37.0.0/apksigner"
           key="$RUNNER_TEMP/smoke.p12"
@@ -141,9 +141,11 @@ jobs:
             "$signer" verify "$2"
           }
           sign_test_copy app/build/outputs/apk/release/app-release-unsigned.apk "$RUNNER_TEMP/smoke.apk"
+          sign_test_copy app/build/outputs/apk/preview/app-preview-unsigned.apk "$RUNNER_TEMP/preview.apk"
           sign_test_copy app/build/outputs/apk/androidTest/debug/app-debug-androidTest.apk "$RUNNER_TEMP/test.apk"
           rm "$key"
           adb install "$RUNNER_TEMP/smoke.apk"
+          adb install "$RUNNER_TEMP/preview.apk"
           adb install -t "$RUNNER_TEMP/test.apk"
           id=io.github.mcbsmartboy.mcbtodo
           timeout -k 5 150 adb shell am instrument -w "$id.test/androidx.test.runner.AndroidJUnitRunner" | tee "$RUNNER_TEMP/instrument.log"
@@ -152,7 +154,8 @@ jobs:
           timeout -k 3 30 adb shell am start -W "$id/.MainActivity"
           # Verify two durable rows in the same fresh process. Never restart a failed app.
           cd native
-          timeout -k 3 60 cargo xtask emulator "$RUNNER_TEMP"
+          # Check the separate export-only launcher after verifying the board.
+          timeout -k 3 120 cargo xtask emulator "$RUNNER_TEMP"
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: always()
         with:
