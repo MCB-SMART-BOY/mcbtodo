@@ -19,6 +19,9 @@ const GPUI: &str = "dev.gpui.mobile.GpuiActivity";
 const SIGNER: &str = "7c42cc2b276e001133a710b4742d1901f5a9aa4fba2fd083fe21de22df26b278";
 const IMAGE: &str = "system-images;android-35;google_apis;x86_64";
 const SERIAL: &str = "emulator-5554";
+const BACKUP: &str = "dev.gpui.mobile.BackupActivity";
+const ARCHIVE_NAME: &str = "mcbtodo-backup.tar";
+const ARCHIVE_PATH: &str = "/sdcard/Download/mcbtodo-backup.tar";
 const NEW_ITEM: &str = "GPUI-Offline-After";
 const WIDTH: usize = 720;
 const HEIGHT: usize = 1348;
@@ -675,12 +678,16 @@ impl Phone<'_> {
             .record("Empty AVD, airplane mode, Wi-Fi and data disabled, 720x1348 density 290")
     }
 
-    fn install(&self, apk: &Apk<'_>, path: &Path) -> Result<()> {
+    fn install(&self, apk: &Apk<'_>, path: &Path, replace: bool) -> Result<()> {
         self.offline()?;
         check_digest(path, apk)?;
         let mut cmd = self.adb();
         cmd.args(["install", "--no-incremental"]);
-        if apk.code == 5 {
+        if replace {
+            ensure!(
+                apk.code == 5,
+                "only the production candidate can replace an APK"
+            );
             cmd.arg("-r");
         }
         let report = output(cmd.arg(path))?;
@@ -885,20 +892,151 @@ impl Phone<'_> {
         ))
     }
 
-    fn confirm(&mut self) -> Result<()> {
-        self.cold_launch(UPGRADE)?;
+    fn confirm(&mut self, source: Source<'_>) -> Result<Workspace> {
         // The secure review is never photographed. Only the validated copy summary is retained.
-        let (point, summary) = retry(45, || {
+        let review = retry(45, || {
             self.foreground(UPGRADE)?;
-            review(&self.hierarchy()?)
+            review(&self.hierarchy()?, source)
         })?;
         self.job.record(&format!(
-            "核对旧版工作区\n{summary}\n确认使用副本 {point:?}"
+            "{}\n确认使用副本 {:?}",
+            review.summary, review.button
         ))?;
         self.offline()?;
         self.foreground(UPGRADE)?;
+        self.tap(review.button)?;
+        retry(60, || self.foreground(GPUI))?;
+        Ok(review.workspace)
+    }
+
+    fn pick_document(&mut self, save: bool) -> Result<()> {
+        let (activity, point) = retry(45, || {
+            let log = self.shell(&["dumpsys", "activity", "activities"])?;
+            let (activity, _) = resumed(&log)?;
+            let (package, _) = activity.split_once('/').context("no foreground package")?;
+            let point = document_picker(&self.hierarchy()?, package, save)?;
+            Ok((activity.to_owned(), point))
+        })?;
+        self.offline()?;
+        let log = self.shell(&["dumpsys", "activity", "activities"])?;
+        ensure!(resumed(&log)?.0 == activity, "SAF picker changed");
         self.tap(point)?;
-        retry(60, || self.foreground(GPUI))
+        self.job.record(if save {
+            "SAF saved new mcbtodo-backup.tar in Downloads"
+        } else {
+            "SAF selected the verified mcbtodo-backup.tar"
+        })
+    }
+
+    fn archive_digest(&self, expected: &str) -> Result<()> {
+        verified_download(&self.shell(&["sha256sum", ARCHIVE_PATH])?, expected)
+    }
+
+    fn export_backup(&mut self) -> Result<String> {
+        self.offline()?;
+        self.foreground(GPUI)?;
+        self.shell(&["test", "!", "-e", ARCHIVE_PATH])?;
+        let (_, toolbar) = self.button(Button::Add)?;
+        self.tap((
+            687,
+            toolbar.checked_sub(81).context("invalid Android toolbar")?,
+        ))?;
+        self.tap(self.read_screen("backup-menu", backup_menu)?)?;
+        let point = retry(25, || {
+            self.foreground(BACKUP)?;
+            let (point, message) = dialog(
+                &self.hierarchy()?,
+                "备份本机工作区",
+                "android:id/button1",
+                "选择保存位置",
+            )?;
+            ensure!(
+                message.contains("文件未加密") && message.contains("保存后将回读并核对摘要"),
+                "missing backup safety notice"
+            );
+            Ok(point)
+        })?;
+        self.tap(point)?;
+        self.pick_document(true)?;
+        let (done, sha) = retry(60, || {
+            self.foreground(BACKUP)?;
+            backup_confirmation(&self.hierarchy()?)
+        })?;
+        self.archive_digest(&sha)?;
+        self.job.record(&format!(
+            "GPUI read-back and Downloads SHA-256 match for two items: {sha}"
+        ))?;
+        self.foreground(BACKUP)?;
+        self.tap(done)?;
+        retry(30, || self.foreground(GPUI))?;
+        Ok(sha)
+    }
+
+    fn restore_backup(
+        &mut self,
+        old: &Apk<'_>,
+        update: &Apk<'_>,
+        workspace: &Workspace,
+        marker: &str,
+    ) -> Result<()> {
+        ensure!(
+            restore_route(old),
+            "clean reinstall is restricted to the 0.2.1 upgrade"
+        );
+        let sha = self.export_backup()?;
+        let candidate = self.job.stage.join("candidate.apk");
+
+        // This is the only uninstall in the driver. Re-check the running child, its
+        // transport and marker, the staged production APK and the readable archive first.
+        self.job.verify(update, &candidate)?;
+        ensure!(
+            self.emulator.try_wait()?.is_none(),
+            "the dedicated emulator exited"
+        );
+        self.offline()?;
+        self.foreground(GPUI)?;
+        self.archive_digest(&sha)?;
+        ensure!(
+            output(self.adb().args(["uninstall", PACKAGE]))? == "Success",
+            "clean removal failed on disposable AVD"
+        );
+        ensure!(
+            self.shell(&["pm", "list", "packages", PACKAGE])?.is_empty(),
+            "app still installed"
+        );
+        self.archive_digest(&sha)?;
+        self.job
+            .record("0.2.1 route: verified removal on our disposable AVD, backup intact")?;
+        self.install(update, &candidate, false)?;
+        self.cold_launch(UPGRADE)?;
+        let point = retry(45, || {
+            self.foreground(UPGRADE)?;
+            let (point, text) = dialog(
+                &self.hierarchy()?,
+                "开始使用 mcbtodo",
+                "android:id/button2",
+                "导入工作区",
+            )?;
+            ensure!(
+                text.contains("本机尚未建立工作区")
+                    && text.contains("正式版备份")
+                    && text.contains("不能被导入覆盖"),
+                "expected a clean install with formal backup import"
+            );
+            Ok(point)
+        })?;
+        self.archive_digest(&sha)?;
+        self.tap(point)?;
+        self.pick_document(false)?;
+        self.confirm(Source::Backup {
+            workspace,
+            sha: &sha,
+        })?;
+        self.work_list("restored", marker, true)?;
+        self.cold_launch(UPGRADE)?;
+        self.work_list("restored-cold", marker, true)?;
+        self.archive_digest(&sha)?;
+        self.job.record("PASS: same workspace, new generation, one migration record, two restored rows after cold start")
     }
 
     fn button(&self, kind: Button) -> Result<(usize, usize)> {
@@ -907,16 +1045,16 @@ impl Phone<'_> {
         locate_button(&raw, kind)
     }
 
-    fn read_screen(&self, name: &str, check: impl Fn(&str) -> Result<()>) -> Result<()> {
+    fn read_screen<T>(&self, name: &str, check: impl Fn(&str) -> Result<T>) -> Result<T> {
         self.read_frame(name, Display::Portrait, check)
     }
 
-    fn read_frame(
+    fn read_frame<T>(
         &self,
         name: &str,
         display: Display,
-        check: impl Fn(&str) -> Result<()>,
-    ) -> Result<()> {
+        check: impl Fn(&str) -> Result<T>,
+    ) -> Result<T> {
         retry(30, || {
             let path = self.capture(GPUI, name, display)?;
             // Try sparse text first, then a uniform block for tightly packed list rows.
@@ -1003,10 +1141,11 @@ pub(crate) fn run(args: Args) -> Result<()> {
     job.download(&old, &historical)?;
     let mut phone = job.start()?;
     phone.configure()?;
-    phone.install(&old, &historical)?;
+    phone.install(&old, &historical, false)?;
     phone.create_legacy(&marker)?;
-    phone.install(&update, &candidate)?;
-    phone.confirm()?;
+    phone.install(&update, &candidate, true)?;
+    phone.cold_launch(UPGRADE)?;
+    let workspace = phone.confirm(Source::Legacy)?;
     phone.work_list("migrated", &marker, false)?;
     phone.lifecycle("old", &marker, false)?;
     phone.add_offline()?;
@@ -1018,7 +1157,11 @@ pub(crate) fn run(args: Args) -> Result<()> {
         }
     }
     phone.offline()?;
-    job.record("PASS: both offline items present after two cold launches")
+    job.record("PASS: both offline items present after two cold launches")?;
+    if restore_route(&old) {
+        phone.restore_backup(&old, &update, &workspace, &marker)?;
+    }
+    phone.offline()
 }
 
 // uiautomator emits one double-quoted attribute per key and escapes XML punctuation.
@@ -1029,28 +1172,64 @@ fn attr<'a>(item: &'a str, key: &str) -> Option<&'a str> {
         .map(|p| p.0)
 }
 
-fn node<'a>(xml: &'a str, id: &str, class: &str) -> Result<&'a str> {
-    let mut nodes = xml
-        .split("<node ")
+fn nodes(xml: &str) -> impl Iterator<Item = &str> {
+    xml.split("<node ")
         .skip(1)
         .filter_map(|s| s.split_once('>').map(|p| p.0))
-        .filter(|item| attr(item, "resource-id") == Some(id));
-    let item = nodes.next().with_context(|| format!("missing {id}"))?;
-    ensure!(
-        nodes.next().is_none()
-            && attr(item, "package") == Some(PACKAGE)
+}
+
+fn matching<'a>(
+    xml: &'a str,
+    id: &str,
+    class: &str,
+    package: &str,
+    text: Option<&str>,
+) -> Result<&'a str> {
+    let mut matched = nodes(xml).filter(|item| {
+        attr(item, "resource-id") == Some(id)
             && attr(item, "class") == Some(class)
+            && text.is_none_or(|expected| attr(item, "text") == Some(expected))
+    });
+    let item = matched.next().with_context(|| format!("missing {id}"))?;
+    ensure!(
+        matched.next().is_none()
+            && attr(item, "package") == Some(package)
             && attr(item, "enabled") == Some("true"),
         "unexpected node {id}"
     );
     Ok(item)
 }
 
-fn clickable(item: &str) -> Result<(usize, usize)> {
+fn node<'a>(xml: &'a str, id: &str, class: &str) -> Result<&'a str> {
+    matching(xml, id, class, PACKAGE, None)
+}
+
+fn clickable(item: &str) -> Result<Point> {
     ensure!(
         attr(item, "clickable") == Some("true"),
         "node is not clickable"
     );
+    Ok(bounds(item)?.center())
+}
+
+struct Rect {
+    start: Point,
+    end: Point,
+}
+
+impl Rect {
+    fn center(&self) -> Point {
+        (
+            (self.start.0 + self.end.0) / 2,
+            (self.start.1 + self.end.1) / 2,
+        )
+    }
+    fn contains(&self, (x, y): Point) -> bool {
+        (self.start.0..self.end.0).contains(&x) && (self.start.1..self.end.1).contains(&y)
+    }
+}
+
+fn bounds(item: &str) -> Result<Rect> {
     let (start, end) = attr(item, "bounds")
         .and_then(|s| s.strip_prefix('[')?.strip_suffix(']')?.split_once("]["))
         .context("invalid node bounds")?;
@@ -1063,7 +1242,10 @@ fn clickable(item: &str) -> Result<(usize, usize)> {
         x1 < x2 && y1 < y2 && x2 <= WIDTH && y2 <= HEIGHT,
         "inaccessible control"
     );
-    Ok(((x1 + x2) / 2, (y1 + y2) / 2))
+    Ok(Rect {
+        start: (x1, y1),
+        end: (x2, y2),
+    })
 }
 
 fn uuid(value: &str) -> bool {
@@ -1077,46 +1259,217 @@ fn uuid(value: &str) -> bool {
         })
 }
 
-fn review(xml: &str) -> Result<((usize, usize), String)> {
-    let title = node(xml, "android:id/alertTitle", "android.widget.TextView")?;
+type Point = (usize, usize);
+
+struct Workspace {
+    root: String,
+    epoch: String,
+}
+
+#[derive(Clone, Copy)]
+enum Source<'a> {
+    Legacy,
+    Backup {
+        workspace: &'a Workspace,
+        sha: &'a str,
+    },
+}
+
+struct Review {
+    button: Point,
+    workspace: Workspace,
+    summary: String,
+}
+
+fn dialog(xml: &str, title: &str, button_id: &str, caption: &str) -> Result<(Point, String)> {
+    let heading = node(xml, "android:id/alertTitle", "android.widget.TextView")?;
     let message = node(xml, "android:id/message", "android.widget.TextView")?;
-    let accept = node(xml, "android:id/button1", "android.widget.Button")?;
+    let accept = node(xml, button_id, "android.widget.Button")?;
     ensure!(
-        attr(title, "text") == Some("核对旧版工作区")
-            && attr(accept, "text") == Some("确认使用副本"),
-        "unexpected upgrade dialog"
+        attr(heading, "text") == Some(title) && attr(accept, "text") == Some(caption),
+        "expected {title} with {caption}"
     );
     let text = attr(message, "text")
-        .context("missing review text")?
+        .context("missing dialog message")?
         .replace("&#10;", "\n");
-    let lines: Vec<_> = text.lines().filter(|s| !s.is_empty()).collect();
+    Ok((clickable(accept)?, text))
+}
+
+fn review(xml: &str, source: Source<'_>) -> Result<Review> {
+    let title = match source {
+        Source::Legacy => "核对旧版工作区",
+        Source::Backup { .. } => "核对导入副本",
+    };
+    let (button, summary) = dialog(xml, title, "android:id/button1", "确认使用副本")?;
+    let lines: Vec<_> = summary.lines().filter(|s| !s.is_empty()).collect();
     let [
-        "本机旧版",
-        workspace,
+        label,
+        root,
         from,
         to,
-        "共 1 项工作。",
-        "没有待核对请求。",
+        count,
+        extra @ ..,
         "请核对以上内容。确认后启用副本，原库保留。",
     ] = lines.as_slice()
     else {
-        bail!("review must show one old item, no pending requests, and a retained original");
+        bail!("review must show no pending requests and a retained original");
     };
-    let workspace = workspace
-        .strip_prefix("工作区 ")
-        .context("missing workspace")?;
-    let from = from
+    let root = root.strip_prefix("工作区 ").context("missing workspace")?;
+    let (from, revision) = from
         .strip_prefix("原世代 ")
-        .and_then(|s| s.strip_suffix(" · 版本 1"))
-        .context("unexpected source generation")?;
+        .and_then(|s| s.split_once(" · 版本 "))
+        .context("missing source generation")?;
     let to = to
         .strip_prefix("新世代 ")
         .context("missing new generation")?;
     ensure!(
-        uuid(workspace) && uuid(from) && uuid(to) && !from.eq_ignore_ascii_case(to),
+        uuid(root) && uuid(from) && uuid(to) && !from.eq_ignore_ascii_case(to),
         "invalid generation change"
     );
-    Ok((clickable(accept)?, text))
+    match source {
+        Source::Legacy => ensure!(
+            *label == "本机旧版"
+                && *count == "共 1 项工作。"
+                && revision == "1"
+                && extra == ["没有待核对请求。"],
+            "expected one original legacy item with no pending requests"
+        ),
+        Source::Backup { workspace, sha } => {
+            ensure!(
+                *label == "正式版备份"
+                    && *count == "共 2 项工作。"
+                    && decimal(revision)
+                    && revision.parse::<u64>()? >= 2
+                    && root == workspace.root
+                    && from == workspace.epoch,
+                "backup must retain the migrated workspace, two items and source generation"
+            );
+            // The first candidate also printed the explicit empty-receipt line.
+            // A historical request is unexpected in this clean synthetic scenario.
+            let history = extra.strip_prefix(&["没有待核对请求。"]).unwrap_or(extra);
+            ensure!(
+                history
+                    == [
+                        "已保留 1 条以往迁移核对记录，仅供追溯，不会重发请求。恢复会更换世代。",
+                        "请与导出时的 SHA-256 核对",
+                        sha
+                    ],
+                "expected one migration record and the exported SHA-256"
+            );
+        }
+    }
+    Ok(Review {
+        button,
+        workspace: Workspace {
+            root: root.to_owned(),
+            epoch: to.to_owned(),
+        },
+        // Never copy arbitrary dialog, URI or historical request text into an artifact.
+        summary: format!(
+            "{title} · {label} · workspace {root} · {from} (revision {revision}) → {to} · {count}"
+        ),
+    })
+}
+
+fn backup_confirmation(xml: &str) -> Result<(Point, String)> {
+    let (point, summary) = dialog(xml, "已回读并核对备份", "android:id/button1", "完成")?;
+    let sha = summary.strip_prefix("共 2 项工作。请另行保存摘要。全新安装时先选择「导入工作区」，核对摘要后再恢复。\n\nSHA-256\n").context("expected a verified two-item backup")?;
+    ensure!(
+        sha.len() == 64 && sha.bytes().all(|n| n.is_ascii_hexdigit()),
+        "invalid backup SHA-256"
+    );
+    Ok((point, sha.to_owned()))
+}
+
+fn backup_menu(tsv: &str) -> Result<Point> {
+    // The enabled backup action is immediately below the Android-only workspace notice.
+    let rows = title_rows(tsv, "Android", 300..390, 150..250);
+    let [top] = rows.as_slice() else {
+        bail!("backup menu anchor missing or ambiguous")
+    };
+    Ok((431, top + 60))
+}
+
+fn document_picker(xml: &str, package: &str, save: bool) -> Result<Point> {
+    ensure!(
+        matches!(
+            package,
+            "com.android.documentsui" | "com.google.android.documentsui"
+        ),
+        "unexpected document picker"
+    );
+    if save {
+        let name = matching(
+            xml,
+            "android:id/title",
+            "android.widget.EditText",
+            package,
+            None,
+        )?;
+        let save = matching(
+            xml,
+            "android:id/button1",
+            "android.widget.Button",
+            package,
+            None,
+        )?;
+        ensure!(
+            attr(name, "text") == Some(ARCHIVE_NAME)
+                && attr(save, "text")
+                    .is_some_and(|s| s.eq_ignore_ascii_case("save") || s == "保存"),
+            "unexpected SAF filename or save button"
+        );
+        ensure!(
+            nodes(xml).any(|item| attr(item, "package") == Some(package)
+                && attr(item, "resource-id").is_some_and(
+                    |s| s.ends_with(":id/breadcrumb_text") || s.ends_with(":id/header_title")
+                )
+                && matches!(
+                    attr(item, "text"),
+                    Some("Downloads" | "Files in Downloads" | "下载" | "下载内容")
+                )),
+            "a local Downloads destination is required"
+        );
+        return clickable(save);
+    }
+    // The file title itself is a TextView. Tap it inside the containing enabled
+    // card, avoiding the adjacent Preview icon and any similarly named documents.
+    let file = matching(
+        xml,
+        "android:id/title",
+        "android.widget.TextView",
+        package,
+        Some(ARCHIVE_NAME),
+    )?;
+    let point = bounds(file)?.center();
+    let mut cards = nodes(xml).filter(|item| {
+        attr(item, "package") == Some(package)
+            && attr(item, "resource-id").is_some_and(|s| s.ends_with(":id/item_root"))
+            && attr(item, "clickable") == Some("true")
+            && attr(item, "enabled") == Some("true")
+            && bounds(item).is_ok_and(|rect| rect.contains(point))
+    });
+    ensure!(
+        cards.next().is_some() && cards.next().is_none(),
+        "backup file is not in a unique enabled document row"
+    );
+    Ok(point)
+}
+
+fn verified_download(report: &str, sha: &str) -> Result<()> {
+    ensure!(
+        sha.len() == 64
+            && sha.bytes().all(|n| n.is_ascii_hexdigit())
+            && report.split_whitespace().eq([sha, ARCHIVE_PATH]),
+        "the local Downloads file must match the app's read-back digest"
+    );
+    Ok(())
+}
+
+fn restore_route(old: &Apk<'_>) -> bool {
+    old.version == "0.2.1"
+        && old.code == 3
+        && legacy(old.version).is_ok_and(|pinned| pinned.sha == old.sha)
 }
 
 #[derive(Clone, Copy)]
@@ -1440,6 +1793,148 @@ mod tests {
     }
 
     #[test]
+    fn only_the_pinned_021_route_can_remove_the_test_app_after_a_verified_download() -> Result<()> {
+        assert!(!restore_route(&legacy("0.1.0")?));
+        assert!(!restore_route(&legacy("0.2.0")?));
+        assert!(restore_route(&legacy("0.2.1")?));
+        assert!(!restore_route(&Apk {
+            version: "0.2.1",
+            code: 3,
+            sha: "other"
+        }));
+        let sha = "e3".repeat(32);
+        let report = format!("{sha}  {ARCHIVE_PATH}");
+        verified_download(&report, &sha)?;
+        for wrong in [
+            "".to_owned(),
+            report.replace("e3", "11"),
+            report.replace("Download", "Private"),
+            format!("{report}\n{report}"),
+            format!("{report}.bak"),
+        ] {
+            assert!(verified_download(&wrong, &sha).is_err());
+        }
+        let menu = "5\t1\t1\t1\t1\t1\t328\t200\t92\t20\t80.0\tAndroid\n";
+        assert_eq!(backup_menu(menu)?, (431, 260));
+        assert!(backup_menu(&menu.repeat(2)).is_err());
+        assert!(backup_menu(&menu.replace("328", "100")).is_err());
+        Ok(())
+    }
+
+    #[test]
+    fn saf_requires_a_unique_exact_file_in_the_system_picker() -> Result<()> {
+        let docs = "com.android.documentsui";
+        let save = format!(
+            r#"<hierarchy>
+<node index="0" resource-id="{docs}:id/breadcrumb_text" package="{docs}" text="Downloads"/>
+<node index="1" resource-id="android:id/title" class="android.widget.EditText" text="{ARCHIVE_NAME}" package="{docs}" enabled="true"/>
+<node index="2" resource-id="android:id/button1" class="android.widget.Button" package="{docs}" enabled="true" clickable="true" text="SAVE" bounds="[535,1174][695,1261]"/>
+</hierarchy>"#
+        );
+        assert_eq!(document_picker(&save, docs, true)?, (615, 1217));
+        for wrong in [
+            save.replace("Downloads", "Cloud"),
+            save.replace("SAVE", "REPLACE"),
+            save.replace(ARCHIVE_NAME, "other.tar"),
+            save.replace("true", "false"),
+        ] {
+            assert!(document_picker(&wrong, docs, true).is_err());
+        }
+        let open = format!(
+            r#"<hierarchy>
+<node index="0" resource-id="{docs}:id/item_root" package="{docs}" clickable="true" enabled="true" bounds="[43,428][353,832]">
+<node index="1" resource-id="android:id/title" class="android.widget.TextView" package="{docs}" enabled="true" clickable="false" text="{ARCHIVE_NAME}" bounds="[134,753][331,787]"/>
+</node></hierarchy>"#
+        );
+        assert_eq!(document_picker(&open, docs, false)?, (232, 770));
+        for wrong in [
+            open.repeat(2),
+            open.replace("353,832", "353,650"),
+            open.replace("true", "false"),
+            open.replace(ARCHIVE_NAME, "mcbtodo-backup (1).tar"),
+        ] {
+            assert!(document_picker(&wrong, docs, false).is_err());
+        }
+        assert!(document_picker(&open.replace(docs, "other"), "other", false).is_err());
+        Ok(())
+    }
+
+    #[test]
+    fn restoration_binds_review_to_the_actual_migration_and_readback() -> Result<()> {
+        let xml = |title: &str, text: &str, button: &str| {
+            format!(
+                r#"<hierarchy>
+<node index="0" resource-id="android:id/alertTitle" class="android.widget.TextView" package="{PACKAGE}" text="{title}" enabled="true"/>
+<node index="1" resource-id="android:id/message" class="android.widget.TextView" package="{PACKAGE}" text="{text}" enabled="true"/>
+<node index="2" resource-id="android:id/button1" class="android.widget.Button" text="{button}" package="{PACKAGE}" enabled="true" clickable="true" bounds="[458,1042][650,1140]"/>
+</hierarchy>"#
+            )
+        };
+        let sha = "ab".repeat(32);
+        let done = xml(
+            "已回读并核对备份",
+            &format!(
+                "共 2 项工作。请另行保存摘要。全新安装时先选择「导入工作区」，核对摘要后再恢复。&#10;&#10;SHA-256&#10;{sha}"
+            ),
+            "完成",
+        );
+        assert_eq!(backup_confirmation(&done)?.1, sha);
+        for wrong in [
+            done.replace("共 2", "共 1"),
+            done.replace("已回读并核对备份", "未能确认备份"),
+            done.replace(&sha, "invalid"),
+        ] {
+            assert!(backup_confirmation(&wrong).is_err());
+        }
+        let old = Workspace {
+            root: "11111111-1111-4111-8111-111111111111".into(),
+            epoch: "22222222-2222-4222-8222-222222222222".into(),
+        };
+        let new = "33333333-3333-4333-8333-333333333333";
+        let restore = xml(
+            "核对导入副本",
+            &format!(
+                "正式版备份&#10;工作区 {}&#10;原世代 {} · 版本 3&#10;新世代 {new}&#10;共 2 项工作。&#10;&#10;没有待核对请求。&#10;已保留 1 条以往迁移核对记录，仅供追溯，不会重发请求。恢复会更换世代。&#10;&#10;请与导出时的 SHA-256 核对&#10;{sha}&#10;&#10;请核对以上内容。确认后启用副本，原库保留。",
+                old.root, old.epoch
+            ),
+            "确认使用副本",
+        );
+        let expected = Source::Backup {
+            workspace: &old,
+            sha: &sha,
+        };
+        let checked = review(&restore, expected)?;
+        let current = restore.replace("没有待核对请求。&#10;", "");
+        review(&current, expected)?;
+        assert!(
+            review(
+                &current.replace(
+                    "请与导出时",
+                    "历史请求原文（只读）&#10;unexpected&#10;请与导出时"
+                ),
+                expected
+            )
+            .is_err()
+        );
+        assert!(!checked.summary.contains(&sha));
+        assert_eq!(checked.workspace.root, old.root);
+        assert_eq!(checked.workspace.epoch, new);
+        assert!(review(&restore, Source::Legacy).is_err());
+        for wrong in [
+            restore.replace(&sha, &"ce".repeat(32)),
+            restore.replace(&old.root, new),
+            restore.replace(&old.epoch, &old.root),
+            restore.replace(new, &old.epoch),
+            restore.replace("共 2", "共 1"),
+            restore.replace("已保留 1", "已保留 0"),
+            restore.replace("正式版备份", "本机旧版"),
+        ] {
+            assert!(review(&wrong, expected).is_err());
+        }
+        Ok(())
+    }
+
+    #[test]
     fn only_the_new_avd_display_profile_is_replaced() {
         let ini = "hw.lcd.width = 1080\nhw.lcd.height=2400\nskin.name=Pixel_6\nskin.path=old\nhw.lcd.density=420\nhw.keyboard=yes\nimage.sysdir.1=system-images/android-35/google_apis/x86_64/\n";
         let updated = display_config(ini);
@@ -1500,7 +1995,7 @@ mod tests {
 <node index="2" resource-id="android:id/button1" text="确认使用副本" class="android.widget.Button" package="{PACKAGE}" enabled="true" clickable="true" bounds="[458,928][650,1026]"/>
 </hierarchy>"#
         );
-        assert_eq!(review(&xml)?.0, (554, 977));
+        assert_eq!(review(&xml, Source::Legacy)?.button, (554, 977));
         for (before, after) in [
             ("共 1", "共 2"),
             ("没有待核对", "存在待核对"),
@@ -1515,9 +2010,9 @@ mod tests {
             (PACKAGE, "other"),
             ("true", "false"),
         ] {
-            assert!(review(&xml.replace(before, after)).is_err());
+            assert!(review(&xml.replace(before, after), Source::Legacy).is_err());
         }
-        assert!(review(&xml.repeat(2)).is_err());
+        assert!(review(&xml.repeat(2), Source::Legacy).is_err());
         Ok(())
     }
 
