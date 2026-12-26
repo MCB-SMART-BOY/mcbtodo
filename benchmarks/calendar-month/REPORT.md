@@ -33,10 +33,11 @@ socket 回归比较整个有序序列，包括 JSON 转义和重复 UUID 的独�
 
 ## 复跑
 
-在候选工作树根目录运行。`generator` 指向事项 15 附件原件，下列默认值适用于两个相邻 Orca 工作树。
+在对应历史候选工作树根目录运行。原测使用 Rust 1.100.0。下列复跑命令统一跟随当前 stable，请同时记录实际编译器版本。`generator` 指向事项 15 附件原件，下列默认值适用于两个相邻 Orca 工作树。
 
 ```bash
 set -euo pipefail
+rustc +stable -Vv
 umask 077
 scratch=$(mktemp -d /var/tmp/mcbtodo-item25.XXXXXXXX)
 mkdir "$scratch/fixture" "$scratch/base"
@@ -46,11 +47,11 @@ printf '%s  %s\n' 7036cd3f90f5bb67a7f5554643e0801902bfe7ae32abb353d6cb52cf190a91
 uv run --no-project "$generator" "$scratch/fixture/vault" "$scratch/fixture/expected"
 git archive a429008d03c11e425aaf3b9b6039a5a93baa5244 | tar -xf - -C "$scratch/base"
 (cd "$scratch/base" && CARGO_TARGET_DIR="$scratch/base-target" \
-  cargo +1.100.0 build --locked --release -p mcbtodo -p mcbtodo-daemon)
+  cargo +stable build --locked --release -p mcbtodo -p mcbtodo-daemon)
 CARGO_TARGET_DIR="$scratch/candidate-target" \
-  cargo +1.100.0 build --locked --release -p mcbtodo -p mcbtodo-daemon
+  cargo +stable build --locked --release -p mcbtodo -p mcbtodo-daemon
 CARGO_TARGET_DIR="$scratch/candidate-target" \
-  cargo +1.100.0 build --locked --release -p mcbtodo-daemon --example calendar_projection
+  cargo +stable build --locked --release -p mcbtodo-daemon --example calendar_projection
 uv run --no-project benchmarks/calendar-month/accept.py \
   "$scratch/fixture" "$scratch/base-target/release" "$scratch/candidate-target/release" \
   "$scratch/candidate-target/release/examples/calendar_projection" "$scratch/screens" \
