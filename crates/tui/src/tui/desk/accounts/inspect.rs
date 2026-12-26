@@ -59,6 +59,7 @@ fn rights(ui: &Ui) -> String {
             Right::Delegate => "委托已有权限",
             Right::Tool => "批准 Agent 工具",
             Right::Manage => "管理工作区",
+            Right::Citations => "查看本范围收录的引用目录（目标另需授权）",
         };
         let status = if ui.offline.is_some() {
             "待核实"

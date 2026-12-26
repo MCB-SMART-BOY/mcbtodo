@@ -375,8 +375,16 @@ const TABS: [&str; 7] = [
     "个人资料",
 ];
 const CAPS: [&str; 4] = ["发送消息", "附加工作", "起草计划", "请求工具"];
-const RIGHTS: [&str; 8] = [
-    "查看", "说明", "起草", "决策", "写入", "委托", "工具", "管理",
+const RIGHTS: [&str; Right::ALL.len()] = [
+    "查看",
+    "说明",
+    "起草",
+    "决策",
+    "写入",
+    "委托",
+    "工具",
+    "管理",
+    "引用目录",
 ];
 fn rights_text(rights: &Rights) -> String {
     Right::ALL
@@ -393,3 +401,25 @@ fn confirm(ui: &mut Ui, edit: Edit, text: String) -> Action {
 }
 mod input;
 pub(super) use input::input;
+
+#[cfg(test)]
+#[test]
+fn citation_grants_are_distinct_from_management_and_notes() {
+    let mut ui = super::tests::board();
+    ui.accounts.mode = Mode::Rights(Subject::User(Id::new_v4()), [Right::Read].into());
+    for (n, expected) in [('9', "查看、引用目录"), ('8', "管理"), ('9', "引用目录")] {
+        input(
+            &mut ui,
+            Event::Key(KeyEvent::new(KeyCode::Char(n), KeyModifiers::NONE)),
+        );
+        let Mode::Rights(_, rights) = &ui.accounts.mode else {
+            panic!()
+        };
+        assert_eq!(rights_text(rights), expected);
+    }
+    input(
+        &mut ui,
+        Event::Key(KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE)),
+    );
+    assert!(ui.error.unwrap().contains("查看"));
+}

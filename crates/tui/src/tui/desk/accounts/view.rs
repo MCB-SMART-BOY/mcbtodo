@@ -320,8 +320,9 @@ pub(in crate::tui::desk) fn draw(f: &mut Frame<'_>, area: Rect, ui: &Ui, theme: 
                     r
                 ));
             }
+            text.push_str("引用目录仅限归属范围收录的引用。读取目标需另行授权。");
             p.scroll.draw(f, body, " 选择权限 ", &text, theme);
-            "1–8 切换权限   ↑↓ 滚动   Enter 核对   Esc 取消"
+            "1–9 切换权限   ↑↓ 滚动   Enter 核对   Esc 取消"
         }
         Mode::Confirm(_, text) => {
             p.scroll.draw(f, body, " 核对后再提交 ", text, theme);

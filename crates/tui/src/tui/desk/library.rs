@@ -162,6 +162,7 @@ impl Snapshot {
                     .find(|r| r.id == id)
                     .context("文档不可见")?;
                 Ok(ResourceEdit::Revise {
+                    expected_revision: Some(doc.revision),
                     home: self.scope,
                     id,
                     media: doc.media.clone(),

@@ -60,6 +60,7 @@ impl Purpose {
                 (
                     Target::Object(id),
                     ResourceEdit::Revise {
+                        expected_revision: None,
                         home,
                         id,
                         media: "text/markdown".into(),

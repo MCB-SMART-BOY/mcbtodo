@@ -24,6 +24,7 @@ fn attempt(ui: &mut Ui, status: RunStatus, actor: Performer) -> Id {
         feedback: String::new(),
         reviewed_by: None,
         reviewed_with: None,
+        agent_delivery: None,
         review_assigned_by: None,
     });
     id
@@ -808,4 +809,38 @@ fn scope_query_matches_authorized_names_and_exact_pasted_pairs() {
     assert!(ui.items.is_empty());
     Arc::make_mut(&mut ui.desk.view).cursor.seq += 1;
     assert!(ui.tasks.scope.label(&ui.desk, member).is_none());
+}
+
+#[test]
+fn foreground_receipt_requires_fresh_manual_text_to_share() {
+    let mut ui = board();
+    let run = attempt(
+        &mut ui,
+        RunStatus::PendingReview,
+        Performer::Agent("本机演练".into()),
+    );
+    let attempt = &mut Arc::make_mut(&mut ui.desk.view).rows[0].item.execution.runs[0];
+    attempt.agent_delivery = Some(mcbtodo_client::AgentDelivery::ReceiptOnly);
+    attempt.result = "仅登记收件".into();
+    press(&mut ui, Char('T'));
+    press(&mut ui, Char('R'));
+    assert!(screen(&ui, 119, 26).contains("共享已核对的 Agent 成果"));
+    assert_eq!(press(&mut ui, Enter), Action::Draw);
+    assert!(ui.error.as_ref().unwrap().contains("核对后的成果"));
+    ui.handle(Event::Paste("公开摘要".into()));
+    press(&mut ui, Tab);
+    assert!(ui.error.as_ref().unwrap().contains("清空输入"));
+    press(&mut ui, Enter);
+    assert_eq!(press(&mut ui, Char('y')), Action::Draw);
+    let text = screen(&ui, 119, 26);
+    assert!(
+        text.contains("公开摘要") && text.contains("私密对话"),
+        "{text}"
+    );
+    let Action::Send(Submission::Tasks(request)) = press(&mut ui, Char('y')) else {
+        panic!("{:?}", ui.error);
+    };
+    assert!(
+        matches!(request.op, Operation::Update(RunUpdate::Deliver{run: id, result, ..}) if id == run && result == "公开摘要")
+    );
 }

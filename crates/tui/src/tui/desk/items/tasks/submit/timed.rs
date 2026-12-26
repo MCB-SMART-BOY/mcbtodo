@@ -49,12 +49,10 @@ pub(super) fn finish(desk: &mut Desk, item: Id, run: Id) -> Result<()> {
         "已收到回复，请核对写入回执与执行中的工作，勿重复发送"
     );
     let user = desk.user_id();
-    let update = RunUpdate::Finish {
+    let update = RunUpdate::Receive {
         item,
         run,
         at: Utc::now(),
-        success: true,
-        result: "已收到 Agent 回复，原文仅在发起人的会话中。请联系发起人核对成果。".into(),
     };
     let result = finish_updates(desk, vec![update]);
     if desk.write_needs_refresh() {
@@ -63,9 +61,12 @@ pub(super) fn finish(desk: &mut Desk, item: Id, run: Id) -> Result<()> {
     result.context("已收到回复，执行结束未确认，请核对回执，勿重复发送")?;
     ensure!(
         desk.write_status() == WriteStatus::Ready
-            && work(desk, item).is_ok_and(|r| r.item.execution.runs.iter().any(|v| v.id == run
-                && v.started_by == user
-                && v.status == RunStatus::PendingReview)),
+            && work(desk, item).is_ok_and(|r| r
+                .item
+                .execution
+                .runs
+                .iter()
+                .any(|v| v.id == run && v.started_by == user && v.can_deliver(user))),
         "已收到回复，尚未读回待复核状态，请核对原执行与回执，勿重复发送"
     );
     Ok(())
@@ -116,6 +117,22 @@ pub(in crate::tui::desk::items::tasks) fn exercise_conflict(
             ensure!(error.to_string().contains("执行已送审"), "{error:#}");
             assert_eq!(record.status, RunStatus::PendingReview);
             assert_eq!(desk.view.cursor.seq, other.view.cursor.seq + 1);
+            assert!(record.can_deliver(desk.user_id()));
+            let stopped_at = record.ended;
+            let Operation::Update(share) =
+                Decision::Deliver.operation(desk, item, "已核对的公开摘要")?
+            else {
+                unreachable!()
+            };
+            desk.update_runs(vec![share])?;
+            let delivered = work(desk, item)?.item.execution.runs.last().unwrap();
+            assert_eq!(delivered.result, "已核对的公开摘要");
+            assert_eq!(delivered.ended, stopped_at);
+            assert_eq!(
+                delivered.agent_delivery,
+                Some(mcbtodo_client::AgentDelivery::Shared)
+            );
+            assert!(Decision::Deliver.operation(desk, item, "重复发布").is_err());
         }
     }
     Ok(())

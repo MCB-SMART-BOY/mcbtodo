@@ -9,6 +9,7 @@ pub(super) enum Decision {
     Success,
     Failure,
     Stop,
+    Deliver,
     Approve,
     Return,
     #[cfg(target_os = "linux")]
@@ -22,6 +23,7 @@ impl Decision {
             Self::Success => "登记结果并送审",
             Self::Failure => "登记失败",
             Self::Stop => "登记中止",
+            Self::Deliver => "共享已核对的 Agent 成果",
             Self::Approve => "复核通过",
             Self::Return => "退回修改",
             #[cfg(target_os = "linux")]
@@ -46,8 +48,23 @@ impl Decision {
                 let i = list.iter().position(|v| *v == self).unwrap();
                 list[(i + if reverse { 2 } else { 1 }) % 3]
             }
-            Self::Approve => Self::Return,
-            Self::Return => Self::Approve,
+            Self::Deliver | Self::Approve | Self::Return => {
+                let Ok(row) = work(desk, item) else {
+                    return self;
+                };
+                let execution = &row.item.execution;
+                let can_share = execution
+                    .runs
+                    .last()
+                    .is_some_and(|r| r.can_deliver(desk.user_id()));
+                if !queue::mine(desk, row) {
+                    return self;
+                }
+                let options = [Self::Approve, Self::Return, Self::Deliver];
+                let n = 2 + usize::from(can_share);
+                let i = options.iter().position(|v| *v == self).unwrap();
+                options[(i + if reverse { n - 1 } else { 1 }) % n]
+            }
             _ => self,
         }
     }
@@ -66,7 +83,24 @@ impl Decision {
                     .clone()
                     .context("未指派执行者")?,
             },
+            Self::Deliver => {
+                let run = execution.runs.last().context("缺少执行记录")?;
+                ensure!(
+                    run.can_deliver(desk.user_id()),
+                    "仅发起人可在复核前共享成果"
+                );
+                ensure!(
+                    !text.is_empty() && text.len() <= 8192,
+                    "请填写核对后的成果，最多 8192 字节"
+                );
+                RunUpdate::Deliver {
+                    item,
+                    run: run.id,
+                    result: text.into(),
+                }
+            }
             Self::Approve | Self::Return => {
+                ensure!(queue::mine(desk, work(desk, item)?), "请由当前复核账号处理");
                 ensure!(
                     text.len() <= 4096 && (self == Self::Approve || !text.is_empty()),
                     "退回须填写原因，复核意见最多 4096 字节"
@@ -307,7 +341,7 @@ fn target(out: &mut Vec<String>, desk: &Desk, id: Id) {
             escaped(&row.item.title)
         ));
         out.push(format!("工作  {id}"));
-        if let Some(slot) = row.item.block {
+        for slot in row.item.blocks() {
             out.push(format!(
                 "排期  {} – {}",
                 slot.start.with_timezone(&desk.zone).format("%F %R %:z"),
@@ -412,6 +446,7 @@ impl Form {
             Edit::Launch(launch) if matches!(launch.delivery, Delivery::Timed { .. }) => {
                 Some("前台问题")
             }
+            Edit::Record(_, Decision::Deliver) => Some("共享成果"),
             Edit::Record(_, Decision::Approve) => Some("复核意见（可选）"),
             Edit::Record(_, Decision::Return) => Some("退回原因"),
             Edit::Record(_, _) => Some("结果或原因"),
@@ -467,6 +502,12 @@ impl Form {
                             "Tab 切换至「{}」",
                             decision.next(false, desk, *id).name()
                         ));
+                    }
+                    if *decision == Decision::Deliver {
+                        out.push(
+                            "只有下方手动填写的成果会公开给可查看此工作的成员。请勿粘贴私密对话。"
+                                .into(),
+                        );
                     }
                     target(&mut out, desk, *id);
                     if let Ok(row) = work(desk, *id) {
@@ -654,6 +695,17 @@ impl Form {
                 match &mut self.edit {
                     Edit::Record(id, choice) => {
                         let next = choice.next(reverse, desk, *id);
+                        if next != *choice
+                            && matches!(
+                                (*choice, next),
+                                (Decision::Deliver, _) | (_, Decision::Deliver)
+                            )
+                        {
+                            ensure!(
+                                self.text.is_empty(),
+                                "切换共享与复核前，请按 Ctrl+U 清空输入"
+                            );
+                        }
                         *choice = next;
                     }
                     Edit::Launch(launch) => {

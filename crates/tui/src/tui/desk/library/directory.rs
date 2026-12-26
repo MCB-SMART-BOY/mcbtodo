@@ -50,6 +50,9 @@ pub(super) fn label(env: &Environment, id: Id) -> String {
         return escaped(note);
     }
     if let Some(edge) = env.relations.iter().find(|r| r.id == id) {
+        if edge.kind == RelationKind::Cites {
+            return format!("{} → 跨库引用 {}", code(edge.source), code(edge.id));
+        }
         return format!("{} → {}", code(edge.source), code(edge.target));
     }
     id.to_string()[..8].into()
@@ -77,6 +80,7 @@ pub(super) fn kind(env: &Environment, id: Id) -> &'static str {
     {
         Some(RelationKind::Requires) => "依赖",
         Some(RelationKind::Describes) => "说明",
+        Some(RelationKind::Cites) => "跨库引用",
         None => "对象",
     }
 }
@@ -98,6 +102,14 @@ pub(super) fn related(env: &Environment, id: Id) -> Vec<String> {
         .map(|edge| format!("收录于  {}", label(env, edge.scope)))
         .collect();
     for edge in &env.relations {
+        // The external target has its own UUID namespace. Never look it up
+        // as a local document, even when an ID happens to match.
+        if edge.kind == RelationKind::Cites {
+            if edge.source == id {
+                lines.push(format!("跨库引用  {} · 目标另需授权", code(edge.id)));
+            }
+            continue;
+        }
         let (name, other) = match (edge.kind, edge.source == id, edge.target == id) {
             (RelationKind::Requires, true, _) => ("前置", edge.target),
             (RelationKind::Requires, _, true) => ("后续", edge.source),
@@ -125,11 +137,26 @@ pub(super) fn details(env: &Environment, id: Id) -> String {
         }
         Some(w.home)
     } else if let Some(edge) = env.relations.iter().find(|edge| edge.id == id) {
-        lines.push(format!(
-            "{} → {}",
-            label(env, edge.source),
-            label(env, edge.target)
-        ));
+        if edge.kind == RelationKind::Cites {
+            lines.push(format!("本地来源  {}", label(env, edge.source)));
+            if let Some(binding) = &edge.binding {
+                lines.push(format!(
+                    "目标库  {} · 世代 {}",
+                    binding.vault, binding.epoch
+                ));
+                lines.push(format!("目标  {} · 读取另需授权", edge.target));
+                lines.push(binding.pin.as_ref().map_or_else(
+                    || "跟随该世代的目标".into(),
+                    |value| format!("固定版本  {}", escaped(value)),
+                ));
+            }
+        } else {
+            lines.push(format!(
+                "{} → {}",
+                label(env, edge.source),
+                label(env, edge.target)
+            ));
+        }
         Some(edge.home)
     } else {
         env.scopes.iter().find(|s| s.id == id).and_then(|s| s.home)

@@ -108,8 +108,9 @@ pub(in crate::tui::desk) fn input(ui: &mut Ui, event: Event) -> Action {
             return Action::Draw;
         }
         Mode::Rights(subject, set) => {
-            if let Char(n @ '1'..='8') = code {
-                let r = super::Right::ALL[n as usize - '1' as usize];
+            if let Char(n @ '1'..='9') = code
+                && let Some(&r) = super::Right::ALL.get(n as usize - '1' as usize)
+            {
                 if !set.remove(&r) {
                     if r == super::Right::Manage {
                         set.clear();

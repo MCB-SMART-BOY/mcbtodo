@@ -423,6 +423,7 @@ pub(in crate::tui::desk) fn record(ui: &mut Ui) -> Action {
     let user = Some(ui.desk.user_id());
     let id = row.item.id;
     let choice = match execution.runs.last() {
+        Some(run) if run.can_deliver(ui.desk.user_id()) => Decision::Deliver,
         Some(run) if run.status == RunStatus::PendingReview => {
             if responsible(
                 execution.assignment.reviewer.as_ref(),

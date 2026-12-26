@@ -166,6 +166,14 @@ impl Request {
                     }
                     Update(update) => {
                         let row = work(desk, update.item())?;
+                        if let RunUpdate::Deliver { run, .. } = update {
+                            ensure!(
+                                row.item.execution.runs.last().is_some_and(
+                                    |last| last.id == *run && last.can_deliver(desk.user_id())
+                                ),
+                                "收件状态已变化，请重新核对"
+                            );
+                        }
                         if let RunUpdate::Stop { item, run, .. }
                         | RunUpdate::Finish { item, run, .. } = update
                         {
@@ -403,7 +411,9 @@ fn finish_updates(desk: &mut Desk, updates: Vec<RunUpdate>) -> Result<()> {
             && desk.can_write_work()
             && desk.write_status() == WriteStatus::Ready
             && updates.iter().all(|update| {
-                let RunUpdate::Finish { item, run, .. } = update else {
+                let (RunUpdate::Finish { item, run, .. } | RunUpdate::Receive { item, run, .. }) =
+                    update
+                else {
                     return false;
                 };
                 running(desk, *item, *run).is_ok_and(|r| r.started_by == before.user)
@@ -463,7 +473,7 @@ fn foreground(
         started.id == run
             && started.assigned_by == user
             && started.assignment == before.item.execution.assignment
-            && started.planned == before.item.block
+            && started.planned == before.item.planned_at(started.started)
             && before.item.rev.checked_add(1) == Some(now.item.rev),
         "工作已变化，未发送。请核对开始记录"
     );

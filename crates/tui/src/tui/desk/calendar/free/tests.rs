@@ -325,6 +325,7 @@ fn owner_inventory_counts_another_projects_time_without_adding_rows_to_the_board
         home: desk.scope,
         rev: 1,
         kind: RelationKind::Requires,
+        binding: None,
         source: row.item.id,
         target: other.id,
     });

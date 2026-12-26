@@ -91,6 +91,7 @@ fn journal_binds_multiline_edits_to_a_scope_period_and_original_cursor() {
     assert_eq!(
         write.edit,
         Some(ResourceEdit::Revise {
+            expected_revision: None,
             home: ui.desk.scope,
             id: entry.id,
             media: "text/markdown".into(),
@@ -1158,4 +1159,61 @@ fn document_reference_map_excludes_unresolved_self_code_and_unauthorized_documen
         revised.contains("引用 0/0") && !revised.contains("→ 引用"),
         "{revised}"
     );
+}
+
+#[test]
+fn citations_do_not_resolve_external_ids_in_the_current_inventory() {
+    use mcbtodo_domain::workspace::{Binding, Relation, RelationKind, TargetKind};
+    let mut ui = journal();
+    let snapshot = ui.library.snapshot.as_mut().unwrap();
+    let env = &mut snapshot.inventory;
+    let source = snapshot.scope;
+    let id = Id::new_v4();
+    let target = Id::new_v4();
+    let vault = Id::new_v4();
+    env.labels.insert(target, "本地同号文档".into());
+    env.relations.push(Relation {
+        id,
+        home: source,
+        rev: 1,
+        kind: RelationKind::Cites,
+        source,
+        target,
+        binding: Some(Binding {
+            vault,
+            epoch: Id::new_v4(),
+            kind: TargetKind::Resource,
+            pin: None,
+        }),
+    });
+    let text = directory::details(env, id);
+    assert!(text.contains("跨库引用") && text.contains(&vault.to_string()));
+    assert!(!text.contains("本地同号文档"));
+    assert!(directory::related(env, target).is_empty());
+    assert!(directory::related(env, source)[0].contains("另需授权"));
+}
+
+#[test]
+fn existing_document_edits_carry_the_exact_revision_seen() {
+    let mut ui = journal();
+    let s = ui.library.snapshot.as_mut().unwrap();
+    let id = Id::new_v4();
+    let revision = Id::new_v4();
+    s.target = Target::Object(id);
+    s.inventory.resources.push(Resource {
+        id,
+        home: s.scope,
+        rev: 1,
+        revision,
+        media: "text/plain".into(),
+        hash: String::new(),
+        len: 0,
+    });
+    let ResourceEdit::Revise {
+        expected_revision, ..
+    } = s.revision("已核对".into()).unwrap()
+    else {
+        panic!()
+    };
+    assert_eq!(expected_revision, Some(revision));
 }

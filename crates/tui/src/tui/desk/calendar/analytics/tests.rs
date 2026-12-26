@@ -67,6 +67,7 @@ fn reassignment_preserves_each_recorded_performer_and_clips_their_runs() {
         feedback: String::new(),
         reviewed_by: None,
         reviewed_with: None,
+        agent_delivery: None,
         review_assigned_by: None,
     };
     row.item.execution.runs.push(run.clone());

@@ -233,6 +233,9 @@ pub(super) fn detail(
     if let Some(end) = run.ended {
         section(&format!("结束  {}", time(end)), theme.secondary());
     }
+    if run.can_deliver(ui.desk.user_id()) && number + 1 == runs.len() && ui.desk.can_write_work() {
+        section("R 共享已核对的成果 · 会话原文仍保留在本机", theme.accent());
+    }
     for (label, content) in [("执行结果", &run.result), ("复核意见", &run.feedback)] {
         if content.is_empty() {
             continue;

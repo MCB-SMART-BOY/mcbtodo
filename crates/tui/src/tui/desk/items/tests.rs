@@ -191,6 +191,7 @@ fn task_center_can_page_through_each_escaped_result_without_switching_assignees(
         feedback: "请补充依据".into(),
         reviewed_by: Some(author),
         reviewed_with: None,
+        agent_delivery: None,
         review_assigned_by: None,
     };
     let row = &mut Arc::make_mut(&mut ui.desk.view).rows[0];
