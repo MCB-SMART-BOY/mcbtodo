@@ -50,6 +50,9 @@ jobs:
       - name: Verify contracts, feature isolation and daily clients
         run: cargo xtask ci
 
+      - name: Verify standalone SDK and mobile Rust workspaces on the host
+        run: cargo xtask check-clients
+
       - name: Check extracted packages against crates.io dependencies
         run: cargo xtask crate-check
 

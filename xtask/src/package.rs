@@ -406,6 +406,7 @@ fn source_tar(root: &Path, commit: &str, out: &Path) -> Result<()> {
                 commit,
                 "Cargo.toml",
                 "Cargo.lock",
+                "rust-toolchain.toml",
                 "LICENSE",
                 "README.md",
                 "docs/third-party-notices.md",
@@ -448,6 +449,7 @@ pub(crate) fn source_archive(root: &Path, out: &Path) -> Result<()> {
     let entries = std::str::from_utf8(&listed.stdout)?;
     for path in [
         "Cargo.lock",
+        "rust-toolchain.toml",
         "apps/mcbtodo/src/main.rs",
         "crates/client/src/lib.rs",
         "crates/platform/assets/mcbtodo-daemon.service",

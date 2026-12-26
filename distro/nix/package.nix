@@ -14,12 +14,22 @@
 }:
 let
   required = (builtins.fromTOML (builtins.readFile (src + "/Cargo.toml"))).workspace.package.rust-version;
-  toolchain = "rustPackages_" + builtins.replaceStrings [ "." ] [ "_" ] required;
+  # Follow the newest stable compiler in this nixpkgs snapshot. Some
+  # snapshots ship it as a versioned set before updating rustPlatform.
+  stableSets = builtins.filter
+    (name: builtins.match "rustPackages_[0-9]+_[0-9]+" name != null)
+    (builtins.attrNames pkgs);
+  stable = builtins.foldl' (best: name:
+    let
+      available = builtins.replaceStrings [ "_" ] [ "." ] (lib.removePrefix "rustPackages_" name);
+    in
+    if lib.versionAtLeast best.rust.rustc.version available then best else pkgs.${name}.rustPlatform
+  ) rustPlatform stableSets;
   platform =
-    if lib.versionAtLeast rustPlatform.rust.rustc.version required then
-      rustPlatform
+    if lib.versionAtLeast stable.rust.rustc.version required then
+      stable
     else
-      pkgs.${toolchain}.rustPlatform or (throw "Update nixpkgs to provide Rust ${required} or newer");
+      throw "Update nixpkgs to a stable Rust toolchain supporting Rust ${required} or newer";
   source = lib.cleanSourceWith {
     inherit src;
     filter =
@@ -37,6 +47,7 @@ let
       || builtins.elem relativePath [
         "Cargo.toml"
         "Cargo.lock"
+        "rust-toolchain.toml"
         "LICENSE"
         "README.md"
         "docs"

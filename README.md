@@ -38,6 +38,8 @@ Linux 服务默认只开放本机套接字。同机其他账号和跨设备成�
 
 ## 从开发树构建
 
+使用最新 Rust stable 和仓库的 `Cargo.lock`。根 [Cargo 工作区](Cargo.toml)通过 `cargo xtask quick` 和 `cargo xtask verify` 运行检查，见[工程手册](docs/engineering.md)。
+
 Rust 工具可以只依赖 [mcbtodo-client 默认 SDK](docs/client-sdk.md)。CLI、Shell、TUI、MCP、Agent 和 GUI 的可选入口见[各端操作对照表](docs/sdk-consumers.md)。[独立示例](examples/sdk-daily/src/main.rs)使用自己的 Cargo 工作区和锁文件。自建客户端须使用匹配的 SDK，握手同时校验工作区协议版本与契约。
 
 Linux 终端、后台服务和 Workflow Worker 共用一个可执行文件。[桌面仓库](https://github.com/MCB-SMART-BOY/mcbtodo-desktop) 独立开发、构建、测试和发行，从 [crates.io](https://crates.io/crates/mcbtodo-client) 获取精确版本的 SDK。克隆该仓库后在其根目录执行 `cargo build --locked`，无需检出核心源码。运行时桌面通过 SDK 连接服务，分开安装时用绝对路径 `MCB_RUNTIME_DIR` 指定核心程序所在目录。在 Linux 上从源码启动核心时，请先确认已有工作区。

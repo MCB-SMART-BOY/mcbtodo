@@ -10,7 +10,7 @@
 
 ## 在本地运行
 
-使用最新 stable Rust、Cargo 与 C 编译工具链。工程工具、测试替身和基准使用 Rust，通过 `cargo xtask` 统一调用。构建使用 crates.io 发布的 [Meros](https://github.com/MCB-SMART-BOY/meros)，按 [Cargo.toml](Cargo.toml) 与 [Cargo.lock](Cargo.lock) 核对 facade、DAG 和特性。从仓库根目录运行单根 SQLite 工作区的进程测试。
+使用最新 stable Rust、Cargo 与 C 编译工具链。[工具链配置](rust-toolchain.toml)跟随 stable 通道。已用 rustup 的开发者可运行 `rustup update stable` 更新工具链。公开包清单的 `rust-version = "1.100"` 是兼容下限，日常构建和 CI 都使用 stable。工程工具、测试替身和基准使用 Rust，通过 `cargo xtask` 统一调用。构建使用 crates.io 发布的 [Meros](https://github.com/MCB-SMART-BOY/meros)，按 [Cargo.toml](Cargo.toml) 与 [Cargo.lock](Cargo.lock) 核对 facade、DAG 和特性。从仓库根目录运行单根 SQLite 工作区的进程测试。
 
 ```sh
 cargo test --locked -p mcbtodo --test workspace_root

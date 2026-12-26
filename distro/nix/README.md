@@ -1,6 +1,6 @@
 # 使用 Nix 安装 mcbtodo 核心
 
-[共享配方](package.nix)面向 `x86_64-linux` 和 `aarch64-linux`，在目标架构原生构建。包内有一份 `$out/bin/mcbtodo`、systemd 用户单元、许可和沙箱依赖清单。服务启动命令为 `$out/bin/mcbtodo serve`。配方从工作区读取版本、Rust 要求和 Cargo 锁文件，使用同一份 nixpkgs 的稳定 Rust 工具链、pkg-config 和 SQLite。缺少所需 Rust 版本时请更新 nixpkgs。
+[共享配方](package.nix)面向 `x86_64-linux` 和 `aarch64-linux`，在目标架构原生构建。包内有一份 `$out/bin/mcbtodo`、systemd 用户单元、许可和沙箱依赖清单。服务启动命令为 `$out/bin/mcbtodo serve`。配方从工作区读取版本、Rust 要求和 Cargo 锁文件，使用同一份 nixpkgs 提供的最新稳定 Rust 工具链、pkg-config 和 SQLite。缺少所需 Rust 版本时请更新 nixpkgs。
 
 [NUR](nur/default.nix) 与 [nixpkgs](nixpkgs/default.nix) 是本地入口。使用与配方同一次检出的源码，切换前退出旧服务并保留用户自定义单元。安装后核对 `systemctl --user show mcbtodo-daemon.service -p FragmentPath -p ExecStart`，确认生效配置使用本次输出。
 
@@ -79,7 +79,7 @@ cargo xtask smoke --bin-dir "$PWD/result/bin" --sandbox workspace
 
 `--sandbox` 实测 Bash 的文件可见范围、Nushell 执行已授权的固定工作流和独立插件请求，并核对失败记录和工作区回执。要验证 Codex 中继，还需单独运行离线探针。NixOS 上把 Bubblewrap 加入系统包，确保测试驱动能从 `/run/current-system/sw/bin` 找到它。生产 Worker 一直使用配方固定的 Bubblewrap。
 
-下例的 `CODEX` 指向受保护的自包含 Codex，测试使用回放应答。没有通用 `/lib` 的系统需要静态链接测试驱动，以便在隔离环境运行本地模拟服务。例如 nixpkgs `23bf328` 可用 `nix-shell -p rustPackages_1_100.rustc rustPackages_1_100.cargo gcc glibc.static` 准备工具和静态库。
+下例的 `CODEX` 指向受保护的自包含 Codex，测试使用回放应答。没有通用 `/lib` 的系统需要静态链接测试驱动，以便在隔离环境运行本地模拟服务。用近期 nixpkgs 的 `nix-shell -p rustc cargo gcc glibc.static` 准备稳定工具链和静态库。
 
 ```sh
 host=$(rustc -vV | sed -n 's/^host: //p')

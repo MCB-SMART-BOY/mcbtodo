@@ -12,6 +12,8 @@ mod bench;
 #[cfg(target_os = "linux")]
 mod client_dist;
 #[cfg(target_os = "linux")]
+mod clients;
+#[cfg(target_os = "linux")]
 mod cluster;
 #[cfg(target_os = "linux")]
 mod codex_probe;
@@ -65,7 +67,14 @@ enum Task {
     Quick,
     /// Provision sandbox dependencies on disposable GitHub-hosted runners only.
     #[cfg(target_os = "linux")]
-    SetupRunner,
+    SetupRunner {
+        /// Only prepare Bubblewrap for isolated Android fixture checks.
+        #[arg(long)]
+        bubblewrap_only: bool,
+    },
+    /// Verify the SDK sample and both Android workspaces on a Linux host.
+    #[cfg(target_os = "linux")]
+    CheckClients,
     /// Verify core and SDK contracts locally.
     Verify,
     /// Native CI with separate minimal build, daily and MCP journeys on Linux.
@@ -327,7 +336,9 @@ fn main() -> Result<()> {
         #[cfg(target_os = "linux")]
         Task::ShellFixture { provider } => journeys::shell::fixture(&provider),
         #[cfg(target_os = "linux")]
-        Task::SetupRunner => runner::setup(),
+        Task::SetupRunner { bubblewrap_only } => runner::setup(bubblewrap_only),
+        #[cfg(target_os = "linux")]
+        Task::CheckClients => clients::check(root),
         Task::Quick => engineering::verify(root, Profile::Quick),
         Task::Verify => engineering::verify(root, Profile::Verify),
         Task::Ci => engineering::verify(root, Profile::Ci),

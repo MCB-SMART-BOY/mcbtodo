@@ -1,6 +1,6 @@
 # 如何验证一次修改
 
-用最新 stable Rust 和仓库的 Cargo.lock。两个仓库共用命令习惯，各自维护实现。Meros 检查关系身份、推导和通用执行，mcbtodo 检查工作意图、持久化、外部编辑与各客户端看到的事实。这里的版本指当前检出，历史结论及原始材料可从[场景索引](../evidence/README.md)追溯。
+根目录的 [rust-toolchain.toml](../rust-toolchain.toml) 选择 stable 通道和格式、静态检查组件。Cargo 清单的 `rust-version` 声明公开包的兼容下限。保留每个工作区各自的 `Cargo.lock`。两个仓库共用命令习惯，各自维护实现。Meros 检查关系身份、推导和通用执行，mcbtodo 检查工作意图、持久化、外部编辑与各客户端看到的事实。这里的版本指当前检出，历史结论及原始材料可从[场景索引](../evidence/README.md)追溯。
 
 ## 契约切换与只读评审
 
@@ -20,6 +20,7 @@ cargo xtask bench --list
 | 问题 | 命令 | 成功条件 |
 | --- | --- | --- |
 | 修改是否破坏边界 | `cargo xtask quick` | 格式、[依赖边界](../xtask/tests/dependency_boundary.rs)、工程驱动、助手路由、编辑、映射与小图回归通过 |
+| 独立客户端如何检查 | Linux 上运行 `cargo xtask check-clients` | 独立 SDK 示例、Android 原生桥接及 GPUI 宿主各按自己的清单和锁文件检查。真服务联调用 `cargo xtask smoke sdk`，Android 设备验收另行执行 |
 | 是否可以评审 | `cargo xtask verify` | 工作区全目标 Clippy、测试及固定 Markdown 输入通过。Linux 另跑单根跨日和重启演练 |
 | 不同构建会不会相互覆盖 | `cargo xtask ci` | Linux 要求隔离执行能力。在独立目标目录编译精简核心并测试关闭默认特性的服务库。再次核对默认核心摘要，直接运行原程序的 daily 与 MCP |
 | 开发树的核心归档能否使用 | `cargo xtask release-check --sandbox` | 在本机 Linux 核对程序、服务定义、许可和摘要，运行解包程序走完换机、工作流、失败恢复及沙箱演练 |

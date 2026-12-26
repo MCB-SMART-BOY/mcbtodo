@@ -2,10 +2,13 @@
 resolver = "3"
 members = ["apps/mcbtodo", "apps/mcbtodo-daemon", "apps/mcbtodo-worker", "crates/agent-codex", "crates/application", "crates/client", "crates/local", "crates/domain", "crates/execution", "crates/meros-adapter", "crates/platform", "crates/plugin", "crates/ports", "crates/protocol", "crates/storage-sqlite", "crates/tui", "crates/vault", "crates/workflow", "xtask"]
 default-members = ["apps/mcbtodo"]
+# Platform hosts and the SDK consumer resolve their own features and locks.
+exclude = ["apps/android/native", "apps/android-owner", "examples/sdk-daily"]
 
 [workspace.package]
 version = "0.11.0"
 edition = "2024"
+# Minimum supported release for published crates. The toolchain follows stable.
 rust-version = "1.100"
 publish = true
 license = "Apache-2.0"

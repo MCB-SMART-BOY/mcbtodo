@@ -30,7 +30,7 @@ fn probe() -> Result<bool> {
         .success())
 }
 
-pub(crate) fn setup() -> Result<()> {
+pub(crate) fn setup(bubblewrap_only: bool) -> Result<()> {
     ensure!(
         env::var("RUNNER_ENVIRONMENT").as_deref() == Ok("github-hosted")
             && env::var("GITHUB_ACTIONS").as_deref() == Ok("true"),
@@ -61,6 +61,9 @@ pub(crate) fn setup() -> Result<()> {
             .args(["apparmor_parser", "--add"])
             .arg(policy))?;
         ensure!(probe()?, "Bubblewrap probe still failed");
+    }
+    if bubblewrap_only {
+        return Ok(());
     }
     let version = "0.107.0";
     let url = format!(
