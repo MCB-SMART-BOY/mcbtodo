@@ -168,6 +168,34 @@ fn check_identity(apk: &Apk<'_>, badging: &str, certs: &str) -> Result<()> {
     Ok(())
 }
 
+// Keep the physical framebuffer and logical display aligned. A window-manager override
+// alone may letterbox the content on the Pixel 6 profile's taller native screen.
+fn display_config(ini: &str) -> String {
+    let size = format!("{WIDTH}x{HEIGHT}");
+    let display = [
+        ("hw.lcd.width", WIDTH.to_string()),
+        ("hw.lcd.height", HEIGHT.to_string()),
+        ("hw.lcd.density", "290".into()),
+        ("skin.name", size.clone()),
+        ("skin.path", size),
+        ("skin.dynamic", "yes".into()),
+    ];
+    let mut result = String::new();
+    for line in ini.lines() {
+        if !line
+            .split_once('=')
+            .is_some_and(|(key, _)| display.iter().any(|(k, _)| *k == key.trim()))
+        {
+            result.push_str(line);
+            result.push('\n');
+        }
+    }
+    for (key, value) in display {
+        result.push_str(&format!("{key}={value}\n"));
+    }
+    result
+}
+
 struct Job {
     stage: PathBuf,
     sdk: PathBuf,
@@ -328,10 +356,13 @@ impl Job {
                 .arg(&avd)
                 .stdin(fs::File::open(answer)?),
         )?;
+        let config = avd.join("config.ini");
+        let meta = config.symlink_metadata()?;
         ensure!(
-            avd.canonicalize()? == avd && avd.join("config.ini").is_file(),
+            avd.canonicalize()? == avd && meta.is_file() && meta.nlink() == 1,
             "invalid new AVD"
         );
+        fs::write(&config, display_config(&fs::read_to_string(&config)?))?;
         // Some SDK versions register AVDs under ANDROID_USER_HOME despite ANDROID_AVD_HOME.
         let ini = avd.with_extension("ini");
         if !ini.is_file() {
@@ -1158,6 +1189,27 @@ mod tests {
             assert!(check_identity(&apk, &wrong, &cert).is_err());
         }
         Ok(())
+    }
+
+    #[test]
+    fn only_the_new_avd_display_profile_is_replaced() {
+        let ini = "hw.lcd.width = 1080\nhw.lcd.height=2400\nskin.name=Pixel_6\nskin.path=old\nhw.lcd.density=420\nhw.keyboard=yes\nimage.sysdir.1=system-images/android-35/google_apis/x86_64/\n";
+        let updated = display_config(ini);
+        assert_eq!(display_config(&updated), updated);
+        assert!(
+            !updated.contains("1080") && !updated.contains("2400") && !updated.contains("Pixel_6")
+        );
+        for line in [
+            "hw.lcd.width=720",
+            "hw.lcd.height=1348",
+            "hw.lcd.density=290",
+            "skin.name=720x1348",
+            "skin.path=720x1348",
+            "hw.keyboard=yes",
+            "image.sysdir.1=system-images/android-35/google_apis/x86_64/",
+        ] {
+            assert!(updated.lines().any(|s| s == line));
+        }
     }
 
     #[test]
