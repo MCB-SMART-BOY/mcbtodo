@@ -1,6 +1,6 @@
 # 按 Scope 授权
 
-本版使用工作区 [IPC 12](vault-sources.md)。客户端、SDK 和核心需要一起升级。客户端和服务端在读取业务请求及响应之前都校验协议和工作区能力标识。两端 `--build-info` 必须同时给出 `workspace_ipc` 为 12 且 `workspace_contract` 为 `segments-v2.plan-set-v1.vault-v1`，不支持回退到 任一 IPC 11 预览或更早版本。Worker 协议保持原版本。Linux 单根 SQLite 服务默认只开放本机套接字。需要同机跨账号或跨设备访问时，显式启用 TLS。两种连接共用工作区命令、会话校验、授权图和写入回执。
+本版使用工作区 [IPC 12](vault-sources.md)。客户端、SDK 和核心需要一起升级。客户端和服务端在读取业务请求及响应之前都校验协议和工作区能力标识。两端 `--build-info` 必须同时给出 `workspace_ipc` 为 12 且 `workspace_contract` 为 `segments-v2.plan-set-v1.vault-v1`，不支持回退到任一 IPC 11 预览或更早版本。Worker 协议保持原版本。Linux 单根 SQLite 服务默认只开放本机套接字。需要同机跨账号或跨设备访问时，显式启用 TLS。两种连接共用工作区命令、会话校验、授权图和写入回执。
 
 ## 例子：实验室轮值
 
@@ -161,4 +161,4 @@ mcbtodo revoke "$initial"
 - 早期个人或团队版的初始管理者获得个人根授权。
 - 第二、三阶段的原管理组转换为根下的普通 Scope，名称为 `Imported managers`，保留团队 ID 和历史成员变更。该团队的根授权可以像其他授权一样撤销。旧票据选择只用于重放当时已发生的交接，当前的成员操作不接受票据参数。旧的 `transfer` 命令已移除，交接使用根授权的增撤或团队成员操作。
 
-用 `workspace show`、`user list`、`grants` 和 `session list` 核对绑定、权限和旧票据状态，同时检查任务、历史与附件。验证后再切换服务并签发新票据。失败时保留原目录和旧程序，避免两处同时写入。IPC 8 或更早的客户端需要同步升级。
+用 `workspace show`、`user list`、`grants` 和 `session list` 核对绑定、权限和旧票据状态，同时检查任务、历史与附件。验证后再切换服务并签发新票据。失败时保留原目录和旧程序，避免两处同时写入。旧客户端需同步升级到 IPC 12 并核对契约。

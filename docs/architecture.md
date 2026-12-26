@@ -2,11 +2,11 @@
 
 [统一蓝图](blueprint-review.md)登记当前交付范围、仍在旧库的功能、原十二步场景和下一个用户目标。修改业务前先确定谁持有根、由谁裁决、哪些窗口需要刷新。完成一个前置时，用户要能核对完成事件、新解锁的工作和其他窗口看到的同一次决定。
 
-本文描述[核心 0.10.1 与 SDK 0.11.1](release-0.10.1.md)。[同一个模型](meros-integration.md)定义实时任务图和导出投影的对象与关系。Desktop 0.11.3 使用工作区 IPC 9。Desktop 0.10.1 使用工作区 IPC 5，配套的核心与 SDK 见[历史版本说明](release-0.9.1.md)。[单根指南](workspace-desk.md)演示实际操作，[架构验收记录](architecture-assessment.md)记录 0.2.3 的历史环境。[产品设计](design.md)和[早期边界讨论](archive/architecture.md)保留设计目标与历史取舍。
+本文描述[核心 0.11.0 与 SDK 0.12.0](release-0.11.md)。[同一个模型](meros-integration.md)定义实时任务图和导出投影的对象与关系。Desktop 0.12.0 使用工作区 IPC 12。Desktop 0.10.1 使用工作区 IPC 5，配套的核心与 SDK 见[历史版本说明](release-0.9.1.md)。[单根指南](workspace-desk.md)演示实际操作，[架构验收记录](architecture-assessment.md)记录 0.2.3 的历史环境。[产品设计](design.md)和[早期边界讨论](archive/architecture.md)保留设计目标与历史取舍。
 
 ## 一个核心程序，多个进程
 
-CLI、Shell、TUI、MCP 和交互式 Agent 使用[按需选择能力的 Rust SDK](client-sdk.md)。服务和宿主命令共用工作区 IPC 9，Worker 私有协议保持 v2。在对外契约不变的前提下，核心可独立升级。[各端操作对照表](sdk-consumers.md)说明权限、回执、设备设置和 Markdown 本地与服务接口的归属。
+CLI、Shell、TUI、MCP 和交互式 Agent 使用[按需选择能力的 Rust SDK](client-sdk.md)。服务和宿主命令共用工作区 IPC 12 和 `segments-v2.plan-set-v1.vault-v1`。Worker 私有协议保持 v2，[资料来源](vault-sources.md)单独使用资源协议 v1。在对外契约不变的前提下，核心可独立升级。[各端操作对照表](sdk-consumers.md)说明权限、回执、设备设置和 Markdown 本地与服务接口的归属。
 
 核心只构建一个可执行程序 [mcbtodo](../apps/mcbtodo/src/main.rs)。Linux 上 `mcbtodo serve` 运行[工作区服务](../apps/mcbtodo-daemon/src/lib.rs)，`mcbtodo service install` 安装用户单元。`mcbtodo mcp serve` 继续使用独立的标准输入输出协议。单根、Markdown 和一次性离线命令仍按原有规则选定根与写入者。GUI 使用独立的 `mcbtodo-desktop`，没有把图形依赖链接进核心。
 

@@ -1,10 +1,10 @@
 # 备份、迁移和恢复 Vault
 
-**先核对程序和工作区格式。** 下文使用 Linux 版 [mcbtodo 0.10.1](release-0.10.md)。从 0.9.1 升级需要离线转换 SQLite 工作区，并将客户端一起换到 IPC 9。若仍使用 Desktop 0.10.1，请保留核心 0.9.1 和原库。Desktop 0.11.3 支持 IPC 9，在 Linux 可通过升级向导核对副本和切换目录。Windows 不提供这组离线转换、备份和恢复命令。
+**先核对程序和工作区格式。** 下文使用 Linux 版 [mcbtodo 0.11.0](release-0.11.md)。从 0.10 系列、两种 IPC 11 预览或更早的 SQLite 工作区升级时，先离线转换到新目录。客户端和服务都须支持 IPC 12 及 `segments-v2.plan-set-v1.vault-v1`。旧客户端需保留配套旧核心和原库。下文的备份与恢复命令以 Linux 为例。
 
 | 目标 | 使用什么 | 能恢复什么 |
 | --- | --- | --- |
-| [升级旧 SQLite 工作区](#升级旧-sqlite-工作区) | `mcbtodo upgrade 源根 新根` | 一次性转换[支持的旧契约](release-0.10.md#可转换的-sqlite-工作区)，保留原库，在新目录接管 |
+| [升级旧 SQLite 工作区](#升级旧-sqlite-工作区) | `mcbtodo upgrade 源根 新根` | 一次性转换[支持的旧契约](release-0.11.md#可转换的-sqlite-工作区)，保留原库，在新目录接管 |
 | [单根 SQLite 换机或恢复](#单根-sqlite-换机演练) | 默认根或 `--vault 路径` 创建备份，恢复到**新根目录** | 当前业务状态、历史、回执、所有引用的资源修订及未接纳的普通文件 |
 | [Markdown 完成日志升级](exchange.md#离线升级-markdown-完成日志) | `mcbtodo --vault 目录 vault upgrade-completions` | 先在副本校验，再显式加 `--apply` 转换 v1、v2 和没有日志身份的早期 v3 |
 | [默认 Markdown 工作区换机](#默认-markdown-工作区) | 默认库创建备份，恢复到**新 HOME** | 默认 Vault、日计划与撤回依据、视图、偏好、历史和工作流。设备授权单独处理 |
@@ -13,9 +13,9 @@
 
 ## 升级旧 SQLite 工作区
 
-先查[可转换的 SQLite 工作区](release-0.10.md#可转换的-sqlite-工作区)。0.3.0、0.3.1 的早期格式、0.9.1 使用的个人授权格式和三种开发阶段的团队格式均有直接转换入口。程序依据清单和数据库的完整契约判断。当前格式直接打开，未知格式停止处理。不要修改 `.mcb/manifest.toml` 来绕过检查。
+先查[可转换的 SQLite 工作区](release-0.11.md#可转换的-sqlite-工作区)。程序依据清单、数据库的完整契约和持久历史判断。当前格式直接打开，未知格式停止处理。不要修改 `.mcb/manifest.toml` 来绕过检查。
 
-`upgrade` 只接收工作区目录。手上只有旧版 SQLite 备份时，先用配套的旧程序在隔离目录恢复，再把恢复出的根作为源目录。0.3.0 和 0.3.1 没有单根 SQLite 备份入口，需保留完整旧根。Markdown 目录另按下方专节处理。
+`upgrade` 只接收工作区目录。持有 0.4.0 起受支持的单根 SQLite 备份时，可先用 `mcbtodo backup --verify 备份目录` 试恢复，再用 `mcbtodo restore 备份目录 新根` 在新目录转换和恢复。0.3.0、0.3.1 没有单根 SQLite 备份入口，需保留完整旧根和配套 WAL。Markdown 目录另按下方专节处理。
 
 **升级前。** 用旧程序核对未决请求，记下已知回执、用户和授权名单。退出客户端，停掉旧 Daemon，暂停外部编辑、同步和数据库工具。用 systemd 管理时运行 `systemctl --user stop mcbtodo-daemon.service`，检查[用户服务的启动路径](../deploy/systemd/README.md)。在私有位置另存整个源根，包括隐藏的 `.mcb/`、主数据库、确认记录（如有）、仍存在的 WAL 和 `-shm`、资源和草稿。另存设备配置、状态和原程序。源根是包含 `.mcb/` 的那层目录。先保留原件，不要在原库上运行 SQLite 检查点、重建索引或修改清单。
 

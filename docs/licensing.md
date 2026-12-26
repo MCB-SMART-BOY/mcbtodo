@@ -37,6 +37,8 @@ application binaries do not use this parser.
 
 The [parse cache dependencies](third-party-notices.md#vault-parse-cache) use the Apache-2.0 option. Check their locked versions with the Vault package before release.
 
+The [terminal image and clipboard notices](third-party-notices.md#terminal-avatars-and-clipboard) include attribution for the JPEG decoder and license texts for the image dependencies. Ship them with the binary archives.
+
 ## Meros release inputs
 
 `mcbtodo-meros-adapter` uses the `meros` facade with its `runtime` feature.

@@ -1,6 +1,6 @@
 # 资料来源与长期跨 Vault 关系
 
-这是 Linux 开发分支的 IPC 11 契约。核心、协议、SDK 和预览工作台一起构建，发布版本号未变。请检查两端 `--build-info` 中的 `workspace_ipc`。IPC 9 的安装包继续使用原程序和原库。
+工作区使用 [IPC 12](release-0.11.md)，资料来源独立使用资源协议 v1。请核对核心和客户端 `--build-info` 的 `workspace_ipc` 与 `workspace_contract`。在 Linux 上按下文配置本地来源。
 
 ## 谁拥有哪条事实
 
@@ -36,7 +36,7 @@ ticket = "/absolute/private/reader.ticket"
 
 ## 自有服务示例
 
-安装配套的 mcbmail 开发版后，在全新目录中运行。此命令组使用本机回环服务与示例信件。实际跨设备连接需要配置可到达的具体 IP，安全交付每人自己的票据。不同权限可通过不同 grant 绑定。
+安装支持资源协议 v1 的 mcbmail 后，在全新目录中运行。此命令组使用本机回环服务与示例信件。实际跨设备连接需要配置可到达的具体 IP，安全交付每人自己的票据。不同权限可通过不同 grant 绑定。
 
 ```bash
 umask 077
@@ -59,7 +59,7 @@ mcbmail --dir "$trial/mail" serve
 
 ## 升级与复验
 
-未发布的 IPC 11 与 9 和 10 不互通。先停写并备份，再用[现有离线升级流程](migration.md)转换到新目录。原有私有引用契约可导入，不会向旧授权增加 citations。恢复或正式升级到新的工作区世代会关闭旧会话、撤销普通授权。旧边仍指向原世代，不按显示名重连。
+IPC 12 与 IPC 9、10 和两种 IPC 11 预览均不互通。先停写并备份，再用[现有离线升级流程](migration.md)转换到新目录。原有私有引用契约可导入，不会向旧授权增加 citations。恢复或正式升级到新的工作区世代会关闭旧会话、撤销普通授权。旧边仍指向原世代，不按显示名重连。
 
 ```bash
 cargo build --locked -p mcbtodo

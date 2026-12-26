@@ -4,7 +4,16 @@
 
 [NUR](nur/default.nix) 与 [nixpkgs](nixpkgs/default.nix) 是本地入口。使用与配方同一次检出的源码，切换前退出旧服务并保留用户自定义单元。安装后核对 `systemctl --user show mcbtodo-daemon.service -p FragmentPath -p ExecStart`，确认生效配置使用本次输出。
 
-## 从 0.10.0 发行源码构建
+## 从 0.11.0 源码构建
+
+在 0.11.0 源码根目录运行以下命令。使用同一份源码中的 Nix 配方和 Cargo.lock。构建完成后，核对核心版本和[工作区协议](../../docs/release-0.11.md)。切换前保留原程序和原工作区。
+
+```sh
+nix-build --expr 'let pkgs = import <nixpkgs> {}; in pkgs.callPackage ./distro/nix/package.nix { src = ./.; }'
+./result/bin/mcbtodo --build-info
+```
+
+## 复验历史 0.10.0 发行源码
 
 需要多用户 Nix 和提供 Rust 1.100 或更新版本的 `<nixpkgs>`。从 [0.10.0 发行页](https://github.com/MCB-SMART-BOY/mcbtodo/releases/tag/v0.10.0)下载源码归档、修订版 Nix 配方和各自的 `.sha256` 文件，放入同一空目录。标签内的原配方在 nixpkgs 要求系统 AWS-LC 时会构建失败。修订版从 Cargo 锁定的源码构建 AWS-LC，继续使用系统 SQLite。
 

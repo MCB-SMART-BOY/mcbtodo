@@ -10,6 +10,8 @@
 |---|---|---|---|
 | 连接服务、选范围、验证身份 | CLI、MCP、Shell、TUI、GUI | [Workspace 与 ToolSession](../crates/client/src/workspace.rs)、[Client 与 Session](../crates/client/src/session.rs)、Desk | 绑定根、世代和身份。每次操作由服务重新鉴权。已发出的写入不能因断线改走本地 |
 | 看板、日期、依赖、按输入顺序解析工作 | CLI、MCP、Shell、TUI、GUI | Workspace 的 query、board、resolve 和 [Session 的工作台投影](../crates/client/src/interactive.rs) | 日期和时区与请求一致。窗口独立消费增量。CLI 保持 JSON、文本和标准输入输出 |
+| 周视图和多段排期 | CLI、TUI、GUI、SDK | [Session::week](../crates/client/src/view.rs)、Desk::my_week | 一项工作只显示一行。逐段核对原起止时间，改动整组时使用同一份审阅依据 |
+| 跨库引用和资料取用 | SDK、GUI | [Vault 与资源](../crates/client/src/vault.rs)、[引用](../crates/client/src/vault/citation.rs) | 工作区权限决定能看见哪些边，目标服务单独决定当次能否读取内容。禁止用同名来源代替其他世代或账号 |
 | 新增、标题、到期日、时间块、依赖、完成、重开、批量、撤销 | CLI、MCP、Shell、TUI、GUI 各自原有的子集 | Workspace 的 daily、work、apply、receipt，[DeskAction](../crates/client/src/desk/operations.rs)，[Desk 的写入与恢复](../crates/client/src/desk/writes.rs) | 识别原请求和回执。保留预览、确认和冲突处理。刷新失败不会重新提交 |
 | 草案、逐行调整、审阅、决定、撤回 | CLI、MCP、Shell、TUI、GUI、Agent 起草 | [Workspace::plan](../crates/client/src/workspace/plans.rs)，DeskAction 的 Review、Toggle、Set、Confirm 等，[批量排期](../crates/client/src/desk/batch.rs) | 核对计划 ID 和返回状态。依据审阅当时的证明提交。模型建议只能按权限起草 |
 | 资源版本、范围目录、关系和手账 | CLI、工作台及原有只读调用方 | Workspace 的 resource 和 read，[Desk 的环境与管理编辑](../crates/client/src/desk/environment.rs)、[手账](../crates/client/src/desk/journal.rs) | 保留编辑时游标，受限票据只读取可见范围中允许的笔记版本 |
@@ -60,9 +62,9 @@ cargo xtask verify
 cargo xtask ci
 cargo build --locked --release -p mcbtodo
 for check in daily shell mcp tui sdk; do
-    cargo xtask smoke "$check" --bin-dir "$PWD/target/release"
+    cargo xtask smoke --bin-dir "$PWD/target/release" "$check"
 done
-cargo xtask smoke native --bin-dir "$PWD/target/release"
+cargo xtask smoke --bin-dir "$PWD/target/release" native
 ```
 
 核心路径示例使用默认 `target` 目录。[桌面仓库的窗口回归](https://github.com/MCB-SMART-BOY/mcbtodo-desktop#集成测试与发行)通过 `MCB_RUNTIME_DIR` 指定发行核心所在目录。可通过 `MCB_TEST_DESKTOP_BINARY` 指定桌面发行程序，原生模型演练另用 `native_models`。版本核对和升级见[安装与发行](../distro/README.md)。

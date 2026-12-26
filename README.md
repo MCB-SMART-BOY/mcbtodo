@@ -6,17 +6,13 @@
   </picture>
 </h1>
 
-> **本地预览版**　核心 `0.11.0-rc.3` 配套 SDK 和桌面 `0.12.0-rc.3`，工作区 IPC 11。配对时还需核对两端 `--build-info` 的 `workspace_contract` 同为 `segments-v2.plan-set-v1`。IPC 9 和两条 IPC 10 预览不能与本版混用。下方公开下载链接对应已发行版本。试用请用独立启动器或新建测试库。旧版无法读取写入新格式的库，回退请恢复升级前的完整备份。
-
 在终端里安排一天，用 Markdown 记录说明。`mcbtodo today` 查看今天，`mcbtodo next` 找到现在能开始的工作，`mcbtodo why` 解释一件事卡在哪里。完成前置任务时，mcbtodo 会列出刚刚解锁的工作。
 
 [文档目录](docs/README.md) · [安装与升级](distro/README.md) · [日常操作](docs/daily-loop.md) · [数据恢复](docs/recovery-daily.md) · [设计书](docs/design.md)
 
-**[mcbtodo 核心发行](https://github.com/MCB-SMART-BOY/mcbtodo/releases)** · [桌面发行](https://github.com/MCB-SMART-BOY/mcbtodo-desktop/releases) · [0.10.1 的变化与升级](docs/release-0.10.1.md) · [English quick start](#english-quick-start)
+**[mcbtodo 核心发行](https://github.com/MCB-SMART-BOY/mcbtodo/releases)** · [桌面发行](https://github.com/MCB-SMART-BOY/mcbtodo-desktop/releases) · [0.11.0 的变化与升级](docs/release-0.11.md) · [English quick start](#english-quick-start)
 
-> 本分支包含未发布的 [IPC 11 跨库引用与资料来源](docs/vault-sources.md)。请配套构建核心和 SDK，另用隔离目录试用。下文版本和安装说明适用于已发布的软件包。
-
-**核心 0.10.1、SDK 0.11.1 和 Desktop 0.11.3 使用工作区 IPC 9。** Desktop 0.10.1 使用 IPC 5，仍需配套的旧核心。升级旧 SQLite 工作区前先停写、备份，在支持的平台将旧库[转换到新目录](docs/release-0.10.md)。保留原目录和配套旧程序。
+**核心 0.11.0、SDK 0.12.0 和 Desktop 0.12.0 使用工作区 IPC 12。** 核对两端 `--build-info` 中的 `workspace_contract` 均为 `segments-v2.plan-set-v1.vault-v1`。从 0.10 系列或任一 IPC 11 预览升级前，请停写、备份并[将旧 SQLite 工作区转换到新目录](docs/release-0.11.md)。保留原目录和配套旧程序。
 
 在 Linux、macOS 和 Windows 上，选择对应架构的[核心和桌面包](distro/README.md#按平台安装)，使用同一套 SQLite 工作台。macOS 和 Windows 上，桌面通过私有管道访问配套核心，同一进程内的窗口可共享工作区。其他进程无法接入，也不提供 Linux 后台服务、外部 Agent 或桌面旧库升级与恢复。
 
@@ -24,7 +20,7 @@
 
 **Windows** 可从[桌面发行页](https://github.com/MCB-SMART-BOY/mcbtodo-desktop/releases)选择对应架构的 Desktop MSI。默认安装私有核心，已有核心时可以在安装界面取消该组件。[安装选项与 WinGet](https://github.com/MCB-SMART-BOY/mcbtodo-desktop/tree/main/distro/windows)
 
-**Android** 提供[原生离线预览](apps/android/README.md)，一个 APK 包含 ARM64 和 x86_64 核心。支持增改任务、完成、重开和筛选。已发行的 0.2.1 工作区保存在手机上，卸载会移除数据。这个分支的本地候选版可预览旧库升级、导出备份、恢复或切回。测试包使用独立应用编号，无法直接读取已发行应用的私有目录。两版均不自动跨设备同步。
+**Android**　旧版工作区和未决请求保存在应用私有目录。升级前请阅读[原生应用与数据迁移说明](apps/android/README.md)。不要卸载旧应用。不同应用编号的测试包不能直接读取彼此的数据。
 
 ## 试用单根工作区
 
@@ -32,7 +28,7 @@
 
 Linux CLI、TUI、GUI 和 MCP 共用一个 SQLite 工作区。可以在工作台安排一天，从根或任一子范围进入独立会话，还可以跨客户端拟定、调整、部分采纳和撤回计划。用 `cargo xtask smoke resident` 运行隔离的两日演练，或跟着[建库示例](examples/README.md)亲自试用。首次创建空的默认库用 `mcbtodo workspace init 我的工作`。在该账户下启动同一次构建的 `mcbtodo serve`，之后 `mcbtodo today`、`mcbtodo next` 和 `mcbtodo calendar` 就会共享同一份状态。
 
-根 Scope 管理工作、关系和文档。说明可以关联多项工作，工作也可以没有说明。旧库不会自动转换。当前 SQLite 契约与前一轮实验库不通用。启动 Daemon 后，用 `mcbtodo tui --chat` 或 `mcbtodo-desktop --chat` 进入会话。按 `Ctrl+S` 切换范围，`Ctrl+P` 打开共享计划。查看[从空库到跨客户端交接](docs/workspace-desk.md)和 [MCP 接入方式](docs/mcp-daily.md)。`mcbtodo shell` 打开同一个范围的命令会话。`/whoami` 显示当前 User，`/agent` 选择本机输入程序，`/ask` 显式提问。独立行动的 Agent 可用自己的 User 经 CLI 或 MCP 参与。用 `mcbtodo agents` 查看程序，TUI 会话按 F2 打开原生终端或选择接收方。见[接入本机 Agent 和自制程序](docs/agent-programs.md)、[连接 OpenCode 和 Codex](docs/scope-shell.md#连接-opencode-和-codex)与[会话、授权和撤权演练](docs/scope-shell.md)。工作流、专注和提醒仍在独立的 Markdown 入口。
+根 Scope 管理工作、关系和文档。说明可以关联多项工作，工作也可以没有说明。旧库不会自动转换。用 `mcbtodo week --json` 按工作查看各段安排，用 `mcbtodo tui --week` 打开周视图。另见[资料来源与跨库引用](docs/vault-sources.md)。启动 Daemon 后，用 `mcbtodo tui --chat` 或 `mcbtodo-desktop --chat` 进入会话。按 `Ctrl+S` 切换范围，`Ctrl+P` 打开共享计划。查看[从空库到跨客户端交接](docs/workspace-desk.md)和 [MCP 接入方式](docs/mcp-daily.md)。`mcbtodo shell` 打开同一个范围的命令会话。`/whoami` 显示当前 User，`/agent` 选择本机输入程序，`/ask` 显式提问。独立行动的 Agent 可用自己的 User 经 CLI 或 MCP 参与。用 `mcbtodo agents` 查看程序，TUI 会话按 F2 打开原生终端或选择接收方。见[接入本机 Agent 和自制程序](docs/agent-programs.md)、[连接 OpenCode 和 Codex](docs/scope-shell.md#连接-opencode-和-codex)与[会话、授权和撤权演练](docs/scope-shell.md)。工作流、专注和提醒仍在独立的 Markdown 入口。
 
 [工作环境和集合](https://github.com/MCB-SMART-BOY/mcbtodo-desktop/blob/main/docs/gui-daily.md#工作环境和集合) · [工作台实拍](https://github.com/MCB-SMART-BOY/mcbtodo-desktop/blob/main/docs/gui-daily.md#工作台实拍)展示日程、依赖图和整体改期。按[桌面入门](https://github.com/MCB-SMART-BOY/mcbtodo-desktop/blob/main/docs/gui-daily.md#在隔离目录试用)在隔离目录运行配套的核心和桌面程序。打开后确认建库，按 `A` 新建，`T` 安排，`X` 完成，`U` 撤回。单项排期直接保存，同一时段可并行安排多项工作。多选排期先预览再确认。现有 0.3.1 SQLite 库需要先停止旧服务，再[升级到新目录](docs/migration.md#升级旧-sqlite-工作区)。另见[项目日期](docs/workspace-root.md#按日期找项目)、[依赖图草稿](docs/workspace-desk.md#从一份草稿创建依赖图)、[离线恢复](docs/migration.md)和[统一蓝图](docs/blueprint-review.md)。
 
@@ -42,7 +38,7 @@ Linux 服务默认只开放本机套接字。同机其他账号和跨设备成�
 
 ## 从开发树构建
 
-Rust 工具可以只依赖 [mcbtodo-client 默认 SDK](docs/client-sdk.md)。CLI、Shell、TUI、MCP、Agent 和 GUI 的可选入口见[各端操作对照表](docs/sdk-consumers.md)。[独立示例](examples/sdk-daily/src/main.rs)使用自己的 Cargo 工作区和锁文件。公开版使用 IPC 9。本地候选版的核心、SDK 与客户端均需 IPC 11 和 `segments-v2.plan-set-v1`。
+Rust 工具可以只依赖 [mcbtodo-client 默认 SDK](docs/client-sdk.md)。CLI、Shell、TUI、MCP、Agent 和 GUI 的可选入口见[各端操作对照表](docs/sdk-consumers.md)。[独立示例](examples/sdk-daily/src/main.rs)使用自己的 Cargo 工作区和锁文件。自建客户端须使用匹配的 SDK，握手同时校验工作区协议版本与契约。
 
 Linux 终端、后台服务和 Workflow Worker 共用一个可执行文件。[桌面仓库](https://github.com/MCB-SMART-BOY/mcbtodo-desktop) 独立开发、构建、测试和发行，从 [crates.io](https://crates.io/crates/mcbtodo-client) 获取精确版本的 SDK。克隆该仓库后在其根目录执行 `cargo build --locked`，无需检出核心源码。运行时桌面通过 SDK 连接服务，分开安装时用绝对路径 `MCB_RUNTIME_DIR` 指定核心程序所在目录。在 Linux 上从源码启动核心时，请先确认已有工作区。
 
@@ -61,10 +57,10 @@ target/debug/mcbtodo serve
 Linux 的核心安装方式包括[预编译归档](distro/README.md#选择安装包)、[Nix 配方](distro/nix/README.md)和 [crates.io](https://crates.io/crates/mcbtodo)。确认所选渠道提供目标版本后再安装。
 
 ```sh
-cargo install --locked --version '=0.10.1' mcbtodo
+cargo install --locked --version '=0.11.0' mcbtodo
 ```
 
-桌面通过 `mcbtodo-client` 访问工作区。切换版本前先阅读[停写与恢复说明](docs/release-0.10.md)。原 0.6.0 资料保存在[历史发行说明](docs/release-0.6.md)。
+桌面通过 `mcbtodo-client` 访问工作区。切换版本前先阅读[停写与恢复说明](docs/release-0.11.md)。原 0.6.0 资料保存在[历史发行说明](docs/release-0.6.md)。
 
 在 Linux 新账户或[隔离 HOME](docs/workspace-desk.md#从空库开始) 中，打开一个终端建立单根工作区，保持服务在前台运行。已有单根的用户跳过建库。已启用 [systemd 用户服务](deploy/systemd/README.md)时不要再启动第二个服务。
 
@@ -99,7 +95,7 @@ mcbtodo done "$draft" --ids | mcbtodo show --stdin
 
 ## 数据位置与设置
 
-默认库在 `~/.mcbtodo/vault/`。Linux 支持停写后备份单根，隔离校验并恢复到新目录。Windows 核心不提供备份和恢复。工作区副本不能替代已验证的备份。换机后重新签发会话与授权。已发布的 0.3.1 只有 Markdown 备份命令，该路径还使用 `~/.mcbtodo/state/`。请先按[对应格式的换机手册](docs/migration.md)保留原件。
+默认库在 `~/.mcbtodo/vault/`。Linux 支持停写后备份单根，隔离校验并恢复到新目录。工作区副本不能替代已验证的备份。换机后重新签发会话与授权。已发布的 0.3.1 只有 Markdown 备份命令，该路径还使用 `~/.mcbtodo/state/`。请先按[对应格式的换机手册](docs/migration.md)保留原件。
 
 - 单根用 `--timezone Asia/Shanghai` 等明确选择显示时区，`mcbtodo workspace head` 查看根和版本，正文修订由 `mcbtodo workspace resource put` 显式接纳。
 - 在当前 Linux 源码构建的根范围会话输入 `/agent-root` 可核对原生 Agent 的工作目录。默认使用独立目录，可为[可信 Vault 的规则与技能](docs/scope-shell.md#让原生-agent-读取可信-vault-的规则和技能)开启只读访问。配套桌面版可在「会话 → Vault 权限」中另行开启[原生 CLI 查询和逐次审批写入](docs/scope-shell.md#通过原生会话访问本库)。
@@ -112,13 +108,13 @@ mcbtodo done "$draft" --ids | mcbtodo show --stdin
 
 ## English quick start
 
-Choose [core and desktop packages](distro/README.md#按平台安装) for Linux, macOS or Windows on x86_64 or ARM64. Use the SHA-256 listed in the release notes for MSI files or the corresponding `.sha256` file for archives. Core 0.10.1, SDK 0.11.1 and Desktop 0.11.3 use workspace IPC 9. Desktop 0.10.1 still requires an IPC 5 core. Keep the original workspace and programs together for rollback. Compare `mcbtodo --build-info` and `mcbtodo-desktop --build-info`. Back up the workspace before upgrading. Older readers cannot open new execution records.
+Choose [core and desktop packages](distro/README.md#按平台安装) for Linux, macOS or Windows on x86_64 or ARM64. Use the SHA-256 listed in the release notes for MSI files or the corresponding `.sha256` file for archives. Core 0.11.0, SDK 0.12.0 and Desktop 0.12.0 require workspace IPC 12 and the `segments-v2.plan-set-v1.vault-v1` profile. Both IPC 11 previews are incompatible. Keep the original workspace and programs together for rollback. Compare `mcbtodo --build-info` and `mcbtodo-desktop --build-info`. Back up the workspace before upgrading. Older readers cannot open new execution records.
 
-With a matching Desktop release on macOS, place `mcbtodo` next to `mcbtodo-desktop.app`. On Windows, the [Desktop MSI](https://github.com/MCB-SMART-BOY/mcbtodo-desktop/releases) includes a private core by default. Only the portable ZIP requires placing `mcbtodo.exe` beside `mcbtodo-desktop.exe` or setting `MCB_RUNTIME_DIR`. Keep Windows workspaces on a local NTFS volume. Launch Desktop and select an empty directory for a new SQLite workspace. All windows for that workspace in one Desktop process share a private connection to the core. Other processes cannot join. Linux services, external agents and in-app upgrade or restore are unavailable on both systems. The Windows core also lacks backup and restore commands.
+With a matching Desktop release on macOS, place `mcbtodo` next to `mcbtodo-desktop.app`. On Windows, the [Desktop MSI](https://github.com/MCB-SMART-BOY/mcbtodo-desktop/releases) includes a private core by default. Only the portable ZIP requires placing `mcbtodo.exe` beside `mcbtodo-desktop.exe` or setting `MCB_RUNTIME_DIR`. Keep Windows workspaces on a local NTFS volume. Launch Desktop and select an empty directory for a new SQLite workspace. All windows for that workspace in one Desktop process share a private connection to the core. Other processes cannot join. Linux services, external agents and in-app upgrade or restore are unavailable on both systems. Consult the [offline migration guide](docs/migration.md) before moving an existing workspace.
 
-To install just the Linux core, run `cargo install --locked --version '=0.10.1' mcbtodo`. Run `mcbtodo tui` to review the proposed workspace location before creating it. Also see [Arch packages](distro/aur/README.md), the [Nix recipe](distro/nix/README.md) and the [client SDK](crates/client/README.md).
+To install just the Linux core, run `cargo install --locked --version '=0.11.0' mcbtodo`. Run `mcbtodo tui` to review the proposed workspace location before creating it. Also see [Arch packages](distro/aur/README.md), the [Nix recipe](distro/nix/README.md) and the [client SDK](crates/client/README.md).
 
-Before upgrading, resolve pending writes and close all clients and services. Keep your full workspace and verify a backup where supported. Avoid writing to separate copies. On Linux, restart the service with `mcbtodo serve` or the updated systemd user unit. For a previous SQLite workspace, follow the [migration instructions](docs/release-0.10.md) to create a new directory on a supported platform. Use only matching IPC 9 clients on the new workspace. After a new write, preserve the current workspace and use the current version for recovery.
+Before upgrading, resolve pending writes and close all clients and services. Keep your full workspace and verify a backup where supported. Avoid writing to separate copies. On Linux, restart the service with `mcbtodo serve` or the updated systemd user unit. For a previous SQLite workspace, follow the [migration instructions](docs/release-0.11.md) to create a new directory on a supported platform. Use only matching IPC 12 clients on the new workspace. After a new write, preserve the current workspace and use the current version for recovery.
 
 ## 开发
 

@@ -1,23 +1,23 @@
 # 用 Rust SDK 接入单根工作区
 
-> 本地第四阶段候选版的 SDK 0.12.0-rc.3 和核心 0.11.0-rc.3 同时要求 IPC 11 和 `workspace_contract = segments-v2.plan-set-v1`。请在隔离工作区测试。IPC 9 发行版和两个 IPC 10 预览版均不能混用。多段替换与撤排须提供原起止时间，见 [SDK 说明](../crates/client/README.md)。
+> SDK 0.12.0 与核心 0.11.0 要求 [IPC 12](release-0.11.md) 和 `workspace_contract = segments-v2.plan-set-v1.vault-v1`。IPC 9、10 及两种 IPC 11 预览均不能混用。替换或撤排一段工作时须提供原起止时间，见 [SDK 说明](../crates/client/README.md)。
 
 `mcbtodo-client` 默认提供 Linux 本机单根工作区的阻塞式 Rust API。它只连接正在运行的服务，读取身份和可见数据，通过服务提交或核对变更。默认不启动后台进程、不打开 SQLite、不读取模型配置，也不要求异步运行时。耗时调用应放在界面的后台任务里。
 
-SDK 0.11.1 与核心 0.10.1 使用[工作区 IPC 9](release-0.10.md)。自建客户端需要重新编译，并在 `Grant::subject()` 和 `GrantReview::subject()` 中处理个人与团队两种授权主体。旧 SQLite 工作区需先停服、备份并离线转换到新目录。仍使用 Desktop 0.10.1 的用户请保留核心 0.9.1 和原工作区。
+自建客户端需要重新编译。用 `Grant::subject()` 和 `GrantReview::subject()` 区分个人与团队授权，单独处理 `Citations` 权限和外库引用。SDK 可按需启用 `msgvault` 与 `vault-service`。访问[外部资料](vault-sources.md)还要核对来源身份和用途授权。
 
-本版新增 `Desk::team_access_at`、`grant_team_at` 和 `edit_team_at`。界面应保留用户看到的 `ScopeAccess`，确认时按原版本提交。核心 0.10.0 无法原子核对名册版本，会拒绝该换人请求。请升级核心后重新读取并确认，不要自动改发无版本条件的请求。
+在界面中保留用户看到的 `ScopeAccess`，通过 `Desk::team_access_at`、`grant_team_at` 和 `edit_team_at` 按原版本提交。名册已改动时请重新读取并确认，不要改发无版本条件的请求。
 
-在 Linux 上使用 `desk::workspace::Migration::plan` 预览路径，确认后调用 `prepare`，向用户显示 `Prepared::review`。用户再次确认后才调用 `Prepared::connect`。保留原目录和旧程序，详见[升级与恢复](release-0.10.1.md)。
+在 Linux 上使用 `desk::workspace::Migration::plan` 预览路径，确认后调用 `prepare`，向用户显示 `Prepared::review`。用户再次确认后才调用 `Prepared::connect`。保留原目录和旧程序，详见[升级与恢复](migration.md)。
 
 请在 [crates.io](https://crates.io/crates/mcbtodo-client) 核对可用的 SDK 版本。在项目的 `Cargo.toml` 中添加依赖，随应用保留 `Cargo.lock`。
 
 ```toml
 [dependencies]
-mcbtodo-client = "=0.11.1"
+mcbtodo-client = "=0.12.0"
 ```
 
-SDK 公开 `SDK_VERSION` 和 `WORKSPACE_IPC`。本地命令探测和服务连接都使用同一契约。服务的构建号只供诊断，握手仍校验能力、票据、工作区类型与身份。每次操作继续约束根和世代。独立示例只依赖一个 SDK，源码归档测试使用 Cargo 归一化的候选包。
+SDK 公开 `SDK_VERSION`、`WORKSPACE_IPC` 和 `WORKSPACE_CONTRACT`。本地命令探测和服务连接都使用同一契约。服务的构建号只供诊断，握手仍校验能力、票据、工作区类型与身份。每次操作继续约束根和世代。独立示例只依赖一个 SDK，源码归档测试使用 Cargo 归一化的候选包。
 
 ## 运行独立示例
 
@@ -69,7 +69,7 @@ mcbtodo-client = { path = "../mcbtodo/crates/client" }
 | `confirm_grant` | 用完整基线提交授权或撤销 | 管理会话或具备相应 Delegate 的普通会话。未知时重读授权快照并核对实际权限 |
 | `changes` | 按提交分页读取变化数量和直接修改的工作项 ID | 仅使用管理凭据的根范围会话。每页 1 至 128 笔，不向 SDK 公开含验证信息的原始日志 |
 
-工作区 IPC 9 中，`Identity::is_owner()` 表示当前连接已获管理权。目录条目 `AccessUser::is_owner()` 和 `ScopeMember::owner` 表示用户持有有效的根管理授权，可能来自多条个人或团队路径。普通票据始终保持普通权限，即使目录中同一用户已经具有管理资格。客户端应按当前连接检查操作权限。
+工作区 IPC 12 中，`Identity::is_owner()` 表示当前连接已获管理权。目录条目 `AccessUser::is_owner()` 和 `ScopeMember::owner` 表示用户持有有效的根管理授权，可能来自多条个人或团队路径。普通票据始终保持普通权限，即使目录中同一用户已经具有管理资格。客户端应按当前连接检查操作权限。
 
 在根 Scope 上，用 `Right::Manage` 单独授权，或与 `Right::Delegate` 一起授权。管理凭据可以通过 `review_grant` 的 `via` 参数选择本人持有、可委托且完整覆盖所需权限的父授权。省略 `via` 时生成独立授权。签发管理票据使用 `Workspace::issue_ticket(user, path, true)`，普通票据使用 `Workspace::open_session(user, path)`。管理权限变更后，重新读取会话和授权列表。
 
@@ -131,6 +131,8 @@ macOS 和 Windows 的桌面启用 `host` 和 `interactive`，通过 `Target::con
 | 在本机查找工作区和核心程序 | `host` | `host::connect` 只连接已有服务。`host::installed` 核对本地核心。桌面准备目录和按需启动还需 `interactive` |
 | 交互终端、桌面或工具 | `interactive` | `DeskAction` 驱动控件，`Desk::complete` 提交完成操作。`model` 提供展示类型。通过 `Session::workspace()` 使用完整工作区接口，MCP 使用 `ToolSession` |
 | 本机模型与 OpenCode 配置 | `native-agent` | 启用 `interactive` 和 Linux 原生适配器。SQLite 依赖用于读取设备配置 |
+| 在 Linux 上读取 msgvault | `msgvault` | 启用 `interactive` 和按来源配置的邮件读取，保留原始对象身份 |
+| 接入 Linux 资料服务 | `vault-service` | 启用 `interactive`，用 `Desk::sources` 选择来源，按目录、正文、引用和 Agent 用途分别授权 |
 | 连接 Linux Markdown 服务 | `markdown` | `daemon_client::markdown` 与 `runtime` 提供具名操作，`calendar_format` 负责显示 |
 | 核心 CLI 的独占本地执行 | `terminal` | 仅 CLI 可以在首次确认无监听者时选择宿主回调。具名票据、在线失败和未知结果均不会切换执行器 |
 
@@ -138,7 +140,7 @@ macOS 和 Windows 的桌面启用 `host` 和 `interactive`，通过 `Target::con
 
 核心内部的 [mcbtodo-local](../crates/local/src/lib.rs) 负责离线操作，其 `LocalMarkdown` 不提供 `commands()` 或 `queries()`。完成事件通过 `completion_page` 分页导出，通过 `import_completion` 逐条导入。逻辑同步依次使用 `export_logical_sync`、`preview_logical_sync` 和 `apply_logical_sync`，确认时使用预览给出的摘要。Unix 上执行或恢复工作项迁移还需传入设备的 `WorkspacePaths`，由核心取得状态锁和提案锁并检查相关历史。
 
-默认 SDK 的正常依赖仍通过协议间接包含 `mcbtodo-workflow`、`mcbtodo-ports` 和 Linux 平台适配。它不含应用层、Vault、工作区 SQLite 存储、执行器、终端或 GUI。桌面当前依赖 `host,interactive,native-agent,markdown`。[桌面仓库](https://github.com/MCB-SMART-BOY/mcbtodo-desktop) 在 [Cargo.toml](https://github.com/MCB-SMART-BOY/mcbtodo-desktop/blob/main/Cargo.toml) 中精确锁定 crates.io 发布的 `mcbtodo-client`，从自己的 `Cargo.lock` 独立构建。变更 SDK 时先在本仓库验证并发布，再更新桌面的依赖和锁文件。运行时通过 SDK 连接配套的核心服务。
+默认 SDK 的正常依赖仍通过协议间接包含 `mcbtodo-workflow`、`mcbtodo-ports` 和 Linux 平台适配。它不含应用层、Vault、工作区 SQLite 存储、执行器、终端或 GUI。桌面默认启用 `host,interactive,native-agent,markdown,msgvault`，并通过 `vault-sources` 启用 `vault-service`。[桌面仓库](https://github.com/MCB-SMART-BOY/mcbtodo-desktop) 在 [Cargo.toml](https://github.com/MCB-SMART-BOY/mcbtodo-desktop/blob/main/Cargo.toml) 中精确锁定 crates.io 发布的 `mcbtodo-client`，从自己的 `Cargo.lock` 独立构建。变更 SDK 时先在本仓库验证并发布，再更新桌面的依赖和锁文件。运行时通过 SDK 连接配套的核心服务。
 
 ## 验证与切换
 
