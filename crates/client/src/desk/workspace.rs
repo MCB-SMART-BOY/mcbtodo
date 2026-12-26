@@ -1,9 +1,9 @@
-//! Prepare exactly the location inspected by the owner. A failed connection
-//! after creation or restore must be retried on the new directory.
+//! Prepare exactly the location inspected by the owner. Retry a failed
+//! connection using the created target or the reviewed migration.
 use super::{BACKUP_MANIFEST, Desk, WorkspacePaths, is_workspace, location, requires_upgrade};
 #[cfg(not(target_os = "android"))]
 use crate::host::installed;
-#[cfg(target_os = "linux")]
+#[cfg(not(target_os = "android"))]
 mod migration;
 #[cfg(any(not(target_os = "android"), test))]
 use anyhow::bail;
@@ -14,7 +14,7 @@ use chrono_tz::Tz;
 use mcbtodo_platform::service::{Purpose, inspect};
 use mcbtodo_platform::workspace::SetupFailure as LocalFailure;
 use mcbtodo_protocol::{ProtocolError, workspace::FailureCode};
-#[cfg(target_os = "linux")]
+#[cfg(not(target_os = "android"))]
 pub use migration::{Migration, Prepared, Review};
 use std::{
     fs, io,
@@ -135,6 +135,8 @@ impl Target {
         })
     }
 
+    /// Suggested base name only. A migration plan reserves no storage and
+    /// reports its exact, unoccupied name through `Migration::destination`.
     pub fn destination(&self, paths: &WorkspacePaths) -> PathBuf {
         match self.kind {
             Kind::Upgrade => paths.data_dir().join("upgraded-workspace"),
@@ -172,9 +174,16 @@ impl Target {
             std::env::var_os("MCB_SESSION").is_none(),
             "请由设备所有者创建或恢复工作区"
         );
+        match self.kind {
+            Kind::Empty => {}
+            Kind::Upgrade | Kind::Backup => {
+                bail!("请先核对迁移计划和新位置，检查生成的副本后再确认切换")
+            }
+            _ => bail!("请先选择一个可用的目录"),
+        }
         let core = installed()?;
         let mut cli = core.workspace_command(paths);
-        let root = self.destination(paths);
+        let root = self.root.clone();
         // A user manager may be associated with the process HOME. Reject
         // mismatched managed services before creating or restoring anything.
         // Startup repeats this check before it may start the unit.
@@ -185,30 +194,9 @@ impl Target {
             Purpose::Workspace(Some(&root)),
         )
         .state?;
-        match self.kind {
-            Kind::Empty => {
-                cli.arg("--vault")
-                    .arg(&root)
-                    .args(["workspace", "init", "--", initial_name]);
-            }
-            #[cfg(not(target_os = "linux"))]
-            Kind::Upgrade | Kind::Backup => {
-                bail!("请在 Linux 上完成升级或恢复后再选择生成的工作区")
-            }
-            #[cfg(target_os = "linux")]
-            Kind::Upgrade | Kind::Backup => {
-                paths.prepare_state()?;
-                ensure!(!root.try_exists()?, SetupIssue::DestinationExists);
-                cli.arg(if self.kind == Kind::Backup {
-                    "restore"
-                } else {
-                    "upgrade"
-                })
-                .arg(&self.root)
-                .arg(&root);
-            }
-            _ => bail!("请先选择一个可用的目录"),
-        }
+        cli.arg("--vault")
+            .arg(&root)
+            .args(["workspace", "init", "--", initial_name]);
         let result = cli
             .output()
             .context("无法运行 mcbtodo，请检查安装是否完整")?;
@@ -287,8 +275,8 @@ impl SetupIssue {
 }
 
 impl Target {
-    /// Create, restore or connect using one device home. The caller supplies
-    /// the initial workspace name, used only when creating an empty target.
+    /// Create or connect using one device home. The name is used only for
+    /// an empty target. Upgrades and restores require a reviewed migration.
     pub fn connect(
         self,
         paths: &WorkspacePaths,
@@ -386,6 +374,20 @@ impl Target {
 mod tests {
     use super::*;
 
+    pub(super) fn create_control(root: &Path) -> Result<()> {
+        fs::create_dir_all(root)?;
+        #[cfg(windows)]
+        mcbtodo_platform::private_file::create_private_dir(&root.join(".mcb"))?;
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::DirBuilderExt;
+            fs::DirBuilder::new()
+                .mode(0o700)
+                .create(root.join(".mcb"))?;
+        }
+        Ok(())
+    }
+
     #[test]
     fn selected_previous_contract_opens_the_upgrade_wizard_without_changing_the_selection()
     -> Result<()> {
@@ -397,7 +399,7 @@ mod tests {
         let paths = WorkspacePaths::from_home(temp.path().canonicalize()?);
         let source = paths.home_dir().join("prior");
         let manifest = source.join(".mcb/manifest.toml");
-        fs::create_dir_all(source.join(".mcb"))?;
+        create_control(&source)?;
         let id = Id::new_v4();
         fs::write(&manifest, manifest_for(id, CURRENT_CONTRACT))?;
         location::select(&paths, &source, id)?;

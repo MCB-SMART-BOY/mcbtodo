@@ -41,8 +41,10 @@ tempfile = { workspace = true, optional = true }
 thiserror.workspace = true
 toml = { workspace = true, optional = true }
 
-[target.'cfg(target_os = "linux")'.dependencies]
+[target.'cfg(any(target_os = "linux", target_os = "macos"))'.dependencies]
 rustix = { workspace = true, features = ["fs", "process", "event"], optional = true }
+
+[target.'cfg(target_os = "linux")'.dependencies]
 rusqlite = { workspace = true, optional = true }
 ureq = { workspace = true, optional = true }
 

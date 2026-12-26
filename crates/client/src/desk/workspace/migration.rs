@@ -14,10 +14,12 @@ use mcbtodo_platform::{
     private_file::{metadata_if_present, read_private_file},
     workspace::manifest::manifest_text,
 };
-use rustix::fs::{CWD, RenameFlags, renameat_with};
 use serde::{Deserialize, de::DeserializeOwned};
-use std::{fs::File, io::Read, os::unix::fs::PermissionsExt, process::Command};
+#[cfg(unix)]
+use std::os::unix::fs::PermissionsExt;
+use std::{fs::File, io::Read, process::Command};
 
+#[cfg_attr(windows, path = "migration/copy_windows.rs")]
 mod copy;
 
 fn destination(path: PathBuf) -> Result<PathBuf> {
@@ -138,7 +140,6 @@ impl Migration {
     /// with no replacement. Never open a source SQLite database in the SDK.
     pub fn prepare(&self, paths: &WorkspacePaths, manager: Option<Id>) -> Result<Prepared> {
         self.check(paths)?;
-        let core = installed()?;
         ensure!(
             source(&self.source, self.kind)? == self.original,
             SetupIssue::RootChanged
@@ -152,13 +153,19 @@ impl Migration {
                 SetupIssue::DestinationExists
             );
         }
+        let core = installed()?;
         paths.prepare_state()?;
+        #[cfg(windows)]
+        let _data = mcbtodo_platform::private_file::private_directory(&paths.data_dir())?;
         let _daemon = paths.lock_daemon_state()?;
         self.check(paths)?;
-        let staging = tempfile::Builder::new()
-            .prefix(".mcb-migration-")
-            .permissions(fs::Permissions::from_mode(0o700))
-            .tempdir_in(paths.data_dir())?;
+        let mut builder = tempfile::Builder::new();
+        builder.prefix(".mcb-migration-");
+        #[cfg(unix)]
+        builder.permissions(fs::Permissions::from_mode(0o700));
+        let staging = builder.tempdir_in(paths.data_dir())?;
+        #[cfg(windows)]
+        let _staging = mcbtodo_platform::private_file::private_directory(staging.path())?;
         let old = staging.path().join("old");
         let new = staging.path().join("new");
         let owner = match &self.original {
@@ -199,15 +206,6 @@ impl Migration {
         if let Some(lock) = &owner {
             lock.check(&self.source.join(".mcb"))?;
         }
-        let parent = File::open(paths.data_dir())?;
-        let publish = |from: &Path, to: &Path| -> Result<()> {
-            renameat_with(CWD, from, CWD, to, RenameFlags::NOREPLACE)
-                .with_context(|| format!("无法发布 {}，请检查目录并重新选择", to.display()))?;
-            parent
-                .sync_all()
-                .with_context(|| format!("已生成 {}，请检查目录同步状态", to.display()))?;
-            Ok(())
-        };
         if let Some(backup) = self.backup() {
             publish(&old, backup)?;
         }
@@ -255,6 +253,22 @@ impl Migration {
         );
         Ok(report)
     }
+}
+
+fn publish(from: &Path, to: &Path) -> Result<()> {
+    let context = || format!("无法发布 {}，请检查目录并重新选择", to.display());
+    #[cfg(unix)]
+    {
+        use rustix::fs::{CWD, RenameFlags, renameat_with};
+        let parent = File::open(to.parent().context("缺少迁移目标目录")?)?;
+        renameat_with(CWD, from, CWD, to, RenameFlags::NOREPLACE).with_context(context)?;
+        parent
+            .sync_all()
+            .with_context(|| format!("已生成 {}，请检查目录同步状态", to.display()))?;
+    }
+    #[cfg(windows)]
+    mcbtodo_platform::private_file::publish(from, to).with_context(context)?;
+    Ok(())
 }
 
 fn read<T: DeserializeOwned>(kind: Kind, command: &mut Command) -> Result<T> {
@@ -367,6 +381,7 @@ impl Prepared {
     }
 
     /// Confirm the prepared generation without changing the terminal input identity.
+    #[cfg(target_os = "linux")]
     pub fn connect_terminal(
         &self,
         paths: &WorkspacePaths,
@@ -412,6 +427,7 @@ impl Prepared {
                     && desk.has_right(Right::Manage),
                 crate::ClientError::PermissionDenied
             );
+            #[cfg(target_os = "linux")]
             desk.verify_member_launch()?;
             Ok(desk)
         })
@@ -435,6 +451,7 @@ impl Prepared {
         // If the old root is missing or obsolete, an explicit --vault alone
         // cannot start it. Restore the exact bytes on failure, never clobber
         // another process's intervening choice.
+        #[cfg(target_os = "linux")]
         if let Some(before) = previous
             && location::resolve(paths, None).is_err()
         {

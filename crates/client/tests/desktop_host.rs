@@ -11,7 +11,7 @@ use mcbtodo_client::{
     ClientError, Credentials,
     desk::{
         Desk, DeskAction, WriteStatus,
-        workspace::{Kind, Target},
+        workspace::{Kind, Migration, Target},
     },
     host::{self, WorkspacePaths},
     model::WorkItemStatus,
@@ -97,5 +97,65 @@ fn original_desktop_owns_one_store_across_windows_and_restarts() -> Result<()> {
             .any(|msg| msg.user && msg.text == "本机记录")
     );
     assert_eq!(pref.read(&paths)?.as_deref(), Some("dark"));
+    Ok(())
+}
+
+#[test]
+#[ignore = "requires MCB_RUNTIME_DIR pointing to the paired core with SQLite backup and restore"]
+fn restore_keeps_the_old_selection_until_acceptance_and_reopens_the_reviewed_generation()
+-> Result<()> {
+    ensure!(std::env::var_os("MCB_RUNTIME_DIR").is_some());
+    ensure!(std::env::var_os("MCB_SESSION").is_none() && std::env::var_os("MCB_VAULT").is_none());
+    let home = tempfile::tempdir()?;
+    let paths = WorkspacePaths::from_home(home.path().canonicalize()?);
+    paths.prepare_state()?;
+    let original = paths.data_dir().join("restored-workspace");
+    let zone = chrono_tz::UTC;
+    let target = Target::discover(&paths, Some(&original))?;
+    let (_, result) = target.connect(&paths, Some(zone), None, "恢复演练");
+    let mut desk = result?;
+    desk.execute(DeskAction::Add("保留原始任务".into()))?;
+    let before = desk.view.cursor.clone();
+    let item = desk.view.rows[0].item.id;
+    drop(desk);
+
+    let archive = paths.home_dir().join("私有 工作区备份");
+    let output = std::process::Command::new(host::installed()?.path())
+        .env("HOME", paths.home_dir())
+        .env("USERPROFILE", paths.home_dir())
+        .arg("--vault")
+        .arg(&original)
+        .arg("backup")
+        .arg(&archive)
+        .output()?;
+    ensure!(
+        output.status.success(),
+        "backup: {}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    let target = Target::discover(&paths, Some(&archive))?;
+    assert_eq!(target.kind, Kind::Backup);
+    let plan = Migration::plan(&target, &paths)?;
+    assert_eq!(
+        plan.destination(),
+        paths.data_dir().join("restored-workspace-2")
+    );
+    assert!(plan.backup().is_none());
+    let prepared = plan.prepare(&paths, None)?;
+    assert_eq!(prepared.review().source, before);
+    assert_eq!(Target::discover(&paths, None)?.root, original);
+    let head = prepared.review().head.clone();
+    assert_eq!(head.root, before.root);
+    assert_ne!(head.epoch, before.epoch);
+    let desk = prepared.connect(&paths, zone, None)?;
+    assert_eq!(desk.view.cursor, head);
+    assert!(desk.is_owner() && desk.session_id().is_none());
+    assert_eq!(desk.view.rows[0].item.id, item);
+    let selected = Target::discover(&paths, None)?;
+    assert_eq!(selected.root, plan.destination().canonicalize()?);
+    drop((desk, prepared));
+    let reopened = Desk::calendar(&paths, selected.root, zone, None, None)?;
+    assert_eq!(reopened.view.cursor, head);
+    assert_eq!(reopened.view.rows[0].item.id, item);
     Ok(())
 }

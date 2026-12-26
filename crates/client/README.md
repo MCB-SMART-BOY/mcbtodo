@@ -202,17 +202,22 @@ display text. Always use the typed outcome for control flow. Use
 `desk.edit_resource(cursor, edit)` for document and scope operations.
 
 With `interactive` and `host`, inspect a workspace using
-`desk::workspace::Target::discover`. Ask the owner before creating, upgrading
-or restoring a workspace. Then call `target.connect(&paths, timezone, date, initial_name)`
-with optional view overrides and a name for new workspaces. Upgrades and
-backup restoration require Linux. The SDK checks the local core before these
-writes. On Linux it uses the same open executable for the check and the operation.
-Keep the returned target even on a connection failure so a retry can open
-an already prepared workspace without repeating the import.
+`desk::workspace::Target::discover`. For a current workspace or an empty directory
+approved by the owner, call `target.connect(&paths, timezone, date, initial_name)`.
+Keep the returned target so a failed connection can be retried after creation.
 
-For reviewed Linux migrations, use `Migration::plan` on an upgrade or backup target.
-After owner approval call `prepare`, present `Prepared::review` and obtain a second
-confirmation before calling `Prepared::connect`. Keep the original workspace offline.
+On Linux, macOS and Windows, use `desk::workspace::Migration::plan` for an older
+SQLite workspace or a backup. Stop all writers. Show the owner the source,
+`plan.destination()` and any unencrypted cold copy at `plan.backup()`. The plan
+chooses unused names, including when the selected root is already named
+`upgraded-workspace`. Windows requires local NTFS. After approval call
+`plan.prepare(&paths, manager)` to run the matching local core. If a name becomes
+occupied, show a new plan and ask again. The old selection stays in effect.
+
+Present `Prepared::review` and obtain a second confirmation before calling
+`Prepared::connect`. Retain the prepared copy for a connection retry. On macOS
+and Windows the workbench opens the reviewed root through the private attached
+owner before saving the selection. Keep the original workspace offline.
 Ordinary grants and sessions need to be issued again. Use `Desk::edit_team_at`
 to apply a roster change against the reviewed access snapshot. Refresh and review
 again on conflict. A team change never transfers current assignments.

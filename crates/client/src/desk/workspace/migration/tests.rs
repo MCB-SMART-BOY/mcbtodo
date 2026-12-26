@@ -1,6 +1,8 @@
 use super::*;
+#[cfg(unix)]
 use std::os::unix::fs::symlink;
 
+#[cfg(unix)]
 #[test]
 fn destination_never_reuses_a_directory_or_dangling_link() -> Result<()> {
     let home = tempfile::tempdir()?;
@@ -25,6 +27,9 @@ fn copy_rejects_aliases_and_keeps_unpublished_drafts_private() -> Result<()> {
     let copy = home.path().join("copy");
     copy::workspace(&source, &copy)?;
     assert_eq!(fs::read(copy.join("draft"))?, b"unpublished");
+    #[cfg(windows)]
+    read_private_file(&copy.join("draft"))?;
+    #[cfg(unix)]
     assert_eq!(
         fs::metadata(copy.join("draft"))?.permissions().mode() & 0o777,
         0o600
@@ -32,8 +37,11 @@ fn copy_rejects_aliases_and_keeps_unpublished_drafts_private() -> Result<()> {
     fs::hard_link(&draft, source.join("hard-link"))?;
     assert!(copy::workspace(&source, &home.path().join("reject-hard-link")).is_err());
     fs::remove_file(source.join("hard-link"))?;
-    symlink(home.path(), source.join("link"))?;
-    assert!(copy::workspace(&source, &home.path().join("reject-link")).is_err());
+    #[cfg(unix)]
+    {
+        symlink(home.path(), source.join("link"))?;
+        assert!(copy::workspace(&source, &home.path().join("reject-link")).is_err());
+    }
     Ok(())
 }
 
@@ -44,7 +52,7 @@ fn plan_is_read_only_and_refuses_nested_output() -> Result<()> {
     let home = temp.path().canonicalize()?;
     let paths = WorkspacePaths::from_home(home.clone());
     let root = home.join("legacy");
-    fs::create_dir_all(root.join(".mcb"))?;
+    super::super::tests::create_control(&root)?;
     fs::write(
         root.join(".mcb/manifest.toml"),
         manifest_for(Id::new_v4(), PERSONAL_SOURCE),
@@ -65,17 +73,90 @@ fn plan_is_read_only_and_refuses_nested_output() -> Result<()> {
 }
 
 #[test]
+fn selected_upgrade_uses_fresh_reviewed_names_and_never_retargets_after_consent() -> Result<()> {
+    use mcbtodo_platform::workspace::manifest::{CURRENT_CONTRACT, PERSONAL_SOURCE, manifest_for};
+    let temp = tempfile::tempdir()?;
+    let paths = WorkspacePaths::from_home(temp.path().canonicalize()?);
+    paths.prepare_state()?;
+    let root = paths.data_dir().join("upgraded-workspace");
+    let prior = paths.data_dir().join("pre-upgrade-workspace");
+    fs::create_dir(&prior)?;
+    let id = Id::new_v4();
+    super::super::tests::create_control(&root)?;
+    let manifest = root.join(".mcb/manifest.toml");
+    fs::write(&manifest, manifest_for(id, CURRENT_CONTRACT))?;
+    location::select(&paths, &root, id)?;
+    fs::write(&manifest, manifest_for(id, PERSONAL_SOURCE))?;
+    let original = selection(&paths)?;
+    let target = Target::discover(&paths, None)?;
+    assert_eq!(target.kind, Kind::Upgrade);
+    assert_eq!(target.root, root);
+    let plan = Migration::plan(&target, &paths)?;
+    let second = paths.data_dir().join("upgraded-workspace-2");
+    assert_eq!(plan.destination(), second);
+    assert_eq!(
+        plan.backup().unwrap(),
+        paths.data_dir().join("pre-upgrade-workspace-2")
+    );
+    assert!(!second.exists() && !plan.backup().unwrap().exists());
+    assert!(
+        target
+            .clone()
+            .connect(&paths, Some(Tz::UTC), None, "unused")
+            .1
+            .is_err()
+    );
+    fs::create_dir(&second)?;
+    let error = plan
+        .prepare(&paths, None)
+        .err()
+        .context("occupied destination accepted")?;
+    assert_eq!(
+        SetupIssue::classify(&error),
+        Some(SetupIssue::DestinationExists)
+    );
+    let third = paths.data_dir().join("upgraded-workspace-3");
+    assert!(!third.exists() && !plan.backup().unwrap().exists());
+    assert_eq!(Migration::plan(&target, &paths)?.destination(), third);
+    assert_eq!(selection(&paths)?, original);
+    assert_eq!(
+        fs::read_to_string(manifest)?,
+        manifest_for(id, PERSONAL_SOURCE)
+    );
+    Ok(())
+}
+
+#[test]
+fn publishing_a_reviewed_copy_never_replaces_even_an_empty_directory() -> Result<()> {
+    let temp = tempfile::tempdir()?;
+    let from = temp.path().join("staging");
+    let to = temp.path().join("restored-workspace");
+    fs::create_dir(&from)?;
+    fs::write(from.join("draft"), "unpublished")?;
+    fs::create_dir(&to)?;
+    assert!(publish(&from, &to).is_err());
+    assert_eq!(fs::read_dir(&to)?.count(), 0);
+    let next = destination(to)?;
+    assert_eq!(next, temp.path().join("restored-workspace-2"));
+    publish(&from, &next)?;
+    assert_eq!(fs::read(next.join("draft"))?, b"unpublished");
+    Ok(())
+}
+
+#[test]
 #[ignore = "requires MCB_TEST_OLD_CORE and MCB_RUNTIME_DIR pointing to a compatible new core"]
 fn real_migration_with_ordinary_grants_sessions_and_restore() -> Result<()> {
     let temp = tempfile::tempdir()?;
     let home = temp.path().canonicalize()?;
     let paths = WorkspacePaths::from_home(home.clone());
-    let root = home.join("legacy");
+    paths.prepare_state()?;
+    let root = paths.data_dir().join("upgraded-workspace");
     let old = |args: &[&str]| -> Result<serde_json::Value> {
         let result =
             Command::new(std::env::var_os("MCB_TEST_OLD_CORE").context("missing old core")?)
                 .env_clear()
                 .env("HOME", &home)
+                .env("USERPROFILE", &home)
                 .arg("--vault")
                 .arg(&root)
                 .args(args)
@@ -113,6 +194,10 @@ fn real_migration_with_ordinary_grants_sessions_and_restore() -> Result<()> {
     let original = fs::read(root.join(".mcb/workspace.sqlite3"))?;
     let initial = selection(&paths)?;
     let plan = Migration::plan(&Target::discover(&paths, None)?, &paths)?;
+    assert_eq!(
+        plan.destination(),
+        paths.data_dir().join("upgraded-workspace-2")
+    );
     let lock = OwnerLock::acquire(&root.join(".mcb"))?;
     let error = plan
         .prepare(&paths, None)
