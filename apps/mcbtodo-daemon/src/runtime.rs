@@ -790,6 +790,17 @@ fn worker_binary_path() -> Result<PathBuf> {
 // and installed services always use the running core image above.
 #[cfg(test)]
 fn worker_binary_path() -> Result<PathBuf> {
+    // With build.build-dir, the harness and final binaries have distinct roots.
+    // xtask supplies Cargo's executable for this feature set. Plain cargo test
+    // still supports a prebuilt binary beside the conventional deps directory.
+    if let Some(path) = std::env::var_os("MCBTODO_TEST_CORE") {
+        let core = PathBuf::from(path);
+        ensure!(
+            core.is_absolute() && core.is_file(),
+            "MCBTODO_TEST_CORE must name a built executable by absolute path"
+        );
+        return Ok(core);
+    }
     let harness = std::env::current_exe()?;
     let profile = harness
         .ancestors()

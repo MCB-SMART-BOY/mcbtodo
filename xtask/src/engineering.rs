@@ -145,9 +145,9 @@ pub(crate) fn verify(root: &Path, profile: Profile) -> Result<()> {
         "-D",
         "warnings",
     ]))?;
-    #[cfg(target_os = "linux")]
-    run(cargo(root).args(["build", "--locked", "-p", "mcbtodo"]))?;
     let mut tests = cargo(root);
+    #[cfg(target_os = "linux")]
+    tests.env("MCBTODO_TEST_CORE", build(root, false)?.join("mcbtodo"));
     if matches!(profile, Profile::Ci) && cfg!(target_os = "linux") {
         tests.env("MCBTODO_REQUIRE_SANDBOX", "1");
     }
@@ -184,16 +184,11 @@ pub(crate) fn verify(root: &Path, profile: Profile) -> Result<()> {
                 .env_remove("MCB_VAULT")
                 .env_remove("MCB_SESSION"))?;
             let minimal = target(root)?.join("minimal");
-            run(cargo(root)
-                .args([
-                    "build",
-                    "--locked",
-                    "-p",
-                    "mcbtodo",
-                    "--no-default-features",
-                    "--target-dir",
-                ])
-                .arg(&minimal))?;
+            let mut compile = cargo(root);
+            compile
+                .args(["build", "--no-default-features", "--target-dir"])
+                .arg(&minimal);
+            let minimal_bin = build_programs(compile)?;
             run(cargo(root)
                 .args([
                     "test",
@@ -203,7 +198,8 @@ pub(crate) fn verify(root: &Path, profile: Profile) -> Result<()> {
                     "--no-default-features",
                     "--target-dir",
                 ])
-                .arg(&minimal))?;
+                .arg(&minimal)
+                .env("MCBTODO_TEST_CORE", minimal_bin.join("mcbtodo")))?;
             ensure!(
                 before == fingerprints(&bin)?,
                 "minimal tests changed the standard binaries"
