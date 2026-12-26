@@ -467,18 +467,42 @@ impl Facts {
         Ok(user)
     }
 
-    /// Losing one membership can invalidate another user's delegated path,
-    /// even several levels down. Only inspect credentials after the cut.
+    /// Derive implicit revocations from the unmodified facts. Only the grants
+    /// issued directly through a departing member's team are permanently cut.
+    /// Descendants lose their live path without rewriting their own history.
     pub(super) fn retiring(&self, change: &Change) -> Retired {
         let mut retired = Retired::default();
-        let cut = match change {
+        let management_cut = match change {
             Change::Grant(g) => g.revoked && g.rights.contains(&Right::Manage),
-            Change::Roster(e) => e.remove.is_some() && self.manages_team(e.team),
+            Change::Roster(edit) => {
+                let Some(user) = edit.remove else {
+                    return retired;
+                };
+                for g in self.grants.values() {
+                    if !g.revoked
+                        && g.issuer == user
+                        && let Some(parent) = g.parent.and_then(|id| self.grants.get(&id))
+                        && parent.subject == Subject::Team(edit.team)
+                    {
+                        retired.grants.push(g.id);
+                    }
+                }
+                self.manages_team(edit.team)
+            }
+            Change::Restored { .. } => {
+                for g in self.grants.values() {
+                    if !g.revoked && !g.rights.contains(&Right::Manage) {
+                        retired.grants.push(g.id);
+                    }
+                }
+                false
+            }
             _ => false,
         };
-        if !cut {
+        if !management_cut {
             return retired;
         }
+        // A management credential may depend on the cut several levels down.
         let subjects: BTreeSet<_> = self
             .grants
             .values()
@@ -504,12 +528,15 @@ impl Facts {
         retired
     }
 
-    pub(super) fn retire_credentials(&mut self, retired: &Retired) {
+    pub(super) fn retire(&mut self, retired: &Retired) {
         if retired.local {
             self.local_user = None;
         }
         for id in &retired.sessions {
             self.sessions.get_mut(id).unwrap().closed = true;
+        }
+        for id in &retired.grants {
+            self.grants.get_mut(id).unwrap().revoked = true;
         }
     }
 
@@ -554,6 +581,18 @@ impl Facts {
     /// Live planning and replay share both authority checks and postconditions.
     pub fn access_effect(&self, c: &Change, actor: Option<&Attribution>) -> Valid<Effect> {
         self.access_decision(c, actor).map(|(effect, _)| effect)
+    }
+
+    /// Check the recorded effect before applying the same decision once.
+    pub fn replay_access(&mut self, change: &Change, receipt: &super::Receipt) -> Valid<()> {
+        let (effect, retired) = self.access_decision(change, receipt.actor.as_ref())?;
+        check(
+            receipt.effect.as_ref() == Some(&effect),
+            "invalid access receipt",
+        )?;
+        self.retire(&retired);
+        self.replace(change);
+        Ok(())
     }
 
     pub(super) fn access_decision(
@@ -680,11 +719,12 @@ impl Facts {
     }
 }
 
-/// Sorted by session ID, like Facts.sessions. Not part of the journal.
+/// Derived effects in ID order, like the corresponding fact maps. Not journaled.
 #[derive(Default)]
 pub(super) struct Retired {
     pub local: bool,
     pub sessions: Vec<Id>,
+    pub grants: Vec<Id>,
 }
 
 impl State {

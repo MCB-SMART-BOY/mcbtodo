@@ -556,11 +556,8 @@ pub(super) fn recover(db: &Connection, times: &mut OpenTimings) -> Result<Recove
                     // A later close or revocation must not conceal a broken
                     // grant lineage or an illegal transition at issuance.
                     ensure!(changes.len() == 1, "mixed access decision");
-                    ensure!(
-                        receipt.effect
-                            == Some(facts.access_effect(change, receipt.actor.as_ref())?),
-                        "invalid access receipt"
-                    );
+                    facts.replay_access(change, &receipt)?;
+                    continue;
                 }
                 Change::Membership { member, .. } if facts.is_user(member.item) => {
                     anyhow::bail!("user membership requires a roster decision")

@@ -351,7 +351,7 @@ pub struct Facts {
 pub struct State {
     root: Id,
     facts: Facts,
-    // Only the matching subject's grants participate in an admission decision.
+    // All and only non-revoked grants. Lineage is checked at lookup time.
     by_subject: BTreeMap<(access::Subject, Id), BTreeSet<Id>>,
     teams: BTreeMap<Id, BTreeSet<Id>>,
     dag: Dag<Id>,
@@ -425,7 +425,7 @@ impl Facts {
     }
 
     pub fn apply(&mut self, change: &Change) {
-        self.retire_credentials(&self.retiring(change));
+        self.retire(&self.retiring(change));
         self.replace(change);
     }
 
@@ -435,11 +435,6 @@ impl Facts {
                 self.local_user = local.or_else(|| self.recovery_user(None).ok());
                 for session in self.sessions.values_mut() {
                     session.closed = true;
-                }
-                for grant in self.grants.values_mut() {
-                    if !grant.rights.contains(&access::Right::Manage) {
-                        grant.revoked = true;
-                    }
                 }
             }
             Change::User(row) => {
@@ -494,21 +489,6 @@ impl Facts {
                             s.management = true;
                         } else {
                             s.closed = true;
-                        }
-                    }
-                }
-                // End this membership interval permanently, including when the
-                // same account later rejoins. Descendants follow their parent.
-                if let Some(user) = edit.remove {
-                    let parents: BTreeSet<_> = self
-                        .grants
-                        .values()
-                        .filter(|g| g.subject == access::Subject::Team(edit.team))
-                        .map(|g| g.id)
-                        .collect();
-                    for g in self.grants.values_mut() {
-                        if g.issuer == user && g.parent.is_some_and(|p| parents.contains(&p)) {
-                            g.revoked = true;
                         }
                     }
                 }
@@ -802,6 +782,17 @@ impl State {
         self.apply_committed(plan).0
     }
 
+    fn unindex_grant(&mut self, id: Id) {
+        let grant = &self.facts.grants[&id];
+        let key = (grant.subject, grant.scope);
+        if let Some(ids) = self.by_subject.get_mut(&key) {
+            ids.remove(&id);
+            if ids.is_empty() {
+                self.by_subject.remove(&key);
+            }
+        }
+    }
+
     /// Install the accepted proposal on its exclusive base and hand ownership
     /// of its exact changes to the publisher without walking the store again.
     pub fn apply_committed(&mut self, plan: Plan) -> (Receipt, Vec<Change>, Vec<WorkItem>) {
@@ -835,19 +826,12 @@ impl State {
                 self.blocked.insert(item, count);
             }
         }
-        self.facts.retire_credentials(&plan.retired);
+        self.facts.retire(&plan.retired);
+        for &id in &plan.retired.grants {
+            self.unindex_grant(id);
+        }
         for change in &plan.changes {
             match change {
-                Change::Restored { .. } => {
-                    self.by_subject.retain(|_, ids| {
-                        ids.retain(|id| {
-                            self.facts.grants[id]
-                                .rights
-                                .contains(&access::Right::Manage)
-                        });
-                        !ids.is_empty()
-                    });
-                }
                 Change::Roster(edit) => {
                     for (m, present) in edit.changes() {
                         if present {
@@ -860,18 +844,12 @@ impl State {
                         }
                     }
                 }
+                Change::Grant(g) if g.revoked => self.unindex_grant(g.id),
                 Change::Grant(g) => {
-                    let key = (g.subject, g.scope);
-                    if g.revoked {
-                        if let Some(grants) = self.by_subject.get_mut(&key) {
-                            grants.remove(&g.id);
-                            if grants.is_empty() {
-                                self.by_subject.remove(&key);
-                            }
-                        }
-                    } else {
-                        self.by_subject.entry(key).or_default().insert(g.id);
-                    }
+                    self.by_subject
+                        .entry((g.subject, g.scope))
+                        .or_default()
+                        .insert(g.id);
                 }
                 Change::Relation(r) if r.kind == RelationKind::Requires => {
                     self.requirements.insert((r.source, r.target), r.id);
@@ -894,7 +872,9 @@ impl State {
         let local = Some(self.facts.recovery_user(requested)?);
         let from = base.epoch;
         let mut plan = Plan::new(base, Id::new_v4());
-        plan.changes.push(Change::Restored { from, local });
+        let change = Change::Restored { from, local };
+        plan.retired = self.facts.retiring(&change);
+        plan.changes.push(change);
         plan.receipt.effect = Some(access::Effect::Restored { from });
         plan.receipt.cursor.epoch = Id::new_v4();
         plan.receipt.cursor.seq += 1;
@@ -1132,6 +1112,11 @@ impl Plan {
     }
     pub fn retired_sessions(&self) -> &[Id] {
         &self.retired.sessions
+    }
+    /// Grants revoked implicitly by a roster change or recovery. Explicit
+    /// revocations already carry their complete row in Change::Grant.
+    pub fn retired_grants(&self) -> &[Id] {
+        &self.retired.grants
     }
 
     pub fn changes(&self) -> &[Change] {

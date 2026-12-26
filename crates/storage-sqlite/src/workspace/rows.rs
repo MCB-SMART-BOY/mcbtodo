@@ -171,8 +171,7 @@ fn calendar(item: &WorkItem) -> (Option<String>, Option<String>, Option<String>)
     )
 }
 
-// These are effects of the same grant/roster decision, not separate requests.
-// The domain derives them from the post-change graph on both commit and replay.
+// Persist exactly the implicit effects derived by the domain for this commit.
 pub(super) fn retire(db: &Connection, plan: &Plan) -> Result<()> {
     if plan.retire_local() {
         ensure!(
@@ -190,6 +189,14 @@ pub(super) fn retire(db: &Connection, plan: &Plan) -> Result<()> {
             "missing management session"
         );
     }
+    for id in plan.retired_grants() {
+        ensure!(
+            db.prepare_cached("UPDATE grants SET revoked=1 WHERE id=?1 AND revoked=0")?
+                .execute([id.as_bytes()])?
+                == 1,
+            "missing or already revoked grant"
+        );
+    }
     Ok(())
 }
 
@@ -202,11 +209,6 @@ pub(super) fn write(db: &Connection, change: &Change) -> Result<()> {
                 [local.context("missing local recovery user")?.as_bytes()],
             )?;
             db.execute("UPDATE sessions SET closed=1 WHERE closed=0", [])?;
-            db.execute(
-                "UPDATE grants SET revoked=1 WHERE revoked=0 AND NOT EXISTS
-                    (SELECT 1 FROM json_each(grants.rights) WHERE value='manage')",
-                [],
-            )?;
         }
         Change::User(u) => {
             db.prepare_cached("INSERT INTO users(id,name) VALUES(?1,?2)")?
@@ -237,13 +239,6 @@ pub(super) fn write(db: &Connection, change: &Change) -> Result<()> {
         }
         Change::Roster(edit) => {
             ensure!(edit.session.is_none(), "cannot promote an existing ticket");
-            if let Some(user) = edit.remove {
-                db.execute(
-                    "UPDATE grants SET revoked=1 WHERE revoked=0 AND issuer=?1
-                     AND parent IN (SELECT id FROM grants WHERE team=?2)",
-                    params![user.as_bytes(), edit.team.as_bytes()],
-                )?;
-            }
             for (member, present) in edit.changes() {
                 let sql = if present {
                     "INSERT INTO roster(scope,user) VALUES(?1,?2)"

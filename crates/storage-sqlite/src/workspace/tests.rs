@@ -361,24 +361,43 @@ fn interrupt(path: &Path, test: &str, phase: &str) -> Result<()> {
 
 #[test]
 fn interrupted_revocation_invalidates_a_delegation_only_after_commit() -> Result<()> {
-    use access::{Grant, Right, User};
+    use access::{Grant, Right, RosterEdit, Subject, User};
     const PARENT: Id = Id::from_u128(63);
     const CHILD: Id = Id::from_u128(64);
+    let [pat, lee] = [61, 62].map(Id::from_u128);
+    let roster = |team, remove, add| {
+        Change::Roster(RosterEdit {
+            team,
+            remove,
+            add,
+            session: None,
+        })
+    };
+    let cut = |grant: &Grant| match grant.subject {
+        Subject::Team(team) => roster(team, Some(pat), None),
+        Subject::User(_) => Change::Grant(Grant {
+            revoked: true,
+            ..grant.clone()
+        }),
+    };
     let access = |change| Action::Access {
         change: Box::new(change),
     };
     if let Some(path) = std::env::var_os(TARGET) {
         let mut r = open(Path::new(&path))?;
-        let mut grant = r.state.grant(PARENT).unwrap().clone();
-        grant.revoked = true;
-        accept_admin(&mut r, Change::Grant(grant), REQUEST)?;
+        let change = cut(r.state.grant(PARENT).unwrap());
+        accept_admin(&mut r, change, REQUEST)?;
         anyhow::bail!("did not reach interruption point");
     }
-    for phase in ["before", "after"] {
+    for (phase, team_exit) in [
+        ("before", false),
+        ("after", false),
+        ("before", true),
+        ("after", true),
+    ] {
         let tmp = seeded()?;
         let mut r = open(tmp.path())?;
         let owner = r.state.local_user().unwrap().id;
-        let [pat, lee] = [61, 62].map(Id::from_u128);
         for (id, name) in [(pat, "Pat"), (lee, "Lee")] {
             let user = User {
                 id,
@@ -395,13 +414,20 @@ fn interrupted_revocation_invalidates_a_delegation_only_after_commit() -> Result
             management: false,
         };
         accept_admin(&mut r, Change::Session(session.clone()), Id::new_v4())?;
-        for (id, issuer, user, parent) in
-            [(PARENT, owner, pat, None), (CHILD, pat, lee, Some(PARENT))]
-        {
+        let subject = if team_exit {
+            accept_admin(&mut r, roster(session.scope, None, Some(pat)), Id::new_v4())?;
+            Subject::Team(session.scope)
+        } else {
+            Subject::User(pat)
+        };
+        for (id, issuer, subject, parent) in [
+            (PARENT, owner, subject, None),
+            (CHILD, pat, Subject::User(lee), Some(PARENT)),
+        ] {
             let grant = Grant {
                 id,
                 issuer,
-                subject: access::Subject::User(user),
+                subject,
                 parent,
                 scope: r.store.head().root,
                 rights: [Right::Read, Right::Delegate].into(),
@@ -435,19 +461,18 @@ fn interrupted_revocation_invalidates_a_delegation_only_after_commit() -> Result
         let r = open(tmp.path())?;
         let committed = phase == "after";
         assert_eq!(r.store.receipt(REQUEST)?.is_some(), committed);
-        assert_eq!(r.state.grant(PARENT).unwrap().revoked, committed);
+        let parent = r.state.grant(PARENT).unwrap();
+        assert_eq!(parent.revoked, committed && !team_exit);
+        if team_exit {
+            assert_eq!(r.state.holds(pat, parent), !committed);
+        }
         let child = r.state.grant(CHILD).unwrap();
-        assert!(
-            !child.revoked,
-            "the inherited effect should not rewrite child grants"
-        );
+        // Only leaving the team ends this membership interval permanently.
+        assert_eq!(child.revoked, committed && team_exit);
         assert_eq!(r.state.active(child), !committed);
         let page = r.store.changes_since(&base, 1)?.unwrap();
         if committed {
-            assert_eq!(
-                page[0].1,
-                [Change::Grant(r.state.grant(PARENT).unwrap().clone())]
-            );
+            assert_eq!(page[0].1, [cut(parent)]);
         } else {
             assert!(page.is_empty());
         }
