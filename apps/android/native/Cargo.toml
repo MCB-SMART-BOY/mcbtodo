@@ -4,7 +4,7 @@ resolver = "3"
 [package]
 name = "mcbtodo-mobile"
 description = "Local mcbtodo workspace owner for Android"
-version = "0.11.0-rc.2"
+version = "0.11.0-rc.3"
 edition = "2024"
 rust-version = "1.100"
 license = "Apache-2.0"
@@ -19,9 +19,9 @@ anyhow = "1"
 chrono = { version = "0.4", features = ["serde"] }
 chrono-tz = { version = "0.10.4", features = ["serde"] }
 jni = "0.22.5"
-mcbtodo-application = { path = "../../../crates/application", version = "=0.11.0-rc.2", default-features = false }
-mcbtodo-domain = { path = "../../../crates/domain", version = "=0.11.0-rc.2" }
-mcbtodo-platform = { path = "../../../crates/platform", version = "=0.11.0-rc.2" }
+mcbtodo-application = { path = "../../../crates/application", version = "=0.11.0-rc.3", default-features = false }
+mcbtodo-domain = { path = "../../../crates/domain", version = "=0.11.0-rc.3" }
+mcbtodo-platform = { path = "../../../crates/platform", version = "=0.11.0-rc.3" }
 tar = { version = "0.4.47", default-features = false }
 sha2 = "0.11"
 hex = "0.4"
