@@ -163,6 +163,38 @@ fn setup(capacity: usize) -> Result<(TempDir, Resident)> {
 }
 
 #[test]
+fn resident_backup_is_a_stable_cut_while_the_local_owner_keeps_working() -> Result<()> {
+    let (root, mut owner) = setup(8)?;
+    let private = tempfile::tempdir()?;
+    let first = private.path().join("first");
+    let second = private.path().join("second");
+    let before = owner.status()?;
+    assert!(owner.backup(&root.path().join("inside")).is_err());
+    assert!(!root.path().join("inside").try_exists()?);
+    owner.backup(&first)?;
+    assert_eq!(owner.status()?, before);
+    let receipt = submit(&mut owner, vec![Action::Done { items: vec![A] }])?;
+    assert!(owner.backup(&first).is_err());
+    owner.backup(&second)?;
+    assert_eq!(Workspace::verify_backup(&first)?.cursor, before.head);
+    assert_eq!(Workspace::verify_backup(&second)?.cursor, receipt.cursor);
+
+    for (archive, name, included) in [(&first, "old", false), (&second, "new", true)] {
+        let destination = private.path().join(name);
+        let restored = Workspace::restore(archive, &destination)?;
+        assert_eq!(restored.head.root, before.head.root);
+        assert_ne!(restored.head.epoch, before.head.epoch);
+        let copy = Workspace::open(&destination)?;
+        assert_eq!(
+            copy.receipt(receipt.request_id)?,
+            included.then(|| receipt.clone())
+        );
+    }
+    assert_eq!(owner.status()?.head, receipt.cursor);
+    Ok(())
+}
+
+#[test]
 fn daily_preview_and_confirmation_cover_creation_and_dependency_changes() -> Result<()> {
     let (_dir, mut service) = setup(8)?;
     let home = service.workspace.head().root;

@@ -217,6 +217,19 @@ impl Resident {
         self.workspace.uncertain()
     }
 
+    /// Snapshot the owned workspace between requests. The local host supplies a
+    /// new private directory outside the root and serializes pending actions.
+    /// This operation is deliberately absent from the client command protocol.
+    pub fn backup(&self, destination: &std::path::Path) -> Result<()> {
+        ensure!(self.admission.is_none(), "backup requires the local owner");
+        ensure!(
+            !self.uncertain(),
+            "reopen after an uncertain commit before backup"
+        );
+        self.workspace.backup(destination)?;
+        Ok(())
+    }
+
     pub fn submit(&mut self, req: &Request) -> Result<Receipt> {
         Ok(self.profile(req)?.0)
     }
