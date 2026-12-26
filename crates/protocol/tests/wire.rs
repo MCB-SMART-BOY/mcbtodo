@@ -147,6 +147,25 @@ fn reject_missing_contract_before_dispatching_a_valid_request() {
 }
 
 #[test]
+fn rejection_is_readable_by_legacy_peers_but_never_an_admissible_reply() {
+    let mut bytes = Vec::new();
+    wire::reject_version(&mut bytes).unwrap();
+    let value: serde_json::Value = serde_json::from_slice(&bytes[4..]).unwrap();
+    assert_eq!(
+        value,
+        serde_json::json!({"protocol_version": 11, "body": null})
+    );
+    assert!(matches!(
+        wire::read::<serde_json::Value>(&mut bytes.as_slice()),
+        Err(ProtocolError::UnsupportedContract)
+    ));
+    assert!(matches!(
+        wire::read_reply(&mut bytes.as_slice()),
+        Err(ProtocolError::UnsupportedContract)
+    ));
+}
+
+#[test]
 fn reject_obsolete_protocol_before_dispatching_a_valid_request() {
     let json = br#"{"protocol_version":1,"body":{"command":"status"}}"#;
     let mut contents = u32::try_from(json.len()).unwrap().to_be_bytes().to_vec();
@@ -158,11 +177,11 @@ fn reject_obsolete_protocol_before_dispatching_a_valid_request() {
 }
 
 #[test]
-fn workspace_ipc_ten_rejects_legacy_frames_on_both_paths() {
+fn workspace_ipc_eleven_rejects_legacy_frames_on_both_paths() {
     let mut frame = Vec::new();
     wire::write(&mut frame, &Request::Status).unwrap();
     let envelope: serde_json::Value = serde_json::from_slice(&frame[4..]).unwrap();
-    assert_eq!(envelope["protocol_version"], 10);
+    assert_eq!(envelope["protocol_version"], 11);
 
     // IPC 9 would silently omit extra blocks and plan sources.
     let previous = br#"{"protocol_version":9,"body":{"command":"status"}}"#;
@@ -193,12 +212,12 @@ fn workspace_ipc_ten_rejects_legacy_frames_on_both_paths() {
 
 #[test]
 fn reports_version_before_decoding_an_unknown_request() {
-    let json = br#"{"protocol_version":11,"body":{"command":"future_command"}}"#;
+    let json = br#"{"protocol_version":12,"body":{"command":"future_command"}}"#;
     let mut contents = u32::try_from(json.len()).unwrap().to_be_bytes().to_vec();
     contents.extend_from_slice(json);
     assert!(matches!(
         wire::read::<Request>(&mut Cursor::new(contents)),
-        Err(ProtocolError::UnsupportedVersion(11))
+        Err(ProtocolError::UnsupportedVersion(12))
     ));
 }
 
@@ -444,5 +463,23 @@ fn daily_batch_and_single_keep_the_same_cursors_even_across_frames() {
             wire::read_reply(&mut bytes.as_slice()).unwrap(),
             Response::Daily(Box::new(page))
         );
+    }
+}
+
+#[test]
+fn reject_parallel_previews_and_unidentified_or_wrong_contracts_before_body_decode() {
+    for json in [
+        r#"{"protocol_version":10,"body":{"command":"status"}}"#,
+        r#"{"protocol_version":11,"body":{"command":"status"}}"#,
+        r#"{"protocol_version":11,"workspace_contract":"different","body":{"command":"status"}}"#,
+    ] {
+        let mut frame = (json.len() as u32).to_be_bytes().to_vec();
+        frame.extend_from_slice(json.as_bytes());
+        for err in [
+            wire::read::<Request>(&mut frame.as_slice()).unwrap_err(),
+            wire::read_reply(&mut frame.as_slice()).unwrap_err(),
+        ] {
+            assert!(err.to_string().contains("unsupported IPC"), "{err}");
+        }
     }
 }

@@ -27,7 +27,7 @@ const NOTES: Tool = read(
 );
 const SUBMIT: Tool = write(
     "workspace_submit",
-    "Submit one work transaction. Copy base from daily_workbench view.cursor. For add, use the workspace's scope as home. Generate fresh request and item UUIDs. Retry uncertain outcomes only with the identical request. Done and reopen must be standalone actions. For segments, replace all intervals in order, including the original block. Use an empty array to clear them.",
+    "Submit one work transaction. Copy base from daily_workbench view.cursor. For add, use the workspace's scope as home. Generate fresh request and item UUIDs. Retry uncertain outcomes only with the identical request. Done and reopen must be standalone actions. Use schedule only for work with at most one interval. For segments, replace all intervals in order, including the original block. Use an empty array to clear them.",
     &["request"],
     &[],
 );
@@ -158,7 +158,7 @@ fn field(key: &str) -> Value {
         }
         "original" => json!({
             "type":"object","additionalProperties":false,"required":["start","end"],
-            "description":"Copy item.block in UTC.",
+            "description":"Copy the exact item.block or one item.extra_blocks entry in UTC. Use a separate move per interval, selecting all time rows for the same work together.",
             "properties":{"start":{"type":"string","format":"date-time"},"end":{"type":"string","format":"date-time"}}
         }),
         "only" => json!({"type":"array","minItems":1,"maxItems":MAX_PLAN_ROWS,"uniqueItems":true,

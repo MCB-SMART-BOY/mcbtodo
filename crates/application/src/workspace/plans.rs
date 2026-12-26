@@ -13,6 +13,8 @@ use mcbtodo_domain::{
 use sha2::{Digest, Sha256};
 use std::collections::BTreeMap;
 
+mod segments;
+
 struct Preview {
     plan: DayPlan,
     actions: Vec<Action>,
@@ -167,6 +169,7 @@ impl Resident {
                     zone,
                     scope,
                     strict,
+                    &[],
                 )
                 .0;
                 if filing {
@@ -247,6 +250,7 @@ impl Resident {
                                     zone,
                                     scope,
                                     strict,
+                                    &[],
                                 )
                                 .0;
                                 let show = |item: &mcbtodo_domain::workspace::WorkItem| {
@@ -432,6 +436,17 @@ impl Resident {
         request: PlanRequest,
     ) -> Result<PlanResponse> {
         let scope = scope.unwrap_or(self.workspace.head().root);
+        let author_zone = match &request {
+            PlanRequest::Apply { id, .. }
+            | PlanRequest::Undo { id, .. }
+            | PlanRequest::Show { id } => self
+                .workspace
+                .current()?
+                .proposal(*id)
+                .map(|r| r.timezone.parse::<Tz>())
+                .transpose()?,
+            _ => None,
+        };
         let mut decision = match request {
             PlanRequest::List => return Ok(PlanResponse::Plans(self.summaries(Some(scope))?)),
             PlanRequest::Workbench { .. } => bail!("use the workspace board"),
@@ -499,6 +514,11 @@ impl Resident {
                         state.visible(Some(scope), id, true)
                     })
             });
+        }
+        if decision.status != PlanStatus::Draft
+            && let Some(zone) = author_zone
+        {
+            segments::qualify_decision(&mut decision, zone);
         }
         Ok(PlanResponse::Plan(Box::new(decision)))
     }
@@ -711,6 +731,7 @@ impl Resident {
             edge
         };
         let mut fields = BTreeSet::new();
+        let mut schedules = segments::Schedules::default();
         let mut overlaps = Vec::new();
         if plan.status == PlanStatus::Draft {
             let local: BTreeMap<_, _> = plan
@@ -816,37 +837,8 @@ impl Resident {
                         )
                     }
                     Edit::Schedule { .. } | Edit::Unschedule { .. } => {
-                        let (original, to) = match &row.edit {
-                            Edit::Schedule {
-                                start,
-                                end,
-                                replace,
-                                preview,
-                                ..
-                            } => {
-                                ensure!(!preview, "plan rows cannot include a nested preview");
-                                (
-                                    *replace,
-                                    Some(block(
-                                        parse_block(start, end, zone)
-                                            .map_err(anyhow::Error::msg)?,
-                                    )),
-                                )
-                            }
-                            Edit::Unschedule { remove, .. } => (Some(*remove), None),
-                            _ => unreachable!(),
-                        };
-                        if original.map(block) != w.block {
-                            issue("time block changed. Specify the original interval to move it")
-                        }
-                        row.before = interval(w.block, zone);
-                        row.after = interval(to, zone);
-                        (
-                            "time",
-                            None,
-                            Action::Schedule { id, block: to },
-                            Action::Schedule { id, block: w.block },
-                        )
+                        schedules.stage(row, i + 1, w, zone, &mut plan.issues)?;
+                        continue;
                     }
                     Edit::Dependency {
                         prerequisite, add, ..
@@ -891,6 +883,7 @@ impl Resident {
                     inverse.push(undo);
                 }
             }
+            schedules.finish(&mut actions, &mut inverse);
         } else if plan.status == PlanStatus::Applied {
             actions.clone_from(&record.undo);
             for &id in record.revisions.keys() {
@@ -920,13 +913,23 @@ impl Resident {
                 }
             }
             if plan.issues.is_empty()
-                && actions
-                    .iter()
-                    .any(|a| matches!(a, Action::Schedule { block: Some(_), .. }))
+                && actions.iter().any(|a| {
+                    matches!(
+                        a,
+                        Action::Schedule { block: Some(_), .. } | Action::Segments { .. }
+                    )
+                })
             {
                 let calendar = calendar.catch_up(state, head)?;
-                (plan.conflicts, overlaps) =
-                    conflicts(state, calendar, &actions, zone, record.scope, strict);
+                (plan.conflicts, overlaps) = conflicts(
+                    state,
+                    calendar,
+                    &actions,
+                    zone,
+                    record.scope,
+                    strict,
+                    &segments::targets(&plan, zone)?,
+                );
             }
         }
         if plan.status == PlanStatus::Draft
@@ -965,6 +968,7 @@ fn conflicts(
     zone: Tz,
     scope: Id,
     strict: bool,
+    targets: &[segments::Target],
 ) -> (Vec<String>, Vec<(Id, TimeBlock)>) {
     let moves: BTreeMap<_, _> = actions
         .iter()
@@ -980,66 +984,75 @@ fn conflicts(
             _ => None,
         })
         .collect();
-    // Cap only the display. The selected final slots plus every other
-    // overlapping item and its slot are still bound by the plan proof.
-    // Keep the original ordered inputs for ordinary previews. In dense
-    // calendars each subsequent slot need only be recorded once.
+    // The proof binds every occupied peer interval, even past the notice cap.
+    // Each peer slot needs only one entry: all the proposed times are already
+    // bound by the plan. Keep a separate, bounded set of pairs for display.
     const NOTICE_LIMIT: usize = 64;
-    let mut pairs = BTreeSet::new();
-    let mut remaining = BTreeMap::new();
+    let mut notices = BTreeSet::new();
+    let mut bound = BTreeSet::new();
     let mut result = Vec::new();
     let mut overlaps = Vec::new();
     for (&id, b) in moves
         .iter()
         .flat_map(|(id, slots)| slots.iter().map(move |b| (id, b)))
     {
-        // An unchanged segment still occupies the calendar for other edits.
-        if state
-            .item(id)
-            .is_some_and(|item| item.blocks().any(|old| old == *b))
-        {
+        let Some(number) = segments::changed_target(targets, state, id, *b) else {
             continue;
-        }
+        };
+        // Calendar buckets may return the same work for several UTC dates.
+        let mut visited = BTreeSet::new();
         for other in calendar
             .overlaps(b.start, b.end)
             .chain(moves.keys().copied())
         {
-            if other == id {
+            if other == id || !visited.insert(other) {
                 continue;
             }
             let Some(w) = state.item(other) else { continue };
-            let hits = |slot: &TimeBlock| slot.start < b.end && slot.end > b.start;
-            let overlap = match moves.get(&other) {
-                Some(blocks) => blocks.iter().copied().find(hits),
-                None => w.blocks().find(hits),
-            };
-            if let Some(slot) = overlap {
-                if pairs.len() > NOTICE_LIMIT {
-                    remaining.insert(other, slot);
-                    continue;
+            let hidden = strict && !state.visible(Some(scope), other, true);
+            let mut visit = |slot: TimeBlock| {
+                if slot.start >= b.end || slot.end <= b.start {
+                    return;
                 }
-                if !pairs.insert((id.min(other), id.max(other))) {
-                    continue;
+                if bound.insert((other, slot.start, slot.end)) {
+                    overlaps.push((other, slot));
                 }
-                overlaps.push((other, slot));
-                if pairs.len() > NOTICE_LIMIT {
+                if notices.len() > NOTICE_LIMIT {
+                    return;
+                }
+                // Hidden contacts stay one opaque notice per peer for each
+                // reviewed interval. Their individual times remain bound.
+                let peer_start = if hidden { b.start } else { slot.start };
+                let key = if id < other {
+                    (id, b.start, other, peer_start)
+                } else {
+                    (other, peer_start, id, b.start)
+                };
+                if !notices.insert(key) {
+                    return;
+                }
+                if notices.len() > NOTICE_LIMIT {
                     result.truncate(NOTICE_LIMIT - 1);
                     result.push("还有同时段工作，已省略其余提示。可并行安排。".into());
-                    continue;
+                    return;
                 }
-                if strict && !state.visible(Some(scope), other, true) {
-                    result.push(format!("{id} · 其他范围已占用"));
+                let prefix = number.map_or_else(|| id.to_string(), |n| format!("{id} · 第 {n} 行"));
+                if hidden {
+                    result.push(format!("{prefix} · 其他范围已占用"));
                 } else {
                     let label = if state.includes(Some(scope), other) {
                         format!("{} ({other})", w.title)
                     } else {
                         "其他范围已占用".to_owned()
                     };
-                    result.push(format!("{id} · {label} {}", interval(Some(slot), zone)));
+                    result.push(format!("{prefix} · {label} {}", interval(Some(slot), zone)));
                 }
+            };
+            match moves.get(&other) {
+                Some(blocks) => blocks.iter().copied().for_each(&mut visit),
+                None => w.blocks().for_each(visit),
             }
         }
     }
-    overlaps.extend(remaining);
     (result, overlaps)
 }

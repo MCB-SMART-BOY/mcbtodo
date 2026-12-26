@@ -124,6 +124,7 @@ fn pin(root: &Path, source: &Path, binary: &Path, assets: &Path) -> Result<()> {
         let updated = fs::read_to_string(dir.join("PKGBUILD.in"))?
             .replace("@VERSION@", VERSION)
             .replace("@IPC_PACKAGE@", &ipc_package())
+            .replace("@CONTRACT@", mcbtodo_client::WORKSPACE_CONTRACT)
             .replace("@IPC@", &mcbtodo_client::WORKSPACE_IPC.to_string())
             .replace("@SOURCE_SHA256@", &source_hash)
             .replace("@X86_64_SHA256@", &x86)

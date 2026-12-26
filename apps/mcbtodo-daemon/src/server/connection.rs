@@ -156,8 +156,13 @@ fn exchange(
             }
         }
         Err(ProtocolError::Io(_)) => return,
+        Err(ProtocolError::UnsupportedVersion(_)) => {
+            stream.set_deadline(Instant::now() + TRANSFER_TIMEOUT);
+            let _ = wire::reject_version(&mut stream);
+            return;
+        }
         Err(error) => Response::Error {
-            code: if matches!(error, ProtocolError::UnsupportedVersion(_)) {
+            code: if matches!(error, ProtocolError::UnsupportedContract) {
                 ErrorCode::UnsupportedVersion
             } else {
                 ErrorCode::InvalidRequest

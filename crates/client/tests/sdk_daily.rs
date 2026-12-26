@@ -481,6 +481,7 @@ fn handshake(
         }));
         let body = serde_json::to_vec(&serde_json::json!({
             "protocol_version": protocol,
+            "workspace_contract": mcbtodo_client::WORKSPACE_CONTRACT,
             "body": { "Ok": reply },
         }))
         .unwrap();

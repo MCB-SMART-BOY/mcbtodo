@@ -462,35 +462,43 @@ impl Desk {
                 Some(date) => FocusEdit::Due { date },
                 None => FocusEdit::Clear {},
             },
-            Edit::Schedule { .. } | Edit::Unschedule { .. } => match work.block {
-                Some(b) => FocusEdit::Schedule {
-                    start: b.start.to_rfc3339(),
-                    end: b.end.to_rfc3339(),
-                },
-                None => FocusEdit::Unschedule {},
-            },
+            // The service returns absolute instants after a decision. For
+            // each row reverse its own destination, even across time zones.
+            Edit::Schedule {
+                ref start,
+                ref end,
+                replace,
+                ..
+            } => {
+                let dest = mcbtodo_domain::edit::parse_block(start, end, self.zone).ok()?;
+                let after = TimeBlock {
+                    start: dest.start_utc(),
+                    end: dest.end_utc(),
+                };
+                if let Some(old) = replace {
+                    FocusEdit::Schedule {
+                        replace: Some(after),
+                        start: old.start_utc().to_rfc3339(),
+                        end: old.end_utc().to_rfc3339(),
+                    }
+                } else {
+                    FocusEdit::Unschedule {
+                        remove: Some(after),
+                    }
+                }
+            }
+            // Restoring one removed interval alongside surviving siblings
+            // requires the exact service inverse. Never replace a sibling.
+            Edit::Unschedule { remove, .. } if work.extra_blocks.is_empty() => {
+                FocusEdit::Schedule {
+                    replace: None,
+                    start: remove.start_utc().to_rfc3339(),
+                    end: remove.end_utc().to_rfc3339(),
+                }
+            }
             _ => return None,
         };
         Some((row.id, edit))
-    }
-
-    // A shared plan can have been authored in a different timezone. Before
-    // withdrawal capture the applied instants, not the author's wall clock.
-    fn applied_edit(&self, row: &PlanRow, status: PlanStatus) -> Edit {
-        let mut edit = row.edit.clone();
-        if status == PlanStatus::Undone
-            && let Edit::Schedule { start, end, .. } = &mut edit
-            && let Some(block) = self
-                .view
-                .rows
-                .iter()
-                .find(|r| r.item.id == row.id)
-                .and_then(|r| r.item.block)
-        {
-            *start = block.start.to_rfc3339();
-            *end = block.end.to_rfc3339();
-        }
-        edit
     }
 
     // Only redo needs the read-only endpoints. The original inverse is
@@ -555,10 +563,7 @@ impl Desk {
             },
             operation: Operation::Plan {
                 inverse: selected.iter().map(|r| self.prior_field(r)).collect(),
-                edits: selected
-                    .into_iter()
-                    .map(|r| self.applied_edit(r, result.status))
-                    .collect(),
+                edits: selected.into_iter().map(|r| r.edit.clone()).collect(),
                 local_changes: false,
             },
             back: revisions

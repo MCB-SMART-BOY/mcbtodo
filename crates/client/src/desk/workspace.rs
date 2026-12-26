@@ -50,8 +50,9 @@ fn classify(root: &Path) -> Result<Kind> {
             "上次建库中断。请保留原目录，选择另一空目录或从备份恢复。"
         );
         return Ok(
-            if requires_upgrade(root).context("无法核对工作区格式，请保留原目录并检查清单")?
-            {
+            if requires_upgrade(root).context(
+                "无法确认工作区格式与此版本兼容。请保留原目录，使用创建此库的配套版本并核对清单",
+            )? {
                 Kind::Upgrade
             } else {
                 Kind::Current
@@ -220,6 +221,8 @@ fn check_preparation(kind: Kind, result: std::process::Output) -> Result<Vec<u8>
 #[derive(Debug, Clone, Copy, PartialEq, Eq, thiserror::Error)]
 #[non_exhaustive]
 pub enum SetupIssue {
+    #[error("incompatible workspace protocol or contract")]
+    Incompatible,
     #[error("missing local service credential")]
     MissingCredential,
     #[error("workspace root or epoch changed")]
@@ -244,6 +247,9 @@ impl SetupIssue {
             });
         }
         match error.downcast_ref::<ProtocolError>() {
+            Some(ProtocolError::UnsupportedVersion(_) | ProtocolError::UnsupportedContract) => {
+                Some(Self::Incompatible)
+            }
             Some(ProtocolError::MissingDaemonCredential) => Some(Self::MissingCredential),
             Some(ProtocolError::WorkspaceFailure(failure))
                 if failure.code == FailureCode::RootChanged =>
@@ -436,6 +442,17 @@ mod tests {
             assert_eq!(issue(kind, 1), None);
         }
         assert_eq!(issue(Kind::Backup, 66), None);
+    }
+
+    #[test]
+    fn setup_identifies_version_and_profile_mismatches_through_context() {
+        for error in [
+            ProtocolError::UnsupportedContract,
+            ProtocolError::UnsupportedVersion(10),
+        ] {
+            let error = anyhow::Error::new(error).context("opening the selected workspace");
+            assert_eq!(SetupIssue::classify(&error), Some(SetupIssue::Incompatible));
+        }
     }
 
     #[test]

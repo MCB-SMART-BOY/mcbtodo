@@ -247,6 +247,7 @@ pub(super) fn single_root(ws: &Workspace, codex: Option<&Path>) -> Result<()> {
         "undo lost another client's edit"
     );
     scoped_session(ws, &mut reader, a, id)?;
+    segmented_plan(ws, &mut reader, &mut planner)?;
     // A live connection must not read a replacement workspace, even at the
     // same path, or exercise its delegated permissions against that root.
     daemon.stop()?;
@@ -260,6 +261,59 @@ pub(super) fn single_root(ws: &Workspace, codex: Option<&Path>) -> Result<()> {
     planner.rejected("daily_plan_undo", reviewed(&applied), "reconnect")?;
     reader.finish()?;
     planner.finish()
+}
+
+// Use real MCP and CLI processes. The first two destinations deliberately
+// coincide with other rows' original intervals, so validating one row at a
+// time or replaying the primary slot three times would lose data.
+fn segmented_plan(ws: &Workspace, reader: &mut Session, planner: &mut Session) -> Result<()> {
+    let added = ws.cli(&["add", "三段研读", "--ids"])?;
+    let id = added.trim();
+    ws.cli(&["schedule", id, "2027-01-04T09:00", "10:00"])?;
+    ws.cli(&["schedule", id, "2027-01-05T09:00", "10:00", "--append"])?;
+    ws.cli(&["schedule", id, "2027-01-06T09:00", "10:00", "--append"])?;
+    let show = || -> Result<Value> { Ok(ws.json(&["show", id])?["rows"][0]["item"].take()) };
+    let old = show()?;
+    let current = reader.call("daily_show", json!({"target":id}))?;
+    let item = &current["rows"][0]["item"];
+    ensure!(item["extra_blocks"] == old["extra_blocks"] && list(&item["extra_blocks"])?.len() == 2);
+    let edits: Vec<Value> = [
+        &item["block"],
+        &item["extra_blocks"][0],
+        &item["extra_blocks"][1],
+    ]
+    .into_iter()
+    .enumerate()
+    .map(|(idx, original)| {
+        json!({
+        "action":"move","id":id,"original":original,
+        "expected_revision":current["cursor"]["digest"],
+        "start":format!("2027-01-0{}T09:00",idx+5),"end":"10:00"})
+    })
+    .collect();
+    let draft = reader.call("daily_plan_draft", json!({"edits":edits}))?;
+    ensure!(
+        list(&draft["issues"])?.is_empty() && list(&draft["rows"])?.len() == 3 && show()? == old,
+        "draft should cover all three intervals without changing work: {draft}"
+    );
+    let decision = |p: &Value| json!({"id":p["id"],"proof":p["proof"]});
+    let applied = planner.call("daily_plan_apply", decision(&draft))?;
+    let after = show()?;
+    ensure!(
+        after["block"] == old["extra_blocks"][0]
+            && after["extra_blocks"][0] == old["extra_blocks"][1]
+            && after["extra_blocks"][1]["start"] == "2027-01-07T09:00:00Z"
+            && list(&after["extra_blocks"])?.len() == 2,
+        "MCP shift and CLI readback disagree: {after}"
+    );
+    planner.call("daily_plan_undo", decision(&applied))?;
+    let restored = show()?;
+    ensure!(
+        restored["block"] == old["block"] && restored["extra_blocks"] == old["extra_blocks"],
+        "undo did not restore the complete schedule"
+    );
+    println!("MCP three-interval move, CLI readback and atomic undo passed");
+    Ok(())
 }
 
 fn scoped_session(

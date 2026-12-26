@@ -421,7 +421,7 @@ pub fn main() -> ExitCode {
             serde_json::json!({
                 "program": env!("CARGO_PKG_NAME"),
                 "version": env!("CARGO_PKG_VERSION"),
-                "workspace_ipc": mcbtodo_client::WORKSPACE_IPC,
+                "workspace_contract":mcbtodo_client::WORKSPACE_CONTRACT,"workspace_ipc": mcbtodo_client::WORKSPACE_IPC,
             })
         );
         return ExitCode::SUCCESS;

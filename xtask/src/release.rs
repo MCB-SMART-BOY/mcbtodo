@@ -34,7 +34,7 @@ pub(crate) fn check_core_contract(exe: &Path, version: &str) -> Result<()> {
 fn validate_contract(info: &Value, version: &str) -> Result<()> {
     ensure!(
         *info
-            == json!({"program":"mcbtodo", "version": version, "workspace_ipc": mcbtodo_client::WORKSPACE_IPC}),
+            == json!({"program":"mcbtodo", "version": version, "workspace_contract":mcbtodo_client::WORKSPACE_CONTRACT,"workspace_ipc": mcbtodo_client::WORKSPACE_IPC}),
         "core build info disagrees with the selected version or workspace contract: {info}"
     );
     Ok(())
@@ -223,7 +223,7 @@ mod native {
             "commit": head, "tag": format!("v{VERSION}"), "platform": format!("{OS}-{ARCH}"),
             "profile": "release", "core_features": CORE_FEATURES,
             "versions": {"mcbtodo": VERSION, "mcbtodo-client": mcbtodo_client::SDK_VERSION},
-            "workspace_ipc": mcbtodo_client::WORKSPACE_IPC,
+            "workspace_contract":mcbtodo_client::WORKSPACE_CONTRACT,"workspace_ipc": mcbtodo_client::WORKSPACE_IPC,
             "binary_sha256": {(core): core_hash}, "asset_sha256": assets
         });
         #[cfg(target_os = "linux")]
@@ -276,7 +276,7 @@ pub(crate) use native::distribute;
 #[test]
 fn verify_the_actual_contract_and_artifact_identity_separately() -> Result<()> {
     for version in ["0.8.0", "2.4.7"] {
-        let mut info = json!({"program":"mcbtodo", "version":version, "workspace_ipc":mcbtodo_client::WORKSPACE_IPC});
+        let mut info = json!({"program":"mcbtodo", "version":version, "workspace_contract":mcbtodo_client::WORKSPACE_CONTRACT, "workspace_ipc":mcbtodo_client::WORKSPACE_IPC});
         validate_contract(&info, version)?;
         assert!(validate_contract(&info, "1.0.0").is_err());
         info["workspace_ipc"] = json!(mcbtodo_client::WORKSPACE_IPC + 1);

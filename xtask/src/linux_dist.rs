@@ -2,7 +2,7 @@
 use crate::engineering::{PROGRAMS, digest, run};
 use crate::package::{check_elf, check_entry, check_unit, check_version, write_checksum};
 use anyhow::{Context, Result, ensure};
-use mcbtodo_client::WORKSPACE_IPC;
+use mcbtodo_client::{WORKSPACE_CONTRACT, WORKSPACE_IPC};
 use serde_json::{Value, json};
 use std::{
     env::consts::ARCH,
@@ -74,13 +74,13 @@ fn release_version(tag: &str) -> Result<&str> {
 }
 
 pub(crate) fn ipc_package() -> String {
-    format!("mcbtodo-workspace-ipc-{WORKSPACE_IPC}")
+    format!("mcbtodo-workspace-ipc-{WORKSPACE_IPC}-{WORKSPACE_CONTRACT}")
 }
 
 fn desktop_contract(version: &str, sdk: &str) -> Value {
     json!({
         "version": version,
-        "sdk": sdk, "workspace_ipc": WORKSPACE_IPC,
+        "sdk": sdk, "workspace_ipc": WORKSPACE_IPC, "workspace_contract":WORKSPACE_CONTRACT,
     })
 }
 
@@ -188,6 +188,7 @@ fn verify_core(record: &Value, arch: &str, head: &str, version: &str, sdk: &str)
         record["versions"][CORE] == version
             && record["versions"]["mcbtodo-client"] == sdk
             && record["core_features"] == json!(["default", "meros-graph"])
+            && record["workspace_contract"] == WORKSPACE_CONTRACT
             && record["workspace_ipc"] == WORKSPACE_IPC
             && record["worker_ipc"] == mcbtodo_protocol::worker::WORKER_PROTOCOL_VERSION,
         "wrong core build or IPC for {head}"
@@ -201,6 +202,7 @@ fn verify_desktop(record: &Value, arch: &str, tag: &str, commit: &str, sdk: &str
     ensure!(
         record.get("core").is_none()
             && record["sdk"] == sdk
+            && record["workspace_contract"] == WORKSPACE_CONTRACT
             && record["workspace_ipc"] == WORKSPACE_IPC,
         "expected SDK {sdk} and workspace IPC {WORKSPACE_IPC} without a core version pin"
     );
@@ -286,7 +288,7 @@ fn check_desktop(tree: &Path, version: &str, sdk: &str) -> Result<()> {
         tree.join("usr/share/doc/mcbtodo-desktop/requires.json"),
     )?)?;
     ensure!(
-        requires == json!({"workspace_ipc":WORKSPACE_IPC}),
+        requires == json!({"workspace_contract":WORKSPACE_CONTRACT,"workspace_ipc":WORKSPACE_IPC}),
         "wrong desktop runtime requirements"
     );
     run(Command::new("desktop-file-validate").arg(tree.join(ENTRY)))?;
@@ -944,7 +946,7 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
         let core = json!({
             "commit":head,"repository":"MCB-SMART-BOY/mcbtodo","tag":format!("v{version}"),
             "platform":"linux-aarch64","profile":"release","versions":{CORE:version,"mcbtodo-client":"0.7.2"},
-            "core_features":["default","meros-graph"],"workspace_ipc":WORKSPACE_IPC,"worker_ipc":mcbtodo_protocol::worker::WORKER_PROTOCOL_VERSION,
+            "core_features":["default","meros-graph"],"workspace_contract":WORKSPACE_CONTRACT,"workspace_ipc":WORKSPACE_IPC,"worker_ipc":mcbtodo_protocol::worker::WORKER_PROTOCOL_VERSION,
             "binary_sha256":{CORE:"a".repeat(64)},"asset_sha256":{"mcbtodo-linux-aarch64.tar.gz":"b".repeat(64)}
         });
         verify_core(&core, "aarch64", &head, version, "0.7.2")?;
@@ -952,7 +954,7 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
         assert!(verify_core(&core, "aarch64", &head, version, "0.0.0").is_err());
         let mut desktop = json!({
             "commit":head, "repository":"MCB-SMART-BOY/mcbtodo-desktop","tag":"v1.2.3","platform":"linux-aarch64","profile":"release",
-            "sdk":"1.2.5","workspace_ipc":WORKSPACE_IPC,
+            "sdk":"1.2.5","workspace_contract":WORKSPACE_CONTRACT,"workspace_ipc":WORKSPACE_IPC,
             "binary_sha256":{DESKTOP:"c".repeat(64)},"asset_sha256":{"mcbtodo-desktop-linux-aarch64.tar.gz":"d".repeat(64)}
         });
         let verify = |record: &Value| verify_desktop(record, "aarch64", "v1.2.3", &head, "1.2.5");

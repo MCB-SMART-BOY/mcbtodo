@@ -20,9 +20,15 @@ use std::{
     time::{Duration, Instant},
 };
 
-#[test]
-#[ignore = "requires MCB_RUNTIME_DIR pointing at the current core"]
-fn long_question_polling_dispatch_evidence_and_one_checked_delivery() -> Result<()> {
+struct Resident(std::process::Child);
+impl Drop for Resident {
+    fn drop(&mut self) {
+        let _ = self.0.kill();
+        let _ = self.0.wait();
+    }
+}
+
+fn local_agent() -> Result<(Desk, Resident, WorkspacePaths, tempfile::TempDir)> {
     ensure!(std::env::var_os("MCB_RUNTIME_DIR").is_some());
     ensure!(std::env::var_os("MCB_SESSION").is_none() && std::env::var_os("MCB_VAULT").is_none());
     let home = tempfile::tempdir()?;
@@ -42,13 +48,6 @@ fn long_question_polling_dispatch_evidence_and_one_checked_delivery() -> Result<
             .stdout(std::process::Stdio::null());
         child
     };
-    struct Resident(std::process::Child);
-    impl Drop for Resident {
-        fn drop(&mut self) {
-            let _ = self.0.kill();
-            let _ = self.0.wait();
-        }
-    }
     ensure!(
         launch()
             .args(["workspace", "init", "问答交付"])
@@ -67,17 +66,6 @@ fn long_question_polling_dispatch_evidence_and_one_checked_delivery() -> Result<
             Err(_) => thread::sleep(Duration::from_millis(20)),
         }
     };
-    desk.execute(DeskAction::Add("计时工作".into()))?;
-    let item = desk.view.rows[0].item.id;
-    desk.focus = Some(item);
-    let executor = Performer::Agent("fixture".into());
-    desk.assign_work(
-        item,
-        Assignment {
-            executor: Some(executor.clone()),
-            ..Default::default()
-        },
-    )?;
     let config = paths.config_path().with_file_name("shell-agents.toml");
     let dir = config.parent().unwrap();
     fs::create_dir_all(dir)?;
@@ -91,6 +79,7 @@ dir=${0%/*}
 /usr/bin/cat >> "$dir/inputs"
 if [[ -f "$dir/lost" ]]; then exit 1; fi
 while [[ ! -f "$dir/release" ]]; do /usr/bin/sleep .05; done
+if [[ -f "$dir/suggestion" ]]; then /usr/bin/cat "$dir/suggestion"; exit 0; fi
 printf '%s\n' '{"message":"private answer"}'
 "#,
     )?;
@@ -103,6 +92,28 @@ printf '%s\n' '{"message":"private answer"}'
         ),
     )?;
     desk.send("/agent fixture")?;
+    Ok((desk, resident, paths, home))
+}
+
+#[test]
+#[ignore = "requires MCB_RUNTIME_DIR pointing at the current core"]
+fn long_question_polling_dispatch_evidence_and_one_checked_delivery() -> Result<()> {
+    let (mut desk, _resident, paths, _home) = local_agent()?;
+    let dir = paths.config_path().parent().unwrap().to_path_buf();
+    let program = dir.join("local-fixture");
+    let root = paths.vault_root();
+    let zone = chrono_tz::UTC;
+    desk.execute(DeskAction::Add("计时工作".into()))?;
+    let item = desk.view.rows[0].item.id;
+    desk.focus = Some(item);
+    let executor = Performer::Agent("fixture".into());
+    desk.assign_work(
+        item,
+        Assignment {
+            executor: Some(executor.clone()),
+            ..Default::default()
+        },
+    )?;
     let ask = |focus| DeskAction::Ask {
         prompt: "private prompt".into(),
         focus,
@@ -226,4 +237,113 @@ printf '%s\n' '{"message":"private answer"}'
     assert_eq!(observed(&desk).status, RunStatus::Approved);
     assert_eq!(fs::read_to_string(dir.join("inputs"))?.lines().count(), 3);
     Ok(())
+}
+
+#[test]
+#[ignore = "requires MCB_RUNTIME_DIR pointing at the current core"]
+fn agent_and_manual_drafts_bind_only_the_attached_middle_interval() -> Result<()> {
+    use mcbtodo_domain::{edit::Edit, planning::PlanStatus, workspace::TimeBlock};
+    use serde_json::{Value, json};
+    let (mut desk, _resident, paths, _home) = local_agent()?;
+    let dir = paths.config_path().parent().unwrap().to_path_buf();
+    fs::write(dir.join("release"), b"")?;
+    let slot = |hour| TimeBlock {
+        start: format!("2027-01-05T{hour:02}:00:00Z").parse().unwrap(),
+        end: format!("2027-01-05T{:02}:00:00Z", hour + 1)
+            .parse()
+            .unwrap(),
+    };
+    desk.execute(DeskAction::Add("三段工作".into()))?;
+    let item = desk.view.rows[0].item.id;
+    desk.focus = Some(item);
+    let stale = desk.view.cursor.clone();
+    let before = [slot(9), slot(13), slot(17)];
+    desk.set_segments(item, &stale, before.to_vec())?;
+    let mut peer = Desk::open(&paths, paths.vault_root(), chrono_tz::Asia::Shanghai, None)?;
+    let verify = |peer: &mut Desk, expected: &[TimeBlock]| -> Result<()> {
+        peer.refresh()?;
+        let work = &peer
+            .view
+            .rows
+            .iter()
+            .find(|r| r.item.id == item)
+            .unwrap()
+            .item;
+        assert_eq!(work.blocks().collect::<Vec<_>>(), expected);
+        Ok(())
+    };
+    let ask = |desk: &mut Desk, edit: Value| -> Result<()> {
+        fs::write(
+            dir.join("suggestion"),
+            serde_json::to_vec(&json!({"edits":[edit]}))?,
+        )?;
+        desk.ask_checked(
+            DeskAction::Ask {
+                focus: true,
+                prompt: "调整第二段".into(),
+            },
+            &[],
+            |_| Ok(()),
+        )
+    };
+    let mut schedule = json!({"action":"schedule","start":"2027-01-05T15:00","end":"16:00"});
+    assert!(ask(&mut desk, schedule.clone()).is_err());
+    assert_eq!(desk.question_progress(), QuestionProgress::Received);
+    let input = fs::read_to_string(dir.join("inputs"))?;
+    let payload: Value = serde_json::from_str(&input)?;
+    assert_eq!(
+        payload["focus"]["extra_blocks"],
+        json!([slot(13), slot(17)])
+    );
+    assert!(ask(&mut desk, json!({"action":"unschedule","remove":slot(12)})).is_err());
+    assert!(desk.plans.is_empty());
+    verify(&mut peer, &before)?;
+
+    schedule["replace"] = payload["focus"]["extra_blocks"][0].clone();
+    ask(&mut desk, schedule)?;
+    let plan = desk.plan.as_ref().expect("shared proposal");
+    assert_eq!(plan.status, PlanStatus::Draft);
+    assert_eq!(plan.source, "agent:fixture");
+    let Edit::Schedule {
+        replace: Some(old), ..
+    } = plan.rows[0].edit
+    else {
+        panic!("no source")
+    };
+    assert_eq!(old.start_utc(), slot(13).start);
+    assert_eq!(old.end_utc(), slot(13).end);
+    verify(&mut peer, &before)?;
+
+    // A second window in another time zone approves, undoes and redoes.
+    peer.select_plan(plan.id)?;
+    let after = [slot(9), slot(15), slot(17)];
+    for (command, expected) in [
+        (DeskAction::Review, after),
+        (DeskAction::Undo, before),
+        (DeskAction::Redo, after),
+    ] {
+        peer.execute(command)?;
+        peer.execute(DeskAction::Confirm)?;
+        verify(&mut desk, &expected)?;
+    }
+    desk.focus = Some(item);
+    desk.execute(DeskAction::NewPlan)?;
+    let seen = desk.view.cursor.clone();
+    assert!(desk.set_segments(item, &seen, before.to_vec()).is_err());
+    assert!(
+        desk.draft_segment(item, &stale, Some(slot(15)), None)
+            .is_err()
+    );
+    assert!(
+        desk.draft_segment(item, &seen, None, Some(slot(19)))
+            .is_err()
+    );
+    desk.draft_segment(item, &seen, Some(slot(15)), None)?;
+    verify(&mut peer, &after)?;
+    desk.execute(DeskAction::Review)?;
+    desk.execute(DeskAction::Confirm)?;
+    verify(&mut peer, &[slot(9), slot(17)])?;
+    desk.execute(DeskAction::Undo)?;
+    desk.execute(DeskAction::Confirm)?;
+    verify(&mut peer, &after)
 }

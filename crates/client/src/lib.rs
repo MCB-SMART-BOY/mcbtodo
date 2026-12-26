@@ -3,7 +3,7 @@
 /// Version of the SDK actually linked by the consumer.
 pub const SDK_VERSION: &str = env!("CARGO_PKG_VERSION");
 /// Contract required by workspace exchanges and the optional local host adapter.
-pub use mcbtodo_protocol::wire::PROTOCOL_VERSION as WORKSPACE_IPC;
+pub use mcbtodo_protocol::wire::{PROTOCOL_VERSION as WORKSPACE_IPC, WORKSPACE_CONTRACT};
 #[cfg(any(windows, target_os = "macos"))]
 pub use mcbtodo_protocol::workspace::serve_attached;
 

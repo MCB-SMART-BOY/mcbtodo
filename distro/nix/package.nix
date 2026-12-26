@@ -124,7 +124,7 @@ platform.buildRustPackage {
     runHook preInstallCheck
     test "$("$out/bin/mcbtodo" --version)" = "mcbtodo $version"
     "$out/bin/mcbtodo" --build-info | jq -e --arg version "$version" \
-      '.program == "mcbtodo" and .version == $version and (.workspace_ipc | type == "number" and . > 0)'
+      '.program == "mcbtodo" and .version == $version and (.workspace_ipc | type == "number" and . > 0) and (.workspace_contract | type == "string" and length > 0)'
     grep -Fx "ExecStart=\"$out/bin/mcbtodo\" serve" "$out/lib/systemd/user/mcbtodo-daemon.service"
     "$out/bin/mcbtodo" serve --help >/dev/null
     # Compare the final package file against the actual installer template.

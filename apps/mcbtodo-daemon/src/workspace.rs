@@ -273,6 +273,11 @@ fn respond<S: io::Write>(
     let result = match request {
         Ok((caller, command)) => dispatch(caller, command)?,
         Err(ProtocolError::Io(_)) => return Ok(()),
+        Err(ProtocolError::UnsupportedVersion(_)) => {
+            set_deadline(stream, Instant::now() + TRANSFER);
+            let _ = mcbtodo_protocol::wire::reject_version(stream);
+            return Ok(());
+        }
         Err(error) => Err(Failure::admission(error)),
     };
     set_deadline(stream, Instant::now() + TRANSFER);

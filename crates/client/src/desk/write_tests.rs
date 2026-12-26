@@ -1293,3 +1293,98 @@ fn edit_failures(input: DeskAction, action: Action, notice: &str) -> Result<()> 
     }
     Ok(())
 }
+
+#[test]
+fn segment_suggestion_requires_the_exact_attached_interval() -> Result<()> {
+    use mcbtodo_domain::workspace::TimeBlock;
+    let temp = tempfile::tempdir()?;
+    let mut window = desk(&WorkspacePaths::from_home(temp.path().to_owned()))?;
+    let slot = |hour| TimeBlock {
+        start: format!("2027-01-05T{hour:02}:00:00Z").parse().unwrap(),
+        end: format!("2027-01-05T{:02}:00:00Z", hour + 1)
+            .parse()
+            .unwrap(),
+    };
+    window.focus = Some(A);
+    let work = &mut Arc::make_mut(&mut window.view).rows[0].item;
+    work.block = Some(slot(9));
+    work.extra_blocks = vec![slot(13), slot(17)];
+    let bind = |v| -> Result<Edit> { serde_json::from_value::<FocusEdit>(v)?.bind(&window) };
+    let schedule =
+        serde_json::json!({"action":"schedule","start":"2027-01-05T15:00","end":"16:00"});
+    assert!(
+        bind(schedule.clone()).is_err(),
+        "must not default to the first of several segments"
+    );
+    assert!(bind(serde_json::json!({"action":"unschedule"})).is_err());
+    for old in [slot(9), slot(13), slot(17)] {
+        let mut edit = schedule.clone();
+        edit["replace"] = serde_json::json!(old);
+        let Edit::Schedule {
+            replace: Some(replace),
+            target,
+            revision,
+            ..
+        } = bind(edit)?
+        else {
+            panic!("no original interval")
+        };
+        assert_eq!(target, A.to_string());
+        assert_eq!(revision.as_ref(), Some(&window.view.cursor.digest));
+        assert_eq!(
+            (replace.start_utc(), replace.end_utc()),
+            (old.start, old.end)
+        );
+        let Edit::Unschedule { remove, .. } =
+            bind(serde_json::json!({"action":"unschedule","remove":old}))?
+        else {
+            panic!("not a removal")
+        };
+        assert_eq!(replace, remove);
+    }
+    for old in [
+        slot(11),
+        TimeBlock {
+            start: slot(13).start,
+            end: slot(14).end,
+        },
+    ] {
+        let mut invalid = schedule.clone();
+        invalid["replace"] = serde_json::json!(old);
+        assert!(bind(invalid).is_err());
+        assert!(bind(serde_json::json!({"action":"unschedule","remove":old})).is_err());
+    }
+    Ok(())
+}
+
+#[test]
+fn segment_suggestion_typed_schedule_respects_active_draft() -> Result<()> {
+    let temp = tempfile::tempdir()?;
+    let paths = WorkspacePaths::from_home(temp.path().to_owned());
+    let mut window = desk(&paths)?;
+    window.execute(DeskAction::NewPlan)?;
+    let check = service(&paths)?;
+    let peer = thread::spawn(move || -> Result<_> {
+        let (_, _, op) = check()?;
+        Ok(op)
+    });
+    // Drop the reply. Even in this case the only outgoing request may be a draft.
+    let outcome = window.execute(DeskAction::Schedule {
+        start: "09:00".into(),
+        end: "10:00".into(),
+    });
+    let sent = peer.join().unwrap()?;
+    assert!(
+        matches!(
+            sent,
+            Command::Plan {
+                request: PlanRequest::Draft { .. },
+                ..
+            }
+        ),
+        "{sent:?}"
+    );
+    assert!(outcome.is_err());
+    assert_eq!(window.write_status(), WriteStatus::Ready);
+    Ok(())
+}

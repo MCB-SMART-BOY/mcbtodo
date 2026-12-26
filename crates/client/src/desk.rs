@@ -8,7 +8,7 @@ use mcbtodo_domain::{
     planning::*,
     time::DateTimeSpan,
     workspace::{
-        Action, Scope,
+        Action, Scope, TimeBlock,
         access::{Identity, Right, UserView as User},
         service::*,
     },
@@ -1223,11 +1223,21 @@ impl Desk {
 #[derive(Clone, Debug, serde::Deserialize)]
 #[serde(tag = "action", rename_all = "snake_case", deny_unknown_fields)]
 enum FocusEdit {
-    Edit { title: String },
-    Due { date: NaiveDate },
+    Edit {
+        title: String,
+    },
+    Due {
+        date: NaiveDate,
+    },
     Clear {},
-    Unschedule {},
-    Schedule { start: String, end: String },
+    Unschedule {
+        remove: Option<TimeBlock>,
+    },
+    Schedule {
+        start: String,
+        end: String,
+        replace: Option<TimeBlock>,
+    },
 }
 
 impl FocusEdit {
@@ -1253,30 +1263,49 @@ impl FocusEdit {
                 revision,
                 date: None,
             },
-            Self::Unschedule {} => {
-                ensure!(
-                    work.extra_blocks.is_empty(),
-                    "请在工作详情中选择要移除的时段，或使用 unschedule --from"
-                );
-                let b = work.block.context("当前工作尚未排期")?;
-                Edit::Unschedule {
-                    target,
-                    revision,
-                    remove: DateTimeSpan::from_utc(b.start, b.end, desk.zone)?,
-                }
-            }
-            Self::Schedule { start, end } => Edit::Schedule {
+            Self::Unschedule { remove } => Edit::Unschedule {
+                target,
+                revision,
+                remove: Self::original(work, remove, desk.zone)?.context("当前工作尚未排期")?,
+            },
+            Self::Schedule {
+                start,
+                end,
+                replace,
+            } => Edit::Schedule {
                 target,
                 revision,
                 start,
                 end,
-                replace: work
-                    .block
-                    .map(|b| DateTimeSpan::from_utc(b.start, b.end, desk.zone))
-                    .transpose()?,
+                replace: Self::original(work, replace, desk.zone)?,
                 preview: false,
             },
         })
+    }
+
+    /// A model may quote a complete attached interval but cannot nominate
+    /// another item. Never fall back to the first of several appointments.
+    fn original(
+        work: &mcbtodo_domain::workspace::WorkItem,
+        requested: Option<TimeBlock>,
+        zone: Tz,
+    ) -> Result<Option<DateTimeSpan>> {
+        let old = if let Some(slot) = requested {
+            ensure!(
+                work.blocks().any(|b| b == slot),
+                "原时段已变化或不属于当前工作，请重新核对。"
+            );
+            Some(slot)
+        } else {
+            ensure!(
+                work.extra_blocks.is_empty(),
+                "这项工作有多个时段，请在工作详情选择原时段，或在建议中给出完整的原起止时间。"
+            );
+            work.block
+        };
+        Ok(old
+            .map(|b| DateTimeSpan::from_utc(b.start, b.end, zone))
+            .transpose()?)
     }
 }
 

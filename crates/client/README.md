@@ -5,9 +5,12 @@ The default build connects to an explicit endpoint. It never starts the service,
 creates a workspace, opens SQLite, launches an agent or retries a write.
 Run calls on a background thread in an interactive application.
 
-This local candidate pairs SDK 0.12.0-rc.2 and Desktop 0.12.0-rc.2
-with core 0.11.0-rc.2. Check `SDK_VERSION` and `WORKSPACE_IPC` against
-`mcbtodo --build-info` before opening any data. IPC 10 rejects IPC 9 and 5.
+This local candidate pairs SDK 0.12.0-rc.3 and Desktop 0.12.0-rc.3
+with core 0.11.0-rc.3. Compare `WORKSPACE_IPC` and `WORKSPACE_CONTRACT`
+with the corresponding `workspace_ipc` and `workspace_contract` fields of
+`mcbtodo --build-info`. The package version alone is diagnostic. IPC 11
+requires the `segments-v2.plan-set-v1` profile on both requests and replies.
+Both independent IPC 10 previews and earlier versions are incompatible.
 Test on a private copy. A pre-upgrade backup is required for rollback after
 writing multiple segments, revision-bound plans or delivery receipts.
 
@@ -32,7 +35,7 @@ Adjust the path relative to the consumer's manifest.
 
 ```toml
 [dependencies]
-mcbtodo-client = { path = "../crates/client", version = "=0.12.0-rc.2" }
+mcbtodo-client = { path = "../crates/client", version = "=0.12.0-rc.3" }
 ```
 
 On Linux, run the matching `mcbtodo serve` on an initialized test workspace.

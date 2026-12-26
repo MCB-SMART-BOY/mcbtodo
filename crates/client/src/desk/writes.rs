@@ -67,6 +67,7 @@ impl Desk {
     ) -> Result<()> {
         self.check_selected(id, seen)?;
         ensure!(self.can_write_work(), ClientError::PermissionDenied);
+        ensure!(!self.drafting, "草拟期间请明确选择一个时段加入计划。");
         self.write(Action::Segments { id, blocks })
     }
 
@@ -103,7 +104,7 @@ impl Desk {
         })
     }
 
-    fn check_selected(&self, id: Id, seen: &Cursor) -> Result<()> {
+    pub(super) fn check_selected(&self, id: Id, seen: &Cursor) -> Result<()> {
         ensure!(
             seen == &self.view.cursor && self.chosen()?.item.id == id,
             "工作或选择已变化，请核对后重试"

@@ -21,7 +21,7 @@ check() {
   cd "$srcdir/usr/bin"
   [[ $(./mcbtodo --version) == "mcbtodo $pkgver" ]]
   ./mcbtodo --build-info | jq -e --arg version "$pkgver" \
-    '. == {program:"mcbtodo",version:$version,workspace_ipc:@IPC@}' >/dev/null
+    '. == {program:"mcbtodo",version:$version,workspace_ipc:@IPC@,workspace_contract:"@CONTRACT@"}' >/dev/null
   ./mcbtodo serve --help >/dev/null
 }
 

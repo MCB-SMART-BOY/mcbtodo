@@ -20,7 +20,11 @@ use crate::{DailyPage, ErrorCode, Response, ViewRow};
 
 /// Workspace contract shared by local host commands and IPC on every platform.
 /// Bump for incompatible changes to either interface, independently of package releases.
-pub const PROTOCOL_VERSION: u16 = 10;
+pub const PROTOCOL_VERSION: u16 = 11;
+/// Mandatory workspace semantics, independent of release numbers. Parallel
+/// previews must use distinct profiles even if they pick the same generation.
+/// A single supported profile is required on requests AND replies. No downgrade.
+pub const WORKSPACE_CONTRACT: &str = "segments-v2.plan-set-v1";
 pub const MAX_FRAME_BYTES: u32 = 64 * 1024;
 /// Encoded Markdown reply limit. SQLite exchanges have their own bounded contract.
 pub const MAX_REPLY_BYTES: usize = 64 * 1024 * 1024;
@@ -37,6 +41,8 @@ pub enum ProtocolError {
     FrameSize(u64),
     #[error("unsupported IPC protocol version: {0} (expected {PROTOCOL_VERSION})")]
     UnsupportedVersion(u16),
+    #[error("unsupported IPC workspace contract (expected {WORKSPACE_CONTRACT})")]
+    UnsupportedContract,
     #[error(
         "missing workspace credential for the running mcbtodo service. Check that the service and client use the same installation (systemctl --user cat mcbtodo-daemon.service)"
     )]
@@ -51,8 +57,11 @@ pub enum ProtocolError {
 
 #[derive(Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
-struct Envelope<T> {
+struct Envelope<'a, T> {
     protocol_version: u16,
+    // Older frames have no profile. Diagnose their generation first.
+    #[serde(borrow)]
+    workspace_contract: Option<&'a str>,
     body: T,
 }
 
@@ -65,11 +74,27 @@ pub fn read<T: DeserializeOwned>(reader: &mut impl Read) -> Result<T, ProtocolEr
     }
     let mut data = vec![0; size as usize];
     reader.read_exact(&mut data)?;
-    let frame: Envelope<&RawValue> = serde_json::from_slice(&data)?;
+    decode(&data)
+}
+
+fn decode<T: DeserializeOwned>(data: &[u8]) -> Result<T, ProtocolError> {
+    let frame: Envelope<'_, &RawValue> = serde_json::from_slice(data)?;
     if frame.protocol_version != PROTOCOL_VERSION {
         return Err(ProtocolError::UnsupportedVersion(frame.protocol_version));
     }
+    if frame.workspace_contract != Some(WORKSPACE_CONTRACT) {
+        return Err(ProtocolError::UnsupportedContract);
+    }
     Ok(serde_json::from_str(frame.body.get())?)
+}
+
+/// Reject a different generation without sending any application data.
+/// IPC 9/10 reject unknown envelope fields *before* comparing versions. This
+/// header-only diagnostic lets them report the version mismatch. The current
+/// reader rejects it too (no contract). Never used for a dispatched request.
+pub fn reject_version(writer: &mut impl Write) -> Result<(), ProtocolError> {
+    let hint = serde_json::json!({"protocol_version": PROTOCOL_VERSION, "body": null});
+    send_parts(writer, &serde_json::to_vec(&hint)?)
 }
 
 pub fn write<T: Serialize>(writer: &mut impl Write, body: &T) -> Result<(), ProtocolError> {
@@ -128,6 +153,7 @@ fn encode(body: &impl Serialize, limit: usize) -> Result<Vec<u8>, ProtocolError>
     let mut out = Buffer::new(limit);
     let envelope = Envelope {
         protocol_version: PROTOCOL_VERSION,
+        workspace_contract: Some(WORKSPACE_CONTRACT),
         body,
     };
     match serde_json::to_writer(&mut out, &envelope) {
@@ -182,11 +208,7 @@ pub(crate) fn read_parts<T: DeserializeOwned>(
         }
     }
     // Inspect the version before interpreting an older peer's result type.
-    let envelope: Envelope<&RawValue> = serde_json::from_slice(&data)?;
-    if envelope.protocol_version != PROTOCOL_VERSION {
-        return Err(ProtocolError::UnsupportedVersion(envelope.protocol_version));
-    }
-    Ok(serde_json::from_str(envelope.body.get())?)
+    decode(&data)
 }
 
 /// Transport fragmentation never changes a business cursor.

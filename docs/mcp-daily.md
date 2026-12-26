@@ -51,7 +51,7 @@ SQLite 连接调用 `daily_week`，传 `{"date":"2026-12-24"}` 或 `{}`。周一
 | `edit` | `title` |
 | `depend`、`undepend` | `prerequisite` 填前置工作 UUID |
 
-`original` 从 `item.block` 原样复制，保留 UTC 的 `start`、`end`。新时间未注明偏移时按连接所选时区解释。
+`original` 从 `item.block` 或 `item.extra_blocks` 中精确复制一段，保留 UTC 的 `start`、`end`。有多段时禁止默认取首段。一次整体改期对每个原段提交一行 `move`，同一工作所有时间行一起勾选或取消。合计超过 24 行时须重新选择。目标可以使用同批腾出的时段，最终同一工作各段不能重叠。新时间未注明偏移时按连接所选时区解释。
 
 ### 跟进其他客户端的修改
 
@@ -98,7 +98,7 @@ SQLite 连接调用 `daily_week`，传 `{"date":"2026-12-24"}` 或 `{}`。周一
 | `add` | 新工作 UUID `id`、`home`、`title`，可选前置 UUID 数组 `requires` |
 | `edit` | `id`、`title` |
 | `due` | `id`、`due`。传日期或显式 `null` 清除 |
-| `schedule` | `id`、`block`。提供带偏移的 `start`、`end` 替换时段，或传 `null` 清除 |
+| `schedule` | `id`、`block`。只适用于至多一段的工作。提供带偏移的 `start`、`end` 替换时段，或传 `null` 清除。多段使用 `segments` 提交完整列表 |
 | `require` | `id`、`prerequisite`、`present`。以布尔值指定是否保留依赖 |
 | `inbox` | `id`、`present`。以布尔值指定是否放入收件箱 |
 | `done`、`reopen` | `items` 为工作 UUID 数组。完成或重开各自独占一次请求 |

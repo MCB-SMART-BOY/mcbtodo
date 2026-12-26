@@ -40,6 +40,7 @@ fn build_info_reports_the_contract_without_opening_a_workspace() {
         serde_json::json!({
             "program": "mcbtodo",
             "version": env!("CARGO_PKG_VERSION"),
+            "workspace_contract": mcbtodo_protocol::wire::WORKSPACE_CONTRACT,
             "workspace_ipc": mcbtodo_protocol::wire::PROTOCOL_VERSION
         })
     );

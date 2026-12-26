@@ -72,12 +72,17 @@ fn check_contract(path: &Path, data: &[u8]) -> Result<()> {
     #[serde(tag = "program", deny_unknown_fields)]
     enum BuildInfo {
         #[serde(rename = "mcbtodo")]
-        Core { version: String, workspace_ipc: u16 },
+        Core {
+            version: String,
+            workspace_ipc: u16,
+            workspace_contract: Option<String>,
+        },
     }
 
     let BuildInfo::Core {
         version,
         workspace_ipc,
+        workspace_contract,
     } = serde_json::from_slice(data)
         .with_context(|| format!("无法核对核心程序 {} 的工作区协议", path.display()))?;
     ensure!(
@@ -90,6 +95,12 @@ fn check_contract(path: &Path, data: &[u8]) -> Result<()> {
         "核心程序 {} 工作区协议不匹配。需要 IPC {}，实际为 IPC {workspace_ipc}。",
         path.display(),
         crate::WORKSPACE_IPC,
+    );
+    ensure!(
+        workspace_contract.as_deref() == Some(crate::WORKSPACE_CONTRACT),
+        "核心程序 {} 的工作区能力不匹配，需要 {}。请使用配套核心。",
+        path.display(),
+        crate::WORKSPACE_CONTRACT,
     );
     Ok(())
 }
@@ -208,7 +219,7 @@ mod tests {
             check_contract(Path::new(CORE), &serde_json::to_vec(&info).unwrap())
         };
         let ipc = crate::WORKSPACE_IPC;
-        let mut info = json!({"program": "mcbtodo", "version": "12.3.45", "workspace_ipc": ipc});
+        let mut info = json!({"program": "mcbtodo", "version": "12.3.45", "workspace_ipc": ipc, "workspace_contract":crate::WORKSPACE_CONTRACT});
         probe(info.clone()).unwrap();
         info["version"] = json!("13.0.0");
         probe(info.clone()).unwrap();
@@ -222,7 +233,10 @@ mod tests {
             other["workspace_ipc"] = wrong;
             assert!(probe(other).is_err());
         }
-        for field in ["program", "version", "workspace_ipc"] {
+        let mut other = info.clone();
+        other["workspace_contract"] = json!("different-profile");
+        assert!(probe(other).is_err());
+        for field in ["program", "version", "workspace_ipc", "workspace_contract"] {
             let mut missing = info.clone();
             missing.as_object_mut().unwrap().remove(field);
             assert!(probe(missing).is_err());

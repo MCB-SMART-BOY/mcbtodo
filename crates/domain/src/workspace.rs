@@ -1024,6 +1024,24 @@ impl State {
                 }
             }
             _ => {
+                // Single-interval commands cannot identify a segment. Limit this
+                // guard to fresh edits: stored inverses from earlier approvals
+                // and previous receipts still own their exact after-images.
+                let mut sets = BTreeSet::new();
+                for action in &req.actions {
+                    if let Action::Segments { id, .. } = action {
+                        sets.insert(*id);
+                    }
+                }
+                for action in &req.actions {
+                    if let Action::Schedule { id, .. } = action {
+                        check(
+                            !sets.contains(id)
+                                && self.item(*id).is_none_or(|w| w.extra_blocks.is_empty()),
+                            "multiple intervals: edit segments explicitly",
+                        )?;
+                    }
+                }
                 self.edit(&mut plan, &req.actions, hashes, vec![])?;
                 plan.receipt.effect = self.direct_effect(&req.actions, &plan.changes);
             }

@@ -6,7 +6,7 @@
   </picture>
 </h1>
 
-> **本地预览版**　核心 `0.11.0-rc.2` 配套 SDK 和桌面 `0.12.0-rc.2`，工作区 IPC 10。下方公开下载链接对应已发行版本。试用请用独立启动器或新建测试库。旧版无法读取写入新格式的库，回退请恢复升级前的完整备份。
+> **本地预览版**　核心 `0.11.0-rc.3` 配套 SDK 和桌面 `0.12.0-rc.3`，工作区 IPC 11。配对时还需核对两端 `--build-info` 的 `workspace_contract` 同为 `segments-v2.plan-set-v1`。IPC 9 和两条 IPC 10 预览不能与本版混用。下方公开下载链接对应已发行版本。试用请用独立启动器或新建测试库。旧版无法读取写入新格式的库，回退请恢复升级前的完整备份。
 
 在终端里安排一天，用 Markdown 记录说明。`mcbtodo today` 查看今天，`mcbtodo next` 找到现在能开始的工作，`mcbtodo why` 解释一件事卡在哪里。完成前置任务时，mcbtodo 会列出刚刚解锁的工作。
 
@@ -40,7 +40,7 @@ Linux 服务默认只开放本机套接字。同机其他账号和跨设备成�
 
 ## 从开发树构建
 
-Rust 工具可以只依赖 [mcbtodo-client 默认 SDK](docs/client-sdk.md)。CLI、Shell、TUI、MCP、Agent 和 GUI 的可选入口见[各端操作对照表](docs/sdk-consumers.md)。[独立示例](examples/sdk-daily/src/main.rs)使用自己的 Cargo 工作区和锁文件。当前工作区使用 IPC 9。核心、SDK 与客户端要使用相同的工作区协议。
+Rust 工具可以只依赖 [mcbtodo-client 默认 SDK](docs/client-sdk.md)。CLI、Shell、TUI、MCP、Agent 和 GUI 的可选入口见[各端操作对照表](docs/sdk-consumers.md)。[独立示例](examples/sdk-daily/src/main.rs)使用自己的 Cargo 工作区和锁文件。公开版使用 IPC 9。本地候选版的核心、SDK 与客户端均需 IPC 11 和 `segments-v2.plan-set-v1`。
 
 Linux 终端、后台服务和 Workflow Worker 共用一个可执行文件。[桌面仓库](https://github.com/MCB-SMART-BOY/mcbtodo-desktop) 独立开发、构建、测试和发行，从 [crates.io](https://crates.io/crates/mcbtodo-client) 获取精确版本的 SDK。克隆该仓库后在其根目录执行 `cargo build --locked`，无需检出核心源码。运行时桌面通过 SDK 连接服务，分开安装时用绝对路径 `MCB_RUNTIME_DIR` 指定核心程序所在目录。在 Linux 上从源码启动核心时，请先确认已有工作区。
 

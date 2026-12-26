@@ -73,7 +73,9 @@ impl Failure {
     pub fn admission(error: ProtocolError) -> Self {
         let code = match error {
             ProtocolError::WorkspaceFailure(failure) => return failure,
-            ProtocolError::UnsupportedVersion(_) => FailureCode::UnsupportedVersion,
+            ProtocolError::UnsupportedVersion(_) | ProtocolError::UnsupportedContract => {
+                FailureCode::UnsupportedVersion
+            }
             _ => FailureCode::InvalidRequest,
         };
         Self::rejected(code, None, error.to_string())

@@ -29,8 +29,8 @@ pub enum AgentSelection {
 }
 
 /// Actions apply to the displayed Desk snapshot, including its current
-/// selection and scope. Plan row offsets are zero-based. Focused edits from
-/// controls are direct edits, never implicit additions to a chat draft.
+/// selection and scope. Plan row offsets are zero-based. NewPlan routes focused
+/// edits into the shared draft until the user cancels or decides the plan.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum DeskAction {
     Day(Option<NaiveDate>),
@@ -245,7 +245,7 @@ impl Desk {
             .map(|s| format!("/{s}"))
             .unwrap_or_else(|| label.to_owned());
         let reviewed = self.begin_action(shown);
-        self.dispatch_action(action, true, reviewed)
+        self.dispatch_action(action, !self.drafting, reviewed)
     }
 
     pub(super) fn begin_action(&mut self, shown: String) -> Review {
@@ -477,10 +477,17 @@ impl Desk {
                 date.map_or(FocusEdit::Clear {}, |date| FocusEdit::Due { date }),
                 quick,
             )?,
-            Op::Unschedule => self.edit_work(FocusEdit::Unschedule {}, quick)?,
+            Op::Unschedule => self.edit_work(FocusEdit::Unschedule { remove: None }, quick)?,
             Op::Schedule { mut start, end } => {
                 self.qualify_start(&mut start);
-                self.edit_work(FocusEdit::Schedule { start, end }, quick)?;
+                self.edit_work(
+                    FocusEdit::Schedule {
+                        start,
+                        end,
+                        replace: None,
+                    },
+                    quick,
+                )?;
             }
             Op::Scope(_) | Op::Switch(_) | Op::NewChat(_) | Op::ChatTitle(_) | Op::Sessions => {
                 unreachable!("navigation is handled before resetting the transcript")
@@ -540,11 +547,44 @@ impl Desk {
         ensure!(p.status == PlanStatus::Draft, "仅草稿可调整");
         let mut rows = p.choices();
         edit(rows.get_mut(index).context("行号超出计划范围")?)?;
+        self.sync_segment_selection(p, &mut rows, index);
         self.change(PlanRequest::Revise {
             id: p.id,
             proof: p.proof.clone(),
             rows,
         })
+    }
+
+    /// Draft a change to exactly one observed interval. This method cannot
+    /// fall back to a direct write if the draft or selection has changed.
+    pub fn draft_segment(
+        &mut self,
+        id: Id,
+        seen: &mcbtodo_domain::workspace::Cursor,
+        from: Option<TimeBlock>,
+        to: Option<TimeBlock>,
+    ) -> Result<()> {
+        self.check_selected(id, seen)?;
+        ensure!(
+            self.drafting && !self.confirm && self.can_draft(),
+            "请先进入草拟模式并核对起草权限。"
+        );
+        ensure!(
+            from.is_some() || self.chosen()?.item.block.is_none(),
+            "工作已有排期，请明确选择要调整的原时段。"
+        );
+        let edit = if let Some(next) = to {
+            ensure!(next.start < next.end, "结束应晚于开始");
+            FocusEdit::Schedule {
+                start: next.start.with_timezone(&self.zone).to_rfc3339(),
+                end: next.end.with_timezone(&self.zone).to_rfc3339(),
+                replace: from,
+            }
+        } else {
+            ensure!(from.is_some(), "请选择要移除的原时段。");
+            FocusEdit::Unschedule { remove: from }
+        };
+        self.edit_work(edit, false)
     }
 
     fn edit_work(&mut self, edit: FocusEdit, quick: bool) -> Result<()> {

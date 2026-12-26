@@ -63,7 +63,9 @@ impl ClientError {
                 Self::Timeout
             }
             ProtocolError::Io(_) => Self::Unavailable,
-            ProtocolError::UnsupportedVersion(_) => Self::Incompatible,
+            ProtocolError::UnsupportedVersion(_) | ProtocolError::UnsupportedContract => {
+                Self::Incompatible
+            }
             ProtocolError::MissingDaemonCredential => Self::Authentication,
             ProtocolError::WorkspaceFailure(failure) => Self::code(failure.code),
             ProtocolError::FrameSize(_) => Self::ReplyTooLarge,

@@ -430,3 +430,4 @@ fn missed_calendar_publication_rebuilds_before_deciding() -> Result<()> {
     assert_eq!(now.conflicts.len(), 2);
     d.accept(&now, d.original)
 }
+mod segments;

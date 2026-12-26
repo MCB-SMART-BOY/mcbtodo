@@ -144,6 +144,7 @@ fn compatible_core_release_preserves_sdk_session_and_receipts() -> Result<()> {
     ensure!(info["program"] == "mcbtodo");
     ensure!(info["version"].as_str().context("missing version")? != env!("CARGO_PKG_VERSION"));
     ensure!(info["workspace_ipc"] == mcbtodo_client::WORKSPACE_IPC);
+    ensure!(info["workspace_contract"] == mcbtodo_client::WORKSPACE_CONTRACT);
 
     let init = isolated(current, home.path())
         .args(["workspace", "init", "Upgrade"])
