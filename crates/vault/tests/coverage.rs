@@ -272,22 +272,36 @@ fn a_filename_equal_to_the_extension_is_still_markdown() -> Result<()> {
 #[cfg(unix)]
 #[test]
 fn unrepresentable_source_paths_are_reported_instead_of_lost() -> Result<()> {
-    use std::{ffi::OsString, os::unix::ffi::OsStringExt};
     let vault = tempdir()?;
     put(vault.path(), r"inbox/foo\bar.md", INBOX)?;
+    let report = Vault::coverage(vault.path(), UTC)?;
+    assert!(!report.complete);
+    assert_eq!(report.errors.len(), 1);
+    projection::initialize_vault_id(vault.path())?;
+    assert!(projection::capture_projection(vault.path(), UTC).is_err());
+    fs::remove_file(vault.path().join(r"inbox/foo\bar.md"))?;
+    put(vault.path(), "inbox/草稿.md", INBOX)?;
+    assert!(Vault::coverage(vault.path(), UTC)?.complete);
+    assert_eq!(Vault::load(vault.path(), UTC)?.inbox_entries().count(), 1);
+    Ok(())
+}
+
+// APFS rejects these filenames before they can reach the projection.
+#[cfg(all(unix, not(target_vendor = "apple")))]
+#[test]
+fn non_utf8_document_names_prevent_lossy_projection() -> Result<()> {
+    use std::{ffi::OsStr, os::unix::ffi::OsStrExt};
+    let vault = tempdir()?;
+    fs::create_dir(vault.path().join("inbox"))?;
     fs::write(
-        vault
-            .path()
-            .join("inbox")
-            .join(OsString::from_vec(b"bad-\xff.md".to_vec())),
+        vault.path().join(OsStr::from_bytes(b"inbox/bad-\xff.md")),
         INBOX,
     )?;
     let report = Vault::coverage(vault.path(), UTC)?;
     assert!(!report.complete);
-    assert_eq!(report.errors.len(), 2);
+    assert_eq!(report.errors.len(), 1);
     projection::initialize_vault_id(vault.path())?;
     assert!(projection::capture_projection(vault.path(), UTC).is_err());
-    fs::remove_file(vault.path().join(r"inbox/foo\bar.md"))?;
     assert_eq!(Vault::load(vault.path(), UTC)?.inbox_entries().count(), 1);
     Ok(())
 }

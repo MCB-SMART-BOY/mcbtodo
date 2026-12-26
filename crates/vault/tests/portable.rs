@@ -12,13 +12,9 @@ use mcbtodo_domain::{
 };
 use mcbtodo_vault::workspace::{BACKUP_MANIFEST, Workspace};
 #[cfg(unix)]
-use std::{
-    ffi::OsStr,
-    os::unix::{
-        ffi::OsStrExt,
-        fs::{MetadataExt, PermissionsExt, symlink},
-    },
-};
+use std::os::unix::fs::{MetadataExt, PermissionsExt, symlink};
+#[cfg(all(unix, not(target_vendor = "apple")))]
+use std::{ffi::OsStr, os::unix::ffi::OsStrExt};
 use std::{fs, path::Path};
 use tempfile::tempdir;
 
@@ -159,10 +155,14 @@ fn two_transfers_preserve_decisions_revisions_and_unaccepted_working_files() -> 
     );
     fs::remove_file(a.join(".mcb/device-only"))?;
     fs::create_dir_all(a.join("notes/empty"))?;
-    fs::write(a.join("notes/draft.md"), b"unaccepted\r\n")?;
+    fs::write(a.join("notes/草稿.md"), b"unaccepted\r\n")?;
     #[cfg(windows)]
     let script = Path::new("notes/计划.cmd");
-    #[cfg(unix)]
+    // APFS rejects raw 0xff in a filename. Keep the executable-mode and
+    // byte-preservation checks on a name the source volume can create.
+    #[cfg(target_vendor = "apple")]
+    let script = Path::new("notes/计划.sh");
+    #[cfg(all(unix, not(target_vendor = "apple")))]
     let script = Path::new(OsStr::from_bytes(b"notes/run-\xff.sh"));
     fs::write(a.join(script), b"echo dangerous\0")?;
     #[cfg(unix)]
@@ -206,7 +206,7 @@ fn two_transfers_preserve_decisions_revisions_and_unaccepted_working_files() -> 
     assert_eq!(ws.read(r1, Some(old.revision))?, b"first");
     assert_eq!(ws.read(r2, None)?, b"accepted");
     assert!(c.join("notes/empty").is_dir());
-    assert_eq!(fs::read(c.join("notes/draft.md"))?, b"unaccepted\r\n");
+    assert_eq!(fs::read(c.join("notes/草稿.md"))?, b"unaccepted\r\n");
     assert_eq!(fs::read(c.join(script))?, b"echo dangerous\0");
     #[cfg(unix)]
     assert_eq!(fs::metadata(c.join(script))?.mode() & 0o777, 0o600);

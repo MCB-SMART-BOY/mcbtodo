@@ -17,7 +17,8 @@ fn destination_never_reuses_a_directory_or_dangling_link() -> Result<()> {
     Ok(())
 }
 
-#[cfg(unix)]
+// APFS rejects these bytes during setup, before the migration sees a path.
+#[cfg(all(unix, not(target_vendor = "apple")))]
 #[test]
 fn invalid_selection_paths_fail_before_open_but_unix_draft_names_are_preserved() -> Result<()> {
     use mcbtodo_platform::workspace::manifest::{PERSONAL_SOURCE, manifest_for};
@@ -50,16 +51,16 @@ fn copy_rejects_aliases_and_keeps_unpublished_drafts_private() -> Result<()> {
     let home = tempfile::tempdir()?;
     let source = home.path().join("source");
     fs::create_dir(&source)?;
-    let draft = source.join("draft");
+    let draft = source.join("草稿");
     fs::write(&draft, "unpublished")?;
     let copy = home.path().join("copy");
     copy::workspace(&source, &copy)?;
-    assert_eq!(fs::read(copy.join("draft"))?, b"unpublished");
+    assert_eq!(fs::read(copy.join("草稿"))?, b"unpublished");
     #[cfg(windows)]
-    read_private_file(&copy.join("draft"))?;
+    read_private_file(&copy.join("草稿"))?;
     #[cfg(unix)]
     assert_eq!(
-        fs::metadata(copy.join("draft"))?.permissions().mode() & 0o777,
+        fs::metadata(copy.join("草稿"))?.permissions().mode() & 0o777,
         0o600
     );
     fs::hard_link(&draft, source.join("hard-link"))?;
