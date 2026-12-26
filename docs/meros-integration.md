@@ -54,9 +54,9 @@ mcbtodo 把 **可重建的 WorkUnit 依赖图** 交给 Meros。用户编辑的 M
 | 新快照字段或种类 | 先改[交换契约](contracts/mcbtodo-projection-v1.md)，同步导出、拒绝路径与[固定向量](../crates/meros-adapter/tests/snapshot_vectors.rs) |
 | 线程分区、排队、结果交付 | 参阅 [Runtime](meros-runtime.md)。业务排序、合并条件、过期版本处理由应用和 Daemon 决定 |
 
-## Meros 0.4.4 的模型与业务身份
+## Meros 0.4.5 的模型与业务身份
 
-[适配器](../crates/meros-adapter/Cargo.toml)使用 crates.io 的 `meros 0.4.4`，启用 `runtime`，Store 和编号来自同一份 `libmeros 0.1.1`。[领域层](../crates/domain/Cargo.toml)直接使用 `meros-dag 0.1.1`，关闭 `meros-graph` 后仍能独立校验 DAG。无需安装额外服务、转换 Markdown 或重写投影文件。
+[适配器](../crates/meros-adapter/Cargo.toml)使用 crates.io 的 `meros 0.4.5`，启用 `runtime`，Store 和编号来自同一份 `libmeros 0.1.2`。[领域层](../crates/domain/Cargo.toml)直接使用 `meros-dag 0.1.1`，关闭 `meros-graph` 后仍能独立校验 DAG。无需安装额外服务、转换 Markdown 或重写投影文件。
 
 [适配器模型](../crates/meros-adapter/src/model.rs)把六类对象和五种引用声明在同一个 `adapter_model()` 中。实时图、单次快照和候选检查用 `.store()?` 创建普通 Store。投影消费者用 `.bound(store_id)?` 创建带代次标识的 Store。已有调用方仍可通过 `register_adapter` 向自己的 Store 注册同一组声明。
 
