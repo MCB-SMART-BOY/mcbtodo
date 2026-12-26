@@ -477,16 +477,21 @@ pub(super) fn preview(ui: &Ui) -> String {
                 .is_none_or(|target| target == (r.item.id, r.item.rev))
         });
         if let Some(row) = row {
-            let time = row.item.block.map_or_else(
-                || "未排期".to_owned(),
-                |b| {
-                    format!(
-                        "{} 至 {}",
-                        b.start.with_timezone(&desk.zone),
-                        b.end.with_timezone(&desk.zone)
-                    )
-                },
-            );
+            let time = if row.item.block.is_none() {
+                "未排期".into()
+            } else {
+                row.item
+                    .blocks()
+                    .map(|b| {
+                        format!(
+                            "{} 至 {}",
+                            b.start.with_timezone(&desk.zone),
+                            b.end.with_timezone(&desk.zone)
+                        )
+                    })
+                    .collect::<Vec<_>>()
+                    .join("\n")
+            };
             lines.push(format!(
                 "\n附上工作 · {}\n{} · 截止 {} · {}",
                 row.item.title,

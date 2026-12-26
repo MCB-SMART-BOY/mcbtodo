@@ -213,7 +213,9 @@ pub(super) fn draw(frame: &mut Frame<'_>, area: Rect, ui: &Ui, p: &DayPlan, them
         if let Some(span) = next.or(old).or(new) {
             anchor.get_or_insert(span.start.with_timezone(&zone).date_naive());
             if preview {
-                changed.insert(r.id);
+                if let Some(previous) = if reverse { new } else { old } {
+                    changed.insert((r.id, previous.start, previous.end));
+                }
                 if let Some(block) = next {
                     slots.push(Slot {
                         block,
@@ -234,10 +236,11 @@ pub(super) fn draw(frame: &mut Frame<'_>, area: Rect, ui: &Ui, p: &DayPlan, them
     }
     if let Some(anchor) = anchor {
         for row in &ui.desk.view.rows {
-            if !row.item.inbox
-                && let Some(block) = row.item.block
-            {
-                let kind = if changed.contains(&row.item.id) {
+            if row.item.inbox {
+                continue;
+            }
+            for block in row.item.blocks() {
+                let kind = if changed.contains(&(row.item.id, block.start, block.end)) {
                     Kind::Old
                 } else {
                     Kind::Current

@@ -78,7 +78,7 @@ pub(super) fn project(ui: &Ui, id: Id) -> (Vec<String>, Rows) {
     work.sort_by_key(|item| {
         (
             item.block.is_none(),
-            item.block.map(|b| b.start),
+            item.blocks().map(|b| b.start).min(),
             item.due,
             item.id,
         )
@@ -87,7 +87,7 @@ pub(super) fn project(ui: &Ui, id: Id) -> (Vec<String>, Rows) {
     let rows = work
         .into_iter()
         .map(|item| {
-            let when = if let Some(slot) = item.block {
+            let when = if let Some(slot) = item.blocks().min_by_key(|b| b.start) {
                 format!(
                     "{}",
                     slot.start.with_timezone(&desk.zone).format("%m-%d %R")
@@ -96,6 +96,11 @@ pub(super) fn project(ui: &Ui, id: Id) -> (Vec<String>, Rows) {
                 format!("{} 截止", due.format("%m-%d"))
             } else {
                 "未排期".into()
+            };
+            let when = if item.extra_blocks.is_empty() {
+                when
+            } else {
+                format!("{when} 起 · 共{}段", 1 + item.extra_blocks.len())
             };
             let done = if item.status.is_active() {
                 "○"

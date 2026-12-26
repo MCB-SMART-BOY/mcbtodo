@@ -232,6 +232,8 @@ impl Ui {
             return Ok(());
         }
         if !(self.desk.can_write_work()
+            || (matches!(command, Key(Char('t' | 'n')))
+                && super::calendar::segments::can_schedule(&self.desk))
             || ((shifting || matches!(command, Multi)) && self.desk.can_draft()))
         {
             return Err("当前范围缺少 write 权限");

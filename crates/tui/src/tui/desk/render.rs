@@ -42,6 +42,7 @@ C 切换深浅色（真彩色终端） · F5 重新连接
 工作项 / 筛选 · Tab 换组 · S 排序 · v 多选 · % 全选 · m 整体改期 · Enter 连续排期
 A 指派 · R 记录与复核 · b 运行 · T 任务中心内 Tab 切换后台任务
 周历拖动改期 · Shift+拖动改时长 · w 当日安排 · W 执行者 · Enter 核对
+多段排期用 , . 选择原时段 · t 改期 · n 取消所选时段
 周月历 ← → 选日 · h/l 翻周或月 · ↑↓ 选工作 · Tab 切换当日和待安排
 P 全部待安排 · v 多选 · 连续排期中 Tab 选行 · Shift+↑↓ 调序 · F2 前置优先
 g d 前置 · g r 后续 · 关系图 ← → 方向 · ↑↓ 选择 · Enter 跟随
@@ -361,18 +362,23 @@ fn pane(frame: &mut Frame<'_>, area: Rect, title: &str, active: bool, theme: The
 }
 
 fn times(row: &Row, ui: &Ui) -> Option<String> {
-    let block = row
-        .item
-        .blocks_on(ui.desk.view.date, ui.desk.zone)
-        .min_by_key(|b| b.start)
-        .or(row.item.block)?;
+    let block = calendar::segments::selected(ui, row)?;
     let local = |t: chrono::DateTime<chrono::Utc>| t.with_timezone(&ui.desk.zone);
     let (start, end) = (local(block.start), local(block.end));
     let fmt = |same| if same { "%R" } else { "%m-%d %R" };
     let count = if row.item.extra_blocks.is_empty() {
         String::new()
     } else {
-        format!(" · 共{}段", 1 + row.item.extra_blocks.len())
+        let index = row
+            .item
+            .blocks()
+            .position(|b| b == block)
+            .unwrap_or_default();
+        format!(
+            " · 第{}段 / 共{}段",
+            index + 1,
+            1 + row.item.extra_blocks.len()
+        )
     };
     Some(format!(
         "{}–{}{count}",

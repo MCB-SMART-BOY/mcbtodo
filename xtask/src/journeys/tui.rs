@@ -304,6 +304,58 @@ fn single_items(ws: &Workspace) -> Result<()> {
     t.quit()
 }
 
+fn segments(ws: &Workspace) -> Result<()> {
+    ws.cli(&["workspace", "init", "跨日排期"])?;
+    let _daemon = ws.start()?;
+    let id = ws.cli(&["add", "分段报告", "--ids"])?;
+    let id = id.trim();
+    ws.cli(&["schedule", id, "2026-12-15T09:00", "10:00"])?;
+    ws.cli(&["schedule", id, "2026-12-17T13:00", "14:00", "--append"])?;
+    ws.cli(&["due", id, "2026-12-18"])?;
+    let read = || -> Result<Value> { Ok(ws.json(&["show", id])?["rows"][0]["item"].take()) };
+    let original = read()?;
+    ensure!(original["extra_blocks"][0]["start"] == "2026-12-17T13:00:00Z");
+
+    // Start on the second day. Selecting an item by itself cannot identify
+    // the appointment, and a plain cancellation must never clear the set.
+    let mut t = open(ws, &["--week", "--date", "2026-12-17"], 152, 37)?;
+    t.step("", "周四 17")?;
+    t.step("\x1b[19~", "第2/2段")?;
+    t.step("n", "多段排期")?;
+    ensure!(read()? == original, "implicit segment deletion");
+    t.step(",", "第1/2段")?;
+    t.step(".", "第2/2段")?;
+    t.step("t15:00 15:30\r", "已更新分段排期")?;
+    let moved = read()?;
+    ensure!(
+        moved["id"] == id
+            && moved["block"] == original["block"]
+            && moved["due"] == original["due"]
+            && moved["extra_blocks"][0]["start"] == "2026-12-17T15:00:00Z"
+            && moved["extra_blocks"][0]["end"] == "2026-12-17T15:30:00Z",
+        "wrong interval moved"
+    );
+    t.step("u", "已撤回")?;
+    let undone = read()?;
+    ensure!(
+        undone["block"] == original["block"] && undone["extra_blocks"] == original["extra_blocks"],
+        "undo did not restore the observed interval set"
+    );
+    t.step("vm", "第2/2段")?;
+    t.step("\r", "共享计划 · 草稿 2/2")?;
+    ensure!(read()? == undone, "draft changed live intervals");
+    t.step("\r", "y 确认提交")?;
+    t.step("y", "共享计划 · 已提交")?;
+    let shifted = read()?;
+    ensure!(
+        shifted["block"]["start"] == "2026-12-16T09:00:00Z"
+            && shifted["extra_blocks"][0]["start"] == "2026-12-18T13:00:00Z"
+            && shifted["due"] == original["due"],
+        "incomplete group move"
+    );
+    t.quit()
+}
+
 fn workstation(ws: &Workspace) -> Result<()> {
     ws.cli(&["workspace", "init", "校园影展"])?;
     let _daemon = ws.start()?;
@@ -597,6 +649,9 @@ pub(crate) fn tui(bin_dir: &Path) -> Result<()> {
     single_items(&Workspace::new(bin_dir, &scratch.path().join("single"))?)
         .context("SQLite TUI direct edits, parallel schedules and reconnect")?;
     println!("SQLite TUI single-item day and restart passed");
+    segments(&Workspace::new(bin_dir, &scratch.path().join("segments"))?)
+        .context("SQLite TUI exact interval, undo and atomic schedule shift")?;
+    println!("SQLite TUI segment selection, undo and grouped plan passed");
     workstation(&Workspace::new(
         bin_dir,
         &scratch.path().join("workstation"),

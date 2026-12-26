@@ -248,6 +248,7 @@ enum Submission {
     Activity(Box<items::activity::Request>),
     Inbox(Box<inbox::Request>),
     Placement(Box<calendar::Placement>),
+    Segment(Box<calendar::segments::Edit>),
     Tasks(Box<items::tasks::Request>),
     Search(Box<search::Request>),
     Batch(Box<batch::Request>),
@@ -295,6 +296,7 @@ impl Submission {
             | Self::Library(_)
             | Self::Inbox(_)
             | Self::Placement(_)
+            | Self::Segment(_)
             | Self::Reconnect => false,
         }
     }
@@ -346,6 +348,7 @@ impl Submission {
             Self::Search(request) => request.run(desk),
             Self::Batch(request) => request.run(desk),
             Self::Placement(request) => request.run(desk),
+            Self::Segment(request) => request.run(desk),
             Self::Accounts(_) => unreachable!("bound to the current window owner"),
             Self::Reconnect => unreachable!("connection handled before dispatch"),
         }
@@ -385,6 +388,7 @@ struct Ui {
     documents: search::Documents,
     tasks: items::tasks::State,
     mouse: calendar::Mouse,
+    segment: Option<calendar::segments::Selection>,
     batch: batch::Batch,
     collapsed: bool,
     light: bool,
@@ -463,6 +467,7 @@ impl Ui {
             documents: Default::default(),
             tasks: Default::default(),
             mouse,
+            segment: None,
             batch: Default::default(),
             collapsed: false,
             light,
@@ -972,6 +977,7 @@ impl Ui {
             focus,
             target,
             field: None,
+            segment: None,
             date: self.desk.view.date,
             replace: false,
             plan: self.desk.plan.as_ref().map(|p| (p.id, p.proof.clone())),
@@ -1007,9 +1013,7 @@ impl Ui {
             }
             (Field::Rename, Some(row)) => super::daily::escaped(&row.item.title),
             (Field::Due, Some(row)) => row.item.due.map(|d| d.to_string()).unwrap_or_default(),
-            (Field::Time, Some(row)) => row
-                .item
-                .block
+            (Field::Time, Some(row)) => calendar::segments::selected(self, row)
                 .and_then(|block| {
                     let start = block.start.with_timezone(&self.desk.zone);
                     let end = block.end.with_timezone(&self.desk.zone);
@@ -1033,9 +1037,15 @@ impl Ui {
                 })
                 .unwrap_or_default(),
         };
+        let segment = if field == Field::Time {
+            calendar::segments::Selection::for_editor(self)
+        } else {
+            None
+        };
         self.compose(initial);
         if let Some(input) = &mut self.composer {
             input.field = Some(field);
+            input.segment = segment;
             input.replace = !input.text.is_empty() && !matches!(field, Field::Plan(_));
         }
         Action::Draw
@@ -1616,9 +1626,13 @@ impl Ui {
                 if key
                     .modifiers
                     .intersects(KeyModifiers::CONTROL | KeyModifiers::ALT) => {}
-            Char('a' | 'x' | 't' | 'm' | '+' | 'd' | 'e' | 'n')
-                if !plan && !self.desk.can_write_work() =>
+            Char(',' | '.') if !plan => return calendar::segments::step(self, code == Char('.')),
+            Char('t' | 'M' | 'm' | '+' | 'n')
+                if !plan && !calendar::segments::can_schedule(&self.desk) =>
             {
+                self.error = Some("当前范围没有排期权限。".into());
+            }
+            Char('a' | 'x' | 'd' | 'e') if !plan && !self.desk.can_write_work() => {
                 self.error = Some("当前范围缺少 write 权限，不能直接创建或完成工作。".into());
             }
             Char('a') if !plan => return self.edit(Field::Add),
@@ -1627,6 +1641,13 @@ impl Ui {
             }
             Char('x') if !plan && self.row().is_some_and(|r| !r.ready) => {
                 return Action::control(DeskAction::Why);
+            }
+            Char('n')
+                if !plan
+                    && key.kind == KeyEventKind::Press
+                    && self.row().is_some_and(|r| !r.item.extra_blocks.is_empty()) =>
+            {
+                return calendar::segments::remove(self);
             }
             Char('x' | 'n') if !plan && key.kind == KeyEventKind::Press && focus.is_some() => {
                 return Action::control(if code == Char('x') {
@@ -1740,6 +1761,7 @@ struct Composer {
     target: Option<String>,
     plan: Option<(Id, String)>,
     field: Option<Field>,
+    segment: Option<calendar::segments::Selection>,
     date: chrono::NaiveDate,
     replace: bool,
 }
@@ -1764,7 +1786,12 @@ impl Composer {
             Some(Field::Rename) => DeskAction::Rename(value.into()),
             Some(Field::Due) if value == "-" => DeskAction::Due(None),
             Some(Field::Due) => DeskAction::Due(Some(value.parse()?)),
-            Some(Field::Time) => DeskAction::schedule(value)?,
+            Some(Field::Time) => {
+                if let Some(segment) = &self.segment {
+                    return segment.schedule(desk, value);
+                }
+                DeskAction::schedule(value)?
+            }
             Some(Field::Plan(row)) => {
                 DeskAction::plan_row(desk.plan.as_ref().context("没有这份计划")?, row, value)?
             }

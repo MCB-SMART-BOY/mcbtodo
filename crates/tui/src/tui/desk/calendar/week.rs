@@ -60,7 +60,9 @@ impl Grid<'_> {
                 && let Some(slot) = day
                     .entries
                     .iter()
-                    .find(|e| Some(e.row.item.id) == self.focus)
+                    .find(|e| {
+                        Some(e.row.item.id) == self.focus && e.original == self.selected_block
+                    })
                     .and_then(|e| e.slot)
             {
                 let (start, end) = minutes(from, slot);
@@ -144,22 +146,34 @@ impl Grid<'_> {
                     Some((entry, slot, start))
                 })
                 .min_by_key(|(entry, _, start)| {
-                    (*start < minute, Some(entry.row.item.id) != self.focus)
+                    (
+                        *start < minute,
+                        Some(entry.row.item.id) != self.focus,
+                        entry.original != self.selected_block,
+                    )
                 });
             let instant = from + chrono::TimeDelta::minutes(minute.into());
             self.mouse.register(
                 area,
-                Target::Slot(day.date, instant, event.map(|(e, _, _)| e.row.item.id)),
+                Target::Slot(
+                    day.date,
+                    instant,
+                    event.and_then(|(e, _, _)| Some((e.row.item.id, e.original?))),
+                ),
             );
             if let Some((entry, slot, start)) = event {
                 let item = &entry.row.item;
+                let Some(original) = entry.original else {
+                    continue;
+                };
                 let grip = (self.editable
                     && item.status.is_active()
-                    && item.block.is_some_and(|b| b.end == slot.end)
+                    && original.end == slot.end
                     && slot.end <= instant + chrono::TimeDelta::minutes(step.into()))
-                .then_some(Target::End(day.date, instant, item.id));
+                .then_some(Target::End(day.date, instant, item.id, original));
                 if let Some(card) = cards.last_mut()
                     && card.entry.index == entry.index
+                    && card.entry.original == entry.original
                     && card.area.bottom() == area.y
                 {
                     card.area.height += 1;

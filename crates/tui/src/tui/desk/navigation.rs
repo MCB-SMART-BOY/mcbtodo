@@ -271,7 +271,7 @@ impl Ui {
                         (due.is_none(), due)
                     }),
                     Sort::Start => self.items.sort_by_key(|&i| {
-                        let start = view.rows[i].item.block.map(|b| b.start);
+                        let start = view.rows[i].item.blocks().map(|b| b.start).min();
                         (start.is_none(), start)
                     }),
                     Sort::Title => self
@@ -448,7 +448,7 @@ impl Ui {
             && !self.page.calendar()
             && self.lane != PLAN
             && let Some(row) = self.row()
-            && let Some(block) = row.item.block
+            && let Some(block) = calendar::segments::selected(self, row)
             && row.item.due != Some(self.desk.view.date)
             && !calendar::scheduled_today(&self.desk, row)
         {

@@ -22,6 +22,7 @@ mod analytics;
 mod free;
 mod mouse;
 mod placement;
+pub(super) mod segments;
 mod settings;
 mod week;
 
@@ -43,6 +44,8 @@ struct Entry<'a> {
     index: usize,
     row: &'a Row,
     due: bool,
+    // Bind the painted card to its full interval, including carry-over days.
+    original: Option<TimeBlock>,
     // UTC endpoints clipped to this local day, even on a repeated hour.
     slot: Option<TimeBlock>,
 }
@@ -71,20 +74,6 @@ impl<'a> Day<'a> {
         let start = block.start.max(from);
         let end = block.end.min(to);
         (start < end).then_some(TimeBlock { start, end })
-    }
-
-    fn include(&mut self, index: usize, row: &'a Row) {
-        let due = row.item.due == Some(self.date);
-        let slot = row.item.block.and_then(|block| self.clip(block));
-        if due || slot.is_some() {
-            self.entries.push(Entry {
-                date: self.date,
-                index,
-                row,
-                due,
-                slot,
-            });
-        }
     }
 }
 
@@ -128,29 +117,41 @@ fn days(desk: &Desk, first: NaiveDate, count: u64) -> Vec<Day<'_>> {
         .enumerate()
         .filter(|(_, r)| visible(r))
     {
-        // Touch only the dates covered by the block, and any separate due
-        // date. The end may be exactly midnight, so clip before insertion.
+        // Keep one card per interval, but only one deadline per work item.
+        // A block ending exactly at midnight never belongs to the next day.
         let offset = |date: NaiveDate| (date - first).num_days();
-        let range = row
-            .item
-            .block
-            .map(|block| {
-                let start = offset(block.start.with_timezone(&desk.zone).date_naive()).max(0);
-                let end = (offset(block.end.with_timezone(&desk.zone).date_naive()) + 1)
-                    .min(count as i64);
-                start..end
-            })
-            .unwrap_or_default();
-        if let Some(due) = row.item.due.map(offset)
-            && !range.contains(&due)
-            && let Some(day) = days.get_mut(due as usize)
-        {
-            day.include(index, row);
-        }
-        for day in range {
-            if let Some(day) = days.get_mut(day as usize) {
-                day.include(index, row);
+        let mut due = row.item.due;
+        for original in row.item.blocks() {
+            let start = offset(original.start.with_timezone(&desk.zone).date_naive()).max(0);
+            let last = (original.end - chrono::TimeDelta::nanoseconds(1))
+                .with_timezone(&desk.zone)
+                .date_naive();
+            for i in start..=offset(last).min(count as i64 - 1) {
+                let Some(day) = days.get_mut(i as usize) else {
+                    continue;
+                };
+                let Some(slot) = day.clip(original) else {
+                    continue;
+                };
+                day.entries.push(Entry {
+                    date: day.date,
+                    index,
+                    row,
+                    due: due.take_if(|d| *d == day.date).is_some(),
+                    original: Some(original),
+                    slot: Some(slot),
+                });
             }
+        }
+        if let Some(day) = due.and_then(|d| days.get_mut(offset(d) as usize)) {
+            day.entries.push(Entry {
+                date: day.date,
+                index,
+                row,
+                due: true,
+                original: None,
+                slot: None,
+            });
         }
     }
     for day in &mut days {
@@ -166,17 +167,20 @@ fn days(desk: &Desk, first: NaiveDate, count: u64) -> Vec<Day<'_>> {
 }
 
 pub(super) fn day_indices(desk: &Desk) -> Vec<usize> {
+    let mut seen = HashSet::new();
     days(desk, desk.view.date, 1)
         .into_iter()
         .flat_map(|day| day.entries)
         .map(|e| e.index)
+        .filter(|index| seen.insert(*index))
         .collect()
 }
 
 pub(super) fn scheduled_today(desk: &Desk, row: &Row) -> bool {
     row.item
-        .block
-        .is_some_and(|block| Day::new(desk.view.date, desk.zone).clip(block).is_some())
+        .blocks_on(desk.view.date, desk.zone)
+        .next()
+        .is_some()
 }
 
 struct Grid<'a> {
@@ -186,6 +190,7 @@ struct Grid<'a> {
     editable: bool,
     selected: NaiveDate,
     focus: Option<Id>,
+    selected_block: Option<TimeBlock>,
     zone: Tz,
     theme: Theme,
 }
@@ -215,9 +220,10 @@ pub(super) fn draw(frame: &mut Frame<'_>, area: Rect, ui: &Ui, theme: Theme) {
         mouse: &ui.mouse,
         desk: &ui.desk,
         selected_ids: &ui.batch.ids,
-        editable: ui.offline.is_none() && ui.desk.can_write_work() && !ui.desk.confirm,
+        editable: ui.offline.is_none() && segments::can_schedule(&ui.desk) && !ui.desk.confirm,
         selected,
         focus: ui.focus(),
+        selected_block: ui.row().and_then(|row| segments::selected(ui, row)),
         zone: ui.desk.zone,
         theme,
     };
@@ -314,7 +320,12 @@ impl Grid<'_> {
         let mut count = 0;
         for entry in entries {
             count += 1;
-            if shown.is_none() || Some(entry.row.item.id) == self.focus {
+            if shown.is_none()
+                || Some(entry.row.item.id) == self.focus
+                    && shown.is_none_or(|old: &Entry<'_>| {
+                        Some(old.row.item.id) != self.focus || entry.original == self.selected_block
+                    })
+            {
                 shown = Some(entry);
             }
         }
@@ -408,7 +419,7 @@ impl Grid<'_> {
             style.bg(self.theme.surface)
         };
         self.mouse
-            .register(title, Target::Card(entry.date, item.id));
+            .register(title, Target::Card(entry.date, item.id, entry.original));
         frame.buffer_mut().set_style(title, style);
         frame.render_widget(
             Span::raw(format!("{marker}{}", escaped(&item.title))),

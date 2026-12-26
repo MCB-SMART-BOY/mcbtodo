@@ -184,26 +184,51 @@ impl Batch {
                 .iter()
                 .find(|r| r.item.id == *id)
                 .context("工作已移出")?;
-            let block = match request.kind {
-                Kind::Shift(d) => shift_block(
-                    row.item.block.context("请为未排期的工作选用连续排期")?,
-                    d,
-                    desk.zone,
-                )
-                .context("日期或时刻不确定，请单独安排")?,
-                Kind::Slots(first) => {
-                    let step = first.end - first.start;
-                    let shift = step.checked_mul(i.try_into()?).context("时间超出范围")?;
-                    TimeBlock {
-                        start: first
-                            .start
-                            .checked_add_signed(shift)
-                            .context("时间超出范围")?,
-                        end: first
-                            .end
-                            .checked_add_signed(shift)
-                            .context("时间超出范围")?,
-                    }
+            if let Kind::Shift(days) = request.kind {
+                ensure!(row.item.block.is_some(), "请为未排期的工作选用连续排期");
+                let mut shifted = Vec::<TimeBlock>::new();
+                for (n, old) in row.item.blocks().enumerate() {
+                    let next = shift_block(old, days, desk.zone)
+                        .context("日期或时刻不确定，请单独安排")?;
+                    ensure!(
+                        shifted
+                            .iter()
+                            .all(|b| b.end <= next.start || next.end <= b.start),
+                        "改期后同一工作的时段重叠，请逐段编辑"
+                    );
+                    shifted.push(next);
+                    lines.push(format!(
+                        "  {}. {} {} · 第{}/{}段\n   原  {}\n   新  {}",
+                        i + 1,
+                        items::code(*id),
+                        escaped(&row.item.title),
+                        n + 1,
+                        1 + row.item.extra_blocks.len(),
+                        format_block(old),
+                        format_block(next)
+                    ));
+                }
+                continue;
+            }
+            let Kind::Slots(first) = request.kind else {
+                unreachable!()
+            };
+            ensure!(
+                row.item.extra_blocks.is_empty(),
+                "多段排期请用整体改期，或退出多选后逐段编辑"
+            );
+            let block = {
+                let step = first.end - first.start;
+                let shift = step.checked_mul(i.try_into()?).context("时间超出范围")?;
+                TimeBlock {
+                    start: first
+                        .start
+                        .checked_add_signed(shift)
+                        .context("时间超出范围")?,
+                    end: first
+                        .end
+                        .checked_add_signed(shift)
+                        .context("时间超出范围")?,
                 }
             };
             lines.push(format!(
@@ -374,7 +399,16 @@ pub(super) fn open(ui: &mut Ui, shift: bool, days: i64) -> Action {
         ensure!(ui.desk.can_draft(), "当前范围没有起草权限");
         ensure!(ui.batch.current(&ui.desk), "工作区已变化，请取消并重新选择");
         let from = if shift {
-            ensure!(ui.batch.ids.len() >= 2, "整体改期至少选择两项已排期工作");
+            ensure!(
+                ui.batch.ids.len() >= 2
+                    || ui.batch.ids.first().is_some_and(|id| ui
+                        .desk
+                        .view
+                        .rows
+                        .iter()
+                        .any(|row| row.item.id == *id && !row.item.extra_blocks.is_empty())),
+                "整体改期至少选择两项工作或一项多段排期工作"
+            );
             ensure!(
                 ui.batch.ids.iter().all(|id| ui
                     .desk

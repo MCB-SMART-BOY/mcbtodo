@@ -17,9 +17,9 @@ pub(super) enum Target {
     People,
     Date(NaiveDate),
     Project(NaiveDate, Id),
-    Card(NaiveDate, Id),
-    Slot(NaiveDate, DateTime<Utc>, Option<Id>),
-    End(NaiveDate, DateTime<Utc>, Id),
+    Card(NaiveDate, Id, Option<TimeBlock>),
+    Slot(NaiveDate, DateTime<Utc>, Option<(Id, TimeBlock)>),
+    End(NaiveDate, DateTime<Utc>, Id, TimeBlock),
     List(Id),
 }
 
@@ -27,8 +27,16 @@ impl Target {
     pub(super) fn id(self) -> Option<Id> {
         match self {
             Self::Date(_) | Self::People | Self::Project(..) => None,
-            Self::Card(_, id) | Self::End(_, _, id) | Self::List(id) => Some(id),
-            Self::Slot(_, _, id) => id,
+            Self::Card(_, id, _) | Self::End(_, _, id, _) | Self::List(id) => Some(id),
+            Self::Slot(_, _, slot) => slot.map(|(id, _)| id),
+        }
+    }
+
+    pub(super) fn block(self) -> Option<TimeBlock> {
+        match self {
+            Self::Card(_, _, b) => b,
+            Self::Slot(_, _, Some((_, b))) | Self::End(_, _, _, b) => Some(b),
+            _ => None,
         }
     }
 
@@ -36,7 +44,7 @@ impl Target {
         match self {
             Self::Date(d)
             | Self::Project(d, _)
-            | Self::Card(d, _)
+            | Self::Card(d, ..)
             | Self::Slot(d, ..)
             | Self::End(d, ..) => Some(d),
             Self::List(_) | Self::People => None,
@@ -45,7 +53,7 @@ impl Target {
 
     pub(super) fn instant(self) -> Option<DateTime<Utc>> {
         match self {
-            Self::Slot(_, at, _) | Self::End(_, at, _) => Some(at),
+            Self::Slot(_, at, _) | Self::End(_, at, ..) => Some(at),
             _ => None,
         }
     }
@@ -211,6 +219,7 @@ pub(in crate::tui::desk) fn day_reply(ui: &mut Ui, ok: bool) {
             analytics::project(ui, id);
         } else if let Some(id) = target.id() {
             select(ui, id);
+            segments::remember(ui, id, target.block());
             ui.inspect = ui.focus() == Some(id) && (!ui.wide.get() || ui.hide_details);
         } else {
             analytics::open(ui, false);
@@ -335,6 +344,7 @@ fn click(ui: &mut Ui, target: Target) -> Action {
         analytics::project(ui, id);
     } else if let Some(id) = target.id() {
         select(ui, id);
+        segments::remember(ui, id, target.block());
         if !matches!(target, Target::List(_))
             && ui.focus() == Some(id)
             && (!ui.wide.get() || ui.hide_details)

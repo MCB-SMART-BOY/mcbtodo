@@ -45,7 +45,12 @@ fn prepare(ui: &mut Ui, arg: &str) -> Result<Action> {
             .iter()
             .find(|r| r.item.id == id && r.item.status.is_active() && !r.item.inbox)
     };
-    let block = selected(id).context("所选工作不可排期")?.item.block;
+    let row = selected(id).context("所选工作不可排期")?;
+    let block = if ui.batch.ids.len() > 1 {
+        row.item.block
+    } else {
+        calendar::segments::selected(ui, row)
+    };
     let from = block.map_or(desk.view.date, |b| {
         b.start.with_timezone(&desk.zone).date_naive()
     });
@@ -63,7 +68,7 @@ fn prepare(ui: &mut Ui, arg: &str) -> Result<Action> {
         return Ok(batch::open(ui, true, days));
     }
 
-    ensure!(desk.can_write_work(), "当前范围不可排期");
+    ensure!(calendar::segments::can_schedule(desk), "当前范围不可排期");
     // One mark can outlive a filter change. Bind the editor to that UUID,
     // even if the selection cursor now points elsewhere.
     if ui.focus() != Some(id) {

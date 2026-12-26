@@ -11,7 +11,9 @@ pub(super) struct Observation {
     scope: Id,
     user: Id,
     session: Option<Id>,
-    cursor: Cursor,
+    pub(super) cursor: Cursor,
+    drafting: bool,
+    draft: Option<(Id, String)>,
     date: NaiveDate,
     zone: Tz,
 }
@@ -23,6 +25,12 @@ impl Observation {
             user: desk.user_id(),
             session: desk.session_id(),
             cursor: desk.view.cursor.clone(),
+            drafting: desk.drafting(),
+            draft: desk
+                .plan
+                .as_ref()
+                .filter(|_| desk.drafting())
+                .map(|p| (p.id, p.proof.clone())),
             date: desk.view.date,
             zone: desk.zone,
         }
@@ -33,6 +41,10 @@ impl Observation {
             && self.user == desk.user_id()
             && self.session == desk.session_id()
             && self.cursor == desk.view.cursor
+            && self.drafting == desk.drafting()
+            && (!self.drafting
+                || self.draft.as_ref().map(|(id, proof)| (*id, proof))
+                    == desk.plan.as_ref().map(|p| (p.id, &p.proof)))
             && self.date == desk.view.date
             && self.zone == desk.zone
     }
@@ -48,7 +60,10 @@ pub(in crate::tui::desk) struct Placement {
 }
 
 fn editable(desk: &Desk, id: Id) -> Result<&Row> {
-    ensure!(desk.can_write_work() && !desk.confirm, "当前范围不能改期");
+    ensure!(
+        segments::can_schedule(desk) && !desk.confirm,
+        "当前范围不能改期"
+    );
     ensure!(
         desk.write_status() == WriteStatus::Ready,
         "请先核对上次写入结果"
@@ -65,9 +80,20 @@ impl Placement {
         ensure!(ui.offline.is_none(), "请先按 F5 重新连接");
         let id = source.id().context("请从日程卡片或底部工作列表开始拖动")?;
         let desk = &ui.desk;
-        let item = &editable(desk, id)?.item;
+        let row = editable(desk, id)?;
+        let item = &row.item;
         let date = target.date().context("请拖到日历内的日期或时段")?;
-        let old = item.block;
+        let old = if matches!(source, Target::List(_)) {
+            segments::selected(ui, row)
+        } else {
+            source.block()
+        };
+        ensure!(
+            old.map_or(item.block.is_none(), |b| item
+                .blocks()
+                .any(|slot| slot == b)),
+            "请从实际排期拖动"
+        );
         if let (Some(previous), Some(day)) = (old, source.date()) {
             ensure!(
                 Day::new(day, desk.zone).clip(previous).is_some(),
@@ -121,6 +147,9 @@ impl Placement {
             block
         };
         ensure!(block.start < block.end, "结束应晚于开始");
+        if let Some(previous) = old.filter(|b| *b != block) {
+            segments::check_target(row, previous, block)?;
+        }
         Ok(Self {
             seen: Observation::capture(desk),
             id,
@@ -154,16 +183,29 @@ impl Placement {
         ensure!(self.seen.current(desk), "工作区已变化，请重新拖动");
         let row = editable(desk, self.id)?;
         ensure!(
-            row.item.rev == self.rev && row.item.block == self.old,
+            row.item.rev == self.rev
+                && self.old.map_or(row.item.block.is_none(), |old| row
+                    .item
+                    .blocks()
+                    .any(|b| b == old)),
             "原排期已变，请重新拖动"
         );
         Ok(row)
     }
 
     pub(in crate::tui::desk) fn run(&self, desk: &mut Desk) -> Result<()> {
-        self.row(desk)?;
+        let multiple = !self.row(desk)?.item.extra_blocks.is_empty();
         ensure!(Some(self.block) != self.old, "排期未变化");
         desk.focus = Some(self.id);
+        if multiple {
+            return segments::apply(
+                desk,
+                self.id,
+                &self.seen,
+                self.old.context("需要选择原时段")?,
+                Some(self.block),
+            );
+        }
         desk.execute(DeskAction::Schedule {
             start: self.block.start.to_rfc3339(),
             end: self.block.end.to_rfc3339(),
@@ -202,8 +244,8 @@ impl Placement {
                 && !item.inbox
                 && item.status.is_active()
                 && item
-                    .block
-                    .is_some_and(|other| other.start < block.end && block.start < other.end)
+                    .blocks()
+                    .any(|other| other.start < block.end && block.start < other.end)
         }) {
             notes.push("并行安排");
         }

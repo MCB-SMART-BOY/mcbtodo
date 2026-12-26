@@ -98,7 +98,7 @@ fn slot(ui: &Ui, row: &Row) -> String {
             due.format("%m-%d")
         );
     }
-    let Some(block) = row.item.block else {
+    let Some(block) = super::calendar::segments::selected(ui, row) else {
         return if row.item.status.is_active() {
             "待安排"
         } else {
@@ -121,7 +121,7 @@ fn slot(ui: &Ui, row: &Row) -> String {
 // Keep the offset on repeated local hours, even if *both* ends land in the
 // first copy. A date on the end indicates a block continuing past midnight.
 fn schedule(ui: &Ui, row: &Row) -> String {
-    let Some(block) = row.item.block else {
+    let Some(block) = super::calendar::segments::selected(ui, row) else {
         return "未排期".into();
     };
     let zone = ui.desk.zone;
@@ -134,7 +134,18 @@ fn schedule(ui: &Ui, row: &Row) -> String {
                 chrono::LocalResult::Ambiguous(..)
             )
         });
-    let mut text = start.format("%F %R").to_string();
+    let mut text = if row.item.extra_blocks.is_empty() {
+        String::new()
+    } else {
+        let n = row
+            .item
+            .blocks()
+            .position(|b| b == block)
+            .unwrap_or_default()
+            + 1;
+        format!("第{n}/{}段  ", row.item.extra_blocks.len() + 1)
+    };
+    text.push_str(&start.format("%F %R").to_string());
     if offsets {
         text.push_str(&start.format(" %:z").to_string());
     }
@@ -415,11 +426,17 @@ pub(super) fn inspect(frame: &mut Frame<'_>, area: Rect, ui: &Ui, theme: Theme) 
         ));
     }
     let mut actions = vec![];
+    if !graph_preview
+        && !row.item.extra_blocks.is_empty()
+        && (!ui.desk.can_write_work() || !row.item.status.is_active())
+    {
+        actions.push(Line::styled(", . 切换时段", theme.secondary()));
+    }
     if !graph_preview && ui.desk.can_write_work() && row.item.status.is_active() && !row.item.inbox
     {
         actions.push(Line::styled(
             if !row.item.extra_blocks.is_empty() {
-                "m 移动首段  其他时段用 move --from"
+                ", . 选段  t 移动  n 取消该段"
             } else if row.item.block.is_some() {
                 "m 移动  n 取消安排"
             } else {

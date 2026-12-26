@@ -21,6 +21,7 @@ const LIMIT: usize = 3;
 pub(super) struct Occupancy<'a> {
     pub(super) desk: &'a Desk,
     directory: Option<&'a Environment>,
+    editing: Option<TimeBlock>,
 }
 
 impl<'a> Occupancy<'a> {
@@ -36,6 +37,7 @@ impl<'a> Occupancy<'a> {
         Self {
             desk: &ui.desk,
             directory,
+            editing: ui.row().and_then(|r| segments::selected(ui, r)),
         }
     }
 
@@ -92,12 +94,19 @@ impl Limits {
             if other.inbox || !other.status.is_active() {
                 continue;
             }
-            let Some(slot) = other.block else { continue };
             if row.requires.contains(&other.id) || prior.contains(&other.id) {
-                limits.after = Some(limits.after.map_or(slot.end, |at| at.max(slot.end)));
+                limits.after = limits
+                    .after
+                    .into_iter()
+                    .chain(other.blocks().map(|b| b.end))
+                    .max();
             }
             if row.dependents.contains(&other.id) || later.contains(&other.id) {
-                limits.before = Some(limits.before.map_or(slot.start, |at| at.min(slot.start)));
+                limits.before = limits
+                    .before
+                    .into_iter()
+                    .chain(other.blocks().map(|b| b.start))
+                    .min();
             }
         }
         limits
@@ -154,14 +163,16 @@ fn choices(
         hours.end % 60,
     )?;
     let mut snapshot = ScheduleSnapshot::new(WorkSchedule::uniform(zone, vec![hours])?);
-    for item in calendar.items() {
-        if item.id != row.item.id
-            && item.status.is_active()
-            && !item.inbox
-            && let Some(b) = item.block
-            && b.start < end
-            && b.end > start
-        {
+    for item in calendar
+        .items()
+        .filter(|item| item.status.is_active() && !item.inbox)
+    {
+        for b in item.blocks().filter(|b| b.start < end && b.end > start) {
+            // Only the interval being moved can be reused. Sibling segments
+            // of the same task remain busy, even outside the visible day.
+            if item.id == row.item.id && Some(b) == calendar.editing.or(row.item.block) {
+                continue;
+            }
             snapshot =
                 snapshot.with_planned_time(item.id, DateTimeSpan::from_utc(b.start, b.end, zone)?);
         }
@@ -285,12 +296,12 @@ fn edit_time(ui: &mut Ui, move_to_day: bool) -> Action {
         ui.error = Some("按 Esc 退出多选后再操作单项".into());
         return Action::Draw;
     }
-    if !row.item.status.is_active() || row.item.inbox || !ui.desk.can_write_work() {
+    if !row.item.status.is_active() || row.item.inbox || !segments::can_schedule(&ui.desk) {
         ui.error = Some("当前工作不可排期".into());
         return Action::Draw;
     }
     let desk = &ui.desk;
-    let block = match row.item.block {
+    let block = match segments::selected(ui, row) {
         Some(b) if move_to_day => {
             let time = b.start.with_timezone(&desk.zone).time();
             mcbtodo_client::desk::place_block(desk.view.date.and_time(time), Some(b), desk.zone)
@@ -361,7 +372,7 @@ pub(in crate::tui::desk) fn shift_input(
             .to_string());
     }
     let block = if value.is_empty() {
-        if let Some(block) = ui.row().and_then(|r| r.item.block) {
+        if let Some(block) = ui.row().and_then(|r| segments::selected(ui, r)) {
             block
         } else {
             ensure!(days != 0, "请先填写开始和结束时间，再选择次日结束");

@@ -238,3 +238,27 @@ fn project_drill_down_reaches_related_work_outside_the_selected_date() {
     assert_eq!(ui.focus(), Some(target));
     assert!(ui.inspect);
 }
+
+#[test]
+fn additional_segments_contribute_once_to_load_and_overlap() {
+    let mut ui = week();
+    let extra = hour(95, 25);
+    let rows = &mut Arc::make_mut(&mut ui.desk.view).rows;
+    rows[0].item.extra_blocks.push(extra);
+    rows[1].item.extra_blocks.push(hour(100, 10));
+    let d = ui.desk.view.date;
+    let stats = totals(&ui.desk, d, d, hour(145, 1).start);
+    assert_eq!(stats.all.plan, TimeDelta::minutes(155));
+    assert_eq!(stats.all.covered, TimeDelta::minutes(115));
+    assert_eq!(stats.all.parallel, TimeDelta::minutes(40));
+    open(&mut ui, false);
+    let (_, choices) = details(&ui, ui.mouse.analytics.panel.as_ref().unwrap());
+    let selected = choices
+        .iter()
+        .find(|(c, _)| matches!(c, Choice::Appointment(_, slot) if *slot == extra))
+        .unwrap()
+        .0
+        .clone();
+    choose(&mut ui, selected);
+    assert_eq!(segments::selected(&ui, ui.row().unwrap()), Some(extra));
+}

@@ -81,7 +81,7 @@ fn context(ui: &Ui, row: &PlanRow) -> Vec<String> {
         .find(|s| s.id == entry.item.home)
         .map_or_else(|| "本范围或关联范围".to_string(), |s| escaped(&s.name));
     lines.push(format!("归属  {home}"));
-    if let Some(block) = entry.item.block {
+    for block in entry.item.blocks() {
         lines.push(format!("当前日程  {}", time(d.zone, block)));
     }
     if let Some(due) = entry.item.due {

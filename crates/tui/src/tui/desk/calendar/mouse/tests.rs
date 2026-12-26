@@ -157,7 +157,10 @@ fn month_carry_over_uses_the_grabbed_date_and_reports_dependency_and_deadline_ri
     ui.rebuild(Some(id));
     paint(&ui);
     let date = ui.desk.view.date;
-    let from = point(&ui, |cell| cell == Target::Card(date, id));
+    let from = point(
+        &ui,
+        |cell| matches!(cell, Target::Card(d, item, _) if date == d && id == item),
+    );
     let to = point(&ui, |cell| cell == Target::Date(date.succ_opt().unwrap()));
     drag(&mut ui, from, to, false);
     let text = paint(&ui);
@@ -230,7 +233,15 @@ fn week_slots_distinguish_repeated_hours_but_month_drops_never_guess_an_offset()
     let view = Arc::make_mut(&mut ui.desk.view);
     view.date = day;
     view.rows[0].item.block = Some(block("2026-10-31T05:30:00Z", "2026-10-31T05:45:00Z"));
-    assert!(Placement::propose(&ui, Target::Card(source, id), Target::Date(day), false).is_err());
+    assert!(
+        Placement::propose(
+            &ui,
+            Target::Card(source, id, ui.desk.view.rows[0].item.block),
+            Target::Date(day),
+            false
+        )
+        .is_err()
+    );
     let first: DateTime<Utc> = "2026-11-01T05:30:00Z".parse().unwrap();
     let second = first + TimeDelta::hours(1);
     let request = Placement::propose(
@@ -435,7 +446,7 @@ fn week_moves_in_half_hours_but_resize_preserves_minutes() {
     let row = &ui.desk.view.rows[0];
     let id = row.item.id;
     let original = row.item.block.unwrap();
-    let source = Target::Slot(ui.desk.view.date, original.start, Some(id));
+    let source = Target::Slot(ui.desk.view.date, original.start, Some((id, original)));
     for delta in [-20, 20] {
         let target = Target::Slot(
             ui.desk.view.date,
@@ -521,4 +532,66 @@ fn today_and_calendar_can_reveal_all_pending_work_without_inbox_entries() {
         assert_eq!(ui.item_filter, Filter::Unscheduled);
         assert_eq!(ui.items, [0]);
     }
+}
+
+#[test]
+fn dragging_a_later_card_binds_the_whole_original_interval_and_rejects_overlap() {
+    let mut ui = fixture(Page::Week);
+    let second = block("2026-12-19T05:00:00Z", "2026-12-19T06:00:00Z");
+    Arc::make_mut(&mut ui.desk.view).rows[0].item.extra_blocks = vec![second];
+    ui.rebuild(None);
+    paint(&ui);
+    let from = slot(&ui, "2026-12-19T05:00:00Z");
+    let collides = slot(&ui, "2026-12-19T02:00:00Z");
+    assert_eq!(drop_at(&mut ui, from, collides, false), Action::Draw);
+    assert!(ui.error.as_ref().unwrap().contains("重叠"));
+    paint(&ui);
+    let to = slot(&ui, "2026-12-19T07:00:00Z");
+    let Action::Send(Submission::Placement(request)) = drop_at(&mut ui, from, to, false) else {
+        panic!("{:?}", ui.error)
+    };
+    assert_eq!(request.old, Some(second));
+    assert_eq!(
+        request.block,
+        block("2026-12-19T07:00:00Z", "2026-12-19T08:00:00Z")
+    );
+    Arc::make_mut(&mut ui.desk.view).rows[0]
+        .item
+        .extra_blocks
+        .clear();
+    assert!(
+        request
+            .run(&mut ui.desk)
+            .unwrap_err()
+            .to_string()
+            .contains("原排期")
+    );
+}
+
+#[test]
+fn typed_segment_cannot_retarget_another_card_or_an_updated_board() {
+    let mut ui = fixture(Page::Week);
+    let second = block("2026-12-19T05:00:00Z", "2026-12-19T06:00:00Z");
+    Arc::make_mut(&mut ui.desk.view).rows[0].item.extra_blocks = vec![second];
+    ui.rebuild(None);
+    let view = paint(&ui);
+    assert!(view.contains("第1/2段"), "{view}");
+    let from = slot(&ui, "2026-12-19T05:00:00Z");
+    send(&mut ui, Down(Primary), from, false);
+    send(&mut ui, Up(Primary), from, false);
+    assert_eq!(segments::selected(&ui, ui.row().unwrap()), Some(second));
+    press(&mut ui, KeyCode::Char('t'));
+    assert_eq!(ui.composer.as_ref().unwrap().text, "13:00 14:00");
+    ui.handle(Event::Paste("15:00 16:00".into()));
+    let Action::Send(Submission::Segment(request)) = press(&mut ui, Enter) else {
+        panic!("{:?}", ui.error)
+    };
+    let mut other = ui.desk.clone();
+    other.focus = Some(other.view.rows[1].item.id);
+    assert!(request.run(&mut other).is_err());
+    Arc::make_mut(&mut ui.desk.view).cursor.seq += 1;
+    assert!(request.run(&mut ui.desk).is_err());
+    assert_eq!(press(&mut ui, Enter), Action::Draw);
+    assert!(ui.error.as_ref().unwrap().contains("已变化"));
+    assert_eq!(ui.composer.as_ref().unwrap().text, "15:00 16:00");
 }

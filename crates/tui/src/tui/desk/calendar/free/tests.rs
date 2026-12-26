@@ -22,6 +22,7 @@ fn block(start: &str, end: &str) -> TimeBlock {
 fn find(desk: &Desk, minutes: u32) -> Vec<TimeBlock> {
     choices(
         Occupancy {
+            editing: None,
             desk,
             directory: None,
         },
@@ -106,6 +107,7 @@ fn a_long_busy_range_stops_at_31_days_and_rounds_now_to_the_next_quarter_hour() 
     Arc::make_mut(&mut desk.view).rows[1].item.block = None;
     let picks = choices(
         Occupancy {
+            editing: None,
             desk: &desk,
             directory: None,
         },
@@ -178,6 +180,7 @@ fn workspace_hours_drive_suggestions_and_may_end_exactly_at_midnight() {
     };
     let options = choices(
         Occupancy {
+            editing: None,
             desk: &desk,
             directory: None,
         },
@@ -192,6 +195,7 @@ fn workspace_hours_drive_suggestions_and_may_end_exactly_at_midnight() {
     assert_eq!(options[2], block("23:15", "23:45"));
     let options = choices(
         Occupancy {
+            editing: None,
             desk: &desk,
             directory: None,
         },
@@ -306,6 +310,7 @@ fn owner_inventory_counts_another_projects_time_without_adding_rows_to_the_board
     let picks = |env: &Environment| {
         choices(
             Occupancy {
+                editing: None,
                 desk: &desk,
                 directory: Some(env),
             },
@@ -331,4 +336,21 @@ fn owner_inventory_counts_another_projects_time_without_adding_rows_to_the_board
     });
     assert_eq!(picks(&inventory)[0], block("13:00", "14:00"));
     assert!(!desk.view.rows.iter().any(|v| v.item.id == other.id));
+}
+
+#[test]
+fn suggestions_avoid_sibling_segments_and_wait_for_the_last_prerequisite_interval() {
+    let mut desk = board().desk;
+    let rows = &mut Arc::make_mut(&mut desk.view).rows;
+    rows[0].item.block = Some(block("09:00", "10:00"));
+    rows[0].item.extra_blocks = vec![block("11:00", "12:00")];
+    rows[1].item.block = Some(block("07:00", "08:00"));
+    rows[1].item.extra_blocks = vec![block("10:00", "11:00")];
+    assert_eq!(
+        find(&desk, 60)[..2],
+        [block("09:00", "10:00"), block("12:00", "13:00")]
+    );
+    let before = desk.view.rows[1].item.id;
+    Arc::make_mut(&mut desk.view).rows[0].requires.push(before);
+    assert_eq!(find(&desk, 60)[0], block("12:00", "13:00"));
 }

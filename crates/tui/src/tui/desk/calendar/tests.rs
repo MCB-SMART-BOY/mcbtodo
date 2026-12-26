@@ -263,3 +263,26 @@ fn a_new_short_appointment_interrupts_the_previous_title_and_shows_the_overlap()
     let after = text.lines().find(|line| line.starts_with("10:00")).unwrap();
     assert!(after.contains("›制作") && !after.contains("+1"), "{text}");
 }
+
+#[test]
+fn all_segments_are_visible_but_the_item_and_deadline_are_not_duplicated() {
+    let mut ui = board();
+    let view = Arc::make_mut(&mut ui.desk.view);
+    let today = view.date;
+    let row = &mut view.rows[0];
+    let yesterday = block("2026-12-18T15:00:00Z", "2026-12-18T16:00:00Z");
+    let first = block("2026-12-19T01:00:00Z", "2026-12-19T02:00:00Z");
+    let later = block("2026-12-19T08:00:00Z", "2026-12-19T09:00:00Z");
+    row.item.block = Some(yesterday);
+    row.item.extra_blocks = vec![later, first];
+    row.item.due = Some(today);
+    assert!(scheduled_today(&ui.desk, &ui.desk.view.rows[0]));
+    assert_eq!(day_indices(&ui.desk), [0]);
+    let pair = days(&ui.desk, today.pred_opt().unwrap(), 2);
+    assert_eq!(pair[0].entries.len(), 1);
+    assert_eq!(pair[1].entries.len(), 2);
+    assert_eq!(pair[1].entries.iter().filter(|e| e.due).count(), 1);
+    assert_eq!(pair[1].entries[0].original, Some(first));
+    assert_eq!(pair[1].entries[1].original, Some(later));
+    assert_eq!(segments::selected(&ui, &ui.desk.view.rows[0]), Some(first));
+}

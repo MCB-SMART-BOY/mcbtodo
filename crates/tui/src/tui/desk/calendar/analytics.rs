@@ -202,13 +202,13 @@ fn totals(desk: &Desk, first: NaiveDate, last: NaiveDate, now: DateTime<Utc>) ->
     let user = desk.user_id();
     for row in desk.view.rows.iter().filter(|r| visible(r)) {
         let item = &row.item;
-        let slot = item.block.and_then(clip);
-        if slot.is_some()
+        let mut slots = item.blocks().filter_map(clip).peekable();
+        if slots.peek().is_some()
             || (item.status.is_active() && item.block.is_none())
             || item.due.is_some_and(|d| first <= d && d <= last)
         {
             let person = summary.actors.entry(Actor::current(row, user)).or_default();
-            if let Some(block) = slot {
+            for block in slots {
                 let done = item.status == WorkItemStatus::Completed;
                 person.add(block, done);
                 summary.all.add(block, done);
@@ -251,6 +251,7 @@ enum Choice {
     All,
     Person(Actor),
     Item(Id),
+    Appointment(Id, TimeBlock),
     Project(Id),
     Day(NaiveDate, Option<Actor>),
 }
@@ -335,7 +336,7 @@ fn choose(ui: &mut Ui, choice: Choice) -> Action {
         return Action::Draw;
     }
     ui.mouse.analytics.close();
-    if let Choice::Item(id) = choice {
+    if let Choice::Item(id) | Choice::Appointment(id, _) = choice {
         if ui
             .items
             .iter()
@@ -348,6 +349,9 @@ fn choose(ui: &mut Ui, choice: Choice) -> Action {
             ui.open(Page::Items);
             ui.reveal_item(Some(id));
             ui.rebuild(Some(id));
+        }
+        if let Choice::Appointment(_, original) = choice {
+            segments::remember(ui, id, Some(original));
         }
         if ui.focus() == Some(id) {
             ui.inspect = true;
@@ -612,7 +616,9 @@ fn details(ui: &Ui, panel: &Panel) -> (Vec<String>, Rows) {
             "✓"
         };
         items.push((
-            Choice::Item(item.id),
+            e.original.map_or(Choice::Item(item.id), |slot| {
+                Choice::Appointment(item.id, slot)
+            }),
             format!("{label} {mark}{}", escaped(&item.title)),
         ));
     }
