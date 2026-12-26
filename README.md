@@ -12,7 +12,7 @@
 
 **[mcbtodo 核心发行](https://github.com/MCB-SMART-BOY/mcbtodo/releases)** · [桌面发行](https://github.com/MCB-SMART-BOY/mcbtodo-desktop/releases) · [0.10.1 的变化与升级](docs/release-0.10.1.md) · [English quick start](#english-quick-start)
 
-**核心 0.10.1、SDK 0.11.1 和 Desktop 0.11.1 使用工作区 IPC 9。** Desktop 0.10.1 使用 IPC 5，仍需配套的旧核心。升级旧 SQLite 工作区前先停写、备份，在支持的平台将旧库[转换到新目录](docs/release-0.10.md)。保留原目录和配套旧程序。
+**核心 0.10.1、SDK 0.11.1 和 Desktop 0.11.2 使用工作区 IPC 9。** Desktop 0.10.1 使用 IPC 5，仍需配套的旧核心。升级旧 SQLite 工作区前先停写、备份，在支持的平台将旧库[转换到新目录](docs/release-0.10.md)。保留原目录和配套旧程序。
 
 在 Linux、macOS 和 Windows 上，选择对应架构的[核心和桌面包](distro/README.md#按平台安装)，使用同一套 SQLite 工作台。macOS 和 Windows 上，桌面通过私有管道访问配套核心，同一进程内的窗口可共享工作区。其他进程无法接入，也不提供 Linux 后台服务、外部 Agent 或桌面旧库升级与恢复。
 
@@ -108,7 +108,7 @@ mcbtodo done "$draft" --ids | mcbtodo show --stdin
 
 ## English quick start
 
-Choose [core and desktop packages](distro/README.md#按平台安装) for Linux, macOS or Windows on x86_64 or ARM64. Use the SHA-256 listed in the release notes for MSI files or the corresponding `.sha256` file for archives. Core 0.10.1, SDK 0.11.1 and Desktop 0.11.1 use workspace IPC 9. Desktop 0.10.1 still requires an IPC 5 core. Keep the original workspace and programs together for rollback. Compare `mcbtodo --build-info` and `mcbtodo-desktop --build-info`. Back up the workspace before upgrading. Older readers cannot open new execution records.
+Choose [core and desktop packages](distro/README.md#按平台安装) for Linux, macOS or Windows on x86_64 or ARM64. Use the SHA-256 listed in the release notes for MSI files or the corresponding `.sha256` file for archives. Core 0.10.1, SDK 0.11.1 and Desktop 0.11.2 use workspace IPC 9. Desktop 0.10.1 still requires an IPC 5 core. Keep the original workspace and programs together for rollback. Compare `mcbtodo --build-info` and `mcbtodo-desktop --build-info`. Back up the workspace before upgrading. Older readers cannot open new execution records.
 
 With a matching Desktop release on macOS, place `mcbtodo` next to `mcbtodo-desktop.app`. On Windows, the [Desktop MSI](https://github.com/MCB-SMART-BOY/mcbtodo-desktop/releases) includes a private core by default. Only the portable ZIP requires placing `mcbtodo.exe` beside `mcbtodo-desktop.exe` or setting `MCB_RUNTIME_DIR`. Keep Windows workspaces on a local NTFS volume. Launch Desktop and select an empty directory for a new SQLite workspace. All windows for that workspace in one Desktop process share a private connection to the core. Other processes cannot join. Linux services, external agents and in-app upgrade or restore are unavailable on both systems. The Windows core also lacks backup and restore commands.
 

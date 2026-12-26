@@ -6,7 +6,7 @@
 
 两个包均安装 `/usr/bin/mcbtodo`、`/usr/lib/systemd/user/mcbtodo-daemon.service`、版本记录和许可文件。用户服务执行 `/usr/bin/mcbtodo serve`。核心可单独安装和升级，不拉取图形栈、字体或任何桌面归档。
 
-图形客户端由 [mcbtodo-desktop 仓库](https://github.com/MCB-SMART-BOY/mcbtodo-desktop/tree/main/distro/aur) 维护。Desktop 0.11.1 要求 IPC 9。Desktop 0.10.1 要求 IPC 5，使用该版桌面时请保留核心 0.9.1 和原工作区。若包管理器报告契约冲突，请先核对所需版本。
+图形客户端由 [mcbtodo-desktop 仓库](https://github.com/MCB-SMART-BOY/mcbtodo-desktop/tree/main/distro/aur) 维护。Desktop 0.11.2 要求 IPC 9。Desktop 0.10.1 要求 IPC 5，使用该版桌面时请保留核心 0.9.1 和原工作区。若包管理器报告契约冲突，请先核对所需版本。
 
 ## Local checks
 

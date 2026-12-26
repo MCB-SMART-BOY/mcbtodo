@@ -1,6 +1,6 @@
 # mcbtodo 0.10.1 · 团队交接、后台交付和桌面升级
 
-核心 0.10.1、Rust SDK 0.11.1 和 [Desktop 0.11.1](https://github.com/MCB-SMART-BOY/mcbtodo-desktop/releases/tag/v0.11.1) 使用工作区 IPC 9。已用核心 0.10.0 打开的工作区无需转换。安装后用 `mcbtodo --build-info` 和 `mcbtodo-desktop --build-info` 核对两端。仍用 Desktop 0.10.1 时请配合核心 0.9.1 和原来的工作区。
+核心 0.10.1、Rust SDK 0.11.1 和 [Desktop 0.11.2](https://github.com/MCB-SMART-BOY/mcbtodo-desktop/releases/tag/v0.11.2) 使用工作区 IPC 9。已用核心 0.10.0 打开的工作区无需转换。安装后用 `mcbtodo --build-info` 和 `mcbtodo-desktop --build-info` 核对两端。仍用 Desktop 0.10.1 时请配合核心 0.9.1 和原来的工作区。
 
 ## 管理员如何交接
 
