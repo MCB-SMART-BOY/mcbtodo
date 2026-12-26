@@ -11,6 +11,8 @@ use uuid::Uuid as Id;
 
 /// Checked against the actual contract.json bytes by the storage crate.
 pub const CURRENT_CONTRACT: &str =
+    "bc1700b600470949fe9c8f0dd92514ffa4426d7fd9509994a0878e9e32cf84aa";
+pub const CITATIONS_SOURCE: &str =
     "7098a20d2557a010530ac228695e7ec94562f0e6b343db797246cfea70bc8dba";
 pub const PRIVATE_CITATIONS_SOURCE: &str =
     "6e35463547bf2df289b3043ff885c310c80388e7273bf33a32df6b94b9f246ed";
@@ -25,7 +27,8 @@ pub const PERSONAL_SOURCE: &str =
     "8f189817acc4842e074919a4caeb2eca8b7884f1d6fcfbb00964c658a5affdee";
 pub const UPGRADE_SOURCE: &str = "e708a6fb8d19814a7e5a74ce4accb310a10a16c017b25f41183a181a80d5480b";
 
-pub const UPGRADE_SOURCES: [&str; 7] = [
+pub const UPGRADE_SOURCES: [&str; 8] = [
+    CITATIONS_SOURCE,
     PRIVATE_CITATIONS_SOURCE,
     LOCAL_RELATIONS_SOURCE,
     ROSTER_SOURCE,
@@ -34,6 +37,12 @@ pub const UPGRADE_SOURCES: [&str; 7] = [
     PERSONAL_SOURCE,
     UPGRADE_SOURCE,
 ];
+
+/// Workspace backups first shipped with the personal-grant format. Earlier
+/// roots require their original WAL and cannot be standalone backups.
+pub fn supports_backup_upgrade(source: &str) -> bool {
+    source != UPGRADE_SOURCE && UPGRADE_SOURCES.contains(&source)
+}
 
 pub fn manifest_for(id: Id, format: &str) -> String {
     format!(

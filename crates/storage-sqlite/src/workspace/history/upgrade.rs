@@ -4,15 +4,14 @@
 mod tests;
 use super::*;
 use mcbtodo_platform::workspace::manifest::{
-    LOCAL_RELATIONS_SOURCE, PERSONAL_SOURCE, PRIVATE_CITATIONS_SOURCE, ROSTER_SOURCE,
-    SINGLE_SOURCE, TEAM_SOURCE,
+    CITATIONS_SOURCE, LOCAL_RELATIONS_SOURCE, PERSONAL_SOURCE, PRIVATE_CITATIONS_SOURCE,
+    ROSTER_SOURCE, SINGLE_SOURCE, TEAM_SOURCE, supports_backup_upgrade,
 };
 use serde::Deserialize;
 use std::{fs::File, os::unix::fs::FileExt};
 
 // SHA-256 of the released sqlite_schema.sql entries in lexical order, joined by LF.
-const PRIVATE_CITATIONS_DDL: &str =
-    "6607f75fd9c68e2c858aad345cc0614287a883e78c2ca967aa8cc878f04880c6";
+const CITATIONS_DDL: &str = "6607f75fd9c68e2c858aad345cc0614287a883e78c2ca967aa8cc878f04880c6";
 const LOCAL_RELATIONS_DDL: &str =
     "61724962e62a88bf52fced62ebbeddcbeef53de78f546663e87c722c578efab1";
 const ROSTER_DDL: &str = "edec4bf13390965ee3b124a580af7a64334f2954d4bfcf03d06096799460a039";
@@ -26,9 +25,67 @@ fn legacy_team(root: Id) -> Id {
 }
 
 // These sources already had the same grant graph and management tickets.
-// No older source could ever grant a scoped reader access to citations.
 fn current_authority(source: &str) -> bool {
-    matches!(source, PRIVATE_CITATIONS_SOURCE | LOCAL_RELATIONS_SOURCE)
+    matches!(
+        source,
+        CITATIONS_SOURCE | PRIVATE_CITATIONS_SOURCE | LOCAL_RELATIONS_SOURCE
+    )
+}
+
+fn has_citations(source: &str) -> bool {
+    matches!(source, CITATIONS_SOURCE | PRIVATE_CITATIONS_SOURCE)
+}
+
+// The 0.10 and Phase 2–4 writers shared the same manifest and DDL. Their
+// distinguishing facts can occur only in old changes or undo receipts, even
+// if every current item has just one interval. The Vault preview's DDL is
+// identical to the private citation preview's, but only one issued grants.
+fn check_source_features(source: &str, receipt: &Receipt, changes: &[Change]) -> Result<()> {
+    let phase = source == LOCAL_RELATIONS_SOURCE;
+    ensure!(
+        phase
+            || !matches!(
+                receipt.effect,
+                Some(access::Effect::Direct {
+                    previous: Previous::Segments(_),
+                    ..
+                })
+            ),
+        "unexpected segment receipt in source"
+    );
+    for change in changes {
+        match change {
+            Change::Grant(grant) if source != CITATIONS_SOURCE => ensure!(
+                !grant.rights.contains(&access::Right::Citations),
+                "unexpected citation grant in source"
+            ),
+            Change::Relation(row) | Change::RemovedRelation(row) if !has_citations(source) => {
+                ensure!(
+                    row.kind != RelationKind::Cites && row.binding.is_none(),
+                    "unexpected citation in local-only source"
+                )
+            }
+            Change::Item(row) | Change::RemovedItem(row) if !phase => ensure!(
+                row.extra_blocks.is_empty()
+                    && row
+                        .execution
+                        .runs
+                        .iter()
+                        .all(|run| run.agent_delivery.is_none()),
+                "unexpected Phase work item in source"
+            ),
+            Change::Proposal(proposal) if !phase => ensure!(
+                proposal.plan.basis.is_none()
+                    && !proposal
+                        .undo
+                        .iter()
+                        .any(|action| matches!(action, Action::Segments { .. })),
+                "unexpected Phase plan in source"
+            ),
+            _ => (),
+        }
+    }
+    Ok(())
 }
 
 // These two spellings exist only while verifying the former singleton
@@ -341,18 +398,8 @@ fn rebind(
                 vec![Change::Roster(edit)]
             } else {
                 let converted = convert(&bytes, source, pos == 1)?;
-                ensure!(
-                    !converted.iter().any(|c| matches!(c,
-                        Change::Grant(g) if g.rights.contains(&access::Right::Citations))),
-                    "unexpected citation grant in source"
-                );
-                ensure!(
-                    source == PRIVATE_CITATIONS_SOURCE
-                        || !converted.iter().any(|c| matches!(c,
-                        Change::Relation(r) | Change::RemovedRelation(r)
-                        if r.kind == RelationKind::Cites || r.binding.is_some())),
-                    "unexpected citation in local-only source"
-                );
+                check_source_features(source, &receipt, &converted)
+                    .with_context(|| format!("unsupported source history at receipt {pos}"))?;
                 ensure!(
                     source != SINGLE_SOURCE
                         || !converted.iter().any(
@@ -493,7 +540,10 @@ impl Store {
         cursor: &Cursor,
         seal: &str,
     ) -> Result<(Cursor, String)> {
-        ensure!(current_authority(source), "unsupported backup contract");
+        ensure!(
+            supports_backup_upgrade(source),
+            "unsupported backup contract"
+        );
         let (head, digest, converted) =
             Self::convert_copy(control, owner, None, source, Some((cursor, seal)))?;
         Ok((Cursor { digest, ..head }, converted))
@@ -507,7 +557,7 @@ impl Store {
         backup: Option<(&Cursor, &str)>,
     ) -> Result<(Cursor, String, String)> {
         let expected_ddl = match source {
-            PRIVATE_CITATIONS_SOURCE => PRIVATE_CITATIONS_DDL,
+            CITATIONS_SOURCE | PRIVATE_CITATIONS_SOURCE => CITATIONS_DDL,
             LOCAL_RELATIONS_SOURCE => LOCAL_RELATIONS_DDL,
             ROSTER_SOURCE => ROSTER_DDL,
             SINGLE_SOURCE => SINGLE_DDL,
@@ -579,7 +629,7 @@ impl Store {
             seal: converted,
             authority,
         } = rebind(&tx, &old, &seal, source, guard, control, owner)?;
-        if source != PRIVATE_CITATIONS_SOURCE {
+        if !has_citations(source) {
             create_table(&tx, "CREATE TABLE citations(")?;
         }
         if !current_authority(source) {

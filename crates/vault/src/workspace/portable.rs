@@ -6,7 +6,7 @@ pub use upgrade::Upgraded;
 
 use super::*;
 use files::{Directory, Fingerprint, Inventory, create, private_dir};
-use mcbtodo_platform::workspace::manifest::{LOCAL_RELATIONS_SOURCE, PRIVATE_CITATIONS_SOURCE};
+use mcbtodo_platform::workspace::manifest::supports_backup_upgrade;
 use serde::Deserialize;
 use std::{io, os::unix::fs::PermissionsExt};
 use tempfile::Builder;
@@ -159,10 +159,7 @@ fn restore(source: &Path, destination: Option<&Path>, manager: Option<Id>) -> Re
         .take(4097)
         .read_to_end(&mut bytes)?;
     let info: BackupInfo = serde_json::from_slice(&bytes).context("reading workspace backup")?;
-    let convert = matches!(
-        info.contract.as_str(),
-        PRIVATE_CITATIONS_SOURCE | LOCAL_RELATIONS_SOURCE
-    );
+    let convert = supports_backup_upgrade(&info.contract);
     ensure!(
         info.format == FORMAT
             && (info.contract == contract() || convert)

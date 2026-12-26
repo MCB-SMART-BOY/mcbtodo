@@ -125,10 +125,7 @@ fn private_citation_upgrade_preserves_collections_without_promoting_existing_gra
             let converted = Store::upgrade_copy(&control, &owner, None, PRIVATE_CITATIONS_SOURCE);
             if attempt == "invalid grant" {
                 assert!(
-                    converted
-                        .unwrap_err()
-                        .to_string()
-                        .contains("unexpected citation grant")
+                    format!("{:#}", converted.unwrap_err()).contains("unexpected citation grant")
                 );
                 let db = Connection::open(control.join("workspace.sqlite3"))?;
                 assert_eq!(inspect_head(&db, PRIVATE_CITATIONS_SOURCE)?, (old, seal));
