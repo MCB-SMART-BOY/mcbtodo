@@ -62,6 +62,10 @@ pub fn file_id(path: &Path) -> Result<(u64, u64)> {
     handle_id(&file)
 }
 
+pub fn directory_handle_id(file: &File) -> Result<(u64, u64)> {
+    identity(file, true)
+}
+
 pub fn directory_id(path: &Path) -> Result<(u64, u64)> {
     let file = OpenOptions::new()
         .access_mode(0)
@@ -187,6 +191,19 @@ fn directory(path: &Path, access: u32) -> Result<File> {
     Ok(file)
 }
 
+/// Pin a local directory without changing its permissions. Working files
+/// may be in an ordinary directory. The archive and control data must also
+/// pass the private ACL check.
+pub fn pin_local_directory(path: &Path, private: bool) -> Result<File> {
+    let file = if private {
+        private_directory(path)?
+    } else {
+        directory(path, 0)?
+    };
+    require_local_ntfs(path, &file)?;
+    Ok(file)
+}
+
 /// Deny directory replacement until this handle closes.
 pub fn private_directory(path: &Path) -> Result<File> {
     let file = directory(path, 0)?;
@@ -204,6 +221,13 @@ pub(crate) fn private_directory_id(file: &File) -> Result<(u64, u64)> {
 pub fn create_private_dir(path: &Path) -> Result<()> {
     fs::create_dir(path)?;
     restrict_new_directory(path)
+}
+
+/// No workspace bytes may enter the staging tree before its ACL is private.
+pub fn private_tempdir_in(parent: &Path, prefix: &str) -> Result<tempfile::TempDir> {
+    let stage = tempfile::Builder::new().prefix(prefix).tempdir_in(parent)?;
+    restrict_new_directory(stage.path())?;
+    Ok(stage)
 }
 
 fn restrict_new_directory(path: &Path) -> Result<()> {
@@ -283,11 +307,15 @@ fn check_leaf(path: &Path) -> Result<()> {
 /// The caller pins the parent. Lock files cannot be removed or replaced
 /// while any holder has the file open, including between open and try_lock.
 pub fn open_private_file(path: &Path) -> Result<File> {
+    open_lock_file(path, true)
+}
+
+pub(crate) fn open_lock_file(path: &Path, create: bool) -> Result<File> {
     check_leaf(path)?;
     let file = OpenOptions::new()
         .read(true)
         .write(true)
-        .create(true)
+        .create(create)
         .truncate(false)
         .custom_flags(OPEN_REPARSE_POINT)
         .share_mode(SHARE_READ_WRITE)
@@ -408,6 +436,26 @@ mod tests {
         assert!(!drive_path(Path::new(r"\\server\share\.mcb")));
         assert!(!drive_path(Path::new(r"\\?\UNC\server\share\.mcb")));
         assert!(!drive_path(Path::new(r"D:relative")));
+    }
+
+    #[test]
+    fn transfer_never_creates_a_lock_or_rewrites_source_permissions() -> Result<()> {
+        let tmp = tempfile::tempdir()?;
+        let stage = private_tempdir_in(tmp.path(), ".mcb-transfer-")?;
+        let source = stage.path();
+        let held = pin_local_directory(source, true)?;
+        assert_eq!(directory_handle_id(&held)?, directory_id(source)?);
+        assert!(OwnerLock::acquire_existing(source).is_err());
+        assert_eq!(fs::read_dir(source)?.count(), 0);
+        let first = OwnerLock::acquire(source)?;
+        assert!(OwnerLock::acquire_existing(source).is_err());
+        drop(first);
+        let lock = source.join("owner.lock");
+        let id = file_id(&lock)?;
+        OwnerLock::acquire_existing(source)?.check(source)?;
+        assert_eq!(file_id(&lock)?, id);
+        assert_eq!(fs::metadata(lock)?.len(), 0);
+        Ok(())
     }
 
     #[test]

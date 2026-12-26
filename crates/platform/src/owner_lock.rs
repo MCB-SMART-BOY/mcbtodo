@@ -16,6 +16,11 @@ pub struct OwnerLock(File, File);
 
 #[cfg(unix)]
 impl OwnerLock {
+    /// Directory locking on Unix creates no files.
+    pub fn acquire_existing(path: &Path) -> Result<Self> {
+        Self::acquire(path)
+    }
+
     pub fn acquire(path: &Path) -> Result<Self> {
         use rustix::fs::{Mode, OFlags, open};
         use std::os::unix::fs::MetadataExt;
@@ -63,13 +68,21 @@ impl OwnerLock {
 #[cfg(windows)]
 impl OwnerLock {
     pub fn acquire(path: &Path) -> Result<Self> {
-        use crate::private_file::{open_private_file, private_directory, require_local_ntfs};
+        Self::acquire_with(path, true)
+    }
+
+    /// An offline conversion may never add an owner file to its source.
+    pub fn acquire_existing(path: &Path) -> Result<Self> {
+        Self::acquire_with(path, false)
+    }
+
+    fn acquire_with(path: &Path, create: bool) -> Result<Self> {
+        use crate::private_file::{open_lock_file, pin_local_directory};
 
         // LockFileEx requires a regular file. Keep a handle denying deletion
         // on both the parent and the lock file for the entire ownership.
-        let dir = private_directory(path)?;
-        require_local_ntfs(path, &dir)?;
-        let lock = open_private_file(&path.join("owner.lock"))?;
+        let dir = pin_local_directory(path, true)?;
+        let lock = open_lock_file(&path.join("owner.lock"), create)?;
         match lock.try_lock() {
             Ok(()) => Ok(Self(lock, dir)),
             Err(error @ TryLockError::WouldBlock) => Err(error).context(SetupFailure::OwnerBusy),
